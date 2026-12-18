@@ -1,3 +1,5 @@
+import { Files, fileCalls } from './files.mjs';
+
 export const EAGAIN = 11n;
 export const EBADF = 9n;
 export const EINVAL = 22n;
@@ -41,10 +43,12 @@ export function createHost(io, options = {}) {
   const bytes = (pointer, size) => new Uint8Array(memory.buffer, Number(pointer & 0xffffffffn), Number(size));
   const view = () => new DataView(memory.buffer);
   const at = (pointer) => Number(pointer & 0xffffffffn);
+  const files = new Files(options.files ?? {}, options.onFile ?? (() => {}));
 
   const sys = {
     write(fd, pointer, size) {
       const target = Number(fd);
+      if (files.has(target)) return files.write(target, bytes(pointer, size).slice());
       if (target !== 1 && target !== 2) return -EBADF;
       const chunk = bytes(pointer, size).slice();
       if (target === 1) io.stdout(chunk);
@@ -56,6 +60,7 @@ export function createHost(io, options = {}) {
       return size;
     },
     read(fd, pointer, size) {
+      if (files.has(Number(fd))) return files.read(Number(fd), bytes(pointer, size));
       if (Number(fd) !== 0) return -EBADF;
       if (size === 0n) return 0n;
       const got = io.read(Number(size), !nonblocking && !noWait);
@@ -177,6 +182,7 @@ export function createHost(io, options = {}) {
     gettid() {
       return 1n;
     },
+    ...fileCalls(files, { bytes, view, at }),
   };
 
   const rattle = {
@@ -252,7 +258,7 @@ export function createHost(io, options = {}) {
     writeInputs(instance);
   }
 
-  return { imports, bind, missing };
+  return { imports, bind, missing, files };
 }
 
 export function run(instance, host) {

@@ -59,8 +59,14 @@ onmessage = async (event) => {
   data = new Uint8Array(message.data);
   size = message.size;
   try {
-    const module = await WebAssembly.compileStreaming(fetch(message.url));
-    const host = createHost(io, { args: message.args, env: message.env, stdin: message.stdin });
+    const module = message.module ?? await WebAssembly.compileStreaming(fetch(message.url));
+    const host = createHost(io, {
+      args: message.args,
+      env: message.env,
+      stdin: message.stdin,
+      files: message.files,
+      onFile: (name, bytes) => postMessage({ type: 'file', name, bytes: bytes ? bytes.slice() : null }),
+    });
     const instance = await WebAssembly.instantiate(module, host.imports(module));
     postMessage({ type: 'started' });
     const outcome = run(instance, host);

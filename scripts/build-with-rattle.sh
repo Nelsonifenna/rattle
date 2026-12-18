@@ -24,7 +24,8 @@ wait
 
 rm -f "$out"/objects/*.object
 for crate in $(crate_closure "${direct[@]}"); do
-  ln -sf "$(realpath "$STAGE/$(crate_name "$crate").object")" "$out/objects/"
+  name=$(crate_name "$crate")
+  ln -sf "$(realpath "$STAGE/$name.object")" "$out/objects/$name.object"
 done
 cp "$out/rattle_wasm.object" "$out/objects/"
 

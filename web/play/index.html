@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#101222">
+<meta name="description" content="Lanternwold, a small voxel sandbox, compiled by Rattle's compiler to MIR and by rattle-wasm, a new, unverified community backend, to WebAssembly.">
+<title>Lanternwold, compiled by Rattle through rattle-wasm</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8'%3E%3Crect width='8' height='8' fill='%23101222'/%3E%3Crect x='2' y='1' width='4' height='2' fill='%23ee6e52'/%3E%3Crect x='3' y='3' width='2' height='4' fill='%23ffc45a'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+<link rel="modulepreload" href="host/frames.mjs">
+<link rel="preload" href="lanternwold.wasm" as="fetch" crossorigin>
+<link rel="preload" href="build.json" as="fetch" crossorigin>
+</head>
+<body>
+<canvas id="view" width="96" height="54" aria-label="Lanternwold game view"></canvas>
+<div id="top">
+  <p id="note">This build is the game's source compiled by Rattle's compiler to MIR and by rattle-wasm (a new, unverified community backend) to WebAssembly. No proof has been checked for the game in this build. Rattle is a research preview.</p>
+  <button id="b-help" type="button" aria-label="Controls">?</button>
+  <div id="stats" aria-hidden="true"></div>
+  <div id="foot">Unofficial. Not affiliated with or endorsed by Anthropic. <a href="https://github.com/mikamika06/rattle-wasm">Source</a> · <a href="https://github.com/mikamika06/rattle-wasm/issues?q=is%3Aissue+is%3Aopen+label%3A%22help+wanted%22">Help wanted</a> · <a id="a-build" href="#build">Build</a></div>
+</div>
+<div id="card">
+  <h1>Lanternwold</h1>
+  <p class="mouse">Click to play</p>
+  <p class="touch">Drag the left side to walk, the right side to look</p>
+</div>
+<div id="help" hidden>
+  <h2>Controls</h2>
+  <dl class="mouse">
+    <dt>W A S D</dt><dd>move</dd>
+    <dt>Mouse, arrows, I J K L</dt><dd>look</dd>
+    <dt>Space</dt><dd>jump, or rise when flying</dd>
+    <dt>C, Shift</dt><dd>sink when flying</dd>
+    <dt>F</dt><dd>fly on and off</dd>
+    <dt>G</dt><dd>hold to move fast</dd>
+    <dt>Left click, E</dt><dd>dig</dd>
+    <dt>Right click, R</dt><dd>place</dd>
+    <dt>1 to 9, wheel</dt><dd>choose a block</dd>
+    <dt>T</dt><dd>move time forward</dd>
+    <dt>H</dt><dd>this panel</dd>
+  </dl>
+  <dl class="touch">
+    <dt>Left side</dt><dd>drag to walk</dd>
+    <dt>Right side</dt><dd>drag to look, tap to dig</dd>
+    <dt>Buttons</dt><dd>dig, place, jump, fly, time</dd>
+  </dl>
+  <div class="row">
+    <button id="b-new" type="button">New world</button>
+    <button id="b-undo" type="button">Undo all edits here</button>
+    <button id="b-close" type="button">Close</button>
+  </div>
+  <p class="small">The game reads keys only, as a terminal program does, so looking with the mouse or a finger is sent to it as arrow keys held for a measured time and turns in steps of one frame. The picture size follows the speed of this device and aims at 30 frames a second. The world is kept in this browser.</p>
+  <h2 id="build">This build</h2>
+  <dl id="facts">
+    <dt>Module sha256</dt><dd id="f-module">loading</dd>
+    <dt>Game commit</dt><dd id="f-game">loading</dd>
+    <dt>Compiler sha256</dt><dd id="f-compiler">loading</dd>
+    <dt>rattle-wasm commit</dt><dd id="f-tool">loading</dd>
+  </dl>
+  <p class="small">Compiled by Rattle's compiler to MIR and by rattle-wasm (a new, unverified community backend) to WebAssembly. No proof has been checked for the game in this build. <code>scripts/site.sh</code> in the <a href="https://github.com/mikamika06/rattle-wasm">repository</a> rebuilds this module from the game commit and the released toolchain. Open tasks: <a href="https://github.com/mikamika06/rattle-wasm/issues?q=is%3Aissue+is%3Aopen+label%3A%22help+wanted%22">help wanted</a>.</p>
+</div>
+<div id="pad" class="touch"><div id="knob"></div></div>
+<div id="keys" class="touch">
+  <button id="b-time" type="button">Time</button>
+  <button id="b-fly" type="button">Fly</button>
+  <button id="b-down" type="button">Down</button>
+  <button id="b-jump" type="button">Jump</button>
+  <button id="b-place" type="button">Place</button>
+  <button id="b-dig" type="button">Dig</button>
+</div>
+<script type="module" src="play.js"></script>
+</body>
+</html>
