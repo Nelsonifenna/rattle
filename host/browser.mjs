@@ -29,9 +29,26 @@ export function keyBytes(event) {
   return null;
 }
 
+const FINALS = { ArrowUp: 'A', ArrowDown: 'B', ArrowRight: 'C', ArrowLeft: 'D', Home: 'H', End: 'F' };
+const CODES = { Enter: 13, Tab: 9, Backspace: 127, Escape: 27 };
+
+export function keyEventBytes(event, kind) {
+  if (event.metaKey) return null;
+  const modifiers = 1 + (event.shiftKey ? 1 : 0) + (event.altKey ? 2 : 0) + (event.ctrlKey ? 4 : 0);
+  const final = FINALS[event.key];
+  if (final) return encoder.encode(`\x1b[1;${modifiers}:${kind}${final}`);
+  let code = CODES[event.key];
+  if (code === undefined) {
+    if ([...event.key].length !== 1) return null;
+    code = event.key.toLowerCase().codePointAt(0);
+  }
+  return encoder.encode(`\x1b[${code};${modifiers}:${kind}u`);
+}
+
 export function start(options) {
   const { canvas, url, columns = 80, rows = 24, onExit = () => {}, onError = () => {} } = options;
-  const terminal = new Terminal(canvas, columns, rows, options);
+  let send = () => {};
+  const terminal = new Terminal(canvas, columns, rows, { ...options, reply: (text) => send(encoder.encode(text)) });
   if (!globalThis.crossOriginIsolated) {
     const text = 'This page needs cross-origin isolation (COOP and COEP headers) for SharedArrayBuffer.\r\n'
       + 'Serve it with: node host/serve.mjs\r\n';
@@ -47,7 +64,7 @@ export function start(options) {
   const worker = new Worker(new URL('./worker.mjs', import.meta.url), { type: 'module' });
   const errors = [];
 
-  function send(bytes) {
+  send = (bytes) => {
     let tail = Atomics.load(state, 1);
     const head = Atomics.load(state, 0);
     for (const byte of bytes) {
@@ -58,7 +75,7 @@ export function start(options) {
     }
     Atomics.store(state, 1, tail);
     Atomics.notify(state, 1);
-  }
+  };
 
   worker.onmessage = (event) => {
     const message = event.data;
@@ -86,7 +103,16 @@ export function start(options) {
 
   const target = options.keyTarget ?? globalThis;
   target.addEventListener('keydown', (event) => {
-    const bytes = keyBytes(event);
+    const reports = (terminal.keyMode() & 10) !== 0;
+    const bytes = reports ? keyEventBytes(event, event.repeat ? 2 : 1) : keyBytes(event);
+    if (bytes) {
+      event.preventDefault();
+      send(bytes);
+    }
+  });
+  target.addEventListener('keyup', (event) => {
+    if ((terminal.keyMode() & 2) === 0) return;
+    const bytes = keyEventBytes(event, 3);
     if (bytes) {
       event.preventDefault();
       send(bytes);

@@ -193,7 +193,9 @@ In a browser the module runs in a worker, because a terminal program blocks: it 
 keys. The page and the worker share two buffers. Keys go into a ring that `read` and `poll` take from, and
 `Atomics.wait` on it is how the worker blocks. Output goes to the page as messages, where a small terminal
 (`host/terminal.mjs`) keeps a grid of cells and draws it on a canvas: cursor movement, erasing, 16, 256 and
-24-bit colours, and the half-block characters drawn as rectangles. Shared buffers need a cross-origin
+24-bit colours, and the half-block characters drawn as rectangles. It answers a cursor position request,
+which is how a program asks for the size, and when a program turns on key event reports (`CSI > flags u`)
+the page sends each key press and release as `CSI code ; modifiers : event u`. Shared buffers need a cross-origin
 isolated page, so `host/serve.mjs` sets the two headers. A page that is not isolated says so and does not
 start the program. Running without shared memory, through JSPI, is an open task.
 

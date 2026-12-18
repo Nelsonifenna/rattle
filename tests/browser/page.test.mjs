@@ -28,7 +28,7 @@ const exitStatus = (page) => page.waitForFunction(() => globalThis.rattleOutcome
   .then((handle) => handle.jsonValue());
 
 before(async () => {
-  for (const name of ['hello', 'panic', 'screen']) build(name);
+  for (const name of ['hello', 'panic', 'screen', 'echo']) build(name);
   server = spawn('node', [join(root, 'host', 'serve.mjs'), root, String(port)], { stdio: ['ignore', 'pipe', 'inherit'] });
   await new Promise((resolve) => server.stdout.once('data', resolve));
   browser = await chromium.launch(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {});
@@ -91,5 +91,18 @@ test('a read that does not wait returns nothing', async () => {
   const outcome = await exitStatus(page);
   assert.equal(outcome.status, 70);
   assert.match(await screenText(page), /ready/);
+  await page.close();
+});
+
+test('the cursor report and key events with releases', async () => {
+  const page = await open('../target/web/echo.wasm', '&cols=60&rows=20');
+  await page.waitForFunction(() => globalThis.rattleSession.terminal.text().includes('R'));
+  assert.match(await screenText(page), /\^\[20;60R/);
+  await page.keyboard.down('a');
+  await page.keyboard.up('a');
+  await page.keyboard.down('ArrowLeft');
+  const outcome = await exitStatus(page);
+  assert.equal(outcome.status, 0);
+  assert.equal((await screenText(page)).trimEnd(), '^[20;60R^[97;1:1u^[97;1:3u^[1;1:1D');
   await page.close();
 });

@@ -26,6 +26,8 @@ export class Terminal {
     this.defaultFg = 0xd4d4d4;
     this.defaultBg = 0x101014;
     this.decoder = new TextDecoder('utf-8');
+    this.reply = options.reply ?? (() => {});
+    this.keyFlags = [];
     this.state = 0;
     this.parameters = '';
     this.resize(columns, rows);
@@ -167,8 +169,28 @@ export class Terminal {
     for (let index = from; index < to; index += 1) this.put(index, 32, this.fg, this.bg);
   }
 
+  keyMode() {
+    return this.keyFlags.length > 0 ? this.keyFlags[this.keyFlags.length - 1] : 0;
+  }
+
   control(final, parameters) {
-    if (parameters.startsWith('?')) return;
+    if (final === 'u' && parameters.startsWith('>')) {
+      this.keyFlags.push(Number(parameters.slice(1)) || 0);
+      return;
+    }
+    if (final === 'u' && parameters.startsWith('<')) {
+      let count = Number(parameters.slice(1)) || 1;
+      while (count > 0 && this.keyFlags.length > 0) {
+        this.keyFlags.pop();
+        count -= 1;
+      }
+      return;
+    }
+    if (final === 'u' && parameters === '?') {
+      this.reply(`\x1b[?${this.keyMode()}u`);
+      return;
+    }
+    if (parameters.startsWith('?') || parameters.startsWith('>') || parameters.startsWith('<')) return;
     const numbers = parameters.split(';').map((part) => (part === '' ? null : Number(part)));
     const first = numbers[0] ?? null;
     const count = first === null || first === 0 ? 1 : first;
@@ -209,6 +231,10 @@ export class Terminal {
         break;
       case 'm':
         this.style(numbers);
+        break;
+      case 'n':
+        if (first === 6) this.reply(`\x1b[${this.y + 1};${Math.min(this.x, this.columns - 1) + 1}R`);
+        else if (first === 5) this.reply('\x1b[0n');
         break;
       default:
         break;
