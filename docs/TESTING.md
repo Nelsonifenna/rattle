@@ -45,3 +45,11 @@ covers the abort path. Programs that print addresses or times cannot be compared
 
 The build report of each program is also kept. A statement compiled to a trap is not a failure by itself,
 but a program that runs into one is counted as one.
+
+## Optimized modules
+
+The generator does no optimization. `scripts/optimize.sh IN.wasm OUT.wasm` runs Binaryen's `wasm-opt -O2`
+with the features the modules use (bulk memory, saturating float-to-integer, sign extension, multi-value).
+It was run once, with `wasm-opt` version 134, on the 194 modules that `cargo test` leaves in
+`target/cases/`: each optimized module exits with the same status as the original, and together they shrink
+from 263 KB to 61 KB. Speed has not been measured.
