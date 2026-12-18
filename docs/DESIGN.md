@@ -18,12 +18,12 @@ This project is (b), for three reasons.
 
 1. **The delta to upstream is zero lines.** Upstream does not take contributions, so a fork would carry its
    patch across every upstream change, in a tree of proofs that the patch must not disturb. The tool depends
-   only on the format of `.rtm` files and on the public API of five crates.
+   only on the format of `.rtm` files and on the public API of six crates (`mir`, `layout`, `base`, `limits`,
+   `encoding`, `file_header`).
 2. **Outsiders can build it without the bootstrap.** A fork is built by bootstrapping the whole compiler,
    which takes hours. The tool is a small crate: with any built `rattle` it compiles in one `interface`,
-   `object` and `link` step against the stage's object files. Its dependency closure (`cli`, `codegen`,
-   `mir_library`, `mir`, `layout`, `base`, `limits`, `std`) has no AnTT code, so linking needs no proof
-   image. Without any `rattle` at all, the same source builds with cargo against the stand-ins in `shim/`,
+   `object` and `link` step against the stage's object files, in under half a second. Its dependency
+   closure is 16 crates and has no AnTT code, so linking needs no proof image. Without any `rattle` at all, the same source builds with cargo against the stand-ins in `shim/`,
    which is how the tests run.
 3. **There is an oracle for free.** `rattle interpret` reads the same `.rtm` files. Any program can be run
    by both and compared (`docs/TESTING.md`).
@@ -32,8 +32,12 @@ What (b) costs: the tool must be built against the same source tree as the `ratt
 because the file header carries a hash of the sources, and it cannot reuse upstream's `bodies` step, so it
 makes its own copies of generic functions (section 6).
 
-The tool takes `.rtm` files because they are what the interpreter takes. Each holds a `codegen::Unit` and a
-`mir_library::Foreign`, read with `cli::disk::read_with_limits`.
+The tool takes `.rtm` files because they are what the interpreter takes. Each holds a header line, the
+versions of the crates it was built against, the compiler's limits, and then a unit (a list of functions and
+a list of declarations, each with its id and name) and the names of foreign functions. `src/main.rs` reads
+up to the end of the unit with upstream's `encoding` and `file_header` crates. Upstream reads the same file
+through its `cli` and `codegen` crates, which the tool does not use because they pull in most of the
+compiler.
 
 ## 2. The pipeline
 

@@ -3,18 +3,24 @@
 A WebAssembly backend for [Rattle](https://github.com/anthropics/rattle), started outside the Rattle project.
 Unofficial, not affiliated with or endorsed by Anthropic.
 
-**What works today.** Design and code only; not yet built: the compiler bootstrap is still running.
+**What works today.** The generator, built by Rattle's own compiler, compiles Rattle programs to
+WebAssembly modules that run under Node and in a browser tab. Checked by running, on 18 December 2026 with
+the compiler that upstream's `bootstrap.sh` builds from the release of 17 December 2026:
 
-The generator's source is written for Rattle's Rust dialect and no Rattle compiler has compiled it yet. What
-has been run:
+- All 26 programs of upstream's `tests/first_programs` print what upstream's interpreter prints and what
+  their `expected.txt` holds, and end the same way.
+- Nine programs written for this purpose (`tests/rattle/`: integers, 128-bit integers, floats, aggregates,
+  dispatch, collections, statics, a panic, a stack overflow) agree with the interpreter.
+- Of the 58 folders of upstream's `tests/programs`, 16 agree with the interpreter; 9 use threads and
+  abort, because no thread starts; 4 need files; 2 stop at a coroutine; 27 are not built by the script
+  here (they have several crates or no root file where it looks).
+- A game of about 6,200 lines in three crates,
+  [lanternwold](https://github.com/mikamika06/lanternwold), compiles unchanged and prints the frame hash
+  that its repository pins (`frames 449 combined 7d14545183a052c7`); in single-thread mode it draws to
+  the canvas terminal of the page here in headless Chromium, takes keys, and leaves with status 0.
 
-- The same source, built by `cargo` against stand-ins for upstream's `mir` and `layout` crates (`shim/`),
-  passes the tests in `tests/`. Each test builds MIR by hand, emits a module, checks it with
-  `wasm-tools validate` and runs it under Node.
-- The JS host (`host/`) runs hand-written `.wat` modules that follow the ABI (`tests/abi/`), under Node
-  and, through the page in `web/`, in headless Chromium driven by Playwright (`tests/browser/`).
-
-No Rattle program has been compiled to WebAssembly by this code yet.
+What does not work: threads, files and sockets, coroutines, foreign functions, and the constructs marked
+"trap" below. The output is not optimized, and nothing here is proved.
 
 **Proofs.** This backend is not verified. It does not need to be: Rattle's proofs of a program's contracts
 and memory safety are stated over MIR and remain true of the program; what a new backend lacks is the
@@ -22,38 +28,46 @@ backend-correctness theorem that links MIR to the emitted code.
 
 ## Support matrix
 
-"Host test" means a test in `tests/` that runs the emitted module under Node, with the generator built by
-cargo against the stand-ins. "Real compiler" means a program compiled by Rattle itself and run. A construct
-marked "trap" compiles to a call of the `rattle.trap` import with a message, and the build report lists it.
+"Host test" means a test in `tests/*.rs` that runs the emitted module under Node, with the generator built
+by cargo against the stand-ins. "Real program" means that the construct was lowered in at least one program
+that Rattle compiled and whose output and exit status equal the interpreter's; the counts are in
+[docs/census.tsv](docs/census.tsv). It does not show that every such instance ran. A construct marked
+"trap" compiles to a call of the `rattle.trap` import with a message, and the build report lists it.
 
-| MIR | Lowering | Host test | Real compiler |
+| MIR | Lowering | Host test | Real program |
 |---|---|---|---|
-| Integers of 8 to 64 bits: arithmetic in every mode, shifts, rotates, comparisons, bit counts, byte swap | written | yes | no |
-| Integers of 128 bits: add, subtract, multiply, unsigned divide, shifts, bit operators, comparisons, casts to and from smaller integers | written | yes | no |
+| Integers of 8 to 64 bits: arithmetic in every mode, shifts, rotates, comparisons, bit counts, byte swap | written | yes | yes |
+| Integers of 128 bits: add, subtract, multiply, unsigned divide, shifts, bit operators, bit counts, comparisons, casts to and from smaller integers | written | yes | yes |
 | Integers of 128 bits: signed divide, saturating arithmetic, casts from floats | trap | no | no |
 | `BitDeposit`, `BitExtract`, `CarrylessMul`, `ReverseBits` | trap | no | no |
-| Floats: arithmetic, comparisons, rounding to a whole number in each direction, casts, remainder through an import | written | yes | no |
+| Floats: arithmetic, comparisons, square root, rounding to a whole number, casts | written | yes | yes |
+| Floats: remainder through an import, `Min`, `Max`, `Minimum`, `Maximum`, `IsNan`, `Canonical` | written | yes | no: upstream's library does these in its own code |
 | `MulAdd` | written, as a multiply and an add that are not fused, so the last bit can differ | yes, with exact operands | no |
-| Locals, `Cond`, `Switch`, `Block`, `Loop`, `Exit`, `Return` | written | yes | no |
-| Calls, calls through a function pointer | written | yes | no |
-| Structs, enums, arrays through linear memory with upstream's layouts (`Construct`, `Extract`, `VariantOf`, places, `Load`, `Store`) | written | yes | no |
-| `WithStorage`, `AddressOf`, pointer intrinsics | written | yes | no |
-| Statics, thread-locals (one block each, for the one thread) and constant data | written | yes | no |
-| Arguments and environment variables, written by the host before the program starts | written | yes | no |
-| Bulk copies, fills and comparisons of bytes | written | yes | no |
-| Overflowing and widening arithmetic (`Intrinsic::Wide`) | written | yes | no |
-| Funnel shifts of 8 to 64 bits, `Select`, `Transmute`, `Repeat` | written | yes | no |
-| Generic functions, by one copy for each list of type arguments | written | yes | no |
-| `dyn`: method calls, `IsSame` and `WithWitness` through tables that list every witness of the program | written | yes | no |
-| `dyn`: sizes, alignments, constants and parts read from a table | written | yes | no |
-| Page mapping on `memory.grow` (a block is reused only if it is the last one mapped) | written | yes | no |
-| `Abort` as the `rattle.abort` import, stack overflow as an abort | written | yes | no |
-| System calls as imports | written | `write`, `read`, `clock_gettime`, `nanosleep`, `getrandom` | no |
-| Atomics, as plain loads and stores for the one thread | written | yes | no |
-| Threads: `Spawn` answers that no thread started, a `Wait` with no timeout that would block traps | written | no | no |
-| SIMD (`Statement::Vector`), as scalar code over the lanes: `EachLane`, `AllOnesIf`, `LaneIndices`, `Select`, `Fold`, `GetLane`, `SetLane`, the shuffles, `ToBools`, `ToBitmask`, arrays, masked loads and stores | written | yes, except `Gather`, `Scatter` and `Reinterpret` | no |
+| Locals, `Cond`, `Switch`, `Block`, `Loop`, `Exit`, `Return` | written | yes | yes |
+| Calls, calls through a function pointer | written | yes | yes |
+| Structs, enums, arrays through linear memory with upstream's layouts (`Construct`, `Extract`, `VariantOf`, places, `Load`, `Store`) | written | yes | yes |
+| `WithStorage`, `AddressOf`, pointer intrinsics | written | yes | yes, `Addr` and `WithAddr`; `Offset` and `Distance` no |
+| Statics, thread-locals (one block each, for the one thread) and constant data | written | yes | yes |
+| Arguments and environment variables, written by the host before the program starts | written | yes | yes, by the game |
+| Bulk copies, fills and comparisons of bytes | written | yes | yes |
+| Overflowing and widening arithmetic (`Intrinsic::Wide`) | written | yes | yes |
+| `Select`, `Transmute`, `Repeat` | written | yes | yes |
+| Funnel shifts of 8 to 64 bits | written | yes | no |
+| Generic functions, by one copy for each list of type arguments | written | yes | yes |
+| `dyn`: method calls through tables that list every witness of the program | written | yes | yes |
+| `dyn`: `IsSame` and `WithWitness` | written | yes | no |
+| `dyn`: sizes and alignments read from a table | written | yes | yes |
+| `dyn`: constants and parts read from a table (`ReadConstant`) | written | yes | no |
+| Page mapping on `memory.grow` (a block is reused only if it is the last one mapped) | written | yes | yes |
+| `Abort` as the `rattle.abort` import, stack overflow as an abort | written | yes | yes |
+| System calls as imports | written | `write`, `read`, `clock_gettime`, `nanosleep`, `getrandom` | `write`, `read`, `clock_gettime`, `nanosleep`, `exit_group` |
+| Atomics, as plain loads and stores for the one thread | written | yes | yes |
+| Threads: `Spawn` answers that no thread started, a `Wait` with no timeout that would block traps | written | no | a program that starts a thread aborts |
+| SIMD (`Statement::Vector`), as scalar code over the lanes: `EachLane`, `AllOnesIf`, `Select`, `ToBitmask`, arrays | written | yes | yes |
+| SIMD: `LaneIndices`, `Fold`, `GetLane`, `SetLane`, the shuffles, `ToBools`, masked loads and stores | written | yes | no |
+| SIMD: `Gather`, `Scatter`, `Reinterpret` | written | no | no |
 | SIMD: the SHA-256 operations | trap | yes | no |
-| Coroutines (`Entry::Resume`) | trap | no | no |
+| Coroutines (`Entry::Resume`) | trap | no | two programs stop at the trap |
 | Foreign functions (`IndirectC`, `CFunctionPointer`) | trap | no | no |
 
 The JS host provides `write`, `read`, `report`, `clock_gettime`, `nanosleep`, `clock_nanosleep`, `poll`,
@@ -63,7 +77,7 @@ imports returns `-ENOSYS` and is named once on standard error. Files and sockets
 
 ## Build and try
 
-Today, on a machine with a Rust toolchain, Node 20 or later and
+**The tests that need no Rattle compiler.** On a machine with a Rust toolchain, Node 20 or later and
 [wasm-tools](https://github.com/bytecodealliance/wasm-tools):
 
 ```
@@ -77,8 +91,23 @@ wat2wasm tests/abi/hello.wat -o /tmp/hello.wasm
 node host/node.mjs /tmp/hello.wasm
 ```
 
-The page runs a module in a worker and draws its terminal output on a canvas. It needs cross-origin
-isolation, which the small server here provides:
+**Compiling a Rattle program.** This needs an upstream tree in which `bootstrap.sh` has finished (x86-64
+Linux, hours), since the tool links against six of upstream's crates and reads the files of its compiler.
+With `TREE` the folder `rattle/` of that tree:
+
+```
+export TREE=/path/to/rattle/rattle STAGE=$TREE/build/stage5 RATTLE=$TREE/build/rattle
+scripts/build-with-rattle.sh out                  # out/rattle-wasm, in under half a second
+scripts/mir.sh out library                        # out/core.rtm ... out/std.rtm, in two seconds
+scripts/mir.sh out hello hello.rs                 # out/hello.rtm
+out/rattle-wasm --crate-name hello --output hello.wasm out/{core,os,access,global,alloc,heap,std,hello}.rtm
+node host/node.mjs hello.wasm
+```
+
+[docs/BUILDING.md](docs/BUILDING.md) has the details, a program of several crates, and the game.
+
+**In a browser.** The page runs a module in a worker and draws its terminal output on a canvas. It needs
+cross-origin isolation, which the small server here provides:
 
 ```
 node host/serve.mjs            # then open http://127.0.0.1:8377/web/?wasm=PATH&cols=80&rows=24
@@ -86,9 +115,6 @@ node host/serve.mjs            # then open http://127.0.0.1:8377/web/?wasm=PATH&
 npm install && npx playwright install chromium
 npm run test:browser
 ```
-
-Building with the Rattle compiler, and compiling a Rattle program, are described in
-[docs/BUILDING.md](docs/BUILDING.md). Those steps have not been run yet.
 
 ## Where things are
 
@@ -98,10 +124,12 @@ Building with the Rattle compiler, and compiling a Rattle program, are described
 | `shim/` | Stand-ins for upstream's `base`, `limits`, `mir` and `layout` crates, for cargo only |
 | `host/` | The JS host: the imports, a Node runner, a worker, a canvas terminal, a server that sets the isolation headers |
 | `web/` | The page |
-| `scripts/` | Building the tool with Rattle, writing a program's MIR, and differential runs; none has been run yet |
-| `tests/` | Tests that build MIR by hand; `tests/abi/` has hand-written modules for the host; `tests/browser/` drives the page |
+| `scripts/` | Building the tool with Rattle, writing a program's MIR, differential runs against the interpreter, `wasm-opt` |
+| `tests/` | Tests that build MIR by hand; `tests/rattle/` has Rattle programs for differential runs; `tests/abi/` has hand-written modules for the host; `tests/browser/` drives the page |
 | `docs/DESIGN.md` | The shape of the project, the ABI, the memory model, control flow, generics, system calls |
-| `docs/TESTING.md` | The tests that exist and the plan for differential tests against upstream's interpreter |
+| `docs/TESTING.md` | The tests that exist, and the results of the differential runs against upstream's interpreter |
+| `docs/census.tsv` | Each MIR construct lowered in a program that ran right: times lowered, number of programs |
+| `docs/BUILDING.md` | Building the tool and compiling programs with it, with the times measured |
 | `CONTRIBUTING.md` | How to change the code and what a change needs |
 
 Open tasks are in the [issues](../../issues).

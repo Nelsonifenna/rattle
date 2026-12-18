@@ -28,6 +28,7 @@ impl<'p> Compiler<'p> {
     }
 
     fn statement(&mut self, statement: &Statement<'_>) -> Lower<()> {
+        self.count_statement(statement);
         match statement {
             Statement::Assign(target, rvalue) => self.assign(*target, rvalue),
             Statement::Store(place, source) => {

@@ -575,3 +575,21 @@ fn counts_the_bits_of_128() {
     check("trailing_zeros_128_none", &[U128, U8], count(UnaryOp::TrailingZeros, 0), 128);
     check("count_ones_128", &[U128, U8], count(UnaryOp::CountOnes, (0xffu128 << 64) | 0x0f), 12);
 }
+
+#[test]
+fn saturates_a_signed_product_of_64_bits() {
+    let product = |a: u64, b: u64, shift: u64| {
+        move |body: &mut BodyBuf| push![body;
+            Statement::Assign(0, Rvalue::Binary(BinaryOp::Mul(Mode::Saturating), I64, c(I64, a), c(I64, b))),
+            Statement::Assign(0, Rvalue::Binary(BinaryOp::Shr(Mode::Wrapping), I64, l(0), c(I64, shift))),
+            Statement::Assign(1, Rvalue::TruncatingCast(I64, U8, l(0))),
+            Statement::Return(l(1)),
+        ]
+    };
+    check("saturating_mul_i64_most", &[I64, U8], product(1 << 62, 4, 56), 127);
+    check("saturating_mul_i64_least", &[I64, U8], product(1 << 62, (-4i64) as u64, 56), 128);
+    check("saturating_mul_i64_both_negative", &[I64, U8], product((-(1i64 << 40)) as u64, (-(1i64 << 40)) as u64, 56), 127);
+    check("saturating_mul_i64_fits", &[I64, U8], product((-7i64) as u64, 6, 0), 214);
+    check("saturating_mul_i64_edge", &[I64, U8], product(1 << 63, 1, 56), 128);
+    check("saturating_mul_i64_least_by_minus_one", &[I64, U8], product(1 << 63, u64::MAX, 56), 127);
+}

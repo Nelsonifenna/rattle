@@ -10,8 +10,14 @@ to test the change and how large it is. Comment on an issue when you start, so t
   buffers of the `mir` crate (`BodyBuf`, `TermBuf`, `ArmBuf`), as upstream's own tests do, and checks what the
   module does when it runs. `tests/support/mod.rs` has the helpers.
 - The support matrix in `README.md` stays true. A row says "yes" under "Host test" only if a test runs that
-  construct, and under "Real compiler" only if a program compiled by Rattle ran it.
+  construct, and under "Real program" only if `docs/census.tsv` has it, which `scripts/differential.sh`
+  writes from the programs that came out the same as the interpreter.
 - No claim in a document that was not checked by running something. Say what was run.
+
+If you have a built upstream tree (`docs/BUILDING.md`), also build the tool with Rattle and rerun the
+differential tests (`docs/TESTING.md`). The build takes half a second and the tests 40 seconds. A change
+that only cargo has compiled is welcome too: say so in the pull request, and someone with a tree will run
+the rest.
 
 ## The source is read by two compilers
 
@@ -19,11 +25,13 @@ to test the change and how large it is. Comment on an issue when you start, so t
 stand-ins in `shim/`. Write the subset both accept:
 
 - No closures, no trait objects, no iterator adaptors. Loops are `while` loops or `for` over a `List`, a
-  `Body` or a slice.
+  `Body` or a slice. Rattle accepts more than this (the programs in `tests/rattle/` use all three), but
+  this is the subset that the whole of `src/` is written in and that Rattle compiled without a change.
 - `Vec`, `HashMap`, `String`, `format!`, `Option`, `Result` and `match`.
 - Upstream's MIR types do not implement `Clone` (only `List`, `Body` and `Constants` do), so take them by
   reference.
-- Use only functions of `mir`, `layout`, `base` and `limits` that upstream has. If the stand-in lacks one,
+- In the generator use only functions of `mir`, `layout`, `base` and `limits` that upstream has. `src/main.rs`
+  is compiled by Rattle alone and also uses `encoding` and `file_header`. If the stand-in lacks one,
   add it to `shim/` with upstream's signature.
 
 A lowering that cannot handle a construct returns `Err` with a short reason. The statement then compiles to

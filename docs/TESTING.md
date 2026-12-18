@@ -20,31 +20,76 @@ down by hand.
 headless Chromium with the hand-written modules and checks the text on the terminal, the colour of a cell
 and of a pixel of the canvas, a `poll` that times out, keys, and the exit status.
 
-## The plan for differential tests
+**Rattle programs** (`tests/rattle/NAME/main.rs`). Small programs in Rattle's Rust dialect, each about one
+part of the support matrix. They are compiled by Rattle and compared with upstream's interpreter by
+`scripts/differential.sh`, below. They need a built upstream tree.
 
-Not run yet: it needs a built `rattle`.
+**The game in the page** (`tests/browser/game.test.mjs`). Skipped unless `target/web/lanternwold.wasm`
+exists; [BUILDING.md](BUILDING.md) says how to make it.
 
-For each program P in upstream's `tests/first_programs` (26 programs, each with an `expected.txt`) and the
-simple ones in `tests/programs`:
+## Differential tests against the interpreter
 
-1. Write MIR for the library crates once, and for P: `rattle mir` for each crate, as in upstream's
-   `bootstrap/steps.sh`.
-2. Reference: `rattle interpret` on those files, keeping standard output and the outcome.
-3. Second reference: the x86-64 executable from `rattle build`, keeping standard output and the exit status.
-4. Subject: `rattle-wasm` on the same files, then `node host/node.mjs`, keeping the same.
-5. Compare standard output byte for byte, and the status. A panic is status 132 from the executable and
-   from the Node runner.
+Upstream's interpreter (`rattle interpret`) reads the same MIR files as this tool and is the definition of
+what a program does. `scripts/differential.sh WORK PROGRAM_DIR...` does this for each program:
 
-A difference between 2 and 3 is upstream's business. A difference between 2 and 4 is a bug here.
-`scripts/differential.sh` does steps 1, 2, 4 and 5 and prints one line for each program: its name and
-`same`, `differs`, `trapped: REASON` or `did not compile: REASON`. It has been checked for syntax only.
-Step 3 is not in it yet.
+1. Writes MIR for the library crates once, and for the program, with `rattle mir`.
+2. Runs `rattle interpret` on those files, keeping standard output and the outcome.
+3. Runs `rattle-wasm` on the same files, then `node host/node.mjs` with an empty standard input.
+4. Compares standard output byte for byte, and the status: the value that `main` returns, or 132 for an
+   abort.
 
-None of the 26 first programs reads standard input, arguments or files, and six end in a panic, which
-covers the abort path. Programs that print addresses or times cannot be compared and are skipped by name.
+It prints one line for each program: `same`, `differs`, `trapped: REASON` (the program ran into a statement
+that was compiled to a trap), `did not compile: REASON`, `no MIR: REASON` or `no root file`. It also merges
+the census of the programs that came out the same into `WORK/census.tsv`.
 
-The build report of each program is also kept. A statement compiled to a trap is not a failure by itself,
-but a program that runs into one is counted as one.
+```
+export TREE=... STAGE=... RATTLE=... TOOL=out/rattle-wasm       # as in BUILDING.md
+scripts/differential.sh work/first $TREE/tests/first_programs/*/
+scripts/differential.sh work/programs $TREE/tests/programs/*/
+scripts/differential.sh work/own tests/rattle/*/
+```
+
+Results on 18 December 2026, at the commit that added this section; the three runs take 40 seconds:
+
+| Programs | Same | Not the same |
+|---|---|---|
+| upstream's `tests/first_programs` | 26 of 26, six of them ending in a panic; each also equals its `expected.txt` | none |
+| `tests/rattle` | 9 of 9, one ending in a panic and one in a stack overflow | none |
+| upstream's `tests/programs` | 16 of 58: `allowing`, `asm_identity`, `assembly`, `cat`, `ended`, `head`, `hello`, `importing`, `linear`, `macros`, `operations`, `reports`, `showing`, `steps`, `text`, `triples` | 42, listed below |
+
+The 42 of `tests/programs`:
+
+| Outcome | Programs | Why |
+|---|---|---|
+| aborts where the interpreter returns | `cells`, `counter`, `dekker`, `endless`, `forks`, `local`, `migrating`, `printers`, `tied` | They start threads. `Spawn` answers that no thread started, and the library aborts |
+| the host has no such system call | `cp`, `reopen`, `replace`, `save` | They open files. The interpreter cannot run them either |
+| trapped | `blocks`, `cancel` | Coroutines |
+| no MIR | `assuming`, `bare`, `boxes`, `chosen`, `noting`, `quadratic`, `writers` | They use a second crate that the script does not build |
+| no root file | `allocator`, `by_hand`, `destructors`, `families`, `feeding`, `impl_trait`, `inputs`, `keyed`, `later`, `lending`, `levels`, `linux`, `mutex`, `orders`, `owner`, `queue`, `separate`, `set`, `shapes`, `vec` | The folder holds several programs or variants, and the script looks for one root |
+
+One bug of the generator was found by a program and fixed with a test: `tests/rattle/integers` showed that
+a saturating product of signed 64-bit integers was refused. Upstream's programs found none. Before any
+program was compiled, two reviews of the lowering against the interpreter's source had found four wrong
+values (saturating signed division and absolute value of the least integer, bit counts of 128-bit integers,
+the alignment of frames that hold 32- or 64-byte vectors).
+
+What these runs do not cover:
+
+- The executable that upstream's own backend makes is not compared. A difference between it and the
+  interpreter would be upstream's business.
+- No program here reads arguments, the environment, the clock or random bytes, since the interpreter's
+  answers to those cannot be compared. The game reads all but random bytes.
+- [census.tsv](census.tsv) lists what was lowered in the 52 programs that ran right (51 here and the game):
+  construct, times lowered, number of programs. A construct that is not in it has been run only by the
+  host tests, with the generator built by cargo.
+
+## The game as a test
+
+`lanternwold --hashes --script reel --size 64x36 --samples 1 --threads 1` renders 449 frames of a fixed
+flight and prints a hash of each and of all. The game's repository pins the last line,
+`frames 449 combined 7d14545183a052c7`, for its builds by rustc on two platforms, and the module made here
+prints the same line under Node. That run does floating-point rendering, hashing, formatting and
+allocation for five seconds, and no thread, file or clock takes part in it.
 
 ## Optimized modules
 

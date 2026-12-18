@@ -195,6 +195,7 @@ pub struct Compiler<'p> {
     pub cells_done: Vec<bool>,
     pub runtime: Runtime,
     pub unsupported: Vec<Unsupported>,
+    pub census: HashMap<String, u32>,
     pub f: Func,
 }
 
@@ -237,6 +238,7 @@ impl<'p> Compiler<'p> {
                 start: 0,
             },
             unsupported: Vec::new(),
+            census: HashMap::new(),
             f: Func::new(),
         }
     }

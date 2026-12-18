@@ -1,5 +1,6 @@
 mod call;
 mod casts;
+mod census;
 mod classes;
 mod compiler;
 mod driver;
@@ -28,7 +29,7 @@ use mir::{PackedDeclaration, PackedFunction};
 use std::io::Write;
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: rattle-wasm --crate-name NAME --output FILE.wasm MIR...";
+const USAGE: &str = "usage: rattle-wasm --crate-name NAME --output FILE.wasm [--census FILE] MIR...";
 
 struct Unit {
     functions: Vec<(ItemId, Name, PackedFunction)>,
@@ -55,18 +56,21 @@ fn run() -> Result<(), String> {
     }
     let mut crate_name = String::new();
     let mut output = String::new();
+    let mut census = String::new();
     let mut inputs: Vec<String> = Vec::new();
     let mut at = 0;
     while at < words.len() {
         let word = words[at].as_str();
-        if word == "--crate-name" || word == "--output" {
+        if word == "--crate-name" || word == "--output" || word == "--census" {
             if at + 1 >= words.len() {
                 return Err(String::from(USAGE));
             }
             if word == "--crate-name" {
                 crate_name = words[at + 1].clone();
-            } else {
+            } else if word == "--output" {
                 output = words[at + 1].clone();
+            } else {
+                census = words[at + 1].clone();
             }
             at += 2;
         } else {
@@ -115,6 +119,12 @@ fn run() -> Result<(), String> {
     };
     let text = report::summary(&compiler, &output_module);
     let _ = std::io::stderr().write_all(text.as_bytes());
+    if !census.is_empty() {
+        let counts = report::census(&compiler);
+        if std::fs::write(census.as_str(), counts.as_bytes()).is_err() {
+            return Err(format!("error: can't write {}", census));
+        }
+    }
     match std::fs::write(output.as_str(), output_module.wasm.as_slice()) {
         Ok(()) => Ok(()),
         Err(_) => Err(format!("error: can't write {}", output)),

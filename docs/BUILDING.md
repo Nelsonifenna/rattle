@@ -1,44 +1,108 @@
 # Building with the Rattle compiler
 
-Not run yet. This page is the plan, and it will be replaced by the commands that worked.
+Everything on this page was run on 18 December 2026 on x86-64 Linux (Ubuntu 24.04), with the compiler that
+upstream's `bootstrap.sh` leaves in `build/rattle` and the files it leaves in `build/stage5`.
 
-rattle-wasm is one Rattle crate in the Rust dialect: `src/lib.rs` and its modules, with `src/main.rs` as the
-entry of the command-line tool. It needs a built upstream tree, because it links against the object files
-of upstream's own crates:
+## What the tool is built from
+
+rattle-wasm is one Rattle crate in the Rust dialect: the modules in `src/`, with `src/main.rs` as the entry
+of the command-line tool. Besides the library it uses six of upstream's crates, and links against their
+object files and those of the crates below them:
 
 | Crate | Why |
 |---|---|
-| `cli` | `disk::read_with_limits` reads a `.rtm` file |
-| `codegen` | `Unit`, what a `.rtm` file holds |
-| `mir_library` | `Foreign`, the other half of a `.rtm` file |
-| `mir`, `layout`, `base`, `limits` | MIR and the layouts |
+| `mir` | MIR |
+| `layout` | Sizes, alignments, fields, tags |
+| `base`, `limits` | Item ids, names, the limits that a MIR file carries |
+| `encoding` | Decoding a MIR file |
+| `file_header` | The first line of a MIR file |
 | `core`, `os`, `access`, `heap`, `global`, `alloc`, `std` | The library |
 
-The steps follow the `compile` function of upstream's `bootstrap/steps.sh`, with STAGE a stage directory of
-a finished bootstrap:
+That closure is 16 crates. It leaves out upstream's `cli`, `codegen` and `mir_library`, whose own closure is
+most of the compiler: `src/main.rs` splits the header and the limits of a MIR file itself and decodes the
+unit with `encoding`. It does not check the hash of the compiler's sources in the header, so a file from
+another version of the compiler is reported as damaged, or read wrongly if its format happens to decode.
+Build the tool from the same upstream tree as the `rattle` whose files it reads.
 
-1. `rattle interface` and `rattle codegen-interface` on the crate, naming each dependency's `.interface`
-   and `.codegen-interface` from STAGE.
-2. `rattle object --baseline` on the crate.
-3. `rattle link --unproved` with the crate's object and the objects of its dependency closure from STAGE.
-
-The tool must be built from the same source tree as the `rattle` whose `.rtm` files it reads: the header of
-a file carries a hash of the sources.
-
-To compile a program: `rattle mir` for every crate of the program and of the library, then
-`rattle-wasm --crate-name NAME --output program.wasm FILE.rtm ...`, where NAME is the crate that has `main`.
-
-The scripts in `scripts/` are these steps written down. They have been checked for syntax only, and take the
-upstream source tree as `TREE` and the stage directory as `STAGE`:
+## Building the tool
 
 ```
-TREE=... STAGE=... scripts/build-with-rattle.sh OUT       # OUT/rattle-wasm
-TREE=... STAGE=... scripts/mir.sh OUT library             # OUT/core.rtm ... OUT/std.rtm
-TREE=... STAGE=... scripts/mir.sh OUT hello hello.rt      # OUT/hello.rtm, and its interfaces
-OUT/rattle-wasm --crate-name hello --output hello.wasm OUT/{core,os,access,global,alloc,heap,std,hello}.rtm
+export TREE=/path/to/rattle/rattle      # the folder that has compiler/, library/ and build/
+export STAGE=$TREE/build/stage5         # NAME.interface, NAME.codegen-interface, NAME.object
+export RATTLE=$TREE/build/rattle
+scripts/build-with-rattle.sh out        # out/rattle-wasm
+```
+
+The script runs `rattle interface`, `rattle codegen-interface` and `rattle object --baseline` on
+`src/main.rs`, then `rattle link --unproved` with the crate's object and the 16 objects of the closure, which
+it finds through the `BUILD.bazel` files in `TREE`. No source of the tool had to change for Rattle.
+
+Measured on one machine (AMD EPYC 7B13), each the middle of three runs:
+
+| Step | Time |
+|---|---|
+| `scripts/build-with-rattle.sh` (8,000 lines) | 0.39 s |
+| `scripts/mir.sh out library`, once for a compiler | 1.9 s |
+| MIR of the game's three crates | 0.46 s |
+| `rattle-wasm` on the game and the library | 0.20 s |
+| The game's 449 pinned frames under Node | 5.1 s |
+
+So the loop after a change to the generator is under a second to a new module of the game, and about
+40 seconds to rerun every differential test in [TESTING.md](TESTING.md).
+
+An earlier compiler of the bootstrap works too: stage 2's `rattle` with the library files that stage 1
+wrote compiled and ran the first program here, at 75 seconds for the library's MIR.
+
+## Compiling a program
+
+```
+scripts/mir.sh out library                        # out/core.rtm ... out/std.rtm
+scripts/mir.sh out hello hello.rs                 # out/hello.rtm, and its interfaces
+out/rattle-wasm --crate-name hello --output hello.wasm out/{core,os,access,global,alloc,heap,std,hello}.rtm
 node host/node.mjs hello.wasm
 ```
 
+`rattle-wasm` prints a report on standard error: the size, the number of functions, the system calls that
+the module imports, and each statement that it compiled to a trap. `--census FILE` also writes how many
+times each kind of MIR construct was lowered.
+
 A program of several crates is written crate by crate, each after the crates it uses, which are named
-after its root: `scripts/mir.sh OUT app app/src/main.rs helper`. `EDITION=2024` sets the edition of a
-crate's `.rs` files.
+after its root. The crate named by `--crate-name` is the one that has `main`:
+
+```
+scripts/mir.sh out helper helper/src/lib.rs
+scripts/mir.sh out app app/src/main.rs helper
+out/rattle-wasm --crate-name app --output app.wasm out/{core,os,access,global,alloc,heap,std,helper,app}.rtm
+```
+
+## The game
+
+[lanternwold](https://github.com/mikamika06/lanternwold) at commit `b640ea0`, with no change to its source:
+
+```
+git clone https://github.com/mikamika06/lanternwold game
+scripts/mir.sh out halfblock game/halfblock/src/lib.rs
+scripts/mir.sh out wold game/wold/src/lib.rs halfblock
+scripts/mir.sh out lanternwold game/lanternwold/src/main.rs halfblock wold
+out/rattle-wasm --crate-name lanternwold --output lanternwold.wasm \
+  out/{core,os,access,global,alloc,heap,std,halfblock,wold,lanternwold}.rtm
+```
+
+The module is 849 KB and no statement in it is a trap. What was run:
+
+```
+node host/node.mjs lanternwold.wasm --hashes --script reel --size 64x36 --samples 1 --threads 1 | tail -1
+# frames 449 combined 7d14545183a052c7      the value pinned in the game's docs/INTERFACES.md
+
+printf 'wwwwe' | node host/node.mjs --nowait lanternwold.wasm --single --raw --size 64x36 --frames 20 | wc -c
+# 184640                                    20 frames of 16 + 64 x 36 x 4 bytes
+
+node host/serve.mjs
+# http://127.0.0.1:8377/web/?wasm=../lanternwold.wasm&arg=--single&stdin=nowait&cols=120&rows=40&font=14
+```
+
+The game has to run with `--single`: its other mode starts threads. `stdin=nowait` (and `--nowait` under
+Node) makes a read of standard input with nothing waiting return 0 at once, which that mode expects. In
+headless Chromium on an Apple M4 Max the page showed 27 frames a second at 120 by 40 cells, moved the view on
+`w` and the left arrow, and ended with status 0 on Escape. `tests/browser/game.test.mjs` repeats that when
+`target/web/lanternwold.wasm` exists.

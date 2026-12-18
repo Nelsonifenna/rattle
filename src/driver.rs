@@ -56,6 +56,7 @@ impl<'p> Compiler<'p> {
         self.thread_locals = HashMap::new();
         self.messages = HashMap::new();
         self.unsupported = Vec::new();
+        self.census = HashMap::new();
         self.changed = false;
         self.witness_count = self.carried.witnesses.len() as u32;
         self.key_count = self.carried.keys.len() as u32;

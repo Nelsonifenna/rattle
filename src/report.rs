@@ -30,3 +30,20 @@ pub fn summary(compiler: &Compiler<'_>, output: &Output) -> String {
     }
     text
 }
+
+pub fn census(compiler: &Compiler<'_>) -> String {
+    let mut names: Vec<&String> = Vec::new();
+    for name in compiler.census.keys() {
+        names.push(name);
+    }
+    names.sort();
+    let mut text = String::new();
+    for name in names {
+        let count = match compiler.census.get(name) {
+            Some(count) => *count,
+            None => 0,
+        };
+        text.push_str(&format!("{}\t{}\n", name, count));
+    }
+    text
+}

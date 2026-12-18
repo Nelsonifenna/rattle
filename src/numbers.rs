@@ -574,7 +574,29 @@ impl<'p> Compiler<'p> {
                 self.f.code.op(op::I64_LT_S);
                 self.f.code.select();
             }
-            _ => return no("a saturating product of 64-bit signed integers"),
+            _ => {
+                let high = self.temp(ValType::I64);
+                self.push_high(a, b, true);
+                self.f.code.local_set(high);
+                self.f.code.local_get(a);
+                self.f.code.local_get(b);
+                self.f.code.op(op::I64_MUL);
+                self.f.code.local_set(r);
+                self.f.code.local_get(a);
+                self.f.code.local_get(b);
+                self.f.code.op(op::I64_XOR);
+                self.f.code.i64_const(63);
+                self.f.code.op(op::I64_SHR_S);
+                self.f.code.i64_const(i64::MAX);
+                self.f.code.op(op::I64_XOR);
+                self.f.code.local_get(r);
+                self.f.code.local_get(high);
+                self.f.code.local_get(r);
+                self.f.code.i64_const(63);
+                self.f.code.op(op::I64_SHR_S);
+                self.f.code.op(op::I64_NE);
+                self.f.code.select();
+            }
         }
         Ok(())
     }
