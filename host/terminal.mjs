@@ -25,11 +25,14 @@ export class Terminal {
     this.family = options.family ?? 'Menlo, Consolas, "DejaVu Sans Mono", monospace';
     this.defaultFg = 0xd4d4d4;
     this.defaultBg = 0x101014;
-    this.decoder = new TextDecoder('utf-8');
     this.reply = options.reply ?? (() => {});
     this.keyFlags = [];
     this.state = 0;
-    this.parameters = '';
+    this.prefix = 0;
+    this.numbers = new Int32Array(24);
+    this.filled = 0;
+    this.need = 0;
+    this.code = 0;
     this.resize(columns, rows);
     this.scheduled = false;
   }
@@ -78,8 +81,56 @@ export class Terminal {
   }
 
   write(bytes) {
-    const text = this.decoder.decode(bytes, { stream: true });
-    for (const symbol of text) this.feed(symbol);
+    const count = bytes.length;
+    for (let index = 0; index < count; index += 1) {
+      const byte = bytes[index];
+      if (this.state === 0) {
+        if (this.need > 0) {
+          if ((byte & 0xc0) === 0x80) {
+            this.code = (this.code << 6) | (byte & 0x3f);
+            this.need -= 1;
+            if (this.need === 0) this.print(this.code);
+            continue;
+          }
+          this.need = 0;
+        }
+        if (byte >= 0x20 && byte < 0x80) this.print(byte);
+        else if (byte === 0x1b) this.state = 1;
+        else if (byte < 0x20) this.c0(byte);
+        else if (byte >= 0xf0) {
+          this.code = byte & 0x07;
+          this.need = 3;
+        } else if (byte >= 0xe0) {
+          this.code = byte & 0x0f;
+          this.need = 2;
+        } else if (byte >= 0xc0) {
+          this.code = byte & 0x1f;
+          this.need = 1;
+        }
+      } else if (this.state === 1) {
+        if (byte === 0x5b) {
+          this.state = 2;
+          this.prefix = 0;
+          this.filled = 0;
+          this.numbers[0] = -1;
+        } else {
+          this.state = 0;
+        }
+      } else if (byte >= 0x30 && byte <= 0x39) {
+        const now = this.numbers[this.filled];
+        this.numbers[this.filled] = (now < 0 ? 0 : now * 10) + (byte - 0x30);
+      } else if (byte === 0x3b || byte === 0x3a) {
+        if (this.filled < this.numbers.length - 1) this.filled += 1;
+        this.numbers[this.filled] = -1;
+      } else if (byte >= 0x3c && byte <= 0x3f) {
+        this.prefix = byte;
+      } else if (byte >= 0x40 && byte <= 0x7e) {
+        this.state = 0;
+        this.control(byte, this.filled + 1);
+      } else if (byte === 0x1b) {
+        this.state = 1;
+      }
+    }
     this.schedule();
   }
 
@@ -122,29 +173,8 @@ export class Terminal {
     }
   }
 
-  feed(symbol) {
-    const code = symbol.codePointAt(0);
-    if (this.state === 1) {
-      if (symbol === '[') {
-        this.state = 2;
-        this.parameters = '';
-      } else {
-        this.state = 0;
-      }
-      return;
-    }
-    if (this.state === 2) {
-      if (code >= 0x40 && code <= 0x7e) {
-        this.state = 0;
-        this.control(symbol, this.parameters);
-      } else {
-        this.parameters += symbol;
-      }
-      return;
-    }
-    if (code === 0x1b) {
-      this.state = 1;
-    } else if (code === 0x0a) {
+  c0(code) {
+    if (code === 0x0a) {
       this.x = 0;
       this.newline();
     } else if (code === 0x0d) {
@@ -153,16 +183,18 @@ export class Terminal {
       if (this.x > 0) this.x -= 1;
     } else if (code === 0x09) {
       this.x = Math.min(this.columns - 1, (Math.floor(this.x / 8) + 1) * 8);
-    } else if (code >= 0x20) {
-      if (this.x >= this.columns) {
-        this.x = 0;
-        this.newline();
-      }
-      const fg = this.inverse ? this.bg : this.fg;
-      const bg = this.inverse ? this.fg : this.bg;
-      this.put(this.y * this.columns + this.x, code, fg, bg);
-      this.x += 1;
     }
+  }
+
+  print(code) {
+    if (this.x >= this.columns) {
+      this.x = 0;
+      this.newline();
+    }
+    const fg = this.inverse ? this.bg : this.fg;
+    const bg = this.inverse ? this.fg : this.bg;
+    this.put(this.y * this.columns + this.x, code, fg, bg);
+    this.x += 1;
   }
 
   erase(from, to) {
@@ -173,66 +205,66 @@ export class Terminal {
     return this.keyFlags.length > 0 ? this.keyFlags[this.keyFlags.length - 1] : 0;
   }
 
-  control(final, parameters) {
-    if (final === 'u' && parameters.startsWith('>')) {
-      this.keyFlags.push(Number(parameters.slice(1)) || 0);
-      return;
-    }
-    if (final === 'u' && parameters.startsWith('<')) {
-      let count = Number(parameters.slice(1)) || 1;
-      while (count > 0 && this.keyFlags.length > 0) {
-        this.keyFlags.pop();
-        count -= 1;
+  control(final, count) {
+    const numbers = this.numbers;
+    const first = numbers[0];
+    if (this.prefix !== 0) {
+      if (final !== 0x75) return;
+      if (this.prefix === 0x3e) {
+        this.keyFlags.push(first < 0 ? 0 : first);
+      } else if (this.prefix === 0x3c) {
+        let pops = first < 1 ? 1 : first;
+        while (pops > 0 && this.keyFlags.length > 0) {
+          this.keyFlags.pop();
+          pops -= 1;
+        }
+      } else if (this.prefix === 0x3f) {
+        this.reply(`\x1b[?${this.keyMode()}u`);
       }
       return;
     }
-    if (final === 'u' && parameters === '?') {
-      this.reply(`\x1b[?${this.keyMode()}u`);
-      return;
-    }
-    if (parameters.startsWith('?') || parameters.startsWith('>') || parameters.startsWith('<')) return;
-    const numbers = parameters.split(';').map((part) => (part === '' ? null : Number(part)));
-    const first = numbers[0] ?? null;
-    const count = first === null || first === 0 ? 1 : first;
+    const amount = first < 1 ? 1 : first;
     const here = this.y * this.columns + this.x;
     switch (final) {
-      case 'H':
-      case 'f':
-        this.y = Math.min(this.rows - 1, Math.max(0, (numbers[0] ?? 1) - 1));
-        this.x = Math.min(this.columns - 1, Math.max(0, (numbers[1] ?? 1) - 1));
+      case 0x48:
+      case 0x66: {
+        const column = count > 1 && numbers[1] > 0 ? numbers[1] : 1;
+        this.y = Math.min(this.rows - 1, amount - 1);
+        this.x = Math.min(this.columns - 1, column - 1);
         break;
-      case 'A':
-        this.y = Math.max(0, this.y - count);
+      }
+      case 0x41:
+        this.y = Math.max(0, this.y - amount);
         break;
-      case 'B':
-        this.y = Math.min(this.rows - 1, this.y + count);
+      case 0x42:
+        this.y = Math.min(this.rows - 1, this.y + amount);
         break;
-      case 'C':
-        this.x = Math.min(this.columns - 1, this.x + count);
+      case 0x43:
+        this.x = Math.min(this.columns - 1, this.x + amount);
         break;
-      case 'D':
-        this.x = Math.max(0, this.x - count);
+      case 0x44:
+        this.x = Math.max(0, this.x - amount);
         break;
-      case 'G':
-        this.x = Math.min(this.columns - 1, Math.max(0, count - 1));
+      case 0x47:
+        this.x = Math.min(this.columns - 1, amount - 1);
         break;
-      case 'd':
-        this.y = Math.min(this.rows - 1, Math.max(0, count - 1));
+      case 0x64:
+        this.y = Math.min(this.rows - 1, amount - 1);
         break;
-      case 'J':
+      case 0x4a:
         if (first === 2 || first === 3) this.erase(0, this.columns * this.rows);
         else if (first === 1) this.erase(0, here + 1);
         else this.erase(here, this.columns * this.rows);
         break;
-      case 'K':
+      case 0x4b:
         if (first === 2) this.erase(this.y * this.columns, (this.y + 1) * this.columns);
         else if (first === 1) this.erase(this.y * this.columns, here + 1);
         else this.erase(here, (this.y + 1) * this.columns);
         break;
-      case 'm':
-        this.style(numbers);
+      case 0x6d:
+        this.style(numbers, count);
         break;
-      case 'n':
+      case 0x6e:
         if (first === 6) this.reply(`\x1b[${this.y + 1};${Math.min(this.x, this.columns - 1) + 1}R`);
         else if (first === 5) this.reply('\x1b[0n');
         break;
@@ -241,9 +273,9 @@ export class Terminal {
     }
   }
 
-  style(numbers) {
-    for (let index = 0; index < numbers.length; index += 1) {
-      const number = numbers[index] ?? 0;
+  style(numbers, count) {
+    for (let index = 0; index < count; index += 1) {
+      const number = numbers[index] < 0 ? 0 : numbers[index];
       if (number === 0) {
         this.fg = this.defaultFg;
         this.bg = this.defaultBg;
@@ -265,15 +297,16 @@ export class Terminal {
       } else if (number === 49) {
         this.bg = this.defaultBg;
       } else if (number === 38 || number === 48) {
-        let color = null;
-        if (numbers[index + 1] === 5) {
-          color = indexed(numbers[index + 2] ?? 0);
+        const value = (offset) => (index + offset < count && numbers[index + offset] > 0 ? numbers[index + offset] : 0);
+        let color = -1;
+        if (value(1) === 5) {
+          color = indexed(value(2) & 255);
           index += 2;
-        } else if (numbers[index + 1] === 2) {
-          color = ((numbers[index + 2] ?? 0) << 16) | ((numbers[index + 3] ?? 0) << 8) | (numbers[index + 4] ?? 0);
+        } else if (value(1) === 2) {
+          color = ((value(2) & 255) << 16) | ((value(3) & 255) << 8) | (value(4) & 255);
           index += 4;
         }
-        if (color !== null) {
+        if (color >= 0) {
           if (number === 38) this.fg = color;
           else this.bg = color;
         }
