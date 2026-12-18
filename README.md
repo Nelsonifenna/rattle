@@ -58,7 +58,7 @@ marked "trap" compiles to a call of the `rattle.trap` import with a message, and
 
 The JS host provides `write`, `read`, `report`, `clock_gettime`, `nanosleep`, `clock_nanosleep`, `poll`,
 `ppoll`, `getrandom`, `exit_group`, `exit`, `ioctl_tiocgwinsz`, `ioctl_tcgets`, `ioctl_fionread`,
-`ioctl_fionbio`, `fcntl_getfl`, `sched_yield`, `getpid` and `gettid`. Any other system call that a program
+`ioctl_fionbio`, `fcntl_getfl`, `sched_yield`, `sched_getaffinity` (one processor), `getpid` and `gettid`. Any other system call that a program
 imports returns `-ENOSYS` and is named once on standard error. Files and sockets are not provided.
 
 ## Build and try

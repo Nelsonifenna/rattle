@@ -164,6 +164,13 @@ export function createHost(io, options = {}) {
     sched_yield() {
       return 0n;
     },
+    sched_getaffinity(pid, size, pointer) {
+      if (size < 8n) return -EINVAL;
+      const mask = bytes(pointer, 8n);
+      mask.fill(0);
+      mask[0] = 1;
+      return 8n;
+    },
     getpid() {
       return 1n;
     },
