@@ -208,6 +208,14 @@ compiled to `rattle.trap` with the function's name and the reason, and the rest 
 compiled as usual. The build prints every such statement. So a program that never runs an unsupported
 statement runs, and one that does stops with a message that names it.
 
+**Vectors.** Threads, files and sockets stay out of v0, but SIMD does not, because upstream's library
+reaches vector code from ordinary programs: searching a byte, checking that text is ASCII, comparing
+slices. `src/vector.rs` compiles every `Statement::Vector` except the SHA-256 ones to scalar code, one
+lane after another, with no `v128`. A vector is a value of class `Memory` with upstream's layout, lanes in
+order. For `EachLane` and `AllOnesIf` the operand vectors' locals stand for one lane each while the
+operation is lowered once for each lane by the same code that lowers it for scalars. Lanes of 128 bits
+work only in `EachLane`, and a constant vector as an operand is refused.
+
 ## 9. What follows upstream's baseline generator, and what does not
 
 No source text was copied. These parts of its structure were followed, from its README and from reading

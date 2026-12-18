@@ -14,6 +14,7 @@ mod runtime;
 mod rvalue;
 mod statement;
 mod statics;
+mod vector;
 mod wasm;
 mod wide;
 

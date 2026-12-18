@@ -34,7 +34,7 @@ impl<'p> Compiler<'p> {
                 let (to, _) = self.place(place)?;
                 self.move_operand(to, *source)
             }
-            Statement::Vector(_, _) => no("SIMD is outside v0"),
+            Statement::Vector(target, operation) => self.vector(*target, operation),
             Statement::Bulk(target, operation, operands) => {
                 self.bulk(*target, *operation, operands)
             }

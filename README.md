@@ -51,7 +51,8 @@ marked "trap" compiles to a call of the `rattle.trap` import with a message, and
 | System calls as imports | written | `write`, `read`, `clock_gettime`, `nanosleep`, `getrandom` | no |
 | Atomics, as plain loads and stores for the one thread | written | yes | no |
 | Threads: `Spawn` answers that no thread started, a `Wait` with no timeout that would block traps | written | no | no |
-| SIMD (`Statement::Vector`) | trap | yes | no |
+| SIMD (`Statement::Vector`), as scalar code over the lanes: `EachLane`, `AllOnesIf`, `LaneIndices`, `Select`, `Fold`, `GetLane`, `SetLane`, the shuffles, `ToBools`, `ToBitmask`, arrays, masked loads and stores | written | yes, except `Gather`, `Scatter` and `Reinterpret` | no |
+| SIMD: the SHA-256 operations | trap | yes | no |
 | Coroutines (`Entry::Resume`) | trap | no | no |
 | Foreign functions (`IndirectC`, `CFunctionPointer`) | trap | no | no |
 

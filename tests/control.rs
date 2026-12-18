@@ -223,12 +223,12 @@ fn turns_what_is_outside_v0_into_a_trap() {
     let mut case = Case::new("traps_on_vectors");
     let mut main = Fun::new(&[], U8, &[U32]);
     main.body
-        .push(&Statement::Vector(0, mir::VectorOp::LaneIndices));
+        .push(&Statement::Vector(0, mir::VectorOp::Sha256Schedule(c(U32, 0))));
     main.body.push(&Statement::Return(c(U8, 0)));
     case.add("main", main);
     let outcome = case.run();
     assert_eq!(outcome.status, 133);
-    assert!(outcome.stderr.contains("SIMD is outside v0"), "{}", outcome.stderr);
-    assert!(outcome.report.contains("main: SIMD is outside v0"));
+    assert!(outcome.stderr.contains("a SHA-256 schedule on vectors"), "{}", outcome.stderr);
+    assert!(outcome.report.contains("main: a SHA-256 schedule on vectors"));
     let _ = GenericArg::Known(0);
 }

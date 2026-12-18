@@ -14,5 +14,6 @@ pub mod runtime;
 pub mod rvalue;
 pub mod statement;
 pub mod statics;
+pub mod vector;
 pub mod wasm;
 pub mod wide;
