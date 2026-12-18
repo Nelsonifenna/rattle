@@ -114,7 +114,7 @@ The game's own benchmark, `--bench 120 --script reel --size 160x90 --threads 1 -
 | this tool, then `wasm-opt -O2` | 48 ms |
 | this tool, then `wasm-opt -O3` | 46 ms |
 | upstream's x86-64 backend, `--baseline` objects from stage 1 of the bootstrap | 120 ms |
-| upstream's x86-64 backend, dev build | 7 to 8 ms |
+| upstream's x86-64 backend, dev build | 6.8 and 8.2 ms in two runs |
 | upstream's x86-64 backend, `-O3` | 4.8 ms |
 
 So the modules are about twice as fast as upstream's baseline code and about ten times slower than its

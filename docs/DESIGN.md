@@ -2,7 +2,7 @@
 
 This page says what rattle-wasm is, why it has the shape it has, and how it turns MIR into a WebAssembly
 module. It describes the code in `src/`. Where the code does not yet do what a section says, the section
-says so.
+says so. What has been run, and with what result, is in `docs/TESTING.md` and `docs/BUILDING.md`.
 
 ## 1. The shape: a separate tool that reads MIR files
 
@@ -221,6 +221,20 @@ lane after another, with no `v128`. A vector is a value of class `Memory` with u
 order. For `EachLane` and `AllOnesIf` the operand vectors' locals stand for one lane each while the
 operation is lowered once for each lane by the same code that lowers it for scalars. Lanes of 128 bits
 work only in `EachLane`, and a constant vector as an operand is refused.
+
+**What the first programs needed beyond the planned scope.** The plan for v0 left out threads, SIMD,
+files, sockets and coroutines unless the game needed one. What turned out to be needed, and the least that
+was done for each:
+
+- Vectors, as above: every program reaches them, even one that only prints a line.
+- Arguments and the environment (section 7): the game reads both.
+- A read of standard input that does not wait, and `sched_getaffinity` with one processor: the game's
+  single-thread mode asks for both.
+- In the page's terminal, the cursor position report and key events with releases: the game asks the
+  terminal for its size and for key releases.
+
+Threads, files, sockets and coroutines were not needed: the game runs with `--single`, and without
+`--save` it opens no file, though the module imports the calls.
 
 ## 9. What follows upstream's baseline generator, and what does not
 

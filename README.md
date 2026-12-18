@@ -20,7 +20,9 @@ the compiler that upstream's `bootstrap.sh` builds from the release of 17 Decemb
   the canvas terminal of the page here in headless Chromium, takes keys, and leaves with status 0.
 
 What does not work: threads, files and sockets, coroutines, foreign functions, and the constructs marked
-"trap" below. The output is not optimized, and nothing here is proved.
+"trap" below. The output is not optimized: the game renders a frame about ten times slower than with
+upstream's optimized x86-64 code and twice as fast as with its baseline code
+([docs/TESTING.md](docs/TESTING.md)). Nothing here is proved.
 
 **Proofs.** This backend is not verified. It does not need to be: Rattle's proofs of a program's contracts
 and memory safety are stated over MIR and remain true of the program; what a new backend lacks is the
