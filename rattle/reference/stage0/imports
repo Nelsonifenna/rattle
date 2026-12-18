@@ -15,4 +15,4 @@ from RattleStage0 use finish_crate, import_crate
 from RattleStage0 use
     Named, Parsed, Part, Translated, batch_ends, built_in_traits, definers, files_of, items_of,
     joined, main_id, name_crate, parse_pieces, paths_of, program_of, read_part, then_named,
-    translate_batch
+    translate_batch, wasm_builtins, wasm_paths

@@ -7,6 +7,23 @@ bazel build //examples/zlib:programs --define=variant=faster  # or lean-zip, or 
 echo hello | bazel-bin/examples/zlib/compress/compress | bazel-bin/examples/zlib/decompress/decompress
 ```
 
+## Run lean-zip in a browser
+
+The [browser example](browser/index.html) compiles the Rattle encoder and decoder to a single WebAssembly module. This experimental build is **unproved**. The x86 theorem below does not cover it.
+
+From the `rattle/` directory, with `antt` on `PATH` and Node.js 22 installed:
+
+```sh
+reference/stage0/stage0.sh --unproved --wasm examples/zlib/browser/crates \
+    examples/zlib/browser/zip.wasm zip::compress_bound browser::encode browser::decode
+node --test examples/zlib/browser/codec.test.mjs
+python3 -m http.server 8000 --bind 127.0.0.1 --directory examples/zlib/browser
+```
+
+Open [localhost:8000](http://127.0.0.1:8000/). Edit the text or choose a file up to 1 MiB. **Compress & verify** runs both directions in a worker and compares every byte. When the browser supports compression streams, it also decodes Rattle's output and supplies a second stream for Rattle to decode.
+
+The [reference compiler](../../reference/stage0/README.md#experimental-webassembly-output) needs about 17 GB to resolve `std`. The [crate list](browser/crates) selects lean-zip and the [portable Rattle checksum](format/src/adler32.rt). The [adapter](browser/codec.mjs) accepts up to 16 MiB of plain input or 32 MiB of compressed input. It copies the result out before reusing the instance's allocation space. Pass an output limit of at most 32 MiB to `decompress`.
+
 ## The Top-Level Theorem
 
 We define the correctness of the encoder and decoder by implementing a compact and slow reference decoder, which is about 500 lines of ordinary Rattle code that follows the RFCs. Contracts refer to it through `twin`, a copy in AnTT that we discuss at the end. The decoder starts in [`format/src/zlib.rt`](format/src/zlib.rt).
