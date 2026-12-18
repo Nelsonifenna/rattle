@@ -26,4 +26,15 @@ The tool must be built from the same source tree as the `rattle` whose `.rtm` fi
 a file carries a hash of the sources.
 
 To compile a program: `rattle mir` for every crate of the program and of the library, then
-`rattle-wasm --output program.wasm FILE.rtm ...`.
+`rattle-wasm --crate-name NAME --output program.wasm FILE.rtm ...`, where NAME is the crate that has `main`.
+
+The scripts in `scripts/` are these steps written down. They have been checked for syntax only, and take the
+upstream source tree as `TREE` and the stage directory as `STAGE`:
+
+```
+TREE=... STAGE=... scripts/build-with-rattle.sh OUT       # OUT/rattle-wasm
+TREE=... STAGE=... scripts/mir.sh OUT library             # OUT/core.rtm ... OUT/std.rtm
+TREE=... STAGE=... scripts/mir.sh OUT hello hello.rt      # OUT/hello.rtm
+OUT/rattle-wasm --crate-name hello --output hello.wasm OUT/{core,os,access,global,alloc,heap,std,hello}.rtm
+node host/node.mjs hello.wasm
+```

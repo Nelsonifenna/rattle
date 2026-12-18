@@ -1,0 +1,33 @@
+#!/bin/bash
+source "$(dirname "$0")/common.sh"
+
+usage='usage: TREE=... STAGE=... scripts/mir.sh OUT_DIR library | scripts/mir.sh OUT_DIR NAME ROOT.rt'
+out=${1:?$usage}
+what=${2:?$usage}
+mkdir -p "$out"
+
+library=(library/core library/os library/access library/global library/alloc library/heap library/std)
+
+if [ "$what" = library ]; then
+  for crate in "${library[@]}"; do
+    name=$(crate_name "$crate")
+    options=()
+    for dependency in $(crate_dependencies "$crate"); do
+      dependency=$STAGE/$(crate_name "$dependency")
+      options+=(--interface "$dependency.interface" --codegen-interface "$dependency.codegen-interface")
+    done
+    "$RATTLE" mir --library-crates "$LIBRARY" --crate-name "$name" --output "$out/$name.rtm" \
+      "${options[@]}" "$(crate_root "$crate")"
+    echo "$out/$name.rtm"
+  done
+  exit
+fi
+
+root=${3:?$usage}
+options=()
+for crate in "${library[@]}"; do
+  name=$(crate_name "$crate")
+  options+=(--interface "$STAGE/$name.interface" --codegen-interface "$STAGE/$name.codegen-interface")
+done
+"$RATTLE" mir --library-crates "$LIBRARY" --crate-name "$what" --output "$out/$what.rtm" "${options[@]}" "$root"
+echo "$out/$what.rtm"

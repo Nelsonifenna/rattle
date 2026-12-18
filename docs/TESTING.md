@@ -35,9 +35,10 @@ simple ones in `tests/programs`:
 5. Compare standard output byte for byte, and the status. A panic is status 132 from the executable and
    from the Node runner.
 
-A difference between 2 and 3 is upstream's business. A difference between 2 and 4 is a bug here. The
-script goes in `scripts/differential.sh` and prints one line for each program: its name and `same`,
-`differs`, `trapped: REASON` or `did not compile: REASON`.
+A difference between 2 and 3 is upstream's business. A difference between 2 and 4 is a bug here.
+`scripts/differential.sh` does steps 1, 2, 4 and 5 and prints one line for each program: its name and
+`same`, `differs`, `trapped: REASON` or `did not compile: REASON`. It has been checked for syntax only.
+Step 3 is not in it yet.
 
 None of the 26 first programs reads standard input, arguments or files, and six end in a panic, which
 covers the abort path. Programs that print addresses or times cannot be compared and are skipped by name.
