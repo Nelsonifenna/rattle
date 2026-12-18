@@ -4,8 +4,8 @@ source "$(dirname "$0")/common.sh"
 out=${1:?usage: TREE=... STAGE=... scripts/build-with-rattle.sh OUT_DIR}
 mkdir -p "$out/objects"
 
-direct=(library/std compiler/base compiler/limits compiler/mir compiler/backend/abi/layout
-  compiler/backend/codegen compiler/backend/bodies:mir_library compiler/cli)
+direct=(library/std compiler/base compiler/limits compiler/encoding compiler/mir
+  compiler/backend/abi/layout compiler/cli/header:file_header)
 
 options=(--interface "$STAGE/core.interface" --codegen-interface "$STAGE/core.codegen-interface")
 for crate in "${direct[@]}"; do

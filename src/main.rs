@@ -18,19 +18,31 @@ mod vector;
 mod wasm;
 mod wide;
 
-use base::ItemId;
-use cli::arguments::Arguments;
-use cli::disk;
-use cli::header::Kind;
-use codegen::Unit;
+use base::{ItemId, Name};
 use crate::compiler::{Compiler, Options};
 use crate::program::Program;
-use mir_library::Foreign;
+use encoding::{Decoder, Encode};
+use file_header::Header;
+use limits::CompilationConfig;
+use mir::{PackedDeclaration, PackedFunction};
 use std::io::Write;
 use std::process::ExitCode;
 
+const USAGE: &str = "usage: rattle-wasm --crate-name NAME --output FILE.wasm MIR...";
+
+struct Unit {
+    functions: Vec<(ItemId, Name, PackedFunction)>,
+    declarations: Vec<(ItemId, Name, PackedDeclaration)>,
+}
+
 fn main() -> ExitCode {
-    cli::finish(run())
+    match run() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(report) => {
+            let _ = std::io::stderr().write_all(format!("{}\n", report).as_bytes());
+            ExitCode::FAILURE
+        }
+    }
 }
 
 fn run() -> Result<(), String> {
@@ -38,60 +50,136 @@ fn run() -> Result<(), String> {
         return Err(String::from("error: can't read the arguments as UTF-8"));
     };
     let mut words: Vec<String> = Vec::new();
-    words.push(String::from("interpret"));
     for word in given.skip(1) {
         words.push(word);
     }
-    let arguments = Arguments::parse(&words)?;
+    let mut crate_name = String::new();
+    let mut output = String::new();
+    let mut inputs: Vec<String> = Vec::new();
+    let mut at = 0;
+    while at < words.len() {
+        let word = words[at].as_str();
+        if word == "--crate-name" || word == "--output" {
+            if at + 1 >= words.len() {
+                return Err(String::from(USAGE));
+            }
+            if word == "--crate-name" {
+                crate_name = words[at + 1].clone();
+            } else {
+                output = words[at + 1].clone();
+            }
+            at += 2;
+        } else {
+            inputs.push(words[at].clone());
+            at += 1;
+        }
+    }
+    if crate_name.is_empty() || output.is_empty() || inputs.is_empty() {
+        return Err(String::from(USAGE));
+    }
 
+    let mut limits = CompilationConfig::default();
     let mut units: Vec<Unit> = Vec::new();
-    for path in &arguments.inputs {
-        let (_, (unit, _)) = disk::read_with_limits::<(Unit, Foreign)>(
-            path,
-            Kind::Mir,
-            arguments.limits,
-        )?;
+    for path in &inputs {
+        let (found, unit) = read_unit(path.as_str())?;
+        limits = found;
         units.push(unit);
     }
 
-    let main = ItemId::root(arguments.crate_name).child("main");
-    let mut program = Program::new(arguments.limits);
+    let main = ItemId::root(crate_name.as_str()).child("main");
+    let mut program = Program::new(limits);
     let mut has_main = false;
     for unit in &units {
-        for function in unit.functions() {
-            if function.id() == main && can_be_main(&function.item().get()) {
+        for function in &unit.functions {
+            if function.0 == main && can_be_main(&function.2.get()) {
                 has_main = true;
             }
-            program.add_function(
-                function.id(),
-                function.name().as_str(),
-                function.item().clone(),
-            );
+            program.add_function(function.0, function.1.as_str(), function.2.clone());
         }
-        for declaration in unit.declarations() {
-            program.add_declaration(
-                declaration.id(),
-                declaration.name().as_str(),
-                declaration.item().clone(),
-            );
+        for declaration in &unit.declarations {
+            program.add_declaration(declaration.0, declaration.1.as_str(), declaration.2.clone());
         }
     }
 
     if !has_main {
         return Err(format!(
             "error: {}::main is not a function with no parameters that returns a u8",
-            arguments.crate_name
+            crate_name
         ));
     }
 
     let mut compiler = Compiler::new(&program, Options::new());
-    let output = match compiler.build(main) {
-        Ok(output) => output,
+    let output_module = match compiler.build(main) {
+        Ok(built) => built,
         Err(reason) => return Err(format!("error: {}", reason)),
     };
-    let text = report::summary(&compiler, &output);
+    let text = report::summary(&compiler, &output_module);
     let _ = std::io::stderr().write_all(text.as_bytes());
-    disk::write(arguments.output, &output.wasm)
+    match std::fs::write(output.as_str(), output_module.wasm.as_slice()) {
+        Ok(()) => Ok(()),
+        Err(_) => Err(format!("error: can't write {}", output)),
+    }
+}
+
+fn read_unit(path: &str) -> Result<(CompilationConfig, Unit), String> {
+    let Ok(file) = std::fs::read(path) else {
+        return Err(format!("error: can't read {}", path));
+    };
+    let Some((header, rest)) = Header::split(file.as_slice()) else {
+        return Err(damaged(path));
+    };
+    if header.kind != "mir".as_bytes() {
+        return Err(format!("error: {} is not a MIR file, as `rattle mir` writes", path));
+    }
+    let Some((_, rest)) = file_header::split_versions(rest) else {
+        return Err(damaged(path));
+    };
+    let size = encoding::to_bytes(&CompilationConfig::default()).len();
+    let Some((first, rest)) = rest.split_at_checked(size) else {
+        return Err(damaged(path));
+    };
+    let Ok(limits) = encoding::from_bytes::<CompilationConfig>(first) else {
+        return Err(damaged(path));
+    };
+    let Ok(payload) = encoding::strip_checksum(rest) else {
+        return Err(damaged(path));
+    };
+    let mut input = Decoder::new(payload);
+    match decode_unit(&mut input) {
+        Some(unit) => Ok((limits, unit)),
+        None => Err(damaged(path)),
+    }
+}
+
+fn decode_unit(input: &mut Decoder<'_>) -> Option<Unit> {
+    let mut functions: Vec<(ItemId, Name, PackedFunction)> = Vec::new();
+    let count = input.read_count().ok()?;
+    let mut index = 0;
+    while index < count {
+        let id = ItemId::decode(input).ok()?;
+        let name = Name::decode(input).ok()?;
+        let item = PackedFunction::decode(input).ok()?;
+        functions.push((id, name, item));
+        index += 1;
+    }
+    let mut declarations: Vec<(ItemId, Name, PackedDeclaration)> = Vec::new();
+    let count = input.read_count().ok()?;
+    let mut index = 0;
+    while index < count {
+        let id = ItemId::decode(input).ok()?;
+        let name = Name::decode(input).ok()?;
+        let item = PackedDeclaration::decode(input).ok()?;
+        declarations.push((id, name, item));
+        index += 1;
+    }
+    Some(Unit {
+        functions,
+        declarations,
+    })
+}
+
+fn damaged(path: &str) -> String {
+    format!("error: {} is damaged or was written by another version of the compiler", path)
 }
 
 fn can_be_main(function: &mir::Function<'_>) -> bool {
