@@ -367,7 +367,7 @@ fn keeps_a_thread_local_and_reads_the_inputs() {
         Rvalue::Intrinsic(Intrinsic::Offset, List::new(&[l(2), c(I64, 8)])),
     ));
     main.body.push(&load(4, l(2), Ty::RawPointer));
-    main.body.push(&Statement::Assign(5, Rvalue::Binary(BinaryOp::Eq, Ty::RawPointer, l(3), l(4))));
+    main.body.push(&Statement::Assign(5, Rvalue::Binary(BinaryOp::Ne, Ty::RawPointer, l(3), l(4))));
     main.body.push(&Statement::Assign(6, Rvalue::Cast(Ty::Bool, U8, l(5))));
     main.body.push(&add(1, U8, l(1), l(6)));
     main.body.push(&Statement::Return(l(1)));
@@ -442,4 +442,78 @@ fn measures_through_tables() {
     case.add("main", main);
     let outcome = case.run();
     assert_eq!(outcome.status, 8 + 10 + 2 + 4 + 4, "{}\n{}", outcome.stderr, outcome.report);
+}
+
+#[test]
+fn receives_arguments_and_variables() {
+    let mut case = Case::new("receives_arguments");
+    let mut main = Fun::new(&[], U8, &[]);
+    let bounds = Ty::Term(main.terms.push(&Term::FixedArray(Ty::RawPointer, 6)));
+    let pointers = Ty::Term(main.terms.push(&Term::FixedArray(Ty::RawPointer, 8)));
+    main.vars = vec![
+        Ty::RawPointer, Ty::RawPointer, Ty::RawPointer, Ty::RawPointer, U64, U8, U8, Ty::RawPointer, U8, Ty::Bool,
+    ];
+    let indices = [
+        [mir::Projection::Element(c(U64, 0))],
+        [mir::Projection::Element(c(U64, 1))],
+        [mir::Projection::Element(c(U64, 2))],
+        [mir::Projection::Element(c(U64, 3))],
+        [mir::Projection::Element(c(U64, 4))],
+        [mir::Projection::Element(c(U64, 5))],
+    ];
+    let bound = |target: u32, index: usize| {
+        Statement::Assign(
+            target,
+            Rvalue::Load(Place {
+                pointer: l(0),
+                ty: bounds,
+                projections: List::new(&indices[index]),
+            }),
+        )
+    };
+    let entry = |target: u32, from: u32, index: usize| {
+        Statement::Assign(
+            target,
+            Rvalue::Load(Place {
+                pointer: l(from),
+                ty: pointers,
+                projections: List::new(&indices[index]),
+            }),
+        )
+    };
+    main.body.push(&Statement::Assign(0, Rvalue::StaticPointer(base::ItemId::input_bounds())));
+    main.body.push(&bound(1, 3));
+    main.body.push(&bound(2, 4));
+    main.body.push(&entry(7, 1, 2));
+    main.body.push(&load(5, l(7), U8));
+    main.body.push(&entry(7, 1, 0));
+    main.body.push(&load(6, l(7), U8));
+    main.body.push(&add(5, U8, l(5), l(6)));
+    main.body.push(&bound(3, 0));
+    main.body.push(&load(6, l(3), U8));
+    main.body.push(&add(5, U8, l(5), l(6)));
+    main.body.push(&entry(7, 1, 3));
+    main.body.push(&Statement::Assign(4, Rvalue::Intrinsic(Intrinsic::Addr, List::new(&[l(7)]))));
+    main.body.push(&Statement::Assign(6, Rvalue::TruncatingCast(U64, U8, l(4))));
+    main.body.push(&add(5, U8, l(5), l(6)));
+    main.body.push(&Statement::Assign(4, Rvalue::Intrinsic(Intrinsic::Distance, List::new(&[l(2), l(1)]))));
+    main.body.push(&Statement::Assign(6, Rvalue::TruncatingCast(U64, U8, l(4))));
+    main.body.push(&add(5, U8, l(5), l(6)));
+    main.body.push(&entry(7, 2, 0));
+    main.body.push(&load(6, l(7), U8));
+    main.body.push(&bound(3, 1));
+    main.body.push(&load(8, l(3), U8));
+    main.body.push(&Statement::Assign(9, Rvalue::Binary(BinaryOp::Eq, U8, l(6), l(8))));
+    main.body.push(&Statement::Assign(6, Rvalue::Cast(Ty::Bool, U8, l(9))));
+    main.body.push(&add(5, U8, l(5), l(6)));
+    main.body.push(&Statement::Return(l(5)));
+    case.add("main", main);
+    let outcome = case.run_as("", &["2", "!"], &[("A", "1")]);
+    assert_eq!(
+        outcome.status,
+        (b'!' as i32 + 2 * b'/' as i32 + 0 + 32 + 1) & 255,
+        "{}\n{}",
+        outcome.stderr,
+        outcome.report
+    );
 }

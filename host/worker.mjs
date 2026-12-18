@@ -60,7 +60,7 @@ onmessage = async (event) => {
   size = message.size;
   try {
     const module = await WebAssembly.compileStreaming(fetch(message.url));
-    const host = createHost(io);
+    const host = createHost(io, { args: message.args, env: message.env, stdin: message.stdin });
     const instance = await WebAssembly.instantiate(module, host.imports(module));
     postMessage({ type: 'started' });
     const outcome = run(instance, host);

@@ -28,6 +28,9 @@
     columns: Number(query.get('cols') ?? 80),
     rows: Number(query.get('rows') ?? 24),
     fontSize: Number(query.get('font') ?? 16),
+    args: [query.get('name') ?? 'program', ...query.getAll('arg')],
+    env: query.getAll('env'),
+    stdin: query.get('stdin') ?? 'block',
     onExit(outcome) {
       status.textContent = `exit status ${outcome.status} (${outcome.reason})`;
       status.dataset.status = String(outcome.status);

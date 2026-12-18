@@ -27,9 +27,14 @@ export class Unsupported extends Error {
   }
 }
 
-export function createHost(io) {
+export function createHost(io, options = {}) {
   let memory = null;
   let nonblocking = false;
+  const noWait = options.stdin === 'nowait';
+  const programArguments = options.args ?? ['program'];
+  const variables = Array.isArray(options.env)
+    ? options.env
+    : Object.entries(options.env ?? {}).map(([name, value]) => `${name}=${value}`);
   const missing = new Set();
   const decoder = new TextDecoder();
 
@@ -53,8 +58,8 @@ export function createHost(io) {
     read(fd, pointer, size) {
       if (Number(fd) !== 0) return -EBADF;
       if (size === 0n) return 0n;
-      const got = io.read(Number(size), !nonblocking);
-      if (got === null) return -EAGAIN;
+      const got = io.read(Number(size), !nonblocking && !noWait);
+      if (got === null) return noWait ? 0n : -EAGAIN;
       bytes(pointer, BigInt(got.length)).set(got);
       return BigInt(got.length);
     },
@@ -200,8 +205,44 @@ export function createHost(io) {
     return { rattle, sys: table };
   }
 
+  function writeInputs(instance) {
+    const bounds = instance.exports.rattle_inputs;
+    const map = instance.exports.rattle_map;
+    if (!bounds || !map) return;
+    const encoder = new TextEncoder();
+    const texts = [...programArguments, ...variables].map((text) => encoder.encode(`${text}\0`));
+    const argumentBytes = texts.slice(0, programArguments.length).reduce((sum, text) => sum + text.length, 0);
+    const stringBytes = texts.reduce((sum, text) => sum + text.length, 0);
+    const pointersAt = (stringBytes + 7) & ~7;
+    const argvBytes = 8 * (programArguments.length + 1);
+    const envpBytes = 8 * (variables.length + 1);
+    const base = Number(map(BigInt(pointersAt + argvBytes + envpBytes)));
+    if (base === 0) return;
+    const data = view();
+    const target = new Uint8Array(memory.buffer);
+    let offset = base;
+    let slot = base + pointersAt;
+    texts.forEach((text, index) => {
+      if (index === programArguments.length) slot += 8;
+      target.set(text, offset);
+      data.setBigUint64(slot, BigInt(offset), true);
+      offset += text.length;
+      slot += 8;
+    });
+    const starts = [
+      base,
+      base + argumentBytes,
+      base + stringBytes,
+      base + pointersAt,
+      base + pointersAt + argvBytes,
+      base + pointersAt + argvBytes + envpBytes,
+    ];
+    starts.forEach((start, index) => data.setBigUint64(bounds.value + index * 8, BigInt(start), true));
+  }
+
   function bind(instance) {
     memory = instance.exports.memory;
+    writeInputs(instance);
   }
 
   return { imports, bind, missing };

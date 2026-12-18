@@ -3,9 +3,12 @@ import { readFileSync, readSync, writeSync } from 'node:fs';
 import { randomFillSync } from 'node:crypto';
 import { createHost, run } from './host.mjs';
 
-const path = process.argv[2];
+const words = process.argv.slice(2);
+const noWait = words[0] === '--nowait';
+if (noWait) words.shift();
+const path = words[0];
 if (!path) {
-  process.stderr.write('usage: node host/node.mjs program.wasm\n');
+  process.stderr.write('usage: node host/node.mjs [--nowait] program.wasm [argument...]\n');
   process.exit(2);
 }
 
@@ -81,7 +84,7 @@ const io = {
 };
 
 const module = new WebAssembly.Module(readFileSync(path));
-const host = createHost(io);
+const host = createHost(io, { args: words, env: process.env, stdin: noWait ? 'nowait' : 'block' });
 const instance = new WebAssembly.Instance(module, host.imports(module));
 const outcome = run(instance, host);
 if (outcome.reason !== 'returned' && outcome.reason !== 'exit') {

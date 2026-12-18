@@ -147,6 +147,14 @@ impl<'p> Compiler<'p> {
         self.module.set_global_initial(1, (pages * 65536) as i64);
         self.module.export_memory("memory");
         self.module.export_function("_start", self.runtime.start);
+        self.module.export_function("rattle_map", self.runtime.map_pages);
+        match self.statics.get(&ItemId::input_bounds()) {
+            Some(address) => {
+                let global = self.module.add_global(ValType::I32, false, *address as i64);
+                self.module.export_global("rattle_inputs", global);
+            }
+            None => {}
+        }
         Ok(())
     }
 

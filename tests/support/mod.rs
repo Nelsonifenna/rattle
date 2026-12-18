@@ -129,6 +129,10 @@ impl Case {
     }
 
     pub fn run_with(&self, input: &str) -> Outcome {
+        self.run_as(input, &[], &[])
+    }
+
+    pub fn run_as(&self, input: &str, arguments: &[&str], variables: &[(&str, &str)]) -> Outcome {
         let mut compiler = Compiler::new(&self.program, Options::new());
         let output = match compiler.build(self.id("main")) {
             Ok(output) => output,
@@ -160,6 +164,8 @@ impl Case {
         let ran = Command::new("node")
             .arg(root.join("host").join("node.mjs"))
             .arg(&path)
+            .args(arguments)
+            .envs(variables.iter().copied())
             .stdin(std::fs::File::open(&input_path).unwrap())
             .output()
             .expect("node is needed to run the modules");

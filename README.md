@@ -39,7 +39,7 @@ marked "trap" compiles to a call of the `rattle.trap` import with a message, and
 | Structs, enums, arrays through linear memory with upstream's layouts (`Construct`, `Extract`, `VariantOf`, places, `Load`, `Store`) | written | yes | no |
 | `WithStorage`, `AddressOf`, pointer intrinsics | written | yes | no |
 | Statics, thread-locals (one block each, for the one thread) and constant data | written | yes | no |
-| The program's inputs, as an empty argument list and environment | written | yes | no |
+| Arguments and environment variables, written by the host before the program starts | written | yes | no |
 | Bulk copies, fills and comparisons of bytes | written | yes | no |
 | Overflowing and widening arithmetic (`Intrinsic::Wide`) | written | yes | no |
 | Funnel shifts of 8 to 64 bits, `Select`, `Transmute`, `Repeat` | written | yes | no |

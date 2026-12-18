@@ -85,3 +85,11 @@ test('colours, the window size, a poll that times out and keys', async () => {
   assert.deepEqual(painted, [255, 128, 0]);
   await page.close();
 });
+
+test('a read that does not wait returns nothing', async () => {
+  const page = await open('../target/web/screen.wasm', '&cols=70&rows=20&stdin=nowait');
+  const outcome = await exitStatus(page);
+  assert.equal(outcome.status, 70);
+  assert.match(await screenText(page), /ready/);
+  await page.close();
+});

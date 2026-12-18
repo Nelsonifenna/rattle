@@ -54,7 +54,9 @@ Inside the tool:
    code, data and a `name` section.
 
 `main` is `ItemId::root(crate).child("main")` with no parameters and a `u8` result, as in the interpreter.
-The module exports `_start`, which calls it and returns the status, and `memory`.
+The module exports `_start`, which calls it and returns the status, and `memory`. It also exports
+`rattle_map`, the page-mapping helper, and, if the program reads its arguments or environment, the global
+`rattle_inputs`, the address of the loader's `inputs` static.
 
 ## 3. Values
 
@@ -108,8 +110,14 @@ null function pointer traps when called.
 
 **Statics** are laid out in the image at compile time with their initial values, which MIR gives as
 constants. A constant that names a function, a table or another static is resolved to its index or
-address then. Thread-locals are zeroed blocks in the image, since there is one thread. The loader's
-`inputs` static describes an empty argument list and an empty environment.
+address then. Thread-locals are zeroed blocks in the image, since there is one thread.
+
+**Arguments and environment.** Upstream's `std::env` reads the loader's `inputs` static: six pointers that
+bound the argument strings, the environment strings, `argv` and `envp`. The image holds one that describes
+an empty argument list and an empty environment. Before `_start`, the host asks `rattle_map` for a block,
+writes the strings and the two pointer arrays there in the layout of `library/std/src/env.rt`, and stores
+the six pointers at `rattle_inputs`. The Node runner passes its own arguments and environment, and the page
+takes them from its query (`name`, `arg`, `env`).
 
 **The heap.** Upstream's allocator asks for pages with `MapPages`, `UnmapPages` and `RemapPages`. These call
 helpers in the module. `map_pages` returns zeroed memory aligned to 2 MiB, which is what upstream's heap
@@ -174,6 +182,12 @@ Only the system calls that the compiled program reaches are imported. The host i
 meaning they have for a terminal program: `write` to descriptors 1 and 2, `read` and `poll` on
 descriptor 0, clocks, sleeping, random bytes and the window size. A call it does not have returns
 `-ENOSYS`.
+
+A `read` on descriptor 0 with nothing to read waits, as on a terminal in its usual mode. With the host
+option `stdin: 'nowait'` (`--nowait` for the Node runner, `stdin=nowait` in the page's query) it returns 0
+at once instead, as on a terminal set to `min 0 time 0`. A program with one thread that draws frames and
+looks for keys between them needs that mode, since upstream's `std` has no call that changes the
+terminal's mode.
 
 In a browser the module runs in a worker, because a terminal program blocks: it sleeps, and it waits for
 keys. The page and the worker share two buffers. Keys go into a ring that `read` and `poll` take from, and

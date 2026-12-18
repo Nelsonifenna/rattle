@@ -73,7 +73,16 @@ export function start(options) {
     }
   };
   worker.onerror = (event) => onError(event);
-  worker.postMessage({ type: 'start', url: new URL(url, globalThis.location.href).href, control, data, size: { rows, columns } });
+  worker.postMessage({
+    type: 'start',
+    url: new URL(url, globalThis.location.href).href,
+    control,
+    data,
+    size: { rows, columns },
+    args: options.args ?? ['program'],
+    env: options.env ?? [],
+    stdin: options.stdin ?? 'block',
+  });
 
   const target = options.keyTarget ?? globalThis;
   target.addEventListener('keydown', (event) => {
