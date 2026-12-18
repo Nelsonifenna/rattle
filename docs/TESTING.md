@@ -91,10 +91,32 @@ flight and prints a hash of each and of all. The game's repository pins the last
 prints the same line under Node. That run does floating-point rendering, hashing, formatting and
 allocation for five seconds, and no thread, file or clock takes part in it.
 
-## Optimized modules
+## Optimized modules and speed
 
-The generator does no optimization. `scripts/optimize.sh IN.wasm OUT.wasm` runs Binaryen's `wasm-opt -O2`
-with the features the modules use (bulk memory, saturating float-to-integer, sign extension, multi-value).
-It was run once, with `wasm-opt` version 134, on the 194 modules that `cargo test` leaves in
-`target/cases/`: each optimized module exits with the same status as the original, and together they shrink
-from 263 KB to 61 KB. Speed has not been measured.
+The generator does no optimization: every aggregate goes through the frame in linear memory, nothing is
+inlined, and each generic function is copied as written. `scripts/optimize.sh IN.wasm OUT.wasm [LEVEL]` runs
+Binaryen's `wasm-opt` (default `-O2`) with the features the modules use (bulk memory, saturating
+float-to-integer, sign extension, multi-value).
+
+What was run, with `wasm-opt` version 134:
+
+- The 194 modules that `cargo test` leaves in `target/cases/`: each optimized module exits with the same
+  status as the original, and together they shrink from 263 KB to 61 KB.
+- The game: 849 KB becomes 398 KB at `-O2` and 379 KB at `-O3`, and both print the pinned
+  `frames 449 combined 7d14545183a052c7`.
+
+The game's own benchmark, `--bench 120 --script reel --size 160x90 --threads 1 --samples 1`, on one machine
+(AMD EPYC 7B13, Node 22.12, other work running on it), mean time to render a frame:
+
+| Build | Mean per frame |
+|---|---|
+| this tool, as emitted | 51 to 60 ms over three runs |
+| this tool, then `wasm-opt -O2` | 48 ms |
+| this tool, then `wasm-opt -O3` | 46 ms |
+| upstream's x86-64 backend, `--baseline` objects from stage 1 of the bootstrap | 120 ms |
+| upstream's x86-64 backend, dev build | 7 to 8 ms |
+| upstream's x86-64 backend, `-O3` | 4.8 ms |
+
+So the modules are about twice as fast as upstream's baseline code and about ten times slower than its
+optimized code. The three x86-64 executables were built by the game's author with upstream's compilers, not
+here.
