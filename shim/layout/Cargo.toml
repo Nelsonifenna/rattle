@@ -1,0 +1,10 @@
+[package]
+name = "layout"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+base = { path = "../base" }
+limits = { path = "../limits" }
+mir = { path = "../mir" }

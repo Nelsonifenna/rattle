@@ -1,0 +1,19 @@
+[package]
+name = "rattle-wasm"
+version = "0.0.1"
+edition = "2021"
+license = "Apache-2.0"
+description = "Host-side build of the rattle-wasm generator against API stand-ins, for tests"
+
+[lib]
+name = "rattle_wasm"
+path = "src/lib.rs"
+
+[dependencies]
+base = { path = "shim/base" }
+limits = { path = "shim/limits" }
+mir = { path = "shim/mir" }
+layout = { path = "shim/layout" }
+
+[workspace]
+members = ["shim/base", "shim/limits", "shim/mir", "shim/layout"]

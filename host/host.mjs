@@ -1,0 +1,222 @@
+export const EAGAIN = 11n;
+export const EBADF = 9n;
+export const EINVAL = 22n;
+export const ENOSYS = 38n;
+export const ENOTTY = 25n;
+
+export const ABORT_KINDS = ['abort', 'stack overflow', 'heap overflow', 'type overflow', 'table overflow'];
+
+export class ExitStatus extends Error {
+  constructor(status) {
+    super(`exit ${status}`);
+    this.status = status;
+  }
+}
+
+export class Aborted extends Error {
+  constructor(kind) {
+    super(`aborted: ${ABORT_KINDS[kind] ?? kind}`);
+    this.kind = kind;
+  }
+}
+
+export class Unsupported extends Error {
+  constructor(text) {
+    super(`unsupported: ${text}`);
+    this.text = text;
+  }
+}
+
+export function createHost(io) {
+  let memory = null;
+  let nonblocking = false;
+  const missing = new Set();
+  const decoder = new TextDecoder();
+
+  const bytes = (pointer, size) => new Uint8Array(memory.buffer, Number(pointer & 0xffffffffn), Number(size));
+  const view = () => new DataView(memory.buffer);
+  const at = (pointer) => Number(pointer & 0xffffffffn);
+
+  const sys = {
+    write(fd, pointer, size) {
+      const target = Number(fd);
+      if (target !== 1 && target !== 2) return -EBADF;
+      const chunk = bytes(pointer, size).slice();
+      if (target === 1) io.stdout(chunk);
+      else io.stderr(chunk);
+      return size;
+    },
+    report(pointer, size) {
+      io.stderr(bytes(pointer, size).slice());
+      return size;
+    },
+    read(fd, pointer, size) {
+      if (Number(fd) !== 0) return -EBADF;
+      if (size === 0n) return 0n;
+      const got = io.read(Number(size), !nonblocking);
+      if (got === null) return -EAGAIN;
+      bytes(pointer, BigInt(got.length)).set(got);
+      return BigInt(got.length);
+    },
+    clock_gettime(clock, pointer) {
+      const nanos = Number(clock) === 0 ? io.realtime() : io.monotonic();
+      const data = view();
+      data.setBigInt64(at(pointer), nanos / 1000000000n, true);
+      data.setBigInt64(at(pointer) + 8, nanos % 1000000000n, true);
+      return 0n;
+    },
+    nanosleep(request) {
+      const data = view();
+      const seconds = data.getBigInt64(at(request), true);
+      const nanos = data.getBigInt64(at(request) + 8, true);
+      io.sleep(seconds * 1000000000n + nanos);
+      return 0n;
+    },
+    clock_nanosleep(clock, flags, request) {
+      return sys.nanosleep(request);
+    },
+    poll(pointer, count, timeout) {
+      const data = view();
+      const wait = Number(BigInt.asIntN(32, timeout));
+      let ready = 0;
+      let wantsInput = false;
+      for (let index = 0; index < Number(count); index += 1) {
+        const entry = at(pointer) + index * 8;
+        const fd = data.getInt32(entry, true);
+        const events = data.getInt16(entry + 4, true);
+        let seen = 0;
+        if (fd === 0 && (events & 1)) wantsInput = true;
+        if ((fd === 1 || fd === 2) && (events & 4)) seen |= 4;
+        data.setInt16(entry + 6, seen, true);
+        if (seen) ready += 1;
+      }
+      if (wantsInput) {
+        const has = io.waitInput(ready > 0 ? 0 : wait);
+        if (has) {
+          for (let index = 0; index < Number(count); index += 1) {
+            const entry = at(pointer) + index * 8;
+            if (data.getInt32(entry, true) === 0 && (data.getInt16(entry + 4, true) & 1)) {
+              if (data.getInt16(entry + 6, true) === 0) ready += 1;
+              data.setInt16(entry + 6, data.getInt16(entry + 6, true) | 1, true);
+            }
+          }
+        }
+      } else if (ready === 0 && wait > 0) {
+        io.sleep(BigInt(wait) * 1000000n);
+      }
+      return BigInt(ready);
+    },
+    ppoll(pointer, count, timespec) {
+      let timeout = 0xffffffffn;
+      if (timespec !== 0n) {
+        const data = view();
+        const nanos = data.getBigInt64(at(timespec), true) * 1000000000n + data.getBigInt64(at(timespec) + 8, true);
+        timeout = (nanos + 999999n) / 1000000n;
+      }
+      return sys.poll(pointer, count, timeout);
+    },
+    getrandom(pointer, size) {
+      io.random(bytes(pointer, size));
+      return size;
+    },
+    exit_group(status) {
+      throw new ExitStatus(Number(status & 0xffn));
+    },
+    exit(status) {
+      throw new ExitStatus(Number(status & 0xffn));
+    },
+    ioctl_tiocgwinsz(fd, request, pointer) {
+      if (Number(fd) > 2) return -EBADF;
+      const size = io.size();
+      if (size === null) return -ENOTTY;
+      const data = view();
+      data.setUint16(at(pointer), size.rows, true);
+      data.setUint16(at(pointer) + 2, size.columns, true);
+      data.setUint16(at(pointer) + 4, 0, true);
+      data.setUint16(at(pointer) + 6, 0, true);
+      return 0n;
+    },
+    ioctl_tcgets(fd, request, pointer) {
+      if (Number(fd) > 2) return -EBADF;
+      if (io.size() === null) return -ENOTTY;
+      bytes(pointer, 36n).fill(0);
+      return 0n;
+    },
+    ioctl_fionread(fd, request, pointer) {
+      if (Number(fd) !== 0) return -EBADF;
+      view().setInt32(at(pointer), io.pending(), true);
+      return 0n;
+    },
+    ioctl_fionbio(fd, request, pointer) {
+      if (Number(fd) !== 0) return 0n;
+      nonblocking = view().getInt32(at(pointer), true) !== 0;
+      return 0n;
+    },
+    fcntl_getfl(fd) {
+      if (Number(fd) > 2) return -EBADF;
+      return nonblocking && Number(fd) === 0 ? 0o4002n : 2n;
+    },
+    sched_yield() {
+      return 0n;
+    },
+    getpid() {
+      return 1n;
+    },
+    gettid() {
+      return 1n;
+    },
+  };
+
+  const rattle = {
+    abort(kind) {
+      throw new Aborted(kind);
+    },
+    trap(pointer, size) {
+      const text = decoder.decode(new Uint8Array(memory.buffer, pointer >>> 0, size >>> 0).slice());
+      throw new Unsupported(text);
+    },
+    remainder(a, b) {
+      return a % b;
+    },
+  };
+
+  function imports(module) {
+    const table = {};
+    for (const entry of WebAssembly.Module.imports(module)) {
+      if (entry.module !== 'sys') continue;
+      const handler = sys[entry.name];
+      if (handler) {
+        table[entry.name] = handler;
+      } else {
+        table[entry.name] = () => {
+          if (!missing.has(entry.name)) {
+            missing.add(entry.name);
+            io.stderr(new TextEncoder().encode(`rattle-wasm host: system call ${entry.name} is not provided\n`));
+          }
+          return -ENOSYS;
+        };
+      }
+    }
+    return { rattle, sys: table };
+  }
+
+  function bind(instance) {
+    memory = instance.exports.memory;
+  }
+
+  return { imports, bind, missing };
+}
+
+export function run(instance, host) {
+  host.bind(instance);
+  try {
+    return { status: instance.exports._start() & 0xff, reason: 'returned' };
+  } catch (error) {
+    if (error instanceof ExitStatus) return { status: error.status, reason: 'exit' };
+    if (error instanceof Aborted) return { status: 132, reason: error.message };
+    if (error instanceof Unsupported) return { status: 133, reason: error.message };
+    if (error instanceof RangeError) return { status: 132, reason: 'aborted: stack overflow (the engine\'s own stack)' };
+    if (error instanceof WebAssembly.RuntimeError) return { status: 133, reason: `trap: ${error.message}`, error };
+    throw error;
+  }
+}
