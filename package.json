@@ -1,0 +1,13 @@
+{
+  "name": "rattle-wasm-host",
+  "private": true,
+  "type": "module",
+  "license": "Apache-2.0",
+  "scripts": {
+    "serve": "node host/serve.mjs",
+    "test:browser": "node --test tests/browser/page.test.mjs"
+  },
+  "devDependencies": {
+    "playwright": "^1.66.0"
+  }
+}

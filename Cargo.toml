@@ -4,6 +4,7 @@ version = "0.0.1"
 edition = "2021"
 license = "Apache-2.0"
 description = "Host-side build of the rattle-wasm generator against API stand-ins, for tests"
+autobins = false
 
 [lib]
 name = "rattle_wasm"

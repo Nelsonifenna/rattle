@@ -16,6 +16,10 @@ down by hand.
 **Host tests** (`tests/abi/*.wat`). Hand-written modules that import what the ABI names. They are run with
 `wat2wasm` and `node host/node.mjs`.
 
+**Page tests** (`tests/browser/page.test.mjs`, run by `npm run test:browser`). Playwright opens the page in
+headless Chromium with the hand-written modules and checks the text on the terminal, the colour of a cell
+and of a pixel of the canvas, a `poll` that times out, keys, and the exit status.
+
 ## The plan for differential tests
 
 Not run yet: it needs a built `rattle`.

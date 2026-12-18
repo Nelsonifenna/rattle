@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>rattle-wasm</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #101014; color: #d4d4d4; font: 14px system-ui, sans-serif; }
+  main { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 16px; }
+  canvas { outline: 1px solid #2a2a33; image-rendering: pixelated; }
+  #status { font-family: Menlo, Consolas, monospace; color: #8a8a96; min-height: 1.2em; }
+</style>
+</head>
+<body>
+<main>
+  <canvas id="screen" tabindex="0"></canvas>
+  <div id="status">loading</div>
+</main>
+<script type="module">
+  import { start } from '../host/browser.mjs';
+
+  const query = new URLSearchParams(location.search);
+  const status = document.getElementById('status');
+  const canvas = document.getElementById('screen');
+  const session = start({
+    canvas,
+    url: query.get('wasm') ?? 'program.wasm',
+    columns: Number(query.get('cols') ?? 80),
+    rows: Number(query.get('rows') ?? 24),
+    fontSize: Number(query.get('font') ?? 16),
+    onExit(outcome) {
+      status.textContent = `exit status ${outcome.status} (${outcome.reason})`;
+      status.dataset.status = String(outcome.status);
+      globalThis.rattleOutcome = outcome;
+    },
+    onError(error) {
+      status.textContent = `error: ${error.message ?? error}`;
+      status.dataset.status = 'error';
+    },
+  });
+  globalThis.rattleSession = session;
+  if (session.worker) status.textContent = 'running';
+  canvas.focus();
+</script>
+</body>
+</html>

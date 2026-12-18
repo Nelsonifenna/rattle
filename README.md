@@ -11,7 +11,8 @@ has been run:
 - The same source, built by `cargo` against stand-ins for upstream's `mir` and `layout` crates (`shim/`),
   passes the tests in `tests/`. Each test builds MIR by hand, emits a module, checks it with
   `wasm-tools validate` and runs it under Node.
-- The JS host (`host/`) runs hand-written `.wat` modules that follow the ABI (`tests/abi/`).
+- The JS host (`host/`) runs hand-written `.wat` modules that follow the ABI (`tests/abi/`), under Node
+  and, through the page in `web/`, in headless Chromium driven by Playwright (`tests/browser/`).
 
 No Rattle program has been compiled to WebAssembly by this code yet.
 
@@ -75,6 +76,15 @@ wat2wasm tests/abi/hello.wat -o /tmp/hello.wasm
 node host/node.mjs /tmp/hello.wasm
 ```
 
+The page runs a module in a worker and draws its terminal output on a canvas. It needs cross-origin
+isolation, which the small server here provides:
+
+```
+node host/serve.mjs            # then open http://127.0.0.1:8377/web/?wasm=PATH&cols=80&rows=24
+npm install && npx playwright install chromium
+npm run test:browser
+```
+
 Building with the Rattle compiler, and compiling a Rattle program, are described in
 [docs/BUILDING.md](docs/BUILDING.md). Those steps have not been run yet.
 
@@ -84,8 +94,9 @@ Building with the Rattle compiler, and compiling a Rattle program, are described
 |---|---|
 | `src/` | The generator: MIR in, a WebAssembly module out. `src/wasm/` writes the binary format |
 | `shim/` | Stand-ins for upstream's `base`, `limits`, `mir` and `layout` crates, for cargo only |
-| `host/` | The JS host: the imports, a Node runner |
-| `tests/` | Tests that build MIR by hand; `tests/abi/` has hand-written modules for the host |
+| `host/` | The JS host: the imports, a Node runner, a worker, a canvas terminal, a server that sets the isolation headers |
+| `web/` | The page |
+| `tests/` | Tests that build MIR by hand; `tests/abi/` has hand-written modules for the host; `tests/browser/` drives the page |
 | `docs/DESIGN.md` | The shape of the project, the ABI, the memory model, control flow, generics, system calls |
 | `docs/TESTING.md` | The tests that exist and the plan for differential tests against upstream's interpreter |
 | `CONTRIBUTING.md` | How to change the code and what a change needs |

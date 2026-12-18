@@ -175,7 +175,15 @@ meaning they have for a terminal program: `write` to descriptors 1 and 2, `read`
 descriptor 0, clocks, sleeping, random bytes and the window size. A call it does not have returns
 `-ENOSYS`.
 
-The Node runner maps the outcome to an exit status: the value `main` returns, the argument of
+In a browser the module runs in a worker, because a terminal program blocks: it sleeps, and it waits for
+keys. The page and the worker share two buffers. Keys go into a ring that `read` and `poll` take from, and
+`Atomics.wait` on it is how the worker blocks. Output goes to the page as messages, where a small terminal
+(`host/terminal.mjs`) keeps a grid of cells and draws it on a canvas: cursor movement, erasing, 16, 256 and
+24-bit colours, and the half-block characters drawn as rectangles. Shared buffers need a cross-origin
+isolated page, so `host/serve.mjs` sets the two headers. A page that is not isolated says so and does not
+start the program. Running without shared memory, through JSPI, is an open task.
+
+The Node runner and the page map the outcome to an exit status: the value `main` returns, the argument of
 `exit_group`, 132 after an abort (the status of upstream's x86-64 programs after a panic), and 133 after a
 trap.
 

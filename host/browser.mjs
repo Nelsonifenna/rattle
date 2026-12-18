@@ -1,0 +1,88 @@
+import { Terminal } from './terminal.mjs';
+
+const encoder = new TextEncoder();
+
+const NAMED = {
+  Enter: '\n',
+  Tab: '\t',
+  Escape: '\x1b',
+  Backspace: '\x7f',
+  ArrowUp: '\x1b[A',
+  ArrowDown: '\x1b[B',
+  ArrowRight: '\x1b[C',
+  ArrowLeft: '\x1b[D',
+  Home: '\x1b[H',
+  End: '\x1b[F',
+  Delete: '\x1b[3~',
+  PageUp: '\x1b[5~',
+  PageDown: '\x1b[6~',
+};
+
+export function keyBytes(event) {
+  if (event.ctrlKey && event.key.length === 1) {
+    const code = event.key.toLowerCase().charCodeAt(0);
+    if (code >= 97 && code <= 122) return Uint8Array.of(code - 96);
+  }
+  if (event.metaKey) return null;
+  if (NAMED[event.key]) return encoder.encode(NAMED[event.key]);
+  if (event.key.length === 1 || [...event.key].length === 1) return encoder.encode(event.key);
+  return null;
+}
+
+export function start(options) {
+  const { canvas, url, columns = 80, rows = 24, onExit = () => {}, onError = () => {} } = options;
+  const terminal = new Terminal(canvas, columns, rows, options);
+  if (!globalThis.crossOriginIsolated) {
+    const text = 'This page needs cross-origin isolation (COOP and COEP headers) for SharedArrayBuffer.\r\n'
+      + 'Serve it with: node host/serve.mjs\r\n';
+    terminal.write(encoder.encode(text));
+    onError(new Error('not cross-origin isolated'));
+    return { terminal, send: () => {}, worker: null };
+  }
+
+  const control = new SharedArrayBuffer(8);
+  const data = new SharedArrayBuffer(4096);
+  const state = new Int32Array(control);
+  const ring = new Uint8Array(data);
+  const worker = new Worker(new URL('./worker.mjs', import.meta.url), { type: 'module' });
+  const errors = [];
+
+  function send(bytes) {
+    let tail = Atomics.load(state, 1);
+    const head = Atomics.load(state, 0);
+    for (const byte of bytes) {
+      const next = (tail + 1) % ring.length;
+      if (next === head) break;
+      ring[tail] = byte;
+      tail = next;
+    }
+    Atomics.store(state, 1, tail);
+    Atomics.notify(state, 1);
+  }
+
+  worker.onmessage = (event) => {
+    const message = event.data;
+    if (message.type === 'stdout') {
+      terminal.write(message.chunk);
+    } else if (message.type === 'stderr') {
+      errors.push(new TextDecoder().decode(message.chunk));
+      terminal.write(message.chunk);
+    } else if (message.type === 'exit') {
+      terminal.render();
+      onExit({ status: message.status, reason: message.reason, errors: errors.join('') });
+    }
+  };
+  worker.onerror = (event) => onError(event);
+  worker.postMessage({ type: 'start', url: new URL(url, globalThis.location.href).href, control, data, size: { rows, columns } });
+
+  const target = options.keyTarget ?? globalThis;
+  target.addEventListener('keydown', (event) => {
+    const bytes = keyBytes(event);
+    if (bytes) {
+      event.preventDefault();
+      send(bytes);
+    }
+  });
+
+  return { terminal, send, worker };
+}
