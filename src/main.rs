@@ -8,6 +8,7 @@ mod image;
 mod intrinsic;
 mod numbers;
 mod operand;
+mod parts;
 mod place;
 mod program;
 mod report;

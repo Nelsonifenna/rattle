@@ -1,5 +1,6 @@
 use crate::classes::{Class, Info, Scalar, scalar_class, scalar_of};
 use crate::image::Image;
+use crate::parts::{Leaf, Part};
 use crate::program::Program;
 use crate::wasm::code::{Code, ValType, op};
 use crate::wasm::module::{FuncType, Module};
@@ -98,6 +99,8 @@ pub struct Slot {
     pub class: Class,
     pub size: u64,
     pub index: u32,
+    pub parts: u32,
+    pub borrowed: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -144,6 +147,11 @@ pub struct Func {
     pub result_pointer: u32,
     pub temps_used: Vec<(ValType, u32)>,
     pub temps_free: Vec<(ValType, u32)>,
+    pub parts: Vec<Vec<Part>>,
+    pub result_parts: Vec<Part>,
+    pub pair_parts: Option<Vec<Part>>,
+    pub pair_stored: u32,
+    pub direct: bool,
 }
 
 impl Func {
@@ -166,6 +174,11 @@ impl Func {
             result_pointer: 0,
             temps_used: Vec::new(),
             temps_free: Vec::new(),
+            parts: Vec::new(),
+            result_parts: Vec::new(),
+            pair_parts: None,
+            pair_stored: 0,
+            direct: false,
         }
     }
 }
@@ -196,6 +209,7 @@ pub struct Compiler<'p> {
     pub runtime: Runtime,
     pub unsupported: Vec<Unsupported>,
     pub census: HashMap<String, u32>,
+    pub leaf_memo: HashMap<Concrete, Option<Vec<Leaf>>>,
     pub f: Func,
 }
 
@@ -239,6 +253,7 @@ impl<'p> Compiler<'p> {
             },
             unsupported: Vec::new(),
             census: HashMap::new(),
+            leaf_memo: HashMap::new(),
             f: Func::new(),
         }
     }
@@ -372,10 +387,15 @@ impl<'p> Compiler<'p> {
 
     pub fn add_local(&mut self, ty: Concrete) -> Lower<()> {
         let info = self.info(ty)?;
+        let mut parts = 0;
         let index = match info.class.val_type() {
             Some(val_type) => self.new_local(val_type),
             None => {
                 if info.class == Class::Memory {
+                    match self.leaves(ty) {
+                        Some(leaves) => parts = self.new_parts(&leaves, None),
+                        None => {}
+                    }
                     self.frame_alloc(info.size, info.align)?
                 } else {
                     0
@@ -387,6 +407,8 @@ impl<'p> Compiler<'p> {
             class: info.class,
             size: info.size,
             index,
+            parts,
+            borrowed: false,
         });
         Ok(())
     }

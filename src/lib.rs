@@ -8,6 +8,7 @@ pub mod image;
 pub mod intrinsic;
 pub mod numbers;
 pub mod operand;
+pub mod parts;
 pub mod place;
 pub mod program;
 pub mod report;

@@ -272,12 +272,16 @@ impl<'p> Compiler<'p> {
                     class: scalar_class(scalar),
                     size: 0,
                     index: total,
+                    parts: 0,
+                    borrowed: false,
                 });
                 self.f.locals.push(Slot {
                     ty: lanes.ty,
                     class: lanes.class,
                     size: lanes.size as u64,
                     index: each,
+                    parts: 0,
+                    borrowed: false,
                 });
                 self.push(*start)?;
                 self.f.code.local_set(total);
@@ -620,6 +624,8 @@ impl<'p> Compiler<'p> {
             class: result_class,
             size: if all_ones { 1 } else { lanes.size as u64 },
             index: result_temp,
+            parts: 0,
+                    borrowed: false,
         });
 
         let mut outcome: Lower<()> = Ok(());
@@ -640,6 +646,8 @@ impl<'p> Compiler<'p> {
                         class: Class::Memory,
                         size: found.size as u64,
                         index: offset,
+                        parts: 0,
+                    borrowed: false,
                     };
                     continue;
                 }
@@ -656,6 +664,8 @@ impl<'p> Compiler<'p> {
                     class: found.class,
                     size: found.size as u64,
                     index: temp,
+                    parts: 0,
+                    borrowed: false,
                 };
             }
             if outcome.is_ok() {

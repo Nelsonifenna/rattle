@@ -1,5 +1,6 @@
 use crate::classes::Class;
 use crate::compiler::{Addr, Compiler, Instance, Job, Key, Lower, no};
+use crate::parts::{Passing, leaf_type};
 use crate::wasm::code::{ValType, op};
 use crate::wasm::module::FuncType;
 use base::ItemId;
@@ -71,24 +72,32 @@ impl<'p> Compiler<'p> {
         let mut params: Vec<ValType> = Vec::new();
         let mut results: Vec<ValType> = Vec::new();
         let slot = self.slot(target)?;
-        match slot.class {
-            Class::Memory => params.push(ValType::I32),
-            Class::Zero => {}
-            _ => match slot.class.val_type() {
-                Some(val_type) => results.push(val_type),
-                None => {}
-            },
+        match self.passing(slot.ty)? {
+            Passing::Nothing => {}
+            Passing::Pointer => params.push(ValType::I32),
+            Passing::Value(val_type) => results.push(val_type),
+            Passing::Leaves(leaves) => {
+                let mut position = 0;
+                while position < leaves.len() {
+                    results.push(leaf_type(leaves[position]));
+                    position += 1;
+                }
+            }
         }
         let mut index = 0;
         while index < operands.len() {
-            let class = self.operand_class(operands[index])?;
-            match class {
-                Class::Zero => {}
-                Class::Memory => params.push(ValType::I32),
-                _ => match class.val_type() {
-                    Some(val_type) => params.push(val_type),
-                    None => {}
-                },
+            let ty = self.operand_type(operands[index])?;
+            match self.passing(ty)? {
+                Passing::Nothing => {}
+                Passing::Pointer => params.push(ValType::I32),
+                Passing::Value(val_type) => params.push(val_type),
+                Passing::Leaves(leaves) => {
+                    let mut position = 0;
+                    while position < leaves.len() {
+                        params.push(leaf_type(leaves[position]));
+                        position += 1;
+                    }
+                }
             }
             index += 1;
         }
@@ -97,22 +106,26 @@ impl<'p> Compiler<'p> {
 
     fn push_arguments(&mut self, target: Local, operands: &Vec<Operand>) -> Lower<()> {
         let slot = self.slot(target)?;
-        if slot.class == Class::Memory {
+        if slot.class == Class::Memory && slot.parts == 0 {
             self.push_address(Addr::Frame(slot.index));
         }
         let mut index = 0;
         while index < operands.len() {
             let operand = operands[index];
-            let class = self.operand_class(operand)?;
-            match class {
-                Class::Zero => {}
-                Class::Memory => {
+            let ty = self.operand_type(operand)?;
+            match self.passing(ty)? {
+                Passing::Nothing => {}
+                Passing::Pointer => {
                     let from = self.address(operand)?;
                     self.push_address(from);
                 }
-                _ => {
+                Passing::Value(_) => {
                     self.push(operand)?;
                 }
+                Passing::Leaves(leaves) => match self.operand_parts(operand) {
+                    Some(parts) => self.push_parts(&parts),
+                    None => self.push_zero_leaves(&leaves),
+                },
             }
             index += 1;
         }
@@ -122,7 +135,17 @@ impl<'p> Compiler<'p> {
     fn take_result(&mut self, target: Local) -> Lower<()> {
         let slot = self.slot(target)?;
         match slot.class {
-            Class::Zero | Class::Memory => Ok(()),
+            Class::Zero => Ok(()),
+            Class::Memory => {
+                match self.parts(slot) {
+                    Some(parts) => {
+                        self.pop_parts(&parts);
+                        self.f.direct = true;
+                    }
+                    None => {}
+                }
+                Ok(())
+            }
             _ => self.store_local(target),
         }
     }

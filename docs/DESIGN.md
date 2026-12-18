@@ -79,7 +79,16 @@ Every type has a class:
 | `I32` | `bool`, integers up to 32 bits | A wasm local |
 | `I64` | 64-bit integers, pointers | A wasm local |
 | `F32`, `F64` | Floats | A wasm local |
-| `Memory` | Structs, enums, arrays, `MaybeUninit`, 128-bit integers, vectors | A slot in the function's frame |
+| `Memory` | Structs, enums, arrays, `MaybeUninit`, 128-bit integers, vectors | A slot in the function's frame, or several wasm locals (below) |
+
+**Small aggregates in locals.** A type of class `Memory` is kept in wasm locals, one for each scalar in
+it, when it is a struct with one variant and no tag, at most 64 bytes, whose fields are scalars or such
+structs, with at most eight scalars in all (`parts.rs`). A slice reference, a vector of three floats, a
+`Vec` and the pair that checked arithmetic returns are of this kind; enums, arrays, 128-bit integers and
+vectors are not. `MaybeUninit` of such a struct counts only when the scalars cover every byte, so that a
+copy still moves every byte. `Construct`, `Extract`, moves, `Load`, `Store`, calls and returns work on the
+locals. Every other reader takes the value's address: the locals are first written to the value's frame
+slot. Every other writer writes the frame slot, and the locals are loaded from it after the statement.
 
 A small integer in a local is kept canonical: zero-extended if unsigned, sign-extended if signed. Each
 operator that can leave other bits set restores this.
@@ -103,9 +112,12 @@ is known only after the body is compiled, so the prologue is put in front afterw
 `StackOverflow` if the new pointer leaves the stack. A function that never uses its frame has no prologue.
 Storage of a `WithStorage` is released when its body ends, so sibling scopes share room.
 
-**Calls.** A scalar argument is a wasm argument. An argument of class `Memory` is passed as the `i32`
-address of the caller's copy, and the callee copies it into its own frame on entry. A result of class
-`Memory` is written through a hidden first parameter, the address of the caller's target local. Arguments
+**Calls.** A scalar argument is a wasm argument. An aggregate kept in locals is passed as its scalars,
+in order of offset, and returned as several results. Any other argument of class `Memory` is passed as
+the `i32` address of the caller's copy. The callee copies it into its own frame on entry only if its body
+assigns to that parameter or has vector statements; otherwise it reads the caller's copy, which nothing
+else can reach while the callee runs. Any other result of class `Memory` is written through a hidden
+first parameter, the address of the caller's target local, and only by the return itself. Arguments
 of class `Zero` are left out. Returns branch to the end of the function, where the stack pointer is
 restored.
 

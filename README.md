@@ -9,8 +9,9 @@ the compiler that upstream's `bootstrap.sh` builds from the release of 17 Decemb
 
 - All 26 programs of upstream's `tests/first_programs` print what upstream's interpreter prints and what
   their `expected.txt` holds, and end the same way.
-- Nine programs written for this purpose (`tests/rattle/`: integers, 128-bit integers, floats, aggregates,
-  dispatch, collections, statics, a panic, a stack overflow) agree with the interpreter.
+- Ten programs written for this purpose (`tests/rattle/`: integers, 128-bit integers, floats, aggregates,
+  passing aggregates to functions, dispatch, collections, statics, a panic, a stack overflow) agree with
+  the interpreter.
 - Of the 58 folders of upstream's `tests/programs`, 16 agree with the interpreter; 9 use threads and
   abort, because no thread starts; 4 need files; 2 stop at a coroutine; 27 are not built by the script
   here (they have several crates or no root file where it looks).
@@ -31,9 +32,9 @@ in `.github/workflows/pages.yml` runs it on each push. Open tasks:
 
 What does not work: threads, sockets, coroutines, foreign functions, and the constructs marked "trap"
 below. Files exist only in the host's memory: the game's save uses them, and upstream's file programs
-have not been run against them yet. The output is not optimized: the game renders a frame about ten times slower than with
-upstream's optimized x86-64 code and twice as fast as with its baseline code
-([docs/TESTING.md](docs/TESTING.md)). Nothing here is proved.
+have not been run against them yet. The generator does little optimization of its own: after `wasm-opt -O3` the game renders a frame about
+three times slower than with upstream's optimized x86-64 code and about nine times faster than with its
+baseline code ([docs/TESTING.md](docs/TESTING.md)). Nothing here is proved.
 
 **Proofs.** This backend is not verified. It does not need to be: Rattle's proofs of a program's contracts
 and memory safety are stated over MIR and remain true of the program; what a new backend lacks is the

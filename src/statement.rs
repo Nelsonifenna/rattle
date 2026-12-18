@@ -27,8 +27,66 @@ impl<'p> Compiler<'p> {
         }
     }
 
+    pub fn written(&self, body: &Body<'_>, found: &mut Vec<u32>) -> bool {
+        let mut plain = true;
+        for statement in body.clone() {
+            match statement {
+                Statement::Assign(target, _) => found.push(target),
+                Statement::Bulk(target, _, _) => found.push(target),
+                Statement::Call(target, _, _) => found.push(target),
+                Statement::ReadConstant(target, _, _, _) => found.push(target),
+                Statement::Vector(_, _) => plain = false,
+                Statement::WithStorage(target, _, inner) => {
+                    found.push(target);
+                    plain = self.written(&inner, found) && plain;
+                }
+                Statement::WithWitness(_, _, _, _, inner) => {
+                    plain = self.written(&inner, found) && plain;
+                }
+                Statement::Cond(_, on_true, on_false) => {
+                    plain = self.written(&on_true, found) && plain;
+                    plain = self.written(&on_false, found) && plain;
+                }
+                Statement::Switch(_, arms, otherwise) => {
+                    for arm in arms.clone() {
+                        plain = self.written(&arm.body, found) && plain;
+                    }
+                    plain = self.written(&otherwise, found) && plain;
+                }
+                Statement::Block(inner) => plain = self.written(&inner, found) && plain,
+                Statement::Loop(inner) => plain = self.written(&inner, found) && plain,
+                _ => {}
+            }
+        }
+        plain
+    }
+
     fn statement(&mut self, statement: &Statement<'_>) -> Lower<()> {
         self.count_statement(statement);
+        let target = match statement {
+            Statement::Assign(target, _) => Some(*target),
+            Statement::Vector(target, _) => Some(*target),
+            Statement::Bulk(target, _, _) => Some(*target),
+            Statement::Call(target, _, _) => Some(*target),
+            Statement::ReadConstant(target, _, _, _) => Some(*target),
+            _ => None,
+        };
+        self.f.direct = false;
+        self.simple(statement)?;
+        match target {
+            Some(local) => {
+                let slot = self.slot(local)?;
+                if slot.parts != 0 && !self.f.direct {
+                    self.reload(slot)?;
+                }
+                self.f.direct = false;
+                Ok(())
+            }
+            None => Ok(()),
+        }
+    }
+
+    fn simple(&mut self, statement: &Statement<'_>) -> Lower<()> {
         match statement {
             Statement::Assign(target, rvalue) => self.assign(*target, rvalue),
             Statement::Store(place, source) => {
@@ -132,8 +190,22 @@ impl<'p> Compiler<'p> {
         match result.class {
             Class::Zero => {}
             Class::Memory => {
-                let to = Addr::Local(self.f.result_pointer, 0);
-                self.move_operand(to, source)?;
+                if self.f.result_parts.is_empty() {
+                    let to = Addr::Local(self.f.result_pointer, 0);
+                    self.move_operand(to, source)?;
+                } else {
+                    let to = self.f.result_parts.clone();
+                    match self.operand_parts(source) {
+                        Some(from) => self.copy_parts(&to, 0, &from, 0, result.size)?,
+                        None => match source {
+                            Operand::Constant(_, 0) => {}
+                            _ => {
+                                let from = self.address(source)?;
+                                self.load_parts(from, &to)?;
+                            }
+                        },
+                    }
+                }
             }
             _ => {
                 self.push_class(source, result.class)?;

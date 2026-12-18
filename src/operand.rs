@@ -94,7 +94,13 @@ impl<'p> Compiler<'p> {
             Operand::Copy(local) => {
                 let slot = self.slot(local)?;
                 match slot.class {
-                    Class::Memory => Ok(Addr::Frame(slot.index)),
+                    Class::Memory => {
+                        if slot.borrowed {
+                            return Ok(Addr::Local(slot.index, 0));
+                        }
+                        self.spill(slot)?;
+                        Ok(Addr::Frame(slot.index))
+                    }
                     Class::Zero => Ok(Addr::Frame(0)),
                     _ => no("a scalar is read as a value in memory"),
                 }
@@ -192,6 +198,10 @@ impl<'p> Compiler<'p> {
                 };
                 if is_uninit {
                     return Ok(());
+                }
+                match self.operand_parts(operand) {
+                    Some(parts) => return self.store_parts(to, &parts),
+                    None => {}
                 }
                 let from = self.address(operand)?;
                 self.copy(to, from, info.size);

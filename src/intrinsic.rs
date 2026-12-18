@@ -28,7 +28,14 @@ impl<'p> Compiler<'p> {
                     Class::Memory => Addr::Frame(slot.index),
                     _ => return no("a wide operation into a scalar"),
                 };
-                self.wide_op(*operation, pair, &sources, to)
+                self.f.pair_parts = self.parts(slot);
+                self.f.pair_stored = 0;
+                let outcome = self.wide_op(*operation, pair, &sources, to);
+                if self.f.pair_parts.is_some() && self.f.pair_stored == 2 {
+                    self.f.direct = true;
+                }
+                self.f.pair_parts = None;
+                outcome
             }
             Intrinsic::FunnelShl | Intrinsic::FunnelShr => {
                 if count != 3 {
@@ -522,6 +529,39 @@ impl<'p> Compiler<'p> {
         let scalar = self.scalar(field.1)?;
         let store = self.store_op(scalar)?;
         let wants_long = scalar_class(scalar) == Class::I64;
+        let part = match &self.f.pair_parts {
+            Some(parts) => {
+                let mut found = None;
+                let mut index = 0;
+                while index < parts.len() {
+                    if parts[index].offset as u64 == field.0 {
+                        found = Some(parts[index]);
+                    }
+                    index += 1;
+                }
+                match found {
+                    Some(part) => Some(part),
+                    None => return no("a pair kept in locals has no part for a field"),
+                }
+            }
+            None => None,
+        };
+        match part {
+            Some(part) => {
+                self.f.code.local_get(value);
+                if is_long && !wants_long {
+                    self.f.code.op(op::I32_WRAP_I64);
+                }
+                if !is_long && wants_long {
+                    self.f.code.op(op::I64_EXTEND_I32_U);
+                }
+                self.canonical(scalar);
+                self.f.code.local_set(part.local);
+                self.f.pair_stored += 1;
+                return Ok(());
+            }
+            None => {}
+        }
         let at = self.offset(to, field.0 as u32);
         let offset = self.push_base(at);
         self.f.code.local_get(value);

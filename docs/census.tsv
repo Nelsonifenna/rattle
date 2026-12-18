@@ -1,131 +1,131 @@
-binary Add, 128-bit	82	14
-binary Add, float	162	6
-binary Add, integer	9776	47
-binary BitAnd, 128-bit	20	14
-binary BitAnd, integer	1992	45
+binary Add, 128-bit	86	15
+binary Add, float	167	7
+binary Add, integer	10019	49
+binary BitAnd, 128-bit	21	15
+binary BitAnd, integer	2039	47
 binary BitOr, 128-bit	3	1
-binary BitOr, integer	2426	44
+binary BitOr, integer	2442	46
 binary BitXor, 128-bit	7	1
-binary BitXor, integer	499	44
+binary BitXor, integer	502	45
 binary CopySign, float	3	1
-binary Div, 128-bit	13	13
+binary Div, 128-bit	14	14
 binary Div, float	82	10
-binary Div, integer	2722	46
-binary Eq, 128-bit	35	14
+binary Div, integer	2802	48
+binary Eq, 128-bit	37	15
 binary Eq, float	16	6
-binary Eq, integer	11634	47
+binary Eq, integer	11980	49
 binary Ge, 128-bit	4	4
 binary Ge, float	4	1
-binary Ge, integer	3580	44
-binary Gt, 128-bit	30	14
-binary Gt, float	66	4
-binary Gt, integer	3538	46
+binary Ge, integer	3681	46
+binary Gt, 128-bit	31	15
+binary Gt, float	67	5
+binary Gt, integer	3645	48
 binary Le, 128-bit	10	4
 binary Le, float	6	3
-binary Le, integer	1607	45
+binary Le, integer	1645	47
 binary Lt, 128-bit	13	4
-binary Lt, float	62	12
-binary Lt, integer	5732	47
-binary Max, integer	58	42
-binary Min, integer	59	42
-binary Mul, 128-bit	102	14
-binary Mul, float	281	8
-binary Mul, integer	2620	46
+binary Lt, float	63	13
+binary Lt, integer	5882	49
+binary Max, integer	59	43
+binary Min, integer	60	43
+binary Mul, 128-bit	108	15
+binary Mul, float	286	9
+binary Mul, integer	2686	48
 binary Ne, 128-bit	1	1
-binary Ne, float	21	12
-binary Ne, integer	5548	44
+binary Ne, float	22	13
+binary Ne, integer	5669	46
 binary Rem, 128-bit	2	2
-binary Rem, integer	2720	45
-binary RotateLeft, integer	13	4
+binary Rem, integer	2802	47
+binary RotateLeft, integer	14	5
 binary RotateRight, integer	5	1
-binary Shl, 128-bit	55	14
-binary Shl, integer	582	44
-binary Shr, 128-bit	89	14
-binary Shr, integer	920	45
-binary Sub, 128-bit	52	14
+binary Shl, 128-bit	58	15
+binary Shl, integer	591	46
+binary Shr, 128-bit	94	15
+binary Shr, integer	948	47
+binary Sub, 128-bit	54	15
 binary Sub, float	117	5
-binary Sub, integer	13707	48
+binary Sub, integer	14043	50
 bulk CompareBytes	14	14
-bulk CopyBytes	55	42
-bulk CopyNonoverlapping	208	42
+bulk CopyBytes	56	43
+bulk CopyNonoverlapping	213	44
 bulk FillBytes	6	6
-intrinsic Addr	7454	47
-intrinsic AtomicLoad	774	44
-intrinsic AtomicStore	570	44
-intrinsic CompareExchange	460	44
-intrinsic Fetch	195	44
-intrinsic MapPages	86	43
-intrinsic RemapPages	42	42
-intrinsic Repeat	981	45
+intrinsic Addr	7627	49
+intrinsic AtomicLoad	799	46
+intrinsic AtomicStore	586	46
+intrinsic CompareExchange	475	46
+intrinsic Fetch	199	45
+intrinsic MapPages	88	44
+intrinsic RemapPages	43	43
+intrinsic Repeat	1020	47
 intrinsic Select	13	10
 intrinsic Spawn	4	1
-intrinsic SpinLoop	39	38
-intrinsic Swap	839	44
-intrinsic SystemCall	99	45
-intrinsic Transmute	95	43
-intrinsic UnmapPages	88	44
-intrinsic Wait	192	38
-intrinsic Wake	118	38
+intrinsic SpinLoop	41	40
+intrinsic Swap	865	46
+intrinsic SystemCall	103	47
+intrinsic Transmute	97	45
+intrinsic UnmapPages	90	45
+intrinsic Wait	202	40
+intrinsic Wake	124	40
 intrinsic Wide OverflowingAdd	5	3
-intrinsic Wide OverflowingMul	180	19
+intrinsic Wide OverflowingMul	183	20
 intrinsic Wide OverflowingSub	1	1
 intrinsic Wide WideningMul	4	2
-intrinsic WithAddr	2102	47
-rvalue AddressOf	42223	47
-rvalue AlignFrom	17	17
-rvalue AlignOf	713	44
-rvalue BitCast	47	13
+intrinsic WithAddr	2150	49
+rvalue AddressOf	43557	49
+rvalue AlignFrom	18	18
+rvalue AlignOf	725	46
+rvalue BitCast	49	14
 rvalue Cast, integer to float	6	3
-rvalue Cast, integer to integer	2686	46
-rvalue Cast, with 128-bit	336	14
-rvalue ChooseBits	639	13
-rvalue ConstValue	5890	46
-rvalue Construct	41471	47
-rvalue Extract	41002	46
-rvalue FunctionPointer	130	43
-rvalue Load	27949	47
-rvalue Operand	62911	49
-rvalue RoundingCast, float to float	1233	13
-rvalue RoundingCast, integer to float	90	9
+rvalue Cast, integer to integer	2781	48
+rvalue Cast, with 128-bit	355	15
+rvalue ChooseBits	650	14
+rvalue ConstValue	6141	48
+rvalue Construct	42810	49
+rvalue Extract	42051	48
+rvalue FunctionPointer	136	45
+rvalue Load	28737	49
+rvalue Operand	64582	51
+rvalue RoundingCast, float to float	1254	14
+rvalue RoundingCast, integer to float	91	10
 rvalue SaturatingCast, float to integer	17	4
-rvalue SizeFrom	17	17
-rvalue SizeOf	2034	46
-rvalue StaticPointer	6772	45
-rvalue TablePointer	32	18
-rvalue ThreadLocalPointer	389	44
-rvalue TruncatingCast, integer to integer	1134	46
-rvalue TruncatingCast, with 128-bit	64	14
-rvalue VariantAt	2037	45
-rvalue VariantOf	4300	45
-statement Abort	135	46
-statement Block	18389	46
-statement Call	79792	50
-statement Cond	32769	48
-statement Exit	19873	46
-statement Loop	4960	46
-statement Return	51738	51
-statement Store	18445	47
-statement Switch	6748	47
-statement Unreachable	5415	48
-statement WithStorage	7821	47
-unary Abs, float	13	12
-unary Abs, integer	28	14
+rvalue SizeFrom	18	18
+rvalue SizeOf	2066	48
+rvalue StaticPointer	7024	47
+rvalue TablePointer	33	19
+rvalue ThreadLocalPointer	401	46
+rvalue TruncatingCast, integer to integer	1171	48
+rvalue TruncatingCast, with 128-bit	65	15
+rvalue VariantAt	2112	47
+rvalue VariantOf	4431	47
+statement Abort	140	48
+statement Block	18946	48
+statement Call	82093	52
+statement Cond	33640	50
+statement Exit	20434	48
+statement Loop	5095	48
+statement Return	53200	53
+statement Store	18991	49
+statement Switch	6972	49
+statement Unreachable	5570	50
+statement WithStorage	8076	49
+unary Abs, float	14	13
+unary Abs, integer	29	15
 unary CountOnes, 128-bit	1	1
-unary CountOnes, integer	50	39
+unary CountOnes, integer	52	41
 unary LeadingZeros, 128-bit	1	1
-unary LeadingZeros, integer	36	19
+unary LeadingZeros, integer	37	20
 unary Neg, float	11	2
-unary Neg, integer	68	43
+unary Neg, integer	70	45
 unary Not, 128-bit	2	1
-unary Not, integer	3709	45
+unary Not, integer	3811	47
 unary Sqrt, float	5	4
 unary SwapBytes, integer	11	2
 unary ToWhole, float	11	4
 unary TrailingZeros, 128-bit	1	1
-unary TrailingZeros, integer	122	44
-vector AllOnesIf	169	40
-vector EachLane	405	40
-vector FromArray	134	40
+unary TrailingZeros, integer	124	45
+vector AllOnesIf	175	42
+vector EachLane	415	42
+vector FromArray	140	42
 vector Select	1	1
 vector ToArray	25	6
-vector ToBitmask	168	40
+vector ToBitmask	174	42

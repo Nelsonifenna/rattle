@@ -1,6 +1,7 @@
 use crate::casts::CastKind;
 use crate::classes::{Class, is_wide, scalar_class};
 use crate::compiler::{Addr, Compiler, Key, Lower, Slot, no};
+use crate::parts::Part;
 use crate::wasm::code::{ValType, op};
 use base::ItemId;
 use layout::{Concrete, View};
@@ -113,6 +114,10 @@ impl<'p> Compiler<'p> {
                 if info.class == Class::Zero {
                     return Ok(());
                 }
+                match self.parts(slot) {
+                    Some(parts) => return self.construct_parts(concrete, *variant, sources, &parts),
+                    None => {}
+                }
                 let to = self.target_addr(slot)?;
                 let mut index: u64 = 0;
                 for source in sources.clone() {
@@ -129,6 +134,10 @@ impl<'p> Compiler<'p> {
                 let info = self.info(field)?;
                 if info.class == Class::Zero {
                     return Ok(());
+                }
+                match self.operand_parts(*source) {
+                    Some(parts) => return self.extract_part(&parts, offset as u32, field, slot, target),
+                    None => {}
                 }
                 let from = self.address(*source)?;
                 let at = self.offset(from, offset as u32);
@@ -215,9 +224,104 @@ impl<'p> Compiler<'p> {
     pub fn assign_operand(&mut self, slot: Slot, target: Local, source: Operand) -> Lower<()> {
         match slot.class {
             Class::Zero => Ok(()),
-            Class::Memory => self.move_operand(Addr::Frame(slot.index), source),
+            Class::Memory => {
+                match (self.parts(slot), self.operand_parts(source)) {
+                    (Some(to), Some(from)) => {
+                        self.f.direct = true;
+                        return self.copy_parts(&to, 0, &from, 0, slot.size);
+                    }
+                    _ => {}
+                }
+                self.move_operand(Addr::Frame(slot.index), source)
+            }
             _ => {
                 let class = self.push(source)?;
+                self.finish(target, class)
+            }
+        }
+    }
+
+    fn construct_parts(
+        &mut self,
+        ty: Concrete,
+        variant: u32,
+        sources: &List<'_, Operand>,
+        parts: &Vec<Part>,
+    ) -> Lower<()> {
+        let mut index: u64 = 0;
+        for source in sources.clone() {
+            let (offset, field) = self.field(ty, variant, index)?;
+            index += 1;
+            let info = self.info(field)?;
+            match info.class {
+                Class::Zero => {}
+                Class::Memory => match self.operand_parts(source) {
+                    Some(from) => self.copy_parts(parts, offset as u32, &from, 0, info.size)?,
+                    None => match source {
+                        Operand::Constant(_, 0) => {}
+                        _ => {
+                            let from = self.address(source)?;
+                            let mut position = 0;
+                            while position < parts.len() {
+                                let part = parts[position];
+                                position += 1;
+                                if part.offset < offset as u32 || (part.offset as u64) >= offset + info.size {
+                                    continue;
+                                }
+                                let at = self.offset(from, part.offset - offset as u32);
+                                self.load(at, part.scalar)?;
+                                self.f.code.local_set(part.local);
+                            }
+                        }
+                    },
+                },
+                class => {
+                    let part = self.part_at(parts, offset as u32)?;
+                    if scalar_class(part.scalar) != class {
+                        return no("a field has another class than its part");
+                    }
+                    self.push(source)?;
+                    self.f.code.local_set(part.local);
+                }
+            }
+        }
+        self.f.direct = true;
+        Ok(())
+    }
+
+    fn extract_part(&mut self, parts: &Vec<Part>, offset: u32, field: Concrete, slot: Slot, target: Local) -> Lower<()> {
+        let info = self.info(field)?;
+        match info.class {
+            Class::Zero => Ok(()),
+            Class::Memory => match self.parts(slot) {
+                Some(to) => {
+                    self.f.direct = true;
+                    self.copy_parts(&to, 0, parts, offset, info.size)
+                }
+                None => {
+                    let to = self.target_addr(slot)?;
+                    let mut position = 0;
+                    while position < parts.len() {
+                        let part = parts[position];
+                        position += 1;
+                        if part.offset < offset || (part.offset as u64) >= offset as u64 + info.size {
+                            continue;
+                        }
+                        let store = self.store_op(part.scalar)?;
+                        let at = self.offset(to, part.offset - offset);
+                        let base = self.push_base(at);
+                        self.f.code.local_get(part.local);
+                        self.f.code.memory(store, base);
+                    }
+                    Ok(())
+                }
+            },
+            class => {
+                let part = self.part_at(parts, offset)?;
+                if scalar_class(part.scalar) != class {
+                    return no("a field has another class than its part");
+                }
+                self.f.code.local_get(part.local);
                 self.finish(target, class)
             }
         }
@@ -228,6 +332,13 @@ impl<'p> Compiler<'p> {
         match info.class {
             Class::Zero => Ok(()),
             Class::Memory => {
+                match self.parts(slot) {
+                    Some(parts) => {
+                        self.f.direct = true;
+                        return self.load_parts(from, &parts);
+                    }
+                    None => {}
+                }
                 let to = self.target_addr(slot)?;
                 self.copy(to, from, info.size);
                 Ok(())

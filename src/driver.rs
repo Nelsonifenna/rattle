@@ -4,6 +4,7 @@ use crate::compiler::{
     no,
 };
 use crate::image::Image;
+use crate::parts::{Leaf, Passing, leaf_type};
 use crate::rvalue::ConstantSource;
 use crate::wasm::code::{Code, ValType, op};
 use crate::wasm::module::{FuncType, Module};
@@ -244,26 +245,34 @@ impl<'p> Compiler<'p> {
             Ok(result) => result,
             Err(_) => return no("a function's result has no type"),
         };
-        match self.info(result)?.class {
-            Class::Zero => {}
-            Class::Memory => params.push(ValType::I32),
-            class => match class.val_type() {
-                Some(val_type) => results.push(val_type),
-                None => {}
-            },
+        match self.passing(result)? {
+            Passing::Nothing => {}
+            Passing::Pointer => params.push(ValType::I32),
+            Passing::Value(val_type) => results.push(val_type),
+            Passing::Leaves(leaves) => {
+                let mut position = 0;
+                while position < leaves.len() {
+                    results.push(leaf_type(leaves[position]));
+                    position += 1;
+                }
+            }
         }
         for parameter in function.parameters.clone() {
             let concrete = match env.resolve(parameter) {
                 Ok(concrete) => concrete,
                 Err(_) => return no("a parameter has no type"),
             };
-            match self.info(concrete)?.class {
-                Class::Zero => {}
-                Class::Memory => params.push(ValType::I32),
-                class => match class.val_type() {
-                    Some(val_type) => params.push(val_type),
-                    None => {}
-                },
+            match self.passing(concrete)? {
+                Passing::Nothing => {}
+                Passing::Pointer => params.push(ValType::I32),
+                Passing::Value(val_type) => params.push(val_type),
+                Passing::Leaves(leaves) => {
+                    let mut position = 0;
+                    while position < leaves.len() {
+                        params.push(leaf_type(leaves[position]));
+                        position += 1;
+                    }
+                }
             }
         }
         Ok(self.type_of(params, results))
@@ -308,10 +317,12 @@ impl<'p> Compiler<'p> {
             code.local_tee(self.f.fp);
             code.i32_const(FIRST_PAGE as i32);
             code.op(op::I32_LT_U);
-            code.local_get(self.f.fp);
-            code.local_get(self.f.sp0);
-            code.op(op::I32_GT_U);
-            code.op(op::I32_OR);
+            if frame + self.f.frame_align > FIRST_PAGE {
+                code.local_get(self.f.fp);
+                code.local_get(self.f.sp0);
+                code.op(op::I32_GT_U);
+                code.op(op::I32_OR);
+            }
             code.if_();
             code.i32_const(ABORT_STACK);
             code.call(crate::compiler::IMPORT_ABORT);
@@ -335,6 +346,11 @@ impl<'p> Compiler<'p> {
             code.local_get(self.f.sp0);
             code.global_set(GLOBAL_SP);
         }
+        let mut position = 0;
+        while position < self.f.result_parts.len() {
+            code.local_get(self.f.result_parts[position].local);
+            position += 1;
+        }
         let locals = std::mem::replace(&mut self.f.wasm_locals, Vec::new());
         self.module.define_function(job.slot, locals, code);
         self.f = Func::new();
@@ -346,40 +362,95 @@ impl<'p> Compiler<'p> {
         let result = self.resolve(function.result)?;
         let result_info = self.info(result)?;
         let mut next = 0;
-        if result_info.class == Class::Memory {
-            self.f.result_pointer = 0;
-            next = 1;
-        }
+        let result_leaves = match self.passing(result)? {
+            Passing::Pointer => {
+                self.f.result_pointer = 0;
+                next = 1;
+                None
+            }
+            Passing::Leaves(leaves) => Some(leaves),
+            _ => None,
+        };
         self.f.result = Some(Slot {
             ty: result,
             class: result_info.class,
             size: result_info.size,
             index: 0,
+            parts: 0,
+            borrowed: false,
         });
 
         let mut kinds: Vec<(Concrete, Class, u64, u64, u32)> = Vec::new();
+        let mut split: Vec<Option<Vec<Leaf>>> = Vec::new();
         for parameter in function.parameters.clone() {
             let concrete = self.resolve(parameter)?;
             let info = self.info(concrete)?;
             let index = next;
-            if info.class != Class::Zero {
-                next += 1;
+            match self.passing(concrete)? {
+                Passing::Nothing => split.push(None),
+                Passing::Pointer => {
+                    next += 1;
+                    split.push(None);
+                }
+                Passing::Value(_) => {
+                    next += 1;
+                    split.push(None);
+                }
+                Passing::Leaves(leaves) => {
+                    next += leaves.len() as u32;
+                    split.push(Some(leaves));
+                }
             }
             kinds.push((concrete, info.class, info.size, info.align, index));
         }
         self.f.wasm_params = next;
         self.f.fp = self.new_local(ValType::I32);
         self.f.sp0 = self.new_local(ValType::I32);
+        match result_leaves {
+            Some(leaves) => {
+                let number = self.new_parts(&leaves, None);
+                self.f.result_parts = self.f.parts[(number - 1) as usize].clone();
+            }
+            None => {}
+        }
+
+        let mut written: Vec<u32> = Vec::new();
+        let is_plain = match function.entry {
+            Entry::Start => self.written(&function.body, &mut written),
+            Entry::Resume(_, _, _) => false,
+        };
 
         let mut position = 0;
         while position < kinds.len() {
             let (ty, class, size, align, index) = kinds[position];
+            let mut parts = 0;
+            let mut borrowed = false;
             let slot_index = match class {
-                Class::Memory => {
-                    let offset = self.frame_alloc(size, align)?;
-                    self.copy(Addr::Frame(offset), Addr::Local(index, 0), size);
-                    offset
-                }
+                Class::Memory => match &split[position] {
+                    Some(leaves) => {
+                        let leaves = leaves.clone();
+                        parts = self.new_parts(&leaves, Some(index));
+                        self.frame_alloc(size, align)?
+                    }
+                    None => {
+                        let mut is_kept = is_plain;
+                        let mut at = 0;
+                        while at < written.len() {
+                            if written[at] as usize == position {
+                                is_kept = false;
+                            }
+                            at += 1;
+                        }
+                        if is_kept {
+                            borrowed = true;
+                            index
+                        } else {
+                            let offset = self.frame_alloc(size, align)?;
+                            self.copy(Addr::Frame(offset), Addr::Local(index, 0), size);
+                            offset
+                        }
+                    }
+                },
                 _ => index,
             };
             self.f.locals.push(Slot {
@@ -387,6 +458,8 @@ impl<'p> Compiler<'p> {
                 class,
                 size,
                 index: slot_index,
+                parts,
+                borrowed,
             });
             position += 1;
         }
