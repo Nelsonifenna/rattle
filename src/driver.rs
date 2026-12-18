@@ -300,6 +300,10 @@ impl<'p> Compiler<'p> {
             code.local_tee(self.f.sp0);
             code.i32_const(frame as i32);
             code.op(op::I32_SUB);
+            if self.f.frame_align > 16 {
+                code.i32_const(0 - (self.f.frame_align as i32));
+                code.op(op::I32_AND);
+            }
             code.local_tee(self.f.fp);
             code.i32_const(FIRST_PAGE as i32);
             code.op(op::I32_LT_U);

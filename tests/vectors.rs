@@ -221,3 +221,39 @@ fn works_on_floats_and_long_lanes() {
     main.body.push(&Statement::Return(l(3)));
     finish(case, main, 9 + 2 + 5);
 }
+
+#[test]
+fn aligns_a_frame_that_holds_a_wide_vector() {
+    let mut case = Case::new("aligns_a_frame");
+    let inner_id = case.id("inner");
+    let mut inner = Fun::new(&[U8], U8, &[]);
+    let wide = Ty::Term(inner.terms.push(&Term::FixedSimd(U8, 64)));
+    inner.vars = vec![Ty::RawPointer, U64, U8, U8];
+    let mut held = BodyBuf::new();
+    held.push(&Statement::Assign(
+        2,
+        Rvalue::Intrinsic(mir::Intrinsic::Addr, List::new(&[l(1)])),
+    ));
+    held.push(&Statement::Assign(
+        2,
+        Rvalue::Binary(BinaryOp::Rem(Mode::Wrapping), U64, l(2), c(U64, 64)),
+    ));
+    held.push(&Statement::Assign(3, Rvalue::TruncatingCast(U64, U8, l(2))));
+    inner.body.push_storage(1, wide, &mut held);
+    inner.body.push(&Statement::Assign(4, wrapping(BinaryOp::Add, U8, l(3), l(0))));
+    inner.body.push(&Statement::Return(l(4)));
+    case.add("inner", inner);
+
+    let mut main = Fun::new(&[], U8, &[]);
+    let odd = Ty::Term(main.terms.push(&Term::FixedArray(U8, 24)));
+    main.vars = vec![Ty::RawPointer, U8];
+    let mut held = BodyBuf::new();
+    held.push(&Statement::Call(
+        1,
+        mir::FunctionRef::Function(inner_id, List::empty()),
+        List::new(&[c(U8, 5)]),
+    ));
+    main.body.push_storage(0, odd, &mut held);
+    main.body.push(&Statement::Return(l(1)));
+    finish(case, main, 5);
+}
