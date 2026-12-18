@@ -32,23 +32,23 @@ marked "trap" compiles to a call of the `rattle.trap` import with a message, and
 | Integers of 128 bits: add, subtract, multiply, unsigned divide, shifts, bit operators, comparisons, casts to and from smaller integers | written | yes | no |
 | Integers of 128 bits: signed divide, saturating arithmetic, casts from floats | trap | no | no |
 | `BitDeposit`, `BitExtract`, `CarrylessMul`, `ReverseBits` | trap | no | no |
-| Floats: arithmetic, comparisons, rounding, casts, remainder through an import | written | partly | no |
-| `MulAdd` | written, as a multiply and an add that are not fused, so the last bit can differ | no | no |
+| Floats: arithmetic, comparisons, rounding to a whole number in each direction, casts, remainder through an import | written | yes | no |
+| `MulAdd` | written, as a multiply and an add that are not fused, so the last bit can differ | yes, with exact operands | no |
 | Locals, `Cond`, `Switch`, `Block`, `Loop`, `Exit`, `Return` | written | yes | no |
 | Calls, calls through a function pointer | written | yes | no |
 | Structs, enums, arrays through linear memory with upstream's layouts (`Construct`, `Extract`, `VariantOf`, places, `Load`, `Store`) | written | yes | no |
 | `WithStorage`, `AddressOf`, pointer intrinsics | written | yes | no |
-| Statics and constant data | written | yes | no |
-| The program's inputs, as an empty argument list and environment | written | no | no |
+| Statics, thread-locals (one block each, for the one thread) and constant data | written | yes | no |
+| The program's inputs, as an empty argument list and environment | written | yes | no |
 | Bulk copies, fills and comparisons of bytes | written | yes | no |
 | Overflowing and widening arithmetic (`Intrinsic::Wide`) | written | yes | no |
-| Funnel shifts | written | no | no |
+| Funnel shifts of 8 to 64 bits, `Select`, `Transmute`, `Repeat` | written | yes | no |
 | Generic functions, by one copy for each list of type arguments | written | yes | no |
 | `dyn`: method calls, `IsSame` and `WithWitness` through tables that list every witness of the program | written | yes | no |
-| `dyn`: sizes, alignments, constants and parts read from a table | written | no | no |
+| `dyn`: sizes, alignments, constants and parts read from a table | written | yes | no |
 | Page mapping on `memory.grow` (a block is reused only if it is the last one mapped) | written | yes | no |
 | `Abort` as the `rattle.abort` import, stack overflow as an abort | written | yes | no |
-| System calls as imports | written | `write` only | no |
+| System calls as imports | written | `write`, `read`, `clock_gettime`, `nanosleep`, `getrandom` | no |
 | Atomics, as plain loads and stores for the one thread | written | yes | no |
 | Threads: `Spawn` answers that no thread started, a `Wait` with no timeout that would block traps | written | no | no |
 | SIMD (`Statement::Vector`) | trap | yes | no |
