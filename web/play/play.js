@@ -52,6 +52,7 @@ let shownSince = 0;
 let fps = 0;
 let resizeTimer = 0;
 
+let spare = null;
 let bar = 0;
 
 function measureBar() {
@@ -188,13 +189,14 @@ function hire(index, save, probe = false) {
     height,
     control: new Int32Array(new SharedArrayBuffer(8)),
     data: new Uint8Array(new SharedArrayBuffer(4096)),
-    worker: new Worker(new URL('./host/worker.mjs', import.meta.url), { type: 'module' }),
+    worker: spare ?? new Worker(new URL('./host/worker.mjs', import.meta.url), { type: 'module' }),
     frames: 0,
     last: 0,
     touched: false,
     probe,
     reader: null,
   };
+  spare = null;
   session.reader = new FrameReader((frame) => shown(session, frame));
   session.worker.onmessage = (event) => {
     const message = event.data;
@@ -674,19 +676,20 @@ async function start() {
   if (fixed) tier = fixedTier;
   else if (known) tier = stored;
   const pending = fetch('build.json').then((response) => (response.ok ? response.json() : null)).catch(() => null);
+  spare = new Worker(new URL('./host/worker.mjs', import.meta.url), { type: 'module' });
   const response = await fetch('lanternwold.wasm');
   if (!response.ok) {
     fail('The module lanternwold.wasm is missing');
     return;
   }
-  const bytes = await response.arrayBuffer();
-  module = await WebAssembly.compile(bytes);
+  const copy = response.clone().arrayBuffer();
+  module = await WebAssembly.compileStreaming(response);
   lastSave = restore();
   shownSince = performance.now();
   quietUntil = fixed || known ? shownSince + 1200 : shownSince + 350;
   if (!document.hidden) current = hire(tier, lastSave, !fixed && !known);
   else paused = true;
-  facts(bytes, await pending);
+  facts(await copy, await pending);
 }
 
 start();

@@ -14,13 +14,24 @@ the compiler that upstream's `bootstrap.sh` builds from the release of 17 Decemb
 - Of the 58 folders of upstream's `tests/programs`, 16 agree with the interpreter; 9 use threads and
   abort, because no thread starts; 4 need files; 2 stop at a coroutine; 27 are not built by the script
   here (they have several crates or no root file where it looks).
-- A game of about 6,200 lines in three crates,
+- A game of about 6,200 lines in four crates,
   [lanternwold](https://github.com/mikamika06/lanternwold), compiles unchanged and prints the frame hash
   that its repository pins (`frames 449 combined 7d14545183a052c7`); in single-thread mode it draws to
   the canvas terminal of the page here in headless Chromium, takes keys, and leaves with status 0.
 
-What does not work: threads, files and sockets, coroutines, foreign functions, and the constructs marked
-"trap" below. The output is not optimized: the game renders a frame about ten times slower than with
+**Play it in a browser:** https://mikamika06.github.io/rattle-wasm/. That page runs the game compiled by
+Rattle's compiler to MIR and by rattle-wasm (a new, unverified community backend) to WebAssembly. No proof
+has been checked for the game in this build. The page draws the game's raw frames to a canvas, sends key
+presses and releases, and has touch controls; it shows the module's sha256, the game commit, the
+compiler's sha256 and the commit of this repository it was built from. `scripts/site.sh` rebuilds the same
+module from the game's public commit and the
+[released toolchain](https://github.com/mikamika06/rattleup/releases/tag/rattle-3237c1496); the workflow
+in `.github/workflows/pages.yml` runs it on each push. Open tasks:
+[help wanted](https://github.com/mikamika06/rattle-wasm/issues?q=is%3Aissue+is%3Aopen+label%3A%22help+wanted%22).
+
+What does not work: threads, sockets, coroutines, foreign functions, and the constructs marked "trap"
+below. Files exist only in the host's memory: the game's save uses them, and upstream's file programs
+have not been run against them yet. The output is not optimized: the game renders a frame about ten times slower than with
 upstream's optimized x86-64 code and twice as fast as with its baseline code
 ([docs/TESTING.md](docs/TESTING.md)). Nothing here is proved.
 
