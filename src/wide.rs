@@ -237,7 +237,7 @@ impl<'p> Compiler<'p> {
         _scalar: Scalar,
         source: Operand,
         slot: Slot,
-        target: Local,
+        _target: Local,
     ) -> Lower<()> {
         let a = self.halves(source)?;
         match operator {
@@ -274,6 +274,7 @@ impl<'p> Compiler<'p> {
                 Ok(())
             }
             UnaryOp::LeadingZeros => {
+                let to = self.wide_target(slot)?;
                 self.f.code.local_get(a.1);
                 self.f.code.op(op::I64_CLZ);
                 self.f.code.local_get(a.0);
@@ -284,9 +285,14 @@ impl<'p> Compiler<'p> {
                 self.f.code.i64_const(0);
                 self.f.code.op(op::I64_NE);
                 self.f.code.select();
-                self.finish(target, Class::I64)
+                self.f.code.local_set(a.0);
+                self.f.code.i64_const(0);
+                self.f.code.local_set(a.1);
+                self.store_halves(to, a.0, a.1);
+                Ok(())
             }
             UnaryOp::TrailingZeros => {
+                let to = self.wide_target(slot)?;
                 self.f.code.local_get(a.0);
                 self.f.code.op(op::I64_CTZ);
                 self.f.code.local_get(a.1);
@@ -297,15 +303,24 @@ impl<'p> Compiler<'p> {
                 self.f.code.i64_const(0);
                 self.f.code.op(op::I64_NE);
                 self.f.code.select();
-                self.finish(target, Class::I64)
+                self.f.code.local_set(a.0);
+                self.f.code.i64_const(0);
+                self.f.code.local_set(a.1);
+                self.store_halves(to, a.0, a.1);
+                Ok(())
             }
             UnaryOp::CountOnes => {
+                let to = self.wide_target(slot)?;
                 self.f.code.local_get(a.0);
                 self.f.code.op(op::I64_POPCNT);
                 self.f.code.local_get(a.1);
                 self.f.code.op(op::I64_POPCNT);
                 self.f.code.op(op::I64_ADD);
-                self.finish(target, Class::I64)
+                self.f.code.local_set(a.0);
+                self.f.code.i64_const(0);
+                self.f.code.local_set(a.1);
+                self.store_halves(to, a.0, a.1);
+                Ok(())
             }
             _ => no("a 128-bit operator that has no code yet"),
         }

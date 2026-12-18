@@ -517,3 +517,61 @@ fn receives_arguments_and_variables() {
         outcome.report
     );
 }
+
+#[test]
+fn saturates_division_and_absolute_values() {
+    let divide = |ty: Ty, least: u64, shift: u64| {
+        move |body: &mut BodyBuf| push![body;
+            Statement::Assign(
+                0,
+                Rvalue::Binary(BinaryOp::Div(Mode::Saturating), ty, c(ty, least), c(ty, u64::MAX)),
+            ),
+            Statement::Assign(0, Rvalue::Binary(BinaryOp::Shr(Mode::Wrapping), ty, l(0), c(ty, shift))),
+            Statement::Assign(1, Rvalue::TruncatingCast(ty, U8, l(0))),
+            Statement::Return(l(1)),
+        ]
+    };
+    check("saturating_div_i8", &[I8, U8], divide(I8, 0x80, 0), 127);
+    check("saturating_div_i16", &[I16, U8], divide(I16, 0x8000, 8), 127);
+    check("saturating_div_i32", &[I32, U8], divide(I32, 0x8000_0000, 24), 127);
+    check("saturating_div_i64", &[I64, U8], divide(I64, 1 << 63, 56), 127);
+    let wraps = |body: &mut BodyBuf| push![body;
+        Statement::Assign(
+            0,
+            Rvalue::Binary(BinaryOp::Div(Mode::Wrapping), I32, c(I32, 0x8000_0000), c(I32, u64::MAX)),
+        ),
+        Statement::Assign(0, Rvalue::Binary(BinaryOp::Shr(Mode::Wrapping), I32, l(0), c(I32, 24))),
+        Statement::Assign(1, Rvalue::TruncatingCast(I32, U8, l(0))),
+        Statement::Return(l(1)),
+    ];
+    check("wrapping_div_i32", &[I32, U8], wraps, 128);
+    let absolute = |ty: Ty, least: u64, shift: u64, mode: Mode| {
+        move |body: &mut BodyBuf| push![body;
+            Statement::Assign(0, Rvalue::Unary(UnaryOp::Abs(mode), ty, c(ty, least))),
+            Statement::Assign(0, Rvalue::Binary(BinaryOp::Shr(Mode::Wrapping), ty, l(0), c(ty, shift))),
+            Statement::Assign(1, Rvalue::TruncatingCast(ty, U8, l(0))),
+            Statement::Return(l(1)),
+        ]
+    };
+    check("saturating_abs_i8", &[I8, U8], absolute(I8, 0x80, 0, Mode::Saturating), 127);
+    check("saturating_abs_i32", &[I32, U8], absolute(I32, 0x8000_0000, 24, Mode::Saturating), 127);
+    check("saturating_abs_i64", &[I64, U8], absolute(I64, 1 << 63, 56, Mode::Saturating), 127);
+    check("wrapping_abs_i8", &[I8, U8], absolute(I8, 0x80, 0, Mode::Wrapping), 128);
+    check("abs_of_a_small_number", &[I16, U8], absolute(I16, 0xfff9, 0, Mode::Saturating), 7);
+}
+
+#[test]
+fn counts_the_bits_of_128() {
+    let count = |operator: UnaryOp, value: u128| {
+        move |body: &mut BodyBuf| push![body;
+            Statement::Assign(0, Rvalue::Unary(operator, U128, Operand::WideConstant(U128, value))),
+            Statement::Assign(1, Rvalue::TruncatingCast(U128, U8, l(0))),
+            Statement::Return(l(1)),
+        ]
+    };
+    check("leading_zeros_128", &[U128, U8], count(UnaryOp::LeadingZeros, 1u128 << 70), 57);
+    check("leading_zeros_128_low", &[U128, U8], count(UnaryOp::LeadingZeros, 1u128 << 3), 124);
+    check("trailing_zeros_128", &[U128, U8], count(UnaryOp::TrailingZeros, 1u128 << 70), 70);
+    check("trailing_zeros_128_none", &[U128, U8], count(UnaryOp::TrailingZeros, 0), 128);
+    check("count_ones_128", &[U128, U8], count(UnaryOp::CountOnes, (0xffu128 << 64) | 0x0f), 12);
+}

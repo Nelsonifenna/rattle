@@ -105,6 +105,10 @@ fn ops(is_long: bool) -> Ops {
     if is_long { OPS64 } else { OPS32 }
 }
 
+fn long_or_short(is_long: bool) -> ValType {
+    if is_long { ValType::I64 } else { ValType::I32 }
+}
+
 pub fn int_bounds(int: IntTy) -> (i64, i64) {
     let width = int.width();
     if int.is_signed() {
@@ -129,9 +133,6 @@ impl<'p> Compiler<'p> {
         }
     }
 
-    fn val(&self, is_long: bool) -> ValType {
-        if is_long { ValType::I64 } else { ValType::I32 }
-    }
 
     pub fn compare(&mut self, operator: BinaryOp, is_long: bool, signed: bool) -> Lower<()> {
         let o = ops(is_long);
@@ -303,26 +304,36 @@ impl<'p> Compiler<'p> {
                 Ok(())
             }
             BinaryOp::Div(mode) => {
-                if signed && width >= 32 && mode == Mode::Wrapping {
-                    let b = self.temp(self.val(is_long));
-                    let a = self.temp(self.val(is_long));
-                    self.f.code.local_set(b);
-                    self.f.code.local_set(a);
-                    self.f.code.local_get(b);
-                    self.constant(is_long, -1);
-                    self.f.code.op(o.eq);
-                    self.f.code.if_with(self.val(is_long));
-                    self.constant(is_long, 0);
-                    self.f.code.local_get(a);
-                    self.f.code.op(o.sub);
-                    self.f.code.else_();
-                    self.f.code.local_get(a);
-                    self.f.code.local_get(b);
-                    self.f.code.op(o.div_s);
-                    self.f.code.end();
+                if !signed {
+                    self.f.code.op(o.div_u);
+                    self.canonical(scalar);
                     return Ok(());
                 }
-                self.f.code.op(if signed { o.div_s } else { o.div_u });
+                let val = long_or_short(is_long);
+                let (least, most) = int_bounds(int);
+                let b = self.temp(val);
+                let a = self.temp(val);
+                self.f.code.local_set(b);
+                self.f.code.local_set(a);
+                self.f.code.local_get(b);
+                self.constant(is_long, -1);
+                self.f.code.op(o.eq);
+                self.f.code.if_with(val);
+                self.constant(is_long, 0);
+                self.f.code.local_get(a);
+                self.f.code.op(o.sub);
+                if mode == Mode::Saturating {
+                    self.constant(is_long, most);
+                    self.f.code.local_get(a);
+                    self.constant(is_long, least);
+                    self.f.code.op(o.ne);
+                    self.f.code.select();
+                }
+                self.f.code.else_();
+                self.f.code.local_get(a);
+                self.f.code.local_get(b);
+                self.f.code.op(o.div_s);
+                self.f.code.end();
                 self.canonical(scalar);
                 Ok(())
             }
@@ -332,8 +343,8 @@ impl<'p> Compiler<'p> {
                 Ok(())
             }
             BinaryOp::Min(_) | BinaryOp::Max(_) | BinaryOp::Minimum(_) | BinaryOp::Maximum(_) => {
-                let b = self.temp(self.val(is_long));
-                let a = self.temp(self.val(is_long));
+                let b = self.temp(long_or_short(is_long));
+                let a = self.temp(long_or_short(is_long));
                 self.f.code.local_set(b);
                 self.f.code.local_set(a);
                 self.f.code.local_get(a);
@@ -369,8 +380,8 @@ impl<'p> Compiler<'p> {
                 Ok(())
             }
             BinaryOp::ThreeWay => {
-                let b = self.temp(self.val(is_long));
-                let a = self.temp(self.val(is_long));
+                let b = self.temp(long_or_short(is_long));
+                let a = self.temp(long_or_short(is_long));
                 self.f.code.local_set(b);
                 self.f.code.local_set(a);
                 self.three_way(a, b, is_long, signed);
@@ -680,8 +691,9 @@ impl<'p> Compiler<'p> {
                 self.f.code.op(o.xor);
                 self.canonical(scalar);
             }
-            UnaryOp::Abs(_) => {
-                let value = self.temp(self.val(is_long));
+            UnaryOp::Abs(mode) => {
+                let val = long_or_short(is_long);
+                let value = self.temp(val);
                 self.push_class(source, class)?;
                 self.f.code.local_set(value);
                 self.constant(is_long, 0);
@@ -692,6 +704,17 @@ impl<'p> Compiler<'p> {
                 self.constant(is_long, 0);
                 self.f.code.op(o.lt_s);
                 self.f.code.select();
+                if mode == Mode::Saturating && int.is_signed() {
+                    let (least, most) = int_bounds(int);
+                    let result = self.temp(val);
+                    self.f.code.local_set(result);
+                    self.constant(is_long, most);
+                    self.f.code.local_get(result);
+                    self.f.code.local_get(value);
+                    self.constant(is_long, least);
+                    self.f.code.op(o.eq);
+                    self.f.code.select();
+                }
                 self.canonical(scalar);
             }
             UnaryOp::LeadingZeros => {
