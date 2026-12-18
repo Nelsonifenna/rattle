@@ -82,6 +82,7 @@ isolation, which the small server here provides:
 
 ```
 node host/serve.mjs            # then open http://127.0.0.1:8377/web/?wasm=PATH&cols=80&rows=24
+                               # more of the query: arg=WORD, env=NAME=VALUE, stdin=nowait, font=16
 npm install && npx playwright install chromium
 npm run test:browser
 ```
@@ -97,6 +98,7 @@ Building with the Rattle compiler, and compiling a Rattle program, are described
 | `shim/` | Stand-ins for upstream's `base`, `limits`, `mir` and `layout` crates, for cargo only |
 | `host/` | The JS host: the imports, a Node runner, a worker, a canvas terminal, a server that sets the isolation headers |
 | `web/` | The page |
+| `scripts/` | Building the tool with Rattle, writing a program's MIR, and differential runs; none has been run yet |
 | `tests/` | Tests that build MIR by hand; `tests/abi/` has hand-written modules for the host; `tests/browser/` drives the page |
 | `docs/DESIGN.md` | The shape of the project, the ABI, the memory model, control flow, generics, system calls |
 | `docs/TESTING.md` | The tests that exist and the plan for differential tests against upstream's interpreter |
