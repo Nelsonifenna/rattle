@@ -34,7 +34,11 @@ upstream source tree as `TREE` and the stage directory as `STAGE`:
 ```
 TREE=... STAGE=... scripts/build-with-rattle.sh OUT       # OUT/rattle-wasm
 TREE=... STAGE=... scripts/mir.sh OUT library             # OUT/core.rtm ... OUT/std.rtm
-TREE=... STAGE=... scripts/mir.sh OUT hello hello.rt      # OUT/hello.rtm
+TREE=... STAGE=... scripts/mir.sh OUT hello hello.rt      # OUT/hello.rtm, and its interfaces
 OUT/rattle-wasm --crate-name hello --output hello.wasm OUT/{core,os,access,global,alloc,heap,std,hello}.rtm
 node host/node.mjs hello.wasm
 ```
+
+A program of several crates is written crate by crate, each after the crates it uses, which are named
+after its root: `scripts/mir.sh OUT app app/src/main.rs helper`. `EDITION=2024` sets the edition of a
+crate's `.rs` files.

@@ -1,7 +1,7 @@
 #!/bin/bash
 source "$(dirname "$0")/common.sh"
 
-usage='usage: TREE=... STAGE=... scripts/mir.sh OUT_DIR library | scripts/mir.sh OUT_DIR NAME ROOT.rt'
+usage='usage: TREE=... STAGE=... scripts/mir.sh OUT_DIR library | scripts/mir.sh OUT_DIR NAME ROOT [DEPENDENCY...]'
 out=${1:?$usage}
 what=${2:?$usage}
 mkdir -p "$out"
@@ -29,5 +29,17 @@ for crate in "${library[@]}"; do
   name=$(crate_name "$crate")
   options+=(--interface "$STAGE/$name.interface" --codegen-interface "$STAGE/$name.codegen-interface")
 done
-"$RATTLE" mir --library-crates "$LIBRARY" --crate-name "$what" --output "$out/$what.rtm" "${options[@]}" "$root"
+for dependency in "${@:4}"; do
+  options+=(--interface "$out/$dependency.interface" --codegen-interface "$out/$dependency.codegen-interface")
+done
+[ -z "${EDITION:-}" ] || options+=(--edition "$what/$EDITION")
+
+step() {
+  "$RATTLE" "$1" --library-crates "$LIBRARY" --crate-name "$what" --output "$out/$what.$2" "${options[@]}" "$root"
+}
+
+step interface interface &
+step codegen-interface codegen-interface &
+step mir rtm
+wait
 echo "$out/$what.rtm"
