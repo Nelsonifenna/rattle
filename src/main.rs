@@ -56,8 +56,12 @@ fn run() -> Result<(), String> {
 
     let main = ItemId::root(arguments.crate_name).child("main");
     let mut program = Program::new(arguments.limits);
+    let mut has_main = false;
     for unit in &units {
         for function in unit.functions() {
+            if function.id() == main && can_be_main(&function.item().get()) {
+                has_main = true;
+            }
             program.add_function(
                 function.id(),
                 function.name().as_str(),
@@ -73,6 +77,13 @@ fn run() -> Result<(), String> {
         }
     }
 
+    if !has_main {
+        return Err(format!(
+            "error: {}::main is not a function with no parameters that returns a u8",
+            arguments.crate_name
+        ));
+    }
+
     let mut compiler = Compiler::new(&program, Options::new());
     let output = match compiler.build(main) {
         Ok(output) => output,
@@ -81,4 +92,10 @@ fn run() -> Result<(), String> {
     let text = report::summary(&compiler, &output);
     let _ = std::io::stderr().write_all(text.as_bytes());
     disk::write(arguments.output, &output.wasm)
+}
+
+fn can_be_main(function: &mir::Function<'_>) -> bool {
+    function.generics.parameter_count == 0
+        && function.parameters.len() == 0
+        && matches!(function.result, mir::Ty::Int(mir::IntTy::U8))
 }
