@@ -169,6 +169,8 @@ pub struct Func {
     pub pair_parts: Option<Vec<Part>>,
     pub pair_stored: u32,
     pub direct: bool,
+    pub is_resumed: bool,
+    pub resume: u32,
 }
 
 impl Func {
@@ -196,6 +198,8 @@ impl Func {
             pair_parts: None,
             pair_stored: 0,
             direct: false,
+            is_resumed: false,
+            resume: 0,
         }
     }
 }

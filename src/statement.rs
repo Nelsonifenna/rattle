@@ -9,22 +9,34 @@ use mir::{AbortKind, Arm, Body, Declaration, Generics, List, Operand, Statement,
 
 impl<'p> Compiler<'p> {
     pub fn body(&mut self, body: Body<'_>) {
-        for statement in body {
-            let code_mark = self.f.code.len();
-            let control_mark = self.f.control.len();
-            let temps_mark = self.temps_mark();
-            let locals_mark = self.f.locals.len();
-            match self.statement(&statement) {
-                Ok(()) => {}
-                Err(reason) => {
-                    self.f.code.bytes.truncate(code_mark);
-                    self.f.control.truncate(control_mark);
-                    self.f.locals.truncate(locals_mark);
-                    self.trap(reason.as_str());
-                }
+        if self.f.is_resumed {
+            let mut found: Vec<u32> = Vec::new();
+            crate::resume::labels_of(&body, false, &mut found);
+            if !found.is_empty() {
+                self.resumed_body(body);
+                return;
             }
-            self.temps_release(temps_mark);
         }
+        for statement in body {
+            self.guarded(&statement);
+        }
+    }
+
+    pub fn guarded(&mut self, statement: &Statement<'_>) {
+        let code_mark = self.f.code.len();
+        let control_mark = self.f.control.len();
+        let temps_mark = self.temps_mark();
+        let locals_mark = self.f.locals.len();
+        match self.statement(statement) {
+            Ok(()) => {}
+            Err(reason) => {
+                self.f.code.bytes.truncate(code_mark);
+                self.f.control.truncate(control_mark);
+                self.f.locals.truncate(locals_mark);
+                self.trap(reason.as_str());
+            }
+        }
+        self.temps_release(temps_mark);
     }
 
     pub fn written(&self, body: &Body<'_>, found: &mut Vec<u32>) -> bool {
@@ -117,6 +129,7 @@ impl<'p> Compiler<'p> {
             }
             Statement::Cond(test, on_true, on_false) => {
                 self.push_class(*test, Class::I32)?;
+                self.steer_cond(on_true, on_false);
                 self.f.code.if_();
                 self.f.control.push(Label::Other);
                 self.body(on_true.clone());
@@ -163,7 +176,10 @@ impl<'p> Compiler<'p> {
                 no("an exit leaves the function")
             }
             Statement::Return(source) => self.return_(*source),
-            Statement::Label(_) => Ok(()),
+            Statement::Label(_) => {
+                self.arrive();
+                Ok(())
+            }
             Statement::Abort(kind) => {
                 let number = match kind {
                     AbortKind::UserAbort => ABORT_USER,
@@ -254,6 +270,8 @@ impl<'p> Compiler<'p> {
             self.f.control.push(Label::Other);
             opened += 1;
         }
+
+        self.steer_switch(arms, otherwise);
 
         let is_dense = !is_long
             && bits >= 32

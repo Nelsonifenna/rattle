@@ -12,8 +12,10 @@ mod parts;
 mod place;
 mod program;
 mod report;
+mod resume;
 mod runtime;
 mod rvalue;
+mod show;
 mod statement;
 mod statics;
 mod vector;
@@ -30,7 +32,8 @@ use mir::{PackedDeclaration, PackedFunction};
 use std::io::Write;
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: rattle-wasm --crate-name NAME --output FILE.wasm [--census FILE] MIR...";
+const USAGE: &str =
+    "usage: rattle-wasm --crate-name NAME --output FILE.wasm [--census FILE] [--show WORD] MIR...";
 
 struct Unit {
     functions: Vec<(ItemId, Name, PackedFunction)>,
@@ -58,11 +61,16 @@ fn run() -> Result<(), String> {
     let mut crate_name = String::new();
     let mut output = String::new();
     let mut census = String::new();
+    let mut shown = String::new();
     let mut inputs: Vec<String> = Vec::new();
     let mut at = 0;
     while at < words.len() {
         let word = words[at].as_str();
-        if word == "--crate-name" || word == "--output" || word == "--census" {
+        let takes_a_value = word == "--crate-name"
+            || word == "--output"
+            || word == "--census"
+            || word == "--show";
+        if takes_a_value {
             if at + 1 >= words.len() {
                 return Err(String::from(USAGE));
             }
@@ -70,8 +78,10 @@ fn run() -> Result<(), String> {
                 crate_name = words[at + 1].clone();
             } else if word == "--output" {
                 output = words[at + 1].clone();
-            } else {
+            } else if word == "--census" {
                 census = words[at + 1].clone();
+            } else {
+                shown = words[at + 1].clone();
             }
             at += 2;
         } else {
@@ -98,6 +108,10 @@ fn run() -> Result<(), String> {
         for function in &unit.functions {
             if function.0 == main && can_be_main(&function.2.get()) {
                 has_main = true;
+            }
+            if !shown.is_empty() && function.1.as_str().contains(shown.as_str()) {
+                let text = show::function(function.1.as_str(), &function.2.get());
+                let _ = std::io::stderr().write_all(text.as_bytes());
             }
             program.add_function(function.0, function.1.as_str(), function.2.clone());
         }

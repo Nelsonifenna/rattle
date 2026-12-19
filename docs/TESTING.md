@@ -58,31 +58,30 @@ scripts/differential.sh work/programs $TREE/tests/programs/*/
 scripts/differential.sh work/own tests/rattle/*/
 ```
 
-Results on 19 December 2026, at the commit that added threads; the three runs take 95 seconds:
+Results on 19 December 2026, at the commit that added coroutines; the three runs take 105 seconds:
 
 | Programs | Same | Not the same |
 |---|---|---|
 | upstream's `tests/first_programs` | 26 of 26, six of them ending in a panic; each also equals its `expected.txt` | none |
-| `tests/rattle` | 11 of 11, one ending in a panic and one in a stack overflow | none |
-| upstream's `tests/programs`, 122 programs in 57 folders (`by_hand` holds only libraries) | 100 same as the interpreter, 5 as declared in `BUILD.bazel` | 17, listed below |
+| `tests/rattle` | 12 of 12, one ending in a panic and one in a stack overflow | none |
+| upstream's `tests/programs`, 122 programs in 57 folders (`by_hand` holds only libraries) | 105 same as the interpreter, 5 as declared in `BUILD.bazel` | 12, listed below |
 
-The 100: `allocator.app`, `allocator.dyn_app`, `allowing`, `allowing.fallible`, `allowing.frugal`, `allowing.growing`, `allowing.jumping`, `allowing.listed`, `allowing.logs`, `allowing.machine_code`, `allowing.marked`, `allowing.reading`, `allowing.system`, `asm_identity`, `assembly`, `assembly.avx512`, `assembly.avx512_copies`, `assembly.avx512_instructions`, `assembly.floats`, `assembly.fma`, `assembly.instructions`, `assembly.structs`, `bare`, `boxes`, `cat`, `cells`, `chosen`, `counter`, `cp.named`, `dekker`, `destructors.branch`, `destructors.cache`, `destructors.chain`, `destructors.counted`, `destructors.detached`, `destructors.diamond.top`, `destructors.initial`, `destructors.late`, `destructors.layers.app`, `destructors.layouts`, `destructors.merging`, `destructors.nested`, `destructors.uses.buffer`, `ended`, `endless`, `families.app`, `feeding.app`, `forks`, `head`, `hello`, `impl_trait.game`, `impl_trait.plumber`, `importing`, `inputs.echo`, `inputs.variable`, `keyed.app`, `keyed.bank`, `keyed.counting`, `keyed.in_order`, `keyed.oneshot`, `lending.reader`, `levels.app`, `levels.assembly`, `levels.claim`, `levels.instances`, `levels.linked`, `levels.printing`, `levels.specs`, `linear`, `linear.emptied`, `local`, `macros`, `mutex`, `noting`, `operations`, `orders.app`, `orders.rivals`, `owner.app`, `quadratic`, `quadratic.solve`, `queue.app`, `reports`, `reports.never`, `set.app`, `shapes.app`, `showing`, `steps`, `steps.gauges`, `steps.natives`, `steps.payloads`, `steps.twins`, `text`, `tied`, `triples`, `triples.closure_specs`, `triples.marks.conditions`, `triples.marks`, `triples.reports`, `vec.app`, `writers`.
+The 105: `allocator.app`, `allocator.dyn_app`, `allowing`, `allowing.fallible`, `allowing.frugal`, `allowing.growing`, `allowing.jumping`, `allowing.listed`, `allowing.logs`, `allowing.machine_code`, `allowing.marked`, `allowing.reading`, `allowing.system`, `asm_identity`, `assembly`, `assembly.avx512`, `assembly.avx512_copies`, `assembly.avx512_instructions`, `assembly.floats`, `assembly.fma`, `assembly.instructions`, `assembly.structs`, `bare`, `blocks`, `boxes`, `cancel`, `cat`, `cells`, `chosen`, `counter`, `cp.named`, `dekker`, `destructors.branch`, `destructors.cache`, `destructors.chain`, `destructors.counted`, `destructors.detached`, `destructors.diamond.top`, `destructors.initial`, `destructors.late`, `destructors.layers.app`, `destructors.layouts`, `destructors.merging`, `destructors.nested`, `destructors.uses.buffer`, `ended`, `endless`, `families.app`, `feeding.app`, `forks`, `head`, `hello`, `impl_trait.game`, `impl_trait.plumber`, `importing`, `inputs.echo`, `inputs.variable`, `keyed.app`, `keyed.bank`, `keyed.counting`, `keyed.in_order`, `keyed.oneshot`, `later.app`, `lending.reader`, `levels.app`, `levels.assembly`, `levels.claim`, `levels.instances`, `levels.linked`, `levels.printing`, `levels.specs`, `linear`, `linear.emptied`, `local`, `macros`, `migrating`, `mutex`, `noting`, `operations`, `orders.app`, `orders.rivals`, `owner.app`, `quadratic`, `quadratic.solve`, `queue.app`, `reports`, `reports.never`, `separate.c`, `set.app`, `shapes.app`, `showing`, `steps`, `steps.gauges`, `steps.natives`, `steps.payloads`, `steps.twins`, `text`, `tied`, `triples`, `triples.closure_specs`, `triples.marks.conditions`, `triples.marks`, `triples.reports`, `vec.app`, `writers`.
 
 The 5 that the interpreter does not run and that give the status and output of their `program_test`:
 `allowing.library`, `cat.vectored`, `cp`, `linux.exists`, `orders.scalars`.
 
-The 17 others of `tests/programs`:
+The 12 others of `tests/programs`:
 
 | Outcome | Programs | Why |
 |---|---|---|
-| trapped | `blocks`, `cancel`, `later.app`, `migrating`, `separate.c` | Coroutines |
 | trapped | `assuming` | It calls a function written in C |
 | not run | `linux.options`, `linux.signals`, `linux.sockets`, `linux.tcp` | Their tests need a network or a signal |
 | differs from its `BUILD.bazel` | `linux.others`, `linux.unclaimed` | Raw system calls that the host lacks: `pipe`, `fcntl` to duplicate a descriptor, `fstat` of standard output |
 | no test upstream | `reopen`, `replace`, `replace.durable`, `save` | They write files in their working directory, so upstream runs none of them. `scripts/files.sh` below checks the last three. `reopen` returns 0 |
 | no test upstream | `printers` | Two threads print with no lock, in any order. The status is the interpreter's, the order of the four letters is not |
 
-**Threads.** 26 of the 100 start threads, and so does `tests/rattle/threads` (spawned and scoped threads,
+**Threads.** 26 of the 105 start threads, and so does `tests/rattle/threads` (spawned and scoped threads,
 a mutex, atomics of four widths with every update, thread-locals, a thread with a 4 MiB stack). Each of
 those 27 was run 60 more times, 14 at once, on a machine with 128 processors: 1,620 runs, all with the
 interpreter's output and status. Before the hosts started with a large memory, 19 of 10,000 runs of
@@ -109,7 +108,7 @@ What these runs do not cover:
   interpreter would be upstream's business.
 - No program here reads arguments, the environment, the clock or random bytes, since the interpreter's
   answers to those cannot be compared. The game reads all but random bytes.
-- [census.tsv](census.tsv) lists what was lowered in the 138 programs that came out the same (137 here and the game):
+- [census.tsv](census.tsv) lists what was lowered in the 144 programs that came out the same (143 here and the game):
   construct, times lowered, number of programs. A construct that is not in it has been run only by the
   host tests, with the generator built by cargo.
 
@@ -130,8 +129,8 @@ the modules use (bulk memory, threads, saturating float-to-integer, sign extensi
 
 What was run, with `wasm-opt` version 134:
 
-- The 202 modules that `cargo test` leaves in `target/cases/`: at `-O3` each exits with the same status and
-  prints the same as the original, and together they shrink from 270 KB to 66 KB.
+- The 204 modules that `cargo test` leaves in `target/cases/`: at `-O3` each exits with the same status and
+  prints the same as the original, and together they shrink from 273 KB to 67 KB.
 - The game: 656 KB becomes 276 KB at `-O3`, and both print the pinned
   `frames 449 combined 7d14545183a052c7`.
 

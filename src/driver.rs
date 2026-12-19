@@ -360,7 +360,9 @@ impl<'p> Compiler<'p> {
 
         match function.entry {
             Entry::Start => self.body(function.body.clone()),
-            Entry::Resume(_, _, _) => self.trap("coroutines are outside v0"),
+            Entry::Resume(tag, local, labels) => {
+                self.coroutine(&tag, local, labels, function.body.clone())
+            }
         }
         self.f.code.unreachable();
 

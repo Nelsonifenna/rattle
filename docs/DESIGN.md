@@ -200,6 +200,24 @@ MIR is structured: `Block`, `Loop`, `Cond`, `Switch` and `Exit(depth)`. No contr
 | `Abort(kind)` | `call rattle.abort` with the kind, then `unreachable` |
 | `Unreachable`, and the end of a body | `unreachable` |
 
+**Coroutines.** The function that resumes a coroutine has the entry `Resume(tag, local, labels)`: it loads
+the tag from the coroutine's state and jumps to the `Label` statement of that number, which can lie inside
+any nesting of `Cond`, `Switch`, `Block` and `Loop` (never inside a `WithStorage`). Upstream's generator
+emits a jump. WebAssembly cannot jump into a block, so the function is steered there:
+
+- The tag is copied to a wasm local, the target. A tag that no label has aborts.
+- Each body that holds labels starts with a `br_table` on the target. It branches to just before the
+  statement of that body that is the label or holds it, through blocks that end at those places, and
+  falls through to the first statement for any other value.
+- A `Cond` that holds the target in one of its bodies takes that body whatever its test says, and a
+  `Switch` takes the arm that holds it.
+- The `Label` statement sets the target to -1, so that from there on every one of these tests fails and
+  the code runs as written. A loop that comes round again starts its body at the top.
+
+Upstream lowers an `await` to a label inside a `Cond` on a constant `false`, followed by code that loads
+the locals it needs from the coroutine's state, so nothing has to be kept between two calls. A function
+with a label under a `WithStorage` or a `WithWitness` is compiled to a trap.
+
 ## 6. Generic functions and `dyn`
 
 Upstream's baseline generator keeps one copy of a generic function, which reads a table of sizes, offsets
@@ -272,7 +290,7 @@ compiled to `rattle.trap` with the function's name and the reason, and the rest 
 compiled as usual. The build prints every such statement. So a program that never runs an unsupported
 statement runs, and one that does stops with a message that names it.
 
-**Vectors.** Sockets and coroutines stay out, but SIMD does not, because upstream's library
+**Vectors.** Sockets stay out, but SIMD does not, because upstream's library
 reaches vector code from ordinary programs: searching a byte, checking that text is ASCII, comparing
 slices. `src/vector.rs` compiles every `Statement::Vector` except the SHA-256 ones to scalar code, one
 lane after another, with no `v128`. A vector is a value of class `Memory` with upstream's layout, lanes in
@@ -292,8 +310,8 @@ was done for each:
   terminal for its size and for key releases.
 
 Threads, files, sockets and coroutines were not needed for that: the game runs with `--single`, and
-without `--save` it opens no file, though the module imports the calls. Files in the host's memory and
-threads came later, for upstream's test programs and for the game's render threads.
+without `--save` it opens no file, though the module imports the calls. Files in the host's memory,
+threads and coroutines came later, for upstream's test programs and for the game's render threads.
 
 ## 9. What follows upstream's baseline generator, and what does not
 

@@ -9,15 +9,14 @@ the compiler that upstream's `bootstrap.sh` builds from the release of 17 Decemb
 
 - All 26 programs of upstream's `tests/first_programs` print what upstream's interpreter prints and what
   their `expected.txt` holds, and end the same way.
-- Ten programs written for this purpose (`tests/rattle/`: integers, 128-bit integers, floats, aggregates,
-  passing aggregates to functions, dispatch, collections, statics, a panic, a stack overflow) agree with
-  the interpreter.
-- Of the 122 programs in upstream's `tests/programs`, 100 agree with the interpreter, 26 of them with
-  threads, and 5 more, which the interpreter does not run, give the status and output that their
-  `BUILD.bazel` declares; 5 stop at a coroutine; 1 calls C; 4 need a network or a signal; 2 make raw
-  system calls that the host lacks; 5 have no test upstream (four write files, and three of those pass
-  the checks of `scripts/files.sh` on files in the host's memory; one prints from two threads in any
-  order).
+- Twelve programs written for this purpose (`tests/rattle/`: integers, 128-bit integers, floats,
+  aggregates, passing aggregates to functions, dispatch, collections, statics, a panic, a stack overflow,
+  threads, coroutines) agree with the interpreter.
+- Of the 122 programs in upstream's `tests/programs`, 105 agree with the interpreter, 26 of them with
+  threads and 5 with coroutines, and 5 more, which the interpreter does not run, give the status and
+  output that their `BUILD.bazel` declares; 1 calls C; 4 need a network or a signal; 2 make raw system
+  calls that the host lacks; 5 have no test upstream (four write files, and three of those pass the
+  checks of `scripts/files.sh` on files in the host's memory; one prints from two threads in any order).
 - A game of about 6,200 lines in four crates, [lanternwold](https://github.com/mikamika06/lanternwold),
   compiles unchanged and prints the frame hash that its repository pins (`frames 449 combined
   7d14545183a052c7`), on one thread and on four; it draws to the canvas terminal of the page here in
@@ -34,7 +33,7 @@ toolchain](https://github.com/mikamika06/rattleup/releases/tag/rattle-3237c1496)
 `.github/workflows/pages.yml` runs it on each push. Open tasks: [help
 wanted](https://github.com/mikamika06/rattle-wasm/issues?q=is%3Aissue+is%3Aopen+label%3A%22help+wanted%22).
 
-What does not work: sockets, coroutines, foreign functions, and the constructs marked "trap" below.
+What does not work: sockets, foreign functions, and the constructs marked "trap" below.
 Threads need a host with shared memory: Node, or a page that is cross-origin isolated. Files exist only
 in the host's memory, one set for each thread: the game's save uses them, and upstream's file programs
 pass the checks of `scripts/files.sh` against them. The generator does little optimization of its own:
@@ -87,7 +86,7 @@ that Rattle compiled and whose output and exit status equal the interpreter's; t
 | SIMD: `LaneIndices`, `Fold`, `GetLane`, `SetLane`, the shuffles, `ToBools`, masked loads and stores | written | yes | no |
 | SIMD: `Gather`, `Scatter`, `Reinterpret` | written | no | no |
 | SIMD: the SHA-256 operations | trap | yes | no |
-| Coroutines (`Entry::Resume`) | trap | no | five programs stop at the trap |
+| Coroutines (`Entry::Resume` and `Label`), steered to the label through the blocks around it | written | yes | yes |
 | Foreign functions (`IndirectC`, `CFunctionPointer`) | trap | no | no |
 
 The JS host provides `write`, `read`, `readv`, `writev`, `preadv`, `pwritev`, `report`, `clock_gettime`,

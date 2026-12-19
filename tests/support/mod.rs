@@ -79,6 +79,10 @@ impl Case {
     }
 
     pub fn add(&mut self, name: &str, fun: Fun) -> ItemId {
+        self.add_entered(name, fun, Entry::Start)
+    }
+
+    pub fn add_entered(&mut self, name: &str, fun: Fun, entry: Entry<'_>) -> ItemId {
         let id = self.id(name);
         let function = Function {
             generics: Generics {
@@ -88,7 +92,7 @@ impl Case {
             parameters: List::new(&fun.params),
             result: fun.result,
             variables: List::new(&fun.vars),
-            entry: Entry::Start,
+            entry,
             body: fun.body.as_body(),
         };
         self.program
