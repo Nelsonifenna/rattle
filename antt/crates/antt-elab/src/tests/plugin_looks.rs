@@ -2566,3 +2566,89 @@ fn a_missing_name_in_a_header_holds_no_table_behind_the_one_asked() {
     let head = crate::artifact::Header::parse(&file).expect("a head");
     assert!(head.saw.is_empty(), "{:?}", head.saw);
 }
+
+/// ROW C117, RE-TESTED. Two modules whose plug-in fall-backs close a cycle of paths: `P` asks for `Q.q`, else `z`; `Q` asks for `P.p`, else `s z`.
+/// The cycle is cut at one edge whatever the order in which the root imports them, and a check over a warm cache after an edit that closes the
+/// cycle tells what a check from scratch tells. So these two roads no longer read the text otherwise. The row stays open for the roads that
+/// this test does not take: a host's flat names of modules, and a lent file.
+#[test]
+fn c117_a_cycle_of_two_fall_backs_is_cut_at_one_edge_on_every_road() {
+    let m = one_field();
+    let ask = |own: &str, other: &str, names: &str, second: &str| {
+        format!(
+            "from Sample.Syn2 use syntax ⟦◌⟧\nfrom M use {names}\n\nabbrev pub {own} : N\n{own} = ⟦{other} | {second}⟧\n"
+        )
+    };
+    let p1 = ask("p", "Q.q", "N, z", "z");
+    let q1 = ask("q", "P.p", "N, z, s", "s z");
+    let p0 = "from M use N, z\n\nabbrev pub p : N\np = z\n".to_string();
+    let q0 = "from M use N, z, s\n\nabbrev pub q : N\nq = s z\n".to_string();
+    let user = |first: &str, second: &str, y: &str| {
+        format!(
+            "from {first} use {}\nfrom {second} use {}\nfrom M use N\n\nabbrev pub y : N\ny = {y}\n",
+            first.to_lowercase(),
+            second.to_lowercase()
+        )
+    };
+    let base = std::env::temp_dir().join(format!("antt-c117-{}", std::process::id()));
+    let files = |user: &str, p: &str, q: &str| {
+        [
+            ("User", user.to_string()),
+            ("M", m.clone()),
+            ("P", p.to_string()),
+            ("Q", q.to_string()),
+        ]
+    };
+    // (in either order of the root's imports, and for each of the two values, one cut: both read `s z`)
+    for (first, second) in [("P", "Q"), ("Q", "P")] {
+        for y in ["p", "q"] {
+            let _ = std::fs::remove_dir_all(&base);
+            let seen = over(
+                &base,
+                &files(&user(first, second, y), &p1, &q1),
+                "User",
+                true,
+                false,
+            );
+            assert_eq!(
+                seen,
+                (true, false, "M.s M.z".to_string()),
+                "{first} {second} {y}"
+            );
+        }
+    }
+    // (an edit that closes the cycle, over a cache that holds the other module's earlier reading, on both roads by which a cached file is judged)
+    for (before, after) in [((&p0, &q1), (&p1, &q1)), ((&p1, &q0), (&p1, &q1))] {
+        for y in ["p", "q"] {
+            for session in [true, false] {
+                let _ = std::fs::remove_dir_all(&base);
+                let (warm, fresh) = (base.join("warm"), base.join("fresh"));
+                let text = user("P", "Q", y);
+                over(
+                    &warm,
+                    &files(&text, before.0, before.1),
+                    "User",
+                    session,
+                    false,
+                );
+                let over_the_cache = over(
+                    &warm,
+                    &files(&text, after.0, after.1),
+                    "User",
+                    session,
+                    false,
+                );
+                let from_scratch = over(
+                    &fresh,
+                    &files(&text, after.0, after.1),
+                    "User",
+                    session,
+                    false,
+                );
+                assert_eq!(over_the_cache.0, from_scratch.0, "{y} {session}");
+                assert_eq!(over_the_cache.2, from_scratch.2, "{y} {session}");
+            }
+        }
+    }
+    let _ = std::fs::remove_dir_all(&base);
+}
