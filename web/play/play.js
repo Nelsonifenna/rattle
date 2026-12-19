@@ -8,9 +8,9 @@ const START_TIER = 2;
 const TARGET = 1000 / 30;
 const TOO_SLOW = TARGET * 1.1;
 const FAST_ENOUGH = TARGET * 0.86;
-const TURN_SPEED = 2.3;
-const TILT_SPEED = 1.7;
-const RATE_GAIN = 16;
+const LOOK_UNIT = 0.0001;
+const LOOK_MOST = 3.2;
+const LOOK_EVERY = 4;
 const LOOK_MOUSE = 0.0023;
 const LOOK_TOUCH = 0.0062;
 const SAVE_NAME = 'world.save';
@@ -74,10 +74,7 @@ const holds = new Map();
 const taps = [];
 const stick = { id: -1, cx: 0, cy: 0 };
 const fingers = new Map();
-const look = [
-  { pending: 0, rate: 0, hold: 0, speed: TURN_SPEED, plus: 'Right', minus: 'Left' },
-  { pending: 0, rate: 0, hold: 0, speed: TILT_SPEED, plus: 'Up', minus: 'Down' },
-];
+const look = { yaw: 0, pitch: 0, sent: 0, timer: 0 };
 
 const FINALS = { Up: 'A', Down: 'B', Right: 'C', Left: 'D' };
 const encoder = new TextEncoder();
@@ -88,12 +85,12 @@ function keyBytes(key, kind) {
 }
 
 function send(session, bytes) {
-  if (!session) return;
+  if (!session) return false;
   const { control, data } = session;
   let tail = Atomics.load(control, 1);
   const head = Atomics.load(control, 0);
   const free = (head - tail - 1 + data.length) % data.length;
-  if (bytes.length > free) return;
+  if (bytes.length > free) return false;
   for (const byte of bytes) {
     data[tail] = byte;
     tail = (tail + 1) % data.length;
@@ -101,6 +98,7 @@ function send(session, bytes) {
   Atomics.store(control, 1, tail);
   Atomics.notify(control, 1);
   session.touched = true;
+  return true;
 }
 
 function hold(key, source) {
@@ -325,33 +323,35 @@ function move(index) {
   reshape(index);
 }
 
-function approach(value, target, step) {
-  if (value < target) return Math.min(target, value + step);
-  return Math.max(target, value - step);
+function lookBytes(yaw, pitch) {
+  const part = (angle) => 32768 + Math.round(Math.max(-LOOK_MOST, Math.min(LOOK_MOST, angle)) / LOOK_UNIT);
+  return encoder.encode(`\x1b[${part(yaw)};${part(pitch)}v`);
 }
 
-function steer(seconds) {
-  const step = Math.min(0.1, seconds);
-  for (const axis of look) {
-    axis.rate = approach(axis.rate, axis.hold * axis.speed, step * RATE_GAIN);
-    axis.pending -= axis.rate * step;
-    const stop = Math.sign(axis.rate) * axis.rate * axis.rate / (2 * RATE_GAIN);
-    const rest = axis.pending - stop;
-    const dead = 0.6 * RATE_GAIN * step * step;
-    const want = Math.abs(rest) > dead ? Math.sign(rest) : 0;
-    if (want !== axis.hold) {
-      if (axis.hold > 0) unhold(axis.plus, 'look');
-      if (axis.hold < 0) unhold(axis.minus, 'look');
-      if (want > 0) hold(axis.plus, 'look');
-      if (want < 0) hold(axis.minus, 'look');
-      axis.hold = want;
-    }
+function sendLook() {
+  look.timer = 0;
+  if (look.yaw === 0 && look.pitch === 0) return;
+  if (!current || paused || stopped) {
+    look.yaw = 0;
+    look.pitch = 0;
+    return;
   }
+  if (!send(current, lookBytes(look.yaw, look.pitch))) {
+    look.timer = setTimeout(sendLook, LOOK_EVERY);
+    return;
+  }
+  look.yaw = 0;
+  look.pitch = 0;
+  look.sent = performance.now();
 }
 
 function turn(yaw, pitch) {
-  look[0].pending = Math.max(-1.6, Math.min(1.6, look[0].pending + yaw));
-  look[1].pending = Math.max(-1.2, Math.min(1.2, look[1].pending + pitch));
+  look.yaw = Math.max(-LOOK_MOST, Math.min(LOOK_MOST, look.yaw + yaw));
+  look.pitch = Math.max(-LOOK_MOST, Math.min(LOOK_MOST, look.pitch + pitch));
+  if (look.timer !== 0) return;
+  const wait = LOOK_EVERY - (performance.now() - look.sent);
+  if (wait <= 0) sendLook();
+  else look.timer = setTimeout(sendLook, wait);
 }
 
 function shown(session, frame) {
@@ -386,10 +386,7 @@ function shown(session, frame) {
       taps.splice(at, 1);
     }
   }
-  if (spent > 0) {
-    steer(spent / 1000);
-    if (session.frames > 3) adapt(now, spent);
-  }
+  if (spent > 0 && session.frames > 3) adapt(now, spent);
   shownFrames += 1;
   if (now - shownSince >= 500) {
     fps = shownFrames * 1000 / (now - shownSince);

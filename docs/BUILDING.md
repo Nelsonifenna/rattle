@@ -86,7 +86,7 @@ out/rattle-wasm --crate-name app --output app.wasm out/{core,os,access,global,al
 
 ## The game
 
-[lanternwold](https://github.com/mikamika06/lanternwold) at commit `d9b92fb`, with no change to its source:
+[lanternwold](https://github.com/mikamika06/lanternwold) at commit `69f882f`, with no change to its source:
 
 ```
 git clone https://github.com/mikamika06/lanternwold game
