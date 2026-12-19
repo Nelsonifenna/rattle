@@ -20,10 +20,8 @@
 <body>
 <canvas id="view" width="96" height="54" aria-label="Lanternwold game view"></canvas>
 <div id="top">
-  <p id="note">This build is the game's source compiled by Rattle's compiler to MIR and by rattle-wasm (a new, unverified community backend) to WebAssembly. No proof has been checked for the game in this build. Rattle is a research preview.</p>
   <button id="b-help" type="button" aria-label="Controls">?</button>
   <div id="stats" aria-hidden="true"></div>
-  <div id="foot">Unofficial. Not affiliated with or endorsed by Anthropic. <a href="https://github.com/mikamika06/rattle-wasm">Source</a> · <a href="https://github.com/mikamika06/rattle-wasm/issues?q=is%3Aissue+is%3Aopen+label%3A%22help+wanted%22">Help wanted</a> · <a id="a-build" href="#build">Build</a></div>
 </div>
 <div id="card">
   <h1>Lanternwold</h1>
@@ -63,7 +61,8 @@
     <dt>Compiler sha256</dt><dd id="f-compiler">loading</dd>
     <dt>rattle-wasm commit</dt><dd id="f-tool">loading</dd>
   </dl>
-  <p class="small">Compiled by Rattle's compiler to MIR and by rattle-wasm (a new, unverified community backend) to WebAssembly. No proof has been checked for the game in this build. <code>scripts/site.sh</code> in the <a href="https://github.com/mikamika06/rattle-wasm">repository</a> rebuilds this module from the game commit and the released toolchain. Open tasks: <a href="https://github.com/mikamika06/rattle-wasm/issues?q=is%3Aissue+is%3Aopen+label%3A%22help+wanted%22">help wanted</a>.</p>
+  <p class="small" id="note">Compiled by Rattle's compiler to MIR and by rattle-wasm (a new, unverified community backend) to WebAssembly. No proof has been checked for the game in this build. <code>scripts/site.sh</code> in the <a href="https://github.com/mikamika06/rattle-wasm">repository</a> rebuilds this module from the game commit and the released toolchain. Open tasks: <a href="https://github.com/mikamika06/rattle-wasm/issues?q=is%3Aissue+is%3Aopen+label%3A%22help+wanted%22">help wanted</a>.</p>
+  <p class="small" id="foot">Unofficial. Not affiliated with or endorsed by Anthropic. <a href="https://github.com/mikamika06/rattle-wasm">Source</a> · <a href="https://github.com/mikamika06/rattle-wasm/issues?q=is%3Aissue+is%3Aopen+label%3A%22help+wanted%22">Help wanted</a></p>
 </div>
 <div id="pad" class="touch"><div id="knob"></div></div>
 <div id="keys" class="touch">

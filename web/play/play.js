@@ -578,11 +578,6 @@ press('b-time', () => tap('t'));
 
 document.getElementById('b-help').addEventListener('click', () => toggleHelp());
 document.getElementById('b-close').addEventListener('click', () => toggleHelp(false));
-document.getElementById('a-build').addEventListener('click', (event) => {
-  event.preventDefault();
-  toggleHelp(true);
-  document.getElementById('build').scrollIntoView();
-});
 
 document.getElementById('b-new').addEventListener('click', () => {
   const fresh = Math.floor(Math.random() * 4294967296);
@@ -676,7 +671,6 @@ async function facts(bytes, build) {
   link(document.getElementById('f-game'), build.game_commit, `https://github.com/mikamika06/lanternwold/tree/${build.game_commit}`);
   link(document.getElementById('f-compiler'), build.compiler_sha256, 'https://github.com/mikamika06/rattleup/releases/tag/rattle-3237c1496');
   link(document.getElementById('f-tool'), build.rattle_wasm_commit, `https://github.com/mikamika06/rattle-wasm/tree/${build.rattle_wasm_commit}`);
-  document.getElementById('a-build').textContent = `Build ${digest.slice(0, 8)}`;
 }
 
 async function start() {
