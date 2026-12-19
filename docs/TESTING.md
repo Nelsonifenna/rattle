@@ -34,18 +34,21 @@ Upstream's interpreter (`rattle interpret`) reads the same MIR files as this too
 what a program does. `scripts/differential.sh WORK PROGRAM_DIR...` does this for each program:
 
 1. Finds the programs of the folder: a root file in the folder itself or in its `src/`, and every
-   `src/main.rt` further down. A program in a subfolder is named with dots, `allowing.fallible` for
-   `allowing/fallible/src/main.rt`.
+   `src/main.rt` or `src/main.rs` further down. A program in a subfolder is named with dots,
+   `allowing.fallible` for `allowing/fallible/src/main.rt`. A folder with neither holds one program in
+   each file that a `program_test` of its `BUILD.bazel` names, `slots.moves` for `slots/moves.rt`.
 2. Writes MIR for the library crates once, and with `rattle mir` for the program and for each crate that
    its `BUILD.bazel` lists as a dependency, in order.
 3. Runs `rattle interpret` on those files, keeping standard output and the outcome.
 4. Runs `rattle-wasm` on the same files, then `node host/node.mjs` with an empty standard input.
 5. Compares standard output byte for byte, and the status: the value that `main` returns, or 132 for an
    abort.
-6. If the interpreter gives no outcome (it has no files and makes no raw system calls), runs the module
-   as the program's `program_test` in `BUILD.bazel` says, with its `input` and `arguments`, and compares
-   with the `status` and `output` declared there. Tests that ask for environment variables, a signal, a
-   limit or a network are not run.
+6. If the interpreter gives no outcome (it has no files and makes no raw system calls), or the
+   `program_test` in `BUILD.bazel` says `interpret = False`, runs the module as that test says, with its
+   `input` and its `arguments`, or else with the name of a folder in the host's memory where upstream
+   gives a scratch folder, and compares with the `status` and `output` declared there. A test that asks
+   for environment variables, a signal, a limit, a network or code in C is not run that way; such a
+   program is compared with the interpreter if that gave an outcome.
 
 It prints one line for each program: `same`, `as declared`, `differs`, `trapped: REASON` (the program ran
 into a statement that was compiled to a trap), `did not compile: REASON`, `no MIR: REASON` or
@@ -58,20 +61,22 @@ scripts/differential.sh work/programs $TREE/tests/programs/*/
 scripts/differential.sh work/own tests/rattle/*/
 ```
 
-Results on 19 December 2026, at the commit that added pipes to the host; the three runs take 105 seconds:
+Results on 19 December 2026, at the commit that added the fused multiply-add; the first three runs take
+105 seconds and the others 20 minutes, 12 of them for `tests/library`:
 
 | Programs | Same | Not the same |
 |---|---|---|
 | upstream's `tests/first_programs` | 26 of 26, six of them ending in a panic; each also equals its `expected.txt` | none |
-| `tests/rattle` | 12 of 12, one ending in a panic and one in a stack overflow | none |
-| upstream's `tests/programs`, 122 programs in 57 folders (`by_hand` holds only libraries) | 105 same as the interpreter, 7 as declared in `BUILD.bazel` | 10, listed below |
+| `tests/rattle` | 13 of 13, one ending in a panic and one in a stack overflow | none |
+| upstream's `tests/programs`, 122 programs in 57 folders (`by_hand` holds only libraries) | 103 same as the interpreter, 9 as declared in `BUILD.bazel` | 10, listed below |
+| upstream's other test folders, 606 programs | 514 same as the interpreter, 50 as declared in `BUILD.bazel` | 42, listed below |
 
 The 105: `allocator.app`, `allocator.dyn_app`, `allowing`, `allowing.fallible`, `allowing.frugal`, `allowing.growing`, `allowing.jumping`, `allowing.listed`, `allowing.logs`, `allowing.machine_code`, `allowing.marked`, `allowing.reading`, `allowing.system`, `asm_identity`, `assembly`, `assembly.avx512`, `assembly.avx512_copies`, `assembly.avx512_instructions`, `assembly.floats`, `assembly.fma`, `assembly.instructions`, `assembly.structs`, `bare`, `blocks`, `boxes`, `cancel`, `cat`, `cells`, `chosen`, `counter`, `cp.named`, `dekker`, `destructors.branch`, `destructors.cache`, `destructors.chain`, `destructors.counted`, `destructors.detached`, `destructors.diamond.top`, `destructors.initial`, `destructors.late`, `destructors.layers.app`, `destructors.layouts`, `destructors.merging`, `destructors.nested`, `destructors.uses.buffer`, `ended`, `endless`, `families.app`, `feeding.app`, `forks`, `head`, `hello`, `impl_trait.game`, `impl_trait.plumber`, `importing`, `inputs.echo`, `inputs.variable`, `keyed.app`, `keyed.bank`, `keyed.counting`, `keyed.in_order`, `keyed.oneshot`, `later.app`, `lending.reader`, `levels.app`, `levels.assembly`, `levels.claim`, `levels.instances`, `levels.linked`, `levels.printing`, `levels.specs`, `linear`, `linear.emptied`, `local`, `macros`, `migrating`, `mutex`, `noting`, `operations`, `orders.app`, `orders.rivals`, `owner.app`, `quadratic`, `quadratic.solve`, `queue.app`, `reports`, `reports.never`, `separate.c`, `set.app`, `shapes.app`, `showing`, `steps`, `steps.gauges`, `steps.natives`, `steps.payloads`, `steps.twins`, `text`, `tied`, `triples`, `triples.closure_specs`, `triples.marks.conditions`, `triples.marks`, `triples.reports`, `vec.app`, `writers`.
 
-The 7 that the interpreter does not run and that give the status and output of their `program_test`:
-`allowing.library`, `cat.vectored`, `cp`, `linux.exists`, `linux.others`, `linux.unclaimed`,
-`orders.scalars`. The two after `linux.exists` make raw system calls on descriptors and pipes; the host
-answers `-ENOSYS` to nine of their calls, which those programs accept.
+The 9 that upstream does not interpret and that give the status and output of their `program_test`:
+`allowing.library`, `cat.vectored`, `cp`, `cp.named`, `inputs.echo`, `linux.exists`, `linux.others`,
+`linux.unclaimed`, `orders.scalars`. The two after `linux.exists` make raw system calls on descriptors and
+pipes; the host answers `-ENOSYS` to nine of their calls, which those programs accept.
 
 The 10 others of `tests/programs`:
 
@@ -82,12 +87,56 @@ The 10 others of `tests/programs`:
 | no test upstream | `reopen`, `replace`, `replace.durable`, `save` | They write files in their working directory, so upstream runs none of them. `scripts/files.sh` below checks the last three. `reopen` returns 0 |
 | no test upstream | `printers` | Two threads print with no lock, in any order. The status is the interpreter's, the order of the four letters is not |
 
-**Threads.** 26 of the 105 start threads, and so does `tests/rattle/threads` (spawned and scoped threads,
+**The other folders.** Each folder of upstream's `tests` other than the two above was given to the
+script, folder by folder (`scripts/differential.sh work/library $TREE/tests/library/*/`). Seventeen hold
+programs:
+
+| Folder | Programs | Same | As declared | Others |
+|---|---|---|---|---|
+| `library` | 245 | 196 | 41 | 8 |
+| `dialect` | 161 | 159 | 2 | 0 |
+| `language` | 113 | 111 | 1 | 1 |
+| `ffi` | 26 | 1 | 1 | 24 |
+| `prover` | 25 | 23 | 0 | 2 |
+| `arrays` | 15 | 13 | 0 | 2 |
+| `files` | 6 | 1 | 3 | 2 |
+| `buffer_lists` | 3 | 0 | 1 | 2 |
+| `random`, `runner`, `unproved` | 2 each | 4 | 1 | 1 |
+| `alignment`, `deep`, `generate`, `outside`, `panic`, `rules` | 1 each | 6 | 0 | 0 |
+
+The 42 others:
+
+| Outcome | Programs | Why |
+|---|---|---|
+| trapped | 22 of `ffi` | They call functions written in C |
+| trapped | `arrays/large`, `ffi/large`, `ffi/large_values` | A value in them is larger than the 4 GiB that a module's memory can hold |
+| differs | `arrays/patterns` | It allocates 5 GiB, which ends in a heap overflow here |
+| differs | `library/io.failed_writes`, `library/io.pipes`, `library/io.threads` | A thread uses a pipe or a file that another thread opened; each thread of the host has its own |
+| differs | `buffer_lists/offsets` | It reads and writes its standard input and output at offsets, so they have to be files |
+| not run | `buffer_lists/messages`, `library/net.empty`, `library/net.options`, `library/net.sockets`, `library/net.threads`, `library/sequences.large_fills` | Their tests need a network, a signal or a limit |
+| no MIR | `language/macros.variables`, `prover/libraries.order`, `prover/vectors`, `random/sample` | They need build variables or build steps that the script does not do |
+| no test upstream | `files/directories`, `files/same_file` | Upstream builds them and runs neither |
+
+These folders found six faults, each fixed with a test: a multiply-add that rounded twice
+(`dialect/numbers`); a `match` on a 128-bit value, refused (`language/patterns.keys`); a `transmute`
+between a signed and an unsigned integer of 8 or 16 bits that kept the old extension
+(`library/values.transmutes`); a stack of 1 MiB where upstream's tests run with 8 MiB, and deep recursion
+that ran out of the engine's stack before the program's own (`arrays/filled`, `dialect/shared_recursion`
+and five more); signed 128-bit division, 128-bit byte swap and bit reversal of every width, refused
+(eight programs of `library`); and in the host, a `dup2` onto descriptor 2 that a panic's message ignored, a file's mode,
+`getdents64`, a working directory, `/dev/null`, an empty path, an offset below zero, and a spawn while
+64 threads run. One program made the tool run without end: `ffi/signals` has a function that calls
+itself at two growing types ([DESIGN.md](DESIGN.md), section 6).
+
+**Threads.** At the commit that added threads, 26 of the 105 programs of `tests/programs` that then
+agreed started threads, and so does `tests/rattle/threads` (spawned and scoped threads,
 a mutex, atomics of four widths with every update, thread-locals, a thread with a 4 MiB stack). Each of
 those 27 was run 60 more times, 14 at once, on a machine with 128 processors: 1,620 runs, all with the
 interpreter's output and status. Before the hosts started with a large memory, 19 of 10,000 runs of
 `tests/rattle/threads` trapped in an atomic load ([DESIGN.md](DESIGN.md), "Threads", says why); after,
-none of 6,000.
+none of 6,000. At the commit of these results, the 47 programs with threads that agree
+in `tests/programs`, `tests/rattle` and `tests/library` were each run 30 more times, 14 at once: 1,410
+runs, all with the interpreter's output and status.
 
 `scripts/files.sh WORK`, run after the script above has built the programs in `WORK`, gives the file
 programs files in the host's memory and checks what they leave (`node host/node.mjs --file NAME=PATH` puts
@@ -109,7 +158,7 @@ What these runs do not cover:
   interpreter would be upstream's business.
 - No program here reads arguments, the environment, the clock or random bytes, since the interpreter's
   answers to those cannot be compared. The game reads all but random bytes.
-- [census.tsv](census.tsv) lists what was lowered in the 144 programs that came out the same (143 here and the game):
+- [census.tsv](census.tsv) lists what was lowered in the 657 programs that came out the same (656 here and the game):
   construct, times lowered, number of programs. A construct that is not in it has been run only by the
   host tests, with the generator built by cargo.
 
@@ -130,8 +179,10 @@ the modules use (bulk memory, threads, saturating float-to-integer, sign extensi
 
 What was run, with `wasm-opt` version 134:
 
-- The 204 modules that `cargo test` leaves in `target/cases/`: at `-O3` each exits with the same status and
-  prints the same as the original, and together they shrink from 273 KB to 67 KB.
+- The 309 modules that `cargo test` leaves in `target/cases/`: at `-O3` each exits with the same status and
+  prints the same as the original, and together they shrink from 497 KB to 119 KB.
+- The 266 modules of the three runs above, of `tests/arrays` and of `tests/language` that agree with the
+  interpreter: the same holds, and they shrink from 21.4 MB to 9.1 MB.
 - The game: 656 KB becomes 276 KB at `-O3`, and both print the pinned
   `frames 449 combined 7d14545183a052c7`.
 

@@ -161,6 +161,24 @@ fn multiplies_and_adds() {
         Statement::Return(l(1)),
     ];
     check("mul_add", &[F64, U8], statements, 11);
+
+    let fused = |body: &mut BodyBuf| push![body;
+        Statement::Assign(0, Rvalue::MulAdd(Mode::Wrapping, F64, f(0.1), f(10.0), f(-1.0))),
+        Statement::Assign(0, Rvalue::Binary(BinaryOp::Mul(Mode::Wrapping), F64, l(0), f(18014398509481984.0 * 200.0))),
+        Statement::Assign(1, Rvalue::SaturatingCast(F64, U8, l(0))),
+        Statement::Return(l(1)),
+    ];
+    check("mul_add_fused", &[F64, U8], fused, 200);
+
+    let single = |value: f32| c(F32, value.to_bits() as u64);
+    let narrow = |body: &mut BodyBuf| push![body;
+        Statement::Assign(0, Rvalue::MulAdd(Mode::Wrapping, F32, single(1.0 + 1.0 / 4096.0), single(1.0 + 1.0 / 4096.0), single(-1.0))),
+        Statement::Assign(0, Rvalue::Binary(BinaryOp::Sub(Mode::Wrapping), F32, l(0), single(1.0 / 2048.0))),
+        Statement::Assign(0, Rvalue::Binary(BinaryOp::Mul(Mode::Wrapping), F32, l(0), single(16777216.0 * 100.0))),
+        Statement::Assign(1, Rvalue::SaturatingCast(F32, U8, l(0))),
+        Statement::Return(l(1)),
+    ];
+    check("mul_add_fused_single", &[F32, U8], narrow, 100);
 }
 
 #[test]
@@ -212,6 +230,22 @@ fn selects_and_transmutes() {
         Statement::Return(l(1)),
     ];
     check("transmute_bits", &[U32, U8], bits, (1.5f32.to_bits() >> 24) as i32);
+    let signed = |body: &mut BodyBuf| push![body;
+        Statement::Assign(0, Rvalue::Intrinsic(Intrinsic::Transmute(U8, I8), List::new(&[c(U8, 0x90)]))),
+        Statement::Assign(1, Rvalue::Cast(I8, U64, l(0))),
+        Statement::Assign(1, Rvalue::Binary(BinaryOp::Shr(Mode::Wrapping), U64, l(1), c(U64, 57))),
+        Statement::Assign(2, Rvalue::TruncatingCast(U64, U8, l(1))),
+        Statement::Return(l(2)),
+    ];
+    check("transmute_signed", &[I8, U64, U8], signed, 127);
+    let unsigned = |body: &mut BodyBuf| push![body;
+        Statement::Assign(0, Rvalue::Intrinsic(Intrinsic::Transmute(I16, U16), List::new(&[c(I16, 0xff07)]))),
+        Statement::Assign(1, Rvalue::Cast(U16, U64, l(0))),
+        Statement::Assign(1, Rvalue::Binary(BinaryOp::Shr(Mode::Wrapping), U64, l(1), c(U64, 9))),
+        Statement::Assign(2, Rvalue::TruncatingCast(U64, U8, l(1))),
+        Statement::Return(l(2)),
+    ];
+    check("transmute_unsigned", &[U16, U64, U8], unsigned, 127);
 }
 
 #[test]

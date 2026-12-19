@@ -9,6 +9,44 @@ export const ENOTTY = 25n;
 
 export const ABORT_KINDS = ['abort', 'stack overflow', 'heap overflow', 'type overflow', 'table overflow'];
 
+const scratch = new DataView(new ArrayBuffer(8));
+
+function split(value) {
+  scratch.setFloat64(0, Math.abs(value));
+  const bits = scratch.getBigUint64(0);
+  const exponent = Number(bits >> 52n);
+  const fraction = bits & 0xfffffffffffffn;
+  const mantissa = exponent === 0 ? fraction : fraction | (1n << 52n);
+  return [value < 0 ? -mantissa : mantissa, (exponent === 0 ? 1 : exponent) - 1075];
+}
+
+export function fused(a, b, c, precision, lowest, highest) {
+  if (!Number.isFinite(a) || !Number.isFinite(b) || Number.isNaN(c) || a === 0 || b === 0) return a * b + c;
+  if (!Number.isFinite(c)) return c;
+  const [first, firstScale] = split(a);
+  const [second, secondScale] = split(b);
+  const [third, thirdScale] = split(c);
+  const scale = Math.min(firstScale + secondScale, thirdScale);
+  const exact =
+    ((first * second) << BigInt(firstScale + secondScale - scale)) + (third << BigInt(thirdScale - scale));
+  if (exact === 0n) return c === 0 ? a * b + c : 0;
+  let size = exact < 0n ? -exact : exact;
+  const length = size.toString(2).length;
+  const unit = Math.max(length - precision + scale, lowest);
+  const dropped = unit - scale;
+  if (dropped > 0) {
+    const rest = size & ((1n << BigInt(dropped)) - 1n);
+    const half = 1n << BigInt(dropped - 1);
+    size >>= BigInt(dropped);
+    if (rest > half || (rest === half && (size & 1n) === 1n)) size += 1n;
+  } else {
+    size <<= BigInt(-dropped);
+  }
+  const top = size.toString(2).length - 1 + unit;
+  const result = top > highest ? Infinity : Number(size) * 2 ** unit;
+  return exact < 0n ? -result : result;
+}
+
 export class ExitStatus extends Error {
   constructor(status) {
     super(`exit ${status}`);
@@ -71,8 +109,7 @@ export function createHost(io, options = {}) {
       return stream.write(fd, bytes(pointer, size).slice());
     },
     report(pointer, size) {
-      io.stderr(bytes(pointer, size).slice());
-      return size;
+      return stream.write(2n, bytes(pointer, size).slice());
     },
     read(fd, pointer, size) {
       if (files.has(Number(fd))) return files.read(Number(fd), bytes(pointer, size));
@@ -244,6 +281,12 @@ export function createHost(io, options = {}) {
     remainder(a, b) {
       return a % b;
     },
+    fused(a, b, c) {
+      return fused(a, b, c, 53, -1074, 1023);
+    },
+    fused_single(a, b, c) {
+      return fused(a, b, c, 24, -149, 127);
+    },
     spawn(entry, argument, region, size) {
       return options.spawn ? options.spawn(entry, argument, region, size) : 0;
     },
@@ -317,7 +360,9 @@ function stopped(error) {
   if (error instanceof ExitStatus) return { status: error.status, reason: 'exit' };
   if (error instanceof Aborted) return { status: 132, reason: error.message };
   if (error instanceof Unsupported) return { status: 133, reason: error.message };
-  if (error instanceof RangeError) return { status: 132, reason: 'aborted: stack overflow (the engine\'s own stack)' };
+  if (error instanceof RangeError && /call stack|recursion/i.test(error.message)) {
+    return { status: 132, reason: 'aborted: stack overflow (the engine\'s own stack)' };
+  }
   if (error instanceof WebAssembly.RuntimeError) return { status: 133, reason: `trap: ${error.message}`, error };
   throw error;
 }

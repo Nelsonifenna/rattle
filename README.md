@@ -4,19 +4,27 @@ A WebAssembly backend for [Rattle](https://github.com/anthropics/rattle), starte
 Unofficial, not affiliated with or endorsed by Anthropic.
 
 **What works today.** The generator, built by Rattle's own compiler, compiles Rattle programs to
-WebAssembly modules that run under Node and in a browser tab. Checked by running, on 18 December 2026 with
+WebAssembly modules that run under Node and in a browser tab. Checked by running, on 19 December 2026 with
 the compiler that upstream's `bootstrap.sh` builds from the release of 17 December 2026:
 
 - All 26 programs of upstream's `tests/first_programs` print what upstream's interpreter prints and what
   their `expected.txt` holds, and end the same way.
-- Twelve programs written for this purpose (`tests/rattle/`: integers, 128-bit integers, floats,
+- Thirteen programs written for this purpose (`tests/rattle/`: integers, 128-bit integers, floats,
   aggregates, passing aggregates to functions, dispatch, collections, statics, a panic, a stack overflow,
-  threads, coroutines) agree with the interpreter.
-- Of the 122 programs in upstream's `tests/programs`, 105 agree with the interpreter, 26 of them with
-  threads and 5 with coroutines, and 7 more, which the interpreter does not run, give the status and
+  threads, coroutines, generic functions that call themselves at growing types) agree with the
+  interpreter.
+- Of the 122 programs in upstream's `tests/programs`, 103 agree with the interpreter, 28 of them with
+  threads and 5 with coroutines, and 9 more, which upstream does not interpret, give the status and
   output that their `BUILD.bazel` declares; 1 calls C; 4 need a network or a signal; 5 have no test
   upstream (four write files, and three of those pass the checks of `scripts/files.sh` on files in the
   host's memory; one prints from two threads in any order).
+- Of the 606 programs in upstream's other test folders (`tests/library` with 245, `tests/dialect` with
+  161, `tests/language` with 113 and fourteen smaller folders), 514 agree with the interpreter, 29 of
+  them with threads and 30 with coroutines, and 50 more give what their `BUILD.bazel` declares. Of the
+  other 42, 22 call C, 3 hold a value larger than the 4 GiB of a module's memory and 1 asks for 5 GiB,
+  6 need a network, a signal or a limit, 3 need open files that all threads share, 1 needs its standard
+  input and output to be files, 4 need build steps that the test script does not do, and 2 have no test
+  upstream. [docs/TESTING.md](docs/TESTING.md) names each.
 - A game of about 6,200 lines in four crates, [lanternwold](https://github.com/mikamika06/lanternwold),
   compiles unchanged and prints the frame hash that its repository pins (`frames 449 combined
   7d14545183a052c7`), on one thread and on four; it draws to the canvas terminal of the page here in
@@ -35,8 +43,8 @@ wanted](https://github.com/mikamika06/rattle-wasm/issues?q=is%3Aissue+is%3Aopen+
 
 What does not work: sockets, foreign functions, and the constructs marked "trap" below.
 Threads need a host with shared memory: Node, or a page that is cross-origin isolated. Files exist only
-in the host's memory, one set for each thread: the game's save uses them, and upstream's file programs
-pass the checks of `scripts/files.sh` against them. The generator does little optimization of its own:
+in the host's memory, one set for each thread: the game's save uses them, upstream's file programs pass
+the checks of `scripts/files.sh` against them, and upstream's `tests/files` prints what its test expects. The generator does little optimization of its own:
 after `wasm-opt -O3` the game renders a frame on one thread about three times slower than with upstream's
 optimized x86-64 code and about nine times faster than with its baseline code
 ([docs/TESTING.md](docs/TESTING.md)).
@@ -55,14 +63,14 @@ that Rattle compiled and whose output and exit status equal the interpreter's; t
 
 | MIR | Lowering | Host test | Real program |
 |---|---|---|---|
-| Integers of 8 to 64 bits: arithmetic in every mode, shifts, rotates, comparisons, bit counts, byte swap | written | yes | yes |
-| Integers of 128 bits: add, subtract, multiply, unsigned divide, shifts, bit operators, bit counts, comparisons, casts to and from smaller integers | written | yes | yes |
-| Integers of 128 bits: signed divide, saturating arithmetic, casts from floats | trap | no | no |
-| `BitDeposit`, `BitExtract`, `CarrylessMul`, `ReverseBits` | trap | no | no |
+| Integers of 8 to 64 bits: arithmetic in every mode, shifts, rotates, comparisons, bit counts, byte swap, bit reversal | written | yes | yes |
+| Integers of 128 bits: add, subtract, multiply, divide, shifts, bit operators, bit counts, byte swap, bit reversal, comparisons, casts to and from smaller integers | written | yes | yes |
+| Integers of 128 bits: saturating sum and product, checked product of signed values, casts from floats and from signed values to floats | trap | no | no |
+| `BitDeposit`, `BitExtract`, `CarrylessMul` | trap | no | no |
 | Floats: arithmetic, comparisons, square root, rounding to a whole number, casts | written | yes | yes |
-| Floats: remainder through an import, `Min`, `Max`, `Minimum`, `Maximum`, `IsNan`, `Canonical` | written | yes | no: upstream's library does these in its own code |
-| `MulAdd` | written, as a multiply and an add that are not fused, so the last bit can differ | yes, with exact operands | no |
-| Locals, `Cond`, `Switch`, `Block`, `Loop`, `Exit`, `Return` | written | yes | yes |
+| Floats: remainder through an import, `Min`, `Max`, `Minimum`, `Maximum`, `IsNan`, `Canonical` | written | yes | the remainder yes; the others no: upstream's library does them in its own code |
+| `MulAdd`, fused: the host computes it exactly and rounds once | written | yes | yes |
+| Locals, `Cond`, `Switch` (also on a 128-bit value), `Block`, `Loop`, `Exit`, `Return` | written | yes | yes |
 | Calls, calls through a function pointer | written | yes | yes |
 | Structs, enums, arrays through linear memory with upstream's layouts (`Construct`, `Extract`, `VariantOf`, places, `Load`, `Store`) | written | yes | yes |
 | `WithStorage`, `AddressOf`, pointer intrinsics | written | yes | yes, `Addr` and `WithAddr`; `Offset` and `Distance` no |
@@ -72,18 +80,19 @@ that Rattle compiled and whose output and exit status equal the interpreter's; t
 | Overflowing and widening arithmetic (`Intrinsic::Wide`) | written | yes | yes |
 | `Select`, `Transmute`, `Repeat` | written | yes | yes |
 | Funnel shifts of 8 to 64 bits | written | yes | no |
-| Generic functions, by one copy for each list of type arguments | written | yes | yes |
+| Generic functions, by one copy for each list of type arguments; at most 1,024 copies that a function asks for of itself | written | yes | yes |
 | `dyn`: method calls through tables that list every witness of the program | written | yes | yes |
-| `dyn`: `IsSame` and `WithWitness` | written | yes | no |
+| `dyn`: `IsSame` and `WithWitness` | written | yes | yes |
 | `dyn`: sizes and alignments read from a table | written | yes | yes |
-| `dyn`: constants and parts read from a table (`ReadConstant`) | written | yes | no |
+| `dyn`: constants and parts read from a table (`ReadConstant`) | written | yes | yes |
 | Page mapping on `memory.grow` (a block is reused only if it is the last one mapped) | written | yes | yes |
 | `Abort` as the `rattle.abort` import, stack overflow as an abort | written | yes | yes |
 | System calls as imports | written | `write`, `read`, `clock_gettime`, `nanosleep`, `getrandom` | `write`, `read`, `clock_gettime`, `nanosleep`, `exit_group` |
 | Atomics: plain loads and stores in a program that never spawns, atomic instructions in one that does | written | yes | yes |
 | Threads: `Spawn`, `Wait`, `Wake`, each thread an instance on one shared memory | written | yes | yes |
 | SIMD (`Statement::Vector`), as scalar code over the lanes: `EachLane`, `AllOnesIf`, `Select`, `ToBitmask`, arrays | written | yes | yes |
-| SIMD: `LaneIndices`, `Fold`, `GetLane`, `SetLane`, the shuffles, `ToBools`, masked loads and stores | written | yes | no |
+| SIMD: `Fold` and the shuffles | written | yes | yes |
+| SIMD: `LaneIndices`, `GetLane`, `SetLane`, `ToBools`, masked loads and stores | written | yes | no |
 | SIMD: `Gather`, `Scatter`, `Reinterpret` | written | no | no |
 | SIMD: the SHA-256 operations | trap | yes | no |
 | Coroutines (`Entry::Resume` and `Label`), steered to the label through the blocks around it | written | yes | yes |
@@ -96,8 +105,9 @@ The JS host provides `write`, `read`, `readv`, `writev`, `preadv`, `pwritev`, `r
 and `gettid`; over a table of descriptors `close`, `dup`, `dup2`, `dup3`, `fcntl_dupfd`,
 `fcntl_dupfd_cloexec`, `fcntl_getfd`, `fcntl_setfd`, `close_range_cloexec`, and pipes in its own memory
 with `pipe`, `pipe2`, `tee` and `splice`; and over files in its own memory `open`, `openat`, `lseek`,
-`pread64`, `pwrite64`, `ftruncate`, `fsync`, `fdatasync`, `fstat`, `newfstatat`, `statx`, `readlink`,
-`readlinkat`, `mkdir`, `mkdirat`, `unlink`, `unlinkat`, `rename`, `renameat` and `renameat2`. Any other
+`pread64`, `pwrite64`, `ftruncate`, `fsync`, `fdatasync`, `fstat`, `newfstatat`, `statx`, `getdents64`,
+`chdir`, `fchdir`, `getcwd`, `readlink`, `readlinkat`, `mkdir`, `mkdirat`, `unlink`, `unlinkat`, `rename`,
+`renameat` and `renameat2`, with `/dev/null` as the one device. Any other
 system call that a program imports returns `-ENOSYS` and is named once on standard error. Sockets,
 signals, other processes and the files of the machine are not provided.
 

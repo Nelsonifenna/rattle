@@ -233,18 +233,29 @@ impl<'p> Compiler<'p> {
 
     fn switch(&mut self, source: Operand, arms: &List<'_, Arm<'_>>, otherwise: &Body<'_>) -> Lower<()> {
         let class = self.operand_class(source)?;
+        let ty = self.operand_type(source)?;
+        let is_wide = class == Class::Memory && self.is_wide_type(ty);
         let is_long = match class {
             Class::I32 => false,
             Class::I64 => true,
-            _ => return no("a switch on a value that is not a small integer"),
+            _ => {
+                if !is_wide {
+                    return no("a switch on a value that is not an integer");
+                }
+                true
+            }
         };
         let count = arms.len() as u32;
-        let value = self.temp(if is_long { ValType::I64 } else { ValType::I32 });
-        let ty = self.operand_type(source)?;
         let scalar = self.scalar(ty)?;
         let bits = crate::classes::int_width(scalar);
-        self.push(source)?;
-        self.f.code.local_set(value);
+        let (value, high) = if is_wide {
+            self.halves(source)?
+        } else {
+            let narrow = self.temp(if is_long { ValType::I64 } else { ValType::I32 });
+            self.push(source)?;
+            self.f.code.local_set(narrow);
+            (narrow, 0)
+        };
 
         let mut largest: u128 = 0;
         let mut keys: Vec<(u128, u32)> = Vec::new();
@@ -294,7 +305,14 @@ impl<'p> Compiler<'p> {
         } else {
             for key in keys.iter() {
                 self.f.code.local_get(value);
-                if is_long {
+                if is_wide {
+                    self.f.code.i64_const(key.0 as u64 as i64);
+                    self.f.code.op(op::I64_EQ);
+                    self.f.code.local_get(high);
+                    self.f.code.i64_const((key.0 >> 64) as u64 as i64);
+                    self.f.code.op(op::I64_EQ);
+                    self.f.code.op(op::I32_AND);
+                } else if is_long {
                     self.f.code.i64_const(key.0 as u64 as i64);
                     self.f.code.op(op::I64_EQ);
                 } else {

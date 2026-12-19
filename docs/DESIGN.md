@@ -100,8 +100,8 @@ and unsigned divide call helpers that the module carries (`runtime.rs`).
 
 ```
 0x0000_0000  one unused page, so that a null pointer is never a valid address of a value
-0x0001_0000  the stack, 1 MiB by default, growing down from its top
-0x0011_0000  the image: table records, dispatch rows, statics, thread-locals, messages
+0x0001_0000  the stack, 8 MiB by default (--stack-size), growing down from its top
+0x0081_0000  the image: table records, dispatch rows, statics, thread-locals, messages
      ...     rounded up to a page: the heap, grown with memory.grow
 ```
 
@@ -112,6 +112,13 @@ and the storage of `WithStorage` live in the function's frame on a stack in line
 stack pointer. A function that uses its frame starts by lowering the stack pointer by the frame size, which
 is known only after the body is compiled, so the prologue is put in front afterwards. It aborts with
 `StackOverflow` if the new pointer leaves the stack. A function that never uses its frame has no prologue.
+The main thread's stack is 8 MiB, the limit that Linux gives a process by default and that upstream's
+tests run under, and a thread's is 2 MiB unless the program asks for a size. Calls also use the engine's
+own stack, which the module cannot check: when that one runs out first, the hosts report the engine's
+error as a stack overflow too. The Node runner therefore runs the program in a worker with an engine
+stack of 64 MiB (16 MiB for each further thread), so that the program's own stack is the one that runs
+out. A page has whatever the browser gives a worker, about 1 MiB in Chrome, which is less than deep
+recursion needs.
 Storage of a `WithStorage` is released when its body ends, so sibling scopes share room.
 
 **Calls.** A scalar argument is a wasm argument. An aggregate kept in locals is passed as its scalars,
@@ -159,7 +166,7 @@ as before, with its own memory, and nothing in this paragraph applies to it.
   argument, the region and its size. The host starts a worker, or wakes an idle one, which calls the
   export `rattle_thread` with those four values. That sets the three globals and calls the entry through
   the table. When the entry returns, the thread-locals are cleared and the region goes back. Regions of
-  the usual size (the stack size of the main thread, 1 MiB) are kept in a list of 32 for the next spawn,
+  the usual size (a stack of 2 MiB) are kept in a list of 32 for the next spawn,
   since a program may start threads for every frame it draws. Others are unmapped.
 - Atomic loads, stores, swaps, compare-exchanges and updates are the atomic instructions of the threads
   proposal. `Min`, `Max` and `Nand` have no instruction and are a loop around a compare-exchange. `Wait`
@@ -172,9 +179,9 @@ as before, with its own memory, and nothing in this paragraph applies to it.
 In the host (`host/threads.mjs`) a thread that has returned waits in its worker for the next spawn, on a
 slot of a shared table, and a spawn that finds an idle slot wakes it without leaving the calling thread.
 Only when none is idle does the request go as a message to the thread that owns the workers: the page,
-or under Node the main thread, which is why the Node runner puts a program with threads in workers
-entirely and keeps its own thread for this. At most 64 threads run at once. A further `Spawn` answers
-`false`.
+or under Node the main thread, which is why the Node runner puts every program in a worker and keeps
+its own thread for this. At most 64 threads run at once. A further `Spawn` waits until one of them
+ends, and answers `false` if none does within ten seconds.
 
 Two limits come from the engine and the host, not from the generator. A thread's own tables of open
 files are not shared: each worker has its own in-memory files. And V8 lets a thread see that another
@@ -195,7 +202,7 @@ MIR is structured: `Block`, `Loop`, `Cond`, `Switch` and `Exit(depth)`. No contr
 | `Loop(body)` | `loop ... br 0 end`; falling off the end of the body repeats it |
 | `Exit(d)` | `br` to the d-th enclosing `Block` or `Loop`, counting only those two; the generator keeps a stack of the open wasm labels and their kinds to find the index |
 | `Cond(test, a, b)` | `if ... else ... end` |
-| `Switch(value, arms, otherwise)` | One block for each arm inside one for `otherwise` inside one for the exit; then `br_table` when the keys are small and dense, else a chain of comparisons |
+| `Switch(value, arms, otherwise)` | One block for each arm inside one for `otherwise` inside one for the exit; then `br_table` when the keys are small and dense, else a chain of comparisons. A 128-bit value is compared half by half |
 | `Return(value)` | The value, then `br` to the block that wraps the whole body |
 | `Abort(kind)` | `call rattle.abort` with the kind, then `unreachable` |
 | `Unreachable`, and the end of a body | `unreachable` |
@@ -247,6 +254,14 @@ complete, so the driver repeats the whole compilation until a pass adds nothing.
 What this costs: code size grows with the number of instances, and a row has an entry for every witness of
 the program, whatever its trait. Both have open tasks.
 
+**A function that calls itself at a growing type.** `fn build<T>(n: u8)` that calls `build::<Left<T>>(n - 1)`
+names a new type at each level, so copying never ends, while upstream's one copy handles any depth. Here a
+function's requests for further copies of itself wait in a line of their own and are compiled in turn after
+everything else, and at most 1,024 wait for one function; the call that would need another becomes a trap.
+So such a program compiles, and it runs while its recursion stays among the copies that exist: 1,024
+levels for one call a level, 9 levels for two. Two functions that call each other at growing types are
+not caught, and the tool does not end on such a program.
+
 ## 7. Imports
 
 | Import | Type | Meaning |
@@ -254,7 +269,8 @@ the program, whatever its trait. Both have open tasks.
 | `rattle.abort` | `(i32)` | The program aborted. The kinds are 0 abort, 1 stack overflow, 2 heap overflow, 3 type overflow, 4 table overflow. A panic ends in kind 0 after its message was written. It does not return |
 | `rattle.trap` | `(i32 address, i32 size)` | The program reached something this backend does not compile. The bytes are a message. It does not return |
 | `rattle.remainder` | `(f64, f64) -> f64` | The remainder of a float division, with the sign of the dividend |
-| `rattle.spawn` | `(i32 entry, i64 argument, i32 region, i32 size) -> i32` | Only in a program with threads: start a thread that calls the export `rattle_thread` with these values. 0 if no thread can start |
+| `rattle.fused`, `rattle.fused_single` | `(f64, f64, f64) -> f64`, `(f32, f32, f32) -> f32` | Only in a program that reaches a `MulAdd`: the first times the second plus the third, rounded once. WebAssembly has no such instruction, so the host computes the exact value with big integers |
+| `rattle.spawn` | `(i32 entry, i64 argument, i32 region, i32 size) -> i32` | Only in a program with threads: start a thread that calls the export `rattle_thread` with these values. The hosts keep at most 64 workers; a spawn beyond that waits for one to finish, and gives 0 if none does in ten seconds |
 | `env.memory` | a shared memory | Only in a program with threads: the memory of all its threads |
 | `sys.NAME` | `(i64, ...) -> i64` | The system call NAME of upstream's `std::os::linux`, with the arguments it is given there, each widened to `i64`. The result follows Linux: a negative number is an error code |
 
@@ -264,8 +280,11 @@ keys, `write` draws, and there are clocks, sleeping, random bytes and the window
 keeps files (`host/files.mjs`) and pipes (`host/streams.mjs`) in its own memory, behind one table of
 descriptors: a new descriptor gets the lowest free number, `dup2` and `fcntl` make a second number for
 the same open file or pipe end, and closing descriptor 0 really closes it. A read from an empty pipe that
-still has a writer returns `-EAGAIN`, since no other thread of the host could fill it. A call the host
-does not have returns `-ENOSYS`.
+still has a writer returns `-EAGAIN`, since no other thread of the host could fill it. The files have a
+working directory (`chdir`, `getcwd`), the mode they were created with, listings of a folder
+(`getdents64`) and one device, `/dev/null`; an empty path is `-ENOENT` and an offset below zero
+`-EINVAL`, as on Linux. `report`, which upstream's library uses for a panic's message, writes to whatever
+descriptor 2 is at that moment. A call the host does not have returns `-ENOSYS`.
 
 A `read` on descriptor 0 with nothing to read waits, as on a terminal in its usual mode. With the host
 option `stdin: 'nowait'` (`--nowait` for the Node runner, `stdin=nowait` in the page's query) it returns 0
@@ -342,7 +361,6 @@ as the reference.
 
 ## 10. Known differences from MIR's meaning
 
-- `MulAdd` is a multiply and an add, not fused.
 - A NaN's sign and payload are whatever WebAssembly produces. MIR lets the implementation choose
   (`ChooseBits`, mode `AnyNan`).
 - Arithmetic in mode `Strict` wraps on overflow, and an exact cast that loses bits truncates. MIR calls
@@ -351,5 +369,9 @@ as the reference.
   nothing, a `Wait` with a timeout returns at once, and a `Wait` without one traps if it would block.
 - All atomic accesses are sequentially consistent, whatever ordering MIR names, and a `Fence` is nothing.
 - An atomic access at an address that is not a multiple of its size traps.
+- A stack overflow ends the program with status 132, like any abort. Upstream's x86-64 programs end with
+  133 after one.
+- The stack of the main thread is 8 MiB whatever the host's limit is, and a program that needs more than
+  4 GiB of memory aborts with a heap overflow.
 - Out-of-bounds accesses below 4 GiB that hit unmapped memory trap. Others read or write whatever is
   there. MIR calls both faults.

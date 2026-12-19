@@ -1,6 +1,8 @@
 use crate::casts::CastKind;
 use crate::classes::{Class, is_wide, scalar_class};
-use crate::compiler::{Addr, Compiler, Key, Lower, Slot, no};
+use crate::compiler::{
+    Addr, Compiler, Key, Lower, SHAPE_FUSED, SHAPE_FUSED_SINGLE, Slot, no,
+};
 use crate::parts::Part;
 use crate::wasm::code::{ValType, op};
 use base::ItemId;
@@ -77,16 +79,22 @@ impl<'p> Compiler<'p> {
             Rvalue::MulAdd(_, ty, a, b, c) => {
                 let scalar = self.scalar_of_ty(*ty)?;
                 let class = scalar_class(scalar);
-                let (multiply, add) = match class {
-                    Class::F32 => (op::F32_MUL, op::F32_ADD),
-                    Class::F64 => (op::F64_MUL, op::F64_ADD),
+                let import = match class {
+                    Class::F32 => self.import("fused_single", 3, SHAPE_FUSED_SINGLE),
+                    Class::F64 => self.import("fused", 3, SHAPE_FUSED),
                     _ => return no("a multiply-add of values that are not floats"),
                 };
                 self.push_class(*a, class)?;
                 self.push_class(*b, class)?;
-                self.f.code.op(multiply);
                 self.push_class(*c, class)?;
-                self.f.code.op(add);
+                match import {
+                    Some(number) => self.f.code.call(number),
+                    None => {
+                        self.f.code.unreachable();
+                        self.f.code.op(op::DROP);
+                        self.f.code.op(op::DROP);
+                    }
+                }
                 self.finish(target, class)
             }
             Rvalue::Cast(from, to, source) => {

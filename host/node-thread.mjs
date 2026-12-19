@@ -8,7 +8,7 @@ const host = createHost(makeIo(terminal), {
   ...options,
   memory,
   processors,
-  spawn: spawner(control, (message) => parentPort.postMessage(message)),
+  spawn: memory ? spawner(control, (message) => parentPort.postMessage(message)) : undefined,
 });
 const instance = new WebAssembly.Instance(module, host.imports(module));
 

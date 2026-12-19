@@ -220,7 +220,7 @@ impl<'p> Compiler<'p> {
     }
 
     fn usual_region(&self) -> u32 {
-        (self.options.stack_bytes + self.tls_room() + 0xffff) / 0x10000 * 0x10000
+        (self.options.thread_stack_bytes + self.tls_room() + 0xffff) / 0x10000 * 0x10000
     }
 
     fn define_spawn(&mut self) {

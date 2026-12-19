@@ -3,11 +3,13 @@ const SLOT_INTS = 8;
 const IDLE = 1;
 const CLAIMED = 2;
 const RUN = 3;
+const FREED = 1 + MOST_THREADS * SLOT_INTS;
+const PATIENCE = 10000;
 
 const place = (slot) => 1 + slot * SLOT_INTS;
 
 export function newControl() {
-  return new SharedArrayBuffer(4 * (1 + MOST_THREADS * SLOT_INTS));
+  return new SharedArrayBuffer(4 * (FREED + 1));
 }
 
 export function isThreaded(module) {
@@ -32,22 +34,25 @@ export function spawner(buffer, ask) {
   const control = new Int32Array(buffer);
   return (entry, argument, region, bytes) => {
     const job = [entry, Number(BigInt.asIntN(32, argument)), Number(BigInt.asIntN(32, argument >> 32n)), region, bytes];
-    for (let slot = 0; slot < MOST_THREADS; slot += 1) {
-      const at = place(slot);
-      if (Atomics.compareExchange(control, at, IDLE, CLAIMED) === IDLE) {
-        job.forEach((value, index) => Atomics.store(control, at + 1 + index, value));
-        Atomics.store(control, at, RUN);
-        Atomics.notify(control, at);
+    for (;;) {
+      const freed = Atomics.load(control, FREED);
+      for (let slot = 0; slot < MOST_THREADS; slot += 1) {
+        const at = place(slot);
+        if (Atomics.compareExchange(control, at, IDLE, CLAIMED) === IDLE) {
+          job.forEach((value, index) => Atomics.store(control, at + 1 + index, value));
+          Atomics.store(control, at, RUN);
+          Atomics.notify(control, at);
+          return 1;
+        }
+      }
+      const slot = Atomics.add(control, 0, 1);
+      if (slot < MOST_THREADS) {
+        ask({ type: 'spawn', slot, job });
         return 1;
       }
-    }
-    const slot = Atomics.add(control, 0, 1);
-    if (slot >= MOST_THREADS) {
       Atomics.sub(control, 0, 1);
-      return 0;
+      if (Atomics.wait(control, FREED, freed, PATIENCE) === 'timed-out') return 0;
     }
-    ask({ type: 'spawn', slot, job });
-    return 1;
   };
 }
 
@@ -61,6 +66,8 @@ export function serve(buffer, slot, first, runJob) {
       runJob({ entry: job[0], argument, region: job[3], bytes: job[4] });
     }
     Atomics.store(control, at, IDLE);
+    Atomics.add(control, FREED, 1);
+    Atomics.notify(control, FREED);
     for (;;) {
       const state = Atomics.load(control, at);
       if (state === RUN) break;

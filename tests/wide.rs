@@ -200,6 +200,63 @@ fn computes_with_128_bits() {
     }
 }
 
+fn signed(bits: i128) -> Operand {
+    Operand::constant(I128, bits as u128)
+}
+
+#[test]
+fn divides_signed_128_bits() {
+    let large: i128 = 0x0123_4567_89ab_cdef_fedc_ba98_7654_3210;
+    let pairs: [(i128, i128); 8] = [
+        (-large, 0x1_0000_0000_0000_0007),
+        (large, -0x1_0000_0000_0000_0007),
+        (-large, -3),
+        (large, 3),
+        (i128::MIN, 1),
+        (i128::MIN, -1),
+        (i128::MAX, -1),
+        (-7, i128::MAX),
+    ];
+    for (index, (a, b)) in pairs.iter().enumerate() {
+        let (a, b) = (*a, *b);
+        for shift in [0u32, 64, 120] {
+            let run = |name: &str, operator: BinaryOp, expected: i128| {
+                long(
+                    &format!("signed_{}_{}_{}", name, index, shift),
+                    &[
+                        Statement::Assign(5, Rvalue::Binary(operator, I128, signed(a), signed(b))),
+                        Statement::Assign(0, Rvalue::TruncatingCast(I128, U128, l(5))),
+                    ],
+                    shift,
+                    expected as u128,
+                );
+            };
+            run("div", BinaryOp::Div(Mode::Wrapping), a.wrapping_div(b));
+            run("rem", BinaryOp::Rem(Mode::Wrapping), a.wrapping_rem(b));
+            run("div_saturating", BinaryOp::Div(Mode::Saturating), a.saturating_div(b));
+        }
+    }
+}
+
+#[test]
+fn reverses_128_bits() {
+    let a: u128 = 0x0123_4567_89ab_cdef_fedc_ba98_7654_3211;
+    for shift in [0u32, 60, 64, 100, 120] {
+        long(
+            &format!("long_swap_{}", shift),
+            &[Statement::Assign(0, Rvalue::Unary(UnaryOp::SwapBytes, U128, wide(a)))],
+            shift,
+            a.swap_bytes(),
+        );
+        long(
+            &format!("long_reverse_{}", shift),
+            &[Statement::Assign(0, Rvalue::Unary(UnaryOp::ReverseBits, U128, wide(a)))],
+            shift,
+            a.reverse_bits(),
+        );
+    }
+}
+
 #[test]
 fn compares_128_bits() {
     let low: u128 = 5;

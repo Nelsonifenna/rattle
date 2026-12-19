@@ -6,7 +6,7 @@ use layout::Concrete;
 use mir::{BinaryOp, IntTy, Local, Operand, UnaryOp, WideOp};
 
 impl<'p> Compiler<'p> {
-    fn halves(&mut self, source: Operand) -> Lower<(u32, u32)> {
+    pub fn halves(&mut self, source: Operand) -> Lower<(u32, u32)> {
         let low = self.temp(ValType::I64);
         let high = self.temp(ValType::I64);
         match source {
@@ -205,10 +205,21 @@ impl<'p> Compiler<'p> {
                 Ok(())
             }
             BinaryOp::Div(_) | BinaryOp::Rem(_) => {
-                if signed {
-                    return no("a signed 128-bit division");
-                }
                 let to = self.wide_target(slot)?;
+                let a_negative = self.temp(ValType::I32);
+                let b_negative = self.temp(ValType::I32);
+                if signed {
+                    self.f.code.local_get(a.1);
+                    self.f.code.i64_const(0);
+                    self.f.code.op(op::I64_LT_S);
+                    self.f.code.local_set(a_negative);
+                    self.f.code.local_get(b.1);
+                    self.f.code.i64_const(0);
+                    self.f.code.op(op::I64_LT_S);
+                    self.f.code.local_set(b_negative);
+                    self.negate_when(a_negative, a.0, a.1);
+                    self.negate_when(b_negative, b.0, b.1);
+                }
                 self.f.code.local_get(a.0);
                 self.f.code.local_get(a.1);
                 self.f.code.local_get(b.0);
@@ -220,6 +231,28 @@ impl<'p> Compiler<'p> {
                 self.f.code.local_set(rest_low);
                 self.f.code.local_set(a.1);
                 self.f.code.local_set(a.0);
+                if signed {
+                    self.f.code.local_get(a_negative);
+                    self.f.code.local_get(b_negative);
+                    self.f.code.op(op::I32_XOR);
+                    self.f.code.local_set(b_negative);
+                    if operator == BinaryOp::Div(mir::Mode::Saturating) {
+                        self.f.code.local_get(a.1);
+                        self.f.code.i64_const(0);
+                        self.f.code.op(op::I64_LT_S);
+                        self.f.code.local_get(b_negative);
+                        self.f.code.op(op::I32_EQZ);
+                        self.f.code.op(op::I32_AND);
+                        self.f.code.if_();
+                        self.f.code.i64_const(-1);
+                        self.f.code.local_set(a.0);
+                        self.f.code.i64_const(i64::MAX);
+                        self.f.code.local_set(a.1);
+                        self.f.code.end();
+                    }
+                    self.negate_when(b_negative, a.0, a.1);
+                    self.negate_when(a_negative, rest_low, rest_high);
+                }
                 if matches!(operator, BinaryOp::Div(_)) {
                     self.store_halves(to, a.0, a.1);
                 } else {
@@ -309,6 +342,22 @@ impl<'p> Compiler<'p> {
                 self.store_halves(to, a.0, a.1);
                 Ok(())
             }
+            UnaryOp::SwapBytes | UnaryOp::ReverseBits => {
+                let to = self.wide_target(slot)?;
+                let low = self.temp(ValType::I64);
+                if operator == UnaryOp::SwapBytes {
+                    self.swap_long(a.1);
+                    self.f.code.local_set(low);
+                    self.swap_long(a.0);
+                } else {
+                    self.reverse_long(a.1);
+                    self.f.code.local_set(low);
+                    self.reverse_long(a.0);
+                }
+                self.f.code.local_set(a.1);
+                self.store_halves(to, low, a.1);
+                Ok(())
+            }
             UnaryOp::CountOnes => {
                 let to = self.wide_target(slot)?;
                 self.f.code.local_get(a.0);
@@ -324,6 +373,25 @@ impl<'p> Compiler<'p> {
             }
             _ => no("a 128-bit operator that has no code yet"),
         }
+    }
+
+    fn negate_when(&mut self, wanted: u32, low: u32, high: u32) {
+        self.f.code.local_get(wanted);
+        self.f.code.if_();
+        self.f.code.i64_const(0);
+        self.f.code.local_get(low);
+        self.f.code.op(op::I64_SUB);
+        self.f.code.local_set(low);
+        self.f.code.i64_const(0);
+        self.f.code.local_get(high);
+        self.f.code.op(op::I64_SUB);
+        self.f.code.local_get(low);
+        self.f.code.i64_const(0);
+        self.f.code.op(op::I64_NE);
+        self.f.code.op(op::I64_EXTEND_I32_U);
+        self.f.code.op(op::I64_SUB);
+        self.f.code.local_set(high);
+        self.f.code.end();
     }
 
     pub fn wide_cast(

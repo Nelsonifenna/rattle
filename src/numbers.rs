@@ -786,24 +786,69 @@ impl<'p> Compiler<'p> {
                 } else {
                     let value = self.temp(ValType::I64);
                     self.f.code.local_set(value);
-                    self.f.code.local_get(value);
-                    self.f.code.op(op::I32_WRAP_I64);
-                    self.swap_word();
+                    self.swap_long(value);
+                }
+            }
+            UnaryOp::ReverseBits => {
+                self.push_class(source, class)?;
+                let value = self.temp(ValType::I64);
+                if !is_long {
                     self.f.code.op(op::I64_EXTEND_I32_U);
-                    self.f.code.i64_const(32);
-                    self.f.code.op(op::I64_SHL);
-                    self.f.code.local_get(value);
-                    self.f.code.i64_const(32);
+                }
+                self.f.code.local_set(value);
+                self.reverse_long(value);
+                if !is_long {
+                    self.f.code.i64_const((64 - width) as i64);
                     self.f.code.op(op::I64_SHR_U);
                     self.f.code.op(op::I32_WRAP_I64);
-                    self.swap_word();
-                    self.f.code.op(op::I64_EXTEND_I32_U);
-                    self.f.code.op(op::I64_OR);
+                    self.canonical(scalar);
                 }
             }
             _ => return no("an integer operator that has no code yet"),
         }
         Ok(())
+    }
+
+    pub fn swap_long(&mut self, value: u32) {
+        self.f.code.local_get(value);
+        self.f.code.op(op::I32_WRAP_I64);
+        self.swap_word();
+        self.f.code.op(op::I64_EXTEND_I32_U);
+        self.f.code.i64_const(32);
+        self.f.code.op(op::I64_SHL);
+        self.f.code.local_get(value);
+        self.f.code.i64_const(32);
+        self.f.code.op(op::I64_SHR_U);
+        self.f.code.op(op::I32_WRAP_I64);
+        self.swap_word();
+        self.f.code.op(op::I64_EXTEND_I32_U);
+        self.f.code.op(op::I64_OR);
+    }
+
+    pub fn reverse_long(&mut self, value: u32) {
+        self.reverse_step(value, 1, 0x5555_5555_5555_5555);
+        self.reverse_step(value, 2, 0x3333_3333_3333_3333);
+        self.reverse_step(value, 4, 0x0f0f_0f0f_0f0f_0f0f);
+        self.reverse_step(value, 8, 0x00ff_00ff_00ff_00ff);
+        self.reverse_step(value, 16, 0x0000_ffff_0000_ffff);
+        self.f.code.local_get(value);
+        self.f.code.i64_const(32);
+        self.f.code.op(op::I64_ROTL);
+    }
+
+    fn reverse_step(&mut self, value: u32, shift: i64, mask: i64) {
+        self.f.code.local_get(value);
+        self.f.code.i64_const(shift);
+        self.f.code.op(op::I64_SHR_U);
+        self.f.code.i64_const(mask);
+        self.f.code.op(op::I64_AND);
+        self.f.code.local_get(value);
+        self.f.code.i64_const(mask);
+        self.f.code.op(op::I64_AND);
+        self.f.code.i64_const(shift);
+        self.f.code.op(op::I64_SHL);
+        self.f.code.op(op::I64_OR);
+        self.f.code.local_set(value);
     }
 
     fn swap_word(&mut self) {

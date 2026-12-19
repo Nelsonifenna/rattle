@@ -52,6 +52,9 @@ impl<'p> Compiler<'p> {
         self.module = Module::new();
         self.instances = HashMap::new();
         self.queue = Vec::new();
+        self.later = Vec::new();
+        self.later_taken = 0;
+        self.compiling = None;
         self.elements = Vec::new();
         self.element_of_slot = HashMap::new();
         self.image = Image::new(self.data_base());
@@ -91,17 +94,25 @@ impl<'p> Compiler<'p> {
             .add_import("rattle", "remainder", &FuncType::new(floats, float));
         let mut index = 0;
         while index < self.carried.imports.len() {
+            let shape = self.carried.imports[index].shape;
+            let (from, each) = if shape == crate::compiler::SHAPE_FUSED {
+                ("rattle", ValType::F64)
+            } else if shape == crate::compiler::SHAPE_FUSED_SINGLE {
+                ("rattle", ValType::F32)
+            } else {
+                ("sys", ValType::I64)
+            };
             let mut params: Vec<ValType> = Vec::new();
             let mut position = 0;
             while position < self.carried.imports[index].arity {
-                params.push(ValType::I64);
+                params.push(each);
                 position += 1;
             }
             let mut results: Vec<ValType> = Vec::new();
-            results.push(ValType::I64);
+            results.push(each);
             let name = self.carried.imports[index].name.clone();
             self.module
-                .add_import("sys", name.as_str(), &FuncType::new(params, results));
+                .add_import(from, name.as_str(), &FuncType::new(params, results));
             index += 1;
         }
         if self.carried.threaded {
@@ -152,7 +163,19 @@ impl<'p> Compiler<'p> {
         loop {
             let job = match self.queue.pop() {
                 Some(job) => job,
-                None => break,
+                None => {
+                    if self.later_taken >= self.later.len() {
+                        break;
+                    }
+                    let waiting = &self.later[self.later_taken];
+                    let job = Job {
+                        id: waiting.id,
+                        args: waiting.args.clone(),
+                        slot: waiting.slot,
+                    };
+                    self.later_taken += 1;
+                    job
+                }
             };
             self.compile(job);
         }
@@ -346,6 +369,7 @@ impl<'p> Compiler<'p> {
         };
         self.f = Func::new();
         self.f.name = self.program.function_name(job.id);
+        self.compiling = Some(job.id);
         let prepared = self.prepare(&function, &job);
         let copies = match prepared {
             Ok(copies) => copies,

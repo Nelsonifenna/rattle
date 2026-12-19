@@ -119,4 +119,17 @@ fn main() {
     println!("{:?} {:?}", "2.75".parse::<f64>(), "1e3".parse::<f32>());
     println!("{} {} {}", f64::MAX, f64::MIN_POSITIVE, f32::EPSILON);
     println!("{}", (2.0f64).powi(10) + 7.0f64.sqrt().floor());
+    println!(
+        "{:e} {:e} {:e} {}",
+        0.1f64.mul_add(10.0, -1.0),
+        0.1f32.mul_add(10.0, -1.0),
+        f64::MAX.mul_add(2.0, -f64::MAX),
+        f64::MAX.mul_add(2.0, f64::NEG_INFINITY)
+    );
+    println!(
+        "{:016x} {:08x} {:016x}",
+        (1.0f64 + f64::EPSILON).mul_add(1.0 - f64::EPSILON, -1.0).to_bits(),
+        (1.0f32 + f32::EPSILON).mul_add(1.0 + f32::EPSILON, -1.0).to_bits(),
+        f64::MIN_POSITIVE.mul_add(0.5, f64::MIN_POSITIVE * f64::EPSILON).to_bits()
+    );
 }

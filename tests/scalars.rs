@@ -161,6 +161,38 @@ fn counts_bits() {
     );
 }
 
+fn reverses(name: &str, ty: Ty, value: u64, shift: u64, expected: u64) {
+    check(
+        name,
+        &[ty, U64, U8],
+        &[
+            Statement::Assign(0, Rvalue::Unary(UnaryOp::ReverseBits, ty, c(ty, value))),
+            Statement::Assign(1, Rvalue::Cast(ty, U64, l(0))),
+            Statement::Assign(1, Rvalue::Binary(BinaryOp::Shr(Mode::Wrapping), U64, l(1), c(U64, shift))),
+            Statement::Assign(2, Rvalue::TruncatingCast(U64, U8, l(1))),
+        ],
+        2,
+        ((expected >> shift) as u8) as i32,
+    );
+}
+
+#[test]
+fn reverses_bits() {
+    reverses("reverse_u8", U8, 0x1d, 0, 0x1du8.reverse_bits() as u64);
+    reverses("reverse_i8", I8, 0x1d, 0, 0x1di8.reverse_bits() as u64);
+    reverses("reverse_i8_extended", I8, 0x1d, 40, 0x1di8.reverse_bits() as u64);
+    reverses("reverse_u16", U16, 0x1234, 0, 0x1234u16.reverse_bits() as u64);
+    reverses("reverse_u16_high", U16, 0x1234, 8, 0x1234u16.reverse_bits() as u64);
+    reverses("reverse_i16_extended", I16, 0x1235, 50, 0x1235i16.reverse_bits() as u64);
+    reverses("reverse_u32", U32, 0x1234_5678, 0, 0x1234_5678u32.reverse_bits() as u64);
+    reverses("reverse_u32_high", U32, 0x1234_5678, 22, 0x1234_5678u32.reverse_bits() as u64);
+    reverses("reverse_i32_extended", I32, 0x1234_5679, 40, 0x1234_5679i32.reverse_bits() as u64);
+    let long = 0x0123_4567_89ab_cdefu64;
+    reverses("reverse_u64", U64, long, 0, long.reverse_bits());
+    reverses("reverse_u64_middle", U64, long, 27, long.reverse_bits());
+    reverses("reverse_u64_high", U64, long, 56, long.reverse_bits());
+}
+
 #[test]
 fn saturates() {
     check(

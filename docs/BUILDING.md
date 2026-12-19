@@ -64,8 +64,9 @@ node host/node.mjs hello.wasm
 
 `rattle-wasm` prints a report on standard error: the size, the number of functions, the system calls that
 the module imports, and each statement that it compiled to a trap. `--census FILE` also writes how many
-times each kind of MIR construct was lowered, and `--show WORD` prints the MIR of each function whose name
-has that word, as a tree of statements.
+times each kind of MIR construct was lowered, `--show WORD` prints the MIR of each function whose name
+has that word, as a tree of statements, and `--stack-size BYTES` sets the stack of the main thread, which
+is 8 MiB otherwise.
 
 A program of several crates is written crate by crate, each after the crates it uses, which are named
 after its root. The crate named by `--crate-name` is the one that has `main`:

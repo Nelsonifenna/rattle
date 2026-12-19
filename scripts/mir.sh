@@ -33,6 +33,9 @@ for dependency in "${@:4}"; do
   options+=(--interface "$out/$dependency.interface" --codegen-interface "$out/$dependency.codegen-interface")
 done
 [ -z "${EDITION:-}" ] || options+=(--edition "$what/$EDITION")
+for feature in ${FEATURES:-}; do
+  options+=(--feature "$what/$feature")
+done
 
 step() {
   "$RATTLE" "$1" --library-crates "$LIBRARY" --crate-name "$what" --output "$out/$what.$2" "${options[@]}" "$root"

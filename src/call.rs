@@ -7,6 +7,8 @@ use base::ItemId;
 use layout::Concrete;
 use mir::{FunctionRef, GenericArg, List, Local, Operand};
 
+const MOST_COPIES: u32 = 1024;
+
 impl<'p> Compiler<'p> {
     pub fn instance(&mut self, id: ItemId, args: Vec<Concrete>) -> Lower<u32> {
         match self.instances.get(&id) {
@@ -23,6 +25,23 @@ impl<'p> Compiler<'p> {
         }
         if self.program.function(id).is_none() {
             return Err(format!("no body for {}", self.program.item_name(id)));
+        }
+        let again = match self.compiling {
+            Some(now) => now == id,
+            None => false,
+        };
+        if again {
+            let mut waiting = 0;
+            let mut index = 0;
+            while index < self.later.len() {
+                if self.later[index].id == id {
+                    waiting += 1;
+                }
+                index += 1;
+            }
+            if waiting >= MOST_COPIES {
+                return no("a generic function that calls itself at more types than this backend copies it for");
+            }
         }
         let type_index = self.signature(id, &args)?;
         let name = self.program.function_name(id);
@@ -42,7 +61,11 @@ impl<'p> Compiler<'p> {
                 self.instances.insert(id, known);
             }
         }
-        self.queue.push(Job { id, args, slot });
+        if again {
+            self.later.push(Job { id, args, slot });
+        } else {
+            self.queue.push(Job { id, args, slot });
+        }
         Ok(slot)
     }
 

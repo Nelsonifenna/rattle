@@ -41,13 +41,15 @@ pub const REGION_SLOTS: u32 = 32;
 #[derive(Clone, Copy)]
 pub struct Options {
     pub stack_bytes: u32,
+    pub thread_stack_bytes: u32,
     pub max_passes: u32,
 }
 
 impl Options {
     pub fn new() -> Options {
         Options {
-            stack_bytes: 1 << 20,
+            stack_bytes: 8 << 20,
+            thread_stack_bytes: 2 << 20,
             max_passes: 12,
         }
     }
@@ -62,9 +64,14 @@ pub enum Key {
     Constant(Option<u32>, ItemId, u32),
 }
 
+pub const SHAPE_SYSTEM: u32 = 0;
+pub const SHAPE_FUSED: u32 = 1;
+pub const SHAPE_FUSED_SINGLE: u32 = 2;
+
 pub struct SystemImport {
     pub name: String,
     pub arity: u32,
+    pub shape: u32,
 }
 
 pub struct Carried {
@@ -219,6 +226,9 @@ pub struct Compiler<'p> {
     pub module: Module,
     pub instances: HashMap<ItemId, Vec<Instance>>,
     pub queue: Vec<Job>,
+    pub later: Vec<Job>,
+    pub later_taken: usize,
+    pub compiling: Option<ItemId>,
     pub elements: Vec<u32>,
     pub element_of_slot: HashMap<u32, u32>,
     pub image: Image,
@@ -254,6 +264,9 @@ impl<'p> Compiler<'p> {
             module: Module::new(),
             instances: HashMap::new(),
             queue: Vec::new(),
+            later: Vec::new(),
+            later_taken: 0,
+            compiling: None,
             elements: Vec::new(),
             element_of_slot: HashMap::new(),
             image: Image::new(0),
@@ -617,10 +630,14 @@ impl<'p> Compiler<'p> {
     }
 
     pub fn system_import(&mut self, name: &str, arity: u32) -> Option<u32> {
+        self.import(name, arity, SHAPE_SYSTEM)
+    }
+
+    pub fn import(&mut self, name: &str, arity: u32, shape: u32) -> Option<u32> {
         let mut index = 0;
         while index < self.carried.imports.len() {
             let import = &self.carried.imports[index];
-            if import.name.as_str() == name && import.arity == arity {
+            if import.name.as_str() == name && import.arity == arity && import.shape == shape {
                 let number = FIXED_IMPORTS + index as u32;
                 let spawn = if self.carried.threaded { 1 } else { 0 };
                 if number + spawn < self.import_count {
@@ -633,6 +650,7 @@ impl<'p> Compiler<'p> {
         self.carried.imports.push(SystemImport {
             name: String::from(name),
             arity,
+            shape,
         });
         self.changed = true;
         None

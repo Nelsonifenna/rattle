@@ -11,7 +11,7 @@ crate_name() {
 }
 
 crate_root() {
-  { ls "$TREE/${1%:*}"/src/{lib,main}.rt "$TREE/build/${1%:*}/src/lib.rt" 2> /dev/null || true; } | head -n 1
+  { ls "$TREE/${1%:*}"/src/{lib,main}.rt "$TREE/build/${1%:*}/src/lib.rt" "$TREE/${1%:*}"/src/{lib,main}.rs 2> /dev/null || true; } | head -n 1
 }
 
 crate_dependencies() {

@@ -179,3 +179,50 @@ fn opens_a_witness() {
     let outcome = case.run();
     assert_eq!(outcome.status, 22, "{}\n{}", outcome.stderr, outcome.report);
 }
+
+#[test]
+fn stops_copying_a_function_that_calls_itself_at_a_growing_type() {
+    let mut case = Case::new("grows_a_type");
+    let grow = case.id("grow");
+    let mut inner = Fun::new(&[U64], U64, &[U64, Ty::Bool, U64]);
+    inner.generics = 1;
+    let deeper = inner.terms.push(&Term::FixedArray(Ty::Term(0), 1)) + 1;
+    inner.body.push(&Statement::Assign(2, Rvalue::Binary(BinaryOp::Eq, U64, l(0), c(U64, 0))));
+    let mut base = BodyBuf::new();
+    base.push(&Statement::Assign(1, Rvalue::SizeOf(Ty::Term(0))));
+    base.push(&Statement::Return(l(1)));
+    let mut step = BodyBuf::new();
+    inner.body.push_cond(l(2), &mut base, &mut step);
+    inner.body.push(&Statement::Assign(
+        3,
+        Rvalue::Binary(BinaryOp::Sub(Mode::Wrapping), U64, l(0), c(U64, 1)),
+    ));
+    inner.body.push(&Statement::Call(
+        1,
+        FunctionRef::Function(grow, List::new(&[GenericArg::Known(deeper)])),
+        List::new(&[l(3)]),
+    ));
+    inner.body.push(&Statement::Return(l(1)));
+    case.add("grow", inner);
+
+    let mut main = Fun::new(&[], U8, &[U64, U64, U8]);
+    let small = main.terms.push(&Term::Type(U8));
+    let large = main.terms.push(&Term::Type(U16));
+    main.body.push(&Statement::Call(
+        0,
+        FunctionRef::Function(grow, List::new(&[GenericArg::Known(small)])),
+        List::new(&[c(U64, 3)]),
+    ));
+    main.body.push(&Statement::Call(
+        1,
+        FunctionRef::Function(grow, List::new(&[GenericArg::Known(large)])),
+        List::new(&[c(U64, 4)]),
+    ));
+    main.body.push(&add(0, U64, l(0), l(1)));
+    main.body.push(&Statement::Assign(2, Rvalue::TruncatingCast(U64, U8, l(0))));
+    main.body.push(&Statement::Return(l(2)));
+    case.add("main", main);
+    let outcome = case.run();
+    assert_eq!(outcome.status, 1 + 2, "{}\n{}", outcome.stderr, outcome.report);
+    assert!(outcome.report.contains("calls itself at more types"), "{}", outcome.report);
+}

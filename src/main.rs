@@ -33,7 +33,7 @@ use std::io::Write;
 use std::process::ExitCode;
 
 const USAGE: &str =
-    "usage: rattle-wasm --crate-name NAME --output FILE.wasm [--census FILE] [--show WORD] MIR...";
+    "usage: rattle-wasm --crate-name NAME --output FILE.wasm [--census FILE] [--show WORD] [--stack-size BYTES] MIR...";
 
 struct Unit {
     functions: Vec<(ItemId, Name, PackedFunction)>,
@@ -62,6 +62,7 @@ fn run() -> Result<(), String> {
     let mut output = String::new();
     let mut census = String::new();
     let mut shown = String::new();
+    let mut stack = String::new();
     let mut inputs: Vec<String> = Vec::new();
     let mut at = 0;
     while at < words.len() {
@@ -69,7 +70,8 @@ fn run() -> Result<(), String> {
         let takes_a_value = word == "--crate-name"
             || word == "--output"
             || word == "--census"
-            || word == "--show";
+            || word == "--show"
+            || word == "--stack-size";
         if takes_a_value {
             if at + 1 >= words.len() {
                 return Err(String::from(USAGE));
@@ -80,8 +82,10 @@ fn run() -> Result<(), String> {
                 output = words[at + 1].clone();
             } else if word == "--census" {
                 census = words[at + 1].clone();
-            } else {
+            } else if word == "--show" {
                 shown = words[at + 1].clone();
+            } else {
+                stack = words[at + 1].clone();
             }
             at += 2;
         } else {
@@ -127,7 +131,18 @@ fn run() -> Result<(), String> {
         ));
     }
 
-    let mut compiler = Compiler::new(&program, Options::new());
+    let mut options = Options::new();
+    if !stack.is_empty() {
+        let bytes = match stack.parse::<u32>() {
+            Ok(bytes) => bytes,
+            Err(_) => return Err(String::from(USAGE)),
+        };
+        if bytes < 0x10000 || bytes > 0x4000_0000 {
+            return Err(String::from("error: the stack size is from 65536 to 1073741824 bytes"));
+        }
+        options.stack_bytes = (bytes + 0xffff) / 0x10000 * 0x10000;
+    }
+    let mut compiler = Compiler::new(&program, options);
     let output_module = match compiler.build(main) {
         Ok(built) => built,
         Err(reason) => return Err(format!("error: {}", reason)),

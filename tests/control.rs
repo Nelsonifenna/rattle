@@ -66,9 +66,13 @@ fn continues_a_loop_from_a_nested_block() {
 }
 
 fn switch_case(name: &str, ty: Ty, value: u64, keys: &[(&[u128], u64)], otherwise: u64) -> i32 {
+    switch_on(name, ty, c(ty, value), keys, otherwise)
+}
+
+fn switch_on(name: &str, ty: Ty, value: mir::Operand, keys: &[(&[u128], u64)], otherwise: u64) -> i32 {
     let mut case = Case::new(name);
     let mut main = Fun::new(&[], U8, &[ty, U8]);
-    main.body.push(&Statement::Assign(0, Rvalue::Operand(c(ty, value))));
+    main.body.push(&Statement::Assign(0, Rvalue::Operand(value)));
     let mut arms = ArmBuf::new();
     for (key, result) in keys {
         let mut body = BodyBuf::new();
@@ -99,6 +103,14 @@ fn switches() {
     assert_eq!(switch_case("switch_u8", U8, 3, signed, 3), 2);
     let flags: &[(&[u128], u64)] = &[(&[1], 1)];
     assert_eq!(switch_case("switch_bool", Ty::Bool, 1, flags, 0), 1);
+    let wide: &[(&[u128], u64)] = &[(&[7], 1), (&[1 << 64, 3 << 100], 2), (&[(1 << 64) | 7], 4), (&[u128::MAX], 5)];
+    let long = |value: u128| mir::Operand::WideConstant(U128, value);
+    assert_eq!(switch_on("switch_wide_low", U128, long(7), wide, 9), 1);
+    assert_eq!(switch_on("switch_wide_high", U128, long(3 << 100), wide, 9), 2);
+    assert_eq!(switch_on("switch_wide_both", U128, long((1 << 64) | 7), wide, 9), 4);
+    assert_eq!(switch_on("switch_wide_most", U128, long(u128::MAX), wide, 9), 5);
+    assert_eq!(switch_on("switch_wide_other", U128, long((2 << 64) | 7), wide, 9), 9);
+    assert_eq!(switch_on("switch_wide_small", U128, c(U128, 7), wide, 9), 1);
 }
 
 #[test]

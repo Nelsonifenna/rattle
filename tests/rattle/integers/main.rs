@@ -43,6 +43,7 @@ macro_rules! unsigned {
             mix.add(a.trailing_zeros() as u64);
             mix.add(a.count_ones() as u64);
             mix.add(a.swap_bytes() as u64);
+            mix.add(a.reverse_bits() as u64);
             mix.add((a & b) as u64 ^ (a | b) as u64 ^ (a ^ b) as u64 ^ (!a) as u64);
             mix.add((a < b) as u64 + 2 * (a <= b) as u64 + 4 * (a == b) as u64);
             mix.add(a.min(b) as u64 ^ a.max(b) as u64);
@@ -84,6 +85,7 @@ macro_rules! signed {
             mix.add(a.trailing_zeros() as u64);
             mix.add(a.count_ones() as u64);
             mix.add(a.swap_bytes() as u64);
+            mix.add(a.reverse_bits() as u64);
             mix.add(a.wrapping_abs() as u64);
             mix.add(a.saturating_abs() as u64);
             mix.add(a.wrapping_neg() as u64);

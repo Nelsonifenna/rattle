@@ -15,7 +15,8 @@ pub fn summary(compiler: &Compiler<'_>, output: &Output) -> String {
     let mut index = 0;
     while index < compiler.carried.imports.len() {
         let import = &compiler.carried.imports[index];
-        text.push_str(&format!("  sys.{} ({} arguments)\n", import.name, import.arity));
+        let from = if import.shape == crate::compiler::SHAPE_SYSTEM { "sys" } else { "rattle" };
+        text.push_str(&format!("  {}.{} ({} arguments)\n", from, import.name, import.arity));
         index += 1;
     }
     text.push_str(&format!(

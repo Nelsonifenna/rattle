@@ -35,6 +35,7 @@ fn unsigned(a: u128, b: u128, mix: &mut Mix) {
     mix.add(a.leading_zeros() as u128);
     mix.add(a.trailing_zeros() as u128);
     mix.add(a.count_ones() as u128);
+    mix.add(a.swap_bytes() ^ a.reverse_bits().rotate_left(3));
     mix.add((a & b) ^ (a | b) ^ !a);
     mix.add((a < b) as u128 + 2 * (a <= b) as u128 + 4 * (a == b) as u128);
     mix.add(a.min(b) ^ a.max(b));
@@ -50,6 +51,11 @@ fn signed(a: i128, b: i128, mix: &mut Mix) {
     mix.add(a.wrapping_shl(b as u32) as u128);
     mix.add(a.wrapping_shr(b as u32) as u128);
     mix.add(a.wrapping_neg() as u128);
+    if b != 0 {
+        mix.add(a.wrapping_div(b) as u128);
+        mix.add(a.wrapping_rem(b) as u128);
+        mix.add(a.checked_div(b).unwrap_or(11) as u128);
+    }
     mix.add((a < b) as u128 + 2 * (a <= b) as u128 + 4 * (a == b) as u128);
     mix.add(a.min(b) as u128 ^ a.max(b) as u128);
     mix.add(a as i8 as i128 as u128 ^ a as i64 as i128 as u128);

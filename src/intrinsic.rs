@@ -556,6 +556,10 @@ impl<'p> Compiler<'p> {
         }
         if from.class == to.class && from.class != Class::Memory {
             let class = self.push(source)?;
+            if class == Class::I32 {
+                let scalar = self.scalar(goal)?;
+                self.canonical(scalar);
+            }
             return self.finish(target, class);
         }
         if from.class == Class::Memory {
