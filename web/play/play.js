@@ -42,6 +42,11 @@ let current = null;
 let next = null;
 let wanted = null;
 let wantedSince = 0;
+let handing = false;
+let handSince = 0;
+let holdPicture = false;
+let lastInput = 0;
+let switches = 0;
 let lastSave = null;
 let stopped = false;
 let paused = false;
@@ -107,14 +112,33 @@ function hold(key, source) {
     sources = new Set();
     holds.set(key, sources);
   }
-  if (sources.size === 0) send(current, keyBytes(key, 1));
+  if (sources.size === 0 && !handing) send(current, keyBytes(key, 1));
   sources.add(source);
+  lastInput = performance.now();
 }
 
 function unhold(key, source) {
   const sources = holds.get(key);
   if (!sources || !sources.delete(source)) return;
-  if (sources.size === 0) send(current, keyBytes(key, 3));
+  if (sources.size === 0 && !handing) send(current, keyBytes(key, 3));
+}
+
+function freeze() {
+  if (handing) return;
+  for (const [key, sources] of holds) {
+    if (sources.size > 0) send(current, keyBytes(key, 3));
+  }
+  handing = true;
+  handSince = performance.now();
+}
+
+function thaw() {
+  handing = false;
+  holdPicture = false;
+  for (const [key, sources] of holds) {
+    if (sources.size > 0) send(current, keyBytes(key, 1));
+  }
+  sendLook();
 }
 
 function unholdAll(prefix) {
@@ -239,9 +263,6 @@ function hire(index, save, probe = false) {
   });
   send(session, keyBytes('q', 3));
   session.touched = false;
-  for (const [key, sources] of holds) {
-    if (sources.size > 0) send(session, keyBytes(key, 1));
-  }
   return session;
 }
 
@@ -254,6 +275,7 @@ function retire(session) {
 function left(session, message) {
   if (session === next) {
     next = null;
+    thaw();
     return;
   }
   if (session !== current || paused) return;
@@ -276,13 +298,16 @@ function saved(session, bytes) {
 
 function reshape(index) {
   if (next || wanted !== null || stopped || paused || !current) return;
+  freeze();
   if (!current.touched) {
     next = hire(index, lastSave);
     return;
   }
   wanted = index;
   wantedSince = performance.now();
-  tap('m');
+  holdPicture = true;
+  send(current, keyBytes('m', 1));
+  send(current, keyBytes('m', 3));
 }
 
 function adapt(now, spent) {
@@ -314,7 +339,15 @@ function adapt(now, spent) {
     return;
   }
   if (fastSince === 0) fastSince = now;
-  if (now - fastSince > (current.probe ? 250 : 1500)) move(up);
+  if (now - fastSince > (current.probe ? 250 : 1500) && (current.probe || resting(now))) move(up);
+}
+
+function resting(now) {
+  if (now - lastInput < 400) return false;
+  for (const sources of holds.values()) {
+    if (sources.size > 0) return false;
+  }
+  return true;
 }
 
 function move(index) {
@@ -330,7 +363,7 @@ function lookBytes(yaw, pitch) {
 
 function sendLook() {
   look.timer = 0;
-  if (look.yaw === 0 && look.pitch === 0) return;
+  if (handing || (look.yaw === 0 && look.pitch === 0)) return;
   if (!current || paused || stopped) {
     look.yaw = 0;
     look.pitch = 0;
@@ -346,6 +379,7 @@ function sendLook() {
 }
 
 function turn(yaw, pitch) {
+  lastInput = performance.now();
   look.yaw = Math.max(-LOOK_MOST, Math.min(LOOK_MOST, look.yaw + yaw));
   look.pitch = Math.max(-LOOK_MOST, Math.min(LOOK_MOST, look.pitch + pitch));
   if (look.timer !== 0) return;
@@ -368,13 +402,17 @@ function shown(session, frame) {
     } catch {
       quietUntil = now + 1200;
     }
+    switches += 1;
+    stats.dataset.switches = String(switches);
+    stats.dataset.handover = handing ? (now - handSince).toFixed(0) : '0';
+    thaw();
   }
   if (session !== current) return;
-  if (view.width !== frame.width || view.height !== frame.height) {
+  if (!holdPicture && (view.width !== frame.width || view.height !== frame.height)) {
     view.width = frame.width;
     view.height = frame.height;
   }
-  context.putImageData(new ImageData(frame.pixels, frame.width, frame.height), 0, 0);
+  if (!holdPicture) context.putImageData(new ImageData(frame.pixels, frame.width, frame.height), 0, 0);
   session.frames += 1;
   if (session.frames === 1) document.body.classList.add('running');
   const spent = session.last === 0 ? 0 : now - session.last;
@@ -607,6 +645,8 @@ document.addEventListener('visibilitychange', () => {
   if (stopped || !module) return;
   if (document.hidden) {
     paused = true;
+    handing = false;
+    holdPicture = false;
     unholdAll('');
     retire(next);
     next = null;
