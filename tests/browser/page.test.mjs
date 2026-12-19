@@ -14,7 +14,7 @@ let browser;
 
 function build(name) {
   mkdirSync(built, { recursive: true });
-  execFileSync('wat2wasm', [join(root, 'tests', 'abi', `${name}.wat`), '-o', join(built, `${name}.wasm`)]);
+  execFileSync('wat2wasm', ['--enable-threads', join(root, 'tests', 'abi', `${name}.wat`), '-o', join(built, `${name}.wasm`)]);
 }
 
 async function open(wasm, query = '') {
@@ -28,7 +28,7 @@ const exitStatus = (page) => page.waitForFunction(() => globalThis.rattleOutcome
   .then((handle) => handle.jsonValue());
 
 before(async () => {
-  for (const name of ['hello', 'panic', 'screen', 'echo']) build(name);
+  for (const name of ['hello', 'panic', 'screen', 'echo', 'threads']) build(name);
   server = spawn('node', [join(root, 'host', 'serve.mjs'), root, String(port)], { stdio: ['ignore', 'pipe', 'inherit'] });
   await new Promise((resolve) => server.stdout.once('data', resolve));
   browser = await chromium.launch(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {});
@@ -50,6 +50,14 @@ test('a module prints and returns its status', async () => {
   const outcome = await exitStatus(page);
   assert.equal(outcome.status, 7);
   assert.match(await screenText(page), /hello from a hand-made module/);
+  await page.close();
+});
+
+test('a module starts threads on a shared memory and waits for them', async () => {
+  const page = await open('../target/web/threads.wasm');
+  const outcome = await exitStatus(page);
+  assert.equal(outcome.status, 9);
+  assert.match(await screenText(page), /eight threads added 200/);
   await page.close();
 });
 

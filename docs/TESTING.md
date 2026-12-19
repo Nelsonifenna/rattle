@@ -14,7 +14,8 @@ the stand-ins against upstream, and they do not check upstream's lowering of sou
 down by hand.
 
 **Host tests** (`tests/abi/*.wat`). Hand-written modules that import what the ABI names. They are run with
-`wat2wasm` and `node host/node.mjs`.
+`wat2wasm --enable-threads` and `node host/node.mjs`. `threads.wat` starts eight threads in two rounds on a
+shared memory and waits for them.
 
 **Page tests** (`tests/browser/page.test.mjs`, run by `npm run test:browser`). Playwright opens the page in
 headless Chromium with the hand-written modules and checks the text on the terminal, the colour of a cell
@@ -57,30 +58,36 @@ scripts/differential.sh work/programs $TREE/tests/programs/*/
 scripts/differential.sh work/own tests/rattle/*/
 ```
 
-Results on 19 December 2026, at the commit that taught the script folders with several crates; the three
-runs take 95 seconds:
+Results on 19 December 2026, at the commit that added threads; the three runs take 95 seconds:
 
 | Programs | Same | Not the same |
 |---|---|---|
 | upstream's `tests/first_programs` | 26 of 26, six of them ending in a panic; each also equals its `expected.txt` | none |
-| `tests/rattle` | 10 of 10, one ending in a panic and one in a stack overflow | none |
-| upstream's `tests/programs`, 122 programs in 57 folders (`by_hand` holds only libraries) | 74 same as the interpreter, 5 as declared in `BUILD.bazel` | 43, listed below |
+| `tests/rattle` | 11 of 11, one ending in a panic and one in a stack overflow | none |
+| upstream's `tests/programs`, 122 programs in 57 folders (`by_hand` holds only libraries) | 100 same as the interpreter, 5 as declared in `BUILD.bazel` | 17, listed below |
 
-The 74: `allocator.app`, `allocator.dyn_app`, `allowing`, `allowing.fallible`, `allowing.frugal`, `allowing.growing`, `allowing.jumping`, `allowing.listed`, `allowing.logs`, `allowing.machine_code`, `allowing.marked`, `allowing.reading`, `allowing.system`, `asm_identity`, `assembly`, `assembly.avx512`, `assembly.avx512_copies`, `assembly.avx512_instructions`, `assembly.floats`, `assembly.fma`, `assembly.instructions`, `assembly.structs`, `bare`, `boxes`, `cat`, `cp.named`, `destructors.late`, `ended`, `families.app`, `feeding.app`, `head`, `hello`, `impl_trait.game`, `impl_trait.plumber`, `importing`, `inputs.echo`, `inputs.variable`, `keyed.app`, `keyed.bank`, `lending.reader`, `levels.app`, `levels.assembly`, `levels.claim`, `levels.instances`, `levels.linked`, `levels.printing`, `levels.specs`, `linear`, `linear.emptied`, `macros`, `operations`, `orders.app`, `orders.rivals`, `owner.app`, `quadratic`, `quadratic.solve`, `reports`, `reports.never`, `set.app`, `shapes.app`, `showing`, `steps`, `steps.gauges`, `steps.natives`, `steps.payloads`, `steps.twins`, `text`, `triples`, `triples.closure_specs`, `triples.marks.conditions`, `triples.marks`, `triples.reports`, `vec.app`, `writers`.
+The 100: `allocator.app`, `allocator.dyn_app`, `allowing`, `allowing.fallible`, `allowing.frugal`, `allowing.growing`, `allowing.jumping`, `allowing.listed`, `allowing.logs`, `allowing.machine_code`, `allowing.marked`, `allowing.reading`, `allowing.system`, `asm_identity`, `assembly`, `assembly.avx512`, `assembly.avx512_copies`, `assembly.avx512_instructions`, `assembly.floats`, `assembly.fma`, `assembly.instructions`, `assembly.structs`, `bare`, `boxes`, `cat`, `cells`, `chosen`, `counter`, `cp.named`, `dekker`, `destructors.branch`, `destructors.cache`, `destructors.chain`, `destructors.counted`, `destructors.detached`, `destructors.diamond.top`, `destructors.initial`, `destructors.late`, `destructors.layers.app`, `destructors.layouts`, `destructors.merging`, `destructors.nested`, `destructors.uses.buffer`, `ended`, `endless`, `families.app`, `feeding.app`, `forks`, `head`, `hello`, `impl_trait.game`, `impl_trait.plumber`, `importing`, `inputs.echo`, `inputs.variable`, `keyed.app`, `keyed.bank`, `keyed.counting`, `keyed.in_order`, `keyed.oneshot`, `lending.reader`, `levels.app`, `levels.assembly`, `levels.claim`, `levels.instances`, `levels.linked`, `levels.printing`, `levels.specs`, `linear`, `linear.emptied`, `local`, `macros`, `mutex`, `noting`, `operations`, `orders.app`, `orders.rivals`, `owner.app`, `quadratic`, `quadratic.solve`, `queue.app`, `reports`, `reports.never`, `set.app`, `shapes.app`, `showing`, `steps`, `steps.gauges`, `steps.natives`, `steps.payloads`, `steps.twins`, `text`, `tied`, `triples`, `triples.closure_specs`, `triples.marks.conditions`, `triples.marks`, `triples.reports`, `vec.app`, `writers`.
 
 The 5 that the interpreter does not run and that give the status and output of their `program_test`:
 `allowing.library`, `cat.vectored`, `cp`, `linux.exists`, `orders.scalars`.
 
-The 43 others of `tests/programs`:
+The 17 others of `tests/programs`:
 
 | Outcome | Programs | Why |
 |---|---|---|
-| aborts where the interpreter returns | `cells`, `chosen`, `counter`, `dekker`, `destructors.branch`, `destructors.cache`, `destructors.chain`, `destructors.counted`, `destructors.detached`, `destructors.diamond.top`, `destructors.initial`, `destructors.layers.app`, `destructors.layouts`, `destructors.merging`, `destructors.nested`, `destructors.uses.buffer`, `endless`, `forks`, `keyed.counting`, `keyed.in_order`, `keyed.oneshot`, `local`, `migrating`, `mutex`, `noting`, `printers`, `queue.app`, `tied` | They start threads. `Spawn` answers that no thread started, and the library aborts |
-| trapped | `blocks`, `cancel`, `later.app`, `separate.c` | Coroutines |
+| trapped | `blocks`, `cancel`, `later.app`, `migrating`, `separate.c` | Coroutines |
 | trapped | `assuming` | It calls a function written in C |
 | not run | `linux.options`, `linux.signals`, `linux.sockets`, `linux.tcp` | Their tests need a network or a signal |
 | differs from its `BUILD.bazel` | `linux.others`, `linux.unclaimed` | Raw system calls that the host lacks: `pipe`, `fcntl` to duplicate a descriptor, `fstat` of standard output |
-| no test upstream | `reopen`, `replace`, `replace.durable`, `save` | They write files in their working directory, so upstream runs none of them. `scripts/files.sh` below checks the last three; `reopen` starts a thread |
+| no test upstream | `reopen`, `replace`, `replace.durable`, `save` | They write files in their working directory, so upstream runs none of them. `scripts/files.sh` below checks the last three. `reopen` returns 0 |
+| no test upstream | `printers` | Two threads print with no lock, in any order. The status is the interpreter's, the order of the four letters is not |
+
+**Threads.** 26 of the 100 start threads, and so does `tests/rattle/threads` (spawned and scoped threads,
+a mutex, atomics of four widths with every update, thread-locals, a thread with a 4 MiB stack). Each of
+those 27 was run 60 more times, 14 at once, on a machine with 128 processors: 1,620 runs, all with the
+interpreter's output and status. Before the hosts started with a large memory, 19 of 10,000 runs of
+`tests/rattle/threads` trapped in an atomic load ([DESIGN.md](DESIGN.md), "Threads", says why); after,
+none of 6,000.
 
 `scripts/files.sh WORK`, run after the script above has built the programs in `WORK`, gives the file
 programs files in the host's memory and checks what they leave (`node host/node.mjs --file NAME=PATH` puts
@@ -102,7 +109,7 @@ What these runs do not cover:
   interpreter would be upstream's business.
 - No program here reads arguments, the environment, the clock or random bytes, since the interpreter's
   answers to those cannot be compared. The game reads all but random bytes.
-- [census.tsv](census.tsv) lists what was lowered in the 111 programs that came out the same (110 here and the game):
+- [census.tsv](census.tsv) lists what was lowered in the 138 programs that came out the same (137 here and the game):
   construct, times lowered, number of programs. A construct that is not in it has been run only by the
   host tests, with the generator built by cargo.
 
@@ -111,22 +118,21 @@ What these runs do not cover:
 `lanternwold --hashes --script reel --size 64x36 --samples 1 --threads 1` renders 449 frames of a fixed
 flight and prints a hash of each and of all. The game's repository pins the last line,
 `frames 449 combined 7d14545183a052c7`, for its builds by rustc on two platforms, and the module made here
-prints the same line under Node. That run does floating-point rendering, hashing, formatting and
-allocation for five seconds, and no thread, file or clock takes part in it.
+prints the same line under Node, with `--threads 1` and with `--threads 4`. That run does floating-point
+rendering, hashing, formatting and allocation, and no file or clock takes part in it.
 
 ## Optimized modules and speed
 
-The generator does no optimization: every aggregate goes through the frame in linear memory, nothing is
-inlined, and each generic function is copied as written. `scripts/optimize.sh IN.wasm OUT.wasm [LEVEL]` runs
-Binaryen's `wasm-opt` (default `-O2`) with the features the modules use (bulk memory, saturating
-float-to-integer, sign extension, multi-value).
+The generator does little optimization: small structs live in locals, every other aggregate goes through
+the frame in linear memory, nothing is inlined, and each generic function is copied as written.
+`scripts/optimize.sh IN.wasm OUT.wasm [LEVEL]` runs Binaryen's `wasm-opt` (default `-O2`) with the features
+the modules use (bulk memory, threads, saturating float-to-integer, sign extension, multi-value).
 
 What was run, with `wasm-opt` version 134:
 
-- The 200 modules that `cargo test` leaves in `target/cases/`: at `-O3` 199 exit with the same status and
-  print the same as the original, and together they shrink from 268 KB to 65 KB. The one that differs
-  returns a number computed from its own file name.
-- The game: 783 KB becomes 277 KB at `-O3`, and both print the pinned
+- The 202 modules that `cargo test` leaves in `target/cases/`: at `-O3` each exits with the same status and
+  prints the same as the original, and together they shrink from 270 KB to 66 KB.
+- The game: 656 KB becomes 276 KB at `-O3`, and both print the pinned
   `frames 449 combined 7d14545183a052c7`.
 
 The game's own benchmark, `--bench 120 --script reel --size 160x90 --threads 1 --samples 1`, on one machine
@@ -138,13 +144,18 @@ The game's own benchmark, `--bench 120 --script reel --size 160x90 --threads 1 -
 | this tool before 19 December, then `wasm-opt -O3` | 46 ms |
 | this tool, as emitted | 23 to 25 ms over four runs |
 | this tool, then `wasm-opt -O3` | 12 to 15 ms over seven runs |
+| the same with `--threads 2` | 8.0 ms |
+| the same with `--threads 4` | 4.5 to 4.7 ms |
+| the same with `--threads 8` | 2.6 ms |
 | upstream's x86-64 backend, `--baseline` objects from stage 1 of the bootstrap | 120 ms |
 | upstream's x86-64 backend, dev build | 6.8 and 8.2 ms in two runs |
 | upstream's x86-64 backend, `-O3` | 4.8 ms |
 
-So the optimized module is about nine times faster than upstream's baseline code and about three times
-slower than its optimized code. In Chrome 159 on an Apple M4 Max laptop with other work running, the same
-benchmark took 28 ms a frame before and 10 ms after (best of four runs each, `tests/browser/bench.mjs`).
+So on one thread the optimized module is about nine times faster than upstream's baseline code and about
+three times slower than its optimized code; the three x86-64 figures are for one thread too. In Chrome 159
+on an Apple M4 Max laptop with other work running, the same benchmark took 28 ms a frame before 19 December
+and 10 ms after on one thread, 7.5 ms on two, 3.6 ms on four and 3.5 ms on eight (best of three or four
+runs each, `tests/browser/bench.mjs`).
 
 The change of 19 December keeps small aggregates in wasm locals, passes them as several values, stops
 copying a parameter that the callee does not assign, and keeps the pair of a checked operation in locals

@@ -214,7 +214,14 @@ impl<'p> Compiler<'p> {
             }
             Rvalue::ThreadLocalPointer(id) => {
                 let address = self.thread_local_address(*id)?;
-                self.f.code.i64_const(address as i64);
+                if self.carried.threaded {
+                    self.f.code.global_get(crate::compiler::GLOBAL_TLS);
+                    self.f.code.i32_const(address as i32);
+                    self.f.code.op(op::I32_ADD);
+                    self.f.code.op(op::I64_EXTEND_I32_U);
+                } else {
+                    self.f.code.i64_const(address as i64);
+                }
                 self.finish(target, Class::I64)
             }
             Rvalue::Intrinsic(name, sources) => self.intrinsic(target, slot, name, sources),

@@ -1,7 +1,10 @@
 #!/usr/bin/env node
-import { readFileSync, readSync, writeFileSync, writeSync } from 'node:fs';
-import { createHash, randomFillSync } from 'node:crypto';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { availableParallelism } from 'node:os';
+import { Worker } from 'node:worker_threads';
 import { createHost, run } from './host.mjs';
+import { makeIo, listingOf } from './node-io.mjs';
+import { isThreaded, newControl, newMemory } from './threads.mjs';
 
 const words = process.argv.slice(2);
 let noWait = false;
@@ -25,89 +28,51 @@ if (!path) {
   process.exit(2);
 }
 
-const sleeper = new Int32Array(new SharedArrayBuffer(4));
-let ahead = [];
-
-function fill(limit, blocking) {
-  const buffer = Buffer.alloc(limit);
-  try {
-    const count = readSync(0, buffer, 0, limit, null);
-    return buffer.subarray(0, count);
-  } catch (error) {
-    if (error.code === 'EAGAIN') {
-      if (!blocking) return null;
-      Atomics.wait(sleeper, 0, 0, 5);
-      return fill(limit, blocking);
-    }
-    if (error.code === 'EOF') return buffer.subarray(0, 0);
-    throw error;
-  }
-}
-
-function writeAll(fd, chunk) {
-  let done = 0;
-  while (done < chunk.length) {
-    try {
-      done += writeSync(fd, chunk, done);
-    } catch (error) {
-      if (error.code !== 'EAGAIN') throw error;
-      Atomics.wait(sleeper, 0, 0, 1);
-    }
-  }
-}
-
-const io = {
-  stdout: (chunk) => writeAll(1, chunk),
-  stderr: (chunk) => writeAll(2, chunk),
-  read(limit, blocking) {
-    if (ahead.length > 0) {
-      const taken = ahead.slice(0, limit);
-      ahead = ahead.slice(limit);
-      return Uint8Array.from(taken);
-    }
-    return fill(limit, blocking);
-  },
-  pending() {
-    return ahead.length;
-  },
-  waitInput(timeout) {
-    if (ahead.length > 0) return true;
-    if (!process.stdin.isTTY) return true;
-    const end = timeout < 0 ? Infinity : Date.now() + timeout;
-    for (;;) {
-      const got = fill(4096, false);
-      if (got !== null) {
-        ahead = Array.from(got);
-        return true;
-      }
-      if (Date.now() >= end) return false;
-      Atomics.wait(sleeper, 0, 0, Math.min(5, Math.max(1, end - Date.now())));
-    }
-  },
-  realtime: () => BigInt(Date.now()) * 1000000n,
-  monotonic: () => process.hrtime.bigint(),
-  sleep(nanos) {
-    if (nanos > 0n) Atomics.wait(sleeper, 0, 0, Number(nanos) / 1e6);
-  },
-  random: (target) => randomFillSync(target),
-  size() {
-    if (!process.stdout.isTTY) return null;
-    return { rows: process.stdout.rows, columns: process.stdout.columns };
-  },
+const terminal = {
+  input: Boolean(process.stdin.isTTY),
+  size: process.stdout.isTTY ? { rows: process.stdout.rows, columns: process.stdout.columns } : null,
 };
-
+const options = { args: words, env: process.env, stdin: noWait ? 'nowait' : 'block', folders, files: given };
 const module = new WebAssembly.Module(readFileSync(path));
-const host = createHost(io, { args: words, env: process.env, stdin: noWait ? 'nowait' : 'block', folders, files: given });
-const instance = new WebAssembly.Instance(module, host.imports(module));
-const outcome = run(instance, host);
-if (outcome.reason !== 'returned' && outcome.reason !== 'exit') {
-  process.stderr.write(`rattle-wasm: ${outcome.reason}\n`);
-  if (outcome.error && process.env.RATTLE_WASM_STACK) process.stderr.write(`${outcome.error.stack}\n`);
+
+function finish(outcome, list) {
+  if (outcome.reason !== 'returned' && outcome.reason !== 'exit') {
+    process.stderr.write(`rattle-wasm: ${outcome.reason}\n`);
+    if (outcome.stack && process.env.RATTLE_WASM_STACK) process.stderr.write(`${outcome.stack}\n`);
+  }
+  if (listing) writeFileSync(listing, list);
+  process.exitCode = outcome.status;
 }
-if (listing) {
-  const lines = [...host.files.files.entries()]
-    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-    .map(([name, bytes]) => `${name}\t${bytes.length}\t${createHash('sha256').update(bytes).digest('hex')}\n`);
-  writeFileSync(listing, lines.join(''));
+
+if (isThreaded(module)) {
+  const shared = {
+    module,
+    memory: newMemory([16384, 4096, 1024, 1]),
+    control: newControl(),
+    options: { ...options, env: { ...process.env } },
+    terminal,
+    processors: availableParallelism(),
+    wantsListing: Boolean(listing),
+  };
+  const start = (extra) => {
+    const worker = new Worker(new URL('./node-thread.mjs', import.meta.url), { workerData: { ...shared, ...extra } });
+    worker.on('message', (message) => {
+      if (message.type === 'spawn') {
+        start({ role: 'thread', slot: message.slot, job: message.job });
+      } else if (message.type === 'exit') {
+        finish(message, message.listing);
+        process.exit();
+      }
+    });
+    worker.on('error', (error) => {
+      process.stderr.write(`rattle-wasm host: ${error.stack ?? error}\n`);
+      process.exit(134);
+    });
+  };
+  start({ role: 'main' });
+} else {
+  const host = createHost(makeIo(terminal), options);
+  const instance = new WebAssembly.Instance(module, host.imports(module));
+  const outcome = run(instance, host);
+  finish({ ...outcome, stack: outcome.error?.stack }, listing ? listingOf(host.files) : '');
 }
-process.exitCode = outcome.status;

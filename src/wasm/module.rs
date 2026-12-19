@@ -12,6 +12,7 @@ const SECTION_EXPORT: u8 = 7;
 const SECTION_ELEMENT: u8 = 9;
 const SECTION_CODE: u8 = 10;
 const SECTION_DATA: u8 = 11;
+const SECTION_DATA_COUNT: u8 = 12;
 
 const EXPORT_FUNCTION: u8 = 0;
 const EXPORT_MEMORY: u8 = 2;
@@ -72,6 +73,7 @@ pub struct Module {
     data: Vec<Data>,
     pub memory_pages: u32,
     pub memory_max_pages: u32,
+    pub is_shared: bool,
 }
 
 impl Module {
@@ -86,6 +88,7 @@ impl Module {
             data: Vec::new(),
             memory_pages: 1,
             memory_max_pages: 65536,
+            is_shared: false,
         }
     }
 
@@ -224,14 +227,23 @@ impl Module {
         }
         leb::put_section(&mut out, SECTION_TYPE, &body);
 
-        if !self.imports.is_empty() {
+        if !self.imports.is_empty() || self.is_shared {
             body.clear();
-            leb::put_u32(&mut body, self.imports.len() as u32);
+            let shared = if self.is_shared { 1 } else { 0 };
+            leb::put_u32(&mut body, self.imports.len() as u32 + shared);
             for import in self.imports.iter() {
                 leb::put_name(&mut body, import.module.as_str());
                 leb::put_name(&mut body, import.name.as_str());
                 body.push(0x00);
                 leb::put_u32(&mut body, import.type_index);
+            }
+            if self.is_shared {
+                leb::put_name(&mut body, "env");
+                leb::put_name(&mut body, "memory");
+                body.push(0x02);
+                body.push(0x03);
+                leb::put_u32(&mut body, 1);
+                leb::put_u32(&mut body, self.memory_max_pages);
             }
             leb::put_section(&mut out, SECTION_IMPORT, &body);
         }
@@ -250,12 +262,14 @@ impl Module {
         leb::put_u32(&mut body, self.elements.len() as u32 + 1);
         leb::put_section(&mut out, SECTION_TABLE, &body);
 
-        body.clear();
-        leb::put_u32(&mut body, 1);
-        body.push(0x01);
-        leb::put_u32(&mut body, self.memory_pages);
-        leb::put_u32(&mut body, self.memory_max_pages);
-        leb::put_section(&mut out, SECTION_MEMORY, &body);
+        if !self.is_shared {
+            body.clear();
+            leb::put_u32(&mut body, 1);
+            body.push(0x01);
+            leb::put_u32(&mut body, self.memory_pages);
+            leb::put_u32(&mut body, self.memory_max_pages);
+            leb::put_section(&mut out, SECTION_MEMORY, &body);
+        }
 
         if !self.globals.is_empty() {
             body.clear();
@@ -306,6 +320,12 @@ impl Module {
             leb::put_section(&mut out, SECTION_ELEMENT, &body);
         }
 
+        if self.is_shared {
+            body.clear();
+            leb::put_u32(&mut body, self.data.len() as u32);
+            leb::put_section(&mut out, SECTION_DATA_COUNT, &body);
+        }
+
         body.clear();
         leb::put_u32(&mut body, self.functions.len() as u32);
         for function in self.functions.iter() {
@@ -325,10 +345,14 @@ impl Module {
             body.clear();
             leb::put_u32(&mut body, self.data.len() as u32);
             for data in self.data.iter() {
-                leb::put_u32(&mut body, 0);
-                body.push(op::I32_CONST);
-                leb::put_s32(&mut body, data.offset as i32);
-                body.push(op::END);
+                if self.is_shared {
+                    leb::put_u32(&mut body, 1);
+                } else {
+                    leb::put_u32(&mut body, 0);
+                    body.push(op::I32_CONST);
+                    leb::put_s32(&mut body, data.offset as i32);
+                    body.push(op::END);
+                }
                 leb::put_bytes(&mut body, &data.bytes);
             }
             leb::put_section(&mut out, SECTION_DATA, &body);

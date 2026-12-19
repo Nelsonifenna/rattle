@@ -77,22 +77,26 @@ out/rattle-wasm --crate-name app --output app.wasm out/{core,os,access,global,al
 
 ## The game
 
-[lanternwold](https://github.com/mikamika06/lanternwold) at commits `b640ea0` and `b1b8d49`, with no change to its source:
+[lanternwold](https://github.com/mikamika06/lanternwold) at commit `d9b92fb`, with no change to its source:
 
 ```
 git clone https://github.com/mikamika06/lanternwold game
+scripts/mir.sh out cellindex game/cellindex/src/lib.rt
 scripts/mir.sh out halfblock game/halfblock/src/lib.rs
-scripts/mir.sh out wold game/wold/src/lib.rs halfblock
+scripts/mir.sh out wold game/wold/src/lib.rs cellindex halfblock
 scripts/mir.sh out lanternwold game/lanternwold/src/main.rs halfblock wold
 out/rattle-wasm --crate-name lanternwold --output lanternwold.wasm \
-  out/{core,os,access,global,alloc,heap,std,halfblock,wold,lanternwold}.rtm
+  out/{core,os,access,global,alloc,heap,std,cellindex,halfblock,wold,lanternwold}.rtm
 ```
 
-The module is 849 KB and no statement in it is a trap. What was run:
+The module is 656 KB and no statement in it is a trap. `scripts/site.sh` does all of this from the
+released toolchain and adds `wasm-opt -O3`. What was run:
 
 ```
 node host/node.mjs lanternwold.wasm --hashes --script reel --size 64x36 --samples 1 --threads 1 | tail -1
 # frames 449 combined 7d14545183a052c7      the value pinned in the game's docs/INTERFACES.md
+node host/node.mjs lanternwold.wasm --hashes --script reel --size 64x36 --samples 1 --threads 4 | tail -1
+# frames 449 combined 7d14545183a052c7      the same on four render threads
 
 printf 'wwwwe' | node host/node.mjs --nowait lanternwold.wasm --single --raw --size 64x36 --frames 20 | wc -c
 # 184640                                    20 frames of 16 + 64 x 36 x 4 bytes
@@ -101,8 +105,10 @@ node host/serve.mjs
 # http://127.0.0.1:8377/web/?wasm=../lanternwold.wasm&arg=--single&stdin=nowait&cols=120&rows=40&font=14
 ```
 
-The game has to run with `--single`: its other mode starts threads. `stdin=nowait` (and `--nowait` under
-Node) makes a read of standard input with nothing waiting return 0 at once, which that mode expects. In
-headless Chromium on an Apple M4 Max the page showed 27 frames a second at 120 by 40 cells, moved the view on
-`w` and the left arrow, and ended with status 0 on Escape. `tests/browser/game.test.mjs` repeats that when
+With `--single` the game uses one thread, and `stdin=nowait` (and `--nowait` under Node) makes a read of
+standard input with nothing waiting return 0 at once, which that mode expects. Without `--single` it
+reads keys on a second thread and renders on as many as `--threads` says; the play page in `web/play`
+runs it that way. In headless Chromium on an Apple M4 Max the terminal page showed 27 frames a second at
+120 by 40 cells with an earlier build, moved the view on `w` and the left arrow, and ended with status 0
+on Escape. `tests/browser/game.test.mjs` repeats that when
 `target/web/lanternwold.wasm` exists.

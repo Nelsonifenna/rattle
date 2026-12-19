@@ -25,7 +25,7 @@ const distance = (a, b) => a.reduce((sum, value, index) => sum + Math.abs(value 
 
 const stats = (page) => page.evaluate(() => {
   const node = document.getElementById('stats');
-  return { fps: Number(node.dataset.fps), size: node.dataset.size, text: node.textContent };
+  return { fps: Number(node.dataset.fps), size: node.dataset.size, threads: Number(node.dataset.threads), text: node.textContent };
 });
 
 async function settle(page, seconds) {
@@ -59,7 +59,7 @@ export async function desktop(browser, url, shots) {
   await cold.page.close();
   const free = await opened(context, url);
   out.secondVisitMs = free.first;
-  out.stats = await settle(free.page, 10);
+  out.stats = await settle(free.page, 16);
   await free.page.screenshot({ path: join(shots, 'desktop-0-adapted.png') });
   await free.page.close();
   const { page, errors } = await opened(context, `${url}?tier=4`);
@@ -147,7 +147,7 @@ export async function phone(browser, url, shots) {
   const out = {};
   const free = await opened(context, url);
   out.firstVisitMs = free.first;
-  out.stats = await settle(free.page, 10);
+  out.stats = await settle(free.page, 16);
   await free.page.screenshot({ path: join(shots, 'phone-0-adapted.png') });
   await free.page.close();
   const { page, errors } = await opened(context, `${url}?tier=3`);

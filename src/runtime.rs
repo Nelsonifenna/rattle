@@ -1,10 +1,14 @@
-use crate::compiler::{Compiler, GLOBAL_HEAP};
+use crate::compiler::{
+    CELL_BREAK, CELL_FIRST_REGION, CELL_LOCK, CELL_REGIONS, Compiler, GLOBAL_HEAP, GLOBAL_LIMIT,
+    GLOBAL_SP, GLOBAL_TLS, REGION_SLOTS,
+};
 use crate::wasm::code::{Code, ValType, op};
 use crate::wasm::module::FuncType;
 
 const BLOCK_MASK: i32 = 0x1f_ffff;
 const MOST_BYTES: i64 = 0x4000_0000;
 const LAST_ADDRESS: i64 = 0xffff_0000;
+const GROWTH_PAGES: i32 = 1024;
 
 fn wide(count: usize) -> Vec<ValType> {
     let mut types: Vec<ValType> = Vec::new();
@@ -42,11 +46,40 @@ impl<'p> Compiler<'p> {
         let mut status: Vec<ValType> = Vec::new();
         status.push(ValType::I32);
         self.runtime.start = self.helper("_start", Vec::new(), status);
+        if self.carried.threaded {
+            self.declare_threads();
+        }
+    }
+
+    fn declare_threads(&mut self) {
+        self.runtime.map_locked = self.helper("rt.map_pages.locked", wide(1), wide(1));
+        self.runtime.unmap_locked = self.helper("rt.unmap_pages.locked", wide(2), Vec::new());
+        let mut one: Vec<ValType> = Vec::new();
+        one.push(ValType::I32);
+        self.runtime.region_take = self.helper("rt.region_take", Vec::new(), one.clone());
+        self.runtime.region_give = self.helper("rt.region_give", one.clone(), one.clone());
+        self.runtime.spawn = self.helper("rt.spawn", wide(3), one);
+        let mut thread: Vec<ValType> = Vec::new();
+        thread.push(ValType::I32);
+        thread.push(ValType::I64);
+        thread.push(ValType::I32);
+        thread.push(ValType::I32);
+        self.runtime.thread = self.helper("rattle_thread", thread, Vec::new());
+        self.runtime.init = self.helper("rattle_init", Vec::new(), Vec::new());
     }
 
     pub fn define_runtime(&mut self, main: u32) {
-        self.define_map_pages();
-        self.define_unmap_pages();
+        if self.carried.threaded {
+            self.define_map_pages(self.runtime.map_locked);
+            self.define_unmap_pages(self.runtime.unmap_locked);
+            self.define_locked();
+            self.define_regions();
+            self.define_spawn();
+            self.define_thread();
+        } else {
+            self.define_map_pages(self.runtime.map_pages);
+            self.define_unmap_pages(self.runtime.unmap_pages);
+        }
         self.define_remap_pages();
         self.define_compare_bytes();
         self.define_mul_high();
@@ -58,7 +91,267 @@ impl<'p> Compiler<'p> {
         self.module.define_function(self.runtime.start, Vec::new(), code);
     }
 
-    fn define_map_pages(&mut self) {
+    fn lock(&self, c: &mut Code) {
+        let at = (self.cells + CELL_LOCK) as i32;
+        c.loop_();
+        c.i32_const(at);
+        c.i32_const(0);
+        c.i32_const(1);
+        c.atomic(op::FE_COMPARE_EXCHANGE, 2);
+        c.if_();
+        c.i32_const(at);
+        c.i32_const(1);
+        c.i64_const(-1);
+        c.atomic(op::FE_WAIT32, 2);
+        c.drop_();
+        c.br(1);
+        c.end();
+        c.end();
+    }
+
+    fn unlock(&self, c: &mut Code) {
+        let at = (self.cells + CELL_LOCK) as i32;
+        c.i32_const(at);
+        c.i32_const(0);
+        c.atomic(op::FE_STORE, 2);
+        c.i32_const(at);
+        c.i32_const(1);
+        c.atomic(op::FE_NOTIFY, 2);
+        c.drop_();
+    }
+
+    fn load_break(&self, c: &mut Code) {
+        c.i32_const((self.cells + CELL_BREAK) as i32);
+        c.memory(op::I32_LOAD, 0);
+        c.global_set(GLOBAL_HEAP);
+    }
+
+    fn store_break(&self, c: &mut Code) {
+        c.i32_const((self.cells + CELL_BREAK) as i32);
+        c.global_get(GLOBAL_HEAP);
+        c.memory(op::I32_STORE, 0);
+    }
+
+    fn define_locked(&mut self) {
+        let mut c = Code::new();
+        self.lock(&mut c);
+        self.load_break(&mut c);
+        c.local_get(0);
+        self.call_helper(&mut c, self.runtime.map_locked);
+        self.store_break(&mut c);
+        self.unlock(&mut c);
+        self.module.define_function(self.runtime.map_pages, Vec::new(), c);
+
+        let mut c = Code::new();
+        self.lock(&mut c);
+        self.load_break(&mut c);
+        c.local_get(0);
+        c.local_get(1);
+        self.call_helper(&mut c, self.runtime.unmap_locked);
+        self.store_break(&mut c);
+        self.unlock(&mut c);
+        self.module.define_function(self.runtime.unmap_pages, Vec::new(), c);
+    }
+
+    fn define_regions(&mut self) {
+        let count = (self.cells + CELL_REGIONS) as i32;
+        let first = (self.cells + CELL_FIRST_REGION) as i32;
+        let mut locals: Vec<ValType> = Vec::new();
+        locals.push(ValType::I32);
+        locals.push(ValType::I32);
+        let mut c = Code::new();
+        let region = 0;
+        let held = 1;
+        self.lock(&mut c);
+        c.i32_const(count);
+        c.memory(op::I32_LOAD, 0);
+        c.local_tee(held);
+        c.if_();
+        c.local_get(held);
+        c.i32_const(1);
+        c.op(op::I32_SUB);
+        c.local_set(held);
+        c.i32_const(count);
+        c.local_get(held);
+        c.memory(op::I32_STORE, 0);
+        c.local_get(held);
+        c.i32_const(2);
+        c.op(op::I32_SHL);
+        c.memory(op::I32_LOAD, first as u32);
+        c.local_set(region);
+        c.end();
+        self.unlock(&mut c);
+        c.local_get(region);
+        self.module.define_function(self.runtime.region_take, locals, c);
+
+        let mut locals: Vec<ValType> = Vec::new();
+        locals.push(ValType::I32);
+        locals.push(ValType::I32);
+        let mut c = Code::new();
+        let held = 1;
+        let kept = 2;
+        self.lock(&mut c);
+        c.i32_const(count);
+        c.memory(op::I32_LOAD, 0);
+        c.local_tee(held);
+        c.i32_const(REGION_SLOTS as i32);
+        c.op(op::I32_LT_U);
+        c.if_();
+        c.local_get(held);
+        c.i32_const(2);
+        c.op(op::I32_SHL);
+        c.local_get(0);
+        c.memory(op::I32_STORE, first as u32);
+        c.i32_const(count);
+        c.local_get(held);
+        c.i32_const(1);
+        c.op(op::I32_ADD);
+        c.memory(op::I32_STORE, 0);
+        c.i32_const(1);
+        c.local_set(kept);
+        c.end();
+        self.unlock(&mut c);
+        c.local_get(kept);
+        self.module.define_function(self.runtime.region_give, locals, c);
+    }
+
+    fn tls_room(&self) -> u32 {
+        (self.tls_bytes + 15) / 16 * 16
+    }
+
+    fn usual_region(&self) -> u32 {
+        (self.options.stack_bytes + self.tls_room() + 0xffff) / 0x10000 * 0x10000
+    }
+
+    fn define_spawn(&mut self) {
+        let mut locals: Vec<ValType> = Vec::new();
+        locals.push(ValType::I32);
+        locals.push(ValType::I32);
+        let region = 3;
+        let bytes = 4;
+        let mut c = Code::new();
+        c.local_get(2);
+        c.op(op::I64_EQZ);
+        c.if_();
+        c.i32_const(self.usual_region() as i32);
+        c.local_set(bytes);
+        self.call_helper(&mut c, self.runtime.region_take);
+        c.local_set(region);
+        c.else_();
+        c.local_get(2);
+        c.i64_const(MOST_BYTES);
+        c.op(op::I64_GT_U);
+        c.if_();
+        c.i32_const(0);
+        c.return_();
+        c.end();
+        c.local_get(2);
+        c.i64_const(self.tls_room() as i64 + 0xffff);
+        c.op(op::I64_ADD);
+        c.i64_const(!0xffff);
+        c.op(op::I64_AND);
+        c.op(op::I32_WRAP_I64);
+        c.local_set(bytes);
+        c.end();
+        c.local_get(region);
+        c.op(op::I32_EQZ);
+        c.if_();
+        c.local_get(bytes);
+        c.op(op::I64_EXTEND_I32_U);
+        self.call_helper(&mut c, self.runtime.map_pages);
+        c.op(op::I32_WRAP_I64);
+        c.local_tee(region);
+        c.op(op::I32_EQZ);
+        c.if_();
+        c.i32_const(0);
+        c.return_();
+        c.end();
+        c.end();
+        c.local_get(0);
+        c.op(op::I32_WRAP_I64);
+        c.local_get(1);
+        c.local_get(region);
+        c.local_get(bytes);
+        c.call(self.import_count - 1);
+        c.if_();
+        c.i32_const(1);
+        c.return_();
+        c.end();
+        c.local_get(region);
+        c.op(op::I64_EXTEND_I32_U);
+        c.local_get(bytes);
+        c.op(op::I64_EXTEND_I32_U);
+        self.call_helper(&mut c, self.runtime.unmap_pages);
+        c.i32_const(0);
+        self.module.define_function(self.runtime.spawn, locals, c);
+    }
+
+    fn define_thread(&mut self) {
+        let mut entry: Vec<ValType> = Vec::new();
+        entry.push(ValType::I64);
+        let type_index = self.module.type_index(&FuncType::new(entry, Vec::new()));
+        let room = self.tls_room() as i32;
+        let mut c = Code::new();
+        c.local_get(2);
+        c.global_set(GLOBAL_TLS);
+        c.local_get(2);
+        c.i32_const(room);
+        c.op(op::I32_ADD);
+        c.global_set(GLOBAL_LIMIT);
+        c.local_get(2);
+        c.local_get(3);
+        c.op(op::I32_ADD);
+        c.global_set(GLOBAL_SP);
+        c.local_get(1);
+        c.local_get(0);
+        c.call_indirect(type_index);
+        c.local_get(2);
+        c.i32_const(0);
+        c.i32_const(room);
+        c.memory_fill();
+        c.local_get(3);
+        c.i32_const(self.usual_region() as i32);
+        c.op(op::I32_EQ);
+        c.if_();
+        c.local_get(2);
+        self.call_helper(&mut c, self.runtime.region_give);
+        c.if_();
+        c.return_();
+        c.end();
+        c.end();
+        c.local_get(2);
+        c.op(op::I64_EXTEND_I32_U);
+        c.local_get(3);
+        c.op(op::I64_EXTEND_I32_U);
+        self.call_helper(&mut c, self.runtime.unmap_pages);
+        self.module.define_function(self.runtime.thread, Vec::new(), c);
+    }
+
+    pub fn define_init(&mut self, pages: u32, pieces: &Vec<(u32, u32)>) {
+        let mut c = Code::new();
+        c.i32_const(pages as i32);
+        c.memory_size();
+        c.op(op::I32_GT_U);
+        c.if_();
+        c.i32_const(pages as i32);
+        c.memory_size();
+        c.op(op::I32_SUB);
+        c.memory_grow();
+        c.drop_();
+        c.end();
+        let mut index = 0;
+        while index < pieces.len() {
+            c.i32_const(pieces[index].0 as i32);
+            c.i32_const(0);
+            c.i32_const(pieces[index].1 as i32);
+            c.memory_init(index as u32);
+            c.data_drop(index as u32);
+            index += 1;
+        }
+        self.module.define_function(self.runtime.init, Vec::new(), c);
+    }
+
+    fn define_map_pages(&mut self, slot: u32) {
         let mut c = Code::new();
         let start = 1;
         let end = 2;
@@ -111,6 +404,23 @@ impl<'p> Compiler<'p> {
         c.memory_size();
         c.op(op::I32_GT_U);
         c.if_();
+        c.block();
+        if self.carried.threaded {
+            c.local_get(end);
+            c.i32_const(16);
+            c.op(op::I32_SHR_U);
+            c.memory_size();
+            c.op(op::I32_SUB);
+            c.i32_const(GROWTH_PAGES);
+            c.op(op::I32_LT_U);
+            c.if_();
+            c.i32_const(GROWTH_PAGES);
+            c.memory_grow();
+            c.i32_const(-1);
+            c.op(op::I32_NE);
+            c.br_if(1);
+            c.end();
+        }
         c.local_get(end);
         c.i32_const(16);
         c.op(op::I32_SHR_U);
@@ -124,14 +434,15 @@ impl<'p> Compiler<'p> {
         c.return_();
         c.end();
         c.end();
+        c.end();
         c.local_get(end);
         c.global_set(GLOBAL_HEAP);
         c.local_get(start);
         c.op(op::I64_EXTEND_I32_U);
-        self.module.define_function(self.runtime.map_pages, locals, c);
+        self.module.define_function(slot, locals, c);
     }
 
-    fn define_unmap_pages(&mut self) {
+    fn define_unmap_pages(&mut self, slot: u32) {
         let mut c = Code::new();
         let mut locals: Vec<ValType> = Vec::new();
         locals.push(ValType::I32);
@@ -168,7 +479,7 @@ impl<'p> Compiler<'p> {
         c.local_get(start);
         c.global_set(GLOBAL_HEAP);
         c.end();
-        self.module.define_function(self.runtime.unmap_pages, locals, c);
+        self.module.define_function(slot, locals, c);
     }
 
     fn define_remap_pages(&mut self) {

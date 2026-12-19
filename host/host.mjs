@@ -30,7 +30,8 @@ export class Unsupported extends Error {
 }
 
 export function createHost(io, options = {}) {
-  let memory = null;
+  let memory = options.memory ?? null;
+  const processors = options.spawn ? Math.max(1, Math.min(64, options.processors ?? 1)) : 1;
   let nonblocking = false;
   const noWait = options.stdin === 'nowait';
   const programArguments = options.args ?? ['program'];
@@ -214,7 +215,7 @@ export function createHost(io, options = {}) {
       if (size < 8n) return -EINVAL;
       const mask = bytes(pointer, 8n);
       mask.fill(0);
-      mask[0] = 1;
+      for (let index = 0; index < processors; index += 1) mask[index >> 3] |= 1 << (index & 7);
       return 8n;
     },
     getpid() {
@@ -237,6 +238,9 @@ export function createHost(io, options = {}) {
     remainder(a, b) {
       return a % b;
     },
+    spawn(entry, argument, region, size) {
+      return options.spawn ? options.spawn(entry, argument, region, size) : 0;
+    },
   };
 
   function imports(module) {
@@ -256,7 +260,7 @@ export function createHost(io, options = {}) {
         };
       }
     }
-    return { rattle, sys: table };
+    return memory ? { rattle, sys: table, env: { memory } } : { rattle, sys: table };
   }
 
   function writeInputs(instance) {
@@ -295,11 +299,21 @@ export function createHost(io, options = {}) {
   }
 
   function bind(instance) {
-    memory = instance.exports.memory;
+    memory = instance.exports.memory ?? memory;
+    if (instance.exports.rattle_init) instance.exports.rattle_init();
     writeInputs(instance);
   }
 
   return { imports, bind, missing, files };
+}
+
+function stopped(error) {
+  if (error instanceof ExitStatus) return { status: error.status, reason: 'exit' };
+  if (error instanceof Aborted) return { status: 132, reason: error.message };
+  if (error instanceof Unsupported) return { status: 133, reason: error.message };
+  if (error instanceof RangeError) return { status: 132, reason: 'aborted: stack overflow (the engine\'s own stack)' };
+  if (error instanceof WebAssembly.RuntimeError) return { status: 133, reason: `trap: ${error.message}`, error };
+  throw error;
 }
 
 export function run(instance, host) {
@@ -307,11 +321,15 @@ export function run(instance, host) {
   try {
     return { status: instance.exports._start() & 0xff, reason: 'returned' };
   } catch (error) {
-    if (error instanceof ExitStatus) return { status: error.status, reason: 'exit' };
-    if (error instanceof Aborted) return { status: 132, reason: error.message };
-    if (error instanceof Unsupported) return { status: 133, reason: error.message };
-    if (error instanceof RangeError) return { status: 132, reason: 'aborted: stack overflow (the engine\'s own stack)' };
-    if (error instanceof WebAssembly.RuntimeError) return { status: 133, reason: `trap: ${error.message}`, error };
-    throw error;
+    return stopped(error);
+  }
+}
+
+export function runThread(instance, job) {
+  try {
+    instance.exports.rattle_thread(job.entry, job.argument, job.region, job.bytes);
+    return null;
+  } catch (error) {
+    return stopped(error);
   }
 }

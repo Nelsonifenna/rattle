@@ -92,7 +92,24 @@ impl<'p> Compiler<'p> {
                 let goal = self.resolve(*to)?;
                 self.transmute(origin, goal, sources[0], slot, target)
             }
-            Intrinsic::Prefetch | Intrinsic::SpinLoop | Intrinsic::Fence | Intrinsic::Wake => Ok(()),
+            Intrinsic::Prefetch | Intrinsic::SpinLoop | Intrinsic::Fence => Ok(()),
+            Intrinsic::Wake => {
+                if !self.carried.threaded {
+                    return Ok(());
+                }
+                if count != 1 && count != 2 {
+                    return no("a wake without one or two operands");
+                }
+                self.push_pointer(sources[0])?;
+                if count == 2 {
+                    self.push_class(sources[1], Class::I32)?;
+                } else {
+                    self.f.code.i32_const(-1);
+                }
+                self.f.code.atomic(op::FE_NOTIFY, 2);
+                self.f.code.drop_();
+                Ok(())
+            }
             Intrinsic::Offset => {
                 if count != 2 {
                     return no("an offset without two operands");
@@ -157,6 +174,12 @@ impl<'p> Compiler<'p> {
                     return no("an atomic load without one operand");
                 }
                 let scalar = self.atomic_scalar(*ty)?;
+                if self.carried.threaded {
+                    self.push_pointer(sources[0])?;
+                    self.atomic(op::FE_LOAD, scalar);
+                    self.canonical(scalar);
+                    return self.finish(target, scalar_class(scalar));
+                }
                 let from = self.pointer_addr(sources[0])?;
                 self.load(from, scalar)?;
                 self.finish(target, scalar_class(scalar))
@@ -169,7 +192,11 @@ impl<'p> Compiler<'p> {
                 let store = self.store_op(scalar)?;
                 self.push_pointer(sources[0])?;
                 self.push_class(sources[1], scalar_class(scalar))?;
-                self.f.code.memory(store, 0);
+                if self.carried.threaded {
+                    self.atomic(op::FE_STORE, scalar);
+                } else {
+                    self.f.code.memory(store, 0);
+                }
                 Ok(())
             }
             Intrinsic::Swap(_, ty) => {
@@ -177,6 +204,13 @@ impl<'p> Compiler<'p> {
                     return no("an atomic swap without two operands");
                 }
                 let scalar = self.atomic_scalar(*ty)?;
+                if self.carried.threaded {
+                    self.push_pointer(sources[0])?;
+                    self.push_class(sources[1], scalar_class(scalar))?;
+                    self.atomic(op::FE_EXCHANGE, scalar);
+                    self.canonical(scalar);
+                    return self.finish(target, scalar_class(scalar));
+                }
                 let store = self.store_op(scalar)?;
                 let at = self.pointer_addr(sources[0])?;
                 self.load(at, scalar)?;
@@ -191,6 +225,14 @@ impl<'p> Compiler<'p> {
                 }
                 let scalar = self.atomic_scalar(*ty)?;
                 let class = scalar_class(scalar);
+                if self.carried.threaded {
+                    self.push_pointer(sources[0])?;
+                    self.push_class(sources[1], class)?;
+                    self.push_class(sources[2], class)?;
+                    self.atomic(op::FE_COMPARE_EXCHANGE, scalar);
+                    self.canonical(scalar);
+                    return self.finish(target, class);
+                }
                 let store = self.store_op(scalar)?;
                 let is_long = class == Class::I64;
                 let old = self.temp(if is_long { ValType::I64 } else { ValType::I32 });
@@ -216,10 +258,37 @@ impl<'p> Compiler<'p> {
                 self.finish(target, scalar_class(scalar))
             }
             Intrinsic::Spawn => {
-                self.f.code.i32_const(0);
+                if !self.carried.threaded {
+                    self.carried.threaded = true;
+                    self.changed = true;
+                    self.f.code.i32_const(0);
+                    return self.finish(target, Class::I32);
+                }
+                if count != 3 {
+                    return no("a spawn without three operands");
+                }
+                self.push_class(sources[0], Class::I64)?;
+                self.push_class(sources[1], Class::I64)?;
+                self.push_class(sources[2], Class::I64)?;
+                self.call_slot(self.runtime.spawn);
                 self.finish(target, Class::I32)
             }
             Intrinsic::Wait => {
+                if self.carried.threaded {
+                    if count != 2 && count != 3 {
+                        return no("a wait without two or three operands");
+                    }
+                    self.push_pointer(sources[0])?;
+                    self.push_class(sources[1], Class::I32)?;
+                    if count == 3 {
+                        self.push_class(sources[2], Class::I64)?;
+                    } else {
+                        self.f.code.i64_const(-1);
+                    }
+                    self.f.code.atomic(op::FE_WAIT32, 2);
+                    self.f.code.drop_();
+                    return Ok(());
+                }
                 if count == 3 {
                     return Ok(());
                 }
@@ -292,6 +361,16 @@ impl<'p> Compiler<'p> {
         }
     }
 
+    fn atomic(&mut self, group: u32, scalar: Scalar) {
+        let (member, align) = match scalar {
+            Scalar::Bool | Scalar::Int(IntTy::U8) | Scalar::Int(IntTy::I8) => (2, 0),
+            Scalar::Int(IntTy::U16) | Scalar::Int(IntTy::I16) => (3, 1),
+            Scalar::Int(IntTy::U32) | Scalar::Int(IntTy::I32) => (0, 2),
+            _ => (1, 3),
+        };
+        self.f.code.atomic(group + member, align);
+    }
+
     fn fetch_update(
         &mut self,
         operator: BinaryOp,
@@ -303,15 +382,49 @@ impl<'p> Compiler<'p> {
         let is_long = class == Class::I64;
         let val = if is_long { ValType::I64 } else { ValType::I32 };
         let signed = is_signed(scalar);
+        let threaded = self.carried.threaded;
+        if threaded {
+            let group = match operator {
+                BinaryOp::Add(_) => Some(op::FE_ADD),
+                BinaryOp::Sub(_) => Some(op::FE_SUB),
+                BinaryOp::BitAnd => Some(op::FE_AND),
+                BinaryOp::BitOr => Some(op::FE_OR),
+                BinaryOp::BitXor => Some(op::FE_XOR),
+                _ => None,
+            };
+            match group {
+                Some(group) => {
+                    self.push_pointer(pointer)?;
+                    self.push_class(operand, class)?;
+                    self.atomic(group, scalar);
+                    self.canonical(scalar);
+                    return Ok(());
+                }
+                None => {}
+            }
+        }
         let store = self.store_op(scalar)?;
         let old = self.temp(val);
         let other = self.temp(val);
         let at = self.pointer_addr(pointer)?;
-        self.load(at, scalar)?;
+        if threaded {
+            self.f.code.loop_();
+            let base = self.push_base(at);
+            if base != 0 {
+                return no("an atomic update at an offset");
+            }
+            self.atomic(op::FE_LOAD, scalar);
+            self.canonical(scalar);
+        } else {
+            self.load(at, scalar)?;
+        }
         self.f.code.local_set(old);
         self.push_class(operand, class)?;
         self.f.code.local_set(other);
         let offset = self.push_base(at);
+        if threaded {
+            self.f.code.local_get(old);
+        }
         self.f.code.local_get(old);
         self.f.code.local_get(other);
         match operator {
@@ -350,7 +463,16 @@ impl<'p> Compiler<'p> {
             }
             _ => return no("an atomic update with this operator"),
         }
-        self.f.code.memory(store, offset);
+        if threaded {
+            self.atomic(op::FE_COMPARE_EXCHANGE, scalar);
+            self.canonical(scalar);
+            self.f.code.local_get(old);
+            self.f.code.op(if is_long { op::I64_NE } else { op::I32_NE });
+            self.f.code.br_if(0);
+            self.f.code.end();
+        } else {
+            self.f.code.memory(store, offset);
+        }
         self.f.code.local_get(old);
         Ok(())
     }

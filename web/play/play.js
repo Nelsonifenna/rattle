@@ -1,7 +1,9 @@
 import { FrameReader } from './host/frames.mjs';
+import { attend } from './host/threads.mjs';
 
 const DEFAULT_SEED = 47;
-const TIERS = [2304, 3600, 5184, 7056, 9216, 11664, 14400, 20736, 30000, 43200, 57600, 82944, 115200, 160000, 230400];
+const TIERS = [2304, 3600, 5184, 7056, 9216, 11664, 14400, 20736, 30000, 43200, 57600, 82944, 115200, 160000, 230400,
+  320000, 460800];
 const START_TIER = 2;
 const TARGET = 1000 / 30;
 const TOO_SLOW = TARGET * 1.1;
@@ -30,6 +32,10 @@ const storeKey = `rattle-wasm:lanternwold:${seed}`;
 const tierKey = 'rattle-wasm:tier';
 const fixedTier = Number.parseInt(query.get('tier'), 10);
 const fixed = Number.isFinite(fixedTier) && fixedTier >= 0 && fixedTier < TIERS.length;
+const askedThreads = Number.parseInt(query.get('threads'), 10);
+const threads = Number.isFinite(askedThreads) && askedThreads >= 0
+  ? Math.min(askedThreads, 12)
+  : Math.max(1, Math.min(8, (navigator.hardwareConcurrency ?? 2) - 1));
 
 let module = null;
 let current = null;
@@ -198,8 +204,17 @@ function hire(index, save, probe = false) {
   };
   spare = null;
   session.reader = new FrameReader((frame) => shown(session, frame));
+  const stdin = threads > 0 ? 'block' : 'nowait';
+  session.crew = attend(
+    () => new Worker(new URL('./host/worker.mjs', import.meta.url), { type: 'module' }),
+    { control: session.control.buffer, data: session.data.buffer, size: { rows: 24, columns: 80 }, stdin },
+    (message) => handle(message),
+    threads > 1 ? threads + 1 : threads,
+  );
   session.worker.onmessage = (event) => {
-    const message = event.data;
+    if (!session.crew.take(event.data)) handle(event.data);
+  };
+  const handle = (message) => {
     if (message.type === 'stdout') {
       session.reader.write(message.chunk);
     } else if (message.type === 'file' && message.name === SAVE_NAME && message.bytes) {
@@ -209,7 +224,8 @@ function hire(index, save, probe = false) {
     }
   };
   session.worker.onerror = (event) => left(session, { status: 134, reason: event.message });
-  const args = ['lanternwold', '--single', '--raw', '--size', `${width}x${height}`, '--samples', '1', '--fps', probe ? '240' : '60',
+  const mode = threads > 0 ? ['--threads', String(threads)] : ['--single'];
+  const args = ['lanternwold', ...mode, '--raw', '--size', `${width}x${height}`, '--samples', '1', '--fps', probe ? '240' : '60',
     '--seed', String(seed), '--save', SAVE_NAME];
   session.worker.postMessage({
     type: 'start',
@@ -219,7 +235,7 @@ function hire(index, save, probe = false) {
     size: { rows: 24, columns: 80 },
     args,
     env: [],
-    stdin: 'nowait',
+    stdin,
     files: save ? { [SAVE_NAME]: save } : {},
   });
   send(session, keyBytes('q', 3));
@@ -231,7 +247,9 @@ function hire(index, save, probe = false) {
 }
 
 function retire(session) {
-  if (session) session.worker.terminate();
+  if (!session) return;
+  session.crew.stop();
+  session.worker.terminate();
 }
 
 function left(session, message) {
@@ -379,6 +397,7 @@ function shown(session, frame) {
     stats.textContent = `${Math.round(fps)} fps  ${frame.width}x${frame.height}`;
     stats.dataset.fps = fps.toFixed(1);
     stats.dataset.size = `${frame.width}x${frame.height}`;
+    stats.dataset.threads = String(threads);
   }
   if (wanted !== null && now - wantedSince > 1500) {
     next = hire(wanted, lastSave);

@@ -220,8 +220,23 @@ pub mod op {
     pub const FC_I64_TRUNC_SAT_F32_U: u32 = 5;
     pub const FC_I64_TRUNC_SAT_F64_S: u32 = 6;
     pub const FC_I64_TRUNC_SAT_F64_U: u32 = 7;
+    pub const FC_MEMORY_INIT: u32 = 8;
+    pub const FC_DATA_DROP: u32 = 9;
     pub const FC_MEMORY_COPY: u32 = 10;
     pub const FC_MEMORY_FILL: u32 = 11;
+
+    pub const PREFIX_FE: u8 = 0xfe;
+    pub const FE_NOTIFY: u32 = 0x00;
+    pub const FE_WAIT32: u32 = 0x01;
+    pub const FE_LOAD: u32 = 0x10;
+    pub const FE_STORE: u32 = 0x17;
+    pub const FE_ADD: u32 = 0x1e;
+    pub const FE_SUB: u32 = 0x25;
+    pub const FE_AND: u32 = 0x2c;
+    pub const FE_OR: u32 = 0x33;
+    pub const FE_XOR: u32 = 0x3a;
+    pub const FE_EXCHANGE: u32 = 0x41;
+    pub const FE_COMPARE_EXCHANGE: u32 = 0x48;
 }
 
 pub struct Code {
@@ -398,6 +413,24 @@ impl Code {
 
     pub fn memory_fill(&mut self) {
         self.fc(op::FC_MEMORY_FILL);
+        self.op(0x00);
+    }
+
+    pub fn memory_init(&mut self, segment: u32) {
+        self.fc(op::FC_MEMORY_INIT);
+        leb::put_u32(&mut self.bytes, segment);
+        self.op(0x00);
+    }
+
+    pub fn data_drop(&mut self, segment: u32) {
+        self.fc(op::FC_DATA_DROP);
+        leb::put_u32(&mut self.bytes, segment);
+    }
+
+    pub fn atomic(&mut self, sub: u32, align: u8) {
+        self.op(op::PREFIX_FE);
+        leb::put_u32(&mut self.bytes, sub);
+        self.op(align);
         self.op(0x00);
     }
 }

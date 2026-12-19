@@ -1,4 +1,5 @@
 import { Terminal } from './terminal.mjs';
+import { attend } from './threads.mjs';
 
 const encoder = new TextEncoder();
 
@@ -77,14 +78,23 @@ export function start(options) {
     Atomics.notify(state, 1);
   };
 
+  const crew = attend(
+    () => new Worker(new URL('./worker.mjs', import.meta.url), { type: 'module' }),
+    { control, data, size: { rows, columns }, stdin: options.stdin ?? 'block' },
+    (message) => handle(message),
+  );
   worker.onmessage = (event) => {
-    const message = event.data;
+    if (!crew.take(event.data)) handle(event.data);
+  };
+  const handle = (message) => {
     if (message.type === 'stdout') {
       terminal.write(message.chunk);
     } else if (message.type === 'stderr') {
       errors.push(new TextDecoder().decode(message.chunk));
       terminal.write(message.chunk);
     } else if (message.type === 'exit') {
+      crew.stop();
+      worker.terminate();
       terminal.render();
       onExit({ status: message.status, reason: message.reason, errors: errors.join('') });
     }

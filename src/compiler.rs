@@ -29,6 +29,14 @@ pub const FIXED_IMPORTS: u32 = 3;
 
 pub const GLOBAL_SP: u32 = 0;
 pub const GLOBAL_HEAP: u32 = 1;
+pub const GLOBAL_LIMIT: u32 = 2;
+pub const GLOBAL_TLS: u32 = 3;
+
+pub const CELL_LOCK: u32 = 0;
+pub const CELL_BREAK: u32 = 4;
+pub const CELL_REGIONS: u32 = 8;
+pub const CELL_FIRST_REGION: u32 = 12;
+pub const REGION_SLOTS: u32 = 32;
 
 #[derive(Clone, Copy)]
 pub struct Options {
@@ -63,6 +71,7 @@ pub struct Carried {
     pub witnesses: Vec<Concrete>,
     pub keys: Vec<Key>,
     pub imports: Vec<SystemImport>,
+    pub threaded: bool,
 }
 
 impl Carried {
@@ -71,6 +80,7 @@ impl Carried {
             witnesses: Vec::new(),
             keys: Vec::new(),
             imports: Vec::new(),
+            threaded: false,
         }
     }
 }
@@ -122,6 +132,13 @@ pub struct Runtime {
     pub sar_wide: u32,
     pub divide_wide: u32,
     pub start: u32,
+    pub map_locked: u32,
+    pub unmap_locked: u32,
+    pub region_take: u32,
+    pub region_give: u32,
+    pub spawn: u32,
+    pub thread: u32,
+    pub init: u32,
 }
 
 pub struct Unsupported {
@@ -204,6 +221,9 @@ pub struct Compiler<'p> {
     pub statics: HashMap<ItemId, u32>,
     pub pending_statics: Vec<ItemId>,
     pub thread_locals: HashMap<ItemId, u32>,
+    pub tls_bytes: u32,
+    pub tls_align: u32,
+    pub cells: u32,
     pub messages: HashMap<String, (u32, u32)>,
     pub cells_done: Vec<bool>,
     pub runtime: Runtime,
@@ -236,6 +256,9 @@ impl<'p> Compiler<'p> {
             statics: HashMap::new(),
             pending_statics: Vec::new(),
             thread_locals: HashMap::new(),
+            tls_bytes: 0,
+            tls_align: 16,
+            cells: 0,
             messages: HashMap::new(),
             cells_done: Vec::new(),
             runtime: Runtime {
@@ -250,6 +273,13 @@ impl<'p> Compiler<'p> {
                 sar_wide: 0,
                 divide_wide: 0,
                 start: 0,
+                map_locked: 0,
+                unmap_locked: 0,
+                region_take: 0,
+                region_give: 0,
+                spawn: 0,
+                thread: 0,
+                init: 0,
             },
             unsupported: Vec::new(),
             census: HashMap::new(),
@@ -588,7 +618,8 @@ impl<'p> Compiler<'p> {
             let import = &self.carried.imports[index];
             if import.name.as_str() == name && import.arity == arity {
                 let number = FIXED_IMPORTS + index as u32;
-                if number < self.import_count {
+                let spawn = if self.carried.threaded { 1 } else { 0 };
+                if number + spawn < self.import_count {
                     return Some(number);
                 }
                 return None;

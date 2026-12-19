@@ -1,7 +1,7 @@
 use crate::classes::Class;
 use crate::compiler::{
-    ABORT_STACK, Addr, Compiler, FIRST_PAGE, FIXED_IMPORTS, Func, GLOBAL_SP, Job, Key, Lower, Slot,
-    no,
+    ABORT_STACK, Addr, CELL_BREAK, CELL_FIRST_REGION, Compiler, FIRST_PAGE, FIXED_IMPORTS, Func,
+    GLOBAL_LIMIT, GLOBAL_SP, GLOBAL_TLS, Job, Key, Lower, REGION_SLOTS, Slot, no,
 };
 use crate::image::Image;
 use crate::parts::{Leaf, Passing, leaf_type};
@@ -12,6 +12,8 @@ use base::ItemId;
 use layout::{Concrete, Environment};
 use mir::{Entry, Function};
 use std::collections::HashMap;
+
+const ZERO_GAP: usize = 24;
 
 pub struct Output {
     pub wasm: Vec<u8>,
@@ -55,6 +57,9 @@ impl<'p> Compiler<'p> {
         self.image = Image::new(self.data_base());
         self.statics = HashMap::new();
         self.thread_locals = HashMap::new();
+        self.tls_bytes = 0;
+        self.tls_align = 16;
+        self.cells = 0;
         self.messages = HashMap::new();
         self.unsupported = Vec::new();
         self.census = HashMap::new();
@@ -62,6 +67,9 @@ impl<'p> Compiler<'p> {
         self.witness_count = self.carried.witnesses.len() as u32;
         self.key_count = self.carried.keys.len() as u32;
         self.import_count = FIXED_IMPORTS + self.carried.imports.len() as u32;
+        if self.carried.threaded {
+            self.import_count += 1;
+        }
     }
 
     fn add_imports(&mut self) {
@@ -96,6 +104,17 @@ impl<'p> Compiler<'p> {
                 .add_import("sys", name.as_str(), &FuncType::new(params, results));
             index += 1;
         }
+        if self.carried.threaded {
+            let mut params: Vec<ValType> = Vec::new();
+            params.push(ValType::I32);
+            params.push(ValType::I64);
+            params.push(ValType::I32);
+            params.push(ValType::I32);
+            let mut results: Vec<ValType> = Vec::new();
+            results.push(ValType::I32);
+            self.module
+                .add_import("rattle", "spawn", &FuncType::new(params, results));
+        }
     }
 
     fn pass(&mut self, main: ItemId) -> Lower<()> {
@@ -104,6 +123,14 @@ impl<'p> Compiler<'p> {
         let top = FIRST_PAGE + self.options.stack_bytes;
         self.module.add_global(ValType::I32, true, top as i64);
         self.module.add_global(ValType::I32, true, 0);
+        let threaded = self.carried.threaded;
+        if threaded {
+            self.module.add_global(ValType::I32, true, FIRST_PAGE as i64);
+            self.module.add_global(ValType::I32, true, 0);
+            self.cells = self
+                .image
+                .alloc((CELL_FIRST_REGION + 4 * REGION_SLOTS) as u64, 4);
+        }
         self.declare_runtime();
 
         self.record_bytes = 8;
@@ -132,23 +159,57 @@ impl<'p> Compiler<'p> {
         self.define_runtime(entry);
 
         self.module.set_elements(self.elements.clone());
+        if threaded {
+            let block = self.image.alloc(self.tls_bytes as u64, self.tls_align as u64);
+            self.module.set_global_initial(GLOBAL_TLS, block as i64);
+            let pages = (self.image.end() as u64 + 65535) / 65536;
+            self.image
+                .write_u32(self.cells + CELL_BREAK, (pages * 65536) as u32);
+        }
         let end = self.image.end();
         let mut kept = self.image.bytes.len();
         while kept > 0 && self.image.bytes[kept - 1] == 0 {
             kept -= 1;
         }
-        let mut bytes: Vec<u8> = Vec::new();
+        let mut pieces: Vec<(u32, u32)> = Vec::new();
         let mut index = 0;
         while index < kept {
-            bytes.push(self.image.bytes[index]);
-            index += 1;
+            while index < kept && self.image.bytes[index] == 0 {
+                index += 1;
+            }
+            let start = index;
+            let mut last = index;
+            while index < kept {
+                if self.image.bytes[index] != 0 {
+                    last = index + 1;
+                } else if index - last >= ZERO_GAP {
+                    break;
+                }
+                index += 1;
+            }
+            if last > start {
+                let mut bytes: Vec<u8> = Vec::new();
+                let mut position = start;
+                while position < last {
+                    bytes.push(self.image.bytes[position]);
+                    position += 1;
+                }
+                let address = self.image.base + start as u32;
+                pieces.push((address, bytes.len() as u32));
+                self.module.add_data(address, bytes);
+            }
         }
-        self.module.add_data(self.image.base, bytes);
         let pages = (end as u64 + 65535) / 65536;
         self.module.memory_pages = pages as u32;
         self.module.set_global_initial(1, (pages * 65536) as i64);
         self.module.export_memory("memory");
         self.module.export_function("_start", self.runtime.start);
+        if threaded {
+            self.module.is_shared = true;
+            self.define_init(pages as u32, &pieces);
+            self.module.export_function("rattle_init", self.runtime.init);
+            self.module.export_function("rattle_thread", self.runtime.thread);
+        }
         self.module.export_function("rattle_map", self.runtime.map_pages);
         match self.statics.get(&ItemId::input_bounds()) {
             Some(address) => {
@@ -315,7 +376,11 @@ impl<'p> Compiler<'p> {
                 code.op(op::I32_AND);
             }
             code.local_tee(self.f.fp);
-            code.i32_const(FIRST_PAGE as i32);
+            if self.carried.threaded {
+                code.global_get(GLOBAL_LIMIT);
+            } else {
+                code.i32_const(FIRST_PAGE as i32);
+            }
             code.op(op::I32_LT_U);
             if frame + self.f.frame_align > FIRST_PAGE {
                 code.local_get(self.f.fp);

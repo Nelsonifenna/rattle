@@ -1,0 +1,92 @@
+mod support;
+
+use mir::{BinaryOp, BodyBuf, FunctionRef, Intrinsic, List, Mode, Ordering, Rvalue, Statement, Ty};
+use support::*;
+
+fn intrinsic<'a>(target: u32, name: Intrinsic<'a>, operands: &'a [mir::Operand]) -> Statement<'a> {
+    Statement::Assign(target, Rvalue::Intrinsic(name, List::new(operands)))
+}
+
+fn fetch(operator: BinaryOp, ty: Ty) -> Intrinsic<'static> {
+    Intrinsic::Fetch(operator, Ordering::SeqCst, ty)
+}
+
+fn worker(case: &mut Case) {
+    let mut work = Fun::new(&[Ty::RawPointer], Ty::Unit, &[U32, Ty::RawPointer, U32, Ty::Unit]);
+    work.body.push(&intrinsic(1, fetch(BinaryOp::Add(Mode::Wrapping), U32), &[l(0), c(U32, 5)]));
+    work.body.push(&intrinsic(2, Intrinsic::Offset, &[l(0), c(I64, 4)]));
+    work.body.push(&intrinsic(3, fetch(BinaryOp::Add(Mode::Wrapping), U32), &[l(2), c(U32, 1)]));
+    work.body.push(&intrinsic(4, Intrinsic::Wake, &[l(2)]));
+    work.body.push(&Statement::Return(l(4)));
+    case.add("work", work);
+}
+
+#[test]
+fn threads_add_to_a_sum_and_wake_the_waiter() {
+    let mut case = Case::new("threads_add");
+    let work = case.id("work");
+    worker(&mut case);
+
+    let mut main = Fun::new(
+        &[],
+        U8,
+        &[Ty::RawPointer, Ty::RawPointer, Ty::Bool, Ty::RawPointer, U32, Ty::Bool, Ty::Unit, U32, U32, U32, U8],
+    );
+    main.body.push(&intrinsic(0, Intrinsic::MapPages, &[c(U64, 65536)]));
+    main.body.push(&Statement::Assign(1, Rvalue::FunctionPointer(FunctionRef::Function(work, List::empty()))));
+    main.body.push(&intrinsic(3, Intrinsic::Offset, &[l(0), c(I64, 4)]));
+    let mut started = 0;
+    while started < 5 {
+        main.body.push(&intrinsic(2, Intrinsic::Spawn, &[l(1), l(0), c(U64, 0)]));
+        let mut refused = BodyBuf::new();
+        let mut fine = BodyBuf::new();
+        refused.push(&Statement::Return(c(U8, 201)));
+        main.body.push_cond(l(2), &mut fine, &mut refused);
+        started += 1;
+    }
+    let mut inner = BodyBuf::new();
+    inner.push(&intrinsic(4, Intrinsic::AtomicLoad(Ordering::SeqCst, U32), &[l(3)]));
+    inner.push(&Statement::Assign(5, Rvalue::Binary(BinaryOp::Gt, U32, l(4), c(U32, 4))));
+    let mut leave = BodyBuf::new();
+    leave.push(&Statement::Exit(1));
+    let mut stay = BodyBuf::new();
+    inner.push_cond(l(5), &mut leave, &mut stay);
+    inner.push(&intrinsic(6, Intrinsic::Wait, &[l(3), l(4)]));
+    let mut looped = BodyBuf::new();
+    looped.push_loop(&mut inner);
+    main.body.push_block(&mut looped);
+
+    main.body.push(&intrinsic(7, Intrinsic::Swap(Ordering::SeqCst, U32), &[l(0), c(U32, 40)]));
+    main.body.push(&intrinsic(8, Intrinsic::CompareExchange(Ordering::SeqCst, U32), &[l(0), c(U32, 40), c(U32, 2)]));
+    main.body.push(&intrinsic(9, fetch(BinaryOp::Max(Mode::Wrapping), U32), &[l(0), c(U32, 9)]));
+    main.body.push(&Statement::Assign(7, Rvalue::Binary(BinaryOp::Add(Mode::Wrapping), U32, l(7), l(8))));
+    main.body.push(&Statement::Assign(7, Rvalue::Binary(BinaryOp::Add(Mode::Wrapping), U32, l(7), l(9))));
+    main.body.push(&intrinsic(9, Intrinsic::AtomicLoad(Ordering::SeqCst, U32), &[l(0)]));
+    main.body.push(&Statement::Assign(7, Rvalue::Binary(BinaryOp::Add(Mode::Wrapping), U32, l(7), l(9))));
+    main.body.push(&Statement::Assign(10, Rvalue::TruncatingCast(U32, U8, l(7))));
+    main.body.push(&Statement::Return(l(10)));
+    case.add("main", main);
+    assert_eq!(case.status(), 25 + 40 + 2 + 9);
+}
+
+#[test]
+fn a_program_without_a_spawn_keeps_its_own_memory() {
+    let mut case = Case::new("no_spawn");
+    let mut main = Fun::new(&[], U8, &[Ty::RawPointer, U32, U8]);
+    main.body.push(&intrinsic(0, Intrinsic::MapPages, &[c(U64, 65536)]));
+    main.body.push(&intrinsic(1, fetch(BinaryOp::Add(Mode::Wrapping), U32), &[l(0), c(U32, 7)]));
+    main.body.push(&intrinsic(1, Intrinsic::AtomicLoad(Ordering::SeqCst, U32), &[l(0)]));
+    main.body.push(&Statement::Assign(2, Rvalue::TruncatingCast(U32, U8, l(1))));
+    main.body.push(&Statement::Return(l(2)));
+    case.add("main", main);
+    let outcome = case.run();
+    assert_eq!(outcome.status, 7);
+    let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/cases/no_spawn.wasm");
+    let bytes = std::fs::read(path).unwrap();
+    assert!(!contains(&bytes, b"rattle_thread"));
+    assert!(!contains(&bytes, b"env"));
+}
+
+fn contains(bytes: &[u8], needle: &[u8]) -> bool {
+    bytes.windows(needle.len()).any(|window| window == needle)
+}

@@ -10,7 +10,7 @@ commit=${RATTLE_WASM_COMMIT:-$(git -C "$here" rev-parse HEAD 2> /dev/null || ech
 
 mkdir -p "$site/host"
 cp "$here"/web/play/{index.html,style.css,play.js,sw.js} "$site/"
-cp "$here"/host/{host,files,worker,frames}.mjs "$site/host/"
+cp "$here"/host/{host,files,worker,frames,threads}.mjs "$site/host/"
 cp "$module" "$site/lanternwold.wasm"
 touch "$site/.nojekyll"
 cat > "$site/build.json" <<JSON

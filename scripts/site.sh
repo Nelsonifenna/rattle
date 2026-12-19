@@ -61,5 +61,7 @@ for module in lanternwold.plain.wasm lanternwold.wasm; do
   last=$(node "$here/host/node.mjs" $module --hashes --script reel --size 64x36 --samples 1 --threads 1 | tail -n 1)
   [ "$last" = "$pinned" ] || { echo "$module prints '$last', not '$pinned'" >&2; exit 1; }
 done
+last=$(node "$here/host/node.mjs" lanternwold.wasm --hashes --script reel --size 64x36 --samples 1 --threads 4 | tail -n 1)
+[ "$last" = "$pinned" ] || { echo "lanternwold.wasm on four threads prints '$last', not '$pinned'" >&2; exit 1; }
 
 "$here/scripts/page.sh" lanternwold.wasm "$site"

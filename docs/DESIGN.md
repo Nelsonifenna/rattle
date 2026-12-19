@@ -105,6 +105,8 @@ and unsigned divide call helpers that the module carries (`runtime.rs`).
      ...     rounded up to a page: the heap, grown with memory.grow
 ```
 
+The image is written as data segments that leave out its runs of 24 or more zero bytes.
+
 **The stack.** MIR locals are not addressable, so scalars live in wasm locals. Values of class `Memory`
 and the storage of `WithStorage` live in the function's frame on a stack in linear memory. Global 0 is the
 stack pointer. A function that uses its frame starts by lowering the stack pointer by the frame size, which
@@ -126,7 +128,7 @@ null function pointer traps when called.
 
 **Statics** are laid out in the image at compile time with their initial values, which MIR gives as
 constants. A constant that names a function, a table or another static is resolved to its index or
-address then. Thread-locals are zeroed blocks in the image, since there is one thread.
+address then. Thread-locals are zeroed blocks in the image in a program with one thread.
 
 **Arguments and environment.** Upstream's `std::env` reads the loader's `inputs` static: six pointers that
 bound the argument strings, the environment strings, `argv` and `envp`. The image holds one that describes
@@ -140,6 +142,48 @@ helpers in the module. `map_pages` returns zeroed memory aligned to 2 MiB, which
 wants for its segments, from the end of memory, growing it as needed, and null if it cannot grow.
 `unmap_pages` gives the block back only if it is the last one mapped, and clears it. Otherwise the block
 is lost. A free list is an open task.
+
+**Threads.** A program whose compiled code reaches `Spawn` gets a second shape of module, and the
+generator decides which by compiling again once it has met one. A program that never spawns is compiled
+as before, with its own memory, and nothing in this paragraph applies to it.
+
+- The memory is imported as `env.memory`, shared, with a least size of one page and a greatest of 4 GiB.
+  The data segments are passive, and the export `rattle_init` grows the memory to the image's size and
+  copies them in. The host calls it once, in the main thread, before it writes the arguments.
+- Every thread is an instance of the same module on that memory, in a worker of its own, so each has its
+  own globals: the stack pointer, the lowest address of its stack (the stack check compares with this
+  global where the other shape compares with a constant), and the address of its thread-locals. A
+  thread-local is an offset from that global. The main thread's block is in the image.
+- `Spawn(entry, argument, stack_size)` calls `rt.spawn`, which takes a region for the new thread, the
+  thread-locals at its start and the stack above them, and hands the import `rattle.spawn` the entry, the
+  argument, the region and its size. The host starts a worker, or wakes an idle one, which calls the
+  export `rattle_thread` with those four values. That sets the three globals and calls the entry through
+  the table. When the entry returns, the thread-locals are cleared and the region goes back. Regions of
+  the usual size (the stack size of the main thread, 1 MiB) are kept in a list of 32 for the next spawn,
+  since a program may start threads for every frame it draws. Others are unmapped.
+- Atomic loads, stores, swaps, compare-exchanges and updates are the atomic instructions of the threads
+  proposal. `Min`, `Max` and `Nand` have no instruction and are a loop around a compare-exchange. `Wait`
+  is `memory.atomic.wait32` and `Wake` is `memory.atomic.notify`.
+- The page helpers take a lock, since the end of mapped memory is shared by all threads. The lock and
+  that end are two words in the image.
+- An abort, a trap or `exit_group` in any thread ends the program, and so does the return of `main`,
+  whatever the other threads are doing.
+
+In the host (`host/threads.mjs`) a thread that has returned waits in its worker for the next spawn, on a
+slot of a shared table, and a spawn that finds an idle slot wakes it without leaving the calling thread.
+Only when none is idle does the request go as a message to the thread that owns the workers: the page,
+or under Node the main thread, which is why the Node runner puts a program with threads in workers
+entirely and keeps its own thread for this. At most 64 threads run at once. A further `Spawn` answers
+`false`.
+
+Two limits come from the engine and the host, not from the generator. A thread's own tables of open
+files are not shared: each worker has its own in-memory files. And V8 lets a thread see that another
+thread grew the memory only at its next interrupt check, while an atomic instruction checks its address
+against the size the thread last saw. So an atomic access to a page that another thread has just added
+can trap: 19 of 10,000 runs of the test program here did when the memory started at one page. The hosts
+therefore start with a large memory, 1 GiB under Node and 256 MiB in a page (reserved, not used), and the
+helper grows by at least 64 MiB at a time, so that a program meets this only if it outgrows the first
+size while several threads run.
 
 ## 5. Control flow
 
@@ -192,6 +236,8 @@ the program, whatever its trait. Both have open tasks.
 | `rattle.abort` | `(i32)` | The program aborted. The kinds are 0 abort, 1 stack overflow, 2 heap overflow, 3 type overflow, 4 table overflow. A panic ends in kind 0 after its message was written. It does not return |
 | `rattle.trap` | `(i32 address, i32 size)` | The program reached something this backend does not compile. The bytes are a message. It does not return |
 | `rattle.remainder` | `(f64, f64) -> f64` | The remainder of a float division, with the sign of the dividend |
+| `rattle.spawn` | `(i32 entry, i64 argument, i32 region, i32 size) -> i32` | Only in a program with threads: start a thread that calls the export `rattle_thread` with these values. 0 if no thread can start |
+| `env.memory` | a shared memory | Only in a program with threads: the memory of all its threads |
 | `sys.NAME` | `(i64, ...) -> i64` | The system call NAME of upstream's `std::os::linux`, with the arguments it is given there, each widened to `i64`. The result follows Linux: a negative number is an error code |
 
 Only the system calls that the compiled program reaches are imported. The host in `host/` gives them the
@@ -226,7 +272,7 @@ compiled to `rattle.trap` with the function's name and the reason, and the rest 
 compiled as usual. The build prints every such statement. So a program that never runs an unsupported
 statement runs, and one that does stops with a message that names it.
 
-**Vectors.** Threads, files and sockets stay out of v0, but SIMD does not, because upstream's library
+**Vectors.** Sockets and coroutines stay out, but SIMD does not, because upstream's library
 reaches vector code from ordinary programs: searching a byte, checking that text is ASCII, comparing
 slices. `src/vector.rs` compiles every `Statement::Vector` except the SHA-256 ones to scalar code, one
 lane after another, with no `v128`. A vector is a value of class `Memory` with upstream's layout, lanes in
@@ -245,8 +291,9 @@ was done for each:
 - In the page's terminal, the cursor position report and key events with releases: the game asks the
   terminal for its size and for key releases.
 
-Threads, files, sockets and coroutines were not needed: the game runs with `--single`, and without
-`--save` it opens no file, though the module imports the calls.
+Threads, files, sockets and coroutines were not needed for that: the game runs with `--single`, and
+without `--save` it opens no file, though the module imports the calls. Files in the host's memory and
+threads came later, for upstream's test programs and for the game's render threads.
 
 ## 9. What follows upstream's baseline generator, and what does not
 
@@ -278,7 +325,9 @@ as the reference.
   (`ChooseBits`, mode `AnyNan`).
 - Arithmetic in mode `Strict` wraps on overflow, and an exact cast that loses bits truncates. MIR calls
   both faults, so a proved program has none. Division by zero traps.
-- There is one thread. Atomics are plain loads and stores, `Spawn` answers `false`, `Wake` does nothing,
-  a `Wait` with a timeout returns at once, and a `Wait` without one traps if it would block.
+- In a program that never spawns there is one thread: atomics are plain loads and stores, `Wake` does
+  nothing, a `Wait` with a timeout returns at once, and a `Wait` without one traps if it would block.
+- All atomic accesses are sequentially consistent, whatever ordering MIR names, and a `Fence` is nothing.
+- An atomic access at an address that is not a multiple of its size traps.
 - Out-of-bounds accesses below 4 GiB that hit unmapped memory trap. Others read or write whatever is
   there. MIR calls both faults.

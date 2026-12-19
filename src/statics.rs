@@ -74,9 +74,19 @@ impl<'p> Compiler<'p> {
             Err(_) => return no("a thread-local's type has no value"),
         };
         let info = self.info(ty)?;
-        let address = self.image.alloc(info.size, info.align);
-        self.thread_locals.insert(id, address);
-        Ok(address)
+        if !self.carried.threaded {
+            let address = self.image.alloc(info.size, info.align);
+            self.thread_locals.insert(id, address);
+            return Ok(address);
+        }
+        let align = if info.align == 0 { 1 } else { info.align as u32 };
+        if align > self.tls_align {
+            self.tls_align = align;
+        }
+        let offset = (self.tls_bytes + align - 1) / align * align;
+        self.tls_bytes = offset + info.size as u32;
+        self.thread_locals.insert(id, offset);
+        Ok(offset)
     }
 
     fn write_constant(&mut self, address: u32, constant: &Constant<'_>, env: &Environment) -> Lower<()> {
