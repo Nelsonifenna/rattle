@@ -210,6 +210,7 @@ function hire(index, save, probe = false) {
     { control: session.control.buffer, data: session.data.buffer, size: { rows: 24, columns: 80 }, stdin },
     (message) => handle(message),
     threads > 1 ? threads + 1 : threads,
+    save ? { [SAVE_NAME]: save } : {},
   );
   session.worker.onmessage = (event) => {
     if (!session.crew.take(event.data)) handle(event.data);
@@ -217,7 +218,7 @@ function hire(index, save, probe = false) {
   const handle = (message) => {
     if (message.type === 'stdout') {
       session.reader.write(message.chunk);
-    } else if (message.type === 'file' && message.name === SAVE_NAME && message.bytes) {
+    } else if (message.type === 'file' && message.name === SAVE_NAME && message.bytes && message.bytes.length >= SAVE_HEAD + 4) {
       saved(session, message.bytes);
     } else if (message.type === 'exit') {
       left(session, message);

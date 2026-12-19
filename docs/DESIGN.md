@@ -183,6 +183,18 @@ or under Node the main thread, which is why the Node runner puts every program i
 its own thread for this. At most 64 threads run at once. A further `Spawn` waits until one of them
 ends, and answers `false` if none does within ten seconds.
 
+That owning thread also keeps the one table of descriptors of a program with threads, with its files and
+pipes (`keeper` in `host/threads.mjs`), so that a file or a pipe that one thread opens is the same in every
+other. A system call that names a descriptor or a path goes from a thread to the keeper as a message with
+the call's name and its arguments, and the thread waits on a shared cell for the result. The keeper runs
+the same code as the host of a program without threads, on the shared memory itself, so no bytes travel
+in the message. Three kinds of call stay in the calling thread: the clock, sleeping, random bytes and the
+like, which name no descriptor; a call on descriptor 0, 1 or 2 while that descriptor is still the terminal
+(three shared flags, which the keeper sets when a `close` or a `dup2` replaces one); and a `poll` or
+`select` over those alone. So a program that only draws and reads keys never leaves its thread. A read of
+an empty pipe, or a `poll` with nothing ready and time left, is not answered at once: the keeper tries it
+again after every later call and every 2 ms, until it has an answer or the time is over.
+
 Two limits come from the engine and the host, not from the generator. A thread's own tables of open
 files are not shared: each worker has its own in-memory files. And V8 lets a thread see that another
 thread grew the memory only at its next interrupt check, while an atomic instruction checks its address
@@ -279,8 +291,9 @@ meaning they have for a terminal program: descriptors 0, 1 and 2 are the termina
 keys, `write` draws, and there are clocks, sleeping, random bytes and the window size. Beside those it
 keeps files (`host/files.mjs`) and pipes (`host/streams.mjs`) in its own memory, behind one table of
 descriptors: a new descriptor gets the lowest free number, `dup2` and `fcntl` make a second number for
-the same open file or pipe end, and closing descriptor 0 really closes it. A read from an empty pipe that
-still has a writer returns `-EAGAIN`, since no other thread of the host could fill it. The files have a
+the same open file or pipe end, and closing descriptor 0 really closes it. In a program without threads
+a read from an empty pipe that still has a writer returns `-EAGAIN`, since nothing could fill it; in a
+program with threads it waits, unless the pipe was made with `O_NONBLOCK`. The files have a
 working directory (`chdir`, `getcwd`), the mode they were created with, listings of a folder
 (`getdents64`) and one device, `/dev/null`; an empty path is `-ENOENT` and an offset below zero
 `-EINVAL`, as on Linux. `report`, which upstream's library uses for a panic's message, writes to whatever

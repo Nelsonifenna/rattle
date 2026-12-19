@@ -1,5 +1,5 @@
 import { createHost, run, runThread } from './host.mjs';
-import { isThreaded, newControl, newMemory, park, serve, spawner } from './threads.mjs';
+import { caller, isThreaded, newControl, newMemory, park, serve, spawner, untouched } from './threads.mjs';
 
 const sleeper = new Int32Array(new SharedArrayBuffer(4));
 let control = null;
@@ -62,6 +62,8 @@ function threadOptions(memory, threads) {
     memory,
     processors: navigator.hardwareConcurrency ?? 1,
     spawn: spawner(threads, (request) => postMessage(request)),
+    remote: caller((request) => postMessage(request)),
+    untouched: untouched(threads),
   };
 }
 

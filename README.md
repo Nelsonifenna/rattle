@@ -20,11 +20,11 @@ the compiler that upstream's `bootstrap.sh` builds from the release of 17 Decemb
   host's memory; one prints from two threads in any order).
 - Of the 606 programs in upstream's other test folders (`tests/library` with 245, `tests/dialect` with
   161, `tests/language` with 113 and fourteen smaller folders), 514 agree with the interpreter, 29 of
-  them with threads and 30 with coroutines, and 50 more give what their `BUILD.bazel` declares. Of the
-  other 42, 22 call C, 3 hold a value larger than the 4 GiB of a module's memory and 1 asks for 5 GiB,
-  6 need a network, a signal or a limit, 3 need open files that all threads share, 1 needs its standard
-  input and output to be files, 4 need build steps that the test script does not do, and 2 have no test
-  upstream. [docs/TESTING.md](docs/TESTING.md) names each.
+  them with threads and 30 with coroutines, and 53 more give what their `BUILD.bazel` declares. Of the
+  other 39, 22 call C, 3 hold a value larger than the 4 GiB of a module's memory and 1 asks for 5 GiB,
+  6 need a network, a signal or a limit, 1 needs its standard input and output to be files, 4 need build
+  steps that the test script does not do, and 2 have no test upstream.
+  [docs/TESTING.md](docs/TESTING.md) names each.
 - A game of about 6,200 lines in four crates, [lanternwold](https://github.com/mikamika06/lanternwold),
   compiles unchanged and prints the frame hash that its repository pins (`frames 449 combined
   7d14545183a052c7`), on one thread and on four; it draws to the canvas terminal of the page here in
@@ -42,9 +42,10 @@ toolchain](https://github.com/mikamika06/rattleup/releases/tag/rattle-3237c1496)
 wanted](https://github.com/mikamika06/rattle-wasm/issues?q=is%3Aissue+is%3Aopen+label%3A%22help+wanted%22).
 
 What does not work: sockets, foreign functions, and the constructs marked "trap" below.
-Threads need a host with shared memory: Node, or a page that is cross-origin isolated. Files exist only
-in the host's memory, one set for each thread: the game's save uses them, upstream's file programs pass
-the checks of `scripts/files.sh` against them, and upstream's `tests/files` prints what its test expects. The generator does little optimization of its own:
+Threads need a host with shared memory: Node, or a page that is cross-origin isolated. Files and pipes
+exist only in the host's memory, one set for all the threads of a program: the game's save uses them,
+upstream's file programs pass the checks of `scripts/files.sh` against them, and upstream's `tests/files`
+prints what its test expects. The generator does little optimization of its own:
 after `wasm-opt -O3` the game renders a frame on one thread about three times slower than with upstream's
 optimized x86-64 code and about nine times faster than with its baseline code
 ([docs/TESTING.md](docs/TESTING.md)).
@@ -84,7 +85,7 @@ that Rattle compiled and whose output and exit status equal the interpreter's; t
 | `dyn`: method calls through tables that list every witness of the program | written | yes | yes |
 | `dyn`: `IsSame` and `WithWitness` | written | yes | yes |
 | `dyn`: sizes and alignments read from a table | written | yes | yes |
-| `dyn`: constants and parts read from a table (`ReadConstant`) | written | yes | yes |
+| `dyn`: constants and parts read from a table (`ReadConstant`) | written | yes, but not through a forwarded constant or a constant parameter | yes |
 | Page mapping on `memory.grow` (a block is reused only if it is the last one mapped) | written | yes | yes |
 | `Abort` as the `rattle.abort` import, stack overflow as an abort | written | yes | yes |
 | System calls as imports | written | `write`, `read`, `clock_gettime`, `nanosleep`, `getrandom` | `write`, `read`, `clock_gettime`, `nanosleep`, `exit_group` |
@@ -127,20 +128,26 @@ wat2wasm tests/abi/hello.wat -o /tmp/hello.wasm
 node host/node.mjs /tmp/hello.wasm
 ```
 
-**Compiling a Rattle program.** This needs an upstream tree in which `bootstrap.sh` has finished (x86-64
-Linux, hours), since the tool links against six of upstream's crates and reads the files of its compiler.
-With `TREE` the folder `rattle/` of that tree:
+**Compiling a Rattle program.** On x86-64 Linux with AVX2, `curl`, `zstd` and Node 20 or later. The first
+line installs the [released compiler](https://github.com/mikamika06/rattleup), an unofficial build of
+upstream's commit `3237c1496`, into `~/.rattle`; the second unpacks
+[release v0.1.0](https://github.com/mikamika06/rattle-wasm/releases/tag/v0.1.0) of this project, which has
+the tool as Rattle compiled it, the library's MIR and the JS host:
 
 ```
-export TREE=/path/to/rattle/rattle STAGE=$TREE/build/stage5 RATTLE=$TREE/build/rattle
-scripts/build-with-rattle.sh out                  # out/rattle-wasm, in under half a second
-scripts/mir.sh out library                        # out/core.rtm ... out/std.rtm, in two seconds
-scripts/mir.sh out hello hello.rs                 # out/hello.rtm
-out/rattle-wasm --crate-name hello --output hello.wasm out/{core,os,access,global,alloc,heap,std,hello}.rtm
-node host/node.mjs hello.wasm
+curl -fsSL https://raw.githubusercontent.com/mikamika06/rattleup/main/install.sh | sh
+curl -fsSL https://github.com/mikamika06/rattle-wasm/releases/download/v0.1.0/rattle-wasm-v0.1.0-x86_64-linux.tar.gz | tar -xz
+rattle-wasm-v0.1.0-x86_64-linux/bin/rattle-wasm-build ~/.rattle/examples/hello.rt hello.wasm
+node rattle-wasm-v0.1.0-x86_64-linux/host/node.mjs hello.wasm
 ```
 
-[docs/BUILDING.md](docs/BUILDING.md) has the details, a program of several crates, and the game.
+`rattle-wasm-build` takes a program of one file. It runs `rattle mir` on it and then `rattle-wasm` on that
+file's MIR and the library's. A program of several crates is compiled crate by crate:
+[docs/BUILDING.md](docs/BUILDING.md) says how, and how the game is built.
+
+**Building the tool.** Nine commands and two minutes with the released compiler, and no Rust toolchain:
+[CONTRIBUTING.md](CONTRIBUTING.md), "Getting started in ten minutes". With an upstream tree in which
+`bootstrap.sh` has finished, [docs/BUILDING.md](docs/BUILDING.md).
 
 **In a browser.** The page runs a module in a worker and draws its terminal output on a canvas. It needs
 cross-origin isolation, which the small server here provides:

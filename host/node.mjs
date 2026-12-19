@@ -2,7 +2,8 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
 import { Worker } from 'node:worker_threads';
-import { isThreaded, newControl, newMemory } from './threads.mjs';
+import { makeIo, listingOf } from './node-io.mjs';
+import { isThreaded, keeper, newControl, newMemory } from './threads.mjs';
 
 const words = process.argv.slice(2);
 let noWait = false;
@@ -52,16 +53,25 @@ const shared = {
   wantsListing: Boolean(listing),
 };
 
+const kept = shared.memory ? keeper(shared.memory, shared.control, makeIo(terminal), options) : null;
+
 function start(extra, stackSizeMb) {
   const worker = new Worker(new URL('./node-thread.mjs', import.meta.url), {
     workerData: { ...shared, ...extra },
     resourceLimits: { stackSizeMb },
   });
   worker.on('message', (message) => {
-    if (message.type === 'spawn') {
+    if (message.type === 'call') {
+      try {
+        kept.call(message);
+      } catch (error) {
+        process.stderr.write(`rattle-wasm host: ${error.stack ?? error}\n`);
+        process.exit(134);
+      }
+    } else if (message.type === 'spawn') {
       start({ role: 'thread', slot: message.slot, job: message.job }, 16);
     } else if (message.type === 'exit') {
-      finish(message, message.listing);
+      finish(message, kept && listing ? listingOf(kept.host.files) : message.listing);
       process.exit();
     }
   });

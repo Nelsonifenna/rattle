@@ -1,6 +1,6 @@
 mod support;
 
-use mir::{BinaryOp, BodyBuf, FunctionRef, Intrinsic, List, Mode, Ordering, Rvalue, Statement, Ty};
+use mir::{BinaryOp, BodyBuf, FunctionRef, Intrinsic, List, Mode, Ordering, Place, Rvalue, Statement, SystemCall, Ty};
 use support::*;
 
 fn intrinsic<'a>(target: u32, name: Intrinsic<'a>, operands: &'a [mir::Operand]) -> Statement<'a> {
@@ -67,6 +67,61 @@ fn threads_add_to_a_sum_and_wake_the_waiter() {
     main.body.push(&Statement::Return(l(10)));
     case.add("main", main);
     assert_eq!(case.status(), 25 + 40 + 2 + 9);
+}
+
+fn call<'a>(target: u32, name: &'static [u8], operands: &'a [mir::Operand]) -> Statement<'a> {
+    intrinsic(target, Intrinsic::SystemCall(SystemCall::new(name)), operands)
+}
+
+fn at(pointer: u32) -> Place<'static> {
+    Place {
+        pointer: l(pointer),
+        ty: U32,
+        projections: List::empty(),
+    }
+}
+
+#[test]
+fn a_thread_writes_a_pipe_that_the_main_thread_reads() {
+    let mut case = Case::new("threads_share_a_pipe");
+    let work = case.id("work");
+    let mut writes = Fun::new(&[Ty::RawPointer], Ty::Unit, &[Ty::RawPointer, U32, Ty::RawPointer, I64, Ty::Unit]);
+    writes.body.push(&intrinsic(1, Intrinsic::Offset, &[l(0), c(I64, 4)]));
+    writes.body.push(&Statement::Assign(2, Rvalue::Load(at(1))));
+    writes.body.push(&intrinsic(3, Intrinsic::Offset, &[l(0), c(I64, 32)]));
+    writes.body.push(&Statement::Store(at(3), c(U32, 0x6c6c_6568)));
+    writes.body.push(&call(4, b"write", &[l(2), l(3), c(U64, 4)]));
+    writes.body.push(&call(4, b"close", &[l(2)]));
+    writes.body.push(&intrinsic(5, Intrinsic::Wake, &[l(0)]));
+    writes.body.push(&Statement::Return(l(5)));
+    case.add("work", writes);
+
+    let mut main = Fun::new(
+        &[],
+        U8,
+        &[Ty::RawPointer, Ty::RawPointer, Ty::Bool, I64, Ty::RawPointer, I64, U32, U8],
+    );
+    main.body.push(&intrinsic(0, Intrinsic::MapPages, &[c(U64, 65536)]));
+    main.body.push(&call(3, b"pipe", &[l(0)]));
+    main.body.push(&Statement::Assign(6, Rvalue::Load(at(0))));
+    main.body.push(&Statement::Assign(1, Rvalue::FunctionPointer(FunctionRef::Function(work, List::empty()))));
+    main.body.push(&intrinsic(2, Intrinsic::Spawn, &[l(1), l(0), c(U64, 0)]));
+    let mut refused = BodyBuf::new();
+    let mut fine = BodyBuf::new();
+    refused.push(&Statement::Return(c(U8, 201)));
+    main.body.push_cond(l(2), &mut fine, &mut refused);
+    main.body.push(&intrinsic(4, Intrinsic::Offset, &[l(0), c(I64, 64)]));
+    main.body.push(&call(5, b"read", &[l(6), l(4), c(U64, 16)]));
+    main.body.push(&call(3, b"read", &[l(6), l(4), c(U64, 16)]));
+    main.body.push(&Statement::Assign(5, Rvalue::Binary(BinaryOp::Add(Mode::Wrapping), I64, l(5), l(3))));
+    main.body.push(&call(3, b"write", &[c(U32, 1), l(4), c(U64, 4)]));
+    main.body.push(&Statement::Assign(5, Rvalue::Binary(BinaryOp::Add(Mode::Wrapping), I64, l(5), l(3))));
+    main.body.push(&Statement::Assign(7, Rvalue::TruncatingCast(I64, U8, l(5))));
+    main.body.push(&Statement::Return(l(7)));
+    case.add("main", main);
+    let outcome = case.run();
+    assert_eq!(outcome.stdout, "hell");
+    assert_eq!(outcome.status, 4 + 0 + 4);
 }
 
 #[test]

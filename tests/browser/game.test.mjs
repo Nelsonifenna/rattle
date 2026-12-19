@@ -1,6 +1,6 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
@@ -63,4 +63,39 @@ test('the game draws, takes keys and leaves', { skip, timeout: 60000 }, async ()
     .then((handle) => handle.jsonValue());
   assert.equal(outcome.status, 0);
   await page.close();
+});
+
+test('a dig is in the save that a change of size makes', { skip, timeout: 60000 }, async () => {
+  const site = join(root, 'target', 'site-test');
+  execFileSync(join(root, 'scripts', 'page.sh'), [module, site]);
+  const second = spawn('node', [join(root, 'host', 'serve.mjs'), site, String(port + 100)], { stdio: ['ignore', 'pipe', 'inherit'] });
+  await new Promise((resolve) => second.stdout.once('data', resolve));
+  const errors = [];
+  try {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
+    page.on('pageerror', (error) => errors.push(String(error)));
+    await page.goto(`http://127.0.0.1:${port + 100}/?tier=4`);
+    await page.waitForSelector('body.running', { timeout: 30000 });
+    await page.waitForTimeout(1500);
+    await page.mouse.click(640, 400);
+    await page.waitForTimeout(300);
+    await page.keyboard.down('KeyK');
+    await page.waitForTimeout(450);
+    await page.keyboard.up('KeyK');
+    await page.waitForTimeout(400);
+    await page.keyboard.down('KeyE');
+    await page.waitForTimeout(250);
+    await page.keyboard.up('KeyE');
+    await page.waitForTimeout(400);
+    await page.setViewportSize({ width: 1100, height: 720 });
+    await page.waitForTimeout(3000);
+    const sizes = await page.evaluate(() => Object.keys(localStorage)
+      .filter((name) => name.startsWith('rattle-wasm:lanternwold:'))
+      .map((name) => atob(localStorage.getItem(name)).length));
+    assert.deepEqual(sizes, [57]);
+    assert.deepEqual(errors, []);
+    await page.close();
+  } finally {
+    second.kill();
+  }
 });

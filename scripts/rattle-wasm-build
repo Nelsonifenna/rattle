@@ -1,0 +1,20 @@
+#!/bin/bash
+set -euo pipefail
+
+usage='usage: rattle-wasm-build ROOT.rt OUT.wasm (RATTLE_HOME is where the released compiler is, ~/.rattle if unset)'
+root=${1:?$usage}
+output=${2:?$usage}
+here=$(cd "$(dirname "$0")/.." && pwd)
+home=${RATTLE_HOME:-$HOME/.rattle}
+name=$(basename "${root%.*}" | tr -c 'A-Za-z0-9\n' '_')
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
+options=()
+for crate in core os access global alloc heap std; do
+  options+=(--interface "$home/lib/$crate.rti" --codegen-interface "$home/lib/$crate.rtc")
+done
+"$home/bin/rattle" mir --library-crates core,os,access,heap,global,alloc,std --crate-name "$name" \
+  --output "$work/$name.rtm" "${options[@]}" "$root"
+"$here/bin/rattle-wasm" --crate-name "$name" --output "$output" \
+  "$here"/lib/{core,os,access,global,alloc,heap,std}.rtm "$work/$name.rtm"

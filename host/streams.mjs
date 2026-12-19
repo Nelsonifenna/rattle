@@ -59,8 +59,8 @@ export class Streams {
     return BigInt(to);
   }
 
-  pipe() {
-    const pipe = { data: new Uint8Array(0), reader: 1, writer: 1 };
+  pipe(hurried = false) {
+    const pipe = { data: new Uint8Array(0), reader: 1, writer: 1, hurried };
     const reader = this.free(0);
     this.open.set(reader, { kind: 'reader', pipe });
     const writer = this.free(0);
@@ -86,6 +86,12 @@ export class Streams {
     if (chunk.length === 0 && most > 0) return entry.pipe.writer === 0 ? chunk : -EAGAIN;
     if (!keeps) entry.pipe.data = entry.pipe.data.slice(chunk.length);
     return chunk;
+  }
+
+  waits(fd) {
+    const entry = this.open.get(fd);
+    if (!entry) return false;
+    return entry.kind === 'in' || (entry.kind === 'reader' && !entry.pipe.hurried);
   }
 
   describe(fd) {
@@ -191,7 +197,7 @@ export function streamCalls(streams, access, io) {
         return 0n;
       },
       pipe2(pointer, flags) {
-        const [reader, writer] = streams.pipe();
+        const [reader, writer] = streams.pipe((flags & 0o4000n) !== 0n);
         view().setInt32(at(pointer), reader, true);
         view().setInt32(at(pointer) + 4, writer, true);
         if (flags & 0o2000000n) {

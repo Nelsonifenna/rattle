@@ -33,6 +33,13 @@ export RATTLE=$TREE/build/rattle
 scripts/build-with-rattle.sh out        # out/rattle-wasm
 ```
 
+Without a bootstrap, the [released compiler](https://github.com/mikamika06/rattleup) and a checkout of
+upstream's sources do the same: `scripts/stage.sh ~/.rattle work/stage` makes the stage directory from the
+release's library files and compiles the six compiler crates into it, and `RATTLE` is
+`~/.rattle/bin/rattle`. [CONTRIBUTING.md](../CONTRIBUTING.md) has that sequence whole, and
+`scripts/release.sh WORK_DIR OUT_DIR VERSION` packs the tool, the library's MIR and the host into the
+archive of a release, after `scripts/site.sh` has built and checked the game with them.
+
 The script runs `rattle interface`, `rattle codegen-interface` and `rattle object --baseline` on
 `src/main.rs`, then `rattle link --unproved` with the crate's object and the 16 objects of the closure, which
 it finds through the `BUILD.bazel` files in `TREE`. No source of the tool had to change for Rattle.

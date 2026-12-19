@@ -68,6 +68,12 @@ export class Unsupported extends Error {
   }
 }
 
+const STAYS = new Set(['clock_gettime', 'getrandom', 'exit_group', 'exit', 'sched_yield', 'sched_getaffinity', 'getpid',
+  'gettid', 'gettimeofday', 'nanosleep', 'clock_nanosleep']);
+const BY_DESCRIPTOR = new Set(['write', 'read', 'readv', 'writev', 'preadv', 'pwritev', 'pread64', 'pwrite64',
+  'ioctl_tiocgwinsz', 'ioctl_tcgets', 'ioctl_fionread', 'ioctl_fionbio', 'fcntl_getfl', 'lseek', 'fstat', 'ftruncate',
+  'fsync', 'fdatasync', 'getdents64', 'fchdir']);
+
 export function createHost(io, options = {}) {
   let memory = options.memory ?? null;
   const processors = options.spawn ? Math.max(1, Math.min(64, options.processors ?? 1)) : 1;
@@ -292,12 +298,32 @@ export function createHost(io, options = {}) {
     },
   };
 
+  const untouched = (fd) => fd >= 0 && fd <= 2 && options.untouched(fd);
+
+  function stays(name, args) {
+    if (STAYS.has(name)) return true;
+    if (name === 'report') return untouched(2);
+    if (BY_DESCRIPTOR.has(name)) return untouched(Number(BigInt.asIntN(32, args[0])));
+    if (name === 'poll' || name === 'ppoll') {
+      const data = view();
+      for (let index = 0; index < Number(args[1]); index += 1) {
+        const fd = data.getInt32(at(args[0]) + index * 8, true);
+        if (fd >= 0 && !untouched(fd)) return false;
+      }
+      return true;
+    }
+    if (name === 'select' || name === 'pselect6') return args[0] <= 3n && untouched(0) && untouched(1) && untouched(2);
+    return false;
+  }
+
   function imports(module) {
     const table = {};
     for (const entry of WebAssembly.Module.imports(module)) {
       if (entry.module !== 'sys') continue;
       const handler = sys[entry.name];
-      if (handler) {
+      if (handler && options.remote) {
+        table[entry.name] = (...args) => (stays(entry.name, args) ? handler(...args) : options.remote(entry.name, args));
+      } else if (handler) {
         table[entry.name] = handler;
       } else {
         table[entry.name] = () => {
@@ -353,7 +379,7 @@ export function createHost(io, options = {}) {
     writeInputs(instance);
   }
 
-  return { imports, bind, missing, files };
+  return { imports, bind, missing, files, streams, calls: sys };
 }
 
 function stopped(error) {

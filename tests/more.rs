@@ -103,6 +103,60 @@ fn shifts_through_a_funnel() {
 }
 
 #[test]
+fn float_operators() {
+    let unary = |operator: UnaryOp, value: f64| {
+        move |body: &mut BodyBuf| push![body;
+            Statement::Assign(0, Rvalue::Unary(operator, F64, f(value))),
+            Statement::Assign(1, Rvalue::SaturatingCast(F64, U8, l(0))),
+            Statement::Return(l(1)),
+        ]
+    };
+    let binary = |operator: BinaryOp, a: f64, b: f64| {
+        move |body: &mut BodyBuf| push![body;
+            Statement::Assign(0, Rvalue::Binary(operator, F64, f(a), f(b))),
+            Statement::Assign(1, Rvalue::SaturatingCast(F64, U8, l(0))),
+            Statement::Return(l(1)),
+        ]
+    };
+    let is_nan = |value: f64| {
+        move |body: &mut BodyBuf| {
+            body.push(&Statement::Assign(0, Rvalue::Unary(UnaryOp::IsNan, F64, f(value))));
+            let mut yes = BodyBuf::new();
+            let mut no = BodyBuf::new();
+            yes.push(&Statement::Return(c(U8, 1)));
+            no.push(&Statement::Return(c(U8, 2)));
+            body.push_cond(l(0), &mut yes, &mut no);
+            body.push(&Statement::Return(c(U8, 9)));
+        }
+    };
+    let canonical = |bits: u64| {
+        move |body: &mut BodyBuf| push![body;
+            Statement::Assign(0, Rvalue::Unary(UnaryOp::Canonical, F64, c(F64, bits))),
+            Statement::Assign(1, Rvalue::BitCast(F64, U64, l(0))),
+            Statement::Assign(1, Rvalue::Binary(BinaryOp::Shr(Mode::Wrapping), U64, l(1), c(U64, 48))),
+            Statement::Assign(2, Rvalue::TruncatingCast(U64, U8, l(1))),
+            Statement::Return(l(2)),
+        ]
+    };
+    let vars = [F64, U8];
+    check("float_sqrt", &vars, unary(UnaryOp::Sqrt(Mode::Wrapping), 49.0), 7);
+    check("float_abs", &vars, unary(UnaryOp::Abs(Mode::Wrapping), -12.5), 12);
+    check("float_min", &vars, binary(BinaryOp::Min(Mode::Wrapping), 3.0, 8.0), 3);
+    check("float_min_nan", &vars, binary(BinaryOp::Min(Mode::Wrapping), f64::NAN, 5.0), 5);
+    check("float_min_other_nan", &vars, binary(BinaryOp::Min(Mode::Wrapping), 5.0, f64::NAN), 5);
+    check("float_max", &vars, binary(BinaryOp::Max(Mode::Wrapping), 3.0, 8.0), 8);
+    check("float_max_nan", &vars, binary(BinaryOp::Max(Mode::Wrapping), 5.0, f64::NAN), 5);
+    check("float_minimum", &vars, binary(BinaryOp::Minimum(Mode::Wrapping), 9.0, 2.0), 2);
+    check("float_minimum_nan", &vars, binary(BinaryOp::Minimum(Mode::Wrapping), f64::NAN, 5.0), 0);
+    check("float_maximum", &vars, binary(BinaryOp::Maximum(Mode::Wrapping), 2.0, 9.0), 9);
+    check("float_maximum_nan", &vars, binary(BinaryOp::Maximum(Mode::Wrapping), 5.0, f64::NAN), 0);
+    check("float_is_nan", &[Ty::Bool], is_nan(f64::NAN), 1);
+    check("float_is_not_nan", &[Ty::Bool], is_nan(1.5), 2);
+    check("float_canonical", &[F64, U64, U8], canonical(0xfff0_0000_0000_0123), 0xf8);
+    check("float_canonical_number", &[F64, U64, U8], canonical(6.0f64.to_bits()), 0x18);
+}
+
+#[test]
 fn rounds_floats() {
     let whole = |value: f64, rounding: Rounding| {
         move |body: &mut BodyBuf| push![body;

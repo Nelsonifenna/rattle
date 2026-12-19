@@ -22,3 +22,14 @@ Followed, without copied text
     statement-by-statement shape follows the description of upstream's baseline generator
     (compiler/backend/codegen/baseline), and the meaning of each MIR construct was read from
     upstream's interpreter (compiler/interpreter). docs/DESIGN.md lists what was followed.
+
+In a release archive
+
+  bin/rattle-wasm
+    src/ compiled by the Rattle compiler and linked with objects of Rattle's library and of its
+    compiler crates base, limits, encoding, mir, layout and file_header.
+  lib/*.rtm
+    The MIR that the Rattle compiler writes for Rattle's library.
+  notices/rattle
+    Rattle's license and notices for that compiler and library, copied unchanged from the release
+    of the compiler that BUILD-INFO names.
