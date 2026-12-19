@@ -1,14 +1,27 @@
 #!/usr/bin/env node
-import { readFileSync, readSync, writeSync } from 'node:fs';
-import { randomFillSync } from 'node:crypto';
+import { readFileSync, readSync, writeFileSync, writeSync } from 'node:fs';
+import { createHash, randomFillSync } from 'node:crypto';
 import { createHost, run } from './host.mjs';
 
 const words = process.argv.slice(2);
-const noWait = words[0] === '--nowait';
-if (noWait) words.shift();
+let noWait = false;
+let listing = null;
+const folders = [];
+const given = {};
+while (words.length > 0 && words[0].startsWith('--')) {
+  const option = words.shift();
+  if (option === '--nowait') noWait = true;
+  else if (option === '--dir') folders.push(words.shift());
+  else if (option === '--file') {
+    const [name, from] = words.shift().split('=');
+    given[name] = readFileSync(from);
+  }
+  else if (option === '--files') listing = words.shift();
+  else words.length = 0;
+}
 const path = words[0];
 if (!path) {
-  process.stderr.write('usage: node host/node.mjs [--nowait] program.wasm [argument...]\n');
+  process.stderr.write('usage: node host/node.mjs [--nowait] [--dir FOLDER]... [--file NAME=PATH]... [--files LIST] program.wasm [argument...]\n');
   process.exit(2);
 }
 
@@ -84,11 +97,17 @@ const io = {
 };
 
 const module = new WebAssembly.Module(readFileSync(path));
-const host = createHost(io, { args: words, env: process.env, stdin: noWait ? 'nowait' : 'block' });
+const host = createHost(io, { args: words, env: process.env, stdin: noWait ? 'nowait' : 'block', folders, files: given });
 const instance = new WebAssembly.Instance(module, host.imports(module));
 const outcome = run(instance, host);
 if (outcome.reason !== 'returned' && outcome.reason !== 'exit') {
   process.stderr.write(`rattle-wasm: ${outcome.reason}\n`);
   if (outcome.error && process.env.RATTLE_WASM_STACK) process.stderr.write(`${outcome.error.stack}\n`);
+}
+if (listing) {
+  const lines = [...host.files.files.entries()]
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(([name, bytes]) => `${name}\t${bytes.length}\t${createHash('sha256').update(bytes).digest('hex')}\n`);
+  writeFileSync(listing, lines.join(''));
 }
 process.exitCode = outcome.status;

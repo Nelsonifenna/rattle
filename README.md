@@ -12,9 +12,11 @@ the compiler that upstream's `bootstrap.sh` builds from the release of 17 Decemb
 - Ten programs written for this purpose (`tests/rattle/`: integers, 128-bit integers, floats, aggregates,
   passing aggregates to functions, dispatch, collections, statics, a panic, a stack overflow) agree with
   the interpreter.
-- Of the 58 folders of upstream's `tests/programs`, 16 agree with the interpreter; 9 use threads and
-  abort, because no thread starts; 4 need files; 2 stop at a coroutine; 27 are not built by the script
-  here (they have several crates or no root file where it looks).
+- Of the 122 programs in upstream's `tests/programs`, 74 agree with the interpreter and 5 more, which the
+  interpreter does not run, give the status and output that their `BUILD.bazel` declares; 28 start
+  threads and abort, because no thread starts; 4 stop at a coroutine; 1 calls C; 4 need a network or a
+  signal; 2 make raw system calls that the host lacks; 4 have no test upstream because they write files,
+  and 3 of those pass the checks of `scripts/files.sh` on files in the host's memory.
 - A game of about 6,200 lines in four crates,
   [lanternwold](https://github.com/mikamika06/lanternwold), compiles unchanged and prints the frame hash
   that its repository pins (`frames 449 combined 7d14545183a052c7`); in single-thread mode it draws to
@@ -32,9 +34,9 @@ in `.github/workflows/pages.yml` runs it on each push. Open tasks:
 
 What does not work: threads, sockets, coroutines, foreign functions, and the constructs marked "trap"
 below. Files exist only in the host's memory: the game's save uses them, and upstream's file programs
-have not been run against them yet. The generator does little optimization of its own: after `wasm-opt -O3` the game renders a frame about
-three times slower than with upstream's optimized x86-64 code and about nine times faster than with its
-baseline code ([docs/TESTING.md](docs/TESTING.md)). Nothing here is proved.
+pass the checks of `scripts/files.sh` against them. The generator does little optimization of its own:
+after `wasm-opt -O3` the game renders a frame about three times slower than with upstream's optimized
+x86-64 code and about nine times faster than with its baseline code ([docs/TESTING.md](docs/TESTING.md)).
 
 **Proofs.** This backend is not verified. It does not need to be: Rattle's proofs of a program's contracts
 and memory safety are stated over MIR and remain true of the program; what a new backend lacks is the
@@ -81,13 +83,17 @@ that Rattle compiled and whose output and exit status equal the interpreter's; t
 | SIMD: `LaneIndices`, `Fold`, `GetLane`, `SetLane`, the shuffles, `ToBools`, masked loads and stores | written | yes | no |
 | SIMD: `Gather`, `Scatter`, `Reinterpret` | written | no | no |
 | SIMD: the SHA-256 operations | trap | yes | no |
-| Coroutines (`Entry::Resume`) | trap | no | two programs stop at the trap |
+| Coroutines (`Entry::Resume`) | trap | no | four programs stop at the trap |
 | Foreign functions (`IndirectC`, `CFunctionPointer`) | trap | no | no |
 
-The JS host provides `write`, `read`, `report`, `clock_gettime`, `nanosleep`, `clock_nanosleep`, `poll`,
-`ppoll`, `getrandom`, `exit_group`, `exit`, `ioctl_tiocgwinsz`, `ioctl_tcgets`, `ioctl_fionread`,
-`ioctl_fionbio`, `fcntl_getfl`, `sched_yield`, `sched_getaffinity` (one processor), `getpid` and `gettid`. Any other system call that a program
-imports returns `-ENOSYS` and is named once on standard error. Files and sockets are not provided.
+The JS host provides `write`, `read`, `readv`, `writev`, `preadv`, `pwritev`, `report`, `clock_gettime`,
+`nanosleep`, `clock_nanosleep`, `poll`, `ppoll`, `getrandom`, `exit_group`, `exit`, `ioctl_tiocgwinsz`,
+`ioctl_tcgets`, `ioctl_fionread`, `ioctl_fionbio`, `fcntl_getfl`, `sched_yield`, `sched_getaffinity` (one
+processor), `getpid` and `gettid`, and over files in its own memory `open`, `openat`, `close`, `lseek`,
+`pread64`, `pwrite64`, `ftruncate`, `fsync`, `fdatasync`, `fstat`, `newfstatat`, `statx`, `mkdir`,
+`mkdirat`, `unlink`, `unlinkat`, `rename`, `renameat` and `renameat2`. Any other system call that a
+program imports returns `-ENOSYS` and is named once on standard error. Sockets, pipes and the files of
+the machine are not provided.
 
 ## Build and try
 

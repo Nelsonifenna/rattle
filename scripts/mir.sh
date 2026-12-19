@@ -8,7 +8,7 @@ mkdir -p "$out"
 
 library=(library/core library/os library/access library/global library/alloc library/heap library/std)
 
-if [ "$what" = library ]; then
+if [ "$what" = library ] && [ $# -eq 2 ]; then
   for crate in "${library[@]}"; do
     name=$(crate_name "$crate")
     options=()

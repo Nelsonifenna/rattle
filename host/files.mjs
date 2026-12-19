@@ -46,6 +46,12 @@ export class Files {
     for (let count = 1; count < parts.length; count += 1) this.folders.add(parts.slice(0, count).join('/'));
   }
 
+  addFolder(path) {
+    const name = clean(path);
+    this.addParents(name);
+    this.folders.add(name);
+  }
+
   inode(name) {
     if (!this.inodes.has(name)) this.inodes.set(name, this.inodes.size + 2);
     return this.inodes.get(name);

@@ -32,15 +32,23 @@ exists; [BUILDING.md](BUILDING.md) says how to make it.
 Upstream's interpreter (`rattle interpret`) reads the same MIR files as this tool and is the definition of
 what a program does. `scripts/differential.sh WORK PROGRAM_DIR...` does this for each program:
 
-1. Writes MIR for the library crates once, and for the program, with `rattle mir`.
-2. Runs `rattle interpret` on those files, keeping standard output and the outcome.
-3. Runs `rattle-wasm` on the same files, then `node host/node.mjs` with an empty standard input.
-4. Compares standard output byte for byte, and the status: the value that `main` returns, or 132 for an
+1. Finds the programs of the folder: a root file in the folder itself or in its `src/`, and every
+   `src/main.rt` further down. A program in a subfolder is named with dots, `allowing.fallible` for
+   `allowing/fallible/src/main.rt`.
+2. Writes MIR for the library crates once, and with `rattle mir` for the program and for each crate that
+   its `BUILD.bazel` lists as a dependency, in order.
+3. Runs `rattle interpret` on those files, keeping standard output and the outcome.
+4. Runs `rattle-wasm` on the same files, then `node host/node.mjs` with an empty standard input.
+5. Compares standard output byte for byte, and the status: the value that `main` returns, or 132 for an
    abort.
+6. If the interpreter gives no outcome (it has no files and makes no raw system calls), runs the module
+   as the program's `program_test` in `BUILD.bazel` says, with its `input` and `arguments`, and compares
+   with the `status` and `output` declared there. Tests that ask for environment variables, a signal, a
+   limit or a network are not run.
 
-It prints one line for each program: `same`, `differs`, `trapped: REASON` (the program ran into a statement
-that was compiled to a trap), `did not compile: REASON`, `no MIR: REASON` or `no root file`. It also merges
-the census of the programs that came out the same into `WORK/census.tsv`.
+It prints one line for each program: `same`, `as declared`, `differs`, `trapped: REASON` (the program ran
+into a statement that was compiled to a trap), `did not compile: REASON`, `no MIR: REASON` or
+`no root file`. It also merges the census of the programs that came out the same into `WORK/census.tsv`.
 
 ```
 export TREE=... STAGE=... RATTLE=... TOOL=out/rattle-wasm       # as in BUILDING.md
@@ -49,23 +57,38 @@ scripts/differential.sh work/programs $TREE/tests/programs/*/
 scripts/differential.sh work/own tests/rattle/*/
 ```
 
-Results on 19 December 2026, at the commit that moved small aggregates to locals; the three runs take 40 seconds:
+Results on 19 December 2026, at the commit that taught the script folders with several crates; the three
+runs take 95 seconds:
 
 | Programs | Same | Not the same |
 |---|---|---|
 | upstream's `tests/first_programs` | 26 of 26, six of them ending in a panic; each also equals its `expected.txt` | none |
 | `tests/rattle` | 10 of 10, one ending in a panic and one in a stack overflow | none |
-| upstream's `tests/programs` | 16 of 58: `allowing`, `asm_identity`, `assembly`, `cat`, `ended`, `head`, `hello`, `importing`, `linear`, `macros`, `operations`, `reports`, `showing`, `steps`, `text`, `triples` | 42, listed below |
+| upstream's `tests/programs`, 122 programs in 57 folders (`by_hand` holds only libraries) | 74 same as the interpreter, 5 as declared in `BUILD.bazel` | 43, listed below |
 
-The 42 of `tests/programs`:
+The 74: `allocator.app`, `allocator.dyn_app`, `allowing`, `allowing.fallible`, `allowing.frugal`, `allowing.growing`, `allowing.jumping`, `allowing.listed`, `allowing.logs`, `allowing.machine_code`, `allowing.marked`, `allowing.reading`, `allowing.system`, `asm_identity`, `assembly`, `assembly.avx512`, `assembly.avx512_copies`, `assembly.avx512_instructions`, `assembly.floats`, `assembly.fma`, `assembly.instructions`, `assembly.structs`, `bare`, `boxes`, `cat`, `cp.named`, `destructors.late`, `ended`, `families.app`, `feeding.app`, `head`, `hello`, `impl_trait.game`, `impl_trait.plumber`, `importing`, `inputs.echo`, `inputs.variable`, `keyed.app`, `keyed.bank`, `lending.reader`, `levels.app`, `levels.assembly`, `levels.claim`, `levels.instances`, `levels.linked`, `levels.printing`, `levels.specs`, `linear`, `linear.emptied`, `macros`, `operations`, `orders.app`, `orders.rivals`, `owner.app`, `quadratic`, `quadratic.solve`, `reports`, `reports.never`, `set.app`, `shapes.app`, `showing`, `steps`, `steps.gauges`, `steps.natives`, `steps.payloads`, `steps.twins`, `text`, `triples`, `triples.closure_specs`, `triples.marks.conditions`, `triples.marks`, `triples.reports`, `vec.app`, `writers`.
+
+The 5 that the interpreter does not run and that give the status and output of their `program_test`:
+`allowing.library`, `cat.vectored`, `cp`, `linux.exists`, `orders.scalars`.
+
+The 43 others of `tests/programs`:
 
 | Outcome | Programs | Why |
 |---|---|---|
-| aborts where the interpreter returns | `cells`, `counter`, `dekker`, `endless`, `forks`, `local`, `migrating`, `printers`, `tied` | They start threads. `Spawn` answers that no thread started, and the library aborts |
-| the host has no such system call | `cp`, `reopen`, `replace`, `save` | They open files. The interpreter cannot run them either |
-| trapped | `blocks`, `cancel` | Coroutines |
-| no MIR | `assuming`, `bare`, `boxes`, `chosen`, `noting`, `quadratic`, `writers` | They use a second crate that the script does not build |
-| no root file | `allocator`, `by_hand`, `destructors`, `families`, `feeding`, `impl_trait`, `inputs`, `keyed`, `later`, `lending`, `levels`, `linux`, `mutex`, `orders`, `owner`, `queue`, `separate`, `set`, `shapes`, `vec` | The folder holds several programs or variants, and the script looks for one root |
+| aborts where the interpreter returns | `cells`, `chosen`, `counter`, `dekker`, `destructors.branch`, `destructors.cache`, `destructors.chain`, `destructors.counted`, `destructors.detached`, `destructors.diamond.top`, `destructors.initial`, `destructors.layers.app`, `destructors.layouts`, `destructors.merging`, `destructors.nested`, `destructors.uses.buffer`, `endless`, `forks`, `keyed.counting`, `keyed.in_order`, `keyed.oneshot`, `local`, `migrating`, `mutex`, `noting`, `printers`, `queue.app`, `tied` | They start threads. `Spawn` answers that no thread started, and the library aborts |
+| trapped | `blocks`, `cancel`, `later.app`, `separate.c` | Coroutines |
+| trapped | `assuming` | It calls a function written in C |
+| not run | `linux.options`, `linux.signals`, `linux.sockets`, `linux.tcp` | Their tests need a network or a signal |
+| differs from its `BUILD.bazel` | `linux.others`, `linux.unclaimed` | Raw system calls that the host lacks: `pipe`, `fcntl` to duplicate a descriptor, `fstat` of standard output |
+| no test upstream | `reopen`, `replace`, `replace.durable`, `save` | They write files in their working directory, so upstream runs none of them. `scripts/files.sh` below checks the last three; `reopen` starts a thread |
+
+`scripts/files.sh WORK`, run after the script above has built the programs in `WORK`, gives the file
+programs files in the host's memory and checks what they leave (`node host/node.mjs --file NAME=PATH` puts
+a file there, `--files LIST` writes the name, size and SHA-256 of each file at the end). Seven checks pass:
+`cp` and `cp.named` copy a file of 3,000 lines over one of 4,000, as upstream's `copies.sh` does; `cp` fails
+with status 1 when `in` is missing; `save` writes its input to `out`; `replace` leaves `out` with one byte
+and no `new`; `replace.durable` leaves `out` with 4,096 zeros; `cat.vectored` copies 4,000 lines through
+`readv` and `writev`.
 
 One bug of the generator was found by a program and fixed with a test: `tests/rattle/integers` showed that
 a saturating product of signed 64-bit integers was refused. Upstream's programs found none. Before any
@@ -79,7 +102,7 @@ What these runs do not cover:
   interpreter would be upstream's business.
 - No program here reads arguments, the environment, the clock or random bytes, since the interpreter's
   answers to those cannot be compared. The game reads all but random bytes.
-- [census.tsv](census.tsv) lists what was lowered in the 53 programs that ran right (52 here and the game):
+- [census.tsv](census.tsv) lists what was lowered in the 111 programs that came out the same (110 here and the game):
   construct, times lowered, number of programs. A construct that is not in it has been run only by the
   host tests, with the generator built by cargo.
 

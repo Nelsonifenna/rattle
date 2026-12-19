@@ -44,6 +44,22 @@ export function createHost(io, options = {}) {
   const view = () => new DataView(memory.buffer);
   const at = (pointer) => Number(pointer & 0xffffffffn);
   const files = new Files(options.files ?? {}, options.onFile ?? (() => {}));
+  for (const folder of options.folders ?? []) files.addFolder(folder);
+
+  function vectored(buffers, count, move) {
+    let total = 0n;
+    for (let index = 0; index < Number(count); index += 1) {
+      const entry = at(buffers) + index * 16;
+      const pointer = view().getBigUint64(entry, true);
+      const size = view().getBigUint64(entry + 8, true);
+      if (size === 0n) continue;
+      const moved = move(pointer, size);
+      if (moved < 0n) return total > 0n ? total : moved;
+      total += moved;
+      if (moved < size) break;
+    }
+    return total;
+  }
 
   const sys = {
     write(fd, pointer, size) {
@@ -67,6 +83,31 @@ export function createHost(io, options = {}) {
       if (got === null) return noWait ? 0n : -EAGAIN;
       bytes(pointer, BigInt(got.length)).set(got);
       return BigInt(got.length);
+    },
+    readv(fd, buffers, count) {
+      return vectored(buffers, count, (pointer, size) => sys.read(fd, pointer, size));
+    },
+    writev(fd, buffers, count) {
+      return vectored(buffers, count, (pointer, size) => sys.write(fd, pointer, size));
+    },
+    preadv(fd, buffers, count, offset) {
+      let position = offset;
+      return vectored(buffers, count, (pointer, size) => {
+        const moved = sys.pread64(fd, pointer, size, position);
+        if (moved > 0n) position += moved;
+        return moved;
+      });
+    },
+    pwritev(fd, buffers, count, offset) {
+      let position = offset;
+      return vectored(buffers, count, (pointer, size) => {
+        const moved = sys.pwrite64(fd, pointer, size, position);
+        if (moved > 0n) position += moved;
+        return moved;
+      });
+    },
+    open(path, flags, mode, size) {
+      return sys.openat(0xffffff9cn, path, flags, mode, size);
     },
     clock_gettime(clock, pointer) {
       const nanos = Number(clock) === 0 ? io.realtime() : io.monotonic();
