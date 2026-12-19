@@ -205,7 +205,7 @@ Rattle doesn't check for overflows or out of bounds indices at run time. Instead
 | `a << n`, `a >> n` | `n` isn't negative and is less than the number of bits in `a`. |
 | `a[i]` | `i` is in bounds. |
 | `&a[i..j]` | The range is in bounds and, for strings, falls on character boundaries. |
-| `n as u8` | The number fits. A `usize` may have 32 bits, unless the crate has `#![targets("x86_64-linux")]`. |
+| `n as u8` | The number fits. A `usize` may have 32 bits, unless the crate has `#![targets("x86_64-linux")]` or `#![targets("wasm64-wasi")]`. |
 | Arithmetic on `f32` or `f64` | The result isn't NaN. |
 
 Use methods like `wrapping_add` if you want wrapping, and `std::num::MaybeNan<f64>` if you want to allow NaNs. Only the operators and `f64::sqrt` rule out NaNs, so methods like `mul_add` and `hypot` can still produce one in a verified program.

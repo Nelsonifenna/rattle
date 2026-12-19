@@ -27,7 +27,7 @@ const EARLY_INVARIANT: &str = "  -- a join or a loop's head can't leave this inv
 ";
 
 const NARROW_WORDS: &str =
-    "  -- a `usize` may have 32 bits here, unless the crate has #![targets(\"x86_64-linux\")]\n";
+    "  -- a `usize` may have 32 bits here, unless the crate lists only 64-bit targets, as #![targets(\"x86_64-linux\")] and #![targets(\"wasm64-wasi\")] do\n";
 
 const INFIX: [(&str, &str); 23] = [
     ("Either", "⊎"),

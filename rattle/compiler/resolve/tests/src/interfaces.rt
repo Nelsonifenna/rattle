@@ -3,7 +3,7 @@
 
 use crate::fixture::{accepted, core, core_with, id, resolve};
 use expecting::ExpectInItems;
-use resolve::{Error, Interface, Loaded};
+use resolve::{BuildTarget, Error, Interface, Loaded};
 
 fn library(text: &str) -> Interface {
     interface_of("a", text)
@@ -23,6 +23,16 @@ fn above(a: &str, krate: &str, text: &str) -> Interface {
 #[test]
 fn an_interface_reads_back() {
     assert!(Interface::from_bytes(core().to_bytes()).is_ok_and(|it| it.is_same(&core())));
+}
+
+#[test]
+fn a_wasm_target_reads_back() {
+    let definitions = accepted("a", "#![targets(\"wasm64-wasi\")]", &[]);
+    let made = Interface::new(&definitions, &pool::Pool::new(1));
+    assert_eq!(made.targets(), &[BuildTarget::Wasm64Wasi]);
+    let read = Interface::from_bytes(made.to_bytes()).expect("it reads back");
+    assert_eq!(read.targets(), &[BuildTarget::Wasm64Wasi]);
+    assert!(read.is_same(&made));
 }
 
 #[test]

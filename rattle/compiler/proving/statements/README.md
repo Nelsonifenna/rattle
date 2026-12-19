@@ -461,7 +461,7 @@ A clause names one as it is written. It sees an `ℤ` for a signed one, a `Bool`
 
 ## A `usize`'s width
 
-Every contract and goal takes a `ThisTarget` as an instance, so a proof can't assume which it is. A function still assumes 64 bits if it has such a constant or atomic, or its crate has `#![targets("x86_64-linux")]`. Its whole crate's theorem then does too, as `core`'s does today. Statics' first values and MIR's types are checked for just the build's target. A proof or a spec that cites a contract or a goal starts with:
+Every contract and goal takes a `ThisTarget` as an instance, so a proof can't assume which it is. A function still assumes 64 bits if it has such a constant or atomic, or its crate lists only 64-bit targets, as `#![targets("x86_64-linux")]` and `#![targets("wasm64-wasi")]` do. Its whole crate's theorem then does too, as `core`'s does today. Statics' first values and MIR's types are checked for just the build's target. A proof or a spec that cites a contract or a goal starts with:
 
 ```
 from RattleGenerated.Prelude use ThisTarget

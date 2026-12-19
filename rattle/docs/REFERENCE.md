@@ -41,7 +41,7 @@ Such a library can't share a name with one that our logic uses, which [`bazel/BU
 
 A build proves a crate afresh after any edit. While you work on a large one, `bazel run //PACKAGE:NAME.dev` rechecks only what changed. It gives no verdict. Add `-- --only PREFIX` to check just some functions, and run `NAME.tests.dev` for its tests.
 
-A crate's root may list the targets that it supports, as in `#![targets("x86_64-linux")]`, and each of its dependencies has to support those too. That is the only target so far. Without the line a crate still builds for it, but its goals have to hold for a 32-bit `usize` too.
+A crate's root may list the targets that it supports, as in `#![targets("x86_64-linux")]` or `#![targets("wasm64-wasi")]`, and each of its dependencies has to support those too. The two targets so far are `x86_64-linux` and `wasm64-wasi`. Only `x86_64-linux` has a code generator so far, so a crate that lists only `wasm64-wasi` stops at `UnsupportedTarget`. Without the line a crate builds for `x86_64-linux`, the default target, but its goals have to hold for a 32-bit `usize` too.
 
 A constant or a static that calls the library, such as `AtomicUsize::new(0)` or `size_of`, needs `const_eval = True` in its crate's rule. So does a `thread_local!`.
 

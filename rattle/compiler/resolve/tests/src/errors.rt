@@ -382,6 +382,22 @@ fn editions_and_targets() {
     let linux = "#![edition = \"2026\"] #![targets(\"x86_64-linux\")]";
     assert!(resolve("app", linux, &[core()]).1.is_empty());
 
+    let wasm = "#![targets(\"wasm64-wasi\")]";
+    assert_eq!(
+        resolve("app", wasm, &[core()]).1.first().map(|it| &it.error),
+        Some(&Error::DependencyLacksTarget(BuildTarget::Wasm64Wasi))
+    );
+    let only_wasm = {
+        let definitions = accepted("dep", wasm, &[]);
+        Interface::new(&definitions, &pool::Pool::new(1))
+    };
+    assert!(resolve("app", wasm, &[only_wasm]).1.is_empty());
+    let both = "#![targets(\"x86_64-linux\", \"wasm64-wasi\")]";
+    let both_definitions = accepted("dep", both, &[]);
+    let both_dep = Interface::new(&both_definitions, &pool::Pool::new(1));
+    assert!(resolve("app", both, &[both_dep]).1.is_empty());
+    assert_eq!(BuildTarget::Wasm64Wasi.name(), "wasm64-wasi");
+
     let (nowhere, _errors) = resolve("nowhere", "#![targets()]", &[core()]);
     let below = [core(), Interface::new(&nowhere, &pool::Pool::new(1))];
     assert!(resolve("app", "#![targets()]", &below).1.is_empty());
