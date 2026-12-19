@@ -10,8 +10,9 @@ const size = (process.argv.find((word) => word.startsWith('--size=')) ?? '--size
 const frames = (process.argv.find((word) => word.startsWith('--frames=')) ?? '--frames=120').slice(9);
 const rounds = Number((process.argv.find((word) => word.startsWith('--rounds=')) ?? '--rounds=3').slice(9));
 const threads = (process.argv.find((word) => word.startsWith('--threads=')) ?? '--threads=1').slice(10).split(',');
+const extra = (process.argv.find((word) => word.startsWith('--extra=')) ?? '--extra=').slice(8).split(' ').filter(Boolean);
 if (modules.length === 0) {
-  console.error('usage: node tests/browser/bench.mjs [--size=WxH] [--frames=N] [--rounds=N] [--threads=N,N...] MODULE.wasm...');
+  console.error('usage: node tests/browser/bench.mjs [--size=WxH] [--frames=N] [--rounds=N] [--threads=N,N...] [--extra="OPTION ..."] MODULE.wasm...');
   process.exit(2);
 }
 
@@ -51,7 +52,7 @@ for (const [index, module] of modules.entries()) {
   const name = `m${index}.wasm`;
   copyFileSync(module, join(root, 'target', 'bench', name));
   for (const count of threads) {
-  const args = ['lanternwold', '--bench', frames, '--script', 'reel', '--size', size, '--threads', count, '--samples', '1'];
+  const args = ['lanternwold', '--bench', frames, '--script', 'reel', '--size', size, '--threads', count, '--samples', '1', ...extra];
   const means = [];
   let hash = '';
   for (let round = 0; round < rounds; round += 1) {

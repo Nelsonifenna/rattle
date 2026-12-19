@@ -26,6 +26,7 @@ pub const IMPORT_ABORT: u32 = 0;
 pub const IMPORT_TRAP: u32 = 1;
 pub const IMPORT_REMAINDER: u32 = 2;
 pub const FIXED_IMPORTS: u32 = 3;
+pub const COPY_INLINE: u64 = 32;
 
 pub const GLOBAL_SP: u32 = 0;
 pub const GLOBAL_HEAP: u32 = 1;
@@ -514,6 +515,34 @@ impl<'p> Compiler<'p> {
             let from_offset = self.push_base(from);
             self.f.code.memory(load, from_offset);
             self.f.code.memory(store, to_offset);
+            return;
+        }
+        if size <= COPY_INLINE {
+            let mut pieces: Vec<(u32, u8)> = Vec::new();
+            let mut at = 0u32;
+            let mut left = size as u32;
+            while left > 0 {
+                let (width, load, store) = if left >= 8 {
+                    (8, op::I64_LOAD, op::I64_STORE)
+                } else if left >= 4 {
+                    (4, op::I32_LOAD, op::I32_STORE)
+                } else if left >= 2 {
+                    (2, op::I32_LOAD16_U, op::I32_STORE16)
+                } else {
+                    (1, op::I32_LOAD8_U, op::I32_STORE8)
+                };
+                let to_offset = self.push_base(to);
+                let from_offset = self.push_base(from);
+                self.f.code.memory(load, from_offset + at);
+                pieces.push((to_offset + at, store));
+                at += width;
+                left -= width;
+            }
+            let mut n = pieces.len();
+            while n > 0 {
+                n -= 1;
+                self.f.code.memory(pieces[n].1, pieces[n].0);
+            }
             return;
         }
         self.push_address(to);

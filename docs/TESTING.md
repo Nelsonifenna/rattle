@@ -177,29 +177,139 @@ rendering, hashing, formatting and allocation, and no file or clock takes part i
 
 ## Optimized modules and speed
 
-The generator does little optimization: small structs live in locals, every other aggregate goes through
-the frame in linear memory, nothing is inlined, and each generic function is copied as written.
-`scripts/optimize.sh IN.wasm OUT.wasm [LEVEL]` runs Binaryen's `wasm-opt` (default `-O2`) with the features
-the modules use (bulk memory, threads, saturating float-to-integer, sign extension, multi-value).
+The generator does little optimization: small structs live in locals, a copy of at most 32 bytes is loads
+and stores, every other aggregate goes through the frame in linear memory, nothing is inlined, and each
+generic function is copied as written. `scripts/optimize.sh IN.wasm OUT.wasm [LEVEL] [WASM_OPT_OPTION]...`
+runs Binaryen's `wasm-opt` (default `-O2`) with the features the modules use (bulk memory, threads,
+saturating float-to-integer, sign extension, multi-value). The page's module is made with
+`-O3 --always-inline-max-function-size=60` (`scripts/pins.sh`).
 
-What was run, with `wasm-opt` version 134:
+What was run, with `wasm-opt` version 134 and those options:
 
-- The 325 modules that `cargo test` leaves in `target/cases/`: at `-O3` each exits with the same status and
-  prints the same as the original, and together they shrink from 518 KB to 124 KB.
+- The 333 modules that `cargo test` leaves in `target/cases/`: each exits with the same status and prints
+  the same as the original, and together they shrink from 537 KB to 135 KB.
 - The 266 modules of the three runs above, of `tests/arrays` and of `tests/language` that agree with the
-  interpreter: the same holds, and they shrink from 21.4 MB to 9.1 MB.
-- The game: 656 KB becomes 276 KB at `-O3`, and both print the pinned
+  interpreter: the same holds, and they shrink from 21.7 MB to 12.4 MB.
+- The game: 676 KB becomes 384 KB (150 KB after gzip), and both print the pinned
   `frames 449 combined 7d14545183a052c7`.
 
-The game's own benchmark, `--bench 120 --script reel --size 160x90 --threads 1 --samples 1`, on one machine
-(AMD EPYC 7B13, Node 22.12, other work running on it), mean time to render a frame:
+### The game's frame time
+
+The game's own benchmark, `--bench N --script reel --size WxH --threads T --samples 1`, mean time to render
+a frame in milliseconds, best of three runs, for 1, 2, 4 and 8 threads. "Before" is the module the page
+had until 19 December in the afternoon (game `69f882f`, `wasm-opt -O3`), "now" is the module of
+`scripts/site.sh` (game `2547ba5`). Both print the same hashes.
+
+On a rented machine (Intel Core Ultra 9 285K, 24 cores, Node 22.12):
+
+| Build | 160x90: 1 | 2 | 4 | 8 | 640x360: 1 | 2 | 4 | 8 |
+|---|---|---|---|---|---|---|---|---|
+| module before | 4.69 | 3.43 | 2.45 | 1.72 | 72.0 | 38.3 | 20.8 | 15.2 |
+| module now | 3.24 | 2.46 | 1.58 | 1.05 | 48.8 | 26.4 | 14.5 | 9.1 |
+| module now, as emitted | 6.89 | | | | | | | |
+| upstream's x86-64 backend, `-O3 --whole-program`, game `69f882f` | 2.23 | 1.66 | 0.85 | 0.48 | 34.2 | 23.4 | 12.2 | 6.6 |
+| the same, game `2547ba5` | 2.10 | 1.52 | 0.82 | 0.49 | 30.7 | 21.6 | 11.2 | 6.0 |
+| rustc 1.100 release, game `2547ba5` | 1.87 | 1.43 | 0.76 | 0.49 | 28.5 | 20.0 | 10.3 | 5.6 |
+
+The x86-64 executable of upstream's backend is the one that the game's `scripts/prove.sh` builds from the
+released toolchain. On one thread the module is now 1.5 to 1.6 times slower than it. The same game built
+by rustc for `wasm32-wasip1` and run in the same Node takes 2.73 ms at 160x90 on one thread, so about a
+sixth of the module's time is still the generator's; the rest of the distance to native code is the
+engine's.
+
+In Chrome 159 on an Apple M4 Max laptop with other work running (`tests/browser/bench.mjs`):
+
+| Module | 320x180: 1 | 2 | 4 | 8 | 640x360: 1 | 2 | 4 | 8 |
+|---|---|---|---|---|---|---|---|---|
+| before | 28.4 | 15.1 | 8.8 | 6.3 | 123.2 | 61.0 | 33.5 | 21.5 |
+| now | 15.2 | 8.1 | 4.9 | 3.7 | 59.0 | 32.3 | 18.0 | 11.5 |
+
+What made the difference, measured one step at a time at 320x180 on one thread:
+
+- Wider inlining in `wasm-opt` (`--always-inline-max-function-size=60`). In Chrome it took 29 percent off
+  the old module's frame, in Node on x86-64 15 percent. A limit of 30 gives less, and 90, 120 and 250 give
+  nothing more; `-O4`, `--partial-inlining-ifs` and keeping the panic functions out of line changed nothing.
+- Copies of at most 32 bytes as loads and stores in the generator: 3 percent in Node.
+- Three changes in the game, each with the same pixels: a ray that climbs above every block of the chunks
+  around it stops there (a quarter of the chunk jumps of a frame with half sky), the jump from chunk to
+  chunk does less arithmetic, and the light at a corner reads its eight neighbours from one chunk when
+  they are in one. Together 6 to 15 percent in Node, depending on the view; rustc's native build gained 10
+  to 17 percent from them.
+- All of it together: 30 percent in Node on x86-64 on three still views (17.7, 17.2 and 14.0 ms became
+  12.4, 11.3 and 10.0), and about half in Chrome on the laptop.
+- The render threads take bands of rows from one list, where each had a fixed share of the picture and
+  the frame waited for the slowest core. On the laptop under Node, eight threads went from 7.2 and 7.6 ms
+  in two runs to 6.0 and 6.4 at 320x180; on the rented machine nothing changed.
+- The game writes a raw frame in place. A played frame at 640x360 on eight threads, with the write of the
+  frame, went from 12.7 ms to 10.3 on the rented machine.
+
+A profile of the old module at 320x180 on one thread, for a view with half sky, by turning parts off:
+shadows 19 percent of the frame, the light at corners 12, clouds 4, reflections 3, the HUD 1; with those
+four effects off, 67 percent remained for the first ray of each pixel, its shading and the sky. By function,
+`march` (the walk of a ray through the blocks) had 45 percent on the laptop and 29 on x86-64. The hand-off
+between threads costs 0.1 to 0.2 ms a frame, and the page spends about 0.5 ms a frame on putting a 384x216
+picture on the canvas.
+
+### What the page settles on
+
+The page picks the largest picture that it expects to draw in 28.7 ms and steps down when a frame takes
+over 36.7 ms. `tests/browser/settle.mjs URL QUERY[@RATE]...` opens it, waits and prints the rate and the
+size. `@4` gives the page's process a quarter of the processor's time, workers too, by stopping and
+continuing it (`tests/browser/duty.mjs`, a quarter of a millisecond on at a time); `@page4` is Chrome's own
+`Emulation.setCPUThrottlingRate`, which slows only the page's thread: Chrome answers the same command for
+a worker with "Operation is only supported for pages, not workers", and the game renders in workers.
+
+Chrome 159 on the laptop, a 1280x720 window, old module and new module in turn:
+
+At a fixed size (`tier=N` in the address), frames a second; the page shows at most 60:
+
+| Size, threads, processor | Old module | New module |
+|---|---|---|
+| 640x360, 8 threads, all of it | 31.5 | 59.9 |
+| 384x216, 2 threads, all of it | 42.7 | 59.9 |
+| 278x156, 2 threads, a quarter | 20.6 | 37.2 |
+| 278x156, 2 threads, a sixth | 13.6 | 28.1 |
+| 278x156, 4 threads, a quarter | 36.0 | 57.6 |
+| 278x156, 4 threads, a sixth | 24.2 | 49.1 |
+| 384x216, 4 threads, a quarter | 18.8 | 38.9 |
+| 384x216, 4 threads, a sixth | 13.2 | 26.6 |
+
+What the page settled on by itself after a minute, two runs each (`@page` rows: one run of 40 s):
+
+| Run | Old module | New module |
+|---|---|---|
+| `-` (8 threads) | 38 and 38 fps at 640x360 | 47 and 49 fps at 906x510 |
+| `threads=2` | 35 and 39 fps at 452x254 | 41 and 33 fps at 640x360 |
+| `threads=2@4` | 42 fps at 192x108, 33 at 230x130 | 35 and 34 fps at 320x180 |
+| `threads=2@6` | 37 fps at 160x90, 35 at 192x108 and 160x90 | 43 and 39 fps at 230x130 |
+| `threads=4@4` | 36 and 37 fps at 278x156 | 47 and 44 fps at 384x216 |
+| `threads=4@6` | 45 and 42 fps at 192x108 | 44 and 46 fps at 320x180 |
+| `threads=2@page4` | 35 fps at 384x216 | 40 fps at 534x300 |
+| `threads=2@page6` | 41 fps at 384x216 | 46 fps at 534x300 |
+| `threads=4@page4` | 39 fps at 452x254 | 41 fps at 640x360 |
+| `threads=4@page6` | 32 fps at 534x300 | 44 fps at 640x360 |
+
+So with a quarter or a sixth of the processor the page now shows about twice as many pixels (1.9 to 2.8
+times) at a rate that is the same or higher, and at a fixed size about twice the frames.
+
+The laptop had other work running, and that shows in two more runs of `-`, taken while its load average
+was over 27: the old module reached 640x360 at 46 and 44 fps, and the new one stayed at 192x108 at 51 fps
+for the whole minute. With eight threads under that load a frame follows the last after 19 ms at any small
+size (at a fixed 192x108 the old module gives 52 fps there and the new one 52), and the page expects the
+next size to take 1.44 times as long, which is at its limit of 28.7 ms. The page's rule was not changed
+here.
+
+### Earlier figures
+
+Before 19 December in the afternoon, on another machine (AMD EPYC 7B13, Node 22.12, other work running on
+it), `--bench 120 --script reel --size 160x90 --threads 1 --samples 1`:
 
 | Build | Mean per frame |
 |---|---|
 | this tool before 19 December, as emitted | 51 to 60 ms over three runs |
 | this tool before 19 December, then `wasm-opt -O3` | 46 ms |
-| this tool, as emitted | 23 to 25 ms over four runs |
-| this tool, then `wasm-opt -O3` | 12 to 15 ms over seven runs |
+| this tool with small aggregates in locals, as emitted | 23 to 25 ms over four runs |
+| the same, then `wasm-opt -O3` | 12 to 15 ms over seven runs |
 | the same with `--threads 2` | 8.0 ms |
 | the same with `--threads 4` | 4.5 to 4.7 ms |
 | the same with `--threads 8` | 2.6 ms |
@@ -207,17 +317,11 @@ The game's own benchmark, `--bench 120 --script reel --size 160x90 --threads 1 -
 | upstream's x86-64 backend, dev build | 6.8 and 8.2 ms in two runs |
 | upstream's x86-64 backend, `-O3` | 4.8 ms |
 
-So on one thread the optimized module is about nine times faster than upstream's baseline code and about
-three times slower than its optimized code; the three x86-64 figures are for one thread too. In Chrome 159
-on an Apple M4 Max laptop with other work running, the same benchmark took 28 ms a frame before 19 December
-and 10 ms after on one thread, 7.5 ms on two, 3.6 ms on four and 3.5 ms on eight (best of three or four
-runs each, `tests/browser/bench.mjs`).
-
-The change of 19 December keeps small aggregates in wasm locals, passes them as several values, stops
-copying a parameter that the callee does not assign, and keeps the pair of a checked operation in locals
-([DESIGN.md](DESIGN.md), section 3 and "Calls"). A profile before it showed over half of the frame time
-in small library functions (`Vec::deref`, `slice::from_raw_parts_mut`, `check_bound`, the operators of a
-vector of three floats) that moved 12-byte and 16-byte values through the stack in memory. Wider inlining
-in `wasm-opt` alone gave 7 percent. The game's ray caster has no vector statements in MIR, so `v128`
-would change nothing there. The three x86-64 executables were built by the game's author with upstream's compilers, not
-here.
+Those three x86-64 executables were built by the game's author with upstream's compilers, not here, and the
+baseline one was not measured again. The first change of 19 December keeps small aggregates in wasm locals,
+passes them as several values, stops copying a parameter that the callee does not assign, and keeps the pair
+of a checked operation in locals ([DESIGN.md](DESIGN.md), section 3 and "Calls"). A profile before it
+showed over half of the frame time in small library functions (`Vec::deref`, `slice::from_raw_parts_mut`,
+`check_bound`, the operators of a vector of three floats) that moved 12-byte and 16-byte values through the
+stack in memory. The game's ray caster has no vector statements in MIR, so `v128` would change nothing
+there.

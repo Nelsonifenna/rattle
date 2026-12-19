@@ -35,6 +35,43 @@ fn builds_and_reads_a_struct() {
 }
 
 #[test]
+fn copies_structs_of_every_small_size() {
+    for count in [9usize, 11, 15, 23, 31, 32, 33, 40] {
+        let name = format!("copies_structs_of_every_small_size_{count}");
+        let mut case = Case::new(&name);
+        let fields = vec![U8; count];
+        let wide = case.structure("Wide", &fields);
+        let mut main = Fun::new(&[], U8, &[]);
+        let wide_ty = Ty::Term(main.terms.push(&Term::Named(wide, List::empty())));
+        main.vars = vec![wide_ty, wide_ty, U8, U8];
+        let mut first = Vec::new();
+        let mut second = Vec::new();
+        let mut expected = 0u64;
+        for index in 0..count {
+            let value = (index as u64 * 7 + 3) % 5;
+            let weight = index as u64 % 3 + 1;
+            first.push(c(U8, value));
+            second.push(c(U8, 4));
+            expected += value * weight;
+        }
+        main.body.push(&Statement::Assign(0, Rvalue::Construct(wide_ty, 0, List::new(&first))));
+        main.body.push(&Statement::Assign(1, Rvalue::Operand(l(0))));
+        main.body.push(&Statement::Assign(0, Rvalue::Construct(wide_ty, 0, List::new(&second))));
+        main.body.push(&Statement::Assign(2, Rvalue::Operand(c(U8, 0))));
+        for index in 0..count {
+            main.body.push(&Statement::Assign(3, Rvalue::Extract(l(1), 0, index as u32)));
+            for _ in 0..index % 3 + 1 {
+                main.body.push(&add(2, U8, l(2), l(3)));
+            }
+        }
+        main.body.push(&Statement::Return(l(2)));
+        case.add("main", main);
+        assert!(expected < 256);
+        assert_eq!(case.status() as u64, expected, "{count} bytes");
+    }
+}
+
+#[test]
 fn passes_structs_by_value() {
     let mut case = Case::new("passes_structs_by_value");
     let pair = case.structure("Pair", &[U32, U32]);

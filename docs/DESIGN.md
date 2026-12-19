@@ -90,6 +90,11 @@ copy still moves every byte. `Construct`, `Extract`, moves, `Load`, `Store`, cal
 locals. Every other reader takes the value's address: the locals are first written to the value's frame
 slot. Every other writer writes the frame slot, and the locals are loaded from it after the statement.
 
+**Copies.** A value kept in the frame is copied with loads and stores when it is at most 32 bytes: pieces
+of 8, 4, 2 and 1 bytes, every load before the first store, so the two may overlap. A longer one is a
+`memory.copy`. The game's renderer copies 12-byte and 16-byte values many times for each pixel, and in
+Node 22 its frame took about 3 percent less time with the loads and stores ([TESTING.md](TESTING.md)).
+
 A small integer in a local is kept canonical: zero-extended if unsigned, sign-extended if signed. Each
 operator that can leave other bits set restores this.
 

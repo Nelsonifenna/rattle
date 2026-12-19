@@ -24,7 +24,7 @@ cat > "$site/build.json" <<JSON
   "compiler_sha256": "$compiler_sha256",
   "toolchain": "$release_url",
   "rattle_wasm_commit": "$commit",
-  "wasm_opt": "$binaryen -O3",
+  "wasm_opt": "$binaryen $wasm_opt_options",
   "pinned": "$pinned"
 }
 JSON

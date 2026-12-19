@@ -55,7 +55,7 @@ export TREE=upstream/rattle STAGE=stage RATTLE=release/bin/rattle
 "$here/scripts/mir.sh" mir lanternwold game/lanternwold/src/main.rs halfblock wold > /dev/null
 tool/rattle-wasm --crate-name lanternwold --output lanternwold.plain.wasm \
   mir/{core,os,access,global,alloc,heap,std,cellindex,halfblock,wold,lanternwold}.rtm 2> report.txt
-PATH=$PWD/binaryen/bin:$PATH "$here/scripts/optimize.sh" lanternwold.plain.wasm lanternwold.wasm -O3
+PATH=$PWD/binaryen/bin:$PATH "$here/scripts/optimize.sh" lanternwold.plain.wasm lanternwold.wasm $wasm_opt_options
 
 for module in lanternwold.plain.wasm lanternwold.wasm; do
   last=$(node "$here/host/node.mjs" $module --hashes --script reel --size 64x36 --samples 1 --threads 1 | tail -n 1)

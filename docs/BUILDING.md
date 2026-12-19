@@ -86,7 +86,7 @@ out/rattle-wasm --crate-name app --output app.wasm out/{core,os,access,global,al
 
 ## The game
 
-[lanternwold](https://github.com/mikamika06/lanternwold) at commit `69f882f`, with no change to its source:
+[lanternwold](https://github.com/mikamika06/lanternwold) at commit `2547ba5`, with no change to its source:
 
 ```
 git clone https://github.com/mikamika06/lanternwold game
@@ -98,8 +98,9 @@ out/rattle-wasm --crate-name lanternwold --output lanternwold.wasm \
   out/{core,os,access,global,alloc,heap,std,cellindex,halfblock,wold,lanternwold}.rtm
 ```
 
-The module is 656 KB and no statement in it is a trap. `scripts/site.sh` does all of this from the
-released toolchain and adds `wasm-opt -O3`. What was run:
+The module is 676 KB and no statement in it is a trap. `scripts/site.sh` does all of this from the
+released toolchain and adds `wasm-opt -O3 --always-inline-max-function-size=60`, which leaves 384 KB.
+What was run:
 
 ```
 node host/node.mjs lanternwold.wasm --hashes --script reel --size 64x36 --samples 1 --threads 1 | tail -1

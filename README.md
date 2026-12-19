@@ -46,9 +46,8 @@ Threads need a host with shared memory: Node, or a page that is cross-origin iso
 exist only in the host's memory, one set for all the threads of a program: the game's save uses them,
 upstream's file programs pass the checks of `scripts/files.sh` against them, and upstream's `tests/files`
 prints what its test expects. The generator does little optimization of its own:
-after `wasm-opt -O3` the game renders a frame on one thread about three times slower than with upstream's
-optimized x86-64 code and about nine times faster than with its baseline code
-([docs/TESTING.md](docs/TESTING.md)).
+after `wasm-opt -O3` with wider inlining the game renders a frame on one thread 1.5 to 1.6 times slower
+than with upstream's optimized x86-64 code ([docs/TESTING.md](docs/TESTING.md)).
 
 **Proofs.** This backend is not verified. It does not need to be: Rattle's proofs of a program's contracts
 and memory safety are stated over MIR and remain true of the program; what a new backend lacks is the
