@@ -3,7 +3,7 @@
 
 use crate::fixture::{accepted, core, resolve};
 use limits::Limit;
-use resolve::{BuildTarget, Error, ImplError, Interface};
+use resolve::{BuildTarget, Changes, Error, ImplError, Interface};
 
 fn assert_refused(text: &str, expected: Error) {
     let (_definitions, errors) = resolve("app", text, &[core()]);
@@ -380,16 +380,67 @@ fn editions_and_targets() {
     assert_refused("mod m { #![edition = \"2026\"] }", Error::OnlyOnCrate);
 
     let linux = "#![edition = \"2026\"] #![targets(\"x86_64-linux\")]";
-    assert!(resolve("app", linux, &[core()]).1.is_empty());
+    let explicit = accepted("app", linux, &[core()]);
+    let implicit = accepted("app", "", &[core()]);
+    assert!(explicit.targets() == implicit.targets());
+    assert!(explicit.assumes_wide_pointers());
+    assert!(!implicit.assumes_wide_pointers());
+    assert!(Changes::between(&explicit, &implicit).touches(&[]));
 
-    let (nowhere, _errors) = resolve("nowhere", "#![targets()]", &[core()]);
+    let nowhere = accepted("nowhere", "#![targets()]", &[core()]);
+    assert!(!nowhere.assumes_wide_pointers());
     let below = [core(), Interface::new(&nowhere, &pool::Pool::new(1))];
     assert!(resolve("app", "#![targets()]", &below).1.is_empty());
     for text in [linux, ""] {
         let (_definitions, errors) = resolve("app", text, &below);
         assert_eq!(
             errors.first().map(|it| it.error),
-            Some(Error::DependencyLacksTarget(BuildTarget::X64Linux))
+            Some(Error::DependencyLacksTarget {
+                target: BuildTarget::X64Linux,
+                dependency: 1,
+            })
+        );
+    }
+}
+
+#[test]
+fn wasm_targets_survive_an_interface() {
+    let both = "#![targets(\"wasm-js\", \"x86_64-linux\", \"wasm-js\")]";
+    let wasm = "#![targets(\"wasm-js\")]";
+    for text in [wasm, both] {
+        assert_refused(
+            text,
+            Error::DependencyLacksTarget {
+                target: BuildTarget::WasmJs,
+                dependency: 0,
+            },
+        );
+    }
+
+    let text = format!("{both} #[lang = \"prelude\"] pub mod prelude {{}}");
+    let portable = accepted("core", &text, &[]);
+    assert!(!portable.assumes_wide_pointers());
+    let made = Interface::new(&portable, &pool::Pool::new(1));
+    let read = Interface::from_bytes(made.to_bytes()).expect("it reads back");
+    assert!(matches!(
+        read.targets(),
+        [BuildTarget::X64Linux, BuildTarget::WasmJs]
+    ));
+
+    let below = [read];
+    let library = accepted("library", wasm, &below);
+    assert!(matches!(library.targets(), [BuildTarget::WasmJs]));
+    assert!(!library.assumes_wide_pointers());
+    let dependencies = [made, Interface::new(&library, &pool::Pool::new(1))];
+    accepted("app", wasm, &dependencies);
+    for text in ["", both] {
+        let (_definitions, errors) = resolve("app", text, &dependencies);
+        assert_eq!(
+            errors.first().map(|it| it.error),
+            Some(Error::DependencyLacksTarget {
+                target: BuildTarget::X64Linux,
+                dependency: 1,
+            })
         );
     }
 }

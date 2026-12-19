@@ -5,9 +5,6 @@
 
 use layout::Layout;
 
-/// What a field that can't be seen is taken to be, in size and in alignment.
-const LIKELY_BYTES: u64 = 8;
-
 #[derive(Clone, Copy)]
 pub struct Field {
     pub(crate) number: u32,
@@ -26,14 +23,14 @@ pub(crate) fn numbers(fields: &[Field]) -> Vec<u32> {
 
 /// Whether this order is smaller if each field that can't be seen is a word, and no larger if each is
 /// a byte. The layouts are by number.
-pub fn looks_smaller(layouts: &[Option<Layout>], order: &[u32]) -> bool {
+pub fn looks_smaller(layouts: &[Option<Layout>], order: &[u32], word_bytes: u64) -> bool {
     let mut moved = Vec::new();
     for &number in order {
         if let Some(layout) = layouts.get(number as usize) {
             moved.push(*layout);
         }
     }
-    size_if(&moved, LIKELY_BYTES) < size_if(layouts, LIKELY_BYTES)
+    size_if(&moved, word_bytes) < size_if(layouts, word_bytes)
         && size_if(&moved, 1) <= size_if(layouts, 1)
 }
 

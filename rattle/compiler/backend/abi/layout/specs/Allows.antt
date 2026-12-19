@@ -68,6 +68,7 @@ allowances = [
   ("kept::impl-Kept-a::note_placed", no_more),
   ("kept::impl-Kept-a::shared", no_more),
   ("layout", no_more),
+  ("layout::impl-DataLayout::scalar", allocations),
   ("layout::impl-Layout::scalar", allocations),
   ("layout::impl-crate-fmt-Debug-for-Layout::fmt", allocations),
   ("layout::impl-crate-fmt-Debug-for-Niche::fmt", allocations),

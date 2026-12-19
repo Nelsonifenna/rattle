@@ -40,7 +40,7 @@ pub(super) fn plan_crate<'a>(
     )
     .map_err(|item| vec![Error::MissingContract(Name::new(item.path().as_str()))])?;
 
-    plan.knows_word_size = crate::target::are_listed(source);
+    plan.knows_word_size = headers.definitions.assumes_wide_pointers();
     shapes::prepare(&mut plan, &source.computed, contracts);
     crate::constants::tables::add_held(&mut plan);
     plan.in_invariants.extend(in_invariants.to_vec());

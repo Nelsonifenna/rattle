@@ -15,7 +15,49 @@ ghost { from RattleLanguage.Value use width };
 ghost { from RattleUsable.Conditions use IsProper };
 ghost { from std.Option use some };
 
+use crate::concrete::Concrete;
 use mir::{Format, IntTy, Ty};
+
+#[derive(Clone, Copy)]
+pub enum DataLayout {
+    X86_64,
+    Wasm32,
+}
+
+impl DataLayout {
+    pub fn unsigned_word(self) -> IntTy {
+        match self {
+            DataLayout::X86_64 => IntTy::U64,
+            DataLayout::Wasm32 => IntTy::U32,
+        }
+    }
+
+    pub fn scalar(self, ty: Ty) -> Option<(Concrete, Layout)> {
+        let resolved = match ty {
+            Ty::Term(_) => return None,
+            Ty::Usize => Ty::Int(self.unsigned_word()),
+            Ty::Isize => Ty::Int(match self {
+                DataLayout::X86_64 => IntTy::I64,
+                DataLayout::Wasm32 => IntTy::I32,
+            }),
+            _ => ty,
+        };
+        let mut layout = Layout::scalar(resolved);
+        if matches!(self, DataLayout::Wasm32) {
+            match resolved {
+                Ty::RawPointer | Ty::NonNull => {
+                    let bytes = int_size(self.unsigned_word());
+                    layout.size = bytes;
+                    layout.align = bytes;
+                    layout.niche.size = bytes;
+                }
+                Ty::Int(IntTy::U128 | IntTy::I128) => layout.align = 8,
+                _ => {}
+            }
+        }
+        Some((Concrete::scalar(resolved), layout))
+    }
+}
 
 /// What a type's users need to know in order to hold one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

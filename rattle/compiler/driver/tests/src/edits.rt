@@ -8,6 +8,7 @@ use engine::Mode;
 use files::Memory;
 use limits::{CompilationConfig, EffortConfig};
 use pool::Pool;
+use resolve::BuildTarget;
 
 const ROOT: &str = "src/lib.rt";
 
@@ -95,6 +96,150 @@ fn a_failed_load_does_not_bring_back_a_module() {
 
     editor.save(ROOT, alone);
     assert!(editor.compiles());
+}
+
+#[test]
+fn a_target_edit_invalidates_the_computed_interface() {
+    let mut editor = Editor::new();
+    let pool = Pool::new(1);
+    let native = "pub const WORD: usize = 123;";
+    editor.save(ROOT, native);
+    assert!(editor.compiles());
+    let first = editor.session.interface(&pool).expect("native interface");
+
+    editor.save(ROOT, &format!("#![targets(\"wasm-js\")] {native}"));
+    assert!(!editor.compiles());
+    let Err(errors) = editor.session.interface(&pool) else {
+        panic!("a native session gave a Wasm-only crate an interface");
+    };
+    assert!(matches!(
+        errors.first().map(|it| it.error()),
+        Some(driver::Error::UnsupportedTarget(BuildTarget::X64Linux))
+    ));
+
+    editor.save(ROOT, native);
+    assert!(editor.compiles());
+    assert!(first.is_same(&editor.session.interface(&pool).expect("native again")));
+}
+
+#[test]
+fn one_source_has_target_specific_field_orders() {
+    let (mut files, pool) = (Memory::new(), Pool::new(1));
+    let text = "#![targets(\"x86_64-linux\", \"wasm-js\")]
+        pub struct Pair(pub u32, pub usize);
+        pub fn identity(n: u32) -> u32 { n }";
+    files.insert(ROOT, text.as_bytes().to_vec());
+    let native = BuildTarget::X64Linux;
+    for target in [native, BuildTarget::WasmJs, native] {
+        let mut session = Session::for_target(
+            target,
+            "std",
+            CompilationConfig::default(),
+            EffortConfig::default(),
+        );
+        session.load(&files, ROOT, &pool).expect("it loads");
+        let mut orders = Vec::new();
+        for batch in session.check(&pool).expect("it checks") {
+            for declaration in batch.declarations() {
+                if declaration.id() == base::ItemId::root("std").child("Pair")
+                    && let mir::Declaration::Type(it) = &declaration.item().get()
+                {
+                    orders.push(it.repr.orders.len());
+                }
+            }
+        }
+        assert_eq!(orders, if target == native { vec![1] } else { vec![0] });
+        if target == BuildTarget::WasmJs {
+            assert!(session.interface(&pool).is_ok());
+            assert!(session.object(&pool).is_err());
+            assert!(session.prepare_code(&pool).is_err());
+            assert!(session.resolve_for_proofs(&pool).is_err());
+        }
+    }
+}
+
+#[test]
+fn word_literals_must_fit_the_selected_target() {
+    let (mut files, pool) = (Memory::new(), Pool::new(1));
+    let both = "#![targets(\"x86_64-linux\", \"wasm-js\")]";
+    for target in [BuildTarget::X64Linux, BuildTarget::WasmJs] {
+        let mut session = Session::for_target(
+            target,
+            "std",
+            CompilationConfig::default(),
+            EffortConfig::default(),
+        );
+        for (ty, value, fits_wasm) in [
+            ("usize", "4294967295", true),
+            ("usize", "4294967296", false),
+            ("isize", "-2147483648", true),
+            ("isize", "-2147483649", false),
+            ("isize", "2147483648", false),
+            ("u64", "4294967296", true),
+            ("i64", "-2147483649", true),
+        ] {
+            let source = format!("{both} pub fn f() -> {ty} {{ {value} }}");
+            files.insert(ROOT, source.as_bytes().to_vec());
+            session.load(&files, ROOT, &pool).expect("it loads");
+            let checked = session.check(&pool);
+            if target == BuildTarget::X64Linux || fits_wasm {
+                checked.expect("the literal fits");
+            } else {
+                let Err(errors) = checked else {
+                    panic!("accepted {value} as a 32-bit {ty}");
+                };
+                assert!(matches!(
+                    errors.first().map(|it| it.error()),
+                    Some(driver::Error::Types(_))
+                ));
+            }
+        }
+    }
+}
+
+#[test]
+fn wasm_checking_refuses_native_inputs_and_evaluation() {
+    let (mut files, pool) = (Memory::new(), Pool::new(1));
+    let target = BuildTarget::WasmJs;
+    let mut session = Session::for_target(
+        target,
+        "std",
+        CompilationConfig::default(),
+        EffortConfig::default(),
+    );
+    files.insert(ROOT, b"pub fn f() {}".to_vec());
+    session.load(&files, ROOT, &pool).expect("it loads");
+    let errors = session.resolve(&pool).expect_err("native only");
+    assert!(matches!(
+        errors.first().map(|it| it.error()),
+        Some(driver::Error::UnsupportedTarget(BuildTarget::WasmJs))
+    ));
+    let mut native = open(Mode::OneShot);
+    native.load(&files, ROOT, &pool).expect("it loads");
+    session.set_interfaces(vec![native.interface(&pool).expect("native interface")]);
+    let portable = "#![targets(\"wasm-js\")] pub fn f() {}";
+    files.insert(ROOT, portable.as_bytes().to_vec());
+    session.load(&files, ROOT, &pool).expect("it loads");
+    let errors = session.resolve(&pool).expect_err("prebuilt interface");
+    assert!(matches!(
+        errors.first().map(|it| it.error()),
+        Some(driver::Error::UnavailableForTarget(BuildTarget::WasmJs, _))
+    ));
+    session.set_interfaces(Vec::new());
+    assert!(session.check(&pool).is_ok());
+    for item in [
+        "pub const N: usize = 1;",
+        "const fn n() -> usize { 1 } pub const N: usize = n();",
+        "#[repr(usize)] pub enum Tag { A, B }",
+    ] {
+        files.insert(ROOT, format!("{portable} {item}").as_bytes().to_vec());
+        session.load(&files, ROOT, &pool).expect("it loads");
+        let errors = session.resolve(&pool).expect_err("requires target support");
+        assert!(matches!(
+            errors.first().map(|it| it.error()),
+            Some(driver::Error::UnavailableForTarget(BuildTarget::WasmJs, _))
+        ));
+    }
 }
 
 #[test]

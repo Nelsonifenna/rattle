@@ -89,6 +89,7 @@ fn check(
         panic!("the items are closed");
     };
     let (_, found) = typeck::check(
+        resolve::BuildTarget::X64Linux,
         scope,
         &solver,
         &mut buffers.inference,

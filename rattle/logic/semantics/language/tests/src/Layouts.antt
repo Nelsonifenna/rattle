@@ -7,19 +7,19 @@ from Prim.Native.Nat use ℕ
 from RattleIeee.Float use binary32
 from RattleIntegers.Integer use pos
 from RattleLanguage.Bytes use
-    byte_number, digits, overwrite, range, read_digits, read_provenance, to_list
-from RattleLanguage.Layout use layout_of
+    byte_number, digits, from_offset, overwrite, range, read_digits, read_provenance, to_list
+from RattleLanguage.Layout use layout_of, shape_of
 from RattleLanguage.Layout.Scalars use int_layout
 from RattleLanguage.Options use bind, traverse
 from RattleLanguage.Proofs.Sizes use AlignsByPowers, power_found
 from RattleLanguage.Syntax use
-    Ty, TypeDefinition, array, bool, const_term, default_repr, int, maybe_nan, maybe_uninit, named,
-    non_null, raw_pointer, simd, u16, u32, u64, u8
-from RattleLanguage.Target use Target, x86_64
+    Ty, TypeDefinition, array, bool, const_term, default_repr, int, isize, maybe_nan, maybe_uninit,
+    named, non_null, raw_pointer, simd, u128, u16, u32, u64, u8, usize
+from RattleLanguage.Target use Target, unsigned_word, wasm_js, x86_64
 from RattleLanguage.Types use
     Declarations, a_const, array_of, concrete_type, instance_of, instantiate, no_args, scalar
 from RattleLanguage.Value use
-    Provenance, aggregate, int, maybe_nan, no_provenance, to_function, to_values
+    Provenance, Value, aggregate, int, maybe_nan, no_provenance, to_function, to_values
 from RattleLanguageTests.Targets use narrow, reversed, usual_limits
 from native.List use get_elem?
 from std.Bool use false, true
@@ -51,6 +51,9 @@ types = [
   struct [ named 8 ],  -- 8
   record (struct [ bool ]) { hides_niche = true },  -- 9: Cell<bool>
   enum [ [], [ named 9 ] ],  -- 10: Option<Cell<bool>>
+  struct [ non_null, usize ],  -- 11: &[u8]
+  enum [ [], [] ],  -- 12: Error
+  enum [ [ usize ], [ named 12 ] ],  -- 13: Result<usize, Error>
 ]
 
 abbrev pub declarations : Target → Declarations
@@ -77,6 +80,55 @@ null_is_a_niche = refl
 
 words_can_be_32_bits : measure narrow (named 1) ≡ some (4, 4)
 words_can_be_32_bits = refl
+
+wasm_words_and_integers :
+    (measure x86_64 usize ≡ some (8, 8))
+    × (measure wasm_js usize ≡ some (4, 4))
+    × (measure wasm_js isize ≡ some (4, 4))
+    × (measure wasm_js (int u64) ≡ some (8, 8))
+    × (measure wasm_js (int u128) ≡ some (16, 8))
+wasm_words_and_integers = (refl, refl, refl, refl, refl)
+
+wasm_pointer_niches :
+    (measure wasm_js (named 1) ≡ some (4, 4)) × (measure wasm_js (named 2) ≡ some (8, 4))
+wasm_pointer_niches = (refl, refl)
+
+wasm_slice_length :
+    bind {B = ℕ × ℕ} (shape_of (declarations wasm_js) (instance_of 11 no_args)) (λ shape.
+      elim shape.variants [ [ [ _, length ] ] ↦ some (shape.size, length.offset) | _ ↦ none ])
+    ≡ some (8, 4)
+wasm_slice_length = refl
+
+abbrev error_prefix : Target → Option (List ℕ)
+error_prefix target =
+    let too_small = aggregate (instance_of 12 no_args) 1 (to_values []) in
+    let result = instance_of 13 no_args in
+    bind (layout_of (declarations target) result) λ layout.
+      bind (layout.encode 0 (aggregate result 1 (to_values [ too_small ])))
+        λ bytes. traverse byte_number (to_list 2 bytes)
+
+error_follows_tag : (error_prefix wasm_js ≡ some [ 1, 1 ]) × (error_prefix x86_64 ≡ some [ 1, 1 ])
+error_follows_tag = (refl, refl)
+
+abbrev success_payload : Target → (offset size : ℕ) → Option ℕ
+success_payload target offset size =
+    let result = instance_of 13 no_args in
+    let value : Value = int (unsigned_word target) (pos 0x12345678) in
+    bind (layout_of (declarations target) result) λ layout.
+      bind (layout.encode 0 (aggregate result 0 (to_values [ value ])))
+        λ bytes. read_digits size (from_offset offset bytes)
+
+success_is_word_aligned :
+    (success_payload wasm_js 4 4 ≡ some 0x12345678) × (success_payload x86_64 8 8 ≡ some 0x12345678)
+success_is_word_aligned = (refl, refl)
+
+wasm_constant_bounds :
+    instantiate
+      (declarations wasm_js)
+      (record { parameter_count = 0; terms = [ const_term 0xffffffff, const_term 0x100000000 ] })
+      []
+    ≡ some [ some (a_const 0xffffffff), none ]
+wasm_constant_bounds = refl
 
 integers_can_be_less_aligned : measure narrow (named 0) ≡ some (16, 4)
 integers_can_be_less_aligned = refl
@@ -167,7 +219,8 @@ x86_64_aligns_by_powers = record {
 }
 
 an_empty_array_of_never_has_a_value :
-    bind (layout_of (declarations x86_64) (array_of (instance_of 7 no_args) 0))
+    bind
+      (layout_of (declarations x86_64) (array_of (instance_of 7 no_args) 0))
       (λ it. some it.inhabited)
     ≡ some true
 an_empty_array_of_never_has_a_value = refl

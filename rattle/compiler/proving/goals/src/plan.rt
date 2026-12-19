@@ -262,7 +262,7 @@ pub struct Plan<'a> {
     pub private_constants: BTreeSet<ItemId>,
     /// Whether the crate depends on `library/access`.
     pub has_access: bool,
-    /// Whether it lists its targets. If so, every function assumes that pointers have 64 bits.
+    /// Whether the crate's target declaration lets every function assume 64-bit pointers.
     pub knows_word_size: bool,
     /// What `Invariants.antt` declares.
     pub in_invariants: BTreeSet<String>,

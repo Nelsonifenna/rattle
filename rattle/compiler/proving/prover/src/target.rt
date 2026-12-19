@@ -7,7 +7,6 @@ ghost { from Rattle.antt.specs.Term use term_of };
 ghost { from Rattle.prover.specs.Verdict use for_the_build };
 
 use crate::contracts::owed::is_declaration;
-use crate::headers::crate_attribute;
 use crate::{Crate, Error};
 use antt::{Location, Module, Signature, SubtermsMut, Term};
 use base::{ItemPath, Name};
@@ -20,12 +19,6 @@ const IN_SOURCE: &str =
 
 const IN_A_FILE: &str =
     "this needs the target, so start the file with these lines, keeping its own levels. NAME is the last name of its module, such as `specs` for specs/Lib.antt or `invariants` for proofs/Invariants.antt:\n    from RattleGenerated.Prelude use ThisTarget\n    mod NAME ⦃this_target : ThisTarget⦄ where";
-
-/// Every target that a crate can list so far has 64 bits, and the link checks that.
-#[never_panics]
-pub fn are_listed(source: &Crate<'_>) -> bool {
-    matches!(source.file(0), Some(root) if crate_attribute(root.parsed().file(), "targets").is_some())
-}
 
 /// The term may have no `Term::Local`, since this adds a binder around it.
 #[never_panics]

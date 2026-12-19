@@ -29,7 +29,8 @@ use limits::{CompilationConfig, EffortConfig};
 use parallel::{Shards, cheap_cuts, concat, unzip};
 use pool::Pool;
 use resolve::{
-    Bounded, Changes, Definitions, Expansion, Interface, Location, Rounds, Source, Transcript,
+    Bounded, BuildTarget, Changes, Definitions, Expansion, Interface, Location, Rounds, Source,
+    Transcript,
 };
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -37,11 +38,12 @@ use syntax::ParsedFile;
 use traits::Impls;
 use traits::proved::{check_item, find_witnesses};
 use types::proved::Inference;
-use types::{ClosedItems, Edits, Flaw, Head, Item, ItemKind, Items, LangItem};
+use types::{ClosedItems, Edits, Flaw, Head, IntTy, Item, ItemKind, Items, LangItem};
 use updating::{Update, note_changes, recompute_values, update_in_place};
 
 #[derive(Drop)]
 pub struct Scope {
+    pub(crate) target: BuildTarget,
     pub(crate) definitions: Definitions,
     pub(crate) impls: Impls,
     /// Each comes after the one that it is in.
@@ -77,9 +79,15 @@ impl FileMembers {
 pub type Members = Vec<FileMembers>;
 
 impl Scope {
-    pub fn empty(krate: &str, limits: CompilationConfig, effort: EffortConfig) -> Self {
+    pub fn empty(
+        krate: &str,
+        limits: CompilationConfig,
+        effort: EffortConfig,
+        target: BuildTarget,
+    ) -> Self {
         let definitions = Definitions::empty(krate, 1, effort);
         Scope {
+            target,
             impls: Impls::new(definitions.items()),
             definitions,
             expansions: Vec::new(),
@@ -118,8 +126,28 @@ impl Scope {
 }
 
 impl Session {
+    pub(crate) fn require_native(&self, operation: &'static str) -> Result<(), Vec<Diagnostic>> {
+        let target = self.passes.scope.target;
+        if target == BuildTarget::X64Linux {
+            return Ok(());
+        }
+        Err(vec![Diagnostic::new(
+            ItemId::root(self.name.as_str()),
+            Span::new(0, 0),
+            Error::UnavailableForTarget(target, operation)
+        )])
+    }
+
     /// Checks the syntax and the names of everything but the bodies.
     pub fn resolve(&mut self, pool: &Pool) -> Result<(), Vec<Diagnostic>> {
+        if !self.dependencies.is_empty()
+            || !self.layouts().is_empty()
+            || !self.given.interfaces.is_empty()
+            || !self.given.layouts.interfaces().is_empty()
+            || self.loaded.is_some()
+        {
+            self.require_native("loading prebuilt interfaces")?;
+        }
         if !self.is_edited() {
             return Ok(());
         }
@@ -128,7 +156,12 @@ impl Session {
         let alone = pool.alone();
         let (whole_pool, pool) = (pool, self.for_headers(pool, &alone));
 
-        let update = update_in_place(self, pool).map_err(|failure| errors_of(self, failure))?;
+        let update = match self.passes.scope.target {
+            BuildTarget::X64Linux => update_in_place(self, pool).map_err(|failure| errors_of(
+                self, failure,
+            ))?,
+            BuildTarget::WasmJs => Update::Refused,
+        };
         if update == Update::Refused {
             self.are_outputs_kept = false;
             self.note_new_imports();
@@ -183,6 +216,7 @@ impl Session {
     /// Resolves the crate, and adds the headers that only proofs need. Call this once, before anything
     /// else, and ask for no interface or edit afterwards.
     pub fn resolve_for_proofs(&mut self, pool: &Pool) -> Result<(), Vec<Diagnostic>> {
+        self.require_native("proof generation")?;
         self.resolve(pool)?;
         // The second call keeps nothing, and the items are about to change.
         self.keep_constants();
@@ -376,6 +410,37 @@ pub fn resolve_round(
             &modules, &errors,
         )));
     };
+    let target = session.passes.scope.target;
+    if !definitions.targets().contains(&target) {
+        return Err(vec![Diagnostic::new(
+            modules.root,
+            Span::new(0, 0),
+            Error::UnsupportedTarget(target)
+        )]);
+    }
+    if target == BuildTarget::WasmJs {
+        for location in &locations {
+            let Some(item) = definitions.items().find(location.id) else {
+                return Err(vec![modules.broken(Rule::IdsAreItems)]);
+            };
+            let operation = match item.kind() {
+                ItemKind::Const(_) | ItemKind::Static(_) | ItemKind::ThreadLocal(_) =>
+                    "constant evaluation",
+                ItemKind::Type(definition)
+                    if matches!(definition.tag(), Some(IntTy::Usize | IntTy::Isize)) =>
+                    "using pointer-sized enum tags",
+                _ => continue,
+            };
+            let diagnostic = Diagnostic::new(
+                location.source,
+                location.item.span(),
+                Error::UnavailableForTarget(target, operation),
+            );
+            return Err(macros::Placer::new(session, &expansions, &definitions).place_all(&[
+                diagnostic,
+            ]));
+        }
+    }
 
     let (edits, mut unmet) = complete_all(definitions.items(), &impls, &modules, &locations, pool);
     definitions.items_mut().edit_all(pool, edits);
@@ -420,6 +485,7 @@ pub fn resolve_round(
     let dependencies = session.dependencies.clone();
     Ok((
         Scope {
+            target,
             definitions,
             impls,
             expansions,

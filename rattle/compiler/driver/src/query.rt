@@ -198,7 +198,7 @@ impl Passes {
             mode,
             limits,
             effort,
-            scope: Scope::empty(krate, limits, effort),
+            scope: Scope::empty(krate, limits, effort, resolve::BuildTarget::X64Linux),
             batch_of: Shards::empty(),
             scratches: Scratches::new(),
             marks: Box::new(LatestMarks::new()),

@@ -44,6 +44,7 @@ scope-resolve_round = record {
       λ now. loops.Counted now.module-iterator-initial now.module-iterator λ module-index. Unit;
   loop-expansion = λ now.
       loops.Counted now.expansion-iterator-initial now.expansion-iterator λ expansion-index. Unit;
+  loop-location = λ now. Unit;
   loop-file = λ now. Unit;
   loop-found = λ now. Unit;
 }

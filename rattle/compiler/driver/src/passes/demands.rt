@@ -296,7 +296,11 @@ impl<'a> Demands<'a, '_, '_> {
     fn declare(&mut self, item: &Item, out: &mut Output) -> Result<(), Failure> {
         check_declaration(self.scope, self.scratch, self.tested, item)?;
         let items = self.scope.definitions.items();
-        let orders = field_order::choose(items, item, &mut out.simple_types);
+        let target = self.scope.target.data_layout();
+        let simple_types = out
+            .simple_types
+            .get_or_insert_with(|| field_order::SimpleTypes::for_target(target));
+        let orders = field_order::choose(items, item, simple_types);
         if item.is_hidden() || !items.hides_in(item.table()) {
             return lower_declaration(self.scratch, self.tested, item, orders, &mut out.lowered);
         }
