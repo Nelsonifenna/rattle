@@ -1,0 +1,26 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//! The wasm64 (memory64) WebAssembly backend for `BuildTarget::Wasm64Wasi`.
+//!
+//! It compiles MIR functions into a wasm64 module with 64-bit linear memory: scalar parameters and
+//! results cross the wasm boundary as `i64`, `f32` and `f64` values, and aggregates cross by
+//! address through linear memory. The ABI layouts live in `abi`; module assembly is in `module`;
+//! MIR lowering is in `codegen`.
+
+#![targets("x86_64-linux")]
+
+pub mod abi;
+pub mod codegen;
+pub mod encode;
+pub mod module;
+pub mod refusal;
+
+#[cfg(test)]
+mod tests;
+
+pub use abi::{
+    Passing, Scalar, Signature, TyInfo, ValType, ValueKind, signature, size_align, ty_info,
+};
+pub use module::{Export, Options, compile_module};
+pub use refusal::Refusal;

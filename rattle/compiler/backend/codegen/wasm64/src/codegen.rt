@@ -1,0 +1,2033 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//! Lowers one MIR function to a wasm64 function body.
+//!
+//! Every MIR local has a home in the function's stack frame in linear memory:
+//! - unit locals have no storage;
+//! - scalar locals (booleans, integers up to 64 bits, floats, pointers) occupy a canonical slot;
+//! - fixed locals (aggregates and integers wider than 64 bits) occupy a byte array and are passed
+//!   and returned by address.
+//!
+//! Values are loaded into wasm's `i64`, `f32` and `f64` value types when the MIR operation needs
+//! them. Narrow integers are kept canonically extended in `i64` while in a wasm local or on the
+//! stack, and only their low bytes are stored back to memory.
+
+use crate::abi::{self, Passing, Scalar, Signature, TyInfo, ValType, ValueKind};
+use crate::encode::Emit;
+use crate::refusal::Refusal;
+use base::ItemId;
+use layout::{Kind, Layouts, ShapeId};
+use mir::{
+    Arm, BinaryOp, Body, Format, Function, FunctionRef, GenericArg, IntTy, Intrinsic, Local, Mode,
+    Operand, Place, Projection, Rvalue, Statement, Term, Ty, UnaryOp,
+};
+
+#[derive(Clone, Copy, Debug)]
+struct LocalInfo {
+    kind: ValueKind,
+    offset: u64,
+    size: u64,
+    align: u64,
+    shape: Option<ShapeId>,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct PlaceInfo {
+    kind: ValueKind,
+    size: u64,
+    align: u64,
+    shape: Option<ShapeId>,
+    unaligned: bool,
+}
+
+#[derive(Drop)]
+pub struct CompiledFunction {
+    /// The wasm locals this function declares, after its parameters and before its locals vector's
+    /// run-length groups are formed.
+    pub locals: Vec<ValType>,
+    /// The function body instructions, including the final `end` byte.
+    pub code: Vec<u8>,
+}
+
+fn align_up(value: u64, align: u64) -> u64 {
+    if align <= 1 {
+        value
+    } else {
+        ((value + align - 1) / align) * align
+    }
+}
+
+fn mask_bits(bits: u64, width: u32) -> u64 {
+    if width >= 64 {
+        bits
+    } else {
+        bits & ((1u64 << width) - 1)
+    }
+}
+
+fn sign_extend_bits(masked: u64, width: u32) -> u64 {
+    if width >= 64 {
+        masked
+    } else {
+        let sign = 1u64 << (width - 1);
+        let low_mask = (1u64 << width) - 1;
+        if (masked & sign) != 0 {
+            masked | !low_mask
+        } else {
+            masked & low_mask
+        }
+    }
+}
+
+#[derive(Drop)]
+struct Codegen<'a> {
+    function: &'a Function<'a>,
+    layouts: &'a Layouts<'a>,
+    signatures: &'a [Signature],
+    ids: &'a [(ItemId, u32)],
+    signature: &'a Signature,
+    locals: Vec<LocalInfo>,
+    local_types: Vec<Ty>,
+    out: Emit,
+    frame_size: u64,
+    frame_align: u64,
+    frame_local: u32,
+    tmp_i64: u32,
+    tmp_f32: u32,
+    tmp_f64: u32,
+    hidden_wasm: Option<u32>,
+    control: Vec<bool>,
+}
+
+impl<'a> Codegen<'a> {
+    fn new(
+        function: &'a Function<'a>,
+        layouts: &'a Layouts<'a>,
+        signatures: &'a [Signature],
+        ids: &'a [(ItemId, u32)],
+        signature: &'a Signature,
+    ) -> Result<Codegen<'a>, Refusal> {
+        let mut local_types: Vec<Ty> = Vec::new();
+        let parameters = function.parameters.clone();
+        for ty in parameters {
+            local_types.push(ty);
+        }
+        let variables = function.variables.clone();
+        for ty in variables {
+            local_types.push(ty);
+        }
+
+        let mut locals: Vec<LocalInfo> = Vec::new();
+        let mut offset: u64 = 0;
+        let mut max_align: u64 = 1;
+        for i in 0..local_types.len() {
+            let ty = local_types[i];
+            let info = abi::ty_info(ty, layouts)?;
+            let align = if info.align == 0 { 1 } else { info.align };
+            if align > max_align {
+                max_align = align;
+            }
+            offset = align_up(offset, align);
+            locals.push(LocalInfo {
+                kind: info.kind,
+                offset,
+                size: info.size,
+                align,
+                shape: info.shape,
+            });
+            offset += info.size;
+        }
+
+        let frame_align = if max_align > 16 { max_align } else { 16 };
+        let frame_size = align_up(offset, frame_align);
+        let wasm_params = signature.wasm_param_count();
+        let frame_local = wasm_params;
+        let tmp_i64 = frame_local + 1;
+        let tmp_f32 = frame_local + 5;
+        let tmp_f64 = frame_local + 6;
+        let hidden_wasm = if signature.hidden_result {
+            Some(wasm_params - 1)
+        } else {
+            None
+        };
+
+        let mut cg = Codegen {
+            function,
+            layouts,
+            signatures,
+            ids,
+            signature,
+            locals,
+            local_types,
+            out: Emit::new(),
+            frame_size,
+            frame_align,
+            frame_local,
+            tmp_i64,
+            tmp_f32,
+            tmp_f64,
+            hidden_wasm,
+            control: Vec::new(),
+        };
+        cg.emit_prologue()?;
+        Ok(cg)
+    }
+
+    fn declared_locals(&self) -> Vec<ValType> {
+        let mut locals: Vec<ValType> = Vec::new();
+        // frame pointer
+        locals.push(ValType::I64);
+        // four i64 temporaries
+        locals.push(ValType::I64);
+        locals.push(ValType::I64);
+        locals.push(ValType::I64);
+        locals.push(ValType::I64);
+        // one f32 temporary and one f64 temporary
+        locals.push(ValType::F32);
+        locals.push(ValType::F64);
+        locals
+    }
+
+    fn op(&mut self, byte: u8) {
+        self.out.byte(byte);
+    }
+
+    fn i64_const(&mut self, bits: u64) {
+        self.op(0x42);
+        self.out.i64_bits(bits);
+    }
+
+    fn local_get(&mut self, local: u32) {
+        self.op(0x20);
+        self.out.u32(local);
+    }
+
+    fn local_set(&mut self, local: u32) {
+        self.op(0x21);
+        self.out.u32(local);
+    }
+
+    fn local_tee(&mut self, local: u32) {
+        self.op(0x22);
+        self.out.u32(local);
+    }
+
+    fn memory_copy(&mut self) {
+        self.op(0xfc);
+        self.out.u32(0x0a);
+        self.out.u32(0x00);
+        self.out.u32(0x00);
+    }
+
+    fn local_address(&mut self, local: Local) {
+        let offset = self.locals[local as usize].offset;
+        self.local_get(self.frame_local);
+        if offset != 0 {
+            self.i64_const(offset);
+            self.op(0x7c);
+        }
+    }
+
+    fn local_info(&self, local: Local) -> Result<LocalInfo, Refusal> {
+        if (local as usize) >= self.locals.len() {
+            return Err(Refusal::IllTyped);
+        }
+        Ok(self.locals[local as usize])
+    }
+
+    fn emit_prologue(&mut self) -> Result<(), Refusal> {
+        // fp = align_down(sp - frame_size, frame_align)
+        self.op(0x23);
+        self.out.u32(0);
+        self.i64_const(self.frame_size);
+        self.op(0x7d);
+        if self.frame_align > 1 {
+            let mask = !(self.frame_align - 1);
+            self.i64_const(mask);
+            self.op(0x83);
+        }
+        self.local_tee(self.frame_local);
+        self.op(0x24);
+        self.out.u32(0);
+
+        let param_count = self.signature.mir_params.len();
+        for i in 0..param_count {
+            let wasm = match self.signature.param_wasms[i] {
+                Some(index) => index,
+                None => continue,
+            };
+            let local = self.locals[i];
+            match local.kind {
+                ValueKind::Scalar(scalar) => {
+                    self.local_address(i as u32);
+                    self.local_get(wasm);
+                    self.store_scalar_op(scalar, local.align);
+                }
+                ValueKind::Fixed => {
+                    if local.size > 0 {
+                        self.local_address(i as u32);
+                        self.local_get(wasm);
+                        self.i64_const(local.size);
+                        self.memory_copy();
+                    }
+                }
+                ValueKind::Unit => {}
+            }
+        }
+        Ok(())
+    }
+
+    fn align_exp(align: u64, width: u64) -> u32 {
+        let mut bytes = width;
+        if align < bytes {
+            bytes = align;
+        }
+        if bytes <= 1 {
+            return 0;
+        }
+        let mut exponent: u32 = 0;
+        let mut n = bytes;
+        while n > 1 {
+            n >>= 1;
+            exponent += 1;
+        }
+        exponent
+    }
+
+    fn load_scalar_op(&mut self, scalar: Scalar, align: u64) {
+        let opcode = match scalar {
+            Scalar::Bool => 0x31,
+            Scalar::Signed(IntTy::I8) | Scalar::Signed(IntTy::U8) => 0x30,
+            Scalar::Unsigned(IntTy::I8) | Scalar::Unsigned(IntTy::U8) => 0x31,
+            Scalar::Signed(IntTy::I16) | Scalar::Signed(IntTy::U16) => 0x32,
+            Scalar::Unsigned(IntTy::I16) | Scalar::Unsigned(IntTy::U16) => 0x33,
+            Scalar::Signed(IntTy::I32) | Scalar::Signed(IntTy::U32) => 0x34,
+            Scalar::Unsigned(IntTy::I32) | Scalar::Unsigned(IntTy::U32) => 0x35,
+            Scalar::Signed(_) | Scalar::Unsigned(_) => 0x29,
+            Scalar::Float(Format::Binary32) => 0x2a,
+            Scalar::Float(Format::Binary64) => 0x2b,
+        };
+        let width = scalar.bytes();
+        self.op(opcode);
+        self.out.u32(Self::align_exp(align, width));
+        self.out.u64(0);
+    }
+
+    fn store_scalar_op(&mut self, scalar: Scalar, align: u64) {
+        let opcode = match scalar {
+            Scalar::Bool => 0x3c,
+            Scalar::Signed(IntTy::I8) | Scalar::Signed(IntTy::U8) => 0x3c,
+            Scalar::Unsigned(IntTy::I8) | Scalar::Unsigned(IntTy::U8) => 0x3c,
+            Scalar::Signed(IntTy::I16) | Scalar::Signed(IntTy::U16) => 0x3d,
+            Scalar::Unsigned(IntTy::I16) | Scalar::Unsigned(IntTy::U16) => 0x3d,
+            Scalar::Signed(IntTy::I32) | Scalar::Signed(IntTy::U32) => 0x3e,
+            Scalar::Unsigned(IntTy::I32) | Scalar::Unsigned(IntTy::U32) => 0x3e,
+            Scalar::Signed(_) | Scalar::Unsigned(_) => 0x37,
+            Scalar::Float(Format::Binary32) => 0x38,
+            Scalar::Float(Format::Binary64) => 0x39,
+        };
+        let width = scalar.bytes();
+        self.op(opcode);
+        self.out.u32(Self::align_exp(align, width));
+        self.out.u64(0);
+    }
+
+    fn emit_scalar_constant(&mut self, scalar: Scalar, bits: u64) {
+        match scalar {
+            Scalar::Bool => {
+                self.i64_const(bits & 1);
+            }
+            Scalar::Unsigned(int) => {
+                let value = mask_bits(bits, int.width());
+                self.i64_const(value);
+            }
+            Scalar::Signed(int) => {
+                let value = sign_extend_bits(mask_bits(bits, int.width()), int.width());
+                self.i64_const(value);
+            }
+            Scalar::Float(Format::Binary32) => {
+                let value = (bits & 0xffff_ffff) as u32;
+                self.op(0x43);
+                self.out.byte((value & 0xff) as u8);
+                self.out.byte(((value >> 8) & 0xff) as u8);
+                self.out.byte(((value >> 16) & 0xff) as u8);
+                self.out.byte(((value >> 24) & 0xff) as u8);
+            }
+            Scalar::Float(Format::Binary64) => {
+                self.op(0x44);
+                self.out.byte((bits & 0xff) as u8);
+                self.out.byte(((bits >> 8) & 0xff) as u8);
+                self.out.byte(((bits >> 16) & 0xff) as u8);
+                self.out.byte(((bits >> 24) & 0xff) as u8);
+                self.out.byte(((bits >> 32) & 0xff) as u8);
+                self.out.byte(((bits >> 40) & 0xff) as u8);
+                self.out.byte(((bits >> 48) & 0xff) as u8);
+                self.out.byte(((bits >> 56) & 0xff) as u8);
+            }
+        }
+    }
+
+    fn emit_operand_scalar(&mut self, operand: Operand) -> Result<(), Refusal> {
+        match operand {
+            Operand::Copy(local) => {
+                let info = self.local_info(local)?;
+                match info.kind {
+                    ValueKind::Scalar(scalar) => {
+                        self.local_address(local);
+                        self.load_scalar_op(scalar, info.align);
+                        Ok(())
+                    }
+                    _ => Err(Refusal::IllTyped),
+                }
+            }
+            Operand::Constant(ty, bits) => {
+                let Some(scalar) = abi::scalar_of(ty) else {
+                    return Err(Refusal::IllTyped);
+                };
+                self.emit_scalar_constant(scalar, bits);
+                Ok(())
+            }
+            Operand::WideConstant(_, _) => Err(Refusal::Unsupported),
+        }
+    }
+
+    fn canonicalize(&mut self, scalar: Scalar) {
+        match scalar {
+            Scalar::Bool => {
+                self.i64_const(1);
+                self.op(0x83);
+            }
+            Scalar::Signed(int) => match int.width() {
+                8 => self.op(0xc2),
+                16 => self.op(0xc3),
+                32 => self.op(0xc4),
+                _ => {}
+            },
+            Scalar::Unsigned(int) => match int.width() {
+                8 => {
+                    self.i64_const(0xff);
+                    self.op(0x83);
+                }
+                16 => {
+                    self.i64_const(0xffff);
+                    self.op(0x83);
+                }
+                32 => {
+                    self.i64_const(0xffff_ffff);
+                    self.op(0x83);
+                }
+                _ => {}
+            },
+            Scalar::Float(_) => {}
+        }
+    }
+
+    fn scalar_kind_of_ty(&self, ty: Ty) -> Result<Scalar, Refusal> {
+        let info = abi::ty_info(ty, self.layouts)?;
+        match info.kind {
+            ValueKind::Scalar(scalar) => Ok(scalar),
+            _ => Err(Refusal::IllTyped),
+        }
+    }
+
+    fn ty_size_align(&self, ty: Ty) -> Result<(u64, u64), Refusal> {
+        let info = abi::ty_info(ty, self.layouts)?;
+        let align = if info.align == 0 { 1 } else { info.align };
+        Ok((info.size, align))
+    }
+
+    fn kind_of_shape(&self, shape: ShapeId) -> ValueKind {
+        match self.layouts.kind(shape) {
+            Kind::Scalar(ty) => match abi::scalar_of(ty) {
+                Some(scalar) => ValueKind::Scalar(scalar),
+                None => ValueKind::Fixed,
+            },
+            _ => ValueKind::Fixed,
+        }
+    }
+
+    fn shape_place_info(&self, shape: ShapeId, unaligned: bool) -> PlaceInfo {
+        let layout = self.layouts.layout(shape);
+        PlaceInfo {
+            kind: self.kind_of_shape(shape),
+            size: layout.size(),
+            align: layout.align(),
+            shape: Some(shape),
+            unaligned,
+        }
+    }
+
+    fn place_info_of_ty(&self, ty: Ty) -> Result<PlaceInfo, Refusal> {
+        let info = abi::ty_info(ty, self.layouts)?;
+        let align = if info.align == 0 { 1 } else { info.align };
+        Ok(PlaceInfo {
+            kind: info.kind,
+            size: info.size,
+            align,
+            shape: info.shape,
+            unaligned: false,
+        })
+    }
+
+    fn compare_opcode(op: BinaryOp, scalar: Scalar) -> Result<u8, Refusal> {
+        match scalar {
+            Scalar::Float(Format::Binary32) => match op {
+                BinaryOp::Eq => Ok(0x5b),
+                BinaryOp::Ne => Ok(0x5c),
+                BinaryOp::Lt => Ok(0x5d),
+                BinaryOp::Gt => Ok(0x5e),
+                BinaryOp::Le => Ok(0x5f),
+                BinaryOp::Ge => Ok(0x60),
+                _ => Err(Refusal::IllTyped),
+            },
+            Scalar::Float(Format::Binary64) => match op {
+                BinaryOp::Eq => Ok(0x61),
+                BinaryOp::Ne => Ok(0x62),
+                BinaryOp::Lt => Ok(0x63),
+                BinaryOp::Gt => Ok(0x64),
+                BinaryOp::Le => Ok(0x65),
+                BinaryOp::Ge => Ok(0x66),
+                _ => Err(Refusal::IllTyped),
+            },
+            _ => {
+                let signed = scalar.is_signed();
+                match op {
+                    BinaryOp::Eq => Ok(0x51),
+                    BinaryOp::Ne => Ok(0x52),
+                    BinaryOp::Lt => Ok(if signed { 0x53 } else { 0x54 }),
+                    BinaryOp::Gt => Ok(if signed { 0x55 } else { 0x56 }),
+                    BinaryOp::Le => Ok(if signed { 0x57 } else { 0x58 }),
+                    BinaryOp::Ge => Ok(if signed { 0x59 } else { 0x5a }),
+                    _ => Err(Refusal::IllTyped),
+                }
+            }
+        }
+    }
+
+    fn emit_compare(&mut self, op: BinaryOp, scalar: Scalar) -> Result<(), Refusal> {
+        let opcode = Self::compare_opcode(op, scalar)?;
+        self.op(opcode);
+        // Comparisons push an i32; canonical booleans in this backend are i64 zero or one.
+        self.op(0xad);
+        Ok(())
+    }
+
+    fn emit_unary(
+        &mut self,
+        op: UnaryOp,
+        ty: Ty,
+        value: Operand,
+        _dest: Option<Scalar>,
+    ) -> Result<(), Refusal> {
+        let scalar = self.scalar_kind_of_ty(ty)?;
+        match op {
+            UnaryOp::Neg => {
+                match scalar {
+                    Scalar::Float(Format::Binary32) => {
+                        self.emit_operand_scalar(value)?;
+                        self.op(0x8c);
+                    }
+                    Scalar::Float(Format::Binary64) => {
+                        self.emit_operand_scalar(value)?;
+                        self.op(0x9a);
+                    }
+                    Scalar::Bool => return Err(Refusal::IllTyped),
+                    _ => {
+                        self.emit_operand_scalar(value)?;
+                        self.local_set(self.tmp_i64);
+                        if scalar.is_signed() {
+                            let min = Self::min_bits(scalar, scalar.bits());
+                            self.local_get(self.tmp_i64);
+                            self.i64_const(min);
+                            self.op(0x51);
+                            self.trap_if();
+                        } else {
+                            self.local_get(self.tmp_i64);
+                            self.i64_const(0);
+                            self.op(0x52);
+                            self.trap_if();
+                        }
+                        self.i64_const(0);
+                        self.local_get(self.tmp_i64);
+                        self.op(0x7d);
+                        self.canonicalize(scalar);
+                    }
+                }
+                Ok(())
+            }
+            UnaryOp::Not => {
+                match scalar {
+                    Scalar::Bool => {
+                        self.emit_operand_scalar(value)?;
+                        self.op(0x50);
+                        self.op(0xad);
+                    }
+                    Scalar::Float(_) => return Err(Refusal::IllTyped),
+                    _ => {
+                        self.emit_operand_scalar(value)?;
+                        self.i64_const(0xffff_ffff_ffff_ffff);
+                        self.op(0x85);
+                        self.canonicalize(scalar);
+                    }
+                }
+                Ok(())
+            }
+            UnaryOp::Abs(mode) => {
+                match scalar {
+                    Scalar::Float(Format::Binary32) => {
+                        self.emit_operand_scalar(value)?;
+                        self.op(0x8b);
+                    }
+                    Scalar::Float(Format::Binary64) => {
+                        self.emit_operand_scalar(value)?;
+                        self.op(0x99);
+                    }
+                    Scalar::Bool => return Err(Refusal::IllTyped),
+                    _ => {
+                        if mode == Mode::AnyNan {
+                            return Err(Refusal::IllTyped);
+                        }
+                        self.emit_operand_scalar(value)?;
+                        self.local_set(self.tmp_i64);
+                        if scalar.is_signed() {
+                            let width = scalar.bits();
+                            let min = Self::min_bits(scalar, width);
+                            let max = Self::max_bits(scalar, width);
+                            if mode == Mode::Strict {
+                                self.local_get(self.tmp_i64);
+                                self.i64_const(min);
+                                self.op(0x51);
+                                self.trap_if();
+                            } else if mode == Mode::Saturating {
+                                self.i64_const(max);
+                                self.local_get(self.tmp_i64);
+                                self.local_get(self.tmp_i64);
+                                self.i64_const(min);
+                                self.op(0x51);
+                                self.op(0x1b);
+                                self.local_set(self.tmp_i64);
+                            }
+                            self.i64_const(0);
+                            self.local_get(self.tmp_i64);
+                            self.op(0x7d);
+                            self.local_get(self.tmp_i64);
+                            self.local_get(self.tmp_i64);
+                            self.i64_const(0);
+                            self.op(0x53);
+                            self.op(0x1b);
+                            self.canonicalize(scalar);
+                        } else {
+                            self.local_get(self.tmp_i64);
+                            self.canonicalize(scalar);
+                        }
+                    }
+                }
+                Ok(())
+            }
+            UnaryOp::LeadingZeros
+            | UnaryOp::TrailingZeros
+            | UnaryOp::CountOnes => {
+                if scalar.is_float() {
+                    return Err(Refusal::IllTyped);
+                }
+                let width = scalar.bits();
+                self.emit_operand_scalar(value)?;
+                if width < 64 {
+                    self.i64_const(mask_bits(0xffff_ffff_ffff_ffff, width));
+                    self.op(0x83);
+                }
+                self.local_set(self.tmp_i64);
+                match op {
+                    UnaryOp::CountOnes => {
+                        self.local_get(self.tmp_i64);
+                        self.op(0x7b);
+                    }
+                    UnaryOp::LeadingZeros => {
+                        self.local_get(self.tmp_i64);
+                        self.op(0x79);
+                        if width < 64 {
+                            self.i64_const((64 - width) as u64);
+                            self.op(0x7d);
+                        }
+                    }
+                    UnaryOp::TrailingZeros => {
+                        if width == 64 {
+                            self.local_get(self.tmp_i64);
+                            self.op(0x7a);
+                        } else {
+                            self.i64_const(width as u64);
+                            self.local_get(self.tmp_i64);
+                            self.op(0x7a);
+                            self.local_get(self.tmp_i64);
+                            self.op(0x50);
+                            self.op(0x1b);
+                        }
+                    }
+                    _ => return Err(Refusal::Unsupported),
+                }
+                Ok(())
+            }
+            UnaryOp::IsNan => {
+                match scalar {
+                    Scalar::Float(Format::Binary32) => {
+                        self.emit_operand_scalar(value)?;
+                        self.emit_operand_scalar(value)?;
+                        self.op(0x5c);
+                        self.op(0xad);
+                    }
+                    Scalar::Float(Format::Binary64) => {
+                        self.emit_operand_scalar(value)?;
+                        self.emit_operand_scalar(value)?;
+                        self.op(0x62);
+                        self.op(0xad);
+                    }
+                    _ => return Err(Refusal::IllTyped),
+                }
+                Ok(())
+            }
+            UnaryOp::Sqrt(_mode) => {
+                match scalar {
+                    Scalar::Float(Format::Binary32) => {
+                        self.emit_operand_scalar(value)?;
+                        self.op(0x91);
+                    }
+                    Scalar::Float(Format::Binary64) => {
+                        self.emit_operand_scalar(value)?;
+                        self.op(0x9f);
+                    }
+                    _ => return Err(Refusal::IllTyped),
+                }
+                Ok(())
+            }
+            _ => Err(Refusal::Unsupported),
+        }
+    }
+
+    fn trap_if(&mut self) {
+        self.op(0x04);
+        self.op(0x40);
+        self.op(0x00);
+        self.op(0x0b);
+    }
+
+    fn min_bits(scalar: Scalar, width: u32) -> u64 {
+        if width >= 64 {
+            0x8000_0000_0000_0000
+        } else {
+            sign_extend_bits(1u64 << (width - 1), width)
+        }
+    }
+
+    fn max_bits(scalar: Scalar, width: u32) -> u64 {
+        if width >= 64 {
+            if scalar.is_signed() {
+                0x7fff_ffff_ffff_ffff
+            } else {
+                0xffff_ffff_ffff_ffff
+            }
+        } else if scalar.is_signed() {
+            (1u64 << (width - 1)) - 1
+        } else {
+            (1u64 << width) - 1
+        }
+    }
+
+    /// Traps unless `local` is within its scalar type's range. Only useful for widths below 64,
+    /// where an `i64` operation holds the exact mathematical result.
+    fn trap_unless_in_range(&mut self, scalar: Scalar, local: u32) {
+        let width = scalar.bits();
+        let max = Self::max_bits(scalar, width);
+        if scalar.is_signed() {
+            let min = Self::min_bits(scalar, width);
+            self.local_get(local);
+            self.i64_const(min);
+            self.op(0x53);
+            self.local_get(local);
+            self.i64_const(max);
+            self.op(0x55);
+            self.op(0x72);
+        } else {
+            self.local_get(local);
+            self.i64_const(max);
+            self.op(0x56);
+        }
+        self.trap_if();
+    }
+
+    fn emit_strict_add_sub_mul(
+        &mut self,
+        op: BinaryOp,
+        scalar: Scalar,
+        left: Operand,
+        right: Operand,
+    ) -> Result<(), Refusal> {
+        let opcode = match op {
+            BinaryOp::Add(_) => 0x7c,
+            BinaryOp::Sub(_) => 0x7d,
+            BinaryOp::Mul(_) => 0x7e,
+            _ => return Err(Refusal::Unsupported),
+        };
+        let a = self.tmp_i64;
+        let b = self.tmp_i64 + 1;
+        let r = self.tmp_i64 + 2;
+        self.emit_operand_scalar(left)?;
+        self.local_set(a);
+        self.emit_operand_scalar(right)?;
+        self.local_set(b);
+        self.local_get(a);
+        self.local_get(b);
+        self.op(opcode);
+        self.local_set(r);
+
+        let width = scalar.bits();
+        if width < 64 {
+            self.trap_unless_in_range(scalar, r);
+        } else if scalar.is_signed() {
+            let min = Self::min_bits(scalar, 64);
+            match op {
+                BinaryOp::Add(_) => {
+                    self.local_get(a);
+                    self.local_get(r);
+                    self.op(0x85);
+                    self.local_get(b);
+                    self.local_get(r);
+                    self.op(0x85);
+                    self.op(0x83);
+                    self.i64_const(0);
+                    self.op(0x53);
+                    self.trap_if();
+                }
+                BinaryOp::Sub(_) => {
+                    self.local_get(a);
+                    self.local_get(b);
+                    self.op(0x85);
+                    self.local_get(a);
+                    self.local_get(r);
+                    self.op(0x85);
+                    self.op(0x83);
+                    self.i64_const(0);
+                    self.op(0x53);
+                    self.trap_if();
+                }
+                BinaryOp::Mul(_) => {
+                    self.local_get(a);
+                    self.i64_const(min);
+                    self.op(0x51);
+                    self.local_get(b);
+                    self.i64_const(0xffff_ffff_ffff_ffff);
+                    self.op(0x51);
+                    self.op(0x71);
+                    self.local_get(b);
+                    self.i64_const(min);
+                    self.op(0x51);
+                    self.local_get(a);
+                    self.i64_const(0xffff_ffff_ffff_ffff);
+                    self.op(0x51);
+                    self.op(0x71);
+                    self.op(0x72);
+                    self.trap_if();
+                    self.local_get(b);
+                    self.i64_const(0);
+                    self.op(0x52);
+                    self.op(0x04);
+                    self.op(0x40);
+                    self.local_get(r);
+                    self.local_get(b);
+                    self.op(0x7f);
+                    self.local_get(a);
+                    self.op(0x52);
+                    self.trap_if();
+                    self.op(0x0b);
+                }
+                _ => return Err(Refusal::Unsupported),
+            }
+        } else {
+            match op {
+                BinaryOp::Add(_) => {
+                    self.local_get(r);
+                    self.local_get(a);
+                    self.op(0x54);
+                    self.trap_if();
+                }
+                BinaryOp::Sub(_) => {
+                    self.local_get(a);
+                    self.local_get(b);
+                    self.op(0x54);
+                    self.trap_if();
+                }
+                BinaryOp::Mul(_) => {
+                    self.local_get(b);
+                    self.i64_const(0);
+                    self.op(0x52);
+                    self.op(0x04);
+                    self.op(0x40);
+                    self.local_get(r);
+                    self.local_get(b);
+                    self.op(0x80);
+                    self.local_get(a);
+                    self.op(0x52);
+                    self.trap_if();
+                    self.op(0x0b);
+                }
+                _ => return Err(Refusal::Unsupported),
+            }
+        }
+        self.local_get(r);
+        self.canonicalize(scalar);
+        Ok(())
+    }
+
+    fn emit_strict_div_rem(
+        &mut self,
+        op: BinaryOp,
+        scalar: Scalar,
+        left: Operand,
+        right: Operand,
+    ) -> Result<(), Refusal> {
+        let a = self.tmp_i64;
+        let b = self.tmp_i64 + 1;
+        self.emit_operand_scalar(left)?;
+        self.local_set(a);
+        self.emit_operand_scalar(right)?;
+        self.local_set(b);
+        if scalar.is_signed() {
+            let min = Self::min_bits(scalar, scalar.bits());
+            self.local_get(a);
+            self.i64_const(min);
+            self.op(0x51);
+            self.local_get(b);
+            self.i64_const(0xffff_ffff_ffff_ffff);
+            self.op(0x51);
+            self.op(0x71);
+            self.trap_if();
+        }
+        let opcode = match op {
+            BinaryOp::Div(_) => {
+                if scalar.is_signed() {
+                    0x7f
+                } else {
+                    0x80
+                }
+            }
+            BinaryOp::Rem(_) => {
+                if scalar.is_signed() {
+                    0x81
+                } else {
+                    0x82
+                }
+            }
+            _ => return Err(Refusal::Unsupported),
+        };
+        self.local_get(a);
+        self.local_get(b);
+        self.op(opcode);
+        self.canonicalize(scalar);
+        Ok(())
+    }
+
+    fn emit_strict_shift(
+        &mut self,
+        op: BinaryOp,
+        scalar: Scalar,
+        left: Operand,
+        right: Operand,
+    ) -> Result<(), Refusal> {
+        let a = self.tmp_i64;
+        let b = self.tmp_i64 + 1;
+        self.emit_operand_scalar(left)?;
+        self.local_set(a);
+        self.emit_operand_scalar(right)?;
+        self.local_set(b);
+        let width = scalar.bits();
+        self.local_get(b);
+        self.i64_const(width as u64);
+        self.op(0x5a);
+        self.trap_if();
+        self.local_get(a);
+        self.local_get(b);
+        match op {
+            BinaryOp::Shl(_) => self.op(0x86),
+            BinaryOp::Shr(_) => {
+                if scalar.is_signed() {
+                    self.op(0x87);
+                } else {
+                    self.op(0x88);
+                }
+            }
+            _ => return Err(Refusal::Unsupported),
+        }
+        self.canonicalize(scalar);
+        Ok(())
+    }
+
+    fn emit_binary(
+        &mut self,
+        op: BinaryOp,
+        ty: Ty,
+        left: Operand,
+        right: Operand,
+        _dest: Option<Scalar>,
+    ) -> Result<(), Refusal> {
+        let scalar = self.scalar_kind_of_ty(ty)?;
+        match op {
+            BinaryOp::Eq
+            | BinaryOp::Ne
+            | BinaryOp::Lt
+            | BinaryOp::Le
+            | BinaryOp::Gt
+            | BinaryOp::Ge => {
+                self.emit_operand_scalar(left)?;
+                self.emit_operand_scalar(right)?;
+                self.emit_compare(op, scalar)?;
+                return Ok(());
+            }
+            BinaryOp::Min(_) | BinaryOp::Max(_) => {
+                if scalar.is_float() {
+                    return Err(Refusal::Unsupported);
+                }
+                let compare = if matches!(op, BinaryOp::Min(_)) {
+                    BinaryOp::Lt
+                } else {
+                    BinaryOp::Gt
+                };
+                let opcode = Self::compare_opcode(compare, scalar)?;
+                self.emit_operand_scalar(left)?;
+                self.local_set(self.tmp_i64);
+                self.emit_operand_scalar(right)?;
+                self.local_set(self.tmp_i64 + 1);
+                self.local_get(self.tmp_i64);
+                self.local_get(self.tmp_i64 + 1);
+                self.local_get(self.tmp_i64);
+                self.local_get(self.tmp_i64 + 1);
+                self.op(opcode);
+                self.op(0x1b);
+                self.canonicalize(scalar);
+                return Ok(());
+            }
+            BinaryOp::CopySign => {
+                match scalar {
+                    Scalar::Float(Format::Binary32) => {
+                        self.emit_operand_scalar(left)?;
+                        self.emit_operand_scalar(right)?;
+                        self.op(0x98);
+                    }
+                    Scalar::Float(Format::Binary64) => {
+                        self.emit_operand_scalar(left)?;
+                        self.emit_operand_scalar(right)?;
+                        self.op(0xa6);
+                    }
+                    _ => return Err(Refusal::IllTyped),
+                }
+                return Ok(());
+            }
+            BinaryOp::Add(mode) | BinaryOp::Sub(mode) | BinaryOp::Mul(mode) => {
+                if mode == Mode::Saturating {
+                    return Err(Refusal::Unsupported);
+                }
+                if !scalar.is_float() {
+                    if mode == Mode::AnyNan {
+                        return Err(Refusal::IllTyped);
+                    }
+                    if mode == Mode::Strict {
+                        return self.emit_strict_add_sub_mul(op, scalar, left, right);
+                    }
+                }
+                self.emit_operand_scalar(left)?;
+                self.emit_operand_scalar(right)?;
+                match scalar {
+                    Scalar::Float(Format::Binary32) => match op {
+                        BinaryOp::Add(_) => self.op(0x92),
+                        BinaryOp::Sub(_) => self.op(0x93),
+                        BinaryOp::Mul(_) => self.op(0x94),
+                        _ => return Err(Refusal::Unsupported),
+                    },
+                    Scalar::Float(Format::Binary64) => match op {
+                        BinaryOp::Add(_) => self.op(0xa0),
+                        BinaryOp::Sub(_) => self.op(0xa1),
+                        BinaryOp::Mul(_) => self.op(0xa2),
+                        _ => return Err(Refusal::Unsupported),
+                    },
+                    _ => {
+                        match op {
+                            BinaryOp::Add(_) => self.op(0x7c),
+                            BinaryOp::Sub(_) => self.op(0x7d),
+                            BinaryOp::Mul(_) => self.op(0x7e),
+                            _ => return Err(Refusal::Unsupported),
+                        }
+                        self.canonicalize(scalar);
+                    }
+                }
+                return Ok(());
+            }
+            BinaryOp::Div(mode) | BinaryOp::Rem(mode) => {
+                if mode == Mode::Saturating {
+                    return Err(Refusal::Unsupported);
+                }
+                if !scalar.is_float() {
+                    if mode == Mode::AnyNan {
+                        return Err(Refusal::IllTyped);
+                    }
+                    if mode == Mode::Strict {
+                        return self.emit_strict_div_rem(op, scalar, left, right);
+                    }
+                }
+                if scalar.is_float() {
+                    if matches!(op, BinaryOp::Div(_)) {
+                        self.emit_operand_scalar(left)?;
+                        self.emit_operand_scalar(right)?;
+                        match scalar {
+                            Scalar::Float(Format::Binary32) => self.op(0x95),
+                            _ => self.op(0xa3),
+                        }
+                        return Ok(());
+                    }
+                    return Err(Refusal::IllTyped);
+                }
+                self.emit_operand_scalar(left)?;
+                self.emit_operand_scalar(right)?;
+                match op {
+                    BinaryOp::Div(_) => {
+                        if scalar.is_signed() {
+                            self.op(0x7f);
+                        } else {
+                            self.op(0x80);
+                        }
+                    }
+                    BinaryOp::Rem(_) => {
+                        if scalar.is_signed() {
+                            self.op(0x81);
+                        } else {
+                            self.op(0x82);
+                        }
+                    }
+                    _ => return Err(Refusal::Unsupported),
+                }
+                self.canonicalize(scalar);
+                return Ok(());
+            }
+            BinaryOp::BitAnd | BinaryOp::BitOr | BinaryOp::BitXor => {
+                if scalar.is_float() {
+                    return Err(Refusal::IllTyped);
+                }
+                self.emit_operand_scalar(left)?;
+                self.emit_operand_scalar(right)?;
+                match op {
+                    BinaryOp::BitAnd => self.op(0x83),
+                    BinaryOp::BitOr => self.op(0x84),
+                    _ => self.op(0x85),
+                }
+                self.canonicalize(scalar);
+                return Ok(());
+            }
+            BinaryOp::Shl(mode) | BinaryOp::Shr(mode) => {
+                if mode == Mode::Saturating || scalar.is_float() {
+                    return Err(Refusal::Unsupported);
+                }
+                if mode == Mode::AnyNan {
+                    return Err(Refusal::IllTyped);
+                }
+                if mode == Mode::Strict {
+                    return self.emit_strict_shift(op, scalar, left, right);
+                }
+                let width = scalar.bits();
+                self.emit_operand_scalar(left)?;
+                self.emit_operand_scalar(right)?;
+                if width < 64 {
+                    self.i64_const((width - 1) as u64);
+                    self.op(0x83);
+                }
+                match op {
+                    BinaryOp::Shl(_) => self.op(0x86),
+                    BinaryOp::Shr(_) => {
+                        if scalar.is_signed() {
+                            self.op(0x87);
+                        } else {
+                            self.op(0x88);
+                        }
+                    }
+                    _ => return Err(Refusal::Unsupported),
+                }
+                self.canonicalize(scalar);
+                return Ok(());
+            }
+            BinaryOp::RotateLeft | BinaryOp::RotateRight => {
+                if scalar.is_float() {
+                    return Err(Refusal::IllTyped);
+                }
+                let width = scalar.bits();
+                let opcode = if matches!(op, BinaryOp::RotateLeft) { 0x89 } else { 0x8a };
+                if width == 64 {
+                    self.emit_operand_scalar(left)?;
+                    self.emit_operand_scalar(right)?;
+                    self.op(opcode);
+                    self.canonicalize(scalar);
+                    return Ok(());
+                }
+                let pattern: u64 = match width {
+                    8 => 0x0101_0101_0101_0101,
+                    16 => 0x0001_0001_0001_0001,
+                    32 => 0x0000_0001_0000_0001,
+                    _ => return Err(Refusal::Unsupported),
+                };
+                self.emit_operand_scalar(left)?;
+                self.i64_const(mask_bits(0xffff_ffff_ffff_ffff, width));
+                self.op(0x83);
+                self.i64_const(pattern);
+                self.op(0x7e);
+                self.local_set(self.tmp_i64);
+                self.emit_operand_scalar(right)?;
+                self.i64_const((width - 1) as u64);
+                self.op(0x83);
+                self.local_set(self.tmp_i64 + 1);
+                self.local_get(self.tmp_i64);
+                self.local_get(self.tmp_i64 + 1);
+                self.op(opcode);
+                self.canonicalize(scalar);
+                return Ok(());
+            }
+            _ => Err(Refusal::Unsupported),
+        }
+    }
+
+    fn emit_cast(&mut self, from: Ty, to: Ty, value: Operand) -> Result<(), Refusal> {
+        let from_scalar = self.scalar_kind_of_ty(from)?;
+        let to_scalar = self.scalar_kind_of_ty(to)?;
+        self.emit_operand_scalar(value)?;
+        match (from_scalar, to_scalar) {
+            (Scalar::Float(Format::Binary32), Scalar::Float(Format::Binary64)) => {
+                self.op(0xbb);
+            }
+            (Scalar::Float(Format::Binary64), Scalar::Float(Format::Binary32)) => {
+                self.op(0xb6);
+            }
+            (Scalar::Float(_), Scalar::Float(_)) => {}
+            (Scalar::Float(Format::Binary32), _) => {
+                if to_scalar.is_signed() {
+                    self.op(0xae);
+                } else {
+                    self.op(0xaf);
+                }
+                self.canonicalize(to_scalar);
+            }
+            (Scalar::Float(Format::Binary64), _) => {
+                if to_scalar.is_signed() {
+                    self.op(0xb0);
+                } else {
+                    self.op(0xb1);
+                }
+                self.canonicalize(to_scalar);
+            }
+            (_, Scalar::Float(Format::Binary32)) => {
+                if from_scalar.is_signed() {
+                    self.op(0xb4);
+                } else {
+                    self.op(0xb5);
+                }
+            }
+            (_, Scalar::Float(Format::Binary64)) => {
+                if from_scalar.is_signed() {
+                    self.op(0xb9);
+                } else {
+                    self.op(0xba);
+                }
+            }
+            (_, _) => {
+                self.canonicalize(to_scalar);
+            }
+        }
+        Ok(())
+    }
+
+    fn emit_bitcast(&mut self, from: Ty, to: Ty, value: Operand) -> Result<(), Refusal> {
+        let from_scalar = self.scalar_kind_of_ty(from)?;
+        let to_scalar = self.scalar_kind_of_ty(to)?;
+        self.emit_operand_scalar(value)?;
+        match (from_scalar, to_scalar) {
+            (Scalar::Float(_), Scalar::Float(_)) => Ok(()),
+            (Scalar::Float(Format::Binary32), _) => {
+                self.op(0xbc);
+                self.op(0xad);
+                self.canonicalize(to_scalar);
+                Ok(())
+            }
+            (Scalar::Float(Format::Binary64), _) => {
+                self.op(0xbd);
+                self.canonicalize(to_scalar);
+                Ok(())
+            }
+            (_, Scalar::Float(Format::Binary32)) => {
+                self.op(0xa7);
+                self.op(0xbe);
+                Ok(())
+            }
+            (_, Scalar::Float(Format::Binary64)) => {
+                self.op(0xbf);
+                Ok(())
+            }
+            (_, _) => {
+                self.canonicalize(to_scalar);
+                Ok(())
+            }
+        }
+    }
+
+    fn term_at(&self, index: u32) -> Option<Term<'a>> {
+        let parameters = self.function.generics.parameter_count;
+        if index < parameters {
+            return None;
+        }
+        let wanted = (index - parameters) as usize;
+        let mut terms = self.function.generics.terms.clone();
+        let mut position: usize = 0;
+        while let Some(term) = terms.next() {
+            if position == wanted {
+                return Some(term);
+            }
+            position += 1;
+        }
+        None
+    }
+
+    fn emit_scalar_rvalue(
+        &mut self,
+        rvalue: Rvalue<'_>,
+        dest: Option<Scalar>,
+    ) -> Result<(), Refusal> {
+        match rvalue {
+            Rvalue::Operand(operand) => self.emit_operand_scalar(operand),
+            Rvalue::Unary(op, ty, value) => self.emit_unary(op, ty, value, dest),
+            Rvalue::Binary(op, ty, left, right) => self.emit_binary(op, ty, left, right, dest),
+            Rvalue::Cast(from, to, value) => self.emit_cast(from, to, value),
+            Rvalue::TruncatingCast(from, to, value) => self.emit_cast(from, to, value),
+            Rvalue::BitCast(from, to, value) => self.emit_bitcast(from, to, value),
+            Rvalue::Load(place) => {
+                let info = self.emit_place_address(place)?;
+                match info.kind {
+                    ValueKind::Scalar(scalar) => {
+                        let align = if info.unaligned { 0 } else { info.align };
+                        self.load_scalar_op(scalar, align);
+                        Ok(())
+                    }
+                    _ => Err(Refusal::Unsupported),
+                }
+            }
+            Rvalue::AddressOf(place) => {
+                let _info = self.emit_place_address(place)?;
+                Ok(())
+            }
+            Rvalue::SizeOf(ty) => {
+                let (size, _align) = self.ty_size_align(ty)?;
+                self.i64_const(size);
+                Ok(())
+            }
+            Rvalue::AlignOf(ty) => {
+                let (_size, align) = self.ty_size_align(ty)?;
+                self.i64_const(align);
+                Ok(())
+            }
+            Rvalue::SizeFrom(arg) => {
+                let GenericArg::Known(index) = arg else {
+                    return Err(Refusal::Unsupported);
+                };
+                let (size, _align) = self.ty_size_align(Ty::Term(index))?;
+                self.i64_const(size);
+                Ok(())
+            }
+            Rvalue::AlignFrom(arg) => {
+                let GenericArg::Known(index) = arg else {
+                    return Err(Refusal::Unsupported);
+                };
+                let (_size, align) = self.ty_size_align(Ty::Term(index))?;
+                self.i64_const(align);
+                Ok(())
+            }
+            Rvalue::ConstValue(index) => {
+                let Some(term) = self.term_at(index) else {
+                    return Err(Refusal::IllTyped);
+                };
+                match term {
+                    Term::Const(value) => {
+                        self.i64_const(value);
+                        Ok(())
+                    }
+                    _ => Err(Refusal::IllTyped),
+                }
+            }
+            Rvalue::IsSame(left, right) => {
+                match (left, right) {
+                    (GenericArg::Known(a), GenericArg::Known(b)) => {
+                        if a == b {
+                            self.i64_const(1);
+                        } else {
+                            self.i64_const(0);
+                        }
+                        Ok(())
+                    }
+                    _ => Err(Refusal::Unsupported),
+                }
+            }
+            Rvalue::Extract(operand, variant, index) => {
+                let Operand::Copy(src_local) = operand else {
+                    return Err(Refusal::Unsupported);
+                };
+                let src_info = self.local_info(src_local)?;
+                let Some(shape) = src_info.shape else {
+                    return Err(Refusal::IllTyped);
+                };
+                let layouts = self.layouts;
+                let Some(shape_object) = layouts.find_shape(shape) else {
+                    return Err(Refusal::IllTyped);
+                };
+                let Some(offset) = shape_object.offset(variant, index as u64) else {
+                    return Err(Refusal::IllTyped);
+                };
+                let Some(field_shape) = layouts.field(shape, variant, index as u64) else {
+                    return Err(Refusal::IllTyped);
+                };
+                let field_layout = layouts.layout(field_shape);
+                let field_kind = self.kind_of_shape(field_shape);
+                let ValueKind::Scalar(field_scalar) = field_kind else {
+                    return Err(Refusal::IllTyped);
+                };
+                self.local_address(src_local);
+                if offset != 0 {
+                    self.i64_const(offset);
+                    self.op(0x7c);
+                }
+                self.load_scalar_op(field_scalar, field_layout.align());
+                Ok(())
+            }
+            Rvalue::Intrinsic(intrinsic, operands) => {
+                match intrinsic {
+                    Intrinsic::Select(_ty) => {
+                        let mut iter = operands.clone();
+                        let Some(condition) = iter.next() else {
+                            return Err(Refusal::IllTyped);
+                        };
+                        let Some(on_true) = iter.next() else {
+                            return Err(Refusal::IllTyped);
+                        };
+                        let Some(on_false) = iter.next() else {
+                            return Err(Refusal::IllTyped);
+                        };
+                        if iter.next().is_some() {
+                            return Err(Refusal::IllTyped);
+                        }
+                        self.emit_operand_scalar(on_true)?;
+                        self.emit_operand_scalar(on_false)?;
+                        self.emit_operand_scalar(condition)?;
+                        self.i64_const(0);
+                        self.op(0x52);
+                        self.op(0x1b);
+                        Ok(())
+                    }
+                    Intrinsic::BlackBox(_ty) => {
+                        let mut iter = operands.clone();
+                        let Some(value) = iter.next() else {
+                            return Err(Refusal::IllTyped);
+                        };
+                        self.emit_operand_scalar(value)
+                    }
+                    Intrinsic::Transmute(from, to) => {
+                        let mut iter = operands.clone();
+                        let Some(value) = iter.next() else {
+                            return Err(Refusal::IllTyped);
+                        };
+                        self.emit_bitcast(from, to, value)
+                    }
+                    _ => Err(Refusal::Unsupported),
+                }
+            }
+            _ => Err(Refusal::Unsupported),
+        }
+    }
+
+    fn emit_place_address(&mut self, place: Place<'_>) -> Result<PlaceInfo, Refusal> {
+        let pointer = place.pointer;
+        let root_ty = place.ty;
+        let mut projections = place.projections.clone();
+        let mut info = self.place_info_of_ty(root_ty)?;
+        self.emit_operand_scalar(pointer)?;
+        while let Some(projection) = projections.next() {
+            match projection {
+                Projection::Field(variant, index) => {
+                    let Some(shape) = info.shape else {
+                        return Err(Refusal::IllTyped);
+                    };
+                    let layouts = self.layouts;
+                    let Some(shape_object) = layouts.find_shape(shape) else {
+                        return Err(Refusal::IllTyped);
+                    };
+                    let Some(offset) = shape_object.offset(variant, index as u64) else {
+                        return Err(Refusal::IllTyped);
+                    };
+                    let Some(field_shape) = layouts.field(shape, variant, index as u64) else {
+                        return Err(Refusal::IllTyped);
+                    };
+                    let next_info = self.shape_place_info(field_shape, info.unaligned);
+                    if offset != 0 {
+                        self.i64_const(offset);
+                        self.op(0x7c);
+                    }
+                    info = next_info;
+                }
+                Projection::Element(index_operand) => {
+                    let Some(shape) = info.shape else {
+                        return Err(Refusal::IllTyped);
+                    };
+                    let layouts = self.layouts;
+                    let Some(shape_object) = layouts.find_shape(shape) else {
+                        return Err(Refusal::IllTyped);
+                    };
+                    let count = match layouts.kind(shape) {
+                        Kind::Array(count) | Kind::Simd(count) => count,
+                        _ => return Err(Refusal::IllTyped),
+                    };
+                    let Some(element_shape) = layouts.element(shape) else {
+                        return Err(Refusal::IllTyped);
+                    };
+                    let stride = layouts.layout(element_shape).size();
+                    let next_info = self.shape_place_info(element_shape, info.unaligned);
+                    self.emit_operand_scalar(index_operand)?;
+                    self.i64_const(stride);
+                    self.op(0x7e);
+                    self.op(0x7c);
+                    info = next_info;
+                }
+                Projection::Further(count) => {
+                    let stride = info.size;
+                    self.emit_operand_scalar(count)?;
+                    self.i64_const(stride);
+                    self.op(0x7e);
+                    self.op(0x7c);
+                }
+                Projection::Unaligned => {
+                    info.unaligned = true;
+                }
+            }
+        }
+        Ok(info)
+    }
+
+    fn assign_fixed(
+        &mut self,
+        local: Local,
+        dst_info: LocalInfo,
+        rvalue: Rvalue<'_>,
+    ) -> Result<(), Refusal> {
+        let size = dst_info.size;
+        match rvalue {
+            Rvalue::Operand(Operand::Copy(src)) => {
+                let src_info = self.local_info(src)?;
+                match src_info.kind {
+                    ValueKind::Fixed => {
+                        if size > 0 {
+                            self.local_address(local);
+                            self.local_address(src);
+                            self.i64_const(size);
+                            self.memory_copy();
+                        }
+                        Ok(())
+                    }
+                    _ => Err(Refusal::IllTyped),
+                }
+            }
+            Rvalue::Load(place) => {
+                if size == 0 {
+                    let _ = self.emit_place_address(place)?;
+                    self.op(0x1a);
+                    return Ok(());
+                }
+                self.local_address(local);
+                let _place_info = self.emit_place_address(place)?;
+                self.i64_const(size);
+                self.memory_copy();
+                Ok(())
+            }
+            Rvalue::Construct(ty, variant, fields) => {
+                if size == 0 {
+                    return Ok(());
+                }
+                self.assign_construct(local, ty, variant, fields)
+            }
+            Rvalue::Extract(operand, variant, index) => {
+                if size == 0 {
+                    return Ok(());
+                }
+                let Operand::Copy(src_local) = operand else {
+                    return Err(Refusal::Unsupported);
+                };
+                let src_info = self.local_info(src_local)?;
+                let Some(shape) = src_info.shape else {
+                    return Err(Refusal::IllTyped);
+                };
+                let layouts = self.layouts;
+                let Some(shape_object) = layouts.find_shape(shape) else {
+                    return Err(Refusal::IllTyped);
+                };
+                let Some(offset) = shape_object.offset(variant, index as u64) else {
+                    return Err(Refusal::IllTyped);
+                };
+                let Some(field_shape) = layouts.field(shape, variant, index as u64) else {
+                    return Err(Refusal::IllTyped);
+                };
+                let field_layout = layouts.layout(field_shape);
+                let field_kind = self.kind_of_shape(field_shape);
+                match field_kind {
+                    ValueKind::Fixed => {}
+                    ValueKind::Unit => {
+                        return Ok(());
+                    }
+                    ValueKind::Scalar(_) => return Err(Refusal::IllTyped),
+                }
+                let copy_size = field_layout.size();
+                if copy_size == 0 {
+                    return Ok(());
+                }
+                self.local_address(local);
+                self.local_address(src_local);
+                if offset != 0 {
+                    self.i64_const(offset);
+                    self.op(0x7c);
+                }
+                self.i64_const(copy_size);
+                self.memory_copy();
+                Ok(())
+            }
+            _ => Err(Refusal::Unsupported),
+        }
+    }
+
+    fn assign_construct(
+        &mut self,
+        dest: Local,
+        ty: Ty,
+        variant: u32,
+        fields: mir::List<'_, Operand>,
+    ) -> Result<(), Refusal> {
+        let layouts = self.layouts;
+        let Some(shape) = layouts.shape(ty) else {
+            return Err(Refusal::Unsupported);
+        };
+        let Some(shape_object) = layouts.find_shape(shape) else {
+            return Err(Refusal::IllTyped);
+        };
+        if shape_object.variant_count() != 1 || variant != 0 {
+            return Err(Refusal::Unsupported);
+        }
+        let Some(field_count) = shape_object.field_count(variant) else {
+            return Err(Refusal::IllTyped);
+        };
+        let mut field_iter = fields.clone();
+        let mut index: u64 = 0;
+        while index < field_count {
+            let Some(operand) = field_iter.next() else {
+                return Err(Refusal::IllTyped);
+            };
+            let Some(offset) = shape_object.offset(variant, index as u64) else {
+                return Err(Refusal::IllTyped);
+            };
+            let Some(field_shape) = layouts.field(shape, variant, index) else {
+                return Err(Refusal::IllTyped);
+            };
+            let field_layout = layouts.layout(field_shape);
+            let field_kind = self.kind_of_shape(field_shape);
+            match field_kind {
+                ValueKind::Scalar(field_scalar) => {
+                    self.local_address(dest);
+                    if offset != 0 {
+                        self.i64_const(offset);
+                        self.op(0x7c);
+                    }
+                    self.emit_operand_scalar(operand)?;
+                    self.store_scalar_op(field_scalar, field_layout.align());
+                }
+                ValueKind::Fixed => {
+                    let field_size = field_layout.size();
+                    if field_size > 0 {
+                        let Operand::Copy(src_local) = operand else {
+                            return Err(Refusal::Unsupported);
+                        };
+                        let src_info = self.local_info(src_local)?;
+                        match src_info.kind {
+                            ValueKind::Fixed => {}
+                            _ => return Err(Refusal::IllTyped),
+                        }
+                        self.local_address(dest);
+                        if offset != 0 {
+                            self.i64_const(offset);
+                            self.op(0x7c);
+                        }
+                        self.local_address(src_local);
+                        self.i64_const(field_size);
+                        self.memory_copy();
+                    }
+                }
+                ValueKind::Unit => {}
+            }
+            index += 1;
+        }
+        if field_iter.next().is_some() {
+            return Err(Refusal::IllTyped);
+        }
+        Ok(())
+    }
+
+    fn operand_scalar_kind(&self, operand: Operand) -> Result<Scalar, Refusal> {
+        match operand {
+            Operand::Copy(local) => {
+                let info = self.local_info(local)?;
+                match info.kind {
+                    ValueKind::Scalar(scalar) => Ok(scalar),
+                    _ => Err(Refusal::IllTyped),
+                }
+            }
+            Operand::Constant(ty, _) => match abi::scalar_of(ty) {
+                Some(scalar) => Ok(scalar),
+                None => Err(Refusal::IllTyped),
+            },
+            Operand::WideConstant(_, _) => Err(Refusal::Unsupported),
+        }
+    }
+
+    fn emit_switch(
+        &mut self,
+        subject: Operand,
+        arms: mir::List<'_, Arm<'_>>,
+        otherwise: Body<'_>,
+    ) -> Result<(), Refusal> {
+        let scalar = self.operand_scalar_kind(subject)?;
+        if scalar.is_float() {
+            return Err(Refusal::IllTyped);
+        }
+        let width = scalar.bits();
+        self.emit_operand_scalar(subject)?;
+        if width < 64 {
+            self.i64_const(mask_bits(0xffff_ffff_ffff_ffff, width));
+            self.op(0x83);
+        }
+        self.local_set(self.tmp_i64);
+
+        self.op(0x02);
+        self.op(0x40);
+        let done_index = self.control.len();
+        self.control.push(false);
+
+        let width_mask: u128 = if width < 64 {
+            (1u128 << width) - 1
+        } else {
+            0xffff_ffff_ffff_ffffu128
+        };
+        let mut arm_iter = arms.clone();
+        while let Some(arm) = arm_iter.next() {
+            let keys = arm.keys.clone();
+            let body = arm.body.clone();
+            let mut key_iter = keys;
+            while let Some(key) = key_iter.next() {
+                // A key with bits above the switched integer's width can never match its bits.
+                if key <= width_mask {
+                    let key_bits = key as u64;
+                    self.local_get(self.tmp_i64);
+                    self.i64_const(key_bits);
+                    self.op(0x51);
+                    self.op(0x04);
+                    self.op(0x40);
+                    self.control.push(false);
+                    self.emit_body(body.clone())?;
+                    let depth = (self.control.len() - 1 - done_index) as u32;
+                    self.op(0x0c);
+                    self.out.u32(depth);
+                    let _ = self.control.pop();
+                    self.op(0x0b);
+                }
+            }
+        }
+        self.emit_body(otherwise)?;
+        let _ = self.control.pop();
+        self.op(0x0b);
+        Ok(())
+    }
+
+    fn emit_statement(&mut self, statement: Statement<'_>) -> Result<(), Refusal> {
+        match statement {
+            Statement::Assign(local, rvalue) => {
+                let info = self.local_info(local)?;
+                match info.kind {
+                    ValueKind::Unit => Ok(()),
+                    ValueKind::Scalar(scalar) => {
+                        self.local_address(local);
+                        self.emit_scalar_rvalue(rvalue, Some(scalar))?;
+                        self.store_scalar_op(scalar, info.align);
+                        Ok(())
+                    }
+                    ValueKind::Fixed => self.assign_fixed(local, info, rvalue),
+                }
+            }
+            Statement::Store(place, value) => {
+                let info = self.emit_place_address(place)?;
+                match info.kind {
+                    ValueKind::Scalar(scalar) => {
+                        self.emit_operand_scalar(value)?;
+                        let align = if info.unaligned { 0 } else { info.align };
+                        self.store_scalar_op(scalar, align);
+                        Ok(())
+                    }
+                    ValueKind::Fixed => {
+                        let Operand::Copy(src_local) = value else {
+                            return Err(Refusal::Unsupported);
+                        };
+                        let src_info = self.local_info(src_local)?;
+                        match src_info.kind {
+                            ValueKind::Fixed => {}
+                            _ => return Err(Refusal::IllTyped),
+                        }
+                        let size = info.size;
+                        if size == 0 {
+                            self.op(0x1a);
+                            return Ok(());
+                        }
+                        self.local_address(src_local);
+                        self.i64_const(size);
+                        self.memory_copy();
+                        Ok(())
+                    }
+                    ValueKind::Unit => {
+                        self.op(0x1a);
+                        Ok(())
+                    }
+                }
+            }
+            Statement::Call(dest, function_ref, arguments) => {
+                self.emit_call(dest, function_ref, arguments)
+            }
+            Statement::Cond(condition, on_true, on_false) => {
+                self.emit_operand_scalar(condition)?;
+                self.i64_const(0);
+                self.op(0x52);
+                self.op(0x04);
+                self.op(0x40);
+                self.control.push(false);
+                self.emit_body(on_true)?;
+                self.op(0x05);
+                self.emit_body(on_false)?;
+                let _ = self.control.pop();
+                self.op(0x0b);
+                Ok(())
+            }
+            Statement::Block(body) => {
+                self.op(0x02);
+                self.op(0x40);
+                self.control.push(true);
+                self.emit_body(body)?;
+                let _ = self.control.pop();
+                self.op(0x0b);
+                Ok(())
+            }
+            Statement::Loop(body) => {
+                self.op(0x03);
+                self.op(0x40);
+                self.control.push(true);
+                self.emit_body(body)?;
+                self.op(0x0c);
+                self.out.u32(0);
+                let _ = self.control.pop();
+                self.op(0x0b);
+                Ok(())
+            }
+            Statement::Exit(depth) => {
+                let mut position = self.control.len();
+                let mut remaining = depth;
+                let mut target: Option<usize> = None;
+                while position > 0 {
+                    position -= 1;
+                    if self.control[position] {
+                        if remaining == 0 {
+                            target = Some(position);
+                            break;
+                        }
+                        remaining -= 1;
+                    }
+                }
+                let Some(index) = target else {
+                    return Err(Refusal::IllTyped);
+                };
+                let branch = (self.control.len() - 1 - index) as u32;
+                self.op(0x0c);
+                self.out.u32(branch);
+                Ok(())
+            }
+            Statement::Return(value) => self.emit_return(value),
+            Statement::Switch(subject, arms, otherwise) => {
+                self.emit_switch(subject, arms, otherwise)
+            }
+            Statement::Abort(_) | Statement::Unreachable => {
+                self.op(0x00);
+                Ok(())
+            }
+            _ => Err(Refusal::Unsupported),
+        }
+    }
+
+    fn emit_call(
+        &mut self,
+        dest: Local,
+        function_ref: FunctionRef<'_>,
+        arguments: mir::List<'_, Operand>,
+    ) -> Result<(), Refusal> {
+        let callee: u32 = match function_ref {
+            FunctionRef::Function(id, generic_args) => {
+                if generic_args.len() != 0 {
+                    return Err(Refusal::Unsupported);
+                }
+                self.find_function(id)?
+            }
+            _ => return Err(Refusal::Unsupported),
+        };
+        let param_count = self.signatures[callee as usize].mir_params.len();
+        let mut arg_iter = arguments.clone();
+        let mut i: usize = 0;
+        while i < param_count {
+            let Some(argument) = arg_iter.next() else {
+                return Err(Refusal::IllTyped);
+            };
+            let passing = self.signatures[callee as usize].mir_params[i];
+            match passing {
+                Passing::Nothing => {}
+                Passing::Word | Passing::Float(_) => {
+                    self.emit_operand_scalar(argument)?;
+                }
+                Passing::Address => {
+                    let Operand::Copy(src_local) = argument else {
+                        return Err(Refusal::Unsupported);
+                    };
+                    let src_info = self.local_info(src_local)?;
+                    match src_info.kind {
+                        ValueKind::Fixed => {}
+                        _ => return Err(Refusal::IllTyped),
+                    }
+                    self.local_address(src_local);
+                }
+            }
+            i += 1;
+        }
+        if arg_iter.next().is_some() {
+            return Err(Refusal::IllTyped);
+        }
+        let hidden = self.signatures[callee as usize].hidden_result;
+        if hidden {
+            let dest_info = self.local_info(dest)?;
+            match dest_info.kind {
+                ValueKind::Fixed => {}
+                _ => return Err(Refusal::IllTyped),
+            }
+            self.local_address(dest);
+        }
+        self.op(0x10);
+        self.out.u32(callee);
+        let result_passing = self.signatures[callee as usize].result_passing;
+        match result_passing {
+            Passing::Nothing | Passing::Address => {}
+            Passing::Word => {
+                let dest_info = self.local_info(dest)?;
+                let ValueKind::Scalar(dest_scalar) = dest_info.kind else {
+                    return Err(Refusal::IllTyped);
+                };
+                self.local_set(self.tmp_i64);
+                self.local_address(dest);
+                self.local_get(self.tmp_i64);
+                self.store_scalar_op(dest_scalar, dest_info.align);
+            }
+            Passing::Float(format) => {
+                let dest_info = self.local_info(dest)?;
+                let ValueKind::Scalar(dest_scalar) = dest_info.kind else {
+                    return Err(Refusal::IllTyped);
+                };
+                let temporary = match format {
+                    Format::Binary32 => self.tmp_f32,
+                    Format::Binary64 => self.tmp_f64,
+                };
+                self.local_set(temporary);
+                self.local_address(dest);
+                self.local_get(temporary);
+                self.store_scalar_op(dest_scalar, dest_info.align);
+            }
+        }
+        Ok(())
+    }
+
+    fn emit_return(&mut self, value: Operand) -> Result<(), Refusal> {
+        let passing = self.signature.result_passing;
+        let result_info = self.signature.result_info;
+        self.local_get(self.frame_local);
+        self.op(0x24);
+        self.out.u32(0);
+        match passing {
+            Passing::Nothing => {
+                self.op(0x0f);
+                Ok(())
+            }
+            Passing::Word | Passing::Float(_) => {
+                self.emit_operand_scalar(value)?;
+                self.op(0x0f);
+                Ok(())
+            }
+            Passing::Address => {
+                let Some(hidden) = self.hidden_wasm else {
+                    return Err(Refusal::IllTyped);
+                };
+                let Operand::Copy(src_local) = value else {
+                    return Err(Refusal::Unsupported);
+                };
+                let src_info = self.local_info(src_local)?;
+                match src_info.kind {
+                    ValueKind::Fixed => {}
+                    _ => return Err(Refusal::IllTyped),
+                }
+                if result_info.size > 0 {
+                    self.local_get(hidden);
+                    self.local_address(src_local);
+                    self.i64_const(result_info.size);
+                    self.memory_copy();
+                }
+                self.op(0x0f);
+                Ok(())
+            }
+        }
+    }
+
+    fn emit_body(&mut self, mut body: Body<'_>) -> Result<(), Refusal> {
+        while let Some(statement) = body.next() {
+            self.emit_statement(statement)?;
+        }
+        Ok(())
+    }
+
+    fn find_function(&self, id: ItemId) -> Result<u32, Refusal> {
+        let ids = self.ids;
+        for i in 0..ids.len() {
+            if ids[i].0 == id {
+                return Ok(ids[i].1);
+            }
+        }
+        Err(Refusal::MissingFunction)
+    }
+}
+
+/// Lowers one MIR function into wasm64 locals and body bytes.
+pub fn compile_function<'a>(
+    function: &'a Function<'a>,
+    layouts: &'a Layouts<'a>,
+    signatures: &'a [Signature],
+    ids: &'a [(ItemId, u32)],
+    signature: &'a Signature,
+) -> Result<CompiledFunction, Refusal> {
+    let mut codegen = Codegen::new(function, layouts, signatures, ids, signature)?;
+    let body = &function.body;
+    codegen.emit_body(body.clone())?;
+    codegen.op(0x00);
+    codegen.op(0x0b);
+    let locals = codegen.declared_locals();
+    let code = codegen.out.into_bytes();
+    Ok(CompiledFunction { locals, code })
+}

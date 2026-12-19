@@ -1,0 +1,28 @@
+# Copyright 2026 Anthropic PBC
+# SPDX-License-Identifier: Apache-2.0
+
+load("//bazel:rules.bzl", "rattle_library")
+load("//bazel:rules.bzl", "rattle_test")
+
+rattle_library(
+    name = "wasm64_backend",
+    proves_on_build = False,
+    const_eval = True,
+    logic = "//compiler:front_logic",
+    deps = [
+        "//compiler/backend/abi/layout",
+        "//compiler/base",
+        "//compiler/lemmas/goals:goal_lemmas",
+        "//compiler/limits",
+        "//compiler/mir",
+        "//library/std",
+    ],
+)
+
+rattle_test(
+    name = "wasm64_backend_tests_run",
+    args = ["600"],
+    const_eval = True,
+    crate = ":wasm64_backend",
+    proved = False,
+)

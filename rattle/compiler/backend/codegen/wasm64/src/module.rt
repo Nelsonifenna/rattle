@@ -1,0 +1,260 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//! A wasm64 (memory64) module: one memory, a stack pointer global, functions and exports.
+//!
+//! A function's frame lives below the stack pointer in linear memory. The module has no data
+//! section and no imports yet; every function it exports takes and returns values through the
+//! wasm64 ABI that `abi` defines.
+
+use crate::abi::{self, Signature, ValType};
+use crate::codegen::{self, CompiledFunction};
+use crate::encode::Emit;
+use crate::refusal::Refusal;
+use base::ItemId;
+use layout::Layouts;
+use mir::Function;
+
+/// How to build the module's memory and stack.
+#[derive(Clone, Copy, Debug)]
+pub struct Options {
+    /// The initial memory size in 64 KiB pages.
+    pub min_pages: u64,
+    /// The optional maximum size in pages.
+    pub max_pages: Option<u64>,
+    /// The initial stack pointer, in bytes. Frames grow downward from here.
+    pub stack_top: u64,
+    /// Export the linear memory as `memory`, so a host can inspect it.
+    pub export_memory: bool,
+}
+
+impl Options {
+    pub fn default() -> Options {
+        Options {
+            min_pages: 1,
+            max_pages: None,
+            stack_top: 64 * 1024,
+            export_memory: false,
+        }
+    }
+}
+
+/// A function and its resolved layouts, ready to compile.
+#[derive(Clone, Copy)]
+pub struct Entry<'a> {
+    pub id: ItemId,
+    pub function: &'a Function<'a>,
+    pub layouts: &'a Layouts<'a>,
+}
+
+/// A name a host can call a module function by.
+#[derive(Clone, Copy)]
+pub struct Export<'a> {
+    pub name: &'a str,
+    pub id: ItemId,
+}
+
+fn section(out: &mut Emit, id: u8, payload: &Emit) {
+    out.byte(id);
+    out.u32(payload.len() as u32);
+    out.raw(payload.bytes());
+}
+
+fn find_function(ids: &[(ItemId, u32)], id: ItemId) -> Option<u32> {
+    for entry in ids {
+        if entry.0 == id {
+            return Some(entry.1);
+        }
+    }
+    None
+}
+
+fn encode_types(types: &[(Vec<ValType>, Vec<ValType>)], out: &mut Emit) {
+    out.u32(types.len() as u32);
+    for i in 0..types.len() {
+        abi::encode_func_type(out, &types[i].0, &types[i].1);
+    }
+}
+
+fn encode_functions(type_indices: &[u32], out: &mut Emit) {
+    out.u32(type_indices.len() as u32);
+    for index in type_indices {
+        out.u32(*index);
+    }
+}
+
+fn encode_memory(options: Options, out: &mut Emit) {
+    out.u32(1);
+    match options.max_pages {
+        Some(maximum) => {
+            // Memory64 flag bit 2, maximum flag bit 0.
+            out.byte(0x05);
+            out.u64(options.min_pages);
+            out.u64(maximum);
+        }
+        None => {
+            out.byte(0x04);
+            out.u64(options.min_pages);
+        }
+    }
+}
+
+fn encode_global(options: Options, out: &mut Emit) {
+    out.u32(1);
+    // A mutable i64 global named by index 0: the stack pointer.
+    out.byte(ValType::I64.code());
+    out.byte(0x01);
+    out.byte(0x42);
+    out.i64_bits(options.stack_top);
+    out.byte(0x0b);
+}
+
+fn encode_exports(
+    exports: &[Export<'_>],
+    ids: &[(ItemId, u32)],
+    options: Options,
+    out: &mut Emit,
+) -> Result<(), Refusal> {
+    let total = exports.len() + if options.export_memory { 1 } else { 0 };
+    out.u32(total as u32);
+    for i in 0..exports.len() {
+        let export = &exports[i];
+        let Some(index) = find_function(ids, export.id) else {
+            return Err(Refusal::MissingFunction);
+        };
+        if options.export_memory && export.name == "memory" {
+            return Err(Refusal::IllTyped);
+        }
+        let bytes = export.name.as_bytes();
+        out.u32(bytes.len() as u32);
+        out.raw(bytes);
+        out.byte(0x00);
+        out.u32(index);
+    }
+    if options.export_memory {
+        let name = "memory";
+        let bytes = name.as_bytes();
+        out.u32(bytes.len() as u32);
+        out.raw(bytes);
+        out.byte(0x02);
+        out.u32(0);
+    }
+    Ok(())
+}
+
+fn encode_code(bodies: &[CompiledFunction], out: &mut Emit) {
+    out.u32(bodies.len() as u32);
+    for i in 0..bodies.len() {
+        let body = &bodies[i];
+        let mut entry = Emit::new();
+        // Run-length encode consecutive locals of the same type.
+        let mut groups: Vec<(u32, ValType)> = Vec::new();
+        for j in 0..body.locals.len() {
+            let ty = body.locals[j];
+            let mut merged = false;
+            if groups.len() > 0 {
+                let last = groups.len() - 1;
+                if groups[last].1 == ty {
+                    groups[last].0 += 1;
+                    merged = true;
+                }
+            }
+            if !merged {
+                groups.push((1, ty));
+            }
+        }
+        entry.u32(groups.len() as u32);
+        for group in &groups {
+            entry.u32(group.0);
+            entry.byte(group.1.code());
+        }
+        entry.raw(body.code.as_slice());
+        out.u32(entry.len() as u32);
+        out.raw(entry.bytes());
+    }
+}
+
+/// Compiles `entries` into a complete wasm64 (memory64) module.
+///
+/// `exports` names the functions a host can call; a function not exported is still compiled when it
+/// is called from another function in this module.
+pub fn compile_module(
+    entries: &[Entry<'_>],
+    exports: &[Export<'_>],
+    options: Options,
+) -> Result<Vec<u8>, Refusal> {
+    let mut signatures: Vec<Signature> = Vec::new();
+    let mut ids: Vec<(ItemId, u32)> = Vec::new();
+
+    for i in 0..entries.len() {
+        let id = entries[i].id;
+        let function = entries[i].function;
+        let layouts = entries[i].layouts;
+        for existing in &ids {
+            if existing.0 == id {
+                return Err(Refusal::IllTyped);
+            }
+        }
+        let sig = abi::signature(function, layouts)?;
+        signatures.push(sig);
+        ids.push((id, i as u32));
+    }
+
+    let mut bodies: Vec<CompiledFunction> = Vec::new();
+    for i in 0..entries.len() {
+        let function = entries[i].function;
+        let layouts = entries[i].layouts;
+        let compiled = codegen::compile_function(function, layouts, &signatures, &ids, &signatures[i])?;
+        bodies.push(compiled);
+    }
+
+    let mut type_table: Vec<(Vec<ValType>, Vec<ValType>)> = Vec::new();
+    let mut type_indices: Vec<u32> = Vec::new();
+    for i in 0..signatures.len() {
+        let params = signatures[i].wasm_params.clone();
+        let results = signatures[i].wasm_results.clone();
+        let mut found: Option<u32> = None;
+        for t in 0..type_table.len() {
+            if type_table[t].0 == params && type_table[t].1 == results {
+                found = Some(t as u32);
+                break;
+            }
+        }
+        match found {
+            Some(index) => type_indices.push(index),
+            None => {
+                let index = type_table.len() as u32;
+                type_table.push((params, results));
+                type_indices.push(index);
+            }
+        }
+    }
+
+    let mut types_payload = Emit::new();
+    encode_types(&type_table, &mut types_payload);
+
+    let mut functions_payload = Emit::new();
+    encode_functions(&type_indices, &mut functions_payload);
+
+    let mut memory_payload = Emit::new();
+    encode_memory(options, &mut memory_payload);
+
+    let mut global_payload = Emit::new();
+    encode_global(options, &mut global_payload);
+
+    let mut exports_payload = Emit::new();
+    encode_exports(exports, &ids, options, &mut exports_payload)?;
+
+    let mut code_payload = Emit::new();
+    encode_code(&bodies, &mut code_payload);
+
+    let mut out = Emit::new();
+    out.raw(&[0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]);
+    section(&mut out, 1, &types_payload);
+    section(&mut out, 3, &functions_payload);
+    section(&mut out, 5, &memory_payload);
+    section(&mut out, 6, &global_payload);
+    section(&mut out, 7, &exports_payload);
+    section(&mut out, 10, &code_payload);
+    Ok(out.into_bytes())
+}

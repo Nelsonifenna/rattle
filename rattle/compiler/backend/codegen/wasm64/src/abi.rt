@@ -1,0 +1,337 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//! The wasm64 (memory64) ABI: value representations, layouts and the calling convention.
+//!
+//! WebAssembly memory is 64-bit addressed for this target, so pointers, `usize` and references are
+//! `i64` addresses. Scalar layouts agree with the 64-bit little-endian layout model: pointers are
+//! 8 bytes and aligned to 8, and integers are aligned to their size up to 16 bytes. Values wider
+//! than 64 bits, and aggregates, live in linear memory and pass by address. A function whose result
+//! is an aggregate takes a hidden `i64` result pointer after its declared parameters.
+
+use crate::encode::Emit;
+use crate::refusal::Refusal;
+use layout::{Kind, Layouts, ShapeId};
+use mir::{Format, Function, IntTy, Ty};
+
+/// The WebAssembly value types this backend uses. Booleans and all integer widths up to 64 bits are
+/// held canonically in `i64`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ValType {
+    I64,
+    F32,
+    F64,
+}
+
+impl ValType {
+    pub fn code(self) -> u8 {
+        match self {
+            ValType::I64 => 0x7e,
+            ValType::F32 => 0x7d,
+            ValType::F64 => 0x7c,
+        }
+    }
+}
+
+/// A scalar's canonical in-memory and in-wasm-value representation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Scalar {
+    Bool,
+    Signed(IntTy),
+    Unsigned(IntTy),
+    Float(Format),
+}
+
+impl Scalar {
+    /// Width in bits of the memory representation. A boolean stores in one byte.
+    pub fn bits(self) -> u32 {
+        match self {
+            Scalar::Bool => 8,
+            Scalar::Signed(int) | Scalar::Unsigned(int) => int.width(),
+            Scalar::Float(Format::Binary32) => 32,
+            Scalar::Float(Format::Binary64) => 64,
+        }
+    }
+
+    /// Width in bytes of the memory representation.
+    pub fn bytes(self) -> u64 {
+        (self.bits() / 8) as u64
+    }
+
+    pub fn is_signed(self) -> bool {
+        match self {
+            Scalar::Signed(_) => true,
+            _ => false,
+        }
+    }
+
+    pub fn is_float(self) -> bool {
+        match self {
+            Scalar::Float(_) => true,
+            _ => false,
+        }
+    }
+
+    pub fn is_int(self) -> bool {
+        match self {
+            Scalar::Float(_) => false,
+            _ => true,
+        }
+    }
+
+    pub fn format(self) -> Option<Format> {
+        match self {
+            Scalar::Float(format) => Some(format),
+            _ => None,
+        }
+    }
+
+    pub fn val_type(self) -> ValType {
+        match self {
+            Scalar::Float(Format::Binary32) => ValType::F32,
+            Scalar::Float(Format::Binary64) => ValType::F64,
+            _ => ValType::I64,
+        }
+    }
+}
+
+/// Whether a type is held directly in wasm locals or in linear memory.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ValueKind {
+    Unit,
+    Scalar(Scalar),
+    /// A value wider than 64 bits or an aggregate; its size and alignment are in `TyInfo`.
+    Fixed,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct TyInfo {
+    pub kind: ValueKind,
+    pub size: u64,
+    pub align: u64,
+    pub shape: Option<ShapeId>,
+}
+
+/// How one parameter or result crosses a function boundary.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Passing {
+    Nothing,
+    /// A canonical `i64`: booleans, integers up to 64 bits and pointers.
+    Word,
+    Float(Format),
+    /// An `i64` address in linear memory.
+    Address,
+}
+
+impl Passing {
+    pub fn of(info: TyInfo) -> Passing {
+        match info.kind {
+            ValueKind::Unit => Passing::Nothing,
+            ValueKind::Scalar(Scalar::Float(format)) => Passing::Float(format),
+            ValueKind::Scalar(_) => Passing::Word,
+            ValueKind::Fixed => Passing::Address,
+        }
+    }
+
+    /// The wasm parameter type this passing uses, if any.
+    pub fn param_type(self) -> Option<ValType> {
+        match self {
+            Passing::Nothing => None,
+            Passing::Word | Passing::Address => Some(ValType::I64),
+            Passing::Float(Format::Binary32) => Some(ValType::F32),
+            Passing::Float(Format::Binary64) => Some(ValType::F64),
+        }
+    }
+
+    /// The wasm result type, if the result returns on the value stack rather than through a hidden
+    /// result pointer.
+    pub fn result_type(self) -> Option<ValType> {
+        match self {
+            Passing::Nothing | Passing::Address => None,
+            Passing::Word => Some(ValType::I64),
+            Passing::Float(format) => Some(Passing::Float(format).param_type().unwrap()),
+        }
+    }
+}
+
+/// A scalar's ABI kind, when its width is at most 64 bits.
+pub fn scalar_of(ty: Ty) -> Option<Scalar> {
+    match ty {
+        Ty::Bool => Some(Scalar::Bool),
+        Ty::Usize | Ty::RawPointer | Ty::NonNull => Some(Scalar::Unsigned(IntTy::U64)),
+        Ty::Isize => Some(Scalar::Signed(IntTy::I64)),
+        Ty::Int(IntTy::U128) | Ty::Int(IntTy::I128) => None,
+        Ty::Int(int) => {
+            if int.is_signed() {
+                Some(Scalar::Signed(int))
+            } else {
+                Some(Scalar::Unsigned(int))
+            }
+        }
+        Ty::Float(format) | Ty::MaybeNan(format) => Some(Scalar::Float(format)),
+        Ty::Unit | Ty::Term(_) => None,
+    }
+}
+
+/// The size and alignment of a scalar without consulting the layout table.
+pub fn scalar_size(scalar: Scalar) -> u64 {
+    match scalar {
+        Scalar::Bool => 1,
+        Scalar::Signed(int) | Scalar::Unsigned(int) => (int.width() as u64) / 8,
+        Scalar::Float(Format::Binary32) => 4,
+        Scalar::Float(Format::Binary64) => 8,
+    }
+}
+
+/// Describes a MIR type for the wasm64 ABI.
+///
+/// A scalar type named by a term is still a scalar when its shape's kind is scalar. A 128-bit
+/// integer or an aggregate is `Fixed`, and remains in linear memory.
+pub fn ty_info(ty: Ty, layouts: &Layouts<'_>) -> Result<TyInfo, Refusal> {
+    let shape = layouts.shape(ty);
+    let (size, align) = match shape {
+        Some(id) => {
+            let layout = layouts.layout(id);
+            (layout.size(), layout.align())
+        }
+        None => {
+            if ty == Ty::Unit {
+                (0, 1)
+            } else {
+                let Some(scalar) = scalar_of(ty) else {
+                    return Err(Refusal::Unsupported);
+                };
+                let bytes = scalar_size(scalar);
+                (bytes, bytes)
+            }
+        }
+    };
+
+    if ty == Ty::Unit {
+        return Ok(TyInfo {
+            kind: ValueKind::Unit,
+            size: 0,
+            align: 1,
+            shape,
+        });
+    }
+
+    if let Some(scalar) = scalar_of(ty) {
+        return Ok(TyInfo {
+            kind: ValueKind::Scalar(scalar),
+            size,
+            align,
+            shape,
+        });
+    }
+
+    if let Some(id) = shape {
+        if let Kind::Scalar(inner) = layouts.kind(id) {
+            if let Some(scalar) = scalar_of(inner) {
+                return Ok(TyInfo {
+                    kind: ValueKind::Scalar(scalar),
+                    size,
+                    align,
+                    shape: Some(id),
+                });
+            }
+        }
+    }
+
+    Ok(TyInfo {
+        kind: ValueKind::Fixed,
+        size,
+        align,
+        shape,
+    })
+}
+
+/// The wasm64 signature of one MIR function.
+#[derive(Drop)]
+pub struct Signature {
+    /// Passing of each MIR parameter, in order.
+    pub mir_params: Vec<Passing>,
+    /// The wasm local index that receives each MIR parameter, or `None` for unit parameters.
+    pub param_wasms: Vec<Option<u32>>,
+    /// The information about the result type.
+    pub result_info: TyInfo,
+    /// Passing of the result.
+    pub result_passing: Passing,
+    /// Whether an extra `i64` result pointer parameter comes after the MIR parameters.
+    pub hidden_result: bool,
+    /// The wasm parameter types, including the hidden result pointer.
+    pub wasm_params: Vec<ValType>,
+    /// The wasm result types.
+    pub wasm_results: Vec<ValType>,
+}
+
+impl Signature {
+    pub fn wasm_param_count(&self) -> u32 {
+        self.wasm_params.len() as u32
+    }
+}
+
+/// Works out a function's wasm64 signature from its declared MIR type and the layouts.
+pub fn signature(function: &Function<'_>, layouts: &Layouts<'_>) -> Result<Signature, Refusal> {
+    let mut mir_params: Vec<Passing> = Vec::new();
+    let mut param_wasms: Vec<Option<u32>> = Vec::new();
+    let mut wasm_params: Vec<ValType> = Vec::new();
+
+    let parameters = function.parameters.clone();
+    for ty in parameters {
+        let info = ty_info(ty, layouts)?;
+        let passing = Passing::of(info);
+        mir_params.push(passing);
+        match passing.param_type() {
+            Some(val_type) => {
+                param_wasms.push(Some(wasm_params.len() as u32));
+                wasm_params.push(val_type);
+            }
+            None => param_wasms.push(None),
+        }
+    }
+
+    let result_info = ty_info(function.result, layouts)?;
+    let result_passing = Passing::of(result_info);
+    let mut wasm_results: Vec<ValType> = Vec::new();
+    let mut hidden_result = false;
+    match result_passing.result_type() {
+        Some(val_type) => wasm_results.push(val_type),
+        None => {
+            if result_passing == Passing::Address {
+                hidden_result = true;
+                wasm_params.push(ValType::I64);
+            }
+        }
+    }
+
+    Ok(Signature {
+        mir_params,
+        param_wasms,
+        result_info,
+        result_passing,
+        hidden_result,
+        wasm_params,
+        wasm_results,
+    })
+}
+
+/// Encodes a function type in the type section.
+pub fn encode_func_type(out: &mut Emit, params: &[ValType], results: &[ValType]) {
+    out.byte(0x60);
+    out.u32(params.len() as u32);
+    for param in params {
+        out.byte(param.code());
+    }
+    out.u32(results.len() as u32);
+    for result in results {
+        out.byte(result.code());
+    }
+}
+
+/// A layout check used by tests and callers: the size and alignment of a type in this ABI.
+pub fn size_align(ty: Ty, layouts: &Layouts<'_>) -> Result<(u64, u64), Refusal> {
+    let info = ty_info(ty, layouts)?;
+    Ok((info.size, info.align))
+}
+

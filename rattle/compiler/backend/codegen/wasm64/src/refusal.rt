@@ -1,0 +1,15 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//! Why the wasm64 backend gives no code.
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Refusal {
+    IllTyped,
+    /// The backend has no code for this part of MIR yet.
+    Unsupported,
+    /// A direct call names a function that is not in this module.
+    MissingFunction,
+    /// The module has more locals or code than the encoder holds.
+    TooLarge,
+}

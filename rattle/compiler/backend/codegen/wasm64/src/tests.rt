@@ -1,0 +1,717 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+use crate::abi::{self, Passing, Scalar, TyInfo, ValType, ValueKind};
+use crate::codegen::{compile_function, CompiledFunction};
+use crate::encode::Emit;
+use crate::module::{compile_module, Entry, Export, Options};
+use crate::refusal::Refusal;
+use base::ItemId;
+use layout::{ItemMap, Layouts};
+use limits::CompilationConfig;
+use mir::{
+    ArmBuf, BinaryOp, BodyBuf, BulkOp, Declaration, Entry as MirEntry, Format, Function, Generics,
+    IntTy, List, Mode, Operand, Place, Projection, Repr, Rvalue, Statement, Term, TermBuf, Ty,
+    TypeDefinition,
+};
+
+fn lay_out<'a>(generics: &Generics<'_>, mut items: &'a ItemMap) -> Option<Layouts<'a>> {
+    Layouts::new(generics, &mut items).ok()
+}
+
+fn make_function<'a>(
+    terms: &'a TermBuf,
+    parameters: &'a [Ty],
+    result: Ty,
+    variables: &'a [Ty],
+    body: &'a BodyBuf,
+) -> Function<'a> {
+    Function {
+        generics: Generics {
+            parameter_count: 0,
+            terms: terms.as_list(),
+        },
+        parameters: List::new(parameters),
+        result,
+        variables: List::new(variables),
+        entry: MirEntry::Start,
+        body: body.as_body(),
+    }
+}
+
+fn pair_items() -> ItemMap {
+    let mut items = ItemMap::new(CompilationConfig::default());
+    let pair_id = ItemId::root("Pair");
+    let fields = [Ty::Int(IntTy::U64), Ty::Int(IntTy::U64)];
+    let variants = [List::new(&fields)];
+    let declaration = Declaration::Type(TypeDefinition {
+        generics: Generics {
+            parameter_count: 0,
+            terms: List::empty(),
+        },
+        variants: List::new(&variants),
+        repr: Repr::default(),
+        hides_niche: false,
+    });
+    items.insert(pair_id, &declaration);
+    items
+}
+
+fn pair_terms() -> TermBuf {
+    let mut terms = TermBuf::new();
+    terms.push(&Term::Named(ItemId::root("Pair"), List::empty()));
+    terms
+}
+
+fn u64_ty() -> Ty {
+    Ty::Int(IntTy::U64)
+}
+
+fn i64_ty() -> Ty {
+    Ty::Int(IntTy::I64)
+}
+
+fn u32_ty() -> Ty {
+    Ty::Int(IntTy::U32)
+}
+
+fn add_body() -> BodyBuf {
+    let mut body = BodyBuf::new();
+    body.push(&Statement::Assign(
+        2,
+        Rvalue::Binary(
+            BinaryOp::Add(Mode::Wrapping),
+            i64_ty(),
+            Operand::Copy(0),
+            Operand::Copy(1),
+        ),
+    ));
+    body.push(&Statement::Return(Operand::Copy(2)));
+    body
+}
+
+fn switch_body() -> BodyBuf {
+    let mut arms = ArmBuf::new();
+    let mut first = BodyBuf::new();
+    first.push(&Statement::Return(Operand::Constant(u64_ty(), 10)));
+    arms.push_arm(List::new(&[1u128]), &mut first);
+    let mut second = BodyBuf::new();
+    second.push(&Statement::Return(Operand::Constant(u64_ty(), 30)));
+    arms.push_arm(List::new(&[3u128, 4u128]), &mut second);
+    let mut otherwise = BodyBuf::new();
+    otherwise.push(&Statement::Return(Operand::Constant(u64_ty(), 99)));
+    let mut body = BodyBuf::new();
+    body.push(&Statement::Switch(
+        Operand::Copy(0),
+        arms.as_list(),
+        otherwise.as_body(),
+    ));
+    body
+}
+
+fn call_add_body() -> BodyBuf {
+    let arguments = [Operand::Copy(0), Operand::Copy(1)];
+    let mut body = BodyBuf::new();
+    body.push(&Statement::Call(
+        2,
+        mir::FunctionRef::Function(ItemId::root("add"), List::empty()),
+        List::new(&arguments),
+    ));
+    body.push(&Statement::Return(Operand::Copy(2)));
+    body
+}
+
+fn unsupported_body() -> BodyBuf {
+    let mut body = BodyBuf::new();
+    body.push(&Statement::Bulk(0, BulkOp::CopyBytes, List::empty()));
+    body
+}
+
+fn missing_call_body() -> BodyBuf {
+    let arguments = [Operand::Copy(0)];
+    let mut body = BodyBuf::new();
+    body.push(&Statement::Call(
+        1,
+        mir::FunctionRef::Function(ItemId::root("nowhere"), List::empty()),
+        List::new(&arguments),
+    ));
+    body.push(&Statement::Return(Operand::Copy(1)));
+    body
+}
+
+fn assert_val_types(actual: &[ValType], expected: &[ValType]) {
+    assert_eq!(actual.len(), expected.len());
+    let mut i: usize = 0;
+    while i < actual.len() {
+        assert_eq!(actual[i], expected[i]);
+        i += 1;
+    }
+}
+
+fn assert_passings(actual: &[Passing], expected: &[Passing]) {
+    assert_eq!(actual.len(), expected.len());
+    let mut i: usize = 0;
+    while i < actual.len() {
+        assert_eq!(actual[i], expected[i]);
+        i += 1;
+    }
+}
+
+fn assert_wasm_params(actual: &[Option<u32>], expected: &[Option<u32>]) {
+    assert_eq!(actual.len(), expected.len());
+    let mut i: usize = 0;
+    while i < actual.len() {
+        assert_eq!(actual[i], expected[i]);
+        i += 1;
+    }
+}
+
+fn read_u32_leb(bytes: &[u8], start: usize) -> Option<(u32, usize)> {
+    let mut result: u32 = 0;
+    let mut shift: u32 = 0;
+    let mut pos = start;
+    while pos < bytes.len() {
+        let byte = bytes[pos];
+        pos += 1;
+        result = result | (((byte & 0x7f) as u32) << shift);
+        if (byte & 0x80) == 0 {
+            return Some((result, pos));
+        }
+        shift += 7;
+        if shift >= 35 {
+            return None;
+        }
+    }
+    None
+}
+
+fn section<'a>(bytes: &'a [u8], wanted: u8) -> Option<&'a [u8]> {
+    if bytes.len() < 8 {
+        return None;
+    }
+    let mut pos = 8usize;
+    while pos < bytes.len() {
+        let id = bytes[pos];
+        pos += 1;
+        let Some((len, next)) = read_u32_leb(bytes, pos) else {
+            return None;
+        };
+        pos = next;
+        let end = pos + (len as usize);
+        if end > bytes.len() {
+            return None;
+        }
+        if id == wanted {
+            return Some(&bytes[pos..end]);
+        }
+        pos = end;
+    }
+    None
+}
+
+fn add_setup<'a>(
+    items: &'a ItemMap,
+    terms: &'a TermBuf,
+    body: &'a BodyBuf,
+    params: &'a [Ty],
+    vars: &'a [Ty],
+) -> (Function<'a>, Layouts<'a>) {
+    let function = make_function(terms, params, i64_ty(), vars, body);
+    let layouts = lay_out(&function.generics, items).unwrap();
+    (function, layouts)
+}
+
+fn compile_add_module(options: Options) -> Vec<u8> {
+    let items = ItemMap::new(CompilationConfig::default());
+    let terms = TermBuf::new();
+    let params = [i64_ty(), i64_ty()];
+    let vars = [i64_ty()];
+    let body = add_body();
+    let (function, layouts) = add_setup(&items, &terms, &body, &params, &vars);
+    let id = ItemId::root("add");
+    let entries = [Entry {
+        id,
+        function: &function,
+        layouts: &layouts,
+    }];
+    let exports = [Export { name: "add", id }];
+    compile_module(&entries, &exports, options).unwrap()
+}
+
+#[test]
+fn encode_leb128() {
+    let mut em = Emit::new();
+    em.u32(0);
+    em.u32(127);
+    em.u32(128);
+    em.u32(624485);
+    let expected_u32 = [0u8, 127, 0x80, 1, 0xe5, 0x8e, 0x26];
+    assert!(em.bytes() == expected_u32.as_slice());
+
+    let mut em = Emit::new();
+    em.u64(0x10000);
+    em.byte(0xff);
+    em.u64(0xffff_ffff_ffff_ffff);
+    let expected_u64 = [0x80u8, 0x80, 0x04, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x01];
+    assert!(em.bytes() == expected_u64.as_slice());
+
+    let mut em = Emit::new();
+    em.i64(0);
+    em.i64(-1);
+    em.i64(63);
+    em.i64(64);
+    em.i64(-64);
+    em.i64(-65);
+    em.i64(-16);
+    em.i64(65536);
+    let expected_i64 = [
+        0u8, 0x7f, 0x3f, 0xc0, 0x00, 0x40, 0xbf, 0x7f, 0x70, 0x80, 0x80, 0x04,
+    ];
+    assert!(em.bytes() == expected_i64.as_slice());
+    assert_eq!(em.len(), 12);
+}
+
+#[test]
+fn abi_scalar_and_aggregate_layouts() {
+    let items = pair_items();
+    let empty = TermBuf::new();
+    let terms = pair_terms();
+    let params: [Ty; 0] = [];
+    let vars: [Ty; 0] = [];
+    let body = BodyBuf::new();
+    let empty_fn = make_function(&empty, &params, Ty::Unit, &vars, &body);
+    let plain = lay_out(&empty_fn.generics, &items).unwrap();
+    let pair_fn = make_function(&terms, &params, Ty::Unit, &vars, &body);
+    let laid = lay_out(&pair_fn.generics, &items).unwrap();
+
+    let unit = abi::ty_info(Ty::Unit, &plain).unwrap();
+    assert_eq!(unit.kind, ValueKind::Unit);
+    assert_eq!(unit.size, 0);
+    assert_eq!(unit.align, 1);
+    assert_eq!(Passing::of(unit), Passing::Nothing);
+
+    let bool_info = abi::ty_info(Ty::Bool, &plain).unwrap();
+    assert_eq!(bool_info.kind, ValueKind::Scalar(Scalar::Bool));
+    assert_eq!(bool_info.size, 1);
+    assert_eq!(bool_info.align, 1);
+    assert_eq!(Passing::of(bool_info), Passing::Word);
+
+    let u32_info = abi::ty_info(Ty::Int(IntTy::U32), &plain).unwrap();
+    assert_eq!(u32_info.kind, ValueKind::Scalar(Scalar::Unsigned(IntTy::U32)));
+    assert_eq!((u32_info.size, u32_info.align), (4, 4));
+    assert_eq!(Passing::of(u32_info), Passing::Word);
+
+    let i64_info = abi::ty_info(Ty::Int(IntTy::I64), &plain).unwrap();
+    assert_eq!(i64_info.kind, ValueKind::Scalar(Scalar::Signed(IntTy::I64)));
+    assert_eq!((i64_info.size, i64_info.align), (8, 8));
+
+    let usize_info = abi::ty_info(Ty::Usize, &plain).unwrap();
+    assert_eq!(usize_info.kind, ValueKind::Scalar(Scalar::Unsigned(IntTy::U64)));
+    assert_eq!((usize_info.size, usize_info.align), (8, 8));
+
+    let pointer_info = abi::ty_info(Ty::RawPointer, &plain).unwrap();
+    assert_eq!(pointer_info.kind, ValueKind::Scalar(Scalar::Unsigned(IntTy::U64)));
+    assert_eq!(pointer_info.size, 8);
+    let nonnull_info = abi::ty_info(Ty::NonNull, &plain).unwrap();
+    assert_eq!(nonnull_info.kind, ValueKind::Scalar(Scalar::Unsigned(IntTy::U64)));
+    let isize_info = abi::ty_info(Ty::Isize, &plain).unwrap();
+    assert_eq!(isize_info.kind, ValueKind::Scalar(Scalar::Signed(IntTy::I64)));
+
+    let f32_info = abi::ty_info(Ty::Float(Format::Binary32), &plain).unwrap();
+    assert_eq!(f32_info.kind, ValueKind::Scalar(Scalar::Float(Format::Binary32)));
+    assert_eq!((f32_info.size, f32_info.align), (4, 4));
+    assert_eq!(Passing::of(f32_info), Passing::Float(Format::Binary32));
+    assert_eq!(f32_info.kind, ValueKind::Scalar(Scalar::Float(Format::Binary32)));
+    assert_eq!(Scalar::Float(Format::Binary32).val_type(), ValType::F32);
+
+    let f64_info = abi::ty_info(Ty::Float(Format::Binary64), &plain).unwrap();
+    assert_eq!(f64_info.kind, ValueKind::Scalar(Scalar::Float(Format::Binary64)));
+    assert_eq!((f64_info.size, f64_info.align), (8, 8));
+    assert_eq!(Passing::of(f64_info), Passing::Float(Format::Binary64));
+    assert_eq!(Scalar::Float(Format::Binary64).val_type(), ValType::F64);
+
+    let u128_info = abi::ty_info(Ty::Int(IntTy::U128), &plain).unwrap();
+    assert_eq!(u128_info.kind, ValueKind::Fixed);
+    assert_eq!(u128_info.size, 16);
+    assert_eq!(u128_info.align, 16);
+    assert_eq!(Passing::of(u128_info), Passing::Address);
+
+    let pair_info = abi::ty_info(Ty::Term(0), &laid).unwrap();
+    assert_eq!(pair_info.kind, ValueKind::Fixed);
+    assert_eq!((pair_info.size, pair_info.align), (16, 8));
+    assert_eq!(Passing::of(pair_info), Passing::Address);
+    let pair_shape = pair_info.shape.unwrap();
+    let shape = laid.find_shape(pair_shape).unwrap();
+    assert_eq!(shape.offset(0, 0), Some(0));
+    assert_eq!(shape.offset(0, 1), Some(8));
+    let field0 = laid.field(pair_shape, 0, 0).unwrap();
+    let field1 = laid.field(pair_shape, 0, 1).unwrap();
+    assert_eq!(laid.layout(field0).size(), 8);
+    assert_eq!(laid.layout(field1).align(), 8);
+
+    let mut array_terms = TermBuf::new();
+    array_terms.push(&Term::FixedArray(Ty::Int(IntTy::U16), 3));
+    let array_fn = make_function(&array_terms, &params, Ty::Unit, &vars, &body);
+    let arrays = lay_out(&array_fn.generics, &items).unwrap();
+    let array_info = abi::ty_info(Ty::Term(0), &arrays).unwrap();
+    assert_eq!(array_info.kind, ValueKind::Fixed);
+    assert_eq!((array_info.size, array_info.align), (6, 2));
+
+    let (size, align) = abi::size_align(Ty::Int(IntTy::U64), &plain).unwrap();
+    assert_eq!((size, align), (8, 8));
+    let (size, align) = abi::size_align(Ty::Unit, &plain).unwrap();
+    assert_eq!((size, align), (0, 1));
+    assert_eq!(abi::scalar_of(Ty::Bool), Some(Scalar::Bool));
+    assert_eq!(abi::scalar_of(Ty::Int(IntTy::U128)), None);
+    assert_eq!(abi::scalar_size(Scalar::Bool), 1);
+    assert_eq!(abi::scalar_size(Scalar::Unsigned(IntTy::U16)), 2);
+}
+
+#[test]
+fn abi_signatures_and_passing() {
+    let items = pair_items();
+    let terms = pair_terms();
+    let empty = TermBuf::new();
+    let body = BodyBuf::new();
+
+    let f_params = [Ty::Unit, u32_ty(), Ty::Float(Format::Binary64), Ty::Term(0)];
+    let f_vars: [Ty; 0] = [];
+    let f_fn = make_function(&terms, &f_params, Ty::Term(0), &f_vars, &body);
+    let f_layouts = lay_out(&f_fn.generics, &items).unwrap();
+    let f_sig = abi::signature(&f_fn, &f_layouts).unwrap();
+    let expected_passings = [
+        Passing::Nothing,
+        Passing::Word,
+        Passing::Float(Format::Binary64),
+        Passing::Address,
+    ];
+    assert_passings(f_sig.mir_params.as_slice(), &expected_passings);
+    assert_wasm_params(
+        f_sig.param_wasms.as_slice(),
+        &[None, Some(0), Some(1), Some(2)],
+    );
+    assert_val_types(
+        f_sig.wasm_params.as_slice(),
+        &[ValType::I64, ValType::F64, ValType::I64, ValType::I64],
+    );
+    assert_eq!(f_sig.wasm_param_count(), 4);
+    assert_eq!(f_sig.hidden_result, true);
+    assert_eq!(f_sig.result_passing, Passing::Address);
+    assert_eq!(f_sig.wasm_results.len(), 0);
+
+    let g_params = [Ty::Float(Format::Binary32)];
+    let g_vars: [Ty; 0] = [];
+    let g_fn = make_function(&empty, &g_params, Ty::Bool, &g_vars, &body);
+    let g_layouts = lay_out(&g_fn.generics, &items).unwrap();
+    let g_sig = abi::signature(&g_fn, &g_layouts).unwrap();
+    assert_val_types(g_sig.wasm_params.as_slice(), &[ValType::F32]);
+    assert_val_types(g_sig.wasm_results.as_slice(), &[ValType::I64]);
+    assert_eq!(g_sig.hidden_result, false);
+    assert_passings(g_sig.mir_params.as_slice(), &[Passing::Float(Format::Binary32)]);
+    assert_wasm_params(g_sig.param_wasms.as_slice(), &[Some(0)]);
+
+    let h_params: [Ty; 0] = [];
+    let h_vars: [Ty; 0] = [];
+    let h_fn = make_function(&empty, &h_params, Ty::Unit, &h_vars, &body);
+    let h_layouts = lay_out(&h_fn.generics, &items).unwrap();
+    let h_sig = abi::signature(&h_fn, &h_layouts).unwrap();
+    assert_eq!(h_sig.wasm_params.len(), 0);
+    assert_eq!(h_sig.wasm_results.len(), 0);
+    assert_eq!(h_sig.hidden_result, false);
+
+    let pair_sig_fn = make_function(&terms, &[Ty::Term(0)], Ty::Term(0), &h_vars, &body);
+    let pair_layouts = lay_out(&pair_sig_fn.generics, &items).unwrap();
+    let pair_sig = abi::signature(&pair_sig_fn, &pair_layouts).unwrap();
+    assert_val_types(pair_sig.wasm_params.as_slice(), &[ValType::I64, ValType::I64]);
+    assert_eq!(pair_sig.wasm_results.len(), 0);
+    assert_eq!(pair_sig.hidden_result, true);
+    assert_eq!(pair_sig.param_wasms.len(), 1);
+    assert_eq!(pair_sig.param_wasms.as_slice()[0], Some(0));
+    assert_eq!(pair_sig.mir_params.as_slice()[0], Passing::Address);
+}
+
+#[test]
+fn add_function_lowering_is_stable() {
+    let items = ItemMap::new(CompilationConfig::default());
+    let terms = TermBuf::new();
+    let params = [i64_ty(), i64_ty()];
+    let vars = [i64_ty()];
+    let body = add_body();
+    let (function, layouts) = add_setup(&items, &terms, &body, &params, &vars);
+    let id = ItemId::root("add");
+    let ids = [(id, 0u32)];
+    let sig = abi::signature(&function, &layouts).unwrap();
+    let signatures = [sig];
+    let compiled: CompiledFunction =
+        compile_function(&function, &layouts, &signatures, &ids, &signatures[0]).unwrap();
+    assert_val_types(
+        compiled.locals.as_slice(),
+        &[
+            ValType::I64,
+            ValType::I64,
+            ValType::I64,
+            ValType::I64,
+            ValType::I64,
+            ValType::F32,
+            ValType::F64,
+        ],
+    );
+    let expected_code: [u8; 66] = [
+        0x23, 0x00, 0x42, 0x20, 0x7d, 0x42, 0x70, 0x83, 0x22, 0x02, 0x24, 0x00, 0x20, 0x02, 0x20,
+        0x00, 0x37, 0x03, 0x00, 0x20, 0x02, 0x42, 0x08, 0x7c, 0x20, 0x01, 0x37, 0x03, 0x00, 0x20,
+        0x02, 0x42, 0x10, 0x7c, 0x20, 0x02, 0x29, 0x03, 0x00, 0x20, 0x02, 0x42, 0x08, 0x7c, 0x29,
+        0x03, 0x00, 0x7c, 0x37, 0x03, 0x00, 0x20, 0x02, 0x24, 0x00, 0x20, 0x02, 0x42, 0x10, 0x7c,
+        0x29, 0x03, 0x00, 0x0f, 0x00, 0x0b,
+    ];
+    assert!(compiled.code.as_slice() == expected_code.as_slice());
+}
+
+#[test]
+fn module_has_memory64_and_expected_sections() {
+    let bytes = compile_add_module(Options {
+        min_pages: 1,
+        max_pages: Some(2),
+        stack_top: 0x10000,
+        export_memory: true,
+    });
+    assert!(bytes.len() > 8);
+    assert!(bytes[0..8] == [0x00u8, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]);
+
+    let types = section(bytes.as_slice(), 1).unwrap();
+    let expected_types = [1u8, 0x60, 0x02, 0x7e, 0x7e, 0x01, 0x7e];
+    assert!(types == expected_types.as_slice());
+
+    let functions = section(bytes.as_slice(), 3).unwrap();
+    let expected_functions = [1u8, 0];
+    assert!(functions == expected_functions.as_slice());
+
+    let memory = section(bytes.as_slice(), 5).unwrap();
+    let expected_memory = [1u8, 0x05, 0x01, 0x02];
+    assert!(memory == expected_memory.as_slice());
+
+    let global = section(bytes.as_slice(), 6).unwrap();
+    let expected_global = [1u8, 0x7e, 0x01, 0x42, 0x80, 0x80, 0x04, 0x0b];
+    assert!(global == expected_global.as_slice());
+
+    let exports = section(bytes.as_slice(), 7).unwrap();
+    let expected_exports = [
+        2u8, 3, b'a', b'd', b'd', 0, 0, 6, b'm', b'e', b'm', b'o', b'r', b'y', 2, 0,
+    ];
+    assert!(exports == expected_exports.as_slice());
+
+    let code = section(bytes.as_slice(), 10).unwrap();
+    assert!(code.len() > 1);
+    assert_eq!(code[0], 1);
+    assert_eq!(code[1], 0x49);
+
+    let bytes = compile_add_module(Options::default());
+    let memory = section(bytes.as_slice(), 5).unwrap();
+    assert!(memory == [1u8, 0x04, 0x01].as_slice());
+    assert_eq!(section(bytes.as_slice(), 7).unwrap()[0], 1);
+    assert_eq!(section(bytes.as_slice(), 7).unwrap().len(), 7);
+}
+
+#[test]
+fn calls_compile_to_wasm_calls() {
+    let items = ItemMap::new(CompilationConfig::default());
+    let terms = TermBuf::new();
+    let add_params = [i64_ty(), i64_ty()];
+    let add_vars = [i64_ty()];
+    let add_b = add_body();
+    let (add_fn, add_l) = add_setup(&items, &terms, &add_b, &add_params, &add_vars);
+
+    let call_params = [i64_ty(), i64_ty()];
+    let call_vars = [i64_ty()];
+    let call_b = call_add_body();
+    let (call_fn, call_l) = add_setup(&items, &terms, &call_b, &call_params, &call_vars);
+
+    let add_id = ItemId::root("add");
+    let call_id = ItemId::root("call_add");
+    let entries = [
+        Entry { id: add_id, function: &add_fn, layouts: &add_l },
+        Entry { id: call_id, function: &call_fn, layouts: &call_l },
+    ];
+    let exports = [
+        Export { name: "add", id: add_id },
+        Export { name: "call_add", id: call_id },
+    ];
+    let bytes = compile_module(&entries, &exports, Options::default()).unwrap();
+    let types = section(bytes.as_slice(), 1).unwrap();
+    // One deduplicated type: (i64, i64) -> i64.
+    let expected_types = [1u8, 0x60, 0x02, 0x7e, 0x7e, 0x01, 0x7e];
+    assert!(types == expected_types.as_slice());
+    let code = section(bytes.as_slice(), 10).unwrap();
+    // The second function body contains `call 0`.
+    let mut found_call = false;
+    let mut i: usize = 2;
+    while i + 1 < code.len() {
+        if code[i] == 0x10 && code[i + 1] == 0x00 {
+            found_call = true;
+        }
+        i += 1;
+    }
+    assert_eq!(found_call, true);
+}
+
+#[test]
+fn switch_compiles_with_all_keys() {
+    let items = ItemMap::new(CompilationConfig::default());
+    let terms = TermBuf::new();
+    let params = [u64_ty()];
+    let vars: [Ty; 0] = [];
+    let body = switch_body();
+    let function = make_function(&terms, &params, u64_ty(), &vars, &body);
+    let layouts = lay_out(&function.generics, &items).unwrap();
+    let id = ItemId::root("switch");
+    let entries = [Entry { id, function: &function, layouts: &layouts }];
+    let exports = [Export { name: "switch", id }];
+    let bytes = compile_module(&entries, &exports, Options::default()).unwrap();
+    let code = section(bytes.as_slice(), 10).unwrap();
+    assert!(code.len() > 20);
+    let keys = [1u8, 0x03u8, 0x04u8];
+    let mut k: usize = 0;
+    while k < keys.len() {
+        let key = keys[k];
+        let mut found = false;
+        let mut i: usize = 0;
+        while i + 2 < code.len() {
+            if code[i] == 0x42 && code[i + 1] == key && code[i + 2] == 0x51 {
+                found = true;
+            }
+            i += 1;
+        }
+        assert_eq!(found, true);
+        k += 1;
+    }
+}
+
+#[test]
+fn refusals_are_explicit() {
+    let items = ItemMap::new(CompilationConfig::default());
+    let terms = TermBuf::new();
+    let params: [Ty; 0] = [];
+    let vars = [u64_ty()];
+    let body = unsupported_body();
+    let function = make_function(&terms, &params, Ty::Unit, &vars, &body);
+    let layouts = lay_out(&function.generics, &items).unwrap();
+    let id = ItemId::root("unsupported");
+    let entries = [Entry { id, function: &function, layouts: &layouts }];
+    let exports = [Export { name: "unsupported", id }];
+    assert_eq!(
+        compile_module(&entries, &exports, Options::default()),
+        Err(Refusal::Unsupported)
+    );
+
+    let call_params = [u64_ty()];
+    let call_vars = [u64_ty()];
+    let call_b = missing_call_body();
+    let call_fn = make_function(&terms, &call_params, u64_ty(), &call_vars, &call_b);
+    let call_l = lay_out(&call_fn.generics, &items).unwrap();
+    let call_id = ItemId::root("caller");
+    let call_entries = [Entry { id: call_id, function: &call_fn, layouts: &call_l }];
+    let call_exports = [Export { name: "caller", id: call_id }];
+    assert_eq!(
+        compile_module(&call_entries, &call_exports, Options::default()),
+        Err(Refusal::MissingFunction)
+    );
+
+    let add_params = [i64_ty(), i64_ty()];
+    let add_vars = [i64_ty()];
+    let add_b = add_body();
+    let (add_fn, add_l) = add_setup(&items, &terms, &add_b, &add_params, &add_vars);
+    let add_id = ItemId::root("add");
+    let entries = [Entry { id: add_id, function: &add_fn, layouts: &add_l }];
+    let missing_exports = [Export { name: "missing", id: ItemId::root("missing") }];
+    assert_eq!(
+        compile_module(&entries, &missing_exports, Options::default()),
+        Err(Refusal::MissingFunction)
+    );
+    let duplicate_entries = [
+        Entry { id: add_id, function: &add_fn, layouts: &add_l },
+        Entry { id: add_id, function: &add_fn, layouts: &add_l },
+    ];
+    assert_eq!(
+        compile_module(&duplicate_entries, &[], Options::default()),
+        Err(Refusal::IllTyped)
+    );
+    let memory_exports = [
+        Export { name: "memory", id: add_id },
+        Export { name: "add", id: add_id },
+    ];
+    assert_eq!(
+        compile_module(
+            &entries,
+            &memory_exports,
+            Options {
+                min_pages: 1,
+                max_pages: None,
+                stack_top: 0x10000,
+                export_memory: true,
+            }
+        ),
+        Err(Refusal::IllTyped)
+    );
+}
+
+
+#[test]
+fn strict_arithmetic_emits_overflow_checks() {
+    let items = ItemMap::new(CompilationConfig::default());
+    let terms = TermBuf::new();
+    let params = [i64_ty(), i64_ty()];
+    let vars = [i64_ty()];
+    let body = add_body();
+    let (wrapping_fn, wrapping_l) = add_setup(&items, &terms, &body, &params, &vars);
+    let wrapping_id = ItemId::root("wrapping_add");
+    let wrapping_ids = [(wrapping_id, 0u32)];
+    let wrapping_sig = abi::signature(&wrapping_fn, &wrapping_l).unwrap();
+    let wrapping_sigs = [wrapping_sig];
+    let wrapping = compile_function(
+        &wrapping_fn,
+        &wrapping_l,
+        &wrapping_sigs,
+        &wrapping_ids,
+        &wrapping_sigs[0],
+    )
+    .unwrap();
+
+    let mut strict_body = BodyBuf::new();
+    strict_body.push(&Statement::Assign(
+        2,
+        Rvalue::Binary(
+            BinaryOp::Add(Mode::Strict),
+            i64_ty(),
+            Operand::Copy(0),
+            Operand::Copy(1),
+        ),
+    ));
+    strict_body.push(&Statement::Return(Operand::Copy(2)));
+    let strict_fn = make_function(&terms, &params, i64_ty(), &vars, &strict_body);
+    let strict_l = lay_out(&strict_fn.generics, &items).unwrap();
+    let strict_id = ItemId::root("strict_add");
+    let strict_ids = [(strict_id, 0u32)];
+    let strict_sig = abi::signature(&strict_fn, &strict_l).unwrap();
+    let strict_sigs = [strict_sig];
+    let strict = compile_function(
+        &strict_fn,
+        &strict_l,
+        &strict_sigs,
+        &strict_ids,
+        &strict_sigs[0],
+    )
+    .unwrap();
+    assert!(strict.code.len() > wrapping.code.len());
+    let mut found_trap = false;
+    let mut i: usize = 0;
+    while i + 3 < strict.code.len() {
+        if strict.code[i] == 0x04
+            && strict.code[i + 1] == 0x40
+            && strict.code[i + 2] == 0x00
+            && strict.code[i + 3] == 0x0b
+        {
+            found_trap = true;
+        }
+        i += 1;
+    }
+    assert_eq!(found_trap, true);
+}
