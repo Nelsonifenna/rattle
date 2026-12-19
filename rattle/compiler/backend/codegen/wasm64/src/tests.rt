@@ -2,9 +2,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::abi::{self, Passing, Scalar, TyInfo, ValType, ValueKind};
-use crate::codegen::{compile_function, CompiledFunction};
+use crate::codegen::{compile_function, CallSite, CompiledFunction};
 use crate::encode::Emit;
+use crate::link::{link, LinkError};
 use crate::module::{compile_module, Entry, Export, Options};
+use crate::object::{
+    compile_object, decode_object, encode_object, FunctionObject, Import, Object, ObjectError,
+    MAGIC,
+};
 use crate::refusal::Refusal;
 use base::ItemId;
 use layout::{ItemMap, Layouts};
@@ -714,4 +719,582 @@ fn strict_arithmetic_emits_overflow_checks() {
         i += 1;
     }
     assert_eq!(found_trap, true);
+}
+
+fn add_object() -> Object {
+    let items = ItemMap::new(CompilationConfig::default());
+    let terms = TermBuf::new();
+    let params = [i64_ty(), i64_ty()];
+    let vars = [i64_ty()];
+    let body = add_body();
+    let (function, layouts) = add_setup(&items, &terms, &body, &params, &vars);
+    let id = ItemId::root("add");
+    let entries = [Entry {
+        id,
+        function: &function,
+        layouts: &layouts,
+    }];
+    compile_object(&entries, &[]).unwrap()
+}
+
+fn caller_object() -> Object {
+    let items = ItemMap::new(CompilationConfig::default());
+    let terms = TermBuf::new();
+    let params = [i64_ty(), i64_ty()];
+    let vars = [i64_ty()];
+    let body = call_add_body();
+    let (function, layouts) = add_setup(&items, &terms, &body, &params, &vars);
+    let id = ItemId::root("call_add");
+    let add_id = ItemId::root("add");
+
+    let decl_terms = TermBuf::new();
+    let decl_body = BodyBuf::new();
+    let decl_params = [i64_ty(), i64_ty()];
+    let decl_vars: [Ty; 0] = [];
+    let decl_fn = make_function(&decl_terms, &decl_params, i64_ty(), &decl_vars, &decl_body);
+    let decl_layouts = lay_out(&decl_fn.generics, &items).unwrap();
+    let decl_sig = abi::signature(&decl_fn, &decl_layouts).unwrap();
+    let declarations = [(add_id, decl_sig)];
+    let entries = [Entry {
+        id,
+        function: &function,
+        layouts: &layouts,
+    }];
+    compile_object(&entries, &declarations).unwrap()
+}
+
+fn unary_add_object() -> Object {
+    let items = ItemMap::new(CompilationConfig::default());
+    let terms = TermBuf::new();
+    let params = [i64_ty()];
+    let vars: [Ty; 0] = [];
+    let mut body = BodyBuf::new();
+    body.push(&Statement::Return(Operand::Copy(0)));
+    let function = make_function(&terms, &params, i64_ty(), &vars, &body);
+    let layouts = lay_out(&function.generics, &items).unwrap();
+    let id = ItemId::root("add");
+    let entries = [Entry {
+        id,
+        function: &function,
+        layouts: &layouts,
+    }];
+    compile_object(&entries, &[]).unwrap()
+}
+
+fn tiny_definition(id: ItemId) -> FunctionObject {
+    let mut code = Vec::new();
+    code.push(0x00);
+    code.push(0x0b);
+    FunctionObject {
+        id,
+        params: Vec::new(),
+        results: Vec::new(),
+        locals: Vec::new(),
+        code,
+        calls: Vec::new(),
+    }
+}
+
+fn test_checksum(bytes: &[u8]) -> u64 {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in bytes {
+        hash = (hash ^ (*byte as u64)).wrapping_mul(0x100_0000_01b3);
+    }
+    hash
+}
+
+fn with_checksum(body: &[u8]) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    for i in 0..8 {
+        bytes.push(MAGIC[i]);
+    }
+    for byte in body {
+        bytes.push(*byte);
+    }
+    let sum = test_checksum(bytes.as_slice());
+    let mut i: u32 = 0;
+    while i < 8 {
+        bytes.push(((sum >> (8 * i)) & 0xff) as u8);
+        i += 1;
+    }
+    bytes
+}
+
+fn function_entry<'a>(code_section: &'a [u8], index: usize) -> Option<&'a [u8]> {
+    let (count, mut pos) = read_u32_leb(code_section, 0)?;
+    let mut i = 0;
+    while i < count as usize {
+        let (len, next) = read_u32_leb(code_section, pos)?;
+        let start = next;
+        let end = start + len as usize;
+        if end > code_section.len() {
+            return None;
+        }
+        if i == index {
+            return Some(&code_section[start..end]);
+        }
+        pos = end;
+        i += 1;
+    }
+    None
+}
+
+fn function_code<'a>(entry: &'a [u8]) -> Option<&'a [u8]> {
+    let (groups, mut pos) = read_u32_leb(entry, 0)?;
+    let mut i = 0;
+    while i < groups {
+        let (_, next) = read_u32_leb(entry, pos)?;
+        if next >= entry.len() {
+            return None;
+        }
+        pos = next + 1;
+        i += 1;
+    }
+    Some(&entry[pos..])
+}
+
+#[test]
+fn object_round_trip_and_damage_are_checked() {
+    let object = caller_object();
+    let bytes = encode_object(&object);
+    assert!(bytes.len() > 16);
+    assert!(bytes[0..8] == MAGIC);
+
+    let decoded = decode_object(bytes.as_slice()).unwrap();
+    assert_eq!(decoded.imports.len(), 1);
+    assert!(decoded.imports[0].id == ItemId::root("add"));
+    assert_val_types(decoded.imports[0].params.as_slice(), &[ValType::I64, ValType::I64]);
+    assert_val_types(decoded.imports[0].results.as_slice(), &[ValType::I64]);
+    assert_eq!(decoded.definitions.len(), 1);
+    assert!(decoded.definitions[0].id == ItemId::root("call_add"));
+    assert!(decoded.definitions[0].code == object.definitions[0].code);
+    assert_eq!(decoded.definitions[0].calls.len(), 1);
+    assert_eq!(decoded.definitions[0].calls[0], object.definitions[0].calls[0]);
+    assert!(encode_object(&decoded) == bytes);
+
+    let mut i = 0;
+    while i < bytes.len() {
+        let mut damaged = bytes.clone();
+        damaged[i] ^= 1;
+        match decode_object(damaged.as_slice()) {
+            Err(_) => {}
+            Ok(_) => panic!("damaged byte was accepted"),
+        }
+        i += 1;
+    }
+    let mut cut = 0;
+    while cut < bytes.len() {
+        match decode_object(&bytes[0..cut]) {
+            Err(_) => {}
+            Ok(_) => panic!("truncated object was accepted"),
+        }
+        cut += 1;
+    }
+}
+
+#[test]
+fn object_decoder_refuses_short_and_bad_magic() {
+    assert_eq!(decode_object(&[0u8; 4]).err(), Some(ObjectError::TooShort));
+    let bytes = encode_object(&caller_object());
+    let mut bad_magic = bytes.clone();
+    bad_magic[0] ^= 1;
+    assert_eq!(
+        decode_object(bad_magic.as_slice()).err(),
+        Some(ObjectError::BadMagic)
+    );
+}
+
+#[test]
+fn object_decoder_refuses_bad_checksum() {
+    let bytes = encode_object(&caller_object());
+    let mut bad_sum = bytes.clone();
+    let last = bad_sum.len() - 1;
+    bad_sum[last] ^= 1;
+    assert_eq!(
+        decode_object(bad_sum.as_slice()).err(),
+        Some(ObjectError::BadChecksum)
+    );
+}
+
+#[test]
+fn object_decoder_refuses_invalid_value_type() {
+    // One import (id 0 is one LEB byte) whose first parameter has the invalid type byte 0x7b.
+    let invalid_type = with_checksum(&[1, 0, 1, 0x7b, 0]);
+    assert_eq!(
+        decode_object(invalid_type.as_slice()).err(),
+        Some(ObjectError::InvalidValueType)
+    );
+}
+
+#[test]
+fn object_decoder_refuses_truncated_import() {
+    // One import declared, but no bytes follow it.
+    let truncated = with_checksum(&[1]);
+    assert_eq!(
+        decode_object(truncated.as_slice()).err(),
+        Some(ObjectError::Truncated)
+    );
+}
+
+#[test]
+fn object_decoder_refuses_long_leb() {
+    // A LEB128 count of more than five bytes.
+    let long_leb = with_checksum(&[0x80, 0x80, 0x80, 0x80, 0x80]);
+    assert_eq!(
+        decode_object(long_leb.as_slice()).err(),
+        Some(ObjectError::InvalidValue)
+    );
+}
+
+#[test]
+fn object_decoder_refuses_trailing_bytes() {
+    // Empty imports and definitions, then one extra byte.
+    let trailing = with_checksum(&[0, 0, 0xff]);
+    assert_eq!(
+        decode_object(trailing.as_slice()).err(),
+        Some(ObjectError::TrailingBytes)
+    );
+}
+
+#[test]
+fn link_relocates_calls_across_objects() {
+    let object_a = add_object();
+    let object_b = caller_object();
+    let call = object_b.definitions[0].calls[0];
+    let add_id = ItemId::root("add");
+    let call_id = ItemId::root("call_add");
+
+    let mut objects = Vec::new();
+    objects.push(object_a);
+    objects.push(object_b);
+    let exports = [
+        Export { name: "call_add", id: call_id },
+        Export { name: "add", id: add_id },
+    ];
+    let bytes = link(
+        objects.as_slice(),
+        &exports,
+        Options {
+            min_pages: 1,
+            max_pages: Some(2),
+            stack_top: 0x10000,
+            export_memory: true,
+        },
+    )
+    .unwrap();
+
+    assert!(bytes[0..8] == [0x00u8, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]);
+    let types = section(bytes.as_slice(), 1).unwrap();
+    assert!(types == [1u8, 0x60, 0x02, 0x7e, 0x7e, 0x01, 0x7e].as_slice());
+    let functions = section(bytes.as_slice(), 3).unwrap();
+    assert!(functions == [2u8, 0, 0].as_slice());
+    let memory = section(bytes.as_slice(), 5).unwrap();
+    assert!(memory == [1u8, 0x05, 0x01, 0x02].as_slice());
+    let global = section(bytes.as_slice(), 6).unwrap();
+    assert!(global == [1u8, 0x7e, 0x01, 0x42, 0x80, 0x80, 0x04, 0x0b].as_slice());
+
+    let exports_payload = section(bytes.as_slice(), 7).unwrap();
+    let expected_exports = [
+        3u8, 8, b'c', b'a', b'l', b'l', b'_', b'a', b'd', b'd', 0, 1, 3, b'a', b'd', b'd', 0,
+        0, 6, b'm', b'e', b'm', b'o', b'r', b'y', 2, 0,
+    ];
+    assert!(exports_payload == expected_exports.as_slice());
+
+    let code_section = section(bytes.as_slice(), 10).unwrap();
+    let entry = function_entry(code_section, 1).unwrap();
+    let code = function_code(entry).unwrap();
+    let offset = call.offset as usize;
+    assert_eq!(code[offset - 1], 0x10);
+    let (index, next) = read_u32_leb(code, offset).unwrap();
+    assert_eq!(index, 0);
+    assert_eq!(next, offset + call.length as usize);
+
+    // Reverse object order: call_add is index 0 and add is index 1, so the call now targets 1.
+    let object_a = add_object();
+    let object_b = caller_object();
+    let call = object_b.definitions[0].calls[0];
+    let mut objects = Vec::new();
+    objects.push(object_b);
+    objects.push(object_a);
+    let exports = [
+        Export { name: "call_add", id: call_id },
+        Export { name: "add", id: add_id },
+    ];
+    let bytes = link(objects.as_slice(), &exports, Options::default()).unwrap();
+    let functions = section(bytes.as_slice(), 3).unwrap();
+    assert!(functions == [2u8, 0, 0].as_slice());
+    let memory = section(bytes.as_slice(), 5).unwrap();
+    assert!(memory == [1u8, 0x04, 0x01].as_slice());
+    let exports_payload = section(bytes.as_slice(), 7).unwrap();
+    let expected_exports = [
+        2u8, 8, b'c', b'a', b'l', b'l', b'_', b'a', b'd', b'd', 0, 0, 3, b'a', b'd', b'd', 0, 1,
+    ];
+    assert!(exports_payload == expected_exports.as_slice());
+    let code_section = section(bytes.as_slice(), 10).unwrap();
+    let entry = function_entry(code_section, 0).unwrap();
+    let code = function_code(entry).unwrap();
+    let offset = call.offset as usize;
+    assert_eq!(code[offset - 1], 0x10);
+    let (index, _) = read_u32_leb(code, offset).unwrap();
+    assert_eq!(index, 1);
+}
+
+#[test]
+fn link_rewrites_call_index_to_a_longer_leb() {
+    let mut definitions = Vec::new();
+    let mut i: u64 = 0;
+    while i < 130 {
+        definitions.push(tiny_definition(ItemId::from_bits(5000 + i)));
+        i += 1;
+    }
+    let many = Object {
+        imports: Vec::new(),
+        definitions,
+    };
+
+    let target = ItemId::from_bits(5000 + 129);
+    let caller_id = ItemId::root("caller");
+    let mut caller = tiny_definition(caller_id);
+    let mut code = Vec::new();
+    code.push(0x10);
+    code.push(0x00);
+    code.push(0x0b);
+    caller.code = code;
+    let mut calls = Vec::new();
+    calls.push(CallSite {
+        offset: 1,
+        length: 1,
+        target,
+    });
+    caller.calls = calls;
+    let mut imports = Vec::new();
+    imports.push(Import {
+        id: target,
+        params: Vec::new(),
+        results: Vec::new(),
+    });
+    let caller_object = Object {
+        imports,
+        definitions: {
+            let mut list = Vec::new();
+            list.push(caller);
+            list
+        },
+    };
+
+    let mut objects = Vec::new();
+    objects.push(many);
+    objects.push(caller_object);
+    let bytes = link(objects.as_slice(), &[], Options::default()).unwrap();
+
+    let code_section = section(bytes.as_slice(), 10).unwrap();
+    let entry = function_entry(code_section, 130).unwrap();
+    let code = function_code(entry).unwrap();
+    let expected = [0x10u8, 0x81, 0x01, 0x0b];
+    assert!(code == expected.as_slice());
+}
+
+#[test]
+fn link_reports_explicit_errors() {
+    let add_id = ItemId::root("add");
+    let nope_id = ItemId::root("nope");
+    let call_id = ItemId::root("call_add");
+
+    // Duplicate definitions across objects.
+    let mut objects = Vec::new();
+    objects.push(add_object());
+    objects.push(add_object());
+    assert_eq!(
+        link(objects.as_slice(), &[], Options::default()),
+        Err(LinkError::Duplicate(add_id))
+    );
+
+    // Caller object alone has an undefined import.
+    let mut objects = Vec::new();
+    objects.push(caller_object());
+    assert_eq!(
+        link(objects.as_slice(), &[], Options::default()),
+        Err(LinkError::Undefined(add_id))
+    );
+
+    // Import signature differs from definition signature.
+    let mut objects = Vec::new();
+    objects.push(caller_object());
+    objects.push(unary_add_object());
+    assert_eq!(
+        link(objects.as_slice(), &[], Options::default()),
+        Err(LinkError::Stale(add_id))
+    );
+
+    // Export names no definition.
+    let mut objects = Vec::new();
+    objects.push(add_object());
+    let exports = [Export { name: "nope", id: nope_id }];
+    assert_eq!(
+        link(objects.as_slice(), &exports, Options::default()),
+        Err(LinkError::MissingExport(nope_id))
+    );
+
+    // Export name collides with the exported memory.
+    let object = add_object();
+    let mut objects = Vec::new();
+    objects.push(object);
+    let exports = [Export { name: "memory", id: add_id }];
+    assert_eq!(
+        link(
+            objects.as_slice(),
+            &exports,
+            Options {
+                min_pages: 1,
+                max_pages: None,
+                stack_top: 0x10000,
+                export_memory: true,
+            }
+        ),
+        Err(LinkError::BadExport)
+    );
+
+    // Two exports share a name.
+    let object = add_object();
+    let mut objects = Vec::new();
+    objects.push(object);
+    let exports = [
+        Export { name: "add", id: add_id },
+        Export { name: "add", id: add_id },
+    ];
+    assert_eq!(
+        link(objects.as_slice(), &exports, Options::default()),
+        Err(LinkError::BadExport)
+    );
+
+    // A call names a symbol the object neither defines nor imports.
+    let unknown = ItemId::root("unknown");
+    let owner = ItemId::root("owner");
+    let mut definition = tiny_definition(owner);
+    let mut bad_code = Vec::new();
+    bad_code.push(0x10);
+    bad_code.push(0x00);
+    bad_code.push(0x0b);
+    definition.code = bad_code;
+    let mut calls = Vec::new();
+    calls.push(CallSite {
+        offset: 1,
+        length: 1,
+        target: unknown,
+    });
+    definition.calls = calls;
+    let mut definitions = Vec::new();
+    definitions.push(definition);
+    let object = Object {
+        imports: Vec::new(),
+        definitions,
+    };
+    let mut objects = Vec::new();
+    objects.push(object);
+    assert_eq!(
+        link(objects.as_slice(), &[], Options::default()),
+        Err(LinkError::UnknownTarget(unknown))
+    );
+
+    // A call site must point at a call opcode and a complete index.
+    let owner = ItemId::root("bad_site");
+    let mut definition = tiny_definition(owner);
+    let mut bad_code = Vec::new();
+    bad_code.push(0x01);
+    bad_code.push(0x00);
+    bad_code.push(0x0b);
+    definition.code = bad_code;
+    let mut calls = Vec::new();
+    calls.push(CallSite {
+        offset: 1,
+        length: 1,
+        target: owner,
+    });
+    definition.calls = calls;
+    let mut definitions = Vec::new();
+    definitions.push(definition);
+    let object = Object {
+        imports: Vec::new(),
+        definitions,
+    };
+    let mut objects = Vec::new();
+    objects.push(object);
+    assert_eq!(
+        link(objects.as_slice(), &[], Options::default()),
+        Err(LinkError::Malformed)
+    );
+
+    // A call site's recorded length must match its terminated LEB index.
+    let owner = ItemId::root("bad_index");
+    let mut definition = tiny_definition(owner);
+    let mut bad_code = Vec::new();
+    bad_code.push(0x10);
+    bad_code.push(0x00);
+    bad_code.push(0x0b);
+    definition.code = bad_code;
+    let mut calls = Vec::new();
+    calls.push(CallSite {
+        offset: 1,
+        length: 2,
+        target: owner,
+    });
+    definition.calls = calls;
+    let mut definitions = Vec::new();
+    definitions.push(definition);
+    let object = Object {
+        imports: Vec::new(),
+        definitions,
+    };
+    let mut objects = Vec::new();
+    objects.push(object);
+    assert_eq!(
+        link(objects.as_slice(), &[], Options::default()),
+        Err(LinkError::Malformed)
+    );
+}
+
+#[test]
+fn compile_object_reports_errors() {
+    let items = ItemMap::new(CompilationConfig::default());
+    let terms = TermBuf::new();
+    let params = [i64_ty(), i64_ty()];
+    let vars = [i64_ty()];
+    let body = add_body();
+    let (function, layouts) = add_setup(&items, &terms, &body, &params, &vars);
+    let id = ItemId::root("add");
+
+    let duplicate_entries = [
+        Entry {
+            id,
+            function: &function,
+            layouts: &layouts,
+        },
+        Entry {
+            id,
+            function: &function,
+            layouts: &layouts,
+        },
+    ];
+    assert_eq!(
+        compile_object(&duplicate_entries, &[]).err(),
+        Some(Refusal::IllTyped)
+    );
+
+    // A function calling a symbol not declared in the object fails to compile.
+    let call_items = ItemMap::new(CompilationConfig::default());
+    let call_terms = TermBuf::new();
+    let call_params = [i64_ty(), i64_ty()];
+    let call_vars = [i64_ty()];
+    let call_b = call_add_body();
+    let (call_fn, call_l) = add_setup(&call_items, &call_terms, &call_b, &call_params, &call_vars);
+    let call_id = ItemId::root("call_add");
+    let entries = [Entry {
+        id: call_id,
+        function: &call_fn,
+        layouts: &call_l,
+    }];
+    assert_eq!(
+        compile_object(&entries, &[]).err(),
+        Some(Refusal::MissingFunction)
+    );
 }

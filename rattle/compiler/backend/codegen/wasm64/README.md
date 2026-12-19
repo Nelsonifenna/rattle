@@ -27,6 +27,24 @@ pointer size 8 and alignment 8.
 limits flags `0x04`/`0x05`), global (6, mutable `i64` stack pointer initialized to the stack top),
 export (7) and code (10). Function types are deduplicated. Locals are run-length encoded.
 
+## Object and linker
+
+`src/object.rt` writes a compilation unit as a `RWO64OB` v1 object: the wasm64 signatures of the
+functions it defines and the functions it imports, each definition's locals and body bytes, and
+every direct call site. A call site records the byte offset and length of the placeholder function
+index and the callee's `ItemId`. Objects end with a 64-bit FNV-1a checksum; `decode_object`
+refuses short, truncated, trailing, wrong-magic, wrong-checksum, malformed LEB128 and unknown
+value-type inputs with explicit `ObjectError` variants.
+
+`src/link.rt` joins objects into one memory64 module. It assigns each definition its final function
+index, rejects duplicate definitions, undefined imports and imports whose parameters or results
+differ from the definition (`Stale`), resolves exports and call sites, and re-encodes every call
+index as LEB128 (so an index can grow when linking adds functions). Malformed call sites and
+duplicate or memory-colliding export names are refused with `LinkError`. The resulting module is
+assembled by `module::assemble_module` with the memory64 flags and stack global unchanged.
+
+The driver does not call the object writer or linker yet.
+
 ## MIR coverage
 
 `src/codegen.rt` lowers assignments, loads/stores, address-of, projections (fields, elements,
@@ -51,4 +69,7 @@ bazel --output_base=<base> test --define checked=off \
 
 The unit tests check LEB128 encoding, ABI scalar and aggregate layouts, function signatures and
 passing classes, the exact lowering of the `add` function, memory64 module sections and exports,
-internal calls, switch lowerings, strict overflow checks, and explicit refusals.
+internal calls, switch lowerings, strict overflow checks and explicit refusals. Object tests cover
+round trips, single-bit damage at every byte, truncation at every length and each decoder error.
+Link tests cover cross-object call relocation in both object orders, longer LEB128 call indices,
+exports and memory64 sections, and each `LinkError` variant.

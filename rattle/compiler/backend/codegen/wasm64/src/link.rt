@@ -1,0 +1,211 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//! The wasm64 linker: joins objects into one linked memory64 WebAssembly module.
+//!
+//! It checks that every import is defined with the same wasm64 signature, resolves each call
+//! site to the callee's final function index, and emits the module through `module`'s assembler.
+
+use crate::abi::ValType;
+use crate::encode::Emit;
+use crate::module::{self, Export, ModuleFunction, Options, ResolvedExport};
+use crate::object::{FunctionObject, Object};
+use crate::refusal::Refusal;
+use base::ItemId;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LinkError {
+    /// Two objects define the same function.
+    Duplicate(ItemId),
+    /// An import or call target has no definition in any object.
+    Undefined(ItemId),
+    /// An import's signature differs from the definition's signature.
+    Stale(ItemId),
+    /// A function calls a symbol its object neither defines nor imports.
+    UnknownTarget(ItemId),
+    /// An exported name has no definition.
+    MissingExport(ItemId),
+    /// An export name is repeated or collides with the exported memory name.
+    BadExport,
+    /// An object's recorded call site is out of range, out of order, or not a call index.
+    Malformed,
+}
+
+fn find_index(ids: &[(ItemId, u32)], id: ItemId) -> Option<u32> {
+    for i in 0..ids.len() {
+        if ids[i].0 == id {
+            return Some(ids[i].1);
+        }
+    }
+    None
+}
+
+fn find_definition<'a>(objects: &'a [Object], id: ItemId) -> Option<&'a FunctionObject> {
+    for i in 0..objects.len() {
+        let object = &objects[i];
+        for j in 0..object.definitions.len() {
+            let definition = &object.definitions[j];
+            if definition.id == id {
+                return Some(definition);
+            }
+        }
+    }
+    None
+}
+
+fn is_local(object: &Object, id: ItemId) -> bool {
+    for i in 0..object.definitions.len() {
+        if object.definitions[i].id == id {
+            return true;
+        }
+    }
+    false
+}
+
+fn has_import(object: &Object, id: ItemId) -> bool {
+    for i in 0..object.imports.len() {
+        if object.imports[i].id == id {
+            return true;
+        }
+    }
+    false
+}
+
+fn same_types(a: &[ValType], b: &[ValType]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    for i in 0..a.len() {
+        if a[i] != b[i] {
+            return false;
+        }
+    }
+    true
+}
+
+fn valid_index_bytes(code: &[u8], start: usize, expected: u32) -> bool {
+    let mut pos = start;
+    let mut count: u32 = 0;
+    while pos < code.len() && count < expected {
+        let byte = code[pos];
+        pos += 1;
+        count += 1;
+        if (byte & 0x80) == 0 {
+            return count == expected;
+        }
+    }
+    false
+}
+
+/// Links `objects` into one wasm64 (memory64) module.
+///
+/// `exports` names functions a host can call, and `options` sets memory and stack parameters.
+pub fn link(
+    objects: &[Object],
+    exports: &[Export<'_>],
+    options: Options,
+) -> Result<Vec<u8>, LinkError> {
+    let mut ids: Vec<(ItemId, u32)> = Vec::new();
+    for i in 0..objects.len() {
+        let object = &objects[i];
+        for j in 0..object.definitions.len() {
+            let id = object.definitions[j].id;
+            match find_index(&ids, id) {
+                Some(_) => return Err(LinkError::Duplicate(id)),
+                None => {}
+            }
+            ids.push((id, ids.len() as u32));
+        }
+    }
+
+    for i in 0..objects.len() {
+        let object = &objects[i];
+        for j in 0..object.imports.len() {
+            let import = &object.imports[j];
+            match find_definition(objects, import.id) {
+                None => return Err(LinkError::Undefined(import.id)),
+                Some(definition) => {
+                    if !same_types(&definition.params, &import.params)
+                        || !same_types(&definition.results, &import.results)
+                    {
+                        return Err(LinkError::Stale(import.id));
+                    }
+                }
+            }
+        }
+    }
+
+    let mut functions: Vec<ModuleFunction> = Vec::new();
+    for i in 0..objects.len() {
+        let object = &objects[i];
+        for j in 0..object.definitions.len() {
+            let definition = &object.definitions[j];
+            let mut code: Vec<u8> = Vec::new();
+            let mut cursor: usize = 0;
+            for k in 0..definition.calls.len() {
+                let call = definition.calls[k];
+                let offset = call.offset as usize;
+                let length = call.length as usize;
+                if offset == 0 || offset > definition.code.len() {
+                    return Err(LinkError::Malformed);
+                }
+                if length == 0 || length > definition.code.len() - offset {
+                    return Err(LinkError::Malformed);
+                }
+                if offset <= cursor {
+                    return Err(LinkError::Malformed);
+                }
+                if definition.code[offset - 1] != 0x10 {
+                    return Err(LinkError::Malformed);
+                }
+                if !valid_index_bytes(&definition.code, offset, call.length) {
+                    return Err(LinkError::Malformed);
+                }
+
+                let target = call.target;
+                if !is_local(object, target) && !has_import(object, target) {
+                    return Err(LinkError::UnknownTarget(target));
+                }
+                let index = match find_index(&ids, target) {
+                    Some(index) => index,
+                    None => return Err(LinkError::Undefined(target)),
+                };
+                let chunk = &definition.code[cursor..offset];
+                code.extend_from_slice(chunk);
+                let mut encoded = Emit::new();
+                encoded.u32(index);
+                code.extend_from_slice(encoded.bytes());
+                cursor = offset + length;
+            }
+            code.extend_from_slice(&definition.code[cursor..definition.code.len()]);
+            functions.push(ModuleFunction {
+                params: definition.params.clone(),
+                results: definition.results.clone(),
+                locals: definition.locals.clone(),
+                code,
+            });
+        }
+    }
+
+    let mut resolved: Vec<ResolvedExport<'_>> = Vec::new();
+    for i in 0..exports.len() {
+        let export = &exports[i];
+        if options.export_memory && export.name == "memory" {
+            return Err(LinkError::BadExport);
+        }
+        let index = match find_index(&ids, export.id) {
+            Some(index) => index,
+            None => return Err(LinkError::MissingExport(export.id)),
+        };
+        resolved.push(ResolvedExport {
+            name: export.name,
+            function: index,
+        });
+    }
+
+    match module::assemble_module(&functions, &resolved, options) {
+        Ok(bytes) => Ok(bytes),
+        Err(Refusal::IllTyped) => Err(LinkError::BadExport),
+        Err(_) => Err(LinkError::Malformed),
+    }
+}

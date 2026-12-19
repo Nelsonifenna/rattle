@@ -316,6 +316,19 @@ pub fn signature(function: &Function<'_>, layouts: &Layouts<'_>) -> Result<Signa
     })
 }
 
+/// Copies a signature, since it holds vectors.
+pub fn clone_signature(signature: &Signature) -> Signature {
+    Signature {
+        mir_params: signature.mir_params.clone(),
+        param_wasms: signature.param_wasms.clone(),
+        result_info: signature.result_info,
+        result_passing: signature.result_passing,
+        hidden_result: signature.hidden_result,
+        wasm_params: signature.wasm_params.clone(),
+        wasm_results: signature.wasm_results.clone(),
+    }
+}
+
 /// Encodes a function type in the type section.
 pub fn encode_func_type(out: &mut Emit, params: &[ValType], results: &[ValType]) {
     out.byte(0x60);

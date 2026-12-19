@@ -1,0 +1,379 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//! Object files for the wasm64 backend.
+//!
+//! An object holds the functions one compilation unit defines, the wasm64 signatures of the
+//! functions it calls in other units, and each function's call sites. A call site records where
+//! the placeholder function index sits in the body, so the linker can replace it with the final
+//! index after all objects are joined.
+
+use crate::abi::{self, Signature, ValType};
+use crate::codegen::{self, CallSite, CompiledFunction};
+use crate::encode::Emit;
+use crate::module::Entry;
+use crate::refusal::Refusal;
+use base::ItemId;
+
+/// The first eight bytes of every wasm64 object: `RWO64OB` and version 1.
+pub const MAGIC: [u8; 8] = [0x52, 0x57, 0x4f, 0x36, 0x34, 0x4f, 0x42, 0x01];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ObjectError {
+    /// The bytes are too short to hold the magic number and checksum.
+    TooShort,
+    /// The magic number or version is wrong.
+    BadMagic,
+    /// The trailing checksum does not match the rest of the object.
+    BadChecksum,
+    /// A field ends past the end of the payload.
+    Truncated,
+    /// Extra bytes follow the last field.
+    TrailingBytes,
+    /// A LEB128 number is malformed or too wide.
+    InvalidValue,
+    /// A type byte is not a wasm64 value type this backend uses.
+    InvalidValueType,
+}
+
+/// A function this object calls but does not define.
+#[derive(Drop)]
+pub struct Import {
+    pub id: ItemId,
+    pub params: Vec<ValType>,
+    pub results: Vec<ValType>,
+}
+
+/// One compiled function, with every call site the linker must relocate.
+#[derive(Drop)]
+pub struct FunctionObject {
+    pub id: ItemId,
+    pub params: Vec<ValType>,
+    pub results: Vec<ValType>,
+    pub locals: Vec<ValType>,
+    pub code: Vec<u8>,
+    pub calls: Vec<CallSite>,
+}
+
+/// A compiled crate or translation unit before linking.
+#[derive(Drop)]
+pub struct Object {
+    pub imports: Vec<Import>,
+    pub definitions: Vec<FunctionObject>,
+}
+
+/// Builds a function's object entry from its RAW-8 codegen output.
+pub fn function_object(
+    id: ItemId,
+    signature: &Signature,
+    compiled: CompiledFunction,
+) -> FunctionObject {
+    FunctionObject {
+        id,
+        params: signature.wasm_params.clone(),
+        results: signature.wasm_results.clone(),
+        locals: compiled.locals,
+        code: compiled.code,
+        calls: compiled.calls,
+    }
+}
+
+/// Compiles a set of MIR functions into one wasm64 object.
+///
+/// `declarations` are the signatures of functions this object calls but does not define. Its
+/// functions may call both local definitions and declarations; every call gets a placeholder
+/// function index and a call site entry.
+pub fn compile_object(
+    entries: &[Entry<'_>],
+    declarations: &[(ItemId, Signature)],
+) -> Result<Object, Refusal> {
+    let mut signatures: Vec<Signature> = Vec::new();
+    let mut ids: Vec<(ItemId, u32)> = Vec::new();
+    let mut imports: Vec<Import> = Vec::new();
+
+    for i in 0..entries.len() {
+        let id = entries[i].id;
+        for existing in &ids {
+            if existing.0 == id {
+                return Err(Refusal::IllTyped);
+            }
+        }
+        let sig = abi::signature(entries[i].function, entries[i].layouts)?;
+        signatures.push(sig);
+        ids.push((id, i as u32));
+    }
+
+    for i in 0..declarations.len() {
+        let id = declarations[i].0;
+        let signature = &declarations[i].1;
+        for existing in &ids {
+            if existing.0 == id {
+                return Err(Refusal::IllTyped);
+            }
+        }
+        let index = ids.len() as u32;
+        imports.push(Import {
+            id,
+            params: signature.wasm_params.clone(),
+            results: signature.wasm_results.clone(),
+        });
+        signatures.push(abi::clone_signature(signature));
+        ids.push((id, index));
+    }
+
+    let mut definitions: Vec<FunctionObject> = Vec::new();
+    for i in 0..entries.len() {
+        let compiled = codegen::compile_function(
+            entries[i].function,
+            entries[i].layouts,
+            &signatures,
+            &ids,
+            &signatures[i],
+        )?;
+        definitions.push(function_object(entries[i].id, &signatures[i], compiled));
+    }
+
+    Ok(Object {
+        imports,
+        definitions,
+    })
+}
+
+fn val_type_from_byte(byte: u8) -> Result<ValType, ObjectError> {
+    match byte {
+        0x7e => Ok(ValType::I64),
+        0x7d => Ok(ValType::F32),
+        0x7c => Ok(ValType::F64),
+        _ => Err(ObjectError::InvalidValueType),
+    }
+}
+
+fn write_val_types(types: &[ValType], out: &mut Emit) {
+    out.u32(types.len() as u32);
+    for ty in types {
+        out.byte(ty.code());
+    }
+}
+
+fn checksum(bytes: &[u8]) -> u64 {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in bytes {
+        hash = (hash ^ (*byte as u64)).wrapping_mul(0x100_0000_01b3);
+    }
+    hash
+}
+
+fn put_u64_le(out: &mut Emit, value: u64) {
+    let mut i: u32 = 0;
+    while i < 8 {
+        out.byte(((value >> (8 * i)) & 0xff) as u8);
+        i += 1;
+    }
+}
+
+fn read_u64_le(bytes: &[u8]) -> u64 {
+    let mut value: u64 = 0;
+    let mut i: u32 = 0;
+    while i < 8 {
+        value = value | ((bytes[i as usize] as u64) << (8 * i));
+        i += 1;
+    }
+    value
+}
+
+#[derive(Drop)]
+struct Reader<'a> {
+    bytes: &'a [u8],
+    pos: usize,
+}
+
+impl<'a> Reader<'a> {
+    fn new(bytes: &'a [u8]) -> Self {
+        Reader { bytes, pos: 0 }
+    }
+
+    fn remaining(&self) -> usize {
+        self.bytes.len() - self.pos
+    }
+
+    fn byte(&mut self) -> Result<u8, ObjectError> {
+        if self.pos >= self.bytes.len() {
+            return Err(ObjectError::Truncated);
+        }
+        let byte = self.bytes[self.pos];
+        self.pos += 1;
+        Ok(byte)
+    }
+
+    fn u32(&mut self) -> Result<u32, ObjectError> {
+        let mut result: u64 = 0;
+        let mut shift: u32 = 0;
+        loop {
+            let byte = self.byte()?;
+            result = result | (((byte & 0x7f) as u64) << shift);
+            if (byte & 0x80) == 0 {
+                if result > 0xffff_ffff {
+                    return Err(ObjectError::InvalidValue);
+                }
+                return Ok(result as u32);
+            }
+            shift += 7;
+            if shift >= 35 {
+                return Err(ObjectError::InvalidValue);
+            }
+        }
+    }
+
+    fn u64(&mut self) -> Result<u64, ObjectError> {
+        let mut result: u64 = 0;
+        let mut shift: u32 = 0;
+        loop {
+            let byte = self.byte()?;
+            if shift == 63 && (byte & 0x7e) != 0 {
+                return Err(ObjectError::InvalidValue);
+            }
+            result = result | (((byte & 0x7f) as u64) << shift);
+            if (byte & 0x80) == 0 {
+                return Ok(result);
+            }
+            shift += 7;
+            if shift > 63 {
+                return Err(ObjectError::InvalidValue);
+            }
+        }
+    }
+
+    fn take(&mut self, len: usize) -> Result<&'a [u8], ObjectError> {
+        if len > self.remaining() {
+            return Err(ObjectError::Truncated);
+        }
+        let start = self.pos;
+        self.pos += len;
+        Ok(&self.bytes[start..self.pos])
+    }
+
+    fn val_types(&mut self) -> Result<Vec<ValType>, ObjectError> {
+        let count = self.u32()? as usize;
+        if count > self.remaining() {
+            return Err(ObjectError::Truncated);
+        }
+        let mut types: Vec<ValType> = Vec::new();
+        for _ in 0..count {
+            types.push(val_type_from_byte(self.byte()?)?);
+        }
+        Ok(types)
+    }
+}
+
+/// Writes an object to bytes, ending with its 64-bit checksum.
+pub fn encode_object(object: &Object) -> Vec<u8> {
+    let mut body = Emit::new();
+
+    body.u32(object.imports.len() as u32);
+    for import in &object.imports {
+        body.u64(import.id.to_bits());
+        write_val_types(&import.params, &mut body);
+        write_val_types(&import.results, &mut body);
+    }
+
+    body.u32(object.definitions.len() as u32);
+    for definition in &object.definitions {
+        body.u64(definition.id.to_bits());
+        write_val_types(&definition.params, &mut body);
+        write_val_types(&definition.results, &mut body);
+        write_val_types(&definition.locals, &mut body);
+        body.u32(definition.code.len() as u32);
+        body.raw(definition.code.as_slice());
+        body.u32(definition.calls.len() as u32);
+        for call in &definition.calls {
+            body.u32(call.offset);
+            body.u32(call.length);
+            body.u64(call.target.to_bits());
+        }
+    }
+
+    let mut out = Emit::new();
+    out.raw(&MAGIC);
+    out.raw(body.bytes());
+    let sum = checksum(out.bytes());
+    put_u64_le(&mut out, sum);
+    out.into_bytes()
+}
+
+/// Reads an object written by [`encode_object`], refusing damage or truncation.
+pub fn decode_object(bytes: &[u8]) -> Result<Object, ObjectError> {
+    if bytes.len() < 16 {
+        return Err(ObjectError::TooShort);
+    }
+    for i in 0..8 {
+        if bytes[i] != MAGIC[i] {
+            return Err(ObjectError::BadMagic);
+        }
+    }
+    let total = bytes.len();
+    let payload_end = total - 8;
+    let stored = read_u64_le(&bytes[payload_end..total]);
+    if stored != checksum(&bytes[0..payload_end]) {
+        return Err(ObjectError::BadChecksum);
+    }
+
+    let mut reader = Reader::new(&bytes[8..payload_end]);
+
+    let import_count = reader.u32()? as usize;
+    if import_count > reader.remaining() {
+        return Err(ObjectError::Truncated);
+    }
+    let mut imports: Vec<Import> = Vec::new();
+    for _ in 0..import_count {
+        let id = ItemId::from_bits(reader.u64()?);
+        let params = reader.val_types()?;
+        let results = reader.val_types()?;
+        imports.push(Import { id, params, results });
+    }
+
+    let definition_count = reader.u32()? as usize;
+    if definition_count > reader.remaining() {
+        return Err(ObjectError::Truncated);
+    }
+    let mut definitions: Vec<FunctionObject> = Vec::new();
+    for _ in 0..definition_count {
+        let id = ItemId::from_bits(reader.u64()?);
+        let params = reader.val_types()?;
+        let results = reader.val_types()?;
+        let locals = reader.val_types()?;
+        let code_len = reader.u32()? as usize;
+        let code = reader.take(code_len)?.to_vec();
+        let call_count = reader.u32()? as usize;
+        if call_count > reader.remaining() {
+            return Err(ObjectError::Truncated);
+        }
+        let mut calls: Vec<CallSite> = Vec::new();
+        for _ in 0..call_count {
+            let offset = reader.u32()?;
+            let length = reader.u32()?;
+            let target = ItemId::from_bits(reader.u64()?);
+            calls.push(CallSite {
+                offset,
+                length,
+                target,
+            });
+        }
+        definitions.push(FunctionObject {
+            id,
+            params,
+            results,
+            locals,
+            code,
+            calls,
+        });
+    }
+
+    if reader.pos != reader.bytes.len() {
+        return Err(ObjectError::TrailingBytes);
+    }
+
+    Ok(Object {
+        imports,
+        definitions,
+    })
+}

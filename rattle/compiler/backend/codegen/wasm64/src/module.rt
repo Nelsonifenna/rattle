@@ -54,6 +54,22 @@ pub struct Export<'a> {
     pub id: ItemId,
 }
 
+/// A lowered function ready to place in a module.
+#[derive(Drop)]
+pub struct ModuleFunction {
+    pub params: Vec<ValType>,
+    pub results: Vec<ValType>,
+    pub locals: Vec<ValType>,
+    pub code: Vec<u8>,
+}
+
+/// An export whose function index is already resolved.
+#[derive(Clone, Copy)]
+pub struct ResolvedExport<'a> {
+    pub name: &'a str,
+    pub function: u32,
+}
+
 fn section(out: &mut Emit, id: u8, payload: &Emit) {
     out.byte(id);
     out.u32(payload.len() as u32);
@@ -110,26 +126,30 @@ fn encode_global(options: Options, out: &mut Emit) {
 }
 
 fn encode_exports(
-    exports: &[Export<'_>],
-    ids: &[(ItemId, u32)],
+    exports: &[ResolvedExport<'_>],
     options: Options,
     out: &mut Emit,
 ) -> Result<(), Refusal> {
+    for i in 0..exports.len() {
+        let name = exports[i].name;
+        if options.export_memory && name == "memory" {
+            return Err(Refusal::IllTyped);
+        }
+        for j in 0..i {
+            if exports[j].name == name {
+                return Err(Refusal::IllTyped);
+            }
+        }
+    }
     let total = exports.len() + if options.export_memory { 1 } else { 0 };
     out.u32(total as u32);
     for i in 0..exports.len() {
         let export = &exports[i];
-        let Some(index) = find_function(ids, export.id) else {
-            return Err(Refusal::MissingFunction);
-        };
-        if options.export_memory && export.name == "memory" {
-            return Err(Refusal::IllTyped);
-        }
         let bytes = export.name.as_bytes();
         out.u32(bytes.len() as u32);
         out.raw(bytes);
         out.byte(0x00);
-        out.u32(index);
+        out.u32(export.function);
     }
     if options.export_memory {
         let name = "memory";
@@ -142,10 +162,10 @@ fn encode_exports(
     Ok(())
 }
 
-fn encode_code(bodies: &[CompiledFunction], out: &mut Emit) {
-    out.u32(bodies.len() as u32);
-    for i in 0..bodies.len() {
-        let body = &bodies[i];
+fn encode_code(functions: &[ModuleFunction], out: &mut Emit) {
+    out.u32(functions.len() as u32);
+    for i in 0..functions.len() {
+        let body = &functions[i];
         let mut entry = Emit::new();
         // Run-length encode consecutive locals of the same type.
         let mut groups: Vec<(u32, ValType)> = Vec::new();
@@ -174,45 +194,19 @@ fn encode_code(bodies: &[CompiledFunction], out: &mut Emit) {
     }
 }
 
-/// Compiles `entries` into a complete wasm64 (memory64) module.
+/// Encodes lowered functions into a complete wasm64 (memory64) module.
 ///
-/// `exports` names the functions a host can call; a function not exported is still compiled when it
-/// is called from another function in this module.
-pub fn compile_module(
-    entries: &[Entry<'_>],
-    exports: &[Export<'_>],
+/// `exports` names the functions a host can call, by their final indices in `functions`.
+pub fn assemble_module(
+    functions: &[ModuleFunction],
+    exports: &[ResolvedExport<'_>],
     options: Options,
 ) -> Result<Vec<u8>, Refusal> {
-    let mut signatures: Vec<Signature> = Vec::new();
-    let mut ids: Vec<(ItemId, u32)> = Vec::new();
-
-    for i in 0..entries.len() {
-        let id = entries[i].id;
-        let function = entries[i].function;
-        let layouts = entries[i].layouts;
-        for existing in &ids {
-            if existing.0 == id {
-                return Err(Refusal::IllTyped);
-            }
-        }
-        let sig = abi::signature(function, layouts)?;
-        signatures.push(sig);
-        ids.push((id, i as u32));
-    }
-
-    let mut bodies: Vec<CompiledFunction> = Vec::new();
-    for i in 0..entries.len() {
-        let function = entries[i].function;
-        let layouts = entries[i].layouts;
-        let compiled = codegen::compile_function(function, layouts, &signatures, &ids, &signatures[i])?;
-        bodies.push(compiled);
-    }
-
     let mut type_table: Vec<(Vec<ValType>, Vec<ValType>)> = Vec::new();
     let mut type_indices: Vec<u32> = Vec::new();
-    for i in 0..signatures.len() {
-        let params = signatures[i].wasm_params.clone();
-        let results = signatures[i].wasm_results.clone();
+    for i in 0..functions.len() {
+        let params = functions[i].params.clone();
+        let results = functions[i].results.clone();
         let mut found: Option<u32> = None;
         for t in 0..type_table.len() {
             if type_table[t].0 == params && type_table[t].1 == results {
@@ -243,10 +237,10 @@ pub fn compile_module(
     encode_global(options, &mut global_payload);
 
     let mut exports_payload = Emit::new();
-    encode_exports(exports, &ids, options, &mut exports_payload)?;
+    encode_exports(exports, options, &mut exports_payload)?;
 
     let mut code_payload = Emit::new();
-    encode_code(&bodies, &mut code_payload);
+    encode_code(functions, &mut code_payload);
 
     let mut out = Emit::new();
     out.raw(&[0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]);
@@ -257,4 +251,58 @@ pub fn compile_module(
     section(&mut out, 7, &exports_payload);
     section(&mut out, 10, &code_payload);
     Ok(out.into_bytes())
+}
+
+/// Compiles `entries` into a complete wasm64 (memory64) module.
+///
+/// `exports` names the functions a host can call; a function not exported is still compiled when it
+/// is called from another function in this module.
+pub fn compile_module(
+    entries: &[Entry<'_>],
+    exports: &[Export<'_>],
+    options: Options,
+) -> Result<Vec<u8>, Refusal> {
+    let mut signatures: Vec<Signature> = Vec::new();
+    let mut ids: Vec<(ItemId, u32)> = Vec::new();
+
+    for i in 0..entries.len() {
+        let id = entries[i].id;
+        let function = entries[i].function;
+        let layouts = entries[i].layouts;
+        for existing in &ids {
+            if existing.0 == id {
+                return Err(Refusal::IllTyped);
+            }
+        }
+        let sig = abi::signature(function, layouts)?;
+        signatures.push(sig);
+        ids.push((id, i as u32));
+    }
+
+    let mut functions: Vec<ModuleFunction> = Vec::new();
+    for i in 0..entries.len() {
+        let function = entries[i].function;
+        let layouts = entries[i].layouts;
+        let compiled: CompiledFunction =
+            codegen::compile_function(function, layouts, &signatures, &ids, &signatures[i])?;
+        functions.push(ModuleFunction {
+            params: signatures[i].wasm_params.clone(),
+            results: signatures[i].wasm_results.clone(),
+            locals: compiled.locals,
+            code: compiled.code,
+        });
+    }
+
+    let mut resolved: Vec<ResolvedExport<'_>> = Vec::new();
+    for i in 0..exports.len() {
+        let export = &exports[i];
+        let Some(index) = find_function(&ids, export.id) else {
+            return Err(Refusal::MissingFunction);
+        };
+        resolved.push(ResolvedExport {
+            name: export.name,
+            function: index,
+        });
+    }
+    assemble_module(&functions, &resolved, options)
 }
