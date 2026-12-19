@@ -90,6 +90,23 @@ export function program() {
 export const align = (n, a) => Math.ceil(n / a) * a;
 export const tag = term => typeof term === "string" ? term : term[0];
 
+const terms = list => `(${[...list].map(t => `${term(t)} ∷ `).join("")}[])`;
+
+function term({ kind, id, args }) {
+    switch (kind) {
+        case "scalar":
+            if (/^[iu]\d+$/.test(id)) return `C.scalar (M.int M.${id})`;
+            if (id.startsWith("f")) return `C.scalar (M.float binary${id.slice(1)})`;
+            return `C.scalar M.${id}`;
+        case "array": case "simd": return `C.${kind}_of (${term(args[0])}) ${id}`;
+        case "maybe_uninit": return `C.maybe_uninit_of (${term(args[0])})`;
+        case "const": return `C.a_const ${id}`;
+        case "named": case "impl":
+            return `C.${kind === "named" ? "instance" : "witness"}_of ${id} (C.to_args ${terms(args)})`;
+        default: throw Error(`unsupported layout argument ${kind}`);
+    }
+}
+
 export function types({ lookup }) {
     const cache = new Map();
     function intern(kind, id, args = []) {
@@ -143,6 +160,29 @@ export function types({ lookup }) {
         }
         return env;
     }
+    const named = new Map();
+    function request(t) {
+        if (t.kind === "array" || t.kind === "maybe_uninit" || t.kind === "simd") request(t.args[0]);
+        if (t.kind !== "named" || named.has(t)) return;
+        const def = lookup("type", t.id);
+        const env = instantiate(def.generics, t.args);
+        const variants = def.variants.map(fields => fields.map(ty => concrete(env, ty)));
+        named.set(t, variants);
+        for (const fields of variants) for (const field of fields) request(field);
+    }
+    function query() {
+        return `wasm_layouts Whole ${terms(named.keys())}`;
+    }
+    function readLayouts() {
+        const layouts = parse("Layouts");
+        if (layouts.length !== named.size) throw Error("wrong number of Wasm layouts");
+        let i = 0;
+        for (const t of named.keys()) {
+            const shape = layouts[i++];
+            if (shape[0] !== "some") throw Error(`no layout for ${term(t)}`);
+            t.shape = shape[1];
+        }
+    }
     function layout(t) {
         if (t.layout) return t.layout;
         const l = compute(t);
@@ -165,30 +205,16 @@ export function types({ lookup }) {
             const { size, align } = layout(t.args[0]);
             return { size, align };
         }
-        const def = lookup("type", t.id);
-        const env = instantiate(def.generics, t.args);
-        const repr = def.repr;
-        const tagType = repr.tag !== "none" ? repr.tag[1] : def.variants.length > 1 ? "u32" : "unit";
-        const discr = layout(intern("scalar", tagType));
-        let alignment = Math.max(+repr.align, discr.align);
-        let size = discr.size;
-        const variants = def.variants.map(fields => {
-            let end = discr.size;
-            const members = fields.map(ty => {
-                const member = layout(concrete(env, ty));
-                alignment = Math.max(alignment, member.align);
-                const offset = align(end, member.align);
-                end = offset + member.size;
-                return { offset, type: member };
-            });
-            size = Math.max(size, end);
-            return members;
-        });
-        if (repr.orders.length || repr.discriminants.some(([sign, n], i) => sign !== "pos" || +n !== i))
-            throw Error(`non-default field or discriminant order in ${t.id}`);
-        return { size: align(size, alignment), align: alignment, variants, discr };
+        const { extent, offsets, tag, tags, untagged } = t.shape;
+        const variants = named.get(t).map((fields, v) => fields.map((ty, i) =>
+            ({ offset: +offsets[v][i], type: layout(ty) })));
+        const discr = layout(intern("scalar", +tag.size ? `u${8 * tag.size}` : "unit"));
+        const option = x => x === "none" ? undefined : x[1];
+        return { size: +extent.size, align: +extent.align, variants, discr, start: +tag.start,
+            tags: tags.map(option), untagged: option(untagged) };
     }
-    return { instantiate, witness, layout, type: (env, ty) => layout(concrete(env, ty)) };
+    return { instantiate, witness, query, readLayouts, request: (env, ty) => request(concrete(env, ty)),
+        type: (env, ty) => layout(concrete(env, ty)) };
 }
 
 export function field(type, variant, index) {

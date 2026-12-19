@@ -22,7 +22,33 @@ python3 -m http.server 8000 --bind 127.0.0.1 --directory examples/zlib/browser
 
 Open [localhost:8000](http://127.0.0.1:8000/). Edit the text or choose a file up to 1 MiB. **Compress & verify** runs both directions in a worker and compares every byte. When the browser supports compression streams, it also decodes Rattle's output and supplies a second stream for Rattle to decode.
 
-The [reference compiler](../../reference/stage0/README.md#experimental-webassembly-output) needs about 17 GB to resolve `std`. The [crate list](browser/crates) selects lean-zip and the [portable Rattle checksum](format/src/adler32.rt). The [adapter](browser/codec.mjs) accepts up to 16 MiB of plain input or 32 MiB of compressed input. It copies the result out before reusing the instance's allocation space. Pass an output limit of at most 32 MiB to `decompress`.
+The [reference compiler](../../reference/stage0/README.md#experimental-webassembly-output) needs about 17 GB to resolve `std`. The [crate list](browser/crates) selects lean-zip and the [portable Rattle checksum](format/src/adler32.rt).
+
+### Call the codec from JavaScript
+
+Pass the compiled `zip.wasm` module to `codec(module)` from [codec.mjs](browser/codec.mjs). Keep the returned object for repeated calls. Both methods accept an unshared `Uint8Array` and return an independent `Uint8Array` that you can keep across calls.
+
+- `compress(input, level = 6, capacity)` accepts up to 16 MiB at levels 0–10. Omit `capacity` to use the encoder's bound. A smaller limit fails before the encoder allocates output.
+- `decompress(stream, capacity)` accepts up to 32 MiB of compressed data. Set `capacity` to the maximum output size in bytes. Both methods cap capacity at 32 MiB.
+
+A short destination throws `RangeError`. A malformed stream can report an invalid stream or a short destination. Neither error returns partial data. You can retry on the same object. After a Wasm trap, the adapter creates a fresh instance for the next call.
+
+### Compare two stage-0 builds
+
+Keep each build's `codec.mjs` and `zip.wasm` together. From `rattle/`, pass a file of at least 832 KiB and two directory URLs ending in `/`. Use the same directory twice to measure noise first.
+
+```sh
+node --input-type=module -e '
+    import { readFileSync } from "node:fs";
+    import { warm } from "./examples/zlib/browser/benchmark.mjs";
+    const [file, base, candidate] = process.argv.slice(1);
+    console.log(JSON.stringify(await warm(base, candidate, readFileSync(file))));
+' INPUT file:///path/to/base/ file:///path/to/candidate/
+```
+
+In a browser, import [benchmark.mjs](browser/benchmark.mjs) from localhost and call `warm(base, candidate, bytes)` with HTTP directory URLs. Use a fresh page or Node process for `first(directory, bytes, "encode")` or `"decode"` with exactly 4 KiB of plain input. Keep files unchanged throughout the run.
+
+`warm` checks each result outside the timer. It returns build hashes, paired samples, encoded sizes and summary rows. Ratios above one favor the candidate. The pilot uses three warmups and ten measured pairs per case. The `resident` measurement includes one JS-to-Wasm call per 64 KiB piece. Measuring peak throughput needs a batch inside Wasm. Ten observations also give a poor estimate of tail latency.
 
 ## The Top-Level Theorem
 

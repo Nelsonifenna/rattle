@@ -1,5 +1,6 @@
 import { writeFileSync } from "node:fs";
 import { align, field, program, tag, types } from "./mir.mjs";
+import { isByteLoad } from "./loads.mjs";
 
 const i32 = 0x7f, i64 = 0x7e, empty = 0x40;
 const valueType = t => t.wide ? i64 : i32;
@@ -173,6 +174,8 @@ function binary(op, t, a, b, rhs) {
         }
     }
     const result = narrow(t, [a, b, code + (wide ? 18 : 0)]);
+    if (name === "div" && signed && t.size >= 4 && op[1] === "wrapping")
+        return [binary("eq", t, b, word(-1, wide)), 4, valueType(t), unary("neg", t, a), 5, result, 11];
     if (op[1] !== "saturating") return result;
     if (!signed && ["sub", "add", "mul"].includes(name)) {
         const overflow = unsignedOverflow(name, t, a, b, result);
@@ -212,9 +215,52 @@ function unary(op, t, x, bool) {
     }
 }
 
-function compile(mir, roots) {
+function compile(mir, roots, query) {
     const wasm = moduleBuilder(), system = types(mir);
     const statics = new Map(), functions = new Map();
+    function known(env, [kind, i]) {
+        if (kind !== "known") throw Error(`unsupported runtime witness ${kind}`);
+        return env[i];
+    }
+    function resolve(env, ref) {
+        const argument = arg => known(env, arg);
+        let id, args;
+        if (ref[0] === "function") {
+            id = ref[1];
+            args = ref[2].map(argument);
+        } else if (ref[0] === "method") {
+            const impl = system.witness(argument(ref[1]));
+            if (impl.trait !== ref[2]) throw Error("trait mismatch");
+            const [method, indices] = impl.methods[ref[3]];
+            id = method;
+            args = [...indices.map(j => impl.env[j]), ...ref[4].map(argument)];
+        } else throw Error(`unsupported call ${ref[0]}`);
+        const name = mir.name(id);
+        if (["global::deallocate", "global::allocate", "global::allocate_zeroed", "global::reallocate",
+            "heap::alloc::kept::has"].includes(name)) return name;
+        return specialize(id, args);
+    }
+    function visit(node, env, calls) {
+        if (!Array.isArray(node)) return;
+        const [kind, a, b] = node;
+        switch (kind) {
+            case "call": calls.set(b, resolve(env, b)); break;
+            case "with_storage": case "deref": system.request(env, b); break;
+            case "size_of": case "align_of": case "constant": system.request(env, a); break;
+            case "static_constant": case "static_pointer": case "thread_local_pointer": {
+                const storage = kind === "thread_local_pointer" ? "thread_local" : "static";
+                const key = `${storage}:${a}`;
+                if (statics.has(key)) return;
+                const def = mir.lookup(storage, a);
+                const terms = system.instantiate({ parameter_count: 0, terms: def.terms }, []);
+                statics.set(key, { def, terms });
+                system.request(terms, def.type);
+                visit(def.initial, terms);
+                return;
+            }
+        }
+        for (const child of node) visit(child, env, calls);
+    }
     function constant(buffer, at, t, env, [kind, a, b, c]) {
         if (!t.size) return;
         function put(size, value) {
@@ -226,26 +272,28 @@ function compile(mir, roots) {
         if (kind === "scalar_constant") put(t.size, BigInt(b));
         else if (kind === "static_constant") put(8, BigInt(address(a)) + BigInt(b));
         else if (kind === "aggregate_constant") {
-            if (t.discr) put(t.discr.size, BigInt(b));
             for (let i = 0; c !== "no_constants"; c = c[2], i++) {
                 const f = field(t, b, i);
                 constant(buffer, at + f.offset, f.type, env, c[1]);
+            }
+            if (t.tags?.[b] !== undefined) {
+                at += t.start;
+                put(t.discr.size, BigInt(t.tags[b]));
             }
         } else if (kind === "repeat_constant") {
             for (let i = 0; i < +b; i++) constant(buffer, at + i * t.element.size, t.element, env, c);
         } else throw Error(`unsupported static initializer ${kind}`);
     }
     function address(id, kind = "static") {
-        const key = `${kind}:${id}`;
-        if (!statics.has(key)) {
-            const def = mir.lookup(kind, id);
-            const env = system.instantiate({ parameter_count: 0, terms: def.terms }, []);
-            const t = system.type(env, def.type);
+        const entry = statics.get(`${kind}:${id}`);
+        if (entry.address === undefined) {
+            const { def, terms } = entry;
+            const t = system.type(terms, def.type);
             const region = wasm.reserve(t);
-            statics.set(key, region.address);
-            if (kind === "static") constant(region.buffer, 0, t, env, def.initial);
+            entry.address = region.address;
+            if (kind === "static") constant(region.buffer, 0, t, terms, def.initial);
         }
-        return statics.get(key);
+        return entry.address;
     }
     function specialize(id, args) {
         const key = `${id}:${args.map(a => a.index).join(",")}`;
@@ -253,26 +301,47 @@ function compile(mir, roots) {
         const def = mir.lookup("code", id);
         const env = system.instantiate(def.generics, args);
         const type = ty => system.type(env, ty);
-        const result = type(def.result);
-        const params = def.parameters.map(p => valueType(type(p)));
-        if (!result.scalar) params.push(i32);
-        const fn = wasm.declare(mir.name(id), params, result.scalar ? valueType(result) : null);
-        const entry = { def, env, type, result, fn };
+        const entry = { def, env, type, name: mir.name(id), calls: new Map() };
         functions.set(key, entry);
         return entry;
     }
-    for (const root of roots) {
-        const entry = specialize(mir.resolve(root), []);
-        wasm.expose(root.split("::").at(-1), entry.fn);
+    const exports = roots.map(root => specialize(mir.resolve(root), []));
+    for (const { def, env, calls } of functions.values()) {
+        for (const ty of [def.result, ...def.parameters, ...def.variables]) system.request(env, ty);
+        visit(def.body, env, calls);
     }
+    if (query) return system.query();
+    system.readLayouts();
+    for (const entry of functions.values()) {
+        const { def, name, type } = entry;
+        const result = entry.result = type(def.result);
+        const params = def.parameters.map(p => valueType(type(p)));
+        if (!result.scalar) params.push(i32);
+        entry.fn = wasm.declare(name, params, result.scalar ? valueType(result) : null);
+    }
+    exports.forEach((entry, i) => wasm.expose(roots[i].split("::").at(-1), entry.fn));
     for (const entry of functions.values()) {
         try {
-            emit(entry, { system, wasm, address, specialize, mir });
+            if (isByteLoad(entry)) entry.fn.body = byteLoad(entry.result);
+            else emit(entry, { wasm, address, known });
         } catch (e) {
             throw Error(`in ${entry.fn.name}: ${e.message}`, { cause: e });
         }
     }
     return wasm.finish();
+}
+
+function byteLoad(result) {
+    const ptr = load({ scalar: true, size: 8 }, get(0));
+    const len = load({ scalar: true, size: 8 }, plus(get(0), 8));
+    const at = get(1);
+    return [
+        trapIf([ptr, word(limit, true), 0x56]),
+        trapIf([at, word(limit, true), ptr, 0x7d, 0x56]),
+        trapIf([at, len, 0x56]),
+        trapIf([len, at, 0x7d, word(result.size, true), 0x54]),
+        load(result, [ptr, at, 0x7c, 0xa7]),
+    ];
 }
 
 function scalarStorage(body, type) {
@@ -300,7 +369,7 @@ function scalarStorage(body, type) {
     return slots;
 }
 
-function emit({ def, env, type, result, fn }, { system, wasm, address, specialize, mir }) {
+function emit({ def, env, type, result, fn, calls }, { wasm, address, known }) {
     const params = def.parameters.length;
     const locals = [...def.parameters, ...def.variables].map(type);
     const returnsInMemory = !result.scalar;
@@ -343,10 +412,6 @@ function emit({ def, env, type, result, fn }, { system, wasm, address, specializ
         return narrow(t, word(op[2], t.wide));
     }
     const as32 = op => of(op).wide ? [read(op), 0xa7] : read(op);
-    function known([kind, i]) {
-        if (kind !== "known") throw Error(`unsupported runtime witness ${kind}`);
-        return env[i];
-    }
     function place([kind, a, b, c]) {
         if (kind === "deref") return { ptr: as32(a), t: type(b) };
         const base = place(a);
@@ -367,6 +432,20 @@ function emit({ def, env, type, result, fn }, { system, wasm, address, specializ
         const f = field(t, variant, i);
         const at = plus(ptr, f.offset);
         return value === undefined ? load(f.type, at) : store(f.type, at, value);
+    }
+    function writeTag(t, ptr, variant) {
+        const n = t.tags?.[variant];
+        return n === undefined ? [] : store(t.discr, plus(ptr, t.start), word(n, t.discr.wide));
+    }
+    function variant(t, ptr) {
+        const bits = load(t.discr, plus(ptr, t.start));
+        if (!t.discr.wide && t.tags.every((n, i) => n === String(i))) return bits;
+        let index = t.untagged === undefined ? [0] : word(t.untagged);
+        for (const [i, n] of t.tags.entries()) {
+            if (n === undefined) continue;
+            index = [bits, word(n, t.discr.wide), t.discr.wide ? 0x51 : 0x46, 4, i32, word(i), 5, index, 11];
+        }
+        return index;
     }
     function intrinsic(i, op, args) {
         const [a, b, c] = args, t = locals[i];
@@ -419,16 +498,16 @@ function emit({ def, env, type, result, fn }, { system, wasm, address, specializ
             case "bit_cast":
                 return put(cast(type(a), type(b), read(c)));
             case "construct": return [
-                t.discr ? store(t.discr, dest(i), word(b, t.discr.wide)) : [],
                 c.map((op, j) => member(t, dest(i), b, j, read(op))),
+                writeTag(t, dest(i), b),
             ];
             case "extract": return put(member(of(a), read(a), b, c));
-            case "variant_of": return put(load(of(a).discr, read(a)));
+            case "variant_of": return put(variant(of(a), read(a)));
             case "load": return put(promoted(a) ? dest(a[1][1]) : load(t, place(a).ptr));
             case "address_of": return put([place(a).ptr, 0xad]);
             case "variant_at": {
                 const p = place(a);
-                return put(load(p.t.discr, p.ptr));
+                return put(variant(p.t, p.ptr));
             }
             case "size_of": return put(word(type(a).size, true));
             case "align_of": return put(word(type(a).align, true));
@@ -436,39 +515,27 @@ function emit({ def, env, type, result, fn }, { system, wasm, address, specializ
             case "static_pointer": return put(word(address(a), true));
             case "thread_local_pointer": return put(word(address(a, "thread_local"), true));
             case "intrinsic": return intrinsic(i, a, b);
-            case "is_same": return put(word(known(a) === known(b) ? 1 : 0));
+            case "is_same": return put(word(known(env, a) === known(env, b) ? 1 : 0));
             default: throw Error(`unsupported rvalue ${kind}`);
         }
     }
     function call(i, ref, args) {
-        let id, generics;
-        if (ref[0] === "function") {
-            id = ref[1];
-            generics = ref[2].map(known);
-        } else if (ref[0] === "method") {
-            const impl = system.witness(known(ref[1]));
-            if (impl.trait !== ref[2]) throw Error("trait mismatch");
-            const [method, indices] = impl.methods[ref[3]];
-            id = method;
-            generics = [...indices.map(j => impl.env[j]), ...ref[4].map(known)];
-        } else throw Error(`unsupported call ${ref[0]}`);
-        const name = mir.name(id);
-        if (name === "global::deallocate") return [];
-        if (name === "heap::alloc::kept::has") return save(i, word(0));
-        if (["global::allocate", "global::allocate_zeroed", "global::reallocate"].includes(name)) {
+        const callee = calls.get(ref);
+        if (callee === "global::deallocate") return [];
+        if (callee === "heap::alloc::kept::has") return save(i, word(0));
+        if (typeof callee === "string") {
             const size = args.at(-2), alignment = args.at(-1);
             const p = scratch();
             const t = locals[i], prefix = [];
-            if (name === "global::allocate_zeroed") prefix.push(fill(get(p), word(0), as32(size)));
-            if (name === "global::reallocate")
+            if (callee === "global::allocate_zeroed") prefix.push(fill(get(p), word(0), as32(size)));
+            if (callee === "global::reallocate")
                 prefix.push(copy(get(p), as32(args[0]), binary("min", type(["int", "u32"]), as32(args[1]), as32(size))));
             return [
                 trapIf([read(size), word(limit, true), 0x56]),
                 invoke(wasm.alloc.index, [as32(size), as32(alignment)]), set(p), prefix,
-                store(t.discr, dest(i), word(0)), member(t, dest(i), 0, 0, [get(p), 0xad]),
+                member(t, dest(i), 0, 0, [get(p), 0xad]), writeTag(t, dest(i), 0),
             ];
         }
-        const callee = specialize(id, generics);
         const inputs = args.map(read);
         if (!callee.result.scalar) inputs.push(dest(i));
         const invocation = invoke(callee.fn.index, inputs);
@@ -548,7 +615,10 @@ function emit({ def, env, type, result, fn }, { system, wasm, address, specializ
 }
 
 const [, , output, ...roots] = process.argv;
-const binaryModule = compile(program(), roots);
-new WebAssembly.Module(binaryModule);
-writeFileSync(output, binaryModule);
-console.log(`Wrote ${binaryModule.length} bytes to ${output}`);
+if (output === "--layouts") console.log(compile(program(), roots, true));
+else {
+    const binaryModule = compile(program(), roots, false);
+    new WebAssembly.Module(binaryModule);
+    writeFileSync(output, binaryModule);
+    console.log(`Wrote ${binaryModule.length} bytes to ${output}`);
+}

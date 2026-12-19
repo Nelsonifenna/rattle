@@ -195,12 +195,6 @@ cut -d' ' -f3- skipped | awk '/: its header is refused$/ || !/::_*[a-z][A-Za-z0-
 missing=$(unlisted "${SKIPPED:-}" skipped.paths)
 [ -z "$missing" ] || { echo "$missing" >&2; exit 1; }
 
-if $wasm; then
-  echo "wasm_paths Every" | evaluate Paths 'List (ℕ × List ℕ)' Every
-  echo "wasm_builtins Every" | evaluate Builtins 'List Definition' Every
-  exec node "$here/wasm.mjs" "$output" "${@:3}"
-fi
-
 # search LOW HIGH: a binary search for the batch that has the item `id`.
 search() {
   local middle=$((($1 + $2) / 2))
@@ -209,9 +203,22 @@ search() {
 }
 echo "built_in_traits Every" | step BuiltIn 'List (List ℕ × ℕ)' Every
 echo "definers Every" | step Definers 'List (ℕ × ℕ)' Every
-echo "main_id Every" | evaluate Main ℕ Every
-echo "program_of $limits BuiltIn Definers $(cat Main) (λ id. $(search 0 $((${#cuts[@]} - 1))))" |
+main=0
+if ! $wasm; then
+  echo "main_id Every" | evaluate Main ℕ Every
+  main=$(cat Main)
+fi
+echo "program_of $limits BuiltIn Definers $main (λ id. $(search 0 $((${#cuts[@]} - 1))))" |
   define Whole Source BuiltIn Definers $(printf 'Mir%s ' "${cuts[@]:0:${#cuts[@]}-1}")
+
+if $wasm; then
+  echo "wasm_paths Every" | evaluate Paths 'List (ℕ × List ℕ)' Every
+  echo "wasm_builtins Every" | evaluate Builtins 'List Definition' Every
+  layouts=$(node "$here/wasm.mjs" --layouts "${@:3}")
+  rm -f Layouts
+  echo "$layouts" | evaluate Layouts LayoutList Whole
+  exec node "$here/wasm.mjs" "$output" "${@:3}"
+fi
 
 # The program has every static, even one that only uncompiled code names. The backend wants their ids out of order.
 { grep -oh 'of_static record {id = [0-9]*' src/Mir*.antt || [ $? = 1 ]; } |
