@@ -13,10 +13,10 @@ the compiler that upstream's `bootstrap.sh` builds from the release of 17 Decemb
   aggregates, passing aggregates to functions, dispatch, collections, statics, a panic, a stack overflow,
   threads, coroutines) agree with the interpreter.
 - Of the 122 programs in upstream's `tests/programs`, 105 agree with the interpreter, 26 of them with
-  threads and 5 with coroutines, and 5 more, which the interpreter does not run, give the status and
-  output that their `BUILD.bazel` declares; 1 calls C; 4 need a network or a signal; 2 make raw system
-  calls that the host lacks; 5 have no test upstream (four write files, and three of those pass the
-  checks of `scripts/files.sh` on files in the host's memory; one prints from two threads in any order).
+  threads and 5 with coroutines, and 7 more, which the interpreter does not run, give the status and
+  output that their `BUILD.bazel` declares; 1 calls C; 4 need a network or a signal; 5 have no test
+  upstream (four write files, and three of those pass the checks of `scripts/files.sh` on files in the
+  host's memory; one prints from two threads in any order).
 - A game of about 6,200 lines in four crates, [lanternwold](https://github.com/mikamika06/lanternwold),
   compiles unchanged and prints the frame hash that its repository pins (`frames 449 combined
   7d14545183a052c7`), on one thread and on four; it draws to the canvas terminal of the page here in
@@ -90,13 +90,16 @@ that Rattle compiled and whose output and exit status equal the interpreter's; t
 | Foreign functions (`IndirectC`, `CFunctionPointer`) | trap | no | no |
 
 The JS host provides `write`, `read`, `readv`, `writev`, `preadv`, `pwritev`, `report`, `clock_gettime`,
-`nanosleep`, `clock_nanosleep`, `poll`, `ppoll`, `getrandom`, `exit_group`, `exit`, `ioctl_tiocgwinsz`,
-`ioctl_tcgets`, `ioctl_fionread`, `ioctl_fionbio`, `fcntl_getfl`, `sched_yield`, `sched_getaffinity` (one
-processor), `getpid` and `gettid`, and over files in its own memory `open`, `openat`, `close`, `lseek`,
-`pread64`, `pwrite64`, `ftruncate`, `fsync`, `fdatasync`, `fstat`, `newfstatat`, `statx`, `mkdir`,
-`mkdirat`, `unlink`, `unlinkat`, `rename`, `renameat` and `renameat2`. Any other system call that a
-program imports returns `-ENOSYS` and is named once on standard error. Sockets, pipes and the files of
-the machine are not provided.
+`gettimeofday`, `nanosleep`, `clock_nanosleep`, `poll`, `ppoll`, `select`, `pselect6`, `getrandom`,
+`exit_group`, `exit`, `ioctl_tiocgwinsz`, `ioctl_tcgets`, `ioctl_fionread`, `ioctl_fionbio`,
+`fcntl_getfl`, `sched_yield`, `sched_getaffinity` (one processor for each thread it may start), `getpid`
+and `gettid`; over a table of descriptors `close`, `dup`, `dup2`, `dup3`, `fcntl_dupfd`,
+`fcntl_dupfd_cloexec`, `fcntl_getfd`, `fcntl_setfd`, `close_range_cloexec`, and pipes in its own memory
+with `pipe`, `pipe2`, `tee` and `splice`; and over files in its own memory `open`, `openat`, `lseek`,
+`pread64`, `pwrite64`, `ftruncate`, `fsync`, `fdatasync`, `fstat`, `newfstatat`, `statx`, `readlink`,
+`readlinkat`, `mkdir`, `mkdirat`, `unlink`, `unlinkat`, `rename`, `renameat` and `renameat2`. Any other
+system call that a program imports returns `-ENOSYS` and is named once on standard error. Sockets,
+signals, other processes and the files of the machine are not provided.
 
 ## Build and try
 

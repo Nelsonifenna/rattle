@@ -58,26 +58,27 @@ scripts/differential.sh work/programs $TREE/tests/programs/*/
 scripts/differential.sh work/own tests/rattle/*/
 ```
 
-Results on 19 December 2026, at the commit that added coroutines; the three runs take 105 seconds:
+Results on 19 December 2026, at the commit that added pipes to the host; the three runs take 105 seconds:
 
 | Programs | Same | Not the same |
 |---|---|---|
 | upstream's `tests/first_programs` | 26 of 26, six of them ending in a panic; each also equals its `expected.txt` | none |
 | `tests/rattle` | 12 of 12, one ending in a panic and one in a stack overflow | none |
-| upstream's `tests/programs`, 122 programs in 57 folders (`by_hand` holds only libraries) | 105 same as the interpreter, 5 as declared in `BUILD.bazel` | 12, listed below |
+| upstream's `tests/programs`, 122 programs in 57 folders (`by_hand` holds only libraries) | 105 same as the interpreter, 7 as declared in `BUILD.bazel` | 10, listed below |
 
 The 105: `allocator.app`, `allocator.dyn_app`, `allowing`, `allowing.fallible`, `allowing.frugal`, `allowing.growing`, `allowing.jumping`, `allowing.listed`, `allowing.logs`, `allowing.machine_code`, `allowing.marked`, `allowing.reading`, `allowing.system`, `asm_identity`, `assembly`, `assembly.avx512`, `assembly.avx512_copies`, `assembly.avx512_instructions`, `assembly.floats`, `assembly.fma`, `assembly.instructions`, `assembly.structs`, `bare`, `blocks`, `boxes`, `cancel`, `cat`, `cells`, `chosen`, `counter`, `cp.named`, `dekker`, `destructors.branch`, `destructors.cache`, `destructors.chain`, `destructors.counted`, `destructors.detached`, `destructors.diamond.top`, `destructors.initial`, `destructors.late`, `destructors.layers.app`, `destructors.layouts`, `destructors.merging`, `destructors.nested`, `destructors.uses.buffer`, `ended`, `endless`, `families.app`, `feeding.app`, `forks`, `head`, `hello`, `impl_trait.game`, `impl_trait.plumber`, `importing`, `inputs.echo`, `inputs.variable`, `keyed.app`, `keyed.bank`, `keyed.counting`, `keyed.in_order`, `keyed.oneshot`, `later.app`, `lending.reader`, `levels.app`, `levels.assembly`, `levels.claim`, `levels.instances`, `levels.linked`, `levels.printing`, `levels.specs`, `linear`, `linear.emptied`, `local`, `macros`, `migrating`, `mutex`, `noting`, `operations`, `orders.app`, `orders.rivals`, `owner.app`, `quadratic`, `quadratic.solve`, `queue.app`, `reports`, `reports.never`, `separate.c`, `set.app`, `shapes.app`, `showing`, `steps`, `steps.gauges`, `steps.natives`, `steps.payloads`, `steps.twins`, `text`, `tied`, `triples`, `triples.closure_specs`, `triples.marks.conditions`, `triples.marks`, `triples.reports`, `vec.app`, `writers`.
 
-The 5 that the interpreter does not run and that give the status and output of their `program_test`:
-`allowing.library`, `cat.vectored`, `cp`, `linux.exists`, `orders.scalars`.
+The 7 that the interpreter does not run and that give the status and output of their `program_test`:
+`allowing.library`, `cat.vectored`, `cp`, `linux.exists`, `linux.others`, `linux.unclaimed`,
+`orders.scalars`. The two after `linux.exists` make raw system calls on descriptors and pipes; the host
+answers `-ENOSYS` to nine of their calls, which those programs accept.
 
-The 12 others of `tests/programs`:
+The 10 others of `tests/programs`:
 
 | Outcome | Programs | Why |
 |---|---|---|
 | trapped | `assuming` | It calls a function written in C |
 | not run | `linux.options`, `linux.signals`, `linux.sockets`, `linux.tcp` | Their tests need a network or a signal |
-| differs from its `BUILD.bazel` | `linux.others`, `linux.unclaimed` | Raw system calls that the host lacks: `pipe`, `fcntl` to duplicate a descriptor, `fstat` of standard output |
 | no test upstream | `reopen`, `replace`, `replace.durable`, `save` | They write files in their working directory, so upstream runs none of them. `scripts/files.sh` below checks the last three. `reopen` returns 0 |
 | no test upstream | `printers` | Two threads print with no lock, in any order. The status is the interpreter's, the order of the four letters is not |
 

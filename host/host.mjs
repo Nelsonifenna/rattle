@@ -1,4 +1,5 @@
 import { Files, fileCalls } from './files.mjs';
+import { Streams, streamCalls } from './streams.mjs';
 
 export const EAGAIN = 11n;
 export const EBADF = 9n;
@@ -46,6 +47,9 @@ export function createHost(io, options = {}) {
   const at = (pointer) => Number(pointer & 0xffffffffn);
   const files = new Files(options.files ?? {}, options.onFile ?? (() => {}));
   for (const folder of options.folders ?? []) files.addFolder(folder);
+  const streams = new Streams(files);
+  const access = { bytes, view, at, describe: (fd) => streams.describe(fd) };
+  const stream = streamCalls(streams, access, io);
 
   function vectored(buffers, count, move) {
     let total = 0n;
@@ -64,13 +68,7 @@ export function createHost(io, options = {}) {
 
   const sys = {
     write(fd, pointer, size) {
-      const target = Number(fd);
-      if (files.has(target)) return files.write(target, bytes(pointer, size).slice());
-      if (target !== 1 && target !== 2) return -EBADF;
-      const chunk = bytes(pointer, size).slice();
-      if (target === 1) io.stdout(chunk);
-      else io.stderr(chunk);
-      return size;
+      return stream.write(fd, bytes(pointer, size).slice());
     },
     report(pointer, size) {
       io.stderr(bytes(pointer, size).slice());
@@ -78,7 +76,14 @@ export function createHost(io, options = {}) {
     },
     read(fd, pointer, size) {
       if (files.has(Number(fd))) return files.read(Number(fd), bytes(pointer, size));
-      if (Number(fd) !== 0) return -EBADF;
+      const source = streams.get(Number(fd));
+      if (source && source.kind === 'reader') {
+        const chunk = streams.take(Number(fd), Number(size));
+        if (!(chunk instanceof Uint8Array)) return chunk;
+        bytes(pointer, BigInt(chunk.length)).set(chunk);
+        return BigInt(chunk.length);
+      }
+      if (!source || source.kind !== 'in') return -EBADF;
       if (size === 0n) return 0n;
       const got = io.read(Number(size), !nonblocking && !noWait);
       if (got === null) return noWait ? 0n : -EAGAIN;
@@ -117,16 +122,6 @@ export function createHost(io, options = {}) {
       data.setBigInt64(at(pointer) + 8, nanos % 1000000000n, true);
       return 0n;
     },
-    nanosleep(request) {
-      const data = view();
-      const seconds = data.getBigInt64(at(request), true);
-      const nanos = data.getBigInt64(at(request) + 8, true);
-      io.sleep(seconds * 1000000000n + nanos);
-      return 0n;
-    },
-    clock_nanosleep(clock, flags, request) {
-      return sys.nanosleep(request);
-    },
     poll(pointer, count, timeout) {
       const data = view();
       const wait = Number(BigInt.asIntN(32, timeout));
@@ -137,8 +132,12 @@ export function createHost(io, options = {}) {
         const fd = data.getInt32(entry, true);
         const events = data.getInt16(entry + 4, true);
         let seen = 0;
-        if (fd === 0 && (events & 1)) wantsInput = true;
-        if ((fd === 1 || fd === 2) && (events & 4)) seen |= 4;
+        const source = streams.get(fd);
+        if (source && source.kind === 'in') {
+          if (events & 1) wantsInput = true;
+        } else if (fd >= 0) {
+          seen = streams.ready(fd, events, () => false);
+        }
         data.setInt16(entry + 6, seen, true);
         if (seen) ready += 1;
       }
@@ -147,7 +146,8 @@ export function createHost(io, options = {}) {
         if (has) {
           for (let index = 0; index < Number(count); index += 1) {
             const entry = at(pointer) + index * 8;
-            if (data.getInt32(entry, true) === 0 && (data.getInt16(entry + 4, true) & 1)) {
+            const source = streams.get(data.getInt32(entry, true));
+            if (source && source.kind === 'in' && (data.getInt16(entry + 4, true) & 1)) {
               if (data.getInt16(entry + 6, true) === 0) ready += 1;
               data.setInt16(entry + 6, data.getInt16(entry + 6, true) | 1, true);
             }
@@ -178,7 +178,8 @@ export function createHost(io, options = {}) {
       throw new ExitStatus(Number(status & 0xffn));
     },
     ioctl_tiocgwinsz(fd, request, pointer) {
-      if (Number(fd) > 2) return -EBADF;
+      if (!streams.has(Number(fd))) return -EBADF;
+      if (!stream.terminal(fd)) return -ENOTTY;
       const size = io.size();
       if (size === null) return -ENOTTY;
       const data = view();
@@ -189,24 +190,28 @@ export function createHost(io, options = {}) {
       return 0n;
     },
     ioctl_tcgets(fd, request, pointer) {
-      if (Number(fd) > 2) return -EBADF;
+      if (!streams.has(Number(fd))) return -EBADF;
+      if (!stream.terminal(fd)) return -ENOTTY;
       if (io.size() === null) return -ENOTTY;
       bytes(pointer, 36n).fill(0);
       return 0n;
     },
     ioctl_fionread(fd, request, pointer) {
-      if (Number(fd) !== 0) return -EBADF;
+      const source = streams.get(Number(fd));
+      if (!source || source.kind !== 'in') return -EBADF;
       view().setInt32(at(pointer), io.pending(), true);
       return 0n;
     },
     ioctl_fionbio(fd, request, pointer) {
-      if (Number(fd) !== 0) return 0n;
+      const source = streams.get(Number(fd));
+      if (!source || source.kind !== 'in') return 0n;
       nonblocking = view().getInt32(at(pointer), true) !== 0;
       return 0n;
     },
     fcntl_getfl(fd) {
-      if (Number(fd) > 2) return -EBADF;
-      return nonblocking && Number(fd) === 0 ? 0o4002n : 2n;
+      if (!streams.has(Number(fd))) return -EBADF;
+      const source = streams.get(Number(fd));
+      return nonblocking && source && source.kind === 'in' ? 0o4002n : 2n;
     },
     sched_yield() {
       return 0n;
@@ -224,7 +229,8 @@ export function createHost(io, options = {}) {
     gettid() {
       return 1n;
     },
-    ...fileCalls(files, { bytes, view, at }),
+    ...fileCalls(files, access),
+    ...stream.calls,
   };
 
   const rattle = {

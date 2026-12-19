@@ -259,9 +259,13 @@ the program, whatever its trait. Both have open tasks.
 | `sys.NAME` | `(i64, ...) -> i64` | The system call NAME of upstream's `std::os::linux`, with the arguments it is given there, each widened to `i64`. The result follows Linux: a negative number is an error code |
 
 Only the system calls that the compiled program reaches are imported. The host in `host/` gives them the
-meaning they have for a terminal program: `write` to descriptors 1 and 2, `read` and `poll` on
-descriptor 0, clocks, sleeping, random bytes and the window size. A call it does not have returns
-`-ENOSYS`.
+meaning they have for a terminal program: descriptors 0, 1 and 2 are the terminal, `read` and `poll` take
+keys, `write` draws, and there are clocks, sleeping, random bytes and the window size. Beside those it
+keeps files (`host/files.mjs`) and pipes (`host/streams.mjs`) in its own memory, behind one table of
+descriptors: a new descriptor gets the lowest free number, `dup2` and `fcntl` make a second number for
+the same open file or pipe end, and closing descriptor 0 really closes it. A read from an empty pipe that
+still has a writer returns `-EAGAIN`, since no other thread of the host could fill it. A call the host
+does not have returns `-ENOSYS`.
 
 A `read` on descriptor 0 with nothing to read waits, as on a terminal in its usual mode. With the host
 option `stdin: 'nowait'` (`--nowait` for the Node runner, `stdin=nowait` in the page's query) it returns 0

@@ -31,7 +31,7 @@ export class Files {
     this.files = new Map();
     this.folders = new Set(['']);
     this.open = new Map();
-    this.next = 3;
+    this.isTaken = (fd) => fd < 3;
     this.onChange = onChange;
     this.inodes = new Map();
     for (const [path, bytes] of Object.entries(initial)) {
@@ -75,8 +75,7 @@ export class Files {
     if (name === null) return -EBADF;
     if (this.folders.has(name)) {
       if ((flags & O_ACCMODE) !== 0) return -EISDIR;
-      const fd = this.next;
-      this.next += 1;
+      const fd = this.lowest();
       this.open.set(fd, { name, folder: true, position: 0, flags });
       return BigInt(fd);
     }
@@ -93,10 +92,19 @@ export class Files {
       this.files.set(name, new Uint8Array(0));
       this.onChange(name, this.files.get(name));
     }
-    const fd = this.next;
-    this.next += 1;
+    const fd = this.lowest();
     this.open.set(fd, { name, folder: false, position: 0, flags, changed: false });
     return BigInt(fd);
+  }
+
+  lowest() {
+    let fd = 0;
+    while (this.open.has(fd) || this.isTaken(fd)) fd += 1;
+    return fd;
+  }
+
+  share(from, to) {
+    this.open.set(to, this.open.get(from));
   }
 
   close(fd) {
@@ -269,8 +277,14 @@ export function fileCalls(files, access) {
     fsync: (fd) => (files.has(Number(fd)) ? 0n : -EBADF),
     fdatasync: (fd) => (files.has(Number(fd)) ? 0n : -EBADF),
     fstat(fd, pointer) {
-      const found = files.describeOpen(Number(fd));
+      const found = files.describeOpen(Number(fd)) ?? access.describe(Number(fd));
       return found ? writeStat(pointer, found) : -EBADF;
+    },
+    readlink(path, pointer, most, size) {
+      return files.describeAt(AT_FDCWD, text(path, size)) ? -EINVAL : -ENOENT;
+    },
+    readlinkat(folder, path, pointer, most, size) {
+      return files.describeAt(signed(folder), text(path, size)) ? -EINVAL : -ENOENT;
     },
     newfstatat(folder, path, pointer, flags, size) {
       const found = files.describeAt(signed(folder), text(path, size));
