@@ -13,6 +13,7 @@ struct Label {
     base: usize,
     result: Option<ValueType>,
     repeat: bool,
+    outer: bool,
     unreachable: bool,
 }
 
@@ -21,6 +22,7 @@ struct Stack {
     values: Vec<Option<ValueType>>,
     label: Label,
     parents: Vec<Label>,
+    results: Vec<ValueType>,
     offset: usize,
 }
 
@@ -58,13 +60,28 @@ impl Stack {
         Ok(())
     }
 
+    fn take(&mut self, label: Label) -> Result<(), Error> {
+        if !label.outer {
+            return self.result(label.result);
+        }
+        let count = self.results.len();
+        for i in 0..count {
+            let ty = *self
+                .results
+                .get(count - 1 - i)
+                .ok_or(self.error(Kind::Invalid))?;
+            self.pop(ty)?;
+        }
+        Ok(())
+    }
+
     fn stop(&mut self) {
         self.values.truncate(self.label.base);
         self.label.unreachable = true;
     }
 
     fn finish_arm(&mut self) -> Result<(), Error> {
-        self.result(self.label.result)?;
+        self.take(self.label)?;
         if self.values.len() != self.label.base {
             return Err(self.error(Kind::Invalid));
         }
@@ -82,15 +99,25 @@ impl Stack {
                 .ok_or(self.error(Kind::Invalid))?;
             *self.parents.get(index).ok_or(self.error(Kind::Invalid))?
         };
-        let result = if target.repeat { None } else { target.result };
         if conditional {
             self.pop(I32)?;
         }
-        self.result(result)?;
+        if target.repeat {
+            if !conditional {
+                self.stop();
+            }
+            return Ok(());
+        }
+        self.take(target)?;
         if !conditional {
             self.stop();
-        } else if result.is_some() {
-            self.values.push(result);
+        } else if target.outer {
+            for i in 0..self.results.len() {
+                let ty = *self.results.get(i).ok_or(self.error(Kind::Invalid))?;
+                self.values.push(Some(ty));
+            }
+        } else if target.result.is_some() {
+            self.values.push(target.result);
         }
         Ok(())
     }
@@ -100,7 +127,6 @@ impl Stack {
         code: &mut [Instruction],
         module: &Module<'_>,
         locals: &[ValueType],
-        result: Option<ValueType>,
     ) -> Result<bool, Error> {
         let op = code.last().ok_or(self.error(Kind::Malformed))?.op;
         if module.memory.is_none()
@@ -113,7 +139,11 @@ impl Stack {
         match op {
             Op::Unreachable => self.stop(),
             Op::Return => {
-                self.result(result)?;
+                let outer = Label {
+                    outer: true,
+                    ..self.label
+                };
+                self.take(outer)?;
                 self.stop();
             }
             Op::Br(depth) => self.branch(depth, false)?,
@@ -131,6 +161,7 @@ impl Stack {
                     base: self.values.len(),
                     result,
                     repeat: matches!(op, Op::Loop(_)),
+                    outer: false,
                     unreachable: false,
                 };
             }
@@ -198,9 +229,12 @@ impl Stack {
                 for parameter in signature.parameters.iter().rev() {
                     self.pop(*parameter)?;
                 }
-                if signature.result.is_some() {
-                    self.values.push(signature.result);
+                for ty in &signature.results {
+                    self.values.push(Some(*ty));
                 }
+            }
+            Op::Drop => {
+                self.pop_any()?;
             }
             Op::Select => {
                 self.pop(I32)?;
@@ -350,11 +384,13 @@ pub(crate) fn body(
         label: Label {
             opener: 0,
             base: 0,
-            result: signature.result,
+            result: None,
             repeat: false,
+            outer: true,
             unreachable: false,
         },
         parents: Vec::new(),
+        results: signature.results.as_slice().to_vec(),
         offset: input.offset(),
     };
     loop {
@@ -362,7 +398,7 @@ pub(crate) fn body(
         let op = input.op()?;
         stack.offset = offset;
         code.push(Instruction { offset, op });
-        if stack.check(&mut code, module, locals.as_slice(), signature.result)? {
+        if stack.check(&mut code, module, locals.as_slice())? {
             return Ok(Body { locals, code });
         }
     }

@@ -66,6 +66,7 @@ pub enum Fault {
     FrameLimit,
     OperandLimit,
     Budget,
+    Results,
     InvalidState,
 }
 
@@ -237,6 +238,16 @@ impl<'a> Instance<'a> {
         Ok(())
     }
 
+    pub fn grow_memory(&mut self, delta: u32) -> Result<u32, Fault> {
+        let limits = self.module.memory.ok_or(Fault::NoMemory)?;
+        let mut budget = delta as usize;
+        let previous = memory::grow(&mut self.bytes, limits, delta, &mut budget)?;
+        if previous == u32::MAX {
+            return Err(Fault::MemoryLimit);
+        }
+        Ok(previous)
+    }
+
     pub fn invoke(&mut self, name: &str, arguments: &[Value]) -> Result<Option<Value>, Fault> {
         self.invoke_with_budget(name, arguments, DEFAULT_BUDGET)
     }
@@ -250,6 +261,9 @@ impl<'a> Instance<'a> {
         let module = self.module;
         let function = module.export(name).ok_or(Fault::MissingExport)?;
         let signature = module.signature(function).ok_or(InvalidState)?;
+        if signature.results.len() > 1 {
+            return Err(Fault::Results);
+        }
         if arguments.len() != signature.parameters.len() {
             return Err(Fault::Arity);
         }
@@ -322,15 +336,17 @@ impl<'a> Instance<'a> {
                 }
                 Op::End | Op::Return | Op::Br(_) | Op::BrIf(_) => {
                     let signature = module.signature(frame.function).ok_or(InvalidState)?;
-                    let result = match signature.result {
-                        Some(_) => Some(frame.stack.pop().ok_or(InvalidState)?),
-                        None => None,
-                    };
+                    let start = frame
+                        .stack
+                        .len()
+                        .checked_sub(signature.results.len())
+                        .ok_or(InvalidState)?;
+                    let mut results = frame.stack.split_off(start);
                     let Some(caller) = callers.pop() else {
-                        return Ok(result);
+                        return Ok(results.pop());
                     };
                     frame = caller;
-                    if let Some(value) = result {
+                    for value in results {
                         frame.push(value)?;
                     }
                 }
@@ -347,6 +363,9 @@ impl<'a> Instance<'a> {
                     let args = frame.stack.split_off(start);
                     callers.push(frame);
                     frame = Frame::enter(module, index, args, &mut budget)?;
+                }
+                Op::Drop => {
+                    frame.stack.pop().ok_or(InvalidState)?;
                 }
                 Op::Select => {
                     let condition = frame.pop32()?;

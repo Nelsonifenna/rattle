@@ -7,12 +7,18 @@ use std::fs;
 use std::io::{self, Write};
 use validation::APP;
 use wasm::Value::{I32, I64};
-use wasm::{Fault, Module};
+use wasm::{Fault, Kind, Module};
 
 const ADD: &[u8] =
     b"\0asm\x01\0\0\0\x01\x07\x01\x60\x02\x7f\x7f\x01\x7f\x03\x02\x01\0\x07\x07\x01\x03add\0\0\x0a\x09\x01\x07\0\x20\0\x20\x01\x6a\x0b";
 const ANSWER: &[u8] =
     b"\0asm\x01\0\0\0\x01\x05\x01\x60\0\x01\x7f\x03\x02\x01\0\x07\x05\x01\x01x\0\0\x0a\x06\x01\x04\0\x41\x2a\x0b";
+
+const MULTI: &[u8] = b"\0asm\x01\0\0\0\x01\x0a\x02\x60\0\x02\x7f\x7f\x60\0\x01\x7f\x03\x04\x03\0\x01\0\
+    \x07\x09\x02\x01x\0\x01\x01y\0\0\x0a\x22\x03\x07\0\x41\x01\x41\x02\x0f\x0b\
+    \x0f\0\x10\0\x6b\x10\x02\x6b\x6a\x41\x05\x41\x07\x1a\x6a\x0b\x08\0\x41\x03\x41\x04\x0c\0\x0b";
+const SHORT: &[u8] =
+    b"\0asm\x01\0\0\0\x01\x06\x01\x60\0\x02\x7f\x7f\x03\x02\x01\0\x0a\x06\x01\x04\0\x41\x01\x0b";
 
 fn validated(bytes: &[u8]) -> Module<'_> {
     let Ok(module) = Module::validate(bytes) else {
@@ -112,4 +118,13 @@ fn explicit_entry_and_nested_return() {
     let mut instance = nested.instantiate().unwrap();
     assert!(instance.invoke("f", &[I32(0)]) == Ok(Some(I32(5))));
     assert!(instance.invoke("f", &[I32(1)]) == Ok(Some(I32(7))));
+}
+
+#[test]
+fn multiple_results_and_drop() {
+    let module = validated(MULTI);
+    let mut instance = module.instantiate().unwrap();
+    assert!(instance.invoke("x", &[]) == Ok(Some(I32(3))));
+    assert!(instance.invoke("y", &[]) == Err(Fault::Results));
+    assert!(Module::validate(SHORT).err().map(|error| error.kind) == Some(Kind::Invalid));
 }

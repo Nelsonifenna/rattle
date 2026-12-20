@@ -12,9 +12,9 @@ from Prim.Native.Nat use suc, ℕ
 from RattleWasm.Binary use
     Signed32, Unsigned, bounded, continued, more, negative, positive, terminal, width
 from RattleWasm.Execution use
-    Invoke, Trace, add-stack, copies, declared, early, finish, get-local, group, invoke, literal,
-    none-left, one-export, running, set-local, single-context, step, stop, trapped, unary-step,
-    zero-divisor
+    Invoke, Trace, add-stack, copies, declared, discard, early, finish, get-local, group, invoke,
+    literal, none-left, one-export, returned, running, set-local, single-context, step, stop,
+    trapped, unary-step, zero-divisor
 from RattleWasm.Numeric use Scalar, convert, div32, div64, reinterpret, rem32, rem64
 from RattleWasm.Typing use
     Body, Context, add32, block, br, br-if, const, end, fallthrough, get, i32, i64, leave, loop,
@@ -109,6 +109,11 @@ conversion =
 pub rounded : (rest s ls : List ℕ)
     → Trace 2 (running (178 ∷ 188 ∷ rest) (16777217 ∷ s) ls) (running rest (0x4b800000 ∷ s) ls)
 rounded _ _ _ = step (unary-step convert) (step (unary-step reinterpret) stop)
+
+pub dropped : (ls : List ℕ) → Trace 4 (running [ 65, 5, 65, 7, 26, 11 ] [] ls) (returned 5)
+dropped _ =
+    step (literal (positive omega omega λ last. omega))
+      (step (literal (positive omega omega λ last. omega)) (step discard (step finish stop)))
 
 abbrev ZeroTrap : ℕ → Type 0
 ZeroTrap op = (rest s ls : List ℕ) (n : ℕ) → Trace 1 (running (op ∷ rest) (0 ∷ n ∷ s) ls) trapped

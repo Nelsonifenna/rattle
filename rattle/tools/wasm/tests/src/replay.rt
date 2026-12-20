@@ -43,51 +43,49 @@ fn run() -> Result<(), String> {
     let module = Module::validate(&bytes).map_err(
         |e| format!("validation at byte {:#x}", e.offset),
     )?;
-    assert_eq!(module.function_count(), 844);
+    assert!(module.function_count() == word(&mut input) as usize);
     for id in 1..=word(&mut input) {
         let mut instance = module
             .instantiate()
             .map_err(|e| format!("instance {id}: {e:?}"))?;
-        assert!(instance.memory_pages() == Some(257));
+        assert!(instance.memory_pages() == Some(word(&mut input)));
         let mut retained = Vec::new();
         let count = word(&mut input);
         for call in 1..=count {
+            let grow = word(&mut input);
+            if grow > 0 {
+                instance.grow_memory(grow).map_err(
+                    |e| format!("instance {id}, call {call}: host growth: {e:?}"),
+                )?;
+            }
             for _ in 0..word(&mut input) {
                 let (address, data) = chunk(&mut input);
                 instance.write_memory(address, &data).map_err(
                     |e| format!("instance {id}, call {call}: write at {address}: {e:?}"),
                 )?;
             }
-            let (name, arity) = match word(&mut input) {
-                0 => ("compress_bound", 1),
-                1 => ("alloc", 2),
-                2 => ("encode", 3),
-                3 => ("decode", 2),
-                4 => ("reset", 0),
-                _ => panic!(),
-            };
+            let (_, name) = chunk(&mut input);
+            let name = String::from_utf8(name).unwrap();
             let mut params = Vec::new();
-            for _ in 0..arity {
+            for _ in 0..word(&mut input) {
+                let wide = word(&mut input) == 1;
                 let value = word(&mut input);
-                params.push(if name == "compress_bound" {
-                    I64(value as u64)
-                } else {
-                    I32(value)
-                });
+                params.push(if wide { I64(value as u64) } else { I32(value) });
             }
             let budget = word(&mut input) as usize;
             let expected = match word(&mut input) {
                 0 => Ok(None),
                 1 => Ok(Some(I32(word(&mut input)))),
                 2 => Ok(Some(I64(word(&mut input) as u64))),
-                3 => Err(Fault::Unreachable {
-                    function: 0,
-                    offset: 0x665,
-                }),
+                3 => {
+                    let function = word(&mut input) as usize;
+                    let offset = word(&mut input) as usize;
+                    Err(Fault::Unreachable { function, offset })
+                }
                 4 => Err(Fault::Budget),
                 _ => panic!(),
             };
-            let actual = instance.invoke_with_budget(name, &params, budget);
+            let actual = instance.invoke_with_budget(&name, &params, budget);
             if actual != expected {
                 let value = actual.map(|v| match v {
                     Some(I32(n)) => Some(n.cast_signed() as i64),
@@ -97,7 +95,7 @@ fn run() -> Result<(), String> {
                 return Err(format!("instance {id}, call {call} ({name}): got {value:?}"));
             }
             if actual.is_err() {
-                assert_eq!(call, count);
+                assert!(call == count);
                 break;
             }
             let pages = word(&mut input);

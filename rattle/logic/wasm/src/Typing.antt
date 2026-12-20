@@ -27,6 +27,7 @@ pub data Step (c : Context) : List ℕ → List Scalar → List Scalar → List 
   trap : {before after : List Scalar} {rest : List ℕ} → Step c (0 ∷ rest) before after rest
   leave : {before after : List Scalar} {rest : List ℕ}
       → Step c (15 ∷ rest) (push c.result before) after rest
+  discard : {ty : Scalar} {s : List Scalar} {rest : List ℕ} → Step c (26 ∷ rest) (ty ∷ s) s rest
   select : {ty : Scalar} {s : List Scalar} {rest : List ℕ}
       → Step c (27 ∷ rest) (i32 ∷ ty ∷ ty ∷ s) (ty ∷ s) rest
   call : {bytes rest : List ℕ} {index : ℕ} {f : Signature} {s : List Scalar}

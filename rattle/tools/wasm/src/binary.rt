@@ -354,6 +354,7 @@ impl<'a> Reader<'a> {
             0x0d => Op::BrIf(self.index()?),
             0x0f => Op::Return,
             0x10 => Op::Call(self.index()?),
+            0x1a => Op::Drop,
             0x1b => Op::Select,
             0x20 => Op::LocalGet(self.index()?),
             0x21 => Op::LocalSet(self.index()?),

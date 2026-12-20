@@ -258,3 +258,15 @@ fn invalid_declarations_and_instructions() {
         Kind::Invalid,
     );
 }
+
+#[test]
+fn host_growth() {
+    let module = validated(GROW);
+    let mut instance = module.instantiate().unwrap();
+    assert!(instance.write_memory(0, b"a") == Err(Fault::HostBounds));
+    assert!(instance.grow_memory(2) == Ok(0));
+    assert!(instance.memory_pages() == Some(2));
+    instance.write_memory(65536, b"a").unwrap();
+    assert!(instance.grow_memory(9) == Err(Fault::MemoryLimit));
+    assert!(instance.invoke("grow", &[I32(0)]) == Ok(Some(I32(2))));
+}

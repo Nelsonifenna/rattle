@@ -41,6 +41,7 @@ fn diagnostic(fault: Fault) -> String {
         Fault::Unreachable { function, offset } => {
             format!("unreachable in function {function} at byte {offset:#x}")
         }
+        Fault::Results => String::from("unsupported multi-result export"),
         Fault::DivideByZero { function, offset } => {
             format!("integer divide by zero in function {function} at byte {offset:#x}")
         }

@@ -14,7 +14,21 @@ const [, , replay, path] = process.argv;
 assert.ok(path, "usage: bazel run //tools/wasm/tests:compare -- /absolute/path/to/zip.wasm");
 const bytes = readFileSync(path);
 const hash = createHash("sha256").update(bytes).digest("hex");
-assert.equal(hash, "123e4a036236a1a30a5d4bba5303558b9838bb21c2d46769625d71a63022867d");
+const i32 = n => Array(n).fill("i32");
+const profiles = {
+    "123e4a036236a1a30a5d4bba5303558b9838bb21c2d46769625d71a63022867d": {
+        functions: 844, trap: [0, 0x665], matrix: () => stage0(),
+        signatures: { compress_bound: [["i64"], "i64"], alloc: [i32(2), "i32"], encode: [i32(3), "i32"],
+            decode: [i32(2), "i32"], reset: [[], null] },
+    },
+    "d66656d15f273fe8440bd970b4861f1d20af6ac9f4130c77230f0770a235a57b": {
+        functions: 97, trap: [96, 0x80cf], matrix: () => regular(),
+        signatures: { compress_bound: [i32(1), "i32"], compress: [i32(4), "i32"],
+            compress_level: [i32(5), "i32"], decompress: [i32(4), "i32"] },
+    },
+};
+const profile = profiles[hash];
+assert.ok(profile, `unknown module ${hash}`);
 assert.equal(process.version, "v22.22.3");
 const version = spawnSync("wasmtime", ["--version"], { encoding: "utf8" });
 assert.equal(version.status, 0, version.error?.message ?? version.stderr);
@@ -37,12 +51,18 @@ function start() {
     instances.push(calls);
 }
 
-function call(name, args, writes = []) {
+function call(name, args, writes = [], grow = 0) {
+    if (grow > 0) wasm.memory.grow(grow);
     for (const [address, data] of writes)
         new Uint8Array(wasm.memory.buffer, address, data.length).set(data);
     const result = wasm[name](...args);
-    calls.push({ name, args: args.map(Number), writes, result: result === undefined ? null : Number(result), pages: pages() });
+    calls.push({ name, args: args.map(Number), writes, grow, result: result === undefined ? null : Number(result), pages: pages() });
     return result;
+}
+
+function trap(name, args, writes = []) {
+    assert.throws(() => wasm[name](...args), { name: "RuntimeError", message: /unreachable/ });
+    calls.push({ name, args, writes, grow: 0, result: "unreachable" });
 }
 
 function bound(size) {
@@ -69,7 +89,7 @@ function codec(input, capacity, level = null, stop = false) {
     [source, input.length, output, capacity].forEach((n, i) => descriptors.writeBigUInt64LE(BigInt(n), 8 * i));
     const writes = [[args, descriptors], [source, input]];
     if (stop) {
-        calls.push({ name: "decode", args: [args, args + 16], writes, result: "budget" });
+        calls.push({ name: "decode", args: [args, args + 16], writes, grow: 0, result: "budget" });
         return;
     }
     const size = level === null ? call("decode", [args, args + 16], writes)
@@ -81,7 +101,7 @@ function codec(input, capacity, level = null, stop = false) {
     return result;
 }
 
-function matrix() {
+function stage0() {
     const text = Buffer.from("Rattle 🐍 → Wasm\0\n".repeat(12));
     const valid = deflateSync(text);
     const retry = () => assert.deepEqual(codec(valid, text.length), text);
@@ -99,9 +119,7 @@ function matrix() {
     call("reset", []);
     retry();
     assert.deepEqual(retained, text);
-    const oversized = [536870912, 1];
-    assert.throws(() => wasm.alloc(...oversized), { name: "RuntimeError", message: /unreachable/ });
-    calls.push({ name: "alloc", args: oversized, writes: [], result: "unreachable" });
+    trap("alloc", [536870912, 1]);
     start();
     retry();
     codec(valid, text.length, null, true);
@@ -140,7 +158,80 @@ function matrix() {
     }
 }
 
-const names = ["compress_bound", "alloc", "encode", "decode", "reset"];
+const MiB = 1024 * 1024;
+
+function regularBound(size) {
+    const n = call("compress_bound", [size]);
+    assert.equal(n, 6 + size + 5 * (Math.floor(size / 65535) + 1));
+    return n;
+}
+
+function regularCodec(input, capacity, level = null, stop = false) {
+    if (level !== null) capacity = regularBound(input.length);
+    const source = 16 * MiB;
+    const output = source + input.length;
+    const extra = output + capacity - wasm.memory.buffer.byteLength;
+    const grow = extra > 0 ? Math.ceil(extra / 65536) : 0;
+    const writes = [[source, input]];
+    const name = level === null ? "decompress" : "compress_level";
+    const args = [source, input.length, output, capacity, ...(level === null ? [] : [level])];
+    if (stop) {
+        calls.push({ name, args, writes, grow, result: "budget" });
+        return;
+    }
+    const size = call(name, args, writes, grow);
+    assert.ok(Number.isInteger(size) && size >= (level === null ? -2 : -1) && size <= capacity);
+    if (size < 0) return size;
+    const result = Buffer.from(new Uint8Array(wasm.memory.buffer, output, size));
+    calls.at(-1).output = [output, result];
+    return result;
+}
+
+function regular() {
+    let seed = 1;
+    const random = Buffer.alloc(30000).map(() => (seed = Math.imul(seed, 1664525) + 1013904223) >>> 24);
+    const words = Buffer.from("The quick brown fox jumps over the lazy dog.\n".repeat(1000));
+    const large = Buffer.concat([words, random, words]).subarray(0, 67500);
+    assert.equal(large.length, 67500);
+    const text = Buffer.from("Rattle 🐍 → Wasm\0\n".repeat(12));
+    const valid = deflateSync(text);
+    const retry = () => assert.deepEqual(regularCodec(valid, text.length), text);
+    start();
+    assert.equal(regularBound(0), 11);
+    assert.equal(regularBound(65535), 65551);
+    assert.equal(regularCodec(valid, text.length - 1), -1);
+    retry();
+    const bad = Buffer.from(valid);
+    bad[bad.length - 1] ^= 1;
+    for (const stream of [Buffer.alloc(0), valid.subarray(0, 1), valid.subarray(0, -1), bad])
+        assert.ok([-1, -2].includes(regularCodec(stream, text.length)));
+    retry();
+    for (const input of [Buffer.alloc(0), Buffer.of(255), large]) {
+        for (const level of [0, 1, 6, 10]) {
+            const stream = regularCodec(input, null, level);
+            const { buffer, engine } = inflateSync(stream, { info: true });
+            assert.equal(engine.bytesWritten, stream.length);
+            assert.deepEqual(buffer, input);
+            assert.deepEqual(regularCodec(stream, input.length), input);
+        }
+        for (const level of [0, 1, 6, 9])
+            assert.deepEqual(regularCodec(deflateSync(input, { level }), input.length), input);
+    }
+    const stable = pages();
+    for (let i = 0; i < 10; i++) {
+        retry();
+        assert.equal(pages(), stable);
+    }
+    trap("decompress", [0xffff0000, 16, 0, 16]);
+    start();
+    retry();
+    regularCodec(valid, text.length, null, true);
+    start();
+    assert.deepEqual(regularCodec(deflateSync(large), large.length), large);
+    assert.ok(calls.at(-1).grow > 0);
+    retry();
+}
+
 const budget = result => result === "budget" ? 128 : 2_000_000_000;
 
 function rattleTrace() {
@@ -155,22 +246,34 @@ function rattleTrace() {
         word(data.length);
         chunks.push(data);
     }
+    word(profile.functions);
     word(instances.length);
     for (const calls of instances) {
+        word(257);
         word(calls.length);
-        for (const { writes, name, args, result, pages, output } of calls) {
+        for (const { writes, grow, name, args, result, pages, output } of calls) {
+            const [params, type] = profile.signatures[name];
+            word(grow);
             word(writes.length);
             writes.forEach(chunk);
-            word(names.indexOf(name));
-            args.forEach(word);
+            chunk([0, Buffer.from(name)]);
+            word(args.length);
+            args.forEach((arg, i) => {
+                word(params[i] === "i64" ? 1 : 0);
+                word(arg);
+            });
             word(budget(result));
             if (typeof result === "string") {
-                word(result === "budget" ? 4 : 3);
+                if (result === "budget") word(4);
+                else {
+                    word(3);
+                    profile.trap.forEach(n => word(n));
+                }
                 continue;
             }
             if (result === null) word(0);
             else {
-                word(name === "compress_bound" ? 2 : 1);
+                word(type === "i64" ? 2 : 1);
                 word(result);
             }
             word(pages);
@@ -185,20 +288,25 @@ function host(calls) {
     const data = [], code = [], checks = [];
     const literal = bytes => `"${bytes.toString("hex").replace(/../g, "\\$&")}"`;
     let saved = 0;
-    for (const [i, { writes, name, args, result, pages, output }] of calls.entries()) {
+    for (const [i, { writes, grow, name, args, result, pages, output }] of calls.entries()) {
+        const [params, type] = profile.signatures[name];
+        const steps = typeof result === "string" ? checks : code;
         if (typeof result === "string") {
             assert.equal(i, calls.length - 1);
-            if (result === "unreachable") checks.push(`call $oversize i32.const ${i + 1} return`);
-            break;
+            if (result === "budget") break;
         }
+        if (grow > 0) steps.push(`i32.const ${grow} memory.grow 0 drop`);
         for (const [address, bytes] of writes) {
-            code.push(`i32.const ${address} i32.const 0 i32.const ${bytes.length} memory.init 0 ${data.length}`);
+            steps.push(`i32.const ${address} i32.const 0 i32.const ${bytes.length} memory.init 0 ${data.length}`);
             data.push(`(data ${literal(bytes)})`);
         }
-        const type = name === "compress_bound" ? "i64" : "i32";
+        args.forEach((arg, j) => steps.push(`${params[j]}.const ${arg}`));
+        steps.push(`call $${name}`);
+        if (typeof result === "string") {
+            steps.push(`${type ? "drop " : ""}i32.const ${i + 1} return`);
+            break;
+        }
         const mismatch = `if i32.const ${i + 1} return end`;
-        for (const arg of args) code.push(`${type}.const ${arg}`);
-        code.push(`call $${name}`);
         if (result !== null) code.push(`${type}.const ${result} ${type}.ne ${mismatch}`);
         code.push(`memory.size i32.const ${pages} i32.ne ${mismatch}`);
         if (output) {
@@ -210,14 +318,11 @@ function host(calls) {
     }
     return `(module
         (import "zip" "memory" (memory 257 8192))
-        (import "zip" "compress_bound" (func $compress_bound (param i64) (result i64)))
-        (import "zip" "alloc" (func $alloc (param i32 i32) (result i32)))
-        (import "zip" "encode" (func $encode (param i32 i32 i32) (result i32)))
-        (import "zip" "decode" (func $decode (param i32 i32) (result i32)))
-        (import "zip" "reset" (func $reset))
+        ${Object.entries(profile.signatures).map(([name, [params, type]]) =>
+            `(import "zip" "${name}" (func $${name} (param ${params.join(" ")})${type ? ` (result ${type})` : ""}))`)
+            .join("\n")}
         (memory ${Math.ceil(saved / 65536)})
         ${data.join("\n")}
-        (func $oversize i32.const 536870912 i32.const 1 call $alloc drop)
         (func $diff (param $start i32) (param $n i32) (result i32)
             (local $actual i32)
             local.get $start local.get $n i32.add local.set $actual
@@ -249,7 +354,7 @@ function wasmtime() {
             const message = `Wasmtime instance ${i + 1}, failed call ${run.stdout.trim()}: ${run.error ?? run.stderr}`;
             if (calls.at(-1).result === "unreachable") {
                 assert.notEqual(run.status, 0, message);
-                assert.match(run.stderr, /oversize[\s\S]*unreachable/, message);
+                assert.match(run.stderr, /unreachable/, message);
             } else {
                 assert.equal(run.status, 0, message);
                 assert.equal(run.stdout.trim(), "0", message);
@@ -260,12 +365,12 @@ function wasmtime() {
     }
 }
 
-matrix();
+profile.matrix();
 const trace = join(dir, "calls.bin");
 writeFileSync(trace, rattleTrace());
 const records = instances.flatMap((calls, i) => calls.map(({ name, args, result, pages, output, writes }, j) => ({
     hash, instance: i + 1, call: j + 1, name, args, budget: budget(result),
-    type: name === "reset" ? "void" : name === "compress_bound" ? "i64" : "i32",
+    type: profile.signatures[name][1] ?? "void", grow: calls[j].grow,
     writes: writes.map(([at, bytes]) => [at, bytes.toString("base64")]), expected: result,
     output: output && [output[0], output[1].toString("base64")], pages,
     actual: result === "budget" ? {} : { node: result },

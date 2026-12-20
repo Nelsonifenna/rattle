@@ -69,7 +69,7 @@ pub enum ValueType {
 #[derive(Drop)]
 pub struct Signature {
     pub parameters: Vec<ValueType>,
-    pub result: Option<ValueType>,
+    pub results: Vec<ValueType>,
 }
 
 #[derive(Clone, Copy)]
@@ -143,6 +143,7 @@ pub enum Op {
     MemoryGrow,
     MemoryCopy,
     MemoryFill,
+    Drop,
     I32Const(u32),
     I64Const(u64),
     I32Eqz,
@@ -343,16 +344,14 @@ impl<'a> Module<'a> {
             for _ in 0..section.count(MAX_PARAMETERS)? {
                 parameters.push(section.value_type()?);
             }
-            let offset = section.offset();
-            let result = match section.index()? {
-                0 => None,
-                1 => Some(section.value_type()?),
-                _ => return Err(Error {
-                    kind: Kind::Unsupported,
-                    offset,
-                }),
-            };
-            self.types.push(Signature { parameters, result });
+            let mut results = Vec::new();
+            for _ in 0..section.count(MAX_PARAMETERS)? {
+                results.push(section.value_type()?);
+            }
+            self.types.push(Signature {
+                parameters,
+                results,
+            });
         }
         Ok(())
     }

@@ -71,6 +71,8 @@ pub data Transition : State → State → Type 0 where
       → BinaryOp op a b f
       → f x y ≡ none
       → Transition (running (op ∷ rest) (y ∷ x ∷ s) ls) trapped
+  discard : {rest stack ls : List ℕ} {value : ℕ}
+      → Transition (running (26 ∷ rest) (value ∷ stack) ls) (running rest stack ls)
   get-local : {bytes rest stack ls : List ℕ} {index value : ℕ}
       → Unsigned 5 bytes index rest
       → get_elem? ls index ≡ some value
