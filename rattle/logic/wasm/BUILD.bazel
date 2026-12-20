@@ -3,4 +3,7 @@
 
 load("//bazel:antt.bzl", "antt_library")
 
-antt_library(name = "wasm")
+antt_library(
+    name = "wasm",
+    deps = ["//logic/semantics/ieee"],
+)

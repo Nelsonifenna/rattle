@@ -1,7 +1,7 @@
 // Copyright 2026 Anthropic PBC
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::ValueType::{I32, I64};
+use crate::ValueType::{F32, I32, I64};
 use crate::{
     Body, Error, Instruction, Kind, MAX_ENTRIES, MAX_NESTING, MAX_OPERANDS, Module, Op, Reader,
     ValueType,
@@ -252,19 +252,64 @@ impl Stack {
             }
             Op::I32Const(_) | Op::MemorySize => self.values.push(Some(I32)),
             Op::I64Const(_) => self.values.push(Some(I64)),
-            Op::I32Eq | Op::I32LtS | Op::I32GtU | Op::I32LeU | Op::I32Add | Op::I32Or => {
+            Op::I32Eqz | Op::I32Clz | Op::I32Ctz | Op::I32Extend8S => {
+                self.pop(I32)?;
+                self.values.push(Some(I32));
+            }
+            Op::I32Eq
+            | Op::I32Ne
+            | Op::I32LtS
+            | Op::I32LtU
+            | Op::I32GtU
+            | Op::I32LeU
+            | Op::I32GeU
+            | Op::I32Add
+            | Op::I32Sub
+            | Op::I32Mul
+            | Op::I32DivU
+            | Op::I32RemU
+            | Op::I32And
+            | Op::I32Or
+            | Op::I32Xor
+            | Op::I32Shl
+            | Op::I32ShrU => {
                 self.pop(I32)?;
                 self.pop(I32)?;
                 self.values.push(Some(I32));
             }
-            Op::I64Ne | Op::I64Add | Op::I64Sub | Op::I64Mul => {
+            Op::I64Eq | Op::I64Ne | Op::I64LtU | Op::I64GtU | Op::I64LeU | Op::I64GeU => {
                 self.pop(I64)?;
                 self.pop(I64)?;
-                self.values
-                    .push(Some(if matches!(op, Op::I64Ne) { I32 } else { I64 }));
+                self.values.push(Some(I32));
             }
-            Op::I32WrapI64 => {
+            Op::I64Add
+            | Op::I64Sub
+            | Op::I64Mul
+            | Op::I64DivU
+            | Op::I64RemU
+            | Op::I64And
+            | Op::I64Or
+            | Op::I64Xor
+            | Op::I64Shl
+            | Op::I64ShrU => {
                 self.pop(I64)?;
+                self.pop(I64)?;
+                self.values.push(Some(I64));
+            }
+            Op::I64Clz | Op::I64Ctz => {
+                self.pop(I64)?;
+                self.values.push(Some(I64));
+            }
+            Op::I32WrapI64 | Op::I64Eqz => {
+                self.pop(I64)?;
+                self.values.push(Some(I32));
+            }
+            Op::F32ConvertI32S => {
+                self.pop(I32)?;
+                self.values.push(Some(F32));
+            }
+            Op::I32ReinterpretF32 => {
+                self.pop(F32)?;
                 self.values.push(Some(I32));
             }
             Op::I64ExtendI32S | Op::I64ExtendI32U => {

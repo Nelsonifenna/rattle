@@ -48,6 +48,10 @@ reject 'invalid i32' --invoke add "$file" -2147483649 0
 expect -2147483648 add "$file" 2147483647 1
 expect -1 add "$file" -1 0
 
+printf '\0asm\x01\0\0\0\x01\x07\x01\x60\x02\x7f\x7f\x01\x7f\x03\x02\x01\0\x07\x05\x01\x01x\0\0\x0a\x09\x01\x07\0\x20\0\x20\x01\x6e\x0b' >"$file"
+reject 'integer divide by zero in function 0 at byte 0x25' --invoke x "$file" 17 0
+expect 3 x "$file" 17 5
+
 printf '\0asm\x01\0\0\0\x01\x06\x01\x60\x01\x7e\x01\x7e\x03\x02\x01\0\x07\x05\x01\x01i\0\0\x0a\x06\x01\x04\0\x20\0\x0b' >"$file"
 reject 'invalid i64' --invoke i "$file" 9223372036854775808
 expect -9223372036854775808 i "$file" -9223372036854775808

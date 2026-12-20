@@ -41,6 +41,9 @@ fn diagnostic(fault: Fault) -> String {
         Fault::Unreachable { function, offset } => {
             format!("unreachable in function {function} at byte {offset:#x}")
         }
+        Fault::DivideByZero { function, offset } => {
+            format!("integer divide by zero in function {function} at byte {offset:#x}")
+        }
         Fault::MemoryBounds { function, offset } => {
             format!("out of bounds memory access in function {function} at byte {offset:#x}")
         }
@@ -100,6 +103,7 @@ fn run() -> Result<(), String> {
                     .map_err(|_| format!("invalid i64: {text}"))?;
                 Value::I64(n.cast_unsigned())
             }
+            ValueType::F32 => return Err(String::from("unsupported f32 argument")),
         };
         values.push(value);
     }
@@ -113,6 +117,7 @@ fn run() -> Result<(), String> {
     {
         Some(Value::I32(n)) => format!("{}\n", n.cast_signed()),
         Some(Value::I64(n)) => format!("{}\n", n.cast_signed()),
+        Some(Value::F32(_)) => return Err(String::from("unsupported f32 result")),
         None => return Ok(()),
     };
     io::stdout()

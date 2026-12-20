@@ -1,0 +1,124 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+#![targets("x86_64-linux")]
+
+use wasm::Value::{I32, I64};
+use wasm::{Fault, Kind, Module, Value};
+
+fn function(ty: u8, result: u8, binary: bool, ops: &[u8]) -> Vec<u8> {
+    let mut bytes = b"\0asm\x01\0\0\0\x01".to_vec();
+    if binary {
+        bytes.extend_from_slice(&[7, 1, 0x60, 2, ty, ty]);
+    } else {
+        bytes.extend_from_slice(&[6, 1, 0x60, 1, ty]);
+    }
+    bytes.extend_from_slice(&[1, result]);
+    bytes.extend_from_slice(b"\x03\x02\x01\0\x07\x05\x01\x01x\0\0\x0a");
+    assert!(ops.len() <= 119);
+    let len = ops.len() as u8 + if binary { 4 } else { 2 };
+    bytes.extend_from_slice(&[len + 4, 1, len + 2, 0, 0x20, 0]);
+    if binary {
+        bytes.extend_from_slice(&[0x20, 1]);
+    }
+    bytes.extend_from_slice(ops);
+    bytes.push(11);
+    bytes
+}
+
+fn check(op: u8, args: &[Value], expected: Value) {
+    let ty = if matches!(args.first(), Some(I64(_))) {
+        126
+    } else {
+        127
+    };
+    let result = if matches!(expected, I64(_)) { 126 } else { 127 };
+    let bytes = function(ty, result, args.len() == 2, &[op]);
+    let Ok(module) = Module::validate(&bytes) else {
+        panic!("opcode {op}")
+    };
+    let mut instance = module.instantiate().unwrap();
+    assert!(instance.invoke("x", args) == Ok(Some(expected)), "opcode {op}");
+}
+
+#[test]
+fn comparisons_and_counts() {
+    check(0x45, &[I32(0)], I32(1));
+    check(0x47, &[I32(2), I32(3)], I32(1));
+    check(0x49, &[I32(0), I32(u32::MAX)], I32(1));
+    check(0x4f, &[I32(u32::MAX), I32(1)], I32(1));
+    check(0x50, &[I64(1 << 32)], I32(0));
+    check(0x51, &[I64(5), I64(5)], I32(1));
+    for (op, value) in [(0x54, 0), (0x56, 1), (0x58, 0), (0x5a, 1)] {
+        check(op, &[I64(u64::MAX), I64(1)], I32(value));
+    }
+    check(0x67, &[I32(0)], I32(32));
+    check(0x68, &[I32(0x100)], I32(8));
+    check(0x79, &[I64(1)], I64(63));
+    check(0x7a, &[I64(0)], I64(64));
+    check(0xc0, &[I32(0x180)], I32(0xffff_ff80));
+}
+
+#[test]
+fn arithmetic_and_masked_shifts() {
+    check(0x6b, &[I32(0), I32(1)], I32(u32::MAX));
+    check(0x6c, &[I32(u32::MAX), I32(2)], I32(u32::MAX - 1));
+    for (op, value) in [(0x71, 2), (0x73, 5)] {
+        check(op, &[I32(3), I32(6)], I32(value));
+    }
+    for (op, value) in [(0x83, 2), (0x84, 7), (0x85, 5)] {
+        check(op, &[I64(3), I64(6)], I64(value));
+    }
+    check(0x74, &[I32(3), I32(33)], I32(6));
+    check(0x76, &[I32(u32::MAX), I32(63)], I32(1));
+    check(0x86, &[I64(3), I64(0x1_0000_0041)], I64(6));
+    check(0x88, &[I64(u64::MAX), I64(u64::MAX)], I64(1));
+}
+
+#[test]
+fn division_traps_and_retry() {
+    for op in [0x6e, 0x70, 0x80, 0x82] {
+        let wide = op >= 0x80;
+        let ty = if wide { 126 } else { 127 };
+        let bytes = function(ty, ty, true, &[op]);
+        let Ok(module) = Module::validate(&bytes) else {
+            panic!()
+        };
+        let mut instance = module.instantiate().unwrap();
+        let value = |n: u32| if wide { I64(n as u64) } else { I32(n) };
+        let trap = Fault::DivideByZero {
+            function: 0,
+            offset: 0x25,
+        };
+        assert!(instance.invoke("x", &[value(1), value(0)]) == Err(trap));
+        assert!(instance.invoke("x", &[value(0), value(0)]) == Err(trap));
+        let expected = if op == 0x6e || op == 0x80 { 3 } else { 2 };
+        assert!(instance.invoke("x", &[value(17), value(5)]) == Ok(Some(value(expected))));
+    }
+}
+
+#[test]
+fn convert_and_reinterpret() {
+    let bytes = function(127, 127, false, &[0xb2, 0xbc]);
+    let Ok(module) = Module::validate(&bytes) else {
+        panic!()
+    };
+    let mut instance = module.instantiate().unwrap();
+    for (n, bits) in [
+        (0, 0),
+        (1, 0x3f80_0000),
+        (-1, 0xbf80_0000),
+        (16777217, 0x4b80_0000),
+        (-16777217, 0xcb80_0000),
+        (16777219, 0x4b80_0002),
+        (-16777219, 0xcb80_0002),
+        (i32::MAX, 0x4f00_0000),
+        (i32::MIN, 0xcf00_0000),
+    ] {
+        assert!(instance.invoke("x", &[I32(n.cast_unsigned())]) == Ok(Some(I32(bits))));
+    }
+    for op in [0xb2, 0xbc] {
+        let invalid = function(127, 127, false, &[op]);
+        assert!(matches!(Module::validate(&invalid), Err(e) if e.kind == Kind::Invalid));
+    }
+}

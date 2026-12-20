@@ -3,13 +3,12 @@
 
 from Prim.Native.Nat use ℕ
 from RattleWasm.Binary use Signed32, Unsigned
+from RattleWasm.Numeric use BinaryOp, UnaryOp
+pub from RattleWasm.Numeric use Scalar, f32, i32, i64
 from native.List use get_elem?
 from std.List use List, [], reverse, ◌++◌, ◌∷◌
 from std.Option use Option, none, some
 from std.Path use ◌≡◌
-
-pub data Scalar : Type 0 where
-  i32 i64 : Scalar
 
 pub record Signature : Type 0 where
   pub parameters : List Scalar
@@ -49,6 +48,12 @@ pub data Step (c : Context) : List ℕ → List Scalar → List Scalar → List 
   const : {bytes rest : List ℕ} {value : ℕ} {s : List Scalar}
       → Signed32 5 bytes value rest
       → Step c (65 ∷ bytes) s (i32 ∷ s) rest
+  unary-op : {op : ℕ} {a b : Scalar} {f : ℕ → ℕ} {rest : List ℕ} {s : List Scalar}
+      → UnaryOp op a b f
+      → Step c (op ∷ rest) (a ∷ s) (b ∷ s) rest
+  binary-op : {op : ℕ} {a b : Scalar} {f : ℕ → ℕ → Option ℕ} {rest : List ℕ} {s : List Scalar}
+      → BinaryOp op a b f
+      → Step c (op ∷ rest) (a ∷ a ∷ s) (b ∷ s) rest
   eq : {rest : List ℕ} {s : List Scalar} → Step c (70 ∷ rest) (i32 ∷ i32 ∷ s) (i32 ∷ s) rest
   lt-s : {rest : List ℕ} {s : List Scalar} → Step c (72 ∷ rest) (i32 ∷ i32 ∷ s) (i32 ∷ s) rest
   gt-u : {rest : List ℕ} {s : List Scalar} → Step c (75 ∷ rest) (i32 ∷ i32 ∷ s) (i32 ∷ s) rest
@@ -67,11 +72,13 @@ abbrev pub block-type : Option Scalar → ℕ
 block-type none = 64
 block-type (some i32) = 127
 block-type (some i64) = 126
+block-type (some f32) = 125
 
 abbrev pub fallthrough : Option (Option Scalar) → List Scalar → Option (List Scalar)
 fallthrough (some none) (i32 ∷ s) = some s
 fallthrough (some (some i32)) (i32 ∷ i32 ∷ s) = some (i32 ∷ s)
 fallthrough (some (some i64)) (i32 ∷ i64 ∷ s) = some (i64 ∷ s)
+fallthrough (some (some f32)) (i32 ∷ f32 ∷ s) = some (f32 ∷ s)
 fallthrough _ _ = none
 
 abbrev pub Labels : Type 0

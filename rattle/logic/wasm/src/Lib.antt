@@ -2,6 +2,7 @@
 -- SPDX-License-Identifier: Apache-2.0
 
 pub mod Binary
+pub mod Numeric
 pub mod Typing
 pub mod Execution
 pub mod Control
@@ -11,10 +12,12 @@ from Prim.Native.Nat use suc, ℕ
 from RattleWasm.Binary use
     Signed32, Unsigned, bounded, continued, more, negative, positive, terminal, width
 from RattleWasm.Execution use
-    Invoke, add-stack, finish, invoke, literal, one-export, single-context, step, stop
+    Invoke, Trace, add-stack, finish, invoke, literal, one-export, running, single-context, step,
+    stop, trapped, unary-step, zero-divisor
+from RattleWasm.Numeric use convert, div32, div64, reinterpret, rem32, rem64
 from RattleWasm.Typing use
     Body, Context, add32, block, br, br-if, const, end, fallthrough, get, i32, i64, leave, loop,
-    next
+    next, unary-op
 from native.List use get_elem?
 from std.List use List, [], ◌∷◌
 from std.Option use none, some
@@ -69,6 +72,30 @@ unary = record {
   locals = [ i32 ];
   result = some i32;
 }
+
+pub conversion : Body unary [ 32, 0, 178, 188, 11 ]
+conversion =
+    next (get (terminal omega omega λ _. omega) refl)
+      (next (unary-op convert) (next (unary-op reinterpret) end))
+
+pub rounded : (rest s : List ℕ)
+    → Trace 2 (running (178 ∷ 188 ∷ rest) (16777217 ∷ s)) (running rest (0x4b800000 ∷ s))
+rounded _ _ = step (unary-step convert) (step (unary-step reinterpret) stop)
+
+abbrev ZeroTrap : ℕ → Type 0
+ZeroTrap op = (rest s : List ℕ) (n : ℕ) → Trace 1 (running (op ∷ rest) (0 ∷ n ∷ s)) trapped
+
+pub divide-trap : ZeroTrap 110
+divide-trap _ _ _ = step (zero-divisor div32 refl) stop
+
+pub remainder-trap : ZeroTrap 112
+remainder-trap _ _ _ = step (zero-divisor rem32 refl) stop
+
+pub divide64-trap : ZeroTrap 128
+divide64-trap _ _ _ = step (zero-divisor div64 refl) stop
+
+pub remainder64-trap : ZeroTrap 130
+remainder64-trap _ _ _ = step (zero-divisor rem64 refl) stop
 
 pub nested-block-value : Body unary [ 65, 1, 2, 127, 65, 4, 65, 8, 12, 0, 106, 11, 106, 11 ]
 nested-block-value = next (const (positive omega omega λ _. omega)) (

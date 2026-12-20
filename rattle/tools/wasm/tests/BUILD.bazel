@@ -1,7 +1,9 @@
 # Copyright 2026 Anthropic PBC
 # SPDX-License-Identifier: Apache-2.0
 
-load("//bazel:rules.bzl", "rattle_library", "rattle_test")
+load("@rules_shell//shell:sh_binary.bzl", "sh_binary")
+load("//bazel:rules.bzl", "rattle_binary", "rattle_library", "rattle_test")
+load("//tests:defs.bzl", "verdict_test")
 
 rattle_library(
     name = "validation",
@@ -73,4 +75,46 @@ rattle_test(
     size = "small",
     crate = ":memory",
     logic = "//tools/wasm:wasm_logic",
+)
+
+rattle_library(
+    name = "zlib",
+    srcs = ["src/zlib.rt"],
+    logic = "//tools/wasm:wasm_logic",
+    root = "src/zlib.rt",
+    deps = [
+        "//library/std",
+        "//tools/wasm",
+    ],
+)
+
+rattle_test(
+    name = "zlib_test",
+    size = "small",
+    crate = ":zlib",
+    logic = "//tools/wasm:wasm_logic",
+)
+
+rattle_binary(
+    name = "replay",
+    srcs = ["src/replay.rt"],
+    logic = "//tools/wasm:wasm_logic",
+    root = "src/replay.rt",
+    deps = [
+        "//library/std",
+        "//tools/wasm",
+    ],
+)
+
+verdict_test(
+    name = "replay_verdict_test",
+    program = ":replay",
+)
+
+sh_binary(
+    name = "compare",
+    srcs = ["compare.mjs"],
+    args = ["$(rootpath :replay)"],
+    data = [":replay"],
+    tags = ["manual"],
 )

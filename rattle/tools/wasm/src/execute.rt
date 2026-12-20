@@ -3,7 +3,7 @@
 
 use crate::{MAX_OPERANDS, Module, Op, ValueType, memory};
 use self::Fault::InvalidState;
-use self::Value::{I32, I64};
+use self::Value::{F32, I32, I64};
 
 const MAX_FRAMES: usize = 128;
 const DEFAULT_BUDGET: usize = 1_000_000;
@@ -17,10 +17,28 @@ fn add_i32(left: u32, right: u32) -> u32
     left.wrapping_add(right)
 }
 
+fn signed_f32_bits(bits: u32) -> u32 {
+    let magnitude = bits.cast_signed().unsigned_abs();
+    if magnitude == 0 {
+        return 0;
+    }
+    let leading = magnitude.leading_zeros();
+    let normalized = magnitude.wrapping_shl(leading);
+    let significand = normalized >> 8;
+    let remainder = normalized & 255;
+    let round_up = remainder > 128 || (remainder == 128 && significand & 1 != 0);
+    let exponent = 157u32.wrapping_sub(leading) << 23;
+    (bits & 0x8000_0000)
+        | exponent
+            .wrapping_add(significand)
+            .wrapping_add(if round_up { 1 } else { 0 })
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Value {
     I32(u32),
     I64(u64),
+    F32(u32),
 }
 
 impl Value {
@@ -28,6 +46,7 @@ impl Value {
         match self {
             I32(_) => ValueType::I32,
             I64(_) => ValueType::I64,
+            F32(_) => ValueType::F32,
         }
     }
 }
@@ -38,6 +57,7 @@ pub enum Fault {
     Arity,
     ArgumentType,
     Unreachable { function: usize, offset: usize },
+    DivideByZero { function: usize, offset: usize },
     MemoryBounds { function: usize, offset: usize },
     DataBounds(usize),
     MemoryLimit,
@@ -106,6 +126,7 @@ impl Frame {
             arguments.push(match *ty {
                 ValueType::I32 => I32(0),
                 ValueType::I64 => I64(0),
+                ValueType::F32 => F32(0),
             });
         }
         Ok(Frame {
@@ -190,6 +211,10 @@ impl Frame {
 }
 
 impl<'a> Instance<'a> {
+    pub fn memory_pages(&self) -> Option<u32> {
+        self.module.memory.map(|_| memory::size(&self.bytes))
+    }
+
     pub fn read_memory(&self, address: u32, output: &mut [u8]) -> Result<(), Fault> {
         if self.module.memory.is_none() {
             return Err(Fault::NoMemory);
@@ -358,12 +383,14 @@ impl<'a> Instance<'a> {
                     frame.push(match ty {
                         ValueType::I32 => I32((bits % (1u64 << 32)) as u32),
                         ValueType::I64 => I64(bits),
+                        ValueType::F32 => return Err(InvalidState),
                     })?;
                 }
                 Op::Store { ty, width, offset } => {
                     let bits = match ty {
                         ValueType::I32 => frame.pop32()? as u64,
                         ValueType::I64 => frame.pop64()?,
+                        ValueType::F32 => return Err(InvalidState),
                     };
                     let address = frame.pop32()? as usize + offset as usize;
                     let data = bits.to_le_bytes();
@@ -405,11 +432,43 @@ impl<'a> Instance<'a> {
                 }
                 Op::I32Const(bits) => frame.push(I32(bits))?,
                 Op::I64Const(bits) => frame.push(I64(bits))?,
-                Op::I32Eq | Op::I32LtS | Op::I32GtU | Op::I32LeU | Op::I32Add | Op::I32Or => {
+                Op::I32Eqz | Op::I32Clz | Op::I32Ctz | Op::I32Extend8S => {
+                    let n = frame.pop32()?;
+                    let value = match instruction.op {
+                        Op::I32Eqz => if n == 0 { 1 } else { 0 },
+                        Op::I32Clz => n.leading_zeros(),
+                        Op::I32Ctz => n.trailing_zeros(),
+                        _ => (((n % 256) as u8).cast_signed() as i32).cast_unsigned(),
+                    };
+                    frame.push(I32(value))?;
+                }
+                Op::I32Eq
+                | Op::I32Ne
+                | Op::I32LtS
+                | Op::I32LtU
+                | Op::I32GtU
+                | Op::I32LeU
+                | Op::I32GeU
+                | Op::I32Add
+                | Op::I32Sub
+                | Op::I32Mul
+                | Op::I32DivU
+                | Op::I32RemU
+                | Op::I32And
+                | Op::I32Or
+                | Op::I32Xor
+                | Op::I32Shl
+                | Op::I32ShrU => {
                     let right = frame.pop32()?;
                     let left = frame.pop32()?;
+                    let zero = Fault::DivideByZero {
+                        function: frame.function,
+                        offset: instruction.offset,
+                    };
                     let value = match instruction.op {
                         Op::I32Eq => if left == right { 1 } else { 0 },
+                        Op::I32Ne => if left != right { 1 } else { 0 },
+                        Op::I32LtU => if left < right { 1 } else { 0 },
                         Op::I32LtS => if left.cast_signed() < right.cast_signed() {
                             1
                         } else {
@@ -417,21 +476,79 @@ impl<'a> Instance<'a> {
                         },
                         Op::I32GtU => if left > right { 1 } else { 0 },
                         Op::I32LeU => if left <= right { 1 } else { 0 },
+                        Op::I32GeU => if left >= right { 1 } else { 0 },
                         Op::I32Add => add_i32(left, right),
-                        _ => left | right,
+                        Op::I32Sub => left.wrapping_sub(right),
+                        Op::I32Mul => left.wrapping_mul(right),
+                        Op::I32DivU => left.checked_div(right).ok_or(zero)?,
+                        Op::I32RemU => left.checked_rem(right).ok_or(zero)?,
+                        Op::I32And => left & right,
+                        Op::I32Or => left | right,
+                        Op::I32Xor => left ^ right,
+                        Op::I32Shl => left.wrapping_shl(right),
+                        _ => left.wrapping_shr(right),
                     };
                     frame.push(I32(value))?;
                 }
-                Op::I64Ne | Op::I64Add | Op::I64Sub | Op::I64Mul => {
+                Op::I64Eqz | Op::I64Clz | Op::I64Ctz => {
+                    let n = frame.pop64()?;
+                    frame.push(match instruction.op {
+                        Op::I64Eqz => I32(if n == 0 { 1 } else { 0 }),
+                        Op::I64Clz => I64(n.leading_zeros() as u64),
+                        _ => I64(n.trailing_zeros() as u64),
+                    })?;
+                }
+                Op::I64Eq
+                | Op::I64Ne
+                | Op::I64LtU
+                | Op::I64GtU
+                | Op::I64LeU
+                | Op::I64GeU
+                | Op::I64Add
+                | Op::I64Sub
+                | Op::I64Mul
+                | Op::I64DivU
+                | Op::I64RemU
+                | Op::I64And
+                | Op::I64Or
+                | Op::I64Xor
+                | Op::I64Shl
+                | Op::I64ShrU => {
                     let right = frame.pop64()?;
                     let left = frame.pop64()?;
+                    let zero = Fault::DivideByZero {
+                        function: frame.function,
+                        offset: instruction.offset,
+                    };
                     let value = match instruction.op {
+                        Op::I64Eq => I32(if left == right { 1 } else { 0 }),
                         Op::I64Ne => I32(if left != right { 1 } else { 0 }),
+                        Op::I64LtU => I32(if left < right { 1 } else { 0 }),
+                        Op::I64GtU => I32(if left > right { 1 } else { 0 }),
+                        Op::I64LeU => I32(if left <= right { 1 } else { 0 }),
+                        Op::I64GeU => I32(if left >= right { 1 } else { 0 }),
                         Op::I64Add => I64(left.wrapping_add(right)),
                         Op::I64Sub => I64(left.wrapping_sub(right)),
-                        _ => I64(left.wrapping_mul(right)),
+                        Op::I64Mul => I64(left.wrapping_mul(right)),
+                        Op::I64DivU => I64(left.checked_div(right).ok_or(zero)?),
+                        Op::I64RemU => I64(left.checked_rem(right).ok_or(zero)?),
+                        Op::I64And => I64(left & right),
+                        Op::I64Or => I64(left | right),
+                        Op::I64Xor => I64(left ^ right),
+                        Op::I64Shl => I64(left.wrapping_shl((right % 64) as u32)),
+                        _ => I64(left.wrapping_shr((right % 64) as u32)),
                     };
                     frame.push(value)?;
+                }
+                Op::F32ConvertI32S => {
+                    let bits = signed_f32_bits(frame.pop32()?);
+                    frame.push(F32(bits))?;
+                }
+                Op::I32ReinterpretF32 => {
+                    let Some(F32(bits)) = frame.stack.pop() else {
+                        return Err(InvalidState);
+                    };
+                    frame.push(I32(bits))?;
                 }
                 Op::I32WrapI64 => {
                     let value = frame.pop64()?;

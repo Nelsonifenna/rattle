@@ -3,6 +3,7 @@
 
 from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌+◌, ◌<◌
 from RattleWasm.Binary use Signed32, Unsigned
+from RattleWasm.Numeric use BinaryOp, Scalar, UnaryOp
 from RattleWasm.Typing use Body, Context, i32
 from native.List use length
 from std.List use List, [], ◌++◌, ◌∷◌
@@ -37,6 +38,17 @@ pub data Transition : State → State → Type 0 where
   plus : {rest before after : List ℕ}
       → add-stack before ≡ some after
       → Transition (running (106 ∷ rest) before) (running rest after)
+  unary-step : {op x : ℕ} {a b : Scalar} {f : ℕ → ℕ} {rest s : List ℕ}
+      → UnaryOp op a b f
+      → Transition (running (op ∷ rest) (x ∷ s)) (running rest (f x ∷ s))
+  binary-step : {op x y z : ℕ} {a b : Scalar} {f : ℕ → ℕ → Option ℕ} {rest s : List ℕ}
+      → BinaryOp op a b f
+      → f x y ≡ some z
+      → Transition (running (op ∷ rest) (y ∷ x ∷ s)) (running rest (z ∷ s))
+  zero-divisor : {op x y : ℕ} {a b : Scalar} {f : ℕ → ℕ → Option ℕ} {rest s : List ℕ}
+      → BinaryOp op a b f
+      → f x y ≡ none
+      → Transition (running (op ∷ rest) (y ∷ x ∷ s)) trapped
   finish : {value : ℕ} → Transition (running [ 11 ] [ value ]) (returned value)
   early : {rest stack : List ℕ} {value : ℕ}
       → Transition (running (15 ∷ rest) (value ∷ stack)) (returned value)
