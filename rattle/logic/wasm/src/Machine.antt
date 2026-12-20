@@ -1,0 +1,211 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+from Prim.Native.Nat use suc, ℕ, ◌-◌, ◌<◌, ◌≤◌
+from RattleWasm.Binary use Unsigned
+from RattleWasm.Execution use Transition, running, trapped, zeros
+from RattleWasm.Module use Code, Export, Module
+from RattleWasm.Numeric use Scalar
+from RattleWasm.Typing use Expression, Signature, block-type, push
+from native.List use drop, get_elem?, length, take
+from std.List use List, [], reverse, ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+abbrev pub arity : Option Scalar → ℕ
+arity none = 0
+arity (some _) = 1
+
+pub data Label : Type 0 where
+  exit : ℕ → List ℕ → ℕ → Label
+  repeat : List ℕ → ℕ → Label
+
+pub data Frame : Type 0 where
+  frame : ℕ → List ℕ → List ℕ → List ℕ → List Label → Frame
+
+pub data Config : Type 0 where
+  active : Frame → List Frame → Config
+  finished : List ℕ → Config
+  faulted : Config
+
+abbrev pub unwind : ℕ → ℕ → List ℕ → List ℕ
+unwind keep height stack = take keep stack ++ drop (length stack - height) stack
+
+pub data Returning : List ℕ → List Label → Type 0 where
+  by-return : {rest : List ℕ} {labels : List Label} → Returning (15 ∷ rest) labels
+  by-end : {rest : List ℕ} → Returning (11 ∷ rest) []
+  by-branch : {bytes rest : List ℕ} {labels : List Label}
+      → Unsigned 5 bytes (length labels) rest
+      → Returning (12 ∷ bytes) labels
+
+pub data Exported : List Export → List ℕ → ℕ → Type 0 where
+  here : {name : List ℕ} {function : ℕ} {rest : List Export}
+      → Exported (record { name = name; function = function } ∷ rest) name function
+  later : {e : Export} {rest : List Export} {name : List ℕ} {function : ℕ}
+      → (e.name ≡ name → ⊥)
+      → Exported rest name function
+      → Exported (e ∷ rest) name function
+
+pub data Callee (m : Module) : ℕ → Signature → Code → Type 0 where
+  callee : {i t : ℕ} {s : Signature} {c : Code}
+      → get_elem? m.functions i ≡ some t
+      → get_elem? m.types t ≡ some s
+      → get_elem? m.codes i ≡ some c
+      → Callee m i s c
+
+pub data Step (m : Module) : Config → Config → Type 0 where
+  plain : {r : ℕ} {code code' stack stack' ls ls' : List ℕ} {labels : List Label} {cs : List Frame}
+      → Transition (running code stack ls) (running code' stack' ls')
+      → Step m
+          (active (frame r code stack ls labels) cs)
+          (active (frame r code' stack' ls' labels) cs)
+  fault : {r : ℕ} {code stack ls : List ℕ} {labels : List Label} {cs : List Frame}
+      → Transition (running code stack ls) trapped
+      → Step m (active (frame r code stack ls labels) cs) faulted
+  block :
+      {c ls' : _} {r : ℕ} {ty : Option Scalar} {body tail stack ls : List ℕ} {labels : List Label}
+      {cs : List Frame}
+      → Expression c (ty ∷ ls') 11 body [] (push ty []) tail
+      → Step m
+          (active (frame r (2 ∷ block-type ty ∷ body) stack ls labels) cs)
+          (active (frame r body stack ls (exit (arity ty) tail (length stack) ∷ labels)) cs)
+  loop :
+      {c ls' : _} {r : ℕ} {ty : Option Scalar} {body tail stack ls : List ℕ} {labels : List Label}
+      {cs : List Frame}
+      → Expression c (none ∷ ls') 11 body [] (push ty []) tail
+      → Step m
+          (active (frame r (3 ∷ block-type ty ∷ body) stack ls labels) cs)
+          (active (frame r body stack ls (repeat body (length stack) ∷ labels)) cs)
+  if-taken :
+      {c ls' : _} {r value : ℕ} {body tail stack ls : List ℕ} {labels : List Label}
+      {cs : List Frame}
+      → Expression c (none ∷ ls') 11 body [] [] tail
+      → 0 < value
+      → Step m
+          (active (frame r (4 ∷ 64 ∷ body) (value ∷ stack) ls labels) cs)
+          (active (frame r body stack ls (exit 0 tail (length stack) ∷ labels)) cs)
+  if-skipped :
+      {c ls' : _} {r : ℕ} {body tail stack ls : List ℕ} {labels : List Label} {cs : List Frame}
+      → Expression c (none ∷ ls') 11 body [] [] tail
+      → Step m
+          (active (frame r (4 ∷ 64 ∷ body) (0 ∷ stack) ls labels) cs)
+          (active (frame r tail stack ls labels) cs)
+  then-taken :
+      {c ls' : _} {r value : ℕ} {ty : Option Scalar} {body other tail stack ls : List ℕ}
+      {labels : List Label} {cs : List Frame}
+      → Expression c (ty ∷ ls') 5 body [] (push ty []) other
+      → Expression c (ty ∷ ls') 11 other [] (push ty []) tail
+      → 0 < value
+      → Step m
+          (active (frame r (4 ∷ block-type ty ∷ body) (value ∷ stack) ls labels) cs)
+          (active (frame r body stack ls (exit (arity ty) tail (length stack) ∷ labels)) cs)
+  else-taken :
+      {c ls' : _} {r : ℕ} {ty : Option Scalar} {body other tail stack ls : List ℕ}
+      {labels : List Label} {cs : List Frame}
+      → Expression c (ty ∷ ls') 5 body [] (push ty []) other
+      → Expression c (ty ∷ ls') 11 other [] (push ty []) tail
+      → Step m
+          (active (frame r (4 ∷ block-type ty ∷ body) (0 ∷ stack) ls labels) cs)
+          (active (frame r other stack ls (exit (arity ty) tail (length stack) ∷ labels)) cs)
+  else-end :
+      {r keep height : ℕ} {rest tail stack ls : List ℕ} {labels : List Label} {cs : List Frame}
+      → Step m
+          (active (frame r (5 ∷ rest) stack ls (exit keep tail height ∷ labels)) cs)
+          (active (frame r tail stack ls labels) cs)
+  end : {r : ℕ} {rest stack ls : List ℕ} {label : Label} {labels : List Label} {cs : List Frame}
+      → Step m
+          (active (frame r (11 ∷ rest) stack ls (label ∷ labels)) cs)
+          (active (frame r rest stack ls labels) cs)
+  branch :
+      {r depth keep height : ℕ} {bytes rest tail stack ls : List ℕ} {labels : List Label}
+      {cs : List Frame}
+      → Unsigned 5 bytes depth rest
+      → get_elem? labels depth ≡ some (exit keep tail height)
+      → Step m
+          (active (frame r (12 ∷ bytes) stack ls labels) cs)
+          (active (frame r tail (unwind keep height stack) ls (drop (suc depth) labels)) cs)
+  again :
+      {r depth height : ℕ} {bytes rest body stack ls : List ℕ} {labels : List Label}
+      {cs : List Frame}
+      → Unsigned 5 bytes depth rest
+      → get_elem? labels depth ≡ some (repeat body height)
+      → Step m
+          (active (frame r (12 ∷ bytes) stack ls labels) cs)
+          (active (frame r body (unwind 0 height stack) ls (drop depth labels)) cs)
+  branch-if :
+      {r depth keep height value : ℕ} {bytes rest tail stack ls : List ℕ} {labels : List Label}
+      {cs : List Frame}
+      → Unsigned 5 bytes depth rest
+      → get_elem? labels depth ≡ some (exit keep tail height)
+      → 0 < value
+      → Step m
+          (active (frame r (13 ∷ bytes) (value ∷ stack) ls labels) cs)
+          (active (frame r tail (unwind keep height stack) ls (drop (suc depth) labels)) cs)
+  again-if :
+      {r depth height value : ℕ} {bytes rest body stack ls : List ℕ} {labels : List Label}
+      {cs : List Frame}
+      → Unsigned 5 bytes depth rest
+      → get_elem? labels depth ≡ some (repeat body height)
+      → 0 < value
+      → Step m
+          (active (frame r (13 ∷ bytes) (value ∷ stack) ls labels) cs)
+          (active (frame r body (unwind 0 height stack) ls (drop depth labels)) cs)
+  stay : {r depth : ℕ} {bytes rest stack ls : List ℕ} {labels : List Label} {cs : List Frame}
+      → Unsigned 5 bytes depth rest
+      → Step m
+          (active (frame r (13 ∷ bytes) (0 ∷ stack) ls labels) cs)
+          (active (frame r rest stack ls labels) cs)
+  back :
+      {r r' : ℕ} {code stack ls code' stack' ls' : List ℕ} {labels labels' : List Label}
+      {cs : List Frame}
+      → Returning code labels
+      → Step m
+          (active (frame r code stack ls labels) (frame r' code' stack' ls' labels' ∷ cs))
+          (active (frame r' code' (take r stack ++ stack') ls' labels') cs)
+  out : {r : ℕ} {code stack ls : List ℕ} {labels : List Label}
+      → Returning code labels
+      → Step m (active (frame r code stack ls labels) []) (finished (take r stack))
+  back-if :
+      {r r' value : ℕ} {bytes rest stack ls code' stack' ls' : List ℕ} {labels labels' : List Label}
+      {cs : List Frame}
+      → Unsigned 5 bytes (length labels) rest
+      → 0 < value
+      → Step m
+          (active
+            (frame r (13 ∷ bytes) (value ∷ stack) ls labels)
+            (frame r' code' stack' ls' labels' ∷ cs))
+          (active (frame r' code' (take r stack ++ stack') ls' labels') cs)
+  out-if : {r value : ℕ} {bytes rest stack ls : List ℕ} {labels : List Label}
+      → Unsigned 5 bytes (length labels) rest
+      → 0 < value
+      → Step m
+          (active (frame r (13 ∷ bytes) (value ∷ stack) ls labels) [])
+          (finished (take r stack))
+  call :
+      {r i : ℕ} {s : Signature} {c : Code} {bytes rest stack ls : List ℕ} {labels : List Label}
+      {cs : List Frame}
+      → Unsigned 5 bytes i rest
+      → Callee m i s c
+      → length s.parameters ≤ length stack
+      → Step m (active (frame r (16 ∷ bytes) stack ls labels) cs) (
+          active
+            (frame
+              (arity s.result)
+              c.code []
+              (reverse (take (length s.parameters) stack) ++ zeros c.locals)
+              [])
+            (frame r rest (drop (length s.parameters) stack) ls labels ∷ cs))
+
+pub data Run (m : Module) : ℕ → Config → Config → Type 0 where
+  halt : {budget : ℕ} {c : Config} → Run m budget c c
+  next : {budget : ℕ} {a b c : Config} → Step m a b → Run m budget b c → Run m (suc budget) a c
+
+pub data Invocation (m : Module) (name arguments : List ℕ) (budget : ℕ) : List ℕ → Type 0 where
+  invocation : {i : ℕ} {s : Signature} {c : Code} {results : List ℕ}
+      → Exported m.exports name i
+      → Callee m i s c
+      → length arguments ≡ length s.parameters
+      → Run m budget
+          (active (frame (arity s.result) c.code [] (arguments ++ zeros c.locals) []) [])
+          (finished results)
+      → Invocation m name arguments budget results

@@ -1,0 +1,121 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌≤◌
+from RattleWasm.Binary use Unsigned
+from RattleWasm.Execution use Locals
+from RattleWasm.Numeric use Scalar
+from RattleWasm.Typing use Body, Context, Signature, block-type
+from native.List use drop, get_elem?, length, take
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+mod _ {A : Type 0} (Item : List ℕ → A → List ℕ → Type 0) where
+  pub data Items : ℕ → List ℕ → List A → List ℕ → Type 0 where
+    done : {bytes : List ℕ} → Items zero bytes [] bytes
+    item : {n : ℕ} {bytes middle rest : List ℕ} {x : A} {xs : List A}
+        → Item bytes x middle
+        → Items n middle xs rest
+        → Items (suc n) bytes (x ∷ xs) rest
+
+  pub data Vector : List ℕ → List A → List ℕ → Type 0 where
+    vector : {n : ℕ} {bytes middle rest : List ℕ} {xs : List A}
+        → Unsigned 5 bytes n middle
+        → Items n middle xs rest
+        → Vector bytes xs rest
+
+  pub data Section (id : ℕ) : List ℕ → List A → List ℕ → Type 0 where
+    section : {size : ℕ} {bytes after : List ℕ} {xs : List A}
+        → Unsigned 5 bytes size after
+        → size ≤ length after
+        → Vector (take size after) xs []
+        → Section id (id ∷ bytes) xs (drop size after)
+
+pub data ValueType : List ℕ → Scalar → List ℕ → Type 0 where
+  value-type : {ty : Scalar} {rest : List ℕ} → ValueType (block-type (some ty) ∷ rest) ty rest
+
+pub data Results : List Scalar → Option Scalar → Type 0 where
+  nothing : Results [] none
+  single : {ty : Scalar} → Results [ ty ] (some ty)
+
+pub data FunctionType : List ℕ → Signature → List ℕ → Type 0 where
+  function-type :
+      {bytes middle rest : List ℕ} {parameters results : List Scalar} {result : Option Scalar}
+      → Vector ValueType bytes parameters middle
+      → Vector ValueType middle results rest
+      → Results results result
+      → FunctionType (96 ∷ bytes) (record { parameters = parameters; result = result }) rest
+
+pub data Index : List ℕ → ℕ → List ℕ → Type 0 where
+  index : {bytes rest : List ℕ} {n : ℕ} → Unsigned 5 bytes n rest → Index bytes n rest
+
+pub record Export : Type 0 where
+  pub name : List ℕ
+  pub function : ℕ
+
+pub data ExportEntry : List ℕ → Export → List ℕ → Type 0 where
+  function-export : {size function : ℕ} {bytes after tail rest : List ℕ}
+      → Unsigned 5 bytes size after
+      → size ≤ length after
+      → drop size after ≡ 0 ∷ tail
+      → Unsigned 5 tail function rest
+      → ExportEntry bytes (record { name = take size after; function = function }) rest
+
+pub record Code : Type 0 where
+  pub locals : List Scalar
+  pub code : List ℕ
+
+pub data CodeEntry : List ℕ → Code → List ℕ → Type 0 where
+  code-entry : {size : ℕ} {bytes after code : List ℕ} {locals : List Scalar}
+      → Unsigned 5 bytes size after
+      → size ≤ length after
+      → Locals (take size after) locals code
+      → CodeEntry bytes (record { locals = locals; code = code }) (drop size after)
+
+pub record Module : Type 0 where
+  pub types : List Signature
+  pub functions : List ℕ
+  pub exports : List Export
+  pub codes : List Code
+
+abbrev pub magic : List ℕ
+magic = [ 0, 97, 115, 109, 1, 0, 0, 0 ]
+
+pub data Decodes : List ℕ → Module → Type 0 where
+  decodes :
+      {s1 s2 s3 s4 : List ℕ} {types : List Signature} {functions : List ℕ} {exports : List Export}
+      {codes : List Code}
+      → Section FunctionType 1 s1 types s2
+      → Section Index 3 s2 functions s3
+      → Section ExportEntry 7 s3 exports s4
+      → Section CodeEntry 10 s4 codes []
+      → Decodes
+          (magic ++ s1)
+          (record { types = types; functions = functions; exports = exports; codes = codes })
+
+pub data Resolved (types : List Signature) : List ℕ → List Signature → Type 0 where
+  resolved-none : Resolved types [] []
+  resolved-one : {t : ℕ} {s : Signature} {ts : List ℕ} {ss : List Signature}
+      → get_elem? types t ≡ some s
+      → Resolved types ts ss
+      → Resolved types (t ∷ ts) (s ∷ ss)
+
+abbrev pub context : List Signature → Signature → List Scalar → Context
+context functions s locals = record {
+  functions = functions;
+  locals = s.parameters ++ locals;
+  result = s.result;
+}
+
+pub data Typed (functions : List Signature) : List Signature → List Code → Type 0 where
+  typed-none : Typed functions [] []
+  typed-one : {s : Signature} {c : Code} {ss : List Signature} {cs : List Code}
+      → Body (context functions s c.locals) c.code
+      → Typed functions ss cs
+      → Typed functions (s ∷ ss) (c ∷ cs)
+
+pub record Valid (m : Module) : Type 0 where
+  pub functions : List Signature
+  pub resolved : Resolved m.types m.functions functions
+  pub bodies : Typed functions functions m.codes

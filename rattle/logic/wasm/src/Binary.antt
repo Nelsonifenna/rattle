@@ -92,3 +92,6 @@ pub peel : {left byte value : ℕ} {tail rest : List ℕ}
 peel (terminal _ final _) above _ = absurd omega
 peel {left} (continued {high} room _ _ inner) _ small =
     (high, inner, omega (capped inner, cap-four (left - 1) omega))
+
+pub byte : {b : ℕ} {rest : List ℕ} → b < 128 → Unsigned 5 (b ∷ rest) b rest
+byte small = terminal omega small λ last. absurd omega

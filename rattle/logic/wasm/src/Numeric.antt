@@ -35,6 +35,12 @@ pub data UnaryOp : ℕ → Scalar → Scalar → (ℕ → ℕ) → Type 0 where
   convert : UnaryOp 178 i32 f32 signed-f32
   reinterpret : UnaryOp 188 f32 i32 λ bits. bits
   extend8 : UnaryOp 192 i32 i32 extend-byte
+  wrap : UnaryOp 167 i64 i32 λ n. n % 2 ^ 32
+  extend-s : UnaryOp 172 i32 i64 λ n. n + cond (ltb n (2 ^ 31)) 0 (2 ^ 64 - 2 ^ 32)
+  extend-u : UnaryOp 173 i32 i64 λ n. n
+
+abbrev bias : ℕ → ℕ
+bias n = (n + 2 ^ 31) % 2 ^ 32
 
 abbrev divide : (ℕ → ℕ → ℕ) → ℕ → ℕ → Option ℕ
 divide f a zero = none
@@ -47,22 +53,32 @@ abbrev shr : ℕ → ℕ → ℕ → Option ℕ
 shr width a b = some (a / 2 ^ (b % width))
 
 pub data BinaryOp : ℕ → Scalar → Scalar → (ℕ → ℕ → Option ℕ) → Type 0 where
+  eq32 : BinaryOp 70 i32 i32 λ a b. some (flag (eqb a b))
   ne32 : BinaryOp 71 i32 i32 λ a b. some (flag (not (eqb a b)))
+  lts32 : BinaryOp 72 i32 i32 λ a b. some (flag (ltb (bias a) (bias b)))
   lt32 : BinaryOp 73 i32 i32 λ a b. some (flag (ltb a b))
+  gtu32 : BinaryOp 75 i32 i32 λ a b. some (flag (ltb b a))
+  leu32 : BinaryOp 77 i32 i32 λ a b. some (flag (leb a b))
   ge32 : BinaryOp 79 i32 i32 λ a b. some (flag (leb b a))
   eq64 : BinaryOp 81 i64 i32 λ a b. some (flag (eqb a b))
+  ne64 : BinaryOp 82 i64 i32 λ a b. some (flag (not (eqb a b)))
   lt64 : BinaryOp 84 i64 i32 λ a b. some (flag (ltb a b))
   gt64 : BinaryOp 86 i64 i32 λ a b. some (flag (ltb b a))
   le64 : BinaryOp 88 i64 i32 λ a b. some (flag (leb a b))
   ge64 : BinaryOp 90 i64 i32 λ a b. some (flag (leb b a))
+  add32 : BinaryOp 106 i32 i32 λ a b. some ((a + b) % 2 ^ 32)
   sub32 : BinaryOp 107 i32 i32 λ a b. some ((2 ^ 32 + a - b) % 2 ^ 32)
   mul32 : BinaryOp 108 i32 i32 λ a b. some ((a * b) % 2 ^ 32)
   div32 : BinaryOp 110 i32 i32 (divide λ a b. a / b)
   rem32 : BinaryOp 112 i32 i32 (divide λ a b. a % b)
   and32 : BinaryOp 113 i32 i32 λ a b. some (Nat.bit_and a b)
+  or32 : BinaryOp 114 i32 i32 λ a b. some (Nat.bit_or a b)
   xor32 : BinaryOp 115 i32 i32 λ a b. some (Nat.bit_xor a b)
   shl32 : BinaryOp 116 i32 i32 (shl 32)
   shr32 : BinaryOp 118 i32 i32 (shr 32)
+  add64 : BinaryOp 124 i64 i64 λ a b. some ((a + b) % 2 ^ 64)
+  sub64 : BinaryOp 125 i64 i64 λ a b. some ((2 ^ 64 + a - b) % 2 ^ 64)
+  mul64 : BinaryOp 126 i64 i64 λ a b. some ((a * b) % 2 ^ 64)
   div64 : BinaryOp 128 i64 i64 (divide λ a b. a / b)
   rem64 : BinaryOp 130 i64 i64 (divide λ a b. a % b)
   and64 : BinaryOp 131 i64 i64 λ a b. some (Nat.bit_and a b)

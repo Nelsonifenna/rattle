@@ -6,6 +6,9 @@ pub mod Numeric
 pub mod Typing
 pub mod Execution
 pub mod Control
+pub mod Module
+pub mod Machine
+pub mod Pair
 pub mod Memory
 from Prim use ⊥
 from Prim.Native.Nat use suc, ℕ
