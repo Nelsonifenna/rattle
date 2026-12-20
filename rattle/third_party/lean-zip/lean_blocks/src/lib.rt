@@ -11,14 +11,16 @@ mod lengths;
 mod plan;
 mod sink;
 mod spelling;
+mod stored;
 mod tokens;
 
 pub use common::{distance_extra, distance_symbol, length_extra, length_symbol};
 pub use tokens::{ALL, NEAR};
-use block::{write_planned, write_stored};
+use block::write_planned;
 use core::marker::Model;
 use plan::Plan;
 use sink::Sink;
+use stored::write_stored;
 use tokens::{HIGH, Seen};
 
 /// Writes a stream of stored blocks, and gives its length.

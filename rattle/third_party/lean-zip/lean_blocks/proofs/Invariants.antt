@@ -10,7 +10,7 @@ pub mod Plan
 pub mod Sink
 pub mod Spelling
 pub mod Tokens
-pub from Rattle.lean_blocks.crate.invariants.Block {𝓁} use block-write_parts, block-write_stored
+pub from Rattle.lean_blocks.crate.invariants.Block {𝓁} use block-write_parts, stored-write_stored
 pub from Rattle.lean_blocks.crate.invariants.Codes {𝓁} use
     codes-assign, codes-counted, codes-first_codes
 pub from Rattle.lean_blocks.crate.invariants.Header {𝓁} use

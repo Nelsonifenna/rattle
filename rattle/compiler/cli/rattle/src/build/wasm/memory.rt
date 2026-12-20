@@ -2,11 +2,58 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{Locals, Types, constant, get, integer, operand, section, trap_if, unsigned};
-use mir::{IntTy, Intrinsic, Operand, Place, Projection, Rvalue, Ty};
+use mir::{Declaration, IntTy, Intrinsic, Operand, Place, Projection, Rvalue, Term, Ty};
 
 const STACK_TOP: u32 = 16 * 1024 * 1024;
 const GUARD: u32 = 64;
 const SLOT: u32 = 8;
+
+#[derive(Drop)]
+struct Record {
+    size: u32,
+    fields: Vec<(u32, Vec<Ty>)>,
+}
+
+#[never_panics]
+fn record(types: &Types<'_>, ty: Ty) -> Option<Record> {
+    let Ty::Term(index) = ty else {
+        return None;
+    };
+    let Term::Named(id, args) = types.terms.get(index as usize)? else {
+        return None;
+    };
+    let Declaration::Type(mut definition) = types.declarations.get(id)?.get() else {
+        return None;
+    };
+    if args.len() != 0
+        || definition.generics.parameter_count != 0
+        || definition.variants.len() != 1
+        || definition.repr.orders.len() != 0
+        || definition.repr.align > 4
+        || definition.repr.tag.is_some()
+    {
+        return None;
+    }
+    let members = Types {
+        terms: definition.generics.terms.collect(),
+        lang: types.lang,
+        declarations: types.declarations,
+    };
+    let mut fields = Vec::new();
+    let mut size = 0u32;
+    for ty in definition.variants.next()? {
+        let bytes = if integer(ty) {
+            4
+        } else if members.slice(ty).is_some() {
+            8
+        } else {
+            return None;
+        };
+        fields.push((size, members.fields(ty)?));
+        size = size.checked_add(bytes)?;
+    }
+    Some(Record { size, fields })
+}
 
 #[never_panics]
 pub(super) fn declare(module: &mut Vec<u8>, exports: &mut Vec<u8>) -> Result<(), String> {
@@ -85,18 +132,21 @@ pub(super) fn reserve(
     ty: Ty,
     previous: u32,
 ) -> Result<u32, String> {
-    let size = if let Some(n) = types.byte_array(ty) {
-        if n > STACK_TOP - GUARD {
-            return Err(String::from("byte array exceeds the Wasm stack"));
-        }
-        n.saturating_add(SLOT - 1) & !(SLOT - 1)
+    let bytes = if let Some(n) = types.byte_array(ty) {
+        n
     } else if integer(ty)
         || matches!(ty, Ty::Int(IntTy::U8 | IntTy::U64) | Ty::Bool | Ty::NonNull | Ty::RawPointer)
     {
         SLOT
+    } else if let Some(layout) = record(types, ty) {
+        layout.size
     } else {
         return Err(format!("unsupported stack storage {ty:?}"));
     };
+    if bytes > STACK_TOP - GUARD {
+        return Err(String::from("value exceeds the Wasm stack"));
+    }
+    let size = bytes.saturating_add(SLOT - 1) & !(SLOT - 1);
     let Some(total) = previous.checked_add(size) else {
         return Err(String::from("stack frame too large"));
     };
@@ -128,8 +178,30 @@ pub(super) fn address(
 ) -> Result<Ty, String> {
     operand(out, locals, place.pointer)?;
     let mut ty = place.ty;
-    for projection in place.projections {
+    let mut projections = place.projections;
+    while let Some(projection) = projections.next() {
         match projection {
+            Projection::Field(0, field) => {
+                let Some(layout) = record(types, ty) else {
+                    return Err(format!("unsupported record {ty:?}"));
+                };
+                let Some((offset, words)) = layout.fields.get(field as usize) else {
+                    return Err(String::from("missing record field"));
+                };
+                let word = if words.len() == 1 {
+                    0
+                } else if let Some(Projection::Field(0, index)) = projections.next() {
+                    index
+                } else {
+                    return Err(String::from("expected a slice field"));
+                };
+                let Some(&member) = words.get(word as usize) else {
+                    return Err(String::from("missing slice field"));
+                };
+                constant(out, offset.saturating_add(word.saturating_mul(4)));
+                out.push(0x6a);
+                ty = member;
+            }
             Projection::Element(index) => {
                 let Some(n) = types.byte_array(ty) else {
                     return Err(format!("unsupported array {ty:?}"));
@@ -153,19 +225,48 @@ pub(super) fn address(
 }
 
 #[never_panics]
-pub(super) fn array_store(
+pub(super) fn initialize(
     out: &mut Vec<u8>,
     types: &Types<'_>,
     locals: &Locals,
     place: Place<'_>,
     value: Rvalue<'_>,
 ) -> Result<(), String> {
-    let Some(n) = types.byte_array(place.ty) else {
-        return Err(String::from("unsupported array destination"));
-    };
     if place.projections.len() != 0 {
-        return Err(String::from("unsupported array projection"));
+        return Err(String::from("unsupported aggregate projection"));
     }
+    let Some(n) = types.byte_array(place.ty) else {
+        let (Some(layout), Rvalue::Construct(_, 0, fields)) = (record(types, place.ty), value)
+        else {
+            return Err(String::from("unsupported aggregate value"));
+        };
+        if fields.len() != layout.fields.len() {
+            return Err(String::from("wrong number of record fields"));
+        }
+        for (field, (offset, words)) in fields.zip(layout.fields.iter()) {
+            for word in 0..words.len() {
+                operand(out, locals, place.pointer)?;
+                if words.len() == 1 {
+                    operand(out, locals, field)?;
+                } else {
+                    let Operand::Copy(local) = field else {
+                        return Err(String::from("expected a local slice"));
+                    };
+                    let (start, end) = locals.read(local)?;
+                    if end.saturating_sub(start) != words.len() {
+                        return Err(String::from("wrong number of slice fields"));
+                    }
+                    get(out, start.saturating_add(word))?;
+                }
+                out.extend_from_slice(&[0x36, 0]);
+                unsigned(
+                    out,
+                    (*offset as usize).saturating_add(word.saturating_mul(4)),
+                )?;
+            }
+        }
+        return Ok(());
+    };
     match value {
         Rvalue::Construct(_, 0, fields) if fields.len() == n as usize => {
             for (offset, field) in fields.enumerate() {

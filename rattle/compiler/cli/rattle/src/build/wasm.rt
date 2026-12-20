@@ -9,8 +9,8 @@ use base::ItemId;
 use codegen::{Named, Unit};
 use driver::Session;
 use mir::{
-    Arm, BinaryOp, Body, Entry, Function, FunctionRef, IntTy, List, Mode, Operand, PackedFunction,
-    Rvalue, Statement, Term, Ty, UnaryOp, Walk,
+    Arm, BinaryOp, Body, BulkOp, Entry, Function, FunctionRef, IntTy, List, Mode, Operand,
+    PackedDeclaration, PackedFunction, Rvalue, Statement, Term, Ty, UnaryOp, Walk,
 };
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -32,7 +32,10 @@ pub fn source(session: &Session, name: &str, units: Vec<Arc<Unit>>) -> Source {
     let root = ItemId::root(name);
     for item in session.items().added() {
         if let Some(
-            kind @ (LangItem::RefSlice | LangItem::MutSlice | LangItem::RangeFrom),
+            kind @ (LangItem::RefSlice
+            | LangItem::MutSlice
+            | LangItem::RangeFrom
+            | LangItem::Range),
         ) = item.lang()
         {
             lang.push((item.id(), kind));
@@ -94,6 +97,7 @@ impl Reachable {
 #[never_panics]
 pub fn emit(sources: &[Source], names: &[&str]) -> Result<Vec<u8>, String> {
     let mut functions: HashMap<ItemId, &Named<PackedFunction>> = HashMap::new();
+    let mut declarations = HashMap::new();
     let mut forbidden = HashSet::new();
     let mut lang = HashMap::new();
     for source in sources {
@@ -104,6 +108,9 @@ pub fn emit(sources: &[Source], names: &[&str]) -> Result<Vec<u8>, String> {
             forbidden.insert(id);
         }
         for unit in &source.units {
+            for item in unit.declarations() {
+                declarations.insert(item.id(), item.item());
+            }
             for function in unit.functions() {
                 if functions.insert(function.id(), function).is_some() {
                     return Err(
@@ -141,6 +148,7 @@ pub fn emit(sources: &[Source], names: &[&str]) -> Result<Vec<u8>, String> {
         let body = encode(
             function.item().get(),
             &lang,
+            &declarations,
             if index < names.len() {
                 Some(index)
             } else {
@@ -246,6 +254,7 @@ fn wasm_type(ty: Ty) -> u8 {
 struct Types<'a> {
     terms: Vec<Term<'a>>,
     lang: &'a HashMap<ItemId, LangItem>,
+    declarations: &'a HashMap<ItemId, &'a PackedDeclaration>,
 }
 
 impl<'a> Types<'a> {
@@ -306,6 +315,15 @@ impl<'a> Types<'a> {
         let Term::Named(id, args) = self.terms.get(index as usize)? else {
             return None;
         };
+        if matches!(self.lang.get(id), Some(LangItem::Range)) {
+            let index = args.clone().next()?;
+            if args.len() == 1
+                && matches!(self.terms.get(index as usize), Some(Term::Type(Ty::Usize)))
+            {
+                return Some(vec![Ty::Usize, Ty::Usize]);
+            }
+            return None;
+        }
         if *id != statements::tuple_id(args.len())
             && !matches!(self.lang.get(id), Some(LangItem::RangeFrom))
         {
@@ -463,6 +481,7 @@ impl<'a> Switch<'a> {
 fn encode<'a>(
     function: Function<'a>,
     lang: &'a HashMap<ItemId, LangItem>,
+    declarations: &'a HashMap<ItemId, &'a PackedDeclaration>,
     exported: Option<usize>,
     signatures: &mut Vec<u8>,
     next: &mut Reachable,
@@ -473,6 +492,7 @@ fn encode<'a>(
     let types = Types {
         terms: function.generics.terms.collect(),
         lang,
+        declarations,
     };
     let mut parameters = Vec::new();
     let mut buffers = Vec::new();
@@ -614,16 +634,25 @@ fn encode<'a>(
                 next.memory = true;
                 memory::store(&mut out, &types, &locals, place, value)?;
             }
+            Statement::Bulk(local, BulkOp::CopyBytes, args) => {
+                next.memory = true;
+                for arg in args {
+                    operand(&mut out, &locals, arg)?;
+                }
+                out.extend_from_slice(&[0xfc, 10, 0, 0]);
+                constant(&mut out, 0);
+                locals.assign(&mut out, local)?;
+            }
             Statement::Assign(local, value)
-                if types.byte_array(locals.ty(Operand::Copy(local))?).is_some() => {
+                if matches!(locals.indices.get(local as usize), Some(None)) => {
                 let Some(Statement::Store(place, Operand::Copy(source))) = walk.next() else {
-                    return Err(String::from("expected a byte array store"));
+                    return Err(format!("unsupported local {local}"));
                 };
                 if source != local {
-                    return Err(String::from("unsupported byte array temporary"));
+                    return Err(String::from("unsupported aggregate temporary"));
                 }
                 next.memory = true;
-                memory::array_store(&mut out, &types, &locals, place, value)?;
+                memory::initialize(&mut out, &types, &locals, place, value)?;
             }
             Statement::Assign(local, Rvalue::ConstValue(index)) => {
                 let Some(n) = types.number(index) else {
@@ -861,17 +890,23 @@ fn expression(
             operand(out, locals, it)?;
             match (from, to) {
                 (Ty::Int(IntTy::U8 | IntTy::U32) | Ty::Usize, Ty::Usize | Ty::Int(IntTy::U32)) => {}
-                (Ty::Int(IntTy::U8 | IntTy::U32) | Ty::Usize, Ty::Int(IntTy::U64)) => out.push(
-                    0xad,
-                ),
+                (Ty::Bool | Ty::Int(IntTy::U8 | IntTy::U32) | Ty::Usize, Ty::Int(IntTy::U64)) =>
+                    out.push(0xad),
                 (Ty::Int(IntTy::U64), Ty::Usize | Ty::Int(IntTy::U32)) => {
                     out.extend_from_slice(&[0x42, 32, 0x88, 0x50, 0x45]);
                     trap_if(out);
                     operand(out, locals, it)?;
                     out.push(0xa7);
                 }
-                (Ty::Usize | Ty::Int(IntTy::U32), Ty::Int(IntTy::U8)) => {
-                    constant(out, 255);
+                (Ty::Usize | Ty::Int(IntTy::U32), Ty::Int(IntTy::U8 | IntTy::I32) | Ty::Isize) => {
+                    constant(
+                        out,
+                        if to == Ty::Int(IntTy::U8) {
+                            255
+                        } else {
+                            i32::MAX as u32
+                        },
+                    );
                     out.push(0x4b);
                     trap_if(out);
                     operand(out, locals, it)?;
@@ -889,6 +924,20 @@ fn expression(
         Rvalue::Unary(UnaryOp::Not, ty, it) if integer(ty) => {
             operand(out, locals, it)?;
             out.extend_from_slice(&[0x41, 0x7f, 0x73]);
+        }
+        Rvalue::Binary(BinaryOp::Shr(Mode::Strict), ty, left, Operand::Constant(_, amount))
+            if integer(ty) => {
+            if amount >= 32 {
+                out.push(0);
+            } else {
+                operand(out, locals, left)?;
+                constant(out, amount as u32);
+                out.push(if matches!(ty, Ty::Int(IntTy::I32) | Ty::Isize) {
+                    0x75
+                } else {
+                    0x76
+                });
+            }
         }
         Rvalue::Binary(op, ty, left, right) if integer(ty) || matches!(ty, Ty::Bool) => {
             let signed = matches!(ty, Ty::Int(IntTy::I32) | Ty::Isize);
