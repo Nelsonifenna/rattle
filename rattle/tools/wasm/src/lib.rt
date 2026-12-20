@@ -474,8 +474,18 @@ impl<'a> Module<'a> {
         Ok(())
     }
 
-    fn read_exports(&mut self, section: &mut Reader<'a>) -> Result<(), Error> {
-        for _ in 0..section.count(MAX_ENTRIES)? {
+    fn read_exports(&mut self, section: &mut Reader<'a>) -> Result<(), Error>
+        ensures {
+            elim result [
+              | Ok _ ↦ (xs : List types.Export)
+                  × Vector specs.ExportItem section.old.bytes.now xs section.new.bytes.now
+                  × (self.new.exports ≡ self.old.exports ++ xs)
+              | Err _ ↦ ⊤
+            ]
+        }
+    {
+        let count = section.count(MAX_ENTRIES)?;
+        for entry in 0..count {
             let offset = section.offset();
             let name = section.name()?;
             for previous in &self.exports {

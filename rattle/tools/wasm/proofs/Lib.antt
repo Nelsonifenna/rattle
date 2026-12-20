@@ -12,7 +12,8 @@ from Rattle.wasm.crate.needs use
     execute-impl-Frame-branch-returns-then-base-len-clause-ready-goal,
     impl-Module-a-read_functions-loop-entry-init-goal,
     impl-Module-a-read_functions-loop-entry-preserved-goal, impl-Module-a-read_functions-returns-goal,
-    impl-Module-a-read_types-loop-entry-init-goal, impl-Module-a-read_types-loop-entry-preserved-goal,
+    impl-Module-a-read_exports-loop-entry-init-goal, impl-Module-a-read_exports-loop-entry-preserved-goal,
+    impl-Module-a-read_exports-returns-2-goal, impl-Module-a-read_types-loop-entry-init-goal, impl-Module-a-read_types-loop-entry-preserved-goal,
     impl-Module-a-read_types-loop-input-init-goal, impl-Module-a-read_types-loop-input-preserved-goal,
     impl-Module-a-read_types-loop-output-init-goal, impl-Module-a-read_types-loop-output-preserved-goal,
     impl-Module-a-read_types-returns-goal,
@@ -23,8 +24,10 @@ from RattleWasm.Binary use continued, peel, terminal
 from RattleWasm.Control use deliver, leave, resolve, restart, restore, top
 from RattleWasm.Execution use plus
 from RattleLanguage.Target use address_space
-from Rattle.wasm.specs use Kind, TypeEntry, kind-i32, kind-i64, type-entry
-from Rattle.wasm.types use Signature
+from Rattle.wasm.specs use
+    ExportItem, Kind, Targets, TypeEntry, export-item, function-target, global-target, kind-i32, kind-i64,
+    memory-target, type-entry
+from Rattle.wasm.types use Export, Signature
 from RattleWasm.Module use Index, done, index, snoc, vector
 from native.List use length, length-take_of_le, take, take-take
 from native.Nat use min-eq_left
@@ -231,3 +234,39 @@ impl-Module-a-read_types-returns known =
     let (middle, count, xs, items, types) = known.loop-entry.invariant in
     let same : known.loop-entry.entry ≡ known.in_ok-count.field-0 = omega in
     rw (known.end-section, known.end-self) (xs, vector count (rw same at items), types)
+
+pub impl-Module-a-read_exports-loop-entry-init {𝓁} :
+    impl-Module-a-read_exports-loop-entry-init-goal {𝓁}
+impl-Module-a-read_exports-loop-entry-init known =
+    let (count, _, _) = rw known.in_ok-count.is at known.count-count.ensures.value in
+    (_, count, [], done, sym (append-nil _))
+
+pub impl-Module-a-read_exports-loop-entry-preserved {𝓁} :
+    impl-Module-a-read_exports-loop-entry-preserved-goal {𝓁}
+impl-Module-a-read_exports-loop-entry-preserved known =
+    let (middle, count, xs, items, exports) = known.loop-entry.invariant in
+    let (_, _, size, fits, text, _, rest, _) = rw known.in_ok-name.is at known.name-name.ensures.value in
+    let (tagged, _) = rw known.in_ok-tag.is at known.byte-tag.ensures.value in
+    let (at, _) = rw known.in_ok-index.is at known.index-index.ensures.value in
+    let targets : Targets known.in_ok-tag.field-0 known.in_ok-index.field-0 known.after-match-tag.target =
+      elim known.after-match-tag.branch [
+        | inl way ↦ rw (way.in_0.is, way.target-is) function-target
+        | inr others ↦ elim others [
+            | inl way ↦ rw (way.in_2.is, way.if-index-eq0.is, way.target-is) memory-target
+            | inr way ↦ rw (way.in_3.is, way.target-is) global-target
+          ]
+      ] in
+    let export : Export = record { name = known.in_ok-name.field-0; target = known.after-match-tag.target } in
+    let entry : ExportItem known.loop-entry.section.bytes.now export known.borrow-index.new.bytes.now =
+      export-item size fits text (sym rest ∙ tagged) at targets in
+    let next : (known.loop-entry.entry + 1) % (address_space known.target) ≡ suc known.loop-entry.entry =
+      grind_qf in
+    rw next
+      (middle, count, xs ++ [ export ], snoc ExportItem items entry,
+        known.push.ensures.value ∙ ap (λ it. it ++ [ export ]) exports ∙ append_assoc _ xs _)
+
+pub impl-Module-a-read_exports-returns-2 {𝓁} : impl-Module-a-read_exports-returns-2-goal {𝓁}
+impl-Module-a-read_exports-returns-2 known =
+    let (middle, count, xs, items, exports) = known.loop-entry.invariant in
+    let same : known.loop-entry.entry ≡ known.in_ok-count.field-0 = omega in
+    rw (known.end-section, known.end-self) (xs, vector count (rw same at items), exports)

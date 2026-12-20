@@ -3,10 +3,13 @@
 
 from RattleGenerated.Prelude use ThisTarget
 mod specs ⦃this_target : ThisTarget⦄ where
-from Prim.Native.Nat use ℕ
-from Rattle.wasm.types use I32, I64, Signature, ValueType
+from Prim.Native.Nat use ℕ, ◌≤◌
+from Rattle.wasm.types use Export, Function, Global, I32, I64, Memory, Signature, Target, ValueType
+from RattleWasm.Binary use Unsigned
 from RattleWasm.Module use Vector
+from native.List use drop, length, take
 from std.List use List, ◌∷◌
+from std.Path use ◌≡◌
 
 pub data Kind : List ℕ → ValueType → List ℕ → Type 0 where
   kind-i32 : {rest : List ℕ} → Kind (127 ∷ rest) I32 rest
@@ -17,3 +20,18 @@ pub data TypeEntry : List ℕ → Signature → List ℕ → Type 0 where
       → Vector Kind bytes parameters middle
       → Vector Kind middle results rest
       → TypeEntry (96 ∷ bytes) (record { parameters = parameters; results = results }) rest
+
+pub data Targets : ℕ → ℕ → Target → Type 0 where
+  function-target : {index : ℕ} → Targets 0 index (Function index)
+  memory-target : Targets 2 0 Memory
+  global-target : {index : ℕ} → Targets 3 index (Global index)
+
+pub data ExportItem : List ℕ → Export → List ℕ → Type 0 where
+  export-item : {size tag index : ℕ} {bytes after tail rest : List ℕ} {export : Export}
+      → Unsigned 5 bytes size after
+      → size ≤ length after
+      → export.name.now ≡ take size after
+      → drop size after ≡ tag ∷ tail
+      → Unsigned 5 tail index rest
+      → Targets tag index export.target
+      → ExportItem bytes export rest
