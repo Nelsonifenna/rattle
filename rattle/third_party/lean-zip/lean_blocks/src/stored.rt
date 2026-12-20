@@ -1,0 +1,33 @@
+// Modified by Anthropic, 2026-12-13
+
+use crate::sink::Sink;
+
+const MOST_STORED: usize = 65535;
+
+/// Writes the bytes from `from` to `to` as they are, in one block or more.
+pub(crate) fn write_stored(input: &[u8], from: usize, to: usize, last: bool, sink: &mut Sink)
+    requires inside { (from ≤ to) × (to ≤ length input.now) }
+    requires open { specs.Decodes false sink.old.bits (take from input.now) }
+    ensures kept { sink.new.last ≡ sink.old.last }
+    ensures blocks { specs.Decodes last sink.new.bits (take to input.now) }
+    ensures size { length sink.new.bits ≤ ((length sink.old.bits + 7) / 8 + specs.deflate_bound (to - from)) * 8 }
+{
+    let mut at = from;
+    'blocks: loop {
+        let len = if to - at < MOST_STORED {
+            to - at
+        } else {
+            MOST_STORED
+        };
+        let is_all = len == to - at;
+        sink.put((last & is_all) as u64, 3);
+        sink.align();
+        sink.put(len as u64, 16);
+        sink.put((MOST_STORED - len) as u64, 16);
+        sink.put_bytes(&input[at..at + len]);
+        if is_all {
+            return;
+        }
+        at += len;
+    }
+}

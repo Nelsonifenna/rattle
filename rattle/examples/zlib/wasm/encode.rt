@@ -1,0 +1,20 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+#![targets("wasm-js")]
+
+pub fn compress(data: &[u8], out: &mut [u8]) -> i32 {
+    if out.len() < zip::compress_bound(data.len()) {
+        return -1;
+    }
+    out[0] = 0x78;
+    out[1] = 0x01;
+    let end = out.len() - 4;
+    let at = 2 + lean_blocks::store(data, &mut out[2..end]);
+    let sum = checksum::adler32(data);
+    out[at] = (sum >> 24) as u8;
+    out[at + 1] = ((sum >> 16) & 255) as u8;
+    out[at + 2] = ((sum >> 8) & 255) as u8;
+    out[at + 3] = (sum & 255) as u8;
+    (at + 4) as i32
+}

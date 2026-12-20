@@ -1,0 +1,190 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+#![targets("wasm-js")]
+
+#[lang = "prelude"]
+pub mod prelude {}
+
+#[lang = "copy"]
+pub trait Copy {}
+
+#[lang = "drop"]
+pub trait Drop<level l> logic l {
+    fn drop(&mut self);
+}
+
+#[lang = "drop_for_copy"]
+impl<T: Copy> Drop for T {
+    fn drop(&mut self);
+}
+
+#[lang = "drop_for_mut"]
+impl<T> Drop for &mut T {
+    fn drop(&mut self);
+}
+
+#[lang = "non_null"]
+pub struct NonNull<T>;
+
+impl<T> Copy for NonNull<T> {}
+
+#[lang = "ref_slice"]
+pub struct RefSlice<'a, T> {
+    start: NonNull<T>,
+    len: usize,
+}
+
+impl<T> Copy for RefSlice<'_, T> {}
+
+#[lang = "mut_slice"]
+pub struct MutSlice<'a, T> {
+    start: NonNull<T>,
+    len: usize,
+}
+
+impl<T> Drop for MutSlice<'_, T> {
+    fn drop(&mut self);
+}
+
+impl RefSlice<'_, u8> {
+    pub fn len(self) -> usize {
+        self.len
+    }
+
+    pub fn is_empty(self) -> bool {
+        self.len == 0
+    }
+}
+
+impl usize {
+    pub fn min(self, other: usize) -> usize {
+        if self < other { self } else { other }
+    }
+}
+
+#[lang = "range"]
+pub struct Range<T> {
+    pub start: T,
+    pub end: T,
+}
+
+impl<T: Copy> Copy for Range<T> {}
+
+#[lang = "range_from"]
+pub struct RangeFrom<T> {
+    pub start: T,
+}
+
+impl<T: Copy> Copy for RangeFrom<T> {}
+
+#[lang = "option"]
+pub enum Option<T> {
+    None,
+    Some(T),
+}
+
+#[lang = "subslice"]
+pub trait SliceIndex<S> {
+    type Output;
+    fn get(self, slice: S) -> Option<Self::Output>;
+    fn index(self, slice: S) -> Self::Output;
+}
+
+#[intrinsic = "retype"]
+unsafe fn retype<From, To>(value: From) -> To;
+
+#[intrinsic = "abort"]
+fn abort() -> !;
+
+#[intrinsic = "copy_bytes"]
+unsafe fn copy_bytes<T>(target: *mut T, source: *const T, bytes: usize);
+
+impl MutSlice<'_, u8> {
+    pub fn copy_from_slice(self, source: &[u8]) {
+        let MutSlice { start, len } = self;
+        if len != source.len {
+            abort();
+        }
+        if len != 0 {
+            unsafe {
+                let to: *mut u8 = retype(start);
+                let from: *const u8 = retype(source.start);
+                copy_bytes(to, from, len);
+            }
+        }
+    }
+}
+
+impl<'a> SliceIndex<&'a [u8]> for Range<usize> {
+    type Output = &'a [u8];
+
+    fn get(self, slice: &'a [u8]) -> Option<Self::Output> {
+        if self.start <= self.end && self.end <= slice.len {
+            Option::Some(self.index(slice))
+        } else {
+            Option::None
+        }
+    }
+
+    fn index(self, slice: &'a [u8]) -> &'a [u8] {
+        if self.end > slice.len {
+            abort();
+        }
+        let len = self.end - self.start;
+        let start = if len == 0 {
+            slice.start
+        } else {
+            unsafe { retype(&slice[self.start]) }
+        };
+        RefSlice { start, len }
+    }
+}
+
+impl<'a> SliceIndex<&'a mut [u8]> for Range<usize> {
+    type Output = &'a mut [u8];
+
+    fn get(self, slice: &'a mut [u8]) -> Option<Self::Output> {
+        if self.start <= self.end && self.end <= slice.len() {
+            Option::Some(self.index(slice))
+        } else {
+            Option::None
+        }
+    }
+
+    fn index(self, slice: &'a mut [u8]) -> &'a mut [u8] {
+        if self.end > slice.len() {
+            abort();
+        }
+        let len = self.end - self.start;
+        if len == 0 {
+            let MutSlice { start, len: _ } = slice;
+            MutSlice { start, len }
+        } else {
+            let start = unsafe { retype(&mut slice[self.start]) };
+            MutSlice { start, len }
+        }
+    }
+}
+
+impl<'a> SliceIndex<&'a [u8]> for RangeFrom<usize> {
+    type Output = &'a [u8];
+
+    fn get(self, slice: &'a [u8]) -> Option<Self::Output> {
+        if self.start <= slice.len {
+            Option::Some(self.index(slice))
+        } else {
+            Option::None
+        }
+    }
+
+    fn index(self, slice: &'a [u8]) -> &'a [u8] {
+        let len = slice.len - self.start;
+        let start = if len == 0 {
+            slice.start
+        } else {
+            unsafe { retype(&slice[self.start]) }
+        };
+        RefSlice { start, len }
+    }
+}

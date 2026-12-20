@@ -1,0 +1,40 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+#![targets("wasm-js")]
+
+mod stored;
+
+mod sink {
+    #[derive(Drop)]
+    pub(crate) struct Sink<'a> {
+        pub out: &'a mut [u8],
+        pub at: usize,
+    }
+
+    impl Sink<'_> {
+        pub(crate) fn put(&mut self, value: u64, bits: u32) {
+            let word = value as u32;
+            self.out[self.at] = (word & 255) as u8;
+            self.at += 1;
+            if bits == 16 {
+                self.out[self.at] = (word >> 8) as u8;
+                self.at += 1;
+            }
+        }
+
+        pub(crate) fn align(&mut self) {}
+
+        pub(crate) fn put_bytes(&mut self, bytes: &[u8]) {
+            let end = self.at + bytes.len();
+            self.out[self.at..end].copy_from_slice(bytes);
+            self.at = end;
+        }
+    }
+}
+
+pub fn store(input: &[u8], out: &mut [u8]) -> usize {
+    let mut sink = sink::Sink { out, at: 0 };
+    stored::write_stored(input, 0, input.len(), true, &mut sink);
+    sink.at
+}

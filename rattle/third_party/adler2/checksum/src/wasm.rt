@@ -1,0 +1,10 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+#![targets("wasm-js")]
+
+mod lib;
+
+pub fn adler32(bytes: &[u8]) -> u32 {
+    lib::adler32(bytes)
+}

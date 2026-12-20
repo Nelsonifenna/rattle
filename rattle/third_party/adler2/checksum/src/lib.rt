@@ -2,8 +2,6 @@
 
 //! Adler-32 by blocks, whose sums are taken with no modulus.
 
-#![total]
-
 // The labels in the machine code.
 ghost { from Rattle.checksum.specs.Labels use finish, lanes, singles, vectors };
 ghost {
@@ -20,6 +18,7 @@ const MODULUS: u64 = 65521;
 const BLOCK: usize = 4096;
 
 /// The sums of eight rows of `width` bytes, added column by column so that the loop runs in vectors.
+#[total]
 fn rows(bytes: &[u8], width: usize) -> (u32, u32)
     requires { (width ≤ 512) × (8 * width ≤ length bytes.now) }
     ensures first { result.0 ≡ specs.first (specs.byte bytes.now) (8 * width) }
@@ -48,6 +47,7 @@ fn rows(bytes: &[u8], width: usize) -> (u32, u32)
 }
 
 /// What the first `count` bytes add to each sum, where both were 0. The second sum is the high half.
+#[total]
 asm fn block(bytes: &[u8], count: usize) -> u64
     requires short { count ≤ 4096 }
     requires within { count ≤ length bytes.now }
@@ -140,6 +140,7 @@ asm fn block(bytes: &[u8], count: usize) -> u64
     b * (1 << 32) + a
 }
 
+#[total]
 pub fn adler32(bytes: &[u8]) -> u32
     ensures { result ≡ specs.adler32 bytes.now }
 {

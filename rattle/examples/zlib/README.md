@@ -25,6 +25,60 @@ This prints `65551`, the buffer capacity to reserve. The compressed stream can b
 
 This experimental, unproved module exports only `compress_bound`. It shares the [size calculation](zip/src/bound.rt) with the native codec. The browser example below uses the stage-0 compiler for compression and decompression.
 
+## Compute Adler-32 with `wasm-js`
+
+From `rattle/`, build the [portable checksum](../../third_party/adler2/checksum/src/lib.rt) with the example's [minimal `core`](wasm/core.rt). This unproved build uses the Rattle body of `block` and skips its x86 assembly.
+
+```sh
+build/rattle build --unproved --target wasm-js --library-crates core \
+    --crate-name checksum --wasm-export adler32 --output build/adler32.wasm \
+    core=examples/zlib/wasm/core.rt checksum=third_party/adler2/checksum/src/wasm.rt,core
+node --input-type=module -e '
+    import { readFileSync } from "node:fs";
+    const { instance } = await WebAssembly.instantiate(readFileSync("build/adler32.wasm"));
+    const { memory, adler32 } = instance.exports;
+    const input = new TextEncoder().encode("Wikipedia");
+    const offset = 16 * 1024 * 1024;
+    new Uint8Array(memory.buffer, offset, input.length).set(input);
+    console.log((adler32(offset, input.length) >>> 0).toString(16));
+'
+```
+
+This prints `11e60398`. The first 16 MiB belong to the stack. The next 64 KiB are available for input. For larger buffers, call `memory.grow(pages)` before creating the byte view. Each additional page holds 64 KiB.
+
+## Encode a level-0 zlib stream with `wasm-js`
+
+From `rattle/`, build the [encoder](wasm/encode.rt) and decode its output with Node.js 22. Level 0 stores the input verbatim in [DEFLATE blocks](../../third_party/lean-zip/lean_blocks/src/stored.rt) of up to 65,535 bytes. This experimental Wasm build is unproved.
+
+```sh
+build/rattle build --unproved --target wasm-js --library-crates core \
+    --crate-name encode --wasm-export compress --wasm-export compress_bound \
+    --output build/encode.wasm core=examples/zlib/wasm/core.rt \
+    zip=examples/zlib/zip/src/wasm.rt \
+    checksum=third_party/adler2/checksum/src/wasm.rt,core \
+    lean_blocks=third_party/lean-zip/lean_blocks/src/wasm.rt,core \
+    encode=examples/zlib/wasm/encode.rt,core,zip,checksum,lean_blocks
+node --input-type=module -e '
+    import { readFileSync } from "node:fs";
+    import { inflateSync } from "node:zlib";
+    const { instance } = await WebAssembly.instantiate(readFileSync("build/encode.wasm"));
+    const { memory, compress_bound, compress } = instance.exports;
+    const input = new TextEncoder().encode("hello from Rattle");
+    const src = 16 * 1024 * 1024;
+    const dst = src + input.length;
+    const capacity = compress_bound(input.length) >>> 0;
+    const extra = dst + capacity - memory.buffer.byteLength;
+    if (extra > 0) memory.grow(Math.ceil(extra / 65536));
+    const bytes = new Uint8Array(memory.buffer);
+    bytes.set(input, src);
+    const written = compress(src, input.length, dst, capacity);
+    if (written < 0) throw new RangeError("Output buffer too small");
+    console.log(inflateSync(bytes.subarray(dst, dst + written)).toString());
+'
+```
+
+This prints `hello from Rattle`. Pass separate input and output buffers above the stack. `compress` returns the number of bytes written. Use only that prefix of the output. If capacity is below `compress_bound(input.length)`, `compress` returns `-1` without writing, and you can retry. Overlapping or out-of-bounds buffers trap. Discard the instance after a trap.
+
 ## Run lean-zip in a browser
 
 The [browser example](browser/index.html) compiles the Rattle encoder and decoder to a single WebAssembly module. This experimental build is **unproved**. The x86 theorem below does not cover it.
