@@ -1,0 +1,62 @@
+name: Build
+run-name: Rattle ${{ inputs.revision }} × ${{ inputs.jobs }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      revision:
+        description: Reviewed commit at the tip of ever-guild/rattle main
+        type: string
+        required: true
+      jobs:
+        description: Parallel AnTT processes
+        type: choice
+        options: ['5', '7']
+        default: '5'
+        required: true
+
+permissions: {}
+concurrency: rattle
+
+jobs:
+  build:
+    if: github.event.repository.private && github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, linux, x64]
+    timeout-minutes: 720
+    env:
+      JOBS: ${{ inputs.jobs }}
+      REVISION: ${{ inputs.revision }}
+    steps:
+      - name: Check the guest and fetch the reviewed revision
+        shell: bash
+        run: |
+          [[ $REVISION =~ ^[0-9a-f]{40}$ && $JOBS =~ ^[57]$ ]]
+          [[ $RUNNER_ENVIRONMENT == self-hosted && $EUID != 0 ]]
+          grep -qw avx2 /proc/cpuinfo
+          (( $(nproc) >= JOBS ))
+          (( $(awk '/^MemAvailable:/ {print $2}' /proc/meminfo) >= (JOBS * 4 + 8) * 1024 * 1024 ))
+          git init -q
+          git fetch --depth=1 --no-tags https://github.com/ever-guild/rattle.git refs/heads/main
+          [[ $(git rev-parse FETCH_HEAD) == "$REVISION" ]]
+          git checkout --detach FETCH_HEAD
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/cache
+            ~/.cache/bazel/_bazel_builder/cache/repos
+          key: downloads-v1-${{ hashFiles('antt/Cargo.lock', 'rattle/MODULE.bazel.lock', 'rattle/.bazelversion') }}
+      - name: Build stages 1 to 5 and compare the last two
+        run: |
+          (cd antt && rustup target add x86_64-unknown-linux-musl)
+          rattle/bootstrap/notices.sh
+          rattle/bootstrap.sh
+      - run: .github/scripts/package.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: compiler-${{ inputs.revision }}
+          path: |
+            rattle/build/rattle-linux-x86_64.tar.gz
+            rattle/build/SHA256SUMS
+          compression-level: 0
+          retention-days: 2
+          if-no-files-found: error

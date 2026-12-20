@@ -24,10 +24,10 @@ jobs:
           echo '8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  actionlint.tar.gz' | sha256sum -c
           tar -xzf actionlint.tar.gz actionlint
           cd "$GITHUB_WORKSPACE"
-          "$RUNNER_TEMP/actionlint"
+          "$RUNNER_TEMP/actionlint" .github/workflows/*.yml .github/runner/build.yml
       - name: Check release scripts and version selection
         run: |
-          shellcheck -x -S warning .github/scripts/*.sh
+          shellcheck -x -S warning .github/scripts/*.sh .github/runner/*.sh
           python3 -m unittest discover .github/scripts
       - name: Check bootstrap isolation and generated sources
         run: |

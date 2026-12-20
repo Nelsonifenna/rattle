@@ -1,0 +1,17 @@
+# Apply only to the dedicated QEMU account on an Ubuntu host with systemd-resolved
+table inet rattle_vm
+flush table inet rattle_vm
+table inet rattle_vm {
+  chain output {
+    type filter hook output priority filter; policy accept;
+    meta skuid "rattle-vm" jump egress
+  }
+  chain egress {
+    ip daddr 127.0.0.53 udp dport 53 accept
+    ip daddr 127.0.0.53 tcp dport 53 accept
+    fib daddr type local reject
+    ip daddr { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/3 } reject
+    meta nfproto ipv4 tcp dport { 80, 443 } accept
+    reject
+  }
+}

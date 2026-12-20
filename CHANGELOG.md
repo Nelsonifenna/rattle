@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added an optional [private Linux builder](.github/runner/) for the same release archive
+
 ## 1.0.0-alpha.1
 
 - Fixed exponential backtracking in the [Mathlib translator](antt/mathlib/tools/port/link.py) when a clause has braced arguments but no body
