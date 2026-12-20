@@ -12,6 +12,7 @@ use binary::Reader;
 pub use execute::{Fault, Instance, Value};
 
 ghost { from RattleWasm.Binary use Unsigned };
+ghost { from RattleWasm.Module use Index, Vector };
 
 #[total]
 fn unsigned(input: &mut &[u8], left: u8) -> Option<u32>
@@ -331,8 +332,18 @@ impl<'a> Module<'a> {
         Ok(module)
     }
 
-    fn read_types(&mut self, section: &mut Reader<'a>) -> Result<(), Error> {
-        for _ in 0..section.count(MAX_ENTRIES)? {
+    fn read_types(&mut self, section: &mut Reader<'a>) -> Result<(), Error>
+        ensures {
+            elim result [
+              | Ok _ ↦ (xs : List types.Signature)
+                  × Vector specs.TypeEntry section.old.bytes.now xs section.new.bytes.now
+                  × (self.new.types ≡ self.old.types ++ xs)
+              | Err _ ↦ ⊤
+            ]
+        }
+    {
+        let count = section.count(MAX_ENTRIES)?;
+        for entry in 0..count {
             let start = section.offset();
             if section.byte()? != 0x60 {
                 return Err(Error {
@@ -341,11 +352,13 @@ impl<'a> Module<'a> {
                 });
             }
             let mut parameters = Vec::new();
-            for _ in 0..section.count(MAX_PARAMETERS)? {
+            let inputs = section.count(MAX_PARAMETERS)?;
+            for input in 0..inputs {
                 parameters.push(section.value_type()?);
             }
             let mut results = Vec::new();
-            for _ in 0..section.count(MAX_PARAMETERS)? {
+            let outputs = section.count(MAX_PARAMETERS)?;
+            for output in 0..outputs {
                 results.push(section.value_type()?);
             }
             self.types.push(Signature {
@@ -356,8 +369,17 @@ impl<'a> Module<'a> {
         Ok(())
     }
 
-    fn read_functions(&mut self, section: &mut Reader<'a>) -> Result<(), Error> {
-        for _ in 0..section.count(MAX_ENTRIES)? {
+    fn read_functions(&mut self, section: &mut Reader<'a>) -> Result<(), Error>
+        ensures {
+            elim result [
+              | Ok _ ↦ (xs : List ℕ) × Vector Index section.old.bytes.now xs section.new.bytes.now
+                  × (self.new.functions ≡ self.old.functions ++ xs)
+              | Err _ ↦ ⊤
+            ]
+        }
+    {
+        let count = section.count(MAX_ENTRIES)?;
+        for entry in 0..count {
             let offset = section.offset();
             let index = section.index()?;
             if index >= self.types.len() {

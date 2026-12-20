@@ -19,6 +19,13 @@ mod _ {A : Type 0} (Item : List ℕ → A → List ℕ → Type 0) where
         → Items n middle xs rest
         → Items (suc n) bytes (x ∷ xs) rest
 
+  pub snoc : {n : ℕ} {bytes middle rest : List ℕ} {xs : List A} {x : A}
+      → Items n bytes xs middle
+      → Item middle x rest
+      → Items (suc n) bytes (xs ++ [ x ]) rest
+  snoc done last = item last done
+  snoc (item first others) last = item first (snoc others last)
+
   pub data Vector : List ℕ → List A → List ℕ → Type 0 where
     vector : {n : ℕ} {bytes middle rest : List ℕ} {xs : List A}
         → Unsigned 5 bytes n middle

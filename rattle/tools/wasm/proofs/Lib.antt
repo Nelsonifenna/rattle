@@ -3,21 +3,32 @@
 
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
-from Prim.Native.Nat use ◌*◌, ◌+◌, ◌-◌, ◌<◌
+from Prim.Native.Nat use suc, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌
 pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
 from Rattle.wasm.crate.needs use
     execute-add_i32-returns-goal, execute-impl-Frame-branch-returns-clause-taken-goal,
     execute-impl-Frame-branch-returns-then-base-len-2-clause-ready-goal,
     execute-impl-Frame-branch-returns-then-base-len-3-clause-ready-goal,
-    execute-impl-Frame-branch-returns-then-base-len-clause-ready-goal, memory-store-returns-goal,
+    execute-impl-Frame-branch-returns-then-base-len-clause-ready-goal,
+    impl-Module-a-read_functions-loop-entry-init-goal,
+    impl-Module-a-read_functions-loop-entry-preserved-goal, impl-Module-a-read_functions-returns-goal,
+    impl-Module-a-read_types-loop-entry-init-goal, impl-Module-a-read_types-loop-entry-preserved-goal,
+    impl-Module-a-read_types-loop-input-init-goal, impl-Module-a-read_types-loop-input-preserved-goal,
+    impl-Module-a-read_types-loop-output-init-goal, impl-Module-a-read_types-loop-output-preserved-goal,
+    impl-Module-a-read_types-returns-goal,
+    memory-store-returns-goal,
     unsigned-returns-goal, unsigned-returns-then-byte-lt128-goal,
     unsigned-returns-then-high-gt33554431-clause-complete-goal
 from RattleWasm.Binary use continued, peel, terminal
 from RattleWasm.Control use deliver, leave, resolve, restart, restore, top
 from RattleWasm.Execution use plus
+from RattleLanguage.Target use address_space
+from Rattle.wasm.specs use Kind, TypeEntry, kind-i32, kind-i64, type-entry
+from Rattle.wasm.types use Signature
+from RattleWasm.Module use Index, done, index, snoc, vector
 from native.List use length, length-take_of_le, take, take-take
 from native.Nat use min-eq_left
-from std.List use ◌∷◌
+from std.List use [], append-nil, append_assoc, ◌++◌, ◌∷◌
 from std.Logic use inl, inr
 from std.Option use some
 from std.Path use ap, sym, ◌∙◌, ◌≡◌
@@ -130,3 +141,93 @@ unsigned-returns-then-high-gt33554431-clause-complete known value rest small mod
     let (found, _) = known.unsigned-high.ensures.complete high rest omega inner in
     let same : known.in_ok-high.field-0 ≡ high = grind_qf only (found, known.in_ok-high.is) in
     absurd (omega (same, bound, known.if-high-gt33554431.is))
+
+pub impl-Module-a-read_functions-loop-entry-init {𝓁} :
+    impl-Module-a-read_functions-loop-entry-init-goal {𝓁}
+impl-Module-a-read_functions-loop-entry-init known =
+    let (count, _, _) = rw known.in_ok-count.is at known.count-count.ensures.value in
+    (_, count, [], done, sym (append-nil _))
+
+pub impl-Module-a-read_functions-loop-entry-preserved {𝓁} :
+    impl-Module-a-read_functions-loop-entry-preserved-goal {𝓁}
+impl-Module-a-read_functions-loop-entry-preserved known =
+    let (middle, count, xs, items, functions) = known.loop-entry.invariant in
+    let (step, _) = rw known.in_ok-index.is at known.index-index.ensures.value in
+    let next : (known.loop-entry.entry + 1) % (address_space known.target) ≡ suc known.loop-entry.entry =
+      grind_qf in
+    (middle, count, xs ++ [ known.in_ok-index.field-0 ], rw next (snoc Index items (index step)),
+      known.push.ensures.value ∙ ap (λ it. it ++ [ known.in_ok-index.field-0 ]) functions
+        ∙ append_assoc _ xs _)
+
+pub impl-Module-a-read_functions-returns {𝓁} : impl-Module-a-read_functions-returns-goal {𝓁}
+impl-Module-a-read_functions-returns known =
+    let (middle, count, xs, items, functions) = known.loop-entry.invariant in
+    let same : known.loop-entry.entry ≡ known.in_ok-count.field-0 = omega in
+    rw (known.end-section, known.end-self) (xs, vector count (rw same at items), functions)
+
+pub impl-Module-a-read_types-loop-entry-init {𝓁} : impl-Module-a-read_types-loop-entry-init-goal {𝓁}
+impl-Module-a-read_types-loop-entry-init known =
+    let (count, _, _) = rw known.in_ok-count.is at known.count-count.ensures.value in
+    (_, count, [], done, sym (append-nil _))
+
+pub impl-Module-a-read_types-loop-input-init {𝓁} : impl-Module-a-read_types-loop-input-init-goal {𝓁}
+impl-Module-a-read_types-loop-input-init known =
+    let (byte, _) = rw known.in_ok-byte.is at known.byte.ensures.value in
+    let (count, _, _) = rw known.in_ok-inputs.is at known.count-inputs.ensures.value in
+    rw known.new-parameters.ensures.value
+      (_, _, known.loop-entry.invariant, rw known.if-byte-ne96.is at byte, count, done)
+
+pub impl-Module-a-read_types-loop-input-preserved {𝓁} :
+    impl-Module-a-read_types-loop-input-preserved-goal {𝓁}
+impl-Module-a-read_types-loop-input-preserved known =
+    let (start, bytes, started, shape, count, items) = known.loop-input.invariant in
+    let (_, ty) = rw known.in_ok-value_type.is at known.value_type.ensures.value in
+    let kind : Kind known.loop-input.section.bytes.now known.in_ok-value_type.field-0
+        known.borrow-value_type.new.bytes.now =
+      elim ty [ | inl case ↦ rw (case.1, case.0) kind-i32 | inr case ↦ rw (case.1, case.0) kind-i64 ] in
+    let next : (known.loop-input.input + 1) % (address_space known.target) ≡ suc known.loop-input.input =
+      grind_qf in
+    rw (known.push.ensures.value, next) (start, bytes, started, shape, count, snoc Kind items kind)
+
+pub impl-Module-a-read_types-loop-output-init {𝓁} : impl-Module-a-read_types-loop-output-init-goal {𝓁}
+impl-Module-a-read_types-loop-output-init known =
+    let (start, bytes, started, shape, count, items) = known.loop-input.invariant in
+    let same : known.loop-input.input ≡ known.in_ok-inputs.field-0 = omega in
+    let (outputs, _, _) = rw known.in_ok-outputs.is at known.count-outputs.ensures.value in
+    rw known.new-results.ensures.value
+      (start, bytes, _, started, shape, vector count (rw same at items), outputs, done)
+
+pub impl-Module-a-read_types-loop-output-preserved {𝓁} :
+    impl-Module-a-read_types-loop-output-preserved-goal {𝓁}
+impl-Module-a-read_types-loop-output-preserved known =
+    let (start, bytes, middle, started, shape, parameters, count, items) = known.loop-output.invariant in
+    let (_, ty) = rw known.in_ok-value_type-2.is at known.value_type-2.ensures.value in
+    let kind : Kind known.loop-output.section.bytes.now known.in_ok-value_type-2.field-0
+        known.borrow-value_type-2.new.bytes.now =
+      elim ty [ | inl case ↦ rw (case.1, case.0) kind-i32 | inr case ↦ rw (case.1, case.0) kind-i64 ] in
+    let next : (known.loop-output.output + 1) % (address_space known.target) ≡ suc known.loop-output.output =
+      grind_qf in
+    rw (known.push-2.ensures.value, next)
+      (start, bytes, middle, started, shape, parameters, count, snoc Kind items kind)
+
+pub impl-Module-a-read_types-loop-entry-preserved {𝓁} :
+    impl-Module-a-read_types-loop-entry-preserved-goal {𝓁}
+impl-Module-a-read_types-loop-entry-preserved known =
+    let (start, bytes, middle, started, shape, parameters, count, items) = known.loop-output.invariant in
+    let same : known.loop-output.output ≡ known.in_ok-outputs.field-0 = omega in
+    let (before, total, xs, entries, types) = started in
+    let signature : Signature =
+      record { parameters = known.loop-input.parameters; results = known.loop-output.results } in
+    let entry : TypeEntry start signature known.loop-output.section.bytes.now =
+      rw shape (type-entry parameters (vector count (rw same at items))) in
+    let next : (known.loop-entry.entry + 1) % (address_space known.target) ≡ suc known.loop-entry.entry =
+      grind_qf in
+    rw next
+      (before, total, xs ++ [ signature ], snoc TypeEntry entries entry,
+        known.push-3.ensures.value ∙ ap (λ it. it ++ [ signature ]) types ∙ append_assoc _ xs _)
+
+pub impl-Module-a-read_types-returns {𝓁} : impl-Module-a-read_types-returns-goal {𝓁}
+impl-Module-a-read_types-returns known =
+    let (middle, count, xs, items, types) = known.loop-entry.invariant in
+    let same : known.loop-entry.entry ≡ known.in_ok-count.field-0 = omega in
+    rw (known.end-section, known.end-self) (xs, vector count (rw same at items), types)

@@ -1,0 +1,19 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+from RattleGenerated.Prelude use ThisTarget
+mod specs ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ
+from Rattle.wasm.types use I32, I64, Signature, ValueType
+from RattleWasm.Module use Vector
+from std.List use List, ◌∷◌
+
+pub data Kind : List ℕ → ValueType → List ℕ → Type 0 where
+  kind-i32 : {rest : List ℕ} → Kind (127 ∷ rest) I32 rest
+  kind-i64 : {rest : List ℕ} → Kind (126 ∷ rest) I64 rest
+
+pub data TypeEntry : List ℕ → Signature → List ℕ → Type 0 where
+  type-entry : {bytes middle rest : List ℕ} {parameters results : List ValueType}
+      → Vector Kind bytes parameters middle
+      → Vector Kind middle results rest
+      → TypeEntry (96 ∷ bytes) (record { parameters = parameters; results = results }) rest

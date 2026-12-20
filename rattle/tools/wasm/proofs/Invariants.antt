@@ -1,9 +1,48 @@
 -- Copyright 2026 Anthropic PBC
 -- SPDX-License-Identifier: Apache-2.0
 
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use ℕ
+from Rattle.wasm.crate.given use
+    impl-Module-a-read_functions-given, impl-Module-a-read_types-given
+from Rattle.wasm.specs use Kind, TypeEntry
+from Rattle.wasm.types use Signature
 from RattleOwnership.References use MutValue, RefValue
-from std.List use List
+from RattleWasm.Binary use Unsigned
+from RattleWasm.Module use Index, Items, Vector
+from std.List use List, ◌++◌, ◌∷◌
+from std.Path use ◌≡◌
 
 abbrev pub unsigned-size : MutValue (RefValue (List ℕ)) → ℕ → ℕ
 unsigned-size _ left = left
+
+abbrev pub impl-Module-a-read_functions {𝓁} : impl-Module-a-read_functions-given {𝓁, _}
+impl-Module-a-read_functions = record {
+  loop-entry = λ now. (middle : List ℕ) × Unsigned 5 now.args.section.old.bytes.now now.entry-end middle
+    × (xs : List ℕ) × Items Index now.entry middle xs now.section.old.bytes.now
+    × (now.self.old.functions ≡ now.args.self.old.functions ++ xs);
+}
+
+abbrev pub Started : List ℕ → ℕ → ℕ → List ℕ → List Signature → List Signature → Type 0
+Started init count entry start old new =
+    (middle : List ℕ) × Unsigned 5 init count middle
+    × (xs : List Signature) × Items TypeEntry entry middle xs start × (new ≡ old ++ xs)
+
+abbrev pub impl-Module-a-read_types {𝓁} : impl-Module-a-read_types-given {𝓁, _}
+impl-Module-a-read_types = record {
+  loop-entry = λ now.
+    Started now.args.section.old.bytes.now now.entry-end now.entry now.section.old.bytes.now
+      now.args.self.old.types now.self.old.types;
+  loop-input = λ now. (start : List ℕ) × (bytes : List ℕ)
+    × Started now.args.section.old.bytes.now now.entry-end now.entry start now.args.self.old.types
+      now.self.old.types
+    × (start ≡ 96 ∷ bytes) × Unsigned 5 bytes now.input-end now.section-initial.old.bytes.now
+    × Items Kind now.input now.section-initial.old.bytes.now now.parameters now.section.old.bytes.now;
+  loop-output = λ now. (start : List ℕ) × (bytes : List ℕ) × (middle : List ℕ)
+    × Started now.args.section.old.bytes.now now.entry-end now.entry start now.args.self.old.types
+      now.self.old.types
+    × (start ≡ 96 ∷ bytes) × Vector Kind bytes now.parameters middle
+    × Unsigned 5 middle now.output-end now.section-initial.old.bytes.now
+    × Items Kind now.output now.section-initial.old.bytes.now now.results now.section.old.bytes.now;
+}
