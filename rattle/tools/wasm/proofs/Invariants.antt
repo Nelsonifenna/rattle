@@ -18,6 +18,15 @@ from std.Path use ◌≡◌
 abbrev pub unsigned-size : MutValue (RefValue (List ℕ)) → ℕ → ℕ
 unsigned-size _ left = left
 
+abbrev pub unsigned64-size : MutValue (RefValue (List ℕ)) → ℕ → ℕ
+unsigned64-size _ left = left
+
+abbrev pub signed32-size : MutValue (RefValue (List ℕ)) → ℕ → ℕ
+signed32-size _ left = left
+
+abbrev pub signed64-size : MutValue (RefValue (List ℕ)) → ℕ → ℕ
+signed64-size _ left = left
+
 abbrev pub impl-Module-a-read_functions {𝓁} : impl-Module-a-read_functions-given {𝓁, _}
 impl-Module-a-read_functions = record {
   loop-entry = λ now. (middle : List ℕ) × Unsigned 5 now.args.section.old.bytes.now now.entry-end middle

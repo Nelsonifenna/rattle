@@ -230,6 +230,28 @@ fn rejected(sections: &[u8], kind: Kind) {
 }
 
 #[test]
+fn memory_offsets() {
+    let head = b"\x01\x05\x01\x60\0\x01\x7f\x03\x02\x01\0\x05\x03\x01\0\x01";
+    let mut five = head.to_vec();
+    five.extend_from_slice(b"\x0a\x0d\x01\x0b\0\x41\0\x28\x02\x80\x80\x80\x80\0\x0b");
+    let mut six = head.to_vec();
+    six.extend_from_slice(b"\x0a\x0e\x01\x0c\0\x41\0\x28\x02\x80\x80\x80\x80\x80\0\x0b");
+    let mut large = head.to_vec();
+    large.extend_from_slice(b"\x0a\x0d\x01\x0b\0\x41\0\x28\x02\x80\x80\x80\x80\x10\x0b");
+    let mut long = head.to_vec();
+    long.extend_from_slice(
+        b"\x0a\x13\x01\x11\0\x41\0\x28\x02\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\0\x0b",
+    );
+    for bytes in [five, six] {
+        let mut module = b"\0asm\x01\0\0\0".to_vec();
+        module.extend_from_slice(&bytes);
+        assert!(Module::validate(&module).is_ok());
+    }
+    rejected(&large, Kind::Invalid);
+    rejected(&long, Kind::Malformed);
+}
+
+#[test]
 fn invalid_declarations_and_instructions() {
     rejected(b"\x05\x04\x01\x01\x02\x01", Kind::Invalid);
     rejected(b"\x05\x05\x01\0\x81\x80\x04", Kind::Invalid);

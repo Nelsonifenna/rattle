@@ -19,10 +19,14 @@ from Rattle.wasm.crate.needs use
     impl-Module-a-read_types-returns-goal, validate-declare-loop-copy-init-goal,
     validate-declare-loop-copy-preserved-goal, validate-declare-loop-group-init-goal,
     validate-declare-loop-group-preserved-goal, validate-declare-returns-goal,
-    memory-store-returns-goal,
+    memory-store-returns-goal, signed32-returns-goal, signed32-returns-then-byte-lt128-goal,
+    signed32-returns-then-byte-lt64-goal, signed64-returns-goal, signed64-returns-then-byte-lt128-goal,
+    signed64-returns-then-byte-lt64-goal, unsigned64-returns-goal,
+    unsigned64-returns-then-byte-lt128-goal,
     unsigned-returns-goal, unsigned-returns-then-byte-lt128-goal,
     unsigned-returns-then-high-gt33554431-clause-complete-goal
-from RattleWasm.Binary use continued, peel, terminal
+from RattleWasm.Binary use
+    continued, continued64, more as more32, more64, negative, negative64, peel, positive, positive64, terminal, terminal64
 from RattleWasm.Control use deliver, leave, resolve, restart, restore, top
 from RattleWasm.Execution use plus
 from RattleLanguage.Target use address_space
@@ -321,3 +325,81 @@ validate-declare-returns known =
     let (middle, count, more, groups, locals) = known.loop-group.invariant in
     let same : known.loop-group.group ≡ known.in_ok-groups.field-0 = omega in
     rw (known.end-input, known.end-locals) (more, declared-locals count (rw same at groups), locals)
+
+pub signed32-returns-then-byte-lt64 {𝓁} : signed32-returns-then-byte-lt64-goal {𝓁}
+signed32-returns-then-byte-lt64 known value is =
+    let (_, split) = rw known.in_ok-first.is at known.split_first-first.ensures.value in
+    let number : value ≡ known.byte.result = grind_qf only is in
+    rw (split, known.end-input, number, known.byte.is)
+      (positive omega omega λ last. elim known.not-then-left-eq1.branch [
+        | inl way ↦ absurd (way.if-left-eq1.is last)
+        | inr way ↦ omega (way.if-byte-ge8.is, known.byte.is)
+      ])
+
+pub signed32-returns-then-byte-lt128 {𝓁} : signed32-returns-then-byte-lt128-goal {𝓁}
+signed32-returns-then-byte-lt128 known value is =
+    let (_, split) = rw known.in_ok-first.is at known.split_first-first.ensures.value in
+    let number : value ≡ 4294967168 + known.byte.result = grind_qf only is in
+    rw (split, known.end-input, number, known.byte.is)
+      (negative omega omega omega λ last. elim known.not-then-left-eq1-then-byte-lt128.branch [
+        | inl way ↦ absurd (way.if-left-eq1-then-byte-lt128.is last)
+        | inr way ↦ omega (way.if-byte-lt120.is, known.byte.is)
+      ])
+
+pub signed32-returns {𝓁} : signed32-returns-goal {𝓁}
+signed32-returns known value is =
+    let high = known.in_ok-high.field-0 in
+    let (_, split) = rw known.in_ok-first.is at known.split_first-first.ensures.value in
+    let number : value ≡ (high * 128 + (known.byte.result - 128)) % 4294967296 = grind_qf in
+    rw (split, number, known.byte.is)
+      (more32 {high = high} omega omega omega
+        (known.signed32-high.ensures.value high known.in_ok-high.is))
+
+pub signed64-returns-then-byte-lt64 {𝓁} : signed64-returns-then-byte-lt64-goal {𝓁}
+signed64-returns-then-byte-lt64 known value is =
+    let (_, split) = rw known.in_ok-first.is at known.split_first-first.ensures.value in
+    let number : value ≡ known.byte.result = grind_qf only is in
+    rw (split, known.end-input, number, known.byte.is)
+      (positive64 omega omega λ last. elim known.not-then-left-eq1.branch [
+        | inl way ↦ absurd (way.if-left-eq1.is last)
+        | inr way ↦ omega (way.if-byte-ge1.is, known.byte.is)
+      ])
+
+pub signed64-returns-then-byte-lt128 {𝓁} : signed64-returns-then-byte-lt128-goal {𝓁}
+signed64-returns-then-byte-lt128 known value is =
+    let (_, split) = rw known.in_ok-first.is at known.split_first-first.ensures.value in
+    let number : value ≡ 18446744073709551488 + known.byte.result = grind_qf only is in
+    rw (split, known.end-input, number, known.byte.is)
+      (negative64 omega omega omega λ last. elim known.not-then-left-eq1-then-byte-lt128.branch [
+        | inl way ↦ absurd (way.if-left-eq1-then-byte-lt128.is last)
+        | inr way ↦ omega (way.if-byte-lt127.is, known.byte.is)
+      ])
+
+pub signed64-returns {𝓁} : signed64-returns-goal {𝓁}
+signed64-returns known value is =
+    let high = known.in_ok-high.field-0 in
+    let (_, split) = rw known.in_ok-first.is at known.split_first-first.ensures.value in
+    let number : value ≡ (high * 128 + (known.byte.result - 128)) % 18446744073709551616 = grind_qf in
+    rw (split, number, known.byte.is)
+      (more64 {high = high} omega omega omega
+        (known.signed64-high.ensures.value high known.in_ok-high.is))
+
+
+pub unsigned64-returns-then-byte-lt128 {𝓁} : unsigned64-returns-then-byte-lt128-goal {𝓁}
+unsigned64-returns-then-byte-lt128 known value is =
+    let (_, split) = rw known.in_ok-first.is at known.split_first-first.ensures.value in
+    let number : value ≡ known.byte.result = grind_qf only is in
+    rw (split, known.end-input, number, known.byte.is)
+      (terminal64 omega omega λ last. elim known.not-then-left-eq1.branch [
+        | inl way ↦ absurd (way.if-left-eq1.is last)
+        | inr way ↦ omega (way.if-byte-ge2.is, known.byte.is)
+      ])
+
+pub unsigned64-returns {𝓁} : unsigned64-returns-goal {𝓁}
+unsigned64-returns known value is =
+    let high = known.in_ok-high.field-0 in
+    let (_, split) = rw known.in_ok-first.is at known.split_first-first.ensures.value in
+    let number : value ≡ (high * 128 + (known.byte.result - 128)) % 18446744073709551616 = grind_qf in
+    rw (split, number, known.byte.is)
+      (continued64 {high = high} omega omega omega
+        (known.unsigned64-high.ensures.value high known.in_ok-high.is))

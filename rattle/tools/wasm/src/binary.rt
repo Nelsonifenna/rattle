@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::ValueType::{I32, I64};
-use crate::{Error, Kind, Op, Value, ValueType, unsigned};
+use crate::{Error, Kind, Op, Value, ValueType, signed32, signed64, unsigned, unsigned64};
 
-ghost { from RattleWasm.Binary use Unsigned };
+ghost { from RattleWasm.Binary use Signed32, Signed64, Unsigned, Unsigned64 };
 ghost { from Rattle.core.specs.Text.Utf8 use IsUtf8 };
 
 #[derive(Drop)]
@@ -118,6 +118,51 @@ impl<'a> Reader<'a> {
         Ok(value as usize)
     }
 
+    fn unsigned64(&mut self) -> Result<u64, Error>
+        ensures {
+            elim result [
+              | Ok value ↦ Unsigned64 10 self.old.bytes.now value self.new.bytes.now
+              | Err _ ↦ ⊤
+            ]
+        }
+    {
+        let offset = self.offset();
+        unsigned64(&mut self.bytes, 10).ok_or(Error {
+            kind: Kind::Malformed,
+            offset,
+        })
+    }
+
+    fn signed32(&mut self) -> Result<u32, Error>
+        ensures {
+            elim result [
+              | Ok value ↦ Signed32 5 self.old.bytes.now value self.new.bytes.now
+              | Err _ ↦ ⊤
+            ]
+        }
+    {
+        let offset = self.offset();
+        signed32(&mut self.bytes, 5).ok_or(Error {
+            kind: Kind::Malformed,
+            offset,
+        })
+    }
+
+    fn signed64(&mut self) -> Result<u64, Error>
+        ensures {
+            elim result [
+              | Ok value ↦ Signed64 10 self.old.bytes.now value self.new.bytes.now
+              | Err _ ↦ ⊤
+            ]
+        }
+    {
+        let offset = self.offset();
+        signed64(&mut self.bytes, 10).ok_or(Error {
+            kind: Kind::Malformed,
+            offset,
+        })
+    }
+
     pub(crate) fn count(&mut self, limit: usize) -> Result<usize, Error>
         ensures {
             elim result [
@@ -204,33 +249,6 @@ impl<'a> Reader<'a> {
         }
     }
 
-    fn integer(&mut self, signed: bool, wide: bool) -> Result<u64, Error> {
-        let offset = self.offset();
-        let mut value = 0u64;
-        for shift in [0u32, 7, 14, 21, 28, 35, 42, 49, 56, 63] {
-            let byte = self.byte()?;
-            if (!wide && shift == 28 && (byte >= 128 || (byte > 7 && byte < 120)))
-                || (shift == 63 && byte != 0 && byte != (if signed { 127 } else { 1 }))
-            {
-                return Err(Error {
-                    kind: Kind::Malformed,
-                    offset,
-                });
-            }
-            value |= ((byte & 127) as u64).wrapping_shl(shift);
-            if byte < 128 {
-                if signed && byte >= 64 && shift < 63 {
-                    value |= u64::MAX.wrapping_shl(shift + 7);
-                }
-                return Ok(value);
-            }
-        }
-        Err(Error {
-            kind: Kind::Malformed,
-            offset,
-        })
-    }
-
     pub(crate) fn initializer(&mut self, ty: ValueType) -> Result<Value, Error> {
         let offset = self.offset();
         let value = match self.op()? {
@@ -301,7 +319,7 @@ impl<'a> Reader<'a> {
         }
         let width = 1usize.wrapping_shl(exponent as u32);
         let offset = self.offset();
-        let immediate = self.integer(false, true)?;
+        let immediate = self.unsigned64()?;
         if immediate > u32::MAX as u64 {
             return Err(Error {
                 kind: Kind::Invalid,
@@ -370,8 +388,8 @@ impl<'a> Reader<'a> {
                 self.memory_index()?;
                 Op::MemoryGrow
             }
-            0x41 => Op::I32Const((self.integer(true, false)? % (1u64 << 32)) as u32),
-            0x42 => Op::I64Const(self.integer(true, true)?),
+            0x41 => Op::I32Const(self.signed32()?),
+            0x42 => Op::I64Const(self.signed64()?),
             0x45 => Op::I32Eqz,
             0x46 => Op::I32Eq,
             0x47 => Op::I32Ne,
