@@ -386,16 +386,9 @@ impl<'a> Reader<'a> {
             return Ok(op);
         }
         let op = match byte {
-            0x02 => Op::Block {
-                result: self.block_type()?,
-                after: 0,
-            },
+            0x02 => Op::Block(self.block_type()?),
             0x03 => Op::Loop(self.block_type()?),
-            0x04 => Op::If {
-                result: self.block_type()?,
-                alternate: None,
-                after: 0,
-            },
+            0x04 => Op::If(self.block_type()?),
             0x0c => Op::Br(self.index()?),
             0x0d => Op::BrIf(self.index()?),
             0x10 => Op::Call(self.index()?),

@@ -187,13 +187,13 @@ pub data Decoded : List ℕ → Op → List ℕ → Type 0 where
       → Decoded (byte ∷ rest) op rest
   block-decoded : {bytes rest : List ℕ} {result : Option ValueType}
       → BlockType bytes result rest
-      → Decoded (2 ∷ bytes) (Block result 0) rest
+      → Decoded (2 ∷ bytes) (Block result) rest
   loop-decoded : {bytes rest : List ℕ} {result : Option ValueType}
       → BlockType bytes result rest
       → Decoded (3 ∷ bytes) (Loop result) rest
   if-decoded : {bytes rest : List ℕ} {result : Option ValueType}
       → BlockType bytes result rest
-      → Decoded (4 ∷ bytes) (If result none 0) rest
+      → Decoded (4 ∷ bytes) (If result) rest
   index-decoded : {byte index : ℕ} {bytes rest : List ℕ} {op : Op}
       → index-op byte index ≡ some op
       → Unsigned 5 bytes index rest

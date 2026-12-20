@@ -188,16 +188,9 @@ struct Segment<'a> {
 #[derive(Clone, Copy)]
 pub enum Op {
     Unreachable,
-    Block {
-        result: Option<ValueType>,
-        after: usize,
-    },
+    Block(Option<ValueType>),
     Loop(Option<ValueType>),
-    If {
-        result: Option<ValueType>,
-        alternate: Option<usize>,
-        after: usize,
-    },
+    If(Option<ValueType>),
     Else,
     End,
     Br(usize),
@@ -279,6 +272,8 @@ pub enum Op {
 pub struct Instruction {
     pub offset: usize,
     pub op: Op,
+    pub alternate: Option<usize>,
+    pub after: usize,
 }
 
 #[derive(Drop)]

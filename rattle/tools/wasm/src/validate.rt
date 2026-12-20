@@ -148,8 +148,8 @@ impl Stack {
             }
             Op::Br(depth) => self.branch(depth, false)?,
             Op::BrIf(depth) => self.branch(depth, true)?,
-            Op::Block { result, .. } | Op::Loop(result) | Op::If { result, .. } => {
-                if matches!(op, Op::If { .. }) {
+            Op::Block(result) | Op::Loop(result) | Op::If(result) => {
+                if matches!(op, Op::If(_)) {
                     self.pop(I32)?;
                 }
                 if self.parents.len() >= MAX_NESTING {
@@ -173,21 +173,12 @@ impl Stack {
                 let opener = code
                     .get_mut(self.label.opener)
                     .ok_or(self.error(Kind::Invalid))?;
-                let Op::If {
-                    result,
-                    alternate: None,
-                    after,
-                } = opener.op
-                else {
+                if !matches!(opener.op, Op::If(_)) || opener.alternate.is_some() {
                     return Err(self.error(Kind::Malformed));
-                };
+                }
                 self.finish_arm()?;
                 self.label.unreachable = false;
-                opener.op = Op::If {
-                    result,
-                    alternate: Some(alternate),
-                    after,
-                };
+                opener.alternate = Some(alternate);
             }
             Op::End => {
                 self.finish_arm()?;
@@ -198,25 +189,17 @@ impl Stack {
                 let opener = code
                     .get_mut(self.label.opener)
                     .ok_or(self.error(Kind::Invalid))?;
-                opener.op = match opener.op {
-                    Op::Block { result, .. } => Op::Block { result, after },
-                    Op::Loop(result) => Op::Loop(result),
-                    Op::If {
-                        result,
-                        alternate,
-                        ..
-                    } => {
-                        if result.is_some() && alternate.is_none() {
+                match opener.op {
+                    Op::Block(_) => opener.after = after,
+                    Op::Loop(_) => {}
+                    Op::If(result) => {
+                        if result.is_some() && opener.alternate.is_none() {
                             return Err(self.error(Kind::Invalid));
                         }
-                        Op::If {
-                            result,
-                            alternate,
-                            after,
-                        }
+                        opener.after = after;
                     }
                     _ => return Err(self.error(Kind::Invalid)),
-                };
+                }
                 if self.label.result.is_some() {
                     self.values.push(self.label.result);
                 }
@@ -416,7 +399,12 @@ pub(crate) fn body(
         let offset = input.offset();
         let op = input.op()?;
         stack.offset = offset;
-        code.push(Instruction { offset, op });
+        code.push(Instruction {
+            offset,
+            op,
+            alternate: None,
+            after: 0,
+        });
         if stack.check(&mut code, module, locals.as_slice())? {
             return Ok(Body { locals, code });
         }

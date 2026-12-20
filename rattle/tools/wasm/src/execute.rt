@@ -291,10 +291,10 @@ impl<'a> Instance<'a> {
                     function: frame.function,
                     offset: instruction.offset,
                 }),
-                Op::Block { result, after } => {
+                Op::Block(result) => {
                     frame.labels.push(Label::Exit {
                         base: frame.stack.len(),
-                        after,
+                        after: instruction.after,
                         keep: result.is_some(),
                     });
                 }
@@ -304,21 +304,17 @@ impl<'a> Instance<'a> {
                         entry: frame.pc,
                     });
                 }
-                Op::If {
-                    result,
-                    alternate,
-                    after,
-                } => {
+                Op::If(result) => {
                     if frame.pop32()? == 0 {
-                        let Some(otherwise) = alternate else {
-                            frame.pc = after;
+                        let Some(otherwise) = instruction.alternate else {
+                            frame.pc = instruction.after;
                             continue;
                         };
                         frame.pc = otherwise;
                     }
                     frame.labels.push(Label::Exit {
                         base: frame.stack.len(),
-                        after,
+                        after: instruction.after,
                         keep: result.is_some(),
                     });
                 }
