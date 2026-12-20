@@ -2,7 +2,7 @@
 
 [Ever Guild](https://github.com/ever-guild/rattle) maintains this research fork of [Anthropic Rattle](https://github.com/anthropics/rattle) and welcomes reproducible experiments, bug fixes and tools
 
-[Releases](https://github.com/ever-guild/rattle/releases) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
+[Quickstart](https://ever-guild.github.io/rattle/) · [Releases](https://github.com/ever-guild/rattle/releases) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
 
 > [!WARNING]
 > Rattle is not security audited, so it should not be used for deployment or verification of untrusted or malicious code.
@@ -22,6 +22,12 @@ This repository contains several major artifacts:
 | [`rattle/`](rattle/README.md) | The Rattle language: its compiler, program logic, standard library and examples |
 | [`antt/`](antt/README.md) | AnTT, the dependent type theory and proof assistant in which contracts and proofs are written |
 | [`x86-model/`](x86-model/README.md) | A formal model of x86 processors and Linux processes, in both Lean and AnTT |
+
+## Start with an agent
+
+```text
+Create a Rattle project using https://ever-guild.github.io/rattle/llms.txt
+```
 
 ## Overview
 
@@ -87,7 +93,7 @@ echo hello | bazel run //tests/programs/cat
 
 - [Install the compiler](#install-the-compiler) or [build from source](rattle/README.md#building-from-source), then read [the guide](rattle/docs/GUIDE.md)
 - To learn AnTT, read [the primer](antt/docs/primer.md).
-- To work with an AI model, give it [the two skills](skills). They follow the Agent Skills format, so you can copy them into your tool's folder of skills.
+- [Start with an agent](#start-with-an-agent) or use the [Rattle](skills/rattle/SKILL.md) and [AnTT](skills/antt/SKILL.md) skills directly
 - To run binaries on the x86 processor model, follow [its build instructions](x86-model/README.md#building) and look at [the demo applications](x86-model/x86-examples/README.md).
 
 ## Security considerations

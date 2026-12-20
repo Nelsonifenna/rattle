@@ -1,0 +1,31 @@
+# Rattle
+
+> Ever Guild research fork of Rattle, a Rust-like language with contracts and proofs in AnTT
+
+For a new project, follow the setup guide below through the final build and run
+
+Use the requested release or select the newest stable build, falling back to a published alpha when no stable build is available
+
+Keep the toolchain separate from the user's code, preserve existing files and report any failed check
+
+## Start here
+
+- [Project setup](index.md): prerequisites, commands, project layout, verification and recovery
+- [Release metadata](https://api.github.com/repos/ever-guild/rattle/releases?per_page=100): select a published tag with both assets for Linux x86-64 with AVX2
+- [Example compiler archive](https://github.com/ever-guild/rattle/releases/download/1.0.0-alpha.0/rattle-linux-x86_64.tar.gz): executable, license notices and source revision
+- [Matching example SHA256SUMS](https://github.com/ever-guild/rattle/releases/download/1.0.0-alpha.0/SHA256SUMS): verify before extraction
+
+## Write and verify code
+
+Use the files from the selected checkout, the links below show the first release
+
+- [Rattle skill](https://raw.githubusercontent.com/ever-guild/rattle/1.0.0-alpha.0/skills/rattle/SKILL.md): read first for Rattle code, contracts and proofs
+- [AnTT skill](https://raw.githubusercontent.com/ever-guild/rattle/1.0.0-alpha.0/skills/antt/SKILL.md): read next for definitions and proofs
+- [Language guide](https://raw.githubusercontent.com/ever-guild/rattle/1.0.0-alpha.0/rattle/docs/GUIDE.md): crate layout, contracts and verification
+- [Threat model](https://raw.githubusercontent.com/ever-guild/rattle/1.0.0-alpha.0/rattle/docs/THREAT_MODEL.md): trusted components, assumptions and known limits
+
+## Optional
+
+- [Releases](https://github.com/ever-guild/rattle/releases): other versions and their assets
+- [Examples](https://github.com/ever-guild/rattle/tree/1.0.0-alpha.0/rattle/examples): complete programs with proofs
+- [AnTT primer](https://raw.githubusercontent.com/ever-guild/rattle/1.0.0-alpha.0/antt/docs/primer.md): syntax, terms and tactics

@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Rattle · Ever Guild</title>
+  <meta name="description" content="Start a Rattle project with an agent and a prebuilt Linux compiler from the Ever Guild research fork">
+  <link rel="icon" href="rattle.svg" type="image/svg+xml">
+  <link rel="alternate" type="text/markdown" href="index.md">
+  <link rel="describedby" type="text/plain" href="llms.txt">
+  <style>
+    :root {
+      --ink: #141413;
+      --paper: #faf9f5;
+      --rule: #d7d4ca;
+      --muted: #605e57;
+      --clay: #d97757;
+      font: 16px/1.5 Poppins, Arial, sans-serif;
+      color: var(--ink);
+      background: var(--paper);
+    }
+    * { box-sizing: border-box }
+    body {
+      max-width: 1080px;
+      width: 86%;
+      margin: auto;
+      min-height: 100svh;
+      display: flex;
+      flex-direction: column;
+    }
+    header, nav, footer, .row, .prompt, .brand, .hero, button, a {
+      display: flex;
+      align-items: center;
+    }
+    header, footer, .hero, .row, .prompt { justify-content: space-between }
+    header, footer { padding: 28px 0; font-size: 15px }
+    header { border-bottom: 1px solid var(--rule) }
+    footer { border-top: 1px solid var(--rule); color: var(--muted) }
+    nav { gap: clamp(18px, 3vw, 36px) }
+    a { color: inherit; gap: .38em; text-decoration: none }
+    a:hover { color: #994125; text-decoration: underline; text-underline-offset: .25em }
+    :focus-visible { outline: 3px solid #6a9bcc; outline-offset: 4px }
+    .brand { font-weight: 600; font-size: 19px; letter-spacing: -.04em }
+    .external::after { content: "↗"; font: 1em Arial, sans-serif }
+    main { flex: 1; display: grid; align-content: center; gap: clamp(42px, 7vh, 85px); padding: 7vh 0 9vh }
+    .hero { padding-right: 7% }
+    .mark { width: 22%; aspect-ratio: 126 / 182; overflow: hidden; mix-blend-mode: multiply }
+    .mark img { width: 333.333%; filter: brightness(1.09); display: block; transform: translate(-35%, -20%) }
+    h1, p, h2 { margin: 0 }
+    h1 { font: 400 clamp(92px, 13vw, 166px)/1 Lora, Georgia, serif; letter-spacing: -.055em; margin-left: -.05em }
+    p { margin-top: 22px; font: 400 clamp(20px, 2.25vw, 30px)/1.4 Lora, Georgia, serif; letter-spacing: -.035em }
+    .label { font-size: 14px; color: var(--muted) }
+    .label::before { content: ""; display: inline-block; background: var(--clay); width: 9px; height: 9px; border-radius: 50%; margin-right: 9px }
+    .row { margin-bottom: 14px }
+    h2 { font-size: 19px; line-height: 1.3; font-weight: 500; letter-spacing: -.03em }
+    .row a { font: 14px ui-monospace, monospace; color: var(--muted) }
+    .prompt { background: #efede5; border-radius: 13px; padding: 15px 16px 15px 24px; gap: 20px }
+    code { font: 16px/1.65 ui-monospace, 'Liberation Mono', monospace; letter-spacing: -.03em; overflow-wrap: anywhere }
+    code span { display: inline-block; max-width: 100%; white-space: normal; word-break: keep-all; overflow-wrap: normal }
+    bdi { white-space: nowrap }
+    button {
+      font: 500 15px Poppins, Arial, sans-serif; color: var(--paper); background: var(--ink);
+      padding: 0 18px; height: 46px; gap: 9px; flex: none; justify-content: center;
+      border: 0; border-radius: 9px; cursor: pointer;
+    }
+    button:hover { background: #3a3832 }
+    button:active { transform: translateY(1px) }
+    button[hidden] { display: none }
+    @media (max-width: 760px) {
+      body { width: 89% }
+      header, footer { font-size: 14px; padding: 22px 0 }
+      .brand { font-size: 17px }
+      .hero { padding-right: 0; position: relative }
+      .mark { position: absolute; width: 18%; right: 2%; top: 0 }
+      h1 { font-size: clamp(68px, 18vw, 105px); margin-top: 8px }
+      p { font-size: clamp(21px, 4vw, 27px); max-width: 22em; margin-top: 24px; text-wrap: balance }
+      .prompt { padding: 18px; flex-direction: column; align-items: stretch }
+      code { font-size: 15px }
+      code span { font-size: clamp(12px, 3.1vw, 15px) }
+      main { padding: 52px 0; gap: 46px }
+      footer { flex-wrap: wrap; gap: 14px }
+      .label { font-size: 13px }
+      h2 { font-size: 17px }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <a class="brand" href="https://github.com/ever-guild">Ever Guild</a>
+    <nav aria-label="Resources">
+      <a href="https://github.com/ever-guild/rattle/blob/main/rattle/docs/GUIDE.md">Guide</a>
+      <a class="external" href="https://github.com/ever-guild/rattle">GitHub</a>
+    </nav>
+  </header>
+  <main>
+    <div class="hero">
+      <div>
+        <span class="label">Research fork</span>
+        <h1>Rattle</h1>
+        <p>A Rust-like language with proofs in AnTT</p>
+      </div>
+      <div class="mark" aria-hidden="true"><img src="rattle.svg" alt=""></div>
+    </div>
+    <section aria-labelledby="start">
+      <div class="row">
+        <h2 id="start">Start with an agent</h2>
+        <a class="external" href="llms.txt">llms.txt</a>
+      </div>
+      <div class="prompt">
+        <code>Create a Rattle project using <span><bdi>https://ever-guild.github.io/</bdi><wbr><bdi>rattle/llms.txt</bdi></span></code>
+        <button type="button" hidden>
+          <svg width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 20 20" aria-hidden="true">
+            <rect x="7" y="7" width="10" height="11" rx="2"/><path d="M4 13H3a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1h9a1 1 0 0 1 1 1v1"/>
+          </svg>
+          <span aria-live="polite">Copy prompt</span>
+        </button>
+      </div>
+    </section>
+  </main>
+  <footer>
+    <a class="external" href="https://github.com/ever-guild/rattle/releases">Linux x86-64 builds · AVX2</a>
+    <a href="https://github.com/ever-guild/rattle/blob/main/SECURITY.md">Security</a>
+  </footer>
+  <script>
+    const button = document.querySelector('button')
+    const label = button.querySelector('span')
+    const promptText = document.querySelector('code')
+    let reset
+    button.hidden = false
+    button.addEventListener('click', async () => {
+      clearTimeout(reset)
+      try {
+        await navigator.clipboard.writeText(promptText.textContent)
+        label.textContent = 'Copied'
+      } catch {
+        const range = document.createRange()
+        range.selectNodeContents(promptText)
+        const selection = window.getSelection()
+        selection.removeAllRanges()
+        selection.addRange(range)
+        label.textContent = 'Copy selection'
+      }
+      reset = setTimeout(() => { label.textContent = 'Copy prompt' }, 2200)
+    })
+  </script>
+</body>
+</html>
