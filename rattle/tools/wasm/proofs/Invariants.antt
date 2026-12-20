@@ -5,10 +5,12 @@ from RattleGenerated.Prelude use ThisTarget, ⊤
 mod invariants ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use ℕ
 from Rattle.wasm.crate.given use
-    impl-Module-a-read_exports-given, impl-Module-a-read_functions-given,
-    impl-Module-a-read_types-given, validate-declare-given
-from Rattle.wasm.specs use ExportItem, Kind, LocalGroups, TypeEntry, fill
-from Rattle.wasm.types use Export, Signature, ValueType
+    impl-Module-a-read_code-given, impl-Module-a-read_exports-given,
+    impl-Module-a-read_functions-given, impl-Module-a-read_types-given, validate-body-given,
+    validate-declare-given
+from Rattle.wasm.specs use
+    CodeItem, Declared, ExportItem, Kind, LocalGroups, Ops, TypeEntry, fill, ops
+from Rattle.wasm.types use Body, Export, Signature, ValueType
 from RattleOwnership.References use MutValue, RefValue
 from RattleWasm.Binary use Unsigned
 from RattleWasm.Module use Index, Items, Vector
@@ -76,4 +78,21 @@ validate-declare = record {
     × (now.locals-initial.old ≡ now.args.locals.old ++ more)
     × Unsigned 5 start now.copy-end counted × Kind counted now.ty now.input.old.bytes.now
     × (now.locals.old ≡ now.locals-initial.old ++ fill now.copy now.ty);
+}
+
+abbrev pub validate-body {𝓁} : validate-body-given {𝓁, _}
+validate-body = record {
+  decode = λ now. (parameters : List ValueType) × (declared : List ValueType)
+    × Declared now.args.input.old.bytes.now declared now.input-initial.old.bytes.now
+    × (now.locals ≡ parameters ++ declared)
+    × Ops now.input-initial.old.bytes.now (ops now.code) now.input.old.bytes.now;
+}
+
+abbrev pub impl-Module-a-read_code {𝓁} : impl-Module-a-read_code-given {𝓁, _}
+impl-Module-a-read_code = record {
+  loop-index = λ now. Unsigned 5 now.args.section.old.bytes.now now.index-end
+      now.section-initial.old.bytes.now
+    × (xs : List Body) × Items CodeItem now.index now.section-initial.old.bytes.now xs
+      now.section.old.bytes.now
+    × (now.self.old.bodies ≡ now.args.self.old.bodies ++ xs);
 }

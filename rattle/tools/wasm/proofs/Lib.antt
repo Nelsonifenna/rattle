@@ -6,6 +6,8 @@ mod proofs ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌
 pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
 from Rattle.wasm.crate.needs use
+    impl-Module-a-read_code-loop-index-init-goal, impl-Module-a-read_code-loop-index-preserved-goal,
+    impl-Module-a-read_code-returns-goal,
     binary-impl-Reader-a-op-returns-goal, binary-impl-Reader-a-op-returns-in-Some-goal,
     binary-impl-Reader-a-memory_op-returns-goal,
     binary-impl-Reader-a-memory_op-returns-then-opcode-ge54-goal,
@@ -20,7 +22,9 @@ from Rattle.wasm.crate.needs use
     impl-Module-a-read_exports-returns-2-goal, impl-Module-a-read_types-loop-entry-init-goal, impl-Module-a-read_types-loop-entry-preserved-goal,
     impl-Module-a-read_types-loop-input-init-goal, impl-Module-a-read_types-loop-input-preserved-goal,
     impl-Module-a-read_types-loop-output-init-goal, impl-Module-a-read_types-loop-output-preserved-goal,
-    impl-Module-a-read_types-returns-goal, validate-declare-loop-copy-init-goal,
+    impl-Module-a-read_types-returns-goal, validate-body-decode-init-goal,
+    validate-body-decode-preserved-goal, validate-body-returns-then-check-goal,
+    validate-declare-loop-copy-init-goal,
     validate-declare-loop-copy-preserved-goal, validate-declare-loop-group-init-goal,
     validate-declare-loop-group-preserved-goal, validate-declare-returns-goal,
     memory-store-returns-goal, signed32-returns-goal, signed32-returns-then-byte-lt128-goal,
@@ -35,16 +39,17 @@ from RattleWasm.Control use deliver, leave, resolve, restart, restore, top
 from RattleWasm.Execution use plus
 from RattleLanguage.Target use address_space
 from Rattle.wasm.specs use
-    ExportItem, Kind, MemArg, Targets, aligned, block-decoded, copy-decoded, fill-decoded, grow-decoded,
-    i32-decoded, i64-decoded, if-decoded, index-decoded, loop-decoded, memory-decoded, plain-decoded,
-    size-decoded, empty-block, indexed, load, memory-exponent,
-    memory-signed, memory-type, store, valued-block, TypeEntry, declared-locals, export-item, fill, function-target, global-target,
-    kind-i32, kind-i64, memory-target, more-groups, no-groups, type-entry
-from Rattle.wasm.types use Export, I32, I64, Signature, ValueType
+    CodeItem, code-item, ExportItem, Kind, MemArg, Targets, TypeEntry, aligned, block-decoded, copy-decoded,
+    declared-locals, empty-block, export-item, fill, fill-decoded, function-target, global-target,
+    grow-decoded, i32-decoded, i64-decoded, if-decoded, index-decoded, indexed, kind-i32, kind-i64,
+    load, loop-decoded, memory-decoded, memory-exponent, memory-signed, memory-target, memory-type,
+    more-groups, more-ops, no-groups, no-ops, ops, plain-decoded, size-decoded, store, type-entry,
+    valued-block
+from Rattle.wasm.types use Body, Export, I32, I64, Instruction, Signature, ValueType
 from RattleWasm.Module use Index, done, index, snoc, vector
 from native.List use length, length-take_of_le, take, take-take
 from native.Nat use min-eq_left
-from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.List use List, [], append-nil, append_assoc, map-append, ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
 from std.Option use some
 from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
@@ -559,3 +564,59 @@ binary-impl-Reader-a-op-returns known =
         rw (way.op-is, split)
           (memory-decoded grind_qf (rw way.in_ok-op.is at way.memory_op-op.ensures.value))
     ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ]
+
+pub validate-body-decode-init {𝓁} : validate-body-decode-init-goal {𝓁}
+validate-body-decode-init known =
+    let (more, declared, locals) = rw known.in_ok-declare.is at known.declare.ensures.value in
+    rw known.new-code.ensures.value (_, more, declared, locals, no-ops)
+
+pub validate-body-decode-preserved {𝓁} : validate-body-decode-preserved-goal {𝓁}
+validate-body-decode-preserved known =
+    let (parameters, declared, header, locals, decoded) = known.decode.invariant in
+    let step = rw known.in_ok-op.is at known.op-op.ensures.value in
+    let instruction : Instruction =
+      record { offset = known.offset-offset.result; op = known.in_ok-op.field-0 } in
+    let code : ops known.borrow-push.new ≡ ops known.decode.code ++ [ known.in_ok-op.field-0 ] =
+      ap ops known.push.ensures.value ∙ map-append _ known.decode.code [ instruction ] in
+    (parameters, declared, header, locals, rw code (more-ops decoded step))
+
+pub validate-body-returns-then-check {𝓁} : validate-body-returns-then-check-goal {𝓁}
+validate-body-returns-then-check known =
+    let (parameters, declared, header, locals, decoded) = known.decode.invariant in
+    let step = rw known.in_ok-op.is at known.op-op.ensures.value in
+    let instruction : Instruction =
+      record { offset = known.offset-offset.result; op = known.in_ok-op.field-0 } in
+    let code : ops known.borrow-push.new ≡ ops known.decode.code ++ [ known.in_ok-op.field-0 ] =
+      ap ops known.push.ensures.value ∙ map-append _ known.decode.code [ instruction ] in
+    rw known.end-input (parameters, declared, _, header, locals, rw code (more-ops decoded step))
+
+pub impl-Module-a-read_code-loop-index-init {𝓁} : impl-Module-a-read_code-loop-index-init-goal {𝓁}
+impl-Module-a-read_code-loop-index-init known =
+    let (count, _, _) = rw known.in_ok-count.is at known.count-count.ensures.value in
+    (count, [], done, sym (append-nil _))
+
+pub impl-Module-a-read_code-loop-index-preserved {𝓁} :
+    impl-Module-a-read_code-loop-index-preserved-goal {𝓁}
+impl-Module-a-read_code-loop-index-preserved known =
+    let (count, xs, items, bodies) = known.loop-index.invariant in
+    let (_, _, size, fits, inner, rest, _) =
+      rw known.in_ok-input.is at known.window-input.ensures.value in
+    let (parameters, declared, _, header, locals, decoded) =
+      rw known.in_ok-body.is at known.body-body.ensures.value in
+    let empty = rw known.in_ok-finish.is at known.finish.ensures.value in
+    let body = known.in_ok-body.field-0 in
+    let entry : CodeItem known.loop-index.section.bytes.now body known.borrow-window.new.bytes.now =
+      rw rest
+        (code-item {parameters = parameters} {declared = declared} size fits (rw inner at header) locals
+          (rw empty at decoded)) in
+    let next : (known.loop-index.index + 1) % (address_space known.target) ≡ suc known.loop-index.index =
+      grind_qf in
+    rw next
+      (count, xs ++ [ body ], snoc CodeItem items entry,
+        known.push.ensures.value ∙ ap (λ it. it ++ [ body ]) bodies ∙ append_assoc _ xs _)
+
+pub impl-Module-a-read_code-returns {𝓁} : impl-Module-a-read_code-returns-goal {𝓁}
+impl-Module-a-read_code-returns known =
+    let (count, xs, items, bodies) = known.loop-index.invariant in
+    let same : known.loop-index.index ≡ known.in_ok-count.field-0 = omega in
+    rw (known.end-section, known.end-self) (xs, vector count (rw same at items), bodies)

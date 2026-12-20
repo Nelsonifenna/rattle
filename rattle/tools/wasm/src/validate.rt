@@ -378,7 +378,18 @@ pub(crate) fn body(
     index: usize,
     input: &mut Reader<'_>,
     max_locals: usize,
-) -> Result<Body, Error> {
+) -> Result<Body, Error>
+    ensures {
+        elim result [
+          | Ok body ↦ (parameters : List types.ValueType) × (declared : List types.ValueType)
+              × (middle : List ℕ)
+              × specs.Declared input.old.bytes.now declared middle
+              × (body.locals ≡ parameters ++ declared)
+              × specs.Ops middle (specs.ops body.code) input.new.bytes.now
+          | Err _ ↦ ⊤
+        ]
+    }
+{
     let Some(signature) = module.signature(index) else {
         return Err(input.error(Kind::Invalid));
     };
@@ -403,7 +414,7 @@ pub(crate) fn body(
         results: signature.results.as_slice().to_vec(),
         offset: input.offset(),
     };
-    loop {
+    'decode: loop {
         let offset = input.offset();
         let op = input.op()?;
         stack.offset = offset;

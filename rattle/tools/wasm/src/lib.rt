@@ -605,7 +605,16 @@ impl<'a> Module<'a> {
         Ok(())
     }
 
-    fn read_code(&mut self, section: &mut Reader<'a>) -> Result<(), Error> {
+    fn read_code(&mut self, section: &mut Reader<'a>) -> Result<(), Error>
+        ensures {
+            elim result [
+              | Ok _ ↦ (xs : List types.Body)
+                  × Vector specs.CodeItem section.old.bytes.now xs section.new.bytes.now
+                  × (self.new.bodies ≡ self.old.bodies ++ xs)
+              | Err _ ↦ ⊤
+            ]
+        }
+    {
         let count = section.count(MAX_ENTRIES)?;
         if count != self.functions.len() {
             return Err(section.error(Kind::Malformed));
