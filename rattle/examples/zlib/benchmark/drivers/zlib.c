@@ -6,7 +6,9 @@
 #include <zlib.h>
 
 static void *allocate_items(void *, unsigned items, unsigned size) {
-    return allocate(items * size);
+    size_t bytes;
+    if (__builtin_mul_overflow(items, size, &bytes)) return NULL;
+    return allocate(bytes);
 }
 
 static void keep(void *, void *) {}
