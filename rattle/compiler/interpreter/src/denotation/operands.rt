@@ -17,9 +17,7 @@ use crate::language::value::{Callee, Pointer, Value};
 use crate::outcome::{Fault, Outcome, require};
 use base::ItemId;
 use layout::{Concrete, View};
-use mir::{
-    Declaration, FunctionRef, GenericArg, Impl, IntTy, List, Operand, Place, Projection, Ty,
-};
+use mir::{Declaration, FunctionRef, GenericArg, Impl, List, Operand, Place, Projection, Ty};
 
 /// A place, once it has been evaluated.
 #[derive(Clone, Copy)]
@@ -75,7 +73,13 @@ impl<'a> Evaluator<'a> {
         ensures { (Gives {l}) self.old.types self.new.types (Fits {l}) result }
     {
         match self.types.view(ty) {
-            View::Scalar(scalar) => Ok(constant_value(scalar, bits).ok_or(Fault::InvalidConstant)?),
+            View::Scalar(scalar) => {
+                require(
+                    scalar != Ty::RawPointer || bits <= self.types.target.address_mask() as u128,
+                    Fault::InvalidConstant,
+                )?;
+                Ok(constant_value(scalar, bits).ok_or(Fault::InvalidConstant)?)
+            }
             View::MaybeUninit(_) if bits == 0 => {
                 or_fault(self.types.layout(ty), Fault::InvalidConstant)?;
                 Ok(Value::AnyBytes(ty, Vec::new()))
@@ -327,8 +331,9 @@ impl<'a> Evaluator<'a> {
             .types
             .field(place.ty, variant, index)
             .ok_or(Fault::IndexOutOfRange)?;
+        let stored = self.types.stored_offset(place.ty, variant, index, offset)?;
         Ok(TypedPointer {
-            pointer: place.pointer.offset_by(offset)?,
+            pointer: place.pointer.offset_by(stored, self.types.target)?,
             ty,
             ..place
         })
@@ -347,7 +352,7 @@ impl<'a> Evaluator<'a> {
             matches!(self.types.view(place.ty), View::Array(..) | View::Simd(..)),
             Fault::WrongType,
         )?;
-        self.field_of(place, 0, index.as_usize()?)
+        self.field_of(place, 0, index.as_usize(self.types.target)?)
     }
 
     fn further<level l>(
@@ -359,12 +364,15 @@ impl<'a> Evaluator<'a> {
         requires { (Owns {l}) self.old.types place.ty }
         ensures { (Gives {l}) self.old.types self.new.types (λ known it. (Owns {l}) known it.ty) result }
     {
-        let &Value::Int(IntTy::U64 | IntTy::I64, count) = count else {
+        let target = self.types.target;
+        let (ty, count) = count.as_int()?;
+        if ty != target.unsigned_word() && ty != target.signed_word() {
             return Err(Outcome::Faulted(Fault::WrongType));
         };
-        let size = Integer::natural(self.layout(place.ty)?.size());
+        let typed = self.layout(place.ty)?;
+        let size = Integer::natural(self.types.extent(place.ty, typed).size());
         Ok(TypedPointer {
-            pointer: place.pointer.moved_by(count.mul(size)),
+            pointer: place.pointer.moved_by(count.mul(size), target),
             ..place
         })
     }

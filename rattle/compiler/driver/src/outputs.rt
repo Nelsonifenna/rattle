@@ -106,6 +106,23 @@ impl Session {
     /// What dependents' code relies on.
     pub fn codegen_interface(&mut self, pool: &Pool) -> Result<Arc<Unit>, Errors> {
         self.require_native("generating native interfaces")?;
+        self.mir_interface(pool)
+    }
+
+    pub fn wasm_dependency(&mut self, pool: &Pool) -> Result<crate::WasmDependency, Errors> {
+        if self.passes.scope.target != resolve::BuildTarget::WasmJs {
+            return Err(vec![Diagnostic::new(
+                ItemId::root(self.name.as_str()),
+                base::Span::new(0, 0),
+                Error::UnsupportedTarget(resolve::BuildTarget::WasmJs)
+            )]);
+        }
+        let types = self.interface(pool)?;
+        let unit = self.mir_interface(pool)?;
+        Ok(crate::WasmDependency { types, unit })
+    }
+
+    fn mir_interface(&mut self, pool: &Pool) -> Result<Arc<Unit>, Errors> {
         // This lays nothing out, so only the object reports an infinite type.
         resolve_and_reveal(self, pool)?;
         if has_same_exports(self, pool)? {

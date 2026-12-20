@@ -19,7 +19,7 @@ use crate::machine::world::World;
 use crate::outcome::{Fault, Outcome, require};
 use crate::program::Program;
 use crate::types::Types;
-use layout::{Concrete, Environment, Layout, View};
+use layout::{Concrete, DataLayout, Environment, Layout, View};
 use mir::{AbortKind, Declaration, Generics, List, Local, Term, TermIndex, Ty};
 use std::mem;
 
@@ -41,6 +41,7 @@ pub(crate) struct Evaluator<'a> {
 #[partial]
 pub(crate) struct Context {
     environment: Environment,
+    target: DataLayout,
     locals: Vec<Variable>,
     /// While this is set, each vector reads as just that lane.
     pub(crate) lane: Option<Lane>,
@@ -89,6 +90,7 @@ impl Context {
     /// The arguments are the first locals, and the rest are unassigned.
     pub(crate) fn new<level l>(
         environment: Environment,
+        target: DataLayout,
         local_types: &[Concrete],
         arguments: Vec<Value>,
     ) -> Self
@@ -111,6 +113,7 @@ impl Context {
 
         Context {
             environment,
+            target,
             locals,
             lane: None,
         }
@@ -177,7 +180,10 @@ impl Context {
         logic l
         ensures { (known : Known) → (Suits {l}) known self.now → IfOk result ((Owns {l}) known) }
     {
-        or_fault(self.environment.resolve(ty), Fault::InvalidGenericArgument)
+        or_fault(
+            self.environment.resolve_for(self.target, ty),
+            Fault::InvalidGenericArgument,
+        )
     }
 
     pub(crate) fn lookup<level l>(&self, index: TermIndex) -> Result<Concrete, Outcome>
@@ -237,6 +243,7 @@ impl Evaluator<'_> {
         );
         Ok(Context::new(
             or_fault(instance, Fault::InvalidGenericArgument)?,
+            self.types.target,
             &[],
             Vec::new(),
         ))
@@ -252,6 +259,18 @@ impl Evaluator<'_> {
         }
     {
         or_abort(self.types.layout(ty))
+    }
+
+    pub(crate) fn validate<level l>(&mut self, ty: Concrete) -> Result<(), Outcome>
+        logic l
+        requires { (Owns {l}) self.old.types ty }
+        ensures {
+            (Gives {l}) self.old.types self.new.types
+              (λ known _. (IsLaidOut {l}) known ty) result
+        }
+    {
+        or_abort(self.types.layout(ty))?;
+        Ok(())
     }
 
     /// Only a struct, an enum, an array or a vector has a shape.

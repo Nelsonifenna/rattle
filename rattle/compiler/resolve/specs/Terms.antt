@@ -8,9 +8,10 @@
 
 from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌≤◌
 from Rattle.resolve.types use
-    scope-Fact as Fact, scope-Generic as Generic, scope-bound-Subject as Subject,
-    scope-named_impl-NamedArgument as NamedArgument, scope-returned-Promise as Promise,
-    scope-witness-Reduced as Reduced, terms-TraitBound as TraitBound
+    collect-options-BuildTarget as BuildTarget, scope-Fact as Fact, scope-Generic as Generic,
+    scope-bound-Subject as Subject, scope-named_impl-NamedArgument as NamedArgument,
+    scope-returned-Promise as Promise, scope-witness-Reduced as Reduced,
+    terms-TraitBound as TraitBound
 from Rattle.types.specs.Closure.Closed use
     HasItsTraits, HasItsTypes, HasTraits, IsClosed, Knows, sort_at
 from Rattle.types.specs.Closure.Mentions use sort_of
@@ -23,7 +24,7 @@ from Rattle.types.specs.Types.Family use Family
 from Rattle.types.specs.Types.ItemHeader use Header
 from Rattle.types.specs.Unify use Inference
 from Rattle.types.types use
-    closed-Sort as Sort, inference-Goal as Goal, item-ItemKind as ItemKind,
+    closed-Sort as Sort, head-IntTy as IntTy, inference-Goal as Goal, item-ItemKind as ItemKind,
     item-signature-Signature as Signature, table-Ty as Ty
 from RattleLemmas.Options use IsSome
 from RattleLemmas.Quantifiers use All, AllWithin
@@ -31,6 +32,11 @@ from native.List use length
 from std.List use List
 from std.Option use Option, none as None, some as Some
 from std.Path use ◌≡◌
+
+abbrev pub integer_type : BuildTarget → IntTy → IntTy
+integer_type BuildTarget.WasmJs IntTy.Usize = IntTy.U32
+integer_type BuildTarget.WasmJs IntTy.Isize = IntTy.I32
+integer_type _ ty = ty
 
 abbrev pub parameter_needs : Generic → ℕ
 parameter_needs (Generic.Witness index) = index + 1

@@ -38,13 +38,18 @@ impl Symbols {
     }
 
     /// The pointer has any address but zero, and need not get the same one twice.
-    pub(crate) fn any_pointer<level l>(&mut self, symbol: Symbol, choices: &mut Choices) -> Pointer
+    pub(crate) fn any_pointer<level l>(
+        &mut self,
+        symbol: Symbol,
+        choices: &mut Choices,
+        mask: u64,
+    ) -> Pointer
         logic l
         ensures {
             (known : Known) → (AreNamed {l}) known self.old → (Names {l}) known symbol → (AreNamed {l}) known self.new
         }
     {
-        let (number, address) = (to_u32(self.entries.len()), choices.bits().max(1));
+        let (number, address) = (to_u32(self.entries.len()), (choices.bits() & mask).max(1));
         self.entries.insert(key(number, address), symbol);
         Pointer {
             address,

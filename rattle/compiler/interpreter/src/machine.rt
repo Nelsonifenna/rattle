@@ -66,9 +66,9 @@ impl<'a> Machine<'a> {
         Machine {
             program,
             evaluator: Evaluator {
-                types: Types::new(program.items(), options.limits.max_interpreted_elements),
+                types: Types::new(program, options.limits.max_interpreted_elements),
                 program,
-                world: World::new(options),
+                world: World::new(options, program.target),
                 decoded: 0,
             },
             threads: Vec::new(),
@@ -165,6 +165,9 @@ impl<'a> Machine<'a> {
         requires { self.old.threads ≡ [] }
         ensures { OnOk result (All ((CanResume {l}) self.new.evaluator.types) self.new.threads) }
     {
+        if !self.program.oversized.is_empty() {
+            return Err(Fault::InvalidGenericArgument.into());
+        }
         if self.has_inputs {
             self.evaluator.world.add_empty_inputs()?;
         }

@@ -7,11 +7,15 @@ use crate::machine::Machine;
 use crate::machine::lazy_statics::LazyStatics;
 use crate::outcome::{Fault, Outcome};
 use crate::run::{Computation, Options, Run};
+use crate::types::target_terms;
 use base::ItemId;
-use layout::ItemMap;
+use layout::{DataLayout, ItemMap};
 use limits::CompilationConfig;
-use mir::{Declaration, Function, PackedDeclaration, PackedFunction, Static};
-use std::collections::HashMap;
+use mir::{
+    Declaration, Function, Generics, Impl, List, PackedDeclaration, PackedFunction, Static,
+    TypeDefinition, VariantBuf,
+};
+use std::collections::{HashMap, HashSet};
 use std::mem;
 
 #[derive(Drop)]
@@ -23,8 +27,11 @@ struct NamedFunction {
 /// The MIR of every crate in a program.
 #[derive(Drop)]
 pub struct Program {
+    pub(crate) target: DataLayout,
     functions: HashMap<ItemId, NamedFunction>,
     items: ItemMap,
+    pub(crate) written: HashMap<ItemId, PackedDeclaration>,
+    pub(crate) oversized: HashSet<ItemId>,
     statics: Vec<PackedDeclaration>,
     static_positions: HashMap<ItemId, usize>,
     /// An id that two different statics have.
@@ -37,13 +44,20 @@ pub struct Program {
 impl Program {
     /// Takes the limits that its crates were compiled with.
     pub fn new(limits: CompilationConfig) -> Self {
+        Self::for_target(limits, DataLayout::X86_64)
+    }
+
+    pub fn for_target(limits: CompilationConfig, target: DataLayout) -> Self {
         Program {
+            target,
             functions: HashMap::new(),
             items: ItemMap::new(limits),
+            written: HashMap::new(),
+            oversized: HashSet::new(),
             statics: Vec::new(),
             static_positions: HashMap::new(),
             conflict: None,
-            lazy: LazyStatics::new(),
+            lazy: LazyStatics::new(target),
             any_trait: Some(core_any_trait()),
         }
     }
@@ -58,8 +72,63 @@ impl Program {
     pub fn add_declaration(&mut self, id: ItemId, declaration: PackedDeclaration) {
         match static_id(&declaration) {
             Some(own) => self.add_static(own, declaration),
+            None if matches!(self.target, DataLayout::Wasm32) => {
+                match self.add_resolved(id, declaration.get()) {
+                    Ok(()) => {
+                        self.oversized.remove(&id);
+                        self.written.insert(id, declaration);
+                    }
+                    Err(_) => {
+                        self.oversized.insert(id);
+                    }
+                }
+            }
             None => self.items.insert(id, &declaration.get()),
         }
+    }
+
+    fn add_resolved(
+        &mut self,
+        id: ItemId,
+        declaration: Declaration<'_>,
+    ) -> Result<(), layout::Error> {
+        match declaration {
+            Declaration::Type(definition) => {
+                let terms = target_terms(self.target, definition.generics.terms.clone())?;
+                let mut variants = VariantBuf::new();
+                for variant in definition.variants.clone() {
+                    let fields: Vec<_> = variant.map(|ty| self.target.resolve_word(ty)).collect();
+                    variants.push(&List::new(&fields));
+                }
+                self.items.insert(
+                    id,
+                    &Declaration::Type(TypeDefinition {
+                        generics: Generics {
+                            parameter_count: definition.generics.parameter_count,
+                            terms: List::new(&terms),
+                        },
+                        variants: variants.as_list(),
+                        repr: definition.repr,
+                        hides_niche: definition.hides_niche,
+                    }),
+                );
+            }
+            Declaration::Impl(item) => {
+                let terms = target_terms(self.target, item.generics.terms.clone())?;
+                self.items.insert(
+                    id,
+                    &Declaration::Impl(Impl {
+                        generics: Generics {
+                            parameter_count: item.generics.parameter_count,
+                            terms: List::new(&terms),
+                        },
+                        ..item
+                    }),
+                );
+            }
+            other => self.items.insert(id, &other),
+        }
+        Ok(())
     }
 
     fn add_static(&mut self, id: ItemId, declaration: PackedDeclaration) {
@@ -99,7 +168,7 @@ impl Program {
             };
         }
 
-        let mut lazy = mem::replace(&mut self.lazy, LazyStatics::new());
+        let mut lazy = mem::replace(&mut self.lazy, LazyStatics::new(self.target));
         let machine = Machine::new(self, options, options.limits.max_constant_steps);
         let computed = machine.compute(entry, id, writable, &mut lazy);
         self.lazy = lazy;

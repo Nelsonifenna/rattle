@@ -29,7 +29,7 @@ There are no trees here. Where the semantics gives a node, the interpreter perfo
 
 Each run is meant to be one that the machine allows, cut off by `Options::limits`. But many that the machine allows are unlikely, and these never happen:
 
-- A run on a target other than x86-64.
+- A run on a target other than x86-64 or Wasm32. `Program::new` selects x86-64. `Program::for_target` also accepts `DataLayout::Wasm32` for constant evaluation.
 - A run with any argument or environment variable.
 - A short or interrupted read or write, an interrupted sleep, or a refused map, remap or spawn, unless `Options::is_unreliable` is set.
 - Any other failure of a read or a write on a standard stream.
@@ -59,11 +59,11 @@ A new block goes at a random address, or at the one that was freed last. So bloc
 
 `Program::compute` differs in five more ways:
 
-- A static is initialized when it is first read. See `machine/lazy_statics.rt`.
+- A static is initialized when it is first read. Each static has a reserved address range of 4 GiB on x86-64 and 64 KiB on Wasm32. The interpreter rejects a static that needs more space or greater alignment. See `machine/lazy_statics.rt`.
 - Every static is read-only.
 - Reading any byte of a writable static whose first value holds a cell ends the run as `ReadCell`, unless its options allow that.
 - A value of no size keeps its fields, so they count toward `max_interpreted_elements`.
-- Reading a pointer as a number faults, since the address will differ at run time. `Addr` still works, as the library moves pointers with it.
+- Reading a pointer into an allocation as a number faults, since the address will differ at run time. On x86-64, `Addr` still works because the library moves pointers with it. On Wasm32, `Addr` faults on these pointers too.
 
 ## Its own limits
 

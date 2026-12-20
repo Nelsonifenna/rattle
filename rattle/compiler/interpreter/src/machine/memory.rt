@@ -10,9 +10,10 @@ ghost { from RattleLemmas.Results use IfOk };
 use crate::choices::Choices;
 use crate::language::bytes::{Byte, Range};
 use crate::language::value::{BlockId, Pointer};
-use crate::machine::lazy_statics::{FIRST_STATIC, LazyStatics, SPACING, start_of};
+use crate::machine::lazy_statics::{FIRST_STATIC, LazyStatics};
 use crate::outcome::{Fault, require};
 use base::ItemId;
+use layout::DataLayout;
 use std::collections::{BTreeMap, HashMap};
 
 pub(crate) const PAGE_SIZE: u64 = 4096;
@@ -147,6 +148,7 @@ impl Block {
 
 #[derive(Drop)]
 pub(crate) struct Memory {
+    pub(crate) target: DataLayout,
     /// The live blocks.
     blocks: HashMap<BlockId, Block>,
     /// Those that aren't empty, by their first address.
@@ -163,15 +165,16 @@ fn check_alignment(pointer: Pointer, align: u64) -> Result<(), Fault> {
 }
 
 impl Memory {
-    pub(crate) fn new(max_block_bytes: u64) -> Self {
+    pub(crate) fn new(max_block_bytes: u64, target: DataLayout) -> Self {
         Memory {
+            target,
             blocks: HashMap::new(),
             by_address: BTreeMap::new(),
             next_id: 0,
             last_freed: 0,
             max_block_bytes,
             has_refused: false,
-            lazy: LazyStatics::new(),
+            lazy: LazyStatics::new(target),
         }
     }
 
@@ -195,15 +198,19 @@ impl Memory {
     fn choose_addresses(&self, size: u64, align: u64, choices: &mut Choices) -> Option<Range>
         ensures { IfSome result λ it. it.start + it.size < 2 ^ 64 - 1 }
     {
+        let mask = match self.target {
+            DataLayout::X86_64 => u64::MAX,
+            DataLayout::Wasm32 => self.target.address_mask() / 2,
+        };
         for _ in 0..limits::MAX_PLACEMENT_ATTEMPTS {
             let near = if choices.one_in(2) {
                 self.last_freed
             } else {
-                choices.bits()
+                choices.bits() & mask
             };
             let start = near.checked_next_multiple_of(align).unwrap_or(0);
             let addresses = Range { start, size };
-            if start > 0 && addresses.end() < u64::MAX && self.overlapping(addresses).is_none() {
+            if start > 0 && addresses.end() < mask && self.overlapping(addresses).is_none() {
                 return Some(addresses);
             }
         }
@@ -242,10 +249,10 @@ impl Memory {
         has_cell: bool,
     ) -> Option<()> {
         let addresses = Range {
-            start: start_of(id),
+            start: self.lazy.start_of(id)?,
             size: bytes.len() as u64,
         };
-        if addresses.size > SPACING || addresses.end() == u64::MAX {
+        if addresses.size > self.lazy.spacing() || addresses.end() >= self.target.address_mask() {
             return None;
         }
 

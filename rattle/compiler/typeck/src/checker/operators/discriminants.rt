@@ -61,7 +61,7 @@ impl Checker<'_> {
         requires { HasExpr self.old.cx operand × HasData self.old.cx id }
         ensures { Builds self.old.cx self.new.cx result }
     {
-        let tag = tag_of(self.cx.definition(id).1);
+        let tag = self.target.integer_type(tag_of(self.cx.definition(id).1));
         if let ExprKind::Construct(variant, _) = self.cx.kind(operand) {
             return self.discriminant(span, tag, self.cx.discriminant(id, variant));
         }

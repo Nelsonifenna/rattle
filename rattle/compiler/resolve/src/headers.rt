@@ -236,8 +236,10 @@ pub(crate) fn constant<'a>(
     let item = finish(definitions.items(), entry, table, generics, kind)?;
     let initializer = match (value, types.head(resolved)) {
         (None, _) => Initializer::Required,
-        (Some(value), Head::Scalar(scalar)) if let Some(bits) = constant_bits(scalar, value) =>
-            Initializer::Bits(types::WideBits::new(bits)),
+        (Some(value), Head::Scalar(scalar))
+            if let Some(bits) = constant_bits(definitions, scalar, value) => Initializer::Bits(
+            types::WideBits::new(bits),
+        ),
         _ => Initializer::Written,
     };
     let mut draft = item.draft();

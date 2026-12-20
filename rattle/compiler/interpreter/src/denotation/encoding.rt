@@ -20,7 +20,7 @@ use crate::language::casts::constant_value;
 use crate::language::value::{Begun, Pointer, Provenance, Value, count_held};
 use crate::machine::memory::Memory;
 use crate::outcome::{Fault, Outcome, require};
-use layout::{Concrete, View};
+use layout::{Concrete, Shape, View};
 use mir::Ty;
 use stack::{Machine, Step};
 
@@ -321,7 +321,7 @@ impl Evaluator<'_> {
         ensures { IfOk result (IsPlain {l}) }
     {
         if ty == Ty::RawPointer || ty == Ty::NonNull {
-            self.world.check_pointer(encoded)?;
+            self.world.check_pointer(encoded, 8)?;
         } else {
             self.world.check_numbers(encoded)?;
         }
@@ -334,7 +334,7 @@ impl Evaluator<'_> {
         requires { (HasShape {l}) self.now.types ty }
         ensures { IfOk result λ variant. (count : ℕ) × (HasCount {l}) self.now.types ty variant count }
     {
-        self.world.check_pointer(tag)?;
+        self.world.check_pointer(tag, 8)?;
         let number = u64::try_from(bytes::read_number(tag)?)
             .ok()
             .ok_or(Fault::InvalidValue)?;
@@ -349,6 +349,166 @@ impl Evaluator<'_> {
         }
         Ok(variant)
     }
+
+    pub(crate) fn tagged_variant(
+        &self,
+        shape: &Shape,
+        tag: &[Byte],
+        stored: bool,
+    ) -> Result<u32, Fault> {
+        let width = if stored {
+            self.types.target.unsigned_word().width() as usize / 8
+        } else {
+            8
+        };
+        self.world.check_pointer(tag, width)?;
+        let number = u64::try_from(bytes::read_number(tag)?)
+            .ok()
+            .ok_or(Fault::InvalidValue)?;
+        let variant = shape.variant_of_tag(number).ok_or(Fault::InvalidValue)?;
+        if shape.tag_of_variant(variant).is_some() {
+            self.world.check_numbers(tag)?;
+        }
+        Ok(variant)
+    }
+
+    pub(crate) fn repack(
+        &mut self,
+        root: Concrete,
+        bytes: Vec<Byte>,
+        storing: bool,
+    ) -> Result<Vec<Byte>, Outcome>
+        ensures { self.new.types ≡ self.old.types }
+    {
+        let Some(root_layout) = self.types.storage(root) else {
+            return Ok(bytes);
+        };
+        if !root_layout.repack {
+            return Ok(bytes);
+        }
+        let size = if storing {
+            root_layout.measured.layout().size()
+        } else {
+            root_layout.typed.size()
+        };
+        check_size(&mut self.world.memory, size)?;
+        let mut output = vec![Byte::Uninit; size as usize];
+        let mut pending = vec![(root, 0u64, 0u64, None)];
+        while let Some((ty, start, dest, next)) = pending.pop() {
+            let storage = self.types.storage(ty).ok_or(Fault::NoLayout)?;
+            let typed = storage.typed.size();
+            let stored = storage.measured.layout().size();
+            let (read, write) = if storing {
+                (typed, stored)
+            } else {
+                (stored, typed)
+            };
+            if !storage.repack {
+                put(&mut output, dest, get(&bytes, start, read)?)?;
+                continue;
+            }
+            match self.types.stored_view(ty).ok_or(Fault::NoLayout)? {
+                View::Scalar(Ty::RawPointer | Ty::NonNull) => {
+                    let pointer = get(&bytes, start, read)?;
+                    self.world.check_pointer(pointer, read as usize)?;
+                    let number = bytes::read_number(pointer)?;
+                    require(
+                        number <= self.types.target.address_mask() as u128,
+                        Fault::Overflow,
+                    )?;
+                    let part = bytes::number_bytes(write, number, bytes::read_provenance(pointer));
+                    put(&mut output, dest, &part)?;
+                }
+                View::MaybeUninit(_) => put(
+                    &mut output,
+                    dest,
+                    get(&bytes, start, read.min(write))?,
+                )?,
+                View::Array(..) | View::Instance(_) => {
+                    let from = self
+                        .types
+                        .representation(ty, !storing)
+                        .ok_or(Fault::NoLayout)?;
+                    let to = self
+                        .types
+                        .representation(ty, storing)
+                        .ok_or(Fault::NoLayout)?;
+                    let (variant, index) = match next {
+                        Some(step) => step,
+                        None => {
+                            let tag = from.tag();
+                            let source = start.checked_add(tag.offset()).ok_or(Fault::Overflow)?;
+                            let variant = self.tagged_variant(
+                                from,
+                                get(&bytes, source, tag.size())?,
+                                !storing,
+                            )?;
+                            if let Some(number) = to.tag_of_variant(variant) {
+                                let tag = to.tag();
+                                let part = bytes::number_bytes(
+                                    tag.size(),
+                                    number as u128,
+                                    Provenance::None,
+                                );
+                                put(
+                                    &mut output,
+                                    dest.checked_add(tag.offset()).ok_or(Fault::Overflow)?,
+                                    &part,
+                                )?;
+                            }
+                            (variant, 0u64)
+                        }
+                    };
+                    let count = from.field_count(variant).ok_or(Fault::InvalidValue)?;
+                    if index < count {
+                        let (offset, inner) = from
+                            .field(variant, index)
+                            .ok_or(Fault::InvalidValue)?;
+                        let physical = self.types.stored_offset(ty, variant, index, offset)?;
+                        let logical = self
+                            .types
+                            .representation(ty, false)
+                            .ok_or(Fault::NoLayout)?
+                            .offset(variant, index)
+                            .ok_or(Fault::InvalidValue)?;
+                        let (a, b) = if storing {
+                            (logical, physical)
+                        } else {
+                            (physical, logical)
+                        };
+                        pending.push((ty, start, dest, Some((variant, index + 1))));
+                        pending.push((
+                            inner,
+                            start.checked_add(a).ok_or(Fault::Overflow)?,
+                            dest.checked_add(b).ok_or(Fault::Overflow)?,
+                            None,
+                        ));
+                    }
+                }
+                _ => return Err(Outcome::Faulted(Fault::NoLayout)),
+            }
+        }
+        Ok(output)
+    }
+}
+
+fn get(bytes: &[Byte], offset: u64, size: u64) -> Result<&[Byte], Fault> {
+    if offset.checked_add(size).ok_or(Fault::Overflow)? > bytes.len() as u64 {
+        return Err(Fault::NoLayout);
+    }
+    Ok(bytes::part(bytes, offset, size))
+}
+
+fn put(bytes: &mut [Byte], offset: u64, part: &[Byte]) -> Result<(), Fault> {
+    if offset
+        .checked_add(part.len() as u64)
+        .ok_or(Fault::Overflow)?
+        > bytes.len() as u64
+    {
+        return Err(Fault::NoLayout);
+    }
+    bytes::overwrite(bytes, offset, part);
+    Ok(())
 }
 
 /// A value that is mostly uninitialized may be larger than any block.

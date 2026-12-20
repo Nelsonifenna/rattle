@@ -54,6 +54,7 @@ pub use error::{Error, Missing};
 pub use item::{Item, ItemMap, Items};
 pub use layout::{DataLayout, Layout};
 pub use layouts::{Kind, Layouts, ShapeId};
+pub use memo::{Measured, Variants};
 pub use repr::{is_order, is_supported};
 pub use shape::{Shape, Tag};
 pub use types::{Types, View};

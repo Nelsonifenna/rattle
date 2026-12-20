@@ -57,7 +57,10 @@ impl AtomicOp {
 /// On a pointer, the operator changes the address by a `usize` and keeps the provenance.
 fn updated(op: BinaryOp, ty: Ty, old: &[Byte], operand: &Value) -> Result<Vec<Byte>, Fault> {
     let (value, provenance) = match decode_scalar(ty, old)? {
-        Value::Pointer(pointer, ..) => (Value::usize(pointer.address), pointer.provenance),
+        Value::Pointer(pointer, ..) => (
+            Value::usize(layout::DataLayout::X86_64, pointer.address)?,
+            pointer.provenance,
+        ),
         other => (other, Provenance::None),
     };
 

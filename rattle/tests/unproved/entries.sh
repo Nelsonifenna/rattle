@@ -89,3 +89,35 @@ edit low.rs 'fn main() {}' '' 5
 input=${COPROC[1]}
 exec {input}>&-
 wait "$server"
+
+cat > portable.rt <<'END'
+#![targets("wasm-js")]
+#[lang = "prelude"] pub mod prelude {}
+pub fn same(x: i32) -> i32 { x }
+END
+cat > library.rt <<'END'
+#![targets("wasm-js")]
+pub fn same(x: i32) -> i32 { x }
+pub fn answer() -> i32 { 42 }
+END
+wasm=(--target wasm-js --crate-name app --library-crates core --output module.wasm
+    core=portable.rt app=library.rt,core)
+if "$rattle" build "${wasm[@]}" --wasm-export answer 2> errors; then exit 1; fi
+grep -qF -- '--unproved' errors
+if "$rattle" verdict "${wasm[@]}" --wasm-export answer 2> errors; then exit 1; fi
+grep -qF -- 'only `build --unproved`' errors
+"$rattle" build --unproved "${wasm[@]}" --wasm-export answer
+[[ -s module.wasm ]]
+if "$rattle" build --unproved "${wasm[@]}" --wasm-export same 2> errors; then exit 1; fi
+grep -qF 'ambiguous Wasm export' errors
+[[ ! -e module.wasm ]]
+
+echo '#[lang = "prelude"] pub mod prelude {}' > native.rt
+echo '#![targets("wasm-js")]' > middle.rt
+for threads in 1 4; do
+    if "$rattle" build --unproved --target wasm-js --threads "$threads" --crate-name app \
+        --library-crates core --output module.wasm --wasm-export answer \
+        core=native.rt middle=middle.rt,core app=library.rt,middle 2> errors; then exit 1; fi
+    grep -qF 'dependency path: app -> middle -> core' errors
+    [[ ! -e module.wasm ]]
+done

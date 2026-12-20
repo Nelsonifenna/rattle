@@ -4,9 +4,9 @@
 //! The layouts that have been worked out.
 
 ghost { from Prim.Native.Nat use suc };
-ghost { from Rattle.layout.specs.Handles use Meaning, value_of };
+ghost { from Rattle.layout.specs.Handles use Meaning, resolve_word, target_of, value_of };
 ghost { from Rattle.layout.specs.Internal.Arrays use array_extent, shape_of_elements };
-ghost { from Rattle.layout.specs.Internal.Composite use IsAligned, extents_in };
+ghost { from Rattle.layout.specs.Internal.Composite use IsAligned, extents_in, field_extents };
 ghost { from Rattle.layout.specs.Internal.Ends use end_of_contents };
 ghost { from Rattle.layout.specs.Internal.Measure use Measure };
 ghost { from Rattle.layout.specs.Internal.Nodes use first_node };
@@ -17,9 +17,11 @@ ghost {
     concrete-Node as Node, shape-Parts as Parts_variants_, variant-Variant as Variant
 };
 ghost { from Rattle.mir.specs.Items use type_definition_of };
+ghost { from Rattle.mir.specs.Meaning use ty_of };
 ghost { from Rattle.mir.types use ty-Ty as Ty };
 ghost { from Rattle.std.specs.Collections.Hashed use referent as option_copied };
-ghost { from RattleLanguage.Layout use is_vector };
+ghost { from RattleLanguage.Layout use extent_of, is_vector, scalar_layout };
+ghost { use RattleLanguage.Layout.Scalars };
 ghost { from RattleLanguage.Options use is_some };
 ghost { from RattleLanguage.Target use max_type_size, x86_64 };
 ghost { use RattleLanguage.Types };
@@ -38,18 +40,18 @@ ghost { from std.Option use some };
 use crate::composite::lay_out_variants;
 use crate::concrete::Concrete;
 use crate::error::Error;
-use crate::layout::{Layout, NO_NICHE};
+use crate::layout::{DataLayout, Layout, NO_NICHE};
 use crate::shape::{Elements, Parts, Shape, Tag};
 use crate::spares::Spares;
-use crate::variant::Variant;
+use crate::variant::{Field, Variant};
 use base::{Id, IdVec, ItemId};
 use limits::MAX_TYPE_BYTES;
-use mir::TypeDefinition;
+use mir::{Ty, TypeDefinition};
 use std::marker::Model;
 use std::mem;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Measured {
+pub struct Measured {
     layout: Layout,
     /// How deeply the type nests. A scalar's is 1.
     height: u64,
@@ -126,7 +128,7 @@ impl Measured {
     }
 
     #[inline]
-    pub(crate) fn layout(self) -> Layout
+    pub fn layout(self) -> Layout
         ensures value { result ≡ self.layout }
         ensures proper { IsProper (as_extent result) }
         ensures aligned { IsAligned (as_extent result) }
@@ -140,6 +142,70 @@ impl Measured {
         ensures positive { 0 < result }
     {
         self.height
+    }
+
+    pub fn for_scalar(target: DataLayout, ty: Ty) -> Option<Self>
+        ensures {
+            IfSome result λ it. (layout : Scalars.Layout)
+              × (scalar_layout (target_of target) (ty_of (resolve_word target ty)) ≡ some layout)
+              × (extent_of layout ≡ as_extent it.layout)
+        }
+    {
+        let (_, layout) = target.scalar(ty)?;
+        Some(Measured { layout, height: 1 })
+    }
+
+    pub fn repeated(self, count: u64) -> Result<Self, Error> {
+        let layout = array_layout(self.layout(), count)?;
+        Ok(Measured::around(0, layout))
+    }
+
+    pub fn uninitialized(self) -> Self {
+        Measured::around(
+            0,
+            Layout {
+                niche: NO_NICHE,
+                inhabited: true,
+                ..self.layout()
+            },
+        )
+    }
+}
+
+#[derive(Drop)]
+pub struct Variants {
+    done: IdVec<Variant, Variant>,
+    fields: IdVec<Field, Field>,
+    ghost invariant: {
+        Each (Each IsProper) (extents_in done) × Each (Each IsAligned) (extents_in done)
+        × Each IsProper (field_extents fields) × Each IsAligned (field_extents fields)
+    },
+}
+
+impl Variants {
+    pub fn new() -> Self {
+        Variants {
+            done: IdVec::new(),
+            fields: IdVec::new(),
+        }
+    }
+
+    pub fn field(&mut self, ty: Concrete, measured: Measured) {
+        self.fields.push(Field {
+            ty,
+            layout: measured.layout(),
+            offset: 0,
+        });
+    }
+
+    pub fn end_variant(&mut self) {
+        let fields = mem::replace(&mut self.fields, IdVec::new());
+        self.done.push(Variant::unplaced(fields));
+    }
+
+    pub fn place(self, definition: &TypeDefinition<'_>) -> Result<(Measured, Shape), Error> {
+        let (layout, shape) = lay_out_variants(definition, self.done, &mut Vec::new())?;
+        Ok((Measured::around(0, layout), shape))
     }
 }
 

@@ -16,6 +16,7 @@ mod program;
 mod run;
 mod types;
 
+pub use layout::DataLayout;
 pub use outcome::{Fault, Outcome};
 pub use program::Program;
 pub use run::{Computation, Options, Run};

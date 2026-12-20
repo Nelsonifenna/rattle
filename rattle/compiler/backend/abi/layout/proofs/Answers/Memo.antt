@@ -9,11 +9,13 @@ use Rattle.layout.crate.needs {𝓁} as goal
 use Rattle.layout.crate.proofs.Entries {𝓁} as entries
 use Rattle.layout.crate.proofs.Equality {𝓁} as exact
 from Rattle.layout.specs.Handles use value_of
+from Rattle.layout.specs.Internal.Composite use IsAligned
 from Rattle.layout.specs.Internal.Lookups use scalar_extent
 from Rattle.layout.specs.Lemmas.Bounds use small_power_is_aligned
 from Rattle.layout.specs.Lemmas.Functions use
     entry_for_is_right, low_has_scalar, scalar_at_is, scalar_at_is_resolved, scalar_extent_is,
     scalar_is_low
+from Rattle.layout.specs.Lemmas.Lists use each_of_none, each_with_last
 from Rattle.layout.specs.Lemmas.Memos use
     HasLayout-around, IsComposite, array_is_right, array_size, composite_is_right, instance_fails,
     instance_gives, instance_is_composite, layouts_exist, maybe_uninit_is_right, simd_is_right
@@ -29,13 +31,42 @@ from RattleLanguage.Target use max_type_size, x86_64
 from RattleLanguage.Types use instance_of
 from RattleLemmas.Proofs.Rules use elements
 from RattleLists.Cases use same_some
-from RattleUsable.Conditions use IsProper
+from RattleLists.Ends use map_next
+from RattleUsable.Conditions use Each, IsProper
 from std.Bool use true≢false
 from std.List use [], map, ◌∷◌
 from std.Logic use inl, inr
 use std.Option as maybe
 from std.Option use none
 from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub memo-impl-Variants-field-invariant_of-self :
+    goal.memo-impl-Variants-field-invariant_of-self-goal
+memo-impl-Variants-field-invariant_of-self known =
+    let (done, aligned, fields, offsets) = known.ranges.self-invariant.invariant in
+    record {
+      invariant = (done, aligned,
+          rw (known.push.ensures.values, map_next)
+            (each_with_last IsProper _ _ fields known.layout.ensures.proper),
+          rw (known.push.ensures.values, map_next)
+            (each_with_last IsAligned _ _ offsets known.layout.ensures.aligned));
+    }
+
+pub memo-impl-Variants-end_variant-invariant_of-self :
+    goal.memo-impl-Variants-end_variant-invariant_of-self-goal
+memo-impl-Variants-end_variant-invariant_of-self known =
+    let (done, aligned, fields, offsets) = known.ranges.self-invariant.invariant in
+    record {
+      invariant =
+          (rw (known.push.ensures.values, map_next)
+              (each_with_last (Each IsProper) _ _ done
+                (rw (known.unplaced.ensures.value, known.replace-fields.ensures.value) fields)),
+            rw (known.push.ensures.values, map_next)
+              (each_with_last (Each IsAligned) _ _ aligned
+                (rw (known.unplaced.ensures.value, known.replace-fields.ensures.value) offsets)),
+            rw (known.replace-fields.ensures.unnamed-2, known.new.ensures.value) (each_of_none _),
+            rw (known.replace-fields.ensures.unnamed-2, known.new.ensures.value) (each_of_none _));
+    }
 
 pub memo-Entry-impl-PartialEq-eq-returns-else-eq :
     goal.memo-Entry-impl-PartialEq-eq-returns-else-eq-goal

@@ -21,7 +21,7 @@ use crate::language::floats::Float;
 use crate::language::integer::Integer;
 use crate::outcome::Fault;
 use base::ItemId;
-use layout::Concrete;
+use layout::{Concrete, DataLayout};
 use mir::IntTy;
 use stack::{Machine, Step};
 
@@ -113,16 +113,20 @@ impl Pointer {
     }
 
     /// The address wraps.
-    pub(crate) fn moved_by(self, bytes: Integer) -> Pointer {
+    pub(crate) fn moved_by(self, bytes: Integer, target: DataLayout) -> Pointer {
         let address = Integer::natural(self.address)
             .add(bytes)
-            .to_bits(IntTy::U64);
+            .to_bits(target.unsigned_word());
         self.with_address((address % (1 << 64)) as u64)
     }
 
     /// The address mustn't wrap.
-    pub(crate) fn offset_by(self, offset: u64) -> Result<Pointer, Fault> {
-        Ok(self.with_address(self.address.checked_add(offset).ok_or(Fault::OutOfBounds)?))
+    pub(crate) fn offset_by(self, offset: u64, target: DataLayout) -> Result<Pointer, Fault> {
+        let address = self.address.checked_add(offset).ok_or(Fault::OutOfBounds)?;
+        if address > target.address_mask() {
+            return Err(Fault::OutOfBounds);
+        }
+        Ok(self.with_address(address))
     }
 }
 
@@ -282,11 +286,14 @@ impl Value {
         }
     }
 
-    pub(crate) fn usize<level l>(number: u64) -> Value
+    pub(crate) fn usize<level l>(target: DataLayout, number: u64) -> Result<Value, Fault>
         logic l
-        ensures { (IsPlain {l}) result }
+        ensures { IfOk result (IsPlain {l}) }
     {
-        Value::Int(IntTy::U64, Integer::natural(number))
+        if number > target.address_mask() {
+            return Err(Fault::Overflow);
+        }
+        Ok(Value::Int(target.unsigned_word(), Integer::natural(number)))
     }
 
     pub(crate) fn u32<level l>(number: u32) -> Value
@@ -355,8 +362,8 @@ impl Value {
         self.as_integer(ty)?.to_u64().ok_or(Fault::WrongType)
     }
 
-    pub(crate) fn as_usize(&self) -> Result<u64, Fault> {
-        self.as_number(IntTy::U64)
+    pub(crate) fn as_usize(&self, target: DataLayout) -> Result<u64, Fault> {
+        self.as_number(target.unsigned_word())
     }
 
     pub(crate) fn as_float(&self) -> Result<Float, Fault> {

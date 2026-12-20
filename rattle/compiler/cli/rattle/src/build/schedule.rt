@@ -224,16 +224,26 @@ impl<'a> Schedule<'a> {
     /// Gives what came of each crate in order. Whatever the threads did, the first error is that of the
     /// first crate with one, as if each had waited for those before it.
     #[never_panics]
-    pub fn take_finished(&mut self) -> Result<Vec<Result<Compiled, String>>, String> {
+    pub fn take_finished(
+        &mut self,
+        listed: &[Crate<'_>],
+    ) -> Result<Vec<Result<Compiled, String>>, String> {
         self.note_damage();
         let mut finished = mem::replace(&mut self.finished, Vec::new());
         finished.sort_unstable_by_key(|it| it.0);
         if let Some((position, error)) = self.errors.pop_first()
             && !finished.iter().any(|it| it.0 < position && it.1.is_err())
         {
-            return Err(error);
+            return Err(super::crates::with_path(listed, position, error));
         }
-        Ok(finished.into_iter().map(|it| it.1).collect())
+        Ok(
+            finished
+                .into_iter()
+                .map(|(position, outcome)| {
+                    outcome.map_err(|error| super::crates::with_path(listed, position, error))
+                })
+                .collect(),
+        )
     }
 
     /// It shows only when an item is first used, and counts as an error in opening the crate.

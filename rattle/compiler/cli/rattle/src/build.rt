@@ -17,6 +17,7 @@ mod schedule;
 mod sources;
 mod specialized;
 mod stamp;
+mod wasm;
 mod whole;
 
 use crate::{bodies, config};
@@ -48,6 +49,14 @@ pub fn build(
     most_threads: usize,
 ) -> Result<(), String> {
     let listed = crates::parse(&arguments.inputs, arguments)?;
+    if arguments.target == resolve::BuildTarget::WasmJs {
+        if arguments.is_incremental || listed.iter().any(|it| it.built().is_some()) {
+            return Err(String::from("error: wasm-js requires a one-shot build from source"));
+        }
+        if arguments.wasm_exports.is_empty() {
+            return Err(String::from("error: wasm-js needs at least one `--wasm-export`"));
+        }
+    }
     if arguments.is_incremental {
         return incremental::run(arguments, &listed, pool);
     }
@@ -84,6 +93,12 @@ fn build_listed<'a>(
         build.add_at_once(schedule, listed, pool, started, most_threads)?;
     }
     steps::check_versions(&build.versions)?;
+
+    if arguments.target == resolve::BuildTarget::WasmJs {
+        let bytes = wasm::emit(&build.wasm, &arguments.wasm_exports)?;
+        disk::write(arguments.output, &bytes)?;
+        return note_unproved();
+    }
 
     match config::of(arguments).generator() {
         Generator::Baseline => link(arguments, joined(&build.own), build, pool)?,
@@ -170,6 +185,7 @@ fn note_unproved() -> Result<(), String> {
 
 #[derive(Drop)]
 struct Build {
+    wasm: Vec<wasm::Source>,
     /// Those of the crates that are already built, and those of the sources.
     objects: Vec<stored::Input>,
     own: Vec<Object>,
@@ -216,6 +232,7 @@ impl Build {
     #[never_panics]
     fn new() -> Self {
         Build {
+            wasm: Vec::new(),
             objects: Vec::new(),
             own: Vec::new(),
             versions: Vec::new(),
@@ -238,7 +255,7 @@ impl Build {
         for it in listed {
             schedule.add(it);
             schedule = pool.work_off(schedule, STEPS_PER_CRATE);
-            self.keep_all(schedule.take_finished()?)?;
+            self.keep_all(schedule.take_finished(listed)?)?;
         }
         Ok(())
     }
@@ -263,7 +280,7 @@ impl Build {
             schedule.add(it);
         }
         schedule = pool.work_off(schedule, steps);
-        self.keep_all(schedule.take_finished()?)?;
+        self.keep_all(schedule.take_finished(listed)?)?;
         schedule.leave(pool);
         Ok(())
     }
@@ -279,6 +296,7 @@ impl Build {
     #[never_panics]
     fn keep(&mut self, compiled: Compiled) {
         match compiled {
+            Compiled::Wasm(source) => self.wasm.push(source),
             Compiled::Code(object) => self.own.push(object),
             Compiled::ToOptimize(bodies, wanted) => {
                 self.bodies.push(bodies);

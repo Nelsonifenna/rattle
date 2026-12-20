@@ -350,7 +350,6 @@ pub fn resolve_and_compute(
         if constants.is_empty() && wanted.is_empty() {
             return Ok((scope, members));
         }
-        session.require_native("constant evaluation")?;
 
         let mut round = Round::new(&session.passes.scratches, for_constants);
         round.reveal(&mut scope);

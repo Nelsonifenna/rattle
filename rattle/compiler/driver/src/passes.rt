@@ -524,6 +524,17 @@ fn check_declaration(
     if item.is_linked() {
         return Ok(());
     }
+    if scope.target == resolve::BuildTarget::WasmJs
+        && let ItemKind::Type(definition) = item.kind()
+        && definition.tag().is_none()
+        && !definition.discriminants().is_empty()
+        && let Some(values) = definition.all_discriminants(item.own_table())
+        && values
+            .iter()
+            .any(|&value| types::IntTy::I32.bits_of(value).is_none())
+    {
+        return Err(Failure::at_item(item.id(), Error::Lower(lower::Error::InvalidDiscriminant)));
+    }
     if let ItemKind::Trait(_) | ItemKind::Impl(_) | ItemKind::ThreadLocal(_) = item.kind()
         && let Err((at, error)) = traits::check_item(
             items,

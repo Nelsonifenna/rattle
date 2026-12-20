@@ -46,5 +46,5 @@ pub use imports::Loaded;
 pub use modules::{Change, LoadError, Module};
 pub use query::Key;
 pub use scratch::Scratches;
-pub use session::Session;
+pub use session::{Session, WasmDependency};
 pub use testing::{Test, Tests};

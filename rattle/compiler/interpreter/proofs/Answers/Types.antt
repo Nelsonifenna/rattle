@@ -169,6 +169,21 @@ types-impl-Types-a-layout-invariant_of-self known = record {
       stay_kept _ _ (grows known.layout-found.ensures.value) known.invariant_of-self.invariant;
 }
 
+pub types-impl-Types-a-layout-invariant_of-self-2 :
+    goal.types-impl-Types-a-layout-invariant_of-self-2-goal
+types-impl-Types-a-layout-invariant_of-self-2 known = record {
+  invariant =
+      stay_kept _ _ (grows known.layout-found.ensures.value) known.invariant_of-self.invariant;
+}
+
+pub types-impl-Types-a-layout-returns-in-Err-clause-grows :
+    goal.types-impl-Types-a-layout-returns-in-Err-clause-grows-goal
+types-impl-Types-a-layout-returns-in-Err-clause-grows known = bridge.but known.args.self.new (
+    simp known.end-self
+      (rw ((simp known.end-self at (bridge.beside known.args.self.new known.fields_of-self.is)).0)
+          (grows known.layout-found.ensures.value),
+        refl))
+
 pub types-impl-Types-a-layout-returns-clause-grows :
     goal.types-impl-Types-a-layout-returns-clause-grows-goal
 types-impl-Types-a-layout-returns-clause-grows known = bridge.but known.args.self.new (

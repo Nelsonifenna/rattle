@@ -30,7 +30,7 @@ pub denotation-context-impl-Context-concrete-returns :
 unfolding Holds
 denotation-context-impl-Context-concrete-returns known = λ knowledge suits.
     grind_qf only
-      (known.or_fault.ensures.value, known.resolve.ensures.known knowledge.nodes suits.0)
+      (known.or_fault.ensures.value, known.resolve_for.ensures.known knowledge.nodes suits.0)
 
 pub denotation-context-impl-Context-extend-loop-ty-preserved :
     goal.denotation-context-impl-Context-extend-loop-ty-preserved-goal

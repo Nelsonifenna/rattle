@@ -109,7 +109,7 @@ impl<'a> Scope<'a> {
         &mut self,
         types: &mut Inference,
         value: Expr<'a>,
-        ty: Scalar,
+        tag: Option<IntTy>,
     ) -> Outcome<Ty>
         requires { IsReady self.old types.old }
         ensures keeps { Continues self.old self.new types.old types.new }
@@ -118,9 +118,19 @@ impl<'a> Scope<'a> {
         self.inert = Inert::Here {
             has_stand_in: false,
         };
-        let outcome = self.number(types, value, ty);
+        let outcome = self.number(types, value, Scalar::Int(tag.unwrap_or(IntTy::Isize)));
         self.inert = Inert::InDeclared;
-        outcome
+        let number = outcome?;
+        if tag.is_none() && self.definitions.integer_type(IntTy::Isize) == IntTy::I32 {
+            if let Head::Number(bits) = types.head(number) {
+                if bits & 0x8000_0000 != 0 {
+                    return Ok(types.leaf(Head::Number(bits | 0xffff_ffff_0000_0000)));
+                }
+                return Ok(number);
+            }
+            self.definitions.computed.note_that_one_matters();
+        }
+        Ok(number)
     }
 
     pub(crate) fn ty(&mut self, types: &mut Inference, written: Type<'a>) -> Outcome<Ty>
@@ -283,7 +293,7 @@ impl<'a> Scope<'a> {
         ensures keeps { Continues self.old self.new types.old types.new }
         ensures has { IfOk result (Has types.new.table) }
     {
-        if let Some(bits) = plain_bits(value, ty) {
+        if let Some(bits) = plain_bits(self.definitions, value, ty) {
             return Ok(types.leaf(Head::Number(bits)));
         }
         self.computed_at(types, value.span(), form_of(value), ty)
@@ -695,7 +705,7 @@ fn end_of(span: Span) -> u32 {
 }
 
 /// A literal that plainly has the type, or its negation. These need no computing.
-fn plain_bits(value: Expr<'_>, ty: Scalar) -> Option<u64> {
+fn plain_bits(definitions: &crate::Definitions, value: Expr<'_>, ty: Scalar) -> Option<u64> {
     let (is_negative, operand) = match value.kind() {
         ExprKind::Unary {
             op: syntax::UnaryOp::Neg,
@@ -715,7 +725,7 @@ fn plain_bits(value: Expr<'_>, ty: Scalar) -> Option<u64> {
             },
             Scalar::Int(int),
         ) if suffix.is_empty() || primitive(suffix) == Some(ty) => u64::try_from(integer_bits(
-            int,
+            definitions.integer_type(int),
             is_negative,
             magnitude,
         )?).ok(),

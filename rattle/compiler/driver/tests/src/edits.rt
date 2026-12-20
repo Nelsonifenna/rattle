@@ -198,7 +198,138 @@ fn word_literals_must_fit_the_selected_target() {
 }
 
 #[test]
-fn wasm_checking_refuses_native_inputs_and_evaluation() {
+fn named_and_isolated_constants_use_the_selected_width() {
+    let (mut files, pool) = (Memory::new(), Pool::new(1));
+    let source = "#![targets(\"x86_64-linux\", \"wasm-js\")]
+        const fn width() -> usize { if !0usize == 0xffff_ffff { 4 } else { 8 } }
+        pub const BYTES: usize = width();
+        pub struct Block(pub [u8; width()]);
+        pub fn same(block: Block) -> [u8; BYTES] { block.0 }";
+    let native = BuildTarget::X64Linux;
+    for target in [native, BuildTarget::WasmJs, native] {
+        let mut session = Session::for_target(
+            target,
+            "std",
+            CompilationConfig::default(),
+            EffortConfig::default(),
+        );
+        let width = if target == native { 8 } else { 4 };
+        for length in [width, 12 - width, width] {
+            let text = format!("{source} pub fn take(b: Block) -> [u8; {length}] {{ b.0 }}");
+            files.insert(ROOT, text.as_bytes().to_vec());
+            session.load(&files, ROOT, &pool).expect("it loads");
+            let checked = session.check(&pool);
+            if length == width {
+                checked.expect("both constants use the target width");
+            } else {
+                let Err(errors) = checked else {
+                    panic!("accepted the other target's width");
+                };
+                assert!(matches!(
+                    errors.first().map(|it| it.error()),
+                    Some(driver::Error::Types(_))
+                ));
+            }
+        }
+        for changed in [7, 3, 7] {
+            let text = format!("{source}
+                pub static LIMIT: usize = {changed};
+                const fn limit() -> usize {{ LIMIT }}
+                pub const COUNT: usize = limit();
+                pub fn resized(b: [u8; COUNT]) -> [u8; {changed}] {{ b }}");
+            files.insert(ROOT, text.as_bytes().to_vec());
+            session.load(&files, ROOT, &pool).expect("it loads");
+            session
+                .check(&pool)
+                .expect("the new length reaches the signature");
+        }
+    }
+}
+
+#[test]
+fn discriminants_and_constant_arithmetic_fit_the_target() {
+    let (mut files, pool) = (Memory::new(), Pool::new(1));
+    let both = "#![targets(\"x86_64-linux\", \"wasm-js\")]";
+    let native = BuildTarget::X64Linux;
+    for target in [native, BuildTarget::WasmJs, native] {
+        let mut session = Session::for_target(
+            target,
+            "std",
+            CompilationConfig::default(),
+            EffortConfig::default(),
+        );
+        for item in [
+            "pub const N: usize = (4294967295 + 1) - 1;",
+            "pub const N: usize = 4294967296;",
+            "pub const N: isize = -2147483649;",
+            "pub const N: isize = 2147483648;",
+            "#[repr(usize)] pub enum Tag { A = 4294967295, B }",
+            "#[repr(isize)] pub enum Tag { A = 2147483647, B }",
+            "pub enum Tag { A = 2147483647, B }",
+        ] {
+            files.insert(ROOT, format!("{both} {item}").as_bytes().to_vec());
+            session.load(&files, ROOT, &pool).expect("it loads");
+            let checked = session.check(&pool);
+            if target == native {
+                checked.expect("it fits a 64-bit word");
+            } else {
+                assert!(checked.is_err(), "accepted {item}");
+                assert!(session.interface(&pool).is_err(), "published {item}");
+            }
+        }
+        let repeated = format!("{both} #[repr(isize)] pub enum Tag {{ A = -1, B = -1 }}");
+        files.insert(ROOT, repeated.as_bytes().to_vec());
+        session.load(&files, ROOT, &pool).expect("it loads");
+        assert!(session.check(&pool).is_err());
+        let source = format!("{both}
+            pub const LARGE: u64 = (4294967295 + 1) - 1;
+            pub const MAX: usize = 4294967295;
+            pub const MIN: isize = -2147483648;
+            const fn minus_one() -> isize {{ -1 }}
+            pub enum Implicit {{ A = minus_one(), B }}
+            #[repr(usize)] pub enum Unsigned {{ A = 1usize, B }}
+            #[repr(isize)] pub enum Signed {{ A = -1isize, B }}");
+        files.insert(ROOT, source.as_bytes().to_vec());
+        session.load(&files, ROOT, &pool).expect("it loads");
+        let mut count = 0;
+        for batch in session.check(&pool).expect("it recovers") {
+            for declaration in batch.declarations() {
+                let id = declaration.id();
+                let root = base::ItemId::root("std");
+                if let mir::Declaration::Type(it) = &declaration.item().get() {
+                    if id == root.child("Implicit") {
+                        let mut values = it.repr.discriminants.clone();
+                        assert_eq!(values.next(), Some(-1));
+                        assert_eq!(values.next(), Some(0));
+                        count += 1;
+                    }
+                    if id == root.child("Unsigned") {
+                        let tag = if target == native {
+                            mir::IntTy::U64
+                        } else {
+                            mir::IntTy::U32
+                        };
+                        assert_eq!(it.repr.tag, Some(tag));
+                        count += 1;
+                    }
+                    if id == root.child("Signed") {
+                        let tag = if target == native {
+                            mir::IntTy::I64
+                        } else {
+                            mir::IntTy::I32
+                        };
+                        assert_eq!(it.repr.tag, Some(tag));
+                        count += 1;
+                    }
+                }
+            }
+        }
+        assert_eq!(count, 3);
+    }
+}
+
+#[test]
+fn wasm_checking_refuses_native_inputs_and_unsupported_items() {
     let (mut files, pool) = (Memory::new(), Pool::new(1));
     let target = BuildTarget::WasmJs;
     let mut session = Session::for_target(
@@ -216,6 +347,7 @@ fn wasm_checking_refuses_native_inputs_and_evaluation() {
     ));
     let mut native = open(Mode::OneShot);
     native.load(&files, ROOT, &pool).expect("it loads");
+    assert!(native.wasm_dependency(&pool).is_err());
     session.set_interfaces(vec![native.interface(&pool).expect("native interface")]);
     let portable = "#![targets(\"wasm-js\")] pub fn f() {}";
     files.insert(ROOT, portable.as_bytes().to_vec());
@@ -227,19 +359,34 @@ fn wasm_checking_refuses_native_inputs_and_evaluation() {
     ));
     session.set_interfaces(Vec::new());
     assert!(session.check(&pool).is_ok());
-    for item in [
-        "pub const N: usize = 1;",
-        "const fn n() -> usize { 1 } pub const N: usize = n();",
-        "#[repr(usize)] pub enum Tag { A, B }",
-    ] {
-        files.insert(ROOT, format!("{portable} {item}").as_bytes().to_vec());
-        session.load(&files, ROOT, &pool).expect("it loads");
-        let errors = session.resolve(&pool).expect_err("requires target support");
-        assert!(matches!(
-            errors.first().map(|it| it.error()),
-            Some(driver::Error::UnavailableForTarget(BuildTarget::WasmJs, _))
-        ));
-    }
+    let mut core = Session::for_target(
+        target,
+        "core",
+        CompilationConfig::default(),
+        EffortConfig::default(),
+    );
+    core.set_may_be_library(true);
+    files.insert(
+        ROOT,
+        b"#![targets(\"wasm-js\")] #[lang = \"prelude\"] pub mod prelude {}".to_vec(),
+    );
+    core.load(&files, ROOT, &pool).expect("it loads");
+    let dependencies = [core.wasm_dependency(&pool).expect("source dependency")];
+    assert!(!native.set_wasm_dependencies(&dependencies));
+    assert!(session.set_wasm_dependencies(&dependencies));
+    assert!(session.check(&pool).is_ok());
+    session.set_interfaces(vec![dependencies[0].types().clone()]);
+    assert!(session.resolve(&pool).is_err());
+    assert!(session.set_wasm_dependencies(&dependencies));
+    assert!(session.check(&pool).is_ok());
+    let source = format!("{portable} #[thread_local] static N: usize = 1;");
+    files.insert(ROOT, source.as_bytes().to_vec());
+    session.load(&files, ROOT, &pool).expect("it loads");
+    let errors = session.resolve(&pool).expect_err("requires target support");
+    assert!(matches!(
+        errors.first().map(|it| it.error()),
+        Some(driver::Error::UnavailableForTarget(BuildTarget::WasmJs, _))
+    ));
 }
 
 #[test]

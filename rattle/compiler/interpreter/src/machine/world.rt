@@ -15,7 +15,7 @@ use crate::machine::view::{ThreadId, View};
 use crate::outcome::{Fault, Outcome, require};
 use crate::run::Options;
 use base::ItemId;
-use layout::Concrete;
+use layout::{Concrete, DataLayout};
 use std::collections::{HashMap, HashSet};
 use std::mem;
 
@@ -70,11 +70,11 @@ pub(crate) struct World {
 }
 
 impl World {
-    pub(crate) fn new(options: &Options) -> Self {
+    pub(crate) fn new(options: &Options, target: DataLayout) -> Self {
         World {
             me: 0,
             choices: Choices::new(options.seed, options.has_one_nan),
-            memory: Memory::new(options.limits.max_interpreted_block_bytes),
+            memory: Memory::new(options.limits.max_interpreted_block_bytes, target),
             history: History::new(),
             sleepers: Vec::new(),
             now: 0,
@@ -100,11 +100,9 @@ impl World {
     }
 
     /// A computed value mustn't depend on an address, which will differ at run time.
-    pub(crate) fn expose(&mut self, pointer: Pointer) -> Result<(), Fault> {
+    pub(crate) fn check_address(&self, pointer: Pointer) -> Result<(), Fault> {
         let is_hidden = self.is_computing && pointer.provenance != Provenance::None;
-        require(!is_hidden, Fault::PointerAsNumber)?;
-        self.memory.expose(pointer);
-        Ok(())
+        require(!is_hidden, Fault::PointerAsNumber)
     }
 
     /// Likewise for bytes that are read as numbers.
@@ -121,8 +119,10 @@ impl World {
     }
 
     /// As `check_numbers`, but it also allows the bytes of one whole pointer.
-    pub(crate) fn check_pointer(&self, bytes: &[Byte]) -> Result<(), Fault> {
-        if !self.is_computing || bytes.len() == 8 && read_provenance(bytes) != Provenance::None {
+    pub(crate) fn check_pointer(&self, bytes: &[Byte], width: usize) -> Result<(), Fault> {
+        if !self.is_computing
+            || bytes.len() == width && read_provenance(bytes) != Provenance::None
+        {
             return Ok(());
         }
         self.check_numbers(bytes)
@@ -261,6 +261,10 @@ impl World {
 
     /// With no arguments and no environment, there are no bytes and two nulls. See `Inputs.antt`.
     pub(crate) fn add_empty_inputs(&mut self) -> Result<(), Outcome> {
+        let target = self.memory.target;
+        if matches!(target, DataLayout::Wasm32) {
+            return Err(Outcome::Faulted(Fault::InvalidOperands));
+        }
         self.add_static(ItemId::input_bytes(), 0, 1)?;
         let bytes = self.find_static(ItemId::input_bytes())?;
 
@@ -272,9 +276,9 @@ impl World {
         self.add_static(ItemId::input_bounds(), 48, 8)?;
         let bounds = self.find_static(ItemId::input_bounds())?;
         for (first, second) in [(0, 24), (8, 32), (16, 40)] {
-            for (at, it) in [(first, bytes), (second, nulls.offset_by(first)?)] {
+            for (at, it) in [(first, bytes), (second, nulls.offset_by(first, target)?)] {
                 let word = number_bytes(8, it.address as u128, it.provenance);
-                self.store(bounds.offset_by(at)?, 8, &word)?;
+                self.store(bounds.offset_by(at, target)?, 8, &word)?;
             }
         }
         self.memory.make_read_only(bounds.block()?);

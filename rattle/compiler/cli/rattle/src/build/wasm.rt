@@ -1,0 +1,335 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//! A source build's reachable integer functions, in WebAssembly binary format.
+
+use base::ItemId;
+use codegen::{Named, Unit};
+use driver::Session;
+use mir::{
+    BinaryOp, Entry, Function, FunctionRef, IntTy, Mode, Operand, PackedFunction, Rvalue,
+    Statement, Ty, UnaryOp,
+};
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+use types::ItemKind;
+
+#[derive(Drop)]
+pub struct Source {
+    units: Vec<Arc<Unit>>,
+    public: Vec<(String, ItemId)>,
+    forbidden: Vec<ItemId>,
+}
+
+#[never_panics]
+pub fn source(session: &Session, name: &str, units: Vec<Arc<Unit>>) -> Source {
+    let mut public = Vec::new();
+    let mut forbidden = Vec::new();
+    let root = ItemId::root(name);
+    for item in session.items().added() {
+        if let ItemKind::Function(function) = item.kind() {
+            if function.is_foreign() || function.is_asm() {
+                forbidden.push(item.id());
+            }
+            if item.is_public() && root.child(item.name()) == item.id() {
+                public.push((String::from(item.name()), item.id()));
+            }
+        }
+    }
+    Source {
+        units,
+        public,
+        forbidden,
+    }
+}
+
+#[never_panics]
+fn exported(sources: &[Source], name: &str) -> Result<ItemId, String> {
+    let mut found = None;
+    for source in sources {
+        for (candidate, id) in &source.public {
+            if candidate.as_str() == name {
+                if found.is_some() {
+                    return Err(format!("error: ambiguous Wasm export `{name}`"));
+                }
+                found = Some(*id);
+            }
+        }
+    }
+    found.ok_or_else(|| format!("error: no public root function named `{name}` for Wasm export"))
+}
+
+#[derive(Drop)]
+struct Reachable {
+    numbers: HashMap<ItemId, usize>,
+    order: Vec<ItemId>,
+}
+
+impl Reachable {
+    #[never_panics]
+    fn include(&mut self, id: ItemId) -> usize {
+        if let Some(&index) = self.numbers.get(&id) {
+            return index;
+        }
+        let index = self.order.len();
+        self.order.push(id);
+        self.numbers.insert(id, index);
+        index
+    }
+}
+
+#[never_panics]
+pub fn emit(sources: &[Source], names: &[&str]) -> Result<Vec<u8>, String> {
+    let mut functions: HashMap<ItemId, &Named<PackedFunction>> = HashMap::new();
+    let mut forbidden = HashSet::new();
+    for source in sources {
+        for &id in &source.forbidden {
+            forbidden.insert(id);
+        }
+        for unit in &source.units {
+            for function in unit.functions() {
+                if functions.insert(function.id(), function).is_some() {
+                    return Err(
+                        format!("error: duplicate MIR function `{}`", function.name().as_str()),
+                    );
+                }
+            }
+        }
+    }
+
+    let mut next = Reachable {
+        numbers: HashMap::new(),
+        order: Vec::new(),
+    };
+    let mut exports = Vec::new();
+    for &name in names {
+        let id = exported(sources, name)?;
+        if next.numbers.contains_key(&id) {
+            return Err(format!("error: duplicate Wasm export `{name}`"));
+        }
+        unsigned(&mut exports, name.len())?;
+        exports.extend_from_slice(name.as_bytes());
+        exports.push(0);
+        unsigned(&mut exports, next.include(id))?;
+    }
+
+    let (mut signatures, mut indices, mut code) = (Vec::new(), Vec::new(), Vec::new());
+    let mut index = 0usize;
+    while let Some(&id) = next.order.get(index) {
+        let Some(function) = functions.get(&id) else {
+            return Err(String::from("error: Wasm export reaches a foreign or missing function"));
+        };
+        let name = function.name().as_str();
+        if forbidden.contains(&id) {
+            return Err(format!("error: wasm-js can't call foreign or assembly function `{name}`"));
+        }
+        let body = encode(function.item().get(), &mut signatures, &mut next).map_err(
+            |why| format!("error: wasm-js can't compile `{name}`: {why}"),
+        )?;
+        unsigned(&mut indices, index)?;
+        bytes(&mut code, &body)?;
+        index = index.saturating_add(1);
+    }
+    let mut module = vec![0, 97, 115, 109, 1, 0, 0, 0];
+    section(&mut module, 1, index, signatures)?;
+    section(&mut module, 3, index, indices)?;
+    section(&mut module, 7, names.len(), exports)?;
+    section(&mut module, 10, index, code)?;
+    Ok(module)
+}
+
+#[never_panics]
+fn section(
+    module: &mut Vec<u8>,
+    tag: u8,
+    count: usize,
+    mut entries: Vec<u8>,
+) -> Result<(), String> {
+    let mut payload = Vec::new();
+    unsigned(&mut payload, count)?;
+    payload.append(&mut entries);
+    module.push(tag);
+    bytes(module, &payload)
+}
+
+#[never_panics]
+fn bytes(out: &mut Vec<u8>, contents: &[u8]) -> Result<(), String> {
+    unsigned(out, contents.len())?;
+    out.extend_from_slice(contents);
+    Ok(())
+}
+
+#[never_panics]
+fn unsigned(out: &mut Vec<u8>, mut number: usize) -> Result<(), String> {
+    if number > u32::MAX as usize {
+        return Err(String::from("Wasm index or length exceeds 32 bits"));
+    }
+    while number >= 128 {
+        out.push((number % 128) as u8 | 128);
+        number /= 128;
+    }
+    out.push(number as u8);
+    Ok(())
+}
+
+#[never_panics]
+fn integer(ty: Ty) -> bool {
+    matches!(ty, Ty::Int(IntTy::U32 | IntTy::I32) | Ty::Usize | Ty::Isize)
+}
+
+#[never_panics]
+fn encode(
+    function: Function<'_>,
+    signatures: &mut Vec<u8>,
+    next: &mut Reachable,
+) -> Result<Vec<u8>, String> {
+    if function.generics.parameter_count != 0 || !matches!(function.entry, Entry::Start) {
+        return Err(String::from("only non-generic functions with a normal entry are supported"));
+    }
+    signatures.push(0x60);
+    unsigned(signatures, function.parameters.len())?;
+    let mut locals = Vec::new();
+    for ty in function.parameters {
+        if !integer(ty) {
+            return Err(format!("unsupported parameter {ty:?}"));
+        }
+        locals.push(Some(locals.len()));
+        signatures.push(0x7f);
+    }
+    if !integer(function.result) {
+        return Err(format!("unsupported result {:?}", function.result));
+    }
+    signatures.extend_from_slice(&[1, 0x7f]);
+    let parameters = locals.len();
+    let mut scratch = parameters;
+    for ty in function.variables {
+        if integer(ty) || matches!(ty, Ty::Bool | Ty::Unit) {
+            locals.push(Some(scratch));
+            scratch = scratch.saturating_add(1);
+        } else {
+            locals.push(None);
+        }
+    }
+    let mut out = vec![2u8];
+    unsigned(&mut out, scratch.saturating_sub(parameters))?;
+    out.extend_from_slice(&[0x7f, 1, 0x7e]);
+    for statement in function.body {
+        match statement {
+            Statement::Assign(local, value) => {
+                expression(&mut out, value, &locals, scratch)?;
+                out.push(0x21);
+                local_index(&mut out, &locals, local)?;
+            }
+            Statement::Call(local, FunctionRef::Function(id, terms), arguments)
+                if terms.len() == 0 => {
+                for argument in arguments {
+                    operand(&mut out, &locals, argument)?;
+                }
+                out.push(0x10);
+                unsigned(&mut out, next.include(id))?;
+                out.push(0x21);
+                local_index(&mut out, &locals, local)?;
+            }
+            Statement::Return(value) => {
+                operand(&mut out, &locals, value)?;
+                out.push(0x0f);
+            }
+            Statement::Unreachable | Statement::Abort(_) => out.push(0),
+            Statement::WithStorage(..) | Statement::Store(..) => return Err(String::from(
+                "memory access",
+            )),
+            Statement::Call(..) => return Err(String::from("indirect or generic call")),
+            _ => return Err(String::from("unsupported control flow or statement")),
+        }
+    }
+    out.extend_from_slice(&[0, 0x0b]);
+    Ok(out)
+}
+
+#[never_panics]
+fn local_index(out: &mut Vec<u8>, locals: &[Option<usize>], local: u32) -> Result<(), String> {
+    match locals.get(local as usize) {
+        Some(Some(index)) => unsigned(out, *index),
+        _ => Err(format!("unsupported local {local}")),
+    }
+}
+
+#[never_panics]
+fn operand(out: &mut Vec<u8>, locals: &[Option<usize>], value: Operand) -> Result<(), String> {
+    match value {
+        Operand::Copy(local) => {
+            out.push(0x20);
+            local_index(out, locals, local)?;
+        }
+        Operand::Constant(ty, bits)
+            if bits <= u32::MAX as u64 && (integer(ty) || matches!(ty, Ty::Bool | Ty::Unit)) => {
+            out.push(0x41);
+            let mut signed = i32::from_le_bytes((bits as u32).to_le_bytes());
+            while !(-64..=63).contains(&signed) {
+                out.push((signed & 127) as u8 | 128);
+                signed >>= 7;
+            }
+            out.push((signed & 127) as u8);
+        }
+        _ => return Err(format!("unsupported operand {value:?}")),
+    }
+    Ok(())
+}
+
+#[never_panics]
+fn expression(
+    out: &mut Vec<u8>,
+    value: Rvalue<'_>,
+    locals: &[Option<usize>],
+    scratch: usize,
+) -> Result<(), String> {
+    match value {
+        Rvalue::Operand(it) => operand(out, locals, it)?,
+        Rvalue::Unary(UnaryOp::Not, ty, it) if integer(ty) => {
+            operand(out, locals, it)?;
+            out.extend_from_slice(&[0x41, 0x7f, 0x73]);
+        }
+        Rvalue::Binary(op, ty, left, right) if integer(ty) => {
+            let extend = if matches!(ty, Ty::Int(IntTy::I32) | Ty::Isize) {
+                0xac
+            } else {
+                0xad
+            };
+            let checked =
+                matches!(op, BinaryOp::Add(Mode::Strict) | BinaryOp::Sub(Mode::Strict) | BinaryOp::Mul(Mode::Strict));
+            operand(out, locals, left)?;
+            if checked {
+                out.push(extend);
+            }
+            operand(out, locals, right)?;
+            let opcode = match op {
+                BinaryOp::Add(Mode::Strict) => 0x7c,
+                BinaryOp::Sub(Mode::Strict) => 0x7d,
+                BinaryOp::Mul(Mode::Strict) => 0x7e,
+                BinaryOp::Add(Mode::Wrapping) => 0x6a,
+                BinaryOp::Sub(Mode::Wrapping) => 0x6b,
+                BinaryOp::Mul(Mode::Wrapping) => 0x6c,
+                BinaryOp::BitAnd => 0x71,
+                BinaryOp::BitOr => 0x72,
+                BinaryOp::BitXor => 0x73,
+                _ => return Err(format!("unsupported operation {op:?}")),
+            };
+            if checked {
+                out.extend_from_slice(&[extend, opcode, 0x22]);
+                unsigned(out, scratch)?;
+                out.extend_from_slice(&[0xa7, extend, 0x20]);
+                unsigned(out, scratch)?;
+                out.extend_from_slice(&[0x52, 0x04, 0x40, 0, 0x0b, 0x20]);
+                unsigned(out, scratch)?;
+                out.push(0xa7);
+            } else {
+                out.push(opcode);
+            }
+        }
+        Rvalue::Load(_) | Rvalue::AddressOf(_) | Rvalue::StaticPointer(_) => return Err(
+            String::from("memory access"),
+        ),
+        _ => return Err(String::from("unsupported expression")),
+    }
+    Ok(())
+}

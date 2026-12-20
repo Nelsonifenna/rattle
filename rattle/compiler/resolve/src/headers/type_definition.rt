@@ -33,7 +33,7 @@ use syntax::{Bound, FieldKind, Fields, ItemKind as Written};
 use types::proved::Inference;
 use types::{
     Definition, DropUse, Field, Form, Generics, Head, IntTy, Interner, Item, ItemKind, LangItem,
-    Origin, ProofView, Scalar, Ty, Variance, Variant, Visibility,
+    Origin, ProofView, Ty, Variance, Variant, Visibility,
 };
 
 /// The type with its parameters and no variants, which is enough to mention it.
@@ -153,7 +153,7 @@ pub(crate) fn type_with_fields<'a>(
     )?;
 
     let (table, mut it) = with_bounds(builder, types, entry, &written, &keys)?;
-    it.set_discriminants(tag, discriminants);
+    it.set_discriminants(tag.map(|ty| definitions.integer_type(ty)), discriminants);
     let whole = finish_type(definitions.items(), entry, table, generics, it)?;
     Ok(with_stage(whole, item.stage() != 0, item.stage()))
 }
@@ -609,9 +609,7 @@ impl<'a> Variants<'a> {
         let Some(value) = written else {
             return Ok(());
         };
-        let number = self
-            .scope
-            .discriminant(types, value, Scalar::Int(tag.unwrap_or(IntTy::Isize)))?;
+        let number = self.scope.discriminant(types, value, tag)?;
         all.push((
             checked::to_u32(index),
             intern(types, number, &mut self.table),

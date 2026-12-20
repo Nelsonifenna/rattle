@@ -3,8 +3,10 @@
 
 //! The bits of numbers, and of the constants that are inlined.
 
+ghost { from Rattle.resolve.specs.Terms use integer_type };
+
 use crate::attributes::integer_in;
-use crate::{Definitions, nearest_float};
+use crate::{BuildTarget, Definitions, nearest_float};
 use stack::{Machine, Step};
 use std::collections::HashMap;
 use std::sync::atomic::AtomicBool;
@@ -15,6 +17,7 @@ use types::{FloatTy, Head, IntTy, Scalar};
 /// The numbers in headers that have to be computed.
 #[derive(Drop)]
 pub(crate) struct Computed {
+    pub(crate) target: Option<BuildTarget>,
     /// While headers resolve, the value that an earlier round found for each `Head::Uncomputed`.
     pub(crate) values: Option<HashMap<Head, u64>>,
     /// It is set once the value of a stand-in could decide more than its own entry.
@@ -24,6 +27,7 @@ pub(crate) struct Computed {
 impl Computed {
     pub(crate) fn new() -> Self {
         Computed {
+            target: None,
             values: None,
             matters: AtomicBool::new(false),
         }
@@ -35,7 +39,26 @@ impl Computed {
     }
 }
 
+impl BuildTarget {
+    pub fn integer_type(self, ty: IntTy) -> IntTy
+        ensures { result ≡ integer_type self ty }
+    {
+        match (self, ty) {
+            (BuildTarget::WasmJs, IntTy::Usize) => IntTy::U32,
+            (BuildTarget::WasmJs, IntTy::Isize) => IntTy::I32,
+            _ => ty,
+        }
+    }
+}
+
 impl Definitions {
+    pub(crate) fn integer_type(&self, ty: IntTy) -> IntTy {
+        match self.computed.target {
+            Some(target) => target.integer_type(ty),
+            None => ty,
+        }
+    }
+
     /// Whether resolving again with the numbers would only put each in its stand-in's place.
     pub fn has_only_inert_stand_ins(&self) -> bool {
         !self.computed.matters.load(Relaxed) && !self.is_library()
@@ -44,10 +67,21 @@ impl Definitions {
 
 /// The bits of a literal, or of integer arithmetic on literals in which every step fits. It doesn't
 /// check types, since the constant's body is checked as a function's is.
-pub(crate) fn constant_bits(ty: Scalar, value: Expr<'_>) -> Option<u128> {
+pub(crate) fn constant_bits(
+    definitions: &Definitions,
+    ty: Scalar,
+    value: Expr<'_>,
+) -> Option<u128> {
     match (ty, value.kind()) {
-        (Scalar::Int(int), ExprKind::Literal(_)) => integer_bits(int, false, magnitude_in(value)?),
-        (Scalar::Int(int), _) => exact_bits(int, evaluate_for_any_target(int, value)?),
+        (Scalar::Int(int), ExprKind::Literal(_)) => integer_bits(
+            definitions.integer_type(int),
+            false,
+            magnitude_in(value)?,
+        ),
+        (Scalar::Int(int), _) => {
+            let int = definitions.integer_type(int);
+            exact_bits(int, evaluate_for_any_target(int, value)?)
+        }
         (
             Scalar::Float(format),
             ExprKind::Unary {
