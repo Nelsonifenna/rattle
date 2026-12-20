@@ -7,6 +7,24 @@ bazel build //examples/zlib:programs --define=variant=faster  # or lean-zip, or 
 echo hello | bazel-bin/examples/zlib/compress/compress | bazel-bin/examples/zlib/decompress/decompress
 ```
 
+## Compute the compression bound with `wasm-js`
+
+From `rattle/`, use the [built compiler](../../README.md#building-from-source) and Node.js 22 to compute the output space needed for 65,535 input bytes:
+
+```sh
+build/rattle build --unproved --target wasm-js --crate-name zip \
+    --wasm-export compress_bound --output build/bound.wasm zip=examples/zlib/zip/src/wasm.rt
+node --input-type=module -e '
+    import { readFileSync } from "node:fs";
+    const { instance } = await WebAssembly.instantiate(readFileSync("build/bound.wasm"));
+    console.log(instance.exports.compress_bound(65535) >>> 0);
+'
+```
+
+This prints `65551`, the buffer capacity to reserve. The compressed stream can be shorter. Before calling Wasm, check that the input length is an integer from `0` through `2147483647`. Use `>>> 0` to read the result as an unsigned 32-bit byte count.
+
+This experimental, unproved module exports only `compress_bound`. It shares the [size calculation](zip/src/bound.rt) with the native codec. The browser example below uses the stage-0 compiler for compression and decompression.
+
 ## Run lean-zip in a browser
 
 The [browser example](browser/index.html) compiles the Rattle encoder and decoder to a single WebAssembly module. This experimental build is **unproved**. The x86 theorem below does not cover it.

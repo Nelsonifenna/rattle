@@ -7,8 +7,8 @@ use base::ItemId;
 use codegen::{Named, Unit};
 use driver::Session;
 use mir::{
-    BinaryOp, Entry, Function, FunctionRef, IntTy, Mode, Operand, PackedFunction, Rvalue,
-    Statement, Ty, UnaryOp,
+    Arm, BinaryOp, Body, Entry, Function, FunctionRef, IntTy, List, Mode, Operand, PackedFunction,
+    Rvalue, Statement, Ty, UnaryOp, Walk,
 };
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -123,9 +123,13 @@ pub fn emit(sources: &[Source], names: &[&str]) -> Result<Vec<u8>, String> {
         if forbidden.contains(&id) {
             return Err(format!("error: wasm-js can't call foreign or assembly function `{name}`"));
         }
-        let body = encode(function.item().get(), &mut signatures, &mut next).map_err(
-            |why| format!("error: wasm-js can't compile `{name}`: {why}"),
-        )?;
+        let body = encode(
+            function.item().get(),
+            index < names.len(),
+            &mut signatures,
+            &mut next,
+        )
+        .map_err(|why| format!("error: wasm-js can't compile `{name}`: {why}"))?;
         unsigned(&mut indices, index)?;
         bytes(&mut code, &body)?;
         index = index.saturating_add(1);
@@ -178,8 +182,120 @@ fn integer(ty: Ty) -> bool {
 }
 
 #[never_panics]
+fn scalar(ty: Ty, exported: bool) -> bool {
+    integer(ty) || (!exported && matches!(ty, Ty::Bool | Ty::Unit))
+}
+
+type Initialized = Option<Vec<bool>>;
+
+#[never_panics]
+fn merge(join: &mut Initialized, path: &Initialized) {
+    let Some(incoming) = path else {
+        return;
+    };
+    match join {
+        None => *join = Some(incoming.clone()),
+        Some(common) => {
+            for (ready, &also) in common.iter_mut().zip(incoming.iter()) {
+                *ready = *ready && also;
+            }
+        }
+    }
+}
+
+#[derive(Drop)]
+struct Locals {
+    indices: Vec<Option<usize>>,
+    initialized: Initialized,
+}
+
+impl Locals {
+    #[never_panics]
+    fn index(&self, local: u32) -> Result<usize, String> {
+        match self.indices.get(local as usize) {
+            Some(Some(index)) => Ok(*index),
+            _ => Err(format!("unsupported local {local}")),
+        }
+    }
+
+    #[never_panics]
+    fn assign(&mut self, out: &mut Vec<u8>, local: u32) -> Result<(), String> {
+        let index = self.index(local)?;
+        if let Some(ready) = &mut self.initialized {
+            let Some(slot) = ready.get_mut(index) else {
+                return Err(format!("missing local {local}"));
+            };
+            *slot = true;
+        }
+        out.push(0x21);
+        unsigned(out, index)
+    }
+}
+
+#[derive(Drop)]
+enum Destination {
+    Block(usize, Initialized),
+    Loop(usize),
+}
+
+#[derive(Drop)]
+enum Frame<'a> {
+    Destination,
+    Then(Body<'a>, Initialized),
+    Else(Initialized),
+    Case(Switch<'a>),
+    Default(Initialized),
+}
+
+#[derive(Drop)]
+struct Switch<'a> {
+    arms: List<'a, Arm<'a>>,
+    otherwise: Body<'a>,
+    entry: Initialized,
+    joined: Initialized,
+}
+
+impl<'a> Switch<'a> {
+    #[never_panics]
+    fn next_arm(
+        mut self,
+        walk: &mut Walk<'a, Frame<'a>>,
+        out: &mut Vec<u8>,
+        selector: usize,
+        depth: &mut usize,
+    ) -> Result<(), String> {
+        let Some(arm) = self.arms.next() else {
+            walk.enter(self.otherwise, Frame::Default(self.joined));
+            return Ok(());
+        };
+        let mut first = true;
+        for key in arm.keys {
+            if key > u32::MAX as u128 {
+                return Err(String::from("switch key exceeds 32 bits"));
+            }
+            out.push(0x20);
+            unsigned(out, selector)?;
+            constant(out, key as u32);
+            out.push(0x46);
+            if !first {
+                out.push(0x72);
+            }
+            first = false;
+        }
+        if first {
+            constant(out, 0);
+        }
+        out.extend_from_slice(&[0x04, 0x40]);
+        *depth = depth.saturating_add(1);
+        walk.enter(arm.body, Frame::Case(self));
+        Ok(())
+    }
+}
+
+#[never_panics]
 fn encode(
     function: Function<'_>,
+    exported: bool,
     signatures: &mut Vec<u8>,
     next: &mut Reachable,
 ) -> Result<Vec<u8>, String> {
@@ -188,37 +304,84 @@ fn encode(
     }
     signatures.push(0x60);
     unsigned(signatures, function.parameters.len())?;
-    let mut locals = Vec::new();
+    let mut indices = Vec::new();
     for ty in function.parameters {
-        if !integer(ty) {
+        if !scalar(ty, exported) {
             return Err(format!("unsupported parameter {ty:?}"));
         }
-        locals.push(Some(locals.len()));
+        indices.push(Some(indices.len()));
         signatures.push(0x7f);
     }
-    if !integer(function.result) {
+    if !scalar(function.result, exported) {
         return Err(format!("unsupported result {:?}", function.result));
     }
     signatures.extend_from_slice(&[1, 0x7f]);
-    let parameters = locals.len();
-    let mut scratch = parameters;
+    let parameters = indices.len();
+    let mut initialized = vec![true; parameters];
     for ty in function.variables {
-        if integer(ty) || matches!(ty, Ty::Bool | Ty::Unit) {
-            locals.push(Some(scratch));
-            scratch = scratch.saturating_add(1);
+        if scalar(ty, false) {
+            indices.push(Some(initialized.len()));
+            initialized.push(false);
         } else {
-            locals.push(None);
+            indices.push(None);
         }
     }
+    let selector = initialized.len();
+    let scratch = selector.saturating_add(1);
+    let mut locals = Locals {
+        indices,
+        initialized: Some(initialized),
+    };
     let mut out = vec![2u8];
     unsigned(&mut out, scratch.saturating_sub(parameters))?;
     out.extend_from_slice(&[0x7f, 1, 0x7e]);
-    for statement in function.body {
+    let mut walk = Walk::new(function.body);
+    let mut destinations = Vec::new();
+    let mut depth = 0usize;
+    loop {
+        let Some(statement) = walk.next() else {
+            let Some(frame) = walk.leave() else {
+                break;
+            };
+            match frame {
+                Frame::Destination => match destinations.pop() {
+                    Some(Destination::Block(_, incoming)) => merge(
+                        &mut locals.initialized,
+                        &incoming,
+                    ),
+                    Some(Destination::Loop(_)) => {
+                        out.extend_from_slice(&[0x0c, 0]);
+                        locals.initialized = None;
+                    }
+                    None => return Err(String::from("missing MIR destination")),
+                },
+                Frame::Then(otherwise, entry) => {
+                    out.push(0x05);
+                    let yes = std::mem::replace(&mut locals.initialized, entry);
+                    walk.enter(otherwise, Frame::Else(yes));
+                    continue;
+                }
+                Frame::Case(mut switch) => {
+                    out.extend_from_slice(&[0x0c, 1, 0x0b]);
+                    depth = depth.saturating_sub(1);
+                    merge(&mut switch.joined, &locals.initialized);
+                    locals.initialized = switch.entry.clone();
+                    switch.next_arm(&mut walk, &mut out, selector, &mut depth)?;
+                    continue;
+                }
+                Frame::Else(other) | Frame::Default(other) => merge(
+                    &mut locals.initialized,
+                    &other,
+                ),
+            }
+            out.push(0x0b);
+            depth = depth.saturating_sub(1);
+            continue;
+        };
         match statement {
             Statement::Assign(local, value) => {
                 expression(&mut out, value, &locals, scratch)?;
-                out.push(0x21);
-                local_index(&mut out, &locals, local)?;
+                locals.assign(&mut out, local)?;
             }
             Statement::Call(local, FunctionRef::Function(id, terms), arguments)
                 if terms.len() == 0 => {
@@ -227,14 +390,72 @@ fn encode(
                 }
                 out.push(0x10);
                 unsigned(&mut out, next.include(id))?;
+                locals.assign(&mut out, local)?;
+            }
+            Statement::Cond(condition, yes, no) => {
+                operand(&mut out, &locals, condition)?;
+                out.extend_from_slice(&[0x04, 0x40]);
+                depth = depth.saturating_add(1);
+                walk.enter(yes, Frame::Then(no, locals.initialized.clone()));
+            }
+            Statement::Switch(value, arms, otherwise) => {
+                operand(&mut out, &locals, value)?;
                 out.push(0x21);
-                local_index(&mut out, &locals, local)?;
+                unsigned(&mut out, selector)?;
+                out.extend_from_slice(&[0x02, 0x40]);
+                depth = depth.saturating_add(1);
+                let switch = Switch {
+                    arms,
+                    otherwise,
+                    entry: locals.initialized.clone(),
+                    joined: None,
+                };
+                switch.next_arm(&mut walk, &mut out, selector, &mut depth)?;
+            }
+            Statement::Block(body) => {
+                out.extend_from_slice(&[0x02, 0x40]);
+                depth = depth.saturating_add(1);
+                destinations.push(Destination::Block(depth, None));
+                walk.enter(body, Frame::Destination);
+            }
+            Statement::Loop(body) => {
+                out.extend_from_slice(&[0x03, 0x40]);
+                depth = depth.saturating_add(1);
+                destinations.push(Destination::Loop(depth));
+                walk.enter(body, Frame::Destination);
+            }
+            Statement::Exit(n) => {
+                let Some(index) = destinations
+                    .len()
+                    .checked_sub((n as usize).saturating_add(1))
+                else {
+                    return Err(format!("no enclosing block or loop for exit {n}"));
+                };
+                let label = match destinations.get_mut(index) {
+                    Some(Destination::Block(height, incoming)) => {
+                        merge(incoming, &locals.initialized);
+                        *height
+                    }
+                    Some(Destination::Loop(height)) => *height,
+                    None => return Err(String::from("missing MIR destination")),
+                };
+                let Some(distance) = depth.checked_sub(label) else {
+                    return Err(String::from("missing Wasm branch label"));
+                };
+                out.push(0x0c);
+                unsigned(&mut out, distance)?;
+                locals.initialized = None;
             }
             Statement::Return(value) => {
                 operand(&mut out, &locals, value)?;
                 out.push(0x0f);
+                locals.initialized = None;
             }
-            Statement::Unreachable | Statement::Abort(_) => out.push(0),
+            Statement::Label(_) => {}
+            Statement::Unreachable | Statement::Abort(_) => {
+                out.push(0);
+                locals.initialized = None;
+            }
             Statement::WithStorage(..) | Statement::Store(..) => return Err(String::from(
                 "memory access",
             )),
@@ -242,34 +463,39 @@ fn encode(
             _ => return Err(String::from("unsupported control flow or statement")),
         }
     }
+    if locals.initialized.is_some() {
+        return Err(String::from("function can fall through without returning"));
+    }
     out.extend_from_slice(&[0, 0x0b]);
     Ok(out)
 }
 
 #[never_panics]
-fn local_index(out: &mut Vec<u8>, locals: &[Option<usize>], local: u32) -> Result<(), String> {
-    match locals.get(local as usize) {
-        Some(Some(index)) => unsigned(out, *index),
-        _ => Err(format!("unsupported local {local}")),
+fn constant(out: &mut Vec<u8>, bits: u32) {
+    out.push(0x41);
+    let mut signed = i32::from_le_bytes(bits.to_le_bytes());
+    while !(-64..=63).contains(&signed) {
+        out.push((signed & 127) as u8 | 128);
+        signed >>= 7;
     }
+    out.push((signed & 127) as u8);
 }
 
 #[never_panics]
-fn operand(out: &mut Vec<u8>, locals: &[Option<usize>], value: Operand) -> Result<(), String> {
+fn operand(out: &mut Vec<u8>, locals: &Locals, value: Operand) -> Result<(), String> {
     match value {
         Operand::Copy(local) => {
-            out.push(0x20);
-            local_index(out, locals, local)?;
-        }
-        Operand::Constant(ty, bits)
-            if bits <= u32::MAX as u64 && (integer(ty) || matches!(ty, Ty::Bool | Ty::Unit)) => {
-            out.push(0x41);
-            let mut signed = i32::from_le_bytes((bits as u32).to_le_bytes());
-            while !(-64..=63).contains(&signed) {
-                out.push((signed & 127) as u8 | 128);
-                signed >>= 7;
+            let index = locals.index(local)?;
+            if let Some(ready) = &locals.initialized {
+                if !matches!(ready.get(index), Some(true)) {
+                    return Err(format!("read of uninitialized local {local}"));
+                }
             }
-            out.push((signed & 127) as u8);
+            out.push(0x20);
+            unsigned(out, index)?;
+        }
+        Operand::Constant(ty, bits) if bits <= u32::MAX as u64 && scalar(ty, false) => {
+            constant(out, bits as u32);
         }
         _ => return Err(format!("unsupported operand {value:?}")),
     }
@@ -280,21 +506,22 @@ fn operand(out: &mut Vec<u8>, locals: &[Option<usize>], value: Operand) -> Resul
 fn expression(
     out: &mut Vec<u8>,
     value: Rvalue<'_>,
-    locals: &[Option<usize>],
+    locals: &Locals,
     scratch: usize,
 ) -> Result<(), String> {
     match value {
         Rvalue::Operand(it) => operand(out, locals, it)?,
+        Rvalue::Unary(UnaryOp::Not, Ty::Bool, it) => {
+            operand(out, locals, it)?;
+            out.push(0x45);
+        }
         Rvalue::Unary(UnaryOp::Not, ty, it) if integer(ty) => {
             operand(out, locals, it)?;
             out.extend_from_slice(&[0x41, 0x7f, 0x73]);
         }
-        Rvalue::Binary(op, ty, left, right) if integer(ty) => {
-            let extend = if matches!(ty, Ty::Int(IntTy::I32) | Ty::Isize) {
-                0xac
-            } else {
-                0xad
-            };
+        Rvalue::Binary(op, ty, left, right) if integer(ty) || matches!(ty, Ty::Bool) => {
+            let signed = matches!(ty, Ty::Int(IntTy::I32) | Ty::Isize);
+            let extend = if signed { 0xac } else { 0xad };
             let checked =
                 matches!(op, BinaryOp::Add(Mode::Strict) | BinaryOp::Sub(Mode::Strict) | BinaryOp::Mul(Mode::Strict));
             operand(out, locals, left)?;
@@ -309,9 +536,16 @@ fn expression(
                 BinaryOp::Add(Mode::Wrapping) => 0x6a,
                 BinaryOp::Sub(Mode::Wrapping) => 0x6b,
                 BinaryOp::Mul(Mode::Wrapping) => 0x6c,
+                BinaryOp::Div(Mode::Strict) => if signed { 0x6d } else { 0x6e },
                 BinaryOp::BitAnd => 0x71,
                 BinaryOp::BitOr => 0x72,
                 BinaryOp::BitXor => 0x73,
+                BinaryOp::Eq => 0x46,
+                BinaryOp::Ne => 0x47,
+                BinaryOp::Lt => if signed { 0x48 } else { 0x49 },
+                BinaryOp::Gt => if signed { 0x4a } else { 0x4b },
+                BinaryOp::Le => if signed { 0x4c } else { 0x4d },
+                BinaryOp::Ge => if signed { 0x4e } else { 0x4f },
                 _ => return Err(format!("unsupported operation {op:?}")),
             };
             if checked {

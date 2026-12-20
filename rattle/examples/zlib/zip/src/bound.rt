@@ -1,0 +1,11 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+ghost { use Rattle.format.specs.Zlib as twin };
+
+pub(super) fn stored_size(len: usize) -> usize
+    requires { 2 * len < 2 ^ usize_bits }
+    ensures { result ≡ twin.stored_size len }
+{
+    6 + len + 5 * (len / 65535 + 1)
+}
