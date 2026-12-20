@@ -1,0 +1,234 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+use super::{Locals, Types, constant, get, integer, operand, section, trap_if, unsigned};
+use mir::{IntTy, Intrinsic, Operand, Place, Projection, Rvalue, Ty};
+
+const STACK_TOP: u32 = 16 * 1024 * 1024;
+const GUARD: u32 = 64;
+const SLOT: u32 = 8;
+
+#[never_panics]
+pub(super) fn declare(module: &mut Vec<u8>, exports: &mut Vec<u8>) -> Result<(), String> {
+    let mut limits = vec![1u8];
+    unsigned(&mut limits, STACK_TOP as usize / 65536 + 1)?;
+    unsigned(&mut limits, 8192)?;
+    section(module, 5, 1, limits)?;
+    let mut global = vec![0x7f, 1];
+    constant(&mut global, STACK_TOP);
+    global.push(0x0b);
+    section(module, 6, 1, global)?;
+    super::bytes(exports, b"memory")?;
+    exports.extend_from_slice(&[2, 0]);
+    Ok(())
+}
+
+#[never_panics]
+pub(super) fn entry(
+    body: usize,
+    parameters: usize,
+    buffers: &[(usize, bool)],
+) -> Result<Vec<u8>, String> {
+    let mut code = vec![0u8];
+    let out = &mut code;
+    for &(start, mutable) in buffers {
+        let length = start.saturating_add(1);
+        get(out, start)?;
+        constant(out, STACK_TOP);
+        out.push(0x49);
+        trap_if(out);
+        get(out, start)?;
+        out.extend_from_slice(&[0x3f, 0, 0x41, 16, 0x74, 0x4b]);
+        trap_if(out);
+        get(out, length)?;
+        out.extend_from_slice(&[0x3f, 0, 0x41, 16, 0x74]);
+        get(out, start)?;
+        out.extend_from_slice(&[0x6b, 0x4b]);
+        trap_if(out);
+        for &(other, unique) in buffers {
+            if other >= start {
+                break;
+            }
+            if !mutable && !unique {
+                continue;
+            }
+            let size = other.saturating_add(1);
+            get(out, length)?;
+            out.extend_from_slice(&[0x04, 0x40]);
+            get(out, size)?;
+            out.extend_from_slice(&[0x04, 0x40]);
+            get(out, start)?;
+            get(out, other)?;
+            get(out, size)?;
+            out.extend_from_slice(&[0x6a, 0x49]);
+            get(out, other)?;
+            get(out, start)?;
+            get(out, length)?;
+            out.extend_from_slice(&[0x6a, 0x49, 0x71]);
+            trap_if(out);
+            out.extend_from_slice(&[0x0b, 0x0b]);
+        }
+    }
+    for index in 0..parameters {
+        get(out, index)?;
+    }
+    out.push(0x10);
+    unsigned(out, body)?;
+    out.push(0x0b);
+    Ok(code)
+}
+
+#[never_panics]
+pub(super) fn reserve(
+    out: &mut Vec<u8>,
+    types: &Types<'_>,
+    ty: Ty,
+    previous: u32,
+) -> Result<u32, String> {
+    let size = if let Some(n) = types.byte_array(ty) {
+        if n > STACK_TOP - GUARD {
+            return Err(String::from("byte array exceeds the Wasm stack"));
+        }
+        n.saturating_add(SLOT - 1) & !(SLOT - 1)
+    } else if integer(ty)
+        || matches!(ty, Ty::Int(IntTy::U8 | IntTy::U64) | Ty::Bool | Ty::NonNull | Ty::RawPointer)
+    {
+        SLOT
+    } else {
+        return Err(format!("unsupported stack storage {ty:?}"));
+    };
+    let Some(total) = previous.checked_add(size) else {
+        return Err(String::from("stack frame too large"));
+    };
+    out.extend_from_slice(&[0x23, 0]);
+    constant(out, GUARD.saturating_add(size));
+    out.push(0x49);
+    trap_if(out);
+    out.extend_from_slice(&[0x23, 0]);
+    constant(out, size);
+    out.extend_from_slice(&[0x6b, 0x24, 0, 0x23, 0]);
+    Ok(total)
+}
+
+#[never_panics]
+pub(super) fn release(out: &mut Vec<u8>, storage: u32, keep: u32) {
+    if storage > keep {
+        out.extend_from_slice(&[0x23, 0]);
+        constant(out, storage.saturating_sub(keep));
+        out.extend_from_slice(&[0x6a, 0x24, 0]);
+    }
+}
+
+#[never_panics]
+pub(super) fn address(
+    out: &mut Vec<u8>,
+    types: &Types<'_>,
+    locals: &Locals,
+    place: Place<'_>,
+) -> Result<Ty, String> {
+    operand(out, locals, place.pointer)?;
+    let mut ty = place.ty;
+    for projection in place.projections {
+        match projection {
+            Projection::Element(index) => {
+                let Some(n) = types.byte_array(ty) else {
+                    return Err(format!("unsupported array {ty:?}"));
+                };
+                operand(out, locals, index)?;
+                constant(out, n);
+                out.push(0x4f);
+                trap_if(out);
+                operand(out, locals, index)?;
+                out.push(0x6a);
+                ty = Ty::Int(IntTy::U8);
+            }
+            Projection::Further(index) if ty == Ty::Int(IntTy::U8) => {
+                operand(out, locals, index)?;
+                out.push(0x6a);
+            }
+            _ => return Err(format!("unsupported memory projection {projection:?}")),
+        }
+    }
+    Ok(ty)
+}
+
+#[never_panics]
+pub(super) fn array_store(
+    out: &mut Vec<u8>,
+    types: &Types<'_>,
+    locals: &Locals,
+    place: Place<'_>,
+    value: Rvalue<'_>,
+) -> Result<(), String> {
+    let Some(n) = types.byte_array(place.ty) else {
+        return Err(String::from("unsupported array destination"));
+    };
+    if place.projections.len() != 0 {
+        return Err(String::from("unsupported array projection"));
+    }
+    match value {
+        Rvalue::Construct(_, 0, fields) if fields.len() == n as usize => {
+            for (offset, field) in fields.enumerate() {
+                operand(out, locals, place.pointer)?;
+                operand(out, locals, field)?;
+                out.extend_from_slice(&[0x3a, 0]);
+                unsigned(out, offset)?;
+            }
+        }
+        Rvalue::Intrinsic(Intrinsic::Repeat(_), mut args) => {
+            let Some(byte) = args.next() else {
+                return Err(String::from("missing repeated byte"));
+            };
+            operand(out, locals, place.pointer)?;
+            operand(out, locals, byte)?;
+            constant(out, n);
+            out.extend_from_slice(&[0xfc, 11, 0]);
+        }
+        Rvalue::Load(from) if types.byte_array(from.ty) == Some(n) => {
+            operand(out, locals, place.pointer)?;
+            address(out, types, locals, from)?;
+            constant(out, n);
+            out.extend_from_slice(&[0xfc, 10, 0, 0]);
+        }
+        _ => return Err(String::from("unsupported byte array value")),
+    }
+    Ok(())
+}
+
+#[never_panics]
+pub(super) fn load(
+    out: &mut Vec<u8>,
+    types: &Types<'_>,
+    locals: &Locals,
+    place: Place<'_>,
+) -> Result<(), String> {
+    let opcode = match address(out, types, locals, place)? {
+        Ty::Int(IntTy::U8) | Ty::Bool => 0x2d,
+        Ty::Int(IntTy::U64) => 0x29,
+        Ty::NonNull | Ty::RawPointer => 0x28,
+        ty if integer(ty) => 0x28,
+        ty => return Err(format!("unsupported load {ty:?}")),
+    };
+    out.extend_from_slice(&[opcode, 0, 0]);
+    Ok(())
+}
+
+#[never_panics]
+pub(super) fn store(
+    out: &mut Vec<u8>,
+    types: &Types<'_>,
+    locals: &Locals,
+    place: Place<'_>,
+    value: Operand,
+) -> Result<(), String> {
+    let opcode = match address(out, types, locals, place)? {
+        Ty::Int(IntTy::U8) | Ty::Bool => 0x3a,
+        Ty::Int(IntTy::U64) => 0x37,
+        Ty::NonNull | Ty::RawPointer => 0x36,
+        ty if integer(ty) => 0x36,
+        ty => return Err(format!("unsupported store {ty:?}")),
+    };
+    operand(out, locals, value)?;
+    out.extend_from_slice(&[opcode, 0, 0]);
+    Ok(())
+}

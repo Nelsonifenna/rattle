@@ -25,6 +25,27 @@ This prints `65551`, the buffer capacity to reserve. The compressed stream can b
 
 This experimental, unproved module exports only `compress_bound`. It shares the [size calculation](zip/src/bound.rt) with the native codec. The browser example below uses the stage-0 compiler for compression and decompression.
 
+## Compute Adler-32 with `wasm-js`
+
+From `rattle/`, build the [portable checksum](../../third_party/adler2/checksum/src/lib.rt) with the example's [minimal `core`](wasm/core.rt). This unproved build uses the Rattle body of `block` and skips its x86 assembly.
+
+```sh
+build/rattle build --unproved --target wasm-js --library-crates core \
+    --crate-name checksum --wasm-export adler32 --output build/adler32.wasm \
+    core=examples/zlib/wasm/core.rt checksum=third_party/adler2/checksum/src/wasm.rt,core
+node --input-type=module -e '
+    import { readFileSync } from "node:fs";
+    const { instance } = await WebAssembly.instantiate(readFileSync("build/adler32.wasm"));
+    const { memory, adler32 } = instance.exports;
+    const input = new TextEncoder().encode("Wikipedia");
+    const offset = 16 * 1024 * 1024;
+    new Uint8Array(memory.buffer, offset, input.length).set(input);
+    console.log((adler32(offset, input.length) >>> 0).toString(16));
+'
+```
+
+This prints `11e60398`. The first 16 MiB belong to the stack. The next 64 KiB are available for input. For larger buffers, call `memory.grow(pages)` before creating the byte view. Each additional page holds 64 KiB.
+
 ## Run lean-zip in a browser
 
 The [browser example](browser/index.html) compiles the Rattle encoder and decoder to a single WebAssembly module. This experimental build is **unproved**. The x86 theorem below does not cover it.

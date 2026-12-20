@@ -34,6 +34,10 @@ pub fn read_counter() -> u32 { COUNTER }
 pub fn difference(a: u32, b: u32) -> u32 { a - b }
 pub fn product(a: i32, b: i32) -> i32 { a * b }
 pub fn unsigned_product(a: u32, b: u32) -> u32 { a * b }
+pub fn square_next(n: u32) -> u32 {
+    let x = n as u64 + 1;
+    (x * x) as u32
+}
 pub fn mask(n: i32) -> i32 { (n & 255) ^ 128 }
 pub fn quotient(a: i32, b: i32) -> i32 { a / b }
 pub fn unsigned_quotient(a: u32, b: u32) -> u32 { a / b }
@@ -164,6 +168,10 @@ pub fn nested_unsupported(x: u32) -> u32 { if x != 0 { unsupported(x) } else { 0
     assert.throws(() => product(-0x40000001, 2), WebAssembly.RuntimeError);
     assert.equal(unsigned_product(65535, 65537) >>> 0, 0xffffffff);
     assert.throws(() => unsigned_product(65536, 65536), WebAssembly.RuntimeError);
+    const { square_next } = build(["square_next"]);
+    assert.equal(square_next(65534) >>> 0, 65535 ** 2);
+    assert.throws(() => square_next(65535), WebAssembly.RuntimeError);
+    assert.throws(() => square_next(0xffffffff), WebAssembly.RuntimeError);
     const { quotient, unsigned_quotient } = build(["quotient", "unsigned_quotient"]);
     assert.equal(quotient(-7, 2), -3);
     assert.equal(quotient(-0x80000000, 1), -0x80000000);
@@ -250,4 +258,115 @@ test("zlib compress_bound at stored block boundaries", (t) => {
     assert.equal(compress_bound(65536), 65552);
     assert.equal(compress_bound(131070), 131091);
     assert.equal(compress_bound(0x7fffffff) >>> 0, 2147647498);
+});
+
+const stackTop = 16 * 1024 * 1024;
+
+function buildWithMemory(cwd, source, names) {
+    const output = join(cwd, "module.wasm");
+    const core = resolve(import.meta.dirname, "../../examples/zlib/wasm/core.rt");
+    const result = spawnSync(compiler, [
+        "build", "--unproved", "--target", "wasm-js", "--library-crates", "core",
+        "--crate-name", "app", "--output", output,
+        ...names.flatMap(name => ["--wasm-export", name]),
+        `core=${core}`, `app=${source},core`,
+    ], { cwd, encoding: "utf8" });
+    assert.ifError(result.error);
+    assert.equal(result.status, 0, result.stderr);
+    const module = new WebAssembly.Module(readFileSync(output));
+    assert.deepEqual(WebAssembly.Module.imports(module), []);
+    assert.deepEqual(WebAssembly.Module.exports(module), [
+        ...names.map(name => ({ name, kind: "function" })),
+        { name: "memory", kind: "memory" },
+    ]);
+    return () => new WebAssembly.Instance(module).exports;
+}
+
+test("byte slices, fixed arrays and stack cleanup", (t) => {
+    const cwd = mkdtempSync(join(tmpdir(), "rattle-memory-"));
+    t.after(() => rmSync(cwd, { recursive: true, force: true }));
+    writeFileSync(join(cwd, "app.rt"), `#![targets("wasm-js")]
+pub fn read(bytes: &[u8], i: usize) -> u32 { bytes[i] as u32 }
+pub fn write(dst: &mut [u8], i: usize, src: &[u8]) -> u32 {
+    dst[i] = src[0];
+    dst[i] as u32
+}
+pub fn sum(a: &[u8], b: &[u8]) -> u32 { read(a, 0) + read(b, 0) }
+pub fn local(i: usize) -> u32 {
+    let mut bytes = [1u8, 2, 3, 4];
+    let copy = bytes;
+    bytes[1] = 40;
+    bytes[i] as u32 + read(&copy, i)
+}
+fn bump(n: &mut u32) { *n += 1; }
+pub fn stack(mut n: u32) -> u32 {
+    let mut value = 0;
+    bump(&mut value);
+    loop {
+        let mut x = value;
+        bump(&mut x);
+        match n {
+            0 => break,
+            1 => return x,
+            _ => { n -= 2; value = x; continue; }
+        }
+    }
+    value
+}
+pub fn full(i: usize) -> u32 {
+    let mut bytes = [0u8; ${stackTop - 64}];
+    bytes[0] = 42;
+    read(&bytes, i)
+}
+pub fn overflow() -> u32 {
+    let mut n = 0;
+    bump(&mut n);
+    n + full(0)
+}
+`);
+    const fresh = buildWithMemory(cwd, "app.rt", ["read", "write", "sum", "local", "stack", "full", "overflow"]);
+    const wasm = fresh();
+    const p = stackTop;
+    const bytes = new Uint8Array(wasm.memory.buffer, p);
+    bytes.set([1, 2, 255, 4]);
+    assert.equal(wasm.write(p, 2, 1, p + 2, 2), 255);
+    assert.deepEqual([...bytes.slice(0, 4)], [1, 255, 255, 4]);
+    assert.equal(wasm.sum(p + 1, 2, p + 1, 1), 510);
+    assert.equal(wasm.local(1), 42);
+    assert.equal(wasm.stack(1000), 501);
+    assert.equal(wasm.stack(999), 501);
+    assert.equal(wasm.full(0), 42);
+    assert.equal(wasm.full(stackTop - 65), 0);
+    assert.equal(bytes[1], 255);
+    assert.throws(() => fresh().overflow(), WebAssembly.RuntimeError);
+    assert.throws(() => fresh().local(4), WebAssembly.RuntimeError);
+    assert.throws(() => fresh().read(p, 1, 1), WebAssembly.RuntimeError);
+    assert.throws(() => fresh().write(p, 2, 2, p + 2, 1), WebAssembly.RuntimeError);
+    assert.throws(() => fresh().write(p, 2, 0, p + 1, 2), WebAssembly.RuntimeError);
+    assert.throws(() => fresh().write(p + 1, 2, 0, p, 2), WebAssembly.RuntimeError);
+});
+
+test("Adler-32 on host buffers across block and memory boundaries", (t) => {
+    const cwd = mkdtempSync(join(tmpdir(), "rattle-adler-"));
+    t.after(() => rmSync(cwd, { recursive: true, force: true }));
+    const source = resolve(import.meta.dirname, "../../third_party/adler2/checksum/src/wasm.rt");
+    const fresh = buildWithMemory(cwd, source, ["adler32"]);
+    const { adler32, memory } = fresh();
+    const end = memory.buffer.byteLength;
+    assert.equal(adler32(end, 0), 1);
+    for (const length of [1, 7, 8, 9, 4095, 4096, 4097, 8193, 65536, 65537]) {
+        if (length > memory.buffer.byteLength - stackTop) memory.grow(1);
+        const start = memory.buffer.byteLength - length;
+        const bytes = new Uint8Array(memory.buffer, start, length);
+        let a = 1, b = 0;
+        for (let i = 0; i < length; i++) {
+            bytes[i] = (i * 199 + 13) & 255;
+            a = (a + bytes[i]) % 65521;
+            b = (b + a) % 65521;
+        }
+        assert.equal(adler32(start, length) >>> 0, b * 65536 + a, `length ${length}`);
+    }
+    for (const [start, length] of [[stackTop - 1, 1], [end + 1, 0], [end - 1, 2], [stackTop, -1], [-1, 2]]) {
+        assert.throws(() => fresh().adler32(start, length), WebAssembly.RuntimeError);
+    }
 });
