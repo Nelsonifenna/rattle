@@ -47,7 +47,9 @@ Only an explicit `#![targets("x86_64-linux")]` lets the whole crate assume a 64-
 
 `rattle build --unproved --target wasm-js` builds an experimental WebAssembly module. List source crates in dependency order and give `--wasm-export NAME` once per public function to export. Each name must identify exactly one public function at a crate root. The build needs no `main`. Every crate must declare `wasm-js`, including any `core` it uses. The standard `core` still targets Linux.
 
-The module accepts and returns `i32`, `u32`, `isize` and `usize` as WebAssembly `i32` values. JavaScript sees signed results. Use `result >>> 0` to read an unsigned result. Constants and static initializers use 32-bit pointers and a 32-bit `usize`. The emitter handles straight-line integer arithmetic and direct calls. It rejects reachable code that needs memory, external functions or other unsupported operations. This target has no incremental builds or proof verdicts.
+The module accepts and returns `i32`, `u32`, `isize` and `usize` as WebAssembly `i32` values. JavaScript sees signed results. Use `result >>> 0` to read an unsigned result. Constants and static initializers use 32-bit pointers and a 32-bit `usize`.
+
+Functions can use addition, subtraction, multiplication, bitwise operations, comparisons and direct calls. Checked arithmetic traps on overflow. Control flow includes `if`, integer `match`, `while`, `loop`, `break`, `continue` and early `return`. The compiler rejects reachable code that needs runtime memory access, external functions or other unsupported operations. This target has no incremental builds or proof verdicts.
 
 A constant or a static that calls the library, such as `AtomicUsize::new(0)` or `size_of`, needs `const_eval = True` in its crate's rule. So does a `thread_local!`.
 

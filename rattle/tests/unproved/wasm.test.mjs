@@ -7,6 +7,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
+import { runInNewContext } from "node:vm";
 
 const compiler = resolve(process.env.RATTLE ?? "build/rattle");
 
@@ -38,6 +39,45 @@ pub fn unsupported(n: u32) -> u32 { n / 2 }
 pub fn reachable(n: u32) -> u32 { unsupported(n) }
 unsafe extern "Rattle" { pub safe fn platform() -> i32; }
 pub fn indirect_user() -> i32 { platform() }
+fn increment(x: i32) -> i32 { x + 1 }
+pub fn choose(x: i32) -> i32 { if x < 0 { increment(x) } else { x } }
+pub fn order(x: u32, y: u32) -> u32 {
+    if x > y { 2 } else if x == y { 1 } else { 0 }
+}
+pub fn countdown(mut n: u32) -> u32 {
+    let mut count = 0;
+    while n > 0 { n -= 1; count += 1; }
+    count
+}
+pub fn route(mut x: u32) -> u32 {
+    loop {
+        if x <= 2 {
+            match x {
+                0 => { x = 1; continue; }
+                1 => { x = 42; break; }
+                _ => return 17,
+            }
+        }
+        return 99;
+    }
+    x
+}
+pub fn classify(x: i32) -> i32 {
+    match x {
+        -1 | 3 => increment(x),
+        -2147483648 => 7,
+        _ => x,
+    }
+}
+pub fn nested(x: u32, y: u32) -> u32 {
+    let n = match x {
+        0 => match y { 1 => 40, _ => 20 },
+        1 => 10,
+        _ => return 0,
+    };
+    n + 2
+}
+pub fn nested_unsupported(x: u32) -> u32 { if x != 0 { unsupported(x) } else { 0 } }
 `);
 
     function build(names, failure, threads = 4) {
@@ -88,6 +128,37 @@ pub fn indirect_user() -> i32 { platform() }
     assert.throws(() => product(-0x40000001, 2), WebAssembly.RuntimeError);
     assert.equal(unsigned_product(65535, 65537) >>> 0, 0xffffffff);
     assert.throws(() => unsigned_product(65536, 65536), WebAssembly.RuntimeError);
+    const names = ["choose", "order", "countdown", "route", "classify", "nested"];
+    const flow = build(names);
+    assert.equal(flow.choose(-2), -1);
+    assert.equal(flow.choose(0), 0);
+    assert.equal(flow.choose(0x7fffffff), 0x7fffffff);
+    assert.equal(flow.order(0, 0xffffffff), 0);
+    assert.equal(flow.order(0x80000000, 0x80000000), 1);
+    assert.equal(flow.order(0xffffffff, 0), 2);
+    assert.equal(flow.classify(-1), 0);
+    assert.equal(flow.classify(3), 4);
+    assert.equal(flow.classify(-0x80000000), 7);
+    assert.equal(flow.classify(0x7fffffff), 0x7fffffff);
+    assert.equal(flow.nested(0, 1), 42);
+    assert.equal(flow.nested(0, 2), 22);
+    assert.equal(flow.nested(1, 0), 12);
+    assert.equal(flow.nested(2, 1), 0);
+    runInNewContext("check()", {
+        check() {
+            for (const n of [0, 1, 7, 10000]) assert.equal(flow.countdown(n), n);
+            for (let i = 0; i < 100; i++) {
+                assert.equal(flow.route(0), 42);
+                assert.equal(flow.route(1), 42);
+                assert.equal(flow.route(2), 17);
+                assert.equal(flow.route(3), 99);
+            }
+        },
+    }, { timeout: 3000 });
+    const flowBytes = readFileSync(output);
+    build(names, undefined, 1);
+    assert.deepEqual(readFileSync(output), flowBytes);
+    build(["nested_unsupported"], /unsupported.*Div/);
     build(["unused"], /unsupported parameter/);
     build(["reachable"], /unsupported.*Div/);
     build(["read_counter"], /memory access/);
