@@ -69,7 +69,7 @@ From a clean checkout of this fork, use the same [release tag](https://github.co
 ```sh
 (
 set -e
-tag=1.0.0-alpha.0
+tag=1.0.0-alpha.1
 git fetch origin "refs/tags/$tag:refs/tags/$tag"
 git switch --detach "$tag"
 mkdir -p rattle/build
