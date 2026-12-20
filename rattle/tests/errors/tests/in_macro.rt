@@ -3,7 +3,7 @@
 
 macro_rules! hide {
     () => {
-        #[cfg(unix)]
+        #[cfg(off)]
         pub fn only_sometimes() {}
     };
 }

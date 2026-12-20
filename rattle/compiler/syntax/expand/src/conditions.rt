@@ -26,6 +26,43 @@ pub struct TestBelow {
     pub has_io: bool,
 }
 
+/// The processor and operating system that a build's `cfg` conditions describe.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Target {
+    X64Linux,
+    Wasm64Wasi,
+}
+
+impl Target {
+    pub fn arch(self) -> &'static str {
+        match self {
+            Target::X64Linux => "x86_64",
+            Target::Wasm64Wasi => "wasm64",
+        }
+    }
+
+    pub fn family(self) -> &'static str {
+        match self {
+            Target::X64Linux => "unix",
+            Target::Wasm64Wasi => "wasm",
+        }
+    }
+
+    pub fn os(self) -> &'static str {
+        match self {
+            Target::X64Linux => "linux",
+            Target::Wasm64Wasi => "wasi",
+        }
+    }
+
+    pub fn is_unix(self) -> bool {
+        match self {
+            Target::X64Linux => true,
+            Target::Wasm64Wasi => false,
+        }
+    }
+}
+
 /// What a build chooses for one crate.
 #[derive(Clone, Drop)]
 pub struct Configuration {
@@ -38,12 +75,18 @@ pub struct Configuration {
     /// What `env!` finds: each name, with its value.
     pub variables: Vec<(String, String)>,
     pub tests_below: Vec<TestBelow>,
+    /// The target that `cfg` conditions describe.
+    pub target: Target,
 }
 
 impl Configuration {
     const NEWEST_EDITION: u16 = 2024;
 
     pub fn without_features(tests: Tests) -> Self {
+        Configuration::at_target(tests, Target::X64Linux)
+    }
+
+    pub fn at_target(tests: Tests, target: Target) -> Self {
         Configuration {
             tests,
             features: Vec::new(),
@@ -51,6 +94,7 @@ impl Configuration {
             edition: Configuration::NEWEST_EDITION,
             variables: Vec::new(),
             tests_below: Vec::new(),
+            target,
         }
     }
 
@@ -92,7 +136,10 @@ impl Conditions<'_> {
     /// Whether the condition in these tokens holds.
     pub(crate) fn holds(self, tokens: &Tokens, first: usize, after: usize) -> Result<bool, Error> {
         let mut words = Words::new(tokens, first, after);
-        if !self.allows_any && !(words.list.len() == 1 && words.peek() == "test") {
+        if !self.allows_any
+            && !(words.list.len() == 1 && words.peek() == "test")
+            && !is_target_condition(&words)
+        {
             return Err(Error::OtherCondition);
         }
 
@@ -134,10 +181,27 @@ impl Conditions<'_> {
         Ok(match name {
             "test" => self.configuration.tests == Tests::Kept,
             "debug_assertions" => self.has_debug_assertions(),
-            "true" | "unix" => true,
+            "true" => true,
+            "unix" => self.configuration.target.is_unix(),
             _ => false,
         })
     }
+}
+
+/// A Rattle `.rt` file may select code by target, since the target is fixed for a build.
+fn is_target_condition(words: &Words<'_>) -> bool {
+    let mut saw_target = false;
+    for word in &words.list {
+        match *word {
+            "target_os" | "target_arch" | "target_family" | "target_endian"
+            | "target_pointer_width" | "target_vendor" | "target_abi" | "target_env"
+            | "target_has_atomic" | "unix" => saw_target = true,
+            "all" | "any" | "not" | "(" | ")" | "," | "=" => {}
+            _ if word.starts_with('"') => {}
+            _ => return false,
+        }
+    }
+    saw_target
 }
 
 fn has_value(configuration: &Configuration, name: &str, value: &str) -> bool {
@@ -145,11 +209,11 @@ fn has_value(configuration: &Configuration, name: &str, value: &str) -> bool {
         "feature" => configuration.has_feature(value),
         "panic" => value == "abort",
         "target_abi" | "target_env" => value.is_empty(),
-        "target_arch" => value == "x86_64",
+        "target_arch" => value == configuration.target.arch(),
         "target_endian" => value == "little",
-        "target_family" => value == "unix",
+        "target_family" => value == configuration.target.family(),
         "target_has_atomic" => matches!(value, "8" | "16" | "32" | "64" | "ptr"),
-        "target_os" => value == "linux",
+        "target_os" => value == configuration.target.os(),
         "target_pointer_width" => value == "64",
         "target_vendor" => value == "unknown",
         _ => false,

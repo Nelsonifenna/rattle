@@ -3,7 +3,7 @@
 
 //! The command line.
 
-use driver::Tests;
+use driver::{Target, Tests};
 use limits::{CompilationConfig, EffortConfig};
 use runtime::RuntimeConfig;
 
@@ -44,6 +44,8 @@ options:
   --library-crates NAME,... the crates that are the standard library's, and so can declare
                             intrinsics, system calls and lang items; a step needs the
                             contracts of each that is below it, even indirectly
+  --target TARGET           what `cfg` conditions describe: x86_64-linux (default) or
+                            wasm64-wasi
   --feature CRATE/NAME      make `cfg(feature = \"NAME\")` hold in that crate's `.rs` files
   --no-debug-assertions CRATE
                             make `cfg(debug_assertions)` fail in that crate's `.rs` files, and
@@ -229,6 +231,7 @@ pub struct Arguments<'a> {
     search_depth: u32,
     effort: EffortConfig,
     pub tests: Tests,
+    pub target: Target,
     pub if_io_tests: Vec<&'a str>,
     pub threads: Option<usize>,
     pub seed: Option<u64>,
@@ -285,6 +288,7 @@ impl<'a> Arguments<'a> {
             search_depth: limits::DEFAULT_SEARCH_DEPTH,
             effort: EffortConfig::default(),
             tests: Tests::Erased,
+            target: Target::X64Linux,
             if_io_tests: Vec::new(),
             threads: None,
             seed: None,
@@ -614,6 +618,7 @@ impl<'a> Arguments<'a> {
             "--stack-size" => self.stack_size = parse_stack_size(value)?,
             "--table-space" => self.table_space = parse_size(value)?,
             "--processor" => self.uses_avx512 = parse_processor(value)?,
+            "--target" => self.target = parse_target(value)?,
             "--foreign-stack" => self.foreign_stack = parse_size(value)?,
             "--threads" => self.threads = Some(parse_count(value)?),
             "--seed" => self.seed = Some(parse_amount(value)?),
@@ -643,6 +648,14 @@ fn set_effort(it: &mut EffortConfig, option: &str, value: &str) -> Result<(), St
         _ => return Err(format!("error: unknown option `{option}`")),
     }
     Ok(())
+}
+
+fn parse_target(value: &str) -> Result<Target, String> {
+    match value {
+        "x86_64-linux" => Ok(Target::X64Linux),
+        "wasm64-wasi" => Ok(Target::Wasm64Wasi),
+        _ => Err(format!("error: unknown target `{value}`")),
+    }
 }
 
 fn check_unproved(step: Step, is_allowed: bool) -> Result<(), String> {

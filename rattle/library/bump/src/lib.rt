@@ -3,6 +3,7 @@
 
 //! A bump allocator. Each thread cuts blocks from a chunk of its own, and nothing is given back.
 
+#![targets("x86_64-linux", "wasm64-wasi")]
 #![total]
 
 use core::alloc::{AllocError, Allocator};

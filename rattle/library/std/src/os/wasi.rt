@@ -1,0 +1,2226 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//! WASI preview 1 calls for the wasm64-wasi target.
+//!
+//! The raw functions are system calls named `wasi::<host-name>`. The wasm64 backend lowers them
+//! to imports from `wasi_snapshot_preview1`, or from `wasi` for `thread-spawn`. WASI preview 1
+//! keeps 32-bit pointers and lengths in guest memory even with a memory64 module, so `Iovec`
+//! and the other records here use `u32` fields. Each raw call returns a WASI errno as a
+//! nonnegative `isize`; the wrappers map it to Linux's errno numbering, which `io::Error`
+//! expects.
+
+pub mod fs;
+pub mod net;
+
+use crate::collections::HashMap;
+use crate::io::{IoSlice, IoSliceMut};
+use crate::sync::Mutex;
+use crate::vec::Vec;
+
+/// The `fd_readdir` cookie for each open directory, since WASI preview 1 has no seek on a directory.
+static DIRECTORY_COOKIES: Mutex<Option<HashMap<u32, u64>>> = Mutex::new(None);
+
+/// Linux's number for an error.
+pub type Errno = u16;
+
+/// A byte range in a WASI argument list. Preview 1 reads `buf` as a 32-bit guest pointer and
+/// `len` as a 32-bit length.
+#[derive(Clone, Copy)]
+#[repr(C)]
+pub struct Iovec {
+    pub buf: u32,
+    pub len: u32,
+}
+
+impl Iovec {
+    pub fn from_bytes(bytes: &[u8]) -> Iovec {
+        let start = bytes.as_ptr() as usize as u32;
+        Iovec { buf: if bytes.len() == 0 { 1 } else { start }, len: bytes.len() as u32 }
+    }
+
+    pub fn from_bytes_mut(bytes: &mut [u8]) -> Iovec {
+        let start = bytes.as_mut_ptr() as usize as u32;
+        Iovec { buf: if bytes.len() == 0 { 1 } else { start }, len: bytes.len() as u32 }
+    }
+}
+
+fn iovec_of(start: usize, size: usize) -> Iovec {
+    Iovec { buf: if size == 0 { 1 } else { start as u32 }, len: size as u32 }
+}
+
+fn iovecs_of(buffers: &[IoSlice<'_>]) -> Vec<Iovec> {
+    let mut list: Vec<Iovec> = Vec::new();
+    let mut index: usize = 0;
+    while index < buffers.len() {
+        let (start, size) = buffers[index].wasi_parts();
+        list.push(iovec_of(start, size));
+        index += 1;
+    }
+    list
+}
+
+fn iovecs_of_mut(buffers: &[IoSliceMut<'_>]) -> Vec<Iovec> {
+    let mut list: Vec<Iovec> = Vec::new();
+    let mut index: usize = 0;
+    while index < buffers.len() {
+        let (start, size) = buffers[index].wasi_parts();
+        list.push(iovec_of(start, size));
+        index += 1;
+    }
+    list
+}
+
+/// A file's type, flags and rights.
+#[derive(Clone, Copy)]
+#[repr(C)]
+pub struct Fdstat {
+    pub filetype: u8,
+    pub pad0: u8,
+    pub flags: u16,
+    pub pad1: u32,
+    pub rights_base: u64,
+    pub rights_inheriting: u64,
+}
+
+/// A file's metadata.
+#[derive(Clone, Copy)]
+#[repr(C)]
+pub struct Filestat {
+    pub dev: u64,
+    pub ino: u64,
+    pub filetype: u8,
+    pub pad0: [u8; 7],
+    pub nlink: u64,
+    pub size: u64,
+    pub atim: u64,
+    pub mtim: u64,
+    pub ctim: u64,
+}
+
+/// One `poll_oneoff` subscription. Its union payload holds a clock timeout.
+#[derive(Clone, Copy)]
+#[repr(C)]
+pub struct Subscription {
+    pub userdata: u64,
+    pub tag: u8,
+    pub pad: [u8; 7],
+    pub clock_id: u32,
+    pub pad2: u32,
+    pub timeout: u64,
+    pub precision: u64,
+    pub flags: u16,
+    pub pad3: [u8; 6],
+}
+
+/// One `poll_oneoff` event.
+#[derive(Clone, Copy)]
+#[repr(C)]
+pub struct Event {
+    pub userdata: u64,
+    pub error: u16,
+    pub kind: u8,
+    pub pad: [u8; 5],
+    pub nbytes: u64,
+    pub flags: u16,
+    pub pad2: [u8; 6],
+}
+
+/// A preopened directory's name length. It is 8 bytes in memory.
+#[derive(Clone, Copy)]
+#[repr(C)]
+pub struct Prestat {
+    pub tag: u8,
+    pub pad: [u8; 3],
+    pub name_len: u32,
+}
+
+/// One directory entry returned by `fd_readdir`.
+#[derive(Clone, Copy)]
+#[repr(C)]
+pub struct Dirent {
+    pub next: u64,
+    pub ino: u64,
+    pub namlen: u32,
+    pub kind: u8,
+    pub pad: [u8; 3],
+}
+
+fn ptr32<T>(pointer: *const T) -> u32 {
+    pointer as usize as u32
+}
+
+fn ptr32_mut<T>(pointer: *mut T) -> u32 {
+    pointer as usize as u32
+}
+
+#[partial]
+#[unconfined]
+fn check(code: isize) -> Result<(), Errno> {
+    if code == 0 {
+        Ok(())
+    } else {
+        Err(linux_errno(code as u16))
+    }
+}
+
+#[partial]
+#[unconfined]
+fn answer(code: isize) -> isize {
+    if code == 0 {
+        0
+    } else {
+        -(linux_errno(code as u16) as isize)
+    }
+}
+
+/// Maps a WASI errno number to Linux's number for the same failure.
+pub fn linux_errno(wasi: u16) -> u16 {
+    match wasi {
+        0 => 0,
+        1 => 7,    // 2big -> E2BIG
+        2 => 13,   // acces -> EACCES
+        3 => 98,   // addrinuse -> EADDRINUSE
+        4 => 99,   // addrnotavail -> EADDRNOTAVAIL
+        5 => 97,   // afnosupport -> EAFNOSUPPORT
+        6 => 11,   // again -> EAGAIN
+        7 => 114,  // already -> EALREADY
+        8 => 9,    // badf -> EBADF
+        9 => 74,   // badmsg -> EBADMSG
+        10 => 16,  // busy -> EBUSY
+        11 => 125, // canceled -> ECANCELED
+        12 => 10,  // child -> ECHILD
+        13 => 103, // connaborted -> ECONNABORTED
+        14 => 111, // connrefused -> ECONNREFUSED
+        15 => 104, // connreset -> ECONNRESET
+        16 => 35,  // deadlk -> EDEADLK
+        17 => 89,  // destaddrreq -> EDESTADDRREQ
+        18 => 33,  // dom -> EDOM
+        19 => 122, // dquot -> EDQUOT
+        20 => 17,  // exist -> EEXIST
+        21 => 14,  // fault -> EFAULT
+        22 => 27,  // fbig -> EFBIG
+        23 => 113, // hostunreach -> EHOSTUNREACH
+        24 => 43,  // idrm -> EIDRM
+        25 => 84,  // ilseq -> EILSEQ
+        26 => 115, // inprogress -> EINPROGRESS
+        27 => 4,   // intr -> EINTR
+        28 => 22,  // inval -> EINVAL
+        29 => 5,   // io -> EIO
+        30 => 106, // isconn -> EISCONN
+        31 => 21,  // isdir -> EISDIR
+        32 => 40,  // loop -> ELOOP
+        33 => 23,  // mfile -> ENFILE
+        34 => 31,  // mlink -> EMLINK
+        35 => 90,  // msgsize -> EMSGSIZE
+        36 => 72,  // multihop -> EMULTIHOP
+        37 => 36,  // nametoolong -> ENAMETOOLONG
+        38 => 100, // netdown -> ENETDOWN
+        39 => 102, // netreset -> ENETRESET
+        40 => 101, // netunreach -> ENETUNREACH
+        41 => 24,  // nfile -> EMFILE
+        42 => 100, // noaddr -> ENETDOWN
+        43 => 61,  // noattr -> ENODATA
+        44 => 105, // nobufs -> ENOBUFS
+        45 => 19,  // nodev -> ENODEV
+        46 => 2,   // noent -> ENOENT
+        47 => 8,   // noexec -> ENOEXEC
+        48 => 37,  // nolck -> ENOLCK
+        49 => 67,  // nolink -> ENOLINK
+        50 => 12,  // nomem -> ENOMEM
+        51 => 42,  // nomsg -> ENOMSG
+        52 => 92,  // noprotoopt -> ENOPROTOOPT
+        53 => 28,  // nospc -> ENOSPC
+        54 => 38,  // nosys -> ENOSYS
+        55 => 107, // notconn -> ENOTCONN
+        56 => 20,  // notdir -> ENOTDIR
+        57 => 39,  // notempty -> ENOTEMPTY
+        58 => 131, // notrecoverable -> ENOTRECOVERABLE
+        59 => 88,  // notsock -> ENOTSOCK
+        60 => 95,  // notsup -> EOPNOTSUPP
+        61 => 25,  // notty -> ENOTTY
+        62 => 6,   // nxio -> ENXIO
+        63 => 75,  // overflow -> EOVERFLOW
+        64 => 130, // ownerdead -> EOWNERDEAD
+        65 => 1,   // perm -> EPERM
+        66 => 32,  // pipe -> EPIPE
+        67 => 71,  // proto -> EPROTO
+        68 => 93,  // protonosupport -> EPROTONOSUPPORT
+        69 => 91,  // prototype -> EPROTOTYPE
+        70 => 34,  // range -> ERANGE
+        71 => 30,  // rofs -> EROFS
+        72 => 29,  // spipe -> ESPIPE
+        73 => 3,   // srch -> ESRCH
+        74 => 116, // stale -> ESTALE
+        75 => 110, // timedout -> ETIMEDOUT
+        76 => 26,  // txtbsy -> ETXTBSY
+        77 => 18,  // xdev -> EXDEV
+        78 => 95,  // notcapable -> EOPNOTSUPP
+        _ => 95,   // unknown WASI failures report EOPNOTSUPP
+    }
+}
+
+const RIGHTS_ALL: i64 = 0x3fff_ffff;
+
+/// Exits the program with `status`.
+#[partial]
+#[unconfined]
+pub fn exit_group(status: u8) -> ! {
+    unsafe { raw::proc_exit(status as u32) };
+    crate::intrinsics::abort()
+}
+
+/// Reads from a descriptor into one buffer.
+#[partial]
+#[unconfined]
+pub fn read(fd: u32, buffer: &mut [u8]) -> isize {
+    let mut iovec = Iovec::from_bytes_mut(buffer);
+    let mut count: u32 = 0;
+    let code = unsafe {
+        raw::fd_read(fd, ptr32(&raw const iovec), 1, ptr32_mut(&raw mut count))
+    };
+    if code != 0 {
+        return answer(code);
+    }
+    count as isize
+}
+
+/// Writes one buffer to a descriptor.
+#[partial]
+#[unconfined]
+pub fn write(fd: u32, bytes: &[u8]) -> isize {
+    let iovec = Iovec::from_bytes(bytes);
+    let mut count: u32 = 0;
+    let code = unsafe {
+        raw::fd_write(fd, ptr32(&raw const iovec), 1, ptr32_mut(&raw mut count))
+    };
+    if code != 0 {
+        return answer(code);
+    }
+    count as isize
+}
+
+/// Reads at an offset without moving the descriptor's position.
+#[partial]
+#[unconfined]
+pub fn pread(fd: u32, buffer: &mut [u8], offset: u64) -> isize {
+    let mut iovec = Iovec::from_bytes_mut(buffer);
+    let mut count: u32 = 0;
+    let code = unsafe {
+        raw::fd_pread(
+            fd,
+            ptr32(&raw const iovec),
+            1,
+            offset as i64,
+            ptr32_mut(&raw mut count),
+        )
+    };
+    if code != 0 {
+        return answer(code);
+    }
+    count as isize
+}
+
+/// Writes at an offset without moving the descriptor's position.
+#[partial]
+#[unconfined]
+pub fn pwrite(fd: u32, bytes: &[u8], offset: u64) -> isize {
+    let iovec = Iovec::from_bytes(bytes);
+    let mut count: u32 = 0;
+    let code = unsafe {
+        raw::fd_pwrite(
+            fd,
+            ptr32(&raw const iovec),
+            1,
+            offset as i64,
+            ptr32_mut(&raw mut count),
+        )
+    };
+    if code != 0 {
+        return answer(code);
+    }
+    count as isize
+}
+
+/// Reads into a list of buffers in one call.
+#[partial]
+#[unconfined]
+pub fn readv(fd: u32, buffers: &[IoSliceMut<'_>]) -> isize {
+    let list = iovecs_of_mut(buffers);
+    let mut count: u32 = 0;
+    let code = unsafe {
+        raw::fd_read(fd, ptr32(list.as_ptr()), list.len() as u32, ptr32_mut(&raw mut count))
+    };
+    if code != 0 {
+        return answer(code);
+    }
+    count as isize
+}
+
+/// Writes from a list of buffers in one call.
+#[partial]
+#[unconfined]
+pub fn writev(fd: u32, buffers: &[IoSlice<'_>]) -> isize {
+    let list = iovecs_of(buffers);
+    let mut count: u32 = 0;
+    let code = unsafe {
+        raw::fd_write(fd, ptr32(list.as_ptr()), list.len() as u32, ptr32_mut(&raw mut count))
+    };
+    if code != 0 {
+        return answer(code);
+    }
+    count as isize
+}
+
+/// Reads into a list of buffers at an offset in one call.
+#[partial]
+#[unconfined]
+pub fn preadv(fd: u32, buffers: &[IoSliceMut<'_>], offset: usize) -> isize {
+    let list = iovecs_of_mut(buffers);
+    let mut count: u32 = 0;
+    let code = unsafe {
+        raw::fd_pread(
+            fd,
+            ptr32(list.as_ptr()),
+            list.len() as u32,
+            offset as i64,
+            ptr32_mut(&raw mut count),
+        )
+    };
+    if code != 0 {
+        return answer(code);
+    }
+    count as isize
+}
+
+/// Writes from a list of buffers at an offset in one call.
+#[partial]
+#[unconfined]
+pub fn pwritev(fd: u32, buffers: &[IoSlice<'_>], offset: usize) -> isize {
+    let list = iovecs_of(buffers);
+    let mut count: u32 = 0;
+    let code = unsafe {
+        raw::fd_pwrite(
+            fd,
+            ptr32(list.as_ptr()),
+            list.len() as u32,
+            offset as i64,
+            ptr32_mut(&raw mut count),
+        )
+    };
+    if code != 0 {
+        return answer(code);
+    }
+    count as isize
+}
+
+/// Reads into a list of buffers at an offset with Linux's `RWF_` flags.
+#[partial]
+#[unconfined]
+pub fn preadv2(fd: u32, buffers: &[IoSliceMut<'_>], offset: usize, flags: u32) -> isize {
+    if flags != 0 {
+        return -38;
+    }
+    if offset == usize::MAX {
+        return readv(fd, buffers);
+    }
+    preadv(fd, buffers, offset)
+}
+
+/// Writes from a list of buffers at an offset with Linux's `RWF_` flags.
+#[partial]
+#[unconfined]
+pub fn pwritev2(fd: u32, buffers: &[IoSlice<'_>], offset: usize, flags: u32) -> isize {
+    if flags != 0 {
+        return -38;
+    }
+    if offset == usize::MAX {
+        return writev(fd, buffers);
+    }
+    pwritev(fd, buffers, offset)
+}
+
+/// Closes a descriptor.
+#[partial]
+#[unconfined]
+pub fn close(fd: u32) -> isize {
+    forget_cookie(fd);
+    answer(unsafe { raw::fd_close(fd) })
+}
+
+/// Moves a descriptor's position and returns the new offset.
+#[partial]
+#[unconfined]
+pub fn lseek(fd: u32, offset: usize, whence: u32) -> isize {
+    let mut new_offset: u64 = 0;
+    let wasi_whence = match whence {
+        0 => 0u32, // SEEK_SET
+        1 => 1u32, // SEEK_CUR
+        2 => 2u32, // SEEK_END
+        _ => return -22,
+    };
+    let code = unsafe {
+        raw::fd_seek(fd, offset as i64, wasi_whence, ptr32_mut(&raw mut new_offset))
+    };
+    if code != 0 {
+        return answer(code);
+    }
+    new_offset as isize
+}
+
+/// Shortens or extends a file to `size` bytes.
+#[partial]
+#[unconfined]
+pub fn ftruncate(fd: u32, size: usize) -> isize {
+    answer(unsafe { raw::fd_filestat_set_size(fd, size as i64) })
+}
+
+/// Flushes a descriptor and its metadata to storage.
+#[partial]
+#[unconfined]
+pub fn fsync(fd: u32) -> isize {
+    answer(unsafe { raw::fd_sync(fd) })
+}
+
+/// Flushes a descriptor's data to storage.
+#[partial]
+#[unconfined]
+pub fn fdatasync(fd: u32) -> isize {
+    answer(unsafe { raw::fd_datasync(fd) })
+}
+
+/// Reads a descriptor's metadata into a caller-provided `Filestat` buffer.
+#[partial]
+#[unconfined]
+pub fn fd_filestat_get(fd: u32, buffer: &mut [u8]) -> isize {
+    if buffer.len() < 64 {
+        return -22;
+    }
+    answer(unsafe { raw::fd_filestat_get(fd, ptr32_mut(buffer.as_mut_ptr())) })
+}
+
+/// Opens a path relative to a directory descriptor and returns the new descriptor.
+#[partial]
+#[unconfined]
+pub fn path_open(
+    dirfd: u32,
+    path: &[u8],
+    oflags: u32,
+    fdflags: u32,
+    rights_base: i64,
+    rights_inheriting: i64,
+) -> isize {
+    let mut opened: u32 = 0;
+    let code = unsafe {
+        raw::path_open(
+            dirfd,
+            0,
+            ptr32(path.as_ptr()),
+            path.len() as u32,
+            oflags,
+            rights_base,
+            rights_inheriting,
+            fdflags,
+            ptr32_mut(&raw mut opened),
+        )
+    };
+    if code != 0 {
+        return answer(code);
+    }
+    opened as isize
+}
+
+/// Translates Linux's open flags and opens a path.
+#[partial]
+#[unconfined]
+pub fn openat(dirfd: u32, path: &[u8], flags: u32, mode: u32) -> isize {
+    let _ = mode;
+    let mut oflags: u32 = 0;
+    if (flags & 0x40) != 0 {
+        oflags |= 1; // O_CREAT -> CREAT
+    }
+    if (flags & 0x10000) != 0 {
+        oflags |= 2; // O_DIRECTORY -> DIRECTORY
+    }
+    if (flags & 0x80) != 0 {
+        oflags |= 4; // O_EXCL -> EXCL
+    }
+    if (flags & 0x200) != 0 {
+        oflags |= 8; // O_TRUNC -> TRUNC
+    }
+    let mut fdflags: u32 = 0;
+    if (flags & 0x400) != 0 {
+        fdflags |= 1; // O_APPEND -> APPEND
+    }
+    if (flags & 0x800) != 0 {
+        fdflags |= 4; // O_NONBLOCK -> NONBLOCK
+    }
+    let mut dir = dirfd;
+    if dirfd == 0xffff_ff9c {
+        dir = 3; // AT_FDCWD: use the first preopened directory
+    }
+    let dirflags: u32 = if (flags & 0x20000) != 0 { 0 } else { 1 }; // O_NOFOLLOW
+    path_open_with_flags(dir, dirflags, path, oflags, fdflags)
+}
+
+/// Opens a path with an explicit WASI lookup flags field.
+#[partial]
+#[unconfined]
+fn path_open_with_flags(
+    dirfd: u32,
+    dirflags: u32,
+    path: &[u8],
+    oflags: u32,
+    fdflags: u32,
+) -> isize {
+    let mut opened: u32 = 0;
+    let code = unsafe {
+        raw::path_open(
+            dirfd,
+            dirflags,
+            ptr32(path.as_ptr()),
+            path.len() as u32,
+            oflags,
+            RIGHTS_ALL,
+            RIGHTS_ALL,
+            fdflags,
+            ptr32_mut(&raw mut opened),
+        )
+    };
+    if code != 0 {
+        return answer(code);
+    }
+    opened as isize
+}
+
+/// Opens a path with Linux's flag convention.
+#[partial]
+#[unconfined]
+pub fn open(path: &[u8], flags: u32, mode: u32) -> isize {
+    openat(0xffff_ff9c, path, flags, mode)
+}
+
+fn dirfd_or_cwd(dirfd: u32) -> u32 {
+    if dirfd == 0xffff_ff9c {
+        3 // AT_FDCWD: use the first preopened directory
+    } else {
+        dirfd
+    }
+}
+
+/// Creates one directory relative to a directory descriptor.
+#[partial]
+#[unconfined]
+pub fn mkdirat(dirfd: u32, path: &[u8], mode: u32) -> isize {
+    let _ = mode;
+    let dir = dirfd_or_cwd(dirfd);
+    answer(unsafe { raw::path_create_directory(dir, ptr32(path.as_ptr()), path.len() as u32) })
+}
+
+/// Creates one directory.
+#[partial]
+#[unconfined]
+pub fn mkdir(path: &[u8], mode: u32) -> isize {
+    mkdirat(3, path, mode)
+}
+
+/// Removes one empty directory.
+#[partial]
+#[unconfined]
+pub fn rmdir(path: &[u8]) -> isize {
+    answer(unsafe { raw::path_remove_directory(3, ptr32(path.as_ptr()), path.len() as u32) })
+}
+
+/// Removes one file.
+#[partial]
+#[unconfined]
+pub fn unlinkat(dirfd: u32, path: &[u8], flags: u32) -> isize {
+    let mut dir = dirfd;
+    if dirfd == 0xffff_ff9c {
+        dir = 3;
+    }
+    if (flags & 0x200) != 0 {
+        answer(unsafe { raw::path_remove_directory(dir, ptr32(path.as_ptr()), path.len() as u32) })
+    } else {
+        answer(unsafe { raw::path_unlink_file(dir, ptr32(path.as_ptr()), path.len() as u32) })
+    }
+}
+
+/// Renames a path relative to two directory descriptors.
+#[partial]
+#[unconfined]
+pub fn renameat2(old_dir: u32, old: &[u8], new_dir: u32, new: &[u8], flags: u32) -> isize {
+    if flags != 0 {
+        return -38;
+    }
+    let from = dirfd_or_cwd(old_dir);
+    let to = dirfd_or_cwd(new_dir);
+    answer(unsafe {
+        raw::path_rename(
+            from,
+            ptr32(old.as_ptr()),
+            old.len() as u32,
+            to,
+            ptr32(new.as_ptr()),
+            new.len() as u32,
+        )
+    })
+}
+
+/// Renames a path.
+#[partial]
+#[unconfined]
+pub fn rename(old: &[u8], new: &[u8]) -> isize {
+    renameat2(3, old, 3, new, 0)
+}
+
+/// Reads the entries of a directory into a byte buffer.
+#[partial]
+#[unconfined]
+pub fn fd_readdir(fd: u32, buffer: &mut [u8], cookie: u64) -> isize {
+    let mut used: u32 = 0;
+    let code = unsafe {
+        raw::fd_readdir(
+            fd,
+            ptr32_mut(buffer.as_mut_ptr()),
+            buffer.len() as u32,
+            cookie as i64,
+            ptr32_mut(&raw mut used),
+        )
+    };
+    if code != 0 {
+        return answer(code);
+    }
+    used as isize
+}
+
+/// Fills a buffer with random bytes.
+#[partial]
+#[unconfined]
+pub fn random_get(buffer: &mut [u8]) -> isize {
+    answer(unsafe { raw::random_get(ptr32_mut(buffer.as_mut_ptr()), buffer.len() as u32) })
+}
+
+/// Yields the processor to another thread.
+#[partial]
+#[unconfined]
+pub fn sched_yield() -> isize {
+    answer(unsafe { raw::sched_yield() })
+}
+
+/// Reads a clock's resolution in nanoseconds.
+#[partial]
+#[unconfined]
+pub fn clock_res_get(id: u32) -> Result<u64, Errno> {
+    let mut value: u64 = 0;
+    let code = unsafe { raw::clock_res_get(id, ptr32_mut(&raw mut value)) };
+    check(code)?;
+    Ok(value)
+}
+
+/// Reads a clock's time in nanoseconds.
+#[partial]
+#[unconfined]
+pub fn clock_time_get(id: u32, precision: u64) -> Result<u64, Errno> {
+    let mut value: u64 = 0;
+    let code = unsafe {
+        raw::clock_time_get(id, precision as i64, ptr32_mut(&raw mut value))
+    };
+    check(code)?;
+    Ok(value)
+}
+
+/// Sleeps for `nanoseconds` using a one-shot clock subscription.
+#[partial]
+#[unconfined]
+pub fn poll_oneoff(subscriptions: &[u8], events: &mut [u8]) -> Result<usize, Errno> {
+    let mut used: u32 = 0;
+    let count = (subscriptions.len() / 48) as u32;
+    let code = unsafe {
+        raw::poll_oneoff(
+            ptr32(subscriptions.as_ptr()),
+            ptr32_mut(events.as_mut_ptr()),
+            count,
+            ptr32_mut(&raw mut used),
+        )
+    };
+    check(code)?;
+    Ok(used as usize)
+}
+
+/// Spawns a wasi-threads thread whose start function takes one `i32` argument.
+#[partial]
+#[unconfined]
+pub fn thread_spawn(start: u32) -> Result<u32, Errno> {
+    let code = unsafe { raw::thread_spawn(start) };
+    if code < 0 {
+        Err(linux_errno((-code) as u16))
+    } else {
+        Ok(code as u32)
+    }
+}
+
+/// Accepts a connection on a socket descriptor.
+#[partial]
+#[unconfined]
+pub fn sock_accept(fd: u32, flags: u32) -> Result<u32, Errno> {
+    let mut opened: u32 = 0;
+    let code = unsafe { raw::sock_accept(fd, flags, ptr32_mut(&raw mut opened)) };
+    check(code)?;
+    Ok(opened)
+}
+
+/// Sends bytes on a socket descriptor.
+#[partial]
+#[unconfined]
+pub fn sock_send(fd: u32, bytes: &[u8], flags: u32) -> Result<usize, Errno> {
+    let iovec = Iovec::from_bytes(bytes);
+    let mut sent: u32 = 0;
+    let code = unsafe {
+        raw::sock_send(
+            fd,
+            ptr32(&raw const iovec),
+            1,
+            flags,
+            ptr32_mut(&raw mut sent),
+        )
+    };
+    check(code)?;
+    Ok(sent as usize)
+}
+
+/// Receives bytes from a socket descriptor.
+#[partial]
+#[unconfined]
+pub fn sock_recv(fd: u32, buffer: &mut [u8], flags: u32) -> Result<usize, Errno> {
+    let mut iovec = Iovec::from_bytes_mut(buffer);
+    let mut received: u32 = 0;
+    let mut out_flags: u16 = 0;
+    let code = unsafe {
+        raw::sock_recv(
+            fd,
+            ptr32(&raw const iovec),
+            1,
+            flags,
+            ptr32_mut(&raw mut received),
+            ptr32_mut(&raw mut out_flags),
+        )
+    };
+    check(code)?;
+    Ok(received as usize)
+}
+
+/// Closes one direction of a socket descriptor.
+#[partial]
+#[unconfined]
+pub fn sock_shutdown(fd: u32, how: u32) -> Result<(), Errno> {
+    check(unsafe { raw::sock_shutdown(fd, how) })
+}
+
+#[partial]
+#[unconfined]
+fn read_u32(bytes: &[u8], offset: usize) -> u32 {
+    let mut value: u32 = 0;
+    let mut index: usize = 0;
+    while index < 4 {
+        value |= (bytes[offset + index] as u32) << ((index * 8) as u32);
+        index += 1;
+    }
+    value
+}
+
+#[partial]
+#[unconfined]
+fn read_u64(bytes: &[u8], offset: usize) -> u64 {
+    let mut value: u64 = 0;
+    let mut index: usize = 0;
+    while index < 8 {
+        value |= (bytes[offset + index] as u64) << ((index * 8) as u32);
+        index += 1;
+    }
+    value
+}
+
+#[partial]
+#[unconfined]
+fn write_u32(bytes: &mut [u8], offset: usize, value: u32) {
+    let mut index: usize = 0;
+    while index < 4 {
+        bytes[offset + index] = ((value >> ((index * 8) as u32)) & 0xff) as u8;
+        index += 1;
+    }
+}
+
+#[partial]
+#[unconfined]
+fn write_u64(bytes: &mut [u8], offset: usize, value: u64) {
+    let mut index: usize = 0;
+    while index < 8 {
+        bytes[offset + index] = ((value >> ((index * 8) as u32)) & 0xff) as u8;
+        index += 1;
+    }
+}
+
+fn mode_of(filetype: u8, is_directory: bool) -> u32 {
+    match filetype {
+        1 => 0x6000 | 0x1b0, // block device
+        2 => 0x2000 | 0x1b0, // character device
+        3 => 0x4000 | 0x1ed, // directory
+        4 => 0x8000 | 0x1a4, // regular file
+        5 => 0xC000 | 0x1b0, // socket
+        6 => 0xA000 | 0x1ff, // symlink
+        7 => 0x1000 | 0x1b0, // fifo
+        _ if is_directory => 0x4000 | 0x1ed,
+        _ => 0x8000 | 0x1a4,
+    }
+}
+
+/// Encodes WASI's 64-byte Filestat as Linux x86-64's 144-byte `struct stat`.
+#[partial]
+#[unconfined]
+fn filestat_to_stat(filestat: &[u8], out: &mut [u8], mode: u32) -> isize {
+    if out.len() < 144 {
+        return -22;
+    }
+    let dev = read_u64(filestat, 0);
+    let ino = read_u64(filestat, 8);
+    let filetype = filestat[16];
+    let nlink = read_u64(filestat, 24);
+    let size = read_u64(filestat, 32);
+    let atim = read_u64(filestat, 40);
+    let mtim = read_u64(filestat, 48);
+    let ctim = read_u64(filestat, 56);
+    write_u64(out, 0, dev);
+    write_u64(out, 8, ino);
+    write_u64(out, 16, nlink);
+    write_u32(out, 24, mode);
+    write_u32(out, 28, 1000);
+    write_u32(out, 32, 1000);
+    write_u32(out, 36, 0);
+    write_u64(out, 40, 0);
+    write_u64(out, 48, size);
+    write_u64(out, 56, 4096);
+    write_u64(out, 64, (size + 511) / 512);
+    write_u64(out, 72, atim / 1_000_000_000);
+    write_u64(out, 80, atim % 1_000_000_000);
+    write_u64(out, 88, mtim / 1_000_000_000);
+    write_u64(out, 96, mtim % 1_000_000_000);
+    write_u64(out, 104, ctim / 1_000_000_000);
+    write_u64(out, 112, ctim % 1_000_000_000);
+    write_u64(out, 120, 0);
+    write_u64(out, 128, 0);
+    write_u64(out, 136, 0);
+    0
+}
+
+/// Fills Linux's `timespec` from a WASI clock.
+#[partial]
+#[unconfined]
+pub fn clock_gettime(clock: u32, buffer: &mut [u8]) -> isize {
+    if buffer.len() < 16 {
+        return -22;
+    }
+    let nanos = match clock_time_get(clock, 0) {
+        Ok(value) => value,
+        Err(error) => return -(error as isize),
+    };
+    write_u64(buffer, 0, nanos / 1_000_000_000);
+    write_u64(buffer, 8, nanos % 1_000_000_000);
+    0
+}
+
+/// Sleeps for the interval in a Linux `timespec`.
+#[partial]
+#[unconfined]
+pub fn nanosleep(bytes: Option<&[u8]>, remaining: Option<&mut [u8]>) -> isize {
+    let _ = remaining;
+    let Some(times) = bytes else {
+        return -22;
+    };
+    if times.len() < 16 {
+        return -22;
+    }
+    let seconds = read_u64(times, 0);
+    let nanoseconds = read_u64(times, 8);
+    let total = seconds.wrapping_mul(1_000_000_000).wrapping_add(nanoseconds);
+    sleep_nanoseconds(total)
+}
+
+#[partial]
+#[unconfined]
+fn sleep_nanoseconds(nanoseconds: u64) -> isize {
+    let subscription = Subscription {
+        userdata: 1,
+        tag: 0,
+        pad: [0; 7],
+        clock_id: 1,
+        pad2: 0,
+        timeout: nanoseconds,
+        precision: 0,
+        flags: 0,
+        pad3: [0; 6],
+    };
+    let mut event = Event {
+        userdata: 0,
+        error: 0,
+        kind: 0,
+        pad: [0; 5],
+        nbytes: 0,
+        flags: 0,
+        pad2: [0; 6],
+    };
+    let mut used: u32 = 0;
+    let code = unsafe {
+        raw::poll_oneoff(
+            ptr32(&raw const subscription),
+            ptr32(&raw const event),
+            1,
+            ptr32_mut(&raw mut used),
+        )
+    };
+    if code != 0 {
+        return answer(code);
+    }
+    if event.error != 0 {
+        return -(linux_errno(event.error) as isize);
+    }
+    0
+}
+
+/// Reads from a fixed offset.
+#[partial]
+#[unconfined]
+pub fn pread64(fd: u32, buffer: &mut [u8], offset: usize) -> isize {
+    pread(fd, buffer, offset as u64)
+}
+
+/// Writes at a fixed offset.
+#[partial]
+#[unconfined]
+pub fn pwrite64(fd: u32, bytes: &[u8], offset: usize) -> isize {
+    pwrite(fd, bytes, offset as u64)
+}
+
+/// Fills a buffer with random bytes, ignoring the flags Linux takes.
+#[partial]
+#[unconfined]
+pub fn getrandom(buffer: &mut [u8], flags: u32) -> isize {
+    let _ = flags;
+    random_get(buffer)
+}
+
+/// Linux's active processor mask. WASI has no processor affinity call, so it reports one
+/// available processor.
+#[partial]
+#[unconfined]
+pub fn sched_getaffinity(pid: u32, len: u32, buffer: &mut [u8]) -> isize {
+    let _ = pid;
+    let _ = len;
+    if buffer.len() < 8 {
+        return -22;
+    }
+    let mut index: usize = 0;
+    while index < buffer.len() {
+        buffer[index] = 0;
+        index += 1;
+    }
+    buffer[0] = 1;
+    8
+}
+
+/// The WASI process has no Unix user.
+pub fn getuid() -> isize {
+    0
+}
+
+/// The WASI process has no Unix group.
+pub fn getgid() -> isize {
+    0
+}
+
+pub fn geteuid() -> isize {
+    0
+}
+
+pub fn getegid() -> isize {
+    0
+}
+
+pub fn getpid() -> isize {
+    1
+}
+
+#[partial]
+#[unconfined]
+fn fill_filestat(fd: u32, out: &mut [u8]) -> isize {
+    if out.len() < 144 {
+        return -22;
+    }
+    let mut raw_stat: [u8; 64] = [0; 64];
+    let code = unsafe { raw::fd_filestat_get(fd, ptr32_mut(raw_stat.as_mut_ptr())) };
+    if code != 0 {
+        return answer(code);
+    }
+    filestat_to_stat(&raw_stat, out, mode_of(raw_stat[16], raw_stat[16] == 3))
+}
+
+/// Reads a descriptor's metadata into Linux's `struct stat` layout.
+#[partial]
+#[unconfined]
+pub fn fstat(fd: u32, buffer: &mut [u8]) -> isize {
+    fill_filestat(fd, buffer)
+}
+
+#[partial]
+#[unconfined]
+fn path_stat(fd: u32, path: &[u8], follow: bool, out: &mut [u8]) -> isize {
+    if out.len() < 144 {
+        return -22;
+    }
+    let mut raw_stat: [u8; 64] = [0; 64];
+    let flags: u32 = if follow { 1 } else { 0 };
+    let code = unsafe {
+        raw::path_filestat_get(
+            fd,
+            flags,
+            ptr32(path.as_ptr()),
+            path.len() as u32,
+            ptr32_mut(raw_stat.as_mut_ptr()),
+        )
+    };
+    if code != 0 {
+        return answer(code);
+    }
+    filestat_to_stat(&raw_stat, out, mode_of(raw_stat[16], raw_stat[16] == 3))
+}
+
+/// Reads a path's metadata into Linux's `struct stat` layout.
+#[partial]
+#[unconfined]
+pub fn stat(path: &[u8], buffer: &mut [u8]) -> isize {
+    path_stat(3, path, true, buffer)
+}
+
+/// Reads a path's metadata without following a final symbolic link.
+#[partial]
+#[unconfined]
+pub fn lstat(path: &[u8], buffer: &mut [u8]) -> isize {
+    path_stat(3, path, false, buffer)
+}
+
+/// Reads metadata relative to a directory descriptor.
+#[partial]
+#[unconfined]
+pub fn newfstatat(dirfd: u32, path: &[u8], buffer: &mut [u8], flags: u32) -> isize {
+    let mut dir = dirfd;
+    if dirfd == 0xffff_ff9c {
+        dir = 3;
+    }
+    path_stat(dir, path, (flags & 0x100) == 0, buffer)
+}
+
+/// Unsupported Linux calls return ENOSYS on WASI preview 1.
+const NOT_IMPLEMENTED: isize = -38;
+
+#[partial]
+#[unconfined]
+pub fn accept4(fd: u32, buffer: &mut [u8], address: &mut [u8], flags: u32) -> isize {
+    let _ = fd;
+    let _ = buffer;
+    let _ = address;
+    let _ = flags;
+    NOT_IMPLEMENTED
+}
+
+#[partial]
+#[unconfined]
+pub fn bind(fd: u32, address: Option<&[u8]>, len: u32) -> isize {
+    let _ = fd;
+    let _ = address;
+    let _ = len;
+    NOT_IMPLEMENTED
+}
+
+#[partial]
+#[unconfined]
+pub fn chdir(path: &[u8]) -> isize {
+    let _ = path;
+    NOT_IMPLEMENTED
+}
+
+#[partial]
+#[unconfined]
+pub fn chmod(path: &[u8], mode: u32) -> isize {
+    let _ = path;
+    let _ = mode;
+    NOT_IMPLEMENTED
+}
+
+#[partial]
+#[unconfined]
+pub fn chown(path: &[u8], uid: u32, gid: u32) -> isize {
+    let _ = path;
+    let _ = uid;
+    let _ = gid;
+    NOT_IMPLEMENTED
+}
+
+#[partial]
+#[unconfined]
+pub fn connect(fd: u32, address: Option<&[u8]>, len: u32) -> isize {
+    let _ = fd;
+    let _ = address;
+    let _ = len;
+    NOT_IMPLEMENTED
+}
+
+#[partial]
+#[unconfined]
+pub fn copy_file_range(
+    fd: u32,
+    offset: Option<&mut [u8]>,
+    to: u32,
+    to_offset: Option<&mut [u8]>,
+    len: usize,
+    flags: u32,
+) -> isize {
+    let _ = fd;
+    let _ = offset;
+    let _ = to;
+    let _ = to_offset;
+    let _ = len;
+    let _ = flags;
+    NOT_IMPLEMENTED
+}
+
+#[partial]
+#[unconfined]
+pub fn fchmod(fd: u32, mode: u32) -> isize {
+    let _ = fd;
+    let _ = mode;
+    NOT_IMPLEMENTED
+}
+
+#[partial]
+#[unconfined]
+pub fn fchown(fd: u32, uid: u32, gid: u32) -> isize {
+    let _ = fd;
+    let _ = uid;
+    let _ = gid;
+    NOT_IMPLEMENTED
+}
+
+#[partial]
+#[unconfined]
+pub fn fcntl_dupfd_cloexec(fd: u32, cmd: u32, first: u32) -> isize {
+    let _ = fd;
+    let _ = cmd;
+    let _ = first;
+    NOT_IMPLEMENTED
+}
+
+#[partial]
+#[unconfined]
+pub fn flock(fd: u32, operation: u32) -> isize {
+    let _ = fd;
+    let _ = operation;
+    NOT_IMPLEMENTED
+}
+
+#[partial]
+#[unconfined]
+pub fn getcwd(buffer: &mut [u8]) -> isize {
+    let _ = buffer;
+    NOT_IMPLEMENTED
+}
+
+fn align8(value: usize) -> usize {
+    (value + 7) & !7
+}
+
+fn directory_cookie(fd: u32) -> u64 {
+    let mut guard = DIRECTORY_COOKIES.lock();
+    let map = guard.take().unwrap_or_default();
+    let value = map.get(&fd).copied().unwrap_or(0);
+    *guard = Some(map);
+    value
+}
+
+fn set_directory_cookie(fd: u32, cookie: u64) {
+    let mut guard = DIRECTORY_COOKIES.lock();
+    let mut map = guard.take().unwrap_or_default();
+    map.insert(fd, cookie);
+    *guard = Some(map);
+}
+
+fn forget_cookie(fd: u32) {
+    let mut guard = DIRECTORY_COOKIES.lock();
+    let mut map = guard.take().unwrap_or_default();
+    map.remove(&fd);
+    *guard = Some(map);
+}
+
+fn dirent_type_of(kind: u8) -> u8 {
+    match kind {
+        1 => 6, // block -> DT_BLK
+        2 => 2, // character -> DT_CHR
+        3 => 4, // directory -> DT_DIR
+        4 => 8, // regular -> DT_REG
+        5 => 12, // socket -> DT_SOCK
+        6 => 10, // symlink -> DT_LNK
+        7 => 1, // fifo -> DT_FIFO
+        _ => 0, // DT_UNKNOWN
+    }
+}
+
+/// Translates WASI directory entries into Linux's `linux_dirent64` records.
+#[partial]
+#[unconfined]
+pub fn getdents64(fd: u32, buffer: &mut [u8], count: u32) -> isize {
+    let mut limit = buffer.len();
+    if (count as usize) < limit {
+        limit = count as usize;
+    }
+    if limit < 24 {
+        return -22;
+    }
+    let cookie = directory_cookie(fd);
+    let mut raw: Vec<u8> = Vec::zeroed(limit);
+    let read = fd_readdir(fd, raw.as_mut_slice(), cookie);
+    if read < 0 {
+        return read;
+    }
+    let used = read as usize;
+    if used == 0 {
+        return 0;
+    }
+    let mut position: usize = 0;
+    let mut written: usize = 0;
+    let mut next_cookie = cookie;
+    while position + 24 <= used {
+        let next = read_u64(raw.as_slice(), position);
+        let ino = read_u64(raw.as_slice(), position + 8);
+        let name_len = read_u32(raw.as_slice(), position + 16) as usize;
+        let kind = raw.as_slice()[position + 20];
+        if position + 24 + name_len > used {
+            break;
+        }
+        let record = align8(19 + name_len + 1);
+        if written + record > limit {
+            if written == 0 {
+                return -22;
+            }
+            break;
+        }
+        write_u64(buffer, written, ino);
+        write_u64(buffer, written + 8, next);
+        buffer[written + 16] = (record & 0xff) as u8;
+        buffer[written + 17] = ((record >> 8) & 0xff) as u8;
+        buffer[written + 18] = dirent_type_of(kind);
+        let mut index: usize = 0;
+        while index < name_len {
+            buffer[written + 19 + index] = raw.as_slice()[position + 24 + index];
+            index += 1;
+        }
+        let mut pad = written + 19 + name_len;
+        while pad < written + record {
+            buffer[pad] = 0;
+            pad += 1;
+        }
+        written += record;
+        next_cookie = next;
+        position = align8(position + 24 + name_len);
+    }
+    if written > 0 {
+        set_directory_cookie(fd, next_cookie);
+    }
+    written as isize
+}
+
+#[partial]
+#[unconfined]
+pub fn getpeername(fd: u32, address: &mut [u8], len: &mut [u8]) -> isize {
+    let _ = fd;
+    let _ = address;
+    let _ = len;
+    NOT_IMPLEMENTED
+}
+
+#[partial]
+#[unconfined]
+pub fn getsockname(fd: u32, address: &mut [u8], len: &mut [u8]) -> isize {
+    let _ = fd;
+    let _ = address;
+    let _ = len;
+    NOT_IMPLEMENTED
+}
+
+#[partial]
+#[unconfined]
+pub fn getsockopt_broadcast(
+    fd: u32,
+    level: u32,
+    option: u32,
+    value: &mut [u8],
+    len: &mut [u8],
+) -> isize {
+    let _ = fd;
+    let _ = level;
+    let _ = option;
+    let _ = value;
+    let _ = len;
+    NOT_IMPLEMENTED
+}
+
+#[partial]
+#[unconfined]
+pub fn getsockopt_error(
+    fd: u32,
+    level: u32,
+    option: u32,
+    value: &mut [u8],
+    len: &mut [u8],
+) -> isize {
+    let _ = fd;
+    let _ = level;
+    let _ = option;
+    let _ = value;
+    let _ = len;
+    NOT_IMPLEMENTED
+}
+
+#[partial]
+#[unconfined]
+pub fn getsockopt_ip_multicast_loop(
+    fd: u32,
+    level: u32,
+    option: u32,
+    value: &mut [u8],
+    len: &mut [u8],
+) -> isize {
+    let _ = fd;
+    let _ = level;
+    let _ = option;
+    let _ = value;
+    let _ = len;
+    NOT_IMPLEMENTED
+}
+
+#[partial]
+#[unconfined]
+pub fn getsockopt_ip_multicast_ttl(
+    fd: u32,
+    level: u32,
+    option: u32,
+    value: &mut [u8],
+    len: &mut [u8],
+) -> isize {
+    let _ = fd;
+    let _ = level;
+    let _ = option;
+    let _ = value;
+    let _ = len;
+    NOT_IMPLEMENTED
+}
+
+#[partial]
+#[unconfined]
+pub fn getsockopt_ip_ttl(
+    fd: u32,
+    level: u32,
+    option: u32,
+    value: &mut [u8],
+    len: &mut [u8],
+) -> isize {
+    let _ = fd;
+    let _ = level;
+    let _ = option;
+    let _ = value;
+    let _ = len;
+    NOT_IMPLEMENTED
+}
+
+#[partial]
+#[unconfined]
+pub fn getsockopt_ipv6_multicast_loop(
+    fd: u32,
+    level: u32,
+    option: u32,
+    value: &mut [u8],
+    len: &mut [u8],
+) -> isize {
+    let _ = fd;
+    let _ = level;
+    let _ = option;
+    let _ = value;
+    let _ = len;
+    NOT_IMPLEMENTED
+}
+
+#[partial]
+#[unconfined]
+pub fn getsockopt_nodelay(
+    fd: u32,
+    level: u32,
+    option: u32,
+    value: &mut [u8],
+    len: &mut [u8],
+) -> isize {
+    let _ = fd;
+    let _ = level;
+    let _ = option;
+    let _ = value;
+    let _ = len;
+    NOT_IMPLEMENTED
+}
+
+#[partial]
+#[unconfined]
+pub fn getsockopt_rcvtimeo(
+    fd: u32,
+    level: u32,
+    option: u32,
+    value: &mut [u8],
+    len: &mut [u8],
+) -> isize {
+    let _ = fd;
+    let _ = level;
+    let _ = option;
+    let _ = value;
+    let _ = len;
+    NOT_IMPLEMENTED
+}
+
+#[partial]
+#[unconfined]
+pub fn getsockopt_sndtimeo(
+    fd: u32,
+    level: u32,
+    option: u32,
+    value: &mut [u8],
+    len: &mut [u8],
+) -> isize {
+    let _ = fd;
+    let _ = level;
+    let _ = option;
+    let _ = value;
+    let _ = len;
+    NOT_IMPLEMENTED
+}
+
+#[partial]
+#[unconfined]
+pub fn ioctl_fionbio(fd: u32, request: u32, value: Option<&[u8]>) -> isize {
+    let _ = fd;
+    let _ = request;
+    let _ = value;
+    NOT_IMPLEMENTED
+}
+
+#[partial]
+#[unconfined]
+pub fn ioctl_tcgets(fd: u32, request: u32, buffer: &mut [u8]) -> isize {
+    let _ = fd;
+    let _ = request;
+    let _ = buffer;
+    NOT_IMPLEMENTED
+}
+
+#[partial]
+#[unconfined]
+pub fn lchown(path: &[u8], uid: u32, gid: u32) -> isize {
+    let _ = path;
+    let _ = uid;
+    let _ = gid;
+    NOT_IMPLEMENTED
+}
+
+#[partial]
+#[unconfined]
+pub fn linkat(
+    old_dir: u32,
+    old_path: &[u8],
+    new_dir: u32,
+    new_path: &[u8],
+    flags: u32,
+) -> isize {
+    let mut old_fd = old_dir;
+    if old_dir == 0xffff_ff9c {
+        old_fd = 3;
+    }
+    let mut new_fd = new_dir;
+    if new_dir == 0xffff_ff9c {
+        new_fd = 3;
+    }
+    let old_flags: u32 = if (flags & 0x400) != 0 { 1 } else { 0 }; // AT_SYMLINK_FOLLOW
+    answer(unsafe {
+        raw::path_link(
+            old_fd,
+            old_flags,
+            ptr32(old_path.as_ptr()),
+            old_path.len() as u32,
+            new_fd,
+            ptr32(new_path.as_ptr()),
+            new_path.len() as u32,
+        )
+    })
+}
+
+#[partial]
+#[unconfined]
+pub fn listen(fd: u32, backlog: u32) -> isize {
+    let _ = fd;
+    let _ = backlog;
+    NOT_IMPLEMENTED
+}
+
+#[partial]
+#[unconfined]
+pub fn pipe2(fds: &mut [u8], flags: u32) -> isize {
+    let _ = fds;
+    let _ = flags;
+    NOT_IMPLEMENTED
+}
+
+#[partial]
+#[unconfined]
+pub fn poll(fds: &mut [u8], nfds: u32, timeout: u32) -> isize {
+    let _ = fds;
+    let _ = nfds;
+    let _ = timeout;
+    NOT_IMPLEMENTED
+}
+
+#[partial]
+#[unconfined]
+pub fn readlink(path: &[u8], buffer: &mut [u8], size: u32) -> isize {
+    let mut used: u32 = 0;
+    let code = unsafe {
+        raw::path_readlink(
+            3,
+            ptr32(path.as_ptr()),
+            path.len() as u32,
+            ptr32_mut(buffer.as_mut_ptr()),
+            size,
+            ptr32_mut(&raw mut used),
+        )
+    };
+    if code != 0 {
+        return answer(code);
+    }
+    used as isize
+}
+
+#[partial]
+#[unconfined]
+pub fn recvfrom(
+    fd: u32,
+    buffer: &mut [u8],
+    flags: u32,
+    address: &mut [u8],
+    len: &mut [u8],
+) -> isize {
+    let _ = address;
+    let _ = len;
+    match sock_recv(fd, buffer, flags) {
+        Ok(count) => count as isize,
+        Err(error) => -(error as isize),
+    }
+}
+
+#[partial]
+#[unconfined]
+pub fn recvfrom_no_address(
+    fd: u32,
+    buffer: &mut [u8],
+    flags: u32,
+    address_len: usize,
+) -> isize {
+    let _ = address_len;
+    match sock_recv(fd, buffer, flags) {
+        Ok(count) => count as isize,
+        Err(error) => -(error as isize),
+    }
+}
+
+#[partial]
+#[unconfined]
+pub fn rt_sigprocmask_block(how: u32, bytes: &[u8], sigsetsize: usize, size: usize) -> isize {
+    let _ = how;
+    let _ = bytes;
+    let _ = sigsetsize;
+    let _ = size;
+    NOT_IMPLEMENTED
+}
+
+#[partial]
+#[unconfined]
+pub fn sendto(
+    fd: u32,
+    bytes: &[u8],
+    flags: u32,
+    address: Option<&[u8]>,
+    len: u32,
+) -> isize {
+    let _ = address;
+    let _ = len;
+    match sock_send(fd, bytes, flags) {
+        Ok(count) => count as isize,
+        Err(error) => -(error as isize),
+    }
+}
+
+#[partial]
+#[unconfined]
+pub fn setsockopt_broadcast(
+    fd: u32,
+    level: u32,
+    option: u32,
+    value: Option<&[u8]>,
+    len: u32,
+) -> isize {
+    let _ = fd;
+    let _ = level;
+    let _ = option;
+    let _ = value;
+    let _ = len;
+    NOT_IMPLEMENTED
+}
+
+#[partial]
+#[unconfined]
+pub fn setsockopt_ip_add_membership(
+    fd: u32,
+    level: u32,
+    option: u32,
+    value: Option<&[u8]>,
+    len: u32,
+) -> isize {
+    let _ = fd;
+    let _ = level;
+    let _ = option;
+    let _ = value;
+    let _ = len;
+    NOT_IMPLEMENTED
+}
+
+#[partial]
+#[unconfined]
+pub fn setsockopt_ip_drop_membership(
+    fd: u32,
+    level: u32,
+    option: u32,
+    value: Option<&[u8]>,
+    len: u32,
+) -> isize {
+    let _ = fd;
+    let _ = level;
+    let _ = option;
+    let _ = value;
+    let _ = len;
+    NOT_IMPLEMENTED
+}
+
+#[partial]
+#[unconfined]
+pub fn setsockopt_ip_multicast_loop(
+    fd: u32,
+    level: u32,
+    option: u32,
+    value: Option<&[u8]>,
+    len: u32,
+) -> isize {
+    let _ = fd;
+    let _ = level;
+    let _ = option;
+    let _ = value;
+    let _ = len;
+    NOT_IMPLEMENTED
+}
+
+#[partial]
+#[unconfined]
+pub fn setsockopt_ip_multicast_ttl(
+    fd: u32,
+    level: u32,
+    option: u32,
+    value: Option<&[u8]>,
+    len: u32,
+) -> isize {
+    let _ = fd;
+    let _ = level;
+    let _ = option;
+    let _ = value;
+    let _ = len;
+    NOT_IMPLEMENTED
+}
+
+#[partial]
+#[unconfined]
+pub fn setsockopt_ip_ttl(
+    fd: u32,
+    level: u32,
+    option: u32,
+    value: Option<&[u8]>,
+    len: u32,
+) -> isize {
+    let _ = fd;
+    let _ = level;
+    let _ = option;
+    let _ = value;
+    let _ = len;
+    NOT_IMPLEMENTED
+}
+
+#[partial]
+#[unconfined]
+pub fn setsockopt_ipv6_add_membership(
+    fd: u32,
+    level: u32,
+    option: u32,
+    value: Option<&[u8]>,
+    len: u32,
+) -> isize {
+    let _ = fd;
+    let _ = level;
+    let _ = option;
+    let _ = value;
+    let _ = len;
+    NOT_IMPLEMENTED
+}
+
+#[partial]
+#[unconfined]
+pub fn setsockopt_ipv6_drop_membership(
+    fd: u32,
+    level: u32,
+    option: u32,
+    value: Option<&[u8]>,
+    len: u32,
+) -> isize {
+    let _ = fd;
+    let _ = level;
+    let _ = option;
+    let _ = value;
+    let _ = len;
+    NOT_IMPLEMENTED
+}
+
+#[partial]
+#[unconfined]
+pub fn setsockopt_ipv6_multicast_loop(
+    fd: u32,
+    level: u32,
+    option: u32,
+    value: Option<&[u8]>,
+    len: u32,
+) -> isize {
+    let _ = fd;
+    let _ = level;
+    let _ = option;
+    let _ = value;
+    let _ = len;
+    NOT_IMPLEMENTED
+}
+
+#[partial]
+#[unconfined]
+pub fn setsockopt_nodelay(
+    fd: u32,
+    level: u32,
+    option: u32,
+    value: Option<&[u8]>,
+    len: u32,
+) -> isize {
+    let _ = fd;
+    let _ = level;
+    let _ = option;
+    let _ = value;
+    let _ = len;
+    NOT_IMPLEMENTED
+}
+
+#[partial]
+#[unconfined]
+pub fn setsockopt_rcvtimeo(
+    fd: u32,
+    level: u32,
+    option: u32,
+    value: Option<&[u8]>,
+    len: u32,
+) -> isize {
+    let _ = fd;
+    let _ = level;
+    let _ = option;
+    let _ = value;
+    let _ = len;
+    NOT_IMPLEMENTED
+}
+
+#[partial]
+#[unconfined]
+pub fn setsockopt_reuseaddr(
+    fd: u32,
+    level: u32,
+    option: u32,
+    value: Option<&[u8]>,
+    len: u32,
+) -> isize {
+    let _ = fd;
+    let _ = level;
+    let _ = option;
+    let _ = value;
+    let _ = len;
+    NOT_IMPLEMENTED
+}
+
+#[partial]
+#[unconfined]
+pub fn setsockopt_sndtimeo(
+    fd: u32,
+    level: u32,
+    option: u32,
+    value: Option<&[u8]>,
+    len: u32,
+) -> isize {
+    let _ = fd;
+    let _ = level;
+    let _ = option;
+    let _ = value;
+    let _ = len;
+    NOT_IMPLEMENTED
+}
+
+#[partial]
+#[unconfined]
+pub fn shutdown(fd: u32, how: u32) -> isize {
+    match sock_shutdown(fd, how) {
+        Ok(()) => 0,
+        Err(error) => -(error as isize),
+    }
+}
+
+#[partial]
+#[unconfined]
+pub fn signalfd4(fd: u32, bytes: &[u8], size: usize, flags: u32) -> isize {
+    let _ = fd;
+    let _ = bytes;
+    let _ = size;
+    let _ = flags;
+    NOT_IMPLEMENTED
+}
+
+#[partial]
+#[unconfined]
+pub fn socket(domain: u32, kind: u32, protocol: u32) -> isize {
+    let _ = domain;
+    let _ = kind;
+    let _ = protocol;
+    NOT_IMPLEMENTED
+}
+
+#[partial]
+#[unconfined]
+pub fn socketpair(domain: u32, kind: u32, protocol: u32, fds: &mut [u8]) -> isize {
+    let _ = domain;
+    let _ = kind;
+    let _ = protocol;
+    let _ = fds;
+    NOT_IMPLEMENTED
+}
+
+#[partial]
+#[unconfined]
+pub fn statx(fd: u32, path: &[u8], flags: u32, mask: u32, buffer: &mut [u8]) -> isize {
+    let _ = fd;
+    let _ = path;
+    let _ = flags;
+    let _ = mask;
+    let _ = buffer;
+    NOT_IMPLEMENTED
+}
+
+#[partial]
+#[unconfined]
+pub fn symlink(target: &[u8], link: &[u8]) -> isize {
+    answer(unsafe {
+        raw::path_symlink(
+            ptr32(target.as_ptr()),
+            target.len() as u32,
+            3,
+            ptr32(link.as_ptr()),
+            link.len() as u32,
+        )
+    })
+}
+
+#[partial]
+#[unconfined]
+pub fn utimensat(fd: u32, path: &[u8], times: Option<&[u8]>, flags: u32) -> isize {
+    let mut atim: i64 = 0;
+    let mut mtim: i64 = 0;
+    let mut fst_flags: u32 = 0;
+    if let Some(bytes) = times {
+        if bytes.len() < 32 {
+            return -22;
+        }
+        let atime_sec = read_u64(bytes, 0) as i64;
+        let atime_nsec = read_u64(bytes, 8) as u32;
+        let mtime_sec = read_u64(bytes, 16) as i64;
+        let mtime_nsec = read_u64(bytes, 24) as u32;
+        if atime_nsec == 0x3fff_fffe {
+            // UTIME_OMIT
+        } else if atime_nsec == 0x3fff_ffff {
+            fst_flags |= 2; // SET_ATIM_NOW
+        } else {
+            fst_flags |= 1; // SET_ATIM
+            atim = atime_sec
+                .wrapping_mul(1_000_000_000)
+                .wrapping_add(atime_nsec as i64);
+        }
+        if mtime_nsec == 0x3fff_fffe {
+            // UTIME_OMIT
+        } else if mtime_nsec == 0x3fff_ffff {
+            fst_flags |= 8; // SET_MTIM_NOW
+        } else {
+            fst_flags |= 4; // SET_MTIM
+            mtim = mtime_sec
+                .wrapping_mul(1_000_000_000)
+                .wrapping_add(mtime_nsec as i64);
+        }
+    } else {
+        fst_flags = 2 | 8;
+    }
+    if path.len() == 0 && (flags & 0x1000) != 0 {
+        return answer(unsafe { raw::fd_filestat_set_times(fd, atim, mtim, fst_flags) });
+    }
+    let mut dir = fd;
+    if fd == 0xffff_ff9c {
+        dir = 3;
+    }
+    let look_flags: u32 = if (flags & 0x100) != 0 { 0 } else { 1 }; // AT_SYMLINK_NOFOLLOW
+    answer(unsafe {
+        raw::path_filestat_set_times(
+            dir,
+            look_flags,
+            ptr32(path.as_ptr()),
+            path.len() as u32,
+            atim,
+            mtim,
+            fst_flags,
+        )
+    })
+}
+
+mod raw {
+    #[system_call = "wasi::args_get"]
+    pub unsafe fn args_get(argc: u32, argv: u32) -> isize;
+
+    #[system_call = "wasi::args_sizes_get"]
+    pub unsafe fn args_sizes_get(argc: u32, argv_buf_size: u32) -> isize;
+
+    #[system_call = "wasi::environ_get"]
+    pub unsafe fn environ_get(environ: u32, environ_buf: u32) -> isize;
+
+    #[system_call = "wasi::environ_sizes_get"]
+    pub unsafe fn environ_sizes_get(environ_count: u32, environ_buf_size: u32) -> isize;
+
+    #[system_call = "wasi::clock_res_get"]
+    pub unsafe fn clock_res_get(id: u32, resolution: u32) -> isize;
+
+    #[system_call = "wasi::clock_time_get"]
+    pub unsafe fn clock_time_get(id: u32, precision: i64, time: u32) -> isize;
+
+    #[system_call = "wasi::fd_advise"]
+    pub unsafe fn fd_advise(fd: u32, offset: i64, len: i64, advice: u32) -> isize;
+
+    #[system_call = "wasi::fd_allocate"]
+    pub unsafe fn fd_allocate(fd: u32, offset: i64, len: i64) -> isize;
+
+    #[system_call = "wasi::fd_close"]
+    pub unsafe fn fd_close(fd: u32) -> isize;
+
+    #[system_call = "wasi::fd_datasync"]
+    pub unsafe fn fd_datasync(fd: u32) -> isize;
+
+    #[system_call = "wasi::fd_fdstat_get"]
+    pub unsafe fn fd_fdstat_get(fd: u32, stat: u32) -> isize;
+
+    #[system_call = "wasi::fd_fdstat_set_flags"]
+    pub unsafe fn fd_fdstat_set_flags(fd: u32, flags: u32) -> isize;
+
+    #[system_call = "wasi::fd_fdstat_set_rights"]
+    pub unsafe fn fd_fdstat_set_rights(fd: u32, rights_base: i64, rights_inheriting: i64) -> isize;
+
+    #[system_call = "wasi::fd_filestat_get"]
+    pub unsafe fn fd_filestat_get(fd: u32, stat: u32) -> isize;
+
+    #[system_call = "wasi::fd_filestat_set_size"]
+    pub unsafe fn fd_filestat_set_size(fd: u32, size: i64) -> isize;
+
+    #[system_call = "wasi::fd_filestat_set_times"]
+    pub unsafe fn fd_filestat_set_times(fd: u32, atim: i64, mtim: i64, flags: u32) -> isize;
+
+    #[system_call = "wasi::fd_pread"]
+    pub unsafe fn fd_pread(fd: u32, iovs: u32, iovs_len: u32, offset: i64, nread: u32) -> isize;
+
+    #[system_call = "wasi::fd_prestat_get"]
+    pub unsafe fn fd_prestat_get(fd: u32, prestat: u32) -> isize;
+
+    #[system_call = "wasi::fd_prestat_dir_name"]
+    pub unsafe fn fd_prestat_dir_name(fd: u32, path: u32, path_len: u32) -> isize;
+
+    #[system_call = "wasi::fd_pwrite"]
+    pub unsafe fn fd_pwrite(fd: u32, iovs: u32, iovs_len: u32, offset: i64, nwritten: u32) -> isize;
+
+    #[system_call = "wasi::fd_read"]
+    pub unsafe fn fd_read(fd: u32, iovs: u32, iovs_len: u32, nread: u32) -> isize;
+
+    #[system_call = "wasi::fd_readdir"]
+    pub unsafe fn fd_readdir(fd: u32, buf: u32, buf_len: u32, cookie: i64, used: u32) -> isize;
+
+    #[system_call = "wasi::fd_renumber"]
+    pub unsafe fn fd_renumber(from: u32, to: u32) -> isize;
+
+    #[system_call = "wasi::fd_seek"]
+    pub unsafe fn fd_seek(fd: u32, offset: i64, whence: u32, new_offset: u32) -> isize;
+
+    #[system_call = "wasi::fd_sync"]
+    pub unsafe fn fd_sync(fd: u32) -> isize;
+
+    #[system_call = "wasi::fd_tell"]
+    pub unsafe fn fd_tell(fd: u32, offset: u32) -> isize;
+
+    #[system_call = "wasi::fd_write"]
+    pub unsafe fn fd_write(fd: u32, iovs: u32, iovs_len: u32, nwritten: u32) -> isize;
+
+    #[system_call = "wasi::path_create_directory"]
+    pub unsafe fn path_create_directory(fd: u32, path: u32, path_len: u32) -> isize;
+
+    #[system_call = "wasi::path_filestat_get"]
+    pub unsafe fn path_filestat_get(
+        fd: u32,
+        flags: u32,
+        path: u32,
+        path_len: u32,
+        buf: u32,
+    ) -> isize;
+
+    #[system_call = "wasi::path_filestat_set_times"]
+    pub unsafe fn path_filestat_set_times(
+        fd: u32,
+        flags: u32,
+        path: u32,
+        path_len: u32,
+        atim: i64,
+        mtim: i64,
+        fst_flags: u32,
+    ) -> isize;
+
+    #[system_call = "wasi::path_link"]
+    pub unsafe fn path_link(
+        old_fd: u32,
+        old_flags: u32,
+        old_path: u32,
+        old_path_len: u32,
+        new_fd: u32,
+        new_path: u32,
+        new_path_len: u32,
+    ) -> isize;
+
+    #[system_call = "wasi::path_open"]
+    pub unsafe fn path_open(
+        fd: u32,
+        dirflags: u32,
+        path: u32,
+        path_len: u32,
+        oflags: u32,
+        rights_base: i64,
+        rights_inheriting: i64,
+        fdflags: u32,
+        opened_fd: u32,
+    ) -> isize;
+
+    #[system_call = "wasi::path_readlink"]
+    pub unsafe fn path_readlink(
+        fd: u32,
+        path: u32,
+        path_len: u32,
+        buf: u32,
+        buf_len: u32,
+        used: u32,
+    ) -> isize;
+
+    #[system_call = "wasi::path_remove_directory"]
+    pub unsafe fn path_remove_directory(fd: u32, path: u32, path_len: u32) -> isize;
+
+    #[system_call = "wasi::path_rename"]
+    pub unsafe fn path_rename(
+        old_fd: u32,
+        old_path: u32,
+        old_path_len: u32,
+        new_fd: u32,
+        new_path: u32,
+        new_path_len: u32,
+    ) -> isize;
+
+    #[system_call = "wasi::path_symlink"]
+    pub unsafe fn path_symlink(
+        old_path: u32,
+        old_path_len: u32,
+        fd: u32,
+        new_path: u32,
+        new_path_len: u32,
+    ) -> isize;
+
+    #[system_call = "wasi::path_unlink_file"]
+    pub unsafe fn path_unlink_file(fd: u32, path: u32, path_len: u32) -> isize;
+
+    #[system_call = "wasi::poll_oneoff"]
+    pub unsafe fn poll_oneoff(
+        subscriptions: u32,
+        events: u32,
+        nsubscriptions: u32,
+        nevents: u32,
+    ) -> isize;
+
+    #[system_call = "wasi::proc_exit"]
+    pub unsafe fn proc_exit(status: u32) -> isize;
+
+    #[system_call = "wasi::proc_raise"]
+    pub unsafe fn proc_raise(signal: u32) -> isize;
+
+    #[system_call = "wasi::random_get"]
+    pub unsafe fn random_get(buf: u32, buf_len: u32) -> isize;
+
+    #[system_call = "wasi::sched_yield"]
+    pub unsafe fn sched_yield() -> isize;
+
+    #[system_call = "wasi::sock_accept"]
+    pub unsafe fn sock_accept(fd: u32, flags: u32, opened: u32) -> isize;
+
+    #[system_call = "wasi::sock_recv"]
+    pub unsafe fn sock_recv(
+        fd: u32,
+        ri_data: u32,
+        ri_data_len: u32,
+        ri_flags: u32,
+        ro_datalen: u32,
+        ro_flags: u32,
+    ) -> isize;
+
+    #[system_call = "wasi::sock_send"]
+    pub unsafe fn sock_send(
+        fd: u32,
+        si_data: u32,
+        si_data_len: u32,
+        si_flags: u32,
+        so_datalen: u32,
+    ) -> isize;
+
+    #[system_call = "wasi::sock_shutdown"]
+    pub unsafe fn sock_shutdown(fd: u32, how: u32) -> isize;
+
+    #[system_call = "wasi::thread_spawn"]
+    pub unsafe fn thread_spawn(start: u32) -> isize;
+}

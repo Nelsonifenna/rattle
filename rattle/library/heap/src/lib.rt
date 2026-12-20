@@ -6,6 +6,7 @@
 //! Each thread allocates from its own heap, and any thread can free any block.
 //! A thread may spin while another is part of the way through a free, so calls end only on fair runs.
 
+#![targets("x86_64-linux", "wasm64-wasi")]
 #![total]
 
 mod abandoned;

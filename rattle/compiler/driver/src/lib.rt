@@ -46,5 +46,6 @@ pub use imports::Loaded;
 pub use modules::{Change, LoadError, Module};
 pub use query::Key;
 pub use scratch::Scratches;
+pub use expansion::Target;
 pub use session::Session;
 pub use testing::{Test, Tests};

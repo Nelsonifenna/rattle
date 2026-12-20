@@ -41,7 +41,7 @@ mod trace;
 mod transcribe;
 mod writers;
 
-pub use conditions::{Conditions, Configuration, TestBelow, Tests};
+pub use conditions::{Conditions, Configuration, Target, TestBelow, Tests};
 pub use contracts::{Binding, Constant};
 pub use derive::{Projection, projections_in};
 pub use erase::{ErasedFile, erase_in_file};
@@ -127,7 +127,7 @@ impl Error {
                 "a format's named arguments come last, and each name once",
             Error::MissingFormatArgument => "this format string has a hole with no argument",
             Error::UnusedFormatArgument => "this format string doesn't use one of its arguments",
-            Error::OtherCondition => "outside a `.rs` file, the only condition is `cfg(test)`",
+            Error::OtherCondition => "outside a `.rs` file, only `cfg(test)` and target conditions are allowed",
             Error::MalformedCondition => "this condition is malformed",
             Error::MalformedAttribute => "something follows the end of this attribute",
             Error::MisplacedCondition => "a `cfg` can't leave this out",

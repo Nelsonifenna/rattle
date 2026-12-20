@@ -12,14 +12,15 @@ use crate::object::{
 };
 use crate::refusal::Refusal;
 use crate::runtime;
+use crate::wasi;
 use base::ItemId;
 use mir::AbortKind;
 use layout::{ItemMap, Layouts};
 use limits::CompilationConfig;
 use mir::{
     ArmBuf, BinaryOp, BodyBuf, BulkOp, Declaration, Entry as MirEntry, Format, Function, Generics,
-    IntTy, List, Mode, Operand, Place, Projection, Repr, Rvalue, Statement, Term, TermBuf, Ty,
-    TypeDefinition,
+    IntTy, Intrinsic, List, Mode, Operand, Place, Projection, Repr, Rvalue, Statement, SystemCall,
+    Term, TermBuf, Ty, TypeDefinition,
 };
 
 fn lay_out<'a>(generics: &Generics<'_>, mut items: &'a ItemMap) -> Option<Layouts<'a>> {
@@ -1581,4 +1582,218 @@ fn aborts_emit_panic_or_overflow_traps() {
     assert!(overflow.code[overflow_len - 3] == 0x1a);
     assert!(overflow.code[overflow_len - 2] == 0x00);
     assert!(overflow.code[overflow_len - 1] == 0x0b);
+}
+
+fn wasi_fd_write_body() -> BodyBuf {
+    let arguments = [
+        Operand::Copy(0),
+        Operand::Copy(1),
+        Operand::Copy(2),
+        Operand::Copy(3),
+    ];
+    let mut body = BodyBuf::new();
+    body.push(&Statement::Assign(
+        4,
+        Rvalue::Intrinsic(
+            Intrinsic::SystemCall(SystemCall::new(b"wasi::fd_write")),
+            List::new(&arguments),
+        ),
+    ));
+    body.push(&Statement::Return(Operand::Copy(4)));
+    body
+}
+
+#[test]
+fn wasi_table_matches_preview1_and_threads() {
+    let count = wasi::all().len();
+    assert_eq!(count, 47);
+    let fd_write = wasi::find_by_name(b"wasi::fd_write").unwrap();
+    assert_eq!(fd_write.module, "wasi_snapshot_preview1");
+    assert_eq!(fd_write.name, "fd_write");
+    assert_eq!(fd_write.params, "iiii");
+    assert_eq!(fd_write.returns_i32, true);
+    assert_val_types(
+        wasi::param_types(fd_write).as_slice(),
+        &[ValType::I32, ValType::I32, ValType::I32, ValType::I32],
+    );
+    assert_val_types(wasi::result_types(fd_write).as_slice(), &[ValType::I32]);
+
+    let clock = wasi::find_by_name(b"wasi::clock_time_get").unwrap();
+    assert_eq!(clock.params, "ili");
+    assert_val_types(
+        wasi::param_types(clock).as_slice(),
+        &[ValType::I32, ValType::I64, ValType::I32],
+    );
+
+    let set_times = wasi::find_by_name(b"wasi::path_filestat_set_times").unwrap();
+    assert_eq!(set_times.params, "iiiilli");
+
+    let path_open = wasi::find_by_name(b"wasi::path_open").unwrap();
+    assert_eq!(path_open.params, "iiiiillii");
+    assert_val_types(
+        wasi::param_types(path_open).as_slice(),
+        &[
+            ValType::I32,
+            ValType::I32,
+            ValType::I32,
+            ValType::I32,
+            ValType::I32,
+            ValType::I64,
+            ValType::I64,
+            ValType::I32,
+            ValType::I32,
+        ],
+    );
+
+    let exit = wasi::find_by_name(b"wasi::proc_exit").unwrap();
+    assert_eq!(exit.returns_i32, false);
+    assert_eq!(exit.id, runtime::proc_exit_id());
+    assert_val_types(wasi::result_types(exit).as_slice(), &[]);
+
+    let spawn = wasi::find_by_name(b"wasi::thread_spawn").unwrap();
+    assert_eq!(spawn.module, "wasi");
+    assert_eq!(spawn.name, "thread-spawn");
+    assert_eq!(spawn.params, "i");
+    assert_eq!(wasi::find_by_id(spawn.id).unwrap().name, "thread-spawn");
+
+    assert!(wasi::find_by_name(b"read").is_none());
+    assert!(wasi::find_by_name(b"wasi::not_a_call").is_none());
+    let host = wasi::host_imports();
+    assert_eq!(host.len(), 47);
+}
+
+#[test]
+fn wasi_call_narrows_arguments_and_extends_errno() {
+    let items = ItemMap::new(CompilationConfig::default());
+    let terms = TermBuf::new();
+    let params = [u64_ty(), u64_ty(), u64_ty(), u64_ty()];
+    let vars = [Ty::Isize];
+    let body = wasi_fd_write_body();
+    let function = make_function(&terms, &params, Ty::Isize, &vars, &body);
+    let layouts = lay_out(&function.generics, &items).unwrap();
+    let id = ItemId::root("call_fd_write");
+    let entries = [Entry {
+        id,
+        function: &function,
+        layouts: &layouts,
+    }];
+    let object = compile_object(&entries, &[]).unwrap();
+    let spec = wasi::find_by_name(b"wasi::fd_write").unwrap();
+    assert_eq!(object.imports.len(), 1);
+    assert_eq!(object.imports[0].id, spec.id);
+    assert_val_types(
+        object.imports[0].params.as_slice(),
+        &[ValType::I32, ValType::I32, ValType::I32, ValType::I32],
+    );
+    assert_val_types(object.imports[0].results.as_slice(), &[ValType::I32]);
+
+    let definition = &object.definitions[0];
+    assert_eq!(definition.calls.len(), 1);
+    assert_eq!(definition.calls[0].target, spec.id);
+    let offset = definition.calls[0].offset as usize;
+    let code = definition.code.as_slice();
+    assert_eq!(code[offset - 1], 0x10);
+    assert_eq!(code[offset], 0x00);
+    assert_eq!(code[offset + 1], 0xad);
+    let mut wraps: usize = 0;
+    let mut i: usize = 0;
+    while i < offset {
+        if code[i] == 0xa7 {
+            wraps += 1;
+        }
+        i += 1;
+    }
+    assert_eq!(wraps, 4);
+
+    let host = wasi::used_host_imports(&[object]);
+    assert_eq!(host.len(), 1);
+    assert_eq!(host[0].id, spec.id);
+    assert_eq!(host[0].module, "wasi_snapshot_preview1");
+    assert_eq!(host[0].name, "fd_write");
+    assert_val_types(
+        host[0].params.as_slice(),
+        &[ValType::I32, ValType::I32, ValType::I32, ValType::I32],
+    );
+    assert_val_types(host[0].results.as_slice(), &[ValType::I32]);
+}
+
+#[test]
+fn wasi_thread_spawn_sign_extends_the_thread_id() {
+    let items = ItemMap::new(CompilationConfig::default());
+    let terms = TermBuf::new();
+    let params = [u32_ty()];
+    let vars = [Ty::Isize];
+    let arguments = [Operand::Copy(0)];
+    let mut body = BodyBuf::new();
+    body.push(&Statement::Assign(
+        1,
+        Rvalue::Intrinsic(
+            Intrinsic::SystemCall(SystemCall::new(b"wasi::thread_spawn")),
+            List::new(&arguments),
+        ),
+    ));
+    body.push(&Statement::Return(Operand::Copy(1)));
+    let function = make_function(&terms, &params, Ty::Isize, &vars, &body);
+    let layouts = lay_out(&function.generics, &items).unwrap();
+    let id = ItemId::root("call_thread_spawn");
+    let entries = [Entry {
+        id,
+        function: &function,
+        layouts: &layouts,
+    }];
+    let object = compile_object(&entries, &[]).unwrap();
+    let definition = &object.definitions[0];
+    let offset = definition.calls[0].offset as usize;
+    assert_eq!(definition.code.as_slice()[offset], 0x00);
+    assert_eq!(definition.code.as_slice()[offset + 1], 0xac);
+}
+
+#[test]
+fn wasi_call_links_to_host_import() {
+    let items = ItemMap::new(CompilationConfig::default());
+    let terms = TermBuf::new();
+    let params = [u64_ty(), u64_ty(), u64_ty(), u64_ty()];
+    let vars = [Ty::Isize];
+    let body = wasi_fd_write_body();
+    let function = make_function(&terms, &params, Ty::Isize, &vars, &body);
+    let layouts = lay_out(&function.generics, &items).unwrap();
+    let id = ItemId::root("call_fd_write");
+    let entries = [Entry {
+        id,
+        function: &function,
+        layouts: &layouts,
+    }];
+    let object = compile_object(&entries, &[]).unwrap();
+    let host = wasi::used_host_imports(&[object]);
+    let exports = [Export {
+        name: "call_fd_write",
+        id,
+    }];
+    let bytes = compile_object(&entries, &[]).unwrap();
+    let bytes = link_with_host(
+        &[bytes],
+        host.as_slice(),
+        &exports,
+        Options::default(),
+    )
+    .unwrap();
+    let types = section(bytes.as_slice(), 1).unwrap();
+    let expected_types = [
+        2u8, 0x60, 0x04, 0x7f, 0x7f, 0x7f, 0x7f, 0x01, 0x7f, 0x60, 0x04, 0x7e, 0x7e, 0x7e, 0x7e,
+        0x01, 0x7e,
+    ];
+    assert!(types == expected_types.as_slice());
+    let imports = section(bytes.as_slice(), 2).unwrap();
+    assert!(imports.len() > 22);
+    let (count, _pos) = read_u32_leb(imports, 0).unwrap();
+    assert_eq!(count, 1);
+    let mut has_module = false;
+    let mut pos: usize = 0;
+    while pos + 22 <= imports.len() {
+        if &imports[pos..pos + 22] == &b"wasi_snapshot_preview1"[..] {
+            has_module = true;
+        }
+        pos += 1;
+    }
+    assert_eq!(has_module, true);
 }

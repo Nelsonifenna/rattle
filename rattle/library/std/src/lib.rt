@@ -6,6 +6,7 @@
 //!
 //! It also has `core`'s modules, under the same names.
 
+#![targets("x86_64-linux", "wasm64-wasi")]
 #![total]
 
 pub mod alloc;

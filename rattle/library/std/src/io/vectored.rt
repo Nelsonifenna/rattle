@@ -49,6 +49,12 @@ impl<'a> IoSlice<'a> {
         }
         IoSlice { start, size }
     }
+
+    /// The raw bounds that WASI's 32-bit `iovec` needs.
+    #[cfg(target_os = "wasi")]
+    pub(crate) fn wasi_parts(&self) -> (usize, usize) {
+        (self.start as usize, self.size)
+    }
 }
 
 impl Copy for IoSlice<'_> {}
@@ -95,6 +101,12 @@ impl<'a> IoSliceMut<'a> {
             };
         }
         IoSliceMut { start, size }
+    }
+
+    /// The raw bounds that WASI's 32-bit `iovec` needs.
+    #[cfg(target_os = "wasi")]
+    pub(crate) fn wasi_parts(&self) -> (usize, usize) {
+        (self.start as usize, self.size)
     }
 }
 

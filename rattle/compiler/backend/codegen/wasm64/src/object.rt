@@ -13,6 +13,7 @@ use crate::codegen::{self, CallSite, CompiledFunction};
 use crate::encode::Emit;
 use crate::module::Entry;
 use crate::refusal::Refusal;
+use crate::wasi;
 use base::ItemId;
 
 /// The first eight bytes of every wasm64 object: `RWO64OB` and version 1.
@@ -130,6 +131,23 @@ pub fn compile_object(
             &ids,
             &signatures[i],
         )?;
+        for call in &compiled.calls {
+            if let Some(spec) = wasi::find_by_id(call.target) {
+                let mut present = false;
+                for import in &imports {
+                    if import.id == spec.id {
+                        present = true;
+                    }
+                }
+                if !present {
+                    imports.push(Import {
+                        id: spec.id,
+                        params: wasi::param_types(spec),
+                        results: wasi::result_types(spec),
+                    });
+                }
+            }
+        }
         definitions.push(function_object(entries[i].id, &signatures[i], compiled));
     }
 

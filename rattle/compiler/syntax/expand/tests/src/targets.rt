@@ -1,0 +1,81 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//! `cfg` conditions follow the target in the configuration.
+
+use base::Span;
+use expansion::{Conditions, Configuration, Error, Target, Tests, erase_in_file};
+use syntax::Input;
+
+const TEXT: &str = r#"
+#[cfg(target_os = "linux")]
+fn linux() {}
+#[cfg(target_os = "wasi")]
+fn wasi() {}
+#[cfg(target_family = "unix")]
+fn unix() {}
+#[cfg(target_family = "wasm")]
+fn wasm() {}
+#[cfg(target_arch = "x86_64")]
+fn x86() {}
+#[cfg(target_arch = "wasm64")]
+fn wasm64() {}
+#[cfg(unix)]
+fn unix_flag() {}
+"#;
+
+fn erased(target: Target) -> String {
+    let configuration = Configuration::at_target(Tests::Erased, target);
+    let conditions = Conditions {
+        configuration: &configuration,
+        allows_any: true,
+    };
+    let result: Result<Option<expansion::ErasedFile>, Vec<(Span, Error)>> =
+        erase_in_file(conditions, Input::source(TEXT));
+    let file = result.expect("conditions hold").expect("not erased whole");
+    file.text
+}
+
+fn erased_in_rt(target: Target) -> String {
+    let configuration = Configuration::at_target(Tests::Erased, target);
+    let conditions = Conditions {
+        configuration: &configuration,
+        allows_any: false,
+    };
+    let result: Result<Option<expansion::ErasedFile>, Vec<(Span, Error)>> =
+        erase_in_file(conditions, Input::source(TEXT));
+    let file = result.expect("conditions hold").expect("not erased whole");
+    file.text
+}
+
+#[test]
+fn rt_cfg_selects_by_target() {
+    let wasi = erased_in_rt(Target::Wasm64Wasi);
+    assert!(wasi.contains("fn wasi()"));
+    assert!(!wasi.contains("fn linux()"));
+    let linux = erased_in_rt(Target::X64Linux);
+    assert!(linux.contains("fn linux()"));
+    assert!(!linux.contains("fn wasi()"));
+}
+
+#[test]
+fn cfg_selects_linux_on_x86_64() {
+    let text = erased(Target::X64Linux);
+    assert!(text.contains("fn linux()"));
+    assert!(text.contains("fn unix_flag()"));
+    assert!(text.contains("fn x86()"));
+    assert!(!text.contains("fn wasi()"));
+    assert!(!text.contains("fn wasm()"));
+    assert!(!text.contains("fn wasm64()"));
+}
+
+#[test]
+fn cfg_selects_wasi_on_wasm64() {
+    let text = erased(Target::Wasm64Wasi);
+    assert!(text.contains("fn wasi()"));
+    assert!(text.contains("fn wasm()"));
+    assert!(text.contains("fn wasm64()"));
+    assert!(!text.contains("fn linux()"));
+    assert!(!text.contains("fn unix_flag()"));
+    assert!(!text.contains("fn x86()"));
+}

@@ -3,6 +3,7 @@
 
 //! What needs an operating system, but no heap.
 
+#![targets("x86_64-linux", "wasm64-wasi")]
 #![total]
 
 mod intrinsics;

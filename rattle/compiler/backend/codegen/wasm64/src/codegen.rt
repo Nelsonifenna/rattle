@@ -16,6 +16,7 @@
 use crate::abi::{self, Passing, Scalar, Signature, TyInfo, ValType, ValueKind};
 use crate::encode::Emit;
 use crate::refusal::Refusal;
+use crate::wasi;
 use base::ItemId;
 use layout::{Kind, Layouts, ShapeId};
 use mir::{
@@ -1462,11 +1463,64 @@ impl<'a> Codegen<'a> {
                         };
                         self.emit_bitcast(from, to, value)
                     }
+                    Intrinsic::SystemCall(call) => {
+                        self.emit_wasi_call(call.name(), operands, dest)
+                    }
                     _ => Err(Refusal::Unsupported),
                 }
             }
             _ => Err(Refusal::Unsupported),
         }
+    }
+
+    fn emit_wasi_call(
+        &mut self,
+        name: &[u8],
+        operands: mir::List<'_, Operand>,
+        dest: Option<Scalar>,
+    ) -> Result<(), Refusal> {
+        let Some(spec) = wasi::find_by_name(name) else {
+            return Err(Refusal::Unsupported);
+        };
+        let mut iter = operands.clone();
+        for code in spec.params.as_bytes() {
+            let Some(argument) = iter.next() else {
+                return Err(Refusal::IllTyped);
+            };
+            self.emit_operand_scalar(argument)?;
+            // WASI preview 1 takes i32 pointers and counts even in a memory64 module.
+            if *code != b'l' {
+                self.op(0xa7);
+            }
+        }
+        if iter.next().is_some() {
+            return Err(Refusal::IllTyped);
+        }
+        self.op(0x10);
+        let offset = self.out.len() as u32;
+        self.out.u32(0);
+        let length = self.out.len() as u32 - offset;
+        self.calls.push(CallSite {
+            offset,
+            length,
+            target: spec.id,
+        });
+        if spec.returns_i32 {
+            if spec.name == crate::wasi::THREAD_SPAWN_NAME {
+                // thread-spawn returns a positive thread id or a negative errno.
+                self.op(0xac);
+            } else {
+                // Every other WASI call returns a nonnegative errno as i32.
+                self.op(0xad);
+            }
+            if let Some(scalar) = dest {
+                self.canonicalize(scalar);
+            }
+        } else {
+            // proc_exit does not return; the value keeps the wasm stack well typed.
+            self.i64_const(0);
+        }
+        Ok(())
     }
 
     fn emit_place_address(&mut self, place: Place<'_>) -> Result<PlaceInfo, Refusal> {

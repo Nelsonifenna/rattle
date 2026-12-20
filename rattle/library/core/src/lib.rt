@@ -3,6 +3,7 @@
 
 //! The library that every crate gets: what the language needs, and what needs no heap.
 
+#![targets("x86_64-linux", "wasm64-wasi")]
 #![total]
 
 pub mod algebra;

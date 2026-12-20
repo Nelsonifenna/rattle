@@ -17,3 +17,5 @@ mod nesting;
 mod saved;
 #[cfg(test)]
 mod table_rows;
+#[cfg(test)]
+mod targets;

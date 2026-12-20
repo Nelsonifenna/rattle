@@ -2,6 +2,7 @@
 
 //! A bump arena in one block, which it is given or takes from another allocator.
 
+#![targets("x86_64-linux", "wasm64-wasi")]
 #![total]
 
 mod given;

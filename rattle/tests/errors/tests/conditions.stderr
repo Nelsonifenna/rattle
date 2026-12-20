@@ -1,10 +1,10 @@
-error: outside a `.rs` file, the only condition is `cfg(test)`
+error: outside a `.rs` file, only `cfg(test)` and target conditions are allowed
  --> conditions.rt:4:1
   |
 4 | #[cfg(not(test))]
   | ^^^^^^^^^^^^^^^^^
 
-error: outside a `.rs` file, the only condition is `cfg(test)`
+error: outside a `.rs` file, only `cfg(test)` and target conditions are allowed
  --> conditions.rt:7:1
   |
 7 | #[cfg_attr(test, total)]

@@ -1,4 +1,4 @@
-error: outside a `.rs` file, the only condition is `cfg(test)`
+error: outside a `.rs` file, only `cfg(test)` and target conditions are allowed
   --> in_macro.rt:11:1
    |
 11 | hide!();

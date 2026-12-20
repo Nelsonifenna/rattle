@@ -3,6 +3,7 @@
 
 //! Vectors and boxes, in any allocator. `std` has them under the same names.
 
+#![targets("x86_64-linux", "wasm64-wasi")]
 #![total]
 
 pub mod alloc;

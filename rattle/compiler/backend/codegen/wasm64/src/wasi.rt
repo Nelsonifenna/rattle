@@ -1,0 +1,228 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//! The WASI preview 1 host calls that the wasm64 backend can reach from MIR.
+//!
+//! Every call is named in source as a system call with the `wasi::` prefix, as in
+//! `#[system_call = "wasi::fd_write"]`. The table gives the host module and name, the wasm
+//! signature of the import, and a reserved `ItemId` that the linker resolves to the import.
+//!
+//! WASI preview 1 takes `i32` pointers even in a memory64 module, so pointer and length
+//! arguments narrow to `i32` at the boundary. Calls return an errno as `i32`, except `proc_exit`,
+//! which returns nothing, and `thread-spawn`, which returns a signed thread id or negative errno.
+//! The wasm64 condition of a call takes an errno as a nonnegative `isize`, and a thread id as a
+//! signed `isize`; the layer above it decides how to present an error.
+
+use crate::abi::ValType;
+use crate::module::HostImport;
+use crate::object::Object;
+use base::ItemId;
+
+/// Reserved `ItemId` bits for the WASI show through no Rattle item. They start above the
+/// runtime's own reserved ids (2003 to 2006).
+const WASI_ID_BASE: u64 = 2100;
+
+pub const WASI_MODULE: &'static str = "wasi_snapshot_preview1";
+pub const THREADS_MODULE: &'static str = "wasi";
+pub const THREAD_SPAWN_NAME: &'static str = "thread-spawn";
+
+/// One host call in the table. Its parameter types are a string of `i` for `i32` and `l` for
+/// `i64`, in order.
+#[derive(Clone, Copy, Debug)]
+pub struct WasiSpec {
+    pub id: ItemId,
+    pub module: &'static str,
+    pub name: &'static str,
+    pub params: &'static str,
+    pub returns_i32: bool,
+}
+
+fn spec(
+    index: u64,
+    module: &'static str,
+    name: &'static str,
+    params: &'static str,
+    returns_i32: bool,
+) -> WasiSpec {
+    // The runtime already imports proc_exit; sharing its id makes the linker merge the two uses.
+    let id = if name == "proc_exit" {
+        crate::runtime::proc_exit_id()
+    } else {
+        ItemId::from_bits(WASI_ID_BASE + index)
+    };
+    WasiSpec {
+        id,
+        module,
+        name,
+        params,
+        returns_i32,
+    }
+}
+
+/// Every host call the wasm64 backend can lower. The indices are stable because they name the
+/// reserved `ItemId`s.
+pub fn all() -> Vec<WasiSpec> {
+    let mut list: Vec<WasiSpec> = Vec::new();
+    list.push(spec(0, WASI_MODULE, "args_get", "ii", true));
+    list.push(spec(1, WASI_MODULE, "args_sizes_get", "ii", true));
+    list.push(spec(2, WASI_MODULE, "environ_get", "ii", true));
+    list.push(spec(3, WASI_MODULE, "environ_sizes_get", "ii", true));
+    list.push(spec(4, WASI_MODULE, "clock_res_get", "ii", true));
+    list.push(spec(5, WASI_MODULE, "clock_time_get", "ili", true));
+    list.push(spec(6, WASI_MODULE, "fd_advise", "illi", true));
+    list.push(spec(7, WASI_MODULE, "fd_allocate", "ill", true));
+    list.push(spec(8, WASI_MODULE, "fd_close", "i", true));
+    list.push(spec(9, WASI_MODULE, "fd_datasync", "i", true));
+    list.push(spec(10, WASI_MODULE, "fd_fdstat_get", "ii", true));
+    list.push(spec(11, WASI_MODULE, "fd_fdstat_set_flags", "ii", true));
+    list.push(spec(12, WASI_MODULE, "fd_fdstat_set_rights", "ill", true));
+    list.push(spec(13, WASI_MODULE, "fd_filestat_get", "ii", true));
+    list.push(spec(14, WASI_MODULE, "fd_filestat_set_size", "il", true));
+    list.push(spec(15, WASI_MODULE, "fd_filestat_set_times", "illi", true));
+    list.push(spec(16, WASI_MODULE, "fd_pread", "iiili", true));
+    list.push(spec(17, WASI_MODULE, "fd_prestat_get", "ii", true));
+    list.push(spec(18, WASI_MODULE, "fd_prestat_dir_name", "iii", true));
+    list.push(spec(19, WASI_MODULE, "fd_pwrite", "iiili", true));
+    list.push(spec(20, WASI_MODULE, "fd_read", "iiii", true));
+    list.push(spec(21, WASI_MODULE, "fd_readdir", "iiili", true));
+    list.push(spec(22, WASI_MODULE, "fd_renumber", "ii", true));
+    list.push(spec(23, WASI_MODULE, "fd_seek", "ilii", true));
+    list.push(spec(24, WASI_MODULE, "fd_sync", "i", true));
+    list.push(spec(25, WASI_MODULE, "fd_tell", "ii", true));
+    list.push(spec(26, WASI_MODULE, "fd_write", "iiii", true));
+    list.push(spec(27, WASI_MODULE, "path_create_directory", "iii", true));
+    list.push(spec(28, WASI_MODULE, "path_filestat_get", "iiiii", true));
+    list.push(spec(29, WASI_MODULE, "path_filestat_set_times", "iiiilli", true));
+    list.push(spec(30, WASI_MODULE, "path_link", "iiiiiii", true));
+    list.push(spec(31, WASI_MODULE, "path_open", "iiiiillii", true));
+    list.push(spec(32, WASI_MODULE, "path_readlink", "iiiiii", true));
+    list.push(spec(33, WASI_MODULE, "path_remove_directory", "iii", true));
+    list.push(spec(34, WASI_MODULE, "path_rename", "iiiiii", true));
+    list.push(spec(35, WASI_MODULE, "path_symlink", "iiiii", true));
+    list.push(spec(36, WASI_MODULE, "path_unlink_file", "iii", true));
+    list.push(spec(37, WASI_MODULE, "poll_oneoff", "iiii", true));
+    list.push(spec(38, WASI_MODULE, "proc_exit", "i", false));
+    list.push(spec(39, WASI_MODULE, "proc_raise", "i", true));
+    list.push(spec(40, WASI_MODULE, "random_get", "ii", true));
+    list.push(spec(41, WASI_MODULE, "sched_yield", "", true));
+    list.push(spec(42, WASI_MODULE, "sock_accept", "iii", true));
+    list.push(spec(43, WASI_MODULE, "sock_recv", "iiiiii", true));
+    list.push(spec(44, WASI_MODULE, "sock_send", "iiiii", true));
+    list.push(spec(45, WASI_MODULE, "sock_shutdown", "ii", true));
+    list.push(spec(46, THREADS_MODULE, THREAD_SPAWN_NAME, "i", true));
+    list
+}
+
+fn param_val_type(code: u8) -> ValType {
+    if code == b'l' {
+        ValType::I64
+    } else {
+        ValType::I32
+    }
+}
+
+/// The wasm value types of a spec's parameters, in order.
+pub fn param_types(spec: WasiSpec) -> Vec<ValType> {
+    let mut types: Vec<ValType> = Vec::new();
+    for byte in spec.params.as_bytes() {
+        types.push(param_val_type(*byte));
+    }
+    types
+}
+
+/// The wasm value types of a spec's result. Every WASI call but `proc_exit` returns one `i32`:
+/// an errno for preview 1 calls, or a signed thread id for `thread-spawn`.
+pub fn result_types(spec: WasiSpec) -> Vec<ValType> {
+    let mut types: Vec<ValType> = Vec::new();
+    if spec.returns_i32 {
+        types.push(ValType::I32);
+    }
+    types
+}
+
+/// Looks a call up by the name after `wasi::` in a system call declaration.
+pub fn find_short_name(short: &[u8]) -> Option<WasiSpec> {
+    for spec in all() {
+        if spec.name.as_bytes() == short {
+            return Some(spec);
+        }
+        // The wasi-threads host name has a hyphen; a Rattle system call name uses an underscore.
+        if spec.name == THREAD_SPAWN_NAME && short == b"thread_spawn" {
+            return Some(spec);
+        }
+    }
+    None
+}
+
+/// Looks a call up by the full system call name, such as `wasi::fd_write`.
+pub fn find_by_name(name: &[u8]) -> Option<WasiSpec> {
+    let prefix = b"wasi::";
+    if name.len() <= prefix.len() {
+        return None;
+    }
+    if &name[..prefix.len()] != &prefix[..] {
+        return None;
+    }
+    find_short_name(&name[prefix.len()..])
+}
+
+/// Looks a call up by its reserved host import id.
+pub fn find_by_id(id: ItemId) -> Option<WasiSpec> {
+    for spec in all() {
+        if spec.id == id {
+            return Some(spec);
+        }
+    }
+    None
+}
+
+/// Builds the host import for one table entry.
+pub fn host_import_of<'a>(spec: WasiSpec) -> HostImport<'a> {
+    HostImport {
+        id: spec.id,
+        module: spec.module,
+        name: spec.name,
+        params: param_types(spec),
+        results: result_types(spec),
+    }
+}
+
+/// Every host import the backend knows, so a caller can select the ones an object uses.
+pub fn host_imports<'a>() -> Vec<HostImport<'a>> {
+    let mut imports: Vec<HostImport<'a>> = Vec::new();
+    for spec in all() {
+        imports.push(host_import_of(spec));
+    }
+    imports
+}
+
+/// The host imports used by any object import in `objects`, in table order. Linking only these
+/// keeps a module from importing WASI calls it does not use and a runtime from needing
+/// proposals such as wasi-threads for a program without threads.
+pub fn used_host_imports<'a>(objects: &[Object]) -> Vec<HostImport<'a>> {
+    let mut used_specs: Vec<WasiSpec> = Vec::new();
+    for object in objects {
+        for import in &object.imports {
+            if let Some(spec) = find_by_id(import.id) {
+                let mut present = false;
+                for seen in &used_specs {
+                    if seen.id == spec.id {
+                        present = true;
+                    }
+                }
+                if !present {
+                    used_specs.push(spec);
+                }
+            }
+        }
+    }
+    let mut imports: Vec<HostImport<'a>> = Vec::new();
+    for spec in all() {
+        for seen in &used_specs {
+            if seen.id == spec.id {
+                imports.push(host_import_of(spec));
+            }
+        }
+    }
+    imports
+}

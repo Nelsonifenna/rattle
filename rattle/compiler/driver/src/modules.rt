@@ -311,6 +311,12 @@ pub enum LoadError {
 }
 
 impl Session {
+    /// Call this before the first [`Self::load`]. It sets the processor and operating system
+    /// that `cfg` conditions describe.
+    pub fn set_target(&mut self, target: expansion::Target) {
+        self.configuration.target = target;
+    }
+
     /// Call this before the first [`Self::load`].
     pub fn set_features(&mut self, features: Vec<String>) {
         self.configuration.features = features;
