@@ -115,7 +115,7 @@ pub enum Error {
     RepeatedAttribute,
     UnknownEdition,
     UnknownTarget,
-    DependencyLacksTarget(BuildTarget),
+    DependencyLacksTarget { target: BuildTarget, dependency: usize },
 
     CrateNameTaken,
     StaleInterface,
@@ -384,7 +384,7 @@ impl Error {
             Error::RepeatedAttribute => "this attribute is given twice",
             Error::UnknownEdition => "unknown edition",
             Error::UnknownTarget => "unknown target",
-            Error::DependencyLacksTarget(target) => {
+            Error::DependencyLacksTarget { target, .. } => {
                 return format!(
                     "this crate supports `{}`, but one of its dependencies doesn't",
                     target.name()

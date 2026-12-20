@@ -15,7 +15,7 @@ use super::{
     Interface, List, MadeItems, homes_of_impl, public_part, push_anchors, push_header_mentions,
     push_mentions,
 };
-use crate::Definitions;
+use crate::{BuildTarget, Definitions};
 use crate::definitions::paths::{id_of, parent_of};
 use crate::macros::known::KnownMacro;
 use crate::names::{Binding, IMPORTABLE, Names, Rivals};
@@ -701,10 +701,28 @@ fn push_opener(items: &Items, item: &Item, next: &mut Vec<ItemId>) {
 }
 
 fn part_with_footprint(definitions: &Definitions, item: &Item) -> Option<Item> {
-    let items = definitions.items();
-    let mut part = public_part(items, item)?;
-    if let Some(it) = field_order::footprint(items, item, definitions.claims_to_be_library()) {
+    let mut part = public_part(definitions.items(), item)?;
+    if let Some(it) = common_footprint(definitions, item) {
         part.set_footprint(it);
     }
     Some(part)
+}
+
+fn common_footprint(definitions: &Definitions, item: &Item) -> Option<types::Footprint> {
+    let (first, others) = definitions.targets().split_first()?;
+    let measure = |target: BuildTarget| {
+        field_order::footprint(
+            definitions.items(),
+            item,
+            definitions.claims_to_be_library(),
+            target.data_layout(),
+        )
+    };
+    let footprint = measure(*first)?;
+    for &target in others {
+        if measure(target)? != footprint {
+            return None;
+        }
+    }
+    Some(footprint)
 }

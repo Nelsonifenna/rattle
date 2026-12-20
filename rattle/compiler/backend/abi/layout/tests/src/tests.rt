@@ -4,13 +4,42 @@
 //! The proofs say that each answer is right. These check that there is one.
 
 use crate::*;
-use layout::{Concrete, Error, ItemMap, Layouts, Types};
+use layout::{Concrete, DataLayout, Error, ItemMap, Layouts, Types};
 use limits::{CompilationConfig, MAX_ALIGN, MAX_TYPE_BYTES};
 use mir::{IntTy, List, OrderBuf, Repr, Term, Ty};
 
 const U8: Ty = Ty::Int(IntTy::U8);
 
 const U32: Ty = Ty::Int(IntTy::U32);
+
+#[test]
+fn scalar_layouts_follow_the_target() {
+    let native = (DataLayout::X86_64, 8, IntTy::U64, IntTy::I64, 16);
+    let wasm = (DataLayout::Wasm32, 4, IntTy::U32, IntTy::I32, 8);
+    for (target, bytes, unsigned, signed, wide_align) in [native, wasm, native] {
+        for (word, int) in [(Ty::Usize, unsigned), (Ty::Isize, signed)] {
+            let (handle, layout) = target.scalar(word).unwrap();
+            assert_eq!(handle, Concrete::scalar(Ty::Int(int)));
+            assert_eq!((layout.size(), layout.align()), (bytes, bytes));
+        }
+        for int in [IntTy::I64, IntTy::U64] {
+            let (_, layout) = target.scalar(Ty::Int(int)).unwrap();
+            assert_eq!((layout.size(), layout.align()), (8, 8));
+        }
+        for int in [IntTy::I128, IntTy::U128] {
+            let (_, layout) = target.scalar(Ty::Int(int)).unwrap();
+            assert_eq!((layout.size(), layout.align()), (16, wide_align));
+        }
+        for (ty, spare) in [(Ty::RawPointer, 0), (Ty::NonNull, 1)] {
+            let (handle, layout) = target.scalar(ty).unwrap();
+            assert_eq!(handle, Concrete::scalar(ty));
+            assert_eq!((layout.size(), layout.align()), (bytes, bytes));
+            assert_eq!((layout.niche_size(), layout.niche_count()), (bytes, spare));
+            assert_eq!((layout.niche_offset(), layout.niche_start()), (0, 0));
+        }
+        assert!(target.scalar(Ty::Term(0)).is_none());
+    }
+}
 
 fn size(layouts: &Layouts<'_>, term: u32) -> Option<u64> {
     Some(layouts.layout(layouts.shape(Ty::Term(term))?).size())

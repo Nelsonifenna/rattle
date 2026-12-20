@@ -176,7 +176,7 @@ pub struct Gathering {
     pub(crate) lowered: Lowered,
     pub(crate) failures: Vec<Failure>,
     pub(crate) reads: Option<Vec<ItemId>>,
-    pub(crate) simple_types: SimpleTypes,
+    pub(crate) simple_types: Option<SimpleTypes>,
     /// If it has this list, an item only adds to that and isn't lowered.
     pub(crate) reals: Option<Vec<Real>>,
     /// The bodies of a value, once it has been computed.
@@ -201,7 +201,7 @@ impl Gathering {
             } else {
                 None
             },
-            simple_types: SimpleTypes::new(),
+            simple_types: None,
             reals: None,
             valued: None,
             ended: Ended::new(item_count),

@@ -64,7 +64,7 @@ impl Loaded {
         Loaded {
             outputs: HashMap::new(),
             program: PartialProgram::new(scope.computing.limits),
-            simple_types: SimpleTypes::new(),
+            simple_types: SimpleTypes::for_target(scope.target.data_layout()),
             allowance: None,
             with_chosen_nans: HashSet::new(),
         }
@@ -191,6 +191,9 @@ impl Run {
         loaded: &mut Loaded,
         out: &mut Lowered,
     ) -> Result<Option<&'a Site>, Error> {
+        if !self.is_done() && scope.target == resolve::BuildTarget::WasmJs {
+            return Err(Error::UnavailableForTarget(scope.target, "constant evaluation"));
+        }
         while let Some(target) = self.target(scope, scratch, loaded, out) {
             self.is_blocked = false;
             if let Some(site) = self.load_ahead(scope, scratch, tested, loaded) {

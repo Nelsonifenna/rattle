@@ -156,6 +156,7 @@ fn elaborate_body<'a>(
         .ok()
         .expect("the body parses");
     let (own, errors) = typeck::check(
+        resolve::BuildTarget::X64Linux,
         scope,
         &solver,
         &mut inference,

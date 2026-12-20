@@ -136,7 +136,7 @@ pub scope-impl-Session-resolve-invariant_of-self-3 :
 scope-impl-Session-resolve-invariant_of-self-3 known = elim known.if-not-matches.branch [
   | inl way ↦ rw way.self-is (record {
     has_inputs =
-        HasInputs-kept way.set.ensures.kept way.ranges-returned-self-3.self-invariant.has_inputs;
+        HasInputs-kept way.set.ensures.kept way.ranges-returned-self-2.self-invariant.has_inputs;
   })
   | inr way ↦ grind_qf
 ]

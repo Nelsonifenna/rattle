@@ -501,6 +501,59 @@ fn a_listed_private_field_stays_private() {
     assert!(!has_public_field(&item.pruned(types::Kept::AllAsHidden)));
 }
 
+#[test]
+fn private_layouts_must_agree_across_targets() {
+    let linux = "\"x86_64-linux\"";
+    let wasm = "\"wasm-js\"";
+    let both = "\"x86_64-linux\", \"wasm-js\"";
+    for (targets, word) in [(linux, 8), (wasm, 4), (linux, 8), (both, 0)] {
+        let text = format!(
+            "#![targets({targets})] #[lang = \"prelude\"] pub mod prelude {{}}
+             pub struct Word(usize);
+             pub struct Signed(isize);
+             pub struct Fixed(u64);
+             pub struct Wide(u128);
+             pub struct Raw(*const u8);
+             #[repr(C)] pub struct Slice(&'static u8, usize);
+             #[repr(C)] pub struct Padded(&'static u8, u64);
+             #[repr(usize)] enum Tag {{ First, Second }}
+             pub struct Tagged(Tag);"
+        );
+        let made = Interface::new(&accepted("core", &text, &[]), &pool::Pool::new(1));
+        let read = as_file(&made);
+        let footprint = |path: &str| {
+            let item = read
+                .items()
+                .iter()
+                .find(|it| it.id() == id(path))
+                .expect("listed");
+            let types::ItemKind::Type(it) = item.kind() else {
+                panic!("it is a type");
+            };
+            it.footprint()
+        };
+        let fixed = footprint("core::Fixed").expect("same on both");
+        assert_eq!((fixed.size, fixed.align), (8, 8));
+        if targets == both {
+            for name in ["Word", "Signed", "Raw", "Tagged", "Wide", "Slice", "Padded"] {
+                assert!(footprint(&format!("core::{name}")).is_none());
+            }
+            continue;
+        }
+        for name in ["Word", "Signed", "Raw", "Tagged"] {
+            let it = footprint(&format!("core::{name}")).expect("one target");
+            assert_eq!((it.size, it.align), (word, word));
+        }
+        let wide = footprint("core::Wide").expect("one target");
+        assert_eq!((wide.size, wide.align), (16, 2 * word));
+        let slice = footprint("core::Slice").expect("one target");
+        assert_eq!((slice.size, slice.align), (2 * word, word));
+        assert_eq!((slice.niche_offset, slice.niche_size, slice.niche_count), (0, word, 1));
+        let padded = footprint("core::Padded").expect("one target");
+        assert_eq!((padded.size, padded.align, padded.niche_size), (16, 8, word));
+    }
+}
+
 fn has_public_field(item: &types::Item) -> bool {
     let types::ItemKind::Type(it) = item.kind() else {
         panic!("it is a type");

@@ -21,6 +21,7 @@ mod third_party;
 
 ghost { from Rattle.field_order.specs.Orders use IsOrdered };
 
+pub use layout::DataLayout;
 use mir::{Declaration, List, OrderBuf, PackedDeclaration, Repr, TypeDefinition};
 pub use simple::SimpleTypes;
 use types::{Footprint, Item, Items};
@@ -100,13 +101,18 @@ pub fn choose(items: &Items, item: &Item, held: &mut SimpleTypes) -> Option<Orde
 }
 
 /// What other crates are told of a simple type that has private fields, if its layout is a promise.
-pub fn footprint(items: &Items, item: &Item, is_library: bool) -> Option<Footprint> {
+pub fn footprint(
+    items: &Items,
+    item: &Item,
+    is_library: bool,
+    target: DataLayout,
+) -> Option<Footprint> {
     let definition = simple::plain_definition(item)?;
     if simple::shows_all(definition) || !bears_on_footprints(item, is_library) {
         return None;
     }
 
-    let mut held = SimpleTypes::new();
+    let mut held = SimpleTypes::for_target(target);
     held.add_held(items, item, is_library);
     held.add(item, definition)?;
     held.footprint_of(item.id())

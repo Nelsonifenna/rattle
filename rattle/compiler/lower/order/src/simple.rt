@@ -7,7 +7,7 @@ use crate::Orders;
 use crate::sorting::{Field, looks_smaller};
 use crate::third_party::field_order::sorting::{Start, sort};
 use base::ItemId;
-use layout::{ItemMap, Layout, Types};
+use layout::{DataLayout, ItemMap, Layout, Types};
 use limits::CompilationConfig;
 use mir::{Declaration, Generics, List, Repr, Term, TermBuf, TypeDefinition, VariantBuf};
 use std::collections::HashSet;
@@ -20,6 +20,7 @@ use types::{
 /// declarations here say only what their layouts need.
 #[derive(Drop)]
 pub struct SimpleTypes {
+    target: DataLayout,
     declared: ItemMap,
     seen: HashSet<ItemId>,
 }
@@ -43,10 +44,25 @@ struct LaidOut {
 
 impl SimpleTypes {
     pub fn new() -> Self {
-        SimpleTypes {
+        SimpleTypes::for_target(DataLayout::X86_64)
+    }
+
+    pub fn for_target(target: DataLayout) -> Self {
+        let mut types = SimpleTypes {
+            target,
             declared: ItemMap::new(CompilationConfig::default()),
             seen: HashSet::new(),
+        };
+        if matches!(target, DataLayout::Wasm32) {
+            types.declare_struct(
+                non_null_id(),
+                TermBuf::new(),
+                &[mir::Ty::Int(target.unsigned_word())],
+                1,
+                Some((1, u32::MAX as u64)),
+            );
         }
+        types
     }
 
     /// Adds each type after those that it holds. Without `sees_private`, a type of the same crate
@@ -95,7 +111,7 @@ impl SimpleTypes {
         let (mut terms, mut fields) = (TermBuf::new(), Vec::new());
         let mut left = it.size;
         if let Some((int, greatest)) = niche_type(it) {
-            let niche = stand_in(self.seen.len());
+            let niche = stand_in(self.seen.len().saturating_add(1));
             let valid = Some((0, greatest.saturating_sub(it.niche_count as u64)));
             self.declare_struct(niche, TermBuf::new(), &[mir::Ty::Int(int)], 1, valid);
 
@@ -184,7 +200,7 @@ impl SimpleTypes {
             terms,
             variants,
             discriminants: discriminants_of(item.table(), definition)?,
-            tag: definition.tag().map(|it| as_wide_as(it)),
+            tag: definition.tag().map(|it| as_wide_as(self.target, it)),
             align: definition.align() as u64,
             valid: None,
         };
@@ -226,7 +242,8 @@ impl SimpleTypes {
             number = number.saturating_add(1);
         }
         order.append(&mut sort(&visible(variant, &layouts), Start::AtZero));
-        if !looks_smaller(&layouts, &order) {
+        let word_bytes = self.target.unsigned_word().width() as u64 / 8;
+        if !looks_smaller(&layouts, &order, word_bytes) {
             return None;
         }
 
@@ -245,7 +262,13 @@ impl SimpleTypes {
 
     fn layout_of(&self, table: &Table, ty: Ty) -> Option<Layout> {
         let mut terms = TermBuf::new();
-        let erased = self.erase(table, ty, &mut terms)?;
+        let (element, count) = self.elements(table, ty, &mut terms)?;
+        if count == 1
+            && let Some((_, layout)) = self.target.scalar(element)
+        {
+            return Some(layout);
+        }
+        let erased = self.erase(element, count, &mut terms)?;
         Some(self.lay_out(&terms, erased)?.layout)
     }
 
@@ -261,6 +284,11 @@ impl SimpleTypes {
         }
 
         let layout = types.layout(concrete).ok()?;
+        if matches!(self.target, DataLayout::Wasm32)
+            && (layout.size() > i32::MAX as u64 || layout.align() > 1 << 30)
+        {
+            return None;
+        }
         let has_tag_in_front = match types.try_shape(concrete) {
             Some(shape) => shape.untagged().is_none(),
             None => false,
@@ -279,20 +307,22 @@ impl SimpleTypes {
     ) -> Option<Vec<mir::Ty>> {
         let mut all = Vec::new();
         for field in variant.fields() {
-            all.push(self.erase(table, field.ty(), terms)?);
+            let (element, count) = self.elements(table, field.ty(), terms)?;
+            all.push(self.erase(element, count, terms)?);
         }
         Some(all)
     }
 
-    /// A type with the same layout, if this one is simple.
-    fn erase(&self, table: &Table, ty: Ty, terms: &mut TermBuf) -> Option<mir::Ty> {
+    fn elements(&self, table: &Table, ty: Ty, terms: &mut TermBuf) -> Option<(mir::Ty, u64)> {
         let (head, count) = elements_of(table, ty)?;
         let element = match head {
             Head::Named(id) => self.named(id, terms)?,
             Head::Scalar(Scalar::Char) => self.named(char_id(), terms)?,
             Head::Scalar(Scalar::Unit) => mir::Ty::Unit,
             Head::Scalar(Scalar::Bool) => mir::Ty::Bool,
-            Head::Scalar(Scalar::Int(int)) => mir::Ty::Int(as_wide_as(int)),
+            Head::Scalar(Scalar::Int(IntTy::Usize)) => mir::Ty::Usize,
+            Head::Scalar(Scalar::Int(IntTy::Isize)) => mir::Ty::Isize,
+            Head::Scalar(Scalar::Int(int)) => mir::Ty::Int(as_wide_as(self.target, int)),
             Head::Scalar(Scalar::Float(format) | Scalar::MaybeNan(format)) => match format {
                 FloatTy::Binary32 => mir::Ty::Int(mir::IntTy::U32),
                 FloatTy::Binary64 => mir::Ty::Int(mir::IntTy::U64),
@@ -300,6 +330,22 @@ impl SimpleTypes {
             Head::Reference(_) | Head::Function { .. } => mir::Ty::NonNull,
             Head::Pointer { .. } => mir::Ty::RawPointer,
             _ => return None,
+        };
+        Some((element, count))
+    }
+
+    /// A type with the same layout, if this one is simple.
+    fn erase(&self, element: mir::Ty, count: u64, terms: &mut TermBuf) -> Option<mir::Ty> {
+        let element = match (self.target, element) {
+            (DataLayout::Wasm32, mir::Ty::Int(mir::IntTy::U128 | mir::IntTy::I128)) => {
+                let half = mir::Ty::Int(mir::IntTy::U64);
+                mir::Ty::Term(terms.push(&Term::FixedArray(half, 2)))
+            }
+            (DataLayout::Wasm32, mir::Ty::NonNull) => self.named(non_null_id(), terms)?,
+            (DataLayout::Wasm32, mir::Ty::RawPointer | mir::Ty::Usize | mir::Ty::Isize) => {
+                mir::Ty::Int(self.target.unsigned_word())
+            }
+            _ => element,
         };
         if count == 1 {
             return Some(element);
@@ -443,12 +489,13 @@ fn discriminants_of(table: &Table, definition: &Definition) -> Option<Vec<i64>> 
     Some(all)
 }
 
-fn as_wide_as(int: IntTy) -> mir::IntTy {
+fn as_wide_as(target: DataLayout, int: IntTy) -> mir::IntTy {
     match int {
         IntTy::U8 | IntTy::I8 => mir::IntTy::U8,
         IntTy::U16 | IntTy::I16 => mir::IntTy::U16,
         IntTy::U32 | IntTy::I32 => mir::IntTy::U32,
-        IntTy::U64 | IntTy::I64 | IntTy::Usize | IntTy::Isize => mir::IntTy::U64,
+        IntTy::Usize | IntTy::Isize => target.unsigned_word(),
+        IntTy::U64 | IntTy::I64 => mir::IntTy::U64,
         IntTy::U128 | IntTy::I128 => mir::IntTy::U128,
     }
 }
@@ -472,4 +519,8 @@ fn stand_in(number: usize) -> ItemId {
 
 fn char_id() -> ItemId {
     stand_in(0)
+}
+
+fn non_null_id() -> ItemId {
+    stand_in(1)
 }

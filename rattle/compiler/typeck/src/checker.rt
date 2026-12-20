@@ -47,7 +47,7 @@ use base::{Diagnostics, ItemId, Span};
 use calls::Site;
 use constants::Purpose;
 pub(crate) use patterns::Waiting as WaitingPattern;
-use resolve::{BodyScope, Value};
+use resolve::{BodyScope, BuildTarget, Value};
 use slices::Unsized;
 pub(crate) use steps::Waiting;
 use steps::{Next, Part, Rest, Step, done};
@@ -60,6 +60,7 @@ use types::{Head, Inference, Scalar, Ty};
 ///
 /// A tree with errors may be ill typed, and must not be elaborated.
 pub fn check<'src>(
+    target: BuildTarget,
     scope: BodyScope<'src>,
     solver: &'src Solver<'src>,
     inference: &mut Inference,
@@ -74,7 +75,7 @@ pub fn check<'src>(
     ensures tree { IsFinished scope.items inference.new.inner scratch.new.tree result.0 }
 {
     let cx = Context::new(scope, solver, inference, scratch);
-    let mut checker = Checker::new(cx, text, Part::Block(body));
+    let mut checker = Checker::new(target, cx, text, Part::Block(body));
 
     let checked = checker.function(function, body);
     (
@@ -85,6 +86,7 @@ pub fn check<'src>(
 
 /// The same for the value of a constant or a static, as a function of no parameters.
 pub fn check_value<'src>(
+    target: BuildTarget,
     mut scope: BodyScope<'src>,
     solver: &'src Solver<'src>,
     inference: &mut Inference,
@@ -99,7 +101,7 @@ pub fn check_value<'src>(
 {
     scope.start_value(value);
     let cx = Context::new(scope, solver, inference, scratch);
-    let mut checker = Checker::new(cx, text, Part::Expr(value));
+    let mut checker = Checker::new(target, cx, text, Part::Expr(value));
 
     let checked = checker.initializer(value);
     (
@@ -111,6 +113,7 @@ pub fn check_value<'src>(
 /// The same for a const argument or a discriminant, parsed as a body that starts at `offset`. It
 /// becomes the tree's last promoted value.
 pub fn check_number<'src>(
+    target: BuildTarget,
     scope: BodyScope<'src>,
     solver: &'src Solver<'src>,
     inference: &mut Inference,
@@ -126,7 +129,7 @@ pub fn check_number<'src>(
     ensures tree { IsFinished scope.items inference.new.inner scratch.new.tree result.0 }
 {
     let cx = Context::new(scope, solver, inference, scratch);
-    let mut checker = Checker::new(cx, text, Part::Block(body));
+    let mut checker = Checker::new(target, cx, text, Part::Block(body));
 
     let checked = checker.number(offset, body, ty);
     (
@@ -137,6 +140,7 @@ pub fn check_number<'src>(
 
 #[derive(Drop)]
 struct Checker<'src> {
+    target: BuildTarget,
     cx: Context<'src>,
     text: Input<'src>,
 
@@ -188,10 +192,11 @@ struct Checker<'src> {
 
 impl<'src> Checker<'src> {
     #[inline(always)]
-    fn new(cx: Context<'src>, text: Input<'src>, body: Part<'src>) -> Self
+    fn new(target: BuildTarget, cx: Context<'src>, text: Input<'src>, body: Part<'src>) -> Self
         ensures { result.cx ≡ cx }
     {
         Checker {
+            target,
             cx,
             text,
             next: Next::new(body),

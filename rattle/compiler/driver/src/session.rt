@@ -34,7 +34,7 @@ use expansion::Configuration;
 use limits::{CompilationConfig, EffortConfig, QUICK_QUERIES_PER_THREAD};
 use mir_library::Layouts;
 use pool::Pool;
-use resolve::Interface;
+use resolve::{BuildTarget, Interface};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -97,6 +97,17 @@ pub(crate) struct Given {
 }
 
 impl Session {
+    pub fn for_target(
+        target: BuildTarget,
+        name: &str,
+        limits: CompilationConfig,
+        effort: EffortConfig,
+    ) -> Self {
+        let mut session = Session::new(Mode::OneShot, name, limits, effort, Vec::new(), &[]);
+        session.passes.scope.target = target;
+        session
+    }
+
     /// It has no source until [`Self::load`].
     pub fn new(
         mode: Mode,
@@ -202,6 +213,10 @@ impl Session {
             self.keep_loaded();
             self.are_imports_new = true;
         }
+    }
+
+    pub fn dependency_path(&self, position: usize) -> Option<(&str, &str)> {
+        Some((self.name.as_str(), self.dependencies.get(position)?.krate()))
     }
 
     /// Whether these are the interfaces of its dependency at this position.

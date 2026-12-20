@@ -111,6 +111,8 @@ pub fn compile_error(error: &Error) -> String {
         Error::Refused(refusal) => format!("this can't be compiled: {}", refused(*refusal)),
         Error::UnsupportedTarget(target) =>
             format!("this crate doesn't support `{}`", target.name()),
+        Error::UnavailableForTarget(target, operation) =>
+            format!("{operation} is unavailable for `{}`", target.name()),
         Error::TypeTooLarge => String::from(
             "this uses a type that is too large, nests too deeply or holds too many others",
         ),

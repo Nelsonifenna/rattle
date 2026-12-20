@@ -153,6 +153,7 @@ impl Crate {
         };
         let mut checking = typeck::Scratch::new();
         let (own, errors) = typeck::check(
+            resolve::BuildTarget::X64Linux,
             scope,
             &solver,
             &mut inference,

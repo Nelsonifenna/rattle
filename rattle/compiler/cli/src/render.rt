@@ -29,6 +29,13 @@ fn error(session: &Session, found: &Diagnostic) -> String {
     }
     text.push_str(&excerpt_in(session, found.module(), found.span(), note));
 
+    if let driver::Error::Resolve(
+        resolve::Error::DependencyLacksTarget { dependency, .. },
+    ) = found.error()
+        && let Some((from, to)) = session.dependency_path(*dependency)
+    {
+        text.push_str(&format!("note: dependency path: {from} -> {to}\n"));
+    }
     text.push_str(&note_at(session, found, found.error().borrow(), "the borrow is"));
     text.push_str(&note_at(session, found, found.error().earlier_move(), "the move is"));
     if !found.imports().is_empty() {

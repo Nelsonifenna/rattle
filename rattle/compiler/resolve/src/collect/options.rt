@@ -21,6 +21,7 @@ use crate::{Definitions, Error, Interface};
 use base::{ItemId, Span};
 use encoding::{DecodeError, DecodeErrorKind, Decoder, Encode, Encoder};
 use expansion::{Conditions, Configuration, Tests};
+use field_order::DataLayout;
 use std::collections::HashMap;
 use syntax::{Attribute, ExprKind, File, ItemKind};
 use types::Settings;
@@ -46,10 +47,13 @@ impl Edition {
         }
     }
 
-    /// The edition fixes these, so a new compiler never makes an old crate claim another target.
-    fn default_targets(self) -> Vec<BuildTarget> {
+    /// The edition fixes the default, so a new compiler never makes an old crate claim another target.
+    fn targets<'a>(self, declared: &'a Option<Vec<BuildTarget>>) -> &'a [BuildTarget] {
+        if let Some(targets) = declared {
+            return targets;
+        }
         match self {
-            Edition::Year2026 => vec![BuildTarget::X64Linux],
+            Edition::Year2026 => &[BuildTarget::X64Linux],
         }
     }
 }
@@ -162,16 +166,18 @@ impl CrateSettings {
     }
 }
 
-/// A processor and an operating system.
+/// A target that a crate can declare support for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum BuildTarget {
     X64Linux,
+    WasmJs,
 }
 
 impl BuildTarget {
     fn named(name: &str) -> Option<BuildTarget> {
         match name {
             "x86_64-linux" => Some(BuildTarget::X64Linux),
+            "wasm-js" => Some(BuildTarget::WasmJs),
             _ => None,
         }
     }
@@ -179,11 +185,27 @@ impl BuildTarget {
     pub fn name(self) -> &'static str {
         match self {
             BuildTarget::X64Linux => "x86_64-linux",
+            BuildTarget::WasmJs => "wasm-js",
+        }
+    }
+
+    pub fn data_layout(self) -> DataLayout {
+        match self {
+            BuildTarget::X64Linux => DataLayout::X86_64,
+            BuildTarget::WasmJs => DataLayout::Wasm32,
         }
     }
 }
 
 impl Definitions {
+    pub fn targets(&self) -> &[BuildTarget] {
+        self.settings.edition.targets(&self.declared_targets)
+    }
+
+    pub fn assumes_wide_pointers(&self) -> bool {
+        self.declared_targets.is_some() && matches!(self.targets(), [BuildTarget::X64Linux])
+    }
+
     /// Reads what only a crate's root can say. Dialects are found with the modules' items.
     pub(crate) fn read_options(
         &mut self,
@@ -195,7 +217,7 @@ impl Definitions {
         let edition = edition_of(root)?;
         self.settings = CrateSettings::new(edition);
         self.main = main_of(root);
-        self.targets = targets(root, edition, dependencies)?;
+        self.declared_targets = declared_targets(root, edition, dependencies)?;
         Ok(())
     }
 
@@ -331,25 +353,26 @@ fn crate_is_total(root: &File<'_>) -> bool {
     matches!(only_attribute(root, "total"), Ok(Some(mark)) if mark.arguments().is_empty())
 }
 
-/// The targets that a crate supports, in a fixed order. Each of its dependencies has to support them too.
-fn targets(
+/// Each dependency must cover the whole list, including the edition's default when the list is omitted.
+fn declared_targets(
     root: &File<'_>,
     edition: Edition,
     dependencies: &[Interface],
-) -> Outcome<Vec<BuildTarget>> {
-    let (span, targets) = match only_attribute(root, "targets")? {
-        Some(attribute) => (attribute.name().span(), written_targets(attribute)?),
-        None => (Span::new(0, 0), edition.default_targets()),
+) -> Outcome<Option<Vec<BuildTarget>>> {
+    let (span, declared) = match only_attribute(root, "targets")? {
+        Some(attribute) => (attribute.name().span(), Some(written_targets(attribute)?)),
+        None => (Span::new(0, 0), None),
     };
 
-    for dependency in dependencies {
-        for target in &targets {
-            if !dependency.targets().contains(target) {
-                return Err((span, Error::DependencyLacksTarget(*target)));
+    let targets = edition.targets(&declared);
+    for (dependency, interface) in dependencies.iter().enumerate() {
+        for &target in targets {
+            if !interface.targets().contains(&target) {
+                return Err((span, Error::DependencyLacksTarget { target, dependency }));
             }
         }
     }
-    Ok(targets)
+    Ok(declared)
 }
 
 pub(crate) fn is_option(attribute: Attribute<'_>) -> bool {
@@ -420,6 +443,7 @@ impl Encode for BuildTarget {
     fn encode(&self, out: &mut Encoder) {
         match self {
             BuildTarget::X64Linux => 0u8.encode(out),
+            BuildTarget::WasmJs => 1u8.encode(out),
         }
     }
 
@@ -427,6 +451,7 @@ impl Encode for BuildTarget {
     fn decode(input: &mut Decoder<'_>) -> Result<Self, DecodeError> {
         match u8::decode(input)? {
             0 => Ok(BuildTarget::X64Linux),
+            1 => Ok(BuildTarget::WasmJs),
             _ => Err(input.error(DecodeErrorKind::InvalidValue)),
         }
     }

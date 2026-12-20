@@ -45,6 +45,9 @@ told 'fn f(a: bool, b: bool, c: bool) -> u8 ensures { result ≡ 2 } { if a && b
   "| inl way" "| inr (inl way)" "| inr (inr way)" "as in the way before, through if-a"
 
 told 'fn f(a: u32) -> usize { a as usize + 1 }' 'a `usize` may have 32 bits here'
+told '#![targets("x86_64-linux", "wasm-js")]
+  fn as_word(n: u64) -> usize requires { n ≡ 2 ^ 32 } ensures { result ≡ n } { n as usize }' \
+  'a `usize` may have 32 bits here'
 
 # An invariant's goal has its variant's ghost fields, after a write and where a value is built.
 told 'struct Pair { a: u8, b: u8, ghost ordered: { a ≤ b }, ghost small: { b < 9 } }
