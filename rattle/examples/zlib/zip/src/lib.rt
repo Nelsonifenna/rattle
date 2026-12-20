@@ -6,6 +6,8 @@
 
 #![total]
 
+mod bound;
+
 pub use codec::Error;
 use bytes::put;
 use checksum::adler32;
@@ -19,7 +21,7 @@ pub fn compress_bound(len: usize) -> usize
     requires { 2 * len < 2 ^ usize_bits }
     ensures { result ≡ twin.stored_size len }
 {
-    6 + len + 5 * (len / 65535 + 1)
+    bound::stored_size(len)
 }
 
 /// Writes the stream at the start of `out`, and gives its length. It may change the rest of `out`.

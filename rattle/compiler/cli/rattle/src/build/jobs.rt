@@ -116,10 +116,7 @@ pub fn new_session(
     limits: CompilationConfig,
     effort: EffortConfig,
 ) -> Box<Session> {
-    let session = match listed.target {
-        BuildTarget::X64Linux => Session::new(mode, listed.name, limits, effort, Vec::new(), &[]),
-        BuildTarget::WasmJs => Session::for_target(listed.target, listed.name, limits, effort),
-    };
+    let session = Session::for_target(mode, listed.target, listed.name, limits, effort);
     let mut session = Box::new(session);
     session.set_may_be_library(listed.is_library);
     session.set_features(listed.features.clone());
@@ -169,42 +166,36 @@ impl<'a> Exchange<'a> {
     #[unconfined]
     pub fn run(self, pool: &Pool) -> Result<(Parsed<'a>, Option<Interfaces>), String> {
         let Exchange { mut parsed, below } = self;
-        if parsed.listed.target == BuildTarget::WasmJs {
-            let mut dependencies = Vec::new();
-            for it in below.all {
-                let Some(dependency) = it.wasm else {
-                    return Err(String::from("error: wasm-js needs source dependencies"));
-                };
-                dependencies.push(dependency);
-            }
-            if !parsed.session.set_wasm_dependencies(&dependencies) {
-                return Err(String::from("error: incompatible Wasm dependencies"));
-            }
-        } else {
-            import(&mut parsed.session, &below);
+        let target = parsed.listed.target;
+        import(&mut parsed.session, &below, target)?;
+        if target == BuildTarget::X64Linux {
             parsed.session.share_object_with(&parsed.listed.partners);
         }
         load_asked(&mut parsed.session, parsed.listed, pool)?;
-        let own = if !parsed.listed.is_wanted {
-            None
-        } else if parsed.listed.target == BuildTarget::WasmJs {
-            let outcome = parsed.session.wasm_dependency(pool);
-            let dependency = worded(&parsed.session, outcome)?;
-            let mut interfaces = Interfaces::made(
-                dependency.types().clone(),
-                Layouts::Made(dependency.unit().clone()),
-            );
-            interfaces.wasm = Some(dependency);
-            Some(interfaces)
+        let own = if parsed.listed.is_wanted {
+            Some(export(&mut parsed.session, target, pool)?)
         } else {
-            Some(export(&mut parsed.session, pool)?)
+            None
         };
         Ok((parsed, own))
     }
 }
 
 #[never_panics]
-pub fn import(session: &mut Session, below: &Below) {
+pub fn import(session: &mut Session, below: &Below, target: BuildTarget) -> Result<(), String> {
+    if target == BuildTarget::WasmJs {
+        let mut dependencies = Vec::new();
+        for it in &below.all {
+            let Some(dependency) = &it.wasm else {
+                return Err(String::from("error: wasm-js needs source dependencies"));
+            };
+            dependencies.push(dependency.clone());
+        }
+        if !session.set_wasm_dependencies(&dependencies) {
+            return Err(String::from("error: incompatible Wasm dependencies"));
+        }
+        return Ok(());
+    }
     let (types, layouts) = by_kind(&below.all);
     session.set_interfaces(types);
     session.set_layouts(&layouts);
@@ -214,6 +205,7 @@ pub fn import(session: &mut Session, below: &Below) {
     if let Some(loaded) = &below.loaded {
         session.start_from(loaded);
     }
+    Ok(())
 }
 
 /// A crate's dependencies stay the same ones.
@@ -240,7 +232,21 @@ fn by_kind(all: &[Interfaces]) -> (Vec<Interface>, Vec<Layouts>) {
 }
 
 #[never_panics]
-pub fn export(session: &mut Session, pool: &Pool) -> Result<Interfaces, String> {
+pub fn export(
+    session: &mut Session,
+    target: BuildTarget,
+    pool: &Pool,
+) -> Result<Interfaces, String> {
+    if target == BuildTarget::WasmJs {
+        let outcome = session.wasm_dependency(pool);
+        let dependency = worded(session, outcome)?;
+        let mut interfaces = Interfaces::made(
+            dependency.types().clone(),
+            Layouts::Made(dependency.unit().clone()),
+        );
+        interfaces.wasm = Some(dependency);
+        return Ok(interfaces);
+    }
     let outcome = session.interface(pool);
     let types = worded(session, outcome)?;
 

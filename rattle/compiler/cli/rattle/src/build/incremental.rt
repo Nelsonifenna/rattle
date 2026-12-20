@@ -12,12 +12,14 @@ use super::kept::Kept;
 use super::round::{self, Bases};
 use super::specialized::Export;
 use cli::arguments::Arguments;
+use cli::disk;
 use driver::Scratches;
 use limits::{
     WATCH_GLANCE_FILES, WATCH_GLANCE_MILLISECONDS, WATCH_LONGEST_LOOK_MILLISECONDS,
     WATCH_PAUSE_MILLISECONDS, WATCH_PAUSE_PER_LOOK,
 };
 use pool::Pool;
+use resolve::BuildTarget;
 use std::io::{self, Read, Write};
 use std::thread;
 use std::time::{Duration, UNIX_EPOCH};
@@ -39,7 +41,10 @@ pub fn run(arguments: &Arguments<'_>, listed: &[Crate<'_>], pool: &Pool) -> Resu
     }
 
     let outcome = build.serve(arguments, listed, pool);
-    let cleaned = build.executable.clean_up();
+    let cleaned = match arguments.target {
+        BuildTarget::X64Linux => build.executable.clean_up(),
+        BuildTarget::WasmJs => Ok(()),
+    };
 
     // The process is about to exit, so freeing this would only waste time.
     std::mem::forget(build);
@@ -163,6 +168,10 @@ impl Build {
         listed: &[Crate<'_>],
         pool: &Pool,
     ) -> Result<(), String> {
+        if arguments.target == BuildTarget::WasmJs {
+            disk::remove_old_output(arguments.output)?;
+            return round::wasm(listed, &mut self.crates, &mut self.bases, arguments, pool);
+        }
         self.executable.set_aside()?;
 
         let objects = round::run(

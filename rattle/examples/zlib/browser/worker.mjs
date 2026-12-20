@@ -1,9 +1,14 @@
-import { codec } from "./codec.mjs";
+import { codec, load } from "./codec.mjs";
 
-async function load() {
+async function open() {
+    const metadata = await fetch("./manifest.json", { cache: "no-store" });
+    if (metadata.status !== 404) return load();
     const response = await fetch("./zip.wasm");
     if (!response.ok) throw new Error("Build zip.wasm before starting the demo.");
-    return codec(await WebAssembly.compile(await response.arrayBuffer()));
+    const module = await WebAssembly.compile(await response.arrayBuffer());
+    if (!WebAssembly.Module.exports(module).some(e => e.name === "alloc"))
+        throw new Error("Missing wasm-js package manifest");
+    return codec(module);
 }
 
 let zip;
@@ -20,7 +25,7 @@ async function convert(data, transform) {
 
 self.onmessage = async ({ data: { input, level } }) => {
     try {
-        zip ??= await load();
+        zip ??= await open();
         const start = performance.now();
         const packed = zip.compress(input, level);
         const split = performance.now();

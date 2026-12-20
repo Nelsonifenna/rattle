@@ -72,6 +72,7 @@ fn folded_and_computed_statics_agree_on_word_bits() {
     let native = BuildTarget::X64Linux;
     for target in [native, BuildTarget::WasmJs, native] {
         let mut session = Session::for_target(
+            Mode::OneShot,
             target,
             "std",
             CompilationConfig::default(),

@@ -1,0 +1,179 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+#![targets("wasm-js")]
+
+mod stored;
+
+fn distance_extra(distance: usize) -> usize {
+    if distance <= 4 {
+        0
+    } else {
+        30 - (distance - 1).leading_zeros()
+    }
+}
+
+pub fn distance_symbol(distance: usize) -> usize {
+    let extra = distance_extra(distance);
+    2 * extra + ((distance - 1) >> extra)
+}
+
+fn length_extra(len: usize) -> usize {
+    if len <= 10 || len == 258 {
+        0
+    } else {
+        29 - (len - 3).leading_zeros()
+    }
+}
+
+pub fn literal_bits(byte: u8) -> usize {
+    if (byte as usize) < 144 { 8 } else { 9 }
+}
+
+pub fn repeat_bits(distance: usize, len: usize) -> usize {
+    let code = if len <= 114 { 7 } else { 8 };
+    code + length_extra(len) + 5 + distance_extra(distance)
+}
+
+#[derive(Drop)]
+pub struct Tokens<'a> {
+    input: &'a [u8],
+    all: &'a mut [u32],
+    len: usize,
+    pub bits: usize,
+}
+
+impl<'a> Tokens<'a> {
+    pub fn new(data: &'a [u8]) -> Tokens<'a> {
+        Tokens {
+            input: data,
+            all: core::zeros(data.len()),
+            len: 0,
+            bits: 0,
+        }
+    }
+
+    pub fn literal(&mut self, byte: u8) {
+        self.all[self.len] = byte as u32;
+        self.bits += literal_bits(byte);
+        self.len += 1;
+    }
+
+    pub fn repeat(&mut self, distance: usize, len: usize) {
+        self.all[self.len] = ((distance << 9) | len) as u32;
+        self.bits += repeat_bits(distance, len);
+        self.len += 1;
+    }
+
+    pub fn literals(&mut self, from: usize, to: usize) {
+        let mut at = from;
+        while at < to {
+            self.literal(self.input[at]);
+            at += 1;
+        }
+    }
+
+    pub fn write(&self, out: &mut [u8]) -> usize {
+        let mut sink = sink::Sink::new(out);
+        sink.put(3, 3);
+        let mut i = 0;
+        while i < self.len && sink.at < sink.out.len() {
+            let token = self.all[i] as usize;
+            if token < 256 {
+                sink.symbol(token);
+            } else {
+                sink.repeat(token >> 9, token & 511);
+            }
+            i += 1;
+        }
+        sink.symbol(256);
+        sink.align();
+        sink.at
+    }
+}
+
+mod sink {
+    #[derive(Drop)]
+    pub(crate) struct Sink<'a> {
+        pub out: &'a mut [u8],
+        pub at: usize,
+        word: u32,
+        used: u32,
+    }
+
+    impl<'a> Sink<'a> {
+        pub(crate) fn new(out: &'a mut [u8]) -> Sink<'a> {
+            Sink {
+                out,
+                at: 0,
+                word: 0,
+                used: 0,
+            }
+        }
+
+        pub(crate) fn put(&mut self, value: u64, bits: u32) {
+            self.word |= (value as u32) << self.used;
+            self.used += bits;
+            while self.used >= 8 {
+                if self.at < self.out.len() {
+                    self.out[self.at] = (self.word & 255) as u8;
+                }
+                self.at += 1;
+                self.word >>= 8;
+                self.used -= 8;
+            }
+        }
+
+        pub(crate) fn align(&mut self) {
+            if self.used > 0 {
+                self.put(0, 8 - self.used);
+            }
+        }
+
+        fn code(&mut self, mut value: usize, bits: u32) {
+            let (mut reversed, mut i) = (0usize, 0);
+            while i < bits {
+                reversed = (reversed << 1) | (value & 1);
+                value >>= 1;
+                i += 1;
+            }
+            self.put(reversed as u64, bits);
+        }
+
+        pub(crate) fn symbol(&mut self, n: usize) {
+            match n {
+                0..=143 => self.code(48 + n, 8),
+                144..=255 => self.code(256 + n, 9),
+                256..=279 => self.code(n - 256, 7),
+                _ => self.code(n - 88, 8),
+            }
+        }
+
+        pub(crate) fn repeat(&mut self, distance: usize, len: usize) {
+            if len == 258 {
+                self.symbol(285);
+            } else {
+                let n = len - 3;
+                let extra = crate::length_extra(len);
+                self.symbol(257 + 4 * extra + (n >> extra));
+                self.put((n & ((1 << extra) - 1)) as u64, extra as u32);
+            }
+            let n = distance - 1;
+            let extra = crate::distance_extra(distance);
+            self.code(crate::distance_symbol(distance), 5);
+            self.put((n & ((1 << extra) - 1)) as u64, extra as u32);
+        }
+
+        pub(crate) fn put_bytes(&mut self, bytes: &[u8]) {
+            let end = self.at + bytes.len();
+            self.out[self.at..end].copy_from_slice(bytes);
+            self.at = end;
+        }
+    }
+}
+
+pub fn store(input: &[u8], out: &mut [u8]) -> usize {
+    let mut sink = sink::Sink::new(out);
+    stored::write_stored(input, 0, input.len(), true, &mut sink);
+    sink.at
+}

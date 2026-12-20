@@ -1,34 +1,49 @@
 // Copyright 2026 Anthropic PBC
 // SPDX-License-Identifier: Apache-2.0
 
-//! A source build's reachable integer functions, in WebAssembly binary format.
+//! A source build's reachable functions, in WebAssembly binary format.
+
+mod memory;
 
 use base::ItemId;
+use cli::arguments::Arguments;
+use cli::disk;
 use codegen::{Named, Unit};
 use driver::Session;
 use mir::{
-    Arm, BinaryOp, Body, Entry, Function, FunctionRef, IntTy, List, Mode, Operand, PackedFunction,
-    Rvalue, Statement, Ty, UnaryOp, Walk,
+    Arm, BinaryOp, Body, BulkOp, Entry, Function, FunctionRef, GenericArg, IntTy, Intrinsic, List,
+    Mode, Operand, PackedDeclaration, PackedFunction, Rvalue, Statement, Term, Ty, UnaryOp, Walk,
 };
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-use types::ItemKind;
+use types::{ItemKind, LangItem};
 
 #[derive(Drop)]
 pub struct Source {
     units: Vec<Arc<Unit>>,
     public: Vec<(String, ItemId)>,
     forbidden: Vec<ItemId>,
+    lang: Vec<(ItemId, LangItem)>,
 }
 
 #[never_panics]
 pub fn source(session: &Session, name: &str, units: Vec<Arc<Unit>>) -> Source {
     let mut public = Vec::new();
     let mut forbidden = Vec::new();
+    let mut lang = Vec::new();
     let root = ItemId::root(name);
     for item in session.items().added() {
+        if let Some(
+            kind @ (LangItem::RefSlice
+            | LangItem::MutSlice
+            | LangItem::RangeFrom
+            | LangItem::Range),
+        ) = item.lang()
+        {
+            lang.push((item.id(), kind));
+        }
         if let ItemKind::Function(function) = item.kind() {
-            if function.is_foreign() || function.is_asm() {
+            if function.is_foreign() {
                 forbidden.push(item.id());
             }
             if item.is_public() && root.child(item.name()) == item.id() {
@@ -40,11 +55,12 @@ pub fn source(session: &Session, name: &str, units: Vec<Arc<Unit>>) -> Source {
         units,
         public,
         forbidden,
+        lang,
     }
 }
 
 #[never_panics]
-fn exported(sources: &[Source], name: &str) -> Result<ItemId, String> {
+fn exported(sources: &[&Source], name: &str) -> Result<ItemId, String> {
     let mut found = None;
     for source in sources {
         for (candidate, id) in &source.public {
@@ -59,34 +75,66 @@ fn exported(sources: &[Source], name: &str) -> Result<ItemId, String> {
     found.ok_or_else(|| format!("error: no public root function named `{name}` for Wasm export"))
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Argument {
+    Type(Ty),
+    Const(u64),
+    Impl(ItemId),
+}
+
+type Instance = (ItemId, Vec<Argument>);
+
 #[derive(Drop)]
 struct Reachable {
-    numbers: HashMap<ItemId, usize>,
-    order: Vec<ItemId>,
+    numbers: HashMap<Instance, usize>,
+    order: Vec<Instance>,
+    entries: Vec<(usize, Vec<(usize, bool)>)>,
+    memory: bool,
+    heap: bool,
 }
 
 impl Reachable {
     #[never_panics]
-    fn include(&mut self, id: ItemId) -> usize {
+    fn include(&mut self, id: Instance) -> usize {
         if let Some(&index) = self.numbers.get(&id) {
             return index;
         }
         let index = self.order.len();
-        self.order.push(id);
+        self.order.push(id.clone());
         self.numbers.insert(id, index);
         index
     }
 }
 
 #[never_panics]
-pub fn emit(sources: &[Source], names: &[&str]) -> Result<Vec<u8>, String> {
+#[unconfined]
+pub fn write(sources: &[&Source], arguments: &Arguments<'_>) -> Result<(), String> {
+    let bytes = emit(sources, &arguments.wasm_exports)?;
+    if let Err(error) = disk::write(arguments.output, &bytes).and_then(|()| super::note_unproved())
+    {
+        disk::remove_old(arguments.output)?;
+        return Err(error);
+    }
+    Ok(())
+}
+
+#[never_panics]
+fn emit(sources: &[&Source], names: &[&str]) -> Result<Vec<u8>, String> {
     let mut functions: HashMap<ItemId, &Named<PackedFunction>> = HashMap::new();
+    let mut declarations = HashMap::new();
     let mut forbidden = HashSet::new();
+    let mut lang = HashMap::new();
     for source in sources {
+        for &(id, kind) in &source.lang {
+            lang.insert(id, kind);
+        }
         for &id in &source.forbidden {
             forbidden.insert(id);
         }
         for unit in &source.units {
+            for item in unit.declarations() {
+                declarations.insert(item.id(), item.item());
+            }
             for function in unit.functions() {
                 if functions.insert(function.id(), function).is_some() {
                     return Err(
@@ -100,40 +148,76 @@ pub fn emit(sources: &[Source], names: &[&str]) -> Result<Vec<u8>, String> {
     let mut next = Reachable {
         numbers: HashMap::new(),
         order: Vec::new(),
+        entries: Vec::new(),
+        memory: false,
+        heap: false,
     };
-    let mut exports = Vec::new();
     for &name in names {
-        let id = exported(sources, name)?;
+        let id = (exported(sources, name)?, Vec::new());
         if next.numbers.contains_key(&id) {
             return Err(format!("error: duplicate Wasm export `{name}`"));
         }
-        unsigned(&mut exports, name.len())?;
-        exports.extend_from_slice(name.as_bytes());
-        exports.push(0);
-        unsigned(&mut exports, next.include(id))?;
+        next.include(id);
     }
 
     let (mut signatures, mut indices, mut code) = (Vec::new(), Vec::new(), Vec::new());
     let mut index = 0usize;
-    while let Some(&id) = next.order.get(index) {
+    while let Some((id, arguments)) = next.order.get(index).cloned() {
         let Some(function) = functions.get(&id) else {
             return Err(String::from("error: Wasm export reaches a foreign or missing function"));
         };
         let name = function.name().as_str();
         if forbidden.contains(&id) {
-            return Err(format!("error: wasm-js can't call foreign or assembly function `{name}`"));
+            return Err(format!("error: wasm-js can't call foreign function `{name}`"));
         }
-        let body = encode(function.item().get(), &mut signatures, &mut next).map_err(
-            |why| format!("error: wasm-js can't compile `{name}`: {why}"),
-        )?;
+        let body = encode(
+            function.item().get(),
+            arguments,
+            &lang,
+            &declarations,
+            index < names.len(),
+            &mut signatures,
+            &mut next,
+        )
+        .map_err(|why| format!("error: wasm-js can't compile `{name}`: {why}"))?;
         unsigned(&mut indices, index)?;
         bytes(&mut code, &body)?;
         index = index.saturating_add(1);
     }
     let mut module = vec![0, 97, 115, 109, 1, 0, 0, 0];
     section(&mut module, 1, index, signatures)?;
+    let mut exports = Vec::new();
+    for (body, name) in names.iter().enumerate() {
+        bytes(&mut exports, name.as_bytes())?;
+        exports.push(0);
+        let Some((parameters, buffers)) = next.entries.get(body) else {
+            return Err(String::from("missing Wasm entry"));
+        };
+        if next.heap || !buffers.is_empty() {
+            let entry = memory::entry(body, *parameters, buffers, next.heap)?;
+            unsigned(&mut exports, index)?;
+            unsigned(&mut indices, body)?;
+            bytes(&mut code, &entry)?;
+            index = index.saturating_add(1);
+        } else {
+            unsigned(&mut exports, body)?;
+        }
+    }
     section(&mut module, 3, index, indices)?;
-    section(&mut module, 7, names.len(), exports)?;
+    if next.memory {
+        if names.contains(&"memory") {
+            return Err(String::from(
+                "error: Wasm function export `memory` conflicts with linear memory",
+            ));
+        }
+        memory::declare(&mut module, &mut exports, next.heap)?;
+    }
+    section(
+        &mut module,
+        7,
+        names.len().saturating_add(next.memory as usize),
+        exports,
+    )?;
     section(&mut module, 10, index, code)?;
     Ok(module)
 }
@@ -177,6 +261,146 @@ fn integer(ty: Ty) -> bool {
     matches!(ty, Ty::Int(IntTy::U32 | IntTy::I32) | Ty::Usize | Ty::Isize)
 }
 
+#[never_panics]
+fn scalar(ty: Ty) -> bool {
+    integer(ty)
+        || matches!(ty, Ty::Bool | Ty::Unit | Ty::NonNull | Ty::RawPointer | Ty::Int(IntTy::U8 | IntTy::U16 | IntTy::U64))
+}
+
+#[never_panics]
+fn wasm_type(ty: Ty) -> u8 {
+    if ty == Ty::Int(IntTy::U64) {
+        0x7e
+    } else {
+        0x7f
+    }
+}
+
+#[derive(Drop)]
+struct Types<'a> {
+    terms: Vec<Term<'a>>,
+    lang: &'a HashMap<ItemId, LangItem>,
+    declarations: &'a HashMap<ItemId, &'a PackedDeclaration>,
+}
+
+impl<'a> Types<'a> {
+    #[never_panics]
+    fn resolve(&self, ty: Ty) -> Ty {
+        if let Ty::Term(index) = ty {
+            if let Some(Term::Type(concrete)) = self.terms.get(index as usize) {
+                return *concrete;
+            }
+        }
+        ty
+    }
+
+    #[never_panics]
+    fn argument(&self, arg: GenericArg) -> Option<Argument> {
+        let GenericArg::Known(index) = arg else {
+            return None;
+        };
+        match self.terms.get(index as usize)? {
+            Term::Type(ty) if scalar(*ty) => Some(Argument::Type(*ty)),
+            Term::Const(value) => Some(Argument::Const(*value)),
+            Term::Impl(id, args) if args.len() == 0 => Some(Argument::Impl(*id)),
+            _ => None,
+        }
+    }
+
+    #[never_panics]
+    fn number(&self, index: u32) -> Option<u32> {
+        match self.terms.get(index as usize)? {
+            Term::Const(n) if *n <= u32::MAX as u64 => Some(*n as u32),
+            _ => None,
+        }
+    }
+
+    #[never_panics]
+    fn byte_array(&self, ty: Ty) -> Option<u32> {
+        let Ty::Term(index) = ty else {
+            return None;
+        };
+        match self.terms.get(index as usize)? {
+            Term::FixedArray(Ty::Int(IntTy::U8), n) if *n <= u32::MAX as u64 => Some(*n as u32),
+            Term::Array(element, count)
+                if matches!(self.terms.get(*element as usize), Some(Term::Type(Ty::Int(IntTy::U8)))) =>
+                self.number(*count),
+            _ => None,
+        }
+    }
+
+    #[never_panics]
+    fn slice(&self, ty: Ty) -> Option<(bool, IntTy)> {
+        let Ty::Term(index) = ty else {
+            return None;
+        };
+        let Term::Named(id, args) = self.terms.get(index as usize)? else {
+            return None;
+        };
+        let element = args.clone().next()?;
+        let Term::Type(Ty::Int(width)) = self.terms.get(element as usize)? else {
+            return None;
+        };
+        if args.len() != 1 || !matches!(*width, IntTy::U8 | IntTy::U16 | IntTy::U32) {
+            return None;
+        }
+        match self.lang.get(id) {
+            Some(LangItem::RefSlice) => Some((false, *width)),
+            Some(LangItem::MutSlice) => Some((true, *width)),
+            _ => None,
+        }
+    }
+
+    #[never_panics]
+    fn words(&self, ty: Ty) -> Option<Vec<Ty>> {
+        if scalar(ty) {
+            return Some(vec![ty]);
+        }
+        let mut words = Vec::new();
+        for (_, field) in memory::record(self, ty)?.fields {
+            words.extend_from_slice(&field);
+        }
+        Some(words)
+    }
+
+    #[never_panics]
+    fn fields(&self, ty: Ty) -> Option<Vec<Vec<Ty>>> {
+        let ty = self.resolve(ty);
+        if scalar(ty) {
+            return Some(vec![vec![ty]]);
+        }
+        let Ty::Term(index) = ty else {
+            return None;
+        };
+        let Term::Named(id, args) = self.terms.get(index as usize)? else {
+            return None;
+        };
+        if matches!(self.lang.get(id), Some(LangItem::Range)) {
+            let index = args.clone().next()?;
+            if args.len() == 1
+                && matches!(self.terms.get(index as usize), Some(Term::Type(Ty::Usize)))
+            {
+                return Some(vec![vec![Ty::Usize], vec![Ty::Usize]]);
+            }
+            return None;
+        }
+        if *id != statements::tuple_id(args.len())
+            && !matches!(self.lang.get(id), Some(LangItem::RangeFrom))
+        {
+            let mut fields = Vec::new();
+            for (_, field) in memory::record(self, ty)?.fields {
+                fields.push(field);
+            }
+            return Some(fields);
+        }
+        let mut fields = Vec::new();
+        for index in args.clone() {
+            fields.push(self.words(self.resolve(Ty::Term(index)))?);
+        }
+        Some(fields)
+    }
+}
+
 type Initialized = Option<Vec<bool>>;
 
 #[never_panics]
@@ -196,13 +420,14 @@ fn merge(join: &mut Initialized, path: &Initialized) {
 
 #[derive(Drop)]
 struct Locals {
-    indices: Vec<Option<usize>>,
+    indices: Vec<Option<(usize, usize)>>,
+    types: Vec<Ty>,
     initialized: Initialized,
 }
 
 impl Locals {
     #[never_panics]
-    fn index(&self, local: u32) -> Result<usize, String> {
+    fn slots(&self, local: u32) -> Result<(usize, usize), String> {
         match self.indices.get(local as usize) {
             Some(Some(index)) => Ok(*index),
             _ => Err(format!("unsupported local {local}")),
@@ -210,28 +435,55 @@ impl Locals {
     }
 
     #[never_panics]
+    fn read(&self, local: u32) -> Result<(usize, usize), String> {
+        let slots = self.slots(local)?;
+        if let Some(ready) = &self.initialized {
+            if !matches!(ready.get(local as usize), Some(true)) {
+                return Err(format!("read of uninitialized local {local}"));
+            }
+        }
+        Ok(slots)
+    }
+
+    #[never_panics]
+    fn ty(&self, value: Operand) -> Result<Ty, String> {
+        match value {
+            Operand::Copy(local) => self
+                .types
+                .get(local as usize)
+                .copied()
+                .ok_or_else(|| format!("missing local {local}")),
+            Operand::Constant(ty, _) | Operand::WideConstant(ty, _) => Ok(ty),
+        }
+    }
+
+    #[never_panics]
     fn assign(&mut self, out: &mut Vec<u8>, local: u32) -> Result<(), String> {
-        let index = self.index(local)?;
+        let (start, end) = self.slots(local)?;
         if let Some(ready) = &mut self.initialized {
-            let Some(slot) = ready.get_mut(index) else {
+            let Some(slot) = ready.get_mut(local as usize) else {
                 return Err(format!("missing local {local}"));
             };
             *slot = true;
         }
-        out.push(0x21);
-        unsigned(out, index)
+        for index in (start..end).rev() {
+            out.push(0x21);
+            unsigned(out, index)?;
+        }
+        Ok(())
     }
 }
 
 #[derive(Drop)]
 enum Destination {
-    Block(usize, Initialized),
-    Loop(usize),
+    Block(usize, u32, Initialized),
+    Loop(usize, u32),
 }
 
 #[derive(Drop)]
 enum Frame<'a> {
     Destination,
+    Storage(u32),
     Then(Body<'a>, Initialized),
     Else(Initialized),
     Case(Switch<'a>),
@@ -284,50 +536,123 @@ impl<'a> Switch<'a> {
 }
 
 #[never_panics]
-fn encode(
-    function: Function<'_>,
+fn encode<'a>(
+    function: Function<'a>,
+    arguments: Vec<Argument>,
+    lang: &'a HashMap<ItemId, LangItem>,
+    declarations: &'a HashMap<ItemId, &'a PackedDeclaration>,
+    exported: bool,
     signatures: &mut Vec<u8>,
     next: &mut Reachable,
 ) -> Result<Vec<u8>, String> {
-    if function.generics.parameter_count != 0 || !matches!(function.entry, Entry::Start) {
-        return Err(String::from("only non-generic functions with a normal entry are supported"));
+    if function.generics.parameter_count as usize != arguments.len()
+        || !matches!(function.entry, Entry::Start)
+    {
+        return Err(String::from("expected a fully specialized function with a normal entry"));
+    }
+    let mut terms = Vec::new();
+    for argument in arguments {
+        terms.push(match argument {
+            Argument::Type(ty) => Term::Type(ty),
+            Argument::Const(n) => Term::Const(n),
+            Argument::Impl(id) => Term::Impl(id, List::empty()),
+        });
+    }
+    for term in function.generics.terms {
+        terms.push(term);
+    }
+    let types = Types {
+        terms,
+        lang,
+        declarations,
+    };
+    let mut parameters = Vec::new();
+    let mut buffers = Vec::new();
+    let mut indices = Vec::new();
+    let mut local_types = Vec::new();
+    for ty in function.parameters {
+        let start = parameters.len();
+        if exported && !integer(ty) {
+            let Some((mutable, IntTy::U8)) = types.slice(ty) else {
+                return Err(format!("unsupported parameter {ty:?}"));
+            };
+            buffers.push((start, mutable));
+            next.memory = true;
+        }
+        let Some(fields) = types.fields(ty) else {
+            return Err(format!("unsupported parameter {ty:?}"));
+        };
+        for field in fields {
+            for word in field {
+                parameters.push(wasm_type(word));
+            }
+        }
+        indices.push(Some((start, parameters.len())));
+        local_types.push(types.resolve(ty));
     }
     signatures.push(0x60);
-    unsigned(signatures, function.parameters.len())?;
-    let mut indices = Vec::new();
-    for ty in function.parameters {
-        if !integer(ty) {
-            return Err(format!("unsupported parameter {ty:?}"));
-        }
-        indices.push(Some(indices.len()));
-        signatures.push(0x7f);
-    }
-    if !integer(function.result) {
+    bytes(signatures, &parameters)?;
+    if exported && !integer(function.result) {
         return Err(format!("unsupported result {:?}", function.result));
     }
-    signatures.extend_from_slice(&[1, 0x7f]);
-    let parameters = indices.len();
-    let mut initialized = vec![true; parameters];
+    let Some(results) = types.fields(function.result) else {
+        return Err(format!("unsupported result {:?}", function.result));
+    };
+    let mut returns = Vec::new();
+    for field in results {
+        for word in field {
+            returns.push(wasm_type(word));
+        }
+    }
+    bytes(signatures, &returns)?;
+    let mut initialized = vec![true; indices.len()];
+    let mut variables = Vec::new();
     for ty in function.variables {
-        if integer(ty) || matches!(ty, Ty::Bool | Ty::Unit) {
-            indices.push(Some(initialized.len()));
-            initialized.push(false);
+        local_types.push(types.resolve(ty));
+        initialized.push(false);
+        if let Some(fields) = types.fields(ty) {
+            let start = parameters.len().saturating_add(variables.len());
+            for field in fields {
+                for word in field {
+                    variables.push(wasm_type(word));
+                }
+            }
+            indices.push(Some((start, parameters.len().saturating_add(variables.len()))));
         } else {
             indices.push(None);
         }
     }
-    let selector = initialized.len();
+    let selector = parameters.len().saturating_add(variables.len());
     let scratch = selector.saturating_add(1);
     let mut locals = Locals {
         indices,
+        types: local_types,
         initialized: Some(initialized),
     };
-    let mut out = vec![2u8];
-    unsigned(&mut out, scratch.saturating_sub(parameters))?;
-    out.extend_from_slice(&[0x7f, 1, 0x7e]);
+    variables.extend_from_slice(&[0x7f, 0x7e]);
+    let mut out = Vec::new();
+    let mut runs = Vec::new();
+    let mut count = 0usize;
+    let mut start = 0usize;
+    while let Some(&ty) = variables.get(start) {
+        let mut end = start.saturating_add(1);
+        while variables.get(end) == Some(&ty) {
+            end = end.saturating_add(1);
+        }
+        unsigned(&mut runs, end.saturating_sub(start))?;
+        runs.push(ty);
+        start = end;
+        count = count.saturating_add(1);
+    }
+    unsigned(&mut out, count)?;
+    out.append(&mut runs);
+    if exported {
+        next.entries.push((parameters.len(), buffers));
+    }
     let mut walk = Walk::new(function.body);
     let mut destinations = Vec::new();
     let mut depth = 0usize;
+    let mut storage = 0u32;
     loop {
         let Some(statement) = walk.next() else {
             let Some(frame) = walk.leave() else {
@@ -335,16 +660,21 @@ fn encode(
             };
             match frame {
                 Frame::Destination => match destinations.pop() {
-                    Some(Destination::Block(_, incoming)) => merge(
+                    Some(Destination::Block(_, _, incoming)) => merge(
                         &mut locals.initialized,
                         &incoming,
                     ),
-                    Some(Destination::Loop(_)) => {
+                    Some(Destination::Loop(..)) => {
                         out.extend_from_slice(&[0x0c, 0]);
                         locals.initialized = None;
                     }
                     None => return Err(String::from("missing MIR destination")),
                 },
+                Frame::Storage(previous) => {
+                    memory::release(&mut out, storage, previous);
+                    storage = previous;
+                    continue;
+                }
                 Frame::Then(otherwise, entry) => {
                     out.push(0x05);
                     let yes = std::mem::replace(&mut locals.initialized, entry);
@@ -369,17 +699,80 @@ fn encode(
             continue;
         };
         match statement {
-            Statement::Assign(local, value) => {
-                expression(&mut out, value, &locals, scratch)?;
+            Statement::WithStorage(local, ty, body) => {
+                next.memory = true;
+                let previous = storage;
+                storage = memory::reserve(&mut out, &types, ty, previous)?;
+                locals.assign(&mut out, local)?;
+                walk.enter(body, Frame::Storage(previous));
+            }
+            Statement::Store(place, value) => {
+                next.memory = true;
+                memory::store(&mut out, &types, &locals, place, value)?;
+            }
+            Statement::Bulk(local, BulkOp::CopyBytes, args) => {
+                next.memory = true;
+                for arg in args {
+                    operand(&mut out, &locals, arg)?;
+                }
+                out.extend_from_slice(&[0xfc, 10, 0, 0]);
+                constant(&mut out, 0);
                 locals.assign(&mut out, local)?;
             }
-            Statement::Call(local, FunctionRef::Function(id, terms), arguments)
-                if terms.len() == 0 => {
+            Statement::Assign(local, value)
+                if matches!(locals.indices.get(local as usize), Some(None)) => {
+                let Some(Statement::Store(place, Operand::Copy(source))) = walk.next() else {
+                    return Err(format!("unsupported local {local}"));
+                };
+                if source != local {
+                    return Err(String::from("unsupported aggregate temporary"));
+                }
+                next.memory = true;
+                memory::initialize(&mut out, &types, &locals, place, value)?;
+            }
+            Statement::Assign(local, Rvalue::ConstValue(index)) => {
+                let Some(n) = types.number(index) else {
+                    return Err(String::from("unsupported constant argument"));
+                };
+                constant(&mut out, n);
+                locals.assign(&mut out, local)?;
+            }
+            Statement::Assign(local, Rvalue::Load(place)) => {
+                next.memory = true;
+                memory::load(&mut out, &types, &locals, place)?;
+                locals.assign(&mut out, local)?;
+            }
+            Statement::Assign(local, Rvalue::AddressOf(place)) => {
+                next.memory = true;
+                memory::address(&mut out, &types, &locals, place)?;
+                locals.assign(&mut out, local)?;
+            }
+            Statement::Assign(local, Rvalue::Intrinsic(Intrinsic::MapPages, mut args)) => {
+                next.memory = true;
+                next.heap = true;
+                let Some(size) = args.next() else {
+                    return Err(String::from("missing allocation size"));
+                };
+                memory::allocate(&mut out, &locals, size, selector)?;
+                locals.assign(&mut out, local)?;
+            }
+            Statement::Assign(local, value) => {
+                expression(&mut out, value, &types, &locals, scratch)?;
+                locals.assign(&mut out, local)?;
+            }
+            Statement::Call(local, FunctionRef::Function(id, terms), arguments) => {
+                let mut specialization = Vec::new();
+                for term in terms {
+                    let Some(argument) = types.argument(term) else {
+                        return Err(format!("unsupported generic argument {term:?}"));
+                    };
+                    specialization.push(argument);
+                }
                 for argument in arguments {
                     operand(&mut out, &locals, argument)?;
                 }
                 out.push(0x10);
-                unsigned(&mut out, next.include(id))?;
+                unsigned(&mut out, next.include((id, specialization)))?;
                 locals.assign(&mut out, local)?;
             }
             Statement::Cond(condition, yes, no) => {
@@ -389,6 +782,10 @@ fn encode(
                 walk.enter(yes, Frame::Then(no, locals.initialized.clone()));
             }
             Statement::Switch(value, arms, otherwise) => {
+                if !matches!(locals.ty(value)?, Ty::Int(IntTy::I32 | IntTy::U32 | IntTy::U8) | Ty::Isize | Ty::Usize | Ty::Bool)
+                {
+                    return Err(String::from("unsupported switch selector"));
+                }
                 operand(&mut out, &locals, value)?;
                 out.push(0x21);
                 unsigned(&mut out, selector)?;
@@ -405,13 +802,13 @@ fn encode(
             Statement::Block(body) => {
                 out.extend_from_slice(&[0x02, 0x40]);
                 depth = depth.saturating_add(1);
-                destinations.push(Destination::Block(depth, None));
+                destinations.push(Destination::Block(depth, storage, None));
                 walk.enter(body, Frame::Destination);
             }
             Statement::Loop(body) => {
                 out.extend_from_slice(&[0x03, 0x40]);
                 depth = depth.saturating_add(1);
-                destinations.push(Destination::Loop(depth));
+                destinations.push(Destination::Loop(depth, storage));
                 walk.enter(body, Frame::Destination);
             }
             Statement::Exit(n) => {
@@ -421,23 +818,25 @@ fn encode(
                 else {
                     return Err(format!("no enclosing block or loop for exit {n}"));
                 };
-                let label = match destinations.get_mut(index) {
-                    Some(Destination::Block(height, incoming)) => {
+                let (label, keep) = match destinations.get_mut(index) {
+                    Some(Destination::Block(height, keep, incoming)) => {
                         merge(incoming, &locals.initialized);
-                        *height
+                        (*height, *keep)
                     }
-                    Some(Destination::Loop(height)) => *height,
+                    Some(Destination::Loop(height, keep)) => (*height, *keep),
                     None => return Err(String::from("missing MIR destination")),
                 };
                 let Some(distance) = depth.checked_sub(label) else {
                     return Err(String::from("missing Wasm branch label"));
                 };
+                memory::release(&mut out, storage, keep);
                 out.push(0x0c);
                 unsigned(&mut out, distance)?;
                 locals.initialized = None;
             }
             Statement::Return(value) => {
                 operand(&mut out, &locals, value)?;
+                memory::release(&mut out, storage, 0);
                 out.push(0x0f);
                 locals.initialized = None;
             }
@@ -446,10 +845,7 @@ fn encode(
                 out.push(0);
                 locals.initialized = None;
             }
-            Statement::WithStorage(..) | Statement::Store(..) => return Err(String::from(
-                "memory access",
-            )),
-            Statement::Call(..) => return Err(String::from("indirect or generic call")),
+            Statement::Call(..) => return Err(String::from("indirect or trait method call")),
             _ => return Err(String::from("unsupported control flow or statement")),
         }
     }
@@ -463,7 +859,11 @@ fn encode(
 #[never_panics]
 fn constant(out: &mut Vec<u8>, bits: u32) {
     out.push(0x41);
-    let mut signed = i32::from_le_bytes(bits.to_le_bytes());
+    signed_leb(out, i32::from_le_bytes(bits.to_le_bytes()) as i64);
+}
+
+#[never_panics]
+fn signed_leb(out: &mut Vec<u8>, mut signed: i64) {
     while !(-64..=63).contains(&signed) {
         out.push((signed & 127) as u8 | 128);
         signed >>= 7;
@@ -475,17 +875,16 @@ fn constant(out: &mut Vec<u8>, bits: u32) {
 fn operand(out: &mut Vec<u8>, locals: &Locals, value: Operand) -> Result<(), String> {
     match value {
         Operand::Copy(local) => {
-            let index = locals.index(local)?;
-            if let Some(ready) = &locals.initialized {
-                if !matches!(ready.get(index), Some(true)) {
-                    return Err(format!("read of uninitialized local {local}"));
-                }
+            let (start, end) = locals.read(local)?;
+            for index in start..end {
+                get(out, index)?;
             }
-            out.push(0x20);
-            unsigned(out, index)?;
         }
-        Operand::Constant(ty, bits)
-            if bits <= u32::MAX as u64 && (integer(ty) || matches!(ty, Ty::Bool | Ty::Unit)) => {
+        Operand::Constant(Ty::Int(IntTy::U64), bits) => {
+            out.push(0x42);
+            signed_leb(out, i64::from_le_bytes(bits.to_le_bytes()));
+        }
+        Operand::Constant(ty, bits) if bits <= u32::MAX as u64 && scalar(ty) => {
             constant(out, bits as u32);
         }
         _ => return Err(format!("unsupported operand {value:?}")),
@@ -494,14 +893,167 @@ fn operand(out: &mut Vec<u8>, locals: &Locals, value: Operand) -> Result<(), Str
 }
 
 #[never_panics]
+fn get(out: &mut Vec<u8>, index: usize) -> Result<(), String> {
+    out.push(0x20);
+    unsigned(out, index)
+}
+
+#[never_panics]
+fn trap_if(out: &mut Vec<u8>) {
+    out.extend_from_slice(&[0x04, 0x40, 0, 0x0b]);
+}
+
+#[never_panics]
+fn wide(
+    out: &mut Vec<u8>,
+    locals: &Locals,
+    scratch: usize,
+    op: BinaryOp,
+    left: Operand,
+    right: Operand,
+) -> Result<(), String> {
+    operand(out, locals, left)?;
+    if matches!(op, BinaryOp::Shl(Mode::Strict)) {
+        let Operand::Constant(_, amount) = right else {
+            return Err(String::from("unsupported variable shift"));
+        };
+        if amount >= 64 {
+            out.push(0);
+        } else {
+            out.extend_from_slice(&[0x42, amount as u8, 0x86]);
+        }
+        return Ok(());
+    }
+    operand(out, locals, right)?;
+    match op {
+        BinaryOp::Add(Mode::Strict) => {
+            out.extend_from_slice(&[0x7c, 0x22]);
+            unsigned(out, scratch)?;
+            operand(out, locals, left)?;
+            out.push(0x54);
+            trap_if(out);
+            get(out, scratch)?;
+        }
+        BinaryOp::Mul(Mode::Strict) => {
+            out.extend_from_slice(&[0x7e, 0x21]);
+            unsigned(out, scratch)?;
+            operand(out, locals, right)?;
+            out.extend_from_slice(&[0x50, 0x45, 0x04, 0x40]);
+            get(out, scratch)?;
+            operand(out, locals, right)?;
+            out.push(0x80);
+            operand(out, locals, left)?;
+            out.push(0x52);
+            trap_if(out);
+            out.push(0x0b);
+            get(out, scratch)?;
+        }
+        BinaryOp::Div(Mode::Strict) => out.push(0x80),
+        BinaryOp::Rem(Mode::Strict) => out.push(0x82),
+        BinaryOp::Add(Mode::Wrapping) => out.push(0x7c),
+        BinaryOp::Mul(Mode::Wrapping) => out.push(0x7e),
+        BinaryOp::Gt => out.push(0x56),
+        _ => return Err(format!("unsupported u64 operation {op:?}")),
+    }
+    Ok(())
+}
+
+#[never_panics]
 fn expression(
     out: &mut Vec<u8>,
     value: Rvalue<'_>,
+    types: &Types<'_>,
     locals: &Locals,
     scratch: usize,
 ) -> Result<(), String> {
     match value {
         Rvalue::Operand(it) => operand(out, locals, it)?,
+        Rvalue::SizeOf(ty) => {
+            let size = match types.resolve(ty) {
+                Ty::Int(IntTy::U8) | Ty::Bool => 1,
+                Ty::Int(IntTy::U16) => 2,
+                Ty::Int(IntTy::U64) => 8,
+                ty if integer(ty) => 4,
+                _ => return Err(format!("unsupported size of {ty:?}")),
+            };
+            constant(out, size);
+        }
+        Rvalue::Intrinsic(Intrinsic::Addr, mut args) => {
+            let Some(pointer) = args.next() else {
+                return Err(String::from("missing pointer"));
+            };
+            operand(out, locals, pointer)?;
+        }
+        Rvalue::Intrinsic(Intrinsic::WithAddr, mut args) => {
+            let Some(address) = args.nth(1) else {
+                return Err(String::from("missing address"));
+            };
+            operand(out, locals, address)?;
+        }
+        Rvalue::Construct(_, 0, fields) => {
+            for field in fields {
+                operand(out, locals, field)?;
+            }
+        }
+        Rvalue::Extract(Operand::Copy(local), 0, field) => {
+            let (start, end) = locals.read(local)?;
+            let Some(fields) = types.fields(locals.ty(Operand::Copy(local))?) else {
+                return Err(format!("unsupported aggregate local {local}"));
+            };
+            let mut index = start;
+            for words in fields.iter().take(field as usize) {
+                index = index.saturating_add(words.len());
+            }
+            let Some(words) = fields.get(field as usize) else {
+                return Err(format!("unsupported field {field} of local {local}"));
+            };
+            let limit = index.saturating_add(words.len());
+            if limit > end {
+                return Err(String::from("field exceeds local slots"));
+            }
+            for slot in index..limit {
+                get(out, slot)?;
+            }
+        }
+        Rvalue::Cast(from, to, it) => {
+            operand(out, locals, it)?;
+            match (from, to) {
+                (
+                    Ty::Int(IntTy::U8 | IntTy::U16 | IntTy::U32) | Ty::Usize,
+                    Ty::Usize | Ty::Int(IntTy::U32),
+                ) => {}
+                (Ty::Bool | Ty::Int(IntTy::U8 | IntTy::U32) | Ty::Usize, Ty::Int(IntTy::U64)) =>
+                    out.push(0xad),
+                (Ty::Int(IntTy::U64), Ty::Usize | Ty::Int(IntTy::U32)) => {
+                    out.extend_from_slice(&[0x42, 32, 0x88, 0x50, 0x45]);
+                    trap_if(out);
+                    operand(out, locals, it)?;
+                    out.push(0xa7);
+                }
+                (
+                    Ty::Usize | Ty::Int(IntTy::U32),
+                    Ty::Int(IntTy::U8 | IntTy::U16 | IntTy::I32) | Ty::Isize,
+                ) => {
+                    constant(
+                        out,
+                        if to == Ty::Int(IntTy::U8) {
+                            255
+                        } else if to == Ty::Int(IntTy::U16) {
+                            65535
+                        } else {
+                            i32::MAX as u32
+                        },
+                    );
+                    out.push(0x4b);
+                    trap_if(out);
+                    operand(out, locals, it)?;
+                }
+                _ => return Err(format!("unsupported cast from {from:?} to {to:?}")),
+            }
+        }
+        Rvalue::Binary(op, Ty::Int(IntTy::U64), left, right) => wide(
+            out, locals, scratch, op, left, right,
+        )?,
         Rvalue::Unary(UnaryOp::Not, Ty::Bool, it) => {
             operand(out, locals, it)?;
             out.push(0x45);
@@ -510,7 +1062,38 @@ fn expression(
             operand(out, locals, it)?;
             out.extend_from_slice(&[0x41, 0x7f, 0x73]);
         }
-        Rvalue::Binary(op, ty, left, right) if integer(ty) || matches!(ty, Ty::Bool) => {
+        Rvalue::Unary(UnaryOp::LeadingZeros, ty, it) if integer(ty) => {
+            operand(out, locals, it)?;
+            out.push(0x67);
+        }
+        Rvalue::Binary(
+            op @ (BinaryOp::Shr(Mode::Strict) | BinaryOp::Shl(Mode::Strict)),
+            ty,
+            left,
+            right,
+        ) if integer(ty) => {
+            if !integer(locals.ty(right)?) {
+                return Err(String::from("unsupported shift amount type"));
+            }
+            operand(out, locals, right)?;
+            constant(out, 32);
+            out.push(0x4f);
+            trap_if(out);
+            operand(out, locals, left)?;
+            operand(out, locals, right)?;
+            out.push(if matches!(op, BinaryOp::Shl(_)) {
+                0x74
+            } else if matches!(ty, Ty::Int(IntTy::I32) | Ty::Isize) {
+                0x75
+            } else {
+                0x76
+            });
+        }
+        Rvalue::Binary(op, ty, left, right)
+            if integer(ty)
+                || matches!(ty, Ty::Bool)
+                || (matches!(ty, Ty::Int(IntTy::U8 | IntTy::U16))
+                    && matches!(op, BinaryOp::Eq | BinaryOp::Ne)) => {
             let signed = matches!(ty, Ty::Int(IntTy::I32) | Ty::Isize);
             let extend = if signed { 0xac } else { 0xad };
             let checked =
@@ -527,6 +1110,8 @@ fn expression(
                 BinaryOp::Add(Mode::Wrapping) => 0x6a,
                 BinaryOp::Sub(Mode::Wrapping) => 0x6b,
                 BinaryOp::Mul(Mode::Wrapping) => 0x6c,
+                BinaryOp::Div(Mode::Strict) => if signed { 0x6d } else { 0x6e },
+                BinaryOp::Rem(Mode::Strict) if ty == Ty::Usize => 0x70,
                 BinaryOp::BitAnd => 0x71,
                 BinaryOp::BitOr => 0x72,
                 BinaryOp::BitXor => 0x73,
@@ -550,9 +1135,7 @@ fn expression(
                 out.push(opcode);
             }
         }
-        Rvalue::Load(_) | Rvalue::AddressOf(_) | Rvalue::StaticPointer(_) => return Err(
-            String::from("memory access"),
-        ),
+        Rvalue::StaticPointer(_) => return Err(String::from("static memory access")),
         _ => return Err(String::from("unsupported expression")),
     }
     Ok(())

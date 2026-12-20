@@ -44,13 +44,13 @@ block-write_fixed-returns-clause-block known done =
       (fixed_added _ _ _ known.ranges-value-field-0.s-invariant.codes all.1 true 3 _ grind_qf
         (same.0 ∙ known.fixed_lengths.ensures.value, same.1 ∙ known.fixed_distances.ensures.value))
 
-pub block-write_stored-put_bytes-requires : needs.block-write_stored-put_bytes-requires-goal
-block-write_stored-put_bytes-requires known =
+pub stored-write_stored-put_bytes-requires : needs.stored-write_stored-put_bytes-requires-goal
+stored-write_stored-put_bytes-requires known =
     rw (known.put-3.ensures.value, known.put-2.ensures.value, known.align.ensures.value)
       (omega (lengths, padded known.borrow-put.new.bits))
 
 one_stored :
-    (known : needs.block-write_stored-at-put_bytes-requires) (last : Bool) (to : ℕ) (new : Stream)
+    (known : needs.stored-write_stored-at-put_bytes-requires) (last : Bool) (to : ℕ) (new : Stream)
     → new ≡ and known.borrow-put-3.new (bits known.index.result.now)
     → (known.args.last && known.is_all.result) ≡ last
     → to ≡ known.blocks.at + known.if-to-lt65535.len
@@ -61,7 +61,7 @@ one_stored known last to new is final end =
       (stored_added last _ _ _ _ _ to grind_qf grind_qf (Bytes_of _ known.ranges.input-items)
         known.blocks.invariant.2)
 
-one_size : (known : needs.block-write_stored-at-put_bytes-requires) (new : Stream)
+one_size : (known : needs.stored-write_stored-at-put_bytes-requires) (new : Stream)
     → new ≡ and known.borrow-put-3.new (bits known.index.result.now)
     → length new.bits ≤ ((length known.blocks.sink.bits + 7) / 8 + 5 + known.if-to-lt65535.len) * 8
 one_size known new is =
@@ -71,20 +71,20 @@ one_size known new is =
         known.put.ensures.value, len)
       (length-stored _ _ _ _ _)
 
-pub block-write_stored-returns-then-is_all-clause-size :
-    needs.block-write_stored-returns-then-is_all-clause-size-goal
-block-write_stored-returns-then-is_all-clause-size known =
+pub stored-write_stored-returns-then-is_all-clause-size :
+    needs.stored-write_stored-returns-then-is_all-clause-size-goal
+stored-write_stored-returns-then-is_all-clause-size known =
     grind_qf
       (one_size known.at-put_bytes-requires _ (known.end-sink ∙ known.put_bytes.ensures.value))
 
-pub block-write_stored-returns-then-is_all-clause-blocks :
-    needs.block-write_stored-returns-then-is_all-clause-blocks-goal
-block-write_stored-returns-then-is_all-clause-blocks known =
+pub stored-write_stored-returns-then-is_all-clause-blocks :
+    needs.stored-write_stored-returns-then-is_all-clause-blocks-goal
+stored-write_stored-returns-then-is_all-clause-blocks known =
     one_stored known.at-put_bytes-requires _ _ _ (known.end-sink ∙ known.put_bytes.ensures.value)
       grind_qf grind_qf
 
-pub block-write_stored-blocks-preserved : needs.block-write_stored-blocks-preserved-goal
-block-write_stored-blocks-preserved known = (grind_qf, grind_qf,
+pub stored-write_stored-blocks-preserved : needs.stored-write_stored-blocks-preserved-goal
+stored-write_stored-blocks-preserved known = (grind_qf, grind_qf,
     one_stored known.at-put_bytes-requires _ _ _ known.put_bytes.ensures.value grind_qf known.at.is,
     grind_qf (one_size known.at-put_bytes-requires _ known.put_bytes.ensures.value))
 

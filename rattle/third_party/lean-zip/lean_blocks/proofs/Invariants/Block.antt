@@ -3,7 +3,7 @@
 
 from RattleGenerated.Prelude use ThisTarget
 mod Block {𝓁} ⦃this_target : ThisTarget⦄ where
-from Rattle.lean_blocks.crate.given {𝓁} use block-write_parts-given, block-write_stored-given
+from Rattle.lean_blocks.crate.given {𝓁} use block-write_parts-given, stored-write_stored-given
 from Rattle.lean_blocks.specs use AddsBlock, Decodes, deflate_bound
 from Rattle.lemmas.specs.Base use false, length, take, ◌+◌, ◌-◌, ◌/◌, ◌≡◌, ◌≤◌
 
@@ -16,8 +16,8 @@ block-write_parts = record {
   parts-measure = λ now. length now.parts - now.i;
 }
 
-abbrev pub block-write_stored : block-write_stored-given
-block-write_stored = record {
+abbrev pub stored-write_stored : stored-write_stored-given
+stored-write_stored = record {
   blocks = λ now.
       (now.at ≤ now.to)
       × (now.sink.old.last ≡ now.args.sink.old.last)

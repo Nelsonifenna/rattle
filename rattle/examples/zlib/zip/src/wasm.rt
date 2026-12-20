@@ -1,0 +1,12 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+#![targets("wasm-js")]
+
+mod bound;
+
+pub fn compress_bound(len: usize) -> usize
+    requires { 2 * len < 2 ^ usize_bits }
+{
+    bound::stored_size(len)
+}
