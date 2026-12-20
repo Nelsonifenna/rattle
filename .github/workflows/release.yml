@@ -16,8 +16,14 @@ on:
         default: 1.0.0
         type: string
 
+      stage1_run:
+        description: Optional Release run ID to reuse stage 1 with unchanged compiler inputs
+        type: string
+        required: false
+
 permissions:
   contents: read
+  actions: read
 
 concurrency: release
 
@@ -33,6 +39,21 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - run: python3 -m unittest discover .github/scripts
+      - name: Validate the stage 1 source
+        if: inputs.stage1_run != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ inputs.stage1_run }}
+        run: |
+          [[ $RUN =~ ^[1-9][0-9]*$ ]]
+          source_sha=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN" --jq '
+            select(.event == "workflow_dispatch" and .head_branch == "main" and
+              .path == ".github/workflows/release.yml" and .head_repository.id == .repository.id)
+            | .head_sha')
+          git merge-base --is-ancestor "$source_sha" "$GITHUB_SHA"
+          git diff --exit-code --stat "$source_sha" "$GITHUB_SHA" -- \
+            antt rattle x86-model .github/scripts/stage1.sh ':!rattle/bootstrap/notices.sh'
+          echo "Reusing stage 1 from $source_sha in run $RUN" >> "$GITHUB_STEP_SUMMARY"
       - id: version
         if: inputs.channel != 'build'
         env:
@@ -45,6 +66,7 @@ jobs:
 
   mir:
     needs: prepare
+    if: inputs.stage1_run == ''
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     steps:
@@ -84,7 +106,10 @@ jobs:
           if-no-files-found: error
 
   compiler:
-    needs: assemble
+    needs: [prepare, assemble]
+    if: >-
+      !cancelled() && needs.prepare.result == 'success' &&
+      (needs.assemble.result == 'success' || inputs.stage1_run != '')
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     steps:
@@ -95,14 +120,16 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: stage1
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.stage1_run || github.run_id }}
+      - run: rattle/bootstrap/notices.sh
       - name: Build stages 2 to 5 and compare the last two
         run: |
           tar -xf stage1.tar -C "$RUNNER_TEMP"
           rattle/bootstrap.sh --from-stage1 "$RUNNER_TEMP/build/stage1/bootstrap"
-      - name: Collect notices and test the compiler
+      - name: Test and package the compiler
         working-directory: rattle
         run: |
-          bootstrap/notices.sh
           bazel test --jobs=2 --define checked=off //tests/programs/cat:cat_test
           cd build
           echo "$GITHUB_SHA" > REVISION
@@ -119,7 +146,9 @@ jobs:
 
   publish:
     needs: [prepare, compiler]
-    if: inputs.channel != 'build' && github.ref == 'refs/heads/main'
+    if: >-
+      !cancelled() && needs.compiler.result == 'success' &&
+      inputs.channel != 'build' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     permissions:
       contents: write

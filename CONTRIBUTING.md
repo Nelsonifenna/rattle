@@ -19,6 +19,8 @@ Target [ever-guild/rattle main](https://github.com/ever-guild/rattle/tree/main) 
 | `alpha` | Next prerelease for this core, starting at `1.0.0-alpha.0` |
 | `stable` | The exact core, with or without a prior alpha |
 
+To retry packaging within two days, set `stage1_run` to an earlier Release run ID from main with unchanged compiler inputs
+
 Use a patch for compatible fixes, a minor version for compatible additions and a major version for breaking changes to the language or CLI
 
 Move the release notes from Unreleased to the version heading before publishing
