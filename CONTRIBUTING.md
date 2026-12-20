@@ -21,7 +21,9 @@ Target [ever-guild/rattle main](https://github.com/ever-guild/rattle/tree/main) 
 
 Both channels publish regular GitHub releases marked [Latest](https://github.com/ever-guild/rattle/releases/latest) with `-alpha.N` reserved for experimental builds
 
-To build on your own hardware, follow the [private runner setup](.github/runner/) and set `private_run` to the completed build ID
+By default `source=auto` reuses a completed [private build](.github/runner/) of the exact main commit when available and builds on GitHub otherwise
+
+Choose `github` to force a hosted build or `private` to require a matching archive from the latest eligible run or a specific `private_run`
 
 To retry packaging within two days, set `stage1_run` to an earlier Release run ID from main with unchanged compiler inputs
 

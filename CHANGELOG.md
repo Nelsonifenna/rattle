@@ -3,7 +3,7 @@
 ## Unreleased
 
 - Made alpha and stable builds available through [Latest](https://github.com/ever-guild/rattle/releases/latest)
-- Added an optional [private Linux builder](.github/runner/) for the same release archive
+- Added a [private Linux builder](.github/runner/) and automatic reuse of its verified archive for the same commit
 
 ## 1.0.0-alpha.1
 

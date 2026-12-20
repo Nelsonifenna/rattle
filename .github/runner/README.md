@@ -1,6 +1,12 @@
 # Build Rattle in a disposable VM
 
-[Release](https://github.com/ever-guild/rattle/actions/workflows/release.yml) uses GitHub by default, leave `private_run` empty to keep it that way
+[Release](https://github.com/ever-guild/rattle/actions/workflows/release.yml) selects a compiler by the exact main commit
+
+| Source | Result |
+|---|---|
+| `auto` | Reuse the newest eligible private build or build on GitHub if none is available |
+| `github` | Build on GitHub without checking the private repository |
+| `private` | Require an eligible private build and stop if none is available |
 
 Only a dedicated private repository can queue work on this [one-job runner](https://docs.github.com/en/actions/reference/runners/self-hosted-runners#ephemeral-runners-for-autoscaling), keep it private with no collaborators, extra workflows or secrets
 
@@ -43,9 +49,13 @@ git log -1
 .github/runner/start.sh "$(gh api user --jq .login)/rattle-builder" "$(git rev-parse HEAD)" 5
 ```
 
-Keep the terminal open and the host awake until the VM exits, check the private Actions run for success and copy the numeric ID from its URL
+Keep the terminal open and the host awake until the VM exits, then check the private Actions run for success
 
-Within two days run [Release](https://github.com/ever-guild/rattle/actions/workflows/release.yml) on the same main commit with `private_run` set to that ID, leave `stage1_run` empty and try `build` before `alpha` or `stable`
+Within two days run [Release](https://github.com/ever-guild/rattle/actions/workflows/release.yml) on the same main commit with `source=private` and both run IDs empty, try `build` before `alpha` or `stable`
+
+Set `private_run` only to select a specific run in `auto` or `private`, use `stage1_run` separately for hosted retries
+
+Release checks available artifacts once and leaves VM startup to the local launcher
 
 ## Trust boundary
 
