@@ -46,7 +46,7 @@ LABEL = re.compile(r"(?:[{⦃;] *|\n +)(?=\S+ =\s)")
 # What a declaration binds: binders with a type, λ, let, branches, fields and helpers, the left side of a clause.
 BINDS = re.compile(
     r"[({⦃]([^(){}⦃⦄:=]+)\s:\s|λ\s([^λ]*?)\.\s|\blet (.*?) [=:]\s|[\[|] (.*?) ↦|^ +(.*?) :\s"
-    r"|^ *(?!pub |ruleset |unfold)\S+ ((?:[^:={⦃\n]|[{⦃].*?[}⦄])*?) =\s",
+    r"|^ *(?!pub |ruleset |unfold)\S+ ((?:[^:={⦃\n]|[{⦃][^}⦄\n]*[}⦄])*?) =\s",
     re.M,
 )
 own, index, hand, spelling, unfolds = {}, {}, {}, {}, {}
