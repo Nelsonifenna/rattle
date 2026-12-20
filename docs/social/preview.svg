@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="600" viewBox="0 0 1200 600">
+  <title>Rattle · Ever Guild</title>
+  <desc>A Rust-like language with proofs in AnTT</desc>
+  <rect width="1200" height="600" fill="#faf9f5"/>
+
+  <g fill="#141413">
+    <g font-family="DejaVu Sans, sans-serif" font-size="26">
+      <text x="84" y="156" font-weight="bold">Ever Guild</text>
+      <circle cx="266" cy="147" r="6" fill="#d97757"/>
+      <text x="290" y="156" fill="#605e57">Research fork</text>
+    </g>
+    <g font-family="Liberation Serif, serif">
+      <text x="76" y="359" font-size="218" letter-spacing="-8">Rattle</text>
+      <text x="84" y="454" font-size="40" letter-spacing="-1">A Rust-like language with proofs in AnTT</text>
+    </g>
+  </g>
+
+  <g transform="translate(833 118) scale(2)" fill="#c3553a">
+    <path fill="#201f1b" d="M0 0h12v182H0z"/>
+    <path d="M18 0h41a67 67 0 0 1 0 134a8 8 0 0 0-7 12l23 36h-7q-6 0-10-6l-16-25a19 19 0 0 1 17-29a55 55 0 0 0 0-110H30Q21 12 18 0"/>
+    <path d="M18 18h41a49 49 0 0 1 0 98q-17 0-21 21q-7-31 21-33a37 37 0 0 0 0-74H30Q21 30 18 18"/>
+    <path d="M18 36h41a31 31 0 0 1 0 62a29 29 0 0 0-29 29v55H18v-55a41 41 0 0 1 41-41a19 19 0 0 0 0-38H30Q21 48 18 36"/>
+    <path d="M64 141l13-1 26 42h-7q-6 0-10-6zM78 131l11-5 36 56h-7q-6 0-10-6z"/>
+  </g>
+</svg>
