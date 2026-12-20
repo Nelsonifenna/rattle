@@ -5,7 +5,7 @@ Start [Release](https://github.com/ever-guild/rattle/actions/workflows/release.y
 | Source | Result |
 |---|---|
 | `private` | Reuse a verified build of this commit or request a fresh VM |
-| `auto` | Reuse a verified build of this commit or build on GitHub |
+| `auto` | Prefer an exact private build, then [build on GitHub](../../CONTRIBUTING.md#releases) with an attested compiler when eligible |
 | `github` | Build on GitHub without checking the private repository |
 
 Leave both run IDs empty for normal builds, use `private_run` only to select a completed private run or `stage1_run` for a hosted retry

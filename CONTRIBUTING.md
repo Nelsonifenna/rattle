@@ -21,9 +21,18 @@ Target [ever-guild/rattle main](https://github.com/ever-guild/rattle/tree/main) 
 
 Both channels publish regular GitHub releases marked [Latest](https://github.com/ever-guild/rattle/releases/latest) with `-alpha.N` reserved for experimental builds
 
-By default `source=auto` reuses a completed [private build](.github/runner/) of the exact main commit when available and builds on GitHub otherwise
+`auto` prefers a completed [private build](.github/runner/) of this commit
 
-Choose `github` to force a hosted build or `private` to start a VM when no matching archive exists, follow the build, tests and attestation in the same public Release run
+For hosted builds and alphas, `auto` verifies the attestation for both files from Latest when its tag is an ancestor of main
+
+- Unchanged `antt`, `rattle` and `x86-model` – test and repackage the same compiler
+- Changed sources – [trust that compiler for stage 1](rattle/bootstrap.sh) and compare stages 4 and 5
+
+A failed attestation stops the run
+
+Stable hosted builds and builds without an eligible release start from source
+
+Choose `github` for a full bootstrap on GitHub or `private` to start a VM when no matching archive exists, follow the build, tests and attestation in the same public Release run
 
 To retry packaging within two days, set `stage1_run` to an earlier Release run ID from main with unchanged compiler inputs
 

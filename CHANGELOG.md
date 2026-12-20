@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Accelerated [automatic builds](CONTRIBUTING.md#releases) with the latest attested compiler
+
 ## 1.0.0-alpha.1
 
 - Added [artifact attestations](https://github.com/ever-guild/rattle/attestations) for the compiler archive and checksum file

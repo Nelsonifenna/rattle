@@ -3,8 +3,10 @@ import io
 import tarfile
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
+from seed import fetch
 from verify_build import ARCHIVE, verify
 
 
@@ -29,6 +31,19 @@ class BuildTest(unittest.TestCase):
                 tar.addfile(extra)
         digest = hashlib.sha256(archive.read_bytes()).hexdigest()
         (self.folder / "SHA256SUMS").write_text(f"{digest}  {ARCHIVE}\n")
+
+    def test_seed_extracts_only_the_verified_compiler(self):
+        self.write()
+        destination = self.folder / "seed"
+        def download(args, check):
+            if args[1] == "release":
+                for name in (ARCHIVE, "SHA256SUMS"):
+                    (self.folder / name).rename(destination / name)
+        with patch("seed.subprocess.run", side_effect=download):
+            fetch("owner/repo", "1.0.0-alpha.1", self.revision, destination)
+        self.assertEqual((destination / "rattle").read_bytes(), self.entries["rattle"])
+        self.assertFalse((destination / "notices").exists())
+        self.assertFalse((destination / "REVISION").exists())
 
     def test_revision(self):
         self.write()
