@@ -3,15 +3,16 @@
 
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
-from Prim.Native.Nat use ◌*◌, ◌+◌, ◌-◌
+from Prim.Native.Nat use ◌*◌, ◌+◌, ◌-◌, ◌<◌
 pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
 from Rattle.wasm.crate.needs use
     execute-add_i32-returns-goal, execute-impl-Frame-branch-returns-clause-taken-goal,
     execute-impl-Frame-branch-returns-then-base-len-2-clause-ready-goal,
     execute-impl-Frame-branch-returns-then-base-len-3-clause-ready-goal,
     execute-impl-Frame-branch-returns-then-base-len-clause-ready-goal, memory-store-returns-goal,
-    unsigned-returns-goal, unsigned-returns-then-byte-lt128-goal
-from RattleWasm.Binary use continued, terminal
+    unsigned-returns-goal, unsigned-returns-then-byte-lt128-goal,
+    unsigned-returns-then-high-gt33554431-clause-complete-goal
+from RattleWasm.Binary use continued, peel, terminal
 from RattleWasm.Control use deliver, leave, resolve, restart, restore, top
 from RattleWasm.Execution use plus
 from native.List use length, length-take_of_le, take, take-take
@@ -118,3 +119,14 @@ unsigned-returns known value is =
     rw (split, number, known.byte.is)
       (continued {high = high} grind_qf grind_qf grind_qf
         (known.unsigned-high.ensures.value high known.in_ok-high.is))
+
+pub unsigned-returns-then-high-gt33554431-clause-complete {𝓁} :
+    unsigned-returns-then-high-gt33554431-clause-complete-goal {𝓁}
+unsigned-returns-then-high-gt33554431-clause-complete known value rest small model =
+    let (_, split) = rw known.in_ok-first.is at known.split_first-first.ensures.value in
+    let above : 127 < known.in_ok-first.field-0.0.now =
+      grind_qf only (known.byte.is, known.if-byte-lt128.is) in
+    let (high, inner, bound) = peel (rw split at model) above small in
+    let (found, _) = known.unsigned-high.ensures.complete high rest omega inner in
+    let same : known.in_ok-high.field-0 ≡ high = grind_qf only (found, known.in_ok-high.is) in
+    absurd (omega (same, bound, known.if-high-gt33554431.is))

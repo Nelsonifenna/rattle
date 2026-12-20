@@ -1,12 +1,12 @@
 -- Copyright 2026 Anthropic PBC
 -- SPDX-License-Identifier: Apache-2.0
 
-from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from native.Bool use ltb
 from native.List use drop
 from std.Bool use cond
 from std.List use List, [], ◌∷◌
-from std.Path use ◌≡◌
+from std.Path use refl, ◌≡◌
 
 pub data Unsigned : ℕ → List ℕ → ℕ → List ℕ → Type 0 where
   terminal : {left byte : ℕ} {rest : List ℕ}
@@ -56,3 +56,39 @@ pub data Signed32 : ℕ → List ℕ → ℕ → List ℕ → Type 0 where
       → byte < 256
       → Signed32 (left - 1) tail high rest
       → Signed32 left (byte ∷ tail) ((high * 128 + (byte - 128)) % 4294967296) rest
+
+abbrev pub cap : ℕ → ℕ
+cap zero = 0
+cap (suc zero) = 16
+cap (suc (suc n)) = cap (suc n) * 128
+
+cap-large : (n : ℕ) → 16 ≤ cap (suc n)
+cap-large zero = omega
+cap-large (suc n) = omega (cap-large n)
+
+pub capped :
+    {left value : ℕ} {input rest : List ℕ} → Unsigned left input value rest → value < cap left
+capped {left = zero} (terminal room _ _) = absurd omega
+capped {left = suc zero} (terminal _ final small) = small refl
+capped {left = suc (suc n)} (terminal _ final _) = omega (cap-large n)
+capped {left = zero} (continued room _ _ _) = absurd omega
+capped {left = suc zero} (continued room _ _ _) = absurd omega
+capped {left = suc (suc n)} (continued _ above below high) =
+    let e : suc (suc n) - 1 ≡ suc n = omega in omega (rw e at (capped high))
+
+cap-four : (n : ℕ) → n ≤ 4 → cap n ≤ 33554432
+cap-four zero _ = omega
+cap-four (suc zero) _ = omega
+cap-four (suc (suc zero)) _ = omega
+cap-four (suc (suc (suc zero))) _ = omega
+cap-four (suc (suc (suc (suc zero)))) _ = omega
+cap-four (suc (suc (suc (suc (suc _))))) small = absurd omega
+
+pub peel : {left byte value : ℕ} {tail rest : List ℕ}
+    → Unsigned left (byte ∷ tail) value rest
+    → 127 < byte
+    → left ≤ 5
+    → (high : ℕ) × Unsigned (left - 1) tail high rest × (high < 33554432)
+peel (terminal _ final _) above _ = absurd omega
+peel {left} (continued {high} room _ _ inner) _ small =
+    (high, inner, omega (capped inner, cap-four (left - 1) omega))

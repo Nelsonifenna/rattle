@@ -4,6 +4,8 @@
 use crate::ValueType::{I32, I64};
 use crate::{Error, Kind, Op, Value, ValueType, unsigned};
 
+ghost { from RattleWasm.Binary use Unsigned };
+
 #[derive(Drop)]
 pub(crate) struct Reader<'a> {
     pub(crate) bytes: &'a [u8],
@@ -22,22 +24,52 @@ impl<'a> Reader<'a> {
         }
     }
 
-    pub(crate) fn finish(&self) -> Result<(), Error> {
+    pub(crate) fn finish(&self) -> Result<(), Error>
+        ensures {
+            elim result [ Ok _ ↦ self.now.bytes.now ≡ [] | Err _ ↦ self.now.bytes.now ≢ [] ]
+        }
+    {
         if !self.bytes.is_empty() {
             return Err(self.error(Kind::Malformed));
         }
         Ok(())
     }
 
-    pub(crate) fn take(&mut self, length: usize) -> Result<&'a [u8], Error> {
-        let Some((prefix, rest)) = self.bytes.split_at_checked(length) else {
+    pub(crate) fn take(&mut self, size: usize) -> Result<&'a [u8], Error>
+        ensures {
+            elim result [
+              | Ok prefix ↦ (size ≤ length self.old.bytes.now)
+                  × (prefix.now ≡ take size self.old.bytes.now)
+                  × (self.new.bytes.now ≡ drop size self.old.bytes.now)
+                  × (self.new.end ≡ self.old.end)
+              | Err _ ↦ length self.old.bytes.now < size
+            ]
+        }
+    {
+        let Some((prefix, rest)) = self.bytes.split_at_checked(size) else {
             return Err(self.error(Kind::Malformed));
         };
         self.bytes = rest;
         Ok(prefix)
     }
 
-    pub(crate) fn window(&mut self) -> Result<Self, Error> {
+    pub(crate) fn window(&mut self) -> Result<Self, Error>
+        ensures {
+            elim result [
+              | Ok inner ↦ (size : ℕ) × (after : List ℕ)
+                  × Unsigned 5 self.old.bytes.now size after
+                  × (size ≤ length after)
+                  × (inner.bytes.now ≡ take size after)
+                  × (self.new.bytes.now ≡ drop size after)
+                  × (self.new.end ≡ self.old.end)
+              | Err _ ↦ ⊤
+            ]
+        }
+        ensures complete {
+            (size : ℕ) (after : List ℕ) → Unsigned 5 self.old.bytes.now size after
+              → size ≤ length after → (inner : _) × (result ≡ Ok inner)
+        }
+    {
         let length = self.index()?;
         let bytes = self.take(length)?;
         Ok(Reader {
@@ -46,7 +78,15 @@ impl<'a> Reader<'a> {
         })
     }
 
-    pub(crate) fn byte(&mut self) -> Result<u8, Error> {
+    pub(crate) fn byte(&mut self) -> Result<u8, Error>
+        ensures {
+            elim result [
+              | Ok first ↦ (self.old.bytes.now ≡ first ∷ self.new.bytes.now)
+                  × (self.new.end ≡ self.old.end)
+              | Err _ ↦ self.old.bytes.now ≡ []
+            ]
+        }
+    {
         let Some((first, rest)) = self.bytes.split_first() else {
             return Err(self.error(Kind::Malformed));
         };
@@ -54,7 +94,19 @@ impl<'a> Reader<'a> {
         Ok(*first)
     }
 
-    pub(crate) fn index(&mut self) -> Result<usize, Error> {
+    pub(crate) fn index(&mut self) -> Result<usize, Error>
+        ensures {
+            elim result [
+              | Ok value ↦ Unsigned 5 self.old.bytes.now value self.new.bytes.now
+                  × (self.new.end ≡ self.old.end)
+              | Err _ ↦ ⊤
+            ]
+        }
+        ensures complete {
+            (value : ℕ) (rest : List ℕ) → Unsigned 5 self.old.bytes.now value rest
+              → (result ≡ Ok value) × (self.new.bytes.now ≡ rest)
+        }
+    {
         let offset = self.offset();
         let Some(value) = unsigned(&mut self.bytes, 5) else {
             return Err(Error {

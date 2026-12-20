@@ -16,6 +16,10 @@ ghost { from RattleWasm.Binary use Unsigned };
 #[total]
 fn unsigned(input: &mut &[u8], left: u8) -> Option<u32>
     ensures { (value : ℕ) → result ≡ Some value → Unsigned left input.old.now value input.new.now }
+    ensures complete {
+        (value : ℕ) (rest : List ℕ) → left ≤ 5 → Unsigned left input.old.now value rest
+          → (result ≡ Some value) × (input.new.now ≡ rest)
+    }
 {
     let (first, tail) = input.split_first()?;
     let byte = *first as u32;
