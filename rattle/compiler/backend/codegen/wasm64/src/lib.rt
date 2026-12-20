@@ -17,6 +17,7 @@ pub mod link;
 pub mod module;
 pub mod object;
 pub mod refusal;
+pub mod runtime;
 
 #[cfg(test)]
 mod tests;
@@ -25,8 +26,11 @@ pub use abi::{
     Passing, Scalar, Signature, TyInfo, ValType, ValueKind, signature, size_align, ty_info,
 };
 pub use codegen::CallSite;
-pub use link::{LinkError, link};
-pub use module::{Entry, Export, ModuleFunction, Options, ResolvedExport, assemble_module, compile_module};
+pub use link::{LinkError, link, link_with_host};
+pub use module::{
+    Entry, Export, HostImport, ModuleFunction, Options, ResolvedExport, assemble_module,
+    compile_module,
+};
 pub use object::{
     FunctionObject, Import, Object, ObjectError, compile_object, decode_object, encode_object,
 };

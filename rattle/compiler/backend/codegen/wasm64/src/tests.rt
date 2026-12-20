@@ -4,14 +4,16 @@
 use crate::abi::{self, Passing, Scalar, TyInfo, ValType, ValueKind};
 use crate::codegen::{compile_function, CallSite, CompiledFunction};
 use crate::encode::Emit;
-use crate::link::{link, LinkError};
-use crate::module::{compile_module, Entry, Export, Options};
+use crate::link::{link, link_with_host, LinkError};
+use crate::module::{compile_module, Entry, Export, HostImport, Options};
 use crate::object::{
     compile_object, decode_object, encode_object, FunctionObject, Import, Object, ObjectError,
     MAGIC,
 };
 use crate::refusal::Refusal;
+use crate::runtime;
 use base::ItemId;
+use mir::AbortKind;
 use layout::{ItemMap, Layouts};
 use limits::CompilationConfig;
 use mir::{
@@ -154,6 +156,15 @@ fn assert_val_types(actual: &[ValType], expected: &[ValType]) {
 }
 
 fn assert_passings(actual: &[Passing], expected: &[Passing]) {
+    assert_eq!(actual.len(), expected.len());
+    let mut i: usize = 0;
+    while i < actual.len() {
+        assert_eq!(actual[i], expected[i]);
+        i += 1;
+    }
+}
+
+fn assert_bytes(actual: &[u8], expected: &[u8]) {
     assert_eq!(actual.len(), expected.len());
     let mut i: usize = 0;
     while i < actual.len() {
@@ -711,8 +722,13 @@ fn strict_arithmetic_emits_overflow_checks() {
     while i + 3 < strict.code.len() {
         if strict.code[i] == 0x04
             && strict.code[i + 1] == 0x40
-            && strict.code[i + 2] == 0x00
-            && strict.code[i + 3] == 0x0b
+            && strict.code[i + 2] == 0x42
+            && strict.code[i + 3] == 0x7f
+            && strict.code[i + 4] == 0x29
+            && strict.code[i + 5] == 0x00
+            && strict.code[i + 6] == 0x00
+            && strict.code[i + 7] == 0x1a
+            && strict.code[i + 8] == 0x0b
         {
             found_trap = true;
         }
@@ -1297,4 +1313,272 @@ fn compile_object_reports_errors() {
         compile_object(&entries, &[]).err(),
         Some(Refusal::MissingFunction)
     );
+}
+
+fn status_object(status: u8) -> Object {
+    let id = ItemId::root("main");
+    let mut code = Vec::new();
+    code.push(0x42);
+    code.push(status);
+    code.push(0x0b);
+    let mut definitions = Vec::new();
+    definitions.push(FunctionObject {
+        id,
+        params: Vec::new(),
+        results: vec![ValType::I64],
+        locals: Vec::new(),
+        code,
+        calls: Vec::new(),
+    });
+    Object {
+        imports: Vec::new(),
+        definitions,
+    }
+}
+
+#[test]
+fn runtime_defines_entry_and_trap_routines() {
+    let main = ItemId::root("main");
+    let object = runtime::object(main);
+    assert_eq!(object.imports.len(), 2);
+    assert_eq!(object.imports[0].id, main);
+    assert_val_types(object.imports[0].params.as_slice(), &[]);
+    assert_val_types(object.imports[0].results.as_slice(), &[ValType::I64]);
+    assert_eq!(object.imports[1].id, runtime::proc_exit_id());
+    assert_val_types(object.imports[1].params.as_slice(), &[ValType::I32]);
+    assert_val_types(object.imports[1].results.as_slice(), &[]);
+
+    assert_eq!(object.definitions.len(), 3);
+    let start = &object.definitions[0];
+    assert_eq!(start.id, runtime::start_id());
+    assert!(start.code.as_slice() == &[0x10u8, 0x00, 0xa7, 0x10, 0x00, 0x0b]);
+    assert_eq!(start.calls.len(), 2);
+    assert_eq!(start.calls[0].offset, 1);
+    assert_eq!(start.calls[0].length, 1);
+    assert_eq!(start.calls[0].target, main);
+    assert_eq!(start.calls[1].offset, 4);
+    assert_eq!(start.calls[1].length, 1);
+    assert_eq!(start.calls[1].target, runtime::proc_exit_id());
+
+    let panic = &object.definitions[1];
+    assert_eq!(panic.id, runtime::panic_id());
+    assert!(panic.code.as_slice() == &[0x00u8, 0x0b]);
+    let overflow = &object.definitions[2];
+    assert_eq!(overflow.id, runtime::overflow_id());
+    assert!(
+        overflow.code.as_slice() == &[0x42u8, 0x7f, 0x29, 0x00, 0x00, 0x1a, 0x0b]
+    );
+
+    let host = runtime::host_imports();
+    assert_eq!(host.len(), 1);
+    assert_eq!(host[0].id, runtime::proc_exit_id());
+    assert_eq!(host[0].module, "wasi_snapshot_preview1");
+    assert_eq!(host[0].name, "proc_exit");
+    assert_val_types(host[0].params.as_slice(), &[ValType::I32]);
+    assert_val_types(host[0].results.as_slice(), &[]);
+
+    let export = runtime::start_export();
+    assert_eq!(export.name, "_start");
+    assert_eq!(export.id, runtime::start_id());
+    assert_eq!(runtime::options().export_memory, true);
+}
+
+#[test]
+fn runtime_links_with_host_proc_exit_and_relocates_calls() {
+    let main = ItemId::root("main");
+    let app = status_object(50);
+    let runtime_object = runtime::object(main);
+    let mut objects = Vec::new();
+    objects.push(app);
+    objects.push(runtime_object);
+    let host = runtime::host_imports();
+    let exports = [runtime::start_export()];
+    let bytes = link_with_host(
+        objects.as_slice(),
+        host.as_slice(),
+        &exports,
+        runtime::options(),
+    )
+    .unwrap();
+
+    let imports = section(bytes.as_slice(), 2).unwrap();
+    let (count, mut pos) = read_u32_leb(imports, 0).unwrap();
+    assert_eq!(count, 1);
+    let (length, next) = read_u32_leb(imports, pos).unwrap();
+    assert_eq!(length, 22);
+    assert_bytes(&imports[next..next + 22], "wasi_snapshot_preview1".as_bytes());
+    pos = next + 22;
+    let (length, next) = read_u32_leb(imports, pos).unwrap();
+    assert_eq!(length, 9);
+    assert_bytes(&imports[next..next + 9], "proc_exit".as_bytes());
+    pos = next + 9;
+    assert_eq!(imports[pos], 0);
+    let (type_index, _) = read_u32_leb(imports, pos + 1).unwrap();
+    assert_eq!(type_index, 0);
+
+    let functions = section(bytes.as_slice(), 3).unwrap();
+    assert!(functions == &[4u8, 1, 2, 2, 2]);
+
+    let code_section = section(bytes.as_slice(), 10).unwrap();
+    let main_code = function_code(function_entry(code_section, 0).unwrap()).unwrap();
+    assert!(main_code == &[0x42u8, 0x32, 0x0b]);
+    let start_code = function_code(function_entry(code_section, 1).unwrap()).unwrap();
+    assert!(
+        start_code == &[0x10u8, 0x01, 0xa7, 0x10, 0x00, 0x0b]
+    );
+    let panic_code = function_code(function_entry(code_section, 2).unwrap()).unwrap();
+    assert!(panic_code == &[0x00u8, 0x0b]);
+    let overflow_code = function_code(function_entry(code_section, 3).unwrap()).unwrap();
+    assert!(
+        overflow_code == &[0x42u8, 0x7f, 0x29, 0x00, 0x00, 0x1a, 0x0b]
+    );
+
+    let exports = section(bytes.as_slice(), 7).unwrap();
+    let (count, mut pos) = read_u32_leb(exports, 0).unwrap();
+    assert_eq!(count, 2);
+    let (length, next) = read_u32_leb(exports, pos).unwrap();
+    assert_eq!(length, 6);
+    assert_bytes(&exports[next..next + 6], "_start".as_bytes());
+    pos = next + 6;
+    assert_eq!(exports[pos], 0);
+    assert_eq!(exports[pos + 1], 2);
+    let (length, next) = read_u32_leb(exports, pos + 2).unwrap();
+    assert_eq!(length, 6);
+    assert_bytes(&exports[next..next + 6], "memory".as_bytes());
+    assert_eq!(exports[next + 6], 2);
+    assert_eq!(exports[next + 7], 0);
+}
+
+#[test]
+fn host_imports_report_duplicate_stale_and_undefined_symbols() {
+    let main = ItemId::root("main");
+    let mut objects = Vec::new();
+    objects.push(status_object(50));
+    objects.push(runtime::object(main));
+    let exports = [runtime::start_export()];
+
+    // A host import cannot share an id with an object definition.
+    let mut host = Vec::new();
+    host.push(HostImport {
+        id: main,
+        module: "test",
+        name: "main",
+        params: Vec::new(),
+        results: vec![ValType::I64],
+    });
+    assert_eq!(
+        link_with_host(
+            objects.as_slice(),
+            host.as_slice(),
+            &exports,
+            runtime::options()
+        ),
+        Err(LinkError::Duplicate(main))
+    );
+
+    // Two host imports with the same id are refused.
+    let mut host = Vec::new();
+    host.push(HostImport {
+        id: runtime::proc_exit_id(),
+        module: "test",
+        name: "first",
+        params: vec![ValType::I32],
+        results: Vec::new(),
+    });
+    host.push(HostImport {
+        id: runtime::proc_exit_id(),
+        module: "test",
+        name: "second",
+        params: vec![ValType::I32],
+        results: Vec::new(),
+    });
+    assert_eq!(
+        link_with_host(
+            objects.as_slice(),
+            host.as_slice(),
+            &exports,
+            runtime::options()
+        ),
+        Err(LinkError::Duplicate(runtime::proc_exit_id()))
+    );
+
+    // A host import with another signature does not satisfy the runtime's import.
+    let mut host = Vec::new();
+    host.push(HostImport {
+        id: runtime::proc_exit_id(),
+        module: "wasi_snapshot_preview1",
+        name: "proc_exit",
+        params: vec![ValType::I64],
+        results: Vec::new(),
+    });
+    assert_eq!(
+        link_with_host(
+            objects.as_slice(),
+            host.as_slice(),
+            &exports,
+            runtime::options()
+        ),
+        Err(LinkError::Stale(runtime::proc_exit_id()))
+    );
+
+    // Without the host import, the runtime's import is undefined.
+    assert_eq!(
+        link_with_host(objects.as_slice(), &[], &exports, runtime::options()),
+        Err(LinkError::Undefined(runtime::proc_exit_id()))
+    );
+}
+
+#[test]
+fn aborts_emit_panic_or_overflow_traps() {
+    let items = ItemMap::new(CompilationConfig::default());
+    let terms = TermBuf::new();
+    let params: [Ty; 0] = [];
+    let vars: [Ty; 0] = [];
+    let sig_id = ItemId::root("trap");
+    let sig_ids = [(sig_id, 0u32)];
+
+    let mut panic_body = BodyBuf::new();
+    panic_body.push(&Statement::Abort(AbortKind::UserAbort));
+    let panic_fn = make_function(&terms, &params, Ty::Unit, &vars, &panic_body);
+    let panic_l = lay_out(&panic_fn.generics, &items).unwrap();
+    let panic_sig = abi::signature(&panic_fn, &panic_l).unwrap();
+    let panic_sigs = [panic_sig];
+    let panic = compile_function(
+        &panic_fn,
+        &panic_l,
+        &panic_sigs,
+        &sig_ids,
+        &panic_sigs[0],
+    )
+    .unwrap();
+    let panic_len = panic.code.len();
+    assert!(panic_len >= 3);
+    assert!(panic.code[panic_len - 3] == 0x00);
+    assert!(panic.code[panic_len - 2] == 0x00);
+    assert!(panic.code[panic_len - 1] == 0x0b);
+
+    let mut overflow_body = BodyBuf::new();
+    overflow_body.push(&Statement::Abort(AbortKind::StackOverflow));
+    let overflow_fn = make_function(&terms, &params, Ty::Unit, &vars, &overflow_body);
+    let overflow_l = lay_out(&overflow_fn.generics, &items).unwrap();
+    let overflow_sig = abi::signature(&overflow_fn, &overflow_l).unwrap();
+    let overflow_sigs = [overflow_sig];
+    let overflow = compile_function(
+        &overflow_fn,
+        &overflow_l,
+        &overflow_sigs,
+        &sig_ids,
+        &overflow_sigs[0],
+    )
+    .unwrap();
+    let overflow_len = overflow.code.len();
+    assert!(overflow_len >= 8);
+    assert!(overflow.code[overflow_len - 8] == 0x42);
+    assert!(overflow.code[overflow_len - 7] == 0x7f);
+    assert!(overflow.code[overflow_len - 6] == 0x29);
+    assert!(overflow.code[overflow_len - 5] == 0x00);
+    assert!(overflow.code[overflow_len - 4] == 0x00);
+    assert!(overflow.code[overflow_len - 3] == 0x1a);
+    assert!(overflow.code[overflow_len - 2] == 0x00);
+    assert!(overflow.code[overflow_len - 1] == 0x0b);
 }

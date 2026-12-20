@@ -15,9 +15,10 @@ use layout::{Kind, Layouts, ShapeId};
 use mir::{Format, Function, IntTy, Ty};
 
 /// The WebAssembly value types this backend uses. Booleans and all integer widths up to 64 bits are
-/// held canonically in `i64`.
+/// held canonically in `i64`. `i32` appears only at host imports such as WASI's `proc_exit`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ValType {
+    I32,
     I64,
     F32,
     F64,
@@ -26,6 +27,7 @@ pub enum ValType {
 impl ValType {
     pub fn code(self) -> u8 {
         match self {
+            ValType::I32 => 0x7f,
             ValType::I64 => 0x7e,
             ValType::F32 => 0x7d,
             ValType::F64 => 0x7c,

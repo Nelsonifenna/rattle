@@ -2,14 +2,22 @@
 # Copyright 2026 Anthropic PBC
 # SPDX-License-Identifier: Apache-2.0
 
-# run_tests.sh HARNESS IO_HARNESS LIST [SECONDS]: runs each test in a process of its own.
+# run_tests.sh HARNESS IO_HARNESS LIST [SECONDS]: runs each test in a process of its own. A harness
+# ending in `.wasm` runs under `$WASMTIME` (wasmtime when unset).
 set -eu
 harness=$(realpath -e "$1")
 io_harness=$(realpath -e "$2")
 [ -s "$3" ] || { echo "there are no tests"; exit 1; }
 
+wasmtime=${WASMTIME:-wasmtime}
+if [[ $harness == *.wasm || $io_harness == *.wasm ]]; then
+  command -v "$wasmtime" > /dev/null || { echo "cannot find wasmtime at $wasmtime"; exit 1; }
+fi
+
 # A harness exits with 50 after a test returns, with 51 if its result is a failure, or with 52 if it lacks the test.
-# A panic raises SIGILL, and running out of stack or memory raises SIGTRAP.
+# A panic raises SIGILL (132), and running out of stack or memory raises SIGTRAP (133).
+# A `.wasm` harness runs under wasmtime, where an `unreachable` trap maps to 132 and any other wasm
+# trap, such as an out-of-bounds memory access or an exhausted call stack, maps to 133.
 reason_for() {
   case $1 in
     50) echo "didn't panic" ;;
@@ -46,8 +54,21 @@ while read -r id name expected text; do
 
   for executable in "$harness" "$io_harness"; do
     # The outer redirection hides only the shell's own report of a signal.
+    wasm=0
+    case $executable in *.wasm) wasm=1 ;; esac
     status=0
-    { timeout "${4:-60}" "$executable" "$id" < /dev/null 2> "$errors"; } 2> /dev/null || status=$?
+    if [ $wasm = 1 ]; then
+      { timeout "${4:-60}" "$wasmtime" run "$executable" "$id" < /dev/null 2> "$errors"; } 2> /dev/null || status=$?
+      if [ $status = 134 ]; then
+        if grep -qF 'wasm trap: wasm `unreachable` instruction executed' "$errors"; then
+          status=132
+        elif grep -qF 'wasm trap:' "$errors"; then
+          status=133
+        fi
+      fi
+    else
+      { timeout "${4:-60}" "$executable" "$id" < /dev/null 2> "$errors"; } 2> /dev/null || status=$?
+    fi
     cat "$errors" >&2
     [ $status = 52 ] || break
   done

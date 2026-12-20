@@ -1,0 +1,157 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//! The wasm64 runtime: process entry, panic and overflow traps.
+//!
+//! Runtime symbols use reserved `ItemId` bits above the input pointers, so they keep one identity
+//! across separately compiled objects. `_start` is the WASI entry point: it calls the program's
+//! `main`, which returns a `u8` status as a canonical `i64`, and passes it to WASI's `proc_exit`.
+//! `_panic` traps with `unreachable`; `_overflow` loads from address `-1`, which faults past the
+//! end of linear memory. The test runner reads wasmtime's trap message and maps the `unreachable`
+//! trap to status 132 and any other wasm trap to status 133.
+
+use crate::abi::ValType;
+use crate::codegen::CallSite;
+use crate::encode::Emit;
+use crate::module::{Export, HostImport, Options};
+use crate::object::{FunctionObject, Import, Object};
+use base::ItemId;
+
+const START_ID: u64 = 2003;
+const PANIC_ID: u64 = 2004;
+const OVERFLOW_ID: u64 = 2005;
+const PROC_EXIT_ID: u64 = 2006;
+
+/// The symbol of the WASI `_start` entry point.
+pub fn start_id() -> ItemId
+{
+    ItemId::from_bits(START_ID)
+}
+
+/// The symbol of the panic trap routine.
+pub fn panic_id() -> ItemId
+{
+    ItemId::from_bits(PANIC_ID)
+}
+
+/// The symbol of the overflow trap routine.
+pub fn overflow_id() -> ItemId
+{
+    ItemId::from_bits(OVERFLOW_ID)
+}
+
+/// The symbol of WASI's imported `proc_exit`.
+pub fn proc_exit_id() -> ItemId
+{
+    ItemId::from_bits(PROC_EXIT_ID)
+}
+
+/// The runtime object for a program whose entry point is `main`.
+///
+/// The object imports `main` as `[] -> [i64]` and `proc_exit` as `[i32] -> []`. It defines
+/// `_start`, `_panic` and `_overflow`. Link it with `link_with_host` and `host_imports`.
+pub fn object(main: ItemId) -> Object {
+    let mut start_code = Emit::new();
+    let mut start_calls: Vec<CallSite> = Vec::new();
+    call(&mut start_code, &mut start_calls, main);
+    start_code.byte(0xa7);
+    call(&mut start_code, &mut start_calls, proc_exit_id());
+    start_code.byte(0x0b);
+
+    let mut imports: Vec<Import> = Vec::new();
+    imports.push(Import {
+        id: main,
+        params: Vec::new(),
+        results: vec![ValType::I64],
+    });
+    imports.push(Import {
+        id: proc_exit_id(),
+        params: vec![ValType::I32],
+        results: Vec::new(),
+    });
+
+    let mut definitions: Vec<FunctionObject> = Vec::new();
+    definitions.push(FunctionObject {
+        id: start_id(),
+        params: Vec::new(),
+        results: Vec::new(),
+        locals: Vec::new(),
+        code: start_code.into_bytes(),
+        calls: start_calls,
+    });
+    definitions.push(FunctionObject {
+        id: panic_id(),
+        params: Vec::new(),
+        results: Vec::new(),
+        locals: Vec::new(),
+        code: vec![0x00, 0x0b],
+        calls: Vec::new(),
+    });
+    definitions.push(FunctionObject {
+        id: overflow_id(),
+        params: Vec::new(),
+        results: Vec::new(),
+        locals: Vec::new(),
+        code: overflow_code(),
+        calls: Vec::new(),
+    });
+
+    Object {
+        imports,
+        definitions,
+    }
+}
+
+/// The host imports the runtime needs: WASI's `proc_exit`.
+pub fn host_imports<'a>() -> Vec<HostImport<'a>> {
+    let mut imports: Vec<HostImport<'a>> = Vec::new();
+    imports.push(HostImport {
+        id: proc_exit_id(),
+        module: "wasi_snapshot_preview1",
+        name: "proc_exit",
+        params: vec![ValType::I32],
+        results: Vec::new(),
+    });
+    imports
+}
+
+/// The module options a WASI command needs. wasmtime requires a command to export its memory.
+pub fn options() -> Options {
+    Options {
+        min_pages: 1,
+        max_pages: None,
+        stack_top: 64 * 1024,
+        export_memory: true,
+    }
+}
+
+/// The export that introduces the WASI entry point.
+pub fn start_export<'a>() -> Export<'a> {
+    Export {
+        name: "_start",
+        id: start_id(),
+    }
+}
+
+fn call(out: &mut Emit, calls: &mut Vec<CallSite>, target: ItemId) {
+    out.byte(0x10);
+    let offset = out.len() as u32;
+    out.u32(0);
+    calls.push(CallSite {
+        offset,
+        length: 1,
+        target,
+    });
+}
+
+fn overflow_code() -> Vec<u8> {
+    let mut code = Emit::new();
+    code.byte(0x42);
+    code.i64_bits(0xffff_ffff_ffff_ffff);
+    code.byte(0x29);
+    code.byte(0x00);
+    code.u64(0);
+    code.byte(0x1a);
+    code.byte(0x0b);
+    code.into_bytes()
+}

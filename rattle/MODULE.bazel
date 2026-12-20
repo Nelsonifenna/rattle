@@ -64,3 +64,16 @@ call_table(name = "call_table")
 x86_model = use_repo_rule("//compiler/backend/refinement/model/source:x86_model.bzl", "x86_model")
 
 x86_model(name = "x86_model")
+
+# The wasm64 test runner uses the wasmtime CLI. Update the version in the URL and the sha256 together.
+http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
+
+http_archive(
+    name = "wasmtime",
+    build_file_content = """package(default_visibility = ["//visibility:public"])
+exports_files(["wasmtime"])
+""",
+    sha256 = "e612cc8230a5c48671944e35d5f49ebe485c4280ab5caed201ec52b6e5f6ebfe",
+    strip_prefix = "wasmtime-v51.0.2-x86_64-linux",
+    urls = ["https://github.com/bytecodealliance/wasmtime/releases/download/v51.0.2/wasmtime-v51.0.2-x86_64-linux.tar.xz"],
+)

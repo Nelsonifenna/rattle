@@ -19,8 +19,8 @@ use crate::refusal::Refusal;
 use base::ItemId;
 use layout::{Kind, Layouts, ShapeId};
 use mir::{
-    Arm, BinaryOp, Body, Format, Function, FunctionRef, GenericArg, IntTy, Intrinsic, Local, Mode,
-    Operand, Place, Projection, Rvalue, Statement, Term, Ty, UnaryOp,
+    AbortKind, Arm, BinaryOp, Body, Format, Function, FunctionRef, GenericArg, IntTy, Intrinsic,
+    Local, Mode, Operand, Place, Projection, Rvalue, Statement, Term, Ty, UnaryOp,
 };
 
 #[derive(Clone, Copy, Debug)]
@@ -719,10 +719,21 @@ impl<'a> Codegen<'a> {
         }
     }
 
+    // An out-of-bounds load faults as a memory trap, which the runner maps to status 133.
+    // `unreachable` is kept for panics so the runner can map it to status 132.
+    fn trap_overflow(&mut self) {
+        self.op(0x42);
+        self.out.i64_bits(0xffff_ffff_ffff_ffff);
+        self.op(0x29);
+        self.op(0x00);
+        self.out.u64(0);
+        self.op(0x1a);
+    }
+
     fn trap_if(&mut self) {
         self.op(0x04);
         self.op(0x40);
-        self.op(0x00);
+        self.trap_overflow();
         self.op(0x0b);
     }
 
@@ -1876,7 +1887,14 @@ impl<'a> Codegen<'a> {
             Statement::Switch(subject, arms, otherwise) => {
                 self.emit_switch(subject, arms, otherwise)
             }
-            Statement::Abort(_) | Statement::Unreachable => {
+            Statement::Abort(kind) => {
+                match kind {
+                    AbortKind::UserAbort => self.op(0x00),
+                    _ => self.trap_overflow(),
+                }
+                Ok(())
+            }
+            Statement::Unreachable => {
                 self.op(0x00);
                 Ok(())
             }

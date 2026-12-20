@@ -1,11 +1,13 @@
 // Copyright 2026 Anthropic PBC
 // SPDX-License-Identifier: Apache-2.0
 
-//! A wasm64 (memory64) module: one memory, a stack pointer global, functions and exports.
+//! A wasm64 (memory64) module: one memory, a stack pointer global, function imports, functions
+//! and exports.
 //!
-//! A function's frame lives below the stack pointer in linear memory. The module has no data
-//! section and no imports yet; every function it exports takes and returns values through the
-//! wasm64 ABI that `abi` defines.
+//! A function's frame lives below the stack pointer in linear memory. A module may import host
+//! functions, such as WASI's `proc_exit`; it has no data section yet. Every function it exports
+//! takes and returns values through the wasm64 ABI that `abi` defines, except for host imports,
+//! which use the types their host interface names.
 
 use crate::abi::{self, Signature, ValType};
 use crate::codegen::{self, CompiledFunction};
@@ -54,6 +56,16 @@ pub struct Export<'a> {
     pub id: ItemId,
 }
 
+/// A function that the host provides, such as WASI's `proc_exit`.
+#[derive(Drop)]
+pub struct HostImport<'a> {
+    pub id: ItemId,
+    pub module: &'a str,
+    pub name: &'a str,
+    pub params: Vec<ValType>,
+    pub results: Vec<ValType>,
+}
+
 /// A lowered function ready to place in a module.
 #[derive(Drop)]
 pub struct ModuleFunction {
@@ -89,6 +101,20 @@ fn encode_types(types: &[(Vec<ValType>, Vec<ValType>)], out: &mut Emit) {
     out.u32(types.len() as u32);
     for i in 0..types.len() {
         abi::encode_func_type(out, &types[i].0, &types[i].1);
+    }
+}
+
+fn encode_imports(imports: &[HostImport<'_>], type_indices: &[u32], out: &mut Emit) {
+    out.u32(imports.len() as u32);
+    for i in 0..imports.len() {
+        let module = imports[i].module.as_bytes();
+        out.u32(module.len() as u32);
+        out.raw(module);
+        let name = imports[i].name.as_bytes();
+        out.u32(name.len() as u32);
+        out.raw(name);
+        out.byte(0x00);
+        out.u32(type_indices[i]);
     }
 }
 
@@ -194,15 +220,38 @@ fn encode_code(functions: &[ModuleFunction], out: &mut Emit) {
     }
 }
 
-/// Encodes lowered functions into a complete wasm64 (memory64) module.
+/// Encodes lowered functions and host imports into a complete wasm64 (memory64) module.
 ///
-/// `exports` names the functions a host can call, by their final indices in `functions`.
-pub fn assemble_module(
+/// Function indices count `imports` first and then `functions`. `exports` names functions a host
+/// can call by those final indices. A module with no imports omits the import section.
+pub fn assemble_module_with_imports(
     functions: &[ModuleFunction],
+    imports: &[HostImport<'_>],
     exports: &[ResolvedExport<'_>],
     options: Options,
 ) -> Result<Vec<u8>, Refusal> {
     let mut type_table: Vec<(Vec<ValType>, Vec<ValType>)> = Vec::new();
+    let mut import_types: Vec<u32> = Vec::new();
+    for i in 0..imports.len() {
+        let params = imports[i].params.clone();
+        let results = imports[i].results.clone();
+        let mut found: Option<u32> = None;
+        for t in 0..type_table.len() {
+            if type_table[t].0 == params && type_table[t].1 == results {
+                found = Some(t as u32);
+                break;
+            }
+        }
+        match found {
+            Some(index) => import_types.push(index),
+            None => {
+                let index = type_table.len() as u32;
+                type_table.push((params, results));
+                import_types.push(index);
+            }
+        }
+    }
+
     let mut type_indices: Vec<u32> = Vec::new();
     for i in 0..functions.len() {
         let params = functions[i].params.clone();
@@ -227,6 +276,11 @@ pub fn assemble_module(
     let mut types_payload = Emit::new();
     encode_types(&type_table, &mut types_payload);
 
+    let mut imports_payload = Emit::new();
+    if imports.len() > 0 {
+        encode_imports(imports, &import_types, &mut imports_payload);
+    }
+
     let mut functions_payload = Emit::new();
     encode_functions(&type_indices, &mut functions_payload);
 
@@ -245,12 +299,26 @@ pub fn assemble_module(
     let mut out = Emit::new();
     out.raw(&[0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]);
     section(&mut out, 1, &types_payload);
+    if imports.len() > 0 {
+        section(&mut out, 2, &imports_payload);
+    }
     section(&mut out, 3, &functions_payload);
     section(&mut out, 5, &memory_payload);
     section(&mut out, 6, &global_payload);
     section(&mut out, 7, &exports_payload);
     section(&mut out, 10, &code_payload);
     Ok(out.into_bytes())
+}
+
+/// Encodes lowered functions into a complete wasm64 (memory64) module with no host imports.
+///
+/// `exports` names the functions a host can call, by their final indices in `functions`.
+pub fn assemble_module(
+    functions: &[ModuleFunction],
+    exports: &[ResolvedExport<'_>],
+    options: Options,
+) -> Result<Vec<u8>, Refusal> {
+    assemble_module_with_imports(functions, &[], exports, options)
 }
 
 /// Compiles `entries` into a complete wasm64 (memory64) module.

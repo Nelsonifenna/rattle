@@ -252,11 +252,13 @@ def _binary_impl(ctx):
     return [crate, DefaultInfo(executable = published, files = depset([published] + listed)), OutputGroupInfo(_validation = checks)]
 
 def _test_impl(ctx):
-    files = [ctx.file._runner, ctx.executable.harness, ctx.executable.io_harness, ctx.attr.crate[CrateInfo].test_list]
+    wasmtime = ctx.file._wasmtime
+    files = [ctx.file._runner, ctx.executable.harness, ctx.executable.io_harness, ctx.attr.crate[CrateInfo].test_list, wasmtime]
 
     script = ctx.actions.declare_file(ctx.label.name + ".sh")
-    command = " ".join([file.short_path for file in files])
-    ctx.actions.write(script, '#!/bin/sh\nexec %s "$@"\n' % command, is_executable = True)
+    command = " ".join([file.short_path for file in files[:-1]])
+    text = '#!/bin/sh\nWASMTIME=%s\nexport WASMTIME\nexec %s "$@"\n' % (wasmtime.short_path, command)
+    ctx.actions.write(script, text, is_executable = True)
     return [DefaultInfo(executable = script, runfiles = ctx.runfiles(files))]
 
 def _dev_impl(ctx):
@@ -353,6 +355,7 @@ _crate_test = rule(
         "harness": attr.label(executable = True, cfg = "target"),
         "io_harness": attr.label(executable = True, cfg = "target"),
         "_runner": attr.label(default = "//bazel:run_tests.sh", allow_single_file = True),
+        "_wasmtime": attr.label(default = "@wasmtime//:wasmtime", allow_single_file = True),
     },
     test = True,
 )

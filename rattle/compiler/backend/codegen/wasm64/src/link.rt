@@ -3,12 +3,13 @@
 
 //! The wasm64 linker: joins objects into one linked memory64 WebAssembly module.
 //!
-//! It checks that every import is defined with the same wasm64 signature, resolves each call
-//! site to the callee's final function index, and emits the module through `module`'s assembler.
+//! It checks that every object import is defined with the same wasm64 signature by another object
+//! or by a host import, resolves each call site to the callee's final function index, and emits
+//! the module through `module`'s assembler.
 
 use crate::abi::ValType;
 use crate::encode::Emit;
-use crate::module::{self, Export, ModuleFunction, Options, ResolvedExport};
+use crate::module::{self, Export, HostImport, ModuleFunction, Options, ResolvedExport};
 use crate::object::{FunctionObject, Object};
 use crate::refusal::Refusal;
 use base::ItemId;
@@ -71,6 +72,15 @@ fn has_import(object: &Object, id: ItemId) -> bool {
     false
 }
 
+fn find_host(host: &[HostImport<'_>], id: ItemId) -> Option<usize> {
+    for i in 0..host.len() {
+        if host[i].id == id {
+            return Some(i);
+        }
+    }
+    None
+}
+
 fn same_types(a: &[ValType], b: &[ValType]) -> bool {
     if a.len() != b.len() {
         return false;
@@ -97,15 +107,29 @@ fn valid_index_bytes(code: &[u8], start: usize, expected: u32) -> bool {
     false
 }
 
-/// Links `objects` into one wasm64 (memory64) module.
+/// Links `objects` into one wasm64 (memory64) module, with host functions available as imports.
 ///
-/// `exports` names functions a host can call, and `options` sets memory and stack parameters.
-pub fn link(
+/// Function indices count `host` first and then object definitions. `exports` names functions a
+/// host can call, and `options` sets memory and stack parameters. Host imports without a matching
+/// object import are still emitted, so a runtime object may declare a host function and an
+/// application object may not use it.
+pub fn link_with_host(
     objects: &[Object],
+    host: &[HostImport<'_>],
     exports: &[Export<'_>],
     options: Options,
 ) -> Result<Vec<u8>, LinkError> {
     let mut ids: Vec<(ItemId, u32)> = Vec::new();
+    for i in 0..host.len() {
+        let id = host[i].id;
+        match find_index(&ids, id) {
+            Some(_) => return Err(LinkError::Duplicate(id)),
+            None => {}
+        }
+        ids.push((id, i as u32));
+    }
+    let offset = host.len() as u32;
+    let mut defined: u32 = 0;
     for i in 0..objects.len() {
         let object = &objects[i];
         for j in 0..object.definitions.len() {
@@ -114,7 +138,8 @@ pub fn link(
                 Some(_) => return Err(LinkError::Duplicate(id)),
                 None => {}
             }
-            ids.push((id, ids.len() as u32));
+            ids.push((id, offset + defined));
+            defined += 1;
         }
     }
 
@@ -123,7 +148,6 @@ pub fn link(
         for j in 0..object.imports.len() {
             let import = &object.imports[j];
             match find_definition(objects, import.id) {
-                None => return Err(LinkError::Undefined(import.id)),
                 Some(definition) => {
                     if !same_types(&definition.params, &import.params)
                         || !same_types(&definition.results, &import.results)
@@ -131,6 +155,16 @@ pub fn link(
                         return Err(LinkError::Stale(import.id));
                     }
                 }
+                None => match find_host(host, import.id) {
+                    Some(h) => {
+                        if !same_types(&host[h].params, &import.params)
+                            || !same_types(&host[h].results, &import.results)
+                        {
+                            return Err(LinkError::Stale(import.id));
+                        }
+                    }
+                    None => return Err(LinkError::Undefined(import.id)),
+                },
             }
         }
     }
@@ -203,9 +237,20 @@ pub fn link(
         });
     }
 
-    match module::assemble_module(&functions, &resolved, options) {
+    match module::assemble_module_with_imports(&functions, host, &resolved, options) {
         Ok(bytes) => Ok(bytes),
         Err(Refusal::IllTyped) => Err(LinkError::BadExport),
         Err(_) => Err(LinkError::Malformed),
     }
+}
+
+/// Links `objects` into one wasm64 (memory64) module with no host imports.
+///
+/// `exports` names functions a host can call, and `options` sets memory and stack parameters.
+pub fn link(
+    objects: &[Object],
+    exports: &[Export<'_>],
+    options: Options,
+) -> Result<Vec<u8>, LinkError> {
+    link_with_host(objects, &[], exports, options)
 }

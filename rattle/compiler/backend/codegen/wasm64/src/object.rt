@@ -141,6 +141,7 @@ pub fn compile_object(
 
 fn val_type_from_byte(byte: u8) -> Result<ValType, ObjectError> {
     match byte {
+        0x7f => Ok(ValType::I32),
         0x7e => Ok(ValType::I64),
         0x7d => Ok(ValType::F32),
         0x7c => Ok(ValType::F64),

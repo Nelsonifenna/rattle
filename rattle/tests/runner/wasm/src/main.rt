@@ -1,0 +1,125 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//! Writes linked wasm64 fixtures that the test runner runs under wasmtime.
+
+#![targets("x86_64-linux")]
+#![total(derives)]
+#![dialect(Rust)]
+
+use base::ItemId;
+use wasm64_backend::runtime;
+use wasm64_backend::{link_with_host, CallSite, FunctionObject, Import, Object, ValType};
+
+fn main_id() -> ItemId {
+    ItemId::root("main")
+}
+
+fn main_function(main: ItemId, code: Vec<u8>, calls: Vec<CallSite>) -> FunctionObject {
+    FunctionObject {
+        id: main,
+        params: Vec::new(),
+        results: vec![ValType::I64],
+        locals: Vec::new(),
+        code,
+        calls,
+    }
+}
+
+fn returning(status: u8) -> Object {
+    let main = main_id();
+    let mut code = Vec::new();
+    code.push(0x42);
+    code.push(status);
+    code.push(0x0b);
+    Object {
+        imports: Vec::new(),
+        definitions: vec![main_function(main, code, Vec::new())],
+    }
+}
+
+fn trapping(target: ItemId) -> Object {
+    let main = main_id();
+    let mut code = Vec::new();
+    code.push(0x10);
+    code.push(0x00);
+    code.push(0x42);
+    code.push(0x00);
+    code.push(0x0b);
+    let mut calls = Vec::new();
+    calls.push(CallSite {
+        offset: 1,
+        length: 1,
+        target,
+    });
+    let mut imports = Vec::new();
+    imports.push(Import {
+        id: target,
+        params: Vec::new(),
+        results: Vec::new(),
+    });
+    Object {
+        imports,
+        definitions: vec![main_function(main, code, calls)],
+    }
+}
+
+fn dividing() -> Object {
+    let main = main_id();
+    let mut code = Vec::new();
+    code.push(0x42);
+    code.push(0x01);
+    code.push(0x42);
+    code.push(0x00);
+    code.push(0x7f);
+    code.push(0x0b);
+    Object {
+        imports: Vec::new(),
+        definitions: vec![main_function(main, code, Vec::new())],
+    }
+}
+
+fn recursive() -> Object {
+    let main = main_id();
+    let mut code = Vec::new();
+    code.push(0x10);
+    code.push(0x00);
+    code.push(0x0b);
+    let mut calls = Vec::new();
+    calls.push(CallSite {
+        offset: 1,
+        length: 1,
+        target: main,
+    });
+    Object {
+        imports: Vec::new(),
+        definitions: vec![main_function(main, code, calls)],
+    }
+}
+
+fn link_runtime(app: Object) -> Vec<u8> {
+    let main = main_id();
+    let runtime_object = runtime::object(main);
+    let objects = [app, runtime_object];
+    let host = runtime::host_imports();
+    let exports = [runtime::start_export()];
+    link_with_host(&objects, &host, &exports, runtime::options()).expect("the runtime links")
+}
+
+fn write(folder: &str, name: &str, app: Object) {
+    let bytes = link_runtime(app);
+    let path = format!("{folder}/{name}.wasm");
+    std::fs::write(&path, bytes.as_slice()).expect("the module is written");
+}
+
+#[unconfined]
+fn main() {
+    let folder = std::env::args()
+        .nth(1)
+        .expect("usage: wasm_fixtures FOLDER");
+    write(&folder, "pass", returning(50));
+    write(&folder, "panic", trapping(runtime::panic_id()));
+    write(&folder, "overflow", trapping(runtime::overflow_id()));
+    write(&folder, "divide", dividing());
+    write(&folder, "stack", recursive());
+}
