@@ -1,5 +1,5 @@
 name: Release
-run-name: ${{ inputs.channel }} · ${{ inputs.version }} · ${{ inputs.source }}
+run-name: ${{ inputs.channel == 'build' && 'Build' || inputs.expected || 'Missing release tag' }}
 
 on:
   workflow_dispatch:
@@ -16,6 +16,9 @@ on:
         default: 1.0.0
         type: string
 
+      expected:
+        description: Exact release tag, leave empty for build
+        type: string
       source:
         description: Use an attested compiler when possible (auto), build from source (github), or request a private VM
         type: choice
@@ -92,8 +95,13 @@ jobs:
         env:
           CHANNEL: ${{ inputs.channel }}
           CORE: ${{ inputs.version }}
+          EXPECTED: ${{ inputs.expected }}
         run: |
           tag=$(python3 .github/scripts/version.py "$CHANNEL" "$CORE")
+          if [[ $tag != "$EXPECTED" ]]; then
+            echo "::error::Set expected to $tag for this release"
+            exit 1
+          fi
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "Release $tag from $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
 

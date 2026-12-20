@@ -21,6 +21,8 @@ Target [ever-guild/rattle main](https://github.com/ever-guild/rattle/tree/main) 
 
 Both channels publish regular GitHub releases marked [Latest](https://github.com/ever-guild/rattle/releases/latest) with `-alpha.N` reserved for experimental builds
 
+Set `expected` to the exact tag for publication, e.g. `1.0.0-alpha.2`, or leave it empty for `build`
+
 `auto` prefers a completed [private build](.github/runner/) of this commit
 
 For hosted builds and alphas, `auto` verifies the attestation for both files from Latest when its tag is an ancestor of main
