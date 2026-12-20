@@ -1,0 +1,17 @@
+[package]
+name = "pilot"
+description = "Trace validation fixture"
+license = "Apache-2.0"
+version = "0.1.0"
+[toolchain]
+acton = "1.2.1"
+[contracts.Counter]
+src = "contracts/Counter.tolk"
+depends = []
+[contracts.Relay]
+src = "contracts/Relay.tolk"
+depends = []
+[import-mappings]
+acton = ".acton"
+contracts = "contracts"
+wrappers = "wrappers"
