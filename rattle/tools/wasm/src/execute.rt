@@ -12,7 +12,7 @@ ghost { from RattleWasm.Execution use Transition, running };
 ghost { from RattleWasm.Control use BranchReady, Taken };
 
 fn add_i32(left: u32, right: u32) -> u32
-    ensures { (rest stack : List ℕ) → Transition (running (106 ∷ rest) (right ∷ left ∷ stack)) (running rest (result ∷ stack)) }
+    ensures { (rest stack ls : List ℕ) → Transition (running (106 ∷ rest) (right ∷ left ∷ stack) ls) (running rest (result ∷ stack) ls) }
 {
     left.wrapping_add(right)
 }

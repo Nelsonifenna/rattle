@@ -1,25 +1,47 @@
 -- Copyright 2026 Anthropic PBC
 -- SPDX-License-Identifier: Apache-2.0
 
-from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌+◌, ◌<◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌<◌
 from RattleWasm.Binary use Signed32, Unsigned
 from RattleWasm.Numeric use BinaryOp, Scalar, UnaryOp
-from RattleWasm.Typing use Body, Context, i32
-from native.List use length
+from RattleWasm.Typing use Body, Context, block-type, i32
+from native.List use get_elem?, length, set
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Option use Option, none, some
 from std.Path use ◌≡◌
 
-pub data Single : List ℕ → ℕ → List ℕ → Type 0 where
-  one-export : {name : ℕ} {section size code : List ℕ}
+abbrev pub copies : ℕ → Scalar → List Scalar → List Scalar
+copies zero _ more = more
+copies (suc n) ty more = ty ∷ copies n ty more
+
+abbrev pub zeros : List Scalar → List ℕ
+zeros [] = []
+zeros (_ ∷ rest) = 0 ∷ zeros rest
+
+pub data Groups : ℕ → List ℕ → List Scalar → List ℕ → Type 0 where
+  none-left : {code : List ℕ} → Groups zero code [] code
+  group : {count n : ℕ} {ty : Scalar} {bytes tail code : List ℕ} {more : List Scalar}
+      → Unsigned 5 bytes n (block-type (some ty) ∷ tail)
+      → Groups count tail more code
+      → Groups (suc count) bytes (copies n ty more) code
+
+pub data Locals : List ℕ → List Scalar → List ℕ → Type 0 where
+  declared : {count : ℕ} {bytes tail code : List ℕ} {locals : List Scalar}
+      → Unsigned 5 bytes count tail
+      → Groups count tail locals code
+      → Locals bytes locals code
+
+pub data Single : List ℕ → ℕ → List Scalar → List ℕ → Type 0 where
+  one-export : {name : ℕ} {section size body code : List ℕ} {locals : List Scalar}
       → name < 128
       → Unsigned 5 section (length (1 ∷ size)) (1 ∷ size)
-      → Unsigned 5 size (length (0 ∷ code)) (0 ∷ code)
+      → Unsigned 5 size (length body) body
+      → Locals body locals code
       → Single
           ([ 0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 127, 3, 2, 1, 0, 7, 5, 1, 1, name, 0,
               0, 10 ]
             ++ section)
-          name code
+          name locals code
 
 abbrev pub add-stack : List ℕ → Option (List ℕ)
 add-stack [] = none
@@ -27,32 +49,42 @@ add-stack [ _ ] = none
 add-stack (b ∷ a ∷ s) = some (((a + b) % 4294967296) ∷ s)
 
 pub data State : Type 0 where
-  running : List ℕ → List ℕ → State
+  running : List ℕ → List ℕ → List ℕ → State
   returned : ℕ → State
   trapped : State
 
 pub data Transition : State → State → Type 0 where
-  literal : {bytes rest stack : List ℕ} {value : ℕ}
+  literal : {bytes rest stack ls : List ℕ} {value : ℕ}
       → Signed32 5 bytes value rest
-      → Transition (running (65 ∷ bytes) stack) (running rest (value ∷ stack))
-  plus : {rest before after : List ℕ}
+      → Transition (running (65 ∷ bytes) stack ls) (running rest (value ∷ stack) ls)
+  plus : {rest before after ls : List ℕ}
       → add-stack before ≡ some after
-      → Transition (running (106 ∷ rest) before) (running rest after)
-  unary-step : {op x : ℕ} {a b : Scalar} {f : ℕ → ℕ} {rest s : List ℕ}
+      → Transition (running (106 ∷ rest) before ls) (running rest after ls)
+  unary-step : {op x : ℕ} {a b : Scalar} {f : ℕ → ℕ} {rest s ls : List ℕ}
       → UnaryOp op a b f
-      → Transition (running (op ∷ rest) (x ∷ s)) (running rest (f x ∷ s))
-  binary-step : {op x y z : ℕ} {a b : Scalar} {f : ℕ → ℕ → Option ℕ} {rest s : List ℕ}
+      → Transition (running (op ∷ rest) (x ∷ s) ls) (running rest (f x ∷ s) ls)
+  binary-step : {op x y z : ℕ} {a b : Scalar} {f : ℕ → ℕ → Option ℕ} {rest s ls : List ℕ}
       → BinaryOp op a b f
       → f x y ≡ some z
-      → Transition (running (op ∷ rest) (y ∷ x ∷ s)) (running rest (z ∷ s))
-  zero-divisor : {op x y : ℕ} {a b : Scalar} {f : ℕ → ℕ → Option ℕ} {rest s : List ℕ}
+      → Transition (running (op ∷ rest) (y ∷ x ∷ s) ls) (running rest (z ∷ s) ls)
+  zero-divisor : {op x y : ℕ} {a b : Scalar} {f : ℕ → ℕ → Option ℕ} {rest s ls : List ℕ}
       → BinaryOp op a b f
       → f x y ≡ none
-      → Transition (running (op ∷ rest) (y ∷ x ∷ s)) trapped
-  finish : {value : ℕ} → Transition (running [ 11 ] [ value ]) (returned value)
-  early : {rest stack : List ℕ} {value : ℕ}
-      → Transition (running (15 ∷ rest) (value ∷ stack)) (returned value)
-  unreachable : {rest stack : List ℕ} → Transition (running (0 ∷ rest) stack) trapped
+      → Transition (running (op ∷ rest) (y ∷ x ∷ s) ls) trapped
+  get-local : {bytes rest stack ls : List ℕ} {index value : ℕ}
+      → Unsigned 5 bytes index rest
+      → get_elem? ls index ≡ some value
+      → Transition (running (32 ∷ bytes) stack ls) (running rest (value ∷ stack) ls)
+  set-local : {bytes rest stack ls : List ℕ} {index value : ℕ}
+      → Unsigned 5 bytes index rest
+      → index < length ls
+      → Transition
+          (running (33 ∷ bytes) (value ∷ stack) ls)
+          (running rest stack (set ls index value))
+  finish : {value : ℕ} {ls : List ℕ} → Transition (running [ 11 ] [ value ] ls) (returned value)
+  early : {rest stack ls : List ℕ} {value : ℕ}
+      → Transition (running (15 ∷ rest) (value ∷ stack) ls) (returned value)
+  unreachable : {rest stack ls : List ℕ} → Transition (running (0 ∷ rest) stack ls) trapped
 
 pub data Trace : ℕ → State → State → Type 0 where
   stop : {budget : ℕ} {state : State} → Trace budget state state
@@ -61,16 +93,16 @@ pub data Trace : ℕ → State → State → Type 0 where
       → Trace budget middle after
       → Trace (suc budget) before after
 
-abbrev pub single-context : Context
-single-context = record {
+abbrev pub single-context : List Scalar → Context
+single-context locals = record {
   functions = [ record { parameters = []; result = some i32 } ];
-  locals = [];
+  locals = locals;
   result = some i32;
 }
 
 pub data Invoke (bytes : List ℕ) (name budget value : ℕ) : Type 0 where
-  invoke : {code : List ℕ}
-      → Single bytes name code
-      → Body single-context code
-      → Trace budget (running code []) (returned value)
+  invoke : {code : List ℕ} {locals : List Scalar}
+      → Single bytes name locals code
+      → Body (single-context locals) code
+      → Trace budget (running code [] (zeros locals)) (returned value)
       → Invoke bytes name budget value

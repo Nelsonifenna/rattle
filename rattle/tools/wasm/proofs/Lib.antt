@@ -23,7 +23,7 @@ from std.Option use some
 from std.Path use ap, sym, ◌∙◌, ◌≡◌
 
 pub execute-add_i32-returns {𝓁} : execute-add_i32-returns-goal {𝓁}
-execute-add_i32-returns known rest stack =
+execute-add_i32-returns known rest stack _ =
     plus (ap (λ value. some (value ∷ stack)) (sym known.wrapping_add.ensures.value))
 
 pub memory-store-returns {𝓁} : memory-store-returns-goal {𝓁}
