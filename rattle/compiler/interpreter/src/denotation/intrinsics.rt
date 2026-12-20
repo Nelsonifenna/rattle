@@ -15,7 +15,7 @@ use crate::language::{bytes, wide};
 use crate::machine::atomics::AtomicOp;
 use crate::machine::world::{Spawned, World};
 use crate::outcome::{Fault, Outcome, require};
-use layout::{Concrete, View};
+use layout::{Concrete, DataLayout, View};
 use mir::{BinaryOp, IntTy, Intrinsic, List, Mode, Operand, Ordering, Ty, WideOp};
 
 const MAX_ATOMIC_SIZE: u64 = 8;
@@ -30,7 +30,7 @@ fn hint<level l>(name: &Intrinsic<'_>, operands: &[Value]) -> Result<Value, Faul
     }
 }
 
-fn distance<level l>(to: Pointer, from: Pointer) -> Result<Value, Fault>
+fn distance<level l>(to: Pointer, from: Pointer, target: DataLayout) -> Result<Value, Fault>
     logic l
     ensures { IfOk result (IsPlain {l}) }
 {
@@ -39,7 +39,10 @@ fn distance<level l>(to: Pointer, from: Pointer) -> Result<Value, Fault>
         in_one_block || to.address == from.address,
         Fault::DifferentBlocks,
     )?;
-    Ok(wrapped(IntTy::I64, to.address.wrapping_sub(from.address) as u128))
+    Ok(wrapped(
+        target.signed_word(),
+        to.address.wrapping_sub(from.address) as u128,
+    ))
 }
 
 /// The operators that an atomic can apply, none of which can fault.
@@ -66,23 +69,31 @@ impl World {
         logic l
         ensures { IfOk result (IsPlain {l}) }
     {
+        let target = self.memory.target;
         match (name, operands) {
-            (Intrinsic::Offset, [Value::Pointer(pointer), Value::Int(IntTy::I64, bytes)]) => {
-                Ok(Value::Pointer(pointer.moved_by(*bytes)))
+            (Intrinsic::Offset, [Value::Pointer(pointer), Value::Int(ty, bytes)])
+                if *ty == target.signed_word() => {
+                Ok(Value::Pointer(pointer.moved_by(*bytes, target)))
             }
             (Intrinsic::Distance, [Value::Pointer(to), Value::Pointer(from)]) => distance(
-                *to, *from,
+                *to, *from, target,
             ),
-            (Intrinsic::Addr, [Value::Pointer(pointer)]) => Ok(Value::usize(pointer.address)),
-            (Intrinsic::WithAddr, [Value::Pointer(pointer), address]) => {
-                Ok(Value::Pointer(pointer.with_address(address.as_usize()?)))
+            (Intrinsic::Addr, [Value::Pointer(pointer)]) => {
+                if matches!(target, DataLayout::Wasm32) {
+                    self.check_address(*pointer)?;
+                }
+                Value::usize(target, pointer.address)
             }
             (Intrinsic::ExposeProvenance, [Value::Pointer(pointer)]) => {
-                self.expose(*pointer)?;
-                Ok(Value::usize(pointer.address))
+                self.check_address(*pointer)?;
+                self.memory.expose(*pointer);
+                Value::usize(target, pointer.address)
+            }
+            (Intrinsic::WithAddr, [Value::Pointer(pointer), address]) => {
+                Ok(Value::Pointer(pointer.with_address(address.as_usize(target)?)))
             }
             (Intrinsic::WithExposedProvenance, [address]) => {
-                Ok(Value::Pointer(self.memory.find_exposed(address.as_usize()?)))
+                Ok(Value::Pointer(self.memory.find_exposed(address.as_usize(target)?)))
             }
             _ => Err(Fault::InvalidOperands),
         }
@@ -96,17 +107,22 @@ impl World {
         logic l
         ensures { IfOk result (IsPlain {l}) }
     {
+        let target = self.memory.target;
         match (name, operands) {
             (Intrinsic::MapPages, [size]) => {
-                let mapped = self.map_pages(size.as_usize()?);
+                let mapped = self.map_pages(size.as_usize(target)?);
                 Ok(Value::Pointer(mapped.unwrap_or(Pointer::without_provenance(0))))
             }
             (Intrinsic::UnmapPages, [Value::Pointer(pointer), size]) => {
-                self.unmap_pages(*pointer, size.as_usize()?)?;
+                self.unmap_pages(*pointer, size.as_usize(target)?)?;
                 Ok(Value::Unit)
             }
             (Intrinsic::RemapPages, [Value::Pointer(pointer), size, new_size]) => {
-                let moved = self.remap_pages(*pointer, size.as_usize()?, new_size.as_usize()?)?;
+                let moved = self.remap_pages(
+                    *pointer,
+                    size.as_usize(target)?,
+                    new_size.as_usize(target)?,
+                )?;
                 Ok(Value::Pointer(moved.unwrap_or(Pointer::without_provenance(0))))
             }
             _ => Err(Fault::InvalidOperands),
@@ -181,6 +197,9 @@ impl Evaluator<'_> {
             | Intrinsic::WithAddr
             | Intrinsic::ExposeProvenance
             | Intrinsic::WithExposedProvenance => { Ok(self.world.on_pointers(name, &operands)?) }
+            _ if matches!(self.types.target, DataLayout::Wasm32) => Err(Outcome::Faulted(
+                Fault::InvalidOperands,
+            )),
             Intrinsic::MapPages | Intrinsic::UnmapPages | Intrinsic::RemapPages => Ok(
                 self.world.on_pages(name, &operands)?,
             ),
@@ -312,9 +331,15 @@ impl Evaluator<'_> {
         let [value] = operands else {
             return Err(Outcome::Faulted(Fault::InvalidOperands));
         };
-        let size = or_fault(self.types.layout(to), Fault::NoLayout)?.size();
+        let typed = or_fault(self.types.layout(to), Fault::NoLayout)?;
         let bytes = self.encode(from, value)?;
-        require(bytes.len() as u64 == size, Fault::WrongType)?;
+        let stored = self.repack(from, bytes, true)?;
+        require(
+            stored.len() as u64 == self.types.extent(to, typed).size(),
+            Fault::WrongType,
+        )?;
+        let bytes = self.repack(to, stored, false)?;
+        require(bytes.len() as u64 == typed.size(), Fault::WrongType)?;
         self.decode(to, &bytes)
     }
 

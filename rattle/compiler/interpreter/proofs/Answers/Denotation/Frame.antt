@@ -22,9 +22,9 @@ from std.List use [], ◌∷◌
 from std.Logic use inl, inr
 from std.Path use refl, ◌≡◌
 
-pub denotation-frame-impl-Evaluator-check_layouts-layout-requires :
-    goal.denotation-frame-impl-Evaluator-check_layouts-layout-requires-goal
-denotation-frame-impl-Evaluator-check_layouts-layout-requires known =
+pub denotation-frame-impl-Evaluator-check_layouts-validate-requires :
+    goal.denotation-frame-impl-Evaluator-check_layouts-validate-requires-goal
+denotation-frame-impl-Evaluator-check_layouts-validate-requires known =
     let ty-same : known.into_iter.result ≡ known.args.types.now = grind_qf in
     let ty-loop = known.loop-ty.invariant in
     let ty-steps : known.loop-ty.ty-iterator ≡ known.in-Some.field-0.now ∷ known.borrow-next.new =
@@ -49,13 +49,13 @@ pub denotation-frame-impl-Frame-a-begin-returns :
     goal.denotation-frame-impl-Frame-a-begin-returns-goal
 denotation-frame-impl-Frame-a-begin-returns known = grind (usual, common_steps)
 
-pub denotation-frame-impl-Frame-a-enter-layout-requires :
-    goal.denotation-frame-impl-Frame-a-enter-layout-requires-goal
-denotation-frame-impl-Frame-a-enter-layout-requires known =
+pub denotation-frame-impl-Frame-a-enter-validate-requires :
+    goal.denotation-frame-impl-Frame-a-enter-validate-requires-goal
+denotation-frame-impl-Frame-a-enter-validate-requires known =
     resolved_is_owned _ _ _
       (λ nodes knows.
         rw (rw known.in_ok-result.is at known.or_fault-result.ensures.value) at
-          known.resolve.ensures.known nodes knows)
+          known.resolve_for.ensures.known nodes knows)
       (rw known.in_ok-environment.is at known.instantiate-environment.ensures).known.1
 
 pub denotation-frame-impl-Frame-a-enter-check_layouts-requires :
@@ -70,7 +70,7 @@ denotation-frame-impl-Frame-a-enter-returns-2 known =
       (rw known.in_ok-environment.is at known.instantiate-environment.ensures).known in
     let late : Grows known.borrow-instantiate.new.types knowledge = λ it holds.
       (rw known.in_ok-check_layouts.is at known.check_layouts.ensures.value) it
-        ((rw known.in_ok-layout.is at known.layout.ensures.value).0 it holds) in
+        ((rw known.in_ok-validate.is at known.validate.ensures.value).0 it holds) in
     let knows = late _ knew in
     let parameters =
       rw (rw known.in_ok-types.is at known.or_fault-types.ensures.value) at
@@ -94,7 +94,7 @@ denotation-frame-impl-Frame-a-enter-returns-2 known =
           scopes = rw known.new.ensures.value (All-nil λ it. CanBegin knowledge it.kind);
           result =
               (rw known.in_ok-check_layouts.is at known.check_layouts.ensures.value) _
-                (rw known.in_ok-layout.is at known.layout.ensures.value).1.0;
+                (rw known.in_ok-validate.is at known.validate.ensures.value).1;
         })
         tt).0)
 
@@ -147,7 +147,7 @@ denotation-frame-impl-Frame-a-search_next-returns known = elim known.match-next.
 pub denotation-frame-resolve_all-loop-ty-preserved :
     goal.denotation-frame-resolve_all-loop-ty-preserved-goal
 denotation-frame-resolve_all-loop-ty-preserved known = λ types knows.
-    let resolved = rw known.in_ok-resolve.is at known.resolve.ensures.known in
+    let resolved = rw known.in_ok-resolve_for.is at known.resolve_for.ensures.known in
     rw known.push.ensures.value (
       All-push (Owns types) _ _ (known.loop-ty.invariant types knows)
         (resolved_is_owned types _ _ resolved knows))

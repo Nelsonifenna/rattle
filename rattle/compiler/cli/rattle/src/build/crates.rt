@@ -7,12 +7,13 @@ use cli::arguments::{Arguments, has_name, name_and_path, parse_name};
 use cli::disk;
 use link_versions::Versions;
 use mir_library::Layouts;
-use resolve::Interface;
+use resolve::{BuildTarget, Interface};
 use std::collections::HashMap;
 use std::sync::Arc;
 
 #[derive(Drop)]
 pub struct Crate<'a> {
+    pub target: BuildTarget,
     pub position: usize,
     pub name: &'a str,
     /// Its root, or the interface of a crate that is already built.
@@ -38,6 +39,7 @@ pub struct Crate<'a> {
 /// What a crate gives to its dependents.
 #[derive(Clone, Drop)]
 pub struct Interfaces {
+    pub wasm: Option<driver::WasmDependency>,
     pub types: Interface,
     pub layouts: Layouts,
     /// What each one's file records, if the crate is already built.
@@ -58,6 +60,7 @@ impl Interfaces {
     #[never_panics]
     pub fn made(types: Interface, layouts: Layouts) -> Interfaces {
         Interfaces {
+            wasm: None,
             types,
             layouts,
             recorded: Arc::new((Versions::none(), Versions::none())),
@@ -71,6 +74,7 @@ impl Interfaces {
         let (of_types, types) = disk::read_interface(&format!("{stem}.rti"))?;
         let (of_layouts, layouts) = disk::open_layouts(&format!("{stem}.rtc"))?;
         Ok(Interfaces {
+            wasm: None,
             types,
             layouts,
             recorded: Arc::new((of_types, of_layouts)),
@@ -126,6 +130,26 @@ pub fn parse<'a>(
     }
     measure_chains(&mut crates);
     Ok(crates)
+}
+
+#[never_panics]
+pub fn with_path(listed: &[Crate<'_>], position: usize, mut error: String) -> String {
+    let Some(failed) = listed.get(position) else {
+        return error
+    };
+    if failed.target == BuildTarget::WasmJs && failed.is_wanted {
+        let mut path = vec![failed.name];
+        let mut below = position;
+        for it in listed {
+            if it.below.contains(&below) {
+                path.push(it.name);
+                below = it.position;
+            }
+        }
+        path.reverse();
+        error.push_str(&format!("\nnote: dependency path: {}", path.join(" -> ")));
+    }
+    error
 }
 
 /// Each crate comes after its dependencies.
@@ -204,7 +228,9 @@ fn parse_one<'a>(
         };
         let count = first_named.len();
         let rank = match crates.get(position) {
-            Some(it) if has_source && it.built().is_some() => *first_named.entry(position).or_insert(count),
+            Some(it) if has_source && it.built().is_some() => *first_named
+                .entry(position)
+                .or_insert(count),
             _ => usize::MAX,
         };
         named.push((rank, position, part));
@@ -215,6 +241,7 @@ fn parse_one<'a>(
     let below: Vec<usize> = named.iter().map(|it| it.1).collect();
     let dependencies: Vec<&str> = named.iter().map(|it| it.2).collect();
     Ok(Crate {
+        target: arguments.target,
         position: earlier.len(),
         name: parse_name(name)?,
         path,

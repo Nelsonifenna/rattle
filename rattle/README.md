@@ -22,7 +22,7 @@ The final `rattle` executable is not verified, since it statically links AnTT an
 
 ## Limitations
 
-Rattle only supports x86-64 Linux. The language and standard library are [incomplete](docs/GUIDE.md#what-is-missing).
+Rattle runs on x86-64 Linux. It can also build [experimental WebAssembly modules](#building-a-webassembly-module) without proofs. The language and standard library are [incomplete](docs/GUIDE.md#what-is-missing).
 
 A verified program can still abort by running out of stack or heap, and the backend's theorem allows a stack overflow at any call. [The threat model](docs/THREAT_MODEL.md) enumerates the trusted base and lists known holes.
 
@@ -49,6 +49,32 @@ build/rattle build --unproved --crate-name bank --output build/bank \
     bank=tests/first_programs/bank/src/main.rt,core,std
 build/bank
 ```
+
+### Building a WebAssembly module
+
+This example uses two source crates and no `main`. It needs the compiler and Node.js. Run it from this directory.
+
+```sh
+mkdir -p build/wasm
+cat > build/wasm/core.rt <<'END'
+#![targets("wasm-js")]
+#[lang = "prelude"] pub mod prelude {}
+pub fn plus_one(n: u32) -> u32 { n + 1 }
+END
+cat > build/wasm/app.rt <<'END'
+#![targets("wasm-js")]
+pub fn add(a: i32, b: i32) -> i32 { a + b }
+pub fn odd(n: u32) -> u32 { core::plus_one(n * 2) }
+END
+build/rattle build --unproved --target wasm-js --crate-name app --library-crates core \
+    --wasm-export add --wasm-export odd --output build/wasm/app.wasm \
+    core=build/wasm/core.rt app=build/wasm/app.rt,core
+node -e 'WebAssembly.instantiate(require("node:fs").readFileSync("build/wasm/app.wasm"))
+    .then(({instance: {exports: m}}) => console.log(m.add(-7, 49), m.odd(20)))'
+# 42 41
+```
+
+The [reference](docs/REFERENCE.md) lists the supported integer types and operations. The [integration test](tests/unproved/wasm.test.mjs) checks the module's exports, results and overflow traps.
 
 ## Building from source
 

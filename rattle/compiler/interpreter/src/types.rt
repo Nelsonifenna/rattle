@@ -20,15 +20,30 @@ use crate::language::value::{Callee, Pointer, Symbol, Value};
 use crate::machine::symbols::Symbols;
 use crate::machine::world::Spawned;
 use crate::outcome::Fault;
+use crate::program::Program;
 use base::ItemId;
-use layout::{Concrete, Environment, Error, ItemMap, Layout, Shape, Tag, View};
-use mir::{Declaration, Generics, TypeDefinition};
+use layout::{
+    Concrete, DataLayout, Environment, Error, Layout, Measured, Shape, Tag, Variants, View,
+};
+use mir::{Declaration, Generics, List, PackedDeclaration, Term, TypeDefinition};
+use std::collections::HashMap;
 use std::marker::Model;
+
+#[derive(Drop)]
+pub(crate) struct Storage {
+    pub(crate) typed: Layout,
+    pub(crate) measured: Measured,
+    pub(crate) shape: Option<Shape>,
+    pub(crate) repack: bool,
+}
 
 #[derive(Drop)]
 #[partial]
 pub(crate) struct Types<'a, level l> logic l {
     known: layout::Types<'a>,
+    storage: HashMap<Concrete, Storage>,
+    written: &'a HashMap<ItemId, PackedDeclaration>,
+    pub(crate) target: DataLayout,
     symbols: Symbols,
     /// The thread that the last statement spawned.
     spawned: Option<Spawned>,
@@ -44,14 +59,17 @@ impl<'a> Model for Types<'a> {
     ghost Value = { Known };
 
     ghost Types = {
-        λ known symbols spawned returned max_elements. known
+        λ known storage written target symbols spawned returned max_elements. known
     };
 }
 
 impl<'a> Types<'a> {
-    pub(crate) fn new(items: &'a ItemMap, max_elements: u64) -> Self {
+    pub(crate) fn new(program: &'a Program, max_elements: u64) -> Self {
         Types {
-            known: layout::Types::new(items),
+            known: layout::Types::new(program.items()),
+            storage: HashMap::new(),
+            written: &program.written,
+            target: program.target,
             symbols: Symbols::new(),
             spawned: None,
             returned: None,
@@ -64,7 +82,10 @@ impl<'a> Types<'a> {
     }
 
     pub(crate) fn declaration(&self, id: ItemId) -> Option<Declaration<'a>> {
-        self.known.declaration(id)
+        match self.written.get(&id) {
+            Some(original) => Some(original.get()),
+            None => self.known.declaration(id),
+        }
     }
 
     /// Only a struct or an enum has one.
@@ -75,6 +96,11 @@ impl<'a> Types<'a> {
         let View::Instance(id) = self.known.view(ty) else {
             return None;
         };
+        if let Some(original) = self.written.get(&id)
+            && let Declaration::Type(definition) = original.get()
+        {
+            return Some(definition);
+        }
         match self.known.declaration(id) {
             Some(Declaration::Type(definition)) => Some(definition),
             _ => unreachable!(),
@@ -237,7 +263,62 @@ impl<'a> Types<'a> {
     {
         let found = self.known.layout(ty);
         self.known.show();
+        if matches!(self.target, DataLayout::Wasm32)
+            && found.is_ok()
+            && let Err(error) = measure(&self.known, &mut self.storage, ty)
+        {
+            return Err(error);
+        }
         found
+    }
+
+    pub(crate) fn storage(&self, ty: Concrete) -> Option<&Storage> {
+        self.storage.get(&ty)
+    }
+
+    pub(crate) fn extent(&self, ty: Concrete, typed: Layout) -> Layout {
+        match self.storage(ty) {
+            Some(storage) => storage.measured.layout(),
+            None => typed,
+        }
+    }
+
+    pub(crate) fn representation(&self, ty: Concrete, stored: bool) -> Option<&Shape> {
+        if stored
+            && let Some(storage) = self.storage(ty)
+            && let Some(shape) = &storage.shape
+        {
+            return Some(shape);
+        }
+        self.known.try_shape(ty)
+    }
+
+    pub(crate) fn stored_offset(
+        &self,
+        ty: Concrete,
+        variant: u32,
+        index: u64,
+        offset: u64,
+    ) -> Result<u64, Fault> {
+        if let Some(storage) = self.storage(ty) {
+            if let Some(shape) = &storage.shape {
+                return shape.offset(variant, index).ok_or(Fault::IndexOutOfRange);
+            }
+            if let Some(View::Array(inner, _)) = self.known.try_view(ty) {
+                let stride = self
+                    .storage(inner)
+                    .ok_or(Fault::NoLayout)?
+                    .measured
+                    .layout()
+                    .size();
+                return stride.checked_mul(index).ok_or(Fault::Overflow);
+            }
+        }
+        Ok(offset)
+    }
+
+    pub(crate) fn stored_view(&self, ty: Concrete) -> Option<View> {
+        self.known.try_view(ty)
     }
 
     pub(crate) fn instantiate<level l>(
@@ -250,7 +331,21 @@ impl<'a> Types<'a> {
         ensures grows { (Grows {l}) self.old self.new }
         ensures value { IfOk result ((Knows {l}) self.new) }
     {
-        self.known.instantiate(generics, arguments)
+        let resolved = match self.target {
+            DataLayout::X86_64 => None,
+            DataLayout::Wasm32 => Some(target_terms(self.target, generics.terms.clone())?),
+        };
+        let terms = match &resolved {
+            Some(terms) => List::new(terms),
+            None => generics.terms.clone(),
+        };
+        self.known.instantiate(
+            &Generics {
+                parameter_count: generics.parameter_count,
+                terms,
+            },
+            arguments,
+        )
     }
 
     pub(crate) fn any_pointer<level l>(&mut self, symbol: Symbol, choices: &mut Choices) -> Pointer
@@ -258,7 +353,8 @@ impl<'a> Types<'a> {
         requires { (Names {l}) self.old symbol }
         ensures { self.new ≡ self.old }
     {
-        self.symbols.any_pointer(symbol, choices)
+        self.symbols
+            .any_pointer(symbol, choices, self.target.address_mask())
     }
 
     pub(crate) fn as_callee<level l>(&self, pointer: Pointer) -> Result<Callee, Fault>
@@ -313,4 +409,101 @@ impl<'a> Types<'a> {
     {
         self.returned.take()
     }
+}
+
+fn measure(
+    known: &layout::Types<'_>,
+    cache: &mut HashMap<Concrete, Storage>,
+    root: Concrete,
+) -> Result<(), Error> {
+    let mut pending = vec![(root, false)];
+    while let Some((ty, ready)) = pending.pop() {
+        if cache.contains_key(&ty) {
+            continue;
+        }
+        let view = known.try_view(ty).ok_or(Error::Malformed)?;
+        let original = known.measured(ty).ok_or(Error::Malformed)?;
+        let typed = original.layout();
+        let mut shape = None;
+        let mut repack = false;
+        let measured = match view {
+            View::Scalar(own) => Measured::for_scalar(DataLayout::Wasm32, own).ok_or(
+                Error::Malformed,
+            )?,
+            View::Array(element, _) | View::Simd(element, _) | View::MaybeUninit(element) => {
+                let Some(inner) = cache.get(&element) else {
+                    pending.push((ty, true));
+                    pending.push((element, false));
+                    continue;
+                };
+                repack = inner.repack;
+                match view {
+                    View::Array(_, count) => inner.measured.repeated(count)?,
+                    View::MaybeUninit(_) => inner.measured.uninitialized(),
+                    View::Simd(..) if !repack => original,
+                    _ => return Err(Error::BadRepr),
+                }
+            }
+            View::Instance(id) => {
+                let logical = known.try_shape(ty).ok_or(Error::Malformed)?;
+                if !ready {
+                    pending.push((ty, true));
+                }
+                let mut variants = Variants::new();
+                for variant in 0..logical.variant_count() {
+                    let count = logical.field_count(variant).ok_or(Error::Malformed)?;
+                    for index in 0..count {
+                        let field = logical.field(variant, index).ok_or(Error::Malformed)?.1;
+                        if !ready {
+                            pending.push((field, false));
+                        } else {
+                            let inner = cache.get(&field).ok_or(Error::Malformed)?;
+                            repack |= inner.repack
+                                || inner.typed.align() != inner.measured.layout().align();
+                            variants.field(field, inner.measured);
+                        }
+                    }
+                    if ready {
+                        variants.end_variant();
+                    }
+                }
+                if !ready {
+                    continue;
+                }
+                let Some(Declaration::Type(definition)) = known.declaration(id) else {
+                    return Err(Error::Malformed);
+                };
+                let (own, placed) = variants.place(&definition)?;
+                shape = Some(placed);
+                own
+            }
+            View::Const(_) | View::Witness(_) => return Err(Error::Malformed),
+        };
+        let layout = measured.layout();
+        if layout.size() > i32::MAX as u64 || layout.align() > 1 << 30 {
+            return Err(Error::TooLarge);
+        }
+        repack |= typed.size() != layout.size();
+        cache.insert(
+            ty,
+            Storage {
+                typed,
+                measured,
+                shape,
+                repack,
+            },
+        );
+    }
+    Ok(())
+}
+
+pub(crate) fn target_terms<'a>(
+    target: DataLayout,
+    terms: List<'a, Term<'a>>,
+) -> Result<Vec<Term<'a>>, Error> {
+    let mut resolved = Vec::with_capacity(terms.len());
+    for term in terms {
+        resolved.push(target.resolve_term(term).ok_or(Error::TooLarge)?);
+    }
+    Ok(resolved)
 }

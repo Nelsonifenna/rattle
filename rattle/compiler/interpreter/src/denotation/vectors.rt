@@ -625,8 +625,9 @@ impl Evaluator<'_> {
             return Ok(None);
         }
 
-        let offset = index.saturating_mul(self.layout(lane.ty)?.size());
-        Ok(Some(TypedPointer::new(pointer.offset_by(offset)?, lane.ty)))
+        let typed = self.layout(lane.ty)?;
+        let offset = index.saturating_mul(self.types.extent(lane.ty, typed).size());
+        Ok(Some(TypedPointer::new(pointer.offset_by(offset, self.types.target)?, lane.ty)))
     }
 
     fn load_lane<level l>(

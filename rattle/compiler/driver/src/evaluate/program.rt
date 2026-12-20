@@ -7,7 +7,7 @@ use crate::back::mentions::{add_of_declaration, add_terms};
 use crate::checked::Output;
 use base::ItemId;
 use codegen::Named;
-use interpreter::{Computation, Options, Program};
+use interpreter::{Computation, DataLayout, Options, Program};
 use limits::CompilationConfig;
 use lower::Lowered;
 use mir::{
@@ -26,9 +26,9 @@ pub(super) struct PartialProgram {
 }
 
 impl PartialProgram {
-    pub(super) fn new(limits: CompilationConfig) -> Self {
+    pub(super) fn new(limits: CompilationConfig, target: DataLayout) -> Self {
         PartialProgram {
-            program: Program::new(limits),
+            program: Program::for_target(limits, target),
             tried: HashSet::new(),
             mentioned: Vec::new(),
         }

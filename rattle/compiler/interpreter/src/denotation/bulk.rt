@@ -20,10 +20,10 @@ impl Evaluator<'_> {
         ensures { (Gives {l}) self.old.types self.new.types (Fits {l}) result }
     {
         if let [Value::Pointer(first), _, size] = operands {
-            self.prepare_read(*first, size.as_usize()?)?;
+            self.prepare_read(*first, size.as_usize(self.types.target)?)?;
         }
         if let [_, Value::Pointer(second), size] = operands {
-            self.prepare_read(*second, size.as_usize()?)?;
+            self.prepare_read(*second, size.as_usize(self.types.target)?)?;
         }
         Ok(self.world.bulk(op, operands)?)
     }
@@ -37,7 +37,7 @@ impl World {
         let [Value::Pointer(first), second, size] = operands else {
             return Err(Fault::InvalidOperands);
         };
-        let size = size.as_usize()?;
+        let size = size.as_usize(self.memory.target)?;
 
         match op {
             BulkOp::CopyBytes => self.copy(*first, second.as_pointer()?, size),

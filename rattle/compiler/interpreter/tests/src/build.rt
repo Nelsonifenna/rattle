@@ -4,7 +4,7 @@
 //! Shorthand for writing and running programs.
 
 use base::ItemId;
-use interpreter::{Fault, Options, Outcome, Program};
+use interpreter::{DataLayout, Fault, Options, Outcome, Program};
 use limits::CompilationConfig;
 use mir::{
     Arm, ArmBuf, BinaryOp, Body, BodyBuf, Declaration, Entry, Function, FunctionRef, GenericArg,
@@ -196,7 +196,7 @@ impl Code {
     }
 
     pub fn element(&mut self, pointer: Operand, ty: Ty, index: u64) -> Operand {
-        self.project(pointer, ty, Projection::Element(long(index)))
+        self.project(pointer, ty, Projection::Element(constant(Ty::Usize, index)))
     }
 
     pub fn intrinsic(&mut self, ty: Ty, name: Intrinsic<'_>, operands: &[Operand]) -> Operand {
@@ -309,7 +309,7 @@ impl Code {
         self.end();
     }
 
-    fn pack(&mut self) -> PackedFunction {
+    pub fn pack(&mut self) -> PackedFunction {
         self.end_all();
         PackedFunction::new(&Function {
             generics: Generics {
@@ -344,7 +344,11 @@ pub fn over<'a>(parameter_count: u32, terms: &'a [Term<'a>]) -> Generics<'a> {
 }
 
 pub fn link(functions: Vec<Code>) -> Program {
-    let mut program = Program::new(CompilationConfig::default());
+    link_for(DataLayout::X86_64, functions)
+}
+
+pub fn link_for(target: DataLayout, functions: Vec<Code>) -> Program {
+    let mut program = Program::for_target(CompilationConfig::default(), target);
     for mut code in functions {
         let function = code.pack();
         program.add_function(id(&code.name), &code.name, function);

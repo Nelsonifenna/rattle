@@ -166,6 +166,7 @@ pub fn resolve_round<'s>(
 {
     resolve_from(
         Setup {
+            target: None,
             loaded: None,
             asked: &KeyFilter::none(),
         },
@@ -182,6 +183,7 @@ pub fn resolve_round<'s>(
 
 #[derive(Clone, Copy)]
 pub struct Setup<'a> {
+    pub target: Option<crate::BuildTarget>,
     pub loaded: Option<&'a Loaded>,
     /// If the definitions will be updated, it takes each key that is asked of an index of impls.
     pub asked: &'a KeyFilter,
@@ -203,8 +205,15 @@ pub fn resolve_from<'s>(
     ensures { All (λ it. HasItem result.definitions.items it.id) result.locations }
 {
     let shards = shard_count(pool, sources);
-    let (mut definitions, others) =
-        first_definitions(start.loaded, krate, dependencies, sources, shards, limits);
+    let (mut definitions, others) = first_definitions(
+        start.loaded,
+        krate,
+        dependencies,
+        sources,
+        shards,
+        limits,
+    );
+    definitions.computed.target = start.target;
     if start.asked.records() {
         definitions.header_reads = KeyFilter::for_items(written_count(sources));
         definitions.index.record_in(start.asked);

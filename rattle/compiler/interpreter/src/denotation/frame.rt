@@ -23,7 +23,7 @@ use crate::outcome::{Fault, Outcome, require};
 use crate::program::Program;
 use base::ItemId;
 use base::checked::to_u32;
-use layout::{Concrete, Environment};
+use layout::{Concrete, DataLayout, Environment};
 use mir::{
     AbortKind, Arm, Body, BulkOp, Entry, Function, FunctionRef, GenericArg, Generics, List, Local,
     Operand, Place, Rvalue, Statement, Term, Ty, VectorOp,
@@ -87,6 +87,7 @@ pub(crate) struct Frame<'a> {
 
 fn resolve_all<level l>(
     environment: &Environment,
+    target: DataLayout,
     types: List<'_, Ty>,
 ) -> Result<Vec<Concrete>, layout::Error>
     logic l
@@ -94,7 +95,7 @@ fn resolve_all<level l>(
 {
     let mut resolved = Vec::with_capacity(types.len());
     for ty in types {
-        resolved.push(environment.resolve(ty)?);
+        resolved.push(environment.resolve_for(target, ty)?);
     }
     Ok(resolved)
 }
@@ -168,7 +169,7 @@ impl Evaluator<'_> {
             &arguments,
         )?;
 
-        let types = or_abort(resolve_all(&environment, variables))?;
+        let types = or_abort(resolve_all(&environment, self.types.target, variables))?;
         self.check_layouts(&types)?;
         Ok(context.extend(environment, &types))
     }
@@ -179,7 +180,7 @@ impl Evaluator<'_> {
         ensures { OnOk result ((Grows {l}) self.old.types self.new.types) }
     {
         for ty in types {
-            self.layout(*ty)?;
+            self.validate(*ty)?;
         }
         Ok(())
     }
@@ -222,19 +223,26 @@ impl<'a> Frame<'a> {
         let environment = evaluator.instantiate(&generics, &generic_args)?;
 
         // An ill-typed call faults, even if one of the locals has no layout.
-        let result = or_fault(environment.resolve(result_type), Fault::WrongResult)?;
+        let target = evaluator.types.target;
+        let result = or_fault(
+            environment.resolve_for(target, result_type),
+            Fault::WrongResult,
+        )?;
         require(result == expected, Fault::WrongResult)?;
-        let mut types = or_fault(resolve_all(&environment, parameters), Fault::WrongArguments)?;
+        let mut types = or_fault(
+            resolve_all(&environment, target, parameters),
+            Fault::WrongArguments,
+        )?;
         require(
             evaluator.have_types(&arguments, &types),
             Fault::WrongArguments,
         )?;
 
-        types.extend_from_slice(&or_abort(resolve_all(&environment, variables))?);
-        evaluator.layout(result)?;
+        types.extend_from_slice(&or_abort(resolve_all(&environment, target, variables))?);
+        evaluator.validate(result)?;
         evaluator.check_layouts(&types)?;
 
-        let context = Context::new(environment, &types, arguments);
+        let context = Context::new(environment, target, &types, arguments);
         let mut frame = Frame {
             name,
             entry,
@@ -485,7 +493,9 @@ impl<'a> Frame<'a> {
               result
         }
     {
-        let layout = evaluator.layout(self.context.concrete(ty)?)?;
+        let concrete = self.context.concrete(ty)?;
+        let typed = evaluator.layout(concrete)?;
+        let layout = evaluator.types.extent(concrete, typed);
         let Some(pointer) = evaluator
             .world
             .allocate_stack(layout.size(), layout.align())

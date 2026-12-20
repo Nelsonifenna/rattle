@@ -75,10 +75,9 @@ impl Evaluator<'_> {
         ensures { OnOk result ((Grows {l}) self.old.types self.new.types) }
     {
         let context = self.item_context(item.terms.clone())?;
-        let layout = or_fault(
-            self.types.layout(context.concrete(item.ty)?),
-            Fault::NoLayout,
-        )?;
+        let ty = context.concrete(item.ty)?;
+        let typed = or_fault(self.types.layout(ty), Fault::NoLayout)?;
+        let layout = self.types.extent(ty, typed);
         self.world
             .add_static(item.id, layout.size(), layout.align())
     }
@@ -136,13 +135,17 @@ impl Evaluator<'_> {
 
         let context = self.item_context(item.terms)?;
         let ty = context.concrete(item.ty)?;
-        let size = or_fault(self.types.layout(ty), Fault::NoLayout)?.size();
-        if !self.world.memory.admits(size) {
+        let typed = or_fault(self.types.layout(ty), Fault::NoLayout)?;
+        let layout = self.types.extent(ty, typed);
+        if layout.align() > self.world.memory.lazy.spacing()
+            || !self.world.memory.admits(layout.size())
+        {
             return Err(Outcome::NoRoomForStatic(id));
         }
 
         let value = self.value_of_constant(&context, item.initial)?;
         let bytes = self.encode(ty, &value)?;
+        let bytes = self.repack(ty, bytes, true)?;
         let filled = self.world.memory.fill_static(block, bytes, has_cell);
         filled.ok_or(Outcome::NoRoomForStatic(id))
     }
@@ -234,7 +237,10 @@ impl Initializer<'_, '_> {
             Constant::Function(id, indices) => self.place(function_symbol(context, id, indices)?),
             Constant::Table(index) => self.place(Symbol::Table(context.lookup(index)?)),
             Constant::Static(id, offset) => Value::Pointer(
-                self.evaluator.world.find_static(id)?.offset_by(offset)?,
+                self.evaluator
+                    .world
+                    .find_static(id)?
+                    .offset_by(offset, self.evaluator.types.target)?,
             ),
         };
         Ok(Step::Done(Ok(value)))

@@ -3,20 +3,22 @@
 
 //! Sizes, alignments and niches.
 
+ghost { from Rattle.layout.specs.Handles use fits_term, is_scalar, resolve_term, resolve_word, signed_word, target_of, unsigned_word };
 ghost { from Rattle.layout.specs.Internal.Composite use IsAligned };
-ghost { from Rattle.layout.specs.Internal.Lookups use is_resolved };
+ghost { from Rattle.layout.specs.Internal.Lookups use is_resolved, scalar_index };
 ghost { from Rattle.layout.specs.Shape use as_extent };
 ghost { from Rattle.mir.specs.Meaning use format_of, int_ty_of, ty_of };
 ghost { from RattleLanguage.Layout use extent_of, scalar_layout };
 ghost { use RattleLanguage.Layout.Scalars };
 ghost { from RattleLanguage.Layout.Scalars use float_layout };
-ghost { from RattleLanguage.Target use x86_64 };
+ghost { from RattleLanguage.Target use address_space, x86_64 };
 ghost { from RattleLanguage.Value use width };
+ghost { from RattleLemmas.Options use IfSome };
 ghost { from RattleUsable.Conditions use IsProper };
 ghost { from std.Option use some };
 
 use crate::concrete::Concrete;
-use mir::{Format, IntTy, Ty};
+use mir::{Format, IntTy, Term, Ty};
 
 #[derive(Clone, Copy)]
 pub enum DataLayout {
@@ -25,36 +27,95 @@ pub enum DataLayout {
 }
 
 impl DataLayout {
-    pub fn unsigned_word(self) -> IntTy {
+    pub fn unsigned_word(self) -> IntTy
+        ensures { result ≡ unsigned_word self }
+    {
         match self {
             DataLayout::X86_64 => IntTy::U64,
             DataLayout::Wasm32 => IntTy::U32,
         }
     }
 
-    pub fn scalar(self, ty: Ty) -> Option<(Concrete, Layout)> {
-        let resolved = match ty {
-            Ty::Term(_) => return None,
-            Ty::Usize => Ty::Int(self.unsigned_word()),
-            Ty::Isize => Ty::Int(match self {
-                DataLayout::X86_64 => IntTy::I64,
-                DataLayout::Wasm32 => IntTy::I32,
-            }),
-            _ => ty,
-        };
-        let mut layout = Layout::scalar(resolved);
-        if matches!(self, DataLayout::Wasm32) {
-            match resolved {
-                Ty::RawPointer | Ty::NonNull => {
-                    let bytes = int_size(self.unsigned_word());
-                    layout.size = bytes;
-                    layout.align = bytes;
-                    layout.niche.size = bytes;
-                }
-                Ty::Int(IntTy::U128 | IntTy::I128) => layout.align = 8,
-                _ => {}
-            }
+    pub fn signed_word(self) -> IntTy
+        ensures { result ≡ signed_word self }
+    {
+        match self {
+            DataLayout::X86_64 => IntTy::I64,
+            DataLayout::Wasm32 => IntTy::I32,
         }
+    }
+
+    pub fn address_mask(self) -> u64
+        ensures { result + 1 ≡ address_space (target_of self) }
+    {
+        match self {
+            DataLayout::X86_64 => u64::MAX,
+            DataLayout::Wasm32 => u32::MAX as u64,
+        }
+    }
+
+    pub fn resolve_word(self, ty: Ty) -> Ty
+        ensures value { result ≡ resolve_word self ty }
+        ensures resolved { is_scalar result ≡ true → is_resolved result ≡ true }
+    {
+        match ty {
+            Ty::Usize => Ty::Int(self.unsigned_word()),
+            Ty::Isize => Ty::Int(self.signed_word()),
+            _ => ty,
+        }
+    }
+
+    pub fn resolve_term<'a>(self, term: Term<'a>) -> Option<Term<'a>>
+        ensures { IfSome result λ resolved. fits_term self term × (resolved ≡ resolve_term self term) }
+    {
+        Some(match term {
+            Term::Const(n) | Term::FixedArray(_, n) if n > self.address_mask() => return None,
+            Term::Type(ty) => Term::Type(self.resolve_word(ty)),
+            Term::FixedArray(ty, n) => Term::FixedArray(self.resolve_word(ty), n),
+            Term::FixedSimd(ty, n) => Term::FixedSimd(self.resolve_word(ty), n),
+            Term::MaybeUninit(ty) => Term::MaybeUninit(self.resolve_word(ty)),
+            other => other,
+        })
+    }
+
+    pub fn scalar(self, ty: Ty) -> Option<(Concrete, Layout)>
+        ensures handle { IfSome result λ it. it.0.index ≡ scalar_index (resolve_word self ty) }
+        ensures extent {
+            IfSome result λ it. (layout : Scalars.Layout)
+              × (scalar_layout (target_of self) (ty_of (resolve_word self ty)) ≡ some layout)
+              × (extent_of layout ≡ as_extent it.1)
+        }
+        ensures proper { IfSome result λ it. IsProper (as_extent it.1) }
+        ensures aligned { IfSome result λ it. IsAligned (as_extent it.1) }
+    {
+        let resolved = self.resolve_word(ty);
+        if matches!(resolved, Ty::Term(_)) {
+            return None;
+        }
+        let layout = match (self, resolved) {
+            (DataLayout::Wasm32, Ty::RawPointer) => Layout::number(
+                4,
+                Niche {
+                    size: 4,
+                    ..NO_NICHE
+                },
+            ),
+            (DataLayout::Wasm32, Ty::NonNull) => Layout::number(
+                4,
+                Niche {
+                    size: 4,
+                    count: 1,
+                    ..NO_NICHE
+                },
+            ),
+            (DataLayout::Wasm32, Ty::Int(IntTy::U128 | IntTy::I128)) => Layout {
+                size: 16,
+                align: 8,
+                niche: NO_NICHE,
+                inhabited: true,
+            },
+            _ => Layout::scalar(resolved),
+        };
         Some((Concrete::scalar(resolved), layout))
     }
 }

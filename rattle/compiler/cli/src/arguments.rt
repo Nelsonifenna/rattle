@@ -5,6 +5,7 @@
 
 use driver::Tests;
 use limits::{CompilationConfig, EffortConfig};
+use resolve::BuildTarget;
 use runtime::RuntimeConfig;
 
 pub const USAGE: &str = "\
@@ -35,6 +36,8 @@ steps:
 
 options:
   --unproved                allow an executable with no verdict; build and link require this
+  --target wasm-js          build an unproved WebAssembly module from source crates
+  --wasm-export NAME        export a public root function by name; repeat for each export
   --incremental             make build run again for each line of its standard input, redoing only
                             what has changed; it prints `ok` or `failed` after each build
   --watch                   the same, but each time that one of its files changes
@@ -181,6 +184,8 @@ pub enum Level {
 #[derive(Drop)]
 pub struct Arguments<'a> {
     pub step: Step,
+    pub target: BuildTarget,
+    pub wasm_exports: Vec<&'a str>,
     pub crate_name: &'a str,
     pub library_crates: Vec<&'a str>,
     /// Each with its crate's name first.
@@ -239,6 +244,8 @@ impl<'a> Arguments<'a> {
         let mut words = words.iter();
         let mut arguments = Arguments {
             step: parse_step(words.next().map_or("", |word| word.as_str()))?,
+            target: BuildTarget::X64Linux,
+            wasm_exports: Vec::new(),
             crate_name: "",
             library_crates: Vec::new(),
             features: Vec::new(),
@@ -291,6 +298,7 @@ impl<'a> Arguments<'a> {
         };
 
         let mut allows_unproved = false;
+        let mut native_option = None;
         while let Some(word) = words.next() {
             if word.starts_with("-O") || word.as_str() == "--baseline" {
                 arguments.set_level(word.as_str())?;
@@ -324,6 +332,10 @@ impl<'a> Arguments<'a> {
             } else if word.as_str() == "--no-fallback" {
                 arguments.refuses_fallback = true;
             } else if let Some(value) = words.next() {
+                if matches!(word.as_str(), "--processor" | "--foreign-stack" | "--stack-size" | "--table-space")
+                {
+                    native_option = Some(word.as_str());
+                }
                 arguments.set(word.as_str(), value.as_str())?;
             } else {
                 return Err(format!("error: `{word}` needs a value"));
@@ -337,6 +349,26 @@ impl<'a> Arguments<'a> {
             return Err(String::from("error: only -O3 takes a `--profile`"));
         }
         check_unproved(arguments.step, allows_unproved)?;
+        if arguments.target == BuildTarget::WasmJs {
+            if !matches!(arguments.step, Step::Build) {
+                return Err(String::from("error: only `build --unproved` takes `--target wasm-js`"));
+            }
+            if let Some(option) = native_option {
+                return Err(format!("error: wasm-js doesn't take `{option}`"));
+            }
+            if arguments.level.is_some()
+                || arguments.fuel.is_some()
+                || arguments.is_whole_program
+                || !arguments.if_io_tests.is_empty()
+                || !arguments.axioms.is_empty()
+                || arguments.refuses_fallback
+                || arguments.asks_for_notes
+            {
+                return Err(String::from("error: wasm-js doesn't support native build options"));
+            }
+        } else if !arguments.wasm_exports.is_empty() {
+            return Err(String::from("error: `--wasm-export` needs `--target wasm-js`"));
+        }
         arguments.check_incremental()?;
         arguments.check_level()?;
         if arguments.export_output.is_some() && !matches!(arguments.step, Step::Bodies) {
@@ -580,6 +612,12 @@ impl<'a> Arguments<'a> {
 
     fn set(&mut self, option: &str, value: &'a str) -> Result<(), String> {
         match option {
+            "--target" if self.target == BuildTarget::WasmJs => return Err(String::from(
+                "error: repeated `--target`",
+            )),
+            "--target" if value == "wasm-js" => self.target = BuildTarget::WasmJs,
+            "--target" => return Err(format!("error: unknown build target `{value}`")),
+            "--wasm-export" => self.wasm_exports.push(value),
             "--crate-name" => self.crate_name = parse_name(value)?,
             "--library-crates" => self.library_crates = parse_names(value)?,
             "--feature" => self.features.push(parse_feature(value)?),

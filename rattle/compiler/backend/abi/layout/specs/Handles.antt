@@ -6,13 +6,16 @@
 -- A contract holds for every meaning that fits the table after the call. Such a meaning fits all
 -- earlier states too, so a handle's value never changes.
 
-from Prim.Native.Nat use ℕ
+from Prim.Native.Nat use ℕ, ◌<◌
 from Rattle.layout.specs.Errors use Gives
-from Rattle.layout.types use concrete-Concrete as Concrete, error-Error as Error
+from Rattle.layout.types use
+    concrete-Concrete as Concrete, error-Error as Error, layout-DataLayout as DataLayout
 from Rattle.mir.specs.Meaning use ty_of
-from Rattle.mir.types use ty-Format as Format, ty-IntTy as IntTy, ty-Ty as Ty
-from RattleGenerated.Prelude use Result
-from RattleLanguage.Target use x86_64
+from Rattle.mir.specs.Types.TyTerm use Term
+from Rattle.mir.types use
+    ty-Format as Format, ty-IntTy as IntTy, ty-Term as Term-variants, ty-Ty as Ty
+from RattleGenerated.Prelude use Result, ⊤
+from RattleLanguage.Target use Target, address_space, wasm_js, x86_64
 use RattleLanguage.Types
 from RattleLanguage.Types use Declarations, scalar
 from RattleLemmas.Quantifiers use AllZip
@@ -32,6 +35,38 @@ scalars = [ Ty.Unit, Ty.Bool, Ty.RawPointer, Ty.NonNull, Ty.Float Format.Binary3
 abbrev pub is_scalar : Ty → Bool
 is_scalar (Ty.Term _) = false
 is_scalar _ = true
+
+abbrev pub target_of : DataLayout → Target
+target_of DataLayout.X86_64 = x86_64
+target_of DataLayout.Wasm32 = wasm_js
+
+abbrev pub unsigned_word : DataLayout → IntTy
+unsigned_word DataLayout.X86_64 = IntTy.U64
+unsigned_word DataLayout.Wasm32 = IntTy.U32
+
+abbrev pub signed_word : DataLayout → IntTy
+signed_word DataLayout.X86_64 = IntTy.I64
+signed_word DataLayout.Wasm32 = IntTy.I32
+
+abbrev pub resolve_word : DataLayout → Ty → Ty
+resolve_word target Ty.Usize = Ty.Int (unsigned_word target)
+resolve_word target Ty.Isize = Ty.Int (signed_word target)
+resolve_word _ ty = ty
+
+abbrev pub fits_term : DataLayout → Term → Type 0
+fits_term target (Term-variants.Const n) = n < address_space (target_of target)
+fits_term target (Term-variants.FixedArray _ n) = n < address_space (target_of target)
+fits_term _ _ = ⊤
+
+abbrev pub resolve_term : DataLayout → Term → Term
+resolve_term target (Term-variants.«Type» ty) = Term-variants.«Type» (resolve_word target ty)
+resolve_term target (Term-variants.FixedArray ty n) =
+    Term-variants.FixedArray (resolve_word target ty) n
+resolve_term target (Term-variants.FixedSimd ty n) =
+    Term-variants.FixedSimd (resolve_word target ty) n
+resolve_term target (Term-variants.MaybeUninit ty) =
+    Term-variants.MaybeUninit (resolve_word target ty)
+resolve_term _ term = term
 
 pub record Meaning : Type 0 where
   pub program : Declarations

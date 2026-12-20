@@ -38,7 +38,7 @@ use syntax::ParsedFile;
 use traits::Impls;
 use traits::proved::{check_item, find_witnesses};
 use types::proved::Inference;
-use types::{ClosedItems, Edits, Flaw, Head, IntTy, Item, ItemKind, Items, LangItem};
+use types::{ClosedItems, Edits, Flaw, Head, Item, ItemKind, Items, LangItem};
 use updating::{Update, note_changes, recompute_values, update_in_place};
 
 #[derive(Drop)]
@@ -140,8 +140,8 @@ impl Session {
 
     /// Checks the syntax and the names of everything but the bodies.
     pub fn resolve(&mut self, pool: &Pool) -> Result<(), Vec<Diagnostic>> {
-        if !self.dependencies.is_empty()
-            || !self.layouts().is_empty()
+        if (!self.has_wasm_dependencies
+            && (!self.dependencies.is_empty() || !self.layouts().is_empty()))
             || !self.given.interfaces.is_empty()
             || !self.given.layouts.interfaces().is_empty()
             || self.loaded.is_some()
@@ -330,6 +330,7 @@ pub(crate) fn unread(session: &Session, pool: &Pool) -> (Vec<resolve::Unread>, H
     let (sources, rounds) = (sources_of(session), Rounds::repeating(None));
     let resolved = resolve::resolve_from(
         resolve::Setup {
+            target: Some(session.passes.scope.target),
             loaded: session.loaded.as_ref().map(|it| &it.types),
             asked: &KeyFilter::none(),
         },
@@ -381,6 +382,7 @@ pub fn resolve_round(
         ..
     } = resolve::resolve_from(
         resolve::Setup {
+            target: Some(session.passes.scope.target),
             loaded: session.loaded.as_ref().map(|it| &it.types),
             asked: &session.asked,
         },
@@ -424,11 +426,7 @@ pub fn resolve_round(
                 return Err(vec![modules.broken(Rule::IdsAreItems)]);
             };
             let operation = match item.kind() {
-                ItemKind::Const(_) | ItemKind::Static(_) | ItemKind::ThreadLocal(_) =>
-                    "constant evaluation",
-                ItemKind::Type(definition)
-                    if matches!(definition.tag(), Some(IntTy::Usize | IntTy::Isize)) =>
-                    "using pointer-sized enum tags",
+                ItemKind::ThreadLocal(_) => "evaluating thread-local statics",
                 _ => continue,
             };
             let diagnostic = Diagnostic::new(

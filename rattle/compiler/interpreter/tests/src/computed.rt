@@ -15,8 +15,317 @@
 
 use crate::build::*;
 use crate::generics::declare_impl;
-use interpreter::{Options, Program};
-use mir::{Constant, Declaration, List, PackedDeclaration, Term, TermIndex, Ty};
+use interpreter::{DataLayout, Fault, Options, Outcome, Program};
+use mir::{
+    Constant, Declaration, IntTy, Intrinsic, List, PackedDeclaration, Rvalue, Term, TermIndex, Ty,
+};
+
+#[test]
+fn a_stored_slice_keeps_its_pointer_and_adjacent_length() {
+    for (target, word) in [(DataLayout::X86_64, 8u64), (DataLayout::Wasm32, 4)] {
+        let mut f = Code::new("length", Ty::Usize);
+        let slice = Ty::Term(f.named("Slice", &[]));
+        let words = f.ty(Term::FixedArray(Ty::Usize, 2));
+        let address = f.storage(slice);
+        let data = f.storage(U8);
+        let value = f.construct(slice, 0, &[data, constant(Ty::Usize, 37)]);
+        f.store(address, slice, value);
+        let second = f.element(address, words, 1);
+        let length = f.load(second, Ty::Usize);
+        f.returns(length);
+
+        let mut g = Code::new("data", U8);
+        let slice = Ty::Term(g.named("Slice", &[]));
+        let address = g.storage(slice);
+        let data = g.storage(U8);
+        g.store(data, U8, constant(U8, 42));
+        let value = g.construct(slice, 0, &[data, constant(Ty::Usize, 1)]);
+        g.store(address, slice, value);
+        let loaded = g.load(address, slice);
+        let pointer = g.bind(Ty::NonNull, Rvalue::Extract(loaded, 0, 0));
+        let first = g.load(pointer, U8);
+        g.returns(first);
+
+        let mut h = Code::new("size", Ty::Usize);
+        let slice = Ty::Term(h.named("Slice", &[]));
+        let size = h.bind(Ty::Usize, Rvalue::SizeOf(slice));
+        h.returns(size);
+        let mut program = link_for(target, vec![f, g, h]);
+        declare_type(
+            &mut program,
+            "Slice",
+            over(0, &[]),
+            &[&[Ty::NonNull, Ty::Usize]],
+        );
+        for (name, expected) in [("length", 37), ("data", 42), ("size", 2 * word)] {
+            let run = program.run(id(name), &[], &Options::new());
+            assert_eq!(run.outcome(), Outcome::Returned(expected as u128));
+        }
+    }
+}
+
+#[test]
+fn a_pointer_array_uses_the_target_stride_when_stored_and_reloaded() {
+    for (target, word) in [(DataLayout::X86_64, 8), (DataLayout::Wasm32, 4)] {
+        let mut f = Code::new("second", U8);
+        let pointers = f.ty(Term::FixedArray(Ty::NonNull, 2));
+        let bytes = f.ty(Term::FixedArray(U8, 2 * word));
+        let address = f.storage(pointers);
+        let first = f.storage(U8);
+        let second = f.storage(U8);
+        f.store(first, U8, constant(U8, 13));
+        f.store(second, U8, constant(U8, 42));
+        let array = f.construct(pointers, 0, &[first, second]);
+        f.store(address, pointers, array);
+        let slot = f.element(address, bytes, word);
+        let pointer = f.load(slot, Ty::NonNull);
+        f.store(pointer, U8, constant(U8, 91));
+        let loaded = f.load(address, pointers);
+        let found = f.bind(Ty::NonNull, Rvalue::Extract(loaded, 0, 1));
+        let value = f.load(found, U8);
+        f.returns(value);
+        let mut program = link_for(target, vec![f]);
+        let computed = program.compute(id("second"), id("BYTE"), false, &Options::new());
+        let packed = computed
+            .value
+            .expect("the second pointer survives both loads");
+        let Declaration::Static(item) = packed.get() else {
+            panic!("expected a static");
+        };
+        assert!(matches!(item.initial, Constant::Scalar(U8, 91)));
+    }
+}
+
+#[test]
+fn pointer_niches_preserve_provenance() {
+    for target in [DataLayout::X86_64, DataLayout::Wasm32] {
+        for some in [false, true] {
+            let mut f = Code::new("tag", U32);
+            let option = Ty::Term(f.named("Option", &[]));
+            let address = f.storage(option);
+            let value = if some {
+                let pointer = f.storage(U8);
+                f.construct(option, 1, &[pointer])
+            } else {
+                f.construct(option, 0, &[])
+            };
+            f.store(address, option, value);
+            let loaded = f.load(address, option);
+            f.bind(U32, Rvalue::VariantOf(loaded));
+            let tag = f.bind(U32, Rvalue::VariantAt(at(address, option)));
+            f.returns(tag);
+            let mut program = link_for(target, vec![f]);
+            declare_type(&mut program, "Option", over(0, &[]), &[&[], &[Ty::NonNull]]);
+            let computed = program.compute(id("tag"), id("TAG"), false, &Options::new());
+            let packed = computed.value.expect("a pointer niche has a tag");
+            let Declaration::Static(item) = packed.get() else {
+                panic!("expected a static");
+            };
+            assert!(matches!(item.initial, Constant::Scalar(U32, n) if n == some as u128));
+        }
+        for intrinsic in [
+            Intrinsic::Transmute(Ty::NonNull, Ty::Usize),
+            Intrinsic::Addr,
+            Intrinsic::ExposeProvenance,
+        ] {
+            let native_addr = matches!((target, &intrinsic), (DataLayout::X86_64, Intrinsic::Addr));
+            let mut f = Code::new("expose", Ty::Usize);
+            let pointer = f.storage(U8);
+            let bits = f.intrinsic(Ty::Usize, intrinsic, &[pointer]);
+            f.returns(bits);
+            let mut program = link_for(target, vec![f]);
+            let result = program.compute(id("expose"), id("BITS"), false, &Options::new());
+            if native_addr {
+                assert!(result.value.is_ok());
+            } else {
+                assert!(matches!(result.value, Err(Outcome::Faulted(Fault::PointerAsNumber))));
+            }
+        }
+    }
+}
+
+#[test]
+fn wrapping_an_address_uses_the_target_width() {
+    for (target, expected) in [(DataLayout::X86_64, 1u128 << 32), (DataLayout::Wasm32, 0)] {
+        let mut f = Code::new("wrap", Ty::Usize);
+        let last = constant(Ty::RawPointer, 0xffff_ffff);
+        let next = f.intrinsic(
+            Ty::RawPointer,
+            Intrinsic::Offset,
+            &[last, constant(Ty::Isize, 1)],
+        );
+        let address = f.intrinsic(Ty::Usize, Intrinsic::Addr, &[next]);
+        f.returns(address);
+        let mut program = link_for(target, vec![f]);
+        let result = program.run(id("wrap"), &[], &Options::new());
+        assert_eq!(result.outcome(), Outcome::Returned(expected));
+
+        let mut f = Code::new("too_wide", Ty::Usize);
+        let pointer = constant(Ty::RawPointer, 0x1_0000_0000);
+        let address = f.intrinsic(Ty::Usize, Intrinsic::Addr, &[pointer]);
+        f.returns(address);
+        let mut program = link_for(target, vec![f]);
+        let result = program.run(id("too_wide"), &[], &Options::new());
+        let expected = match target {
+            DataLayout::X86_64 => Outcome::Returned(1u128 << 32),
+            DataLayout::Wasm32 => Outcome::Faulted(Fault::InvalidConstant),
+        };
+        assert_eq!(result.outcome(), expected);
+    }
+}
+
+#[test]
+fn frozen_result_bytes_follow_the_target() {
+    for (target, word) in [(DataLayout::X86_64, 8u64), (DataLayout::Wasm32, 4)] {
+        for ok in [false, true] {
+            let mut make = Code::new("make", Ty::Term(1));
+            let error = Ty::Term(make.named("Error", &[]));
+            let result = Ty::Term(make.named("Result", &[]));
+            let value = if ok {
+                make.construct(result, 0, &[constant(Ty::Usize, 0x12345678)])
+            } else {
+                let too_small = make.construct(error, 1, &[]);
+                make.construct(result, 1, &[too_small])
+            };
+            make.returns(value);
+            let mut program = link_for(target, vec![make]);
+            declare_type(&mut program, "Error", over(0, &[]), &[&[], &[]]);
+            let terms = [Term::Named(id("Error"), List::new(&[]))];
+            declare_type(
+                &mut program,
+                "Result",
+                over(0, &terms),
+                &[&[Ty::Usize], &[Ty::Term(0)]],
+            );
+            let computed = program.compute(id("make"), id("RESULT"), false, &Options::new());
+            program.add_declaration(id("RESULT"), computed.value.expect("a result"));
+            let expected = if ok {
+                vec![(0, 0), (word, 0x78), (word + 1, 0x56), (word + 2, 0x34), (word + 3, 0x12)]
+            } else {
+                vec![(0, 1), (1, 1)]
+            };
+            for (offset, byte) in expected {
+                let mut read = Code::new("read", U8);
+                let bytes = read.ty(Term::FixedArray(U8, 2 * word));
+                let address = read.bind(Ty::NonNull, Rvalue::StaticPointer(id("RESULT")));
+                let part = read.element(address, bytes, offset);
+                let found = read.load(part, U8);
+                read.returns(found);
+                program.add_function(id("read"), "read", read.pack());
+                let computed = program.compute(id("read"), id("BYTE"), false, &Options::new());
+                let packed = computed.value.expect("an initialized byte");
+                let Declaration::Static(item) = packed.get() else {
+                    panic!("expected a static");
+                };
+                assert!(matches!(item.initial, Constant::Scalar(U8, n) if n == byte));
+            }
+        }
+    }
+}
+
+#[test]
+fn scalar_measurements_and_const_arguments_use_the_target() {
+    for (target, word, wide) in [(DataLayout::X86_64, 8, 16), (DataLayout::Wasm32, 4, 8)] {
+        for (ty, size, align) in [
+            (Ty::Usize, word, word),
+            (Ty::Isize, word, word),
+            (Ty::NonNull, word, word),
+            (Ty::RawPointer, word, word),
+            (U64, 8, 8),
+            (Ty::Int(IntTy::I64), 8, 8),
+            (Ty::Int(IntTy::U128), 16, wide),
+            (Ty::Int(IntTy::I128), 16, wide),
+        ] {
+            for (query, expected) in [(Rvalue::SizeOf(ty), size), (Rvalue::AlignOf(ty), align)] {
+                let mut f = Code::new("main", Ty::Usize);
+                let measured = f.bind(Ty::Usize, query);
+                f.returns(measured);
+                let program = link_for(target, vec![f]);
+                let run = program.run(id("main"), &[], &Options::new());
+                assert_eq!(run.outcome(), interpreter::Outcome::Returned(expected));
+            }
+        }
+        for number in [0xffff_ffffu64, 0x1_0000_0000] {
+            let mut f = Code::new("main", Ty::Usize);
+            let count = f.term(Term::Const(number));
+            let measured = f.bind(Ty::Usize, Rvalue::ConstValue(count));
+            f.returns(measured);
+            let mut program = link_for(target, vec![f]);
+            let computed = program.compute(id("main"), id("N"), false, &Options::new());
+            assert_eq!(computed.value.is_ok(), word == 8 || number <= u32::MAX as u64);
+        }
+    }
+}
+
+#[test]
+fn a_frozen_pointer_keeps_its_static_and_target_offset() {
+    for (target, offset) in [
+        (DataLayout::X86_64, 8u64),
+        (DataLayout::Wasm32, 4),
+        (DataLayout::X86_64, 8),
+    ] {
+        let mut f = Code::new("reference", Ty::NonNull);
+        let pair = Ty::Term(f.named("Pair", &[]));
+        let saved = f.bind(Ty::NonNull, Rvalue::StaticPointer(id("PAIR")));
+        let field = f.field(saved, pair, 0, 1);
+        f.load(field, Ty::Usize);
+        f.returns(field);
+        let mut program = link_for(target, vec![f]);
+        declare_type(
+            &mut program,
+            "Pair",
+            over(0, &[]),
+            &[&[Ty::Usize, Ty::Usize]],
+        );
+        let mut options = Options::new();
+        assert!(program.compute(id("reference"), id("REF"), false, &options).value.is_err());
+
+        let mut fields = mir::ConstantBuf::new();
+        fields.push(&Constant::Scalar(Ty::Usize, 1));
+        fields.push(&Constant::Scalar(Ty::Usize, 2));
+        let terms = [Term::Named(id("Pair"), List::new(&[]))];
+        let saved = mir::Static {
+            id: id("PAIR"),
+            terms: List::new(&terms),
+            ty: Ty::Term(0),
+            initial: Constant::Aggregate(Ty::Term(0), 0, fields.as_constants()),
+            writable: false,
+        };
+        declare(&mut program, "PAIR", Declaration::Static(saved));
+        for seed in [0, 1, 97] {
+            options.seed = seed;
+            let computed = program.compute(id("reference"), id("REF"), false, &options);
+            let packed = computed.value.expect("the second field is in PAIR");
+            let Declaration::Static(item) = packed.get() else {
+                panic!("expected a static");
+            };
+            assert!(matches!(item.initial, Constant::Static(owner, n) if owner == id("PAIR") && n == offset));
+        }
+    }
+}
+
+#[test]
+fn measured_words_keep_their_written_type() {
+    for (target, bytes) in [
+        (DataLayout::X86_64, 8u128),
+        (DataLayout::Wasm32, 4),
+        (DataLayout::X86_64, 8),
+    ] {
+        let mut f = Code::new("measure", Ty::Usize);
+        let array = f.ty(Term::FixedArray(Ty::Isize, 3));
+        let size = f.bind(Ty::Usize, Rvalue::SizeOf(array));
+        f.returns(size);
+        let mut program = link_for(target, vec![f]);
+        for _ in 0..2 {
+            let value = program.compute(id("measure"), id("SIZE"), false, &Options::new());
+            let packed = value.value.expect("the array has a size");
+            let Declaration::Static(item) = packed.get() else {
+                panic!("expected a static");
+            };
+            assert!(matches!(item.initial, Constant::Scalar(Ty::Usize, n) if n == 3 * bytes));
+        }
+    }
+}
 
 /// Its `Of<T>` is the last of these terms, and `T` comes after the impl's own parameters.
 fn declare_family(program: &mut Program, name: &str, own: &[TermIndex], terms: &[Term<'_>]) {

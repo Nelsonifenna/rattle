@@ -27,6 +27,15 @@ build_low() {
 
 crates=("core=$core.rti" low=low.rti,core app=app.rt,core,low)
 
+for input in "core=$core.rti" "--incremental" "--watch"; do
+    echo 'stale' > module.wasm
+    if "$rattle" build --unproved --target wasm-js --crate-name app --output module.wasm \
+        --wasm-export value "$input" app=app.rt </dev/null 2> errors; then exit 1; fi
+    grep -qF 'one-shot build from source' errors
+    [[ ! -e module.wasm ]]
+done
+: > errors
+
 status() {
     [[ -f $1 ]] || { echo none; return; }
     "./$1" && echo 0 || echo $?

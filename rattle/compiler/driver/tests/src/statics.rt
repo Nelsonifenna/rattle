@@ -7,8 +7,9 @@ use driver::Session;
 use engine::Mode;
 use files::Memory;
 use limits::{CompilationConfig, EffortConfig};
-use mir::Declaration;
+use mir::{Constant, Declaration, Ty};
 use pool::Pool;
+use resolve::BuildTarget;
 
 const ROOT: &str = "src/lib.rt";
 
@@ -48,5 +49,66 @@ fn plain_data_is_read_only() {
 fn a_cell_or_a_very_long_array_is_writable() {
     for ty in ["Counter", "[Maybe<Counter>; 2]", "[u8; 2000000]"] {
         assert!(is_writable(ty));
+    }
+}
+
+#[test]
+fn folded_and_computed_statics_agree_on_word_bits() {
+    let source = "#![targets(\"x86_64-linux\", \"wasm-js\")]
+        pub struct Pair(pub isize, pub u64);
+        const fn minus_one() -> isize { -1 }
+        const fn pair() -> Pair { Pair(minus_one(), 4294967296) }
+        pub static A: isize = -1;
+        pub static B: isize = minus_one();
+        pub static C: Pair = Pair(-1, 4294967296);
+        pub static D: Pair = pair();
+        pub struct Words(pub usize, pub usize);
+        pub static WORDS: Words = Words(1, 2);
+        const fn second() -> &'static usize { &WORDS.1 }
+        pub static E: &'static usize = &WORDS.1;
+        pub static F: &'static usize = second();";
+    let (mut files, pool) = (Memory::new(), Pool::new(1));
+    files.insert(ROOT, source.as_bytes().to_vec());
+    let native = BuildTarget::X64Linux;
+    for target in [native, BuildTarget::WasmJs, native] {
+        let mut session = Session::for_target(
+            target,
+            "std",
+            CompilationConfig::default(),
+            EffortConfig::default(),
+        );
+        session.load(&files, ROOT, &pool).expect("it loads");
+        let bits = if target == native {
+            u64::MAX as u128
+        } else {
+            u32::MAX as u128
+        };
+        let mut count = 0;
+        for batch in session.check(&pool).expect("it computes both initializers") {
+            for declaration in batch.declarations() {
+                let root = base::ItemId::root("std");
+                let id = declaration.id();
+                let Declaration::Static(it) = declaration.item().get() else {
+                    continue;
+                };
+                if id == root.child("A") || id == root.child("B") {
+                    assert_eq!(it.ty, Ty::Isize);
+                    assert!(matches!(it.initial, Constant::Scalar(Ty::Isize, n) if n == bits));
+                    count += 1;
+                } else if id == root.child("C") || id == root.child("D") {
+                    let Constant::Aggregate(_, 0, mut fields) = it.initial else {
+                        panic!("expected a Pair");
+                    };
+                    assert!(matches!(fields.next(), Some(Constant::Scalar(Ty::Isize, n)) if n == bits));
+                    assert!(matches!(fields.next(), Some(Constant::Scalar(Ty::Int(mir::IntTy::U64), 4294967296))));
+                    count += 1;
+                } else if id == root.child("E") || id == root.child("F") {
+                    let offset = if target == native { 8 } else { 4 };
+                    assert!(matches!(it.initial, Constant::Static(owner, n) if owner == root.child("WORDS") && n == offset));
+                    count += 1;
+                }
+            }
+        }
+        assert_eq!(count, 6);
     }
 }

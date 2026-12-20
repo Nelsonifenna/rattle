@@ -322,6 +322,13 @@ impl<'a> Types<'a> {
         }
     }
 
+    pub fn measured(&self, ty: Concrete) -> Option<crate::Measured> {
+        if let Some(own) = ty.as_scalar() {
+            return crate::Measured::for_scalar(crate::DataLayout::X86_64, own);
+        }
+        Some(self.table.kept.memo().get(ty)?.measured)
+    }
+
     /// The shape of a struct, an enum, an array or a vector. It is there once `layout` has succeeded
     /// on the type, or on one that holds it.
     #[inline]
