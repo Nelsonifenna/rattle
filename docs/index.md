@@ -22,7 +22,7 @@ Use an isolated environment with trusted inputs and private caches for research 
 
 If the user requested a version, set `RATTLE_TAG` to that exact tag, for example `export RATTLE_TAG=1.0.0-alpha.0`
 
-Otherwise select the most recently published stable build with both assets or the most recent complete prerelease if no stable build exists
+Otherwise resolve [Latest](https://github.com/ever-guild/rattle/releases/latest) once and use its tag for both sources and assets, including experimental alpha builds
 
 ```bash
 (
@@ -32,12 +32,10 @@ Otherwise select the most recently published stable build with both assets or th
   test -z "$(ls -A)"
   tag=${RATTLE_TAG:-}
   if [[ -z "$tag" ]]; then
-    tag=$(curl -fsSL 'https://api.github.com/repos/ever-guild/rattle/releases?per_page=100' | jq -er '
-      [.[] | select(.draft == false)
-       | select([.assets[] | select(.state == "uploaded") | .name]
-                | index("rattle-linux-x86_64.tar.gz") and index("SHA256SUMS"))]
-      | sort_by(.published_at) | reverse
-      | (map(select(.prerelease == false))[0] // .[0]).tag_name')
+    tag=$(curl -fsSL https://api.github.com/repos/ever-guild/rattle/releases/latest | jq -er '
+      select([.assets[] | select(.state == "uploaded") | .name]
+             | index("rattle-linux-x86_64.tar.gz") and index("SHA256SUMS"))
+      | .tag_name')
   fi
   [[ $tag =~ ^[0-9]+\.[0-9]+\.[0-9]+(-alpha\.[0-9]+)?$ ]]
   echo "Using Rattle $tag"

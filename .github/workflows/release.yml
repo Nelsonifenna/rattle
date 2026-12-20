@@ -205,14 +205,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ needs.prepare.outputs.tag }}
-          CHANNEL: ${{ inputs.channel }}
         run: |
           sha256sum rattle-linux-x86_64.tar.gz | cmp - SHA256SUMS
-          flags=()
-          if [[ $CHANNEL == alpha ]]; then flags+=(--prerelease --latest=false); fi
           url="https://github.com/$GH_REPO/blob/$GITHUB_SHA"
           gh release create "$TAG" rattle-linux-x86_64.tar.gz SHA256SUMS \
-            --target "$GITHUB_SHA" --title "Rattle $TAG" "${flags[@]}" \
+            --target "$GITHUB_SHA" --title "Rattle $TAG" --latest --prerelease=false \
             --notes "Research build for x86-64 Linux with AVX2
 
           [Install the compiler]($url/README.md#install-the-compiler) · [Changelog]($url/CHANGELOG.md) · [Security limits]($url/SECURITY.md)" \

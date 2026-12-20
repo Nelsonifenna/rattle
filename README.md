@@ -70,12 +70,12 @@ The compiler itself is [bootstrapped directly from AnTT](rattle/README.md#bootst
 
 Use x86-64 Linux with AVX2, GCC, [GitHub CLI](https://cli.github.com/) and [Bazelisk](https://bazel.build/install/bazelisk) installed as `bazel`
 
-From a clean checkout of this fork, use the same [release tag](https://github.com/ever-guild/rattle/releases) for the sources and the compiler
+From a clean checkout of this fork, install the sources and compiler from the [latest release](https://github.com/ever-guild/rattle/releases/latest)
 
 ```sh
 (
 set -e
-tag=1.0.0-alpha.1
+tag=$(gh api repos/ever-guild/rattle/releases/latest --jq .tag_name)
 git fetch origin "refs/tags/$tag:refs/tags/$tag"
 git switch --detach "$tag"
 mkdir -p rattle/build

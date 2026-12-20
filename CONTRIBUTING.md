@@ -16,8 +16,10 @@ Target [ever-guild/rattle main](https://github.com/ever-guild/rattle/tree/main) 
 | Mode | Result |
 |---|---|
 | `build` | Downloadable compiler artifact without a tag |
-| `alpha` | Next prerelease for this core, starting at `1.0.0-alpha.0` |
+| `alpha` | Next alpha for this core, starting at `1.0.0-alpha.0` |
 | `stable` | The exact core, with or without a prior alpha |
+
+Both channels publish regular GitHub releases marked [Latest](https://github.com/ever-guild/rattle/releases/latest) with `-alpha.N` reserved for experimental builds
 
 To build on your own hardware, follow the [private runner setup](.github/runner/) and set `private_run` to the completed build ID
 
