@@ -13,12 +13,18 @@
 
 void *allocate(size_t size) {
     static byte *next;
+    static size_t remaining = ROOM;
+    // The stride rounds up to the next multiple of 64, even for an aligned size
+    CHECK(size < remaining);
     if (!next) {
         next = aligned_alloc(1 << 21, ROOM);
+        CHECK(next);
         madvise(next, ROOM, MADV_HUGEPAGE);
     }
     byte *memory = next;
-    next += (size / 64 + 1) * 64;
+    size_t stride = (size / 64 + 1) * 64;
+    next += stride;
+    remaining -= stride;
     return memset(memory, 0, size);
 }
 

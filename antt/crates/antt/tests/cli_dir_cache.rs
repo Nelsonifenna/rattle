@@ -563,12 +563,21 @@ fn a_second_directory_check_takes_every_module_from_the_cache_and_admits_the_sam
             .map(|m| m["kernel_checked"].as_bool().expect("kernel_checked"))
             .collect()
     };
-    let trusted_imports = kernel_checked(None);
+    let cached = kernel_checked(None);
     assert!(
-        !trusted_imports.is_empty() && trusted_imports.iter().all(|c| !c),
-        "{trusted_imports:?}"
+        !cached.is_empty(),
+        "expected at least one import in the report"
     );
-    assert!(kernel_checked(Some("--no-cache")).iter().all(|c| *c));
+    assert!(
+        cached.iter().all(|c| !c),
+        "the kernel checked an import that was already cached"
+    );
+    let uncached = kernel_checked(Some("--no-cache"));
+    assert_eq!(uncached.len(), cached.len(), "the import count changed");
+    assert!(
+        uncached.iter().all(|c| *c),
+        "the kernel skipped an import with --no-cache"
+    );
     // ground truth is one flag away
     let out = Command::new(common::antt_program())
         .env("ANTT_CACHE_DIR", &cache)

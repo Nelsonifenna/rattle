@@ -681,7 +681,7 @@ lean_obj_res host_exec(uint64_t index, b_lean_obj_arg kept) {
 // The section headers come last in the image.
 lean_obj_res host_vdso(void) {
   const Elf64_Ehdr *image = (const Elf64_Ehdr *)getauxval(AT_SYSINFO_EHDR);
-  size_t size = image ? image->e_shoff + image->e_shnum * image->e_shentsize : 0;
+  size_t size = image ? image->e_shoff + (size_t)image->e_shnum * image->e_shentsize : 0;
   lean_object *bytes = lean_alloc_sarray(1, size, size);
   if (image) memcpy(lean_sarray_cptr(bytes), image, size);
   return bytes;
