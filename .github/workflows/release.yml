@@ -1,0 +1,146 @@
+name: Release
+run-name: ${{ inputs.channel }} · ${{ inputs.version }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: Build only, publish the next alpha, or publish a stable version
+        type: choice
+        options: [build, alpha, stable]
+        default: build
+        required: true
+      version:
+        description: SemVer core without a prefix or suffix
+        required: true
+        default: 1.0.0
+        type: string
+
+permissions:
+  contents: read
+
+concurrency: release
+
+jobs:
+  prepare:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: python3 -m unittest discover .github/scripts
+      - id: version
+        if: inputs.channel != 'build'
+        env:
+          CHANNEL: ${{ inputs.channel }}
+          CORE: ${{ inputs.version }}
+        run: |
+          tag=$(python3 .github/scripts/version.py "$CHANNEL" "$CORE")
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "Release $tag from $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+
+  mir:
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: .github/scripts/runner.sh
+      - run: .github/scripts/stage1.sh mir
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mir
+          path: mir.tar.zst
+          compression-level: 0
+          retention-days: 2
+          overwrite: true
+          if-no-files-found: error
+
+  assemble:
+    needs: mir
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: .github/scripts/runner.sh
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: mir
+      - run: .github/scripts/stage1.sh assemble
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: stage1
+          path: stage1.tar
+          retention-days: 2
+          overwrite: true
+          if-no-files-found: error
+
+  compiler:
+    needs: assemble
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: .github/scripts/runner.sh
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: stage1
+      - name: Build stages 2 to 5 and compare the last two
+        run: |
+          tar -xf stage1.tar -C "$RUNNER_TEMP"
+          rattle/bootstrap.sh --from-stage1 "$RUNNER_TEMP/build/stage1/bootstrap"
+      - name: Collect notices and test the compiler
+        working-directory: rattle
+        run: |
+          bootstrap/notices.sh
+          bazel test --jobs=2 --define checked=off //tests/programs/cat:cat_test
+          cd build
+          echo "$GITHUB_SHA" > REVISION
+          tar -czf rattle-linux-x86_64.tar.gz rattle notices REVISION
+          sha256sum rattle-linux-x86_64.tar.gz > SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: compiler
+          path: |
+            rattle/build/rattle-linux-x86_64.tar.gz
+            rattle/build/SHA256SUMS
+          overwrite: true
+          if-no-files-found: error
+
+  publish:
+    needs: [prepare, compiler]
+    if: inputs.channel != 'build' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: compiler
+      - name: Publish the tested archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          CHANNEL: ${{ inputs.channel }}
+        run: |
+          sha256sum --check SHA256SUMS
+          flags=()
+          if [[ $CHANNEL == alpha ]]; then flags+=(--prerelease --latest=false); fi
+          url="https://github.com/$GH_REPO/blob/$GITHUB_SHA"
+          gh release create "$TAG" rattle-linux-x86_64.tar.gz SHA256SUMS \
+            --target "$GITHUB_SHA" --title "Rattle $TAG" "${flags[@]}" \
+            --notes "Research build for x86-64 Linux with AVX2
+
+          [Install the compiler]($url/README.md#install-the-compiler) · [Changelog]($url/CHANGELOG.md) · [Security limits]($url/SECURITY.md)" \
+            --generate-notes

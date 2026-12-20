@@ -193,6 +193,8 @@ echo "program_of $limits BuiltIn Definers $(cat Main) (λ id. $(search 0 $((${#c
 { grep -oh 'of_static record {id = [0-9]*' src/Mir*.antt || [ $? = 1 ]; } |
   awk '{ print NR * 7919 % 10007, $NF }' | sort -n | cut -d' ' -f2 > statics
 
+# A second runner resumes from WORK and runs the assembler and all checks
+if [ "${STOP_AFTER_MIR:-}" = 1 ]; then exit 0; fi
 "$here/../../bootstrap/assemble.sh" made
 
 # The functions that weren't compiled. One whose MIR faults would leave the theorem with nothing to say.

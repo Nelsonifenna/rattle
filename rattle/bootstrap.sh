@@ -16,6 +16,12 @@
 
 set -euo pipefail
 
+# CI can transfer stage 1 between runners at the same revision
+stage1=
+if [ "${1:-}" = --from-stage1 ]; then
+  stage1=$(realpath -e "$2")
+  shift 2
+fi
 given=${1:+$(realpath "$1")}
 cd "$(dirname "$0")"
 source bootstrap/steps.sh
@@ -34,7 +40,9 @@ generate_sources
 bootstrap/mounts/generate.sh
 
 echo "Stage 1"
-if [ "$given" ]; then
+if [ "$stage1" ]; then
+  install "$stage1" build/stage1/bootstrap
+elif [ "$given" ]; then
   compile "$given" build/stage1 compiler/cli/bootstrap
   link "$given" build/stage1 bootstrap
 else

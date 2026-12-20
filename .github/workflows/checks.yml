@@ -1,0 +1,40 @@
+name: Checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check workflows
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSLo actionlint.tar.gz https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz
+          echo '8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  actionlint.tar.gz' | sha256sum -c
+          tar -xzf actionlint.tar.gz actionlint
+          cd "$GITHUB_WORKSPACE"
+          "$RUNNER_TEMP/actionlint"
+      - name: Check release scripts and version selection
+        run: |
+          shellcheck -x -S warning .github/scripts/*.sh
+          python3 -m unittest discover .github/scripts
+      - name: Check bootstrap isolation and generated sources
+        run: |
+          bash -n rattle/bootstrap.sh
+          bash -n rattle/reference/stage0/stage0.sh
+          rattle/bootstrap/check-steps.sh
+          rattle/reference/mounts/generate.sh --check
+      - name: Check AnTT
+        working-directory: antt
+        run: cargo check --locked --package antt
