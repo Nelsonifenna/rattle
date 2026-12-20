@@ -8,12 +8,14 @@ use miniz_oxide::inflate::core::{decompress, DecompressorOxide};
 use miniz_oxide::inflate::TINFLStatus;
 use miniz_oxide::DataFormat;
 use std::alloc::{GlobalAlloc, Layout};
-use std::ptr::null_mut;
+use std::cell::RefCell;
 use std::slice::{from_raw_parts, from_raw_parts_mut};
 
-static mut COMPRESSOR: *mut CompressorOxide = null_mut();
-static mut DECOMPRESSOR: *mut DecompressorOxide = null_mut();
-static mut FLAGS: u32 = TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF;
+// main.c initializes and reuses the codec on the same thread
+thread_local! {
+    static COMPRESSOR: RefCell<Option<Box<CompressorOxide>>> = const { RefCell::new(None) };
+    static DECOMPRESSOR: RefCell<Option<(Box<DecompressorOxide>, u32)>> = const { RefCell::new(None) };
+}
 
 extern "C" {
     fn allocate(size: usize) -> *mut u8;
@@ -33,32 +35,42 @@ unsafe impl GlobalAlloc for Allocate {
 static ALLOCATOR: Allocate = Allocate;
 
 #[no_mangle]
-unsafe extern "C" fn start_compressing(is_zlib: bool, level: i32) {
+extern "C" fn start_compressing(is_zlib: bool, level: i32) {
     let format = if is_zlib { DataFormat::Zlib } else { DataFormat::Raw };
-    COMPRESSOR = Box::into_raw(Box::default());
-    (*COMPRESSOR).set_format_and_level(format, level as u8);
+    let mut compressor = Box::<CompressorOxide>::default();
+    compressor.set_format_and_level(format, level as u8);
+    COMPRESSOR.set(Some(compressor));
 }
 
 #[no_mangle]
-unsafe extern "C" fn start_decompressing(is_zlib: bool) {
-    FLAGS |= if is_zlib { TINFL_FLAG_PARSE_ZLIB_HEADER } else { 0 };
-    DECOMPRESSOR = Box::into_raw(Box::default());
+extern "C" fn start_decompressing(is_zlib: bool) {
+    let mut flags = TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF;
+    if is_zlib {
+        flags |= TINFL_FLAG_PARSE_ZLIB_HEADER;
+    }
+    DECOMPRESSOR.set(Some((Box::default(), flags)));
 }
 
 #[no_mangle]
 unsafe extern "C" fn compress_buffer(input: *const u8, length: usize, output: *mut u8, room: usize) -> usize {
     let (input, output) = (from_raw_parts(input, length), from_raw_parts_mut(output, room));
-    (*COMPRESSOR).reset();
-    let (status, _, written) = compress(&mut *COMPRESSOR, input, output, TDEFLFlush::Finish);
-    assert!(status == TDEFLStatus::Done);
-    written
+    COMPRESSOR.with_borrow_mut(|state| {
+        let compressor = state.as_mut().expect("call start_compressing first");
+        compressor.reset();
+        let (status, _, written) = compress(compressor, input, output, TDEFLFlush::Finish);
+        assert!(status == TDEFLStatus::Done);
+        written
+    })
 }
 
 #[no_mangle]
 unsafe extern "C" fn decompress_buffer(input: *const u8, length: usize, output: *mut u8, room: usize) -> usize {
     let (input, output) = (from_raw_parts(input, length), from_raw_parts_mut(output, room));
-    (*DECOMPRESSOR).init();
-    let (status, _, written) = decompress(&mut *DECOMPRESSOR, input, output, 0, FLAGS);
-    assert!(status == TINFLStatus::Done);
-    written
+    DECOMPRESSOR.with_borrow_mut(|state| {
+        let (decompressor, flags) = state.as_mut().expect("call start_decompressing first");
+        decompressor.init();
+        let (status, _, written) = decompress(decompressor, input, output, 0, *flags);
+        assert!(status == TINFLStatus::Done);
+        written
+    })
 }
