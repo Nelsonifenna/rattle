@@ -27,11 +27,11 @@ build_low() {
 
 crates=("core=$core.rti" low=low.rti,core app=app.rt,core,low)
 
-for input in "core=$core.rti" "--incremental" "--watch"; do
+for mode in "" --incremental --watch; do
     echo 'stale' > module.wasm
-    if "$rattle" build --unproved --target wasm-js --crate-name app --output module.wasm \
-        --wasm-export value "$input" app=app.rt </dev/null 2> errors; then exit 1; fi
-    grep -qF 'one-shot build from source' errors
+    if "$rattle" build --unproved --target wasm-js $mode --crate-name app --output module.wasm \
+        --wasm-export value "core=$core.rti" app=app.rt,core </dev/null 2> errors; then exit 1; fi
+    grep -qF 'wasm-js requires source crates' errors
     [[ ! -e module.wasm ]]
 done
 : > errors
@@ -85,6 +85,62 @@ save() {
     echo "$2" > saved
     mv saved "$1"
 }
+
+wasm=(build --unproved --target wasm-js --library-crates core --crate-name app
+    --wasm-export value core=wasm-core.rt app=wasm-app.rt,core)
+wasm_expect() {
+    local answer fresh
+    read -r -t 60 answer <&"${COPROC[0]}"
+    "$rattle" "${wasm[@]}" --output fresh.wasm 2> fresh.errors && fresh=ok || fresh=failed
+    diff fresh.errors errors
+    [[ $answer == "$fresh" && $answer == "$1" ]] || { cat errors; exit 1; }
+    if [[ $answer == ok ]]; then
+        cmp fresh.wasm module.wasm
+    else
+        [[ ! -e fresh.wasm && ! -e module.wasm ]]
+    fi
+    : > errors
+}
+
+wasm_edit() {
+    save "$1" "$2"
+    if [[ $mode == --incremental ]]; then echo >&"${COPROC[1]}"; fi
+    wasm_expect "$3"
+}
+
+target='#![targets("wasm-js")]'
+prelude="$target "'#[lang = "prelude"] pub mod prelude {}'
+value="$target pub fn value() -> usize { core::get() }"
+for mode in --incremental --watch; do
+    save wasm-core.rt "$prelude pub fn get() -> usize { 1 }"
+    save wasm-app.rt "$value"
+    coproc "$rattle" "${wasm[@]}" "$mode" --output module.wasm 2>> errors
+    trap "kill $COPROC_PID" EXIT
+    wasm_expect ok
+    cp module.wasm before.wasm
+    wasm_edit wasm-core.rt "$prelude pub fn get() -> usize { 2 }" ok
+    if cmp -s before.wasm module.wasm; then exit 1; fi
+    wasm_edit wasm-core.rt "$prelude pub fn get() -> bool { true }" failed
+    wasm_edit wasm-core.rt "$prelude pub fn get() -> usize { 4294967296 }" failed
+    wasm_edit wasm-core.rt "${prelude/wasm-js/x86_64-linux} pub fn get() -> usize { 1 }" failed
+    wasm_edit wasm-core.rt "$prelude pub fn get() -> usize { 1 } pub fn value() -> usize { 2 }" failed
+    wasm_edit wasm-core.rt "$prelude pub fn get() -> usize { 1 }" ok
+    cmp before.wasm module.wasm
+    wasm_edit wasm-app.rt "$target pub fn other() -> usize { 3 }" failed
+    wasm_edit wasm-app.rt "$target pub fn value() -> u64 { 4 }" failed
+    wasm_edit wasm-app.rt "$value" ok
+    cmp before.wasm module.wasm
+    trap - EXIT
+    if [[ $mode == --incremental ]]; then
+        echo >&"${COPROC[1]}"
+        wasm_expect ok
+        stop
+    else
+        server=$COPROC_PID
+        kill "$server"
+        wait "$server" || [[ $? == 143 ]]
+    fi
+done
 
 steps() {
     for ((step = 0; step < $1; step++)); do echo 'it = black_box(it) + 1;'; done

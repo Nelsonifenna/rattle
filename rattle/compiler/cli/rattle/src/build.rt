@@ -50,8 +50,8 @@ pub fn build(
 ) -> Result<(), String> {
     let listed = crates::parse(&arguments.inputs, arguments)?;
     if arguments.target == resolve::BuildTarget::WasmJs {
-        if arguments.is_incremental || listed.iter().any(|it| it.built().is_some()) {
-            return Err(String::from("error: wasm-js requires a one-shot build from source"));
+        if listed.iter().any(|it| it.built().is_some()) {
+            return Err(String::from("error: wasm-js requires source crates"));
         }
         if arguments.wasm_exports.is_empty() {
             return Err(String::from("error: wasm-js needs at least one `--wasm-export`"));
@@ -95,9 +95,8 @@ fn build_listed<'a>(
     steps::check_versions(&build.versions)?;
 
     if arguments.target == resolve::BuildTarget::WasmJs {
-        let bytes = wasm::emit(&build.wasm, &arguments.wasm_exports)?;
-        disk::write(arguments.output, &bytes)?;
-        return note_unproved();
+        let sources: Vec<_> = build.wasm.iter().collect();
+        return wasm::write(&sources, arguments);
     }
 
     match config::of(arguments).generator() {

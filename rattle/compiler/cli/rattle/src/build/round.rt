@@ -6,7 +6,7 @@
 use super::crates::{Crate, Interfaces};
 use super::fresh;
 use super::jobs::{self, Below};
-use super::kept::{Kept, Step, Turn};
+use super::kept::{Kept, Output, Step, Turn};
 use super::sources::Finding;
 use super::specialized::{Export, Specialized};
 use base::ItemId;
@@ -92,12 +92,34 @@ pub fn run(
     arguments: &Arguments<'_>,
     pool: &Pool,
 ) -> Result<Vec<Arc<Object>>, String> {
-    look(listed, crates, pool);
-    if update(&*listed, crates, bases, offered, pool)? {
+    let mut round = update(&*listed, crates, bases, pool)?;
+    let turns = to_specialize(listed, crates, offered);
+    round.take(turns, crates, pool);
+    if round.error.is_none() {
         objects_of(crates)
     } else {
         fresh::objects(listed, crates, arguments, pool)
     }
+}
+
+#[never_panics]
+#[unconfined]
+pub fn wasm(
+    listed: &[Crate<'_>],
+    crates: &mut Vec<Option<Kept>>,
+    bases: &mut Bases,
+    arguments: &Arguments<'_>,
+    pool: &Pool,
+) -> Result<(), String> {
+    update(&*listed, crates, bases, pool)?;
+    let mut sources = Vec::new();
+    for entry in crates.iter() {
+        let Some(Output::Wasm(source)) = entry.as_ref().and_then(|it| it.output.as_ref()) else {
+            return Err(String::from("error: missing Wasm crate"));
+        };
+        sources.push(source);
+    }
+    super::wasm::write(&sources, arguments)
 }
 
 /// Finds the files that have changed, in every crate at once.
@@ -144,16 +166,15 @@ fn findings(
     }
 }
 
-/// Says whether each crate could be specialized by itself.
 #[never_panics]
 #[unconfined]
 fn update<'a>(
     listed: &'a [Crate<'a>],
     crates: &mut Vec<Option<Kept>>,
     bases: &mut Bases,
-    offered: &mut Vec<Export>,
     pool: &Pool,
-) -> Result<bool, String> {
+) -> Result<Round<'a>, String> {
+    look(listed, crates, pool);
     let mut round = Round {
         waiting: listed.iter().collect(),
         finished: Vec::new(),
@@ -175,13 +196,10 @@ fn update<'a>(
     round.take(turns, crates, pool);
     round.note_damage(listed);
 
-    if let Some((_, report)) = round.error.take() {
-        return Err(report);
+    if let Some((position, report)) = round.error.take() {
+        return Err(super::crates::with_path(listed, position, report));
     }
-
-    let turns = to_specialize(listed, crates, offered);
-    round.take(turns, crates, pool);
-    Ok(round.error.is_none())
+    Ok(round)
 }
 
 impl<'a> Round<'a> {
@@ -213,7 +231,7 @@ impl<'a> Round<'a> {
     fn stale_objects(&mut self, crates: &mut Vec<Option<Kept>>) -> Vec<Turn<'a>> {
         let mut turns = Vec::new();
         for listed in std::mem::replace(&mut self.finished, Vec::new()) {
-            if object_at(listed.position, crates).is_none() {
+            if !matches!(crates.get(listed.position), Some(Some(it)) if it.output.is_some()) {
                 add_turn(listed, Step::Object, crates, &mut turns);
             }
         }
@@ -398,16 +416,11 @@ fn put_back(kept: Kept, position: usize, crates: &mut Vec<Option<Kept>>) {
 }
 
 #[never_panics]
-fn object_at(position: usize, crates: &[Option<Kept>]) -> Option<Arc<Object>> {
-    crates.get(position)?.as_ref()?.object.clone()
-}
-
-#[never_panics]
 fn objects_of(crates: &[Option<Kept>]) -> Result<Vec<Arc<Object>>, String> {
     let (mut versions, mut objects) = (Vec::new(), Vec::new());
     for it in crates {
         if let Some(kept) = it
-            && let Some(object) = &kept.object
+            && let Some(Output::Native(object)) = &kept.output
         {
             versions.push(kept.versions.copy());
             objects.push(Arc::clone(object));

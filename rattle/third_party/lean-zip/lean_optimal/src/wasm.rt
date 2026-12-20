@@ -1,0 +1,88 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+#![targets("wasm-js")]
+
+mod matches;
+
+use core::zeros;
+use lean_blocks::{Tokens, literal_bits, repeat_bits};
+use matches::{Chains, SLOTS};
+
+const REGION: usize = 262144;
+const LONGEST: usize = 258;
+
+fn plan(
+    region: &[u8],
+    found: &[u32],
+    counts: &[u8],
+    costs: &mut [u32],
+    steps: &mut [u32],
+    may_cut: bool,
+) {
+    let (mut i, mut end) = (region.len(), found.len());
+    let mut after = 0;
+    while after <= LONGEST {
+        costs[i + after] = (after * 9) as u32;
+        after += 1;
+    }
+    while i > 0 {
+        i -= 1;
+        let mut best = literal_bits(region[i]) + costs[i + 1] as usize;
+        let mut step = 0;
+        let start = end - counts[i] as usize;
+        let mut shortest = 3;
+        let mut j = start;
+        while j < end {
+            let item = found[j] as usize;
+            let distance = ((item >> 10) & 32767) + 1;
+            let mut len = item & 511;
+            let next = len + 1;
+            loop {
+                let price = repeat_bits(distance, len) + costs[i + len] as usize;
+                if price < best {
+                    best = price;
+                    step = distance << 9 | len;
+                }
+                if !may_cut || len <= shortest {
+                    break;
+                }
+                len -= 1;
+            }
+            shortest = next;
+            j += 1;
+        }
+        costs[i] = best as u32;
+        steps[i] = step as u32;
+        end = start;
+    }
+}
+
+pub fn parse<'a>(data: &'a [u8], fast: bool) -> Tokens<'a> {
+    let (depth, skip) = if fast { (64, 128) } else { (256, 64) };
+    let most = data.len().min(REGION);
+    let found = zeros(SLOTS * most);
+    let counts = zeros(most);
+    let costs = zeros(most + LONGEST + 1);
+    let steps = zeros(most);
+    let (mut tokens, mut chains) = (Tokens::new(data), Chains::new());
+    let (mut from, mut at) = (0, 0);
+    while from < data.len() {
+        let len = (data.len() - from).min(REGION);
+        let region = data.split_at(from).1.split_at(len).0;
+        let used = chains.search(data, from, len, depth, skip, steps, found, counts);
+        plan(region, found.split_at(used).0, counts, costs, steps, !fast);
+        while at < from + len {
+            let step = steps[at - from] as usize;
+            if step == 0 {
+                tokens.literal(data[at]);
+                at += 1;
+            } else {
+                tokens.repeat(step >> 9, step & 511);
+                at += step & 511;
+            }
+        }
+        from += len;
+    }
+    tokens
+}
