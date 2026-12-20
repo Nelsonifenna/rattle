@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::ValueType::{I32, I64};
-use crate::{Error, Kind, Op, Value, ValueType, signed32, signed64, unsigned, unsigned64};
+use crate::{Error, Kind, Op, ValueType, signed32, signed64, unsigned, unsigned64};
 
 ghost { from RattleWasm.Binary use Signed32, Signed64, Unsigned, Unsigned64 };
 ghost { from Rattle.core.specs.Text.Utf8 use IsUtf8 };
@@ -249,26 +249,32 @@ impl<'a> Reader<'a> {
         }
     }
 
-    pub(crate) fn initializer(&mut self, ty: ValueType) -> Result<Value, Error> {
+    pub(crate) fn initializer(&mut self, ty: ValueType) -> Result<u64, Error>
+        ensures {
+            elim result [
+              | Ok number ↦ specs.Constant ty self.old.bytes.now number self.new.bytes.now
+              | Err _ ↦ ⊤
+            ]
+        }
+    {
         let offset = self.offset();
-        let value = match self.op()? {
-            Op::I32Const(value) => Value::I32(value),
-            Op::I64Const(value) => Value::I64(value),
-            Op::GlobalGet(_) => return Err(Error {
+        let opcode = self.byte()?;
+        if opcode == 0x23 {
+            return Err(Error {
                 kind: Kind::Unsupported,
                 offset,
-            }),
-            _ => return Err(Error {
-                kind: Kind::Invalid,
-                offset,
-            }),
-        };
-        if value.ty() != ty {
+            });
+        }
+        let value = if opcode == 0x41 && ty == I32 {
+            self.signed32()? as u64
+        } else if opcode == 0x42 && ty == I64 {
+            self.signed64()?
+        } else {
             return Err(Error {
                 kind: Kind::Invalid,
                 offset,
             });
-        }
+        };
         let offset = self.offset();
         if self.byte()? != 0x0b {
             return Err(Error {

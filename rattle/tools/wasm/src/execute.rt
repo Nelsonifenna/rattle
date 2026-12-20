@@ -85,7 +85,11 @@ impl<'a> Module<'a> {
         };
         let mut globals = Vec::new();
         for global in &self.globals {
-            globals.push(global.initial);
+            globals.push(match global.ty {
+                ValueType::I32 => I32((global.bits % (1u64 << 32)) as u32),
+                ValueType::I64 => I64(global.bits),
+                ValueType::F32 => F32((global.bits % (1u64 << 32)) as u32),
+            });
         }
         Ok(Instance {
             module: self,

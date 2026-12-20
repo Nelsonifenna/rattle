@@ -11,7 +11,7 @@ from Rattle.wasm.types use
     I32RemU, I32Shl, I32ShrU, I32Sub, I32WrapI64, I32Xor, I64, I64Add, I64And, I64Clz, I64Const,
     I64Ctz, I64DivU, I64Eq, I64Eqz, I64ExtendI32S, I64ExtendI32U, I64GeU, I64GtU, I64LeU, I64LtU,
     I64Mul, I64Ne, I64Or, I64RemU, I64Shl, I64ShrU, I64Sub, I64Xor, If, Instruction, Load, LocalGet,
-    LocalSet, LocalTee, Loop, Memory, MemoryCopy, MemoryFill, MemoryGrow, MemorySize, Op, Return,
+    Limits, LocalSet, LocalTee, Loop, Memory, MemoryCopy, MemoryFill, MemoryGrow, MemorySize, Op, Return,
     Select, Signature, Store, Target, Unreachable, ValueType
 from RattleWasm.Binary use Signed32, Signed64, Unsigned, Unsigned64
 from RattleWasm.Module use Vector
@@ -243,3 +243,25 @@ pub data CodeItem : List ℕ → Body → List ℕ → Type 0 where
       → body.locals ≡ parameters ++ declared
       → Ops middle (ops body.code) []
       → CodeItem bytes body (drop size after)
+
+pub data OneMemory : List ℕ → Limits → List ℕ → Type 0 where
+  unbounded : {minimum : ℕ} {bytes limits rest : List ℕ}
+      → Unsigned 5 bytes 1 (0 ∷ limits)
+      → Unsigned 5 limits minimum rest
+      → minimum ≤ 65536
+      → OneMemory bytes (record { minimum = minimum; maximum = 65536 }) rest
+  bounded : {minimum maximum : ℕ} {bytes limits middle rest : List ℕ}
+      → Unsigned 5 bytes 1 (1 ∷ limits)
+      → Unsigned 5 limits minimum middle
+      → Unsigned 5 middle maximum rest
+      → minimum ≤ maximum
+      → maximum ≤ 65536
+      → OneMemory bytes (record { minimum = minimum; maximum = maximum }) rest
+
+pub data Constant : ValueType → List ℕ → ℕ → List ℕ → Type 0 where
+  i32-constant : {number : ℕ} {bytes rest : List ℕ}
+      → Signed32 5 bytes number (11 ∷ rest)
+      → Constant I32 (65 ∷ bytes) number rest
+  i64-constant : {number : ℕ} {bytes rest : List ℕ}
+      → Signed64 10 bytes number (11 ∷ rest)
+      → Constant I64 (66 ∷ bytes) number rest

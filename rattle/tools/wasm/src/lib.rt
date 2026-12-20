@@ -176,7 +176,8 @@ struct Limits {
 #[derive(Clone, Copy)]
 struct Global {
     mutable: bool,
-    initial: Value,
+    ty: ValueType,
+    bits: u64,
 }
 
 #[derive(Clone, Copy)]
@@ -478,7 +479,18 @@ impl<'a> Module<'a> {
         Ok(())
     }
 
-    fn read_memory(&mut self, section: &mut Reader<'a>) -> Result<(), Error> {
+    fn read_memory(&mut self, section: &mut Reader<'a>) -> Result<(), Error>
+        ensures {
+            elim result [
+              | Ok _ ↦ (Unsigned 5 section.old.bytes.now 0 section.new.bytes.now
+                    × (self.new.memory ≡ self.old.memory))
+                  ⊎ ((limits : types.Limits)
+                    × specs.OneMemory section.old.bytes.now limits section.new.bytes.now
+                    × (self.new.memory ≡ Some limits))
+              | Err _ ↦ ⊤
+            ]
+        }
+    {
         let offset = section.offset();
         match section.index()? {
             0 => return Ok(()),
@@ -520,8 +532,8 @@ impl<'a> Module<'a> {
                     offset,
                 }),
             };
-            let initial = section.initializer(ty)?;
-            self.globals.push(Global { mutable, initial });
+            let bits = section.initializer(ty)?;
+            self.globals.push(Global { mutable, ty, bits });
         }
         Ok(())
     }
@@ -547,12 +559,7 @@ impl<'a> Module<'a> {
                     offset,
                 });
             }
-            let Value::I32(address) = section.initializer(ValueType::I32)? else {
-                return Err(Error {
-                    kind: Kind::Invalid,
-                    offset,
-                });
-            };
+            let address = (section.initializer(ValueType::I32)? % (1u64 << 32)) as u32;
             let bytes = section.window()?.bytes;
             self.data.push(Segment { address, bytes });
         }

@@ -249,12 +249,12 @@ impl Stack {
             Op::GlobalGet(index) | Op::GlobalSet(index) => {
                 let global = module.globals.get(index).ok_or(self.error(Kind::Invalid))?;
                 if matches!(op, Op::GlobalGet(_)) {
-                    self.values.push(Some(global.initial.ty()));
+                    self.values.push(Some(global.ty));
                 } else {
                     if !global.mutable {
                         return Err(self.error(Kind::Invalid));
                     }
-                    self.pop(global.initial.ty())?;
+                    self.pop(global.ty)?;
                 }
             }
             Op::Load { ty, .. } => {
