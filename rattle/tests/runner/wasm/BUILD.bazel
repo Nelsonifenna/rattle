@@ -3,6 +3,7 @@
 
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
 load("//bazel:rules.bzl", "rattle_binary")
+load(":defs.bzl", "wasm_bodies")
 
 rattle_binary(
     name = "wasm_fixtures",
@@ -10,8 +11,13 @@ rattle_binary(
     logic = "//compiler:front_logic",
     proved = False,
     deps = [
+        "//compiler/backend/abi/layout",
+        "//compiler/backend/bodies:mir_library",
         "//compiler/backend/codegen/wasm64:wasm64_backend",
         "//compiler/base",
+        "//compiler/cli/header:file_header",
+        "//compiler/encoding",
+        "//compiler/limits",
         "//compiler/lemmas/goals:goal_lemmas",
         "//library/std",
     ],
@@ -28,6 +34,30 @@ sh_test(
     ],
     data = [
         "//bazel:run_tests.sh",
+        ":wasm_fixtures",
+        "@wasmtime//:wasmtime",
+    ],
+    tags = [
+        "runs_program",
+    ],
+)
+
+wasm_bodies(
+    name = "source_bodies",
+    crate = "//tests/runner/wasm/source:hello_wasm",
+)
+
+sh_test(
+    name = "wasm_source_test",
+    size = "small",
+    srcs = ["run_source.sh"],
+    args = [
+        "$(rootpath :source_bodies)",
+        "$(rootpath wasm_fixtures)",
+        "$(rootpath @wasmtime//:wasmtime)",
+    ],
+    data = [
+        ":source_bodies",
         ":wasm_fixtures",
         "@wasmtime//:wasmtime",
     ],

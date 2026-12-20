@@ -8,8 +8,125 @@
 #![dialect(Rust)]
 
 use base::ItemId;
+use file_header::{Header, split_versions};
+use layout::Layouts;
+use limits::CompilationConfig;
+use mir_library::{Bodies, Library};
+use wasm64_backend::abi::{self, Passing, Signature, TyInfo, ValueKind};
 use wasm64_backend::runtime;
-use wasm64_backend::{link_with_host, CallSite, FunctionObject, Import, Object, ValType};
+use wasm64_backend::{
+    compile_object, link_with_host, CallSite, Entry, FunctionObject, Import, Object, ValType,
+};
+
+
+fn empty_signature() -> Signature {
+    Signature {
+        mir_params: Vec::new(),
+        param_wasms: Vec::new(),
+        result_info: TyInfo {
+            kind: ValueKind::Unit,
+            size: 0,
+            align: 1,
+            shape: None,
+        },
+        result_passing: Passing::Nothing,
+        hidden_result: false,
+        wasm_params: Vec::new(),
+        wasm_results: Vec::new(),
+    }
+}
+
+fn compile_source(path: &str, crate_name: &str, output: &str) {
+    let default_limits = CompilationConfig::default();
+    let mut file = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(_) => panic!("the bodies file is readable"),
+    };
+    if let Some(len) = mir_library::without_directory(&file) {
+        file.truncate(len);
+    }
+    let start = {
+        let Some((_header, rest)) = Header::split(&file) else {
+            panic!("the bodies file has a header");
+        };
+        let Some((_versions, rest)) = split_versions(rest) else {
+            panic!("the bodies file has versions");
+        };
+        let encoded = encoding::to_bytes(&default_limits);
+        let Some((limits_bytes, rest)) = rest.split_at_checked(encoded.len()) else {
+            panic!("the bodies file has limits");
+        };
+        let Ok(limits) = encoding::from_bytes::<CompilationConfig>(limits_bytes) else {
+            panic!("the bodies file limits decode");
+        };
+        (file.len() - rest.len(), limits)
+    };
+    let (start, limits) = start;
+    let Ok(bodies) = encoding::from_bytes::<Bodies>(&file[start..]) else {
+        panic!("the bodies file decodes");
+    };
+    let main = ItemId::root(crate_name).child("main");
+    let program = Bodies::program(vec![bodies], vec![main]).expect("the item ids are unique");
+    let crates = [program];
+    let library = Library::new(&crates, limits);
+    let items = library.declarations().items();
+
+    let mut signatures: Vec<(ItemId, Signature)> = Vec::new();
+    for defined in crates[0].functions() {
+        let Some(source) = &defined.source else {
+            continue;
+        };
+        let function = source.function.get();
+        let mut borrowed = items;
+        let Ok(layouts) = Layouts::new(&function.generics, &mut borrowed) else {
+            panic!("the function's types have no layout");
+        };
+        let Ok(signature) = abi::signature(&function, &layouts) else {
+            panic!("the function has no wasm signature");
+        };
+        signatures.push((defined.id, signature));
+    }
+
+    let mut objects: Vec<Object> = Vec::new();
+    for defined in crates[0].functions() {
+        let Some(source) = &defined.source else {
+            continue;
+        };
+        let function = source.function.get();
+        let mut borrowed = items;
+        let Ok(layouts) = Layouts::new(&function.generics, &mut borrowed) else {
+            panic!("the function's types have no layout");
+        };
+        // Each function is one object; its declarations name every other defined function plus
+        // the runtime traps, which the linker resolves to their defining object.
+        let mut declarations: Vec<(ItemId, Signature)> = Vec::new();
+        for i in 0..signatures.len() {
+            if signatures[i].0 == defined.id {
+                continue;
+            }
+            declarations.push((signatures[i].0, abi::clone_signature(&signatures[i].1)));
+        }
+        declarations.push((runtime::panic_id(), empty_signature()));
+        declarations.push((runtime::overflow_id(), empty_signature()));
+        let entry = Entry {
+            id: defined.id,
+            function: &function,
+            layouts: &layouts,
+        };
+        let one = [entry];
+        let Ok(object) = compile_object(&one, &declarations) else {
+            panic!("the wasm64 backend refused a function");
+        };
+        objects.push(object);
+    }
+
+    objects.push(runtime::object(main));
+    let host = runtime::host_imports();
+    let exports = [runtime::start_export()];
+    let bytes = link_with_host(&objects, &host, &exports, runtime::options())
+        .expect("the program's objects link");
+    std::fs::write(output, bytes.as_slice()).expect("the module is written");
+}
 
 fn main_id() -> ItemId {
     ItemId::root("main")
@@ -122,4 +239,8 @@ fn main() {
     write(&folder, "overflow", trapping(runtime::overflow_id()));
     write(&folder, "divide", dividing());
     write(&folder, "stack", recursive());
+    if let Some(path) = std::env::args().nth(2) {
+        let name = std::env::args().nth(3).expect("usage: wasm_fixtures FOLDER [BODIES CRATE]");
+        compile_source(&path, &name, &format!("{folder}/source.wasm"));
+    }
 }

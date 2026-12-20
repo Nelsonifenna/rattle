@@ -1,0 +1,23 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//! A source program whose MIR the wasm64 backend compiles and wasmtime runs.
+
+fn add(left: i64, right: i64) -> i64 {
+    left + right
+}
+
+fn sum_to(limit: i64) -> i64 {
+    let mut total = 0i64;
+    let mut next = 0i64;
+    while next < limit {
+        total += next;
+        next += 1;
+    }
+    total
+}
+
+pub fn main() -> u8 {
+    add(sum_to(8), 14) as u8
+}
+
