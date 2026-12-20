@@ -4,7 +4,16 @@
 #![targets("wasm-js")]
 
 #[lang = "prelude"]
-pub mod prelude {}
+pub mod prelude {
+    pub use crate::{Clone, Copy};
+
+    pub type Vec<T> = &'static mut [T];
+}
+
+#[lang = "clone"]
+pub trait Clone {
+    fn clone(&self) -> Self;
+}
 
 #[lang = "copy"]
 pub trait Copy {}
@@ -47,7 +56,7 @@ impl<T> Drop for MutSlice<'_, T> {
     fn drop(&mut self);
 }
 
-impl RefSlice<'_, u8> {
+impl<T> RefSlice<'_, T> {
     pub fn len(self) -> usize {
         self.len
     }
@@ -57,9 +66,137 @@ impl RefSlice<'_, u8> {
     }
 }
 
+impl<'a, T> RefSlice<'a, T> {
+    pub fn as_slice(self) -> &'a [T] {
+        self
+    }
+
+    pub fn split_at(self, at: usize) -> (&'a [T], &'a [T]) {
+        let len = self.len - at;
+        let rest = unsafe { element(self.start, at) };
+        (
+            RefSlice {
+                start: self.start,
+                len: at,
+            },
+            RefSlice { start: rest, len },
+        )
+    }
+}
+
+impl<'a, T> MutSlice<'a, T> {
+    pub fn as_mut_slice(self) -> &'a mut [T] {
+        self
+    }
+
+    pub fn split_at_mut(self, at: usize) -> (&'a mut [T], &'a mut [T]) {
+        let MutSlice { start, len } = self;
+        let len = len - at;
+        let rest = unsafe { element(start, at) };
+        (MutSlice { start, len: at }, MutSlice { start: rest, len })
+    }
+}
+
+#[intrinsic = "wrapping_add"]
+fn wrapping_add<T>(left: T, right: T) -> T;
+
+#[intrinsic = "wrapping_sub"]
+fn wrapping_sub<T>(left: T, right: T) -> T;
+
+#[intrinsic = "wrapping_mul"]
+fn wrapping_mul<T>(left: T, right: T) -> T;
+
+#[intrinsic = "leading_zeros"]
+fn leading_zeros<T>(value: T) -> T;
+
+impl u32 {
+    pub const MAX: u32 = 0xffff_ffff;
+
+    pub fn min(self, other: u32) -> u32 {
+        if self < other { self } else { other }
+    }
+
+    pub fn wrapping_mul(self, other: u32) -> u32 {
+        wrapping_mul(self, other)
+    }
+
+    pub fn wrapping_sub(self, other: u32) -> u32 {
+        wrapping_sub(self, other)
+    }
+}
+
+impl u64 {
+    pub fn wrapping_mul(self, other: u64) -> u64 {
+        wrapping_mul(self, other)
+    }
+
+    pub fn wrapping_add(self, other: u64) -> u64 {
+        wrapping_add(self, other)
+    }
+}
+
 impl usize {
+    pub fn saturating_sub(self, other: usize) -> usize {
+        self - self.min(other)
+    }
+
     pub fn min(self, other: usize) -> usize {
         if self < other { self } else { other }
+    }
+
+    pub fn max(self, other: usize) -> usize {
+        if self > other { self } else { other }
+    }
+
+    pub fn wrapping_add(self, other: usize) -> usize {
+        wrapping_add(self, other)
+    }
+
+    pub fn wrapping_sub(self, other: usize) -> usize {
+        wrapping_sub(self, other)
+    }
+
+    pub fn leading_zeros(self) -> usize {
+        leading_zeros(self)
+    }
+}
+
+#[intrinsic = "map_pages"]
+unsafe fn map_pages(size: usize) -> *mut u8;
+
+#[intrinsic = "addr"]
+fn addr<T>(pointer: *const T) -> usize;
+
+#[intrinsic = "with_addr"]
+fn with_addr<T>(pointer: *const T, address: usize) -> *mut T;
+
+#[intrinsic = "size_of"]
+fn size_of<T>() -> usize;
+
+unsafe fn element<T>(start: NonNull<T>, index: usize) -> NonNull<T> {
+    let pointer: *const T = unsafe { retype(start) };
+    let address = addr(pointer) + index * size_of::<T>();
+    unsafe { retype(with_addr(pointer, address)) }
+}
+
+pub unsafe trait Zero {}
+
+unsafe impl Zero for u8 {}
+
+unsafe impl Zero for u16 {}
+
+unsafe impl Zero for u32 {}
+
+pub fn zeros<'a, T: Zero>(len: usize) -> &'a mut [T] {
+    let bytes = len * size_of::<T>();
+    let size = ((bytes + 65535) / 65536).max(1) * 65536;
+    let block = unsafe { map_pages(size) };
+    if addr(block) == 0 {
+        abort();
+    }
+    MutSlice {
+        start: unsafe { retype(block) },
+        len,
     }
 }
 
@@ -101,6 +238,14 @@ fn abort() -> !;
 unsafe fn copy_bytes<T>(target: *mut T, source: *const T, bytes: usize);
 
 impl MutSlice<'_, u8> {
+    pub fn fill(self, byte: u8) {
+        let mut i = 0;
+        while i < self.len() {
+            self[i] = byte;
+            i += 1;
+        }
+    }
+
     pub fn copy_from_slice(self, source: &[u8]) {
         let MutSlice { start, len } = self;
         if len != source.len {

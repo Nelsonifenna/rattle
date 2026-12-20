@@ -115,12 +115,13 @@ pub(crate) struct Given {
 
 impl Session {
     pub fn for_target(
+        mode: Mode,
         target: BuildTarget,
         name: &str,
         limits: CompilationConfig,
         effort: EffortConfig,
     ) -> Self {
-        let mut session = Session::new(Mode::OneShot, name, limits, effort, Vec::new(), &[]);
+        let mut session = Session::new(mode, name, limits, effort, Vec::new(), &[]);
         session.passes.scope.target = target;
         session
     }

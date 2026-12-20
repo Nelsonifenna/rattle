@@ -6,11 +6,13 @@
 mod memory;
 
 use base::ItemId;
+use cli::arguments::Arguments;
+use cli::disk;
 use codegen::{Named, Unit};
 use driver::Session;
 use mir::{
-    Arm, BinaryOp, Body, BulkOp, Entry, Function, FunctionRef, IntTy, List, Mode, Operand,
-    PackedDeclaration, PackedFunction, Rvalue, Statement, Term, Ty, UnaryOp, Walk,
+    Arm, BinaryOp, Body, BulkOp, Entry, Function, FunctionRef, GenericArg, IntTy, Intrinsic, List,
+    Mode, Operand, PackedDeclaration, PackedFunction, Rvalue, Statement, Term, Ty, UnaryOp, Walk,
 };
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -58,7 +60,7 @@ pub fn source(session: &Session, name: &str, units: Vec<Arc<Unit>>) -> Source {
 }
 
 #[never_panics]
-fn exported(sources: &[Source], name: &str) -> Result<ItemId, String> {
+fn exported(sources: &[&Source], name: &str) -> Result<ItemId, String> {
     let mut found = None;
     for source in sources {
         for (candidate, id) in &source.public {
@@ -73,29 +75,51 @@ fn exported(sources: &[Source], name: &str) -> Result<ItemId, String> {
     found.ok_or_else(|| format!("error: no public root function named `{name}` for Wasm export"))
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Argument {
+    Type(Ty),
+    Const(u64),
+    Impl(ItemId),
+}
+
+type Instance = (ItemId, Vec<Argument>);
+
 #[derive(Drop)]
 struct Reachable {
-    numbers: HashMap<ItemId, usize>,
-    order: Vec<ItemId>,
-    entries: HashMap<usize, Vec<u8>>,
+    numbers: HashMap<Instance, usize>,
+    order: Vec<Instance>,
+    entries: Vec<(usize, Vec<(usize, bool)>)>,
     memory: bool,
+    heap: bool,
 }
 
 impl Reachable {
     #[never_panics]
-    fn include(&mut self, id: ItemId) -> usize {
+    fn include(&mut self, id: Instance) -> usize {
         if let Some(&index) = self.numbers.get(&id) {
             return index;
         }
         let index = self.order.len();
-        self.order.push(id);
+        self.order.push(id.clone());
         self.numbers.insert(id, index);
         index
     }
 }
 
 #[never_panics]
-pub fn emit(sources: &[Source], names: &[&str]) -> Result<Vec<u8>, String> {
+#[unconfined]
+pub fn write(sources: &[&Source], arguments: &Arguments<'_>) -> Result<(), String> {
+    let bytes = emit(sources, &arguments.wasm_exports)?;
+    if let Err(error) = disk::write(arguments.output, &bytes).and_then(|()| super::note_unproved())
+    {
+        disk::remove_old(arguments.output)?;
+        return Err(error);
+    }
+    Ok(())
+}
+
+#[never_panics]
+fn emit(sources: &[&Source], names: &[&str]) -> Result<Vec<u8>, String> {
     let mut functions: HashMap<ItemId, &Named<PackedFunction>> = HashMap::new();
     let mut declarations = HashMap::new();
     let mut forbidden = HashSet::new();
@@ -124,11 +148,12 @@ pub fn emit(sources: &[Source], names: &[&str]) -> Result<Vec<u8>, String> {
     let mut next = Reachable {
         numbers: HashMap::new(),
         order: Vec::new(),
-        entries: HashMap::new(),
+        entries: Vec::new(),
         memory: false,
+        heap: false,
     };
     for &name in names {
-        let id = exported(sources, name)?;
+        let id = (exported(sources, name)?, Vec::new());
         if next.numbers.contains_key(&id) {
             return Err(format!("error: duplicate Wasm export `{name}`"));
         }
@@ -137,7 +162,7 @@ pub fn emit(sources: &[Source], names: &[&str]) -> Result<Vec<u8>, String> {
 
     let (mut signatures, mut indices, mut code) = (Vec::new(), Vec::new(), Vec::new());
     let mut index = 0usize;
-    while let Some(&id) = next.order.get(index) {
+    while let Some((id, arguments)) = next.order.get(index).cloned() {
         let Some(function) = functions.get(&id) else {
             return Err(String::from("error: Wasm export reaches a foreign or missing function"));
         };
@@ -147,13 +172,10 @@ pub fn emit(sources: &[Source], names: &[&str]) -> Result<Vec<u8>, String> {
         }
         let body = encode(
             function.item().get(),
+            arguments,
             &lang,
             &declarations,
-            if index < names.len() {
-                Some(index)
-            } else {
-                None
-            },
+            index < names.len(),
             &mut signatures,
             &mut next,
         )
@@ -168,10 +190,14 @@ pub fn emit(sources: &[Source], names: &[&str]) -> Result<Vec<u8>, String> {
     for (body, name) in names.iter().enumerate() {
         bytes(&mut exports, name.as_bytes())?;
         exports.push(0);
-        if let Some(entry) = next.entries.get(&body) {
+        let Some((parameters, buffers)) = next.entries.get(body) else {
+            return Err(String::from("missing Wasm entry"));
+        };
+        if next.heap || !buffers.is_empty() {
+            let entry = memory::entry(body, *parameters, buffers, next.heap)?;
             unsigned(&mut exports, index)?;
             unsigned(&mut indices, body)?;
-            bytes(&mut code, entry)?;
+            bytes(&mut code, &entry)?;
             index = index.saturating_add(1);
         } else {
             unsigned(&mut exports, body)?;
@@ -184,7 +210,7 @@ pub fn emit(sources: &[Source], names: &[&str]) -> Result<Vec<u8>, String> {
                 "error: Wasm function export `memory` conflicts with linear memory",
             ));
         }
-        memory::declare(&mut module, &mut exports)?;
+        memory::declare(&mut module, &mut exports, next.heap)?;
     }
     section(
         &mut module,
@@ -238,7 +264,7 @@ fn integer(ty: Ty) -> bool {
 #[never_panics]
 fn scalar(ty: Ty) -> bool {
     integer(ty)
-        || matches!(ty, Ty::Bool | Ty::Unit | Ty::NonNull | Ty::RawPointer | Ty::Int(IntTy::U8 | IntTy::U64))
+        || matches!(ty, Ty::Bool | Ty::Unit | Ty::NonNull | Ty::RawPointer | Ty::Int(IntTy::U8 | IntTy::U16 | IntTy::U64))
 }
 
 #[never_panics]
@@ -258,6 +284,29 @@ struct Types<'a> {
 }
 
 impl<'a> Types<'a> {
+    #[never_panics]
+    fn resolve(&self, ty: Ty) -> Ty {
+        if let Ty::Term(index) = ty {
+            if let Some(Term::Type(concrete)) = self.terms.get(index as usize) {
+                return *concrete;
+            }
+        }
+        ty
+    }
+
+    #[never_panics]
+    fn argument(&self, arg: GenericArg) -> Option<Argument> {
+        let GenericArg::Known(index) = arg else {
+            return None;
+        };
+        match self.terms.get(index as usize)? {
+            Term::Type(ty) if scalar(*ty) => Some(Argument::Type(*ty)),
+            Term::Const(value) => Some(Argument::Const(*value)),
+            Term::Impl(id, args) if args.len() == 0 => Some(Argument::Impl(*id)),
+            _ => None,
+        }
+    }
+
     #[never_panics]
     fn number(&self, index: u32) -> Option<u32> {
         match self.terms.get(index as usize)? {
@@ -281,7 +330,7 @@ impl<'a> Types<'a> {
     }
 
     #[never_panics]
-    fn slice(&self, ty: Ty) -> Option<bool> {
+    fn slice(&self, ty: Ty) -> Option<(bool, IntTy)> {
         let Ty::Term(index) = ty else {
             return None;
         };
@@ -289,25 +338,36 @@ impl<'a> Types<'a> {
             return None;
         };
         let element = args.clone().next()?;
-        if args.len() != 1
-            || !matches!(self.terms.get(element as usize), Some(Term::Type(Ty::Int(IntTy::U8))))
-        {
+        let Term::Type(Ty::Int(width)) = self.terms.get(element as usize)? else {
+            return None;
+        };
+        if args.len() != 1 || !matches!(*width, IntTy::U8 | IntTy::U16 | IntTy::U32) {
             return None;
         }
         match self.lang.get(id) {
-            Some(LangItem::RefSlice) => Some(false),
-            Some(LangItem::MutSlice) => Some(true),
+            Some(LangItem::RefSlice) => Some((false, *width)),
+            Some(LangItem::MutSlice) => Some((true, *width)),
             _ => None,
         }
     }
 
     #[never_panics]
-    fn fields(&self, ty: Ty) -> Option<Vec<Ty>> {
+    fn words(&self, ty: Ty) -> Option<Vec<Ty>> {
         if scalar(ty) {
             return Some(vec![ty]);
         }
-        if self.slice(ty).is_some() {
-            return Some(vec![Ty::NonNull, Ty::Usize]);
+        let mut words = Vec::new();
+        for (_, field) in memory::record(self, ty)?.fields {
+            words.extend_from_slice(&field);
+        }
+        Some(words)
+    }
+
+    #[never_panics]
+    fn fields(&self, ty: Ty) -> Option<Vec<Vec<Ty>>> {
+        let ty = self.resolve(ty);
+        if scalar(ty) {
+            return Some(vec![vec![ty]]);
         }
         let Ty::Term(index) = ty else {
             return None;
@@ -320,24 +380,22 @@ impl<'a> Types<'a> {
             if args.len() == 1
                 && matches!(self.terms.get(index as usize), Some(Term::Type(Ty::Usize)))
             {
-                return Some(vec![Ty::Usize, Ty::Usize]);
+                return Some(vec![vec![Ty::Usize], vec![Ty::Usize]]);
             }
             return None;
         }
         if *id != statements::tuple_id(args.len())
             && !matches!(self.lang.get(id), Some(LangItem::RangeFrom))
         {
-            return None;
+            let mut fields = Vec::new();
+            for (_, field) in memory::record(self, ty)?.fields {
+                fields.push(field);
+            }
+            return Some(fields);
         }
         let mut fields = Vec::new();
         for index in args.clone() {
-            let Term::Type(field) = self.terms.get(index as usize)? else {
-                return None;
-            };
-            if !scalar(*field) {
-                return None;
-            }
-            fields.push(*field);
+            fields.push(self.words(self.resolve(Ty::Term(index)))?);
         }
         Some(fields)
     }
@@ -480,17 +538,31 @@ impl<'a> Switch<'a> {
 #[never_panics]
 fn encode<'a>(
     function: Function<'a>,
+    arguments: Vec<Argument>,
     lang: &'a HashMap<ItemId, LangItem>,
     declarations: &'a HashMap<ItemId, &'a PackedDeclaration>,
-    exported: Option<usize>,
+    exported: bool,
     signatures: &mut Vec<u8>,
     next: &mut Reachable,
 ) -> Result<Vec<u8>, String> {
-    if function.generics.parameter_count != 0 || !matches!(function.entry, Entry::Start) {
-        return Err(String::from("only non-generic functions with a normal entry are supported"));
+    if function.generics.parameter_count as usize != arguments.len()
+        || !matches!(function.entry, Entry::Start)
+    {
+        return Err(String::from("expected a fully specialized function with a normal entry"));
+    }
+    let mut terms = Vec::new();
+    for argument in arguments {
+        terms.push(match argument {
+            Argument::Type(ty) => Term::Type(ty),
+            Argument::Const(n) => Term::Const(n),
+            Argument::Impl(id) => Term::Impl(id, List::empty()),
+        });
+    }
+    for term in function.generics.terms {
+        terms.push(term);
     }
     let types = Types {
-        terms: function.generics.terms.collect(),
+        terms,
         lang,
         declarations,
     };
@@ -500,8 +572,8 @@ fn encode<'a>(
     let mut local_types = Vec::new();
     for ty in function.parameters {
         let start = parameters.len();
-        if exported.is_some() && !integer(ty) {
-            let Some(mutable) = types.slice(ty) else {
+        if exported && !integer(ty) {
+            let Some((mutable, IntTy::U8)) = types.slice(ty) else {
                 return Err(format!("unsupported parameter {ty:?}"));
             };
             buffers.push((start, mutable));
@@ -511,32 +583,39 @@ fn encode<'a>(
             return Err(format!("unsupported parameter {ty:?}"));
         };
         for field in fields {
-            parameters.push(wasm_type(field));
+            for word in field {
+                parameters.push(wasm_type(word));
+            }
         }
         indices.push(Some((start, parameters.len())));
-        local_types.push(ty);
+        local_types.push(types.resolve(ty));
     }
     signatures.push(0x60);
     bytes(signatures, &parameters)?;
-    if exported.is_some() && !integer(function.result) {
+    if exported && !integer(function.result) {
         return Err(format!("unsupported result {:?}", function.result));
     }
     let Some(results) = types.fields(function.result) else {
         return Err(format!("unsupported result {:?}", function.result));
     };
-    unsigned(signatures, results.len())?;
+    let mut returns = Vec::new();
     for field in results {
-        signatures.push(wasm_type(field));
+        for word in field {
+            returns.push(wasm_type(word));
+        }
     }
+    bytes(signatures, &returns)?;
     let mut initialized = vec![true; indices.len()];
     let mut variables = Vec::new();
     for ty in function.variables {
-        local_types.push(ty);
+        local_types.push(types.resolve(ty));
         initialized.push(false);
         if let Some(fields) = types.fields(ty) {
             let start = parameters.len().saturating_add(variables.len());
             for field in fields {
-                variables.push(wasm_type(field));
+                for word in field {
+                    variables.push(wasm_type(word));
+                }
             }
             indices.push(Some((start, parameters.len().saturating_add(variables.len()))));
         } else {
@@ -567,11 +646,8 @@ fn encode<'a>(
     }
     unsigned(&mut out, count)?;
     out.append(&mut runs);
-    if let Some(index) = exported {
-        if !buffers.is_empty() {
-            next.entries
-                .insert(index, memory::entry(index, parameters.len(), &buffers)?);
-        }
+    if exported {
+        next.entries.push((parameters.len(), buffers));
     }
     let mut walk = Walk::new(function.body);
     let mut destinations = Vec::new();
@@ -671,17 +747,32 @@ fn encode<'a>(
                 memory::address(&mut out, &types, &locals, place)?;
                 locals.assign(&mut out, local)?;
             }
-            Statement::Assign(local, value) => {
-                expression(&mut out, value, &locals, scratch)?;
+            Statement::Assign(local, Rvalue::Intrinsic(Intrinsic::MapPages, mut args)) => {
+                next.memory = true;
+                next.heap = true;
+                let Some(size) = args.next() else {
+                    return Err(String::from("missing allocation size"));
+                };
+                memory::allocate(&mut out, &locals, size, selector)?;
                 locals.assign(&mut out, local)?;
             }
-            Statement::Call(local, FunctionRef::Function(id, terms), arguments)
-                if terms.len() == 0 => {
+            Statement::Assign(local, value) => {
+                expression(&mut out, value, &types, &locals, scratch)?;
+                locals.assign(&mut out, local)?;
+            }
+            Statement::Call(local, FunctionRef::Function(id, terms), arguments) => {
+                let mut specialization = Vec::new();
+                for term in terms {
+                    let Some(argument) = types.argument(term) else {
+                        return Err(format!("unsupported generic argument {term:?}"));
+                    };
+                    specialization.push(argument);
+                }
                 for argument in arguments {
                     operand(&mut out, &locals, argument)?;
                 }
                 out.push(0x10);
-                unsigned(&mut out, next.include(id))?;
+                unsigned(&mut out, next.include((id, specialization)))?;
                 locals.assign(&mut out, local)?;
             }
             Statement::Cond(condition, yes, no) => {
@@ -754,7 +845,7 @@ fn encode<'a>(
                 out.push(0);
                 locals.initialized = None;
             }
-            Statement::Call(..) => return Err(String::from("indirect or generic call")),
+            Statement::Call(..) => return Err(String::from("indirect or trait method call")),
             _ => return Err(String::from("unsupported control flow or statement")),
         }
     }
@@ -859,6 +950,9 @@ fn wide(
         }
         BinaryOp::Div(Mode::Strict) => out.push(0x80),
         BinaryOp::Rem(Mode::Strict) => out.push(0x82),
+        BinaryOp::Add(Mode::Wrapping) => out.push(0x7c),
+        BinaryOp::Mul(Mode::Wrapping) => out.push(0x7e),
+        BinaryOp::Gt => out.push(0x56),
         _ => return Err(format!("unsupported u64 operation {op:?}")),
     }
     Ok(())
@@ -868,11 +962,34 @@ fn wide(
 fn expression(
     out: &mut Vec<u8>,
     value: Rvalue<'_>,
+    types: &Types<'_>,
     locals: &Locals,
     scratch: usize,
 ) -> Result<(), String> {
     match value {
         Rvalue::Operand(it) => operand(out, locals, it)?,
+        Rvalue::SizeOf(ty) => {
+            let size = match types.resolve(ty) {
+                Ty::Int(IntTy::U8) | Ty::Bool => 1,
+                Ty::Int(IntTy::U16) => 2,
+                Ty::Int(IntTy::U64) => 8,
+                ty if integer(ty) => 4,
+                _ => return Err(format!("unsupported size of {ty:?}")),
+            };
+            constant(out, size);
+        }
+        Rvalue::Intrinsic(Intrinsic::Addr, mut args) => {
+            let Some(pointer) = args.next() else {
+                return Err(String::from("missing pointer"));
+            };
+            operand(out, locals, pointer)?;
+        }
+        Rvalue::Intrinsic(Intrinsic::WithAddr, mut args) => {
+            let Some(address) = args.nth(1) else {
+                return Err(String::from("missing address"));
+            };
+            operand(out, locals, address)?;
+        }
         Rvalue::Construct(_, 0, fields) => {
             for field in fields {
                 operand(out, locals, field)?;
@@ -880,16 +997,31 @@ fn expression(
         }
         Rvalue::Extract(Operand::Copy(local), 0, field) => {
             let (start, end) = locals.read(local)?;
-            let index = start.saturating_add(field as usize);
-            if index >= end {
-                return Err(format!("unsupported field {field} of local {local}"));
+            let Some(fields) = types.fields(locals.ty(Operand::Copy(local))?) else {
+                return Err(format!("unsupported aggregate local {local}"));
+            };
+            let mut index = start;
+            for words in fields.iter().take(field as usize) {
+                index = index.saturating_add(words.len());
             }
-            get(out, index)?;
+            let Some(words) = fields.get(field as usize) else {
+                return Err(format!("unsupported field {field} of local {local}"));
+            };
+            let limit = index.saturating_add(words.len());
+            if limit > end {
+                return Err(String::from("field exceeds local slots"));
+            }
+            for slot in index..limit {
+                get(out, slot)?;
+            }
         }
         Rvalue::Cast(from, to, it) => {
             operand(out, locals, it)?;
             match (from, to) {
-                (Ty::Int(IntTy::U8 | IntTy::U32) | Ty::Usize, Ty::Usize | Ty::Int(IntTy::U32)) => {}
+                (
+                    Ty::Int(IntTy::U8 | IntTy::U16 | IntTy::U32) | Ty::Usize,
+                    Ty::Usize | Ty::Int(IntTy::U32),
+                ) => {}
                 (Ty::Bool | Ty::Int(IntTy::U8 | IntTy::U32) | Ty::Usize, Ty::Int(IntTy::U64)) =>
                     out.push(0xad),
                 (Ty::Int(IntTy::U64), Ty::Usize | Ty::Int(IntTy::U32)) => {
@@ -898,11 +1030,16 @@ fn expression(
                     operand(out, locals, it)?;
                     out.push(0xa7);
                 }
-                (Ty::Usize | Ty::Int(IntTy::U32), Ty::Int(IntTy::U8 | IntTy::I32) | Ty::Isize) => {
+                (
+                    Ty::Usize | Ty::Int(IntTy::U32),
+                    Ty::Int(IntTy::U8 | IntTy::U16 | IntTy::I32) | Ty::Isize,
+                ) => {
                     constant(
                         out,
                         if to == Ty::Int(IntTy::U8) {
                             255
+                        } else if to == Ty::Int(IntTy::U16) {
+                            65535
                         } else {
                             i32::MAX as u32
                         },
@@ -925,21 +1062,38 @@ fn expression(
             operand(out, locals, it)?;
             out.extend_from_slice(&[0x41, 0x7f, 0x73]);
         }
-        Rvalue::Binary(BinaryOp::Shr(Mode::Strict), ty, left, Operand::Constant(_, amount))
-            if integer(ty) => {
-            if amount >= 32 {
-                out.push(0);
-            } else {
-                operand(out, locals, left)?;
-                constant(out, amount as u32);
-                out.push(if matches!(ty, Ty::Int(IntTy::I32) | Ty::Isize) {
-                    0x75
-                } else {
-                    0x76
-                });
-            }
+        Rvalue::Unary(UnaryOp::LeadingZeros, ty, it) if integer(ty) => {
+            operand(out, locals, it)?;
+            out.push(0x67);
         }
-        Rvalue::Binary(op, ty, left, right) if integer(ty) || matches!(ty, Ty::Bool) => {
+        Rvalue::Binary(
+            op @ (BinaryOp::Shr(Mode::Strict) | BinaryOp::Shl(Mode::Strict)),
+            ty,
+            left,
+            right,
+        ) if integer(ty) => {
+            if !integer(locals.ty(right)?) {
+                return Err(String::from("unsupported shift amount type"));
+            }
+            operand(out, locals, right)?;
+            constant(out, 32);
+            out.push(0x4f);
+            trap_if(out);
+            operand(out, locals, left)?;
+            operand(out, locals, right)?;
+            out.push(if matches!(op, BinaryOp::Shl(_)) {
+                0x74
+            } else if matches!(ty, Ty::Int(IntTy::I32) | Ty::Isize) {
+                0x75
+            } else {
+                0x76
+            });
+        }
+        Rvalue::Binary(op, ty, left, right)
+            if integer(ty)
+                || matches!(ty, Ty::Bool)
+                || (matches!(ty, Ty::Int(IntTy::U8 | IntTy::U16))
+                    && matches!(op, BinaryOp::Eq | BinaryOp::Ne)) => {
             let signed = matches!(ty, Ty::Int(IntTy::I32) | Ty::Isize);
             let extend = if signed { 0xac } else { 0xad };
             let checked =
@@ -957,6 +1111,7 @@ fn expression(
                 BinaryOp::Sub(Mode::Wrapping) => 0x6b,
                 BinaryOp::Mul(Mode::Wrapping) => 0x6c,
                 BinaryOp::Div(Mode::Strict) => if signed { 0x6d } else { 0x6e },
+                BinaryOp::Rem(Mode::Strict) if ty == Ty::Usize => 0x70,
                 BinaryOp::BitAnd => 0x71,
                 BinaryOp::BitOr => 0x72,
                 BinaryOp::BitXor => 0x73,

@@ -5,7 +5,7 @@
 //! So an error there mustn't fail the session either.
 
 use super::crates::Crate;
-use super::kept::Kept;
+use super::kept::{Kept, Output};
 use crate::{bodies, config};
 use backend::Generator;
 use cli::arguments::Arguments;
@@ -35,7 +35,7 @@ pub fn objects(
         let Some(Some(kept)) = crates.get(it.position) else {
             continue;
         };
-        if let (Some(stem), Some(object)) = (it.built(), &kept.object) {
+        if let (Some(stem), Some(Output::Native(object))) = (it.built(), &kept.output) {
             let (exported, export) = Export::open(&format!("{stem}.rtg"), arguments.limits)?;
             exports.push(export);
             imported.extend(object.imports().iter().filter_map(|it| it.symbol().item()));

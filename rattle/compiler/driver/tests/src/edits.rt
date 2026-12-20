@@ -132,6 +132,7 @@ fn one_source_has_target_specific_field_orders() {
     let native = BuildTarget::X64Linux;
     for target in [native, BuildTarget::WasmJs, native] {
         let mut session = Session::for_target(
+            Mode::OneShot,
             target,
             "std",
             CompilationConfig::default(),
@@ -164,6 +165,7 @@ fn word_literals_must_fit_the_selected_target() {
     let both = "#![targets(\"x86_64-linux\", \"wasm-js\")]";
     for target in [BuildTarget::X64Linux, BuildTarget::WasmJs] {
         let mut session = Session::for_target(
+            Mode::OneShot,
             target,
             "std",
             CompilationConfig::default(),
@@ -206,8 +208,15 @@ fn named_and_isolated_constants_use_the_selected_width() {
         pub struct Block(pub [u8; width()]);
         pub fn same(block: Block) -> [u8; BYTES] { block.0 }";
     let native = BuildTarget::X64Linux;
-    for target in [native, BuildTarget::WasmJs, native] {
+    for (mode, target) in [
+        (Mode::OneShot, native),
+        (Mode::OneShot, BuildTarget::WasmJs),
+        (Mode::OneShot, native),
+        (Mode::Incremental, BuildTarget::WasmJs),
+        (Mode::Incremental, native),
+    ] {
         let mut session = Session::for_target(
+            mode,
             target,
             "std",
             CompilationConfig::default(),
@@ -253,6 +262,7 @@ fn discriminants_and_constant_arithmetic_fit_the_target() {
     let native = BuildTarget::X64Linux;
     for target in [native, BuildTarget::WasmJs, native] {
         let mut session = Session::for_target(
+            Mode::OneShot,
             target,
             "std",
             CompilationConfig::default(),
@@ -333,6 +343,7 @@ fn wasm_checking_refuses_native_inputs_and_unsupported_items() {
     let (mut files, pool) = (Memory::new(), Pool::new(1));
     let target = BuildTarget::WasmJs;
     let mut session = Session::for_target(
+        Mode::OneShot,
         target,
         "std",
         CompilationConfig::default(),
@@ -360,6 +371,7 @@ fn wasm_checking_refuses_native_inputs_and_unsupported_items() {
     session.set_interfaces(Vec::new());
     assert!(session.check(&pool).is_ok());
     let mut core = Session::for_target(
+        Mode::OneShot,
         target,
         "core",
         CompilationConfig::default(),

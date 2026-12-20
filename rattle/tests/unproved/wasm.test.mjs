@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
-import { inflateSync } from "node:zlib";
+import { constants, deflateSync, inflateSync } from "node:zlib";
 
 const compiler = resolve(process.env.RATTLE ?? "build/rattle");
 
@@ -42,6 +42,7 @@ pub fn square_next(n: u32) -> u32 {
 pub fn mask(n: i32) -> i32 { (n & 255) ^ 128 }
 pub fn signed(n: usize) -> i32 { n as i32 }
 pub fn shift(n: i32) -> i32 { n >> 8 }
+pub fn bit(n: i32) -> u32 { 1u32 << n }
 pub fn high_byte(n: u32) -> u32 { n >> 24 }
 pub fn quotient(a: i32, b: i32) -> i32 { a / b }
 pub fn unsigned_quotient(a: u32, b: u32) -> u32 { a / b }
@@ -166,10 +167,13 @@ pub fn nested_unsupported(x: u32) -> u32 { if x != 0 { unsupported(x) } else { 0
     assert.equal(limits.difference(100, 58), 42);
     assert.throws(() => limits.difference(0, 1), WebAssembly.RuntimeError);
     assert.equal(limits.mask(0x1aa), 42);
-    const { signed, shift, high_byte } = build(["signed", "shift", "high_byte"]);
+    const { signed, shift, bit, high_byte } = build(["signed", "shift", "bit", "high_byte"]);
     assert.equal(signed(0x7fffffff), 0x7fffffff);
     assert.throws(() => signed(0x80000000), WebAssembly.RuntimeError);
     assert.equal(shift(-257), -2);
+    assert.equal(bit(31) >>> 0, 0x80000000);
+    assert.throws(() => bit(-1), WebAssembly.RuntimeError);
+    assert.throws(() => bit(32), WebAssembly.RuntimeError);
     assert.equal(high_byte(0xff000000), 255);
     const { product, unsigned_product } = build(["product", "unsigned_product"]);
     assert.equal(product(-0x40000000, 2), -0x80000000);
@@ -246,6 +250,51 @@ pub fn nested_unsupported(x: u32) -> u32 { if x != 0 { unsupported(x) } else { 0
     assert.equal(build(["add"]).add(20, 22), 42);
 });
 
+test("Wasm sessions use their own exports, features and limits", (t) => {
+    const cwd = mkdtempSync(join(tmpdir(), "rattle-session-"));
+    t.after(() => rmSync(cwd, { recursive: true, force: true }));
+    writeFileSync(join(cwd, "core.rt"), `#![targets("wasm-js")]
+#[lang = "prelude"] pub mod prelude {}`);
+    writeFileSync(join(cwd, "app.rs"), `#![targets("wasm-js")]
+macro_rules! seven { () => { 7 }; }
+macro_rules! pick { () => { seven!() }; }
+#[cfg(feature = "alt")]
+pub fn value() -> usize { pick!() }
+#[cfg(not(feature = "alt"))]
+pub fn value() -> usize { 9 }
+pub fn other() -> usize { 10 }`);
+    const output = join(cwd, "module.wasm");
+    const alt = ["--feature", "app/alt"];
+    for (const [name, options, expected] of [
+        ["value", [], 9], ["value", alt, 7], ["other", alt, 10],
+        ["value", [...alt, "--max-macro-depth", "1"], null], ["value", [], 9],
+    ]) {
+        const args = ["build", "--unproved", "--target", "wasm-js", "--library-crates", "core",
+            "--crate-name", "app", "--output", output, "--wasm-export", name, ...options,
+            "core=core.rt", "app=app.rs,core"];
+        const fresh = spawnSync(compiler, args, { cwd, encoding: "utf8" });
+        assert.ifError(fresh.error);
+        assert.equal(fresh.status, expected === null ? 1 : 0, fresh.stderr);
+        const bytes = existsSync(output) ? readFileSync(output) : null;
+        const reused = spawnSync(compiler, [...args, "--incremental"], { cwd, encoding: "utf8", input: "\n" });
+        assert.ifError(reused.error);
+        assert.equal(reused.status, fresh.status, reused.stderr);
+        if (expected === null) {
+            assert.match(fresh.stderr, /--max-macro-depth/);
+            assert.equal(reused.stdout, "failed\nfailed\n");
+            assert.equal(reused.stderr, fresh.stderr.repeat(2) + "error: the last build failed\n");
+            assert.equal(bytes, null);
+            assert.equal(existsSync(output), false);
+        } else {
+            assert.equal(reused.stdout, "ok\nok\n");
+            assert.deepEqual(readFileSync(output), bytes);
+            const { exports } = new WebAssembly.Instance(new WebAssembly.Module(bytes));
+            assert.deepEqual(Object.keys(exports), [name]);
+            assert.equal(exports[name](), expected);
+        }
+    }
+});
+
 test("zlib compress_bound at stored block boundaries", (t) => {
     const cwd = mkdtempSync(join(tmpdir(), "rattle-zlib-"));
     t.after(() => rmSync(cwd, { recursive: true, force: true }));
@@ -274,16 +323,23 @@ const stackTop = 16 * 1024 * 1024;
 function buildWithMemory(cwd, source, names, dependencies = {}) {
     const output = join(cwd, "module.wasm");
     const core = resolve(import.meta.dirname, "../../examples/zlib/wasm/core.rt");
-    const result = spawnSync(compiler, [
+    const args = [
         "build", "--unproved", "--target", "wasm-js", "--library-crates", "core",
         "--crate-name", "app", "--output", output,
         ...names.flatMap(name => ["--wasm-export", name]),
         `core=${core}`, ...Object.entries(dependencies).map(([name, path]) => `${name}=${path}`),
         [`app=${source}`, "core", ...Object.keys(dependencies)].join(","),
-    ], { cwd, encoding: "utf8" });
+    ];
+    const result = spawnSync(compiler, args, { cwd, encoding: "utf8" });
     assert.ifError(result.error);
     assert.equal(result.status, 0, result.stderr);
-    const module = new WebAssembly.Module(readFileSync(output));
+    const bytes = readFileSync(output);
+    const rebuilt = spawnSync(compiler, [...args, "--incremental"], { cwd, encoding: "utf8", input: "\n" });
+    assert.ifError(rebuilt.error);
+    assert.equal(rebuilt.status, 0, rebuilt.stderr);
+    assert.equal(rebuilt.stdout, "ok\nok\n");
+    assert.deepEqual(readFileSync(output), bytes);
+    const module = new WebAssembly.Module(bytes);
     assert.deepEqual(WebAssembly.Module.imports(module), []);
     assert.deepEqual(WebAssembly.Module.exports(module), [
         ...names.map(name => ({ name, kind: "function" })),
@@ -391,21 +447,60 @@ test("Adler-32 on host buffers across block and memory boundaries", (t) => {
     }
 });
 
-test("level-0 zlib streams decode in Node across stored block boundaries", (t) => {
-    const cwd = mkdtempSync(join(tmpdir(), "rattle-stored-"));
+test("specialized tables start zeroed and reuse pages between calls", (t) => {
+    const cwd = mkdtempSync(join(tmpdir(), "rattle-tables-"));
+    t.after(() => rmSync(cwd, { recursive: true, force: true }));
+    writeFileSync(join(cwd, "app.rt"), `#![targets("wasm-js")]
+fn at<T>(data: &[T], i: usize) -> &T { &data[i] }
+fn width<const N: usize>() -> usize { N }
+pub fn reserve(n: usize) -> usize { core::zeros::<u8>(n).len() }
+pub fn tables(x: u32) -> u32 {
+    let first = core::zeros::<u16>(width::<2>());
+    let second = core::zeros::<u32>(width::<3>());
+    let old = *at(first, 1) as u32 | *at(second, 2);
+    first[1] = x as u16;
+    second[2] = 0x8000_0000;
+    (*at(first, 1) as u32 | *at(second, 2)) ^ old
+}
+pub fn read(bytes: &[u8]) -> u32 { bytes[0] as u32 }
+`);
+    const fresh = buildWithMemory(cwd, "app.rt", ["tables", "read", "reserve"]);
+    assert.throws(() => fresh().reserve(432 * 1024 * 1024 + 1), WebAssembly.RuntimeError);
+    const { memory, tables, read } = fresh();
+    assert.equal(tables(65535) >>> 0, 0x8000ffff);
+    const size = memory.buffer.byteLength;
+    for (const x of [0, 255, 256, 42]) {
+        assert.equal(tables(x) >>> 0, 0x80000000 + x);
+        assert.equal(memory.buffer.byteLength, size);
+    }
+    assert.throws(() => fresh().tables(65536), WebAssembly.RuntimeError);
+    const heap = 80 * 1024 * 1024;
+    new Uint8Array(memory.buffer)[heap - 1] = 37;
+    assert.equal(read(heap - 1, 1), 37);
+    assert.throws(() => read(heap, 1), WebAssembly.RuntimeError);
+});
+
+test("zlib levels 0–10 interoperate with Node and reuse one Wasm instance", (t) => {
+    const cwd = mkdtempSync(join(tmpdir(), "rattle-encode-"));
     t.after(() => rmSync(cwd, { recursive: true, force: true }));
     const root = resolve(import.meta.dirname, "../..");
     const source = join(root, "examples/zlib/wasm/encode.rt");
-    const fresh = buildWithMemory(cwd, source, ["compress", "compress_bound"], {
+    const fresh = buildWithMemory(cwd, source, ["compress", "compress_bound", "compress_level", "decompress"], {
         zip: join(root, "examples/zlib/zip/src/wasm.rt"),
         checksum: join(root, "third_party/adler2/checksum/src/wasm.rt,core"),
+        bytes: join(root, "examples/zlib/bytes/src/wasm.rt,core"),
         lean_blocks: join(root, "third_party/lean-zip/lean_blocks/src/wasm.rt,core"),
+        lean_matches: join(root, "third_party/lean-zip/lean_matches/src/wasm.rt,core,bytes,lean_blocks"),
+        lean_optimal: join(root, "third_party/lean-zip/lean_optimal/src/wasm.rt,core,bytes,lean_blocks"),
+        decode: join(root, "examples/zlib/wasm/decode.rt,core,checksum"),
     });
-    const { compress, compress_bound, memory } = fresh();
+    const { compress, compress_bound, compress_level, decompress, memory } = fresh();
     let seed = 42;
-    for (const n of [0, 1, 4096, 4097, 65534, 65535, 65536, 131070, 131071]) {
+    for (const n of [0, 1, 4096, 4097, 65534, 65535, 65536, 131070, 131071, 262145]) {
         const input = new Uint8Array(n);
-        if (n !== 4096) {
+        if (n === 262145) {
+            for (let i = 0; i < n; i++) input[i] = i % 237;
+        } else if (n !== 4096) {
             for (let i = 0; i < n; i++) {
                 seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
                 input[i] = seed >>> 24;
@@ -430,6 +525,57 @@ test("level-0 zlib streams decode in Node across stored block boundaries", (t) =
         const { buffer, engine } = inflateSync(stream, { info: true });
         assert.equal(engine.bytesWritten, written);
         assert.deepEqual(new Uint8Array(buffer), input);
+        const stored = stream.slice();
+        for (const level of [-1, 11, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]) {
+            const before = new Uint8Array(memory.buffer);
+            before.fill(0xa5, out - 1, out + cap + 1);
+            if (level < 0 || level > 10) {
+                assert.equal(compress_level(stackTop, n, out, cap, level), -2);
+                assert(before.subarray(out - 1, out + cap + 1).every(b => b === 0xa5));
+                continue;
+            }
+            assert.equal(compress_level(stackTop, n, out, cap - 1, level), -1);
+            assert(before.subarray(out - 1, out + cap + 1).every(b => b === 0xa5));
+            const length = compress_level(stackTop, n, out, cap, level);
+            assert(length > 0 && length <= cap);
+            const after = new Uint8Array(memory.buffer);
+            assert.deepEqual(after.subarray(stackTop, stackTop + n), input);
+            assert.equal(after[out - 1], 0xa5);
+            assert.equal(after[out + cap], 0xa5);
+            const encoded = after.subarray(out, out + length);
+            if (level === 0) assert.deepEqual(encoded, stored);
+            else if (n === 4096 || n === 262145) assert(length < n, `level ${level}, size ${n}`);
+            const decoded = inflateSync(encoded, { info: true });
+            assert.equal(decoded.engine.bytesWritten, length);
+            assert.deepEqual(new Uint8Array(decoded.buffer), input);
+            after.fill(0x5a, stackTop, out);
+            if (n > 0) assert.equal(decompress(out, length, stackTop, n - 1), -1);
+            assert.equal(decompress(out, length, stackTop, n), n);
+            assert.deepEqual(new Uint8Array(memory.buffer, stackTop, n), input);
+            assert.equal(new Uint8Array(memory.buffer)[out - 1], 0x5a);
+        }
     }
+    const plain = new TextEncoder().encode("Rattle encodes zlib streams.\n".repeat(4096));
+    const dst = stackTop + 2 * plain.length;
+    const decode = stream => {
+        new Uint8Array(memory.buffer, stackTop, stream.length).set(stream);
+        return decompress(stackTop, stream.length, dst, plain.length);
+    };
+    for (const [kind, settings] of [{ level: 0 }, { strategy: constants.Z_FIXED }, { level: 6 }].entries()) {
+        const valid = deflateSync(plain, settings);
+        assert.equal((valid[2] >> 1) & 3, kind);
+        const corrupt = Uint8Array.from(valid);
+        corrupt[corrupt.length - 1] ^= 1;
+        for (const bad of [valid.subarray(0, 1), valid.subarray(0, -1), corrupt, Buffer.concat([valid, Buffer.of(0)])]) {
+            assert.equal(decode(bad), -2);
+        }
+        assert.equal(decode(valid), plain.length);
+        assert.deepEqual(new Uint8Array(memory.buffer, dst, plain.length), plain);
+    }
+    for (const body of ["07", "010100000061", "0302", "fdff", "05008004"]) {
+        assert.equal(decode(Buffer.from(`7801${body}00000001`, "hex")), -2);
+    }
+    assert.throws(() => fresh().decompress(stackTop, 8, stackTop + 1, 1), WebAssembly.RuntimeError);
     assert.throws(() => fresh().compress(stackTop, 2, stackTop + 1, 13), WebAssembly.RuntimeError);
+    assert.throws(() => fresh().compress_level(stackTop, 2, stackTop + 1, 13, 6), WebAssembly.RuntimeError);
 });
