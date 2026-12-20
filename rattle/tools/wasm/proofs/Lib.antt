@@ -1,0 +1,120 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ◌*◌, ◌+◌, ◌-◌
+pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
+from Rattle.wasm.crate.needs use
+    execute-add_i32-returns-goal, execute-impl-Frame-branch-returns-clause-taken-goal,
+    execute-impl-Frame-branch-returns-then-base-len-2-clause-ready-goal,
+    execute-impl-Frame-branch-returns-then-base-len-3-clause-ready-goal,
+    execute-impl-Frame-branch-returns-then-base-len-clause-ready-goal, memory-store-returns-goal,
+    unsigned-returns-goal, unsigned-returns-then-byte-lt128-goal
+from RattleWasm.Binary use continued, terminal
+from RattleWasm.Control use deliver, leave, resolve, restart, restore, top
+from RattleWasm.Execution use plus
+from native.List use length, length-take_of_le, take, take-take
+from native.Nat use min-eq_left
+from std.List use ◌∷◌
+from std.Logic use inl, inr
+from std.Option use some
+from std.Path use ap, sym, ◌∙◌, ◌≡◌
+
+pub execute-add_i32-returns {𝓁} : execute-add_i32-returns-goal {𝓁}
+execute-add_i32-returns known rest stack =
+    plus (ap (λ value. some (value ∷ stack)) (sym known.wrapping_add.ensures.value))
+
+pub memory-store-returns {𝓁} : memory-store-returns-goal {𝓁}
+memory-store-returns known =
+    let old = known.args.bytes.old in
+    let address = known.args.address in
+    let end = address + known.len-2.result in
+    let prefix =
+      take-take address end old
+      ∙ ap (λ i. take i old) (min-eq_left {n = address} {m = end} omega) in
+    (grind_qf, grind_qf prefix)
+
+pub execute-impl-Frame-branch-returns-then-base-len-clause-ready {𝓁} :
+    execute-impl-Frame-branch-returns-then-base-len-clause-ready-goal {𝓁}
+execute-impl-Frame-branch-returns-then-base-len-clause-ready known ready =
+    let label = known.in-Repeat in
+    let (_, found) = rw known.in_ok-label.is at known.get-label.ensures.value in
+    let (target, _) = resolve known.args.self.old.labels known.args.depth _ ready.0 (
+      rw (known.deref.ensures.value, known.index.is, known.len-count.ensures.value, label.is) at
+        found) in
+    grind_qf (ready.1 _ label.base label.entry target)
+
+pub execute-impl-Frame-branch-returns-then-base-len-2-clause-ready {𝓁} :
+    execute-impl-Frame-branch-returns-then-base-len-2-clause-ready-goal {𝓁}
+execute-impl-Frame-branch-returns-then-base-len-2-clause-ready known ready =
+    let label = known.in-Exit in
+    let (_, found) = rw known.in_ok-label.is at known.get-label.ensures.value in
+    let (target, _) = resolve known.args.self.old.labels known.args.depth _ ready.0 (
+      rw (known.deref.ensures.value, known.index.is, known.len-count.ensures.value, label.is) at
+        found) in
+    grind_qf (ready.2 _ label.base label.after label.keep target).0
+
+pub execute-impl-Frame-branch-returns-then-base-len-3-clause-ready {𝓁} :
+    execute-impl-Frame-branch-returns-then-base-len-3-clause-ready-goal {𝓁}
+execute-impl-Frame-branch-returns-then-base-len-3-clause-ready known ready =
+    let label = known.in-Exit in
+    let (_, found) = rw known.in_ok-label.is at known.get-label.ensures.value in
+    let (target, _) = resolve known.args.self.old.labels known.args.depth _ ready.0 (
+      rw (known.deref.ensures.value, known.index.is, known.len-count.ensures.value, label.is) at
+        found) in
+    grind_qf ((ready.2 _ label.base label.after label.keep target).1 known.if-keep.is)
+
+pub execute-impl-Frame-branch-returns-clause-taken {𝓁} :
+    execute-impl-Frame-branch-returns-clause-taken-goal {𝓁}
+execute-impl-Frame-branch-returns-clause-taken known _ =
+    let old = known.args.self.old in
+    let count = known.len-count.ensures.value in
+    let index = rw count at known.index.is in
+    let (_, found) = rw known.in_ok-label.is at known.get-label.ensures.value in
+    let (target, kept) =
+      resolve old.labels known.args.depth known.in_ok-label.field-0.now grind_qf
+        (rw (known.deref.ensures.value, index) at found) in
+    rw known.end-self (elim known.match-label.branch [
+      | inl way ↦
+          let label = way.in-Repeat in
+          rw (way.self-pc-is, way.self-labels-is, way.self-stack-is,
+              way.truncate-in-Repeat.ensures.keeps, way.truncate.ensures.keeps, count, kept,
+              label.is)
+            (restart (rw label.is at target) (restore old.stack label.base grind_qf))
+      | inr way ↦
+          let label = way.in-Exit in
+          rw (way.self-pc-is, way.self-labels-is, way.self-stack-is,
+              way.truncate-in-Exit.ensures.keeps, index)
+            (elim way.if-keep.branch [
+              | inl carry ↦
+                  let value = carry.in_ok-value.field-0 in
+                  let last = sym carry.pop-value.ensures.last ∙ carry.in_ok-value.is in
+                  let body = take (length old.stack - 1) old.stack in
+                  let size = length-take_of_le (length old.stack - 1) old.stack omega in
+                  rw (carry.self-stack-is, carry.push.ensures.value,
+                      carry.truncate-then-keep.ensures.keeps, carry.pop-value.ensures.rest)
+                    (deliver (rw (label.is, carry.if-keep.is) at target)
+                      (top old.stack value grind_qf last)
+                      (restore body label.base (rw size grind_qf)))
+              | inr empty-arm ↦
+                  rw (empty-arm.self-stack-is, empty-arm.truncate-else-keep.ensures.keeps)
+                    (leave (rw (label.is, empty-arm.if-keep.is) at target)
+                      (restore old.stack label.base grind_qf))
+            ])
+    ])
+
+pub unsigned-returns-then-byte-lt128 {𝓁} : unsigned-returns-then-byte-lt128-goal {𝓁}
+unsigned-returns-then-byte-lt128 known value is =
+    let (_, split) = rw known.in_ok-first.is at known.split_first-first.ensures.value in
+    let number : value ≡ known.byte.result = grind_qf only is in
+    rw (split, known.end-input, number, known.byte.is) (terminal grind_qf grind_qf λ last. grind_qf)
+
+pub unsigned-returns {𝓁} : unsigned-returns-goal {𝓁}
+unsigned-returns known value is =
+    let high = known.in_ok-high.field-0 in
+    let (_, split) = rw known.in_ok-first.is at known.split_first-first.ensures.value in
+    let number : value ≡ high * 128 + (known.byte.result - 128) = grind_qf only is in
+    rw (split, number, known.byte.is)
+      (continued {high = high} grind_qf grind_qf grind_qf
+        (known.unsigned-high.ensures.value high known.in_ok-high.is))

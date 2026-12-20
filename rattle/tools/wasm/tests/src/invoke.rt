@@ -1,0 +1,115 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+#![targets("x86_64-linux")]
+
+use std::fs;
+use std::io::{self, Write};
+use validation::APP;
+use wasm::Value::{I32, I64};
+use wasm::{Fault, Module};
+
+const ADD: &[u8] =
+    b"\0asm\x01\0\0\0\x01\x07\x01\x60\x02\x7f\x7f\x01\x7f\x03\x02\x01\0\x07\x07\x01\x03add\0\0\x0a\x09\x01\x07\0\x20\0\x20\x01\x6a\x0b";
+const ANSWER: &[u8] =
+    b"\0asm\x01\0\0\0\x01\x05\x01\x60\0\x01\x7f\x03\x02\x01\0\x07\x05\x01\x01x\0\0\x0a\x06\x01\x04\0\x41\x2a\x0b";
+
+fn validated(bytes: &[u8]) -> Module<'_> {
+    let Ok(module) = Module::validate(bytes) else {
+        panic!()
+    };
+    module
+}
+
+#[test]
+#[unconfined]
+fn reuse_after_unlink_and_trap() -> Result<(), io::Error> {
+    let path = std::env::temp_dir().join(format!("app-{}.wasm", std::process::id()));
+    fs::File::create_new(&path)?.write_all(APP)?;
+    let bytes = fs::read(&path)?;
+    let module = validated(&bytes);
+    fs::remove_file(&path)?;
+    let mut first = module.instantiate().unwrap();
+    let mut second = module.instantiate().unwrap();
+    let pair = [I32((-7i32).cast_unsigned()), I32(49)];
+    assert!(first.invoke("add", &pair) == Ok(Some(I32(42))));
+    let overflow = first.invoke("add", &[I32(0x7fff_ffff), I32(1)]);
+    assert!(overflow == Err(Fault::Unreachable { function: 0, offset: 0x49 }));
+    assert!(first.invoke("add", &pair) == Ok(Some(I32(42))));
+    assert!(second.invoke("odd", &[I32(20)]) == Ok(Some(I32(41))));
+    assert!(second.invoke("odd", &[I32(0x7fff_ffff)]) == Ok(Some(I32(u32::MAX))));
+    Ok(())
+}
+
+#[test]
+fn host_arguments() {
+    let module = validated(APP);
+    let mut instance = module.instantiate().unwrap();
+    assert!(instance.write_memory(0, b"") == Err(Fault::NoMemory));
+    assert!(instance.invoke("unknown", &[]) == Err(Fault::MissingExport));
+    assert!(instance.invoke("add", &[I32(1)]) == Err(Fault::Arity));
+    assert!(instance.invoke("odd", &[I32(1), I32(2)]) == Err(Fault::Arity));
+    assert!(instance.invoke("add", &[I32(1), I64(2)]) == Err(Fault::ArgumentType));
+    assert!(instance.invoke("add", &[I32(1), I32(2)]) == Ok(Some(I32(3))));
+}
+
+#[test]
+fn wrapping() {
+    let module = validated(ADD);
+    let mut instance = module.instantiate().unwrap();
+    for (a, b, sum) in [
+        (1, 1, 2),
+        (1, 0, 1),
+        (u32::MAX, u32::MAX, 0xffff_fffe),
+        (u32::MAX, 1, 0),
+        (0x7fff_ffff, 1, 0x8000_0000),
+        (0x8000_0000, u32::MAX, 0x7fff_ffff),
+        (0x8000_0000, 0x8000_0000, 0),
+        (0x3fff_ffff, 1, 0x4000_0000),
+    ] {
+        assert!(instance.invoke("add", &[I32(a), I32(b)]) == Ok(Some(I32(sum))));
+    }
+    let wide = validated(
+        b"\0asm\x01\0\0\0\x01\x0d\x02\x60\x02\x7e\x7e\x01\x7e\x60\x02\x7e\x7e\x01\x7e\x03\x03\x02\0\x01\x07\x09\x02\x01a\0\0\x01m\0\x01\x0a\x11\x02\x07\0\x20\0\x20\x01\x7c\x0b\x07\0\x20\0\x20\x01\x7e\x0b",
+    );
+    let mut instance = wide.instantiate().unwrap();
+    assert!(instance.invoke("a", &[I64(u64::MAX), I64(1)]) == Ok(Some(I64(0))));
+    assert!(instance.invoke("m", &[I64(u64::MAX), I64(2)]) == Ok(Some(I64(u64::MAX - 1))));
+}
+
+#[test]
+fn limits_are_per_call() {
+    let module = validated(ANSWER);
+    let mut instance = module.instantiate().unwrap();
+    assert!(instance.invoke_with_budget("x", &[], 1) == Err(Fault::Budget));
+    assert!(instance.invoke_with_budget("x", &[], 2) == Ok(Some(I32(42))));
+    let add = validated(ADD);
+    let mut instance = add.instantiate().unwrap();
+    let args = [I32(20), I32(22)];
+    assert!(instance.invoke_with_budget("add", &args, 5) == Err(Fault::Budget));
+    assert!(instance.invoke_with_budget("add", &args, 6) == Ok(Some(I32(42))));
+    let recursive = validated(
+        b"\0asm\x01\0\0\0\x01\x04\x01\x60\0\0\x03\x02\x01\0\x07\x05\x01\x01r\0\0\x0a\x06\x01\x04\0\x10\0\x0b",
+    );
+    let mut instance = recursive.instantiate().unwrap();
+    assert!(instance.invoke_with_budget("r", &[], 127) == Err(Fault::Budget));
+    assert!(instance.invoke_with_budget("r", &[], 128) == Err(Fault::FrameLimit));
+    assert!(instance.invoke("r", &[]) == Err(Fault::FrameLimit));
+}
+
+#[test]
+fn explicit_entry_and_nested_return() {
+    let module = validated(
+        b"\0asm\x01\0\0\0\x01\x08\x02\x60\0\0\x60\0\x01\x7f\x03\x03\x02\0\x01\x07\x0e\x02\x06_start\0\0\x01x\0\x01\x0a\x0a\x02\x03\0\0\x0b\x04\0\x41\x2a\x0b",
+    );
+    let mut instance = module.instantiate().unwrap();
+    assert!(instance.invoke("x", &[]) == Ok(Some(I32(42))));
+    assert!(instance.invoke("_start", &[]) == Err(Fault::Unreachable { function: 0, offset: 44 }));
+    assert!(instance.invoke("x", &[]) == Ok(Some(I32(42))));
+    let nested = validated(
+        b"\0asm\x01\0\0\0\x01\x06\x01\x60\x01\x7f\x01\x7f\x03\x02\x01\0\x07\x05\x01\x01f\0\0\x0a\x14\x01\x12\0\x41\x05\x20\0\x04\x40\x41\0\x04\x40\0\x0b\x41\x07\x0f\x0b\x0b",
+    );
+    let mut instance = nested.instantiate().unwrap();
+    assert!(instance.invoke("f", &[I32(0)]) == Ok(Some(I32(5))));
+    assert!(instance.invoke("f", &[I32(1)]) == Ok(Some(I32(7))));
+}

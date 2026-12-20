@@ -1,0 +1,451 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+use crate::{MAX_OPERANDS, Module, Op, ValueType, memory};
+use self::Fault::InvalidState;
+use self::Value::{I32, I64};
+
+const MAX_FRAMES: usize = 128;
+const DEFAULT_BUDGET: usize = 1_000_000;
+
+ghost { from RattleWasm.Execution use Transition, running };
+ghost { from RattleWasm.Control use BranchReady, Taken };
+
+fn add_i32(left: u32, right: u32) -> u32
+    ensures { (rest stack : List ℕ) → Transition (running (106 ∷ rest) (right ∷ left ∷ stack)) (running rest (result ∷ stack)) }
+{
+    left.wrapping_add(right)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Value {
+    I32(u32),
+    I64(u64),
+}
+
+impl Value {
+    pub(crate) fn ty(self) -> ValueType {
+        match self {
+            I32(_) => ValueType::I32,
+            I64(_) => ValueType::I64,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fault {
+    MissingExport,
+    Arity,
+    ArgumentType,
+    Unreachable { function: usize, offset: usize },
+    MemoryBounds { function: usize, offset: usize },
+    DataBounds(usize),
+    MemoryLimit,
+    HostBounds,
+    NoMemory,
+    FrameLimit,
+    OperandLimit,
+    Budget,
+    InvalidState,
+}
+
+#[derive(Drop)]
+pub struct Instance<'a> {
+    module: &'a Module<'a>,
+    globals: Vec<Value>,
+    bytes: Vec<u8>,
+}
+
+impl<'a> Module<'a> {
+    pub fn instantiate(&self) -> Result<Instance<'_>, Fault> {
+        let bytes = match self.memory {
+            Some(limits) => memory::initialize(limits, &self.data)?,
+            None => Vec::new(),
+        };
+        let mut globals = Vec::new();
+        for global in &self.globals {
+            globals.push(global.initial);
+        }
+        Ok(Instance {
+            module: self,
+            globals,
+            bytes,
+        })
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Label {
+    Exit {
+        base: usize,
+        after: usize,
+        keep: bool,
+    },
+    Repeat { base: usize, entry: usize },
+}
+
+#[derive(Drop)]
+struct Frame {
+    function: usize,
+    pc: usize,
+    locals: Vec<Value>,
+    stack: Vec<Value>,
+    labels: Vec<Label>,
+}
+
+impl Frame {
+    fn enter(
+        module: &Module<'_>,
+        function: usize,
+        mut arguments: Vec<Value>,
+        budget: &mut usize,
+    ) -> Result<Self, Fault> {
+        let locals = module.locals(function).ok_or(InvalidState)?;
+        *budget = budget.checked_sub(locals.len()).ok_or(Fault::Budget)?;
+        for ty in locals.iter().skip(arguments.len()) {
+            arguments.push(match *ty {
+                ValueType::I32 => I32(0),
+                ValueType::I64 => I64(0),
+            });
+        }
+        Ok(Frame {
+            function,
+            pc: 0,
+            locals: arguments,
+            stack: Vec::new(),
+            labels: Vec::new(),
+        })
+    }
+
+    fn branch(&mut self, depth: usize) -> Option<()>
+        ensures frame { (self.new.function ≡ self.old.function) × (self.new.locals ≡ self.old.locals) }
+        ensures ready {
+            BranchReady (λ base after keep. types.Exit base after keep) (λ base entry. types.Repeat base entry)
+                self.old.labels self.old.stack depth → result ≡ Some tt
+        }
+        ensures taken {
+            result ≡ Some tt →
+            Taken (λ base after keep. types.Exit base after keep) (λ base entry. types.Repeat base entry)
+                self.old.labels self.old.stack depth
+                self.new.labels self.new.stack self.new.pc
+        }
+    {
+        let count = self.labels.len();
+        if depth >= count {
+            return None;
+        }
+        let index = count - depth - 1;
+        let label = *self.labels.get(index)?;
+        match label {
+            Label::Repeat { base, entry } => {
+                if base > self.stack.len() {
+                    return None;
+                }
+                self.stack.truncate(base);
+                self.labels.truncate(count - depth);
+                self.pc = entry;
+            }
+            Label::Exit { base, after, keep } => {
+                if base > self.stack.len() {
+                    return None;
+                }
+                if keep {
+                    if base == self.stack.len() {
+                        return None;
+                    }
+                    let value = self.stack.pop()?;
+                    self.stack.truncate(base);
+                    self.stack.push(value);
+                } else {
+                    self.stack.truncate(base);
+                }
+                self.labels.truncate(index);
+                self.pc = after;
+            }
+        }
+        Some(())
+    }
+
+    fn push(&mut self, value: Value) -> Result<(), Fault> {
+        if self.stack.len() >= MAX_OPERANDS {
+            return Err(Fault::OperandLimit);
+        }
+        self.stack.push(value);
+        Ok(())
+    }
+
+    fn pop32(&mut self) -> Result<u32, Fault> {
+        let Some(I32(value)) = self.stack.pop() else {
+            return Err(InvalidState);
+        };
+        Ok(value)
+    }
+
+    fn pop64(&mut self) -> Result<u64, Fault> {
+        let Some(I64(value)) = self.stack.pop() else {
+            return Err(InvalidState);
+        };
+        Ok(value)
+    }
+}
+
+impl<'a> Instance<'a> {
+    pub fn read_memory(&self, address: u32, output: &mut [u8]) -> Result<(), Fault> {
+        if self.module.memory.is_none() {
+            return Err(Fault::NoMemory);
+        }
+        let address = address as usize;
+        if !memory::fits(self.bytes.len(), address, output.len()) {
+            return Err(Fault::HostBounds);
+        }
+        output.copy_from_slice(&self.bytes[address..address + output.len()]);
+        Ok(())
+    }
+
+    pub fn write_memory(&mut self, address: u32, source: &[u8]) -> Result<(), Fault> {
+        if self.module.memory.is_none() {
+            return Err(Fault::NoMemory);
+        }
+        if !memory::store(&mut self.bytes, address as usize, source) {
+            return Err(Fault::HostBounds);
+        }
+        Ok(())
+    }
+
+    pub fn invoke(&mut self, name: &str, arguments: &[Value]) -> Result<Option<Value>, Fault> {
+        self.invoke_with_budget(name, arguments, DEFAULT_BUDGET)
+    }
+
+    pub fn invoke_with_budget(
+        &mut self,
+        name: &str,
+        arguments: &[Value],
+        mut budget: usize,
+    ) -> Result<Option<Value>, Fault> {
+        let module = self.module;
+        let function = module.export(name).ok_or(Fault::MissingExport)?;
+        let signature = module.signature(function).ok_or(InvalidState)?;
+        if arguments.len() != signature.parameters.len() {
+            return Err(Fault::Arity);
+        }
+        for (value, ty) in arguments.iter().zip(signature.parameters.iter()) {
+            if value.ty() != *ty {
+                return Err(Fault::ArgumentType);
+            }
+        }
+        let mut frame = Frame::enter(module, function, arguments.to_vec(), &mut budget)?;
+        let mut callers: Vec<Frame> = Vec::new();
+        loop {
+            budget = budget.checked_sub(1).ok_or(Fault::Budget)?;
+            let code = module.code(frame.function).ok_or(InvalidState)?;
+            let instruction = code.get(frame.pc).ok_or(InvalidState)?;
+            frame.pc += 1;
+            let bounds = Fault::MemoryBounds {
+                function: frame.function,
+                offset: instruction.offset,
+            };
+            if matches!(instruction.op, Op::BrIf(_)) && frame.pop32()? == 0 {
+                continue;
+            }
+            match instruction.op {
+                Op::Unreachable => return Err(Fault::Unreachable {
+                    function: frame.function,
+                    offset: instruction.offset,
+                }),
+                Op::Block { result, after } => {
+                    frame.labels.push(Label::Exit {
+                        base: frame.stack.len(),
+                        after,
+                        keep: result.is_some(),
+                    });
+                }
+                Op::Loop(_) => {
+                    frame.labels.push(Label::Repeat {
+                        base: frame.stack.len(),
+                        entry: frame.pc,
+                    });
+                }
+                Op::If {
+                    result,
+                    alternate,
+                    after,
+                } => {
+                    if frame.pop32()? == 0 {
+                        let Some(otherwise) = alternate else {
+                            frame.pc = after;
+                            continue;
+                        };
+                        frame.pc = otherwise;
+                    }
+                    frame.labels.push(Label::Exit {
+                        base: frame.stack.len(),
+                        after,
+                        keep: result.is_some(),
+                    });
+                }
+                Op::Else => {
+                    let Some(Label::Exit { after, .. }) = frame.labels.pop() else {
+                        return Err(InvalidState);
+                    };
+                    frame.pc = after;
+                }
+                Op::End if frame.pc < code.len() => {
+                    frame.labels.pop().ok_or(InvalidState)?;
+                }
+                Op::Br(depth) | Op::BrIf(depth) if depth != frame.labels.len() => {
+                    frame.branch(depth).ok_or(InvalidState)?;
+                }
+                Op::End | Op::Return | Op::Br(_) | Op::BrIf(_) => {
+                    let signature = module.signature(frame.function).ok_or(InvalidState)?;
+                    let result = match signature.result {
+                        Some(_) => Some(frame.stack.pop().ok_or(InvalidState)?),
+                        None => None,
+                    };
+                    let Some(caller) = callers.pop() else {
+                        return Ok(result);
+                    };
+                    frame = caller;
+                    if let Some(value) = result {
+                        frame.push(value)?;
+                    }
+                }
+                Op::Call(index) => {
+                    if callers.len() >= MAX_FRAMES - 1 {
+                        return Err(Fault::FrameLimit);
+                    }
+                    let callee = module.signature(index).ok_or(InvalidState)?;
+                    let start = frame
+                        .stack
+                        .len()
+                        .checked_sub(callee.parameters.len())
+                        .ok_or(InvalidState)?;
+                    let args = frame.stack.split_off(start);
+                    callers.push(frame);
+                    frame = Frame::enter(module, index, args, &mut budget)?;
+                }
+                Op::Select => {
+                    let condition = frame.pop32()?;
+                    let right = frame.stack.pop().ok_or(InvalidState)?;
+                    let left = frame.stack.pop().ok_or(InvalidState)?;
+                    frame.push(if condition == 0 { right } else { left })?;
+                }
+                Op::LocalGet(index) => {
+                    let value = *frame.locals.get(index).ok_or(InvalidState)?;
+                    frame.push(value)?;
+                }
+                Op::LocalSet(index) | Op::LocalTee(index) => {
+                    let value = frame.stack.pop().ok_or(InvalidState)?;
+                    *frame.locals.get_mut(index).ok_or(InvalidState)? = value;
+                    if matches!(instruction.op, Op::LocalTee(_)) {
+                        frame.push(value)?;
+                    }
+                }
+                Op::GlobalGet(index) => frame.push(*self.globals.get(index).ok_or(InvalidState)?)?,
+                Op::GlobalSet(index) => {
+                    *self.globals.get_mut(index).ok_or(InvalidState)? = frame
+                        .stack
+                        .pop()
+                        .ok_or(InvalidState)?;
+                }
+                Op::Load {
+                    ty,
+                    width,
+                    signed,
+                    offset,
+                } => {
+                    let address = frame.pop32()? as usize + offset as usize;
+                    let bits = memory::load(&self.bytes, address, width, signed).ok_or(bounds)?;
+                    frame.push(match ty {
+                        ValueType::I32 => I32((bits % (1u64 << 32)) as u32),
+                        ValueType::I64 => I64(bits),
+                    })?;
+                }
+                Op::Store { ty, width, offset } => {
+                    let bits = match ty {
+                        ValueType::I32 => frame.pop32()? as u64,
+                        ValueType::I64 => frame.pop64()?,
+                    };
+                    let address = frame.pop32()? as usize + offset as usize;
+                    let data = bits.to_le_bytes();
+                    let (source, _) = data.split_at_checked(width).ok_or(InvalidState)?;
+                    if !memory::store(&mut self.bytes, address, source) {
+                        return Err(bounds);
+                    }
+                }
+                Op::MemorySize => frame.push(I32(memory::size(&self.bytes)))?,
+                Op::MemoryGrow => {
+                    let delta = frame.pop32()?;
+                    let limits = module.memory.ok_or(InvalidState)?;
+                    let previous = memory::grow(&mut self.bytes, limits, delta, &mut budget)?;
+                    frame.push(I32(previous))?;
+                }
+                Op::MemoryCopy | Op::MemoryFill => {
+                    let length = frame.pop32()? as usize;
+                    let source = frame.pop32()?;
+                    let target = frame.pop32()? as usize;
+                    if matches!(instruction.op, Op::MemoryCopy) {
+                        memory::copy(
+                            &mut self.bytes,
+                            target,
+                            source as usize,
+                            length,
+                            &mut budget,
+                            bounds,
+                        )?;
+                    } else {
+                        memory::fill(
+                            &mut self.bytes,
+                            target,
+                            (source % 256) as u8,
+                            length,
+                            &mut budget,
+                            bounds,
+                        )?;
+                    }
+                }
+                Op::I32Const(bits) => frame.push(I32(bits))?,
+                Op::I64Const(bits) => frame.push(I64(bits))?,
+                Op::I32Eq | Op::I32LtS | Op::I32GtU | Op::I32LeU | Op::I32Add | Op::I32Or => {
+                    let right = frame.pop32()?;
+                    let left = frame.pop32()?;
+                    let value = match instruction.op {
+                        Op::I32Eq => if left == right { 1 } else { 0 },
+                        Op::I32LtS => if left.cast_signed() < right.cast_signed() {
+                            1
+                        } else {
+                            0
+                        },
+                        Op::I32GtU => if left > right { 1 } else { 0 },
+                        Op::I32LeU => if left <= right { 1 } else { 0 },
+                        Op::I32Add => add_i32(left, right),
+                        _ => left | right,
+                    };
+                    frame.push(I32(value))?;
+                }
+                Op::I64Ne | Op::I64Add | Op::I64Sub | Op::I64Mul => {
+                    let right = frame.pop64()?;
+                    let left = frame.pop64()?;
+                    let value = match instruction.op {
+                        Op::I64Ne => I32(if left != right { 1 } else { 0 }),
+                        Op::I64Add => I64(left.wrapping_add(right)),
+                        Op::I64Sub => I64(left.wrapping_sub(right)),
+                        _ => I64(left.wrapping_mul(right)),
+                    };
+                    frame.push(value)?;
+                }
+                Op::I32WrapI64 => {
+                    let value = frame.pop64()?;
+                    frame.push(I32((value % (1u64 << 32)) as u32))?;
+                }
+                Op::I64ExtendI32S => {
+                    let value = frame.pop32()?;
+                    frame.push(I64((value.cast_signed() as i64).cast_unsigned()))?;
+                }
+                Op::I64ExtendI32U => {
+                    let value = frame.pop32()?;
+                    frame.push(I64(value as u64))?;
+                }
+            }
+        }
+    }
+}

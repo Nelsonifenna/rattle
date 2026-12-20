@@ -1,0 +1,76 @@
+# Copyright 2026 Anthropic PBC
+# SPDX-License-Identifier: Apache-2.0
+
+load("//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "validation",
+    srcs = ["src/lib.rt"],
+    logic = "//tools/wasm:wasm_logic",
+    deps = [
+        "//library/std",
+        "//tools/wasm",
+    ],
+)
+
+rattle_test(
+    name = "validation_test",
+    size = "small",
+    crate = ":validation",
+    logic = "//tools/wasm:wasm_logic",
+)
+
+rattle_library(
+    name = "invoke",
+    srcs = ["src/invoke.rt"],
+    logic = "//tools/wasm:wasm_logic",
+    root = "src/invoke.rt",
+    deps = [
+        ":validation",
+        "//library/std",
+        "//tools/wasm",
+    ],
+)
+
+rattle_test(
+    name = "invoke_test",
+    size = "small",
+    crate = ":invoke",
+    logic = "//tools/wasm:wasm_logic",
+)
+
+rattle_library(
+    name = "control",
+    srcs = ["src/control.rt"],
+    logic = "//tools/wasm:wasm_logic",
+    root = "src/control.rt",
+    deps = [
+        "//library/std",
+        "//tools/wasm",
+    ],
+)
+
+rattle_test(
+    name = "control_test",
+    size = "small",
+    crate = ":control",
+    logic = "//tools/wasm:wasm_logic",
+)
+
+rattle_library(
+    name = "memory",
+    srcs = ["src/memory.rt"],
+    logic = "//tools/wasm:wasm_logic",
+    root = "src/memory.rt",
+    deps = [
+        "//library/std",
+        "//tools/wasm",
+    ],
+)
+
+rattle_test(
+    name = "memory_test",
+    size = "small",
+    crate = ":memory",
+    logic = "//tools/wasm:wasm_logic",
+)

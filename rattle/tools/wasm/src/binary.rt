@@ -1,0 +1,310 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+use crate::ValueType::{I32, I64};
+use crate::{Error, Kind, Op, Value, ValueType, unsigned};
+
+#[derive(Drop)]
+pub(crate) struct Reader<'a> {
+    pub(crate) bytes: &'a [u8],
+    pub(crate) end: usize,
+}
+
+impl<'a> Reader<'a> {
+    pub(crate) fn offset(&self) -> usize {
+        self.end.saturating_sub(self.bytes.len())
+    }
+
+    pub(crate) fn error(&self, kind: Kind) -> Error {
+        Error {
+            kind,
+            offset: self.offset(),
+        }
+    }
+
+    pub(crate) fn finish(&self) -> Result<(), Error> {
+        if !self.bytes.is_empty() {
+            return Err(self.error(Kind::Malformed));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn take(&mut self, length: usize) -> Result<&'a [u8], Error> {
+        let Some((prefix, rest)) = self.bytes.split_at_checked(length) else {
+            return Err(self.error(Kind::Malformed));
+        };
+        self.bytes = rest;
+        Ok(prefix)
+    }
+
+    pub(crate) fn window(&mut self) -> Result<Self, Error> {
+        let length = self.index()?;
+        let bytes = self.take(length)?;
+        Ok(Reader {
+            bytes,
+            end: self.offset(),
+        })
+    }
+
+    pub(crate) fn byte(&mut self) -> Result<u8, Error> {
+        let Some((first, rest)) = self.bytes.split_first() else {
+            return Err(self.error(Kind::Malformed));
+        };
+        self.bytes = rest;
+        Ok(*first)
+    }
+
+    pub(crate) fn index(&mut self) -> Result<usize, Error> {
+        let offset = self.offset();
+        let Some(value) = unsigned(&mut self.bytes, 5) else {
+            return Err(Error {
+                kind: Kind::Malformed,
+                offset,
+            });
+        };
+        Ok(value as usize)
+    }
+
+    pub(crate) fn count(&mut self, limit: usize) -> Result<usize, Error> {
+        let offset = self.offset();
+        let count = self.index()?;
+        if count > limit {
+            return Err(Error {
+                kind: Kind::Limit,
+                offset,
+            });
+        }
+        Ok(count)
+    }
+
+    pub(crate) fn name(&mut self) -> Result<&'a str, Error> {
+        let length = self.index()?;
+        let offset = self.offset();
+        let Ok(text) = std::str::from_utf8(self.take(length)?) else {
+            return Err(Error {
+                kind: Kind::Malformed,
+                offset,
+            });
+        };
+        Ok(text)
+    }
+
+    pub(crate) fn value_type(&mut self) -> Result<ValueType, Error> {
+        let offset = self.offset();
+        match self.byte()? {
+            0x7f => Ok(ValueType::I32),
+            0x7e => Ok(ValueType::I64),
+            0x7d | 0x7c | 0x7b | 0x70 | 0x6f => Err(Error {
+                kind: Kind::Unsupported,
+                offset,
+            }),
+            _ => Err(Error {
+                kind: Kind::Malformed,
+                offset,
+            }),
+        }
+    }
+
+    fn integer(&mut self, signed: bool, wide: bool) -> Result<u64, Error> {
+        let offset = self.offset();
+        let mut value = 0u64;
+        for shift in [0u32, 7, 14, 21, 28, 35, 42, 49, 56, 63] {
+            let byte = self.byte()?;
+            if (!wide && shift == 28 && (byte >= 128 || (byte > 7 && byte < 120)))
+                || (shift == 63 && byte != 0 && byte != (if signed { 127 } else { 1 }))
+            {
+                return Err(Error {
+                    kind: Kind::Malformed,
+                    offset,
+                });
+            }
+            value |= ((byte & 127) as u64).wrapping_shl(shift);
+            if byte < 128 {
+                if signed && byte >= 64 && shift < 63 {
+                    value |= u64::MAX.wrapping_shl(shift + 7);
+                }
+                return Ok(value);
+            }
+        }
+        Err(Error {
+            kind: Kind::Malformed,
+            offset,
+        })
+    }
+
+    pub(crate) fn initializer(&mut self, ty: ValueType) -> Result<Value, Error> {
+        let offset = self.offset();
+        let value = match self.op()? {
+            Op::I32Const(value) => Value::I32(value),
+            Op::I64Const(value) => Value::I64(value),
+            Op::GlobalGet(_) => return Err(Error {
+                kind: Kind::Unsupported,
+                offset,
+            }),
+            _ => return Err(Error {
+                kind: Kind::Invalid,
+                offset,
+            }),
+        };
+        if value.ty() != ty {
+            return Err(Error {
+                kind: Kind::Invalid,
+                offset,
+            });
+        }
+        let offset = self.offset();
+        if self.byte()? != 0x0b {
+            return Err(Error {
+                kind: Kind::Unsupported,
+                offset,
+            });
+        }
+        Ok(value)
+    }
+
+    pub(crate) fn memory_index(&mut self) -> Result<(), Error> {
+        let offset = self.offset();
+        if self.index()? != 0 {
+            return Err(Error {
+                kind: Kind::Invalid,
+                offset,
+            });
+        }
+        Ok(())
+    }
+
+    fn memory_op(&mut self, opcode: u8) -> Result<Op, Error> {
+        let (ty, exponent) = match opcode {
+            0x28 | 0x36 => (I32, 2),
+            0x29 | 0x37 => (I64, 3),
+            0x2c | 0x2d | 0x3a => (I32, 0),
+            0x2e | 0x2f | 0x3b => (I32, 1),
+            0x30 | 0x31 | 0x3c => (I64, 0),
+            0x32 | 0x33 | 0x3d => (I64, 1),
+            _ => (I64, 2),
+        };
+        let offset = self.offset();
+        let flags = self.index()?;
+        if flags >= 128 {
+            return Err(Error {
+                kind: Kind::Malformed,
+                offset,
+            });
+        }
+        if flags >= 64 {
+            self.memory_index()?;
+        }
+        if flags % 64 > exponent {
+            return Err(Error {
+                kind: Kind::Invalid,
+                offset,
+            });
+        }
+        let width = 1usize.wrapping_shl(exponent as u32);
+        let offset = self.offset();
+        let immediate = self.integer(false, true)?;
+        if immediate > u32::MAX as u64 {
+            return Err(Error {
+                kind: Kind::Invalid,
+                offset,
+            });
+        }
+        let offset = immediate as u32;
+        if opcode >= 0x36 {
+            return Ok(Op::Store { ty, width, offset });
+        }
+        let signed = matches!(opcode, 0x2c | 0x2e | 0x30 | 0x32 | 0x34);
+        Ok(Op::Load {
+            ty,
+            width,
+            signed,
+            offset,
+        })
+    }
+
+    fn block_type(&mut self) -> Result<Option<ValueType>, Error> {
+        let offset = self.offset();
+        match self.byte()? {
+            0x40 => Ok(None),
+            0x7f => Ok(Some(ValueType::I32)),
+            0x7e => Ok(Some(ValueType::I64)),
+            _ => Err(Error {
+                kind: Kind::Unsupported,
+                offset,
+            }),
+        }
+    }
+
+    pub(crate) fn op(&mut self) -> Result<Op, Error> {
+        let offset = self.offset();
+        let op = match self.byte()? {
+            0x00 => Op::Unreachable,
+            0x02 => Op::Block {
+                result: self.block_type()?,
+                after: 0,
+            },
+            0x03 => Op::Loop(self.block_type()?),
+            0x04 => Op::If {
+                result: self.block_type()?,
+                alternate: None,
+                after: 0,
+            },
+            0x05 => Op::Else,
+            0x0b => Op::End,
+            0x0c => Op::Br(self.index()?),
+            0x0d => Op::BrIf(self.index()?),
+            0x0f => Op::Return,
+            0x10 => Op::Call(self.index()?),
+            0x1b => Op::Select,
+            0x20 => Op::LocalGet(self.index()?),
+            0x21 => Op::LocalSet(self.index()?),
+            0x22 => Op::LocalTee(self.index()?),
+            0x23 => Op::GlobalGet(self.index()?),
+            0x24 => Op::GlobalSet(self.index()?),
+            op @ (0x28 | 0x29 | 0x2c..=0x37 | 0x3a..=0x3e) => self.memory_op(op)?,
+            0x3f => {
+                self.memory_index()?;
+                Op::MemorySize
+            }
+            0x40 => {
+                self.memory_index()?;
+                Op::MemoryGrow
+            }
+            0x41 => Op::I32Const((self.integer(true, false)? % (1u64 << 32)) as u32),
+            0x42 => Op::I64Const(self.integer(true, true)?),
+            0x46 => Op::I32Eq,
+            0x48 => Op::I32LtS,
+            0x4b => Op::I32GtU,
+            0x4d => Op::I32LeU,
+            0x52 => Op::I64Ne,
+            0x6a => Op::I32Add,
+            0x72 => Op::I32Or,
+            0x7c => Op::I64Add,
+            0x7d => Op::I64Sub,
+            0x7e => Op::I64Mul,
+            0xa7 => Op::I32WrapI64,
+            0xac => Op::I64ExtendI32S,
+            0xad => Op::I64ExtendI32U,
+            0xfc => match self.index()? {
+                10 => {
+                    self.memory_index()?;
+                    self.memory_index()?;
+                    Op::MemoryCopy
+                }
+                11 => {
+                    self.memory_index()?;
+                    Op::MemoryFill
+                }
+                _ => return Err(Error {
+                    kind: Kind::Unsupported,
+                    offset,
+                }),
+            },
+            _ => return Err(Error {
+                kind: Kind::Unsupported,
+                offset,
+            }),
+        };
+        Ok(op)
+    }
+}

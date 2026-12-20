@@ -1,0 +1,115 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+use crate::{Fault, Limits, Segment};
+
+ghost { from RattleWasm.Memory use Access, Store };
+
+const PAGE: usize = 65536;
+const MAX_PAGES: usize = 8192;
+
+pub(crate) fn fits(size: usize, address: usize, width: usize) -> bool
+    ensures { Access size address width result }
+{
+    address <= size && width <= size - address
+}
+
+pub(crate) fn initialize(limits: Limits, segments: &[Segment<'_>]) -> Result<Vec<u8>, Fault> {
+    if limits.minimum > MAX_PAGES {
+        return Err(Fault::MemoryLimit);
+    }
+    let length = limits.minimum * PAGE;
+    for (index, segment) in segments.iter().enumerate() {
+        let address = segment.address as usize;
+        if !fits(length, address, segment.bytes.len()) {
+            return Err(Fault::DataBounds(index));
+        }
+    }
+    let mut bytes = Vec::new();
+    bytes
+        .try_reserve_exact(length)
+        .map_err(|_| Fault::MemoryLimit)?;
+    bytes.resize(length, 0);
+    for segment in segments {
+        if !store(&mut bytes, segment.address as usize, segment.bytes) {
+            return Err(Fault::InvalidState);
+        }
+    }
+    Ok(bytes)
+}
+
+pub(crate) fn size(bytes: &[u8]) -> u32 {
+    (bytes.len() / PAGE).min(u32::MAX as usize) as u32
+}
+
+pub(crate) fn grow(
+    bytes: &mut Vec<u8>,
+    limits: Limits,
+    delta: u32,
+    budget: &mut usize,
+) -> Result<u32, Fault> {
+    let old = size(bytes);
+    let pages = old as usize + delta as usize;
+    if pages > MAX_PAGES || pages > limits.maximum {
+        return Ok(u32::MAX);
+    }
+    *budget = budget.checked_sub(delta as usize).ok_or(Fault::Budget)?;
+    if bytes.try_reserve_exact(delta as usize * PAGE).is_err() {
+        return Ok(u32::MAX);
+    }
+    bytes.resize(pages * PAGE, 0);
+    Ok(old)
+}
+
+pub(crate) fn store(bytes: &mut [u8], address: usize, source: &[u8]) -> bool
+    ensures { Store bytes.old address source.now result bytes.new }
+{
+    if !fits(bytes.len(), address, source.len()) {
+        return false;
+    }
+    bytes[address..address + source.len()].copy_from_slice(source);
+    true
+}
+
+pub(crate) fn load(bytes: &[u8], address: usize, width: usize, signed: bool) -> Option<u64> {
+    if width > 8 || !fits(bytes.len(), address, width) {
+        return None;
+    }
+    let source = &bytes[address..address + width];
+    let negative = signed && *source.last()? >= 128;
+    let mut value = [if negative { 255u8 } else { 0 }; 8];
+    value[..width].copy_from_slice(source);
+    Some(u64::from_le_bytes(value))
+}
+
+pub(crate) fn copy(
+    bytes: &mut [u8],
+    target: usize,
+    source: usize,
+    length: usize,
+    budget: &mut usize,
+    trap: Fault,
+) -> Result<(), Fault> {
+    if !fits(bytes.len(), target, length) || !fits(bytes.len(), source, length) {
+        return Err(trap);
+    }
+    *budget = budget.checked_sub(length).ok_or(Fault::Budget)?;
+    bytes.copy_within(source..source + length, target);
+    Ok(())
+}
+
+pub(crate) fn fill(
+    bytes: &mut [u8],
+    target: usize,
+    value: u8,
+    length: usize,
+    budget: &mut usize,
+    trap: Fault,
+) -> Result<(), Fault> {
+    if !fits(bytes.len(), target, length) {
+        return Err(trap);
+    }
+    *budget = budget.checked_sub(length).ok_or(Fault::Budget)?;
+    bytes[target..target + length].fill(value);
+    Ok(())
+}

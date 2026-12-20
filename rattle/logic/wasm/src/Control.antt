@@ -1,0 +1,81 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+from Prim.Native.Nat use suc, ℕ, ◌-◌, ◌<◌, ◌≤◌
+from native.List use
+    drop, get_elem?, get_elem?-eq-get_or, get_or, length, length-drop, length-take_of_le, take,
+    take-append-drop, take-length, take-suc
+from native.Nat use sub-zero
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use some, some-injective
+from std.Path use ap, sym, ◌∙◌, ◌≡◌
+
+mod _ {A : Type 0} where
+  abbrev pub AtDepth : List A → ℕ → A → List A → Type 0
+  AtDepth labels depth target outer =
+      (inner : List A) × (length inner ≡ depth) × (labels ≡ (outer ++ [ target ]) ++ inner)
+
+  pub resolve : (labels : List A) (depth : ℕ) (target : A)
+      → depth < length labels
+      → get_elem? labels (length labels - depth - 1) ≡ some target
+      → AtDepth labels depth target (take (length labels - depth - 1) labels)
+        × (take (length labels - depth) labels
+            ≡ take (length labels - depth - 1) labels ++ [ target ])
+  resolve labels depth target valid found =
+      let i = length labels - depth - 1 in
+      let hit : get_or labels i target ≡ target =
+        some-injective _ _ (sym (get_elem?-eq-get_or labels target {n = i} omega) ∙ found) in
+      let next : length labels - depth ≡ suc i = omega in
+      let keep : take (length labels - depth) labels ≡ take i labels ++ [ target ] =
+        ap (λ j. take j labels) next
+        ∙ take-suc labels i target omega
+        ∙ ap (λ x. take i labels ++ [ x ]) hit in
+      let inner = drop (length labels - depth) labels in
+      ((inner, grind (length-drop (length labels - depth) labels),
+          sym (take-append-drop (length labels - depth) labels) ∙ ap (λ xs. xs ++ inner) keep),
+        keep)
+
+  abbrev pub AtBase : List A → ℕ → List A → Type 0
+  AtBase stack base prefix =
+      (length prefix ≡ base) × ((temporaries : List A) × (stack ≡ prefix ++ temporaries))
+
+  pub restore :
+      (stack : List A) (base : ℕ) → base ≤ length stack → AtBase stack base (take base stack)
+  restore stack base fits =
+      (length-take_of_le base stack fits, (drop base stack, sym (take-append-drop base stack)))
+
+  pub top : (stack : List A) (value : A)
+      → 0 < length stack
+      → get_elem? stack (length stack - 1) ≡ some value
+      → stack ≡ take (length stack - 1) stack ++ [ value ]
+  top stack value fits found =
+      let hit = resolve stack 0 value fits (rw (sub-zero (length stack)) found) in
+      sym (take-length stack) ∙ (rw (sub-zero (length stack)) at hit.1)
+
+abbrev pub BranchReady :
+    {L V : Type 0} → (ℕ → ℕ → Bool → L) → (ℕ → ℕ → L) → List L → List V → ℕ → Type 0
+BranchReady {L = L} exit repeat labels stack depth =
+    (depth < length labels)
+    × ((outer : List L) (base entry : ℕ)
+        → AtDepth labels depth (repeat base entry) outer
+        → base ≤ length stack)
+    × ((outer : List L) (base after : ℕ) (keep : Bool)
+        → AtDepth labels depth (exit base after keep) outer
+        → (base ≤ length stack) × (keep ≡ true → base < length stack))
+
+pub data Taken {L V : Type 0} (exit : ℕ → ℕ → Bool → L) (repeat : ℕ → ℕ → L) (labels : List L)
+    (stack : List V) (depth : ℕ) : List L → List V → ℕ → Type 0 where
+  restart : {outer : List L} {prefix : List V} {base entry : ℕ}
+      → AtDepth labels depth (repeat base entry) outer
+      → AtBase stack base prefix
+      → Taken exit repeat labels stack depth (outer ++ [ repeat base entry ]) prefix entry
+  leave : {outer : List L} {prefix : List V} {base after : ℕ}
+      → AtDepth labels depth (exit base after false) outer
+      → AtBase stack base prefix
+      → Taken exit repeat labels stack depth outer prefix after
+  deliver : {outer : List L} {prefix body : List V} {value : V} {base after : ℕ}
+      → AtDepth labels depth (exit base after true) outer
+      → stack ≡ body ++ [ value ]
+      → AtBase body base prefix
+      → Taken exit repeat labels stack depth outer (prefix ++ [ value ]) after

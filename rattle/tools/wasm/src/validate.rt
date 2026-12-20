@@ -1,0 +1,324 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+use crate::ValueType::{I32, I64};
+use crate::{
+    Body, Error, Instruction, Kind, MAX_ENTRIES, MAX_NESTING, MAX_OPERANDS, Module, Op, Reader,
+    ValueType,
+};
+
+#[derive(Clone, Copy)]
+struct Label {
+    opener: usize,
+    base: usize,
+    result: Option<ValueType>,
+    repeat: bool,
+    unreachable: bool,
+}
+
+#[derive(Drop)]
+struct Stack {
+    values: Vec<Option<ValueType>>,
+    label: Label,
+    parents: Vec<Label>,
+    offset: usize,
+}
+
+impl Stack {
+    fn error(&self, kind: Kind) -> Error {
+        Error {
+            kind,
+            offset: self.offset,
+        }
+    }
+
+    fn pop_any(&mut self) -> Result<Option<ValueType>, Error> {
+        if self.values.len() == self.label.base {
+            if self.label.unreachable {
+                return Ok(None);
+            }
+            return Err(self.error(Kind::Invalid));
+        }
+        self.values.pop().ok_or(self.error(Kind::Invalid))
+    }
+
+    fn pop(&mut self, expected: ValueType) -> Result<(), Error> {
+        if let Some(actual) = self.pop_any()? {
+            if actual != expected {
+                return Err(self.error(Kind::Invalid));
+            }
+        }
+        Ok(())
+    }
+
+    fn result(&mut self, expected: Option<ValueType>) -> Result<(), Error> {
+        if let Some(ty) = expected {
+            self.pop(ty)?;
+        }
+        Ok(())
+    }
+
+    fn stop(&mut self) {
+        self.values.truncate(self.label.base);
+        self.label.unreachable = true;
+    }
+
+    fn finish_arm(&mut self) -> Result<(), Error> {
+        self.result(self.label.result)?;
+        if self.values.len() != self.label.base {
+            return Err(self.error(Kind::Invalid));
+        }
+        Ok(())
+    }
+
+    fn branch(&mut self, depth: usize, conditional: bool) -> Result<(), Error> {
+        let target = if depth == 0 {
+            self.label
+        } else {
+            let index = self
+                .parents
+                .len()
+                .checked_sub(depth)
+                .ok_or(self.error(Kind::Invalid))?;
+            *self.parents.get(index).ok_or(self.error(Kind::Invalid))?
+        };
+        let result = if target.repeat { None } else { target.result };
+        if conditional {
+            self.pop(I32)?;
+        }
+        self.result(result)?;
+        if !conditional {
+            self.stop();
+        } else if result.is_some() {
+            self.values.push(result);
+        }
+        Ok(())
+    }
+
+    fn check(
+        &mut self,
+        code: &mut [Instruction],
+        module: &Module<'_>,
+        locals: &[ValueType],
+        result: Option<ValueType>,
+    ) -> Result<bool, Error> {
+        let op = code.last().ok_or(self.error(Kind::Malformed))?.op;
+        if module.memory.is_none()
+            && matches!(op,
+            Op::Load { .. } | Op::Store { .. } | Op::MemorySize | Op::MemoryGrow |
+            Op::MemoryCopy | Op::MemoryFill)
+        {
+            return Err(self.error(Kind::Invalid));
+        }
+        match op {
+            Op::Unreachable => self.stop(),
+            Op::Return => {
+                self.result(result)?;
+                self.stop();
+            }
+            Op::Br(depth) => self.branch(depth, false)?,
+            Op::BrIf(depth) => self.branch(depth, true)?,
+            Op::Block { result, .. } | Op::Loop(result) | Op::If { result, .. } => {
+                if matches!(op, Op::If { .. }) {
+                    self.pop(I32)?;
+                }
+                if self.parents.len() >= MAX_NESTING {
+                    return Err(self.error(Kind::Limit));
+                }
+                self.parents.push(self.label);
+                self.label = Label {
+                    opener: code.len() - 1,
+                    base: self.values.len(),
+                    result,
+                    repeat: matches!(op, Op::Loop(_)),
+                    unreachable: false,
+                };
+            }
+            Op::Else => {
+                if self.parents.is_empty() {
+                    return Err(self.error(Kind::Malformed));
+                }
+                let alternate = code.len();
+                let opener = code
+                    .get_mut(self.label.opener)
+                    .ok_or(self.error(Kind::Invalid))?;
+                let Op::If {
+                    result,
+                    alternate: None,
+                    after,
+                } = opener.op
+                else {
+                    return Err(self.error(Kind::Malformed));
+                };
+                self.finish_arm()?;
+                self.label.unreachable = false;
+                opener.op = Op::If {
+                    result,
+                    alternate: Some(alternate),
+                    after,
+                };
+            }
+            Op::End => {
+                self.finish_arm()?;
+                let Some(parent) = self.parents.pop() else {
+                    return Ok(true);
+                };
+                let after = code.len();
+                let opener = code
+                    .get_mut(self.label.opener)
+                    .ok_or(self.error(Kind::Invalid))?;
+                opener.op = match opener.op {
+                    Op::Block { result, .. } => Op::Block { result, after },
+                    Op::Loop(result) => Op::Loop(result),
+                    Op::If {
+                        result,
+                        alternate,
+                        ..
+                    } => {
+                        if result.is_some() && alternate.is_none() {
+                            return Err(self.error(Kind::Invalid));
+                        }
+                        Op::If {
+                            result,
+                            alternate,
+                            after,
+                        }
+                    }
+                    _ => return Err(self.error(Kind::Invalid)),
+                };
+                if self.label.result.is_some() {
+                    self.values.push(self.label.result);
+                }
+                self.label = parent;
+            }
+            Op::Call(index) => {
+                let Some(signature) = module.signature(index) else {
+                    return Err(self.error(Kind::Invalid));
+                };
+                for parameter in signature.parameters.iter().rev() {
+                    self.pop(*parameter)?;
+                }
+                if signature.result.is_some() {
+                    self.values.push(signature.result);
+                }
+            }
+            Op::Select => {
+                self.pop(I32)?;
+                let right = self.pop_any()?;
+                let left = self.pop_any()?;
+                if left.is_some() && right.is_some() && left != right {
+                    return Err(self.error(Kind::Invalid));
+                }
+                self.values.push(left.or(right));
+            }
+            Op::LocalGet(index) | Op::LocalSet(index) | Op::LocalTee(index) => {
+                let Some(ty) = locals.get(index) else {
+                    return Err(self.error(Kind::Invalid));
+                };
+                if !matches!(op, Op::LocalGet(_)) {
+                    self.pop(*ty)?;
+                }
+                if !matches!(op, Op::LocalSet(_)) {
+                    self.values.push(Some(*ty));
+                }
+            }
+            Op::GlobalGet(index) | Op::GlobalSet(index) => {
+                let global = module.globals.get(index).ok_or(self.error(Kind::Invalid))?;
+                if matches!(op, Op::GlobalGet(_)) {
+                    self.values.push(Some(global.initial.ty()));
+                } else {
+                    if !global.mutable {
+                        return Err(self.error(Kind::Invalid));
+                    }
+                    self.pop(global.initial.ty())?;
+                }
+            }
+            Op::Load { ty, .. } => {
+                self.pop(I32)?;
+                self.values.push(Some(ty));
+            }
+            Op::Store { ty, .. } => {
+                self.pop(ty)?;
+                self.pop(I32)?;
+            }
+            Op::MemoryCopy | Op::MemoryFill => {
+                self.pop(I32)?;
+                self.pop(I32)?;
+                self.pop(I32)?;
+            }
+            Op::MemoryGrow => {
+                self.pop(I32)?;
+                self.values.push(Some(I32));
+            }
+            Op::I32Const(_) | Op::MemorySize => self.values.push(Some(I32)),
+            Op::I64Const(_) => self.values.push(Some(I64)),
+            Op::I32Eq | Op::I32LtS | Op::I32GtU | Op::I32LeU | Op::I32Add | Op::I32Or => {
+                self.pop(I32)?;
+                self.pop(I32)?;
+                self.values.push(Some(I32));
+            }
+            Op::I64Ne | Op::I64Add | Op::I64Sub | Op::I64Mul => {
+                self.pop(I64)?;
+                self.pop(I64)?;
+                self.values
+                    .push(Some(if matches!(op, Op::I64Ne) { I32 } else { I64 }));
+            }
+            Op::I32WrapI64 => {
+                self.pop(I64)?;
+                self.values.push(Some(I32));
+            }
+            Op::I64ExtendI32S | Op::I64ExtendI32U => {
+                self.pop(I32)?;
+                self.values.push(Some(I64));
+            }
+        }
+        if self.values.len() > MAX_OPERANDS {
+            return Err(self.error(Kind::Limit));
+        }
+        Ok(false)
+    }
+}
+
+pub(crate) fn body(
+    module: &Module<'_>,
+    index: usize,
+    input: &mut Reader<'_>,
+    max_locals: usize,
+) -> Result<Body, Error> {
+    let Some(signature) = module.signature(index) else {
+        return Err(input.error(Kind::Invalid));
+    };
+    if signature.parameters.len() > max_locals {
+        return Err(input.error(Kind::Limit));
+    }
+    let mut locals = signature.parameters.as_slice().to_vec();
+    for _ in 0..input.count(MAX_ENTRIES)? {
+        let count = input.count(max_locals.saturating_sub(locals.len()))?;
+        let ty = input.value_type()?;
+        for _ in 0..count {
+            locals.push(ty);
+        }
+    }
+    let mut code = Vec::new();
+    let mut stack = Stack {
+        values: Vec::new(),
+        label: Label {
+            opener: 0,
+            base: 0,
+            result: signature.result,
+            repeat: false,
+            unreachable: false,
+        },
+        parents: Vec::new(),
+        offset: input.offset(),
+    };
+    loop {
+        let offset = input.offset();
+        let op = input.op()?;
+        stack.offset = offset;
+        code.push(Instruction { offset, op });
+        if stack.check(&mut code, module, locals.as_slice(), signature.result)? {
+            return Ok(Body { locals, code });
+        }
+    }
+}
