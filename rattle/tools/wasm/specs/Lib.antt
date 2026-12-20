@@ -3,12 +3,12 @@
 
 from RattleGenerated.Prelude use ThisTarget
 mod specs ⦃this_target : ThisTarget⦄ where
-from Prim.Native.Nat use ℕ, ◌≤◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌≤◌
 from Rattle.wasm.types use Export, Function, Global, I32, I64, Memory, Signature, Target, ValueType
 from RattleWasm.Binary use Unsigned
 from RattleWasm.Module use Vector
 from native.List use drop, length, take
-from std.List use List, ◌∷◌
+from std.List use List, [], ◌++◌, ◌∷◌
 from std.Path use ◌≡◌
 
 pub data Kind : List ℕ → ValueType → List ℕ → Type 0 where
@@ -35,3 +35,21 @@ pub data ExportItem : List ℕ → Export → List ℕ → Type 0 where
       → Unsigned 5 tail index rest
       → Targets tag index export.target
       → ExportItem bytes export rest
+
+abbrev pub fill : ℕ → ValueType → List ValueType
+fill zero _ = []
+fill (suc n) ty = fill n ty ++ [ ty ]
+
+pub data LocalGroups : ℕ → List ℕ → List ValueType → List ℕ → Type 0 where
+  no-groups : {bytes : List ℕ} → LocalGroups zero bytes [] bytes
+  more-groups : {k n : ℕ} {ty : ValueType} {bytes middle counted rest : List ℕ} {locals : List ValueType}
+      → LocalGroups k bytes locals middle
+      → Unsigned 5 middle n counted
+      → Kind counted ty rest
+      → LocalGroups (suc k) bytes (locals ++ fill n ty) rest
+
+pub data Declared : List ℕ → List ValueType → List ℕ → Type 0 where
+  declared-locals : {count : ℕ} {bytes middle rest : List ℕ} {locals : List ValueType}
+      → Unsigned 5 bytes count middle
+      → LocalGroups count middle locals rest
+      → Declared bytes locals rest

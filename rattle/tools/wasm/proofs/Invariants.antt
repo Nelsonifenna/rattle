@@ -6,9 +6,9 @@ mod invariants ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use ℕ
 from Rattle.wasm.crate.given use
     impl-Module-a-read_exports-given, impl-Module-a-read_functions-given,
-    impl-Module-a-read_types-given
-from Rattle.wasm.specs use ExportItem, Kind, TypeEntry
-from Rattle.wasm.types use Export, Signature
+    impl-Module-a-read_types-given, validate-declare-given
+from Rattle.wasm.specs use ExportItem, Kind, LocalGroups, TypeEntry, fill
+from Rattle.wasm.types use Export, Signature, ValueType
 from RattleOwnership.References use MutValue, RefValue
 from RattleWasm.Binary use Unsigned
 from RattleWasm.Module use Index, Items, Vector
@@ -54,4 +54,17 @@ impl-Module-a-read_exports = record {
     × (xs : List Export) × Items ExportItem now.entry middle xs now.section.old.bytes.now
     × (now.self.old.exports ≡ now.args.self.old.exports ++ xs);
   loop-previous = λ _. ⊤;
+}
+
+abbrev pub validate-declare {𝓁} : validate-declare-given {𝓁, _}
+validate-declare = record {
+  loop-group = λ now. (middle : List ℕ) × Unsigned 5 now.args.input.old.bytes.now now.group-end middle
+    × (more : List ValueType) × LocalGroups now.group middle more now.input.old.bytes.now
+    × (now.locals.old ≡ now.args.locals.old ++ more);
+  loop-copy = λ now. (middle : List ℕ) × (start : List ℕ) × (counted : List ℕ) × (more : List ValueType)
+    × Unsigned 5 now.args.input.old.bytes.now now.group-end middle
+    × LocalGroups now.group middle more start
+    × (now.locals-initial.old ≡ now.args.locals.old ++ more)
+    × Unsigned 5 start now.copy-end counted × Kind counted now.ty now.input.old.bytes.now
+    × (now.locals.old ≡ now.locals-initial.old ++ fill now.copy now.ty);
 }

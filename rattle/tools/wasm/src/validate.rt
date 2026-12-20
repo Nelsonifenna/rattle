@@ -358,6 +358,31 @@ impl Stack {
     }
 }
 
+fn declare(
+    input: &mut Reader<'_>,
+    locals: &mut Vec<ValueType>,
+    max_locals: usize,
+) -> Result<(), Error>
+    ensures {
+        elim result [
+          | Ok _ ↦ (more : List types.ValueType)
+              × specs.Declared input.old.bytes.now more input.new.bytes.now
+              × (locals.new ≡ locals.old ++ more)
+          | Err _ ↦ ⊤
+        ]
+    }
+{
+    let groups = input.count(MAX_ENTRIES)?;
+    for group in 0..groups {
+        let count = input.count(max_locals.saturating_sub(locals.len()))?;
+        let ty = input.value_type()?;
+        for copy in 0..count {
+            locals.push(ty);
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn body(
     module: &Module<'_>,
     index: usize,
@@ -371,13 +396,7 @@ pub(crate) fn body(
         return Err(input.error(Kind::Limit));
     }
     let mut locals = signature.parameters.as_slice().to_vec();
-    for _ in 0..input.count(MAX_ENTRIES)? {
-        let count = input.count(max_locals.saturating_sub(locals.len()))?;
-        let ty = input.value_type()?;
-        for _ in 0..count {
-            locals.push(ty);
-        }
-    }
+    declare(input, &mut locals, max_locals)?;
     let mut code = Vec::new();
     let mut stack = Stack {
         values: Vec::new(),
