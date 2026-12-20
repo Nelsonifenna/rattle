@@ -3,8 +3,8 @@
 
 use crate::ValueType::{F32, I32, I64};
 use crate::{
-    Body, Error, Instruction, Kind, MAX_ENTRIES, MAX_NESTING, MAX_OPERANDS, Module, Op, Reader,
-    ValueType,
+    Body, Error, Instruction, Jump, Kind, MAX_ENTRIES, MAX_NESTING, MAX_OPERANDS, Module, Op,
+    Reader, ValueType,
 };
 
 #[derive(Clone, Copy)]
@@ -124,7 +124,8 @@ impl Stack {
 
     fn check(
         &mut self,
-        code: &mut [Instruction],
+        code: &[Instruction],
+        jumps: &mut [Jump],
         module: &Module<'_>,
         locals: &[ValueType],
     ) -> Result<bool, Error> {
@@ -171,14 +172,17 @@ impl Stack {
                 }
                 let alternate = code.len();
                 let opener = code
+                    .get(self.label.opener)
+                    .ok_or(self.error(Kind::Invalid))?;
+                let jump = jumps
                     .get_mut(self.label.opener)
                     .ok_or(self.error(Kind::Invalid))?;
-                if !matches!(opener.op, Op::If(_)) || opener.alternate.is_some() {
+                if !matches!(opener.op, Op::If(_)) || jump.alternate.is_some() {
                     return Err(self.error(Kind::Malformed));
                 }
                 self.finish_arm()?;
                 self.label.unreachable = false;
-                opener.alternate = Some(alternate);
+                jump.alternate = Some(alternate);
             }
             Op::End => {
                 self.finish_arm()?;
@@ -187,16 +191,19 @@ impl Stack {
                 };
                 let after = code.len();
                 let opener = code
+                    .get(self.label.opener)
+                    .ok_or(self.error(Kind::Invalid))?;
+                let jump = jumps
                     .get_mut(self.label.opener)
                     .ok_or(self.error(Kind::Invalid))?;
                 match opener.op {
-                    Op::Block(_) => opener.after = after,
+                    Op::Block(_) => jump.after = after,
                     Op::Loop(_) => {}
                     Op::If(result) => {
-                        if result.is_some() && opener.alternate.is_none() {
+                        if result.is_some() && jump.alternate.is_none() {
                             return Err(self.error(Kind::Invalid));
                         }
-                        opener.after = after;
+                        jump.after = after;
                     }
                     _ => return Err(self.error(Kind::Invalid)),
                 }
@@ -381,6 +388,7 @@ pub(crate) fn body(
     let mut locals = signature.parameters.as_slice().to_vec();
     declare(input, &mut locals, max_locals)?;
     let mut code = Vec::new();
+    let mut jumps = Vec::new();
     let mut stack = Stack {
         values: Vec::new(),
         label: Label {
@@ -399,14 +407,22 @@ pub(crate) fn body(
         let offset = input.offset();
         let op = input.op()?;
         stack.offset = offset;
-        code.push(Instruction {
-            offset,
-            op,
+        code.push(Instruction { offset, op });
+        jumps.push(Jump {
             alternate: None,
             after: 0,
         });
-        if stack.check(&mut code, module, locals.as_slice())? {
-            return Ok(Body { locals, code });
+        if stack.check(
+            code.as_slice(),
+            jumps.as_mut_slice(),
+            module,
+            locals.as_slice(),
+        )? {
+            return Ok(Body {
+                locals,
+                code,
+                jumps,
+            });
         }
     }
 }

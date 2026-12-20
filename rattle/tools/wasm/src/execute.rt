@@ -278,6 +278,11 @@ impl<'a> Instance<'a> {
             budget = budget.checked_sub(1).ok_or(Fault::Budget)?;
             let code = module.code(frame.function).ok_or(InvalidState)?;
             let instruction = code.get(frame.pc).ok_or(InvalidState)?;
+            let jump = *module
+                .jumps(frame.function)
+                .ok_or(InvalidState)?
+                .get(frame.pc)
+                .ok_or(InvalidState)?;
             frame.pc += 1;
             let bounds = Fault::MemoryBounds {
                 function: frame.function,
@@ -294,7 +299,7 @@ impl<'a> Instance<'a> {
                 Op::Block(result) => {
                     frame.labels.push(Label::Exit {
                         base: frame.stack.len(),
-                        after: instruction.after,
+                        after: jump.after,
                         keep: result.is_some(),
                     });
                 }
@@ -306,15 +311,15 @@ impl<'a> Instance<'a> {
                 }
                 Op::If(result) => {
                     if frame.pop32()? == 0 {
-                        let Some(otherwise) = instruction.alternate else {
-                            frame.pc = instruction.after;
+                        let Some(otherwise) = jump.alternate else {
+                            frame.pc = jump.after;
                             continue;
                         };
                         frame.pc = otherwise;
                     }
                     frame.labels.push(Label::Exit {
                         base: frame.stack.len(),
-                        after: instruction.after,
+                        after: jump.after,
                         keep: result.is_some(),
                     });
                 }

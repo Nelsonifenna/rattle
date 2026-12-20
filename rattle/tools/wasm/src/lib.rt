@@ -272,6 +272,10 @@ pub enum Op {
 pub struct Instruction {
     pub offset: usize,
     pub op: Op,
+}
+
+#[derive(Clone, Copy)]
+pub struct Jump {
     pub alternate: Option<usize>,
     pub after: usize,
 }
@@ -280,6 +284,7 @@ pub struct Instruction {
 struct Body {
     locals: Vec<ValueType>,
     code: Vec<Instruction>,
+    jumps: Vec<Jump>,
 }
 
 #[derive(Drop)]
@@ -324,6 +329,10 @@ impl<'a> Module<'a> {
 
     pub fn code(&self, index: usize) -> Option<&[Instruction]> {
         Some(self.bodies.get(index)?.code.as_slice())
+    }
+
+    pub fn jumps(&self, index: usize) -> Option<&[Jump]> {
+        Some(self.bodies.get(index)?.jumps.as_slice())
     }
 
     pub fn validate(bytes: &'a [u8]) -> Result<Self, Error> {
