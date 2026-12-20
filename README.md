@@ -1,6 +1,8 @@
 # Rattle
 
-Research preview. Not maintained and not accepting contributions.
+[Ever Guild](https://github.com/ever-guild/rattle) maintains this research fork of [Anthropic Rattle](https://github.com/anthropics/rattle) and welcomes reproducible experiments, bug fixes and tools
+
+[Releases](https://github.com/ever-guild/rattle/releases) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
 
 > [!WARNING]
 > Rattle is not security audited, so it should not be used for deployment or verification of untrusted or malicious code.
@@ -58,9 +60,32 @@ The compiler itself is [bootstrapped directly from AnTT](rattle/README.md#bootst
 - [Full user-space applications](x86-model/x86-examples/README.md), such as GCC, Python, Java with its JIT, nginx and Doom run. Even Lean runs on the model, where it checks a proof about the model while running on the model.
 - [A verified compiler for a small expression language in Lean](x86-model/x86-demo/README.md), the counterpart of the Rattle one, shows how to prove programs against the model.
 
+## Install the compiler
+
+Use x86-64 Linux with AVX2, GCC, [GitHub CLI](https://cli.github.com/) and [Bazelisk](https://bazel.build/install/bazelisk) installed as `bazel`
+
+From a clean checkout of this fork, use the same [release tag](https://github.com/ever-guild/rattle/releases) for the sources and the compiler
+
+```sh
+(
+set -e
+tag=1.0.0-alpha.0
+git fetch origin "refs/tags/$tag:refs/tags/$tag"
+git switch --detach "$tag"
+mkdir -p rattle/build
+cd rattle/build
+gh release download "$tag" -R ever-guild/rattle -p rattle-linux-x86_64.tar.gz -p SHA256SUMS
+sha256sum --check SHA256SUMS
+tar -xzf rattle-linux-x86_64.tar.gz
+test "$(cat REVISION)" = "$(git rev-parse HEAD)"
+cd ..
+echo hello | bazel run //tests/programs/cat
+)
+```
+
 ## Getting Started
 
-- To write Rattle programs, [build the compiler](rattle/README.md#building-from-source) and read [the guide](rattle/docs/GUIDE.md).
+- [Install the compiler](#install-the-compiler) or [build from source](rattle/README.md#building-from-source), then read [the guide](rattle/docs/GUIDE.md)
 - To learn AnTT, read [the primer](antt/docs/primer.md).
 - To work with an AI model, give it [the two skills](skills). They follow the Agent Skills format, so you can copy them into your tool's folder of skills.
 - To run binaries on the x86 processor model, follow [its build instructions](x86-model/README.md#building) and look at [the demo applications](x86-model/x86-examples/README.md).

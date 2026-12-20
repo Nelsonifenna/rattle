@@ -1,0 +1,17 @@
+name: Research proposal
+description: Propose an experiment, example or tool
+labels: [enhancement]
+body:
+  - type: textarea
+    id: question
+    attributes:
+      label: What do you want to learn or improve?
+    validations:
+      required: true
+  - type: textarea
+    id: experiment
+    attributes:
+      label: How would you test it?
+      description: Give a small example and a way to interpret the result
+    validations:
+      required: true

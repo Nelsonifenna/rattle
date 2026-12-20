@@ -1,0 +1,24 @@
+name: Bug report
+description: Reproduce a failure in the toolchain or an example
+labels: [bug]
+body:
+  - type: input
+    id: revision
+    attributes:
+      label: Release tag or commit, operating system and CPU
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Smallest input and exact command
+      description: Remove secrets and private paths
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: Expected and actual results
+      description: Include the first error or a link to the failing run
+    validations:
+      required: true

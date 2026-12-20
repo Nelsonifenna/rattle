@@ -1,0 +1,35 @@
+name: Sync upstream
+
+on:
+  schedule:
+    - cron: '23 5 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency: sync-upstream
+
+jobs:
+  compare:
+    if: github.repository == 'ever-guild/rattle' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Open one pull request for outstanding upstream commits
+        run: |
+          repo="repos/$GITHUB_REPOSITORY"
+          ahead=$(gh api "$repo/compare/main...anthropics:main" --jq .ahead_by)
+          echo "Upstream has $ahead new commits" >> "$GITHUB_STEP_SUMMARY"
+          if [[ $ahead == 0 ]]; then exit 0; fi
+          existing=$(gh api "$repo/pulls?base=main&head=anthropics:main&state=open" --jq '.[0].html_url // empty')
+          if [[ -n $existing ]]; then
+            echo "$existing" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          gh api -X POST "$repo/pulls" -f base=main -f head=anthropics:main \
+            -f title='Sync Rattle from upstream' \
+            -f body='Review the [upstream changes](https://github.com/ever-guild/rattle/compare/main...anthropics:main) and run the relevant checks before merging' \
+            --jq .html_url >> "$GITHUB_STEP_SUMMARY"
