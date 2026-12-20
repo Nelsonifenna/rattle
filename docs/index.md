@@ -12,7 +12,9 @@ If `rattle-app` already exists, preserve it and ask for a new path
 
 Run the commands below in Bash from the empty project root, stopping on the first failure
 
-Use x86-64 Linux with AVX2, 16 GiB RAM, 10 GB free disk, network access, Git, curl, jq, GNU tar, gzip, sha256sum, GCC and [Bazelisk](https://bazel.build/install/bazelisk) on PATH as `bazel`
+Use x86-64 Linux with AVX2, 16 GiB RAM, network access, Git, curl, jq, GNU tar, gzip, sha256sum, GCC and [Bazelisk](https://bazel.build/install/bazelisk) on PATH as `bazel`
+
+Allow 12 GiB of free disk space and several minutes for the first build to download dependencies and check the standard library
 
 Use an isolated environment with trusted inputs and private caches for research only
 
@@ -87,8 +89,6 @@ Edit `src/main.rt` in the project root and keep the downloaded toolchain unchang
 ```bash
 bazel build //:program && bazel run //:program
 ```
-
-The first build downloads dependencies and checks the standard library, so allow several minutes
 
 On a resource limit, retry both commands with `--jobs=2` before the target
 
