@@ -1,6 +1,17 @@
 # rattle-wasm
 
-A WebAssembly backend for [Rattle](https://github.com/anthropics/rattle), started outside the Rattle project.
+**Run Anthropic's [Rattle](https://github.com/anthropics/rattle) in a browser tab. A WebAssembly backend for Rattle's compiler, with a Minecraft-like game compiled by it that you can play right now.**
+
+**[▶ Play the game in your browser](https://mikamika06.github.io/rattle-wasm/)** · [The game's source](https://github.com/mikamika06/lanternwold) · [How it was tested](docs/TESTING.md)
+
+![Lanternwold, the game the page runs: digging, placing a lantern, then a flight through the lantern trees from dusk to dawn](https://raw.githubusercontent.com/mikamika06/lanternwold/main/media/lanternwold.gif)
+
+- **Rattle outside Linux.** Rattle targets only x86-64 Linux. rattle-wasm compiles Rattle programs to WebAssembly modules that run in a browser tab and under Node.
+- **A real program, unchanged.** A game of more than 6,000 lines compiles with no source changes into a 276 KB module and prints the same frame hash as the native build.
+- **Checked against upstream.** 643 of upstream's 754 test programs agree with upstream's own interpreter, and 62 more give the result their build file declares.
+- **Threads and coroutines.** Each thread is a worker on one shared memory. The game renders on up to eight.
+
+Started outside the Rattle project. The backend is new and unverified: no proof covers the code it produces.
 Unofficial, not affiliated with or endorsed by Anthropic.
 
 **What works today.** The generator, built by Rattle's own compiler, compiles Rattle programs to
