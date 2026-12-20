@@ -279,7 +279,14 @@ impl<'a> Reader<'a> {
         Ok(value)
     }
 
-    pub(crate) fn memory_index(&mut self) -> Result<(), Error> {
+    pub(crate) fn memory_index(&mut self) -> Result<(), Error>
+        ensures {
+            elim result [
+              | Ok _ ↦ Unsigned 5 self.old.bytes.now 0 self.new.bytes.now
+              | Err _ ↦ ⊤
+            ]
+        }
+    {
         let offset = self.offset();
         if self.index()? != 0 {
             return Err(Error {
@@ -290,15 +297,22 @@ impl<'a> Reader<'a> {
         Ok(())
     }
 
-    fn memory_op(&mut self, opcode: u8) -> Result<Op, Error> {
-        let (ty, exponent) = match opcode {
-            0x28 | 0x36 => (I32, 2),
-            0x29 | 0x37 => (I64, 3),
-            0x2c | 0x2d | 0x3a => (I32, 0),
-            0x2e | 0x2f | 0x3b => (I32, 1),
-            0x30 | 0x31 | 0x3c => (I64, 0),
-            0x32 | 0x33 | 0x3d => (I64, 1),
-            _ => (I64, 2),
+    fn memory_op(&mut self, opcode: u8) -> Result<Op, Error>
+        ensures {
+            elim result [
+              | Ok op ↦ specs.MemoryOp opcode self.old.bytes.now op self.new.bytes.now
+              | Err _ ↦ ⊤
+            ]
+        }
+    {
+        let (ty, exponent, width) = match opcode {
+            0x28 | 0x36 => (I32, 2, 4),
+            0x29 | 0x37 => (I64, 3, 8),
+            0x2c | 0x2d | 0x3a => (I32, 0, 1),
+            0x2e | 0x2f | 0x3b => (I32, 1, 2),
+            0x30 | 0x31 | 0x3c => (I64, 0, 1),
+            0x32 | 0x33 | 0x3d => (I64, 1, 2),
+            _ => (I64, 2, 4),
         };
         let offset = self.offset();
         let flags = self.index()?;
@@ -317,7 +331,6 @@ impl<'a> Reader<'a> {
                 offset,
             });
         }
-        let width = 1usize.wrapping_shl(exponent as u32);
         let offset = self.offset();
         let immediate = self.unsigned64()?;
         if immediate > u32::MAX as u64 {
@@ -339,7 +352,14 @@ impl<'a> Reader<'a> {
         })
     }
 
-    fn block_type(&mut self) -> Result<Option<ValueType>, Error> {
+    fn block_type(&mut self) -> Result<Option<ValueType>, Error>
+        ensures {
+            elim result [
+              | Ok ty ↦ specs.BlockType self.old.bytes.now ty self.new.bytes.now
+              | Err _ ↦ ⊤
+            ]
+        }
+    {
         let offset = self.offset();
         match self.byte()? {
             0x40 => Ok(None),
@@ -352,10 +372,20 @@ impl<'a> Reader<'a> {
         }
     }
 
-    pub(crate) fn op(&mut self) -> Result<Op, Error> {
+    pub(crate) fn op(&mut self) -> Result<Op, Error>
+        ensures {
+            elim result [
+              | Ok op ↦ specs.Decoded self.old.bytes.now op self.new.bytes.now
+              | Err _ ↦ ⊤
+            ]
+        }
+    {
         let offset = self.offset();
-        let op = match self.byte()? {
-            0x00 => Op::Unreachable,
+        let byte = self.byte()?;
+        if let Some(op) = plain(byte) {
+            return Ok(op);
+        }
+        let op = match byte {
             0x02 => Op::Block {
                 result: self.block_type()?,
                 after: 0,
@@ -366,14 +396,9 @@ impl<'a> Reader<'a> {
                 alternate: None,
                 after: 0,
             },
-            0x05 => Op::Else,
-            0x0b => Op::End,
             0x0c => Op::Br(self.index()?),
             0x0d => Op::BrIf(self.index()?),
-            0x0f => Op::Return,
             0x10 => Op::Call(self.index()?),
-            0x1a => Op::Drop,
-            0x1b => Op::Select,
             0x20 => Op::LocalGet(self.index()?),
             0x21 => Op::LocalSet(self.index()?),
             0x22 => Op::LocalTee(self.index()?),
@@ -390,51 +415,6 @@ impl<'a> Reader<'a> {
             }
             0x41 => Op::I32Const(self.signed32()?),
             0x42 => Op::I64Const(self.signed64()?),
-            0x45 => Op::I32Eqz,
-            0x46 => Op::I32Eq,
-            0x47 => Op::I32Ne,
-            0x48 => Op::I32LtS,
-            0x49 => Op::I32LtU,
-            0x4b => Op::I32GtU,
-            0x4d => Op::I32LeU,
-            0x4f => Op::I32GeU,
-            0x50 => Op::I64Eqz,
-            0x51 => Op::I64Eq,
-            0x52 => Op::I64Ne,
-            0x54 => Op::I64LtU,
-            0x56 => Op::I64GtU,
-            0x58 => Op::I64LeU,
-            0x5a => Op::I64GeU,
-            0x67 => Op::I32Clz,
-            0x68 => Op::I32Ctz,
-            0x6a => Op::I32Add,
-            0x6b => Op::I32Sub,
-            0x6c => Op::I32Mul,
-            0x6e => Op::I32DivU,
-            0x70 => Op::I32RemU,
-            0x71 => Op::I32And,
-            0x72 => Op::I32Or,
-            0x73 => Op::I32Xor,
-            0x74 => Op::I32Shl,
-            0x76 => Op::I32ShrU,
-            0x79 => Op::I64Clz,
-            0x7a => Op::I64Ctz,
-            0x7c => Op::I64Add,
-            0x7d => Op::I64Sub,
-            0x7e => Op::I64Mul,
-            0x80 => Op::I64DivU,
-            0x82 => Op::I64RemU,
-            0x83 => Op::I64And,
-            0x84 => Op::I64Or,
-            0x85 => Op::I64Xor,
-            0x86 => Op::I64Shl,
-            0x88 => Op::I64ShrU,
-            0xa7 => Op::I32WrapI64,
-            0xac => Op::I64ExtendI32S,
-            0xad => Op::I64ExtendI32U,
-            0xb2 => Op::F32ConvertI32S,
-            0xbc => Op::I32ReinterpretF32,
-            0xc0 => Op::I32Extend8S,
             0xfc => match self.index()? {
                 10 => {
                     self.memory_index()?;
@@ -456,5 +436,64 @@ impl<'a> Reader<'a> {
             }),
         };
         Ok(op)
+    }
+}
+
+fn plain(byte: u8) -> Option<Op>
+    ensures { result ≡ specs.plain-op byte }
+{
+    match byte {
+        0x00 => Some(Op::Unreachable),
+        0x05 => Some(Op::Else),
+        0x0b => Some(Op::End),
+        0x0f => Some(Op::Return),
+        0x1a => Some(Op::Drop),
+        0x1b => Some(Op::Select),
+        0x45 => Some(Op::I32Eqz),
+        0x46 => Some(Op::I32Eq),
+        0x47 => Some(Op::I32Ne),
+        0x48 => Some(Op::I32LtS),
+        0x49 => Some(Op::I32LtU),
+        0x4b => Some(Op::I32GtU),
+        0x4d => Some(Op::I32LeU),
+        0x4f => Some(Op::I32GeU),
+        0x50 => Some(Op::I64Eqz),
+        0x51 => Some(Op::I64Eq),
+        0x52 => Some(Op::I64Ne),
+        0x54 => Some(Op::I64LtU),
+        0x56 => Some(Op::I64GtU),
+        0x58 => Some(Op::I64LeU),
+        0x5a => Some(Op::I64GeU),
+        0x67 => Some(Op::I32Clz),
+        0x68 => Some(Op::I32Ctz),
+        0x6a => Some(Op::I32Add),
+        0x6b => Some(Op::I32Sub),
+        0x6c => Some(Op::I32Mul),
+        0x6e => Some(Op::I32DivU),
+        0x70 => Some(Op::I32RemU),
+        0x71 => Some(Op::I32And),
+        0x72 => Some(Op::I32Or),
+        0x73 => Some(Op::I32Xor),
+        0x74 => Some(Op::I32Shl),
+        0x76 => Some(Op::I32ShrU),
+        0x79 => Some(Op::I64Clz),
+        0x7a => Some(Op::I64Ctz),
+        0x7c => Some(Op::I64Add),
+        0x7d => Some(Op::I64Sub),
+        0x7e => Some(Op::I64Mul),
+        0x80 => Some(Op::I64DivU),
+        0x82 => Some(Op::I64RemU),
+        0x83 => Some(Op::I64And),
+        0x84 => Some(Op::I64Or),
+        0x85 => Some(Op::I64Xor),
+        0x86 => Some(Op::I64Shl),
+        0x88 => Some(Op::I64ShrU),
+        0xa7 => Some(Op::I32WrapI64),
+        0xac => Some(Op::I64ExtendI32S),
+        0xad => Some(Op::I64ExtendI32U),
+        0xb2 => Some(Op::F32ConvertI32S),
+        0xbc => Some(Op::I32ReinterpretF32),
+        0xc0 => Some(Op::I32Extend8S),
+        _ => None,
     }
 }

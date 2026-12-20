@@ -3,12 +3,23 @@
 
 from RattleGenerated.Prelude use ThisTarget
 mod specs ⦃this_target : ThisTarget⦄ where
-from Prim.Native.Nat use suc, zero, ℕ, ◌≤◌
-from Rattle.wasm.types use Export, Function, Global, I32, I64, Memory, Signature, Target, ValueType
-from RattleWasm.Binary use Unsigned
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.wasm.types use
+    Block, Br, BrIf, Call, Drop, Else, End, Export, F32ConvertI32S, Function, Global, GlobalGet,
+    GlobalSet, I32, I32Add, I32And, I32Clz, I32Const, I32Ctz, I32DivU, I32Eq, I32Eqz, I32Extend8S,
+    I32GeU, I32GtU, I32LeU, I32LtS, I32LtU, I32Mul, I32Ne, I32Or, I32ReinterpretF32, I32RemU,
+    I32Shl, I32ShrU, I32Sub, I32WrapI64, I32Xor, I64, I64Add, I64And, I64Clz, I64Const, I64Ctz,
+    I64DivU, I64Eq, I64Eqz, I64ExtendI32S, I64ExtendI32U, I64GeU, I64GtU, I64LeU, I64LtU, I64Mul,
+    I64Ne, I64Or, I64RemU, I64Shl, I64ShrU, I64Sub, I64Xor, If, Load, LocalGet, LocalSet, LocalTee,
+    Loop, Memory, MemoryCopy, MemoryFill, MemoryGrow, MemorySize, Op, Return, Select, Signature,
+    Store, Target, Unreachable, ValueType
+from RattleWasm.Binary use Signed32, Signed64, Unsigned, Unsigned64
 from RattleWasm.Module use Vector
 from native.List use drop, length, take
+from native.Bool use eqb, ltb
+from std.Bool use Bool, cond, true, ◌&&◌, ◌||◌
 from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
 from std.Path use ◌≡◌
 
 pub data Kind : List ℕ → ValueType → List ℕ → Type 0 where
@@ -42,7 +53,8 @@ fill (suc n) ty = fill n ty ++ [ ty ]
 
 pub data LocalGroups : ℕ → List ℕ → List ValueType → List ℕ → Type 0 where
   no-groups : {bytes : List ℕ} → LocalGroups zero bytes [] bytes
-  more-groups : {k n : ℕ} {ty : ValueType} {bytes middle counted rest : List ℕ} {locals : List ValueType}
+  more-groups : {k n : ℕ} {ty : ValueType} {bytes middle counted rest : List ℕ}
+      {locals : List ValueType}
       → LocalGroups k bytes locals middle
       → Unsigned 5 middle n counted
       → Kind counted ty rest
@@ -53,3 +65,161 @@ pub data Declared : List ℕ → List ValueType → List ℕ → Type 0 where
       → Unsigned 5 bytes count middle
       → LocalGroups count middle locals rest
       → Declared bytes locals rest
+
+abbrev pub plain-op : ℕ → Option Op
+plain-op byte =
+    cond (eqb byte 0) (some Unreachable) (
+    cond (eqb byte 5) (some Else) (
+    cond (eqb byte 11) (some End) (
+    cond (eqb byte 15) (some Return) (
+    cond (eqb byte 26) (some Drop) (
+    cond (eqb byte 27) (some Select) (
+    cond (eqb byte 69) (some I32Eqz) (
+    cond (eqb byte 70) (some I32Eq) (
+    cond (eqb byte 71) (some I32Ne) (
+    cond (eqb byte 72) (some I32LtS) (
+    cond (eqb byte 73) (some I32LtU) (
+    cond (eqb byte 75) (some I32GtU) (
+    cond (eqb byte 77) (some I32LeU) (
+    cond (eqb byte 79) (some I32GeU) (
+    cond (eqb byte 80) (some I64Eqz) (
+    cond (eqb byte 81) (some I64Eq) (
+    cond (eqb byte 82) (some I64Ne) (
+    cond (eqb byte 84) (some I64LtU) (
+    cond (eqb byte 86) (some I64GtU) (
+    cond (eqb byte 88) (some I64LeU) (
+    cond (eqb byte 90) (some I64GeU) (
+    cond (eqb byte 103) (some I32Clz) (
+    cond (eqb byte 104) (some I32Ctz) (
+    cond (eqb byte 106) (some I32Add) (
+    cond (eqb byte 107) (some I32Sub) (
+    cond (eqb byte 108) (some I32Mul) (
+    cond (eqb byte 110) (some I32DivU) (
+    cond (eqb byte 112) (some I32RemU) (
+    cond (eqb byte 113) (some I32And) (
+    cond (eqb byte 114) (some I32Or) (
+    cond (eqb byte 115) (some I32Xor) (
+    cond (eqb byte 116) (some I32Shl) (
+    cond (eqb byte 118) (some I32ShrU) (
+    cond (eqb byte 121) (some I64Clz) (
+    cond (eqb byte 122) (some I64Ctz) (
+    cond (eqb byte 124) (some I64Add) (
+    cond (eqb byte 125) (some I64Sub) (
+    cond (eqb byte 126) (some I64Mul) (
+    cond (eqb byte 128) (some I64DivU) (
+    cond (eqb byte 130) (some I64RemU) (
+    cond (eqb byte 131) (some I64And) (
+    cond (eqb byte 132) (some I64Or) (
+    cond (eqb byte 133) (some I64Xor) (
+    cond (eqb byte 134) (some I64Shl) (
+    cond (eqb byte 136) (some I64ShrU) (
+    cond (eqb byte 167) (some I32WrapI64) (
+    cond (eqb byte 172) (some I64ExtendI32S) (
+    cond (eqb byte 173) (some I64ExtendI32U) (
+    cond (eqb byte 178) (some F32ConvertI32S) (
+    cond (eqb byte 188) (some I32ReinterpretF32) (
+    cond (eqb byte 192) (some I32Extend8S) (
+    none)))))))))))))))))))))))))))))))))))))))))))))))))))
+
+pub data BlockType : List ℕ → Option ValueType → List ℕ → Type 0 where
+  empty-block : {rest : List ℕ} → BlockType (64 ∷ rest) none rest
+  valued-block : {bytes rest : List ℕ} {ty : ValueType}
+      → Kind bytes ty rest
+      → BlockType bytes (some ty) rest
+
+abbrev pub memory-type : ℕ → ValueType
+memory-type op =
+    cond (eqb op 40 || eqb op 54 || eqb op 44 || eqb op 45 || eqb op 58 || eqb op 46 || eqb op 47
+      || eqb op 59) I32 I64
+
+abbrev pub memory-exponent : ℕ → ℕ
+memory-exponent op =
+    cond (eqb op 40 || eqb op 54) 2 (cond (eqb op 41 || eqb op 55) 3 (
+      cond (eqb op 44 || eqb op 45 || eqb op 58 || eqb op 48 || eqb op 49 || eqb op 60) 0 (
+        cond (eqb op 46 || eqb op 47 || eqb op 59 || eqb op 50 || eqb op 51 || eqb op 61) 1 2)))
+
+abbrev pub memory-signed : ℕ → Bool
+memory-signed op = eqb op 44 || eqb op 46 || eqb op 48 || eqb op 50 || eqb op 52
+
+pub data MemArg : ℕ → List ℕ → ℕ → List ℕ → Type 0 where
+  aligned : {exponent flags offset : ℕ} {bytes middle rest : List ℕ}
+      → Unsigned 5 bytes flags middle
+      → flags < 64
+      → flags ≤ exponent
+      → Unsigned64 10 middle offset rest
+      → offset < 4294967296
+      → MemArg exponent bytes offset rest
+  indexed : {exponent flags offset : ℕ} {bytes middle indexed rest : List ℕ}
+      → Unsigned 5 bytes flags middle
+      → 63 < flags
+      → flags < 128
+      → Unsigned 5 middle 0 indexed
+      → flags % 64 ≤ exponent
+      → Unsigned64 10 indexed offset rest
+      → offset < 4294967296
+      → MemArg exponent bytes offset rest
+
+pub data MemoryOp : ℕ → List ℕ → Op → List ℕ → Type 0 where
+  load : {op offset : ℕ} {bytes rest : List ℕ}
+      → op < 54
+      → MemArg (memory-exponent op) bytes offset rest
+      → MemoryOp op bytes
+          (Load (memory-type op) (2 ^ memory-exponent op) (memory-signed op) offset) rest
+  store : {op offset : ℕ} {bytes rest : List ℕ}
+      → 53 < op
+      → MemArg (memory-exponent op) bytes offset rest
+      → MemoryOp op bytes (Store (memory-type op) (2 ^ memory-exponent op) offset) rest
+
+abbrev pub index-op : ℕ → ℕ → Option Op
+index-op op index =
+    cond (eqb op 12) (some (Br index)) (cond (eqb op 13) (some (BrIf index)) (
+      cond (eqb op 16) (some (Call index)) (cond (eqb op 32) (some (LocalGet index)) (
+        cond (eqb op 33) (some (LocalSet index)) (cond (eqb op 34) (some (LocalTee index)) (
+          cond (eqb op 35) (some (GlobalGet index)) (
+            cond (eqb op 36) (some (GlobalSet index)) none)))))))
+
+abbrev pub is-memory : ℕ → Bool
+is-memory op = eqb op 40 || eqb op 41 || (ltb 43 op && ltb op 56) || (ltb 57 op && ltb op 63)
+
+pub data Decoded : List ℕ → Op → List ℕ → Type 0 where
+  plain-decoded : {byte : ℕ} {rest : List ℕ} {op : Op}
+      → plain-op byte ≡ some op
+      → Decoded (byte ∷ rest) op rest
+  block-decoded : {bytes rest : List ℕ} {result : Option ValueType}
+      → BlockType bytes result rest
+      → Decoded (2 ∷ bytes) (Block result 0) rest
+  loop-decoded : {bytes rest : List ℕ} {result : Option ValueType}
+      → BlockType bytes result rest
+      → Decoded (3 ∷ bytes) (Loop result) rest
+  if-decoded : {bytes rest : List ℕ} {result : Option ValueType}
+      → BlockType bytes result rest
+      → Decoded (4 ∷ bytes) (If result none 0) rest
+  index-decoded : {byte index : ℕ} {bytes rest : List ℕ} {op : Op}
+      → index-op byte index ≡ some op
+      → Unsigned 5 bytes index rest
+      → Decoded (byte ∷ bytes) op rest
+  memory-decoded : {byte : ℕ} {bytes rest : List ℕ} {op : Op}
+      → is-memory byte ≡ true
+      → MemoryOp byte bytes op rest
+      → Decoded (byte ∷ bytes) op rest
+  size-decoded : {bytes rest : List ℕ}
+      → Unsigned 5 bytes 0 rest
+      → Decoded (63 ∷ bytes) MemorySize rest
+  grow-decoded : {bytes rest : List ℕ}
+      → Unsigned 5 bytes 0 rest
+      → Decoded (64 ∷ bytes) MemoryGrow rest
+  i32-decoded : {value : ℕ} {bytes rest : List ℕ}
+      → Signed32 5 bytes value rest
+      → Decoded (65 ∷ bytes) (I32Const value) rest
+  i64-decoded : {value : ℕ} {bytes rest : List ℕ}
+      → Signed64 10 bytes value rest
+      → Decoded (66 ∷ bytes) (I64Const value) rest
+  copy-decoded : {bytes first second rest : List ℕ}
+      → Unsigned 5 bytes 10 first
+      → Unsigned 5 first 0 second
+      → Unsigned 5 second 0 rest
+      → Decoded (252 ∷ bytes) MemoryCopy rest
+  fill-decoded : {bytes first rest : List ℕ}
+      → Unsigned 5 bytes 11 first
+      → Unsigned 5 first 0 rest
+      → Decoded (252 ∷ bytes) MemoryFill rest

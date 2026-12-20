@@ -3,9 +3,13 @@
 
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
-from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌
+from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌
 pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
 from Rattle.wasm.crate.needs use
+    binary-impl-Reader-a-op-returns-goal, binary-impl-Reader-a-op-returns-in-Some-goal,
+    binary-impl-Reader-a-memory_op-returns-goal,
+    binary-impl-Reader-a-memory_op-returns-then-opcode-ge54-goal,
+    binary-impl-Reader-a-block_type-returns-goal,
     execute-add_i32-returns-goal, execute-impl-Frame-branch-returns-clause-taken-goal,
     execute-impl-Frame-branch-returns-then-base-len-2-clause-ready-goal,
     execute-impl-Frame-branch-returns-then-base-len-3-clause-ready-goal,
@@ -31,7 +35,10 @@ from RattleWasm.Control use deliver, leave, resolve, restart, restore, top
 from RattleWasm.Execution use plus
 from RattleLanguage.Target use address_space
 from Rattle.wasm.specs use
-    ExportItem, Kind, Targets, TypeEntry, declared-locals, export-item, fill, function-target, global-target,
+    ExportItem, Kind, MemArg, Targets, aligned, block-decoded, copy-decoded, fill-decoded, grow-decoded,
+    i32-decoded, i64-decoded, if-decoded, index-decoded, loop-decoded, memory-decoded, plain-decoded,
+    size-decoded, empty-block, indexed, load, memory-exponent,
+    memory-signed, memory-type, store, valued-block, TypeEntry, declared-locals, export-item, fill, function-target, global-target,
     kind-i32, kind-i64, memory-target, more-groups, no-groups, type-entry
 from Rattle.wasm.types use Export, I32, I64, Signature, ValueType
 from RattleWasm.Module use Index, done, index, snoc, vector
@@ -40,7 +47,7 @@ from native.Nat use min-eq_left
 from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
 from std.Option use some
-from std.Path use ap, sym, ◌∙◌, ◌≡◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
 
 pub execute-add_i32-returns {𝓁} : execute-add_i32-returns-goal {𝓁}
 execute-add_i32-returns known rest stack _ =
@@ -379,7 +386,8 @@ pub signed64-returns {𝓁} : signed64-returns-goal {𝓁}
 signed64-returns known value is =
     let high = known.in_ok-high.field-0 in
     let (_, split) = rw known.in_ok-first.is at known.split_first-first.ensures.value in
-    let number : value ≡ (high * 128 + (known.byte.result - 128)) % 18446744073709551616 = grind_qf in
+    let number : value ≡ (high * 128 + (known.byte.result - 128)) % 18446744073709551616 =
+      grind_qf in
     rw (split, number, known.byte.is)
       (more64 {high = high} omega omega omega
         (known.signed64-high.ensures.value high known.in_ok-high.is))
@@ -399,7 +407,155 @@ pub unsigned64-returns {𝓁} : unsigned64-returns-goal {𝓁}
 unsigned64-returns known value is =
     let high = known.in_ok-high.field-0 in
     let (_, split) = rw known.in_ok-first.is at known.split_first-first.ensures.value in
-    let number : value ≡ (high * 128 + (known.byte.result - 128)) % 18446744073709551616 = grind_qf in
+    let number : value ≡ (high * 128 + (known.byte.result - 128)) % 18446744073709551616 =
+      grind_qf in
     rw (split, number, known.byte.is)
       (continued64 {high = high} omega omega omega
         (known.unsigned64-high.ensures.value high known.in_ok-high.is))
+
+pub binary-impl-Reader-a-block_type-returns {𝓁} : binary-impl-Reader-a-block_type-returns-goal {𝓁}
+binary-impl-Reader-a-block_type-returns known =
+    let (split, _) = rw known.in_ok-byte.is at known.byte.ensures.value in
+    elim known.match-byte.branch [
+      | inl way ↦ rw (way.value-is, split, way.in_64.is) empty-block
+      | inr one ↦ elim one [
+          | inl way ↦ rw (way.value-is, split, way.in_127.is) (valued-block kind-i32)
+          | inr two ↦ elim two [
+              | inl way ↦ rw (way.value-is, split, way.in_126.is) (valued-block kind-i64)
+              | inr way ↦ rw way.value-is grind_qf
+            ]
+        ]
+    ]
+
+pub binary-impl-Reader-a-memory_op-returns {𝓁} : binary-impl-Reader-a-memory_op-returns-goal {𝓁}
+binary-impl-Reader-a-memory_op-returns known =
+    let opcode = known.args.opcode in
+    let ty : known.match-opcode.value-field-0 ≡ memory-type opcode = grind_qf in
+    let exponent : known.match-opcode.value-field-1 ≡ memory-exponent opcode = grind_qf in
+    let width : known.match-opcode.value-field-2 ≡ 2 ^ memory-exponent opcode = grind_qf in
+    let signed : known.matches!match-opcode.signed ≡ memory-signed opcode = grind_qf in
+    let (flags, _) = rw known.in_ok-flags.is at known.index-flags.ensures.value in
+    let after = rw known.in_ok-immediate.is at known.unsigned64-immediate.ensures.value in
+    let bound : known.in_ok-immediate.field-0 < 4294967296 = omega in
+    let arg :
+        MemArg (memory-exponent opcode) known.args.self.old.bytes.now
+          known.in_ok-immediate.field-0 known.args.self.new.bytes.now =
+      elim known.if-flags-ge64.branch [
+        | inl way ↦
+            let zero = rw way.in_ok-memory_index.is at way.memory_index.ensures.value in
+            indexed flags omega omega zero (rw exponent at known.if-flags-exponent.is)
+              (rw way.self-is at after) bound
+        | inr way ↦
+            aligned flags way.if-flags-ge64.is omega (rw way.self-is at after) bound
+      ] in
+    rw (known.offset.is, ty, width, signed) (load omega arg)
+
+pub binary-impl-Reader-a-memory_op-returns-then-opcode-ge54 {𝓁} :
+    binary-impl-Reader-a-memory_op-returns-then-opcode-ge54-goal {𝓁}
+binary-impl-Reader-a-memory_op-returns-then-opcode-ge54 known =
+    let opcode = known.args.opcode in
+    let ty : known.match-opcode.value-field-0 ≡ memory-type opcode = grind_qf in
+    let exponent : known.match-opcode.value-field-1 ≡ memory-exponent opcode = grind_qf in
+    let width : known.match-opcode.value-field-2 ≡ 2 ^ memory-exponent opcode = grind_qf in
+
+    let (flags, _) = rw known.in_ok-flags.is at known.index-flags.ensures.value in
+    let after = rw known.in_ok-immediate.is at known.unsigned64-immediate.ensures.value in
+    let bound : known.in_ok-immediate.field-0 < 4294967296 = omega in
+    let arg :
+        MemArg (memory-exponent opcode) known.args.self.old.bytes.now
+          known.in_ok-immediate.field-0 known.args.self.new.bytes.now =
+      elim known.if-flags-ge64.branch [
+        | inl way ↦
+            let zero = rw way.in_ok-memory_index.is at way.memory_index.ensures.value in
+            indexed flags omega omega zero (rw exponent at known.if-flags-exponent.is)
+              (rw way.self-is at after) bound
+        | inr way ↦
+            aligned flags way.if-flags-ge64.is omega (rw way.self-is at after) bound
+      ] in
+    rw (known.offset.is, ty, width) (store omega arg)
+
+pub binary-impl-Reader-a-op-returns-in-Some {𝓁} : binary-impl-Reader-a-op-returns-in-Some-goal {𝓁}
+binary-impl-Reader-a-op-returns-in-Some known =
+    let (split, _) = rw known.in_ok-byte.is at known.byte-byte.ensures.value in
+    rw (known.end-self, split) (plain-decoded (sym known.plain.ensures.value ∙ known.in-Some.is))
+
+pub binary-impl-Reader-a-op-returns {𝓁} : binary-impl-Reader-a-op-returns-goal {𝓁}
+binary-impl-Reader-a-op-returns known =
+    let (split, _) = rw known.in_ok-byte.is at known.byte-byte.ensures.value in
+    elim known.after-match-byte.branch [
+      | inl way ↦
+        rw (way.op-is, split, way.in_2.is)
+          (block-decoded (rw way.in_ok-block_type.is at way.block_type.ensures.value))
+      | inr case1 ↦ elim case1 [
+      | inl way ↦
+        rw (way.op-is, split, way.in_3.is)
+          (loop-decoded (rw way.in_ok-block_type-2.is at way.block_type-in_3.ensures.value))
+      | inr case2 ↦ elim case2 [
+      | inl way ↦
+        rw (way.op-is, split, way.in_4.is)
+          (if-decoded (rw way.in_ok-block_type-3.is at way.block_type-in_4.ensures.value))
+      | inr case3 ↦ elim case3 [
+      | inl way ↦
+        rw (way.op-is, split, way.in_12.is)
+          (index-decoded refl (rw way.in_ok-index.is at way.index.ensures.value).0)
+      | inr case4 ↦ elim case4 [
+      | inl way ↦
+        rw (way.op-is, split, way.in_13.is)
+          (index-decoded refl (rw way.in_ok-index-2.is at way.index-in_13.ensures.value).0)
+      | inr case5 ↦ elim case5 [
+      | inl way ↦
+        rw (way.op-is, split, way.in_16.is)
+          (index-decoded refl (rw way.in_ok-index-3.is at way.index-in_16.ensures.value).0)
+      | inr case6 ↦ elim case6 [
+      | inl way ↦
+        rw (way.op-is, split, way.in_32.is)
+          (index-decoded refl (rw way.in_ok-index-4.is at way.index-in_32.ensures.value).0)
+      | inr case7 ↦ elim case7 [
+      | inl way ↦
+        rw (way.op-is, split, way.in_33.is)
+          (index-decoded refl (rw way.in_ok-index-5.is at way.index-in_33.ensures.value).0)
+      | inr case8 ↦ elim case8 [
+      | inl way ↦
+        rw (way.op-is, split, way.in_34.is)
+          (index-decoded refl (rw way.in_ok-index-6.is at way.index-in_34.ensures.value).0)
+      | inr case9 ↦ elim case9 [
+      | inl way ↦
+        rw (way.op-is, split, way.in_35.is)
+          (index-decoded refl (rw way.in_ok-index-7.is at way.index-in_35.ensures.value).0)
+      | inr case10 ↦ elim case10 [
+      | inl way ↦
+        rw (way.op-is, split, way.in_36.is)
+          (index-decoded refl (rw way.in_ok-index-8.is at way.index-in_36.ensures.value).0)
+      | inr case11 ↦ elim case11 [
+      | inl way ↦
+        rw (way.op-is, split, way.in_63.is)
+          (size-decoded (rw way.in_ok-memory_index.is at way.memory_index.ensures.value))
+      | inr case12 ↦ elim case12 [
+      | inl way ↦
+        rw (way.op-is, split, way.in_64.is)
+          (grow-decoded (rw way.in_ok-memory_index-2.is at way.memory_index-in_64.ensures.value))
+      | inr case13 ↦ elim case13 [
+      | inl way ↦
+        rw (way.op-is, split, way.in_65.is)
+          (i32-decoded (rw way.in_ok-signed32.is at way.signed32.ensures.value))
+      | inr case14 ↦ elim case14 [
+      | inl way ↦
+        rw (way.op-is, split, way.in_66.is)
+          (i64-decoded (rw way.in_ok-signed64.is at way.signed64.ensures.value))
+      | inr case15 ↦ elim case15 [
+      | inl way ↦
+        let outer = way in
+        let (code, _) = rw outer.in_ok-index-9.is at outer.index-in_252.ensures.value in
+        rw (outer.op-is, split, outer.in_252.is) (elim outer.match-index.branch [
+          | inl way ↦
+              rw way.op-is (copy-decoded (rw way.in_10.is at code)
+                (rw way.in_ok-memory_index-3.is at way.memory_index-in_10.ensures.value)
+                (rw way.in_ok-memory_index-4.is at way.memory_index-in_10-2.ensures.value))
+          | inr way ↦
+              rw way.op-is (fill-decoded (rw way.in_11.is at code)
+                (rw way.in_ok-memory_index-5.is at way.memory_index-in_11.ensures.value))
+        ])
+      | inr way ↦
+        rw (way.op-is, split)
+          (memory-decoded grind_qf (rw way.in_ok-op.is at way.memory_op-op.ensures.value))
+    ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ]
