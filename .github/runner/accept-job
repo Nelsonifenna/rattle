@@ -1,0 +1,39 @@
+#!/bin/bash
+# Fixed VM entry point, running as rattle-vm, never as the desktop user
+set -euo pipefail
+umask 077
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+[[ $(id -un) == rattle-vm && -w /dev/kvm ]]
+exec 9>/arch/rattle-vm/service.lock
+flock -n 9
+read -r -t 15 -n 512 slots token
+if [[ $slots == check && -z $token ]]; then
+  test -x /usr/local/lib/rattle-vm/vm.sh
+  test -r /usr/local/lib/rattle-vm/guest.sh
+  test -w /arch/rattle-vm
+  python3 -c 'import fcntl, os; assert fcntl.ioctl(os.open("/dev/kvm", os.O_RDWR), 0xAE00) == 12'
+  echo READY
+  exit 0
+fi
+case $slots in
+  5) ram=32 ;;
+  7) ram=40 ;;
+  *) exit 2 ;;
+esac
+[[ $token =~ ^[A-Za-z0-9._-]{10,495}$ ]]
+if pgrep -u rattle-vm -x qemu-system-x86 >/dev/null; then exit 3; fi
+available=$(awk '/^MemAvailable:/ {print $2}' /proc/meminfo)
+(( available >= (ram + 6) * 1024 * 1024 ))
+# Clean only abandoned, disposable guest disks left by a previous boot
+uptime=$(cut -d. -f1 /proc/uptime)
+boot=$(($(date +%s) - uptime))
+for dir in /arch/rattle-vm/job.????????; do
+  [[ -d $dir && ! -L $dir && -O $dir && -f $dir/registration ]] || continue
+  if (( $(stat -c %Y "$dir") < boot )); then rm -rf -- "$dir"; fi
+done
+space=$(df -Pk /arch/rattle-vm | awk 'END {print $4}')
+(( space >= 54 * 1024 * 1024 ))
+echo READY
+printf '%s\n' "$token" | /usr/local/lib/rattle-vm/vm.sh @OWNER@/rattle-builder "$slots" "$ram" >&2
+unset token
+echo DONE

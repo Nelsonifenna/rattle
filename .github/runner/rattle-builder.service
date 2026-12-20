@@ -1,0 +1,12 @@
+[Unit]
+Description=Serve queued, reviewed Rattle builds from the private repository
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/share/rattle-service/rattle-build --serve
+TimeoutStartSec=16h
+UMask=0077
+Environment=GH_PROMPT_DISABLED=1
+UnsetEnvironment=GITHUB_TOKEN GH_TOKEN
+NoNewPrivileges=yes
+LimitCORE=0

@@ -1,0 +1,31 @@
+[Unit]
+Description=Disposable Rattle build VM
+RequiresMountsFor=/arch/rattle-vm
+After=network.target
+
+[Service]
+User=rattle-vm
+Group=rattle-vm
+SupplementaryGroups=kvm
+WorkingDirectory=/arch/rattle-vm
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+ExecStartPre=+/usr/sbin/nft -f /usr/local/lib/rattle-vm/network.nft
+ExecStart=/usr/local/lib/rattle-vm/accept-job
+RuntimeMaxSec=15h
+TimeoutStopSec=45
+KillMode=mixed
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/arch/rattle-vm
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+DevicePolicy=closed
+DeviceAllow=/dev/kvm rw
+LimitCORE=0

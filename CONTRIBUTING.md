@@ -23,7 +23,7 @@ Both channels publish regular GitHub releases marked [Latest](https://github.com
 
 By default `source=auto` reuses a completed [private build](.github/runner/) of the exact main commit when available and builds on GitHub otherwise
 
-Choose `github` to force a hosted build or `private` to require a matching archive from the latest eligible run or a specific `private_run`
+Choose `github` to force a hosted build or `private` to start a VM when no matching archive exists, follow the build, tests and attestation in the same public Release run
 
 To retry packaging within two days, set `stage1_run` to an earlier Release run ID from main with unchanged compiler inputs
 

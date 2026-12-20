@@ -10,6 +10,13 @@ def api(path):
     return json.loads(subprocess.check_output(["gh", "api", path]))
 
 
+def trusted(run, repo, pin):
+    return (run["repository"]["private"] and run["repository"]["full_name"] == repo
+            and run["head_repository"]["id"] == run["repository"]["id"]
+            and run["head_branch"] == "main" and run["head_sha"] == pin
+            and run["path"] == ".github/workflows/build.yml" and run["event"] == "workflow_dispatch")
+
+
 def select(repo, pin, revision, requested="", fetch=api):
     if not (re.fullmatch(r"[a-zA-Z0-9-]+/[a-zA-Z0-9_.-]+", repo)
             and re.fullmatch(r"[0-9a-f]{40}", pin)
@@ -26,12 +33,8 @@ def select(repo, pin, revision, requested="", fetch=api):
             continue
         run_id = requested or str(artifact["workflow_run"]["id"])
         run = fetch(f"{base}/runs/{run_id}")
-        if (str(run["id"]) == run_id and run["repository"]["private"]
-                and run["repository"]["full_name"] == repo
-                and run["head_repository"]["id"] == run["repository"]["id"]
-                and run["head_branch"] == "main" and run["head_sha"] == pin
-                and run["path"] == ".github/workflows/build.yml"
-                and run["event"] == "workflow_dispatch" and run["conclusion"] == "success"):
+        if (str(run["id"]) == run_id and trusted(run, repo, pin)
+                and run["conclusion"] == "success"):
             return run_id
     return ""
 
@@ -47,9 +50,12 @@ if __name__ == "__main__":
             if required:
                 raise
             print("::warning::Private build lookup failed, building on GitHub")
-    if required and not run:
+    elif required:
+        raise SystemExit("Configure the private-builder environment before requesting a VM")
+    if env["RUN"] and not run:
         raise SystemExit("No matching private build for this commit and workflow pin")
     with open(env["GITHUB_OUTPUT"], "a") as output:
         print(f"run_id={run}", file=output)
     with open(env["GITHUB_STEP_SUMMARY"], "a") as summary:
-        print(f"Using private build {run}" if run else "Building on GitHub", file=summary)
+        route = "Requesting a fresh private build" if required else "Building on GitHub"
+        print(f"Reusing private build {run}" if run else route, file=summary)

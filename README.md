@@ -82,6 +82,13 @@ mkdir -p rattle/build
 cd rattle/build
 gh release download "$tag" -R ever-guild/rattle -p rattle-linux-x86_64.tar.gz -p SHA256SUMS
 sha256sum --check SHA256SUMS
+if [ "$tag" != 1.0.0-alpha.0 ]; then
+  for file in rattle-linux-x86_64.tar.gz SHA256SUMS; do
+    gh attestation verify "$file" -R ever-guild/rattle \
+      --signer-workflow ever-guild/rattle/.github/workflows/release.yml \
+      --source-digest "$(git rev-parse HEAD)" --source-ref refs/heads/main
+  done
+fi
 tar -xzf rattle-linux-x86_64.tar.gz
 test "$(cat REVISION)" = "$(git rev-parse HEAD)"
 cd ..

@@ -1,0 +1,14 @@
+[Unit]
+Description=Local Rattle VM requests from @OWNER@
+RequiresMountsFor=/arch/rattle-vm
+
+[Socket]
+ListenStream=/run/rattle-vm.sock
+SocketUser=@OWNER@
+SocketMode=0600
+Accept=yes
+MaxConnections=1
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

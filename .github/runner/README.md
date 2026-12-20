@@ -1,70 +1,59 @@
-# Build Rattle in a disposable VM
+# Private builds from GitHub Release
 
-[Release](https://github.com/ever-guild/rattle/actions/workflows/release.yml) selects a compiler by the exact main commit
+Start [Release](https://github.com/ever-guild/rattle/actions/workflows/release.yml) on `main`, choose `source=private` and follow the public steps through verification and publication
 
 | Source | Result |
 |---|---|
-| `auto` | Reuse the newest eligible private build or build on GitHub if none is available |
+| `private` | Reuse a verified build of this commit or request a fresh VM |
+| `auto` | Reuse a verified build of this commit or build on GitHub |
 | `github` | Build on GitHub without checking the private repository |
-| `private` | Require an eligible private build and stop if none is available |
 
-Only a dedicated private repository can queue work on this [one-job runner](https://docs.github.com/en/actions/reference/runners/self-hosted-runners#ephemeral-runners-for-autoscaling), keep it private with no collaborators, extra workflows or secrets
+Leave both run IDs empty for normal builds, use `private_run` only to select a completed private run or `stage1_run` for a hosted retry
 
-## Prepare the host once
+The [desktop service](bridge.py) checks for requests every minute after login and accepts only a manual Release from the configured owner on public main
 
-Use Ubuntu 24.04 with AMD64, AVX2, KVM, systemd-resolved on `127.0.0.53` and 54 GiB free on `/arch`
+It links the private job to the public run ID, attempt and revision, the public workflow reads progress with a read-only token and checks the archive before signing
 
-Review [the launcher](start.sh), [network rules](network.nft), [VM](vm.sh) and [guest](guest.sh) from a trusted checkout of main before running these commands from the repository root
-
-```sh
-sudo apt install qemu-system-x86 qemu-utils cloud-image-utils genisoimage nftables ubuntu-keyring
-sudo useradd --system --user-group --groups kvm --home-dir /arch/rattle-vm --shell /usr/sbin/nologin rattle-vm
-sudo install -d -m 700 -o rattle-vm -g rattle-vm /arch/rattle-vm
-sudo install -d /usr/local/lib/rattle-vm
-sudo install -m 755 .github/runner/vm.sh /usr/local/lib/rattle-vm/
-sudo install -m 644 .github/runner/{guest.sh,network.nft} /usr/local/lib/rattle-vm/
-gh auth status
-.github/runner/init.sh
-```
-
-[Setup](init.sh) creates `YOUR_LOGIN/rattle-builder` with just [build.yml](build.yml) and pins its repository and commit in the [private-builder environment](https://github.com/ever-guild/rattle/settings/environments) restricted to the `main` branch
-
-Create a short-lived [fine-grained token](https://github.com/settings/personal-access-tokens/new) for that private repository only with **Actions → Read-only** and the default metadata access, then paste it at the hidden prompt
-
-```sh
-gh secret set BUILDER_READ_TOKEN -R ever-guild/rattle -e private-builder
-```
-
-## Run one build
-
-Review the exact public main commit, including the scripts it runs, and cancel any stale jobs in the private repository before starting
+The public workflow waits up to 15 minutes for the host to accept a request, check `journalctl --user -u rattle-builder.service` if it times out
 
 | Workers | VM | Minimum available host memory |
 |---|---|---|
 | 5 | 5 vCPU, 32 GiB | 38 GiB |
 | 7 | 7 vCPU, 40 GiB | 46 GiB |
 
+After a reboot sign in to Ubuntu to restart an interrupted build from scratch while its public Release is still active
+
+## Prepare the host once
+
+Use Ubuntu 24.04 with AMD64, AVX2, KVM, systemd-resolved on `127.0.0.53` and 54 GiB free on `/arch`
+
+Review the [installer](install-service.sh), [network rules](network.nft), [VM](vm.sh) and [guest](guest.sh) from a trusted checkout before running these commands from the repository root
+
 ```sh
-git log -1
-.github/runner/start.sh "$(gh api user --jq .login)/rattle-builder" "$(git rev-parse HEAD)" 5
+sudo apt install qemu-system-x86 qemu-utils cloud-image-utils genisoimage nftables ubuntu-keyring jq
+sudo useradd --system --user-group --groups kvm --home-dir /arch/rattle-vm --shell /usr/sbin/nologin rattle-vm
+sudo install -d -m 700 -o rattle-vm -g rattle-vm /arch/rattle-vm
+gh auth status
+.github/runner/init.sh
+.github/runner/install-service.sh
 ```
 
-Keep the terminal open and the host awake until the VM exits, then check the private Actions run for success
+[Setup](init.sh) creates `YOUR_LOGIN/rattle-builder` with just [build.yml](build.yml) and pins it in the [private-builder environment](https://github.com/ever-guild/rattle/settings/environments) restricted to `main`
 
-Within two days run [Release](https://github.com/ever-guild/rattle/actions/workflows/release.yml) on the same main commit with `source=private` and both run IDs empty, try `build` before `alpha` or `stable`
+Create a short-lived [fine-grained token](https://github.com/settings/personal-access-tokens/new) for that private repository only with Actions read access and default metadata access, then paste it at the hidden prompt
 
-Set `private_run` only to select a specific run in `auto` or `private`, use `stage1_run` separately for hosted retries
+```sh
+gh secret set BUILDER_READ_TOKEN -R ever-guild/rattle -e private-builder
+```
 
-Release checks available artifacts once and leaves VM startup to the local launcher
+Use `rattle-build 5` or `rattle-build 7` to dispatch a public build without publishing
 
 ## Trust boundary
 
-The dedicated host account can reach the system DNS stub and public IPv4 web ports, the [filter](network.nft) blocks host addresses, private ranges and IPv6, disconnect VPNs and add any publicly routed internal networks before use
+Keep the [one-job runner](https://docs.github.com/en/actions/reference/runners/self-hosted-runners#ephemeral-runners-for-autoscaling) in a dedicated private repository with no collaborators, extra workflows or secrets
 
 The VM receives a temporary registration token and no shared folders, SSH agent or publishing credentials, only Cargo and Bazel downloads persist in the private Actions cache
 
-GitHub checks the pinned workflow, source revision, checksum and archive layout before publishing, a compromised builder can still produce a malicious binary
+The [filter](network.nft) blocks host addresses, private ranges and IPv6, disconnect VPNs and add any publicly routed internal networks before use
 
-If setup fails, cancel the queued job, check the private repository for [stale runners](https://docs.github.com/en/actions/how-tos/manage-runners/self-hosted-runners/remove-runners) and inspect any leftover `/arch/rattle-vm/job.*` directories after QEMU stops
-
-To disable imports revoke the token and remove `BUILDER_READ_TOKEN`, keep the public repository free of [self-hosted runners](https://docs.github.com/en/actions/reference/security/secure-use#hardening-for-self-hosted-runners)
+The [attestation](https://github.com/ever-guild/rattle/attestations) identifies the release workflow and the digests it signed after verification, a compromised builder can still produce a malicious binary

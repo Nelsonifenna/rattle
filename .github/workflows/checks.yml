@@ -27,7 +27,7 @@ jobs:
           "$RUNNER_TEMP/actionlint" .github/workflows/*.yml .github/runner/build.yml
       - name: Check release scripts and version selection
         run: |
-          shellcheck -x -S warning .github/scripts/*.sh .github/runner/*.sh
+          shellcheck -x -S warning .github/scripts/*.sh .github/runner/*.sh .github/runner/accept-job
           python3 -m unittest discover .github/scripts
       - name: Check bootstrap isolation and generated sources
         run: |

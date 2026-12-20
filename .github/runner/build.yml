@@ -1,9 +1,13 @@
 name: Build
-run-name: Rattle ${{ inputs.revision }} × ${{ inputs.jobs }}
+run-name: Rattle ${{ inputs.revision }} × ${{ inputs.jobs }} · Release ${{ inputs.release }}
 
 on:
   workflow_dispatch:
     inputs:
+      release:
+        description: Public Release run ID and attempt
+        type: string
+        required: true
       revision:
         description: Reviewed commit at the tip of ever-guild/rattle main
         type: string
@@ -45,12 +49,14 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cache/bazel/_bazel_builder/cache/repos
           key: downloads-v1-${{ hashFiles('antt/Cargo.lock', 'rattle/MODULE.bazel.lock', 'rattle/.bazelversion') }}
-      - name: Build stages 1 to 5 and compare the last two
+      - name: Install Rust and collect notices
         run: |
           (cd antt && rustup target add x86_64-unknown-linux-musl)
           rattle/bootstrap/notices.sh
-          rattle/bootstrap.sh
-      - run: .github/scripts/package.sh
+      - name: Build stages 1 to 5 and compare the last two
+        run: rattle/bootstrap.sh
+      - name: Test and package the compiler
+        run: .github/scripts/package.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: compiler-${{ inputs.revision }}

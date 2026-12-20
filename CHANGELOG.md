@@ -2,11 +2,11 @@
 
 ## Unreleased
 
-- Made alpha and stable builds available through [Latest](https://github.com/ever-guild/rattle/releases/latest)
-- Added a [private Linux builder](.github/runner/) and automatic reuse of its verified archive for the same commit
-
 ## 1.0.0-alpha.1
 
+- Added [artifact attestations](https://github.com/ever-guild/rattle/attestations) for the compiler archive and checksum file
+- Made alpha and stable builds available through [Latest](https://github.com/ever-guild/rattle/releases/latest)
+- Added a [private Linux builder](.github/runner/) and automatic reuse of its verified archive for the same commit
 - Fixed exponential backtracking in the [Mathlib translator](antt/mathlib/tools/port/link.py) when a clause has braced arguments but no body
 - Checked [zlib allocation sizes](rattle/examples/zlib/benchmark/drivers/zlib.c) against the space left in the [benchmark arena](rattle/examples/zlib/benchmark/drivers/main.c)
 - Kept the [miniz driver](rattle/examples/zlib/benchmark/drivers/miniz_oxide.rs) state on the calling thread and reset the format flags each time the decoder starts

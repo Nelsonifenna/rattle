@@ -1,5 +1,5 @@
 name: Release
-run-name: ${{ inputs.channel }} · ${{ inputs.version }}
+run-name: ${{ inputs.channel }} · ${{ inputs.version }} · ${{ inputs.source }}
 
 on:
   workflow_dispatch:
@@ -17,11 +17,16 @@ on:
         type: string
 
       source:
-        description: Prefer a ready private build, force GitHub, or require a private build
+        description: Reuse or build on GitHub (auto), use GitHub only, or request a private VM
         type: choice
         options: [auto, github, private]
         default: auto
         required: true
+      workers:
+        description: Private VM workers
+        type: choice
+        options: ['5', '7']
+        default: '5'
       private_run:
         description: Optional completed run ID from the private builder for this exact commit
         type: string
@@ -86,10 +91,17 @@ jobs:
   import:
     needs: prepare
     if: inputs.source != 'github' && inputs.stage1_run == ''
+    name: Compiler source · ${{ inputs.workers }} workers
+    timeout-minutes: 360
     outputs:
-      run_id: ${{ steps.select.outputs.run_id }}
+      run_id: ${{ steps.select.outputs.run_id || steps.request.outputs.run_id }}
+      fresh: ${{ steps.request.outputs.run_id }}
     runs-on: ubuntu-24.04
     environment: private-builder
+    env:
+      BUILDER: ${{ vars.BUILDER_REPO }}
+      PIN: ${{ vars.BUILDER_SHA }}
+      WORKERS: ${{ inputs.workers }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -98,23 +110,67 @@ jobs:
         id: select
         env:
           GH_TOKEN: ${{ secrets.BUILDER_READ_TOKEN }}
-          BUILDER: ${{ vars.BUILDER_REPO }}
-          PIN: ${{ vars.BUILDER_SHA }}
           SOURCE: ${{ inputs.source }}
           RUN: ${{ inputs.private_run }}
         run: python3 .github/scripts/select_build.py
-      - if: steps.select.outputs.run_id != ''
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - name: Request private VM
+        id: request
+        if: inputs.source == 'private' && steps.select.outputs.run_id == ''
+        env:
+          GH_TOKEN: ${{ secrets.BUILDER_READ_TOKEN }}
+        run: python3 .github/scripts/watch_build.py request
+      - name: Check the guest and fetch the reviewed revision
+        if: steps.request.outputs.run_id != ''
+        env:
+          GH_TOKEN: ${{ secrets.BUILDER_READ_TOKEN }}
+          BUILD_ID: ${{ steps.request.outputs.run_id }}
+          DEADLINE: ${{ steps.request.outputs.deadline }}
+        run: python3 .github/scripts/watch_build.py 'Check the guest and fetch the reviewed revision'
+      - name: Install Rust and collect notices
+        if: steps.request.outputs.run_id != ''
+        env:
+          GH_TOKEN: ${{ secrets.BUILDER_READ_TOKEN }}
+          BUILD_ID: ${{ steps.request.outputs.run_id }}
+          DEADLINE: ${{ steps.request.outputs.deadline }}
+        run: python3 .github/scripts/watch_build.py 'Install Rust and collect notices'
+      - name: Build stages 1 to 5 and compare the last two
+        if: steps.request.outputs.run_id != ''
+        env:
+          GH_TOKEN: ${{ secrets.BUILDER_READ_TOKEN }}
+          BUILD_ID: ${{ steps.request.outputs.run_id }}
+          DEADLINE: ${{ steps.request.outputs.deadline }}
+        run: python3 .github/scripts/watch_build.py 'Build stages 1 to 5 and compare the last two'
+
+  collect:
+    needs: import
+    if: needs.import.outputs.run_id != ''
+    name: Check tests and collect the private archive
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    environment: private-builder
+    env:
+      BUILDER: ${{ vars.BUILDER_REPO }}
+      PIN: ${{ vars.BUILDER_SHA }}
+      WORKERS: ${{ inputs.workers }}
+      BUILD_ID: ${{ needs.import.outputs.run_id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Wait for tests, packaging and upload
+        if: needs.import.outputs.fresh != ''
+        env:
+          GH_TOKEN: ${{ secrets.BUILDER_READ_TOKEN }}
+        run: python3 .github/scripts/watch_build.py upload
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           repository: ${{ vars.BUILDER_REPO }}
           github-token: ${{ secrets.BUILDER_READ_TOKEN }}
-          run-id: ${{ steps.select.outputs.run_id }}
+          run-id: ${{ needs.import.outputs.run_id }}
           name: compiler-${{ github.sha }}
           path: incoming
-      - if: steps.select.outputs.run_id != ''
-        run: python3 .github/scripts/verify_build.py
-      - if: steps.select.outputs.run_id != ''
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - run: python3 .github/scripts/verify_build.py
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: compiler
           path: |
@@ -201,12 +257,50 @@ jobs:
           overwrite: true
           if-no-files-found: error
 
-  publish:
-    needs: [prepare, compiler, import]
+  attest:
+    name: Verify and attest the compiler and checksums
+    needs: [prepare, compiler, collect]
     if: >-
       !cancelled() && needs.prepare.result == 'success' &&
-      (needs.compiler.result == 'success' ||
-       (needs.import.result == 'success' && needs.import.outputs.run_id != '')) &&
+      (needs.compiler.result == 'success' || needs.collect.result == 'success')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    outputs:
+      url: ${{ steps.sign.outputs.attestation-url }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: compiler
+      - name: Check the exact release files
+        shell: bash
+        run: |
+          sha256sum rattle-linux-x86_64.tar.gz | cmp - SHA256SUMS
+          tar -xOzf rattle-linux-x86_64.tar.gz REVISION | cmp - <(echo "$GITHUB_SHA")
+      - name: Sign release provenance
+        id: sign
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: |
+            rattle-linux-x86_64.tar.gz
+            SHA256SUMS
+      - name: Verify both subjects against the signed bundle
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUNDLE: ${{ steps.sign.outputs.bundle-path }}
+        run: |
+          for file in rattle-linux-x86_64.tar.gz SHA256SUMS; do
+            gh attestation verify "$file" -R "$GITHUB_REPOSITORY" --bundle "$BUNDLE" \
+              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" \
+              --source-digest "$GITHUB_SHA" --source-ref refs/heads/main --deny-self-hosted-runners
+          done
+
+  publish:
+    needs: [prepare, attest]
+    if: >-
+      !cancelled() && needs.attest.result == 'success' &&
       inputs.channel != 'build' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     permissions:
@@ -220,12 +314,15 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ needs.prepare.outputs.tag }}
+          PROVENANCE: ${{ needs.attest.outputs.url }}
         run: |
           sha256sum rattle-linux-x86_64.tar.gz | cmp - SHA256SUMS
           url="https://github.com/$GH_REPO/blob/$GITHUB_SHA"
           gh release create "$TAG" rattle-linux-x86_64.tar.gz SHA256SUMS \
             --target "$GITHUB_SHA" --title "Rattle $TAG" --latest --prerelease=false \
             --notes "Research build for x86-64 Linux with AVX2
+
+          [Release workflow]($GITHUB_SERVER_URL/$GH_REPO/actions/runs/$GITHUB_RUN_ID) · [Artifact attestation]($PROVENANCE)
 
           [Install the compiler]($url/README.md#install-the-compiler) · [Changelog]($url/CHANGELOG.md) · [Security limits]($url/SECURITY.md)" \
             --generate-notes

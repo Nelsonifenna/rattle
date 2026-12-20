@@ -1,0 +1,10 @@
+[Unit]
+Description=Check the private Rattle build queue after login
+
+[Timer]
+OnActiveSec=15s
+OnUnitInactiveSec=1min
+AccuracySec=5s
+
+[Install]
+WantedBy=graphical-session.target
