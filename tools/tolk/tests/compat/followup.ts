@@ -88,6 +88,14 @@ export function followup(pair: string, run: Run, b: any) {
             (s) => s.replace(assertion, ''),
             () => {
                 const original = run(pair, ['test'], 5)
+                assert.equal(original.additionalTests, undefined)
+                assert.equal(original.uncheckedAmounts, undefined)
+                editEvidence(
+                    join(pair, '.rattle-tolk/runs', original.runId),
+                    'report.json',
+                    (s) => JSON.stringify({ ...JSON.parse(s), additionalTests: [], uncheckedAmounts: [] }),
+                    () => assert.equal(play(id, 5).error.code, 'BUNDLE_INTEGRITY')
+                )
                 for (const r of [original, play(id, 5), play('single', 5)]) {
                     assert.equal(r.error.code, 'GETTER_COVERAGE')
                     assert.equal(r.case, id)

@@ -214,6 +214,12 @@ export function diagnostic(err: ToolError, stage: string, current?: string) {
     }
 }
 
+export function verifyTestScope(original: Record<string, any>, observed: Record<string, any> = {}) {
+    for (const field of ['additionalTests', 'uncheckedAmounts'])
+        if (canonical(original[field]) !== canonical(observed[field]))
+            throw new ToolError(5, 'BUNDLE_INTEGRITY', 'Saved ' + field + ' differs from the test evidence')
+}
+
 export function verifyVerdict(
     original: Record<string, any>,
     coverage: Record<string, unknown>,

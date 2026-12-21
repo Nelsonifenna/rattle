@@ -10,6 +10,7 @@ import { callOracle } from '../../src/wire.ts'
 import { loadManifest } from '../../src/manifest.ts'
 import { readCase } from '../../src/trace.ts'
 import { checkRegister, registerReplay } from './register-replay.ts'
+import { registerCases } from './register-cases.ts'
 import { proofControls, sixthShift } from './settlement-proof.ts'
 import { prepareCase } from '../../src/compare.ts'
 import { type Request, type Schema } from '../../src/types.ts'
@@ -256,7 +257,10 @@ function check(name: 'register' | 'pair') {
     cpSync(join(source, name + '.subject.tolk.in'), join(build, '../tests/subject.test.tolk'))
     testActon(build)
     const report = name === 'register' ? checkRegister(project, command) : command(project, ['check'])
-    if (name === 'register') registerReplay(project, command, report)
+    if (name === 'register') {
+        registerReplay(project, command, report)
+        registerCases(project, command)
+    }
     assert.equal(report.modelProof, 'proved')
     assert.equal(report.traceCheck, 'matched')
     assert.equal(report.tolkEquivalence, 'not-proved')

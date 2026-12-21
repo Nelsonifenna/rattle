@@ -38,7 +38,16 @@ import {
     save,
     treeDigest
 } from './proof.ts'
-import { artifacts, bundle, capture, diagnostic, openBundle, proofScope, verifyVerdict } from './evidence.ts'
+import {
+    artifacts,
+    bundle,
+    capture,
+    diagnostic,
+    openBundle,
+    proofScope,
+    verifyTestScope,
+    verifyVerdict
+} from './evidence.ts'
 import { readCase, junitCases } from './trace.ts'
 import { prepareCase } from './compare.ts'
 import { callOracle, messageFields } from './wire.ts'
@@ -249,7 +258,10 @@ function compare(
     try {
         requireAssertions(m, schema, report.getterAssertions, deployments, !run)
     } catch (e) {
-        if (original && e instanceof ToolError) verifyVerdict(original, {}, e)
+        if (original && e instanceof ToolError) {
+            verifyTestScope(original)
+            verifyVerdict(original, {}, e)
+        }
         throw e
     } finally {
         if (run) save(join(dir, 'assertions.json'), report.getterAssertions)
@@ -260,6 +272,7 @@ function compare(
     report.uncheckedAmounts = cases.flatMap((c) =>
         c.roots.flatMap((r, i) => (r.valueNano === undefined ? [c.id + '/roots/' + i] : []))
     )
+    if (original) verifyTestScope(original, report)
     const evaluate = (i: number) => plans[i]((r) => callOracle(file, schema, r))
     const completed = original ? Object.create(null) : report.coverage
     let failure: ToolError | undefined
