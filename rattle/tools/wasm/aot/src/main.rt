@@ -4,9 +4,10 @@
 use base::ItemId;
 use layout::Layouts;
 use mir::{
-    AbortKind, BinaryOp, BulkOp, BodyBuf, Constant, ConstantBuf, Constants, Declaration, Entry,
-    Format, Function, FunctionRef, Generics, IntTy, List, Mode, Operand, PackedDeclaration,
-    PackedFunction, Place, Projection, Rvalue, Statement, Static, Term, TermBuf, Ty, UnaryOp,
+    AbortKind, BinaryOp, BodyBuf, BulkOp, Constant, ConstantBuf, Constants, Declaration, Entry,
+    Format, Function, FunctionRef, Generics, IntTy, Intrinsic, List, Mode, Operand,
+    PackedDeclaration, PackedFunction, Place, Projection, Rvalue, Statement, Static, SystemCall,
+    Term, TermBuf, Ty, UnaryOp,
 };
 use o3::{Options, Tables};
 use test_programs::{Backend, Fixed, Program, executable, save};
@@ -95,6 +96,22 @@ fn main() {
     cases.push(("copy_bounds", module(1, memory, past), vec![2]));
     let signed = b"\x41\0\x20\0\x36\x02\0\x41\0\x2c\0\0\x41\0\x34\x02\0\xa7\x6a";
     cases.push(("load_signed", module(1, memory, signed), vec![0x8000_00f0]));
+    let mut arguments = std::env::args();
+    if let (Some(path), Some(trace)) = (arguments.nth(2), arguments.next()) {
+        let (Ok(bytes), Ok(trace)) = (std::fs::read(&path), std::fs::read(&trace)) else {
+            println!("replay: unreadable");
+            return;
+        };
+        let Ok(module) = Module::validate(&bytes) else {
+            println!("replay: invalid");
+            return;
+        };
+        match replay(&module, &trace) {
+            Some(program) => save("replay", executable(&program, true, &mut backend)),
+            None => println!("replay: not lowered"),
+        }
+        return;
+    }
     for (name, bytes, arguments) in &cases {
         let name = *name;
         let Ok(module) = Module::validate(bytes) else {
@@ -225,44 +242,42 @@ fn statics(
     }
     let size = ItemId::root(SIZE_ID);
     declarations.push((size, scalar_static(size, USIZE, image.len() as u64)));
+    let memory = ItemId::root(MEMORY_ID);
+    declarations.push((memory, zeroed_static(memory, reserved)?));
+    let (start, end) = used(image);
+    if start < end {
+        let id = ItemId::root(IMAGE_ID);
+        declarations.push((id, bytes_static(id, &image[start..end])));
+    }
+    Some(declarations)
+}
+
+fn zeroed_static(id: ItemId, len: u64) -> Option<PackedDeclaration> {
     let mut terms = TermBuf::new();
-    terms.push(&Term::FixedArray(BYTE, reserved));
+    terms.push(&Term::FixedArray(BYTE, len));
     let mut zero = ConstantBuf::new();
     zero.push(&Constant::Scalar(BYTE, 0));
     let mut whole = ConstantBuf::new();
-    whole.push_repeat(Ty::Term(0), reserved, &mut zero);
-    let memory = ItemId::root(MEMORY_ID);
-    declarations.push((
-        memory,
-        PackedDeclaration::new(&Declaration::Static(Static {
-            id: memory,
-            terms: terms.as_list(),
-            ty: Ty::Term(0),
-            initial: whole.as_constants().next()?,
-            writable: true,
-        })),
-    ));
-    let (start, end) = used(image);
-    if start < end {
-        let mut terms = TermBuf::new();
-        terms.push(&Term::FixedArray(BYTE, (end - start) as u64));
-        let id = ItemId::root(IMAGE_ID);
-        declarations.push((
-            id,
-            PackedDeclaration::new(&Declaration::Static(Static {
-                id,
-                terms: terms.as_list(),
-                ty: Ty::Term(0),
-                initial: Constant::Aggregate(
-                    Ty::Term(0),
-                    0,
-                    Constants::from_bytes(&image[start..end]),
-                ),
-                writable: false,
-            })),
-        ));
-    }
-    Some(declarations)
+    whole.push_repeat(Ty::Term(0), len, &mut zero);
+    Some(PackedDeclaration::new(&Declaration::Static(Static {
+        id,
+        terms: terms.as_list(),
+        ty: Ty::Term(0),
+        initial: whole.as_constants().next()?,
+        writable: true,
+    })))
+}
+
+fn bytes_static(id: ItemId, bytes: &[u8]) -> PackedDeclaration {
+    let mut terms = TermBuf::new();
+    terms.push(&Term::FixedArray(BYTE, bytes.len() as u64));
+    PackedDeclaration::new(&Declaration::Static(Static {
+        id,
+        terms: terms.as_list(),
+        ty: Ty::Term(0),
+        initial: Constant::Aggregate(Ty::Term(0), 0, Constants::from_bytes(bytes)),
+        writable: false,
+    }))
 }
 
 fn used(image: &[u8]) -> (usize, usize) {
@@ -281,7 +296,7 @@ fn function_id(index: usize) -> ItemId {
     ItemId::root(&format!("wasm{}", index))
 }
 
-fn lowered(module: &Module<'_>, reserved: u64) -> Option<Vec<(ItemId, PackedFunction)>> {
+fn callees_of(module: &Module<'_>) -> Option<Vec<(usize, Option<Ty>)>> {
     let mut callees = Vec::new();
     for callee in 0..module.function_count() {
         let signature = module.signature(callee)?;
@@ -291,6 +306,11 @@ fn lowered(module: &Module<'_>, reserved: u64) -> Option<Vec<(ItemId, PackedFunc
         };
         callees.push((signature.parameters.len(), result));
     }
+    Some(callees)
+}
+
+fn lowered(module: &Module<'_>, reserved: u64) -> Option<Vec<(ItemId, PackedFunction)>> {
+    let callees = callees_of(module)?;
     let mut globals = Vec::new();
     while let Some((ty, _)) = module.global(globals.len()) {
         globals.push(ty_of(ty)?);
@@ -1133,4 +1153,230 @@ fn lower(
         entry: Entry::Start,
         body: body.as_body(),
     }))
+}
+
+const CLOCK_ID: &str = "trace_clock";
+
+const TIMES_ID: &str = "trace_times";
+
+#[derive(Drop)]
+struct Reader<'t> {
+    bytes: &'t [u8],
+    at: usize,
+}
+
+impl<'t> Reader<'t> {
+    fn word(&mut self) -> Option<u32> {
+        let bytes = self.bytes.get(self.at..self.at + 4)?;
+        self.at += 4;
+        Some(u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
+    }
+
+    fn chunk(&mut self) -> Option<(u32, &'t [u8])> {
+        let address = self.word()?;
+        let len = self.word()? as usize;
+        let bytes = self.bytes.get(self.at..self.at + len)?;
+        self.at += len;
+        Some((address, bytes))
+    }
+}
+
+impl<'m> Lowering<'m> {
+    fn in_memory(&mut self, body: &mut BodyBuf, address: u32) -> u32 {
+        let base = self.pointer_to(body, ItemId::root(MEMORY_ID));
+        let further = [Projection::Further(Operand::Constant(USIZE, address as u64))];
+        self.assign(
+            body,
+            Ty::NonNull,
+            Rvalue::AddressOf(Place {
+                pointer: Operand::Copy(base),
+                ty: BYTE,
+                projections: List::new(&further),
+            }),
+        )
+    }
+
+    fn now(&mut self, body: &mut BodyBuf) -> u32 {
+        let clock = self.pointer_to(body, ItemId::root(CLOCK_ID));
+        let operands = [Operand::Constant(I32, 1), Operand::Copy(clock)];
+        let call = Intrinsic::SystemCall(SystemCall::new(b"clock_gettime"));
+        self.assign(body, Ty::Isize, Rvalue::Intrinsic(call, List::new(&operands)));
+        let mut parts = Vec::new();
+        for offset in [0u64, 1] {
+            let further = [Projection::Further(Operand::Constant(USIZE, offset))];
+            let part = self.assign(
+                body,
+                I64,
+                Rvalue::Load(Place {
+                    pointer: Operand::Copy(clock),
+                    ty: I64,
+                    projections: List::new(&further),
+                }),
+            );
+            parts.push(part);
+        }
+        let wrapping = Mode::Wrapping;
+        let seconds = Rvalue::Binary(
+            BinaryOp::Mul(wrapping),
+            I64,
+            Operand::Copy(parts[0]),
+            Operand::Constant(I64, 1_000_000_000),
+        );
+        let seconds = self.assign(body, I64, seconds);
+        let total = Rvalue::Binary(
+            BinaryOp::Add(wrapping),
+            I64,
+            Operand::Copy(seconds),
+            Operand::Copy(parts[1]),
+        );
+        self.assign(body, I64, total)
+    }
+
+    fn differs(&mut self, body: &mut BodyBuf, ty: Ty, value: u32, expected: u64) {
+        let wanted = Operand::Constant(ty, expected);
+        let rvalue = Rvalue::Binary(BinaryOp::Ne, ty, Operand::Copy(value), wanted);
+        let differs = self.assign(body, Ty::Bool, rvalue);
+        self.trap_if(body, differs);
+    }
+}
+
+fn replay(module: &Module<'_>, trace: &[u8]) -> Option<Program> {
+    let image = initial_memory(module)?;
+    let reserved = match module.memory_limits() {
+        Some((minimum, maximum)) if minimum <= RESERVED_PAGES => {
+            maximum.min(RESERVED_PAGES) as u64 * PAGE
+        }
+        _ => return None,
+    };
+    let mut functions = lowered(module, reserved)?;
+    let mut declarations = statics(module, &image, reserved)?;
+    let callees = callees_of(module)?;
+    let mut lowering = Lowering {
+        code: &[],
+        locals: Vec::new(),
+        count: 0,
+        variables: Vec::new(),
+        stack: Vec::new(),
+        frames: Vec::new(),
+        reserved,
+        callees: &callees,
+        globals: &[],
+    };
+    let mut body = BodyBuf::new();
+    let (start, end) = used(&image);
+    if start < end {
+        let target = lowering.in_memory(&mut body, start as u32);
+        let source = lowering.pointer_to(&mut body, ItemId::root(IMAGE_ID));
+        let length = Operand::Constant(USIZE, (end - start) as u64);
+        let unit = lowering.fresh(Ty::Unit);
+        let operands = [Operand::Copy(target), Operand::Copy(source), length];
+        body.push(&Statement::Bulk(unit, BulkOp::CopyNonoverlapping, List::new(&operands)));
+    }
+    let mut reader = Reader { bytes: trace, at: 0 };
+    for _ in 0..3 {
+        reader.word()?;
+    }
+    let calls = reader.word()? as usize;
+    let clock = ItemId::root(CLOCK_ID);
+    declarations.push((clock, zeroed_static(clock, 16)?));
+    let times = ItemId::root(TIMES_ID);
+    declarations.push((times, zeroed_static(times, calls as u64 * 8)?));
+    let mut data = 0;
+    for call in 0..calls {
+        reader.word()?;
+        for _ in 0..reader.word()? {
+            let (address, bytes) = reader.chunk()?;
+            let id = ItemId::root(&format!("trace_data{}", data));
+            data += 1;
+            declarations.push((id, bytes_static(id, bytes)));
+            let target = lowering.in_memory(&mut body, address);
+            let source = lowering.pointer_to(&mut body, id);
+            let length = Operand::Constant(USIZE, bytes.len() as u64);
+            let unit = lowering.fresh(Ty::Unit);
+            let operands = [Operand::Copy(target), Operand::Copy(source), length];
+            body.push(&Statement::Bulk(unit, BulkOp::CopyNonoverlapping, List::new(&operands)));
+        }
+        let (_, name) = reader.chunk()?;
+        let index = module.export(std::str::from_utf8(name).ok()?)?;
+        let mut arguments = Vec::new();
+        for _ in 0..reader.word()? {
+            let ty = if reader.word()? == 1 { I64 } else { I32 };
+            arguments.push(Operand::Constant(ty, reader.word()? as u64));
+        }
+        reader.word()?;
+        let kind = reader.word()?;
+        let expected = if kind == 0 { None } else { Some(reader.word()?) };
+        reader.word()?;
+        let output = if reader.word()? == 1 { Some(reader.chunk()?) } else { None };
+        let (_, result) = *callees.get(index)?;
+        let before = lowering.now(&mut body);
+        let destination = lowering.fresh(result.unwrap_or(Ty::Unit));
+        body.push(&Statement::Call(
+            destination,
+            FunctionRef::Function(function_id(index), List::empty()),
+            List::new(&arguments),
+        ));
+        let after = lowering.now(&mut body);
+        let elapsed = Rvalue::Binary(
+            BinaryOp::Sub(Mode::Wrapping),
+            I64,
+            Operand::Copy(after),
+            Operand::Copy(before),
+        );
+        let elapsed = lowering.assign(&mut body, I64, elapsed);
+        let slot = lowering.pointer_to(&mut body, times);
+        let further = [Projection::Further(Operand::Constant(USIZE, call as u64))];
+        body.push(&Statement::Store(
+            Place {
+                pointer: Operand::Copy(slot),
+                ty: I64,
+                projections: List::new(&further),
+            },
+            Operand::Copy(elapsed),
+        ));
+        if let (Some(expected), Some(ty)) = (expected, result) {
+            let mut low = destination;
+            if ty == I64 {
+                low = lowering.reinterpret(&mut body, destination, I64, I32);
+            }
+            lowering.differs(&mut body, I32, low, expected as u64);
+        }
+        if let Some((address, bytes)) = output {
+            let id = ItemId::root(&format!("trace_data{}", data));
+            data += 1;
+            declarations.push((id, bytes_static(id, bytes)));
+            let actual = lowering.in_memory(&mut body, address);
+            let wanted = lowering.pointer_to(&mut body, id);
+            let length = Operand::Constant(USIZE, bytes.len() as u64);
+            let order = lowering.fresh(Ty::Int(IntTy::I8));
+            let operands = [Operand::Copy(actual), Operand::Copy(wanted), length];
+            body.push(&Statement::Bulk(order, BulkOp::CompareBytes, List::new(&operands)));
+            lowering.differs(&mut body, Ty::Int(IntTy::I8), order, 0);
+        }
+    }
+    let slots = lowering.pointer_to(&mut body, times);
+    let operands = [
+        Operand::Constant(USIZE, 1),
+        Operand::Copy(slots),
+        Operand::Constant(USIZE, calls as u64 * 8),
+    ];
+    let write = Intrinsic::SystemCall(SystemCall::new(b"write"));
+    lowering.assign(&mut body, Ty::Isize, Rvalue::Intrinsic(write, List::new(&operands)));
+    body.push(&Statement::Return(Operand::Constant(STATUS, 0)));
+    let main = PackedFunction::new(&Function {
+        generics: Generics {
+            parameter_count: 0,
+            terms: List::empty(),
+        },
+        parameters: List::empty(),
+        result: STATUS,
+        variables: List::new(&lowering.variables),
+        entry: Entry::Start,
+        body: body.as_body(),
+    });
+    functions.push((Fixed::Main.id(), main));
+    Some(Program {
+        functions,
+        declarations,
+    })
 }
