@@ -33,14 +33,14 @@ unsigned-value (terminal _ x _) (continued _ y _ _) = absurd (omega (x, y))
 unsigned-value (continued _ y _ _) (terminal _ x _) = absurd (omega (x, y))
 unsigned-value (continued _ _ _ a) (continued _ _ _ b) = rw (unsigned-value a b) refl
 
-unsigned64-rest : {l k v w : ℕ} {input r s : List ℕ}
+pub unsigned64-rest : {l k v w : ℕ} {input r s : List ℕ}
     → Unsigned64 l input v r → Unsigned64 k input w s → r ≡ s
 unsigned64-rest (terminal64 _ _ _) (terminal64 _ _ _) = refl
 unsigned64-rest (terminal64 _ x _) (continued64 _ y _ _) = absurd (omega (x, y))
 unsigned64-rest (continued64 _ y _ _) (terminal64 _ x _) = absurd (omega (x, y))
 unsigned64-rest (continued64 _ _ _ a) (continued64 _ _ _ b) = unsigned64-rest a b
 
-signed32-rest : {l k v w : ℕ} {input r s : List ℕ}
+pub signed32-rest : {l k v w : ℕ} {input r s : List ℕ}
     → Signed32 l input v r → Signed32 k input w s → r ≡ s
 signed32-rest (positive _ _ _) (positive _ _ _) = refl
 signed32-rest (positive _ x _) (negative _ y _ _) = absurd (omega (x, y))
@@ -52,7 +52,7 @@ signed32-rest (more _ y _ _) (positive _ x _) = absurd (omega (x, y))
 signed32-rest (more _ y _ _) (negative _ _ x _) = absurd (omega (x, y))
 signed32-rest (more _ _ _ a) (more _ _ _ b) = signed32-rest a b
 
-signed64-rest : {l k v w : ℕ} {input r s : List ℕ}
+pub signed64-rest : {l k v w : ℕ} {input r s : List ℕ}
     → Signed64 l input v r → Signed64 k input w s → r ≡ s
 signed64-rest (positive64 _ _ _) (positive64 _ _ _) = refl
 signed64-rest (positive64 _ x _) (negative64 _ y _ _) = absurd (omega (x, y))

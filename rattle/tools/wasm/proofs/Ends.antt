@@ -1,0 +1,321 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+from RattleGenerated.Prelude use ThisTarget
+mod Ends ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ
+from RattleWasm.Binary use Signed32, Signed64, Unsigned, Unsigned64
+from RattleWasm.Numeric use BinaryOp, Scalar, UnaryOp
+from RattleWasm.Numeric use eqz32 as u-eqz32, eqz64 as u-eqz64, clz32 as u-clz32,
+    ctz32 as u-ctz32, clz64 as u-clz64, ctz64 as u-ctz64, convert as u-convert,
+    reinterpret as u-reinterpret, extend8 as u-extend8, wrap as u-wrap, extend-s as u-extend-s,
+    extend-u as u-extend-u
+from RattleWasm.Numeric use eq32 as b-eq32, ne32 as b-ne32, lts32 as b-lts32, lt32 as b-lt32,
+    gtu32 as b-gtu32, leu32 as b-leu32, ge32 as b-ge32, eq64 as b-eq64, ne64 as b-ne64,
+    lt64 as b-lt64, gt64 as b-gt64, le64 as b-le64, ge64 as b-ge64, add32 as b-add32,
+    sub32 as b-sub32, mul32 as b-mul32, div32 as b-div32, rem32 as b-rem32, and32 as b-and32,
+    or32 as b-or32, xor32 as b-xor32, shl32 as b-shl32, shr32 as b-shr32, add64 as b-add64,
+    sub64 as b-sub64, mul64 as b-mul64, div64 as b-div64, rem64 as b-rem64, and64 as b-and64,
+    or64 as b-or64, xor64 as b-xor64, shl64 as b-shl64, shr64 as b-shr64
+from RattleWasm.Typing use
+    Context, Expression, Labels, MemArg, Step, aligned, indexed, is-memory,
+    block, br, br-if, end, if-else, if-then, loop, next,
+    add, add32, call, const, const64, discard, eq, extend-s, extend-u, get, global-get, global-set,
+    gt-u, le-u, leave, load, lt-s, memory-copy, memory-fill, memory-grow, memory-size, mul, ne,
+    or32, select, set, store, sub, tee, trap, unary-op, binary-op, wrap
+from Rattle.wasm.crate.proofs.Unique use
+    signed32-rest, signed64-rest, unsigned-rest, unsigned-value, unsigned64-rest
+from native.Bool use eqb
+from std.Bool use Bool, false, not, true, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option
+from std.Path use refl, ◌≡◌
+
+abbrev pub index-byte : ℕ → Bool
+index-byte b = eqb b 16 || eqb b 32 || eqb b 33 || eqb b 34 || eqb b 35 || eqb b 36 || eqb b 63
+    || eqb b 64
+
+abbrev pub control : ℕ → Bool
+control b = eqb b 2 || eqb b 3 || eqb b 4 || eqb b 5 || eqb b 11 || eqb b 12 || eqb b 13
+
+abbrev pub bare-byte : ℕ → Bool
+bare-byte b = not (index-byte b || eqb b 65 || eqb b 66 || is-memory b || eqb b 252 || control b)
+
+pub data Shape : ℕ → List ℕ → List ℕ → Type 0 where
+  bare : {b : ℕ} {bytes : List ℕ} → bare-byte b ≡ true → Shape b bytes bytes
+  index : {b v : ℕ} {bytes rest : List ℕ} → index-byte b ≡ true → Unsigned 5 bytes v rest
+      → Shape b bytes rest
+  signed : {v : ℕ} {bytes rest : List ℕ} → Signed32 5 bytes v rest → Shape 65 bytes rest
+  signed64 : {v : ℕ} {bytes rest : List ℕ} → Signed64 10 bytes v rest → Shape 66 bytes rest
+  memory : {b e v : ℕ} {bytes rest : List ℕ} → is-memory b ≡ true → MemArg e bytes v rest
+      → Shape b bytes rest
+  copy : {bytes first second rest : List ℕ}
+      → Unsigned 5 bytes 10 first → Unsigned 5 first 0 second → Unsigned 5 second 0 rest
+      → Shape 252 bytes rest
+  fill : {bytes first rest : List ℕ} → Unsigned 5 bytes 11 first → Unsigned 5 first 0 rest
+      → Shape 252 bytes rest
+
+unary-bare : {op : ℕ} {a b : Scalar} {f : ℕ → ℕ} → UnaryOp op a b f → bare-byte op ≡ true
+unary-bare u-eqz32 = refl
+unary-bare u-eqz64 = refl
+unary-bare u-clz32 = refl
+unary-bare u-ctz32 = refl
+unary-bare u-clz64 = refl
+unary-bare u-ctz64 = refl
+unary-bare u-convert = refl
+unary-bare u-reinterpret = refl
+unary-bare u-extend8 = refl
+unary-bare u-wrap = refl
+unary-bare u-extend-s = refl
+unary-bare u-extend-u = refl
+
+binary-bare : {op : ℕ} {a b : Scalar} {f : ℕ → ℕ → Option ℕ} → BinaryOp op a b f
+    → bare-byte op ≡ true
+binary-bare b-eq32 = refl
+binary-bare b-ne32 = refl
+binary-bare b-lts32 = refl
+binary-bare b-lt32 = refl
+binary-bare b-gtu32 = refl
+binary-bare b-leu32 = refl
+binary-bare b-ge32 = refl
+binary-bare b-eq64 = refl
+binary-bare b-ne64 = refl
+binary-bare b-lt64 = refl
+binary-bare b-gt64 = refl
+binary-bare b-le64 = refl
+binary-bare b-ge64 = refl
+binary-bare b-add32 = refl
+binary-bare b-sub32 = refl
+binary-bare b-mul32 = refl
+binary-bare b-div32 = refl
+binary-bare b-rem32 = refl
+binary-bare b-and32 = refl
+binary-bare b-or32 = refl
+binary-bare b-xor32 = refl
+binary-bare b-shl32 = refl
+binary-bare b-shr32 = refl
+binary-bare b-add64 = refl
+binary-bare b-sub64 = refl
+binary-bare b-mul64 = refl
+binary-bare b-div64 = refl
+binary-bare b-rem64 = refl
+binary-bare b-and64 = refl
+binary-bare b-or64 = refl
+binary-bare b-xor64 = refl
+binary-bare b-shl64 = refl
+binary-bare b-shr64 = refl
+
+pub shape-of : {c : Context} {b : ℕ} {bytes rest : List ℕ} {x y : List Scalar}
+    → Step c (b ∷ bytes) x y rest → Shape b bytes rest
+shape-of trap = bare refl
+shape-of leave = bare refl
+shape-of discard = bare refl
+shape-of select = bare refl
+shape-of (call u _) = index refl u
+shape-of (get u _) = index refl u
+shape-of (set u _) = index refl u
+shape-of (tee u _) = index refl u
+shape-of (const s) = signed s
+shape-of (unary-op u) = bare (unary-bare u)
+shape-of (binary-op u) = bare (binary-bare u)
+shape-of eq = bare refl
+shape-of lt-s = bare refl
+shape-of gt-u = bare refl
+shape-of le-u = bare refl
+shape-of ne = bare refl
+shape-of add32 = bare refl
+shape-of or32 = bare refl
+shape-of add = bare refl
+shape-of sub = bare refl
+shape-of mul = bare refl
+shape-of wrap = bare refl
+shape-of extend-s = bare refl
+shape-of extend-u = bare refl
+shape-of (const64 s) = signed64 s
+shape-of (global-get u _) = index refl u
+shape-of (global-set u _ _) = index refl u
+shape-of (load _ h _ m) = memory h m
+shape-of (store _ h _ m) = memory h m
+shape-of (memory-size _ u) = index refl u
+shape-of (memory-grow _ u) = index refl u
+shape-of (memory-copy _ a b d) = copy a b d
+shape-of (memory-fill _ a b) = fill a b
+
+pub shape-control : {b : ℕ} {bytes rest : List ℕ} → Shape b bytes rest → control b ≡ false
+shape-control (bare h) = grind (h)
+shape-control (index h _) = grind (h)
+shape-control (signed _) = refl
+shape-control (signed64 _) = refl
+shape-control (memory h _) = grind (h)
+shape-control (copy _ _ _) = refl
+shape-control (fill _ _) = refl
+
+pub memarg-rest : {e f v w : ℕ} {input r s : List ℕ}
+    → MemArg e input v r → MemArg f input w s → r ≡ s
+memarg-rest (aligned a _ _ x _) (aligned b _ _ y _) =
+    unsigned64-rest x (rw (← unsigned-rest a b) at y)
+memarg-rest (aligned a x _ _ _) (indexed b y _ _ _ _ _) =
+    absurd (omega (unsigned-value a b, x, y))
+memarg-rest (indexed a y _ _ _ _ _) (aligned b x _ _ _) =
+    absurd (omega (unsigned-value a b, x, y))
+memarg-rest (indexed a _ _ i _ x _) (indexed b _ _ j _ y _) =
+    let middle = unsigned-rest a b in
+    let index = unsigned-rest i (rw (← middle) at j) in
+    unsigned64-rest x (rw (← index) at y)
+
+pub shape-rest : {b : ℕ} {bytes r s : List ℕ} → Shape b bytes r → Shape b bytes s → r ≡ s
+shape-rest (bare _) (bare _) = refl
+shape-rest (bare h) (index k _) = absurd (grind (h, k))
+shape-rest (bare h) (signed _) = absurd (grind (h))
+shape-rest (bare h) (signed64 _) = absurd (grind (h))
+shape-rest (bare h) (memory k _) = absurd (grind (h, k))
+shape-rest (bare h) (copy _ _ _) = absurd (grind (h))
+shape-rest (bare h) (fill _ _) = absurd (grind (h))
+shape-rest (index k _) (bare h) = absurd (grind (h, k))
+shape-rest (index _ a) (index _ b) = unsigned-rest a b
+shape-rest (index k _) (signed _) = absurd (grind (k))
+shape-rest (index k _) (signed64 _) = absurd (grind (k))
+shape-rest (index k _) (memory h _) = absurd (grind (h, k))
+shape-rest (index k _) (copy _ _ _) = absurd (grind (k))
+shape-rest (index k _) (fill _ _) = absurd (grind (k))
+shape-rest (signed _) (bare h) = absurd (grind (h))
+shape-rest (signed _) (index k _) = absurd (grind (k))
+shape-rest (signed a) (signed b) = signed32-rest a b
+shape-rest (signed _) (memory h _) = absurd (grind (h))
+shape-rest (signed64 _) (bare h) = absurd (grind (h))
+shape-rest (signed64 _) (index k _) = absurd (grind (k))
+shape-rest (signed64 a) (signed64 b) = signed64-rest a b
+shape-rest (signed64 _) (memory h _) = absurd (grind (h))
+shape-rest (memory k _) (bare h) = absurd (grind (h, k))
+shape-rest (memory h _) (index k _) = absurd (grind (h, k))
+shape-rest (memory h _) (signed _) = absurd (grind (h))
+shape-rest (memory h _) (signed64 _) = absurd (grind (h))
+shape-rest (memory _ a) (memory _ b) = memarg-rest a b
+shape-rest (memory h _) (copy _ _ _) = absurd (grind (h))
+shape-rest (memory h _) (fill _ _) = absurd (grind (h))
+shape-rest (copy _ _ _) (bare h) = absurd (grind (h))
+shape-rest (copy _ _ _) (index k _) = absurd (grind (k))
+shape-rest (copy _ _ _) (memory h _) = absurd (grind (h))
+shape-rest (copy a b d) (copy a' b' d') =
+    let first = unsigned-rest a a' in
+    let second = unsigned-rest b (rw (← first) at b') in
+    unsigned-rest d (rw (← second) at d')
+shape-rest (copy a _ _) (fill a' _) = absurd (grind (unsigned-value a a'))
+shape-rest (fill _ _) (bare h) = absurd (grind (h))
+shape-rest (fill _ _) (index k _) = absurd (grind (k))
+shape-rest (fill _ _) (memory h _) = absurd (grind (h))
+shape-rest (fill a _) (copy a' _ _) = absurd (grind (unsigned-value a a'))
+shape-rest (fill a b) (fill a' b') =
+    let first = unsigned-rest a a' in
+    unsigned-rest b (rw (← first) at b')
+
+pub step-rest : {c c' : Context} {bytes r r' : List ℕ} {x y x' y' : List Scalar}
+    → Step c bytes x y r → Step c' bytes x' y' r' → r ≡ r'
+step-rest {bytes = []} st _ = elim st [ ]
+step-rest {bytes = _ ∷ _} st st' = shape-rest (shape-of st) (shape-of st')
+
+abbrev pub Stop : ℕ → Type 0
+Stop s = (s ≡ 5) ⊎ (s ≡ 11)
+
+abbrev pub Inner : Context → Labels → ℕ → List ℕ → List ℕ → List Scalar → List ℕ → Type 0
+Inner c ls s inner tail y r =
+    (l1 : Labels) × (x1 : List Scalar) × (y1 : List Scalar) × (x2 : List Scalar)
+    × Expression c l1 11 inner x1 y1 tail × Expression c ls s tail x2 y r
+
+pub block-view : {c : Context} {ls : Labels} {s k : ℕ} {inner r : List ℕ} {x y : List Scalar}
+    → Stop s → Expression c ls s (2 ∷ k ∷ inner) x y r
+    → (tail : List ℕ) × Inner c ls s inner tail y r
+block-view a end = absurd (grind (a))
+block-view _ (next st _) = absurd (grind (shape-control (shape-of st)))
+block-view _ (block i e) = (_, (_, _, _, _, i, e))
+
+pub loop-view : {c : Context} {ls : Labels} {s k : ℕ} {inner r : List ℕ} {x y : List Scalar}
+    → Stop s → Expression c ls s (3 ∷ k ∷ inner) x y r
+    → (tail : List ℕ) × Inner c ls s inner tail y r
+loop-view a end = absurd (grind (a))
+loop-view _ (next st _) = absurd (grind (shape-control (shape-of st)))
+loop-view _ (loop i e) = (_, (_, _, _, _, i, e))
+
+pub if-view : {c : Context} {ls : Labels} {s k : ℕ} {inner r : List ℕ} {x y : List Scalar}
+    → Stop s → Expression c ls s (4 ∷ k ∷ inner) x y r
+    → ((tail : List ℕ) × Inner c ls s inner tail y r)
+      ⊎ ((other : List ℕ) × (tail : List ℕ) × (l1 : Labels) × (x1 : List Scalar)
+        × (y1 : List Scalar) × Expression c l1 5 inner x1 y1 other × Inner c ls s other tail y r)
+if-view a end = absurd (grind (a))
+if-view _ (next st _) = absurd (grind (shape-control (shape-of st)))
+if-view _ (if-then i e) = inl (_, (_, _, _, _, i, e))
+if-view _ (if-else i j e) = inr (_, _, _, _, _, i, (_, _, _, _, j, e))
+
+pub ends : {c c' : Context} {ls ls' : Labels} {s s' : ℕ} {bytes r r' : List ℕ}
+    {x y x' y' : List Scalar}
+    → Stop s → Stop s' → Expression c ls s bytes x y r → Expression c' ls' s' bytes x' y' r'
+    → (s ≡ s') × (r ≡ r')
+ends a b end end =
+    (refl, refl)
+ends a b end (next st' _) =
+    absurd (grind (a, shape-control (shape-of st')))
+ends a b end (br _ _ _) =
+    absurd (grind (a))
+ends a b end (br-if _ _ _) =
+    absurd (grind (a))
+ends a b end (block _ _) =
+    absurd (grind (a))
+ends a b end (loop _ _) =
+    absurd (grind (a))
+ends a b end (if-then _ _) =
+    absurd (grind (a))
+ends a b end (if-else _ _ _) =
+    absurd (grind (a))
+ends a b (next st _) end =
+    absurd (grind (b, shape-control (shape-of st)))
+ends a b (next st e) (next st' e') =
+    ends a b e (rw (← step-rest st st') at e')
+ends a b (next st _) (br _ _ _) =
+    absurd (grind (shape-control (shape-of st)))
+ends a b (next st _) (br-if _ _ _) =
+    absurd (grind (shape-control (shape-of st)))
+ends a b (next st _) (block _ _) =
+    absurd (grind (shape-control (shape-of st)))
+ends a b (next st _) (loop _ _) =
+    absurd (grind (shape-control (shape-of st)))
+ends a b (next st _) (if-then _ _) =
+    absurd (grind (shape-control (shape-of st)))
+ends a b (next st _) (if-else _ _ _) =
+    absurd (grind (shape-control (shape-of st)))
+ends a b (br _ _ _) end =
+    absurd (grind (b))
+ends a b (br _ _ _) (next st' _) =
+    absurd (grind (shape-control (shape-of st')))
+ends a b (br u _ e) (br u' _ e') =
+    ends a b e (rw (← unsigned-rest u u') at e')
+ends a b (br-if _ _ _) end =
+    absurd (grind (b))
+ends a b (br-if _ _ _) (next st' _) =
+    absurd (grind (shape-control (shape-of st')))
+ends a b (br-if u _ e) (br-if u' _ e') =
+    ends a b e (rw (← unsigned-rest u u') at e')
+ends a b (block i e) e2 =
+    let (_, (_, _, _, _, i', e')) = block-view b e2 in
+    ends a b e (rw (← (ends (inr refl) (inr refl) i i').1) at e')
+ends a b (loop i e) e2 =
+    let (_, (_, _, _, _, i', e')) = loop-view b e2 in
+    ends a b e (rw (← (ends (inr refl) (inr refl) i i').1) at e')
+ends a b (if-then i e) e2 = elim (if-view b e2) [
+    | inl v ↦
+        let (_, (_, _, _, _, i', e')) = v in
+        ends a b e (rw (← (ends (inr refl) (inr refl) i i').1) at e')
+    | inr v ↦
+        let (_, _, _, _, _, i', _) = v in
+        absurd (grind ((ends (inr refl) (inl refl) i i').0))
+  ]
+ends a b (if-else i j e) e2 = elim (if-view b e2) [
+    | inl v ↦
+        let (_, (_, _, _, _, i', _)) = v in
+        absurd (grind ((ends (inl refl) (inr refl) i i').0))
+    | inr v ↦
+        let (_, _, _, _, _, i', (_, _, _, _, j', e')) = v in
+        let first = (ends (inl refl) (inl refl) i i').1 in
+        let second = (ends (inr refl) (inr refl) j (rw (← first) at j')).1 in
+        ends a b e (rw (← second) at e')
+  ]
