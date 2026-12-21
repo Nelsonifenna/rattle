@@ -63,6 +63,28 @@ fn binary64(op: Op, left: u64, right: u64) -> Option<u64>
     }
 }
 
+fn unary(op: Op, n: u64) -> u64
+    ensures { specs.Unary op n result }
+{
+    match op {
+        Op::I32Eqz | Op::I64Eqz => if n == 0 { 1 } else { 0 },
+        Op::I32Clz => ((n % (1 << 32)) as u32).leading_zeros() as u64,
+        Op::I32Ctz => ((n % (1 << 32)) as u32).trailing_zeros() as u64,
+        Op::I64Clz => n.leading_zeros() as u64,
+        Op::I64Ctz => n.trailing_zeros() as u64,
+        Op::I32Extend8S => {
+            let low = n % 256;
+            if low < 128 { low } else { low + 0xFFFF_FF00 }
+        }
+        Op::I32WrapI64 => n % (1 << 32),
+        Op::I64ExtendI32S => {
+            if n < 0x8000_0000 { n } else { n.wrapping_add(0xFFFF_FFFF_0000_0000) }
+        }
+        Op::I64ExtendI32U => n,
+        _ => n,
+    }
+}
+
 fn signed_f32_bits(bits: u32) -> u32 {
     let magnitude = bits.cast_signed().unsigned_abs();
     if magnitude == 0 {
@@ -503,17 +525,12 @@ impl<'a> Instance<'a> {
                 Op::I32Const(bits) => frame.push(I32(bits))?,
                 Op::I64Const(bits) => frame.push(I64(bits))?,
                 Op::I32Eqz | Op::I32Clz | Op::I32Ctz | Op::I32Extend8S => {
-                    let n = frame.pop32()?;
-                    let value = match instruction.op {
-                        Op::I32Eqz => if n == 0 { 1 } else { 0 },
-                        Op::I32Clz => n.leading_zeros(),
-                        Op::I32Ctz => n.trailing_zeros(),
-                        _ => {
-                            let low = n % 256;
-                            if low < 128 { low } else { low + 0xFFFF_FF00 }
-                        }
-                    };
-                    frame.push(I32(value))?;
+                    let n = frame.pop32()? as u64;
+                    frame.push(I32((unary(instruction.op, n) % (1u64 << 32)) as u32))?;
+                }
+                Op::I64ExtendI32S | Op::I64ExtendI32U => {
+                    let n = frame.pop32()? as u64;
+                    frame.push(I64(unary(instruction.op, n)))?;
                 }
                 Op::I32Eq
                 | Op::I32Ne
@@ -541,13 +558,13 @@ impl<'a> Instance<'a> {
                     let value = binary32(instruction.op, left, right).ok_or(zero)?;
                     frame.push(I32(value))?;
                 }
-                Op::I64Eqz | Op::I64Clz | Op::I64Ctz => {
+                Op::I64Eqz | Op::I32WrapI64 => {
                     let n = frame.pop64()?;
-                    frame.push(match instruction.op {
-                        Op::I64Eqz => I32(if n == 0 { 1 } else { 0 }),
-                        Op::I64Clz => I64(n.leading_zeros() as u64),
-                        _ => I64(n.trailing_zeros() as u64),
-                    })?;
+                    frame.push(I32((unary(instruction.op, n) % (1u64 << 32)) as u32))?;
+                }
+                Op::I64Clz | Op::I64Ctz => {
+                    let n = frame.pop64()?;
+                    frame.push(I64(unary(instruction.op, n)))?;
                 }
                 Op::I64Eq | Op::I64Ne | Op::I64LtU | Op::I64GtU | Op::I64LeU | Op::I64GeU => {
                     let right = frame.pop64()?;
@@ -583,23 +600,6 @@ impl<'a> Instance<'a> {
                         return Err(InvalidState);
                     };
                     frame.push(I32(bits))?;
-                }
-                Op::I32WrapI64 => {
-                    let value = frame.pop64()?;
-                    frame.push(I32((value % (1u64 << 32)) as u32))?;
-                }
-                Op::I64ExtendI32S => {
-                    let value = frame.pop32()?;
-                    let value = value as u64;
-                    frame.push(I64(if value < 0x8000_0000 {
-                        value
-                    } else {
-                        value + 0xFFFF_FFFF_0000_0000
-                    }))?;
-                }
-                Op::I64ExtendI32U => {
-                    let value = frame.pop32()?;
-                    frame.push(I64(value as u64))?;
                 }
             }
         }

@@ -21,7 +21,7 @@ from Rattle.core.specs.Text.Utf8 use IsUtf8
 from RattleWasm.Module use
     Code, Extern, Index, Vector, function, global, memory, Export as ModelExport,
     Global as ModelGlobal, Limits as ModelLimits, Module as Model, Segment as ModelSegment
-from RattleWasm.Numeric use BinaryOp, Scalar, f32, i32, i64
+from RattleWasm.Numeric use BinaryOp, Scalar, UnaryOp, f32, i32, i64
 from RattleWasm.Typing use Context, Expression, GlobalType, Partial, push, results-of, Signature as
     ModelSignature
 from native.List use drop, get_elem?, get_or, length, take
@@ -140,6 +140,11 @@ abbrev pub Binary64 : Op → ℕ → ℕ → Option ℕ → Type 0
 Binary64 op left right result =
     (byte : ℕ) (out : Scalar) (f : ℕ → ℕ → Option ℕ) → plain-op byte ≡ some op
     → BinaryOp byte i64 out f → f left right ≡ result
+
+abbrev pub Unary : Op → ℕ → ℕ → Type 0
+Unary op n result =
+    (byte : ℕ) (input out : Scalar) (f : ℕ → ℕ) → plain-op byte ≡ some op
+    → UnaryOp byte input out f → (out ≡ f32 → ⊥) → (input ≡ i64) ⊎ (n < 2 ^ 32) → f n ≡ result
 
 pub data BlockType : List ℕ → Option ValueType → List ℕ → Type 0 where
   empty-block : {rest : List ℕ} → BlockType (64 ∷ rest) none rest
