@@ -10,7 +10,7 @@ use mir::{
 };
 use o3::{Options, Tables};
 use test_programs::{Backend, Fixed, Program, executable, save};
-use wasm::{Instruction, Module, Op, Value, ValueType};
+use wasm::{Export, Instruction, Module, Op, Target, Value, ValueType};
 use x64_backend::{Compiled, Signatures};
 
 const ADD: &[u8] = b"\0asm\x01\0\0\0\x01\x07\x01\x60\x02\x7f\x7f\x01\x7f\x03\x02\x01\0\x07\x07\x01\
@@ -23,6 +23,9 @@ const SUM: &[u8] = b"\0asm\x01\0\0\0\x01\x06\x01\x60\x01\x7f\x01\x7f\x03\x02\x01
 const MEMORY: &[u8] = b"\0asm\x01\0\0\0\x01\x07\x01\x60\x02\x7f\x7f\x01\x7f\x03\x02\x01\0\
     \x05\x03\x01\0\x01\x07\x07\x01\x03mem\0\0\x0a\x16\x01\x14\0\x20\0\x20\x01\x36\x02\x04\
     \x20\0\x28\x02\x04\x41\x10\x28\x02\0\x6a\x0b\x0b\x0a\x01\0\x41\x10\x0b\x04\x2a\0\0\0";
+const TWICE: &[u8] = b"\0asm\x01\0\0\0\x01\x0c\x02\x60\x01\x7f\x01\x7f\x60\x02\x7f\x7f\
+    \x01\x7f\x03\x03\x02\0\x01\x07\x09\x01\x05twice\0\0\x0a\x12\x02\x08\0\x20\0\x20\0\x10\
+    \x01\x0b\x07\0\x20\0\x20\x01\x6a\x0b";
 
 const STATUS: Ty = Ty::Int(IntTy::U8);
 
@@ -48,13 +51,14 @@ fn main() {
     let mut backend = O3 {
         tables: Box::leak(Box::new(tables)),
     };
-    let cases: [(&str, &[u8], &[u32]); 6] = [
+    let cases: [(&str, &[u8], &[u32]); 7] = [
         ("add", ADD, &[3, 4]),
         ("answer", ANSWER, &[]),
         ("sum", SUM, &[10]),
         ("sum_zero", SUM, &[0]),
         ("memory", MEMORY, &[100, 5]),
         ("memory_bounds", MEMORY, &[65535, 1]),
+        ("twice", TWICE, &[21]),
     ];
     for (name, bytes, arguments) in cases {
         let Ok(module) = Module::validate(bytes) else {
@@ -69,11 +73,19 @@ fn main() {
             println!("{}: no memory image", name);
             continue;
         };
-        let Some(function) = lower(&module, 0, memory.len() as u64) else {
+        let Some(functions) = lowered(&module, memory.len() as u64) else {
             println!("{}: not lowered", name);
             continue;
         };
-        let program = program(function, &memory, arguments, expected);
+        let Some(Export {
+            target: Target::Function(export),
+            ..
+        }) = module.exports().first()
+        else {
+            println!("{}: no exported function", name);
+            continue;
+        };
+        let program = program(functions, *export, &memory, arguments, expected);
         save(name, executable(&program, true, &mut backend));
     }
 }
@@ -124,13 +136,26 @@ fn memory_static(bytes: &[u8]) -> PackedDeclaration {
     }))
 }
 
+fn function_id(index: usize) -> ItemId {
+    ItemId::root(&format!("wasm{}", index))
+}
+
+fn lowered(module: &Module<'_>, memory: u64) -> Option<Vec<(ItemId, PackedFunction)>> {
+    let mut functions = Vec::new();
+    for index in 0..module.function_count() {
+        functions.push((function_id(index), lower(module, index, memory)?));
+    }
+    Some(functions)
+}
+
 fn program(
-    function: PackedFunction,
+    functions: Vec<(ItemId, PackedFunction)>,
+    export: usize,
     memory: &[u8],
     arguments: &[u32],
     expected: Option<u32>,
 ) -> Program {
-    let id = ItemId::root("wasm0");
+    let id = function_id(export);
     let mut operands = Vec::new();
     for argument in arguments {
         operands.push(Operand::Constant(I32, *argument as u64));
@@ -140,7 +165,7 @@ fn program(
     body.push(&Statement::Call(1, callee, List::new(&operands)));
     let Some(expected) = expected else {
         body.push(&Statement::Return(Operand::Constant(STATUS, 0)));
-        return assembled(id, function, memory, &body);
+        return assembled(functions, memory, &body);
     };
     let is_right = Rvalue::Binary(
         BinaryOp::Eq,
@@ -153,10 +178,14 @@ fn program(
     aborts.push(&Statement::Abort(AbortKind::UserAbort));
     body.push_cond(Operand::Copy(0), &mut BodyBuf::new(), &mut aborts);
     body.push(&Statement::Return(Operand::Constant(STATUS, 0)));
-    assembled(id, function, memory, &body)
+    assembled(functions, memory, &body)
 }
 
-fn assembled(id: ItemId, function: PackedFunction, memory: &[u8], body: &BodyBuf) -> Program {
+fn assembled(
+    mut functions: Vec<(ItemId, PackedFunction)>,
+    memory: &[u8],
+    body: &BodyBuf,
+) -> Program {
     let main = PackedFunction::new(&Function {
         generics: Generics {
             parameter_count: 0,
@@ -172,8 +201,9 @@ fn assembled(id: ItemId, function: PackedFunction, memory: &[u8], body: &BodyBuf
     if !memory.is_empty() {
         declarations.push((ItemId::root(MEMORY_ID), memory_static(memory)));
     }
+    functions.push((Fixed::Main.id(), main));
     Program {
-        functions: vec![(id, function), (Fixed::Main.id(), main)],
+        functions,
         declarations,
     }
 }
@@ -227,6 +257,7 @@ struct Lowering<'m> {
     stack: Vec<u32>,
     frames: Vec<Frame>,
     memory: u64,
+    callees: Vec<(usize, Option<Ty>)>,
 }
 
 const USIZE: Ty = Ty::Usize;
@@ -511,6 +542,23 @@ impl<'m> Lowering<'m> {
                         stored,
                     ));
                 }
+                Op::Call(callee) => {
+                    let (count, result) = *self.callees.get(callee)?;
+                    let mut arguments = Vec::new();
+                    for _ in 0..count {
+                        arguments.push(Operand::Copy(self.stack.pop()?));
+                    }
+                    arguments.reverse();
+                    let destination = self.fresh(result.unwrap_or(Ty::Unit));
+                    body.push(&Statement::Call(
+                        destination,
+                        FunctionRef::Function(function_id(callee), List::empty()),
+                        List::new(&arguments),
+                    ));
+                    if result.is_some() {
+                        self.stack.push(destination);
+                    }
+                }
                 Op::Drop => {
                     self.stack.pop()?;
                 }
@@ -574,6 +622,15 @@ fn lower(module: &Module<'_>, index: usize, memory: u64) -> Option<PackedFunctio
     for ty in module.locals(index)? {
         locals.push(ty_of(*ty)?);
     }
+    let mut callees = Vec::new();
+    for callee in 0..module.function_count() {
+        let signature = module.signature(callee)?;
+        let result = match signature.results.first() {
+            Some(ty) => Some(ty_of(*ty)?),
+            None => None,
+        };
+        callees.push((signature.parameters.len(), result));
+    }
     let mut lowering = Lowering {
         code,
         locals,
@@ -582,6 +639,7 @@ fn lower(module: &Module<'_>, index: usize, memory: u64) -> Option<PackedFunctio
         stack: Vec::new(),
         frames: Vec::new(),
         memory,
+        callees,
     };
     let mut body = BodyBuf::new();
     for local in count..lowering.locals.len() {
