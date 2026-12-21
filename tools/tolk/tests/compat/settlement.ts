@@ -9,6 +9,7 @@ import { prepareActon, testActon } from '../../src/acton.ts'
 import { callOracle } from '../../src/wire.ts'
 import { loadManifest } from '../../src/manifest.ts'
 import { readCase } from '../../src/trace.ts'
+import { checkRegister, registerReplay } from './register-replay.ts'
 import { proofControls, sixthShift } from './settlement-proof.ts'
 import { prepareCase } from '../../src/compare.ts'
 import { type Request, type Schema } from '../../src/types.ts'
@@ -67,9 +68,10 @@ const state = (q: number, busy = false, failed = false) =>
         .storeUint(busy ? 1 : 0, 8)
         .endCell()
 
-function command(project: string, args: string[], code = 0) {
+function command(project: string, args: string[], code = 0, env = process.env) {
     const r = spawnSync(process.execPath, [join(installed, 'src/cli.ts'), ...args, '--json'], {
         cwd: project,
+        env,
         encoding: 'utf8'
     })
     assert.equal(r.status, code, r.stderr + r.stdout)
@@ -253,7 +255,8 @@ function check(name: 'register' | 'pair') {
     const build = prepareActon(project, join(work, name + '-subject'))
     cpSync(join(source, name + '.subject.tolk.in'), join(build, '../tests/subject.test.tolk'))
     testActon(build)
-    const report = command(project, ['check'])
+    const report = name === 'register' ? checkRegister(project, command) : command(project, ['check'])
+    if (name === 'register') registerReplay(project, command, report)
     assert.equal(report.modelProof, 'proved')
     assert.equal(report.traceCheck, 'matched')
     assert.equal(report.tolkEquivalence, 'not-proved')
@@ -275,6 +278,7 @@ function check(name: 'register' | 'pair') {
     const bad = command(project, ['test'], 4)
     assert.equal(bad.error.path, name === 'pair' ? '/desk/bN' : '/book/N')
     assert.deepEqual(command(project, play, 4).error, bad.error)
+    if (name === 'register') registerReplay(project, command, bad)
     writeFileSync(file, text)
     assert.equal(command(project, ['test']).observations, report.observations)
     if (name === 'pair') {

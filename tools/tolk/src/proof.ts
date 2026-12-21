@@ -230,11 +230,21 @@ export function inputs(project: string, m: Manifest, schema: Schema, update = fa
         save(path, lock)
     } else if (!existsSync(path) || canonical(readLock(path)) !== canonical(lock))
         throw new ToolError(3, 'LOCK_DRIFT', 'Review verification/toolchain.lock.json and run lock --update')
-    const key = sha(canonical(lock) + treeDigest(v, names))
+    const key = modelKey(v, names, lock)
     return { v, names, libs, tool, key, scope, lock }
 }
 
+export function modelKey(root: string, names: string[], lock: Record<string, unknown>) {
+    return sha(canonical(lock) + treeDigest(root, names))
+}
+
 type Inputs = ReturnType<typeof inputs>
+
+export function retainInputs(input: Inputs, dir: string) {
+    for (const name of [...input.names, 'toolchain.lock.json'])
+        cpSync(join(input.v, name), join(dir, 'verification', name))
+}
+
 const flags = [
     '--batch',
     '--ignore_all_rc_files',

@@ -33,6 +33,7 @@ import {
     json,
     localModel,
     readLock,
+    retainInputs,
     prove,
     save,
     treeDigest
@@ -453,6 +454,7 @@ function main() {
     report.revision = input.tool.revision
     done()
     if (command === 'lock') return
+    retainInputs(input, dir)
     if (command !== 'test') {
         start('prove')
         prove(project, input, join(dir, 'bazel.log'))
@@ -468,7 +470,7 @@ function main() {
     start('test')
     testActon(build)
     report.getterAssertions = readAssertions(dirname(build), m, schema)
-    capture(input.v, dir, build, schema)
+    capture(dir, build, schema)
     captured = true
     done()
     compare(join(dir, 'build'), m, schema, model.file)

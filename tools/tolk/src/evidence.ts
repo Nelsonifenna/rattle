@@ -1,7 +1,7 @@
 import { cpSync, existsSync, lstatSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { join, dirname, basename } from 'node:path'
 import { Cell } from '@ton/core'
-import { digest, sha, files, json, save, localModel, readLock } from './proof.ts'
+import { digest, sha, files, json, save, localModel, modelKey, readLock } from './proof.ts'
 import { ToolError, type Schema } from './types.ts'
 import { parseUnique } from './json.ts'
 import { Ajv2020 } from 'ajv/dist/2020.js'
@@ -34,10 +34,8 @@ export function artifacts(build: string, schema: Schema, trace = false) {
     return hashes
 }
 
-export function capture(verification: string, dir: string, build: string, schema: Schema) {
+export function capture(dir: string, build: string, schema: Schema) {
     cpSync(join(dirname(build), 'rattle-tolk.json'), join(dir, 'rattle-tolk.json'))
-    for (const name of ['toolchain.lock.json', 'scope.json', 'obligations.json'])
-        cpSync(join(verification, name), join(dir, 'verification', name))
     for (const name of ['abi', 'boc', 'junit', 'traces', ...schema.contracts.map((c) => c.name + '.json')])
         cpSync(join(build, name), join(dir, 'build', name), { recursive: true })
 }
@@ -128,10 +126,18 @@ export function openBundle(project: string, index: string) {
         canonical(report.model) !== canonical(b.model)
     )
         fail()
-    let lock
+    let lock: ReturnType<typeof readLock>
     try {
         if (digest(join(dir, 'rattle-tolk.json')) !== b.manifest) fail()
-        lock = readLock(join(dir, 'verification/toolchain.lock.json'))
+        const verification = join(dir, 'verification')
+        lock = readLock(join(verification, 'toolchain.lock.json'))
+        const inputs = files(verification, ['toolchain.lock.json'])
+        if (
+            inputs.length !== Object.keys(lock.definitions).length ||
+            inputs.some((name) => !Object.hasOwn(lock.definitions, name)) ||
+            modelKey(verification, inputs, lock) !== b.model.key
+        )
+            fail()
     } catch {
         fail()
     }
