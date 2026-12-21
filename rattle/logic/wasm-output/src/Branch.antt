@@ -147,7 +147,7 @@ clamp-function bound low = record {
 emits : (bound low : ℕ)
     → bound < 64
     → low < 64
-    → Emits (λ _ _ _. ⊥) [ 1, 1, 1 ] 13 [] (clamp-function bound low).body (code bound low) []
+    → Emits (λ _ _ _. ⊥) ⊥ [ 1, 1, 1 ] 13 [] (clamp-function bound low).body (code bound low) []
 emits bound low near small =
     computes less-signed (copied refl (one-get (byte omega) no-gets))
       (signed (positive omega near λ last. absurd omega)) (byte omega) refl omega
@@ -176,11 +176,12 @@ refines bound low near small = (clamp-decodes bound low, clamp-valid bound low n
     λ program platform context argument v x steps mem mem' aimed is run.
       let lands =
         function-lands program platform context aimed {m = clamp-module bound low} {st = empty}
-          {ls = x ∷ zeros declared-locals} (clamp-function bound low) [ argument ] v (λ _ _ _. ⊥)
+          (λ _. Unit {0}) ⊥ (λ may. absurd may) {ls = x ∷ zeros declared-locals}
+          (clamp-function bound low) [ argument ] v (λ _ _ _. ⊥)
           (λ limit id index sizes link. absurd link) (emits bound low near small)
           (passed-at (one-passed (word-words argument x is) refl refl none-passed) [ 1, 1 ]
             (zeros declared-locals))
-          run in
+          tt run in
       let path = counted lands.2 in
       (lands.0, path.0, lands.1, invocation here (callee refl refl refl) refl path.1))
 

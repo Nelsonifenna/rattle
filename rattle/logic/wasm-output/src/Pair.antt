@@ -151,7 +151,7 @@ pair-function op = record {
 
 emits : {op : BinaryOp} {opcode : ℕ} {wide : ℕ → ℕ} {f : ℕ → ℕ → ℕ}
     → Checked op (int int32) opcode 172 wide f
-    → Emits (λ _ _ _. ⊥) [ 1, 1, 1 ] 13 [] (pair-function op).body (checked opcode) []
+    → Emits (λ _ _ _. ⊥) ⊥ [ 1, 1, 1 ] 13 [] (pair-function op).body (checked opcode) []
 emits rule =
     checks rule (copied refl (one-get (byte omega) no-gets))
       (copied refl (one-get (byte omega) no-gets)) (byte omega) (byte omega) overflow (byte omega)
@@ -181,26 +181,27 @@ pub refines : Refines pair-export
 refines = (pair-decodes, pair-valid,
     λ program platform context a b v x y steps mem mem' aimed first second run.
       let lands =
-        function-lands program platform context aimed {m = pair-module} {st = empty}
-          {ls = x ∷ y ∷ zeros declared-locals} (pair-function (add strict)) [ a, b ] v (λ _ _ _. ⊥)
-          (λ limit id index sizes link. absurd link) (emits added-signed)
+        function-lands program platform context aimed {m = pair-module} {st = empty} (λ _. Unit {0})
+          ⊥ (λ may. absurd may) {ls = x ∷ y ∷ zeros declared-locals} (pair-function (add strict))
+          [ a, b ] v (λ _ _ _. ⊥) (λ limit id index sizes link. absurd link) (emits added-signed)
           (passed-at
             (one-passed (word-words a x first) refl refl
               (one-passed (word-words b y second) refl refl none-passed))
             [ 1 ] (zeros declared-locals))
-          run in
+          tt run in
       let path = counted lands.2 in
       (lands.0, path.0, lands.1, invocation here (callee refl refl refl) refl path.1),
     λ program platform context a b v x y steps mem mem' aimed first second run.
       let lands =
-        function-lands program platform context aimed {m = pair-module} {st = empty}
-          {ls = x ∷ y ∷ zeros declared-locals} (pair-function (sub strict)) [ a, b ] v (λ _ _ _. ⊥)
-          (λ limit id index sizes link. absurd link) (emits subtracted-signed)
+        function-lands program platform context aimed {m = pair-module} {st = empty} (λ _. Unit {0})
+          ⊥ (λ may. absurd may) {ls = x ∷ y ∷ zeros declared-locals} (pair-function (sub strict))
+          [ a, b ] v (λ _ _ _. ⊥) (λ limit id index sizes link. absurd link)
+          (emits subtracted-signed)
           (passed-at
             (one-passed (word-words a x first) refl refl
               (one-passed (word-words b y second) refl refl none-passed))
             [ 1 ] (zeros declared-locals))
-          run in
+          tt run in
       let path = counted lands.2 in
       (lands.0, path.0, lands.1,
         invocation (later (λ clash. cc clash) here) (callee refl refl refl) refl path.1))

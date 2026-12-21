@@ -3,23 +3,32 @@
 
 -- MIR operators that one Wasm instruction computes.
 
-from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌, ◌-◌, ◌^◌
-from RattleDenotation.Context use Context, concrete, gives, has_type, with_layout
+from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌
+from RattleDenotation.Context use Context, concrete, gives, has_type, performs, with_layout
 from RattleDenotation.Denotation use or_fault, run_action
-from RattleDenotation.Expressions use scalar_value
+from RattleDenotation.Expressions use needed_align, scalar_value
 from RattleDenotation.Intrinsics use as_word, moved_by
+from RattleDenotation.Operations use on_memory
 from RattleIntegers.Integer use pos, ℤ, ◌*ℤ◌
+from RattleLanguage.Bytes use Bytes
+from RattleLanguage.Layout use layout_of
+from RattleLanguage.MemoryOp use load
 from RattleLanguage.Operators use binary_mode, binary_value, cast_value
 from RattleLanguage.Options use bind
-from RattleLanguage.Syntax use BinaryOp, Ty, add, gt, i32, int, lt, strict, sub, u32, u8, usize
+from RattleLanguage.Syntax use
+    BinaryOp, Operand, Ty, add, deref, gt, i32, int, lt, strict, sub, u32, u8, usize
 from RattleLanguage.Target use wasm_js
-from RattleLanguage.Value use Pointer, Value, ptr
+from RattleLanguage.Types use scalar
+from RattleLanguage.Value use Pointer, Provenance, Value, byte, ptr
+from RattleTrees.Node use op
+from RattleTrees.Tree use node
 from RattleWasm.Execution use Transition, binary-step, running, unary-step
 from RattleWasm.Numeric use add64, extend-s, extend-u, gtu32, lt32, lts32, sub64
 from RattleWasmOutput.Words use word
 from native.Bool use ltb
 from std.Bool use cond, true
 from std.List use List, ◌∷◌
+from std.Logic use inl
 from std.Option use Option, none, some
 from std.Path use refl, sym, ◌∙◌, ◌≡◌
 
@@ -184,3 +193,28 @@ pub moved-word : (context : Context)
     → as_word context index ≡ some count
     → word (ptr (moved_by context pointer (count *ℤ pos 1))) ≡ some ((a + i) % 2 ^ 32)
 moved-word context aimed pointer index count a i first second is = grind
+
+-- What the bytes of a `u8` are as a value.
+abbrev pub decode8 : Context → Bytes → Option Value
+decode8 context bytes =
+    bind (layout_of context.declarations (scalar (int u8))) λ layout. layout.decode bytes
+
+-- A load of a `u8` reads one byte, at any address.
+pub loading : (context : Context)
+    → Aimed context
+    → (o : Operand) (pointer : Pointer)
+    → run_action (
+        bind (concrete context (int u8)) λ ty. with_layout context ty λ layout.
+          performs
+            (on_memory (load pointer layout.size (needed_align (deref o (int u8)) layout.align)))
+            layout.decode)
+      ≡ node (op (inl (on_memory (load pointer 1 1))) λ bytes. or_fault (decode8 context bytes))
+loading context aimed o pointer = rw aimed refl
+
+pub decoded : (context : Context)
+    → Aimed context
+    → (bytes : Bytes) (b : ℕ) (p : Provenance) (v : Value) → bytes 0 ≡ byte b p
+    → b < 256
+    → decode8 context bytes ≡ some v
+    → word v ≡ some b
+decoded context aimed bytes b p v first small is = grind

@@ -6,14 +6,16 @@
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌
 from RattleDenotation.Operations use
-    Builtin, BuiltinAnswer, Call, Invocation, Op, Room, abort, on_memory, reserve
+    Builtin, BuiltinAnswer, Call, Invocation, Op, Room, abort, on_memory, on_world, plain, reserve
 from RattleDenotation.Program use Program, enter
-from RattleLanguage.MemoryOp use MemoryAnswer, MemoryOp
+from RattleLanguage.Bytes use Bytes
+from RattleLanguage.MemoryOp use MemoryAnswer, MemoryOp, load
 from RattleLanguage.Syntax use AbortKind
 from RattleLanguage.Target use Target
-from RattleLanguage.Value use Value
-from RattleMemory.Memory use Memory, MemoryChoice, perform_memory
-from RattleMemory.Result use done
+from RattleLanguage.Value use Pointer, Value
+from RattleMemory.Memory use Memory, MemoryChoice, load_bytes, perform_memory
+use RattleMemory.Result
+from RattleMemory.Result use Result, done, impossible, undefined
 from RattleTrees.Node use Choice, Node, choose, fault, fin, op, ret, ω, ◌⊕◌
 from RattleTrees.Proofs.Tree use fault-bind, pure-bind, root-bind, root-node, trigger-bind
 from RattleTrees.Tree use Tree, node, pure, root, step, trigger, ◌>>=◌
@@ -324,6 +326,68 @@ mod _ {program : Program} {target : Target} where
   reserve-ends {A} room t ends =
       let shape : Shape A = op (inl (reserve room)) λ _. t in
       at-reserve _ ends room (λ _. t) (root-node shape)
+
+  abbrev loads : {A : Type 0} → Shape A → Option (Pointer × ℕ × ℕ × (Bytes → Running A))
+  loads (op (inl (on_world (plain (load pointer size align)))) f) = some (pointer, size, align, f)
+  loads _ = none
+
+  -- What a load that went well read. It leaves the memory as it was.
+  read-back :
+      {mem mid : Memory} (pointer : Pointer) (size align : ℕ) (answer : Bytes)
+      (found : Result Bytes)
+      → load_bytes mem pointer size align ≡ found
+      → perform_memory target (load pointer size align) tt mem ≡ done (answer, mid)
+      → (load_bytes mem pointer size align ≡ done answer) × (mid ≡ mem)
+  read-back {mem = mem} {mid = mid} pointer size align answer (done bytes) e did =
+      let left : Bytes × Memory = (bytes, mem) in
+      let right : Bytes × Memory = (answer, mid) in
+      let pair : left ≡ right = cc (
+        subst (λ x. Result.◌>>=◌ {B = Bytes × Memory} x (λ b. done (b, mem)) ≡ done (answer, mid)) e
+          did) in
+      (e ∙ ap (λ p. done p.0) pair, sym (ap (λ p. p.1) pair))
+  read-back {mem = mem} {mid = mid} pointer size align answer undefined e did = absurd (cc (
+        subst (λ x. Result.◌>>=◌ {B = Bytes × Memory} x (λ b. done (b, mem)) ≡ done (answer, mid)) e
+          did))
+  read-back {mem = mem} {mid = mid} pointer size align answer impossible e did = absurd (cc (
+        subst (λ x. Result.◌>>=◌ {B = Bytes × Memory} x (λ b. done (b, mem)) ≡ done (answer, mid)) e
+          did))
+
+  at-load : {A : Type 0} {n : ℕ} {mem mem' : Memory} {b : A} (s : Shape A)
+      → Finishes program target A n mem s mem' b
+      → (pointer : Pointer) (size align : ℕ) (k : Bytes → Running A)
+      → s ≡ op (inl (on_memory (load pointer size align))) k
+      → (bytes : Bytes) × (j : ℕ) × (suc j ≡ n)
+        × (load_bytes mem pointer size align ≡ done bytes)
+        × Ends program target j mem (k bytes) mem' b
+  at-load _ now pointer size align k e = absurd (cc (ap loads e))
+  at-load _ (later f more) pointer size align k e = absurd (cc (ap loads e))
+  at-load _ (acts _ f _ reserved more) pointer size align k e = absurd (cc (ap loads e))
+  at-load {A} {mem = mem} {mem' = mem'} {b = b} _
+        (acts {n = n} {mid = mid} _ f _ (performed (load p s a) choice answer did) more) pointer
+        size align k e =
+      let left : Pointer × ℕ × ℕ × (Bytes → Running A) = (p, s, a, f) in
+      let right : Pointer × ℕ × ℕ × (Bytes → Running A) = (pointer, size, align, k) in
+      let same : left ≡ right = cc (ap loads e) in
+      let read = read-back p s a answer (load_bytes mem p s a) refl did in
+      let there : Finishes program target A n mem (root (f answer)) mem' b =
+        subst (λ x. Finishes program target A n x (root (f answer)) mem' b) read.1 more in
+      (answer, n, refl, subst (λ q. load_bytes mem q.0 q.1 q.2 ≡ done answer) same read.0,
+        subst (λ q. Finishes program target A n mem (root (q.3 answer)) mem' b) same there)
+  at-load _ (acts _ f _ (performed _ choice answer did) more) pointer size align k e =
+      absurd (cc (ap loads e))
+  at-load _ (calls own f v sum first more) pointer size align k e = absurd (cc (ap loads e))
+
+  -- A load that the run gets past read bytes, and left the memory as it was.
+  pub load-ends :
+      {A : Type 0} {n : ℕ} {mem mem' : Memory} {b : A} (pointer : Pointer) (size align : ℕ)
+      (k : Bytes → Running A)
+      → Ends program target n mem (node (op (inl (on_memory (load pointer size align))) k)) mem' b
+      → (bytes : Bytes) × (j : ℕ) × (suc j ≡ n)
+        × (load_bytes mem pointer size align ≡ done bytes)
+        × Ends program target j mem (k bytes) mem' b
+  load-ends {A} pointer size align k ends =
+      let shape : Shape A = op (inl (on_memory (load pointer size align))) k in
+      at-load _ ends pointer size align k (root-node shape)
 
   abbrev aborted : {A : Type 0} → Shape A → Bool
   aborted (op (inl (abort kind)) f) = true
