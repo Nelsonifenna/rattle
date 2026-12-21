@@ -100,6 +100,12 @@ fn main() {
         \x07\x05\x01\x01x\0\0\x0a\x14\x02\x0e\0\x20\0\x10\x01\x1a\x03\x40\x0c\0\x0b\x41\0\x0b\
         \x03\0\0\x0b";
     cases.push(("nested_trap", nested.to_vec(), vec![1]));
+    let recurse = b"\x20\0\x45\x04\x7f\x41\0\x05\x20\0\x41\x01\x6b\x10\0\x41\x01\x6a\x0b";
+    cases.push(("depth", module(1, &[], recurse), vec![127]));
+    cases.push(("depth_limit", module(1, &[], recurse), vec![128]));
+    let unit_return = b"\0asm\x01\0\0\0\x01\x08\x02\x60\0\0\x60\0\x01\x7f\x03\x03\x02\x01\0\
+        \x07\x05\x01\x01x\0\0\x0a\x0e\x02\x06\0\x10\x01\x41\x07\x0b\x05\0\x41\x01\x0f\x0b";
+    cases.push(("unit_return", unit_return.to_vec(), vec![]));
     let mut arguments = std::env::args();
     if let (Some(path), Some(trace)) = (arguments.nth(2), arguments.next()) {
         let (Ok(bytes), Ok(trace)) = (std::fs::read(&path), std::fs::read(&trace)) else {
@@ -200,6 +206,10 @@ const IMAGE_ID: &str = "wasm_image";
 
 const TRAPPED_ID: &str = "wasm_trapped";
 
+const DEPTH_ID: &str = "wasm_depth";
+
+const MAX_DEPTH: u64 = 127;
+
 const PAGE: u64 = 65536;
 
 const RESERVED_PAGES: usize = 8192;
@@ -239,6 +249,8 @@ fn statics(
     let mut declarations = Vec::new();
     let trapped = ItemId::root(TRAPPED_ID);
     declarations.push((trapped, scalar_static(trapped, BYTE, 0)));
+    let depth = ItemId::root(DEPTH_ID);
+    declarations.push((depth, scalar_static(depth, USIZE, 0)));
     let mut index = 0;
     while let Some((ty, bits)) = module.global(index) {
         let id = global_id(index);
@@ -924,8 +936,8 @@ impl<'m> Lowering<'m> {
                 }
                 Op::Return => {
                     let value = match self.stack.last() {
-                        Some(top) => Operand::Copy(*top),
-                        None => Operand::Constant(Ty::Unit, 0),
+                        Some(top) if self.returns != Ty::Unit => Operand::Copy(*top),
+                        _ => Operand::Constant(Ty::Unit, 0),
                     };
                     body.push(&Statement::Return(value));
                     return Some((self.skip(pc + 1)?, false));
@@ -1028,12 +1040,42 @@ impl<'m> Lowering<'m> {
                         arguments.push(Operand::Copy(self.stack.pop()?));
                     }
                     arguments.reverse();
+                    let pointer = self.pointer_to(body, ItemId::root(DEPTH_ID));
+                    let place = Place {
+                        pointer: Operand::Copy(pointer),
+                        ty: USIZE,
+                        projections: List::empty(),
+                    };
+                    let depth = self.assign(body, USIZE, Rvalue::Load(place));
+                    let limit = Operand::Constant(USIZE, MAX_DEPTH);
+                    let full = Rvalue::Binary(BinaryOp::Ge, USIZE, Operand::Copy(depth), limit);
+                    let full = self.assign(body, Ty::Bool, full);
+                    self.fault_if(body, full);
+                    let one = Operand::Constant(USIZE, 1);
+                    let add = BinaryOp::Add(Mode::Wrapping);
+                    let deeper = self.assign(
+                        body,
+                        USIZE,
+                        Rvalue::Binary(add, USIZE, Operand::Copy(depth), one),
+                    );
+                    let place = Place {
+                        pointer: Operand::Copy(pointer),
+                        ty: USIZE,
+                        projections: List::empty(),
+                    };
+                    body.push(&Statement::Store(place, Operand::Copy(deeper)));
                     let destination = self.fresh(result.unwrap_or(Ty::Unit));
                     body.push(&Statement::Call(
                         destination,
                         FunctionRef::Function(function_id(callee), List::empty()),
                         List::new(&arguments),
                     ));
+                    let place = Place {
+                        pointer: Operand::Copy(pointer),
+                        ty: USIZE,
+                        projections: List::empty(),
+                    };
+                    body.push(&Statement::Store(place, Operand::Copy(depth)));
                     let trapped = self.trapped(body);
                     let mut returns = BodyBuf::new();
                     returns.push(&Statement::Return(Operand::Constant(self.returns, 0)));
@@ -1361,9 +1403,11 @@ fn replay(module: &Module<'_>, trace: &[u8]) -> Option<Program> {
         body.push(&Statement::Bulk(unit, BulkOp::CopyNonoverlapping, List::new(&operands)));
     }
     let mut reader = Reader { bytes: trace, at: 0 };
-    for _ in 0..3 {
-        reader.word()?;
+    reader.word()?;
+    if reader.word()? != 1 {
+        return None;
     }
+    reader.word()?;
     let calls = reader.word()? as usize;
     let clock = ItemId::root(CLOCK_ID);
     declarations.push((clock, zeroed_static(clock, 16)?));
@@ -1371,9 +1415,14 @@ fn replay(module: &Module<'_>, trace: &[u8]) -> Option<Program> {
     declarations.push((times, zeroed_static(times, calls as u64 * 8)?));
     let mut data = 0;
     for call in 0..calls {
-        reader.word()?;
+        if reader.word()? != 0 {
+            return None;
+        }
         for _ in 0..reader.word()? {
             let (address, bytes) = reader.chunk()?;
+            if address as u64 + bytes.len() as u64 > reserved {
+                return None;
+            }
             let id = ItemId::root(&format!("trace_data{}", data));
             data += 1;
             declarations.push((id, bytes_static(id, bytes)));
@@ -1392,10 +1441,18 @@ fn replay(module: &Module<'_>, trace: &[u8]) -> Option<Program> {
             arguments.push(Operand::Constant(ty, reader.word()? as u64));
         }
         reader.word()?;
-        let kind = reader.word()?;
-        let expected = if kind == 0 { None } else { Some(reader.word()?) };
+        let expected = match reader.word()? {
+            0 => None,
+            1 | 2 => Some(reader.word()?),
+            _ => return None,
+        };
         reader.word()?;
         let output = if reader.word()? == 1 { Some(reader.chunk()?) } else { None };
+        if let Some((address, bytes)) = output
+            && address as u64 + bytes.len() as u64 > reserved
+        {
+            return None;
+        }
         let (_, result) = *callees.get(index)?;
         let before = lowering.now(&mut body);
         let destination = lowering.fresh(result.unwrap_or(Ty::Unit));
@@ -1443,6 +1500,9 @@ fn replay(module: &Module<'_>, trace: &[u8]) -> Option<Program> {
             body.push(&Statement::Bulk(order, BulkOp::CompareBytes, List::new(&operands)));
             lowering.differs(&mut body, Ty::Int(IntTy::I8), order, 0);
         }
+    }
+    if reader.at != trace.len() {
+        return None;
     }
     let slots = lowering.pointer_to(&mut body, times);
     let operands = [

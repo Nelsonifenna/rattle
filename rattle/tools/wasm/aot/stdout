@@ -25,3 +25,6 @@ copy_fill: true
 copy_bounds: true
 load_signed: true
 nested_trap: true
+depth: true
+depth_limit: true
+unit_return: true
