@@ -24,8 +24,8 @@ from RattleWasm.Module use Code, Module
 from RattleWasm.Typing use Signature
 from RattleWasmOutput.Operators use Aimed
 from RattleWasmOutput.Rules use
-    Agree, Backs, Called, Emits, Keeps, Passed, Reaches, function-returns, home, none-passed,
-    one-passed, pile, slot, then, total
+    Agree, Backs, Called, Emits, Keeps, Passed, Reaches, Releases, Reserves, function-returns, home,
+    none-passed, one-passed, pile, slot, then, total
 from RattleWasmOutput.Runs use
     Ends, abort-ends, along, bind-fault-ends, bind-pure-ends, reserve-ends
 from RattleWasmOutput.Words use word
@@ -120,7 +120,8 @@ passed-at (one-passed {ws = ws} {size = width} {sizes = sizes} {rest = rest} is 
 mod _ (program : Program) (platform : Platform) (aimed : program.declarations.target ≡ wasm_js)
     (linked : FunctionId → ℕ → List ℕ → Type 0) (Good : Store → Memory → Type 0) (reads : Type 0)
     {m : Module} (sound : reads → (st : Store) (mem : Memory) → Good st mem → Backs st mem)
-    (writes : Type 0) (safely : writes → Keeps Good) where
+    (writes : Type 0) (safely : writes → Keeps Good) (stacks : Type 0)
+    (reserved : stacks → Reserves platform Good) (released : stacks → Releases Good) where
   -- What the checker has to find for each linked function: its MIR, its code, and that the code
   -- was emitted from the MIR.
   abbrev pub Table : Type 0
@@ -133,14 +134,14 @@ mod _ (program : Program) (platform : Platform) (aimed : program.declarations.ta
         × Callee m index s c
         × (length s.results ≡ 1)
         × (length s.parameters ≡ total sizes)
-        × Emits linked reads writes (sizes ++ later) (total sizes + length (zeros c.locals)) []
-            f.body c.code rest
+        × Emits linked reads writes stacks (sizes ++ later) (total sizes + length (zeros c.locals))
+            [] f.body c.code rest
 
   -- The body, once the callee has its arguments.
   runs : {j : ℕ} {mem mem' : Memory} {v : Value} {cs : List Frame} {st : Store} (limit : ℕ)
       → Called program platform linked Good {m = m} limit
       → (f : Function) (c : Code) (rest sizes later : List ℕ)
-      → Emits linked reads writes
+      → Emits linked reads writes stacks
           (sizes ++ later)
           (total sizes + length (zeros c.locals))
           [] f.body c.code rest
@@ -160,9 +161,9 @@ mod _ (program : Program) (platform : Platform) (aimed : program.declarations.ta
         omega (length-append words (zeros c.locals), width) in
       let returned =
         function-returns program platform context known {m = m} Good reads sound writes safely
-          {cs = cs} {st = st} f values v linked limit called small
-          (subst (λ x. Emits linked reads writes (sizes ++ later) x [] f.body c.code rest) sized
-            emitted)
+          stacks reserved released {cs = cs} {st = st} f values v linked limit called small
+          (subst (λ x. Emits linked reads writes stacks (sizes ++ later) x [] f.body c.code rest)
+            sized emitted)
           (passed-at passed later (zeros c.locals)) good ends in
       (returned.0, returned.1, returned.2, width, returned.3, returned.4)
 

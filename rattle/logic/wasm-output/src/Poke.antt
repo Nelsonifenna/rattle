@@ -207,7 +207,13 @@ abbrev layout : List ℕ
 layout = [ 2, 1, 1, 1, 1, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1 ]
 
 poke-emits : (slice view : Ty) (len : FunctionId)
-    → Emits (Linked len) ⊥ (Unit {0}) layout 20 [] (poke-function slice view len).body poke-code []
+    → Emits
+        (Linked len)
+        ⊥
+        (Unit {0})
+        ⊥ layout 20 []
+        (poke-function slice view len).body
+        poke-code []
 poke-emits slice view len = sets (picks omega (byte omega)) (byte omega) refl omega (
     sets (picks omega (byte omega)) (byte omega) refl omega (
       pairs (copied refl (one-get (byte omega) no-gets))
@@ -261,14 +267,17 @@ table :
         {m = poke-module}
         (λ may. absurd may)
         (Unit {0})
-        λ _. hosts-keep p n
+        (λ _. hosts-keep p n)
+        ⊥
+        (λ may. absurd may)
+        λ may. absurd may
 table program platform view len p n built has id position sizes link = (len-function view, binary,
     len-entry, [], [ 1 ], ap program.functions link.0 ∙ has, refl,
     subst (λ x. Callee poke-module x binary len-entry) (sym link.1) (callee refl refl refl), refl,
     omega (ap total link.2),
     subst
       (λ s.
-        Emits (Linked len) ⊥ (Unit {0}) (s ++ [ 1 ]) (total s + length (zeros len-locals)) []
+        Emits (Linked len) ⊥ (Unit {0}) ⊥ (s ++ [ 1 ]) (total s + length (zeros len-locals)) []
           (len-function view).body len-code [])
       (sym link.2) (len-emits view len))
 
@@ -491,11 +500,13 @@ refines = (poke-decodes, poke-valid,
         holds above small within fits bytewise run.
       let landed =
         function-returns program platform context aimed {m = poke-module} (Hosts p n) ⊥
-          (λ may. absurd may) (Unit {0}) (λ _. hosts-keep p n) {ls = p ∷ n ∷ x ∷ zeros poke-locals}
+          (λ may. absurd may) (Unit {0}) (λ _. hosts-keep p n) ⊥ (λ may. absurd may)
+          (λ may. absurd may) {ls = p ∷ n ∷ x ∷ zeros poke-locals}
           {cs = [ frame 1 [ 11 ] [] [ p, n, x ] [] ]} {st = st} (poke-function slice view len)
           [ given, number ] v (Linked len) steps
           (links program platform built (Linked len) (Hosts p n) ⊥ (λ may. absurd may) (Unit {0})
-            (λ _. hosts-keep p n) (table program platform view len p n built has) steps)
+            (λ _. hosts-keep p n) ⊥ (λ may. absurd may) (λ may. absurd may)
+            (table program platform view len p n built has) steps)
           omega (poke-emits slice view len)
           (passed-at
             (one-passed is refl refl (one-passed (word-words number x holds) refl refl none-passed))

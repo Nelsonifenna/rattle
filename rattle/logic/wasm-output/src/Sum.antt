@@ -260,7 +260,7 @@ abbrev layout : List ℕ
 layout = [ 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 ]
 
 sum-emits : (slice : Ty) (len : FunctionId)
-    → Emits (Linked len) (Unit {0}) ⊥ layout 22 [] (sum-function slice len).body sum-code []
+    → Emits (Linked len) (Unit {0}) ⊥ ⊥ layout 22 [] (sum-function slice len).body sum-code []
 sum-emits slice len =
     assigns (literally (positive omega omega λ last. absurd omega)) (byte omega) refl omega (
       assigns (worded (positive omega omega λ last. absurd omega)) (byte omega) refl omega (
@@ -322,6 +322,9 @@ table :
         {m = sum-module}
         (λ _ st' mem good. good.1)
         ⊥
+        (λ may. absurd may)
+        ⊥
+        (λ may. absurd may)
         λ may. absurd may
 table program platform slice len st built has id position sizes link = (len-function slice, binary,
     len-entry, [], [ 1 ], ap program.functions link.0 ∙ has, refl,
@@ -329,7 +332,7 @@ table program platform slice len st built has id position sizes link = (len-func
     omega (ap total link.2),
     subst
       (λ s.
-        Emits (Linked len) (Unit {0}) ⊥ (s ++ [ 1 ]) (total s + length (zeros len-locals)) []
+        Emits (Linked len) (Unit {0}) ⊥ ⊥ (s ++ [ 1 ]) (total s + length (zeros len-locals)) []
           (len-function slice).body len-code [])
       (sym link.2) (len-emits slice len))
 
@@ -437,12 +440,12 @@ refines = (sum-decodes, sum-valid,
       let landed =
         function-returns program platform context aimed {m = sum-module}
           (λ st' mem. (st' ≡ st) × Backs st' mem) (Unit {0}) (λ _ st' mem good. good.1) ⊥
-          (λ may. absurd may) {ls = p ∷ n ∷ zeros sum-locals}
-          {cs = [ frame 1 [ 11 ] [] [ p, n ] [] ]} {st = st} (sum-function slice len) [ given ] v
-          (Linked len) steps
+          (λ may. absurd may) ⊥ (λ may. absurd may) (λ may. absurd may)
+          {ls = p ∷ n ∷ zeros sum-locals} {cs = [ frame 1 [ 11 ] [] [ p, n ] [] ]} {st = st}
+          (sum-function slice len) [ given ] v (Linked len) steps
           (links program platform built (Linked len) (λ st' mem. (st' ≡ st) × Backs st' mem)
-            (Unit {0}) (λ _ st' mem good. good.1) ⊥ (λ may. absurd may)
-            (table program platform slice len st built has) steps)
+            (Unit {0}) (λ _ st' mem good. good.1) ⊥ (λ may. absurd may) ⊥ (λ may. absurd may)
+            (λ may. absurd may) (table program platform slice len st built has) steps)
           omega (sum-emits slice len)
           (passed-at (one-passed is refl refl none-passed)
             [ 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 ] (zeros sum-locals))

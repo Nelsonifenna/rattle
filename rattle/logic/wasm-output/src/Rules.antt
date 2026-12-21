@@ -8,28 +8,32 @@ from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌<◌, ◌^◌, ◌
 from RattleDenotation.Context use
     Context, as_bool, as_pointer, concrete, gives, has_type, have_types
 from RattleDenotation.Denotation use
-    Flow, after_block, after_iteration, and_then, exiting, finish_with, normally, or_fault,
-    returned_value, returning, run_action, run_body, run_function, run_statement, write
-from RattleDenotation.Expressions use Locals, evaluate, read, read_as, scalar_value, update
+    Flow, after_block, after_iteration, and_then, choose_nans, exiting, finish_with, normally,
+    or_fault, reserving as room-for, returned_value, returning, run_action, run_body, run_function,
+    run_rvalue, run_statement, write
+from RattleDenotation.Expressions use
+    Locals, end_storage, evaluate, read, read_as, scalar_value, store_action, update
 from RattleDenotation.Intrinsics use as_word, moved_by
-from RattleDenotation.Operations use Call, Op, call, on_memory
+from RattleDenotation.Operations use Call, Op, call, for_tables, on_memory
 from RattleDenotation.Program use Program, enter as enter-callee
+from RattleDenotation.Tables use late_method
 from RattleIntegers.Integer use pos, ℤ, ◌*ℤ◌
 from RattleLanguage.Bytes use Bytes
-from RattleLanguage.MemoryOp use load as read-bytes, store as write-bytes
+from RattleLanguage.MemoryOp use
+    allocate_stack, free_stack, load as read-bytes, store as write-bytes
 from RattleLanguage.Operators use binary_mode, binary_value, cast_value
-from RattleLanguage.Options use bind, only_if, traverse
+from RattleLanguage.Options use bind, is_some, only_if, traverse
 from RattleLanguage.Syntax use
-    BinaryOp, Body, Function, FunctionId, Local, Operand, Rvalue, Statement, Ty, address_of, assign,
-    binary, block, call as invoke, cast, constant, construct, copy, deref, exit, extract, function,
-    further, i32, int, load as fetch, local_types, loop, operand, return, skip, store as stow,
-    strict, u32, u8, usize, ◌⨾◌
+    BinaryOp, Body, Function, FunctionId, Local, Operand, Place, Rvalue, Statement, Ty, address_of,
+    assign, binary, block, call as invoke, cast, constant, construct, copy, deref, exit, extract,
+    function, further, i32, int, load as fetch, local_types, loop, operand, return, skip,
+    store as stow, strict, u32, u8, usize, with_storage, ◌⨾◌
 from RattleLanguage.Target use Target as Platform
 from RattleLanguage.Types use Concrete
 from RattleLanguage.Value use
     Pointer, Provenance, Value, aggregate, byte as held, from_values, has_nan, int, next_value,
     no_values, ptr, unit
-from RattleMemory.Memory use Memory, load_bytes, store_bytes
+from RattleMemory.Memory use Memory, deallocate, is_stack, load_bytes, perform_memory, store_bytes
 from RattleMemory.Result use done as got-bytes, done as got-memory
 from RattleTrees.Node use fault, ◌⊕◌
 from RattleTrees.Proofs.Tree use
@@ -40,18 +44,18 @@ from RattleWasm.Execution use binary-step, get-local, literal, set-local, tee-lo
 from RattleWasm.Machine use
     Config, Frame, Label, Run, Step, Store, active, again as back, back as hand-back,
     block as enter, branch, by-return, bytes-of, else-end, else-taken, end as close, exit as onward,
-    finished, frame, halt, if-skipped, load as load-step, loaded, loop as begin, next, out, plain,
-    repeat, store as store-step, then-taken, unwind
+    finished, frame, global-get, global-set, halt, if-skipped, load as load-step, loaded,
+    loop as begin, next, out, plain, repeat, store as store-step, then-taken, unwind
 from RattleWasm.Module use Module
-from RattleWasm.Numeric use add32, gtu32, ne64, wrap
+from RattleWasm.Numeric use add32, gtu32, lt32, ne64, sub32, wrap
 from RattleWasm.Typing use Context as Typed, Expression, MemArg
 from RattleWasmOutput.Operators use
-    Aimed, Checked, Direct, applies, cast-word, checked-plain, checked-sound, decode8, decoded,
-    decoded-set, direct-plain, direct-sound, encode8, encoded, loading, moved, moved-word,
-    narrow-word, put, quiet, storing, widens, word-constant
+    Aimed, Checked, Direct, applies, begins, cast-word, checked-plain, checked-sound, claiming,
+    decode8, decoded, decoded-set, direct-plain, direct-sound, encode8, encoded, finishes, loading,
+    moved, moved-word, narrow-word, put, quiet, storing, widens, word-constant
 from RattleWasmOutput.Runs use
-    Ends, along, bind-fault-ends, bind-pure-ends, bound, call-ends, fault-ends, load-ends,
-    pure-ends, step-ends, store-ends
+    Ends, Placed, allocate-ends, along, bind-fault-ends, bind-pure-ends, bound, call-ends,
+    fault-ends, free-ends, load-ends, pure-ends, step-ends, store-ends
 from RattleWasmOutput.Words use flat-at, one-word, pair-words, struct-words, word, word-words, words
 from native.Bool use eqb
 from native.Decide use ℕ_discrete
@@ -110,6 +114,10 @@ pub data Pushes (lay : List ℕ) : Operand → ℕ → List ℕ → List ℕ →
   worded : {bits : ℕ} {bytes rest : List ℕ}
       → Signed32 5 bytes bits rest
       → Pushes lay (constant usize bits) 1 (65 ∷ bytes) rest
+  bytely : {bits : ℕ} {bytes rest : List ℕ}
+      → Signed32 5 bytes bits rest
+      → bits < 256
+      → Pushes lay (constant (int u8) bits) 1 (65 ∷ bytes) rest
 
 -- An rvalue that reads no memory and gives one word, and the code that pushes the word.
 pub data Computes (lay : List ℕ) : Rvalue → List ℕ → List ℕ → Type 0 where
@@ -133,6 +141,16 @@ pub data Computes (lay : List ℕ) : Rvalue → List ℕ → List ℕ → Type 0
       → Pushes lay o 1 mid (106 ∷ rest)
       → Computes lay (address_of (further (deref (copy l) (int u8)) o)) code rest
 
+-- A body that only assigns and stores, so that it runs to its end.
+pub data Falls : Body → Type 0 where
+  falls-through : Falls skip
+  falls-assign : {target : Local} {rv : Rvalue} {more : Body}
+      → late_method (assign target rv) ≡ none
+      → Falls more
+      → Falls (assign target rv ⨾ more)
+  falls-store :
+      {place : Place} {o : Operand} {more : Body} → Falls more → Falls (stow place o ⨾ more)
+
 -- Where an `exit` goes. Wasm has a label for each `if` too, which MIR doesn't count: `true` is a
 -- block or a loop of the MIR, and `false` is an `if`.
 pub data Target : List Bool → ℕ → ℕ → Type 0 where
@@ -153,17 +171,17 @@ pub data PushesAll (lay : List ℕ) : List Operand → List ℕ → List ℕ →
       → PushesAll lay (o ∷ others) (size ∷ sizes) code rest
 
 -- The code of a body, and what follows it. `count` is the number of Wasm locals.
-pub data Emits (linked : FunctionId → ℕ → List ℕ → Type 0) (reads writes : Type 0) (lay : List ℕ)
-    (count : ℕ) : List Bool → Body → List ℕ → List ℕ → Type 0 where
+pub data Emits (linked : FunctionId → ℕ → List ℕ → Type 0) (reads writes stacks : Type 0)
+    (lay : List ℕ) (count : ℕ) : List Bool → Body → List ℕ → List ℕ → Type 0 where
   done : {scopes : List Bool} {rest : List ℕ}
-      → Emits linked reads writes lay count scopes skip rest rest
+      → Emits linked reads writes stacks lay count scopes skip rest rest
   returns : {scopes : List Bool} {o : Operand} {more : Body} {code junk rest : List ℕ}
       → Pushes lay o 1 code (15 ∷ junk)
-      → Emits linked reads writes lay count scopes (return o ⨾ more) code rest
+      → Emits linked reads writes stacks lay count scopes (return o ⨾ more) code rest
   exits : {scopes : List Bool} {depth index : ℕ} {more : Body} {bytes junk rest : List ℕ}
       → Unsigned 5 bytes index junk
       → Target scopes depth index
-      → Emits linked reads writes lay count scopes (exit depth ⨾ more) (12 ∷ bytes) rest
+      → Emits linked reads writes stacks lay count scopes (exit depth ⨾ more) (12 ∷ bytes) rest
   assigns :
       {scopes : List Bool} {o : Operand} {target : Local} {more : Body}
       {code bytes after rest : List ℕ}
@@ -171,8 +189,10 @@ pub data Emits (linked : FunctionId → ℕ → List ℕ → Type 0) (reads writ
       → Unsigned 5 bytes (slot lay target) after
       → span lay target ≡ 1
       → slot lay target < count
-      → Emits linked reads writes lay count scopes more after rest
-      → Emits linked reads writes lay count scopes (assign target (operand o) ⨾ more) code rest
+      → Emits linked reads writes stacks lay count scopes more after rest
+      → Emits linked reads writes stacks lay count scopes
+          (assign target (operand o) ⨾ more)
+          code rest
   sets :
       {scopes : List Bool} {rv : Rvalue} {target : Local} {more : Body}
       {code bytes after rest : List ℕ}
@@ -180,8 +200,8 @@ pub data Emits (linked : FunctionId → ℕ → List ℕ → Type 0) (reads writ
       → Unsigned 5 bytes (slot lay target) after
       → span lay target ≡ 1
       → slot lay target < count
-      → Emits linked reads writes lay count scopes more after rest
-      → Emits linked reads writes lay count scopes (assign target rv ⨾ more) code rest
+      → Emits linked reads writes stacks lay count scopes more after rest
+      → Emits linked reads writes stacks lay count scopes (assign target rv ⨾ more) code rest
   -- A struct of two words, such as a slice.
   pairs :
       {scopes : List Bool} {ty : Ty} {a b : Operand} {target : Local} {more : Body}
@@ -192,8 +212,8 @@ pub data Emits (linked : FunctionId → ℕ → List ℕ → Type 0) (reads writ
       → Unsigned 5 b2 (slot lay target) after
       → span lay target ≡ 2
       → slot lay target + 1 < count
-      → Emits linked reads writes lay count scopes more after rest
-      → Emits linked reads writes lay count scopes
+      → Emits linked reads writes stacks lay count scopes more after rest
+      → Emits linked reads writes stacks lay count scopes
           (assign target (construct ty 0 [ a, b ]) ⨾ more)
           code rest
   -- A byte, read through a pointer.
@@ -204,10 +224,38 @@ pub data Emits (linked : FunctionId → ℕ → List ℕ → Type 0) (reads writ
       → Unsigned 5 tb (slot lay target) after
       → span lay target ≡ 1
       → slot lay target < count
-      → Emits linked reads writes lay count scopes more after rest
-      → Emits linked reads writes lay count scopes
+      → Emits linked reads writes stacks lay count scopes more after rest
+      → Emits linked reads writes stacks lay count scopes
           (assign target (fetch (deref (copy l) (int u8))) ⨾ more)
           code rest
+  -- Stack storage for a `u8`: the stack pointer goes down by a slot, the body runs, and it comes
+  -- back up.
+  -- ponytail: one `u8`, around a body that runs to its end; an `exit` or a `return` inside needs
+  -- the emitter's release before the jump, which no rule reads.
+  framed :
+      {c : Typed} {ls' : _} {scopes : List Bool} {target : Local} {body more : Body}
+      {g1 c1 g2 c2 g3 g4 tb inner r1 c3 r2 after rest : List ℕ}
+      → stacks
+      → Unsigned 5 g1 0 (65 ∷ c1)
+      → Signed32 5 c1 72 (73 ∷ 4 ∷ 64 ∷ 0 ∷ 11 ∷ 35 ∷ g2)
+      → Expression c ([] ∷ ls') 11 (0 ∷ 11 ∷ 35 ∷ g2) [] [] (35 ∷ g2)
+      → Unsigned 5 g2 0 (65 ∷ c2)
+      → Signed32 5 c2 8 (107 ∷ 36 ∷ g3)
+      → Unsigned 5 g3 0 (35 ∷ g4)
+      → Unsigned 5 g4 0 (33 ∷ tb)
+      → Unsigned 5 tb (slot lay target) inner
+      → span lay target ≡ 1
+      → slot lay target < count
+      → Falls body
+      → Emits linked reads writes stacks lay count scopes body inner (35 ∷ r1)
+      → Unsigned 5 r1 0 (65 ∷ c3)
+      → Signed32 5 c3 8 (106 ∷ 36 ∷ r2)
+      → Unsigned 5 r2 0 after
+      → Emits linked reads writes stacks lay count scopes more after rest
+      → Emits linked reads writes stacks lay count scopes
+          (with_storage target (int u8) body ⨾ more)
+          (35 ∷ g1)
+          rest
   -- A byte, written through a pointer.
   puts :
       {scopes : List Bool} {l : Local} {source : Operand} {more : Body}
@@ -216,8 +264,8 @@ pub data Emits (linked : FunctionId → ℕ → List ℕ → Type 0) (reads writ
       → Pushes lay (copy l) 1 code mid
       → Pushes lay source 1 mid (58 ∷ ab)
       → MemArg 0 ab 0 after
-      → Emits linked reads writes lay count scopes more after rest
-      → Emits linked reads writes lay count scopes
+      → Emits linked reads writes stacks lay count scopes more after rest
+      → Emits linked reads writes stacks lay count scopes
           (stow (deref (copy l) (int u8)) source ⨾ more)
           code rest
   computes :
@@ -229,8 +277,8 @@ pub data Emits (linked : FunctionId → ℕ → List ℕ → Type 0) (reads writ
       → Unsigned 5 bytes (slot lay target) after
       → span lay target ≡ 1
       → slot lay target < count
-      → Emits linked reads writes lay count scopes more after rest
-      → Emits linked reads writes lay count scopes
+      → Emits linked reads writes stacks lay count scopes more after rest
+      → Emits linked reads writes stacks lay count scopes
           (assign target (binary op ty l r) ⨾ more)
           code rest
   checks :
@@ -249,8 +297,8 @@ pub data Emits (linked : FunctionId → ℕ → List ℕ → Type 0) (reads writ
       → slot lay target < count
       → scratch < count
       → total lay ≤ scratch
-      → Emits linked reads writes lay count scopes more after rest
-      → Emits linked reads writes lay count scopes
+      → Emits linked reads writes stacks lay count scopes more after rest
+      → Emits linked reads writes stacks lay count scopes
           (assign target (binary op ty l r) ⨾ more)
           code rest
   calls :
@@ -262,8 +310,8 @@ pub data Emits (linked : FunctionId → ℕ → List ℕ → Type 0) (reads writ
       → span lay target ≡ 1
       → slot lay target < count
       → linked id index sizes
-      → Emits linked reads writes lay count scopes more after rest
-      → Emits linked reads writes lay count scopes
+      → Emits linked reads writes stacks lay count scopes more after rest
+      → Emits linked reads writes stacks lay count scopes
           (invoke target (function id []) arguments ⨾ more)
           code rest
   conds :
@@ -272,22 +320,22 @@ pub data Emits (linked : FunctionId → ℕ → List ℕ → Type 0) (reads writ
       → Pushes lay o 1 code (4 ∷ 64 ∷ first)
       → Expression c ([] ∷ ls') 5 first [] [] second
       → Expression c ([] ∷ ls') 11 second [] [] after
-      → Emits linked reads writes lay count (false ∷ scopes) on_true first (5 ∷ second)
-      → Emits linked reads writes lay count (false ∷ scopes) on_false second (11 ∷ after)
-      → Emits linked reads writes lay count scopes more after rest
-      → Emits linked reads writes lay count scopes
+      → Emits linked reads writes stacks lay count (false ∷ scopes) on_true first (5 ∷ second)
+      → Emits linked reads writes stacks lay count (false ∷ scopes) on_false second (11 ∷ after)
+      → Emits linked reads writes stacks lay count scopes more after rest
+      → Emits linked reads writes stacks lay count scopes
           (Statement.cond o on_true on_false ⨾ more)
           code rest
   blocks : {c : Typed} {ls' : _} {scopes : List Bool} {body more : Body} {inner after rest : List ℕ}
       → Expression c ([] ∷ ls') 11 inner [] [] after
-      → Emits linked reads writes lay count (true ∷ scopes) body inner (11 ∷ after)
-      → Emits linked reads writes lay count scopes more after rest
-      → Emits linked reads writes lay count scopes (block body ⨾ more) (2 ∷ 64 ∷ inner) rest
+      → Emits linked reads writes stacks lay count (true ∷ scopes) body inner (11 ∷ after)
+      → Emits linked reads writes stacks lay count scopes more after rest
+      → Emits linked reads writes stacks lay count scopes (block body ⨾ more) (2 ∷ 64 ∷ inner) rest
   loops :
       {c : Typed} {ls' : _} {scopes : List Bool} {body more : Body} {inner after junk rest : List ℕ}
       → Expression c ([] ∷ ls') 11 inner [] [] after
-      → Emits linked reads writes lay count (true ∷ scopes) body inner (12 ∷ 0 ∷ junk)
-      → Emits linked reads writes lay count scopes (loop body ⨾ more) (3 ∷ 64 ∷ inner) rest
+      → Emits linked reads writes stacks lay count (true ∷ scopes) body inner (12 ∷ 0 ∷ junk)
+      → Emits linked reads writes stacks lay count scopes (loop body ⨾ more) (3 ∷ 64 ∷ inner) rest
 
 pub data Reaches (m : Module) : Config → Config → Type 0 where
   here : {c : Config} → Reaches m c c
@@ -624,6 +672,69 @@ mod _ (context : Context) (types : List Ty) where
       → finish_with context types locals target v ≡ pure (normally changed)
   finish-gives target locals changed v wrote = simp wrote
 
+mod _ {program : Program} {platform : Platform} (context : Context) (types : List Ty) where
+  settled : {j : ℕ} {mem mem' : Memory} {a : Flow} (target : Local) (locals : Locals) (v : Value)
+      → Ends program platform j mem (finish_with context types locals target v) mem' a
+      → (changed : Locals) × (a ≡ normally changed)
+  settled {j = j} {mem = mem} {mem' = mem'} {a = a} target locals v ends =
+      go (write context types locals target v) refl
+    where
+      go : (result : Option Locals)
+          → write context types locals target v ≡ result
+          → (changed : Locals) × (a ≡ normally changed)
+      go none d = absurd (fault-ends (along (finish-refused context types target locals v d) ends))
+      go (some changed) d = (changed,
+          sym (pure-ends (along (finish-gives context types target locals changed v d) ends)).0)
+
+  -- Such a body leaves by its end.
+  falls : {body : Body} {j : ℕ} {mem mem' : Memory} {flow : Flow} (locals : Locals)
+      → Falls body
+      → Ends program platform j mem (run_body context types body locals) mem' flow
+      → (left : Locals) × (flow ≡ normally left)
+  falls locals falls-through ends = (locals, sym (pure-ends ends).0)
+  falls {j = j} {mem = mem} {mem' = mem'} {flow = flow} locals
+        (falls-assign {target = target} {rv = rv} {more = more} early rest) ends =
+      let whole =
+        bound (run_statement context types (assign target rv) locals)
+          (and_then (run_body context types more)) flow
+          (subst
+            (λ x.
+              Ends program platform j mem
+                (room-for (is_some x) for_tables
+                    (run_statement context types (assign target rv) locals)
+                  >>= and_then (run_body context types more))
+                mem' flow)
+            early ends) in
+      let part =
+        bound (run_rvalue context.declarations.target rv (evaluate context locals rv))
+          (finish_with context types locals target) whole.0 whole.5 in
+      let done-assign = settled target locals part.0 part.6 in
+      falls done-assign.0 rest (
+        subst
+          (λ x.
+            Ends program platform whole.2 whole.4 (and_then (run_body context types more) x) mem'
+              flow)
+          done-assign.1 whole.6)
+  falls {mem' = mem'} {flow = flow} locals (falls-store {place = place} {o = o} {more = more} rest)
+        ends =
+      let whole =
+        bound (run_statement context types (stow place o) locals)
+          (and_then (run_body context types more)) flow ends in
+      let first =
+        bound (choose_nans (read context locals o))
+          (λ nans.
+            run_action (store_action context locals place o nans) >>= λ _. pure (normally locals))
+          whole.0 whole.5 in
+      let second =
+        bound (run_action (store_action context locals place o first.0))
+          (λ _. pure (normally locals)) whole.0 first.6 in
+      falls locals rest (
+        subst
+          (λ x.
+            Ends program platform whole.2 whole.4 (and_then (run_body context types more) x) mem'
+              flow)
+          (sym (pure-ends second.6).0) whole.6)
+
 mod _ (context : Context) (aimed : Aimed context) {m : Module} where
   pushed :
       {lay : List ℕ} {o : Operand} {code rest stack ls : List ℕ} {labels : List Label}
@@ -639,6 +750,8 @@ mod _ (context : Context) (aimed : Aimed context) {m : Module} where
       let held = one agree _ v has narrow in (held.0, held.1, plain (get-local index held.2))
   pushed locals v agree (literally {bits = bits} value) has = (bits, grind, plain (literal value))
   pushed locals v agree (signed {bits = bits} value) has = (bits, grind, plain (literal value))
+  pushed locals v agree (bytely {bits = bits} value small) has =
+      (bits, grind, plain (literal value))
   pushed locals v agree (worded {bits = bits} value) has =
       let known : scalar_value context (int u32) bits ≡ some v =
         sym (word-constant context bits aimed) ∙ has in
@@ -682,6 +795,8 @@ mod _ (context : Context) (aimed : Aimed context) {m : Module} where
   pushed-wide stack locals v agree (literally {bits = bits} value) has =
       ([ bits ], word-words v bits grind, refl, then (plain (literal value)) here)
   pushed-wide stack locals v agree (signed {bits = bits} value) has =
+      ([ bits ], word-words v bits grind, refl, then (plain (literal value)) here)
+  pushed-wide stack locals v agree (bytely {bits = bits} value small) has =
       ([ bits ], word-words v bits grind, refl, then (plain (literal value)) here)
   pushed-wide stack locals v agree (worded {bits = bits} value) has =
       let known : scalar_value context (int u32) bits ≡ some v =
@@ -909,6 +1024,14 @@ mod _ (context : Context) (aimed : Aimed context) where
                 λ bytes. or_fault (decode8 context bytes))
       go (some _) e = simp e
 
+  -- What storage for a `u8` runs.
+  housed : (types : List Ty) (target : Local) (body : Body) (locals : Locals)
+      → run_statement context types (with_storage target (int u8) body) locals ≡ (
+          claiming >>= λ pointer. or_fault (write context types locals target pointer) >>= λ inner.
+          run_body context types body inner >>= λ flow.
+          run_action (end_storage context (int u8) pointer) >>= λ _. pure flow)
+  housed types target body locals = simp (begins context aimed)
+
   -- What a store of a byte is, by what its pointer and its source are.
   abbrev stashed : Locals → Option Value → Option Value → Tree (Op ⊕ Call) Flow
   stashed locals (some (ptr pointer)) (some v) =
@@ -972,6 +1095,32 @@ Keeps Good =
     → b < 256
     → (pointer.address + 1 ≤ length st.memory)
       × Good (record st { memory = patch st.memory pointer.address b }) mem'
+
+-- A stack block for a `u8` that MIR allocates is where the Wasm stack pointer goes, a slot down,
+-- with room under it, and the invariant holds once the pointer is there.
+abbrev pub Reserves : Platform → (Store → Memory → Type 0) → Type 0
+Reserves platform Good =
+    (st : Store) (mem mem' : Memory) (address : ℕ) (pointer : Pointer)
+    → Good st mem
+    → Placed mem (allocate_stack 1 1) address
+    → perform_memory platform (allocate_stack 1 1) address mem ≡ got-memory (pointer, mem')
+    → (sp : ℕ) × (get_elem? st.globals 0 ≡ some sp)
+      × (0 < length st.globals)
+      × (72 ≤ sp)
+      × (sp < 2 ^ 32)
+      × (pointer.address + 8 ≡ sp)
+      × Good (record st { globals = set st.globals 0 pointer.address }) mem'
+
+-- Once MIR frees such a block, the invariant holds with the stack pointer a slot up.
+abbrev pub Releases : (Store → Memory → Type 0) → Type 0
+Releases Good =
+    (st : Store) (mem mem' : Memory) (pointer : Pointer)
+    → Good st mem
+    → deallocate mem pointer 1 is_stack ≡ got-memory mem'
+    → (sp : ℕ) × (get_elem? st.globals 0 ≡ some sp)
+      × (0 < length st.globals)
+      × (sp + 8 < 2 ^ 32)
+      × Good (record st { globals = set st.globals 0 (sp + 8) }) mem'
 
 mod _ (program : Program) (platform : Platform) (linked : FunctionId → ℕ → List ℕ → Type 0)
     (Good : Store → Memory → Type 0) {m : Module} where
@@ -1081,7 +1230,8 @@ mod _ (program : Program) (platform : Platform) (context : Context) (aimed : Aim
     (types : List Ty) (count : ℕ) (lay : List ℕ) {m : Module} {cs : List Frame}
     (linked : FunctionId → ℕ → List ℕ → Type 0) (Good : Store → Memory → Type 0) (reads : Type 0)
     (sound : reads → (st : Store) (mem : Memory) → Good st mem → Backs st mem) (writes : Type 0)
-    (safely : writes → Keeps Good) (limit : ℕ)
+    (safely : writes → Keeps Good) (stacks : Type 0) (reserved : stacks → Reserves platform Good)
+    (released : stacks → Releases Good) (limit : ℕ)
     (called : Called program platform linked Good {m = m} limit) where
   -- The start of a statement: nothing is on the stack.
   abbrev pub At : Store → List ℕ → List ℕ → List Label → Config
@@ -1577,6 +1727,123 @@ mod _ (program : Program) (platform : Platform) (context : Context) (aimed : Aim
           read pointer parts.0 parts.1 e parts.2 parts.3 (decode8 context parts.0) refl parts.4
       go (some _) e ran = absurd (bind-fault-ends Rest refl ran)
 
+  frame-case :
+      {c : Typed} {ls' : _} {scopes : List Bool} {labels : List Label} {target : Local}
+      {body more : Body} {g1 c1 g2 c2 g3 g4 tb inner r1 c3 r2 tail rest : List ℕ} (flow : Flow)
+      → stacks
+      → Unsigned 5 g1 0 (65 ∷ c1)
+      → Signed32 5 c1 72 (73 ∷ 4 ∷ 64 ∷ 0 ∷ 11 ∷ 35 ∷ g2)
+      → Expression c ([] ∷ ls') 11 (0 ∷ 11 ∷ 35 ∷ g2) [] [] (35 ∷ g2)
+      → Unsigned 5 g2 0 (65 ∷ c2)
+      → Signed32 5 c2 8 (107 ∷ 36 ∷ g3)
+      → Unsigned 5 g3 0 (35 ∷ g4)
+      → Unsigned 5 g4 0 (33 ∷ tb)
+      → Unsigned 5 tb (slot lay target) inner
+      → span lay target ≡ 1
+      → slot lay target < count
+      → Falls body
+      → ((f : Flow) → Next scopes labels body inner (35 ∷ r1) f)
+      → Unsigned 5 r1 0 (65 ∷ c3)
+      → Signed32 5 c3 8 (106 ∷ 36 ∷ r2)
+      → Unsigned 5 r2 0 tail
+      → Next scopes labels more tail rest flow
+      → Next scopes labels (with_storage target (int u8) body ⨾ more) (35 ∷ g1) rest flow
+  frame-case {scopes = scopes} {labels = labels} {target = target} {body = body} {more = more}
+        {g1 = g1} {inner = inner} {r1 = r1} {rest = rest} flow may n0 l72 typed n1 l8 n2 n3 place
+        narrow inside fell body-next m0 l8' m1 onward-to j st mem mem' locals ls under fits agree
+        good ends =
+      let whole =
+        bound (run_statement context types (with_storage target (int u8) body) locals) Rest flow
+          ends in
+      let asked = inl (on_memory (allocate_stack 1 1)) in
+      let started =
+        along
+          (ap (λ t. t >>= K) (sym (trigger-bind asked λ pointer. pure (ptr pointer)))
+            ∙ bind_assoc (trigger asked) (λ pointer. pure (ptr pointer)) K
+            ∙ trigger-bind asked λ pointer. pure (ptr pointer) >>= K)
+          (along (housed context aimed types target body locals) whole.5) in
+      let got = allocate-ends 1 1 (λ pointer. pure (ptr pointer) >>= K) started in
+      entered got.1 got.0 got.3 whole.2 got.2 whole.4 whole.0 (omega (under, whole.3, got.4))
+        (omega (under, whole.3)) got.5 got.6 (write context types locals target (ptr got.1)) refl
+        (along (pure-bind (ptr got.1) K) got.7) whole.6
+    where
+      Rest : Flow → Tree (Op ⊕ Call) Flow
+      Rest = and_then (run_body context types more)
+
+      K3 : Value → Flow → Tree (Op ⊕ Call) Flow
+      K3 v f = run_action (end_storage context (int u8) v) >>= λ _. pure f
+
+      K2 : Value → Locals → Tree (Op ⊕ Call) Flow
+      K2 v changed = run_body context types body changed >>= K3 v
+
+      K : Value → Tree (Op ⊕ Call) Flow
+      K v = or_fault (write context types locals target v) >>= K2 v
+
+      entered : (pointer : Pointer) (address i1 j' : ℕ) (mem1 mid : Memory) (a : Flow)
+          → i1 ≤ limit
+          → j' ≤ limit
+          → Placed mem (allocate_stack 1 1) address
+          → perform_memory platform (allocate_stack 1 1) address mem ≡ got-memory (pointer, mem1)
+          → (result : Option Locals) → write context types locals target (ptr pointer) ≡ result
+          → Ends program platform i1 mem1 (or_fault result >>= K2 (ptr pointer)) mid a
+          → Ends program platform j' mid (Rest a) mem' flow
+          → Outcome mem' (At st (35 ∷ g1) ls labels) scopes labels rest flow
+      entered pointer address i1 j' mem1 mid a small small' placed performed none d ran after-it =
+          absurd (bind-fault-ends (K2 (ptr pointer)) refl ran)
+      entered pointer address i1 j' mem1 mid a small small' placed performed (some changed) d ran
+            after-it =
+          let split =
+            bound (run_body context types body changed) (K3 (ptr pointer)) a
+              (bind-pure-ends (K2 (ptr pointer)) refl ran) in
+          let fall = falls context types changed fell split.5 in
+          let freeing = inl (on_memory (free_stack pointer 1)) in
+          let closing =
+            along
+              (ap (λ t. t >>= λ _. pure split.0)
+                  (finishes context aimed pointer ∙ sym (trigger-bind freeing λ _. pure unit))
+                ∙ bind_assoc (trigger freeing) (λ _. pure unit) (λ _. pure split.0)
+                ∙ trigger-bind freeing λ _. pure unit >>= λ _. pure split.0)
+              split.6 in
+          let freed = free-ends pointer 1 (λ _. pure unit >>= λ _. pure split.0) closing in
+          let last = pure-ends (along (pure-bind unit λ _. pure split.0) freed.4) in
+          let room = reserved may st mem mem1 address pointer good placed performed in
+          let st1 : Store = record st { globals = set st.globals 0 pointer.address } in
+          let within : slot lay target < length ls = omega (fits, inside) in
+          let ls1 : List ℕ = set ls (slot lay target) pointer.address in
+          let agree1 : Agree lay changed ls1 =
+            rw (written context types locals changed (ptr pointer) d) (
+              kept target pointer.address (ptr pointer) agree (grind (room.4, room.5)) within
+                narrow) in
+          let o =
+            subst (λ x. Outcome split.4 (At st1 inner ls1 labels) scopes labels (35 ∷ r1) x) fall.1
+              (body-next split.0 split.1 st1 mem1 split.4 changed ls1 (omega (small, split.3))
+                (length-set ls (slot lay target) pointer.address ∙ fits) agree1 room.6 split.5) in
+          let back = released may o.0 split.4 freed.0 pointer o.5 freed.3 in
+          let st3 : Store = record o.0 { globals = set o.0.globals 0 (back.0 + 8) } in
+          let good3 : Good st3 mid = subst (λ x. Good st3 x) last.1 back.4 in
+          let more-run : Ends program platform j' mid (run_body context types more fall.0) mem'
+              flow =
+            subst (λ x. Ends program platform j' mid (Rest x) mem' flow) (sym last.0 ∙ fall.1)
+              after-it in
+          let down = then (global-get n0 room.1) (
+            then (plain (literal l72)) (
+              then (plain (binary-step {z = 0} lt32 (grind room.3))) (
+                then (if-skipped typed) (
+                  then (global-get n1 room.1) (
+                    then (plain (literal l8)) (
+                      then
+                        (plain (
+                          binary-step {z = pointer.address} sub32 (grind (room.3, room.4, room.5))))
+                        (then (global-set n2 room.2) (
+                          then (global-get n3 (set-same st.globals 0 pointer.address room.2))
+                            (then (plain (set-local place within)) here))))))))) in
+          let up = then (global-get m0 back.1) (
+            then (plain (literal l8')) (
+              then (plain (binary-step {z = back.0 + 8} add32 (grind back.3)))
+                (then (global-set m1 back.2) here))) in
+          after (join down (join o.4 up)) flow
+            (onward-to j' st3 mid mem' fall.0 o.1 small' o.2 o.3 good3 more-run)
+
   put-case :
       {scopes : List Bool} {labels : List Label} {l : Local} {source : Operand} {more : Body}
       {code mid ab tail rest : List ℕ} (flow : Flow)
@@ -1991,7 +2258,7 @@ mod _ (program : Program) (platform : Platform) (context : Context) (aimed : Aim
 
   -- Code that the rules give for a body does what the body's tree does.
   pub simulates : {scopes : List Bool} {body : Body} {code rest : List ℕ}
-      → Emits linked reads writes lay count scopes body code rest
+      → Emits linked reads writes stacks lay count scopes body code rest
       → (labels : List Label) → length labels ≡ length scopes
       → (flow : Flow) → Next scopes labels body code rest flow
   simulates {scopes = scopes} {rest = rest} done labels level flow j st mem mem' locals ls under
@@ -2110,6 +2377,13 @@ mod _ (program : Program) (platform : Platform) (context : Context) (aimed : Aim
         mem' locals ls under fits agree good ends =
       pair-case {ty = ty} flow push-a push-b high low wide inside
         (simulates emitted labels level flow) j st mem mem' locals ls under fits agree good ends
+  simulates
+        (framed may n0 l72 typed n1 l8 n2 n3 place narrow inside fell inner-emitted m0 l8' m1
+          emitted)
+        labels level flow j st mem mem' locals ls under fits agree good ends =
+      frame-case flow may n0 l72 typed n1 l8 n2 n3 place narrow inside fell
+        (λ f. simulates inner-emitted labels level f) m0 l8' m1
+        (simulates emitted labels level flow) j st mem mem' locals ls under fits agree good ends
   simulates (puts may push-pointer push-source offset emitted) labels level flow j st mem mem'
         locals ls under fits agree good ends =
       put-case flow may push-pointer push-source offset (simulates emitted labels level flow) j st
@@ -2166,14 +2440,15 @@ ended {m = m} {a = a} {n = n} same reach = subst (λ s. Reaches m a (finished [ 
 mod _ (program : Program) (platform : Platform) (context : Context) (aimed : Aimed context)
     {m : Module} (Good : Store → Memory → Type 0) (reads : Type 0)
     (sound : reads → (st : Store) (mem : Memory) → Good st mem → Backs st mem) (writes : Type 0)
-    (safely : writes → Keeps Good) where
+    (safely : writes → Keeps Good) (stacks : Type 0) (reserved : stacks → Reserves platform Good)
+    (released : stacks → Releases Good) where
   pub function-returns :
       {code rest ls : List ℕ} {n : ℕ} {mem mem' : Memory} {cs : List Frame} {lay : List ℕ}
       {st : Store} (f : Function) (arguments : List Value) (v : Value)
       (linked : FunctionId → ℕ → List ℕ → Type 0) (limit : ℕ)
       → Called program platform linked Good {m = m} limit
       → n ≤ limit
-      → Emits linked reads writes lay (length ls) [] f.body code rest
+      → Emits linked reads writes stacks lay (length ls) [] f.body code rest
       → Agree lay (get_elem? arguments) ls
       → Good st mem
       → Ends program platform n mem (run_function context f arguments) mem' v
@@ -2207,8 +2482,9 @@ mod _ (program : Program) (platform : Platform) (context : Context) (aimed : Aim
           let same = returned program platform context f.result split.0 v split.6 in
           let out =
             simulates program platform context aimed (local_types f) (length ls) _ {cs = cs} linked
-              Good reads sound writes safely limit called emitted [] refl (returning v) split.1 st _
-              _ (get_elem? arguments) ls (omega (small, split.3)) refl agree good
+              Good reads sound writes safely stacks reserved released limit called emitted [] refl
+              (returning v) split.1 st _ _ (get_elem? arguments) ls (omega (small, split.3)) refl
+              agree good
               (subst
                 (λ x.
                   Ends program platform split.1 mem
@@ -2222,7 +2498,7 @@ mod _ (program : Program) (platform : Platform) (context : Context) (aimed : Aim
       {code rest ls lay : List ℕ} {n : ℕ} {mem mem' : Memory} {st : Store} (f : Function)
       (arguments : List Value) (v : Value) (linked : FunctionId → ℕ → List ℕ → Type 0)
       → ((limit : ℕ) → Called program platform linked Good {m = m} limit)
-      → Emits linked reads writes lay (length ls) [] f.body code rest
+      → Emits linked reads writes stacks lay (length ls) [] f.body code rest
       → Agree lay (get_elem? arguments) ls
       → Good st mem
       → Ends program platform n mem (run_function context f arguments) mem' v

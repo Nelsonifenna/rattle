@@ -288,11 +288,11 @@ pub quiet : (v : Value) (n : ℕ) → word v ≡ some n → has_nan v ≡ false
 quiet v n is = grind
 
 -- Stack storage for a `u8` is a block of one byte, at any address.
-abbrev pub reserving : Tree (Op ⊕ Call) Value
-reserving = node (op (inl (on_memory (allocate_stack 1 1))) λ pointer. pure (ptr pointer))
+abbrev pub claiming : Tree (Op ⊕ Call) Value
+claiming = node (op (inl (on_memory (allocate_stack 1 1))) λ pointer. pure (ptr pointer))
 
 pub begins :
-    (context : Context) → Aimed context → run_action (begin_storage context (int u8)) ≡ reserving
+    (context : Context) → Aimed context → run_action (begin_storage context (int u8)) ≡ claiming
 begins context aimed = rw aimed refl
 
 abbrev pub releasing : Pointer → Tree (Op ⊕ Call) Value
