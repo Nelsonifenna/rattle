@@ -4,7 +4,7 @@
 -- A tree that returns: what its memory operations answer, what its calls return, and the memory
 -- that it leaves. The number counts its steps, and a round of a loop takes one.
 
-from Prim.Native.Nat use min, suc, zero, ℕ, ◌*◌, ◌+◌, ◌/◌, ◌≤◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌≤◌
 from RattleDenotation.Operations use
     Builtin, BuiltinAnswer, Call, Invocation, Op, Room, abort, on_memory, on_world, plain, reserve
 from RattleDenotation.Program use Program, enter
@@ -38,22 +38,26 @@ Shape A = Node (Op ⊕ Call) A (Running A)
 abbrev pub stack-top : ℕ
 stack-top = 16777216
 
--- Where the emitted Wasm has its stack pointer: at the lowest live stack block, or at the top.
-abbrev pub floor : Memory → ℕ
-floor [] = stack-top
-floor (b ∷ rest) =
-    cond (b.live && is_stack b.kind) (min b.addresses.start (floor rest)) (floor rest)
-
 -- The bytes that the emitter reserves for a stack block.
 abbrev pub reserved-for : ℕ → ℕ
 reserved-for size = (size + 7) / 8 * 8
+
+-- The bytes that are reserved for the live stack blocks.
+abbrev pub used : Memory → ℕ
+used [] = 0
+used (b ∷ rest) =
+    cond (b.live && is_stack b.kind) (reserved-for b.addresses.size + used rest) (used rest)
+
+-- Where the emitted Wasm has its stack pointer: under the bytes of the live stack blocks.
+abbrev pub floor : Memory → ℕ
+floor mem = stack-top - used mem
 
 -- MIR lets the machine put a stack block at any free address. The emitted Wasm puts it right
 -- below the stack pointer, and traps when fewer than 64 bytes would be left under it. The runs
 -- here are those where the machine chooses the same address.
 abbrev pub Placed : Memory → (o : MemoryOp) → MemoryChoice o → Type 0
 Placed mem (allocate_stack size align) address =
-    (address + reserved-for size ≡ floor mem) × (64 ≤ address)
+    (address + reserved-for size + used mem ≡ stack-top) × (64 ≤ address)
 Placed mem _ _ = Unit {0}
 
 mod _ (program : Program) (target : Target) where

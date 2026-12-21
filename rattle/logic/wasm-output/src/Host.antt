@@ -84,8 +84,15 @@ read st p n bytewise fits a _ bytes loaded = absurd (refuses _ bytes loaded)
 -- same address.
 pub host-backs :
     (st : Store) (p n : ℕ) → Bytewise st → p + n ≤ length st.memory → Backs st (host-memory st p n)
-host-backs st p n bytewise fits pointer bytes loaded =
-    read st p n bytewise fits pointer.address pointer.provenance bytes loaded
+host-backs st p n bytewise fits pointer bytes loaded b q first =
+    let found = read st p n bytewise fits pointer.address pointer.provenance bytes loaded in
+    let same : found.0 ≡ b = cc (sym found.2 ∙ first) in
+    subst
+      (λ x.
+        (x < 256)
+        × (pointer.address < length st.memory)
+        × (take 1 (drop pointer.address st.memory) ≡ [ x ]))
+      same (found.3, found.4, found.5)
 
 -- The same buffer as one block that MIR may write, with any bytes.
 abbrev pub buffer : (ℕ → Byte) → ℕ → ℕ → Memory

@@ -6,20 +6,21 @@
 from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌
 from RattleDenotation.Context use Context, concrete, gives, has_type, performs, with_layout
 from RattleDenotation.Denotation use or_fault, run_action
-from RattleDenotation.Expressions use needed_align, scalar_value
+from RattleDenotation.Expressions use begin_storage, end_storage, needed_align, scalar_value
 from RattleDenotation.Intrinsics use as_word, moved_by
 from RattleDenotation.Operations use Call, Op, on_memory
 from RattleIntegers.Integer use pos, ℤ, ◌*ℤ◌
 from RattleLanguage.Bytes use Bytes
 from RattleLanguage.Layout use layout_of
-from RattleLanguage.MemoryOp use load, store
+from RattleLanguage.MemoryOp use allocate_stack, free_stack, load, store
 from RattleLanguage.Operators use binary_mode, binary_value, cast_value
 from RattleLanguage.Options use bind
 from RattleLanguage.Syntax use
     BinaryOp, Operand, Ty, add, deref, gt, i32, int, lt, strict, sub, u32, u8, usize
 from RattleLanguage.Target use wasm_js
 from RattleLanguage.Types use scalar
-from RattleLanguage.Value use Pointer, Provenance, Value, byte, has_nan, no_provenance, ptr, unit
+from RattleLanguage.Value use
+    Byte, Pointer, Provenance, Value, byte, has_nan, no_provenance, ptr, uninit, unit
 from RattleTrees.Node use fault, op, ◌⊕◌
 from RattleTrees.Tree use Tree, node, pure
 from RattleWasm.Execution use Transition, binary-step, running, unary-step
@@ -226,6 +227,17 @@ pub decoded : (context : Context)
     → word v ≡ some b
 decoded context aimed bytes b p v first small is = grind
 
+-- A `u8` is read from a byte that is set.
+pub decoded-set : (context : Context)
+    → Aimed context
+    → (bytes : Bytes) (v : Value) → decode8 context bytes ≡ some v
+    → (b : ℕ) × (p : Provenance) × (bytes 0 ≡ byte b p)
+decoded-set context aimed bytes v is = go (bytes 0) refl
+  where
+    go : (x : Byte) → bytes 0 ≡ x → (b : ℕ) × (p : Provenance) × (bytes 0 ≡ byte b p)
+    go (byte b p) e = (b, p, e)
+    go uninit e = absurd grind
+
 -- What a value is as the byte of a `u8`.
 abbrev pub encode8 : Context → ℕ → Value → Option Bytes
 encode8 context nans v =
@@ -274,3 +286,20 @@ encoded context aimed nans b v bytes is stored = (no_provenance, grind, grind)
 -- A value that has a word has no NaN to choose.
 pub quiet : (v : Value) (n : ℕ) → word v ≡ some n → has_nan v ≡ false
 quiet v n is = grind
+
+-- Stack storage for a `u8` is a block of one byte, at any address.
+abbrev pub reserving : Tree (Op ⊕ Call) Value
+reserving = node (op (inl (on_memory (allocate_stack 1 1))) λ pointer. pure (ptr pointer))
+
+pub begins :
+    (context : Context) → Aimed context → run_action (begin_storage context (int u8)) ≡ reserving
+begins context aimed = rw aimed refl
+
+abbrev pub releasing : Pointer → Tree (Op ⊕ Call) Value
+releasing pointer = node (op (inl (on_memory (free_stack pointer 1))) λ _. pure unit)
+
+pub finishes : (context : Context)
+    → Aimed context
+    → (pointer : Pointer)
+    → run_action (end_storage context (int u8) (ptr pointer)) ≡ releasing pointer
+finishes context aimed pointer = simp aimed

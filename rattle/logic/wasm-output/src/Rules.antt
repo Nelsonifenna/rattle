@@ -47,8 +47,8 @@ from RattleWasm.Numeric use add32, gtu32, ne64, wrap
 from RattleWasm.Typing use Context as Typed, Expression, MemArg
 from RattleWasmOutput.Operators use
     Aimed, Checked, Direct, applies, cast-word, checked-plain, checked-sound, decode8, decoded,
-    direct-plain, direct-sound, encode8, encoded, loading, moved, moved-word, narrow-word, put,
-    quiet, storing, widens, word-constant
+    decoded-set, direct-plain, direct-sound, encode8, encoded, loading, moved, moved-word,
+    narrow-word, put, quiet, storing, widens, word-constant
 from RattleWasmOutput.Runs use
     Ends, along, bind-fault-ends, bind-pure-ends, bound, call-ends, fault-ends, load-ends,
     pure-ends, step-ends, store-ends
@@ -946,13 +946,14 @@ pub data Passed : List Value → List ℕ → List ℕ → Type 0 where
       → Passed values sizes rest
       → Passed (v ∷ values) (size ∷ sizes) all
 
--- Linear memory has the bytes that the MIR's memory has: a byte that a load reads is there.
+-- Linear memory has the bytes that the MIR's memory has: a byte that a load reads is there, if
+-- it was ever set.
 abbrev pub Backs : Store → Memory → Type 0
 Backs st mem =
     (pointer : Pointer) (bytes : Bytes)
     → load_bytes mem pointer 1 1 ≡ got-bytes bytes
-    → (b : ℕ) × (p : Provenance) × (bytes 0 ≡ held b p)
-      × (b < 256)
+    → (b : ℕ) (p : Provenance) → bytes 0 ≡ held b p
+    → (b < 256)
       × (pointer.address < length st.memory)
       × (take 1 (drop pointer.address st.memory) ≡ [ b ])
 
@@ -1537,24 +1538,25 @@ mod _ (program : Program) (platform : Platform) (context : Context) (aimed : Aim
           → Outcome mem' (At st code ls labels) scopes labels rest flow
       read pointer bytes i e less did none d ran = absurd (bind-fault-ends Rest refl ran)
       read pointer bytes i e less did (some v) d ran =
-          let backs = sound may st mem good pointer bytes did in
+          let set = decoded-set context aimed bytes v d in
+          let backs = sound may st mem good pointer bytes did set.0 set.1 set.2 in
           let step = pushed context aimed {st = st} {r = 1} locals (ptr pointer) agree push e in
           let same : step.0 ≡ pointer.address = grind in
-          let inside' : step.0 + 0 + 2 ^ 0 ≤ length st.memory = omega (same, backs.4) in
+          let inside' : step.0 + 0 + 2 ^ 0 ≤ length st.memory = omega (same, backs.1) in
           let at : pointer.address ≡ step.0 + 0 = omega same in
-          let raw : take (2 ^ 0) (drop (step.0 + 0) st.memory) ≡ [ backs.0 ] =
-            subst (λ a. take 1 (drop a st.memory) ≡ [ backs.0 ]) at backs.5 in
-          let value : loaded 45 (take (2 ^ 0) (drop (step.0 + 0) st.memory)) ≡ backs.0 =
+          let raw : take (2 ^ 0) (drop (step.0 + 0) st.memory) ≡ [ set.0 ] =
+            subst (λ a. take 1 (drop a st.memory) ≡ [ set.0 ]) at backs.2 in
+          let value : loaded 45 (take (2 ^ 0) (drop (step.0 + 0) st.memory)) ≡ set.0 =
             ap (loaded 45) raw ∙ omega in
           let landed : Step m (active (frame 1 (45 ∷ ab) [ step.0 ] ls labels) cs st)
-              (active (frame 1 (33 ∷ tb) [ backs.0 ] ls labels) cs st) =
+              (active (frame 1 (33 ∷ tb) [ set.0 ] ls labels) cs st) =
             subst
               (λ x.
                 Step m (active (frame 1 (45 ∷ ab) [ step.0 ] ls labels) cs st)
                   (active (frame 1 (33 ∷ tb) [ x ] ls labels) cs st))
               value (load-step refl omega offset inside') in
-          settle st st flow locals ls v backs.0 i place narrow inside fits agree good
-            (decoded context aimed bytes backs.0 backs.1 v backs.2 backs.3 d)
+          settle st st flow locals ls v set.0 i place narrow inside fits agree good
+            (decoded context aimed bytes set.0 set.1 v set.2 backs.0 d)
             (then step.2 (then landed here)) (omega (under, less)) (bind-pure-ends Rest refl ran)
             onward-to
 
