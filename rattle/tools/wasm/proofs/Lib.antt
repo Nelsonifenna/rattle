@@ -9,6 +9,7 @@ pub mod Decoding
 pub mod Arity
 pub mod Unique
 pub mod Jumping
+pub mod Numbers
 from Rattle.wasm.crate.proofs.Bridge use decodes-of
 from Rattle.wasm.crate.proofs.Unique use no-opener, plain-of
 from Rattle.wasm.crate.proofs.Jumping use at-all, at-prefix, jumps-cons, jumps-join, jumps-none,
@@ -39,7 +40,7 @@ from Rattle.wasm.crate.needs use
     binary-impl-Reader-a-memory_op-returns-goal,
     binary-impl-Reader-a-memory_op-returns-then-opcode-ge54-goal,
     binary-impl-Reader-a-block_type-returns-goal,
-    execute-add_i32-returns-goal, execute-impl-Frame-branch-returns-clause-taken-goal,
+    execute-impl-Frame-branch-returns-clause-taken-goal,
     execute-impl-Frame-branch-returns-then-base-len-2-clause-ready-goal,
     execute-impl-Frame-branch-returns-then-base-len-3-clause-ready-goal,
     execute-impl-Frame-branch-returns-then-base-len-clause-ready-goal,
@@ -72,7 +73,6 @@ from Rattle.wasm.crate.needs use
 from RattleWasm.Binary use
     continued, continued64, more as more32, more64, negative, negative64, peel, positive, positive64, terminal, terminal64
 from RattleWasm.Control use deliver, leave, resolve, restart, restore, top
-from RattleWasm.Execution use plus
 from Rattle.core.specs.Lemmas.Traits.Clone use equal_clones
 from RattleWasm.Typing use Scalar, begun, blocked, close, end, if-elsed, if-thened, looped, push,
     results-of, branched, branched-if, discard, leave, select, stepped, trap
@@ -102,10 +102,6 @@ from std.Bool use Bool, ◌&&◌
 from std.Logic use inl, inr, ◌⊎◌
 from std.Option use none, some
 from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
-
-pub execute-add_i32-returns {𝓁} : execute-add_i32-returns-goal {𝓁}
-execute-add_i32-returns known rest stack _ =
-    plus (ap (λ value. some (value ∷ stack)) (sym known.wrapping_add.ensures.value))
 
 pub memory-store-returns {𝓁} : memory-store-returns-goal {𝓁}
 memory-store-returns known =

@@ -187,6 +187,20 @@ ops-rest-of (more-ops {done = d} {op = o} a x) (more-ops {done = e} {op = p} b y
 pub ops-rest : {start r s : List ℕ} {xs : List Op} → Ops start xs r → Ops start xs s → r ≡ s
 ops-rest a b = ops-rest-of a b refl
 
+ops-last-of : {start r : List ℕ} {zs xs : List Op} {op : Op}
+    → Ops start zs r → zs ≡ xs ++ [ op ] → (h : List ℕ) × Ops start xs h × Decoded h op r
+ops-last-of {xs = xs} no-ops same = absurd (grind (ap length same, length-append xs [ _ ]))
+ops-last-of {xs = xs} {op = op} (more-ops {middle = middle} {done = d} {op = o} a x) same =
+    let lengths : length d ≡ length xs =
+      grind (ap length same, length-append d [ o ], length-append xs [ op ]) in
+    let (prefix, last) = append_inj same lengths in
+    let heads : o ≡ op = grind (last) in
+    (middle, rw prefix at a, rw heads at x)
+
+pub ops-last : {start r : List ℕ} {xs : List Op} {op : Op}
+    → Ops start (xs ++ [ op ]) r → (h : List ℕ) × Ops start xs h × Decoded h op r
+ops-last walked = ops-last-of walked refl
+
 abbrev opens : Op → Bool
 opens (Block _) = true
 opens (Loop _) = true

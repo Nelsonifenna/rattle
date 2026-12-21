@@ -8,13 +8,59 @@ use self::Value::{F32, I32, I64};
 const MAX_FRAMES: usize = 128;
 const DEFAULT_BUDGET: usize = 1_000_000;
 
-ghost { from RattleWasm.Execution use Transition, running };
 ghost { from RattleWasm.Control use BranchReady, Taken };
 
-fn add_i32(left: u32, right: u32) -> u32
-    ensures { (rest stack ls : List ℕ) → Transition (running (106 ∷ rest) (right ∷ left ∷ stack) ls) (running rest (result ∷ stack) ls) }
+fn binary32(op: Op, left: u32, right: u32) -> Option<u32>
+    ensures { specs.Binary32 op left right result }
 {
-    left.wrapping_add(right)
+    match op {
+        Op::I32Eq => Some(if left == right { 1 } else { 0 }),
+        Op::I32Ne => Some(if left != right { 1 } else { 0 }),
+        Op::I32LtU => Some(if left < right { 1 } else { 0 }),
+        Op::I32LtS => Some(
+            if left.wrapping_add(0x8000_0000) < right.wrapping_add(0x8000_0000) {
+                1
+            } else {
+                0
+            },
+        ),
+        Op::I32GtU => Some(if left > right { 1 } else { 0 }),
+        Op::I32LeU => Some(if left <= right { 1 } else { 0 }),
+        Op::I32GeU => Some(if left >= right { 1 } else { 0 }),
+        Op::I32Add => Some(left.wrapping_add(right)),
+        Op::I32Sub => Some(left.wrapping_sub(right)),
+        Op::I32Mul => Some(left.wrapping_mul(right)),
+        Op::I32DivU => left.checked_div(right),
+        Op::I32RemU => left.checked_rem(right),
+        Op::I32And => Some(left & right),
+        Op::I32Or => Some(left | right),
+        Op::I32Xor => Some(left ^ right),
+        Op::I32Shl => Some(left.wrapping_shl(right)),
+        _ => Some(left.wrapping_shr(right)),
+    }
+}
+
+fn binary64(op: Op, left: u64, right: u64) -> Option<u64>
+    ensures { specs.Binary64 op left right result }
+{
+    match op {
+        Op::I64Eq => Some(if left == right { 1 } else { 0 }),
+        Op::I64Ne => Some(if left != right { 1 } else { 0 }),
+        Op::I64LtU => Some(if left < right { 1 } else { 0 }),
+        Op::I64GtU => Some(if left > right { 1 } else { 0 }),
+        Op::I64LeU => Some(if left <= right { 1 } else { 0 }),
+        Op::I64GeU => Some(if left >= right { 1 } else { 0 }),
+        Op::I64Add => Some(left.wrapping_add(right)),
+        Op::I64Sub => Some(left.wrapping_sub(right)),
+        Op::I64Mul => Some(left.wrapping_mul(right)),
+        Op::I64DivU => left.checked_div(right),
+        Op::I64RemU => left.checked_rem(right),
+        Op::I64And => Some(left & right),
+        Op::I64Or => Some(left | right),
+        Op::I64Xor => Some(left ^ right),
+        Op::I64Shl => Some(left.wrapping_shl((right % 64) as u32)),
+        _ => Some(left.wrapping_shr((right % 64) as u32)),
+    }
 }
 
 fn signed_f32_bits(bits: u32) -> u32 {
@@ -489,29 +535,7 @@ impl<'a> Instance<'a> {
                         function: frame.function,
                         offset: instruction.offset,
                     };
-                    let value = match instruction.op {
-                        Op::I32Eq => if left == right { 1 } else { 0 },
-                        Op::I32Ne => if left != right { 1 } else { 0 },
-                        Op::I32LtU => if left < right { 1 } else { 0 },
-                        Op::I32LtS => if left.cast_signed() < right.cast_signed() {
-                            1
-                        } else {
-                            0
-                        },
-                        Op::I32GtU => if left > right { 1 } else { 0 },
-                        Op::I32LeU => if left <= right { 1 } else { 0 },
-                        Op::I32GeU => if left >= right { 1 } else { 0 },
-                        Op::I32Add => add_i32(left, right),
-                        Op::I32Sub => left.wrapping_sub(right),
-                        Op::I32Mul => left.wrapping_mul(right),
-                        Op::I32DivU => left.checked_div(right).ok_or(zero)?,
-                        Op::I32RemU => left.checked_rem(right).ok_or(zero)?,
-                        Op::I32And => left & right,
-                        Op::I32Or => left | right,
-                        Op::I32Xor => left ^ right,
-                        Op::I32Shl => left.wrapping_shl(right),
-                        _ => left.wrapping_shr(right),
-                    };
+                    let value = binary32(instruction.op, left, right).ok_or(zero)?;
                     frame.push(I32(value))?;
                 }
                 Op::I64Eqz | Op::I64Clz | Op::I64Ctz => {
@@ -522,13 +546,13 @@ impl<'a> Instance<'a> {
                         _ => I64(n.trailing_zeros() as u64),
                     })?;
                 }
-                Op::I64Eq
-                | Op::I64Ne
-                | Op::I64LtU
-                | Op::I64GtU
-                | Op::I64LeU
-                | Op::I64GeU
-                | Op::I64Add
+                Op::I64Eq | Op::I64Ne | Op::I64LtU | Op::I64GtU | Op::I64LeU | Op::I64GeU => {
+                    let right = frame.pop64()?;
+                    let left = frame.pop64()?;
+                    let value = binary64(instruction.op, left, right).ok_or(InvalidState)?;
+                    frame.push(I32((value % (1u64 << 32)) as u32))?;
+                }
+                Op::I64Add
                 | Op::I64Sub
                 | Op::I64Mul
                 | Op::I64DivU
@@ -544,25 +568,8 @@ impl<'a> Instance<'a> {
                         function: frame.function,
                         offset: instruction.offset,
                     };
-                    let value = match instruction.op {
-                        Op::I64Eq => I32(if left == right { 1 } else { 0 }),
-                        Op::I64Ne => I32(if left != right { 1 } else { 0 }),
-                        Op::I64LtU => I32(if left < right { 1 } else { 0 }),
-                        Op::I64GtU => I32(if left > right { 1 } else { 0 }),
-                        Op::I64LeU => I32(if left <= right { 1 } else { 0 }),
-                        Op::I64GeU => I32(if left >= right { 1 } else { 0 }),
-                        Op::I64Add => I64(left.wrapping_add(right)),
-                        Op::I64Sub => I64(left.wrapping_sub(right)),
-                        Op::I64Mul => I64(left.wrapping_mul(right)),
-                        Op::I64DivU => I64(left.checked_div(right).ok_or(zero)?),
-                        Op::I64RemU => I64(left.checked_rem(right).ok_or(zero)?),
-                        Op::I64And => I64(left & right),
-                        Op::I64Or => I64(left | right),
-                        Op::I64Xor => I64(left ^ right),
-                        Op::I64Shl => I64(left.wrapping_shl((right % 64) as u32)),
-                        _ => I64(left.wrapping_shr((right % 64) as u32)),
-                    };
-                    frame.push(value)?;
+                    let value = binary64(instruction.op, left, right).ok_or(zero)?;
+                    frame.push(I64(value))?;
                 }
                 Op::F32ConvertI32S => {
                     let bits = signed_f32_bits(frame.pop32()?);

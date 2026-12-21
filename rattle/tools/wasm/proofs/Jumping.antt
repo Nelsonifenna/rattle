@@ -6,11 +6,16 @@ mod Jumping ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌<◌, ◌≤◌
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_back, at_front, at_set_other, at_set_same
 from Rattle.wasm.specs use
-    At, BlockFact, IfFact, Jumped, Jumps, LoopFact, Ops, Plain, if-else, if-plain, ops
+    At, BlockFact, Decoded, IfFact, Jumped, Jumps, LoopFact, Ops, Plain, if-else, if-plain,
+        more-ops,
+    no-ops, ops
 from Rattle.wasm.types use Instruction, Jump, Op, ValueType
 from RattleWasm.Typing use Context
+from Rattle.wasm.crate.proofs.Decoding use get-map
 from Rattle.wasm.crate.proofs.Stack use take-all
-from native.List use get_elem?, get_elem?-eq-none, length, length-append, length-map, set, take,
+from Rattle.wasm.crate.proofs.Unique use ops-last, ops-rest
+from native.List use get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, length,
+    length-append, length-map, set, take, take-nil, take-suc, take_of_length-le,
     take-append_of_le
 from std.List use List, [], append_assoc, map-append, ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
@@ -200,3 +205,38 @@ pub jumps-unset :
 jumps-unset {jumps = jumps} {i = i} {k = k} low old index found m above at-code at-jump =
     let other = at_set_other jumps i index k (λ e. omega (e, low, above)) in
     old index found m above at-code (sym other ∙ at-jump)
+
+ops-take : {start r : List ℕ} {zs : List Op} → Ops start zs r → (n : ℕ)
+    → (h : List ℕ) × Ops start (take n zs) h
+ops-take {start = start} no-ops n = (start, rw (take-nil n) no-ops)
+ops-take {r = r} (more-ops {done = done} {op = op} a x) n =
+    let cases : (n ≤ length done) ⊎ (length (done ++ [ op ]) ≤ n) =
+      omega (length-append done [ op ]) in
+    elim cases [
+      | inl low ↦
+          let (h, walked) = ops-take a n in
+          (h, rw (take-append_of_le n done [ op ] low) walked)
+      | inr high ↦ (r, rw (take_of_length-le (done ++ [ op ]) high) (more-ops a x))
+    ]
+
+pub fetch : {start here end : List ℕ} {code : List Instruction} {pc : ℕ} {i : Instruction}
+    → Ops start (ops code) end → At start (ops code) pc here → get_elem? code pc ≡ some i
+    → (tail : List ℕ) × Decoded here i.op tail × At start (ops code) (suc pc) tail
+fetch {code = code} {pc = pc} {i = i} whole (_, walked) found =
+    let cases : (pc < length code) ⊎ (length code ≤ pc) = omega in
+    let inside : pc < length code = elim cases [
+      | inl within ↦ within
+      | inr past ↦ absurd (grind (rw (get_elem?-eq-none code past) at found))
+    ] in
+    let sized = length-map code (λ x. x.op) in
+    let got : get_or (ops code) pc i.op ≡ i.op =
+      grind (get_elem?-eq-get_or (ops code) i.op {n = pc} (omega (inside, sized)),
+        get-map (λ x. x.op) code pc i found) in
+    let split : take (suc pc) (ops code) ≡ take pc (ops code) ++ [ i.op ] =
+      take-suc (ops code) pc i.op (omega (inside, sized))
+        ∙ ap (λ x. take pc (ops code) ++ [ x ]) got in
+    let (tail, prefix) = ops-take whole (suc pc) in
+    let (h, before, step) = ops-last (rw split at prefix) in
+    let same = ops-rest before walked in
+    (tail, rw same at step, (omega (inside, sized), prefix))
+
