@@ -1,6 +1,7 @@
 # Copyright 2026 Anthropic PBC
 # SPDX-License-Identifier: Apache-2.0
 
+load("@rules_shell//shell:sh_binary.bzl", "sh_binary")
 load("//compiler/test-harness:defs.bzl", "printing_test")
 
 # Not proved, so run it only in a sandbox.
@@ -20,4 +21,18 @@ printing_test(
         "//library/std",
         "//tools/wasm",
     ],
+)
+
+sh_binary(
+    name = "benchmark",
+    srcs = ["benchmark.mjs"],
+    args = [
+        "$(rootpath //tools/wasm/tests:replay.o3)",
+        "$(rootpath :lowered)",
+    ],
+    data = [
+        ":lowered",
+        "//tools/wasm/tests:replay.o3",
+    ],
+    tags = ["manual"],
 )

@@ -1407,8 +1407,14 @@ fn replay(module: &Module<'_>, trace: &[u8]) -> Option<Program> {
     if reader.word()? != 1 {
         return None;
     }
-    reader.word()?;
+    let mut size = reader.word()? as u64 * PAGE;
+    if size != image.len() as u64 {
+        return None;
+    }
     let calls = reader.word()? as usize;
+    if calls > trace.len() / 4 {
+        return None;
+    }
     let clock = ItemId::root(CLOCK_ID);
     declarations.push((clock, zeroed_static(clock, 16)?));
     let times = ItemId::root(TIMES_ID);
@@ -1420,7 +1426,7 @@ fn replay(module: &Module<'_>, trace: &[u8]) -> Option<Program> {
         }
         for _ in 0..reader.word()? {
             let (address, bytes) = reader.chunk()?;
-            if address as u64 + bytes.len() as u64 > reserved {
+            if address as u64 + bytes.len() as u64 > size {
                 return None;
             }
             let id = ItemId::root(&format!("trace_data{}", data));
@@ -1450,10 +1456,13 @@ fn replay(module: &Module<'_>, trace: &[u8]) -> Option<Program> {
         if arguments.len() != count {
             return None;
         }
-        reader.word()?;
+        size = reader.word()? as u64 * PAGE;
+        if size > reserved {
+            return None;
+        }
         let output = if reader.word()? == 1 { Some(reader.chunk()?) } else { None };
         if let Some((address, bytes)) = output
-            && address as u64 + bytes.len() as u64 > reserved
+            && address as u64 + bytes.len() as u64 > size
         {
             return None;
         }
@@ -1487,6 +1496,8 @@ fn replay(module: &Module<'_>, trace: &[u8]) -> Option<Program> {
         if let (Some(expected), Some(ty)) = (expected, result) {
             lowering.differs(&mut body, ty, destination, expected as u64);
         }
+        let current = lowering.size(&mut body);
+        lowering.differs(&mut body, USIZE, current, size);
         if let Some((address, bytes)) = output {
             let id = ItemId::root(&format!("trace_data{}", data));
             data += 1;
