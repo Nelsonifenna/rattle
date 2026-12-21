@@ -1,6 +1,8 @@
 // Copyright 2026 Anthropic PBC
 // SPDX-License-Identifier: Apache-2.0
 
+use core::num::MaybeNan;
+use core::num::casts::FloatCast;
 use crate::{MAX_OPERANDS, Module, Op, ValueType, memory};
 use self::Fault::InvalidState;
 use self::Value::{F32, I32, I64};
@@ -9,6 +11,10 @@ const MAX_FRAMES: usize = 128;
 const DEFAULT_BUDGET: usize = 1_000_000;
 
 ghost { from RattleWasm.Control use BranchReady, Taken };
+ghost { from RattleWasm.Machine use Invocation };
+ghost { from RattleWasm.Module use Valid, Module as Model };
+ghost { from std.List use map };
+ghost { from RattleWasm.Numeric use signed-f32 as signed_f32 };
 
 fn binary32(op: Op, left: u32, right: u32) -> Option<u32>
     ensures { specs.Binary32 op left right result }
@@ -85,21 +91,11 @@ fn unary(op: Op, n: u64) -> u64
     }
 }
 
-fn signed_f32_bits(bits: u32) -> u32 {
-    let magnitude = bits.cast_signed().unsigned_abs();
-    if magnitude == 0 {
-        return 0;
-    }
-    let leading = magnitude.leading_zeros();
-    let normalized = magnitude.wrapping_shl(leading);
-    let significand = normalized >> 8;
-    let remainder = normalized & 255;
-    let round_up = remainder > 128 || (remainder == 128 && significand & 1 != 0);
-    let exponent = 157u32.wrapping_sub(leading) << 23;
-    (bits & 0x8000_0000)
-        | exponent
-            .wrapping_add(significand)
-            .wrapping_add(if round_up { 1 } else { 0 })
+fn signed_f32_bits(bits: u32) -> u32
+    ensures { result ≡ signed_f32 bits }
+{
+    let float: MaybeNan<f32> = FloatCast::cast(bits.cast_signed());
+    float.to_bits()
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -196,7 +192,7 @@ impl Frame {
         ensures {
             elim result [
               | Ok frame ↦ specs.Entered module.now function arguments budget.old budget.new frame
-              | Err _ ↦ ⊤
+              | Err fault ↦ specs.Refused module.now function fault
             ]
         }
     {
@@ -268,7 +264,16 @@ impl Frame {
         Some(())
     }
 
-    fn push(&mut self, value: Value) -> Result<(), Fault> {
+    fn push(&mut self, value: Value) -> Result<(), Fault>
+        ensures {
+            elim result [
+              | Ok _ ↦ (self.new.stack ≡ self.old.stack ++ [ value ])
+                  × (self.new.function ≡ self.old.function) × (self.new.pc ≡ self.old.pc)
+                  × (self.new.locals ≡ self.old.locals) × (self.new.labels ≡ self.old.labels)
+              | Err fault ↦ (fault ≡ types.OperandLimit) × (self.new ≡ self.old)
+            ]
+        }
+    {
         if self.stack.len() >= MAX_OPERANDS {
             return Err(Fault::OperandLimit);
         }
@@ -276,14 +281,32 @@ impl Frame {
         Ok(())
     }
 
-    fn pop32(&mut self) -> Result<u32, Fault> {
+    fn pop32(&mut self) -> Result<u32, Fault>
+        ensures {
+            elim result [
+              | Ok value ↦ (self.old.stack ≡ self.new.stack ++ [ types.I32 value ])
+                  × (self.new.function ≡ self.old.function) × (self.new.pc ≡ self.old.pc)
+                  × (self.new.locals ≡ self.old.locals) × (self.new.labels ≡ self.old.labels)
+              | Err fault ↦ fault ≡ types.InvalidState
+            ]
+        }
+    {
         let Some(I32(value)) = self.stack.pop() else {
             return Err(InvalidState);
         };
         Ok(value)
     }
 
-    fn pop64(&mut self) -> Result<u64, Fault> {
+    fn pop64(&mut self) -> Result<u64, Fault>
+        ensures {
+            elim result [
+              | Ok value ↦ (self.old.stack ≡ self.new.stack ++ [ types.I64 value ])
+                  × (self.new.function ≡ self.old.function) × (self.new.pc ≡ self.old.pc)
+                  × (self.new.locals ≡ self.old.locals) × (self.new.labels ≡ self.old.labels)
+              | Err fault ↦ fault ≡ types.InvalidState
+            ]
+        }
+    {
         let Some(I64(value)) = self.stack.pop() else {
             return Err(InvalidState);
         };
@@ -293,7 +316,7 @@ impl Frame {
 
 impl<'a> Instance<'a> {
     pub fn memory_pages(&self) -> Option<u32> {
-        self.module.memory.map(|_| memory::size(&self.bytes))
+        self.module.memory.and_then(|_| memory::size(&self.bytes))
     }
 
     pub fn read_memory(&self, address: u32, output: &mut [u8]) -> Result<(), Fault> {
@@ -354,7 +377,7 @@ impl<'a> Instance<'a> {
         }
         let mut frame = Frame::enter(module, function, arguments.to_vec(), &mut budget)?;
         let mut callers: Vec<Frame> = Vec::new();
-        loop {
+        'run: loop {
             budget = budget.checked_sub(1).ok_or(Fault::Budget)?;
             let code = module.code(frame.function).ok_or(InvalidState)?;
             let instruction = code.get(frame.pc).ok_or(InvalidState)?;
@@ -414,6 +437,7 @@ impl<'a> Instance<'a> {
                 }
                 Op::Br(depth) | Op::BrIf(depth) if depth != frame.labels.len() => {
                     frame.branch(depth).ok_or(InvalidState)?;
+                    continue;
                 }
                 Op::End | Op::Return | Op::Br(_) | Op::BrIf(_) => {
                     let signature = module.signature(frame.function).ok_or(InvalidState)?;
@@ -427,9 +451,11 @@ impl<'a> Instance<'a> {
                         return Ok(results.pop());
                     };
                     frame = caller;
-                    for value in results {
-                        frame.push(value)?;
+                    if results.len() > MAX_OPERANDS.saturating_sub(frame.stack.len()) {
+                        return Err(Fault::OperandLimit);
                     }
+                    frame.stack.append(&mut results);
+                    continue;
                 }
                 Op::Call(index) => {
                     if callers.len() >= MAX_FRAMES - 1 {
@@ -444,6 +470,7 @@ impl<'a> Instance<'a> {
                     let args = frame.stack.split_off(start);
                     callers.push(frame);
                     frame = Frame::enter(module, index, args, &mut budget)?;
+                    continue;
                 }
                 Op::Drop => {
                     frame.stack.pop().ok_or(InvalidState)?;
@@ -458,12 +485,14 @@ impl<'a> Instance<'a> {
                     let value = *frame.locals.get(index).ok_or(InvalidState)?;
                     frame.push(value)?;
                 }
-                Op::LocalSet(index) | Op::LocalTee(index) => {
+                Op::LocalSet(index) => {
                     let value = frame.stack.pop().ok_or(InvalidState)?;
                     *frame.locals.get_mut(index).ok_or(InvalidState)? = value;
-                    if matches!(instruction.op, Op::LocalTee(_)) {
-                        frame.push(value)?;
-                    }
+                }
+                Op::LocalTee(index) => {
+                    let value = frame.stack.pop().ok_or(InvalidState)?;
+                    *frame.locals.get_mut(index).ok_or(InvalidState)? = value;
+                    frame.push(value)?;
                 }
                 Op::GlobalGet(index) => frame.push(*self.globals.get(index).ok_or(InvalidState)?)?,
                 Op::GlobalSet(index) => {
@@ -485,6 +514,7 @@ impl<'a> Instance<'a> {
                         ValueType::I64 => I64(bits),
                         ValueType::F32 => return Err(InvalidState),
                     })?;
+                    continue;
                 }
                 Op::Store { ty, width, offset } => {
                     let bits = match ty {
@@ -498,37 +528,45 @@ impl<'a> Instance<'a> {
                     if !memory::store(&mut self.bytes, address, source) {
                         return Err(bounds);
                     }
+                    continue;
                 }
-                Op::MemorySize => frame.push(I32(memory::size(&self.bytes)))?,
+                Op::MemorySize => {
+                    frame.push(I32(memory::size(&self.bytes).ok_or(InvalidState)?))?
+                }
                 Op::MemoryGrow => {
                     let delta = frame.pop32()?;
                     let limits = module.memory.ok_or(InvalidState)?;
                     let previous = memory::grow(&mut self.bytes, limits, delta, &mut budget)?;
                     frame.push(I32(previous))?;
+                    continue;
                 }
-                Op::MemoryCopy | Op::MemoryFill => {
+                Op::MemoryCopy => {
                     let length = frame.pop32()? as usize;
                     let source = frame.pop32()?;
                     let target = frame.pop32()? as usize;
-                    if matches!(instruction.op, Op::MemoryCopy) {
-                        memory::copy(
-                            &mut self.bytes,
-                            target,
-                            source as usize,
-                            length,
-                            &mut budget,
-                            bounds,
-                        )?;
-                    } else {
-                        memory::fill(
-                            &mut self.bytes,
-                            target,
-                            (source % 256) as u8,
-                            length,
-                            &mut budget,
-                            bounds,
-                        )?;
-                    }
+                    memory::copy(
+                        &mut self.bytes,
+                        target,
+                        source as usize,
+                        length,
+                        &mut budget,
+                        bounds,
+                    )?;
+                    continue;
+                }
+                Op::MemoryFill => {
+                    let length = frame.pop32()? as usize;
+                    let byte = frame.pop32()?;
+                    let target = frame.pop32()? as usize;
+                    memory::fill(
+                        &mut self.bytes,
+                        target,
+                        (byte % 256) as u8,
+                        length,
+                        &mut budget,
+                        bounds,
+                    )?;
+                    continue;
                 }
                 Op::I32Const(bits) => frame.push(I32(bits))?,
                 Op::I64Const(bits) => frame.push(I64(bits))?,
@@ -602,6 +640,7 @@ impl<'a> Instance<'a> {
                 Op::F32ConvertI32S => {
                     let bits = signed_f32_bits(frame.pop32()?);
                     frame.push(F32(bits))?;
+                    continue;
                 }
                 Op::I32ReinterpretF32 => {
                     let Some(F32(bits)) = frame.stack.pop() else {

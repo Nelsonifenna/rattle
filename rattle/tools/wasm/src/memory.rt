@@ -3,6 +3,7 @@
 
 use crate::{Fault, Limits, Segment};
 
+ghost { from RattleWasm.Machine use blank, copy-of as copy_of, fill-of as fill_of, little };
 ghost { from RattleWasm.Memory use Access, Store };
 
 const PAGE: usize = 65536;
@@ -38,8 +39,14 @@ pub(crate) fn initialize(limits: Limits, segments: &[Segment<'_>]) -> Result<Vec
     Ok(bytes)
 }
 
-pub(crate) fn size(bytes: &[u8]) -> u32 {
-    (bytes.len() / PAGE).min(u32::MAX as usize) as u32
+pub(crate) fn size(bytes: &[u8]) -> Option<u32>
+    ensures { elim result [ | Some n ↦ n ≡ length bytes.now / 65536 | None ↦ ⊤ ] }
+{
+    let pages = bytes.len() / PAGE;
+    if pages > u32::MAX as usize {
+        return None;
+    }
+    Some(pages as u32)
 }
 
 pub(crate) fn grow(
@@ -47,8 +54,20 @@ pub(crate) fn grow(
     limits: Limits,
     delta: u32,
     budget: &mut usize,
-) -> Result<u32, Fault> {
-    let old = size(bytes);
+) -> Result<u32, Fault>
+    ensures {
+        elim result [
+          | Ok previous ↦ ((previous ≡ 4294967295) × (bytes.new ≡ bytes.old)
+                  × (budget.new ≤ budget.old))
+              ⊎ ((previous ≡ length bytes.old / 65536)
+                  × (length bytes.old / 65536 + delta ≤ limits.maximum)
+                  × (bytes.new ≡ bytes.old ++ blank (delta * 65536))
+                  × (budget.new + delta ≡ budget.old))
+          | Err fault ↦ ⊤
+        ]
+    }
+{
+    let old = size(bytes).ok_or(Fault::InvalidState)?;
     let pages = old as usize + delta as usize;
     if pages > MAX_PAGES || pages > limits.maximum {
         return Ok(u32::MAX);
@@ -57,7 +76,7 @@ pub(crate) fn grow(
     if bytes.try_reserve_exact(delta as usize * PAGE).is_err() {
         return Ok(u32::MAX);
     }
-    bytes.resize(pages * PAGE, 0);
+    bytes.resize(bytes.len() + delta as usize * PAGE, 0);
     Ok(old)
 }
 
@@ -71,30 +90,58 @@ pub(crate) fn store(bytes: &mut [u8], address: usize, source: &[u8]) -> bool
     true
 }
 
-pub(crate) fn load(bytes: &[u8], address: usize, width: usize, signed: bool) -> Option<u64> {
+pub(crate) fn load(bytes: &[u8], address: usize, width: usize, signed: bool) -> Option<u64>
+    ensures {
+        elim result [
+          | Some bits ↦ (width ≤ 8) × Access (length bytes.now) address width true
+              × (little (take width (drop address bytes.now)) < 2 ^ (8 * width))
+              × (bits ≡ cond (signed && leb (2 ^ (8 * width - 1))
+                    (little (take width (drop address bytes.now))))
+                  (little (take width (drop address bytes.now)) + 2 ^ 64 - 2 ^ (8 * width))
+                  (little (take width (drop address bytes.now))))
+          | None ↦ (8 < width) ⊎ Access (length bytes.now) address width false
+        ]
+    }
+{
     if width > 8 || !fits(bytes.len(), address, width) {
         return None;
     }
-    let source = &bytes[address..address + width];
-    let negative = signed && *source.last()? >= 128;
-    let mut value = [if negative { 255u8 } else { 0 }; 8];
-    value[..width].copy_from_slice(source);
-    Some(u64::from_le_bytes(value))
+    let mut value = [0u8; 8];
+    value[..width].copy_from_slice(&bytes[address..address + width]);
+    let bits = u64::from_le_bytes(value);
+    let shift = 8 * width as u64;
+    if signed && 0 < width && width < 8 && bits >= 1 << (shift - 1) {
+        return Some(bits + (u64::MAX - ((1 << shift) - 1)));
+    }
+    Some(bits)
 }
 
 pub(crate) fn copy(
     bytes: &mut [u8],
     target: usize,
     source: usize,
-    length: usize,
+    count: usize,
     budget: &mut usize,
     trap: Fault,
-) -> Result<(), Fault> {
-    if !fits(bytes.len(), target, length) || !fits(bytes.len(), source, length) {
+) -> Result<(), Fault>
+    ensures {
+        elim result [
+          | Ok _ ↦ Access (length bytes.old) target count true
+              × Access (length bytes.old) source count true
+              × (bytes.new ≡ copy_of bytes.old target source count)
+              × (budget.new + count ≡ budget.old)
+          | Err fault ↦ ((fault ≡ trap) × (bytes.new ≡ bytes.old)
+                × ((Access (length bytes.old) target count false)
+                  ⊎ (Access (length bytes.old) source count false)))
+              ⊎ (fault ≡ types.Budget)
+        ]
+    }
+{
+    if !fits(bytes.len(), target, count) || !fits(bytes.len(), source, count) {
         return Err(trap);
     }
-    *budget = budget.checked_sub(length).ok_or(Fault::Budget)?;
-    bytes.copy_within(source..source + length, target);
+    *budget = budget.checked_sub(count).ok_or(Fault::Budget)?;
+    bytes.copy_within(source..source + count, target);
     Ok(())
 }
 
@@ -102,14 +149,25 @@ pub(crate) fn fill(
     bytes: &mut [u8],
     target: usize,
     value: u8,
-    length: usize,
+    count: usize,
     budget: &mut usize,
     trap: Fault,
-) -> Result<(), Fault> {
-    if !fits(bytes.len(), target, length) {
+) -> Result<(), Fault>
+    ensures {
+        elim result [
+          | Ok _ ↦ Access (length bytes.old) target count true
+              × (bytes.new ≡ fill_of bytes.old target value count)
+              × (budget.new + count ≡ budget.old)
+          | Err fault ↦ ((fault ≡ trap) × (bytes.new ≡ bytes.old)
+                × Access (length bytes.old) target count false)
+              ⊎ (fault ≡ types.Budget)
+        ]
+    }
+{
+    if !fits(bytes.len(), target, count) {
         return Err(trap);
     }
-    *budget = budget.checked_sub(length).ok_or(Fault::Budget)?;
-    bytes[target..target + length].fill(value);
+    *budget = budget.checked_sub(count).ok_or(Fault::Budget)?;
+    bytes[target..target + count].fill(value);
     Ok(())
 }

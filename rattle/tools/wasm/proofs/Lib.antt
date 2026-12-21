@@ -25,7 +25,7 @@ from Rattle.wasm.crate.proofs.Stack use
         select-holds, stopped,
         holds-last, holds-mono, holds-push, holds-some,
     pushed-none, regroup, stacked-cons, stacked-snoc
-from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌, ◌^◌
 pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
 from Rattle.wasm.crate.needs use
     impl-Module-a-read_memory-returns-goal, binary-impl-Reader-a-initializer-returns-goal,
@@ -65,6 +65,8 @@ from Rattle.wasm.crate.needs use
     validate-declare-loop-copy-init-goal,
     validate-declare-loop-copy-preserved-goal, validate-declare-loop-group-init-goal,
     validate-declare-loop-group-preserved-goal, validate-declare-returns-goal,
+    memory-copy-returns-goal, memory-fill-returns-goal, memory-load-overflow_add-result-goal,
+    memory-load-returns-goal, memory-load-returns-then-bits-shift-goal, memory-grow-returns-goal,
     memory-store-returns-goal, signed32-returns-goal, signed32-returns-then-byte-lt128-goal,
     signed32-returns-then-byte-lt64-goal, signed64-returns-goal, signed64-returns-then-byte-lt128-goal,
     signed64-returns-then-byte-lt64-goal, unsigned64-returns-goal,
@@ -74,7 +76,9 @@ from Rattle.wasm.crate.needs use
 from RattleWasm.Binary use
     continued, continued64, more as more32, more64, negative, negative64, peel, positive, positive64, terminal, terminal64
 from RattleWasm.Control use deliver, leave, resolve, restart, restore, top
-from Rattle.core.specs.Lemmas.Traits.Clone use equal_clones
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_clones, equal_copies
+from RattleWasm.Machine use blank, little, repeated
+from Rattle.core.specs.Numbers.Bits use of_little_endian
 from RattleWasm.Typing use Scalar, begun, blocked, close, end, if-elsed, if-thened, looped, push,
     results-of, branched, branched-if, discard, leave, select, stepped, trap
 from RattleLanguage.Target use address_space
@@ -94,15 +98,217 @@ from Rattle.wasm.types use
     Body, Export, Global-Type, Limits, Module, Segment, I32, I64, Instruction, Jump, Signature,
     ValueType
 from RattleWasm.Module use Index, done, index, magic, snoc, vector
-from native.List use get_elem?, length, length-append, length-map, length-take_of_le, set, take,
-    take-take
+from native.List use replicate, take_of_length-le, get_elem?, length, length-append, length-map,
+    length-take_of_le, set, take,
+    take-take, length-drop, drop, drop-take
 from native.Bool use eqb
-from native.Nat use min-eq_left
+from native.Nat use min-eq_left, mod-eq_of_lt, one-le-pow, pow-add, pow-le-pow_right
 from std.List use List, [], map, append-nil, append_assoc, map-append, ◌++◌, ◌∷◌
 from std.Bool use Bool, ◌&&◌
 from std.Logic use inl, inr, ◌⊎◌
 from std.Option use none, some
 from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub replicate-blank : (n : ℕ) → replicate n 0 ≡ blank n
+unfolding replicate
+replicate-blank zero = refl
+replicate-blank (suc n) = ap (λ t. 0 ∷ t) (replicate-blank n)
+
+pub memory-grow-returns {𝓁} : memory-grow-returns-goal {𝓁}
+memory-grow-returns known =
+    let bytes0 = known.args.bytes.old in
+    let added = known.args.delta * 65536 in
+    let ssome : known.size.result ≡ some known.in_ok-old.field-0 =
+      grind (known.ok_or-old.ensures.value, known.in_ok-old.is) in
+    let old-is = rw ssome at known.size.ensures.value in
+    let kept = known.try_reserve_exact.ensures.keeps in
+    let len-is : known.len.result ≡ length bytes0 = rw kept at known.len.ensures.value in
+    let same-length : length known.borrow-try_reserve_exact.new ≡ length bytes0 = ap length kept in
+    let taken : take (known.len.result + added) known.borrow-try_reserve_exact.new ≡ bytes0 =
+      rw (kept, len-is) (take_of_length-le bytes0 (omega)) in
+    let count : known.len.result + added - length known.borrow-try_reserve_exact.new ≡ added =
+      omega only (len-is, same-length) in
+    let (clones, all, whole) = known.resize.ensures.value in
+    let cloned = equal_copies _ _ all in
+    let new-is : known.args.bytes.new ≡ bytes0 ++ blank added =
+      rw (whole, cloned, taken, count, replicate-blank added) refl in
+    let bsome : known.checked_sub.result ≡ some known.in_ok-budget.field-0 =
+      grind (known.ok_or-budget.ensures.value, known.in_ok-budget.is) in
+    let spent = rw bsome at known.checked_sub.ensures.value in
+    inr (grind_qf (old-is, known.deref.ensures.value),
+      grind_qf (old-is, known.deref.ensures.value, known.pages.is, known.if-pages-maximum.is),
+      new-is, omega only (known.end-budget, spent.0, spent.1))
+
+pub replicate-repeated : (n byte : ℕ) → replicate n byte ≡ repeated n byte
+unfolding replicate
+replicate-repeated zero _ = refl
+replicate-repeated (suc n) byte = ap (λ t. byte ∷ t) (replicate-repeated n byte)
+
+pub memory-copy-returns {𝓁} : memory-copy-returns-goal {𝓁}
+memory-copy-returns known =
+    let old = known.args.bytes.old in
+    let target = known.args.target in
+    let source = known.args.source in
+    let count = known.args.count in
+    let (_, _, starts, ends, _, _, picked) = known.copy_within.ensures.value in
+    let picked = rw (starts, ends) at picked in
+    let width : source + count - source ≡ count = omega in
+    let (_, moved) = rw width at picked in
+    let new-is =
+      known.end-bytes ∙ moved ∙ sym (append_assoc (take target old) _ _) in
+    let bsome : known.checked_sub.result ≡ some known.in_ok-budget.field-0 =
+      grind (known.ok_or-budget.ensures.value, known.in_ok-budget.is) in
+    let spent = rw bsome at known.checked_sub.ensures.value in
+    (grind_qf (known.fits.ensures.value, known.if-not-fits.is, known.len.ensures.value),
+      grind_qf (known.fits-else-not-fits.ensures.value, known.if-not-fits-else-not-fits.is,
+        known.len-else-not-fits.ensures.value),
+      new-is, omega only (known.end-budget, spent.0, spent.1))
+
+pub memory-fill-returns {𝓁} : memory-fill-returns-goal {𝓁}
+memory-fill-returns known =
+    let old = known.args.bytes.old in
+    let target = known.args.target in
+    let count = known.args.count in
+    let value = known.args.value in
+    let part = known.index.result in
+    let fits : target + count ≤ length old =
+      grind_qf (known.fits.ensures.value, known.if-not-fits.is, known.len.ensures.value) in
+    let (part-old, whole) = known.index.ensures.value in
+    let part-length : length part.old ≡ count =
+      rw part-old (length-drop target (take (target + count) old)
+        ∙ ap (λ n. n - target) (length-take_of_le (target + count) old fits)
+        ∙ omega) in
+    let filled : part.new ≡ repeated count value =
+      equal_copies _ _ known.fill.ensures.value
+        ∙ ap (λ n. replicate n value) part-length ∙ replicate-repeated count value in
+    let front : take target (take (target + count) old) ≡ take target old =
+      take-take target (target + count) old
+      ∙ ap (λ i. take i old) (min-eq_left {n = target} {m = target + count} omega) in
+    let new-is = known.end-bytes ∙ rw (front, filled) at whole in
+    let bsome : known.checked_sub.result ≡ some known.in_ok-budget.field-0 =
+      grind (known.ok_or-budget.ensures.value, known.in_ok-budget.is) in
+    let spent = rw bsome at known.checked_sub.ensures.value in
+    (fits, new-is, omega only (known.end-budget, spent.0, spent.1))
+
+pub little-of : (xs : List ℕ) → of_little_endian xs ≡ little xs
+little-of [] = refl
+little-of (b ∷ r) = ap (λ t. b + 256 * t) (little-of r)
+
+pub little-zeros : (w n : ℕ) → little (drop w (replicate n 0)) ≡ 0
+unfolding drop replicate
+little-zeros zero zero = refl
+little-zeros (suc _) zero = refl
+little-zeros zero (suc n) = grind_qf (little-zeros zero n)
+little-zeros (suc w) (suc n) = little-zeros w n
+
+pub little-pad : (xs ys : List ℕ) → little ys ≡ 0 → little (xs ++ ys) ≡ little xs
+little-pad [] _ z = z
+little-pad (b ∷ r) ys z = ap (λ t. b + 256 * t) (little-pad r ys z)
+
+pub little-bound : (xs : List ℕ) → ((i b : ℕ) → get_elem? xs i ≡ some b → b < 2 ^ 8)
+    → little xs < 2 ^ (8 * length xs)
+little-bound [] _ = grind_qf
+little-bound (b ∷ r) each =
+    let head : b < 2 ^ 8 = each 0 b refl in
+    let tail = little-bound r (λ i x e. each (suc i) x e) in
+    let pw : 2 ^ (8 * length (b ∷ r)) ≡ 2 ^ 8 * 2 ^ (8 * length r) =
+      ap (λ k. 2 ^ k) omega ∙ pow-add 2 8 (8 * length r) in
+    rw pw (grind_qf (head, tail))
+
+pub memory-load-overflow_add-result {𝓁} : memory-load-overflow_add-result-goal {𝓁}
+memory-load-overflow_add-result known =
+    let bytes0 = known.args.bytes.now in
+    let a = known.args.address in
+    let w = known.args.width in
+    let fits0 : a + w ≤ length bytes0 =
+      grind_qf (known.fits.ensures.value, known.if-not-fits.is, known.len.ensures.value) in
+    let part-is : known.index-2.result.now ≡ take w (drop a bytes0) =
+      known.index-2.ensures.value ∙ drop-take a (a + w) bytes0
+        ∙ ap (λ k. take k (drop a bytes0)) omega in
+    let (_, value-is) = known.index.ensures.value in
+    let bits-is : known.from_le_bytes-bits.result ≡ little (take w (drop a bytes0)) =
+      known.from_le_bytes-bits.ensures.value.0
+        ∙ rw (value-is, known.copy_from_slice.ensures.value, part-is)
+            (little-of _ ∙ little-pad (take w (drop a bytes0)) _ (little-zeros w 8)) in
+    let len-raw : length (take w (drop a bytes0)) ≡ w =
+      length-take_of_le w (drop a bytes0) (rw (length-drop a bytes0) (omega only (fits0))) in
+    let bound : little (take w (drop a bytes0)) < 2 ^ (8 * w) =
+      rw len-raw at (rw part-is at (little-bound _ known.index-2.range-items)) in
+    let shift-is = known.shift.is in
+    let big : 2 ^ (8 * w) ≤ 2 ^ 56 = pow-le-pow_right {n = 2} (omega only) {j = 56} (omega only
+        (known.if-width-lt8.is)) in
+    let one = one-le-pow (8 * w) 2 (omega) in
+    let m : (1 * 2 ^ known.shift.result) % 2 ^ 64 ≡ 2 ^ (8 * w) =
+      rw shift-is (mod-eq_of_lt (grind_qf (big)) ∙ omega) in
+    rw (m, bits-is) (grind_qf (bound, one, big))
+
+pub memory-load-returns-then-bits-shift {𝓁} : memory-load-returns-then-bits-shift-goal {𝓁}
+memory-load-returns-then-bits-shift known =
+    let bytes0 = known.args.bytes.now in
+    let a = known.args.address in
+    let w = known.args.width in
+    let fits0 : a + w ≤ length bytes0 =
+      grind_qf (known.fits.ensures.value, known.if-not-fits.is, known.len.ensures.value) in
+    let part-is : known.index-2.result.now ≡ take w (drop a bytes0) =
+      known.index-2.ensures.value ∙ drop-take a (a + w) bytes0
+        ∙ ap (λ k. take k (drop a bytes0)) omega in
+    let (_, value-is) = known.index.ensures.value in
+    let bits-is : known.from_le_bytes-bits.result ≡ little (take w (drop a bytes0)) =
+      known.from_le_bytes-bits.ensures.value.0
+        ∙ rw (value-is, known.copy_from_slice.ensures.value, part-is)
+            (little-of _ ∙ little-pad (take w (drop a bytes0)) _ (little-zeros w 8)) in
+    let len-raw : length (take w (drop a bytes0)) ≡ w =
+      length-take_of_le w (drop a bytes0) (rw (length-drop a bytes0) (omega only (fits0))) in
+    let bound : little (take w (drop a bytes0)) < 2 ^ (8 * w) =
+      rw len-raw at (rw part-is at (little-bound _ known.index-2.range-items)) in
+    let shift-is = known.shift.is in
+    let big : 2 ^ (8 * w) ≤ 2 ^ 56 = pow-le-pow_right {n = 2} (omega only) {j = 56} (omega only
+        (known.if-width-lt8.is)) in
+    let half : 2 ^ (8 * w - 1) ≤ 2 ^ 56 = pow-le-pow_right {n = 2} (omega only) {j = 56} (omega only
+        (known.if-width-lt8.is)) in
+    let one = one-le-pow (8 * w) 2 (omega) in
+    let m : (1 * 2 ^ known.shift.result) % 2 ^ 64 ≡ 2 ^ (8 * w) =
+      rw shift-is (mod-eq_of_lt (grind_qf (big)) ∙ omega) in
+    let m' : (1 * 2 ^ (known.shift.result - 1)) % 2 ^ 64 ≡ 2 ^ (8 * w - 1) =
+      rw shift-is (mod-eq_of_lt (grind_qf (half)) ∙ omega) in
+    let neg : 2 ^ (8 * w - 1) ≤ little (take w (drop a bytes0)) =
+      rw (m', bits-is) at known.if-bits-shift.is in
+    (omega only (known.if-width-gt8.is), fits0, bound,
+      rw (m, bits-is, known.if-signed.is) (grind_qf (neg, one, big, bound)))
+
+pub memory-load-returns {𝓁} : memory-load-returns-goal {𝓁}
+memory-load-returns known =
+    let bytes0 = known.args.bytes.now in
+    let a = known.args.address in
+    let w = known.args.width in
+    let fits0 : a + w ≤ length bytes0 =
+      grind_qf (known.fits.ensures.value, known.if-not-fits.is, known.len.ensures.value) in
+    let part-is : known.index-2.result.now ≡ take w (drop a bytes0) =
+      known.index-2.ensures.value ∙ drop-take a (a + w) bytes0
+        ∙ ap (λ k. take k (drop a bytes0)) omega in
+    let (_, value-is) = known.index.ensures.value in
+    let bits-is : known.from_le_bytes-bits.result ≡ little (take w (drop a bytes0)) =
+      known.from_le_bytes-bits.ensures.value.0
+        ∙ rw (value-is, known.copy_from_slice.ensures.value, part-is)
+            (little-of _ ∙ little-pad (take w (drop a bytes0)) _ (little-zeros w 8)) in
+    let len-raw : length (take w (drop a bytes0)) ≡ w =
+      length-take_of_le w (drop a bytes0) (rw (length-drop a bytes0) (omega only (fits0))) in
+    let bound : little (take w (drop a bytes0)) < 2 ^ (8 * w) =
+      rw len-raw at (rw part-is at (little-bound _ known.index-2.range-items)) in
+    (omega only (known.if-width-gt8.is), fits0, bound,
+      elim known.not-then-signed.branch [
+        | inl way ↦ rw (way.if-signed.is) bits-is
+        | inr (inl way) ↦ grind_qf (way.if-width.is, bits-is, bound)
+        | inr (inr (inl way)) ↦ grind_qf (way.if-width-lt8.is, known.if-width-gt8.is, bits-is)
+        | inr (inr (inr way)) ↦
+          let half : 2 ^ (8 * w - 1) ≤ 2 ^ 56 =
+            pow-le-pow_right {n = 2} (omega only) {j = 56} (omega only (way.if-width-lt8.is)) in
+          let m' : (1 * 2 ^ (known.shift.result - 1)) % 2 ^ 64 ≡ 2 ^ (8 * w - 1) =
+            rw known.shift.is (mod-eq_of_lt (grind_qf (half)) ∙ omega) in
+          let pos : little (take w (drop a bytes0)) < 2 ^ (8 * w - 1) =
+            rw (m', bits-is) at way.if-bits-shift.is in
+          grind_qf (pos, bits-is)
+      ])
 
 pub memory-store-returns {𝓁} : memory-store-returns-goal {𝓁}
 memory-store-returns known =

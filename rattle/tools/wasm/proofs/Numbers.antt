@@ -4,10 +4,16 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Numbers ⦃this_target : ThisTarget⦄ where
 use Prim.Native.Nat
-from Prim.Native.Nat use log2, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌
+from Prim.Native.Nat use log2, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌, ◌^◌
 from Rattle.wasm.crate.needs use
-    execute-binary32-returns-goal, execute-binary64-returns-goal, execute-unary-returns-goal
-from Rattle.wasm.specs use plain-op
+    execute-binary32-returns-goal, execute-binary64-returns-goal, execute-unary-returns-goal,
+    execute-signed_f32_bits-returns-goal
+from RattleIeee.Bits use of_bits, to_bits
+from RattleIeee.Float use Float, binary32, canonicalize, fin, inf, nan
+from RattleSep.Proofs.Ieee.Bits use to_bits-of_bits
+from RattleSep.Proofs.Ieee.Nan use is_nan-of_int
+from RattleIeee.Float use is_nan
+from Rattle.wasm.specs use Unary, opcode, plain-op
 from Rattle.core.specs.Numbers.Bits use LeadingZeros, TrailingZeros
 from Rattle.wasm.types use
     I32Add, I32Clz, I32Ctz, I32Eqz, I32Extend8S, I64Clz, I64Ctz, I64Eqz, I32WrapI64,
@@ -15,7 +21,7 @@ from Rattle.wasm.types use
             I32LeU, I32LtS, I32LtU, I32Mul, I32Ne, I32Or,
     I32RemU, I32Shl, I32ShrU, I32Sub, I32Xor, I64Add, I64And, I64DivU, I64Eq, I64GeU, I64GtU,
     I64LeU, I64LtU, I64Mul, I64Ne, I64Or, I64RemU, I64Shl, I64ShrU, I64Sub, I64Xor, Op
-from RattleIeee.Round use count_trailing_zeros, size
+from RattleIeee.Round use count_trailing_zeros, minus, size, under
 from RattleSep.Proofs.Ieee.Digits use size-le, size_exact, zeros_of_shifted
 from native.Bits use log2_self-le, lt-log2_self
 from RattleWasm.Numeric use
@@ -26,9 +32,9 @@ from RattleWasm.Numeric use
     lt64, mul64, ne64, or64, rem64, shl64, shr64, sub64, xor64
 from native.Bool use eqb, leb, ltb
 from native.Nat use mod-add-div, mod-eq_of_lt, mul_comm
-from std.Bool use cond, not
+from std.Bool use Bool, cond, false, not, true
 from std.Logic use inl, inr, ◌⊎◌
-from std.Option use Option, none, some
+from std.Option use Option, none, some, some-injective
 from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
 
 pub binary32-table : Op → ℕ → ℕ → Option ℕ
@@ -436,6 +442,145 @@ unary-which reinterpret same _ = inr (inr (inr (inr (inr (inr (inr (inr (inr (in
     (same)))))))))))
 unary-which convert same not-float = absurd (not-float refl)
 
+pub under-le : (b t k : ℕ) → t ≤ k → under b t ≤ suc k
+under-le zero t k h = omega only (h)
+under-le (suc d) t k _ = omega
+
+pub ctz-le : (k n : ℕ) → count_trailing_zeros k n ≤ k
+ctz-le zero n = omega
+ctz-le (suc k) n = under-le (n % 2) _ k (ctz-le k (n / 2))
+
+pub flag-lt : (b : Bool) → cond b 1 0 < 2 ^ 32
+flag-lt true = omega
+flag-lt false = omega
+
+pub byte-lt : (b : Bool) (x : ℕ) → x < 256 → x + cond b 0 (2 ^ 32 - 256) < 2 ^ 32
+byte-lt true x low = omega only (low)
+byte-lt false x low = omega only (low)
+
+pub unary-from32 : {op : Op} {n result : ℕ} → Unary op n result → n < 2 ^ 32
+    → (op ≡ I32Eqz) ⊎ (op ≡ I32Clz) ⊎ (op ≡ I32Ctz) ⊎ (op ≡ I32Extend8S)
+    → (byte : ℕ) × (f : ℕ → ℕ) × UnaryOp byte i32 i32 f × (opcode op ≡ byte) × (ltb byte 256 ≡
+        true) × (f n ≡ result)
+      × (result < 2 ^ 32)
+unary-from32 {n = n} u low (inl e) =
+    let r = u 69 i32 i32 _ (rw e refl) eqz32 (λ b. grind (b)) (inr low) in
+    (69, _, eqz32, rw e refl, refl, r, rw (← r) (flag-lt (eqb n 0)))
+unary-from32 {n = n} u low (inr (inl e)) =
+    let r = u 103 i32 i32 _ (rw e refl) clz32 (λ b. grind (b)) (inr low) in
+    (103, _, clz32, rw e refl, refl, r, rw (← r) (omega))
+unary-from32 {n = n} u low (inr (inr (inl e))) =
+    let r = u 104 i32 i32 _ (rw e refl) ctz32 (λ b. grind (b)) (inr low) in
+    (104, _, ctz32, rw e refl, refl, r, rw (← r) (omega only (ctz-le 32 n)))
+unary-from32 {n = n} u low (inr (inr (inr e))) =
+    let r = u 192 i32 i32 _ (rw e refl) extend8 (λ b. grind (b)) (inr low) in
+    (192, _, extend8, rw e refl, refl, r,
+      rw (← r) (byte-lt (ltb (n % 256) 128) (n % 256) (omega)))
+
+pub unary-extend : {op : Op} {n result : ℕ} → Unary op n result → n < 2 ^ 32
+    → (op ≡ I64ExtendI32S) ⊎ (op ≡ I64ExtendI32U)
+    → (byte : ℕ) × (f : ℕ → ℕ) × UnaryOp byte i32 i64 f × (opcode op ≡ byte) × (ltb byte 256 ≡
+        true) × (f n ≡ result)
+unary-extend u low (inl e) =
+    (172, _, extend-s, rw e refl, refl, u 172 i32 i64 _ (rw e refl) extend-s (λ b. grind (b)) (inr
+        low))
+unary-extend u low (inr e) =
+    (173, _, extend-u, rw e refl, refl, u 173 i32 i64 _ (rw e refl) extend-u (λ b. grind (b)) (inr
+        low))
+
+pub unary-narrow : {op : Op} {n result : ℕ} → Unary op n result
+    → (op ≡ I64Eqz) ⊎ (op ≡ I32WrapI64)
+    → (byte : ℕ) × (f : ℕ → ℕ) × UnaryOp byte i64 i32 f × (opcode op ≡ byte) × (ltb byte 256 ≡
+        true) × (f n ≡ result)
+      × (result < 2 ^ 32)
+unary-narrow {n = n} u (inl e) =
+    let r = u 80 i64 i32 _ (rw e refl) eqz64 (λ b. grind (b)) (inl refl) in
+    (80, _, eqz64, rw e refl, refl, r, rw (← r) (flag-lt (eqb n 0)))
+unary-narrow {n = n} u (inr e) =
+    let r = u 167 i64 i32 _ (rw e refl) wrap (λ b. grind (b)) (inl refl) in
+    (167, _, wrap, rw e refl, refl, r, rw (← r) (omega))
+
+pub unary-wide : {op : Op} {n result : ℕ} → Unary op n result
+    → (op ≡ I64Clz) ⊎ (op ≡ I64Ctz)
+    → (byte : ℕ) × (f : ℕ → ℕ) × UnaryOp byte i64 i64 f × (opcode op ≡ byte) × (ltb byte 256 ≡
+        true) × (f n ≡ result)
+unary-wide u (inl e) =
+    (121, _, clz64, rw e refl, refl, u 121 i64 i64 _ (rw e refl) clz64 (λ b. grind (b)) (inl refl))
+unary-wide u (inr e) =
+    (122, _, ctz64, rw e refl, refl, u 122 i64 i64 _ (rw e refl) ctz64 (λ b. grind (b)) (inl refl))
+
+pub binary32-pick : {op : Op} → (op ≡ I32Eq) ⊎ (op ≡ I32Ne) ⊎ (op ≡ I32LtS) ⊎ (op ≡ I32LtU) ⊎ (op ≡
+    I32GtU) ⊎ (op ≡ I32LeU) ⊎ (op ≡ I32GeU) ⊎ (op ≡ I32Add) ⊎ (op ≡ I32Sub) ⊎ (op ≡ I32Mul) ⊎ (op ≡
+        I32DivU) ⊎ (op ≡ I32RemU) ⊎ (op ≡ I32And) ⊎ (op ≡ I32Or) ⊎ (op ≡ I32Xor) ⊎ (op ≡ I32Shl) ⊎
+            (op ≡ I32ShrU)
+    → (byte : ℕ) × (f : ℕ → ℕ → Option ℕ) × BinaryOp byte i32 i32 f × (opcode op ≡ byte)
+      × (ltb byte 256 ≡ true) × (plain-op byte ≡ some op)
+binary32-pick (inl e) = (70, _, eq32, rw e refl, refl, rw e refl)
+binary32-pick (inr (inl e)) = (71, _, ne32, rw e refl, refl, rw e refl)
+binary32-pick (inr (inr (inl e))) = (72, _, lts32, rw e refl, refl, rw e refl)
+binary32-pick (inr (inr (inr (inl e)))) = (73, _, lt32, rw e refl, refl, rw e refl)
+binary32-pick (inr (inr (inr (inr (inl e))))) = (75, _, gtu32, rw e refl, refl, rw e refl)
+binary32-pick (inr (inr (inr (inr (inr (inl e)))))) = (77, _, leu32, rw e refl, refl, rw e refl)
+binary32-pick (inr (inr (inr (inr (inr (inr (inl e))))))) = (79, _, ge32, rw e refl, refl, rw e
+    refl)
+binary32-pick (inr (inr (inr (inr (inr (inr (inr (inl e)))))))) = (106, _, add32, rw e refl, refl,
+    rw e refl)
+binary32-pick (inr (inr (inr (inr (inr (inr (inr (inr (inl e))))))))) = (107, _, sub32, rw e refl,
+    refl, rw e refl)
+binary32-pick (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl e)))))))))) = (108, _, mul32, rw e
+    refl, refl, rw e refl)
+binary32-pick (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl e))))))))))) = (110, _, div32,
+    rw e refl, refl, rw e refl)
+binary32-pick (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl e)))))))))))) = (112, _,
+    rem32, rw e refl, refl, rw e refl)
+binary32-pick (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl e))))))))))))) =
+    (113, _, and32, rw e refl, refl, rw e refl)
+binary32-pick (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl
+    e)))))))))))))) = (114, _, or32, rw e refl, refl, rw e refl)
+binary32-pick (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl
+    e))))))))))))))) = (115, _, xor32, rw e refl, refl, rw e refl)
+binary32-pick (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl
+    e)))))))))))))))) = (116, _, shl32, rw e refl, refl, rw e refl)
+binary32-pick (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+    e)))))))))))))))) = (118, _, shr32, rw e refl, refl, rw e refl)
+
+pub compare64-pick : {op : Op} → (op ≡ I64Eq) ⊎ (op ≡ I64Ne) ⊎ (op ≡ I64LtU) ⊎ (op ≡ I64GtU) ⊎ (op ≡
+    I64LeU) ⊎ (op ≡ I64GeU)
+    → (byte : ℕ) × (f : ℕ → ℕ → Option ℕ) × BinaryOp byte i64 i32 f × (opcode op ≡ byte)
+      × (ltb byte 256 ≡ true) × (plain-op byte ≡ some op)
+      × ((x y z : ℕ) → f x y ≡ some z → z < 2 ^ 32)
+compare64-pick (inl e) = (81, _, eq64, rw e refl, refl, rw e refl, λ x y z e. rw (← some-injective _
+    _ e) (flag-lt _))
+compare64-pick (inr (inl e)) = (82, _, ne64, rw e refl, refl, rw e refl, λ x y z e. rw (←
+    some-injective _ _ e) (flag-lt _))
+compare64-pick (inr (inr (inl e))) = (84, _, lt64, rw e refl, refl, rw e refl, λ x y z e. rw (←
+    some-injective _ _ e) (flag-lt _))
+compare64-pick (inr (inr (inr (inl e)))) = (86, _, gt64, rw e refl, refl, rw e refl, λ x y z e. rw
+    (← some-injective _ _ e) (flag-lt _))
+compare64-pick (inr (inr (inr (inr (inl e))))) = (88, _, le64, rw e refl, refl, rw e refl, λ x y z
+    e. rw (← some-injective _ _ e) (flag-lt _))
+compare64-pick (inr (inr (inr (inr (inr e))))) = (90, _, ge64, rw e refl, refl, rw e refl, λ x y z
+    e. rw (← some-injective _ _ e) (flag-lt _))
+
+pub binary64-pick : {op : Op} → (op ≡ I64Add) ⊎ (op ≡ I64Sub) ⊎ (op ≡ I64Mul) ⊎ (op ≡ I64DivU) ⊎ (op
+    ≡ I64RemU) ⊎ (op ≡ I64And) ⊎ (op ≡ I64Or) ⊎ (op ≡ I64Xor) ⊎ (op ≡ I64Shl) ⊎ (op ≡ I64ShrU)
+    → (byte : ℕ) × (f : ℕ → ℕ → Option ℕ) × BinaryOp byte i64 i64 f × (opcode op ≡ byte)
+      × (ltb byte 256 ≡ true) × (plain-op byte ≡ some op)
+binary64-pick (inl e) = (124, _, add64, rw e refl, refl, rw e refl)
+binary64-pick (inr (inl e)) = (125, _, sub64, rw e refl, refl, rw e refl)
+binary64-pick (inr (inr (inl e))) = (126, _, mul64, rw e refl, refl, rw e refl)
+binary64-pick (inr (inr (inr (inl e)))) = (128, _, div64, rw e refl, refl, rw e refl)
+binary64-pick (inr (inr (inr (inr (inl e))))) = (130, _, rem64, rw e refl, refl, rw e refl)
+binary64-pick (inr (inr (inr (inr (inr (inl e)))))) = (131, _, and64, rw e refl, refl, rw e refl)
+binary64-pick (inr (inr (inr (inr (inr (inr (inl e))))))) = (132, _, or64, rw e refl, refl, rw e
+    refl)
+binary64-pick (inr (inr (inr (inr (inr (inr (inr (inl e)))))))) = (133, _, xor64, rw e refl, refl,
+    rw e refl)
+binary64-pick (inr (inr (inr (inr (inr (inr (inr (inr (inl e))))))))) = (134, _, shl64, rw e refl,
+    refl, rw e refl)
+binary64-pick (inr (inr (inr (inr (inr (inr (inr (inr (inr e))))))))) = (136, _, shr64, rw e refl,
+    refl, rw e refl)
+
 pub execute-unary-returns {𝓁} : execute-unary-returns-goal {𝓁}
 unfolding unary-table
 execute-unary-returns known byte input out f same op not-float bound =
@@ -489,3 +634,24 @@ execute-unary-returns known byte input out f same op not-float bound =
           | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr x))))))))) ↦ rw (x, way.value-is) refl
         ]
     ]
+
+pub canonical-plain : (y x : Float) → canonicalize y ≡ x → is_nan x ≡ false → y ≡ x
+canonical-plain (nan _ _ _) _ e plain = absurd (grind (rw (sym e) at plain))
+canonical-plain (inf _) _ e _ = e
+canonical-plain (fin _ _ _) _ e _ = e
+
+pub execute-signed_f32_bits-returns {𝓁} : execute-signed_f32_bits-returns-goal {𝓁}
+execute-signed_f32_bits-returns known =
+    let n = known.args.bits in
+    let z-is = known.cast_signed.ensures.value in
+    let float-is = known.cast-float.ensures.value in
+    let r = known.to_bits.result in
+    let plain : is_nan known.cast-float.result ≡ false = rw float-is (is_nan-of_int binary32
+        known.cast_signed.result) in
+    let same = canonical-plain _ _ known.to_bits.ensures.value plain in
+    let back : r ≡ to_bits binary32 known.cast-float.result =
+      sym (to_bits-of_bits binary32 r (grind_qf (known.to_bits.range))) ∙ ap (to_bits binary32) same
+          in
+    let z-eq : known.cast_signed.result ≡ minus n (cond (ltb n (2 ^ 31)) 0 (2 ^ 32)) =
+      grind_qf (z-is, known.ranges.bits) in
+    back ∙ rw (float-is, z-eq) refl

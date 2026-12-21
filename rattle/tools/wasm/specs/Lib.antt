@@ -16,7 +16,8 @@ from Rattle.wasm.types use
     Limits, LocalSet, LocalTee, Loop, Memory, MemoryCopy, MemoryFill, MemoryGrow, MemorySize, Module,
     Op, Return,
     Segment, Select, Signature, Store, Target, Unreachable, ValueType, validate-Label,
-    execute-Value, execute-Label, execute-Frame, Exit, Repeat
+    Budget, DivideByZero, InvalidState, MemoryBounds, execute-Fault, execute-Value, execute-Label,
+        execute-Frame, Exit, Repeat
 from RattleWasm.Binary use Signed32, Signed64, Unsigned, Unsigned64
 from Rattle.core.specs.Text.Utf8 use IsUtf8
 from RattleWasm.Module use
@@ -24,8 +25,8 @@ from RattleWasm.Module use
     Global as ModelGlobal, Limits as ModelLimits, Module as Model, Segment as ModelSegment
 from RattleWasm.Execution use zeros
 from RattleWasm.Machine use
-    Callee, Config, active, exit, frame, repeat, Frame as ModelFrame, Label as ModelLabel,
-    Store as MachineStore
+    Callee, Config, Exported, Invocation, Run, active, exit, faulted, frame, repeat,
+    Frame as ModelFrame, Label as ModelLabel, Store as MachineStore
 from RattleWasm.Numeric use BinaryOp, Scalar, UnaryOp, f32, i32, i64
 from RattleWasm.Typing use Context, Expression, GlobalType, Partial, push, results-of, Signature as
     ModelSignature
@@ -741,14 +742,19 @@ LabelsMatch start code (Repeat base entry ∷ ls) (repeat body height ∷ ml) =
     (height ≡ base) × At start code entry body × LabelsMatch start code ls ml
 LabelsMatch _ _ _ _ = ⊥
 
-abbrev pub FrameMatch : Module → Model → execute-Frame → ModelFrame → Type 0
-FrameMatch runtime model f F =
-    (body : Body) × (get_elem? runtime.bodies f.function ≡ some body)
-    × (s : ModelSignature) × (c : Code) × Callee model f.function s c
-    × (here : List ℕ) × At c.code (ops body.code) f.pc here
-    × (ml : List ModelLabel) × LabelsMatch c.code (ops body.code) (reverse f.labels) ml
-    × (F ≡ frame (length s.results) here (reverse (map value-bits f.stack))
-        (map value-bits f.locals) ml)
+pub record FrameMatch (runtime : Module) (model : Model) (f : execute-Frame) (F : ModelFrame)
+    : Type 0 where
+  pub body : Body
+  pub found : get_elem? runtime.bodies f.function ≡ some body
+  pub signature : ModelSignature
+  pub code : Code
+  pub callee : Callee model f.function signature code
+  pub here : List ℕ
+  pub at : At code.code (ops body.code) f.pc here
+  pub labels : List ModelLabel
+  pub labelled : LabelsMatch code.code (ops body.code) (reverse f.labels) labels
+  pub is : F ≡ frame (length signature.results) here (reverse (map value-bits f.stack))
+      (map value-bits f.locals) labels
 
 abbrev pub CallersMatch : Module → Model → List execute-Frame → List ModelFrame → Type 0
 CallersMatch _ _ [] [] = ⊤
@@ -774,3 +780,41 @@ Entered runtime index arguments before after f =
     × (map value-bits f.locals
         ≡ map value-bits arguments ++ zeros (map scalar (drop (length arguments) body.locals)))
     × (after + length body.locals ≡ before)
+
+abbrev pub Start : Model → List ℕ → List ℕ → MachineStore → Config → Type 0
+Start model name arguments st C =
+    (i : ℕ) × (s : ModelSignature) × (c : Code) × Exported model.exports name i
+    × Callee model i s c × (length arguments ≡ length s.parameters)
+    × (C ≡ active (frame (length s.results) c.code [] (arguments ++ zeros c.locals) []) [] st)
+
+abbrev pub Running : Module → Model → List ℕ → List ℕ → MachineStore → ℕ → execute-Frame
+    → List execute-Frame → List execute-Value → List ℕ → Type 0
+Running runtime model name arguments st spent f callers globals bytes =
+    (C0 C : Config) × (k : ℕ) × Start model name arguments st C0 × Run model k C0 C × (k ≤ spent)
+    × ConfigMatch runtime model f callers globals bytes C
+
+abbrev pub option-bits : Option execute-Value → List ℕ
+option-bits none = []
+option-bits (some v) = [ value-bits v ]
+
+abbrev pub traps : execute-Fault → Bool
+traps (Unreachable _ _) = true
+traps (DivideByZero _ _) = true
+traps (MemoryBounds _ _) = true
+traps _ = false
+
+abbrev pub Stopped : Model → List ℕ → List ℕ → ℕ → MachineStore → MachineStore → execute-Fault
+    → Type 0
+Stopped model name arguments budget st final fault =
+    (traps fault ≡ true
+      → (C0 : Config) × Start model name arguments st C0 × Run model budget C0 (faulted final))
+    × (fault ≡ Budget
+      → (C0 C : Config) × Start model name arguments st C0 × Run model budget C0 C)
+
+abbrev pub Typed : Module → Type 0
+Typed runtime = map (λ body. body.ty) runtime.bodies ≡ runtime.functions
+
+abbrev pub Refused : Module → ℕ → execute-Fault → Type 0
+Refused runtime index fault =
+    (fault ≡ InvalidState)
+    ⊎ ((fault ≡ Budget) × (body : Body) × (get_elem? runtime.bodies index ≡ some body))

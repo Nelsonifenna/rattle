@@ -3,15 +3,16 @@
 
 from RattleGenerated.Prelude use ThisTarget, true, ⊤
 mod invariants ⦃this_target : ThisTarget⦄ where
-from Prim.Native.Nat use ℕ
+from Prim.Native.Nat use ℕ, ◌-◌, ◌≤◌
 from Rattle.wasm.crate.given use
-    execute-impl-Frame-enter-given, impl-Module-a-export-given,
+    execute-impl-Frame-enter-given, execute-impl-Instance-a-invoke_with_budget-given,
+        impl-Module-a-export-given,
     impl-Module-a-read_code-given, impl-Module-a-read_data-given, impl-Module-a-read_exports-given,
     impl-Module-a-read_functions-given, impl-Module-a-read_globals-given,
     impl-Module-a-read_types-given, impl-Module-a-validate-given, validate-impl-Checker-expression-given,
     validate-declare-given
 from Rattle.wasm.specs use
-    export-of, scalar, value-bits,
+    Matches, Running, Typed, export-of, scalar, store-of, value-bits,
     CodeItem, DataItem, Declared, ExportItem, GlobalItem, Holds, Kind, LocalGroups, Ops, Ready,
     Sections, TypeEntry,
     Jumps, checker-context, empty, fill, has-memory, ops, targets-in
@@ -21,7 +22,7 @@ from RattleOwnership.References use MutValue, RefValue
 from RattleWasm.Binary use Unsigned
 from RattleWasm.Execution use zeros
 from RattleWasm.Machine use Exported
-from RattleWasm.Module use Index, Items, Vector, magic
+from RattleWasm.Module use Index, Items, Valid, Vector, magic, Module as Model
 from native.List use drop, length, take
 from std.List use List, [], map, ◌++◌, ◌∷◌
 from std.Path use ◌≡◌
@@ -156,4 +157,16 @@ abbrev pub execute-impl-Frame-enter {𝓁} : execute-impl-Frame-enter-given {�
 execute-impl-Frame-enter = record {
   loop-ty = λ now. map value-bits now.arguments ++ zeros (map scalar now.ty-iterator)
     ≡ map value-bits now.args.arguments ++ zeros (map scalar now.ty-iterator-initial);
+}
+
+abbrev pub execute-impl-Instance-a-invoke_with_budget {𝓁} :
+    execute-impl-Instance-a-invoke_with_budget-given {𝓁, _}
+execute-impl-Instance-a-invoke_with_budget = record {
+  loop-value = λ now. ⊤;
+  run = λ now. (now.module ≡ now.args.self.old.module) × (now.budget ≤ now.args.budget)
+    × ((model : Model) → Matches now.module.now model → Valid model → Typed now.module.now
+      → Running now.module.now model now.name.now (map value-bits now.arguments.now)
+          (store-of now.args.self.old.globals now.args.self.old.bytes)
+          (now.args.budget - now.budget) now.frame now.callers now.self.old.globals
+          now.self.old.bytes);
 }
