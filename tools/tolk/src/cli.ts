@@ -43,6 +43,7 @@ import {
     bundle,
     capture,
     diagnostic,
+    interrupted,
     openBundle,
     proofScope,
     verifyTestScope,
@@ -280,11 +281,16 @@ function compare(
     let failure: ToolError | undefined
     for (const [i, c] of cases.entries()) {
         report.case = c.id
+        if (original && original.case === c.id && interrupted(original.error?.code)) {
+            const { code, message, status, signal } = original.error
+            failure = new ToolError(5, code, message, { status, signal })
+            break
+        }
         try {
             completed[c.id] = evaluate(i)
             order.push(c.id)
         } catch (e) {
-            if (!original || !(e instanceof ToolError)) throw e
+            if (!original || !(e instanceof ToolError) || interrupted(e.code)) throw e
             failure = e
             break
         }

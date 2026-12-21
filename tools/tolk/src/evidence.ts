@@ -53,6 +53,15 @@ export function capture(dir: string, build: string, schema: Schema) {
         cpSync(join(build, name), join(dir, 'build', name), { recursive: true })
 }
 
+export function interrupted(code: string) {
+    return ['ORACLE_EXIT', 'ORACLE_PROCESS', 'RESOURCE_LIMIT'].includes(code)
+}
+
+// A later invocation cannot reproduce a signal, timeout or missing execute bit
+function interruptionDigest(report: Record<string, any>) {
+    if (interrupted(report.error?.code)) return sha(canonical([report.case, report.error]))
+}
+
 export function bundle(dir: string, report: Record<string, any>) {
     const inventory = files(dir).map((path) => ({
         path,
@@ -73,6 +82,7 @@ export function bundle(dir: string, report: Record<string, any>) {
         manifest: report.manifest,
         sources: report.sources,
         command: report.command,
+        interruption: interruptionDigest(report),
         parameters: { fuzzSeed: 42, dev: report.dev, node: report.versions.node },
         inventory
     })
@@ -131,6 +141,7 @@ export function openBundle(project: string, index: string) {
         canonical(report.assumptions) !== canonical(proofScope.assumptions) ||
         canonical(report.unchecked) !== canonical(proofScope.unchecked) ||
         b.command !== report.command ||
+        b.interruption !== interruptionDigest(report) ||
         b.sources !== report.sources ||
         report.schema !== b.schema ||
         report.profile !== b.profile ||

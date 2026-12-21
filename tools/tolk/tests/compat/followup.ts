@@ -128,9 +128,17 @@ export function followup(pair: string, run: Run, b: any) {
     )
     const oracle = join(pair, '.rattle-tolk/models', b.model.key, 'oracle')
     const mode = statSync(oracle).mode
+    const matched = run(pair, ['test'])
+    let stopped
     try {
         chmodSync(oracle, 0o600)
-        const stopped = run(pair, ['test'], 5)
+        for (const id of ['single', 'relay-bounce']) {
+            const unavailable = play(id, 5)
+            assert.equal(unavailable.error.code, 'ORACLE_PROCESS')
+            assert.equal(unavailable.case, 'single')
+            assert.equal(unavailable.originalRun, matched.runId)
+        }
+        stopped = run(pair, ['test'], 5)
         assert.equal(stopped.error.code, 'ORACLE_PROCESS')
         assert.equal(stopped.case, 'single')
         assert.deepEqual(play('single', 5).error, stopped.error)
@@ -143,6 +151,9 @@ export function followup(pair: string, run: Run, b: any) {
     } finally {
         chmodSync(oracle, mode)
     }
+    assert.deepEqual(play('single', 5).error, stopped.error)
+    assert.equal(play('relay-ok', 2).error.code, 'CASE_NOT_COMPARED')
+    assert.deepEqual(run(pair, ['test']).coverage, matched.coverage)
     let diagnostic
     edit(
         'contracts/Relay.tolk',
