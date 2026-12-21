@@ -1,0 +1,86 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- How a buffer that the host passes is modelled in MIR: one read-only block, at the buffer's
+-- addresses, that holds the bytes of linear memory there.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from RattleLanguage.Bytes use Bytes, range
+from RattleLanguage.Value use Byte, Provenance, byte, no_provenance, to_block, uninit
+from RattleMemory.Memory use Memory, load_bytes, pages
+from RattleMemory.Result use done, require, undefined, ◌>>=◌, ◌>>◌
+from RattleWasm.Machine use Store
+from RattleWasmOutput.Rules use Backs
+from native.List use drop, get_elem?, length, take
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌∷◌
+from std.Option use some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+abbrev cell : List ℕ → ℕ → Byte
+cell [] _ = uninit
+cell (b ∷ _) zero = byte b no_provenance
+cell (_ ∷ rest) (suc i) = cell rest i
+
+abbrev pub host-memory : Store → ℕ → ℕ → Memory
+host-memory st p n = [
+  record {
+    kind = pages;
+    addresses = range p n;
+    contents = cell st.memory;
+    holes = [];
+    live = true;
+    exposed = false;
+    writable = false;
+  },
+]
+
+-- Linear memory holds bytes.
+abbrev pub Bytewise : Store → Type 0
+Bytewise st = (a b : ℕ) → get_elem? st.memory a ≡ some b → b < 256
+
+there : (l : List ℕ) (a : ℕ)
+    → a < length l
+    → (b : ℕ) × (cell l a ≡ byte b no_provenance)
+      × (get_elem? l a ≡ some b)
+      × (take 1 (drop a l) ≡ [ b ])
+there [] a inside = absurd omega
+there (x ∷ xs) zero inside = (x, refl, refl, refl)
+there (x ∷ xs) (suc a) inside = there xs a omega
+
+core : {A : Type 0} (aligned within : Bool) (x : A) (g : A → Bytes) (bytes : Bytes)
+    → (require aligned >> ((require within >> done x) >>= λ found. done (g found))) ≡ done bytes
+    → (within ≡ true) × (g x ≡ bytes)
+core true true x g bytes e = (refl, cc e)
+core true false x g bytes e = absurd (cc e)
+core false _ x g bytes e = absurd (cc e)
+
+refuses : (aligned : Bool) (bytes : Bytes) → (require aligned >> undefined) ≡ done bytes → ⊥
+refuses true bytes e = absurd (cc e)
+refuses false bytes e = absurd (cc e)
+
+read : (st : Store) (p n : ℕ)
+    → Bytewise st
+    → p + n ≤ length st.memory
+    → (a : ℕ) (q : Provenance) (bytes : Bytes)
+    → load_bytes (host-memory st p n) (record { address = a; provenance = q }) 1 1 ≡ done bytes
+    → (b : ℕ) × (r : Provenance) × (bytes 0 ≡ byte b r)
+      × (b < 256)
+      × (a < length st.memory)
+      × (take 1 (drop a st.memory) ≡ [ b ])
+read st p n bytewise fits a (to_block zero) bytes loaded =
+    let got = core _ _ _ _ bytes loaded in
+    let inside : a < length st.memory = grind (got.0, fits) in
+    let found = there st.memory a inside in
+    let same : a + 0 ≡ a = omega in
+    (found.0, no_provenance, sym (ap (λ f. f 0) got.1) ∙ ap (cell st.memory) same ∙ found.1,
+      bytewise a found.0 found.2, inside, found.3)
+read st p n bytewise fits a (to_block (suc id)) bytes loaded = absurd (refuses _ bytes loaded)
+read st p n bytewise fits a _ bytes loaded = absurd (refuses _ bytes loaded)
+
+-- The block backs every load: a byte that MIR reads from it is the byte of linear memory at the
+-- same address.
+pub host-backs :
+    (st : Store) (p n : ℕ) → Bytewise st → p + n ≤ length st.memory → Backs st (host-memory st p n)
+host-backs st p n bytewise fits pointer bytes loaded =
+    read st p n bytewise fits pointer.address pointer.provenance bytes loaded

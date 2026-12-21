@@ -32,6 +32,7 @@ from RattleWasm.Typing use
 from RattleWasmOutput.First use
     Linked, binary, binary-type, entry-body, entry-code, entry-reaches, len-body, len-code,
     len-emits, len-entry, len-function, len-locals, stack-base
+from RattleWasmOutput.Host use Bytewise, host-backs, host-memory
 from RattleWasmOutput.Linking use Table, links, passed-at
 from RattleWasmOutput.Operators use Aimed, added-unsigned, added-word, less-word, subtracted-word
 from RattleWasmOutput.Rules use
@@ -404,16 +405,16 @@ sum-valid = record {
 }
 
 -- Whatever the MIR function returns for a slice, in a program that has `len`, calling the export
--- with the slice's two words returns the result's word and leaves the store as it was. The host
--- owes the three bounds that the wrapper tests, and that the bytes of the MIR's memory are in
--- linear memory.
--- ponytail: `Backs` is assumed, as for `first`.
+-- with the slice's two words returns the result's word and leaves the store as it was. The MIR
+-- runs from the memory that has the buffer as one read-only block. The host owes the three bounds
+-- that the wrapper tests.
+-- ponytail: a memory of 65536 pages is left out, since its size in bytes wraps to zero.
 abbrev pub Refines : List ℕ → Type 1
 Refines bytes =
     Decodes bytes sum-module
     × Valid sum-module
     × ((program : Program) (platform : Platform) (context : Running) (slice : Ty) (len : FunctionId)
-          (st : Store) (given v : Value) (p n steps : ℕ) (mem mem' : Memory)
+          (st : Store) (given v : Value) (p n steps : ℕ) (mem' : Memory)
         → program.declarations.target ≡ wasm_js
         → Aimed context
         → program.functions len ≡ some (len-function slice)
@@ -422,16 +423,16 @@ Refines bytes =
         → pages st.memory < 65536
         → p ≤ pages st.memory * 65536
         → n ≤ pages st.memory * 65536 - p
-        → Backs st mem
-        → Ends program platform steps mem (run_function context (sum-function slice len) [ given ])
-            mem' v
+        → Bytewise st
+        → Ends program platform steps (host-memory st p n)
+            (run_function context (sum-function slice len) [ given ]) mem' v
         → (k budget : ℕ) × (word v ≡ some k)
           × Invocation sum-module name [ p, n ] budget st [ k ] st)
 
 pub refines : Refines sum-export
 refines = (sum-decodes, sum-valid,
-    λ program platform context slice len st given v p n steps mem mem' built aimed has is above
-        small within fits backs run.
+    λ program platform context slice len st given v p n steps mem' built aimed has is above small
+        within fits bytewise run.
       let landed =
         function-returns program platform context aimed {m = sum-module} {st = st} (Backs st)
           (Unit {0}) (λ _ mem good. good) {ls = p ∷ n ∷ zeros sum-locals}
@@ -442,7 +443,7 @@ refines = (sum-decodes, sum-valid,
           omega (sum-emits slice len)
           (passed-at (one-passed is refl refl none-passed)
             [ 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 ] (zeros sum-locals))
-          backs run in
+          (host-backs st p n bytewise (grind (within, fits))) run in
       let path = counted (
         join (entry-reaches sum-module _ st p n (callee refl refl refl) above small within fits)
           (join landed.2 (step (out by-end) here))) in
