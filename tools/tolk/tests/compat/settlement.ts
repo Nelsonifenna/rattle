@@ -2,17 +2,29 @@ import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { Address, beginCell, Cell } from '@ton/core'
-import { base, json } from '../../src/proof.ts'
+import { base, digest, json, readLock, save } from '../../src/proof.ts'
 import { prepareActon, testActon } from '../../src/acton.ts'
 import { callOracle } from '../../src/wire.ts'
 import { loadManifest } from '../../src/manifest.ts'
 import { readCase } from '../../src/trace.ts'
+import { proofControls, sixthShift } from './settlement-proof.ts'
 import { prepareCase } from '../../src/compare.ts'
 import { type Request, type Schema } from '../../src/types.ts'
 
-const source = join(base, 'research/accounting')
+const installed = resolve(process.env.RATTLE_TOLK_HOME ?? base)
+const packaged = installed !== base
+const checkout = join(installed, '../source')
+const source = join(packaged ? join(checkout, 'tools/tolk') : base, 'research/accounting')
+const lock = 'verification/toolchain.lock.json'
+const pin = readLock(join(installed, 'examples/pair', lock))
+if (packaged) {
+    assert(!process.env.RATTLE_SOURCE, 'Use the compiler installed with the CLI')
+    assert.equal(readFileSync(join(installed, 'REVISION'), 'utf8').trim(), pin.revision)
+    assert.equal(readFileSync(join(checkout, 'rattle/build/REVISION'), 'utf8').trim(), pin.revision)
+    assert.equal(digest(join(checkout, 'rattle/build/rattle')), pin.compiler)
+}
 const work = mkdtempSync(join(tmpdir(), 'public accounting '))
 const issuer = new Address(0, Buffer.alloc(32, 1))
 const desk = new Address(0, Buffer.alloc(32, 2))
@@ -56,7 +68,7 @@ const state = (q: number, busy = false, failed = false) =>
         .endCell()
 
 function command(project: string, args: string[], code = 0) {
-    const r = spawnSync(process.execPath, [join(base, 'src/cli.ts'), ...args, '--json'], {
+    const r = spawnSync(process.execPath, [join(installed, 'src/cli.ts'), ...args, '--json'], {
         cwd: project,
         encoding: 'utf8'
     })
@@ -100,6 +112,7 @@ function probe(project: string, report: any, pair: boolean) {
     request(401, { sender: totals, body: shift(2n, 2, true, 0) })
     request(402, { body: shift(2n, 2, true, 0) })
     request(403, { body: shift(3n, 0, true, 2) })
+    request(400, { body: Cell.EMPTY })
     request(400, { body: beginCell().storeUint(1, 1).endCell() })
     assert.throws(() => request(0, { body: beginCell().storeRef(Cell.EMPTY).endCell() }), {
         exit: 2,
@@ -136,6 +149,7 @@ function probe(project: string, report: any, pair: boolean) {
     assert.equal(send.mode, 0)
     const pool = beginCell().storeAddress(desk).storeUint(254, 8).storeUint(1, 8).storeUint(2, 64).endCell()
     const delivery = { kind: 2, self: totals, sender: desk, state: pool, body: record(2) }
+    request(400, { ...delivery, sender: issuer, body: Cell.EMPTY })
     request(405, delivery)
     request(401, { ...delivery, sender: issuer })
     const accepted = request(0, { ...delivery, body: record(1) })
@@ -174,12 +188,68 @@ function probe(project: string, report: any, pair: boolean) {
     )
 }
 
+function applicationBodies(project: string, pair: boolean, play: string[]) {
+    const test = join(project, 'tests', pair ? 'settlement.test.tolk' : 'register.test.tolk')
+    const manifest = join(project, 'rattle-tolk.json')
+    const original = readFileSync(test, 'utf8')
+    const config = readFileSync(manifest, 'utf8')
+    const m = JSON.parse(config)
+    const calls: string[] = []
+    const bodies = [Cell.EMPTY, beginCell().storeBit(false).endCell()]
+    for (const to of pair ? ['desk', 'totals'] : ['book']) {
+        for (const body of bodies) {
+            const bit = body.bits.length ? '.storeUint(0, 1)' : ''
+            calls.push(
+                `    ${to}.sendAny(issuer, beginCell()${bit}.endCell(), { value: grams("0.5"), bounce: false });`
+            )
+            m.cases[0].roots.push({
+                from: 'issuer',
+                to,
+                bodyBoc64: body.toBoc().toString('base64'),
+                valueNano: '500000000',
+                bounce: false
+            })
+        }
+    }
+    try {
+        save(manifest, m)
+        writeFileSync(test, original.slice(0, original.lastIndexOf('}')) + calls.join('\n') + '\n}\n')
+        const result = command(project, ['test'])
+        const build = join(project, '.rattle-tolk/runs/latest/build')
+        const rows = readCase(build, m.cases[0], m).filter((o) => !o.treasury)
+        const deployments = rows.filter((o) => o.raw.inMessage!.init)
+        assert.equal(deployments.length, pair ? 2 : 1)
+        function exit(row: (typeof rows)[number]) {
+            const d = row.raw.description
+            assert(d.type === 'generic' && d.computePhase.type === 'vm')
+            return d.computePhase.exitCode
+        }
+        for (const row of deployments) assert.equal(exit(row), 0)
+        for (const [i, row] of rows.slice(-calls.length).entries()) {
+            assert(row.raw.inMessage!.body.equals(bodies[i % 2]))
+            assert.equal(exit(row), 400)
+            assert(row.pre?.equals(row.post))
+            assert.equal(row.actions.length, 0)
+        }
+        assert.equal(result.traceCheck, 'matched')
+        assert.deepEqual(command(project, play).coverage, result.coverage)
+        return calls.length
+    } finally {
+        writeFileSync(test, original)
+        writeFileSync(manifest, config)
+    }
+}
+
 function check(name: 'register' | 'pair') {
     const project = join(work, name)
     cpSync(join(source, name), project, {
         recursive: true,
         filter: (path) => !path.endsWith('/.rattle-tolk')
     })
+    if (packaged) {
+        const path = join(project, lock)
+        save(path, { ...readLock(path), revision: pin.revision, compiler: pin.compiler })
+    }
     const build = prepareActon(project, join(work, name + '-subject'))
     cpSync(join(source, name + '.subject.tolk.in'), join(build, '../tests/subject.test.tolk'))
     testActon(build)
@@ -187,9 +257,13 @@ function check(name: 'register' | 'pair') {
     assert.equal(report.modelProof, 'proved')
     assert.equal(report.traceCheck, 'matched')
     assert.equal(report.tolkEquivalence, 'not-proved')
+    assert.equal(report.revision, pin.revision)
+    const expected = name === 'pair' ? { steps: 17, transactions: 20 } : { steps: 6, transactions: 8 }
+    assert.deepEqual(report.coverage, { ['public-' + name]: expected })
     probe(project, report, name === 'pair')
     const play = ['replay', '.rattle-tolk/runs/latest/bundle.json', '--case', 'public-' + name]
     assert.equal(command(project, play).observations, report.observations)
+    const malformed = applicationBodies(project, name === 'pair', play)
     const file = join(project, 'contracts', name === 'pair' ? 'Desk.tolk' : 'Register.tolk')
     const text = readFileSync(file, 'utf8')
     const wrong =
@@ -206,6 +280,16 @@ function check(name: 'register' | 'pair') {
     if (name === 'pair') {
         const path = join(project, 'contracts/Totals.tolk')
         const original = readFileSync(path, 'utf8')
+        const bouncing = original.replace('BounceMode.NoBounce', 'BounceMode.Only256BitsOfBody')
+        assert.notEqual(bouncing, original)
+        writeFileSync(path, bouncing)
+        const flags = command(project, ['test'], 4)
+        assert.equal(flags.error.path, '/totals/actions/0/bounce')
+        assert.equal(flags.error.expected, false)
+        assert.equal(flags.error.actual, true)
+        assert.deepEqual(command(project, play, 4).error, flags.error)
+        writeFileSync(path, original)
+        assert.equal(command(project, ['test']).observations, report.observations)
         const silent = original.replace(
             '    createMessage({',
             '    if (m.q == 1) { return; }\n    createMessage({'
@@ -219,12 +303,45 @@ function check(name: 'register' | 'pair') {
         writeFileSync(path, original)
         assert.equal(command(project, ['test']).observations, report.observations)
     }
+    const sensitivity =
+        name === 'pair'
+            ? {
+                  sixthShift: sixthShift(project, command, play),
+                  rejected: proofControls(project, command, report)
+              }
+            : {}
+    const restored = command(project, play)
+    assert.equal(restored.traceCheck, 'matched')
+    assert.equal(restored.observations, report.observations)
     console.log(name, report.coverage, report.observations, bad.error.path)
+    return {
+        ...expected,
+        ...sensitivity,
+        malformed,
+        observations: report.observations,
+        replay: restored.traceCheck,
+        restored: true,
+        mismatches: [
+            bad.error.path,
+            ...(name === 'pair' ? ['/totals/actions/0/bounce', '/totals/actions'] : [])
+        ]
+    }
 }
 
 try {
-    check('register')
-    check('pair')
+    const register = check('register')
+    const pair = check('pair')
+    assert.equal(register.malformed, 2)
+    assert.equal(pair.malformed, 4)
+    assert.deepEqual(pair.rejected, ['ack-message', 'record-priority', 'completion'])
+    save(resolve('accounting-summary.json'), {
+        revision: pin.revision,
+        compiler: pin.compiler,
+        packaged,
+        register,
+        pair,
+        status: 'pass'
+    })
 } finally {
     if (process.env.KEEP_ACCOUNTING_RUNS === '1') console.log('Accounting evidence', work)
     else rmSync(work, { recursive: true, force: true })

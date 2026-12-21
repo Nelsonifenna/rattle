@@ -18,6 +18,7 @@ export RATTLE_TOLK_HOME="$work/install"
 export RATTLE_ARCHIVE="$compiler" TOLK_ARCHIVE="$PWD/candidate/$asset"
 bash tools/tolk/tests/compat/installer.sh
 npm --prefix tools/tolk run acceptance
+(cd tools/tolk && node tests/compat/settlement.ts)
 cp tools/tolk/verification-summary.json candidate/
 cp incoming/{SHA256SUMS,rattle-linux-x86_64.tar.gz} "$work/"
 cp candidate/{SHA256SUMS.tolk,rattle-tolk-linux-x86_64.tar.gz,verification-summary.json} "$work/"

@@ -25,5 +25,8 @@ get fun `test rejection priority for pair`() {
     expect(desk.sendShift(issuer, 0, 2, true, 0)).toHaveFailedTx({ to: desk.address, exitCode: 402 });
     expect(desk.sendShift(issuer, 1, 2, true, 1)).toHaveFailedTx({ to: desk.address, exitCode: 403 });
     expect(desk.sendShift(issuer, 1, 0, true, 0)).toHaveFailedTx({ to: desk.address, exitCode: 403 });
-    expect(desk.sendAny(issuer, beginCell().storeUint(0, 1).endCell())).toHaveFailedTx({ to: desk.address, exitCode: 400 });
+    expect(desk.sendAny(other, beginCell().endCell())).toHaveFailedTx({ to: desk.address, exitCode: 400 });
+    expect(desk.sendAny(other, beginCell().storeUint(0, 1).endCell())).toHaveFailedTx({ to: desk.address, exitCode: 400 });
+    expect(totals.sendAny(other, beginCell().endCell())).toHaveFailedTx({ to: totals.address, exitCode: 400 });
+    expect(totals.sendAny(other, beginCell().storeUint(0, 1).endCell())).toHaveFailedTx({ to: totals.address, exitCode: 400 });
 }
