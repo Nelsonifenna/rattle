@@ -4,6 +4,7 @@
 //! A source build's reachable functions, in WebAssembly binary format.
 
 mod memory;
+mod ranges;
 
 use base::ItemId;
 use cli::arguments::Arguments;
@@ -649,15 +650,23 @@ fn encode<'a>(
     if exported {
         next.entries.push((parameters.len(), buffers));
     }
+    let fits = ranges::fitting(function.body.clone(), &locals.types);
+    let mut operations = 0usize;
     let mut walk = Walk::new(function.body);
     let mut destinations = Vec::new();
     let mut depth = 0usize;
     let mut storage = 0u32;
+    // ponytail: a fact is `low < high` if its flag is set and `low <= high` if not. It holds only
+    // inside the arm of the comparison that gives it and is dropped at every loop. Track bounds
+    // through joins and back edges when more checks matter.
+    let mut tests: Vec<(u32, Operand, Operand, bool)> = Vec::new();
+    let mut ordered: Vec<Option<(Operand, Operand, bool)>> = Vec::new();
     loop {
         let Some(statement) = walk.next() else {
             let Some(frame) = walk.leave() else {
                 break;
             };
+            tests.clear();
             match frame {
                 Frame::Destination => match destinations.pop() {
                     Some(Destination::Block(_, _, incoming)) => merge(
@@ -677,6 +686,12 @@ fn encode<'a>(
                 }
                 Frame::Then(otherwise, entry) => {
                     out.push(0x05);
+                    if let Some(slot) = ordered.last_mut() {
+                        *slot = match *slot {
+                            Some((low, high, strict)) => Some((high, low, !strict)),
+                            None => None,
+                        };
+                    }
                     let yes = std::mem::replace(&mut locals.initialized, entry);
                     walk.enter(otherwise, Frame::Else(yes));
                     continue;
@@ -689,15 +704,43 @@ fn encode<'a>(
                     switch.next_arm(&mut walk, &mut out, selector, &mut depth)?;
                     continue;
                 }
-                Frame::Else(other) | Frame::Default(other) => merge(
-                    &mut locals.initialized,
-                    &other,
-                ),
+                Frame::Else(other) => {
+                    ordered.pop();
+                    merge(&mut locals.initialized, &other);
+                }
+                Frame::Default(other) => merge(&mut locals.initialized, &other),
             }
             out.push(0x0b);
             depth = depth.saturating_sub(1);
             continue;
         };
+        let (assigned, test, straight) = match &statement {
+            Statement::Assign(local, Rvalue::Binary(op, ty, left, right))
+                if matches!(*ty, Ty::Int(IntTy::U32) | Ty::Usize) => (
+                Some(*local),
+                match *op {
+                    BinaryOp::Lt => Some((*left, *right, true)),
+                    BinaryOp::Le => Some((*left, *right, false)),
+                    BinaryOp::Gt => Some((*right, *left, true)),
+                    BinaryOp::Ge => Some((*right, *left, false)),
+                    _ => None,
+                },
+                true,
+            ),
+            Statement::Assign(local, _) | Statement::Bulk(local, ..) | Statement::Call(local, ..) =>
+                (Some(*local), None, true),
+            Statement::Store(..) | Statement::Label(_) => (None, None, true),
+            Statement::WithStorage(local, ..) => (Some(*local), None, false),
+            _ => (None, None, false),
+        };
+        let looping = matches!(&statement, Statement::Loop(_));
+        let mut fitted = false;
+        if let Statement::Assign(_, Rvalue::Binary(op, ty, ..)) = &statement {
+            if ranges::narrow(*ty) && ranges::strict(*op) {
+                fitted = matches!(fits.get(operations), Some(true));
+                operations = operations.saturating_add(1);
+            }
+        }
         match statement {
             Statement::WithStorage(local, ty, body) => {
                 next.memory = true;
@@ -756,6 +799,33 @@ fn encode<'a>(
                 memory::allocate(&mut out, &locals, size, selector)?;
                 locals.assign(&mut out, local)?;
             }
+            Statement::Assign(local, Rvalue::Binary(op, _, left, right)) if fitted => {
+                operand(&mut out, &locals, left)?;
+                operand(&mut out, &locals, right)?;
+                out.push(match op {
+                    BinaryOp::Add(_) => 0x6a,
+                    BinaryOp::Sub(_) => 0x6b,
+                    _ => 0x6c,
+                });
+                locals.assign(&mut out, local)?;
+            }
+            Statement::Assign(local, Rvalue::Binary(BinaryOp::Sub(Mode::Strict), ty, left, right))
+                if matches!(ty, Ty::Int(IntTy::U32) | Ty::Usize)
+                    && (ordered.contains(&Some((right, left, false)))
+                        || ordered.contains(&Some((right, left, true)))) => {
+                operand(&mut out, &locals, left)?;
+                operand(&mut out, &locals, right)?;
+                out.push(0x6b);
+                locals.assign(&mut out, local)?;
+            }
+            Statement::Assign(local, Rvalue::Binary(BinaryOp::Add(Mode::Strict), ty, left, right))
+                if matches!(ty, Ty::Int(IntTy::U32) | Ty::Usize) && below(&ordered, left, right) =>
+                {
+                    operand(&mut out, &locals, left)?;
+                    operand(&mut out, &locals, right)?;
+                    out.push(0x6a);
+                    locals.assign(&mut out, local)?;
+                }
             Statement::Assign(local, value) => {
                 expression(&mut out, value, &types, &locals, scratch)?;
                 locals.assign(&mut out, local)?;
@@ -776,6 +846,15 @@ fn encode<'a>(
                 locals.assign(&mut out, local)?;
             }
             Statement::Cond(condition, yes, no) => {
+                let mut fact = None;
+                if let Operand::Copy(tested) = condition {
+                    for &(local, low, high, strict) in &tests {
+                        if local == tested {
+                            fact = Some((low, high, strict));
+                        }
+                    }
+                }
+                ordered.push(fact);
                 operand(&mut out, &locals, condition)?;
                 out.extend_from_slice(&[0x04, 0x40]);
                 depth = depth.saturating_add(1);
@@ -848,12 +927,59 @@ fn encode<'a>(
             Statement::Call(..) => return Err(String::from("indirect or trait method call")),
             _ => return Err(String::from("unsupported control flow or statement")),
         }
+        if looping {
+            for slot in ordered.iter_mut() {
+                *slot = None;
+            }
+        }
+        if !straight {
+            tests.clear();
+        }
+        if let Some(local) = assigned {
+            let stale = Operand::Copy(local);
+            let mut kept = Vec::new();
+            for &(tested, low, high, strict) in &tests {
+                if tested != local && low != stale && high != stale {
+                    kept.push((tested, low, high, strict));
+                }
+            }
+            tests = kept;
+            for slot in ordered.iter_mut() {
+                if let Some((low, high, _)) = *slot {
+                    if low == stale || high == stale {
+                        *slot = None;
+                    }
+                }
+            }
+            if let Some((low, high, strict)) = test {
+                if low != stale && high != stale {
+                    tests.push((local, low, high, strict));
+                }
+            }
+        }
     }
     if locals.initialized.is_some() {
         return Err(String::from("function can fall through without returning"));
     }
     out.extend_from_slice(&[0, 0x0b]);
     Ok(out)
+}
+
+/// Whether one operand is 1 and the other is below some 32-bit value, so that their sum fits.
+#[never_panics]
+fn below(ordered: &[Option<(Operand, Operand, bool)>], left: Operand, right: Operand) -> bool {
+    let counter = match (left, right) {
+        (value, Operand::Constant(_, 1)) | (Operand::Constant(_, 1), value) => value,
+        _ => return false,
+    };
+    for fact in ordered {
+        if let Some((low, _, true)) = *fact {
+            if low == counter {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 #[never_panics]

@@ -1,0 +1,613 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//! The ranges of a function's 32-bit unsigned locals, which show the strict operations that fit.
+
+use mir::{Arm, BinaryOp, Body, IntTy, List, Mode, Operand, Rvalue, Statement, Ty, Walk};
+
+const MAX: u64 = u32::MAX as u64;
+const UNKNOWN: Range = (0, u64::MAX);
+const ROUNDS: usize = 8;
+
+/// How often a function's loops may be walked again before every further loop gives up its ranges.
+const WALKS: usize = 256;
+
+type Range = (u64, u64);
+
+/// Each local's range, or nothing where control can't reach.
+type State = Option<Vec<Range>>;
+
+/// What a local was just computed from, without wrapping.
+#[derive(Clone, Copy)]
+enum Origin {
+    Same(Operand),
+    Sum(Operand, Operand),
+    Product(Operand, Operand),
+}
+
+#[derive(Drop)]
+enum Frame<'a> {
+    Then(Body<'a>, State),
+    Else(State),
+    Case(List<'a, Arm<'a>>, Body<'a>, State, State),
+    Default(State),
+    Block,
+    /// The loop's body, the state at its top, its first operation and the rounds so far.
+    Loop(Body<'a>, State, usize, usize),
+    Storage,
+}
+
+#[derive(Drop)]
+enum Destination {
+    Block(State),
+    Loop(State),
+}
+
+#[never_panics]
+pub(super) fn narrow(ty: Ty) -> bool {
+    matches!(ty, Ty::Int(IntTy::U32) | Ty::Usize)
+}
+
+#[never_panics]
+pub(super) fn strict(op: BinaryOp) -> bool {
+    matches!(op, BinaryOp::Add(Mode::Strict) | BinaryOp::Sub(Mode::Strict) | BinaryOp::Mul(Mode::Strict))
+}
+
+#[never_panics]
+fn range(state: &[Range], value: Operand) -> Range {
+    match value {
+        Operand::Copy(local) => match state.get(local as usize) {
+            Some(&found) => found,
+            None => UNKNOWN,
+        },
+        Operand::Constant(_, bits) => (bits, bits),
+        Operand::WideConstant(..) => UNKNOWN,
+    }
+}
+
+/// The least number of the form `2^k - 1` that is at least the bound.
+#[never_panics]
+fn mask(bound: u64) -> u64 {
+    let mut all = 0u64;
+    while all < bound {
+        all = all.saturating_mul(2).saturating_add(1);
+    }
+    all
+}
+
+/// The greatest number up to 65536 whose square is at most this.
+#[never_panics]
+fn root(square: u64) -> u64 {
+    let mut low = 0u64;
+    let mut high = 65536u64;
+    while low < high {
+        let middle = low.saturating_add(high).saturating_add(1) / 2;
+        if middle.saturating_mul(middle) <= square {
+            low = middle;
+        } else {
+            high = middle.saturating_sub(1);
+        }
+    }
+    low
+}
+
+/// The range of a 32-bit unsigned operation that didn't trap, and whether it can't overflow.
+#[never_panics]
+fn binary(op: BinaryOp, a: Range, b: Range, amount: Option<u64>) -> (Range, bool) {
+    match op {
+        BinaryOp::Add(mode) => {
+            let high = a.1.saturating_add(b.1);
+            if high <= MAX {
+                ((a.0.saturating_add(b.0), high), true)
+            } else if matches!(mode, Mode::Strict) {
+                ((a.0.saturating_add(b.0).min(MAX), MAX), false)
+            } else {
+                ((0, MAX), false)
+            }
+        }
+        BinaryOp::Sub(mode) => {
+            if a.0 >= b.1 {
+                ((a.0.saturating_sub(b.1), a.1.saturating_sub(b.0)), true)
+            } else if matches!(mode, Mode::Strict) {
+                ((0, a.1.saturating_sub(b.0)), false)
+            } else {
+                ((0, MAX), false)
+            }
+        }
+        BinaryOp::Mul(mode) => {
+            let high = a.1.saturating_mul(b.1);
+            if high <= MAX {
+                ((a.0.saturating_mul(b.0), high), true)
+            } else if matches!(mode, Mode::Strict) {
+                ((a.0.saturating_mul(b.0).min(MAX), MAX), false)
+            } else {
+                ((0, MAX), false)
+            }
+        }
+        BinaryOp::Div(Mode::Strict) => {
+            let high = match a.1.checked_div(b.0) {
+                Some(quotient) => quotient,
+                None => a.1,
+            };
+            let low = match a.0.checked_div(b.1) {
+                Some(quotient) => quotient,
+                None => 0,
+            };
+            ((low, high), false)
+        }
+        BinaryOp::Rem(Mode::Strict) => ((0, a.1.min(b.1.saturating_sub(1))), false),
+        BinaryOp::BitAnd => ((0, a.1.min(b.1)), false),
+        BinaryOp::BitOr | BinaryOp::BitXor => ((0, mask(a.1.max(b.1)).min(MAX)), false),
+        BinaryOp::Shr(Mode::Strict) => match amount {
+            Some(bits) if bits < 32 => ((a.0 >> (bits as u32), a.1 >> (bits as u32)), false),
+            _ => ((0, a.1), false),
+        },
+        _ => ((0, MAX), false),
+    }
+}
+
+#[never_panics]
+fn join(into: &mut State, other: &State) {
+    let Some(theirs) = other else {
+        return;
+    };
+    match into {
+        None => *into = Some(theirs.clone()),
+        Some(ours) => {
+            for (mine, &(low, high)) in ours.iter_mut().zip(theirs.iter()) {
+                mine.0 = mine.0.min(low);
+                mine.1 = mine.1.max(high);
+            }
+        }
+    }
+}
+
+#[never_panics]
+fn same(one: &State, other: &State) -> bool {
+    match (one, other) {
+        (None, None) => true,
+        (Some(left), Some(right)) => {
+            if left.len() != right.len() {
+                return false;
+            }
+            for (&a, &b) in left.iter().zip(right.iter()) {
+                if a.0 != b.0 || a.1 != b.1 {
+                    return false;
+                }
+            }
+            true
+        }
+        _ => false,
+    }
+}
+
+/// Lowers an operand's upper bound, and those of the operands that it was just computed from.
+/// Gives false if no value is left.
+#[never_panics]
+fn lower(state: &mut Vec<Range>, origins: &[(u32, Origin)], value: Operand, bound: u64) -> bool {
+    let mut work = vec![(value, bound)];
+    let mut steps = 0usize;
+    while let Some((value, bound)) = work.pop() {
+        steps = steps.saturating_add(1);
+        let local = match value {
+            Operand::Copy(local) => local,
+            Operand::Constant(_, bits) => {
+                if bits > bound {
+                    return false;
+                }
+                continue;
+            }
+            Operand::WideConstant(..) => continue,
+        };
+        let Some(slot) = state.get_mut(local as usize) else {
+            continue;
+        };
+        if bound >= slot.1 {
+            continue;
+        }
+        if bound < slot.0 {
+            return false;
+        }
+        slot.1 = bound;
+        if steps > 16 {
+            continue;
+        }
+        for &(target, origin) in origins {
+            if target != local {
+                continue;
+            }
+            match origin {
+                Origin::Same(from) => work.push((from, bound)),
+                Origin::Sum(left, right) => {
+                    let least = range(state, right).0;
+                    work.push((left, bound.saturating_sub(least)));
+                    let least = range(state, left).0;
+                    work.push((right, bound.saturating_sub(least)));
+                }
+                Origin::Product(left, right) => {
+                    if left == right {
+                        work.push((left, root(bound)));
+                    } else {
+                        if let Some(most) = bound.checked_div(range(state, right).0) {
+                            work.push((left, most));
+                        }
+                        if let Some(most) = bound.checked_div(range(state, left).0) {
+                            work.push((right, most));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    true
+}
+
+/// Raises an operand's lower bound. Gives false if no value is left.
+#[never_panics]
+fn raise(state: &mut Vec<Range>, value: Operand, bound: u64) -> bool {
+    match value {
+        Operand::Copy(local) => {
+            let Some(slot) = state.get_mut(local as usize) else {
+                return true;
+            };
+            if bound > slot.1 {
+                return false;
+            }
+            if bound > slot.0 {
+                slot.0 = bound;
+            }
+            true
+        }
+        Operand::Constant(_, bits) => bits >= bound,
+        Operand::WideConstant(..) => true,
+    }
+}
+
+/// The state in which a condition came out this way.
+#[never_panics]
+fn decide(
+    state: &State,
+    tests: &[(u32, BinaryOp, Operand, Operand)],
+    origins: &[(u32, Origin)],
+    condition: Operand,
+    outcome: bool,
+) -> State {
+    let Some(ranges) = state else {
+        return None;
+    };
+    let mut ranges = ranges.clone();
+    let Operand::Copy(tested) = condition else {
+        return Some(ranges);
+    };
+    for &(target, op, left, right) in tests {
+        if target != tested {
+            continue;
+        }
+        let mut orders = Vec::new();
+        match (op, outcome) {
+            (BinaryOp::Lt, true) | (BinaryOp::Ge, false) => orders.push((left, right, 1u64)),
+            (BinaryOp::Le, true) | (BinaryOp::Gt, false) => orders.push((left, right, 0u64)),
+            (BinaryOp::Gt, true) | (BinaryOp::Le, false) => orders.push((right, left, 1u64)),
+            (BinaryOp::Ge, true) | (BinaryOp::Lt, false) => orders.push((right, left, 0u64)),
+            (BinaryOp::Eq, true) | (BinaryOp::Ne, false) => {
+                orders.push((left, right, 0u64));
+                orders.push((right, left, 0u64));
+            }
+            _ => {}
+        }
+        for (low, high, gap) in orders {
+            let above = range(&ranges, high).1;
+            if above < gap {
+                return None;
+            }
+            if !lower(&mut ranges, origins, low, above.saturating_sub(gap)) {
+                return None;
+            }
+            let below = range(&ranges, low).0;
+            if !raise(&mut ranges, high, below.saturating_add(gap)) {
+                return None;
+            }
+        }
+    }
+    Some(ranges)
+}
+
+#[never_panics]
+fn mentions(value: Operand, local: u32) -> bool {
+    matches!(value, Operand::Copy(found) if found == local)
+}
+
+/// Drops what was known of a local's old value.
+#[never_panics]
+fn forget(
+    tests: &mut Vec<(u32, BinaryOp, Operand, Operand)>,
+    origins: &mut Vec<(u32, Origin)>,
+    local: u32,
+) {
+    let mut kept = Vec::new();
+    for &(target, op, left, right) in tests.iter() {
+        if target != local && !mentions(left, local) && !mentions(right, local) {
+            kept.push((target, op, left, right));
+        }
+    }
+    *tests = kept;
+    let mut kept = Vec::new();
+    for &(target, origin) in origins.iter() {
+        let stale = match origin {
+            Origin::Same(from) => mentions(from, local),
+            Origin::Sum(left, right) | Origin::Product(left, right) => {
+                mentions(left, local) || mentions(right, local)
+            }
+        };
+        if target != local && !stale {
+            kept.push((target, origin));
+        }
+    }
+    *origins = kept;
+}
+
+/// For each strict addition, subtraction and multiplication of 32-bit unsigned numbers, in the
+/// order of the statements, whether its result always fits.
+#[never_panics]
+pub(super) fn fitting<'a>(body: Body<'a>, types: &[Ty]) -> Vec<bool> {
+    let mut tops = Vec::new();
+    for &ty in types {
+        tops.push(if narrow(ty) { (0, MAX) } else { UNKNOWN });
+    }
+    let mut state: State = Some(tops.clone());
+    let mut fits: Vec<bool> = Vec::new();
+    let mut count = 0usize;
+    let mut tests: Vec<(u32, BinaryOp, Operand, Operand)> = Vec::new();
+    let mut origins: Vec<(u32, Origin)> = Vec::new();
+    let mut destinations: Vec<Destination> = Vec::new();
+    let mut walks = 0usize;
+    let mut walk = Walk::new(body);
+    loop {
+        let Some(statement) = walk.next() else {
+            let Some(frame) = walk.leave() else {
+                break;
+            };
+            tests.clear();
+            origins.clear();
+            match frame {
+                Frame::Then(otherwise, entry) => {
+                    let yes = std::mem::replace(&mut state, entry);
+                    walk.enter(otherwise, Frame::Else(yes));
+                }
+                Frame::Else(other) | Frame::Default(other) => join(&mut state, &other),
+                Frame::Case(mut arms, otherwise, entry, mut joined) => {
+                    join(&mut joined, &state);
+                    state = entry.clone();
+                    match arms.next() {
+                        Some(arm) => {
+                            walk.enter(arm.body, Frame::Case(arms, otherwise, entry, joined))
+                        }
+                        None => walk.enter(otherwise, Frame::Default(joined)),
+                    }
+                }
+                Frame::Block => {
+                    if let Some(Destination::Block(incoming)) = destinations.pop() {
+                        join(&mut state, &incoming);
+                    }
+                }
+                Frame::Loop(body, head, first, rounds) => {
+                    let mut back = match destinations.pop() {
+                        Some(Destination::Loop(back)) => back,
+                        _ => None,
+                    };
+                    join(&mut back, &state);
+                    let mut next = head.clone();
+                    join(&mut next, &back);
+                    if same(&next, &head) {
+                        state = None;
+                        continue;
+                    }
+                    walks = walks.saturating_add(1);
+                    if rounds >= ROUNDS || walks >= WALKS {
+                        next = Some(tops.clone());
+                    } else if rounds >= 2 {
+                        if let (Some(wider), Some(old)) = (&mut next, &head) {
+                            for ((new, &before), &top) in wider
+                                .iter_mut()
+                                .zip(old.iter())
+                                .zip(tops.iter())
+                            {
+                                if new.0 < before.0 {
+                                    new.0 = top.0;
+                                }
+                                if new.1 > before.1 {
+                                    new.1 = top.1;
+                                }
+                            }
+                        }
+                    }
+                    count = first;
+                    destinations.push(Destination::Loop(None));
+                    state = next.clone();
+                    walk.enter(
+                        body.clone(),
+                        Frame::Loop(body, next, first, rounds.saturating_add(1)),
+                    );
+                }
+                Frame::Storage => {}
+            }
+            continue;
+        };
+        match statement {
+            Statement::Assign(local, value) => {
+                let mut result = UNKNOWN;
+                let mut test = None;
+                let mut origin = None;
+                match value {
+                    Rvalue::Operand(from) => {
+                        if let Some(ranges) = &state {
+                            result = range(ranges, from);
+                        }
+                        origin = Some(Origin::Same(from));
+                    }
+                    Rvalue::Binary(op, ty, left, right) if narrow(ty) => {
+                        if matches!(
+                            op,
+                            BinaryOp::Lt
+                                | BinaryOp::Le
+                                | BinaryOp::Gt
+                                | BinaryOp::Ge
+                                | BinaryOp::Eq
+                                | BinaryOp::Ne
+                        ) {
+                            test = Some((op, left, right));
+                        } else {
+                            let mut fit = false;
+                            if let Some(ranges) = &state {
+                                let amount = match right {
+                                    Operand::Constant(_, bits) => Some(bits),
+                                    _ => None,
+                                };
+                                let (found, fitted) = binary(
+                                    op,
+                                    range(ranges, left),
+                                    range(ranges, right),
+                                    amount,
+                                );
+                                result = found;
+                                fit = fitted;
+                            }
+                            if strict(op) {
+                                while fits.len() <= count {
+                                    fits.push(false);
+                                }
+                                if state.is_some() {
+                                    if let Some(slot) = fits.get_mut(count) {
+                                        *slot = fit;
+                                    }
+                                }
+                                count = count.saturating_add(1);
+                                origin = match op {
+                                    BinaryOp::Add(_) => Some(Origin::Sum(left, right)),
+                                    BinaryOp::Mul(_) => Some(Origin::Product(left, right)),
+                                    _ => None,
+                                };
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+                forget(&mut tests, &mut origins, local);
+                let top = match tops.get(local as usize) {
+                    Some(&top) => top,
+                    None => UNKNOWN,
+                };
+                if top.1 != MAX {
+                    result = top;
+                    origin = None;
+                }
+                if let Some(ranges) = &mut state {
+                    if let Some(slot) = ranges.get_mut(local as usize) {
+                        *slot = (result.0.min(top.1), result.1.min(top.1));
+                    }
+                }
+                if let Some((op, left, right)) = test {
+                    if !mentions(left, local) && !mentions(right, local) {
+                        tests.push((local, op, left, right));
+                    }
+                }
+                if let Some(origin) = origin {
+                    let cyclic = match origin {
+                        Origin::Same(from) => mentions(from, local),
+                        Origin::Sum(left, right) | Origin::Product(left, right) => {
+                            mentions(left, local) || mentions(right, local)
+                        }
+                    };
+                    if !cyclic {
+                        origins.push((local, origin));
+                    }
+                }
+            }
+            Statement::Call(local, ..) | Statement::Bulk(local, ..) => {
+                forget(&mut tests, &mut origins, local);
+                if let Some(ranges) = &mut state {
+                    if let (Some(slot), Some(&top)) = (
+                        ranges.get_mut(local as usize),
+                        tops.get(local as usize),
+                    ) {
+                        *slot = top;
+                    }
+                }
+            }
+            Statement::Store(..) | Statement::Label(_) => {}
+            Statement::WithStorage(local, _, body) => {
+                tests.clear();
+                origins.clear();
+                if let Some(ranges) = &mut state {
+                    if let (Some(slot), Some(&top)) = (
+                        ranges.get_mut(local as usize),
+                        tops.get(local as usize),
+                    ) {
+                        *slot = top;
+                    }
+                }
+                walk.enter(body, Frame::Storage);
+            }
+            Statement::Cond(condition, yes, no) => {
+                let otherwise = decide(&state, &tests, &origins, condition, false);
+                state = decide(&state, &tests, &origins, condition, true);
+                tests.clear();
+                origins.clear();
+                walk.enter(yes, Frame::Then(no, otherwise));
+            }
+            Statement::Switch(_, mut arms, otherwise) => {
+                tests.clear();
+                origins.clear();
+                match arms.next() {
+                    Some(arm) => {
+                        let entry = state.clone();
+                        walk.enter(arm.body, Frame::Case(arms, otherwise, entry, None));
+                    }
+                    None => walk.enter(otherwise, Frame::Default(None)),
+                }
+            }
+            Statement::Block(body) => {
+                tests.clear();
+                origins.clear();
+                destinations.push(Destination::Block(None));
+                walk.enter(body, Frame::Block);
+            }
+            Statement::Loop(body) => {
+                tests.clear();
+                origins.clear();
+                destinations.push(Destination::Loop(None));
+                let head = state.clone();
+                walk.enter(body.clone(), Frame::Loop(body, head, count, 0));
+            }
+            Statement::Exit(n) => {
+                tests.clear();
+                origins.clear();
+                if let Some(index) = destinations
+                    .len()
+                    .checked_sub((n as usize).saturating_add(1))
+                {
+                    match destinations.get_mut(index) {
+                        Some(Destination::Block(incoming)) | Some(Destination::Loop(incoming)) => {
+                            join(incoming, &state)
+                        }
+                        None => {}
+                    }
+                }
+                state = None;
+            }
+            Statement::Return(_) | Statement::Abort(_) | Statement::Unreachable => {
+                tests.clear();
+                origins.clear();
+                state = None;
+            }
+            _ => {
+                tests.clear();
+                origins.clear();
+                if state.is_some() {
+                    state = Some(tops.clone());
+                }
+            }
+        }
+    }
+    fits
+}
