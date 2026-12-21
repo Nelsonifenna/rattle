@@ -123,6 +123,18 @@ pub const fn labeled(mut n: u32) -> u32 {
 const OUTER: u32 = labeled(1);
 pub fn interpreted() -> u32 { OUTER }
 pub fn nested_unsupported(x: u32) -> u32 { if x != 0 { unsupported(x) } else { 0 } }
+pub fn distance(a: u32, b: u32) -> u32 { if a < b { b - a } else { a - b } }
+pub fn backward(a: u32, b: u32) -> u32 { if a < b { a - b } else { b - a } }
+pub fn restated(mut a: u32, b: u32) -> u32 {
+    if a < b { a = b + 1; b - a } else { 0 }
+}
+pub fn repeated(mut a: u32, b: u32) -> u32 {
+    if b <= a {
+        let mut n = 0;
+        while n < 2 { a = a - b; n += 1; }
+    }
+    a
+}
 `);
 
     function build(names, failure, threads = 4) {
@@ -192,6 +204,23 @@ pub fn nested_unsupported(x: u32) -> u32 { if x != 0 { unsupported(x) } else { 0
     assert.throws(() => quotient(-0x80000000, -1), WebAssembly.RuntimeError);
     assert.throws(() => quotient(1, 0), WebAssembly.RuntimeError);
     assert.throws(() => unsigned_quotient(1, 0), WebAssembly.RuntimeError);
+    const { distance } = build(["distance"]);
+    const unchecked = readFileSync(output).length;
+    assert.equal(distance(3, 10), 7);
+    assert.equal(distance(10, 3), 7);
+    assert.equal(distance(0, 0xffffffff) >>> 0, 0xffffffff);
+    assert.equal(distance(0xffffffff, 0) >>> 0, 0xffffffff);
+    const { backward } = build(["backward"]);
+    assert(unchecked < readFileSync(output).length);
+    assert.equal(backward(5, 5), 0);
+    assert.throws(() => backward(3, 10), WebAssembly.RuntimeError);
+    assert.throws(() => backward(10, 3), WebAssembly.RuntimeError);
+    const { restated, repeated } = build(["restated", "repeated"]);
+    assert.equal(restated(9, 4), 0);
+    assert.throws(() => restated(3, 10), WebAssembly.RuntimeError);
+    assert.equal(repeated(8, 3), 2);
+    assert.equal(repeated(1, 3), 1);
+    assert.throws(() => repeated(5, 3), WebAssembly.RuntimeError);
     const names = [
         "choose", "order", "countdown", "route", "classify", "nested",
         "guarded", "joined", "labeled", "interpreted",
