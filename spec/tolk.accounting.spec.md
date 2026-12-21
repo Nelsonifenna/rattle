@@ -1,10 +1,10 @@
 # Blind checks for accounting across Tolk contracts
 
-**Proposed experiment · 21 December 2026 · BLOCKED pending independent assignments**
+Proposed experiment · 21 December 2026 · `BLOCKED` pending independent assignments
 
 The [EVAA port and snapshot check](tolk.spec.md#evaa) use the upstream contracts and public inputs
 
-The Register, Desk and Totals designs below isolate the rollback rule for an independent experiment. They have their own message formats and acceptance gates
+Register, Desk and Totals isolate the rollback rule in an independent experiment with its own message formats and acceptance criteria
 
 This addendum to the [Tolk specification](tolk.spec.md) defines two experiments on one small accounting problem
 
@@ -18,7 +18,7 @@ Run both tracks on a single contract and on a system, with separate results for 
 
 Prioritize A2 if only one experiment can run, since a local balance check cannot establish what happens after a remote refusal
 
-Record the evaluated revision before each run. Keep this experiment separate from release publication
+Record the evaluated revision before each run and keep this experiment separate from release publication
 
 The public example calibrates the test design and must never count as a blind result
 
@@ -30,7 +30,7 @@ The public example calibrates the test design and must never count as a blind re
 
 The [incident account](https://t.me/evaatg/212) raises two questions about rollback and reconciliation after a rejected update
 
-A failed operation must restore the exact position. A completed exchange must leave the two books consistent
+A failed operation must restore the exact position and a completed exchange must leave the two books consistent
 
 A net sum alone misses both components growing together, while a correct aggregate can hide an entry posted to the wrong account
 
@@ -67,9 +67,7 @@ Record prior source access as an informed review, exclude it from the blind coho
 
 ### B · Specification first
 
-A public example of the initial request follows
-
-> Keep two balances that can cross zero, show separate totals for each sign, and leave the balances intact if the shared book refuses a change
+In the public example, the user requests two balances that can cross zero, separate totals for each sign and unchanged balances when the shared book refuses a change
 
 1. Record the answers needed for units, bounds, authorization, order, rejection, retry, completion and concurrency, resolving ambiguity with the requester before any hidden grading
 2. Write the AnTT relation first and review its meaning against the approved request before starting the Rattle function
@@ -110,9 +108,9 @@ fits(T, old, new)  ≡  old ≤ T  ∧  T + new ≤ K + old
 next + old        =  T + new
 ```
 
-The equality describes an accepted update only, subtraction on truncated naturals must never make an invalid update valid
+Apply the equality only to accepted updates so truncated subtraction cannot make an invalid update valid
 
-**Two useful distinctions**
+### Net balance and shared limits
 
 With `K = 3`, the books `(P,N) = (2,1)` and `(1,0)` have the same net amount, yet only the former represents slots `+2` and `−1`
 
@@ -318,11 +316,11 @@ The controller is independent of every evaluated author, tool developer and subj
 
 Never give this addendum, the incident narrative, public answers or the grading kit as an assignment prompt
 
-A declarative interface may include the complete required behavior, it must omit constructive proof terms, executable reference functions, solved examples and implementation commentary
+A declarative interface may include the complete required behavior but must omit constructive proof terms, executable reference functions, solved examples and implementation commentary
 
 ### Mandatory isolation
 
-1. **Before handoff** the controller privately prepares fresh assignments and an independent oracle from the resolved rules, commits to a versioned generator, policy, environment, seed, ordered case inventory, fault map, expected outcomes, first-divergence rules, thresholds and rerun budget
+1. Before handoff, the controller prepares private assignments and an independent oracle from the resolved rules and commits to a versioned generator, policy, environment, seed, ordered case inventory, fault map, expected outcomes, first-divergence rules, thresholds and rerun budget
 2. Use a fresh secret 32-byte salt and a commitment `SHA256("BLIND1" || salt || u64be(len(I)) || I)`, where `I` is the canonical UTF-8 inventory of relative paths, lengths and SHA-256 digests sorted by UTF-8 path bytes, using the [parent JSON rules](tolk.spec.md#traces), timestamp the digest with an independent reviewer, seal the contents outside all candidate systems
 3. Allocate separate identities and fresh sessions without shared memory, prior conversations, retrieval, network, remote tools, mounted repositories, hidden branches, Git history, caches, shell history, telemetry, build logs, tokens or evaluator access
 4. Export only reviewed regular files by exact name and digest, verify the mounted inventory, use a read-only offline dependency image and a new disposable workspace for each role and assignment

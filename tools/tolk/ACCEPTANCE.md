@@ -2,7 +2,7 @@
 
 Run the [local suite](tests/acceptance.ts) on Linux x86-64 with AVX2, Node.js 24, Acton 1.2.1, Tolk 1.5.0 and Bazel 9.3.1
 
-The reference compiler and sources come from [1.0.0-alpha.0](https://github.com/ever-guild/rattle/releases/tag/1.0.0-alpha.0) at `a5c84c96fff6722989846b0dcffe656132887cf6`
+The reference compiler and sources come from [1.0.0-alpha.1](https://github.com/ever-guild/rattle/releases/tag/1.0.0-alpha.1) at [`669308c93`](https://github.com/ever-guild/rattle/commit/669308c93895f194ade562d7de490e4549706eea)
 
 The [release workflow](../../.github/workflows/release.yml) has a separate gate for the actual candidate
 
@@ -20,11 +20,27 @@ The [release workflow](../../.github/workflows/release.yml) has a separate gate 
 | T17 | PASS | Independent runs and cached model execution agreed on normalized observations, a body edit changed the code hash and a width edit showed the changed field and a [reviewed rename](tests/compat/regenerate.ts) required a new executable |
 | T18 | PASS | [Toggle](tests/compat/toggle/) matched one application step and three transactions including setup, keeping the old flag failed the proof and restoration passed |
 | T19 | PASS | Missing and killed processes, missing evidence and resource limits gave inconclusive diagnostics |
-| T20 | BLOCKED | The maintainer retained Latest for experimental releases and exact tags for stable selection, the untagged build on main still needs a cold run on the merged commit |
+| T20 | BLOCKED | Run the untagged [build](../../.github/workflows/release.yml) from cold caches on the merged commit in `main` |
 
 The local suite writes `verification-summary.json`, with status `experimental` and T20 listed under `skipped`
 
 The [release job](../../.github/scripts/tolk-package.sh) checks the selected compiler archive, installs the packaged CLI and requires the complete report before publication
+
+## EVAA positions
+
+The [reference check](research/evaa/reference/check.sh) compiles the original FunC sources and the ports of Master, User and Blank
+
+Both builds passed the workchain, principal, pool and rounding checks with the same local inputs
+
+The [driver test](tests/acceptance.ts) observed two application messages in seven transactions
+
+The net-only control returned `4` at `/audit/consistent` in the run and replay, expected `false` and actual `true`
+
+The original comparison matched again after restoration
+
+This result covers the [reconciliation rule](research/evaa/verification/model/specs/Lib.antt) and the two public snapshots
+
+The [blind accounting study](../../spec/tolk.accounting.spec.md) has no eligible runs yet
 
 ## Checked scope
 
@@ -56,3 +72,76 @@ Use `measurements` for stage durations and the driver RSS high-water mark at eac
 The [release decision](../../spec/tolk.spec.md#release-decision) requires a cold run on main with both archives, matching revisions and all twenty cases
 
 Publishing requires a separate release dispatch
+
+## Run the driver from a checkout
+
+Use this setup to test changes to the driver
+
+For the EVAA demo use the [release installer](README.md#install-the-release)
+
+Use the [demo prerequisites](README.md#install-the-release) plus npm, curl and GNU tar
+
+From a trusted checkout at the repository root, install the driver dependencies and use the prebuilt [reference compiler](https://github.com/ever-guild/rattle/releases/tag/1.0.0-alpha.1)
+
+```bash
+set -euo pipefail
+prefix=$(mktemp -d)
+bash docs/install --tag 1.0.0-alpha.1 --prefix "$prefix"
+export RATTLE_SOURCE="$prefix/share/rattle/1.0.0-alpha.1/source"
+cd tools/tolk
+npm ci --ignore-scripts --no-audit --no-fund
+ln -s "$PWD/src/cli.ts" "$prefix/bin/rattle-tolk"
+export PATH="$prefix/bin:$PATH"
+```
+
+Continue with [Check EVAA positions](README.md#check-evaa-positions) in the same shell
+
+Run one proof at a time per compiler revision
+
+If you see `BAZEL_BUSY`, wait for the other build to finish and retry, keeping the lock file in place
+
+## Reproduce the storage defect
+
+Use Linux x86-64, Bash, jq, xmllint, Git, Node.js 24 with npm and the Linux x86-64 binary from [Acton 1.2.1](https://github.com/ton-blockchain/acton/releases/tag/v1.2.1) on PATH
+
+The [standalone pilot](../../spec/tolk.spec.md#pilot) includes the Acton archive checksum and extraction commands
+
+From the repository root run
+
+```bash
+cd tools/tolk
+npm ci --ignore-scripts --no-audit --no-fund
+npm test
+```
+
+[The test runner](tests/check.sh) compares the example sources with the specification, verifies the Acton executable against [the baseline](fixtures/baseline.json) and creates isolated temporary copies with generated wrappers
+
+[The inspector](tests/inspect.cjs) checks the build artifacts, account hashes, action lists, compute exit codes and the stored Counter fields using [the locked decoder](package-lock.json)
+
+| Case | Expected result |
+|---|---|
+| [Single](examples/single/) | Accept request 1, reject its duplicate with 402 and reproduce the four [wire vectors](../../spec/tolk.spec.md#counter-wire-fixture-for-pr-02) |
+| [Pair](examples/pair/) | All three baseline tests pass, including successful forwarding and an overflow bounce, with 15 transactions including setup |
+| Mutated pair | The Counter ABI stays identical and all three tests pass, while the first accepted request stores `last=2` and the getter still returns `7` |
+| [Consecutive IDs](fixtures/consecutive.tolk) | Only the mutated Counter rejects the first submission of request 2 with exit 402 |
+
+The fixed vectors encode observations for this fixture only, the driver gets predictions from the checked executable before comparing the observed post-state
+
+## Check the freshness rule
+
+Use the same directory, Linux x86-64 with AVX2, Bash, GCC, curl, GNU tar, sha256sum and [Bazel](fixtures/.bazelversion) on PATH as `bazel`
+
+The [guard runner](tests/guard.sh) reads [the pinned source revision](https://github.com/ever-guild/rattle/tree/a5c84c96fff6722989846b0dcffe656132887cf6) from local Git history and verifies the archive checksum and embedded revision
+
+Fetch [the baseline tag](https://github.com/ever-guild/rattle/releases/tag/1.0.0-alpha.0) if the checkout lacks the source commit
+
+```bash
+git fetch origin tag 1.0.0-alpha.0
+npm run test:guard
+```
+
+Set `RATTLE_ARCHIVE` to an existing compiler archive to skip the download, initial Bazel dependencies may still require network access
+
+A successful run checks the original implementation, inverts the return values in a temporary copy, requires rejection at `fresh-ensures-as-written` and checks the restored implementation again
+
+The runner removes its workspace on success and prints the workspace path for diagnosis on failure

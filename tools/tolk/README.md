@@ -1,94 +1,105 @@
 # Check Tolk contracts with Rattle
 
-The [pair example](examples/pair/) shows how a Counter can return the right value while storing the wrong request ID
+`rattle-tolk` runs your Acton tests and compares the contract’s storage and outgoing messages with a checked Rattle model after each application message
 
-All three Acton tests pass after changing `s.last = a.q` to `s.last = a.q + 1`
+## Two books show the same net amount
 
-The [driver](src/cli.ts) compares application state after every message and reports the first write to `/c/last`, with `1` expected and `2` stored
+The [EVAA User contracts](research/evaa/contracts/user.tolk) report 254 units supplied and 1 borrowed
 
-## Run the pair from source
+The [pool](research/evaa/contracts/master.tolk) reports 255 supplied and 2 borrowed in a deliberately inconsistent snapshot
 
-Use Linux x86-64 with AVX2, Node.js 24, Acton 1.2.1, Bazel 9.3.1, GNU time, flock, GCC, Git, Bash, jq and Python 3
+| Source | Supplied | Borrowed | Net |
+|---|---:|---:|---:|
+| User positions | 254 | 1 | 253 |
+| Pool snapshot | 255 | 2 | 253 |
 
-Use a trusted checkout and reviewed model files, builds and tests run local code
+A net check accepts both, but the [reconciliation rule](research/evaa/verification/model/specs/Lib.antt) requires each component to agree
 
-From the repository root install the dependencies and prepare a private copy of the [reference compiler](https://github.com/ever-guild/rattle/releases/tag/1.0.0-alpha.0)
+[Run the example](#check-evaa-positions) or [check your own contract](#change-an-existing-project)
+
+## Install the release
+
+On Linux x86-64 with AVX2, install Git, curl, jq, GNU tar and [GitHub CLI](https://cli.github.com/), then sign in with `gh auth login`
 
 ```bash
-set -euo pipefail
-export RATTLE_SOURCE=$(mktemp -d)
-git archive a5c84c96fff6722989846b0dcffe656132887cf6 | tar -xf - -C "$RATTLE_SOURCE"
-mkdir -p "$RATTLE_SOURCE/rattle/build"
-curl -fsSL https://github.com/ever-guild/rattle/releases/download/1.0.0-alpha.0/rattle-linux-x86_64.tar.gz -o "$RATTLE_SOURCE/compiler.tgz"
-echo "c55c445ee580b55338c522e347ae7a381e5dfd47c84de68c897e65f52ab7f265  $RATTLE_SOURCE/compiler.tgz" | sha256sum --check
-tar -xzf "$RATTLE_SOURCE/compiler.tgz" -C "$RATTLE_SOURCE/rattle/build"
-cd tools/tolk
-npm ci --ignore-scripts --no-audit --no-fund
-export PATH="$PWD/bin:$PATH"
-rattle-tolk doctor
-project=$(mktemp -d)
-rattle-tolk new "$project/wallet lab" --template pair
-cd "$project/wallet lab"
+curl -fsSL https://ever-guild.github.io/rattle/install | bash
+```
+
+Add `$HOME/.local/bin` to PATH if needed
+
+The [installer](https://ever-guild.github.io/rattle/install) checks signatures, checksums and the verification report before installing the prebuilt compiler and driver together
+
+The driver finds its libraries next to the installed release
+
+[Latest](https://github.com/ever-guild/rattle/releases/latest) may be experimental
+
+To pin `1.0.0-alpha.2` after publication, append `-s -- --tag 1.0.0-alpha.2` to the command above
+
+[Alpha.0](https://github.com/ever-guild/rattle/releases/tag/1.0.0-alpha.0) and [alpha.1](https://github.com/ever-guild/rattle/releases/tag/1.0.0-alpha.1) ship the compiler alone
+
+For a live check, put Node.js 24, [Acton 1.2.1](https://github.com/ton-blockchain/acton/releases/tag/v1.2.1), Bazel 9.3.1, GCC, GNU time and flock on PATH
+
+## Check EVAA positions
+
+From a directory where `evaa-lab` does not exist
+
+```bash
+rattle-tolk new evaa-lab --template evaa
+cd evaa-lab
 rattle-tolk check --json
-rattle-tolk replay .rattle-tolk/runs/latest/bundle.json --case relay-bounce
+rattle-tolk replay .rattle-tolk/runs/latest/bundle.json --case positions --json
 ```
 
-The first proof checks the standard library, subsequent projects share a private Bazel workspace under `~/.cache/rattle-tolk/<revision>`
+The first run also checks the standard library and may take several minutes
 
-Run one proof at a time per compiler revision
+Acton reads two User positions and two pool snapshots from the Tolk ports in a local TVM
 
-If you see `BAZEL_BUSY`, wait for the other build to exit and retry
+Expect `modelProof=proved` and `traceCheck=matched` when the reconciliation contract accepts the first snapshot and flags the second
 
-Leave the lock file in place because the system releases the lock when the last holder exits
+[Change the rule to compare only the net amount](research/evaa/README.md#replay-a-missed-discrepancy) in the demo copy
 
-A complete check covers 4 transactions in `single`, 5 in `relay-ok` and 6 in `relay-bounce`, including setup
+Both sends still succeed, but test and replay exit with `4` at `/audit/consistent`, expected `false` and actual `true`
 
-For the single template use `--template single` and replay `--case single`
+The [EVAA ports](research/evaa/) use the [upstream license](research/evaa/LICENSE.md) and synthetic storage
 
-## Replay the first mismatch
+The Rattle proof covers only the reconciliation rule
 
-Start with a fresh [pair project](#run-the-pair-from-source) and a passing check
+[Compare the ports with FunC](research/evaa/README.md#compare-the-port-with-func) or inspect the [small regression cases](ACCEPTANCE.md#reproduce-the-storage-defect)
 
-In the project copy of [Counter.tolk](examples/pair/contracts/Counter.tolk), change `s.last = a.q;` to `s.last = a.q + 1;` and leave the model unchanged
+## Replay a saved run
 
-Both commands should exit with code `4`, so capture each status before continuing
+Use the `replay` command from the original JSON report in the same project
+
+Inspect the last reconciliation run with
 
 ```bash
-check_status=0
-rattle-tolk check --json || check_status=$?
-test "$check_status" -eq 4
-replay_status=0
-rattle-tolk replay .rattle-tolk/runs/latest/bundle.json --case single || replay_status=$?
-test "$replay_status" -eq 4
+rattle-tolk replay .rattle-tolk/runs/latest/bundle.json --case positions --json | jq '{traceCheck, coverage}'
 ```
 
-The three [Acton tests](examples/pair/tests/flow.test.tolk) still pass because the getter returns the expected count
+Use the recorded run ID in place of `latest` to keep that result after a new check
 
-Both reports show `STATE_MISMATCH` at `/c/last` with `1` expected and `2` stored
+Replay verifies the saved files and uses the matching local model executable without a network connection or another Acton run
 
-Use the run ID from the first report to replay the same evidence after another check
+Keep `.rattle-tolk/` private because the bundle contains raw transactions and diagnostics
 
 ## Change an existing project
 
-Run `rattle-tolk init .` beside `Acton.toml`, edit `rattle-tolk.json` to bind the test names, deployments, initial values and incoming messages, then run `rattle-tolk build` and `rattle-tolk generate`
+Start with a trusted Acton project and a test that sends the message you want to check
 
-Use [Toggle](tests/compat/toggle/) as an example of a separate interface with a boolean, a 16-bit integer and one 32-bit opcode
+If you already have a reviewed model and `rattle-tolk.json`, run `rattle-tolk check --json` beside the manifest
 
-List the property IDs and checked definitions in [scope.json](examples/pair/verification/scope.json) before writing the [obligations](examples/pair/verification/obligations.json)
+For a new project the importer creates a skeleton and you supply the expected behavior
 
-The driver checks the two files against each other before it can update the lock and reports the resulting scope for every deployed instance
+1. Run `rattle-tolk init .` beside `Acton.toml` and map the tests, deployments, initial values and incoming messages in [rattle-tolk.json](examples/pair/rattle-tolk.json)
+2. Run `rattle-tolk build` and `rattle-tolk generate`, then review the [field offsets](examples/pair/verification/generated/layout.json) and [message vectors](examples/pair/verification/generated/vectors.json)
+3. Define the model, specification, proofs and adapter as in [Toggle](tests/compat/toggle/), then list each property in the [scope](examples/pair/verification/scope.json) and [registry](examples/pair/verification/obligations.json)
+4. Run `rattle-tolk lock --update`, review the diff and run `rattle-tolk check --json`
 
-Write the total transition in `verification/model/src/lib.rt`, its independent specification and proof, the RTK1 adapter and [obligation registry](tests/compat/toggle/verification/obligations.json)
+After a Tolk body edit, use `rattle-tolk test` to rebuild the contracts and rerun Acton with the previously checked executable
 
-An empty skeleton gives `MODEL_MISSING`
+After a model change, repeat the full check
 
-Review the [field offsets](examples/pair/verification/generated/layout.json), [message vectors](examples/pair/verification/generated/vectors.json) and adapter, run `rattle-tolk lock --update` and review the lock diff before committing it
-
-A body-only edit to Tolk leaves the model key unchanged, `rattle-tolk test` rebuilds the contracts and reruns Acton with the previously checked executable
-
-A model change requires `rattle-tolk prove` or `rattle-tolk check`
-
-Use `rattle-tolk generate --check` to detect drift and `rattle-tolk check --json` for the full check
+## Read the result
 
 | Exit | Meaning |
 |---|---|
@@ -119,76 +130,24 @@ For other projects use [Toggle](tests/compat/toggle/verification/scope.json) as 
 
 Keep older bundles with their original driver because the new [bundle index](schemas/bundle.schema.json) requires the run, interface, compiler, driver and proof graph identities
 
-## Evidence and limits
+## What a match covers
 
-The [schemas](schemas/) describe version 1 of the manifest, resolved interface, obligations, lock, report and bundle
+A match covers the declared cases and leaves equivalence for all Tolk executions unproved
 
-The [RTK1 protocol](../../spec/tolk.spec.md#model) and model API are experimental
+[Counter and Relay](examples/pair/verification/) cover additions, forwarding, rejections and bounces
 
-The [Counter and Relay proofs](examples/pair/verification/) cover scalar transitions, the sequence theorem counts a chosen request ID over finite histories of admissible steps
+The [adapter](examples/pair/verification/src/main.rt), driver, Tolk compiler and emulator remain trusted
 
-The adapter supplies address comparisons, decodes messages and packs storage and send intents
+For each getter, put `expect(c.current()).toEqual(7);` or the corresponding literal assertion on its own line in the selected Acton test
 
-[Counter](examples/pair/verification/model/specs/Lib.antt) and [Relay](examples/pair/verification/relay/specs/Lib.antt) extend the history with the actual transition results, including rejections and the bounce flag update
+The driver checks the passing test and line coverage together
 
-The Tolk compiler, emulator, driver and adapter remain trusted
+A missing assertion leaves the check incomplete with exit `5`
 
-A matched run covers the declared cases, with getter assertions checked by Acton
-
-It establishes neither equivalence for all Tolk executions nor delivery, fee or balance guarantees
+The model gives no guarantee about balances, fees or delivery
 
 Use flat internal workchain 0 messages, ordinary storage cells and the [supported ABI profile](../../spec/tolk.spec.md#project)
 
-The current importer accepts source contracts with explicit dependencies, local mappings and the built-in Acton library, using the template Bazel graph and one source, specification and proof file per model library
+See the [acceptance checks](ACCEPTANCE.md), [JSON schemas](schemas/) and [model protocol](../../spec/tolk.spec.md#model) for the exact inputs and limits
 
-Keep `.rattle-tolk/` private, its run directories include raw transactions, JUnit, build diagnostics and hashes
-
-Replay needs the matching locally installed executable, rechecks the bundle inventory and never builds the model or invokes Acton
-
-Use `npm run typecheck`, `npm test` and `npm run acceptance` in `tools/tolk` to reproduce the [local checks](ACCEPTANCE.md)
-
-## Reproduce the storage defect
-
-Use Linux x86-64, Python 3, Git, Node.js 24 with npm and the Linux x86-64 binary from [Acton 1.2.1](https://github.com/ton-blockchain/acton/releases/tag/v1.2.1) on PATH
-
-The [standalone pilot](../../spec/tolk.spec.md#pilot) includes the Acton archive checksum and extraction commands
-
-From the repository root run
-
-```bash
-cd tools/tolk
-npm ci --ignore-scripts --no-audit --no-fund
-npm test
-```
-
-[The test runner](tests/check.py) compares the example sources with the specification, verifies the Acton executable against [the baseline](fixtures/baseline.json) and creates isolated temporary copies with generated wrappers
-
-[The inspector](tests/inspect.cjs) checks the build artifacts, account hashes, action lists, compute exit codes and the stored Counter fields using [the locked decoder](package-lock.json)
-
-| Case | Expected result |
-|---|---|
-| [Single](examples/single/) | Accept request 1, reject its duplicate with 402 and reproduce the four [wire vectors](../../spec/tolk.spec.md#counter-wire-fixture-for-pr-02) |
-| [Pair](examples/pair/) | All three baseline tests pass, including successful forwarding and an overflow bounce, with 15 transactions including setup |
-| Mutated pair | The Counter ABI stays identical and all three tests pass, while the first accepted request stores `last=2` and the getter still returns `7` |
-| [Consecutive IDs](fixtures/consecutive.tolk) | Only the mutated Counter rejects the first submission of request 2 with exit 402 |
-
-The fixed vectors encode observations for this fixture only, the driver gets predictions from the checked executable before comparing the observed post-state
-
-## Check the freshness rule
-
-Use the same directory, Linux x86-64 with AVX2, Bash, GCC, curl, GNU tar, sha256sum and [Bazel](fixtures/.bazelversion) on PATH as `bazel`
-
-The [guard runner](tests/guard.sh) reads [the pinned source revision](https://github.com/ever-guild/rattle/tree/a5c84c96fff6722989846b0dcffe656132887cf6) from local Git history and verifies the archive checksum and embedded revision
-
-Fetch [the baseline tag](https://github.com/ever-guild/rattle/releases/tag/1.0.0-alpha.0) if the checkout lacks the source commit
-
-```bash
-git fetch origin tag 1.0.0-alpha.0
-npm run test:guard
-```
-
-Set `RATTLE_ARCHIVE` to an existing compiler archive to skip the download, initial Bazel dependencies may still require network access
-
-A successful run checks the original implementation, inverts the return values in a temporary copy, requires rejection at `fresh-ensures-as-written` and checks the restored implementation again
-
-The runner removes its workspace on success and prints the workspace path for diagnosis on failure
+For driver development, [run from a checkout](ACCEPTANCE.md#run-the-driver-from-a-checkout) with the reference compiler

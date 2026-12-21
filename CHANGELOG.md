@@ -2,7 +2,11 @@
 
 ## Unreleased
 
+- Added a [Bash installer](docs/install) for signed compiler and Tolk releases
+- Ported [EVAA Master, User and Blank](tools/tolk/research/evaa/) to Tolk for local research and checked the two sides of a position against pool totals
+- Added [proof scope and ABI review](tools/tolk/README.md#review-a-schema-change) and checks for incomplete traces, changed proof inputs and inconsistent replay bundles
 - Accelerated [automatic builds](CONTRIBUTING.md#releases) with the latest attested compiler
+- Added the experimental [Tolk driver](tools/tolk/README.md) with checked Counter and Relay models, local Acton trace comparison and offline replay of the first mismatched write
 
 ## 1.0.0-alpha.1
 

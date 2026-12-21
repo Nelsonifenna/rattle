@@ -2,7 +2,7 @@
 
 One account supplied 254 units of asset 42 and another borrowed 1
 
-The pool reports a net 253 in both snapshots. Only the first agrees with the two accounts
+Both pool snapshots show 253 net, but only the first agrees with the two accounts
 
 | Snapshot | Supplied | Borrowed | Net | Consistent |
 |---|---:|---:|---:|---|
@@ -23,9 +23,13 @@ Expect `modelProof=proved` and `traceCheck=matched` for two steps
 
 A match means the [reconciliation contract](contracts/Reconciliation.tolk) accepted the first snapshot and flagged the second
 
-[Acton](tests/reconcile.test.tolk) loads the Tolk ports of User and Master into a local TVM with [synthetic storage](tests/books.tolk). It reads two signed principals with `get_asset_principal` and both pool components with `get_asset_total_principals`
+[Acton](tests/reconcile.test.tolk) loads the Tolk ports of User and Master into a local TVM with [synthetic storage](tests/books.tolk)
 
-The contract receives the four unsigned magnitudes. [Rattle](verification/model/src/lib.rt) checks the result against the [AnTT rule](verification/model/specs/Lib.antt) for one supplier, one borrower and one asset
+It reads two signed principals with `get_asset_principal` and both pool components with `get_asset_total_principals`
+
+The contract receives the four unsigned magnitudes
+
+[Rattle](verification/model/src/lib.rt) checks the result against the [AnTT rule](verification/model/specs/Lib.antt) for one supplier, one borrower and one asset
 
 ## Replay a missed discrepancy
 
@@ -49,17 +53,19 @@ run=$(jq -er .runId mismatch.json)
 rattle-tolk replay ".rattle-tolk/runs/$run/bundle.json" --case positions --json
 ```
 
-The net check misses both differences. Test and replay exit with `4` at `/audit/consistent`, expected `false`, actual `true`
+The net check misses both differences, so test and replay exit with `4` at `/audit/consistent` with expected `false` and actual `true`
 
-The restored check matches. Replay still uses the saved run
+The restored check matches while replay still reproduces the saved failure
 
 ## Compare the port with FunC
 
 [Master](contracts/master.tolk), [User](contracts/user.tolk) and [Blank](contracts/blank.tolk) come from [evaafi/contracts at d9138cb](https://github.com/evaafi/contracts/tree/d9138cb24f03b53522774351aceb38c51a047eee/contracts) under the [Business Source License 1.1](LICENSE.md)
 
-Use these ports for local research only. Keep the license with every copy
+Use the ports for local research only and keep the license with every copy
 
-The port started with Acton 1.2.1 and `@ton/convert-func-to-tolk` 1.0.0. It uses Tolk 1.5, explicit imports, TVM dictionary operations and explicit IDs for the legacy upgrade header
+The port started with [Acton 1.2.1](https://github.com/ton-blockchain/acton/releases/tag/v1.2.1) and [`@ton/convert-func-to-tolk` 1.0.0](https://www.npmjs.com/package/@ton/convert-func-to-tolk/v/1.0.0)
+
+The Tolk 1.5 sources use explicit imports, TVM dictionary operations and explicit IDs for the legacy upgrade header
 
 Run the optional reference check with npm, curl, GNU tar and xmllint
 
@@ -73,8 +79,12 @@ It covers the base workchain, principal lookup including an absent asset, supply
 
 ## Scope
 
-The second snapshot and the net check are deliberate controls in this project. They provide no evidence of an incident on the network
+The second snapshot and the net check are deliberate controls and provide no evidence of an incident on the network
 
-The driver compares the two messages to Reconciliation. Its proof covers the comparison rule. The getter calls, signed conversion and snapshot setup belong to the test harness
+The driver checks two messages to Reconciliation and the proof covers the comparison rule
 
-Full EVAA storage uses dictionaries and references outside the flat profile. The exercise leaves lending transitions, upgrades, address compatibility, rollback and equivalence of the ports unverified
+The test harness supplies the snapshots, calls the getters and converts signed values
+
+Full EVAA storage uses dictionaries and references outside the flat profile
+
+The exercise leaves lending transitions, upgrades, address compatibility, rollback and equivalence of the ports unverified

@@ -2,6 +2,8 @@
 
 Create an independent Bazel module with one executable and a local copy of the [released toolchain](https://github.com/ever-guild/rattle/releases)
 
+For a Tolk contract, go straight to [the Acton example](#check-a-tolk-contract)
+
 ## Choose the workspace
 
 Use the requested directory or the current directory if none was specified
@@ -12,7 +14,7 @@ If `rattle-app` already exists, preserve it and ask for a new path
 
 Run the commands below in Bash from the empty project root, stopping on the first failure
 
-Use x86-64 Linux with AVX2, 16 GiB RAM, network access, Git, curl, jq, GNU tar, gzip, sha256sum, GCC and [Bazelisk](https://bazel.build/install/bazelisk) on PATH as `bazel`
+Use x86-64 Linux with AVX2, 16 GiB RAM, network access, Git, [GitHub CLI](https://cli.github.com/), curl, jq, GNU tar, gzip, sha256sum, GCC and [Bazelisk](https://bazel.build/install/bazelisk) on PATH as `bazel`
 
 Allow 12 GiB of free disk space and several minutes for the first build to download dependencies and check the standard library
 
@@ -20,37 +22,29 @@ Use an isolated environment with trusted inputs and private caches for research 
 
 ## Install the release
 
-If the user requested a version, set `RATTLE_TAG` to that exact tag, for example `export RATTLE_TAG=1.0.0-alpha.0`
-
-Otherwise resolve [Latest](https://github.com/ever-guild/rattle/releases/latest) once and use its tag for both sources and assets, including experimental alpha builds
+Sign in with `gh auth login` and run the [installer](install)
 
 ```bash
+curl -fsSL https://ever-guild.github.io/rattle/install | bash
+```
+
+[Latest](https://github.com/ever-guild/rattle/releases/latest) may be experimental
+
+For a requested or pinned version, end the pipe with `bash -s -- --tag "$tag"`
+
+The installer checks provenance and checksums, installs the binaries under `~/.local/bin` and keeps each release with its libraries
+
+Link this project to the installed version so a later install leaves the project on its original tag
+
+```bash
+export PATH="$HOME/.local/bin:$PATH"
 (
   set -euo pipefail
-  test "$(uname -sm)" = "Linux x86_64"
-  grep -qw avx2 /proc/cpuinfo
   test -z "$(ls -A)"
-  tag=${RATTLE_TAG:-}
-  if [[ -z "$tag" ]]; then
-    tag=$(curl -fsSL https://api.github.com/repos/ever-guild/rattle/releases/latest | jq -er '
-      select([.assets[] | select(.state == "uploaded") | .name]
-             | index("rattle-linux-x86_64.tar.gz") and index("SHA256SUMS"))
-      | .tag_name')
-  fi
-  [[ $tag =~ ^[0-9]+\.[0-9]+\.[0-9]+(-alpha\.[0-9]+)?$ ]]
-  echo "Using Rattle $tag"
-  repo=https://github.com/ever-guild/rattle
-  git clone --depth 1 --branch "$tag" "$repo.git" .rattle
-  mkdir .rattle/rattle/build
-  cd .rattle/rattle/build
-  base="$repo/releases/download/$tag"
-  curl -fsSLO "$base/rattle-linux-x86_64.tar.gz"
-  curl -fsSLO "$base/SHA256SUMS"
-  sha256sum --check SHA256SUMS
-  tar -xzf rattle-linux-x86_64.tar.gz
-  test -x rattle
-  test "$(cat REVISION)" = "$(git rev-parse HEAD)"
-  echo "$tag" > ../../../.rattle-version
+  release=$(realpath -e "${RATTLE_PREFIX:-$HOME/.local}/share/rattle/current")
+  ln -s "$release/source" .rattle
+  basename "$release" > .rattle-version
+  git -C .rattle rev-parse HEAD
 )
 ```
 
@@ -70,7 +64,7 @@ Use the [external project example](https://github.com/ever-guild/rattle/tree/1.0
   example=.rattle/rattle/tests/outside
   cp "$example"/{.bazelversion,BUILD.bazel,.gitignore} .
   cp -R "$example/src" .
-  echo '/.rattle/' >> .gitignore
+  echo '/.rattle' >> .gitignore
   cat > MODULE.bazel <<'MODULE'
 bazel_dep(name = "rattle")
 local_path_override(module_name = "rattle", path = ".rattle/rattle")
@@ -103,3 +97,28 @@ Keep Rattle sources in `src/`, AnTT definitions in `specs/` and proofs in `proof
 Use `bazel run //:program.dev` for feedback and `bazel build //:program` for a verdict
 
 Keep proofs enabled and report unresolved goals without weakening contracts or adding axioms
+
+## Check a Tolk contract
+
+Choose a [release](https://github.com/ever-guild/rattle/releases) containing both the prebuilt compiler and `rattle-tolk-linux-x86_64.tar.gz`
+
+Follow the [installation guide](https://github.com/ever-guild/rattle/tree/main/tools/tolk#install-the-release) for prerequisites, the installer and PATH
+
+The installer verifies signed provenance, checksums and the report against one tagged commit before extracting either archive
+
+## Reconcile EVAA positions
+
+```bash
+rattle-tolk new evaa-lab --template evaa
+cd evaa-lab
+rattle-tolk check --json
+rattle-tolk replay .rattle-tolk/runs/latest/bundle.json --case positions --json
+```
+
+The [demo](https://github.com/ever-guild/rattle/tree/main/tools/tolk/research/evaa) reads the User and Master getters in a local TVM
+
+Both snapshots show 253 net, yet the second overstates supply and borrowing by one each
+
+[Check the net alone](https://github.com/ever-guild/rattle/tree/main/tools/tolk/research/evaa#replay-a-missed-discrepancy) in the demo copy and replay the missed discrepancy after restoring the rule
+
+For an existing project, follow the [Tolk skill](https://github.com/ever-guild/rattle/blob/main/skills/rattle-tolk/SKILL.md) and ask for the expected state change if the tests leave it unclear

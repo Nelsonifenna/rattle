@@ -22,7 +22,7 @@ Target [ever-guild/rattle main](https://github.com/ever-guild/rattle/tree/main) 
 
 Published releases carry the [Latest](https://github.com/ever-guild/rattle/releases/latest) badge, including experimental builds
 
-The maintainer retained this policy for alpha.2, select stable versions with an exact tag such as `--tag 1.0.0` once published
+Select a stable release by its exact tag, for example `--tag 1.0.0` once published
 
 Leave `expected` empty for an untagged `build` or set it to the exact tag for publication, for example `1.0.0-alpha.2`
 
@@ -32,7 +32,7 @@ The [release workflow](.github/workflows/release.yml) signs both archives, both 
 
 Publication requires the same five files that passed attestation verification
 
-For `1.0.0-alpha.2`, the published `1.0.0-alpha.1` tag must be an ancestor of the candidate
+For `1.0.0-alpha.2`, the published [`1.0.0-alpha.1` tag](https://github.com/ever-guild/rattle/releases/tag/1.0.0-alpha.1) must be an ancestor of the candidate
 
 The workflow repeats version selection before creating the tag and checks that the tag points to the tested commit before publishing
 

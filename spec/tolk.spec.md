@@ -10,7 +10,7 @@ For a system of contracts it follows each message and bounce between instances
 
 Start with [EVAA position reconciliation](#evaa) to see a discrepancy that a net balance hides
 
-Use [Counter and Relay](#pilot) for the small storage, send and bounce regressions. Track the [blind accounting experiment](tolk.accounting.spec.md) separately
+Use [Counter and Relay](#pilot) for storage, send and bounce regressions and track the [blind accounting experiment](tolk.accounting.spec.md) separately
 
 Use the [eight planned PRs](#plan) as milestones, with the first end-to-end comparison in PR 03 and a separate publication decision after PR 08
 
@@ -38,38 +38,67 @@ Two books can agree on the net amount while overstating both supply and borrowin
 
 Read the [EVAA User and Master design](https://evaa.gitbook.io/intro/details-of-protocol/smart-contract) and pin the [original FunC contracts](https://github.com/evaafi/contracts/tree/d9138cb24f03b53522774351aceb38c51a047eee/contracts) before comparing implementations
 
-The [research project](../tools/tolk/research/evaa/) ports Master, User and Blank to Tolk under the [upstream license](../tools/tolk/research/evaa/LICENSE.md). Keep those files with their license in the source checkout, outside the CLI archive
+The [research project](../tools/tolk/research/evaa/) ports Master, User and Blank to Tolk under the [upstream license](../tools/tolk/research/evaa/LICENSE.md)
+
+Keep those files with their license in the source checkout, outside the CLI archive
 
 ### Reproduce the comparison
 
-1. Build the three originals with FunC 0.4.6 and the ports with Acton 1.2.1 and Tolk 1.5.0. Use the same emulator clock, seed, asset ID and independently serialized storage in both runs
-2. Read `get_asset_principal(42)` from the two User instances and `get_asset_total_principals(42)` from Master. Check absent assets and both rounding directions separately. Stop on a failed getter, malformed result or unexplained difference
-3. Send both observed snapshots to the [local reconciliation contract](../tools/tolk/research/evaa/contracts/Reconciliation.tolk) as four unsigned magnitudes. Limit this case to one supplier and one borrower for a single asset
-4. Check the [Rattle function](../tools/tolk/research/evaa/verification/model/src/lib.rt) against the [AnTT relation](../tools/tolk/research/evaa/verification/model/specs/Lib.antt). For every input in the wire domain, `consistent` holds exactly when each principal matches its own pool component
-5. Require both deliveries, the correct decision after each and the same result on replay. A driver match includes the correct refusal of the second snapshot
+1. [Build the originals and the ports](../tools/tolk/research/evaa/reference/check.sh) with FunC 0.4.6, Acton 1.2.1 and Tolk 1.5.0
+2. Use the same clock, seed, asset ID and [independently serialized storage](../tools/tolk/research/evaa/tests/books.tolk) in both runs
+3. Read `get_asset_principal(42)` from the two User instances and `get_asset_total_principals(42)` from Master
+4. [Check absent assets and both rounding directions](../tools/tolk/research/evaa/reference/positions.tolk.in) and stop on a failed getter, malformed result or unexplained difference
+5. For one supplier, one borrower and one asset, send each snapshot to the [local reconciliation contract](../tools/tolk/research/evaa/contracts/Reconciliation.tolk) as four unsigned magnitudes
+6. Check the [Rattle function](../tools/tolk/research/evaa/verification/model/src/lib.rt) against the [AnTT relation](../tools/tolk/research/evaa/verification/model/specs/Lib.antt) over the full wire domain, where `consistent` holds exactly when each principal matches its own pool component
+7. Require both deliveries, the decisions below and the same result on replay
 
 | Local fixture | User principals | Pool supply | Pool borrow | Net | Required `consistent` |
 |---|---|---:|---:|---:|---|
 | Aligned | +254 and −1 | 254 | 1 | 253 | `true` |
 | Both pool components raised by one | +254 and −1 | 255 | 2 | 253 | `false` |
 
-For the negative control change only the comparison in Reconciliation to equality of the two differences. Keep the ports, model and inputs fixed. Require exit `4` in `positions` on the second application step at `/audit/consistent`, expected `false` and actual `true`. Restore the comparison, require a match and replay the recorded failure by run ID
+A match requires the contract to flag the second snapshot
 
-The port uses dictionaries, signed principals and referenced cells. Keep this storage inside the local TVM. The flat driver checks Reconciliation and the recorded messages. It trusts the harness to load the inputs, select accounts and convert signed getter results. Offline replay uses the recorded snapshots without calling those getters again
+[Change only the comparison](../tools/tolk/research/evaa/README.md#replay-a-missed-discrepancy) to compare net amounts, keeping the ports, model and inputs fixed
 
-This evidence covers selected local reads and one accounting rule. Withhold claims about equivalence of the ports, deployed state, lending transactions, address compatibility, upgrade behavior or a historical incident
+On the second application step of `positions`, require exit `4` at `/audit/consistent` with expected `false` and actual `true`
+
+Restore the original rule, require a match and replay the recorded failure by run ID
+
+### Limits of the comparison
+
+The ports keep dictionaries, signed principals and referenced cells inside the local TVM
+
+The driver checks Reconciliation against the recorded messages and trusts the [test harness](../tools/tolk/research/evaa/tests/reconcile.test.tolk) to load storage, select accounts and convert signed getter results
+
+Offline replay reads the saved snapshots without calling the getters again
+
+The checks cover selected local reads and one accounting rule
+
+They establish no result for deployed state, lending transactions, address compatibility, upgrades, equivalence of the ports or a historical incident
 
 ### Follow a rejected update
 
-The [accounting experiment](tolk.accounting.spec.md#accounting-rules) adds history and a second contract. Its reduced wire format is independent of EVAA
+The [accounting experiment](tolk.accounting.spec.md#accounting-rules) adds history and a second contract using its own wire format
 
-With a cap of 255, start with A at +254 and B at −1. A shift of +3 would move B to +2 and the shared positive total to 256. After refusal, require B at −1 again, both original totals, an empty pending record and the consumed Desk request ID. Two fresh shifts of +1 must then take B through zero to +1
+1. Set the cap to 255 with A at +254 and B at −1
+2. Request a shift of +3 for B, which would take B to +2 and the shared positive total to 256
+3. After refusal, require B at −1 again, both original totals, an empty pending record and the consumed Desk request ID
+4. Apply two fresh shifts of +1 and require B to pass through zero to +1
 
-A missing return is inconclusive. A temporary difference while the operation is pending cannot establish a settlement error. Require [S1](tolk.accounting.spec.md#composing-the-pair) for a claim about all finite histories under the stated schedule
+A missing return leaves the result `INCONCLUSIVE`
 
-The [small-domain check](../tools/tolk/tests/compat/accounting.sh) visits 37 settled states at cap 3 and 888 shifts. Of 556 refusals, 112 exceed only the shared limit. These counts check the arithmetic independently of the TVM and the proof system
+A temporary difference while an operation is pending cannot establish a settlement error
 
-Keep A1, A2, B1 and B2 [separate](tolk.accounting.spec.md#acceptance). Prioritize A2. Public examples and previous access to their answers disqualify an assignment from blind evaluation
+Require [S1](tolk.accounting.spec.md#composing-the-pair) for a claim about all finite histories under the stated schedule
+
+The [arithmetic check](../tools/tolk/tests/compat/accounting.sh) visits 37 settled states at cap 3 and evaluates 888 shifts independently of the TVM and the proof system
+
+Of 556 refusals, 112 exceed only the shared limit
+
+Prioritize A2 and report [A1, A2, B1 and B2 separately](tolk.accounting.spec.md#acceptance)
+
+Exclude public examples and assignments whose answers the participant has already seen from blind evaluation
 
 ## Scope and guarantees
 
@@ -165,7 +194,7 @@ For an existing project
 rattle-tolk init .
 rattle-tolk build
 rattle-tolk generate
-# Implement the model, specifications and proofs. Review the lock diff.
+# Implement the model, specifications and proofs, then review the lock diff
 rattle-tolk lock --update
 rattle-tolk prove
 rattle-tolk test
@@ -722,7 +751,7 @@ base=$(git rev-parse origin/main)
 git switch -c "port/$TOPIC" "$base"
 git cherry-pick -x "$SOURCE_SHA"
 before=$(git rev-parse HEAD)
-# Add local compatibility and regression tests in separate commits.
+# Add local compatibility and regression tests in separate commits
 git rebase -i "$base"
 git range-diff "$base..$before" "$base..HEAD"
 git log --format=fuller "$base..HEAD"
@@ -944,7 +973,7 @@ cmp pilot/build/abi/Counter.json mutant/build/abi/Counter.json
 rc=0
 (cd mutant && node ../inspect.cjs) || rc=$?
 test "$rc" -eq 4
-printf 'Expected mismatch detected. Evidence in %s\n' "$lab"
+printf 'Expected mismatch detected, see %s\n' "$lab"
 ```
 
 ### Fixture sources

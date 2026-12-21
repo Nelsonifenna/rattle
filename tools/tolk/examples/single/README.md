@@ -9,6 +9,8 @@ rattle-tolk replay .rattle-tolk/runs/latest/bundle.json --case single --json
 
 Counter adds 7 once and rejects the repeated request with exit 402
 
-A match covers the recorded messages. The proof covers the Rattle model. Replay reads the saved run and the local model without running Acton again
+The proof covers the Rattle model and a match covers the recorded messages
+
+Replay reads the saved run and the local model without running Acton again
 
 If a field differs, compare `error.expected` and `error.actual` at `error.path` before editing the contract
