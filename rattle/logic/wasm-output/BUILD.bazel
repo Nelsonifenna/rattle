@@ -9,6 +9,7 @@ antt_library(
         "//logic/semantics/denotation",
         "//logic/semantics/integers",
         "//logic/semantics/language",
+        "//logic/semantics/memory",
         "//logic/semantics/trees",
         "//logic/wasm",
     ],

@@ -11,12 +11,15 @@ from RattleDenotation.Denotation use
     returning, run_body, run_function, run_statement, write
 from RattleDenotation.Expressions use Locals, read, read_as, update
 from RattleDenotation.Operations use Call, Op
+from RattleDenotation.Program use Program
 from RattleLanguage.Operators use binary_mode, binary_value
 from RattleLanguage.Options use bind, only_if
 from RattleLanguage.Syntax use
     BinaryOp, Body, Function, Local, Operand, Statement, Ty, assign, binary, block, constant, copy,
     exit, i32, int, local_types, loop, operand, return, skip, strict, u32, ◌⨾◌
+from RattleLanguage.Target use Target as Platform
 from RattleLanguage.Value use Value, int
+from RattleMemory.Memory use Memory
 from RattleTrees.Node use fault, ◌⊕◌
 from RattleTrees.Proofs.Tree use again, fault-bind, iterate_unfold, pure-bind
 from RattleTrees.Tree use Tree, iterate, node, pure, ◌>>=◌
@@ -29,10 +32,10 @@ from RattleWasm.Machine use
 from RattleWasm.Module use Module
 from RattleWasm.Numeric use ne64, wrap
 from RattleWasm.Typing use Context as Typed, Expression
-from RattleWasmOutput.Ends use
-    Ends, along, bind-fault-ends, bind-pure-ends, bound, fault-ends, pure-ends, step-ends
 from RattleWasmOutput.Operators use
     Checked, Direct, applies, checked-plain, checked-sound, direct-plain, direct-sound, widens
+from RattleWasmOutput.Runs use
+    Ends, along, bind-fault-ends, bind-pure-ends, bound, fault-ends, pure-ends, step-ends
 from RattleWasmOutput.Words use word
 from native.Decide use ℕ_discrete
 from native.List use drop, get_elem?, length, length-set, set
@@ -334,7 +337,8 @@ mod _ (context : Context) {m : Module} where
   pushed locals v agree (literally {bits = bits} value) has = (bits, grind, plain (literal value))
   pushed locals v agree (signed {bits = bits} value) has = (bits, grind, plain (literal value))
 
-mod _ (context : Context) (types : List Ty) (count : ℕ) {m : Module} {st : Store} where
+mod _ (program : Program) (platform : Platform) (context : Context) (types : List Ty) (count : ℕ)
+    {m : Module} {st : Store} where
   -- The start of a statement: nothing is on the stack.
   abbrev pub At : List ℕ → List ℕ → List Label → Config
   At code ls labels = active (frame 1 code [] ls labels) [] st
@@ -435,30 +439,30 @@ mod _ (context : Context) (types : List Ty) (count : ℕ) {m : Module} {st : Sto
   leave-block (exiting (suc depth) locals) o = (o.0, o.1, o.2, unblock o.3)
   leave-block (returning v) o = o
 
-  abbrev Next : List Bool → List Label → Body → List ℕ → List ℕ → Flow → Type 0
+  abbrev Next : List Bool → List Label → Body → List ℕ → List ℕ → Flow → Type 1
   Next scopes labels body code rest flow =
-      (j : ℕ) (locals : Locals) (ls : List ℕ)
+      (j : ℕ) (mem mem' : Memory) (locals : Locals) (ls : List ℕ)
       → length ls ≡ count
       → Agree (length types) locals ls
-      → Ends j (run_body context types body locals) flow
+      → Ends program platform j mem (run_body context types body locals) mem' flow
       → Outcome (At code ls labels) scopes labels rest flow
 
   -- After a statement, the rest of its body runs only if the statement was left normally.
   seq :
       {start : Config} {scopes : List Bool} {labels : List Label} {mid rest : List ℕ} (more : Body)
-      (j : ℕ) (first flow : Flow)
+      (j : ℕ) (first flow : Flow) {mem mem' : Memory}
       → Outcome start scopes labels mid first
-      → Ends j (and_then (run_body context types more) first) flow
+      → Ends program platform j mem (and_then (run_body context types more) first) mem' flow
       → Next scopes labels more mid rest flow
       → Outcome start scopes labels rest flow
   seq more j (normally locals) flow o ends onward-to =
-      after o.3 flow (onward-to j locals o.0 o.1 o.2 ends)
+      after o.3 flow (onward-to j _ _ locals o.0 o.1 o.2 ends)
   seq {start = start} {scopes = scopes} {labels = labels} {rest = rest} more j
         (exiting depth locals) flow o ends onward-to =
-      subst (λ f. Outcome start scopes labels rest f) (pure-ends ends) o
+      subst (λ f. Outcome start scopes labels rest f) (pure-ends ends).0 o
   seq {start = start} {scopes = scopes} {labels = labels} {rest = rest} more j (returning v) flow o
         ends onward-to =
-      subst (λ f. Outcome start scopes labels rest f) (pure-ends ends) o
+      subst (λ f. Outcome start scopes labels rest f) (pure-ends ends).0 o
 
   -- One round of a loop.
   abbrev Round : Body → Locals → Tree (Op ⊕ Call) (Locals ⊎ Flow)
@@ -485,15 +489,15 @@ mod _ (context : Context) (types : List Ty) (count : ℕ) {m : Module} {st : Sto
   -- What a round's end means for the loop: go round again, or leave.
   turn :
       {start : Config} {scopes : List Bool} {labels : List Label} {inner junk : List ℕ}
-      (body : Body) (flow : Flow) (b : ℕ) (round : Flow)
+      (body : Body) (flow : Flow) (b : ℕ) (round : Flow) {mem mem' : Memory}
       → ((k : ℕ) (locals : Locals) (ls : List ℕ)
           → b ≡ suc k
           → length ls ≡ count
           → Agree (length types) locals ls
-          → Ends k (iterate (Round body) locals) flow
+          → Ends program platform k mem (iterate (Round body) locals) mem' flow
           → Leaves (At inner ls (repeat inner 0 ∷ labels)) scopes labels flow)
       → Outcome start (true ∷ scopes) (repeat inner 0 ∷ labels) (12 ∷ 0 ∷ junk) round
-      → Ends b (again (Round body) (after_iteration round)) flow
+      → Ends program platform b mem (again (Round body) (after_iteration round)) mem' flow
       → Leaves start scopes labels flow
   turn body flow b (normally locals) recur o ends =
       let less = step-ends ends in
@@ -504,33 +508,34 @@ mod _ (context : Context) (types : List Ty) (count : ℕ) {m : Module} {st : Sto
       after-leaves (unblock o.3) flow (recur less.0 locals o.0 less.1 o.1 o.2 less.2)
   turn {start = start} {scopes = scopes} {labels = labels} body flow b (exiting (suc depth) locals)
         recur o ends =
-      subst (λ f. Leaves start scopes labels f) (pure-ends ends) (o.0, o.1, o.2, unblock o.3)
+      subst (λ f. Leaves start scopes labels f) (pure-ends ends).0 (o.0, o.1, o.2, unblock o.3)
   turn {start = start} {scopes = scopes} {labels = labels} body flow b (returning v) recur o ends =
-      subst (λ f. Leaves start scopes labels f) (pure-ends ends) o
+      subst (λ f. Leaves start scopes labels f) (pure-ends ends).0 o
 
   rounds :
       {scopes : List Bool} {labels : List Label} {inner junk : List ℕ} (body : Body) (flow : Flow)
       → ((first : Flow)
           → Next (true ∷ scopes) (repeat inner 0 ∷ labels) body inner (12 ∷ 0 ∷ junk) first)
-      → (fuel i : ℕ) (locals : Locals) (ls : List ℕ) → i < fuel
+      → (fuel i : ℕ) {mem mem' : Memory} (locals : Locals) (ls : List ℕ) → i < fuel
       → length ls ≡ count
       → Agree (length types) locals ls
-      → Ends i (iterate (Round body) locals) flow
+      → Ends program platform i mem (iterate (Round body) locals) mem' flow
       → Leaves (At inner ls (repeat inner 0 ∷ labels)) scopes labels flow
   rounds body flow inside zero i locals ls small fits agree ends = absurd omega
-  rounds body flow inside (suc fuel) i locals ls small fits agree ends =
+  rounds body flow inside (suc fuel) i {mem' = mem'} locals ls small fits agree ends =
       let whole = along (iterate_unfold (Round body) locals) ends in
       let outer = bound (Round body locals) (again (Round body)) flow whole in
       let round =
         bound (run_body context types body locals) (λ f. pure (after_iteration f)) outer.0
-          outer.4 in
-      let same : after_iteration round.0 ≡ outer.0 = pure-ends round.5 in
+          outer.5 in
+      let same : after_iteration round.0 ≡ outer.0 = (pure-ends round.6).0 in
       turn body flow outer.2 round.0
         (λ k locals' ls' is fits' agree' ends'.
           rounds body flow inside fuel k locals' ls' (omega (is, outer.3, small)) fits' agree'
             ends')
-        (inside round.0 round.1 locals ls fits agree round.4)
-        (subst (λ x. Ends outer.2 (again (Round body) x) flow) (sym same) outer.5)
+        (inside round.0 round.1 _ _ locals ls fits agree round.5)
+        (subst (λ x. Ends program platform outer.2 outer.4 (again (Round body) x) mem' flow)
+          (sym same) outer.6)
 
   hop : {bytes junk ls : List ℕ} {labels : List Label} {index : ℕ} (label : Label)
       → Unsigned 5 bytes index junk
@@ -552,7 +557,7 @@ mod _ (context : Context) (types : List Ty) (count : ℕ) {m : Module} {st : Sto
       → Next scopes labels (Statement.cond o on_true on_false ⨾ more) code rest flow
   cond-case {scopes = scopes} {labels = labels} {o = o} {on_true = on_true} {on_false = on_false}
         {more = more} {code = code} {first = first} {rest = rest} flow push typed-first typed-second
-        taken skipped onward-to j locals ls fits agree ends =
+        taken skipped onward-to j mem mem' locals ls fits agree ends =
       go (read context locals o) refl
     where
       chosen : (w : Value) (holds : Option Bool)
@@ -578,8 +583,8 @@ mod _ (context : Context) (types : List Ty) (count : ℕ) {m : Module} {st : Sto
               (then step.2 (then (then-taken {ty = none} typed-first typed-second positive) here))
               split.0
               (leave split.0 (λ ls'. else-end)
-                (taken split.0 split.1 locals ls fits agree split.4)))
-            split.5 onward-to
+                (taken split.0 split.1 _ _ locals ls fits agree split.5)))
+            split.6 onward-to
       chosen w (some false) e d =
           let whole =
             along
@@ -600,8 +605,9 @@ mod _ (context : Context) (types : List Ty) (count : ℕ) {m : Module} {st : Sto
           seq more split.2 split.0 flow
             (after (then tested (then (else-taken {ty = none} typed-first typed-second) here))
               split.0
-              (leave split.0 (λ ls'. close) (skipped split.0 split.1 locals ls fits agree split.4)))
-            split.5 onward-to
+              (leave split.0 (λ ls'. close)
+                (skipped split.0 split.1 _ _ locals ls fits agree split.5)))
+            split.6 onward-to
 
       go : (value : Option Value)
           → read context locals o ≡ value
@@ -619,33 +625,33 @@ mod _ (context : Context) (types : List Ty) (count : ℕ) {m : Module} {st : Sto
       → Next scopes labels more tail rest flow
       → Next scopes labels (block body ⨾ more) (2 ∷ 64 ∷ inner) rest flow
   block-case {scopes = scopes} {labels = labels} {body = body} {more = more} {inner = inner}
-        {tail = tail} flow typed inside onward-to j locals ls fits agree ends =
+        {tail = tail} flow typed inside onward-to j mem mem' locals ls fits agree ends =
       let split =
         bound (run_body context types body locals >>= λ f. pure (after_block f))
           (and_then (run_body context types more)) flow ends in
       let part =
-        bound (run_body context types body locals) (λ f. pure (after_block f)) split.0 split.4 in
-      let same : after_block part.0 ≡ split.0 = pure-ends part.5 in
+        bound (run_body context types body locals) (λ f. pure (after_block f)) split.0 split.5 in
+      let same : after_block part.0 ≡ split.0 = (pure-ends part.6).0 in
       let left =
         after (then (enter {ty = none} typed) here) (after_block part.0)
-          (leave-block part.0 (inside part.0 part.1 locals ls fits agree part.4)) in
+          (leave-block part.0 (inside part.0 part.1 _ _ locals ls fits agree part.5)) in
       seq more split.2 split.0 flow
         (subst (λ f. Outcome (At (2 ∷ 64 ∷ inner) ls labels) scopes labels tail f) same left)
-        split.5 onward-to
+        split.6 onward-to
 
   gone :
       {start : Config} {scopes : List Bool} {labels : List Label} {rest : List ℕ} (more : Body)
-      (j : ℕ) (first flow : Flow)
+      (j : ℕ) (first flow : Flow) {mem mem' : Memory}
       → Leaves start scopes labels first
-      → Ends j (and_then (run_body context types more) first) flow
+      → Ends program platform j mem (and_then (run_body context types more) first) mem' flow
       → Outcome start scopes labels rest flow
   gone more j (normally locals) flow o ends = absurd o
   gone {start = start} {scopes = scopes} {labels = labels} {rest = rest} more j
         (exiting depth locals) flow o ends =
-      subst (λ f. Outcome start scopes labels rest f) (pure-ends ends) o
+      subst (λ f. Outcome start scopes labels rest f) (pure-ends ends).0 o
   gone {start = start} {scopes = scopes} {labels = labels} {rest = rest} more j (returning v) flow o
         ends =
-      subst (λ f. Outcome start scopes labels rest f) (pure-ends ends) o
+      subst (λ f. Outcome start scopes labels rest f) (pure-ends ends).0 o
 
   loop-case :
       {c : Typed} {ls' : _} {scopes : List Bool} {labels : List Label} {body more : Body}
@@ -653,13 +659,13 @@ mod _ (context : Context) (types : List Ty) (count : ℕ) {m : Module} {st : Sto
       → Expression c ([] ∷ ls') 11 inner [] [] tail
       → ((f : Flow) → Next (true ∷ scopes) (repeat inner 0 ∷ labels) body inner (12 ∷ 0 ∷ junk) f)
       → Next scopes labels (loop body ⨾ more) (3 ∷ 64 ∷ inner) rest flow
-  loop-case {body = body} {more = more} flow typed inside j locals ls fits agree ends =
+  loop-case {body = body} {more = more} flow typed inside j mem mem' locals ls fits agree ends =
       let split =
         bound (iterate (Round body) locals) (and_then (run_body context types more)) flow ends in
       gone more split.2 split.0 flow
         (after-leaves (then (begin {ty = none} typed) here) split.0
-          (rounds body split.0 inside (suc split.1) split.1 locals ls omega fits agree split.4))
-        split.5
+          (rounds body split.0 inside (suc split.1) split.1 locals ls omega fits agree split.5))
+        split.6
 
   binary-case :
       {scopes : List Bool} {labels : List Label} {op : BinaryOp} {ty : Ty} {opcode : ℕ}
@@ -674,7 +680,7 @@ mod _ (context : Context) (types : List Ty) (count : ℕ) {m : Module} {st : Sto
       → Next scopes labels (assign target (binary op ty l r) ⨾ more) code rest flow
   binary-case {scopes = scopes} {labels = labels} {op = op} {ty = ty} {l = l} {r = r}
         {target = target} {more = more} {code = code} {bytes = bytes} {rest = rest} flow direct
-        push-left push-right index inside onward-to j locals ls fits agree ends =
+        push-left push-right index inside onward-to j mem mem' locals ls fits agree ends =
       first (read_as context locals ty l) refl
     where
       fourth : (a b v : Value) (result : Option Locals)
@@ -697,7 +703,7 @@ mod _ (context : Context) (types : List Ty) (count : ℕ) {m : Module} {st : Sto
             direct-sound {rest = 33 ∷ bytes} {s = []} {ls = ls} context a b v left.0 right.0 direct
               typed.1 g left.1 right.1 in
           let within : target < length ls = omega (fits, inside) in
-          let ran : Ends j (run_body context types more changed) flow =
+          let ran : Ends program platform j _ (run_body context types more changed) _ flow =
             bind-pure-ends (and_then (run_body context types more))
               (binary-gives context types op ty l r target locals changed a b v
                 (direct-plain direct) e f g d)
@@ -710,7 +716,7 @@ mod _ (context : Context) (types : List Ty) (count : ℕ) {m : Module} {st : Sto
             (then left.2
               (then right.2 (then (plain result.2) (then (plain (set-local index within)) here))))
             flow
-            (onward-to j changed (set ls target result.0) (length-set ls target result.0 ∙ fits)
+            (onward-to j _ _ changed (set ls target result.0) (length-set ls target result.0 ∙ fits)
               agreed ran)
 
       third : (a b : Value) (value : Option Value)
@@ -760,7 +766,7 @@ mod _ (context : Context) (types : List Ty) (count : ℕ) {m : Module} {st : Sto
   checked-case {scopes = scopes} {labels = labels} {op = op} {ty = ty} {wide = wide} {f = f} {l = l}
         {r = r} {target = target} {scratch = scratch} {more = more} {code = code} {rest = rest} flow
         checked push-left push-right first-scratch second-scratch typed third-scratch index inside
-        spare above onward-to j locals ls fits agree ends =
+        spare above onward-to j mem mem' locals ls fits agree ends =
       first (read_as context locals ty l) refl
     where
       fourth : (a b v : Value) (result : Option Locals)
@@ -787,7 +793,7 @@ mod _ (context : Context) (types : List Ty) (count : ℕ) {m : Module} {st : Sto
             omega (fits, inside, length-set ls scratch sum) in
           let fetched : get_elem? (set ls scratch sum) scratch ≡ some sum =
             set-same ls scratch sum room in
-          let ran : Ends j (run_body context types more changed) flow =
+          let ran : Ends program platform j _ (run_body context types more changed) _ flow =
             bind-pure-ends (and_then (run_body context types more))
               (binary-gives context types op ty l r target locals changed a b v
                 (checked-plain checked) e g h d)
@@ -813,7 +819,7 @@ mod _ (context : Context) (types : List Ty) (count : ℕ) {m : Module} {st : Sto
                                     then (plain (unary-step wrap))
                                       (then (plain (set-local index within)) here))))))))))))))
             flow
-            (onward-to j changed (set (set ls scratch sum) target (sum % 2 ^ 32))
+            (onward-to j _ _ changed (set (set ls scratch sum) target (sum % 2 ^ 32))
               (length-set (set ls scratch sum) target (sum % 2 ^ 32)
                 ∙ length-set ls scratch sum
                 ∙ fits)
@@ -851,11 +857,12 @@ mod _ (context : Context) (types : List Ty) (count : ℕ) {m : Module} {st : Sto
       → Emits (length types) count scopes body code rest
       → (labels : List Label) → length labels ≡ length scopes
       → (flow : Flow) → Next scopes labels body code rest flow
-  simulates {scopes = scopes} {rest = rest} done labels level flow j locals ls fits agree ends =
-      subst (λ f. Outcome (At rest ls labels) scopes labels rest f) (pure-ends ends)
+  simulates {scopes = scopes} {rest = rest} done labels level flow j mem mem' locals ls fits agree
+        ends =
+      subst (λ f. Outcome (At rest ls labels) scopes labels rest f) (pure-ends ends).0
         (ls, fits, agree, here)
   simulates {scopes = scopes} {code = code} {rest = rest} (returns {o = o} {more = more} push)
-        labels level flow j locals ls fits agree ends =
+        labels level flow j mem mem' locals ls fits agree ends =
       go (read context locals o) refl
     where
       go : (value : Option Value)
@@ -865,24 +872,24 @@ mod _ (context : Context) (types : List Ty) (count : ℕ) {m : Module} {st : Sto
           bind-fault-ends (and_then (run_body context types more))
             (return-faults context types o locals e) ends)
       go (some w) e =
-          let ended : Ends j (pure (returning w)) flow =
+          let ended : Ends program platform j _ (pure (returning w)) _ flow =
             bind-pure-ends (and_then (run_body context types more))
               (return-gives context types o locals w e) ends in
           let step = pushed context {st = st} {r = 1} locals w agree push e in
-          subst (λ f. Outcome (At code ls labels) scopes labels rest f) (pure-ends ended)
+          subst (λ f. Outcome (At code ls labels) scopes labels rest f) (pure-ends ended).0
             (step.0, step.1, then step.2 (then (out by-return) here))
   simulates {scopes = scopes} {rest = rest}
         (exits {depth = depth} {index = index} {more = more} {bytes = bytes} number target) labels
-        level flow j locals ls fits agree ends =
-      let ended : Ends j (pure (exiting depth locals)) flow =
+        level flow j mem mem' locals ls fits agree ends =
+      let ended : Ends program platform j _ (pure (exiting depth locals)) _ flow =
         bind-pure-ends {t = pure (exiting depth locals)} (and_then (run_body context types more))
           refl ends in
       let label = nth labels index (omega (reach target, level)) in
-      subst (λ f. Outcome (At (12 ∷ bytes) ls labels) scopes labels rest f) (pure-ends ended) (ls,
+      subst (λ f. Outcome (At (12 ∷ bytes) ls labels) scopes labels rest f) (pure-ends ended).0 (ls,
           fits, agree, jump index label.0 target label.1 (then (hop label.0 number label.1) here))
   simulates {scopes = scopes} {code = code} {rest = rest}
         (assigns {o = o} {target = target} {more = more} {after = tail} push index inside emitted)
-        labels level flow j locals ls fits agree ends =
+        labels level flow j mem mem' locals ls fits agree ends =
       go (simulates emitted labels level flow) (read context locals o) refl
     where
       stored :
@@ -896,7 +903,7 @@ mod _ (context : Context) (types : List Ty) (count : ℕ) {m : Module} {st : Sto
       stored onward-to w (some changed) e d =
           let step = pushed context {st = st} {r = 1} locals w agree push e in
           let within : target < length ls = omega (fits, inside) in
-          let ran : Ends j (run_body context types more changed) flow =
+          let ran : Ends program platform j _ (run_body context types more changed) _ flow =
             bind-pure-ends (and_then (run_body context types more))
               (assign-gives context types o target locals changed w e d) ends in
           let agreed : Agree (length types) changed (set ls target step.0) =
@@ -904,8 +911,8 @@ mod _ (context : Context) (types : List Ty) (count : ℕ) {m : Module} {st : Sto
               kept target step.0 w agree step.1 within
                 (written-inside context types target locals changed w d)) in
           after (then step.2 (then (plain (set-local index within)) here)) flow (
-            onward-to j changed (set ls target step.0) (length-set ls target step.0 ∙ fits) agreed
-              ran)
+            onward-to j _ _ changed (set ls target step.0) (length-set ls target step.0 ∙ fits)
+              agreed ran)
 
       go :
           Next scopes labels more tail rest flow
@@ -915,32 +922,32 @@ mod _ (context : Context) (types : List Ty) (count : ℕ) {m : Module} {st : Sto
           bind-fault-ends (and_then (run_body context types more))
             (assign-faults context types o target locals e) ends)
       go onward-to (some w) e = stored onward-to w (write context types locals target w) e refl
-  simulates (computes direct push-left push-right index inside emitted) labels level flow j locals
-        ls fits agree ends =
+  simulates (computes direct push-left push-right index inside emitted) labels level flow j mem mem'
+        locals ls fits agree ends =
       binary-case flow direct push-left push-right index inside
-        (simulates emitted labels level flow) j locals ls fits agree ends
+        (simulates emitted labels level flow) j mem mem' locals ls fits agree ends
   simulates
         (checks checked push-left push-right first-scratch second-scratch typed third-scratch index
           inside spare above emitted)
-        labels level flow j locals ls fits agree ends =
+        labels level flow j mem mem' locals ls fits agree ends =
       checked-case flow checked push-left push-right first-scratch second-scratch typed
-        third-scratch index inside spare above (simulates emitted labels level flow) j locals ls
-        fits agree ends
-  simulates (conds push typed-first typed-second taken skipped emitted) labels level flow j locals
-        ls fits agree ends =
-      cond-case flow push typed-first typed-second (simulates taken (_ ∷ labels) (ap suc level))
-        (simulates skipped (_ ∷ labels) (ap suc level)) (simulates emitted labels level flow) j
+        third-scratch index inside spare above (simulates emitted labels level flow) j mem mem'
         locals ls fits agree ends
-  simulates (blocks typed inside emitted) labels level flow j locals ls fits agree ends =
+  simulates (conds push typed-first typed-second taken skipped emitted) labels level flow j mem mem'
+        locals ls fits agree ends =
+      cond-case flow push typed-first typed-second (simulates taken (_ ∷ labels) (ap suc level))
+        (simulates skipped (_ ∷ labels) (ap suc level)) (simulates emitted labels level flow) j mem
+        mem' locals ls fits agree ends
+  simulates (blocks typed inside emitted) labels level flow j mem mem' locals ls fits agree ends =
       block-case flow typed (simulates inside (_ ∷ labels) (ap suc level))
-        (simulates emitted labels level flow) j locals ls fits agree ends
-  simulates (loops typed inside) labels level flow j locals ls fits agree ends =
-      loop-case flow typed (simulates inside (_ ∷ labels) (ap suc level)) j locals ls fits agree
-        ends
+        (simulates emitted labels level flow) j mem mem' locals ls fits agree ends
+  simulates (loops typed inside) labels level flow j mem mem' locals ls fits agree ends =
+      loop-case flow typed (simulates inside (_ ∷ labels) (ap suc level)) j mem mem' locals ls fits
+        agree ends
 
-mod _ (context : Context) (ty : Ty) where
-  returned : {n : ℕ} (flow : Flow) (v : Value)
-      → Ends n (or_fault (returned_value context ty flow)) v
+mod _ (program : Program) (platform : Platform) (context : Context) (ty : Ty) where
+  returned : {n : ℕ} {mem mem' : Memory} (flow : Flow) (v : Value)
+      → Ends program platform n mem (or_fault (returned_value context ty flow)) mem' v
       → flow ≡ returning v
   returned (normally locals) v ends = absurd (fault-ends ends)
   returned (exiting depth locals) v ends = absurd (fault-ends ends)
@@ -949,7 +956,7 @@ mod _ (context : Context) (ty : Ty) where
       go : (fits : Bool) → has_type context w ty ≡ fits → returning w ≡ returning v
       go true e =
           let gives : or_fault (returned_value context ty (returning w)) ≡ pure w = simp e in
-          ap returning (pure-ends (along gives ends))
+          ap returning (pure-ends (along gives ends)).0
       go false e =
           let refuses : or_fault (returned_value context ty (returning w)) ≡ node fault = simp e in
           absurd (fault-ends (along refuses ends))
@@ -961,14 +968,15 @@ Lands m st code ls v =
     (n : ℕ) × (word v ≡ some n)
     × Reaches m (active (frame 1 code [] ls []) [] st) (finished [ n ] st)
 
-mod _ (context : Context) {m : Module} {st : Store} where
+mod _ (program : Program) (platform : Platform) (context : Context) {m : Module} {st : Store} where
   pub function-lands :
-      {code rest ls : List ℕ} {n : ℕ} (f : Function) (arguments : List Value) (v : Value)
+      {code rest ls : List ℕ} {n : ℕ} {mem mem' : Memory} (f : Function) (arguments : List Value)
+      (v : Value)
       → Emits (length (local_types f)) (length ls) [] f.body code rest
       → Agree (length (local_types f)) (get_elem? arguments) ls
-      → Ends n (run_function context f arguments) v
+      → Ends program platform n mem (run_function context f arguments) mem' v
       → Lands m st code ls v
-  function-lands {code = code} {ls = ls} {n = n} f arguments v emitted agree ends =
+  function-lands {code = code} {ls = ls} {n = n} {mem = mem} f arguments v emitted agree ends =
       go (have_types context arguments f.parameters) refl
     where
       go : (typed : Bool) → have_types context arguments f.parameters ≡ typed → Lands m st code ls v
@@ -987,9 +995,12 @@ mod _ (context : Context) {m : Module} {st : Store} where
             bound (run_body context (local_types f) f.body (get_elem? arguments))
               (λ flow. or_fault (returned_value context f.result flow)) v
               (bind-pure-ends _ enters ends) in
-          let same : split.0 ≡ returning v = returned context f.result split.0 v split.5 in
-          simulates context (local_types f) (length ls) emitted [] refl (returning v) split.1
-            (get_elem? arguments) ls refl agree
+          let same : split.0 ≡ returning v =
+            returned program platform context f.result split.0 v split.6 in
+          simulates program platform context (local_types f) (length ls) emitted [] refl
+            (returning v) split.1 _ _ (get_elem? arguments) ls refl agree
             (subst
-              (λ x. Ends split.1 (run_body context (local_types f) f.body (get_elem? arguments)) x)
-              same split.4)
+              (λ x.
+                Ends program platform split.1 mem
+                  (run_body context (local_types f) f.body (get_elem? arguments)) split.4 x)
+              same split.5)

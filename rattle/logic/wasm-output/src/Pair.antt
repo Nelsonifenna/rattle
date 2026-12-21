@@ -4,10 +4,13 @@
 from Prim.Native.Nat use suc, zero, ℕ
 from RattleDenotation.Context use Context as Running
 from RattleDenotation.Denotation use run_function
+from RattleDenotation.Program use Program
 from RattleLanguage.Syntax use
     BinaryOp, Function, add, assign, binary as compute, copy, i32 as int32, int, return, skip,
     strict, sub, ◌⨾◌
+from RattleLanguage.Target use Target as Platform
 from RattleLanguage.Value use Value
+from RattleMemory.Memory use Memory
 from RattleWasm.Binary use byte
 from RattleWasm.Execution use Locals, copies, declared, group, none-left, zeros
 from RattleWasm.Machine use Invocation, Store, callee, here, invocation, later
@@ -19,9 +22,9 @@ from RattleWasm.Numeric use BinaryOp as WasmOp, Scalar, add64, extend-s, ne64, s
 from RattleWasm.Typing use
     Body, Context, Expression, Signature, binary-op, end, get, i32, i64, if-then, leave,
     next as then, set, tee, trap, unary-op
-from RattleWasmOutput.Ends use Ends
 from RattleWasmOutput.Operators use Checked, added-signed, subtracted-signed
 from RattleWasmOutput.Rules use Agree, Emits, checks, copied, counted, function-lands, returns
+from RattleWasmOutput.Runs use Ends
 from RattleWasmOutput.Words use word
 from native.Decide use ℕ_discrete
 from native.List use get_elem?
@@ -163,16 +166,17 @@ held a b x y first second (suc (suc l)) w has = absurd (cc has)
 
 -- Whatever the MIR function returns for two arguments, calling the export with their words
 -- returns the result's word. Runs that fault on overflow are not covered.
-abbrev pub Behaves : List ℕ → BinaryOp → Type 0
+abbrev pub Behaves : List ℕ → BinaryOp → Type 1
 Behaves name op =
-    (context : Running) (a b v : Value) (x y steps : ℕ)
+    (program : Program) (platform : Platform) (context : Running) (a b v : Value) (x y steps : ℕ)
+    (mem mem' : Memory)
     → word a ≡ some x
     → word b ≡ some y
-    → Ends steps (run_function context (pair-function op) [ a, b ]) v
+    → Ends program platform steps mem (run_function context (pair-function op) [ a, b ]) mem' v
     → (n budget : ℕ) × (word v ≡ some n)
       × Invocation pair-module name [ x, y ] budget empty [ n ] empty
 
-abbrev pub Refines : List ℕ → Type 0
+abbrev pub Refines : List ℕ → Type 1
 Refines bytes =
     Decodes bytes pair-module
     × Valid pair-module
@@ -181,18 +185,18 @@ Refines bytes =
 
 pub refines : Refines pair-export
 refines = (pair-decodes, pair-valid,
-    λ context a b v x y steps first second run.
+    λ program platform context a b v x y steps mem mem' first second run.
       let lands =
-        function-lands context {m = pair-module} {st = empty} {ls = x ∷ y ∷ zeros declared-locals}
-          (pair-function (add strict)) [ a, b ] v (emits added-signed) (held a b x y first second)
-          run in
+        function-lands program platform context {m = pair-module} {st = empty}
+          {ls = x ∷ y ∷ zeros declared-locals} (pair-function (add strict)) [ a, b ] v
+          (emits added-signed) (held a b x y first second) run in
       let path = counted lands.2 in
       (lands.0, path.0, lands.1, invocation here (callee refl refl refl) refl path.1),
-    λ context a b v x y steps first second run.
+    λ program platform context a b v x y steps mem mem' first second run.
       let lands =
-        function-lands context {m = pair-module} {st = empty} {ls = x ∷ y ∷ zeros declared-locals}
-          (pair-function (sub strict)) [ a, b ] v (emits subtracted-signed)
-          (held a b x y first second) run in
+        function-lands program platform context {m = pair-module} {st = empty}
+          {ls = x ∷ y ∷ zeros declared-locals} (pair-function (sub strict)) [ a, b ] v
+          (emits subtracted-signed) (held a b x y first second) run in
       let path = counted lands.2 in
       (lands.0, path.0, lands.1,
         invocation (later (λ clash. cc clash) here) (callee refl refl refl) refl path.1))

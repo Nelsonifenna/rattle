@@ -1,0 +1,263 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- A tree that returns: what its memory operations answer, what its calls return, and the memory
+-- that it leaves. The number counts its steps, and a round of a loop takes one.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌
+from RattleDenotation.Operations use
+    Builtin, BuiltinAnswer, Call, Invocation, Op, on_memory, reserve
+from RattleDenotation.Program use Program, enter
+from RattleLanguage.MemoryOp use MemoryAnswer, MemoryOp
+from RattleLanguage.Target use Target
+from RattleLanguage.Value use Value
+from RattleMemory.Memory use Memory, MemoryChoice, perform_memory
+from RattleMemory.Result use done
+from RattleTrees.Node use Choice, Node, choose, fault, fin, op, ret, ω, ◌⊕◌
+from RattleTrees.Proofs.Tree use fault-bind, pure-bind, root-bind, root-node
+from RattleTrees.Tree use Tree, node, pure, root, step, ◌>>=◌
+from std.Logic use inl, inr
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+abbrev pub only : Choice (fin 0)
+only = (0, omega)
+
+abbrev pub Running : Type 0 → Type 0
+Running A = Tree (Op ⊕ Call) A
+
+abbrev pub Shape : Type 0 → Type 0
+Shape A = Node (Op ⊕ Call) A (Running A)
+
+mod _ (program : Program) (target : Target) where
+  -- What an operation other than a call answers, and the memory after it.
+  -- ponytail: only stack reservations and memory operations; the rest need the machine's world.
+  pub data Answers : Memory → (b : Builtin) → BuiltinAnswer b → Memory → Type 0 where
+    reserved : {mem : Memory} {room : _} → Answers mem (reserve room) tt mem
+    performed :
+        {mem mid : Memory} (o : MemoryOp) (choice : MemoryChoice o) (answer : MemoryAnswer o)
+        → perform_memory target o choice mem ≡ done (answer, mid)
+        → Answers mem (on_memory o) answer mid
+
+  pub data Finishes : (A : Type 0) → ℕ → Memory → Shape A → Memory → A → Type 1 where
+    now : {A : Type 0} {mem : Memory} {a : A} → Finishes A zero mem (ret a) mem a
+    later : {A : Type 0} {n : ℕ} {mem mem' : Memory} {a : A} (f : Choice (fin 0) → Running A)
+        → Finishes A n mem (root (f only)) mem' a
+        → Finishes A (suc n) mem (choose (fin 0) f) mem' a
+    acts :
+        {A : Type 0} {n : ℕ} {mem mid mem' : Memory} {a : A} (b : Builtin)
+        (f : BuiltinAnswer b → Running A) (answer : BuiltinAnswer b)
+        → Answers mem b answer mid
+        → Finishes A n mid (root (f answer)) mem' a
+        → Finishes A (suc n) mem (op (inl b) f) mem' a
+    calls :
+        {A : Type 0} {i j n : ℕ} {mem mid mem' : Memory} {a : A} (invocation : Invocation)
+        (f : Value → Running A) (v : Value)
+        → i + j ≡ n
+        → Finishes Value i mem (root (enter program invocation)) mid v
+        → Finishes A j mid (root (f v)) mem' a
+        → Finishes A (suc n) mem (op (inr invocation) f) mem' a
+
+  abbrev pub Ends : {A : Type 0} → ℕ → Memory → Running A → Memory → A → Type 1
+  Ends {A} n mem t mem' a = Finishes A n mem (root t) mem' a
+
+mod _ {program : Program} {target : Target} where
+  to : {A : Type 0} {n : ℕ} {mem mem' : Memory} {a : A} {s s' : Shape A}
+      → s ≡ s'
+      → Finishes program target A n mem s mem' a
+      → Finishes program target A n mem s' mem' a
+  to {A} {n} {mem} {mem'} {a} same finishes =
+      subst (λ x. Finishes program target A n mem x mem' a) same finishes
+
+  pub ends-pure : {A : Type 0} {mem : Memory} (a : A) → Ends program target zero mem (pure a) mem a
+  ends-pure a = to (sym (root-node (ret a))) now
+
+  pub along : {A : Type 0} {n : ℕ} {mem mem' : Memory} {t u : Running A} {a : A}
+      → t ≡ u
+      → Ends program target n mem t mem' a
+      → Ends program target n mem u mem' a
+  along same ends = to (ap root same) ends
+
+  at-ret : {A : Type 0} {n : ℕ} {mem mem' : Memory} {b : A} (s : Shape A)
+      → Finishes program target A n mem s mem' b
+      → (a : A) → s ≡ ret a
+      → (a ≡ b) × (mem ≡ mem')
+  at-ret _ now a e = (cc e, refl)
+  at-ret _ (later f more) a e = absurd (cc e)
+  at-ret _ (acts b f answer ans more) a e = absurd (cc e)
+  at-ret _ (calls invocation f v sum first more) a e = absurd (cc e)
+
+  pub pure-ends : {A : Type 0} {n : ℕ} {mem mem' : Memory} {a b : A}
+      → Ends program target n mem (pure a) mem' b
+      → (a ≡ b) × (mem ≡ mem')
+  pure-ends {a = a} ends = at-ret _ ends a (root-node (ret a))
+
+  at-fault : {A : Type 0} {n : ℕ} {mem mem' : Memory} {b : A} (s : Shape A)
+      → Finishes program target A n mem s mem' b
+      → s ≡ fault
+      → ⊥
+  at-fault _ now e = absurd (cc e)
+  at-fault _ (later f more) e = absurd (cc e)
+  at-fault _ (acts b f answer ans more) e = absurd (cc e)
+  at-fault _ (calls invocation f v sum first more) e = absurd (cc e)
+
+  pub fault-ends : {A : Type 0} {n : ℕ} {mem mem' : Memory} {b : A}
+      → Ends program target n mem (node fault) mem' b
+      → ⊥
+  fault-ends {A} ends = let left : Shape A = fault in at-fault _ ends (root-node left)
+
+  -- The one child of a silent step.
+  abbrev child : {A : Type 0} → Shape A → Running A → Running A
+  child (choose (fin zero) f) other = f only
+  child _ other = other
+
+  at-step : {A : Type 0} {n : ℕ} {mem mem' : Memory} {b : A} (s : Shape A)
+      → Finishes program target A n mem s mem' b
+      → (t : Running A) → s ≡ choose (fin 0) (λ _. t)
+      → (k : ℕ) × (n ≡ suc k) × Ends program target k mem t mem' b
+  at-step _ now t e = absurd (cc e)
+  at-step {A} {mem = mem} {mem' = mem'} {b = b} _ (later {n = k} f more) t e = (k, refl,
+      subst (λ x. Finishes program target A k mem (root x) mem' b) (ap (λ x. child x t) e) more)
+  at-step _ (acts b f answer ans more) t e = absurd (cc e)
+  at-step _ (calls invocation f v sum first more) t e = absurd (cc e)
+
+  pub step-ends : {A : Type 0} {n : ℕ} {mem mem' : Memory} {t : Running A} {b : A}
+      → Ends program target n mem (step t) mem' b
+      → (k : ℕ) × (n ≡ suc k) × Ends program target k mem t mem' b
+  step-ends {A} {t = t} ends =
+      let left : Shape A = choose (fin 0) λ _. t in at-step _ ends t (root-node left)
+
+  abbrev Asked : Type 0 → Type 0
+  Asked A = (o : (Op ⊕ Call).Operation) × ((Op ⊕ Call).Answer o → Running A)
+
+  abbrev asked : {A : Type 0} → Shape A → Option (Asked A)
+  asked (op o f) = some (o, f)
+  asked _ = none
+
+  abbrev pub Split : {A B : Type 0} → ℕ → Memory → Running A → (A → Running B) → Memory → B → Type 1
+  Split {A} n mem t k mem' b =
+      (a : A) × (i j : ℕ) × (i + j ≡ n)
+      × (mid : Memory) × Ends program target i mem t mid a
+      × Ends program target j mid (k a) mem' b
+
+  bound-at : {A B : Type 0} {n : ℕ} {mem mem' : Memory} {b : B} (s : Shape B)
+      → Finishes program target B n mem s mem' b
+      → (t : Running A) (k : A → Running B) → s ≡ root (t >>= k)
+      → Split n mem t k mem' b
+  bound-at {A} {B} {mem = mem} {b = b} _ now t k same = go (root t) refl
+    where
+      go : (shape : Shape A) → root t ≡ shape → Split zero mem t k mem b
+      go (ret a) e =
+          let inner : root (k a) ≡ ret b = cc (same, root-bind t k, e) in
+          (a, 0, 0, refl, mem, to (sym e) now, to (sym inner) now)
+      go fault e = absurd (cc (same, root-bind t k, e))
+      go (choose arity f) e = absurd (cc (same, root-bind t k, e))
+      go (op o f) e = absurd (cc (same, root-bind t k, e))
+  bound-at {A} {B} {mem = mem} {mem' = mem'} {b = b} _ (later {n = n} f more) t k same =
+      go (λ t' eq. bound-at _ more t' k eq) (root t) refl
+    where
+      go :
+          ((t' : Running A) → root (f only) ≡ root (t' >>= k) → Split n mem t' k mem' b)
+          → (shape : Shape A) → root t ≡ shape
+          → Split (suc n) mem t k mem' b
+      go again (ret a) e =
+          let inner : root (k a) ≡ choose (fin 0) f = cc (same, root-bind t k, e) in
+          (a, 0, suc n, omega, mem, to (sym e) now, to (sym inner) (later f more))
+      go again fault e = absurd (cc (same, root-bind t k, e))
+      go again (choose (fin zero) g) e =
+          let shapes : choose (fin 0) f ≡ choose (fin 0) (λ c. g c >>= k) =
+            cc (same, root-bind t k, e) in
+          let inner = again (g only) (ap (λ x. root (child x (f only))) shapes) in
+          (inner.0, suc inner.1, inner.2, omega inner.3, inner.4, to (sym e) (later g inner.5),
+            inner.6)
+      go again (choose (fin (suc m)) g) e = absurd (cc (same, root-bind t k, e))
+      go again (choose ω g) e = absurd (cc (same, root-bind t k, e))
+      go again (op o g) e = absurd (cc (same, root-bind t k, e))
+  bound-at {A} {B} {mem = mem} {mem' = mem'} {b = b} _
+        (acts {n = n} {mid = mid} builtin f answer ans more) t k same =
+      go (λ t' eq. bound-at _ more t' k eq) (root t) refl
+    where
+      Goal : Type 1
+      Goal = Split (suc n) mem t k mem' b
+
+      Motive : Asked B → Type 1
+      Motive q =
+          (g : (Op ⊕ Call).Answer q.0 → Running A)
+          → q.1 ≡ (λ x. g x >>= k)
+          → root t ≡ op q.0 g
+          → Goal
+
+      go :
+          ((t' : Running A) → root (f answer) ≡ root (t' >>= k) → Split n mid t' k mem' b)
+          → (shape : Shape A) → root t ≡ shape
+          → Goal
+      go again (ret a) e =
+          let inner : root (k a) ≡ op (inl builtin) f = cc (same, root-bind t k, e) in
+          (a, 0, suc n, omega, mem, to (sym e) now, to (sym inner) (acts builtin f answer ans more))
+      go again fault e = absurd (cc (same, root-bind t k, e))
+      go again (choose arity g) e = absurd (cc (same, root-bind t k, e))
+      go again (op o g) e =
+          let shapes : op (inl builtin) f ≡ op o (λ x. g x >>= k) = cc (same, root-bind t k, e) in
+          let left : Asked B = (inl builtin, f) in
+          let right : Asked B = (o, λ x. g x >>= k) in
+          let pairs : left ≡ right = cc (ap asked shapes) in
+          let base : Motive left = λ g' same' e'.
+            let inner = again (g' answer) (ap (λ h. root (h answer)) same') in
+            (inner.0, suc inner.1, inner.2, omega inner.3, inner.4,
+              to (sym e') (acts builtin g' answer ans inner.5), inner.6) in
+          subst Motive pairs base g refl e
+  bound-at {A} {B} {mem = mem} {mem' = mem'} {b = b} _
+        (calls {i = i} {j = j} {n = n} {mid = mid} invocation f v sum first more) t k same =
+      go (λ t' eq. bound-at _ more t' k eq) (root t) refl
+    where
+      Goal : Type 1
+      Goal = Split (suc n) mem t k mem' b
+
+      Motive : Asked B → Type 1
+      Motive q =
+          (g : (Op ⊕ Call).Answer q.0 → Running A)
+          → q.1 ≡ (λ x. g x >>= k)
+          → root t ≡ op q.0 g
+          → Goal
+
+      go :
+          ((t' : Running A) → root (f v) ≡ root (t' >>= k) → Split j mid t' k mem' b)
+          → (shape : Shape A) → root t ≡ shape
+          → Goal
+      go again (ret a) e =
+          let inner : root (k a) ≡ op (inr invocation) f = cc (same, root-bind t k, e) in
+          (a, 0, suc n, omega, mem, to (sym e) now,
+            to (sym inner) (calls invocation f v sum first more))
+      go again fault e = absurd (cc (same, root-bind t k, e))
+      go again (choose arity g) e = absurd (cc (same, root-bind t k, e))
+      go again (op o g) e =
+          let shapes : op (inr invocation) f ≡ op o (λ x. g x >>= k) =
+            cc (same, root-bind t k, e) in
+          let left : Asked B = (inr invocation, f) in
+          let right : Asked B = (o, λ x. g x >>= k) in
+          let pairs : left ≡ right = cc (ap asked shapes) in
+          let base : Motive left = λ g' same' e'.
+            let inner = again (g' v) (ap (λ h. root (h v)) same') in
+            (inner.0, suc (i + inner.1), inner.2, omega (sum, inner.3), inner.4,
+              to (sym e') (calls invocation g' v refl first inner.5), inner.6) in
+          subst Motive pairs base g refl e
+
+  -- A bind that ends has a first part that ends, and then a second.
+  pub bound : {A B : Type 0} {n : ℕ} {mem mem' : Memory} (t : Running A) (k : A → Running B) (b : B)
+      → Ends program target n mem (t >>= k) mem' b
+      → Split n mem t k mem' b
+  bound t k b ends = bound-at _ ends t k refl
+
+  pub bind-pure-ends :
+      {A B : Type 0} {n : ℕ} {mem mem' : Memory} {t : Running A} {a : A} {b : B} (k : A → Running B)
+      → t ≡ pure a
+      → Ends program target n mem (t >>= k) mem' b
+      → Ends program target n mem (k a) mem' b
+  bind-pure-ends {a = a} k same ends = along (ap (λ x. x >>= k) same ∙ pure-bind a k) ends
+
+  pub bind-fault-ends :
+      {A B : Type 0} {n : ℕ} {mem mem' : Memory} {t : Running A} {b : B} (k : A → Running B)
+      → t ≡ node fault
+      → Ends program target n mem (t >>= k) mem' b
+      → ⊥
+  bind-fault-ends k same ends = fault-ends (along (ap (λ x. x >>= k) same ∙ fault-bind k) ends)

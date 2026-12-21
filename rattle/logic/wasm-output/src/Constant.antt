@@ -7,11 +7,13 @@
 from Prim.Native.Nat use ℕ, ◌<◌
 from RattleDenotation.Context use Context
 from RattleDenotation.Denotation use run_function
+from RattleDenotation.Program use Program, no_foreign_code
 from RattleIntegers.Integer use pos
 from RattleLanguage.Syntax use
     Function, assign, constant, copy, i32 as int32, int, operand, return, skip, ◌⨾◌
-from RattleLanguage.Target use wasm_js
+from RattleLanguage.Target use Target as Platform, wasm_js
 from RattleLanguage.Value use Value
+from RattleMemory.Memory use Memory
 from RattleTrees.Proofs.Tree use pure-bind
 from RattleTrees.Tree use pure
 from RattleWasm.Binary use byte, positive
@@ -22,8 +24,8 @@ from RattleWasm.Module use
     function-type, index, item, section, value-type, vector
 from RattleWasm.Numeric use Scalar
 from RattleWasm.Typing use Signature, i32, i64
-from RattleWasmOutput.Ends use Ends, ends-pure
 from RattleWasmOutput.Rules use Emits, assigns, copied, counted, function-lands, returns, signed
+from RattleWasmOutput.Runs use Ends, ends-pure
 from RattleWasmOutput.Words use word
 from native.Decide use dec_lt, ℕ_discrete
 from std.Bool use Bool, false, true
@@ -100,19 +102,20 @@ abbrev empty : Store
 empty = record { globals = []; memory = [] }
 
 -- Whatever the MIR function returns, calling the export returns the same word.
-abbrev pub Refines : List ℕ → ℕ → ℕ → Type 0
+abbrev pub Refines : List ℕ → ℕ → ℕ → Type 1
 Refines bytes name value =
-    (context : Context) (v : Value) (steps : ℕ)
-    → Ends steps (run_function context (constant-function value) []) v
+    (program : Program) (platform : Platform) (context : Context) (v : Value) (steps : ℕ)
+    (mem mem' : Memory)
+    → Ends program platform steps mem (run_function context (constant-function value) []) mem' v
     → Decodes bytes (constant-module name value)
       × ((n budget : ℕ) × (word v ≡ some n)
           × Invocation (constant-module name value) [ name ] [] budget empty [ n ] empty)
 
 pub refines :
     (name value : ℕ) → name < 128 → value < 64 → Refines (constant-export name value) name value
-refines name value short small context v steps run =
+refines name value short small program platform context v steps mem mem' run =
     let lands =
-      function-lands context {m = constant-module name value} {st = empty}
+      function-lands program platform context {m = constant-module name value} {st = empty}
         {ls = zeros declared-locals} (constant-function value) [] v (emitted value small)
         (λ l w found. absurd (cc found)) run in
     let path = counted lands.2 in
@@ -168,6 +171,15 @@ plain = record {
   environment = [];
 }
 
+abbrev standalone : Program
+standalone = record {
+  declarations = plain.declarations;
+  functions = λ _. none;
+  statics = [];
+  system_calls = λ _. none;
+  foreign = no_foreign_code;
+}
+
 -- The premise holds of the function on the `wasm-js` target, so the export returns 42.
 pub answers :
     (budget : ℕ) × Invocation (constant-module 120 42) [ 120 ] [] budget empty [ 42 ] empty
@@ -175,8 +187,9 @@ answers =
     let run : run_function plain (constant-function 42) [] ≡ pure (Value.int int32 (pos 42)) =
       simp pure-bind in
     let checked =
-      refines 120 42 omega omega plain (Value.int int32 (pos 42)) 0
-        (subst (λ t. Ends 0 t (Value.int int32 (pos 42))) (sym run) (ends-pure _)) in
+      refines 120 42 omega omega standalone wasm_js plain (Value.int int32 (pos 42)) 0 [] [] (
+        subst (λ t. Ends standalone wasm_js 0 [] t [] (Value.int int32 (pos 42))) (sym run)
+          (ends-pure _)) in
     let inner = checked.1 in
     let same : inner.0 ≡ 42 = cc inner.2 in
     (inner.1,

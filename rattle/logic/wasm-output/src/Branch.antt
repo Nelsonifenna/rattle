@@ -4,10 +4,13 @@
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌<◌, ◌^◌
 from RattleDenotation.Context use Context as Running
 from RattleDenotation.Denotation use run_function
+from RattleDenotation.Program use Program
 from RattleLanguage.Syntax use
     Function, Statement, Ty, assign, binary, constant, copy, i32 as int32, int, lt, operand, return,
     skip, ◌⨾◌
+from RattleLanguage.Target use Target as Platform
 from RattleLanguage.Value use Value
+from RattleMemory.Memory use Memory
 from RattleWasm.Binary use byte, positive
 from RattleWasm.Execution use Locals, copies, declared, group, none-left, zeros
 from RattleWasm.Machine use Invocation, Store, callee, here, invocation
@@ -19,10 +22,10 @@ from RattleWasm.Numeric use Scalar, lts32
 from RattleWasm.Typing use
     Body, Context, Expression, Signature, binary-op, const, end, get, i32, i64, if-else, leave,
     next as then, set, trap
-from RattleWasmOutput.Ends use Ends
 from RattleWasmOutput.Operators use less-signed
 from RattleWasmOutput.Rules use
     Agree, Emits, assigns, computes, conds, copied, counted, done, function-lands, returns, signed
+from RattleWasmOutput.Runs use Ends
 from RattleWasmOutput.Words use word
 from native.Decide use dec_lt, ℕ_discrete
 from native.List use get_elem?
@@ -153,21 +156,23 @@ emits bound low near small =
 
 -- Whatever the MIR function returns for an argument, calling the export with the argument's
 -- word returns the result's word.
-abbrev pub Refines : List ℕ → ℕ → ℕ → Type 0
+abbrev pub Refines : List ℕ → ℕ → ℕ → Type 1
 Refines bytes bound low =
     Decodes bytes (clamp-module bound low)
     × Valid (clamp-module bound low)
-    × ((context : Running) (argument v : Value) (x steps : ℕ)
+    × ((program : Program) (platform : Platform) (context : Running) (argument v : Value)
+          (x steps : ℕ) (mem mem' : Memory)
         → word argument ≡ some x
-        → Ends steps (run_function context (clamp-function bound low) [ argument ]) v
+        → Ends program platform steps mem
+            (run_function context (clamp-function bound low) [ argument ]) mem' v
         → (n budget : ℕ) × (word v ≡ some n)
           × Invocation (clamp-module bound low) name [ x ] budget empty [ n ] empty)
 
 pub refines : (bound low : ℕ) → bound < 64 → low < 64 → Refines (clamp-export bound low) bound low
 refines bound low near small = (clamp-decodes bound low, clamp-valid bound low near small,
-    λ context argument v x steps is run.
+    λ program platform context argument v x steps mem mem' is run.
       let lands =
-        function-lands context {m = clamp-module bound low} {st = empty}
+        function-lands program platform context {m = clamp-module bound low} {st = empty}
           {ls = x ∷ zeros declared-locals} (clamp-function bound low) [ argument ] v
           (emits bound low near small) (held argument x is) run in
       let path = counted lands.2 in
