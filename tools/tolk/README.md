@@ -84,6 +84,8 @@ A `test --dev` run stays `unproved` on replay
 
 Replay checks the original result before showing the selected case
 
+Read `coverageOrder` for the order of completed cases, `uncheckedAmounts` for roots without a declared amount and `additionalTests` for tests outside the model
+
 If `single` passed before `relay-ok` failed, you can replay either case
 
 The original run never reached `relay-bounce`, so replay returns `2` with `CASE_NOT_COMPARED` for that case
@@ -96,9 +98,15 @@ A missing getter assertion stops the run before the first comparison, so replay 
 
 Changing the bundled model, tool version, source digest or first mismatch gives `BUNDLE_INTEGRITY` and exit `5`
 
+If the model cannot start, replay reports `ORACLE_PROCESS`
+
+After you repair the executable, run `rattle-tolk test` again to get a new result
+
+Replay of the interrupted run still shows where it stopped
+
 Keep `.rattle-tolk/` private because each run includes model sources, proofs, the adapter, raw transactions and diagnostics
 
-Use the original driver for older bundles that lack these inputs
+Use the original driver for older bundles that lack the proof inputs or `coverageOrder`
 
 ## Change an existing project
 

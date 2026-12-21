@@ -560,6 +560,10 @@ Fail closed on missing tests, an empty suite, absent traces, unexpected `failed_
 
 Additional tests must pass and the report must state which of them the model covered
 
+Reconcile the reported JUnit totals for each suite and file with the actual test outcomes before classifying a failure
+
+Contradictory counts give exit `5` and a complete failed assertion gives exit `1`
+
 | Step | Check | Reason |
 |---|---|---|
 | Read raw evidence | Decode `raw_transaction` with `loadTransaction` and `shard_account_before` and `shard_account` with `loadShardAccount` from base64 BoCs, distinguishing an inactive pre-deployment account from missing evidence | `dest_contract_info` is a hint, identify the application by address and code hash |
@@ -697,13 +701,25 @@ Validate all trace structures and getter assertions before comparing the first c
 
 An absent getter assertion leaves coverage empty even when it belongs to a later case
 
+Only after the getter checks pass, derive `additionalTests` from JUnit and `uncheckedAmounts` from the manifest and compare both lists with the saved report
+
+Record completed IDs in `coverageOrder` in manifest order, including numeric IDs such as `10`, `2`, `1`
+
+Identify the first changed, missing or reordered case and name the first surplus ID when the completed prefix agrees
+
 Replay verifies the proof status, command result, stage results, ordered coverage and the first discrepancy against the original evidence before returning the selected case
 
 For a mismatch compare the case, instance, trace index, LT, causal path, message, error and expected and actual values
 
 A completed case before the failure remains available for replay
 
-Apply the same check to comparison failures with exits `2` and `5`
+Apply the same check to deterministic comparison failures with exits `2` and `5`
+
+If the model fails to start, exits unexpectedly or times out during replay, report the current process error with exit `5`
+
+For an interrupted original run, bind the case and process diagnostic to the index and verify only the completed prefix
+
+Replay preserves that interruption even after repair and a fresh run establishes a new result
 
 Return `2` with `CASE_NOT_COMPARED` for a case after the first failed comparison
 
