@@ -1,0 +1,249 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+from RattleGenerated.Prelude use ThisTarget
+mod Unique ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ, ◌<◌
+from Rattle.wasm.specs use
+    Plain,
+    BlockType, Decoded, Kind, MemArg, MemoryOp, Ops, aligned, block-decoded, copy-decoded,
+    empty-block, fill-decoded, grow-decoded, i32-decoded, i64-decoded, if-decoded, index-decoded,
+    indexed, kind-i32, kind-i64, load, loop-decoded, memory-decoded, more-ops, no-ops,
+    plain-decoded, size-decoded, store, valued-block
+from Rattle.wasm.types use Block, If, Loop, Op, ValueType
+from RattleWasm.Typing use
+    Context, Step, binary-op, load as typed-load, store as typed-store, unary-op
+from RattleWasm.Numeric use Scalar
+from std.Option use Option
+from std.Bool use Bool, false, true
+from RattleWasm.Binary use
+    Signed32, Signed64, Unsigned, Unsigned64, continued, continued64, more, more64, negative,
+    negative64, positive, positive64, suffix, terminal, terminal64
+from std.List use List, [], append_inj, length, length-append, ◌++◌, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub unsigned-rest : {l k v w : ℕ} {input r s : List ℕ}
+    → Unsigned l input v r → Unsigned k input w s → r ≡ s
+unsigned-rest a b = sym (suffix a) ∙ suffix b
+
+pub unsigned-value : {l k v w : ℕ} {input r s : List ℕ}
+    → Unsigned l input v r → Unsigned k input w s → v ≡ w
+unsigned-value (terminal _ _ _) (terminal _ _ _) = refl
+unsigned-value (terminal _ x _) (continued _ y _ _) = absurd (omega (x, y))
+unsigned-value (continued _ y _ _) (terminal _ x _) = absurd (omega (x, y))
+unsigned-value (continued _ _ _ a) (continued _ _ _ b) = rw (unsigned-value a b) refl
+
+unsigned64-rest : {l k v w : ℕ} {input r s : List ℕ}
+    → Unsigned64 l input v r → Unsigned64 k input w s → r ≡ s
+unsigned64-rest (terminal64 _ _ _) (terminal64 _ _ _) = refl
+unsigned64-rest (terminal64 _ x _) (continued64 _ y _ _) = absurd (omega (x, y))
+unsigned64-rest (continued64 _ y _ _) (terminal64 _ x _) = absurd (omega (x, y))
+unsigned64-rest (continued64 _ _ _ a) (continued64 _ _ _ b) = unsigned64-rest a b
+
+signed32-rest : {l k v w : ℕ} {input r s : List ℕ}
+    → Signed32 l input v r → Signed32 k input w s → r ≡ s
+signed32-rest (positive _ _ _) (positive _ _ _) = refl
+signed32-rest (positive _ x _) (negative _ y _ _) = absurd (omega (x, y))
+signed32-rest (positive _ x _) (more _ y _ _) = absurd (omega (x, y))
+signed32-rest (negative _ y _ _) (positive _ x _) = absurd (omega (x, y))
+signed32-rest (negative _ _ _ _) (negative _ _ _ _) = refl
+signed32-rest (negative _ _ x _) (more _ y _ _) = absurd (omega (x, y))
+signed32-rest (more _ y _ _) (positive _ x _) = absurd (omega (x, y))
+signed32-rest (more _ y _ _) (negative _ _ x _) = absurd (omega (x, y))
+signed32-rest (more _ _ _ a) (more _ _ _ b) = signed32-rest a b
+
+signed64-rest : {l k v w : ℕ} {input r s : List ℕ}
+    → Signed64 l input v r → Signed64 k input w s → r ≡ s
+signed64-rest (positive64 _ _ _) (positive64 _ _ _) = refl
+signed64-rest (positive64 _ x _) (negative64 _ y _ _) = absurd (omega (x, y))
+signed64-rest (positive64 _ x _) (more64 _ y _ _) = absurd (omega (x, y))
+signed64-rest (negative64 _ y _ _) (positive64 _ x _) = absurd (omega (x, y))
+signed64-rest (negative64 _ _ _ _) (negative64 _ _ _ _) = refl
+signed64-rest (negative64 _ _ x _) (more64 _ y _ _) = absurd (omega (x, y))
+signed64-rest (more64 _ y _ _) (positive64 _ x _) = absurd (omega (x, y))
+signed64-rest (more64 _ y _ _) (negative64 _ _ x _) = absurd (omega (x, y))
+signed64-rest (more64 _ _ _ a) (more64 _ _ _ b) = signed64-rest a b
+
+block-rest : {x y : _} {input r s : List ℕ} → BlockType input x r → BlockType input y s → r ≡ s
+block-rest empty-block empty-block = refl
+block-rest empty-block (valued-block k) = elim k [ ]
+block-rest (valued-block k) empty-block = elim k [ ]
+block-rest (valued-block kind-i32) (valued-block kind-i32) = refl
+block-rest (valued-block kind-i64) (valued-block kind-i64) = refl
+
+memarg-rest : {e f v w : ℕ} {input r s : List ℕ} → MemArg e input v r → MemArg f input w s → r ≡ s
+memarg-rest (aligned a _ _ x _) (aligned b _ _ y _) =
+    unsigned64-rest x (rw (← unsigned-rest a b) at y)
+memarg-rest (aligned a x _ _ _) (indexed b y _ _ _ _ _) =
+    absurd (omega (unsigned-value a b, x, y))
+memarg-rest (indexed a y _ _ _ _ _) (aligned b x _ _ _) =
+    absurd (omega (unsigned-value a b, x, y))
+memarg-rest (indexed a _ _ i _ x _) (indexed b _ _ j _ y _) =
+    let middle = unsigned-rest a b in
+    let index = unsigned-rest i (rw (← middle) at j) in
+    unsigned64-rest x (rw (← index) at y)
+
+memory-rest : {op : ℕ} {o p : Op} {input r s : List ℕ}
+    → MemoryOp op input o r → MemoryOp op input p s → r ≡ s
+memory-rest (load _ a) (load _ b) = memarg-rest a b
+memory-rest (load x _) (store y _) = absurd (omega (x, y))
+memory-rest (store y _) (load x _) = absurd (omega (x, y))
+memory-rest (store _ a) (store _ b) = memarg-rest a b
+
+pub decoded-rest : {op : Op} {input r s : List ℕ} → Decoded input op r → Decoded input op s → r ≡ s
+decoded-rest (plain-decoded _) (plain-decoded _) = refl
+decoded-rest (plain-decoded h) (block-decoded _) = absurd (grind (h))
+decoded-rest (plain-decoded h) (loop-decoded _) = absurd (grind (h))
+decoded-rest (plain-decoded h) (if-decoded _) = absurd (grind (h))
+decoded-rest (plain-decoded h) (index-decoded g _) = absurd (grind (h, g))
+decoded-rest (plain-decoded h) (memory-decoded g _) = absurd (grind (h, g))
+decoded-rest (plain-decoded h) (size-decoded _) = absurd (grind (h))
+decoded-rest (plain-decoded h) (grow-decoded _) = absurd (grind (h))
+decoded-rest (plain-decoded h) (i32-decoded _) = absurd (grind (h))
+decoded-rest (plain-decoded h) (i64-decoded _) = absurd (grind (h))
+decoded-rest (plain-decoded h) (copy-decoded _ _ _) = absurd (grind (h))
+decoded-rest (plain-decoded h) (fill-decoded _ _) = absurd (grind (h))
+decoded-rest (block-decoded _) (plain-decoded h) = absurd (grind (h))
+decoded-rest (block-decoded a) (block-decoded b) = block-rest a b
+decoded-rest (block-decoded _) (index-decoded g _) = absurd (grind (g))
+decoded-rest (block-decoded _) (memory-decoded g _) = absurd (grind (g))
+decoded-rest (loop-decoded _) (plain-decoded h) = absurd (grind (h))
+decoded-rest (loop-decoded a) (loop-decoded b) = block-rest a b
+decoded-rest (loop-decoded _) (index-decoded g _) = absurd (grind (g))
+decoded-rest (loop-decoded _) (memory-decoded g _) = absurd (grind (g))
+decoded-rest (if-decoded _) (plain-decoded h) = absurd (grind (h))
+decoded-rest (if-decoded a) (if-decoded b) = block-rest a b
+decoded-rest (if-decoded _) (index-decoded g _) = absurd (grind (g))
+decoded-rest (if-decoded _) (memory-decoded g _) = absurd (grind (g))
+decoded-rest (index-decoded g _) (plain-decoded h) = absurd (grind (h, g))
+decoded-rest (index-decoded g _) (block-decoded _) = absurd (grind (g))
+decoded-rest (index-decoded g _) (loop-decoded _) = absurd (grind (g))
+decoded-rest (index-decoded g _) (if-decoded _) = absurd (grind (g))
+decoded-rest (index-decoded _ a) (index-decoded _ b) = unsigned-rest a b
+decoded-rest (index-decoded g _) (memory-decoded h _) = absurd (grind (h, g))
+decoded-rest (index-decoded g _) (size-decoded _) = absurd (grind (g))
+decoded-rest (index-decoded g _) (grow-decoded _) = absurd (grind (g))
+decoded-rest (index-decoded g _) (i32-decoded _) = absurd (grind (g))
+decoded-rest (index-decoded g _) (i64-decoded _) = absurd (grind (g))
+decoded-rest (index-decoded g _) (copy-decoded _ _ _) = absurd (grind (g))
+decoded-rest (index-decoded g _) (fill-decoded _ _) = absurd (grind (g))
+decoded-rest (memory-decoded g _) (plain-decoded h) = absurd (grind (h, g))
+decoded-rest (memory-decoded g _) (block-decoded _) = absurd (grind (g))
+decoded-rest (memory-decoded g _) (loop-decoded _) = absurd (grind (g))
+decoded-rest (memory-decoded g _) (if-decoded _) = absurd (grind (g))
+decoded-rest (memory-decoded g _) (index-decoded h _) = absurd (grind (h, g))
+decoded-rest (memory-decoded _ a) (memory-decoded _ b) = memory-rest a b
+decoded-rest (memory-decoded g _) (size-decoded _) = absurd (grind (g))
+decoded-rest (memory-decoded g _) (grow-decoded _) = absurd (grind (g))
+decoded-rest (memory-decoded g _) (i32-decoded _) = absurd (grind (g))
+decoded-rest (memory-decoded g _) (i64-decoded _) = absurd (grind (g))
+decoded-rest (memory-decoded g _) (copy-decoded _ _ _) = absurd (grind (g))
+decoded-rest (memory-decoded g _) (fill-decoded _ _) = absurd (grind (g))
+decoded-rest (size-decoded _) (plain-decoded h) = absurd (grind (h))
+decoded-rest (size-decoded _) (index-decoded g _) = absurd (grind (g))
+decoded-rest (size-decoded _) (memory-decoded g _) = absurd (grind (g))
+decoded-rest (size-decoded a) (size-decoded b) = unsigned-rest a b
+decoded-rest (grow-decoded _) (plain-decoded h) = absurd (grind (h))
+decoded-rest (grow-decoded _) (index-decoded g _) = absurd (grind (g))
+decoded-rest (grow-decoded _) (memory-decoded g _) = absurd (grind (g))
+decoded-rest (grow-decoded a) (grow-decoded b) = unsigned-rest a b
+decoded-rest (i32-decoded _) (plain-decoded h) = absurd (grind (h))
+decoded-rest (i32-decoded _) (index-decoded g _) = absurd (grind (g))
+decoded-rest (i32-decoded _) (memory-decoded g _) = absurd (grind (g))
+decoded-rest (i32-decoded a) (i32-decoded b) = signed32-rest a b
+decoded-rest (i64-decoded _) (plain-decoded h) = absurd (grind (h))
+decoded-rest (i64-decoded _) (index-decoded g _) = absurd (grind (g))
+decoded-rest (i64-decoded _) (memory-decoded g _) = absurd (grind (g))
+decoded-rest (i64-decoded a) (i64-decoded b) = signed64-rest a b
+decoded-rest (copy-decoded _ _ _) (plain-decoded h) = absurd (grind (h))
+decoded-rest (copy-decoded _ _ _) (index-decoded g _) = absurd (grind (g))
+decoded-rest (copy-decoded _ _ _) (memory-decoded g _) = absurd (grind (g))
+decoded-rest (copy-decoded a b c) (copy-decoded x y z) =
+    let first = unsigned-rest a x in
+    let second = unsigned-rest b (rw (← first) at y) in
+    unsigned-rest c (rw (← second) at z)
+decoded-rest (fill-decoded _ _) (plain-decoded h) = absurd (grind (h))
+decoded-rest (fill-decoded _ _) (index-decoded g _) = absurd (grind (g))
+decoded-rest (fill-decoded _ _) (memory-decoded g _) = absurd (grind (g))
+decoded-rest (fill-decoded a b) (fill-decoded x y) =
+    let first = unsigned-rest a x in
+    unsigned-rest b (rw (← first) at y)
+
+ops-rest-of : {start r s : List ℕ} {xs ys : List Op}
+    → Ops start xs r → Ops start ys s → xs ≡ ys → r ≡ s
+ops-rest-of no-ops no-ops _ = refl
+ops-rest-of no-ops (more-ops {done = done} _ _) same =
+    absurd (grind (ap length same, length-append done [ _ ]))
+ops-rest-of (more-ops {done = done} _ _) no-ops same =
+    absurd (grind (ap length same, length-append done [ _ ]))
+ops-rest-of (more-ops {done = d} {op = o} a x) (more-ops {done = e} {op = p} b y) same =
+    let lengths : length d ≡ length e =
+      grind (ap length same, length-append d [ o ], length-append e [ p ]) in
+    let (prefix, last) = append_inj same lengths in
+    let middle = ops-rest-of a b prefix in
+    let heads : o ≡ p = grind (last) in
+    decoded-rest x (rw (← middle, ← heads) at y)
+
+pub ops-rest : {start r s : List ℕ} {xs : List Op} → Ops start xs r → Ops start xs s → r ≡ s
+ops-rest a b = ops-rest-of a b refl
+
+abbrev opens : Op → Bool
+opens (Block _) = true
+opens (Loop _) = true
+opens (If _) = true
+opens _ = false
+
+pub no-opener : {op : Op} → opens op ≡ false → Plain op
+no-opener closed = (
+    λ ty same. absurd (grind (rw same at closed)),
+    λ ty same. absurd (grind (rw same at closed)),
+    λ ty same. absurd (grind (rw same at closed)))
+
+no-step-2 : {c : Context} {bytes rest : List ℕ} {a b : List Scalar}
+    → Step c (2 ∷ bytes) a b rest → ⊥
+no-step-2 (unary-op u) = elim u [ ]
+no-step-2 (binary-op u) = elim u [ ]
+no-step-2 (typed-load _ h _ _) = grind (h)
+no-step-2 (typed-store _ h _ _) = grind (h)
+
+block-opener : {c : Context} {ty : Option ValueType} {here tail rest : List ℕ} {a b : List Scalar}
+    → Decoded here (Block ty) tail → Step c here a b rest → ⊥
+block-opener (block-decoded _) step = no-step-2 step
+block-opener (plain-decoded h) _ = absurd (grind (h))
+block-opener (index-decoded h _) _ = absurd (grind (h))
+block-opener (memory-decoded _ m) _ = elim m [ ]
+
+no-step-3 : {c : Context} {bytes rest : List ℕ} {a b : List Scalar}
+    → Step c (3 ∷ bytes) a b rest → ⊥
+no-step-3 (unary-op u) = elim u [ ]
+no-step-3 (binary-op u) = elim u [ ]
+no-step-3 (typed-load _ h _ _) = grind (h)
+no-step-3 (typed-store _ h _ _) = grind (h)
+
+loop-opener : {c : Context} {ty : Option ValueType} {here tail rest : List ℕ} {a b : List Scalar}
+    → Decoded here (Loop ty) tail → Step c here a b rest → ⊥
+loop-opener (loop-decoded _) step = no-step-3 step
+loop-opener (plain-decoded h) _ = absurd (grind (h))
+loop-opener (index-decoded h _) _ = absurd (grind (h))
+loop-opener (memory-decoded _ m) _ = elim m [ ]
+
+no-step-4 : {c : Context} {bytes rest : List ℕ} {a b : List Scalar}
+    → Step c (4 ∷ bytes) a b rest → ⊥
+no-step-4 (unary-op u) = elim u [ ]
+no-step-4 (binary-op u) = elim u [ ]
+no-step-4 (typed-load _ h _ _) = grind (h)
+no-step-4 (typed-store _ h _ _) = grind (h)
+
+if-opener : {c : Context} {ty : Option ValueType} {here tail rest : List ℕ} {a b : List Scalar}
+    → Decoded here (If ty) tail → Step c here a b rest → ⊥
+if-opener (if-decoded _) step = no-step-4 step
+if-opener (plain-decoded h) _ = absurd (grind (h))
+if-opener (index-decoded h _) _ = absurd (grind (h))
+if-opener (memory-decoded _ m) _ = elim m [ ]
+
+pub plain-of : {c : Context} {op : Op} {here tail rest : List ℕ} {a b : List Scalar}
+    → Decoded here op tail → Step c here a b rest → Plain op
+plain-of decoded step = (
+    λ ty same. block-opener (rw same at decoded) step,
+    λ ty same. loop-opener (rw same at decoded) step,
+    λ ty same. if-opener (rw same at decoded) step)

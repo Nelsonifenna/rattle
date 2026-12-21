@@ -12,12 +12,13 @@ from Rattle.wasm.crate.given use
 from Rattle.wasm.specs use
     CodeItem, DataItem, Declared, ExportItem, GlobalItem, Holds, Kind, LocalGroups, Ops, Ready,
     Sections, TypeEntry,
-    empty, fill, has-memory, ops, targets-in
-from Rattle.wasm.types use Body, Export, Global-Type, Segment, Signature, ValueType
+    Jumps, checker-context, empty, fill, has-memory, ops, targets-in
+from Rattle.wasm.types use Body, Export, Global-Type, Instruction, Jump, Segment, Signature,
+    ValueType
 from RattleOwnership.References use MutValue, RefValue
 from RattleWasm.Binary use Unsigned
 from RattleWasm.Module use Index, Items, Vector, magic
-from native.List use drop, take
+from native.List use drop, length, take
 from std.List use List, [], map, ◌++◌, ◌∷◌
 from std.Path use ◌≡◌
 from std.Logic use ◌⊎◌
@@ -117,7 +118,15 @@ validate-impl-Checker-expression = record {
     × (now.self.old.labels ≡ now.args.self.old.labels)
     × Holds now.operands.unreachable now.operands.values
       (Ready now.args.self.old.module.now now.args.self.old.locals now.args.self.old.results
-        now.args.self.old.labels now.args.input.old.bytes.now now.input.old.bytes.now);
+        now.args.self.old.labels now.args.input.old.bytes.now now.input.old.bytes.now)
+    × (more : List Instruction) × (now.self.old.code ≡ now.args.self.old.code ++ more)
+    × (added : List Jump) × (now.self.old.jumps ≡ now.args.self.old.jumps ++ added)
+    × (length added ≡ length more)
+    × ((start : List ℕ) → Ops start (ops now.args.self.old.code) now.args.input.old.bytes.now
+      → Jumps
+          (checker-context now.args.self.old.module.now now.args.self.old.locals
+            now.args.self.old.results)
+          start now.self.old.code now.self.old.jumps (length now.args.self.old.code));
 }
 
 abbrev pub impl-Module-a-read_code {𝓁} : impl-Module-a-read_code-given {𝓁, _}

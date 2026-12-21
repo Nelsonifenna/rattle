@@ -11,7 +11,8 @@ from Rattle.wasm.types use
     I32Extend8S, I32GeU, I32GtU, I32LeU, I32LtS, I32LtU, I32Mul, I32Ne, I32Or, I32ReinterpretF32,
     I32RemU, I32Shl, I32ShrU, I32Sub, I32WrapI64, I32Xor, I64, I64Add, I64And, I64Clz, I64Const,
     F32, I64Ctz, I64DivU, I64Eq, I64Eqz, I64ExtendI32S, I64ExtendI32U, I64GeU, I64GtU, I64LeU, I64LtU,
-    I64Mul, I64Ne, I64Or, I64RemU, I64Shl, I64ShrU, I64Sub, I64Xor, If, Instruction, Load, LocalGet,
+    I64Mul, I64Ne, I64Or, I64RemU, I64Shl, I64ShrU, I64Sub, I64Xor, If, Instruction, Jump, Load,
+        LocalGet,
     Limits, LocalSet, LocalTee, Loop, Memory, MemoryCopy, MemoryFill, MemoryGrow, MemorySize, Module,
     Op, Return,
     Segment, Select, Signature, Store, Target, Unreachable, ValueType, validate-Label
@@ -21,7 +22,7 @@ from RattleWasm.Module use
     Code, Extern, Index, Vector, function, global, memory, Export as ModelExport,
     Global as ModelGlobal, Limits as ModelLimits, Module as Model, Segment as ModelSegment
 from RattleWasm.Numeric use Scalar, f32, i32, i64
-from RattleWasm.Typing use Context, Expression, GlobalType, Partial, push, Signature as
+from RattleWasm.Typing use Context, Expression, GlobalType, Partial, push, results-of, Signature as
     ModelSignature
 from native.List use drop, get_elem?, get_or, length, take
 from native.Bool use eqb, ltb
@@ -642,3 +643,59 @@ abbrev pub Closes : Module → List ValueType → List ValueType → List valida
 Closes m locals results labels label ended start rest =
     Expression (checker-context m locals results) (labels-of labels results) (stop-byte ended)
       start [] (stacked (closing-list results label) []) rest
+
+abbrev pub Plain : Op → Type 0
+Plain op =
+    ((ty : Option ValueType) → op ≡ Block ty → ⊥) × ((ty : Option ValueType) → op ≡ Loop ty → ⊥)
+    × ((ty : Option ValueType) → op ≡ If ty → ⊥)
+
+abbrev pub At : List ℕ → List Op → ℕ → List ℕ → Type 0
+At start code index here = (index ≤ length code) × Ops start (take index code) here
+
+abbrev pub arms : Option ValueType → List Scalar
+arms ty = results-of (block-scalar ty)
+
+pub record BlockFact (c : Context) (start : List ℕ) (code : List Op) (index : ℕ)
+    (ty : Option ValueType) (after : ℕ) : Type 0 where
+  pub body : List ℕ
+  pub tail : List ℕ
+  pub labels : List (List Scalar)
+  pub entered : At start code (suc index) body
+  pub left : At start code after tail
+  pub typed : Expression c (arms ty ∷ labels) 11 body [] (push (arms ty) []) tail
+
+pub record LoopFact (c : Context) (start : List ℕ) (code : List Op) (index : ℕ)
+    (ty : Option ValueType) : Type 0 where
+  pub body : List ℕ
+  pub tail : List ℕ
+  pub labels : List (List Scalar)
+  pub entered : At start code (suc index) body
+  pub typed : Expression c ([] ∷ labels) 11 body [] (push (arms ty) []) tail
+
+pub data IfFact (c : Context) (start : List ℕ) (code : List Op) (index : ℕ)
+    (ty : Option ValueType) : Jump → Type 0 where
+  if-plain : {after : ℕ} {body tail : List ℕ} {ls : List (List Scalar)}
+      → ty ≡ none
+      → At start code (suc index) body
+      → At start code after tail
+      → Expression c ([] ∷ ls) 11 body [] [] tail
+      → IfFact c start code index ty (record { alternate = none; after = after })
+  if-else : {other after : ℕ} {body middle tail : List ℕ} {ls : List (List Scalar)}
+      → At start code (suc index) body
+      → At start code other middle
+      → At start code after tail
+      → Expression c (arms ty ∷ ls) 5 body [] (push (arms ty) []) middle
+      → Expression c (arms ty ∷ ls) 11 middle [] (push (arms ty) []) tail
+      → IfFact c start code index ty (record { alternate = some other; after = after })
+
+abbrev pub Jumped : Context → List ℕ → List Op → ℕ → Op → Jump → Type 0
+Jumped c start code index op j =
+    ((ty : Option ValueType) → op ≡ Block ty → BlockFact c start code index ty j.after)
+    × ((ty : Option ValueType) → op ≡ Loop ty → LoopFact c start code index ty)
+    × ((ty : Option ValueType) → op ≡ If ty → IfFact c start code index ty j)
+
+abbrev pub Jumps : Context → List ℕ → List Instruction → List Jump → ℕ → Type 0
+Jumps c start code jumps from =
+    (index : ℕ) (instruction : Instruction) (j : Jump) → from ≤ index
+    → get_elem? code index ≡ some instruction → get_elem? jumps index ≡ some j
+    → Jumped c start (ops code) index instruction.op j

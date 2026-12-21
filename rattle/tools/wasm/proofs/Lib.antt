@@ -7,7 +7,12 @@ pub mod Bridge
 pub mod Stack
 pub mod Decoding
 pub mod Arity
+pub mod Unique
+pub mod Jumping
 from Rattle.wasm.crate.proofs.Bridge use decodes-of
+from Rattle.wasm.crate.proofs.Unique use no-opener, plain-of
+from Rattle.wasm.crate.proofs.Jumping use at-all, at-prefix, jumps-cons, jumps-join, jumps-none,
+    jumps-one, jumps-set, jumps-unset, middle-at, plain-jumped, set-at-middle, set-middle
 from Rattle.wasm.crate.proofs.Decoding use block-at, if-at, loop-at, br-at, br-if-at, get-map,
     plain-at
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_reverse
@@ -74,7 +79,7 @@ from RattleWasm.Typing use Scalar, begun, blocked, close, end, if-elsed, if-then
 from RattleLanguage.Target use address_space
 from Rattle.wasm.specs use target-in, targets-in, has-memory, Ops, Holds, Popped, Ready,
     block-scalar, stop-byte, branch-types, scalar,
-    stacked,
+    stacked, At, Jumped, Jumps, checker-context, if-else, if-plain, labels-of,
     CodeItem, Counted, DataHead, data-count, no-data-count, custom-section, known-section, no-sections, order, Read, read-code, read-count,
     read-data, read-exports, read-functions, read-globals, read-memory, read-types, DataItem, GlobalItem, code-item, data-item, explicit-memory, global-item,
     memory-zero, bounded, unbounded,
@@ -85,15 +90,17 @@ from Rattle.wasm.specs use target-in, targets-in, has-memory, Ops, Holds, Popped
     more-groups, more-ops, no-groups, no-ops, ops, plain-decoded, size-decoded, store, type-entry,
     valued-block
 from Rattle.wasm.types use
-    Body, Export, Global-Type, Limits, Module, Segment, I32, I64, Instruction, Signature, ValueType
+    Body, Export, Global-Type, Limits, Module, Segment, I32, I64, Instruction, Jump, Signature,
+    ValueType
 from RattleWasm.Module use Index, done, index, magic, snoc, vector
-from native.List use get_elem?, length, length-map, length-take_of_le, take, take-take
+from native.List use get_elem?, length, length-append, length-map, length-take_of_le, set, take,
+    take-take
 from native.Bool use eqb
 from native.Nat use min-eq_left
 from std.List use List, [], map, append-nil, append_assoc, map-append, ◌++◌, ◌∷◌
 from std.Bool use Bool, ◌&&◌
 from std.Logic use inl, inr, ◌⊎◌
-from std.Option use some
+from std.Option use none, some
 from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
 
 pub execute-add_i32-returns {𝓁} : execute-add_i32-returns-goal {𝓁}
@@ -634,7 +641,8 @@ binary-impl-Reader-a-op-returns known =
 pub validate-impl-Checker-expression-returns-in-Else {𝓁} :
     validate-impl-Checker-expression-returns-in-Else-goal {𝓁}
 validate-impl-Checker-expression-returns-in-Else known =
-    let (same, decoded, same-module, same-results, same-labels, holds) = known.decode.invariant in
+    let (same, decoded, same-module, same-results, same-labels, holds, more, coded, added, jumped,
+        sizes, facts) = known.decode.invariant in
     let old = known.args.self.old in
     let R = Ready old.«module».now old.locals old.results old.labels known.args.input.old.bytes.now
         in
@@ -648,14 +656,30 @@ validate-impl-Checker-expression-returns-in-Else known =
       (rw known.in_ok-close.is at (known.close.ensures.value (R known.decode.input.bytes.now)
           holds)) in
     let at = plain-at (rw known.in-Else.is at step) refl in
+    let ph : Jump = record { alternate = none; after = 0 } in
+    let pushed = known.push.ensures.value in
+    let placed = known.push-2.ensures.value in
+    let lined : length known.decode.self.jumps ≡ length known.decode.self.code =
+      grind (known.requires, sizes, coded, jumped, length-append known.args.self.old.jumps added,
+        length-append known.args.self.old.code more) in
     rw (known.end-input, known.end-self)
       (same, λ start before. rw code (more-ops (decoded start before) step), same-module,
-        same-results, same-labels, λ _. known.if-not-arm.is, close (rw at at p) end)
+        same-results, same-labels, λ _. known.if-not-arm.is, close (rw at at p) end,
+        more ++ [ instruction ],
+        pushed ∙ ap (λ it. it ++ [ instruction ]) coded ∙ append_assoc _ more _,
+        added ++ [ ph ], placed ∙ ap (λ it. it ++ [ ph ]) jumped ∙ append_assoc _ added _,
+        grind (sizes, length-append added [ ph ], length-append more [ instruction ]),
+        λ start before.
+          rw (pushed, placed)
+            (jumps-join {more = [ instruction ]} {added = [ ph ]} lined
+              (facts start before)
+              (jumps-one lined (plain-jumped (no-opener (rw known.in-Else.is refl))))))
 
 pub validate-impl-Checker-expression-returns-in-End {𝓁} :
     validate-impl-Checker-expression-returns-in-End-goal {𝓁}
 validate-impl-Checker-expression-returns-in-End known =
-    let (same, decoded, same-module, same-results, same-labels, holds) = known.decode.invariant in
+    let (same, decoded, same-module, same-results, same-labels, holds, more, coded, added, jumped,
+        sizes, facts) = known.decode.invariant in
     let old = known.args.self.old in
     let R = Ready old.«module».now old.locals old.results old.labels known.args.input.old.bytes.now
         in
@@ -669,9 +693,24 @@ validate-impl-Checker-expression-returns-in-End known =
       (rw known.in_ok-close-2.is at (known.close-in-End.ensures.value (R
           known.decode.input.bytes.now) holds)) in
     let at = plain-at (rw known.in-End.is at step) refl in
+    let ph : Jump = record { alternate = none; after = 0 } in
+    let pushed = known.push.ensures.value in
+    let placed = known.push-2.ensures.value in
+    let lined : length known.decode.self.jumps ≡ length known.decode.self.code =
+      grind (known.requires, sizes, coded, jumped, length-append known.args.self.old.jumps added,
+        length-append known.args.self.old.code more) in
     rw (known.end-input, known.end-self)
       (same, λ start before. rw code (more-ops (decoded start before) step), same-module,
-        same-results, same-labels, λ bad. absurd (grind (bad)), close (rw at at p) end)
+        same-results, same-labels, λ bad. absurd (grind (bad)), close (rw at at p) end,
+        more ++ [ instruction ],
+        pushed ∙ ap (λ it. it ++ [ instruction ]) coded ∙ append_assoc _ more _,
+        added ++ [ ph ], placed ∙ ap (λ it. it ++ [ ph ]) jumped ∙ append_assoc _ added _,
+        grind (sizes, length-append added [ ph ], length-append more [ instruction ]),
+        λ start before.
+          rw (pushed, placed)
+            (jumps-join {more = [ instruction ]} {added = [ ph ]} lined
+              (facts start before)
+              (jumps-one lined (plain-jumped (no-opener (rw known.in-End.is refl))))))
 
 pub validate-impl-Checker-close-returns {𝓁} : validate-impl-Checker-close-returns-goal {𝓁}
 validate-impl-Checker-close-returns known = λ P holds.
@@ -685,7 +724,8 @@ validate-impl-Checker-close-returns known = λ P holds.
 pub validate-impl-Checker-expression-decode-preserved {𝓁} :
     validate-impl-Checker-expression-decode-preserved-goal {𝓁}
 validate-impl-Checker-expression-decode-preserved known =
-    let (same, decoded, same-module, same-results, same-labels, holds) = known.decode.invariant in
+    let (same, decoded, same-module, same-results, same-labels, holds, more, coded, added, jumped,
+        sizes, facts) = known.decode.invariant in
     let old = known.args.self.old in
     let R = Ready old.«module».now old.locals old.results old.labels known.args.input.old.bytes.now
         in
@@ -701,15 +741,52 @@ validate-impl-Checker-expression-decode-preserved known =
         → Ops start (ops known.args.self.old.code) known.args.input.old.bytes.now
         → Ops start (ops known.borrow-push.new) known.borrow-op.new.bytes.now =
       λ start before. rw code (more-ops (decoded start before) read) in
+    let ph : Jump = record { alternate = none; after = 0 } in
+    let pushed-code = known.push.ensures.value in
+    let placed = known.push-2.ensures.value in
+    let lined : length known.decode.self.jumps ≡ length known.decode.self.code =
+      grind (known.requires, sizes, coded, jumped, length-append known.args.self.old.jumps added,
+        length-append known.args.self.old.code more) in
+    let grown-length : length known.borrow-push.new ≡ suc (length known.decode.self.code) =
+      grind (pushed-code, length-append known.decode.self.code [ instruction ]) in
+    let opened : known.opener.result ≡ length known.decode.self.code =
+      grind (known.opener.is, known.len.ensures.value, grown-length) in
+    let context = checker-context old.«module».now old.locals old.results in
+    let set-at : (j : Jump) (rest : List Jump) (x : Jump)
+        → set ((known.decode.self.jumps ++ [ j ]) ++ rest) (length known.decode.self.code) x
+          ≡ known.decode.self.jumps ++ (x ∷ rest) =
+      λ j rest x. rw (sym lined) (set-middle known.decode.self.jumps j rest x) in
     elim known.match-op.branch [
       | inl way ↦
         let result = way.in-Block.field-0 in
-        let (kept, grown, kept-module, kept-results, kept-labels, armed, closes) =
+        let (kept, grown, kept-module, kept-results, kept-labels, armed, closes, more-n, coded-n,
+            added-n, jumped-n, sizes-n, facts-n) =
           rw way.in_ok-nested.is at way.nested.ensures.value in
         let body = rw (result-types result) at (nested-body {m = old.«module».now}
           {locals = old.locals} {results = old.results} {labels = old.labels} {ended = false}
           {mid = mid} {rest = way.borrow-nested-in-Block.new.bytes.now} _ refl
           (rw (not-ended _ armed, same-module, same-results, same-labels, same) at closes)) in
+        let k : Jump =
+          record { alternate = way.in_ok-ok_or.field-0.old.alternate; after = way.len-after.result }
+            in
+        let got : way.get_mut.result ≡ some way.in_ok-ok_or.field-0 =
+          grind (way.ok_or.ensures.value, way.in_ok-ok_or.is) in
+        let (_, (_, back)) = rw got at way.get_mut.ensures.value in
+        let code-n : way.borrow-nested.new.code ≡ (known.decode.self.code ++ [ instruction ]) ++
+            more-n =
+          coded-n ∙ ap (λ it. it ++ more-n) pushed-code in
+        let jumps-n : way.borrow-nested.new.jumps ≡ (known.decode.self.jumps ++ [ ph ]) ++ added-n =
+          jumped-n ∙ ap (λ it. it ++ added-n) placed in
+        let set-k : way.borrow-deref_mut.new
+            ≡ set ((known.decode.self.jumps ++ [ ph ]) ++ added-n) (length known.decode.self.code)
+                k =
+          rw (way.deref_mut.ensures.before, jumps-n, opened, way.end-value) at
+            (sym way.deref_mut.ensures.after ∙ back) in
+        let set-eq : set ((known.decode.self.jumps ++ [ ph ]) ++ added-n)
+            (length known.decode.self.code) k ≡ known.decode.self.jumps ++ (k ∷ added-n) =
+          rw (sym lined) (set-middle known.decode.self.jumps ph added-n k) in
+        let final-jumps : way.borrow-deref_mut.new ≡ known.decode.self.jumps ++ (k ∷ added-n) =
+          set-k ∙ set-eq in
         let at = block-at (rw way.in-Block.is at read) in
         let weaken : (s : List Scalar) → R here s
             → R way.borrow-nested-in-Block.new.bytes.now (push (results-of (block-scalar result))
@@ -731,15 +808,67 @@ validate-impl-Checker-expression-decode-preserved known =
                       known.decode.operands.values}
                     {P = R here} {Q = R way.borrow-nested-in-Block.new.bytes.now} result
                     (sym way.is_some.ensures.value ∙ inner.if-is_some.is) holds weaken)
-            ])
+            ],
+            more ++ (instruction ∷ more-n),
+            code-n ∙ ap (λ it. it ++ more-n) (ap (λ it. it ++ [ instruction ]) coded
+                ∙ append_assoc _ more _)
+              ∙ append_assoc _ (more ++ [ instruction ]) more-n
+              ∙ ap (λ it. known.args.self.old.code ++ it) (append_assoc more [ instruction ]
+                  more-n),
+            added ++ (k ∷ added-n),
+            final-jumps ∙ ap (λ it. it ++ (k ∷ added-n)) jumped ∙ append_assoc _ added _,
+            grind (sizes, sizes-n, length-append added (k ∷ added-n),
+              length-append more (instruction ∷ more-n)),
+            λ start before.
+              let walked = pushed start before in
+              let later : Jumps context start ((known.decode.self.code ++ [ instruction ]) ++
+                  more-n)
+                  ((known.decode.self.jumps ++ [ ph ]) ++ added-n) (suc (length
+                      known.decode.self.code)) =
+                rw (code-n, jumps-n, grown-length) at
+                  (rw (same-module, same-results, same) at facts-n start walked) in
+              let entered : At start (ops way.borrow-nested.new.code) (suc (length
+                  known.decode.self.code)) mid =
+                rw (sym coded-n, grown-length) at (at-prefix {more = more-n} walked) in
+              let left : At start (ops way.borrow-nested.new.code) k.after
+                  way.borrow-nested-in-Block.new.bytes.now =
+                rw (sym way.len-after.ensures.value) at (at-all (grown start walked)) in
+              let fact : Jumped context start (ops way.borrow-nested.new.code)
+                  (length known.decode.self.code) instruction.op k = (
+                λ ty same-op.
+                  let e : result ≡ ty = grind (same-op, way.in-Block.is) in
+                  rw (sym e) record {
+                    body = mid;
+                    tail = way.borrow-nested-in-Block.new.bytes.now;
+                    labels = labels-of old.labels old.results;
+                    entered = entered;
+                    left = left;
+                    typed = body;
+                  },
+                λ ty same-op. absurd (grind (same-op, way.in-Block.is)),
+                λ ty same-op. absurd (grind (same-op, way.in-Block.is))) in
+              let middle = rw (set-eq, append_assoc known.decode.self.code [ instruction ] more-n)
+                  at
+                (jumps-set {k = k} lined later (rw code-n at fact)) in
+              rw (final-jumps, code-n, append_assoc known.decode.self.code [ instruction ] more-n)
+                (jumps-join {more = [ instruction ] ++ more-n} {added = k ∷ added-n} lined
+                  (facts start before) middle))
       | inr (inl way) ↦
         let result = way.in-Loop.field-0 in
-        let (kept, grown, kept-module, kept-results, kept-labels, armed, closes) =
+        let (kept, grown, kept-module, kept-results, kept-labels, armed, closes, more-n, coded-n,
+            added-n, jumped-n, sizes-n, facts-n) =
           rw way.in_ok-nested-2.is at way.nested-in-Loop.ensures.value in
         let body = nested-body {m = old.«module».now} {locals = old.locals}
           {results = old.results} {labels = old.labels} {ended = false} {mid = mid}
           {rest = way.borrow-nested-in-Loop-2.new.bytes.now} _ refl
           (rw (not-ended _ armed, same-module, same-results, same-labels, same) at closes) in
+        let code-n :
+            way.borrow-nested-in-Loop.new.code ≡ (known.decode.self.code ++ [ instruction ]) ++
+                more-n =
+          coded-n ∙ ap (λ it. it ++ more-n) pushed-code in
+        let jumps-n :
+            way.borrow-nested-in-Loop.new.jumps ≡ (known.decode.self.jumps ++ [ ph ]) ++ added-n =
+          jumped-n ∙ ap (λ it. it ++ added-n) placed in
         let at = loop-at (rw way.in-Loop.is at read) in
         let weaken : (s : List Scalar) → R here s
             → R way.borrow-nested-in-Loop-2.new.bytes.now (push (results-of (block-scalar result))
@@ -763,20 +892,83 @@ validate-impl-Checker-expression-decode-preserved known =
                     {P = R here} {Q = R way.borrow-nested-in-Loop-2.new.bytes.now} result
                     (sym way.is_some-in-Loop.ensures.value ∙ inner.if-is_some-in-Loop.is) holds
                         weaken)
-            ])
+            ],
+            more ++ (instruction ∷ more-n),
+            code-n ∙ ap (λ it. it ++ more-n) (ap (λ it. it ++ [ instruction ]) coded
+                ∙ append_assoc _ more _)
+              ∙ append_assoc _ (more ++ [ instruction ]) more-n
+              ∙ ap (λ it. known.args.self.old.code ++ it) (append_assoc more [ instruction ]
+                  more-n),
+            added ++ (ph ∷ added-n),
+            jumps-n ∙ ap (λ it. it ++ added-n) (ap (λ it. it ++ [ ph ]) jumped ∙ append_assoc _
+                added _)
+              ∙ append_assoc _ (added ++ [ ph ]) added-n
+              ∙ ap (λ it. known.args.self.old.jumps ++ it) (append_assoc added [ ph ] added-n),
+            grind (sizes, sizes-n, length-append added (ph ∷ added-n),
+              length-append more (instruction ∷ more-n)),
+            λ start before.
+              let walked = pushed start before in
+              let later : Jumps context start ((known.decode.self.code ++ [ instruction ]) ++
+                  more-n)
+                  ((known.decode.self.jumps ++ [ ph ]) ++ added-n) (suc (length
+                      known.decode.self.code)) =
+                rw (code-n, jumps-n, grown-length) at
+                  (rw (same-module, same-results, same) at facts-n start walked) in
+              let entered : At start (ops way.borrow-nested-in-Loop.new.code)
+                  (suc (length known.decode.self.code)) mid =
+                rw (sym coded-n, grown-length) at (at-prefix {more = more-n} walked) in
+              let fact : Jumped context start (ops way.borrow-nested-in-Loop.new.code)
+                  (length known.decode.self.code) instruction.op ph = (
+                λ ty same-op. absurd (grind (same-op, way.in-Loop.is)),
+                λ ty same-op.
+                  let e : result ≡ ty = grind (same-op, way.in-Loop.is) in
+                  rw (sym e) record {
+                    body = mid;
+                    tail = way.borrow-nested-in-Loop-2.new.bytes.now;
+                    labels = labels-of old.labels old.results;
+                    entered = entered;
+                    typed = body;
+                  },
+                λ ty same-op. absurd (grind (same-op, way.in-Loop.is))) in
+              let middle = rw (append_assoc known.decode.self.code [ instruction ] more-n,
+                  append_assoc known.decode.self.jumps [ ph ] added-n) at
+                (jumps-cons lined later (rw code-n at fact)) in
+              rw (jumps-n, code-n, append_assoc known.decode.self.code [ instruction ] more-n,
+                  append_assoc known.decode.self.jumps [ ph ] added-n)
+                (jumps-join {more = [ instruction ] ++ more-n} {added = [ ph ] ++ added-n} lined
+                  (facts start before) middle))
       | inr (inr (inl way)) ↦
         let result = way.in-If.field-0 in
         let P : List Scalar → Type 0 = λ s. R here (scalar I32 ∷ s) in
         let first = (rw way.in_ok-pop.is at (way.pop.ensures.value (R here) holds)).1 in
-        let (kept, grown, kept-module, kept-results, kept-labels, _, closes) =
+        let (kept, grown, kept-module, kept-results, kept-labels, _, closes, more-n, coded-n,
+            added-n, jumped-n, sizes-n, facts-n) =
           rw way.in_ok-nested-3.is at way.nested-in-If.ensures.value in
+        let c0 = known.decode.self.code in
+        let j0 = known.decode.self.jumps in
+        let code-n : way.borrow-nested-in-If.new.code ≡ (c0 ++ [ instruction ]) ++ more-n =
+          coded-n ∙ ap (λ it. it ++ more-n) pushed-code in
+        let jumps-n : way.borrow-nested-in-If.new.jumps ≡ (j0 ++ [ ph ]) ++ added-n =
+          jumped-n ∙ ap (λ it. it ++ added-n) placed in
+        let field = way.in_ok-ok_or-3.field-0 in
+        let got : way.get_mut-in-If.result ≡ some field =
+          grind (way.ok_or-in-If.ensures.value, way.in_ok-ok_or-3.is) in
+        let (_, (has, back)) = rw got at way.get_mut-in-If.ensures.value in
+        let has-at : get_elem? way.if-nested.self.jumps (length c0) ≡ some field.old =
+          rw (way.deref_mut-in-If.ensures.before, opened) at has in
+        let k : Jump = record { alternate = field.old.alternate; after = way.len-after-in-If.result
+            }
+            in
+        let set-k : way.borrow-deref_mut-in-If.new ≡ set way.if-nested.self.jumps (length c0) k =
+          rw (way.deref_mut-in-If.ensures.before, opened, way.end-value) at
+            (sym way.deref_mut-in-If.ensures.after ∙ back) in
         let at = if-at (rw way.in-If.is at read) in
         let after = way.if-nested.input.bytes.now in
         let weaken : (s : List Scalar) → P s
             → R after (push (results-of (block-scalar result)) s) =
           elim way.if-nested.branch [
             | inl inner ↦
-              let (_, _, _, _, _, armed, closes-2) =
+              let (_, _, _, _, _, armed, closes-2, _, _, _, _, _, _) =
                 rw inner.in_ok-nested-4.is at inner.nested-then-nested.ensures.value in
               let then-body = rw (result-types result) at (nested-body {m = old.«module».now}
                 {locals = old.locals} {results = old.results} {labels = old.labels} {ended = true}
@@ -819,26 +1011,210 @@ validate-impl-Checker-expression-decode-preserved known =
           ] in
         elim way.if-nested.branch [
           | inl inner ↦
-            let (kept-2, grown-2, kept-module-2, kept-results-2, kept-labels-2, _, _) =
+            let (kept-2, grown-2, kept-module-2, kept-results-2, kept-labels-2, _, _, more-e,
+                coded-e, added-e, jumped-e, sizes-e, facts-e) =
               rw inner.in_ok-nested-4.is at inner.nested-then-nested.ensures.value in
+            let (_, _, _, _, _, armed, closes-2, _, _, _, _, _, _) =
+              rw inner.in_ok-nested-4.is at inner.nested-then-nested.ensures.value in
+            let then-body = rw (result-types result) at (nested-body {m = old.«module».now}
+              {locals = old.locals} {results = old.results} {labels = old.labels} {ended = true}
+              {mid = mid} {rest = way.borrow-nested-in-If-2.new.bytes.now} _ refl
+              (rw (inner.if-nested.is, same-module, same-results, same-labels, same) at closes)) in
+            let else-body = rw (result-types result) at (nested-body {m = old.«module».now}
+              {locals = old.locals} {results = old.results} {labels = old.labels} {ended = false}
+              {mid = way.borrow-nested-in-If-2.new.bytes.now}
+              {rest = inner.borrow-nested-then-nested-2.new.bytes.now} _ refl
+              (rw (not-ended _ armed, kept-module, kept-results, kept-labels, kept, same-module,
+                  same-results, same-labels, same) at closes-2)) in
+            let field-1 = inner.in_ok-ok_or-2.field-0 in
+            let got-1 : inner.get_mut-then-nested.result ≡ some field-1 =
+              grind (inner.ok_or-then-nested.ensures.value, inner.in_ok-ok_or-2.is) in
+            let (_, (has-1, back-1)) = rw got-1 at inner.get_mut-then-nested.ensures.value in
+            let alt-1 : field-1.old ≡ ph =
+              middle-at j0
+                (rw (inner.deref_mut-then-nested.ensures.before, opened, jumps-n,
+                    append_assoc j0 [ ph ] added-n, sym lined) at has-1) in
+            let k1 : Jump = record { alternate = some inner.len-alternate.result; after = 0 } in
+            let first-k : inner.borrow-deref_mut-then-nested.new ≡ j0 ++ (k1 ∷ added-n) =
+              rw (inner.deref_mut-then-nested.ensures.before, opened, jumps-n, inner.end-value,
+                  alt-1) at (sym inner.deref_mut-then-nested.ensures.after ∙ back-1)
+                ∙ set-at ph added-n k1 in
+            let then-code :
+                inner.borrow-nested-then-nested.new.code ≡ way.borrow-nested-in-If.new.code ++
+                    more-e =
+              coded-e in
+            let then-jumps :
+                inner.borrow-nested-then-nested.new.jumps ≡ (j0 ++ (k1 ∷ added-n)) ++ added-e =
+              jumped-e ∙ ap (λ it. it ++ added-e) first-k in
+            let has-2 : field.old ≡ k1 =
+              middle-at j0
+                (rw (inner.self-is, then-jumps, append_assoc j0 (k1 ∷ added-n) added-e, sym lined)
+                  at has-at) in
+            let k2 : Jump =
+              record { alternate = some inner.len-alternate.result; after =
+                  way.len-after-in-If.result }
+                in
+            let same-k : k ≡ k2 =
+              ap (λ f. record { alternate = f.alternate; after = way.len-after-in-If.result }) has-2
+                in
+            let final-jumps : way.borrow-deref_mut-in-If.new ≡ j0 ++ (k2 ∷ (added-n ++ added-e)) =
+              rw (inner.self-is, then-jumps, append_assoc j0 (k1 ∷ added-n) added-e, sym lined) at
+                  set-k
+                ∙ ap (λ x. set (j0 ++ (k1 ∷ (added-n ++ added-e))) (length j0) x) same-k
+                ∙ set-at-middle j0 k1 (added-n ++ added-e) k2 in
+            let code-T : inner.borrow-nested-then-nested.new.code
+                ≡ (c0 ++ [ instruction ]) ++ (more-n ++ more-e) =
+              then-code ∙ ap (λ it. it ++ more-e) code-n
+                ∙ append_assoc (c0 ++ [ instruction ]) more-n more-e in
+            let code-T' : inner.borrow-nested-then-nested.new.code
+                ≡ known.borrow-push.new ++ (more-n ++ more-e) =
+              then-code ∙ ap (λ it. it ++ more-e) coded-n
+                ∙ append_assoc known.borrow-push.new more-n more-e in
+            let after-len :
+                way.len-after-in-If.result ≡ length inner.borrow-nested-then-nested.new.code =
+              rw inner.self-is at way.len-after-in-If.ensures.value in
             rw (way.self-is, way.input-is, way.operands-is, inner.self-is, inner.input-is)
               (kept-2 ∙ kept ∙ same,
                 λ start before. grown-2 start (grown start (pushed start before)),
                 kept-module-2 ∙ kept-module ∙ same-module,
                 kept-results-2 ∙ kept-results ∙ same-results,
-                kept-labels-2 ∙ kept-labels ∙ same-labels, rw inner.input-is at holds-if)
+                kept-labels-2 ∙ kept-labels ∙ same-labels, rw inner.input-is at holds-if,
+                more ++ (instruction ∷ (more-n ++ more-e)),
+                code-T ∙ ap (λ it. it ++ (more-n ++ more-e))
+                    (ap (λ it. it ++ [ instruction ]) coded ∙ append_assoc _ more _)
+                  ∙ append_assoc _ (more ++ [ instruction ]) (more-n ++ more-e)
+                  ∙ ap (λ it. known.args.self.old.code ++ it)
+                    (append_assoc more [ instruction ] (more-n ++ more-e)),
+                added ++ (k2 ∷ (added-n ++ added-e)),
+                final-jumps ∙ ap (λ it. it ++ (k2 ∷ (added-n ++ added-e))) jumped
+                  ∙ append_assoc _ added _,
+                grind (sizes, sizes-n, sizes-e, length-append added (k2 ∷ (added-n ++ added-e)),
+                  length-append more (instruction ∷ (more-n ++ more-e)),
+                  length-append added-n added-e, length-append more-n more-e),
+                λ start before.
+                  let walked = pushed start before in
+                  let inside = grown start walked in
+                  let aligned-n : length (j0 ++ (k1 ∷ added-n)) ≡ length
+                      way.borrow-nested-in-If.new.code =
+                    grind (lined, sizes-n, code-n, length-append j0 (k1 ∷ added-n),
+                      length-append (c0 ++ [ instruction ]) more-n, length-append c0 [ instruction
+                          ]) in
+                  let later-n : Jumps context start way.borrow-nested-in-If.new.code
+                      (j0 ++ (k1 ∷ added-n)) (suc (length c0)) =
+                    rw (set-at ph added-n k1) at
+                      (jumps-unset {i = length c0} {k = k1} (omega)
+                        (rw (jumps-n, grown-length) at
+                          (rw (same-module, same-results, same) at facts-n start walked))) in
+                  let later-e : Jumps context start inner.borrow-nested-then-nested.new.code
+                      inner.borrow-nested-then-nested.new.jumps
+                      (length way.borrow-nested-in-If.new.code) =
+                    rw (kept-module, kept-results, kept, same-module, same-results, same) at
+                      facts-e start inside in
+                  let joined = jumps-join {more = more-e} {added = added-e} aligned-n later-n
+                    (rw (then-code, then-jumps) at later-e) in
+                  let later : Jumps context start ((c0 ++ [ instruction ]) ++ (more-n ++ more-e))
+                      ((j0 ++ [ k1 ]) ++ (added-n ++ added-e)) (suc (length c0)) =
+                    rw (append_assoc j0 [ k1 ] (added-n ++ added-e))
+                      (rw (code-n, append_assoc (c0 ++ [ instruction ]) more-n more-e,
+                          append_assoc j0 (k1 ∷ added-n) added-e) at joined) in
+                  let entered : At start (ops inner.borrow-nested-then-nested.new.code)
+                      (suc (length c0)) mid =
+                    rw (sym code-T', grown-length) at (at-prefix {more = more-n ++ more-e} walked)
+                        in
+                  let other-at : At start (ops inner.borrow-nested-then-nested.new.code)
+                      inner.len-alternate.result way.borrow-nested-in-If-2.new.bytes.now =
+                    rw (sym then-code, sym inner.len-alternate.ensures.value) at
+                      (at-prefix {more = more-e} inside) in
+                  let left : At start (ops inner.borrow-nested-then-nested.new.code)
+                      way.len-after-in-If.result inner.borrow-nested-then-nested-2.new.bytes.now =
+                    rw (sym after-len) at (at-all (grown-2 start inside)) in
+                  let fact : Jumped context start (ops inner.borrow-nested-then-nested.new.code)
+                      (length c0) instruction.op k2 = (
+                    λ ty same-op. absurd (grind (same-op, way.in-If.is)),
+                    λ ty same-op. absurd (grind (same-op, way.in-If.is)),
+                    λ ty same-op.
+                      let e : result ≡ ty = grind (same-op, way.in-If.is) in
+                      rw (sym e) (if-else entered other-at left then-body else-body)) in
+                  let middle = rw (set-at k1 (added-n ++ added-e) k2,
+                      append_assoc c0 [ instruction ] (more-n ++ more-e)) at
+                    (jumps-set {k = k2} lined later (rw code-T at fact)) in
+                  rw (final-jumps, code-T, append_assoc c0 [ instruction ] (more-n ++ more-e))
+                    (jumps-join {more = [ instruction ] ++ (more-n ++ more-e)}
+                      {added = k2 ∷ (added-n ++ added-e)} lined (facts start before) middle))
           | inr inner ↦
+            let none-result = none-of result
+              (sym inner.is_some-else-nested.ensures.value ∙ inner.if-is_some-else-nested.is) in
+            let body = rw none-result at (nested-body {m = old.«module».now}
+              {locals = old.locals} {results = old.results} {labels = old.labels} {ended = false}
+              {mid = mid} {rest = way.borrow-nested-in-If-2.new.bytes.now} _ refl
+              (rw (inner.if-nested.is, same-module, same-results, same-labels, same) at closes)) in
+            let alt : field.old ≡ ph =
+              middle-at j0
+                (rw (inner.self-is, jumps-n, append_assoc j0 [ ph ] added-n, sym lined) at has-at)
+                in
+            let k' : Jump = record { alternate = none; after = way.len-after-in-If.result } in
+            let same-k : k ≡ k' =
+              ap (λ f. record { alternate = f.alternate; after = way.len-after-in-If.result }) alt
+                  in
+            let final-jumps : way.borrow-deref_mut-in-If.new ≡ j0 ++ (k' ∷ added-n) =
+              rw (inner.self-is, jumps-n) at set-k
+                ∙ ap (λ x. set ((j0 ++ [ ph ]) ++ added-n) (length c0) x) same-k
+                ∙ set-at ph added-n k' in
+            let after-len : way.len-after-in-If.result ≡ length way.borrow-nested-in-If.new.code =
+              rw inner.self-is at way.len-after-in-If.ensures.value in
             rw (way.self-is, way.input-is, way.operands-is, inner.self-is, inner.input-is)
               (kept ∙ same, λ start before. grown start (pushed start before),
                 kept-module ∙ same-module, kept-results ∙ same-results, kept-labels ∙ same-labels,
-                rw inner.input-is at holds-if)
+                rw inner.input-is at holds-if,
+                more ++ (instruction ∷ more-n),
+                code-n ∙ ap (λ it. it ++ more-n) (ap (λ it. it ++ [ instruction ]) coded
+                    ∙ append_assoc _ more _)
+                  ∙ append_assoc _ (more ++ [ instruction ]) more-n
+                  ∙ ap (λ it. known.args.self.old.code ++ it)
+                    (append_assoc more [ instruction ] more-n),
+                added ++ (k' ∷ added-n),
+                final-jumps ∙ ap (λ it. it ++ (k' ∷ added-n)) jumped ∙ append_assoc _ added _,
+                grind (sizes, sizes-n, length-append added (k' ∷ added-n),
+                  length-append more (instruction ∷ more-n)),
+                λ start before.
+                  let walked = pushed start before in
+                  let later : Jumps context start ((c0 ++ [ instruction ]) ++ more-n)
+                      ((j0 ++ [ ph ]) ++ added-n) (suc (length c0)) =
+                    rw (code-n, jumps-n, grown-length) at
+                      (rw (same-module, same-results, same) at facts-n start walked) in
+                  let entered : At start (ops way.borrow-nested-in-If.new.code) (suc (length c0))
+                      mid =
+                    rw (sym coded-n, grown-length) at (at-prefix {more = more-n} walked) in
+                  let left : At start (ops way.borrow-nested-in-If.new.code)
+                      way.len-after-in-If.result way.borrow-nested-in-If-2.new.bytes.now =
+                    rw (sym after-len) at (at-all (grown start walked)) in
+                  let fact : Jumped context start (ops way.borrow-nested-in-If.new.code)
+                      (length c0) instruction.op k' = (
+                    λ ty same-op. absurd (grind (same-op, way.in-If.is)),
+                    λ ty same-op. absurd (grind (same-op, way.in-If.is)),
+                    λ ty same-op.
+                      let e : result ≡ ty = grind (same-op, way.in-If.is) in
+                      if-plain (sym e ∙ none-result) entered left body) in
+                  let middle = rw (set-at ph added-n k', append_assoc c0 [ instruction ] more-n) at
+                    (jumps-set {k = k'} lined later (rw code-n at fact)) in
+                  rw (final-jumps, code-n, append_assoc c0 [ instruction ] more-n)
+                    (jumps-join {more = [ instruction ] ++ more-n} {added = k' ∷ added-n} lined
+                      (facts start before) middle))
         ]
       | inr (inr (inr way)) ↦
-        let stepped-holds = rw way.in_ok-step.is at
+        let (stepped-holds, plain) = rw way.in_ok-step.is at
           ((rw (same-module, same-results, same-labels, same) at way.step.ensures.value)
             known.args.input.old.bytes.now here known.borrow-op.new.bytes.now read holds) in
         rw (way.self-is, way.input-is, way.operands-is)
-          (same, pushed, same-module, same-results, same-labels, stepped-holds)
+          (same, pushed, same-module, same-results, same-labels, stepped-holds,
+            more ++ [ instruction ],
+            pushed-code ∙ ap (λ it. it ++ [ instruction ]) coded ∙ append_assoc _ more _,
+            added ++ [ ph ], placed ∙ ap (λ it. it ++ [ ph ]) jumped ∙ append_assoc _ added _,
+            grind (sizes, length-append added [ ph ], length-append more [ instruction ]),
+            λ start before.
+              rw (pushed-code, placed)
+                (jumps-join {more = [ instruction ]} {added = [ ph ]} lined (facts start before)
+                  (jumps-one lined (plain-jumped plain))))
     ]
 
 pub validate-impl-Operands-pop_any-returns {𝓁} : validate-impl-Operands-pop_any-returns-goal {𝓁}
@@ -915,7 +1291,7 @@ validate-body-returns known =
     let results : known.to_vec.result ≡ signature.results =
       rw (← known.as_slice-2.ensures.value) (equal_clones _ _ known.to_vec.ensures.value) in
     let (more, declared, locals) = rw known.in_ok-declare.is at known.declare.ensures.value in
-    let (kept, grown, _, _, _, armed, closes) = rw known.in_ok-expression.is at
+    let (kept, grown, _, _, _, armed, closes, _, _, _, _, _, _) = rw known.in_ok-expression.is at
         known.expression.ensures.value in
     let labels = known.push.ensures.value ∙ ap (λ it. it ++ _) known.new.ensures.value in
     (signature, found-ty, found-signature, more, _, declared,
@@ -1195,15 +1571,17 @@ validate-impl-Checker-step-returns known start here tail decoded holds =
   | inl way ↦
         let (_, p) = way.stop.ensures.value.2 (R here) holds in
         let on = plain-at (rw way.in-Unreachable.is at decoded) refl in
-        rw (way.stop.ensures.value.0, way.stop.ensures.value.1)
-          (stopped {Q = R tail} (λ s. stepped p (rw on trap)))
+        (rw (way.stop.ensures.value.0, way.stop.ensures.value.1)
+          (stopped {Q = R tail} (λ s. stepped p (rw on trap))),
+          no-opener (rw way.in-Unreachable.is refl))
   | inr (inl way) ↦
         let popped = (rw way.in_ok-pop_all.is at (way.pop_all.ensures.value (R here) holds)).1 in
         let (_, p) = way.stop-in-Return.ensures.value.2
           (λ s. R here (stacked way.as_slice.result.now s)) popped in
         let on = plain-at (rw way.in-Return.is at decoded) refl in
-        rw (way.stop-in-Return.ensures.value.0, way.stop-in-Return.ensures.value.1)
-          (stopped {Q = R tail} (λ s. stepped (rw way.as_slice.ensures.value at p) (rw on leave)))
+        (rw (way.stop-in-Return.ensures.value.0, way.stop-in-Return.ensures.value.1)
+          (stopped {Q = R tail} (λ s. stepped (rw way.as_slice.ensures.value at p) (rw on leave))),
+          no-opener (rw way.in-Return.is refl))
   | inr (inr (inl way)) ↦
         let typed = rw way.in_ok-target.is at way.target-2.ensures.value in
         let popped =
@@ -1211,9 +1589,10 @@ validate-impl-Checker-step-returns known start here tail decoded holds =
         let (_, p) = way.stop-in-Br.ensures.value.2
           (λ s. R here (stacked way.branching-types.result.now s)) popped in
         let (_, on, u) = br-at (rw way.in-Br.is at decoded) in
-        rw (way.stop-in-Br.ensures.value.0, way.stop-in-Br.ensures.value.1)
+        (rw (way.stop-in-Br.ensures.value.0, way.stop-in-Br.ensures.value.1)
           (stopped {Q = R tail} (λ s. branched (rw (way.branching-types.ensures.value, on) at p) u
-              typed))
+              typed)),
+          no-opener (rw way.in-Br.is refl))
   | inr (inr (inr (inl way))) ↦
         let typed = rw way.in_ok-target-2.is at way.target-in-BrIf.ensures.value in
         let first = (rw way.in_ok-pop.is at (way.pop.ensures.value (R here) holds)).1 in
@@ -1223,17 +1602,19 @@ validate-impl-Checker-step-returns known start here tail decoded holds =
         let (_, on, u) = br-if-at (rw way.in-BrIf.is at decoded) in
         let types = way.branching-types-in-BrIf.result.now in
         let P : List Scalar → Type 0 = λ s. R here (scalar I32 ∷ stacked types s) in
-        holds-pushed {unreachable = known.args.operands.new.unreachable} {values =
+        (holds-pushed {unreachable = known.args.operands.new.unreachable} {values =
             known.args.operands.new.values} {Q = R tail} types P (way.push_all.ensures.value P
                 second).1 (λ below p.
           rw way.branching-types-in-BrIf.ensures.value
-            (branched-if (rw (way.branching-types-in-BrIf.ensures.value, on) at p) u typed))
+            (branched-if (rw (way.branching-types-in-BrIf.ensures.value, on) at p) u typed)),
+          no-opener (rw way.in-BrIf.is refl))
   | inr (inr (inr (inr (inl way)))) ↦
         let popped = (rw way.in_ok-pop_any.is at (way.pop_any.ensures.value (R here) holds)).1 in
         let on = plain-at (rw way.in-Drop.is at decoded) refl in
-        holds-popped {unreachable = known.args.operands.new.unreachable} {values =
+        (holds-popped {unreachable = known.args.operands.new.unreachable} {values =
             known.args.operands.new.values} {Q = R tail} way.in_ok-pop_any.field-0 (R here) popped
-          (λ t s p. stepped p (rw on discard))
+          (λ t s p. stepped p (rw on discard)),
+          no-opener (rw way.in-Drop.is refl))
   | inr (inr (inr (inr (inr (inl way))))) ↦
         let first = (rw way.in_ok-pop-2.is at (way.pop-in-Select.ensures.value (R here) holds)).1 in
         let left = way.in_ok-left.field-0 in
@@ -1252,21 +1633,23 @@ validate-impl-Checker-step-returns known start here tail decoded holds =
             | inr (inr both) ↦ grind (both.if-not-eq.is, both.eq.ensures.value, on-left, on-right)
           ] in
         let on = plain-at (rw way.in-Select.is at decoded) refl in
-        rw (way.end-operands, way.push.ensures.value, way.or.ensures.value)
+        (rw (way.end-operands, way.push.ensures.value, way.or.ensures.value)
           (select-holds {unreachable = way.borrow-pop_any-in-Select-2.new.unreachable} {values =
               way.borrow-pop_any-in-Select-2.new.values} {P = P}
             {Q = R tail} left right same third
-            (λ t below p. stepped (rw on at p) select))
+            (λ t below p. stepped (rw on at p) select)),
+          no-opener (rw way.in-Select.is refl))
   | inr (inr (inr (inr (inr (inr way))))) ↦
         let typed = rw way.in_ok-inputs.is at way.arity-inputs.ensures.value in
         let inputs = way.in_ok-inputs.field-0.0.now in
         let popped =
           (rw way.in_ok-pop_all-4.is at (way.pop_all-in_default.ensures.value (R here) holds)).1 in
         let P : List Scalar → Type 0 = λ s. R here (stacked inputs s) in
-        holds-pushed {unreachable = known.args.operands.new.unreachable} {values =
+        (holds-pushed {unreachable = known.args.operands.new.unreachable} {values =
             known.args.operands.new.values} {Q = R tail} way.in_ok-inputs.field-0.1.now P
           (way.push_all-in_default.ensures.value P popped).1
-          (λ below p. stepped p (typed here tail decoded below))
+          (λ below p. stepped p (typed here tail decoded below)),
+          plain-of decoded (typed here tail decoded []))
     ]
 
 pub validate-impl-Checker-expression-decode-init {𝓁} :
@@ -1275,15 +1658,16 @@ validate-impl-Checker-expression-decode-init known =
     (refl, λ start before. before, refl, refl, refl,
       let old = known.args.self.old in
       rw known.new.ensures.value (holds-start {P = Ready old.«module».now old.locals old.results
-        old.labels known.args.input.old.bytes.now known.args.input.old.bytes.now} begun))
+        old.labels known.args.input.old.bytes.now known.args.input.old.bytes.now} begun),
+      [], sym (append-nil _), [], sym (append-nil _), refl, λ start _. jumps-none)
 
 pub validate-impl-Checker-nested-returns {𝓁} : validate-impl-Checker-nested-returns-goal {𝓁}
 validate-impl-Checker-nested-returns known =
-    let (locals, grown, same-module, same-results, same-labels, armed, closes) =
-      rw known.in_ok-ended.is at known.expression-ended.ensures.value in
+    let (locals, grown, same-module, same-results, same-labels, armed, closes, more, coded, added,
+        jumped, sizes, facts) = rw known.in_ok-ended.is at known.expression-ended.ensures.value in
     let pushed = known.push.ensures.value in
     rw known.end-self
       (locals, grown, same-module, same-results,
         rw (known.pop.ensures.rest, same-labels, pushed)
           (take-snoc known.args.self.old.labels known.args.label),
-        armed, rw pushed at closes)
+        armed, rw pushed at closes, more, coded, added, jumped, sizes, facts)

@@ -366,6 +366,7 @@ impl Checker<'_, '_> {
               | Ok _ ↦ specs.Holds operands.new.unreachable operands.new.values
                   (specs.Ready self.now.module.now self.now.locals self.now.results
                       self.now.labels start tail)
+                  × specs.Plain op
               | Err _ ↦ ⊤
             ]
         }
@@ -448,6 +449,7 @@ impl Checker<'_, '_> {
         label: Label,
         arm: bool,
     ) -> Result<bool, Error>
+        requires { length self.old.jumps ≡ length self.old.code }
         ensures {
         elim result [
           | Ok ended ↦ (self.new.locals ≡ self.old.locals)
@@ -457,6 +459,13 @@ impl Checker<'_, '_> {
               × (self.new.labels ≡ self.old.labels) × (ended ≡ true → arm ≡ true)
               × specs.Closes self.old.module.now self.old.locals self.old.results
                   (self.old.labels ++ [ label ]) label ended input.old.bytes.now input.new.bytes.now
+              × (more : List types.Instruction) × (self.new.code ≡ self.old.code ++ more)
+              × (added : List types.Jump) × (self.new.jumps ≡ self.old.jumps ++ added)
+              × (length added ≡ length more)
+              × ((start : List ℕ) → specs.Ops start (specs.ops self.old.code) input.old.bytes.now
+                  → specs.Jumps
+                      (specs.checker-context self.old.module.now self.old.locals self.old.results)
+                      start self.new.code self.new.jumps (length self.old.code))
           | Err _ ↦ ⊤
         ]
     }
@@ -476,6 +485,7 @@ impl Checker<'_, '_> {
     }
 
     fn expression(&mut self, input: &mut Reader<'_>, label: Label, arm: bool) -> Result<bool, Error>
+        requires { length self.old.jumps ≡ length self.old.code }
         ensures {
         elim result [
           | Ok ended ↦ (self.new.locals ≡ self.old.locals)
@@ -485,6 +495,13 @@ impl Checker<'_, '_> {
               × (self.new.labels ≡ self.old.labels) × (ended ≡ true → arm ≡ true)
               × specs.Closes self.old.module.now self.old.locals self.old.results self.old.labels
                   label ended input.old.bytes.now input.new.bytes.now
+              × (more : List types.Instruction) × (self.new.code ≡ self.old.code ++ more)
+              × (added : List types.Jump) × (self.new.jumps ≡ self.old.jumps ++ added)
+              × (length added ≡ length more)
+              × ((start : List ℕ) → specs.Ops start (specs.ops self.old.code) input.old.bytes.now
+                  → specs.Jumps
+                      (specs.checker-context self.old.module.now self.old.locals self.old.results)
+                      start self.new.code self.new.jumps (length self.old.code))
           | Err _ ↦ ⊤
         ]
     }

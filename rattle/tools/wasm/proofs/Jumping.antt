@@ -1,0 +1,202 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+from RattleGenerated.Prelude use ThisTarget
+mod Jumping ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_back, at_front, at_set_other, at_set_same
+from Rattle.wasm.specs use
+    At, BlockFact, IfFact, Jumped, Jumps, LoopFact, Ops, Plain, if-else, if-plain, ops
+from Rattle.wasm.types use Instruction, Jump, Op, ValueType
+from RattleWasm.Typing use Context
+from Rattle.wasm.crate.proofs.Stack use take-all
+from native.List use get_elem?, get_elem?-eq-none, length, length-append, length-map, set, take,
+    take-append_of_le
+from std.List use List, [], append_assoc, map-append, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub at-extend : {start here : List ℕ} {xs ys : List Op} {n : ℕ}
+    → At start xs n here → At start (xs ++ ys) n here
+at-extend {xs = xs} {ys = ys} {n = n} (low, walked) =
+    (omega (low, length-append xs ys), rw (take-append_of_le n xs ys low) walked)
+
+if-extend : {c : Context} {start : List ℕ} {xs ys : List Op} {index : ℕ} {ty : Option ValueType}
+    {j : Jump} → IfFact c start xs index ty j → IfFact c start (xs ++ ys) index ty j
+if-extend (if-plain none-type entered left typed) =
+    if-plain none-type (at-extend entered) (at-extend left) typed
+if-extend (if-else entered other left first second) =
+    if-else (at-extend entered) (at-extend other) (at-extend left) first second
+
+pub jumped-extend : {c : Context} {start : List ℕ} {xs ys : List Op} {index : ℕ} {op : Op}
+    {j : Jump} → Jumped c start xs index op j → Jumped c start (xs ++ ys) index op j
+jumped-extend (blocks, loops, ifs) = (
+    λ ty same.
+      let fact = blocks ty same in
+      record {
+        body = fact.body;
+        tail = fact.tail;
+        labels = fact.labels;
+        entered = at-extend fact.entered;
+        left = at-extend fact.left;
+        typed = fact.typed;
+      },
+    λ ty same.
+      let fact = loops ty same in
+      record {
+        body = fact.body;
+        tail = fact.tail;
+        labels = fact.labels;
+        entered = at-extend fact.entered;
+        typed = fact.typed;
+      },
+    λ ty same. if-extend (ifs ty same))
+
+pub ops-append : (xs ys : List Instruction) → ops (xs ++ ys) ≡ ops xs ++ ops ys
+ops-append xs ys = map-append _ xs ys
+
+pub at-all : {start here : List ℕ} {code : List Instruction}
+    → Ops start (ops code) here → At start (ops code) (length code) here
+at-all {code = code} walked =
+    let sized = length-map code (λ instruction. instruction.op) in
+    (omega (sized), rw (sym sized, take-all (ops code)) walked)
+
+pub at-prefix : {start here : List ℕ} {code more : List Instruction}
+    → Ops start (ops code) here → At start (ops (code ++ more)) (length code) here
+at-prefix {code = code} {more = more} walked =
+    rw (ops-append code more) (at-extend (at-all walked))
+
+pub jumps-join :
+    {c : Context} {start : List ℕ} {code more : List Instruction} {jumps added : List Jump}
+    {from : ℕ}
+    → length jumps ≡ length code
+    → Jumps c start code jumps from
+    → Jumps c start (code ++ more) (jumps ++ added) (length code)
+    → Jumps c start (code ++ more) (jumps ++ added) from
+jumps-join {code = code} {more = more} {jumps = jumps} {added = added} same old new index
+    instruction j low at-code at-jump =
+    let cases : (index < length code) ⊎ (length code ≤ index) = omega in
+    elim cases [
+      | inl inside ↦
+          let first = sym (at_front code more index inside) ∙ at-code in
+          let second = sym (at_front jumps added index (rw (sym same) at inside)) ∙ at-jump in
+          rw (ops-append code more) (jumped-extend (old index instruction j low first second))
+      | inr outside ↦ new index instruction j outside at-code at-jump
+    ]
+
+pub jumps-none : {c : Context} {start : List ℕ} {code : List Instruction} {jumps : List Jump}
+    → Jumps c start code jumps (length code)
+jumps-none {code = code} index instruction j low at-code _ =
+    absurd (grind (rw (get_elem?-eq-none code low) at at-code))
+
+pub plain-jumped : {c : Context} {start : List ℕ} {code : List Op} {index : ℕ} {op : Op}
+    {j : Jump} → Plain op → Jumped c start code index op j
+plain-jumped (blocks, loops, ifs) = (
+    λ ty same. absurd (blocks ty same),
+    λ ty same. absurd (loops ty same),
+    λ ty same. absurd (ifs ty same))
+
+pub jumps-one :
+    {c : Context} {start : List ℕ} {code : List Instruction} {jumps : List Jump}
+    {instruction : Instruction} {j : Jump}
+    → length jumps ≡ length code
+    → Jumped c start (ops (code ++ [ instruction ])) (length code) instruction.op j
+    → Jumps c start (code ++ [ instruction ]) (jumps ++ [ j ]) (length code)
+jumps-one {code = code} {jumps = jumps} {instruction = instruction} {j = j} same fact index
+    found k low at-code at-jump =
+    let cases : (index ≡ length code) ⊎ (length code < index) = omega in
+    elim cases [
+      | inl here ↦
+          let first : get_elem? (code ++ [ instruction ]) index ≡ some instruction =
+            at_back code [ instruction ] index 0 (omega (here)) in
+          let second : get_elem? (jumps ++ [ j ]) index ≡ some j =
+            at_back jumps [ j ] index 0 (omega (here, same)) in
+          let a : found ≡ instruction = grind (at-code, first) in
+          let b : k ≡ j = grind (at-jump, second) in
+          rw (a, b, here) fact
+      | inr beyond ↦
+          let gone = get_elem?-eq-none (code ++ [ instruction ]) {n = index}
+            (omega (beyond, length-append code [ instruction ])) in
+          absurd (grind (rw gone at at-code))
+    ]
+
+pub jumps-set :
+    {c : Context} {start : List ℕ} {code more : List Instruction} {jumps added : List Jump}
+    {instruction : Instruction} {j k : Jump}
+    → length jumps ≡ length code
+    → Jumps c start ((code ++ [ instruction ]) ++ more) ((jumps ++ [ j ]) ++ added)
+        (suc (length code))
+    → Jumped c start (ops ((code ++ [ instruction ]) ++ more)) (length code) instruction.op k
+    → Jumps c start ((code ++ [ instruction ]) ++ more)
+        (set ((jumps ++ [ j ]) ++ added) (length code) k) (length code)
+jumps-set {code = code} {more = more} {jumps = jumps} {added = added} {instruction = instruction}
+    {j = j} {k = k} same later fact index found m low at-code at-jump =
+    let cases : (index ≡ length code) ⊎ (length code < index) = omega in
+    elim cases [
+      | inl here ↦
+          let first : get_elem? ((code ++ [ instruction ]) ++ more) index ≡ some instruction =
+            at_front (code ++ [ instruction ]) more index
+                (omega (here, length-append code [ instruction ]))
+              ∙ at_back code [ instruction ] index 0 (omega (here)) in
+          let second : get_elem? (set ((jumps ++ [ j ]) ++ added) (length code) k) index ≡ some k =
+            rw here (at_set_same ((jumps ++ [ j ]) ++ added) (length code) k
+              (omega (same, length-append (jumps ++ [ j ]) added, length-append jumps [ j ]))) in
+          let a : found ≡ instruction = grind (at-code, first) in
+          let b : m ≡ k = grind (at-jump, second) in
+          rw (a, b, here) fact
+      | inr beyond ↦
+          let other = at_set_other ((jumps ++ [ j ]) ++ added) (length code) index k
+            (λ e. omega (e, beyond)) in
+          later index found m beyond at-code (sym other ∙ at-jump)
+    ]
+
+pub set-middle : {A : Type 0} (xs : List A) (y : A) (ys : List A) (k : A)
+    → set ((xs ++ [ y ]) ++ ys) (length xs) k ≡ xs ++ (k ∷ ys)
+set-middle [] _ _ _ = refl
+set-middle (x ∷ xs) y ys k = ap (λ it. x ∷ it) (set-middle xs y ys k)
+
+pub jumps-cons :
+    {c : Context} {start : List ℕ} {code more : List Instruction} {jumps added : List Jump}
+    {instruction : Instruction} {j : Jump}
+    → length jumps ≡ length code
+    → Jumps c start ((code ++ [ instruction ]) ++ more) ((jumps ++ [ j ]) ++ added)
+        (suc (length code))
+    → Jumped c start (ops ((code ++ [ instruction ]) ++ more)) (length code) instruction.op j
+    → Jumps c start ((code ++ [ instruction ]) ++ more) ((jumps ++ [ j ]) ++ added) (length code)
+jumps-cons {code = code} {more = more} {jumps = jumps} {added = added} {instruction = instruction}
+    {j = j} same later fact index found m low at-code at-jump =
+    let cases : (index ≡ length code) ⊎ (length code < index) = omega in
+    elim cases [
+      | inl here ↦
+          let first : get_elem? ((code ++ [ instruction ]) ++ more) index ≡ some instruction =
+            at_front (code ++ [ instruction ]) more index
+                (omega (here, length-append code [ instruction ]))
+              ∙ at_back code [ instruction ] index 0 (omega (here)) in
+          let second : get_elem? ((jumps ++ [ j ]) ++ added) index ≡ some j =
+            at_front (jumps ++ [ j ]) added index
+                (omega (here, same, length-append jumps [ j ]))
+              ∙ at_back jumps [ j ] index 0 (omega (here, same)) in
+          let a : found ≡ instruction = grind (at-code, first) in
+          let b : m ≡ j = grind (at-jump, second) in
+          rw (a, b, here) fact
+      | inr beyond ↦ later index found m beyond at-code at-jump
+    ]
+
+pub middle-at : {A : Type 0} (xs : List A) {y x : A} {ys : List A}
+    → get_elem? (xs ++ (y ∷ ys)) (length xs) ≡ some x → x ≡ y
+middle-at [] found = grind (found)
+middle-at (_ ∷ xs) found = middle-at xs found
+
+pub set-at-middle : {A : Type 0} (xs : List A) (y : A) (ys : List A) (k : A)
+    → set (xs ++ (y ∷ ys)) (length xs) k ≡ xs ++ (k ∷ ys)
+set-at-middle [] _ _ _ = refl
+set-at-middle (x ∷ xs) y ys k = ap (λ it. x ∷ it) (set-at-middle xs y ys k)
+
+pub jumps-unset :
+    {c : Context} {start : List ℕ} {code : List Instruction} {jumps : List Jump} {from i : ℕ}
+    {k : Jump}
+    → i < from → Jumps c start code jumps from → Jumps c start code (set jumps i k) from
+jumps-unset {jumps = jumps} {i = i} {k = k} low old index found m above at-code at-jump =
+    let other = at_set_other jumps i index k (λ e. omega (e, low, above)) in
+    old index found m above at-code (sym other ∙ at-jump)
