@@ -1,0 +1,253 @@
+import { readFileSync, readdirSync, statSync } from 'node:fs'
+import { join } from 'node:path'
+import {
+    Address,
+    beginCell,
+    Cell,
+    loadOutList,
+    loadShardAccount,
+    loadTransaction,
+    storeMessage,
+    type Message,
+    type Transaction
+} from '@ton/core'
+import { XMLParser, XMLValidator } from 'fast-xml-parser'
+import {
+    isApplicationExit,
+    ToolError,
+    type Case,
+    type Manifest,
+    type Observation,
+    type Send
+} from './types.ts'
+
+function fail(code: string, message: string): never {
+    throw new ToolError(5, code, message)
+}
+function cell(s: string): Cell {
+    try {
+        return Cell.fromBase64(s)
+    } catch {
+        fail('TRACE_BOC', 'Invalid or missing BoC')
+    }
+}
+const integer = (b: Buffer) => BigInt('0x' + b.toString('hex'))
+const hash = (m: Message) => beginCell().store(storeMessage(m)).endCell().hash().toString('hex')
+
+export function junitCases(dir: string) {
+    const entities: Record<string, string> = { amp: '&', lt: '<', gt: '>', apos: "'", quot: '"' }
+    const parser = new XMLParser({
+        ignoreAttributes: false,
+        processEntities: false,
+        isArray: (tag) => tag === 'testsuite' || tag === 'testcase'
+    })
+    const names: string[] = []
+    const failures: string[] = []
+    for (const f of readdirSync(dir).filter((f) => f.endsWith('.xml'))) {
+        const xml = readFileSync(join(dir, f), 'utf8')
+        if (xml.includes('<!DOCTYPE') || XMLValidator.validate(xml) !== true) fail('JUNIT_INVALID', f)
+        const doc = parser.parse(xml)
+        for (const s of doc.testsuites?.testsuite ?? doc.testsuite ?? []) {
+            if (Number(s['@_tests']) !== s.testcase?.length) fail('JUNIT_INVALID', f)
+            for (const t of s.testcase) {
+                if ('failure' in t || 'error' in t) failures.push(t['@_name'])
+                if ('skipped' in t) fail('JUNIT_SKIPPED', t['@_name'])
+                const title = t['@_name']
+                if (typeof title !== 'string') fail('JUNIT_INVALID', f)
+                names.push(title.replace(/&(amp|lt|gt|apos|quot);/g, (_, key) => entities[key]))
+            }
+        }
+    }
+    if (failures.length) throw new ToolError(1, 'ACTON_ASSERTION', failures.join(', '))
+    return names
+}
+
+export function actions(raw: Transaction, encoded: string | null): Send[] {
+    const d = raw.description
+    if (d.type !== 'generic' || d.destroyed || raw.endStatus !== 'active')
+        fail('TRACE_STATUS', 'Expected an active contract')
+    if (d.computePhase.type !== 'vm') fail('COMPUTE_SKIPPED', d.computePhase.reason)
+    if (d.bouncePhase && d.bouncePhase.type !== 'ok') fail('BOUNCE_FAILED', d.bouncePhase.type)
+    if (!d.computePhase.success) {
+        if (!d.aborted || d.actionPhase || encoded || !isApplicationExit(d.computePhase.exitCode))
+            fail('COMPUTE_FAILED', String(d.computePhase.exitCode))
+        if (
+            raw.inMessage?.info.type !== 'internal' ||
+            raw.inMessage.info.bounce !== !!d.bouncePhase ||
+            raw.outMessagesCount !== Number(!!d.bouncePhase)
+        )
+            fail('BOUNCE_MISSING', 'Invalid rejection delivery')
+        return []
+    }
+    const a = d.actionPhase
+    if (d.aborted || !a?.success || !a.valid || a.resultCode || a.skippedActions || d.bouncePhase)
+        fail('ACTION_FAILED', String(a?.resultCode))
+    if (encoded === null) fail('ACTION_MISSING', 'No OutList')
+    const list = cell(encoded)
+    if (integer(list.hash()) !== a.actionListHash) fail('ACTION_HASH', 'Invalid OutList hash')
+    const sends = loadOutList(list.beginParse())
+    if (sends.length !== a.totalActions || sends.length !== raw.outMessagesCount)
+        fail('ACTION_COUNT', 'Incomplete actions')
+    return sends.map((s) => {
+        if (
+            s.type !== 'sendMsg' ||
+            s.outMsg.info.type !== 'internal' ||
+            s.outMsg.init ||
+            s.outMsg.info.value.other
+        )
+            fail('ACTION_UNSUPPORTED', s.type)
+        const { dest, bounce, value } = s.outMsg.info
+        return { dest, bounce, value: value.coins, body: s.outMsg.body, mode: s.mode }
+    })
+}
+
+function decode(
+    t: any,
+    traceIndex: number,
+    treasuryDeploy: boolean,
+    wallets: Record<string, string>
+): Observation {
+    const tx = cell(t.raw_transaction),
+        raw = loadTransaction(tx.beginParse())
+    const before = cell(t.shard_account_before),
+        after = cell(t.shard_account)
+    const pre = loadShardAccount(before.beginParse()).account,
+        post = loadShardAccount(after.beginParse())
+    const account = post.account,
+        info = raw.inMessage?.info
+    if (
+        !before.refs[0]?.hash().equals(raw.stateUpdate.oldHash) ||
+        !after.refs[0]?.hash().equals(raw.stateUpdate.newHash)
+    )
+        fail('TRACE_HASH', 'Account hash mismatch at ' + t.lt)
+    if (
+        t.lt !== raw.lt.toString() ||
+        post.lastTransactionLt !== raw.lt ||
+        post.lastTransactionHash !== integer(tx.hash())
+    )
+        fail('TRACE_LT', 'Transaction identity mismatch at ' + t.lt)
+    if (
+        !account ||
+        info?.type !== 'internal' ||
+        !account.addr.equals(info.dest) ||
+        raw.address !== integer(account.addr.hash) ||
+        (pre && !pre.addr.equals(account.addr))
+    )
+        fail('TRACE_ADDRESS', t.lt)
+    if (
+        info.src.workChain ||
+        info.dest.workChain ||
+        info.value.other ||
+        raw.inMessage!.body.refs.length ||
+        raw.inMessage!.body.isExotic
+    )
+        throw new ToolError(2, 'UNSUPPORTED', 'Unsupported message at ' + t.lt, {
+            path: '/traces/' + traceIndex + '/body'
+        })
+    const old = pre?.storage.state,
+        current = account.storage.state
+    if (
+        current.type !== 'active' ||
+        !current.state.code ||
+        !current.state.data ||
+        current.state.libraries?.size ||
+        (old && (old.type !== 'active' || !old.state.code?.equals(current.state.code) || !old.state.data))
+    )
+        fail('TRACE_ACCOUNT', t.lt)
+    const data = old?.type === 'active' ? old.state.data! : null
+    const wallet = Object.entries(wallets).find(([address]) =>
+        Address.parse(address).equals(account.addr)
+    )?.[1]
+    const treasury = wallet !== undefined
+    if (treasuryDeploy !== (treasury && !!raw.inMessage?.init)) fail('TRACE_TREASURY', t.lt)
+    if (!treasury && (current.state.data.refs.length || current.state.data.isExotic))
+        throw new ToolError(2, 'UNSUPPORTED', 'Expected flat storage')
+    if (
+        !Array.isArray(t.child_transactions) ||
+        (t.parent_transaction !== null && typeof t.parent_transaction !== 'string')
+    )
+        fail('TRACE_GRAPH', t.lt)
+    return {
+        traceIndex,
+        lt: t.lt,
+        parent: t.parent_transaction,
+        children: t.child_transactions,
+        raw,
+        pre: data,
+        post: current.state.data,
+        code: current.state.code,
+        actions: actions(raw, t.actions),
+        treasury,
+        wallet
+    }
+}
+
+function tree(records: Observation[]) {
+    const seen = new Map<string, number>()
+    for (const o of records) {
+        if (seen.has(o.lt)) fail('TRACE_DUPLICATE_LT', o.lt)
+        if (o.parent === null && seen.size) fail('TRACE_ROOT', o.lt)
+        if (o.parent !== null && !seen.has(o.parent)) fail('TRACE_PARENT', o.lt)
+        const depth = o.parent === null ? 0 : seen.get(o.parent)! + 1
+        if (depth > 64) fail('RESOURCE_LIMIT', 'Trace depth exceeded at ' + o.lt)
+        seen.set(o.lt, depth)
+        const children = records.filter((x) => x.parent === o.lt)
+        if (
+            children.length !== o.children.length ||
+            children.length !== o.raw.outMessagesCount ||
+            new Set(o.children).size !== children.length ||
+            children.some((c) => !o.children.includes(c.lt))
+        )
+            fail('TRACE_GRAPH', o.lt)
+        const msgs = new Set(children.map((c) => hash(c.raw.inMessage!)))
+        for (const m of o.raw.outMessages.values()) if (!msgs.delete(hash(m))) fail('TRACE_DELIVERY', o.lt)
+        if (msgs.size) fail('TRACE_DELIVERY', o.lt)
+    }
+}
+
+export function readCase(build: string, item: Case, manifest: Manifest): Observation[] {
+    try {
+        if (junitCases(join(build, 'junit')).filter((name) => name === item.test).length !== 1)
+            fail('JUNIT_CASE', 'Expected one passing case for ' + item.test)
+        const dir = join(build, 'traces')
+        const cases = readdirSync(dir)
+            .filter((f) => f.endsWith('_trace.json'))
+            .map((f) => {
+                const file = join(dir, f)
+                if (statSync(file).size > manifest.limits.traceBytesPerCase) fail('RESOURCE_LIMIT', f)
+                return JSON.parse(readFileSync(file, 'utf8'))
+            })
+            .filter((d) => d.name === item.test)
+        if (cases.length !== 1) fail('TRACE_CASE', item.test)
+        const [d] = cases
+        if (!d.traces.length || d.failed_messages?.length || d.skipped_traces_count)
+            fail('TRACE_INCOMPLETE', item.test)
+        const result: Observation[] = []
+        const last = new Map<bigint, Buffer>()
+        for (const [i, b] of d.traces.entries()) {
+            if (!b.transactions.length || b.failed_messages?.length || b.skipped_traces_count)
+                fail('TRACE_INCOMPLETE', item.test)
+            if (result.length + b.transactions.length > manifest.limits.transactionsPerCase)
+                fail('RESOURCE_LIMIT', 'Transaction limit at trace ' + i)
+            const rows: Observation[] = b.transactions.map((t: any) =>
+                decode(t, i, !!b.is_treasury_deploy, d.wallets)
+            )
+            rows.sort((a, b) => (a.raw.lt < b.raw.lt ? -1 : 1))
+            tree(rows)
+            for (const o of rows) {
+                const prev = last.get(o.raw.address)
+                if (prev && !prev.equals(o.raw.stateUpdate.oldHash)) fail('TRACE_CONTINUITY', o.lt)
+                last.set(o.raw.address, o.raw.stateUpdate.newHash)
+                result.push(o)
+            }
+        }
+        const roots = result.filter((o) => o.parent === null && !o.raw.inMessage?.init)
+        const deployments = result.filter((o) => !o.treasury && o.raw.inMessage?.init)
+        if (roots.length !== item.roots.length || deployments.length !== item.deploy.length)
+            fail('TRACE_INCOMPLETE', item.test)
+        return result
+    } catch (e) {
+        if (e instanceof ToolError) throw e
+        fail((e as NodeJS.ErrnoException).code === 'ENOENT' ? 'TRACE_MISSING' : 'TRACE_INVALID', String(e))
+    }
+}

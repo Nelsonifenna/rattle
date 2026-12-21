@@ -1,0 +1,156 @@
+import { cpSync, existsSync, lstatSync, readFileSync, realpathSync, statSync } from 'node:fs'
+import { join, dirname, basename } from 'node:path'
+import { Cell } from '@ton/core'
+import { digest, files, json, save, localModel, readLock } from './proof.ts'
+import { ToolError, type Schema } from './types.ts'
+import { parseUnique } from './json.ts'
+import { Ajv2020 } from 'ajv/dist/2020.js'
+import { canonical } from './abi.ts'
+import reportSchema from '../schemas/report.schema.json' with { type: 'json' }
+import bundleSchema from '../schemas/bundle.schema.json' with { type: 'json' }
+
+const validateReport = new Ajv2020({ allowUnionTypes: true, strictRequired: false }).compile(reportSchema)
+const validateBundle = new Ajv2020({ allErrors: true, strict: true }).compile(bundleSchema)
+
+export function artifacts(build: string, schema: Schema, trace = false) {
+    const hashes: Record<string, string> = {}
+    for (const { name } of schema.contracts) {
+        const artifact = json(join(build, name + '.json'))
+        const code = Cell.fromBase64(artifact.code_boc64).hash().toString('hex')
+        const boc = Cell.fromBoc(readFileSync(join(build, 'boc', name + '.boc')))
+        if (
+            boc.length !== 1 ||
+            code !== artifact.hash.toLowerCase() ||
+            code !== boc[0].hash().toString('hex') ||
+            (trace &&
+                code !==
+                    Cell.fromBase64(json(join(build, 'traces/contracts', name + '.json')).code_boc64)
+                        .hash()
+                        .toString('hex'))
+        )
+            throw new ToolError(5, 'CODE_HASH', 'Inconsistent code for ' + name)
+        hashes[name] = code
+    }
+    return hashes
+}
+
+export function capture(project: string, dir: string, build: string, schema: Schema) {
+    for (const name of [
+        'rattle-tolk.json',
+        'verification/toolchain.lock.json',
+        'verification/scope.json',
+        'verification/obligations.json'
+    ])
+        cpSync(join(project, name), join(dir, name))
+    for (const name of ['abi', 'boc', 'junit', 'traces', ...schema.contracts.map((c) => c.name + '.json')])
+        cpSync(join(build, name), join(dir, 'build', name), { recursive: true })
+}
+
+export function bundle(dir: string, report: Record<string, any>) {
+    const inventory = files(dir).map((path) => ({
+        path,
+        size: statSync(join(dir, path)).size,
+        sha256: digest(join(dir, path))
+    }))
+    save(join(dir, 'bundle.json'), {
+        schema: 1,
+        normalizer: 1,
+        profile: report.profile,
+        report: 'report.json',
+        model: report.model,
+        runId: report.runId,
+        revision: report.revision,
+        interface: report.interface,
+        replay: report.replay,
+        driver: report.driver,
+        parameters: { fuzzSeed: 42 },
+        inventory
+    })
+}
+
+export function openBundle(project: string, index: string) {
+    function fail(): never {
+        throw new ToolError(5, 'BUNDLE_INTEGRITY', 'Incomplete or altered bundle')
+    }
+    if (!existsSync(index) || basename(index) !== 'bundle.json' || !lstatSync(index).isFile()) fail()
+    const dir = realpathSync(dirname(index))
+    let b: any
+    try {
+        const raw = readFileSync(index, 'utf8')
+        b = parseUnique(raw)
+    } catch {
+        fail()
+    }
+    if (!validateBundle(b as unknown)) fail()
+    let names: Set<string>
+    try {
+        names = new Set(files(dir).filter((p) => p !== 'bundle.json'))
+    } catch {
+        fail()
+    }
+    for (const row of b.inventory) {
+        if (
+            typeof row.path !== 'string' ||
+            row.path.startsWith('/') ||
+            row.path.split(/[\\/]/).some((part: string) => part === '' || part === '.' || part === '..') ||
+            !names.delete(row.path) ||
+            row.size !== statSync(join(dir, row.path)).size ||
+            row.sha256 !== digest(join(dir, row.path))
+        )
+            fail()
+    }
+    if (names.size) fail()
+    let assertions: unknown
+    let report: any
+    try {
+        const raw = readFileSync(join(dir, 'report.json'), 'utf8')
+        report = parseUnique(raw)
+        assertions = parseUnique(readFileSync(join(dir, 'assertions.json'), 'utf8'))
+    } catch {
+        fail()
+    }
+    if (!validateReport(report as unknown)) fail()
+    if (
+        ['runId', 'revision', 'interface', 'driver', 'replay'].some((k) => b[k] !== report[k]) ||
+        !report.replay.startsWith(
+            'rattle-tolk replay .rattle-tolk/runs/' + report.runId + '/bundle.json --case '
+        ) ||
+        canonical(report.getterAssertions) !== canonical(assertions) ||
+        !['check', 'test'].includes(report.command) ||
+        report.schema !== b.schema ||
+        report.profile !== b.profile ||
+        report.revision !== b.model.revision ||
+        report.tolkEquivalence !== 'not-proved' ||
+        !['proved', 'unproved'].includes(report.modelProof) ||
+        report.report !== '.rattle-tolk/runs/' + report.runId + '/report.json' ||
+        canonical(report.model) !== canonical(b.model)
+    )
+        fail()
+    let lock
+    try {
+        lock = readLock(join(dir, 'verification/toolchain.lock.json'))
+    } catch {
+        fail()
+    }
+    if (
+        lock.revision !== report.revision ||
+        lock.interface !== report.interface ||
+        canonical(lock.scope) !== canonical(report.obligations) ||
+        ['scope.json', 'obligations.json'].some(
+            (name) => digest(join(dir, 'verification', name)) !== lock.definitions[name]
+        )
+    )
+        fail()
+    let model
+    try {
+        model = localModel(project, b.model.key, lock)
+    } catch (e) {
+        if (e instanceof ToolError && e.code === 'MODEL_RECEIPT') fail()
+        throw e
+    }
+    // Resource measurements vary between builds of the same executable
+    const { resources, ...identity } = model.proof
+    const { resources: recorded, ...expected } = b.model
+    if (canonical(identity) !== canonical(expected)) fail()
+    return { dir, model, report }
+}

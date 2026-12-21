@@ -1,0 +1,77 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ever-guild.github.io/rattle-tolk/schemas/lock.schema.json",
+  "type": "object",
+  "required": [
+    "schema",
+    "profile",
+    "revision",
+    "compiler",
+    "bazel",
+    "acton",
+    "tolk",
+    "node",
+    "dependencies",
+    "interface",
+    "definitions",
+    "scope"
+  ],
+  "properties": {
+    "schema": {
+      "const": 1
+    },
+    "profile": {
+      "const": "ton-internal-v1"
+    },
+    "revision": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{40}$"
+    },
+    "compiler": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "bazel": {
+      "type": "string",
+      "minLength": 1
+    },
+    "acton": {
+      "type": "string",
+      "minLength": 1
+    },
+    "tolk": {
+      "type": "string",
+      "minLength": 1
+    },
+    "node": {
+      "const": 24
+    },
+    "dependencies": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "interface": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "definitions": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string",
+        "pattern": "^[0-9a-f]{64}$"
+      }
+    },
+    "scope": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "minLength": 1
+        },
+        "minItems": 1
+      }
+    }
+  },
+  "additionalProperties": false
+}

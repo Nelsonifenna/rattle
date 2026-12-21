@@ -1,0 +1,400 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ever-guild.github.io/rattle-tolk/schemas/report.schema.json",
+  "type": "object",
+  "required": [
+    "schema",
+    "command",
+    "runId",
+    "profile",
+    "status",
+    "modelProof",
+    "traceCheck",
+    "tolkEquivalence",
+    "coverage",
+    "stages"
+  ],
+  "properties": {
+    "schema": {
+      "const": 1
+    },
+    "command": {
+      "type": "string",
+      "minLength": 1
+    },
+    "runId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "profile": {
+      "const": "ton-internal-v1"
+    },
+    "status": {
+      "enum": [
+        "completed",
+        "pass",
+        "fail"
+      ]
+    },
+    "modelProof": {
+      "enum": [
+        "not-run",
+        "unproved",
+        "proved",
+        "rejected"
+      ]
+    },
+    "traceCheck": {
+      "enum": [
+        "not-run",
+        "matched",
+        "incomplete",
+        "mismatch"
+      ]
+    },
+    "tolkEquivalence": {
+      "const": "not-proved"
+    },
+    "coverage": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": [
+          "transactions",
+          "steps"
+        ],
+        "properties": {
+          "transactions": {
+            "type": "integer"
+          },
+          "steps": {
+            "type": "integer"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "stages": {
+      "type": "object",
+      "additionalProperties": {
+        "enum": [
+          "skipped",
+          "failed",
+          "completed"
+        ]
+      }
+    },
+    "versions": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "host": {
+      "type": "object"
+    },
+    "paths": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "project": {
+      "type": "string",
+      "minLength": 1
+    },
+    "commands": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "minItems": 0
+    },
+    "next": {
+      "type": "string",
+      "minLength": 1
+    },
+    "case": {
+      "type": "string",
+      "minLength": 1
+    },
+    "traceIndex": {
+      "type": "integer"
+    },
+    "lt": {
+      "type": "string",
+      "minLength": 1
+    },
+    "instance": {
+      "type": "string",
+      "minLength": 1
+    },
+    "originalRun": {
+      "type": "string",
+      "minLength": 1
+    },
+    "model": {
+      "type": "object",
+      "required": [
+        "key",
+        "revision",
+        "hash",
+        "flags",
+        "graph"
+      ],
+      "properties": {
+        "key": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "revision": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "hash": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "flags": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1
+        },
+        "resources": {
+          "type": "string",
+          "minLength": 1
+        },
+        "graph": {
+          "type": "object",
+          "required": [
+            "actions",
+            "modules",
+            "threads"
+          ],
+          "properties": {
+            "actions": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "modules": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "string"
+              }
+            },
+            "threads": {
+              "type": "object",
+              "minProperties": 1,
+              "additionalProperties": {
+                "type": "integer",
+                "minimum": 1
+              }
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "obligations": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "minLength": 1
+        },
+        "minItems": 1
+      }
+    },
+    "interface": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "sources": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "revision": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{40}$"
+    },
+    "report": {
+      "type": "string",
+      "minLength": 1
+    },
+    "replay": {
+      "type": "string",
+      "minLength": 1
+    },
+    "code": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string",
+        "pattern": "^[0-9a-f]{64}$"
+      }
+    },
+    "error": {
+      "type": "object",
+      "required": [
+        "code",
+        "message"
+      ]
+    },
+    "message": {
+      "type": "object",
+      "required": [
+        "type"
+      ],
+      "properties": {
+        "type": {
+          "type": "string",
+          "minLength": 1
+        },
+        "q": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$"
+        },
+        "delta": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$"
+        }
+      },
+      "additionalProperties": {
+        "type": [
+          "string",
+          "boolean"
+        ]
+      }
+    },
+    "causalPath": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    },
+    "lastMatchingStep": {
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "uncheckedSuffix": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    },
+    "shortestFailingPrefix": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    },
+    "fullTrace": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    },
+    "getterAssertions": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    },
+    "additionalTests": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    },
+    "uncheckedAmounts": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "assumptions": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "unchecked": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "lock": {
+      "type": "object"
+    },
+    "driver": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "observations": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "measurements": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": [
+          "wallMs",
+          "driverPeakRssKiB"
+        ],
+        "properties": {
+          "wallMs": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "driverPeakRssKiB": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "additionalProperties": false,
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "traceCheck": {
+            "const": "mismatch"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "case",
+          "traceIndex",
+          "lt",
+          "instance",
+          "message",
+          "error",
+          "causalPath",
+          "lastMatchingStep",
+          "uncheckedSuffix",
+          "shortestFailingPrefix",
+          "fullTrace",
+          "getterAssertions",
+          "additionalTests",
+          "uncheckedAmounts"
+        ]
+      }
+    }
+  ]
+}

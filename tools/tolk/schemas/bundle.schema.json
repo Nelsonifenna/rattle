@@ -1,0 +1,161 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ever-guild.github.io/rattle-tolk/schemas/bundle.schema.json",
+  "type": "object",
+  "required": [
+    "schema",
+    "normalizer",
+    "profile",
+    "report",
+    "model",
+    "parameters",
+    "inventory",
+    "runId",
+    "revision",
+    "interface",
+    "driver",
+    "replay"
+  ],
+  "properties": {
+    "schema": {
+      "const": 1
+    },
+    "normalizer": {
+      "const": 1
+    },
+    "profile": {
+      "const": "ton-internal-v1"
+    },
+    "report": {
+      "const": "report.json"
+    },
+    "model": {
+      "type": "object",
+      "required": [
+        "key",
+        "revision",
+        "hash",
+        "flags",
+        "resources",
+        "graph"
+      ],
+      "properties": {
+        "key": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "revision": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "hash": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "flags": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1
+        },
+        "resources": {
+          "type": "string",
+          "minLength": 1
+        },
+        "graph": {
+          "type": "object",
+          "required": [
+            "actions",
+            "modules",
+            "threads"
+          ],
+          "properties": {
+            "actions": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "modules": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "string"
+              }
+            },
+            "threads": {
+              "type": "object",
+              "minProperties": 1,
+              "additionalProperties": {
+                "type": "integer",
+                "minimum": 1
+              }
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "parameters": {
+      "type": "object",
+      "required": [
+        "fuzzSeed"
+      ],
+      "properties": {
+        "fuzzSeed": {
+          "const": 42
+        }
+      },
+      "additionalProperties": false
+    },
+    "inventory": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "path",
+          "size",
+          "sha256"
+        ],
+        "properties": {
+          "path": {
+            "type": "string",
+            "minLength": 1
+          },
+          "size": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          }
+        },
+        "additionalProperties": false
+      },
+      "minItems": 1
+    },
+    "runId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "revision": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{40}$"
+    },
+    "interface": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "driver": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "replay": {
+      "type": "string",
+      "minLength": 1
+    }
+  },
+  "additionalProperties": false
+}
