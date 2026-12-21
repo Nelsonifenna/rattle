@@ -301,12 +301,12 @@ pub counted : {m : Module} {a b : Config} → Reaches m a b → (budget : ℕ) �
 counted here = (0, halt)
 counted (then s more) = let rest = counted more in (suc rest.0, next s rest.1)
 
-set-same : (ls : List ℕ) (i a : ℕ) → i < length ls → get_elem? (set ls i a) i ≡ some a
+pub set-same : (ls : List ℕ) (i a : ℕ) → i < length ls → get_elem? (set ls i a) i ≡ some a
 set-same [] i a inside = absurd omega
 set-same (x ∷ xs) zero a inside = refl
 set-same (x ∷ xs) (suc i) a inside = set-same xs i a omega
 
-set-other : (ls : List ℕ) (i j a : ℕ) → (i ≡ j → ⊥) → get_elem? (set ls i a) j ≡ get_elem? ls j
+pub set-other : (ls : List ℕ) (i j a : ℕ) → (i ≡ j → ⊥) → get_elem? (set ls i a) j ≡ get_elem? ls j
 set-other [] i j a apart = refl
 set-other (x ∷ xs) zero zero a apart = absurd (apart refl)
 set-other (x ∷ xs) zero (suc j) a apart = refl

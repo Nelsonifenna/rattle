@@ -5,17 +5,19 @@
 -- addresses, that holds the bytes of linear memory there.
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
-from RattleLanguage.Bytes use Bytes, range
+from RattleLanguage.Bytes use Bytes, overwrite, range
 from RattleLanguage.Value use Byte, Provenance, byte, no_provenance, to_block, uninit
-from RattleMemory.Memory use Memory, load_bytes, pages
+from RattleMemory.Memory use Memory, load_bytes, pages, store_bytes, write_block
 from RattleMemory.Result use done, require, undefined, ◌>>=◌, ◌>>◌
 from RattleWasm.Machine use Store
-from RattleWasmOutput.Rules use Backs
-from native.List use drop, get_elem?, length, take
+from RattleWasmOutput.Rules use Backs, Keeps, patch, set-other, set-same
+from native.Decide use ℕ_discrete
+from native.List use drop, get_elem?, length, length-set, set, take
 from std.Bool use Bool, false, true
-from std.List use List, [], ◌∷◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
 from std.Option use some
-from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 abbrev cell : List ℕ → ℕ → Byte
 cell [] _ = uninit
@@ -84,3 +86,115 @@ pub host-backs :
     (st : Store) (p n : ℕ) → Bytewise st → p + n ≤ length st.memory → Backs st (host-memory st p n)
 host-backs st p n bytewise fits pointer bytes loaded =
     read st p n bytewise fits pointer.address pointer.provenance bytes loaded
+
+-- The same buffer as one block that MIR may write, with any bytes.
+abbrev pub buffer : (ℕ → Byte) → ℕ → ℕ → Memory
+buffer f p n = [
+  record {
+    kind = pages;
+    addresses = range p n;
+    contents = f;
+    holes = [];
+    live = true;
+    exposed = false;
+    writable = true;
+  },
+]
+
+-- The buffer as the host passes it.
+abbrev pub passed-buffer : Store → ℕ → ℕ → Memory
+passed-buffer st p n = buffer (cell st.memory) p n
+
+-- The MIR's memory is the buffer, and each of its bytes is the byte of linear memory there.
+abbrev pub Hosts : ℕ → ℕ → Store → Memory → Type 0
+Hosts p n st mem =
+    (f : ℕ → Byte) × (mem ≡ buffer f p n)
+    × (p + n ≤ length st.memory)
+    × Bytewise st
+    × ((a b : ℕ) → get_elem? st.memory a ≡ some b → (q : Provenance) × (f a ≡ byte b q))
+
+holds : (l : List ℕ) (a b : ℕ) → get_elem? l a ≡ some b → cell l a ≡ byte b no_provenance
+holds [] a b has = absurd (cc has)
+holds (x ∷ xs) zero b has = ap (λ y. byte y no_provenance) (cc has)
+holds (x ∷ xs) (suc a) b has = holds xs a b has
+
+pub hosts-passed : (st : Store) (p n : ℕ)
+    → Bytewise st
+    → p + n ≤ length st.memory
+    → Hosts p n st (passed-buffer st p n)
+hosts-passed st p n bytewise fits =
+    (cell st.memory, refl, fits, bytewise, λ a b has. (no_provenance, holds st.memory a b has))
+
+patch-set : (l : List ℕ) (a b : ℕ) → a < length l → patch l a b ≡ set l a b
+patch-set [] a b inside = absurd omega
+patch-set (x ∷ xs) zero b inside = refl
+patch-set (x ∷ xs) (suc a) b inside =
+    let same : suc (a + 1) ≡ suc a + 1 = omega in
+    subst (λ k. (take (suc a) (x ∷ xs) ++ [ b ]) ++ drop k (x ∷ xs) ≡ set (x ∷ xs) (suc a) b) same
+      (ap (λ t. x ∷ t) (patch-set xs a b omega))
+
+patched : (l : List ℕ) (a b i c : ℕ)
+    → a < length l
+    → get_elem? (patch l a b) i ≡ some c
+    → ((a ≡ i) × (c ≡ b)) ⊎ ((a ≡ i → ⊥) × (get_elem? l i ≡ some c))
+patched l a b i c inside has = go (ℕ_discrete a i)
+  where
+    moved : get_elem? (set l a b) i ≡ some c
+    moved = subst (λ x. get_elem? x i ≡ some c) (patch-set l a b inside) has
+
+    go : Dec (a ≡ i) → ((a ≡ i) × (c ≡ b)) ⊎ ((a ≡ i → ⊥) × (get_elem? l i ≡ some c))
+    go (yes same) = inl (same,
+        cc (sym moved ∙ subst (λ x. get_elem? (set l a b) x ≡ some b) same (set-same l a b inside)))
+    go (no other) = inr (other, sym (set-other l a i b other) ∙ moved)
+
+core-store : {A B : Type 0} (aligned within : Bool) (x : A) (g : A → _) (out : B)
+    → (require aligned >> ((require within >> done x) >>= g)) ≡ done out
+    → (within ≡ true) × (g x ≡ done out)
+core-store true true x g out e = (refl, e)
+core-store true false x g out e = absurd (cc e)
+core-store false _ x g out e = absurd (cc e)
+
+refuses-store : (aligned : Bool) (out : Memory) → (require aligned >> undefined) ≡ done out → ⊥
+refuses-store true out e = absurd (cc e)
+refuses-store false out e = absurd (cc e)
+
+wrote : (f : ℕ → Byte) (p n a : ℕ) (q : Provenance) (bytes : Bytes) (mem' : Memory)
+    → store_bytes (buffer f p n) (record { address = a; provenance = q }) 1 1 bytes ≡ done mem'
+    → (a + 1 ≤ p + n) × (mem' ≡ buffer (overwrite (range a 1) bytes f) p n)
+wrote f p n a (to_block zero) bytes mem' stored =
+    let got =
+      core-store _ _ (0,
+          record {
+            kind = pages;
+            addresses = range p n;
+            contents = f;
+            holes = [];
+            live = true;
+            exposed = false;
+            writable = true;
+          })
+        (write_block (buffer f p n) (record { address = a; provenance = to_block zero }) 1 bytes)
+        mem' stored in
+    (grind got.0, sym (cc got.1))
+wrote f p n a (to_block (suc id)) bytes mem' stored = absurd (refuses-store _ mem' stored)
+wrote f p n a _ bytes mem' stored = absurd (refuses-store _ mem' stored)
+
+-- A byte that MIR stores in the buffer can be written in linear memory, and the buffer still has
+-- linear memory's bytes.
+pub hosts-keep : (p n : ℕ) → Keeps (Hosts p n)
+hosts-keep p n st mem mem' pointer bytes b q good stored first small =
+    let done-store =
+      wrote good.0 p n pointer.address pointer.provenance bytes mem'
+        (subst (λ x. store_bytes x pointer 1 1 bytes ≡ done mem') good.1 stored) in
+    let inside : pointer.address < length st.memory = omega (done-store.0, good.2) in
+    (omega inside, (overwrite (range pointer.address 1) bytes good.0, done-store.1,
+      omega (ap length (patch-set st.memory pointer.address b inside),
+        length-set st.memory pointer.address b, good.2),
+      λ i c has. elim (patched st.memory pointer.address b i c inside has) [
+        | inl hit ↦ omega (hit.1, small)
+        | inr miss ↦ good.3 i c miss.1
+      ],
+      λ i c has. elim (patched st.memory pointer.address b i c inside has) [
+        | inl hit ↦ (q, grind (hit.0, hit.1, first))
+        | inr miss ↦ let old = good.4 i c miss.1 in (old.0, grind (miss.0, old.1))
+      ]))
