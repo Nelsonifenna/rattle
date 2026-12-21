@@ -1,0 +1,45 @@
+#[total]
+pub fn canonical(p: u8, n: u8) -> bool
+    ensures { result ≡ specs.canonical p n }
+{
+    p == 0 || n == 0
+}
+
+#[total]
+pub fn position(p: u8, n: u8, up: bool, d: u8) -> (u16, u16)
+    ensures { result ≡ specs.position p n up d }
+{
+    let credit = p as u16 + if up { d as u16 } else { 0 };
+    let debt = n as u16 + if up { 0 } else { d as u16 };
+    if credit >= debt { (credit - debt, 0) } else { (0, debt - credit) }
+}
+
+#[total]
+pub fn register(sender: bool, ap: u8, an: u8, bp: u8, bn: u8, p: u8, n: u8,
+                last: u64, q: u64, slot: u8, up: bool, d: u8)
+    -> (u16, u16, u16, u16, u16, u16, u16, u64)
+    ensures { result ≡ specs.register sender ap an bp bn p n last q slot up d }
+{
+    let a = ap as u16;
+    let b = an as u16;
+    let c = bp as u16;
+    let e = bn as u16;
+    let total_p = p as u16;
+    let total_n = n as u16;
+    if !sender { (401, a, b, c, e, total_p, total_n, last) }
+    else if !canonical(ap, an) || !canonical(bp, bn) || total_p != a + c || total_n != b + e {
+        (404, a, b, c, e, total_p, total_n, last)
+    } else if q <= last { (402, a, b, c, e, total_p, total_n, last) }
+    else if slot > 1 || d == 0 { (403, a, b, c, e, total_p, total_n, last) }
+    else {
+        let fresh = if slot == 0 { position(ap, an, up, d) } else { position(bp, bn, up, d) };
+        if fresh.0 > 255 || fresh.1 > 255 { (403, a, b, c, e, total_p, total_n, last) }
+        else {
+            let pair = if slot == 0 { (fresh.0, fresh.1, c, e) } else { (a, b, fresh.0, fresh.1) };
+            let pos = pair.0 + pair.2;
+            let neg = pair.1 + pair.3;
+            if pos > 255 || neg > 255 { (405, a, b, c, e, total_p, total_n, last) }
+            else { (0, pair.0, pair.1, pair.2, pair.3, pos, neg, q) }
+        }
+    }
+}

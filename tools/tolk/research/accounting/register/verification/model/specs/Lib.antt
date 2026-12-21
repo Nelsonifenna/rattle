@@ -1,0 +1,98 @@
+from std.Path use refl
+from Prim.Native.Nat use ℕ, ◌<◌
+from native.Bool use leb, ltb, eqb, leb-eq-false_iff, leb-eq-true_iff
+from std.Bool use Bool, cond, true, false
+from RattleGenerated.Prelude use ◌+◌, ◌-◌, ◌≤◌, ◌≡◌
+
+abbrev pub canonical : ℕ → ℕ → Bool
+canonical p n = cond (eqb p 0) true (eqb n 0)
+
+abbrev pub position : ℕ → ℕ → Bool → ℕ → ℕ × ℕ
+position p n up d =
+    let credit = p + cond up d 0 in
+    let debt = n + cond up 0 d in
+    (credit - debt, debt - credit)
+
+abbrev pub Book : Type 0
+Book = ℕ × ℕ × ℕ × ℕ × ℕ × ℕ × ℕ × ℕ
+
+abbrev pub commit : Book → ℕ → ℕ → ℕ × ℕ → Book
+commit old q slot fresh =
+    let pair : ℕ × ℕ × ℕ × ℕ = cond (eqb slot 0) (fresh.0, fresh.1, old.3, old.4) (old.1, old.2, fresh.0, fresh.1) in
+    let pos = pair.0 + pair.2 in
+    let neg = pair.1 + pair.3 in
+    let overflow : Book = (405, old.1, old.2, old.3, old.4, old.5, old.6, old.7) in
+    cond (ltb 255 fresh.0) old
+      (cond (ltb 255 fresh.1) old
+        (cond (ltb 255 pos) overflow
+          (cond (ltb 255 neg) overflow (0, pair.0, pair.1, pair.2, pair.3, pos, neg, q))))
+
+abbrev pub register : Bool → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → Bool → ℕ → Book
+register sender ap an bp bn p n last q slot up d =
+    let reject : ℕ → Book = λ code. (code, ap, an, bp, bn, p, n, last) in
+    let valid = cond (canonical ap an) (cond (canonical bp bn)
+                  (cond (eqb p (ap + bp)) (eqb n (an + bn)) false) false) false in
+    let fresh = cond (eqb slot 0) (position ap an up d) (position bp bn up d) in
+    cond sender
+      (cond valid
+        (cond (leb q last) (reject 402)
+          (cond (ltb 1 slot) (reject 403)
+            (cond (eqb d 0) (reject 403) (commit (reject 403) q slot fresh))))
+        (reject 404))
+      (reject 401)
+
+abbrev pub replaced : ℕ → ℕ → ℕ → ℕ → Type 0
+replaced total old fresh result =
+    (old ≤ total) × (result + old ≡ total + fresh) × (result ≤ 255)
+
+pub replacement : (other old fresh : ℕ) → other + fresh ≤ 255
+    → replaced (other + old) old fresh (other + fresh)
+replacement other old fresh bound = (omega, omega, bound)
+
+pub register-position : (p n d : ℕ) (up : Bool)
+    → let r = position p n up d in
+      (canonical r.0 r.1 ≡ true) × (r.0 + n + cond up 0 d ≡ r.1 + p + cond up d 0)
+register-position p n d true = (grind_qf, omega)
+register-position p n d false = (grind_qf, omega)
+
+abbrev pub settled : Book → Type 0
+settled s = (s.5 ≡ s.1 + s.3) × (s.6 ≡ s.2 + s.4) × (s.5 ≤ 255) × (s.6 ≤ 255)
+
+pub register-totals : (s : Book) (q slot : ℕ) (fresh : ℕ × ℕ)
+    → settled s → settled (commit s q slot fresh)
+register-totals s q slot fresh h = (grind_qf h.0, grind_qf h.1, grind_qf h.2, grind_qf h.3)
+
+abbrev pub step : Book → Bool → ℕ → ℕ → Bool → ℕ → Book
+step s sender q slot up d = register sender s.1 s.2 s.3 s.4 s.5 s.6 s.7 q slot up d
+
+pub register-sequence : (s : Book) (sender : Bool) (q slot : ℕ) (up : Bool) (d : ℕ)
+    → let r = step s sender q slot up d in
+      (s.7 ≤ r.7) × (r.0 ≡ 0 → (s.7 < q) × (r.7 ≡ q))
+register-sequence s sender q slot up d = (grind_qf, λ ok. (grind_qf ok, grind_qf ok))
+
+pub data History : Book → Type 0 where
+    genesis : History (0, 0, 0, 0, 0, 0, 0, 0)
+    request : {s : Book} (sender : Bool) (q slot : ℕ) (up : Bool) (d : ℕ)
+        → History s → History (step s sender q slot up d)
+
+pub register-history : {s : Book} → History s → settled s
+register-history genesis = (refl, refl, omega, omega)
+register-history (request sender q slot up d h) =
+    let prev = register-history h in
+    (grind_qf prev.0, grind_qf prev.1, grind_qf prev.2, grind_qf prev.3)
+
+pub register-example : History (0, 254, 0, 0, 1, 254, 1, 2)
+register-example = request true 2 1 false 1 (request true 1 0 true 254 genesis)
+
+-- Relate the full recount to independent replacement of the two components
+pub register-replacement : (s : Book) (sender : Bool) (q slot : ℕ) (up : Bool) (d : ℕ)
+    → let r = step s sender q slot up d in
+      let p = cond (eqb slot 0) s.1 s.3 in
+      let n = cond (eqb slot 0) s.2 s.4 in
+      let fresh = position p n up d in
+      r.0 ≡ 0 → (replaced s.5 p fresh.0 r.5) × (replaced s.6 n fresh.1 r.6)
+          × (r.1 ≡ cond (eqb slot 0) fresh.0 s.1) × (r.2 ≡ cond (eqb slot 0) fresh.1 s.2)
+          × (r.3 ≡ cond (eqb slot 0) s.3 fresh.0) × (r.4 ≡ cond (eqb slot 0) s.4 fresh.1)
+register-replacement s sender q slot up d ok =
+    ((grind_qf ok, grind_qf ok, grind_qf ok), (grind_qf ok, grind_qf ok, grind_qf ok),
+      grind_qf ok, grind_qf ok, grind_qf ok, grind_qf ok)

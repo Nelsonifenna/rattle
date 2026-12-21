@@ -1,0 +1,18 @@
+{
+  "schema": 1,
+  "digest": "419a0c575a4a287867c140eb6eea6f799fc6215c28d07c6535128d5e961ee8df",
+  "messages": [
+    {
+      "contract": "Register",
+      "type": "Shift",
+      "values": {
+        "q": "1",
+        "slot": "2",
+        "up": true,
+        "d": "4"
+      },
+      "bits": 113,
+      "bodyBoc64": "te6cckEBAQEAEQAAHVNIRlQAAAAAAAAAAQKCQD7WS6c="
+    }
+  ]
+}

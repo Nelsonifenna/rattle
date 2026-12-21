@@ -1,0 +1,14 @@
+[package]
+name = "accounting"
+description = "Two positions and their shared totals"
+license = "Apache-2.0"
+version = "0.1.0"
+[toolchain]
+acton = "1.2.1"
+[contracts.Register]
+src = "contracts/Register.tolk"
+depends = []
+[import-mappings]
+acton = ".acton"
+contracts = "contracts"
+wrappers = "wrappers"

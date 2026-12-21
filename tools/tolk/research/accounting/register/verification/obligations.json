@@ -1,0 +1,99 @@
+{
+  "schema": 1,
+  "properties": [
+    {
+      "id": "L1",
+      "contract": "Register",
+      "module": "model",
+      "definition": "register",
+      "statement": "Decide every decoded request in priority order and retain all fields on refusal",
+      "assumptions": [
+        "RTK1 supplies decoded fields and address comparisons and encodes the selected message"
+      ],
+      "negative": "Accept a request from the wrong sender",
+      "sources": [
+        "model/src/lib.rt",
+        "model/specs/Lib.antt",
+        "model/proofs/Lib.antt"
+      ]
+    },
+    {
+      "id": "L2",
+      "contract": "Register",
+      "module": "model",
+      "definition": "register",
+      "statement": "Move one position by the signed amount and keep its components canonical",
+      "assumptions": [
+        "RTK1 supplies decoded fields and address comparisons and encodes the selected message"
+      ],
+      "negative": "Add to debt on an upward shift",
+      "sources": [
+        "model/src/lib.rt",
+        "model/specs/Lib.antt",
+        "model/proofs/Lib.antt"
+      ],
+      "theorems": [
+        "register-position"
+      ]
+    },
+    {
+      "id": "L3",
+      "contract": "Register",
+      "module": "model",
+      "definition": "register",
+      "statement": "Recount both totals from the resulting slots and reject either sum above 255",
+      "assumptions": [
+        "RTK1 supplies decoded fields and address comparisons and encodes the selected message"
+      ],
+      "negative": "Test the net amount alone",
+      "sources": [
+        "model/src/lib.rt",
+        "model/specs/Lib.antt",
+        "model/proofs/Lib.antt"
+      ],
+      "theorems": [
+        "register-totals",
+        "register-replacement"
+      ]
+    },
+    {
+      "id": "L6",
+      "contract": "Register",
+      "module": "model",
+      "definition": "register",
+      "statement": "Only a fresh request can advance last and a rejected request leaves it unchanged",
+      "assumptions": [
+        "RTK1 supplies decoded fields and address comparisons and encodes the selected message"
+      ],
+      "negative": "Accept an ID equal to last",
+      "sources": [
+        "model/src/lib.rt",
+        "model/specs/Lib.antt",
+        "model/proofs/Lib.antt"
+      ],
+      "theorems": [
+        "register-sequence"
+      ]
+    },
+    {
+      "id": "L7",
+      "contract": "Register",
+      "module": "model",
+      "definition": "register",
+      "statement": "Keep both totals exact and bounded after every request from genesis",
+      "assumptions": [
+        "RTK1 supplies decoded fields and address comparisons and encodes the selected message"
+      ],
+      "negative": "Keep the previous total after committing a shift",
+      "sources": [
+        "model/src/lib.rt",
+        "model/specs/Lib.antt",
+        "model/proofs/Lib.antt"
+      ],
+      "theorems": [
+        "register-history",
+        "register-example"
+      ]
+    }
+  ]
+}

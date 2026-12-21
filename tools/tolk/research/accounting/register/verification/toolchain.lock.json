@@ -1,0 +1,38 @@
+{
+  "schema": 1,
+  "profile": "ton-internal-v1",
+  "revision": "669308c93895f194ade562d7de490e4549706eea",
+  "compiler": "f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0",
+  "bazel": "9.3.1",
+  "acton": "1.2.1",
+  "tolk": "1.5.0",
+  "node": 24,
+  "dependencies": "7c559e498dd0141da5b466d1b9f407c316761e07fa7e6f5fcf1b770f9daf35de",
+  "interface": "419a0c575a4a287867c140eb6eea6f799fc6215c28d07c6535128d5e961ee8df",
+  "definitions": {
+    ".bazelversion": "ea5c03ac72d50565d704d4bb619237f8cdbd0f1f72f91c49762e66521e9a6126",
+    "BUILD.bazel": "292433384679a2ba9e7c4a54e2cda5398ae37ed871548c3479359839deb69c3b",
+    "MODULE.bazel": "068843bb0a727faba4f7d9ab9d8346b25cbe684ff9a9fb4f9226e4d41b23576b",
+    "generated/BUILD.bazel": "2c385ea7ac6b41fcf59f2c3e9cff9fa217ad23dfef2ccdada68b6b0e34f738ef",
+    "generated/layout.json": "cafd46e033c9f3ce5c39d4ed3ee17a5b08dde2d85865aa3315826aa9441d4877",
+    "generated/schema.json": "16724a0dd3bd4b501c7d47fb898c99530a8605fc3c22a5f25fcbd833b345116e",
+    "generated/src/lib.rt": "e6ed63a148d8322d4ae2addd170389ca258e142c0a8bcc5311b5f7da432d92cc",
+    "generated/vectors.json": "3026d21c1c085c7916feb457b9917772c7f014320565989664cf4c81b83f3e29",
+    "model/BUILD.bazel": "dd55f174dc65f6aa240bfefc401034b646fa200163655b8700b556e544676cf3",
+    "model/proofs/Lib.antt": "24e82b583806c68ea74ac941ecfc520565b0177c4fa8bf7edc2d8073eaa7659f",
+    "model/specs/Lib.antt": "e2999cf62cc1d3533ca489ca6bbecad83485cbe3bd48c8aced13b9cf43d3e10d",
+    "model/src/lib.rt": "f9d7ee0e09dca3131a271b55afaf52ff98ba51a123547aa77abc852650bf35d1",
+    "obligations.json": "70b631f941dbe795a6a8877194acd35408ce80efcda81b46863b3e81393e1099",
+    "scope.json": "2eb4c46b9527341687a36085e8ce6b406b527caba79b4b47ea094559468300b2",
+    "src/main.rt": "8474588dcce27714ae1bd6fe3c3551d8450e35ae722d6e0197f3abe0f5703b36"
+  },
+  "scope": {
+    "book": [
+      "L1",
+      "L2",
+      "L3",
+      "L6",
+      "L7"
+    ]
+  }
+}

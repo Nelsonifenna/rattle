@@ -1,0 +1,132 @@
+#![dialect(Rust)]
+
+// RTK1 carries at most two 1023-bit cells and one send in this template
+use std::io;
+
+fn get(p: &[u8], start: usize, n: usize) -> u64 {
+    let mut x = 0u64;
+    let mut i = start;
+    while i < start + n {
+        x = (x << 1) | (((p[i / 8] >> (7 - i % 8)) & 1) as u64);
+        i += 1;
+    }
+    x
+}
+
+fn put(p: &mut [u8], start: usize, n: usize, x: u64) {
+    let mut i = start;
+    while i < start + n {
+        let mask = 1u8 << (7 - i % 8);
+        let b = i / 8;
+        if ((x >> (start + n - 1 - i)) & 1) == 1 {
+            p[b] |= mask;
+        } else {
+            p[b] &= !mask;
+        }
+        i += 1;
+    }
+}
+
+fn address(p: &[u8], start: usize) -> [u8; 32] {
+    let mut a = [0u8; 32];
+    let mut i = 0;
+    while i < 32 {
+        a[i] = get(p, start + i * 8, 8) as u8;
+        i += 1;
+    }
+    a
+}
+
+fn valid(p: &[u8], pos: usize, bits: usize) -> bool {
+    bits <= 1023 && pos + (bits + 7) / 8 <= p.len()
+        && get(p, pos * 8 + bits, (8 - bits % 8) % 8) == 0
+}
+
+fn process(p: &[u8], out: &mut [u8]) -> usize {
+    if p.len() < 129 || get(p, 0, 32) != 0x52544b31 || get(p, 32, 32) as usize != p.len() - 8
+        || p[42] != 0 || p[75] != 0 || p[108] > 1 || p[109] != 0 {
+        return 0;
+    }
+    let mut i = 0;
+    while i < 40 {
+        if i >= 8 && p[i] != generated::SCHEMA_HASH[i - 8] { return 0; }
+        out[i] = p[i];
+        i += 1;
+    }
+    let kind = get(p, 40 * 8, 16);
+    let sender = address(p, 76 * 8);
+    let bounced = p[108] == 1;
+    let state = 127 * 8;
+    let size = get(p, 125 * 8, 16) as usize;
+    let bytes = (size + 7) / 8;
+    let body_pos = 129 + bytes;
+    if !valid(p, 127, size) || body_pos > p.len() { return 0; }
+    let body = body_pos * 8;
+    let bits = get(p, body - 16, 16) as usize;
+    if !valid(p, body_pos, bits) || body_pos + (bits + 7) / 8 != p.len() { return 0; }
+    if kind != 1 || size != 379 || get(p, state, 11) != 1024 { return 0; }
+    let sender_ok = address(p, state + 11) == sender;
+    let a_p = get(p, state + 267, 8) as u8;
+    let a_n = get(p, state + 275, 8) as u8;
+    let b_p = get(p, state + 283, 8) as u8;
+    let b_n = get(p, state + 291, 8) as u8;
+    let p_total = get(p, state + 299, 8) as u8;
+    let n_total = get(p, state + 307, 8) as u8;
+    let last = get(p, state + 315, 64);
+    let body_count = 45 + bytes;
+    i = 0;
+    while i < bytes + 2 { out[43 + i] = p[125 + i]; i += 1; }
+    let len = body_count + 1;
+    let mut exit = 0u16;
+    if bounced {
+        exit = 400;
+    } else if bits != 0 {
+        if bits != 113 || get(p, body, 32) != generated::OP_RegisterInShift as u64 {
+            exit = 400;
+        } else {
+            let q = get(p, body + 32, 64);
+            let slot = get(p, body + 96, 8) as u8;
+            let up = get(p, body + 104, 1) != 0;
+            let d = get(p, body + 105, 8) as u8;
+            let r = model::register(sender_ok, a_p, a_n, b_p, b_n, p_total, n_total, last, q, slot, up, d);
+            exit = r.0;
+            put(out, 45 * 8 + 315, 64, r.7);
+            put(out, 45 * 8 + 267, 8, r.1 as u64);
+            put(out, 45 * 8 + 275, 8, r.2 as u64);
+            put(out, 45 * 8 + 283, 8, r.3 as u64);
+            put(out, 45 * 8 + 291, 8, r.4 as u64);
+            put(out, 45 * 8 + 299, 8, r.5 as u64);
+            put(out, 45 * 8 + 307, 8, r.6 as u64);
+        }
+    }
+    out[40] = if exit == 0 { 0 } else { 1 };
+    put(out, 41 * 8, 16, exit as u64);
+    put(out, 32, 32, (len - 8) as u64);
+    len
+}
+
+#[unconfined]
+fn main() -> u8 {
+    let mut input = [0u8; 386];
+    let mut n = 0;
+    loop {
+        if n == input.len() { return 1; }
+        match io::read(0, input.split_at_mut(n).1) {
+            Ok(0) => break,
+            Ok(k) => n += k,
+            Err(_) => return 2,
+        }
+    }
+    let mut output = [0u8; 256];
+    let len = process(input.split_at(n).0, &mut output);
+    if len == 0 { return 1; }
+    let mut written = 0;
+    while written < len {
+        match io::write(1, output.split_at(len).0.split_at(written).1) {
+            Ok(0) => return 2,
+            Ok(k) => written += k,
+            Err(_) => return 2,
+        }
+    }
+    0
+}
