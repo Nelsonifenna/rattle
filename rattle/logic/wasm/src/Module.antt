@@ -5,11 +5,11 @@ from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌<◌, ◌≤◌
 from RattleWasm.Binary use Signed32, Signed64, Unsigned
 from RattleWasm.Execution use Locals
 from RattleWasm.Numeric use Scalar, i32, i64
-from RattleWasm.Typing use Body, Context, Signature, block-type
-from native.Bool use eqb
+from RattleWasm.Typing use Body, Context, GlobalType, Signature, block-type
+from native.Bool use eqb, ltb
 from native.List use drop, get_elem?, length, take
-from std.Bool use Bool, cond
-from std.List use List, [], ◌++◌, ◌∷◌
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], map, ◌++◌, ◌∷◌
 from std.Option use Option, none, some
 from std.Path use ◌≡◌
 
@@ -355,21 +355,49 @@ pub data Resolved (types : List Signature) : List ℕ → List Signature → Typ
       → Resolved types ts ss
       → Resolved types (t ∷ ts) (s ∷ ss)
 
-abbrev pub context : List Signature → Signature → List Scalar → Context
-context functions s locals = record {
+abbrev pub context-with :
+    List GlobalType → Bool → List Signature → Signature → List Scalar → Context
+context-with globals has functions s locals = record {
   functions = functions;
   locals = s.parameters ++ locals;
   results = s.results;
+  globals = globals;
+  memory = has;
 }
 
-pub data Typed (functions : List Signature) : List Signature → List Code → Type 0 where
-  typed-none : Typed functions [] []
+abbrev pub context : List Signature → Signature → List Scalar → Context
+context functions s locals = context-with [] false functions s locals
+
+pub data Typed (globals : List GlobalType) (has : Bool) (functions : List Signature)
+    : List Signature → List Code → Type 0 where
+  typed-none : Typed globals has functions [] []
   typed-one : {s : Signature} {c : Code} {ss : List Signature} {cs : List Code}
-      → Body (context functions s c.locals) c.code
-      → Typed functions ss cs
-      → Typed functions (s ∷ ss) (c ∷ cs)
+      → Body (context-with globals has functions s c.locals) c.code
+      → Typed globals has functions ss cs
+      → Typed globals has functions (s ∷ ss) (c ∷ cs)
+
+abbrev pub global-type : Global → GlobalType
+global-type g = record { mutable = g.mutable; scalar = g.scalar }
+
+abbrev pub has-memory : Option Limits → Bool
+has-memory none = false
+has-memory (some _) = true
+
+abbrev pub in-range : Module → Extern → Bool
+in-range m (function at) = ltb at (length m.functions)
+in-range m memory = has-memory m.memory
+in-range m (global at) = ltb at (length m.globals)
+
+abbrev pub exports-in-range : Module → List Export → Bool
+exports-in-range _ [] = true
+exports-in-range m (e ∷ rest) = in-range m e.target && exports-in-range m rest
+
+abbrev pub segments-placed : Module → Bool
+segments-placed m = has-memory m.memory || eqb (length m.segments) 0
 
 pub record Valid (m : Module) : Type 0 where
   pub functions : List Signature
   pub resolved : Resolved m.types m.functions functions
-  pub bodies : Typed functions functions m.codes
+  pub bodies : Typed (map global-type m.globals) (has-memory m.memory) functions functions m.codes
+  pub exported : exports-in-range m m.exports ≡ true
+  pub placed : segments-placed m ≡ true

@@ -23,6 +23,7 @@ from RattleWasm.Typing use
     Body, Context, add32, block, br, br-if, const, end, fallthrough, get, i32, i64, leave, loop,
     next, set, trap, unary-op
 from native.List use get_elem?
+from std.Bool use false
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Option use none, some
 from std.Path use refl, ◌≡◌
@@ -102,6 +103,8 @@ unary = record {
   functions = [ record { parameters = [ i32 ]; results = [ i32 ] } ];
   locals = [ i32 ];
   results = [ i32 ];
+  globals = [];
+  memory = false;
 }
 
 pub conversion : Body unary [ 32, 0, 178, 188, 11 ]

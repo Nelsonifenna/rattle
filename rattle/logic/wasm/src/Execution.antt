@@ -6,6 +6,7 @@ from RattleWasm.Binary use Signed32, Unsigned
 from RattleWasm.Numeric use BinaryOp, Scalar, UnaryOp
 from RattleWasm.Typing use Body, Context, block-type, i32
 from native.List use get_elem?, length, set
+from std.Bool use false
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Option use Option, none, some
 from std.Path use ◌≡◌
@@ -106,6 +107,8 @@ single-context locals = record {
   functions = [ record { parameters = []; results = [ i32 ] } ];
   locals = locals;
   results = [ i32 ];
+  globals = [];
+  memory = false;
 }
 
 pub data Invoke (bytes : List ℕ) (name budget value : ℕ) : Type 0 where

@@ -105,6 +105,8 @@ pair-valid = record {
   functions = [ binary, binary ];
   resolved = resolved-one refl (resolved-one refl resolved-none);
   bodies = typed-one (checked-body add64) (typed-one (checked-body sub64) typed-none);
+  exported = refl;
+  placed = refl;
 }
 
 pub pair-add : Invocation pair-module [ 97, 100, 100 ] [ 5, 3 ] 16 [ 8 ]

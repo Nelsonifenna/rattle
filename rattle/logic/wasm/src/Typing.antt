@@ -1,12 +1,13 @@
 -- Copyright 2026 Anthropic PBC
 -- SPDX-License-Identifier: Apache-2.0
 
-from Prim.Native.Nat use ℕ
-from RattleWasm.Binary use Signed32, Unsigned
+from Prim.Native.Nat use ℕ, ◌%◌, ◌<◌, ◌≤◌
+from RattleWasm.Binary use Signed32, Signed64, Unsigned, Unsigned64
 from RattleWasm.Numeric use BinaryOp, UnaryOp
 pub from RattleWasm.Numeric use Scalar, f32, i32, i64
+from native.Bool use eqb, ltb
 from native.List use get_elem?
-from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
 from std.List use List, [], reverse, ◌++◌, ◌∷◌
 from std.Option use Option, none, some
 from std.Path use ◌≡◌
@@ -22,10 +23,56 @@ abbrev pub results-of : Option Scalar → List Scalar
 results-of none = []
 results-of (some ty) = [ ty ]
 
+pub record GlobalType : Type 0 where
+  pub mutable : Bool
+  pub scalar : Scalar
+
 pub record Context : Type 0 where
   pub functions : List Signature
   pub locals : List Scalar
   pub results : List Scalar
+  pub globals : List GlobalType
+  pub memory : Bool
+
+abbrev pub memory-type : ℕ → Scalar
+memory-type op =
+    cond
+      (eqb op 40
+        || eqb op 54
+        || eqb op 44
+        || eqb op 45
+        || eqb op 58
+        || eqb op 46
+        || eqb op 47
+        || eqb op 59)
+      i32 i64
+
+abbrev pub memory-exponent : ℕ → ℕ
+memory-exponent op = cond (eqb op 40 || eqb op 54) 2 (
+    cond (eqb op 41 || eqb op 55) 3 (
+      cond (eqb op 44 || eqb op 45 || eqb op 58 || eqb op 48 || eqb op 49 || eqb op 60) 0
+        (cond (eqb op 46 || eqb op 47 || eqb op 59 || eqb op 50 || eqb op 51 || eqb op 61) 1 2)))
+
+abbrev pub is-memory : ℕ → Bool
+is-memory op = eqb op 40 || eqb op 41 || (ltb 43 op && ltb op 56) || (ltb 57 op && ltb op 63)
+
+pub data MemArg : ℕ → List ℕ → ℕ → List ℕ → Type 0 where
+  aligned : {exponent flags offset : ℕ} {bytes middle rest : List ℕ}
+      → Unsigned 5 bytes flags middle
+      → flags < 64
+      → flags ≤ exponent
+      → Unsigned64 10 middle offset rest
+      → offset < 4294967296
+      → MemArg exponent bytes offset rest
+  indexed : {exponent flags offset : ℕ} {bytes middle indexed rest : List ℕ}
+      → Unsigned 5 bytes flags middle
+      → 63 < flags
+      → flags < 128
+      → Unsigned 5 middle 0 indexed
+      → flags % 64 ≤ exponent
+      → Unsigned64 10 indexed offset rest
+      → offset < 4294967296
+      → MemArg exponent bytes offset rest
 
 pub data Step (c : Context) : List ℕ → List Scalar → List Scalar → List ℕ → Type 0 where
   trap : {before after : List Scalar} {rest : List ℕ} → Step c (0 ∷ rest) before after rest
@@ -72,6 +119,49 @@ pub data Step (c : Context) : List ℕ → List Scalar → List Scalar → List 
   wrap : {rest : List ℕ} {s : List Scalar} → Step c (167 ∷ rest) (i64 ∷ s) (i32 ∷ s) rest
   extend-s : {rest : List ℕ} {s : List Scalar} → Step c (172 ∷ rest) (i32 ∷ s) (i64 ∷ s) rest
   extend-u : {rest : List ℕ} {s : List Scalar} → Step c (173 ∷ rest) (i32 ∷ s) (i64 ∷ s) rest
+  const64 : {bytes rest : List ℕ} {value : ℕ} {s : List Scalar}
+      → Signed64 10 bytes value rest
+      → Step c (66 ∷ bytes) s (i64 ∷ s) rest
+  global-get : {bytes rest : List ℕ} {index : ℕ} {g : GlobalType} {s : List Scalar}
+      → Unsigned 5 bytes index rest
+      → get_elem? c.globals index ≡ some g
+      → Step c (35 ∷ bytes) s (g.scalar ∷ s) rest
+  global-set : {bytes rest : List ℕ} {index : ℕ} {g : GlobalType} {s : List Scalar}
+      → Unsigned 5 bytes index rest
+      → get_elem? c.globals index ≡ some g
+      → g.mutable ≡ true
+      → Step c (36 ∷ bytes) (g.scalar ∷ s) s rest
+  load : {op offset : ℕ} {bytes rest : List ℕ} {s : List Scalar}
+      → c.memory ≡ true
+      → is-memory op ≡ true
+      → op < 54
+      → MemArg (memory-exponent op) bytes offset rest
+      → Step c (op ∷ bytes) (i32 ∷ s) (memory-type op ∷ s) rest
+  store : {op offset : ℕ} {bytes rest : List ℕ} {s : List Scalar}
+      → c.memory ≡ true
+      → is-memory op ≡ true
+      → 53 < op
+      → MemArg (memory-exponent op) bytes offset rest
+      → Step c (op ∷ bytes) (memory-type op ∷ i32 ∷ s) s rest
+  memory-size : {bytes rest : List ℕ} {s : List Scalar}
+      → c.memory ≡ true
+      → Unsigned 5 bytes 0 rest
+      → Step c (63 ∷ bytes) s (i32 ∷ s) rest
+  memory-grow : {bytes rest : List ℕ} {s : List Scalar}
+      → c.memory ≡ true
+      → Unsigned 5 bytes 0 rest
+      → Step c (64 ∷ bytes) (i32 ∷ s) (i32 ∷ s) rest
+  memory-copy : {bytes first second rest : List ℕ} {s : List Scalar}
+      → c.memory ≡ true
+      → Unsigned 5 bytes 10 first
+      → Unsigned 5 first 0 second
+      → Unsigned 5 second 0 rest
+      → Step c (252 ∷ bytes) (i32 ∷ i32 ∷ i32 ∷ s) s rest
+  memory-fill : {bytes first rest : List ℕ} {s : List Scalar}
+      → c.memory ≡ true
+      → Unsigned 5 bytes 11 first
+      → Unsigned 5 first 0 rest
+      → Step c (252 ∷ bytes) (i32 ∷ i32 ∷ i32 ∷ s) s rest
 
 abbrev pub block-type : Option Scalar → ℕ
 block-type none = 64
