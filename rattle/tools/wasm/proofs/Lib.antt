@@ -3,6 +3,8 @@
 
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
+pub mod Bridge
+from Rattle.wasm.crate.proofs.Bridge use decodes-of
 from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌
 pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
 from Rattle.wasm.crate.needs use
@@ -46,7 +48,7 @@ from RattleWasm.Control use deliver, leave, resolve, restart, restore, top
 from RattleWasm.Execution use plus
 from RattleLanguage.Target use address_space
 from Rattle.wasm.specs use
-    CodeItem, DataHead, data-count, no-data-count, custom-section, known-section, no-sections, order, Read, read-code, read-count,
+    CodeItem, Counted, DataHead, data-count, no-data-count, custom-section, known-section, no-sections, order, Read, read-code, read-count,
     read-data, read-exports, read-functions, read-globals, read-memory, read-types, DataItem, GlobalItem, code-item, data-item, explicit-memory, global-item,
     memory-zero, bounded, unbounded,
     ExportItem, Kind, MemArg, Targets, TypeEntry, aligned, block-decoded, copy-decoded,
@@ -830,10 +832,14 @@ pub impl-Module-a-validate-returns-2 {𝓁} : impl-Module-a-validate-returns-2-g
 impl-Module-a-validate-returns-2 known =
     let (header, walked) = known.loop-input.invariant in
     let finished : known.loop-input.input.bytes.now ≡ [] = grind_qf in
-    (header, known.loop-input.last, known.loop-input.data_count, rw finished at walked,
-      rw (known.len-3.ensures.value, known.len-4.ensures.value) at known.if-len-len.is,
+    let ended = rw finished at walked in
+    let counted : Counted known.loop-input.data_count known.loop-input.module.«data» =
       elim known.after-match-data_count.branch [
         | inl way ↦
             rw (way.in-Some.is, way.if-count-len.is, way.len-in-Some.ensures.value) data-count
         | inr way ↦ rw way.in-None.is no-data-count
-      ])
+      ] in
+    let (model, decoding, matched) = decodes-of ended counted in
+    (header, known.loop-input.last, known.loop-input.data_count, ended,
+      rw (known.len-3.ensures.value, known.len-4.ensures.value) at known.if-len-len.is, counted,
+      model, rw (sym header) at decoding, matched)
