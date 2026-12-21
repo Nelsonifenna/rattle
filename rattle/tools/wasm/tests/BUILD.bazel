@@ -106,6 +106,18 @@ rattle_binary(
     ],
 )
 
+rattle_binary(
+    name = "replay.o3",
+    srcs = ["src/replay.rt"],
+    logic = "//tools/wasm:wasm_logic",
+    o3 = True,
+    root = "src/replay.rt",
+    deps = [
+        "//library/std",
+        "//tools/wasm",
+    ],
+)
+
 verdict_test(
     name = "replay_verdict_test",
     program = ":replay",
@@ -116,5 +128,13 @@ sh_binary(
     srcs = ["compare.mjs"],
     args = ["$(rootpath :replay)"],
     data = [":replay"],
+    tags = ["manual"],
+)
+
+sh_binary(
+    name = "benchmark",
+    srcs = ["benchmark.mjs"],
+    args = ["$(rootpath :replay.o3)"],
+    data = [":replay.o3"],
     tags = ["manual"],
 )
