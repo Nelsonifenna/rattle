@@ -401,7 +401,7 @@ impl<'a> Instance<'a> {
                     };
                     frame.pc = after;
                 }
-                Op::End if frame.pc < code.len() => {
+                Op::End if !frame.labels.is_empty() => {
                     frame.labels.pop().ok_or(InvalidState)?;
                 }
                 Op::Br(depth) | Op::BrIf(depth) if depth != frame.labels.len() => {
