@@ -7,7 +7,7 @@ from Prim.Native.Nat use ℕ
 from Rattle.wasm.crate.given use
     impl-Module-a-read_code-given, impl-Module-a-read_data-given, impl-Module-a-read_exports-given,
     impl-Module-a-read_functions-given, impl-Module-a-read_globals-given,
-    impl-Module-a-read_types-given, impl-Module-a-validate-given, validate-body-given,
+    impl-Module-a-read_types-given, impl-Module-a-validate-given, validate-impl-Checker-expression-given,
     validate-declare-given
 from Rattle.wasm.specs use
     CodeItem, DataItem, Declared, ExportItem, GlobalItem, Kind, LocalGroups, Ops, Sections, TypeEntry,
@@ -103,12 +103,11 @@ validate-declare = record {
     × (now.locals.old ≡ now.locals-initial.old ++ fill now.copy now.ty);
 }
 
-abbrev pub validate-body {𝓁} : validate-body-given {𝓁, _}
-validate-body = record {
-  decode = λ now. (parameters : List ValueType) × (declared : List ValueType)
-    × Declared now.args.input.old.bytes.now declared now.input-initial.old.bytes.now
-    × (now.locals ≡ parameters ++ declared)
-    × Ops now.input-initial.old.bytes.now (ops now.code) now.input.old.bytes.now;
+abbrev pub validate-impl-Checker-expression {𝓁} : validate-impl-Checker-expression-given {𝓁, _}
+validate-impl-Checker-expression = record {
+  decode = λ now. (now.self.old.locals ≡ now.args.self.old.locals)
+    × ((start : List ℕ) → Ops start (ops now.args.self.old.code) now.args.input.old.bytes.now
+      → Ops start (ops now.self.old.code) now.input.old.bytes.now);
 }
 
 abbrev pub impl-Module-a-read_code {𝓁} : impl-Module-a-read_code-given {𝓁, _}

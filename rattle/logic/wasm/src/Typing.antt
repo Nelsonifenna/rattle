@@ -10,7 +10,7 @@ from native.List use get_elem?
 from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
 from std.List use List, [], reverse, ◌++◌, ◌∷◌
 from std.Option use Option, none, some
-from std.Path use ◌≡◌
+from std.Path use refl, ◌≡◌
 
 pub record Signature : Type 0 where
   pub parameters : List Scalar
@@ -234,3 +234,63 @@ pub data Expression (c : Context)
 
 abbrev pub Body : Context → List ℕ → Type 0
 Body c bytes = Expression c [ c.results ] 11 bytes [] (push c.results []) []
+
+pub data Partial (c : Context) (ls : Labels) (start : List ℕ) : List Scalar → List ℕ → Type 0 where
+  begun : Partial c ls start [] start
+  stepped : {here tail : List ℕ} {s s' : List Scalar}
+      → Partial c ls start s here
+      → Step c here s s' tail
+      → Partial c ls start s' tail
+  branched : {depth : ℕ} {ty : List Scalar} {bytes tail : List ℕ} {s s' : List Scalar}
+      → Partial c ls start (push ty s) (12 ∷ bytes)
+      → Unsigned 5 bytes depth tail
+      → get_elem? ls depth ≡ some ty
+      → Partial c ls start s' tail
+  branched-if : {depth : ℕ} {ty : List Scalar} {bytes tail : List ℕ} {s : List Scalar}
+      → Partial c ls start (i32 ∷ push ty s) (13 ∷ bytes)
+      → Unsigned 5 bytes depth tail
+      → get_elem? ls depth ≡ some ty
+      → Partial c ls start (push ty s) tail
+  blocked : {ty : Option Scalar} {inner tail : List ℕ} {s : List Scalar}
+      → Partial c ls start s (2 ∷ block-type ty ∷ inner)
+      → Expression c (results-of ty ∷ ls) 11 inner [] (push (results-of ty) []) tail
+      → Partial c ls start (push (results-of ty) s) tail
+  looped : {ty : Option Scalar} {inner tail : List ℕ} {s : List Scalar}
+      → Partial c ls start s (3 ∷ block-type ty ∷ inner)
+      → Expression c ([] ∷ ls) 11 inner [] (push (results-of ty) []) tail
+      → Partial c ls start (push (results-of ty) s) tail
+  if-thened : {inner tail : List ℕ} {s : List Scalar}
+      → Partial c ls start (i32 ∷ s) (4 ∷ 64 ∷ inner)
+      → Expression c ([] ∷ ls) 11 inner [] [] tail
+      → Partial c ls start s tail
+  if-elsed : {ty : Option Scalar} {inner other tail : List ℕ} {s : List Scalar}
+      → Partial c ls start (i32 ∷ s) (4 ∷ block-type ty ∷ inner)
+      → Expression c (results-of ty ∷ ls) 5 inner [] (push (results-of ty) []) other
+      → Expression c (results-of ty ∷ ls) 11 other [] (push (results-of ty) []) tail
+      → Partial c ls start (push (results-of ty) s) tail
+
+same-self : (ty : Scalar) → same ty ty ≡ true
+same-self i32 = refl
+same-self i64 = refl
+same-self f32 = refl
+
+starts-self : (ts s : List Scalar) → starts ts (ts ++ s) ≡ true
+starts-self [] _ = refl
+starts-self (t ∷ ts) s = rw (same-self t, starts-self ts s) refl
+
+pub falls-through : (ty s : List Scalar) → fallthrough (some ty) (i32 ∷ push ty s) ≡ some (push ty s)
+falls-through ty s = rw (starts-self (reverse ty) s) refl
+
+pub close : {c : Context} {ls : Labels} {stop : ℕ} {start here rest : List ℕ}
+    {s after : List Scalar}
+    → Partial c ls start s here
+    → Expression c ls stop here s after rest
+    → Expression c ls stop start [] after rest
+close begun e = e
+close (stepped p st) e = close p (next st e)
+close (branched p u g) e = close p (br u g e)
+close (branched-if {ty = ty} {s = s} p u g) e = close p (br-if u (rw g (falls-through ty s)) e)
+close (blocked p inner) e = close p (block inner e)
+close (looped p inner) e = close p (loop inner e)
+close (if-thened p inner) e = close p (if-then inner e)
+close (if-elsed p first second) e = close p (if-else first second e)

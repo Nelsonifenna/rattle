@@ -31,8 +31,9 @@ from Rattle.wasm.crate.needs use
     impl-Module-a-read_exports-returns-2-goal, impl-Module-a-read_types-loop-entry-init-goal, impl-Module-a-read_types-loop-entry-preserved-goal,
     impl-Module-a-read_types-loop-input-init-goal, impl-Module-a-read_types-loop-input-preserved-goal,
     impl-Module-a-read_types-loop-output-init-goal, impl-Module-a-read_types-loop-output-preserved-goal,
-    impl-Module-a-read_types-returns-goal, validate-body-decode-init-goal,
-    validate-body-decode-preserved-goal, validate-body-returns-then-check-goal,
+    impl-Module-a-read_types-returns-goal, validate-body-returns-goal,
+    validate-impl-Checker-expression-decode-preserved-goal,
+    validate-impl-Checker-expression-returns-in-Else-goal,
     validate-declare-loop-copy-init-goal,
     validate-declare-loop-copy-preserved-goal, validate-declare-loop-group-init-goal,
     validate-declare-loop-group-preserved-goal, validate-declare-returns-goal,
@@ -47,7 +48,7 @@ from RattleWasm.Binary use
 from RattleWasm.Control use deliver, leave, resolve, restart, restore, top
 from RattleWasm.Execution use plus
 from RattleLanguage.Target use address_space
-from Rattle.wasm.specs use
+from Rattle.wasm.specs use Ops,
     CodeItem, Counted, DataHead, data-count, no-data-count, custom-section, known-section, no-sections, order, Read, read-code, read-count,
     read-data, read-exports, read-functions, read-globals, read-memory, read-types, DataItem, GlobalItem, code-item, data-item, explicit-memory, global-item,
     memory-zero, bounded, unbounded,
@@ -582,30 +583,59 @@ binary-impl-Reader-a-op-returns known =
           (memory-decoded grind_qf (rw way.in_ok-op.is at way.memory_op-op.ensures.value))
     ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ]
 
-pub validate-body-decode-init {𝓁} : validate-body-decode-init-goal {𝓁}
-validate-body-decode-init known =
+pub validate-impl-Checker-expression-returns-in-Else {𝓁} :
+    validate-impl-Checker-expression-returns-in-Else-goal {𝓁}
+validate-impl-Checker-expression-returns-in-Else known =
+    let (same, decoded) = known.decode.invariant in
+    let step = rw known.in_ok-op.is at known.op-op.ensures.value in
+    let instruction : Instruction =
+      record { offset = known.offset-offset.result; op = known.in_ok-op.field-0 } in
+    let code :
+        ops known.borrow-push.new ≡ ops known.decode.self.code ++ [ known.in_ok-op.field-0 ] =
+      ap ops known.push.ensures.value ∙ map-append _ known.decode.self.code [ instruction ] in
+    rw (known.end-input, known.end-self)
+      (same, λ start before. rw code (more-ops (decoded start before) step))
+
+pub validate-impl-Checker-expression-decode-preserved {𝓁} :
+    validate-impl-Checker-expression-decode-preserved-goal {𝓁}
+validate-impl-Checker-expression-decode-preserved known =
+    let (same, decoded) = known.decode.invariant in
+    let step = rw known.in_ok-op.is at known.op-op.ensures.value in
+    let instruction : Instruction =
+      record { offset = known.offset-offset.result; op = known.in_ok-op.field-0 } in
+    let code :
+        ops known.borrow-push.new ≡ ops known.decode.self.code ++ [ known.in_ok-op.field-0 ] =
+      ap ops known.push.ensures.value ∙ map-append _ known.decode.self.code [ instruction ] in
+    let pushed : (start : List ℕ)
+        → Ops start (ops known.args.self.old.code) known.args.input.old.bytes.now
+        → Ops start (ops known.borrow-push.new) known.borrow-op.new.bytes.now =
+      λ start before. rw code (more-ops (decoded start before) step) in
+    elim known.after-match-op.branch [
+      | inl way ↦
+        let (kept, grown) = rw way.in_ok-nested.is at way.nested.ensures.value in
+        rw (way.self-is, way.input-is)
+          (kept ∙ same, λ start before. grown start (pushed start before))
+      | inr (inl way) ↦
+        let (kept, grown) = rw way.in_ok-nested-2.is at way.nested-in-If.ensures.value in
+        elim way.if-nested.branch [
+          | inl inner ↦
+            let (kept-2, grown-2) =
+              rw inner.in_ok-nested-3.is at inner.nested-then-nested.ensures.value in
+            rw (way.self-is, way.input-is, inner.self-is, inner.input-is)
+              (kept-2 ∙ kept ∙ same,
+                λ start before. grown-2 start (grown start (pushed start before)))
+          | inr inner ↦
+            rw (way.self-is, way.input-is, inner.self-is, inner.input-is)
+              (kept ∙ same, λ start before. grown start (pushed start before))
+        ]
+      | inr (inr way) ↦ rw (way.self-is, way.input-is) (same, pushed)
+    ]
+
+pub validate-body-returns {𝓁} : validate-body-returns-goal {𝓁}
+validate-body-returns known =
     let (more, declared, locals) = rw known.in_ok-declare.is at known.declare.ensures.value in
-    rw known.new-code.ensures.value (_, more, declared, locals, no-ops)
-
-pub validate-body-decode-preserved {𝓁} : validate-body-decode-preserved-goal {𝓁}
-validate-body-decode-preserved known =
-    let (parameters, declared, header, locals, decoded) = known.decode.invariant in
-    let step = rw known.in_ok-op.is at known.op-op.ensures.value in
-    let instruction : Instruction =
-      record { offset = known.offset-offset.result; op = known.in_ok-op.field-0 } in
-    let code : ops known.borrow-push.new ≡ ops known.decode.code ++ [ known.in_ok-op.field-0 ] =
-      ap ops known.push.ensures.value ∙ map-append _ known.decode.code [ instruction ] in
-    (parameters, declared, header, locals, rw code (more-ops decoded step))
-
-pub validate-body-returns-then-check {𝓁} : validate-body-returns-then-check-goal {𝓁}
-validate-body-returns-then-check known =
-    let (parameters, declared, header, locals, decoded) = known.decode.invariant in
-    let step = rw known.in_ok-op.is at known.op-op.ensures.value in
-    let instruction : Instruction =
-      record { offset = known.offset-offset.result; op = known.in_ok-op.field-0 } in
-    let code : ops known.borrow-push.new ≡ ops known.decode.code ++ [ known.in_ok-op.field-0 ] =
-      ap ops known.push.ensures.value ∙ map-append _ known.decode.code [ instruction ] in
-    rw known.end-input (parameters, declared, _, header, locals, rw code (more-ops decoded step))
+    let (kept, grown) = rw known.in_ok-expression.is at known.expression.ensures.value in
+    (_, more, _, declared, kept ∙ locals, grown _ (rw known.new-2.ensures.value no-ops))
 
 pub impl-Module-a-read_code-loop-index-init {𝓁} : impl-Module-a-read_code-loop-index-init-goal {𝓁}
 impl-Module-a-read_code-loop-index-init known =
