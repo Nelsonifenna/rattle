@@ -416,6 +416,31 @@ impl Checker<'_, '_> {
         }
     }
 
+    fn close<level l>(
+        &self,
+        operands: &mut Operands,
+        label: Label,
+        offset: usize,
+    ) -> Result<(), Error>
+    where
+        l >= 1,
+        logic l
+        ensures {
+            (P : List Scalar → Type 0)
+            → specs.Holds operands.old.unreachable operands.old.values P
+            → elim result [
+              | Ok _ ↦ P (specs.stacked (specs.closing-list self.now.results label) [])
+              | Err _ ↦ ⊤
+            ]
+        }
+    {
+        operands.pop_all(self.closing(label), offset)?;
+        if !operands.values.is_empty() {
+            return Err(self.error(Kind::Invalid));
+        }
+        Ok(())
+    }
+
     fn nested(
         &mut self,
         input: &mut Reader<'_>,
@@ -425,9 +450,13 @@ impl Checker<'_, '_> {
     ) -> Result<bool, Error>
         ensures {
         elim result [
-          | Ok _ ↦ (self.new.locals ≡ self.old.locals)
+          | Ok ended ↦ (self.new.locals ≡ self.old.locals)
               × ((start : List ℕ) → specs.Ops start (specs.ops self.old.code) input.old.bytes.now
               → specs.Ops start (specs.ops self.new.code) input.new.bytes.now)
+              × (self.new.module ≡ self.old.module) × (self.new.results ≡ self.old.results)
+              × (self.new.labels ≡ self.old.labels) × (ended ≡ true → arm ≡ true)
+              × specs.Closes self.old.module.now self.old.locals self.old.results
+                  (self.old.labels ++ [ label ]) label ended input.old.bytes.now input.new.bytes.now
           | Err _ ↦ ⊤
         ]
     }
@@ -449,9 +478,13 @@ impl Checker<'_, '_> {
     fn expression(&mut self, input: &mut Reader<'_>, label: Label, arm: bool) -> Result<bool, Error>
         ensures {
         elim result [
-          | Ok _ ↦ (self.new.locals ≡ self.old.locals)
+          | Ok ended ↦ (self.new.locals ≡ self.old.locals)
               × ((start : List ℕ) → specs.Ops start (specs.ops self.old.code) input.old.bytes.now
               → specs.Ops start (specs.ops self.new.code) input.new.bytes.now)
+              × (self.new.module ≡ self.old.module) × (self.new.results ≡ self.old.results)
+              × (self.new.labels ≡ self.old.labels) × (ended ≡ true → arm ≡ true)
+              × specs.Closes self.old.module.now self.old.locals self.old.results self.old.labels
+                  label ended input.old.bytes.now input.new.bytes.now
           | Err _ ↦ ⊤
         ]
     }
@@ -471,17 +504,26 @@ impl Checker<'_, '_> {
             });
             let opener = self.code.len() - 1;
             match op {
-                Op::Block(result) | Op::Loop(result) => {
+                Op::Block(result) => {
                     let inner = Label {
                         result,
-                        repeat: matches!(op, Op::Loop(_)),
+                        repeat: false,
                         outer: false,
                     };
                     self.nested(input, &operands, inner, false)?;
-                    if matches!(op, Op::Block(_)) {
-                        let after = self.code.len();
-                        self.jumps.get_mut(opener).ok_or(invalid(offset))?.after = after;
+                    let after = self.code.len();
+                    self.jumps.get_mut(opener).ok_or(invalid(offset))?.after = after;
+                    if result.is_some() {
+                        operands.values.push(result);
                     }
+                }
+                Op::Loop(result) => {
+                    let inner = Label {
+                        result,
+                        repeat: true,
+                        outer: false,
+                    };
+                    self.nested(input, &operands, inner, false)?;
                     if result.is_some() {
                         operands.values.push(result);
                     }
@@ -508,15 +550,16 @@ impl Checker<'_, '_> {
                         operands.values.push(result);
                     }
                 }
-                Op::Else | Op::End => {
-                    if matches!(op, Op::Else) && !arm {
+                Op::Else => {
+                    if !arm {
                         return Err(self.error(Kind::Malformed));
                     }
-                    operands.pop_all(self.closing(label), offset)?;
-                    if !operands.values.is_empty() {
-                        return Err(self.error(Kind::Invalid));
-                    }
-                    return Ok(matches!(op, Op::Else));
+                    self.close(&mut operands, label, offset)?;
+                    return Ok(true);
+                }
+                Op::End => {
+                    self.close(&mut operands, label, offset)?;
+                    return Ok(false);
                 }
                 _ => self.step(op, &mut operands, offset)?,
             }

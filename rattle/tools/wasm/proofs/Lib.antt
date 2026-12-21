@@ -1,17 +1,20 @@
 -- Copyright 2026 Anthropic PBC
 -- SPDX-License-Identifier: Apache-2.0
 
-from RattleGenerated.Prelude use ThisTarget
+from RattleGenerated.Prelude use ThisTarget, false, true
 mod proofs ⦃this_target : ThisTarget⦄ where
 pub mod Bridge
 pub mod Stack
 pub mod Decoding
 pub mod Arity
 from Rattle.wasm.crate.proofs.Bridge use decodes-of
-from Rattle.wasm.crate.proofs.Decoding use br-at, br-if-at, get-map, plain-at
+from Rattle.wasm.crate.proofs.Decoding use block-at, if-at, loop-at, br-at, br-if-at, get-map,
+    plain-at
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_reverse
 from Rattle.wasm.crate.proofs.Stack use
-    empty-of-length, empty-of-short, holds-empty, holds-popped, holds-pushed, select-holds, stopped,
+    empty-of-length, empty-of-short, holds-block, holds-unit, nested-body, none-of, not-ended,
+    result-types, holds-empty, holds-nil, holds-start, take-snoc, holds-popped, holds-pushed,
+        select-holds, stopped,
         holds-last, holds-mono, holds-push, holds-some,
     pushed-none, regroup, stacked-cons, stacked-snoc
 from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌
@@ -42,8 +45,12 @@ from Rattle.wasm.crate.needs use
     impl-Module-a-read_types-loop-output-init-goal, impl-Module-a-read_types-loop-output-preserved-goal,
     impl-Module-a-read_types-returns-goal, validate-body-returns-goal,
         validate-impl-Checker-target-returns-goal, validate-impl-Checker-step-returns-goal,
+    validate-impl-Checker-expression-decode-init-goal, validate-impl-Checker-close-returns-goal,
+    validate-impl-Checker-expression-returns-in-Else-goal,
+    validate-impl-Checker-expression-returns-in-End-goal,
     validate-impl-Checker-expression-decode-preserved-goal,
-    validate-impl-Checker-expression-returns-in-Else-goal, validate-impl-Operands-pop_any-returns-goal,
+        validate-impl-Checker-nested-returns-goal,
+    validate-impl-Operands-pop_any-returns-goal,
     validate-impl-Operands-pop_all-returns-goal, validate-impl-Operands-push_all-returns-goal,
     validate-impl-Operands-stop-returns-goal,
     validate-declare-loop-copy-init-goal,
@@ -59,9 +66,11 @@ from RattleWasm.Binary use
     continued, continued64, more as more32, more64, negative, negative64, peel, positive, positive64, terminal, terminal64
 from RattleWasm.Control use deliver, leave, resolve, restart, restore, top
 from RattleWasm.Execution use plus
-from RattleWasm.Typing use Scalar, branched, branched-if, discard, leave, select, stepped, trap
+from RattleWasm.Typing use Scalar, begun, blocked, close, end, if-elsed, if-thened, looped, push,
+    results-of, branched, branched-if, discard, leave, select, stepped, trap
 from RattleLanguage.Target use address_space
-from Rattle.wasm.specs use Ops, Popped, Ready, branch-types, scalar, stacked,
+from Rattle.wasm.specs use Ops, Holds, Popped, Ready, block-scalar, stop-byte, branch-types, scalar,
+    stacked,
     CodeItem, Counted, DataHead, data-count, no-data-count, custom-section, known-section, no-sections, order, Read, read-code, read-count,
     read-data, read-exports, read-functions, read-globals, read-memory, read-types, DataItem, GlobalItem, code-item, data-item, explicit-memory, global-item,
     memory-zero, bounded, unbounded,
@@ -599,21 +608,64 @@ binary-impl-Reader-a-op-returns known =
 pub validate-impl-Checker-expression-returns-in-Else {𝓁} :
     validate-impl-Checker-expression-returns-in-Else-goal {𝓁}
 validate-impl-Checker-expression-returns-in-Else known =
-    let (same, decoded) = known.decode.invariant in
+    let (same, decoded, same-module, same-results, same-labels, holds) = known.decode.invariant in
+    let old = known.args.self.old in
+    let R = Ready old.«module».now old.locals old.results old.labels known.args.input.old.bytes.now
+        in
     let step = rw known.in_ok-op.is at known.op-op.ensures.value in
     let instruction : Instruction =
       record { offset = known.offset-offset.result; op = known.in_ok-op.field-0 } in
     let code :
         ops known.borrow-push.new ≡ ops known.decode.self.code ++ [ known.in_ok-op.field-0 ] =
       ap ops known.push.ensures.value ∙ map-append _ known.decode.self.code [ instruction ] in
+    let p = rw same-results at
+      (rw known.in_ok-close.is at (known.close.ensures.value (R known.decode.input.bytes.now)
+          holds)) in
+    let at = plain-at (rw known.in-Else.is at step) refl in
     rw (known.end-input, known.end-self)
-      (same, λ start before. rw code (more-ops (decoded start before) step))
+      (same, λ start before. rw code (more-ops (decoded start before) step), same-module,
+        same-results, same-labels, λ _. known.if-not-arm.is, close (rw at at p) end)
+
+pub validate-impl-Checker-expression-returns-in-End {𝓁} :
+    validate-impl-Checker-expression-returns-in-End-goal {𝓁}
+validate-impl-Checker-expression-returns-in-End known =
+    let (same, decoded, same-module, same-results, same-labels, holds) = known.decode.invariant in
+    let old = known.args.self.old in
+    let R = Ready old.«module».now old.locals old.results old.labels known.args.input.old.bytes.now
+        in
+    let step = rw known.in_ok-op.is at known.op-op.ensures.value in
+    let instruction : Instruction =
+      record { offset = known.offset-offset.result; op = known.in_ok-op.field-0 } in
+    let code :
+        ops known.borrow-push.new ≡ ops known.decode.self.code ++ [ known.in_ok-op.field-0 ] =
+      ap ops known.push.ensures.value ∙ map-append _ known.decode.self.code [ instruction ] in
+    let p = rw same-results at
+      (rw known.in_ok-close-2.is at (known.close-in-End.ensures.value (R
+          known.decode.input.bytes.now) holds)) in
+    let at = plain-at (rw known.in-End.is at step) refl in
+    rw (known.end-input, known.end-self)
+      (same, λ start before. rw code (more-ops (decoded start before) step), same-module,
+        same-results, same-labels, λ bad. absurd (grind (bad)), close (rw at at p) end)
+
+pub validate-impl-Checker-close-returns {𝓁} : validate-impl-Checker-close-returns-goal {𝓁}
+validate-impl-Checker-close-returns known = λ P holds.
+    let popped = (rw known.in_ok-pop_all.is at (known.pop_all.ensures.value P holds)).1 in
+    let empty = empty-of-length known.borrow-pop_all.new.values
+      (grind (known.is_empty.ensures.value, known.if-not-is_empty.is)) in
+    rw (sym known.closing.ensures.value)
+      (holds-nil {unreachable = known.borrow-pop_all.new.unreachable}
+        {P = λ s. P (stacked known.closing.result.now s)} (rw empty at popped))
 
 pub validate-impl-Checker-expression-decode-preserved {𝓁} :
     validate-impl-Checker-expression-decode-preserved-goal {𝓁}
 validate-impl-Checker-expression-decode-preserved known =
-    let (same, decoded) = known.decode.invariant in
-    let step = rw known.in_ok-op.is at known.op-op.ensures.value in
+    let (same, decoded, same-module, same-results, same-labels, holds) = known.decode.invariant in
+    let old = known.args.self.old in
+    let R = Ready old.«module».now old.locals old.results old.labels known.args.input.old.bytes.now
+        in
+    let here = known.decode.input.bytes.now in
+    let mid = known.borrow-op.new.bytes.now in
+    let read = rw known.in_ok-op.is at known.op-op.ensures.value in
     let instruction : Instruction =
       record { offset = known.offset-offset.result; op = known.in_ok-op.field-0 } in
     let code :
@@ -622,26 +674,145 @@ validate-impl-Checker-expression-decode-preserved known =
     let pushed : (start : List ℕ)
         → Ops start (ops known.args.self.old.code) known.args.input.old.bytes.now
         → Ops start (ops known.borrow-push.new) known.borrow-op.new.bytes.now =
-      λ start before. rw code (more-ops (decoded start before) step) in
-    elim known.after-match-op.branch [
+      λ start before. rw code (more-ops (decoded start before) read) in
+    elim known.match-op.branch [
       | inl way ↦
-        let (kept, grown) = rw way.in_ok-nested.is at way.nested.ensures.value in
-        rw (way.self-is, way.input-is)
-          (kept ∙ same, λ start before. grown start (pushed start before))
+        let result = way.in-Block.field-0 in
+        let (kept, grown, kept-module, kept-results, kept-labels, armed, closes) =
+          rw way.in_ok-nested.is at way.nested.ensures.value in
+        let body = rw (result-types result) at (nested-body {m = old.«module».now}
+          {locals = old.locals} {results = old.results} {labels = old.labels} {ended = false}
+          {mid = mid} {rest = way.borrow-nested-in-Block.new.bytes.now} _ refl
+          (rw (not-ended _ armed, same-module, same-results, same-labels, same) at closes)) in
+        let at = block-at (rw way.in-Block.is at read) in
+        let weaken : (s : List Scalar) → R here s
+            → R way.borrow-nested-in-Block.new.bytes.now (push (results-of (block-scalar result))
+                s) =
+          λ s p. blocked (rw at at p) body in
+        rw (way.self-is, way.input-is, way.operands-is)
+          (kept ∙ same, λ start before. grown start (pushed start before),
+            kept-module ∙ same-module, kept-results ∙ same-results, kept-labels ∙ same-labels,
+            elim way.if-is_some.branch [
+              | inl inner ↦
+                rw (inner.operands-values-is, inner.push-then-is_some.ensures.value)
+                  (holds-block {unreachable = known.decode.operands.unreachable} {values =
+                      known.decode.operands.values}
+                    {P = R here} {Q = R way.borrow-nested-in-Block.new.bytes.now} result
+                    (sym way.is_some.ensures.value ∙ inner.if-is_some.is) holds weaken)
+              | inr inner ↦
+                rw inner.operands-values-is
+                  (holds-unit {unreachable = known.decode.operands.unreachable} {values =
+                      known.decode.operands.values}
+                    {P = R here} {Q = R way.borrow-nested-in-Block.new.bytes.now} result
+                    (sym way.is_some.ensures.value ∙ inner.if-is_some.is) holds weaken)
+            ])
       | inr (inl way) ↦
-        let (kept, grown) = rw way.in_ok-nested-2.is at way.nested-in-If.ensures.value in
+        let result = way.in-Loop.field-0 in
+        let (kept, grown, kept-module, kept-results, kept-labels, armed, closes) =
+          rw way.in_ok-nested-2.is at way.nested-in-Loop.ensures.value in
+        let body = nested-body {m = old.«module».now} {locals = old.locals}
+          {results = old.results} {labels = old.labels} {ended = false} {mid = mid}
+          {rest = way.borrow-nested-in-Loop-2.new.bytes.now} _ refl
+          (rw (not-ended _ armed, same-module, same-results, same-labels, same) at closes) in
+        let at = loop-at (rw way.in-Loop.is at read) in
+        let weaken : (s : List Scalar) → R here s
+            → R way.borrow-nested-in-Loop-2.new.bytes.now (push (results-of (block-scalar result))
+                s) =
+          λ s p. looped (rw at at p) body in
+        rw (way.self-is, way.input-is, way.operands-is)
+          (kept ∙ same, λ start before. grown start (pushed start before),
+            kept-module ∙ same-module, kept-results ∙ same-results, kept-labels ∙ same-labels,
+            elim way.if-is_some-in-Loop.branch [
+              | inl inner ↦
+                rw (inner.operands-values-is, inner.push-then-is_some-2.ensures.value)
+                  (holds-block {unreachable = known.decode.operands.unreachable} {values =
+                      known.decode.operands.values}
+                    {P = R here} {Q = R way.borrow-nested-in-Loop-2.new.bytes.now} result
+                    (sym way.is_some-in-Loop.ensures.value ∙ inner.if-is_some-in-Loop.is) holds
+                        weaken)
+              | inr inner ↦
+                rw inner.operands-values-is
+                  (holds-unit {unreachable = known.decode.operands.unreachable} {values =
+                      known.decode.operands.values}
+                    {P = R here} {Q = R way.borrow-nested-in-Loop-2.new.bytes.now} result
+                    (sym way.is_some-in-Loop.ensures.value ∙ inner.if-is_some-in-Loop.is) holds
+                        weaken)
+            ])
+      | inr (inr (inl way)) ↦
+        let result = way.in-If.field-0 in
+        let P : List Scalar → Type 0 = λ s. R here (scalar I32 ∷ s) in
+        let first = (rw way.in_ok-pop.is at (way.pop.ensures.value (R here) holds)).1 in
+        let (kept, grown, kept-module, kept-results, kept-labels, _, closes) =
+          rw way.in_ok-nested-3.is at way.nested-in-If.ensures.value in
+        let at = if-at (rw way.in-If.is at read) in
+        let after = way.if-nested.input.bytes.now in
+        let weaken : (s : List Scalar) → P s
+            → R after (push (results-of (block-scalar result)) s) =
+          elim way.if-nested.branch [
+            | inl inner ↦
+              let (_, _, _, _, _, armed, closes-2) =
+                rw inner.in_ok-nested-4.is at inner.nested-then-nested.ensures.value in
+              let then-body = rw (result-types result) at (nested-body {m = old.«module».now}
+                {locals = old.locals} {results = old.results} {labels = old.labels} {ended = true}
+                {mid = mid} {rest = way.borrow-nested-in-If-2.new.bytes.now} _ refl
+                (rw (inner.if-nested.is, same-module, same-results, same-labels, same) at closes))
+                    in
+              let else-body = rw (result-types result) at (nested-body {m = old.«module».now}
+                {locals = old.locals} {results = old.results} {labels = old.labels} {ended = false}
+                {mid = way.borrow-nested-in-If-2.new.bytes.now}
+                {rest = inner.borrow-nested-then-nested-2.new.bytes.now} _ refl
+                (rw (not-ended _ armed, kept-module, kept-results, kept-labels, kept, same-module,
+                    same-results, same-labels, same) at closes-2)) in
+              rw inner.input-is (λ s p. if-elsed (rw at at p) then-body else-body)
+            | inr inner ↦
+              let none-result = none-of result
+                (sym inner.is_some-else-nested.ensures.value ∙ inner.if-is_some-else-nested.is) in
+              let body = rw none-result at (nested-body {m = old.«module».now}
+                {locals = old.locals} {results = old.results} {labels = old.labels} {ended = false}
+                {mid = mid} {rest = way.borrow-nested-in-If-2.new.bytes.now} _ refl
+                (rw (inner.if-nested.is, same-module, same-results, same-labels, same) at closes))
+                    in
+              rw (inner.input-is, none-result) (λ s p. if-thened (rw (rw none-result at at) at p)
+                  body)
+          ] in
+        let holds-if : Holds way.borrow-pop.new.unreachable way.if-is_some-in-If.operands-values
+            (R after) =
+          elim way.if-is_some-in-If.branch [
+            | inl inner ↦
+              rw (inner.operands-values-is, inner.push-then-is_some-3.ensures.value)
+                (holds-block {unreachable = way.borrow-pop.new.unreachable} {values =
+                    way.borrow-pop.new.values}
+                  {P = P} {Q = R after} result
+                  (sym way.is_some-in-If.ensures.value ∙ inner.if-is_some-in-If.is) first weaken)
+            | inr inner ↦
+              rw inner.operands-values-is
+                (holds-unit {unreachable = way.borrow-pop.new.unreachable} {values =
+                    way.borrow-pop.new.values}
+                  {P = P} {Q = R after} result
+                  (sym way.is_some-in-If.ensures.value ∙ inner.if-is_some-in-If.is) first weaken)
+          ] in
         elim way.if-nested.branch [
           | inl inner ↦
-            let (kept-2, grown-2) =
-              rw inner.in_ok-nested-3.is at inner.nested-then-nested.ensures.value in
-            rw (way.self-is, way.input-is, inner.self-is, inner.input-is)
+            let (kept-2, grown-2, kept-module-2, kept-results-2, kept-labels-2, _, _) =
+              rw inner.in_ok-nested-4.is at inner.nested-then-nested.ensures.value in
+            rw (way.self-is, way.input-is, way.operands-is, inner.self-is, inner.input-is)
               (kept-2 ∙ kept ∙ same,
-                λ start before. grown-2 start (grown start (pushed start before)))
+                λ start before. grown-2 start (grown start (pushed start before)),
+                kept-module-2 ∙ kept-module ∙ same-module,
+                kept-results-2 ∙ kept-results ∙ same-results,
+                kept-labels-2 ∙ kept-labels ∙ same-labels, rw inner.input-is at holds-if)
           | inr inner ↦
-            rw (way.self-is, way.input-is, inner.self-is, inner.input-is)
-              (kept ∙ same, λ start before. grown start (pushed start before))
+            rw (way.self-is, way.input-is, way.operands-is, inner.self-is, inner.input-is)
+              (kept ∙ same, λ start before. grown start (pushed start before),
+                kept-module ∙ same-module, kept-results ∙ same-results, kept-labels ∙ same-labels,
+                rw inner.input-is at holds-if)
         ]
-      | inr (inr way) ↦ rw (way.self-is, way.input-is) (same, pushed)
+      | inr (inr (inr way)) ↦
+        let stepped-holds = rw way.in_ok-step.is at
+          ((rw (same-module, same-results, same-labels, same) at way.step.ensures.value)
+            known.args.input.old.bytes.now here known.borrow-op.new.bytes.now read holds) in
+        rw (way.self-is, way.input-is, way.operands-is)
+          (same, pushed, same-module, same-results, same-labels, stepped-holds)
     ]
 
 pub validate-impl-Operands-pop_any-returns {𝓁} : validate-impl-Operands-pop_any-returns-goal {𝓁}
@@ -707,7 +878,8 @@ validate-impl-Operands-stop-returns known =
 pub validate-body-returns {𝓁} : validate-body-returns-goal {𝓁}
 validate-body-returns known =
     let (more, declared, locals) = rw known.in_ok-declare.is at known.declare.ensures.value in
-    let (kept, grown) = rw known.in_ok-expression.is at known.expression.ensures.value in
+    let (kept, grown, _, _, _, _, _) = rw known.in_ok-expression.is at
+        known.expression.ensures.value in
     (_, more, _, declared, kept ∙ locals, grown _ (rw known.new-2.ensures.value no-ops))
 
 pub impl-Module-a-read_code-loop-index-init {𝓁} : impl-Module-a-read_code-loop-index-init-goal {𝓁}
@@ -1042,3 +1214,22 @@ validate-impl-Checker-step-returns known start here tail decoded holds =
           (way.push_all-in_default.ensures.value P popped).1
           (λ below p. stepped p (typed here tail decoded below))
     ]
+
+pub validate-impl-Checker-expression-decode-init {𝓁} :
+    validate-impl-Checker-expression-decode-init-goal {𝓁}
+validate-impl-Checker-expression-decode-init known =
+    (refl, λ start before. before, refl, refl, refl,
+      let old = known.args.self.old in
+      rw known.new.ensures.value (holds-start {P = Ready old.«module».now old.locals old.results
+        old.labels known.args.input.old.bytes.now known.args.input.old.bytes.now} begun))
+
+pub validate-impl-Checker-nested-returns {𝓁} : validate-impl-Checker-nested-returns-goal {𝓁}
+validate-impl-Checker-nested-returns known =
+    let (locals, grown, same-module, same-results, same-labels, armed, closes) =
+      rw known.in_ok-ended.is at known.expression-ended.ensures.value in
+    let pushed = known.push.ensures.value in
+    rw known.end-self
+      (locals, grown, same-module, same-results,
+        rw (known.pop.ensures.rest, same-labels, pushed)
+          (take-snoc known.args.self.old.labels known.args.label),
+        armed, rw pushed at closes)

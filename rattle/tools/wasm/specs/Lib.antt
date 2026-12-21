@@ -21,7 +21,7 @@ from RattleWasm.Module use
     Code, Extern, Index, Vector, function, global, memory, Export as ModelExport,
     Global as ModelGlobal, Limits as ModelLimits, Module as Model, Segment as ModelSegment
 from RattleWasm.Numeric use Scalar, f32, i32, i64
-from RattleWasm.Typing use Context, GlobalType, Partial, Signature as ModelSignature
+from RattleWasm.Typing use Context, Expression, GlobalType, Partial, Signature as ModelSignature
 from native.List use drop, get_elem?, get_or, length, take
 from native.Bool use eqb, ltb
 from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
@@ -595,3 +595,17 @@ abbrev pub Ready : Module → List ValueType → List ValueType → List validat
     → List ℕ → List Scalar → Type 0
 Ready m locals results labels start here s =
     Partial (checker-context m locals results) (labels-of labels results) start s here
+
+abbrev pub stop-byte : Bool → ℕ
+stop-byte true = 5
+stop-byte false = 11
+
+abbrev pub block-scalar : Option ValueType → Option Scalar
+block-scalar (some ty) = some (scalar ty)
+block-scalar none = none
+
+abbrev pub Closes : Module → List ValueType → List ValueType → List validate-Label
+    → validate-Label → Bool → List ℕ → List ℕ → Type 0
+Closes m locals results labels label ended start rest =
+    Expression (checker-context m locals results) (labels-of labels results) (stop-byte ended)
+      start [] (stacked (closing-list results label) []) rest

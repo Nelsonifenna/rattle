@@ -6,12 +6,14 @@ mod Decoding ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use suc, zero, ℕ, ◌<◌
 from Rattle.wasm.crate.proofs.Stack use cond-some, plain-byte
 from Rattle.wasm.specs use
-    Decoded, MemArg, MemoryOp, aligned, block-decoded, copy-decoded, fill-decoded, grow-decoded,
+    BlockType, block-scalar, empty-block, kind-i32, kind-i64, valued-block, Decoded, MemArg,
+        MemoryOp, aligned, block-decoded, copy-decoded, fill-decoded, grow-decoded,
     i32-decoded, i64-decoded, if-decoded, index-code, index-decoded, index-of, index-op, indexed,
     is-memory, load, loop-decoded, memory-decoded, memory-type, opcode, plain-decoded, plain-op,
     scalar, size-decoded, store, has-memory, no-signature, resolve, signature
 from Rattle.wasm.types use
-    Br, BrIf, Call, GlobalGet, GlobalSet, I32Const, I64Const, Load, LocalGet, LocalSet, LocalTee,
+    Block, Br, BrIf, Call, If, Loop, GlobalGet, GlobalSet, I32Const, I64Const, Load, LocalGet,
+        LocalSet, LocalTee,
     MemoryCopy, MemoryFill, MemoryGrow, MemorySize, Op, Store, ValueType, I32, I64, F32, Limits,
     Signature as Signature-Type
 from RattleWasm.Numeric use Scalar, i32, i64
@@ -19,7 +21,7 @@ from RattleWasm.Typing use
     Context, GlobalType, Signature, Step, push, call, const, const64, get, global-get, global-set,
     memory-copy, memory-fill, memory-grow, memory-size, set, tee, MemArg as ModelMemArg,
     aligned as model-aligned, indexed as model-indexed, memory-type as model-memory-type
-from RattleWasm.Typing use load as model-load, store as model-store
+from RattleWasm.Typing use block-type, load as model-load, store as model-store
 from native.Bool use eqb, ltb
 from RattleWasm.Binary use Unsigned
 from native.List use get_elem?, get_or
@@ -305,3 +307,33 @@ br-if-at (index-decoded {byte = byte} {index = at} found u) =
     let (_, code, same) = index-byte byte at _ found in (_, ap (λ b. b ∷ _) code, rw same at u)
 br-if-at (plain-decoded {byte = byte} found) = absurd (no-plain {byte = byte} found refl)
 br-if-at (memory-decoded _ m) = elim m [ ]
+
+pub block-bytes : {bytes rest : List ℕ} {result : Option ValueType}
+    → BlockType bytes result rest → bytes ≡ block-type (block-scalar result) ∷ rest
+block-bytes empty-block = refl
+block-bytes (valued-block kind-i32) = refl
+block-bytes (valued-block kind-i64) = refl
+
+pub block-at : {result : Option ValueType} {here rest : List ℕ} → Decoded here (Block result) rest
+    → here ≡ 2 ∷ block-type (block-scalar result) ∷ rest
+block-at (block-decoded found) = ap (λ bytes. 2 ∷ bytes) (block-bytes found)
+block-at (plain-decoded {byte = byte} found) = absurd (no-plain {byte = byte} found refl)
+block-at (index-decoded {byte = byte} {index = at} found _) =
+    absurd (no-index {byte = byte} {index = at} found refl)
+block-at (memory-decoded _ m) = elim m [ ]
+
+pub loop-at : {result : Option ValueType} {here rest : List ℕ} → Decoded here (Loop result) rest
+    → here ≡ 3 ∷ block-type (block-scalar result) ∷ rest
+loop-at (loop-decoded found) = ap (λ bytes. 3 ∷ bytes) (block-bytes found)
+loop-at (plain-decoded {byte = byte} found) = absurd (no-plain {byte = byte} found refl)
+loop-at (index-decoded {byte = byte} {index = at} found _) =
+    absurd (no-index {byte = byte} {index = at} found refl)
+loop-at (memory-decoded _ m) = elim m [ ]
+
+pub if-at : {result : Option ValueType} {here rest : List ℕ} → Decoded here (If result) rest
+    → here ≡ 4 ∷ block-type (block-scalar result) ∷ rest
+if-at (if-decoded found) = ap (λ bytes. 4 ∷ bytes) (block-bytes found)
+if-at (plain-decoded {byte = byte} found) = absurd (no-plain {byte = byte} found refl)
+if-at (index-decoded {byte = byte} {index = at} found _) =
+    absurd (no-index {byte = byte} {index = at} found refl)
+if-at (memory-decoded _ m) = elim m [ ]

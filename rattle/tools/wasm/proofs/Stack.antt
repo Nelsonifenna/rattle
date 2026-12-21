@@ -5,7 +5,9 @@ from RattleGenerated.Prelude use ThisTarget
 mod Stack ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use suc, zero, ℕ, ◌-◌, ◌<◌
 from Rattle.wasm.specs use
-    opcode, plain-op, stacked, Holds, Instances, Popped, any-instance, known-instance, no-instances,
+    Closes, block-scalar, branch-types, checker-context, closing-list, labels-of, result-list,
+        stop-byte, opcode, plain-op, stacked, Holds, Instances, Popped, any-instance,
+            known-instance, no-instances,
         scalar
 from Rattle.wasm.types use
     Drop, Else, End, F32ConvertI32S, I32Add, I32And, I32Clz, I32Ctz, I32DivU, I32Eq, I32Eqz,
@@ -15,9 +17,10 @@ from Rattle.wasm.types use
     I32ShrU, I32Sub, I32WrapI64, I32Xor, I64Add, I64And, I64Clz, I64Ctz, I64DivU, I64Eq, I64Eqz,
     I64ExtendI32S, I64ExtendI32U, I64GeU, I64GtU, I64LeU, I64LtU, I64Mul, I64Ne, I64Or, I64RemU,
     I64Shl,
-    I64ShrU, I64Sub, I64Xor, Op, Return, Select, Unreachable, ValueType
+    I64ShrU, I64Sub, I64Xor, Module, Op, Return, Select, Unreachable, ValueType, validate-Label
+from RattleWasm.Typing use Expression, push, results-of
 from RattleWasm.Numeric use Scalar, i32
-from native.List use get_elem?, length, take
+from native.List use get_elem?, length, length-append, take, take_left
 from native.Bool use eqb
 from std.Bool use Bool, cond, false, true
 from std.List use List, [], append_assoc, map, map-append, reverse, reverse-cons, ◌++◌, ◌∷◌
@@ -361,3 +364,71 @@ pub holds-pushed : {unreachable : Bool} {values : List (Option ValueType)}
     → Holds unreachable values Q
 holds-pushed types P holds weaken s junk instances adjust =
     let (below, is, kept) = holds s junk instances adjust in rw is (weaken below kept)
+
+pub take-snoc : {A : Type 0} (xs : List A) (x : A) → take (length (xs ++ [ x ]) - 1) (xs ++ [ x ]) ≡
+    xs
+take-snoc xs x =
+    ap (λ n. take n (xs ++ [ x ])) (grind (length-append xs [ x ])) ∙ take_left xs [ x ]
+
+pub holds-start : {P : List Scalar → Type 0} → P [] → Holds false [] P
+holds-start found [] junk no-instances adjust = rw (adjust refl) found
+holds-start _ (_ ∷ _) _ impossible _ = elim impossible [ ]
+
+pub holds-nil : {unreachable : Bool} {P : List Scalar → Type 0} → Holds unreachable [] P → P []
+holds-nil holds = holds [] [] no-instances (λ _. refl)
+
+pub result-types : (result : Option ValueType)
+    → map scalar (result-list result) ≡ results-of (block-scalar result)
+result-types (some _) = refl
+result-types none = refl
+
+pub labels-snoc : (labels : List validate-Label) (label : validate-Label) (results : List ValueType)
+    → labels-of (labels ++ [ label ]) results
+      ≡ branch-types results label ∷ labels-of labels results
+labels-snoc labels label results =
+    ap reverse (map-append (branch-types results) labels [ label ])
+      ∙ reverse-snoc (map (branch-types results) labels) (branch-types results label)
+
+pub nested-body : {m : Module} {locals results : List ValueType} {labels : List validate-Label}
+    {ended : Bool} {mid rest : List ℕ} (label : validate-Label)
+    → label.outer ≡ false
+    → Closes m locals results (labels ++ [ label ]) label ended mid rest
+    → Expression (checker-context m locals results)
+        (branch-types results label ∷ labels-of labels results) (stop-byte ended) mid []
+        (push (results-of (block-scalar label.result)) []) rest
+nested-body {m = m} {locals = locals} {results = results} {labels = labels} {ended = ended}
+    {mid = mid} {rest = rest} label outer closes =
+    let stack : stacked (closing-list results label) [] ≡ push (results-of (block-scalar
+        label.result)) [] =
+      rw outer (ap (λ types. reverse types ++ []) (result-types label.result)) in
+    rw (sym (labels-snoc labels label results), sym stack) closes
+
+pub holds-block : {unreachable : Bool} {values : List (Option ValueType)}
+    {P Q : List Scalar → Type 0} (result : Option ValueType)
+    → elim result [ | some _ ↦ true | none ↦ false ] ≡ true
+    → Holds unreachable values P
+    → ((s : List Scalar) → P s → Q (push (results-of (block-scalar result)) s))
+    → Holds unreachable (values ++ [ result ]) Q
+holds-block {values = values} {P = P} (some ty) _ holds weaken s junk instances adjust =
+    let (below, on, kept) = holds-push {P = P} values ty holds s junk instances adjust in
+    rw on (weaken below kept)
+holds-block none bad _ _ _ _ _ _ = absurd (grind (bad))
+
+pub holds-unit : {unreachable : Bool} {values : List (Option ValueType)}
+    {P Q : List Scalar → Type 0} (result : Option ValueType)
+    → elim result [ | some _ ↦ true | none ↦ false ] ≡ false
+    → Holds unreachable values P
+    → ((s : List Scalar) → P s → Q (push (results-of (block-scalar result)) s))
+    → Holds unreachable values Q
+holds-unit none _ holds weaken s junk instances adjust = weaken (s ++ junk) (holds s junk instances
+    adjust)
+holds-unit (some _) bad _ _ _ _ _ _ = absurd (grind (bad))
+
+pub none-of : (result : Option ValueType) → elim result [ | some _ ↦ true | none ↦ false ] ≡ false
+    → result ≡ none
+none-of none _ = refl
+none-of (some _) bad = absurd (grind (bad))
+
+pub not-ended : (ended : Bool) → (ended ≡ true → false ≡ true) → ended ≡ false
+not-ended true bad = absurd (grind (bad refl))
+not-ended false _ = refl
