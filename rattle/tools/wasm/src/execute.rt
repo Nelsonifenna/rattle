@@ -508,7 +508,10 @@ impl<'a> Instance<'a> {
                         Op::I32Eqz => if n == 0 { 1 } else { 0 },
                         Op::I32Clz => n.leading_zeros(),
                         Op::I32Ctz => n.trailing_zeros(),
-                        _ => (((n % 256) as u8).cast_signed() as i32).cast_unsigned(),
+                        _ => {
+                            let low = n % 256;
+                            if low < 128 { low } else { low + 0xFFFF_FF00 }
+                        }
                     };
                     frame.push(I32(value))?;
                 }
@@ -587,7 +590,12 @@ impl<'a> Instance<'a> {
                 }
                 Op::I64ExtendI32S => {
                     let value = frame.pop32()?;
-                    frame.push(I64((value.cast_signed() as i64).cast_unsigned()))?;
+                    let value = value as u64;
+                    frame.push(I64(if value < 0x8000_0000 {
+                        value
+                    } else {
+                        value + 0xFFFF_FFFF_0000_0000
+                    }))?;
                 }
                 Op::I64ExtendI32U => {
                     let value = frame.pop32()?;
