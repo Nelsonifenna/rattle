@@ -1,0 +1,330 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- A function that keeps a byte on the stack: it stores its argument there through a pointer, as
+-- a `u8`, and returns what it reads back.
+
+from Prim.Native.Nat use ℕ, ◌≤◌
+from RattleDenotation.Context use Context as Running
+from RattleDenotation.Denotation use run_function
+from RattleDenotation.Program use Program
+from RattleLanguage.Syntax use
+    Function, assign, cast, constant, copy, deref, int, load, operand, raw_pointer, return, skip,
+    store, u32, u8, with_storage, ◌⨾◌
+from RattleLanguage.Target use Target as Platform
+from RattleLanguage.Value use Value
+from RattleMemory.Memory use Memory
+from RattleWasm.Binary use byte, continued, more, positive, terminal, terminal64
+from RattleWasm.Execution use copies, declared, group, none-left, zeros
+from RattleWasm.Machine use Invocation, Store, callee, here as exported, invocation
+from RattleWasm.Module use
+    Decodes, FunctionType, Module, Valid, bounded-memory, code-content, code-entry, context-with,
+    decoded, done as done-items, export-content, function, function-content, function-export,
+    function-type, global-content, global-entry, i32-constant, index, item, known, memory,
+    memory-content, memory-export, resolved-none, resolved-one, start, type-content, typed-none,
+    typed-one, uncounted, value-type, vector
+from RattleWasm.Numeric use Scalar, add32, gtu32, lt32, sub32
+from RattleWasm.Typing use
+    Body, Context, Expression, Labels, Signature, aligned, binary-op, const, end, get, global-get,
+    global-set, i32, i64, if-then, leave, load as load-typed, next as then, set,
+    store as store-typed, trap
+from RattleWasmOutput.First use stack-base
+from RattleWasmOutput.Host use Bytewise
+from RattleWasmOutput.Linking use passed-at
+from RattleWasmOutput.Operators use Aimed
+from RattleWasmOutput.Rules use
+    Emits, assigns, bytely, casts, copied, counted, done, falls-assign, falls-store, falls-through,
+    framed, function-lands, loads, narrows, no-gets, none-passed, one-get, one-passed, puts,
+    returns, sets
+from RattleWasmOutput.Runs use Ends
+from RattleWasmOutput.Stack use
+    Stacked, stacked-backs, stacked-keep, stacked-release, stacked-reserve
+from RattleWasmOutput.Words use word, word-words
+from native.Decide use ℕ_discrete
+from native.List use length
+from std.Bool use Bool, false, true
+from std.List use List, List-discrete, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use refl, subst, ◌≡◌
+
+abbrev unary : Signature
+unary = record { parameters = [ i32 ]; results = [ i32 ] }
+
+abbrev slot-locals : List Scalar
+slot-locals = copies 14 i32 (copies 1 i64 [])
+
+abbrev slot-code : List ℕ
+slot-code = [ 35, 0, 65, 200, 0, 73, 4, 64, 0, 11, 35, 0, 65, 8, 107, 36, 0, 35, 0, 33, 2, 32, 2,
+    65, 0, 58, 0, 0, 32, 2, 33, 3, 32, 0, 65, 255, 1, 75, 4, 64, 0, 11, 32, 0, 33, 4, 32, 3, 32, 4,
+    58, 0, 0, 32, 3, 45, 0, 0, 33, 5, 32, 5, 33, 1, 35, 0, 65, 8, 106, 36, 0, 32, 1, 15, 0, 11 ]
+
+abbrev name : List ℕ
+name = [ 115, 108, 111, 116 ]
+
+abbrev pub slot-module : Module
+slot-module = record {
+  types = [ unary ];
+  functions = [ 0 ];
+  memory = some (record { minimum = 257; maximum = 8192 });
+  globals = [ record { mutable = true; scalar = i32; value = 16777216 } ];
+  exports = [
+    record { name = name; target = function 0 },
+    record { name = [ 109, 101, 109, 111, 114, 121 ]; target = memory },
+  ];
+  codes = [ record { locals = slot-locals; code = slot-code } ];
+  segments = [];
+}
+
+abbrev inside : Context
+inside = context-with [ record { mutable = true; scalar = i32 } ] true [ unary ] unary slot-locals
+
+overflow : {ls : Labels} {rest : List ℕ} → Expression inside ([] ∷ ls) 11 (0 ∷ 11 ∷ rest) [] [] rest
+overflow = then trap end
+
+-- The MIR that the body was emitted from. Local 2 is the storage's pointer.
+abbrev pub slot-function : Function
+slot-function = record {
+  generics = record { parameter_count = 0; terms = [] };
+  parameters = [ int u32 ];
+  result = int u32;
+  variables = [ int u32, raw_pointer, raw_pointer, int u8, int u8 ];
+  body =
+      with_storage 2 (int u8) (
+        store (deref (copy 2) (int u8)) (constant (int u8) 0)
+        ⨾ assign 3 (operand (copy 2))
+        ⨾ assign 4 (cast (int u32) (int u8) (copy 0))
+        ⨾ store (deref (copy 3) (int u8)) (copy 4)
+        ⨾ assign 5 (load (deref (copy 3) (int u8)))
+        ⨾ assign 1 (cast (int u8) (int u32) (copy 5))
+        ⨾ skip)
+      ⨾ return (copy 1)
+      ⨾ skip;
+}
+
+slot-emits :
+    Emits
+      (λ _ _ _. ⊥)
+      (Unit {0})
+      (Unit {0})
+      (Unit {0})
+      [ 1, 1, 1, 1, 1, 1 ]
+      16 [] slot-function.body slot-code []
+slot-emits =
+    framed {ls' = [ [ i32 ] ]} tt (byte omega)
+      (more omega omega omega (positive omega omega λ last. absurd omega)) overflow (byte omega)
+      (positive omega omega λ last. absurd omega) (byte omega) (byte omega) (byte omega) refl omega
+      (falls-store (
+        falls-assign refl
+          (falls-assign refl (falls-store (falls-assign refl (falls-assign refl falls-through))))))
+      (puts tt (copied refl (one-get (byte omega) no-gets))
+        (bytely (positive omega omega λ last. absurd omega) omega)
+        (aligned (byte omega) omega omega (terminal64 omega omega λ last. absurd omega) omega)
+        (assigns (copied refl (one-get (byte omega) no-gets)) (byte omega) refl omega (
+          sets
+            (narrows {ls' = [ [ i32 ] ]} (copied refl (one-get (byte omega) no-gets))
+              (more omega omega omega (positive omega omega λ last. absurd omega)) overflow
+              (copied refl (one-get (byte omega) no-gets)))
+            (byte omega) refl omega
+            (puts tt (copied refl (one-get (byte omega) no-gets))
+              (copied refl (one-get (byte omega) no-gets))
+              (aligned (byte omega) omega omega (terminal64 omega omega λ last. absurd omega) omega)
+              (loads tt (copied refl (one-get (byte omega) no-gets))
+                (aligned (byte omega) omega omega (terminal64 omega omega λ last. absurd omega)
+                  omega)
+                (byte omega) refl omega
+                (sets (casts (copied refl (one-get (byte omega) no-gets))) (byte omega) refl omega
+                  done))))))
+      (byte omega) (positive omega omega λ last. absurd omega) (byte omega)
+      (returns (copied refl (one-get (byte omega) no-gets)))
+
+abbrev sections : List ℕ
+sections =
+    [ 1, 6, 1, 96, 1, 127, 1, 127, 3, 2, 1, 0, 5, 6, 1, 1, 129, 2, 128, 64, 6, 9, 1, 127, 1, 65,
+      128, 128, 128, 8, 11, 7, 17, 2, 4, 115, 108, 111, 116, 0, 0, 6, 109, 101, 109, 111, 114, 121,
+      2, 0, 10, 83, 1, 81, 2, 14, 127, 1, 126 ]
+    ++ slot-code
+
+abbrev pub slot-export : List ℕ
+slot-export = [ 0, 97, 115, 109, 1, 0, 0, 0 ] ++ sections
+
+unary-type : {rest : List ℕ} → FunctionType (96 ∷ 1 ∷ 127 ∷ 1 ∷ 127 ∷ rest) unary rest
+unary-type =
+    function-type (vector (byte omega) (item (value-type {ty = i32}) done-items))
+      (vector (byte omega) (item (value-type {ty = i32}) done-items))
+
+pub slot-decodes : Decodes slot-export slot-module
+slot-decodes =
+    decoded {bytes = sections}
+      (known
+        (known
+          (known
+            (known
+              (known
+                (known start (byte omega) omega omega
+                  (type-content (vector (byte omega) (item unary-type done-items))))
+                (byte omega) omega omega
+                (function-content (vector (byte omega) (item (index (byte omega)) done-items))))
+              (byte omega) omega omega
+              (memory-content (
+                bounded-memory (byte omega)
+                  (continued omega omega omega (terminal omega omega λ last. absurd omega))
+                  (continued omega omega omega (terminal omega omega λ last. absurd omega)) omega
+                  omega)))
+            (byte omega) omega omega
+            (global-content (
+              vector (byte omega) (
+                item (global-entry (value-type {ty = i32}) omega (i32-constant stack-base))
+                  done-items))))
+          (byte omega) omega omega
+          (export-content (
+            vector (byte omega) (
+              item (function-export (byte omega) omega refl (byte omega))
+                (item (memory-export (byte omega) omega refl (byte omega)) done-items)))))
+        (byte omega) omega omega
+        (code-content (
+          vector (byte omega) (
+            item
+              (code-entry (byte omega) omega (
+                declared (byte omega)
+                  (group {ty = i32} (byte omega) (group {ty = i64} (byte omega) none-left))))
+              done-items))))
+      uncounted
+
+slot-body : Body inside slot-code
+slot-body = then (global-get (byte omega) refl) (
+    then (const (more omega omega omega (positive omega omega λ last. absurd omega))) (
+      then (binary-op lt32) (
+        if-then overflow (
+          then (global-get (byte omega) refl) (
+            then (const (positive omega omega λ last. absurd omega)) (
+              then (binary-op sub32) (
+                then (global-set (byte omega) refl refl) (
+                  then (global-get (byte omega) refl) (
+                    then (set (byte omega) refl) (
+                      then (get (byte omega) refl) (
+                        then (const (positive omega omega λ last. absurd omega)) (
+                          then
+                            (store-typed refl refl omega (
+                              aligned (byte omega) omega omega
+                                (terminal64 omega omega λ last. absurd omega) omega))
+                            (then (get (byte omega) refl) (
+                              then (set (byte omega) refl) (
+                                then (get (byte omega) refl) (
+                                  then
+                                    (const (
+                                      more omega omega omega
+                                        (positive omega omega λ last. absurd omega)))
+                                    (then (binary-op gtu32) (
+                                      if-then overflow (
+                                        then (get (byte omega) refl) (
+                                          then (set (byte omega) refl) (
+                                            then (get (byte omega) refl) (
+                                              then (get (byte omega) refl) (
+                                                then
+                                                  (store-typed refl refl omega (
+                                                    aligned (byte omega) omega omega
+                                                      (terminal64 omega omega λ last. absurd omega)
+                                                      omega))
+                                                  (then (get (byte omega) refl) (
+                                                    then
+                                                      (load-typed refl refl omega (
+                                                        aligned (byte omega) omega omega
+                                                          (terminal64 omega omega
+                                                            λ last. absurd omega)
+                                                          omega))
+                                                      (then (set (byte omega) refl) (
+                                                        then (get (byte omega) refl) (
+                                                          then (set (byte omega) refl) (
+                                                            then (global-get (byte omega) refl) (
+                                                            then
+                                                            (const (
+                                                            positive omega omega
+                                                            λ last. absurd omega))
+                                                            (then (binary-op add32) (
+                                                            then (global-set (byte omega) refl refl)
+                                                            (then (get (byte omega) refl) (
+                                                            then {middle = [ i32 ]} leave (
+                                                            then trap
+                                                            end)))))))))))))))))))))))))))))))))))
+
+pub slot-valid : Valid slot-module
+slot-valid = record {
+  functions = [ unary ];
+  resolved = resolved-one refl resolved-none;
+  bodies = typed-one slot-body typed-none;
+  exported = refl;
+  placed = refl;
+}
+
+-- Whatever the MIR function returns for a number, calling the export with the number's word
+-- returns the result's word. The MIR runs from an empty memory, and the Wasm from a store whose
+-- stack pointer is at the top of a stack that linear memory has. Where they end, the stack
+-- pointer is under the MIR's live stack blocks, whose bytes are linear memory's.
+-- ponytail: only the MIR runs that put the slot where the stack pointer goes (`Placed`) are
+-- covered, and runs that fault on a number over 255 are not.
+abbrev pub Refines : List ℕ → Type 1
+Refines bytes =
+    Decodes bytes slot-module
+    × Valid slot-module
+    × ((program : Program) (platform : Platform) (context : Running) (st : Store) (a v : Value)
+          (x steps : ℕ) (mem' : Memory)
+        → Aimed context
+        → word a ≡ some x
+        → st.globals ≡ [ 16777216 ]
+        → 16777216 ≤ length st.memory
+        → Bytewise st
+        → Ends program platform steps [] (run_function context slot-function [ a ]) mem' v
+        → (st' : Store) × (k budget : ℕ) × (word v ≡ some k)
+          × Invocation slot-module name [ x ] budget st [ k ] st'
+          × Stacked st' mem')
+
+pub refines : Refines slot-export
+refines = (slot-decodes, slot-valid,
+    λ program platform context st a v x steps mem' aimed holds top room bytewise run.
+      let lands =
+        function-lands program platform context aimed {m = slot-module} Stacked (Unit {0})
+          (λ _. stacked-backs) (Unit {0}) (λ _. stacked-keep) (Unit {0})
+          (λ _. stacked-reserve platform) (λ _. stacked-release) {ls = x ∷ zeros slot-locals}
+          {st = st} slot-function [ a ] v (λ _ _ _. ⊥) (λ limit id index sizes link. absurd link)
+          slot-emits
+          (passed-at (one-passed (word-words a x holds) refl refl none-passed) [ 1, 1, 1, 1, 1 ]
+            (zeros slot-locals))
+          (top, omega, room, bytewise, λ id b has live. absurd (cc has),
+            λ i j p q hp hq lp lq ne at ip iq. absurd (cc hp))
+          run in
+      let path = counted lands.3 in
+      (lands.0, lands.1, path.0, lands.2, invocation exported (callee refl refl refl) refl path.1,
+        lands.4))
+
+-- ponytail: accepts the emitter's exact layout for this one module, by comparing bytes; a checker
+-- that reads the code against the rules replaces the comparison.
+pub check : (bytes : List ℕ) → Option (Refines bytes)
+check bytes = elim (List-discrete ℕ_discrete slot-export bytes) [
+  | yes same ↦ some (subst Refines same refines)
+  | no _ ↦ none
+]
+
+abbrev accepts {ℓ} : {A : Type ℓ} → Option A → Bool
+accepts none = false
+accepts (some _) = true
+
+abbrev compiled : List ℕ
+compiled = [ 0, 97, 115, 109, 1, 0, 0, 0, 1, 6, 1, 96, 1, 127, 1, 127, 3, 2, 1, 0, 5, 6, 1, 1, 129,
+    2, 128, 64, 6, 9, 1, 127, 1, 65, 128, 128, 128, 8, 11, 7, 17, 2, 4, 115, 108, 111, 116, 0, 0, 6,
+    109, 101, 109, 111, 114, 121, 2, 0, 10, 83, 1, 81, 2, 14, 127, 1, 126, 35, 0, 65, 200, 0, 73, 4,
+    64, 0, 11, 35, 0, 65, 8, 107, 36, 0, 35, 0, 33, 2, 32, 2, 65, 0, 58, 0, 0, 32, 2, 33, 3, 32, 0,
+    65, 255, 1, 75, 4, 64, 0, 11, 32, 0, 33, 4, 32, 3, 32, 4, 58, 0, 0, 32, 3, 45, 0, 0, 33, 5, 32,
+    5, 33, 1, 35, 0, 65, 8, 106, 36, 0, 32, 1, 15, 0, 11 ]
+
+-- The stack pointer goes down by two slots, and comes back up by one.
+abbrev sinks : List ℕ
+sinks = [ 0, 97, 115, 109, 1, 0, 0, 0, 1, 6, 1, 96, 1, 127, 1, 127, 3, 2, 1, 0, 5, 6, 1, 1, 129, 2,
+    128, 64, 6, 9, 1, 127, 1, 65, 128, 128, 128, 8, 11, 7, 17, 2, 4, 115, 108, 111, 116, 0, 0, 6,
+    109, 101, 109, 111, 114, 121, 2, 0, 10, 83, 1, 81, 2, 14, 127, 1, 126, 35, 0, 65, 200, 0, 73, 4,
+    64, 0, 11, 35, 0, 65, 16, 107, 36, 0, 35, 0, 33, 2, 32, 2, 65, 0, 58, 0, 0, 32, 2, 33, 3, 32, 0,
+    65, 255, 1, 75, 4, 64, 0, 11, 32, 0, 33, 4, 32, 3, 32, 4, 58, 0, 0, 32, 3, 45, 0, 0, 33, 5, 32,
+    5, 33, 1, 35, 0, 65, 8, 106, 36, 0, 32, 1, 15, 0, 11 ]
+
+pub verdicts : [ accepts (check compiled), accepts (check sinks) ] ≡ [ true, false ]
+unfolding check List-discrete ℕ_discrete
+verdicts = refl

@@ -1,0 +1,19 @@
+{
+  "name": "RattleWasmOutput",
+  "mounts": {
+    "RattleDenotation": "../semantics/denotation",
+    "RattleIeee": "../semantics/ieee",
+    "RattleIntegers": "../semantics/integers",
+    "RattleLanguage": "../semantics/language",
+    "RattleMemory": "../semantics/memory",
+    "RattleTrees": "../semantics/trees",
+    "RattleWasm": "../wasm",
+    "native": "../../antt/lib/native",
+    "std": "../../antt/lib"
+  },
+  "native-extensions": [
+    "nat",
+    "char",
+    "string"
+  ]
+}
