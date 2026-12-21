@@ -13,6 +13,7 @@ pub use execute::{Fault, Instance, Value};
 
 ghost { from RattleWasm.Binary use Signed32, Signed64, Unsigned, Unsigned64 };
 ghost { from RattleWasm.Module use Decodes, Index, Vector, magic, Module as Model };
+ghost { from native.List use get_elem? };
 
 #[total]
 fn unsigned(input: &mut &[u8], left: u8) -> Option<u32>
@@ -320,7 +321,15 @@ impl<'a> Module<'a> {
         None
     }
 
-    pub fn signature(&self, index: usize) -> Option<&Signature> {
+    pub fn signature(&self, index: usize) -> Option<&Signature>
+        ensures {
+            elim result [
+              | Some found ↦ (t : ℕ) × (get_elem? self.now.functions index ≡ Some t)
+                  × (get_elem? self.now.types t ≡ Some found.now)
+              | None ↦ ⊤
+            ]
+        }
+    {
         self.types.get(*self.functions.get(index)?)
     }
 

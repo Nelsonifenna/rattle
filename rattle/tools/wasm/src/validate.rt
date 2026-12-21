@@ -8,6 +8,8 @@ use crate::{
 };
 
 ghost { from RattleWasm.Numeric use Scalar };
+ghost { from RattleWasm.Typing use Step };
+ghost { from native.List use get_elem? };
 
 #[derive(Clone, Copy)]
 struct Label {
@@ -26,7 +28,9 @@ const I32_I64: [ValueType; 2] = [I32, I64];
 const I32_F32: [ValueType; 2] = [I32, F32];
 const THREE_I32: [ValueType; 3] = [I32, I32, I32];
 
-fn one(ty: ValueType) -> &'static [ValueType] {
+fn one(ty: ValueType) -> &'static [ValueType]
+    ensures { result.now ≡ [ ty ] }
+{
     match ty {
         I32 => &ONE_I32,
         I64 => &ONE_I64,
@@ -34,7 +38,9 @@ fn one(ty: ValueType) -> &'static [ValueType] {
     }
 }
 
-fn addressed(ty: ValueType) -> &'static [ValueType] {
+fn addressed(ty: ValueType) -> &'static [ValueType]
+    ensures { result.now ≡ [ types.I32, ty ] }
+{
     match ty {
         I32 => &TWO_I32,
         I64 => &I32_I64,
@@ -42,8 +48,10 @@ fn addressed(ty: ValueType) -> &'static [ValueType] {
     }
 }
 
-fn result_types(result: Option<ValueType>) -> &'static [ValueType] {
-    match result {
+fn result_types(ty: Option<ValueType>) -> &'static [ValueType]
+    ensures { result.now ≡ specs.result-list ty }
+{
+    match ty {
         Some(ty) => one(ty),
         None => &NOTHING,
     }
@@ -112,7 +120,21 @@ impl Operands {
         Ok(())
     }
 
-    fn pop_all(&mut self, types: &[ValueType], offset: usize) -> Result<(), Error> {
+    fn pop_all<level l>(&mut self, types: &[ValueType], offset: usize) -> Result<(), Error>
+    where
+        l >= 1,
+        logic l
+        ensures {
+            (P : List Scalar → Type 0)
+            → specs.Holds self.old.unreachable self.old.values P
+            → elim result [
+              | Ok _ ↦ (self.new.unreachable ≡ self.old.unreachable)
+                  × specs.Holds self.new.unreachable self.new.values
+                      (λ s. P (specs.stacked types.now s))
+              | Err _ ↦ ⊤
+            ]
+        }
+    {
         if let Some((last, rest)) = types.split_last() {
             self.pop(*last, offset)?;
             self.pop_all(rest, offset)?;
@@ -120,14 +142,35 @@ impl Operands {
         Ok(())
     }
 
-    fn push_all(&mut self, types: &[ValueType]) {
+    fn push_all<level l>(&mut self, types: &[ValueType])
+    where
+        l >= 1,
+        logic l
+        ensures {
+            (P : List Scalar → Type 0)
+            → specs.Holds self.old.unreachable self.old.values P
+            → (self.new.unreachable ≡ self.old.unreachable)
+                × specs.Holds self.new.unreachable self.new.values
+                    (λ s. (below : List Scalar) × (s ≡ specs.stacked types.now below) × P below)
+        }
+    {
         if let Some((first, rest)) = types.split_first() {
             self.values.push(Some(*first));
             self.push_all(rest);
         }
     }
 
-    fn stop(&mut self) {
+    fn stop<level l>(&mut self)
+    where
+        l >= 1,
+        logic l
+        ensures {
+            (self.new.unreachable ≡ true) × (self.new.values ≡ [])
+            × ((P : List Scalar → Type 0)
+                → specs.Holds self.old.unreachable self.old.values P
+                → (s : List Scalar) × P s)
+        }
+    {
         self.values.clear();
         self.unreachable = true;
     }
@@ -153,7 +196,15 @@ impl Checker<'_, '_> {
         }
     }
 
-    fn target(&self, depth: usize) -> Result<Label, Error> {
+    fn target(&self, depth: usize) -> Result<Label, Error>
+        ensures {
+            elim result [
+              | Ok label ↦ get_elem? (specs.labels-of self.now.labels self.now.results) depth
+                  ≡ Some (specs.branch-types self.now.results label)
+              | Err _ ↦ ⊤
+            ]
+        }
+    {
         let count = self.labels.len();
         if depth >= count {
             return Err(self.error(Kind::Invalid));
@@ -166,7 +217,9 @@ impl Checker<'_, '_> {
         )
     }
 
-    fn closing(&self, label: Label) -> &[ValueType] {
+    fn closing(&self, label: Label) -> &[ValueType]
+        ensures { result.now ≡ specs.closing-list self.now.results label }
+    {
         if label.outer {
             self.results.as_slice()
         } else {
@@ -174,7 +227,9 @@ impl Checker<'_, '_> {
         }
     }
 
-    fn branching(&self, label: Label) -> &[ValueType] {
+    fn branching(&self, label: Label) -> &[ValueType]
+        ensures { result.now ≡ specs.branch-list self.now.results label }
+    {
         if label.repeat {
             &NOTHING
         } else {
@@ -182,7 +237,17 @@ impl Checker<'_, '_> {
         }
     }
 
-    fn arity(&self, op: Op) -> Result<(&[ValueType], &[ValueType]), Error> {
+    fn arity(&self, op: Op) -> Result<(&[ValueType], &[ValueType]), Error>
+        ensures {
+            elim result [
+              | Ok types ↦ (here tail : List ℕ) → specs.Decoded here op tail → (s : List Scalar)
+                  → Step
+                      (specs.checker-context self.now.module.now self.now.locals self.now.results)
+                      here (specs.stacked types.0.now s) (specs.stacked types.1.now s) tail
+              | Err _ ↦ ⊤
+            ]
+        }
+    {
         if self.module.memory.is_none()
             && matches!(op,
             Op::Load { .. } | Op::Store { .. } | Op::MemorySize | Op::MemoryGrow |
@@ -290,7 +355,21 @@ impl Checker<'_, '_> {
         }
     }
 
-    fn step(&self, op: Op, operands: &mut Operands, offset: usize) -> Result<(), Error> {
+    fn step(&self, op: Op, operands: &mut Operands, offset: usize) -> Result<(), Error>
+        ensures {
+            (start here tail : List ℕ)
+            → specs.Decoded here op tail
+            → specs.Holds operands.old.unreachable operands.old.values
+                (specs.Ready self.now.module.now self.now.locals self.now.results self.now.labels
+                    start here)
+            → elim result [
+              | Ok _ ↦ specs.Holds operands.new.unreachable operands.new.values
+                  (specs.Ready self.now.module.now self.now.locals self.now.results
+                      self.now.labels start tail)
+              | Err _ ↦ ⊤
+            ]
+        }
+    {
         match op {
             Op::Unreachable => {
                 operands.stop();

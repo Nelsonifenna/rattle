@@ -5,8 +5,15 @@ from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 pub mod Bridge
 pub mod Stack
+pub mod Decoding
+pub mod Arity
 from Rattle.wasm.crate.proofs.Bridge use decodes-of
-from Rattle.wasm.crate.proofs.Stack use empty-of-length, holds-empty, holds-last
+from Rattle.wasm.crate.proofs.Decoding use br-at, br-if-at, get-map, plain-at
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_reverse
+from Rattle.wasm.crate.proofs.Stack use
+    empty-of-length, empty-of-short, holds-empty, holds-popped, holds-pushed, select-holds, stopped,
+        holds-last, holds-mono, holds-push, holds-some,
+    pushed-none, regroup, stacked-cons, stacked-snoc
 from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌
 pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
 from Rattle.wasm.crate.needs use
@@ -34,8 +41,11 @@ from Rattle.wasm.crate.needs use
     impl-Module-a-read_types-loop-input-init-goal, impl-Module-a-read_types-loop-input-preserved-goal,
     impl-Module-a-read_types-loop-output-init-goal, impl-Module-a-read_types-loop-output-preserved-goal,
     impl-Module-a-read_types-returns-goal, validate-body-returns-goal,
+        validate-impl-Checker-target-returns-goal, validate-impl-Checker-step-returns-goal,
     validate-impl-Checker-expression-decode-preserved-goal,
     validate-impl-Checker-expression-returns-in-Else-goal, validate-impl-Operands-pop_any-returns-goal,
+    validate-impl-Operands-pop_all-returns-goal, validate-impl-Operands-push_all-returns-goal,
+    validate-impl-Operands-stop-returns-goal,
     validate-declare-loop-copy-init-goal,
     validate-declare-loop-copy-preserved-goal, validate-declare-loop-group-init-goal,
     validate-declare-loop-group-preserved-goal, validate-declare-returns-goal,
@@ -49,8 +59,9 @@ from RattleWasm.Binary use
     continued, continued64, more as more32, more64, negative, negative64, peel, positive, positive64, terminal, terminal64
 from RattleWasm.Control use deliver, leave, resolve, restart, restore, top
 from RattleWasm.Execution use plus
+from RattleWasm.Typing use Scalar, branched, branched-if, discard, leave, select, stepped, trap
 from RattleLanguage.Target use address_space
-from Rattle.wasm.specs use Ops,
+from Rattle.wasm.specs use Ops, Popped, Ready, branch-types, scalar, stacked,
     CodeItem, Counted, DataHead, data-count, no-data-count, custom-section, known-section, no-sections, order, Read, read-code, read-count,
     read-data, read-exports, read-functions, read-globals, read-memory, read-types, DataItem, GlobalItem, code-item, data-item, explicit-memory, global-item,
     memory-zero, bounded, unbounded,
@@ -63,10 +74,10 @@ from Rattle.wasm.specs use Ops,
 from Rattle.wasm.types use
     Body, Export, Global-Type, Limits, Segment, I32, I64, Instruction, Signature, ValueType
 from RattleWasm.Module use Index, done, index, magic, snoc, vector
-from native.List use length, length-take_of_le, take, take-take
+from native.List use get_elem?, length, length-map, length-take_of_le, take, take-take
 from native.Bool use eqb
 from native.Nat use min-eq_left
-from std.List use List, [], append-nil, append_assoc, map-append, ◌++◌, ◌∷◌
+from std.List use List, [], map, append-nil, append_assoc, map-append, ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
 from std.Option use some
 from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
@@ -652,6 +663,47 @@ validate-impl-Operands-pop_any-returns known = λ P holds.
         ]
     ]
 
+pub validate-impl-Operands-pop_all-returns {𝓁} : validate-impl-Operands-pop_all-returns-goal {𝓁}
+validate-impl-Operands-pop_all-returns known = λ P holds.
+    elim known.after-match-split_last.branch [
+      | inl way ↦
+        let split = (rw way.in-Some.is at known.split_last.ensures.value).1 in
+        let last = way.in-Some.field-0.0.now in
+        let (same, popped) = (rw way.in_ok-pop.is at way.pop.ensures.value) P holds in
+        let (kept, rest) =
+          (rw way.in_ok-pop_all.is at way.pop_all.ensures.value) (λ s. P (scalar last ∷
+              s)) popped in
+        (kept ∙ same, rw (split, stacked-snoc way.in-Some.field-0.1.now last) rest)
+      | inr way ↦
+        let empty = empty-of-short known.args.types.now
+          (rw way.in-None.is at known.split_last.ensures.value) in
+        rw (way.end-self, empty) (refl, holds)
+    ]
+
+pub validate-impl-Operands-push_all-returns {𝓁} : validate-impl-Operands-push_all-returns-goal {𝓁}
+validate-impl-Operands-push_all-returns known = λ P holds.
+    elim known.after-match-split_first.branch [
+      | inl way ↦
+        let split = (rw way.in-Some.is at known.split_first.ensures.value).1 in
+        let first = way.in-Some.field-0.0.now in
+        let others = way.in-Some.field-0.1.now in
+        let pushed = rw (sym way.push.ensures.value)
+          at (holds-push {P = P} known.args.self.old.values first holds) in
+        let (same, rest) = way.push_all.ensures.value _ pushed in
+        (same, rw split (regroup {unreachable = known.args.self.new.unreachable}
+          {values = known.args.self.new.values} {P = P} first others rest))
+      | inr way ↦
+        let empty = empty-of-short known.args.types.now
+          (rw way.in-None.is at known.split_first.ensures.value) in
+        rw (way.end-self, empty) (refl, pushed-none {unreachable = known.args.self.old.unreachable}
+          {values = known.args.self.old.values} {P = P} holds)
+    ]
+
+pub validate-impl-Operands-stop-returns {𝓁} : validate-impl-Operands-stop-returns-goal {𝓁}
+validate-impl-Operands-stop-returns known =
+    rw (known.end-self, known.clear.ensures.empties) (refl, refl, λ P holds. holds-some {values =
+        known.args.self.old.values} {P = P} holds)
+
 pub validate-body-returns {𝓁} : validate-body-returns-goal {𝓁}
 validate-body-returns known =
     let (more, declared, locals) = rw known.in_ok-declare.is at known.declare.ensures.value in
@@ -894,3 +946,99 @@ impl-Module-a-validate-returns-2 known =
     (header, known.loop-input.last, known.loop-input.data_count, ended,
       rw (known.len-3.ensures.value, known.len-4.ensures.value) at known.if-len-len.is, counted,
       model, rw (sym header) at decoding, matched)
+
+pub validate-impl-Checker-target-returns {𝓁} : validate-impl-Checker-target-returns-goal {𝓁}
+validate-impl-Checker-target-returns known =
+    let labels = known.args.self.now.labels in
+    let count = known.len-count.ensures.value in
+    let label = known.in_ok-ok_or.field-0 in
+    let picked : known.get.result ≡ some label =
+      grind (known.ok_or.ensures.value, known.in_ok-ok_or.is) in
+    let found = (rw (picked, known.deref.ensures.value) at known.get.ensures.value).1 in
+    at_reverse (map (branch-types known.args.self.now.results) labels) known.args.depth
+      (length labels - 1 - known.args.depth)
+      (grind (count, known.if-depth-count.is, length-map labels (branch-types
+          known.args.self.now.results)))
+      ∙ get-map (branch-types known.args.self.now.results) labels _ label.now (rw count at found)
+
+pub validate-impl-Checker-step-returns {𝓁} : validate-impl-Checker-step-returns-goal {𝓁}
+validate-impl-Checker-step-returns known start here tail decoded holds =
+    let self = known.args.self.now in
+    let R = Ready self.«module».now self.locals self.results self.labels start in
+    elim known.match-op.branch [
+  | inl way ↦
+        let (_, p) = way.stop.ensures.value.2 (R here) holds in
+        let on = plain-at (rw way.in-Unreachable.is at decoded) refl in
+        rw (way.stop.ensures.value.0, way.stop.ensures.value.1)
+          (stopped {Q = R tail} (λ s. stepped p (rw on trap)))
+  | inr (inl way) ↦
+        let popped = (rw way.in_ok-pop_all.is at (way.pop_all.ensures.value (R here) holds)).1 in
+        let (_, p) = way.stop-in-Return.ensures.value.2
+          (λ s. R here (stacked way.as_slice.result.now s)) popped in
+        let on = plain-at (rw way.in-Return.is at decoded) refl in
+        rw (way.stop-in-Return.ensures.value.0, way.stop-in-Return.ensures.value.1)
+          (stopped {Q = R tail} (λ s. stepped (rw way.as_slice.ensures.value at p) (rw on leave)))
+  | inr (inr (inl way)) ↦
+        let typed = rw way.in_ok-target.is at way.target-2.ensures.value in
+        let popped =
+          (rw way.in_ok-pop_all-2.is at (way.pop_all-in-Br.ensures.value (R here) holds)).1 in
+        let (_, p) = way.stop-in-Br.ensures.value.2
+          (λ s. R here (stacked way.branching-types.result.now s)) popped in
+        let (_, on, u) = br-at (rw way.in-Br.is at decoded) in
+        rw (way.stop-in-Br.ensures.value.0, way.stop-in-Br.ensures.value.1)
+          (stopped {Q = R tail} (λ s. branched (rw (way.branching-types.ensures.value, on) at p) u
+              typed))
+  | inr (inr (inr (inl way))) ↦
+        let typed = rw way.in_ok-target-2.is at way.target-in-BrIf.ensures.value in
+        let first = (rw way.in_ok-pop.is at (way.pop.ensures.value (R here) holds)).1 in
+        let second =
+          (rw way.in_ok-pop_all-3.is at (way.pop_all-in-BrIf.ensures.value (λ s. R here (scalar I32
+              ∷ s)) first)).1 in
+        let (_, on, u) = br-if-at (rw way.in-BrIf.is at decoded) in
+        let types = way.branching-types-in-BrIf.result.now in
+        let P : List Scalar → Type 0 = λ s. R here (scalar I32 ∷ stacked types s) in
+        holds-pushed {unreachable = known.args.operands.new.unreachable} {values =
+            known.args.operands.new.values} {Q = R tail} types P (way.push_all.ensures.value P
+                second).1 (λ below p.
+          rw way.branching-types-in-BrIf.ensures.value
+            (branched-if (rw (way.branching-types-in-BrIf.ensures.value, on) at p) u typed))
+  | inr (inr (inr (inr (inl way)))) ↦
+        let popped = (rw way.in_ok-pop_any.is at (way.pop_any.ensures.value (R here) holds)).1 in
+        let on = plain-at (rw way.in-Drop.is at decoded) refl in
+        holds-popped {unreachable = known.args.operands.new.unreachable} {values =
+            known.args.operands.new.values} {Q = R tail} way.in_ok-pop_any.field-0 (R here) popped
+          (λ t s p. stepped p (rw on discard))
+  | inr (inr (inr (inr (inr (inl way))))) ↦
+        let first = (rw way.in_ok-pop-2.is at (way.pop-in-Select.ensures.value (R here) holds)).1 in
+        let left = way.in_ok-left.field-0 in
+        let right = way.in_ok-right.field-0 in
+        let P : List Scalar → Type 0 = λ s. R here (scalar I32 ∷ s) in
+        let second = (rw way.in_ok-right.is at (way.pop_any-right.ensures.value P first)).1 in
+        let third = (rw way.in_ok-left.is at (way.pop_any-left.ensures.value (Popped right P)
+            second)).1 in
+        let same : (a b : ValueType) → left ≡ some a → right ≡ some b → a ≡ b =
+          λ a b on-left on-right. elim way.not-then-is_some.branch [
+            | inl none-left ↦ absurd (grind (none-left.if-is_some.is, way.is_some.ensures.value,
+                on-left))
+            | inr (inl none-right) ↦
+                absurd (grind (none-right.if-is_some-then-is_some.is,
+                  none-right.is_some-then-is_some.ensures.value, on-right))
+            | inr (inr both) ↦ grind (both.if-not-eq.is, both.eq.ensures.value, on-left, on-right)
+          ] in
+        let on = plain-at (rw way.in-Select.is at decoded) refl in
+        rw (way.end-operands, way.push.ensures.value, way.or.ensures.value)
+          (select-holds {unreachable = way.borrow-pop_any-in-Select-2.new.unreachable} {values =
+              way.borrow-pop_any-in-Select-2.new.values} {P = P}
+            {Q = R tail} left right same third
+            (λ t below p. stepped (rw on at p) select))
+  | inr (inr (inr (inr (inr (inr way))))) ↦
+        let typed = rw way.in_ok-inputs.is at way.arity-inputs.ensures.value in
+        let inputs = way.in_ok-inputs.field-0.0.now in
+        let popped =
+          (rw way.in_ok-pop_all-4.is at (way.pop_all-in_default.ensures.value (R here) holds)).1 in
+        let P : List Scalar → Type 0 = λ s. R here (stacked inputs s) in
+        holds-pushed {unreachable = known.args.operands.new.unreachable} {values =
+            known.args.operands.new.values} {Q = R tail} way.in_ok-inputs.field-0.1.now P
+          (way.push_all-in_default.ensures.value P popped).1
+          (λ below p. stepped p (typed here tail decoded below))
+    ]

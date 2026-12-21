@@ -3,9 +3,10 @@
 
 from RattleGenerated.Prelude use ThisTarget
 mod Stack ⦃this_target : ThisTarget⦄ where
-from Prim.Native.Nat use suc, zero, ℕ, ◌-◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌-◌, ◌<◌
 from Rattle.wasm.specs use
-    opcode, plain-op, Holds, Instances, Popped, any-instance, known-instance, no-instances, scalar
+    opcode, plain-op, stacked, Holds, Instances, Popped, any-instance, known-instance, no-instances,
+        scalar
 from Rattle.wasm.types use
     Drop, Else, End, F32ConvertI32S, I32Add, I32And, I32Clz, I32Ctz, I32DivU, I32Eq, I32Eqz,
     I32Extend8S,
@@ -15,11 +16,11 @@ from Rattle.wasm.types use
     I64ExtendI32S, I64ExtendI32U, I64GeU, I64GtU, I64LeU, I64LtU, I64Mul, I64Ne, I64Or, I64RemU,
     I64Shl,
     I64ShrU, I64Sub, I64Xor, Op, Return, Select, Unreachable, ValueType
-from RattleWasm.Numeric use Scalar
+from RattleWasm.Numeric use Scalar, i32
 from native.List use get_elem?, length, take
 from native.Bool use eqb
 from std.Bool use Bool, cond, false, true
-from std.List use List, [], reverse, reverse-cons, ◌++◌, ◌∷◌
+from std.List use List, [], append_assoc, map, map-append, reverse, reverse-cons, ◌++◌, ◌∷◌
 from std.Option use Option, none, some
 from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
 from std.Logic use inl, inr, ◌⊎◌
@@ -232,3 +233,131 @@ plain-byte byte op found =
     grind only (no-50.1)
     ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ]
     ] ] ] ] ] ] ] ] ] ] ]
+
+pub stacked-snoc : (types : List ValueType) (ty : ValueType)
+    → reverse (map scalar (types ++ [ ty ])) ≡ scalar ty ∷ reverse (map scalar types)
+stacked-snoc types ty = ap reverse (map-append scalar types [ ty ]) ∙ reverse-snoc (map scalar
+    types) (scalar ty)
+
+pub stacked-cons : (ty : ValueType) (types : List ValueType) (s : List Scalar)
+    → stacked (ty ∷ types) s ≡ stacked types (scalar ty ∷ s)
+stacked-cons ty types s =
+    ap (λ it. it ++ s) (reverse-cons (scalar ty) (map scalar types))
+      ∙ append_assoc (reverse (map scalar types)) [ scalar ty ] s
+
+pub empty-of-short : {A : Type 0} (xs : List A) → (0 < length xs → ⊥) → xs ≡ []
+empty-of-short [] _ = refl
+empty-of-short (_ ∷ _) short = absurd (short omega)
+
+pub holds-mono : {unreachable : Bool} {values : List (Option ValueType)}
+    {P Q : List Scalar → Type 0}
+    → ((s : List Scalar) → P s → Q s)
+    → Holds unreachable values P
+    → Holds unreachable values Q
+holds-mono weaken holds s junk instances adjust = weaken (s ++ junk) (holds s junk instances adjust)
+
+pub known-inverse : {ty : ValueType} {values : List (Option ValueType)} {s : List Scalar}
+    → Instances (some ty ∷ values) s
+    → (below : List Scalar) × (s ≡ scalar ty ∷ below) × Instances values below
+known-inverse (known-instance instances) = (_, refl, instances)
+
+pub holds-push : {unreachable : Bool} {P : List Scalar → Type 0}
+    (values : List (Option ValueType)) (ty : ValueType)
+    → Holds unreachable values P
+    → Holds unreachable (values ++ [ some ty ])
+        (λ s. (below : List Scalar) × (s ≡ scalar ty ∷ below) × P below)
+holds-push values ty holds s junk instances adjust =
+    let (below, is, rest) = known-inverse (rw (reverse-snoc values (some ty)) at instances) in
+    (below ++ junk, rw is refl, holds below junk rest adjust)
+
+pub any-inverse : {values : List (Option ValueType)} {s : List Scalar}
+    → Instances (none ∷ values) s
+    → (t : Scalar) × (below : List Scalar) × (s ≡ t ∷ below) × Instances values below
+any-inverse (any-instance instances) = (_, _, refl, instances)
+
+pub instance-of : (values : List (Option ValueType)) → (s : List Scalar) × Instances values s
+instance-of [] = ([], no-instances)
+instance-of (some ty ∷ values) =
+    let (s, instances) = instance-of values in (scalar ty ∷ s, known-instance instances)
+instance-of (none ∷ values) =
+    let (s, instances) = instance-of values in (i32 ∷ s, any-instance instances)
+
+pub holds-some : {unreachable : Bool} {values : List (Option ValueType)}
+    {P : List Scalar → Type 0}
+    → Holds unreachable values P
+    → (s : List Scalar) × P s
+holds-some {values = values} holds =
+    let (s, instances) = instance-of (reverse values) in
+    (s ++ [], holds s [] instances (λ _. refl))
+
+pub regroup : {unreachable : Bool} {values : List (Option ValueType)} {P : List Scalar → Type 0}
+    (first : ValueType) (others : List ValueType)
+    → Holds unreachable values (λ s. (middle : List Scalar) × (s ≡ stacked others middle)
+        × ((below : List Scalar) × (middle ≡ scalar first ∷ below) × P below))
+    → Holds unreachable values
+        (λ s. (below : List Scalar) × (s ≡ stacked (first ∷ others) below) × P below)
+regroup first others holds s junk instances adjust =
+    let (middle, on-middle, inner) = holds s junk instances adjust in
+    let (below, on-below, kept) = inner in
+    (below, on-middle ∙ ap (stacked others) on-below ∙ sym (stacked-cons first others below), kept)
+
+pub pushed-none : {unreachable : Bool} {values : List (Option ValueType)}
+    {P : List Scalar → Type 0}
+    → Holds unreachable values P
+    → Holds unreachable values (λ s. (below : List Scalar) × (s ≡ stacked [] below) × P below)
+pushed-none holds s junk instances adjust = (s ++ junk, refl, holds s junk instances adjust)
+
+pub stopped : {Q : List Scalar → Type 0} → ((s : List Scalar) → Q s) → Holds true [] Q
+stopped all s junk _ _ = all (s ++ junk)
+
+pub popped-mono : {P Q : List Scalar → Type 0} (popped : Option ValueType)
+    → ((t : Scalar) (s : List Scalar) → P (t ∷ s) → Q s)
+    → (s : List Scalar) → Popped popped P s → Q s
+popped-mono (some ty) weaken s found = weaken (scalar ty) s found
+popped-mono none weaken s found = weaken i32 s (found i32)
+
+pub select-none : {unreachable : Bool} {P Q : List Scalar → Type 0}
+    (values : List (Option ValueType))
+    → Holds unreachable values (Popped none (Popped none P))
+    → ((t : Scalar) (below : List Scalar) → P (t ∷ t ∷ below) → Q (t ∷ below))
+    → Holds unreachable (values ++ [ none ]) Q
+select-none values holds weaken s junk instances adjust =
+    let (t, below, is, rest) = any-inverse (rw (reverse-snoc values none) at instances) in
+    rw is (weaken t (below ++ junk) (holds below junk rest adjust t t))
+
+pub select-holds : {unreachable : Bool} {values : List (Option ValueType)}
+    {P Q : List Scalar → Type 0} (left right : Option ValueType)
+    → ((a b : ValueType) → left ≡ some a → right ≡ some b → a ≡ b)
+    → Holds unreachable values (Popped left (Popped right P))
+    → ((t : Scalar) (below : List Scalar) → P (t ∷ t ∷ below) → Q (t ∷ below))
+    → Holds unreachable (values ++ [ elim left [ | some x ↦ some x | none ↦ right ] ]) Q
+select-holds {values = values} {P = P} (some a) (some b) same holds weaken s junk instances adjust =
+    let (below, on, kept) = holds-push {P = Popped (some a) (Popped (some b)
+        P)} values a holds s junk instances adjust in
+    rw on (weaken (scalar a) below (rw (sym (same a b refl refl)) at kept))
+select-holds {values = values} {P = P} (some a) none _ holds weaken s junk instances adjust =
+    let (below, on, kept) = holds-push {P = Popped (some a) (Popped none
+        P)} values a holds s junk instances adjust in
+    rw on (weaken (scalar a) below (kept (scalar a)))
+select-holds {values = values} {P = P} none (some b) _ holds weaken s junk instances adjust =
+    let (below, on, kept) = holds-push {P = Popped none (Popped (some b)
+        P)} values b holds s junk instances adjust in
+    rw on (weaken (scalar b) below (kept (scalar b)))
+select-holds {values = values} {P = P} {Q = Q} none none _ holds weaken s junk instances adjust =
+    select-none {P = P} {Q = Q} values holds weaken s junk instances adjust
+
+pub holds-popped : {unreachable : Bool} {values : List (Option ValueType)}
+    {Q : List Scalar → Type 0} (popped : Option ValueType) (P : List Scalar → Type 0)
+    → Holds unreachable values (Popped popped P)
+    → ((t : Scalar) (s : List Scalar) → P (t ∷ s) → Q s)
+    → Holds unreachable values Q
+holds-popped {Q = Q} popped P holds weaken s junk instances adjust =
+    popped-mono {P = P} {Q = Q} popped weaken (s ++ junk) (holds s junk instances adjust)
+
+pub holds-pushed : {unreachable : Bool} {values : List (Option ValueType)}
+    {Q : List Scalar → Type 0} (types : List ValueType) (P : List Scalar → Type 0)
+    → Holds unreachable values (λ s. (below : List Scalar) × (s ≡ stacked types below) × P below)
+    → ((below : List Scalar) → P below → Q (stacked types below))
+    → Holds unreachable values Q
+holds-pushed types P holds weaken s junk instances adjust =
+    let (below, is, kept) = holds s junk instances adjust in rw is (weaken below kept)
