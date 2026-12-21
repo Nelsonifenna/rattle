@@ -49,6 +49,10 @@ jobs:
         if: steps.compiler.outputs.matching == 'true'
         working-directory: tools/tolk
         run: npm run acceptance
+      - name: Check the public accounting models and replay the controls
+        if: steps.compiler.outputs.matching == 'true'
+        working-directory: tools/tolk
+        run: node tests/compat/settlement.ts
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
