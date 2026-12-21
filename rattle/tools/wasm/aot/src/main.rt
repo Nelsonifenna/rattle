@@ -1441,11 +1441,15 @@ fn replay(module: &Module<'_>, trace: &[u8]) -> Option<Program> {
             arguments.push(Operand::Constant(ty, reader.word()? as u64));
         }
         reader.word()?;
-        let expected = match reader.word()? {
-            0 => None,
-            1 | 2 => Some(reader.word()?),
+        let (count, result) = *callees.get(index)?;
+        let expected = match (reader.word()?, result) {
+            (0, None) => None,
+            (1, Some(I32)) | (2, Some(I64)) => Some(reader.word()?),
             _ => return None,
         };
+        if arguments.len() != count {
+            return None;
+        }
         reader.word()?;
         let output = if reader.word()? == 1 { Some(reader.chunk()?) } else { None };
         if let Some((address, bytes)) = output
@@ -1453,7 +1457,6 @@ fn replay(module: &Module<'_>, trace: &[u8]) -> Option<Program> {
         {
             return None;
         }
-        let (_, result) = *callees.get(index)?;
         let before = lowering.now(&mut body);
         let destination = lowering.fresh(result.unwrap_or(Ty::Unit));
         body.push(&Statement::Call(
@@ -1482,11 +1485,7 @@ fn replay(module: &Module<'_>, trace: &[u8]) -> Option<Program> {
             Operand::Copy(elapsed),
         ));
         if let (Some(expected), Some(ty)) = (expected, result) {
-            let mut low = destination;
-            if ty == I64 {
-                low = lowering.reinterpret(&mut body, destination, I64, I32);
-            }
-            lowering.differs(&mut body, I32, low, expected as u64);
+            lowering.differs(&mut body, ty, destination, expected as u64);
         }
         if let Some((address, bytes)) = output {
             let id = ItemId::root(&format!("trace_data{}", data));
