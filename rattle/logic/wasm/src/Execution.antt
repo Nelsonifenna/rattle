@@ -103,9 +103,9 @@ pub data Trace : ℕ → State → State → Type 0 where
 
 abbrev pub single-context : List Scalar → Context
 single-context locals = record {
-  functions = [ record { parameters = []; result = some i32 } ];
+  functions = [ record { parameters = []; results = [ i32 ] } ];
   locals = locals;
-  result = some i32;
+  results = [ i32 ];
 }
 
 pub data Invoke (bytes : List ℕ) (name budget value : ℕ) : Type 0 where

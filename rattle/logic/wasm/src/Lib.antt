@@ -99,9 +99,9 @@ add-cases = refl
 
 abbrev unary : Context
 unary = record {
-  functions = [ record { parameters = [ i32 ]; result = some i32 } ];
+  functions = [ record { parameters = [ i32 ]; results = [ i32 ] } ];
   locals = [ i32 ];
-  result = some i32;
+  results = [ i32 ];
 }
 
 pub conversion : Body unary [ 32, 0, 178, 188, 11 ]
@@ -138,7 +138,7 @@ nested-block-value = next (const (positive omega omega λ _. omega)) (
     block {ty = some i32}
       (next (const (positive omega omega λ _. omega)) (
         next (const (positive omega omega λ last. omega))
-          (br {ty = some i32} (terminal omega omega λ _. omega) refl (next add32 end))))
+          (br {ty = [ i32 ]} (terminal omega omega λ _. omega) refl (next add32 end))))
       (next add32 end))
 
 pub as-block-first : Body unary [ 2, 64, 32, 0, 13, 0, 65, 2, 15, 11, 65, 3, 11 ]
@@ -160,13 +160,12 @@ as-loop-first =
       (next (const (positive omega omega λ _. omega)) end)
 
 pub unknown-labels :
-    [ get_elem? [ some i32 ] 1, get_elem? [ none, none, some i32 ] 5,
-      get_elem? [ some i32 ] 268435457 ]
+    [ get_elem? [ [ i32 ] ] 1, get_elem? [ [], [], [ i32 ] ] 5, get_elem? [ [ i32 ] ] 268435457 ]
     ≡ [ none, none, none ]
 unknown-labels = refl
 
 pub bad-operands :
-    [ fallthrough (some none) [], fallthrough (some none) [ i64 ],
-      fallthrough (get_elem? [ none, some i32, some i32 ] 1) [ i32 ] ]
+    [ fallthrough (some []) [], fallthrough (some []) [ i64 ],
+      fallthrough (get_elem? [ [], [ i32 ], [ i32 ] ] 1) [ i32 ] ]
     ≡ [ none, none, none ]
 bad-operands = refl

@@ -6,34 +6,38 @@ from RattleWasm.Binary use Signed32, Unsigned
 from RattleWasm.Numeric use BinaryOp, UnaryOp
 pub from RattleWasm.Numeric use Scalar, f32, i32, i64
 from native.List use get_elem?
+from std.Bool use Bool, cond, false, true, ◌&&◌
 from std.List use List, [], reverse, ◌++◌, ◌∷◌
 from std.Option use Option, none, some
 from std.Path use ◌≡◌
 
 pub record Signature : Type 0 where
   pub parameters : List Scalar
-  pub result : Option Scalar
+  pub results : List Scalar
 
-abbrev pub push : Option Scalar → List Scalar → List Scalar
-push none stack = stack
-push (some ty) stack = ty ∷ stack
+abbrev pub push : List Scalar → List Scalar → List Scalar
+push results stack = reverse results ++ stack
+
+abbrev pub results-of : Option Scalar → List Scalar
+results-of none = []
+results-of (some ty) = [ ty ]
 
 pub record Context : Type 0 where
   pub functions : List Signature
   pub locals : List Scalar
-  pub result : Option Scalar
+  pub results : List Scalar
 
 pub data Step (c : Context) : List ℕ → List Scalar → List Scalar → List ℕ → Type 0 where
   trap : {before after : List Scalar} {rest : List ℕ} → Step c (0 ∷ rest) before after rest
   leave : {before after : List Scalar} {rest : List ℕ}
-      → Step c (15 ∷ rest) (push c.result before) after rest
+      → Step c (15 ∷ rest) (push c.results before) after rest
   discard : {ty : Scalar} {s : List Scalar} {rest : List ℕ} → Step c (26 ∷ rest) (ty ∷ s) s rest
   select : {ty : Scalar} {s : List Scalar} {rest : List ℕ}
       → Step c (27 ∷ rest) (i32 ∷ ty ∷ ty ∷ s) (ty ∷ s) rest
   call : {bytes rest : List ℕ} {index : ℕ} {f : Signature} {s : List Scalar}
       → Unsigned 5 bytes index rest
       → get_elem? c.functions index ≡ some f
-      → Step c (16 ∷ bytes) (reverse f.parameters ++ s) (push f.result s) rest
+      → Step c (16 ∷ bytes) (reverse f.parameters ++ s) (push f.results s) rest
   get : {bytes rest : List ℕ} {index : ℕ} {ty : Scalar} {s : List Scalar}
       → Unsigned 5 bytes index rest
       → get_elem? c.locals index ≡ some ty
@@ -75,15 +79,23 @@ block-type (some i32) = 127
 block-type (some i64) = 126
 block-type (some f32) = 125
 
-abbrev pub fallthrough : Option (Option Scalar) → List Scalar → Option (List Scalar)
-fallthrough (some none) (i32 ∷ s) = some s
-fallthrough (some (some i32)) (i32 ∷ i32 ∷ s) = some (i32 ∷ s)
-fallthrough (some (some i64)) (i32 ∷ i64 ∷ s) = some (i64 ∷ s)
-fallthrough (some (some f32)) (i32 ∷ f32 ∷ s) = some (f32 ∷ s)
+abbrev pub same : Scalar → Scalar → Bool
+same i32 i32 = true
+same i64 i64 = true
+same f32 f32 = true
+same _ _ = false
+
+abbrev pub starts : List Scalar → List Scalar → Bool
+starts [] _ = true
+starts (a ∷ more) (b ∷ others) = same a b && starts more others
+starts _ _ = false
+
+abbrev pub fallthrough : Option (List Scalar) → List Scalar → Option (List Scalar)
+fallthrough (some results) (i32 ∷ s) = cond (starts (reverse results) s) (some s) none
 fallthrough _ _ = none
 
 abbrev pub Labels : Type 0
-Labels = List (Option Scalar)
+Labels = List (List Scalar)
 
 pub data Expression (c : Context)
     : Labels → ℕ → List ℕ → List Scalar → List Scalar → List ℕ → Type 0 where
@@ -94,7 +106,7 @@ pub data Expression (c : Context)
       → Expression c ls stop tail middle after rest
       → Expression c ls stop bytes before after rest
   br :
-      {ls : Labels} {stop depth : ℕ} {ty : Option Scalar} {bytes tail rest : List ℕ}
+      {ls : Labels} {stop depth : ℕ} {ty : List Scalar} {bytes tail rest : List ℕ}
       {before middle after : List Scalar}
       → Unsigned 5 bytes depth tail
       → get_elem? ls depth ≡ some ty
@@ -109,26 +121,26 @@ pub data Expression (c : Context)
   block :
       {ls : Labels} {stop : ℕ} {ty : Option Scalar} {bytes tail rest : List ℕ}
       {before after : List Scalar}
-      → Expression c (ty ∷ ls) 11 bytes [] (push ty []) tail
-      → Expression c ls stop tail (push ty before) after rest
+      → Expression c (results-of ty ∷ ls) 11 bytes [] (push (results-of ty) []) tail
+      → Expression c ls stop tail (push (results-of ty) before) after rest
       → Expression c ls stop (2 ∷ block-type ty ∷ bytes) before after rest
   loop :
       {ls : Labels} {stop : ℕ} {ty : Option Scalar} {bytes tail rest : List ℕ}
       {before after : List Scalar}
-      → Expression c (none ∷ ls) 11 bytes [] (push ty []) tail
-      → Expression c ls stop tail (push ty before) after rest
+      → Expression c ([] ∷ ls) 11 bytes [] (push (results-of ty) []) tail
+      → Expression c ls stop tail (push (results-of ty) before) after rest
       → Expression c ls stop (3 ∷ block-type ty ∷ bytes) before after rest
   if-then : {ls : Labels} {stop : ℕ} {bytes tail rest : List ℕ} {before after : List Scalar}
-      → Expression c (none ∷ ls) 11 bytes [] [] tail
+      → Expression c ([] ∷ ls) 11 bytes [] [] tail
       → Expression c ls stop tail before after rest
       → Expression c ls stop (4 ∷ 64 ∷ bytes) (i32 ∷ before) after rest
   if-else :
       {ls : Labels} {stop : ℕ} {ty : Option Scalar} {bytes other tail rest : List ℕ}
       {before after : List Scalar}
-      → Expression c (ty ∷ ls) 5 bytes [] (push ty []) other
-      → Expression c (ty ∷ ls) 11 other [] (push ty []) tail
-      → Expression c ls stop tail (push ty before) after rest
+      → Expression c (results-of ty ∷ ls) 5 bytes [] (push (results-of ty) []) other
+      → Expression c (results-of ty ∷ ls) 11 other [] (push (results-of ty) []) tail
+      → Expression c ls stop tail (push (results-of ty) before) after rest
       → Expression c ls stop (4 ∷ block-type ty ∷ bytes) (i32 ∷ before) after rest
 
 abbrev pub Body : Context → List ℕ → Type 0
-Body c bytes = Expression c [ c.result ] 11 bytes [] (push c.result []) []
+Body c bytes = Expression c [ c.results ] 11 bytes [] (push c.results []) []

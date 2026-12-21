@@ -4,9 +4,9 @@
 from Prim.Native.Nat use suc, ℕ, ◌-◌, ◌<◌, ◌≤◌
 from RattleWasm.Binary use Unsigned
 from RattleWasm.Execution use Transition, running, trapped, zeros
-from RattleWasm.Module use Code, Export, Module
+from RattleWasm.Module use Code, Export, Module, function
 from RattleWasm.Numeric use Scalar
-from RattleWasm.Typing use Expression, Signature, block-type, push
+from RattleWasm.Typing use Expression, Signature, block-type, push, results-of
 from native.List use drop, get_elem?, length, take
 from std.List use List, [], reverse, ◌++◌, ◌∷◌
 from std.Option use Option, none, some
@@ -39,12 +39,12 @@ pub data Returning : List ℕ → List Label → Type 0 where
       → Returning (12 ∷ bytes) labels
 
 pub data Exported : List Export → List ℕ → ℕ → Type 0 where
-  here : {name : List ℕ} {function : ℕ} {rest : List Export}
-      → Exported (record { name = name; function = function } ∷ rest) name function
-  later : {e : Export} {rest : List Export} {name : List ℕ} {function : ℕ}
+  here : {name : List ℕ} {index : ℕ} {rest : List Export}
+      → Exported (record { name = name; target = function index } ∷ rest) name index
+  later : {e : Export} {rest : List Export} {name : List ℕ} {index : ℕ}
       → (e.name ≡ name → ⊥)
-      → Exported rest name function
-      → Exported (e ∷ rest) name function
+      → Exported rest name index
+      → Exported (e ∷ rest) name index
 
 pub data Callee (m : Module) : ℕ → Signature → Code → Type 0 where
   callee : {i t : ℕ} {s : Signature} {c : Code}
@@ -65,36 +65,36 @@ pub data Step (m : Module) : Config → Config → Type 0 where
   block :
       {c ls' : _} {r : ℕ} {ty : Option Scalar} {body tail stack ls : List ℕ} {labels : List Label}
       {cs : List Frame}
-      → Expression c (ty ∷ ls') 11 body [] (push ty []) tail
+      → Expression c (results-of ty ∷ ls') 11 body [] (push (results-of ty) []) tail
       → Step m
           (active (frame r (2 ∷ block-type ty ∷ body) stack ls labels) cs)
           (active (frame r body stack ls (exit (arity ty) tail (length stack) ∷ labels)) cs)
   loop :
       {c ls' : _} {r : ℕ} {ty : Option Scalar} {body tail stack ls : List ℕ} {labels : List Label}
       {cs : List Frame}
-      → Expression c (none ∷ ls') 11 body [] (push ty []) tail
+      → Expression c ([] ∷ ls') 11 body [] (push (results-of ty) []) tail
       → Step m
           (active (frame r (3 ∷ block-type ty ∷ body) stack ls labels) cs)
           (active (frame r body stack ls (repeat body (length stack) ∷ labels)) cs)
   if-taken :
       {c ls' : _} {r value : ℕ} {body tail stack ls : List ℕ} {labels : List Label}
       {cs : List Frame}
-      → Expression c (none ∷ ls') 11 body [] [] tail
+      → Expression c ([] ∷ ls') 11 body [] [] tail
       → 0 < value
       → Step m
           (active (frame r (4 ∷ 64 ∷ body) (value ∷ stack) ls labels) cs)
           (active (frame r body stack ls (exit 0 tail (length stack) ∷ labels)) cs)
   if-skipped :
       {c ls' : _} {r : ℕ} {body tail stack ls : List ℕ} {labels : List Label} {cs : List Frame}
-      → Expression c (none ∷ ls') 11 body [] [] tail
+      → Expression c ([] ∷ ls') 11 body [] [] tail
       → Step m
           (active (frame r (4 ∷ 64 ∷ body) (0 ∷ stack) ls labels) cs)
           (active (frame r tail stack ls labels) cs)
   then-taken :
       {c ls' : _} {r value : ℕ} {ty : Option Scalar} {body other tail stack ls : List ℕ}
       {labels : List Label} {cs : List Frame}
-      → Expression c (ty ∷ ls') 5 body [] (push ty []) other
-      → Expression c (ty ∷ ls') 11 other [] (push ty []) tail
+      → Expression c (results-of ty ∷ ls') 5 body [] (push (results-of ty) []) other
+      → Expression c (results-of ty ∷ ls') 11 other [] (push (results-of ty) []) tail
       → 0 < value
       → Step m
           (active (frame r (4 ∷ block-type ty ∷ body) (value ∷ stack) ls labels) cs)
@@ -102,8 +102,8 @@ pub data Step (m : Module) : Config → Config → Type 0 where
   else-taken :
       {c ls' : _} {r : ℕ} {ty : Option Scalar} {body other tail stack ls : List ℕ}
       {labels : List Label} {cs : List Frame}
-      → Expression c (ty ∷ ls') 5 body [] (push ty []) other
-      → Expression c (ty ∷ ls') 11 other [] (push ty []) tail
+      → Expression c (results-of ty ∷ ls') 5 body [] (push (results-of ty) []) other
+      → Expression c (results-of ty ∷ ls') 11 other [] (push (results-of ty) []) tail
       → Step m
           (active (frame r (4 ∷ block-type ty ∷ body) (0 ∷ stack) ls labels) cs)
           (active (frame r other stack ls (exit (arity ty) tail (length stack) ∷ labels)) cs)
@@ -190,7 +190,7 @@ pub data Step (m : Module) : Config → Config → Type 0 where
       → Step m (active (frame r (16 ∷ bytes) stack ls labels) cs) (
           active
             (frame
-              (arity s.result)
+              (length s.results)
               c.code []
               (reverse (take (length s.parameters) stack) ++ zeros c.locals)
               [])
@@ -206,6 +206,6 @@ pub data Invocation (m : Module) (name arguments : List ℕ) (budget : ℕ) : Li
       → Callee m i s c
       → length arguments ≡ length s.parameters
       → Run m budget
-          (active (frame (arity s.result) c.code [] (arguments ++ zeros c.locals) []) [])
+          (active (frame (length s.results) c.code [] (arguments ++ zeros c.locals) []) [])
           (finished results)
       → Invocation m name arguments budget results

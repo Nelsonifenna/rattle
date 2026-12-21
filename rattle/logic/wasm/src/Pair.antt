@@ -9,16 +9,16 @@ from RattleWasm.Execution use
 from RattleWasm.Machine use
     Invocation, by-return, callee, halt, here, if-skipped, invocation, later, next, out, plain
 from RattleWasm.Module use
-    Decodes, FunctionType, Module, Valid, code-entry, context, decodes, done, function-export,
-    function-type, index, item, resolved-none, resolved-one, section, single, typed-none, typed-one,
-    value-type, vector
+    Decodes, FunctionType, Module, Valid, code-entry, context, decodes, done, function,
+    function-export, function-type, index, item, resolved-none, resolved-one, section, typed-none,
+    typed-one, value-type, vector
 from RattleWasm.Numeric use BinaryOp, Scalar, add64, extend-s, ne64, sub64, wrap
 from RattleWasm.Typing use
     Body, Signature, binary-op, end, get, i32, i64, if-then, leave, next as then, set, tee, trap,
     unary-op
 from native.List use drop
 from std.List use List, [], ◌∷◌
-from std.Option use Option, some
+from std.Option use Option, none, some
 from std.Path use refl
 
 abbrev pub pair-bytes : List ℕ
@@ -29,7 +29,7 @@ pair-bytes = [ 0, 97, 115, 109, 1, 0, 0, 0, 1, 13, 2, 96, 2, 127, 127, 1, 127, 9
     167, 172, 32, 12, 82, 4, 64, 0, 11, 32, 12, 167, 33, 2, 32, 2, 15, 0, 11 ]
 
 abbrev binary : Signature
-binary = record { parameters = [ i32, i32 ]; result = some i32 }
+binary = record { parameters = [ i32, i32 ]; results = [ i32 ] }
 
 abbrev declared-locals : List Scalar
 declared-locals = copies 10 i32 (copies 1 i64 [])
@@ -42,21 +42,24 @@ abbrev pub pair-module : Module
 pair-module = record {
   types = [ binary, binary ];
   functions = [ 0, 1 ];
+  memory = none;
+  globals = [];
   exports = [
-    record { name = [ 97, 100, 100 ]; function = 0 },
-    record { name = [ 115, 117, 98 ]; function = 1 },
+    record { name = [ 97, 100, 100 ]; target = function 0 },
+    record { name = [ 115, 117, 98 ]; target = function 1 },
   ];
   codes = [
     record { locals = declared-locals; code = checked 124 },
     record { locals = declared-locals; code = checked 125 },
   ];
+  segments = [];
 }
 
 binary-type : {rest : List ℕ} → FunctionType (96 ∷ 2 ∷ 127 ∷ 127 ∷ 1 ∷ 127 ∷ rest) binary rest
 binary-type =
     function-type
       (vector (byte omega) (item (value-type {ty = i32}) (item (value-type {ty = i32}) done)))
-      (vector (byte omega) (item (value-type {ty = i32}) done)) single
+      (vector (byte omega) (item (value-type {ty = i32}) done))
 
 declared-twice : {rest : List ℕ} → Locals (2 ∷ 10 ∷ 127 ∷ 1 ∷ 126 ∷ rest) declared-locals rest
 declared-twice =
@@ -118,7 +121,7 @@ pair-add = invocation here (callee refl refl refl) refl (
                       next (plain (binary-step ne64 refl)) (
                         next
                           (if-skipped {c = context [ binary, binary ] binary declared-locals}
-                            {ls' = [ some i32 ]} (then trap end))
+                            {ls' = [ [ i32 ] ]} (then trap end))
                           (next (plain (get-local (byte omega) refl)) (
                             next (plain (unary-step wrap)) (
                               next (plain (set-local (byte omega) omega)) (
@@ -139,7 +142,7 @@ pair-sub = invocation (later (λ clash. cc clash) here) (callee refl refl refl) 
                       next (plain (binary-step ne64 refl)) (
                         next
                           (if-skipped {c = context [ binary, binary ] binary declared-locals}
-                            {ls' = [ some i32 ]} (then trap end))
+                            {ls' = [ [ i32 ] ]} (then trap end))
                           (next (plain (get-local (byte omega) refl)) (
                             next (plain (unary-step wrap)) (
                               next (plain (set-local (byte omega) omega)) (
