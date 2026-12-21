@@ -360,7 +360,20 @@ impl<'a> Instance<'a> {
         name: &str,
         arguments: &[Value],
         mut budget: usize,
-    ) -> Result<Option<Value>, Fault> {
+    ) -> Result<Option<Value>, Fault>
+        ensures {
+            (model : Model) → specs.Matches self.old.module.now model → Valid model
+            → specs.Typed self.old.module.now →
+            elim result [
+              | Ok out ↦ Invocation model name.now (map specs.value-bits arguments.now) budget
+                  (specs.store-of self.old.globals self.old.bytes) (specs.option-bits out)
+                  (specs.store-of self.new.globals self.new.bytes)
+              | Err fault ↦ specs.Stopped model name.now (map specs.value-bits arguments.now) budget
+                  (specs.store-of self.old.globals self.old.bytes)
+                  (specs.store-of self.new.globals self.new.bytes) fault
+            ]
+        }
+    {
         let module = self.module;
         let function = module.export(name).ok_or(Fault::MissingExport)?;
         let signature = module.signature(function).ok_or(InvalidState)?;
@@ -448,6 +461,9 @@ impl<'a> Instance<'a> {
                         .ok_or(InvalidState)?;
                     let mut results = frame.stack.split_off(start);
                     let Some(caller) = callers.pop() else {
+                        if results.len() > 1 {
+                            return Err(Fault::Results);
+                        }
                         return Ok(results.pop());
                     };
                     frame = caller;

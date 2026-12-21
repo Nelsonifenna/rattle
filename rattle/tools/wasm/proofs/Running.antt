@@ -15,6 +15,8 @@ from Rattle.wasm.crate.needs use
     execute-impl-Instance-a-invoke_with_budget-run-preserved-7-goal,
     execute-impl-Instance-a-invoke_with_budget-run-preserved-8-goal,
     execute-impl-Instance-a-invoke_with_budget-run-preserved-9-goal,
+    execute-impl-Instance-a-invoke_with_budget-returns-goal,
+    execute-impl-Instance-a-invoke_with_budget-returns-in_err-frame-goal,
     execute-impl-Instance-a-invoke_with_budget-run-preserved-10-goal,
     execute-impl-Instance-a-invoke_with_budget-run-preserved-11-goal,
     execute-impl-Instance-a-invoke_with_budget-run-preserved-12-goal,
@@ -30,7 +32,7 @@ from Rattle.wasm.specs use
                 copy-decoded, fill-decoded, grow-decoded,
     i32-decoded, i64-decoded, if-decoded, index-decoded, index-op, load, loop-decoded,
     memory-decoded, plain-decoded, size-decoded, store, Entered, FrameMatch, Matches, Start, Typed,
-        signature,
+        signature, Stopped, traps, option-bits,
     no-ops, store-of, Ops, Pairwise, code-match, export-of, more-pairs, no-pairs, ops, scalar,
         value-bits
 from Rattle.wasm.types use Else, Exit, execute-Label, Repeat, Block, Loop, BrIf, F32, I32,
@@ -40,7 +42,8 @@ from Rattle.wasm.types use Else, Exit, execute-Label, Repeat, Block, Loop, BrIf,
     I64Eq, I64Ne, I64LtU, I64GtU, I64LeU, I64GeU, I64Add, I64Sub, I64Mul, I64DivU, I64RemU, I64And,
         I64Or, I64Xor, I64Shl, I64ShrU, I32Const, I64, I64Const, If, Load, Store, MemoryCopy,
             MemoryFill, MemoryGrow, MemorySize, Jump, Op, Body, Global-Type, ValueType,
-                execute-Value, Instruction, Limits, Module, Signature, execute-Frame
+                execute-Value, Instruction, Limits, Module, Signature, execute-Frame, execute-Fault,
+    Budget
 from Rattle.wasm.crate.proofs.Decoding use get-map, memory-type-of, memarg-of, no-index, no-plain,
     plain-at
 from Rattle.core.specs.Numbers.Bits use little_endian
@@ -55,13 +58,16 @@ from RattleWasm.Numeric use convert, i32, i64, reinterpret, signed-f32
 from RattleWasm.Typing use memory-type as model-memory-type
 from native.Nat use add-mul-mod_self_left, mod-eq_of_lt, one-le-pow, pow-le-pow_right
 from RattleWasm.Execution use
-    binary-step, discard, get-local, literal, set-local, tee-local, unary-step, zeros
+    binary-step, unreachable, zero-divisor, discard, get-local, literal, set-local, tee-local,
+        unary-step, zeros
 from RattleWasm.Machine use
     Store as MachineStore,
     Callee, Config, Exported, Returning, active, again, again-if, arity, back, back-if, block, call,
         branch, branch-if, by-branch, by-end, by-return, choose, else-end, else-taken, end, exit,
             if-taken, loop, repeat,
-    then-taken, unwind, constant64, global-get, global-set, little, load as machine-load, loaded,
+    then-taken, unwind, constant64, fault, faulted, finished, out, out-if, Invocation, invocation,
+        load-fault, store-fault, copy-fault, fill-fault, global-get, global-set, little, load as
+            machine-load, loaded,
         store as model-store, bytes-of, memory-copy, memory-fill, memory-grow, memory-refuse,
             memory-size, pages, if-skipped, plain, stay, Label as ModelLabel, Run, Step, callee,
                 frame, halt, here, later, next,
@@ -297,6 +303,29 @@ execute-impl-Instance-a-invoke_with_budget-run-init known =
             matched well-typed exported at-function at-type arity entered in
         (C0, C0, 0, rw copied at start, halt, omega, rw callers-empty config))
 
+pub execute-impl-Instance-a-invoke_with_budget-returns-in_err-frame {𝓁} :
+    execute-impl-Instance-a-invoke_with_budget-returns-in_err-frame-goal {𝓁}
+execute-impl-Instance-a-invoke_with_budget-returns-in_err-frame known model matched valid
+    well-typed =
+    let fsome : known.export.result ≡ some known.in_ok-function.field-0 =
+      grind (known.ok_or-function.ensures.value, known.in_ok-function.is) in
+    let exported = known.export.ensures.value _ fsome in
+    let ssome : known.signature.result ≡ some known.in_ok-signature.field-0 =
+      grind (known.ok_or-signature.ensures.value, known.in_ok-signature.is) in
+    let (t, at-function, at-type) = rw ssome at known.signature.ensures.value in
+    let arity : length (map value-bits known.args.arguments.now)
+        ≡ length known.in_ok-signature.field-0.now.parameters =
+      rw (length-map known.args.arguments.now value-bits) (omega only (known.if-len-len.is,
+        known.len-2.ensures.value, known.len-3.ensures.value)) in
+    elim (rw known.in_err-frame.is at known.enter-frame.ensures.value) [
+      | inl invalid ↦ (λ trap. absurd (grind (rw invalid at trap)), λ budget. absurd (grind
+          (invalid,
+          budget)))
+      | inr (budget, body, found) ↦ (λ trap. absurd (grind (rw budget at trap)), λ _.
+          let (C0, start) = start-of matched well-typed exported at-function at-type arity found in
+          (C0, C0, start, halt))
+    ]
+
 pub index-inverse : {here tail : List ℕ} {op : Op} {byte index : ℕ}
     → Decoded here op tail → index-op byte index ≡ some op
     → (bytes : List ℕ) × (here ≡ byte ∷ bytes) × Unsigned 5 bytes index tail
@@ -501,6 +530,41 @@ load32 L w false le bound =
     let big : 2 ^ (8 * w) ≤ 2 ^ 32 = pow-le-pow_right {n = 2} (omega only) {j = 32} (omega only
         (le)) in
     mod-eq_of_lt (grind_qf (bound, big))
+
+pub length-bytes-of : (w n : ℕ) → length (bytes-of w n) ≡ w
+length-bytes-of zero _ = refl
+length-bytes-of (suc w) n = ap suc (length-bytes-of w (n / 256))
+
+pub store-fault-machine : {m : Model} {r offset address value : ℕ} {here tail stack ls : List ℕ}
+    {labels : List ModelLabel} {cs : List ModelFrame} {st : MachineStore} {ty : ValueType}
+    {width : ℕ}
+    → Decoded here (Store ty width offset) tail
+    → Access (length st.memory) (address + offset) width false
+    → Step m (active (frame r here (value ∷ address ∷ stack) ls labels) cs st) (faulted st)
+store-fault-machine (memory-decoded known (store large arg)) bad =
+    store-fault known large (memarg-of arg) bad
+store-fault-machine (plain-decoded {byte = byte} found) _ = absurd (no-plain {byte = byte} found
+    refl)
+store-fault-machine (index-decoded {byte = byte} {index = at} found _) _ =
+    absurd (no-index {byte = byte} {index = at} found refl)
+
+pub load-fault-machine : {m : Model} {r offset address : ℕ} {here tail stack ls : List ℕ}
+    {labels : List ModelLabel} {cs : List ModelFrame} {st : MachineStore} {ty : ValueType}
+    {width : ℕ} {signed : Bool}
+    → Decoded here (Load ty width signed offset) tail
+    → (8 < width) ⊎ Access (length st.memory) (address + offset) width false
+    → Step m (active (frame r here (address ∷ stack) ls labels) cs st) (faulted st)
+load-fault-machine (memory-decoded {byte = op} known (load small arg)) (inl big) =
+    let e : memory-exponent op ≤ 3 = grind (small, known) in
+    let le : 2 ^ memory-exponent op ≤ 8 =
+      grind_qf (pow-le-pow_right {n = 2} (omega only) {j = 3} e) in
+    absurd (omega only (big, le))
+load-fault-machine (memory-decoded known (load small arg)) (inr bad) =
+    load-fault known small (memarg-of arg) bad
+load-fault-machine (plain-decoded {byte = byte} found) _ = absurd (no-plain {byte = byte} found
+    refl)
+load-fault-machine (index-decoded {byte = byte} {index = at} found _) _ =
+    absurd (no-index {byte = byte} {index = at} found refl)
 
 pub load-machine : {m : Model} {r offset address : ℕ} {here tail stack ls : List ℕ}
     {labels : List ModelLabel} {cs : List ModelFrame} {st : MachineStore} {ty : ValueType}
@@ -3238,3 +3302,1225 @@ execute-impl-Instance-a-invoke_with_budget-run-preserved-12 known =
               (way.frame-labels-is ∙ lab1 ∙ labL ∙ labR ∙ lab0) (omega only (spent.0, spent.1,
                   before)))
     ]
+
+pub budget-stop : {runtime : Module} {model : Model} {name args : List ℕ} {st : MachineStore}
+    {spent n : ℕ} {f : execute-Frame} {callers : List execute-Frame}
+    {globals : List execute-Value} {bytes : List ℕ}
+    → Running runtime model name args st spent f callers globals bytes → spent ≤ n
+    → (C0 C : Config) × Start model name args st C0 × Run model n C0 C
+budget-stop (C0, C, k, start, run, low, _) bound =
+    (C0, C, start, run-mono run (omega only (low, bound)))
+
+pub fault-at : {runtime : Module} {model : Model} {name args : List ℕ} {st : MachineStore}
+    {spent n : ℕ} {f : execute-Frame} {callers : List execute-Frame}
+    {globals : List execute-Value} {bytes : List ℕ} {body : Body} {i : Instruction}
+    → Matches runtime model
+    → Running runtime model name args st spent f callers globals bytes
+    → get_elem? runtime.bodies f.function ≡ some body → get_elem? body.code f.pc ≡ some i
+    → ((r : ℕ) (at-here tail : List ℕ) (ml : List ModelLabel) (Fs : List ModelFrame)
+        → Decoded at-here i.op tail
+        → Step model
+            (active (frame r at-here (reverse (map value-bits f.stack)) (map value-bits f.locals)
+                ml)
+              Fs (store-of globals bytes))
+            (faulted (store-of globals bytes)))
+    → suc spent ≤ n
+    → (C0 : Config) × Start model name args st C0 × Run model n C0 (faulted (store-of globals
+        bytes))
+fault-at {callers = callers} {globals = globals} {bytes = bytes} matched
+    (C0, C, k, start, run, low, config) found got step bound =
+    let (r, at-here, tail, ml, Fs, decoded, c-is, _) =
+      stepped {callers = callers} {globals = globals} {bytes = bytes} matched config found got in
+    (C0, start, run-mono (run-snoc run (rw c-is (step r at-here tail ml Fs decoded)))
+      (omega only (low, bound)))
+
+pub no-callers : {runtime : Module} {model : Model} (Fs : List ModelFrame)
+    → CallersMatch runtime model [] Fs → Fs ≡ []
+no-callers [] _ = refl
+no-callers (_ ∷ _) bad = absurd bad
+
+pub finish-at : {runtime : Module} {model : Model} {name args : List ℕ} {st : MachineStore}
+    {spent n : ℕ} {f : execute-Frame} {globals : List execute-Value} {bytes : List ℕ}
+    {res : List ℕ}
+    → Running runtime model name args st spent f [] globals bytes
+    → ((F : ModelFrame) → FrameMatch runtime model f F
+        → Step model (active F [] (store-of globals bytes)) (finished res (store-of globals bytes)))
+    → suc spent ≤ n
+    → Invocation model name args n st res (store-of globals bytes)
+finish-at {runtime = runtime} {model = model} {n = n} {globals = globals} {bytes = bytes} {res =
+    res}
+    (C0, C, k, start, run, low, (F, Fs, fm, rest, c-is)) build bound =
+    let (i, s, c, exported, called, arity, C0-is) = start in
+    let none = no-callers {runtime = runtime} {model = model} Fs rest in
+    let whole : Run model n C0 (finished res (store-of globals bytes)) =
+      run-mono (run-snoc run (rw (c-is, none) (build F fm))) (omega only (low, bound)) in
+    invocation exported called arity (rw C0-is at whole)
+
+pub final-step : {model : Model} {F : ModelFrame} {r : ℕ} {h h' S1 S ls res : List ℕ}
+    {labels labels2 : List ModelLabel} {st : MachineStore}
+    → F ≡ frame r h S1 ls labels → h ≡ h' → labels ≡ labels2 → S1 ≡ S → take r S ≡ res
+    → Returning h' labels2
+    → Step model (active F [] st) (finished res st)
+final-step F-is h-is l-is S-is res-is ret = rw (F-is, h-is, l-is, S-is, ← res-is) (out ret)
+
+pub final-step-if : {model : Model} {F : ModelFrame} {r v : ℕ} {h bytes rest S1 S ls res : List ℕ}
+    {labels : List ModelLabel} {st : MachineStore}
+    → F ≡ frame r h S1 ls labels → h ≡ 13 ∷ bytes → S1 ≡ v ∷ S → take r S ≡ res
+    → Unsigned 5 bytes (length labels) rest → 0 < v
+    → Step model (active F [] st) (finished res st)
+final-step-if F-is h-is S-is res-is unsigned pos =
+    rw (F-is, h-is, S-is, ← res-is) (out-if unsigned pos)
+
+pub single-bits : (R : List execute-Value) → length R ≤ 1
+    → reverse (map value-bits R) ≡ option-bits (get_elem? R (length R - 1))
+single-bits [] _ = refl
+single-bits (_ ∷ []) _ = refl
+single-bits (_ ∷ _ ∷ _) bad = absurd (omega only (bad))
+
+pub stopped-of : {model : Model} {name args : List ℕ} {budget : ℕ} {st final : MachineStore}
+    (f : execute-Fault) → traps f ≡ false → (f ≡ Budget → ⊥) → Stopped model name args budget st
+        final f
+stopped-of _ quiet other = (λ t. absurd (grind (t, quiet)), λ b. absurd (other b))
+
+pub execute-impl-Instance-a-invoke_with_budget-returns {𝓁} :
+    execute-impl-Instance-a-invoke_with_budget-returns-goal {𝓁}
+execute-impl-Instance-a-invoke_with_budget-returns known model matched valid wt =
+    rw known.end-self (elim known.after-try-function-2.branch [
+      | inl way ↦ rw way.value-is (
+          let (_, before, running) = known.run.invariant in
+          (λ t. absurd (grind (t, known.ok_or-budget.ensures.value, way.in_err-budget.is)),
+            λ _. budget-stop {callers = known.run.callers} (running model matched valid wt)
+                (omega)))
+      | inr (inl way) ↦ rw way.value-is (stopped-of _ (grind (way.ok_or-code.ensures.value,
+          way.in_err-code.is)) (λ e. absurd (grind (e, way.ok_or-code.ensures.value,
+              way.in_err-code.is))))
+      | inr (inr (inl way)) ↦ rw way.value-is (stopped-of _ (grind
+          (way.ok_or-instruction.ensures.value, way.in_err-instruction.is)) (λ e. absurd (grind (e,
+              way.ok_or-instruction.ensures.value, way.in_err-instruction.is))))
+      | inr (inr (inr (inl way))) ↦ rw way.value-is (stopped-of _ (grind (way.ok_or.ensures.value,
+          way.in_err-ok_or.is)) (λ e. absurd (grind (e, way.ok_or.ensures.value,
+              way.in_err-ok_or.is))))
+      | inr (inr (inr (inr (inl way)))) ↦ rw way.value-is (stopped-of _ (grind
+          (way.ok_or-jump.ensures.value, way.in_err-jump.is)) (λ e. absurd (grind (e,
+              way.ok_or-jump.ensures.value, way.in_err-jump.is))))
+      | inr (inr (inr (inr (inr way)))) ↦
+          let (_, before, running) = known.run.invariant in
+          let bsome : known.checked_sub.result ≡ some way.in_ok-budget.field-0 =
+            grind (known.ok_or-budget.ensures.value, way.in_ok-budget.is) in
+          let spent = rw bsome at known.checked_sub.ensures.value in
+          let csome : way.code.result ≡ some way.in_ok-code.field-0 =
+            grind (way.ok_or-code.ensures.value, way.in_ok-code.is) in
+          let (body, found, code-is) = rw csome at way.code.ensures.value in
+          let isome : way.get.result ≡ some way.in_ok-instruction.field-0 =
+            grind (way.ok_or-instruction.ensures.value, way.in_ok-instruction.is) in
+          let got = rw code-is at (rw isome at way.get.ensures.value).1 in
+          let op = way.in_ok-instruction.field-0.now.op in
+          rw way.value-is (
+          elim way.after-try-budget-2.branch [
+            | inl w ↦ rw w.value-is (stopped-of _ (grind (w.pop32.ensures.value, w.in_err-pop32.is))
+                (λ e. absurd (grind (e, w.pop32.ensures.value, w.in_err-pop32.is))))
+            | inr (inl w) ↦ rw (w.value-is, way.self-globals-is, w.self-globals-is,
+              way.self-bytes-is, w.self-bytes-is) (
+              λ _. fault-at {callers = known.run.callers} {globals = known.run.self-globals}
+                  {bytes = known.run.self-bytes} matched (running model matched valid wt) found got
+                (λ r h t ml Fs dec. rw (plain-at (rw w.in-Unreachable.is at dec) refl)
+                  (fault unreachable))
+                (omega only (spent.0, spent.1, before)),
+              λ b. absurd (grind (b)))
+            | inr (inr (inl w)) ↦ rw w.value-is (stopped-of _ (grind (w.pop32-in-If.ensures.value,
+                w.in_err-pop32-2.is)) (λ e. absurd (grind (e, w.pop32-in-If.ensures.value,
+                    w.in_err-pop32-2.is))))
+            | inr (inr (inr (inl w))) ↦ rw w.value-is (stopped-of _ refl (λ e. absurd (grind (e))))
+            | inr (inr (inr (inr (inl w)))) ↦ rw w.value-is (stopped-of _ (grind
+                (w.ok_or-then-not-is_empty.ensures.value, w.in_err-ok_or-2.is)) (λ e. absurd (grind
+                    (e, w.ok_or-then-not-is_empty.ensures.value, w.in_err-ok_or-2.is))))
+            | inr (inr (inr (inr (inr (inl w))))) ↦ rw w.value-is (stopped-of _ refl (λ e. absurd
+                (grind (e))))
+            | inr (inr (inr (inr (inr (inr (inl w)))))) ↦ rw w.value-is (stopped-of _ (grind
+                (w.ok_or-callee.ensures.value, w.in_err-callee.is)) (λ e. absurd (grind (e,
+                    w.ok_or-callee.ensures.value, w.in_err-callee.is))))
+            | inr (inr (inr (inr (inr (inr (inr (inl w))))))) ↦ rw w.value-is (stopped-of _ (grind
+                (w.ok_or-start.ensures.value, w.in_err-start.is)) (λ e. absurd (grind (e,
+                    w.ok_or-start.ensures.value, w.in_err-start.is))))
+            | inr (inr (inr (inr (inr (inr (inr (inr (inl w)))))))) ↦ rw w.value-is (
+              elim (rw w.in_err-frame-2.is at w.enter-frame-in-Call.ensures.value) [
+                | inl invalid ↦ (λ t. absurd (grind (rw invalid at t)),
+                    λ b. absurd (grind (invalid, b)))
+                | inr (b, _, _) ↦ (λ t. absurd (grind (rw b at t)),
+                    λ _. budget-stop {callers = known.run.callers} (running model matched valid wt)
+                        (omega))
+              ])
+            | inr (inr (inr (inr (inr (inr (inr (inr (inr (inl w))))))))) ↦ rw w.value-is
+                (stopped-of _ (grind (w.ok_or-in-Drop.ensures.value, w.in_err-ok_or-3.is)) (λ e.
+                    absurd (grind (e, w.ok_or-in-Drop.ensures.value, w.in_err-ok_or-3.is))))
+            | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl w)))))))))) ↦ rw w.value-is
+                (stopped-of _ (grind (w.pop32-condition.ensures.value, w.in_err-condition.is)) (λ e.
+                    absurd (grind (e, w.pop32-condition.ensures.value, w.in_err-condition.is))))
+            | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl w))))))))))) ↦ rw
+                w.value-is (stopped-of _ (grind (w.ok_or-right.ensures.value, w.in_err-right.is)) (λ
+                    e. absurd (grind (e, w.ok_or-right.ensures.value, w.in_err-right.is))))
+            | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl w)))))))))))) ↦ rw
+                w.value-is (stopped-of _ (grind (w.ok_or-left.ensures.value, w.in_err-left.is)) (λ
+                    e. absurd (grind (e, w.ok_or-left.ensures.value, w.in_err-left.is))))
+            | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl w))))))))))))) ↦
+                rw w.value-is (stopped-of _ (grind (w.push-in-Select.ensures.value,
+                    w.in_err-push.is)) (λ e. absurd (grind (e, w.push-in-Select.ensures.value,
+                        w.in_err-push.is))))
+            | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl
+                w)))))))))))))) ↦ rw w.value-is (stopped-of _ (grind (w.ok_or-value.ensures.value,
+                    w.in_err-value.is)) (λ e. absurd (grind (e, w.ok_or-value.ensures.value,
+                        w.in_err-value.is))))
+            | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl
+                w))))))))))))))) ↦ rw w.value-is (stopped-of _ (grind
+                    (w.push-in-LocalGet.ensures.value, w.in_err-push-2.is)) (λ e. absurd (grind (e,
+                        w.push-in-LocalGet.ensures.value, w.in_err-push-2.is))))
+            | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl
+                w)))))))))))))))) ↦ rw w.value-is (stopped-of _ (grind
+                    (w.ok_or-value-in-LocalSet.ensures.value, w.in_err-value-2.is)) (λ e. absurd
+                        (grind (e, w.ok_or-value-in-LocalSet.ensures.value, w.in_err-value-2.is))))
+            | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                (inl w))))))))))))))))) ↦ rw w.value-is (stopped-of _ (grind
+                    (w.ok_or-in-LocalSet.ensures.value, w.in_err-ok_or-4.is)) (λ e. absurd (grind
+                        (e, w.ok_or-in-LocalSet.ensures.value, w.in_err-ok_or-4.is))))
+            | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                (inr (inl w)))))))))))))))))) ↦ rw w.value-is (stopped-of _ (grind
+                    (w.ok_or-value-in-LocalTee.ensures.value, w.in_err-value-3.is)) (λ e. absurd
+                        (grind (e, w.ok_or-value-in-LocalTee.ensures.value, w.in_err-value-3.is))))
+            | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                (inr (inr (inl w))))))))))))))))))) ↦ rw w.value-is (stopped-of _ (grind
+                    (w.ok_or-in-LocalTee.ensures.value, w.in_err-ok_or-5.is)) (λ e. absurd (grind
+                        (e, w.ok_or-in-LocalTee.ensures.value, w.in_err-ok_or-5.is))))
+            | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                (inr (inr (inr (inl w)))))))))))))))))))) ↦ rw w.value-is (stopped-of _ (grind
+                    (w.push-in-LocalTee.ensures.value, w.in_err-push-3.is)) (λ e. absurd (grind (e,
+                        w.push-in-LocalTee.ensures.value, w.in_err-push-3.is))))
+            | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                (inr (inr (inr (inr (inl w))))))))))))))))))))) ↦ rw w.value-is (stopped-of _ (grind
+                    (w.ok_or-in-GlobalGet.ensures.value, w.in_err-ok_or-6.is)) (λ e. absurd (grind
+                        (e, w.ok_or-in-GlobalGet.ensures.value, w.in_err-ok_or-6.is))))
+            | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                (inr (inr (inr (inr (inr (inl w)))))))))))))))))))))) ↦ rw w.value-is (stopped-of _
+                    (grind (w.push-in-GlobalGet.ensures.value, w.in_err-push-4.is)) (λ e. absurd
+                        (grind (e, w.push-in-GlobalGet.ensures.value, w.in_err-push-4.is))))
+            | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                (inr (inr (inr (inr (inr (inr (inl w))))))))))))))))))))))) ↦ rw w.value-is
+                    (stopped-of _ (grind (w.ok_or-ok_or.ensures.value, w.in_err-ok_or-7.is)) (λ e.
+                        absurd (grind (e, w.ok_or-ok_or.ensures.value, w.in_err-ok_or-7.is))))
+            | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                (inr (inr (inr (inr (inr (inr (inr (inl w)))))))))))))))))))))))) ↦ rw w.value-is
+                    (stopped-of _ (grind (w.ok_or-in-GlobalSet.ensures.value, w.in_err-ok_or-8.is))
+                        (λ e. absurd (grind (e, w.ok_or-in-GlobalSet.ensures.value,
+                            w.in_err-ok_or-8.is))))
+            | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                (inr (inr (inr (inr (inr (inr (inr (inr (inl w))))))))))))))))))))))))) ↦ rw
+                    w.value-is (stopped-of _ (grind (w.pop32-in-Load.ensures.value,
+                        w.in_err-pop32-3.is)) (λ e. absurd (grind (e, w.pop32-in-Load.ensures.value,
+                            w.in_err-pop32-3.is))))
+            | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl w)))))))))))))))))))))))))) ↦ (
+              let fields : ((d : ℕ) → op ≡ BrIf d → ⊥)
+                → (w.not-then.frame-function ≡ known.run.frame.function)
+                  × (w.not-then.frame-pc ≡ known.run.frame.pc + 1)
+                  × (w.not-then.frame-locals ≡ known.run.frame.locals)
+                  × (w.not-then.frame-stack ≡ known.run.frame.stack)
+                  × (w.not-then.frame-labels ≡ known.run.frame.labels) = λ plain.
+              elim w.not-then.branch [
+                | inl u ↦ (u.frame-function-is, u.frame-pc-is, u.frame-locals-is,
+                    u.frame-stack-is, u.frame-labels-is)
+                | inr u ↦ elim way.matches!match-op.branch [
+                    | inl brif ↦ absurd (plain _ brif.matches!in-BrIf.is)
+                    | inr other ↦ absurd (grind (other.value-is, u.matches!if.is))
+                  ]
+              ] in
+              let (fn0, pc0, loc0, st0, lab0) = fields (λ d e. absurd (grind (e, w.in-Load.is))) in
+              let p = w.borrow-pop32-in-Load.new in
+              let a = w.in_ok-pop32-3.field-0 in
+              let (stp, fnp, pcp, locp, labp) = rw w.in_ok-pop32-3.is at
+                  w.pop32-in-Load.ensures.value in
+              let src : reverse (map value-bits known.run.frame.stack) ≡ a ∷ reverse (map value-bits
+                  p.stack) =
+                rw (← st0, stp, map-append value-bits p.stack _)
+                  (reverse-append (map value-bits p.stack) [ value-bits (I32 a) ]) in
+              let lnone : w.load.result ≡ none =
+                grind (w.ok_or-bits.ensures.value, w.in_err-bits.is) in
+              let bytes-is : w.deref-in-Load.result.now ≡ known.run.self-bytes =
+                w.deref-in-Load.ensures.value in
+              let missing = rw (bytes-is, w.address.is) at (rw lnone at w.load.ensures.value) in
+              rw (w.value-is, way.self-globals-is, w.self-globals-is, way.self-bytes-is,
+                  w.self-bytes-is) (
+                λ _. fault-at {callers = known.run.callers} {globals = known.run.self-globals}
+                  {bytes = known.run.self-bytes} matched (running model matched valid wt) found got
+                  (λ r h t ml Fs dec. rw src (load-fault-machine (rw w.in-Load.is at dec) missing))
+                  (omega only (spent.0, spent.1, before)),
+                λ b. absurd (grind (b, w.in_err-bits.is, w.ok_or-bits.ensures.value))))
+            | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl
+                    w))))))))))))))))))))))))))) ↦ rw w.value-is (stopped-of _ refl (λ e. absurd
+                        (grind (e))))
+            | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl
+                    w)))))))))))))))))))))))))))) ↦ rw w.value-is (stopped-of _ (grind
+                        (w.push-in-Load.ensures.value, w.in_err-push-5.is)) (λ e. absurd (grind (e,
+                            w.push-in-Load.ensures.value, w.in_err-push-5.is))))
+            | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl
+                    w))))))))))))))))))))))))))))) ↦ rw w.value-is (stopped-of _ (grind
+                        (w.pop32-in-I32.ensures.value, w.in_err-pop32-4.is)) (λ e. absurd (grind (e,
+                            w.pop32-in-I32.ensures.value, w.in_err-pop32-4.is))))
+            | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl
+                    w)))))))))))))))))))))))))))))) ↦ rw w.value-is (stopped-of _ (grind
+                        (w.pop64-bits.ensures.value, w.in_err-bits-2.is)) (λ e. absurd (grind (e,
+                            w.pop64-bits.ensures.value, w.in_err-bits-2.is))))
+            | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl
+                    w))))))))))))))))))))))))))))))) ↦ rw w.value-is (stopped-of _ refl (λ e. absurd
+                        (grind (e))))
+            | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl
+                    w)))))))))))))))))))))))))))))))) ↦ rw w.value-is (stopped-of _ (grind
+                        (w.pop32-in-Store.ensures.value, w.in_err-pop32-5.is)) (λ e. absurd (grind
+                            (e, w.pop32-in-Store.ensures.value, w.in_err-pop32-5.is))))
+            | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl
+                    w))))))))))))))))))))))))))))))))) ↦ rw w.value-is (stopped-of _ (grind
+                        (w.ok_or-source.ensures.value, w.in_err-source.is)) (λ e. absurd (grind (e,
+                            w.ok_or-source.ensures.value, w.in_err-source.is))))
+            | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                    (inl w)))))))))))))))))))))))))))))))))) ↦ (
+              let fields : ((d : ℕ) → op ≡ BrIf d → ⊥)
+                → (w.not-then.frame-function ≡ known.run.frame.function)
+                  × (w.not-then.frame-pc ≡ known.run.frame.pc + 1)
+                  × (w.not-then.frame-locals ≡ known.run.frame.locals)
+                  × (w.not-then.frame-stack ≡ known.run.frame.stack)
+                  × (w.not-then.frame-labels ≡ known.run.frame.labels) = λ plain.
+              elim w.not-then.branch [
+                | inl u ↦ (u.frame-function-is, u.frame-pc-is, u.frame-locals-is,
+                    u.frame-stack-is, u.frame-labels-is)
+                | inr u ↦ elim way.matches!match-op.branch [
+                    | inl brif ↦ absurd (plain _ brif.matches!in-BrIf.is)
+                    | inr other ↦ absurd (grind (other.value-is, u.matches!if.is))
+                  ]
+              ] in
+              let (fn0, pc0, loc0, st0, lab0) = fields (λ d e. absurd (grind (e, w.in-Store.is))) in
+              let mt = w.match-ty-in-Store in
+              let g = w.borrow-pop32-in-Store.new in
+              let mid : (v : execute-Value) × (value-bits v ≡ mt.bits)
+                  × (w.not-then.frame-stack ≡ mt.frame-stack ++ [ v ])
+                  × (mt.frame-function ≡ w.not-then.frame-function) × (mt.frame-pc ≡
+                      w.not-then.frame-pc)
+                  × (mt.frame-locals ≡ w.not-then.frame-locals)
+                  × (mt.frame-labels ≡ w.not-then.frame-labels) =
+                elim mt.branch [
+                  | inl u ↦
+                    let (s, f, p, l, b) = rw u.in_ok-pop32-4.is at u.pop32-in-I32.ensures.value in
+                    (I32 u.in_ok-pop32-4.field-0, sym (u.bits-is ∙ u.bits.is), rw u.frame-stack-is
+                        s,
+                      rw u.frame-function-is f, rw u.frame-pc-is p, rw u.frame-locals-is l,
+                      rw u.frame-labels-is b)
+                  | inr u ↦
+                    let (s, f, p, l, b) = rw u.in_ok-bits-2.is at u.pop64-bits.ensures.value in
+                    (I64 u.in_ok-bits-2.field-0, sym u.bits-is, rw u.frame-stack-is s,
+                      rw u.frame-function-is f, rw u.frame-pc-is p, rw u.frame-locals-is l,
+                      rw u.frame-labels-is b)
+                ] in
+              let (v, v-is, st1, fn1, pc1, loc1, lab1) = mid in
+              let a = w.in_ok-pop32-5.field-0 in
+              let (st2, fn2, pc2, loc2, lab2) = rw w.in_ok-pop32-5.is at
+                  w.pop32-in-Store.ensures.value in
+              let src : reverse (map value-bits known.run.frame.stack)
+                  ≡ mt.bits ∷ a ∷ reverse (map value-bits g.stack) =
+                rw (← st0, st1, map-append value-bits mt.frame-stack _, st2, map-append value-bits
+                    g.stack _,
+                    ← v-is)
+                  (reverse-append (map value-bits g.stack ++ map value-bits [ I32 a ]) [ _ ]
+                    ∙ ap (λ zs. value-bits v ∷ zs) (reverse-append (map value-bits g.stack) [ _ ]))
+                        in
+              let loc-is : g.locals ≡ known.run.frame.locals = loc2 ∙ loc1 ∙ loc0 in
+              let ssome : w.split_at_checked.result ≡ some w.in_ok-source.field-0 =
+                grind (w.ok_or-source.ensures.value, w.in_ok-source.is) in
+              let (wide, (part, _)) = rw ssome at w.split_at_checked.ensures.value in
+              let data-is = w.to_le_bytes-data.ensures.value in
+              let narrow : w.in-Store.width ≤ 8 = omega only (rw data-is at wide) in
+              let source-is : w.in_ok-source.field-0.0.now ≡ bytes-of w.in-Store.width mt.bits =
+                rw data-is at part ∙ take-little w.in-Store.width 8 mt.bits narrow in
+              let before-is = w.deref_mut-in-Store.ensures.before in
+              let after-is = w.deref_mut-in-Store.ensures.after in
+              let (bad, same) = rw (w.if-not-store.is, w.address.is, source-is, before-is, after-is)
+                  at
+                w.store.ensures.value in
+              rw (w.value-is, way.self-globals-is, w.self-globals-is, way.self-bytes-is,
+                  w.self-bytes-is, same) (
+                λ _. fault-at {callers = known.run.callers} {globals = known.run.self-globals}
+                  {bytes = known.run.self-bytes} matched (running model matched valid wt) found got
+                  (λ r h t ml Fs dec. rw src (store-fault-machine (rw w.in-Store.is at dec)
+                    (rw (length-bytes-of w.in-Store.width mt.bits) at bad)))
+                  (omega only (spent.0, spent.1, before)),
+                λ b. absurd (grind (b))))
+            | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                    (inr (inl w))))))))))))))))))))))))))))))))))) ↦ rw w.value-is (stopped-of _
+                        (grind (w.ok_or-in-MemorySize.ensures.value, w.in_err-ok_or-9.is)) (λ e.
+                            absurd (grind (e, w.ok_or-in-MemorySize.ensures.value,
+                                w.in_err-ok_or-9.is))))
+            | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                    (inr (inr (inl w)))))))))))))))))))))))))))))))))))) ↦ rw w.value-is (stopped-of
+                        _ (grind (w.push-in-MemorySize.ensures.value, w.in_err-push-6.is)) (λ e.
+                            absurd (grind (e, w.push-in-MemorySize.ensures.value,
+                                w.in_err-push-6.is))))
+            | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                    (inr (inr (inr (inl w))))))))))))))))))))))))))))))))))))) ↦ rw w.value-is
+                        (stopped-of _ (grind (w.pop32-delta.ensures.value, w.in_err-delta.is)) (λ e.
+                            absurd (grind (e, w.pop32-delta.ensures.value, w.in_err-delta.is))))
+            | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                    (inr (inr (inr (inr (inl w)))))))))))))))))))))))))))))))))))))) ↦ rw w.value-is
+                        (stopped-of _ (grind (w.ok_or-limits.ensures.value, w.in_err-limits.is)) (λ
+                            e. absurd (grind (e, w.ok_or-limits.ensures.value,
+                                w.in_err-limits.is))))
+            | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                    (inr (inr (inr (inr (inr (inl w))))))))))))))))))))))))))))))))))))))) ↦ rw
+                        w.value-is (
+              elim (rw w.in_err-previous.is at w.grow-previous.ensures.value) [
+                | inl invalid ↦ (λ tr. absurd (grind (rw invalid at tr)),
+                    λ b. absurd (grind (invalid, b)))
+                | inr b ↦ (λ tr. absurd (grind (rw b at tr)),
+                    λ _. budget-stop {callers = known.run.callers} (running model matched valid wt)
+                        (omega))
+              ])
+            | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                    (inr (inr (inr (inr (inr (inr (inl w)))))))))))))))))))))))))))))))))))))))) ↦
+                        rw w.value-is (stopped-of _ (grind (w.push-in-MemoryGrow.ensures.value,
+                            w.in_err-push-7.is)) (λ e. absurd (grind (e,
+                                w.push-in-MemoryGrow.ensures.value, w.in_err-push-7.is))))
+            | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                    (inr (inr (inr (inr (inr (inr (inr (inl
+                        w))))))))))))))))))))))))))))))))))))))))) ↦ rw w.value-is (stopped-of _
+                            (grind (w.pop32-in-MemoryCopy.ensures.value, w.in_err-pop32-6.is)) (λ e.
+                                absurd (grind (e, w.pop32-in-MemoryCopy.ensures.value,
+                                    w.in_err-pop32-6.is))))
+            | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                    (inr (inr (inr (inr (inr (inr (inr (inr (inl
+                        w)))))))))))))))))))))))))))))))))))))))))) ↦ rw w.value-is (stopped-of _
+                            (grind (w.pop32-source.ensures.value, w.in_err-source-2.is)) (λ e.
+                                absurd (grind (e, w.pop32-source.ensures.value,
+                                    w.in_err-source-2.is))))
+            | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                    (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl
+                        w))))))))))))))))))))))))))))))))))))))))))) ↦ rw w.value-is (stopped-of _
+                            (grind (w.pop32-in-MemoryCopy-2.ensures.value, w.in_err-pop32-7.is)) (λ
+                                e. absurd (grind (e, w.pop32-in-MemoryCopy-2.ensures.value,
+                                    w.in_err-pop32-7.is))))
+            | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                    (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl
+                        w)))))))))))))))))))))))))))))))))))))))))))) ↦ (
+              let fields : ((d : ℕ) → op ≡ BrIf d → ⊥)
+                → (w.not-then.frame-function ≡ known.run.frame.function)
+                  × (w.not-then.frame-pc ≡ known.run.frame.pc + 1)
+                  × (w.not-then.frame-locals ≡ known.run.frame.locals)
+                  × (w.not-then.frame-stack ≡ known.run.frame.stack)
+                  × (w.not-then.frame-labels ≡ known.run.frame.labels) = λ plain.
+              elim w.not-then.branch [
+                | inl u ↦ (u.frame-function-is, u.frame-pc-is, u.frame-locals-is,
+                    u.frame-stack-is, u.frame-labels-is)
+                | inr u ↦ elim way.matches!match-op.branch [
+                    | inl brif ↦ absurd (plain _ brif.matches!in-BrIf.is)
+                    | inr other ↦ absurd (grind (other.value-is, u.matches!if.is))
+                  ]
+              ] in
+              let (fn0, pc0, loc0, st0, lab0) = fields (λ d e. absurd (grind (e,
+                  w.in-MemoryCopy.is))) in
+              let p1 = w.borrow-pop32-in-MemoryCopy.new in
+              let p2 = w.borrow-pop32-in-MemoryCopy-2.new in
+              let g = w.borrow-pop32-in-MemoryCopy-3.new in
+              let n = w.in_ok-pop32-6.field-0 in
+              let s = w.in_ok-source-2.field-0 in
+              let t = w.in_ok-pop32-7.field-0 in
+              let (st1, fn1, pc1, loc1, lab1) = rw w.in_ok-pop32-6.is at
+                  w.pop32-in-MemoryCopy.ensures.value in
+              let (st2, fn2, pc2, loc2, lab2) = rw w.in_ok-source-2.is at
+                  w.pop32-source.ensures.value
+                  in
+              let (st3, fn3, pc3, loc3, lab3) = rw w.in_ok-pop32-7.is at
+                  w.pop32-in-MemoryCopy-2.ensures.value in
+              let src : reverse (map value-bits known.run.frame.stack)
+                  ≡ n ∷ s ∷ t ∷ reverse (map value-bits g.stack) =
+                rw (← st0, st1, map-append value-bits p1.stack _, st2, map-append value-bits
+                    p2.stack _, st3,
+                    map-append value-bits g.stack _)
+                  (reverse-append ((map value-bits g.stack ++ map value-bits [ I32 t ])
+                      ++ map value-bits [ I32 s ]) [ _ ]
+                    ∙ ap (λ zs. n ∷ zs) (reverse-append (map value-bits g.stack ++ map value-bits [
+                        I32 t ]) [
+                        _ ]
+                    ∙ ap (λ zs. s ∷ zs) (reverse-append (map value-bits g.stack) [ _ ]))) in
+              let loc-is : g.locals ≡ known.run.frame.locals = loc3 ∙ loc2 ∙ loc1 ∙ loc0 in
+              let before-is = w.deref_mut-in-MemoryCopy.ensures.before in
+              let after-is = w.deref_mut-in-MemoryCopy.ensures.after in
+              rw w.value-is (
+              elim (rw (w.in_err-copy.is, w.target-2.is, w.length.is, before-is, after-is) at
+                  w.copy.ensures.value) [
+                | inl (f-is, same, bad) ↦ rw (way.self-globals-is, w.self-globals-is,
+                    way.self-bytes-is, w.self-bytes-is, same) (
+                    λ _. fault-at {callers = known.run.callers} {globals = known.run.self-globals}
+                  {bytes = known.run.self-bytes} matched (running model matched valid wt) found got
+                      (λ r h t' ml Fs dec.
+                        let (_, _, _, h-is, u, v, x) = copy-inverse (rw w.in-MemoryCopy.is at dec)
+                            refl in
+                        rw (h-is, src) (copy-fault u v x bad))
+                      (omega only (spent.0, spent.1, before)),
+                    λ b. absurd (grind (b, f-is)))
+                | inr b ↦ (λ tr. absurd (grind (rw b at tr)),
+                    λ _. budget-stop {callers = known.run.callers} (running model matched valid wt)
+                        (omega))
+              ]))
+            | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                    (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl
+                        w))))))))))))))))))))))))))))))))))))))))))))) ↦ rw w.value-is (stopped-of _
+                            (grind (w.pop32-in-MemoryFill.ensures.value, w.in_err-pop32-8.is)) (λ e.
+                                absurd (grind (e, w.pop32-in-MemoryFill.ensures.value,
+                                    w.in_err-pop32-8.is))))
+            | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                    (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl
+                        w)))))))))))))))))))))))))))))))))))))))))))))) ↦ rw w.value-is (stopped-of
+                            _ (grind (w.pop32-byte.ensures.value, w.in_err-byte.is)) (λ e. absurd
+                                (grind (e, w.pop32-byte.ensures.value, w.in_err-byte.is))))
+            | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                    (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl
+                        w))))))))))))))))))))))))))))))))))))))))))))))) ↦ rw w.value-is (stopped-of
+                            _ (grind (w.pop32-in-MemoryFill-2.ensures.value, w.in_err-pop32-9.is))
+                                (λ e. absurd (grind (e, w.pop32-in-MemoryFill-2.ensures.value,
+                                    w.in_err-pop32-9.is))))
+            | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                    (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl
+                        w)))))))))))))))))))))))))))))))))))))))))))))))) ↦ (
+              let fields : ((d : ℕ) → op ≡ BrIf d → ⊥)
+                → (w.not-then.frame-function ≡ known.run.frame.function)
+                  × (w.not-then.frame-pc ≡ known.run.frame.pc + 1)
+                  × (w.not-then.frame-locals ≡ known.run.frame.locals)
+                  × (w.not-then.frame-stack ≡ known.run.frame.stack)
+                  × (w.not-then.frame-labels ≡ known.run.frame.labels) = λ plain.
+              elim w.not-then.branch [
+                | inl u ↦ (u.frame-function-is, u.frame-pc-is, u.frame-locals-is,
+                    u.frame-stack-is, u.frame-labels-is)
+                | inr u ↦ elim way.matches!match-op.branch [
+                    | inl brif ↦ absurd (plain _ brif.matches!in-BrIf.is)
+                    | inr other ↦ absurd (grind (other.value-is, u.matches!if.is))
+                  ]
+              ] in
+              let (fn0, pc0, loc0, st0, lab0) = fields (λ d e. absurd (grind (e,
+                  w.in-MemoryFill.is))) in
+              let p1 = w.borrow-pop32-in-MemoryFill.new in
+              let p2 = w.borrow-pop32-in-MemoryFill-2.new in
+              let g = w.borrow-pop32-in-MemoryFill-3.new in
+              let n = w.in_ok-pop32-8.field-0 in
+              let s = w.in_ok-byte.field-0 in
+              let t = w.in_ok-pop32-9.field-0 in
+              let (st1, fn1, pc1, loc1, lab1) = rw w.in_ok-pop32-8.is at
+                  w.pop32-in-MemoryFill.ensures.value in
+              let (st2, fn2, pc2, loc2, lab2) = rw w.in_ok-byte.is at w.pop32-byte.ensures.value in
+              let (st3, fn3, pc3, loc3, lab3) = rw w.in_ok-pop32-9.is at
+                  w.pop32-in-MemoryFill-2.ensures.value in
+              let src : reverse (map value-bits known.run.frame.stack)
+                  ≡ n ∷ s ∷ t ∷ reverse (map value-bits g.stack) =
+                rw (← st0, st1, map-append value-bits p1.stack _, st2, map-append value-bits
+                    p2.stack _, st3,
+                    map-append value-bits g.stack _)
+                  (reverse-append ((map value-bits g.stack ++ map value-bits [ I32 t ])
+                      ++ map value-bits [ I32 s ]) [ _ ]
+                    ∙ ap (λ zs. n ∷ zs) (reverse-append (map value-bits g.stack ++ map value-bits [
+                        I32 t ]) [
+                        _ ]
+                    ∙ ap (λ zs. s ∷ zs) (reverse-append (map value-bits g.stack) [ _ ]))) in
+              let loc-is : g.locals ≡ known.run.frame.locals = loc3 ∙ loc2 ∙ loc1 ∙ loc0 in
+              let before-is = w.deref_mut-in-MemoryFill.ensures.before in
+              let after-is = w.deref_mut-in-MemoryFill.ensures.after in
+              rw w.value-is (
+              elim (rw (w.in_err-fill.is, w.target-2.is, w.length.is, before-is, after-is) at
+                  w.fill.ensures.value) [
+                | inl (f-is, same, bad) ↦ rw (way.self-globals-is, w.self-globals-is,
+                    way.self-bytes-is, w.self-bytes-is, same) (
+                    λ _. fault-at {callers = known.run.callers} {globals = known.run.self-globals}
+                  {bytes = known.run.self-bytes} matched (running model matched valid wt) found got
+                      (λ r h t' ml Fs dec.
+                        let (_, _, h-is, u, v) = fill-inverse (rw w.in-MemoryFill.is at dec) refl in
+                        rw (h-is, src) (fill-fault u v bad))
+                      (omega only (spent.0, spent.1, before)),
+                    λ b. absurd (grind (b, f-is)))
+                | inr b ↦ (λ tr. absurd (grind (rw b at tr)),
+                    λ _. budget-stop {callers = known.run.callers} (running model matched valid wt)
+                        (omega))
+              ]))
+            | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                    (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl
+                        w))))))))))))))))))))))))))))))))))))))))))))))))) ↦ rw w.value-is
+                            (stopped-of _ (grind (w.push-in-I32Const.ensures.value,
+                                w.in_err-push-8.is)) (λ e. absurd (grind (e,
+                                    w.push-in-I32Const.ensures.value, w.in_err-push-8.is))))
+            | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                    (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                        (inl w)))))))))))))))))))))))))))))))))))))))))))))))))) ↦ rw w.value-is
+                            (stopped-of _ (grind (w.push-in-I64Const.ensures.value,
+                                w.in_err-push-9.is)) (λ e. absurd (grind (e,
+                                    w.push-in-I64Const.ensures.value, w.in_err-push-9.is))))
+            | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                    (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                        (inr (inl w))))))))))))))))))))))))))))))))))))))))))))))))))) ↦ rw
+                            w.value-is (stopped-of _ (grind
+                                (w.pop32-in-F32ConvertI32S.ensures.value, w.in_err-pop32-10.is)) (λ
+                                    e. absurd (grind (e, w.pop32-in-F32ConvertI32S.ensures.value,
+                                        w.in_err-pop32-10.is))))
+            | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                    (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                        (inr (inr (inl w)))))))))))))))))))))))))))))))))))))))))))))))))))) ↦ rw
+                            w.value-is (stopped-of _ (grind (w.push-in-F32ConvertI32S.ensures.value,
+                                w.in_err-push-10.is)) (λ e. absurd (grind (e,
+                                    w.push-in-F32ConvertI32S.ensures.value, w.in_err-push-10.is))))
+            | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                    (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                        (inr (inr (inr (inl w))))))))))))))))))))))))))))))))))))))))))))))))))))) ↦
+                            rw w.value-is (stopped-of _ refl (λ e. absurd (grind (e))))
+            | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                    (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                        (inr (inr (inr (inr (inl
+                            w)))))))))))))))))))))))))))))))))))))))))))))))))))))) ↦ rw w.value-is
+                                (stopped-of _ (grind (w.push-in-I32ReinterpretF32.ensures.value,
+                                    w.in_err-push-11.is)) (λ e. absurd (grind (e,
+                                        w.push-in-I32ReinterpretF32.ensures.value,
+                                            w.in_err-push-11.is))))
+            | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                    (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                        (inr (inr (inr (inr (inr (inl
+                            w))))))))))))))))))))))))))))))))))))))))))))))))))))))) ↦ rw w.value-is
+                                (stopped-of _ (grind (w.ok_or-2.ensures.value,
+                                    w.in_err-ok_or-10.is)) (λ e. absurd (grind (e,
+                                        w.ok_or-2.ensures.value, w.in_err-ok_or-10.is))))
+            | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                    (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                        (inr (inr (inr (inr (inr (inr (inl
+                            w)))))))))))))))))))))))))))))))))))))))))))))))))))))))) ↦ rw
+                                w.value-is (stopped-of _ (grind (w.ok_or-signature-2.ensures.value,
+                                    w.in_err-signature-2.is)) (λ e. absurd (grind (e,
+                                        w.ok_or-signature-2.ensures.value,
+                                            w.in_err-signature-2.is))))
+            | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                    (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                        (inr (inr (inr (inr (inr (inr (inr (inl
+                            w))))))))))))))))))))))))))))))))))))))))))))))))))))))))) ↦ rw
+                                w.value-is (stopped-of _ (grind (w.ok_or-start-2.ensures.value,
+                                    w.in_err-start-2.is)) (λ e. absurd (grind (e,
+                                        w.ok_or-start-2.ensures.value, w.in_err-start-2.is))))
+            | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                    (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                        (inr (inr (inr (inr (inr (inr (inr (inr (inl
+                            w)))))))))))))))))))))))))))))))))))))))))))))))))))))))))) ↦ rw
+                                w.value-is (stopped-of _ refl (λ e. absurd (grind (e))))
+            | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                    (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                        (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl
+                            w))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) ↦ (
+              let fields : ((d : ℕ) → op ≡ BrIf d → ⊥)
+                → (w.not-then.frame-function ≡ known.run.frame.function)
+                  × (w.not-then.frame-pc ≡ known.run.frame.pc + 1)
+                  × (w.not-then.frame-locals ≡ known.run.frame.locals)
+                  × (w.not-then.frame-stack ≡ known.run.frame.stack)
+                  × (w.not-then.frame-labels ≡ known.run.frame.labels) = λ plain.
+              elim w.not-then.branch [
+                | inl u ↦ (u.frame-function-is, u.frame-pc-is, u.frame-locals-is,
+                    u.frame-stack-is, u.frame-labels-is)
+                | inr u ↦ elim way.matches!match-op.branch [
+                    | inl brif ↦ absurd (plain _ brif.matches!in-BrIf.is)
+                    | inr other ↦ absurd (grind (other.value-is, u.matches!if.is))
+                  ]
+              ] in
+              let brif-true : (d : ℕ) → op ≡ BrIf d → way.matches!match-op.value ≡ true = λ d e.
+                elim way.matches!match-op.branch [
+                  | inl m ↦ m.value-is
+                  | inr m ↦ absurd (
+                    elim (rw e at m.matches!in_default.is) [ | inl x ↦ grind (x.is) | inr x ↦
+                    elim x [ | inl x ↦ grind (x.is) | inr x ↦
+                    elim x [ | inl x ↦ grind (x.is) | inr x ↦
+                    elim x [ | inl x ↦ grind (x.is) | inr x ↦
+                    elim x [ | inl x ↦ grind (x.is) | inr x ↦
+                    elim x [ | inl x ↦ grind (x.is) | inr x ↦
+                    elim x [ | inl x ↦ grind (x.is) | inr x ↦
+                    elim x [ | inl x ↦ grind (x.is) | inr x ↦
+                    elim x [ | inl x ↦ grind (x.is) | inr x ↦
+                    elim x [ | inl x ↦ grind (x.is) | inr x ↦
+                    elim x [ | inl x ↦ grind (x.is) | inr x ↦
+                    elim x [ | inl x ↦ grind (x.is) | inr x ↦
+                    elim x [ | inl x ↦ grind (x.is) | inr x ↦
+                    elim x [ | inl x ↦ grind (x.is) | inr x ↦
+                    elim x [ | inl x ↦ grind (x.is) | inr x ↦
+                    elim x [ | inl x ↦ grind (x.is) | inr x ↦
+                    elim x [ | inl x ↦ grind (x.is) | inr x ↦
+                    elim x [ | inl x ↦ grind (x.is) | inr x ↦
+                    elim x [ | inl x ↦ grind (x.is) | inr x ↦
+                    elim x [ | inl x ↦ grind (x.is) | inr x ↦
+                    elim x [ | inl x ↦ grind (x.is) | inr x ↦
+                    elim x [ | inl x ↦ grind (x.is) | inr x ↦
+                    elim x [ | inl x ↦ grind (x.is) | inr x ↦
+                    elim x [ | inl x ↦ grind (x.is) | inr x ↦
+                    elim x [ | inl x ↦ grind (x.is) | inr x ↦
+                    elim x [ | inl x ↦ grind (x.is) | inr x ↦
+                    elim x [ | inl x ↦ grind (x.is) | inr x ↦
+                    elim x [ | inl x ↦ grind (x.is) | inr x ↦
+                    elim x [ | inl x ↦ grind (x.is) | inr x ↦
+                    elim x [ | inl x ↦ grind (x.is) | inr x ↦
+                    elim x [ | inl x ↦ grind (x.is) | inr x ↦
+                    elim x [ | inl x ↦ grind (x.is) | inr x ↦
+                    elim x [ | inl x ↦ grind (x.is) | inr x ↦
+                    elim x [ | inl x ↦ grind (x.is) | inr x ↦
+                    elim x [ | inl x ↦ grind (x.is) | inr x ↦
+                    elim x [ | inl x ↦ grind (x.is) | inr x ↦
+                    elim x [ | inl x ↦ grind (x.is) | inr x ↦
+                    elim x [ | inl x ↦ grind (x.is) | inr x ↦
+                    elim x [ | inl x ↦ grind (x.is) | inr x ↦
+                    elim x [ | inl x ↦ grind (x.is) | inr x ↦
+                    elim x [ | inl x ↦ grind (x.is) | inr x ↦
+                    elim x [ | inl x ↦ grind (x.is) | inr x ↦
+                    elim x [ | inl x ↦ grind (x.is) | inr x ↦
+                    elim x [ | inl x ↦ grind (x.is) | inr x ↦
+                    elim x [ | inl x ↦ grind (x.is) | inr x ↦
+                    elim x [ | inl x ↦ grind (x.is) | inr x ↦
+                    elim x [ | inl x ↦ grind (x.is) | inr x ↦
+                    elim x [ | inl x ↦ grind (x.is) | inr x ↦
+                    elim x [ | inl x ↦ grind (x.is) | inr x ↦
+                    elim x [ | inl x ↦ grind (x.is) | inr x ↦
+                    elim x [ | inl x ↦ grind (x.is) | inr x ↦
+                    elim x [ | inl x ↦ grind (x.is) | inr x ↦
+                    elim x [ | inl x ↦ grind (x.is) | inr x ↦
+                    elim x [ | inl x ↦ grind (x.is) | inr x ↦
+                    elim x [ | inl x ↦ grind (x.is) | inr x ↦
+                    elim x [ | inl x ↦ grind (x.is) | inr x ↦
+                    elim x [ | inl x ↦ grind (x.is) | inr x ↦
+                    elim x [ | inl x ↦ grind (x.is) | inr x ↦
+                    elim x [ | inl x ↦ grind (x.is) | inr x ↦
+                    elim x [ | inl x ↦ grind (x.is) | inr x ↦
+                    elim x [ | inl x ↦ grind (x.is) | inr x ↦
+                    elim x [ | inl x ↦ grind (x.is) | inr x ↦
+                    elim x [ | inl x ↦ grind (x.is) | inr x ↦
+                    elim x [ | inl x ↦ grind (x.is) | inr x ↦
+                    elim x [ | inl x ↦ grind (x.is) | inr x ↦
+                    elim x [ | inl x ↦ grind (x.is) | inr x ↦
+                    elim x [ | inl x ↦ grind (x.is) | inr x ↦
+                    elim x [ | inl x ↦ grind (x.is) | inr x ↦
+                    grind (x.is)
+                    ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ]
+                    ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ])
+                ] in
+              let n = w.not-then in
+              let found-sig = w.in_ok-signature-2.field-0.now in
+              let ssome : w.signature-2.result ≡ some w.in_ok-signature-2.field-0 =
+                grind (w.ok_or-signature-2.ensures.value, w.in_ok-signature-2.is) in
+              let (t, fi', ti') = rw ssome at w.signature-2.ensures.value in
+              let csome2 : w.checked_sub-2.result ≡ some w.in_ok-start-2.field-0 =
+                grind (w.ok_or-start-2.ensures.value, w.in_ok-start-2.is) in
+              let checked = rw csome2 at w.checked_sub-2.ensures.value in
+              let le0 = checked.0 in
+              let start-eq = checked.1 in
+              let len4 = w.len-4.ensures.value in
+              let len5 = w.len-5.ensures.value in
+              let callers-nil : known.run.callers ≡ [] =
+                nil-of-length _ (w.pop-caller.ensures.some w.in-None-pop-3.is) in
+              let R = w.split_off-results.result in
+              let len-R : length R ≤ 1 =
+                omega only (w.len-else-pop.ensures.value, w.if-len-gt1-else-pop.is) in
+              let res-bits : reverse (map value-bits R) ≡ option-bits w.pop-else-pop.result =
+                rw w.pop-else-pop.ensures.last (single-bits R len-R) in
+              rw (w.value-is, way.self-globals-is, w.self-globals-is, way.self-bytes-is,
+                  w.self-bytes-is) (
+              finish-at (rw callers-nil at running model matched valid wt) (λ F fm.
+              elim w.after-match-op-10.branch [
+                | inl w2 ↦
+                  let (fn0, pc0, loc0, st0, lab0) = fields (λ d e. absurd (grind (e,
+                      w2.in-End.is))) in
+                  let stack-src : reverse (map value-bits known.run.frame.stack)
+                      ≡ reverse (map value-bits n.frame-stack) = rw st0 refl in
+                  let len0 : length n.frame-labels ≡ 0 =
+                    grind (w2.is_empty.ensures.value, w2.if-not-is_empty.is) in
+                  let (_, _, _, _, _, pairs, _) = matched in
+                  let cm = pairwise-at pairs fm.found (callee-code fm.callee) in
+                  let same-body : body ≡ fm.body = some-injective _ _ (sym found ∙ fm.found) in
+                  let (tail1, decoded, at1) = fetch (code-ops cm) fm.at (rw same-body at got) in
+                  let here-is : fm.here ≡ 11 ∷ tail1 = plain-at (rw w2.in-End.is at decoded) refl
+                      in
+                  let l1 = labels-length fm.labelled in
+                  let l2 = length-reverse known.run.frame.labels in
+                  let l3 : length n.frame-labels ≡ length known.run.frame.labels = ap length lab0
+                      in
+                  let ml-nil : fm.labels ≡ [] = nil-of-length fm.labels (omega only (l1, l2, l3,
+                      len0)) in
+                  let r-is : length fm.signature.results ≡ length found-sig.results =
+                    callee-results matched fm.callee (rw fn0 at fi') ti' in
+                  let fits : length fm.signature.results ≤ length n.frame-stack =
+                    omega only (le0, len4, len5, r-is) in
+                  let start-len : w.in_ok-start-2.field-0
+                      ≡ length n.frame-stack - length fm.signature.results =
+                    omega only (start-eq, len4, len5, r-is) in
+                  let res-is = rw start-len at w.split_off-results.ensures.rest in
+                  let out-is : take (length fm.signature.results)
+                      (reverse (map value-bits n.frame-stack)) ≡ option-bits w.pop-else-pop.result =
+                    take-results n.frame-stack _ fits ∙ rw res-is at res-bits in
+                  final-step fm.is here-is ml-nil stack-src out-is by-end
+                | inr (inl w2) ↦
+                  let (fn0, pc0, loc0, st0, lab0) = fields (λ d e. absurd (grind (e,
+                      w2.in-Br.is))) in
+                  let stack-src : reverse (map value-bits known.run.frame.stack)
+                      ≡ reverse (map value-bits n.frame-stack) = rw st0 refl in
+                  let (_, _, _, _, _, pairs, _) = matched in
+                  let cm = pairwise-at pairs fm.found (callee-code fm.callee) in
+                  let same-body : body ≡ fm.body = some-injective _ _ (sym found ∙ fm.found) in
+                  let (tail1, decoded, at1) = fetch (code-ops cm) fm.at (rw same-body at got) in
+                  let (bytes, here-is, unsigned) =
+                    index-inverse {byte = 12} (rw w2.in-Br.is at decoded) refl in
+                  let l1 = labels-length fm.labelled in
+                  let l2 = length-reverse known.run.frame.labels in
+                  let l3 : length n.frame-labels ≡ length known.run.frame.labels = ap length lab0
+                      in
+                  let d-is : w2.in-Br.field-0 ≡ length fm.labels =
+                    omega only (w2.if-op-len.is, w2.len-in-Br.ensures.value, l1, l2, l3) in
+                  let r-is : length fm.signature.results ≡ length found-sig.results =
+                    callee-results matched fm.callee (rw fn0 at fi') ti' in
+                  let fits : length fm.signature.results ≤ length n.frame-stack =
+                    omega only (le0, len4, len5, r-is) in
+                  let start-len : w.in_ok-start-2.field-0
+                      ≡ length n.frame-stack - length fm.signature.results =
+                    omega only (start-eq, len4, len5, r-is) in
+                  let res-is = rw start-len at w.split_off-results.ensures.rest in
+                  let out-is : take (length fm.signature.results)
+                      (reverse (map value-bits n.frame-stack)) ≡ option-bits w.pop-else-pop.result =
+                    take-results n.frame-stack _ fits ∙ rw res-is at res-bits in
+                  final-step fm.is here-is refl stack-src out-is (by-branch (rw d-is at unsigned))
+                | inr (inr (inl w2)) ↦
+                  let popped : (v : ℕ) × (known.run.frame.stack ≡ n.frame-stack ++ [ I32 v ])
+                      × (n.frame-function ≡ known.run.frame.function)
+                      × (n.frame-locals ≡ known.run.frame.locals)
+                      × (n.frame-labels ≡ known.run.frame.labels) × ((v ≡ 0) → ⊥) =
+                    elim n.branch [
+                      | inl u ↦ absurd (grind (brif-true _ w2.in-BrIf.is, u.matches!if.is))
+                      | inr u ↦
+                        let (s, f, p, l, lb) = rw u.in_ok-pop32.is at u.pop32.ensures.value in
+                        (u.in_ok-pop32.field-0, rw (← u.frame-stack-is) at s,
+                          u.frame-function-is ∙ f, u.frame-locals-is ∙ l, u.frame-labels-is ∙ lb,
+                          u.if-pop32-eq0.is)
+                    ] in
+                  let (v, st0, fn0, loc0, lab0, nz) = popped in
+                  let stack-src : reverse (map value-bits known.run.frame.stack)
+                      ≡ v ∷ reverse (map value-bits n.frame-stack) =
+                    rw (st0, map-append value-bits n.frame-stack _)
+                      (reverse-append (map value-bits n.frame-stack) [ v ]) in
+                  let (_, _, _, _, _, pairs, _) = matched in
+                  let cm = pairwise-at pairs fm.found (callee-code fm.callee) in
+                  let same-body : body ≡ fm.body = some-injective _ _ (sym found ∙ fm.found) in
+                  let (tail1, decoded, at1) = fetch (code-ops cm) fm.at (rw same-body at got) in
+                  let (bytes, here-is, unsigned) =
+                    index-inverse {byte = 13} (rw w2.in-BrIf.is at decoded) refl in
+                  let l1 = labels-length fm.labelled in
+                  let l2 = length-reverse known.run.frame.labels in
+                  let l3 : length n.frame-labels ≡ length known.run.frame.labels = ap length lab0
+                      in
+                  let d-is : w2.in-BrIf.field-0 ≡ length fm.labels =
+                    omega only (w2.if-op-len-in-BrIf.is, w2.len-in-BrIf.ensures.value, l1, l2, l3)
+                        in
+                  let r-is : length fm.signature.results ≡ length found-sig.results =
+                    callee-results matched fm.callee (rw fn0 at fi') ti' in
+                  let fits : length fm.signature.results ≤ length n.frame-stack =
+                    omega only (le0, len4, len5, r-is) in
+                  let start-len : w.in_ok-start-2.field-0
+                      ≡ length n.frame-stack - length fm.signature.results =
+                    omega only (start-eq, len4, len5, r-is) in
+                  let res-is = rw start-len at w.split_off-results.ensures.rest in
+                  let out-is : take (length fm.signature.results)
+                      (reverse (map value-bits n.frame-stack)) ≡ option-bits w.pop-else-pop.result =
+                    take-results n.frame-stack _ fits ∙ rw res-is at res-bits in
+                  final-step-if fm.is here-is stack-src out-is (rw d-is at unsigned)
+                    (omega only (nz))
+                | inr (inr (inr w2)) ↦
+                  let (fn0, pc0, loc0, st0, lab0) = fields (λ d e. absurd (grind (e,
+                      w2.in-Return.is))) in
+                  let stack-src : reverse (map value-bits known.run.frame.stack)
+                      ≡ reverse (map value-bits n.frame-stack) = rw st0 refl in
+                  let (_, _, _, _, _, pairs, _) = matched in
+                  let cm = pairwise-at pairs fm.found (callee-code fm.callee) in
+                  let same-body : body ≡ fm.body = some-injective _ _ (sym found ∙ fm.found) in
+                  let (tail1, decoded, at1) = fetch (code-ops cm) fm.at (rw same-body at got) in
+                  let here-is : fm.here ≡ 15 ∷ tail1 = plain-at (rw w2.in-Return.is at decoded)
+                      refl in
+                  let r-is : length fm.signature.results ≡ length found-sig.results =
+                    callee-results matched fm.callee (rw fn0 at fi') ti' in
+                  let fits : length fm.signature.results ≤ length n.frame-stack =
+                    omega only (le0, len4, len5, r-is) in
+                  let start-len : w.in_ok-start-2.field-0
+                      ≡ length n.frame-stack - length fm.signature.results =
+                    omega only (start-eq, len4, len5, r-is) in
+                  let res-is = rw start-len at w.split_off-results.ensures.rest in
+                  let out-is : take (length fm.signature.results)
+                      (reverse (map value-bits n.frame-stack)) ≡ option-bits w.pop-else-pop.result =
+                    take-results n.frame-stack _ fits ∙ rw res-is at res-bits in
+                  final-step fm.is here-is refl stack-src out-is by-return
+              ]) (omega only (spent.0, spent.1, before))))
+            | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                    (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                        (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl
+                            w)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) ↦ rw
+                                w.value-is (stopped-of _ refl (λ e. absurd (grind (e))))
+            | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                    (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                        (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl
+                            w))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) ↦ rw
+                                w.value-is (stopped-of _ (grind (w.pop32-2.ensures.value,
+                                    w.in_err-pop32-11.is)) (λ e. absurd (grind (e,
+                                        w.pop32-2.ensures.value, w.in_err-pop32-11.is))))
+            | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                    (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                        (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl
+                            w)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) ↦ rw
+                                w.value-is (stopped-of _ (grind (w.push-2.ensures.value,
+                                    w.in_err-push-12.is)) (λ e. absurd (grind (e,
+                                        w.push-2.ensures.value, w.in_err-push-12.is))))
+            | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                    (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                        (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl
+                            w))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) ↦ rw
+                                w.value-is (stopped-of _ (grind (w.pop32-3.ensures.value,
+                                    w.in_err-pop32-12.is)) (λ e. absurd (grind (e,
+                                        w.pop32-3.ensures.value, w.in_err-pop32-12.is))))
+            | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                    (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                        (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl
+                            w)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) ↦ rw
+                                w.value-is (stopped-of _ (grind (w.push-3.ensures.value,
+                                    w.in_err-push-13.is)) (λ e. absurd (grind (e,
+                                        w.push-3.ensures.value, w.in_err-push-13.is))))
+            | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                    (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                        (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                            (inl w)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+                            )))) ↦
+                                rw w.value-is (stopped-of _ (grind (w.pop32-right.ensures.value,
+                                    w.in_err-right-2.is)) (λ e. absurd (grind (e,
+                                        w.pop32-right.ensures.value, w.in_err-right-2.is))))
+            | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                    (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                        (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                            (inr (inl
+                                w))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+                                )))) ↦
+                                    rw w.value-is (stopped-of _ (grind (w.pop32-left.ensures.value,
+                                        w.in_err-left-2.is)) (λ e. absurd (grind (e,
+                                            w.pop32-left.ensures.value, w.in_err-left-2.is))))
+            | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                    (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                        (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                            (inr (inr (inl
+                                w)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+                                )))) ↦
+                                    (
+              let which : (op ≡ I32Eq) ⊎ (op ≡ I32Ne) ⊎ (op ≡
+                I32LtS) ⊎ (op ≡ I32LtU) ⊎ (op ≡ I32GtU) ⊎ (op ≡ I32LeU) ⊎ (op ≡ I32GeU) ⊎ (op ≡
+                    I32Add) ⊎ (op ≡ I32Sub) ⊎ (op ≡ I32Mul) ⊎ (op ≡ I32DivU) ⊎ (op ≡ I32RemU) ⊎ (op
+                        ≡ I32And) ⊎ (op ≡ I32Or) ⊎ (op ≡ I32Xor) ⊎ (op ≡ I32Shl) ⊎ (op ≡ I32ShrU) =
+            elim w.after-match-op-7.branch [
+            | inl v ↦ inl v.in-I32Eq.is
+            | inr (inl v) ↦ inr (inl v.in-I32Ne.is)
+            | inr (inr (inl v)) ↦ inr (inr (inl v.in-I32LtS.is))
+            | inr (inr (inr (inl v))) ↦ inr (inr (inr (inl v.in-I32LtU.is)))
+            | inr (inr (inr (inr (inl v)))) ↦ inr (inr (inr (inr (inl v.in-I32GtU.is))))
+            | inr (inr (inr (inr (inr (inl v))))) ↦ inr (inr (inr (inr (inr (inl v.in-I32LeU.is)))))
+            | inr (inr (inr (inr (inr (inr (inl v)))))) ↦ inr (inr (inr (inr (inr (inr (inl
+                v.in-I32GeU.is))))))
+            | inr (inr (inr (inr (inr (inr (inr (inl v))))))) ↦ inr (inr (inr (inr (inr (inr (inr
+                (inl v.in-I32Add.is)))))))
+            | inr (inr (inr (inr (inr (inr (inr (inr (inl v)))))))) ↦ inr (inr (inr (inr (inr (inr
+                (inr (inr (inl v.in-I32Sub.is))))))))
+            | inr (inr (inr (inr (inr (inr (inr (inr (inr (inl v))))))))) ↦ inr (inr (inr (inr (inr
+                (inr (inr (inr (inr (inl v.in-I32Mul.is)))))))))
+            | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl v)))))))))) ↦ inr (inr (inr (inr
+                (inr (inr (inr (inr (inr (inr (inl v.in-I32DivU.is))))))))))
+            | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl v))))))))))) ↦ inr (inr
+                (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl v.in-I32RemU.is)))))))))))
+            | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl v)))))))))))) ↦ inr
+                (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl
+                    v.in-I32And.is))))))))))))
+            | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl v))))))))))))) ↦
+                inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl
+                    v.in-I32Or.is)))))))))))))
+            | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl
+                v)))))))))))))) ↦ inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                    (inr (inl v.in-I32Xor.is))))))))))))))
+            | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl
+                v))))))))))))))) ↦ inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                    (inr (inr (inl v.in-I32Shl.is)))))))))))))))
+            | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                v))))))))))))))) ↦ inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                    (inr (inr (inr v.in-I32ShrU.is)))))))))))))))
+          ] in
+              let fields : ((d : ℕ) → op ≡ BrIf d → ⊥)
+                → (w.not-then.frame-function ≡ known.run.frame.function)
+                  × (w.not-then.frame-pc ≡ known.run.frame.pc + 1)
+                  × (w.not-then.frame-locals ≡ known.run.frame.locals)
+                  × (w.not-then.frame-stack ≡ known.run.frame.stack)
+                  × (w.not-then.frame-labels ≡ known.run.frame.labels) = λ plain.
+              elim w.not-then.branch [
+                | inl u ↦ (u.frame-function-is, u.frame-pc-is, u.frame-locals-is,
+                    u.frame-stack-is, u.frame-labels-is)
+                | inr u ↦ elim way.matches!match-op.branch [
+                    | inl brif ↦ absurd (plain _ brif.matches!in-BrIf.is)
+                    | inr other ↦ absurd (grind (other.value-is, u.matches!if.is))
+                  ]
+              ] in
+              let (fn0, pc0, loc0, st0, lab0) = fields (λ d e. absurd (grind (e, which))) in
+              let pr = w.borrow-pop32-4.new in
+              let pl = w.borrow-pop32-5.new in
+              let (stR, fnR, pcR, locR, labR) = rw w.in_ok-right-2.is at w.pop32-right.ensures.value
+                  in
+              let (stL, fnL, pcL, locL, labL) = rw w.in_ok-left-2.is at w.pop32-left.ensures.value
+                  in
+              let (byte, f, bop, ob, small, decoded-op) = binary32-pick which in
+              let bnone : w.binary32.result ≡ none =
+                grind (w.ok_or-value-2.ensures.value, w.in_err-value-4.is) in
+              let fz : f w.in_ok-left-2.field-0 w.in_ok-right-2.field-0 ≡ none =
+                rw bnone at (w.binary32.ensures.value byte _ f decoded-op bop) in
+              let src : reverse (map value-bits known.run.frame.stack)
+                  ≡ w.in_ok-right-2.field-0 ∷ w.in_ok-left-2.field-0 ∷ reverse (map value-bits
+                      pl.stack) =
+                rw (← st0, stR, map-append value-bits pr.stack _, stL,
+                    map-append value-bits pl.stack _)
+                  (reverse-append (map value-bits pl.stack ++ _) [ _ ]
+                    ∙ ap (λ zs. w.in_ok-right-2.field-0 ∷ zs) (reverse-append (map value-bits
+                        pl.stack) [ _ ])) in
+              rw (w.value-is, way.self-globals-is, w.self-globals-is,
+              way.self-bytes-is, w.self-bytes-is) (
+              λ _. fault-at {callers = known.run.callers} {globals = known.run.self-globals}
+                  {bytes = known.run.self-bytes} matched (running model matched valid wt) found got
+                (λ r h t ml Fs dec. rw (plain-at dec (rw ob small), ob, src)
+                  (fault (zero-divisor bop fz)))
+                (omega only (spent.0, spent.1, before)),
+              λ b. absurd (grind (b, w.in_err-value-4.is, w.ok_or-value-2.ensures.value))))
+            | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                    (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                        (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                            (inr (inr (inr (inl
+                                w)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+                                ) ↦
+                                    rw w.value-is (stopped-of _ (grind (w.push-4.ensures.value,
+                                        w.in_err-push-14.is)) (λ e. absurd (grind (e,
+                                            w.push-4.ensures.value, w.in_err-push-14.is))))
+            | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                    (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                        (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                            (inr (inr (inr (inr (inl
+                                w)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+                                )) ↦
+                                    rw w.value-is (stopped-of _ (grind (w.pop64-n.ensures.value,
+                                        w.in_err-n.is)) (λ e. absurd (grind (e,
+                                            w.pop64-n.ensures.value, w.in_err-n.is))))
+            | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                    (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                        (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                            (inr (inr (inr (inr (inr (inl
+                                w)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+                                ))) ↦
+                                    rw w.value-is (stopped-of _ (grind (w.push-5.ensures.value,
+                                        w.in_err-push-15.is)) (λ e. absurd (grind (e,
+                                            w.push-5.ensures.value, w.in_err-push-15.is))))
+            | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                    (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                        (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                            (inr (inr (inr (inr (inr (inr (inl
+                                w)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+                                )))) ↦
+                                    rw w.value-is (stopped-of _ (grind (w.pop64-n-2.ensures.value,
+                                        w.in_err-n-2.is)) (λ e. absurd (grind (e,
+                                            w.pop64-n-2.ensures.value, w.in_err-n-2.is))))
+            | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                    (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                        (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                            (inr (inr (inr (inr (inr (inr (inr (inl
+                                w)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+                                ))))) ↦
+                                    rw w.value-is (stopped-of _ (grind (w.push-6.ensures.value,
+                                        w.in_err-push-16.is)) (λ e. absurd (grind (e,
+                                            w.push-6.ensures.value, w.in_err-push-16.is))))
+            | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                    (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                        (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                            (inr (inr (inr (inr (inr (inr (inr (inr (inl
+                                w)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+                                )))))) ↦
+                                    rw w.value-is (stopped-of _ (grind (w.pop64-right.ensures.value,
+                                        w.in_err-right-3.is)) (λ e. absurd (grind (e,
+                                            w.pop64-right.ensures.value, w.in_err-right-3.is))))
+            | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                    (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                        (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                            (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl
+                                w)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+                                ))))))) ↦
+                                    rw w.value-is (stopped-of _ (grind (w.pop64-left.ensures.value,
+                                        w.in_err-left-3.is)) (λ e. absurd (grind (e,
+                                            w.pop64-left.ensures.value, w.in_err-left-3.is))))
+            | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                    (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                        (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                            (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl
+                                w)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+                                )))))))) ↦
+                                    rw w.value-is (stopped-of _ (grind
+                                        (w.ok_or-value-3.ensures.value, w.in_err-value-5.is)) (λ e.
+                                            absurd (grind (e, w.ok_or-value-3.ensures.value,
+                                                w.in_err-value-5.is))))
+            | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                    (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                        (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                            (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl
+                                w)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+                                ))))))))) ↦
+                                    rw w.value-is (stopped-of _ (grind (w.push-7.ensures.value,
+                                        w.in_err-push-17.is)) (λ e. absurd (grind (e,
+                                            w.push-7.ensures.value, w.in_err-push-17.is))))
+            | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                    (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                        (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                            (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl
+                                w)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+                                )))))))))) ↦
+                                    rw w.value-is (stopped-of _ (grind
+                                        (w.pop64-right-2.ensures.value, w.in_err-right-4.is)) (λ e.
+                                            absurd (grind (e, w.pop64-right-2.ensures.value,
+                                                w.in_err-right-4.is))))
+            | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                    (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                        (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                            (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl
+                                w)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+                                ))))))))))) ↦
+                                    rw w.value-is (stopped-of _ (grind
+                                        (w.pop64-left-2.ensures.value, w.in_err-left-4.is)) (λ e.
+                                            absurd (grind (e, w.pop64-left-2.ensures.value,
+                                                w.in_err-left-4.is))))
+            | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                    (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                        (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                            (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                                (inl w))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+                                ))))))))))))))))) ↦
+                                    (
+              let which : (op ≡ I64Add) ⊎ (op
+                ≡ I64Sub) ⊎ (op ≡ I64Mul) ⊎ (op ≡ I64DivU) ⊎ (op ≡ I64RemU) ⊎ (op ≡ I64And) ⊎ (op ≡
+                    I64Or) ⊎ (op ≡ I64Xor) ⊎ (op ≡ I64Shl) ⊎ (op ≡ I64ShrU) =
+            elim w.after-match-op-3.branch [
+            | inl v ↦ inl v.in-I64Add.is
+            | inr (inl v) ↦ inr (inl v.in-I64Sub.is)
+            | inr (inr (inl v)) ↦ inr (inr (inl v.in-I64Mul.is))
+            | inr (inr (inr (inl v))) ↦ inr (inr (inr (inl v.in-I64DivU.is)))
+            | inr (inr (inr (inr (inl v)))) ↦ inr (inr (inr (inr (inl v.in-I64RemU.is))))
+            | inr (inr (inr (inr (inr (inl v))))) ↦ inr (inr (inr (inr (inr (inl v.in-I64And.is)))))
+            | inr (inr (inr (inr (inr (inr (inl v)))))) ↦ inr (inr (inr (inr (inr (inr (inl
+                v.in-I64Or.is))))))
+            | inr (inr (inr (inr (inr (inr (inr (inl v))))))) ↦ inr (inr (inr (inr (inr (inr (inr
+                (inl v.in-I64Xor.is)))))))
+            | inr (inr (inr (inr (inr (inr (inr (inr (inl v)))))))) ↦ inr (inr (inr (inr (inr (inr
+                (inr (inr (inl v.in-I64Shl.is))))))))
+            | inr (inr (inr (inr (inr (inr (inr (inr (inr v)))))))) ↦ inr (inr (inr (inr (inr (inr
+                (inr (inr (inr v.in-I64ShrU.is))))))))
+          ] in
+              let fields : ((d : ℕ) → op ≡ BrIf d → ⊥)
+                → (w.not-then.frame-function ≡ known.run.frame.function)
+                  × (w.not-then.frame-pc ≡ known.run.frame.pc + 1)
+                  × (w.not-then.frame-locals ≡ known.run.frame.locals)
+                  × (w.not-then.frame-stack ≡ known.run.frame.stack)
+                  × (w.not-then.frame-labels ≡ known.run.frame.labels) = λ plain.
+              elim w.not-then.branch [
+                | inl u ↦ (u.frame-function-is, u.frame-pc-is, u.frame-locals-is,
+                    u.frame-stack-is, u.frame-labels-is)
+                | inr u ↦ elim way.matches!match-op.branch [
+                    | inl brif ↦ absurd (plain _ brif.matches!in-BrIf.is)
+                    | inr other ↦ absurd (grind (other.value-is, u.matches!if.is))
+                  ]
+              ] in
+              let (fn0, pc0, loc0, st0, lab0) = fields (λ d e. absurd (grind (e, which))) in
+              let pr = w.borrow-pop64-6.new in
+              let pl = w.borrow-pop64-7.new in
+              let (stR, fnR, pcR, locR, labR) = rw w.in_ok-right-4.is at
+                  w.pop64-right-2.ensures.value in
+              let (stL, fnL, pcL, locL, labL) = rw w.in_ok-left-4.is at w.pop64-left-2.ensures.value
+                  in
+              let (byte, f, bop, ob, small, decoded-op) = binary64-pick which in
+              let bnone : w.binary64-2.result ≡ none =
+                grind (w.ok_or-value-4.ensures.value, w.in_err-value-6.is) in
+              let fz : f w.in_ok-left-4.field-0 w.in_ok-right-4.field-0 ≡ none =
+                rw bnone at (w.binary64-2.ensures.value byte _ f decoded-op bop) in
+              let src : reverse (map value-bits known.run.frame.stack)
+                  ≡ w.in_ok-right-4.field-0 ∷ w.in_ok-left-4.field-0 ∷ reverse (map value-bits
+                      pl.stack) =
+                rw (← st0, stR, map-append value-bits pr.stack _, stL,
+                    map-append value-bits pl.stack _)
+                  (reverse-append (map value-bits pl.stack ++ _) [ _ ]
+                    ∙ ap (λ zs. w.in_ok-right-4.field-0 ∷ zs) (reverse-append (map value-bits
+                        pl.stack) [ _ ])) in
+              rw (w.value-is, way.self-globals-is, w.self-globals-is,
+              way.self-bytes-is, w.self-bytes-is) (
+              λ _. fault-at {callers = known.run.callers} {globals = known.run.self-globals}
+                  {bytes = known.run.self-bytes} matched (running model matched valid wt) found got
+                (λ r h t ml Fs dec. rw (plain-at dec (rw ob small), ob, src)
+                  (fault (zero-divisor bop fz)))
+                (omega only (spent.0, spent.1, before)),
+              λ b. absurd (grind (b, w.in_err-value-6.is, w.ok_or-value-4.ensures.value))))
+            | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                    (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                        (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                            (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+                                (inr w))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+                                ))))))))))))))))) ↦
+                                    rw w.value-is (stopped-of _ (grind (w.push-8.ensures.value,
+                                        w.in_err-push-18.is)) (λ e. absurd (grind (e,
+                                            w.push-8.ensures.value, w.in_err-push-18.is))))
+          ])
+    ])

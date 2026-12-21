@@ -63,7 +63,7 @@ pub(crate) fn grow(
                   × (length bytes.old / 65536 + delta ≤ limits.maximum)
                   × (bytes.new ≡ bytes.old ++ blank (delta * 65536))
                   × (budget.new + delta ≡ budget.old))
-          | Err fault ↦ ⊤
+          | Err fault ↦ (fault ≡ types.InvalidState) ⊎ (fault ≡ types.Budget)
         ]
     }
 {
