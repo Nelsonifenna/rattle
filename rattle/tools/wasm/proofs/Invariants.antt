@@ -5,11 +5,13 @@ from RattleGenerated.Prelude use ThisTarget, true, ⊤
 mod invariants ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use ℕ
 from Rattle.wasm.crate.given use
+    execute-impl-Frame-enter-given, impl-Module-a-export-given,
     impl-Module-a-read_code-given, impl-Module-a-read_data-given, impl-Module-a-read_exports-given,
     impl-Module-a-read_functions-given, impl-Module-a-read_globals-given,
     impl-Module-a-read_types-given, impl-Module-a-validate-given, validate-impl-Checker-expression-given,
     validate-declare-given
 from Rattle.wasm.specs use
+    export-of, scalar, value-bits,
     CodeItem, DataItem, Declared, ExportItem, GlobalItem, Holds, Kind, LocalGroups, Ops, Ready,
     Sections, TypeEntry,
     Jumps, checker-context, empty, fill, has-memory, ops, targets-in
@@ -17,6 +19,8 @@ from Rattle.wasm.types use Body, Export, Global-Type, Instruction, Jump, Segment
     ValueType
 from RattleOwnership.References use MutValue, RefValue
 from RattleWasm.Binary use Unsigned
+from RattleWasm.Execution use zeros
+from RattleWasm.Machine use Exported
 from RattleWasm.Module use Index, Items, Vector, magic
 from native.List use drop, length, take
 from std.List use List, [], map, ◌++◌, ◌∷◌
@@ -140,4 +144,16 @@ impl-Module-a-read_code = record {
         now.index now.section-initial.old.bytes.now xs now.section.old.bytes.now
     × (map (λ item. item.ty) xs ≡ take now.index now.args.self.old.functions)
     × (now.self.old.bodies ≡ now.args.self.old.bodies ++ xs);
+}
+
+abbrev pub impl-Module-a-export {𝓁} : impl-Module-a-export-given {𝓁, _}
+impl-Module-a-export = record {
+  loop-export = λ now. (index : ℕ) → Exported (map export-of now.export-iterator) now.name.now index
+    → Exported (map export-of now.self.now.exports) now.name.now index;
+}
+
+abbrev pub execute-impl-Frame-enter {𝓁} : execute-impl-Frame-enter-given {𝓁, _}
+execute-impl-Frame-enter = record {
+  loop-ty = λ now. map value-bits now.arguments ++ zeros (map scalar now.ty-iterator)
+    ≡ map value-bits now.args.arguments ++ zeros (map scalar now.ty-iterator-initial);
 }

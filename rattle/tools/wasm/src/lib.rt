@@ -13,6 +13,7 @@ pub use execute::{Fault, Instance, Value};
 
 ghost { from RattleWasm.Binary use Signed32, Signed64, Unsigned, Unsigned64 };
 ghost { from RattleWasm.Module use Decodes, Index, Valid, Vector, magic, Module as Model };
+ghost { from RattleWasm.Machine use Exported };
 ghost { from native.List use get_elem? };
 ghost { from std.List use map };
 
@@ -311,7 +312,12 @@ impl<'a> Module<'a> {
         self.exports.as_slice()
     }
 
-    pub fn export(&self, name: &str) -> Option<usize> {
+    pub fn export(&self, name: &str) -> Option<usize>
+        ensures {
+            (index : ℕ) → result ≡ Some index
+                → Exported (map specs.export-of self.now.exports) name.now index
+        }
+    {
         for export in &self.exports {
             if export.name == name {
                 if let Target::Function(index) = export.target {
@@ -335,15 +341,39 @@ impl<'a> Module<'a> {
         self.types.get(*self.functions.get(index)?)
     }
 
-    pub fn locals(&self, index: usize) -> Option<&[ValueType]> {
+    pub fn locals(&self, index: usize) -> Option<&[ValueType]>
+        ensures {
+            elim result [
+              | Some found ↦ (body : types.Body) × (get_elem? self.now.bodies index ≡ Some body)
+                  × (found.now ≡ body.locals)
+              | None ↦ ⊤
+            ]
+        }
+    {
         Some(self.bodies.get(index)?.locals.as_slice())
     }
 
-    pub fn code(&self, index: usize) -> Option<&[Instruction]> {
+    pub fn code(&self, index: usize) -> Option<&[Instruction]>
+        ensures {
+            elim result [
+              | Some found ↦ (body : types.Body) × (get_elem? self.now.bodies index ≡ Some body)
+                  × (found.now ≡ body.code)
+              | None ↦ ⊤
+            ]
+        }
+    {
         Some(self.bodies.get(index)?.code.as_slice())
     }
 
-    pub fn jumps(&self, index: usize) -> Option<&[Jump]> {
+    pub fn jumps(&self, index: usize) -> Option<&[Jump]>
+        ensures {
+            elim result [
+              | Some found ↦ (body : types.Body) × (get_elem? self.now.bodies index ≡ Some body)
+                  × (found.now ≡ body.jumps)
+              | None ↦ ⊤
+            ]
+        }
+    {
         Some(self.bodies.get(index)?.jumps.as_slice())
     }
 

@@ -10,6 +10,7 @@ pub mod Arity
 pub mod Unique
 pub mod Jumping
 pub mod Numbers
+pub mod Running
 from Rattle.wasm.crate.proofs.Bridge use decodes-of
 from Rattle.wasm.crate.proofs.Unique use no-opener, plain-of
 from Rattle.wasm.crate.proofs.Jumping use at-all, at-prefix, jumps-cons, jumps-join, jumps-none,

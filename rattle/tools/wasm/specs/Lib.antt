@@ -1,9 +1,9 @@
 -- Copyright 2026 Anthropic PBC
 -- SPDX-License-Identifier: Apache-2.0
 
-from RattleGenerated.Prelude use ThisTarget
+from RattleGenerated.Prelude use ThisTarget, ⊤
 mod specs ⦃this_target : ThisTarget⦄ where
-from Prim.Native.Nat use ℕ, suc, zero, ◌%◌, ◌<◌, ◌^◌, ◌≤◌
+from Prim.Native.Nat use ℕ, suc, zero, ◌%◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.wasm.types use
     Block, Body, Br, BrIf, Call, Drop, Else, End, Export, F32ConvertI32S, Function, Global,
     Global-Type, GlobalGet, GlobalSet, I32, I32Add, I32And, I32Clz, I32Const, I32Ctz, I32DivU,
@@ -15,12 +15,17 @@ from Rattle.wasm.types use
         LocalGet,
     Limits, LocalSet, LocalTee, Loop, Memory, MemoryCopy, MemoryFill, MemoryGrow, MemorySize, Module,
     Op, Return,
-    Segment, Select, Signature, Store, Target, Unreachable, ValueType, validate-Label
+    Segment, Select, Signature, Store, Target, Unreachable, ValueType, validate-Label,
+    execute-Value, execute-Label, execute-Frame, Exit, Repeat
 from RattleWasm.Binary use Signed32, Signed64, Unsigned, Unsigned64
 from Rattle.core.specs.Text.Utf8 use IsUtf8
 from RattleWasm.Module use
     Code, Extern, Index, Vector, function, global, memory, Export as ModelExport,
     Global as ModelGlobal, Limits as ModelLimits, Module as Model, Segment as ModelSegment
+from RattleWasm.Execution use zeros
+from RattleWasm.Machine use
+    Callee, Config, active, exit, frame, repeat, Frame as ModelFrame, Label as ModelLabel,
+    Store as MachineStore
 from RattleWasm.Numeric use BinaryOp, Scalar, UnaryOp, f32, i32, i64
 from RattleWasm.Typing use Context, Expression, GlobalType, Partial, push, results-of, Signature as
     ModelSignature
@@ -721,3 +726,51 @@ Closes m locals results labels label ended start rest =
     Expression (checker-context m locals results) (labels-of labels results) (stop-byte ended)
       start [] (stacked (closing-list results label) []) rest
 
+
+abbrev pub value-bits : execute-Value → ℕ
+value-bits (I32 x) = x
+value-bits (I64 x) = x
+value-bits (F32 x) = x
+
+abbrev pub LabelsMatch : List ℕ → List Op → List execute-Label → List ModelLabel → Type 0
+LabelsMatch _ _ [] [] = ⊤
+LabelsMatch start code (Exit base after keep ∷ ls) (exit arity tail height ∷ ml) =
+    (arity ≡ cond keep 1 0) × (height ≡ base) × At start code after tail
+    × LabelsMatch start code ls ml
+LabelsMatch start code (Repeat base entry ∷ ls) (repeat body height ∷ ml) =
+    (height ≡ base) × At start code entry body × LabelsMatch start code ls ml
+LabelsMatch _ _ _ _ = ⊥
+
+abbrev pub FrameMatch : Module → Model → execute-Frame → ModelFrame → Type 0
+FrameMatch runtime model f F =
+    (body : Body) × (get_elem? runtime.bodies f.function ≡ some body)
+    × (s : ModelSignature) × (c : Code) × Callee model f.function s c
+    × (here : List ℕ) × At c.code (ops body.code) f.pc here
+    × (ml : List ModelLabel) × LabelsMatch c.code (ops body.code) (reverse f.labels) ml
+    × (F ≡ frame (length s.results) here (reverse (map value-bits f.stack))
+        (map value-bits f.locals) ml)
+
+abbrev pub CallersMatch : Module → Model → List execute-Frame → List ModelFrame → Type 0
+CallersMatch _ _ [] [] = ⊤
+CallersMatch runtime model (f ∷ fs) (F ∷ Fs) =
+    FrameMatch runtime model f F × CallersMatch runtime model fs Fs
+CallersMatch _ _ _ _ = ⊥
+
+abbrev pub store-of : List execute-Value → List ℕ → MachineStore
+store-of globals bytes = record { globals = map value-bits globals; memory = bytes }
+
+abbrev pub ConfigMatch : Module → Model → execute-Frame → List execute-Frame → List execute-Value
+    → List ℕ → Config → Type 0
+ConfigMatch runtime model f callers globals bytes C =
+    (F : ModelFrame) × (Fs : List ModelFrame) × FrameMatch runtime model f F
+    × CallersMatch runtime model (reverse callers) Fs
+    × (C ≡ active F Fs (store-of globals bytes))
+
+abbrev pub Entered : Module → ℕ → List execute-Value → ℕ → ℕ → execute-Frame → Type 0
+Entered runtime index arguments before after f =
+    (body : Body) × (get_elem? runtime.bodies index ≡ some body)
+    × (length arguments ≤ length body.locals)
+    × (f.function ≡ index) × (f.pc ≡ 0) × (f.stack ≡ []) × (f.labels ≡ [])
+    × (map value-bits f.locals
+        ≡ map value-bits arguments ++ zeros (map scalar (drop (length arguments) body.locals)))
+    × (after + length body.locals ≡ before)

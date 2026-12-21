@@ -192,10 +192,18 @@ impl Frame {
         function: usize,
         mut arguments: Vec<Value>,
         budget: &mut usize,
-    ) -> Result<Self, Fault> {
+    ) -> Result<Self, Fault>
+        ensures {
+            elim result [
+              | Ok frame ↦ specs.Entered module.now function arguments budget.old budget.new frame
+              | Err _ ↦ ⊤
+            ]
+        }
+    {
         let locals = module.locals(function).ok_or(InvalidState)?;
         *budget = budget.checked_sub(locals.len()).ok_or(Fault::Budget)?;
-        for ty in locals.iter().skip(arguments.len()) {
+        let declared = locals.get(arguments.len()..).ok_or(InvalidState)?;
+        for ty in declared {
             arguments.push(match *ty {
                 ValueType::I32 => I32(0),
                 ValueType::I64 => I64(0),
