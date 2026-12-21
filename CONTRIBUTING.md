@@ -15,17 +15,34 @@ Target [ever-guild/rattle main](https://github.com/ever-guild/rattle/tree/main) 
 
 | Mode | Result |
 |---|---|
-| `build` | Downloadable compiler artifact without a tag |
+| `build` | Downloadable compiler and Tolk archives with a verification report and no tag |
 | `alpha` | Next alpha for this core, starting at `1.0.0-alpha.0` |
-| `stable` | The exact core, with or without a prior alpha |
+| `beta` | Next beta for this core, starting at `1.0.0-beta.0`, closes the alpha channel |
+| `stable` | The exact core, `1.0.0` requires a prior beta and explicit readiness approval |
 
-Both channels publish regular GitHub releases marked [Latest](https://github.com/ever-guild/rattle/releases/latest) with `-alpha.N` reserved for experimental builds
+Published releases carry the [Latest](https://github.com/ever-guild/rattle/releases/latest) badge, including experimental builds
 
-Set `expected` to the exact tag for publication, e.g. `1.0.0-alpha.2`, or leave it empty for `build`
+The maintainer retained this policy for alpha.2, select stable versions with an exact tag such as `--tag 1.0.0` once published
+
+Leave `expected` empty for an untagged `build` or set it to the exact tag for publication, for example `1.0.0-alpha.2`
+
+The [installed Tolk check](.github/scripts/tolk-package.sh) requires both archives from the selected commit and all twenty acceptance results before publication
+
+The [release workflow](.github/workflows/release.yml) signs both archives, both checksum files and the report together after the installed checks pass
+
+Publication requires the same five files that passed attestation verification
+
+For `1.0.0-alpha.2`, the published `1.0.0-alpha.1` tag must be an ancestor of the candidate
+
+The workflow repeats version selection before creating the tag and checks that the tag points to the tested commit before publishing
+
+If publication stops after tag creation, rerun the failed job or start [Release](.github/workflows/release.yml) again at the same commit with the same `expected` tag
+
+Both `prepare` and `publish` reuse the tag only if it points to the tested commit, no published release uses it and the [version selector](.github/scripts/version.py) still chooses it after checking every other tag
 
 `auto` prefers a completed [private build](.github/runner/) of this commit
 
-For hosted builds and alphas, `auto` verifies the attestation for both files from Latest when its tag is an ancestor of main
+For hosted builds, alphas and betas, `auto` verifies the attestation for both files from Latest when its tag is an ancestor of main
 
 - Unchanged `antt`, `rattle` and `x86-model` – test and repackage the same compiler
 - Changed sources – [trust that compiler for stage 1](rattle/bootstrap.sh) and compare stages 4 and 5

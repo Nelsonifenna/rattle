@@ -5,9 +5,9 @@ on:
   workflow_dispatch:
     inputs:
       channel:
-        description: Build only, publish the next alpha, or publish a stable version
+        description: Build or publish the expected release
         type: choice
-        options: [build, alpha, stable]
+        options: [build, alpha, beta, stable]
         default: build
         required: true
       version:
@@ -19,6 +19,10 @@ on:
       expected:
         description: Exact release tag, leave empty for build
         type: string
+      beta_ready:
+        description: Approve 1.0.0 after beta review
+        type: boolean
+        default: false
       source:
         description: Use an attested compiler when possible (auto), build from source (github), or request a private VM
         type: choice
@@ -96,11 +100,12 @@ jobs:
           CHANNEL: ${{ inputs.channel }}
           CORE: ${{ inputs.version }}
           EXPECTED: ${{ inputs.expected }}
+          READY: ${{ inputs.beta_ready }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          tag=$(python3 .github/scripts/version.py "$CHANNEL" "$CORE")
-          if [[ $tag != "$EXPECTED" ]]; then
-            echo "::error::Set expected to $tag for this release"
-            exit 1
+          tag=$(python3 .github/scripts/version.py "$CHANNEL" "$CORE" "$EXPECTED" "$READY")
+          if [[ $tag == 1.0.0-alpha.2 ]]; then
+            gh release view 1.0.0-alpha.1 --json isDraft --jq '.isDraft' | grep -Fx false
           fi
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "Release $tag from $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
@@ -295,11 +300,43 @@ jobs:
           overwrite: true
           if-no-files-found: error
 
-  attest:
-    name: Verify and attest the compiler and checksums
+  tolk-verify:
+    name: Verify the installed compiler and Tolk archives
     needs: [prepare, compiler, collect]
     if: >-
       !cancelled() && needs.prepare.result == 'success' &&
+      (needs.compiler.result == 'success' || needs.collect.result == 'success')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: compiler
+          path: incoming
+      - run: .github/scripts/runner.sh
+      - run: .github/scripts/tolk-tools.sh
+      - run: npm ci --ignore-scripts --no-audit --no-fund && npm run typecheck && npm test
+        working-directory: tools/tolk
+      - run: python3 .github/scripts/verify_build.py
+      - run: .github/scripts/tolk-package.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: tolk
+          path: candidate/
+          if-no-files-found: error
+          overwrite: true
+
+  attest:
+    name: Attest both archives, their checksums and the verification report
+    needs: [prepare, compiler, collect, tolk-verify]
+    if: >-
+      !cancelled() && needs.prepare.result == 'success' && needs.tolk-verify.result == 'success' &&
       (needs.compiler.result == 'success' || needs.collect.result == 'success')
     runs-on: ubuntu-24.04
     permissions:
@@ -308,15 +345,29 @@ jobs:
       attestations: write
     outputs:
       url: ${{ steps.sign.outputs.attestation-url }}
+      digest: ${{ steps.files.outputs.digest }}
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: compiler
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: tolk
       - name: Check the exact release files
+        id: files
         shell: bash
         run: |
           sha256sum rattle-linux-x86_64.tar.gz | cmp - SHA256SUMS
           tar -xOzf rattle-linux-x86_64.tar.gz REVISION | cmp - <(echo "$GITHUB_SHA")
+          sha256sum rattle-tolk-linux-x86_64.tar.gz | cmp - SHA256SUMS.tolk
+          tar -xOzf rattle-tolk-linux-x86_64.tar.gz ./REVISION | cmp - <(echo "$GITHUB_SHA")
+          jq -e --arg rev "$GITHUB_SHA" --arg compiler "$(cut -d' ' -f1 SHA256SUMS)" \
+            --arg tool "$(cut -d' ' -f1 SHA256SUMS.tolk)" \
+            '.revision==$rev and .archives.compiler==$compiler and .archives.tool==$tool
+             and .status=="pass" and .skipped==[] and (.tests | length)==20
+             and all(.tests[]; .status=="pass")' verification-summary.json
+          sha256sum rattle-linux-x86_64.tar.gz SHA256SUMS rattle-tolk-linux-x86_64.tar.gz \
+            SHA256SUMS.tolk verification-summary.json | sha256sum | awk '{print "digest=" $1}' >> "$GITHUB_OUTPUT"
       - name: Sign release provenance
         id: sign
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
@@ -324,21 +375,26 @@ jobs:
           subject-path: |
             rattle-linux-x86_64.tar.gz
             SHA256SUMS
-      - name: Verify both subjects against the signed bundle
+            rattle-tolk-linux-x86_64.tar.gz
+            SHA256SUMS.tolk
+            verification-summary.json
+      - name: Verify all five subjects against the signed bundle
         env:
           GH_TOKEN: ${{ github.token }}
           BUNDLE: ${{ steps.sign.outputs.bundle-path }}
         run: |
-          for file in rattle-linux-x86_64.tar.gz SHA256SUMS; do
+          for file in rattle-linux-x86_64.tar.gz SHA256SUMS rattle-tolk-linux-x86_64.tar.gz SHA256SUMS.tolk verification-summary.json; do
             gh attestation verify "$file" -R "$GITHUB_REPOSITORY" --bundle "$BUNDLE" \
               --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" \
               --source-digest "$GITHUB_SHA" --source-ref refs/heads/main --deny-self-hosted-runners
           done
 
   publish:
-    needs: [prepare, attest]
+    needs: [prepare, compiler, collect, attest, tolk-verify]
     if: >-
       !cancelled() && needs.attest.result == 'success' &&
+      needs.tolk-verify.result == 'success' &&
+      (needs.compiler.result == 'success' || needs.collect.result == 'success') &&
       inputs.channel != 'build' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     permissions:
@@ -347,18 +403,35 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: compiler
-      - name: Publish the tested archive
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: tolk
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: source
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Publish the tested archives
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ needs.prepare.outputs.tag }}
+          CHANNEL: ${{ inputs.channel }}
+          CORE: ${{ inputs.version }}
+          READY: ${{ inputs.beta_ready }}
+          SIGNED_DIGEST: ${{ needs.attest.outputs.digest }}
           PROVENANCE: ${{ needs.attest.outputs.url }}
         run: |
-          sha256sum rattle-linux-x86_64.tar.gz | cmp - SHA256SUMS
+          sha256sum rattle-linux-x86_64.tar.gz SHA256SUMS rattle-tolk-linux-x86_64.tar.gz \
+            SHA256SUMS.tolk verification-summary.json | sha256sum | cut -d' ' -f1 | cmp - <(echo "$SIGNED_DIGEST")
+          (cd source && python3 .github/scripts/version.py "$CHANNEL" "$CORE" "$TAG" "$READY")
+          if [[ $TAG == 1.0.0-alpha.2 ]]; then
+            gh release view 1.0.0-alpha.1 --json isDraft --jq '.isDraft' | grep -Fx false
+          fi
           ref="repos/$GH_REPO/git/ref/tags/$TAG"
           if ! gh api "$ref" --silent 2>/dev/null; then
             gh api "repos/$GH_REPO/git/refs" --method POST -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA" --silent || {
-              echo "::error::Check tag permissions. Confirm $TAG points to $GITHUB_SHA before retrying publish"
+              echo "::error::Check tag permissions and confirm that $TAG points to $GITHUB_SHA"
               exit 1
             }
           fi
@@ -368,10 +441,11 @@ jobs:
           fi
           url="https://github.com/$GH_REPO/blob/$GITHUB_SHA"
           gh release create "$TAG" rattle-linux-x86_64.tar.gz SHA256SUMS \
+            rattle-tolk-linux-x86_64.tar.gz SHA256SUMS.tolk verification-summary.json \
             --verify-tag --title "Rattle $TAG" --latest --prerelease=false \
             --notes "Research build for x86-64 Linux with AVX2
 
           [Release workflow]($GITHUB_SERVER_URL/$GH_REPO/actions/runs/$GITHUB_RUN_ID) · [Artifact attestation]($PROVENANCE)
 
-          [Install the compiler]($url/README.md#install-the-compiler) · [Changelog]($url/CHANGELOG.md) · [Security limits]($url/SECURITY.md)" \
+          [Install the compiler]($url/README.md#install-the-compiler) · [Check Tolk contracts]($url/tools/tolk/README.md) · [Changelog]($url/CHANGELOG.md) · [Security limits]($url/SECURITY.md)" \
             --generate-notes
