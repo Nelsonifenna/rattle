@@ -52,6 +52,45 @@ export function replayBundleControls(project: string, run: Run, exit: number) {
         if (exit) assert.equal(r.error.path, '/c/last')
     }
     restored()
+    const pinned = ['replay', index, '--case', 'single', '--bundle-sha256', sha(original)]
+    assert.equal(run(project, pinned, exit).traceCheck, exit ? 'mismatch' : 'matched')
+    if (exit) {
+        const path = join(dir, 'report.json')
+        const saved = readFileSync(path)
+        const report = json(path)
+        for (const key of [
+            'traceIndex',
+            'lt',
+            'instance',
+            'message',
+            'causalPath',
+            'lastMatchingStep',
+            'uncheckedSuffix',
+            'shortestFailingPrefix',
+            'fullTrace'
+        ])
+            delete report[key]
+        report.traceCheck = 'incomplete'
+        report.error = {
+            code: 'ORACLE_EXIT',
+            stage: 'compare',
+            message: 'Oracle invocation failed',
+            status: 1,
+            signal: null
+        }
+        save(path, report)
+        const b = json(index)
+        const row = b.inventory.find((x: any) => x.path === 'report.json')
+        row.size = readFileSync(path).length
+        row.sha256 = digest(path)
+        b.interruption = sha(canonical([report.case, report.error]))
+        save(index, b)
+        assert.equal(check(5).interruptionSource, 'saved')
+        assert.equal(run(project, pinned, 5).error.code, 'BUNDLE_INTEGRITY')
+        writeFileSync(path, saved)
+        writeFileSync(index, original)
+        restored()
+    }
     const outcomes: Record<string, string> = {}
     function reject(label: string, expected = 'BUNDLE_INTEGRITY') {
         const data = check(5)

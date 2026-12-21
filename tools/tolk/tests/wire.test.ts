@@ -105,6 +105,8 @@ test('A missing or killed process leaves the verdict inconclusive', async () => 
         writeFileSync(file, '#!/bin/sh\nkill -TERM $$\n')
         chmodSync(file, 0o700)
         assert.throws(call, { exit: 5, code: 'ORACLE_EXIT' })
+        writeFileSync(file, '#!/bin/sh\nhead -c 131072 /dev/zero\n')
+        assert.throws(call, { exit: 5, code: 'WIRE_LENGTH' })
     } finally {
         rmSync(dir, { recursive: true, force: true })
     }

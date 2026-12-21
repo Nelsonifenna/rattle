@@ -139,6 +139,12 @@
       "type": "string",
       "minLength": 1
     },
+    "interruptionSource": {
+      "enum": [
+        "saved",
+        "live"
+      ]
+    },
     "originalRun": {
       "type": "string",
       "minLength": 1

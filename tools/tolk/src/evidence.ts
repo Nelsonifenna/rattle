@@ -90,7 +90,12 @@ export function bundle(dir: string, report: Record<string, any>) {
     })
 }
 
-export function openBundle(project: string, index: string) {
+export function replayCommand(runId: string, id: string) {
+    const option = id.startsWith('-') ? '--case=' : '--case '
+    return 'rattle-tolk replay .rattle-tolk/runs/' + runId + '/bundle.json ' + option + id
+}
+
+export function openBundle(project: string, index: string, expectedDigest?: string) {
     function fail(): never {
         throw new ToolError(5, 'BUNDLE_INTEGRITY', 'Incomplete or altered bundle')
     }
@@ -98,8 +103,9 @@ export function openBundle(project: string, index: string) {
     const dir = realpathSync(dirname(index))
     let b: any
     try {
-        const raw = readFileSync(index, 'utf8')
-        b = parseUnique(raw)
+        const raw = readFileSync(index)
+        if (expectedDigest !== undefined && sha(raw) !== expectedDigest) fail()
+        b = parseUnique(raw.toString('utf8'))
     } catch {
         fail()
     }
@@ -137,8 +143,9 @@ export function openBundle(project: string, index: string) {
     if (
         ['runId', 'revision', 'interface', 'driver', 'replay'].some((k) => b[k] !== report[k]) ||
         !report.replay.startsWith(
-            'rattle-tolk replay .rattle-tolk/runs/' + report.runId + '/bundle.json --case '
+            'rattle-tolk replay .rattle-tolk/runs/' + report.runId + '/bundle.json --case'
         ) ||
+        report.interruptionSource !== undefined ||
         canonical(report.getterAssertions) !== canonical(assertions) ||
         canonical(report.assumptions) !== canonical(proofScope.assumptions) ||
         canonical(report.unchecked) !== canonical(proofScope.unchecked) ||
@@ -273,8 +280,8 @@ export function verifyVerdict(
         changed !== undefined ||
         !original.coverageOrder ||
         canonical(recorded) !== canonical(expected) ||
-        original.replay !==
-            'rattle-tolk replay .rattle-tolk/runs/' + original.runId + '/bundle.json --case ' + id
+        typeof id !== 'string' ||
+        original.replay !== replayCommand(original.runId, id)
     )
         throw new ToolError(5, 'BUNDLE_INTEGRITY', 'Saved result differs from the original comparison', {
             case: changed ?? expected.case

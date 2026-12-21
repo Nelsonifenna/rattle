@@ -203,10 +203,11 @@ export function callOracle(binary: string, schema: Schema, request: Request): Re
                 maxBuffer: MAX + 8
             })
             if (result.error || result.status !== 0) {
-                const timedOut = (result.error as NodeJS.ErrnoException | undefined)?.code === 'ETIMEDOUT'
+                const code = (result.error as NodeJS.ErrnoException | undefined)?.code
+                if (code === 'ENOBUFS') fail('WIRE_LENGTH', 'Oracle output exceeds the frame limit')
                 throw new ToolError(
                     5,
-                    timedOut ? 'RESOURCE_LIMIT' : result.error ? 'ORACLE_PROCESS' : 'ORACLE_EXIT',
+                    code === 'ETIMEDOUT' ? 'RESOURCE_LIMIT' : result.error ? 'ORACLE_PROCESS' : 'ORACLE_EXIT',
                     'Oracle invocation failed',
                     { status: result.status, signal: result.signal }
                 )

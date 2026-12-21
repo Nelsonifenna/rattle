@@ -46,6 +46,7 @@ import {
     interrupted,
     openBundle,
     proofScope,
+    replayCommand,
     verifyTestScope,
     verifyVerdict
 } from './evidence.ts'
@@ -301,7 +302,10 @@ function compare(
         delete report.case
         verifyVerdict(original, completed, order, failure, failed)
         report.case = selected
-        if (failure && selected === failed) throw failure
+        if (failure && selected === failed) {
+            if (interrupted(failure.code)) report.interruptionSource = 'saved'
+            throw failure
+        }
         if (!Object.hasOwn(completed, selected))
             throw new ToolError(2, 'CASE_NOT_COMPARED', 'The original run stopped at ' + failed)
         report.coverage[selected] = completed[selected]
@@ -332,6 +336,7 @@ function main() {
             check: { type: 'boolean' },
             update: { type: 'boolean' },
             case: { type: 'string' },
+            'bundle-sha256': { type: 'string' },
             dev: { type: 'boolean' }
         }
     })
@@ -346,7 +351,7 @@ function main() {
             'prove',
             'test [--dev]',
             'check',
-            'replay BUNDLE --case ID'
+            'replay BUNDLE --case ID [--bundle-sha256 SHA256]'
         ]
         return
     }
@@ -357,6 +362,7 @@ function main() {
         (opts.check && command !== 'generate') ||
         (opts.update && command !== 'lock') ||
         (opts.case && command !== 'replay') ||
+        (opts['bundle-sha256'] !== undefined && command !== 'replay') ||
         (opts.template && command !== 'new')
     )
         usage('Unexpected option')
@@ -397,7 +403,7 @@ function main() {
     if (command === 'replay') {
         if (args.length !== 1 || !opts.case) usage('replay BUNDLE --case ID')
         start('replay')
-        const saved = openBundle(project, resolve(args[0]))
+        const saved = openBundle(project, resolve(args[0]), opts['bundle-sha256'])
         const manifest = loadManifest(saved.dir),
             build = join(saved.dir, 'build')
         const schema = resolveSchema(build, manifest)
@@ -523,6 +529,8 @@ try {
     report.status = 'fail'
     report.stages[stage] = 'failed'
     if (err.code === 'PROOF_REJECTED') report.modelProof = 'rejected'
+    if (command === 'replay' && stage === 'compare' && interrupted(err.code))
+        report.interruptionSource ??= 'live'
     if (stage === 'compare') report.traceCheck = err.exit === 4 ? 'mismatch' : 'incomplete'
     Object.assign(report, diagnostic(err, stage, report.case))
     process.exitCode = err.exit
@@ -532,7 +540,7 @@ try {
         const relative = '.rattle-tolk/runs/' + runId
         report.report = relative + '/report.json'
         const id = report.case ?? report.coverageOrder[0]
-        if (replayable && id) report.replay = 'rattle-tolk replay ' + relative + '/bundle.json --case ' + id
+        if (replayable && id) report.replay = replayCommand(runId, id)
         save(join(dir, 'report.json'), report)
         if (report.replay) bundle(dir, report)
         symlinkSync(runId, dir + '.link')

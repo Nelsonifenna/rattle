@@ -727,6 +727,12 @@ For an interrupted original run, bind the case and process diagnostic to the ind
 
 Replay preserves that interruption even after repair and a fresh run establishes a new result
 
+Set `interruptionSource` to `saved` for the recorded error and `live` for an interruption during replay
+
+An oversized model response gives `WIRE_LENGTH` and must be checked again on replay
+
+The index cannot authenticate its own contents, use `--bundle-sha256` with a digest kept outside the bundle to detect a rewritten index before reading its inventory
+
 Return `2` with `CASE_NOT_COMPARED` for a case after the first failed comparison
 
 Check the recorded assumptions and exclusions against the profile and identify the first case whose coverage differs

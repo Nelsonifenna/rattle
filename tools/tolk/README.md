@@ -102,7 +102,22 @@ If the model cannot start, replay reports `ORACLE_PROCESS`
 
 After you repair the executable, run `rattle-tolk test` again to get a new result
 
-Replay of the interrupted run still shows where it stopped
+On replay, `interruptionSource=saved` means the original run stopped there and `interruptionSource=live` means the model failed during replay
+
+Anyone who replaces both the files and their index can rewrite a recorded interruption
+
+Before handing off a run, keep the SHA-256 of its index with the original build record
+
+```bash
+bundle=.rattle-tolk/runs/latest/bundle.json
+expected=$(sha256sum < "$bundle" | cut -d' ' -f1)
+```
+
+When checking the copy, supply the value from that record
+
+```bash
+rattle-tolk replay "$bundle" --case positions --bundle-sha256 "$expected" --json
+```
 
 Keep `.rattle-tolk/` private because each run includes model sources, proofs, the adapter, raw transactions and diagnostics
 

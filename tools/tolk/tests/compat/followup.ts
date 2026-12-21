@@ -128,6 +128,15 @@ export function followup(pair: string, run: Run, b: any) {
     )
     const oracle = join(pair, '.rattle-tolk/models', b.model.key, 'oracle')
     const mode = statSync(oracle).mode
+    edit(
+        'rattle-tolk.json',
+        (s) => s.replace('"single"', '"-demo"'),
+        () => {
+            const result = run(pair, ['test'])
+            assert(result.replay.endsWith('--case=-demo'))
+            assert.equal(run(pair, result.replay.split(' ').slice(1)).traceCheck, 'matched')
+        }
+    )
     const matched = run(pair, ['test'])
     let stopped
     try {
@@ -137,6 +146,7 @@ export function followup(pair: string, run: Run, b: any) {
             assert.equal(unavailable.error.code, 'ORACLE_PROCESS')
             assert.equal(unavailable.case, 'single')
             assert.equal(unavailable.originalRun, matched.runId)
+            assert.equal(unavailable.interruptionSource, 'live')
         }
         stopped = run(pair, ['test'], 5)
         assert.equal(stopped.error.code, 'ORACLE_PROCESS')
@@ -151,7 +161,9 @@ export function followup(pair: string, run: Run, b: any) {
     } finally {
         chmodSync(oracle, mode)
     }
-    assert.deepEqual(play('single', 5).error, stopped.error)
+    const recorded = play('single', 5)
+    assert.deepEqual(recorded.error, stopped.error)
+    assert.equal(recorded.interruptionSource, 'saved')
     assert.equal(play('relay-ok', 2).error.code, 'CASE_NOT_COMPARED')
     assert.deepEqual(run(pair, ['test']).coverage, matched.coverage)
     let diagnostic
