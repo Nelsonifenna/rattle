@@ -37,9 +37,9 @@ from RattleWasmOutput.Linking use Table, links, passed-at
 from RattleWasmOutput.Operators use Aimed, added-unsigned, added-word, less-word, subtracted-word
 from RattleWasmOutput.Rules use
     Backs, Emits, assigns, blocks, calls, casts, checks, computes, conds, copied, counted, deeper,
-    done, exits, found, function-returns, here, join, literally, loads, loops, moves, no-gets,
-    none-passed, none-pushed, one-get, one-passed, one-pushed, picks, returns, sets, then as step,
-    through, total, worded
+    done, ended, exits, found, function-returns, here, join, literally, loads, loops, moves,
+    no-gets, none-passed, none-pushed, one-get, one-passed, one-pushed, picks, returns, sets,
+    then as step, through, total, worded
 from RattleWasmOutput.Runs use Ends
 from RattleWasmOutput.Words use word, words
 from native.Decide use ℕ_discrete
@@ -317,11 +317,10 @@ table :
     → program.functions len ≡ some (len-function slice)
     → Table program platform built
         (Linked len)
-        (Backs st)
+        (λ st' mem. (st' ≡ st) × Backs st' mem)
         (Unit {0})
         {m = sum-module}
-        {st = st}
-        λ _ mem good. good
+        λ _ st' mem good. good.1
 table program platform slice len st built has id position sizes link = (len-function slice, binary,
     len-entry, [], [ 1 ], ap program.functions link.0 ∙ has, refl,
     subst (λ x. Callee sum-module x binary len-entry) (sym link.1) (callee refl refl refl), refl,
@@ -434,20 +433,21 @@ refines = (sum-decodes, sum-valid,
     λ program platform context slice len st given v p n steps mem' built aimed has is above small
         within fits bytewise run.
       let landed =
-        function-returns program platform context aimed {m = sum-module} {st = st} (Backs st)
-          (Unit {0}) (λ _ mem good. good) {ls = p ∷ n ∷ zeros sum-locals}
-          {cs = [ frame 1 [ 11 ] [] [ p, n ] [] ]} (sum-function slice len) [ given ] v (Linked len)
-          steps
-          (links program platform built (Linked len) (Backs st) (Unit {0}) (λ _ mem good. good)
-            (table program platform slice len st built has) steps)
+        function-returns program platform context aimed {m = sum-module}
+          (λ st' mem. (st' ≡ st) × Backs st' mem) (Unit {0}) (λ _ st' mem good. good.1)
+          {ls = p ∷ n ∷ zeros sum-locals} {cs = [ frame 1 [ 11 ] [] [ p, n ] [] ]} {st = st}
+          (sum-function slice len) [ given ] v (Linked len) steps
+          (links program platform built (Linked len) (λ st' mem. (st' ≡ st) × Backs st' mem)
+            (Unit {0}) (λ _ st' mem good. good.1) (table program platform slice len st built has)
+            steps)
           omega (sum-emits slice len)
           (passed-at (one-passed is refl refl none-passed)
             [ 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 ] (zeros sum-locals))
-          (host-backs st p n bytewise (grind (within, fits))) run in
+          (refl, host-backs st p n bytewise (grind (within, fits))) run in
       let path = counted (
         join (entry-reaches sum-module _ st p n (callee refl refl refl) above small within fits)
-          (join landed.2 (step (out by-end) here))) in
-      (landed.0, path.0, landed.1, invocation exported (callee refl refl refl) refl path.1))
+          (ended landed.4.0 (join landed.3 (step (out by-end) here)))) in
+      (landed.1, path.0, landed.2, invocation exported (callee refl refl refl) refl path.1))
 
 -- ponytail: accepts the emitter's exact layout for this one module, by comparing bytes; a checker
 -- that reads the code against the rules replaces the comparison.

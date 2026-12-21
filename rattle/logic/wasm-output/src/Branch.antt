@@ -25,8 +25,8 @@ from RattleWasm.Typing use
 from RattleWasmOutput.Linking use passed-at
 from RattleWasmOutput.Operators use Aimed, less-signed
 from RattleWasmOutput.Rules use
-    Emits, assigns, computes, conds, copied, counted, done, function-lands, no-gets, none-passed,
-    one-get, one-passed, returns, signed
+    Emits, assigns, computes, conds, copied, counted, done, ended, function-lands, no-gets,
+    none-passed, one-get, one-passed, returns, signed
 from RattleWasmOutput.Runs use Ends
 from RattleWasmOutput.Words use word, word-words
 from native.Decide use dec_lt, ℕ_discrete
@@ -175,15 +175,15 @@ pub refines : (bound low : ℕ) → bound < 64 → low < 64 → Refines (clamp-e
 refines bound low near small = (clamp-decodes bound low, clamp-valid bound low near small,
     λ program platform context argument v x steps mem mem' aimed is run.
       let lands =
-        function-lands program platform context aimed {m = clamp-module bound low} {st = empty}
-          (λ _. Unit {0}) ⊥ (λ may. absurd may) {ls = x ∷ zeros declared-locals}
+        function-lands program platform context aimed {m = clamp-module bound low}
+          (λ st _. st ≡ empty) ⊥ (λ may. absurd may) {ls = x ∷ zeros declared-locals} {st = empty}
           (clamp-function bound low) [ argument ] v (λ _ _ _. ⊥)
           (λ limit id index sizes link. absurd link) (emits bound low near small)
           (passed-at (one-passed (word-words argument x is) refl refl none-passed) [ 1, 1 ]
             (zeros declared-locals))
-          tt run in
-      let path = counted lands.2 in
-      (lands.0, path.0, lands.1, invocation here (callee refl refl refl) refl path.1))
+          refl run in
+      let path = counted (ended lands.4 lands.3) in
+      (lands.1, path.0, lands.2, invocation here (callee refl refl refl) refl path.1))
 
 -- ponytail: accepts the emitter's exact layout for `clamp` with one-byte constants 0–63, by
 -- comparing bytes; the statement rules replace the comparison as they grow.

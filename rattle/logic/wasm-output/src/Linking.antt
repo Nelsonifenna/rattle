@@ -118,8 +118,8 @@ passed-at (one-passed {ws = ws} {size = width} {sizes = sizes} {rest = rest} is 
         ∙ found.3 k small)
 
 mod _ (program : Program) (platform : Platform) (aimed : program.declarations.target ≡ wasm_js)
-    (linked : FunctionId → ℕ → List ℕ → Type 0) (Good : Memory → Type 0) (reads : Type 0)
-    {m : Module} {st : Store} (sound : reads → (mem : Memory) → Good mem → Backs st mem) where
+    (linked : FunctionId → ℕ → List ℕ → Type 0) (Good : Store → Memory → Type 0) (reads : Type 0)
+    {m : Module} (sound : reads → (st : Store) (mem : Memory) → Good st mem → Backs st mem) where
   -- What the checker has to find for each linked function: its MIR, its code, and that the code
   -- was emitted from the MIR.
   abbrev pub Table : Type 0
@@ -136,8 +136,8 @@ mod _ (program : Program) (platform : Platform) (aimed : program.declarations.ta
             c.code rest
 
   -- The body, once the callee has its arguments.
-  runs : {j : ℕ} {mem mem' : Memory} {v : Value} {cs : List Frame} (limit : ℕ)
-      → Called program platform linked Good {m = m} {st = st} limit
+  runs : {j : ℕ} {mem mem' : Memory} {v : Value} {cs : List Frame} {st : Store} (limit : ℕ)
+      → Called program platform linked Good {m = m} limit
       → (f : Function) (c : Code) (rest sizes later : List ℕ)
       → Emits linked reads
           (sizes ++ later)
@@ -146,23 +146,23 @@ mod _ (program : Program) (platform : Platform) (aimed : program.declarations.ta
       → (context : Context) → Aimed context
       → (values : List Value) (words : List ℕ) → Passed values sizes words
       → j ≤ limit
-      → Good mem
+      → Good st mem
       → Ends program platform j mem (run_function context f values) mem' v
-      → (k : ℕ) × (word v ≡ some k)
+      → (st' : Store) × (k : ℕ) × (word v ≡ some k)
         × (length words ≡ total sizes)
-        × Reaches m (active (frame 1 c.code [] (words ++ zeros c.locals) []) cs st) (home st cs k)
-        × Good mem'
-  runs {v = v} {cs = cs} limit called f c rest sizes later emitted context known values words passed
-        small good ends =
+        × Reaches m (active (frame 1 c.code [] (words ++ zeros c.locals) []) cs st) (home st' cs k)
+        × Good st' mem'
+  runs {v = v} {cs = cs} {st = st} limit called f c rest sizes later emitted context known values
+        words passed small good ends =
       let width : length words ≡ total sizes = passed-length passed in
       let sized : total sizes + length (zeros c.locals) ≡ length (words ++ zeros c.locals) =
         omega (length-append words (zeros c.locals), width) in
       let returned =
-        function-returns program platform context known {m = m} {st = st} Good reads sound {cs = cs}
+        function-returns program platform context known {m = m} Good reads sound {cs = cs} {st = st}
           f values v linked limit called small
           (subst (λ x. Emits linked reads (sizes ++ later) x [] f.body c.code rest) sized emitted)
           (passed-at passed later (zeros c.locals)) good ends in
-      (returned.0, returned.1, width, returned.2, returned.3)
+      (returned.0, returned.1, returned.2, width, returned.3, returned.4)
 
   -- What is left of a callee's tree once it has reserved its frame and checked its types.
   abbrev Inner : Function → List Value → Concrete → Context → Tree (Op ⊕ Call) Value
@@ -231,24 +231,25 @@ mod _ (program : Program) (platform : Platform) (aimed : program.declarations.ta
             (bind-pure-ends (Inner f values result) has inside.2)
 
   serve : (limit : ℕ)
-      → Called program platform linked Good {m = m} {st = st} limit
+      → Called program platform linked Good {m = m} limit
       → Table
       → (id : FunctionId) (index : ℕ) (sizes : List ℕ) → linked id index sizes
       → (i : ℕ) → i ≤ limit
       → (values : List Value) (words : List ℕ) (result : Concrete) (mem mem' : Memory) (v : Value)
+        (st : Store)
       → Passed values sizes words
-      → Good mem
+      → Good st mem
       → Ends program platform i mem
           (enter-callee program (call (record { id = id; generic_args = [] }) values result))
           mem' v
       → (r : ℕ) (bytes rest stack ls : List ℕ) (labels : List Label) (cs : List Frame)
       → Unsigned 5 bytes index rest
-      → (n : ℕ) × (word v ≡ some n)
+      → (st' : Store) × (n : ℕ) × (word v ≡ some n)
         × Reaches m
             (active (frame r (16 ∷ bytes) (pile words stack) ls labels) cs st)
-            (active (frame r rest (n ∷ stack) ls labels) cs st)
-        × Good mem'
-  serve limit called table id index sizes link i small values words result mem mem' v passed good
+            (active (frame r rest (n ∷ stack) ls labels) cs st')
+        × Good st' mem'
+  serve limit called table id index sizes link i small values words result mem mem' v st passed good
         ends r bytes rest stack ls labels cs number =
       let row = table id index sizes link in
       let f = row.0 in
@@ -260,9 +261,9 @@ mod _ (program : Program) (platform : Platform) (aimed : program.declarations.ta
           ends) in
       let caller : Frame = frame r rest stack ls labels in
       let ran =
-        runs {cs = caller ∷ cs} limit called f c row.3 sizes row.4 row.10 inside.0 inside.1 values
-          words passed (omega (small, inside.3)) good inside.4 in
-      let arity : length s.parameters ≡ length words = row.9 ∙ sym ran.2 in
+        runs {cs = caller ∷ cs} {st = st} limit called f c row.3 sizes row.4 row.10 inside.0
+          inside.1 values words passed (omega (small, inside.3)) good inside.4 in
+      let arity : length s.parameters ≡ length words = row.9 ∙ sym ran.3 in
       let step =
         enters {r = r} {stack = pile words stack} {ls = ls} {labels = labels} {cs = cs} {st = st}
           number row.7 (omega (length-pile words stack, arity)) in
@@ -286,10 +287,10 @@ mod _ (program : Program) (platform : Platform) (aimed : program.declarations.ta
             active (frame 1 c.code [] (words ++ zeros c.locals) []) (frame r rest x ls labels ∷ cs)
               st))
           (left words stack (length s.parameters) arity) second in
-      (ran.0, ran.1, then third ran.3, ran.4)
+      (ran.0, ran.1, ran.2, then third ran.4, ran.5)
 
   -- Every linked function's index does what the call rule assumes, for calls of any length.
-  pub links : Table → (limit : ℕ) → Called program platform linked Good {m = m} {st = st} limit
+  pub links : Table → (limit : ℕ) → Called program platform linked Good {m = m} limit
   links table zero id index sizes link i small = absurd omega
   links table (suc limit) id index sizes link i small =
       serve limit (links table limit) table id index sizes link i (omega small)

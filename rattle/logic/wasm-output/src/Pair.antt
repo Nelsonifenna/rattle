@@ -25,8 +25,8 @@ from RattleWasm.Typing use
 from RattleWasmOutput.Linking use passed-at
 from RattleWasmOutput.Operators use Aimed, Checked, added-signed, subtracted-signed
 from RattleWasmOutput.Rules use
-    Emits, checks, copied, counted, function-lands, no-gets, none-passed, one-get, one-passed,
-    returns
+    Emits, checks, copied, counted, ended, function-lands, no-gets, none-passed, one-get,
+    one-passed, returns
 from RattleWasmOutput.Runs use Ends
 from RattleWasmOutput.Words use word, word-words
 from native.Decide use ℕ_discrete
@@ -181,29 +181,30 @@ pub refines : Refines pair-export
 refines = (pair-decodes, pair-valid,
     λ program platform context a b v x y steps mem mem' aimed first second run.
       let lands =
-        function-lands program platform context aimed {m = pair-module} {st = empty} (λ _. Unit {0})
-          ⊥ (λ may. absurd may) {ls = x ∷ y ∷ zeros declared-locals} (pair-function (add strict))
-          [ a, b ] v (λ _ _ _. ⊥) (λ limit id index sizes link. absurd link) (emits added-signed)
+        function-lands program platform context aimed {m = pair-module} (λ st _. st ≡ empty) ⊥
+          (λ may. absurd may) {ls = x ∷ y ∷ zeros declared-locals} {st = empty}
+          (pair-function (add strict)) [ a, b ] v (λ _ _ _. ⊥)
+          (λ limit id index sizes link. absurd link) (emits added-signed)
           (passed-at
             (one-passed (word-words a x first) refl refl
               (one-passed (word-words b y second) refl refl none-passed))
             [ 1 ] (zeros declared-locals))
-          tt run in
-      let path = counted lands.2 in
-      (lands.0, path.0, lands.1, invocation here (callee refl refl refl) refl path.1),
+          refl run in
+      let path = counted (ended lands.4 lands.3) in
+      (lands.1, path.0, lands.2, invocation here (callee refl refl refl) refl path.1),
     λ program platform context a b v x y steps mem mem' aimed first second run.
       let lands =
-        function-lands program platform context aimed {m = pair-module} {st = empty} (λ _. Unit {0})
-          ⊥ (λ may. absurd may) {ls = x ∷ y ∷ zeros declared-locals} (pair-function (sub strict))
-          [ a, b ] v (λ _ _ _. ⊥) (λ limit id index sizes link. absurd link)
-          (emits subtracted-signed)
+        function-lands program platform context aimed {m = pair-module} (λ st _. st ≡ empty) ⊥
+          (λ may. absurd may) {ls = x ∷ y ∷ zeros declared-locals} {st = empty}
+          (pair-function (sub strict)) [ a, b ] v (λ _ _ _. ⊥)
+          (λ limit id index sizes link. absurd link) (emits subtracted-signed)
           (passed-at
             (one-passed (word-words a x first) refl refl
               (one-passed (word-words b y second) refl refl none-passed))
             [ 1 ] (zeros declared-locals))
-          tt run in
-      let path = counted lands.2 in
-      (lands.0, path.0, lands.1,
+          refl run in
+      let path = counted (ended lands.4 lands.3) in
+      (lands.1, path.0, lands.2,
         invocation (later (λ clash. cc clash) here) (callee refl refl refl) refl path.1))
 
 -- ponytail: accepts the emitter's exact layout for `add` and `sub` only, by comparing bytes; the
