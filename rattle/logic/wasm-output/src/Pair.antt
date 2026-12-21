@@ -1,0 +1,244 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+from Prim use ⊥
+from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌, ◌-◌, ◌^◌
+from RattleWasm.Binary use byte
+from RattleWasm.Execution use
+    Locals, binary-step, copies, declared, get-local, group, none-left, set-local, tee-local,
+    unary-step, unreachable, zeros
+from RattleWasm.Machine use
+    Callee, Config, Exported, Run, Store, active, by-return, callee, fault, faulted, finished,
+    frame, halt, here, if-skipped, if-taken, later, next, out, plain
+from RattleWasm.Module use
+    Decodes, FunctionType, Module, Valid, code-entry, context, decodes, done, function,
+    function-export, function-type, index, item, resolved-none, resolved-one, section, typed-none,
+    typed-one, value-type, vector
+from RattleWasm.Numeric use BinaryOp, Scalar, add64, extend-s, ne64, sub64, wrap
+from RattleWasm.Typing use
+    Body, Signature, binary-op, end, get, i32, i64, if-then, leave, next as then, set, tee, trap,
+    unary-op
+from native.Bool use ltb
+from native.Decide use ℕ_discrete
+from std.Bool use Bool, cond, false, true
+from std.List use List, List-discrete, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use refl, subst, ◌≡◌
+
+abbrev binary : Signature
+binary = record { parameters = [ i32, i32 ]; results = [ i32 ] }
+
+abbrev declared-locals : List Scalar
+declared-locals = copies 10 i32 (copies 1 i64 [])
+
+abbrev checked : ℕ → List ℕ
+checked op = [ 32, 0, 172, 32, 1, 172, op, 34, 12, 167, 172, 32, 12, 82, 4, 64, 0, 11, 32, 12, 167,
+    33, 2, 32, 2, 15, 0, 11 ]
+
+abbrev add-name : List ℕ
+add-name = [ 97, 100, 100 ]
+
+abbrev sub-name : List ℕ
+sub-name = [ 115, 117, 98 ]
+
+abbrev pub pair-module : ℕ → ℕ → Module
+pair-module first second = record {
+  types = [ binary, binary ];
+  functions = [ 0, 1 ];
+  memory = none;
+  globals = [];
+  exports = [
+    record { name = add-name; target = function 0 },
+    record { name = sub-name; target = function 1 },
+  ];
+  codes = [
+    record { locals = declared-locals; code = checked first },
+    record { locals = declared-locals; code = checked second },
+  ];
+  segments = [];
+}
+
+abbrev sections : ℕ → ℕ → List ℕ
+sections first second =
+    [ 1, 13, 2, 96, 2, 127, 127, 1, 127, 96, 2, 127, 127, 1, 127, 3, 3, 2, 0, 1, 7, 13, 2, 3, 97,
+      100, 100, 0, 0, 3, 115, 117, 98, 0, 1, 10, 69, 2, 33, 2, 10, 127, 1, 126 ]
+    ++ checked first
+    ++ (33 ∷ 2 ∷ 10 ∷ 127 ∷ 1 ∷ 126 ∷ checked second)
+
+abbrev pub pair-export : ℕ → ℕ → List ℕ
+pair-export first second = [ 0, 97, 115, 109, 1, 0, 0, 0 ] ++ sections first second
+
+abbrev pub extend : ℕ → ℕ
+extend n = n + cond (ltb n (2 ^ 31)) 0 (2 ^ 64 - 2 ^ 32)
+
+binary-type : {rest : List ℕ} → FunctionType (96 ∷ 2 ∷ 127 ∷ 127 ∷ 1 ∷ 127 ∷ rest) binary rest
+binary-type =
+    function-type
+      (vector (byte omega) (item (value-type {ty = i32}) (item (value-type {ty = i32}) done)))
+      (vector (byte omega) (item (value-type {ty = i32}) done))
+
+declared-twice : {rest : List ℕ} → Locals (2 ∷ 10 ∷ 127 ∷ 1 ∷ 126 ∷ rest) declared-locals rest
+declared-twice =
+    declared (byte omega) (group {ty = i32} (byte omega) (group {ty = i64} (byte omega) none-left))
+
+pub pair-decodes :
+    (first second : ℕ) → Decodes (pair-export first second) (pair-module first second)
+pair-decodes first second =
+    decodes {s1 = sections first second}
+      (section (byte omega) omega (vector (byte omega) (item binary-type (item binary-type done))))
+      (section (byte omega) omega
+        (vector (byte omega) (item (index (byte omega)) (item (index (byte omega)) done))))
+      (section (byte omega) omega (
+        vector (byte omega) (
+          item (function-export (byte omega) omega refl (byte omega))
+            (item (function-export (byte omega) omega refl (byte omega)) done))))
+      (section (byte omega) omega (
+        vector (byte omega) (
+          item (code-entry (byte omega) omega declared-twice)
+            (item (code-entry (byte omega) omega declared-twice) done))))
+
+checked-body : {op : ℕ} {f : ℕ → ℕ → Option ℕ}
+    → BinaryOp op i64 i64 f
+    → Body (context [ binary, binary ] binary declared-locals) (checked op)
+checked-body arithmetic = then (get (byte omega) refl) (
+    then (unary-op extend-s) (
+      then (get (byte omega) refl) (
+        then (unary-op extend-s) (
+          then (binary-op arithmetic) (
+            then (tee (byte omega) refl) (
+              then (unary-op wrap) (
+                then (unary-op extend-s) (
+                  then (get (byte omega) refl) (
+                    then (binary-op ne64) (
+                      if-then (then trap end) (
+                        then (get (byte omega) refl) (
+                          then (unary-op wrap) (
+                            then (set (byte omega) refl) (
+                              then (get (byte omega) refl)
+                                (then {middle = [ i32 ]} leave (then trap end))))))))))))))))
+
+pub pair-valid : {first second : ℕ} {f g : ℕ → ℕ → Option ℕ}
+    → BinaryOp first i64 i64 f
+    → BinaryOp second i64 i64 g
+    → Valid (pair-module first second)
+pair-valid one two = record {
+  functions = [ binary, binary ];
+  resolved = resolved-one refl (resolved-one refl resolved-none);
+  bodies = typed-one (checked-body one) (typed-one (checked-body two) typed-none);
+  exported = refl;
+  placed = refl;
+}
+
+abbrev empty : Store
+empty = record { globals = []; memory = [] }
+
+abbrev start : ℕ → ℕ → ℕ → Config
+start op a b = active (frame 1 (checked op) [] (a ∷ b ∷ zeros declared-locals) []) [] empty
+
+returns : {m : Module} {op : ℕ} {f : ℕ → ℕ → Option ℕ} (a b wide : ℕ)
+    → BinaryOp op i64 i64 f
+    → f (extend a) (extend b) ≡ some wide
+    → extend (wide % 2 ^ 32) ≡ wide
+    → Run m 16 (start op a b) (finished [ wide % 2 ^ 32 ] empty)
+returns a b wide arithmetic result fits = next (plain (get-local (byte omega) refl)) (
+    next (plain (unary-step extend-s)) (
+      next (plain (get-local (byte omega) refl)) (
+        next (plain (unary-step extend-s)) (
+          next (plain (binary-step arithmetic result)) (
+            next (plain (tee-local (byte omega) omega)) (
+              next (plain (unary-step wrap)) (
+                next (plain (unary-step extend-s)) (
+                  next (plain (get-local (byte omega) refl)) (
+                    next (plain (binary-step ne64 grind)) (
+                      next
+                        (if-skipped {c = context [ binary, binary ] binary declared-locals}
+                          {ls' = [ [ i32 ] ]} (then trap end))
+                        (next (plain (get-local (byte omega) refl)) (
+                          next (plain (unary-step wrap)) (
+                            next (plain (set-local (byte omega) omega)) (
+                              next (plain (get-local (byte omega) refl))
+                                (next (out by-return) halt)))))))))))))))
+
+traps : {m : Module} {op : ℕ} {f : ℕ → ℕ → Option ℕ} (a b wide : ℕ)
+    → BinaryOp op i64 i64 f
+    → f (extend a) (extend b) ≡ some wide
+    → (extend (wide % 2 ^ 32) ≡ wide → ⊥)
+    → Run m 12 (start op a b) (faulted empty)
+traps a b wide arithmetic result overflow = next (plain (get-local (byte omega) refl)) (
+    next (plain (unary-step extend-s)) (
+      next (plain (get-local (byte omega) refl)) (
+        next (plain (unary-step extend-s)) (
+          next (plain (binary-step arithmetic result)) (
+            next (plain (tee-local (byte omega) omega)) (
+              next (plain (unary-step wrap)) (
+                next (plain (unary-step extend-s)) (
+                  next (plain (get-local (byte omega) refl)) (
+                    next (plain (binary-step ne64 refl)) (
+                      next
+                        (if-taken {c = context [ binary, binary ] binary declared-locals}
+                          {ls' = [ [ i32 ] ]} (then trap end) grind)
+                        (next (fault unreachable) halt)))))))))))
+
+abbrev pub Behaves : Module → List ℕ → ℕ → ℕ → (ℕ → ℕ → Option ℕ) → Type 0
+Behaves m name position op f =
+    Exported m.exports name position
+    × Callee m position binary (record { locals = declared-locals; code = checked op })
+    × ((a b wide : ℕ)
+        → f (extend a) (extend b) ≡ some wide
+        → (extend (wide % 2 ^ 32) ≡ wide
+            → Run m 16 (start op a b) (finished [ wide % 2 ^ 32 ] empty))
+          × ((extend (wide % 2 ^ 32) ≡ wide → ⊥) → Run m 12 (start op a b) (faulted empty)))
+
+abbrev pub Checked : List ℕ → ℕ → ℕ → (ℕ → ℕ → Option ℕ) → (ℕ → ℕ → Option ℕ) → Type 0
+Checked bytes first second f g =
+    Decodes bytes (pair-module first second)
+    × Valid (pair-module first second)
+    × Behaves (pair-module first second) add-name 0 first f
+    × Behaves (pair-module first second) sub-name 1 second g
+
+pub emitted : {first second : ℕ} {f g : ℕ → ℕ → Option ℕ}
+    → BinaryOp first i64 i64 f
+    → BinaryOp second i64 i64 g
+    → Checked (pair-export first second) first second f g
+emitted {first} {second} one two = (pair-decodes first second, pair-valid one two, (here,
+      callee refl refl refl,
+      λ a b wide result. (returns a b wide one result, traps a b wide one result)),
+    (later (λ clash. cc clash) here, callee refl refl refl,
+    λ a b wide result. (returns a b wide two result, traps a b wide two result)))
+
+-- ponytail: accepts the emitter's exact layout for `add` and `sub` only; decode the names and
+-- sizes when another pair of exports is checked.
+pub check : (bytes : List ℕ) {first second : ℕ} {f g : ℕ → ℕ → Option ℕ}
+    → BinaryOp first i64 i64 f
+    → BinaryOp second i64 i64 g
+    → Option (Checked bytes first second f g)
+check bytes {first} {second} {f} {g} one two =
+    elim (List-discrete ℕ_discrete (pair-export first second) bytes) [
+      | yes same ↦ some (subst (λ b. Checked b first second f g) same (emitted one two))
+      | no _ ↦ none
+    ]
+
+abbrev accepts {ℓ} : {A : Type ℓ} → Option A → Bool
+accepts none = false
+accepts (some _) = true
+
+abbrev compiled : List ℕ
+compiled = [ 0, 97, 115, 109, 1, 0, 0, 0, 1, 13, 2, 96, 2, 127, 127, 1, 127, 96, 2, 127, 127, 1,
+    127, 3, 3, 2, 0, 1, 7, 13, 2, 3, 97, 100, 100, 0, 0, 3, 115, 117, 98, 0, 1, 10, 69, 2, 33, 2,
+    10, 127, 1, 126, 32, 0, 172, 32, 1, 172, 124, 34, 12, 167, 172, 32, 12, 82, 4, 64, 0, 11, 32,
+    12, 167, 33, 2, 32, 2, 15, 0, 11, 33, 2, 10, 127, 1, 126, 32, 0, 172, 32, 1, 172, 125, 34, 12,
+    167, 172, 32, 12, 82, 4, 64, 0, 11, 32, 12, 167, 33, 2, 32, 2, 15, 0, 11 ]
+
+abbrev swapped-exports : List ℕ
+swapped-exports = [ 0, 97, 115, 109, 1, 0, 0, 0, 1, 13, 2, 96, 2, 127, 127, 1, 127, 96, 2, 127, 127,
+    1, 127, 3, 3, 2, 0, 1, 7, 13, 2, 3, 97, 100, 100, 0, 1, 3, 115, 117, 98, 0, 0, 10, 69, 2, 33, 2,
+    10, 127, 1, 126, 32, 0, 172, 32, 1, 172, 124, 34, 12, 167, 172, 32, 12, 82, 4, 64, 0, 11, 32,
+    12, 167, 33, 2, 32, 2, 15, 0, 11, 33, 2, 10, 127, 1, 126, 32, 0, 172, 32, 1, 172, 125, 34, 12,
+    167, 172, 32, 12, 82, 4, 64, 0, 11, 32, 12, 167, 33, 2, 32, 2, 15, 0, 11 ]
+
+pub verdicts :
+    [ accepts (check compiled add64 sub64), accepts (check compiled sub64 add64),
+      accepts (check swapped-exports add64 sub64), accepts (check compiled add64 add64) ]
+    ≡ [ true, false, false, false ]
+unfolding check List-discrete ℕ_discrete
+verdicts = refl

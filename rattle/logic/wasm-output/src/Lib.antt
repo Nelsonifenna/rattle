@@ -1,0 +1,86 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+pub mod Pair
+pub mod Branch
+from Prim.Native.Nat use suc, ℕ, ◌<◌
+from RattleWasm.Binary use positive, terminal
+from RattleWasm.Execution use
+    Invoke, copies, declared, early, get-local, group, invoke, literal, none-left, one-export,
+    set-local, single-context, step, stop
+from RattleWasm.Numeric use Scalar
+from RattleWasm.Typing use Body, const, end, get, i32, i64, leave, next, set, trap
+from native.Decide use dec_lt, ℕ_discrete
+from std.Bool use Bool, false, true
+from std.List use List, List-discrete, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use refl, subst, ◌≡◌
+
+abbrev pub Runs : List ℕ → ℕ → ℕ → Type 0
+Runs bytes name value = (remaining : ℕ) → Invoke bytes name (suc (suc (suc (suc remaining)))) value
+
+abbrev locals : List Scalar
+locals = copies 10 i32 (copies 1 i64 [])
+
+abbrev code : ℕ → List ℕ
+code value = [ 65, value, 33, 0, 32, 0, 15, 0, 11 ]
+
+abbrev pub constant-export : ℕ → ℕ → List ℕ
+constant-export name value =
+    [ 0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 127, 3, 2, 1, 0, 7, 5, 1, 1, name, 0, 0, 10 ]
+    ++ (16 ∷ 1 ∷ 14 ∷ 2 ∷ 10 ∷ 127 ∷ 1 ∷ 126 ∷ code value)
+
+typed : (value : ℕ) → value < 64 → Body (single-context locals) (code value)
+typed value small = next (const (positive omega small λ last. absurd omega)) (
+    next (set {index = 0} {ty = i32} (terminal omega omega λ last. omega) refl) (
+      next (get {index = 0} {ty = i32} (terminal omega omega λ last. omega) refl)
+        (next {middle = [ i32 ]} leave (next trap end))))
+
+pub emitted :
+    (name value : ℕ) → name < 128 → value < 64 → Runs (constant-export name value) name value
+emitted name value short small _ =
+    invoke {code = code value} {locals = locals}
+      (one-export short (terminal omega omega λ last. omega) (terminal omega omega λ last. omega) (
+        declared (terminal omega omega λ last. omega) (
+          group (terminal omega omega λ last. omega)
+            (group (terminal omega omega λ last. omega) none-left))))
+      (typed value small)
+      (step (literal (positive omega small λ last. absurd omega)) (
+        step (set-local {index = 0} (terminal omega omega λ last. omega) omega) (
+          step (get-local {index = 0} (terminal omega omega λ last. omega) refl)
+            (step early stop))))
+
+-- ponytail: accepts one-byte constants 0–63 only; decode the signed LEB128 when a wider one is checked.
+pub check : (bytes : List ℕ) (name value : ℕ) → Option (Runs bytes name value)
+check bytes name value =
+    go (dec_lt name 128) (dec_lt value 64)
+      (List-discrete ℕ_discrete (constant-export name value) bytes)
+  where
+    go :
+        Dec (name < 128)
+        → Dec (value < 64)
+        → Dec (constant-export name value ≡ bytes)
+        → Option (Runs bytes name value)
+    go (yes short) (yes small) (yes same) =
+        some (subst (λ b. Runs b name value) same (emitted name value short small))
+    go _ _ _ = none
+
+abbrev accepts {ℓ} : {A : Type ℓ} → Option A → Bool
+accepts none = false
+accepts (some _) = true
+
+abbrev compiled : List ℕ
+compiled = [ 0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 127, 3, 2, 1, 0, 7, 5, 1, 1, 120, 0, 0,
+    10, 16, 1, 14, 2, 10, 127, 1, 126, 65, 42, 33, 0, 32, 0, 15, 0, 11 ]
+
+abbrev other-code : List ℕ
+other-code = [ 0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 127, 3, 2, 1, 0, 7, 5, 1, 1, 120, 0,
+    0, 10, 16, 1, 14, 2, 10, 127, 1, 126, 65, 43, 33, 0, 32, 0, 15, 0, 11 ]
+
+pub verdicts :
+    [ accepts (check compiled 120 42), accepts (check compiled 121 42),
+      accepts (check compiled 120 43), accepts (check other-code 120 42),
+      accepts (check (0 ∷ compiled) 120 42) ]
+    ≡ [ true, false, false, false, false ]
+unfolding check List-discrete ℕ_discrete dec_lt
+verdicts = refl
