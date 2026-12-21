@@ -77,6 +77,7 @@ export function registerReplay(project: string, run: Run, report: any) {
     if (!report.error) {
         const junit = 'build/junit/' + readdirSync(join(dir, 'build/junit')).find((f) => f.endsWith('.xml'))
         for (const [before, after] of [
+            ['<testcase ', '<testcase status="notrun" result="suppressed" '],
             ['failures="0"', 'failures="1"'],
             ['errors="0"', 'errors="1"'],
             ['disabled="0"', 'disabled="1"'],
@@ -94,6 +95,17 @@ export function registerReplay(project: string, run: Run, report: any) {
             )
             restore()
         }
+        editEvidence(
+            dir,
+            'build/traces/test_public_register_trace.json',
+            (s) => s.replace('{', '{"skipped_traces_count":1,"skipped_traces_count":0,'),
+            () => {
+                const r = replay(5)
+                assert.equal(r.error.code, 'TRACE_INVALID')
+                assert.deepEqual(r.coverage, {})
+            }
+        )
+        restore()
         editEvidence(
             dir,
             junit,

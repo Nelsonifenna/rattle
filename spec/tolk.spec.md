@@ -562,6 +562,12 @@ Additional tests must pass and the report must state which of them the model cov
 
 Reconcile the reported JUnit totals for each suite and file with the actual test outcomes before classifying a failure
 
+Accept flat Acton suites only, reject nested suites and unsupported outcome attributes with `JUNIT_INVALID`
+
+A skipped or disabled test makes the evidence incomplete even when another test failed, return `5` with `JUNIT_SKIPPED` after reconciling the counts
+
+Reject duplicate keys in raw trace JSON with `TRACE_INVALID` before reading the skipped count
+
 Contradictory counts give exit `5` and a complete failed assertion gives exit `1`
 
 | Step | Check | Reason |

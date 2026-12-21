@@ -1,4 +1,4 @@
-import { readFileSync, readdirSync, statSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import {
     Address,
@@ -12,6 +12,7 @@ import {
     type Transaction
 } from '@ton/core'
 import { XMLParser, XMLValidator } from 'fast-xml-parser'
+import { parseUnique } from './json.ts'
 import {
     isApplicationExit,
     ToolError,
@@ -35,6 +36,7 @@ const integer = (b: Buffer) => BigInt('0x' + b.toString('hex'))
 const hash = (m: Message) => beginCell().store(storeMessage(m)).endCell().hash().toString('hex')
 
 export function junitCases(dir: string) {
+    if (!existsSync(dir)) fail('TRACE_MISSING', dir)
     const entities: Record<string, string> = { amp: '&', lt: '<', gt: '>', apos: "'", quot: '"' }
     function decode(name: string) {
         if (/&#(?!(?:[0-9]+|x[0-9a-fA-F]+);)/.test(name)) fail('JUNIT_INVALID', 'Invalid character reference')
@@ -55,7 +57,19 @@ export function junitCases(dir: string) {
     const parser = new XMLParser({
         ignoreAttributes: false,
         processEntities: false,
-        isArray: (tag) => tag === 'testsuite' || tag === 'testcase'
+        isArray: (tag) => tag === 'testsuite' || tag === 'testcase',
+        updateTag(tag, path) {
+            // Only the flat suites emitted by Acton contribute to the totals
+            if (typeof path !== 'string') fail('JUNIT_INVALID', tag)
+            if (
+                (tag === 'testsuites' && path !== 'testsuites') ||
+                (tag === 'testsuite' && !['testsuite', 'testsuites.testsuite'].includes(path)) ||
+                (tag === 'testcase' &&
+                    !['testsuite.testcase', 'testsuites.testsuite.testcase'].includes(path))
+            )
+                fail('JUNIT_INVALID', 'Unexpected ' + path)
+            return tag
+        }
     })
     const names: string[] = []
     const failures: string[] = []
@@ -83,6 +97,8 @@ export function junitCases(dir: string) {
                 const title = t['@_name']
                 if (typeof title !== 'string') fail('JUNIT_INVALID', f)
                 const name = decode(title)
+                if (('@_status' in t && t['@_status'] !== 'disabled') || '@_result' in t)
+                    fail('JUNIT_INVALID', name)
                 suite.tests++
                 const disabled = 'disabled' in t || t['@_status'] === 'disabled'
                 if (['failure', 'error', 'skipped'].filter((key) => key in t).length + Number(disabled) > 1)
@@ -101,6 +117,7 @@ export function junitCases(dir: string) {
         if (doc.testsuites) reconcile(doc.testsuites, total, f)
         if (!total.tests) fail('JUNIT_CASE', 'No test cases in ' + f)
     }
+    if (!names.length) fail('JUNIT_CASE', 'No test cases in ' + dir)
     if (skipped.length) fail('JUNIT_SKIPPED', skipped.join(', '))
     if (failures.length) throw new ToolError(1, 'ACTON_ASSERTION', failures.join(', '))
     return names
@@ -260,7 +277,7 @@ export function readCase(build: string, item: Case, manifest: Manifest, tests?: 
             .map((f) => {
                 const file = join(dir, f)
                 if (statSync(file).size > manifest.limits.traceBytesPerCase) fail('RESOURCE_LIMIT', f)
-                return JSON.parse(readFileSync(file, 'utf8'))
+                return parseUnique(readFileSync(file, 'utf8')) as Record<string, any>
             })
             .filter((d) => d.name === item.test)
         if (cases.length !== 1) fail('TRACE_CASE', item.test)

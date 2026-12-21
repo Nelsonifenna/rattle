@@ -164,6 +164,12 @@ test('T10, T12 and T13 validate live artifacts and reject altered evidence', () 
     assert.equal(rows.length, 6)
     const path = join(b, 'traces/test_relay_bounce_trace.json'),
         original = json(path)
+    writeFileSync(
+        path,
+        JSON.stringify(original).replace('{', '{"skipped_traces_count":1,"skipped_traces_count":0,')
+    )
+    assert.throws(() => readCase(b, c, m), reason('TRACE_INVALID'))
+    save(path, original)
     function corrupt(fn: (t: any[]) => void, code: string) {
         const bad = structuredClone(original)
         fn(bad.traces[3].transactions)
@@ -224,6 +230,8 @@ test('T10, T12 and T13 validate live artifacts and reject altered evidence', () 
 test('Reconcile every JUnit total before reporting an assertion', () => {
     const dir = mkdtempSync(join(temp, 'junit '))
     const xml = join(dir, 'results.xml')
+    assert.throws(() => junitCases(join(dir, 'missing')), { code: 'TRACE_MISSING', exit: 5 })
+    assert.throws(() => junitCases(dir), reason('JUNIT_CASE'))
     const clean =
         '<testsuites tests="2" failures="0" errors="0">' +
         '<testsuite tests="1" failures="0" errors="0" disabled="0"><testcase name="first"/></testsuite>' +
@@ -233,6 +241,12 @@ test('Reconcile every JUnit total before reporting an assertion', () => {
         return junitCases(dir)
     }
     for (const change of [
+        clean.replace('<testcase ', '<testcase status="notrun" result="suppressed" '),
+        clean.replace('<testcase ', '<testcase result="suppressed" '),
+        clean.replace(
+            '</testsuite>',
+            '<testsuite tests="1"><testcase name="lost"><failure/></testcase></testsuite></testsuite>'
+        ),
         clean.replace('tests="2"', 'tests="1"'),
         clean.replace('tests="1"', 'tests="2"'),
         clean.replace('disabled="0"', 'disabled="1"'),
@@ -247,6 +261,8 @@ test('Reconcile every JUnit total before reporting an assertion', () => {
         .replace('failures="0"', 'failures="1"')
         .replace('failures="0"', 'failures="1"')
     assert.throws(() => read(failed), reason('ACTON_ASSERTION'))
+    const mixed = failed.replace('name="second"/>', 'name="second"><skipped/></testcase>')
+    assert.throws(() => read(mixed), { code: 'JUNIT_SKIPPED', exit: 5 })
     assert.deepEqual(read(clean), ['first', 'second'])
 })
 

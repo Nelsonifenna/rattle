@@ -49,8 +49,10 @@ export function artifacts(build: string, schema: Schema, trace = false) {
 
 export function capture(dir: string, build: string, schema: Schema) {
     cpSync(join(dirname(build), 'rattle-tolk.json'), join(dir, 'rattle-tolk.json'))
-    for (const name of ['abi', 'boc', 'junit', 'traces', ...schema.contracts.map((c) => c.name + '.json')])
+    for (const name of ['abi', 'boc', 'junit', 'traces', ...schema.contracts.map((c) => c.name + '.json')]) {
+        if (!existsSync(join(build, name))) throw new ToolError(5, 'TRACE_MISSING', name)
         cpSync(join(build, name), join(dir, 'build', name), { recursive: true })
+    }
 }
 
 export function interrupted(code: string) {
