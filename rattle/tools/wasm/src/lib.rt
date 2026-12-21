@@ -365,18 +365,6 @@ impl<'a> Module<'a> {
         Some(self.bodies.get(index)?.code.as_slice())
     }
 
-    pub fn jumps(&self, index: usize) -> Option<&[Jump]>
-        ensures {
-            elim result [
-              | Some found ↦ (body : types.Body) × (get_elem? self.now.bodies index ≡ Some body)
-                  × (found.now ≡ body.jumps)
-              | None ↦ ⊤
-            ]
-        }
-    {
-        Some(self.bodies.get(index)?.jumps.as_slice())
-    }
-
     pub fn validate(bytes: &'a [u8]) -> Result<Self, Error>
         ensures {
             elim result [

@@ -444,13 +444,9 @@ impl<'a> Instance<'a> {
         let mut callers: Vec<Frame> = Vec::new();
         'run: loop {
             budget = budget.checked_sub(1).ok_or(Fault::Budget)?;
-            let code = module.code(frame.function).ok_or(InvalidState)?;
-            let instruction = code.get(frame.pc).ok_or(InvalidState)?;
-            let jump = *module
-                .jumps(frame.function)
-                .ok_or(InvalidState)?
-                .get(frame.pc)
-                .ok_or(InvalidState)?;
+            let body = module.bodies.get(frame.function).ok_or(InvalidState)?;
+            let instruction = body.code.get(frame.pc).ok_or(InvalidState)?;
+            let jump = *body.jumps.get(frame.pc).ok_or(InvalidState)?;
             frame.pc += 1;
             let bounds = Fault::MemoryBounds {
                 function: frame.function,
