@@ -41,7 +41,7 @@ function run(args: string[], cwd: string, log?: string, required?: Manifest['cas
                 /error: .*\n\s*--> .*\.tolk:/.test(r.stdout + r.stderr))
         )
             throw new ToolError(1, 'ACTON_SOURCE', r.stderr || 'Contract build failed', details)
-        if (args[1] === 'test' && existsSync(join(cwd, 'build/junit'))) {
+        if (args[1] === 'test') {
             try {
                 junitCases(join(cwd, 'build/junit'), required)
             } catch (e) {
@@ -251,7 +251,10 @@ export function buildActon(destination: string, manifest?: Manifest, log?: strin
             join(destination, 'build', 'boc', `${name}.boc`),
             join(destination, 'build', 'abi', `${name}.json`)
         ])
-            if (!existsSync(p)) error('ACTON_ARTIFACT', `Acton did not produce required artifact ${p}`)
+            if (!existsSync(p)) {
+                const path = relative(destination, p)
+                error('ACTON_ARTIFACT', 'Acton did not produce ' + path, { path })
+            }
     return join(destination, 'build')
 }
 export function testActon(buildDir: string, log?: string, required?: Manifest['cases']): void {

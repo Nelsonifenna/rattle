@@ -1,7 +1,8 @@
 import { cpSync, existsSync, lstatSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { join, dirname, basename } from 'node:path'
 import { Cell } from '@ton/core'
-import { digest, sha, files, json, save, localModel, modelKey, readLock } from './proof.ts'
+import { digest, sha, files, save, localModel, modelKey, readLock } from './proof.ts'
+import { artifactJson, missingArtifact, readArtifact } from './artifact.ts'
 import { ToolError, type Schema } from './types.ts'
 import { parseUnique } from './json.ts'
 import { Ajv2020 } from 'ajv/dist/2020.js'
@@ -28,16 +29,16 @@ export const proofScope = {
 export function artifacts(build: string, schema: Schema, trace = false) {
     const hashes: Record<string, string> = {}
     for (const { name } of schema.contracts) {
-        const artifact = json(join(build, name + '.json'))
+        const artifact = artifactJson(build, name + '.json')
         const code = Cell.fromBase64(artifact.code_boc64).hash().toString('hex')
-        const boc = Cell.fromBoc(readFileSync(join(build, 'boc', name + '.boc')))
+        const boc = Cell.fromBoc(readArtifact(build, 'boc/' + name + '.boc'))
         if (
             boc.length !== 1 ||
             code !== artifact.hash.toLowerCase() ||
             code !== boc[0].hash().toString('hex') ||
             (trace &&
                 code !==
-                    Cell.fromBase64(json(join(build, 'traces/contracts', name + '.json')).code_boc64)
+                    Cell.fromBase64(artifactJson(build, 'traces/contracts/' + name + '.json').code_boc64)
                         .hash()
                         .toString('hex'))
         )
@@ -50,7 +51,7 @@ export function artifacts(build: string, schema: Schema, trace = false) {
 export function capture(dir: string, build: string, schema: Schema) {
     cpSync(join(dirname(build), 'rattle-tolk.json'), join(dir, 'rattle-tolk.json'))
     for (const name of ['abi', 'boc', 'junit', 'traces', ...schema.contracts.map((c) => c.name + '.json')]) {
-        if (!existsSync(join(build, name))) throw new ToolError(5, 'TRACE_MISSING', name)
+        if (!existsSync(join(build, name))) missingArtifact(name)
         cpSync(join(build, name), join(dir, 'build', name), { recursive: true })
     }
 }

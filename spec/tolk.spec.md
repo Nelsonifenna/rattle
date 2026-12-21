@@ -744,6 +744,8 @@ Check the recorded assumptions and exclusions against the profile and identify t
 
 If trace validation fails before comparison, keep the report and raw evidence without a replay command or bundle index
 
+For a missing build artifact return `5` with `TRACE_MISSING` and a run-relative `error.path`, keep `TRACE_CASE` for a missing named test trace
+
 Reject duplicate paths, absolute paths and paths or symlinks escaping the bundle, keep the index outside its own digest inventory and publish no keys, environment contents, private paths or confidential sources
 
 Use a run-specific path for durable reports even when the interactive command shows `latest`

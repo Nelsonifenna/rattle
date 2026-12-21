@@ -16,14 +16,15 @@ export function editEvidence(
     const index = join(dir, 'bundle.json')
     const path = join(dir, name)
     const original = readFileSync(index)
-    const saved = readFileSync(path, 'utf8')
+    const saved = readFileSync(path)
     const b = json(index)
     const row = b.inventory.findIndex((x: any) => x.path === name)
     assert(row >= 0)
     try {
         if (change) {
-            const changed = change(saved)
-            assert.notEqual(changed, saved)
+            const text = saved.toString('utf8')
+            const changed = change(text)
+            assert.notEqual(changed, text)
             writeFileSync(path, changed)
             Object.assign(b.inventory[row], { size: Buffer.byteLength(changed), sha256: digest(path) })
         } else {

@@ -1,6 +1,5 @@
 import { createHash } from 'node:crypto'
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { artifactJson } from './artifact.ts'
 import {
     isApplicationExit,
     ToolError,
@@ -176,7 +175,7 @@ export function resolveSchema(build: string, manifest: Manifest): Schema {
 export function inspectContracts(build: string, names: string[], path = '/contracts'): Schema {
     const contracts = [...new Set(names)].sort().map((name) => {
         identifier(name, path)
-        const abi = JSON.parse(readFileSync(join(build, 'abi', name + '.json'), 'utf8'))
+        const abi = artifactJson(build, 'abi/' + name + '.json')
         return resolveContract(abi, name)
     })
     return { schema: 1, profile: 'ton-internal-v1', contracts }

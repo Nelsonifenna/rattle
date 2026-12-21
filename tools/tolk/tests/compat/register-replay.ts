@@ -1,6 +1,15 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+    cpSync,
+    mkdirSync,
+    mkdtempSync,
+    readdirSync,
+    readFileSync,
+    rmdirSync,
+    rmSync,
+    writeFileSync
+} from 'node:fs'
 import { join } from 'node:path'
 import { bundle } from '../../src/evidence.ts'
 import { editEvidence } from './replay.ts'
@@ -61,6 +70,7 @@ export function registerReplay(project: string, run: Run, report: any) {
         assert.deepEqual(r.error, report.error)
         assert.deepEqual(r.versions, report.versions)
         assert.equal(r.sources, report.sources)
+        if (!report.error) assert.deepEqual(r.coverage['public-register'], { steps: 6, transactions: 8 })
     }
     function edit(name: string, mutate?: (s: string) => string) {
         editEvidence(dir, name, mutate, () => assert.equal(replay(5).error.code, 'BUNDLE_INTEGRITY', name))
@@ -76,6 +86,36 @@ export function registerReplay(project: string, run: Run, report: any) {
     restore()
     if (!report.error) {
         const junit = 'build/junit/' + readdirSync(join(dir, 'build/junit')).find((f) => f.endsWith('.xml'))
+        for (const name of [
+            junit,
+            'build/traces/contracts/Register.json',
+            'build/Register.json',
+            'build/abi/Register.json',
+            'build/boc/Register.boc',
+            'build/traces/test_public_register_trace.json'
+        ]) {
+            editEvidence(dir, name, undefined, () => {
+                if (name === junit) rmdirSync(join(dir, 'build/junit'))
+                try {
+                    const r = replay(5)
+                    assert.deepEqual(r.coverage, {})
+                    assert.deepEqual(r.coverageOrder, [])
+                    assert(!JSON.stringify(r.error).includes(dir))
+                    if (name.endsWith('_trace.json')) {
+                        assert.equal(r.error.code, 'TRACE_CASE')
+                        assert.equal(r.case, 'public-register')
+                    } else {
+                        const path = name === junit ? 'build/junit' : name
+                        assert.equal(r.error.code, 'TRACE_MISSING')
+                        assert.equal(r.error.path, path)
+                        assert.equal(r.error.message, 'Missing ' + path)
+                    }
+                } finally {
+                    if (name === junit) mkdirSync(join(dir, 'build/junit'))
+                }
+            })
+            restore()
+        }
         for (const [before, after] of [
             ['<testcase ', '<testcase status="notrun" result="suppressed" '],
             ['failures="0"', 'failures="1"'],

@@ -14,8 +14,10 @@ test('readCase rejects missing trace evidence with integrity exit', () => {
         routes: [],
         limits: { transactionsPerCase: 256, traceBytesPerCase: 16777216 }
     } as const
-    assert.throws(
-        () => readCase('/definitely-not-present', item, manifest as any),
-        (e: any) => e.exit === 5 && e.code === 'TRACE_MISSING'
-    )
+    assert.throws(() => readCase('/definitely-not-present', item, manifest as any), {
+        exit: 5,
+        code: 'TRACE_MISSING',
+        message: 'Missing build/junit',
+        details: { path: 'build/junit' }
+    })
 })
