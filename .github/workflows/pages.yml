@@ -31,7 +31,7 @@ jobs:
           cp -R docs "$RUNNER_TEMP/site"
           cd "$RUNNER_TEMP/site/social"
           rsvg-convert preview.svg | convert png:- +dither -colors 128 -strip -define png:compression-level=9 PNG8:preview.png
-          test "$(identify -format '%wx%h' preview.png)" = 1200x600
+          test "$(identify -format '%wx%h' preview.png)" = 1280x640
           test "$(stat -c %s preview.png)" -lt 102400
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:

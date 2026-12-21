@@ -1,25 +1,22 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="600" viewBox="0 0 1200 600">
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="640" viewBox="0 0 1280 640">
   <title>Rattle · Ever Guild</title>
-  <desc>A Rust-like language with proofs in AnTT</desc>
-  <rect width="1200" height="600" fill="#faf9f5"/>
-
-  <g fill="#141413">
-    <g font-family="DejaVu Sans, sans-serif" font-size="26">
-      <text x="84" y="156" font-weight="bold">Ever Guild</text>
-      <circle cx="266" cy="147" r="6" fill="#d97757"/>
-      <text x="290" y="156" fill="#605e57">Research fork</text>
-    </g>
-    <g font-family="Liberation Serif, serif">
-      <text x="76" y="359" font-size="218" letter-spacing="-8">Rattle</text>
-      <text x="84" y="454" font-size="40" letter-spacing="-1">A Rust-like language with proofs in AnTT</text>
+  <desc>
+    A Rust-like language with proofs in AnTT
+  </desc>
+  <path fill="#faf9f5" d="M0 0h1280v640H0z"/>
+  <g fill="#141413" text-anchor="middle">
+    <text x="640" y="389" font-family="Liberation Serif, serif" font-size="136" letter-spacing="-4">Rattle</text>
+    <text x="640" y="452" font-family="Liberation Serif, serif" font-size="41">A Rust-like language with proofs in AnTT</text>
+    <g font-family="DejaVu Sans, sans-serif" font-size="25">
+      <text x="530" y="517" font-weight="bold">Ever Guild</text>
+      <circle cx="627" cy="508" r="5" fill="#d97757"/>
+      <text x="738" y="517" fill="#605e57">Research fork</text>
     </g>
   </g>
-
-  <g transform="translate(833 118) scale(2)" fill="#c3553a">
-    <path fill="#201f1b" d="M0 0h12v182H0z"/>
-    <path d="M18 0h41a67 67 0 0 1 0 134a8 8 0 0 0-7 12l23 36h-7q-6 0-10-6l-16-25a19 19 0 0 1 17-29a55 55 0 0 0 0-110H30Q21 12 18 0"/>
-    <path d="M18 18h41a49 49 0 0 1 0 98q-17 0-21 21q-7-31 21-33a37 37 0 0 0 0-74H30Q21 30 18 18"/>
-    <path d="M18 36h41a31 31 0 0 1 0 62a29 29 0 0 0-29 29v55H18v-55a41 41 0 0 1 41-41a19 19 0 0 0 0-38H30Q21 48 18 36"/>
-    <path d="M64 141l13-1 26 42h-7q-6 0-10-6zM78 131l11-5 36 56h-7q-6 0-10-6z"/>
+  <g fill="#c3553a">
+    <path fill="#201f1b" d="M593 116h9v136.5h-9z"/>
+    <path d="M606.5 116h30.75a50.25 50.25 0 0 1 0 100.5 6 6 0 0 0-5.25 9l17.25 27H644q-4.5 0-7.5-4.5l-12-18.75a14.25 14.25 0 0 1 12.75-21.75 41.25 41.25 0 0 0 0-82.5H615.5q-6.75 0-9-9"/>
+    <path d="M606.5 129.5h30.75a36.75 36.75 0 0 1 0 73.5q-12.75 0-15.75 15.75-5.25-23.25 15.75-24.75a27.75 27.75 0 0 0 0-55.5H615.5q-6.75 0-9-9"/>
+    <path d="M606.5 143h30.75a23.25 23.25 0 0 1 0 46.5 21.75 21.75 0 0 0-21.75 21.75v41.25h-9v-41.25a30.75 30.75 0 0 1 30.75-30.75 14.25 14.25 0 0 0 0-28.5H615.5q-6.75 0-9-9M641 221.75l9.75-.75 19.5 31.5H665q-4.5 0-7.5-4.5zm10.5-7.5 8.25-3.75 27 42h-5.25q-4.5 0-7.5-4.5z"/>
   </g>
 </svg>
