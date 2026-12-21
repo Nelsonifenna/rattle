@@ -169,3 +169,60 @@ export function openBundle(project: string, index: string) {
     if (canonical(identity) !== canonical(expected)) fail()
     return { dir, model, report }
 }
+
+const locationFields = [
+    'case',
+    'traceIndex',
+    'lt',
+    'instance',
+    'message',
+    'causalPath',
+    'lastMatchingStep',
+    'uncheckedSuffix',
+    'shortestFailingPrefix',
+    'fullTrace'
+]
+
+export function diagnostic(err: ToolError, stage: string, current?: string) {
+    const details = { ...err.details }
+    const location: Record<string, unknown> = {}
+    for (const field of locationFields) {
+        location[field] = details[field]
+        delete details[field]
+    }
+    location.case ??= current
+    return { ...location, error: { code: err.code, stage, message: err.message, ...details } }
+}
+
+export function verifyVerdict(
+    original: Record<string, any>,
+    coverage: Record<string, unknown>,
+    failure?: ToolError,
+    current?: string
+) {
+    const check = original.command === 'check'
+    const stages = {
+        build: 'completed',
+        generate: 'completed',
+        lock: 'completed',
+        prove: check ? 'completed' : 'skipped',
+        model: 'completed',
+        test: 'completed',
+        compare: failure ? 'failed' : 'completed'
+    }
+    const expected = failure ? diagnostic(failure, 'compare', current) : {}
+    const recorded = Object.fromEntries([...locationFields, 'error'].map((key) => [key, original[key]]))
+    const status = failure ? 'fail' : check ? 'pass' : 'completed'
+    const trace = failure ? (failure.exit === 4 ? 'mismatch' : 'incomplete') : 'matched'
+    const id = original.case ?? Object.keys(coverage)[0]
+    if (
+        original.status !== status ||
+        original.traceCheck !== trace ||
+        canonical(original.stages) !== canonical(stages) ||
+        canonical(Object.entries(original.coverage)) !== canonical(Object.entries(coverage)) ||
+        canonical(recorded) !== canonical(expected) ||
+        original.replay !==
+            'rattle-tolk replay .rattle-tolk/runs/' + original.runId + '/bundle.json --case ' + id
+    )
+        throw new ToolError(5, 'BUNDLE_INTEGRITY', 'Saved result differs from the original comparison')
+}

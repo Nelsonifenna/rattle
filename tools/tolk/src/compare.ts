@@ -217,8 +217,7 @@ export function prepareCase(
         children: o.children
     })
     const all = [...bindings.keys()]
-    const coverage = { transactions: observations.length, steps }
-    const compare = (oracle: (request: Request) => Reply) => {
+    return (oracle: (request: Request) => Reply) => {
         let current: Observation | undefined
         try {
             for (const check of initialChecks) check()
@@ -312,7 +311,7 @@ export function prepareCase(
                 }
                 states.set(name, r.next)
             }
-            return coverage
+            return { transactions: observations.length, steps }
         } catch (e) {
             if (!(e instanceof ToolError) || e.exit !== 4) throw e
             const o =
@@ -342,5 +341,4 @@ export function prepareCase(
             throw e
         }
     }
-    return Object.assign(compare, { coverage })
 }

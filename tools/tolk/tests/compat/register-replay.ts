@@ -2,7 +2,8 @@ import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { digest, files, json, modelKey, readLock, save } from '../../src/proof.ts'
+import { editEvidence } from './replay.ts'
+import { files, modelKey, readLock } from '../../src/proof.ts'
 import { type Run } from './failures.ts'
 
 const body = 'model/src/lib.rt'
@@ -52,7 +53,6 @@ export function registerReplay(project: string, run: Run, report: any) {
     const dir = mkdtempSync(join(project, '../register replay '))
     cpSync(join(project, '.rattle-tolk/runs', report.runId), dir, { recursive: true })
     const index = join(dir, 'bundle.json')
-    const original = readFileSync(index)
     const replay = (code: number) => run(project, ['replay', index, '--case', 'public-register'], code)
     function restore() {
         const r = replay(report.error ? 4 : 0)
@@ -62,24 +62,7 @@ export function registerReplay(project: string, run: Run, report: any) {
         assert.equal(r.sources, report.sources)
     }
     function edit(name: string, mutate?: (s: string) => string) {
-        const path = join(dir, name)
-        const saved = readFileSync(path, 'utf8')
-        const b = json(index)
-        const row = b.inventory.findIndex((x: any) => x.path === name)
-        assert(row >= 0)
-        if (mutate) {
-            const changed = mutate(saved)
-            assert.notEqual(changed, saved)
-            writeFileSync(path, changed)
-            Object.assign(b.inventory[row], { size: Buffer.byteLength(changed), sha256: digest(path) })
-        } else {
-            rmSync(path)
-            b.inventory.splice(row, 1)
-        }
-        save(index, b)
-        assert.equal(replay(5).error.code, 'BUNDLE_INTEGRITY', name)
-        writeFileSync(path, saved)
-        writeFileSync(index, original)
+        editEvidence(dir, name, mutate, () => assert.equal(replay(5).error.code, 'BUNDLE_INTEGRITY', name))
         restore()
     }
     function changeReport(change: (r: any) => void) {
@@ -95,6 +78,24 @@ export function registerReplay(project: string, run: Run, report: any) {
             changeReport((r) => (r.versions[tool] = tool === 'node' ? 'v25.0.0' : '9.9.9'))
         changeReport((r) => (r.sources = '0'.repeat(64)))
         changeReport((r) => (r.command = r.command === 'check' ? 'test' : 'check'))
+    }
+    changeReport((r) => (r.status = report.error ? 'pass' : 'fail'))
+    changeReport((r) => (r.stages.compare = report.error ? 'completed' : 'failed'))
+    changeReport((r) => (r.stages.prove = report.command === 'check' ? 'skipped' : 'completed'))
+    changeReport((r) => (r.traceCheck = 'incomplete'))
+    if (report.error) {
+        assert.equal(report.lt, '4000000')
+        assert.equal(report.error.expected, '1')
+        assert.equal(report.error.actual, '0')
+        changeReport((r) => (r.case = 'unrelated'))
+        changeReport((r) => (r.instance = 'totals'))
+        changeReport((r) => (r.lt = '999999999'))
+        changeReport((r) => (r.traceIndex += 1))
+        changeReport((r) => (r.causalPath[0].lt = '999999999'))
+        changeReport((r) => (r.error.path = '/totals/none'))
+        changeReport((r) => (r.error.expected = '999'))
+        changeReport((r) => (r.error.actual = '999'))
+        changeReport((r) => (r.error.code = 'ACTION_MISMATCH'))
     }
     edit('verification/model/proofs/Lib.antt')
     edit('verification/' + body, (s) => s.replace('p == 0 || n == 0', 'p == 0 && n == 0'))

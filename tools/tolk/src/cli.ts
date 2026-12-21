@@ -38,7 +38,7 @@ import {
     save,
     treeDigest
 } from './proof.ts'
-import { artifacts, bundle, capture, openBundle } from './evidence.ts'
+import { artifacts, bundle, capture, diagnostic, openBundle, verifyVerdict } from './evidence.ts'
 import { readCase, junitCases } from './trace.ts'
 import { prepareCase } from './compare.ts'
 import { callOracle, messageFields } from './wire.ts'
@@ -243,16 +243,12 @@ function compare(
         report.case = c.id
         return prepareCase(c, m, schema, traces[i], hashes, deployments[i])
     })
-    if (original) {
-        const complete =
-            original.traceCheck === 'matched' ? cases.length : cases.findIndex((c) => c.id === original.case)
-        const coverage = Object.fromEntries(cases.slice(0, complete).map((c, i) => [c.id, plans[i].coverage]))
-        if (complete < 0 || canonical(coverage) !== canonical(original.coverage))
-            throw new ToolError(5, 'BUNDLE_INTEGRITY', 'Recorded coverage differs from the traces')
-    }
     const tests = junitCases(join(build, 'junit'))
     try {
         requireAssertions(m, schema, report.getterAssertions, deployments, !run)
+    } catch (e) {
+        if (original && e instanceof ToolError) verifyVerdict(original, {}, e)
+        throw e
     } finally {
         if (run) save(join(dir, 'assertions.json'), report.getterAssertions)
     }
@@ -262,10 +258,25 @@ function compare(
     report.uncheckedAmounts = cases.flatMap((c) =>
         c.roots.flatMap((r, i) => (r.valueNano === undefined ? [c.id + '/roots/' + i] : []))
     )
+    const evaluate = (i: number) => plans[i]((r) => callOracle(file, schema, r))
+    const completed = original ? Object.create(null) : report.coverage
+    let failure: ToolError | undefined
     for (const [i, c] of cases.entries()) {
-        if (selected && selected !== c.id) continue
         report.case = c.id
-        report.coverage[c.id] = plans[i]((r) => callOracle(file, schema, r))
+        try {
+            completed[c.id] = evaluate(i)
+        } catch (e) {
+            if (!original || !(e instanceof ToolError) || e.exit !== 4) throw e
+            failure = e
+            break
+        }
+    }
+    if (original && selected) {
+        // Check the original prefix and first discrepancy before narrowing the output
+        verifyVerdict(original, completed, failure, report.case)
+        if (failure && selected === report.case) throw failure
+        report.case = selected
+        report.coverage[selected] = completed[selected] ?? evaluate(cases.findIndex((c) => c.id === selected))
     }
     delete report.case
     report.traceCheck = 'matched'
@@ -493,32 +504,7 @@ try {
     report.stages[stage] = 'failed'
     if (err.code === 'PROOF_REJECTED') report.modelProof = 'rejected'
     if (stage === 'compare') report.traceCheck = err.exit === 4 ? 'mismatch' : 'incomplete'
-    const {
-        case: id,
-        traceIndex,
-        lt,
-        instance,
-        message,
-        causalPath,
-        lastMatchingStep,
-        uncheckedSuffix,
-        shortestFailingPrefix,
-        fullTrace,
-        ...details
-    } = err.details
-    Object.assign(report, {
-        case: id ?? report.case,
-        traceIndex,
-        lt,
-        instance,
-        message,
-        causalPath,
-        lastMatchingStep,
-        uncheckedSuffix,
-        shortestFailingPrefix,
-        fullTrace,
-        error: { code: err.code, stage, message: err.message, ...details }
-    })
+    Object.assign(report, diagnostic(err, stage, report.case))
     process.exitCode = err.exit
 } finally {
     rmSync(work, { recursive: true, force: true })

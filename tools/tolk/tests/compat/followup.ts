@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { partialReplay } from './replay.ts'
 import { type Run } from './failures.ts'
 
 export function followup(pair: string, run: Run, b: any) {
@@ -77,6 +78,28 @@ export function followup(pair: string, run: Run, b: any) {
             assert.equal(r.error.code, 'GETTER_COVERAGE')
             assert(!r.getterAssertions.some((a: any) => a.expected === '900'))
         })
+    for (const [id, role, getter, assertion] of [
+        ['single', 'c', 'current', 'expect(c.current()).toEqual(7);'],
+        ['relay-ok', 'r', 'latestFailed', 'expect(r.latestFailed()).toEqual(false);'],
+        ['relay-bounce', 'r', 'latestFailed', 'expect(r.latestFailed()).toEqual(true);']
+    ]) {
+        edit(
+            'tests/flow.test.tolk',
+            (s) => s.replace(assertion, ''),
+            () => {
+                const original = run(pair, ['test'], 5)
+                for (const r of [original, play(id, 5), play('single', 5)]) {
+                    assert.equal(r.error.code, 'GETTER_COVERAGE')
+                    assert.equal(r.case, id)
+                    assert.equal(r.error.role, role)
+                    assert.equal(r.error.getter, getter)
+                    assert.deepEqual(r.coverage, {})
+                    assert.deepEqual(r.error, original.error)
+                }
+            }
+        )
+        assert.deepEqual(run(pair, ['test']).coverage, b.coverage)
+    }
     let diagnostic
     edit(
         'contracts/Relay.tolk',
@@ -90,6 +113,20 @@ export function followup(pair: string, run: Run, b: any) {
             assert.equal(changed.error.expected, '100000000')
             assert.equal(changed.error.actual, '110000000')
             assert.match(changed.error.deliveredNano, /^\d+$/)
+            const development = run(pair, ['test', '--dev'], 4)
+            assert.equal(development.modelProof, 'unproved')
+            for (const r of [changed, development]) {
+                const index = join('.rattle-tolk/runs', r.runId, 'bundle.json')
+                const completed = run(pair, ['replay', index, '--case', 'single'], 0)
+                const failed = run(pair, ['replay', index, '--case', 'relay-ok'], 4)
+                assert.deepEqual(r.coverage, { single: b.coverage.single })
+                assert.deepEqual(completed.coverage, r.coverage)
+                assert.equal(completed.traceCheck, 'matched')
+                assert.equal(completed.modelProof, r.modelProof)
+                assert.equal(failed.modelProof, r.modelProof)
+                assert.deepEqual(failed.error, r.error)
+            }
+            partialReplay(pair, run, development)
             diagnostic = changed.error
         }
     )

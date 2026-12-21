@@ -1,10 +1,42 @@
 import assert from 'node:assert/strict'
-import { cpSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { cpSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { canonical } from '../../src/abi.ts'
 import { digest, sha, json, save } from '../../src/proof.ts'
 import { type Run } from './failures.ts'
+
+// Update only the inventory row so replay has to check the evidence itself
+export function editEvidence(
+    dir: string,
+    name: string,
+    change: ((text: string) => string) | undefined,
+    check: () => void
+) {
+    const index = join(dir, 'bundle.json')
+    const path = join(dir, name)
+    const original = readFileSync(index)
+    const saved = readFileSync(path, 'utf8')
+    const b = json(index)
+    const row = b.inventory.findIndex((x: any) => x.path === name)
+    assert(row >= 0)
+    try {
+        if (change) {
+            const changed = change(saved)
+            assert.notEqual(changed, saved)
+            writeFileSync(path, changed)
+            Object.assign(b.inventory[row], { size: Buffer.byteLength(changed), sha256: digest(path) })
+        } else {
+            rmSync(path)
+            b.inventory.splice(row, 1)
+        }
+        save(index, b)
+        check()
+    } finally {
+        writeFileSync(path, saved)
+        writeFileSync(index, original)
+    }
+}
 
 export function replayBundleControls(project: string, run: Run, exit: number) {
     const dir = mkdtempSync(join(tmpdir(), 'replay controls '))
@@ -56,20 +88,7 @@ export function replayBundleControls(project: string, run: Run, exit: number) {
         edit: (text: string) => string,
         expected = 'BUNDLE_INTEGRITY'
     ) {
-        const path = join(dir, name)
-        const prior = readFileSync(path, 'utf8')
-        const next = edit(prior)
-        assert.notEqual(next, prior)
-        writeFileSync(path, next)
-        const changed = json(index)
-        Object.assign(
-            changed.inventory.find((x: any) => x.path === name),
-            { size: readFileSync(path).length, sha256: digest(path) }
-        )
-        save(index, changed)
-        reject(label, expected)
-        writeFileSync(path, prior)
-        writeFileSync(index, original)
+        editEvidence(dir, name, edit, () => reject(label, expected))
         restored()
     }
     inconsistent('proofStatus', 'report.json', (s) => {
@@ -123,6 +142,39 @@ export function replayBundleControls(project: string, run: Run, exit: number) {
         )
     }
     return outcomes
+}
+
+export function partialReplay(project: string, run: Run, report: any) {
+    const dir = mkdtempSync(join(tmpdir(), 'partial replay '))
+    cpSync(join(project, '.rattle-tolk/runs', report.runId), dir, { recursive: true })
+    const index = join(dir, 'bundle.json')
+    const replay = (id: string, exit: number) => run(project, ['replay', index, '--case', id], exit)
+    try {
+        for (const change of [
+            (r: any) => (r.coverage.single.steps = 123),
+            (r: any) => (r.coverage = {}),
+            (r: any) => (r.modelProof = 'proved'),
+            (r: any) => (r.error.path = '/r/actions/0/bounce')
+        ]) {
+            editEvidence(
+                dir,
+                'report.json',
+                (text) => {
+                    const r = JSON.parse(text)
+                    change(r)
+                    return JSON.stringify(r)
+                },
+                () => {
+                    for (const id of ['single', 'relay-ok'])
+                        assert.equal(replay(id, 5).error.code, 'BUNDLE_INTEGRITY')
+                }
+            )
+            assert.equal(replay('single', 0).modelProof, 'unproved')
+            assert.deepEqual(replay('relay-ok', 4).error, report.error)
+        }
+    } finally {
+        rmSync(dir, { recursive: true, force: true })
+    }
 }
 
 export function changedTime(project: string, run: Run, id: string, exit = 0) {
