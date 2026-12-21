@@ -1291,13 +1291,16 @@ validate-body-returns known =
     let results : known.to_vec.result ≡ signature.results =
       rw (← known.as_slice-2.ensures.value) (equal_clones _ _ known.to_vec.ensures.value) in
     let (more, declared, locals) = rw known.in_ok-declare.is at known.declare.ensures.value in
-    let (kept, grown, _, _, _, armed, closes, _, _, _, _, _, _) = rw known.in_ok-expression.is at
-        known.expression.ensures.value in
+    let (kept, grown, _, _, _, armed, closes, _, coded, _, jumped, sizes, facts) =
+      rw known.in_ok-expression.is at known.expression.ensures.value in
     let labels = known.push.ensures.value ∙ ap (λ it. it ++ _) known.new.ensures.value in
     (signature, found-ty, found-signature, more, _, declared,
       kept ∙ locals ∙ ap (λ it. it ++ more) parameters,
       grown _ (rw known.new-2.ensures.value no-ops),
-      rw (← kept, results, labels, not-ended _ armed) at closes)
+      rw (← kept, results, labels, not-ended _ armed) at closes,
+      grind (sizes, coded, jumped, known.new-2.ensures.value, known.new-3.ensures.value),
+      rw (← kept, results, known.new-2.ensures.value) at
+        facts _ no-ops)
 
 pub impl-Module-a-read_code-loop-index-init {𝓁} : impl-Module-a-read_code-loop-index-init-goal {𝓁}
 impl-Module-a-read_code-loop-index-init known =
@@ -1310,7 +1313,7 @@ impl-Module-a-read_code-loop-index-preserved known =
     let (count, xs, items, tys, bodies) = known.loop-index.invariant in
     let (_, _, size, fits, inner, rest, _) =
       rw known.in_ok-input.is at known.window-input.ensures.value in
-    let (s, at-function, at-type, declared, _, header, locals, decoded, checked) =
+    let (s, at-function, at-type, declared, _, header, locals, decoded, checked, sized, jumps) =
       rw known.in_ok-body.is at known.body-body.ensures.value in
     let empty = rw known.in_ok-finish.is at known.finish.ensures.value in
     let body = known.in_ok-body.field-0 in
@@ -1320,7 +1323,7 @@ impl-Module-a-read_code-loop-index-preserved known =
         known.borrow-window.new.bytes.now =
       rw rest
         (code-item {declared = declared} {s = s} size fits (rw inner at header) at-type locals
-          (rw empty at decoded) (rw empty at checked)) in
+          (rw empty at decoded) (rw empty at checked) sized jumps) in
     let typed : map (λ item. item.ty) (xs ++ [ body ])
         ≡ take (suc known.loop-index.index) known.args.self.old.functions =
       map-append (λ item. item.ty) xs [ body ] ∙ ap (λ it. it ++ [ body.ty ]) tys

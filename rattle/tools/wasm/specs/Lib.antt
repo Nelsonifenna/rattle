@@ -440,6 +440,66 @@ Checked types functions globals limits locals results bytes rest =
     Expression (context-of types functions globals limits locals results) [ map scalar results ] 11
       bytes [] (push (map scalar results) []) rest
 
+abbrev pub block-scalar : Option ValueType → Option Scalar
+block-scalar (some ty) = some (scalar ty)
+block-scalar none = none
+
+abbrev pub Plain : Op → Type 0
+Plain op =
+    ((ty : Option ValueType) → op ≡ Block ty → ⊥) × ((ty : Option ValueType) → op ≡ Loop ty → ⊥)
+    × ((ty : Option ValueType) → op ≡ If ty → ⊥)
+
+abbrev pub At : List ℕ → List Op → ℕ → List ℕ → Type 0
+At start code index here = (index ≤ length code) × Ops start (take index code) here
+
+abbrev pub arms : Option ValueType → List Scalar
+arms ty = results-of (block-scalar ty)
+
+pub record BlockFact (c : Context) (start : List ℕ) (code : List Op) (index : ℕ)
+    (ty : Option ValueType) (after : ℕ) : Type 0 where
+  pub body : List ℕ
+  pub tail : List ℕ
+  pub labels : List (List Scalar)
+  pub entered : At start code (suc index) body
+  pub left : At start code after tail
+  pub typed : Expression c (arms ty ∷ labels) 11 body [] (push (arms ty) []) tail
+
+pub record LoopFact (c : Context) (start : List ℕ) (code : List Op) (index : ℕ)
+    (ty : Option ValueType) : Type 0 where
+  pub body : List ℕ
+  pub tail : List ℕ
+  pub labels : List (List Scalar)
+  pub entered : At start code (suc index) body
+  pub typed : Expression c ([] ∷ labels) 11 body [] (push (arms ty) []) tail
+
+pub data IfFact (c : Context) (start : List ℕ) (code : List Op) (index : ℕ)
+    (ty : Option ValueType) : Jump → Type 0 where
+  if-plain : {after : ℕ} {body tail : List ℕ} {ls : List (List Scalar)}
+      → ty ≡ none
+      → At start code (suc index) body
+      → At start code after tail
+      → Expression c ([] ∷ ls) 11 body [] [] tail
+      → IfFact c start code index ty (record { alternate = none; after = after })
+  if-else : {other after : ℕ} {body middle tail : List ℕ} {ls : List (List Scalar)}
+      → At start code (suc index) body
+      → At start code other middle
+      → At start code after tail
+      → Expression c (arms ty ∷ ls) 5 body [] (push (arms ty) []) middle
+      → Expression c (arms ty ∷ ls) 11 middle [] (push (arms ty) []) tail
+      → IfFact c start code index ty (record { alternate = some other; after = after })
+
+abbrev pub Jumped : Context → List ℕ → List Op → ℕ → Op → Jump → Type 0
+Jumped c start code index op j =
+    ((ty : Option ValueType) → op ≡ Block ty → BlockFact c start code index ty j.after)
+    × ((ty : Option ValueType) → op ≡ Loop ty → LoopFact c start code index ty)
+    × ((ty : Option ValueType) → op ≡ If ty → IfFact c start code index ty j)
+
+abbrev pub Jumps : Context → List ℕ → List Instruction → List Jump → ℕ → Type 0
+Jumps c start code jumps from =
+    (index : ℕ) (instruction : Instruction) (j : Jump) → from ≤ index
+    → get_elem? code index ≡ some instruction → get_elem? jumps index ≡ some j
+    → Jumped c start (ops code) index instruction.op j
+
 pub data CodeMatch (types : List Signature) (functions : List ℕ) (globals : List Global-Type)
     (limits : Option Limits) : Body → Code → Type 0 where
   code-match : {body : Body} {declared : List ValueType} {bytes : List ℕ} {s : Signature}
@@ -447,6 +507,9 @@ pub data CodeMatch (types : List Signature) (functions : List ℕ) (globals : Li
       → body.locals ≡ s.parameters ++ declared
       → Ops bytes (ops body.code) []
       → Checked types functions globals limits body.locals s.results bytes []
+      → length body.jumps ≡ length body.code
+      → Jumps (context-of types functions globals limits body.locals s.results) bytes body.code
+          body.jumps 0
       → CodeMatch types functions globals limits body
           (record { locals = map scalar declared; code = bytes })
 
@@ -478,6 +541,9 @@ pub data CodeItem (types : List Signature) (functions : List ℕ) (globals : Lis
       → body.locals ≡ s.parameters ++ declared
       → Ops middle (ops body.code) []
       → Checked types functions globals limits body.locals s.results middle []
+      → length body.jumps ≡ length body.code
+      → Jumps (context-of types functions globals limits body.locals s.results) middle body.code
+          body.jumps 0
       → CodeItem types functions globals limits bytes body (drop size after)
 
 abbrev pub types-only : Module → Module → Type 0
@@ -634,68 +700,9 @@ abbrev pub stop-byte : Bool → ℕ
 stop-byte true = 5
 stop-byte false = 11
 
-abbrev pub block-scalar : Option ValueType → Option Scalar
-block-scalar (some ty) = some (scalar ty)
-block-scalar none = none
-
 abbrev pub Closes : Module → List ValueType → List ValueType → List validate-Label
     → validate-Label → Bool → List ℕ → List ℕ → Type 0
 Closes m locals results labels label ended start rest =
     Expression (checker-context m locals results) (labels-of labels results) (stop-byte ended)
       start [] (stacked (closing-list results label) []) rest
 
-abbrev pub Plain : Op → Type 0
-Plain op =
-    ((ty : Option ValueType) → op ≡ Block ty → ⊥) × ((ty : Option ValueType) → op ≡ Loop ty → ⊥)
-    × ((ty : Option ValueType) → op ≡ If ty → ⊥)
-
-abbrev pub At : List ℕ → List Op → ℕ → List ℕ → Type 0
-At start code index here = (index ≤ length code) × Ops start (take index code) here
-
-abbrev pub arms : Option ValueType → List Scalar
-arms ty = results-of (block-scalar ty)
-
-pub record BlockFact (c : Context) (start : List ℕ) (code : List Op) (index : ℕ)
-    (ty : Option ValueType) (after : ℕ) : Type 0 where
-  pub body : List ℕ
-  pub tail : List ℕ
-  pub labels : List (List Scalar)
-  pub entered : At start code (suc index) body
-  pub left : At start code after tail
-  pub typed : Expression c (arms ty ∷ labels) 11 body [] (push (arms ty) []) tail
-
-pub record LoopFact (c : Context) (start : List ℕ) (code : List Op) (index : ℕ)
-    (ty : Option ValueType) : Type 0 where
-  pub body : List ℕ
-  pub tail : List ℕ
-  pub labels : List (List Scalar)
-  pub entered : At start code (suc index) body
-  pub typed : Expression c ([] ∷ labels) 11 body [] (push (arms ty) []) tail
-
-pub data IfFact (c : Context) (start : List ℕ) (code : List Op) (index : ℕ)
-    (ty : Option ValueType) : Jump → Type 0 where
-  if-plain : {after : ℕ} {body tail : List ℕ} {ls : List (List Scalar)}
-      → ty ≡ none
-      → At start code (suc index) body
-      → At start code after tail
-      → Expression c ([] ∷ ls) 11 body [] [] tail
-      → IfFact c start code index ty (record { alternate = none; after = after })
-  if-else : {other after : ℕ} {body middle tail : List ℕ} {ls : List (List Scalar)}
-      → At start code (suc index) body
-      → At start code other middle
-      → At start code after tail
-      → Expression c (arms ty ∷ ls) 5 body [] (push (arms ty) []) middle
-      → Expression c (arms ty ∷ ls) 11 middle [] (push (arms ty) []) tail
-      → IfFact c start code index ty (record { alternate = some other; after = after })
-
-abbrev pub Jumped : Context → List ℕ → List Op → ℕ → Op → Jump → Type 0
-Jumped c start code index op j =
-    ((ty : Option ValueType) → op ≡ Block ty → BlockFact c start code index ty j.after)
-    × ((ty : Option ValueType) → op ≡ Loop ty → LoopFact c start code index ty)
-    × ((ty : Option ValueType) → op ≡ If ty → IfFact c start code index ty j)
-
-abbrev pub Jumps : Context → List ℕ → List Instruction → List Jump → ℕ → Type 0
-Jumps c start code jumps from =
-    (index : ℕ) (instruction : Instruction) (j : Jump) → from ≤ index
-    → get_elem? code index ≡ some instruction → get_elem? jumps index ≡ some j
-    → Jumped c start (ops code) index instruction.op j

@@ -158,9 +158,9 @@ pub code-entry-of : {types : List Signature} {functions : List ℕ} {globals : L
     → CodeItem types functions globals limits bytes body rest
     → (code : Code) × CodeEntry bytes code rest × CodeMatch types functions globals limits body code
 code-entry-of (code-item {middle = middle} {declared = names} size fits locals at same ops
-    checked) =
+    checked sized jumps) =
     (record { locals = map scalar names; code = middle }, code-entry size fits (locals-of locals),
-      code-match at same ops checked)
+      code-match at same ops checked sized jumps)
 
 codes-of-items : {types : List Signature} {functions : List ℕ} {globals : List Global-Type}
     {limits : Option Limits} {n : ℕ} {bytes rest : List ℕ} {bodies : List Body}
@@ -372,7 +372,7 @@ resolved-pairs : {types : List Signature} {functions : List ℕ} {globals : List
     → Resolved (map signature types) (map (λ item. item.ty) bodies)
         (resolve (map signature types) (map (λ item. item.ty) bodies))
 resolved-pairs no-pairs = resolved-none
-resolved-pairs {types = types} (more-pairs (code-match {body = body} {s = s} at _ _ _) others) =
+resolved-pairs {types = types} (more-pairs (code-match {body = body} {s = s} at _ _ _ _ _) others) =
     let found = get-map signature types body.ty s at in
     rw (get-or-of _ _ _ no-signature found) (resolved-one found (resolved-pairs others))
 
@@ -383,7 +383,8 @@ typed-pairs : {types : List Signature} {functions : List ℕ} {globals : List Gl
         (resolve (map signature types) (map (λ item. item.ty) bodies)) codes
 typed-pairs no-pairs = typed-none
 typed-pairs {types = types}
-    (more-pairs (code-match {body = body} {declared = names} {s = s} at same _ checked) others) =
+    (more-pairs (code-match {body = body} {declared = names} {s = s} at same _ checked _ _)
+        others) =
     let found = get-map signature types body.ty s at in
     rw (get-or-of _ _ _ no-signature found)
       (typed-one (rw (same, map-append scalar s.parameters names) at checked)
