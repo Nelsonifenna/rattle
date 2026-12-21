@@ -258,6 +258,29 @@ export function lockWorkspace(work: string) {
     throw new ToolError(5, 'LOCK_FAILED', 'Cannot lock ' + path + ' with flock', { path })
 }
 
+// AnTT checks named lemmas while Rattle loads the contracts
+function rejectedTheorem(input: Inputs, output: string) {
+    if (!output.includes('error executing RattleContracts command')) return
+    const location = output.match(/^error: ([^\n]*)\n\s*--> ([a-z][a-z0-9_]*)\/specs\/Lib\.antt:(\d+):\d+/m)
+    if (!location || !input.libs.includes(location[2])) return
+    const [, message, lib, line] = location
+    if (!/two types differ|grind_qf`: the goal does not follow/.test(message)) return
+    const text = readFileSync(join(input.v, lib, 'specs/Lib.antt'), 'utf8')
+    const lines = text.split('\n').slice(0, Number(line))
+    const declaration = lines.findLast((s) => /^(?:abbrev )?pub /.test(s))
+    if (!declaration) return
+    const name = declaration.match(/^pub ([\w-]+) :/)?.[1]
+    if (!name || !lines.slice(lines.lastIndexOf(declaration)).some((s) => s.startsWith(name + ' '))) return
+    const registry = json(join(input.v, 'obligations.json'))
+    if (
+        registry.properties.some(
+            (row: { module: string; theorems?: string[] }) =>
+                row.module === lib && row.theorems?.includes(name)
+        )
+    )
+        return name
+}
+
 export function prove(project: string, input: Inputs, log: string) {
     const { v, names, tool, libs, key } = input
     // Bazel rejects workspace paths with spaces, share the checked standard library across local projects
@@ -309,16 +332,17 @@ export function prove(project: string, input: Inputs, log: string) {
                 })
             const signalNumber = output.match(/Command terminated by signal (\d+)/)
             const signal = signalNumber ? Number(signalNumber[1]) : r.signal
-            const goal = output.match(/goal ([^,\n]+), line/)
+            const goal = output.includes('RattleTheorem')
+                ? output.match(/goal ([^,\n]+), line/)?.[1]
+                : rejectedTheorem(input, output)
             if (
                 r.status === 1 &&
                 !r.error &&
                 !r.signal &&
                 goal &&
-                output.includes('RattleTheorem') &&
-                !/out of memory|signal [0-9]|resource exhausted/i.test(output)
+                !/out of memory|signal [0-9]|resource exhausted|timed out|no space left/i.test(output)
             )
-                throw new ToolError(3, 'PROOF_REJECTED', goal[1], { goal: goal[1], status: r.status })
+                throw new ToolError(3, 'PROOF_REJECTED', goal, { goal, status: r.status })
             throw new ToolError(5, 'BAZEL_FAILED', 'See the Bazel log', {
                 status: r.status,
                 signal
