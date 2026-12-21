@@ -411,6 +411,15 @@ abbrev pub has-memory : Option Limits → Bool
 has-memory (some _) = true
 has-memory none = false
 
+abbrev pub target-in : Module → Target → Bool
+target-in m (Function index) = ltb index (length m.functions)
+target-in m Memory = has-memory m.memory
+target-in m (Global index) = ltb index (length m.globals)
+
+abbrev pub targets-in : Module → List Export → Bool
+targets-in _ [] = true
+targets-in m (e ∷ rest) = target-in m e.target && targets-in m rest
+
 abbrev pub context-of : List Signature → List ℕ → List Global-Type → Option Limits
     → List ValueType → List ValueType → Context
 context-of types functions globals limits locals results = record {
@@ -528,6 +537,7 @@ pub data Read : ℕ → List ℕ → Module → Module → Option ℕ → Option
       → Read 6 body old new count count
   read-exports : {body : List ℕ} {old new : Module} {count : Option ℕ} {xs : List Export}
       → Vector ExportItem body xs []
+      → targets-in old xs ≡ true
       → new.exports ≡ old.exports ++ xs
       → exports-only old new
       → Read 7 body old new count count
@@ -539,6 +549,7 @@ pub data Read : ℕ → List ℕ → Module → Module → Option ℕ → Option
       → Read 10 body old new count count
   read-data : {body : List ℕ} {old new : Module} {count : Option ℕ} {xs : List Segment}
       → Vector DataItem body xs []
+      → (xs ≡ []) ⊎ (has-memory old.memory ≡ true)
       → new.data ≡ old.data ++ xs
       → data-only old new
       → Read 11 body old new count count

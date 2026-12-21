@@ -1,7 +1,7 @@
 -- Copyright 2026 Anthropic PBC
 -- SPDX-License-Identifier: Apache-2.0
 
-from RattleGenerated.Prelude use ThisTarget, ⊤
+from RattleGenerated.Prelude use ThisTarget, true, ⊤
 mod invariants ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use ℕ
 from Rattle.wasm.crate.given use
@@ -12,14 +12,15 @@ from Rattle.wasm.crate.given use
 from Rattle.wasm.specs use
     CodeItem, DataItem, Declared, ExportItem, GlobalItem, Holds, Kind, LocalGroups, Ops, Ready,
     Sections, TypeEntry,
-    empty, fill, ops
+    empty, fill, has-memory, ops, targets-in
 from Rattle.wasm.types use Body, Export, Global-Type, Segment, Signature, ValueType
 from RattleOwnership.References use MutValue, RefValue
 from RattleWasm.Binary use Unsigned
 from RattleWasm.Module use Index, Items, Vector, magic
 from native.List use drop, take
-from std.List use List, map, ◌++◌, ◌∷◌
+from std.List use List, [], map, ◌++◌, ◌∷◌
 from std.Path use ◌≡◌
+from std.Logic use ◌⊎◌
 
 abbrev pub unsigned-size : MutValue (RefValue (List ℕ)) → ℕ → ℕ
 unsigned-size _ left = left
@@ -50,6 +51,7 @@ abbrev pub impl-Module-a-read_data {𝓁} : impl-Module-a-read_data-given {𝓁,
 impl-Module-a-read_data = record {
   loop-entry = λ now. (middle : List ℕ) × Unsigned 5 now.args.section.old.bytes.now now.entry-end middle
     × (xs : List Segment) × Items DataItem now.entry middle xs now.section.old.bytes.now
+    × ((xs ≡ []) ⊎ (has-memory now.args.self.old.memory ≡ true))
     × (now.self.old.data ≡ now.args.self.old.data ++ xs);
 }
 
@@ -87,6 +89,7 @@ abbrev pub impl-Module-a-read_exports {𝓁} : impl-Module-a-read_exports-given 
 impl-Module-a-read_exports = record {
   loop-entry = λ now. (middle : List ℕ) × Unsigned 5 now.args.section.old.bytes.now now.entry-end middle
     × (xs : List Export) × Items ExportItem now.entry middle xs now.section.old.bytes.now
+    × (targets-in now.args.self.old xs ≡ true)
     × (now.self.old.exports ≡ now.args.self.old.exports ++ xs);
   loop-previous = λ _. ⊤;
 }

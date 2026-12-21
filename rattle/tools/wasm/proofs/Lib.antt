@@ -72,7 +72,8 @@ from Rattle.core.specs.Lemmas.Traits.Clone use equal_clones
 from RattleWasm.Typing use Scalar, begun, blocked, close, end, if-elsed, if-thened, looped, push,
     results-of, branched, branched-if, discard, leave, select, stepped, trap
 from RattleLanguage.Target use address_space
-from Rattle.wasm.specs use Ops, Holds, Popped, Ready, block-scalar, stop-byte, branch-types, scalar,
+from Rattle.wasm.specs use target-in, targets-in, has-memory, Ops, Holds, Popped, Ready,
+    block-scalar, stop-byte, branch-types, scalar,
     stacked,
     CodeItem, Counted, DataHead, data-count, no-data-count, custom-section, known-section, no-sections, order, Read, read-code, read-count,
     read-data, read-exports, read-functions, read-globals, read-memory, read-types, DataItem, GlobalItem, code-item, data-item, explicit-memory, global-item,
@@ -84,12 +85,13 @@ from Rattle.wasm.specs use Ops, Holds, Popped, Ready, block-scalar, stop-byte, b
     more-groups, more-ops, no-groups, no-ops, ops, plain-decoded, size-decoded, store, type-entry,
     valued-block
 from Rattle.wasm.types use
-    Body, Export, Global-Type, Limits, Segment, I32, I64, Instruction, Signature, ValueType
+    Body, Export, Global-Type, Limits, Module, Segment, I32, I64, Instruction, Signature, ValueType
 from RattleWasm.Module use Index, done, index, magic, snoc, vector
 from native.List use get_elem?, length, length-map, length-take_of_le, take, take-take
 from native.Bool use eqb
 from native.Nat use min-eq_left
 from std.List use List, [], map, append-nil, append_assoc, map-append, ◌++◌, ◌∷◌
+from std.Bool use Bool, ◌&&◌
 from std.Logic use inl, inr, ◌⊎◌
 from std.Option use some
 from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
@@ -295,16 +297,28 @@ impl-Module-a-read_types-returns known =
     rw (known.end-section, known.end-self) (xs, vector count (rw same at items), types,
       refl, refl, refl, refl, refl, refl)
 
+both-true : (a b : Bool) → a && b ≡ true → (a ≡ true) × (b ≡ true)
+both-true true true _ = (refl, refl)
+both-true true false bad = absurd (grind (bad))
+both-true false _ bad = absurd (grind (bad))
+
+targets-snoc : (m : Module) (xs : List Export) (e : Export)
+    → targets-in m xs ≡ true → target-in m e.target ≡ true → targets-in m (xs ++ [ e ]) ≡ true
+targets-snoc _ [] _ _ here = rw here refl
+targets-snoc m (x ∷ xs) e ok here =
+    let (first, others) = both-true _ _ ok in
+    rw (first, targets-snoc m xs e others here) refl
+
 pub impl-Module-a-read_exports-loop-entry-init {𝓁} :
     impl-Module-a-read_exports-loop-entry-init-goal {𝓁}
 impl-Module-a-read_exports-loop-entry-init known =
     let (count, _, _) = rw known.in_ok-count.is at known.count-count.ensures.value in
-    (_, count, [], done, sym (append-nil _))
+    (_, count, [], done, refl, sym (append-nil _))
 
 pub impl-Module-a-read_exports-loop-entry-preserved {𝓁} :
     impl-Module-a-read_exports-loop-entry-preserved-goal {𝓁}
 impl-Module-a-read_exports-loop-entry-preserved known =
-    let (middle, count, xs, items, exports) = known.loop-entry.invariant in
+    let (middle, count, xs, items, inside, exports) = known.loop-entry.invariant in
     let (_, _, size, fits, text, _, rest, _) = rw known.in_ok-name.is at known.name-name.ensures.value in
     let (tagged, _) = rw known.in_ok-tag.is at known.byte-tag.ensures.value in
     let (at, _) = rw known.in_ok-index.is at known.index-index.ensures.value in
@@ -316,6 +330,14 @@ impl-Module-a-read_exports-loop-entry-preserved known =
             | inr way ↦ rw (way.in_3.is, way.target-is) global-target
           ]
       ] in
+    let found : target-in known.args.self.old known.after-match-tag.target ≡ true =
+      elim known.after-match-tag.branch [
+        | inl way ↦ rw way.target-is grind_qf
+        | inr others ↦ elim others [
+            | inl way ↦ rw way.target-is grind_qf
+            | inr way ↦ rw way.target-is grind_qf
+          ]
+      ] in
     let export : Export = record { name = known.in_ok-name.field-0; target = known.after-match-tag.target } in
     let entry : ExportItem known.loop-entry.section.bytes.now export known.borrow-index.new.bytes.now =
       export-item size fits text (sym rest ∙ tagged) at targets in
@@ -323,13 +345,14 @@ impl-Module-a-read_exports-loop-entry-preserved known =
       grind_qf in
     rw next
       (middle, count, xs ++ [ export ], snoc ExportItem items entry,
+        targets-snoc known.args.self.old xs export inside found,
         known.push.ensures.value ∙ ap (λ it. it ++ [ export ]) exports ∙ append_assoc _ xs _)
 
 pub impl-Module-a-read_exports-returns-2 {𝓁} : impl-Module-a-read_exports-returns-2-goal {𝓁}
 impl-Module-a-read_exports-returns-2 known =
-    let (middle, count, xs, items, exports) = known.loop-entry.invariant in
+    let (middle, count, xs, items, inside, exports) = known.loop-entry.invariant in
     let same : known.loop-entry.entry ≡ known.in_ok-count.field-0 = omega in
-    rw (known.end-section, known.end-self) (xs, vector count (rw same at items), exports,
+    rw (known.end-section, known.end-self) (xs, vector count (rw same at items), inside, exports,
       refl, refl, refl, refl, refl, refl)
 
 pub kind-of : {old new : List ℕ} {ty : ValueType}
@@ -1023,12 +1046,13 @@ impl-Module-a-read_globals-returns known =
 pub impl-Module-a-read_data-loop-entry-init {𝓁} : impl-Module-a-read_data-loop-entry-init-goal {𝓁}
 impl-Module-a-read_data-loop-entry-init known =
     let (count, _, _) = rw known.in_ok-count.is at known.count-count.ensures.value in
-    (_, count, [], done, sym (append-nil _))
+    (_, count, [], done, inl refl, sym (append-nil _))
 
 pub impl-Module-a-read_data-loop-entry-preserved {𝓁} :
     impl-Module-a-read_data-loop-entry-preserved-goal {𝓁}
 impl-Module-a-read_data-loop-entry-preserved known =
-    let (middle, count, xs, items, segments) = known.loop-entry.invariant in
+    let (middle, count, xs, items, _, segments) = known.loop-entry.invariant in
+    let placed : has-memory known.args.self.old.memory ≡ true = grind_qf in
     let (step, _) = rw known.in_ok-index.is at known.index.ensures.value in
     let head : DataHead known.loop-entry.section.bytes.now known.match-index.section.bytes.now =
       elim known.match-index.branch [
@@ -1047,14 +1071,14 @@ impl-Module-a-read_data-loop-entry-preserved known =
       data-item head constant length fits address inner rest in
     let next : (known.loop-entry.entry + 1) % (address_space known.target) ≡ suc known.loop-entry.entry =
       grind_qf in
-    (middle, count, xs ++ [ segment ], rw next (snoc DataItem items item),
+    (middle, count, xs ++ [ segment ], rw next (snoc DataItem items item), inr placed,
       known.push.ensures.value ∙ ap (λ it. it ++ [ segment ]) segments ∙ append_assoc _ xs _)
 
 pub impl-Module-a-read_data-returns {𝓁} : impl-Module-a-read_data-returns-goal {𝓁}
 impl-Module-a-read_data-returns known =
-    let (middle, count, xs, items, segments) = known.loop-entry.invariant in
+    let (middle, count, xs, items, placed, segments) = known.loop-entry.invariant in
     let same : known.loop-entry.entry ≡ known.in_ok-count.field-0 = omega in
-    rw (known.end-section, known.end-self) (xs, vector count (rw same at items), segments,
+    rw (known.end-section, known.end-self) (xs, vector count (rw same at items), placed, segments,
       refl, refl, refl, refl, refl, refl)
 
 pub impl-Module-a-validate-loop-input-init {𝓁} : impl-Module-a-validate-loop-input-init-goal {𝓁}
@@ -1108,10 +1132,11 @@ impl-Module-a-validate-loop-input-preserved-2 known =
           rw (way.in_6.is, way.module-is, way.data_count-is)
             (read-globals (rw (inner, rw way.section-is at ended) at items) grown (a, b, c, d, e, f))
         | inr (inr (inr (inr (inl way)))) ↦
-          let (_, items, grown, a, b, c, d, e, f) =
+          let (_, items, inside, grown, a, b, c, d, e, f) =
             rw way.in_ok-read_exports.is at way.read_exports.ensures.value in
           rw (way.in_7.is, way.module-is, way.data_count-is)
-            (read-exports (rw (inner, rw way.section-is at ended) at items) grown (a, b, c, d, e, f))
+            (read-exports (rw (inner, rw way.section-is at ended) at items) inside grown
+              (a, b, c, d, e, f))
         | inr (inr (inr (inr (inr (inl way))))) ↦
           let (counted, bound, _) = rw way.in_ok-count.is at way.count.ensures.value in
           rw (way.in_12-id.is, way.module-is, way.data_count-is)
@@ -1123,10 +1148,11 @@ impl-Module-a-validate-loop-input-preserved-2 known =
             (read-code (rw (inner, rw way.section-is at ended) at items) typed grown
               (a, b, c, d, e, f))
         | inr (inr (inr (inr (inr (inr (inr way)))))) ↦
-          let (_, items, grown, a, b, c, d, e, f) =
+          let (_, items, placed, grown, a, b, c, d, e, f) =
             rw way.in_ok-read_data.is at way.read_data.ensures.value in
           rw (way.in_11-id.is, way.module-is, way.data_count-is)
-            (read-data (rw (inner, rw way.section-is at ended) at items) grown (a, b, c, d, e, f))
+            (read-data (rw (inner, rw way.section-is at ended) at items) placed grown
+              (a, b, c, d, e, f))
       ] in
     (header, rw (rest, same)
       (known-section (rw split at walked) count fits (rw same at known.if-order-last.is) read))
@@ -1142,10 +1168,10 @@ impl-Module-a-validate-returns-2 known =
             rw (way.in-Some.is, way.if-count-len.is, way.len-in-Some.ensures.value) data-count
         | inr way ↦ rw way.in-None.is no-data-count
       ] in
-    let (model, decoding, matched, _) = decodes-of ended counted in
-    (header, known.loop-input.last, known.loop-input.data_count, ended,
-      rw (known.len-3.ensures.value, known.len-4.ensures.value) at known.if-len-len.is, counted,
-      model, rw (sym header) at decoding, matched)
+    let sized = rw (known.len-3.ensures.value, known.len-4.ensures.value) at known.if-len-len.is in
+    let (model, decoding, matched, valid) = decodes-of ended counted sized in
+    (header, known.loop-input.last, known.loop-input.data_count, ended, sized, counted,
+      model, rw (sym header) at decoding, matched, valid)
 
 pub validate-impl-Checker-target-returns {𝓁} : validate-impl-Checker-target-returns-goal {𝓁}
 validate-impl-Checker-target-returns known =

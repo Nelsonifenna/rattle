@@ -1,7 +1,7 @@
 -- Copyright 2026 Anthropic PBC
 -- SPDX-License-Identifier: Apache-2.0
 
-from RattleGenerated.Prelude use ThisTarget
+from RattleGenerated.Prelude use ThisTarget, true
 mod Bridge ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use suc, zero, ℕ, ◌<◌, ◌≤◌
 from Rattle.wasm.specs use
@@ -15,8 +15,10 @@ from Rattle.wasm.specs use
     more-groups, more-pairs, no-groups, no-pairs, Counted, Matches, Read, Sections, custom-section,
     data-count, known-section, no-data-count, no-sections, read-code, read-count, read-data,
     read-exports, read-functions, read-globals, read-memory, read-types, memory-of, empty,
+    global-type, has-memory, no-signature, resolve, target-in, targets-in,
 from Rattle.wasm.types use
-    Body, Module, Export, Global-Type, Limits, Segment, Signature, Target, ValueType
+    Body, Module, Export, Function, Global, Global-Type, Limits, Memory, Segment, Signature,
+    Target, ValueType
 from RattleWasm.Binary use Unsigned
 from RattleWasm.Execution use Groups, Locals, copies, declared, group, none-left
 from RattleWasm.Module use
@@ -29,8 +31,14 @@ from RattleWasm.Module use
     bounded-memory, data-entry, done, function-export, function-type, global-entry, global-export,
     item, memory-export, unbounded-memory, value-type, vector, Constant as ModelConstant,
     ValueType as ModelValueType, explicit-memory as model-explicit, i32-constant as model-i32,
-    i64-constant as model-i64, memory-zero as model-zero
-from native.List use drop, length, take
+    i64-constant as model-i64, memory-zero as model-zero, Resolved, Typed, Valid,
+    exports-in-range, in-range, resolved-none, resolved-one, typed-none, typed-one,
+    global-type as model-global-type, has-memory as model-has-memory
+from Rattle.wasm.crate.proofs.Decoding use get-map, get-or-of
+from Rattle.wasm.crate.proofs.Stack use empty-of-length
+from native.Bool use eqb
+from std.Bool use ◌||◌
+from native.List use drop, length, length-map, take
 from RattleWasm.Numeric use Scalar
 from RattleWasm.Typing use block-type
 from std.List use List, [], map, map-append, ◌++◌, ◌∷◌
@@ -190,6 +198,20 @@ Aligned m = (m.bodies ≡ []) ⊎ (map (λ item. item.ty) m.bodies ≡ m.functio
 
 abbrev Phase : ℕ → Module → Type 0
 Phase last m = (last < 11 → m.bodies ≡ []) × Aligned m
+    × (last < 7 → m.exports ≡ []) × (targets-in m m.exports ≡ true)
+    × (last < 12 → m.«data» ≡ []) × ((m.«data» ≡ []) ⊎ (has-memory m.memory ≡ true))
+
+target-same : (a b : Module) → a.functions ≡ b.functions → a.memory ≡ b.memory
+    → a.globals ≡ b.globals → (t : Target) → target-in a t ≡ target-in b t
+target-same _ _ f _ _ (Function _) = rw f refl
+target-same _ _ _ k _ Memory = rw k refl
+target-same _ _ _ _ g (Global _) = rw g refl
+
+targets-same : (a b : Module) → a.functions ≡ b.functions → a.memory ≡ b.memory
+    → a.globals ≡ b.globals → (xs : List Export) → targets-in a xs ≡ targets-in b xs
+targets-same _ _ _ _ _ [] = refl
+targets-same a b f k g (x ∷ xs) =
+    rw (target-same a b f k g x.target, targets-same a b f k g xs) refl
 
 step-of : {id last : ℕ} {body : List ℕ} {old new : Module} {count next : Option ℕ}
     {before : Model}
@@ -199,65 +221,94 @@ step-of : {id last : ℕ} {body : List ℕ} {old new : Module} {count next : Opt
     → Read id body old new count next
     → (after : Model) × Content id body before after count next × Matches new after
       × Phase (order id) new
-step-of {before = m} (mt, mf, mm, mg, me, mp, ms) (early, aligned) ordered
+step-of {before = m} (mt, mf, mm, mg, me, mp, ms) (early, aligned, quiet, _, blank, _) ordered
     (read-types {old = old} {xs = xs} items grown (f, k, g, d, e, b)) =
     let empty = early (grind (ordered)) in
+    let unexported = quiet (grind (ordered)) in
+    let unplaced = blank (grind (ordered)) in
     (_, type-content (vector-map type-function items),
       (rw (grown, map-append signature old.types xs, mt) refl, rw f mf, rw k mm, rw g mg, rw e me,
         rw (b, empty, no-codes (rw empty at mp)) no-pairs, rw d ms),
-      (λ _. b ∙ empty, inl (b ∙ empty)))
-step-of (mt, mf, mm, mg, me, mp, ms) (early, aligned) ordered
+      (λ _. b ∙ empty, inl (b ∙ empty), λ _. e ∙ unexported, rw (e ∙ unexported) refl,
+        λ _. d ∙ unplaced, inl (d ∙ unplaced)))
+step-of (mt, mf, mm, mg, me, mp, ms) (early, aligned, quiet, exported, blank, placed) ordered
     (read-functions items grown (t, k, g, d, e, b)) =
     let empty = early (grind (ordered)) in
+    let unexported = quiet (grind (ordered)) in
+    let unplaced = blank (grind (ordered)) in
     (_, function-content items,
       (rw t mt, rw (grown, mf) refl, rw k mm, rw g mg, rw e me,
         rw (b, empty, no-codes (rw empty at mp)) no-pairs, rw d ms),
-      (λ _. b ∙ empty, inl (b ∙ empty)))
-step-of (mt, mf, mm, mg, me, mp, ms) (early, aligned) ordered (read-memory shape (t, f, g, d, e,
+      (λ _. b ∙ empty, inl (b ∙ empty), λ _. e ∙ unexported, rw (e ∙ unexported) refl,
+        λ _. d ∙ unplaced, inl (d ∙ unplaced)))
+step-of (mt, mf, mm, mg, me, mp, ms) (early, aligned, quiet, exported, blank, placed) ordered
+    (read-memory shape (t, f, g, d, e,
     b)) =
     let empty = early (grind (ordered)) in
+    let unexported = quiet (grind (ordered)) in
+    let unplaced = blank (grind (ordered)) in
     elim shape [
       | inl (none-declared, keep) ↦
           (_, no-memory-content none-declared,
             (rw t mt, rw f mf, rw keep mm, rw g mg, rw e me,
               rw (b, empty, no-codes (rw empty at mp)) no-pairs, rw d ms),
-            (λ _. b ∙ empty, inl (b ∙ empty)))
+            (λ _. b ∙ empty, inl (b ∙ empty), λ _. e ∙ unexported, rw (e ∙ unexported) refl,
+        λ _. d ∙ unplaced, inl (d ∙ unplaced)))
       | inr (l, one, set) ↦
           (_, memory-content (memory-of-one one),
             (rw t mt, rw f mf, rw set refl, rw g mg, rw e me,
               rw (b, empty, no-codes (rw empty at mp)) no-pairs, rw d ms),
-            (λ _. b ∙ empty, inl (b ∙ empty)))
+            (λ _. b ∙ empty, inl (b ∙ empty), λ _. e ∙ unexported, rw (e ∙ unexported) refl,
+        λ _. d ∙ unplaced, inl (d ∙ unplaced)))
     ]
-step-of (mt, mf, mm, mg, me, mp, ms) (early, aligned) ordered
+step-of (mt, mf, mm, mg, me, mp, ms) (early, aligned, quiet, exported, blank, placed) ordered
     (read-globals {old = old} {xs = xs} items grown (t, f, k, d, e, b)) =
     let empty = early (grind (ordered)) in
+    let unexported = quiet (grind (ordered)) in
+    let unplaced = blank (grind (ordered)) in
     (_, global-content (vector-map global-entry-of items),
       (rw t mt, rw f mf, rw k mm, rw (grown, map-append global-of old.globals xs, mg) refl, rw e me,
         rw (b, empty, no-codes (rw empty at mp)) no-pairs, rw d ms),
-      (λ _. b ∙ empty, inl (b ∙ empty)))
-step-of (mt, mf, mm, mg, me, mp, ms) (early, aligned) ordered
-    (read-exports {old = old} {xs = xs} items grown (t, f, k, g, d, b)) =
+      (λ _. b ∙ empty, inl (b ∙ empty), λ _. e ∙ unexported, rw (e ∙ unexported) refl,
+        λ _. d ∙ unplaced, inl (d ∙ unplaced)))
+step-of (mt, mf, mm, mg, me, mp, ms) (early, aligned, quiet, exported, blank, placed) ordered
+    (read-exports {old = old} {new = new} {xs = xs} items inside grown (t, f, k, g, d, b)) =
     let empty = early (grind (ordered)) in
+    let unexported = quiet (grind (ordered)) in
+    let unplaced = blank (grind (ordered)) in
     (_, export-content (vector-map export-entry-of items),
       (rw t mt, rw f mf, rw k mm, rw g mg, rw (grown, map-append export-of old.exports xs, me) refl,
         rw (t, f, k, g, b) mp, rw d ms),
-      (λ _. b ∙ empty, inl (b ∙ empty)))
-step-of (mt, mf, mm, mg, me, mp, ms) (early, aligned) ordered
-    (read-code {xs = xs} items typed grown (t, f, k, g, d, e)) =
+      (λ _. b ∙ empty, inl (b ∙ empty), λ bad. absurd (grind (bad)),
+        rw (grown, unexported) (targets-same new old f k g xs ∙ inside), λ _. d ∙ unplaced,
+        inl (d ∙ unplaced)))
+step-of (mt, mf, mm, mg, me, mp, ms) (early, aligned, quiet, exported, blank, placed) ordered
+    (read-code {old = old} {new = new} {xs = xs} items typed grown (t, f, k, g, d, e)) =
     let empty = early (grind (ordered)) in
+    let unplaced = blank (grind (ordered)) in
     let (codes, entries, pairs) = codes-of items in
     (_, code-content entries,
       (rw t mt, rw f mf, rw k mm, rw g mg, rw e me,
         rw (t, f, k, g, grown) (pairwise-append mp pairs), rw d ms),
-      (λ bad. absurd (grind (bad)), inr (rw (grown, empty, f) typed)))
-step-of (mt, mf, mm, mg, me, mp, ms) (early, aligned) ordered
-    (read-data {old = old} {xs = xs} items grown (t, f, k, g, e, b)) =
+      (λ bad. absurd (grind (bad)), inr (rw (grown, empty, f) typed), λ bad. absurd (grind (bad)),
+        rw e (targets-same new old f k g old.exports ∙ exported), λ _. d ∙ unplaced,
+        inl (d ∙ unplaced)))
+step-of (mt, mf, mm, mg, me, mp, ms) (early, aligned, quiet, exported, blank, placed) ordered
+    (read-data {old = old} {new = new} {xs = xs} items fresh grown (t, f, k, g, e, b)) =
+    let unplaced = blank (grind (ordered)) in
     (_, data-content (vector-map data-entry-of items),
       (rw t mt, rw f mf, rw k mm, rw g mg, rw e me, rw (t, f, k, g, b) mp,
         rw (grown, map-append segment-of old.«data» xs, ms) refl),
-      (λ bad. absurd (grind (bad)), rw (b, f) aligned))
-step-of matched (early, aligned) ordered (read-count counted _) =
-    (_, count-content counted, matched, (λ _. early (grind (ordered)), aligned))
+      (λ bad. absurd (grind (bad)), rw (b, f) aligned, λ bad. absurd (grind (bad)),
+        rw e (targets-same new old f k g old.exports ∙ exported), λ bad. absurd (grind (bad)),
+        elim fresh [
+          | inl nothing ↦ inl (grown ∙ ap (λ it. it ++ xs) unplaced ∙ nothing)
+          | inr has ↦ inr (rw k has)
+        ]))
+step-of matched (early, aligned, quiet, exported, blank, placed) ordered (read-count counted _) =
+    (_, count-content counted, matched,
+      (λ _. early (grind (ordered)), aligned, λ bad. absurd (grind (bad)), exported,
+        λ _. blank (grind (ordered)), placed))
 
 walk-of : {bytes rest : List ℕ} {first current : Module} {last : ℕ} {count : Option ℕ}
     {start-model : Model}
@@ -285,12 +336,91 @@ counted-of no-data-count = uncounted
 counted-of {xs = xs} data-count =
     rw (length-segments xs) at (model-counted {segments = map segment-of xs})
 
+memory-has : (l : Option Limits) → model-has-memory (memory-of l) ≡ has-memory l
+memory-has none = refl
+memory-has (some _) = refl
+
+globals-types : (gs : List Global-Type)
+    → map model-global-type (map global-of gs) ≡ map global-type gs
+globals-types [] = refl
+globals-types (g ∷ gs) = ap (λ it. global-type g ∷ it) (globals-types gs)
+
+in-range-of : {m : Model} {r : Module} → m.functions ≡ r.functions
+    → m.memory ≡ memory-of r.memory → m.globals ≡ map global-of r.globals
+    → (t : Target) → in-range m (extern t) ≡ target-in r t
+in-range-of mf _ _ (Function _) = rw mf refl
+in-range-of {r = r} _ mm _ Memory = rw mm (memory-has r.memory)
+in-range-of {r = r} _ _ mg (Global _) = rw (mg, length-map r.globals global-of) refl
+
+exports-of : {m : Model} {r : Module} → m.functions ≡ r.functions
+    → m.memory ≡ memory-of r.memory → m.globals ≡ map global-of r.globals
+    → (es : List Export) → exports-in-range m (map export-of es) ≡ targets-in r es
+exports-of _ _ _ [] = refl
+exports-of {m = m} {r = r} mf mm mg (e ∷ es) =
+    rw (in-range-of {m = m} {r = r} mf mm mg e.target, exports-of {m = m} {r = r} mf mm mg es) refl
+
+placed-of : (l : Option Limits) (xs : List Segment) → (xs ≡ []) ⊎ (has-memory l ≡ true)
+    → model-has-memory (memory-of l) || eqb (length (map segment-of xs)) 0 ≡ true
+placed-of (some _) _ _ = refl
+placed-of none [] _ = refl
+placed-of none (_ ∷ _) (inl bad) = grind (bad)
+placed-of none (_ ∷ _) (inr bad) = grind (bad)
+
+resolved-pairs : {types : List Signature} {functions : List ℕ} {globals : List Global-Type}
+    {limits : Option Limits} {bodies : List Body} {codes : List Code}
+    → Pairwise types functions globals limits bodies codes
+    → Resolved (map signature types) (map (λ item. item.ty) bodies)
+        (resolve (map signature types) (map (λ item. item.ty) bodies))
+resolved-pairs no-pairs = resolved-none
+resolved-pairs {types = types} (more-pairs (code-match {body = body} {s = s} at _ _ _) others) =
+    let found = get-map signature types body.ty s at in
+    rw (get-or-of _ _ _ no-signature found) (resolved-one found (resolved-pairs others))
+
+typed-pairs : {types : List Signature} {functions : List ℕ} {globals : List Global-Type}
+    {limits : Option Limits} {bodies : List Body} {codes : List Code}
+    → Pairwise types functions globals limits bodies codes
+    → Typed (map global-type globals) (has-memory limits) (resolve (map signature types) functions)
+        (resolve (map signature types) (map (λ item. item.ty) bodies)) codes
+typed-pairs no-pairs = typed-none
+typed-pairs {types = types}
+    (more-pairs (code-match {body = body} {declared = names} {s = s} at same _ checked) others) =
+    let found = get-map signature types body.ty s at in
+    rw (get-or-of _ _ _ no-signature found)
+      (typed-one (rw (same, map-append scalar s.parameters names) at checked)
+        (typed-pairs others))
+
+valid-of : {r : Module} {m : Model} → Matches r m → Aligned r
+    → length r.functions ≡ length r.bodies → targets-in r r.exports ≡ true
+    → (r.«data» ≡ []) ⊎ (has-memory r.memory ≡ true) → Valid m
+valid-of {r = r} {m = m} (mt, mf, mm, mg, me, mp, ms) aligned sized exported placed =
+    let shapes : Resolved (map signature r.types) r.functions
+          (resolve (map signature r.types) r.functions)
+        × Typed (map global-type r.globals) (has-memory r.memory)
+          (resolve (map signature r.types) r.functions)
+          (resolve (map signature r.types) r.functions) m.codes =
+      elim aligned [
+        | inl nobody ↦
+            let gone = empty-of-length r.functions (rw nobody at sized) in
+            rw (gone, no-codes (rw nobody at mp)) (resolved-none, typed-none)
+        | inr typed ↦ (rw typed at (resolved-pairs mp), rw typed at (typed-pairs mp))
+      ] in
+    record {
+      functions = resolve (map signature r.types) r.functions;
+      resolved = rw (mt, mf) shapes.0;
+      bodies = rw (mg, mm, globals-types r.globals, memory-has r.memory) shapes.1;
+      exported = rw (me, exports-of {m = m} {r = r} mf mm mg r.exports) exported;
+      placed = rw (mm, ms) (placed-of r.memory r.«data» placed);
+    }
+
 pub decodes-of : {bytes : List ℕ} {last : ℕ} {count : Option ℕ} {current : Module}
     → Sections bytes empty last count current []
     → Counted count current.«data»
-    → (model : Model) × Decodes (magic ++ bytes) model × Matches current model × Aligned current
-decodes-of walked counted =
-    let (model, walk, matched, (_, aligned)) =
-      walk-of (refl, refl, refl, refl, refl, no-pairs, refl) (λ _. refl, inl refl) walked in
+    → length current.functions ≡ length current.bodies
+    → (model : Model) × Decodes (magic ++ bytes) model × Matches current model × Valid model
+decodes-of walked counted sized =
+    let (model, walk, matched, (_, aligned, _, exported, _, placed)) =
+      walk-of (refl, refl, refl, refl, refl, no-pairs, refl)
+        (λ _. refl, inl refl, λ _. refl, refl, λ _. refl, inl refl) walked in
     let (_, _, _, _, _, _, segments) = matched in
-    (model, decoded walk (rw segments (counted-of counted)), matched, aligned)
+    (model, decoded walk (rw segments (counted-of counted)), matched,
+      valid-of matched aligned sized exported placed)
