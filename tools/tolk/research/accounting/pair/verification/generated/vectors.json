@@ -1,0 +1,50 @@
+{
+  "schema": 1,
+  "digest": "ea7af2ab113bd9d1bfb41f8fe431b797817fe8ef2d3270962dae5332f5de9d04",
+  "messages": [
+    {
+      "contract": "Desk",
+      "type": "Ack",
+      "values": {
+        "q": "1"
+      },
+      "bits": 96,
+      "bodyBoc64": "te6cckEBAQEADgAAGEFDSzEAAAAAAAAAAUdjscw="
+    },
+    {
+      "contract": "Desk",
+      "type": "Bind",
+      "values": {
+        "peer": "0:0000000000000000000000000000000000000000000000000000000000000001"
+      },
+      "bits": 299,
+      "bodyBoc64": "te6cckEBAQEAKAAAS0JJTkSAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAwV22xcQ=="
+    },
+    {
+      "contract": "Desk",
+      "type": "Shift",
+      "values": {
+        "q": "1",
+        "slot": "2",
+        "up": true,
+        "d": "4"
+      },
+      "bits": 113,
+      "bodyBoc64": "te6cckEBAQEAEQAAHVNIRlQAAAAAAAAAAQKCQD7WS6c="
+    },
+    {
+      "contract": "Totals",
+      "type": "Record",
+      "values": {
+        "q": "1",
+        "slot": "2",
+        "oldP": "3",
+        "oldN": "4",
+        "newP": "5",
+        "newN": "6"
+      },
+      "bits": 136,
+      "bodyBoc64": "te6cckEBAQEAEwAAIlJFQ0QAAAAAAAAAAQIDBAUGai42Ag=="
+    }
+  ]
+}

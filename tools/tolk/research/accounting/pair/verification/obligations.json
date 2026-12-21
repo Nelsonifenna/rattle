@@ -1,0 +1,218 @@
+{
+  "schema": 1,
+  "properties": [
+    {
+      "id": "L1",
+      "contract": "Desk",
+      "module": "model",
+      "definition": "desk",
+      "statement": "Decide every decoded request in priority order and retain all fields on refusal",
+      "assumptions": [
+        "RTK1 supplies decoded fields and address comparisons and encodes the selected message"
+      ],
+      "negative": "Accept a request from the wrong sender",
+      "sources": [
+        "model/src/lib.rt",
+        "model/specs/Lib.antt",
+        "model/proofs/Lib.antt"
+      ]
+    },
+    {
+      "id": "L2",
+      "contract": "Desk",
+      "module": "model",
+      "definition": "desk",
+      "statement": "Apply a signed shift to one slot and keep its sign canonical",
+      "assumptions": [
+        "RTK1 supplies decoded fields and address comparisons and encodes the selected message"
+      ],
+      "negative": "Reverse the sign of a debit",
+      "sources": [
+        "model/src/lib.rt",
+        "model/specs/Lib.antt",
+        "model/proofs/Lib.antt"
+      ],
+      "theorems": [
+        "desk-position"
+      ]
+    },
+    {
+      "id": "L4",
+      "contract": "Desk",
+      "module": "model",
+      "definition": "desk",
+      "statement": "Keep the binding and allow only the pending response to clear the saved slot",
+      "assumptions": [
+        "RTK1 supplies decoded fields and address comparisons and encodes the selected message"
+      ],
+      "negative": "Ignore the old amount on return",
+      "sources": [
+        "model/src/lib.rt",
+        "model/specs/Lib.antt",
+        "model/proofs/Lib.antt"
+      ],
+      "theorems": [
+        "desk-pending"
+      ]
+    },
+    {
+      "id": "L5",
+      "contract": "Desk",
+      "module": "model",
+      "definition": "desk",
+      "statement": "Issue one Record for the bound peer with the request ID and old and new components",
+      "assumptions": [
+        "RTK1 supplies decoded fields and address comparisons and encodes the selected message"
+      ],
+      "negative": "Send the unselected slot",
+      "sources": [
+        "model/src/lib.rt",
+        "model/specs/Lib.antt",
+        "model/proofs/Lib.antt"
+      ],
+      "theorems": [
+        "desk-intent"
+      ]
+    },
+    {
+      "id": "L6",
+      "contract": "Desk",
+      "module": "model",
+      "definition": "desk",
+      "statement": "Advance the ID only on a fresh accepted shift",
+      "assumptions": [
+        "RTK1 supplies decoded fields and address comparisons and encodes the selected message"
+      ],
+      "negative": "Accept the previous ID",
+      "sources": [
+        "model/src/lib.rt",
+        "model/specs/Lib.antt",
+        "model/proofs/Lib.antt"
+      ],
+      "theorems": [
+        "desk-sequence"
+      ]
+    },
+    {
+      "id": "S1",
+      "contract": "Desk",
+      "module": "model",
+      "definition": "desk",
+      "statement": "Keep both sums at settlement and finish a serialized exchange after two deliveries",
+      "assumptions": [
+        "RTK1 supplies decoded fields and address comparisons and encodes the selected message",
+        "Roots are serialized and each send or protocol return is delivered once with adequate funds"
+      ],
+      "negative": "Retain the provisional slot on a matching return",
+      "sources": [
+        "model/src/lib.rt",
+        "model/specs/Lib.antt",
+        "model/proofs/Lib.antt"
+      ],
+      "theorems": [
+        "pair-history",
+        "record-flight",
+        "ack-flight",
+        "return-flight",
+        "completion"
+      ]
+    },
+    {
+      "id": "L1",
+      "contract": "Totals",
+      "module": "model",
+      "definition": "totals",
+      "statement": "Decide every decoded request in priority order and retain all fields on refusal",
+      "assumptions": [
+        "RTK1 supplies decoded fields and address comparisons and encodes the selected message"
+      ],
+      "negative": "Accept a request from the wrong sender",
+      "sources": [
+        "model/src/lib.rt",
+        "model/specs/Lib.antt",
+        "model/proofs/Lib.antt"
+      ]
+    },
+    {
+      "id": "L3",
+      "contract": "Totals",
+      "module": "model",
+      "definition": "totals",
+      "statement": "Replace both components within the byte cap before committing the request",
+      "assumptions": [
+        "RTK1 supplies decoded fields and address comparisons and encodes the selected message"
+      ],
+      "negative": "Apply a debit to the positive total",
+      "sources": [
+        "model/src/lib.rt",
+        "model/specs/Lib.antt",
+        "model/proofs/Lib.antt"
+      ],
+      "theorems": [
+        "record-totals"
+      ]
+    },
+    {
+      "id": "L5",
+      "contract": "Totals",
+      "module": "model",
+      "definition": "totals",
+      "statement": "Acknowledge exactly one accepted Record to the owner with its ID",
+      "assumptions": [
+        "RTK1 supplies decoded fields and address comparisons and encodes the selected message"
+      ],
+      "negative": "Acknowledge a refusal",
+      "sources": [
+        "model/src/lib.rt",
+        "model/specs/Lib.antt",
+        "model/proofs/Lib.antt"
+      ],
+      "theorems": [
+        "totals-intent"
+      ]
+    },
+    {
+      "id": "L6",
+      "contract": "Totals",
+      "module": "model",
+      "definition": "totals",
+      "statement": "Retain the ID on rejection and advance it on acceptance",
+      "assumptions": [
+        "RTK1 supplies decoded fields and address comparisons and encodes the selected message"
+      ],
+      "negative": "Reuse last on success",
+      "sources": [
+        "model/src/lib.rt",
+        "model/specs/Lib.antt",
+        "model/proofs/Lib.antt"
+      ],
+      "theorems": [
+        "totals-sequence"
+      ]
+    },
+    {
+      "id": "S1",
+      "contract": "Totals",
+      "module": "model",
+      "definition": "totals",
+      "statement": "Keep both sums at settlement and finish a serialized exchange after two deliveries",
+      "assumptions": [
+        "RTK1 supplies decoded fields and address comparisons and encodes the selected message",
+        "Roots are serialized and each send or protocol return is delivered once with adequate funds"
+      ],
+      "negative": "Retain the provisional slot on a matching return",
+      "sources": [
+        "model/src/lib.rt",
+        "model/specs/Lib.antt",
+        "model/proofs/Lib.antt"
+      ],
+      "theorems": [
+        "pair-history",
+        "record-flight",
+        "ack-flight",
+        "return-flight",
+        "completion"
+      ]
+    }
+  ]
+}

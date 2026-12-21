@@ -1,0 +1,290 @@
+{
+  "schema": 1,
+  "digest": "ea7af2ab113bd9d1bfb41f8fe431b797817fe8ef2d3270962dae5332f5de9d04",
+  "contracts": [
+    {
+      "contract": "Desk",
+      "storage": {
+        "name": "DeskState",
+        "bits": 657,
+        "fields": [
+          {
+            "name": "issuer",
+            "type": "address",
+            "offset": 0,
+            "bits": 267
+          },
+          {
+            "name": "peer",
+            "type": "address",
+            "offset": 267,
+            "bits": 267
+          },
+          {
+            "name": "bound",
+            "type": "bool",
+            "offset": 534,
+            "bits": 1
+          },
+          {
+            "name": "aP",
+            "type": "uint8",
+            "offset": 535,
+            "bits": 8
+          },
+          {
+            "name": "aN",
+            "type": "uint8",
+            "offset": 543,
+            "bits": 8
+          },
+          {
+            "name": "bP",
+            "type": "uint8",
+            "offset": 551,
+            "bits": 8
+          },
+          {
+            "name": "bN",
+            "type": "uint8",
+            "offset": 559,
+            "bits": 8
+          },
+          {
+            "name": "last",
+            "type": "uint64",
+            "offset": 567,
+            "bits": 64
+          },
+          {
+            "name": "busy",
+            "type": "bool",
+            "offset": 631,
+            "bits": 1
+          },
+          {
+            "name": "failed",
+            "type": "bool",
+            "offset": 632,
+            "bits": 1
+          },
+          {
+            "name": "slot",
+            "type": "uint8",
+            "offset": 633,
+            "bits": 8
+          },
+          {
+            "name": "oldP",
+            "type": "uint8",
+            "offset": 641,
+            "bits": 8
+          },
+          {
+            "name": "oldN",
+            "type": "uint8",
+            "offset": 649,
+            "bits": 8
+          }
+        ]
+      },
+      "inputs": [
+        {
+          "opcode": "41434b31",
+          "name": "Ack",
+          "bits": 96,
+          "fields": [
+            {
+              "name": "q",
+              "type": "uint64",
+              "offset": 32,
+              "bits": 64
+            }
+          ]
+        },
+        {
+          "opcode": "42494e44",
+          "name": "Bind",
+          "bits": 299,
+          "fields": [
+            {
+              "name": "peer",
+              "type": "address",
+              "offset": 32,
+              "bits": 267
+            }
+          ]
+        },
+        {
+          "opcode": "53484654",
+          "name": "Shift",
+          "bits": 113,
+          "fields": [
+            {
+              "name": "q",
+              "type": "uint64",
+              "offset": 32,
+              "bits": 64
+            },
+            {
+              "name": "slot",
+              "type": "uint8",
+              "offset": 96,
+              "bits": 8
+            },
+            {
+              "name": "up",
+              "type": "bool",
+              "offset": 104,
+              "bits": 1
+            },
+            {
+              "name": "d",
+              "type": "uint8",
+              "offset": 105,
+              "bits": 8
+            }
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "opcode": "52454344",
+          "name": "Record",
+          "bits": 136,
+          "fields": [
+            {
+              "name": "q",
+              "type": "uint64",
+              "offset": 32,
+              "bits": 64
+            },
+            {
+              "name": "slot",
+              "type": "uint8",
+              "offset": 96,
+              "bits": 8
+            },
+            {
+              "name": "oldP",
+              "type": "uint8",
+              "offset": 104,
+              "bits": 8
+            },
+            {
+              "name": "oldN",
+              "type": "uint8",
+              "offset": 112,
+              "bits": 8
+            },
+            {
+              "name": "newP",
+              "type": "uint8",
+              "offset": 120,
+              "bits": 8
+            },
+            {
+              "name": "newN",
+              "type": "uint8",
+              "offset": 128,
+              "bits": 8
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "contract": "Totals",
+      "storage": {
+        "name": "TotalsState",
+        "bits": 347,
+        "fields": [
+          {
+            "name": "owner",
+            "type": "address",
+            "offset": 0,
+            "bits": 267
+          },
+          {
+            "name": "P",
+            "type": "uint8",
+            "offset": 267,
+            "bits": 8
+          },
+          {
+            "name": "N",
+            "type": "uint8",
+            "offset": 275,
+            "bits": 8
+          },
+          {
+            "name": "last",
+            "type": "uint64",
+            "offset": 283,
+            "bits": 64
+          }
+        ]
+      },
+      "inputs": [
+        {
+          "opcode": "52454344",
+          "name": "Record",
+          "bits": 136,
+          "fields": [
+            {
+              "name": "q",
+              "type": "uint64",
+              "offset": 32,
+              "bits": 64
+            },
+            {
+              "name": "slot",
+              "type": "uint8",
+              "offset": 96,
+              "bits": 8
+            },
+            {
+              "name": "oldP",
+              "type": "uint8",
+              "offset": 104,
+              "bits": 8
+            },
+            {
+              "name": "oldN",
+              "type": "uint8",
+              "offset": 112,
+              "bits": 8
+            },
+            {
+              "name": "newP",
+              "type": "uint8",
+              "offset": 120,
+              "bits": 8
+            },
+            {
+              "name": "newN",
+              "type": "uint8",
+              "offset": 128,
+              "bits": 8
+            }
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "opcode": "41434b31",
+          "name": "Ack",
+          "bits": 96,
+          "fields": [
+            {
+              "name": "q",
+              "type": "uint64",
+              "offset": 32,
+              "bits": 64
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

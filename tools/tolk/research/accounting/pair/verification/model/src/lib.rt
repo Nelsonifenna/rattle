@@ -1,0 +1,87 @@
+#[total]
+pub fn canonical(p: u8, n: u8) -> bool
+    ensures { result ≡ specs.canonical p n }
+{
+    p == 0 || n == 0
+}
+
+#[total]
+pub fn position(p: u8, n: u8, up: bool, d: u8) -> (u16, u16)
+    ensures { result ≡ specs.position p n up d }
+{
+    let credit = p as u16 + if up { d as u16 } else { 0 };
+    let debt = n as u16 + if up { 0 } else { d as u16 };
+    if credit >= debt { (credit - debt, 0) } else { (0, debt - credit) }
+}
+
+#[total]
+pub fn totals(sender: bool, p: u8, n: u8, last: u64, q: u64, slot: u8,
+              op: u8, on: u8, np: u8, nn: u8) -> (u16, u16, u16, u64, bool, u64)
+    ensures { result ≡ specs.totals sender p n last q slot op on np nn }
+{
+    let pos = p as u16;
+    let neg = n as u16;
+    let credit = np as u16 + on as u16;
+    let debt = nn as u16 + op as u16;
+    if !sender { (401, pos, neg, last, false, 0) }
+    else if q <= last { (402, pos, neg, last, false, 0) }
+    else if slot > 1 || !canonical(op, on) || !canonical(np, nn)
+        || credit == debt || credit > debt + 255 || debt > credit + 255 {
+        (403, pos, neg, last, false, 0)
+    } else if p < op || n < on { (405, pos, neg, last, false, 0) }
+    else {
+        let next_p = pos - op as u16 + np as u16;
+        let next_n = neg - on as u16 + nn as u16;
+        if next_p > 255 || next_n > 255 { (405, pos, neg, last, false, 0) }
+        else { (0, next_p, next_n, q, true, q) }
+    }
+}
+
+// Tag 1 binds, 2 shifts, 3 acknowledges and 4 returns the original Record
+#[total]
+pub fn desk(tag: u8, sender: bool, peer_ok: bool, bound: bool,
+            ap: u8, an: u8, bp: u8, bn: u8, last: u64,
+            busy: bool, failed: bool, saved: u8, sp: u8, sn: u8,
+            q: u64, slot: u8, up: bool, d: u8, op: u8, on: u8, np: u8, nn: u8)
+    -> (u16, bool, u16, u16, u16, u16, u64, (bool, bool, u8, u8, u8, bool, bool))
+    ensures { result ≡ specs.desk tag sender peer_ok bound ap an bp bn last busy failed saved sp sn q slot up d op on np nn }
+{
+    let a = ap as u16;
+    let b = an as u16;
+    let c = bp as u16;
+    let e = bn as u16;
+    let valid = if busy { bound && !failed && saved <= 1 && canonical(sp, sn) }
+                else { saved == 0 && sp == 0 && sn == 0 };
+    if tag == 0 || tag > 4 { (400, bound, a, b, c, e, last, (busy, failed, saved, sp, sn, false, false)) }
+    else if !sender { (401, bound, a, b, c, e, last, (busy, failed, saved, sp, sn, false, false)) }
+    else if !canonical(ap, an) || !canonical(bp, bn) || !valid { (404, bound, a, b, c, e, last, (busy, failed, saved, sp, sn, false, false)) }
+    else if tag == 1 {
+        if bound || busy { (404, bound, a, b, c, e, last, (busy, failed, saved, sp, sn, false, false)) }
+        else if !peer_ok { (403, bound, a, b, c, e, last, (busy, failed, saved, sp, sn, false, false)) }
+        else { (0, true, a, b, c, e, last, (busy, failed, saved, sp, sn, true, false)) }
+    } else if tag == 2 {
+        if !bound || busy { (404, bound, a, b, c, e, last, (busy, failed, saved, sp, sn, false, false)) }
+        else if q <= last { (402, bound, a, b, c, e, last, (busy, failed, saved, sp, sn, false, false)) }
+        else if slot > 1 || d == 0 { (403, bound, a, b, c, e, last, (busy, failed, saved, sp, sn, false, false)) }
+        else {
+            let old = if slot == 0 { (ap, an) } else { (bp, bn) };
+            let fresh = position(old.0, old.1, up, d);
+            if fresh.0 > 255 || fresh.1 > 255 { (403, bound, a, b, c, e, last, (busy, failed, saved, sp, sn, false, false)) }
+            else if slot == 0 {
+                (0, bound, fresh.0, fresh.1, c, e, q, (true, false, slot, ap, an, false, true))
+            } else {
+                (0, bound, a, b, fresh.0, fresh.1, q, (true, false, slot, bp, bn, false, true))
+            }
+        }
+    } else if !bound || !busy { (404, bound, a, b, c, e, last, (busy, failed, saved, sp, sn, false, false)) }
+    else if q != last { (402, bound, a, b, c, e, last, (busy, failed, saved, sp, sn, false, false)) }
+    else if tag == 3 { (0, bound, a, b, c, e, last, (false, false, 0, 0, 0, false, false)) }
+    else if slot != saved || op != sp || on != sn { (402, bound, a, b, c, e, last, (busy, failed, saved, sp, sn, false, false)) }
+    else if saved == 0 {
+        if np != ap || nn != an { (402, bound, a, b, c, e, last, (busy, failed, saved, sp, sn, false, false)) }
+        else { (0, bound, sp as u16, sn as u16, c, e, last, (false, true, 0, 0, 0, false, false)) }
+    } else {
+        if np != bp || nn != bn { (402, bound, a, b, c, e, last, (busy, failed, saved, sp, sn, false, false)) }
+        else { (0, bound, a, b, sp as u16, sn as u16, last, (false, true, 0, 0, 0, false, false)) }
+    }
+}
