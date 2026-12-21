@@ -41,7 +41,7 @@ host-memory st p n = [
 abbrev pub Bytewise : Store → Type 0
 Bytewise st = (a b : ℕ) → get_elem? st.memory a ≡ some b → b < 256
 
-there : (l : List ℕ) (a : ℕ)
+pub there : (l : List ℕ) (a : ℕ)
     → a < length l
     → (b : ℕ) × (cell l a ≡ byte b no_provenance)
       × (get_elem? l a ≡ some b)
@@ -132,7 +132,7 @@ pub hosts-passed : (st : Store) (p n : ℕ)
 hosts-passed st p n bytewise fits =
     (cell st.memory, refl, fits, bytewise, λ a b has. (no_provenance, holds st.memory a b has))
 
-patch-set : (l : List ℕ) (a b : ℕ) → a < length l → patch l a b ≡ set l a b
+pub patch-set : (l : List ℕ) (a b : ℕ) → a < length l → patch l a b ≡ set l a b
 patch-set [] a b inside = absurd omega
 patch-set (x ∷ xs) zero b inside = refl
 patch-set (x ∷ xs) (suc a) b inside =
@@ -140,7 +140,7 @@ patch-set (x ∷ xs) (suc a) b inside =
     subst (λ k. (take (suc a) (x ∷ xs) ++ [ b ]) ++ drop k (x ∷ xs) ≡ set (x ∷ xs) (suc a) b) same
       (ap (λ t. x ∷ t) (patch-set xs a b omega))
 
-patched : (l : List ℕ) (a b i c : ℕ)
+pub patched : (l : List ℕ) (a b i c : ℕ)
     → a < length l
     → get_elem? (patch l a b) i ≡ some c
     → ((a ≡ i) × (c ≡ b)) ⊎ ((a ≡ i → ⊥) × (get_elem? l i ≡ some c))

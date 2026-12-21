@@ -1,0 +1,457 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The stack of the emitted Wasm, and the MIR memory that it stands for: each live block's bytes
+-- are in linear memory at the block's addresses, and the stack pointer is under the live stack
+-- blocks.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from RattleLanguage.Bytes use Bytes, from_offset, in_range, is_inside, overlap, overwrite, range
+from RattleLanguage.Options use all, any
+from RattleLanguage.Target use Target, address_space
+from RattleLanguage.Value use Pointer, Provenance, byte, uninit
+from RattleMemory.Memory use
+    Block, Memory, access, block_id, deallocate, is_clear_of, is_stack, load_bytes, new_block,
+    pointer_into, stack, store_bytes, write_block
+from RattleMemory.Result use Result, assume, done, require, required, ◌>>=◌, ◌>>◌
+from RattleWasm.Machine use Store
+from RattleWasmOutput.Host use Bytewise, patch-set, patched, there
+from RattleWasmOutput.Rules use Backs, Keeps, Releases, Reserves, patch, set-other, set-same
+from RattleWasmOutput.Runs use reserved-for, stack-top, used
+from native.Bool use eqb, ltb
+from native.Decide use ℕ_discrete
+from native.List use drop, get_elem?, length, length-set, set, take
+from std.Bool use Bool, cond, false, not, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+both : (a b : Bool) → (a && b) ≡ true → (a ≡ true) × (b ≡ true)
+both true true e = (refl, refl)
+both true false e = absurd (cc e)
+both false b e = absurd (cc e)
+
+-- What an access that went well found.
+abbrev Found : {B : Type 0} → Memory → Pointer → ℕ → (ℕ × Block → Result B) → B → Type 0
+Found mem pointer size g out =
+    (id : ℕ) × (block : Block) × (block_id pointer ≡ some id)
+    × (get_elem? mem id ≡ some block)
+    × (block.live ≡ true)
+    × (is_inside (range pointer.address size) block.addresses ≡ true)
+    × (g (id, block) ≡ done out)
+
+accessed :
+    {B : Type 0} (mem : Memory) (pointer : Pointer) (size : ℕ) (g : ℕ × Block → Result B) (out : B)
+    → (access mem pointer size >>= g) ≡ done out
+    → Found mem pointer size g out
+accessed {B} mem pointer size g out e = first (block_id pointer) refl e
+  where
+    third : (id : ℕ) (block : Block)
+        → block_id pointer ≡ some id
+        → get_elem? mem id ≡ some block
+        → (c1 : Bool) → (block.live && is_inside (range pointer.address size) block.addresses) ≡ c1
+        → (c2 : Bool) → ((require c1 >> (require c2 >> done (id, block))) >>= g) ≡ done out
+        → Found mem pointer size g out
+    third id block p q true r1 true e =
+        let parts = both _ _ r1 in (id, block, p, q, parts.0, parts.1, e)
+    third id block p q true r1 false e = absurd (cc e)
+    third id block p q false r1 c2 e = absurd (cc e)
+
+    second : (id : ℕ)
+        → block_id pointer ≡ some id
+        → (y : Option Block) → get_elem? mem id ≡ y
+        → ((required y >>= λ block.
+              require (block.live && is_inside (range pointer.address size) block.addresses)
+              >> (require (not (any (overlap (range pointer.address size)) block.holes))
+                  >> done (id, block)))
+            >>= g)
+          ≡ done out
+        → Found mem pointer size g out
+    second id p none q e = absurd (cc e)
+    second id p (some block) q e = third id block p q _ refl _ e
+
+    first : (x : Option ℕ)
+        → block_id pointer ≡ x
+        → ((required x >>= λ id. required (get_elem? mem id) >>= λ block.
+              require (block.live && is_inside (range pointer.address size) block.addresses)
+              >> (require (not (any (overlap (range pointer.address size)) block.holes))
+                  >> done (id, block)))
+            >>= g)
+          ≡ done out
+        → Found mem pointer size g out
+    first none p e = absurd (cc e)
+    first (some id) p e = second id p (get_elem? mem id) refl e
+
+holds : {B : Type 0} (c : Bool) (r : Result B) (out : B)
+    → (require c >> r) ≡ done out
+    → (c ≡ true) × (r ≡ done out)
+holds true r out e = (refl, e)
+holds false r out e = absurd (cc e)
+
+-- A load of one byte that went well read a live block.
+loaded-from : (mem : Memory) (pointer : Pointer) (bytes : Bytes)
+    → load_bytes mem pointer 1 1 ≡ done bytes
+    → (id : ℕ) × (block : Block) × (get_elem? mem id ≡ some block)
+      × (block.live ≡ true)
+      × (is_inside (range pointer.address 1) block.addresses ≡ true)
+      × (bytes 0 ≡ block.contents pointer.address)
+loaded-from mem pointer bytes e =
+    let found =
+      accessed mem pointer 1
+        (λ found.
+          done (overwrite (range 0 1) (from_offset pointer.address found.1.contents) λ _. uninit))
+        bytes (holds _ _ bytes e).1 in
+    let same : pointer.address + 0 ≡ pointer.address = omega in
+    let read : overwrite (range 0 1) (from_offset pointer.address found.1.contents) (λ _. uninit)
+        ≡ bytes =
+      cc found.6 in
+    (found.0, found.1, found.3, found.4, found.5,
+      sym (ap (λ (f : Bytes). f 0) read) ∙ ap found.1.contents same)
+
+-- A store of one byte that went well wrote a live block.
+stored-into : (mem mem' : Memory) (pointer : Pointer) (bytes : Bytes)
+    → store_bytes mem pointer 1 1 bytes ≡ done mem'
+    → (id : ℕ) × (block : Block) × (get_elem? mem id ≡ some block)
+      × (block.live ≡ true)
+      × (is_inside (range pointer.address 1) block.addresses ≡ true)
+      × (mem' ≡ set mem id
+            (record block { contents = overwrite (range pointer.address 1) bytes block.contents }))
+stored-into mem mem' pointer bytes e =
+    let found =
+      accessed mem pointer 1 (write_block mem pointer 1 bytes) mem' (holds _ _ mem' e).1 in
+    (found.0, found.1, found.3, found.4, found.5,
+      sym (cc (holds found.1.writable _ mem' found.6).1))
+
+-- A free of a stack block of one byte that went well killed a live block of that kind.
+freed-from : (mem mem' : Memory) (pointer : Pointer)
+    → deallocate mem pointer 1 is_stack ≡ done mem'
+    → (id : ℕ) × (block : Block) × (get_elem? mem id ≡ some block)
+      × (block.live ≡ true)
+      × ((eqb 1 block.addresses.size && is_stack block.kind) ≡ true)
+      × (mem' ≡ set mem id (record block { live = false }))
+freed-from mem mem' pointer e =
+    let found =
+      accessed mem pointer 1
+        (λ found.
+          require (eqb 1 found.1.addresses.size && is_stack found.1.kind)
+          >> done (set mem found.0 (record found.1 { live = false })))
+        mem' e in
+    let rest = holds _ _ mem' found.6 in
+    (found.0, found.1, found.3, found.4, rest.0, sym (cc rest.1))
+
+-- An element of a list with one place set is the new one, or one that was there.
+set-get : {A : Type 0} (l : List A) (i j : ℕ) (x y : A)
+    → get_elem? (set l i x) j ≡ some y
+    → ((i ≡ j) × (y ≡ x)) ⊎ ((i ≡ j → ⊥) × (get_elem? l j ≡ some y))
+set-get [] i j x y e = absurd (cc e)
+set-get (h ∷ t) zero zero x y e = inl (refl, sym (cc e))
+set-get (h ∷ t) zero (suc j) x y e = inr (λ same. absurd omega, e)
+set-get (h ∷ t) (suc i) zero x y e = inr (λ same. absurd omega, e)
+set-get (h ∷ t) (suc i) (suc j) x y e = elim (set-get t i j x y e) [
+  | inl hit ↦ inl (ap suc hit.0, hit.1)
+  | inr miss ↦ inr (λ same. miss.0 omega, miss.1)
+]
+
+-- Each live block is inside linear memory and has no holes, and each byte of it that is set is
+-- the byte of linear memory there.
+abbrev Held : Store → Memory → Type 0
+Held st mem =
+    (id : ℕ) (b : Block)
+    → get_elem? mem id ≡ some b
+    → b.live ≡ true
+    → (b.addresses.start + b.addresses.size ≤ length st.memory)
+      × (b.holes ≡ [])
+      × ((a v : ℕ) (q : Provenance)
+          → in_range b.addresses a ≡ true
+          → b.contents a ≡ byte v q
+          → get_elem? st.memory a ≡ some v)
+
+-- No two live blocks share an address.
+abbrev Apart : Memory → Type 0
+Apart mem =
+    (i j : ℕ) (x y : Block)
+    → get_elem? mem i ≡ some x
+    → get_elem? mem j ≡ some y
+    → x.live ≡ true
+    → y.live ≡ true
+    → (i ≡ j → ⊥)
+    → (a : ℕ) → in_range x.addresses a ≡ true
+    → in_range y.addresses a ≡ true
+    → ⊥
+
+-- The stack pointer is under the live stack blocks, the stack is inside linear memory, and the
+-- live blocks are in linear memory, apart.
+abbrev pub Stacked : Store → Memory → Type 0
+Stacked st mem =
+    (st.globals ≡ [ stack-top - used mem ])
+    × (used mem ≤ stack-top)
+    × (stack-top ≤ length st.memory)
+    × Bytewise st
+    × Held st mem
+    × Apart mem
+
+pub stacked-backs : (st : Store) (mem : Memory) → Stacked st mem → Backs st mem
+stacked-backs st mem good pointer bytes loaded b p first =
+    let from = loaded-from mem pointer bytes loaded in
+    let held = good.4 from.0 from.1 from.2 from.3 in
+    let within : in_range from.1.addresses pointer.address ≡ true = grind from.4 in
+    let has : get_elem? st.memory pointer.address ≡ some b =
+      held.2 pointer.address b p within (sym from.5 ∙ first) in
+    let inside : pointer.address < length st.memory = grind (from.4, held.0) in
+    let found = there st.memory pointer.address inside in
+    let same : found.0 ≡ b = cc (sym found.2 ∙ has) in
+    (good.3 pointer.address b has, inside,
+      subst (λ x. take 1 (drop pointer.address st.memory) ≡ [ x ]) same found.3)
+
+-- A block with the same kind, addresses and liveness takes the same room.
+used-same : (mem : Memory) (id : ℕ) (b fresh : Block)
+    → get_elem? mem id ≡ some b
+    → fresh.live ≡ b.live
+    → fresh.kind ≡ b.kind
+    → fresh.addresses ≡ b.addresses
+    → used (set mem id fresh) ≡ used mem
+used-same [] id b fresh has l k r = refl
+used-same (h ∷ t) zero b fresh has l k r = let same : h ≡ b = cc has in grind (same, l, k, r)
+used-same (h ∷ t) (suc id) b fresh has l k r =
+    ap (λ u. cond (h.live && is_stack h.kind) (reserved-for h.addresses.size + u) u)
+      (used-same t id b fresh has l k r)
+
+patch-at : (l : List ℕ) (a b : ℕ) → a < length l → get_elem? (patch l a b) a ≡ some b
+patch-at l a b inside =
+    subst (λ x. get_elem? x a ≡ some b) (sym (patch-set l a b inside)) (set-same l a b inside)
+
+patch-off : (l : List ℕ) (a b i : ℕ)
+    → a < length l
+    → (a ≡ i → ⊥)
+    → get_elem? (patch l a b) i ≡ get_elem? l i
+patch-off l a b i inside other =
+    ap (λ x. get_elem? x i) (patch-set l a b inside) ∙ set-other l a i b other
+
+-- A byte that MIR stores in a live block can be written in linear memory, and the blocks are
+-- still in linear memory.
+pub stacked-keep : Keeps Stacked
+stacked-keep st mem mem' pointer bytes b q good stored first small =
+    let into = stored-into mem mem' pointer bytes stored in
+    let old = good.4 into.0 into.1 into.2 into.3 in
+    let within : in_range into.1.addresses pointer.address ≡ true = grind into.4 in
+    let inside : pointer.address < length st.memory = grind (into.4, old.0) in
+    let fresh : Block = record into.1 {
+      contents = overwrite (range pointer.address 1) bytes into.1.contents;
+    } in
+    let lin : List ℕ = patch st.memory pointer.address b in
+    let same-length : length lin ≡ length st.memory =
+      ap length (patch-set st.memory pointer.address b inside)
+      ∙ length-set st.memory pointer.address b in
+    let room = used-same mem into.0 into.1 fresh into.2 refl refl refl in
+    let held : Held (record st { memory = lin }) (set mem into.0 fresh) = λ i x has live.
+      elim (set-get mem into.0 i fresh x has) [
+        | inl hit ↦
+            subst
+              (λ (z : Block).
+                (z.addresses.start + z.addresses.size ≤ length lin)
+                × (z.holes ≡ [])
+                × ((a v : ℕ) (p : Provenance)
+                    → in_range z.addresses a ≡ true
+                    → z.contents a ≡ byte v p
+                    → get_elem? lin a ≡ some v))
+              (sym hit.1) (omega (same-length, old.0), old.1,
+                λ a v p inr is. elim (ℕ_discrete pointer.address a) [
+                  | yes same ↦
+                      let value : b ≡ v = grind (same, is, first) in
+                      subst (λ z. get_elem? lin z ≡ some v) same
+                        (subst (λ z. get_elem? lin pointer.address ≡ some z) value
+                          (patch-at st.memory pointer.address b inside))
+                  | no other ↦
+                      let was : into.1.contents a ≡ byte v p = grind (other, is) in
+                      patch-off st.memory pointer.address b a inside other ∙ old.2 a v p inr was
+                ])
+        | inr miss ↦
+            let o = good.4 i x miss.1 live in
+            (omega (same-length, o.0), o.1,
+              λ a v p inr is.
+                let other : pointer.address ≡ a → ⊥ = λ same.
+                  good.5 i into.0 x into.1 miss.1 into.2 live into.3 (λ e. miss.0 (sym e)) a inr
+                    (subst (λ z. in_range into.1.addresses z ≡ true) same within) in
+                patch-off st.memory pointer.address b a inside other ∙ o.2 a v p inr is)
+      ] in
+    let origin : (i : ℕ) (x : Block)
+        → get_elem? (set mem into.0 fresh) i ≡ some x
+        → (x0 : Block) × (get_elem? mem i ≡ some x0)
+          × (x0.live ≡ x.live)
+          × (x0.addresses ≡ x.addresses) =
+      λ i x has. elim (set-get mem into.0 i fresh x has) [
+        | inl hit ↦ (into.1, subst (λ k. get_elem? mem k ≡ some into.1) hit.0 into.2,
+            ap (λ (z : Block). z.live) (sym hit.1), ap (λ (z : Block). z.addresses) (sym hit.1))
+        | inr miss ↦ (x, miss.1, refl, refl)
+      ] in
+    let apart : Apart (set mem into.0 fresh) = λ i j x y hx hy lx ly ne a ix iy.
+      let bx = origin i x hx in
+      let by = origin j y hy in
+      good.5 i j bx.0 by.0 bx.1 by.1 (bx.2 ∙ lx) (by.2 ∙ ly) ne a
+        (subst (λ r. in_range r a ≡ true) (sym bx.3) ix)
+        (subst (λ r. in_range r a ≡ true) (sym by.3) iy) in
+    (omega inside,
+      subst (λ m. Stacked (record st { memory = lin }) m) (sym into.5)
+        (good.0 ∙ ap (λ u. [ stack-top - u ]) (sym room),
+          subst (λ u. u ≤ stack-top) (sym room) good.1, omega (same-length, good.2),
+          λ i c has. elim (patched st.memory pointer.address b i c inside has) [
+            | inl hit ↦ omega (hit.1, small)
+            | inr miss ↦ good.3 i c miss.1
+          ],
+          held, apart))
+
+used-append : (mem : Memory) (address : ℕ)
+    → used (mem ++ [ new_block stack (range address 1) λ _. uninit ]) ≡ used mem + 8
+used-append [] address = refl
+used-append (h ∷ t) address = grind (used-append t address)
+
+used-dead : (mem : Memory) (id : ℕ) (b : Block)
+    → get_elem? mem id ≡ some b
+    → b.live ≡ true
+    → (eqb 1 b.addresses.size && is_stack b.kind) ≡ true
+    → used (set mem id (record b { live = false })) + 8 ≡ used mem
+used-dead [] id b has live one = absurd (cc has)
+used-dead (h ∷ t) zero b has live one = let same : h ≡ b = cc has in grind (same, live, one)
+used-dead (h ∷ t) (suc id) b has live one = grind (used-dead t id b has live one)
+
+append-get : {A : Type 0} (l : List A) (x y : A) (i : ℕ)
+    → get_elem? (l ++ [ x ]) i ≡ some y
+    → (get_elem? l i ≡ some y) ⊎ ((i ≡ length l) × (y ≡ x))
+append-get [] x y zero e = inr (refl, sym (cc e))
+append-get [] x y (suc i) e = absurd (cc e)
+append-get (h ∷ t) x y zero e = inl e
+append-get (h ∷ t) x y (suc i) e = elim (append-get t x y i e) [
+  | inl old ↦ inl old
+  | inr new ↦ inr (ap suc new.0, new.1)
+]
+
+got : {A : Type 0} (l : List A) (i : ℕ) (y : A) → get_elem? l i ≡ some y → i < length l
+got [] i y e = absurd (cc e)
+got (h ∷ t) zero y e = omega
+got (h ∷ t) (suc i) y e = let below = got t i y e in omega
+
+all-at : (p : Block → Bool) (mem : Memory) (i : ℕ) (x : Block)
+    → all p mem ≡ true
+    → get_elem? mem i ≡ some x
+    → p x ≡ true
+all-at p [] i x e has = absurd (cc has)
+all-at p (h ∷ t) zero x e has =
+    let same : h ≡ x = cc has in subst (λ z. p z ≡ true) same (both _ _ e).0
+all-at p (h ∷ t) (suc i) x e has = all-at p t i x (both _ _ e).1 has
+
+clear-case : (live over inside hole : Bool)
+    → live ≡ true
+    → over ≡ true
+    → inside ≡ true
+    → hole ≡ false
+    → elim (live && over) [ true ↦ not (live && inside && not hole) && true | false ↦ true ] ≡ true
+    → ⊥
+clear-case true true true false l o i h e = absurd (cc e)
+clear-case true true true true l o i h e = absurd (cc h)
+clear-case true true false hole l o i h e = absurd (cc i)
+clear-case true false inside hole l o i h e = absurd (cc o)
+clear-case false over inside hole l o i h e = absurd (cc l)
+
+-- A live block with no holes is not where a new block of one byte may go.
+clear : (address : ℕ) (x : Block)
+    → is_clear_of (range address 1) x ≡ true
+    → x.live ≡ true
+    → x.holes ≡ []
+    → in_range x.addresses address ≡ true
+    → ⊥
+clear address x e live whole inside =
+    let same : address ≡ address + 0 = omega in
+    clear-case x.live (overlap x.addresses (range address 1)) (in_range x.addresses (address + 0))
+      (any (λ hole. in_range hole (address + 0)) x.holes) live (grind inside)
+      (subst (λ z. in_range x.addresses z ≡ true) same inside)
+      (ap (any λ hole. in_range hole (address + 0)) whole) e
+
+made : {B : Type 0} (c1 c2 c3 : Bool) (r : Result B) (out : B)
+    → (assume c1 >> (assume c2 >> (assume c3 >> r))) ≡ done out
+    → (c3 ≡ true) × (r ≡ done out)
+made true true true r out e = (refl, e)
+made true true false r out e = absurd (cc e)
+made true false c3 r out e = absurd (cc e)
+made false c2 c3 r out e = absurd (cc e)
+
+-- A block of one byte that MIR puts where the stack pointer goes is a slot that the stack pointer
+-- can move under.
+pub stacked-reserve : (platform : Target) → Reserves platform Stacked
+stacked-reserve platform st mem mem' address pointer good put did =
+    let fresh : Block = new_block stack (range address 1) λ _. uninit in
+    let parts =
+      made (ltb 0 address && eqb (address % 1) 0) (ltb (address + 1) (address_space platform))
+        (all (is_clear_of (range address 1)) mem)
+        (done (pointer_into (length mem) address, mem ++ [ fresh ])) (pointer, mem') did in
+    let answer : (pointer_into (length mem) address, mem ++ [ fresh ]) ≡ (pointer, mem') =
+      cc parts.1 in
+    let at : pointer.address ≡ address = ap (λ (q : Pointer × Memory). q.0.address) (sym answer) in
+    let grown : mem' ≡ mem ++ [ fresh ] = ap (λ (q : Pointer × Memory). q.1) (sym answer) in
+    let room = used-append mem address in
+    let globals : get_elem? st.globals 0 ≡ some (stack-top - used mem) =
+      ap (λ g. get_elem? g 0) good.0 in
+    let held : Held (record st { globals = set st.globals 0 pointer.address }) (mem ++ [ fresh ]) =
+      λ i x has live. elim (append-get mem fresh x i has) [
+        | inl old ↦ good.4 i x old live
+        | inr new ↦
+            subst
+              (λ (z : Block).
+                (z.addresses.start + z.addresses.size ≤ length st.memory)
+                × (z.holes ≡ [])
+                × ((a v : ℕ) (p : Provenance)
+                    → in_range z.addresses a ≡ true
+                    → z.contents a ≡ byte v p
+                    → get_elem? st.memory a ≡ some v))
+              (sym new.1) (omega (put.0, good.2), refl, λ a v p inr is. absurd (cc is))
+      ] in
+    let apart : Apart (mem ++ [ fresh ]) = λ i j x y hx hy lx ly ne a ix iy.
+      elim (append-get mem fresh x i hx) [
+        | inl ox ↦ elim (append-get mem fresh y j hy) [
+          | inl oy ↦ good.5 i j x y ox oy lx ly ne a ix iy
+          | inr ny ↦
+              let here : a ≡ address =
+                grind (subst (λ (z : Block). in_range z.addresses a ≡ true) ny.1 iy) in
+              clear address x (all-at _ mem i x parts.0 ox) lx (good.4 i x ox lx).1
+                (subst (λ z. in_range x.addresses z ≡ true) here ix)
+        ]
+        | inr nx ↦ elim (append-get mem fresh y j hy) [
+          | inl oy ↦
+              let here : a ≡ address =
+                grind (subst (λ (z : Block). in_range z.addresses a ≡ true) nx.1 ix) in
+              clear address y (all-at _ mem j y parts.0 oy) ly (good.4 j y oy ly).1
+                (subst (λ z. in_range y.addresses z ≡ true) here iy)
+          | inr ny ↦ ne (nx.0 ∙ sym ny.0)
+        ]
+      ] in
+    (stack-top - used mem, globals, omega (ap length good.0), omega (put.0, put.1), omega good.1,
+      omega (at, put.0),
+      subst (λ m. Stacked (record st { globals = set st.globals 0 pointer.address }) m) (sym grown)
+        (grind (good.0, at, put.0, room), omega (put.0, room), good.2, good.3, held, apart))
+
+-- A slot that MIR frees is one that the stack pointer can move over.
+pub stacked-release : Releases Stacked
+stacked-release st mem mem' pointer good freed =
+    let from = freed-from mem mem' pointer freed in
+    let dead : Block = record from.1 { live = false } in
+    let room = used-dead mem from.0 from.1 from.2 from.3 from.4 in
+    let globals : get_elem? st.globals 0 ≡ some (stack-top - used mem) =
+      ap (λ g. get_elem? g 0) good.0 in
+    let held : Held (record st { globals = set st.globals 0 (stack-top - used mem + 8) })
+        (set mem from.0 dead) =
+      λ i x has live. elim (set-get mem from.0 i dead x has) [
+        | inl hit ↦ absurd (cc (sym live ∙ ap (λ (z : Block). z.live) hit.1))
+        | inr miss ↦ good.4 i x miss.1 live
+      ] in
+    let apart : Apart (set mem from.0 dead) = λ i j x y hx hy lx ly ne a ix iy.
+      elim (set-get mem from.0 i dead x hx) [
+        | inl hit ↦ absurd (cc (sym lx ∙ ap (λ (z : Block). z.live) hit.1))
+        | inr mx ↦ elim (set-get mem from.0 j dead y hy) [
+          | inl hit ↦ absurd (cc (sym ly ∙ ap (λ (z : Block). z.live) hit.1))
+          | inr my ↦ good.5 i j x y mx.1 my.1 lx ly ne a ix iy
+        ]
+      ] in
+    (stack-top - used mem, globals, omega (ap length good.0), omega,
+      subst (λ m. Stacked (record st { globals = set st.globals 0 (stack-top - used mem + 8) }) m)
+        (sym from.5)
+        (grind (good.0, room, good.1), omega (room, good.1), good.2, good.3, held, apart))

@@ -14,3 +14,5 @@ pub mod First
 pub mod Sum
 pub mod Host
 pub mod Poke
+pub mod Stack
+pub mod Slot
