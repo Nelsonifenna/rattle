@@ -386,7 +386,7 @@ impl<'a> Module<'a> {
                   × (length parsed.functions ≡ length parsed.bodies)
                   × specs.Counted count parsed.data
                   × (model : Model) × Decodes bytes.now model × specs.Matches parsed model
-                  × Valid model
+                  × Valid model × specs.Typed parsed
               | Err _ ↦ ⊤
             ]
         }

@@ -1,7 +1,7 @@
 -- Copyright 2026 Anthropic PBC
 -- SPDX-License-Identifier: Apache-2.0
 
-from RattleGenerated.Prelude use ThisTarget, false, true
+from RattleGenerated.Prelude use Option, ThisTarget, false, true
 mod proofs ⦃this_target : ThisTarget⦄ where
 pub mod Bridge
 pub mod Stack
@@ -82,7 +82,8 @@ from Rattle.core.specs.Numbers.Bits use of_little_endian
 from RattleWasm.Typing use Scalar, begun, blocked, close, end, if-elsed, if-thened, looped, push,
     results-of, branched, branched-if, discard, leave, select, stepped, trap
 from RattleLanguage.Target use address_space
-from Rattle.wasm.specs use target-in, targets-in, has-memory, Ops, Holds, Popped, Ready,
+from Rattle.wasm.specs use Sections, Typed, empty,
+    target-in, targets-in, has-memory, Ops, Holds, Popped, Ready,
     block-scalar, stop-byte, branch-types, scalar,
     stacked, At, Jumped, Jumps, checker-context, if-else, if-plain, labels-of,
     CodeItem, Counted, DataHead, data-count, no-data-count, custom-section, known-section, no-sections, order, Read, read-code, read-count,
@@ -1739,6 +1740,41 @@ impl-Module-a-validate-loop-input-preserved-2 known =
     (header, rw (rest, same)
       (known-section (rw split at walked) count fits (rw same at known.if-order-last.is) read))
 
+abbrev pub Coded : ℕ → Module → Type 0
+Coded last m = (m.bodies ≡ []) ⊎ ((map (λ body. body.ty) m.bodies ≡ m.functions) × (11 ≤ last))
+
+pub read-coded : {id last : ℕ} {body : List ℕ} {old new : Module} {count next : Option ℕ}
+    → Coded last old → last < order id → Read id body old new count next → Coded (order id) new
+read-coded (inl e) _ (read-types _ _ (_, _, _, _, _, b)) = inl (b ∙ e)
+read-coded (inr (_, le)) lt (read-types _ _ _) = absurd (omega only (le, lt))
+read-coded (inl e) _ (read-functions _ _ (_, _, _, _, _, b)) = inl (b ∙ e)
+read-coded (inr (_, le)) lt (read-functions _ _ _) = absurd (omega only (le, lt))
+read-coded (inl e) _ (read-memory _ (_, _, _, _, _, b)) = inl (b ∙ e)
+read-coded (inr (_, le)) lt (read-memory _ _) = absurd (omega only (le, lt))
+read-coded (inl e) _ (read-globals _ _ (_, _, _, _, _, b)) = inl (b ∙ e)
+read-coded (inr (_, le)) lt (read-globals _ _ _) = absurd (omega only (le, lt))
+read-coded (inl e) _ (read-exports _ _ _ (_, _, _, _, _, b)) = inl (b ∙ e)
+read-coded (inr (_, le)) lt (read-exports _ _ _ _) = absurd (omega only (le, lt))
+read-coded (inl e) _ (read-code _ typed bodies (_, f, _, _, _, _)) =
+    inr (rw (bodies, e, f) typed, omega)
+read-coded (inr (_, le)) lt (read-code _ _ _ _) = absurd (omega only (le, lt))
+read-coded (inl e) _ (read-data _ _ _ (_, _, _, _, _, b)) = inl (b ∙ e)
+read-coded (inr (t, _)) _ (read-data _ _ _ (_, f, _, _, _, b)) = inr (rw (b, f) t, omega)
+read-coded (inl e) _ (read-count _ _) = inl e
+read-coded (inr (_, le)) lt (read-count _ _) = absurd (omega only (le, lt))
+
+pub sections-coded : {bytes rest : List ℕ} {last : ℕ} {count : Option ℕ} {m : Module}
+    → Sections bytes empty last count m rest → Coded last m
+sections-coded no-sections = inl refl
+sections-coded (custom-section s _ _ _ _ _) = sections-coded s
+sections-coded (known-section s _ _ lt r) = read-coded (sections-coded s) lt r
+
+pub typed-of : {last : ℕ} {m : Module} → Coded last m → length m.functions ≡ length m.bodies
+    → Typed m
+typed-of {m = m} (inl e) sized = rw e (elim m.functions as (λ fs. length fs ≡ length m.bodies
+    → [] ≡ fs) [ | [] ↦ λ _. refl | _ ∷ _ ↦ λ bad. absurd (grind (rw e at bad)) ] sized)
+typed-of (inr (t, _)) _ = t
+
 pub impl-Module-a-validate-returns-2 {𝓁} : impl-Module-a-validate-returns-2-goal {𝓁}
 impl-Module-a-validate-returns-2 known =
     let (header, walked) = known.loop-input.invariant in
@@ -1753,7 +1789,8 @@ impl-Module-a-validate-returns-2 known =
     let sized = rw (known.len-3.ensures.value, known.len-4.ensures.value) at known.if-len-len.is in
     let (model, decoding, matched, valid) = decodes-of ended counted sized in
     (header, known.loop-input.last, known.loop-input.data_count, ended, sized, counted,
-      model, rw (sym header) at decoding, matched, valid)
+      model, rw (sym header) at decoding, matched, valid,
+      typed-of {m = known.loop-input.module} (sections-coded ended) sized)
 
 pub validate-impl-Checker-target-returns {𝓁} : validate-impl-Checker-target-returns-goal {𝓁}
 validate-impl-Checker-target-returns known =
