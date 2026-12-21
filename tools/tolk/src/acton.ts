@@ -53,7 +53,7 @@ function run(args: string[], cwd: string): void {
         details
     )
 }
-function inside(root: string, p: string): boolean {
+export function inside(root: string, p: string): boolean {
     const r = relative(root, p)
     return r === '' || (r !== '..' && !r.startsWith(`..${sep}`) && !isAbsolute(r))
 }

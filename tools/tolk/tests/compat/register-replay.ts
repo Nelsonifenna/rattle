@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { bundle } from '../../src/evidence.ts'
 import { editEvidence } from './replay.ts'
 import { files, modelKey, readLock } from '../../src/proof.ts'
 import { type Run } from './failures.ts'
@@ -99,5 +100,13 @@ export function registerReplay(project: string, run: Run, report: any) {
     }
     edit('verification/model/proofs/Lib.antt')
     edit('verification/' + body, (s) => s.replace('p == 0 || n == 0', 'p == 0 && n == 0'))
+    if (!report.error) {
+        const cache = join('.rattle-tolk/models', report.model.key)
+        cpSync(join(project, cache), join(dir, cache), { recursive: true })
+        rmSync(index)
+        bundle(dir, report)
+        const nested = run(dir, ['replay', index, '--case', 'public-register'], 5)
+        assert.equal(nested.error.code, 'BUNDLE_INTEGRITY')
+    }
     rmSync(dir, { recursive: true, force: true })
 }

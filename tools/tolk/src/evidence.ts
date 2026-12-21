@@ -6,6 +6,7 @@ import { ToolError, type Schema } from './types.ts'
 import { parseUnique } from './json.ts'
 import { Ajv2020 } from 'ajv/dist/2020.js'
 import { canonical } from './abi.ts'
+import { inside } from './acton.ts'
 import reportSchema from '../schemas/report.schema.json' with { type: 'json' }
 import bundleSchema from '../schemas/bundle.schema.json' with { type: 'json' }
 
@@ -163,6 +164,7 @@ export function openBundle(project: string, index: string) {
         if (e instanceof ToolError && e.code === 'MODEL_RECEIPT') fail()
         throw e
     }
+    if (inside(dir, realpathSync(model.file))) fail()
     // Resource measurements vary between builds of the same executable
     const { resources, ...identity } = model.proof
     const { resources: recorded, ...expected } = b.model
