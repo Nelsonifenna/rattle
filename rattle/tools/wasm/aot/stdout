@@ -2,3 +2,5 @@ add: true
 answer: true
 sum: true
 sum_zero: true
+memory: true
+memory_bounds: true

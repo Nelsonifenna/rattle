@@ -4,8 +4,9 @@
 use base::ItemId;
 use layout::Layouts;
 use mir::{
-    AbortKind, BinaryOp, BodyBuf, Entry, Function, FunctionRef, Generics, IntTy, List, Mode,
-    Operand, PackedFunction, Rvalue, Statement, Ty,
+    AbortKind, BinaryOp, BodyBuf, Constant, ConstantBuf, Declaration, Entry, Function,
+    FunctionRef, Generics, IntTy, List, Mode, Operand, PackedDeclaration, PackedFunction, Place,
+    Projection, Rvalue, Statement, Static, Term, TermBuf, Ty,
 };
 use o3::{Options, Tables};
 use test_programs::{Backend, Fixed, Program, executable, save};
@@ -19,6 +20,9 @@ const ANSWER: &[u8] = b"\0asm\x01\0\0\0\x01\x05\x01\x60\0\x01\x7f\x03\x02\x01\0\
 const SUM: &[u8] = b"\0asm\x01\0\0\0\x01\x06\x01\x60\x01\x7f\x01\x7f\x03\x02\x01\0\x07\x07\x01\
     \x03sum\0\0\x0a\x23\x01\x21\x01\x01\x7f\x02\x40\x03\x40\x20\0\x45\x0d\x01\x20\x01\x20\0\
     \x6a\x21\x01\x20\0\x41\x01\x6b\x21\0\x0c\0\x0b\x0b\x20\x01\x0b";
+const MEMORY: &[u8] = b"\0asm\x01\0\0\0\x01\x07\x01\x60\x02\x7f\x7f\x01\x7f\x03\x02\x01\0\
+    \x05\x03\x01\0\x01\x07\x07\x01\x03mem\0\0\x0a\x16\x01\x14\0\x20\0\x20\x01\x36\x02\x04\
+    \x20\0\x28\x02\x04\x41\x10\x28\x02\0\x6a\x0b\x0b\x0a\x01\0\x41\x10\x0b\x04\x2a\0\0\0";
 
 const STATUS: Ty = Ty::Int(IntTy::U8);
 
@@ -44,11 +48,13 @@ fn main() {
     let mut backend = O3 {
         tables: Box::leak(Box::new(tables)),
     };
-    let cases: [(&str, &[u8], &[u32]); 4] = [
+    let cases: [(&str, &[u8], &[u32]); 6] = [
         ("add", ADD, &[3, 4]),
         ("answer", ANSWER, &[]),
         ("sum", SUM, &[10]),
         ("sum_zero", SUM, &[0]),
+        ("memory", MEMORY, &[100, 5]),
+        ("memory_bounds", MEMORY, &[65535, 1]),
     ];
     for (name, bytes, arguments) in cases {
         let Ok(module) = Module::validate(bytes) else {
@@ -59,15 +65,20 @@ fn main() {
             println!("{}: not interpreted", name);
             continue;
         };
-        let Some(function) = lower(&module, 0) else {
+        let Some(memory) = initial_memory(&module) else {
+            println!("{}: no memory image", name);
+            continue;
+        };
+        let Some(function) = lower(&module, 0, memory.len() as u64) else {
             println!("{}: not lowered", name);
             continue;
         };
-        save(name, executable(&program(function, arguments, expected), true, &mut backend));
+        let program = program(function, &memory, arguments, expected);
+        save(name, executable(&program, true, &mut backend));
     }
 }
 
-fn interpreted(module: &Module<'_>, arguments: &[u32]) -> Option<u32> {
+fn interpreted(module: &Module<'_>, arguments: &[u32]) -> Option<Option<u32>> {
     let export = module.exports().first()?.name;
     let mut instance = module.instantiate().ok()?;
     let mut values = Vec::new();
@@ -75,12 +86,50 @@ fn interpreted(module: &Module<'_>, arguments: &[u32]) -> Option<u32> {
         values.push(Value::I32(*argument));
     }
     match instance.invoke(export, &values) {
-        Ok(Some(Value::I32(bits))) => Some(bits),
-        _ => None,
+        Ok(Some(Value::I32(bits))) => Some(Some(bits)),
+        Ok(_) => None,
+        Err(_) => Some(None),
     }
 }
 
-fn program(function: PackedFunction, arguments: &[u32], expected: u32) -> Program {
+const MEMORY_ID: &str = "wasm_memory";
+
+fn initial_memory(module: &Module<'_>) -> Option<Vec<u8>> {
+    let instance = module.instantiate().ok()?;
+    let pages = match instance.memory_pages() {
+        Some(pages) => pages as usize,
+        None => 0,
+    };
+    let mut bytes = vec![0u8; pages * 65536];
+    if pages > 0 {
+        instance.read_memory(0, &mut bytes).ok()?;
+    }
+    Some(bytes)
+}
+
+fn memory_static(bytes: &[u8]) -> PackedDeclaration {
+    let mut terms = TermBuf::new();
+    let array = terms.push(&Term::FixedArray(Ty::Int(IntTy::U8), bytes.len() as u64));
+    let mut elements = ConstantBuf::new();
+    for byte in bytes {
+        elements.push(&Constant::Scalar(Ty::Int(IntTy::U8), *byte as u128));
+    }
+    let ty = Ty::Term(array);
+    PackedDeclaration::new(&Declaration::Static(Static {
+        id: ItemId::root(MEMORY_ID),
+        terms: terms.as_list(),
+        ty,
+        initial: Constant::Aggregate(ty, 0, elements.as_constants()),
+        writable: true,
+    }))
+}
+
+fn program(
+    function: PackedFunction,
+    memory: &[u8],
+    arguments: &[u32],
+    expected: Option<u32>,
+) -> Program {
     let id = ItemId::root("wasm0");
     let mut operands = Vec::new();
     for argument in arguments {
@@ -89,6 +138,10 @@ fn program(function: PackedFunction, arguments: &[u32], expected: u32) -> Progra
     let mut body = BodyBuf::new();
     let callee = FunctionRef::Function(id, List::empty());
     body.push(&Statement::Call(1, callee, List::new(&operands)));
+    let Some(expected) = expected else {
+        body.push(&Statement::Return(Operand::Constant(STATUS, 0)));
+        return assembled(id, function, memory, &body);
+    };
     let is_right = Rvalue::Binary(
         BinaryOp::Eq,
         I32,
@@ -100,6 +153,10 @@ fn program(function: PackedFunction, arguments: &[u32], expected: u32) -> Progra
     aborts.push(&Statement::Abort(AbortKind::UserAbort));
     body.push_cond(Operand::Copy(0), &mut BodyBuf::new(), &mut aborts);
     body.push(&Statement::Return(Operand::Constant(STATUS, 0)));
+    assembled(id, function, memory, &body)
+}
+
+fn assembled(id: ItemId, function: PackedFunction, memory: &[u8], body: &BodyBuf) -> Program {
     let main = PackedFunction::new(&Function {
         generics: Generics {
             parameter_count: 0,
@@ -111,9 +168,13 @@ fn program(function: PackedFunction, arguments: &[u32], expected: u32) -> Progra
         entry: Entry::Start,
         body: body.as_body(),
     });
+    let mut declarations = Vec::new();
+    if !memory.is_empty() {
+        declarations.push((ItemId::root(MEMORY_ID), memory_static(memory)));
+    }
     Program {
         functions: vec![(id, function), (Fixed::Main.id(), main)],
-        declarations: Vec::new(),
+        declarations,
     }
 }
 
@@ -165,7 +226,10 @@ struct Lowering<'m> {
     variables: Vec<Ty>,
     stack: Vec<u32>,
     frames: Vec<Frame>,
+    memory: u64,
 }
+
+const USIZE: Ty = Ty::Usize;
 
 const I32: Ty = Ty::Int(IntTy::U32);
 
@@ -257,6 +321,54 @@ impl<'m> Lowering<'m> {
             self.stack.push(result);
         }
         Some(())
+    }
+
+    fn address(&mut self, body: &mut BodyBuf, offset: u32, width: usize) -> Option<u32> {
+        if self.memory == 0 {
+            return None;
+        }
+        let address = self.stack.pop()?;
+        let wide = self.fresh(USIZE);
+        body.push(&Statement::Assign(wide, Rvalue::Cast(I32, USIZE, Operand::Copy(address))));
+        let start = self.fresh(USIZE);
+        body.push(&Statement::Assign(
+            start,
+            Rvalue::Binary(
+                BinaryOp::Add(Mode::Strict),
+                USIZE,
+                Operand::Copy(wide),
+                Operand::Constant(USIZE, offset as u64),
+            ),
+        ));
+        let outside = self.fresh(Ty::Bool);
+        body.push(&Statement::Assign(
+            outside,
+            Rvalue::Binary(
+                BinaryOp::Gt,
+                USIZE,
+                Operand::Copy(start),
+                Operand::Constant(USIZE, self.memory - width as u64),
+            ),
+        ));
+        let mut traps = BodyBuf::new();
+        traps.push(&Statement::Abort(AbortKind::UserAbort));
+        body.push_cond(Operand::Copy(outside), &mut traps, &mut BodyBuf::new());
+        let base = self.fresh(Ty::NonNull);
+        body.push(&Statement::Assign(
+            base,
+            Rvalue::StaticPointer(ItemId::root(MEMORY_ID)),
+        ));
+        let pointer = self.fresh(Ty::NonNull);
+        let further = [Projection::Further(Operand::Copy(start))];
+        body.push(&Statement::Assign(
+            pointer,
+            Rvalue::AddressOf(Place {
+                pointer: Operand::Copy(base),
+                ty: Ty::Int(IntTy::U8),
+                projections: List::new(&further),
+            }),
+        ));
+        Some(pointer)
     }
 
     fn sequence(&mut self, body: &mut BodyBuf, mut pc: usize) -> Option<(usize, bool)> {
@@ -352,6 +464,53 @@ impl<'m> Lowering<'m> {
                         self.stack.pop();
                     }
                 }
+                Op::Load {
+                    ty,
+                    width,
+                    signed: false,
+                    offset,
+                } => {
+                    let full = ty_of(ty)?;
+                    let narrow = narrow_of(full, width)?;
+                    let pointer = self.address(body, offset, width)?;
+                    let unaligned = [Projection::Unaligned];
+                    let loaded = Rvalue::Load(Place {
+                        pointer: Operand::Copy(pointer),
+                        ty: narrow,
+                        projections: List::new(&unaligned),
+                    });
+                    if narrow == full {
+                        self.produce(body, full, loaded);
+                    } else {
+                        let part = self.fresh(narrow);
+                        body.push(&Statement::Assign(part, loaded));
+                        self.produce(body, full, Rvalue::Cast(narrow, full, Operand::Copy(part)));
+                    }
+                }
+                Op::Store { ty, width, offset } => {
+                    let full = ty_of(ty)?;
+                    let narrow = narrow_of(full, width)?;
+                    let value = self.stack.pop()?;
+                    let pointer = self.address(body, offset, width)?;
+                    let mut stored = Operand::Copy(value);
+                    if narrow != full {
+                        let part = self.fresh(narrow);
+                        body.push(&Statement::Assign(
+                            part,
+                            Rvalue::TruncatingCast(full, narrow, Operand::Copy(value)),
+                        ));
+                        stored = Operand::Copy(part);
+                    }
+                    let unaligned = [Projection::Unaligned];
+                    body.push(&Statement::Store(
+                        Place {
+                            pointer: Operand::Copy(pointer),
+                            ty: narrow,
+                            projections: List::new(&unaligned),
+                        },
+                        stored,
+                    ));
+                }
                 Op::Drop => {
                     self.stack.pop()?;
                 }
@@ -394,7 +553,17 @@ impl<'m> Lowering<'m> {
     }
 }
 
-fn lower(module: &Module<'_>, index: usize) -> Option<PackedFunction> {
+fn narrow_of(full: Ty, width: usize) -> Option<Ty> {
+    match (full, width) {
+        (Ty::Int(IntTy::U32), 4) | (Ty::Int(IntTy::U64), 8) => Some(full),
+        (_, 1) => Some(Ty::Int(IntTy::U8)),
+        (_, 2) => Some(Ty::Int(IntTy::U16)),
+        (Ty::Int(IntTy::U64), 4) => Some(Ty::Int(IntTy::U32)),
+        _ => None,
+    }
+}
+
+fn lower(module: &Module<'_>, index: usize, memory: u64) -> Option<PackedFunction> {
     let signature = module.signature(index)?;
     let code = module.code(index)?;
     if signature.results.len() > 1 {
@@ -412,6 +581,7 @@ fn lower(module: &Module<'_>, index: usize) -> Option<PackedFunction> {
         variables: Vec::new(),
         stack: Vec::new(),
         frames: Vec::new(),
+        memory,
     };
     let mut body = BodyBuf::new();
     for local in count..lowering.locals.len() {
