@@ -6,9 +6,10 @@
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌
 from RattleDenotation.Operations use
-    Builtin, BuiltinAnswer, Call, Invocation, Op, Room, on_memory, reserve
+    Builtin, BuiltinAnswer, Call, Invocation, Op, Room, abort, on_memory, reserve
 from RattleDenotation.Program use Program, enter
 from RattleLanguage.MemoryOp use MemoryAnswer, MemoryOp
+from RattleLanguage.Syntax use AbortKind
 from RattleLanguage.Target use Target
 from RattleLanguage.Value use Value
 from RattleMemory.Memory use Memory, MemoryChoice, perform_memory
@@ -16,6 +17,7 @@ from RattleMemory.Result use done
 from RattleTrees.Node use Choice, Node, choose, fault, fin, op, ret, ω, ◌⊕◌
 from RattleTrees.Proofs.Tree use fault-bind, pure-bind, root-bind, root-node, trigger-bind
 from RattleTrees.Tree use Tree, node, pure, root, step, trigger, ◌>>=◌
+from std.Bool use Bool, false, true
 from std.Logic use inl, inr
 from std.Option use Option, none, some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
@@ -322,3 +324,26 @@ mod _ {program : Program} {target : Target} where
   reserve-ends {A} room t ends =
       let shape : Shape A = op (inl (reserve room)) λ _. t in
       at-reserve _ ends room (λ _. t) (root-node shape)
+
+  abbrev aborted : {A : Type 0} → Shape A → Bool
+  aborted (op (inl (abort kind)) f) = true
+  aborted _ = false
+
+  at-abort : {A : Type 0} {n : ℕ} {mem mem' : Memory} {b : A} (s : Shape A)
+      → Finishes program target A n mem s mem' b
+      → aborted s ≡ true
+      → ⊥
+  at-abort _ now e = absurd (cc e)
+  at-abort _ (later f more) e = absurd (cc e)
+  at-abort _ (acts _ f _ reserved more) e = absurd (cc e)
+  at-abort _ (acts _ f _ (performed o choice answer did) more) e = absurd (cc e)
+  at-abort _ (calls own f v sum first more) e = absurd (cc e)
+
+  -- An abort returns nothing.
+  pub abort-ends :
+      {A : Type 0} {n : ℕ} {mem mem' : Memory} {b : A} (kind : AbortKind) (f : ⊥ → Running A)
+      → Ends program target n mem (node (op (inl (abort kind)) f)) mem' b
+      → ⊥
+  abort-ends {A} kind f ends =
+      let shape : Shape A = op (inl (abort kind)) f in
+      at-abort _ ends (ap aborted (root-node shape))

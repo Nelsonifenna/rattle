@@ -1,0 +1,299 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Why a linked function's index does what the call rule assumes of it.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from RattleDenotation.Context use Context, has_type, have_types
+from RattleDenotation.Denotation use
+    aborting, check_result, context_of, denotation, goes_on, or_fault, run_function
+from RattleDenotation.Operations use Call, Op, call, for_frame, reserve
+from RattleDenotation.Program use Program, enter as enter-callee, tree_for
+from RattleDenotation.Tables use builds_tables
+from RattleLanguage.Options use only_if
+from RattleLanguage.Syntax use Function, FunctionId, Ty, local_types, type_overflow
+from RattleLanguage.Target use Target as Platform
+from RattleLanguage.Types use Concrete
+from RattleLanguage.Value use Value
+from RattleMemory.Memory use Memory
+from RattleTrees.Node use fault, op, ◌⊕◌
+from RattleTrees.Tree use Tree, node, pure, ◌>>=◌
+from RattleWasm.Binary use Unsigned
+from RattleWasm.Execution use zeros
+from RattleWasm.Machine use Callee, Frame, Label, Step, Store, active, call as enters, frame
+from RattleWasm.Module use Code, Module
+from RattleWasm.Typing use Signature
+from RattleWasmOutput.Rules use
+    Agree, Called, Emits, Passed, Reaches, function-returns, home, none-passed, one-passed, pile,
+    then
+from RattleWasmOutput.Runs use
+    Ends, abort-ends, along, bind-fault-ends, bind-pure-ends, reserve-ends
+from RattleWasmOutput.Words use word
+from native.List use drop, get_elem?, length, length-append, take
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], reverse, reverse_aux, ◌++◌, ◌∷◌
+from std.Logic use inl
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+take-pile : (words stack : List ℕ) (k n : ℕ)
+    → n ≡ length words + k
+    → take n (pile words stack) ≡ pile words (take k stack)
+take-pile [] stack k n is = ap (λ x. take x stack) (omega is)
+take-pile (word ∷ words) stack k n is = take-pile words (word ∷ stack) (suc k) n (omega is)
+
+drop-pile : (words stack : List ℕ) (k n : ℕ)
+    → n ≡ length words + k
+    → drop n (pile words stack) ≡ drop k stack
+drop-pile [] stack k n is = ap (λ x. drop x stack) (omega is)
+drop-pile (word ∷ words) stack k n is = drop-pile words (word ∷ stack) (suc k) n (omega is)
+
+unpile : (words stack rest : List ℕ)
+    → reverse_aux (pile words stack) rest ≡ reverse_aux stack (words ++ rest)
+unpile [] stack rest = refl
+unpile (word ∷ words) stack rest = unpile words (word ∷ stack) rest
+
+nothing-more : (words : List ℕ) → words ++ [] ≡ words
+nothing-more [] = refl
+nothing-more (word ∷ words) = ap (λ x. word ∷ x) (nothing-more words)
+
+-- A call takes its arguments off the stack in the order that they were pushed.
+pub taken :
+    (words stack : List ℕ) (n : ℕ) → n ≡ length words → reverse (take n (pile words stack)) ≡ words
+taken words stack n is =
+    ap reverse (take-pile words stack 0 n (omega is)) ∙ unpile words [] [] ∙ nothing-more words
+
+pub left : (words stack : List ℕ) (n : ℕ) → n ≡ length words → drop n (pile words stack) ≡ stack
+left words stack n is = drop-pile words stack 0 n (omega is)
+
+length-pile : (words stack : List ℕ) → length (pile words stack) ≡ length words + length stack
+length-pile [] stack = omega
+length-pile (first ∷ words) stack = omega (length-pile words (first ∷ stack))
+
+passed-length :
+    {values : List Value} {words : List ℕ} → Passed values words → length values ≡ length words
+passed-length none-passed = refl
+passed-length (one-passed is more) = ap suc (passed-length more)
+
+-- Each argument's word is in the local of its index, before the locals that start at zero.
+passed-at : {values : List Value} {words : List ℕ}
+    → Passed values words
+    → (extra : List ℕ) (l : ℕ) (v : Value) → get_elem? values l ≡ some v
+    → (n : ℕ) × (word v ≡ some n) × (get_elem? (words ++ extra) l ≡ some n) × (l < length values)
+passed-at none-passed extra l v has = absurd (cc has)
+passed-at (one-passed {v = first} {n = n} is more) extra zero v has =
+    let same : first ≡ v = cc has in (n, rw (← same) is, refl, omega)
+passed-at (one-passed is more) extra (suc l) v has =
+    let found = passed-at more extra l v has in (found.0, found.1, found.2, omega found.3)
+
+mod _ (context : Context) where
+  typed-length : (values : List Value) (types : List Ty)
+      → have_types context values types ≡ true
+      → length values ≡ length types
+  typed-length [] [] typed = refl
+  typed-length [] (ty ∷ types) typed = absurd (cc typed)
+  typed-length (value ∷ values) [] typed = absurd (cc typed)
+  typed-length (value ∷ values) (ty ∷ types) typed =
+      go (typed-length values types) (has_type context value ty) refl
+    where
+      go :
+          (have_types context values types ≡ true → length values ≡ length types)
+          → (fits : Bool) → has_type context value ty ≡ fits
+          → length (value ∷ values) ≡ length (ty ∷ types)
+      go again false e =
+          absurd (cc (subst (λ x. (x && have_types context values types) ≡ true) e typed))
+      go again true e =
+          ap suc (again (subst (λ x. (x && have_types context values types) ≡ true) e typed))
+
+mod _ (program : Program) (platform : Platform) (linked : FunctionId → ℕ → Type 0) {m : Module}
+    {st : Store} where
+  -- What the checker has to find for each linked function: its MIR, its code, and that the code
+  -- was emitted from the MIR.
+  abbrev pub Table : Type 0
+  Table =
+      (id : FunctionId) (index : ℕ)
+      → linked id index
+      → (f : Function) × (s : Signature) × (c : Code) × (rest : List ℕ) × (program.functions id
+          ≡ some f)
+        × (builds_tables f ≡ false)
+        × Callee m index s c
+        × (length s.results ≡ 1)
+        × (length s.parameters ≡ length f.parameters)
+        × (length f.parameters ≤ length (local_types f))
+        × Emits linked (length (local_types f)) (length f.parameters + length (zeros c.locals)) []
+            f.body c.code rest
+
+  -- The body, once the callee has its arguments.
+  runs : {j : ℕ} {mem mem' : Memory} {v : Value} {cs : List Frame} (limit : ℕ)
+      → Called program platform linked {m = m} {st = st} limit
+      → (f : Function) (c : Code) (rest : List ℕ) → length f.parameters ≤ length (local_types f)
+      → Emits linked
+          (length (local_types f))
+          (length f.parameters + length (zeros c.locals))
+          [] f.body c.code rest
+      → (context : Context) (values : List Value) (words : List ℕ) → Passed values words
+      → j ≤ limit
+      → Ends program platform j mem (run_function context f values) mem' v
+      → (k : ℕ) × (word v ≡ some k)
+        × (length words ≡ length f.parameters)
+        × Reaches m (active (frame 1 c.code [] (words ++ zeros c.locals) []) cs st) (home st cs k)
+  runs {j = j} {mem = mem} {mem' = mem'} {v = v} {cs = cs} limit called f c rest most emitted
+        context values words passed small ends =
+      go (have_types context values f.parameters) refl
+    where
+      go : (typed : Bool)
+          → have_types context values f.parameters ≡ typed
+          → (k : ℕ) × (word v ≡ some k)
+            × (length words ≡ length f.parameters)
+            × Reaches m
+                (active (frame 1 c.code [] (words ++ zeros c.locals) []) cs st)
+                (home st cs k)
+      go false e =
+          let refuses : or_fault
+                (only_if (have_types context values f.parameters) (get_elem? values))
+              ≡ node fault =
+            simp e in
+          absurd (bind-fault-ends _ refuses ends)
+      go true e =
+          let count : length values ≡ length f.parameters =
+            typed-length context values f.parameters e in
+          let width : length words ≡ length f.parameters = sym (passed-length passed) ∙ count in
+          let sized : length f.parameters + length (zeros c.locals)
+              ≡ length (words ++ zeros c.locals) =
+            omega (length-append words (zeros c.locals), width) in
+          let agree : Agree (length (local_types f)) (get_elem? values) (words ++ zeros c.locals) =
+            λ l w has.
+              let found = passed-at passed (zeros c.locals) l w has in
+              (found.0, found.1, found.2, omega (found.3, count, most)) in
+          let returned =
+            function-returns program platform context {m = m} {st = st} {cs = cs} f values v linked
+              limit called small
+              (subst (λ x. Emits linked (length (local_types f)) x [] f.body c.code rest) sized
+                emitted)
+              agree ends in
+          (returned.0, returned.1, width, returned.2)
+
+  -- What is left of a callee's tree once it has reserved its frame and checked its types.
+  abbrev Inner : Function → List Value → Concrete → Context → Tree (Op ⊕ Call) Value
+  Inner f values result context =
+      cond (goes_on context f values result)
+        (or_fault (check_result context f result) >>= λ _. run_function context f values)
+        (aborting type_overflow)
+
+  entered :
+      {i : ℕ} {mem mem' : Memory} {v : Value} (f : Function) (values : List Value)
+      (result : Concrete)
+      → builds_tables f ≡ false
+      → Ends program platform i mem (denotation program.declarations f [] values result) mem' v
+      → (context : Context) × (j : ℕ) × (j < i)
+        × Ends program platform j mem (run_function context f values) mem' v
+  entered {i = i} {mem = mem} {mem' = mem'} {v = v} f values result plain ends =
+      found (context_of program.declarations f []) refl
+    where
+      Goal : Type 1
+      Goal =
+          (context : Context) × (j : ℕ) × (j < i)
+          × Ends program platform j mem (run_function context f values) mem' v
+
+      body : Tree (Op ⊕ Call) Value
+      body = or_fault (context_of program.declarations f []) >>= Inner f values result
+
+      inside : (j : ℕ) × (suc j ≡ i) × Ends program platform j mem body mem' v
+      inside =
+          let same : denotation program.declarations f [] values result
+              ≡ node (op (inl (reserve for_frame)) λ _. body) =
+            simp plain in
+          reserve-ends for_frame body (along same ends)
+
+      checked : (context : Context) (passes : Option (Unit {0}))
+          → check_result context f result ≡ passes
+          → Ends program platform inside.0 mem
+              (or_fault (check_result context f result) >>= λ _. run_function context f values)
+              mem' v
+          → Goal
+      checked context none e ran = absurd (bind-fault-ends _ (simp e) ran)
+      checked context (some unit) e ran =
+          let agrees : or_fault (check_result context f result) ≡ pure unit = simp e in
+          (context, inside.0, omega inside.1, bind-pure-ends _ agrees ran)
+
+      going : (context : Context) (goes : Bool)
+          → goes_on context f values result ≡ goes
+          → Ends program platform inside.0 mem (Inner f values result context) mem' v
+          → Goal
+      going context false e ran =
+          let same : Inner f values result context ≡ aborting type_overflow = simp e in
+          absurd (abort-ends type_overflow absurd (along same ran))
+      going context true e ran =
+          let same : Inner f values result context
+              ≡ (or_fault (check_result context f result) >>= λ _. run_function context f values) =
+            simp e in
+          checked context (check_result context f result) refl (along same ran)
+
+      found : (context : Option Context) → context_of program.declarations f [] ≡ context → Goal
+      found none e = absurd (bind-fault-ends (Inner f values result) (simp e) inside.2)
+      found (some context) e =
+          let has : or_fault (context_of program.declarations f []) ≡ pure context = simp e in
+          going context (goes_on context f values result) refl
+            (bind-pure-ends (Inner f values result) has inside.2)
+
+  serve : (limit : ℕ)
+      → Called program platform linked {m = m} {st = st} limit
+      → Table
+      → (id : FunctionId) (index : ℕ) → linked id index
+      → (i : ℕ) → i ≤ limit
+      → (values : List Value) (words : List ℕ) (result : Concrete) (mem mem' : Memory) (v : Value)
+      → Passed values words
+      → Ends program platform i mem
+          (enter-callee program (call (record { id = id; generic_args = [] }) values result))
+          mem' v
+      → (r : ℕ) (bytes rest stack ls : List ℕ) (labels : List Label) (cs : List Frame)
+      → Unsigned 5 bytes index rest
+      → (n : ℕ) × (word v ≡ some n)
+        × Reaches m
+            (active (frame r (16 ∷ bytes) (pile words stack) ls labels) cs st)
+            (active (frame r rest (n ∷ stack) ls labels) cs st)
+  serve limit called table id index link i small values words result mem mem' v passed ends r bytes
+        rest stack ls labels cs number =
+      let row = table id index link in
+      let f = row.0 in
+      let s = row.1 in
+      let c = row.2 in
+      let invocation = call (record { id = id; generic_args = [] }) values result in
+      let inside = entered f values result row.5 (
+        subst (λ x. Ends program platform i mem (tree_for program x invocation) mem' v) row.4
+          ends) in
+      let caller : Frame = frame r rest stack ls labels in
+      let ran =
+        runs {cs = caller ∷ cs} limit called f c row.3 row.9 row.10 inside.0 values words passed
+          (omega (small, inside.2)) inside.3 in
+      let arity : length s.parameters ≡ length words = row.8 ∙ sym ran.2 in
+      let step =
+        enters {r = r} {stack = pile words stack} {ls = ls} {labels = labels} {cs = cs} {st = st}
+          number row.6 (omega (length-pile words stack, arity)) in
+      let first =
+        subst
+          (λ x. Step m (active (frame r (16 ∷ bytes) (pile words stack) ls labels) cs st) (
+            active
+              (frame x c.code []
+                (reverse (take (length s.parameters) (pile words stack)) ++ zeros c.locals) [])
+              (frame r rest (drop (length s.parameters) (pile words stack)) ls labels ∷ cs) st))
+          row.7 step in
+      let second =
+        subst
+          (λ x. Step m (active (frame r (16 ∷ bytes) (pile words stack) ls labels) cs st) (
+            active (frame 1 c.code [] (x ++ zeros c.locals) [])
+              (frame r rest (drop (length s.parameters) (pile words stack)) ls labels ∷ cs) st))
+          (taken words stack (length s.parameters) arity) first in
+      let third =
+        subst
+          (λ x. Step m (active (frame r (16 ∷ bytes) (pile words stack) ls labels) cs st) (
+            active (frame 1 c.code [] (words ++ zeros c.locals) []) (frame r rest x ls labels ∷ cs)
+              st))
+          (left words stack (length s.parameters) arity) second in
+      (ran.0, ran.1, then third ran.3)
+
+  -- Every linked function's index does what the call rule assumes, for calls of any length.
+  pub links : Table → (limit : ℕ) → Called program platform linked {m = m} {st = st} limit
+  links table zero id index link i small = absurd omega
+  links table (suc limit) id index link i small =
+      serve limit (links table limit) table id index link i (omega small)

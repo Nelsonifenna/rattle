@@ -1201,19 +1201,25 @@ Lands m st code ls v =
     × Reaches m (active (frame 1 code [] ls []) [] st) (finished [ n ] st)
 
 mod _ (program : Program) (platform : Platform) (context : Context) {m : Module} {st : Store} where
-  pub function-lands :
-      {code rest ls : List ℕ} {n : ℕ} {mem mem' : Memory} (f : Function) (arguments : List Value)
-      (v : Value) (linked : FunctionId → ℕ → Type 0)
-      → ((limit : ℕ) → Called program platform linked {m = m} {st = st} limit)
+  -- A function's code, started with its arguments in its locals, returns what its MIR returns.
+  pub function-returns :
+      {code rest ls : List ℕ} {n : ℕ} {mem mem' : Memory} {cs : List Frame} (f : Function)
+      (arguments : List Value) (v : Value) (linked : FunctionId → ℕ → Type 0) (limit : ℕ)
+      → Called program platform linked {m = m} {st = st} limit
+      → n ≤ limit
       → Emits linked (length (local_types f)) (length ls) [] f.body code rest
       → Agree (length (local_types f)) (get_elem? arguments) ls
       → Ends program platform n mem (run_function context f arguments) mem' v
-      → Lands m st code ls v
-  function-lands {code = code} {ls = ls} {n = n} {mem = mem} f arguments v linked called emitted
-        agree ends =
+      → (k : ℕ) × (word v ≡ some k)
+        × Reaches m (active (frame 1 code [] ls []) cs st) (home st cs k)
+  function-returns {code = code} {ls = ls} {n = n} {mem = mem} {cs = cs} f arguments v linked limit
+        called small emitted agree ends =
       go (have_types context arguments f.parameters) refl
     where
-      go : (typed : Bool) → have_types context arguments f.parameters ≡ typed → Lands m st code ls v
+      go : (typed : Bool)
+          → have_types context arguments f.parameters ≡ typed
+          → (k : ℕ) × (word v ≡ some k)
+            × Reaches m (active (frame 1 code [] ls []) cs st) (home st cs k)
       go false e =
           let refuses : or_fault
                 (only_if (have_types context arguments f.parameters) (get_elem? arguments))
@@ -1231,11 +1237,22 @@ mod _ (program : Program) (platform : Platform) (context : Context) {m : Module}
               (bind-pure-ends _ enters ends) in
           let same : split.0 ≡ returning v =
             returned program platform context f.result split.0 v split.6 in
-          simulates program platform context (local_types f) (length ls) linked split.1
-            (called split.1) emitted [] refl (returning v) split.1 _ _ (get_elem? arguments) ls
-            omega refl agree
+          simulates program platform context (local_types f) (length ls) linked limit called emitted
+            [] refl (returning v) split.1 _ _ (get_elem? arguments) ls (omega (small, split.3)) refl
+            agree
             (subst
               (λ x.
                 Ends program platform split.1 mem
                   (run_body context (local_types f) f.body (get_elem? arguments)) split.4 x)
               same split.5)
+
+  pub function-lands :
+      {code rest ls : List ℕ} {n : ℕ} {mem mem' : Memory} (f : Function) (arguments : List Value)
+      (v : Value) (linked : FunctionId → ℕ → Type 0)
+      → ((limit : ℕ) → Called program platform linked {m = m} {st = st} limit)
+      → Emits linked (length (local_types f)) (length ls) [] f.body code rest
+      → Agree (length (local_types f)) (get_elem? arguments) ls
+      → Ends program platform n mem (run_function context f arguments) mem' v
+      → Lands m st code ls v
+  function-lands {n = n} f arguments v linked called emitted agree ends =
+      function-returns {cs = []} f arguments v linked n (called n) omega emitted agree ends
