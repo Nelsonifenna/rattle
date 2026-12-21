@@ -209,6 +209,12 @@ test('T10, T12 and T13 validate live artifacts and reject altered evidence', () 
     const suite = readFileSync(xml, 'utf8').replace(c.test, 'test a &amp; b &lt;&apos;&quot;&gt; &amp;amp;')
     writeFileSync(xml, suite)
     assert.equal(readCase(b, special, m).length, 6)
+    writeFileSync(xml, suite.replace('&amp; b &lt;', '&#38; b &#x3c;'))
+    assert.equal(readCase(b, special, m).length, 6)
+    for (const point of ['&#0;', '&#xD800;', '&#x110000;']) {
+        writeFileSync(xml, suite.replace('&amp;', point))
+        assert.throws(() => readCase(b, special, m), reason('JUNIT_INVALID'))
+    }
     writeFileSync(xml, suite.replace('<testsuites ', '<!DOCTYPE testsuites><testsuites '))
     assert.throws(() => readCase(b, special, m), reason('JUNIT_INVALID'))
     writeFileSync(xml, '<testsuites/>')
@@ -268,6 +274,11 @@ test('Validate locks, proof scopes, reports and bundle indices', () => {
     }
     for (const [name, items] of Object.entries(sample)) {
         const valid = ajv.compile(json('schemas/' + name + '.schema.json'))
+        if (name === 'bundle') {
+            const version = (node: string) => valid({ ...bundle, parameters: { ...bundle.parameters, node } })
+            assert(version('v24.0.0-rc.1'))
+            assert(!version('v24.0.0-'))
+        }
         for (const item of items) {
             assert(valid(item), JSON.stringify(valid.errors))
             assert(!valid({ ...(item as object), schema: 2 }))

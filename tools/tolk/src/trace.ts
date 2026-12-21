@@ -36,6 +36,21 @@ const hash = (m: Message) => beginCell().store(storeMessage(m)).endCell().hash()
 
 export function junitCases(dir: string) {
     const entities: Record<string, string> = { amp: '&', lt: '<', gt: '>', apos: "'", quot: '"' }
+    function decode(name: string) {
+        return name.replace(/&(amp|lt|gt|apos|quot|#[0-9]+|#x[0-9a-fA-F]+);/g, (_, key: string) => {
+            if (key[0] !== '#') return entities[key]
+            const point = key[1] === 'x' ? parseInt(key.slice(2), 16) : Number(key.slice(1))
+            if (
+                (point < 32 && ![9, 10, 13].includes(point)) ||
+                (point >= 0xd800 && point <= 0xdfff) ||
+                point === 0xfffe ||
+                point === 0xffff ||
+                point > 0x10ffff
+            )
+                fail('JUNIT_INVALID', 'Invalid character reference')
+            return String.fromCodePoint(point)
+        })
+    }
     const parser = new XMLParser({
         ignoreAttributes: false,
         processEntities: false,
@@ -50,11 +65,12 @@ export function junitCases(dir: string) {
         for (const s of doc.testsuites?.testsuite ?? doc.testsuite ?? []) {
             if (Number(s['@_tests']) !== s.testcase?.length) fail('JUNIT_INVALID', f)
             for (const t of s.testcase) {
-                if ('failure' in t || 'error' in t) failures.push(t['@_name'])
-                if ('skipped' in t) fail('JUNIT_SKIPPED', t['@_name'])
                 const title = t['@_name']
                 if (typeof title !== 'string') fail('JUNIT_INVALID', f)
-                names.push(title.replace(/&(amp|lt|gt|apos|quot);/g, (_, key) => entities[key]))
+                const name = decode(title)
+                if ('failure' in t || 'error' in t) failures.push(name)
+                if ('skipped' in t) fail('JUNIT_SKIPPED', name)
+                names.push(name)
             }
         }
     }
