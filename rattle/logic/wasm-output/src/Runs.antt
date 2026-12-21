@@ -6,7 +6,7 @@
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌
 from RattleDenotation.Operations use
-    Builtin, BuiltinAnswer, Call, Invocation, Op, on_memory, reserve
+    Builtin, BuiltinAnswer, Call, Invocation, Op, Room, on_memory, reserve
 from RattleDenotation.Program use Program, enter
 from RattleLanguage.MemoryOp use MemoryAnswer, MemoryOp
 from RattleLanguage.Target use Target
@@ -14,8 +14,8 @@ from RattleLanguage.Value use Value
 from RattleMemory.Memory use Memory, MemoryChoice, perform_memory
 from RattleMemory.Result use done
 from RattleTrees.Node use Choice, Node, choose, fault, fin, op, ret, ω, ◌⊕◌
-from RattleTrees.Proofs.Tree use fault-bind, pure-bind, root-bind, root-node
-from RattleTrees.Tree use Tree, node, pure, root, step, ◌>>=◌
+from RattleTrees.Proofs.Tree use fault-bind, pure-bind, root-bind, root-node, trigger-bind
+from RattleTrees.Tree use Tree, node, pure, root, step, trigger, ◌>>=◌
 from std.Logic use inl, inr
 from std.Option use Option, none, some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
@@ -261,3 +261,64 @@ mod _ {program : Program} {target : Target} where
       → Ends program target n mem (t >>= k) mem' b
       → ⊥
   bind-fault-ends k same ends = fault-ends (along (ap (λ x. x >>= k) same ∙ fault-bind k) ends)
+
+  abbrev called : {A : Type 0} → Shape A → Option (Invocation × (Value → Running A))
+  called (op (inr invocation) f) = some (invocation, f)
+  called _ = none
+
+  at-call : {A : Type 0} {n : ℕ} {mem mem' : Memory} {b : A} (s : Shape A)
+      → Finishes program target A n mem s mem' b
+      → (invocation : Invocation) (k : Value → Running A) → s ≡ op (inr invocation) k
+      → (v : Value) × (i j : ℕ) × (suc (i + j) ≡ n)
+        × (mid : Memory) × Ends program target i mem (enter program invocation) mid v
+        × Ends program target j mid (k v) mem' b
+  at-call _ now invocation k e = absurd (cc (ap called e))
+  at-call _ (later f more) invocation k e = absurd (cc (ap called e))
+  at-call _ (acts builtin f answer ans more) invocation k e = absurd (cc (ap called e))
+  at-call {A} {mem = mem} {mem' = mem'} {b = b} _
+        (calls {i = i} {j = j} {mid = mid} own f v sum first more) invocation k e =
+      let left : Invocation × (Value → Running A) = (own, f) in
+      let right : Invocation × (Value → Running A) = (invocation, k) in
+      let pairs : left ≡ right = cc (ap called e) in
+      let same : own ≡ invocation = ap (λ p. p.0) pairs in
+      let next : f ≡ k = ap (λ p. p.1) pairs in
+      (v, i, j, omega sum, mid,
+        subst (λ x. Finishes program target Value i mem (root (enter program x)) mid v) same first,
+        subst (λ x. Finishes program target A j mid (root (x v)) mem' b) next more)
+
+  -- A call that ends has a callee that ends, and then the caller goes on with what it returned.
+  pub call-ends :
+      {A : Type 0} {n : ℕ} {mem mem' : Memory} {b : A} (invocation : Invocation)
+      (k : Value → Running A)
+      → Ends program target n mem (trigger (inr invocation) >>= k) mem' b
+      → (v : Value) × (i j : ℕ) × (suc (i + j) ≡ n)
+        × (mid : Memory) × Ends program target i mem (enter program invocation) mid v
+        × Ends program target j mid (k v) mem' b
+  call-ends {A} invocation k ends =
+      let shape : Shape A = op (inr invocation) k in
+      at-call _ ends invocation k (ap root (trigger-bind (inr invocation) k) ∙ root-node shape)
+
+  abbrev reserving : {A : Type 0} → Shape A → Option (Unit {0} → Running A)
+  reserving (op (inl (reserve room)) f) = some f
+  reserving _ = none
+
+  at-reserve : {A : Type 0} {n : ℕ} {mem mem' : Memory} {b : A} (s : Shape A)
+      → Finishes program target A n mem s mem' b
+      → (room : Room) (k : Unit {0} → Running A) → s ≡ op (inl (reserve room)) k
+      → (j : ℕ) × (suc j ≡ n) × Ends program target j mem (k tt) mem' b
+  at-reserve _ now room k e = absurd (cc (ap reserving e))
+  at-reserve _ (later f more) room k e = absurd (cc (ap reserving e))
+  at-reserve {A} {mem' = mem'} {b = b} _ (acts {n = n} {mid = mid} _ f _ reserved more) room k e =
+      let next : f ≡ k = cc (ap reserving e) in
+      (n, refl, subst (λ x. Finishes program target A n mid (root (x tt)) mem' b) next more)
+  at-reserve _ (acts _ f _ (performed o choice answer did) more) room k e =
+      absurd (cc (ap reserving e))
+  at-reserve _ (calls own f v sum first more) room k e = absurd (cc (ap reserving e))
+
+  -- Reserving stack changes nothing here.
+  pub reserve-ends : {A : Type 0} {n : ℕ} {mem mem' : Memory} {b : A} (room : Room) (t : Running A)
+      → Ends program target n mem (node (op (inl (reserve room)) λ _. t)) mem' b
+      → (j : ℕ) × (suc j ≡ n) × Ends program target j mem t mem' b
+  reserve-ends {A} room t ends =
+      let shape : Shape A = op (inl (reserve room)) λ _. t in
+      at-reserve _ ends room (λ _. t) (root-node shape)

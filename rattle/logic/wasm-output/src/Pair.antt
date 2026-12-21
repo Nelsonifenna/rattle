@@ -149,7 +149,7 @@ pair-function op = record {
 
 emits : {op : BinaryOp} {opcode : ℕ} {wide : ℕ → ℕ} {f : ℕ → ℕ → ℕ}
     → Checked op (int int32) opcode 172 wide f
-    → Emits 3 13 [] (pair-function op).body (checked opcode) []
+    → Emits (λ _ _. ⊥) 3 13 [] (pair-function op).body (checked opcode) []
 emits rule =
     checks rule (copied (byte omega)) (copied (byte omega)) (byte omega) (byte omega) overflow
       (byte omega) (byte omega) omega omega omega (returns (copied (byte omega)))
@@ -188,15 +188,17 @@ refines = (pair-decodes, pair-valid,
     λ program platform context a b v x y steps mem mem' first second run.
       let lands =
         function-lands program platform context {m = pair-module} {st = empty}
-          {ls = x ∷ y ∷ zeros declared-locals} (pair-function (add strict)) [ a, b ] v
-          (emits added-signed) (held a b x y first second) run in
+          {ls = x ∷ y ∷ zeros declared-locals} (pair-function (add strict)) [ a, b ] v (λ _ _. ⊥)
+          (λ limit id index link. absurd link) (emits added-signed) (held a b x y first second)
+          run in
       let path = counted lands.2 in
       (lands.0, path.0, lands.1, invocation here (callee refl refl refl) refl path.1),
     λ program platform context a b v x y steps mem mem' first second run.
       let lands =
         function-lands program platform context {m = pair-module} {st = empty}
-          {ls = x ∷ y ∷ zeros declared-locals} (pair-function (sub strict)) [ a, b ] v
-          (emits subtracted-signed) (held a b x y first second) run in
+          {ls = x ∷ y ∷ zeros declared-locals} (pair-function (sub strict)) [ a, b ] v (λ _ _. ⊥)
+          (λ limit id index link. absurd link) (emits subtracted-signed) (held a b x y first second)
+          run in
       let path = counted lands.2 in
       (lands.0, path.0, lands.1,
         invocation (later (λ clash. cc clash) here) (callee refl refl refl) refl path.1))
