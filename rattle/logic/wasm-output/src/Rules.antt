@@ -21,13 +21,14 @@ from RattleLanguage.Operators use binary_mode, binary_value, cast_value
 from RattleLanguage.Options use bind, only_if, traverse
 from RattleLanguage.Syntax use
     BinaryOp, Body, Function, FunctionId, Local, Operand, Rvalue, Statement, Ty, address_of, assign,
-    binary, block, call as invoke, cast, constant, copy, deref, exit, extract, function, further,
-    i32, int, load as fetch, local_types, loop, operand, return, skip, store as stow, strict, u32,
-    u8, usize, ◌⨾◌
+    binary, block, call as invoke, cast, constant, construct, copy, deref, exit, extract, function,
+    further, i32, int, load as fetch, local_types, loop, operand, return, skip, store as stow,
+    strict, u32, u8, usize, ◌⨾◌
 from RattleLanguage.Target use Target as Platform
 from RattleLanguage.Types use Concrete
 from RattleLanguage.Value use
-    Pointer, Provenance, Value, aggregate, byte as held, from_values, has_nan, int, ptr, unit
+    Pointer, Provenance, Value, aggregate, byte as held, from_values, has_nan, int, next_value,
+    no_values, ptr, unit
 from RattleMemory.Memory use Memory, load_bytes, store_bytes
 from RattleMemory.Result use done as got-bytes, done as got-memory
 from RattleTrees.Node use fault, ◌⊕◌
@@ -42,16 +43,16 @@ from RattleWasm.Machine use
     finished, frame, halt, if-skipped, load as load-step, loaded, loop as begin, next, out, plain,
     repeat, store as store-step, then-taken, unwind
 from RattleWasm.Module use Module
-from RattleWasm.Numeric use add32, ne64, wrap
+from RattleWasm.Numeric use add32, gtu32, ne64, wrap
 from RattleWasm.Typing use Context as Typed, Expression, MemArg
 from RattleWasmOutput.Operators use
     Aimed, Checked, Direct, applies, cast-word, checked-plain, checked-sound, decode8, decoded,
-    direct-plain, direct-sound, encode8, encoded, loading, moved, moved-word, put, quiet, storing,
-    widens, word-constant
+    direct-plain, direct-sound, encode8, encoded, loading, moved, moved-word, narrow-word, put,
+    quiet, storing, widens, word-constant
 from RattleWasmOutput.Runs use
     Ends, along, bind-fault-ends, bind-pure-ends, bound, call-ends, fault-ends, load-ends,
     pure-ends, step-ends, store-ends
-from RattleWasmOutput.Words use flat-at, one-word, word, word-words, words
+from RattleWasmOutput.Words use flat-at, one-word, pair-words, struct-words, word, word-words, words
 from native.Bool use eqb
 from native.Decide use ℕ_discrete
 from native.List use drop, get_elem?, length, length-set, set, take
@@ -119,6 +120,13 @@ pub data Computes (lay : List ℕ) : Rvalue → List ℕ → List ℕ → Type 0
   casts : {from : Ty} {o : Operand} {code rest : List ℕ}
       → Pushes lay o 1 code rest
       → Computes lay (cast from (int u32) o) code rest
+  -- A cast to `u8`, which traps unless the number fits.
+  narrows : {c : Typed} {ls' : _} {from : Ty} {o : Operand} {code cb mid rest : List ℕ}
+      → Pushes lay o 1 code (65 ∷ cb)
+      → Signed32 5 cb 255 (75 ∷ 4 ∷ 64 ∷ 0 ∷ 11 ∷ mid)
+      → Expression c ([] ∷ ls') 11 (0 ∷ 11 ∷ mid) [] [] mid
+      → Pushes lay o 1 mid rest
+      → Computes lay (cast from (int u8) o) code rest
   -- The address of a byte some bytes after the one that a pointer has.
   moves : {l : Local} {o : Operand} {code mid rest : List ℕ}
       → Pushes lay (copy l) 1 code mid
@@ -174,6 +182,20 @@ pub data Emits (linked : FunctionId → ℕ → List ℕ → Type 0) (reads writ
       → slot lay target < count
       → Emits linked reads writes lay count scopes more after rest
       → Emits linked reads writes lay count scopes (assign target rv ⨾ more) code rest
+  -- A struct of two words, such as a slice.
+  pairs :
+      {scopes : List Bool} {ty : Ty} {a b : Operand} {target : Local} {more : Body}
+      {code m1 b1 b2 after rest : List ℕ}
+      → Pushes lay a 1 code m1
+      → Pushes lay b 1 m1 (33 ∷ b1)
+      → Unsigned 5 b1 (slot lay target + 1) (33 ∷ b2)
+      → Unsigned 5 b2 (slot lay target) after
+      → span lay target ≡ 2
+      → slot lay target + 1 < count
+      → Emits linked reads writes lay count scopes more after rest
+      → Emits linked reads writes lay count scopes
+          (assign target (construct ty 0 [ a, b ]) ⨾ more)
+          code rest
   -- A byte, read through a pointer.
   loads : {scopes : List Bool} {l target : Local} {more : Body} {code ab tb after rest : List ℕ}
       → reads
@@ -345,6 +367,67 @@ kept {lay = lay} {ls = ls} target n w agree is inside narrow l v has = go (ℕ_d
           λ k small.
             set-other ls (slot lay target) (slot lay l + k) n
               (λ e. clear lay l target k q (omega (small, held.2)) narrow (sym e))
+            ∙ held.3 k small)
+
+-- Two locals share no Wasm local.
+apart : (lay : List ℕ) (a b k j : ℕ)
+    → (a ≡ b → ⊥)
+    → k < span lay a
+    → j < span lay b
+    → slot lay a + k ≡ slot lay b + j
+    → ⊥
+apart [] a b k j other small narrow same = absurd omega
+apart (w ∷ ws) zero zero k j other small narrow same = other refl
+apart (w ∷ ws) zero (suc b) k j other small narrow same = absurd omega
+apart (w ∷ ws) (suc a) zero k j other small narrow same = absurd omega
+apart (w ∷ ws) (suc a) (suc b) k j other small narrow same =
+    apart ws a b k j (λ e. other (ap suc e)) small narrow omega
+
+kept-pair : {lay : List ℕ} {locals : Locals} {ls : List ℕ} (target p n : ℕ) (w : Value)
+    → Agree lay locals ls
+    → words w ≡ some [ p, n ]
+    → slot lay target + 1 < length ls
+    → span lay target ≡ 2
+    → Agree lay (update locals target w) (set (set ls (slot lay target + 1) n) (slot lay target) p)
+kept-pair {lay = lay} {ls = ls} target p n w agree is inside wide l v has = go (ℕ_discrete l target)
+  where
+    at : (k i : ℕ)
+        → k < 2
+        → i ≡ slot lay target + k
+        → get_elem? (set (set ls (slot lay target + 1) n) (slot lay target) p) i
+          ≡ get_elem? [ p, n ] k
+    at zero i small e =
+        let same : slot lay target ≡ i = omega e in
+        subst (λ x. get_elem? (set (set ls (slot lay target + 1) n) (slot lay target) p) x ≡ some p)
+          same
+          (set-same (set ls (slot lay target + 1) n) (slot lay target) p
+            (omega (length-set ls (slot lay target + 1) n, inside)))
+    at (suc zero) i small e =
+        set-other (set ls (slot lay target + 1) n) (slot lay target) i p (λ same. absurd omega)
+        ∙ subst (λ x. get_elem? (set ls (slot lay target + 1) n) x ≡ some n) (sym e)
+            (set-same ls (slot lay target + 1) n inside)
+    at (suc (suc k)) i small e = absurd omega
+
+    go :
+        Dec (l ≡ target)
+        → (ws : List ℕ) × (words v ≡ some ws)
+          × (length ws ≡ span lay l)
+          × ((k : ℕ)
+              → k < length ws
+              → get_elem?
+                  (set (set ls (slot lay target + 1) n) (slot lay target) p)
+                  (slot lay l + k)
+                ≡ get_elem? ws k)
+    go (yes q) = ([ p, n ], grind is, subst (λ x. 2 ≡ span lay x) (sym q) (sym wide),
+        λ k small. at k (slot lay l + k) small (omega (ap (slot lay) q)))
+    go (no q) =
+        let held = agree l v grind in
+        (held.0, held.1, held.2,
+          λ k small.
+            set-other (set ls (slot lay target + 1) n) (slot lay target) (slot lay l + k) p
+              (λ e. apart lay l target k 0 q (omega (small, held.2)) (omega wide) (omega e))
+            ∙ set-other ls (slot lay target + 1) (slot lay l + k) n
+                (λ e. apart lay l target k 1 q (omega (small, held.2)) (omega wide) (omega e))
             ∙ held.3 k small)
 
 -- Setting one of the emitter's own locals leaves the MIR's locals alone.
@@ -649,6 +732,7 @@ mod _ (context : Context) (types : List Ty) where
   unfolds target more locals (picks inside index) = refl
   unfolds target more locals (casts push) = refl
   unfolds target more locals (moves first second) = refl
+  unfolds target more locals (narrows first limit typed second) = refl
 
 mod _ (context : Context) (aimed : Aimed context) {m : Module} where
   computed :
@@ -681,7 +765,7 @@ mod _ (context : Context) (aimed : Aimed context) {m : Module} where
       go v (some (aggregate c own fields)) e is =
           let held = agree l (aggregate c own fields) e in
           let found =
-            flat-at fields held.0 index v held.1
+            flat-at fields held.0 index v (struct-words c own fields held.0 held.1)
               (chosen (eqb own variant) (get_elem? (from_values fields) index) v is) in
           (found.0, found.1,
             then (plain (get-local number (held.3 index (omega (inside, held.2)) ∙ found.2))) here)
@@ -703,6 +787,39 @@ mod _ (context : Context) (aimed : Aimed context) {m : Module} where
       go v (some a) e is =
           let step = pushed context aimed {st = st} {r = r} locals a agree push grind in
           (step.0, cast-word a v step.0 is step.1, then step.2 here)
+  computed {stack = stack} {ls = ls} {labels = labels} {cs = cs} {st = st} {r = r} locals agree
+        (narrows {from = from} {o = o} {code = code} {mid = mid} {rest = rest} first limit typed
+          second) =
+      (bind (read_as context locals from o) (cast_value (int u8)),
+        given (bind (read_as context locals from o) (cast_value (int u8))),
+        λ v is. go v (read_as context locals from o) refl is)
+    where
+      go : (v : Value) (x : Option Value)
+          → read_as context locals from o ≡ x
+          → bind x (cast_value (int u8)) ≡ some v
+          → (n : ℕ) × (word v ≡ some n)
+            × Reaches m
+                (active (frame r code stack ls labels) cs st)
+                (active (frame r rest (n ∷ stack) ls labels) cs st)
+      go v none e is = absurd (cc is)
+      go v (some a) e is =
+          let has : read context locals o ≡ some a = grind in
+          let once =
+            pushed context aimed {stack = stack} {st = st} {r = r} locals a agree first has in
+          let twice =
+            pushed context aimed {stack = stack} {st = st} {r = r} locals a agree second has in
+          let fit = narrow-word a v once.0 is once.1 in
+          let same : twice.0 ≡ once.0 = cc (sym twice.1 ∙ once.1) in
+          (once.0, fit.0,
+            then once.2 (
+              then (plain (literal limit)) (
+                then (plain (binary-step {z = 0} gtu32 (grind fit.1))) (
+                  then (if-skipped typed) (
+                    subst
+                      (λ x.
+                        Reaches m (active (frame r mid stack ls labels) cs st)
+                          (active (frame r rest (x ∷ stack) ls labels) cs st))
+                      same (then twice.2 here))))))
   computed {stack = stack} {ls = ls} {labels = labels} {cs = cs} {st = st} {r = r} locals agree
         (moves {l = l} {o = o} {code = code} {rest = rest} push-start push-index) =
       (bind (bind (read context locals o) (as_word context)) λ count.
@@ -752,6 +869,22 @@ mod _ (context : Context) (aimed : Aimed context) {m : Module} where
           → Goal v
       go v none e is = absurd (cc is)
       go v (some w) e is = second v w e (as_word context w) refl (locals l) refl is
+
+mod _ (context : Context) where
+  -- What a struct of two fields is, by what its type and its fields are.
+  abbrev made : Option Concrete → Option Value → Option Value → Option Value
+  made (some own) (some x) (some y) = some (aggregate own 0 (next_value x (next_value y no_values)))
+  made _ _ _ = none
+
+  makes : (ty : Ty) (a b : Operand) (locals : Locals) (t : Option Concrete) (x y : Option Value)
+      → concrete context ty ≡ t
+      → read context locals a ≡ x
+      → read context locals b ≡ y
+      → run_action (evaluate context locals (construct ty 0 [ a, b ])) ≡ or_fault (made t x y)
+  makes ty a b locals (some own) (some x) (some y) d e f = simp (d, e, f)
+  makes ty a b locals (some own) (some x) none d e f = simp (d, e, f)
+  makes ty a b locals (some own) none y d e f = simp (d, e, f)
+  makes ty a b locals none x y d e f = simp (d, e, f)
 
 mod _ (context : Context) (aimed : Aimed context) where
   -- What a load of a byte is, by what its pointer is.
@@ -1277,6 +1410,94 @@ mod _ (program : Program) (platform : Platform) (context : Context) (aimed : Aim
                     (pure-bind v (finish_with context types locals target)))
               (along (unfolds context types target more locals compute) ends))
             onward-to
+
+  pair-case :
+      {scopes : List Bool} {labels : List Label} {ty : Ty} {a b : Operand} {target : Local}
+      {more : Body} {code m1 b1 b2 tail rest : List ℕ} (flow : Flow)
+      → Pushes lay a 1 code m1
+      → Pushes lay b 1 m1 (33 ∷ b1)
+      → Unsigned 5 b1 (slot lay target + 1) (33 ∷ b2)
+      → Unsigned 5 b2 (slot lay target) tail
+      → span lay target ≡ 2
+      → slot lay target + 1 < count
+      → Next scopes labels more tail rest flow
+      → Next scopes labels (assign target (construct ty 0 [ a, b ]) ⨾ more) code rest flow
+  pair-case {scopes = scopes} {labels = labels} {ty = ty} {a = a} {b = b} {target = target}
+        {more = more} {code = code} {rest = rest} flow push-a push-b high low wide inside onward-to
+        j st mem mem' locals ls under fits agree good ends =
+      go (concrete context ty) refl (read context locals a) refl (read context locals b) refl
+    where
+      Rest : Flow → Tree (Op ⊕ Call) Flow
+      Rest = and_then (run_body context types more)
+
+      whole : (t : Option Concrete) (x y : Option Value)
+          → concrete context ty ≡ t
+          → read context locals a ≡ x
+          → read context locals b ≡ y
+          → Ends program platform j mem
+              ((or_fault (made context t x y) >>= finish_with context types locals target) >>= Rest)
+              mem' flow
+      whole t x y d e f =
+          along
+            (ap (λ z. (z >>= finish_with context types locals target) >>= Rest)
+              (makes context ty a b locals t x y d e f))
+            ends
+
+      wrote : (own : Concrete) (x y : Value)
+          → read context locals a ≡ some x
+          → read context locals b ≡ some y
+          → Ends program platform j mem
+              (finish_with context types locals target
+                  (aggregate own 0 (next_value x (next_value y no_values)))
+                >>= Rest)
+              mem' flow
+          → (result : Option Locals)
+          → write context types locals target
+              (aggregate own 0 (next_value x (next_value y no_values)))
+            ≡ result
+          → Outcome mem' (At st code ls labels) scopes labels rest flow
+      wrote own x y e f ran none d =
+          absurd (bind-fault-ends Rest (finish-refused context types target locals _ d) ran)
+      wrote own x y e f ran (some changed) d =
+          let v : Value = aggregate own 0 (next_value x (next_value y no_values)) in
+          let first = pushed context aimed {stack = []} {st = st} {r = 1} locals x agree push-a e in
+          let second =
+            pushed context aimed {stack = [ first.0 ]} {st = st} {r = 1} locals y agree push-b f in
+          let top : ℕ = slot lay target + 1 in
+          let within : top < length ls = omega (fits, inside) in
+          let onward : Ends program platform j mem (run_body context types more changed) mem' flow =
+            bind-pure-ends Rest (finish-gives context types target locals changed v d) ran in
+          let agreed : Agree lay changed (set (set ls top second.0) (slot lay target) first.0) =
+            rw (written context types locals changed v d) (
+              kept-pair target first.0 second.0 v agree
+                (pair-words own 0 x y first.0 second.0 first.1 second.1) within wide) in
+          after
+            (then first.2 (
+              then second.2 (
+                then (plain (set-local high within)) (
+                  then (plain (set-local low (omega (length-set ls top second.0, within)))) here))))
+            flow
+            (onward-to j st _ _ changed (set (set ls top second.0) (slot lay target) first.0) under
+              (length-set (set ls top second.0) (slot lay target) first.0
+                ∙ length-set ls top second.0
+                ∙ fits)
+              agreed good onward)
+
+      go : (t : Option Concrete)
+          → concrete context ty ≡ t
+          → (x : Option Value) → read context locals a ≡ x
+          → (y : Option Value) → read context locals b ≡ y
+          → Outcome mem' (At st code ls labels) scopes labels rest flow
+      go (some own) d (some x) e (some y) f =
+          wrote own x y e f
+            (along (ap (λ z. z >>= Rest) (pure-bind _ (finish_with context types locals target)))
+              (whole (some own) (some x) (some y) d e f))
+            _ refl
+      go (some own) d (some x) e none f =
+          absurd (bind-fault-ends Rest (fault-bind _) (whole (some own) (some x) none d e f))
+      go (some own) d none e y f =
+          absurd (bind-fault-ends Rest (fault-bind _) (whole (some own) none y d e f))
+      go none d x e y f = absurd (bind-fault-ends Rest (fault-bind _) (whole none x y d e f))
 
   load-case :
       {scopes : List Bool} {labels : List Label} {l target : Local} {more : Body}
@@ -1883,6 +2104,10 @@ mod _ (program : Program) (platform : Platform) (context : Context) (aimed : Aim
         locals ls under fits agree good ends =
       load-case flow may push offset place narrow inside (simulates emitted labels level flow) j st
         mem mem' locals ls under fits agree good ends
+  simulates (pairs {ty = ty} push-a push-b high low wide inside emitted) labels level flow j st mem
+        mem' locals ls under fits agree good ends =
+      pair-case {ty = ty} flow push-a push-b high low wide inside
+        (simulates emitted labels level flow) j st mem mem' locals ls under fits agree good ends
   simulates (puts may push-pointer push-source offset emitted) labels level flow j st mem mem'
         locals ls under fits agree good ends =
       put-case flow may push-pointer push-source offset (simulates emitted labels level flow) j st

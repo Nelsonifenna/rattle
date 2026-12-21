@@ -33,6 +33,9 @@ flat (next_value first rest) = bind (scalar first) λ n. bind (flat rest) λ ns.
 
 abbrev pick : Option ℕ → Value → Option (List ℕ)
 pick (some n) v = some [ n ]
+-- ponytail: a struct of one field has no words, so that a value held in one word is a scalar. Give
+-- `Agree` the shape of each local to lift this.
+pick none (aggregate _ _ (next_value _ no_values)) = none
 pick none (aggregate _ _ fields) = flat fields
 pick none v = none
 
@@ -98,3 +101,25 @@ flat-at (next_value first rest) ws (suc i) f e has =
     let parts = uncons first rest ws e in
     let later = flat-at rest parts.1 i f parts.3 has in
     (later.0, later.1, ap (λ x. get_elem? x (suc i)) (sym parts.4) ∙ later.2)
+
+-- The words of a struct of two or no fields are those of its fields.
+pub struct-words : (ty : _) (own : ℕ) (fields : Values) (ws : List ℕ)
+    → words (aggregate ty own fields) ≡ some ws
+    → flat fields ≡ some ws
+struct-words ty own no_values ws e = e
+struct-words ty own (next_value first no_values) ws e = absurd (cc e)
+struct-words ty own (next_value first (next_value second rest)) ws e = e
+
+-- A value that is held in one word is a scalar.
+plain-word : (v : Value) (n : ℕ) → word v ≡ some n → scalar v ≡ some n
+plain-word v n is = grind
+
+-- A struct of two scalars has their two words.
+pub pair-words : (ty : _) (own : ℕ) (a b : Value) (p n : ℕ)
+    → word a ≡ some p
+    → word b ≡ some n
+    → words (aggregate ty own (next_value a (next_value b no_values))) ≡ some [ p, n ]
+pair-words ty own a b p n first second =
+    ap (λ x. bind x λ i. bind (bind (scalar b) λ j. some [ j ]) λ js. some (i ∷ js))
+      (plain-word a p first)
+    ∙ ap (λ x. bind (bind x λ j. some [ j ]) λ js. some (p ∷ js)) (plain-word b n second)

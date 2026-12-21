@@ -172,6 +172,13 @@ pub cast-word :
     (a v : Value) (n : ℕ) → cast_value (int u32) a ≡ some v → word a ≡ some n → word v ≡ some n
 cast-word a v n cast is = grind
 
+-- A cast to `u8` keeps the word, which is a byte.
+pub narrow-word : (a v : Value) (n : ℕ)
+    → cast_value (int u8) a ≡ some v
+    → word a ≡ some n
+    → (word v ≡ some n) × (n < 256)
+narrow-word a v n cast is = (grind, grind)
+
 -- The pointer that is some bytes further on.
 pub moved : (context : Context)
     → Aimed context
