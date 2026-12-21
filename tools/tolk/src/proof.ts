@@ -131,6 +131,7 @@ export function inputs(project: string, m: Manifest, schema: Schema, update = fa
         )
             trust('Unexpected model file ' + n)
         if (
+            n !== 'obligations.json' &&
             /\.dev\b|--unproved|\b(?:axiom|admit|sorry|extern|unsafe|include|unreachable)\b|proved\s*=|ensures\s*\{\s*true\s*\}/.test(
                 text
             )

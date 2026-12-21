@@ -47,6 +47,14 @@ export function scopeControls(pair: string, run: Run) {
         pinned = readFileSync(lock)
     const outcomes: Record<string, string> = {}
     run(pair, ['doctor'])
+    const prose = json(path)
+    prose.properties[0].statement += ' The inputs include a sender address'
+    save(path, prose)
+    try {
+        assert.equal(run(pair, ['doctor'], 3).error.code, 'LOCK_DRIFT')
+    } finally {
+        writeFileSync(path, raw)
+    }
     for (const name of [
         'P3/Counter',
         'P3/Relay',
