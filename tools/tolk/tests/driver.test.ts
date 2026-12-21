@@ -16,12 +16,31 @@ import { encodeFields } from '../src/wire.ts'
 import { json, lockChanges, save } from '../src/proof.ts'
 import { artifacts } from '../src/evidence.ts'
 import { ToolError } from '../src/types.ts'
+import { pairComposition } from './compat/settlement-proof.ts'
 
 const reason = (code: string) => (e: unknown) => e instanceof ToolError && e.code === code
 const temp = mkdtempSync(join(tmpdir(), 'tolk validation '))
 test.after(() => rmSync(temp, { recursive: true, force: true }))
 const project = 'examples/pair',
     m = loadManifest(project)
+test('Only a checked S1 for both contracts covers the exchange', () => {
+    const scope = json('research/accounting/pair/verification/scope.json')
+    const report = {
+        traceCheck: 'matched',
+        modelProof: 'proved',
+        stages: { prove: 'completed' },
+        obligations: { desk: ['S1'], totals: ['S1'] }
+    }
+    assert.equal(pairComposition(report, scope), 'model-proved')
+    assert.equal(pairComposition({ ...report, modelProof: 'unproved' }, scope), 'trace-only')
+    for (const name of ['Desk', 'Totals']) {
+        const partial = structuredClone(scope)
+        partial[name].S1 = partial[name].S1.replace(' completion', '')
+        assert.equal(pairComposition(report, partial), 'trace-only')
+        delete partial[name].S1
+        assert.equal(pairComposition(report, partial), 'trace-only')
+    }
+})
 test('Review changes to the lock before losing the old values', () => {
     const before = { definitions: { 'src/main.rt': 'abc' }, scope: { desk: ['S1'] } }
     const after = { definitions: { 'src/main.rt': 'def' }, scope: { totals: ['S1'] } }

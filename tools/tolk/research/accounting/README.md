@@ -91,7 +91,11 @@ Both sends use mode 0
 
 The count falls from two at issue to one after Record and zero after Ack or return
 
-Read `composition=model-proved` only under the [serialized schedule](../../../../spec/tolk.accounting.spec.md#composing-the-pair) with authentic delivery, sufficient funds and no action failures
+Read `pair.composition` in `accounting-summary.json` alongside the model key and delivery assumptions
+
+`model-proved` covers the [serialized schedule](../../../../spec/tolk.accounting.spec.md#composing-the-pair) with authentic delivery, sufficient funds and no action failures
+
+Without a checked S1 for both contracts the result stays `trace-only` and the proof check remains incomplete
 
 The [Register adapter](register/verification/src/main.rt) and [pair adapter](pair/verification/src/main.rt) decode the cells, compare addresses and encode the modeled writes and sends
 

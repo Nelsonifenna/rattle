@@ -11,7 +11,7 @@ import { loadManifest } from '../../src/manifest.ts'
 import { readCase } from '../../src/trace.ts'
 import { checkRegister, registerReplay } from './register-replay.ts'
 import { registerCases } from './register-cases.ts'
-import { proofControls, sixthShift } from './settlement-proof.ts'
+import { pairComposition, proofControls, sixthShift } from './settlement-proof.ts'
 import { prepareCase } from '../../src/compare.ts'
 import { type Request, type Schema } from '../../src/types.ts'
 
@@ -311,13 +311,23 @@ function check(name: 'register' | 'pair') {
         writeFileSync(path, original)
         assert.equal(command(project, ['test']).observations, report.observations)
     }
-    const sensitivity =
-        name === 'pair'
-            ? {
-                  sixthShift: sixthShift(project, command, play),
-                  rejected: proofControls(project, command, report)
-              }
-            : {}
+    function pairEvidence() {
+        const scope = json(join(project, '.rattle-tolk/runs', report.runId, 'verification/scope.json'))
+        const composition = pairComposition(report, scope)
+        const assumptions = [
+            'One root at a time',
+            'Authentic causal delivery with adequate fees and no action failure',
+            'Each send or required return arrives exactly once'
+        ]
+        return {
+            composition,
+            modelKey: report.model.key,
+            assumptions,
+            sixthShift: sixthShift(project, command, play),
+            rejected: composition === 'model-proved' ? proofControls(project, command, report) : undefined
+        }
+    }
+    const sensitivity: Partial<ReturnType<typeof pairEvidence>> = name === 'pair' ? pairEvidence() : {}
     const restored = command(project, play)
     assert.equal(restored.traceCheck, 'matched')
     assert.equal(restored.observations, report.observations)
@@ -341,15 +351,17 @@ try {
     const pair = check('pair')
     assert.equal(register.malformed, 2)
     assert.equal(pair.malformed, 4)
-    assert.deepEqual(pair.rejected, ['ack-message', 'record-priority', 'completion'])
+    const proved = pair.composition === 'model-proved'
+    if (proved) assert.deepEqual(pair.rejected, ['ack-message', 'record-priority', 'completion'])
     save(resolve('accounting-summary.json'), {
         revision: pin.revision,
         compiler: pin.compiler,
         packaged,
         register,
         pair,
-        status: 'pass'
+        status: proved ? 'pass' : 'incomplete'
     })
+    assert(proved, 'The pair requires S1 for Desk and Totals')
 } finally {
     if (process.env.KEEP_ACCOUNTING_RUNS === '1') console.log('Accounting evidence', work)
     else rmSync(work, { recursive: true, force: true })

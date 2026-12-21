@@ -4,6 +4,23 @@ import { join } from 'node:path'
 import { digest, json, readLock, save } from '../../src/proof.ts'
 import { type Run } from './failures.ts'
 
+export function pairComposition(report: any, scope: Record<string, Record<string, string>>) {
+    assert.equal(report.traceCheck, 'matched')
+    const targets =
+        'pair-history record-flight ack-flight return-flight completion desk-priority record-priority pair-priority pair-commit'
+    const checked =
+        report.modelProof === 'proved' &&
+        report.stages.prove === 'completed' &&
+        ['Desk', 'Totals'].every((name) => {
+            const role = name.toLowerCase()
+            return (
+                report.obligations[role]?.includes('S1') &&
+                scope[name]?.S1 === 'model::' + role + ' ' + targets
+            )
+        })
+    return checked ? 'model-proved' : 'trace-only'
+}
+
 // Each edit changes a definition while keeping the registered statement intact
 export function proofControls(project: string, run: Run, original: any) {
     const v = join(project, 'verification')
