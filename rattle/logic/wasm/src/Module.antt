@@ -8,7 +8,7 @@ from RattleWasm.Numeric use Scalar, i32, i64
 from RattleWasm.Typing use Body, Context, Signature, block-type
 from native.Bool use eqb
 from native.List use drop, get_elem?, length, take
-from std.Bool use Bool
+from std.Bool use Bool, cond
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Option use Option, none, some
 from std.Path use ◌≡◌
@@ -40,11 +40,6 @@ mod _ {A : Type 0} (Item : List ℕ → A → List ℕ → Type 0) where
         → size ≤ length after
         → Vector (take size after) xs []
         → Section id (id ∷ bytes) xs (drop size after)
-
-  pub data Optional (id : ℕ) : List ℕ → List A → List ℕ → Type 0 where
-    absent : {bytes : List ℕ} → Optional id bytes [] bytes
-    present :
-        {bytes rest : List ℕ} {xs : List A} → Section id bytes xs rest → Optional id bytes xs rest
 
 pub data ValueType : List ℕ → Scalar → List ℕ → Type 0 where
   value-type : {ty : Scalar} {rest : List ℕ} → ValueType (block-type (some ty) ∷ rest) ty rest
@@ -106,14 +101,6 @@ pub data Memories : List ℕ → Option Limits → List ℕ → Type 0 where
       → maximum ≤ 65536
       → Memories bytes (some (record { minimum = minimum; maximum = maximum })) rest
 
-pub data MemorySection : List ℕ → Option Limits → List ℕ → Type 0 where
-  no-memory-section : {bytes : List ℕ} → MemorySection bytes none bytes
-  memory-section : {size : ℕ} {bytes after : List ℕ} {limits : Option Limits}
-      → Unsigned 5 bytes size after
-      → size ≤ length after
-      → Memories (take size after) limits []
-      → MemorySection (5 ∷ bytes) limits (drop size after)
-
 pub data Constant : Scalar → List ℕ → ℕ → List ℕ → Type 0 where
   i32-constant : {value : ℕ} {bytes rest : List ℕ}
       → Signed32 5 bytes value (11 ∷ rest)
@@ -155,27 +142,9 @@ pub data DataEntry : List ℕ → Segment → List ℕ → Type 0 where
           (record { address = address % 4294967296; bytes = take size after })
           (drop size after)
 
-pub data CountSection : List ℕ → Option ℕ → List ℕ → Type 0 where
-  no-count-section : {bytes : List ℕ} → CountSection bytes none bytes
-  count-section : {size n : ℕ} {bytes after : List ℕ}
-      → Unsigned 5 bytes size after
-      → size ≤ length after
-      → Unsigned 5 (take size after) n []
-      → CountSection (12 ∷ bytes) (some n) (drop size after)
-
 pub data Counted : Option ℕ → List Segment → Type 0 where
   uncounted : {segments : List Segment} → Counted none segments
   counted : {segments : List Segment} → Counted (some (length segments)) segments
-
-pub data Customs : List ℕ → List ℕ → Type 0 where
-  no-customs : {bytes : List ℕ} → Customs bytes bytes
-  custom : {size named : ℕ} {rest after inner more : List ℕ}
-      → Unsigned 5 rest size after
-      → size ≤ length after
-      → Unsigned 5 (take size after) named inner
-      → named ≤ length inner
-      → Customs (drop size after) more
-      → Customs (0 ∷ rest) more
 
 pub record Code : Type 0 where
   pub locals : List Scalar
@@ -200,38 +169,158 @@ pub record Module : Type 0 where
 abbrev pub magic : List ℕ
 magic = [ 0, 97, 115, 109, 1, 0, 0, 0 ]
 
+pub data Content : ℕ → List ℕ → Module → Module → Option ℕ → Option ℕ → Type 0 where
+  type-content : {body : List ℕ} {old : Module} {count : Option ℕ} {xs : List Signature}
+      → Vector FunctionType body xs []
+      → Content 1 body old
+          (record {
+            types = old.types ++ xs;
+            functions = old.functions;
+            memory = old.memory;
+            globals = old.globals;
+            exports = old.exports;
+            codes = old.codes;
+            segments = old.segments;
+          })
+          count count
+  function-content : {body : List ℕ} {old : Module} {count : Option ℕ} {xs : List ℕ}
+      → Vector Index body xs []
+      → Content 3 body old
+          (record {
+            types = old.types;
+            functions = old.functions ++ xs;
+            memory = old.memory;
+            globals = old.globals;
+            exports = old.exports;
+            codes = old.codes;
+            segments = old.segments;
+          })
+          count count
+  no-memory-content : {body : List ℕ} {old : Module} {count : Option ℕ}
+      → Unsigned 5 body 0 []
+      → Content 5 body old old count count
+  memory-content : {body : List ℕ} {old : Module} {count : Option ℕ} {limits : Limits}
+      → Memories body (some limits) []
+      → Content 5 body old
+          (record {
+            types = old.types;
+            functions = old.functions;
+            memory = some limits;
+            globals = old.globals;
+            exports = old.exports;
+            codes = old.codes;
+            segments = old.segments;
+          })
+          count count
+  global-content : {body : List ℕ} {old : Module} {count : Option ℕ} {xs : List Global}
+      → Vector GlobalEntry body xs []
+      → Content 6 body old
+          (record {
+            types = old.types;
+            functions = old.functions;
+            memory = old.memory;
+            globals = old.globals ++ xs;
+            exports = old.exports;
+            codes = old.codes;
+            segments = old.segments;
+          })
+          count count
+  export-content : {body : List ℕ} {old : Module} {count : Option ℕ} {xs : List Export}
+      → Vector ExportEntry body xs []
+      → Content 7 body old
+          (record {
+            types = old.types;
+            functions = old.functions;
+            memory = old.memory;
+            globals = old.globals;
+            exports = old.exports ++ xs;
+            codes = old.codes;
+            segments = old.segments;
+          })
+          count count
+  count-content : {body : List ℕ} {old : Module} {count : Option ℕ} {n : ℕ}
+      → Unsigned 5 body n []
+      → Content 12 body old old count (some n)
+  code-content : {body : List ℕ} {old : Module} {count : Option ℕ} {xs : List Code}
+      → Vector CodeEntry body xs []
+      → Content 10 body old
+          (record {
+            types = old.types;
+            functions = old.functions;
+            memory = old.memory;
+            globals = old.globals;
+            exports = old.exports;
+            codes = old.codes ++ xs;
+            segments = old.segments;
+          })
+          count count
+  data-content : {body : List ℕ} {old : Module} {count : Option ℕ} {xs : List Segment}
+      → Vector DataEntry body xs []
+      → Content 11 body old
+          (record {
+            types = old.types;
+            functions = old.functions;
+            memory = old.memory;
+            globals = old.globals;
+            exports = old.exports;
+            codes = old.codes;
+            segments = old.segments ++ xs;
+          })
+          count count
+
+abbrev pub order : ℕ → ℕ
+order id = cond (eqb id 12) 10 (cond (eqb id 10) 11 (cond (eqb id 11) 12 id))
+
+pub data Walk : List ℕ → Module → ℕ → Option ℕ → Module → List ℕ → Type 0 where
+  start : {bytes : List ℕ} {first : Module} → Walk bytes first 0 none first bytes
+  custom :
+      {last size named : ℕ} {count : Option ℕ} {first current : Module}
+      {bytes rest after inner : List ℕ}
+      → Walk bytes first last count current (0 ∷ rest)
+      → Unsigned 5 rest size after
+      → size ≤ length after
+      → Unsigned 5 (take size after) named inner
+      → named ≤ length inner
+      → Walk bytes first last count current (drop size after)
+  known :
+      {id last size : ℕ} {count next : Option ℕ} {first old new : Module}
+      {bytes rest after : List ℕ}
+      → Walk bytes first last count old (id ∷ rest)
+      → Unsigned 5 rest size after
+      → size ≤ length after
+      → last < order id
+      → Content id (take size after) old new count next
+      → Walk bytes first (order id) next new (drop size after)
+
+abbrev pub empty : Module
+empty = record {
+  types = [];
+  functions = [];
+  memory = none;
+  globals = [];
+  exports = [];
+  codes = [];
+  segments = [];
+}
+
 pub data Decodes : List ℕ → Module → Type 0 where
-  sections :
-      {b0 b1 b2 b3 b4 b5 b6 b7 b8 b9 b10 b11 b12 b13 b14 b15 b16 : List ℕ} {types : List Signature}
-      {functions : List ℕ} {memory : Option Limits} {globals : List Global} {exports : List Export}
-      {count : Option ℕ} {codes : List Code} {segments : List Segment}
-      → Customs b0 b1
-      → Optional FunctionType 1 b1 types b2
-      → Customs b2 b3
-      → Optional Index 3 b3 functions b4
-      → Customs b4 b5
-      → MemorySection b5 memory b6
-      → Customs b6 b7
-      → Optional GlobalEntry 6 b7 globals b8
-      → Customs b8 b9
-      → Optional ExportEntry 7 b9 exports b10
-      → Customs b10 b11
-      → CountSection b11 count b12
-      → Customs b12 b13
-      → Optional CodeEntry 10 b13 codes b14
-      → Customs b14 b15
-      → Optional DataEntry 11 b15 segments b16
-      → Customs b16 []
-      → Counted count segments
-      → Decodes (magic ++ b0) (record {
-        types = types;
-        functions = functions;
-        memory = memory;
-        globals = globals;
-        exports = exports;
-        codes = codes;
-        segments = segments;
-      })
+  decoded : {last : ℕ} {count : Option ℕ} {bytes : List ℕ} {m : Module}
+      → Walk bytes empty last count m []
+      → Counted count m.segments
+      → Decodes (magic ++ bytes) m
+
+through :
+    {A : Type 0} {Item : List ℕ → A → List ℕ → Type 0} {id last : ℕ} {count : Option ℕ}
+    {first old : Module} {new : List A → Module} {bytes before rest : List ℕ} {xs : List A}
+    → Walk bytes first last count old before
+    → last < order id
+    → ((body : List ℕ) (ys : List A)
+        → Vector Item body ys []
+        → Content id body old (new ys) count count)
+    → Section Item id before xs rest
+    → Walk bytes first (order id) count (new xs) rest
+through walk ordered content (section size fits items) =
+    known walk size fits ordered (content _ _ items)
 
 pub decodes :
     {s1 s2 s3 s4 : List ℕ} {types : List Signature} {functions : List ℕ} {exports : List Export}
@@ -250,9 +339,14 @@ pub decodes :
       segments = [];
     })
 decodes types functions exports codes =
-    sections no-customs (present types) no-customs (present functions) no-customs no-memory-section
-      no-customs absent no-customs (present exports) no-customs no-count-section no-customs
-      (present codes) no-customs absent no-customs uncounted
+    decoded
+      (through
+        (through
+          (through (through start omega (λ _ _. type-content) types) omega (λ _ _. function-content)
+            functions)
+          omega (λ _ _. export-content) exports)
+        omega (λ _ _. code-content) codes)
+      uncounted
 
 pub data Resolved (types : List Signature) : List ℕ → List Signature → Type 0 where
   resolved-none : Resolved types [] []

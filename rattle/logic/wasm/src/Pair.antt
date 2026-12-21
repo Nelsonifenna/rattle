@@ -18,7 +18,7 @@ from RattleWasm.Typing use
     unary-op
 from native.List use drop
 from std.List use List, [], ◌∷◌
-from std.Option use Option, none, some
+from std.Option use Option, none
 from std.Path use refl
 
 abbrev pub pair-bytes : List ℕ
