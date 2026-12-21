@@ -67,6 +67,7 @@ const report: Record<string, any> = {
     tolkEquivalence: 'not-proved',
     traceCheck: 'not-run',
     coverage: {},
+    coverageOrder: [],
     stages: {},
     measurements: {}
 }
@@ -260,7 +261,7 @@ function compare(
     } catch (e) {
         if (original && e instanceof ToolError) {
             verifyTestScope(original)
-            verifyVerdict(original, {}, e)
+            verifyVerdict(original, {}, [], e)
         }
         throw e
     } finally {
@@ -275,11 +276,13 @@ function compare(
     if (original) verifyTestScope(original, report)
     const evaluate = (i: number) => plans[i]((r) => callOracle(file, schema, r))
     const completed = original ? Object.create(null) : report.coverage
+    const order: string[] = original ? [] : report.coverageOrder
     let failure: ToolError | undefined
     for (const [i, c] of cases.entries()) {
         report.case = c.id
         try {
             completed[c.id] = evaluate(i)
+            order.push(c.id)
         } catch (e) {
             if (!original || !(e instanceof ToolError)) throw e
             failure = e
@@ -290,12 +293,13 @@ function compare(
         // Check the original prefix and first discrepancy before narrowing the output
         const failed = failure && report.case
         delete report.case
-        verifyVerdict(original, completed, failure, failed)
+        verifyVerdict(original, completed, order, failure, failed)
         report.case = selected
         if (failure && selected === failed) throw failure
         if (!Object.hasOwn(completed, selected))
             throw new ToolError(2, 'CASE_NOT_COMPARED', 'The original run stopped at ' + failed)
         report.coverage[selected] = completed[selected]
+        report.coverageOrder.push(selected)
     }
     delete report.case
     report.traceCheck = 'matched'
@@ -521,7 +525,7 @@ try {
     if (run) {
         const relative = '.rattle-tolk/runs/' + runId
         report.report = relative + '/report.json'
-        const id = report.case ?? Object.keys(report.coverage)[0]
+        const id = report.case ?? report.coverageOrder[0]
         if (replayable && id) report.replay = 'rattle-tolk replay ' + relative + '/bundle.json --case ' + id
         save(join(dir, 'report.json'), report)
         if (report.replay) bundle(dir, report)

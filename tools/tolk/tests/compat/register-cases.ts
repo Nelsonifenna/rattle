@@ -67,6 +67,81 @@ export function registerCases(source: string, run: Run) {
             reject
         )
         clean()
+
+        const history = (ids: string[], shortFirst = false) => {
+            const cases = ids.map((id) => ({ ...item, id, test: 'test register ' + id }))
+            if (shortFirst) cases[0].roots = item.roots.slice(0, 1)
+            save(manifest, { ...config, cases })
+            const bodies = cases.map((c, i) => {
+                const body = scenario(c.test)
+                return shortFirst && !i ? body.replace(/^ +book\.sendShift\(issuer, [2-5],.*\n/gm, '') : body
+            })
+            writeFileSync(test, original.slice(0, start) + bodies.join('\n'))
+        }
+        const rejectAll = (r: any, ids: string[], changed?: string) => {
+            for (const id of ids) {
+                const failed = play(r, id, 5)
+                assert.equal(failed.error.code, 'BUNDLE_INTEGRITY')
+                assert.equal(failed.case, changed)
+                assert.deepEqual(failed.coverage, {})
+            }
+        }
+        const numeric = ['10', '2', '1']
+        history(numeric)
+        const full = run(project, ['test'])
+        assert.deepEqual(full.coverageOrder, numeric)
+        assert(full.replay.endsWith('--case 10'))
+        for (const edit of [
+            (r: any) => {
+                r.coverage['10'].steps++
+                r.coverage['2'].steps++
+            },
+            (r: any) => delete r.coverage['10'],
+            (r: any) => r.coverageOrder.reverse()
+        ]) {
+            report(full, edit, () => rejectAll(full, numeric, '10'))
+            assert.deepEqual(play(full, '10').coverageOrder, ['10'])
+        }
+        report(
+            full,
+            (r) => (r.coverage.ghost = r.coverage['1']),
+            () => rejectAll(full, numeric, 'ghost')
+        )
+        const ids = ['first', 'second', 'third']
+        history(ids, true)
+        const contract = join(project, 'contracts/Register.tolk')
+        const text = readFileSync(contract, 'utf8')
+        writeFileSync(contract, text.replace('s.N = totalN;', 's.N = 0;'))
+        const partial = run(project, ['test'], 4)
+        const restored = () => {
+            assert.deepEqual(play(partial, 'first').coverageOrder, ['first'])
+            const bad = play(partial, 'second', 4)
+            assert.equal(bad.error.path, '/book/N')
+            assert.equal(bad.error.expected, '1')
+            assert.equal(bad.error.actual, '0')
+            assert.equal(play(partial, 'third', 2).error.code, 'CASE_NOT_COMPARED')
+        }
+        restored()
+        report(
+            partial,
+            (r) => (r.coverage.third = { transactions: 8, steps: 6 }),
+            () => rejectAll(partial, ids, 'third')
+        )
+        restored()
+        report(
+            partial,
+            (r) => r.uncheckedAmounts.push('third/roots/0'),
+            () => rejectAll(partial, ids)
+        )
+        restored()
+        writeFileSync(contract, text)
+        const all = run(project, ['test'])
+        report(
+            all,
+            (r) => (r.coverage = Object.fromEntries(Object.entries(r.coverage).reverse())),
+            () => rejectAll(all, ids, 'first')
+        )
+        assert.equal(play(all, 'third').traceCheck, 'matched')
     } finally {
         rmSync(project, { recursive: true, force: true })
     }

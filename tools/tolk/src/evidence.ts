@@ -223,6 +223,7 @@ export function verifyTestScope(original: Record<string, any>, observed: Record<
 export function verifyVerdict(
     original: Record<string, any>,
     coverage: Record<string, unknown>,
+    order: string[],
     failure?: ToolError,
     current?: string
 ) {
@@ -240,18 +241,24 @@ export function verifyVerdict(
     const recorded = Object.fromEntries([...locationFields, 'error'].map((key) => [key, original[key]]))
     const status = failure ? 'fail' : check ? 'pass' : 'completed'
     const trace = failure ? (failure.exit === 4 ? 'mismatch' : 'incomplete') : 'matched'
-    const keys = Object.keys(coverage)
-    const id = expected.case ?? keys[0]
-    const entries = Object.entries(original.coverage)
-    const changed = keys.find(
-        (key, i) => key !== entries[i]?.[0] || canonical(coverage[key]) !== canonical(entries[i][1])
-    )
+    const id = expected.case ?? order[0]
+    // JavaScript enumerates integer keys first, even when Acton ran them last
+    const saved = Object.keys(original.coverage)
+    const changed =
+        order.find(
+            (key, i) =>
+                key !== original.coverageOrder?.[i] ||
+                canonical(coverage[key]) !== canonical(original.coverage[key])
+        ) ??
+        original.coverageOrder?.[order.length] ??
+        saved.find((key) => !Object.hasOwn(coverage, key)) ??
+        Object.keys(coverage).find((key, i) => saved[i] !== key)
     if (
         original.status !== status ||
         original.traceCheck !== trace ||
         canonical(original.stages) !== canonical(stages) ||
         changed !== undefined ||
-        entries.length !== keys.length ||
+        !original.coverageOrder ||
         canonical(recorded) !== canonical(expected) ||
         original.replay !==
             'rattle-tolk replay .rattle-tolk/runs/' + original.runId + '/bundle.json --case ' + id

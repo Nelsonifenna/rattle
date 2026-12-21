@@ -55,6 +55,13 @@
     "tolkEquivalence": {
       "const": "not-proved"
     },
+    "coverageOrder": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
     "coverage": {
       "type": "object",
       "additionalProperties": {
