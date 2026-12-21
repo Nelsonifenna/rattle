@@ -1,13 +1,16 @@
 -- Copyright 2026 Anthropic PBC
 -- SPDX-License-Identifier: Apache-2.0
 
-from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌, ◌<◌, ◌^◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌<◌, ◌^◌
+from RattleDenotation.Context use Context as Running
+from RattleDenotation.Denotation use run_function
+from RattleLanguage.Syntax use
+    Function, Statement, Ty, assign, binary, constant, copy, i32 as int32, int, lt, operand, return,
+    skip, ◌⨾◌
+from RattleLanguage.Value use Value
 from RattleWasm.Binary use byte, positive
-from RattleWasm.Execution use
-    Locals, binary-step, copies, declared, get-local, group, literal, none-left, set-local, zeros
-from RattleWasm.Machine use
-    Callee, Config, Exported, Run, Store, active, by-return, callee, else-end, else-taken,
-    end as close, finished, frame, halt, here, next, out, plain, then-taken
+from RattleWasm.Execution use Locals, copies, declared, group, none-left, zeros
+from RattleWasm.Machine use Invocation, Store, callee, here, invocation
 from RattleWasm.Module use
     Decodes, FunctionType, Module, Valid, code-entry, context, decodes, done, function,
     function-export, function-type, index, item, resolved-none, resolved-one, section, typed-none,
@@ -16,8 +19,13 @@ from RattleWasm.Numeric use Scalar, lts32
 from RattleWasm.Typing use
     Body, Context, Expression, Signature, binary-op, const, end, get, i32, i64, if-else, leave,
     next as then, set, trap
-from native.Bool use ltb
+from RattleWasmOutput.Ends use Ends
+from RattleWasmOutput.Operators use less-signed
+from RattleWasmOutput.Rules use
+    Agree, Emits, assigns, computes, conds, copied, counted, done, function-lands, returns, signed
+from RattleWasmOutput.Words use word
 from native.Decide use dec_lt, ℕ_discrete
+from native.List use get_elem?
 from std.Bool use Bool, false, true
 from std.List use List, List-discrete, [], ◌++◌, ◌∷◌
 from std.Option use Option, none, some
@@ -117,63 +125,64 @@ clamp-valid bound low near small = record {
 abbrev empty : Store
 empty = record { globals = []; memory = [] }
 
-abbrev start : ℕ → ℕ → ℕ → Config
-start bound low x = active (frame 1 (code bound low) [] (x ∷ zeros declared-locals) []) [] empty
+-- The MIR that the code above was emitted from: `if x < bound { low } else { x }`.
+abbrev pub clamp-function : ℕ → ℕ → Function
+clamp-function bound low = record {
+  generics = record { parameter_count = 0; terms = [] };
+  parameters = [ int int32 ];
+  result = int int32;
+  variables = [ int int32, Ty.bool ];
+  body =
+      assign 2 (binary lt (int int32) (copy 0) (constant (int int32) bound))
+      ⨾ Statement.cond (copy 2) (assign 1 (operand (constant (int int32) low)) ⨾ skip)
+          (assign 1 (operand (copy 0)) ⨾ skip)
+      ⨾ return (copy 1)
+      ⨾ skip;
+}
 
-below : {m : Module} (bound low x : ℕ)
+emits : (bound low : ℕ)
     → bound < 64
     → low < 64
-    → ltb (bias x) (bias bound) ≡ true
-    → Run m 11 (start bound low x) (finished [ low ] empty)
-below bound low x near small less = next (plain (get-local (byte omega) refl)) (
-    next (plain (literal (positive omega near λ last. absurd omega))) (
-      next (plain (binary-step {z = 1} lts32 grind)) (
-        next (plain (set-local (byte omega) omega)) (
-          next (plain (get-local (byte omega) refl)) (
-            next
-              (then-taken {c = inside} {ls' = [ [ i32 ] ]} {ty = none} (taken low small) skipped
-                omega)
-              (next (plain (literal (positive omega small λ last. absurd omega))) (
-                next (plain (set-local (byte omega) omega)) (
-                  next else-end
-                    (next (plain (get-local (byte omega) refl)) (next (out by-return) halt))))))))))
+    → Emits 3 13 [] (clamp-function bound low).body (code bound low) []
+emits bound low near small =
+    computes less-signed (copied (byte omega)) (signed (positive omega near λ last. absurd omega))
+      (byte omega) omega
+      (conds (copied (byte omega)) (taken low small) skipped
+        (assigns (signed (positive omega small λ last. absurd omega)) (byte omega) omega done)
+        (assigns (copied (byte omega)) (byte omega) omega done) (returns (copied (byte omega))))
 
-above : {m : Module} (bound low x : ℕ)
-    → bound < 64
-    → low < 64
-    → ltb (bias x) (bias bound) ≡ false
-    → Run m 11 (start bound low x) (finished [ x ] empty)
-above bound low x near small more = next (plain (get-local (byte omega) refl)) (
-    next (plain (literal (positive omega near λ last. absurd omega))) (
-      next (plain (binary-step {z = 0} lts32 grind)) (
-        next (plain (set-local (byte omega) omega)) (
-          next (plain (get-local (byte omega) refl)) (
-            next (else-taken {c = inside} {ls' = [ [ i32 ] ]} {ty = none} (taken low small) skipped)
-              (next (plain (get-local (byte omega) refl)) (
-                next (plain (set-local (byte omega) omega)) (
-                  next close
-                    (next (plain (get-local (byte omega) refl)) (next (out by-return) halt))))))))))
-
-abbrev pub Checked : List ℕ → ℕ → ℕ → Type 0
-Checked bytes bound low =
+-- Whatever the MIR function returns for an argument, calling the export with the argument's
+-- word returns the result's word.
+abbrev pub Refines : List ℕ → ℕ → ℕ → Type 0
+Refines bytes bound low =
     Decodes bytes (clamp-module bound low)
     × Valid (clamp-module bound low)
-    × Exported (clamp-module bound low).exports name 0
-    × Callee (clamp-module bound low) 0 unary
-        (record { locals = declared-locals; code = code bound low })
-    × ((x : ℕ)
-        → (ltb (bias x) (bias bound) ≡ true
-            → Run (clamp-module bound low) 11 (start bound low x) (finished [ low ] empty))
-          × (ltb (bias x) (bias bound) ≡ false
-              → Run (clamp-module bound low) 11 (start bound low x) (finished [ x ] empty)))
+    × ((context : Running) (argument v : Value) (x steps : ℕ)
+        → word argument ≡ some x
+        → Ends steps (run_function context (clamp-function bound low) [ argument ]) v
+        → (n budget : ℕ) × (word v ≡ some n)
+          × Invocation (clamp-module bound low) name [ x ] budget empty [ n ] empty)
 
-pub emitted : (bound low : ℕ) → bound < 64 → low < 64 → Checked (clamp-export bound low) bound low
-emitted bound low near small = (clamp-decodes bound low, clamp-valid bound low near small, here,
-    callee refl refl refl, λ x. (below bound low x near small, above bound low x near small))
+pub refines : (bound low : ℕ) → bound < 64 → low < 64 → Refines (clamp-export bound low) bound low
+refines bound low near small = (clamp-decodes bound low, clamp-valid bound low near small,
+    λ context argument v x steps is run.
+      let lands =
+        function-lands context {m = clamp-module bound low} {st = empty}
+          {ls = x ∷ zeros declared-locals} (clamp-function bound low) [ argument ] v
+          (emits bound low near small) (held argument x is) run in
+      let path = counted lands.2 in
+      (lands.0, path.0, lands.1, invocation here (callee refl refl refl) refl path.1))
+  where
+    held : (argument : Value) (x : ℕ)
+        → word argument ≡ some x
+        → Agree 3 (get_elem? [ argument ]) (x ∷ zeros declared-locals)
+    held argument x is zero w has =
+        let same : argument ≡ w = cc has in (x, rw (← same) is, refl, omega)
+    held argument x is (suc l) w has = absurd (cc has)
 
--- ponytail: accepts the emitter's exact layout for `clamp` with one-byte constants 0–63; decode
--- names, sizes and signed constants when another branch is checked.
-pub check : (bytes : List ℕ) (bound low : ℕ) → Option (Checked bytes bound low)
+-- ponytail: accepts the emitter's exact layout for `clamp` with one-byte constants 0–63, by
+-- comparing bytes; the statement rules replace the comparison as they grow.
+pub check : (bytes : List ℕ) (bound low : ℕ) → Option (Refines bytes bound low)
 check bytes bound low =
     go (dec_lt bound 64) (dec_lt low 64) (List-discrete ℕ_discrete (clamp-export bound low) bytes)
   where
@@ -181,9 +190,9 @@ check bytes bound low =
         Dec (bound < 64)
         → Dec (low < 64)
         → Dec (clamp-export bound low ≡ bytes)
-        → Option (Checked bytes bound low)
+        → Option (Refines bytes bound low)
     go (yes near) (yes small) (yes same) =
-        some (subst (λ b. Checked b bound low) same (emitted bound low near small))
+        some (subst (λ b. Refines b bound low) same (refines bound low near small))
     go _ _ _ = none
 
 abbrev accepts {ℓ} : {A : Type ℓ} → Option A → Bool

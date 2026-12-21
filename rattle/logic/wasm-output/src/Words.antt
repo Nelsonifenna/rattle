@@ -1,0 +1,20 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+from Prim.Native.Nat use suc, ℕ, ◌-◌, ◌^◌
+from RattleIntegers.Integer use negsuc, pos
+from RattleLanguage.Options use only_if
+from RattleLanguage.Syntax use i32, u32
+from RattleLanguage.Value use Value, int
+from native.Bool use ltb
+from std.Bool use false, true
+from std.Option use Option, none, some
+
+-- The Wasm word that holds a MIR value. A number outside its type has none.
+abbrev pub word : Value → Option ℕ
+word (Value.bool true) = some 1
+word (Value.bool false) = some 0
+word (int u32 (pos n)) = only_if (ltb n (2 ^ 32)) n
+word (int i32 (pos n)) = only_if (ltb n (2 ^ 31)) n
+word (int i32 (negsuc n)) = only_if (ltb n (2 ^ 31)) (2 ^ 32 - suc n)
+word _ = none

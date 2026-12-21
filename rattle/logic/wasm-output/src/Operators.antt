@@ -1,0 +1,113 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- MIR operators that one Wasm instruction computes.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌, ◌-◌, ◌^◌
+from RattleDenotation.Context use Context, has_type
+from RattleLanguage.Operators use binary_mode, binary_value
+from RattleLanguage.Syntax use BinaryOp, Ty, add, gt, i32, int, lt, strict, sub, u32
+from RattleLanguage.Value use Value
+from RattleWasm.Execution use Transition, binary-step, running, unary-step
+from RattleWasm.Numeric use add64, extend-s, extend-u, gtu32, lts32, sub64
+from RattleWasmOutput.Words use word
+from native.Bool use ltb
+from std.Bool use cond, true
+from std.List use List, ◌∷◌
+from std.Option use some
+from std.Path use refl, ◌≡◌
+
+abbrev bit : Value → ℕ
+bit (Value.bool true) = 1
+bit _ = 0
+
+-- A MIR operator at a type, and the opcode that computes it.
+pub data Direct : BinaryOp → Ty → ℕ → Type 0 where
+  less-signed : Direct lt (int i32) 72
+  more-unsigned : Direct gt (int u32) 75
+
+pub direct-plain :
+    {op : BinaryOp} {ty : Ty} {opcode : ℕ} → Direct op ty opcode → binary_mode op ≡ strict
+direct-plain less-signed = refl
+direct-plain more-unsigned = refl
+
+pub direct-sound :
+    {op : BinaryOp} {ty : Ty} {opcode : ℕ} {rest s ls : List ℕ} (context : Context) (a b v : Value)
+    (x y : ℕ)
+    → Direct op ty opcode
+    → has_type context a ty ≡ true
+    → binary_value op a b ≡ some v
+    → word a ≡ some x
+    → word b ≡ some y
+    → (z : ℕ) × (word v ≡ some z)
+      × Transition (running (opcode ∷ rest) (y ∷ x ∷ s) ls) (running rest (z ∷ s) ls)
+direct-sound context a b v x y less-signed typed computed left right =
+    (bit v, grind, binary-step lts32 grind)
+direct-sound context a b v x y more-unsigned typed computed left right =
+    (bit v, grind, binary-step gtu32 grind)
+
+-- A MIR operator that faults on overflow: the code widens both operands to 64 bits, applies
+-- `opcode`, and traps unless the result survives narrowing. `extend` is the widening opcode and
+-- `wide` what it does, and `f` is what `opcode` does.
+pub data Checked : BinaryOp → Ty → (opcode extend : ℕ) → (ℕ → ℕ) → (ℕ → ℕ → ℕ) → Type 0 where
+  added-signed :
+      Checked
+        (add strict)
+        (int i32)
+        124 172
+        (λ n. n + cond (ltb n (2 ^ 31)) 0 (2 ^ 64 - 2 ^ 32))
+        λ a b. (a + b) % 2 ^ 64
+  subtracted-signed :
+      Checked
+        (sub strict)
+        (int i32)
+        125 172
+        (λ n. n + cond (ltb n (2 ^ 31)) 0 (2 ^ 64 - 2 ^ 32))
+        λ a b. (2 ^ 64 + a - b) % 2 ^ 64
+  added-unsigned : Checked (add strict) (int u32) 124 173 (λ n. n) λ a b. (a + b) % 2 ^ 64
+  subtracted-unsigned :
+      Checked (sub strict) (int u32) 125 173 (λ n. n) λ a b. (2 ^ 64 + a - b) % 2 ^ 64
+
+pub checked-plain : {op : BinaryOp} {ty : Ty} {opcode extend : ℕ} {wide : ℕ → ℕ} {f : ℕ → ℕ → ℕ}
+    → Checked op ty opcode extend wide f
+    → binary_mode op ≡ strict
+checked-plain added-signed = refl
+checked-plain subtracted-signed = refl
+checked-plain added-unsigned = refl
+checked-plain subtracted-unsigned = refl
+
+pub widens :
+    {op : BinaryOp} {ty : Ty} {opcode extend : ℕ} {wide : ℕ → ℕ} {f : ℕ → ℕ → ℕ}
+    {rest s ls : List ℕ} {x : ℕ}
+    → Checked op ty opcode extend wide f
+    → Transition (running (extend ∷ rest) (x ∷ s) ls) (running rest (wide x ∷ s) ls)
+widens added-signed = unary-step extend-s
+widens subtracted-signed = unary-step extend-s
+widens added-unsigned = unary-step extend-u
+widens subtracted-unsigned = unary-step extend-u
+
+pub applies :
+    {op : BinaryOp} {ty : Ty} {opcode extend : ℕ} {wide : ℕ → ℕ} {f : ℕ → ℕ → ℕ}
+    {rest s ls : List ℕ} {a b : ℕ}
+    → Checked op ty opcode extend wide f
+    → Transition (running (opcode ∷ rest) (b ∷ a ∷ s) ls) (running rest (f a b ∷ s) ls)
+applies added-signed = binary-step add64 refl
+applies subtracted-signed = binary-step sub64 refl
+applies added-unsigned = binary-step add64 refl
+applies subtracted-unsigned = binary-step sub64 refl
+
+-- A result that MIR defines is the narrowed wide result, which narrowing leaves intact.
+pub checked-sound :
+    {op : BinaryOp} {ty : Ty} {opcode extend : ℕ} {wide : ℕ → ℕ} {f : ℕ → ℕ → ℕ} (context : Context)
+    (a b v : Value) (x y : ℕ)
+    → Checked op ty opcode extend wide f
+    → has_type context a ty ≡ true
+    → binary_value op a b ≡ some v
+    → word a ≡ some x
+    → word b ≡ some y
+    → (word v ≡ some (f (wide x) (wide y) % 2 ^ 32))
+      × (wide (f (wide x) (wide y) % 2 ^ 32) ≡ f (wide x) (wide y))
+checked-sound context a b v x y added-signed typed computed left right = (grind, grind)
+checked-sound context a b v x y subtracted-signed typed computed left right = (grind, grind)
+checked-sound context a b v x y added-unsigned typed computed left right = (grind, grind)
+checked-sound context a b v x y subtracted-unsigned typed computed left right = (grind, grind)

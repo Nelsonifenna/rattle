@@ -3,5 +3,8 @@
 
 pub mod Pair
 pub mod Branch
-pub mod Straight
+pub mod Ends
+pub mod Words
+pub mod Operators
+pub mod Rules
 pub mod Constant

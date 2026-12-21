@@ -7,13 +7,11 @@
 from Prim.Native.Nat use ℕ, ◌<◌
 from RattleDenotation.Context use Context
 from RattleDenotation.Denotation use run_function
-from RattleDenotation.Operations use Call, Op
 from RattleIntegers.Integer use pos
 from RattleLanguage.Syntax use
     Function, assign, constant, copy, i32 as int32, int, operand, return, skip, ◌⨾◌
 from RattleLanguage.Target use wasm_js
 from RattleLanguage.Value use Value
-from RattleTrees.Node use ◌⊕◌
 from RattleTrees.Proofs.Tree use pure-bind
 from RattleTrees.Tree use pure
 from RattleWasm.Binary use byte, positive
@@ -24,13 +22,14 @@ from RattleWasm.Module use
     function-type, index, item, section, value-type, vector
 from RattleWasm.Numeric use Scalar
 from RattleWasm.Typing use Signature, i32, i64
-from RattleWasmOutput.Straight use
-    Emits, assigns, copied, counted, function-lands, returns, signed, word
+from RattleWasmOutput.Ends use Ends, ends-pure
+from RattleWasmOutput.Rules use Emits, assigns, copied, counted, function-lands, returns, signed
+from RattleWasmOutput.Words use word
 from native.Decide use dec_lt, ℕ_discrete
 from std.Bool use Bool, false, true
 from std.List use List, List-discrete, [], ◌++◌, ◌∷◌
 from std.Option use Option, none, some
-from std.Path use refl, subst, ◌≡◌
+from std.Path use refl, subst, sym, ◌≡◌
 
 abbrev nullary : Signature
 nullary = record { parameters = []; results = [ i32 ] }
@@ -92,7 +91,7 @@ constant-function value = record {
   body = assign 0 (operand (constant (int int32) value)) ⨾ return (copy 0) ⨾ skip;
 }
 
-emitted : (value : ℕ) → value < 64 → Emits 11 (constant-function value).body (code value)
+emitted : (value : ℕ) → value < 64 → Emits 1 11 [] (constant-function value).body (code value) []
 emitted value small =
     assigns (signed (positive omega small λ last. absurd omega)) (byte omega) omega
       (returns (copied (byte omega)))
@@ -103,22 +102,22 @@ empty = record { globals = []; memory = [] }
 -- Whatever the MIR function returns, calling the export returns the same word.
 abbrev pub Refines : List ℕ → ℕ → ℕ → Type 0
 Refines bytes name value =
-    (context : Context) (v : Value)
-    → run_function context (constant-function value) [] ≡ pure {E = Op ⊕ Call} v
+    (context : Context) (v : Value) (steps : ℕ)
+    → Ends steps (run_function context (constant-function value) []) v
     → Decodes bytes (constant-module name value)
       × ((n budget : ℕ) × (word v ≡ some n)
           × Invocation (constant-module name value) [ name ] [] budget empty [ n ] empty)
 
 pub refines :
     (name value : ℕ) → name < 128 → value < 64 → Refines (constant-export name value) name value
-refines name value short small context v run =
+refines name value short small context v steps run =
     let lands =
       function-lands context {m = constant-module name value} {st = empty}
         {ls = zeros declared-locals} (constant-function value) [] v (emitted value small)
         (λ l w found. absurd (cc found)) run in
-    let steps = counted lands.2 in
-    (constant-decodes name value short, (lands.0, steps.0, lands.1,
-      invocation here (callee refl refl refl) refl steps.1))
+    let path = counted lands.2 in
+    (constant-decodes name value short, (lands.0, path.0, lands.1,
+      invocation here (callee refl refl refl) refl path.1))
 
 -- ponytail: accepts one-byte names and constants 0–63 only, by comparing with the one layout the
 -- emitter gives this function; the statement rules replace the comparison as they grow.
@@ -175,7 +174,9 @@ pub answers :
 answers =
     let run : run_function plain (constant-function 42) [] ≡ pure (Value.int int32 (pos 42)) =
       simp pure-bind in
-    let checked = refines 120 42 omega omega plain (Value.int int32 (pos 42)) run in
+    let checked =
+      refines 120 42 omega omega plain (Value.int int32 (pos 42)) 0
+        (subst (λ t. Ends 0 t (Value.int int32 (pos 42))) (sym run) (ends-pure _)) in
     let inner = checked.1 in
     let same : inner.0 ≡ 42 = cc inner.2 in
     (inner.1,
