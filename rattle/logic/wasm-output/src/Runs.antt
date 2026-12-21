@@ -4,22 +4,24 @@
 -- A tree that returns: what its memory operations answer, what its calls return, and the memory
 -- that it leaves. The number counts its steps, and a round of a loop takes one.
 
-from Prim.Native.Nat use suc, zero, ℕ, ◌+◌
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌*◌, ◌+◌, ◌/◌, ◌≤◌
 from RattleDenotation.Operations use
     Builtin, BuiltinAnswer, Call, Invocation, Op, Room, abort, on_memory, on_world, plain, reserve
 from RattleDenotation.Program use Program, enter
 from RattleLanguage.Bytes use Bytes
-from RattleLanguage.MemoryOp use MemoryAnswer, MemoryOp, load, store
+from RattleLanguage.MemoryOp use MemoryAnswer, MemoryOp, allocate_stack, free_stack, load, store
 from RattleLanguage.Syntax use AbortKind
 from RattleLanguage.Target use Target
 from RattleLanguage.Value use Pointer, Value
-from RattleMemory.Memory use Memory, MemoryChoice, load_bytes, perform_memory, store_bytes
+from RattleMemory.Memory use
+    Memory, MemoryChoice, deallocate, is_stack, load_bytes, perform_memory, store_bytes
 use RattleMemory.Result
 from RattleMemory.Result use Result, done, impossible, undefined
 from RattleTrees.Node use Choice, Node, choose, fault, fin, op, ret, ω, ◌⊕◌
 from RattleTrees.Proofs.Tree use fault-bind, pure-bind, root-bind, root-node, trigger-bind
 from RattleTrees.Tree use Tree, node, pure, root, step, trigger, ◌>>=◌
-from std.Bool use Bool, false, true
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use [], ◌∷◌
 from std.Logic use inl, inr
 from std.Option use Option, none, some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
@@ -33,6 +35,27 @@ Running A = Tree (Op ⊕ Call) A
 abbrev pub Shape : Type 0 → Type 0
 Shape A = Node (Op ⊕ Call) A (Running A)
 
+abbrev pub stack-top : ℕ
+stack-top = 16777216
+
+-- Where the emitted Wasm has its stack pointer: at the lowest live stack block, or at the top.
+abbrev pub floor : Memory → ℕ
+floor [] = stack-top
+floor (b ∷ rest) =
+    cond (b.live && is_stack b.kind) (min b.addresses.start (floor rest)) (floor rest)
+
+-- The bytes that the emitter reserves for a stack block.
+abbrev pub reserved-for : ℕ → ℕ
+reserved-for size = (size + 7) / 8 * 8
+
+-- MIR lets the machine put a stack block at any free address. The emitted Wasm puts it right
+-- below the stack pointer, and traps when fewer than 64 bytes would be left under it. The runs
+-- here are those where the machine chooses the same address.
+abbrev pub Placed : Memory → (o : MemoryOp) → MemoryChoice o → Type 0
+Placed mem (allocate_stack size align) address =
+    (address + reserved-for size ≡ floor mem) × (64 ≤ address)
+Placed mem _ _ = Unit {0}
+
 mod _ (program : Program) (target : Target) where
   -- What an operation other than a call answers, and the memory after it.
   -- ponytail: only stack reservations and memory operations; the rest need the machine's world.
@@ -40,6 +63,7 @@ mod _ (program : Program) (target : Target) where
     reserved : {mem : Memory} {room : _} → Answers mem (reserve room) tt mem
     performed :
         {mem mid : Memory} (o : MemoryOp) (choice : MemoryChoice o) (answer : MemoryAnswer o)
+        → Placed mem o choice
         → perform_memory target o choice mem ≡ done (answer, mid)
         → Answers mem (on_memory o) answer mid
 
@@ -315,7 +339,7 @@ mod _ {program : Program} {target : Target} where
   at-reserve {A} {mem' = mem'} {b = b} _ (acts {n = n} {mid = mid} _ f _ reserved more) room k e =
       let next : f ≡ k = cc (ap reserving e) in
       (n, refl, subst (λ x. Finishes program target A n mid (root (x tt)) mem' b) next more)
-  at-reserve _ (acts _ f _ (performed o choice answer did) more) room k e =
+  at-reserve _ (acts _ f _ (performed o choice answer put did) more) room k e =
       absurd (cc (ap reserving e))
   at-reserve _ (calls own f v sum first more) room k e = absurd (cc (ap reserving e))
 
@@ -363,7 +387,7 @@ mod _ {program : Program} {target : Target} where
   at-load _ (later f more) pointer size align k e = absurd (cc (ap loads e))
   at-load _ (acts _ f _ reserved more) pointer size align k e = absurd (cc (ap loads e))
   at-load {A} {mem = mem} {mem' = mem'} {b = b} _
-        (acts {n = n} {mid = mid} _ f _ (performed (load p s a) choice answer did) more) pointer
+        (acts {n = n} {mid = mid} _ f _ (performed (load p s a) choice answer put did) more) pointer
         size align k e =
       let left : Pointer × ℕ × ℕ × (Bytes → Running A) = (p, s, a, f) in
       let right : Pointer × ℕ × ℕ × (Bytes → Running A) = (pointer, size, align, k) in
@@ -373,7 +397,7 @@ mod _ {program : Program} {target : Target} where
         subst (λ x. Finishes program target A n x (root (f answer)) mem' b) read.1 more in
       (answer, n, refl, subst (λ q. load_bytes mem q.0 q.1 q.2 ≡ done answer) same read.0,
         subst (λ q. Finishes program target A n mem (root (q.3 answer)) mem' b) same there)
-  at-load _ (acts _ f _ (performed _ choice answer did) more) pointer size align k e =
+  at-load _ (acts _ f _ (performed _ choice answer put did) more) pointer size align k e =
       absurd (cc (ap loads e))
   at-load _ (calls own f v sum first more) pointer size align k e = absurd (cc (ap loads e))
 
@@ -426,7 +450,7 @@ mod _ {program : Program} {target : Target} where
   at-store _ (later f more) pointer size align bytes k e = absurd (cc (ap stores e))
   at-store _ (acts _ f _ reserved more) pointer size align bytes k e = absurd (cc (ap stores e))
   at-store {A} {mem = mem} {mem' = mem'} {b = b} _
-        (acts {n = n} {mid = mid} _ f _ (performed (store p s a held) choice answer did) more)
+        (acts {n = n} {mid = mid} _ f _ (performed (store p s a held) choice answer put did) more)
         pointer size align bytes k e =
       let left : Pointer × ℕ × ℕ × Bytes × (Unit {0} → Running A) = (p, s, a, held, f) in
       let right : Pointer × ℕ × ℕ × Bytes × (Unit {0} → Running A) =
@@ -435,7 +459,7 @@ mod _ {program : Program} {target : Target} where
       let wrote = wrote-back p s a held (store_bytes mem p s a held) refl did in
       (mid, n, refl, subst (λ q. store_bytes mem q.0 q.1 q.2 q.3 ≡ done mid) same wrote,
         subst (λ q. Finishes program target A n mid (root (q.4 tt)) mem' b) same more)
-  at-store _ (acts _ f _ (performed _ choice answer did) more) pointer size align bytes k e =
+  at-store _ (acts _ f _ (performed _ choice answer put did) more) pointer size align bytes k e =
       absurd (cc (ap stores e))
   at-store _ (calls own f v sum first more) pointer size align bytes k e = absurd (cc (ap stores e))
 
@@ -453,6 +477,104 @@ mod _ {program : Program} {target : Target} where
       let shape : Shape A = op (inl (on_memory (store pointer size align bytes))) k in
       at-store _ ends pointer size align bytes k (root-node shape)
 
+  abbrev allocates : {A : Type 0} → Shape A → Option (ℕ × ℕ × (Pointer → Running A))
+  allocates (op (inl (on_world (plain (allocate_stack size align)))) f) = some (size, align, f)
+  allocates _ = none
+
+  at-allocate : {A : Type 0} {n : ℕ} {mem mem' : Memory} {b : A} (s : Shape A)
+      → Finishes program target A n mem s mem' b
+      → (size align : ℕ) (k : Pointer → Running A)
+      → s ≡ op (inl (on_memory (allocate_stack size align))) k
+      → (address : ℕ) × (pointer : Pointer) × (mid : Memory) × (j : ℕ) × (suc j ≡ n)
+        × Placed mem (allocate_stack size align) address
+        × (perform_memory target (allocate_stack size align) address mem ≡ done (pointer, mid))
+        × Ends program target j mid (k pointer) mem' b
+  at-allocate _ now size align k e = absurd (cc (ap allocates e))
+  at-allocate _ (later f more) size align k e = absurd (cc (ap allocates e))
+  at-allocate _ (acts _ f _ reserved more) size align k e = absurd (cc (ap allocates e))
+  at-allocate {A} {mem = mem} {mem' = mem'} {b = b} _
+        (acts {n = n} {mid = mid} _ f _ (performed (allocate_stack s a) choice answer put did) more)
+        size align k e =
+      let left : ℕ × ℕ × (Pointer → Running A) = (s, a, f) in
+      let right : ℕ × ℕ × (Pointer → Running A) = (size, align, k) in
+      let same : left ≡ right = cc (ap allocates e) in
+      let moved =
+        subst
+          (λ q.
+            Placed mem (allocate_stack q.0 q.1) choice
+            × (perform_memory target (allocate_stack q.0 q.1) choice mem ≡ done (answer, mid))
+            × Finishes program target A n mid (root (q.2 answer)) mem' b)
+          same (put, did, more) in
+      (choice, answer, mid, n, refl, moved.0, moved.1, moved.2)
+  at-allocate _ (acts _ f _ (performed _ choice answer put did) more) size align k e =
+      absurd (cc (ap allocates e))
+  at-allocate _ (calls own f v sum first more) size align k e = absurd (cc (ap allocates e))
+
+  -- A stack allocation that the run gets past put a block where the Wasm stack pointer goes.
+  pub allocate-ends :
+      {A : Type 0} {n : ℕ} {mem mem' : Memory} {b : A} (size align : ℕ) (k : Pointer → Running A)
+      → Ends program target n mem (node (op (inl (on_memory (allocate_stack size align))) k)) mem' b
+      → (address : ℕ) × (pointer : Pointer) × (mid : Memory) × (j : ℕ) × (suc j ≡ n)
+        × Placed mem (allocate_stack size align) address
+        × (perform_memory target (allocate_stack size align) address mem ≡ done (pointer, mid))
+        × Ends program target j mid (k pointer) mem' b
+  allocate-ends {A} size align k ends =
+      let shape : Shape A = op (inl (on_memory (allocate_stack size align))) k in
+      at-allocate _ ends size align k (root-node shape)
+
+  abbrev frees : {A : Type 0} → Shape A → Option (Pointer × ℕ × (Unit {0} → Running A))
+  frees (op (inl (on_world (plain (free_stack pointer size)))) f) = some (pointer, size, f)
+  frees _ = none
+
+  freed-back : {mid : Memory} (found : Result Memory)
+      → Result.◌>>=◌ {B = Unit {0} × Memory} found (λ c. done (tt, c)) ≡ done (tt, mid)
+      → found ≡ done mid
+  freed-back {mid = mid} (done changed) did =
+      let left : Unit {0} × Memory = (tt, changed) in
+      let right : Unit {0} × Memory = (tt, mid) in
+      let pair : left ≡ right = cc did in ap (λ p. done p.1) pair
+  freed-back undefined did = absurd (cc did)
+  freed-back impossible did = absurd (cc did)
+
+  at-free : {A : Type 0} {n : ℕ} {mem mem' : Memory} {b : A} (s : Shape A)
+      → Finishes program target A n mem s mem' b
+      → (pointer : Pointer) (size : ℕ) (k : Unit {0} → Running A)
+      → s ≡ op (inl (on_memory (free_stack pointer size))) k
+      → (mid : Memory) × (j : ℕ) × (suc j ≡ n)
+        × (deallocate mem pointer size is_stack ≡ done mid)
+        × Ends program target j mid (k tt) mem' b
+  at-free _ now pointer size k e = absurd (cc (ap frees e))
+  at-free _ (later f more) pointer size k e = absurd (cc (ap frees e))
+  at-free _ (acts _ f _ reserved more) pointer size k e = absurd (cc (ap frees e))
+  at-free {A} {mem = mem} {mem' = mem'} {b = b} _
+        (acts {n = n} {mid = mid} _ f _ (performed (free_stack p s) choice answer put did) more)
+        pointer size k e =
+      let left : Pointer × ℕ × (Unit {0} → Running A) = (p, s, f) in
+      let right : Pointer × ℕ × (Unit {0} → Running A) = (pointer, size, k) in
+      let same : left ≡ right = cc (ap frees e) in
+      let moved =
+        subst
+          (λ q.
+            (deallocate mem q.0 q.1 is_stack ≡ done mid)
+            × Finishes program target A n mid (root (q.2 tt)) mem' b)
+          same (freed-back (deallocate mem p s is_stack) did, more) in
+      (mid, n, refl, moved.0, moved.1)
+  at-free _ (acts _ f _ (performed _ choice answer put did) more) pointer size k e =
+      absurd (cc (ap frees e))
+  at-free _ (calls own f v sum first more) pointer size k e = absurd (cc (ap frees e))
+
+  -- A stack block that the run frees was live.
+  pub free-ends :
+      {A : Type 0} {n : ℕ} {mem mem' : Memory} {b : A} (pointer : Pointer) (size : ℕ)
+      (k : Unit {0} → Running A)
+      → Ends program target n mem (node (op (inl (on_memory (free_stack pointer size))) k)) mem' b
+      → (mid : Memory) × (j : ℕ) × (suc j ≡ n)
+        × (deallocate mem pointer size is_stack ≡ done mid)
+        × Ends program target j mid (k tt) mem' b
+  free-ends {A} pointer size k ends =
+      let shape : Shape A = op (inl (on_memory (free_stack pointer size))) k in
+      at-free _ ends pointer size k (root-node shape)
+
   abbrev aborted : {A : Type 0} → Shape A → Bool
   aborted (op (inl (abort kind)) f) = true
   aborted _ = false
@@ -464,7 +586,7 @@ mod _ {program : Program} {target : Target} where
   at-abort _ now e = absurd (cc e)
   at-abort _ (later f more) e = absurd (cc e)
   at-abort _ (acts _ f _ reserved more) e = absurd (cc e)
-  at-abort _ (acts _ f _ (performed o choice answer did) more) e = absurd (cc e)
+  at-abort _ (acts _ f _ (performed o choice answer put did) more) e = absurd (cc e)
   at-abort _ (calls own f v sum first more) e = absurd (cc e)
 
   -- An abort returns nothing.
