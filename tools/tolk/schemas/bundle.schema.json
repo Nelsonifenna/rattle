@@ -15,7 +15,9 @@
     "interface",
     "driver",
     "replay",
-    "manifest"
+    "manifest",
+    "sources",
+    "command"
   ],
   "properties": {
     "schema": {
@@ -102,7 +104,8 @@
       "type": "object",
       "required": [
         "fuzzSeed",
-        "dev"
+        "dev",
+        "node"
       ],
       "properties": {
         "fuzzSeed": {
@@ -110,6 +113,10 @@
         },
         "dev": {
           "type": "boolean"
+        },
+        "node": {
+          "type": "string",
+          "pattern": "^v[0-9]+\\.[0-9]+\\.[0-9]+$"
         }
       },
       "additionalProperties": false
@@ -164,6 +171,16 @@
     "manifest": {
       "type": "string",
       "pattern": "^[0-9a-f]{64}$"
+    },
+    "sources": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "command": {
+      "enum": [
+        "check",
+        "test"
+      ]
     }
   },
   "additionalProperties": false

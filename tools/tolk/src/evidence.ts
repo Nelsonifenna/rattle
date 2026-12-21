@@ -58,7 +58,9 @@ export function bundle(dir: string, report: Record<string, any>) {
         replay: report.replay,
         driver: report.driver,
         manifest: report.manifest,
-        parameters: { fuzzSeed: 42, dev: report.dev },
+        sources: report.sources,
+        command: report.command,
+        parameters: { fuzzSeed: 42, dev: report.dev, node: report.versions.node },
         inventory
     })
 }
@@ -113,7 +115,8 @@ export function openBundle(project: string, index: string) {
             'rattle-tolk replay .rattle-tolk/runs/' + report.runId + '/bundle.json --case '
         ) ||
         canonical(report.getterAssertions) !== canonical(assertions) ||
-        !['check', 'test'].includes(report.command) ||
+        b.command !== report.command ||
+        b.sources !== report.sources ||
         report.schema !== b.schema ||
         report.profile !== b.profile ||
         report.revision !== b.model.revision ||
@@ -141,7 +144,10 @@ export function openBundle(project: string, index: string) {
     } catch {
         fail()
     }
+    const versions = { node: b.parameters.node, acton: lock.acton, tolk: lock.tolk, bazel: lock.bazel }
     if (
+        !versions.node.startsWith('v' + lock.node + '.') ||
+        canonical(report.versions) !== canonical(versions) ||
         lock.revision !== report.revision ||
         lock.interface !== report.interface ||
         canonical(lock.scope) !== canonical(report.obligations) ||

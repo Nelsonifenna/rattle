@@ -82,7 +82,20 @@ export function registerReplay(project: string, run: Run, report: any) {
         writeFileSync(index, original)
         restore()
     }
+    function changeReport(change: (r: any) => void) {
+        edit('report.json', (text) => {
+            const r = JSON.parse(text)
+            change(r)
+            return JSON.stringify(r)
+        })
+    }
     restore()
+    if (!report.error) {
+        for (const tool of ['acton', 'tolk', 'bazel', 'node'])
+            changeReport((r) => (r.versions[tool] = tool === 'node' ? 'v25.0.0' : '9.9.9'))
+        changeReport((r) => (r.sources = '0'.repeat(64)))
+        changeReport((r) => (r.command = r.command === 'check' ? 'test' : 'check'))
+    }
     edit('verification/model/proofs/Lib.antt')
     edit('verification/' + body, (s) => s.replace('p == 0 || n == 0', 'p == 0 && n == 0'))
     rmSync(dir, { recursive: true, force: true })

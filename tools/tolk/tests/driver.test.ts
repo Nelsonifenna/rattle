@@ -251,7 +251,9 @@ test('Validate locks, proof scopes, reports and bundle indices', () => {
         report: 'report.json',
         model,
         manifest: '0'.repeat(64),
-        parameters: { fuzzSeed: 42, dev: false },
+        sources: hash,
+        command: 'check',
+        parameters: { fuzzSeed: 42, dev: false, node: process.version },
         inventory: [{ path: 'report.json', size: 10, sha256: hash }]
     }
     const sample: Record<string, unknown[]> = {
