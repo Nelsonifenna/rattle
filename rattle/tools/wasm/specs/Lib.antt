@@ -1,0 +1,820 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+from RattleGenerated.Prelude use ThisTarget, ⊤
+mod specs ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ, suc, zero, ◌%◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.wasm.types use
+    Block, Body, Br, BrIf, Call, Drop, Else, End, Export, F32ConvertI32S, Function, Global,
+    Global-Type, GlobalGet, GlobalSet, I32, I32Add, I32And, I32Clz, I32Const, I32Ctz, I32DivU,
+    I32Eq, I32Eqz,
+    I32Extend8S, I32GeU, I32GtU, I32LeU, I32LtS, I32LtU, I32Mul, I32Ne, I32Or, I32ReinterpretF32,
+    I32RemU, I32Shl, I32ShrU, I32Sub, I32WrapI64, I32Xor, I64, I64Add, I64And, I64Clz, I64Const,
+    F32, I64Ctz, I64DivU, I64Eq, I64Eqz, I64ExtendI32S, I64ExtendI32U, I64GeU, I64GtU, I64LeU, I64LtU,
+    I64Mul, I64Ne, I64Or, I64RemU, I64Shl, I64ShrU, I64Sub, I64Xor, If, Instruction, Jump, Load,
+        LocalGet,
+    Limits, LocalSet, LocalTee, Loop, Memory, MemoryCopy, MemoryFill, MemoryGrow, MemorySize, Module,
+    Op, Return,
+    Segment, Select, Signature, Store, Target, Unreachable, ValueType, validate-Label,
+    Budget, DivideByZero, InvalidState, MemoryBounds, execute-Fault, execute-Value, execute-Label,
+        execute-Frame, Exit, Repeat
+from RattleWasm.Binary use Signed32, Signed64, Unsigned, Unsigned64
+from Rattle.core.specs.Text.Utf8 use IsUtf8
+from RattleWasm.Module use
+    Code, Extern, Index, Vector, function, global, memory, Export as ModelExport,
+    Global as ModelGlobal, Limits as ModelLimits, Module as Model, Segment as ModelSegment
+from RattleWasm.Execution use zeros
+from RattleWasm.Machine use
+    Callee, Config, Exported, Invocation, Run, active, exit, faulted, frame, repeat,
+    Frame as ModelFrame, Label as ModelLabel, Store as MachineStore
+from RattleWasm.Numeric use BinaryOp, Scalar, UnaryOp, f32, i32, i64
+from RattleWasm.Typing use Context, Expression, GlobalType, Partial, push, results-of, Signature as
+    ModelSignature
+from native.List use drop, get_elem?, get_or, length, take
+from native.Bool use eqb, ltb
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], map, reverse, ◌++◌, ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+pub data Kind : List ℕ → ValueType → List ℕ → Type 0 where
+  kind-i32 : {rest : List ℕ} → Kind (127 ∷ rest) I32 rest
+  kind-i64 : {rest : List ℕ} → Kind (126 ∷ rest) I64 rest
+
+pub data TypeEntry : List ℕ → Signature → List ℕ → Type 0 where
+  type-entry : {bytes middle rest : List ℕ} {parameters results : List ValueType}
+      → Vector Kind bytes parameters middle
+      → Vector Kind middle results rest
+      → TypeEntry (96 ∷ bytes) (record { parameters = parameters; results = results }) rest
+
+pub data Targets : ℕ → ℕ → Target → Type 0 where
+  function-target : {index : ℕ} → Targets 0 index (Function index)
+  memory-target : Targets 2 0 Memory
+  global-target : {index : ℕ} → Targets 3 index (Global index)
+
+pub data ExportItem : List ℕ → Export → List ℕ → Type 0 where
+  export-item : {size tag index : ℕ} {bytes after tail rest : List ℕ} {export : Export}
+      → Unsigned 5 bytes size after
+      → size ≤ length after
+      → export.name.now ≡ take size after
+      → drop size after ≡ tag ∷ tail
+      → Unsigned 5 tail index rest
+      → Targets tag index export.target
+      → ExportItem bytes export rest
+
+abbrev pub fill : ℕ → ValueType → List ValueType
+fill zero _ = []
+fill (suc n) ty = fill n ty ++ [ ty ]
+
+pub data LocalGroups : ℕ → List ℕ → List ValueType → List ℕ → Type 0 where
+  no-groups : {bytes : List ℕ} → LocalGroups zero bytes [] bytes
+  more-groups : {k n : ℕ} {ty : ValueType} {bytes middle counted rest : List ℕ}
+      {locals : List ValueType}
+      → LocalGroups k bytes locals middle
+      → Unsigned 5 middle n counted
+      → Kind counted ty rest
+      → LocalGroups (suc k) bytes (locals ++ fill n ty) rest
+
+pub data Declared : List ℕ → List ValueType → List ℕ → Type 0 where
+  declared-locals : {count : ℕ} {bytes middle rest : List ℕ} {locals : List ValueType}
+      → Unsigned 5 bytes count middle
+      → LocalGroups count middle locals rest
+      → Declared bytes locals rest
+
+abbrev pub plain-op : ℕ → Option Op
+plain-op byte =
+    cond (eqb byte 0) (some Unreachable) (
+    cond (eqb byte 5) (some Else) (
+    cond (eqb byte 11) (some End) (
+    cond (eqb byte 15) (some Return) (
+    cond (eqb byte 26) (some Drop) (
+    cond (eqb byte 27) (some Select) (
+    cond (eqb byte 69) (some I32Eqz) (
+    cond (eqb byte 70) (some I32Eq) (
+    cond (eqb byte 71) (some I32Ne) (
+    cond (eqb byte 72) (some I32LtS) (
+    cond (eqb byte 73) (some I32LtU) (
+    cond (eqb byte 75) (some I32GtU) (
+    cond (eqb byte 77) (some I32LeU) (
+    cond (eqb byte 79) (some I32GeU) (
+    cond (eqb byte 80) (some I64Eqz) (
+    cond (eqb byte 81) (some I64Eq) (
+    cond (eqb byte 82) (some I64Ne) (
+    cond (eqb byte 84) (some I64LtU) (
+    cond (eqb byte 86) (some I64GtU) (
+    cond (eqb byte 88) (some I64LeU) (
+    cond (eqb byte 90) (some I64GeU) (
+    cond (eqb byte 103) (some I32Clz) (
+    cond (eqb byte 104) (some I32Ctz) (
+    cond (eqb byte 106) (some I32Add) (
+    cond (eqb byte 107) (some I32Sub) (
+    cond (eqb byte 108) (some I32Mul) (
+    cond (eqb byte 110) (some I32DivU) (
+    cond (eqb byte 112) (some I32RemU) (
+    cond (eqb byte 113) (some I32And) (
+    cond (eqb byte 114) (some I32Or) (
+    cond (eqb byte 115) (some I32Xor) (
+    cond (eqb byte 116) (some I32Shl) (
+    cond (eqb byte 118) (some I32ShrU) (
+    cond (eqb byte 121) (some I64Clz) (
+    cond (eqb byte 122) (some I64Ctz) (
+    cond (eqb byte 124) (some I64Add) (
+    cond (eqb byte 125) (some I64Sub) (
+    cond (eqb byte 126) (some I64Mul) (
+    cond (eqb byte 128) (some I64DivU) (
+    cond (eqb byte 130) (some I64RemU) (
+    cond (eqb byte 131) (some I64And) (
+    cond (eqb byte 132) (some I64Or) (
+    cond (eqb byte 133) (some I64Xor) (
+    cond (eqb byte 134) (some I64Shl) (
+    cond (eqb byte 136) (some I64ShrU) (
+    cond (eqb byte 167) (some I32WrapI64) (
+    cond (eqb byte 172) (some I64ExtendI32S) (
+    cond (eqb byte 173) (some I64ExtendI32U) (
+    cond (eqb byte 178) (some F32ConvertI32S) (
+    cond (eqb byte 188) (some I32ReinterpretF32) (
+    cond (eqb byte 192) (some I32Extend8S) (
+    none)))))))))))))))))))))))))))))))))))))))))))))))))))
+
+abbrev pub Binary32 : Op → ℕ → ℕ → Option ℕ → Type 0
+Binary32 op left right result =
+    (byte : ℕ) (out : Scalar) (f : ℕ → ℕ → Option ℕ) → plain-op byte ≡ some op
+    → BinaryOp byte i32 out f → f left right ≡ result
+
+abbrev pub Binary64 : Op → ℕ → ℕ → Option ℕ → Type 0
+Binary64 op left right result =
+    (byte : ℕ) (out : Scalar) (f : ℕ → ℕ → Option ℕ) → plain-op byte ≡ some op
+    → BinaryOp byte i64 out f → f left right ≡ result
+
+abbrev pub Unary : Op → ℕ → ℕ → Type 0
+Unary op n result =
+    (byte : ℕ) (input out : Scalar) (f : ℕ → ℕ) → plain-op byte ≡ some op
+    → UnaryOp byte input out f → (out ≡ f32 → ⊥) → (input ≡ i64) ⊎ (n < 2 ^ 32) → f n ≡ result
+
+pub data BlockType : List ℕ → Option ValueType → List ℕ → Type 0 where
+  empty-block : {rest : List ℕ} → BlockType (64 ∷ rest) none rest
+  valued-block : {bytes rest : List ℕ} {ty : ValueType}
+      → Kind bytes ty rest
+      → BlockType bytes (some ty) rest
+
+abbrev pub memory-type : ℕ → ValueType
+memory-type op =
+    cond (eqb op 40 || eqb op 54 || eqb op 44 || eqb op 45 || eqb op 58 || eqb op 46 || eqb op 47
+      || eqb op 59) I32 I64
+
+abbrev pub memory-exponent : ℕ → ℕ
+memory-exponent op =
+    cond (eqb op 40 || eqb op 54) 2 (cond (eqb op 41 || eqb op 55) 3 (
+      cond (eqb op 44 || eqb op 45 || eqb op 58 || eqb op 48 || eqb op 49 || eqb op 60) 0 (
+        cond (eqb op 46 || eqb op 47 || eqb op 59 || eqb op 50 || eqb op 51 || eqb op 61) 1 2)))
+
+abbrev pub memory-signed : ℕ → Bool
+memory-signed op = eqb op 44 || eqb op 46 || eqb op 48 || eqb op 50 || eqb op 52
+
+pub data MemArg : ℕ → List ℕ → ℕ → List ℕ → Type 0 where
+  aligned : {exponent flags offset : ℕ} {bytes middle rest : List ℕ}
+      → Unsigned 5 bytes flags middle
+      → flags < 64
+      → flags ≤ exponent
+      → Unsigned64 10 middle offset rest
+      → offset < 4294967296
+      → MemArg exponent bytes offset rest
+  indexed : {exponent flags offset : ℕ} {bytes middle indexed rest : List ℕ}
+      → Unsigned 5 bytes flags middle
+      → 63 < flags
+      → flags < 128
+      → Unsigned 5 middle 0 indexed
+      → flags % 64 ≤ exponent
+      → Unsigned64 10 indexed offset rest
+      → offset < 4294967296
+      → MemArg exponent bytes offset rest
+
+pub data MemoryOp : ℕ → List ℕ → Op → List ℕ → Type 0 where
+  load : {op offset : ℕ} {bytes rest : List ℕ}
+      → op < 54
+      → MemArg (memory-exponent op) bytes offset rest
+      → MemoryOp op bytes
+          (Load (memory-type op) (2 ^ memory-exponent op) (memory-signed op) offset) rest
+  store : {op offset : ℕ} {bytes rest : List ℕ}
+      → 53 < op
+      → MemArg (memory-exponent op) bytes offset rest
+      → MemoryOp op bytes (Store (memory-type op) (2 ^ memory-exponent op) offset) rest
+
+abbrev pub index-op : ℕ → ℕ → Option Op
+index-op op index =
+    cond (eqb op 12) (some (Br index)) (cond (eqb op 13) (some (BrIf index)) (
+      cond (eqb op 16) (some (Call index)) (cond (eqb op 32) (some (LocalGet index)) (
+        cond (eqb op 33) (some (LocalSet index)) (cond (eqb op 34) (some (LocalTee index)) (
+          cond (eqb op 35) (some (GlobalGet index)) (
+            cond (eqb op 36) (some (GlobalSet index)) none)))))))
+
+abbrev pub is-memory : ℕ → Bool
+is-memory op = eqb op 40 || eqb op 41 || (ltb 43 op && ltb op 56) || (ltb 57 op && ltb op 63)
+
+pub data Decoded : List ℕ → Op → List ℕ → Type 0 where
+  plain-decoded : {byte : ℕ} {rest : List ℕ} {op : Op}
+      → plain-op byte ≡ some op
+      → Decoded (byte ∷ rest) op rest
+  block-decoded : {bytes rest : List ℕ} {result : Option ValueType}
+      → BlockType bytes result rest
+      → Decoded (2 ∷ bytes) (Block result) rest
+  loop-decoded : {bytes rest : List ℕ} {result : Option ValueType}
+      → BlockType bytes result rest
+      → Decoded (3 ∷ bytes) (Loop result) rest
+  if-decoded : {bytes rest : List ℕ} {result : Option ValueType}
+      → BlockType bytes result rest
+      → Decoded (4 ∷ bytes) (If result) rest
+  index-decoded : {byte index : ℕ} {bytes rest : List ℕ} {op : Op}
+      → index-op byte index ≡ some op
+      → Unsigned 5 bytes index rest
+      → Decoded (byte ∷ bytes) op rest
+  memory-decoded : {byte : ℕ} {bytes rest : List ℕ} {op : Op}
+      → is-memory byte ≡ true
+      → MemoryOp byte bytes op rest
+      → Decoded (byte ∷ bytes) op rest
+  size-decoded : {bytes rest : List ℕ}
+      → Unsigned 5 bytes 0 rest
+      → Decoded (63 ∷ bytes) MemorySize rest
+  grow-decoded : {bytes rest : List ℕ}
+      → Unsigned 5 bytes 0 rest
+      → Decoded (64 ∷ bytes) MemoryGrow rest
+  i32-decoded : {value : ℕ} {bytes rest : List ℕ}
+      → Signed32 5 bytes value rest
+      → Decoded (65 ∷ bytes) (I32Const value) rest
+  i64-decoded : {value : ℕ} {bytes rest : List ℕ}
+      → Signed64 10 bytes value rest
+      → Decoded (66 ∷ bytes) (I64Const value) rest
+  copy-decoded : {bytes first second rest : List ℕ}
+      → Unsigned 5 bytes 10 first
+      → Unsigned 5 first 0 second
+      → Unsigned 5 second 0 rest
+      → Decoded (252 ∷ bytes) MemoryCopy rest
+  fill-decoded : {bytes first rest : List ℕ}
+      → Unsigned 5 bytes 11 first
+      → Unsigned 5 first 0 rest
+      → Decoded (252 ∷ bytes) MemoryFill rest
+
+abbrev pub ops : List Instruction → List Op
+ops code = map (λ instruction. instruction.op) code
+
+pub data Ops : List ℕ → List Op → List ℕ → Type 0 where
+  no-ops : {bytes : List ℕ} → Ops bytes [] bytes
+  more-ops : {bytes middle rest : List ℕ} {done : List Op} {op : Op}
+      → Ops bytes done middle
+      → Decoded middle op rest
+      → Ops bytes (done ++ [ op ]) rest
+
+pub data OneMemory : List ℕ → Limits → List ℕ → Type 0 where
+  unbounded : {minimum : ℕ} {bytes limits rest : List ℕ}
+      → Unsigned 5 bytes 1 (0 ∷ limits)
+      → Unsigned 5 limits minimum rest
+      → minimum ≤ 65536
+      → OneMemory bytes (record { minimum = minimum; maximum = 65536 }) rest
+  bounded : {minimum maximum : ℕ} {bytes limits middle rest : List ℕ}
+      → Unsigned 5 bytes 1 (1 ∷ limits)
+      → Unsigned 5 limits minimum middle
+      → Unsigned 5 middle maximum rest
+      → minimum ≤ maximum
+      → maximum ≤ 65536
+      → OneMemory bytes (record { minimum = minimum; maximum = maximum }) rest
+
+pub data Constant : ValueType → List ℕ → ℕ → List ℕ → Type 0 where
+  i32-constant : {number : ℕ} {bytes rest : List ℕ}
+      → Signed32 5 bytes number (11 ∷ rest)
+      → Constant I32 (65 ∷ bytes) number rest
+  i64-constant : {number : ℕ} {bytes rest : List ℕ}
+      → Signed64 10 bytes number (11 ∷ rest)
+      → Constant I64 (66 ∷ bytes) number rest
+
+pub data GlobalItem : List ℕ → Global-Type → List ℕ → Type 0 where
+  global-item : {flag bits : ℕ} {ty : ValueType} {bytes middle rest : List ℕ}
+      → Kind bytes ty (flag ∷ middle)
+      → flag < 2
+      → Constant ty middle bits rest
+      → GlobalItem bytes (record { mutable = eqb flag 1; ty = ty; bits = bits }) rest
+
+pub data DataHead : List ℕ → List ℕ → Type 0 where
+  memory-zero : {bytes rest : List ℕ} → Unsigned 5 bytes 0 rest → DataHead bytes rest
+  explicit-memory : {bytes middle rest : List ℕ}
+      → Unsigned 5 bytes 2 middle
+      → Unsigned 5 middle 0 rest
+      → DataHead bytes rest
+
+pub data DataItem : List ℕ → Segment → List ℕ → Type 0 where
+  data-item : {number size : ℕ} {bytes middle tail after rest : List ℕ} {segment : Segment}
+      → DataHead bytes middle
+      → Constant I32 middle number tail
+      → Unsigned 5 tail size after
+      → size ≤ length after
+      → segment.address ≡ number % (2 ^ 32)
+      → segment.bytes.now ≡ take size after
+      → rest ≡ drop size after
+      → DataItem bytes segment rest
+
+pub data Counted : Option ℕ → List Segment → Type 0 where
+  no-data-count : {segments : List Segment} → Counted none segments
+  data-count : {segments : List Segment} → Counted (some (length segments)) segments
+
+abbrev pub scalar : ValueType → Scalar
+scalar I32 = i32
+scalar I64 = i64
+scalar F32 = f32
+
+abbrev pub signature : Signature → ModelSignature
+signature s = record { parameters = map scalar s.parameters; results = map scalar s.results }
+
+abbrev pub limits : Limits → ModelLimits
+limits l = record { minimum = l.minimum; maximum = l.maximum }
+
+abbrev pub memory-of : Option Limits → Option ModelLimits
+memory-of none = none
+memory-of (some l) = some (limits l)
+
+abbrev pub global-of : Global-Type → ModelGlobal
+global-of g = record { mutable = g.mutable; scalar = scalar g.ty; value = g.bits }
+
+abbrev pub extern : Target → Extern
+extern (Function index) = function index
+extern Memory = memory
+extern (Global index) = global index
+
+abbrev pub export-of : Export → ModelExport
+export-of e = record { name = e.name.now; target = extern e.target }
+
+abbrev pub segment-of : Segment → ModelSegment
+segment-of s = record { address = s.address; bytes = s.bytes.now }
+
+pub data Instances : List (Option ValueType) → List Scalar → Type 0 where
+  no-instances : Instances [] []
+  known-instance : {values : List (Option ValueType)} {s : List Scalar} {ty : ValueType}
+      → Instances values s
+      → Instances (some ty ∷ values) (scalar ty ∷ s)
+  any-instance : {values : List (Option ValueType)} {s : List Scalar} {ty : Scalar}
+      → Instances values s
+      → Instances (none ∷ values) (ty ∷ s)
+
+abbrev pub Holds : Bool → List (Option ValueType) → (List Scalar → Type 0) → Type 0
+Holds unreachable values P = (s junk : List Scalar) → Instances (reverse values) s
+    → (unreachable ≡ false → junk ≡ [])
+    → P (s ++ junk)
+
+abbrev pub Popped : Option ValueType → (List Scalar → Type 0) → List Scalar → Type 0
+Popped (some ty) P s = P (scalar ty ∷ s)
+Popped none P s = (ty : Scalar) → P (ty ∷ s)
+
+abbrev pub opcode : Op → ℕ
+opcode Unreachable = 0
+opcode Else = 5
+opcode End = 11
+opcode Return = 15
+opcode Drop = 26
+opcode Select = 27
+opcode I32Eqz = 69
+opcode I32Eq = 70
+opcode I32Ne = 71
+opcode I32LtS = 72
+opcode I32LtU = 73
+opcode I32GtU = 75
+opcode I32LeU = 77
+opcode I32GeU = 79
+opcode I64Eqz = 80
+opcode I64Eq = 81
+opcode I64Ne = 82
+opcode I64LtU = 84
+opcode I64GtU = 86
+opcode I64LeU = 88
+opcode I64GeU = 90
+opcode I32Clz = 103
+opcode I32Ctz = 104
+opcode I32Add = 106
+opcode I32Sub = 107
+opcode I32Mul = 108
+opcode I32DivU = 110
+opcode I32RemU = 112
+opcode I32And = 113
+opcode I32Or = 114
+opcode I32Xor = 115
+opcode I32Shl = 116
+opcode I32ShrU = 118
+opcode I64Clz = 121
+opcode I64Ctz = 122
+opcode I64Add = 124
+opcode I64Sub = 125
+opcode I64Mul = 126
+opcode I64DivU = 128
+opcode I64RemU = 130
+opcode I64And = 131
+opcode I64Or = 132
+opcode I64Xor = 133
+opcode I64Shl = 134
+opcode I64ShrU = 136
+opcode I32WrapI64 = 167
+opcode I64ExtendI32S = 172
+opcode I64ExtendI32U = 173
+opcode F32ConvertI32S = 178
+opcode I32ReinterpretF32 = 188
+opcode I32Extend8S = 192
+opcode _ = 256
+
+abbrev pub stacked : List ValueType → List Scalar → List Scalar
+stacked types s = reverse (map scalar types) ++ s
+
+abbrev pub no-signature : ModelSignature
+no-signature = record { parameters = []; results = [] }
+
+abbrev pub resolve : List ModelSignature → List ℕ → List ModelSignature
+resolve types functions = map (λ t. get_or types t no-signature) functions
+
+abbrev pub global-type : Global-Type → GlobalType
+global-type g = record { mutable = g.mutable; scalar = scalar g.ty }
+
+abbrev pub has-memory : Option Limits → Bool
+has-memory (some _) = true
+has-memory none = false
+
+abbrev pub target-in : Module → Target → Bool
+target-in m (Function index) = ltb index (length m.functions)
+target-in m Memory = has-memory m.memory
+target-in m (Global index) = ltb index (length m.globals)
+
+abbrev pub targets-in : Module → List Export → Bool
+targets-in _ [] = true
+targets-in m (e ∷ rest) = target-in m e.target && targets-in m rest
+
+abbrev pub context-of : List Signature → List ℕ → List Global-Type → Option Limits
+    → List ValueType → List ValueType → Context
+context-of types functions globals limits locals results = record {
+  functions = resolve (map signature types) functions;
+  locals = map scalar locals;
+  results = map scalar results;
+  globals = map global-type globals;
+  memory = has-memory limits;
+}
+
+abbrev pub checker-context : Module → List ValueType → List ValueType → Context
+checker-context m locals results = context-of m.types m.functions m.globals m.memory locals results
+
+abbrev pub Checked : List Signature → List ℕ → List Global-Type → Option Limits
+    → List ValueType → List ValueType → List ℕ → List ℕ → Type 0
+Checked types functions globals limits locals results bytes rest =
+    Expression (context-of types functions globals limits locals results) [ map scalar results ] 11
+      bytes [] (push (map scalar results) []) rest
+
+abbrev pub block-scalar : Option ValueType → Option Scalar
+block-scalar (some ty) = some (scalar ty)
+block-scalar none = none
+
+abbrev pub Plain : Op → Type 0
+Plain op =
+    ((ty : Option ValueType) → op ≡ Block ty → ⊥) × ((ty : Option ValueType) → op ≡ Loop ty → ⊥)
+    × ((ty : Option ValueType) → op ≡ If ty → ⊥)
+
+abbrev pub At : List ℕ → List Op → ℕ → List ℕ → Type 0
+At start code index here = (index ≤ length code) × Ops start (take index code) here
+
+abbrev pub arms : Option ValueType → List Scalar
+arms ty = results-of (block-scalar ty)
+
+pub record BlockFact (c : Context) (start : List ℕ) (code : List Op) (index : ℕ)
+    (ty : Option ValueType) (after : ℕ) : Type 0 where
+  pub body : List ℕ
+  pub tail : List ℕ
+  pub labels : List (List Scalar)
+  pub entered : At start code (suc index) body
+  pub left : At start code after tail
+  pub typed : Expression c (arms ty ∷ labels) 11 body [] (push (arms ty) []) tail
+
+pub record LoopFact (c : Context) (start : List ℕ) (code : List Op) (index : ℕ)
+    (ty : Option ValueType) : Type 0 where
+  pub body : List ℕ
+  pub tail : List ℕ
+  pub labels : List (List Scalar)
+  pub entered : At start code (suc index) body
+  pub typed : Expression c ([] ∷ labels) 11 body [] (push (arms ty) []) tail
+
+pub data IfFact (c : Context) (start : List ℕ) (code : List Op) (index : ℕ)
+    (ty : Option ValueType) : Jump → Type 0 where
+  if-plain : {after : ℕ} {body tail : List ℕ} {ls : List (List Scalar)}
+      → ty ≡ none
+      → At start code (suc index) body
+      → At start code after tail
+      → Expression c ([] ∷ ls) 11 body [] [] tail
+      → IfFact c start code index ty (record { alternate = none; after = after })
+  if-else : {other after : ℕ} {body middle tail : List ℕ} {ls : List (List Scalar)}
+      → At start code (suc index) body
+      → At start code other middle
+      → At start code after tail
+      → Expression c (arms ty ∷ ls) 5 body [] (push (arms ty) []) middle
+      → Expression c (arms ty ∷ ls) 11 middle [] (push (arms ty) []) tail
+      → IfFact c start code index ty (record { alternate = some other; after = after })
+
+abbrev pub Jumped : Context → List ℕ → List Op → ℕ → Op → Jump → Type 0
+Jumped c start code index op j =
+    ((ty : Option ValueType) → op ≡ Block ty → BlockFact c start code index ty j.after)
+    × ((ty : Option ValueType) → op ≡ Loop ty → LoopFact c start code index ty)
+    × ((ty : Option ValueType) → op ≡ If ty → IfFact c start code index ty j)
+
+abbrev pub Jumps : Context → List ℕ → List Instruction → List Jump → ℕ → Type 0
+Jumps c start code jumps from =
+    (index : ℕ) (instruction : Instruction) (j : Jump) → from ≤ index
+    → get_elem? code index ≡ some instruction → get_elem? jumps index ≡ some j
+    → Jumped c start (ops code) index instruction.op j
+
+pub data CodeMatch (types : List Signature) (functions : List ℕ) (globals : List Global-Type)
+    (limits : Option Limits) : Body → Code → Type 0 where
+  code-match : {body : Body} {declared : List ValueType} {bytes : List ℕ} {s : Signature}
+      → get_elem? types body.ty ≡ some s
+      → body.locals ≡ s.parameters ++ declared
+      → Ops bytes (ops body.code) []
+      → Checked types functions globals limits body.locals s.results bytes []
+      → length body.jumps ≡ length body.code
+      → Jumps (context-of types functions globals limits body.locals s.results) bytes body.code
+          body.jumps 0
+      → CodeMatch types functions globals limits body
+          (record { locals = map scalar declared; code = bytes })
+
+pub data Pairwise (types : List Signature) (functions : List ℕ) (globals : List Global-Type)
+    (limits : Option Limits) : List Body → List Code → Type 0 where
+  no-pairs : Pairwise types functions globals limits [] []
+  more-pairs : {bodies : List Body} {codes : List Code} {body : Body} {code : Code}
+      → CodeMatch types functions globals limits body code
+      → Pairwise types functions globals limits bodies codes
+      → Pairwise types functions globals limits (body ∷ bodies) (code ∷ codes)
+
+abbrev pub Matches : Module → Model → Type 0
+Matches runtime model =
+    (model.types ≡ map signature runtime.types) × (model.functions ≡ runtime.functions)
+    × (model.memory ≡ memory-of runtime.memory) × (model.globals ≡ map global-of runtime.globals)
+    × (model.exports ≡ map export-of runtime.exports)
+    × Pairwise runtime.types runtime.functions runtime.globals runtime.memory runtime.bodies
+      model.codes
+    × (model.segments ≡ map segment-of runtime.«data»)
+
+pub data CodeItem (types : List Signature) (functions : List ℕ) (globals : List Global-Type)
+    (limits : Option Limits) : List ℕ → Body → List ℕ → Type 0 where
+  code-item : {size : ℕ} {bytes after middle : List ℕ} {declared : List ValueType} {body : Body}
+      {s : Signature}
+      → Unsigned 5 bytes size after
+      → size ≤ length after
+      → Declared (take size after) declared middle
+      → get_elem? types body.ty ≡ some s
+      → body.locals ≡ s.parameters ++ declared
+      → Ops middle (ops body.code) []
+      → Checked types functions globals limits body.locals s.results middle []
+      → length body.jumps ≡ length body.code
+      → Jumps (context-of types functions globals limits body.locals s.results) middle body.code
+          body.jumps 0
+      → CodeItem types functions globals limits bytes body (drop size after)
+
+abbrev pub types-only : Module → Module → Type 0
+types-only old new =
+    (new.functions ≡ old.functions) × (new.memory ≡ old.memory) × (new.globals ≡ old.globals)
+    × (new.data ≡ old.data) × (new.exports ≡ old.exports) × (new.bodies ≡ old.bodies)
+
+abbrev pub functions-only : Module → Module → Type 0
+functions-only old new =
+    (new.types ≡ old.types) × (new.memory ≡ old.memory) × (new.globals ≡ old.globals)
+    × (new.data ≡ old.data) × (new.exports ≡ old.exports) × (new.bodies ≡ old.bodies)
+
+abbrev pub memory-only : Module → Module → Type 0
+memory-only old new =
+    (new.types ≡ old.types) × (new.functions ≡ old.functions) × (new.globals ≡ old.globals)
+    × (new.data ≡ old.data) × (new.exports ≡ old.exports) × (new.bodies ≡ old.bodies)
+
+abbrev pub globals-only : Module → Module → Type 0
+globals-only old new =
+    (new.types ≡ old.types) × (new.functions ≡ old.functions) × (new.memory ≡ old.memory)
+    × (new.data ≡ old.data) × (new.exports ≡ old.exports) × (new.bodies ≡ old.bodies)
+
+abbrev pub data-only : Module → Module → Type 0
+data-only old new =
+    (new.types ≡ old.types) × (new.functions ≡ old.functions) × (new.memory ≡ old.memory)
+    × (new.globals ≡ old.globals) × (new.exports ≡ old.exports) × (new.bodies ≡ old.bodies)
+
+abbrev pub exports-only : Module → Module → Type 0
+exports-only old new =
+    (new.types ≡ old.types) × (new.functions ≡ old.functions) × (new.memory ≡ old.memory)
+    × (new.globals ≡ old.globals) × (new.data ≡ old.data) × (new.bodies ≡ old.bodies)
+
+abbrev pub bodies-only : Module → Module → Type 0
+bodies-only old new =
+    (new.types ≡ old.types) × (new.functions ≡ old.functions) × (new.memory ≡ old.memory)
+    × (new.globals ≡ old.globals) × (new.data ≡ old.data) × (new.exports ≡ old.exports)
+
+pub data Read : ℕ → List ℕ → Module → Module → Option ℕ → Option ℕ → Type 0 where
+  read-types : {body : List ℕ} {old new : Module} {count : Option ℕ} {xs : List Signature}
+      → Vector TypeEntry body xs []
+      → new.types ≡ old.types ++ xs
+      → types-only old new
+      → Read 1 body old new count count
+  read-functions : {body : List ℕ} {old new : Module} {count : Option ℕ} {xs : List ℕ}
+      → Vector Index body xs []
+      → new.functions ≡ old.functions ++ xs
+      → functions-only old new
+      → Read 3 body old new count count
+  read-memory : {body : List ℕ} {old new : Module} {count : Option ℕ}
+      → (Unsigned 5 body 0 [] × (new.memory ≡ old.memory))
+        ⊎ ((limits : Limits) × OneMemory body limits [] × (new.memory ≡ some limits))
+      → memory-only old new
+      → Read 5 body old new count count
+  read-globals : {body : List ℕ} {old new : Module} {count : Option ℕ} {xs : List Global-Type}
+      → Vector GlobalItem body xs []
+      → new.globals ≡ old.globals ++ xs
+      → globals-only old new
+      → Read 6 body old new count count
+  read-exports : {body : List ℕ} {old new : Module} {count : Option ℕ} {xs : List Export}
+      → Vector ExportItem body xs []
+      → targets-in old xs ≡ true
+      → new.exports ≡ old.exports ++ xs
+      → exports-only old new
+      → Read 7 body old new count count
+  read-code : {body : List ℕ} {old new : Module} {count : Option ℕ} {xs : List Body}
+      → Vector (CodeItem old.types old.functions old.globals old.memory) body xs []
+      → map (λ item. item.ty) xs ≡ old.functions
+      → new.bodies ≡ old.bodies ++ xs
+      → bodies-only old new
+      → Read 10 body old new count count
+  read-data : {body : List ℕ} {old new : Module} {count : Option ℕ} {xs : List Segment}
+      → Vector DataItem body xs []
+      → (xs ≡ []) ⊎ (has-memory old.memory ≡ true)
+      → new.data ≡ old.data ++ xs
+      → data-only old new
+      → Read 11 body old new count count
+  read-count : {body : List ℕ} {current : Module} {count : Option ℕ} {n : ℕ}
+      → Unsigned 5 body n []
+      → n ≤ 4096
+      → Read 12 body current current count (some n)
+
+abbrev pub order : ℕ → ℕ
+order id = cond (eqb id 12) 10 (cond (eqb id 10) 11 (cond (eqb id 11) 12 id))
+
+pub data Sections : List ℕ → Module → ℕ → Option ℕ → Module → List ℕ → Type 0 where
+  no-sections : {bytes : List ℕ} {start : Module} → Sections bytes start 0 none start bytes
+  custom-section : {last size named : ℕ} {count : Option ℕ} {start current : Module}
+      {bytes rest after inner : List ℕ}
+      → Sections bytes start last count current (0 ∷ rest)
+      → Unsigned 5 rest size after
+      → size ≤ length after
+      → Unsigned 5 (take size after) named inner
+      → named ≤ length inner
+      → IsUtf8 (take named inner)
+      → Sections bytes start last count current (drop size after)
+  known-section : {id last size : ℕ} {count next : Option ℕ} {start old new : Module}
+      {bytes rest after : List ℕ}
+      → Sections bytes start last count old (id ∷ rest)
+      → Unsigned 5 rest size after
+      → size ≤ length after
+      → last < order id
+      → Read id (take size after) old new count next
+      → Sections bytes start (order id) next new (drop size after)
+
+abbrev pub empty : Module
+empty = record {
+  types = []; functions = []; memory = none; globals = []; «data» = []; exports = []; bodies = []
+}
+
+abbrev pub result-list : Option ValueType → List ValueType
+result-list (some ty) = [ ty ]
+result-list none = []
+
+abbrev pub index-code : Op → ℕ
+index-code (Br _) = 12
+index-code (BrIf _) = 13
+index-code (Call _) = 16
+index-code (LocalGet _) = 32
+index-code (LocalSet _) = 33
+index-code (LocalTee _) = 34
+index-code (GlobalGet _) = 35
+index-code (GlobalSet _) = 36
+index-code _ = 256
+
+abbrev pub index-of : Op → ℕ
+index-of (Br index) = index
+index-of (BrIf index) = index
+index-of (Call index) = index
+index-of (LocalGet index) = index
+index-of (LocalSet index) = index
+index-of (LocalTee index) = index
+index-of (GlobalGet index) = index
+index-of (GlobalSet index) = index
+index-of _ = 0
+
+abbrev pub closing-list : List ValueType → validate-Label → List ValueType
+closing-list results label = cond label.outer results (result-list label.result)
+
+abbrev pub branch-list : List ValueType → validate-Label → List ValueType
+branch-list results label = cond label.repeat [] (closing-list results label)
+
+abbrev pub branch-types : List ValueType → validate-Label → List Scalar
+branch-types results label = map scalar (branch-list results label)
+
+abbrev pub labels-of : List validate-Label → List ValueType → List (List Scalar)
+labels-of labels results = reverse (map (branch-types results) labels)
+
+abbrev pub Ready : Module → List ValueType → List ValueType → List validate-Label → List ℕ
+    → List ℕ → List Scalar → Type 0
+Ready m locals results labels start here s =
+    Partial (checker-context m locals results) (labels-of labels results) start s here
+
+abbrev pub stop-byte : Bool → ℕ
+stop-byte true = 5
+stop-byte false = 11
+
+abbrev pub Closes : Module → List ValueType → List ValueType → List validate-Label
+    → validate-Label → Bool → List ℕ → List ℕ → Type 0
+Closes m locals results labels label ended start rest =
+    Expression (checker-context m locals results) (labels-of labels results) (stop-byte ended)
+      start [] (stacked (closing-list results label) []) rest
+
+
+abbrev pub value-bits : execute-Value → ℕ
+value-bits (I32 x) = x
+value-bits (I64 x) = x
+value-bits (F32 x) = x
+
+abbrev pub LabelsMatch : List ℕ → List Op → List execute-Label → List ModelLabel → Type 0
+LabelsMatch _ _ [] [] = ⊤
+LabelsMatch start code (Exit base after keep ∷ ls) (exit arity tail height ∷ ml) =
+    (arity ≡ cond keep 1 0) × (height ≡ base) × At start code after tail
+    × LabelsMatch start code ls ml
+LabelsMatch start code (Repeat base entry ∷ ls) (repeat body height ∷ ml) =
+    (height ≡ base) × At start code entry body × LabelsMatch start code ls ml
+LabelsMatch _ _ _ _ = ⊥
+
+pub record FrameMatch (runtime : Module) (model : Model) (f : execute-Frame) (F : ModelFrame)
+    : Type 0 where
+  pub body : Body
+  pub found : get_elem? runtime.bodies f.function ≡ some body
+  pub signature : ModelSignature
+  pub code : Code
+  pub callee : Callee model f.function signature code
+  pub here : List ℕ
+  pub at : At code.code (ops body.code) f.pc here
+  pub labels : List ModelLabel
+  pub labelled : LabelsMatch code.code (ops body.code) (reverse f.labels) labels
+  pub is : F ≡ frame (length signature.results) here (reverse (map value-bits f.stack))
+      (map value-bits f.locals) labels
+
+abbrev pub CallersMatch : Module → Model → List execute-Frame → List ModelFrame → Type 0
+CallersMatch _ _ [] [] = ⊤
+CallersMatch runtime model (f ∷ fs) (F ∷ Fs) =
+    FrameMatch runtime model f F × CallersMatch runtime model fs Fs
+CallersMatch _ _ _ _ = ⊥
+
+abbrev pub store-of : List execute-Value → List ℕ → MachineStore
+store-of globals bytes = record { globals = map value-bits globals; memory = bytes }
+
+abbrev pub ConfigMatch : Module → Model → execute-Frame → List execute-Frame → List execute-Value
+    → List ℕ → Config → Type 0
+ConfigMatch runtime model f callers globals bytes C =
+    (F : ModelFrame) × (Fs : List ModelFrame) × FrameMatch runtime model f F
+    × CallersMatch runtime model (reverse callers) Fs
+    × (C ≡ active F Fs (store-of globals bytes))
+
+abbrev pub Entered : Module → ℕ → List execute-Value → ℕ → ℕ → execute-Frame → Type 0
+Entered runtime index arguments before after f =
+    (body : Body) × (get_elem? runtime.bodies index ≡ some body)
+    × (length arguments ≤ length body.locals)
+    × (f.function ≡ index) × (f.pc ≡ 0) × (f.stack ≡ []) × (f.labels ≡ [])
+    × (map value-bits f.locals
+        ≡ map value-bits arguments ++ zeros (map scalar (drop (length arguments) body.locals)))
+    × (after + length body.locals ≡ before)
+
+abbrev pub Start : Model → List ℕ → List ℕ → MachineStore → Config → Type 0
+Start model name arguments st C =
+    (i : ℕ) × (s : ModelSignature) × (c : Code) × Exported model.exports name i
+    × Callee model i s c × (length arguments ≡ length s.parameters)
+    × (C ≡ active (frame (length s.results) c.code [] (arguments ++ zeros c.locals) []) [] st)
+
+abbrev pub Running : Module → Model → List ℕ → List ℕ → MachineStore → ℕ → execute-Frame
+    → List execute-Frame → List execute-Value → List ℕ → Type 0
+Running runtime model name arguments st spent f callers globals bytes =
+    (C0 C : Config) × (k : ℕ) × Start model name arguments st C0 × Run model k C0 C × (k ≤ spent)
+    × ConfigMatch runtime model f callers globals bytes C
+
+abbrev pub option-bits : Option execute-Value → List ℕ
+option-bits none = []
+option-bits (some v) = [ value-bits v ]
+
+abbrev pub traps : execute-Fault → Bool
+traps (Unreachable _ _) = true
+traps (DivideByZero _ _) = true
+traps (MemoryBounds _ _) = true
+traps _ = false
+
+abbrev pub Stopped : Model → List ℕ → List ℕ → ℕ → MachineStore → MachineStore → execute-Fault
+    → Type 0
+Stopped model name arguments budget st final fault =
+    (traps fault ≡ true
+      → (C0 : Config) × Start model name arguments st C0 × Run model budget C0 (faulted final))
+    × (fault ≡ Budget
+      → (C0 C : Config) × Start model name arguments st C0 × Run model budget C0 C)
+
+abbrev pub Typed : Module → Type 0
+Typed runtime = map (λ body. body.ty) runtime.bodies ≡ runtime.functions
+
+abbrev pub Refused : Module → ℕ → execute-Fault → Type 0
+Refused runtime index fault =
+    (fault ≡ InvalidState)
+    ⊎ ((fault ≡ Budget) × (body : Body) × (get_elem? runtime.bodies index ≡ some body))

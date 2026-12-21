@@ -1,0 +1,182 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+use crate::{Fault, Limits, Segment};
+
+ghost { from RattleWasm.Machine use Placed, blank, copy-of as copy_of, fill-of as fill_of, little };
+ghost { from std.List use map };
+ghost { from RattleWasm.Memory use Access, Store };
+
+const PAGE: usize = 65536;
+const MAX_PAGES: usize = 8192;
+
+pub(crate) fn fits(size: usize, address: usize, width: usize) -> bool
+    ensures { Access size address width result }
+{
+    address <= size && width <= size - address
+}
+
+pub(crate) fn initialize(limits: Limits, segments: &[Segment<'_>]) -> Result<Vec<u8>, Fault>
+    ensures {
+        elim result [
+          | Ok bytes ↦ Placed (blank (limits.minimum * 65536)) (map specs.segment-of segments.now)
+              bytes
+          | Err _ ↦ ⊤
+        ]
+    }
+{
+    if limits.minimum > MAX_PAGES {
+        return Err(Fault::MemoryLimit);
+    }
+    let length = limits.minimum * PAGE;
+    for (index, segment) in segments.iter().enumerate() {
+        let address = segment.address as usize;
+        if !fits(length, address, segment.bytes.len()) {
+            return Err(Fault::DataBounds(index));
+        }
+    }
+    let mut bytes = Vec::new();
+    bytes
+        .try_reserve_exact(length)
+        .map_err(|_| Fault::MemoryLimit)?;
+    bytes.resize(length, 0);
+    for segment in segments {
+        if !store(&mut bytes, segment.address as usize, segment.bytes) {
+            return Err(Fault::InvalidState);
+        }
+    }
+    Ok(bytes)
+}
+
+pub(crate) fn size(bytes: &[u8]) -> Option<u32>
+    ensures { elim result [ | Some n ↦ n ≡ length bytes.now / 65536 | None ↦ ⊤ ] }
+{
+    let pages = bytes.len() / PAGE;
+    if pages > u32::MAX as usize {
+        return None;
+    }
+    Some(pages as u32)
+}
+
+pub(crate) fn grow(
+    bytes: &mut Vec<u8>,
+    limits: Limits,
+    delta: u32,
+    budget: &mut usize,
+) -> Result<u32, Fault>
+    ensures {
+        elim result [
+          | Ok previous ↦ ((previous ≡ 4294967295) × (bytes.new ≡ bytes.old)
+                  × (budget.new ≤ budget.old))
+              ⊎ ((previous ≡ length bytes.old / 65536)
+                  × (length bytes.old / 65536 + delta ≤ limits.maximum)
+                  × (bytes.new ≡ bytes.old ++ blank (delta * 65536))
+                  × (budget.new + delta ≡ budget.old))
+          | Err fault ↦ (fault ≡ types.InvalidState) ⊎ (fault ≡ types.Budget)
+        ]
+    }
+{
+    let old = size(bytes).ok_or(Fault::InvalidState)?;
+    let pages = old as usize + delta as usize;
+    if pages > MAX_PAGES || pages > limits.maximum {
+        return Ok(u32::MAX);
+    }
+    *budget = budget.checked_sub(delta as usize).ok_or(Fault::Budget)?;
+    if bytes.try_reserve_exact(delta as usize * PAGE).is_err() {
+        return Ok(u32::MAX);
+    }
+    bytes.resize(bytes.len() + delta as usize * PAGE, 0);
+    Ok(old)
+}
+
+pub(crate) fn store(bytes: &mut [u8], address: usize, source: &[u8]) -> bool
+    ensures { Store bytes.old address source.now result bytes.new }
+{
+    if !fits(bytes.len(), address, source.len()) {
+        return false;
+    }
+    bytes[address..address + source.len()].copy_from_slice(source);
+    true
+}
+
+pub(crate) fn load(bytes: &[u8], address: usize, width: usize, signed: bool) -> Option<u64>
+    ensures {
+        elim result [
+          | Some bits ↦ (width ≤ 8) × Access (length bytes.now) address width true
+              × (little (take width (drop address bytes.now)) < 2 ^ (8 * width))
+              × (bits ≡ cond (signed && leb (2 ^ (8 * width - 1))
+                    (little (take width (drop address bytes.now))))
+                  (little (take width (drop address bytes.now)) + 2 ^ 64 - 2 ^ (8 * width))
+                  (little (take width (drop address bytes.now))))
+          | None ↦ (8 < width) ⊎ Access (length bytes.now) address width false
+        ]
+    }
+{
+    if width > 8 || !fits(bytes.len(), address, width) {
+        return None;
+    }
+    let mut value = [0u8; 8];
+    value[..width].copy_from_slice(&bytes[address..address + width]);
+    let bits = u64::from_le_bytes(value);
+    let shift = 8 * width as u64;
+    if signed && 0 < width && width < 8 && bits >= 1 << (shift - 1) {
+        return Some(bits + (u64::MAX - ((1 << shift) - 1)));
+    }
+    Some(bits)
+}
+
+pub(crate) fn copy(
+    bytes: &mut [u8],
+    target: usize,
+    source: usize,
+    count: usize,
+    budget: &mut usize,
+    trap: Fault,
+) -> Result<(), Fault>
+    ensures {
+        elim result [
+          | Ok _ ↦ Access (length bytes.old) target count true
+              × Access (length bytes.old) source count true
+              × (bytes.new ≡ copy_of bytes.old target source count)
+              × (budget.new + count ≡ budget.old)
+          | Err fault ↦ ((fault ≡ trap) × (bytes.new ≡ bytes.old)
+                × ((Access (length bytes.old) target count false)
+                  ⊎ (Access (length bytes.old) source count false)))
+              ⊎ (fault ≡ types.Budget)
+        ]
+    }
+{
+    if !fits(bytes.len(), target, count) || !fits(bytes.len(), source, count) {
+        return Err(trap);
+    }
+    *budget = budget.checked_sub(count).ok_or(Fault::Budget)?;
+    bytes.copy_within(source..source + count, target);
+    Ok(())
+}
+
+pub(crate) fn fill(
+    bytes: &mut [u8],
+    target: usize,
+    value: u8,
+    count: usize,
+    budget: &mut usize,
+    trap: Fault,
+) -> Result<(), Fault>
+    ensures {
+        elim result [
+          | Ok _ ↦ Access (length bytes.old) target count true
+              × (bytes.new ≡ fill_of bytes.old target value count)
+              × (budget.new + count ≡ budget.old)
+          | Err fault ↦ ((fault ≡ trap) × (bytes.new ≡ bytes.old)
+                × Access (length bytes.old) target count false)
+              ⊎ (fault ≡ types.Budget)
+        ]
+    }
+{
+    if !fits(bytes.len(), target, count) {
+        return Err(trap);
+    }
+    *budget = budget.checked_sub(count).ok_or(Fault::Budget)?;
+    bytes[target..target + count].fill(value);
+    Ok(())
+}

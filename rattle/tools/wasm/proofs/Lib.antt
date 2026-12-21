@@ -1,0 +1,1944 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+from RattleGenerated.Prelude use Option, ThisTarget, false, true
+mod proofs ⦃this_target : ThisTarget⦄ where
+pub mod Bridge
+pub mod Stack
+pub mod Decoding
+pub mod Arity
+pub mod Unique
+pub mod Jumping
+pub mod Numbers
+pub mod Running
+from Rattle.wasm.crate.proofs.Bridge use decodes-of
+from Rattle.wasm.crate.proofs.Unique use no-opener, plain-of
+from Rattle.wasm.crate.proofs.Jumping use at-all, at-prefix, jumps-cons, jumps-join, jumps-none,
+    jumps-one, jumps-set, jumps-unset, middle-at, plain-jumped, set-at-middle, set-middle
+from Rattle.wasm.crate.proofs.Decoding use block-at, if-at, loop-at, br-at, br-if-at, get-map,
+    plain-at
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_reverse
+from Rattle.wasm.crate.proofs.Stack use
+    empty-of-length, empty-of-short, holds-block, holds-unit, nested-body, none-of, not-ended,
+    result-types, holds-empty, holds-nil, holds-start, take-snoc, take-get, take-all, holds-popped,
+        holds-pushed,
+        select-holds, stopped,
+        holds-last, holds-mono, holds-push, holds-some,
+    pushed-none, regroup, stacked-cons, stacked-snoc
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌, ◌^◌
+pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
+from Rattle.wasm.crate.needs use
+    impl-Module-a-read_memory-returns-goal, binary-impl-Reader-a-initializer-returns-goal,
+    impl-Module-a-read_globals-loop-entry-init-goal,
+    impl-Module-a-read_globals-loop-entry-preserved-goal,
+    impl-Module-a-read_globals-returns-goal, impl-Module-a-read_data-loop-entry-init-goal,
+    impl-Module-a-read_data-loop-entry-preserved-goal, impl-Module-a-read_data-returns-goal,
+    impl-Module-a-validate-loop-input-init-goal, impl-Module-a-validate-loop-input-preserved-goal,
+    impl-Module-a-validate-loop-input-preserved-2-goal, impl-Module-a-validate-returns-2-goal,
+    impl-Module-a-read_code-loop-index-init-goal, impl-Module-a-read_code-loop-index-preserved-goal,
+    impl-Module-a-read_code-returns-goal,
+    binary-impl-Reader-a-op-returns-goal, binary-impl-Reader-a-op-returns-in-Some-goal,
+    binary-impl-Reader-a-memory_op-returns-goal,
+    binary-impl-Reader-a-memory_op-returns-then-opcode-ge54-goal,
+    binary-impl-Reader-a-block_type-returns-goal,
+    execute-impl-Frame-branch-returns-clause-taken-goal,
+    execute-impl-Frame-branch-returns-then-base-len-2-clause-ready-goal,
+    execute-impl-Frame-branch-returns-then-base-len-3-clause-ready-goal,
+    execute-impl-Frame-branch-returns-then-base-len-clause-ready-goal,
+    impl-Module-a-read_functions-loop-entry-init-goal,
+    impl-Module-a-read_functions-loop-entry-preserved-goal, impl-Module-a-read_functions-returns-goal,
+    impl-Module-a-read_exports-loop-entry-init-goal, impl-Module-a-read_exports-loop-entry-preserved-goal,
+    impl-Module-a-read_exports-returns-2-goal, impl-Module-a-read_types-loop-entry-init-goal, impl-Module-a-read_types-loop-entry-preserved-goal,
+    impl-Module-a-read_types-loop-input-init-goal, impl-Module-a-read_types-loop-input-preserved-goal,
+    impl-Module-a-read_types-loop-output-init-goal, impl-Module-a-read_types-loop-output-preserved-goal,
+    impl-Module-a-read_types-returns-goal,
+        validate-impl-Checker-target-returns-goal, validate-impl-Checker-step-returns-goal,
+    validate-impl-Checker-expression-decode-init-goal, validate-body-returns-goal,
+        validate-impl-Checker-close-returns-goal,
+    validate-impl-Checker-expression-returns-in-Else-goal,
+    validate-impl-Checker-expression-returns-in-End-goal,
+    validate-impl-Checker-expression-decode-preserved-goal,
+        validate-impl-Checker-nested-returns-goal,
+    validate-impl-Operands-pop_any-returns-goal,
+    validate-impl-Operands-pop_all-returns-goal, validate-impl-Operands-push_all-returns-goal,
+    validate-impl-Operands-stop-returns-goal,
+    validate-declare-loop-copy-init-goal,
+    validate-declare-loop-copy-preserved-goal, validate-declare-loop-group-init-goal,
+    validate-declare-loop-group-preserved-goal, validate-declare-returns-goal,
+    memory-copy-returns-goal, memory-fill-returns-goal, memory-initialize-loop-segment-init-goal,
+    memory-initialize-loop-segment-preserved-goal, memory-initialize-returns-goal,
+    memory-load-overflow_add-result-goal,
+    memory-load-returns-goal, memory-load-returns-then-bits-shift-goal, memory-grow-returns-goal,
+    memory-store-returns-goal, signed32-returns-goal, signed32-returns-then-byte-lt128-goal,
+    signed32-returns-then-byte-lt64-goal, signed64-returns-goal, signed64-returns-then-byte-lt128-goal,
+    signed64-returns-then-byte-lt64-goal, unsigned64-returns-goal,
+    unsigned64-returns-then-byte-lt128-goal,
+    unsigned-returns-goal, unsigned-returns-then-byte-lt128-goal,
+    unsigned-returns-then-high-gt33554431-clause-complete-goal
+from RattleWasm.Binary use
+    continued, continued64, more as more32, more64, negative, negative64, peel, positive, positive64, terminal, terminal64
+from RattleWasm.Control use deliver, leave, resolve, restart, restore, top
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_clones, equal_copies
+from RattleWasm.Machine use blank, little, placed-none, placed-one, repeated
+from Rattle.core.specs.Numbers.Bits use of_little_endian
+from RattleWasm.Typing use Scalar, begun, blocked, close, end, if-elsed, if-thened, looped, push,
+    results-of, branched, branched-if, discard, leave, select, stepped, trap
+from RattleLanguage.Target use address_space
+from Rattle.wasm.specs use Sections, Typed, empty,
+    target-in, targets-in, has-memory, Ops, Holds, Popped, Ready,
+    block-scalar, stop-byte, branch-types, scalar,
+    stacked, At, Jumped, Jumps, checker-context, if-else, if-plain, labels-of,
+    CodeItem, Counted, DataHead, data-count, no-data-count, custom-section, known-section, no-sections, order, Read, read-code, read-count,
+    read-data, read-exports, read-functions, read-globals, read-memory, read-types, DataItem, GlobalItem, code-item, data-item, explicit-memory, global-item,
+    memory-zero, bounded, unbounded,
+    ExportItem, Kind, MemArg, Targets, TypeEntry, aligned, block-decoded, copy-decoded,
+    declared-locals, empty-block, export-item, fill, fill-decoded, function-target, global-target,
+    grow-decoded, i32-constant, i32-decoded, i64-constant, i64-decoded, if-decoded, index-decoded, indexed, kind-i32, kind-i64,
+    load, loop-decoded, memory-decoded, memory-exponent, memory-signed, memory-target, memory-type,
+    more-groups, more-ops, no-groups, no-ops, ops, plain-decoded, size-decoded, store, type-entry,
+    valued-block
+from Rattle.wasm.types use
+    Body, Export, Global-Type, Limits, Module, Segment, I32, I64, Instruction, Jump, Signature,
+    ValueType
+from RattleWasm.Module use Index, done, index, magic, snoc, vector
+from native.List use replicate, take_of_length-le, get_elem?, length, length-append, length-map,
+    length-take_of_le, set, take,
+    take-take, length-drop, drop, drop-take
+from native.Bool use eqb
+from native.Nat use min-eq_left, mod-eq_of_lt, one-le-pow, pow-add, pow-le-pow_right
+from std.List use List, [], map, append-nil, append_assoc, map-append, ◌++◌, ◌∷◌
+from std.Bool use Bool, ◌&&◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use none, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub replicate-blank : (n : ℕ) → replicate n 0 ≡ blank n
+unfolding replicate
+replicate-blank zero = refl
+replicate-blank (suc n) = ap (λ t. 0 ∷ t) (replicate-blank n)
+
+pub memory-initialize-loop-segment-init {𝓁} : memory-initialize-loop-segment-init-goal {𝓁}
+memory-initialize-loop-segment-init known after placed =
+    let (clones, all, whole) = known.resize.ensures.value in
+    let cloned = equal_copies _ _ all in
+    let empty0 : known.borrow-try_reserve_exact.new ≡ [] =
+      known.try_reserve_exact.ensures.keeps ∙ known.new-bytes.ensures.value in
+    let M = known.args.limits.minimum * 65536 in
+    let t0 : take {A = ℕ} M [] ≡ [] = take_of_length-le [] (omega) in
+    let m0 : M - length {A = ℕ} [] ≡ M = omega in
+    let new-is : known.borrow-resize.new ≡ blank M =
+      rw (whole, cloned, empty0, known.length.is, replicate-blank _, t0, m0) refl in
+    rw (new-is, known.into_iter.ensures.value) at placed
+
+pub memory-initialize-loop-segment-preserved {𝓁} :
+    memory-initialize-loop-segment-preserved-goal {𝓁}
+memory-initialize-loop-segment-preserved known after placed =
+    let step = (rw known.in-Some-next.is at known.next-2.ensures.value).lower in
+    let stored = rw (known.if-not-store.is, known.deref_mut.ensures.before,
+      known.deref_mut.ensures.after) at known.store.ensures.value in
+    known.loop-segment.invariant after (rw step (placed-one stored placed))
+
+pub memory-initialize-returns {𝓁} : memory-initialize-returns-goal {𝓁}
+memory-initialize-returns known =
+    let last = (rw known.in-None-next.is at known.next-2.ensures.value).lower in
+    known.loop-segment.invariant known.loop-segment.bytes (rw last.0 placed-none)
+
+pub memory-grow-returns {𝓁} : memory-grow-returns-goal {𝓁}
+memory-grow-returns known =
+    let bytes0 = known.args.bytes.old in
+    let added = known.args.delta * 65536 in
+    let ssome : known.size.result ≡ some known.in_ok-old.field-0 =
+      grind (known.ok_or-old.ensures.value, known.in_ok-old.is) in
+    let old-is = rw ssome at known.size.ensures.value in
+    let kept = known.try_reserve_exact.ensures.keeps in
+    let len-is : known.len.result ≡ length bytes0 = rw kept at known.len.ensures.value in
+    let same-length : length known.borrow-try_reserve_exact.new ≡ length bytes0 = ap length kept in
+    let taken : take (known.len.result + added) known.borrow-try_reserve_exact.new ≡ bytes0 =
+      rw (kept, len-is) (take_of_length-le bytes0 (omega)) in
+    let count : known.len.result + added - length known.borrow-try_reserve_exact.new ≡ added =
+      omega only (len-is, same-length) in
+    let (clones, all, whole) = known.resize.ensures.value in
+    let cloned = equal_copies _ _ all in
+    let new-is : known.args.bytes.new ≡ bytes0 ++ blank added =
+      rw (whole, cloned, taken, count, replicate-blank added) refl in
+    let bsome : known.checked_sub.result ≡ some known.in_ok-budget.field-0 =
+      grind (known.ok_or-budget.ensures.value, known.in_ok-budget.is) in
+    let spent = rw bsome at known.checked_sub.ensures.value in
+    inr (grind_qf (old-is, known.deref.ensures.value),
+      grind_qf (old-is, known.deref.ensures.value, known.pages.is, known.if-pages-maximum.is),
+      new-is, omega only (known.end-budget, spent.0, spent.1))
+
+pub replicate-repeated : (n byte : ℕ) → replicate n byte ≡ repeated n byte
+unfolding replicate
+replicate-repeated zero _ = refl
+replicate-repeated (suc n) byte = ap (λ t. byte ∷ t) (replicate-repeated n byte)
+
+pub memory-copy-returns {𝓁} : memory-copy-returns-goal {𝓁}
+memory-copy-returns known =
+    let old = known.args.bytes.old in
+    let target = known.args.target in
+    let source = known.args.source in
+    let count = known.args.count in
+    let (_, _, starts, ends, _, _, picked) = known.copy_within.ensures.value in
+    let picked = rw (starts, ends) at picked in
+    let width : source + count - source ≡ count = omega in
+    let (_, moved) = rw width at picked in
+    let new-is =
+      known.end-bytes ∙ moved ∙ sym (append_assoc (take target old) _ _) in
+    let bsome : known.checked_sub.result ≡ some known.in_ok-budget.field-0 =
+      grind (known.ok_or-budget.ensures.value, known.in_ok-budget.is) in
+    let spent = rw bsome at known.checked_sub.ensures.value in
+    (grind_qf (known.fits.ensures.value, known.if-not-fits.is, known.len.ensures.value),
+      grind_qf (known.fits-else-not-fits.ensures.value, known.if-not-fits-else-not-fits.is,
+        known.len-else-not-fits.ensures.value),
+      new-is, omega only (known.end-budget, spent.0, spent.1))
+
+pub memory-fill-returns {𝓁} : memory-fill-returns-goal {𝓁}
+memory-fill-returns known =
+    let old = known.args.bytes.old in
+    let target = known.args.target in
+    let count = known.args.count in
+    let value = known.args.value in
+    let part = known.index.result in
+    let fits : target + count ≤ length old =
+      grind_qf (known.fits.ensures.value, known.if-not-fits.is, known.len.ensures.value) in
+    let (part-old, whole) = known.index.ensures.value in
+    let part-length : length part.old ≡ count =
+      rw part-old (length-drop target (take (target + count) old)
+        ∙ ap (λ n. n - target) (length-take_of_le (target + count) old fits)
+        ∙ omega) in
+    let filled : part.new ≡ repeated count value =
+      equal_copies _ _ known.fill.ensures.value
+        ∙ ap (λ n. replicate n value) part-length ∙ replicate-repeated count value in
+    let front : take target (take (target + count) old) ≡ take target old =
+      take-take target (target + count) old
+      ∙ ap (λ i. take i old) (min-eq_left {n = target} {m = target + count} omega) in
+    let new-is = known.end-bytes ∙ rw (front, filled) at whole in
+    let bsome : known.checked_sub.result ≡ some known.in_ok-budget.field-0 =
+      grind (known.ok_or-budget.ensures.value, known.in_ok-budget.is) in
+    let spent = rw bsome at known.checked_sub.ensures.value in
+    (fits, new-is, omega only (known.end-budget, spent.0, spent.1))
+
+pub little-of : (xs : List ℕ) → of_little_endian xs ≡ little xs
+little-of [] = refl
+little-of (b ∷ r) = ap (λ t. b + 256 * t) (little-of r)
+
+pub little-zeros : (w n : ℕ) → little (drop w (replicate n 0)) ≡ 0
+unfolding drop replicate
+little-zeros zero zero = refl
+little-zeros (suc _) zero = refl
+little-zeros zero (suc n) = grind_qf (little-zeros zero n)
+little-zeros (suc w) (suc n) = little-zeros w n
+
+pub little-pad : (xs ys : List ℕ) → little ys ≡ 0 → little (xs ++ ys) ≡ little xs
+little-pad [] _ z = z
+little-pad (b ∷ r) ys z = ap (λ t. b + 256 * t) (little-pad r ys z)
+
+pub little-bound : (xs : List ℕ) → ((i b : ℕ) → get_elem? xs i ≡ some b → b < 2 ^ 8)
+    → little xs < 2 ^ (8 * length xs)
+little-bound [] _ = grind_qf
+little-bound (b ∷ r) each =
+    let head : b < 2 ^ 8 = each 0 b refl in
+    let tail = little-bound r (λ i x e. each (suc i) x e) in
+    let pw : 2 ^ (8 * length (b ∷ r)) ≡ 2 ^ 8 * 2 ^ (8 * length r) =
+      ap (λ k. 2 ^ k) omega ∙ pow-add 2 8 (8 * length r) in
+    rw pw (grind_qf (head, tail))
+
+pub memory-load-overflow_add-result {𝓁} : memory-load-overflow_add-result-goal {𝓁}
+memory-load-overflow_add-result known =
+    let bytes0 = known.args.bytes.now in
+    let a = known.args.address in
+    let w = known.args.width in
+    let fits0 : a + w ≤ length bytes0 =
+      grind_qf (known.fits.ensures.value, known.if-not-fits.is, known.len.ensures.value) in
+    let part-is : known.index-2.result.now ≡ take w (drop a bytes0) =
+      known.index-2.ensures.value ∙ drop-take a (a + w) bytes0
+        ∙ ap (λ k. take k (drop a bytes0)) omega in
+    let (_, value-is) = known.index.ensures.value in
+    let bits-is : known.from_le_bytes-bits.result ≡ little (take w (drop a bytes0)) =
+      known.from_le_bytes-bits.ensures.value.0
+        ∙ rw (value-is, known.copy_from_slice.ensures.value, part-is)
+            (little-of _ ∙ little-pad (take w (drop a bytes0)) _ (little-zeros w 8)) in
+    let len-raw : length (take w (drop a bytes0)) ≡ w =
+      length-take_of_le w (drop a bytes0) (rw (length-drop a bytes0) (omega only (fits0))) in
+    let bound : little (take w (drop a bytes0)) < 2 ^ (8 * w) =
+      rw len-raw at (rw part-is at (little-bound _ known.index-2.range-items)) in
+    let shift-is = known.shift.is in
+    let big : 2 ^ (8 * w) ≤ 2 ^ 56 = pow-le-pow_right {n = 2} (omega only) {j = 56} (omega only
+        (known.if-width-lt8.is)) in
+    let one = one-le-pow (8 * w) 2 (omega) in
+    let m : (1 * 2 ^ known.shift.result) % 2 ^ 64 ≡ 2 ^ (8 * w) =
+      rw shift-is (mod-eq_of_lt (grind_qf (big)) ∙ omega) in
+    rw (m, bits-is) (grind_qf (bound, one, big))
+
+pub memory-load-returns-then-bits-shift {𝓁} : memory-load-returns-then-bits-shift-goal {𝓁}
+memory-load-returns-then-bits-shift known =
+    let bytes0 = known.args.bytes.now in
+    let a = known.args.address in
+    let w = known.args.width in
+    let fits0 : a + w ≤ length bytes0 =
+      grind_qf (known.fits.ensures.value, known.if-not-fits.is, known.len.ensures.value) in
+    let part-is : known.index-2.result.now ≡ take w (drop a bytes0) =
+      known.index-2.ensures.value ∙ drop-take a (a + w) bytes0
+        ∙ ap (λ k. take k (drop a bytes0)) omega in
+    let (_, value-is) = known.index.ensures.value in
+    let bits-is : known.from_le_bytes-bits.result ≡ little (take w (drop a bytes0)) =
+      known.from_le_bytes-bits.ensures.value.0
+        ∙ rw (value-is, known.copy_from_slice.ensures.value, part-is)
+            (little-of _ ∙ little-pad (take w (drop a bytes0)) _ (little-zeros w 8)) in
+    let len-raw : length (take w (drop a bytes0)) ≡ w =
+      length-take_of_le w (drop a bytes0) (rw (length-drop a bytes0) (omega only (fits0))) in
+    let bound : little (take w (drop a bytes0)) < 2 ^ (8 * w) =
+      rw len-raw at (rw part-is at (little-bound _ known.index-2.range-items)) in
+    let shift-is = known.shift.is in
+    let big : 2 ^ (8 * w) ≤ 2 ^ 56 = pow-le-pow_right {n = 2} (omega only) {j = 56} (omega only
+        (known.if-width-lt8.is)) in
+    let half : 2 ^ (8 * w - 1) ≤ 2 ^ 56 = pow-le-pow_right {n = 2} (omega only) {j = 56} (omega only
+        (known.if-width-lt8.is)) in
+    let one = one-le-pow (8 * w) 2 (omega) in
+    let m : (1 * 2 ^ known.shift.result) % 2 ^ 64 ≡ 2 ^ (8 * w) =
+      rw shift-is (mod-eq_of_lt (grind_qf (big)) ∙ omega) in
+    let m' : (1 * 2 ^ (known.shift.result - 1)) % 2 ^ 64 ≡ 2 ^ (8 * w - 1) =
+      rw shift-is (mod-eq_of_lt (grind_qf (half)) ∙ omega) in
+    let neg : 2 ^ (8 * w - 1) ≤ little (take w (drop a bytes0)) =
+      rw (m', bits-is) at known.if-bits-shift.is in
+    (omega only (known.if-width-gt8.is), fits0, bound,
+      rw (m, bits-is, known.if-signed.is) (grind_qf (neg, one, big, bound)))
+
+pub memory-load-returns {𝓁} : memory-load-returns-goal {𝓁}
+memory-load-returns known =
+    let bytes0 = known.args.bytes.now in
+    let a = known.args.address in
+    let w = known.args.width in
+    let fits0 : a + w ≤ length bytes0 =
+      grind_qf (known.fits.ensures.value, known.if-not-fits.is, known.len.ensures.value) in
+    let part-is : known.index-2.result.now ≡ take w (drop a bytes0) =
+      known.index-2.ensures.value ∙ drop-take a (a + w) bytes0
+        ∙ ap (λ k. take k (drop a bytes0)) omega in
+    let (_, value-is) = known.index.ensures.value in
+    let bits-is : known.from_le_bytes-bits.result ≡ little (take w (drop a bytes0)) =
+      known.from_le_bytes-bits.ensures.value.0
+        ∙ rw (value-is, known.copy_from_slice.ensures.value, part-is)
+            (little-of _ ∙ little-pad (take w (drop a bytes0)) _ (little-zeros w 8)) in
+    let len-raw : length (take w (drop a bytes0)) ≡ w =
+      length-take_of_le w (drop a bytes0) (rw (length-drop a bytes0) (omega only (fits0))) in
+    let bound : little (take w (drop a bytes0)) < 2 ^ (8 * w) =
+      rw len-raw at (rw part-is at (little-bound _ known.index-2.range-items)) in
+    (omega only (known.if-width-gt8.is), fits0, bound,
+      elim known.not-then-signed.branch [
+        | inl way ↦ rw (way.if-signed.is) bits-is
+        | inr (inl way) ↦ grind_qf (way.if-width.is, bits-is, bound)
+        | inr (inr (inl way)) ↦ grind_qf (way.if-width-lt8.is, known.if-width-gt8.is, bits-is)
+        | inr (inr (inr way)) ↦
+          let half : 2 ^ (8 * w - 1) ≤ 2 ^ 56 =
+            pow-le-pow_right {n = 2} (omega only) {j = 56} (omega only (way.if-width-lt8.is)) in
+          let m' : (1 * 2 ^ (known.shift.result - 1)) % 2 ^ 64 ≡ 2 ^ (8 * w - 1) =
+            rw known.shift.is (mod-eq_of_lt (grind_qf (half)) ∙ omega) in
+          let pos : little (take w (drop a bytes0)) < 2 ^ (8 * w - 1) =
+            rw (m', bits-is) at way.if-bits-shift.is in
+          grind_qf (pos, bits-is)
+      ])
+
+pub memory-store-returns {𝓁} : memory-store-returns-goal {𝓁}
+memory-store-returns known =
+    let old = known.args.bytes.old in
+    let address = known.args.address in
+    let end = address + known.len-2.result in
+    let prefix =
+      take-take address end old
+      ∙ ap (λ i. take i old) (min-eq_left {n = address} {m = end} omega) in
+    (grind_qf, grind_qf prefix)
+
+pub execute-impl-Frame-branch-returns-then-base-len-clause-ready {𝓁} :
+    execute-impl-Frame-branch-returns-then-base-len-clause-ready-goal {𝓁}
+execute-impl-Frame-branch-returns-then-base-len-clause-ready known ready =
+    let label = known.in-Repeat in
+    let (_, found) = rw known.in_ok-label.is at known.get-label.ensures.value in
+    let (target, _) = resolve known.args.self.old.labels known.args.depth _ ready.0 (
+      rw (known.deref.ensures.value, known.index.is, known.len-count.ensures.value, label.is) at
+        found) in
+    grind_qf (ready.1 _ label.base label.entry target)
+
+pub execute-impl-Frame-branch-returns-then-base-len-2-clause-ready {𝓁} :
+    execute-impl-Frame-branch-returns-then-base-len-2-clause-ready-goal {𝓁}
+execute-impl-Frame-branch-returns-then-base-len-2-clause-ready known ready =
+    let label = known.in-Exit in
+    let (_, found) = rw known.in_ok-label.is at known.get-label.ensures.value in
+    let (target, _) = resolve known.args.self.old.labels known.args.depth _ ready.0 (
+      rw (known.deref.ensures.value, known.index.is, known.len-count.ensures.value, label.is) at
+        found) in
+    grind_qf (ready.2 _ label.base label.after label.keep target).0
+
+pub execute-impl-Frame-branch-returns-then-base-len-3-clause-ready {𝓁} :
+    execute-impl-Frame-branch-returns-then-base-len-3-clause-ready-goal {𝓁}
+execute-impl-Frame-branch-returns-then-base-len-3-clause-ready known ready =
+    let label = known.in-Exit in
+    let (_, found) = rw known.in_ok-label.is at known.get-label.ensures.value in
+    let (target, _) = resolve known.args.self.old.labels known.args.depth _ ready.0 (
+      rw (known.deref.ensures.value, known.index.is, known.len-count.ensures.value, label.is) at
+        found) in
+    grind_qf ((ready.2 _ label.base label.after label.keep target).1 known.if-keep.is)
+
+pub execute-impl-Frame-branch-returns-clause-taken {𝓁} :
+    execute-impl-Frame-branch-returns-clause-taken-goal {𝓁}
+execute-impl-Frame-branch-returns-clause-taken known _ =
+    let old = known.args.self.old in
+    let count = known.len-count.ensures.value in
+    let index = rw count at known.index.is in
+    let (_, found) = rw known.in_ok-label.is at known.get-label.ensures.value in
+    let (target, kept) =
+      resolve old.labels known.args.depth known.in_ok-label.field-0.now grind_qf
+        (rw (known.deref.ensures.value, index) at found) in
+    rw known.end-self (elim known.match-label.branch [
+      | inl way ↦
+          let label = way.in-Repeat in
+          rw (way.self-pc-is, way.self-labels-is, way.self-stack-is,
+              way.truncate-in-Repeat.ensures.keeps, way.truncate.ensures.keeps, count, kept,
+              label.is)
+            (restart (rw label.is at target) (restore old.stack label.base grind_qf))
+      | inr way ↦
+          let label = way.in-Exit in
+          rw (way.self-pc-is, way.self-labels-is, way.self-stack-is,
+              way.truncate-in-Exit.ensures.keeps, index)
+            (elim way.if-keep.branch [
+              | inl carry ↦
+                  let value = carry.in_ok-value.field-0 in
+                  let last = sym carry.pop-value.ensures.last ∙ carry.in_ok-value.is in
+                  let body = take (length old.stack - 1) old.stack in
+                  let size = length-take_of_le (length old.stack - 1) old.stack omega in
+                  rw (carry.self-stack-is, carry.push.ensures.value,
+                      carry.truncate-then-keep.ensures.keeps, carry.pop-value.ensures.rest)
+                    (deliver (rw (label.is, carry.if-keep.is) at target)
+                      (top old.stack value grind_qf last)
+                      (restore body label.base (rw size grind_qf)))
+              | inr empty-arm ↦
+                  rw (empty-arm.self-stack-is, empty-arm.truncate-else-keep.ensures.keeps)
+                    (leave (rw (label.is, empty-arm.if-keep.is) at target)
+                      (restore old.stack label.base grind_qf))
+            ])
+    ])
+
+pub unsigned-returns-then-byte-lt128 {𝓁} : unsigned-returns-then-byte-lt128-goal {𝓁}
+unsigned-returns-then-byte-lt128 known value is =
+    let (_, split) = rw known.in_ok-first.is at known.split_first-first.ensures.value in
+    let number : value ≡ known.byte.result = grind_qf only is in
+    rw (split, known.end-input, number, known.byte.is) (terminal grind_qf grind_qf λ last. grind_qf)
+
+pub unsigned-returns {𝓁} : unsigned-returns-goal {𝓁}
+unsigned-returns known value is =
+    let high = known.in_ok-high.field-0 in
+    let (_, split) = rw known.in_ok-first.is at known.split_first-first.ensures.value in
+    let number : value ≡ high * 128 + (known.byte.result - 128) = grind_qf only is in
+    rw (split, number, known.byte.is)
+      (continued {high = high} grind_qf grind_qf grind_qf
+        (known.unsigned-high.ensures.value high known.in_ok-high.is))
+
+pub unsigned-returns-then-high-gt33554431-clause-complete {𝓁} :
+    unsigned-returns-then-high-gt33554431-clause-complete-goal {𝓁}
+unsigned-returns-then-high-gt33554431-clause-complete known value rest small model =
+    let (_, split) = rw known.in_ok-first.is at known.split_first-first.ensures.value in
+    let above : 127 < known.in_ok-first.field-0.0.now =
+      grind_qf only (known.byte.is, known.if-byte-lt128.is) in
+    let (high, inner, bound) = peel (rw split at model) above small in
+    let (found, _) = known.unsigned-high.ensures.complete high rest omega inner in
+    let same : known.in_ok-high.field-0 ≡ high = grind_qf only (found, known.in_ok-high.is) in
+    absurd (omega (same, bound, known.if-high-gt33554431.is))
+
+pub impl-Module-a-read_functions-loop-entry-init {𝓁} :
+    impl-Module-a-read_functions-loop-entry-init-goal {𝓁}
+impl-Module-a-read_functions-loop-entry-init known =
+    let (count, _, _) = rw known.in_ok-count.is at known.count-count.ensures.value in
+    (_, count, [], done, sym (append-nil _))
+
+pub impl-Module-a-read_functions-loop-entry-preserved {𝓁} :
+    impl-Module-a-read_functions-loop-entry-preserved-goal {𝓁}
+impl-Module-a-read_functions-loop-entry-preserved known =
+    let (middle, count, xs, items, functions) = known.loop-entry.invariant in
+    let (step, _) = rw known.in_ok-index.is at known.index-index.ensures.value in
+    let next : (known.loop-entry.entry + 1) % (address_space known.target) ≡ suc known.loop-entry.entry =
+      grind_qf in
+    (middle, count, xs ++ [ known.in_ok-index.field-0 ], rw next (snoc Index items (index step)),
+      known.push.ensures.value ∙ ap (λ it. it ++ [ known.in_ok-index.field-0 ]) functions
+        ∙ append_assoc _ xs _)
+
+pub impl-Module-a-read_functions-returns {𝓁} : impl-Module-a-read_functions-returns-goal {𝓁}
+impl-Module-a-read_functions-returns known =
+    let (middle, count, xs, items, functions) = known.loop-entry.invariant in
+    let same : known.loop-entry.entry ≡ known.in_ok-count.field-0 = omega in
+    rw (known.end-section, known.end-self) (xs, vector count (rw same at items), functions,
+      refl, refl, refl, refl, refl, refl)
+
+pub impl-Module-a-read_types-loop-entry-init {𝓁} : impl-Module-a-read_types-loop-entry-init-goal {𝓁}
+impl-Module-a-read_types-loop-entry-init known =
+    let (count, _, _) = rw known.in_ok-count.is at known.count-count.ensures.value in
+    (_, count, [], done, sym (append-nil _))
+
+pub impl-Module-a-read_types-loop-input-init {𝓁} : impl-Module-a-read_types-loop-input-init-goal {𝓁}
+impl-Module-a-read_types-loop-input-init known =
+    let (byte, _) = rw known.in_ok-byte.is at known.byte.ensures.value in
+    let (count, _, _) = rw known.in_ok-inputs.is at known.count-inputs.ensures.value in
+    rw known.new-parameters.ensures.value
+      (_, _, known.loop-entry.invariant, rw known.if-byte-ne96.is at byte, count, done)
+
+pub impl-Module-a-read_types-loop-input-preserved {𝓁} :
+    impl-Module-a-read_types-loop-input-preserved-goal {𝓁}
+impl-Module-a-read_types-loop-input-preserved known =
+    let (start, bytes, started, shape, count, items) = known.loop-input.invariant in
+    let (_, ty) = rw known.in_ok-value_type.is at known.value_type.ensures.value in
+    let kind : Kind known.loop-input.section.bytes.now known.in_ok-value_type.field-0
+        known.borrow-value_type.new.bytes.now =
+      elim ty [ | inl case ↦ rw (case.1, case.0) kind-i32 | inr case ↦ rw (case.1, case.0) kind-i64 ] in
+    let next : (known.loop-input.input + 1) % (address_space known.target) ≡ suc known.loop-input.input =
+      grind_qf in
+    rw (known.push.ensures.value, next) (start, bytes, started, shape, count, snoc Kind items kind)
+
+pub impl-Module-a-read_types-loop-output-init {𝓁} : impl-Module-a-read_types-loop-output-init-goal {𝓁}
+impl-Module-a-read_types-loop-output-init known =
+    let (start, bytes, started, shape, count, items) = known.loop-input.invariant in
+    let same : known.loop-input.input ≡ known.in_ok-inputs.field-0 = omega in
+    let (outputs, _, _) = rw known.in_ok-outputs.is at known.count-outputs.ensures.value in
+    rw known.new-results.ensures.value
+      (start, bytes, _, started, shape, vector count (rw same at items), outputs, done)
+
+pub impl-Module-a-read_types-loop-output-preserved {𝓁} :
+    impl-Module-a-read_types-loop-output-preserved-goal {𝓁}
+impl-Module-a-read_types-loop-output-preserved known =
+    let (start, bytes, middle, started, shape, parameters, count, items) = known.loop-output.invariant in
+    let (_, ty) = rw known.in_ok-value_type-2.is at known.value_type-2.ensures.value in
+    let kind : Kind known.loop-output.section.bytes.now known.in_ok-value_type-2.field-0
+        known.borrow-value_type-2.new.bytes.now =
+      elim ty [ | inl case ↦ rw (case.1, case.0) kind-i32 | inr case ↦ rw (case.1, case.0) kind-i64 ] in
+    let next : (known.loop-output.output + 1) % (address_space known.target) ≡ suc known.loop-output.output =
+      grind_qf in
+    rw (known.push-2.ensures.value, next)
+      (start, bytes, middle, started, shape, parameters, count, snoc Kind items kind)
+
+pub impl-Module-a-read_types-loop-entry-preserved {𝓁} :
+    impl-Module-a-read_types-loop-entry-preserved-goal {𝓁}
+impl-Module-a-read_types-loop-entry-preserved known =
+    let (start, bytes, middle, started, shape, parameters, count, items) = known.loop-output.invariant in
+    let same : known.loop-output.output ≡ known.in_ok-outputs.field-0 = omega in
+    let (before, total, xs, entries, types) = started in
+    let signature : Signature =
+      record { parameters = known.loop-input.parameters; results = known.loop-output.results } in
+    let entry : TypeEntry start signature known.loop-output.section.bytes.now =
+      rw shape (type-entry parameters (vector count (rw same at items))) in
+    let next : (known.loop-entry.entry + 1) % (address_space known.target) ≡ suc known.loop-entry.entry =
+      grind_qf in
+    rw next
+      (before, total, xs ++ [ signature ], snoc TypeEntry entries entry,
+        known.push-3.ensures.value ∙ ap (λ it. it ++ [ signature ]) types ∙ append_assoc _ xs _)
+
+pub impl-Module-a-read_types-returns {𝓁} : impl-Module-a-read_types-returns-goal {𝓁}
+impl-Module-a-read_types-returns known =
+    let (middle, count, xs, items, types) = known.loop-entry.invariant in
+    let same : known.loop-entry.entry ≡ known.in_ok-count.field-0 = omega in
+    rw (known.end-section, known.end-self) (xs, vector count (rw same at items), types,
+      refl, refl, refl, refl, refl, refl)
+
+both-true : (a b : Bool) → a && b ≡ true → (a ≡ true) × (b ≡ true)
+both-true true true _ = (refl, refl)
+both-true true false bad = absurd (grind (bad))
+both-true false _ bad = absurd (grind (bad))
+
+targets-snoc : (m : Module) (xs : List Export) (e : Export)
+    → targets-in m xs ≡ true → target-in m e.target ≡ true → targets-in m (xs ++ [ e ]) ≡ true
+targets-snoc _ [] _ _ here = rw here refl
+targets-snoc m (x ∷ xs) e ok here =
+    let (first, others) = both-true _ _ ok in
+    rw (first, targets-snoc m xs e others here) refl
+
+pub impl-Module-a-read_exports-loop-entry-init {𝓁} :
+    impl-Module-a-read_exports-loop-entry-init-goal {𝓁}
+impl-Module-a-read_exports-loop-entry-init known =
+    let (count, _, _) = rw known.in_ok-count.is at known.count-count.ensures.value in
+    (_, count, [], done, refl, sym (append-nil _))
+
+pub impl-Module-a-read_exports-loop-entry-preserved {𝓁} :
+    impl-Module-a-read_exports-loop-entry-preserved-goal {𝓁}
+impl-Module-a-read_exports-loop-entry-preserved known =
+    let (middle, count, xs, items, inside, exports) = known.loop-entry.invariant in
+    let (_, _, size, fits, text, _, rest, _) = rw known.in_ok-name.is at known.name-name.ensures.value in
+    let (tagged, _) = rw known.in_ok-tag.is at known.byte-tag.ensures.value in
+    let (at, _) = rw known.in_ok-index.is at known.index-index.ensures.value in
+    let targets : Targets known.in_ok-tag.field-0 known.in_ok-index.field-0 known.after-match-tag.target =
+      elim known.after-match-tag.branch [
+        | inl way ↦ rw (way.in_0.is, way.target-is) function-target
+        | inr others ↦ elim others [
+            | inl way ↦ rw (way.in_2.is, way.if-index-eq0.is, way.target-is) memory-target
+            | inr way ↦ rw (way.in_3.is, way.target-is) global-target
+          ]
+      ] in
+    let found : target-in known.args.self.old known.after-match-tag.target ≡ true =
+      elim known.after-match-tag.branch [
+        | inl way ↦ rw way.target-is grind_qf
+        | inr others ↦ elim others [
+            | inl way ↦ rw way.target-is grind_qf
+            | inr way ↦ rw way.target-is grind_qf
+          ]
+      ] in
+    let export : Export = record { name = known.in_ok-name.field-0; target = known.after-match-tag.target } in
+    let entry : ExportItem known.loop-entry.section.bytes.now export known.borrow-index.new.bytes.now =
+      export-item size fits text (sym rest ∙ tagged) at targets in
+    let next : (known.loop-entry.entry + 1) % (address_space known.target) ≡ suc known.loop-entry.entry =
+      grind_qf in
+    rw next
+      (middle, count, xs ++ [ export ], snoc ExportItem items entry,
+        targets-snoc known.args.self.old xs export inside found,
+        known.push.ensures.value ∙ ap (λ it. it ++ [ export ]) exports ∙ append_assoc _ xs _)
+
+pub impl-Module-a-read_exports-returns-2 {𝓁} : impl-Module-a-read_exports-returns-2-goal {𝓁}
+impl-Module-a-read_exports-returns-2 known =
+    let (middle, count, xs, items, inside, exports) = known.loop-entry.invariant in
+    let same : known.loop-entry.entry ≡ known.in_ok-count.field-0 = omega in
+    rw (known.end-section, known.end-self) (xs, vector count (rw same at items), inside, exports,
+      refl, refl, refl, refl, refl, refl)
+
+pub kind-of : {old new : List ℕ} {ty : ValueType}
+    → ((ty ≡ I32) × (old ≡ 127 ∷ new)) ⊎ ((ty ≡ I64) × (old ≡ 126 ∷ new))
+    → Kind old ty new
+kind-of (inl case) = rw (case.1, case.0) kind-i32
+kind-of (inr case) = rw (case.1, case.0) kind-i64
+
+pub validate-declare-loop-group-init {𝓁} : validate-declare-loop-group-init-goal {𝓁}
+validate-declare-loop-group-init known =
+    let (count, _, _) = rw known.in_ok-groups.is at known.count-groups.ensures.value in
+    (_, count, [], no-groups, sym (append-nil _))
+
+pub validate-declare-loop-copy-init {𝓁} : validate-declare-loop-copy-init-goal {𝓁}
+validate-declare-loop-copy-init known =
+    let (middle, count, more, groups, locals) = known.loop-group.invariant in
+    let (counted, _, _) = rw known.in_ok-count.is at known.count-count.ensures.value in
+    let (_, ty) = rw known.in_ok-ty.is at known.value_type-ty.ensures.value in
+    (middle, _, _, more, count, groups, locals, counted, kind-of ty, sym (append-nil _))
+
+pub validate-declare-loop-copy-preserved {𝓁} : validate-declare-loop-copy-preserved-goal {𝓁}
+validate-declare-loop-copy-preserved known =
+    let (middle, start, counted, more, count, groups, base, size, kind, locals) =
+      known.loop-copy.invariant in
+    let ty = known.in_ok-ty.field-0 in
+    let next : (known.loop-copy.copy + 1) % (address_space known.target) ≡ suc known.loop-copy.copy =
+      grind_qf in
+    rw next
+      (middle, start, counted, more, count, groups, base, size, kind,
+        known.push.ensures.value ∙ ap (λ it. it ++ [ ty ]) locals
+          ∙ append_assoc _ (fill known.loop-copy.copy ty) _)
+
+pub validate-declare-loop-group-preserved {𝓁} : validate-declare-loop-group-preserved-goal {𝓁}
+validate-declare-loop-group-preserved known =
+    let (middle, start, counted, more, count, groups, base, size, kind, locals) =
+      known.loop-copy.invariant in
+    let ty = known.in_ok-ty.field-0 in
+    let copies = known.in_ok-count.field-0 in
+    let same : known.loop-copy.copy ≡ copies = omega in
+    let next : (known.loop-group.group + 1) % (address_space known.target) ≡ suc known.loop-group.group =
+      grind_qf in
+    rw next
+      (middle, count, more ++ fill copies ty, more-groups groups size kind,
+        rw same at locals ∙ ap (λ it. it ++ fill copies ty) base ∙ append_assoc _ more _)
+
+pub validate-declare-returns {𝓁} : validate-declare-returns-goal {𝓁}
+validate-declare-returns known =
+    let (middle, count, more, groups, locals) = known.loop-group.invariant in
+    let same : known.loop-group.group ≡ known.in_ok-groups.field-0 = omega in
+    rw (known.end-input, known.end-locals) (more, declared-locals count (rw same at groups), locals)
+
+pub signed32-returns-then-byte-lt64 {𝓁} : signed32-returns-then-byte-lt64-goal {𝓁}
+signed32-returns-then-byte-lt64 known value is =
+    let (_, split) = rw known.in_ok-first.is at known.split_first-first.ensures.value in
+    let number : value ≡ known.byte.result = grind_qf only is in
+    rw (split, known.end-input, number, known.byte.is)
+      (positive omega omega λ last. elim known.not-then-left-eq1.branch [
+        | inl way ↦ absurd (way.if-left-eq1.is last)
+        | inr way ↦ omega (way.if-byte-ge8.is, known.byte.is)
+      ])
+
+pub signed32-returns-then-byte-lt128 {𝓁} : signed32-returns-then-byte-lt128-goal {𝓁}
+signed32-returns-then-byte-lt128 known value is =
+    let (_, split) = rw known.in_ok-first.is at known.split_first-first.ensures.value in
+    let number : value ≡ 4294967168 + known.byte.result = grind_qf only is in
+    rw (split, known.end-input, number, known.byte.is)
+      (negative omega omega omega λ last. elim known.not-then-left-eq1-then-byte-lt128.branch [
+        | inl way ↦ absurd (way.if-left-eq1-then-byte-lt128.is last)
+        | inr way ↦ omega (way.if-byte-lt120.is, known.byte.is)
+      ])
+
+pub signed32-returns {𝓁} : signed32-returns-goal {𝓁}
+signed32-returns known value is =
+    let high = known.in_ok-high.field-0 in
+    let (_, split) = rw known.in_ok-first.is at known.split_first-first.ensures.value in
+    let number : value ≡ (high * 128 + (known.byte.result - 128)) % 4294967296 = grind_qf in
+    rw (split, number, known.byte.is)
+      (more32 {high = high} omega omega omega
+        (known.signed32-high.ensures.value high known.in_ok-high.is))
+
+pub signed64-returns-then-byte-lt64 {𝓁} : signed64-returns-then-byte-lt64-goal {𝓁}
+signed64-returns-then-byte-lt64 known value is =
+    let (_, split) = rw known.in_ok-first.is at known.split_first-first.ensures.value in
+    let number : value ≡ known.byte.result = grind_qf only is in
+    rw (split, known.end-input, number, known.byte.is)
+      (positive64 omega omega λ last. elim known.not-then-left-eq1.branch [
+        | inl way ↦ absurd (way.if-left-eq1.is last)
+        | inr way ↦ omega (way.if-byte-ge1.is, known.byte.is)
+      ])
+
+pub signed64-returns-then-byte-lt128 {𝓁} : signed64-returns-then-byte-lt128-goal {𝓁}
+signed64-returns-then-byte-lt128 known value is =
+    let (_, split) = rw known.in_ok-first.is at known.split_first-first.ensures.value in
+    let number : value ≡ 18446744073709551488 + known.byte.result = grind_qf only is in
+    rw (split, known.end-input, number, known.byte.is)
+      (negative64 omega omega omega λ last. elim known.not-then-left-eq1-then-byte-lt128.branch [
+        | inl way ↦ absurd (way.if-left-eq1-then-byte-lt128.is last)
+        | inr way ↦ omega (way.if-byte-lt127.is, known.byte.is)
+      ])
+
+pub signed64-returns {𝓁} : signed64-returns-goal {𝓁}
+signed64-returns known value is =
+    let high = known.in_ok-high.field-0 in
+    let (_, split) = rw known.in_ok-first.is at known.split_first-first.ensures.value in
+    let number : value ≡ (high * 128 + (known.byte.result - 128)) % 18446744073709551616 =
+      grind_qf in
+    rw (split, number, known.byte.is)
+      (more64 {high = high} omega omega omega
+        (known.signed64-high.ensures.value high known.in_ok-high.is))
+
+
+pub unsigned64-returns-then-byte-lt128 {𝓁} : unsigned64-returns-then-byte-lt128-goal {𝓁}
+unsigned64-returns-then-byte-lt128 known value is =
+    let (_, split) = rw known.in_ok-first.is at known.split_first-first.ensures.value in
+    let number : value ≡ known.byte.result = grind_qf only is in
+    rw (split, known.end-input, number, known.byte.is)
+      (terminal64 omega omega λ last. elim known.not-then-left-eq1.branch [
+        | inl way ↦ absurd (way.if-left-eq1.is last)
+        | inr way ↦ omega (way.if-byte-ge2.is, known.byte.is)
+      ])
+
+pub unsigned64-returns {𝓁} : unsigned64-returns-goal {𝓁}
+unsigned64-returns known value is =
+    let high = known.in_ok-high.field-0 in
+    let (_, split) = rw known.in_ok-first.is at known.split_first-first.ensures.value in
+    let number : value ≡ (high * 128 + (known.byte.result - 128)) % 18446744073709551616 =
+      grind_qf in
+    rw (split, number, known.byte.is)
+      (continued64 {high = high} omega omega omega
+        (known.unsigned64-high.ensures.value high known.in_ok-high.is))
+
+pub binary-impl-Reader-a-block_type-returns {𝓁} : binary-impl-Reader-a-block_type-returns-goal {𝓁}
+binary-impl-Reader-a-block_type-returns known =
+    let (split, _) = rw known.in_ok-byte.is at known.byte.ensures.value in
+    elim known.match-byte.branch [
+      | inl way ↦ rw (way.value-is, split, way.in_64.is) empty-block
+      | inr one ↦ elim one [
+          | inl way ↦ rw (way.value-is, split, way.in_127.is) (valued-block kind-i32)
+          | inr two ↦ elim two [
+              | inl way ↦ rw (way.value-is, split, way.in_126.is) (valued-block kind-i64)
+              | inr way ↦ rw way.value-is grind_qf
+            ]
+        ]
+    ]
+
+pub binary-impl-Reader-a-memory_op-returns {𝓁} : binary-impl-Reader-a-memory_op-returns-goal {𝓁}
+binary-impl-Reader-a-memory_op-returns known =
+    let opcode = known.args.opcode in
+    let ty : known.match-opcode.value-field-0 ≡ memory-type opcode = grind_qf in
+    let exponent : known.match-opcode.value-field-1 ≡ memory-exponent opcode = grind_qf in
+    let width : known.match-opcode.value-field-2 ≡ 2 ^ memory-exponent opcode = grind_qf in
+    let signed : known.matches!match-opcode.signed ≡ memory-signed opcode = grind_qf in
+    let (flags, _) = rw known.in_ok-flags.is at known.index-flags.ensures.value in
+    let after = rw known.in_ok-immediate.is at known.unsigned64-immediate.ensures.value in
+    let bound : known.in_ok-immediate.field-0 < 4294967296 = omega in
+    let arg :
+        MemArg (memory-exponent opcode) known.args.self.old.bytes.now
+          known.in_ok-immediate.field-0 known.args.self.new.bytes.now =
+      elim known.if-flags-ge64.branch [
+        | inl way ↦
+            let zero = rw way.in_ok-memory_index.is at way.memory_index.ensures.value in
+            indexed flags omega omega zero (rw exponent at known.if-flags-exponent.is)
+              (rw way.self-is at after) bound
+        | inr way ↦
+            aligned flags way.if-flags-ge64.is omega (rw way.self-is at after) bound
+      ] in
+    rw (known.offset.is, ty, width, signed) (load omega arg)
+
+pub binary-impl-Reader-a-memory_op-returns-then-opcode-ge54 {𝓁} :
+    binary-impl-Reader-a-memory_op-returns-then-opcode-ge54-goal {𝓁}
+binary-impl-Reader-a-memory_op-returns-then-opcode-ge54 known =
+    let opcode = known.args.opcode in
+    let ty : known.match-opcode.value-field-0 ≡ memory-type opcode = grind_qf in
+    let exponent : known.match-opcode.value-field-1 ≡ memory-exponent opcode = grind_qf in
+    let width : known.match-opcode.value-field-2 ≡ 2 ^ memory-exponent opcode = grind_qf in
+
+    let (flags, _) = rw known.in_ok-flags.is at known.index-flags.ensures.value in
+    let after = rw known.in_ok-immediate.is at known.unsigned64-immediate.ensures.value in
+    let bound : known.in_ok-immediate.field-0 < 4294967296 = omega in
+    let arg :
+        MemArg (memory-exponent opcode) known.args.self.old.bytes.now
+          known.in_ok-immediate.field-0 known.args.self.new.bytes.now =
+      elim known.if-flags-ge64.branch [
+        | inl way ↦
+            let zero = rw way.in_ok-memory_index.is at way.memory_index.ensures.value in
+            indexed flags omega omega zero (rw exponent at known.if-flags-exponent.is)
+              (rw way.self-is at after) bound
+        | inr way ↦
+            aligned flags way.if-flags-ge64.is omega (rw way.self-is at after) bound
+      ] in
+    rw (known.offset.is, ty, width) (store omega arg)
+
+pub binary-impl-Reader-a-op-returns-in-Some {𝓁} : binary-impl-Reader-a-op-returns-in-Some-goal {𝓁}
+binary-impl-Reader-a-op-returns-in-Some known =
+    let (split, _) = rw known.in_ok-byte.is at known.byte-byte.ensures.value in
+    rw (known.end-self, split) (plain-decoded (sym known.plain.ensures.value ∙ known.in-Some.is))
+
+pub binary-impl-Reader-a-op-returns {𝓁} : binary-impl-Reader-a-op-returns-goal {𝓁}
+binary-impl-Reader-a-op-returns known =
+    let (split, _) = rw known.in_ok-byte.is at known.byte-byte.ensures.value in
+    elim known.after-match-byte.branch [
+      | inl way ↦
+        rw (way.op-is, split, way.in_2.is)
+          (block-decoded (rw way.in_ok-block_type.is at way.block_type.ensures.value))
+      | inr case1 ↦ elim case1 [
+      | inl way ↦
+        rw (way.op-is, split, way.in_3.is)
+          (loop-decoded (rw way.in_ok-block_type-2.is at way.block_type-in_3.ensures.value))
+      | inr case2 ↦ elim case2 [
+      | inl way ↦
+        rw (way.op-is, split, way.in_4.is)
+          (if-decoded (rw way.in_ok-block_type-3.is at way.block_type-in_4.ensures.value))
+      | inr case3 ↦ elim case3 [
+      | inl way ↦
+        rw (way.op-is, split, way.in_12.is)
+          (index-decoded refl (rw way.in_ok-index.is at way.index.ensures.value).0)
+      | inr case4 ↦ elim case4 [
+      | inl way ↦
+        rw (way.op-is, split, way.in_13.is)
+          (index-decoded refl (rw way.in_ok-index-2.is at way.index-in_13.ensures.value).0)
+      | inr case5 ↦ elim case5 [
+      | inl way ↦
+        rw (way.op-is, split, way.in_16.is)
+          (index-decoded refl (rw way.in_ok-index-3.is at way.index-in_16.ensures.value).0)
+      | inr case6 ↦ elim case6 [
+      | inl way ↦
+        rw (way.op-is, split, way.in_32.is)
+          (index-decoded refl (rw way.in_ok-index-4.is at way.index-in_32.ensures.value).0)
+      | inr case7 ↦ elim case7 [
+      | inl way ↦
+        rw (way.op-is, split, way.in_33.is)
+          (index-decoded refl (rw way.in_ok-index-5.is at way.index-in_33.ensures.value).0)
+      | inr case8 ↦ elim case8 [
+      | inl way ↦
+        rw (way.op-is, split, way.in_34.is)
+          (index-decoded refl (rw way.in_ok-index-6.is at way.index-in_34.ensures.value).0)
+      | inr case9 ↦ elim case9 [
+      | inl way ↦
+        rw (way.op-is, split, way.in_35.is)
+          (index-decoded refl (rw way.in_ok-index-7.is at way.index-in_35.ensures.value).0)
+      | inr case10 ↦ elim case10 [
+      | inl way ↦
+        rw (way.op-is, split, way.in_36.is)
+          (index-decoded refl (rw way.in_ok-index-8.is at way.index-in_36.ensures.value).0)
+      | inr case11 ↦ elim case11 [
+      | inl way ↦
+        rw (way.op-is, split, way.in_63.is)
+          (size-decoded (rw way.in_ok-memory_index.is at way.memory_index.ensures.value))
+      | inr case12 ↦ elim case12 [
+      | inl way ↦
+        rw (way.op-is, split, way.in_64.is)
+          (grow-decoded (rw way.in_ok-memory_index-2.is at way.memory_index-in_64.ensures.value))
+      | inr case13 ↦ elim case13 [
+      | inl way ↦
+        rw (way.op-is, split, way.in_65.is)
+          (i32-decoded (rw way.in_ok-signed32.is at way.signed32.ensures.value))
+      | inr case14 ↦ elim case14 [
+      | inl way ↦
+        rw (way.op-is, split, way.in_66.is)
+          (i64-decoded (rw way.in_ok-signed64.is at way.signed64.ensures.value))
+      | inr case15 ↦ elim case15 [
+      | inl way ↦
+        let outer = way in
+        let (code, _) = rw outer.in_ok-index-9.is at outer.index-in_252.ensures.value in
+        rw (outer.op-is, split, outer.in_252.is) (elim outer.match-index.branch [
+          | inl way ↦
+              rw way.op-is (copy-decoded (rw way.in_10.is at code)
+                (rw way.in_ok-memory_index-3.is at way.memory_index-in_10.ensures.value)
+                (rw way.in_ok-memory_index-4.is at way.memory_index-in_10-2.ensures.value))
+          | inr way ↦
+              rw way.op-is (fill-decoded (rw way.in_11.is at code)
+                (rw way.in_ok-memory_index-5.is at way.memory_index-in_11.ensures.value))
+        ])
+      | inr way ↦
+        rw (way.op-is, split)
+          (memory-decoded grind_qf (rw way.in_ok-op.is at way.memory_op-op.ensures.value))
+    ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ]
+
+pub validate-impl-Checker-expression-returns-in-Else {𝓁} :
+    validate-impl-Checker-expression-returns-in-Else-goal {𝓁}
+validate-impl-Checker-expression-returns-in-Else known =
+    let (same, decoded, same-module, same-results, same-labels, holds, more, coded, added, jumped,
+        sizes, facts) = known.decode.invariant in
+    let old = known.args.self.old in
+    let R = Ready old.«module».now old.locals old.results old.labels known.args.input.old.bytes.now
+        in
+    let step = rw known.in_ok-op.is at known.op-op.ensures.value in
+    let instruction : Instruction =
+      record { offset = known.offset-offset.result; op = known.in_ok-op.field-0 } in
+    let code :
+        ops known.borrow-push.new ≡ ops known.decode.self.code ++ [ known.in_ok-op.field-0 ] =
+      ap ops known.push.ensures.value ∙ map-append _ known.decode.self.code [ instruction ] in
+    let p = rw same-results at
+      (rw known.in_ok-close.is at (known.close.ensures.value (R known.decode.input.bytes.now)
+          holds)) in
+    let at = plain-at (rw known.in-Else.is at step) refl in
+    let ph : Jump = record { alternate = none; after = 0 } in
+    let pushed = known.push.ensures.value in
+    let placed = known.push-2.ensures.value in
+    let lined : length known.decode.self.jumps ≡ length known.decode.self.code =
+      grind (known.requires, sizes, coded, jumped, length-append known.args.self.old.jumps added,
+        length-append known.args.self.old.code more) in
+    rw (known.end-input, known.end-self)
+      (same, λ start before. rw code (more-ops (decoded start before) step), same-module,
+        same-results, same-labels, λ _. known.if-not-arm.is, close (rw at at p) end,
+        more ++ [ instruction ],
+        pushed ∙ ap (λ it. it ++ [ instruction ]) coded ∙ append_assoc _ more _,
+        added ++ [ ph ], placed ∙ ap (λ it. it ++ [ ph ]) jumped ∙ append_assoc _ added _,
+        grind (sizes, length-append added [ ph ], length-append more [ instruction ]),
+        λ start before.
+          rw (pushed, placed)
+            (jumps-join {more = [ instruction ]} {added = [ ph ]} lined
+              (facts start before)
+              (jumps-one lined (plain-jumped (no-opener (rw known.in-Else.is refl))))))
+
+pub validate-impl-Checker-expression-returns-in-End {𝓁} :
+    validate-impl-Checker-expression-returns-in-End-goal {𝓁}
+validate-impl-Checker-expression-returns-in-End known =
+    let (same, decoded, same-module, same-results, same-labels, holds, more, coded, added, jumped,
+        sizes, facts) = known.decode.invariant in
+    let old = known.args.self.old in
+    let R = Ready old.«module».now old.locals old.results old.labels known.args.input.old.bytes.now
+        in
+    let step = rw known.in_ok-op.is at known.op-op.ensures.value in
+    let instruction : Instruction =
+      record { offset = known.offset-offset.result; op = known.in_ok-op.field-0 } in
+    let code :
+        ops known.borrow-push.new ≡ ops known.decode.self.code ++ [ known.in_ok-op.field-0 ] =
+      ap ops known.push.ensures.value ∙ map-append _ known.decode.self.code [ instruction ] in
+    let p = rw same-results at
+      (rw known.in_ok-close-2.is at (known.close-in-End.ensures.value (R
+          known.decode.input.bytes.now) holds)) in
+    let at = plain-at (rw known.in-End.is at step) refl in
+    let ph : Jump = record { alternate = none; after = 0 } in
+    let pushed = known.push.ensures.value in
+    let placed = known.push-2.ensures.value in
+    let lined : length known.decode.self.jumps ≡ length known.decode.self.code =
+      grind (known.requires, sizes, coded, jumped, length-append known.args.self.old.jumps added,
+        length-append known.args.self.old.code more) in
+    rw (known.end-input, known.end-self)
+      (same, λ start before. rw code (more-ops (decoded start before) step), same-module,
+        same-results, same-labels, λ bad. absurd (grind (bad)), close (rw at at p) end,
+        more ++ [ instruction ],
+        pushed ∙ ap (λ it. it ++ [ instruction ]) coded ∙ append_assoc _ more _,
+        added ++ [ ph ], placed ∙ ap (λ it. it ++ [ ph ]) jumped ∙ append_assoc _ added _,
+        grind (sizes, length-append added [ ph ], length-append more [ instruction ]),
+        λ start before.
+          rw (pushed, placed)
+            (jumps-join {more = [ instruction ]} {added = [ ph ]} lined
+              (facts start before)
+              (jumps-one lined (plain-jumped (no-opener (rw known.in-End.is refl))))))
+
+pub validate-impl-Checker-close-returns {𝓁} : validate-impl-Checker-close-returns-goal {𝓁}
+validate-impl-Checker-close-returns known = λ P holds.
+    let popped = (rw known.in_ok-pop_all.is at (known.pop_all.ensures.value P holds)).1 in
+    let empty = empty-of-length known.borrow-pop_all.new.values
+      (grind (known.is_empty.ensures.value, known.if-not-is_empty.is)) in
+    rw (sym known.closing.ensures.value)
+      (holds-nil {unreachable = known.borrow-pop_all.new.unreachable}
+        {P = λ s. P (stacked known.closing.result.now s)} (rw empty at popped))
+
+pub validate-impl-Checker-expression-decode-preserved {𝓁} :
+    validate-impl-Checker-expression-decode-preserved-goal {𝓁}
+validate-impl-Checker-expression-decode-preserved known =
+    let (same, decoded, same-module, same-results, same-labels, holds, more, coded, added, jumped,
+        sizes, facts) = known.decode.invariant in
+    let old = known.args.self.old in
+    let R = Ready old.«module».now old.locals old.results old.labels known.args.input.old.bytes.now
+        in
+    let here = known.decode.input.bytes.now in
+    let mid = known.borrow-op.new.bytes.now in
+    let read = rw known.in_ok-op.is at known.op-op.ensures.value in
+    let instruction : Instruction =
+      record { offset = known.offset-offset.result; op = known.in_ok-op.field-0 } in
+    let code :
+        ops known.borrow-push.new ≡ ops known.decode.self.code ++ [ known.in_ok-op.field-0 ] =
+      ap ops known.push.ensures.value ∙ map-append _ known.decode.self.code [ instruction ] in
+    let pushed : (start : List ℕ)
+        → Ops start (ops known.args.self.old.code) known.args.input.old.bytes.now
+        → Ops start (ops known.borrow-push.new) known.borrow-op.new.bytes.now =
+      λ start before. rw code (more-ops (decoded start before) read) in
+    let ph : Jump = record { alternate = none; after = 0 } in
+    let pushed-code = known.push.ensures.value in
+    let placed = known.push-2.ensures.value in
+    let lined : length known.decode.self.jumps ≡ length known.decode.self.code =
+      grind (known.requires, sizes, coded, jumped, length-append known.args.self.old.jumps added,
+        length-append known.args.self.old.code more) in
+    let grown-length : length known.borrow-push.new ≡ suc (length known.decode.self.code) =
+      grind (pushed-code, length-append known.decode.self.code [ instruction ]) in
+    let opened : known.opener.result ≡ length known.decode.self.code =
+      grind (known.opener.is, known.len.ensures.value, grown-length) in
+    let context = checker-context old.«module».now old.locals old.results in
+    let set-at : (j : Jump) (rest : List Jump) (x : Jump)
+        → set ((known.decode.self.jumps ++ [ j ]) ++ rest) (length known.decode.self.code) x
+          ≡ known.decode.self.jumps ++ (x ∷ rest) =
+      λ j rest x. rw (sym lined) (set-middle known.decode.self.jumps j rest x) in
+    elim known.match-op.branch [
+      | inl way ↦
+        let result = way.in-Block.field-0 in
+        let (kept, grown, kept-module, kept-results, kept-labels, armed, closes, more-n, coded-n,
+            added-n, jumped-n, sizes-n, facts-n) =
+          rw way.in_ok-nested.is at way.nested.ensures.value in
+        let body = rw (result-types result) at (nested-body {m = old.«module».now}
+          {locals = old.locals} {results = old.results} {labels = old.labels} {ended = false}
+          {mid = mid} {rest = way.borrow-nested-in-Block.new.bytes.now} _ refl
+          (rw (not-ended _ armed, same-module, same-results, same-labels, same) at closes)) in
+        let k : Jump =
+          record { alternate = way.in_ok-ok_or.field-0.old.alternate; after = way.len-after.result }
+            in
+        let got : way.get_mut.result ≡ some way.in_ok-ok_or.field-0 =
+          grind (way.ok_or.ensures.value, way.in_ok-ok_or.is) in
+        let (_, (_, back)) = rw got at way.get_mut.ensures.value in
+        let code-n : way.borrow-nested.new.code ≡ (known.decode.self.code ++ [ instruction ]) ++
+            more-n =
+          coded-n ∙ ap (λ it. it ++ more-n) pushed-code in
+        let jumps-n : way.borrow-nested.new.jumps ≡ (known.decode.self.jumps ++ [ ph ]) ++ added-n =
+          jumped-n ∙ ap (λ it. it ++ added-n) placed in
+        let set-k : way.borrow-deref_mut.new
+            ≡ set ((known.decode.self.jumps ++ [ ph ]) ++ added-n) (length known.decode.self.code)
+                k =
+          rw (way.deref_mut.ensures.before, jumps-n, opened, way.end-value) at
+            (sym way.deref_mut.ensures.after ∙ back) in
+        let set-eq : set ((known.decode.self.jumps ++ [ ph ]) ++ added-n)
+            (length known.decode.self.code) k ≡ known.decode.self.jumps ++ (k ∷ added-n) =
+          rw (sym lined) (set-middle known.decode.self.jumps ph added-n k) in
+        let final-jumps : way.borrow-deref_mut.new ≡ known.decode.self.jumps ++ (k ∷ added-n) =
+          set-k ∙ set-eq in
+        let at = block-at (rw way.in-Block.is at read) in
+        let weaken : (s : List Scalar) → R here s
+            → R way.borrow-nested-in-Block.new.bytes.now (push (results-of (block-scalar result))
+                s) =
+          λ s p. blocked (rw at at p) body in
+        rw (way.self-is, way.input-is, way.operands-is)
+          (kept ∙ same, λ start before. grown start (pushed start before),
+            kept-module ∙ same-module, kept-results ∙ same-results, kept-labels ∙ same-labels,
+            elim way.if-is_some.branch [
+              | inl inner ↦
+                rw (inner.operands-values-is, inner.push-then-is_some.ensures.value)
+                  (holds-block {unreachable = known.decode.operands.unreachable} {values =
+                      known.decode.operands.values}
+                    {P = R here} {Q = R way.borrow-nested-in-Block.new.bytes.now} result
+                    (sym way.is_some.ensures.value ∙ inner.if-is_some.is) holds weaken)
+              | inr inner ↦
+                rw inner.operands-values-is
+                  (holds-unit {unreachable = known.decode.operands.unreachable} {values =
+                      known.decode.operands.values}
+                    {P = R here} {Q = R way.borrow-nested-in-Block.new.bytes.now} result
+                    (sym way.is_some.ensures.value ∙ inner.if-is_some.is) holds weaken)
+            ],
+            more ++ (instruction ∷ more-n),
+            code-n ∙ ap (λ it. it ++ more-n) (ap (λ it. it ++ [ instruction ]) coded
+                ∙ append_assoc _ more _)
+              ∙ append_assoc _ (more ++ [ instruction ]) more-n
+              ∙ ap (λ it. known.args.self.old.code ++ it) (append_assoc more [ instruction ]
+                  more-n),
+            added ++ (k ∷ added-n),
+            final-jumps ∙ ap (λ it. it ++ (k ∷ added-n)) jumped ∙ append_assoc _ added _,
+            grind (sizes, sizes-n, length-append added (k ∷ added-n),
+              length-append more (instruction ∷ more-n)),
+            λ start before.
+              let walked = pushed start before in
+              let later : Jumps context start ((known.decode.self.code ++ [ instruction ]) ++
+                  more-n)
+                  ((known.decode.self.jumps ++ [ ph ]) ++ added-n) (suc (length
+                      known.decode.self.code)) =
+                rw (code-n, jumps-n, grown-length) at
+                  (rw (same-module, same-results, same) at facts-n start walked) in
+              let entered : At start (ops way.borrow-nested.new.code) (suc (length
+                  known.decode.self.code)) mid =
+                rw (sym coded-n, grown-length) at (at-prefix {more = more-n} walked) in
+              let left : At start (ops way.borrow-nested.new.code) k.after
+                  way.borrow-nested-in-Block.new.bytes.now =
+                rw (sym way.len-after.ensures.value) at (at-all (grown start walked)) in
+              let fact : Jumped context start (ops way.borrow-nested.new.code)
+                  (length known.decode.self.code) instruction.op k = (
+                λ ty same-op.
+                  let e : result ≡ ty = grind (same-op, way.in-Block.is) in
+                  rw (sym e) record {
+                    body = mid;
+                    tail = way.borrow-nested-in-Block.new.bytes.now;
+                    labels = labels-of old.labels old.results;
+                    entered = entered;
+                    left = left;
+                    typed = body;
+                  },
+                λ ty same-op. absurd (grind (same-op, way.in-Block.is)),
+                λ ty same-op. absurd (grind (same-op, way.in-Block.is))) in
+              let middle = rw (set-eq, append_assoc known.decode.self.code [ instruction ] more-n)
+                  at
+                (jumps-set {k = k} lined later (rw code-n at fact)) in
+              rw (final-jumps, code-n, append_assoc known.decode.self.code [ instruction ] more-n)
+                (jumps-join {more = [ instruction ] ++ more-n} {added = k ∷ added-n} lined
+                  (facts start before) middle))
+      | inr (inl way) ↦
+        let result = way.in-Loop.field-0 in
+        let (kept, grown, kept-module, kept-results, kept-labels, armed, closes, more-n, coded-n,
+            added-n, jumped-n, sizes-n, facts-n) =
+          rw way.in_ok-nested-2.is at way.nested-in-Loop.ensures.value in
+        let body = nested-body {m = old.«module».now} {locals = old.locals}
+          {results = old.results} {labels = old.labels} {ended = false} {mid = mid}
+          {rest = way.borrow-nested-in-Loop-2.new.bytes.now} _ refl
+          (rw (not-ended _ armed, same-module, same-results, same-labels, same) at closes) in
+        let code-n :
+            way.borrow-nested-in-Loop.new.code ≡ (known.decode.self.code ++ [ instruction ]) ++
+                more-n =
+          coded-n ∙ ap (λ it. it ++ more-n) pushed-code in
+        let jumps-n :
+            way.borrow-nested-in-Loop.new.jumps ≡ (known.decode.self.jumps ++ [ ph ]) ++ added-n =
+          jumped-n ∙ ap (λ it. it ++ added-n) placed in
+        let at = loop-at (rw way.in-Loop.is at read) in
+        let weaken : (s : List Scalar) → R here s
+            → R way.borrow-nested-in-Loop-2.new.bytes.now (push (results-of (block-scalar result))
+                s) =
+          λ s p. looped (rw at at p) body in
+        rw (way.self-is, way.input-is, way.operands-is)
+          (kept ∙ same, λ start before. grown start (pushed start before),
+            kept-module ∙ same-module, kept-results ∙ same-results, kept-labels ∙ same-labels,
+            elim way.if-is_some-in-Loop.branch [
+              | inl inner ↦
+                rw (inner.operands-values-is, inner.push-then-is_some-2.ensures.value)
+                  (holds-block {unreachable = known.decode.operands.unreachable} {values =
+                      known.decode.operands.values}
+                    {P = R here} {Q = R way.borrow-nested-in-Loop-2.new.bytes.now} result
+                    (sym way.is_some-in-Loop.ensures.value ∙ inner.if-is_some-in-Loop.is) holds
+                        weaken)
+              | inr inner ↦
+                rw inner.operands-values-is
+                  (holds-unit {unreachable = known.decode.operands.unreachable} {values =
+                      known.decode.operands.values}
+                    {P = R here} {Q = R way.borrow-nested-in-Loop-2.new.bytes.now} result
+                    (sym way.is_some-in-Loop.ensures.value ∙ inner.if-is_some-in-Loop.is) holds
+                        weaken)
+            ],
+            more ++ (instruction ∷ more-n),
+            code-n ∙ ap (λ it. it ++ more-n) (ap (λ it. it ++ [ instruction ]) coded
+                ∙ append_assoc _ more _)
+              ∙ append_assoc _ (more ++ [ instruction ]) more-n
+              ∙ ap (λ it. known.args.self.old.code ++ it) (append_assoc more [ instruction ]
+                  more-n),
+            added ++ (ph ∷ added-n),
+            jumps-n ∙ ap (λ it. it ++ added-n) (ap (λ it. it ++ [ ph ]) jumped ∙ append_assoc _
+                added _)
+              ∙ append_assoc _ (added ++ [ ph ]) added-n
+              ∙ ap (λ it. known.args.self.old.jumps ++ it) (append_assoc added [ ph ] added-n),
+            grind (sizes, sizes-n, length-append added (ph ∷ added-n),
+              length-append more (instruction ∷ more-n)),
+            λ start before.
+              let walked = pushed start before in
+              let later : Jumps context start ((known.decode.self.code ++ [ instruction ]) ++
+                  more-n)
+                  ((known.decode.self.jumps ++ [ ph ]) ++ added-n) (suc (length
+                      known.decode.self.code)) =
+                rw (code-n, jumps-n, grown-length) at
+                  (rw (same-module, same-results, same) at facts-n start walked) in
+              let entered : At start (ops way.borrow-nested-in-Loop.new.code)
+                  (suc (length known.decode.self.code)) mid =
+                rw (sym coded-n, grown-length) at (at-prefix {more = more-n} walked) in
+              let fact : Jumped context start (ops way.borrow-nested-in-Loop.new.code)
+                  (length known.decode.self.code) instruction.op ph = (
+                λ ty same-op. absurd (grind (same-op, way.in-Loop.is)),
+                λ ty same-op.
+                  let e : result ≡ ty = grind (same-op, way.in-Loop.is) in
+                  rw (sym e) record {
+                    body = mid;
+                    tail = way.borrow-nested-in-Loop-2.new.bytes.now;
+                    labels = labels-of old.labels old.results;
+                    entered = entered;
+                    typed = body;
+                  },
+                λ ty same-op. absurd (grind (same-op, way.in-Loop.is))) in
+              let middle = rw (append_assoc known.decode.self.code [ instruction ] more-n,
+                  append_assoc known.decode.self.jumps [ ph ] added-n) at
+                (jumps-cons lined later (rw code-n at fact)) in
+              rw (jumps-n, code-n, append_assoc known.decode.self.code [ instruction ] more-n,
+                  append_assoc known.decode.self.jumps [ ph ] added-n)
+                (jumps-join {more = [ instruction ] ++ more-n} {added = [ ph ] ++ added-n} lined
+                  (facts start before) middle))
+      | inr (inr (inl way)) ↦
+        let result = way.in-If.field-0 in
+        let P : List Scalar → Type 0 = λ s. R here (scalar I32 ∷ s) in
+        let first = (rw way.in_ok-pop.is at (way.pop.ensures.value (R here) holds)).1 in
+        let (kept, grown, kept-module, kept-results, kept-labels, _, closes, more-n, coded-n,
+            added-n, jumped-n, sizes-n, facts-n) =
+          rw way.in_ok-nested-3.is at way.nested-in-If.ensures.value in
+        let c0 = known.decode.self.code in
+        let j0 = known.decode.self.jumps in
+        let code-n : way.borrow-nested-in-If.new.code ≡ (c0 ++ [ instruction ]) ++ more-n =
+          coded-n ∙ ap (λ it. it ++ more-n) pushed-code in
+        let jumps-n : way.borrow-nested-in-If.new.jumps ≡ (j0 ++ [ ph ]) ++ added-n =
+          jumped-n ∙ ap (λ it. it ++ added-n) placed in
+        let field = way.in_ok-ok_or-3.field-0 in
+        let got : way.get_mut-in-If.result ≡ some field =
+          grind (way.ok_or-in-If.ensures.value, way.in_ok-ok_or-3.is) in
+        let (_, (has, back)) = rw got at way.get_mut-in-If.ensures.value in
+        let has-at : get_elem? way.if-nested.self.jumps (length c0) ≡ some field.old =
+          rw (way.deref_mut-in-If.ensures.before, opened) at has in
+        let k : Jump = record { alternate = field.old.alternate; after = way.len-after-in-If.result
+            }
+            in
+        let set-k : way.borrow-deref_mut-in-If.new ≡ set way.if-nested.self.jumps (length c0) k =
+          rw (way.deref_mut-in-If.ensures.before, opened, way.end-value) at
+            (sym way.deref_mut-in-If.ensures.after ∙ back) in
+        let at = if-at (rw way.in-If.is at read) in
+        let after = way.if-nested.input.bytes.now in
+        let weaken : (s : List Scalar) → P s
+            → R after (push (results-of (block-scalar result)) s) =
+          elim way.if-nested.branch [
+            | inl inner ↦
+              let (_, _, _, _, _, armed, closes-2, _, _, _, _, _, _) =
+                rw inner.in_ok-nested-4.is at inner.nested-then-nested.ensures.value in
+              let then-body = rw (result-types result) at (nested-body {m = old.«module».now}
+                {locals = old.locals} {results = old.results} {labels = old.labels} {ended = true}
+                {mid = mid} {rest = way.borrow-nested-in-If-2.new.bytes.now} _ refl
+                (rw (inner.if-nested.is, same-module, same-results, same-labels, same) at closes))
+                    in
+              let else-body = rw (result-types result) at (nested-body {m = old.«module».now}
+                {locals = old.locals} {results = old.results} {labels = old.labels} {ended = false}
+                {mid = way.borrow-nested-in-If-2.new.bytes.now}
+                {rest = inner.borrow-nested-then-nested-2.new.bytes.now} _ refl
+                (rw (not-ended _ armed, kept-module, kept-results, kept-labels, kept, same-module,
+                    same-results, same-labels, same) at closes-2)) in
+              rw inner.input-is (λ s p. if-elsed (rw at at p) then-body else-body)
+            | inr inner ↦
+              let none-result = none-of result
+                (sym inner.is_some-else-nested.ensures.value ∙ inner.if-is_some-else-nested.is) in
+              let body = rw none-result at (nested-body {m = old.«module».now}
+                {locals = old.locals} {results = old.results} {labels = old.labels} {ended = false}
+                {mid = mid} {rest = way.borrow-nested-in-If-2.new.bytes.now} _ refl
+                (rw (inner.if-nested.is, same-module, same-results, same-labels, same) at closes))
+                    in
+              rw (inner.input-is, none-result) (λ s p. if-thened (rw (rw none-result at at) at p)
+                  body)
+          ] in
+        let holds-if : Holds way.borrow-pop.new.unreachable way.if-is_some-in-If.operands-values
+            (R after) =
+          elim way.if-is_some-in-If.branch [
+            | inl inner ↦
+              rw (inner.operands-values-is, inner.push-then-is_some-3.ensures.value)
+                (holds-block {unreachable = way.borrow-pop.new.unreachable} {values =
+                    way.borrow-pop.new.values}
+                  {P = P} {Q = R after} result
+                  (sym way.is_some-in-If.ensures.value ∙ inner.if-is_some-in-If.is) first weaken)
+            | inr inner ↦
+              rw inner.operands-values-is
+                (holds-unit {unreachable = way.borrow-pop.new.unreachable} {values =
+                    way.borrow-pop.new.values}
+                  {P = P} {Q = R after} result
+                  (sym way.is_some-in-If.ensures.value ∙ inner.if-is_some-in-If.is) first weaken)
+          ] in
+        elim way.if-nested.branch [
+          | inl inner ↦
+            let (kept-2, grown-2, kept-module-2, kept-results-2, kept-labels-2, _, _, more-e,
+                coded-e, added-e, jumped-e, sizes-e, facts-e) =
+              rw inner.in_ok-nested-4.is at inner.nested-then-nested.ensures.value in
+            let (_, _, _, _, _, armed, closes-2, _, _, _, _, _, _) =
+              rw inner.in_ok-nested-4.is at inner.nested-then-nested.ensures.value in
+            let then-body = rw (result-types result) at (nested-body {m = old.«module».now}
+              {locals = old.locals} {results = old.results} {labels = old.labels} {ended = true}
+              {mid = mid} {rest = way.borrow-nested-in-If-2.new.bytes.now} _ refl
+              (rw (inner.if-nested.is, same-module, same-results, same-labels, same) at closes)) in
+            let else-body = rw (result-types result) at (nested-body {m = old.«module».now}
+              {locals = old.locals} {results = old.results} {labels = old.labels} {ended = false}
+              {mid = way.borrow-nested-in-If-2.new.bytes.now}
+              {rest = inner.borrow-nested-then-nested-2.new.bytes.now} _ refl
+              (rw (not-ended _ armed, kept-module, kept-results, kept-labels, kept, same-module,
+                  same-results, same-labels, same) at closes-2)) in
+            let field-1 = inner.in_ok-ok_or-2.field-0 in
+            let got-1 : inner.get_mut-then-nested.result ≡ some field-1 =
+              grind (inner.ok_or-then-nested.ensures.value, inner.in_ok-ok_or-2.is) in
+            let (_, (has-1, back-1)) = rw got-1 at inner.get_mut-then-nested.ensures.value in
+            let alt-1 : field-1.old ≡ ph =
+              middle-at j0
+                (rw (inner.deref_mut-then-nested.ensures.before, opened, jumps-n,
+                    append_assoc j0 [ ph ] added-n, sym lined) at has-1) in
+            let k1 : Jump = record { alternate = some inner.len-alternate.result; after = 0 } in
+            let first-k : inner.borrow-deref_mut-then-nested.new ≡ j0 ++ (k1 ∷ added-n) =
+              rw (inner.deref_mut-then-nested.ensures.before, opened, jumps-n, inner.end-value,
+                  alt-1) at (sym inner.deref_mut-then-nested.ensures.after ∙ back-1)
+                ∙ set-at ph added-n k1 in
+            let then-code :
+                inner.borrow-nested-then-nested.new.code ≡ way.borrow-nested-in-If.new.code ++
+                    more-e =
+              coded-e in
+            let then-jumps :
+                inner.borrow-nested-then-nested.new.jumps ≡ (j0 ++ (k1 ∷ added-n)) ++ added-e =
+              jumped-e ∙ ap (λ it. it ++ added-e) first-k in
+            let has-2 : field.old ≡ k1 =
+              middle-at j0
+                (rw (inner.self-is, then-jumps, append_assoc j0 (k1 ∷ added-n) added-e, sym lined)
+                  at has-at) in
+            let k2 : Jump =
+              record { alternate = some inner.len-alternate.result; after =
+                  way.len-after-in-If.result }
+                in
+            let same-k : k ≡ k2 =
+              ap (λ f. record { alternate = f.alternate; after = way.len-after-in-If.result }) has-2
+                in
+            let final-jumps : way.borrow-deref_mut-in-If.new ≡ j0 ++ (k2 ∷ (added-n ++ added-e)) =
+              rw (inner.self-is, then-jumps, append_assoc j0 (k1 ∷ added-n) added-e, sym lined) at
+                  set-k
+                ∙ ap (λ x. set (j0 ++ (k1 ∷ (added-n ++ added-e))) (length j0) x) same-k
+                ∙ set-at-middle j0 k1 (added-n ++ added-e) k2 in
+            let code-T : inner.borrow-nested-then-nested.new.code
+                ≡ (c0 ++ [ instruction ]) ++ (more-n ++ more-e) =
+              then-code ∙ ap (λ it. it ++ more-e) code-n
+                ∙ append_assoc (c0 ++ [ instruction ]) more-n more-e in
+            let code-T' : inner.borrow-nested-then-nested.new.code
+                ≡ known.borrow-push.new ++ (more-n ++ more-e) =
+              then-code ∙ ap (λ it. it ++ more-e) coded-n
+                ∙ append_assoc known.borrow-push.new more-n more-e in
+            let after-len :
+                way.len-after-in-If.result ≡ length inner.borrow-nested-then-nested.new.code =
+              rw inner.self-is at way.len-after-in-If.ensures.value in
+            rw (way.self-is, way.input-is, way.operands-is, inner.self-is, inner.input-is)
+              (kept-2 ∙ kept ∙ same,
+                λ start before. grown-2 start (grown start (pushed start before)),
+                kept-module-2 ∙ kept-module ∙ same-module,
+                kept-results-2 ∙ kept-results ∙ same-results,
+                kept-labels-2 ∙ kept-labels ∙ same-labels, rw inner.input-is at holds-if,
+                more ++ (instruction ∷ (more-n ++ more-e)),
+                code-T ∙ ap (λ it. it ++ (more-n ++ more-e))
+                    (ap (λ it. it ++ [ instruction ]) coded ∙ append_assoc _ more _)
+                  ∙ append_assoc _ (more ++ [ instruction ]) (more-n ++ more-e)
+                  ∙ ap (λ it. known.args.self.old.code ++ it)
+                    (append_assoc more [ instruction ] (more-n ++ more-e)),
+                added ++ (k2 ∷ (added-n ++ added-e)),
+                final-jumps ∙ ap (λ it. it ++ (k2 ∷ (added-n ++ added-e))) jumped
+                  ∙ append_assoc _ added _,
+                grind (sizes, sizes-n, sizes-e, length-append added (k2 ∷ (added-n ++ added-e)),
+                  length-append more (instruction ∷ (more-n ++ more-e)),
+                  length-append added-n added-e, length-append more-n more-e),
+                λ start before.
+                  let walked = pushed start before in
+                  let inside = grown start walked in
+                  let aligned-n : length (j0 ++ (k1 ∷ added-n)) ≡ length
+                      way.borrow-nested-in-If.new.code =
+                    grind (lined, sizes-n, code-n, length-append j0 (k1 ∷ added-n),
+                      length-append (c0 ++ [ instruction ]) more-n, length-append c0 [ instruction
+                          ]) in
+                  let later-n : Jumps context start way.borrow-nested-in-If.new.code
+                      (j0 ++ (k1 ∷ added-n)) (suc (length c0)) =
+                    rw (set-at ph added-n k1) at
+                      (jumps-unset {i = length c0} {k = k1} (omega)
+                        (rw (jumps-n, grown-length) at
+                          (rw (same-module, same-results, same) at facts-n start walked))) in
+                  let later-e : Jumps context start inner.borrow-nested-then-nested.new.code
+                      inner.borrow-nested-then-nested.new.jumps
+                      (length way.borrow-nested-in-If.new.code) =
+                    rw (kept-module, kept-results, kept, same-module, same-results, same) at
+                      facts-e start inside in
+                  let joined = jumps-join {more = more-e} {added = added-e} aligned-n later-n
+                    (rw (then-code, then-jumps) at later-e) in
+                  let later : Jumps context start ((c0 ++ [ instruction ]) ++ (more-n ++ more-e))
+                      ((j0 ++ [ k1 ]) ++ (added-n ++ added-e)) (suc (length c0)) =
+                    rw (append_assoc j0 [ k1 ] (added-n ++ added-e))
+                      (rw (code-n, append_assoc (c0 ++ [ instruction ]) more-n more-e,
+                          append_assoc j0 (k1 ∷ added-n) added-e) at joined) in
+                  let entered : At start (ops inner.borrow-nested-then-nested.new.code)
+                      (suc (length c0)) mid =
+                    rw (sym code-T', grown-length) at (at-prefix {more = more-n ++ more-e} walked)
+                        in
+                  let other-at : At start (ops inner.borrow-nested-then-nested.new.code)
+                      inner.len-alternate.result way.borrow-nested-in-If-2.new.bytes.now =
+                    rw (sym then-code, sym inner.len-alternate.ensures.value) at
+                      (at-prefix {more = more-e} inside) in
+                  let left : At start (ops inner.borrow-nested-then-nested.new.code)
+                      way.len-after-in-If.result inner.borrow-nested-then-nested-2.new.bytes.now =
+                    rw (sym after-len) at (at-all (grown-2 start inside)) in
+                  let fact : Jumped context start (ops inner.borrow-nested-then-nested.new.code)
+                      (length c0) instruction.op k2 = (
+                    λ ty same-op. absurd (grind (same-op, way.in-If.is)),
+                    λ ty same-op. absurd (grind (same-op, way.in-If.is)),
+                    λ ty same-op.
+                      let e : result ≡ ty = grind (same-op, way.in-If.is) in
+                      rw (sym e) (if-else entered other-at left then-body else-body)) in
+                  let middle = rw (set-at k1 (added-n ++ added-e) k2,
+                      append_assoc c0 [ instruction ] (more-n ++ more-e)) at
+                    (jumps-set {k = k2} lined later (rw code-T at fact)) in
+                  rw (final-jumps, code-T, append_assoc c0 [ instruction ] (more-n ++ more-e))
+                    (jumps-join {more = [ instruction ] ++ (more-n ++ more-e)}
+                      {added = k2 ∷ (added-n ++ added-e)} lined (facts start before) middle))
+          | inr inner ↦
+            let none-result = none-of result
+              (sym inner.is_some-else-nested.ensures.value ∙ inner.if-is_some-else-nested.is) in
+            let body = rw none-result at (nested-body {m = old.«module».now}
+              {locals = old.locals} {results = old.results} {labels = old.labels} {ended = false}
+              {mid = mid} {rest = way.borrow-nested-in-If-2.new.bytes.now} _ refl
+              (rw (inner.if-nested.is, same-module, same-results, same-labels, same) at closes)) in
+            let alt : field.old ≡ ph =
+              middle-at j0
+                (rw (inner.self-is, jumps-n, append_assoc j0 [ ph ] added-n, sym lined) at has-at)
+                in
+            let k' : Jump = record { alternate = none; after = way.len-after-in-If.result } in
+            let same-k : k ≡ k' =
+              ap (λ f. record { alternate = f.alternate; after = way.len-after-in-If.result }) alt
+                  in
+            let final-jumps : way.borrow-deref_mut-in-If.new ≡ j0 ++ (k' ∷ added-n) =
+              rw (inner.self-is, jumps-n) at set-k
+                ∙ ap (λ x. set ((j0 ++ [ ph ]) ++ added-n) (length c0) x) same-k
+                ∙ set-at ph added-n k' in
+            let after-len : way.len-after-in-If.result ≡ length way.borrow-nested-in-If.new.code =
+              rw inner.self-is at way.len-after-in-If.ensures.value in
+            rw (way.self-is, way.input-is, way.operands-is, inner.self-is, inner.input-is)
+              (kept ∙ same, λ start before. grown start (pushed start before),
+                kept-module ∙ same-module, kept-results ∙ same-results, kept-labels ∙ same-labels,
+                rw inner.input-is at holds-if,
+                more ++ (instruction ∷ more-n),
+                code-n ∙ ap (λ it. it ++ more-n) (ap (λ it. it ++ [ instruction ]) coded
+                    ∙ append_assoc _ more _)
+                  ∙ append_assoc _ (more ++ [ instruction ]) more-n
+                  ∙ ap (λ it. known.args.self.old.code ++ it)
+                    (append_assoc more [ instruction ] more-n),
+                added ++ (k' ∷ added-n),
+                final-jumps ∙ ap (λ it. it ++ (k' ∷ added-n)) jumped ∙ append_assoc _ added _,
+                grind (sizes, sizes-n, length-append added (k' ∷ added-n),
+                  length-append more (instruction ∷ more-n)),
+                λ start before.
+                  let walked = pushed start before in
+                  let later : Jumps context start ((c0 ++ [ instruction ]) ++ more-n)
+                      ((j0 ++ [ ph ]) ++ added-n) (suc (length c0)) =
+                    rw (code-n, jumps-n, grown-length) at
+                      (rw (same-module, same-results, same) at facts-n start walked) in
+                  let entered : At start (ops way.borrow-nested-in-If.new.code) (suc (length c0))
+                      mid =
+                    rw (sym coded-n, grown-length) at (at-prefix {more = more-n} walked) in
+                  let left : At start (ops way.borrow-nested-in-If.new.code)
+                      way.len-after-in-If.result way.borrow-nested-in-If-2.new.bytes.now =
+                    rw (sym after-len) at (at-all (grown start walked)) in
+                  let fact : Jumped context start (ops way.borrow-nested-in-If.new.code)
+                      (length c0) instruction.op k' = (
+                    λ ty same-op. absurd (grind (same-op, way.in-If.is)),
+                    λ ty same-op. absurd (grind (same-op, way.in-If.is)),
+                    λ ty same-op.
+                      let e : result ≡ ty = grind (same-op, way.in-If.is) in
+                      if-plain (sym e ∙ none-result) entered left body) in
+                  let middle = rw (set-at ph added-n k', append_assoc c0 [ instruction ] more-n) at
+                    (jumps-set {k = k'} lined later (rw code-n at fact)) in
+                  rw (final-jumps, code-n, append_assoc c0 [ instruction ] more-n)
+                    (jumps-join {more = [ instruction ] ++ more-n} {added = k' ∷ added-n} lined
+                      (facts start before) middle))
+        ]
+      | inr (inr (inr way)) ↦
+        let (stepped-holds, plain) = rw way.in_ok-step.is at
+          ((rw (same-module, same-results, same-labels, same) at way.step.ensures.value)
+            known.args.input.old.bytes.now here known.borrow-op.new.bytes.now read holds) in
+        rw (way.self-is, way.input-is, way.operands-is)
+          (same, pushed, same-module, same-results, same-labels, stepped-holds,
+            more ++ [ instruction ],
+            pushed-code ∙ ap (λ it. it ++ [ instruction ]) coded ∙ append_assoc _ more _,
+            added ++ [ ph ], placed ∙ ap (λ it. it ++ [ ph ]) jumped ∙ append_assoc _ added _,
+            grind (sizes, length-append added [ ph ], length-append more [ instruction ]),
+            λ start before.
+              rw (pushed-code, placed)
+                (jumps-join {more = [ instruction ]} {added = [ ph ]} lined (facts start before)
+                  (jumps-one lined (plain-jumped plain))))
+    ]
+
+pub validate-impl-Operands-pop_any-returns {𝓁} : validate-impl-Operands-pop_any-returns-goal {𝓁}
+validate-impl-Operands-pop_any-returns known = λ P holds.
+    elim known.match-pop.branch [
+      | inl way ↦
+        let found = sym (rw way.in-Some.is at known.pop.ensures.last) in
+        rw (way.value-is, known.end-self, known.pop.ensures.rest)
+          (refl, holds-last known.args.self.old.values way.in-Some.field-0 found holds)
+      | inr way ↦
+        elim way.if-unreachable.branch [
+          | inl inner ↦
+            let empty = empty-of-length known.args.self.old.values
+              (known.pop.ensures.some way.in-None.is) in
+            rw (way.value-is, inner.value-is, known.end-self, known.pop.ensures.rest, empty,
+                inner.if-unreachable.is)
+              (refl, holds-empty {P = P} (rw (inner.if-unreachable.is, empty) at holds))
+          | inr inner ↦ rw (way.value-is, inner.value-is) tt
+        ]
+    ]
+
+pub validate-impl-Operands-pop_all-returns {𝓁} : validate-impl-Operands-pop_all-returns-goal {𝓁}
+validate-impl-Operands-pop_all-returns known = λ P holds.
+    elim known.after-match-split_last.branch [
+      | inl way ↦
+        let split = (rw way.in-Some.is at known.split_last.ensures.value).1 in
+        let last = way.in-Some.field-0.0.now in
+        let (same, popped) = (rw way.in_ok-pop.is at way.pop.ensures.value) P holds in
+        let (kept, rest) =
+          (rw way.in_ok-pop_all.is at way.pop_all.ensures.value) (λ s. P (scalar last ∷
+              s)) popped in
+        (kept ∙ same, rw (split, stacked-snoc way.in-Some.field-0.1.now last) rest)
+      | inr way ↦
+        let empty = empty-of-short known.args.types.now
+          (rw way.in-None.is at known.split_last.ensures.value) in
+        rw (way.end-self, empty) (refl, holds)
+    ]
+
+pub validate-impl-Operands-push_all-returns {𝓁} : validate-impl-Operands-push_all-returns-goal {𝓁}
+validate-impl-Operands-push_all-returns known = λ P holds.
+    elim known.after-match-split_first.branch [
+      | inl way ↦
+        let split = (rw way.in-Some.is at known.split_first.ensures.value).1 in
+        let first = way.in-Some.field-0.0.now in
+        let others = way.in-Some.field-0.1.now in
+        let pushed = rw (sym way.push.ensures.value)
+          at (holds-push {P = P} known.args.self.old.values first holds) in
+        let (same, rest) = way.push_all.ensures.value _ pushed in
+        (same, rw split (regroup {unreachable = known.args.self.new.unreachable}
+          {values = known.args.self.new.values} {P = P} first others rest))
+      | inr way ↦
+        let empty = empty-of-short known.args.types.now
+          (rw way.in-None.is at known.split_first.ensures.value) in
+        rw (way.end-self, empty) (refl, pushed-none {unreachable = known.args.self.old.unreachable}
+          {values = known.args.self.old.values} {P = P} holds)
+    ]
+
+pub validate-impl-Operands-stop-returns {𝓁} : validate-impl-Operands-stop-returns-goal {𝓁}
+validate-impl-Operands-stop-returns known =
+    rw (known.end-self, known.clear.ensures.empties) (refl, refl, λ P holds. holds-some {values =
+        known.args.self.old.values} {P = P} holds)
+
+pub validate-body-returns {𝓁} : validate-body-returns-goal {𝓁}
+validate-body-returns known =
+    let found-ty =
+      (rw (known.in-Some.is, known.deref.ensures.value) at known.get-ty.ensures.value).1 in
+    let found-signature =
+      (rw (known.in-Some-get.is, known.deref-2.ensures.value) at
+        known.get-signature.ensures.value).1 in
+    let signature = known.in-Some-get.field-0.now in
+    let parameters : known.to_vec-locals.result ≡ signature.parameters =
+      rw (← known.as_slice.ensures.value)
+        (equal_clones _ _ known.to_vec-locals.ensures.value) in
+    let results : known.to_vec.result ≡ signature.results =
+      rw (← known.as_slice-2.ensures.value) (equal_clones _ _ known.to_vec.ensures.value) in
+    let (more, declared, locals) = rw known.in_ok-declare.is at known.declare.ensures.value in
+    let (kept, grown, _, _, _, armed, closes, _, coded, _, jumped, sizes, facts) =
+      rw known.in_ok-expression.is at known.expression.ensures.value in
+    let labels = known.push.ensures.value ∙ ap (λ it. it ++ _) known.new.ensures.value in
+    (signature, found-ty, found-signature, more, _, declared,
+      kept ∙ locals ∙ ap (λ it. it ++ more) parameters,
+      grown _ (rw known.new-2.ensures.value no-ops),
+      rw (← kept, results, labels, not-ended _ armed) at closes,
+      grind (sizes, coded, jumped, known.new-2.ensures.value, known.new-3.ensures.value),
+      rw (← kept, results, known.new-2.ensures.value) at
+        facts _ no-ops)
+
+pub impl-Module-a-read_code-loop-index-init {𝓁} : impl-Module-a-read_code-loop-index-init-goal {𝓁}
+impl-Module-a-read_code-loop-index-init known =
+    let (count, _, _) = rw known.in_ok-count.is at known.count-count.ensures.value in
+    (count, [], done, refl, sym (append-nil _))
+
+pub impl-Module-a-read_code-loop-index-preserved {𝓁} :
+    impl-Module-a-read_code-loop-index-preserved-goal {𝓁}
+impl-Module-a-read_code-loop-index-preserved known =
+    let (count, xs, items, tys, bodies) = known.loop-index.invariant in
+    let (_, _, size, fits, inner, rest, _) =
+      rw known.in_ok-input.is at known.window-input.ensures.value in
+    let (s, at-function, at-type, declared, _, header, locals, decoded, checked, sized, jumps) =
+      rw known.in_ok-body.is at known.body-body.ensures.value in
+    let empty = rw known.in_ok-finish.is at known.finish.ensures.value in
+    let body = known.in_ok-body.field-0 in
+    let entry : CodeItem known.args.self.old.types known.args.self.old.functions
+        known.args.self.old.globals known.args.self.old.memory known.loop-index.section.bytes.now
+            body
+        known.borrow-window.new.bytes.now =
+      rw rest
+        (code-item {declared = declared} {s = s} size fits (rw inner at header) at-type locals
+          (rw empty at decoded) (rw empty at checked) sized jumps) in
+    let typed : map (λ item. item.ty) (xs ++ [ body ])
+        ≡ take (suc known.loop-index.index) known.args.self.old.functions =
+      map-append (λ item. item.ty) xs [ body ] ∙ ap (λ it. it ++ [ body.ty ]) tys
+        ∙ sym (take-get _ _ _ at-function) in
+    let next : (known.loop-index.index + 1) % (address_space known.target) ≡ suc known.loop-index.index =
+      grind_qf in
+    rw next
+      (count, xs ++ [ body ], snoc _ items entry, typed,
+        known.push.ensures.value ∙ ap (λ it. it ++ [ body ]) bodies ∙ append_assoc _ xs _)
+
+pub impl-Module-a-read_code-returns {𝓁} : impl-Module-a-read_code-returns-goal {𝓁}
+impl-Module-a-read_code-returns known =
+    let (count, xs, items, tys, bodies) = known.loop-index.invariant in
+    let same : known.loop-index.index ≡ known.in_ok-count.field-0 = omega in
+    let aligned : known.loop-index.index ≡ length known.args.self.old.functions = grind_qf in
+    rw (known.end-section, known.end-self) (xs, vector count (rw same at items),
+      tys ∙ rw aligned (take-all _), bodies,
+      refl, refl, refl, refl, refl, refl)
+
+pub impl-Module-a-read_memory-returns {𝓁} : impl-Module-a-read_memory-returns-goal {𝓁}
+impl-Module-a-read_memory-returns known =
+    let (count, _) = rw known.in_ok-index.is at known.index.ensures.value in
+    let one = rw known.in_1.is at count in
+    let (split, _) = rw known.in_ok-flags.is at known.byte-flags.ensures.value in
+    let (low, _) = rw known.in_ok-minimum.is at known.index-minimum.ensures.value in
+    let limits : Limits =
+      record { minimum = known.in_ok-minimum.field-0; maximum = known.if-flags-eq1.maximum } in
+    rw known.end-self (inr (limits, elim known.if-flags-eq1.branch [
+      | inl way ↦
+          let (high, _) = rw way.in_ok-maximum.is at way.index-maximum.ensures.value in
+          rw way.maximum-is
+            (bounded (rw (split, way.if-flags-eq1.is) at one) low high omega omega)
+      | inr way ↦
+          let zero : known.in_ok-flags.field-0 ≡ 0 = omega in
+          rw (way.end-section, way.maximum-is) (unbounded (rw (split, zero) at one) low omega)
+    ], refl), refl, refl, refl, refl, refl, refl)
+
+pub binary-impl-Reader-a-initializer-returns {𝓁} : binary-impl-Reader-a-initializer-returns-goal {𝓁}
+binary-impl-Reader-a-initializer-returns known =
+    let (split, _) = rw known.in_ok-opcode.is at known.byte-opcode.ensures.value in
+    let (tail, _) = rw known.in_ok-byte.is at known.byte.ensures.value in
+    let ended = rw known.if-byte-ne11.is at tail in
+    elim known.after-if-opcode-eq65.branch [
+      | inl way ↦
+          let ty : known.args.ty ≡ I32 = grind_qf in
+          let decoded = rw way.in_ok-signed32.is at way.signed32.ensures.value in
+          let rest = rw way.self-is at ended in
+          rw (ty, split, way.if-opcode-eq65.is, way.value-is, way.value.is)
+            (i32-constant (rw rest at decoded))
+      | inr way ↦
+          let ty : known.args.ty ≡ I64 = grind_qf in
+          let decoded = rw way.in_ok-value.is at way.signed64-value.ensures.value in
+          let rest = rw way.self-is at ended in
+          rw (ty, split, way.if-opcode-eq66.is, way.value-is) (i64-constant (rw rest at decoded))
+    ]
+
+pub impl-Module-a-read_globals-loop-entry-init {𝓁} :
+    impl-Module-a-read_globals-loop-entry-init-goal {𝓁}
+impl-Module-a-read_globals-loop-entry-init known =
+    let (count, _, _) = rw known.in_ok-count.is at known.count-count.ensures.value in
+    (_, count, [], done, sym (append-nil _))
+
+pub impl-Module-a-read_globals-loop-entry-preserved {𝓁} :
+    impl-Module-a-read_globals-loop-entry-preserved-goal {𝓁}
+impl-Module-a-read_globals-loop-entry-preserved known =
+    let (middle, count, xs, items, globals) = known.loop-entry.invariant in
+    let (_, ty) = rw known.in_ok-ty.is at known.value_type-ty.ensures.value in
+    let (split, _) = rw known.in_ok-byte.is at known.byte.ensures.value in
+    let kind : Kind known.loop-entry.section.bytes.now known.in_ok-ty.field-0
+        known.borrow-value_type.new.bytes.now =
+      elim ty [ | inl case ↦ rw (case.1, case.0) kind-i32 | inr case ↦ rw (case.1, case.0) kind-i64 ] in
+    let constant = rw known.in_ok-bits.is at known.initializer-bits.ensures.value in
+    let global : Global-Type = record {
+      mutable = known.match-byte.mutable;
+      ty = known.in_ok-ty.field-0;
+      bits = known.in_ok-bits.field-0
+    } in
+    let flag : (known.in_ok-byte.field-0 < 2)
+        × (known.match-byte.mutable ≡ eqb known.in_ok-byte.field-0 1) =
+      elim known.match-byte.branch [
+        | inl way ↦ (rw way.in_0.is omega, rw (way.mutable-is, way.in_0.is) refl)
+        | inr way ↦ (rw way.in_1.is omega, rw (way.mutable-is, way.in_1.is) refl)
+      ] in
+    let item : GlobalItem known.loop-entry.section.bytes.now global
+        known.borrow-initializer.new.bytes.now =
+      rw flag.1 (global-item (rw split at kind) flag.0 constant) in
+    let next : (known.loop-entry.entry + 1) % (address_space known.target) ≡ suc known.loop-entry.entry =
+      grind_qf in
+    (middle, count, xs ++ [ global ], rw next (snoc GlobalItem items item),
+      known.push.ensures.value ∙ ap (λ it. it ++ [ global ]) globals ∙ append_assoc _ xs _)
+
+pub impl-Module-a-read_globals-returns {𝓁} : impl-Module-a-read_globals-returns-goal {𝓁}
+impl-Module-a-read_globals-returns known =
+    let (middle, count, xs, items, globals) = known.loop-entry.invariant in
+    let same : known.loop-entry.entry ≡ known.in_ok-count.field-0 = omega in
+    rw (known.end-section, known.end-self) (xs, vector count (rw same at items), globals,
+      refl, refl, refl, refl, refl, refl)
+
+pub impl-Module-a-read_data-loop-entry-init {𝓁} : impl-Module-a-read_data-loop-entry-init-goal {𝓁}
+impl-Module-a-read_data-loop-entry-init known =
+    let (count, _, _) = rw known.in_ok-count.is at known.count-count.ensures.value in
+    (_, count, [], done, inl refl, sym (append-nil _))
+
+pub impl-Module-a-read_data-loop-entry-preserved {𝓁} :
+    impl-Module-a-read_data-loop-entry-preserved-goal {𝓁}
+impl-Module-a-read_data-loop-entry-preserved known =
+    let (middle, count, xs, items, _, segments) = known.loop-entry.invariant in
+    let placed : has-memory known.args.self.old.memory ≡ true = grind_qf in
+    let (step, _) = rw known.in_ok-index.is at known.index.ensures.value in
+    let head : DataHead known.loop-entry.section.bytes.now known.match-index.section.bytes.now =
+      elim known.match-index.branch [
+        | inl way ↦ rw way.section-is (memory-zero (rw way.in_0.is at step))
+        | inr way ↦
+            rw way.section-is (explicit-memory (rw way.in_2.is at step)
+              (rw way.in_ok-memory_index.is at way.memory_index.ensures.value))
+      ] in
+    let constant = rw known.in_ok-initializer.is at known.initializer.ensures.value in
+    let (size, after, length, fits, inner, rest, _) =
+      rw known.in_ok-bytes.is at known.window-bytes.ensures.value in
+    let segment : Segment =
+      record { address = known.address.result; bytes = known.in_ok-bytes.field-0.bytes } in
+    let address : known.address.result ≡ known.in_ok-initializer.field-0 % (2 ^ 32) = grind_qf in
+    let item : DataItem known.loop-entry.section.bytes.now segment known.borrow-window.new.bytes.now =
+      data-item head constant length fits address inner rest in
+    let next : (known.loop-entry.entry + 1) % (address_space known.target) ≡ suc known.loop-entry.entry =
+      grind_qf in
+    (middle, count, xs ++ [ segment ], rw next (snoc DataItem items item), inr placed,
+      known.push.ensures.value ∙ ap (λ it. it ++ [ segment ]) segments ∙ append_assoc _ xs _)
+
+pub impl-Module-a-read_data-returns {𝓁} : impl-Module-a-read_data-returns-goal {𝓁}
+impl-Module-a-read_data-returns known =
+    let (middle, count, xs, items, placed, segments) = known.loop-entry.invariant in
+    let same : known.loop-entry.entry ≡ known.in_ok-count.field-0 = omega in
+    rw (known.end-section, known.end-self) (xs, vector count (rw same at items), placed, segments,
+      refl, refl, refl, refl, refl, refl)
+
+pub impl-Module-a-validate-loop-input-init {𝓁} : impl-Module-a-validate-loop-input-init-goal {𝓁}
+impl-Module-a-validate-loop-input-init known =
+    let (_, prefix, rest, _) = rw known.in_ok-take.is at known.take.ensures.value in
+    let header : take 8 known.args.bytes.now ≡ magic = grind_qf in
+    (grind_qf, rw (rest, known.new.ensures.value, known.new-2.ensures.value, known.new-3.ensures.value,
+      known.new-4.ensures.value, known.new-5.ensures.value, known.new-6.ensures.value) no-sections)
+
+pub impl-Module-a-validate-loop-input-preserved {𝓁} :
+    impl-Module-a-validate-loop-input-preserved-goal {𝓁}
+impl-Module-a-validate-loop-input-preserved known =
+    let (header, walked) = known.loop-input.invariant in
+    let (split, _) = rw known.in_ok-id.is at known.byte-id.ensures.value in
+    let (size, after, count, fits, inner, rest, _) =
+      rw known.in_ok-section.is at known.window-section.ensures.value in
+    let (named, inside, label, room, _, text, _, _) =
+      rw known.in_ok-name.is at known.name.ensures.value in
+    (header, rw rest (custom-section (rw (split, known.if-id-eq0.is) at walked) count fits
+      (rw inner at label) room text))
+
+pub impl-Module-a-validate-loop-input-preserved-2 {𝓁} :
+    impl-Module-a-validate-loop-input-preserved-2-goal {𝓁}
+impl-Module-a-validate-loop-input-preserved-2 known =
+    let (header, walked) = known.loop-input.invariant in
+    let (split, _) = rw known.in_ok-id.is at known.byte-id.ensures.value in
+    let (size, after, count, fits, inner, rest, _) =
+      rw known.in_ok-section.is at known.window-section.ensures.value in
+    let ended = rw known.in_ok-finish.is at known.finish.ensures.value in
+    let same : known.match-id.order ≡ order known.in_ok-id.field-0 = grind_qf in
+    let read : Read known.in_ok-id.field-0 (take size after) known.loop-input.module
+        known.match-id-2.module known.loop-input.data_count known.match-id-2.data_count =
+      elim known.match-id-2.branch [
+        | inl way ↦
+          let (_, items, grown, a, b, c, d, e, f) =
+            rw way.in_ok-read_types.is at way.read_types.ensures.value in
+          rw (way.in_1.is, way.module-is, way.data_count-is)
+            (read-types (rw (inner, rw way.section-is at ended) at items) grown (a, b, c, d, e, f))
+        | inr (inl way) ↦
+          let (_, items, grown, a, b, c, d, e, f) =
+            rw way.in_ok-read_functions.is at way.read_functions.ensures.value in
+          rw (way.in_3.is, way.module-is, way.data_count-is)
+            (read-functions (rw (inner, rw way.section-is at ended) at items) grown (a, b, c, d, e, f))
+        | inr (inr (inl way)) ↦
+          let (shape, a, b, c, d, e, f) = rw way.in_ok-read_memory.is at way.read_memory.ensures.value in
+          rw (way.in_5.is, way.module-is, way.data_count-is)
+            (read-memory (rw (inner, rw way.section-is at ended) at shape) (a, b, c, d, e, f))
+        | inr (inr (inr (inl way))) ↦
+          let (_, items, grown, a, b, c, d, e, f) =
+            rw way.in_ok-read_globals.is at way.read_globals.ensures.value in
+          rw (way.in_6.is, way.module-is, way.data_count-is)
+            (read-globals (rw (inner, rw way.section-is at ended) at items) grown (a, b, c, d, e, f))
+        | inr (inr (inr (inr (inl way)))) ↦
+          let (_, items, inside, grown, a, b, c, d, e, f) =
+            rw way.in_ok-read_exports.is at way.read_exports.ensures.value in
+          rw (way.in_7.is, way.module-is, way.data_count-is)
+            (read-exports (rw (inner, rw way.section-is at ended) at items) inside grown
+              (a, b, c, d, e, f))
+        | inr (inr (inr (inr (inr (inl way))))) ↦
+          let (counted, bound, _) = rw way.in_ok-count.is at way.count.ensures.value in
+          rw (way.in_12-id.is, way.module-is, way.data_count-is)
+            (read-count (rw (inner, rw way.section-is at ended) at counted) bound)
+        | inr (inr (inr (inr (inr (inr (inl way)))))) ↦
+          let (_, items, typed, grown, a, b, c, d, e, f) =
+            rw way.in_ok-read_code.is at way.read_code.ensures.value in
+          rw (way.in_10-id.is, way.module-is, way.data_count-is)
+            (read-code (rw (inner, rw way.section-is at ended) at items) typed grown
+              (a, b, c, d, e, f))
+        | inr (inr (inr (inr (inr (inr (inr way)))))) ↦
+          let (_, items, placed, grown, a, b, c, d, e, f) =
+            rw way.in_ok-read_data.is at way.read_data.ensures.value in
+          rw (way.in_11-id.is, way.module-is, way.data_count-is)
+            (read-data (rw (inner, rw way.section-is at ended) at items) placed grown
+              (a, b, c, d, e, f))
+      ] in
+    (header, rw (rest, same)
+      (known-section (rw split at walked) count fits (rw same at known.if-order-last.is) read))
+
+abbrev pub Coded : ℕ → Module → Type 0
+Coded last m = (m.bodies ≡ []) ⊎ ((map (λ body. body.ty) m.bodies ≡ m.functions) × (11 ≤ last))
+
+pub read-coded : {id last : ℕ} {body : List ℕ} {old new : Module} {count next : Option ℕ}
+    → Coded last old → last < order id → Read id body old new count next → Coded (order id) new
+read-coded (inl e) _ (read-types _ _ (_, _, _, _, _, b)) = inl (b ∙ e)
+read-coded (inr (_, le)) lt (read-types _ _ _) = absurd (omega only (le, lt))
+read-coded (inl e) _ (read-functions _ _ (_, _, _, _, _, b)) = inl (b ∙ e)
+read-coded (inr (_, le)) lt (read-functions _ _ _) = absurd (omega only (le, lt))
+read-coded (inl e) _ (read-memory _ (_, _, _, _, _, b)) = inl (b ∙ e)
+read-coded (inr (_, le)) lt (read-memory _ _) = absurd (omega only (le, lt))
+read-coded (inl e) _ (read-globals _ _ (_, _, _, _, _, b)) = inl (b ∙ e)
+read-coded (inr (_, le)) lt (read-globals _ _ _) = absurd (omega only (le, lt))
+read-coded (inl e) _ (read-exports _ _ _ (_, _, _, _, _, b)) = inl (b ∙ e)
+read-coded (inr (_, le)) lt (read-exports _ _ _ _) = absurd (omega only (le, lt))
+read-coded (inl e) _ (read-code _ typed bodies (_, f, _, _, _, _)) =
+    inr (rw (bodies, e, f) typed, omega)
+read-coded (inr (_, le)) lt (read-code _ _ _ _) = absurd (omega only (le, lt))
+read-coded (inl e) _ (read-data _ _ _ (_, _, _, _, _, b)) = inl (b ∙ e)
+read-coded (inr (t, _)) _ (read-data _ _ _ (_, f, _, _, _, b)) = inr (rw (b, f) t, omega)
+read-coded (inl e) _ (read-count _ _) = inl e
+read-coded (inr (_, le)) lt (read-count _ _) = absurd (omega only (le, lt))
+
+pub sections-coded : {bytes rest : List ℕ} {last : ℕ} {count : Option ℕ} {m : Module}
+    → Sections bytes empty last count m rest → Coded last m
+sections-coded no-sections = inl refl
+sections-coded (custom-section s _ _ _ _ _) = sections-coded s
+sections-coded (known-section s _ _ lt r) = read-coded (sections-coded s) lt r
+
+pub typed-of : {last : ℕ} {m : Module} → Coded last m → length m.functions ≡ length m.bodies
+    → Typed m
+typed-of {m = m} (inl e) sized = rw e (elim m.functions as (λ fs. length fs ≡ length m.bodies
+    → [] ≡ fs) [ | [] ↦ λ _. refl | _ ∷ _ ↦ λ bad. absurd (grind (rw e at bad)) ] sized)
+typed-of (inr (t, _)) _ = t
+
+pub impl-Module-a-validate-returns-2 {𝓁} : impl-Module-a-validate-returns-2-goal {𝓁}
+impl-Module-a-validate-returns-2 known =
+    let (header, walked) = known.loop-input.invariant in
+    let finished : known.loop-input.input.bytes.now ≡ [] = grind_qf in
+    let ended = rw finished at walked in
+    let counted : Counted known.loop-input.data_count known.loop-input.module.«data» =
+      elim known.after-match-data_count.branch [
+        | inl way ↦
+            rw (way.in-Some.is, way.if-count-len.is, way.len-in-Some.ensures.value) data-count
+        | inr way ↦ rw way.in-None.is no-data-count
+      ] in
+    let sized = rw (known.len-3.ensures.value, known.len-4.ensures.value) at known.if-len-len.is in
+    let (model, decoding, matched, valid) = decodes-of ended counted sized in
+    (header, known.loop-input.last, known.loop-input.data_count, ended, sized, counted,
+      model, rw (sym header) at decoding, matched, valid,
+      typed-of {m = known.loop-input.module} (sections-coded ended) sized)
+
+pub validate-impl-Checker-target-returns {𝓁} : validate-impl-Checker-target-returns-goal {𝓁}
+validate-impl-Checker-target-returns known =
+    let labels = known.args.self.now.labels in
+    let count = known.len-count.ensures.value in
+    let label = known.in_ok-ok_or.field-0 in
+    let picked : known.get.result ≡ some label =
+      grind (known.ok_or.ensures.value, known.in_ok-ok_or.is) in
+    let found = (rw (picked, known.deref.ensures.value) at known.get.ensures.value).1 in
+    at_reverse (map (branch-types known.args.self.now.results) labels) known.args.depth
+      (length labels - 1 - known.args.depth)
+      (grind (count, known.if-depth-count.is, length-map labels (branch-types
+          known.args.self.now.results)))
+      ∙ get-map (branch-types known.args.self.now.results) labels _ label.now (rw count at found)
+
+pub validate-impl-Checker-step-returns {𝓁} : validate-impl-Checker-step-returns-goal {𝓁}
+validate-impl-Checker-step-returns known start here tail decoded holds =
+    let self = known.args.self.now in
+    let R = Ready self.«module».now self.locals self.results self.labels start in
+    elim known.match-op.branch [
+  | inl way ↦
+        let (_, p) = way.stop.ensures.value.2 (R here) holds in
+        let on = plain-at (rw way.in-Unreachable.is at decoded) refl in
+        (rw (way.stop.ensures.value.0, way.stop.ensures.value.1)
+          (stopped {Q = R tail} (λ s. stepped p (rw on trap))),
+          no-opener (rw way.in-Unreachable.is refl))
+  | inr (inl way) ↦
+        let popped = (rw way.in_ok-pop_all.is at (way.pop_all.ensures.value (R here) holds)).1 in
+        let (_, p) = way.stop-in-Return.ensures.value.2
+          (λ s. R here (stacked way.as_slice.result.now s)) popped in
+        let on = plain-at (rw way.in-Return.is at decoded) refl in
+        (rw (way.stop-in-Return.ensures.value.0, way.stop-in-Return.ensures.value.1)
+          (stopped {Q = R tail} (λ s. stepped (rw way.as_slice.ensures.value at p) (rw on leave))),
+          no-opener (rw way.in-Return.is refl))
+  | inr (inr (inl way)) ↦
+        let typed = rw way.in_ok-target.is at way.target-2.ensures.value in
+        let popped =
+          (rw way.in_ok-pop_all-2.is at (way.pop_all-in-Br.ensures.value (R here) holds)).1 in
+        let (_, p) = way.stop-in-Br.ensures.value.2
+          (λ s. R here (stacked way.branching-types.result.now s)) popped in
+        let (_, on, u) = br-at (rw way.in-Br.is at decoded) in
+        (rw (way.stop-in-Br.ensures.value.0, way.stop-in-Br.ensures.value.1)
+          (stopped {Q = R tail} (λ s. branched (rw (way.branching-types.ensures.value, on) at p) u
+              typed)),
+          no-opener (rw way.in-Br.is refl))
+  | inr (inr (inr (inl way))) ↦
+        let typed = rw way.in_ok-target-2.is at way.target-in-BrIf.ensures.value in
+        let first = (rw way.in_ok-pop.is at (way.pop.ensures.value (R here) holds)).1 in
+        let second =
+          (rw way.in_ok-pop_all-3.is at (way.pop_all-in-BrIf.ensures.value (λ s. R here (scalar I32
+              ∷ s)) first)).1 in
+        let (_, on, u) = br-if-at (rw way.in-BrIf.is at decoded) in
+        let types = way.branching-types-in-BrIf.result.now in
+        let P : List Scalar → Type 0 = λ s. R here (scalar I32 ∷ stacked types s) in
+        (holds-pushed {unreachable = known.args.operands.new.unreachable} {values =
+            known.args.operands.new.values} {Q = R tail} types P (way.push_all.ensures.value P
+                second).1 (λ below p.
+          rw way.branching-types-in-BrIf.ensures.value
+            (branched-if (rw (way.branching-types-in-BrIf.ensures.value, on) at p) u typed)),
+          no-opener (rw way.in-BrIf.is refl))
+  | inr (inr (inr (inr (inl way)))) ↦
+        let popped = (rw way.in_ok-pop_any.is at (way.pop_any.ensures.value (R here) holds)).1 in
+        let on = plain-at (rw way.in-Drop.is at decoded) refl in
+        (holds-popped {unreachable = known.args.operands.new.unreachable} {values =
+            known.args.operands.new.values} {Q = R tail} way.in_ok-pop_any.field-0 (R here) popped
+          (λ t s p. stepped p (rw on discard)),
+          no-opener (rw way.in-Drop.is refl))
+  | inr (inr (inr (inr (inr (inl way))))) ↦
+        let first = (rw way.in_ok-pop-2.is at (way.pop-in-Select.ensures.value (R here) holds)).1 in
+        let left = way.in_ok-left.field-0 in
+        let right = way.in_ok-right.field-0 in
+        let P : List Scalar → Type 0 = λ s. R here (scalar I32 ∷ s) in
+        let second = (rw way.in_ok-right.is at (way.pop_any-right.ensures.value P first)).1 in
+        let third = (rw way.in_ok-left.is at (way.pop_any-left.ensures.value (Popped right P)
+            second)).1 in
+        let same : (a b : ValueType) → left ≡ some a → right ≡ some b → a ≡ b =
+          λ a b on-left on-right. elim way.not-then-is_some.branch [
+            | inl none-left ↦ absurd (grind (none-left.if-is_some.is, way.is_some.ensures.value,
+                on-left))
+            | inr (inl none-right) ↦
+                absurd (grind (none-right.if-is_some-then-is_some.is,
+                  none-right.is_some-then-is_some.ensures.value, on-right))
+            | inr (inr both) ↦ grind (both.if-not-eq.is, both.eq.ensures.value, on-left, on-right)
+          ] in
+        let on = plain-at (rw way.in-Select.is at decoded) refl in
+        (rw (way.end-operands, way.push.ensures.value, way.or.ensures.value)
+          (select-holds {unreachable = way.borrow-pop_any-in-Select-2.new.unreachable} {values =
+              way.borrow-pop_any-in-Select-2.new.values} {P = P}
+            {Q = R tail} left right same third
+            (λ t below p. stepped (rw on at p) select)),
+          no-opener (rw way.in-Select.is refl))
+  | inr (inr (inr (inr (inr (inr way))))) ↦
+        let typed = rw way.in_ok-inputs.is at way.arity-inputs.ensures.value in
+        let inputs = way.in_ok-inputs.field-0.0.now in
+        let popped =
+          (rw way.in_ok-pop_all-4.is at (way.pop_all-in_default.ensures.value (R here) holds)).1 in
+        let P : List Scalar → Type 0 = λ s. R here (stacked inputs s) in
+        (holds-pushed {unreachable = known.args.operands.new.unreachable} {values =
+            known.args.operands.new.values} {Q = R tail} way.in_ok-inputs.field-0.1.now P
+          (way.push_all-in_default.ensures.value P popped).1
+          (λ below p. stepped p (typed here tail decoded below)),
+          plain-of decoded (typed here tail decoded []))
+    ]
+
+pub validate-impl-Checker-expression-decode-init {𝓁} :
+    validate-impl-Checker-expression-decode-init-goal {𝓁}
+validate-impl-Checker-expression-decode-init known =
+    (refl, λ start before. before, refl, refl, refl,
+      let old = known.args.self.old in
+      rw known.new.ensures.value (holds-start {P = Ready old.«module».now old.locals old.results
+        old.labels known.args.input.old.bytes.now known.args.input.old.bytes.now} begun),
+      [], sym (append-nil _), [], sym (append-nil _), refl, λ start _. jumps-none)
+
+pub validate-impl-Checker-nested-returns {𝓁} : validate-impl-Checker-nested-returns-goal {𝓁}
+validate-impl-Checker-nested-returns known =
+    let (locals, grown, same-module, same-results, same-labels, armed, closes, more, coded, added,
+        jumped, sizes, facts) = rw known.in_ok-ended.is at known.expression-ended.ensures.value in
+    let pushed = known.push.ensures.value in
+    rw known.end-self
+      (locals, grown, same-module, same-results,
+        rw (known.pop.ensures.rest, same-labels, pushed)
+          (take-snoc known.args.self.old.labels known.args.label),
+        armed, rw pushed at closes, more, coded, added, jumped, sizes, facts)

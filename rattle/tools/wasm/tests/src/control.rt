@@ -1,0 +1,207 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+#![targets("x86_64-linux")]
+
+use wasm::Value::I32;
+use wasm::{Fault, Kind, Module};
+
+const FLOW: &[u8] = b"\0asm\x01\0\0\0\x01\x26\x07\x60\x01\x7f\x01\x7f\x60\x02\x7f\x7f\x01\x7f\
+    \x60\x01\x7f\x01\x7f\x60\x01\x7f\x01\x7f\x60\x01\x7f\x01\x7f\x60\x02\x7f\x7f\x01\x7f\
+    \x60\x01\x7f\x01\x7f\x03\x08\x07\0\x01\x02\x03\x04\x05\x06\x07\x3a\x06\x06choose\0\0\
+    \x05order\0\x01\x09countdown\0\x02\x05route\0\x03\x08classify\0\x04\x06nested\0\x05\x0a\xcb\x03\x07\
+    \x21\x02\x06\x7f\x01\x7e\x20\0\x41\0\x48\x21\x02\x20\x02\x04\x40\x20\0\x10\x06\x21\x01\
+    \x05\x20\0\x21\x01\x0b\x20\x01\x0f\0\x0b\
+    \x30\x02\x07\x7f\x01\x7e\x20\0\x20\x01\x4b\x21\x03\x20\x03\x04\x40\x41\x02\x21\x02\x05\
+    \x20\0\x20\x01\x46\x21\x04\x20\x04\x04\x40\x41\x01\x21\x02\x05\x41\0\x21\x02\x0b\x0b\x20\x02\x0f\0\x0b\
+    \x57\x02\x07\x7f\x01\x7e\x41\0\x21\x02\x02\x40\x03\x40\x20\0\x41\0\x4b\x21\x03\x20\x03\x04\x40\
+    \x20\0\xad\x41\x01\xad\x7d\x22\x08\xa7\xad\x20\x08\x52\x04\x40\0\x0b\x20\x08\xa7\x21\0\
+    \x20\x02\xad\x41\x01\xad\x7c\x22\x08\xa7\xad\x20\x08\x52\x04\x40\0\x0b\x20\x08\xa7\x21\x02\
+    \x05\x0c\x02\x0b\x0c\0\x0b\x0b\x20\x02\x21\x01\x20\x01\x0f\0\x0b\
+    \x55\x02\x07\x7f\x01\x7e\x02\x40\x03\x40\x20\0\x41\x02\x4d\x21\x02\x20\x02\x04\x40\
+    \x20\0\x21\x03\x20\x03\x21\x07\x02\x40\x20\x07\x41\0\x46\x04\x40\x41\x01\x21\0\x0c\x03\x0c\x01\x0b\
+    \x20\x07\x41\x01\x46\x04\x40\x41\x2a\x21\0\x0c\x04\x0c\x01\x0b\x41\x11\x0f\x0b\x05\x0b\
+    \x41\xe3\0\x0f\x0c\0\x0b\x0b\x20\0\x21\x01\x20\x01\x0f\0\x0b\
+    \x41\x02\x06\x7f\x01\x7e\x20\0\x21\x02\x20\x02\x21\x06\x02\x40\x20\x06\x41\x7f\x46\
+    \x20\x06\x41\x03\x46\x72\x04\x40\x20\0\x10\x06\x21\x01\x0c\x01\x0b\x20\x06\x41\x80\x80\x80\x80\x78\
+    \x46\x04\x40\x41\x07\x21\x01\x0c\x01\x0b\x20\0\x21\x01\x0b\x20\x01\x0f\0\x0b\
+    \x64\x02\x08\x7f\x01\x7e\x20\0\x21\x04\x20\x04\x21\x09\x02\x40\x20\x09\x41\0\x46\x04\x40\
+    \x20\x01\x21\x05\x20\x05\x21\x09\x02\x40\x20\x09\x41\x01\x46\x04\x40\x41\x28\x21\x03\x0c\x01\x0b\
+    \x41\x14\x21\x03\x0b\x0c\x01\x0b\x20\x09\x41\x01\x46\x04\x40\x41\x0a\x21\x03\x0c\x01\x0b\
+    \x41\0\x0f\x0b\x20\x03\xad\x41\x02\xad\x7c\x22\x0a\xa7\xad\x20\x0a\x52\x04\x40\0\x0b\
+    \x20\x0a\xa7\x21\x02\x20\x02\x0f\0\x0b\
+    \x21\x02\x05\x7f\x01\x7e\x20\0\xac\x41\x01\xac\x7c\x22\x06\xa7\xac\x20\x06\x52\x04\x40\0\x0b\
+    \x20\x06\xa7\x21\x01\x20\x01\x0f\0\x0b";
+
+fn validated(bytes: &[u8]) -> Module<'_> {
+    let Ok(module) = Module::validate(bytes) else {
+        panic!()
+    };
+    module
+}
+
+fn function(code: &[u8]) -> Vec<u8> {
+    let mut bytes =
+        b"\0asm\x01\0\0\0\x01\x06\x01\x60\x01\x7f\x01\x7f\x03\x02\x01\0\x07\x05\x01\x01x\0\0\x0a".to_vec();
+    assert!(code.len() <= 123);
+    let size = code.len() as u8;
+    bytes.extend_from_slice(&[size + 4, 1, size + 2, 0]);
+    bytes.extend_from_slice(code);
+    bytes.push(0x0b);
+    bytes
+}
+
+fn returns(code: &[u8], input: u32, expected: u32) {
+    let bytes = function(code);
+    let module = validated(&bytes);
+    let mut instance = module.instantiate().unwrap();
+    assert!(instance.invoke("x", &[I32(input)]) == Ok(Some(I32(expected))));
+}
+
+fn invalid(code: &[u8], offset: u8) {
+    let bytes = function(code);
+    let Err(error) = Module::validate(&bytes) else {
+        panic!()
+    };
+    assert!(error.kind == Kind::Invalid);
+    assert_eq!(error.offset, 32 + offset as usize);
+}
+
+#[test]
+fn compiler_control_flow() {
+    let module = validated(FLOW);
+    let mut instance = module.instantiate().unwrap();
+    for (x, expected) in [(0, 42), (1, 42), (2, 17), (3, 99)] {
+        assert!(instance.invoke("route", &[I32(x)]) == Ok(Some(I32(expected))));
+    }
+    for n in [0, 1, 7, 10000] {
+        assert!(instance.invoke("countdown", &[I32(n)]) == Ok(Some(I32(n))));
+    }
+    for (x, expected) in [(0xffff_fffe, u32::MAX), (0, 0), (0x7fff_ffff, 0x7fff_ffff)] {
+        assert!(instance.invoke("choose", &[I32(x)]) == Ok(Some(I32(expected))));
+    }
+    for (x, y, expected) in [
+        (0, u32::MAX, 0),
+        (0x8000_0000, 0x8000_0000, 1),
+        (u32::MAX, 0, 2),
+    ] {
+        assert!(instance.invoke("order", &[I32(x), I32(y)]) == Ok(Some(I32(expected))));
+    }
+    for (x, expected) in [
+        (u32::MAX, 0),
+        (3, 4),
+        (0x8000_0000, 7),
+        (0x7fff_ffff, 0x7fff_ffff),
+    ] {
+        assert!(instance.invoke("classify", &[I32(x)]) == Ok(Some(I32(expected))));
+    }
+    for (x, y, expected) in [(0, 1, 42), (0, 2, 22), (1, 0, 12), (2, 1, 0)] {
+        assert!(instance.invoke("nested", &[I32(x), I32(y)]) == Ok(Some(I32(expected))));
+    }
+}
+
+#[test]
+fn branch_depth_and_values() {
+    returns(
+        b"\x02\x7f\x02\x7f\x41\xe3\0\x0c\0\x0b\x21\0\x41\x2a\x0b",
+        0,
+        42,
+    );
+    returns(
+        b"\x02\x7f\x02\x7f\x41\xe3\0\x0c\x01\x0b\x21\0\x41\x2a\x0b",
+        0,
+        99,
+    );
+    returns(b"\x41\x01\x02\x7f\x41\x04\x41\x08\x0c\0\x6a\x0b\x6a", 0, 9);
+    returns(b"\x02\x7e\x41\x2a\xad\x0c\0\x0b\xa7", 0, 42);
+    returns(b"\x02\x40\x41\x2a\x0c\x01\x0b\0", 0, 42);
+    for (input, expected) in [(0, 2), (1, 3)] {
+        returns(
+            b"\x02\x40\x20\0\x0d\0\x41\x02\x0f\x0b\x41\x03",
+            input,
+            expected,
+        );
+        returns(
+            b"\x02\x40\x03\x40\x20\0\x0d\x01\x41\x02\x0f\x0b\x0b\x41\x03",
+            input,
+            expected,
+        );
+    }
+    for (input, expected) in [(0, 11), (1, 10)] {
+        returns(
+            b"\x02\x7f\x41\x0a\x20\0\x0d\0\x41\x01\x6a\x0b",
+            input,
+            expected,
+        );
+        returns(b"\x41\x0a\x20\0\x0d\0\x41\x01\x6a", input, expected);
+    }
+}
+
+#[test]
+fn arms_and_nested_return() {
+    for (code, selected, offset) in [
+        (b"\x20\0\x04\x7f\0\x05\x41\x2a\x0b".as_slice(), 0, 36),
+        (b"\x20\0\x04\x7f\x41\x2a\x0c\0\x05\0\x0b".as_slice(), 1, 41),
+    ] {
+        let bytes = function(code);
+        let module = validated(&bytes);
+        let mut instance = module.instantiate().unwrap();
+        assert!(instance.invoke("x", &[I32(selected)]) == Ok(Some(I32(42))));
+        assert!(instance.invoke("x", &[I32(selected ^ 1)]) == Err(Fault::Unreachable { function: 0, offset }));
+    }
+    returns(b"\x41\x2a\x41\x11\x20\0\x1b", 0, 17);
+    returns(b"\x41\x2a\x41\x11\x20\0\x1b", u32::MAX, 42);
+    let module = validated(
+        b"\0asm\x01\0\0\0\x01\x05\x01\x60\0\x01\x7f\x03\x03\x02\0\0\x07\x05\x01\x01x\0\0\
+        \x0a\x13\x02\x07\0\x41\x02\x10\x01\x6a\x0b\x09\0\x02\x40\x41\x28\x0f\x0b\0\x0b",
+    );
+    let mut instance = module.instantiate().unwrap();
+    assert!(instance.invoke("x", &[]) == Ok(Some(I32(42))));
+}
+
+#[test]
+fn reject_before_execution() {
+    invalid(b"\x0c\x01", 0);
+    invalid(b"\x02\x40\x02\x40\x0c\x05\x0b\x0b\x41\0", 4);
+    invalid(b"\x0c\x81\x80\x80\x80\x01", 0);
+    invalid(b"\x02\x7f\x41\0\xad\x0c\0\x0b", 5);
+    invalid(b"\x02\x7f\x41\0\x02\x40\x41\x01\x0d\x01\x0b\x0b", 8);
+    invalid(b"\x02\x40\x0d\0\x0b\x41\0", 2);
+    invalid(b"\x02\x40\x41\0\xad\x0d\0\x0b\x41\0", 5);
+    invalid(b"\x41\0\x04\x7f\x41\x01\x0b", 6);
+    invalid(b"\x41\0\x04\x7f\0\x05\x0b", 6);
+    invalid(b"\x41\0\x41\0\xad\x41\0\x1b", 7);
+    invalid(b"\0\x41\0\xad\x41\0\x1b", 7);
+    assert!(matches!(Module::validate(&function(b"\0\x1b")), Ok(_)));
+}
+
+#[test]
+fn misplaced_else() {
+    for (code, offset) in [
+        (b"\x05\x41\0".as_slice(), 32),
+        (b"\x02\x40\x05\x0b\x41\0".as_slice(), 34),
+        (b"\x41\0\x04\x40\x05\x05\x0b\x41\0".as_slice(), 37),
+    ] {
+        let bytes = function(code);
+        let Err(error) = Module::validate(&bytes) else {
+            panic!()
+        };
+        assert!(error.kind == Kind::Malformed);
+        assert_eq!(error.offset, offset);
+    }
+}
+
+#[test]
+fn loop_limits() {
+    let bytes = function(b"\x03\x7f\x41\x2a\x20\0\x41\x7f\x6a\x22\0\x0d\0\x0b");
+    let module = validated(&bytes);
+    let mut instance = module.instantiate().unwrap();
+    let args = [I32(10000)];
+    assert!(instance.invoke_with_budget("x", &args, 60003) == Err(Fault::Budget));
+    assert!(instance.invoke_with_budget("x", &args, 60004) == Ok(Some(I32(42))));
+    let bytes = function(b"\x20\0\x04\x40\x03\x40\x0c\0\x0b\x0b\x41\x2a");
+    let module = validated(&bytes);
+    let mut instance = module.instantiate().unwrap();
+    assert!(instance.invoke_with_budget("x", &[I32(1)], 4096) == Err(Fault::Budget));
+    assert!(instance.invoke_with_budget("x", &[I32(0)], 5) == Ok(Some(I32(42))));
+}

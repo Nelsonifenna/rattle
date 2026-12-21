@@ -1,0 +1,339 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+from RattleGenerated.Prelude use ThisTarget
+mod Decoding ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌
+from Rattle.wasm.crate.proofs.Stack use cond-some, plain-byte
+from Rattle.wasm.specs use
+    BlockType, block-scalar, empty-block, kind-i32, kind-i64, valued-block, Decoded, MemArg,
+        MemoryOp, aligned, block-decoded, copy-decoded, fill-decoded, grow-decoded,
+    i32-decoded, i64-decoded, if-decoded, index-code, index-decoded, index-of, index-op, indexed,
+    is-memory, load, loop-decoded, memory-decoded, memory-type, opcode, plain-decoded, plain-op,
+    scalar, size-decoded, store, has-memory, no-signature, resolve, signature
+from Rattle.wasm.types use
+    Block, Br, BrIf, Call, If, Loop, GlobalGet, GlobalSet, I32Const, I64Const, Load, LocalGet,
+        LocalSet, LocalTee,
+    MemoryCopy, MemoryFill, MemoryGrow, MemorySize, Op, Store, ValueType, I32, I64, F32, Limits,
+    Signature as Signature-Type
+from RattleWasm.Numeric use Scalar, i32, i64
+from RattleWasm.Typing use
+    Context, GlobalType, Signature, Step, push, call, const, const64, get, global-get, global-set,
+    memory-copy, memory-fill, memory-grow, memory-size, set, tee, MemArg as ModelMemArg,
+    aligned as model-aligned, indexed as model-indexed, memory-type as model-memory-type
+from RattleWasm.Typing use block-type, load as model-load, store as model-store
+from native.Bool use eqb, ltb
+from RattleWasm.Binary use Unsigned
+from native.List use get_elem?, get_or
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], map, reverse, ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+from std.Logic use inl, inr
+
+pub index-byte : (byte index : ℕ) (op : Op) → index-op byte index ≡ some op
+    → (opcode op ≡ 256) × (byte ≡ index-code op) × (index ≡ index-of op)
+index-byte byte index op found =
+    elim (cond-some (eqb byte 12) (some (Br index)) _ op found) [
+      | inl hit ↦
+        (grind only (hit.0, hit.1), grind only (hit.0, hit.1), grind only (hit.0, hit.1))
+      | inr no-0 ↦
+    elim (cond-some (eqb byte 13) (some (BrIf index)) _ op no-0.1) [
+      | inl hit ↦
+        (grind only (hit.0, hit.1), grind only (hit.0, hit.1), grind only (hit.0, hit.1))
+      | inr no-1 ↦
+    elim (cond-some (eqb byte 16) (some (Call index)) _ op no-1.1) [
+      | inl hit ↦
+        (grind only (hit.0, hit.1), grind only (hit.0, hit.1), grind only (hit.0, hit.1))
+      | inr no-2 ↦
+    elim (cond-some (eqb byte 32) (some (LocalGet index)) _ op no-2.1) [
+      | inl hit ↦
+        (grind only (hit.0, hit.1), grind only (hit.0, hit.1), grind only (hit.0, hit.1))
+      | inr no-3 ↦
+    elim (cond-some (eqb byte 33) (some (LocalSet index)) _ op no-3.1) [
+      | inl hit ↦
+        (grind only (hit.0, hit.1), grind only (hit.0, hit.1), grind only (hit.0, hit.1))
+      | inr no-4 ↦
+    elim (cond-some (eqb byte 34) (some (LocalTee index)) _ op no-4.1) [
+      | inl hit ↦
+        (grind only (hit.0, hit.1), grind only (hit.0, hit.1), grind only (hit.0, hit.1))
+      | inr no-5 ↦
+    elim (cond-some (eqb byte 35) (some (GlobalGet index)) _ op no-5.1) [
+      | inl hit ↦
+        (grind only (hit.0, hit.1), grind only (hit.0, hit.1), grind only (hit.0, hit.1))
+      | inr no-6 ↦
+    elim (cond-some (eqb byte 36) (some (GlobalSet index)) _ op no-6.1) [
+      | inl hit ↦
+        (grind only (hit.0, hit.1), grind only (hit.0, hit.1), grind only (hit.0, hit.1))
+      | inr no-7 ↦
+    grind only (no-7.1)
+    ] ] ] ] ] ] ] ]
+
+pub no-plain : {byte : ℕ} {op : Op} → plain-op byte ≡ some op → opcode op ≡ 256 → ⊥
+no-plain {byte = byte} {op = op} found code =
+    let at = plain-byte byte op found in grind (rw (at, code) at found)
+
+pub no-index : {byte index : ℕ} {op : Op} → index-op byte index ≡ some op → index-code op ≡ 256 → ⊥
+no-index {byte = byte} {index = index} {op = op} found code =
+    let (_, at, _) = index-byte byte index op found in grind (rw (at, code) at found)
+
+pub cond-scalar : (b : Bool) → scalar (cond b I32 I64) ≡ cond b i32 i64
+cond-scalar true = refl
+cond-scalar false = refl
+
+pub memory-type-of : (op : ℕ) → scalar (memory-type op) ≡ model-memory-type op
+memory-type-of op = cond-scalar _
+
+pub memarg-of : {exponent offset : ℕ} {bytes rest : List ℕ}
+    → MemArg exponent bytes offset rest → ModelMemArg exponent bytes offset rest
+memarg-of (aligned a b c d e) = model-aligned a b c d e
+memarg-of (indexed a b c d e f g) = model-indexed a b c d e f g
+
+pub plain-at : {here tail : List ℕ} {op : Op} → Decoded here op tail → ltb (opcode op) 256 ≡ true
+    → here ≡ opcode op ∷ tail
+plain-at (plain-decoded {byte = byte} {op = op} found) _ = ap (λ b. b ∷ _) (plain-byte byte op
+    found)
+plain-at (block-decoded _) bad = grind (bad)
+plain-at (loop-decoded _) bad = grind (bad)
+plain-at (if-decoded _) bad = grind (bad)
+plain-at (index-decoded {byte = byte} {index = index} {op = op} found _) bad =
+    let (code, _, _) = index-byte byte index op found in grind (code, bad)
+plain-at (memory-decoded _ (load _ _)) bad = grind (bad)
+plain-at (memory-decoded _ (store _ _)) bad = grind (bad)
+plain-at (size-decoded _) bad = grind (bad)
+plain-at (grow-decoded _) bad = grind (bad)
+plain-at (i32-decoded _) bad = grind (bad)
+plain-at (i64-decoded _) bad = grind (bad)
+plain-at (copy-decoded _ _ _) bad = grind (bad)
+plain-at (fill-decoded _ _) bad = grind (bad)
+
+pub call-step : {c : Context} {index : ℕ} {here tail : List ℕ} {s : List Scalar} {f : Signature}
+    → get_elem? c.functions index ≡ some f
+    → Decoded here (Call index) tail
+    → Step c here (reverse f.parameters ++ s) (push f.results s) tail
+call-step typed (index-decoded {byte = byte} {index = at} found u) =
+    let (_, code, same) = index-byte byte at _ found in
+    rw code (call (rw same at u) typed)
+call-step _ (plain-decoded {byte = byte} found) = absurd (no-plain {byte = byte} found refl)
+call-step _ (memory-decoded _ m) = elim m [ ]
+
+pub get-step : {c : Context} {index : ℕ} {here tail : List ℕ} {s : List Scalar} {ty : Scalar}
+    → get_elem? c.locals index ≡ some ty
+    → Decoded here (LocalGet index) tail
+    → Step c here s (ty ∷ s) tail
+get-step typed (index-decoded {byte = byte} {index = at} found u) =
+    let (_, code, same) = index-byte byte at _ found in
+    rw code (get (rw same at u) typed)
+get-step _ (plain-decoded {byte = byte} found) = absurd (no-plain {byte = byte} found refl)
+get-step _ (memory-decoded _ m) = elim m [ ]
+
+pub set-step : {c : Context} {index : ℕ} {here tail : List ℕ} {s : List Scalar} {ty : Scalar}
+    → get_elem? c.locals index ≡ some ty
+    → Decoded here (LocalSet index) tail
+    → Step c here (ty ∷ s) s tail
+set-step typed (index-decoded {byte = byte} {index = at} found u) =
+    let (_, code, same) = index-byte byte at _ found in
+    rw code (set (rw same at u) typed)
+set-step _ (plain-decoded {byte = byte} found) = absurd (no-plain {byte = byte} found refl)
+set-step _ (memory-decoded _ m) = elim m [ ]
+
+pub tee-step : {c : Context} {index : ℕ} {here tail : List ℕ} {s : List Scalar} {ty : Scalar}
+    → get_elem? c.locals index ≡ some ty
+    → Decoded here (LocalTee index) tail
+    → Step c here (ty ∷ s) (ty ∷ s) tail
+tee-step typed (index-decoded {byte = byte} {index = at} found u) =
+    let (_, code, same) = index-byte byte at _ found in
+    rw code (tee (rw same at u) typed)
+tee-step _ (plain-decoded {byte = byte} found) = absurd (no-plain {byte = byte} found refl)
+tee-step _ (memory-decoded _ m) = elim m [ ]
+
+pub global-get-step : {c : Context} {index : ℕ} {here tail : List ℕ} {s : List Scalar} {g :
+    GlobalType}
+    → get_elem? c.globals index ≡ some g
+    → Decoded here (GlobalGet index) tail
+    → Step c here s (g.scalar ∷ s) tail
+global-get-step typed (index-decoded {byte = byte} {index = at} found u) =
+    let (_, code, same) = index-byte byte at _ found in
+    rw code (global-get (rw same at u) typed)
+global-get-step _ (plain-decoded {byte = byte} found) = absurd (no-plain {byte = byte} found refl)
+global-get-step _ (memory-decoded _ m) = elim m [ ]
+
+pub global-set-step : {c : Context} {index : ℕ} {here tail : List ℕ} {s : List Scalar} {g :
+    GlobalType}
+    → get_elem? c.globals index ≡ some g
+    → g.mutable ≡ true
+    → Decoded here (GlobalSet index) tail
+    → Step c here (g.scalar ∷ s) s tail
+global-set-step typed writable (index-decoded {byte = byte} {index = at} found u) =
+    let (_, code, same) = index-byte byte at _ found in
+    rw code (global-set (rw same at u) typed writable)
+global-set-step _ _ (plain-decoded {byte = byte} found) = absurd (no-plain {byte = byte} found refl)
+global-set-step _ _ (memory-decoded _ m) = elim m [ ]
+
+pub load-of : {c : Context} {byte : ℕ} {bytes rest : List ℕ} {ty : ValueType} {width : ℕ}
+    {signed : Bool} {offset : ℕ} {s : List Scalar}
+    → c.memory ≡ true
+    → is-memory byte ≡ true
+    → MemoryOp byte bytes (Load ty width signed offset) rest
+    → Step c (byte ∷ bytes) (i32 ∷ s) (scalar ty ∷ s) rest
+load-of {byte = byte} has known (load small arg) =
+    rw (memory-type-of byte) (model-load has known small (memarg-of arg))
+
+pub store-of : {c : Context} {byte : ℕ} {bytes rest : List ℕ} {ty : ValueType} {width offset : ℕ}
+    {s : List Scalar}
+    → c.memory ≡ true
+    → is-memory byte ≡ true
+    → MemoryOp byte bytes (Store ty width offset) rest
+    → Step c (byte ∷ bytes) (scalar ty ∷ i32 ∷ s) s rest
+store-of {byte = byte} has known (store large arg) =
+    rw (memory-type-of byte) (model-store has known large (memarg-of arg))
+
+pub load-step : {c : Context} {ty : ValueType} {width : ℕ} {signed : Bool} {offset : ℕ}
+    {here tail : List ℕ} {s : List Scalar}
+    → c.memory ≡ true
+    → Decoded here (Load ty width signed offset) tail
+    → Step c here (i32 ∷ s) (scalar ty ∷ s) tail
+load-step has (memory-decoded known access) = load-of has known access
+load-step _ (plain-decoded {byte = byte} found) = absurd (no-plain {byte = byte} found refl)
+load-step _ (index-decoded {byte = byte} {index = at} found _) = absurd (no-index {byte = byte}
+    {index = at} found refl)
+
+pub store-step : {c : Context} {ty : ValueType} {width offset : ℕ}
+    {here tail : List ℕ} {s : List Scalar}
+    → c.memory ≡ true
+    → Decoded here (Store ty width offset) tail
+    → Step c here (scalar ty ∷ i32 ∷ s) s tail
+store-step has (memory-decoded known access) = store-of has known access
+store-step _ (plain-decoded {byte = byte} found) = absurd (no-plain {byte = byte} found refl)
+store-step _ (index-decoded {byte = byte} {index = at} found _) = absurd (no-index {byte = byte}
+    {index = at} found refl)
+
+pub size-step : {c : Context} {here tail : List ℕ} {s : List Scalar}
+    → c.memory ≡ true
+    → Decoded here MemorySize tail
+    → Step c here s (i32 ∷ s) tail
+size-step has (size-decoded u) = memory-size has u
+size-step _ (plain-decoded {byte = byte} found) = absurd (no-plain {byte = byte} found refl)
+size-step _ (index-decoded {byte = byte} {index = at} found _) = absurd (no-index {byte = byte}
+    {index = at} found refl)
+size-step _ (memory-decoded _ m) = elim m [ ]
+
+pub grow-step : {c : Context} {here tail : List ℕ} {s : List Scalar}
+    → c.memory ≡ true
+    → Decoded here MemoryGrow tail
+    → Step c here (i32 ∷ s) (i32 ∷ s) tail
+grow-step has (grow-decoded u) = memory-grow has u
+grow-step _ (plain-decoded {byte = byte} found) = absurd (no-plain {byte = byte} found refl)
+grow-step _ (index-decoded {byte = byte} {index = at} found _) = absurd (no-index {byte = byte}
+    {index = at} found refl)
+grow-step _ (memory-decoded _ m) = elim m [ ]
+
+pub copy-step : {c : Context} {here tail : List ℕ} {s : List Scalar}
+    → c.memory ≡ true
+    → Decoded here MemoryCopy tail
+    → Step c here (i32 ∷ i32 ∷ i32 ∷ s) s tail
+copy-step has (copy-decoded a b d) = memory-copy has a b d
+copy-step _ (plain-decoded {byte = byte} found) = absurd (no-plain {byte = byte} found refl)
+copy-step _ (index-decoded {byte = byte} {index = at} found _) = absurd (no-index {byte = byte}
+    {index = at} found refl)
+copy-step _ (memory-decoded _ m) = elim m [ ]
+
+pub fill-step : {c : Context} {here tail : List ℕ} {s : List Scalar}
+    → c.memory ≡ true
+    → Decoded here MemoryFill tail
+    → Step c here (i32 ∷ i32 ∷ i32 ∷ s) s tail
+fill-step has (fill-decoded a b) = memory-fill has a b
+fill-step _ (plain-decoded {byte = byte} found) = absurd (no-plain {byte = byte} found refl)
+fill-step _ (index-decoded {byte = byte} {index = at} found _) = absurd (no-index {byte = byte}
+    {index = at} found refl)
+fill-step _ (memory-decoded _ m) = elim m [ ]
+
+pub const32-step : {c : Context} {value : ℕ} {here tail : List ℕ} {s : List Scalar}
+    → Decoded here (I32Const value) tail
+    → Step c here s (i32 ∷ s) tail
+const32-step (i32-decoded v) = const v
+const32-step (plain-decoded {byte = byte} found) = absurd (no-plain {byte = byte} found refl)
+const32-step (index-decoded {byte = byte} {index = at} found _) = absurd (no-index {byte = byte}
+    {index = at} found refl)
+const32-step (memory-decoded _ m) = elim m [ ]
+
+pub const64-step : {c : Context} {value : ℕ} {here tail : List ℕ} {s : List Scalar}
+    → Decoded here (I64Const value) tail
+    → Step c here s (i64 ∷ s) tail
+const64-step (i64-decoded v) = const64 v
+const64-step (plain-decoded {byte = byte} found) = absurd (no-plain {byte = byte} found refl)
+const64-step (index-decoded {byte = byte} {index = at} found _) = absurd (no-index {byte = byte}
+    {index = at} found refl)
+const64-step (memory-decoded _ m) = elim m [ ]
+
+pub get-map : {A B : Type 0} (f : A → B) (xs : List A) (index : ℕ) (x : A)
+    → get_elem? xs index ≡ some x → get_elem? (map f xs) index ≡ some (f x)
+get-map f [] _ _ found = grind (found)
+get-map f (y ∷ ys) zero x found = grind (found)
+get-map f (y ∷ ys) (suc index) x found = get-map f ys index x found
+
+pub get-or-of : {A : Type 0} (xs : List A) (index : ℕ) (x other : A)
+    → get_elem? xs index ≡ some x → get_or xs index other ≡ x
+get-or-of [] _ _ _ found = grind (found)
+get-or-of (y ∷ ys) zero x _ found = grind (found)
+get-or-of (y ∷ ys) (suc index) x other found = get-or-of ys index x other found
+
+pub resolve-at : (types : List Signature-Type) (functions : List ℕ) (index t : ℕ) (found :
+    Signature-Type)
+    → get_elem? functions index ≡ some t
+    → get_elem? types t ≡ some found
+    → get_elem? (resolve (map signature types) functions) index ≡ some (signature found)
+resolve-at types functions index t found at-function at-type =
+    get-map (λ it. get_or (map signature types) it no-signature) functions index t at-function
+      ∙ ap some (get-or-of (map signature types) t (signature found) no-signature
+        (get-map signature types t found at-type))
+
+pub memory-present : (memory : Option Limits)
+    → false ≡ elim memory [ | some _ ↦ false | none ↦ true ]
+    → has-memory memory ≡ true
+memory-present (some _) _ = refl
+memory-present none bad = grind (bad)
+
+pub br-at : {depth : ℕ} {here tail : List ℕ} → Decoded here (Br depth) tail
+    → (bytes : List ℕ) × (here ≡ 12 ∷ bytes) × Unsigned 5 bytes depth tail
+br-at (index-decoded {byte = byte} {index = at} found u) =
+    let (_, code, same) = index-byte byte at _ found in (_, ap (λ b. b ∷ _) code, rw same at u)
+br-at (plain-decoded {byte = byte} found) = absurd (no-plain {byte = byte} found refl)
+br-at (memory-decoded _ m) = elim m [ ]
+
+pub br-if-at : {depth : ℕ} {here tail : List ℕ} → Decoded here (BrIf depth) tail
+    → (bytes : List ℕ) × (here ≡ 13 ∷ bytes) × Unsigned 5 bytes depth tail
+br-if-at (index-decoded {byte = byte} {index = at} found u) =
+    let (_, code, same) = index-byte byte at _ found in (_, ap (λ b. b ∷ _) code, rw same at u)
+br-if-at (plain-decoded {byte = byte} found) = absurd (no-plain {byte = byte} found refl)
+br-if-at (memory-decoded _ m) = elim m [ ]
+
+pub block-bytes : {bytes rest : List ℕ} {result : Option ValueType}
+    → BlockType bytes result rest → bytes ≡ block-type (block-scalar result) ∷ rest
+block-bytes empty-block = refl
+block-bytes (valued-block kind-i32) = refl
+block-bytes (valued-block kind-i64) = refl
+
+pub block-at : {result : Option ValueType} {here rest : List ℕ} → Decoded here (Block result) rest
+    → here ≡ 2 ∷ block-type (block-scalar result) ∷ rest
+block-at (block-decoded found) = ap (λ bytes. 2 ∷ bytes) (block-bytes found)
+block-at (plain-decoded {byte = byte} found) = absurd (no-plain {byte = byte} found refl)
+block-at (index-decoded {byte = byte} {index = at} found _) =
+    absurd (no-index {byte = byte} {index = at} found refl)
+block-at (memory-decoded _ m) = elim m [ ]
+
+pub loop-at : {result : Option ValueType} {here rest : List ℕ} → Decoded here (Loop result) rest
+    → here ≡ 3 ∷ block-type (block-scalar result) ∷ rest
+loop-at (loop-decoded found) = ap (λ bytes. 3 ∷ bytes) (block-bytes found)
+loop-at (plain-decoded {byte = byte} found) = absurd (no-plain {byte = byte} found refl)
+loop-at (index-decoded {byte = byte} {index = at} found _) =
+    absurd (no-index {byte = byte} {index = at} found refl)
+loop-at (memory-decoded _ m) = elim m [ ]
+
+pub if-at : {result : Option ValueType} {here rest : List ℕ} → Decoded here (If result) rest
+    → here ≡ 4 ∷ block-type (block-scalar result) ∷ rest
+if-at (if-decoded found) = ap (λ bytes. 4 ∷ bytes) (block-bytes found)
+if-at (plain-decoded {byte = byte} found) = absurd (no-plain {byte = byte} found refl)
+if-at (index-decoded {byte = byte} {index = at} found _) =
+    absurd (no-index {byte = byte} {index = at} found refl)
+if-at (memory-decoded _ m) = elim m [ ]
