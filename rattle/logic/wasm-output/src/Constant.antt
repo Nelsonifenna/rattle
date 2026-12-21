@@ -1,0 +1,183 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The module that the compiler emits for `pub fn x() -> i32 { 42 }`, checked through the rules
+-- for statements.
+
+from Prim.Native.Nat use ℕ, ◌<◌
+from RattleDenotation.Context use Context
+from RattleDenotation.Denotation use run_function
+from RattleDenotation.Operations use Call, Op
+from RattleIntegers.Integer use pos
+from RattleLanguage.Syntax use
+    Function, assign, constant, copy, i32 as int32, int, operand, return, skip, ◌⨾◌
+from RattleLanguage.Target use wasm_js
+from RattleLanguage.Value use Value
+from RattleTrees.Node use ◌⊕◌
+from RattleTrees.Proofs.Tree use pure-bind
+from RattleTrees.Tree use pure
+from RattleWasm.Binary use byte, positive
+from RattleWasm.Execution use Locals, copies, declared, group, none-left, zeros
+from RattleWasm.Machine use Invocation, Store, callee, here, invocation
+from RattleWasm.Module use
+    Decodes, FunctionType, Module, code-entry, decodes, done, function, function-export,
+    function-type, index, item, section, value-type, vector
+from RattleWasm.Numeric use Scalar
+from RattleWasm.Typing use Signature, i32, i64
+from RattleWasmOutput.Straight use
+    Emits, assigns, copied, counted, function-lands, returns, signed, word
+from native.Decide use dec_lt, ℕ_discrete
+from std.Bool use Bool, false, true
+from std.List use List, List-discrete, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use refl, subst, ◌≡◌
+
+abbrev nullary : Signature
+nullary = record { parameters = []; results = [ i32 ] }
+
+abbrev declared-locals : List Scalar
+declared-locals = copies 10 i32 (copies 1 i64 [])
+
+abbrev code : ℕ → List ℕ
+code value = [ 65, value, 33, 0, 32, 0, 15, 0, 11 ]
+
+abbrev pub constant-module : ℕ → ℕ → Module
+constant-module name value = record {
+  types = [ nullary ];
+  functions = [ 0 ];
+  memory = none;
+  globals = [];
+  exports = [ record { name = [ name ]; target = function 0 } ];
+  codes = [ record { locals = declared-locals; code = code value } ];
+  segments = [];
+}
+
+abbrev sections : ℕ → ℕ → List ℕ
+sections name value =
+    [ 1, 5, 1, 96, 0, 1, 127, 3, 2, 1, 0, 7, 5, 1, 1, name, 0, 0, 10, 16, 1, 14, 2, 10, 127, 1,
+      126 ]
+    ++ code value
+
+abbrev pub constant-export : ℕ → ℕ → List ℕ
+constant-export name value = [ 0, 97, 115, 109, 1, 0, 0, 0 ] ++ sections name value
+
+nullary-type : {rest : List ℕ} → FunctionType (96 ∷ 0 ∷ 1 ∷ 127 ∷ rest) nullary rest
+nullary-type =
+    function-type (vector (byte omega) done)
+      (vector (byte omega) (item (value-type {ty = i32}) done))
+
+declared-twice : {rest : List ℕ} → Locals (2 ∷ 10 ∷ 127 ∷ 1 ∷ 126 ∷ rest) declared-locals rest
+declared-twice =
+    declared (byte omega) (group {ty = i32} (byte omega) (group {ty = i64} (byte omega) none-left))
+
+pub constant-decodes : (name value : ℕ)
+    → name < 128
+    → Decodes (constant-export name value) (constant-module name value)
+constant-decodes name value short =
+    decodes {s1 = sections name value}
+      (section (byte omega) omega (vector (byte omega) (item nullary-type done)))
+      (section (byte omega) omega (vector (byte omega) (item (index (byte omega)) done)))
+      (section (byte omega) omega
+        (vector (byte omega) (item (function-export (byte omega) omega refl (byte omega)) done)))
+      (section (byte omega) omega
+        (vector (byte omega) (item (code-entry (byte omega) omega declared-twice) done)))
+
+-- The MIR that the code above was emitted from.
+abbrev pub constant-function : ℕ → Function
+constant-function value = record {
+  generics = record { parameter_count = 0; terms = [] };
+  parameters = [];
+  result = int int32;
+  variables = [ int int32 ];
+  body = assign 0 (operand (constant (int int32) value)) ⨾ return (copy 0) ⨾ skip;
+}
+
+emitted : (value : ℕ) → value < 64 → Emits 11 (constant-function value).body (code value)
+emitted value small =
+    assigns (signed (positive omega small λ last. absurd omega)) (byte omega) omega
+      (returns (copied (byte omega)))
+
+abbrev empty : Store
+empty = record { globals = []; memory = [] }
+
+-- Whatever the MIR function returns, calling the export returns the same word.
+abbrev pub Refines : List ℕ → ℕ → ℕ → Type 0
+Refines bytes name value =
+    (context : Context) (v : Value)
+    → run_function context (constant-function value) [] ≡ pure {E = Op ⊕ Call} v
+    → Decodes bytes (constant-module name value)
+      × ((n budget : ℕ) × (word v ≡ some n)
+          × Invocation (constant-module name value) [ name ] [] budget empty [ n ] empty)
+
+pub refines :
+    (name value : ℕ) → name < 128 → value < 64 → Refines (constant-export name value) name value
+refines name value short small context v run =
+    let lands =
+      function-lands context {m = constant-module name value} {st = empty}
+        {ls = zeros declared-locals} (constant-function value) [] v (emitted value small)
+        (λ l w found. absurd (cc found)) run in
+    let steps = counted lands.2 in
+    (constant-decodes name value short, (lands.0, steps.0, lands.1,
+      invocation here (callee refl refl refl) refl steps.1))
+
+-- ponytail: accepts one-byte names and constants 0–63 only, by comparing with the one layout the
+-- emitter gives this function; the statement rules replace the comparison as they grow.
+pub check : (bytes : List ℕ) (name value : ℕ) → Option (Refines bytes name value)
+check bytes name value =
+    go (dec_lt name 128) (dec_lt value 64)
+      (List-discrete ℕ_discrete (constant-export name value) bytes)
+  where
+    go :
+        Dec (name < 128)
+        → Dec (value < 64)
+        → Dec (constant-export name value ≡ bytes)
+        → Option (Refines bytes name value)
+    go (yes short) (yes small) (yes same) =
+        some (subst (λ b. Refines b name value) same (refines name value short small))
+    go _ _ _ = none
+
+abbrev accepts {ℓ} : {A : Type ℓ} → Option A → Bool
+accepts none = false
+accepts (some _) = true
+
+abbrev compiled : List ℕ
+compiled = [ 0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 127, 3, 2, 1, 0, 7, 5, 1, 1, 120, 0, 0,
+    10, 16, 1, 14, 2, 10, 127, 1, 126, 65, 42, 33, 0, 32, 0, 15, 0, 11 ]
+
+abbrev other-code : List ℕ
+other-code = [ 0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 127, 3, 2, 1, 0, 7, 5, 1, 1, 120, 0,
+    0, 10, 16, 1, 14, 2, 10, 127, 1, 126, 65, 43, 33, 0, 32, 0, 15, 0, 11 ]
+
+pub verdicts :
+    [ accepts (check compiled 120 42), accepts (check compiled 121 42),
+      accepts (check compiled 120 43), accepts (check other-code 120 42),
+      accepts (check (0 ∷ compiled) 120 42) ]
+    ≡ [ true, false, false, false, false ]
+unfolding check List-discrete ℕ_discrete dec_lt
+verdicts = refl
+
+abbrev plain : Context
+plain = record {
+  declarations = record {
+    target = wasm_js;
+    limits = record { max_type_depth = 128 };
+    types = λ _. none;
+    impls = λ _. none;
+    any_trait = 0;
+    thread_locals = λ _. none;
+  };
+  environment = [];
+}
+
+-- The premise holds of the function on the `wasm-js` target, so the export returns 42.
+pub answers :
+    (budget : ℕ) × Invocation (constant-module 120 42) [ 120 ] [] budget empty [ 42 ] empty
+answers =
+    let run : run_function plain (constant-function 42) [] ≡ pure (Value.int int32 (pos 42)) =
+      simp pure-bind in
+    let checked = refines 120 42 omega omega plain (Value.int int32 (pos 42)) run in
+    let inner = checked.1 in
+    let same : inner.0 ≡ 42 = cc inner.2 in
+    (inner.1,
+      subst (λ k. Invocation (constant-module 120 42) [ 120 ] [] inner.1 empty [ k ] empty) same
+        inner.3)

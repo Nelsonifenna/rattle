@@ -5,5 +5,11 @@ load("//bazel:antt.bzl", "antt_library")
 
 antt_library(
     name = "wasm-output",
-    deps = ["//logic/wasm"],
+    deps = [
+        "//logic/semantics/denotation",
+        "//logic/semantics/integers",
+        "//logic/semantics/language",
+        "//logic/semantics/trees",
+        "//logic/wasm",
+    ],
 )
