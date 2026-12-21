@@ -86,6 +86,12 @@ Replay checks the original result before showing the selected case
 
 If `single` passed before `relay-ok` failed, you can replay either case
 
+The original run never reached `relay-bounce`, so replay returns `2` with `CASE_NOT_COMPARED` for that case
+
+If a trace is incomplete, inspect the report and raw files in the run directory
+
+The driver writes a replay command only after it has validated the traces
+
 A missing getter assertion stops the run before the first comparison, so replay reports `GETTER_COVERAGE` with zero completed cases
 
 Changing the bundled model, tool version, source digest or first mismatch gives `BUNDLE_INTEGRITY` and exit `5`

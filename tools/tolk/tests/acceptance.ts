@@ -7,7 +7,7 @@ import { failureControls } from './compat/failures.ts'
 import { authorFiles, imported, scopeControls, graphControls } from './compat/coverage.ts'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { cpSync, mkdtempSync, readFileSync, writeFileSync, chmodSync } from 'node:fs'
+import { cpSync, existsSync, mkdtempSync, readFileSync, writeFileSync, chmodSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { base, digest, save, json, readLock } from '../src/proof.ts'
@@ -209,6 +209,8 @@ try {
             const partial = run(pair, ['test'], 5)
             assert.equal(partial.error.code, 'TRACE_INCOMPLETE')
             assert.equal(partial.traceCheck, 'incomplete')
+            assert.equal(partial.replay, undefined)
+            assert(!existsSync(join(pair, '.rattle-tolk/runs', partial.runId, 'bundle.json')))
             assert.deepEqual(partial.coverage, {})
         })
         assert.equal(run(pair, ['test'], 4).error.path, '/c/last')

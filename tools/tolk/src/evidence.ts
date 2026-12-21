@@ -13,6 +13,18 @@ import bundleSchema from '../schemas/bundle.schema.json' with { type: 'json' }
 const validateReport = new Ajv2020({ allowUnionTypes: true, strictRequired: false }).compile(reportSchema)
 const validateBundle = new Ajv2020({ allErrors: true, strict: true }).compile(bundleSchema)
 
+export const proofScope = {
+    assumptions: [
+        'The RTK1 adapter supplies the decoded fields and address comparisons',
+        'The local emulator uses the selected network configuration'
+    ],
+    unchecked: [
+        'Tolk equivalence',
+        'Getter semantics outside the Acton assertions',
+        'Network delivery and fees'
+    ]
+}
+
 export function artifacts(build: string, schema: Schema, trace = false) {
     const hashes: Record<string, string> = {}
     for (const { name } of schema.contracts) {
@@ -116,6 +128,8 @@ export function openBundle(project: string, index: string) {
             'rattle-tolk replay .rattle-tolk/runs/' + report.runId + '/bundle.json --case '
         ) ||
         canonical(report.getterAssertions) !== canonical(assertions) ||
+        canonical(report.assumptions) !== canonical(proofScope.assumptions) ||
+        canonical(report.unchecked) !== canonical(proofScope.unchecked) ||
         b.command !== report.command ||
         b.sources !== report.sources ||
         report.schema !== b.schema ||
@@ -192,8 +206,12 @@ export function diagnostic(err: ToolError, stage: string, current?: string) {
         location[field] = details[field]
         delete details[field]
     }
-    location.case ??= current
-    return { ...location, error: { code: err.code, stage, message: err.message, ...details } }
+
+    return {
+        ...location,
+        case: location.case ?? current,
+        error: { code: err.code, stage, message: err.message, ...details }
+    }
 }
 
 export function verifyVerdict(
@@ -212,19 +230,27 @@ export function verifyVerdict(
         test: 'completed',
         compare: failure ? 'failed' : 'completed'
     }
-    const expected = failure ? diagnostic(failure, 'compare', current) : {}
+    const expected = failure ? diagnostic(failure, 'compare', current) : { case: undefined }
     const recorded = Object.fromEntries([...locationFields, 'error'].map((key) => [key, original[key]]))
     const status = failure ? 'fail' : check ? 'pass' : 'completed'
     const trace = failure ? (failure.exit === 4 ? 'mismatch' : 'incomplete') : 'matched'
-    const id = original.case ?? Object.keys(coverage)[0]
+    const keys = Object.keys(coverage)
+    const id = expected.case ?? keys[0]
+    const entries = Object.entries(original.coverage)
+    const changed = keys.find(
+        (key, i) => key !== entries[i]?.[0] || canonical(coverage[key]) !== canonical(entries[i][1])
+    )
     if (
         original.status !== status ||
         original.traceCheck !== trace ||
         canonical(original.stages) !== canonical(stages) ||
-        canonical(Object.entries(original.coverage)) !== canonical(Object.entries(coverage)) ||
+        changed !== undefined ||
+        entries.length !== keys.length ||
         canonical(recorded) !== canonical(expected) ||
         original.replay !==
             'rattle-tolk replay .rattle-tolk/runs/' + original.runId + '/bundle.json --case ' + id
     )
-        throw new ToolError(5, 'BUNDLE_INTEGRITY', 'Saved result differs from the original comparison')
+        throw new ToolError(5, 'BUNDLE_INTEGRITY', 'Saved result differs from the original comparison', {
+            case: changed ?? expected.case
+        })
 }

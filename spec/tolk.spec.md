@@ -703,6 +703,14 @@ For a mismatch compare the case, instance, trace index, LT, causal path, message
 
 A completed case before the failure remains available for replay
 
+Apply the same check to comparison failures with exits `2` and `5`
+
+Return `2` with `CASE_NOT_COMPARED` for a case after the first failed comparison
+
+Check the recorded assumptions and exclusions against the profile and identify the first case whose coverage differs
+
+If trace validation fails before comparison, keep the report and raw evidence without a replay command or bundle index
+
 Reject duplicate paths, absolute paths and paths or symlinks escaping the bundle, keep the index outside its own digest inventory and publish no keys, environment contents, private paths or confidential sources
 
 Use a run-specific path for durable reports even when the interactive command shows `latest`

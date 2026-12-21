@@ -38,7 +38,7 @@ import {
     save,
     treeDigest
 } from './proof.ts'
-import { artifacts, bundle, capture, diagnostic, openBundle, verifyVerdict } from './evidence.ts'
+import { artifacts, bundle, capture, diagnostic, openBundle, proofScope, verifyVerdict } from './evidence.ts'
 import { readCase, junitCases } from './trace.ts'
 import { prepareCase } from './compare.ts'
 import { callOracle, messageFields } from './wire.ts'
@@ -63,7 +63,7 @@ const report: Record<string, any> = {
 }
 for (const s of ['build', 'generate', 'lock', 'prove', 'test', 'compare']) report.stages[s] = 'skipped'
 let stage = 'arguments',
-    captured = false,
+    replayable = false,
     run = false
 const work = mkdtempSync(join(tmpdir(), 'rattle tolk '))
 let started = performance.now()
@@ -244,6 +244,8 @@ function compare(
         return prepareCase(c, m, schema, traces[i], hashes, deployments[i])
     })
     const tests = junitCases(join(build, 'junit'))
+    delete report.case
+    if (run) replayable = true
     try {
         requireAssertions(m, schema, report.getterAssertions, deployments, !run)
     } catch (e) {
@@ -266,17 +268,21 @@ function compare(
         try {
             completed[c.id] = evaluate(i)
         } catch (e) {
-            if (!original || !(e instanceof ToolError) || e.exit !== 4) throw e
+            if (!original || !(e instanceof ToolError)) throw e
             failure = e
             break
         }
     }
     if (original && selected) {
         // Check the original prefix and first discrepancy before narrowing the output
-        verifyVerdict(original, completed, failure, report.case)
-        if (failure && selected === report.case) throw failure
+        const failed = failure && report.case
+        delete report.case
+        verifyVerdict(original, completed, failure, failed)
         report.case = selected
-        report.coverage[selected] = completed[selected] ?? evaluate(cases.findIndex((c) => c.id === selected))
+        if (failure && selected === failed) throw failure
+        if (!Object.hasOwn(completed, selected))
+            throw new ToolError(2, 'CASE_NOT_COMPARED', 'The original run stopped at ' + failed)
+        report.coverage[selected] = completed[selected]
     }
     delete report.case
     report.traceCheck = 'matched'
@@ -452,15 +458,7 @@ function main() {
         command === 'lock' ? undefined : join(work, 'verification')
     )
     report.obligations = input.scope
-    report.assumptions = [
-        'The RTK1 adapter supplies the decoded fields and address comparisons',
-        'The local emulator uses the selected network configuration'
-    ]
-    report.unchecked = [
-        'Tolk equivalence',
-        'Getter semantics outside the Acton assertions',
-        'Network delivery and fees'
-    ]
+    Object.assign(report, proofScope)
     if (command === 'lock') report.lock = input.lock
     report.revision = input.tool.revision
     done()
@@ -482,7 +480,6 @@ function main() {
     testActon(build)
     report.getterAssertions = readAssertions(dirname(build), m, schema)
     capture(dir, build, schema)
-    captured = true
     done()
     compare(join(dir, 'build'), m, schema, model.file)
     if (command === 'check') report.status = 'pass'
@@ -511,14 +508,10 @@ try {
     if (run) {
         const relative = '.rattle-tolk/runs/' + runId
         report.report = relative + '/report.json'
-        if (captured)
-            report.replay =
-                'rattle-tolk replay ' +
-                relative +
-                '/bundle.json --case ' +
-                (report.case ?? Object.keys(report.coverage)[0])
+        const id = report.case ?? Object.keys(report.coverage)[0]
+        if (replayable && id) report.replay = 'rattle-tolk replay ' + relative + '/bundle.json --case ' + id
         save(join(dir, 'report.json'), report)
-        if (captured) bundle(dir, report)
+        if (report.replay) bundle(dir, report)
         symlinkSync(runId, dir + '.link')
         renameSync(dir + '.link', join(dirname(dir), 'latest'))
     }

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { json, save } from '../../src/proof.ts'
@@ -40,6 +40,8 @@ export function failureControls(pair: string, run: Run) {
         save(manifest, m)
         try {
             const r = run(pair, ['test'], empty ? 2 : 5)
+            assert.equal(r.replay, undefined)
+            assert(!existsSync(join(pair, '.rattle-tolk/runs', r.runId, 'bundle.json')))
             check(
                 empty ? 'empty' : 'missingTest',
                 r,

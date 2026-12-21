@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { chmodSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { partialReplay } from './replay.ts'
+import { editEvidence, partialReplay } from './replay.ts'
 import { type Run } from './failures.ts'
 
 export function followup(pair: string, run: Run, b: any) {
@@ -100,6 +100,41 @@ export function followup(pair: string, run: Run, b: any) {
         )
         assert.deepEqual(run(pair, ['test']).coverage, b.coverage)
     }
+    edit(
+        'rattle-tolk.json',
+        (s) => JSON.stringify({ ...JSON.parse(s), routes: [] }),
+        () => {
+            const original = run(pair, ['test'], 2)
+            assert.equal(original.error.code, 'UNSUPPORTED')
+            assert.equal(original.case, 'relay-ok')
+            assert.deepEqual(play('single').coverage, { single: b.coverage.single })
+            assert.deepEqual(play('relay-ok', 2).error, original.error)
+            assert.equal(play('relay-bounce', 2).error.code, 'CASE_NOT_COMPARED')
+            editEvidence(
+                join(pair, '.rattle-tolk/runs', original.runId),
+                'report.json',
+                (s) => s.replace('Undeclared route', 'Different route'),
+                () => assert.equal(play('single', 5).error.code, 'BUNDLE_INTEGRITY')
+            )
+        }
+    )
+    const oracle = join(pair, '.rattle-tolk/models', b.model.key, 'oracle')
+    const mode = statSync(oracle).mode
+    try {
+        chmodSync(oracle, 0o600)
+        const stopped = run(pair, ['test'], 5)
+        assert.equal(stopped.error.code, 'ORACLE_PROCESS')
+        assert.equal(stopped.case, 'single')
+        assert.deepEqual(play('single', 5).error, stopped.error)
+        editEvidence(
+            join(pair, '.rattle-tolk/runs', stopped.runId),
+            'report.json',
+            (s) => s.replace('Oracle invocation failed', 'Changed failure'),
+            () => assert.equal(play('single', 5).error.code, 'BUNDLE_INTEGRITY')
+        )
+    } finally {
+        chmodSync(oracle, mode)
+    }
     let diagnostic
     edit(
         'contracts/Relay.tolk',
@@ -119,6 +154,9 @@ export function followup(pair: string, run: Run, b: any) {
                 const index = join('.rattle-tolk/runs', r.runId, 'bundle.json')
                 const completed = run(pair, ['replay', index, '--case', 'single'], 0)
                 const failed = run(pair, ['replay', index, '--case', 'relay-ok'], 4)
+                const later = run(pair, ['replay', index, '--case', 'relay-bounce'], 2)
+                assert.equal(later.error.code, 'CASE_NOT_COMPARED')
+                assert.deepEqual(later.coverage, {})
                 assert.deepEqual(r.coverage, { single: b.coverage.single })
                 assert.deepEqual(completed.coverage, r.coverage)
                 assert.equal(completed.traceCheck, 'matched')

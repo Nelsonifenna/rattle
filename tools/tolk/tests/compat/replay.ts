@@ -56,6 +56,7 @@ export function replayBundleControls(project: string, run: Run, exit: number) {
     function reject(label: string, expected = 'BUNDLE_INTEGRITY') {
         const data = check(5)
         assert.equal(data.error.code, expected, label)
+        if (label === 'caseSteps' && !exit) assert.equal(data.case, 'single')
         assert.notEqual(data.traceCheck, 'mismatch')
         outcomes[label] = data.error.code
     }
@@ -101,6 +102,8 @@ export function replayBundleControls(project: string, run: Run, exit: number) {
         r.coverage.single = { transactions: 4, steps: 123 }
         return JSON.stringify(r)
     })
+    for (const field of ['assumptions', 'unchecked'])
+        inconsistent(field, 'report.json', (s) => JSON.stringify({ ...JSON.parse(s), [field]: [] }))
     inconsistent('initialState', 'rattle-tolk.json', (s) => {
         const m = JSON.parse(s)
         m.cases[0].initial.c.n = '5'
