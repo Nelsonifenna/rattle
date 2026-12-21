@@ -295,33 +295,39 @@ impl Frame {
     fn pop32(&mut self) -> Result<u32, Fault>
         ensures {
             elim result [
-              | Ok value ↦ (self.old.stack ≡ self.new.stack ++ [ types.I32 value ])
+              | Ok value ↦ (map specs.value-bits self.old.stack
+                    ≡ map specs.value-bits self.new.stack ++ [ value ])
                   × (self.new.function ≡ self.old.function) × (self.new.pc ≡ self.old.pc)
                   × (self.new.locals ≡ self.old.locals) × (self.new.labels ≡ self.old.labels)
               | Err fault ↦ fault ≡ types.InvalidState
             ]
         }
     {
-        let Some(I32(value)) = self.stack.pop() else {
-            return Err(InvalidState);
-        };
-        Ok(value)
+        match self.stack.pop() {
+            Some(I32(value)) => Ok(value),
+            Some(I64(value)) if value < 1 << 32 => Ok(value as u32),
+            Some(F32(value)) => Ok(value),
+            _ => Err(InvalidState),
+        }
     }
 
     fn pop64(&mut self) -> Result<u64, Fault>
         ensures {
             elim result [
-              | Ok value ↦ (self.old.stack ≡ self.new.stack ++ [ types.I64 value ])
+              | Ok value ↦ (map specs.value-bits self.old.stack
+                    ≡ map specs.value-bits self.new.stack ++ [ value ])
                   × (self.new.function ≡ self.old.function) × (self.new.pc ≡ self.old.pc)
                   × (self.new.locals ≡ self.old.locals) × (self.new.labels ≡ self.old.labels)
               | Err fault ↦ fault ≡ types.InvalidState
             ]
         }
     {
-        let Some(I64(value)) = self.stack.pop() else {
-            return Err(InvalidState);
-        };
-        Ok(value)
+        match self.stack.pop() {
+            Some(I64(value)) => Ok(value),
+            Some(I32(value)) => Ok(value as u64),
+            Some(F32(value)) => Ok(value as u64),
+            None => Err(InvalidState),
+        }
     }
 }
 
@@ -709,9 +715,7 @@ impl<'a> Instance<'a> {
                     continue;
                 }
                 Op::I32ReinterpretF32 => {
-                    let Some(F32(bits)) = frame.stack.pop() else {
-                        return Err(InvalidState);
-                    };
+                    let bits = frame.pop32()?;
                     frame.push(I32(bits))?;
                 }
             }

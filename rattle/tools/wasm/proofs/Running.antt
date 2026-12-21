@@ -1064,7 +1064,7 @@ execute-impl-Instance-a-invoke_with_budget-run-preserved known =
             let new = known.borrow-pop32.new in
             let model-stack : reverse (map value-bits known.run.frame.stack)
                 ≡ 0 ∷ reverse (map value-bits new.stack) =
-              rw (stack-is, known.if-pop32-eq0.is, map-append value-bits new.stack _)
+              rw (stack-is, known.if-pop32-eq0.is)
                 (reverse-append (map value-bits new.stack) [ 0 ]) in
             let st = store-of known.run.self-globals known.run.self-bytes in
             let step : Step model C (active (frame r tail (reverse (map value-bits new.stack))
@@ -1080,19 +1080,53 @@ pub popped-last : {A : Type 0} (xs : List A) {ys : List A} {x : A}
 popped-last [] last _ = absurd (grind (last))
 popped-last (y ∷ ys) {x = x} last rest = rw rest (top (y ∷ ys) x omega (sym last))
 
+pub popped-bits : (xs : List execute-Value) {ys : List execute-Value} {x : execute-Value} {n : ℕ}
+    → some x ≡ get_elem? xs (length xs - 1) → ys ≡ take (length xs - 1) xs → value-bits x ≡ n
+    → map value-bits xs ≡ map value-bits ys ++ [ n ]
+popped-bits xs {ys = ys} {x = x} last rest bits =
+    rw (popped-last xs last rest, map-append value-bits ys [ x ], bits) refl
+
 pub execute-impl-Frame-pop32-returns {𝓁} : execute-impl-Frame-pop32-returns-goal {𝓁}
-execute-impl-Frame-pop32-returns known =
-    let popped = rw (known.in-Some.is, known.in-I32.is) at known.pop-value.ensures in
-    (rw known.end-self (popped-last _ popped.last popped.rest), rw known.end-self refl, rw
-        known.end-self refl,
-      rw known.end-self refl, rw known.end-self refl)
+execute-impl-Frame-pop32-returns known = elim known.after-match-pop.branch [
+    | inl w ↦
+        let popped = rw (w.in-Some.is, w.in-I32.is) at known.pop.ensures in
+        rw w.value-is (rw known.end-self (popped-bits _ popped.last popped.rest refl),
+          rw known.end-self refl, rw known.end-self refl, rw known.end-self refl,
+          rw known.end-self refl)
+    | inr (inl w) ↦
+        let popped = rw (w.in-Some.is, w.in-I64.is) at known.pop.ensures in
+        rw w.value-is (rw known.end-self (popped-bits _ popped.last popped.rest (omega only (w.if-pop.is))),
+          rw known.end-self refl, rw known.end-self refl, rw known.end-self refl,
+          rw known.end-self refl)
+    | inr (inr (inl w)) ↦
+        let popped = rw (w.in-Some.is, w.in-F32.is) at known.pop.ensures in
+        rw w.value-is (rw known.end-self (popped-bits _ popped.last popped.rest refl),
+          rw known.end-self refl, rw known.end-self refl, rw known.end-self refl,
+          rw known.end-self refl)
+    | inr (inr (inr w)) ↦ rw w.value-is refl
+  ]
 
 pub execute-impl-Frame-pop64-returns {𝓁} : execute-impl-Frame-pop64-returns-goal {𝓁}
-execute-impl-Frame-pop64-returns known =
-    let popped = rw (known.in-Some.is, known.in-I64.is) at known.pop-value.ensures in
-    (rw known.end-self (popped-last _ popped.last popped.rest), rw known.end-self refl, rw
-        known.end-self refl,
-      rw known.end-self refl, rw known.end-self refl)
+execute-impl-Frame-pop64-returns known = elim known.match-pop.branch [
+    | inl w ↦ elim w.match-pop-in-Some.branch [
+        | inl v ↦
+            let popped = rw (w.in-Some.is, v.in-I64.is) at known.pop.ensures in
+            rw (w.value-is, v.value-is) (rw known.end-self (popped-bits _ popped.last popped.rest refl),
+              rw known.end-self refl, rw known.end-self refl, rw known.end-self refl,
+              rw known.end-self refl)
+        | inr (inl v) ↦
+            let popped = rw (w.in-Some.is, v.in-I32.is) at known.pop.ensures in
+            rw (w.value-is, v.value-is) (rw known.end-self (popped-bits _ popped.last popped.rest refl),
+              rw known.end-self refl, rw known.end-self refl, rw known.end-self refl,
+              rw known.end-self refl)
+        | inr (inr v) ↦
+            let popped = rw (w.in-Some.is, v.in-F32.is) at known.pop.ensures in
+            rw (w.value-is, v.value-is) (rw known.end-self (popped-bits _ popped.last popped.rest refl),
+              rw known.end-self refl, rw known.end-self refl, rw known.end-self refl,
+              rw known.end-self refl)
+      ]
+    | inr w ↦ rw w.value-is refl
+  ]
 
 pub execute-impl-Instance-a-invoke_with_budget-run-preserved-2 {𝓁} :
     execute-impl-Instance-a-invoke_with_budget-run-preserved-2-goal {𝓁}
@@ -1145,7 +1179,7 @@ execute-impl-Instance-a-invoke_with_budget-run-preserved-2 known =
       let g = record new { pc = known.in-Some-get-3.field-0.now.after } in
       let model-stack : reverse (map value-bits known.run.frame.stack)
           ≡ 0 ∷ reverse (map value-bits new.stack) =
-        rw (← fields.3, stack-is, known.if-pop32-eq0-in-If.is, map-append value-bits new.stack _)
+        rw (← fields.3, stack-is, known.if-pop32-eq0-in-If.is)
           (reverse-append (map value-bits new.stack) [ 0 ]) in
       let st = store-of known.run.self-globals known.run.self-bytes in
       let step : Step model C (active (frame (length fm.signature.results) if-tail
@@ -1309,8 +1343,8 @@ execute-impl-Instance-a-invoke_with_budget-run-preserved-4 known =
         in
     let src : reverse (map value-bits known.run.frame.stack) ≡ a ∷ reverse (map value-bits
         p.stack) =
-      rw (← st0, stp, map-append value-bits p.stack _)
-        (reverse-append (map value-bits p.stack) [ value-bits (I32 a) ]) in
+      rw (← st0, stp)
+        (reverse-append (map value-bits p.stack) [ a ]) in
     let tgt : reverse (map value-bits g.stack) ≡ v ∷ reverse (map value-bits p.stack) =
       rw (st1, map-append value-bits p.stack _) (reverse-append (map value-bits p.stack) [ v ]) in
     let loc-is : g.locals ≡ known.run.frame.locals = loc1 ∙ locp ∙ loc0 in
@@ -1384,8 +1418,7 @@ execute-impl-Instance-a-invoke_with_budget-run-preserved-5 known =
     let (fn0, pc0, loc0, st0, lab0) = fields (λ d e. absurd (grind (e, known.in-Store.is))) in
     let mt = known.match-ty-in-Store in
     let g = known.borrow-pop32-in-Store.new in
-    let mid : (v : execute-Value) × (value-bits v ≡ mt.bits)
-        × (known.not-then.frame-stack ≡ mt.frame-stack ++ [ v ])
+    let mid : (map value-bits known.not-then.frame-stack ≡ map value-bits mt.frame-stack ++ [ mt.bits ])
         × (mt.frame-function ≡ known.not-then.frame-function) × (mt.frame-pc ≡
             known.not-then.frame-pc)
         × (mt.frame-locals ≡ known.not-then.frame-locals)
@@ -1393,25 +1426,24 @@ execute-impl-Instance-a-invoke_with_budget-run-preserved-5 known =
       elim mt.branch [
         | inl way ↦
           let (s, f, p, l, b) = rw way.in_ok-pop32-4.is at way.pop32-in-I32.ensures.value in
-          (I32 way.in_ok-pop32-4.field-0, sym (way.bits-is ∙ way.bits.is), rw way.frame-stack-is s,
+          (rw (way.frame-stack-is, way.bits-is ∙ way.bits.is) s,
             rw way.frame-function-is f, rw way.frame-pc-is p, rw way.frame-locals-is l,
             rw way.frame-labels-is b)
         | inr way ↦
           let (s, f, p, l, b) = rw way.in_ok-bits-2.is at way.pop64-bits.ensures.value in
-          (I64 way.in_ok-bits-2.field-0, sym way.bits-is, rw way.frame-stack-is s,
+          (rw (way.frame-stack-is, way.bits-is) s,
             rw way.frame-function-is f, rw way.frame-pc-is p, rw way.frame-locals-is l,
             rw way.frame-labels-is b)
       ] in
-    let (v, v-is, st1, fn1, pc1, loc1, lab1) = mid in
+    let (st1, fn1, pc1, loc1, lab1) = mid in
     let a = known.in_ok-pop32-5.field-0 in
     let (st2, fn2, pc2, loc2, lab2) = rw known.in_ok-pop32-5.is at
         known.pop32-in-Store.ensures.value in
     let src : reverse (map value-bits known.run.frame.stack)
         ≡ mt.bits ∷ a ∷ reverse (map value-bits g.stack) =
-      rw (← st0, st1, map-append value-bits mt.frame-stack _, st2, map-append value-bits g.stack _,
-          ← v-is)
-        (reverse-append (map value-bits g.stack ++ map value-bits [ I32 a ]) [ _ ]
-          ∙ ap (λ zs. value-bits v ∷ zs) (reverse-append (map value-bits g.stack) [ _ ])) in
+      rw (← st0, st1, st2)
+        (reverse-append (map value-bits g.stack ++ [ a ]) [ _ ]
+          ∙ ap (λ zs. mt.bits ∷ zs) (reverse-append (map value-bits g.stack) [ _ ])) in
     let loc-is : g.locals ≡ known.run.frame.locals = loc2 ∙ loc1 ∙ loc0 in
     let ssome : known.split_at_checked.result ≡ some known.in_ok-source.field-0 =
       grind (known.ok_or-source.ensures.value, known.in_ok-source.is) in
@@ -1475,8 +1507,8 @@ execute-impl-Instance-a-invoke_with_budget-run-preserved-6 known =
         known.push-in-MemoryGrow.ensures.value in
     let src : reverse (map value-bits known.run.frame.stack) ≡ delta ∷ reverse (map value-bits
         p.stack) =
-      rw (← st0, stp, map-append value-bits p.stack _)
-        (reverse-append (map value-bits p.stack) [ value-bits (I32 delta) ]) in
+      rw (← st0, stp)
+        (reverse-append (map value-bits p.stack) [ delta ]) in
     let tgt : reverse (map value-bits g.stack) ≡ prev ∷ reverse (map value-bits p.stack) =
       rw (st1, map-append value-bits p.stack _)
         (reverse-append (map value-bits p.stack) [ value-bits (I32 prev) ]) in
@@ -1553,11 +1585,10 @@ execute-impl-Instance-a-invoke_with_budget-run-preserved-7 known =
         known.pop32-in-MemoryCopy-2.ensures.value in
     let src : reverse (map value-bits known.run.frame.stack)
         ≡ n ∷ s ∷ t ∷ reverse (map value-bits g.stack) =
-      rw (← st0, st1, map-append value-bits p1.stack _, st2, map-append value-bits p2.stack _, st3,
-          map-append value-bits g.stack _)
-        (reverse-append ((map value-bits g.stack ++ map value-bits [ I32 t ])
-            ++ map value-bits [ I32 s ]) [ _ ]
-          ∙ ap (λ zs. n ∷ zs) (reverse-append (map value-bits g.stack ++ map value-bits [ I32 t ]) [
+      rw (← st0, st1, st2, st3)
+        (reverse-append ((map value-bits g.stack ++ [ t ])
+            ++ [ s ]) [ _ ]
+          ∙ ap (λ zs. n ∷ zs) (reverse-append (map value-bits g.stack ++ [ t ]) [
               _ ]
           ∙ ap (λ zs. s ∷ zs) (reverse-append (map value-bits g.stack) [ _ ]))) in
     let loc-is : g.locals ≡ known.run.frame.locals = loc3 ∙ loc2 ∙ loc1 ∙ loc0 in
@@ -1622,11 +1653,10 @@ execute-impl-Instance-a-invoke_with_budget-run-preserved-8 known =
         known.pop32-in-MemoryFill-2.ensures.value in
     let src : reverse (map value-bits known.run.frame.stack)
         ≡ n ∷ s ∷ t ∷ reverse (map value-bits g.stack) =
-      rw (← st0, st1, map-append value-bits p1.stack _, st2, map-append value-bits p2.stack _, st3,
-          map-append value-bits g.stack _)
-        (reverse-append ((map value-bits g.stack ++ map value-bits [ I32 t ])
-            ++ map value-bits [ I32 s ]) [ _ ]
-          ∙ ap (λ zs. n ∷ zs) (reverse-append (map value-bits g.stack ++ map value-bits [ I32 t ]) [
+      rw (← st0, st1, st2, st3)
+        (reverse-append ((map value-bits g.stack ++ [ t ])
+            ++ [ s ]) [ _ ]
+          ∙ ap (λ zs. n ∷ zs) (reverse-append (map value-bits g.stack ++ [ t ]) [
               _ ]
           ∙ ap (λ zs. s ∷ zs) (reverse-append (map value-bits g.stack) [ _ ]))) in
     let loc-is : g.locals ≡ known.run.frame.locals = loc3 ∙ loc2 ∙ loc1 ∙ loc0 in
@@ -1688,8 +1718,8 @@ execute-impl-Instance-a-invoke_with_budget-run-preserved-9 known =
       rw known.in_ok-push-10.is at known.push-in-F32ConvertI32S.ensures.value in
     let src : reverse (map value-bits known.run.frame.stack) ≡ x ∷ reverse (map value-bits
         p.stack) =
-      rw (← st0, stp, map-append value-bits p.stack _)
-        (reverse-append (map value-bits p.stack) [ value-bits (I32 x) ]) in
+      rw (← st0, stp)
+        (reverse-append (map value-bits p.stack) [ x ]) in
     let tgt : reverse (map value-bits g.stack) ≡ signed-f32 x ∷ reverse (map value-bits p.stack) =
       rw (st1, map-append value-bits p.stack _, known.signed_f32_bits-bits.ensures.value)
         (reverse-append (map value-bits p.stack) [ _ ]) in
@@ -1849,7 +1879,7 @@ execute-impl-Instance-a-invoke_with_budget-run-preserved-10 known =
                       (refl) (br-step _ _ Fs _)))
                   (omega only (spent.0, spent.1, before)))
             | inr bri ↦
-              let popped : (v : ℕ) × (known.run.frame.stack ≡ n.frame-stack ++ [ I32 v ])
+              let popped : (v : ℕ) × (map value-bits known.run.frame.stack ≡ map value-bits n.frame-stack ++ [ v ])
                   × (n.frame-function ≡ known.run.frame.function)
                   × (n.frame-locals ≡ known.run.frame.locals)
                   × (n.frame-labels ≡ known.run.frame.labels) × ((v ≡ 0) → ⊥) =
@@ -1865,7 +1895,7 @@ execute-impl-Instance-a-invoke_with_budget-run-preserved-10 known =
               let loc-is : g.locals ≡ known.run.frame.locals = loc1 ∙ loc0 in
               let model-stack : reverse (map value-bits known.run.frame.stack)
                   ≡ v ∷ reverse (map value-bits n.frame-stack) =
-                rw (st0, map-append value-bits n.frame-stack _)
+                rw st0
                   (reverse-append (map value-bits n.frame-stack) [ v ]) in
               let tk = rw (lab0, bri.depth-is) at taken in
               (refl, omega only (spent.0, spent.1, before), λ model matched valid wt.
@@ -2006,10 +2036,10 @@ execute-impl-Instance-a-invoke_with_budget-run-preserved-11 known =
           ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ])
       ] in
               let n = known.not-then in
-          let g : execute-Frame = record { function = known.in-Some-pop-3.field-0.function;
-            pc = known.in-Some-pop-3.field-0.pc; locals = known.in-Some-pop-3.field-0.locals;
-            stack = known.borrow-append-2.new; labels = known.in-Some-pop-3.field-0.labels } in
-          let caller = known.in-Some-pop-3.field-0 in
+          let g : execute-Frame = record { function = known.in-Some-pop-2.field-0.function;
+            pc = known.in-Some-pop-2.field-0.pc; locals = known.in-Some-pop-2.field-0.locals;
+            stack = known.borrow-append-2.new; labels = known.in-Some-pop-2.field-0.labels } in
+          let caller = known.in-Some-pop-2.field-0 in
           let found-sig = known.in_ok-signature-2.field-0.now in
           let ssome : known.signature-2.result ≡ some known.in_ok-signature-2.field-0 =
             grind (known.ok_or-signature-2.ensures.value, known.in_ok-signature-2.is) in
@@ -2020,7 +2050,7 @@ execute-impl-Instance-a-invoke_with_budget-run-preserved-11 known =
           let le0 = checked.0 in
           let start-eq = checked.1 in
           let callers-eq : known.run.callers ≡ known.borrow-pop-2.new ++ [ caller ] =
-            popped-last _ (rw known.in-Some-pop-3.is at known.pop-caller.ensures.last)
+            popped-last _ (rw known.in-Some-pop-2.is at known.pop-caller.ensures.last)
               known.pop-caller.ensures.rest in
           elim known.after-match-op-10.branch [
             | inl w2 ↦
@@ -2136,7 +2166,7 @@ execute-impl-Instance-a-invoke_with_budget-run-preserved-11 known =
                         out-is ls-is st-is (by-branch (rw d-is at unsigned)))))
                   (omega only (spent.0, spent.1, before)))
             | inr (inr (inl w2)) ↦
-              let popped : (v : ℕ) × (known.run.frame.stack ≡ n.frame-stack ++ [ I32 v ])
+              let popped : (v : ℕ) × (map value-bits known.run.frame.stack ≡ map value-bits n.frame-stack ++ [ v ])
                   × (n.frame-function ≡ known.run.frame.function)
                   × (n.frame-locals ≡ known.run.frame.locals)
                   × (n.frame-labels ≡ known.run.frame.labels) × ((v ≡ 0) → ⊥) =
@@ -2150,7 +2180,7 @@ execute-impl-Instance-a-invoke_with_budget-run-preserved-11 known =
               let (v, st0, fn0, loc0, lab0, nz) = popped in
               let stack-src : reverse (map value-bits known.run.frame.stack)
                   ≡ v ∷ reverse (map value-bits n.frame-stack) =
-                rw (st0, map-append value-bits n.frame-stack _)
+                rw st0
                   (reverse-append (map value-bits n.frame-stack) [ v ]) in
               (refl, omega only (spent.0, spent.1, before), λ model matched valid wt.
                 continue-config {g = g} {callers = known.run.callers} {callers' =
@@ -2400,7 +2430,7 @@ execute-impl-Instance-a-invoke_with_budget-run-preserved-12 known =
           let S = reverse (map value-bits p.stack) in
           let L = map value-bits known.run.frame.locals in
           let src : reverse (map value-bits known.run.frame.stack) ≡ v ∷ S =
-            rw (← st0, stp, map-append value-bits p.stack _)
+            rw (← st0, stp)
               (reverse-append (map value-bits p.stack) [ v ]) in
           let label-is : a.frame-labels ≡ known.run.frame.labels
               ++ [ Exit (length p.stack) jump.after way.is_some-in-If.result ] =
@@ -2636,7 +2666,7 @@ execute-impl-Instance-a-invoke_with_budget-run-preserved-12 known =
             ] in
           let src : reverse (map value-bits known.run.frame.stack)
               ≡ c ∷ value-bits right ∷ value-bits left ∷ reverse (map value-bits ls) =
-            rw (← st0, stc, map-append value-bits p.stack _, str, map-append value-bits rs _, stl,
+            rw (← st0, stc, str, map-append value-bits rs _, stl,
                 map-append value-bits ls _)
               (reverse-append ((map value-bits ls ++ map value-bits [ left ]) ++ map value-bits [
                   right ])
@@ -2919,30 +2949,29 @@ execute-impl-Instance-a-invoke_with_budget-run-preserved-12 known =
           let a = known.after-match-op-2 in
           let g : execute-Frame = record { function = a.frame-function; pc = a.frame-pc;
             locals = a.frame-locals; stack = a.frame-stack; labels = a.frame-labels } in
-          let x = way.in-F32-pop.field-0 in
-          let popped : known.run.frame.stack ≡ way.borrow-pop-in-I32ReinterpretF32.new ++ [ F32 x
-              ] =
-            rw (st0, way.in-F32-pop.is) at (popped-last _ (rw way.in-Some-pop-2.is at
-              way.pop-bits.ensures.last) way.pop-bits.ensures.rest) in
+          let p = way.borrow-pop32-in-I32ReinterpretF32.new in
+          let x = way.in_ok-bits-3.field-0 in
+          let (stp, fnp, pcp, locp, labp) =
+            rw way.in_ok-bits-3.is at way.pop32-bits.ensures.value in
           let (st1, fn1, pc1, loc1, lab1) =
             rw way.in_ok-push-11.is at way.push-in-I32ReinterpretF32.ensures.value in
-          let p = way.borrow-pop-in-I32ReinterpretF32.new in
           let src : reverse (map value-bits known.run.frame.stack) ≡ x ∷ reverse (map value-bits
-              p) =
-            rw (popped, map-append value-bits p _) (reverse-append (map value-bits p) [ _ ]) in
-          let tgt : reverse (map value-bits g.stack) ≡ x ∷ reverse (map value-bits p) =
-            rw (way.frame-stack-is, st1, map-append value-bits p _) (reverse-append (map value-bits
-                p) [ _ ]) in
+              p.stack) =
+            rw (← st0, stp) (reverse-append (map value-bits p.stack) [ x ]) in
+          let tgt : reverse (map value-bits g.stack) ≡ x ∷ reverse (map value-bits p.stack) =
+            rw (way.frame-stack-is, st1, map-append value-bits p.stack _) (reverse-append
+                (map value-bits p.stack) [ _ ]) in
           (refl, omega only (spent.0, spent.1, before), λ model matched valid wt.
             continue-plain {g = g} {callers = known.run.callers} {globals' = a.self-globals}
                 {bytes' = known.run.self-bytes} matched
               (running model matched valid wt) found got
               (λ r h t ml Fs dec.
                 rw (plain-at (rw way.in-I32ReinterpretF32.is at dec) refl, src, tgt,
-                  way.frame-locals-is, loc1, loc0, way.self-globals-is)
+                  way.frame-locals-is, loc1, locp, loc0, way.self-globals-is)
                   (plain (unary-step reinterpret)))
-              (way.frame-function-is ∙ fn1 ∙ fn0) (omega only (way.frame-pc-is, pc1, pc0))
-              (way.frame-labels-is ∙ lab1 ∙ lab0) (omega only (spent.0, spent.1, before)))
+              (way.frame-function-is ∙ fn1 ∙ fnp ∙ fn0)
+              (omega only (way.frame-pc-is, pc1, pcp, pc0))
+              (way.frame-labels-is ∙ lab1 ∙ labp ∙ lab0) (omega only (spent.0, spent.1, before)))
         | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl
             way)))))))))))))))) ↦           let which : (op ≡ I32Eqz) ⊎ (op ≡ I32Clz) ⊎ (op ≡
                 I32Ctz) ⊎ (op ≡ I32Extend8S) =
@@ -2965,7 +2994,7 @@ execute-impl-Instance-a-invoke_with_budget-run-preserved-12 known =
                 omega only (rng) ∙ sym (rw way.n.is at fr) in
           let src : reverse (map value-bits known.run.frame.stack)
               ≡ way.in_ok-pop32-11.field-0 ∷ reverse (map value-bits p.stack) =
-            rw (← st0, stp, map-append value-bits p.stack _) (reverse-append (map value-bits
+            rw (← st0, stp) (reverse-append (map value-bits
                 p.stack) [ _ ]) in
           let tgt : reverse (map value-bits g.stack) ≡ f way.in_ok-pop32-11.field-0 ∷ reverse (map
               value-bits p.stack) =
@@ -3000,7 +3029,7 @@ execute-impl-Instance-a-invoke_with_budget-run-preserved-12 known =
           let bits : way.unary-2.result ≡ f way.in_ok-pop32-12.field-0 = sym (rw way.n.is at fr) in
           let src : reverse (map value-bits known.run.frame.stack)
               ≡ way.in_ok-pop32-12.field-0 ∷ reverse (map value-bits p.stack) =
-            rw (← st0, stp, map-append value-bits p.stack _) (reverse-append (map value-bits
+            rw (← st0, stp) (reverse-append (map value-bits
                 p.stack) [ _ ]) in
           let tgt : reverse (map value-bits g.stack) ≡ f way.in_ok-pop32-12.field-0 ∷ reverse (map
               value-bits p.stack) =
@@ -3076,7 +3105,7 @@ execute-impl-Instance-a-invoke_with_budget-run-preserved-12 known =
           let src : reverse (map value-bits known.run.frame.stack)
               ≡ way.in_ok-right-2.field-0 ∷ way.in_ok-left-2.field-0 ∷ reverse (map value-bits
                   pl.stack) =
-            rw (← st0, stR, map-append value-bits pr.stack _, stL, map-append value-bits pl.stack _)
+            rw (← st0, stR, stL)
               (reverse-append (map value-bits pl.stack ++ _) [ _ ]
                 ∙ ap (λ zs. way.in_ok-right-2.field-0 ∷ zs) (reverse-append (map value-bits
                     pl.stack) [ _ ])) in
@@ -3114,7 +3143,7 @@ execute-impl-Instance-a-invoke_with_budget-run-preserved-12 known =
                 omega only (rng) ∙ sym (fr) in
           let src : reverse (map value-bits known.run.frame.stack)
               ≡ way.in_ok-n.field-0 ∷ reverse (map value-bits p.stack) =
-            rw (← st0, stp, map-append value-bits p.stack _) (reverse-append (map value-bits
+            rw (← st0, stp) (reverse-append (map value-bits
                 p.stack) [ _ ]) in
           let tgt : reverse (map value-bits g.stack) ≡ f way.in_ok-n.field-0 ∷ reverse (map
               value-bits p.stack) =
@@ -3148,7 +3177,7 @@ execute-impl-Instance-a-invoke_with_budget-run-preserved-12 known =
           let bits : way.unary-4.result ≡ f way.in_ok-n-2.field-0 = sym (fr) in
           let src : reverse (map value-bits known.run.frame.stack)
               ≡ way.in_ok-n-2.field-0 ∷ reverse (map value-bits p.stack) =
-            rw (← st0, stp, map-append value-bits p.stack _) (reverse-append (map value-bits
+            rw (← st0, stp) (reverse-append (map value-bits
                 p.stack) [ _ ]) in
           let tgt : reverse (map value-bits g.stack) ≡ f way.in_ok-n-2.field-0 ∷ reverse (map
               value-bits p.stack) =
@@ -3195,7 +3224,7 @@ execute-impl-Instance-a-invoke_with_budget-run-preserved-12 known =
           let src : reverse (map value-bits known.run.frame.stack)
               ≡ way.in_ok-right-3.field-0 ∷ way.in_ok-left-3.field-0 ∷ reverse (map value-bits
                   pl.stack) =
-            rw (← st0, stR, map-append value-bits pr.stack _, stL, map-append value-bits pl.stack _)
+            rw (← st0, stR, stL)
               (reverse-append (map value-bits pl.stack ++ _) [ _ ]
                 ∙ ap (λ zs. way.in_ok-right-3.field-0 ∷ zs) (reverse-append (map value-bits
                     pl.stack) [ _ ])) in
@@ -3258,7 +3287,7 @@ execute-impl-Instance-a-invoke_with_budget-run-preserved-12 known =
           let src : reverse (map value-bits known.run.frame.stack)
               ≡ way.in_ok-right-4.field-0 ∷ way.in_ok-left-4.field-0 ∷ reverse (map value-bits
                   pl.stack) =
-            rw (← st0, stR, map-append value-bits pr.stack _, stL, map-append value-bits pl.stack _)
+            rw (← st0, stR, stL)
               (reverse-append (map value-bits pl.stack ++ _) [ _ ]
                 ∙ ap (λ zs. way.in_ok-right-4.field-0 ∷ zs) (reverse-append (map value-bits
                     pl.stack) [ _ ])) in
@@ -3579,8 +3608,8 @@ execute-impl-Instance-a-invoke_with_budget-returns known = (rw known.end-self re
                   w.pop32-in-Load.ensures.value in
               let src : reverse (map value-bits known.run.frame.stack) ≡ a ∷ reverse (map value-bits
                   p.stack) =
-                rw (← st0, stp, map-append value-bits p.stack _)
-                  (reverse-append (map value-bits p.stack) [ value-bits (I32 a) ]) in
+                rw (← st0, stp)
+                  (reverse-append (map value-bits p.stack) [ a ]) in
               let lnone : w.load.result ≡ none =
                 grind (w.ok_or-bits.ensures.value, w.in_err-bits.is) in
               let bytes-is : w.deref-in-Load.result.now ≡ known.run.self-bytes =
@@ -3646,8 +3675,8 @@ execute-impl-Instance-a-invoke_with_budget-returns known = (rw known.end-self re
               let (fn0, pc0, loc0, st0, lab0) = fields (λ d e. absurd (grind (e, w.in-Store.is))) in
               let mt = w.match-ty-in-Store in
               let g = w.borrow-pop32-in-Store.new in
-              let mid : (v : execute-Value) × (value-bits v ≡ mt.bits)
-                  × (w.not-then.frame-stack ≡ mt.frame-stack ++ [ v ])
+              let mid : (map value-bits w.not-then.frame-stack
+                    ≡ map value-bits mt.frame-stack ++ [ mt.bits ])
                   × (mt.frame-function ≡ w.not-then.frame-function) × (mt.frame-pc ≡
                       w.not-then.frame-pc)
                   × (mt.frame-locals ≡ w.not-then.frame-locals)
@@ -3655,28 +3684,24 @@ execute-impl-Instance-a-invoke_with_budget-returns known = (rw known.end-self re
                 elim mt.branch [
                   | inl u ↦
                     let (s, f, p, l, b) = rw u.in_ok-pop32-4.is at u.pop32-in-I32.ensures.value in
-                    (I32 u.in_ok-pop32-4.field-0, sym (u.bits-is ∙ u.bits.is), rw u.frame-stack-is
-                        s,
+                    (rw (u.frame-stack-is, u.bits-is ∙ u.bits.is) s,
                       rw u.frame-function-is f, rw u.frame-pc-is p, rw u.frame-locals-is l,
                       rw u.frame-labels-is b)
                   | inr u ↦
                     let (s, f, p, l, b) = rw u.in_ok-bits-2.is at u.pop64-bits.ensures.value in
-                    (I64 u.in_ok-bits-2.field-0, sym u.bits-is, rw u.frame-stack-is s,
+                    (rw (u.frame-stack-is, u.bits-is) s,
                       rw u.frame-function-is f, rw u.frame-pc-is p, rw u.frame-locals-is l,
                       rw u.frame-labels-is b)
                 ] in
-              let (v, v-is, st1, fn1, pc1, loc1, lab1) = mid in
+              let (st1, fn1, pc1, loc1, lab1) = mid in
               let a = w.in_ok-pop32-5.field-0 in
               let (st2, fn2, pc2, loc2, lab2) = rw w.in_ok-pop32-5.is at
                   w.pop32-in-Store.ensures.value in
               let src : reverse (map value-bits known.run.frame.stack)
                   ≡ mt.bits ∷ a ∷ reverse (map value-bits g.stack) =
-                rw (← st0, st1, map-append value-bits mt.frame-stack _, st2, map-append value-bits
-                    g.stack _,
-                    ← v-is)
-                  (reverse-append (map value-bits g.stack ++ map value-bits [ I32 a ]) [ _ ]
-                    ∙ ap (λ zs. value-bits v ∷ zs) (reverse-append (map value-bits g.stack) [ _ ]))
-                        in
+                rw (← st0, st1, st2)
+                  (reverse-append (map value-bits g.stack ++ [ a ]) [ _ ]
+                    ∙ ap (λ zs. mt.bits ∷ zs) (reverse-append (map value-bits g.stack) [ _ ])) in
               let loc-is : g.locals ≡ known.run.frame.locals = loc2 ∙ loc1 ∙ loc0 in
               let ssome : w.split_at_checked.result ≡ some w.in_ok-source.field-0 =
                 grind (w.ok_or-source.ensures.value, w.in_ok-source.is) in
@@ -3794,13 +3819,10 @@ execute-impl-Instance-a-invoke_with_budget-returns known = (rw known.end-self re
                   w.pop32-in-MemoryCopy-2.ensures.value in
               let src : reverse (map value-bits known.run.frame.stack)
                   ≡ n ∷ s ∷ t ∷ reverse (map value-bits g.stack) =
-                rw (← st0, st1, map-append value-bits p1.stack _, st2, map-append value-bits
-                    p2.stack _, st3,
-                    map-append value-bits g.stack _)
-                  (reverse-append ((map value-bits g.stack ++ map value-bits [ I32 t ])
-                      ++ map value-bits [ I32 s ]) [ _ ]
-                    ∙ ap (λ zs. n ∷ zs) (reverse-append (map value-bits g.stack ++ map value-bits [
-                        I32 t ]) [
+                rw (← st0, st1, st2, st3)
+                  (reverse-append ((map value-bits g.stack ++ [ t ])
+                      ++ [ s ]) [ _ ]
+                    ∙ ap (λ zs. n ∷ zs) (reverse-append (map value-bits g.stack ++ [ t ]) [
                         _ ]
                     ∙ ap (λ zs. s ∷ zs) (reverse-append (map value-bits g.stack) [ _ ]))) in
               let loc-is : g.locals ≡ known.run.frame.locals = loc3 ∙ loc2 ∙ loc1 ∙ loc0 in
@@ -3876,13 +3898,10 @@ execute-impl-Instance-a-invoke_with_budget-returns known = (rw known.end-self re
                   w.pop32-in-MemoryFill-2.ensures.value in
               let src : reverse (map value-bits known.run.frame.stack)
                   ≡ n ∷ s ∷ t ∷ reverse (map value-bits g.stack) =
-                rw (← st0, st1, map-append value-bits p1.stack _, st2, map-append value-bits
-                    p2.stack _, st3,
-                    map-append value-bits g.stack _)
-                  (reverse-append ((map value-bits g.stack ++ map value-bits [ I32 t ])
-                      ++ map value-bits [ I32 s ]) [ _ ]
-                    ∙ ap (λ zs. n ∷ zs) (reverse-append (map value-bits g.stack ++ map value-bits [
-                        I32 t ]) [
+                rw (← st0, st1, st2, st3)
+                  (reverse-append ((map value-bits g.stack ++ [ t ])
+                      ++ [ s ]) [ _ ]
+                    ∙ ap (λ zs. n ∷ zs) (reverse-append (map value-bits g.stack ++ [ t ]) [
                         _ ]
                     ∙ ap (λ zs. s ∷ zs) (reverse-append (map value-bits g.stack) [ _ ]))) in
               let loc-is : g.locals ≡ known.run.frame.locals = loc3 ∙ loc2 ∙ loc1 ∙ loc0 in
@@ -3937,7 +3956,8 @@ execute-impl-Instance-a-invoke_with_budget-returns known = (rw known.end-self re
                 (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
                     (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
                         (inr (inr (inr (inl w))))))))))))))))))))))))))))))))))))))))))))))))))))) ↦
-                            rw w.value-is (stopped-of _ refl (λ e. absurd (grind (e))))
+                            rw w.value-is (stopped-of _ (grind (w.pop32-bits.ensures.value, w.in_err-bits-3.is)) (λ e.
+                                absurd (grind (e, w.pop32-bits.ensures.value, w.in_err-bits-3.is))))
             | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
                 (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
                     (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
@@ -4086,7 +4106,7 @@ execute-impl-Instance-a-invoke_with_budget-returns known = (rw known.end-self re
               let len4 = w.len-4.ensures.value in
               let len5 = w.len-5.ensures.value in
               let callers-nil : known.run.callers ≡ [] =
-                nil-of-length _ (w.pop-caller.ensures.some w.in-None-pop-3.is) in
+                nil-of-length _ (w.pop-caller.ensures.some w.in-None-pop-2.is) in
               let R = w.split_off-results.result in
               let len-R : length R ≤ 1 =
                 omega only (w.len-else-pop.ensures.value, w.if-len-gt1-else-pop.is) in
@@ -4157,7 +4177,7 @@ execute-impl-Instance-a-invoke_with_budget-returns known = (rw known.end-self re
                     take-results n.frame-stack _ fits ∙ rw res-is at res-bits in
                   final-step fm.is here-is refl stack-src out-is (by-branch (rw d-is at unsigned))
                 | inr (inr (inl w2)) ↦
-                  let popped : (v : ℕ) × (known.run.frame.stack ≡ n.frame-stack ++ [ I32 v ])
+                  let popped : (v : ℕ) × (map value-bits known.run.frame.stack ≡ map value-bits n.frame-stack ++ [ v ])
                       × (n.frame-function ≡ known.run.frame.function)
                       × (n.frame-locals ≡ known.run.frame.locals)
                       × (n.frame-labels ≡ known.run.frame.labels) × ((v ≡ 0) → ⊥) =
@@ -4172,7 +4192,7 @@ execute-impl-Instance-a-invoke_with_budget-returns known = (rw known.end-self re
                   let (v, st0, fn0, loc0, lab0, nz) = popped in
                   let stack-src : reverse (map value-bits known.run.frame.stack)
                       ≡ v ∷ reverse (map value-bits n.frame-stack) =
-                    rw (st0, map-append value-bits n.frame-stack _)
+                    rw st0
                       (reverse-append (map value-bits n.frame-stack) [ v ]) in
                   let (_, _, _, _, _, pairs, _) = matched in
                   let cm = pairwise-at pairs fm.found (callee-code fm.callee) in
@@ -4357,8 +4377,7 @@ execute-impl-Instance-a-invoke_with_budget-returns known = (rw known.end-self re
               let src : reverse (map value-bits known.run.frame.stack)
                   ≡ w.in_ok-right-2.field-0 ∷ w.in_ok-left-2.field-0 ∷ reverse (map value-bits
                       pl.stack) =
-                rw (← st0, stR, map-append value-bits pr.stack _, stL,
-                    map-append value-bits pl.stack _)
+                rw (← st0, stR, stL)
                   (reverse-append (map value-bits pl.stack ++ _) [ _ ]
                     ∙ ap (λ zs. w.in_ok-right-2.field-0 ∷ zs) (reverse-append (map value-bits
                         pl.stack) [ _ ])) in
@@ -4539,8 +4558,7 @@ execute-impl-Instance-a-invoke_with_budget-returns known = (rw known.end-self re
               let src : reverse (map value-bits known.run.frame.stack)
                   ≡ w.in_ok-right-4.field-0 ∷ w.in_ok-left-4.field-0 ∷ reverse (map value-bits
                       pl.stack) =
-                rw (← st0, stR, map-append value-bits pr.stack _, stL,
-                    map-append value-bits pl.stack _)
+                rw (← st0, stR, stL)
                   (reverse-append (map value-bits pl.stack ++ _) [ _ ]
                     ∙ ap (λ zs. w.in_ok-right-4.field-0 ∷ zs) (reverse-append (map value-bits
                         pl.stack) [ _ ])) in
