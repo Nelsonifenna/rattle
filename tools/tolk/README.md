@@ -82,9 +82,17 @@ Replay verifies the saved files and uses the matching local model executable wit
 
 A `test --dev` run stays `unproved` on replay
 
-If the manifest, proof status or completed case counts disagree with the saved evidence, replay exits with `5`
+Replay checks the original result before showing the selected case
 
-Keep `.rattle-tolk/` private because the bundle contains raw transactions and diagnostics
+If `single` passed before `relay-ok` failed, you can replay either case
+
+A missing getter assertion stops the run before the first comparison, so replay reports `GETTER_COVERAGE` with zero completed cases
+
+Changing the bundled model, tool version, source digest or first mismatch gives `BUNDLE_INTEGRITY` and exit `5`
+
+Keep `.rattle-tolk/` private because each run includes model sources, proofs, the adapter, raw transactions and diagnostics
+
+Use the original driver for older bundles that lack these inputs
 
 ## Change an existing project
 

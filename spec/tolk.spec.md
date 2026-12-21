@@ -685,9 +685,23 @@ Store a relative file inventory with byte sizes and SHA-256 digests, the normali
 
 Read the manifest and proof inputs from private copies and keep those copies with the run
 
-Record the manifest digest and the development flag in both the index and the report
+Keep every validated file under `verification/`, including the generated interface, build files, adapter, model bodies, AnTT definitions, proofs and lock
 
-Replay checks the proof status against that flag and recounts transactions and steps for every completed case, including the prefix before a mismatch
+Recompute the model key from the saved lock and the exact input bytes before opening the matching local executable
+
+Record the command, source digest, manifest digest, Node version and development flag in both the index and the report
+
+Check Acton, Tolk, Bazel and the Node major against the saved lock, independently of later edits to the project
+
+Validate all trace structures and getter assertions before comparing the first case
+
+An absent getter assertion leaves coverage empty even when it belongs to a later case
+
+Replay verifies the proof status, command result, stage results, ordered coverage and the first discrepancy against the original evidence before returning the selected case
+
+For a mismatch compare the case, instance, trace index, LT, causal path, message, error and expected and actual values
+
+A completed case before the failure remains available for replay
 
 Reject duplicate paths, absolute paths and paths or symlinks escaping the bundle, keep the index outside its own digest inventory and publish no keys, environment contents, private paths or confidential sources
 

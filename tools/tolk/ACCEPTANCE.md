@@ -50,6 +50,10 @@ From `tools/tolk` run `node tests/compat/settlement.ts` with the [checkout prere
 
 The [controls](tests/compat/settlement.ts) compare independently encoded cells, test duplicate and unrelated replies and replay storage and send errors
 
+The [Register replay checks](tests/compat/register-replay.ts) edit a working model during the build and recover the original key from the saved files
+
+They also reindex one changed file at a time and require exit `5` for a missing proof, a different model body or a contradictory report
+
 The same runner checks the source CLI with the reference compiler and the packaged CLI with its matching compiler and sources
 
 `accounting-summary.json` records the compiler, counts, replay results, detected changes and restorations separately from T01–T20
