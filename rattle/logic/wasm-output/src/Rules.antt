@@ -5,22 +5,25 @@
 -- statement, and one proof that the rule's code does what the statement means.
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
-from RattleDenotation.Context use Context, as_bool, concrete, has_type, have_types
+from RattleDenotation.Context use
+    Context, as_bool, as_pointer, concrete, gives, has_type, have_types
 from RattleDenotation.Denotation use
     Flow, after_block, after_iteration, and_then, exiting, finish_with, normally, or_fault,
-    returned_value, returning, run_body, run_function, run_statement, write
-from RattleDenotation.Expressions use Locals, read, read_as, update
+    returned_value, returning, run_action, run_body, run_function, run_statement, write
+from RattleDenotation.Expressions use Locals, evaluate, read, read_as, scalar_value, update
+from RattleDenotation.Intrinsics use as_word, moved_by
 from RattleDenotation.Operations use Call, Op, call
 from RattleDenotation.Program use Program, enter as enter-callee
-from RattleLanguage.Operators use binary_mode, binary_value
+from RattleIntegers.Integer use pos, ℤ, ◌*ℤ◌
+from RattleLanguage.Operators use binary_mode, binary_value, cast_value
 from RattleLanguage.Options use bind, only_if, traverse
 from RattleLanguage.Syntax use
-    BinaryOp, Body, Function, FunctionId, Local, Operand, Statement, Ty, assign, binary, block,
-    call as invoke, constant, copy, exit, function, i32, int, local_types, loop, operand, return,
-    skip, strict, u32, ◌⨾◌
+    BinaryOp, Body, Function, FunctionId, Local, Operand, Rvalue, Statement, Ty, address_of, assign,
+    binary, block, call as invoke, cast, constant, copy, deref, exit, extract, function, further,
+    i32, int, local_types, loop, operand, return, skip, strict, u32, u8, usize, ◌⨾◌
 from RattleLanguage.Target use Target as Platform
 from RattleLanguage.Types use Concrete
-from RattleLanguage.Value use Value, int
+from RattleLanguage.Value use Value, aggregate, from_values, int, ptr
 from RattleMemory.Memory use Memory
 from RattleTrees.Node use fault, ◌⊕◌
 from RattleTrees.Proofs.Tree use again, bind_assoc, fault-bind, iterate_unfold, pure-bind
@@ -32,16 +35,18 @@ from RattleWasm.Machine use
     block as enter, branch, by-return, else-end, else-taken, end as close, exit as onward, finished,
     frame, halt, if-skipped, loop as begin, next, out, plain, repeat, then-taken, unwind
 from RattleWasm.Module use Module
-from RattleWasm.Numeric use ne64, wrap
+from RattleWasm.Numeric use add32, ne64, wrap
 from RattleWasm.Typing use Context as Typed, Expression
 from RattleWasmOutput.Operators use
-    Checked, Direct, applies, checked-plain, checked-sound, direct-plain, direct-sound, widens
+    Aimed, Checked, Direct, applies, cast-word, checked-plain, checked-sound, direct-plain,
+    direct-sound, moved, moved-word, widens, word-constant
 from RattleWasmOutput.Runs use
     Ends, along, bind-fault-ends, bind-pure-ends, bound, call-ends, fault-ends, pure-ends, step-ends
-from RattleWasmOutput.Words use one-word, word, word-words, words
+from RattleWasmOutput.Words use flat-at, one-word, word, word-words, words
+from native.Bool use eqb
 from native.Decide use ℕ_discrete
 from native.List use drop, get_elem?, length, length-set, set
-from std.Bool use Bool, false, true
+from std.Bool use Bool, cond, false, true
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use inr, ◌⊎◌
 from std.Option use Option, none, some
@@ -92,6 +97,24 @@ pub data Pushes (lay : List ℕ) : Operand → ℕ → List ℕ → List ℕ →
   signed : {bits : ℕ} {bytes rest : List ℕ}
       → Signed32 5 bytes bits rest
       → Pushes lay (constant (int i32) bits) 1 (65 ∷ bytes) rest
+  worded : {bits : ℕ} {bytes rest : List ℕ}
+      → Signed32 5 bytes bits rest
+      → Pushes lay (constant usize bits) 1 (65 ∷ bytes) rest
+
+-- An rvalue that reads no memory and gives one word, and the code that pushes the word.
+pub data Computes (lay : List ℕ) : Rvalue → List ℕ → List ℕ → Type 0 where
+  picks : {l : Local} {variant index : ℕ} {bytes rest : List ℕ}
+      → index < span lay l
+      → Unsigned 5 bytes (slot lay l + index) rest
+      → Computes lay (extract (copy l) variant index) (32 ∷ bytes) rest
+  casts : {from : Ty} {o : Operand} {code rest : List ℕ}
+      → Pushes lay o 1 code rest
+      → Computes lay (cast from (int u32) o) code rest
+  -- The address of a byte some bytes after the one that a pointer has.
+  moves : {l : Local} {o : Operand} {code mid rest : List ℕ}
+      → Pushes lay (copy l) 1 code mid
+      → Pushes lay o 1 mid (106 ∷ rest)
+      → Computes lay (address_of (further (deref (copy l) (int u8)) o)) code rest
 
 -- Where an `exit` goes. Wasm has a label for each `if` too, which MIR doesn't count: `true` is a
 -- block or a loop of the MIR, and `false` is an `if`.
@@ -132,6 +155,15 @@ pub data Emits (linked : FunctionId → ℕ → List ℕ → Type 0) (lay : List
       → slot lay target < count
       → Emits linked lay count scopes more after rest
       → Emits linked lay count scopes (assign target (operand o) ⨾ more) code rest
+  sets :
+      {scopes : List Bool} {rv : Rvalue} {target : Local} {more : Body}
+      {code bytes after rest : List ℕ}
+      → Computes lay rv code (33 ∷ bytes)
+      → Unsigned 5 bytes (slot lay target) after
+      → span lay target ≡ 1
+      → slot lay target < count
+      → Emits linked lay count scopes more after rest
+      → Emits linked lay count scopes (assign target rv ⨾ more) code rest
   computes :
       {scopes : List Bool} {op : BinaryOp} {ty : Ty} {opcode : ℕ} {l r : Operand} {target : Local}
       {more : Body} {code mid bytes after rest : List ℕ}
@@ -467,7 +499,7 @@ mod _ (context : Context) (types : List Ty) where
       → finish_with context types locals target v ≡ pure (normally changed)
   finish-gives target locals changed v wrote = simp wrote
 
-mod _ (context : Context) {m : Module} where
+mod _ (context : Context) (aimed : Aimed context) {m : Module} where
   pushed :
       {lay : List ℕ} {o : Operand} {code rest stack ls : List ℕ} {labels : List Label}
       {cs : List Frame} {st : Store} {r : ℕ} (locals : Locals) (v : Value)
@@ -482,6 +514,10 @@ mod _ (context : Context) {m : Module} where
       let held = one agree _ v has narrow in (held.0, held.1, plain (get-local index held.2))
   pushed locals v agree (literally {bits = bits} value) has = (bits, grind, plain (literal value))
   pushed locals v agree (signed {bits = bits} value) has = (bits, grind, plain (literal value))
+  pushed locals v agree (worded {bits = bits} value) has =
+      let known : scalar_value context (int u32) bits ≡ some v =
+        sym (word-constant context bits aimed) ∙ has in
+      (bits, grind, plain (literal value))
 
   got :
       {code rest ls : List ℕ} {labels : List Label} {cs : List Frame} {st : Store} {r s w : ℕ}
@@ -522,6 +558,158 @@ mod _ (context : Context) {m : Module} where
       ([ bits ], word-words v bits grind, refl, then (plain (literal value)) here)
   pushed-wide stack locals v agree (signed {bits = bits} value) has =
       ([ bits ], word-words v bits grind, refl, then (plain (literal value)) here)
+  pushed-wide stack locals v agree (worded {bits = bits} value) has =
+      let known : scalar_value context (int u32) bits ≡ some v =
+        sym (word-constant context bits aimed) ∙ has in
+      ([ bits ], word-words v bits grind, refl, then (plain (literal value)) here)
+
+abbrev picked : Value → ℕ → ℕ → Option Value
+picked (aggregate _ own fields) variant index =
+    cond (eqb own variant) (get_elem? (from_values fields) index) none
+picked _ _ _ = none
+
+given : (x : Option Value) → run_action (bind x gives) ≡ or_fault x
+given none = refl
+given (some v) = refl
+
+chosen : (b : Bool) (x : Option Value) (v : Value) → cond b x none ≡ some v → x ≡ some v
+chosen true x v is = is
+chosen false x v is = absurd (cc is)
+
+choice : (b : Bool) (x : Option Value)
+    → run_action (cond b (bind x gives) none) ≡ or_fault (cond b x none)
+choice true x = given x
+choice false x = refl
+
+extracted : (x : Option Value) (variant index : ℕ)
+    → run_action (
+        bind x (elim [
+          | aggregate _ own fields ↦
+              cond (eqb own variant) (bind (get_elem? (from_values fields) index) gives) none
+          | _ ↦ none
+        ]))
+      ≡ or_fault (bind x λ v. picked v variant index)
+extracted none variant index = refl
+extracted (some (aggregate c own fields)) variant index =
+    choice (eqb own variant) (get_elem? (from_values fields) index)
+extracted (some _) variant index = refl
+
+mod _ (context : Context) (types : List Ty) where
+  -- A statement that assigns such an rvalue builds no table, and its rvalue is not a `fetch`.
+  unfolds :
+      {lay : List ℕ} {rv : Rvalue} {code rest : List ℕ} (target : Local) (more : Body)
+      (locals : Locals)
+      → Computes lay rv code rest
+      → run_body context types (assign target rv ⨾ more) locals ≡ (
+          run_action (evaluate context locals rv)
+          >>= finish_with context types locals target
+          >>= and_then (run_body context types more))
+  unfolds target more locals (picks inside index) = refl
+  unfolds target more locals (casts push) = refl
+  unfolds target more locals (moves first second) = refl
+
+mod _ (context : Context) (aimed : Aimed context) {m : Module} where
+  computed :
+      {lay : List ℕ} {rv : Rvalue} {code rest stack ls : List ℕ} {labels : List Label}
+      {cs : List Frame} {st : Store} {r : ℕ} (locals : Locals)
+      → Agree lay locals ls
+      → Computes lay rv code rest
+      → (result : Option Value) × (run_action (evaluate context locals rv) ≡ or_fault result)
+        × ((v : Value)
+            → result ≡ some v
+            → (n : ℕ) × (word v ≡ some n)
+              × Reaches m
+                  (active (frame r code stack ls labels) cs st)
+                  (active (frame r rest (n ∷ stack) ls labels) cs st))
+  computed {lay = lay} {stack = stack} {ls = ls} {labels = labels} {cs = cs} {st = st} {r = r}
+        locals agree
+        (picks {l = l} {variant = variant} {index = index} {bytes = bytes} {rest = rest} inside
+          number) =
+      (bind (locals l) λ a. picked a variant index, extracted (locals l) variant index,
+        λ v is. go v (locals l) refl is)
+    where
+      go : (v : Value) (x : Option Value)
+          → locals l ≡ x
+          → bind x (λ a. picked a variant index) ≡ some v
+          → (n : ℕ) × (word v ≡ some n)
+            × Reaches m
+                (active (frame r (32 ∷ bytes) stack ls labels) cs st)
+                (active (frame r rest (n ∷ stack) ls labels) cs st)
+      go v none e is = absurd (cc is)
+      go v (some (aggregate c own fields)) e is =
+          let held = agree l (aggregate c own fields) e in
+          let found =
+            flat-at fields held.0 index v held.1
+              (chosen (eqb own variant) (get_elem? (from_values fields) index) v is) in
+          (found.0, found.1,
+            then (plain (get-local number (held.3 index (omega (inside, held.2)) ∙ found.2))) here)
+      go v (some _) e is = absurd (cc is)
+  computed {stack = stack} {ls = ls} {labels = labels} {cs = cs} {st = st} {r = r} locals agree
+        (casts {from = from} {o = o} {code = code} {rest = rest} push) =
+      (bind (read_as context locals from o) (cast_value (int u32)),
+        given (bind (read_as context locals from o) (cast_value (int u32))),
+        λ v is. go v (read_as context locals from o) refl is)
+    where
+      go : (v : Value) (x : Option Value)
+          → read_as context locals from o ≡ x
+          → bind x (cast_value (int u32)) ≡ some v
+          → (n : ℕ) × (word v ≡ some n)
+            × Reaches m
+                (active (frame r code stack ls labels) cs st)
+                (active (frame r rest (n ∷ stack) ls labels) cs st)
+      go v none e is = absurd (cc is)
+      go v (some a) e is =
+          let step = pushed context aimed {st = st} {r = r} locals a agree push grind in
+          (step.0, cast-word a v step.0 is step.1, then step.2 here)
+  computed {stack = stack} {ls = ls} {labels = labels} {cs = cs} {st = st} {r = r} locals agree
+        (moves {l = l} {o = o} {code = code} {rest = rest} push-start push-index) =
+      (bind (bind (read context locals o) (as_word context)) λ count.
+          bind (bind (locals l) as_pointer)
+            λ pointer. some (ptr (moved_by context pointer (count *ℤ pos 1))),
+        moved context aimed (bind (read context locals o) (as_word context))
+          (bind (locals l) as_pointer),
+        λ v is. go v (read context locals o) refl is)
+    where
+      Goal : Value → Type 0
+      Goal v =
+          (n : ℕ) × (word v ≡ some n)
+          × Reaches m (active (frame r code stack ls labels) cs st)
+              (active (frame r rest (n ∷ stack) ls labels) cs st)
+
+      second : (v w : Value)
+          → read context locals o ≡ some w
+          → (z : Option ℤ) → as_word context w ≡ z
+          → (y : Option Value) → locals l ≡ y
+          → bind z (λ count.
+            bind
+              (bind y as_pointer)
+              λ pointer. some (ptr (moved_by context pointer (count *ℤ pos 1))))
+            ≡ some v
+          → Goal v
+      second v w e none c y d is = absurd (cc is)
+      second v w e (some count) c none d is = absurd (cc is)
+      second v w e (some count) c (some (ptr pointer)) d is =
+          let same : ptr (moved_by context pointer (count *ℤ pos 1)) ≡ v = cc is in
+          let left =
+            pushed context aimed {st = st} {r = r} locals (ptr pointer) agree push-start d in
+          let right =
+            pushed context aimed {stack = left.0 ∷ stack} {st = st} {r = r} locals w agree
+              push-index e in
+          ((left.0 + right.0) % 2 ^ 32,
+            rw (← same) (moved-word context aimed pointer w count left.0 right.0 left.1 right.1 c),
+            then left.2 (then right.2 (then (plain (binary-step add32 refl)) here)))
+      second v w e (some count) c (some _) d is = absurd (cc is)
+
+      go : (v : Value) (x : Option Value)
+          → read context locals o ≡ x
+          → bind (bind x (as_word context)) (λ count.
+            bind
+              (bind (locals l) as_pointer)
+              λ pointer. some (ptr (moved_by context pointer (count *ℤ pos 1))))
+            ≡ some v
+          → Goal v
+      go v none e is = absurd (cc is)
+      go v (some w) e is = second v w e (as_word context w) refl (locals l) refl is
 
 -- The arguments of a call, how many words each takes, and the words that stand for them all.
 pub data Passed : List Value → List ℕ → List ℕ → Type 0 where
@@ -551,7 +739,7 @@ mod _ (program : Program) (platform : Platform) (linked : FunctionId → ℕ →
         × Reaches m (active (frame r (16 ∷ bytes) (pile words stack) ls labels) cs st)
             (active (frame r rest (n ∷ stack) ls labels) cs st)
 
-mod _ (context : Context) {m : Module} where
+mod _ (context : Context) (aimed : Aimed context) {m : Module} where
   pushed-all :
       {lay : List ℕ} {arguments : List Operand} {sizes code rest stack ls : List ℕ}
       {labels : List Label} {cs : List Frame} {st : Store} {r : ℕ} (locals : Locals)
@@ -609,7 +797,8 @@ mod _ (context : Context) {m : Module} where
               e has in
           let same : v ∷ vs ≡ values =
             cc (subst (λ x. bind x (λ more. some (v ∷ more)) ≡ some values) d first) in
-          let step = pushed-wide context {m = m} {st = st} {r = r} stack locals v agree push e in
+          let step =
+            pushed-wide context aimed {m = m} {st = st} {r = r} stack locals v agree push e in
           let tail = again step.0 vs d in
           (step.0 ++ tail.0,
             subst (λ x. Passed x (size ∷ sizes) (step.0 ++ tail.0)) same
@@ -633,8 +822,8 @@ goes-home :
 goes-home st [] = out by-return
 goes-home st (frame r code stack ls labels ∷ cs) = hand-back by-return
 
-mod _ (program : Program) (platform : Platform) (context : Context) (types : List Ty) (count : ℕ)
-    (lay : List ℕ) {m : Module} {st : Store} {cs : List Frame}
+mod _ (program : Program) (platform : Platform) (context : Context) (aimed : Aimed context)
+    (types : List Ty) (count : ℕ) (lay : List ℕ) {m : Module} {st : Store} {cs : List Frame}
     (linked : FunctionId → ℕ → List ℕ → Type 0) (limit : ℕ)
     (called : Called program platform linked {m = m} {st = st} limit) where
   -- The start of a statement: nothing is on the stack.
@@ -841,6 +1030,91 @@ mod _ (program : Program) (platform : Platform) (context : Context) (types : Lis
   hop (onward keep tail height) number at = branch number at
   hop (repeat body height) number at = back number at
 
+  -- A word on the stack that stands for a value, stored in the target's Wasm local.
+  settle :
+      {scopes : List Bool} {labels : List Label} {target : Local} {more : Body}
+      {code tb tail rest : List ℕ} {mid mem' : Memory} (flow : Flow) (locals : Locals) (ls : List ℕ)
+      (v : Value) (n k : ℕ)
+      → Unsigned 5 tb (slot lay target) tail
+      → span lay target ≡ 1
+      → slot lay target < count
+      → length ls ≡ count
+      → Agree lay locals ls
+      → word v ≡ some n
+      → Reaches m (At code ls labels) (active (frame 1 (33 ∷ tb) [ n ] ls labels) cs st)
+      → k ≤ limit
+      → Ends program platform k mid
+          (finish_with context types locals target v >>= and_then (run_body context types more))
+          mem' flow
+      → Next scopes labels more tail rest flow
+      → Outcome (At code ls labels) scopes labels rest flow
+  settle {scopes = scopes} {labels = labels} {target = target} {more = more} {code = code}
+        {rest = rest} flow locals ls v n k place narrow inside fits agree is reach small ends
+        onward-to =
+      go (write context types locals target v) refl
+    where
+      go : (result : Option Locals)
+          → write context types locals target v ≡ result
+          → Outcome (At code ls labels) scopes labels rest flow
+      go none d = absurd (
+          bind-fault-ends (and_then (run_body context types more))
+            (finish-refused context types target locals v d) ends)
+      go (some changed) d =
+          let within : slot lay target < length ls = omega (fits, inside) in
+          let ran : Ends program platform k _ (run_body context types more changed) _ flow =
+            bind-pure-ends (and_then (run_body context types more))
+              (finish-gives context types target locals changed v d) ends in
+          let agreed : Agree lay changed (set ls (slot lay target) n) =
+            rw (written context types locals changed v d)
+              (kept target n v agree is within narrow) in
+          after (join reach (then (plain (set-local place within)) here)) flow (
+            onward-to k _ _ changed (set ls (slot lay target) n) small
+              (length-set ls (slot lay target) n ∙ fits) agreed ran)
+
+  set-case :
+      {scopes : List Bool} {labels : List Label} {rv : Rvalue} {target : Local} {more : Body}
+      {code bytes tail rest : List ℕ} (flow : Flow)
+      → Computes lay rv code (33 ∷ bytes)
+      → Unsigned 5 bytes (slot lay target) tail
+      → span lay target ≡ 1
+      → slot lay target < count
+      → Next scopes labels more tail rest flow
+      → Next scopes labels (assign target rv ⨾ more) code rest flow
+  set-case {scopes = scopes} {labels = labels} {rv = rv} {target = target} {more = more}
+        {code = code} {bytes = bytes} {rest = rest} flow compute place narrow inside onward-to j mem
+        mem' locals ls under fits agree ends =
+      let known =
+        computed context aimed {m = m} {stack = []} {st = st} {r = 1} locals agree compute in
+      go known.0 known.1 known.2
+    where
+      go : (result : Option Value)
+          → run_action (evaluate context locals rv) ≡ or_fault result
+          → ((v : Value)
+              → result ≡ some v
+              → (n : ℕ) × (word v ≡ some n)
+                × Reaches m
+                    (At code ls labels)
+                    (active (frame 1 (33 ∷ bytes) [ n ] ls labels) cs st))
+          → Outcome (At code ls labels) scopes labels rest flow
+      go none tree push = absurd (
+          bind-fault-ends (and_then (run_body context types more))
+            (ap (λ x. x >>= finish_with context types locals target) tree ∙ fault-bind _)
+            (along (unfolds context types target more locals compute) ends))
+      go (some v) tree push =
+          let step = push v refl in
+          settle flow locals ls v step.0 j place narrow inside fits agree step.1 step.2 under
+            (along
+              (ap
+                  (λ x.
+                    x
+                    >>= finish_with context types locals target
+                    >>= and_then (run_body context types more))
+                  tree
+                ∙ ap (λ x. x >>= and_then (run_body context types more))
+                    (pure-bind v (finish_with context types locals target)))
+              (along (unfolds context types target more locals compute) ends))
+            onward-to
+
   cond-case :
       {c : Typed} {ls' : _} {scopes : List Bool} {labels : List Label} {o : Operand}
       {on_true on_false more : Body} {code first second tail rest : List ℕ} (flow : Flow)
@@ -873,7 +1147,7 @@ mod _ (program : Program) (platform : Platform) (context : Context) (types : Lis
           let split =
             bound (run_body context types on_true locals) (and_then (run_body context types more))
               flow whole in
-          let step = pushed context {st = st} {r = 1} locals w agree push e in
+          let step = pushed context aimed {st = st} {r = 1} locals w agree push e in
           let positive : 0 < step.0 = grind in
           seq more split.2 split.0 flow (omega (under, split.3))
             (after
@@ -891,7 +1165,7 @@ mod _ (program : Program) (platform : Platform) (context : Context) (types : Lis
           let split =
             bound (run_body context types on_false locals) (and_then (run_body context types more))
               flow whole in
-          let step = pushed context {st = st} {r = 1} locals w agree push e in
+          let step = pushed context aimed {st = st} {r = 1} locals w agree push e in
           let nothing : step.0 ≡ 0 = grind in
           let tested =
             subst
@@ -998,12 +1272,13 @@ mod _ (program : Program) (platform : Platform) (context : Context) (types : Lis
             ends)
       fourth a b v (some changed) e f g d =
           let typed = read-typed context types ty l locals a e in
-          let left = pushed context {st = st} {r = 1} locals a agree push-left typed.0 in
+          let left = pushed context aimed {st = st} {r = 1} locals a agree push-left typed.0 in
           let right =
-            pushed context {stack = [ left.0 ]} {st = st} {r = 1} locals b agree push-right f in
+            pushed context aimed {stack = [ left.0 ]} {st = st} {r = 1} locals b agree push-right
+              f in
           let result =
-            direct-sound {rest = 33 ∷ bytes} {s = []} {ls = ls} context a b v left.0 right.0 direct
-              typed.1 g left.1 right.1 in
+            direct-sound {rest = 33 ∷ bytes} {s = []} {ls = ls} context a b v left.0 right.0 aimed
+              direct typed.1 g left.1 right.1 in
           let within : slot lay target < length ls = omega (fits, inside) in
           let ran : Ends program platform j _ (run_body context types more changed) _ flow =
             bind-pure-ends (and_then (run_body context types more))
@@ -1084,11 +1359,12 @@ mod _ (program : Program) (platform : Platform) (context : Context) (types : Lis
             ends)
       fourth a b v (some changed) e g h d =
           let known = read-typed context types ty l locals a e in
-          let left = pushed context {st = st} {r = 1} locals a agree push-left known.0 in
+          let left = pushed context aimed {st = st} {r = 1} locals a agree push-left known.0 in
           let right =
-            pushed context {stack = [ wide left.0 ]} {st = st} {r = 1} locals b agree push-right
-              g in
-          let sound = checked-sound context a b v left.0 right.0 checked known.1 h left.1 right.1 in
+            pushed context aimed {stack = [ wide left.0 ]} {st = st} {r = 1} locals b agree
+              push-right g in
+          let sound =
+            checked-sound context a b v left.0 right.0 aimed checked known.1 h left.1 right.1 in
           let sum : ℕ = f (wide left.0) (wide right.0) in
           let room : scratch < length ls = omega (fits, spare) in
           let within : slot lay target < length (set ls scratch sum) =
@@ -1178,7 +1454,7 @@ mod _ (program : Program) (platform : Platform) (context : Context) (types : Lis
           let ended : Ends program platform j _ (pure (returning w)) _ flow =
             bind-pure-ends (and_then (run_body context types more))
               (return-gives context types o locals w e) ends in
-          let step = pushed context {st = st} {r = 1} locals w agree push e in
+          let step = pushed context aimed {st = st} {r = 1} locals w agree push e in
           subst (λ f. Outcome (At code ls labels) scopes labels rest f) (pure-ends ended).0
             (step.0, step.1, then step.2 (then (goes-home st cs) here))
   simulates {scopes = scopes} {rest = rest}
@@ -1205,7 +1481,7 @@ mod _ (program : Program) (platform : Platform) (context : Context) (types : Lis
           bind-fault-ends (and_then (run_body context types more))
             (assign-refused context types o target locals w e d) ends)
       stored onward-to w (some changed) e d =
-          let step = pushed context {st = st} {r = 1} locals w agree push e in
+          let step = pushed context aimed {st = st} {r = 1} locals w agree push e in
           let within : slot lay target < length ls = omega (fits, inside) in
           let ran : Ends program platform j _ (run_body context types more changed) _ flow =
             bind-pure-ends (and_then (run_body context types more))
@@ -1232,31 +1508,6 @@ mod _ (program : Program) (platform : Platform) (context : Context) (types : Lis
       go (simulates emitted labels level flow) (traverse (read context locals) arguments) refl
         (bind (get_elem? types target) (concrete context)) refl
     where
-      stored :
-          Next scopes labels more tail rest flow
-          → (v : Value) (n k : ℕ) (mid : Memory) → word v ≡ some n
-          → Reaches m (At code ls labels) (active (frame 1 (33 ∷ tb) [ n ] ls labels) cs st)
-          → k ≤ limit
-          → Ends program platform k mid
-              (finish_with context types locals target v >>= and_then (run_body context types more))
-              mem' flow
-          → (result : Option Locals) → write context types locals target v ≡ result
-          → Outcome (At code ls labels) scopes labels rest flow
-      stored onward-to v n k mid is reach small rest-ends none d = absurd (
-          bind-fault-ends (and_then (run_body context types more))
-            (finish-refused context types target locals v d) rest-ends)
-      stored onward-to v n k mid is reach small rest-ends (some changed) d =
-          let within : slot lay target < length ls = omega (fits, inside) in
-          let ran : Ends program platform k _ (run_body context types more changed) _ flow =
-            bind-pure-ends (and_then (run_body context types more))
-              (finish-gives context types target locals changed v d) rest-ends in
-          let agreed : Agree lay changed (set ls (slot lay target) n) =
-            rw (written context types locals changed v d)
-              (kept target n v agree is within narrow) in
-          after (join reach (then (plain (set-local place within)) here)) flow (
-            onward-to k _ _ changed (set ls (slot lay target) n) small
-              (length-set ls (slot lay target) n ∙ fits) agreed ran)
-
       go :
           Next scopes labels more tail rest flow
           → (values : Option (List Value)) → traverse (read context locals) arguments ≡ values
@@ -1284,12 +1535,16 @@ mod _ (program : Program) (platform : Platform) (context : Context) (types : Lis
                 >>= and_then (run_body context types more))
               whole in
           let passed =
-            pushed-all context {stack = []} {st = st} {r = 1} locals values agree pushes e in
+            pushed-all context aimed {stack = []} {st = st} {r = 1} locals values agree pushes e in
           let landed =
             called id index _ link parts.1 (omega (under, parts.3)) values passed.0 result _ _
               parts.0 passed.1 parts.5 1 ib (33 ∷ tb) [] ls labels cs number in
-          stored onward-to parts.0 landed.0 parts.2 parts.4 landed.1 (join passed.2 landed.2)
-            (omega (under, parts.3)) parts.6 (write context types locals target parts.0) refl
+          settle flow locals ls parts.0 landed.0 parts.2 place narrow inside fits agree landed.1
+            (join passed.2 landed.2) (omega (under, parts.3)) parts.6 onward-to
+  simulates (sets compute place narrow inside emitted) labels level flow j mem mem' locals ls under
+        fits agree ends =
+      set-case flow compute place narrow inside (simulates emitted labels level flow) j mem mem'
+        locals ls under fits agree ends
   simulates (computes direct push-left push-right index narrow inside emitted) labels level flow j
         mem mem' locals ls under fits agree ends =
       binary-case flow direct push-left push-right index narrow inside
@@ -1337,7 +1592,8 @@ Lands m st code ls v =
     (n : ℕ) × (word v ≡ some n)
     × Reaches m (active (frame 1 code [] ls []) [] st) (finished [ n ] st)
 
-mod _ (program : Program) (platform : Platform) (context : Context) {m : Module} {st : Store} where
+mod _ (program : Program) (platform : Platform) (context : Context) (aimed : Aimed context)
+    {m : Module} {st : Store} where
   -- A function's code, started with its arguments in its locals, returns what its MIR returns.
   pub function-returns :
       {code rest ls : List ℕ} {n : ℕ} {mem mem' : Memory} {cs : List Frame} {lay : List ℕ}
@@ -1375,7 +1631,7 @@ mod _ (program : Program) (platform : Platform) (context : Context) {m : Module}
               (bind-pure-ends _ enters ends) in
           let same : split.0 ≡ returning v =
             returned program platform context f.result split.0 v split.6 in
-          simulates program platform context (local_types f) (length ls) _ linked limit called
+          simulates program platform context aimed (local_types f) (length ls) _ linked limit called
             emitted [] refl (returning v) split.1 _ _ (get_elem? arguments) ls
             (omega (small, split.3)) refl agree
             (subst

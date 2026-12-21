@@ -4,18 +4,38 @@
 -- MIR operators that one Wasm instruction computes.
 
 from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌, ◌-◌, ◌^◌
-from RattleDenotation.Context use Context, has_type
-from RattleLanguage.Operators use binary_mode, binary_value
-from RattleLanguage.Syntax use BinaryOp, Ty, add, gt, i32, int, lt, strict, sub, u32
-from RattleLanguage.Value use Value
+from RattleDenotation.Context use Context, concrete, gives, has_type, with_layout
+from RattleDenotation.Denotation use or_fault, run_action
+from RattleDenotation.Expressions use scalar_value
+from RattleDenotation.Intrinsics use as_word, moved_by
+from RattleIntegers.Integer use pos, ℤ, ◌*ℤ◌
+from RattleLanguage.Operators use binary_mode, binary_value, cast_value
+from RattleLanguage.Options use bind
+from RattleLanguage.Syntax use BinaryOp, Ty, add, gt, i32, int, lt, strict, sub, u32, u8, usize
+from RattleLanguage.Target use wasm_js
+from RattleLanguage.Value use Pointer, Value, ptr
 from RattleWasm.Execution use Transition, binary-step, running, unary-step
-from RattleWasm.Numeric use add64, extend-s, extend-u, gtu32, lts32, sub64
+from RattleWasm.Numeric use add64, extend-s, extend-u, gtu32, lt32, lts32, sub64
 from RattleWasmOutput.Words use word
 from native.Bool use ltb
 from std.Bool use cond, true
 from std.List use List, ◌∷◌
-from std.Option use some
-from std.Path use refl, ◌≡◌
+from std.Option use Option, none, some
+from std.Path use refl, sym, ◌∙◌, ◌≡◌
+
+-- The program is compiled for `wasm-js`, so a `usize` is a `u32`.
+abbrev pub Aimed : Context → Type 0
+Aimed context = context.declarations.target ≡ wasm_js
+
+pub word-typed : (context : Context) (a : Value)
+    → Aimed context
+    → has_type context a usize ≡ has_type context a (int u32)
+word-typed context a aimed = rw aimed refl
+
+pub word-constant : (context : Context) (bits : ℕ)
+    → Aimed context
+    → scalar_value context usize bits ≡ scalar_value context (int u32) bits
+word-constant context bits aimed = rw aimed refl
 
 abbrev bit : Value → ℕ
 bit (Value.bool true) = 1
@@ -25,15 +45,20 @@ bit _ = 0
 pub data Direct : BinaryOp → Ty → ℕ → Type 0 where
   less-signed : Direct lt (int i32) 72
   more-unsigned : Direct gt (int u32) 75
+  more-word : Direct gt usize 75
+  less-word : Direct lt usize 73
 
 pub direct-plain :
     {op : BinaryOp} {ty : Ty} {opcode : ℕ} → Direct op ty opcode → binary_mode op ≡ strict
 direct-plain less-signed = refl
 direct-plain more-unsigned = refl
+direct-plain more-word = refl
+direct-plain less-word = refl
 
 pub direct-sound :
     {op : BinaryOp} {ty : Ty} {opcode : ℕ} {rest s ls : List ℕ} (context : Context) (a b v : Value)
     (x y : ℕ)
+    → Aimed context
     → Direct op ty opcode
     → has_type context a ty ≡ true
     → binary_value op a b ≡ some v
@@ -41,10 +66,16 @@ pub direct-sound :
     → word b ≡ some y
     → (z : ℕ) × (word v ≡ some z)
       × Transition (running (opcode ∷ rest) (y ∷ x ∷ s) ls) (running rest (z ∷ s) ls)
-direct-sound context a b v x y less-signed typed computed left right =
+direct-sound context a b v x y aimed less-signed typed computed left right =
     (bit v, grind, binary-step lts32 grind)
-direct-sound context a b v x y more-unsigned typed computed left right =
+direct-sound context a b v x y aimed more-unsigned typed computed left right =
     (bit v, grind, binary-step gtu32 grind)
+direct-sound context a b v x y aimed more-word typed computed left right =
+    let known : has_type context a (int u32) ≡ true = sym (word-typed context a aimed) ∙ typed in
+    (bit v, grind, binary-step gtu32 grind)
+direct-sound context a b v x y aimed less-word typed computed left right =
+    let known : has_type context a (int u32) ≡ true = sym (word-typed context a aimed) ∙ typed in
+    (bit v, grind, binary-step lt32 grind)
 
 -- A MIR operator that faults on overflow: the code widens both operands to 64 bits, applies
 -- `opcode`, and traps unless the result survives narrowing. `extend` is the widening opcode and
@@ -67,6 +98,8 @@ pub data Checked : BinaryOp → Ty → (opcode extend : ℕ) → (ℕ → ℕ) �
   added-unsigned : Checked (add strict) (int u32) 124 173 (λ n. n) λ a b. (a + b) % 2 ^ 64
   subtracted-unsigned :
       Checked (sub strict) (int u32) 125 173 (λ n. n) λ a b. (2 ^ 64 + a - b) % 2 ^ 64
+  added-word : Checked (add strict) usize 124 173 (λ n. n) λ a b. (a + b) % 2 ^ 64
+  subtracted-word : Checked (sub strict) usize 125 173 (λ n. n) λ a b. (2 ^ 64 + a - b) % 2 ^ 64
 
 pub checked-plain : {op : BinaryOp} {ty : Ty} {opcode extend : ℕ} {wide : ℕ → ℕ} {f : ℕ → ℕ → ℕ}
     → Checked op ty opcode extend wide f
@@ -75,6 +108,8 @@ checked-plain added-signed = refl
 checked-plain subtracted-signed = refl
 checked-plain added-unsigned = refl
 checked-plain subtracted-unsigned = refl
+checked-plain added-word = refl
+checked-plain subtracted-word = refl
 
 pub widens :
     {op : BinaryOp} {ty : Ty} {opcode extend : ℕ} {wide : ℕ → ℕ} {f : ℕ → ℕ → ℕ}
@@ -85,6 +120,8 @@ widens added-signed = unary-step extend-s
 widens subtracted-signed = unary-step extend-s
 widens added-unsigned = unary-step extend-u
 widens subtracted-unsigned = unary-step extend-u
+widens added-word = unary-step extend-u
+widens subtracted-word = unary-step extend-u
 
 pub applies :
     {op : BinaryOp} {ty : Ty} {opcode extend : ℕ} {wide : ℕ → ℕ} {f : ℕ → ℕ → ℕ}
@@ -95,11 +132,14 @@ applies added-signed = binary-step add64 refl
 applies subtracted-signed = binary-step sub64 refl
 applies added-unsigned = binary-step add64 refl
 applies subtracted-unsigned = binary-step sub64 refl
+applies added-word = binary-step add64 refl
+applies subtracted-word = binary-step sub64 refl
 
 -- A result that MIR defines is the narrowed wide result, which narrowing leaves intact.
 pub checked-sound :
     {op : BinaryOp} {ty : Ty} {opcode extend : ℕ} {wide : ℕ → ℕ} {f : ℕ → ℕ → ℕ} (context : Context)
     (a b v : Value) (x y : ℕ)
+    → Aimed context
     → Checked op ty opcode extend wide f
     → has_type context a ty ≡ true
     → binary_value op a b ≡ some v
@@ -107,7 +147,40 @@ pub checked-sound :
     → word b ≡ some y
     → (word v ≡ some (f (wide x) (wide y) % 2 ^ 32))
       × (wide (f (wide x) (wide y) % 2 ^ 32) ≡ f (wide x) (wide y))
-checked-sound context a b v x y added-signed typed computed left right = (grind, grind)
-checked-sound context a b v x y subtracted-signed typed computed left right = (grind, grind)
-checked-sound context a b v x y added-unsigned typed computed left right = (grind, grind)
-checked-sound context a b v x y subtracted-unsigned typed computed left right = (grind, grind)
+checked-sound context a b v x y aimed added-signed typed computed left right = (grind, grind)
+checked-sound context a b v x y aimed subtracted-signed typed computed left right = (grind, grind)
+checked-sound context a b v x y aimed added-unsigned typed computed left right = (grind, grind)
+checked-sound context a b v x y aimed subtracted-unsigned typed computed left right = (grind, grind)
+checked-sound context a b v x y aimed added-word typed computed left right =
+    let known : has_type context a (int u32) ≡ true = sym (word-typed context a aimed) ∙ typed in
+    (grind, grind)
+checked-sound context a b v x y aimed subtracted-word typed computed left right =
+    let known : has_type context a (int u32) ≡ true = sym (word-typed context a aimed) ∙ typed in
+    (grind, grind)
+
+-- A cast to `u32` that loses nothing keeps the word.
+pub cast-word :
+    (a v : Value) (n : ℕ) → cast_value (int u32) a ≡ some v → word a ≡ some n → word v ≡ some n
+cast-word a v n cast is = grind
+
+-- The pointer that is some bytes further on.
+pub moved : (context : Context)
+    → Aimed context
+    → (x : Option ℤ) (y : Option Pointer)
+    → run_action (
+        bind x λ count. bind y λ pointer. bind (concrete context (int u8)) λ ty.
+          with_layout context ty
+            λ layout. gives (ptr (moved_by context pointer (count *ℤ pos layout.size))))
+      ≡ or_fault
+          (bind x λ count. bind y λ pointer. some (ptr (moved_by context pointer (count *ℤ pos 1))))
+moved context aimed none y = refl
+moved context aimed (some count) none = refl
+moved context aimed (some count) (some pointer) = rw aimed refl
+
+pub moved-word : (context : Context)
+    → Aimed context
+    → (pointer : Pointer) (index : Value) (count : ℤ) (a i : ℕ) → word (ptr pointer) ≡ some a
+    → word index ≡ some i
+    → as_word context index ≡ some count
+    → word (ptr (moved_by context pointer (count *ℤ pos 1))) ≡ some ((a + i) % 2 ^ 32)
+moved-word context aimed pointer index count a i first second is = grind

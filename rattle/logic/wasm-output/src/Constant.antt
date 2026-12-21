@@ -24,6 +24,7 @@ from RattleWasm.Module use
     function-type, index, item, section, value-type, vector
 from RattleWasm.Numeric use Scalar
 from RattleWasm.Typing use Signature, i32, i64
+from RattleWasmOutput.Operators use Aimed
 from RattleWasmOutput.Rules use
     Emits, assigns, copied, counted, function-lands, no-gets, one-get, returns, signed
 from RattleWasmOutput.Runs use Ends, ends-pure
@@ -109,6 +110,7 @@ abbrev pub Refines : List ℕ → ℕ → ℕ → Type 1
 Refines bytes name value =
     (program : Program) (platform : Platform) (context : Context) (v : Value) (steps : ℕ)
     (mem mem' : Memory)
+    → Aimed context
     → Ends program platform steps mem (run_function context (constant-function value) []) mem' v
     → Decodes bytes (constant-module name value)
       × ((n budget : ℕ) × (word v ≡ some n)
@@ -116,9 +118,9 @@ Refines bytes name value =
 
 pub refines :
     (name value : ℕ) → name < 128 → value < 64 → Refines (constant-export name value) name value
-refines name value short small program platform context v steps mem mem' run =
+refines name value short small program platform context v steps mem mem' aimed run =
     let lands =
-      function-lands program platform context {m = constant-module name value} {st = empty}
+      function-lands program platform context aimed {m = constant-module name value} {st = empty}
         {ls = zeros declared-locals} (constant-function value) [] v (λ _ _ _. ⊥)
         (λ limit id index sizes link. absurd link) (emitted value small)
         (λ l w found. absurd (cc found)) run in
@@ -191,7 +193,7 @@ answers =
     let run : run_function plain (constant-function 42) [] ≡ pure (Value.int int32 (pos 42)) =
       simp pure-bind in
     let checked =
-      refines 120 42 omega omega standalone wasm_js plain (Value.int int32 (pos 42)) 0 [] [] (
+      refines 120 42 omega omega standalone wasm_js plain (Value.int int32 (pos 42)) 0 [] [] refl (
         subst (λ t. Ends standalone wasm_js 0 [] t [] (Value.int int32 (pos 42))) (sym run)
           (ends-pure _)) in
     let inner = checked.1 in

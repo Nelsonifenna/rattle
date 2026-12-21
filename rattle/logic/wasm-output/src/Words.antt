@@ -1,16 +1,17 @@
 -- Copyright 2026 Anthropic PBC
 -- SPDX-License-Identifier: Apache-2.0
 
-from Prim.Native.Nat use suc, ℕ, ◌-◌, ◌^◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌-◌, ◌^◌
 from RattleIntegers.Integer use negsuc, pos
 from RattleLanguage.Options use bind, only_if
 from RattleLanguage.Syntax use i32, u32, u8
-from RattleLanguage.Value use Value, Values, aggregate, int, next_value, no_values, ptr
+from RattleLanguage.Value use Value, Values, aggregate, from_values, int, next_value, no_values, ptr
 from native.Bool use ltb
+from native.List use get_elem?
 from std.Bool use false, true
-from std.List use List, [], ◌++◌, ◌∷◌
+from std.List use List, [], ◌∷◌
 from std.Option use Option, none, some
-from std.Path use ap, refl, subst, ◌∙◌, ◌≡◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 -- The Wasm word of a value that takes one. A number outside its type has none, and a pointer's
 -- word is its address, without its provenance.
@@ -24,16 +25,20 @@ scalar (int i32 (negsuc n)) = only_if (ltb n (2 ^ 31)) (2 ^ 32 - suc n)
 scalar (ptr pointer) = only_if (ltb pointer.address (2 ^ 32)) pointer.address
 scalar _ = none
 
--- The Wasm words that hold a MIR value: a struct's are those of its fields in order.
-abbrev mutual
-  pub words : Value → Option (List ℕ)
-  words (aggregate _ _ fields) = all-words fields
-  words v = bind (scalar v) λ n. some [ n ]
+-- ponytail: a struct's fields each take one word, which covers a slice; a struct inside a struct
+-- has no words. Give `Agree` the shape of each local when a rule needs nested fields.
+abbrev pub flat : Values → Option (List ℕ)
+flat no_values = some []
+flat (next_value first rest) = bind (scalar first) λ n. bind (flat rest) λ ns. some (n ∷ ns)
 
-  pub all-words : Values → Option (List ℕ)
-  all-words no_values = some []
-  all-words (next_value first rest) =
-      bind (words first) λ a. bind (all-words rest) λ b. some (a ++ b)
+abbrev pick : Option ℕ → Value → Option (List ℕ)
+pick (some n) v = some [ n ]
+pick none (aggregate _ _ fields) = flat fields
+pick none v = none
+
+-- The Wasm words that hold a MIR value: a struct's are those of its fields in order.
+abbrev pub words : Value → Option (List ℕ)
+words v = pick (scalar v) v
 
 abbrev single : List ℕ → Option ℕ
 single [ n ] = some n
@@ -56,3 +61,40 @@ word-words v n is = go (words v) refl
         let same : x ≡ n = cc (subst (λ x. bind x single ≡ some n) e is) in
         e ∙ ap (λ y. some [ y ]) same
     go (some (x ∷ y ∷ zs)) e = absurd (cc (subst (λ x. bind x single ≡ some n) e is))
+
+pub scalar-word : (v : Value) (n : ℕ) → scalar v ≡ some n → word v ≡ some n
+scalar-word v n e = ap (λ x. bind (pick x v) single) e
+
+uncons : (first : Value) (rest : Values) (ws : List ℕ)
+    → flat (next_value first rest) ≡ some ws
+    → (n : ℕ) × (ns : List ℕ) × (scalar first ≡ some n) × (flat rest ≡ some ns) × (n ∷ ns ≡ ws)
+uncons first rest ws e = go (scalar first) refl (flat rest) refl
+  where
+    go : (a : Option ℕ)
+        → scalar first ≡ a
+        → (b : Option (List ℕ)) → flat rest ≡ b
+        → (n : ℕ) × (ns : List ℕ) × (scalar first ≡ some n) × (flat rest ≡ some ns) × (n ∷ ns ≡ ws)
+    go none p b q =
+        absurd (cc (subst (λ x. bind x (λ n. bind (flat rest) λ ns. some (n ∷ ns)) ≡ some ws) p e))
+    go (some n) p none q = absurd (cc (
+          subst (λ x. bind x (λ ns. some (n ∷ ns)) ≡ some ws) q
+            (subst (λ x. bind x (λ n. bind (flat rest) λ ns. some (n ∷ ns)) ≡ some ws) p e)))
+    go (some n) p (some ns) q = (n, ns, p, q,
+        cc (
+          subst (λ x. bind x (λ ns. some (n ∷ ns)) ≡ some ws) q
+            (subst (λ x. bind x (λ n. bind (flat rest) λ ns. some (n ∷ ns)) ≡ some ws) p e)))
+
+-- A field of a struct has its word at the field's index among the struct's words.
+pub flat-at : (fields : Values) (ws : List ℕ) (index : ℕ) (f : Value)
+    → flat fields ≡ some ws
+    → get_elem? (from_values fields) index ≡ some f
+    → (n : ℕ) × (word f ≡ some n) × (get_elem? ws index ≡ some n)
+flat-at no_values ws index f e has = absurd (cc has)
+flat-at (next_value first rest) ws zero f e has =
+    let parts = uncons first rest ws e in
+    let same : first ≡ f = cc has in
+    (parts.0, scalar-word f parts.0 (rw (← same) parts.2), ap (λ x. get_elem? x zero) (sym parts.4))
+flat-at (next_value first rest) ws (suc i) f e has =
+    let parts = uncons first rest ws e in
+    let later = flat-at rest parts.1 i f parts.3 has in
+    (later.0, later.1, ap (λ x. get_elem? x (suc i)) (sym parts.4) ∙ later.2)

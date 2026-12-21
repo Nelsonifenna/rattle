@@ -23,7 +23,7 @@ from RattleWasm.Typing use
     Body, Context, Expression, Signature, binary-op, const, end, get, i32, i64, if-else, leave,
     next as then, set, trap
 from RattleWasmOutput.Linking use passed-at
-from RattleWasmOutput.Operators use less-signed
+from RattleWasmOutput.Operators use Aimed, less-signed
 from RattleWasmOutput.Rules use
     Emits, assigns, computes, conds, copied, counted, done, function-lands, no-gets, none-passed,
     one-get, one-passed, returns, signed
@@ -164,6 +164,7 @@ Refines bytes bound low =
     × Valid (clamp-module bound low)
     × ((program : Program) (platform : Platform) (context : Running) (argument v : Value)
           (x steps : ℕ) (mem mem' : Memory)
+        → Aimed context
         → word argument ≡ some x
         → Ends program platform steps mem
             (run_function context (clamp-function bound low) [ argument ]) mem' v
@@ -172,9 +173,9 @@ Refines bytes bound low =
 
 pub refines : (bound low : ℕ) → bound < 64 → low < 64 → Refines (clamp-export bound low) bound low
 refines bound low near small = (clamp-decodes bound low, clamp-valid bound low near small,
-    λ program platform context argument v x steps mem mem' is run.
+    λ program platform context argument v x steps mem mem' aimed is run.
       let lands =
-        function-lands program platform context {m = clamp-module bound low} {st = empty}
+        function-lands program platform context aimed {m = clamp-module bound low} {st = empty}
           {ls = x ∷ zeros declared-locals} (clamp-function bound low) [ argument ] v (λ _ _ _. ⊥)
           (λ limit id index sizes link. absurd link) (emits bound low near small)
           (passed-at (one-passed (word-words argument x is) refl refl none-passed) [ 1, 1 ]

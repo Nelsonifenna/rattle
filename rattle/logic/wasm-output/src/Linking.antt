@@ -11,7 +11,7 @@ from RattleDenotation.Operations use Call, Op, call, for_frame, reserve
 from RattleDenotation.Program use Program, enter as enter-callee, tree_for
 from RattleDenotation.Tables use builds_tables
 from RattleLanguage.Syntax use Function, FunctionId, type_overflow
-from RattleLanguage.Target use Target as Platform
+from RattleLanguage.Target use Target as Platform, wasm_js
 from RattleLanguage.Types use Concrete
 from RattleLanguage.Value use Value
 from RattleMemory.Memory use Memory
@@ -22,6 +22,7 @@ from RattleWasm.Execution use zeros
 from RattleWasm.Machine use Callee, Frame, Label, Step, Store, active, call as enters, frame
 from RattleWasm.Module use Code, Module
 from RattleWasm.Typing use Signature
+from RattleWasmOutput.Operators use Aimed
 from RattleWasmOutput.Rules use
     Agree, Called, Emits, Passed, Reaches, function-returns, home, none-passed, one-passed, pile,
     slot, then, total
@@ -116,8 +117,8 @@ passed-at (one-passed {ws = ws} {size = width} {sizes = sizes} {rest = rest} is 
         ∙ skip-at ws (rest ++ extra) (slot (sizes ++ later) l + k) _ (omega size)
         ∙ found.3 k small)
 
-mod _ (program : Program) (platform : Platform) (linked : FunctionId → ℕ → List ℕ → Type 0)
-    {m : Module} {st : Store} where
+mod _ (program : Program) (platform : Platform) (aimed : program.declarations.target ≡ wasm_js)
+    (linked : FunctionId → ℕ → List ℕ → Type 0) {m : Module} {st : Store} where
   -- What the checker has to find for each linked function: its MIR, its code, and that the code
   -- was emitted from the MIR.
   abbrev pub Table : Type 0
@@ -138,20 +139,21 @@ mod _ (program : Program) (platform : Platform) (linked : FunctionId → ℕ →
       → Called program platform linked {m = m} {st = st} limit
       → (f : Function) (c : Code) (rest sizes later : List ℕ)
       → Emits linked (sizes ++ later) (total sizes + length (zeros c.locals)) [] f.body c.code rest
-      → (context : Context) (values : List Value) (words : List ℕ) → Passed values sizes words
+      → (context : Context) → Aimed context
+      → (values : List Value) (words : List ℕ) → Passed values sizes words
       → j ≤ limit
       → Ends program platform j mem (run_function context f values) mem' v
       → (k : ℕ) × (word v ≡ some k)
         × (length words ≡ total sizes)
         × Reaches m (active (frame 1 c.code [] (words ++ zeros c.locals) []) cs st) (home st cs k)
-  runs {v = v} {cs = cs} limit called f c rest sizes later emitted context values words passed small
-        ends =
+  runs {v = v} {cs = cs} limit called f c rest sizes later emitted context known values words passed
+        small ends =
       let width : length words ≡ total sizes = passed-length passed in
       let sized : total sizes + length (zeros c.locals) ≡ length (words ++ zeros c.locals) =
         omega (length-append words (zeros c.locals), width) in
       let returned =
-        function-returns program platform context {m = m} {st = st} {cs = cs} f values v linked
-          limit called small
+        function-returns program platform context known {m = m} {st = st} {cs = cs} f values v
+          linked limit called small
           (subst (λ x. Emits linked (sizes ++ later) x [] f.body c.code rest) sized emitted)
           (passed-at passed later (zeros c.locals)) ends in
       (returned.0, returned.1, width, returned.2)
@@ -168,14 +170,16 @@ mod _ (program : Program) (platform : Platform) (linked : FunctionId → ℕ →
       (result : Concrete)
       → builds_tables f ≡ false
       → Ends program platform i mem (denotation program.declarations f [] values result) mem' v
-      → (context : Context) × (j : ℕ) × (j < i)
+      → (context : Context) × Aimed context
+        × (j : ℕ) × (j < i)
         × Ends program platform j mem (run_function context f values) mem' v
   entered {i = i} {mem = mem} {mem' = mem'} {v = v} f values result plain ends =
       found (context_of program.declarations f []) refl
     where
       Goal : Type 1
       Goal =
-          (context : Context) × (j : ℕ) × (j < i)
+          (context : Context) × Aimed context
+          × (j : ℕ) × (j < i)
           × Ends program platform j mem (run_function context f values) mem' v
 
       body : Tree (Op ⊕ Call) Value
@@ -188,35 +192,36 @@ mod _ (program : Program) (platform : Platform) (linked : FunctionId → ℕ →
             simp plain in
           reserve-ends for_frame body (along same ends)
 
-      checked : (context : Context) (passes : Option (Unit {0}))
+      checked : (context : Context) (known : Aimed context) (passes : Option (Unit {0}))
           → check_result context f result ≡ passes
           → Ends program platform inside.0 mem
               (or_fault (check_result context f result) >>= λ _. run_function context f values)
               mem' v
           → Goal
-      checked context none e ran = absurd (bind-fault-ends _ (simp e) ran)
-      checked context (some unit) e ran =
+      checked context known none e ran = absurd (bind-fault-ends _ (simp e) ran)
+      checked context known (some unit) e ran =
           let agrees : or_fault (check_result context f result) ≡ pure unit = simp e in
-          (context, inside.0, omega inside.1, bind-pure-ends _ agrees ran)
+          (context, known, inside.0, omega inside.1, bind-pure-ends _ agrees ran)
 
-      going : (context : Context) (goes : Bool)
+      going : (context : Context) (known : Aimed context) (goes : Bool)
           → goes_on context f values result ≡ goes
           → Ends program platform inside.0 mem (Inner f values result context) mem' v
           → Goal
-      going context false e ran =
+      going context known false e ran =
           let same : Inner f values result context ≡ aborting type_overflow = simp e in
           absurd (abort-ends type_overflow absurd (along same ran))
-      going context true e ran =
+      going context known true e ran =
           let same : Inner f values result context
               ≡ (or_fault (check_result context f result) >>= λ _. run_function context f values) =
             simp e in
-          checked context (check_result context f result) refl (along same ran)
+          checked context known (check_result context f result) refl (along same ran)
 
       found : (context : Option Context) → context_of program.declarations f [] ≡ context → Goal
       found none e = absurd (bind-fault-ends (Inner f values result) (simp e) inside.2)
       found (some context) e =
           let has : or_fault (context_of program.declarations f []) ≡ pure context = simp e in
-          going context (goes_on context f values result) refl
+          let same : context.declarations ≡ program.declarations = grind in
+          going context (ap (λ d. d.target) same ∙ aimed) (goes_on context f values result) refl
             (bind-pure-ends (Inner f values result) has inside.2)
 
   serve : (limit : ℕ)
@@ -247,8 +252,8 @@ mod _ (program : Program) (platform : Platform) (linked : FunctionId → ℕ →
           ends) in
       let caller : Frame = frame r rest stack ls labels in
       let ran =
-        runs {cs = caller ∷ cs} limit called f c row.3 sizes row.4 row.10 inside.0 values words
-          passed (omega (small, inside.2)) inside.3 in
+        runs {cs = caller ∷ cs} limit called f c row.3 sizes row.4 row.10 inside.0 inside.1 values
+          words passed (omega (small, inside.3)) inside.4 in
       let arity : length s.parameters ≡ length words = row.9 ∙ sym ran.2 in
       let step =
         enters {r = r} {stack = pile words stack} {ls = ls} {labels = labels} {cs = cs} {st = st}

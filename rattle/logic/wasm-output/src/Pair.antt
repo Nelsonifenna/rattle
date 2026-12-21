@@ -23,7 +23,7 @@ from RattleWasm.Typing use
     Body, Context, Expression, Signature, binary-op, end, get, i32, i64, if-then, leave,
     next as then, set, tee, trap, unary-op
 from RattleWasmOutput.Linking use passed-at
-from RattleWasmOutput.Operators use Checked, added-signed, subtracted-signed
+from RattleWasmOutput.Operators use Aimed, Checked, added-signed, subtracted-signed
 from RattleWasmOutput.Rules use
     Emits, checks, copied, counted, function-lands, no-gets, none-passed, one-get, one-passed,
     returns
@@ -163,6 +163,7 @@ abbrev pub Behaves : List ℕ → BinaryOp → Type 1
 Behaves name op =
     (program : Program) (platform : Platform) (context : Running) (a b v : Value) (x y steps : ℕ)
     (mem mem' : Memory)
+    → Aimed context
     → word a ≡ some x
     → word b ≡ some y
     → Ends program platform steps mem (run_function context (pair-function op) [ a, b ]) mem' v
@@ -178,9 +179,9 @@ Refines bytes =
 
 pub refines : Refines pair-export
 refines = (pair-decodes, pair-valid,
-    λ program platform context a b v x y steps mem mem' first second run.
+    λ program platform context a b v x y steps mem mem' aimed first second run.
       let lands =
-        function-lands program platform context {m = pair-module} {st = empty}
+        function-lands program platform context aimed {m = pair-module} {st = empty}
           {ls = x ∷ y ∷ zeros declared-locals} (pair-function (add strict)) [ a, b ] v (λ _ _ _. ⊥)
           (λ limit id index sizes link. absurd link) (emits added-signed)
           (passed-at
@@ -190,9 +191,9 @@ refines = (pair-decodes, pair-valid,
           run in
       let path = counted lands.2 in
       (lands.0, path.0, lands.1, invocation here (callee refl refl refl) refl path.1),
-    λ program platform context a b v x y steps mem mem' first second run.
+    λ program platform context a b v x y steps mem mem' aimed first second run.
       let lands =
-        function-lands program platform context {m = pair-module} {st = empty}
+        function-lands program platform context aimed {m = pair-module} {st = empty}
           {ls = x ∷ y ∷ zeros declared-locals} (pair-function (sub strict)) [ a, b ] v (λ _ _ _. ⊥)
           (λ limit id index sizes link. absurd link) (emits subtracted-signed)
           (passed-at
