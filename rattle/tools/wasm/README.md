@@ -80,7 +80,7 @@ No operation of the library is restricted to experimental builds: the crate has 
 
 The claim is about native code, so it has the limits of [the compiler's theorem](../../compiler/backend/refinement/README.md#limits) and [its trusted base](../../docs/THREAT_MODEL.md#what-is-trusted). The interpreter may abort for lack of stack or memory, and nothing bounds its time.
 
-It also trusts the model itself: that `logic/wasm` says what the Core specification says for this profile. No proof connects the two. A browser's or Node's engine is a different implementation, and [`tests/compare.mjs`](tests/compare.mjs) only tests against Node's.
+It also trusts the model itself: that `logic/wasm` says what the Core specification says for this profile. No proof connects the two. Browsers, Node and Wasmtime are different implementations, and [`tests/compare.mjs`](tests/compare.mjs) only compares this interpreter with Node and Wasmtime on its own calls.
 
 ## With the compiler's checker
 
