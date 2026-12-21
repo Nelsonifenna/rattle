@@ -1,0 +1,496 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- A function that takes a slice of bytes and returns their sum, faulting on overflow.
+
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from RattleDenotation.Context use Context as Running
+from RattleDenotation.Denotation use run_function
+from RattleDenotation.Program use Program
+from RattleLanguage.Syntax use
+    Function, FunctionId, Statement, Ty, add, address_of, assign, binary as compute, block,
+    call as invoke, cast, constant, copy, deref, exit, extract, function as named, further, int,
+    load as fetch, loop, lt, operand, raw_pointer, return, skip, strict, sub, u32, u8, usize, ◌⨾◌
+from RattleLanguage.Target use Target as Platform, wasm_js
+from RattleLanguage.Value use Value
+from RattleMemory.Memory use Memory
+from RattleWasm.Binary use byte, continued, positive, terminal, terminal64
+from RattleWasm.Execution use copies, declared, group, none-left, zeros
+from RattleWasm.Machine use
+    Callee, Invocation, Store, by-end, callee, frame, here as exported, invocation, out, pages
+from RattleWasm.Module use
+    Decodes, Module, Valid, bounded-memory, code-content, code-entry, context-with, decoded,
+    done as done-items, export-content, function, function-content, function-export, global-content,
+    global-entry, i32-constant, index, item, known, memory, memory-content, memory-export,
+    resolved-none, resolved-one, start, type-content, typed-none, typed-one, uncounted, value-type,
+    vector
+from RattleWasm.Numeric use Scalar, add32, add64, extend-u, lt32, ne64, sub64, wrap
+from RattleWasm.Typing use
+    Body, Context, Expression, Labels, aligned, binary-op, block as in-block, br,
+    call as call-typed, const, end, get, i32, i64, if-else, if-then, leave, load as load-typed,
+    loop as in-loop, next as then, set, tee, trap, unary-op
+from RattleWasmOutput.First use
+    Linked, binary, binary-type, entry-body, entry-code, entry-reaches, len-body, len-code,
+    len-emits, len-entry, len-function, len-locals, stack-base
+from RattleWasmOutput.Linking use Table, links, passed-at
+from RattleWasmOutput.Operators use Aimed, added-unsigned, added-word, less-word, subtracted-word
+from RattleWasmOutput.Rules use
+    Backs, Emits, assigns, blocks, calls, casts, checks, computes, conds, copied, counted, deeper,
+    done, exits, found, function-returns, here, join, literally, loads, loops, moves, no-gets,
+    none-passed, none-pushed, one-get, one-passed, one-pushed, picks, returns, sets, then as step,
+    through, total, worded
+from RattleWasmOutput.Runs use Ends
+from RattleWasmOutput.Words use word, words
+from native.Decide use ℕ_discrete
+from native.List use length
+from std.Bool use Bool, false, true
+from std.List use List, List-discrete, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+abbrev pub sum-locals : List Scalar
+sum-locals = copies 19 i32 (copies 1 i64 [])
+
+abbrev after : List ℕ
+after = [ 32, 3, 33, 2, 32, 2, 15, 0, 11 ]
+
+-- What follows the `if`: the jump that repeats the loop, and the ends of the loop and the block.
+abbrev repeats : List ℕ
+repeats = 12 ∷ 0 ∷ 11 ∷ 11 ∷ after
+
+abbrev otherwise : List ℕ
+otherwise = 12 ∷ 2 ∷ 11 ∷ repeats
+
+abbrev taken : List ℕ
+taken =
+    [ 32, 3, 33, 8, 32, 4, 33, 10, 32, 1, 33, 14, 32, 0, 33, 12, 32, 14, 173, 32, 10, 173, 125, 34,
+      21, 167, 173, 32, 21, 82, 4, 64, 0, 11, 32, 21, 167, 33, 14, 32, 14, 173, 65, 1, 173, 125, 34,
+      21, 167, 173, 32, 21, 82, 4, 64, 0, 11, 32, 21, 167, 33, 14, 32, 12, 32, 10, 106, 33, 18, 32,
+      18, 45, 0, 0, 33, 11, 32, 11, 33, 9, 32, 8, 173, 32, 9, 173, 124, 34, 21, 167, 173, 32, 21,
+      82, 4, 64, 0, 11, 32, 21, 167, 33, 3, 32, 4, 173, 65, 1, 173, 124, 34, 21, 167, 173, 32, 21,
+      82, 4, 64, 0, 11, 32, 21, 167, 33, 4 ]
+    ++ (5 ∷ otherwise)
+
+abbrev round : List ℕ
+round = [ 32, 4, 33, 6, 32, 0, 32, 1, 16, 1, 33, 7, 32, 6, 32, 7, 73, 33, 5, 32, 5, 4, 64 ] ++ taken
+
+abbrev pub sum-code : List ℕ
+sum-code = [ 65, 0, 33, 3, 65, 0, 33, 4, 2, 64, 3, 64 ] ++ round
+
+abbrev pub sum-module : Module
+sum-module = record {
+  types = [ binary, binary ];
+  functions = [ 0, 1, 0 ];
+  memory = some (record { minimum = 257; maximum = 8192 });
+  globals = [ record { mutable = true; scalar = i32; value = 16777216 } ];
+  exports = [
+    record { name = [ 115, 117, 109 ]; target = function 2 },
+    record { name = [ 109, 101, 109, 111, 114, 121 ]; target = memory },
+  ];
+  codes = [ record { locals = sum-locals; code = sum-code }, len-entry,
+      record { locals = []; code = entry-code } ];
+  segments = [];
+}
+
+abbrev inside : Context
+inside =
+    context-with [ record { mutable = true; scalar = i32 } ] true [ binary, binary, binary ] binary
+      sum-locals
+
+overflow : {ls : Labels} {rest : List ℕ} → Expression inside ([] ∷ ls) 11 (0 ∷ 11 ∷ rest) [] [] rest
+overflow = then trap end
+
+taken-typed : Expression inside [ [], [], [], [ i32 ] ] 5 taken [] [] otherwise
+taken-typed = then (get (byte omega) refl) (
+    then (set (byte omega) refl) (
+      then (get (byte omega) refl) (
+        then (set (byte omega) refl) (
+          then (get (byte omega) refl) (
+            then (set (byte omega) refl) (
+              then (get (byte omega) refl) (
+                then (set (byte omega) refl) (
+                  then (get (byte omega) refl) (
+                    then (unary-op extend-u) (
+                      then (get (byte omega) refl) (
+                        then (unary-op extend-u) (
+                          then (binary-op sub64) (
+                            then (tee (byte omega) refl) (
+                              then (unary-op wrap) (
+                                then (unary-op extend-u) (
+                                  then (get (byte omega) refl) (
+                                    then (binary-op ne64) (
+                                      if-then overflow (
+                                        then (get (byte omega) refl) (
+                                          then (unary-op wrap) (
+                                            then (set (byte omega) refl) (
+                                              then (get (byte omega) refl) (
+                                                then (unary-op extend-u) (
+                                                  then
+                                                    (const
+                                                      (positive omega omega λ last. absurd omega))
+                                                    (then (unary-op extend-u) (
+                                                      then (binary-op sub64) (
+                                                        then (tee (byte omega) refl) (
+                                                          then (unary-op wrap) (
+                                                            then (unary-op extend-u) (
+                                                            then (get (byte omega) refl) (
+                                                            then (binary-op ne64) (
+                                                            if-then overflow (
+                                                            then (get (byte omega) refl) (
+                                                            then (unary-op wrap) (
+                                                            then (set (byte omega) refl) (
+                                                            then (get (byte omega) refl) (
+                                                            then (get (byte omega) refl) (
+                                                            then (binary-op add32) (
+                                                            then (set (byte omega) refl) (
+                                                            then (get (byte omega) refl) (
+                                                            then
+                                                            (load-typed refl refl omega (
+                                                            aligned (byte omega) omega omega
+                                                            (terminal64 omega omega
+                                                            λ last. absurd omega)
+                                                            omega))
+                                                            (then (set (byte omega) refl) (
+                                                            then (get (byte omega) refl) (
+                                                            then (set (byte omega) refl) (
+                                                            then (get (byte omega) refl) (
+                                                            then (unary-op extend-u) (
+                                                            then (get (byte omega) refl) (
+                                                            then (unary-op extend-u) (
+                                                            then (binary-op add64) (
+                                                            then (tee (byte omega) refl) (
+                                                            then (unary-op wrap) (
+                                                            then (unary-op extend-u) (
+                                                            then (get (byte omega) refl) (
+                                                            then (binary-op ne64) (
+                                                            if-then overflow (
+                                                            then (get (byte omega) refl) (
+                                                            then (unary-op wrap) (
+                                                            then (set (byte omega) refl) (
+                                                            then (get (byte omega) refl) (
+                                                            then (unary-op extend-u) (
+                                                            then
+                                                            (const (
+                                                            positive omega omega
+                                                            λ last. absurd omega))
+                                                            (then (unary-op extend-u) (
+                                                            then (binary-op add64) (
+                                                            then (tee (byte omega) refl) (
+                                                            then (unary-op wrap) (
+                                                            then (unary-op extend-u) (
+                                                            then (get (byte omega) refl) (
+                                                            then (binary-op ne64) (
+                                                            if-then overflow (
+                                                            then (get (byte omega) refl) (
+                                                            then (unary-op wrap)
+                                                            (then (set (byte omega) refl) end)))))))
+                                                            ))))))))))))))))))))))))))))))))))))))))
+                                                            )))))))))))))))))))))))))
+
+otherwise-typed : Expression inside [ [], [], [], [ i32 ] ] 11 otherwise [] [] repeats
+otherwise-typed = br (byte omega) refl end
+
+round-typed : Expression inside [ [], [], [ i32 ] ] 11 round [] [] (11 ∷ after)
+round-typed = then (get (byte omega) refl) (
+    then (set (byte omega) refl) (
+      then (get (byte omega) refl) (
+        then (get (byte omega) refl) (
+          then (call-typed {s = []} (byte omega) refl) (
+            then (set (byte omega) refl) (
+              then (get (byte omega) refl) (
+                then (get (byte omega) refl) (
+                  then (binary-op lt32) (
+                    then (set (byte omega) refl) (
+                      then (get (byte omega) refl) (
+                        if-else {ty = none} taken-typed otherwise-typed
+                          (br (byte omega) refl end))))))))))))
+
+block-typed : Expression inside [ [], [ i32 ] ] 11 (3 ∷ 64 ∷ round) [] [] after
+block-typed = in-loop {ty = none} round-typed end
+
+sum-body : Body inside sum-code
+sum-body = then (const (positive omega omega λ last. absurd omega)) (
+    then (set (byte omega) refl) (
+      then (const (positive omega omega λ last. absurd omega)) (
+        then (set (byte omega) refl) (
+          in-block {ty = none} block-typed (
+            then (get (byte omega) refl) (
+              then (set (byte omega) refl)
+                (then (get (byte omega) refl) (then {middle = [ i32 ]} leave (then trap end)))))))))
+
+-- The MIR that the body was emitted from. `slice` is the type of a `&[u8]`.
+abbrev pub sum-function : Ty → FunctionId → Function
+sum-function slice len = record {
+  generics = record { parameter_count = 0; terms = [] };
+  parameters = [ slice ];
+  result = int u32;
+  variables = [ int u32, int u32, usize, Ty.bool, usize, usize, int u32, int u32, usize, int u8,
+      raw_pointer, usize, usize, usize, usize, usize, raw_pointer ];
+  body =
+      assign 2 (operand (constant (int u32) 0))
+      ⨾ assign 3 (operand (constant usize 0))
+      ⨾ block (
+          loop (
+            assign 5 (operand (copy 3))
+            ⨾ invoke 6 (named len []) [ copy 0 ]
+            ⨾ assign 4 (compute lt usize (copy 5) (copy 6))
+            ⨾ Statement.cond (copy 4)
+                (assign 7 (operand (copy 2))
+                  ⨾ assign 9 (operand (copy 3))
+                  ⨾ assign 13 (extract (copy 0) 0 1)
+                  ⨾ assign 11 (extract (copy 0) 0 0)
+                  ⨾ assign 13 (compute (sub strict) usize (copy 13) (copy 9))
+                  ⨾ assign 13 (compute (sub strict) usize (copy 13) (constant usize 1))
+                  ⨾ assign 17 (address_of (further (deref (copy 11) (int u8)) (copy 9)))
+                  ⨾ assign 10 (fetch (deref (copy 17) (int u8)))
+                  ⨾ assign 8 (cast (int u8) (int u32) (copy 10))
+                  ⨾ assign 2 (compute (add strict) (int u32) (copy 7) (copy 8))
+                  ⨾ assign 3 (compute (add strict) usize (copy 3) (constant usize 1))
+                  ⨾ skip)
+                (exit 1 ⨾ skip)
+            ⨾ skip)
+          ⨾ skip)
+      ⨾ assign 1 (operand (copy 2))
+      ⨾ return (copy 1)
+      ⨾ skip;
+}
+
+abbrev layout : List ℕ
+layout = [ 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 ]
+
+sum-emits : (slice : Ty) (len : FunctionId)
+    → Emits (Linked len) (Unit {0}) layout 22 [] (sum-function slice len).body sum-code []
+sum-emits slice len =
+    assigns (literally (positive omega omega λ last. absurd omega)) (byte omega) refl omega (
+      assigns (worded (positive omega omega λ last. absurd omega)) (byte omega) refl omega (
+        blocks block-typed
+          (loops round-typed (
+            assigns (copied refl (one-get (byte omega) no-gets)) (byte omega) refl omega (
+              calls
+                (one-pushed (copied refl (one-get (byte omega) (one-get (byte omega) no-gets)))
+                  none-pushed)
+                (byte omega) (byte omega) refl omega (refl, refl, refl)
+                (computes less-word (copied refl (one-get (byte omega) no-gets))
+                  (copied refl (one-get (byte omega) no-gets)) (byte omega) refl omega
+                  (conds (copied refl (one-get (byte omega) no-gets)) taken-typed otherwise-typed
+                    (assigns (copied refl (one-get (byte omega) no-gets)) (byte omega) refl omega (
+                      assigns (copied refl (one-get (byte omega) no-gets)) (byte omega) refl omega (
+                        sets (picks omega (byte omega)) (byte omega) refl omega (
+                          sets (picks omega (byte omega)) (byte omega) refl omega (
+                            checks {ls' = [ [], [], [], [ i32 ] ]} subtracted-word
+                              (copied refl (one-get (byte omega) no-gets))
+                              (copied refl (one-get (byte omega) no-gets)) (byte omega) (byte omega)
+                              overflow (byte omega) (byte omega) refl omega omega omega
+                              (checks {ls' = [ [], [], [], [ i32 ] ]} subtracted-word
+                                (copied refl (one-get (byte omega) no-gets))
+                                (worded (positive omega omega λ last. absurd omega)) (byte omega)
+                                (byte omega) overflow (byte omega) (byte omega) refl omega omega
+                                omega
+                                (sets
+                                  (moves (copied refl (one-get (byte omega) no-gets))
+                                    (copied refl (one-get (byte omega) no-gets)))
+                                  (byte omega) refl omega
+                                  (loads tt (copied refl (one-get (byte omega) no-gets))
+                                    (aligned (byte omega) omega omega
+                                      (terminal64 omega omega λ last. absurd omega) omega)
+                                    (byte omega) refl omega
+                                    (sets (casts (copied refl (one-get (byte omega) no-gets)))
+                                      (byte omega) refl omega
+                                      (checks {ls' = [ [], [], [], [ i32 ] ]} added-unsigned
+                                        (copied refl (one-get (byte omega) no-gets))
+                                        (copied refl (one-get (byte omega) no-gets)) (byte omega)
+                                        (byte omega) overflow (byte omega) (byte omega) refl omega
+                                        omega omega
+                                        (checks {ls' = [ [], [], [], [ i32 ] ]} added-word
+                                          (copied refl (one-get (byte omega) no-gets))
+                                          (worded (positive omega omega λ last. absurd omega))
+                                          (byte omega) (byte omega) overflow (byte omega)
+                                          (byte omega) refl omega omega omega done)))))))))))
+                    (exits (byte omega) (through (deeper found))) done)))))
+          (assigns (copied refl (one-get (byte omega) no-gets)) (byte omega) refl omega
+            (returns (copied refl (one-get (byte omega) no-gets))))))
+
+table :
+    (program : Program) (platform : Platform) (slice : Ty) (len : FunctionId) (st : Store)
+    (built : program.declarations.target ≡ wasm_js)
+    → program.functions len ≡ some (len-function slice)
+    → Table program platform built
+        (Linked len)
+        (Backs st)
+        (Unit {0})
+        {m = sum-module}
+        {st = st}
+        λ _ mem good. good
+table program platform slice len st built has id position sizes link = (len-function slice, binary,
+    len-entry, [], [ 1 ], ap program.functions link.0 ∙ has, refl,
+    subst (λ x. Callee sum-module x binary len-entry) (sym link.1) (callee refl refl refl), refl,
+    omega (ap total link.2),
+    subst
+      (λ s.
+        Emits (Linked len) (Unit {0}) (s ++ [ 1 ]) (total s + length (zeros len-locals)) []
+          (len-function slice).body len-code [])
+      (sym link.2) (len-emits slice len))
+
+abbrev name : List ℕ
+name = [ 115, 117, 109 ]
+
+abbrev sections : List ℕ
+sections =
+    [ 1, 13, 2, 96, 2, 127, 127, 1, 127, 96, 2, 127, 127, 1, 127, 3, 4, 3, 0, 1, 0, 5, 6, 1, 1, 129,
+      2, 128, 64, 6, 9, 1, 127, 1, 65, 128, 128, 128, 8, 11, 7, 16, 2, 3, 115, 117, 109, 0, 2, 6,
+      109, 101, 109, 111, 114, 121, 2, 0, 10, 249, 1, 3, 183, 1, 2, 19, 127, 1, 126 ]
+    ++ sum-code
+    ++ (14 ∷ 2 ∷ 10 ∷ 127 ∷ 1 ∷ 126 ∷ len-code)
+    ++ (47 ∷ 0 ∷ entry-code)
+
+abbrev pub sum-export : List ℕ
+sum-export = [ 0, 97, 115, 109, 1, 0, 0, 0 ] ++ sections
+
+pub sum-decodes : Decodes sum-export sum-module
+sum-decodes =
+    decoded {bytes = sections}
+      (known
+        (known
+          (known
+            (known
+              (known
+                (known start (byte omega) omega omega (
+                  type-content
+                    (vector (byte omega) (item binary-type (item binary-type done-items)))))
+                (byte omega) omega omega
+                (function-content (
+                  vector (byte omega) (
+                    item (index (byte omega))
+                      (item (index (byte omega)) (item (index (byte omega)) done-items))))))
+              (byte omega) omega omega
+              (memory-content (
+                bounded-memory (byte omega)
+                  (continued omega omega omega (terminal omega omega λ last. absurd omega))
+                  (continued omega omega omega (terminal omega omega λ last. absurd omega)) omega
+                  omega)))
+            (byte omega) omega omega
+            (global-content (
+              vector (byte omega) (
+                item (global-entry (value-type {ty = i32}) omega (i32-constant stack-base))
+                  done-items))))
+          (byte omega) omega omega
+          (export-content (
+            vector (byte omega) (
+              item (function-export (byte omega) omega refl (byte omega))
+                (item (memory-export (byte omega) omega refl (byte omega)) done-items)))))
+        (continued omega omega omega (terminal omega omega λ last. absurd omega)) omega omega
+        (code-content (
+          vector (byte omega) (
+            item
+              (code-entry (continued omega omega omega (terminal omega omega λ last. absurd omega))
+                omega
+                (declared (byte omega)
+                  (group {ty = i32} (byte omega) (group {ty = i64} (byte omega) none-left))))
+              (item
+                (code-entry (byte omega) omega (
+                  declared (byte omega)
+                    (group {ty = i32} (byte omega) (group {ty = i64} (byte omega) none-left))))
+                (item (code-entry (byte omega) omega (declared (byte omega) none-left))
+                  done-items))))))
+      uncounted
+
+pub sum-valid : Valid sum-module
+sum-valid = record {
+  functions = [ binary, binary, binary ];
+  resolved = resolved-one refl (resolved-one refl (resolved-one refl resolved-none));
+  bodies = typed-one sum-body (typed-one len-body (typed-one entry-body typed-none));
+  exported = refl;
+  placed = refl;
+}
+
+-- Whatever the MIR function returns for a slice, in a program that has `len`, calling the export
+-- with the slice's two words returns the result's word and leaves the store as it was. The host
+-- owes the three bounds that the wrapper tests, and that the bytes of the MIR's memory are in
+-- linear memory.
+-- ponytail: `Backs` is assumed, as for `first`.
+abbrev pub Refines : List ℕ → Type 1
+Refines bytes =
+    Decodes bytes sum-module
+    × Valid sum-module
+    × ((program : Program) (platform : Platform) (context : Running) (slice : Ty) (len : FunctionId)
+          (st : Store) (given v : Value) (p n steps : ℕ) (mem mem' : Memory)
+        → program.declarations.target ≡ wasm_js
+        → Aimed context
+        → program.functions len ≡ some (len-function slice)
+        → words given ≡ some [ p, n ]
+        → 16777216 ≤ p
+        → pages st.memory < 65536
+        → p ≤ pages st.memory * 65536
+        → n ≤ pages st.memory * 65536 - p
+        → Backs st mem
+        → Ends program platform steps mem (run_function context (sum-function slice len) [ given ])
+            mem' v
+        → (k budget : ℕ) × (word v ≡ some k)
+          × Invocation sum-module name [ p, n ] budget st [ k ] st)
+
+pub refines : Refines sum-export
+refines = (sum-decodes, sum-valid,
+    λ program platform context slice len st given v p n steps mem mem' built aimed has is above
+        small within fits backs run.
+      let landed =
+        function-returns program platform context aimed {m = sum-module} {st = st} (Backs st)
+          (Unit {0}) (λ _ mem good. good) {ls = p ∷ n ∷ zeros sum-locals}
+          {cs = [ frame 1 [ 11 ] [] [ p, n ] [] ]} (sum-function slice len) [ given ] v (Linked len)
+          steps
+          (links program platform built (Linked len) (Backs st) (Unit {0}) (λ _ mem good. good)
+            (table program platform slice len st built has) steps)
+          omega (sum-emits slice len)
+          (passed-at (one-passed is refl refl none-passed)
+            [ 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 ] (zeros sum-locals))
+          backs run in
+      let path = counted (
+        join (entry-reaches sum-module _ st p n (callee refl refl refl) above small within fits)
+          (join landed.2 (step (out by-end) here))) in
+      (landed.0, path.0, landed.1, invocation exported (callee refl refl refl) refl path.1))
+
+-- ponytail: accepts the emitter's exact layout for this one module, by comparing bytes; a checker
+-- that reads the code against the rules replaces the comparison.
+pub check : (bytes : List ℕ) → Option (Refines bytes)
+check bytes = elim (List-discrete ℕ_discrete sum-export bytes) [
+  | yes same ↦ some (subst Refines same refines)
+  | no _ ↦ none
+]
+
+abbrev accepts {ℓ} : {A : Type ℓ} → Option A → Bool
+accepts none = false
+accepts (some _) = true
+
+abbrev compiled : List ℕ
+compiled = [ 0, 97, 115, 109, 1, 0, 0, 0, 1, 13, 2, 96, 2, 127, 127, 1, 127, 96, 2, 127, 127, 1,
+    127, 3, 4, 3, 0, 1, 0, 5, 6, 1, 1, 129, 2, 128, 64, 6, 9, 1, 127, 1, 65, 128, 128, 128, 8, 11,
+    7, 16, 2, 3, 115, 117, 109, 0, 2, 6, 109, 101, 109, 111, 114, 121, 2, 0, 10, 249, 1, 3, 183, 1,
+    2, 19, 127, 1, 126, 65, 0, 33, 3, 65, 0, 33, 4, 2, 64, 3, 64, 32, 4, 33, 6, 32, 0, 32, 1, 16, 1,
+    33, 7, 32, 6, 32, 7, 73, 33, 5, 32, 5, 4, 64, 32, 3, 33, 8, 32, 4, 33, 10, 32, 1, 33, 14, 32, 0,
+    33, 12, 32, 14, 173, 32, 10, 173, 125, 34, 21, 167, 173, 32, 21, 82, 4, 64, 0, 11, 32, 21, 167,
+    33, 14, 32, 14, 173, 65, 1, 173, 125, 34, 21, 167, 173, 32, 21, 82, 4, 64, 0, 11, 32, 21, 167,
+    33, 14, 32, 12, 32, 10, 106, 33, 18, 32, 18, 45, 0, 0, 33, 11, 32, 11, 33, 9, 32, 8, 173, 32, 9,
+    173, 124, 34, 21, 167, 173, 32, 21, 82, 4, 64, 0, 11, 32, 21, 167, 33, 3, 32, 4, 173, 65, 1,
+    173, 124, 34, 21, 167, 173, 32, 21, 82, 4, 64, 0, 11, 32, 21, 167, 33, 4, 5, 12, 2, 11, 12, 0,
+    11, 11, 32, 3, 33, 2, 32, 2, 15, 0, 11, 14, 2, 10, 127, 1, 126, 32, 1, 33, 2, 32, 2, 15, 0, 11,
+    47, 0, 32, 0, 65, 128, 128, 128, 8, 73, 4, 64, 0, 11, 32, 0, 63, 0, 65, 16, 116, 75, 4, 64, 0,
+    11, 32, 1, 63, 0, 65, 16, 116, 32, 0, 107, 75, 4, 64, 0, 11, 32, 0, 32, 1, 16, 0, 11 ]
+
+-- At the end of the slice the jump leaves only the `if`, so the loop goes on.
+abbrev stays : List ℕ
+stays = [ 0, 97, 115, 109, 1, 0, 0, 0, 1, 13, 2, 96, 2, 127, 127, 1, 127, 96, 2, 127, 127, 1, 127,
+    3, 4, 3, 0, 1, 0, 5, 6, 1, 1, 129, 2, 128, 64, 6, 9, 1, 127, 1, 65, 128, 128, 128, 8, 11, 7, 16,
+    2, 3, 115, 117, 109, 0, 2, 6, 109, 101, 109, 111, 114, 121, 2, 0, 10, 249, 1, 3, 183, 1, 2, 19,
+    127, 1, 126, 65, 0, 33, 3, 65, 0, 33, 4, 2, 64, 3, 64, 32, 4, 33, 6, 32, 0, 32, 1, 16, 1, 33, 7,
+    32, 6, 32, 7, 73, 33, 5, 32, 5, 4, 64, 32, 3, 33, 8, 32, 4, 33, 10, 32, 1, 33, 14, 32, 0, 33,
+    12, 32, 14, 173, 32, 10, 173, 125, 34, 21, 167, 173, 32, 21, 82, 4, 64, 0, 11, 32, 21, 167, 33,
+    14, 32, 14, 173, 65, 1, 173, 125, 34, 21, 167, 173, 32, 21, 82, 4, 64, 0, 11, 32, 21, 167, 33,
+    14, 32, 12, 32, 10, 106, 33, 18, 32, 18, 45, 0, 0, 33, 11, 32, 11, 33, 9, 32, 8, 173, 32, 9,
+    173, 124, 34, 21, 167, 173, 32, 21, 82, 4, 64, 0, 11, 32, 21, 167, 33, 3, 32, 4, 173, 65, 1,
+    173, 124, 34, 21, 167, 173, 32, 21, 82, 4, 64, 0, 11, 32, 21, 167, 33, 4, 5, 12, 1, 11, 12, 0,
+    11, 11, 32, 3, 33, 2, 32, 2, 15, 0, 11, 14, 2, 10, 127, 1, 126, 32, 1, 33, 2, 32, 2, 15, 0, 11,
+    47, 0, 32, 0, 65, 128, 128, 128, 8, 73, 4, 64, 0, 11, 32, 0, 63, 0, 65, 16, 116, 75, 4, 64, 0,
+    11, 32, 1, 63, 0, 65, 16, 116, 32, 0, 107, 75, 4, 64, 0, 11, 32, 0, 32, 1, 16, 0, 11 ]
+
+pub verdicts : [ accepts (check compiled), accepts (check stays) ] ≡ [ true, false ]
+unfolding check List-discrete ℕ_discrete
+verdicts = refl

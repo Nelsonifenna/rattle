@@ -46,13 +46,13 @@ from std.List use List, List-discrete, [], ◌++◌, ◌∷◌
 from std.Option use Option, none, some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
-abbrev binary : Signature
+abbrev pub binary : Signature
 binary = record { parameters = [ i32, i32 ]; results = [ i32 ] }
 
 abbrev pub first-locals : List Scalar
 first-locals = copies 14 i32 (copies 1 i64 [])
 
-abbrev len-locals : List Scalar
+abbrev pub len-locals : List Scalar
 len-locals = copies 10 i32 (copies 1 i64 [])
 
 abbrev after : List ℕ
@@ -72,14 +72,14 @@ taken =
 abbrev pub first-code : List ℕ
 first-code = [ 32, 0, 32, 1, 16, 1, 33, 4, 32, 4, 65, 0, 75, 33, 3, 32, 3, 4, 64 ] ++ taken
 
-abbrev len-code : List ℕ
+abbrev pub len-code : List ℕ
 len-code = [ 32, 1, 33, 2, 32, 2, 15, 0, 11 ]
 
-abbrev entry-code : List ℕ
+abbrev pub entry-code : List ℕ
 entry-code = [ 32, 0, 65, 128, 128, 128, 8, 73, 4, 64, 0, 11, 32, 0, 63, 0, 65, 16, 116, 75, 4, 64,
     0, 11, 32, 1, 63, 0, 65, 16, 116, 32, 0, 107, 75, 4, 64, 0, 11, 32, 0, 32, 1, 16, 0, 11 ]
 
-abbrev len-entry : Code
+abbrev pub len-entry : Code
 len-entry = record { locals = len-locals; code = len-code }
 
 abbrev pub first-module : Module
@@ -203,7 +203,7 @@ first-function slice len = record {
 }
 
 -- The MIR function `len` is the module's function 1, and takes a slice's two words.
-abbrev Linked : FunctionId → FunctionId → ℕ → List ℕ → Type 0
+abbrev pub Linked : FunctionId → FunctionId → ℕ → List ℕ → Type 0
 Linked len id position sizes = (id ≡ len) × (position ≡ 1) × (sizes ≡ [ 2 ])
 
 abbrev layout : List ℕ
@@ -243,7 +243,7 @@ first-emits slice len =
             done)
           (returns (copied refl (one-get (byte omega) no-gets)))))
 
-len-emits : (slice : Ty) (len : FunctionId)
+pub len-emits : (slice : Ty) (len : FunctionId)
     → Emits (Linked len) (Unit {0}) [ 2, 1 ] 13 [] (len-function slice).body len-code []
 len-emits slice len =
     sets (picks omega (byte omega)) (byte omega) refl omega
@@ -270,31 +270,29 @@ table program platform slice len st built has id position sizes link = (len-func
           (len-function slice).body len-code [])
       (sym link.2) (len-emits slice len))
 
-stack-base : {rest : List ℕ} → Signed32 5 (128 ∷ 128 ∷ 128 ∷ 8 ∷ rest) 16777216 rest
+pub stack-base : {rest : List ℕ} → Signed32 5 (128 ∷ 128 ∷ 128 ∷ 8 ∷ rest) 16777216 rest
 stack-base =
     more omega omega omega
       (more omega omega omega (more omega omega omega (positive omega omega λ last. absurd omega)))
 
-abbrev outside : Context
+abbrev pub outside : Context
 outside =
     context-with [ record { mutable = true; scalar = i32 } ] true [ binary, binary, binary ] binary
       []
 
-refused : {rest : List ℕ} → Expression outside [ [], [ i32 ] ] 11 (0 ∷ 11 ∷ rest) [] [] rest
+pub refused : {rest : List ℕ} → Expression outside [ [], [ i32 ] ] 11 (0 ∷ 11 ∷ rest) [] [] rest
 refused = then trap end
 
 -- The wrapper lets a buffer through that is above the stack and inside linear memory.
-entry-reaches : (st : Store) (p n : ℕ)
+pub entry-reaches : (m : Module) (c : Code) (st : Store) (p n : ℕ)
+    → Callee m 0 binary c
     → 16777216 ≤ p
     → pages st.memory < 65536
     → p ≤ pages st.memory * 65536
     → n ≤ pages st.memory * 65536 - p
-    → Reaches first-module (active (frame 1 entry-code [] [ p, n ] []) [] st) (
-        active
-          (frame 1 first-code [] (p ∷ n ∷ zeros first-locals) [])
-          [ frame 1 [ 11 ] [] [ p, n ] [] ]
-          st)
-entry-reaches st p n above small within fits = step (plain (get-local (byte omega) refl)) (
+    → Reaches m (active (frame 1 entry-code [] [ p, n ] []) [] st) (
+        active (frame 1 c.code [] (p ∷ n ∷ zeros c.locals) []) [ frame 1 [ 11 ] [] [ p, n ] [] ] st)
+entry-reaches m c st p n body above small within fits = step (plain (get-local (byte omega) refl)) (
     step (plain (literal stack-base)) (
       step (plain (binary-step lt32 (grind above))) (
         step (if-skipped refused) (
@@ -314,7 +312,7 @@ entry-reaches st p n above small within fits = step (plain (get-local (byte omeg
                                     step (if-skipped refused) (
                                       step (plain (get-local (byte omega) refl)) (
                                         step (plain (get-local (byte omega) refl)) (
-                                          step (call (byte omega) (callee refl refl refl) omega)
+                                          step (call (byte omega) body omega)
                                             here))))))))))))))))))))
 
 abbrev name : List ℕ
@@ -332,7 +330,7 @@ sections =
 abbrev pub first-export : List ℕ
 first-export = [ 0, 97, 115, 109, 1, 0, 0, 0 ] ++ sections
 
-binary-type : {rest : List ℕ} → FunctionType (96 ∷ 2 ∷ 127 ∷ 127 ∷ 1 ∷ 127 ∷ rest) binary rest
+pub binary-type : {rest : List ℕ} → FunctionType (96 ∷ 2 ∷ 127 ∷ 127 ∷ 1 ∷ 127 ∷ rest) binary rest
 binary-type =
     function-type
       (vector (byte omega) (item (value-type {ty = i32}) (item (value-type {ty = i32}) done-items)))
@@ -399,7 +397,7 @@ first-body = then (get (byte omega) refl) (
                       then (get (byte omega) refl)
                         (then {middle = [ i32 ]} leave (then trap end))))))))))))
 
-len-body :
+pub len-body :
     Body
       (context-with
         [ record { mutable = true; scalar = i32 } ]
@@ -411,7 +409,7 @@ len-body = then (get (byte omega) refl) (
     then (set (byte omega) refl)
       (then (get (byte omega) refl) (then {middle = [ i32 ]} leave (then trap end))))
 
-entry-body : Body outside entry-code
+pub entry-body : Body outside entry-code
 entry-body = then (get (byte omega) refl) (
     then (const stack-base) (
       then (binary-op lt32) (
@@ -486,7 +484,7 @@ refines = (first-decodes, first-valid,
             (zeros first-locals))
           backs run in
       let path = counted (
-        join (entry-reaches st p n above small within fits)
+        join (entry-reaches first-module _ st p n (callee refl refl refl) above small within fits)
           (join landed.2 (step (out by-end) here))) in
       (landed.0, path.0, landed.1, invocation exported (callee refl refl refl) refl path.1))
 

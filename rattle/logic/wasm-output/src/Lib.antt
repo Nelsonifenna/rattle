@@ -11,3 +11,4 @@ pub mod Runs
 pub mod Constant
 pub mod Twice
 pub mod First
+pub mod Sum
