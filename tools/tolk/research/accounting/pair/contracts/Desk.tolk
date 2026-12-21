@@ -24,8 +24,11 @@ fun DeskState.finish(mutate self, failed: bool) {
     contract.setData(self.toCell());
 }
 
+// Only deployment carries StateInit in the supported profile
+fun incomingStateInit(): cell? asm "INMSG_STATEINIT"
+
 fun onInternalMessage(in: InMessage) {
-    if (in.body.isEmpty()) { return; }
+    if (in.body.isEmpty() && incomingStateInit() != null) { return; }
     var s = DeskState.fromCell(contract.getData());
     val bits = in.body.remainingBitsCount();
     assert (bits >= 32 && in.body.remainingRefsCount() == 0) throw 400;

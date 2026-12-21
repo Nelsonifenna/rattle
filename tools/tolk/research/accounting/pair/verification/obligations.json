@@ -71,7 +71,8 @@
         "model/proofs/Lib.antt"
       ],
       "theorems": [
-        "desk-intent"
+        "desk-intent",
+        "record-message"
       ]
     },
     {
@@ -114,7 +115,11 @@
         "record-flight",
         "ack-flight",
         "return-flight",
-        "completion"
+        "completion",
+        "desk-priority",
+        "record-priority",
+        "pair-priority",
+        "pair-commit"
       ]
     },
     {
@@ -168,7 +173,8 @@
         "model/proofs/Lib.antt"
       ],
       "theorems": [
-        "totals-intent"
+        "totals-intent",
+        "ack-message"
       ]
     },
     {
@@ -211,7 +217,11 @@
         "record-flight",
         "ack-flight",
         "return-flight",
-        "completion"
+        "completion",
+        "desk-priority",
+        "record-priority",
+        "pair-priority",
+        "pair-commit"
       ]
     }
   ]

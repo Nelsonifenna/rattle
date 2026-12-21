@@ -6,8 +6,11 @@ contract Totals {
     outgoingMessages: Ack
 }
 
+// Only deployment carries StateInit in the supported profile
+fun incomingStateInit(): cell? asm "INMSG_STATEINIT"
+
 fun onInternalMessage(in: InMessage) {
-    if (in.body.isEmpty()) { return; }
+    if (in.body.isEmpty() && incomingStateInit() != null) { return; }
     assert (in.body.remainingBitsCount() == 136 && in.body.remainingRefsCount() == 0) throw 400;
     assert (in.body.preloadUint(32) == 0x52454344) throw 400;
     val m = Record.fromSlice(in.body);

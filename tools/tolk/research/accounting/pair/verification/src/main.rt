@@ -76,9 +76,7 @@ fn process(p: &[u8], out: &mut [u8]) -> usize {
     let mut len = count + 1;
     let mut exit = 0u16;
     if kind == 1 && get(p, state + 267, 11) != 1024 { return 0; }
-    if bits == 0 && !bounced {
-        // Deployment carries no application message
-    } else if kind == 2 {
+    if kind == 2 {
         if bounced || bits != 136 || get(p, body, 32) != generated::OP_TotalsInRecord as u64 {
             exit = 400;
         } else {
@@ -91,14 +89,18 @@ fn process(p: &[u8], out: &mut [u8]) -> usize {
             put(out, next + 267, 8, r.1 as u64);
             put(out, next + 275, 8, r.2 as u64);
             put(out, next + 283, 64, r.3);
-            if r.4 {
+            let ack = model::ack_send(r.4, r.5);
+            if ack.0 {
+                if ack.1 != 2 { return 0; }
                 out[count] = 1;
                 i = 0;
                 while i < 32 { out[count + 2 + i] = owner[i]; i += 1; }
-                put(out, (count + 44) * 8, 64, 50000000);
+                out[count + 34] = ack.2;
+                out[count + 35] = if ack.3 { 1 } else { 0 };
+                put(out, (count + 44) * 8, 64, ack.4);
                 put(out, (count + 52) * 8, 16, 96);
                 put(out, (count + 54) * 8, 32, generated::OP_TotalsOutAck as u64);
-                put(out, (count + 58) * 8, 64, r.5);
+                put(out, (count + 58) * 8, 64, ack.5);
                 len = count + 66;
             }
         }
@@ -163,20 +165,24 @@ fn process(p: &[u8], out: &mut [u8]) -> usize {
         put(out, next + 633, 8, pending.2 as u64);
         put(out, next + 641, 8, pending.3 as u64);
         put(out, next + 649, 8, pending.4 as u64);
-        if pending.6 {
+        let record = model::record_send(pending.6, r.6, pending.2, pending.3, pending.4, r.2, r.3, r.4, r.5);
+        if record.0 {
+            if record.1 != 1 { return 0; }
             out[count] = 1;
             i = 0;
             while i < 32 { out[count + 2 + i] = peer[i]; i += 1; }
-            out[count + 35] = 1;
-            put(out, (count + 44) * 8, 64, 200000000);
+            out[count + 34] = record.2;
+            out[count + 35] = if record.3 { 1 } else { 0 };
+            put(out, (count + 44) * 8, 64, record.4);
             put(out, (count + 52) * 8, 16, 136);
             put(out, (count + 54) * 8, 32, generated::OP_DeskOutRecord as u64);
-            put(out, (count + 58) * 8, 64, r.6);
-            out[count + 66] = pending.2;
-            out[count + 67] = pending.3;
-            out[count + 68] = pending.4;
-            out[count + 69] = if pending.2 == 0 { r.2 as u8 } else { r.4 as u8 };
-            out[count + 70] = if pending.2 == 0 { r.3 as u8 } else { r.5 as u8 };
+            let payload = record.5;
+            put(out, (count + 58) * 8, 64, payload.0);
+            out[count + 66] = payload.1;
+            out[count + 67] = payload.2;
+            out[count + 68] = payload.3;
+            out[count + 69] = payload.4 as u8;
+            out[count + 70] = payload.5 as u8;
             len = count + 71;
         }
     }

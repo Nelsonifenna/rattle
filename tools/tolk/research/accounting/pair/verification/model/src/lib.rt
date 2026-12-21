@@ -85,3 +85,22 @@ pub fn desk(tag: u8, sender: bool, peer_ok: bool, bound: bool,
         else { (0, bound, a, b, sp as u16, sn as u16, last, (false, true, 0, 0, 0, false, false)) }
     }
 }
+
+// A present send has a logical recipient, mode, bounce flag, value and payload
+#[total]
+pub fn ack_send(sent: bool, q: u64) -> (bool, u8, u8, bool, u64, u64)
+    ensures { result ≡ specs.ack_send sent q }
+{
+    (sent, 2, 0, false, 50000000, q)
+}
+
+#[total]
+pub fn record_send(sent: bool, q: u64, slot: u8, op: u8, on: u8,
+                   ap: u16, an: u16, bp: u16, bn: u16)
+    -> (bool, u8, u8, bool, u64, (u64, u8, u8, u8, u16, u16))
+    ensures { result ≡ specs.record_send sent q slot op on ap an bp bn }
+{
+    let np = if slot == 0 { ap } else { bp };
+    let nn = if slot == 0 { an } else { bn };
+    (sent, 1, 0, true, 200000000, (q, slot, op, on, np, nn))
+}
