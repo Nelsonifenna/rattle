@@ -14,7 +14,8 @@
     "revision",
     "interface",
     "driver",
-    "replay"
+    "replay",
+    "manifest"
   ],
   "properties": {
     "schema": {
@@ -100,11 +101,15 @@
     "parameters": {
       "type": "object",
       "required": [
-        "fuzzSeed"
+        "fuzzSeed",
+        "dev"
       ],
       "properties": {
         "fuzzSeed": {
           "const": 42
+        },
+        "dev": {
+          "type": "boolean"
         }
       },
       "additionalProperties": false
@@ -155,6 +160,10 @@
     "replay": {
       "type": "string",
       "minLength": 1
+    },
+    "manifest": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
     }
   },
   "additionalProperties": false

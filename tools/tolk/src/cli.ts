@@ -20,7 +20,7 @@ import { randomUUID } from 'node:crypto'
 import { spawnSync } from 'node:child_process'
 import { parseArgs } from 'node:util'
 import { loadManifest, validateFields } from './manifest.ts'
-import { prepareActon, testActon, checkManifestToml } from './acton.ts'
+import { buildActon, copyActon, prepareActon, testActon, checkManifestToml } from './acton.ts'
 import { inspectContracts, resolveSchema, schemaDigest, canonical } from './abi.ts'
 import { generate } from './generate.ts'
 import {
@@ -180,7 +180,14 @@ function initialize() {
     report.next = 'Review rattle-tolk.json and add verification/scope.json and verification/obligations.json'
 }
 
-function compare(build: string, m: Manifest, schema: Schema, file: string, selected?: string) {
+function compare(
+    build: string,
+    m: Manifest,
+    schema: Schema,
+    file: string,
+    selected?: string,
+    original?: Record<string, any>
+) {
     start('compare')
     const cases = m.cases
     if (selected && !cases.some((c) => c.id === selected)) usage('Unknown case')
@@ -235,6 +242,13 @@ function compare(build: string, m: Manifest, schema: Schema, file: string, selec
         report.case = c.id
         return prepareCase(c, m, schema, traces[i], hashes, deployments[i])
     })
+    if (original) {
+        const complete =
+            original.traceCheck === 'matched' ? cases.length : cases.findIndex((c) => c.id === original.case)
+        const coverage = Object.fromEntries(cases.slice(0, complete).map((c, i) => [c.id, plans[i].coverage]))
+        if (complete < 0 || canonical(coverage) !== canonical(original.coverage))
+            throw new ToolError(5, 'BUNDLE_INTEGRITY', 'Recorded coverage differs from the traces')
+    }
     const tests = junitCases(join(build, 'junit'))
     try {
         requireAssertions(m, schema, report.getterAssertions, deployments, !run)
@@ -362,11 +376,13 @@ function main() {
             'driver',
             'interface',
             'code',
+            'dev',
+            'manifest',
             'sources'
         ])
             report[k] = saved.report[k]
         done()
-        compare(build, manifest, schema, saved.model.file, opts.case)
+        compare(build, manifest, schema, saved.model.file, opts.case, saved.report)
         return
     }
     if (args.length || !['build', 'generate', 'lock', 'prove', 'test', 'check'].includes(command))
@@ -374,14 +390,17 @@ function main() {
     if (command === 'lock' && !opts.update) usage('Use lock --update')
     mkdirSync(dir, { recursive: true, mode: 0o700 })
     run = true
-    const m = loadManifest(project)
+    const snapshot = join(work, 'project')
+    copyActon(project, snapshot)
+    const m = loadManifest(snapshot)
+    report.manifest = digest(join(snapshot, 'rattle-tolk.json'))
     start('build')
     const acton = spawnSync('which', ['acton'], { encoding: 'utf8' }).stdout.trim()
     const pins = json(join(base, 'fixtures/baseline.json'))
     if (!acton || digest(acton) !== pins.actonSha256)
         throw new ToolError(5, 'ACTON_VERSION', 'Expected the pinned Acton executable')
     report.versions = { node: process.version, acton: pins.acton, tolk: pins.tolk, bazel: '9.3.1' }
-    const build = prepareActon(project, join(work, 'project'), m)
+    const build = buildActon(snapshot, m)
     const schema = resolveSchema(build, m)
     validateFields(m, schema)
     for (const [i, c] of m.cases.entries())
@@ -413,7 +432,13 @@ function main() {
     done()
     if (command === 'generate') return
     start('lock')
-    const input = inputs(project, m, schema, command === 'lock')
+    const input = inputs(
+        project,
+        m,
+        schema,
+        command === 'lock',
+        command === 'lock' ? undefined : join(work, 'verification')
+    )
     report.obligations = input.scope
     report.assumptions = [
         'The RTK1 adapter supplies the decoded fields and address comparisons',
@@ -437,12 +462,13 @@ function main() {
     const model = localModel(project, input.key, input.lock)
     done()
     report.model = model.proof
+    report.dev = !!opts.dev
     report.modelProof = opts.dev ? 'unproved' : 'proved'
     if (command === 'prove') return
     start('test')
     testActon(build)
     report.getterAssertions = readAssertions(dirname(build), m, schema)
-    capture(project, dir, build, schema)
+    capture(input.v, dir, build, schema)
     captured = true
     done()
     compare(join(dir, 'build'), m, schema, model.file)

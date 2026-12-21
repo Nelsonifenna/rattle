@@ -250,7 +250,8 @@ test('Validate locks, proof scopes, reports and bundle indices', () => {
         replay: 'rattle-tolk replay',
         report: 'report.json',
         model,
-        parameters: { fuzzSeed: 42 },
+        manifest: '0'.repeat(64),
+        parameters: { fuzzSeed: 42, dev: false },
         inventory: [{ path: 'report.json', size: 10, sha256: hash }]
     }
     const sample: Record<string, unknown[]> = {

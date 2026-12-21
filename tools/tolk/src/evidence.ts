@@ -34,14 +34,10 @@ export function artifacts(build: string, schema: Schema, trace = false) {
     return hashes
 }
 
-export function capture(project: string, dir: string, build: string, schema: Schema) {
-    for (const name of [
-        'rattle-tolk.json',
-        'verification/toolchain.lock.json',
-        'verification/scope.json',
-        'verification/obligations.json'
-    ])
-        cpSync(join(project, name), join(dir, name))
+export function capture(verification: string, dir: string, build: string, schema: Schema) {
+    cpSync(join(dirname(build), 'rattle-tolk.json'), join(dir, 'rattle-tolk.json'))
+    for (const name of ['toolchain.lock.json', 'scope.json', 'obligations.json'])
+        cpSync(join(verification, name), join(dir, 'verification', name))
     for (const name of ['abi', 'boc', 'junit', 'traces', ...schema.contracts.map((c) => c.name + '.json')])
         cpSync(join(build, name), join(dir, 'build', name), { recursive: true })
 }
@@ -63,7 +59,8 @@ export function bundle(dir: string, report: Record<string, any>) {
         interface: report.interface,
         replay: report.replay,
         driver: report.driver,
-        parameters: { fuzzSeed: 42 },
+        manifest: report.manifest,
+        parameters: { fuzzSeed: 42, dev: report.dev },
         inventory
     })
 }
@@ -123,13 +120,17 @@ export function openBundle(project: string, index: string) {
         report.profile !== b.profile ||
         report.revision !== b.model.revision ||
         report.tolkEquivalence !== 'not-proved' ||
-        !['proved', 'unproved'].includes(report.modelProof) ||
+        b.parameters.dev !== report.dev ||
+        (report.dev && report.command !== 'test') ||
+        report.modelProof !== (report.dev ? 'unproved' : 'proved') ||
+        b.manifest !== report.manifest ||
         report.report !== '.rattle-tolk/runs/' + report.runId + '/report.json' ||
         canonical(report.model) !== canonical(b.model)
     )
         fail()
     let lock
     try {
+        if (digest(join(dir, 'rattle-tolk.json')) !== b.manifest) fail()
         lock = readLock(join(dir, 'verification/toolchain.lock.json'))
     } catch {
         fail()

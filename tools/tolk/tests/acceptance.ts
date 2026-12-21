@@ -164,6 +164,9 @@ try {
     record('T11', { cycle: 'Counter -> Relay -> Counter', returnRoute: b.coverage['relay-bounce'] })
     record('T13', { decoderOnly: ['ACTION_FAILED', 'COMPUTE_SKIPPED', 'BOUNCE_FAILED'] })
     const complete = replayBundleControls(pair, run, 0)
+    assert.equal(run(pair, ['test', '--dev']).modelProof, 'unproved')
+    assert.equal(replay(pair, 'single', 0).modelProof, 'unproved')
+    replayBundleControls(pair, run, 0)
     const source = join(pair, 'contracts/Counter.tolk')
     const fresh = pair + ' clean'
     run(work, ['new', fresh, '--template', 'pair'])

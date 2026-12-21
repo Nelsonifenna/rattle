@@ -683,6 +683,12 @@ For multiple substantive failures return the first in stage order and list the r
 
 Store a relative file inventory with byte sizes and SHA-256 digests, the normalizer version, schema, test parameters, raw trace references, model and toolchain identities, report path and replay command in `bundle.json`
 
+Read the manifest and proof inputs from private copies and keep those copies with the run
+
+Record the manifest digest and the development flag in both the index and the report
+
+Replay checks the proof status against that flag and recounts transactions and steps for every completed case, including the prefix before a mismatch
+
 Reject duplicate paths, absolute paths and paths or symlinks escaping the bundle, keep the index outside its own digest inventory and publish no keys, environment contents, private paths or confidential sources
 
 Use a run-specific path for durable reports even when the interactive command shows `latest`

@@ -189,6 +189,11 @@ export function checkManifestToml(project: string, manifest?: Manifest): string[
     return selected
 }
 export function prepareActon(project: string, work: string, manifest?: Manifest): string {
+    copyActon(project, work)
+    return buildActon(work, manifest)
+}
+
+export function copyActon(project: string, work: string) {
     const source = realpathSync(project),
         destination = resolve(work)
     if (source === destination || inside(source, destination) || inside(destination, source))
@@ -200,6 +205,9 @@ export function prepareActon(project: string, work: string, manifest?: Manifest)
         dereference: false,
         filter: (p) => projectEntry(source, p)
     })
+}
+
+export function buildActon(destination: string, manifest?: Manifest) {
     const selected = checkManifestToml(destination, manifest)
     const toml = parseToml(readFileSync(join(destination, 'Acton.toml'), 'utf8')) as Record<string, unknown>
     const contracts = toml.contracts as Record<string, unknown>

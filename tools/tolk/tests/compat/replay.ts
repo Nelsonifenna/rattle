@@ -11,9 +11,11 @@ export function replayBundleControls(project: string, run: Run, exit: number) {
     cpSync(realpathSync(join(project, '.rattle-tolk/runs/latest')), dir, { recursive: true })
     const index = join(dir, 'bundle.json')
     const original = readFileSync(index)
+    const proof = json(join(dir, 'report.json')).modelProof
     const check = (code: number) => run(project, ['replay', index, '--case', 'single'], code)
     function restored() {
         const r = check(exit)
+        assert.equal(r.modelProof, proof)
         assert.equal(r.traceCheck, exit ? 'mismatch' : 'matched')
         if (exit) assert.equal(r.error.path, '/c/last')
     }
@@ -70,6 +72,26 @@ export function replayBundleControls(project: string, run: Run, exit: number) {
         writeFileSync(index, original)
         restored()
     }
+    inconsistent('proofStatus', 'report.json', (s) => {
+        const r = JSON.parse(s)
+        r.modelProof = proof === 'proved' ? 'unproved' : 'proved'
+        return JSON.stringify(r)
+    })
+    inconsistent('caseSteps', 'report.json', (s) => {
+        const r = JSON.parse(s)
+        r.coverage.single = { transactions: 4, steps: 123 }
+        return JSON.stringify(r)
+    })
+    inconsistent('initialState', 'rattle-tolk.json', (s) => {
+        const m = JSON.parse(s)
+        m.cases[0].initial.c.n = '5'
+        return JSON.stringify(m)
+    })
+    inconsistent('rootValue', 'rattle-tolk.json', (s) => {
+        const m = JSON.parse(s)
+        delete m.cases[0].roots[1].valueNano
+        return JSON.stringify(m)
+    })
     inconsistent('observationsDigest', 'report.json', (s) =>
         s.replace(JSON.parse(s).observations, '0'.repeat(64))
     )

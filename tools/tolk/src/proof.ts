@@ -98,8 +98,8 @@ export function compiler(project: string) {
     return { root, revision, hash }
 }
 
-export function inputs(project: string, m: Manifest, schema: Schema, update = false) {
-    const v = join(project, 'verification')
+export function inputs(project: string, m: Manifest, schema: Schema, update = false, snapshot?: string) {
+    let v = join(project, 'verification')
     const registry = join(v, 'obligations.json')
     if (
         !existsSync(registry) ||
@@ -113,6 +113,14 @@ export function inputs(project: string, m: Manifest, schema: Schema, update = fa
         )
     if (lstatSync(v).isSymbolicLink()) trust('Unexpected verification symlink')
     const names = files(v, ['.rattle', 'bazel-*', 'MODULE.bazel.lock', 'toolchain.lock.json'])
+    if (snapshot) {
+        const lock = 'toolchain.lock.json'
+        const path = join(v, lock)
+        if (lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink()) trust('Unexpected lock symlink')
+        for (const name of existsSync(path) ? [...names, lock] : names)
+            cpSync(join(v, name), join(snapshot, name))
+        v = snapshot
+    }
     const definitions: Record<string, string> = {}
     for (const n of names) {
         const text = readFileSync(join(v, n), 'utf8')
