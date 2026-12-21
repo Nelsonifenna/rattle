@@ -21,7 +21,7 @@ import { spawnSync } from 'node:child_process'
 import { parseArgs } from 'node:util'
 import { loadManifest, validateFields } from './manifest.ts'
 import { prepareActon, testActon, checkManifestToml } from './acton.ts'
-import { resolveSchema, schemaDigest, canonical } from './abi.ts'
+import { inspectContracts, resolveSchema, schemaDigest, canonical } from './abi.ts'
 import { generate } from './generate.ts'
 import {
     base,
@@ -118,6 +118,13 @@ function doctor() {
 function initialize() {
     const names = checkManifestToml(project)
     if (!names.length) usage('Declare a source contract in Acton.toml')
+    const inspection = mkdtempSync(join(tmpdir(), 'rattle tolk init '))
+    try {
+        const build = prepareActon(project, join(inspection, 'project'))
+        inspectContracts(build, names)
+    } finally {
+        rmSync(inspection, { recursive: true, force: true })
+    }
     if (!existsSync('rattle-tolk.json')) {
         const roles: Manifest['roles'] = { issuer: { treasury: 'issuer' } }
         for (const n of names) roles[n] = { contract: n }

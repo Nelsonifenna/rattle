@@ -1,5 +1,6 @@
 import { strict as assert } from 'node:assert'
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -72,6 +73,56 @@ test('imports reject scripts and source escapes, and selected contract closure i
             () => prepareActon(bad, join(temp, 'bad-copy'), selected),
             (e) => e instanceof ToolError && e.code === 'ACTON_HOOK'
         )
+    } finally {
+        rmSync(temp, { recursive: true, force: true })
+    }
+})
+
+test('init inspects the ABI before writes and is repeatable for valid imports', () => {
+    const temp = mkdtempSync(join(tmpdir(), 'tolk-init-'))
+    try {
+        const project = join(temp, 'project')
+        cpSync(join(root, 'examples/single'), project, { recursive: true })
+        const cli = join(root, 'src/cli.ts')
+        const run = () => spawnSync(process.execPath, [cli, 'init', '.'], { cwd: project, encoding: 'utf8' })
+        const acton = readFileSync(join(project, 'Acton.toml'), 'utf8')
+        const manifest = readFileSync(join(project, 'rattle-tolk.json'), 'utf8')
+        rmSync(join(project, 'verification'), { recursive: true })
+        rmSync(join(project, 'rattle-tolk.json'))
+        const contractPath = join(project, 'contracts/Counter.tolk')
+        const source = readFileSync(contractPath, 'utf8')
+        writeFileSync(
+            contractPath,
+            source.replace('get fun current(): int', 'get fun current(value: int): int')
+        )
+        const rejected = run()
+        assert.equal(rejected.status, 2, rejected.stdout + rejected.stderr)
+        const failure = JSON.parse(rejected.stdout) as {
+            error?: { code?: string; path?: string; message?: string }
+        }
+        assert.equal(failure.error?.code, 'UNSUPPORTED')
+        assert.equal(failure.error?.path, '/get_methods/0')
+        assert.match(failure.error?.message ?? '', /Counter\.current/)
+        assert.equal(readFileSync(join(project, 'Acton.toml'), 'utf8'), acton)
+        assert.equal(
+            readFileSync(contractPath, 'utf8'),
+            source.replace('get fun current(): int', 'get fun current(value: int): int')
+        )
+        assert(!existsSync(join(project, 'rattle-tolk.json')))
+        assert(!existsSync(join(project, 'verification')))
+
+        writeFileSync(contractPath, source)
+        const before = [acton, source]
+        for (let i = 0; i < 2; i++) {
+            const result = run()
+            assert.equal(result.status, 0, result.stdout + result.stderr)
+            assert.equal(readFileSync(join(project, 'Acton.toml'), 'utf8'), before[0])
+            assert.equal(readFileSync(contractPath, 'utf8'), before[1])
+        }
+        writeFileSync(join(project, 'rattle-tolk.json'), manifest)
+        const built = spawnSync(process.execPath, [cli, 'build'], { cwd: project, encoding: 'utf8' })
+        assert.equal(built.status, 0, built.stdout + built.stderr)
+        assert.match(JSON.parse(built.stdout).code.Counter, /^[a-f0-9]{64}$/)
     } finally {
         rmSync(temp, { recursive: true, force: true })
     }

@@ -132,7 +132,7 @@ function resolveContract(a: Json, name: string): Contract {
                 !Number.isInteger(g.return_ty_idx) ||
                 !['int', 'bool'].includes(kind)
             )
-                bad('/get_methods/' + i, 'Unsupported getter')
+                bad('/get_methods/' + i, `Unsupported getter ${name}.${String(g.name ?? i)}`)
             return [identifier(g.name, '/get_methods/' + i), g.tvm_method_id, kind]
         })
         .sort((a, b) => a[1] - b[1])
@@ -156,14 +156,8 @@ function resolveContract(a: Json, name: string): Contract {
 }
 
 export function resolveSchema(build: string, manifest: Manifest): Schema {
-    const names = [
-        ...new Set(Object.values(manifest.roles).flatMap((r) => (r.contract ? [r.contract] : [])))
-    ].sort()
-    const contracts = names.map((name) => {
-        identifier(name, '/roles')
-        const abi = JSON.parse(readFileSync(join(build, 'abi', name + '.json'), 'utf8'))
-        return resolveContract(abi, name)
-    })
+    const names = Object.values(manifest.roles).flatMap((r) => (r.contract ? [r.contract] : []))
+    const { contracts } = inspectContracts(build, names, '/roles')
     for (const [i, r] of manifest.routes.entries()) {
         const from = contracts.find((c) => c.name === manifest.roles[r.from]?.contract)
         const to = contracts.find((c) => c.name === manifest.roles[r.to]?.contract)
@@ -176,6 +170,15 @@ export function resolveSchema(build: string, manifest: Manifest): Schema {
         )
             bad('/routes/' + i, 'Incompatible message layouts')
     }
+    return { schema: 1, profile: 'ton-internal-v1', contracts }
+}
+
+export function inspectContracts(build: string, names: string[], path = '/contracts'): Schema {
+    const contracts = [...new Set(names)].sort().map((name) => {
+        identifier(name, path)
+        const abi = JSON.parse(readFileSync(join(build, 'abi', name + '.json'), 'utf8'))
+        return resolveContract(abi, name)
+    })
     return { schema: 1, profile: 'ton-internal-v1', contracts }
 }
 
