@@ -1,14 +1,20 @@
 -- Copyright 2026 Anthropic PBC
 -- SPDX-License-Identifier: Apache-2.0
 
-from Prim.Native.Nat use suc, ℕ, ◌-◌, ◌<◌, ◌≤◌
-from RattleWasm.Binary use Unsigned
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from RattleWasm.Binary use Signed64, Unsigned
 from RattleWasm.Execution use Transition, running, trapped, zeros
-from RattleWasm.Module use Code, Export, Module, function
-from RattleWasm.Numeric use Scalar
-from RattleWasm.Typing use Expression, Signature, block-type, push, results-of
-from native.List use drop, get_elem?, length, take
-from std.List use List, [], reverse, ◌++◌, ◌∷◌
+from RattleWasm.Memory use Access, Store as Stored
+from RattleWasm.Module use Code, Export, Limits, Module, Segment, function
+from RattleWasm.Numeric use Scalar, f32, i32, i64
+from RattleWasm.Typing use
+    Expression, MemArg, Signature, block-type, is-memory, memory-exponent, memory-type, push,
+    results-of
+from native.Bool use eqb, leb
+from native.List use drop, get_elem?, length, set, take
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], map, reverse, ◌++◌, ◌∷◌
+from std.Logic use ◌⊎◌
 from std.Option use Option, none, some
 from std.Path use ◌≡◌
 
@@ -23,10 +29,55 @@ pub data Label : Type 0 where
 pub data Frame : Type 0 where
   frame : ℕ → List ℕ → List ℕ → List ℕ → List Label → Frame
 
+pub record Store : Type 0 where
+  pub globals : List ℕ
+  pub memory : List ℕ
+
 pub data Config : Type 0 where
-  active : Frame → List Frame → Config
-  finished : List ℕ → Config
-  faulted : Config
+  active : Frame → List Frame → Store → Config
+  finished : List ℕ → Store → Config
+  faulted : Store → Config
+
+abbrev pub blank : ℕ → List ℕ
+blank zero = []
+blank (suc n) = 0 ∷ blank n
+
+abbrev pub repeated : ℕ → ℕ → List ℕ
+repeated zero _ = []
+repeated (suc n) byte = byte ∷ repeated n byte
+
+abbrev pub little : List ℕ → ℕ
+little [] = 0
+little (byte ∷ rest) = byte + 256 * little rest
+
+abbrev pub bytes-of : ℕ → ℕ → List ℕ
+bytes-of zero _ = []
+bytes-of (suc n) value = value % 256 ∷ bytes-of n (value / 256)
+
+abbrev pub memory-signed : ℕ → Bool
+memory-signed op = eqb op 44 || eqb op 46 || eqb op 48 || eqb op 50 || eqb op 52
+
+abbrev pub scalar-bits : Scalar → ℕ
+scalar-bits i32 = 32
+scalar-bits i64 = 64
+scalar-bits f32 = 32
+
+abbrev pub loaded : ℕ → List ℕ → ℕ
+loaded op raw =
+    cond (memory-signed op && leb (2 ^ (8 * length raw - 1)) (little raw))
+      (little raw + 2 ^ scalar-bits (memory-type op) - 2 ^ (8 * length raw))
+      (little raw)
+
+abbrev pub pages : List ℕ → ℕ
+pages memory = length memory / 65536
+
+abbrev pub fill-of : List ℕ → ℕ → ℕ → ℕ → List ℕ
+fill-of memory target byte count =
+    (take target memory ++ repeated count byte) ++ drop (target + count) memory
+
+abbrev pub copy-of : List ℕ → ℕ → ℕ → ℕ → List ℕ
+copy-of memory target source count =
+    (take target memory ++ take count (drop source memory)) ++ drop (target + count) memory
 
 abbrev pub unwind : ℕ → ℕ → List ℕ → List ℕ
 unwind keep height stack = take keep stack ++ drop (length stack - height) stack
@@ -55,157 +106,347 @@ pub data Callee (m : Module) : ℕ → Signature → Code → Type 0 where
 
 pub data Step (m : Module) : Config → Config → Type 0 where
   plain : {r : ℕ} {code code' stack stack' ls ls' : List ℕ} {labels : List Label} {cs : List Frame}
+      {st : Store}
       → Transition (running code stack ls) (running code' stack' ls')
       → Step m
-          (active (frame r code stack ls labels) cs)
-          (active (frame r code' stack' ls' labels) cs)
+          (active (frame r code stack ls labels) cs st)
+          (active (frame r code' stack' ls' labels) cs st)
   fault : {r : ℕ} {code stack ls : List ℕ} {labels : List Label} {cs : List Frame}
+      {st : Store}
       → Transition (running code stack ls) trapped
-      → Step m (active (frame r code stack ls labels) cs) faulted
+      → Step m (active (frame r code stack ls labels) cs st) (faulted st)
   block :
       {c ls' : _} {r : ℕ} {ty : Option Scalar} {body tail stack ls : List ℕ} {labels : List Label}
       {cs : List Frame}
+      {st : Store}
       → Expression c (results-of ty ∷ ls') 11 body [] (push (results-of ty) []) tail
       → Step m
-          (active (frame r (2 ∷ block-type ty ∷ body) stack ls labels) cs)
-          (active (frame r body stack ls (exit (arity ty) tail (length stack) ∷ labels)) cs)
+          (active (frame r (2 ∷ block-type ty ∷ body) stack ls labels) cs st)
+          (active (frame r body stack ls (exit (arity ty) tail (length stack) ∷ labels)) cs st)
   loop :
       {c ls' : _} {r : ℕ} {ty : Option Scalar} {body tail stack ls : List ℕ} {labels : List Label}
       {cs : List Frame}
+      {st : Store}
       → Expression c ([] ∷ ls') 11 body [] (push (results-of ty) []) tail
       → Step m
-          (active (frame r (3 ∷ block-type ty ∷ body) stack ls labels) cs)
-          (active (frame r body stack ls (repeat body (length stack) ∷ labels)) cs)
+          (active (frame r (3 ∷ block-type ty ∷ body) stack ls labels) cs st)
+          (active (frame r body stack ls (repeat body (length stack) ∷ labels)) cs st)
   if-taken :
       {c ls' : _} {r value : ℕ} {body tail stack ls : List ℕ} {labels : List Label}
       {cs : List Frame}
+      {st : Store}
       → Expression c ([] ∷ ls') 11 body [] [] tail
       → 0 < value
       → Step m
-          (active (frame r (4 ∷ 64 ∷ body) (value ∷ stack) ls labels) cs)
-          (active (frame r body stack ls (exit 0 tail (length stack) ∷ labels)) cs)
+          (active (frame r (4 ∷ 64 ∷ body) (value ∷ stack) ls labels) cs st)
+          (active (frame r body stack ls (exit 0 tail (length stack) ∷ labels)) cs st)
   if-skipped :
       {c ls' : _} {r : ℕ} {body tail stack ls : List ℕ} {labels : List Label} {cs : List Frame}
+      {st : Store}
       → Expression c ([] ∷ ls') 11 body [] [] tail
       → Step m
-          (active (frame r (4 ∷ 64 ∷ body) (0 ∷ stack) ls labels) cs)
-          (active (frame r tail stack ls labels) cs)
+          (active (frame r (4 ∷ 64 ∷ body) (0 ∷ stack) ls labels) cs st)
+          (active (frame r tail stack ls labels) cs st)
   then-taken :
       {c ls' : _} {r value : ℕ} {ty : Option Scalar} {body other tail stack ls : List ℕ}
       {labels : List Label} {cs : List Frame}
+      {st : Store}
       → Expression c (results-of ty ∷ ls') 5 body [] (push (results-of ty) []) other
       → Expression c (results-of ty ∷ ls') 11 other [] (push (results-of ty) []) tail
       → 0 < value
       → Step m
-          (active (frame r (4 ∷ block-type ty ∷ body) (value ∷ stack) ls labels) cs)
-          (active (frame r body stack ls (exit (arity ty) tail (length stack) ∷ labels)) cs)
+          (active (frame r (4 ∷ block-type ty ∷ body) (value ∷ stack) ls labels) cs st)
+          (active (frame r body stack ls (exit (arity ty) tail (length stack) ∷ labels)) cs st)
   else-taken :
       {c ls' : _} {r : ℕ} {ty : Option Scalar} {body other tail stack ls : List ℕ}
       {labels : List Label} {cs : List Frame}
+      {st : Store}
       → Expression c (results-of ty ∷ ls') 5 body [] (push (results-of ty) []) other
       → Expression c (results-of ty ∷ ls') 11 other [] (push (results-of ty) []) tail
       → Step m
-          (active (frame r (4 ∷ block-type ty ∷ body) (0 ∷ stack) ls labels) cs)
-          (active (frame r other stack ls (exit (arity ty) tail (length stack) ∷ labels)) cs)
+          (active (frame r (4 ∷ block-type ty ∷ body) (0 ∷ stack) ls labels) cs st)
+          (active (frame r other stack ls (exit (arity ty) tail (length stack) ∷ labels)) cs st)
   else-end :
       {r keep height : ℕ} {rest tail stack ls : List ℕ} {labels : List Label} {cs : List Frame}
+      {st : Store}
       → Step m
-          (active (frame r (5 ∷ rest) stack ls (exit keep tail height ∷ labels)) cs)
-          (active (frame r tail stack ls labels) cs)
+          (active (frame r (5 ∷ rest) stack ls (exit keep tail height ∷ labels)) cs st)
+          (active (frame r tail stack ls labels) cs st)
   end : {r : ℕ} {rest stack ls : List ℕ} {label : Label} {labels : List Label} {cs : List Frame}
+      {st : Store}
       → Step m
-          (active (frame r (11 ∷ rest) stack ls (label ∷ labels)) cs)
-          (active (frame r rest stack ls labels) cs)
+          (active (frame r (11 ∷ rest) stack ls (label ∷ labels)) cs st)
+          (active (frame r rest stack ls labels) cs st)
   branch :
       {r depth keep height : ℕ} {bytes rest tail stack ls : List ℕ} {labels : List Label}
       {cs : List Frame}
+      {st : Store}
       → Unsigned 5 bytes depth rest
       → get_elem? labels depth ≡ some (exit keep tail height)
       → Step m
-          (active (frame r (12 ∷ bytes) stack ls labels) cs)
-          (active (frame r tail (unwind keep height stack) ls (drop (suc depth) labels)) cs)
+          (active (frame r (12 ∷ bytes) stack ls labels) cs st)
+          (active (frame r tail (unwind keep height stack) ls (drop (suc depth) labels)) cs st)
   again :
       {r depth height : ℕ} {bytes rest body stack ls : List ℕ} {labels : List Label}
       {cs : List Frame}
+      {st : Store}
       → Unsigned 5 bytes depth rest
       → get_elem? labels depth ≡ some (repeat body height)
       → Step m
-          (active (frame r (12 ∷ bytes) stack ls labels) cs)
-          (active (frame r body (unwind 0 height stack) ls (drop depth labels)) cs)
+          (active (frame r (12 ∷ bytes) stack ls labels) cs st)
+          (active (frame r body (unwind 0 height stack) ls (drop depth labels)) cs st)
   branch-if :
       {r depth keep height value : ℕ} {bytes rest tail stack ls : List ℕ} {labels : List Label}
       {cs : List Frame}
+      {st : Store}
       → Unsigned 5 bytes depth rest
       → get_elem? labels depth ≡ some (exit keep tail height)
       → 0 < value
       → Step m
-          (active (frame r (13 ∷ bytes) (value ∷ stack) ls labels) cs)
-          (active (frame r tail (unwind keep height stack) ls (drop (suc depth) labels)) cs)
+          (active (frame r (13 ∷ bytes) (value ∷ stack) ls labels) cs st)
+          (active (frame r tail (unwind keep height stack) ls (drop (suc depth) labels)) cs st)
   again-if :
       {r depth height value : ℕ} {bytes rest body stack ls : List ℕ} {labels : List Label}
       {cs : List Frame}
+      {st : Store}
       → Unsigned 5 bytes depth rest
       → get_elem? labels depth ≡ some (repeat body height)
       → 0 < value
       → Step m
-          (active (frame r (13 ∷ bytes) (value ∷ stack) ls labels) cs)
-          (active (frame r body (unwind 0 height stack) ls (drop depth labels)) cs)
+          (active (frame r (13 ∷ bytes) (value ∷ stack) ls labels) cs st)
+          (active (frame r body (unwind 0 height stack) ls (drop depth labels)) cs st)
   stay : {r depth : ℕ} {bytes rest stack ls : List ℕ} {labels : List Label} {cs : List Frame}
+      {st : Store}
       → Unsigned 5 bytes depth rest
       → Step m
-          (active (frame r (13 ∷ bytes) (0 ∷ stack) ls labels) cs)
-          (active (frame r rest stack ls labels) cs)
+          (active (frame r (13 ∷ bytes) (0 ∷ stack) ls labels) cs st)
+          (active (frame r rest stack ls labels) cs st)
   back :
       {r r' : ℕ} {code stack ls code' stack' ls' : List ℕ} {labels labels' : List Label}
       {cs : List Frame}
+      {st : Store}
       → Returning code labels
       → Step m
-          (active (frame r code stack ls labels) (frame r' code' stack' ls' labels' ∷ cs))
-          (active (frame r' code' (take r stack ++ stack') ls' labels') cs)
-  out : {r : ℕ} {code stack ls : List ℕ} {labels : List Label}
+          (active (frame r code stack ls labels) (frame r' code' stack' ls' labels' ∷ cs) st)
+          (active (frame r' code' (take r stack ++ stack') ls' labels') cs st)
+  out : {r : ℕ} {code stack ls : List ℕ} {labels : List Label} {st : Store}
       → Returning code labels
-      → Step m (active (frame r code stack ls labels) []) (finished (take r stack))
+      → Step m (active (frame r code stack ls labels) [] st) (finished (take r stack) st)
   back-if :
       {r r' value : ℕ} {bytes rest stack ls code' stack' ls' : List ℕ} {labels labels' : List Label}
       {cs : List Frame}
+      {st : Store}
       → Unsigned 5 bytes (length labels) rest
       → 0 < value
       → Step m
           (active
             (frame r (13 ∷ bytes) (value ∷ stack) ls labels)
-            (frame r' code' stack' ls' labels' ∷ cs))
-          (active (frame r' code' (take r stack ++ stack') ls' labels') cs)
-  out-if : {r value : ℕ} {bytes rest stack ls : List ℕ} {labels : List Label}
+            (frame r' code' stack' ls' labels' ∷ cs) st)
+          (active (frame r' code' (take r stack ++ stack') ls' labels') cs st)
+  out-if : {r value : ℕ} {bytes rest stack ls : List ℕ} {labels : List Label} {st : Store}
       → Unsigned 5 bytes (length labels) rest
       → 0 < value
       → Step m
-          (active (frame r (13 ∷ bytes) (value ∷ stack) ls labels) [])
-          (finished (take r stack))
+          (active (frame r (13 ∷ bytes) (value ∷ stack) ls labels) [] st)
+          (finished (take r stack) st)
   call :
       {r i : ℕ} {s : Signature} {c : Code} {bytes rest stack ls : List ℕ} {labels : List Label}
       {cs : List Frame}
+      {st : Store}
       → Unsigned 5 bytes i rest
       → Callee m i s c
       → length s.parameters ≤ length stack
-      → Step m (active (frame r (16 ∷ bytes) stack ls labels) cs) (
+      → Step m (active (frame r (16 ∷ bytes) stack ls labels) cs st) (
           active
             (frame
               (length s.results)
               c.code []
               (reverse (take (length s.parameters) stack) ++ zeros c.locals)
               [])
-            (frame r rest (drop (length s.parameters) stack) ls labels ∷ cs))
+            (frame r rest (drop (length s.parameters) stack) ls labels ∷ cs) st)
+  constant64 :
+      {r value : ℕ} {bytes rest stack ls : List ℕ} {labels : List Label} {cs : List Frame}
+      {st : Store}
+      → Signed64 10 bytes value rest
+      → Step m
+          (active (frame r (66 ∷ bytes) stack ls labels) cs st)
+          (active (frame r rest (value ∷ stack) ls labels) cs st)
+  choose :
+      {r a b c : ℕ} {rest stack ls : List ℕ} {labels : List Label} {cs : List Frame}
+      {st : Store}
+      → Step m
+          (active (frame r (27 ∷ rest) (c ∷ b ∷ a ∷ stack) ls labels) cs st)
+          (active (frame r rest (cond (eqb c 0) b a ∷ stack) ls labels) cs st)
+  global-get :
+      {r index value : ℕ} {bytes rest stack ls : List ℕ} {labels : List Label}
+      {cs : List Frame}
+      {st : Store}
+      → Unsigned 5 bytes index rest
+      → get_elem? st.globals index ≡ some value
+      → Step m
+          (active (frame r (35 ∷ bytes) stack ls labels) cs st)
+          (active (frame r rest (value ∷ stack) ls labels) cs st)
+  global-set :
+      {r index value : ℕ} {bytes rest stack ls : List ℕ} {labels : List Label}
+      {cs : List Frame}
+      {st : Store}
+      → Unsigned 5 bytes index rest
+      → index < length st.globals
+      → Step m
+          (active (frame r (36 ∷ bytes) (value ∷ stack) ls labels) cs st)
+          (active (frame r rest stack ls labels) cs
+            (record st { globals = set st.globals index value }))
+  load :
+      {r op offset address : ℕ} {bytes rest stack ls : List ℕ} {labels : List Label}
+      {cs : List Frame}
+      {st : Store}
+      → is-memory op ≡ true
+      → op < 54
+      → MemArg (memory-exponent op) bytes offset rest
+      → Access (length st.memory) (address + offset) (2 ^ memory-exponent op) true
+      → Step m
+          (active (frame r (op ∷ bytes) (address ∷ stack) ls labels) cs st)
+          (active
+            (frame r rest
+              (loaded op (take (2 ^ memory-exponent op) (drop (address + offset) st.memory))
+                ∷ stack)
+              ls labels)
+            cs st)
+  load-fault :
+      {r op offset address : ℕ} {bytes rest stack ls : List ℕ} {labels : List Label}
+      {cs : List Frame}
+      {st : Store}
+      → is-memory op ≡ true
+      → op < 54
+      → MemArg (memory-exponent op) bytes offset rest
+      → Access (length st.memory) (address + offset) (2 ^ memory-exponent op) false
+      → Step m (active (frame r (op ∷ bytes) (address ∷ stack) ls labels) cs st) (faulted st)
+  store :
+      {r op offset address value : ℕ} {bytes rest stack ls memory : List ℕ}
+      {labels : List Label} {cs : List Frame}
+      {st : Store}
+      → is-memory op ≡ true
+      → 53 < op
+      → MemArg (memory-exponent op) bytes offset rest
+      → Stored st.memory (address + offset) (bytes-of (2 ^ memory-exponent op) value) true memory
+      → Step m
+          (active (frame r (op ∷ bytes) (value ∷ address ∷ stack) ls labels) cs st)
+          (active (frame r rest stack ls labels) cs (record st { memory = memory }))
+  store-fault :
+      {r op offset address value : ℕ} {bytes rest stack ls : List ℕ} {labels : List Label}
+      {cs : List Frame}
+      {st : Store}
+      → is-memory op ≡ true
+      → 53 < op
+      → MemArg (memory-exponent op) bytes offset rest
+      → Access (length st.memory) (address + offset) (2 ^ memory-exponent op) false
+      → Step m
+          (active (frame r (op ∷ bytes) (value ∷ address ∷ stack) ls labels) cs st)
+          (faulted st)
+  memory-size :
+      {r : ℕ} {bytes rest stack ls : List ℕ} {labels : List Label} {cs : List Frame}
+      {st : Store}
+      → Unsigned 5 bytes 0 rest
+      → Step m
+          (active (frame r (63 ∷ bytes) stack ls labels) cs st)
+          (active (frame r rest (pages st.memory ∷ stack) ls labels) cs st)
+  memory-grow :
+      {r delta : ℕ} {l : Limits} {bytes rest stack ls : List ℕ} {labels : List Label}
+      {cs : List Frame}
+      {st : Store}
+      → Unsigned 5 bytes 0 rest
+      → m.memory ≡ some l
+      → pages st.memory + delta ≤ l.maximum
+      → Step m
+          (active (frame r (64 ∷ bytes) (delta ∷ stack) ls labels) cs st)
+          (active (frame r rest (pages st.memory ∷ stack) ls labels) cs
+            (record st { memory = st.memory ++ blank (delta * 65536) }))
+  memory-refuse :
+      {r delta : ℕ} {bytes rest stack ls : List ℕ} {labels : List Label} {cs : List Frame}
+      {st : Store}
+      → Unsigned 5 bytes 0 rest
+      → Step m
+          (active (frame r (64 ∷ bytes) (delta ∷ stack) ls labels) cs st)
+          (active (frame r rest (4294967295 ∷ stack) ls labels) cs st)
+  memory-fill :
+      {r target byte count : ℕ} {bytes first rest stack ls : List ℕ} {labels : List Label}
+      {cs : List Frame}
+      {st : Store}
+      → Unsigned 5 bytes 11 first
+      → Unsigned 5 first 0 rest
+      → Access (length st.memory) target count true
+      → Step m
+          (active (frame r (252 ∷ bytes) (count ∷ byte ∷ target ∷ stack) ls labels) cs st)
+          (active (frame r rest stack ls labels) cs
+            (record st { memory = fill-of st.memory target (byte % 256) count }))
+  fill-fault :
+      {r target byte count : ℕ} {bytes first rest stack ls : List ℕ} {labels : List Label}
+      {cs : List Frame}
+      {st : Store}
+      → Unsigned 5 bytes 11 first
+      → Unsigned 5 first 0 rest
+      → Access (length st.memory) target count false
+      → Step m
+          (active (frame r (252 ∷ bytes) (count ∷ byte ∷ target ∷ stack) ls labels) cs st)
+          (faulted st)
+  memory-copy :
+      {r target source count : ℕ} {bytes first second rest stack ls : List ℕ}
+      {labels : List Label} {cs : List Frame}
+      {st : Store}
+      → Unsigned 5 bytes 10 first
+      → Unsigned 5 first 0 second
+      → Unsigned 5 second 0 rest
+      → Access (length st.memory) target count true
+      → Access (length st.memory) source count true
+      → Step m
+          (active (frame r (252 ∷ bytes) (count ∷ source ∷ target ∷ stack) ls labels) cs st)
+          (active (frame r rest stack ls labels) cs
+            (record st { memory = copy-of st.memory target source count }))
+  copy-fault :
+      {r target source count : ℕ} {bytes first second rest stack ls : List ℕ}
+      {labels : List Label} {cs : List Frame}
+      {st : Store}
+      → Unsigned 5 bytes 10 first
+      → Unsigned 5 first 0 second
+      → Unsigned 5 second 0 rest
+      → (Access (length st.memory) target count false)
+        ⊎ (Access (length st.memory) source count false)
+      → Step m
+          (active (frame r (252 ∷ bytes) (count ∷ source ∷ target ∷ stack) ls labels) cs st)
+          (faulted st)
 
 pub data Run (m : Module) : ℕ → Config → Config → Type 0 where
   halt : {budget : ℕ} {c : Config} → Run m budget c c
   next : {budget : ℕ} {a b c : Config} → Step m a b → Run m budget b c → Run m (suc budget) a c
 
-pub data Invocation (m : Module) (name arguments : List ℕ) (budget : ℕ) : List ℕ → Type 0 where
-  invocation : {i : ℕ} {s : Signature} {c : Code} {results : List ℕ}
+pub data Placed : List ℕ → List Segment → List ℕ → Type 0 where
+  placed-none : {memory : List ℕ} → Placed memory [] memory
+  placed-one : {memory middle after : List ℕ} {s : Segment} {rest : List Segment}
+      → Stored memory s.address s.bytes true middle
+      → Placed middle rest after
+      → Placed memory (s ∷ rest) after
+
+pub data Instantiated (m : Module) : Store → Type 0 where
+  without-memory : m.memory ≡ none
+      → m.segments ≡ []
+      → Instantiated m (record { globals = map (λ g. g.value) m.globals; memory = [] })
+  with-memory : {l : Limits} {memory : List ℕ}
+      → m.memory ≡ some l
+      → Placed (blank (l.minimum * 65536)) m.segments memory
+      → Instantiated m (record { globals = map (λ g. g.value) m.globals; memory = memory })
+
+pub data Written : Store → ℕ → List ℕ → Store → Type 0 where
+  written : {st : Store} {address : ℕ} {bytes memory : List ℕ}
+      → Stored st.memory address bytes true memory
+      → Written st address bytes (record st { memory = memory })
+
+pub data Invocation (m : Module) (name arguments : List ℕ) (budget : ℕ) (start : Store)
+    : List ℕ → Store → Type 0 where
+  invocation : {i : ℕ} {s : Signature} {c : Code} {results : List ℕ} {final : Store}
       → Exported m.exports name i
       → Callee m i s c
       → length arguments ≡ length s.parameters
       → Run m budget
-          (active (frame (length s.results) c.code [] (arguments ++ zeros c.locals) []) [])
-          (finished results)
-      → Invocation m name arguments budget results
+          (active (frame (length s.results) c.code [] (arguments ++ zeros c.locals) []) [] start)
+          (finished results final)
+      → Invocation m name arguments budget start results final

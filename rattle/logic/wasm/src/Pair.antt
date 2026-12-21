@@ -7,7 +7,8 @@ from RattleWasm.Execution use
     Locals, binary-step, copies, declared, get-local, group, none-left, set-local, tee-local,
     unary-step
 from RattleWasm.Machine use
-    Invocation, by-return, callee, halt, here, if-skipped, invocation, later, next, out, plain
+    Instantiated, Invocation, Store, by-return, callee, halt, here, if-skipped, invocation, later,
+    next, out, plain, without-memory
 from RattleWasm.Module use
     Decodes, FunctionType, Module, Valid, code-entry, context, decodes, done, function,
     function-export, function-type, index, item, resolved-none, resolved-one, section, typed-none,
@@ -109,7 +110,13 @@ pair-valid = record {
   placed = refl;
 }
 
-pub pair-add : Invocation pair-module [ 97, 100, 100 ] [ 5, 3 ] 16 [ 8 ]
+abbrev pub pair-store : Store
+pair-store = record { globals = []; memory = [] }
+
+pub pair-instantiated : Instantiated pair-module pair-store
+pair-instantiated = without-memory refl refl
+
+pub pair-add : Invocation pair-module [ 97, 100, 100 ] [ 5, 3 ] 16 pair-store [ 8 ] pair-store
 pair-add = invocation here (callee refl refl refl) refl (
     next (plain (get-local (byte omega) refl)) (
       next (plain (unary-step extend-s)) (
@@ -130,7 +137,7 @@ pair-add = invocation here (callee refl refl refl) refl (
                                 next (plain (get-local (byte omega) refl))
                                   (next (out by-return) halt))))))))))))))))
 
-pub pair-sub : Invocation pair-module [ 115, 117, 98 ] [ 5, 3 ] 16 [ 2 ]
+pub pair-sub : Invocation pair-module [ 115, 117, 98 ] [ 5, 3 ] 16 pair-store [ 2 ] pair-store
 pair-sub = invocation (later (λ clash. cc clash) here) (callee refl refl refl) refl (
     next (plain (get-local (byte omega) refl)) (
       next (plain (unary-step extend-s)) (
