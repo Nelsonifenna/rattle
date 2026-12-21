@@ -97,7 +97,7 @@ constant-function value = record {
 
 emitted : (value : ℕ)
     → value < 64
-    → Emits (λ _ _ _. ⊥) ⊥ [ 1 ] 11 [] (constant-function value).body (code value) []
+    → Emits (λ _ _ _. ⊥) ⊥ ⊥ [ 1 ] 11 [] (constant-function value).body (code value) []
 emitted value small =
     assigns (signed (positive omega small λ last. absurd omega)) (byte omega) refl omega
       (returns (copied refl (one-get (byte omega) no-gets)))
@@ -121,9 +121,10 @@ pub refines :
 refines name value short small program platform context v steps mem mem' aimed run =
     let lands =
       function-lands program platform context aimed {m = constant-module name value}
-        (λ st _. st ≡ empty) ⊥ (λ may. absurd may) {ls = zeros declared-locals} {st = empty}
-        (constant-function value) [] v (λ _ _ _. ⊥) (λ limit id index sizes link. absurd link)
-        (emitted value small) (λ l w found. absurd (cc found)) refl run in
+        (λ st _. st ≡ empty) ⊥ (λ may. absurd may) ⊥ (λ may. absurd may)
+        {ls = zeros declared-locals} {st = empty} (constant-function value) [] v (λ _ _ _. ⊥)
+        (λ limit id index sizes link. absurd link) (emitted value small)
+        (λ l w found. absurd (cc found)) refl run in
     let path = counted (ended lands.4 lands.3) in
     (constant-decodes name value short, (lands.1, path.0, lands.2,
       invocation here (callee refl refl refl) refl path.1))

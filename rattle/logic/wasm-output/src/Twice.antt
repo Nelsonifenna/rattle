@@ -187,7 +187,7 @@ abbrev Linked : FunctionId → FunctionId → ℕ → List ℕ → Type 0
 Linked bump id position sizes = (id ≡ bump) × (position ≡ 1) × (sizes ≡ [ 1 ])
 
 outer-emits : (bump : FunctionId)
-    → Emits (Linked bump) ⊥ [ 1, 1, 1 ] 8 [] (twice-function bump).body outer-code []
+    → Emits (Linked bump) ⊥ ⊥ [ 1, 1, 1 ] 8 [] (twice-function bump).body outer-code []
 outer-emits bump =
     calls (one-pushed (copied refl (one-get (byte omega) no-gets)) none-pushed) (byte omega)
       (byte omega) refl omega (refl, refl, refl)
@@ -196,7 +196,7 @@ outer-emits bump =
         (returns (copied refl (one-get (byte omega) no-gets))))
 
 inner-emits :
-    (bump : FunctionId) → Emits (Linked bump) ⊥ [ 1, 1 ] 7 [] bump-function.body inner-code []
+    (bump : FunctionId) → Emits (Linked bump) ⊥ ⊥ [ 1, 1 ] 7 [] bump-function.body inner-code []
 inner-emits bump =
     checks added-signed (copied refl (one-get (byte omega) no-gets))
       (signed (positive omega omega λ last. absurd omega)) (byte omega) (byte omega) overflow
@@ -212,6 +212,8 @@ table :
         (λ st _. st ≡ empty)
         ⊥
         {m = twice-module}
+        (λ may. absurd may)
+        ⊥
         λ may. absurd may
 table program platform bump built has id position sizes link = (bump-function, unary,
     record { locals = inner-locals; code = inner-code }, [], [ 1 ],
@@ -221,7 +223,7 @@ table program platform bump built has id position sizes link = (bump-function, u
     refl, omega (ap total link.2),
     subst
       (λ s.
-        Emits (Linked bump) ⊥ (s ++ [ 1 ]) (total s + length (zeros inner-locals)) []
+        Emits (Linked bump) ⊥ ⊥ (s ++ [ 1 ]) (total s + length (zeros inner-locals)) []
           bump-function.body inner-code [])
       (sym link.2) (inner-emits bump))
 
@@ -247,10 +249,10 @@ refines = (twice-decodes, twice-valid,
     λ program platform context bump argument v x steps mem mem' built aimed has is run.
       let lands =
         function-lands program platform context aimed {m = twice-module} (λ st _. st ≡ empty) ⊥
-          (λ may. absurd may) {ls = x ∷ zeros outer-locals} {st = empty} (twice-function bump)
-          [ argument ] v (Linked bump)
-          (links program platform built (Linked bump) (λ st _. st ≡ empty) ⊥ (λ may. absurd may)
-            (table program platform bump built has))
+          (λ may. absurd may) ⊥ (λ may. absurd may) {ls = x ∷ zeros outer-locals} {st = empty}
+          (twice-function bump) [ argument ] v (Linked bump)
+          (links program platform built (Linked bump) (λ st _. st ≡ empty) ⊥ (λ may. absurd may) ⊥
+            (λ may. absurd may) (table program platform bump built has))
           (outer-emits bump)
           (passed-at (one-passed (word-words argument x is) refl refl none-passed) [ 1, 1 ]
             (zeros outer-locals))

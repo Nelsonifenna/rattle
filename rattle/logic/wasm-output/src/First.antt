@@ -211,7 +211,7 @@ abbrev layout : List ℕ
 layout = [ 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 ]
 
 first-emits : (slice : Ty) (len : FunctionId)
-    → Emits (Linked len) (Unit {0}) layout 17 [] (first-function slice len).body first-code []
+    → Emits (Linked len) (Unit {0}) ⊥ layout 17 [] (first-function slice len).body first-code []
 first-emits slice len =
     calls
       (one-pushed (copied refl (one-get (byte omega) (one-get (byte omega) no-gets))) none-pushed)
@@ -245,7 +245,7 @@ first-emits slice len =
           (returns (copied refl (one-get (byte omega) no-gets)))))
 
 pub len-emits : (slice : Ty) (len : FunctionId)
-    → Emits (Linked len) (Unit {0}) [ 2, 1 ] 13 [] (len-function slice).body len-code []
+    → Emits (Linked len) (Unit {0}) ⊥ [ 2, 1 ] 13 [] (len-function slice).body len-code []
 len-emits slice len =
     sets (picks omega (byte omega)) (byte omega) refl omega
       (returns (copied refl (one-get (byte omega) no-gets)))
@@ -259,14 +259,16 @@ table :
         (λ st' mem. (st' ≡ st) × Backs st' mem)
         (Unit {0})
         {m = first-module}
-        λ _ st' mem good. good.1
+        (λ _ st' mem good. good.1)
+        ⊥
+        λ may. absurd may
 table program platform slice len st built has id position sizes link = (len-function slice, binary,
     len-entry, [], [ 1 ], ap program.functions link.0 ∙ has, refl,
     subst (λ x. Callee first-module x binary len-entry) (sym link.1) (callee refl refl refl), refl,
     omega (ap total link.2),
     subst
       (λ s.
-        Emits (Linked len) (Unit {0}) (s ++ [ 1 ]) (total s + length (zeros len-locals)) []
+        Emits (Linked len) (Unit {0}) ⊥ (s ++ [ 1 ]) (total s + length (zeros len-locals)) []
           (len-function slice).body len-code [])
       (sym link.2) (len-emits slice len))
 
@@ -473,12 +475,13 @@ refines = (first-decodes, first-valid,
         within fits bytewise run.
       let landed =
         function-returns program platform context aimed {m = first-module}
-          (λ st' mem. (st' ≡ st) × Backs st' mem) (Unit {0}) (λ _ st' mem good. good.1)
-          {ls = p ∷ n ∷ zeros first-locals} {cs = [ frame 1 [ 11 ] [] [ p, n ] [] ]} {st = st}
-          (first-function slice len) [ given ] v (Linked len) steps
+          (λ st' mem. (st' ≡ st) × Backs st' mem) (Unit {0}) (λ _ st' mem good. good.1) ⊥
+          (λ may. absurd may) {ls = p ∷ n ∷ zeros first-locals}
+          {cs = [ frame 1 [ 11 ] [] [ p, n ] [] ]} {st = st} (first-function slice len) [ given ] v
+          (Linked len) steps
           (links program platform built (Linked len) (λ st' mem. (st' ≡ st) × Backs st' mem)
-            (Unit {0}) (λ _ st' mem good. good.1) (table program platform slice len st built has)
-            steps)
+            (Unit {0}) (λ _ st' mem good. good.1) ⊥ (λ may. absurd may)
+            (table program platform slice len st built has) steps)
           omega (first-emits slice len)
           (passed-at (one-passed is refl refl none-passed) [ 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 ]
             (zeros first-locals))

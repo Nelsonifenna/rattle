@@ -8,25 +8,25 @@ from RattleDenotation.Context use Context, concrete, gives, has_type, performs, 
 from RattleDenotation.Denotation use or_fault, run_action
 from RattleDenotation.Expressions use needed_align, scalar_value
 from RattleDenotation.Intrinsics use as_word, moved_by
-from RattleDenotation.Operations use on_memory
+from RattleDenotation.Operations use Call, Op, on_memory
 from RattleIntegers.Integer use pos, ℤ, ◌*ℤ◌
 from RattleLanguage.Bytes use Bytes
 from RattleLanguage.Layout use layout_of
-from RattleLanguage.MemoryOp use load
+from RattleLanguage.MemoryOp use load, store
 from RattleLanguage.Operators use binary_mode, binary_value, cast_value
 from RattleLanguage.Options use bind
 from RattleLanguage.Syntax use
     BinaryOp, Operand, Ty, add, deref, gt, i32, int, lt, strict, sub, u32, u8, usize
 from RattleLanguage.Target use wasm_js
 from RattleLanguage.Types use scalar
-from RattleLanguage.Value use Pointer, Provenance, Value, byte, ptr
-from RattleTrees.Node use op
-from RattleTrees.Tree use node
+from RattleLanguage.Value use Pointer, Provenance, Value, byte, has_nan, no_provenance, ptr, unit
+from RattleTrees.Node use fault, op, ◌⊕◌
+from RattleTrees.Tree use Tree, node, pure
 from RattleWasm.Execution use Transition, binary-step, running, unary-step
 from RattleWasm.Numeric use add64, extend-s, extend-u, gtu32, lt32, lts32, sub64
 from RattleWasmOutput.Words use word
 from native.Bool use ltb
-from std.Bool use cond, true
+from std.Bool use cond, false, true
 from std.List use List, ◌∷◌
 from std.Logic use inl
 from std.Option use Option, none, some
@@ -218,3 +218,52 @@ pub decoded : (context : Context)
     → decode8 context bytes ≡ some v
     → word v ≡ some b
 decoded context aimed bytes b p v first small is = grind
+
+-- What a value is as the byte of a `u8`.
+abbrev pub encode8 : Context → ℕ → Value → Option Bytes
+encode8 context nans v =
+    bind (layout_of context.declarations (scalar (int u8))) λ layout. layout.encode nans v
+
+-- What a store of a byte is, by what there is to store.
+abbrev pub put : Pointer → Option Bytes → Tree (Op ⊕ Call) Value
+put pointer (some bytes) = node (op (inl (on_memory (store pointer 1 1 bytes))) λ _. pure unit)
+put pointer none = node fault
+
+-- A store of a `u8` writes one byte, at any address.
+pub storing : (context : Context)
+    → Aimed context
+    → (o : Operand) (pointer : Pointer) (nans : ℕ) (source : Option Value)
+    → run_action (
+        bind (concrete context (int u8)) λ ty. with_layout context ty λ layout.
+          bind (bind source (layout.encode nans)) λ bytes.
+            performs
+              (on_memory
+                (store pointer layout.size (needed_align (deref o (int u8)) layout.align) bytes))
+              λ _. some unit)
+      ≡ put pointer (bind source (encode8 context nans))
+storing context aimed o pointer nans none = refl
+storing context aimed o pointer nans (some v) = go (encode8 context nans v) refl
+  where
+    go : (x : Option Bytes)
+        → encode8 context nans v ≡ x
+        → run_action (
+            bind (concrete context (int u8)) λ ty. with_layout context ty λ layout.
+              bind (layout.encode nans v) λ bytes.
+                performs
+                  (on_memory (
+                    store pointer layout.size (needed_align (deref o (int u8)) layout.align) bytes))
+                  λ _. some unit)
+          ≡ put pointer x
+    go x e = grind
+
+-- The byte that a `u8` is stored as is its word.
+pub encoded : (context : Context)
+    → Aimed context
+    → (nans b : ℕ) (v : Value) (bytes : Bytes) → word v ≡ some b
+    → encode8 context nans v ≡ some bytes
+    → (p : Provenance) × (bytes 0 ≡ byte b p) × (b < 256)
+encoded context aimed nans b v bytes is stored = (no_provenance, grind, grind)
+
+-- A value that has a word has no NaN to choose.
+pub quiet : (v : Value) (n : ℕ) → word v ≡ some n → has_nan v ≡ false
+quiet v n is = grind

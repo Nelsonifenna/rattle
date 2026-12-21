@@ -9,11 +9,11 @@ from RattleDenotation.Operations use
     Builtin, BuiltinAnswer, Call, Invocation, Op, Room, abort, on_memory, on_world, plain, reserve
 from RattleDenotation.Program use Program, enter
 from RattleLanguage.Bytes use Bytes
-from RattleLanguage.MemoryOp use MemoryAnswer, MemoryOp, load
+from RattleLanguage.MemoryOp use MemoryAnswer, MemoryOp, load, store
 from RattleLanguage.Syntax use AbortKind
 from RattleLanguage.Target use Target
 from RattleLanguage.Value use Pointer, Value
-from RattleMemory.Memory use Memory, MemoryChoice, load_bytes, perform_memory
+from RattleMemory.Memory use Memory, MemoryChoice, load_bytes, perform_memory, store_bytes
 use RattleMemory.Result
 from RattleMemory.Result use Result, done, impossible, undefined
 from RattleTrees.Node use Choice, Node, choose, fault, fin, op, ret, ω, ◌⊕◌
@@ -388,6 +388,70 @@ mod _ {program : Program} {target : Target} where
   load-ends {A} pointer size align k ends =
       let shape : Shape A = op (inl (on_memory (load pointer size align))) k in
       at-load _ ends pointer size align k (root-node shape)
+
+  abbrev stores : {A : Type 0} → Shape A → Option (Pointer × ℕ × ℕ × Bytes × (Unit {0} → Running A))
+  stores (op (inl (on_world (plain (store pointer size align bytes)))) f) =
+      some (pointer, size, align, bytes, f)
+  stores _ = none
+
+  -- What a store that went well left.
+  wrote-back :
+      {mem mid : Memory} (pointer : Pointer) (size align : ℕ) (bytes : Bytes)
+      (found : Result Memory)
+      → store_bytes mem pointer size align bytes ≡ found
+      → perform_memory target (store pointer size align bytes) tt mem ≡ done (tt, mid)
+      → store_bytes mem pointer size align bytes ≡ done mid
+  wrote-back {mid = mid} pointer size align bytes (done changed) e did =
+      let left : Unit {0} × Memory = (tt, changed) in
+      let right : Unit {0} × Memory = (tt, mid) in
+      let pair : left ≡ right = cc (
+        subst (λ x. Result.◌>>=◌ {B = Unit {0} × Memory} x (λ c. done (tt, c)) ≡ done (tt, mid)) e
+          did) in
+      e ∙ ap (λ p. done p.1) pair
+  wrote-back {mid = mid} pointer size align bytes undefined e did = absurd (cc (
+        subst (λ x. Result.◌>>=◌ {B = Unit {0} × Memory} x (λ c. done (tt, c)) ≡ done (tt, mid)) e
+          did))
+  wrote-back {mid = mid} pointer size align bytes impossible e did = absurd (cc (
+        subst (λ x. Result.◌>>=◌ {B = Unit {0} × Memory} x (λ c. done (tt, c)) ≡ done (tt, mid)) e
+          did))
+
+  at-store : {A : Type 0} {n : ℕ} {mem mem' : Memory} {b : A} (s : Shape A)
+      → Finishes program target A n mem s mem' b
+      → (pointer : Pointer) (size align : ℕ) (bytes : Bytes) (k : Unit {0} → Running A)
+      → s ≡ op (inl (on_memory (store pointer size align bytes))) k
+      → (mid : Memory) × (j : ℕ) × (suc j ≡ n)
+        × (store_bytes mem pointer size align bytes ≡ done mid)
+        × Ends program target j mid (k tt) mem' b
+  at-store _ now pointer size align bytes k e = absurd (cc (ap stores e))
+  at-store _ (later f more) pointer size align bytes k e = absurd (cc (ap stores e))
+  at-store _ (acts _ f _ reserved more) pointer size align bytes k e = absurd (cc (ap stores e))
+  at-store {A} {mem = mem} {mem' = mem'} {b = b} _
+        (acts {n = n} {mid = mid} _ f _ (performed (store p s a held) choice answer did) more)
+        pointer size align bytes k e =
+      let left : Pointer × ℕ × ℕ × Bytes × (Unit {0} → Running A) = (p, s, a, held, f) in
+      let right : Pointer × ℕ × ℕ × Bytes × (Unit {0} → Running A) =
+        (pointer, size, align, bytes, k) in
+      let same : left ≡ right = cc (ap stores e) in
+      let wrote = wrote-back p s a held (store_bytes mem p s a held) refl did in
+      (mid, n, refl, subst (λ q. store_bytes mem q.0 q.1 q.2 q.3 ≡ done mid) same wrote,
+        subst (λ q. Finishes program target A n mid (root (q.4 tt)) mem' b) same more)
+  at-store _ (acts _ f _ (performed _ choice answer did) more) pointer size align bytes k e =
+      absurd (cc (ap stores e))
+  at-store _ (calls own f v sum first more) pointer size align bytes k e = absurd (cc (ap stores e))
+
+  -- A store that the run gets past wrote the bytes.
+  pub store-ends :
+      {A : Type 0} {n : ℕ} {mem mem' : Memory} {b : A} (pointer : Pointer) (size align : ℕ)
+      (bytes : Bytes) (k : Unit {0} → Running A)
+      → Ends program target n mem
+          (node (op (inl (on_memory (store pointer size align bytes))) k))
+          mem' b
+      → (mid : Memory) × (j : ℕ) × (suc j ≡ n)
+        × (store_bytes mem pointer size align bytes ≡ done mid)
+        × Ends program target j mid (k tt) mem' b
+  store-ends {A} pointer size align bytes k ends =
+      let shape : Shape A = op (inl (on_memory (store pointer size align bytes))) k in
+      at-store _ ends pointer size align bytes k (root-node shape)
 
   abbrev aborted : {A : Type 0} → Shape A → Bool
   aborted (op (inl (abort kind)) f) = true
