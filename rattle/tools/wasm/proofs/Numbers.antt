@@ -1,0 +1,657 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+from RattleGenerated.Prelude use ThisTarget
+mod Numbers ⦃this_target : ThisTarget⦄ where
+use Prim.Native.Nat
+from Prim.Native.Nat use log2, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌, ◌^◌
+from Rattle.wasm.crate.needs use
+    execute-binary32-returns-goal, execute-binary64-returns-goal, execute-unary-returns-goal,
+    execute-signed_f32_bits-returns-goal
+from RattleIeee.Bits use of_bits, to_bits
+from RattleIeee.Float use Float, binary32, canonicalize, fin, inf, nan
+from RattleSep.Proofs.Ieee.Bits use to_bits-of_bits
+from RattleSep.Proofs.Ieee.Nan use is_nan-of_int
+from RattleIeee.Float use is_nan
+from Rattle.wasm.specs use Unary, opcode, plain-op
+from Rattle.core.specs.Numbers.Bits use LeadingZeros, TrailingZeros
+from Rattle.wasm.types use
+    I32Add, I32Clz, I32Ctz, I32Eqz, I32Extend8S, I64Clz, I64Ctz, I64Eqz, I32WrapI64,
+        I32ReinterpretF32, I64ExtendI32S, I64ExtendI32U, I32And, I32DivU, I32Eq, I32GeU, I32GtU,
+            I32LeU, I32LtS, I32LtU, I32Mul, I32Ne, I32Or,
+    I32RemU, I32Shl, I32ShrU, I32Sub, I32Xor, I64Add, I64And, I64DivU, I64Eq, I64GeU, I64GtU,
+    I64LeU, I64LtU, I64Mul, I64Ne, I64Or, I64RemU, I64Shl, I64ShrU, I64Sub, I64Xor, Op
+from RattleIeee.Round use count_trailing_zeros, minus, size, under
+from RattleSep.Proofs.Ieee.Digits use size-le, size_exact, zeros_of_shifted
+from native.Bits use log2_self-le, lt-log2_self
+from RattleWasm.Numeric use
+    UnaryOp, eqz32, clz32, ctz32, extend8, eqz64, clz64, ctz64, wrap, convert, reinterpret,
+    extend-s, extend-u, f32, BinaryOp, Scalar, add32, and32, div32, eq32, ge32, gtu32, i32, leu32,
+        lt32, lts32, mul32, ne32,
+    or32, rem32, shl32, shr32, sub32, xor32, add64, and64, div64, eq64, ge64, gt64, i64, le64,
+    lt64, mul64, ne64, or64, rem64, shl64, shr64, sub64, xor64
+from native.Bool use eqb, leb, ltb
+from native.Nat use mod-add-div, mod-eq_of_lt, mul_comm
+from std.Bool use Bool, cond, false, not, true
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some, some-injective
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub binary32-table : Op → ℕ → ℕ → Option ℕ
+binary32-table I32Eq a b = some (cond (eqb a b) 1 0)
+binary32-table I32Ne a b = some (cond (not (eqb a b)) 1 0)
+binary32-table I32LtS a b = some (cond (ltb ((a + 2 ^ 31) % 2 ^ 32) ((b + 2 ^ 31) % 2 ^ 32)) 1 0)
+binary32-table I32LtU a b = some (cond (ltb a b) 1 0)
+binary32-table I32GtU a b = some (cond (ltb b a) 1 0)
+binary32-table I32LeU a b = some (cond (leb a b) 1 0)
+binary32-table I32GeU a b = some (cond (leb b a) 1 0)
+binary32-table I32Add a b = some ((a + b) % 2 ^ 32)
+binary32-table I32Sub a b = some ((2 ^ 32 + a - b) % 2 ^ 32)
+binary32-table I32Mul a b = some ((a * b) % 2 ^ 32)
+binary32-table I32DivU _ zero = none
+binary32-table I32DivU a (suc b) = some (a / suc b)
+binary32-table I32RemU _ zero = none
+binary32-table I32RemU a (suc b) = some (a % suc b)
+binary32-table I32And a b = some (Nat.bit_and a b)
+binary32-table I32Or a b = some (Nat.bit_or a b)
+binary32-table I32Xor a b = some (Nat.bit_xor a b)
+binary32-table I32Shl a b = some ((a * 2 ^ (b % 32)) % 2 ^ 32)
+binary32-table I32ShrU a b = some (a / 2 ^ (b % 32))
+binary32-table _ _ _ = none
+
+pub binary32-of : {byte : ℕ} {out : Scalar} {f : ℕ → ℕ → Option ℕ} {op : Op}
+    → BinaryOp byte i32 out f → plain-op byte ≡ some op → (a b : ℕ)
+    → f a b ≡ binary32-table op a b
+unfolding binary32-table
+binary32-of {op = op} eq32 same a b = let e : op ≡ I32Eq = grind (same) in rw e refl
+binary32-of {op = op} ne32 same a b = let e : op ≡ I32Ne = grind (same) in rw e refl
+binary32-of {op = op} lts32 same a b = let e : op ≡ I32LtS = grind (same) in rw e refl
+binary32-of {op = op} lt32 same a b = let e : op ≡ I32LtU = grind (same) in rw e refl
+binary32-of {op = op} gtu32 same a b = let e : op ≡ I32GtU = grind (same) in rw e refl
+binary32-of {op = op} leu32 same a b = let e : op ≡ I32LeU = grind (same) in rw e refl
+binary32-of {op = op} ge32 same a b = let e : op ≡ I32GeU = grind (same) in rw e refl
+binary32-of {op = op} add32 same a b = let e : op ≡ I32Add = grind (same) in rw e refl
+binary32-of {op = op} sub32 same a b = let e : op ≡ I32Sub = grind (same) in rw e refl
+binary32-of {op = op} mul32 same a b = let e : op ≡ I32Mul = grind (same) in rw e refl
+binary32-of {op = op} div32 same a zero = let e : op ≡ I32DivU = grind (same) in rw e refl
+binary32-of {op = op} div32 same a (suc b) = let e : op ≡ I32DivU = grind (same) in rw e refl
+binary32-of {op = op} rem32 same a zero = let e : op ≡ I32RemU = grind (same) in rw e refl
+binary32-of {op = op} rem32 same a (suc b) = let e : op ≡ I32RemU = grind (same) in rw e refl
+binary32-of {op = op} and32 same a b = let e : op ≡ I32And = grind (same) in rw e refl
+binary32-of {op = op} or32 same a b = let e : op ≡ I32Or = grind (same) in rw e refl
+binary32-of {op = op} xor32 same a b = let e : op ≡ I32Xor = grind (same) in rw e refl
+binary32-of {op = op} shl32 same a b = let e : op ≡ I32Shl = grind (same) in rw e refl
+binary32-of {op = op} shr32 same a b = let e : op ≡ I32ShrU = grind (same) in rw e refl
+
+pub binary32-which : {byte : ℕ} {out : Scalar} {f : ℕ → ℕ → Option ℕ} {op : Op}
+    → BinaryOp byte i32 out f → plain-op byte ≡ some op
+    → (op ≡ I32Eq) ⊎ (op ≡ I32Ne) ⊎ (op ≡ I32LtU) ⊎ (op ≡ I32LtS) ⊎ (op ≡ I32GtU) ⊎ (op ≡ I32LeU) ⊎
+        (op ≡ I32GeU) ⊎ (op ≡ I32Add) ⊎ (op ≡ I32Sub) ⊎ (op ≡ I32Mul) ⊎ (op ≡ I32DivU) ⊎ (op ≡
+            I32RemU) ⊎ (op ≡ I32And) ⊎ (op ≡ I32Or) ⊎ (op ≡ I32Xor) ⊎ (op ≡ I32Shl) ⊎ (op ≡ I32ShrU)
+binary32-which eq32 same = inl (grind (same))
+binary32-which ne32 same = inr (inl (grind (same)))
+binary32-which lt32 same = inr (inr (inl (grind (same))))
+binary32-which lts32 same = inr (inr (inr (inl (grind (same)))))
+binary32-which gtu32 same = inr (inr (inr (inr (inl (grind (same))))))
+binary32-which leu32 same = inr (inr (inr (inr (inr (inl (grind (same)))))))
+binary32-which ge32 same = inr (inr (inr (inr (inr (inr (inl (grind (same))))))))
+binary32-which add32 same = inr (inr (inr (inr (inr (inr (inr (inl (grind (same)))))))))
+binary32-which sub32 same = inr (inr (inr (inr (inr (inr (inr (inr (inl (grind (same))))))))))
+binary32-which mul32 same = inr (inr (inr (inr (inr (inr (inr (inr (inr (inl (grind (same)))))))))))
+binary32-which div32 same = inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl (grind
+    (same))))))))))))
+binary32-which rem32 same = inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl (grind
+    (same)))))))))))))
+binary32-which and32 same = inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl (grind
+    (same))))))))))))))
+binary32-which or32 same = inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl
+    (grind (same)))))))))))))))
+binary32-which xor32 same = inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+    (inl (grind (same))))))))))))))))
+binary32-which shl32 same = inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+    (inr (inl (grind (same)))))))))))))))))
+binary32-which shr32 same = inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+    (inr (inr (grind (same)))))))))))))))))
+pub binary64-table : Op → ℕ → ℕ → Option ℕ
+binary64-table I64Eq a b = some (cond (eqb a b) 1 0)
+binary64-table I64Ne a b = some (cond (not (eqb a b)) 1 0)
+binary64-table I64LtU a b = some (cond (ltb a b) 1 0)
+binary64-table I64GtU a b = some (cond (ltb b a) 1 0)
+binary64-table I64LeU a b = some (cond (leb a b) 1 0)
+binary64-table I64GeU a b = some (cond (leb b a) 1 0)
+binary64-table I64Add a b = some ((a + b) % 2 ^ 64)
+binary64-table I64Sub a b = some ((2 ^ 64 + a - b) % 2 ^ 64)
+binary64-table I64Mul a b = some ((a * b) % 2 ^ 64)
+binary64-table I64DivU _ zero = none
+binary64-table I64DivU a (suc b) = some (a / suc b)
+binary64-table I64RemU _ zero = none
+binary64-table I64RemU a (suc b) = some (a % suc b)
+binary64-table I64And a b = some (Nat.bit_and a b)
+binary64-table I64Or a b = some (Nat.bit_or a b)
+binary64-table I64Xor a b = some (Nat.bit_xor a b)
+binary64-table I64Shl a b = some ((a * 2 ^ (b % 64)) % 2 ^ 64)
+binary64-table I64ShrU a b = some (a / 2 ^ (b % 64))
+binary64-table _ _ _ = none
+
+pub binary64-of : {byte : ℕ} {out : Scalar} {f : ℕ → ℕ → Option ℕ} {op : Op}
+    → BinaryOp byte i64 out f → plain-op byte ≡ some op → (a b : ℕ)
+    → f a b ≡ binary64-table op a b
+unfolding binary64-table
+binary64-of {op = op} eq64 same a b = let e : op ≡ I64Eq = grind (same) in rw e refl
+binary64-of {op = op} ne64 same a b = let e : op ≡ I64Ne = grind (same) in rw e refl
+binary64-of {op = op} lt64 same a b = let e : op ≡ I64LtU = grind (same) in rw e refl
+binary64-of {op = op} gt64 same a b = let e : op ≡ I64GtU = grind (same) in rw e refl
+binary64-of {op = op} le64 same a b = let e : op ≡ I64LeU = grind (same) in rw e refl
+binary64-of {op = op} ge64 same a b = let e : op ≡ I64GeU = grind (same) in rw e refl
+binary64-of {op = op} add64 same a b = let e : op ≡ I64Add = grind (same) in rw e refl
+binary64-of {op = op} sub64 same a b = let e : op ≡ I64Sub = grind (same) in rw e refl
+binary64-of {op = op} mul64 same a b = let e : op ≡ I64Mul = grind (same) in rw e refl
+binary64-of {op = op} div64 same a zero = let e : op ≡ I64DivU = grind (same) in rw e refl
+binary64-of {op = op} div64 same a (suc b) = let e : op ≡ I64DivU = grind (same) in rw e refl
+binary64-of {op = op} rem64 same a zero = let e : op ≡ I64RemU = grind (same) in rw e refl
+binary64-of {op = op} rem64 same a (suc b) = let e : op ≡ I64RemU = grind (same) in rw e refl
+binary64-of {op = op} and64 same a b = let e : op ≡ I64And = grind (same) in rw e refl
+binary64-of {op = op} or64 same a b = let e : op ≡ I64Or = grind (same) in rw e refl
+binary64-of {op = op} xor64 same a b = let e : op ≡ I64Xor = grind (same) in rw e refl
+binary64-of {op = op} shl64 same a b = let e : op ≡ I64Shl = grind (same) in rw e refl
+binary64-of {op = op} shr64 same a b = let e : op ≡ I64ShrU = grind (same) in rw e refl
+
+pub binary64-which : {byte : ℕ} {out : Scalar} {f : ℕ → ℕ → Option ℕ} {op : Op}
+    → BinaryOp byte i64 out f → plain-op byte ≡ some op
+    → (op ≡ I64Eq) ⊎ (op ≡ I64Ne) ⊎ (op ≡ I64LtU) ⊎ (op ≡ I64GtU) ⊎ (op ≡ I64LeU) ⊎ (op ≡ I64GeU) ⊎
+        (op ≡ I64Add) ⊎ (op ≡ I64Sub) ⊎ (op ≡ I64Mul) ⊎ (op ≡ I64DivU) ⊎ (op ≡ I64RemU) ⊎ (op ≡
+            I64And) ⊎ (op ≡ I64Or) ⊎ (op ≡ I64Xor) ⊎ (op ≡ I64Shl) ⊎ (op ≡ I64ShrU)
+binary64-which eq64 same = inl (grind (same))
+binary64-which ne64 same = inr (inl (grind (same)))
+binary64-which lt64 same = inr (inr (inl (grind (same))))
+binary64-which gt64 same = inr (inr (inr (inl (grind (same)))))
+binary64-which le64 same = inr (inr (inr (inr (inl (grind (same))))))
+binary64-which ge64 same = inr (inr (inr (inr (inr (inl (grind (same)))))))
+binary64-which add64 same = inr (inr (inr (inr (inr (inr (inl (grind (same))))))))
+binary64-which sub64 same = inr (inr (inr (inr (inr (inr (inr (inl (grind (same)))))))))
+binary64-which mul64 same = inr (inr (inr (inr (inr (inr (inr (inr (inl (grind (same))))))))))
+binary64-which div64 same = inr (inr (inr (inr (inr (inr (inr (inr (inr (inl (grind (same)))))))))))
+binary64-which rem64 same = inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl (grind
+    (same))))))))))))
+binary64-which and64 same = inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl (grind
+    (same)))))))))))))
+binary64-which or64 same = inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl (grind
+    (same))))))))))))))
+binary64-which xor64 same = inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl
+    (grind (same)))))))))))))))
+binary64-which shl64 same = inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+    (inl (grind (same))))))))))))))))
+binary64-which shr64 same = inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+    (inr (grind (same))))))))))))))))
+
+pub execute-binary64-returns {𝓁} : execute-binary64-returns-goal {𝓁}
+execute-binary64-returns known byte out f same op =
+    let table = binary64-of op same known.args.left known.args.right in
+    table ∙ elim known.match-op.branch [
+      | inl way ↦
+        rw (way.in-I64Eq.is, way.value-is) (elim way.if-left-right.branch [
+          | inl w ↦ rw w.value-is (grind (w.if-left-right.is))
+          | inr w ↦ rw w.value-is (grind (w.if-left-right.is))
+        ])
+      | inr (inl way) ↦
+        rw (way.in-I64Ne.is, way.value-is) (elim way.if-left-right-in-I64Ne.branch [
+          | inl w ↦ rw w.value-is (grind (w.if-left-right-in-I64Ne.is))
+          | inr w ↦ rw w.value-is (grind (w.if-left-right-in-I64Ne.is))
+        ])
+      | inr (inr (inl way)) ↦
+        rw (way.in-I64LtU.is, way.value-is) (elim way.if-left-right-in-I64LtU.branch [
+          | inl w ↦ rw w.value-is (grind (w.if-left-right-in-I64LtU.is))
+          | inr w ↦ rw w.value-is (grind (w.if-left-right-in-I64LtU.is))
+        ])
+      | inr (inr (inr (inl way))) ↦
+        rw (way.in-I64GtU.is, way.value-is) (elim way.if-left-right-in-I64GtU.branch [
+          | inl w ↦ rw w.value-is (grind (w.if-left-right-in-I64GtU.is))
+          | inr w ↦ rw w.value-is (grind (w.if-left-right-in-I64GtU.is))
+        ])
+      | inr (inr (inr (inr (inl way)))) ↦
+        rw (way.in-I64LeU.is, way.value-is) (elim way.if-left-right-in-I64LeU.branch [
+          | inl w ↦ rw w.value-is (grind (w.if-left-right-in-I64LeU.is))
+          | inr w ↦ rw w.value-is (grind (w.if-left-right-in-I64LeU.is))
+        ])
+      | inr (inr (inr (inr (inr (inl way))))) ↦
+        rw (way.in-I64GeU.is, way.value-is) (elim way.if-left-right-in-I64GeU.branch [
+          | inl w ↦ rw w.value-is (grind (w.if-left-right-in-I64GeU.is))
+          | inr w ↦ rw w.value-is (grind (w.if-left-right-in-I64GeU.is))
+        ])
+      | inr (inr (inr (inr (inr (inr (inl way)))))) ↦ grind (way.in-I64Add.is, way.value-is, way)
+      | inr (inr (inr (inr (inr (inr (inr (inl way))))))) ↦ grind (way.in-I64Sub.is, way.value-is,
+          way)
+      | inr (inr (inr (inr (inr (inr (inr (inr (inl way)))))))) ↦ grind (way.in-I64Mul.is,
+          way.value-is, way)
+      | inr (inr (inr (inr (inr (inr (inr (inr (inr (inl way))))))))) ↦ grind (way.in-I64DivU.is,
+          way.value-is, way)
+      | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl way)))))))))) ↦ grind
+          (way.in-I64RemU.is, way.value-is, way)
+      | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl way))))))))))) ↦ grind
+          (way.in-I64And.is, way.value-is, way)
+      | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl way)))))))))))) ↦ grind
+          (way.in-I64Or.is, way.value-is, way)
+      | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl way))))))))))))) ↦
+          grind (way.in-I64Xor.is, way.value-is, way)
+      | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl
+          way)))))))))))))) ↦ grind (way.in-I64Shl.is, way.value-is, way)
+      | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+          way)))))))))))))) ↦
+        elim (binary64-which op same) [
+          | inl x ↦ absurd (grind (rw x at way.in_default.is))
+          | inr (inl x) ↦ absurd (grind (rw x at way.in_default.is))
+          | inr (inr (inl x)) ↦ absurd (grind (rw x at way.in_default.is))
+          | inr (inr (inr (inl x))) ↦ absurd (grind (rw x at way.in_default.is))
+          | inr (inr (inr (inr (inl x)))) ↦ absurd (grind (rw x at way.in_default.is))
+          | inr (inr (inr (inr (inr (inl x))))) ↦ absurd (grind (rw x at way.in_default.is))
+          | inr (inr (inr (inr (inr (inr (inl x)))))) ↦ absurd (grind (rw x at way.in_default.is))
+          | inr (inr (inr (inr (inr (inr (inr (inl x))))))) ↦ absurd (grind (rw x at
+              way.in_default.is))
+          | inr (inr (inr (inr (inr (inr (inr (inr (inl x)))))))) ↦ absurd (grind (rw x at
+              way.in_default.is))
+          | inr (inr (inr (inr (inr (inr (inr (inr (inr (inl x))))))))) ↦ absurd (grind (rw x at
+              way.in_default.is))
+          | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl x)))))))))) ↦ absurd (grind (rw x
+              at way.in_default.is))
+          | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl x))))))))))) ↦ absurd (grind
+              (rw x at way.in_default.is))
+          | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl x)))))))))))) ↦ absurd
+              (grind (rw x at way.in_default.is))
+          | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl x))))))))))))) ↦
+              absurd (grind (rw x at way.in_default.is))
+          | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl
+              x)))))))))))))) ↦ absurd (grind (rw x at way.in_default.is))
+          | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+              x)))))))))))))) ↦ rw (x, way.value-is) (grind (way.wrapping_shr.ensures.value))
+        ]
+    ]
+
+pub execute-binary32-returns {𝓁} : execute-binary32-returns-goal {𝓁}
+execute-binary32-returns known byte out f same op =
+    let left = known.args.left in
+    let right = known.args.right in
+    let table = binary32-of op same left right in
+    table ∙ elim known.match-op.branch [
+      | inl way ↦
+        rw (way.in-I32Eq.is, way.value-is) (elim way.if-left-right.branch [
+          | inl w ↦ rw w.value-is (grind (w.if-left-right.is))
+          | inr w ↦ rw w.value-is (grind (w.if-left-right.is))
+        ])
+      | inr (inl way) ↦
+        rw (way.in-I32Ne.is, way.value-is) (elim way.if-left-right-in-I32Ne.branch [
+          | inl w ↦ rw w.value-is (grind (w.if-left-right-in-I32Ne.is))
+          | inr w ↦ rw w.value-is (grind (w.if-left-right-in-I32Ne.is))
+        ])
+      | inr (inr (inl way)) ↦
+        rw (way.in-I32LtU.is, way.value-is) (elim way.if-left-right-in-I32LtU.branch [
+          | inl w ↦ rw w.value-is (grind (w.if-left-right-in-I32LtU.is))
+          | inr w ↦ rw w.value-is (grind (w.if-left-right-in-I32LtU.is))
+        ])
+      | inr (inr (inr (inl way))) ↦
+        rw (way.in-I32LtS.is, way.value-is) (elim way.if-wrapping_add-wrapping_add.branch [
+          | inl w ↦ rw w.value-is (grind (w.if-wrapping_add-wrapping_add.is,
+              way.wrapping_add.ensures.value,
+              way.wrapping_add-in-I32LtS.ensures.value))
+          | inr w ↦ rw w.value-is (grind (w.if-wrapping_add-wrapping_add.is,
+              way.wrapping_add.ensures.value,
+              way.wrapping_add-in-I32LtS.ensures.value))
+        ])
+      | inr (inr (inr (inr (inl way)))) ↦
+        rw (way.in-I32GtU.is, way.value-is) (elim way.if-left-right-in-I32GtU.branch [
+          | inl w ↦ rw w.value-is (grind (w.if-left-right-in-I32GtU.is))
+          | inr w ↦ rw w.value-is (grind (w.if-left-right-in-I32GtU.is))
+        ])
+      | inr (inr (inr (inr (inr (inl way))))) ↦
+        rw (way.in-I32LeU.is, way.value-is) (elim way.if-left-right-in-I32LeU.branch [
+          | inl w ↦ rw w.value-is (grind (w.if-left-right-in-I32LeU.is))
+          | inr w ↦ rw w.value-is (grind (w.if-left-right-in-I32LeU.is))
+        ])
+      | inr (inr (inr (inr (inr (inr (inl way)))))) ↦
+        rw (way.in-I32GeU.is, way.value-is) (elim way.if-left-right-in-I32GeU.branch [
+          | inl w ↦ rw w.value-is (grind (w.if-left-right-in-I32GeU.is))
+          | inr w ↦ rw w.value-is (grind (w.if-left-right-in-I32GeU.is))
+        ])
+      | inr (inr (inr (inr (inr (inr (inr (inl way))))))) ↦
+        grind (way.in-I32Add.is, way.value-is, way)
+      | inr (inr (inr (inr (inr (inr (inr (inr (inl way)))))))) ↦
+        grind (way.in-I32Sub.is, way.value-is, way)
+      | inr (inr (inr (inr (inr (inr (inr (inr (inr (inl way))))))))) ↦
+        grind (way.in-I32Mul.is, way.value-is, way)
+      | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl way)))))))))) ↦
+        grind (way.in-I32DivU.is, way.value-is, way)
+      | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl way))))))))))) ↦
+        grind (way.in-I32RemU.is, way.value-is, way)
+      | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl way)))))))))))) ↦
+        grind (way.in-I32And.is, way.value-is, way)
+      | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl way))))))))))))) ↦
+        grind (way.in-I32Or.is, way.value-is, way)
+      | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl
+          way)))))))))))))) ↦
+        grind (way.in-I32Xor.is, way.value-is, way)
+      | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl
+          way))))))))))))))) ↦
+        grind (way.in-I32Shl.is, way.value-is, way)
+      | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+          way))))))))))))))) ↦
+        elim (binary32-which op same) [
+          | inl x ↦ absurd (grind (rw x at way.in_default.is))
+          | inr (inl x) ↦ absurd (grind (rw x at way.in_default.is))
+          | inr (inr (inl x)) ↦ absurd (grind (rw x at way.in_default.is))
+          | inr (inr (inr (inl x))) ↦ absurd (grind (rw x at way.in_default.is))
+          | inr (inr (inr (inr (inl x)))) ↦ absurd (grind (rw x at way.in_default.is))
+          | inr (inr (inr (inr (inr (inl x))))) ↦ absurd (grind (rw x at way.in_default.is))
+          | inr (inr (inr (inr (inr (inr (inl x)))))) ↦ absurd (grind (rw x at way.in_default.is))
+          | inr (inr (inr (inr (inr (inr (inr (inl x))))))) ↦ absurd (grind (rw x at
+              way.in_default.is))
+          | inr (inr (inr (inr (inr (inr (inr (inr (inl x)))))))) ↦ absurd (grind (rw x at
+              way.in_default.is))
+          | inr (inr (inr (inr (inr (inr (inr (inr (inr (inl x))))))))) ↦ absurd (grind (rw x at
+              way.in_default.is))
+          | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl x)))))))))) ↦ absurd (grind (rw x
+              at way.in_default.is))
+          | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl x))))))))))) ↦ absurd (grind
+              (rw x at way.in_default.is))
+          | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl x)))))))))))) ↦ absurd
+              (grind (rw x at way.in_default.is))
+          | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl x))))))))))))) ↦
+              absurd (grind (rw x at way.in_default.is))
+          | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl
+              x)))))))))))))) ↦ absurd (grind (rw x at way.in_default.is))
+          | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl
+              x))))))))))))))) ↦ absurd (grind (rw x at way.in_default.is))
+          | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+              x))))))))))))))) ↦ rw (x, way.value-is) (grind (way.wrapping_shr.ensures.value))
+        ]
+    ]
+
+pub clz-is : (w n c : ℕ) → LeadingZeros w n c → c ≡ w - size n
+clz-is w zero c lz = let z = size-le 0 0 omega in omega only (lz.of_zero refl, z)
+clz-is w (suc n) c lz =
+    let s = size_exact (suc n) (log2 (suc n)) (log2_self-le (suc n) omega) (lt-log2_self (suc n)) in
+    omega only (lz.above_one omega, s)
+
+zeros-zero : (d : ℕ) → count_trailing_zeros d 0 ≡ d
+zeros-zero zero = refl
+zeros-zero (suc d) = ap suc (zeros-zero d)
+
+pub ctz-is : (w n c : ℕ) → TrailingZeros w n c → c ≡ count_trailing_zeros w n
+ctz-is w zero c tz = tz.of_zero refl ∙ sym (zeros-zero w)
+ctz-is w (suc n) c tz =
+    let below = tz.below_one omega in
+    let whole : suc n / 2 ^ c * 2 ^ c ≡ suc n = let d = mod-add-div (suc n) (2 ^ c) in
+        omega only (tz.zeros, d, mul_comm (suc n / 2 ^ c) (2 ^ c)) in
+    sym (rw (← whole) (zeros_of_shifted w (suc n / 2 ^ c) c below.1 below.0))
+
+pub unary-table : Op → ℕ → ℕ
+unary-table I32Eqz n = cond (eqb n 0) 1 0
+unary-table I64Eqz n = cond (eqb n 0) 1 0
+unary-table I32Clz n = 32 - size (n % 2 ^ 32)
+unary-table I32Ctz n = count_trailing_zeros 32 (n % 2 ^ 32)
+unary-table I64Clz n = 64 - size n
+unary-table I64Ctz n = count_trailing_zeros 64 n
+unary-table I32Extend8S n = n % 256 + cond (ltb (n % 256) 128) 0 (2 ^ 32 - 256)
+unary-table I32WrapI64 n = n % 2 ^ 32
+unary-table I64ExtendI32S n = cond (ltb n (2 ^ 31)) n ((n + (2 ^ 64 - 2 ^ 32)) % 2 ^ 64)
+unary-table _ n = n
+
+pub unary-of : {byte : ℕ} {input out : Scalar} {f : ℕ → ℕ} {op : Op}
+    → UnaryOp byte input out f → plain-op byte ≡ some op → (n : ℕ) → (out ≡ f32 → ⊥)
+    → (input ≡ i64) ⊎ (n < 2 ^ 32) → f n ≡ unary-table op n
+unfolding unary-table
+unary-of {op = op} eqz32 same n _ _ = let e : op ≡ I32Eqz = grind (same) in rw e refl
+unary-of {op = op} eqz64 same n _ _ = let e : op ≡ I64Eqz = grind (same) in rw e refl
+unary-of {op = op} clz32 same n _ bound = let e : op ≡ I32Clz = grind (same) in elim bound [
+  | inl wide ↦ absurd (grind (wide))
+  | inr b ↦ rw e (ap (λ m. 32 - size m) (sym (mod-eq_of_lt b)))
+]
+unary-of {op = op} ctz32 same n _ bound = let e : op ≡ I32Ctz = grind (same) in elim bound [
+  | inl wide ↦ absurd (grind (wide))
+  | inr b ↦ rw e (ap (count_trailing_zeros 32) (sym (mod-eq_of_lt b)))
+]
+unary-of {op = op} clz64 same n _ _ = let e : op ≡ I64Clz = grind (same) in rw e refl
+unary-of {op = op} ctz64 same n _ _ = let e : op ≡ I64Ctz = grind (same) in rw e refl
+unary-of convert same n not-float _ = absurd (not-float refl)
+unary-of {op = op} reinterpret same n _ _ =
+    let e : op ≡ I32ReinterpretF32 = grind (same) in rw e refl
+unary-of {op = op} extend8 same n _ _ = let e : op ≡ I32Extend8S = grind (same) in rw e refl
+unary-of {op = op} wrap same n _ _ = let e : op ≡ I32WrapI64 = grind (same) in rw e refl
+unary-of {op = op} extend-s same n _ bound = let e : op ≡ I64ExtendI32S = grind (same) in
+    elim bound [
+      | inl wide ↦ absurd (grind (wide))
+      | inr b ↦ rw e (grind (b))
+    ]
+unary-of {op = op} extend-u same n _ _ = let e : op ≡ I64ExtendI32U = grind (same) in rw e refl
+
+pub unary-which : {byte : ℕ} {input out : Scalar} {f : ℕ → ℕ} {op : Op}
+    → UnaryOp byte input out f → plain-op byte ≡ some op → (out ≡ f32 → ⊥)
+    → (op ≡ I32Eqz) ⊎ (op ≡ I64Eqz) ⊎ (op ≡ I32Clz) ⊎ (op ≡ I32Ctz) ⊎ (op ≡ I64Clz) ⊎ (op ≡ I64Ctz)
+        ⊎ (op ≡ I32Extend8S) ⊎ (op ≡ I32WrapI64) ⊎ (op ≡ I64ExtendI32S) ⊎ (op ≡ I64ExtendI32U) ⊎ (op
+            ≡ I32ReinterpretF32)
+unary-which eqz32 same _ = inl (grind (same))
+unary-which eqz64 same _ = inr (inl (grind (same)))
+unary-which clz32 same _ = inr (inr (inl (grind (same))))
+unary-which ctz32 same _ = inr (inr (inr (inl (grind (same)))))
+unary-which clz64 same _ = inr (inr (inr (inr (inl (grind (same))))))
+unary-which ctz64 same _ = inr (inr (inr (inr (inr (inl (grind (same)))))))
+unary-which extend8 same _ = inr (inr (inr (inr (inr (inr (inl (grind (same))))))))
+unary-which wrap same _ = inr (inr (inr (inr (inr (inr (inr (inl (grind (same)))))))))
+unary-which extend-s same _ = inr (inr (inr (inr (inr (inr (inr (inr (inl (grind (same))))))))))
+unary-which extend-u same _ = inr (inr (inr (inr (inr (inr (inr (inr (inr (inl (grind
+    (same)))))))))))
+unary-which reinterpret same _ = inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (grind
+    (same)))))))))))
+unary-which convert same not-float = absurd (not-float refl)
+
+pub under-le : (b t k : ℕ) → t ≤ k → under b t ≤ suc k
+under-le zero t k h = omega only (h)
+under-le (suc d) t k _ = omega
+
+pub ctz-le : (k n : ℕ) → count_trailing_zeros k n ≤ k
+ctz-le zero n = omega
+ctz-le (suc k) n = under-le (n % 2) _ k (ctz-le k (n / 2))
+
+pub flag-lt : (b : Bool) → cond b 1 0 < 2 ^ 32
+flag-lt true = omega
+flag-lt false = omega
+
+pub byte-lt : (b : Bool) (x : ℕ) → x < 256 → x + cond b 0 (2 ^ 32 - 256) < 2 ^ 32
+byte-lt true x low = omega only (low)
+byte-lt false x low = omega only (low)
+
+pub unary-from32 : {op : Op} {n result : ℕ} → Unary op n result → n < 2 ^ 32
+    → (op ≡ I32Eqz) ⊎ (op ≡ I32Clz) ⊎ (op ≡ I32Ctz) ⊎ (op ≡ I32Extend8S)
+    → (byte : ℕ) × (f : ℕ → ℕ) × UnaryOp byte i32 i32 f × (opcode op ≡ byte) × (ltb byte 256 ≡
+        true) × (f n ≡ result)
+      × (result < 2 ^ 32)
+unary-from32 {n = n} u low (inl e) =
+    let r = u 69 i32 i32 _ (rw e refl) eqz32 (λ b. grind (b)) (inr low) in
+    (69, _, eqz32, rw e refl, refl, r, rw (← r) (flag-lt (eqb n 0)))
+unary-from32 {n = n} u low (inr (inl e)) =
+    let r = u 103 i32 i32 _ (rw e refl) clz32 (λ b. grind (b)) (inr low) in
+    (103, _, clz32, rw e refl, refl, r, rw (← r) (omega))
+unary-from32 {n = n} u low (inr (inr (inl e))) =
+    let r = u 104 i32 i32 _ (rw e refl) ctz32 (λ b. grind (b)) (inr low) in
+    (104, _, ctz32, rw e refl, refl, r, rw (← r) (omega only (ctz-le 32 n)))
+unary-from32 {n = n} u low (inr (inr (inr e))) =
+    let r = u 192 i32 i32 _ (rw e refl) extend8 (λ b. grind (b)) (inr low) in
+    (192, _, extend8, rw e refl, refl, r,
+      rw (← r) (byte-lt (ltb (n % 256) 128) (n % 256) (omega)))
+
+pub unary-extend : {op : Op} {n result : ℕ} → Unary op n result → n < 2 ^ 32
+    → (op ≡ I64ExtendI32S) ⊎ (op ≡ I64ExtendI32U)
+    → (byte : ℕ) × (f : ℕ → ℕ) × UnaryOp byte i32 i64 f × (opcode op ≡ byte) × (ltb byte 256 ≡
+        true) × (f n ≡ result)
+unary-extend u low (inl e) =
+    (172, _, extend-s, rw e refl, refl, u 172 i32 i64 _ (rw e refl) extend-s (λ b. grind (b)) (inr
+        low))
+unary-extend u low (inr e) =
+    (173, _, extend-u, rw e refl, refl, u 173 i32 i64 _ (rw e refl) extend-u (λ b. grind (b)) (inr
+        low))
+
+pub unary-narrow : {op : Op} {n result : ℕ} → Unary op n result
+    → (op ≡ I64Eqz) ⊎ (op ≡ I32WrapI64)
+    → (byte : ℕ) × (f : ℕ → ℕ) × UnaryOp byte i64 i32 f × (opcode op ≡ byte) × (ltb byte 256 ≡
+        true) × (f n ≡ result)
+      × (result < 2 ^ 32)
+unary-narrow {n = n} u (inl e) =
+    let r = u 80 i64 i32 _ (rw e refl) eqz64 (λ b. grind (b)) (inl refl) in
+    (80, _, eqz64, rw e refl, refl, r, rw (← r) (flag-lt (eqb n 0)))
+unary-narrow {n = n} u (inr e) =
+    let r = u 167 i64 i32 _ (rw e refl) wrap (λ b. grind (b)) (inl refl) in
+    (167, _, wrap, rw e refl, refl, r, rw (← r) (omega))
+
+pub unary-wide : {op : Op} {n result : ℕ} → Unary op n result
+    → (op ≡ I64Clz) ⊎ (op ≡ I64Ctz)
+    → (byte : ℕ) × (f : ℕ → ℕ) × UnaryOp byte i64 i64 f × (opcode op ≡ byte) × (ltb byte 256 ≡
+        true) × (f n ≡ result)
+unary-wide u (inl e) =
+    (121, _, clz64, rw e refl, refl, u 121 i64 i64 _ (rw e refl) clz64 (λ b. grind (b)) (inl refl))
+unary-wide u (inr e) =
+    (122, _, ctz64, rw e refl, refl, u 122 i64 i64 _ (rw e refl) ctz64 (λ b. grind (b)) (inl refl))
+
+pub binary32-pick : {op : Op} → (op ≡ I32Eq) ⊎ (op ≡ I32Ne) ⊎ (op ≡ I32LtS) ⊎ (op ≡ I32LtU) ⊎ (op ≡
+    I32GtU) ⊎ (op ≡ I32LeU) ⊎ (op ≡ I32GeU) ⊎ (op ≡ I32Add) ⊎ (op ≡ I32Sub) ⊎ (op ≡ I32Mul) ⊎ (op ≡
+        I32DivU) ⊎ (op ≡ I32RemU) ⊎ (op ≡ I32And) ⊎ (op ≡ I32Or) ⊎ (op ≡ I32Xor) ⊎ (op ≡ I32Shl) ⊎
+            (op ≡ I32ShrU)
+    → (byte : ℕ) × (f : ℕ → ℕ → Option ℕ) × BinaryOp byte i32 i32 f × (opcode op ≡ byte)
+      × (ltb byte 256 ≡ true) × (plain-op byte ≡ some op)
+binary32-pick (inl e) = (70, _, eq32, rw e refl, refl, rw e refl)
+binary32-pick (inr (inl e)) = (71, _, ne32, rw e refl, refl, rw e refl)
+binary32-pick (inr (inr (inl e))) = (72, _, lts32, rw e refl, refl, rw e refl)
+binary32-pick (inr (inr (inr (inl e)))) = (73, _, lt32, rw e refl, refl, rw e refl)
+binary32-pick (inr (inr (inr (inr (inl e))))) = (75, _, gtu32, rw e refl, refl, rw e refl)
+binary32-pick (inr (inr (inr (inr (inr (inl e)))))) = (77, _, leu32, rw e refl, refl, rw e refl)
+binary32-pick (inr (inr (inr (inr (inr (inr (inl e))))))) = (79, _, ge32, rw e refl, refl, rw e
+    refl)
+binary32-pick (inr (inr (inr (inr (inr (inr (inr (inl e)))))))) = (106, _, add32, rw e refl, refl,
+    rw e refl)
+binary32-pick (inr (inr (inr (inr (inr (inr (inr (inr (inl e))))))))) = (107, _, sub32, rw e refl,
+    refl, rw e refl)
+binary32-pick (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl e)))))))))) = (108, _, mul32, rw e
+    refl, refl, rw e refl)
+binary32-pick (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl e))))))))))) = (110, _, div32,
+    rw e refl, refl, rw e refl)
+binary32-pick (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl e)))))))))))) = (112, _,
+    rem32, rw e refl, refl, rw e refl)
+binary32-pick (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl e))))))))))))) =
+    (113, _, and32, rw e refl, refl, rw e refl)
+binary32-pick (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl
+    e)))))))))))))) = (114, _, or32, rw e refl, refl, rw e refl)
+binary32-pick (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl
+    e))))))))))))))) = (115, _, xor32, rw e refl, refl, rw e refl)
+binary32-pick (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl
+    e)))))))))))))))) = (116, _, shl32, rw e refl, refl, rw e refl)
+binary32-pick (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+    e)))))))))))))))) = (118, _, shr32, rw e refl, refl, rw e refl)
+
+pub compare64-pick : {op : Op} → (op ≡ I64Eq) ⊎ (op ≡ I64Ne) ⊎ (op ≡ I64LtU) ⊎ (op ≡ I64GtU) ⊎ (op ≡
+    I64LeU) ⊎ (op ≡ I64GeU)
+    → (byte : ℕ) × (f : ℕ → ℕ → Option ℕ) × BinaryOp byte i64 i32 f × (opcode op ≡ byte)
+      × (ltb byte 256 ≡ true) × (plain-op byte ≡ some op)
+      × ((x y z : ℕ) → f x y ≡ some z → z < 2 ^ 32)
+compare64-pick (inl e) = (81, _, eq64, rw e refl, refl, rw e refl, λ x y z e. rw (← some-injective _
+    _ e) (flag-lt _))
+compare64-pick (inr (inl e)) = (82, _, ne64, rw e refl, refl, rw e refl, λ x y z e. rw (←
+    some-injective _ _ e) (flag-lt _))
+compare64-pick (inr (inr (inl e))) = (84, _, lt64, rw e refl, refl, rw e refl, λ x y z e. rw (←
+    some-injective _ _ e) (flag-lt _))
+compare64-pick (inr (inr (inr (inl e)))) = (86, _, gt64, rw e refl, refl, rw e refl, λ x y z e. rw
+    (← some-injective _ _ e) (flag-lt _))
+compare64-pick (inr (inr (inr (inr (inl e))))) = (88, _, le64, rw e refl, refl, rw e refl, λ x y z
+    e. rw (← some-injective _ _ e) (flag-lt _))
+compare64-pick (inr (inr (inr (inr (inr e))))) = (90, _, ge64, rw e refl, refl, rw e refl, λ x y z
+    e. rw (← some-injective _ _ e) (flag-lt _))
+
+pub binary64-pick : {op : Op} → (op ≡ I64Add) ⊎ (op ≡ I64Sub) ⊎ (op ≡ I64Mul) ⊎ (op ≡ I64DivU) ⊎ (op
+    ≡ I64RemU) ⊎ (op ≡ I64And) ⊎ (op ≡ I64Or) ⊎ (op ≡ I64Xor) ⊎ (op ≡ I64Shl) ⊎ (op ≡ I64ShrU)
+    → (byte : ℕ) × (f : ℕ → ℕ → Option ℕ) × BinaryOp byte i64 i64 f × (opcode op ≡ byte)
+      × (ltb byte 256 ≡ true) × (plain-op byte ≡ some op)
+binary64-pick (inl e) = (124, _, add64, rw e refl, refl, rw e refl)
+binary64-pick (inr (inl e)) = (125, _, sub64, rw e refl, refl, rw e refl)
+binary64-pick (inr (inr (inl e))) = (126, _, mul64, rw e refl, refl, rw e refl)
+binary64-pick (inr (inr (inr (inl e)))) = (128, _, div64, rw e refl, refl, rw e refl)
+binary64-pick (inr (inr (inr (inr (inl e))))) = (130, _, rem64, rw e refl, refl, rw e refl)
+binary64-pick (inr (inr (inr (inr (inr (inl e)))))) = (131, _, and64, rw e refl, refl, rw e refl)
+binary64-pick (inr (inr (inr (inr (inr (inr (inl e))))))) = (132, _, or64, rw e refl, refl, rw e
+    refl)
+binary64-pick (inr (inr (inr (inr (inr (inr (inr (inl e)))))))) = (133, _, xor64, rw e refl, refl,
+    rw e refl)
+binary64-pick (inr (inr (inr (inr (inr (inr (inr (inr (inl e))))))))) = (134, _, shl64, rw e refl,
+    refl, rw e refl)
+binary64-pick (inr (inr (inr (inr (inr (inr (inr (inr (inr e))))))))) = (136, _, shr64, rw e refl,
+    refl, rw e refl)
+
+pub execute-unary-returns {𝓁} : execute-unary-returns-goal {𝓁}
+unfolding unary-table
+execute-unary-returns known byte input out f same op not-float bound =
+    unary-of op same known.args.n not-float bound ∙ elim known.match-op.branch [
+      | inl way ↦ elim way.in-I32Eqz.is [
+          | inl e ↦ rw (e.is, way.value-is) (elim way.if-n-eq0.branch [
+              | inl w ↦ rw w.value-is (grind (w.if-n-eq0.is))
+              | inr w ↦ rw w.value-is (grind (w.if-n-eq0.is))
+            ])
+          | inr e ↦ rw (e.is, way.value-is) (elim way.if-n-eq0.branch [
+              | inl w ↦ rw w.value-is (grind (w.if-n-eq0.is))
+              | inr w ↦ rw w.value-is (grind (w.if-n-eq0.is))
+            ])
+        ]
+      | inr (inl way) ↦ rw (way.in-I32Clz.is, way.value-is)
+          (sym (clz-is 32 _ _ way.leading_zeros.ensures.value))
+      | inr (inr (inl way)) ↦ rw (way.in-I32Ctz.is, way.value-is)
+          (sym (ctz-is 32 _ _ way.trailing_zeros.ensures.value))
+      | inr (inr (inr (inl way))) ↦ rw (way.in-I64Clz.is, way.value-is)
+          (sym (clz-is 64 _ _ way.leading_zeros-in-I64Clz.ensures.value))
+      | inr (inr (inr (inr (inl way)))) ↦ rw (way.in-I64Ctz.is, way.value-is)
+          (sym (ctz-is 64 _ _ way.trailing_zeros-in-I64Ctz.ensures.value))
+      | inr (inr (inr (inr (inr (inl way))))) ↦ rw (way.in-I32Extend8S.is, way.value-is) (elim
+          way.if-low-lt128.branch [
+          | inl w ↦ rw w.value-is (grind (way.low.is, w.if-low-lt128.is))
+          | inr w ↦ rw w.value-is (grind (way.low.is, w.if-low-lt128.is))
+        ])
+      | inr (inr (inr (inr (inr (inr (inl way)))))) ↦ rw (way.in-I32WrapI64.is, way.value-is) refl
+      | inr (inr (inr (inr (inr (inr (inr (inl way))))))) ↦ rw (way.in-I64ExtendI32S.is,
+          way.value-is) (elim way.if-n-lt2147483648.branch [
+          | inl w ↦ rw w.value-is (grind (w.if-n-lt2147483648.is))
+          | inr w ↦ rw w.value-is (grind (w.if-n-lt2147483648.is, w.wrapping_add.ensures))
+        ])
+      | inr (inr (inr (inr (inr (inr (inr (inr (inl way)))))))) ↦ rw (way.in-I64ExtendI32U.is,
+          way.value-is) refl
+      | inr (inr (inr (inr (inr (inr (inr (inr (inr way)))))))) ↦ elim (unary-which op same
+          not-float) [
+          | inl x ↦ absurd (grind (rw x at way.in_default.is))
+          | inr (inl x) ↦ absurd (grind (rw x at way.in_default.is))
+          | inr (inr (inl x)) ↦ absurd (grind (rw x at way.in_default.is))
+          | inr (inr (inr (inl x))) ↦ absurd (grind (rw x at way.in_default.is))
+          | inr (inr (inr (inr (inl x)))) ↦ absurd (grind (rw x at way.in_default.is))
+          | inr (inr (inr (inr (inr (inl x))))) ↦ absurd (grind (rw x at way.in_default.is))
+          | inr (inr (inr (inr (inr (inr (inl x)))))) ↦ absurd (grind (rw x at way.in_default.is))
+          | inr (inr (inr (inr (inr (inr (inr (inl x))))))) ↦ absurd (grind (rw x at
+              way.in_default.is))
+          | inr (inr (inr (inr (inr (inr (inr (inr (inl x)))))))) ↦ absurd (grind (rw x at
+              way.in_default.is))
+          | inr (inr (inr (inr (inr (inr (inr (inr (inr (inl x))))))))) ↦ absurd (grind (rw x at
+              way.in_default.is))
+          | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr x))))))))) ↦ rw (x, way.value-is) refl
+        ]
+    ]
+
+pub canonical-plain : (y x : Float) → canonicalize y ≡ x → is_nan x ≡ false → y ≡ x
+canonical-plain (nan _ _ _) _ e plain = absurd (grind (rw (sym e) at plain))
+canonical-plain (inf _) _ e _ = e
+canonical-plain (fin _ _ _) _ e _ = e
+
+pub execute-signed_f32_bits-returns {𝓁} : execute-signed_f32_bits-returns-goal {𝓁}
+execute-signed_f32_bits-returns known =
+    let n = known.args.bits in
+    let z-is = known.cast_signed.ensures.value in
+    let float-is = known.cast-float.ensures.value in
+    let r = known.to_bits.result in
+    let plain : is_nan known.cast-float.result ≡ false = rw float-is (is_nan-of_int binary32
+        known.cast_signed.result) in
+    let same = canonical-plain _ _ known.to_bits.ensures.value plain in
+    let back : r ≡ to_bits binary32 known.cast-float.result =
+      sym (to_bits-of_bits binary32 r (grind_qf (known.to_bits.range))) ∙ ap (to_bits binary32) same
+          in
+    let z-eq : known.cast_signed.result ≡ minus n (cond (ltb n (2 ^ 31)) 0 (2 ^ 32)) =
+      grind_qf (z-is, known.ranges.bits) in
+    back ∙ rw (float-is, z-eq) refl

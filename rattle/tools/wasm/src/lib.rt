@@ -1,0 +1,722 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+#![targets("x86_64-linux")]
+
+mod binary;
+mod execute;
+mod memory;
+mod validate;
+
+use binary::Reader;
+pub use execute::{Fault, Instance, Value};
+
+ghost { from RattleWasm.Binary use Signed32, Signed64, Unsigned, Unsigned64 };
+ghost { from RattleWasm.Module use Decodes, Index, Valid, Vector, magic, Module as Model };
+ghost { from RattleWasm.Machine use Exported };
+ghost { from native.List use get_elem? };
+ghost { from std.List use map };
+
+#[total]
+fn unsigned(input: &mut &[u8], left: u8) -> Option<u32>
+    ensures { (value : ℕ) → result ≡ Some value → Unsigned left input.old.now value input.new.now }
+    ensures complete {
+        (value : ℕ) (rest : List ℕ) → left ≤ 5 → Unsigned left input.old.now value rest
+          → (result ≡ Some value) × (input.new.now ≡ rest)
+    }
+{
+    let (first, tail) = input.split_first()?;
+    let byte = *first as u32;
+    *input = tail;
+    if left == 0 || (left == 1 && byte >= 16) {
+        return None;
+    }
+    if byte < 128 {
+        return Some(byte);
+    }
+    let high = unsigned(input, left - 1)?;
+    if high > 0x01ff_ffff {
+        return None;
+    }
+    Some(high * 128 + (byte - 128))
+}
+
+#[total]
+fn unsigned64(input: &mut &[u8], left: u8) -> Option<u64>
+    ensures { (value : ℕ) → result ≡ Some value → Unsigned64 left input.old.now value input.new.now }
+{
+    let (first, tail) = input.split_first()?;
+    let byte = *first as u64;
+    *input = tail;
+    if left == 0 {
+        return None;
+    }
+    if byte < 128 {
+        if left == 1 && byte >= 2 {
+            return None;
+        }
+        return Some(byte);
+    }
+    if left == 1 {
+        return None;
+    }
+    let high = unsigned64(input, left - 1)?;
+    Some(high.wrapping_mul(128).wrapping_add(byte - 128))
+}
+
+#[total]
+fn signed32(input: &mut &[u8], left: u8) -> Option<u32>
+    ensures { (value : ℕ) → result ≡ Some value → Signed32 left input.old.now value input.new.now }
+{
+    let (first, tail) = input.split_first()?;
+    let byte = *first as u32;
+    *input = tail;
+    if left == 0 {
+        return None;
+    }
+    if byte < 64 {
+        if left == 1 && byte >= 8 {
+            return None;
+        }
+        return Some(byte);
+    }
+    if byte < 128 {
+        if left == 1 && byte < 120 {
+            return None;
+        }
+        return Some(0xffff_ff80 + byte);
+    }
+    if left == 1 {
+        return None;
+    }
+    let high = signed32(input, left - 1)?;
+    Some(high.wrapping_mul(128).wrapping_add(byte - 128))
+}
+
+#[total]
+fn signed64(input: &mut &[u8], left: u8) -> Option<u64>
+    ensures { (value : ℕ) → result ≡ Some value → Signed64 left input.old.now value input.new.now }
+{
+    let (first, tail) = input.split_first()?;
+    let byte = *first as u64;
+    *input = tail;
+    if left == 0 {
+        return None;
+    }
+    if byte < 64 {
+        if left == 1 && byte >= 1 {
+            return None;
+        }
+        return Some(byte);
+    }
+    if byte < 128 {
+        if left == 1 && byte < 127 {
+            return None;
+        }
+        return Some(0xffff_ffff_ffff_ff80 + byte);
+    }
+    if left == 1 {
+        return None;
+    }
+    let high = signed64(input, left - 1)?;
+    Some(high.wrapping_mul(128).wrapping_add(byte - 128))
+}
+
+pub const MAX_BYTES: usize = 1 << 20;
+const MAX_ENTRIES: usize = 4096;
+const MAX_PARAMETERS: usize = 128;
+const MAX_LOCALS: usize = 4096;
+const MAX_MODULE_LOCALS: usize = 65536;
+const MAX_NESTING: usize = 256;
+const MAX_OPERANDS: usize = 4096;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Malformed,
+    Invalid,
+    Unsupported,
+    Limit,
+}
+
+#[derive(Clone, Copy)]
+pub struct Error {
+    pub kind: Kind,
+    pub offset: usize,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ValueType {
+    I32,
+    I64,
+    F32,
+}
+
+#[derive(Drop)]
+pub struct Signature {
+    pub parameters: Vec<ValueType>,
+    pub results: Vec<ValueType>,
+}
+
+#[derive(Clone, Copy)]
+pub struct Export<'a> {
+    pub name: &'a str,
+    pub target: Target,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Target {
+    Function(usize),
+    Memory,
+    Global(usize),
+}
+
+#[derive(Clone, Copy)]
+struct Limits {
+    minimum: usize,
+    maximum: usize,
+}
+
+#[derive(Clone, Copy)]
+struct Global {
+    mutable: bool,
+    ty: ValueType,
+    bits: u64,
+}
+
+#[derive(Clone, Copy)]
+struct Segment<'a> {
+    address: u32,
+    bytes: &'a [u8],
+}
+
+#[derive(Clone, Copy)]
+pub enum Op {
+    Unreachable,
+    Block(Option<ValueType>),
+    Loop(Option<ValueType>),
+    If(Option<ValueType>),
+    Else,
+    End,
+    Br(usize),
+    BrIf(usize),
+    Return,
+    Call(usize),
+    Select,
+    LocalGet(usize),
+    LocalSet(usize),
+    LocalTee(usize),
+    GlobalGet(usize),
+    GlobalSet(usize),
+    Load {
+        ty: ValueType,
+        width: usize,
+        signed: bool,
+        offset: u32,
+    },
+    Store {
+        ty: ValueType,
+        width: usize,
+        offset: u32,
+    },
+    MemorySize,
+    MemoryGrow,
+    MemoryCopy,
+    MemoryFill,
+    Drop,
+    I32Const(u32),
+    I64Const(u64),
+    I32Eqz,
+    I32Eq,
+    I32Ne,
+    I32LtS,
+    I32LtU,
+    I32GtU,
+    I32LeU,
+    I32GeU,
+    I64Eqz,
+    I64Eq,
+    I64Ne,
+    I64LtU,
+    I64GtU,
+    I64LeU,
+    I64GeU,
+    I32Clz,
+    I32Ctz,
+    I32Add,
+    I32Sub,
+    I32Mul,
+    I32DivU,
+    I32RemU,
+    I32And,
+    I32Or,
+    I32Xor,
+    I32Shl,
+    I32ShrU,
+    I64Clz,
+    I64Ctz,
+    I64Add,
+    I64Sub,
+    I64Mul,
+    I64DivU,
+    I64RemU,
+    I64And,
+    I64Or,
+    I64Xor,
+    I64Shl,
+    I64ShrU,
+    I32WrapI64,
+    I64ExtendI32S,
+    I64ExtendI32U,
+    F32ConvertI32S,
+    I32ReinterpretF32,
+    I32Extend8S,
+}
+
+#[derive(Clone, Copy)]
+pub struct Instruction {
+    pub offset: usize,
+    pub op: Op,
+}
+
+#[derive(Clone, Copy)]
+pub struct Jump {
+    pub alternate: Option<usize>,
+    pub after: usize,
+}
+
+#[derive(Drop)]
+struct Body {
+    ty: usize,
+    locals: Vec<ValueType>,
+    code: Vec<Instruction>,
+    jumps: Vec<Jump>,
+}
+
+#[derive(Drop)]
+pub struct Module<'a> {
+    types: Vec<Signature>,
+    functions: Vec<usize>,
+    memory: Option<Limits>,
+    globals: Vec<Global>,
+    data: Vec<Segment<'a>>,
+    exports: Vec<Export<'a>>,
+    bodies: Vec<Body>,
+}
+
+impl<'a> Module<'a> {
+    pub fn function_count(&self) -> usize {
+        self.functions.len()
+    }
+
+    pub fn exports(&self) -> &[Export<'a>] {
+        self.exports.as_slice()
+    }
+
+    pub fn export(&self, name: &str) -> Option<usize>
+        ensures {
+            (index : ℕ) → result ≡ Some index
+                → Exported (map specs.export-of self.now.exports) name.now index
+        }
+    {
+        for export in &self.exports {
+            if export.name == name {
+                if let Target::Function(index) = export.target {
+                    return Some(index);
+                }
+                return None;
+            }
+        }
+        None
+    }
+
+    pub fn signature(&self, index: usize) -> Option<&Signature>
+        ensures {
+            elim result [
+              | Some found ↦ (t : ℕ) × (get_elem? self.now.functions index ≡ Some t)
+                  × (get_elem? self.now.types t ≡ Some found.now)
+              | None ↦ ⊤
+            ]
+        }
+    {
+        self.types.get(*self.functions.get(index)?)
+    }
+
+    pub fn locals(&self, index: usize) -> Option<&[ValueType]>
+        ensures {
+            elim result [
+              | Some found ↦ (body : types.Body) × (get_elem? self.now.bodies index ≡ Some body)
+                  × (found.now ≡ body.locals)
+              | None ↦ ⊤
+            ]
+        }
+    {
+        Some(self.bodies.get(index)?.locals.as_slice())
+    }
+
+    pub fn code(&self, index: usize) -> Option<&[Instruction]>
+        ensures {
+            elim result [
+              | Some found ↦ (body : types.Body) × (get_elem? self.now.bodies index ≡ Some body)
+                  × (found.now ≡ body.code)
+              | None ↦ ⊤
+            ]
+        }
+    {
+        Some(self.bodies.get(index)?.code.as_slice())
+    }
+
+    pub fn validate(bytes: &'a [u8]) -> Result<Self, Error>
+        ensures {
+            elim result [
+              | Ok parsed ↦ (bytes.now ≡ magic ++ drop 8 bytes.now)
+                  × (last : ℕ) × (count : Option ℕ)
+                  × specs.Sections (drop 8 bytes.now) specs.empty last count parsed []
+                  × (length parsed.functions ≡ length parsed.bodies)
+                  × specs.Counted count parsed.data
+                  × (model : Model) × Decodes bytes.now model × specs.Matches parsed model
+                  × Valid model × specs.Typed parsed
+              | Err _ ↦ ⊤
+            ]
+        }
+    {
+        if bytes.len() > MAX_BYTES {
+            return Err(Error {
+                kind: Kind::Limit,
+                offset: 0,
+            });
+        }
+        let mut input = Reader {
+            bytes,
+            end: bytes.len(),
+        };
+        if input.take(8)? != b"\0asm\x01\0\0\0" {
+            return Err(Error {
+                kind: Kind::Malformed,
+                offset: 0,
+            });
+        }
+        let mut module = Module {
+            types: Vec::new(),
+            functions: Vec::new(),
+            memory: None,
+            globals: Vec::new(),
+            data: Vec::new(),
+            exports: Vec::new(),
+            bodies: Vec::new(),
+        };
+        let mut last = 0;
+        let mut data_count = None;
+        while !input.bytes.is_empty() {
+            let offset = input.offset();
+            let id = input.byte()?;
+            let mut section = input.window()?;
+            if id == 0 {
+                section.name()?;
+                continue;
+            }
+            let order = match id {
+                12 => 10,
+                10 => 11,
+                11 => 12,
+                _ => id,
+            };
+            if order <= last {
+                return Err(Error {
+                    kind: Kind::Malformed,
+                    offset,
+                });
+            }
+            last = order;
+            match id {
+                1 => module.read_types(&mut section)?,
+                3 => module.read_functions(&mut section)?,
+                5 => module.read_memory(&mut section)?,
+                6 => module.read_globals(&mut section)?,
+                7 => module.read_exports(&mut section)?,
+                12 => data_count = Some(section.count(MAX_ENTRIES)?),
+                10 => module.read_code(&mut section)?,
+                11 => module.read_data(&mut section)?,
+                2 | 4 | 8 | 9 | 13 => {
+                    return Err(Error {
+                        kind: Kind::Unsupported,
+                        offset,
+                    });
+                }
+                _ => return Err(Error {
+                    kind: Kind::Malformed,
+                    offset,
+                }),
+            }
+            section.finish()?;
+        }
+        if module.functions.len() != module.bodies.len() {
+            return Err(input.error(Kind::Malformed));
+        }
+        if let Some(count) = data_count {
+            if count != module.data.len() {
+                return Err(input.error(Kind::Malformed));
+            }
+        }
+        Ok(module)
+    }
+
+    fn read_types(&mut self, section: &mut Reader<'a>) -> Result<(), Error>
+        ensures {
+            elim result [
+              | Ok _ ↦ (xs : List types.Signature)
+                  × Vector specs.TypeEntry section.old.bytes.now xs section.new.bytes.now
+                  × (self.new.types ≡ self.old.types ++ xs)
+                  × (self.new.functions ≡ self.old.functions) × (self.new.memory ≡ self.old.memory) × (self.new.globals ≡ self.old.globals)
+                  × (self.new.data ≡ self.old.data) × (self.new.exports ≡ self.old.exports) × (self.new.bodies ≡ self.old.bodies)
+              | Err _ ↦ ⊤
+            ]
+        }
+    {
+        let count = section.count(MAX_ENTRIES)?;
+        for entry in 0..count {
+            let start = section.offset();
+            if section.byte()? != 0x60 {
+                return Err(Error {
+                    kind: Kind::Unsupported,
+                    offset: start,
+                });
+            }
+            let mut parameters = Vec::new();
+            let inputs = section.count(MAX_PARAMETERS)?;
+            for input in 0..inputs {
+                parameters.push(section.value_type()?);
+            }
+            let mut results = Vec::new();
+            let outputs = section.count(MAX_PARAMETERS)?;
+            for output in 0..outputs {
+                results.push(section.value_type()?);
+            }
+            self.types.push(Signature {
+                parameters,
+                results,
+            });
+        }
+        Ok(())
+    }
+
+    fn read_functions(&mut self, section: &mut Reader<'a>) -> Result<(), Error>
+        ensures {
+            elim result [
+              | Ok _ ↦ (xs : List ℕ) × Vector Index section.old.bytes.now xs section.new.bytes.now
+                  × (self.new.functions ≡ self.old.functions ++ xs)
+                  × (self.new.types ≡ self.old.types) × (self.new.memory ≡ self.old.memory) × (self.new.globals ≡ self.old.globals)
+                  × (self.new.data ≡ self.old.data) × (self.new.exports ≡ self.old.exports) × (self.new.bodies ≡ self.old.bodies)
+              | Err _ ↦ ⊤
+            ]
+        }
+    {
+        let count = section.count(MAX_ENTRIES)?;
+        for entry in 0..count {
+            let offset = section.offset();
+            let index = section.index()?;
+            if index >= self.types.len() {
+                return Err(Error {
+                    kind: Kind::Invalid,
+                    offset,
+                });
+            }
+            self.functions.push(index);
+        }
+        Ok(())
+    }
+
+    fn read_memory(&mut self, section: &mut Reader<'a>) -> Result<(), Error>
+        ensures {
+            elim result [
+              | Ok _ ↦ ((Unsigned 5 section.old.bytes.now 0 section.new.bytes.now
+                    × (self.new.memory ≡ self.old.memory))
+                  ⊎ ((limits : types.Limits)
+                    × specs.OneMemory section.old.bytes.now limits section.new.bytes.now
+                    × (self.new.memory ≡ Some limits)))
+                  × (self.new.types ≡ self.old.types) × (self.new.functions ≡ self.old.functions)
+                  × (self.new.globals ≡ self.old.globals) × (self.new.data ≡ self.old.data)
+                  × (self.new.exports ≡ self.old.exports) × (self.new.bodies ≡ self.old.bodies)
+              | Err _ ↦ ⊤
+            ]
+        }
+    {
+        let offset = section.offset();
+        match section.index()? {
+            0 => return Ok(()),
+            1 => {}
+            _ => return Err(Error {
+                kind: Kind::Unsupported,
+                offset,
+            }),
+        }
+        let offset = section.offset();
+        let flags = section.byte()?;
+        if flags > 1 {
+            return Err(Error {
+                kind: Kind::Unsupported,
+                offset,
+            });
+        }
+        let minimum = section.index()?;
+        let maximum = if flags == 1 { section.index()? } else { 65536 };
+        if minimum > maximum || maximum > 65536 {
+            return Err(Error {
+                kind: Kind::Invalid,
+                offset,
+            });
+        }
+        self.memory = Some(Limits { minimum, maximum });
+        Ok(())
+    }
+
+    fn read_globals(&mut self, section: &mut Reader<'a>) -> Result<(), Error>
+        ensures {
+            elim result [
+              | Ok _ ↦ (xs : List types.Global-Type)
+                  × Vector specs.GlobalItem section.old.bytes.now xs section.new.bytes.now
+                  × (self.new.globals ≡ self.old.globals ++ xs)
+                  × (self.new.types ≡ self.old.types) × (self.new.functions ≡ self.old.functions) × (self.new.memory ≡ self.old.memory)
+                  × (self.new.data ≡ self.old.data) × (self.new.exports ≡ self.old.exports) × (self.new.bodies ≡ self.old.bodies)
+              | Err _ ↦ ⊤
+            ]
+        }
+    {
+        let count = section.count(MAX_ENTRIES)?;
+        for entry in 0..count {
+            let ty = section.value_type()?;
+            let offset = section.offset();
+            let mutable = match section.byte()? {
+                0 => false,
+                1 => true,
+                _ => return Err(Error {
+                    kind: Kind::Malformed,
+                    offset,
+                }),
+            };
+            let bits = section.initializer(ty)?;
+            self.globals.push(Global { mutable, ty, bits });
+        }
+        Ok(())
+    }
+
+    fn read_data(&mut self, section: &mut Reader<'a>) -> Result<(), Error>
+        ensures {
+            elim result [
+              | Ok _ ↦ (xs : List types.Segment)
+                  × Vector specs.DataItem section.old.bytes.now xs section.new.bytes.now
+                  × ((xs ≡ []) ⊎ (specs.has-memory self.old.memory ≡ true))
+                  × (self.new.data ≡ self.old.data ++ xs)
+                  × (self.new.types ≡ self.old.types) × (self.new.functions ≡ self.old.functions) × (self.new.memory ≡ self.old.memory)
+                  × (self.new.globals ≡ self.old.globals) × (self.new.exports ≡ self.old.exports) × (self.new.bodies ≡ self.old.bodies)
+              | Err _ ↦ ⊤
+            ]
+        }
+    {
+        let count = section.count(MAX_ENTRIES)?;
+        for entry in 0..count {
+            let offset = section.offset();
+            match section.index()? {
+                0 => {}
+                1 => return Err(Error {
+                    kind: Kind::Unsupported,
+                    offset,
+                }),
+                2 => section.memory_index()?,
+                _ => return Err(Error {
+                    kind: Kind::Malformed,
+                    offset,
+                }),
+            }
+            if self.memory.is_none() {
+                return Err(Error {
+                    kind: Kind::Invalid,
+                    offset,
+                });
+            }
+            let address = (section.initializer(ValueType::I32)? % (1u64 << 32)) as u32;
+            let bytes = section.window()?.bytes;
+            self.data.push(Segment { address, bytes });
+        }
+        Ok(())
+    }
+
+    fn read_exports(&mut self, section: &mut Reader<'a>) -> Result<(), Error>
+        ensures {
+            elim result [
+              | Ok _ ↦ (xs : List types.Export)
+                  × Vector specs.ExportItem section.old.bytes.now xs section.new.bytes.now
+                  × (specs.targets-in self.old xs ≡ true)
+                  × (self.new.exports ≡ self.old.exports ++ xs)
+                  × (self.new.types ≡ self.old.types) × (self.new.functions ≡ self.old.functions) × (self.new.memory ≡ self.old.memory)
+                  × (self.new.globals ≡ self.old.globals) × (self.new.data ≡ self.old.data) × (self.new.bodies ≡ self.old.bodies)
+              | Err _ ↦ ⊤
+            ]
+        }
+    {
+        let count = section.count(MAX_ENTRIES)?;
+        for entry in 0..count {
+            let offset = section.offset();
+            let name = section.name()?;
+            for previous in &self.exports {
+                if previous.name == name {
+                    return Err(Error {
+                        kind: Kind::Invalid,
+                        offset,
+                    });
+                }
+            }
+            let offset = section.offset();
+            let tag = section.byte()?;
+            if tag == 1 || tag > 3 {
+                return Err(Error {
+                    kind: Kind::Unsupported,
+                    offset,
+                });
+            }
+            let offset = section.offset();
+            let index = section.index()?;
+            let target = match tag {
+                0 if index < self.functions.len() => Target::Function(index),
+                2 if index == 0 && self.memory.is_some() => Target::Memory,
+                3 if index < self.globals.len() => Target::Global(index),
+                _ => return Err(Error {
+                    kind: Kind::Invalid,
+                    offset,
+                }),
+            };
+            self.exports.push(Export { name, target });
+        }
+        Ok(())
+    }
+
+    fn read_code(&mut self, section: &mut Reader<'a>) -> Result<(), Error>
+        ensures {
+            elim result [
+              | Ok _ ↦ (xs : List types.Body)
+                  × Vector
+                      (specs.CodeItem self.old.types self.old.functions self.old.globals
+                          self.old.memory)
+                      section.old.bytes.now xs section.new.bytes.now
+                  × (map (λ item. item.ty) xs ≡ self.old.functions)
+                  × (self.new.bodies ≡ self.old.bodies ++ xs)
+                  × (self.new.types ≡ self.old.types) × (self.new.functions ≡ self.old.functions) × (self.new.memory ≡ self.old.memory)
+                  × (self.new.globals ≡ self.old.globals) × (self.new.data ≡ self.old.data) × (self.new.exports ≡ self.old.exports)
+              | Err _ ↦ ⊤
+            ]
+        }
+    {
+        let count = section.count(MAX_ENTRIES)?;
+        if count != self.functions.len() {
+            return Err(section.error(Kind::Malformed));
+        }
+        let mut remaining = MAX_MODULE_LOCALS;
+        for index in 0..count {
+            let mut input = section.window()?;
+            let body = validate::body(self, index, &mut input, remaining.min(MAX_LOCALS))?;
+            input.finish()?;
+            remaining = remaining.saturating_sub(body.locals.len());
+            self.bodies.push(body);
+        }
+        Ok(())
+    }
+}

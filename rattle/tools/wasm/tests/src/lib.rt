@@ -1,0 +1,256 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+#![targets("x86_64-linux")]
+
+use wasm::{Kind, Module, Op, Target, ValueType};
+
+pub const APP: &[u8] = &[
+    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, 0x01, 0x11, 0x03, 0x60, 0x02, 0x7f, 0x7f, 0x01,
+    0x7f, 0x60, 0x01, 0x7f, 0x01, 0x7f, 0x60, 0x01, 0x7f, 0x01, 0x7f, 0x03, 0x04, 0x03, 0x00, 0x01,
+    0x02, 0x07, 0x0d, 0x02, 0x03, 0x61, 0x64, 0x64, 0x00, 0x00, 0x03, 0x6f, 0x64, 0x64, 0x00, 0x01,
+    0x0a, 0x6d, 0x03, 0x21, 0x02, 0x05, 0x7f, 0x01, 0x7e, 0x20, 0x00, 0xac, 0x20, 0x01, 0xac, 0x7c,
+    0x22, 0x07, 0xa7, 0xac, 0x20, 0x07, 0x52, 0x04, 0x40, 0x00, 0x0b, 0x20, 0x07, 0xa7, 0x21, 0x02,
+    0x20, 0x02, 0x0f, 0x00, 0x0b, 0x27, 0x02, 0x06, 0x7f, 0x01, 0x7e, 0x20, 0x00, 0xad, 0x41, 0x02,
+    0xad, 0x7e, 0x22, 0x07, 0xa7, 0xad, 0x20, 0x07, 0x52, 0x04, 0x40, 0x00, 0x0b, 0x20, 0x07, 0xa7,
+    0x21, 0x02, 0x20, 0x02, 0x10, 0x02, 0x21, 0x01, 0x20, 0x01, 0x0f, 0x00, 0x0b, 0x21, 0x02, 0x05,
+    0x7f, 0x01, 0x7e, 0x20, 0x00, 0xad, 0x41, 0x01, 0xad, 0x7c, 0x22, 0x06, 0xa7, 0xad, 0x20, 0x06,
+    0x52, 0x04, 0x40, 0x00, 0x0b, 0x20, 0x06, 0xa7, 0x21, 0x01, 0x20, 0x01, 0x0f, 0x00, 0x0b,
+];
+
+const HEADER: &[u8] = b"\0asm\x01\0\0\0";
+const FUNCTION: &[u8] = b"\x01\x05\x01\x60\0\x01\x7f\x03\x02\x01\0";
+const START: &[u8] = b"\x07\x0a\x01\x06_start\0\0";
+const ANSWER: &[u8] = b"\x0a\x06\x01\x04\0\x41\x2a\x0b";
+
+fn bytes(sections: &[u8]) -> Vec<u8> {
+    let mut bytes = HEADER.to_vec();
+    bytes.extend_from_slice(sections);
+    bytes
+}
+
+fn function(code: &[u8]) -> Vec<u8> {
+    let mut module = bytes(FUNCTION);
+    module.extend_from_slice(code);
+    module
+}
+
+fn constant(bytes: &[u8], expected: u32) {
+    let Ok(module) = Module::validate(bytes) else {
+        panic!()
+    };
+    let Some(code) = module.code(0) else { panic!() };
+    let Some(first) = code.first() else { panic!() };
+    let Op::I32Const(value) = first.op else {
+        panic!()
+    };
+    assert_eq!(value, expected);
+}
+
+fn reject(bytes: &[u8], kind: Kind, offset: usize) {
+    let Err(error) = Module::validate(bytes) else {
+        panic!()
+    };
+    assert!(error.kind == kind);
+    assert_eq!(error.offset, offset);
+    constant(&function(ANSWER), 42);
+}
+
+#[test]
+fn compiler_module() {
+    let Ok(module) = Module::validate(APP) else {
+        panic!()
+    };
+    assert_eq!(module.function_count(), 3);
+    let exports = module.exports();
+    assert_eq!(exports.len(), 2);
+    let Some(add) = exports.first() else { panic!() };
+    let Some(odd) = exports.last() else { panic!() };
+    assert!(add.name == "add" && add.target == Target::Function(0));
+    assert!(odd.name == "odd" && odd.target == Target::Function(1));
+    let Some(signature) = module.signature(0) else {
+        panic!()
+    };
+    assert_eq!(signature.parameters.len(), 2);
+    assert!(signature.results.as_slice() == &[ValueType::I32]);
+    let Some(locals) = module.locals(0) else {
+        panic!()
+    };
+    assert_eq!(locals.len(), 8);
+    let Some(code) = module.code(0) else { panic!() };
+    for instruction in code {
+        if matches!(instruction.op, Op::Unreachable) {
+            assert_eq!(instruction.offset, 0x49);
+            return;
+        }
+    }
+    panic!();
+}
+
+#[test]
+fn named_start_is_an_export() {
+    let mut module = function(START);
+    module.extend_from_slice(ANSWER);
+    constant(&module, 42);
+    let Ok(decoded) = Module::validate(&module) else {
+        panic!()
+    };
+    let Some(export) = decoded.exports().first() else {
+        panic!()
+    };
+    assert!(export.name == "_start");
+    reject(&bytes(b"\x01\x02\x81\x20"), Kind::Limit, 10);
+}
+
+#[test]
+fn valid_modules_outside_the_profile_are_unsupported() {
+    reject(
+        &bytes(b"\x01\x04\x01\x60\0\0\x03\x02\x01\0\x08\x01\0\x0a\x04\x01\x02\0\x0b"),
+        Kind::Unsupported,
+        18,
+    );
+    reject(
+        &bytes(b"\x01\x04\x01\x60\0\0\x02\x07\x01\x01m\x01f\0\0"),
+        Kind::Unsupported,
+        14,
+    );
+    reject(&bytes(b"\x04\x04\x01\x70\0\0"), Kind::Unsupported, 8);
+    reject(&bytes(b"\x01\x05\x01\x60\0\x01\x7d"), Kind::Unsupported, 14);
+    reject(
+        &function(b"\x0a\x10\x01\x0e\0\x44\0\0\0\0\0\0\0\0\x1a\x41\0\x0b"),
+        Kind::Unsupported,
+        24,
+    );
+}
+
+#[test]
+fn expanded_locals() {
+    let mut module = bytes(b"\x01\x04\x01\x60\0\0\x03\x12\x11");
+    for _ in 0..17 {
+        module.push(0);
+    }
+    module.extend_from_slice(b"\x0a\x66\x11");
+    for _ in 0..16 {
+        module.extend_from_slice(b"\x05\x01\x80\x20\x7f\x0b");
+    }
+    module.extend_from_slice(b"\x04\x01");
+    let mut oversized = module.as_slice().to_vec();
+    module.extend_from_slice(b"\0\x7f\x0b");
+    oversized.extend_from_slice(b"\x01\x7f\x0b");
+    assert!(matches!(Module::validate(&module), Ok(_)));
+    reject(&oversized, Kind::Limit, 135);
+}
+
+#[test]
+fn binary_leb128() {
+    constant(
+        &function(b"\0\x02\0\xff\x0a\x06\x01\x04\0\x41\x2a\x0b\0\x01\0"),
+        42,
+    );
+    assert!(matches!(Module::validate(&bytes(b"\0\x8a\0\x01123456789")), Ok(_)));
+    assert!(matches!(Module::validate(&bytes(b"\0\x0b\x88\0\x3123456789")), Ok(_)));
+    reject(
+        &bytes(b"\0\x83\x80\x80\x80\x80\0\x0112"),
+        Kind::Malformed,
+        9,
+    );
+    reject(
+        &bytes(b"\0\x0a\x83\x80\x80\x80\x80\0\x31234"),
+        Kind::Malformed,
+        10,
+    );
+    reject(&bytes(b"\0\x80\x80\x80\x80\x10"), Kind::Malformed, 9);
+    reject(&bytes(b"\0\xff\xff\xff\xff\x0f"), Kind::Malformed, 14);
+    constant(
+        &function(b"\x0a\x0a\x01\x08\0\x41\xff\xff\xff\xff\x7f\x0b"),
+        u32::MAX,
+    );
+    constant(
+        &function(b"\x0a\x0a\x01\x08\0\x41\x80\x80\x80\x80\x78\x0b"),
+        0x80000000,
+    );
+    constant(&function(b"\x0a\x07\x01\x05\0\x41\xff\x7f\x0b"), u32::MAX);
+    reject(
+        &function(b"\x0a\x0a\x01\x08\0\x41\x80\x80\x80\x80\x08\x0b"),
+        Kind::Malformed,
+        25,
+    );
+    reject(
+        &function(b"\x0a\x0b\x01\x09\0\x41\xff\xff\xff\xff\xff\x7f\x0b"),
+        Kind::Malformed,
+        25,
+    );
+}
+
+#[test]
+fn boundaries() {
+    reject(&bytes(b"\x01\x02\0"), Kind::Malformed, 10);
+    reject(&bytes(b"\x01\x02\0\0"), Kind::Malformed, 11);
+    reject(&bytes(b"\x01\x01\x01\x03\x01\0"), Kind::Malformed, 11);
+    reject(&bytes(b"\x03\x01\0\x01\x01\0"), Kind::Malformed, 11);
+    reject(&bytes(b"\0\x02\x01\xff"), Kind::Malformed, 11);
+    reject(&bytes(b"\x01\x01\0\x01\x01\0"), Kind::Malformed, 11);
+    reject(
+        &bytes(b"\x03\x02\x01\0\x0a\x04\x01\x02\0\x0b"),
+        Kind::Invalid,
+        11,
+    );
+    reject(
+        &function(b"\x0a\x06\x01\x03\0\x41\x2a\x0b"),
+        Kind::Malformed,
+        26,
+    );
+    reject(&function(b"\x0a\x01\0"), Kind::Malformed, 22);
+    reject(
+        &function(b"\x07\x09\x02\x01x\0\0\x01x\0\0\x0a\x06\x01\x04\0\x41\x2a\x0b"),
+        Kind::Invalid,
+        26,
+    );
+    reject(
+        &function(b"\x07\x05\x01\x01x\0\x01\x0a\x06\x01\x04\0\x41\x2a\x0b"),
+        Kind::Invalid,
+        25,
+    );
+}
+
+#[test]
+fn check_even_unexported_code() {
+    reject(&function(b"\x0a\x05\x01\x03\0\x6a\x0b"), Kind::Invalid, 24);
+    reject(
+        &function(b"\x0a\x07\x01\x05\0\x41\0\x6a\x0b"),
+        Kind::Invalid,
+        26,
+    );
+    reject(
+        &bytes(b"\x01\x06\x01\x60\x01\x7f\x01\x7f\x03\x02\x01\0\x0a\x06\x01\x04\0\x10\0\x0b"),
+        Kind::Invalid,
+        25,
+    );
+    reject(&function(b"\x0a\x04\x01\x02\0\x0b"), Kind::Invalid, 24);
+    reject(
+        &function(b"\x0a\x07\x01\x05\0\x41\0\xac\x0b"),
+        Kind::Invalid,
+        27,
+    );
+    reject(
+        &function(b"\x0a\x06\x01\x04\0\x10\x01\x0b"),
+        Kind::Invalid,
+        24,
+    );
+    reject(
+        &function(b"\x0a\x07\x01\x05\0\0\x20\0\x0b"),
+        Kind::Invalid,
+        25,
+    );
+    reject(
+        &function(b"\x0a\x09\x01\x07\0\0\x41\0\x7c\xa7\x0b"),
+        Kind::Invalid,
+        27,
+    );
+    reject(
+        &function(b"\x0a\x0e\x01\x0c\0\x41\0\x41\0\x04\x40\xac\xa7\x0f\x0b\x0b"),
+        Kind::Invalid,
+        30,
+    );
+    assert!(matches!(Module::validate(&function(b"\x0a\x06\x01\x04\0\0\x52\x0b")), Ok(_)));
+}

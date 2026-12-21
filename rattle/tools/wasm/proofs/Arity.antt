@@ -1,0 +1,378 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+from RattleGenerated.Prelude use ThisTarget
+mod Arity ⦃this_target : ThisTarget⦄ where
+from Rattle.wasm.crate.needs use validate-impl-Checker-arity-returns-goal
+from Rattle.wasm.crate.proofs.Decoding use
+    call-step, const32-step, const64-step, copy-step, fill-step, get-map, get-step, global-get-step,
+    global-set-step, grow-step, load-step, memory-present, plain-at, resolve-at, set-step,
+        size-step,
+    store-step, tee-step
+from Rattle.wasm.specs use global-type, has-memory, scalar
+from RattleWasm.Numeric use
+    add32 as numeric-add32, add64 as numeric-add64, and32 as numeric-and32, and64 as numeric-and64,
+    clz32 as numeric-clz32, clz64 as numeric-clz64, convert as numeric-convert, ctz32 as
+        numeric-ctz32,
+    ctz64 as numeric-ctz64, div32 as numeric-div32, div64 as numeric-div64, eq32 as numeric-eq32,
+    eq64 as numeric-eq64, eqz32 as numeric-eqz32, eqz64 as numeric-eqz64, extend-s as
+        numeric-extend-s,
+    extend-u as numeric-extend-u, extend8 as numeric-extend8, ge32 as numeric-ge32, ge64 as
+        numeric-ge64,
+    gt64 as numeric-gt64, gtu32 as numeric-gtu32, le64 as numeric-le64, leu32 as numeric-leu32,
+    lt32 as numeric-lt32, lt64 as numeric-lt64, lts32 as numeric-lts32, mul32 as numeric-mul32,
+    mul64 as numeric-mul64, ne32 as numeric-ne32, ne64 as numeric-ne64, or32 as numeric-or32,
+    or64 as numeric-or64, reinterpret as numeric-reinterpret, rem32 as numeric-rem32, rem64 as
+        numeric-rem64,
+    shl32 as numeric-shl32, shl64 as numeric-shl64, shr32 as numeric-shr32, shr64 as numeric-shr64,
+    sub32 as numeric-sub32, sub64 as numeric-sub64, wrap as numeric-wrap, xor32 as numeric-xor32,
+    xor64 as numeric-xor64
+from RattleWasm.Typing use binary-op, unary-op
+from std.Bool use true
+from std.Path use refl, ◌≡◌
+from std.Logic use inl, inr
+
+pub validate-impl-Checker-arity-returns {𝓁} : validate-impl-Checker-arity-returns-goal {𝓁}
+validate-impl-Checker-arity-returns known =
+    let checked = known.args.self.now.«module».now in
+    elim known.match-op.branch [
+  | inl way ↦
+        let (t, at-function,
+            at-type) = rw way.in-Some.is at way.signature-signature.ensures.value in
+        let typed = resolve-at checked.types checked.functions way.in-Call.field-0 t
+          way.in-Some.field-0.now at-function at-type in
+        rw (way.value-is, way.as_slice.ensures.value, way.as_slice-in-Call.ensures.value)
+          (λ here tail decoded s. call-step typed (rw way.in-Call.is at decoded))
+  | inr (inl way) ↦
+        let found = (rw way.in-Some-get.is at way.get-ty.ensures.value).1 in
+        let typed = get-map scalar known.args.self.now.locals way.in-LocalGet.field-0
+            way.in-Some-get.field-0.now
+          (rw way.deref.ensures.value at found) in
+        rw (way.value-is, way.one.ensures.value) (λ here tail decoded s. get-step typed (rw
+            way.in-LocalGet.is at decoded))
+  | inr (inr (inl way)) ↦
+        let found = (rw way.in-Some-get-2.is at way.get-ty-in-LocalSet.ensures.value).1 in
+        let typed = get-map scalar known.args.self.now.locals way.in-LocalSet.field-0
+            way.in-Some-get-2.field-0.now
+          (rw way.deref-in-LocalSet.ensures.value at found) in
+        rw (way.value-is, way.one-in-LocalSet.ensures.value) (λ here tail decoded s. set-step typed
+            (rw way.in-LocalSet.is at decoded))
+  | inr (inr (inr (inl way))) ↦
+        let found = (rw way.in-Some-get-3.is at way.get-ty-in-LocalTee.ensures.value).1 in
+        let typed = get-map scalar known.args.self.now.locals way.in-LocalTee.field-0
+            way.in-Some-get-3.field-0.now
+          (rw way.deref-in-LocalTee.ensures.value at found) in
+        rw (way.value-is, way.one-in-LocalTee.ensures.value, way.one-in-LocalTee-2.ensures.value) (λ
+            here tail decoded s. tee-step typed (rw way.in-LocalTee.is at decoded))
+  | inr (inr (inr (inr (inl way)))) ↦
+        let found = (rw way.in-Some-get-4.is at way.get-global.ensures.value).1 in
+        let typed = get-map global-type checked.globals way.in-GlobalGet.field-0
+            way.in-Some-get-4.field-0.now
+          (rw way.deref-in-GlobalGet.ensures.value at found) in
+        rw (way.value-is, way.one-in-GlobalGet.ensures.value) (λ here tail decoded s.
+            global-get-step typed (rw way.in-GlobalGet.is at decoded))
+  | inr (inr (inr (inr (inr (inl way))))) ↦
+        let found = (rw way.in-Some-get-5.is at way.get-global-in-GlobalSet.ensures.value).1 in
+        let typed = get-map global-type checked.globals way.in-GlobalSet.field-0
+            way.in-Some-get-5.field-0.now
+          (rw way.deref-in-GlobalSet.ensures.value at found) in
+        rw (way.value-is, way.one-in-GlobalSet.ensures.value) (λ here tail decoded s.
+            global-set-step typed way.if-not-mutable.is (rw way.in-GlobalSet.is at decoded))
+  | inr (inr (inr (inr (inr (inr (inl way)))))) ↦
+        let has : has-memory checked.memory ≡ true = elim known.not-then-is_none.branch [
+          | inl other ↦ memory-present _ (rw other.if-is_none.is at known.is_none.ensures.value)
+          | inr other ↦
+            elim other.matches!match-op.branch [
+              | inl guard ↦ absurd (grind (guard.value-is, other.matches!if.is))
+              | inr guard ↦ absurd (grind (rw way.in-Load.is at guard.matches!in_default.is))
+            ]
+        ] in
+        rw (way.value-is, way.one-in-Load.ensures.value) (λ here tail decoded s. load-step has (rw
+            way.in-Load.is at decoded))
+  | inr (inr (inr (inr (inr (inr (inr (inl way))))))) ↦
+        let has : has-memory checked.memory ≡ true = elim known.not-then-is_none.branch [
+          | inl other ↦ memory-present _ (rw other.if-is_none.is at known.is_none.ensures.value)
+          | inr other ↦
+            elim other.matches!match-op.branch [
+              | inl guard ↦ absurd (grind (guard.value-is, other.matches!if.is))
+              | inr guard ↦ absurd (grind (rw way.in-Store.is at guard.matches!in_default.is))
+            ]
+        ] in
+        rw (way.value-is, way.addressed.ensures.value) (λ here tail decoded s. store-step has (rw
+            way.in-Store.is at decoded))
+  | inr (inr (inr (inr (inr (inr (inr (inr (inl way)))))))) ↦
+        let has : has-memory checked.memory ≡ true = elim known.not-then-is_none.branch [
+          | inl other ↦ memory-present _ (rw other.if-is_none.is at known.is_none.ensures.value)
+          | inr other ↦
+            elim other.matches!match-op.branch [
+              | inl guard ↦ absurd (grind (guard.value-is, other.matches!if.is))
+              | inr guard ↦ absurd (grind (rw way.in-MemoryCopy.is at guard.matches!in_default.is))
+            ]
+        ] in
+        rw (way.value-is) (λ here tail decoded s. copy-step has (rw way.in-MemoryCopy.is at
+            decoded))
+  | inr (inr (inr (inr (inr (inr (inr (inr (inr (inl way))))))))) ↦
+        let has : has-memory checked.memory ≡ true = elim known.not-then-is_none.branch [
+          | inl other ↦ memory-present _ (rw other.if-is_none.is at known.is_none.ensures.value)
+          | inr other ↦
+            elim other.matches!match-op.branch [
+              | inl guard ↦ absurd (grind (guard.value-is, other.matches!if.is))
+              | inr guard ↦ absurd (grind (rw way.in-MemoryFill.is at guard.matches!in_default.is))
+            ]
+        ] in
+        rw (way.value-is) (λ here tail decoded s. fill-step has (rw way.in-MemoryFill.is at
+            decoded))
+  | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl way)))))))))) ↦
+        let has : has-memory checked.memory ≡ true = elim known.not-then-is_none.branch [
+          | inl other ↦ memory-present _ (rw other.if-is_none.is at known.is_none.ensures.value)
+          | inr other ↦
+            elim other.matches!match-op.branch [
+              | inl guard ↦ absurd (grind (guard.value-is, other.matches!if.is))
+              | inr guard ↦ absurd (grind (rw way.in-MemoryGrow.is at guard.matches!in_default.is))
+            ]
+        ] in
+        rw (way.value-is) (λ here tail decoded s. grow-step has (rw way.in-MemoryGrow.is at
+            decoded))
+  | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl way))))))))))) ↦
+        let has : has-memory checked.memory ≡ true = elim known.not-then-is_none.branch [
+          | inl other ↦ memory-present _ (rw other.if-is_none.is at known.is_none.ensures.value)
+          | inr other ↦
+            elim other.matches!match-op.branch [
+              | inl guard ↦ absurd (grind (guard.value-is, other.matches!if.is))
+              | inr guard ↦ absurd (grind (rw way.in-MemorySize.is at guard.matches!in_default.is))
+            ]
+        ] in
+        rw (way.value-is) (λ here tail decoded s. size-step has (rw way.in-MemorySize.is at
+            decoded))
+  | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl way)))))))))))) ↦
+        rw way.value-is (λ here tail decoded s. const32-step (rw way.in-I32Const.is at decoded))
+  | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl way))))))))))))) ↦
+        rw way.value-is (λ here tail decoded s. const64-step (rw way.in-I64Const.is at decoded))
+  | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl way)))))))))))))) ↦
+        rw way.value-is (λ here tail decoded s.
+          rw (plain-at (rw way.in-I32Eqz.is at decoded) refl) (unary-op numeric-eqz32))
+  | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl
+      way))))))))))))))) ↦
+        rw way.value-is (λ here tail decoded s.
+          rw (plain-at (rw way.in-I32Clz.is at decoded) refl) (unary-op numeric-clz32))
+  | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl
+      way)))))))))))))))) ↦
+        rw way.value-is (λ here tail decoded s.
+          rw (plain-at (rw way.in-I32Ctz.is at decoded) refl) (unary-op numeric-ctz32))
+  | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl
+      way))))))))))))))))) ↦
+        rw way.value-is (λ here tail decoded s.
+          rw (plain-at (rw way.in-I32Extend8S.is at decoded) refl) (unary-op numeric-extend8))
+  | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl
+      way)))))))))))))))))) ↦
+        rw way.value-is (λ here tail decoded s.
+          rw (plain-at (rw way.in-I32Eq.is at decoded) refl) (binary-op numeric-eq32))
+  | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+      (inl way))))))))))))))))))) ↦
+        rw way.value-is (λ here tail decoded s.
+          rw (plain-at (rw way.in-I32Ne.is at decoded) refl) (binary-op numeric-ne32))
+  | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+      (inr (inl way)))))))))))))))))))) ↦
+        rw way.value-is (λ here tail decoded s.
+          rw (plain-at (rw way.in-I32LtS.is at decoded) refl) (binary-op numeric-lts32))
+  | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+      (inr (inr (inl way))))))))))))))))))))) ↦
+        rw way.value-is (λ here tail decoded s.
+          rw (plain-at (rw way.in-I32LtU.is at decoded) refl) (binary-op numeric-lt32))
+  | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+      (inr (inr (inr (inl way)))))))))))))))))))))) ↦
+        rw way.value-is (λ here tail decoded s.
+          rw (plain-at (rw way.in-I32GtU.is at decoded) refl) (binary-op numeric-gtu32))
+  | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+      (inr (inr (inr (inr (inl way))))))))))))))))))))))) ↦
+        rw way.value-is (λ here tail decoded s.
+          rw (plain-at (rw way.in-I32LeU.is at decoded) refl) (binary-op numeric-leu32))
+  | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+      (inr (inr (inr (inr (inr (inl way)))))))))))))))))))))))) ↦
+        rw way.value-is (λ here tail decoded s.
+          rw (plain-at (rw way.in-I32GeU.is at decoded) refl) (binary-op numeric-ge32))
+  | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+      (inr (inr (inr (inr (inr (inr (inl way))))))))))))))))))))))))) ↦
+        rw way.value-is (λ here tail decoded s.
+          rw (plain-at (rw way.in-I32Add.is at decoded) refl) (binary-op numeric-add32))
+  | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+      (inr (inr (inr (inr (inr (inr (inr (inl way)))))))))))))))))))))))))) ↦
+        rw way.value-is (λ here tail decoded s.
+          rw (plain-at (rw way.in-I32Sub.is at decoded) refl) (binary-op numeric-sub32))
+  | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+      (inr (inr (inr (inr (inr (inr (inr (inr (inl way))))))))))))))))))))))))))) ↦
+        rw way.value-is (λ here tail decoded s.
+          rw (plain-at (rw way.in-I32Mul.is at decoded) refl) (binary-op numeric-mul32))
+  | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+      (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl way)))))))))))))))))))))))))))) ↦
+        rw way.value-is (λ here tail decoded s.
+          rw (plain-at (rw way.in-I32DivU.is at decoded) refl) (binary-op numeric-div32))
+  | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+      (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl way))))))))))))))))))))))))))))) ↦
+        rw way.value-is (λ here tail decoded s.
+          rw (plain-at (rw way.in-I32RemU.is at decoded) refl) (binary-op numeric-rem32))
+  | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+      (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl
+          way)))))))))))))))))))))))))))))) ↦
+        rw way.value-is (λ here tail decoded s.
+          rw (plain-at (rw way.in-I32And.is at decoded) refl) (binary-op numeric-and32))
+  | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+      (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl
+          way))))))))))))))))))))))))))))))) ↦
+        rw way.value-is (λ here tail decoded s.
+          rw (plain-at (rw way.in-I32Or.is at decoded) refl) (binary-op numeric-or32))
+  | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+      (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl
+          way)))))))))))))))))))))))))))))))) ↦
+        rw way.value-is (λ here tail decoded s.
+          rw (plain-at (rw way.in-I32Xor.is at decoded) refl) (binary-op numeric-xor32))
+  | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+      (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl
+          way))))))))))))))))))))))))))))))))) ↦
+        rw way.value-is (λ here tail decoded s.
+          rw (plain-at (rw way.in-I32Shl.is at decoded) refl) (binary-op numeric-shl32))
+  | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+      (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl
+          way)))))))))))))))))))))))))))))))))) ↦
+        rw way.value-is (λ here tail decoded s.
+          rw (plain-at (rw way.in-I32ShrU.is at decoded) refl) (binary-op numeric-shr32))
+  | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+      (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl
+          way))))))))))))))))))))))))))))))))))) ↦
+        rw way.value-is (λ here tail decoded s.
+          rw (plain-at (rw way.in-I64Eq.is at decoded) refl) (binary-op numeric-eq64))
+  | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+      (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl
+          way)))))))))))))))))))))))))))))))))))) ↦
+        rw way.value-is (λ here tail decoded s.
+          rw (plain-at (rw way.in-I64Ne.is at decoded) refl) (binary-op numeric-ne64))
+  | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+      (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl
+          way))))))))))))))))))))))))))))))))))))) ↦
+        rw way.value-is (λ here tail decoded s.
+          rw (plain-at (rw way.in-I64LtU.is at decoded) refl) (binary-op numeric-lt64))
+  | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+      (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+          (inl way)))))))))))))))))))))))))))))))))))))) ↦
+        rw way.value-is (λ here tail decoded s.
+          rw (plain-at (rw way.in-I64GtU.is at decoded) refl) (binary-op numeric-gt64))
+  | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+      (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+          (inr (inl way))))))))))))))))))))))))))))))))))))))) ↦
+        rw way.value-is (λ here tail decoded s.
+          rw (plain-at (rw way.in-I64LeU.is at decoded) refl) (binary-op numeric-le64))
+  | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+      (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+          (inr (inr (inl way)))))))))))))))))))))))))))))))))))))))) ↦
+        rw way.value-is (λ here tail decoded s.
+          rw (plain-at (rw way.in-I64GeU.is at decoded) refl) (binary-op numeric-ge64))
+  | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+      (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+          (inr (inr (inr (inl way))))))))))))))))))))))))))))))))))))))))) ↦
+        rw way.value-is (λ here tail decoded s.
+          rw (plain-at (rw way.in-I64Add.is at decoded) refl) (binary-op numeric-add64))
+  | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+      (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+          (inr (inr (inr (inr (inl way)))))))))))))))))))))))))))))))))))))))))) ↦
+        rw way.value-is (λ here tail decoded s.
+          rw (plain-at (rw way.in-I64Sub.is at decoded) refl) (binary-op numeric-sub64))
+  | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+      (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+          (inr (inr (inr (inr (inr (inl way))))))))))))))))))))))))))))))))))))))))))) ↦
+        rw way.value-is (λ here tail decoded s.
+          rw (plain-at (rw way.in-I64Mul.is at decoded) refl) (binary-op numeric-mul64))
+  | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+      (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+          (inr (inr (inr (inr (inr (inr (inl way)))))))))))))))))))))))))))))))))))))))))))) ↦
+        rw way.value-is (λ here tail decoded s.
+          rw (plain-at (rw way.in-I64DivU.is at decoded) refl) (binary-op numeric-div64))
+  | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+      (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+          (inr (inr (inr (inr (inr (inr (inr (inl way))))))))))))))))))))))))))))))))))))))))))))) ↦
+        rw way.value-is (λ here tail decoded s.
+          rw (plain-at (rw way.in-I64RemU.is at decoded) refl) (binary-op numeric-rem64))
+  | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+      (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+          (inr (inr (inr (inr (inr (inr (inr (inr (inl
+              way)))))))))))))))))))))))))))))))))))))))))))))) ↦
+        rw way.value-is (λ here tail decoded s.
+          rw (plain-at (rw way.in-I64And.is at decoded) refl) (binary-op numeric-and64))
+  | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+      (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+          (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl
+              way))))))))))))))))))))))))))))))))))))))))))))))) ↦
+        rw way.value-is (λ here tail decoded s.
+          rw (plain-at (rw way.in-I64Or.is at decoded) refl) (binary-op numeric-or64))
+  | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+      (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+          (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl
+              way)))))))))))))))))))))))))))))))))))))))))))))))) ↦
+        rw way.value-is (λ here tail decoded s.
+          rw (plain-at (rw way.in-I64Xor.is at decoded) refl) (binary-op numeric-xor64))
+  | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+      (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+          (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl
+              way))))))))))))))))))))))))))))))))))))))))))))))))) ↦
+        rw way.value-is (λ here tail decoded s.
+          rw (plain-at (rw way.in-I64Shl.is at decoded) refl) (binary-op numeric-shl64))
+  | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+      (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+          (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl
+              way)))))))))))))))))))))))))))))))))))))))))))))))))) ↦
+        rw way.value-is (λ here tail decoded s.
+          rw (plain-at (rw way.in-I64ShrU.is at decoded) refl) (binary-op numeric-shr64))
+  | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+      (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+          (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl
+              way))))))))))))))))))))))))))))))))))))))))))))))))))) ↦
+        rw way.value-is (λ here tail decoded s.
+          rw (plain-at (rw way.in-I64Clz.is at decoded) refl) (unary-op numeric-clz64))
+  | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+      (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+          (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl
+              way)))))))))))))))))))))))))))))))))))))))))))))))))))) ↦
+        rw way.value-is (λ here tail decoded s.
+          rw (plain-at (rw way.in-I64Ctz.is at decoded) refl) (unary-op numeric-ctz64))
+  | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+      (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+          (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl
+              way))))))))))))))))))))))))))))))))))))))))))))))))))))) ↦
+        rw way.value-is (λ here tail decoded s.
+          rw (plain-at (rw way.in-I32WrapI64.is at decoded) refl) (unary-op numeric-wrap))
+  | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+      (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+          (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl
+              way)))))))))))))))))))))))))))))))))))))))))))))))))))))) ↦
+        rw way.value-is (λ here tail decoded s.
+          rw (plain-at (rw way.in-I64Eqz.is at decoded) refl) (unary-op numeric-eqz64))
+  | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+      (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+          (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl
+              way))))))))))))))))))))))))))))))))))))))))))))))))))))))) ↦
+        rw way.value-is (λ here tail decoded s.
+          rw (plain-at (rw way.in-F32ConvertI32S.is at decoded) refl) (unary-op numeric-convert))
+  | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+      (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+          (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+              (inl way)))))))))))))))))))))))))))))))))))))))))))))))))))))))) ↦
+        rw way.value-is (λ here tail decoded s.
+          rw (plain-at (rw way.in-I32ReinterpretF32.is at decoded) refl) (unary-op
+              numeric-reinterpret))
+  | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+      (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+          (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+              (inr (inl way))))))))))))))))))))))))))))))))))))))))))))))))))))))))) ↦
+        rw way.value-is (λ here tail decoded s.
+          rw (plain-at (rw way.in-I64ExtendI32S.is at decoded) refl) (unary-op numeric-extend-s))
+  | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+      (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+          (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+              (inr (inr (inl way)))))))))))))))))))))))))))))))))))))))))))))))))))))))))) ↦
+        rw way.value-is (λ here tail decoded s.
+          rw (plain-at (rw way.in-I64ExtendI32U.is at decoded) refl) (unary-op numeric-extend-u))
+  | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+      (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+          (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
+              (inr (inr (inr
+                  way)))))))))))))))))))))))))))))))))))))))))))))))))))))))))) ↦ rw way.value-is tt
+    ]

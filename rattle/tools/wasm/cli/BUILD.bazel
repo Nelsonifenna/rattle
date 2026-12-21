@@ -1,0 +1,30 @@
+# Copyright 2026 Anthropic PBC
+# SPDX-License-Identifier: Apache-2.0
+
+load("@rules_shell//shell:sh_test.bzl", "sh_test")
+load("//bazel:rules.bzl", "rattle_binary")
+load("//tests:defs.bzl", "verdict_test")
+
+rattle_binary(
+    name = "rattle_wasm",
+    logic = "//tools/wasm:wasm_logic",
+    o3 = True,
+    deps = [
+        "//library/std",
+        "//tools/wasm",
+    ],
+)
+
+verdict_test(
+    name = "rattle_wasm_verdict_test",
+    program = ":rattle_wasm",
+)
+
+sh_test(
+    name = "run_test",
+    size = "small",
+    srcs = ["run.sh"],
+    args = ["$(rootpath :rattle_wasm)"],
+    data = [":rattle_wasm"],
+    tags = ["runs_program"],
+)

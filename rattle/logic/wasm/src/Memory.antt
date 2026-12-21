@@ -1,0 +1,71 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌≤◌
+from native.List use
+    drop, drop_left, length, length-append, length-take_of_le, take, take-append_of_le, take_left
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+abbrev pub Access : ℕ → ℕ → ℕ → Bool → Type 0
+Access size address width true = address + width ≤ size
+Access size address width false = size < address + width
+
+abbrev pub Store : List ℕ → ℕ → List ℕ → Bool → List ℕ → Type 0
+Store before address bytes true after =
+    Access (length before) address (length bytes) true
+    × (after ≡ (take address before ++ bytes) ++ drop (address + length bytes) before)
+Store before address bytes false after =
+    Access (length before) address (length bytes) false × (after ≡ before)
+
+pub outside : {before after bytes : List ℕ} {address : ℕ}
+    → Store before address bytes true after
+    → (take address after ≡ take address before)
+      × (drop (address + length bytes) after ≡ drop (address + length bytes) before)
+outside {before = before} {bytes = bytes} {address = address} (fits, written) =
+    let prefix = take address before in
+    let suffix = drop (address + length bytes) before in
+    let base = length-take_of_le address before omega in
+    let end = length-append prefix bytes ∙ ap (λ n. n + length bytes) base in
+    rw written
+      (take-append_of_le address (prefix ++ bytes) suffix (rw end omega)
+          ∙ ap (λ n. take n (prefix ++ bytes)) (sym base)
+          ∙ take_left prefix bytes,
+        ap (λ n. drop n ((prefix ++ bytes) ++ suffix)) (sym end)
+          ∙ drop_left (prefix ++ bytes) suffix)
+
+pub trap : {before after bytes : List ℕ} {address : ℕ}
+    → Store before address bytes false after
+    → after ≡ before
+trap (_, same) = same
+
+pub write-before-trap :
+    Store [ 1, 2, 3 ] 1 [ 42 ] true [ 1, 42, 3 ] × Store [ 1, 42, 3 ] 2 [ 7, 8 ] false [ 1, 42, 3 ]
+write-before-trap = ((omega, refl), (omega, refl))
+
+pub data Grow (maximum : ℕ) : ℕ → ℕ → ℕ → ℕ → Type 0 where
+  extend : {old delta : ℕ} → old + delta ≤ maximum → Grow maximum old delta old (old + delta)
+  refuse : {old delta : ℕ} → maximum < old + delta → Grow maximum old delta 4294967295 old
+
+pub page-end :
+    Access 65536 65532 4 true
+    × Access 65536 65533 4 false
+    × Access 65536 65534 4 false
+    × Access 65536 65535 4 false
+    × Access 65536 65536 4 false
+    × Access 65536 2147549184 4 false
+    × Grow 65536 1 65537 4294967295 1
+page-end = (omega, omega, omega, omega, omega, omega, refuse omega)
+
+pub growth :
+    Grow 10 0 0 0 0
+    × Grow 10 0 1 0 1
+    × Grow 10 1 1 1 2
+    × Grow 10 2 2 2 4
+    × Grow 10 4 6 4 10
+    × Grow 10 10 0 10 10
+    × Grow 10 10 1 4294967295 10
+    × Grow 10 10 65536 4294967295 10
+growth = (extend omega, extend omega, extend omega, extend omega, extend omega, extend omega,
+    refuse omega, refuse omega)

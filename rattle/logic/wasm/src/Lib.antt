@@ -1,0 +1,174 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+pub mod Binary
+pub mod Numeric
+pub mod Typing
+pub mod Execution
+pub mod Control
+pub mod Module
+pub mod Machine
+pub mod Pair
+pub mod Memory
+from Prim use ⊥
+from Prim.Native.Nat use suc, ℕ
+from RattleWasm.Binary use
+    Signed32, Unsigned, bounded, continued, more, negative, positive, terminal, width
+from RattleWasm.Execution use
+    Invoke, Trace, add-stack, copies, declared, discard, early, finish, get-local, group, invoke,
+    literal, none-left, one-export, returned, running, set-local, single-context, step, stop,
+    trapped, unary-step, zero-divisor
+from RattleWasm.Numeric use Scalar, convert, div32, div64, reinterpret, rem32, rem64
+from RattleWasm.Typing use
+    Body, Context, add32, block, br, br-if, const, end, fallthrough, get, i32, i64, leave, loop,
+    next, set, trap, unary-op
+from native.List use get_elem?
+from std.Bool use false
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use none, some
+from std.Path use refl, ◌≡◌
+
+pub padded-size : (tail : List ℕ) → Unsigned 5 (138 ∷ 0 ∷ tail) 10 tail
+padded-size _ = continued {high = 0} omega omega omega (terminal omega omega λ _. omega)
+
+pub padded-name : (tail : List ℕ) → Unsigned 5 (136 ∷ 0 ∷ tail) 8 tail
+padded-name _ = continued {high = 0} omega omega omega (terminal omega omega λ _. omega)
+
+pub overlong : {tail rest : List ℕ} {value : ℕ}
+    → Unsigned 5 (131 ∷ 128 ∷ 128 ∷ 128 ∷ 128 ∷ 0 ∷ tail) value rest
+    → ⊥
+unfolding width
+overlong decoded = grind (bounded decoded)
+
+pub answer : Body (single-context []) [ 65, 42, 11 ]
+answer = next (const (positive omega omega λ last. omega)) end
+
+pub minus-one : Body (single-context []) [ 65, 255, 127, 11 ]
+minus-one = next (const (more omega omega omega (negative omega omega omega λ _. omega))) end
+
+pub padded-minus-one :
+    {tail : List ℕ} → Signed32 5 (255 ∷ 255 ∷ 255 ∷ 255 ∷ 127 ∷ tail) 4294967295 tail
+padded-minus-one = more omega omega omega (
+    more omega omega omega
+      (more omega omega omega (more omega omega omega (negative omega omega omega λ _. omega))))
+
+abbrev answer-bytes : List ℕ
+answer-bytes = [ 0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 127, 3, 2, 1, 0, 7, 5, 1, 1, 120,
+    0, 0, 10, 6, 1, 4, 0, 65, 42, 11 ]
+
+pub run-answer : (remaining : ℕ) → Invoke answer-bytes 120 (suc (suc remaining)) 42
+run-answer _ =
+    invoke {code = [ 65, 42, 11 ]}
+      (one-export omega (terminal omega omega λ _. omega) (terminal omega omega λ _. omega)
+        (declared (terminal omega omega λ _. omega) none-left))
+      answer (step (literal (positive omega omega λ last. omega)) (step finish stop))
+
+abbrev emitted-bytes : List ℕ
+emitted-bytes = [ 0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 127, 3, 2, 1, 0, 7, 5, 1, 1, 120,
+    0, 0, 10, 16, 1, 14, 2, 10, 127, 1, 126, 65, 42, 33, 0, 32, 0, 15, 0, 11 ]
+
+abbrev emitted-locals : List Scalar
+emitted-locals = copies 10 i32 (copies 1 i64 [])
+
+pub emitted : Body (single-context emitted-locals) [ 65, 42, 33, 0, 32, 0, 15, 0, 11 ]
+emitted = next (const (positive omega omega λ last. omega)) (
+    next (set {index = 0} {ty = i32} (terminal omega omega λ last. omega) refl) (
+      next (get {index = 0} {ty = i32} (terminal omega omega λ last. omega) refl)
+        (next {middle = [ i32 ]} leave (next trap end))))
+
+pub run-emitted : (remaining : ℕ) → Invoke emitted-bytes 120 (suc (suc (suc (suc remaining)))) 42
+run-emitted _ =
+    invoke {code = [ 65, 42, 33, 0, 32, 0, 15, 0, 11 ]} {locals = emitted-locals}
+      (one-export omega (terminal omega omega λ last. omega) (terminal omega omega λ last. omega) (
+        declared (terminal omega omega λ last. omega) (
+          group (terminal omega omega λ last. omega)
+            (group (terminal omega omega λ last. omega) none-left))))
+      emitted
+      (step (literal (positive omega omega λ last. omega)) (
+        step (set-local {index = 0} (terminal omega omega λ last. omega) omega) (
+          step (get-local {index = 0} (terminal omega omega λ last. omega) refl)
+            (step early stop))))
+
+pub add-cases :
+    [ add-stack [ 1, 1 ], add-stack [ 0, 1 ], add-stack [ 4294967295, 4294967295 ],
+      add-stack [ 1, 4294967295 ], add-stack [ 1, 2147483647 ],
+      add-stack [ 4294967295, 2147483648 ], add-stack [ 2147483648, 2147483648 ],
+      add-stack [ 1, 1073741823 ], add-stack [], add-stack [ 0 ] ]
+    ≡ [ some [ 2 ], some [ 1 ], some [ 4294967294 ], some [ 0 ], some [ 2147483648 ],
+        some [ 2147483647 ], some [ 0 ], some [ 1073741824 ], none, none ]
+add-cases = refl
+
+abbrev unary : Context
+unary = record {
+  functions = [ record { parameters = [ i32 ]; results = [ i32 ] } ];
+  locals = [ i32 ];
+  results = [ i32 ];
+  globals = [];
+  memory = false;
+}
+
+pub conversion : Body unary [ 32, 0, 178, 188, 11 ]
+conversion =
+    next (get (terminal omega omega λ _. omega) refl)
+      (next (unary-op convert) (next (unary-op reinterpret) end))
+
+pub rounded : (rest s ls : List ℕ)
+    → Trace 2 (running (178 ∷ 188 ∷ rest) (16777217 ∷ s) ls) (running rest (0x4b800000 ∷ s) ls)
+rounded _ _ _ = step (unary-step convert) (step (unary-step reinterpret) stop)
+
+pub dropped : (ls : List ℕ) → Trace 4 (running [ 65, 5, 65, 7, 26, 11 ] [] ls) (returned 5)
+dropped _ =
+    step (literal (positive omega omega λ last. omega))
+      (step (literal (positive omega omega λ last. omega)) (step discard (step finish stop)))
+
+abbrev ZeroTrap : ℕ → Type 0
+ZeroTrap op = (rest s ls : List ℕ) (n : ℕ) → Trace 1 (running (op ∷ rest) (0 ∷ n ∷ s) ls) trapped
+
+pub divide-trap : ZeroTrap 110
+divide-trap _ _ _ _ = step (zero-divisor div32 refl) stop
+
+pub remainder-trap : ZeroTrap 112
+remainder-trap _ _ _ _ = step (zero-divisor rem32 refl) stop
+
+pub divide64-trap : ZeroTrap 128
+divide64-trap _ _ _ _ = step (zero-divisor div64 refl) stop
+
+pub remainder64-trap : ZeroTrap 130
+remainder64-trap _ _ _ _ = step (zero-divisor rem64 refl) stop
+
+pub nested-block-value : Body unary [ 65, 1, 2, 127, 65, 4, 65, 8, 12, 0, 106, 11, 106, 11 ]
+nested-block-value = next (const (positive omega omega λ _. omega)) (
+    block {ty = some i32}
+      (next (const (positive omega omega λ _. omega)) (
+        next (const (positive omega omega λ last. omega))
+          (br {ty = [ i32 ]} (terminal omega omega λ _. omega) refl (next add32 end))))
+      (next add32 end))
+
+pub as-block-first : Body unary [ 2, 64, 32, 0, 13, 0, 65, 2, 15, 11, 65, 3, 11 ]
+as-block-first =
+    block {ty = none}
+      (next (get (terminal omega omega λ _. omega) refl) (
+        br-if (terminal omega omega λ _. omega) refl
+          (next (const (positive omega omega λ _. omega)) (next leave end))))
+      (next (const (positive omega omega λ _. omega)) end)
+
+pub as-loop-first : Body unary [ 2, 64, 3, 64, 32, 0, 13, 1, 65, 2, 15, 11, 11, 65, 3, 11 ]
+as-loop-first =
+    block {ty = none}
+      (loop {ty = none}
+        (next (get (terminal omega omega λ _. omega) refl) (
+          br-if (terminal omega omega λ _. omega) refl
+            (next (const (positive omega omega λ _. omega)) (next leave end))))
+        end)
+      (next (const (positive omega omega λ _. omega)) end)
+
+pub unknown-labels :
+    [ get_elem? [ [ i32 ] ] 1, get_elem? [ [], [], [ i32 ] ] 5, get_elem? [ [ i32 ] ] 268435457 ]
+    ≡ [ none, none, none ]
+unknown-labels = refl
+
+pub bad-operands :
+    [ fallthrough (some []) [], fallthrough (some []) [ i64 ],
+      fallthrough (get_elem? [ [], [ i32 ], [ i32 ] ] 1) [ i32 ] ]
+    ≡ [ none, none, none ]
+bad-operands = refl

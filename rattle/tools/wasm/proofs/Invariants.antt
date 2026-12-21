@@ -1,0 +1,188 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+from RattleGenerated.Prelude use ThisTarget, true, ⊤
+mod invariants ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ, ◌*◌, ◌-◌, ◌≤◌
+from Rattle.wasm.crate.given use
+    execute-impl-Frame-enter-given, execute-impl-Instance-a-invoke_with_budget-given,
+        impl-Module-a-export-given,
+    impl-Module-a-read_code-given, impl-Module-a-read_data-given, impl-Module-a-read_exports-given,
+    impl-Module-a-read_functions-given, impl-Module-a-read_globals-given,
+    impl-Module-a-read_types-given, impl-Module-a-validate-given, validate-impl-Checker-expression-given,
+    validate-declare-given, memory-initialize-given,
+    execute-impl-Module-a-instantiate-given
+from RattleWasm.Machine use Placed, blank
+from Rattle.wasm.specs use segment-of,
+    Matches, Running, Typed, export-of, scalar, store-of, value-bits,
+    CodeItem, DataItem, Declared, ExportItem, GlobalItem, Holds, Kind, LocalGroups, Ops, Ready,
+    Sections, TypeEntry,
+    Jumps, checker-context, empty, fill, has-memory, ops, targets-in
+from Rattle.wasm.types use Body, Export, Global-Type, Instruction, Jump, Segment, Signature,
+    ValueType
+from RattleOwnership.References use MutValue, RefValue
+from RattleWasm.Binary use Unsigned
+from RattleWasm.Execution use zeros
+from RattleWasm.Machine use Exported
+from RattleWasm.Module use Index, Items, Valid, Vector, magic, Module as Model
+from native.List use drop, length, take
+from std.List use List, [], map, ◌++◌, ◌∷◌
+from std.Path use ◌≡◌
+from std.Logic use ◌⊎◌
+
+abbrev pub unsigned-size : MutValue (RefValue (List ℕ)) → ℕ → ℕ
+unsigned-size _ left = left
+
+abbrev pub unsigned64-size : MutValue (RefValue (List ℕ)) → ℕ → ℕ
+unsigned64-size _ left = left
+
+abbrev pub signed32-size : MutValue (RefValue (List ℕ)) → ℕ → ℕ
+signed32-size _ left = left
+
+abbrev pub signed64-size : MutValue (RefValue (List ℕ)) → ℕ → ℕ
+signed64-size _ left = left
+
+abbrev pub impl-Module-a-read_functions {𝓁} : impl-Module-a-read_functions-given {𝓁, _}
+impl-Module-a-read_functions = record {
+  loop-entry = λ now. (middle : List ℕ) × Unsigned 5 now.args.section.old.bytes.now now.entry-end middle
+    × (xs : List ℕ) × Items Index now.entry middle xs now.section.old.bytes.now
+    × (now.self.old.functions ≡ now.args.self.old.functions ++ xs);
+}
+
+abbrev pub impl-Module-a-validate {𝓁} : impl-Module-a-validate-given {𝓁, _}
+impl-Module-a-validate = record {
+  loop-input = λ now. (now.args.bytes.now ≡ magic ++ drop 8 now.args.bytes.now)
+    × Sections (drop 8 now.args.bytes.now) empty now.last now.data_count now.module now.input.bytes.now;
+}
+
+abbrev pub impl-Module-a-read_data {𝓁} : impl-Module-a-read_data-given {𝓁, _}
+impl-Module-a-read_data = record {
+  loop-entry = λ now. (middle : List ℕ) × Unsigned 5 now.args.section.old.bytes.now now.entry-end middle
+    × (xs : List Segment) × Items DataItem now.entry middle xs now.section.old.bytes.now
+    × ((xs ≡ []) ⊎ (has-memory now.args.self.old.memory ≡ true))
+    × (now.self.old.data ≡ now.args.self.old.data ++ xs);
+}
+
+abbrev pub impl-Module-a-read_globals {𝓁} : impl-Module-a-read_globals-given {𝓁, _}
+impl-Module-a-read_globals = record {
+  loop-entry = λ now. (middle : List ℕ) × Unsigned 5 now.args.section.old.bytes.now now.entry-end middle
+    × (xs : List Global-Type) × Items GlobalItem now.entry middle xs now.section.old.bytes.now
+    × (now.self.old.globals ≡ now.args.self.old.globals ++ xs);
+}
+
+abbrev pub Started : List ℕ → ℕ → ℕ → List ℕ → List Signature → List Signature → Type 0
+Started init count entry start old new =
+    (middle : List ℕ) × Unsigned 5 init count middle
+    × (xs : List Signature) × Items TypeEntry entry middle xs start × (new ≡ old ++ xs)
+
+abbrev pub impl-Module-a-read_types {𝓁} : impl-Module-a-read_types-given {𝓁, _}
+impl-Module-a-read_types = record {
+  loop-entry = λ now.
+    Started now.args.section.old.bytes.now now.entry-end now.entry now.section.old.bytes.now
+      now.args.self.old.types now.self.old.types;
+  loop-input = λ now. (start : List ℕ) × (bytes : List ℕ)
+    × Started now.args.section.old.bytes.now now.entry-end now.entry start now.args.self.old.types
+      now.self.old.types
+    × (start ≡ 96 ∷ bytes) × Unsigned 5 bytes now.input-end now.section-initial.old.bytes.now
+    × Items Kind now.input now.section-initial.old.bytes.now now.parameters now.section.old.bytes.now;
+  loop-output = λ now. (start : List ℕ) × (bytes : List ℕ) × (middle : List ℕ)
+    × Started now.args.section.old.bytes.now now.entry-end now.entry start now.args.self.old.types
+      now.self.old.types
+    × (start ≡ 96 ∷ bytes) × Vector Kind bytes now.parameters middle
+    × Unsigned 5 middle now.output-end now.section-initial.old.bytes.now
+    × Items Kind now.output now.section-initial.old.bytes.now now.results now.section.old.bytes.now;
+}
+
+abbrev pub impl-Module-a-read_exports {𝓁} : impl-Module-a-read_exports-given {𝓁, _}
+impl-Module-a-read_exports = record {
+  loop-entry = λ now. (middle : List ℕ) × Unsigned 5 now.args.section.old.bytes.now now.entry-end middle
+    × (xs : List Export) × Items ExportItem now.entry middle xs now.section.old.bytes.now
+    × (targets-in now.args.self.old xs ≡ true)
+    × (now.self.old.exports ≡ now.args.self.old.exports ++ xs);
+  loop-previous = λ _. ⊤;
+}
+
+abbrev pub validate-declare {𝓁} : validate-declare-given {𝓁, _}
+validate-declare = record {
+  loop-group = λ now. (middle : List ℕ) × Unsigned 5 now.args.input.old.bytes.now now.group-end middle
+    × (more : List ValueType) × LocalGroups now.group middle more now.input.old.bytes.now
+    × (now.locals.old ≡ now.args.locals.old ++ more);
+  loop-copy = λ now. (middle : List ℕ) × (start : List ℕ) × (counted : List ℕ) × (more : List ValueType)
+    × Unsigned 5 now.args.input.old.bytes.now now.group-end middle
+    × LocalGroups now.group middle more start
+    × (now.locals-initial.old ≡ now.args.locals.old ++ more)
+    × Unsigned 5 start now.copy-end counted × Kind counted now.ty now.input.old.bytes.now
+    × (now.locals.old ≡ now.locals-initial.old ++ fill now.copy now.ty);
+}
+
+abbrev pub validate-impl-Checker-expression {𝓁} : validate-impl-Checker-expression-given {𝓁, _}
+validate-impl-Checker-expression = record {
+  decode = λ now. (now.self.old.locals ≡ now.args.self.old.locals)
+    × ((start : List ℕ) → Ops start (ops now.args.self.old.code) now.args.input.old.bytes.now
+      → Ops start (ops now.self.old.code) now.input.old.bytes.now)
+    × (now.self.old.module ≡ now.args.self.old.module)
+    × (now.self.old.results ≡ now.args.self.old.results)
+    × (now.self.old.labels ≡ now.args.self.old.labels)
+    × Holds now.operands.unreachable now.operands.values
+      (Ready now.args.self.old.module.now now.args.self.old.locals now.args.self.old.results
+        now.args.self.old.labels now.args.input.old.bytes.now now.input.old.bytes.now)
+    × (more : List Instruction) × (now.self.old.code ≡ now.args.self.old.code ++ more)
+    × (added : List Jump) × (now.self.old.jumps ≡ now.args.self.old.jumps ++ added)
+    × (length added ≡ length more)
+    × ((start : List ℕ) → Ops start (ops now.args.self.old.code) now.args.input.old.bytes.now
+      → Jumps
+          (checker-context now.args.self.old.module.now now.args.self.old.locals
+            now.args.self.old.results)
+          start now.self.old.code now.self.old.jumps (length now.args.self.old.code));
+}
+
+abbrev pub impl-Module-a-read_code {𝓁} : impl-Module-a-read_code-given {𝓁, _}
+impl-Module-a-read_code = record {
+  loop-index = λ now. Unsigned 5 now.args.section.old.bytes.now now.index-end
+      now.section-initial.old.bytes.now
+    × (xs : List Body)
+    × Items
+        (CodeItem now.args.self.old.types now.args.self.old.functions now.args.self.old.globals
+          now.args.self.old.memory)
+        now.index now.section-initial.old.bytes.now xs now.section.old.bytes.now
+    × (map (λ item. item.ty) xs ≡ take now.index now.args.self.old.functions)
+    × (now.self.old.bodies ≡ now.args.self.old.bodies ++ xs);
+}
+
+abbrev pub impl-Module-a-export {𝓁} : impl-Module-a-export-given {𝓁, _}
+impl-Module-a-export = record {
+  loop-export = λ now. (index : ℕ) → Exported (map export-of now.export-iterator) now.name.now index
+    → Exported (map export-of now.self.now.exports) now.name.now index;
+}
+
+abbrev pub execute-impl-Frame-enter {𝓁} : execute-impl-Frame-enter-given {𝓁, _}
+execute-impl-Frame-enter = record {
+  loop-ty = λ now. map value-bits now.arguments ++ zeros (map scalar now.ty-iterator)
+    ≡ map value-bits now.args.arguments ++ zeros (map scalar now.ty-iterator-initial);
+}
+
+abbrev pub execute-impl-Instance-a-invoke_with_budget {𝓁} :
+    execute-impl-Instance-a-invoke_with_budget-given {𝓁, _}
+execute-impl-Instance-a-invoke_with_budget = record {
+  loop-value = λ now. ⊤;
+  run = λ now. (now.module ≡ now.args.self.old.module) × (now.budget ≤ now.args.budget)
+    × ((model : Model) → Matches now.module.now model → Valid model → Typed now.module.now
+      → Running now.module.now model now.name.now (map value-bits now.arguments.now)
+          (store-of now.args.self.old.globals now.args.self.old.bytes)
+          (now.args.budget - now.budget) now.frame now.callers now.self.old.globals
+          now.self.old.bytes);
+}
+
+abbrev pub memory-initialize {𝓁} : memory-initialize-given {𝓁, _}
+memory-initialize = record {
+  loop-index = λ now. ⊤;
+  loop-segment = λ now. (after : List ℕ)
+    → Placed now.bytes (map segment-of now.segment-iterator) after
+    → Placed (blank (now.args.limits.minimum * 65536)) (map segment-of now.args.segments.now) after;
+}
+
+abbrev pub execute-impl-Module-a-instantiate {𝓁} : execute-impl-Module-a-instantiate-given {𝓁, _}
+execute-impl-Module-a-instantiate = record {
+  loop-global = λ now. map value-bits now.globals ++ map (λ g. g.bits) now.global-iterator
+    ≡ map (λ g. g.bits) now.args.self.now.globals;
+}
