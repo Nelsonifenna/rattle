@@ -21,8 +21,8 @@ const profiles = {
         signatures: { compress_bound: [["i64"], "i64"], alloc: [i32(2), "i32"], encode: [i32(3), "i32"],
             decode: [i32(2), "i32"], reset: [[], null] },
     },
-    "d66656d15f273fe8440bd970b4861f1d20af6ac9f4130c77230f0770a235a57b": {
-        functions: 97, trap: [96, 0x80cf], matrix: () => regular(),
+    "a95fc58077d4be7754d656836b55a246f3e88fe8f131dee50d07681d97a07114": {
+        functions: 97, trap: [96, 0x7d1c], matrix: () => regular(),
         signatures: { compress_bound: [i32(1), "i32"], compress: [i32(4), "i32"],
             compress_level: [i32(5), "i32"], decompress: [i32(4), "i32"] },
     },
