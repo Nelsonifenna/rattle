@@ -50,6 +50,10 @@ From `tools/tolk` run `node tests/compat/settlement.ts` with the [checkout prere
 
 The [controls](tests/compat/settlement.ts) compare independently encoded cells, test duplicate and unrelated replies and replay storage and send errors
 
+The same runner checks the source CLI with the reference compiler and the packaged CLI with its matching compiler and sources
+
+`accounting-summary.json` records the compiler, counts, replay results, detected changes and restorations separately from T01–T20
+
 See [the settlement table and proof boundary](research/accounting/) before using the result
 
 The [blind accounting study](../../spec/tolk.accounting.spec.md) has no eligible runs yet

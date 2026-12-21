@@ -80,6 +80,10 @@ Use the recorded run ID in place of `latest` to keep that result after a new che
 
 Replay verifies the saved files and uses the matching local model executable without a network connection or another Acton run
 
+A `test --dev` run stays `unproved` on replay
+
+If the manifest, proof status or completed case counts disagree with the saved evidence, replay exits with `5`
+
 Keep `.rattle-tolk/` private because the bundle contains raw transactions and diagnostics
 
 ## Change an existing project

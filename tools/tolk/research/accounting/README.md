@@ -39,7 +39,21 @@ A missing return in the evidence gives exit `5`
 
 When Totals actually omits the Ack, the complete trace gives exit `4` at `/totals/actions`
 
+Changing Ack to bounce gives exit `4` at `/totals/actions/0/bounce` in the run and replay
+
+After deployment, all three contracts reject empty and one-bit messages with `400` before checking the sender
+
+Only deployment carries [StateInit](https://docs.ton.org/tvm/instructions) in this profile, the driver checks its code, data and address
+
 Restoring each contract must recover the original observations
+
+The [proof controls](../../tests/compat/settlement-proof.ts) change the Ack flag, refuse a valid Record and give a waiting Ack 99 deliveries
+
+Each edit first trips the lock
+
+With only the reviewed definition digest updated, `ack-message`, `record-priority` and `completion` respectively fail with exit `3`
+
+After each restoration the executable hash and the observations must match the clean run
 
 Set `KEEP_ACCOUNTING_RUNS=1` to keep the projects and their original bundles in the printed directory
 
@@ -65,7 +79,17 @@ cd ../pair
 
 A refusal keeps both slots and totals, while Desk consumes the request ID
 
-`completion` counts two remaining deliveries at issue, one after Record and zero after Ack or return
+`register-priority` and `pair-priority` decide from the sender, ID, requested movement and a recount of both resulting totals
+
+When the request fits, `pair-commit` derives the Record and Ack from those checks, including after a refusal left the two IDs apart
+
+`record-message` sends 200000000 nanoTON to the bound peer with a bounce, `ack-message` sends 50000000 to the owner without one
+
+Both sends use mode 0
+
+`completion` counts the messages left to deliver from the logical queue
+
+The count falls from two at issue to one after Record and zero after Ack or return
 
 Read `composition=model-proved` only under the [serialized schedule](../../../../spec/tolk.accounting.spec.md#composing-the-pair) with authentic delivery, sufficient funds and no action failures
 
