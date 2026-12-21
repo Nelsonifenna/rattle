@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "properties": [
+    {
+      "id": "BOOKS",
+      "contract": "Reconciliation",
+      "module": "model",
+      "definition": "consistent",
+      "statement": "Accept exactly when both principal components match the pool",
+      "assumptions": [
+        "One supplier and one borrower for a single asset",
+        "Acton reads both snapshots and the adapter decodes unsigned magnitudes"
+      ],
+      "negative": "Compare only the net principal",
+      "sources": [
+        "model/src/lib.rt",
+        "model/specs/Lib.antt",
+        "model/proofs/Lib.antt"
+      ]
+    }
+  ]
+}

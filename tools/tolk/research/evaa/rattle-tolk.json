@@ -1,0 +1,66 @@
+{
+  "schema": 1,
+  "profile": "ton-internal-v1",
+  "manifest": "Acton.toml",
+  "model": "verification",
+  "roles": {
+    "issuer": {
+      "treasury": "issuer"
+    },
+    "audit": {
+      "contract": "Reconciliation"
+    },
+    "supplier": {
+      "treasury": "supplier"
+    },
+    "borrower": {
+      "treasury": "borrower"
+    },
+    "pool": {
+      "treasury": "pool"
+    }
+  },
+  "cases": [
+    {
+      "id": "positions",
+      "test": "test reconcile positions",
+      "deploy": [
+        "audit"
+      ],
+      "initial": {
+        "audit": {
+          "consistent": false
+        }
+      },
+      "roots": [
+        {
+          "from": "issuer",
+          "to": "audit",
+          "type": "Snapshot",
+          "args": [
+            "254",
+            "1",
+            "254",
+            "1"
+          ]
+        },
+        {
+          "from": "issuer",
+          "to": "audit",
+          "type": "Snapshot",
+          "args": [
+            "254",
+            "1",
+            "255",
+            "2"
+          ]
+        }
+      ]
+    }
+  ],
+  "routes": [],
+  "limits": {
+    "transactionsPerCase": 256,
+    "traceBytesPerCase": 16777216
+  }
+}

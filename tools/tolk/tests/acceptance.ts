@@ -88,6 +88,11 @@ try {
         assert.equal(run(work, args, 2).error.code, 'USAGE')
         assert.equal(readFileSync(readme, 'utf8'), guide)
     }
+    const evaa = join(work, 'EVAA positions')
+    run(work, ['new', evaa, '--template', 'evaa'])
+    assert(readFileSync(join(evaa, 'README.md'), 'utf8').includes('--case positions'))
+    assert(readFileSync(join(evaa, 'LICENSE.md'), 'utf8').includes('Business Source License 1.1'))
+    assert.equal(run(work, ['new', evaa, '--template', 'evaa'], 2).error.code, 'USAGE')
     const before = authorFiles(pair)
     const a = checked(single),
         b = checked(pair)
@@ -119,6 +124,28 @@ try {
         bounce: b.coverage['relay-bounce'],
         observations: b.observations
     })
+    const books = checked(evaa)
+    assert.equal(books.coverage.positions.steps, 2)
+    assert.equal(replay(evaa, 'positions').traceCheck, 'matched')
+    change(
+        join(evaa, 'contracts/Reconciliation.tolk'),
+        'm.supplied == m.poolSupply && m.borrowed == m.poolBorrow',
+        'm.supplied - m.borrowed == m.poolSupply - m.poolBorrow',
+        () => {
+            const wrong = run(evaa, ['test'], 4)
+            assert.equal(wrong.error.path, '/audit/consistent')
+            assert.equal(wrong.error.expected, false)
+            assert.equal(wrong.error.actual, true)
+            assert.deepEqual(replay(evaa, 'positions', 4).error, wrong.error)
+            report.accounting = {
+                sources: books.sources,
+                model: books.model.hash,
+                coverage: books.coverage,
+                mismatch: wrong.error
+            }
+        }
+    )
+    assert.equal(run(evaa, ['test']).traceCheck, 'matched')
     const probes = exerciseOracle(binary(single, a), binary(pair, b), work)
     for (const id of ['T02', 'T03', 'T04', 'T06', 'T08'] as const) record(id, probes[id])
     const original = instances(single, work, binary(single, a))
@@ -322,7 +349,7 @@ try {
         assert.equal(report.driver.revision, b.revision)
         record('T20', {
             legacy: legacy.stdout.trim().split('\n').at(-1),
-            templates: ['single', 'pair'],
+            templates: ['single', 'pair', 'evaa'],
             revision: b.revision,
             archives: report.archives,
             policy: 'Latest may be experimental, select stable by exact tag'

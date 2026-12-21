@@ -8,12 +8,17 @@ For a system of contracts it follows each message and bounce between instances
 
 ## Implementation readiness
 
-The [local implementation](../tools/tolk/README.md) covers both examples and their [negative controls](../tools/tolk/ACCEPTANCE.md)
+Start with [EVAA position reconciliation](#evaa) to see a discrepancy that a net balance hides
+
+Use [Counter and Relay](#pilot) for the small storage, send and bounce regressions. Track the [blind accounting experiment](tolk.accounting.spec.md) separately
 
 Use the [eight planned PRs](#plan) as milestones, with the first end-to-end comparison in PR 03 and a separate publication decision after PR 08
 
-| Decision as of 20 December 2026 | Status | Evidence or next decision |
+| Decision as of 21 December 2026 | Status | Evidence or next decision |
 |---|---|---|
+| Compare the EVAA ports with FunC | PASS for selected getters | [Run both versions](../tools/tolk/research/evaa/reference/check.sh) with the same local storage and check workchain, positions, rounding and totals |
+| Check the reconciliation rule | PASS for two snapshots | [Acton](../tools/tolk/research/evaa/tests/reconcile.test.tolk) supplied the getter values, the net-only control disagreed with the checked model and replay at `/audit/consistent` |
+| Establish rollback across both books | BLOCKED | The [composed history proof](tolk.accounting.spec.md#composing-the-pair) and independent evaluation require separate evidence |
 | Start the Counter model in PR 02 | PASS | [Appendix A](#pilot) reproduces the storage defect and [Appendix B](#guard) isolates the freshness proof |
 | Run the checked Counter and Relay models | PASS | Both linked executables ran with the pinned alpha.0 compiler, the adapter remains trusted |
 | Compare the original and mutated traces | PASS | The same executable matched the original and detected `/c/last` on the first mutated write and in replay |
@@ -24,6 +29,47 @@ In this Ever Guild specification, “must” marks an acceptance requirement and
 The examples use released versions of `acton` and `bazel`, with a local experimental `rattle-tolk` driver
 
 [Developer workflow](#use) · [Project format](#project) · [Model](#model) · [TVM traces](#traces) · [Reports](#reports) · [Forks](#forks) · [Attribution](#history) · [Release](#version) · [Eight PRs](#plan) · [Acceptance](#accept) · [Tolk example](#pilot) · [Rattle example](#guard)
+
+<a id="evaa"></a>
+
+## Check EVAA positions against the pool
+
+Two books can agree on the net amount while overstating both supply and borrowing
+
+Read the [EVAA User and Master design](https://evaa.gitbook.io/intro/details-of-protocol/smart-contract) and pin the [original FunC contracts](https://github.com/evaafi/contracts/tree/d9138cb24f03b53522774351aceb38c51a047eee/contracts) before comparing implementations
+
+The [research project](../tools/tolk/research/evaa/) ports Master, User and Blank to Tolk under the [upstream license](../tools/tolk/research/evaa/LICENSE.md). Keep those files with their license in the source checkout, outside the CLI archive
+
+### Reproduce the comparison
+
+1. Build the three originals with FunC 0.4.6 and the ports with Acton 1.2.1 and Tolk 1.5.0. Use the same emulator clock, seed, asset ID and independently serialized storage in both runs
+2. Read `get_asset_principal(42)` from the two User instances and `get_asset_total_principals(42)` from Master. Check absent assets and both rounding directions separately. Stop on a failed getter, malformed result or unexplained difference
+3. Send both observed snapshots to the [local reconciliation contract](../tools/tolk/research/evaa/contracts/Reconciliation.tolk) as four unsigned magnitudes. Limit this case to one supplier and one borrower for a single asset
+4. Check the [Rattle function](../tools/tolk/research/evaa/verification/model/src/lib.rt) against the [AnTT relation](../tools/tolk/research/evaa/verification/model/specs/Lib.antt). For every input in the wire domain, `consistent` holds exactly when each principal matches its own pool component
+5. Require both deliveries, the correct decision after each and the same result on replay. A driver match includes the correct refusal of the second snapshot
+
+| Local fixture | User principals | Pool supply | Pool borrow | Net | Required `consistent` |
+|---|---|---:|---:|---:|---|
+| Aligned | +254 and −1 | 254 | 1 | 253 | `true` |
+| Both pool components raised by one | +254 and −1 | 255 | 2 | 253 | `false` |
+
+For the negative control change only the comparison in Reconciliation to equality of the two differences. Keep the ports, model and inputs fixed. Require exit `4` in `positions` on the second application step at `/audit/consistent`, expected `false` and actual `true`. Restore the comparison, require a match and replay the recorded failure by run ID
+
+The port uses dictionaries, signed principals and referenced cells. Keep this storage inside the local TVM. The flat driver checks Reconciliation and the recorded messages. It trusts the harness to load the inputs, select accounts and convert signed getter results. Offline replay uses the recorded snapshots without calling those getters again
+
+This evidence covers selected local reads and one accounting rule. Withhold claims about equivalence of the ports, deployed state, lending transactions, address compatibility, upgrade behavior or a historical incident
+
+### Follow a rejected update
+
+The [accounting experiment](tolk.accounting.spec.md#accounting-rules) adds history and a second contract. Its reduced wire format is independent of EVAA
+
+With a cap of 255, start with A at +254 and B at −1. A shift of +3 would move B to +2 and the shared positive total to 256. After refusal, require B at −1 again, both original totals, an empty pending record and the consumed Desk request ID. Two fresh shifts of +1 must then take B through zero to +1
+
+A missing return is inconclusive. A temporary difference while the operation is pending cannot establish a settlement error. Require [S1](tolk.accounting.spec.md#composing-the-pair) for a claim about all finite histories under the stated schedule
+
+The [small-domain check](../tools/tolk/tests/compat/accounting.sh) visits 37 settled states at cap 3 and 888 shifts. Of 556 refusals, 112 exceed only the shared limit. These counts check the arithmetic independently of the TVM and the proof system
+
+Keep A1, A2, B1 and B2 [separate](tolk.accounting.spec.md#acceptance). Prioritize A2. Public examples and previous access to their answers disqualify an assignment from blind evaluation
 
 ## Scope and guarantees
 
@@ -54,7 +100,7 @@ The result says nothing about arbitrary Tolk programs, every possible network ex
 | Run locally and in CI on Linux x86-64 with AVX2 | Run TVM in the emulator without a TON network connection |
 | Ship `tools/tolk/` in its own archive under the same release tag | Contract and adapter edits can reuse a compatible compiler |
 
-The release must import existing Acton projects without rewriting their sources, ship single and pair templates, check interfaces automatically, generate typed Rattle structures, check the executable model, compare transactions and emit a CI report
+The release must import existing Acton projects without rewriting their sources, ship the single and pair templates and read the EVAA project from the matching release checkout, check interfaces automatically, generate typed Rattle structures, check the executable model, compare transactions and emit a CI report
 
 Contract names and instance counts are independent of the examples within the declared limits, and dispatch on the literal names `Counter` or `Relay` fails acceptance
 
@@ -107,10 +153,10 @@ For a new project
 
 ```bash
 rattle-tolk doctor
-rattle-tolk new wallet-lab --template pair
+rattle-tolk new wallet-lab --template evaa
 cd wallet-lab
 rattle-tolk check --json
-rattle-tolk replay .rattle-tolk/runs/latest/bundle.json --case relay-bounce
+rattle-tolk replay .rattle-tolk/runs/latest/bundle.json --case positions
 ```
 
 For an existing project
@@ -135,7 +181,7 @@ Reject automatically accepted stubs, `ensures true` and expected values derived 
 | Command | Required behavior |
 |---|---|
 | `doctor` | Report OS, AVX2 support, memory, disk, exact versions and paths, check the revision, dependencies and lock format inside a project and install nothing implicitly |
-| `new PATH --template single\|pair` | Create a runnable project with contracts, tests, interface, model, proofs and instructions in a new directory without overwriting files |
+| `new PATH --template single\|pair\|evaa` | Create a runnable project with contracts, tests, interface, model, proofs and instructions in a new directory without overwriting files |
 | `init .` | Discover Acton contracts and report unsupported features, create only new verification files and the project configuration, preserve existing models and make repeated runs idempotent |
 | `build` | Build exactly the selected contracts and their declared dependencies, export and validate BoC and ABI files and resolve routes before proofs exist |
 | `generate` | Write only under `verification/generated/`, with `--check` regenerate in a temporary tree and report a diff on any difference |

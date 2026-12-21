@@ -5,7 +5,7 @@
     "node": "24.x"
   },
   "scripts": {
-    "test": "bash tests/check.sh && node --test tests/*.test.ts tests/compat/import.ts",
+    "test": "bash tests/check.sh && bash tests/compat/accounting.sh && node --test tests/*.test.ts tests/compat/import.ts",
     "test:guard": "bash tests/guard.sh",
     "typecheck": "tsc",
     "acceptance": "node tests/acceptance.ts"

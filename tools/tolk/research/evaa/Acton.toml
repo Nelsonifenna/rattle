@@ -14,6 +14,9 @@ depends = []
 [contracts.Blank]
 src = "contracts/blank.tolk"
 depends = []
+[contracts.Reconciliation]
+src = "contracts/Reconciliation.tolk"
+depends = []
 [import-mappings]
 stdlib = ".acton/tolk-stdlib"
 acton = ".acton"

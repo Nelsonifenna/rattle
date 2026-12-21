@@ -1,0 +1,1 @@
+{"contracts":[{"errors":[400],"getters":[],"inputs":[["Snapshot","424f4f4b",[["supplied","uint64"],["borrowed","uint64"],["poolSupply","uint64"],["poolBorrow","uint64"]]]],"name":"Reconciliation","outputs":[],"storage":["Books",[["consistent","bool"]]]}],"profile":"ton-internal-v1","schema":1}

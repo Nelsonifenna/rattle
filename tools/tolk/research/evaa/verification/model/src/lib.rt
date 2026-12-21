@@ -1,0 +1,6 @@
+#[total]
+pub fn consistent(supplied: u64, borrowed: u64, pool_supply: u64, pool_borrow: u64) -> bool
+    ensures { result ≡ specs.consistent supplied borrowed pool_supply pool_borrow }
+{
+    supplied == pool_supply && borrowed == pool_borrow
+}

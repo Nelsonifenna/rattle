@@ -1,0 +1,14 @@
+// Generated from the resolved ABI
+pub const SCHEMA_HASH: [u8; 32] = [128, 114, 40, 185, 151, 187, 227, 97, 152, 231, 185, 248, 98, 223, 241, 226, 35, 110, 202, 253, 27, 29, 164, 167, 227, 89, 252, 22, 31, 165, 115, 28];
+
+pub struct ReconciliationStorage {
+    pub field_consistent: bool,
+}
+
+pub struct ReconciliationInSnapshot {
+    pub field_supplied: u64,
+    pub field_borrowed: u64,
+    pub field_poolSupply: u64,
+    pub field_poolBorrow: u64,
+}
+pub const OP_ReconciliationInSnapshot: u32 = 0x424f4f4b;

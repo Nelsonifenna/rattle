@@ -32,6 +32,7 @@ import {
     inputs,
     json,
     localModel,
+    readLock,
     prove,
     save,
     treeDigest
@@ -266,7 +267,7 @@ function main() {
     if (command === 'help' || command === '--help') {
         report.commands = [
             'doctor',
-            'new PATH --template single|pair',
+            'new PATH --template single|pair|evaa',
             'init .',
             'build',
             'generate [--check]',
@@ -289,15 +290,27 @@ function main() {
     )
         usage('Unexpected option')
     if (command === 'new') {
-        if (!opts.template || !['single', 'pair'].includes(opts.template) || args.length !== 1)
-            usage('new PATH --template single|pair')
+        if (!opts.template || !['single', 'pair', 'evaa'].includes(opts.template) || args.length !== 1)
+            usage('new PATH --template single|pair|evaa')
         const dest = resolve(args[0])
-        if (existsSync(dest)) usage('Destination already exists')
+        if (lstatSync(dest, { throwIfNoEntry: false })) usage('Destination already exists')
+        // The BUSL port lives in the matching source checkout, outside the CLI archive
+        const research = opts.template === 'evaa'
+        const release = research && existsSync(join(base, 'REVISION')) ? compiler(project) : undefined
+        const root = release ? join(release.root, 'tools/tolk') : base
+        const template = join(root, research ? 'research' : 'examples', opts.template)
+        const lockPath = 'verification/toolchain.lock.json'
+        const pin = release && readLock(join(template, lockPath))
         mkdirSync(dest)
-        cpSync(join(base, 'examples', opts.template), dest, {
+        cpSync(template, dest, {
             recursive: true,
-            filter: (f) => !/(?:^|\/)\.(?:rattle|rattle-tolk)$|\/bazel-[^/]+$/.test(f)
+            filter: (f) =>
+                !/\/(?:\.rattle|\.rattle-tolk|\.acton|bazel-[^/]+|build|wrappers|gen|node_modules|MODULE\.bazel\.lock)$/.test(
+                    f
+                )
         })
+        if (release && pin)
+            save(join(dest, lockPath), { ...pin, revision: release.revision, compiler: release.hash })
         report.project = dest
         return
     }
