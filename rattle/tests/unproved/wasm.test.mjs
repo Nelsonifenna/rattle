@@ -128,6 +128,40 @@ pub fn backward(a: u32, b: u32) -> u32 { if a < b { a - b } else { b - a } }
 pub fn restated(mut a: u32, b: u32) -> u32 {
     if a < b { a = b + 1; b - a } else { 0 }
 }
+pub fn raised(a: u32, b: u32) -> u32 { if a < b { a + 1 } else { 0 } }
+pub fn bumped(a: u32, b: u32) -> u32 { if a <= b { a + 1 } else { 0 } }
+pub fn counted(limit: u32) -> u32 {
+    let mut i = 0;
+    while i < limit { i += 1; }
+    i
+}
+pub fn scaled(n: u32) -> u32 {
+    if n > 1000 { return 0; }
+    n * 4096 + 7
+}
+pub fn spread(n: u32) -> u32 {
+    if n > 2000000 { return 0; }
+    n * 4096 + 7
+}
+pub fn summed(limit: u32) -> u32 {
+    if limit > 1000 { return 0; }
+    let mut total = 0;
+    let mut i = 0;
+    while i < limit { total += i; i += 1; }
+    total
+}
+pub fn doubled(rounds: u32) -> u32 {
+    let mut n = 1;
+    let mut i = 0;
+    while i < rounds { n *= 2; i += 1; }
+    n
+}
+pub fn scaled_product(u: u32, v: u32) -> u32 {
+    let xx = u * u;
+    let yy = v * v;
+    if xx + yy > 67108864 { return 0; }
+    (u * v) >> 11
+}
 pub fn repeated(mut a: u32, b: u32) -> u32 {
     if b <= a {
         let mut n = 0;
@@ -221,6 +255,30 @@ pub fn repeated(mut a: u32, b: u32) -> u32 {
     assert.equal(repeated(8, 3), 2);
     assert.equal(repeated(1, 3), 1);
     assert.throws(() => repeated(5, 3), WebAssembly.RuntimeError);
+    const { raised } = build(["raised"]);
+    const unguarded = readFileSync(output).length;
+    assert.equal(raised(0xfffffffe, 0xffffffff) >>> 0, 0xffffffff);
+    assert.equal(raised(7, 7), 0);
+    const { bumped } = build(["bumped"]);
+    assert(unguarded < readFileSync(output).length);
+    assert.equal(bumped(7, 7), 8);
+    assert.throws(() => bumped(0xffffffff, 0xffffffff), WebAssembly.RuntimeError);
+    assert.equal(build(["counted"]).counted(1000), 1000);
+    const { scaled } = build(["scaled"]);
+    const ranged = readFileSync(output).length;
+    assert.equal(scaled(1000), 4096007);
+    assert.equal(scaled(1001), 0);
+    const { spread } = build(["spread"]);
+    assert(ranged < readFileSync(output).length);
+    assert.equal(spread(1048575) >>> 0, 4294963207);
+    assert.throws(() => spread(1048576), WebAssembly.RuntimeError);
+    const loops = build(["summed", "doubled", "scaled_product"]);
+    assert.equal(loops.summed(1000), 499500);
+    assert.equal(loops.doubled(31) >>> 0, 0x80000000);
+    assert.throws(() => loops.doubled(32), WebAssembly.RuntimeError);
+    assert.equal(loops.scaled_product(5000, 5000), 12207);
+    assert.equal(loops.scaled_product(8192, 1), 0);
+    assert.throws(() => loops.scaled_product(65536, 0), WebAssembly.RuntimeError);
     const names = [
         "choose", "order", "countdown", "route", "classify", "nested",
         "guarded", "joined", "labeled", "interpreted",
