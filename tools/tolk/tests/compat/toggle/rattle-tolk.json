@@ -1,0 +1,44 @@
+{
+  "schema": 1,
+  "profile": "ton-internal-v1",
+  "manifest": "Acton.toml",
+  "model": "verification",
+  "roles": {
+    "issuer": {
+      "treasury": "issuer"
+    },
+    "c": {
+      "contract": "Toggle"
+    }
+  },
+  "cases": [
+    {
+      "id": "flip",
+      "test": "test flip",
+      "deploy": [
+        "c"
+      ],
+      "initial": {
+        "c": {
+          "enabled": false,
+          "number": "0"
+        }
+      },
+      "roots": [
+        {
+          "from": "issuer",
+          "to": "c",
+          "type": "Flip",
+          "args": [
+            "65535"
+          ]
+        }
+      ]
+    }
+  ],
+  "routes": [],
+  "limits": {
+    "transactionsPerCase": 256,
+    "traceBytesPerCase": 16777216
+  }
+}

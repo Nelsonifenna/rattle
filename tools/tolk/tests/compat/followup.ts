@@ -1,0 +1,112 @@
+import assert from 'node:assert/strict'
+import { readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { type Run } from './failures.ts'
+
+export function followup(pair: string, run: Run, b: any) {
+    function edit(name: string, mutate: (s: string) => string, test: () => void) {
+        const path = join(pair, name)
+        const original = readFileSync(path, 'utf8')
+        const next = mutate(original)
+        assert.notEqual(next, original)
+        writeFileSync(path, next)
+        try {
+            test()
+            assert.equal(readFileSync(path, 'utf8'), next)
+        } finally {
+            writeFileSync(path, original)
+        }
+    }
+    const play = (id: string, exit = 0) =>
+        run(pair, ['replay', '.rattle-tolk/runs/latest/bundle.json', '--case', id], exit)
+    const receipt = join('.rattle-tolk/models', b.model.key, 'proof.json')
+    for (const mutate of [
+        (p: any) => (p.revision = '0'.repeat(40)),
+        (p: any) => (p.graph.modules = ['generated']),
+        (p: any) => delete p.graph.threads['//:oracle Verdict'],
+        (p: any) => (p.graph.actions = '0'.repeat(64))
+    ]) {
+        edit(
+            receipt,
+            (s) => {
+                const p = JSON.parse(s)
+                mutate(p)
+                return JSON.stringify(p)
+            },
+            () => {
+                const r = run(pair, ['test'], 5)
+                assert.equal(r.error.code, 'MODEL_RECEIPT')
+                assert.notEqual(r.modelProof, 'proved')
+            }
+        )
+    }
+    assert.deepEqual(run(pair, ['test']).coverage, b.coverage)
+    for (const mutate of [
+        (s: string) => s.replace('{', '{"schema":999,'),
+        (s: string) => s.replace('"definitions": {', '"definitions": {"BUILD.bazel":"",'),
+        (s: string) => s.replace('{', '{"unexpected":true,')
+    ])
+        edit('verification/toolchain.lock.json', mutate, () => {
+            for (const command of ['doctor', 'test'])
+                assert.equal(run(pair, [command], 3).error.code, 'LOCK_DRIFT')
+        })
+    run(pair, ['doctor'])
+    for (const [path, before, after] of [
+        ['/cases/0/initial/c/n', '"n": "0"', '"n": "-1"'],
+        ['/cases/0/roots/0/type', '"type": "Add"', '"type": "Unknown"'],
+        ['/cases/0/roots/0/args/0', '"1",', '"-1",']
+    ]) {
+        edit(
+            'rattle-tolk.json',
+            (s) => s.replace(before, after),
+            () => {
+                const r = run(pair, ['build'], 2)
+                assert.equal(r.error.path, path)
+                assert.equal(r.modelProof, 'not-run')
+            }
+        )
+        run(pair, ['build'])
+    }
+    for (const mutate of [
+        (s: string) =>
+            s.replace('expect(c.current()).toEqual(7);', '/* expect(c.current()).toEqual(900); */'),
+        (s: string) => s.replace(/^.*\.toEqual\(.*$/gm, '')
+    ])
+        edit('tests/flow.test.tolk', mutate, () => {
+            const r = run(pair, ['check'], 5)
+            assert.equal(r.error.code, 'GETTER_COVERAGE')
+            assert(!r.getterAssertions.some((a: any) => a.expected === '900'))
+        })
+    let diagnostic
+    edit(
+        'contracts/Relay.tolk',
+        (s) => s.replace('value: grams("0.1")', 'value: grams("0.11")'),
+        () => {
+            const changed = run(pair, ['test'], 4)
+            const replay = play('relay-ok', 4)
+            assert.equal(changed.case, 'relay-ok')
+            assert.deepEqual(changed.error, replay.error)
+            assert.equal(changed.error.path, '/r/actions/0/valueNano')
+            assert.equal(changed.error.expected, '100000000')
+            assert.equal(changed.error.actual, '110000000')
+            assert.match(changed.error.deliveredNano, /^\d+$/)
+            diagnostic = changed.error
+        }
+    )
+    const restored = run(pair, ['test'])
+    assert.deepEqual(restored.coverage, b.coverage)
+    for (const r of [restored, play('relay-ok')]) {
+        assert.equal(r.traceCheck, 'matched')
+        assert.deepEqual(
+            r.getterAssertions.map((a: any) => [a.test, a.getter, a.expected]),
+            [
+                ['test single', 'current', '7'],
+                ['test relay ok', 'current', '7'],
+                ['test relay ok', 'latestFailed', 'false'],
+                ['test relay bounce', 'current', '0xffffffff'],
+                ['test relay bounce', 'latestFailed', 'true']
+            ]
+        )
+    }
+    return diagnostic
+}

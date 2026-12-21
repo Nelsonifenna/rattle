@@ -1,0 +1,5 @@
+from Prim.Native.Nat use ℕ
+from std.Bool use Bool, not
+
+abbrev pub flip : Bool → ℕ → Bool × ℕ
+flip enabled number = (not enabled, number)

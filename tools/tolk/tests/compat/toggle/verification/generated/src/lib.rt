@@ -1,0 +1,12 @@
+// Generated from the resolved ABI
+pub const SCHEMA_HASH: [u8; 32] = [118, 125, 180, 151, 159, 242, 115, 5, 218, 231, 83, 209, 24, 131, 27, 246, 59, 111, 206, 55, 151, 210, 254, 104, 238, 245, 251, 48, 41, 77, 84, 172];
+
+pub struct ToggleStorage {
+    pub field_enabled: bool,
+    pub field_number: u16,
+}
+
+pub struct ToggleInFlip {
+    pub field_number: u16,
+}
+pub const OP_ToggleInFlip: u32 = 0x464c4950;

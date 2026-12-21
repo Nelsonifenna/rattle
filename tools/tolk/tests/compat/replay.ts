@@ -1,0 +1,96 @@
+import assert from 'node:assert/strict'
+import { cpSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { digest, json, save } from '../../src/proof.ts'
+import { type Run } from './failures.ts'
+
+export function replayBundleControls(project: string, run: Run, exit: number) {
+    const dir = mkdtempSync(join(tmpdir(), 'replay controls '))
+    cpSync(realpathSync(join(project, '.rattle-tolk/runs/latest')), dir, { recursive: true })
+    const index = join(dir, 'bundle.json')
+    const original = readFileSync(index)
+    const check = (code: number) => run(project, ['replay', index, '--case', 'single'], code)
+    function restored() {
+        const r = check(exit)
+        assert.equal(r.traceCheck, exit ? 'mismatch' : 'matched')
+        if (exit) assert.equal(r.error.path, '/c/last')
+    }
+    restored()
+    const outcomes: Record<string, string> = {}
+    function reject(label: string, expected = 'BUNDLE_INTEGRITY') {
+        const data = check(5)
+        assert.equal(data.error.code, expected, label)
+        assert.notEqual(data.traceCheck, 'mismatch')
+        outcomes[label] = data.error.code
+    }
+    if (!exit) {
+        for (const [label, edit] of Object.entries({
+            parameters: (b: any): unknown => delete b.parameters,
+            seed: (b: any): unknown => (b.parameters.fuzzSeed = 7),
+            unknown: (b: any): unknown => (b.extra = true),
+            model: (b: any): unknown => (b.model.key = '0'.repeat(64)),
+            revision: (b: any): unknown => (b.revision = '0'.repeat(40)),
+            report: (b: any): unknown => (b.runId = 'unrelated'),
+            duplicatePath: (b: any): unknown => b.inventory.push(b.inventory[0])
+        })) {
+            const b = json(index)
+            edit(b)
+            save(index, b)
+            reject(label)
+            writeFileSync(index, original)
+            restored()
+        }
+        writeFileSync(index, original.toString().replace('{', '{"schema":1,'))
+        reject('duplicateKey')
+        writeFileSync(index, original)
+        restored()
+    }
+
+    function inconsistent(label: string, name: string, edit: (text: string) => string) {
+        const path = join(dir, name)
+        const prior = readFileSync(path, 'utf8')
+        const next = edit(prior)
+        assert.notEqual(next, prior)
+        writeFileSync(path, next)
+        const changed = json(index)
+        Object.assign(
+            changed.inventory.find((x: any) => x.path === name),
+            { size: readFileSync(path).length, sha256: digest(path) }
+        )
+        save(index, changed)
+        reject(label)
+        writeFileSync(path, prior)
+        writeFileSync(index, original)
+        restored()
+    }
+    const lock = 'verification/toolchain.lock.json'
+    inconsistent('reportIdentity', 'report.json', (s) => {
+        const r = JSON.parse(s)
+        r.model.revision = '0'.repeat(40)
+        return JSON.stringify(r)
+    })
+    inconsistent('reportCode', 'report.json', (s) => s.replace(JSON.parse(s).code.Counter, '0'.repeat(64)))
+    inconsistent('compiler', lock, (s) => s.replace(JSON.parse(s).compiler, '0'.repeat(64)))
+    inconsistent('duplicateSchema', lock, (s) => s.replace('{', '{"schema":999,'))
+    inconsistent('duplicateDefinition', lock, (s) =>
+        s.replace('"definitions": {', '"definitions": {"BUILD.bazel":"",')
+    )
+    const name = 'build/traces/test_single_trace.json',
+        file = join(dir, name)
+    const bytes = readFileSync(file),
+        trace = json(file)
+    trace.traces.pop()
+    save(file, trace)
+    const b = json(index)
+    Object.assign(
+        b.inventory.find((x: any) => x.path === name),
+        { size: readFileSync(file).length, sha256: digest(file) }
+    )
+    save(index, b)
+    reject('truncated', 'TRACE_INCOMPLETE')
+    writeFileSync(file, bytes)
+    writeFileSync(index, original)
+    restored()
+    return outcomes
+}

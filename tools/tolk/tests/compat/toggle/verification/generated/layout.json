@@ -1,0 +1,43 @@
+{
+  "schema": 1,
+  "digest": "767db4979ff27305dae753d118831bf63b6fce3797d2fe68eef5fb30294d54ac",
+  "contracts": [
+    {
+      "contract": "Toggle",
+      "storage": {
+        "name": "ToggleState",
+        "bits": 17,
+        "fields": [
+          {
+            "name": "enabled",
+            "type": "bool",
+            "offset": 0,
+            "bits": 1
+          },
+          {
+            "name": "number",
+            "type": "uint16",
+            "offset": 1,
+            "bits": 16
+          }
+        ]
+      },
+      "inputs": [
+        {
+          "opcode": "464c4950",
+          "name": "Flip",
+          "bits": 48,
+          "fields": [
+            {
+              "name": "number",
+              "type": "uint16",
+              "offset": 32,
+              "bits": 16
+            }
+          ]
+        }
+      ],
+      "outputs": []
+    }
+  ]
+}

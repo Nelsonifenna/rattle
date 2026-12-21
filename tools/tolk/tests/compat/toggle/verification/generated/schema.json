@@ -1,0 +1,1 @@
+{"contracts":[{"errors":[400],"getters":[["enabled",74950,"bool"]],"inputs":[["Flip","464c4950",[["number","uint16"]]]],"name":"Toggle","outputs":[],"storage":["ToggleState",[["enabled","bool"],["number","uint16"]]]}],"profile":"ton-internal-v1","schema":1}

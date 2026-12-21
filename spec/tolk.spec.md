@@ -164,7 +164,7 @@ Use English for diagnostics and field names, identify skipped stages on every co
 | `verification/model/src/lib.rt` | Handwritten application rules, optionally split into modules |
 | `verification/model/specs/Lib.antt`, `verification/model/proofs/Lib.antt` | Handwritten definitions, requirements and proofs outside the generator's write scope |
 | `verification/src/main.rt` | Model I/O adapter, check handwritten glue and the protocol template separately |
-| `verification/obligations.json`, `verification/toolchain.lock.json` | Reviewed properties, trusted input digests and toolchain pins |
+| `verification/scope.json`, `verification/obligations.json`, `verification/toolchain.lock.json` | Reviewed properties, trusted input digests and toolchain pins |
 | `.rattle-tolk/runs/<run-id>/` | Untracked evidence and reports, update `latest` atomically on completion even after failure |
 
 ### Project manifest
@@ -545,6 +545,12 @@ Use unsigned big-endian 64-bit byte lengths for both fields and canonical UTF-8 
 
 Exclude the contract BoC digest from the proof key when the rules and schema stay unchanged, but rerun TVM and comparison after any `.tolk` edit
 
+For T17 change the width of `CountState.n` to test the [layout diff](../tools/tolk/src/generate.ts), then restore it before the [reviewed rename](../tools/tolk/tests/compat/regenerate.ts) of `Add.q` to `requestId` at both ends of the route
+
+[Tolk fixed-width integers](https://docs.ton.org/tolk/types/numbers) determine the serialized width while the [Counter guard](../tools/tolk/examples/pair/contracts/Counter.tolk) determines the arithmetic limit
+
+The [adapter](../tools/tolk/examples/pair/verification/src/main.rt) expects 363 bits for Counter storage, widening the field to 64 bits requires a separate review of the 395-bit layout
+
 Repeat the final release check with cold caches
 
 <a id="reports"></a>
@@ -715,9 +721,9 @@ A successful import job with no selected run supplies no compiler, so use the sa
 
 The original proposal would publish alpha and beta with `--prerelease --latest=false`, which would change that policy
 
-Before PR 08 the maintainer must choose the distribution policy and update the workflow, installer, documentation and T20 together
+On 21 December 2026 the maintainer chose to keep the existing Latest policy for alpha.2, including experimental builds
 
-Keep the existing Latest behavior as the implementation baseline until a policy change is approved, and select stable releases by exact stable tag independently of the Latest badge
+Select a stable release by its exact tag independently of the Latest badge and verify this choice in T20
 
 ### Version rules for PR 08
 
@@ -842,7 +848,7 @@ Acton generates the wrappers and the script extracts both complete contracts and
 
 ### Run from the directory containing this file
 
-Use Linux x86-64, Bash, Python 3, Git, Node.js 24 with npm, curl, tar and sha256sum
+Use Linux x86-64, Bash, awk, Git, Node.js 24 with npm, curl, tar and sha256sum
 
 The first run downloads the [official Acton 1.2.1 archive](https://github.com/ton-blockchain/acton/releases/tag/v1.2.1) and npm packages into a fresh experiment workspace
 
@@ -864,20 +870,15 @@ acton --version
 acton new skeleton --template empty --name skeleton
 mkdir -p pilot/wrappers
 cp -R skeleton/.acton pilot/
-python3 - "$spec" <<'PY'
-from pathlib import Path
-import re, sys
-doc = Path(sys.argv[1]).read_text(encoding="utf-8")
-for name in ("pilot/Acton.toml", "pilot/contracts/types.tolk",
-             "pilot/contracts/Counter.tolk", "pilot/contracts/Relay.tolk",
-             "pilot/tests/flow.test.tolk", "inspect.cjs"):
-    hits = re.findall(r"^#### `" + re.escape(name) + r"`\n\n```\w+\n(.*?)^```$", doc, re.M | re.S)
-    if len(hits) != 1:
-        raise SystemExit("Expected one source block: " + name)
-    p = Path(name)
-    p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(hits[0], encoding="utf-8")
-PY
+for name in pilot/Acton.toml pilot/contracts/{types,Counter,Relay}.tolk pilot/tests/flow.test.tolk inspect.cjs; do
+  mkdir -p "$(dirname "$name")"
+  awk -v name="$name" '
+    $0 == "#### `" name "`" { start=NR+3; count++ }
+    start && NR>=start && /^```$/ { start=0; next }
+    start && NR>=start { print }
+    END { if (count!=1 || start) exit 1 }
+  ' "$spec" > "$name"
+done
 echo '{"private":true}' >package.json
 npm install --ignore-scripts --no-audit --no-fund --save-exact @ton/core@0.63.1 @ton/crypto@3.3.0
 cp -R pilot mutant
@@ -1141,7 +1142,7 @@ The proof adapts the branch argument from the [Anthropic example](https://github
 
 ### Prepare and check
 
-Run from the directory containing this document on Linux x86-64 with AVX2, GCC, Bash, Python 3, curl, tar, sha256sum and Bazel `9.3.1` or Bazelisk available as `bazel`
+Run from the directory containing this document on Linux x86-64 with AVX2, GCC, Bash, awk, curl, tar, sha256sum and Bazel `9.3.1` or Bazelisk available as `bazel`
 
 Allow initial dependency downloads and use the pinned [alpha.0 compiler](https://github.com/ever-guild/rattle/releases/tag/1.0.0-alpha.0) with its [matching sources](https://github.com/ever-guild/rattle/tree/a5c84c96fff6722989846b0dcffe656132887cf6) for the baseline
 
@@ -1166,19 +1167,15 @@ tar -xzf compiler.tgz -C .rattle/rattle/build
 test "$(cat .rattle/rattle/build/REVISION)" = "$rev"
 cp .rattle/rattle/tests/outside/.bazelversion .
 cp .rattle/rattle/MODULE.bazel.lock .
-python3 - "$spec" <<'PY'
-from pathlib import Path
-import re, sys
-doc = Path(sys.argv[1]).read_text(encoding="utf-8")
-for name in ("MODULE.bazel", "guard/BUILD.bazel", "guard/src/lib.rt",
-             "guard/specs/Lib.antt", "guard/proofs/Lib.antt"):
-    hits = re.findall(r"^#### `" + re.escape(name) + r"`\n\n```\w+\n(.*?)^```$", doc, re.M | re.S)
-    if len(hits) != 1:
-        raise SystemExit("Expected one source block: " + name)
-    p = Path(name)
-    p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(hits[0], encoding="utf-8")
-PY
+for name in MODULE.bazel guard/BUILD.bazel guard/src/lib.rt guard/{specs,proofs}/Lib.antt; do
+  mkdir -p "$(dirname "$name")"
+  awk -v name="$name" '
+    $0 == "#### `" name "`" { start=NR+3; count++ }
+    start && NR>=start && /^```$/ { start=0; next }
+    start && NR>=start { print }
+    END { if (count!=1 || start) exit 1 }
+  ' "$spec" > "$name"
+done
 check_guard() {
   bazel build --define checked=off --jobs=1 //guard:guard
 }
