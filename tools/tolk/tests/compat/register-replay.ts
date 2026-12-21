@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { bundle } from '../../src/evidence.ts'
 import { editEvidence } from './replay.ts'
@@ -75,6 +75,35 @@ export function registerReplay(project: string, run: Run, report: any) {
     }
     restore()
     if (!report.error) {
+        const junit = 'build/junit/' + readdirSync(join(dir, 'build/junit')).find((f) => f.endsWith('.xml'))
+        for (const [before, after] of [
+            ['failures="0"', 'failures="1"'],
+            ['errors="0"', 'errors="1"'],
+            ['disabled="0"', 'disabled="1"'],
+            ['name="test-results" tests="1"', 'name="test-results" tests="2"']
+        ]) {
+            editEvidence(
+                dir,
+                junit,
+                (s) => s.replaceAll(before, after),
+                () => {
+                    const r = replay(5)
+                    assert.equal(r.error.code, 'JUNIT_INVALID')
+                    assert.deepEqual(r.coverage, {})
+                }
+            )
+            restore()
+        }
+        editEvidence(
+            dir,
+            junit,
+            (s) =>
+                s
+                    .replaceAll('failures="0"', 'failures="1"')
+                    .replace('</testcase>', '<failure>Expected 1</failure></testcase>'),
+            () => assert.equal(replay(1).error.code, 'ACTON_ASSERTION')
+        )
+        restore()
         for (const tool of ['acton', 'tolk', 'bazel', 'node'])
             changeReport((r) => (r.versions[tool] = tool === 'node' ? 'v25.0.0' : '9.9.9'))
         changeReport((r) => (r.sources = '0'.repeat(64)))

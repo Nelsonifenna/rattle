@@ -37,6 +37,7 @@ const hash = (m: Message) => beginCell().store(storeMessage(m)).endCell().hash()
 export function junitCases(dir: string) {
     const entities: Record<string, string> = { amp: '&', lt: '<', gt: '>', apos: "'", quot: '"' }
     function decode(name: string) {
+        if (/&#(?!(?:[0-9]+|x[0-9a-fA-F]+);)/.test(name)) fail('JUNIT_INVALID', 'Invalid character reference')
         return name.replace(/&(amp|lt|gt|apos|quot|#[0-9]+|#x[0-9a-fA-F]+);/g, (_, key: string) => {
             if (key[0] !== '#') return entities[key]
             const point = key[1] === 'x' ? parseInt(key.slice(2), 16) : Number(key.slice(1))
@@ -58,22 +59,49 @@ export function junitCases(dir: string) {
     })
     const names: string[] = []
     const failures: string[] = []
+    const skipped: string[] = []
+    const counts = () => ({ tests: 0, failures: 0, errors: 0, disabled: 0, skipped: 0 })
+    function reconcile(node: Record<string, unknown>, actual: ReturnType<typeof counts>, file: string) {
+        for (const [field, count] of Object.entries(actual)) {
+            const value = node['@_' + field]
+            if (
+                value !== undefined &&
+                (typeof value !== 'string' || !/^\d+$/.test(value) || Number(value) !== count)
+            )
+                fail('JUNIT_INVALID', file + ' has inconsistent ' + field)
+        }
+    }
     for (const f of readdirSync(dir).filter((f) => f.endsWith('.xml'))) {
         const xml = readFileSync(join(dir, f), 'utf8')
         if (xml.includes('<!DOCTYPE') || XMLValidator.validate(xml) !== true) fail('JUNIT_INVALID', f)
         const doc = parser.parse(xml)
+        const total = counts()
         for (const s of doc.testsuites?.testsuite ?? doc.testsuite ?? []) {
-            if (Number(s['@_tests']) !== s.testcase?.length) fail('JUNIT_INVALID', f)
+            if (!s.testcase?.length || s['@_tests'] === undefined) fail('JUNIT_INVALID', f)
+            const suite = counts()
             for (const t of s.testcase) {
                 const title = t['@_name']
                 if (typeof title !== 'string') fail('JUNIT_INVALID', f)
                 const name = decode(title)
+                suite.tests++
+                const disabled = 'disabled' in t || t['@_status'] === 'disabled'
+                if (['failure', 'error', 'skipped'].filter((key) => key in t).length + Number(disabled) > 1)
+                    fail('JUNIT_INVALID', name)
+                if ('failure' in t) suite.failures++
+                if ('error' in t) suite.errors++
+                if ('skipped' in t) suite.skipped++
+                if (disabled) suite.disabled++
                 if ('failure' in t || 'error' in t) failures.push(name)
-                if ('skipped' in t) fail('JUNIT_SKIPPED', name)
+                if ('skipped' in t || disabled) skipped.push(name)
                 names.push(name)
             }
+            reconcile(s, suite, f)
+            for (const key of Object.keys(total) as (keyof typeof total)[]) total[key] += suite[key]
         }
+        if (doc.testsuites) reconcile(doc.testsuites, total, f)
+        if (!total.tests) fail('JUNIT_CASE', 'No test cases in ' + f)
     }
+    if (skipped.length) fail('JUNIT_SKIPPED', skipped.join(', '))
     if (failures.length) throw new ToolError(1, 'ACTON_ASSERTION', failures.join(', '))
     return names
 }
@@ -221,9 +249,10 @@ function tree(records: Observation[]) {
     }
 }
 
-export function readCase(build: string, item: Case, manifest: Manifest): Observation[] {
+export function readCase(build: string, item: Case, manifest: Manifest, tests?: string[]): Observation[] {
     try {
-        if (junitCases(join(build, 'junit')).filter((name) => name === item.test).length !== 1)
+        tests ??= junitCases(join(build, 'junit'))
+        if (tests.filter((name) => name === item.test).length !== 1)
             fail('JUNIT_CASE', 'Expected one passing case for ' + item.test)
         const dir = join(build, 'traces')
         const cases = readdirSync(dir)

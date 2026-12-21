@@ -10,7 +10,7 @@ import { loadManifest } from '../src/manifest.ts'
 import { resolveSchema } from '../src/abi.ts'
 import { prepareActon, testActon } from '../src/acton.ts'
 import { generate } from '../src/generate.ts'
-import { readCase, actions } from '../src/trace.ts'
+import { readCase, actions, junitCases } from '../src/trace.ts'
 import { compareCase } from '../src/compare.ts'
 import { encodeFields } from '../src/wire.ts'
 import { json, save } from '../src/proof.ts'
@@ -211,7 +211,7 @@ test('T10, T12 and T13 validate live artifacts and reject altered evidence', () 
     assert.equal(readCase(b, special, m).length, 6)
     writeFileSync(xml, suite.replace('&amp; b &lt;', '&#38; b &#x3c;'))
     assert.equal(readCase(b, special, m).length, 6)
-    for (const point of ['&#0;', '&#xD800;', '&#x110000;']) {
+    for (const point of ['&#0;', '&#xD800;', '&#x110000;', '&#X26;', '&#x;']) {
         writeFileSync(xml, suite.replace('&amp;', point))
         assert.throws(() => readCase(b, special, m), reason('JUNIT_INVALID'))
     }
@@ -219,6 +219,35 @@ test('T10, T12 and T13 validate live artifacts and reject altered evidence', () 
     assert.throws(() => readCase(b, special, m), reason('JUNIT_INVALID'))
     writeFileSync(xml, '<testsuites/>')
     assert.throws(() => readCase(b, c, m), reason('JUNIT_CASE'))
+})
+
+test('Reconcile every JUnit total before reporting an assertion', () => {
+    const dir = mkdtempSync(join(temp, 'junit '))
+    const xml = join(dir, 'results.xml')
+    const clean =
+        '<testsuites tests="2" failures="0" errors="0">' +
+        '<testsuite tests="1" failures="0" errors="0" disabled="0"><testcase name="first"/></testsuite>' +
+        '<testsuite tests="1" failures="0" errors="0" disabled="0"><testcase name="second"/></testsuite></testsuites>'
+    const read = (text: string) => {
+        writeFileSync(xml, text)
+        return junitCases(dir)
+    }
+    for (const change of [
+        clean.replace('tests="2"', 'tests="1"'),
+        clean.replace('tests="1"', 'tests="2"'),
+        clean.replace('disabled="0"', 'disabled="1"'),
+        clean.replace('errors="0"', 'errors="-1"'),
+        clean.replaceAll('errors="0"', 'errors="1"'),
+        clean.replaceAll('failures="0"', 'failures="1"'),
+        clean.replace('name="first"/>', 'name="first"><failure/></testcase>')
+    ])
+        assert.throws(() => read(change), reason('JUNIT_INVALID'))
+    const failed = clean
+        .replace('name="first"/>', 'name="first"><failure/></testcase>')
+        .replace('failures="0"', 'failures="1"')
+        .replace('failures="0"', 'failures="1"')
+    assert.throws(() => read(failed), reason('ACTON_ASSERTION'))
+    assert.deepEqual(read(clean), ['first', 'second'])
 })
 
 test('Validate locks, proof scopes, reports and bundle indices', () => {

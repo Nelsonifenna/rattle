@@ -195,9 +195,10 @@ function compare(
     const hashes = artifacts(build, schema, true)
     if (!run && canonical(hashes) !== canonical(report.code))
         throw new ToolError(5, 'BUNDLE_INTEGRITY', 'Recorded code hashes differ from the build')
+    const tests = junitCases(join(build, 'junit'))
     const traces = cases.map((c) => {
         report.case = c.id
-        return readCase(build, c, m)
+        return readCase(build, c, m, tests)
     })
     const normalized = traces.map((rows) =>
         rows.map((o) => {
@@ -243,7 +244,6 @@ function compare(
         report.case = c.id
         return prepareCase(c, m, schema, traces[i], hashes, deployments[i])
     })
-    const tests = junitCases(join(build, 'junit'))
     delete report.case
     if (run) replayable = true
     try {
