@@ -3,7 +3,8 @@
 
 use crate::{Fault, Limits, Segment};
 
-ghost { from RattleWasm.Machine use blank, copy-of as copy_of, fill-of as fill_of, little };
+ghost { from RattleWasm.Machine use Placed, blank, copy-of as copy_of, fill-of as fill_of, little };
+ghost { from std.List use map };
 ghost { from RattleWasm.Memory use Access, Store };
 
 const PAGE: usize = 65536;
@@ -15,7 +16,15 @@ pub(crate) fn fits(size: usize, address: usize, width: usize) -> bool
     address <= size && width <= size - address
 }
 
-pub(crate) fn initialize(limits: Limits, segments: &[Segment<'_>]) -> Result<Vec<u8>, Fault> {
+pub(crate) fn initialize(limits: Limits, segments: &[Segment<'_>]) -> Result<Vec<u8>, Fault>
+    ensures {
+        elim result [
+          | Ok bytes ↦ Placed (blank (limits.minimum * 65536)) (map specs.segment-of segments.now)
+              bytes
+          | Err _ ↦ ⊤
+        ]
+    }
+{
     if limits.minimum > MAX_PAGES {
         return Err(Fault::MemoryLimit);
     }

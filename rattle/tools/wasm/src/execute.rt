@@ -11,7 +11,7 @@ const MAX_FRAMES: usize = 128;
 const DEFAULT_BUDGET: usize = 1_000_000;
 
 ghost { from RattleWasm.Control use BranchReady, Taken };
-ghost { from RattleWasm.Machine use Invocation };
+ghost { from RattleWasm.Machine use Instantiated, Invocation };
 ghost { from RattleWasm.Module use Valid, Module as Model };
 ghost { from std.List use map };
 ghost { from RattleWasm.Numeric use signed-f32 as signed_f32 };
@@ -142,7 +142,16 @@ pub struct Instance<'a> {
 }
 
 impl<'a> Module<'a> {
-    pub fn instantiate(&self) -> Result<Instance<'_>, Fault> {
+    pub fn instantiate(&self) -> Result<Instance<'_>, Fault>
+        ensures {
+            (model : Model) → specs.Matches self.now model → Valid model →
+            elim result [
+              | Ok instance ↦ (instance.module.now ≡ self.now)
+                  × Instantiated model (specs.store-of instance.globals instance.bytes)
+              | Err _ ↦ ⊤
+            ]
+        }
+    {
         let bytes = match self.memory {
             Some(limits) => memory::initialize(limits, &self.data)?,
             None => Vec::new(),
@@ -150,9 +159,9 @@ impl<'a> Module<'a> {
         let mut globals = Vec::new();
         for global in &self.globals {
             globals.push(match global.ty {
-                ValueType::I32 => I32((global.bits % (1u64 << 32)) as u32),
+                ValueType::I32 if global.bits < 1u64 << 32 => I32(global.bits as u32),
                 ValueType::I64 => I64(global.bits),
-                ValueType::F32 => F32((global.bits % (1u64 << 32)) as u32),
+                _ => return Err(InvalidState),
             });
         }
         Ok(Instance {

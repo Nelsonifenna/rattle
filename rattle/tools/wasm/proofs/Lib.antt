@@ -65,7 +65,9 @@ from Rattle.wasm.crate.needs use
     validate-declare-loop-copy-init-goal,
     validate-declare-loop-copy-preserved-goal, validate-declare-loop-group-init-goal,
     validate-declare-loop-group-preserved-goal, validate-declare-returns-goal,
-    memory-copy-returns-goal, memory-fill-returns-goal, memory-load-overflow_add-result-goal,
+    memory-copy-returns-goal, memory-fill-returns-goal, memory-initialize-loop-segment-init-goal,
+    memory-initialize-loop-segment-preserved-goal, memory-initialize-returns-goal,
+    memory-load-overflow_add-result-goal,
     memory-load-returns-goal, memory-load-returns-then-bits-shift-goal, memory-grow-returns-goal,
     memory-store-returns-goal, signed32-returns-goal, signed32-returns-then-byte-lt128-goal,
     signed32-returns-then-byte-lt64-goal, signed64-returns-goal, signed64-returns-then-byte-lt128-goal,
@@ -77,7 +79,7 @@ from RattleWasm.Binary use
     continued, continued64, more as more32, more64, negative, negative64, peel, positive, positive64, terminal, terminal64
 from RattleWasm.Control use deliver, leave, resolve, restart, restore, top
 from Rattle.core.specs.Lemmas.Traits.Clone use equal_clones, equal_copies
-from RattleWasm.Machine use blank, little, repeated
+from RattleWasm.Machine use blank, little, placed-none, placed-one, repeated
 from Rattle.core.specs.Numbers.Bits use of_little_endian
 from RattleWasm.Typing use Scalar, begun, blocked, close, end, if-elsed, if-thened, looped, push,
     results-of, branched, branched-if, discard, leave, select, stepped, trap
@@ -114,6 +116,32 @@ pub replicate-blank : (n : ℕ) → replicate n 0 ≡ blank n
 unfolding replicate
 replicate-blank zero = refl
 replicate-blank (suc n) = ap (λ t. 0 ∷ t) (replicate-blank n)
+
+pub memory-initialize-loop-segment-init {𝓁} : memory-initialize-loop-segment-init-goal {𝓁}
+memory-initialize-loop-segment-init known after placed =
+    let (clones, all, whole) = known.resize.ensures.value in
+    let cloned = equal_copies _ _ all in
+    let empty0 : known.borrow-try_reserve_exact.new ≡ [] =
+      known.try_reserve_exact.ensures.keeps ∙ known.new-bytes.ensures.value in
+    let M = known.args.limits.minimum * 65536 in
+    let t0 : take {A = ℕ} M [] ≡ [] = take_of_length-le [] (omega) in
+    let m0 : M - length {A = ℕ} [] ≡ M = omega in
+    let new-is : known.borrow-resize.new ≡ blank M =
+      rw (whole, cloned, empty0, known.length.is, replicate-blank _, t0, m0) refl in
+    rw (new-is, known.into_iter.ensures.value) at placed
+
+pub memory-initialize-loop-segment-preserved {𝓁} :
+    memory-initialize-loop-segment-preserved-goal {𝓁}
+memory-initialize-loop-segment-preserved known after placed =
+    let step = (rw known.in-Some-next.is at known.next-2.ensures.value).lower in
+    let stored = rw (known.if-not-store.is, known.deref_mut.ensures.before,
+      known.deref_mut.ensures.after) at known.store.ensures.value in
+    known.loop-segment.invariant after (rw step (placed-one stored placed))
+
+pub memory-initialize-returns {𝓁} : memory-initialize-returns-goal {𝓁}
+memory-initialize-returns known =
+    let last = (rw known.in-None-next.is at known.next-2.ensures.value).lower in
+    known.loop-segment.invariant known.loop-segment.bytes (rw last.0 placed-none)
 
 pub memory-grow-returns {𝓁} : memory-grow-returns-goal {𝓁}
 memory-grow-returns known =

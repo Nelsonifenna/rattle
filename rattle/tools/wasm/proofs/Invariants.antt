@@ -3,15 +3,17 @@
 
 from RattleGenerated.Prelude use ThisTarget, true, ⊤
 mod invariants ⦃this_target : ThisTarget⦄ where
-from Prim.Native.Nat use ℕ, ◌-◌, ◌≤◌
+from Prim.Native.Nat use ℕ, ◌*◌, ◌-◌, ◌≤◌
 from Rattle.wasm.crate.given use
     execute-impl-Frame-enter-given, execute-impl-Instance-a-invoke_with_budget-given,
         impl-Module-a-export-given,
     impl-Module-a-read_code-given, impl-Module-a-read_data-given, impl-Module-a-read_exports-given,
     impl-Module-a-read_functions-given, impl-Module-a-read_globals-given,
     impl-Module-a-read_types-given, impl-Module-a-validate-given, validate-impl-Checker-expression-given,
-    validate-declare-given
-from Rattle.wasm.specs use
+    validate-declare-given, memory-initialize-given,
+    execute-impl-Module-a-instantiate-given
+from RattleWasm.Machine use Placed, blank
+from Rattle.wasm.specs use segment-of,
     Matches, Running, Typed, export-of, scalar, store-of, value-bits,
     CodeItem, DataItem, Declared, ExportItem, GlobalItem, Holds, Kind, LocalGroups, Ops, Ready,
     Sections, TypeEntry,
@@ -169,4 +171,18 @@ execute-impl-Instance-a-invoke_with_budget = record {
           (store-of now.args.self.old.globals now.args.self.old.bytes)
           (now.args.budget - now.budget) now.frame now.callers now.self.old.globals
           now.self.old.bytes);
+}
+
+abbrev pub memory-initialize {𝓁} : memory-initialize-given {𝓁, _}
+memory-initialize = record {
+  loop-index = λ now. ⊤;
+  loop-segment = λ now. (after : List ℕ)
+    → Placed now.bytes (map segment-of now.segment-iterator) after
+    → Placed (blank (now.args.limits.minimum * 65536)) (map segment-of now.args.segments.now) after;
+}
+
+abbrev pub execute-impl-Module-a-instantiate {𝓁} : execute-impl-Module-a-instantiate-given {𝓁, _}
+execute-impl-Module-a-instantiate = record {
+  loop-global = λ now. map value-bits now.globals ++ map (λ g. g.bits) now.global-iterator
+    ≡ map (λ g. g.bits) now.args.self.now.globals;
 }

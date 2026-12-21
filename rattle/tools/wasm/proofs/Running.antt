@@ -22,7 +22,10 @@ from Rattle.wasm.crate.needs use
     execute-impl-Instance-a-invoke_with_budget-run-preserved-12-goal,
     execute-impl-Frame-enter-loop-ty-preserved-goal, execute-impl-Frame-pop32-returns-goal,
     execute-impl-Frame-pop64-returns-goal, execute-impl-Frame-enter-returns-goal,
-    impl-Module-a-export-returns-in-Function-goal, impl-Module-a-export-loop-export-preserved-goal
+    impl-Module-a-export-returns-in-Function-goal, impl-Module-a-export-loop-export-preserved-goal,
+    execute-impl-Module-a-instantiate-loop-global-init-goal,
+    execute-impl-Module-a-instantiate-loop-global-preserved-goal,
+    execute-impl-Module-a-instantiate-returns-2-goal
 from Rattle.core.specs.Lemmas.Text.Pattern use text_eq-eq
 from Rattle.core.specs.Lemmas.Traits.Clone use equal_clones
 from Rattle.wasm.specs use
@@ -32,7 +35,7 @@ from Rattle.wasm.specs use
                 copy-decoded, fill-decoded, grow-decoded,
     i32-decoded, i64-decoded, if-decoded, index-decoded, index-op, load, loop-decoded,
     memory-decoded, plain-decoded, size-decoded, store, Entered, FrameMatch, Matches, Start, Typed,
-        signature, Stopped, traps, option-bits,
+        signature, Stopped, traps, option-bits, global-of, limits,
     no-ops, store-of, Ops, Pairwise, code-match, export-of, more-pairs, no-pairs, ops, scalar,
         value-bits
 from Rattle.wasm.types use Else, Exit, execute-Label, Repeat, Block, Loop, BrIf, F32, I32,
@@ -65,7 +68,8 @@ from RattleWasm.Machine use
     Callee, Config, Exported, Returning, active, again, again-if, arity, back, back-if, block, call,
         branch, branch-if, by-branch, by-end, by-return, choose, else-end, else-taken, end, exit,
             if-taken, loop, repeat,
-    then-taken, unwind, constant64, fault, faulted, finished, out, out-if, Invocation, invocation,
+    then-taken, unwind, constant64, fault, faulted, finished, with-memory, without-memory, out,
+        out-if, Invocation, invocation,
         load-fault, store-fault, copy-fault, fill-fault, global-get, global-set, little, load as
             machine-load, loaded,
         store as model-store, bytes-of, memory-copy, memory-fill, memory-grow, memory-refuse,
@@ -3376,6 +3380,53 @@ pub single-bits : (R : List execute-Value) → length R ≤ 1
 single-bits [] _ = refl
 single-bits (_ ∷ []) _ = refl
 single-bits (_ ∷ _ ∷ _) bad = absurd (omega only (bad))
+
+pub values-of : (xs : List Global-Type)
+    → map (λ g. g.value) (map global-of xs) ≡ map (λ g. g.bits) xs
+values-of [] = refl
+values-of (x ∷ xs) = ap (λ t. x.bits ∷ t) (values-of xs)
+
+pub execute-impl-Module-a-instantiate-loop-global-init {𝓁} :
+    execute-impl-Module-a-instantiate-loop-global-init-goal {𝓁}
+execute-impl-Module-a-instantiate-loop-global-init known =
+    rw (known.new-globals.ensures.value, known.into_iter.ensures.value) refl
+
+pub execute-impl-Module-a-instantiate-loop-global-preserved {𝓁} :
+    execute-impl-Module-a-instantiate-loop-global-preserved-goal {𝓁}
+execute-impl-Module-a-instantiate-loop-global-preserved known =
+    let step = (rw known.in-Some-next.is at known.next.ensures.value).lower in
+    let bits : value-bits known.after-match-ty.value ≡ known.in-Some-next.field-0.now.bits =
+      elim known.after-match-ty.branch [
+        | inl way ↦ rw way.value-is refl
+        | inr way ↦ rw way.value-is refl
+      ] in
+    let stepped-inv = rw step at known.loop-global.invariant in
+    grind (stepped-inv, known.push.ensures.value, map-append, append_assoc, bits)
+
+pub execute-impl-Module-a-instantiate-returns-2 {𝓁} :
+    execute-impl-Module-a-instantiate-returns-2-goal {𝓁}
+execute-impl-Module-a-instantiate-returns-2 known model matched valid =
+    let last = (rw known.in-None-next.is at known.next.ensures.value).lower in
+    let gl : map value-bits known.loop-global.globals
+        ≡ map (λ g. g.bits) known.args.self.now.globals =
+      sym (append-nil _) ∙ rw last.0 at known.loop-global.invariant in
+    let (_, _, mem, globs, _, _, segs) = matched in
+    let values : map (λ g. g.value) model.globals ≡ map value-bits known.loop-global.globals =
+      rw globs (values-of _ ∙ sym gl) in
+    (refl, elim known.match-memory.branch [
+      | inl way ↦
+        let placed = rw way.in_ok-bytes.is at way.initialize-bytes.ensures.value in
+        let data-is : way.deref.result.now ≡ known.args.self.now.data = way.deref.ensures.value in
+        let some-memory : model.memory ≡ some (limits way.in-Some.field-0) =
+          rw way.in-Some.is at mem in
+        rw (way.bytes-is, ← values)
+          (with-memory some-memory (rw (data-is, ← segs) at placed))
+      | inr way ↦
+        let none-memory : model.memory ≡ none = rw way.in-None.is at mem in
+        let no-segments : length model.segments ≡ 0 = grind (valid.placed, none-memory) in
+        rw (way.bytes-is, way.new-bytes.ensures.value, ← values)
+          (without-memory none-memory (nil-of-length _ no-segments))
+    ])
 
 pub stopped-of : {model : Model} {name args : List ℕ} {budget : ℕ} {st final : MachineStore}
     (f : execute-Fault) → traps f ≡ false → (f ≡ Budget → ⊥) → Stopped model name args budget st
