@@ -96,6 +96,10 @@ fn main() {
     cases.push(("copy_bounds", module(1, memory, past), vec![2]));
     let signed = b"\x41\0\x20\0\x36\x02\0\x41\0\x2c\0\0\x41\0\x34\x02\0\xa7\x6a";
     cases.push(("load_signed", module(1, memory, signed), vec![0x8000_00f0]));
+    let nested = b"\0asm\x01\0\0\0\x01\x06\x01\x60\x01\x7f\x01\x7f\x03\x03\x02\0\0\
+        \x07\x05\x01\x01x\0\0\x0a\x14\x02\x0e\0\x20\0\x10\x01\x1a\x03\x40\x0c\0\x0b\x41\0\x0b\
+        \x03\0\0\x0b";
+    cases.push(("nested_trap", nested.to_vec(), vec![1]));
     let mut arguments = std::env::args();
     if let (Some(path), Some(trace)) = (arguments.nth(2), arguments.next()) {
         let (Ok(bytes), Ok(trace)) = (std::fs::read(&path), std::fs::read(&trace)) else {
@@ -194,6 +198,8 @@ const SIZE_ID: &str = "wasm_size";
 
 const IMAGE_ID: &str = "wasm_image";
 
+const TRAPPED_ID: &str = "wasm_trapped";
+
 const PAGE: u64 = 65536;
 
 const RESERVED_PAGES: usize = 8192;
@@ -231,6 +237,8 @@ fn statics(
     reserved: u64,
 ) -> Option<Vec<(ItemId, PackedDeclaration)>> {
     let mut declarations = Vec::new();
+    let trapped = ItemId::root(TRAPPED_ID);
+    declarations.push((trapped, scalar_static(trapped, BYTE, 0)));
     let mut index = 0;
     while let Some((ty, bits)) = module.global(index) {
         let id = global_id(index);
@@ -324,7 +332,7 @@ fn lowered(module: &Module<'_>, reserved: u64) -> Option<Vec<(ItemId, PackedFunc
 }
 
 fn program(
-    mut functions: Vec<(ItemId, PackedFunction)>,
+    functions: Vec<(ItemId, PackedFunction)>,
     declarations: Vec<(ItemId, PackedDeclaration)>,
     export: usize,
     image: &[u8],
@@ -356,19 +364,44 @@ fn program(
     }
     let callee = FunctionRef::Function(function_id(export), List::empty());
     body.push(&Statement::Call(1, callee, List::new(&operands)));
-    if let Some(expected) = expected {
-        let is_right = Rvalue::Binary(
-            BinaryOp::Eq,
-            I32,
-            Operand::Copy(1),
-            Operand::Constant(I32, expected as u64),
-        );
-        body.push(&Statement::Assign(0, is_right));
-        let mut aborts = BodyBuf::new();
-        aborts.push(&Statement::Abort(AbortKind::UserAbort));
-        body.push_cond(Operand::Copy(0), &mut BodyBuf::new(), &mut aborts);
-    }
+    body.push(&Statement::Assign(5, Rvalue::StaticPointer(ItemId::root(TRAPPED_ID))));
+    let flag = Place {
+        pointer: Operand::Copy(5),
+        ty: BYTE,
+        projections: List::empty(),
+    };
+    body.push(&Statement::Assign(6, Rvalue::Load(flag)));
+    let trapped = Rvalue::Binary(BinaryOp::Ne, BYTE, Operand::Copy(6), Operand::Constant(BYTE, 0));
+    body.push(&Statement::Assign(7, trapped));
+    let mut aborts = BodyBuf::new();
+    aborts.push(&Statement::Abort(AbortKind::UserAbort));
+    let Some(expected) = expected else {
+        body.push_cond(Operand::Copy(7), &mut BodyBuf::new(), &mut aborts);
+        body.push(&Statement::Return(Operand::Constant(STATUS, FAULT)));
+        return assembled(functions, declarations, &body);
+    };
+    let mut aborts_too = BodyBuf::new();
+    aborts_too.push(&Statement::Abort(AbortKind::UserAbort));
+    body.push_cond(Operand::Copy(7), &mut aborts_too, &mut BodyBuf::new());
+    let is_right = Rvalue::Binary(
+        BinaryOp::Eq,
+        I32,
+        Operand::Copy(1),
+        Operand::Constant(I32, expected as u64),
+    );
+    body.push(&Statement::Assign(0, is_right));
+    body.push_cond(Operand::Copy(0), &mut BodyBuf::new(), &mut aborts);
     body.push(&Statement::Return(Operand::Constant(STATUS, 0)));
+    assembled(functions, declarations, &body)
+}
+
+const FAULT: u64 = 3;
+
+fn assembled(
+    mut functions: Vec<(ItemId, PackedFunction)>,
+    declarations: Vec<(ItemId, PackedDeclaration)>,
+    body: &BodyBuf,
+) -> Program {
     let main = PackedFunction::new(&Function {
         generics: Generics {
             parameter_count: 0,
@@ -376,7 +409,16 @@ fn program(
         },
         parameters: List::empty(),
         result: STATUS,
-        variables: List::new(&[Ty::Bool, I32, Ty::NonNull, Ty::NonNull, Ty::Unit]),
+        variables: List::new(&[
+            Ty::Bool,
+            I32,
+            Ty::NonNull,
+            Ty::NonNull,
+            Ty::Unit,
+            Ty::NonNull,
+            BYTE,
+            Ty::Bool,
+        ]),
         entry: Entry::Start,
         body: body.as_body(),
     });
@@ -471,6 +513,7 @@ struct Lowering<'m> {
     reserved: u64,
     callees: &'m [(usize, Option<Ty>)],
     globals: &'m [Ty],
+    returns: Ty,
 }
 
 const USIZE: Ty = Ty::Usize;
@@ -533,6 +576,41 @@ impl<'m> Lowering<'m> {
             Operand::Constant(I32, 0),
         );
         Some(self.assign(body, Ty::Bool, compared))
+    }
+
+    fn fault(&mut self, body: &mut BodyBuf) {
+        let flag = self.pointer_to(body, ItemId::root(TRAPPED_ID));
+        body.push(&Statement::Store(
+            Place {
+                pointer: Operand::Copy(flag),
+                ty: BYTE,
+                projections: List::empty(),
+            },
+            Operand::Constant(BYTE, 1),
+        ));
+        body.push(&Statement::Return(Operand::Constant(self.returns, 0)));
+    }
+
+    fn fault_if(&mut self, body: &mut BodyBuf, truth: u32) {
+        let mut faults = BodyBuf::new();
+        self.fault(&mut faults);
+        body.push_cond(Operand::Copy(truth), &mut faults, &mut BodyBuf::new());
+    }
+
+    fn trapped(&mut self, body: &mut BodyBuf) -> u32 {
+        let flag = self.pointer_to(body, ItemId::root(TRAPPED_ID));
+        let value = self.assign(
+            body,
+            BYTE,
+            Rvalue::Load(Place {
+                pointer: Operand::Copy(flag),
+                ty: BYTE,
+                projections: List::empty(),
+            }),
+        );
+        let zero = Operand::Constant(BYTE, 0);
+        let set = Rvalue::Binary(BinaryOp::Ne, BYTE, Operand::Copy(value), zero);
+        self.assign(body, Ty::Bool, set)
     }
 
     fn trap_if(&self, body: &mut BodyBuf, truth: u32) {
@@ -660,7 +738,7 @@ impl<'m> Lowering<'m> {
             Ty::Bool,
             Rvalue::Binary(BinaryOp::Gt, USIZE, Operand::Copy(end), Operand::Copy(size)),
         );
-        self.trap_if(body, outside);
+        self.fault_if(body, outside);
         let base = self.pointer_to(body, ItemId::root(MEMORY_ID));
         let further = [Projection::Further(Operand::Copy(start))];
         Some(self.assign(
@@ -853,7 +931,7 @@ impl<'m> Lowering<'m> {
                     return Some((self.skip(pc + 1)?, false));
                 }
                 Op::Unreachable => {
-                    body.push(&Statement::Abort(AbortKind::UserAbort));
+                    self.fault(body);
                     return Some((self.skip(pc + 1)?, false));
                 }
                 Op::LocalGet(local) => {
@@ -956,6 +1034,10 @@ impl<'m> Lowering<'m> {
                         FunctionRef::Function(function_id(callee), List::empty()),
                         List::new(&arguments),
                     ));
+                    let trapped = self.trapped(body);
+                    let mut returns = BodyBuf::new();
+                    returns.push(&Statement::Return(Operand::Constant(self.returns, 0)));
+                    body.push_cond(Operand::Copy(trapped), &mut returns, &mut BodyBuf::new());
                     if result.is_some() {
                         self.stack.push(destination);
                     }
@@ -1047,7 +1129,7 @@ impl<'m> Lowering<'m> {
                                 Ty::Bool,
                                 Rvalue::Binary(BinaryOp::Eq, ty, right, zero),
                             );
-                            self.trap_if(body, is_zero);
+                            self.fault_if(body, is_zero);
                         }
                         Shape::Compare => {
                             self.produce_truth(body, Rvalue::Binary(operator, ty, left, right));
@@ -1100,6 +1182,10 @@ fn lower(
     for ty in module.locals(index)? {
         locals.push(ty_of(*ty)?);
     }
+    let returns = match signature.results.first() {
+        Some(ty) => ty_of(*ty)?,
+        None => Ty::Unit,
+    };
     let mut lowering = Lowering {
         code,
         locals,
@@ -1110,6 +1196,7 @@ fn lower(
         reserved,
         callees,
         globals,
+        returns,
     };
     let mut body = BodyBuf::new();
     for local in count..lowering.locals.len() {
@@ -1261,6 +1348,7 @@ fn replay(module: &Module<'_>, trace: &[u8]) -> Option<Program> {
         reserved,
         callees: &callees,
         globals: &[],
+        returns: STATUS,
     };
     let mut body = BodyBuf::new();
     let (start, end) = used(&image);
@@ -1317,6 +1405,8 @@ fn replay(module: &Module<'_>, trace: &[u8]) -> Option<Program> {
             List::new(&arguments),
         ));
         let after = lowering.now(&mut body);
+        let trapped = lowering.trapped(&mut body);
+        lowering.trap_if(&mut body, trapped);
         let elapsed = Rvalue::Binary(
             BinaryOp::Sub(Mode::Wrapping),
             I64,

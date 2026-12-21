@@ -24,3 +24,4 @@ grow_fail: true
 copy_fill: true
 copy_bounds: true
 load_signed: true
+nested_trap: true
