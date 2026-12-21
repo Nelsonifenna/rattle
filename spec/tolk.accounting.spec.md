@@ -20,7 +20,13 @@ Prioritize A2 if only one experiment can run, since a local balance check cannot
 
 Record the evaluated revision before each run and keep this experiment separate from release publication
 
-The public example calibrates the test design and must never count as a blind result
+The [public example](../tools/tolk/research/accounting/) calibrates the test design and must never count as a blind result
+
+[Register](../tools/tolk/research/accounting/register/verification/model/specs/Lib.antt) proves the two component sums by induction from zero
+
+[Desk and Totals](../tools/tolk/research/accounting/pair/verification/model/specs/Lib.antt) share the settlement proof and a separate delivery count
+
+[Run the controls](../tools/tolk/tests/compat/settlement.ts) to check both models against Acton and reproduce the first difference after breaking a write
 
 [Workflows](#workflows) · [Accounting rules](#accounting-rules) · [Wire format](#wire-format) · [Proofs](#proof-obligations) · [Isolation](#blind-evaluation) · [Acceptance](#acceptance)
 

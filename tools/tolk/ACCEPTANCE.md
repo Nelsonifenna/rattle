@@ -40,6 +40,18 @@ The original comparison matched again after restoration
 
 This result covers the [reconciliation rule](research/evaa/verification/model/specs/Lib.antt) and the two public snapshots
 
+## Public accounting cases
+
+From `tools/tolk` run `node tests/compat/settlement.ts` with the [checkout prerequisites](#run-the-driver-from-a-checkout)
+
+[Register](research/accounting/register/) matched 6 application steps in 8 transactions
+
+[Desk and Totals](research/accounting/pair/) matched 17 application steps in 20 transactions, including the refused Record and its return
+
+The [controls](tests/compat/settlement.ts) compare independently encoded cells, test duplicate and unrelated replies and replay storage and send errors
+
+See [the settlement table and proof boundary](research/accounting/) before using the result
+
 The [blind accounting study](../../spec/tolk.accounting.spec.md) has no eligible runs yet
 
 ## Checked scope

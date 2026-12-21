@@ -18,7 +18,8 @@ Use the [eight planned PRs](#plan) as milestones, with the first end-to-end comp
 |---|---|---|
 | Compare the EVAA ports with FunC | PASS for selected getters | [Run both versions](../tools/tolk/research/evaa/reference/check.sh) with the same local storage and check workchain, positions, rounding and totals |
 | Check the reconciliation rule | PASS for two snapshots | [Acton](../tools/tolk/research/evaa/tests/reconcile.test.tolk) supplied the getter values, the net-only control disagreed with the checked model and replay at `/audit/consistent` |
-| Establish rollback across both books | BLOCKED | The [composed history proof](tolk.accounting.spec.md#composing-the-pair) and independent evaluation require separate evidence |
+| Check rollback across both books | PASS for the public model | [Follow the return](../tools/tolk/research/accounting/) under the serialized schedule |
+| Evaluate unseen implementations | BLOCKED | [Independent assignments](tolk.accounting.spec.md#acceptance) remain open for all four cells |
 | Start the Counter model in PR 02 | PASS | [Appendix A](#pilot) reproduces the storage defect and [Appendix B](#guard) isolates the freshness proof |
 | Run the checked Counter and Relay models | PASS | Both linked executables ran with the pinned alpha.0 compiler, the adapter remains trusted |
 | Compare the original and mutated traces | PASS | The same executable matched the original and detected `/c/last` on the first mutated write and in replay |

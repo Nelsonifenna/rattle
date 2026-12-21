@@ -140,9 +140,15 @@ The [adapter](examples/pair/verification/src/main.rt), driver, Tolk compiler and
 
 For each getter, put `expect(c.current()).toEqual(7);` or the corresponding literal assertion on its own line in the selected Acton test
 
-The driver checks the passing test and line coverage together
+The driver checks line coverage, then runs the tests again in an isolated copy to record each wrapper address
+
+With two instances of the same contract, assert each getter on both addresses
+
+Replay checks the saved addresses against the deployments and verifies every trace before comparing the selected case
 
 A missing assertion leaves the check incomplete with exit `5`
+
+To follow a refused update through a second contract, [run the public accounting cases](research/accounting/)
 
 The model gives no guarantee about balances, fees or delivery
 

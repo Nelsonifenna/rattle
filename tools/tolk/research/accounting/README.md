@@ -1,0 +1,78 @@
+# Follow a refused update
+
+A holds +254 and B holds −1
+
+A request to add 3 to B fits in one position, but the positive total would reach 256
+
+[Register](register/contracts/Register.tolk) checks both totals before writing and returns 405
+
+[Desk](pair/contracts/Desk.tolk) can see the positions, while [Totals](pair/contracts/Totals.tolk) owns the shared limit
+
+Desk writes +2 provisionally and sends a Record
+
+Totals refuses the Record with 405 and the emulator returns it to Desk
+
+| After delivery | B | Positive | Negative | Desk ID | Totals ID | Busy | Failed |
+|---|---:|---:|---:|---:|---:|---|---|
+| Second Ack | −1 | 254 | 1 | 2 | 2 | No | No |
+| Shift 3 | +2 | 254 | 1 | 3 | 2 | Yes | No |
+| Refused Record | +2 | 254 | 1 | 3 | 2 | Yes | No |
+| Returned Record | −1 | 254 | 1 | 3 | 2 | No | Yes |
+| Ack 4 | 0 | 254 | 0 | 4 | 4 | No | No |
+| Ack 5 | +1 | 255 | 0 | 5 | 5 | No | No |
+
+## Run both checks
+
+Use the [pinned compiler and tools](../../ACCEPTANCE.md#run-the-driver-from-a-checkout) and run from `tools/tolk`
+
+```bash
+node tests/compat/settlement.ts
+```
+
+The [test](../../tests/compat/settlement.ts) runs the subject assertions separately, checks each model and compares every application step in the capture tests
+
+It removes a write to the negative total in a copy of Register and breaks restoration of B in a copy of Desk
+
+The run and offline replay must both return `4` at `/book/N` and `/desk/bN` respectively
+
+A missing return in the evidence gives exit `5`
+
+When Totals actually omits the Ack, the complete trace gives exit `4` at `/totals/actions`
+
+Restoring each contract must recover the original observations
+
+Set `KEEP_ACCOUNTING_RUNS=1` to keep the projects and their original bundles in the printed directory
+
+To keep the traces for inspection, run the driver in each project
+
+```bash
+cd research/accounting/register
+../../../src/cli.ts check --json
+../../../src/cli.ts replay .rattle-tolk/runs/latest/bundle.json --case public-register
+
+cd ../pair
+../../../src/cli.ts check --json
+../../../src/cli.ts replay .rattle-tolk/runs/latest/bundle.json --case public-pair
+```
+
+## What the proof covers
+
+[Register](register/verification/model/specs/Lib.antt) preserves both exact sums after every request from zero
+
+[The pair](pair/verification/model/specs/Lib.antt) starts with a successful Bind
+
+`pair-history` projects the settled slots onto the sequence of committed shifts
+
+A refusal keeps both slots and totals, while Desk consumes the request ID
+
+`completion` counts two remaining deliveries at issue, one after Record and zero after Ack or return
+
+Read `composition=model-proved` only under the [serialized schedule](../../../../spec/tolk.accounting.spec.md#composing-the-pair) with authentic delivery, sufficient funds and no action failures
+
+The [Register adapter](register/verification/src/main.rt) and [pair adapter](pair/verification/src/main.rt) decode the cells, compare addresses and encode the modeled writes and sends
+
+The proof trusts those adapters and the trace checker
+
+`tolkEquivalence=not-proved` applies to both projects
+
+These public cases use their own wire format and provide no results for [the blind evaluation](../../../../spec/tolk.accounting.spec.md#acceptance)
