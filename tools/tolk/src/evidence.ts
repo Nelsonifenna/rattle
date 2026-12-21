@@ -1,7 +1,7 @@
 import { cpSync, existsSync, lstatSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { join, dirname, basename } from 'node:path'
 import { Cell } from '@ton/core'
-import { digest, files, json, save, localModel, readLock } from './proof.ts'
+import { digest, sha, files, json, save, localModel, readLock } from './proof.ts'
 import { ToolError, type Schema } from './types.ts'
 import { parseUnique } from './json.ts'
 import { Ajv2020 } from 'ajv/dist/2020.js'
@@ -105,6 +105,8 @@ export function openBundle(project: string, index: string) {
     try {
         const raw = readFileSync(join(dir, 'report.json'), 'utf8')
         report = parseUnique(raw)
+        const observations = parseUnique(readFileSync(join(dir, 'observations.json'), 'utf8'))
+        if (!Array.isArray(observations) || sha(canonical(observations)) !== report.observations) fail()
         assertions = parseUnique(readFileSync(join(dir, 'assertions.json'), 'utf8'))
     } catch {
         fail()

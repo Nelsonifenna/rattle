@@ -182,8 +182,8 @@ function initialize() {
 
 function compare(build: string, m: Manifest, schema: Schema, file: string, selected?: string) {
     start('compare')
-    const cases = selected ? m.cases.filter((c) => c.id === selected) : m.cases
-    if (!cases.length) usage('Unknown case')
+    const cases = m.cases
+    if (selected && !cases.some((c) => c.id === selected)) usage('Unknown case')
     const hashes = artifacts(build, schema, true)
     if (!run && canonical(hashes) !== canonical(report.code))
         throw new ToolError(5, 'BUNDLE_INTEGRITY', 'Recorded code hashes differ from the build')
@@ -225,7 +225,10 @@ function compare(build: string, m: Manifest, schema: Schema, file: string, selec
             }
         })
     )
-    report.observations = sha(canonical(normalized))
+    const observations = sha(canonical(normalized))
+    if (!run && report.observations !== observations)
+        throw new ToolError(5, 'BUNDLE_INTEGRITY', 'Saved observations differ from the traces')
+    report.observations = observations
     if (run) save(join(dir, 'observations.json'), normalized)
     const plans = cases.map((c, i) => {
         report.case = c.id
@@ -245,6 +248,7 @@ function compare(build: string, m: Manifest, schema: Schema, file: string, selec
     }
     delete report.case
     report.traceCheck = 'matched'
+        if (selected && selected !== c.id) continue
     done()
 }
 
@@ -354,6 +358,7 @@ function main() {
             'code',
             'sources'
         ])
+            'observations',
             report[k] = saved.report[k]
         done()
         compare(build, manifest, schema, saved.model.file, opts.case)

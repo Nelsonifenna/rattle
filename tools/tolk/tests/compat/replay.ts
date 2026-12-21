@@ -2,7 +2,8 @@ import assert from 'node:assert/strict'
 import { cpSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { digest, json, save } from '../../src/proof.ts'
+import { canonical } from '../../src/abi.ts'
+import { digest, sha, json, save } from '../../src/proof.ts'
 import { type Run } from './failures.ts'
 
 export function replayBundleControls(project: string, run: Run, exit: number) {
@@ -47,7 +48,12 @@ export function replayBundleControls(project: string, run: Run, exit: number) {
         restored()
     }
 
-    function inconsistent(label: string, name: string, edit: (text: string) => string) {
+    function inconsistent(
+        label: string,
+        name: string,
+        edit: (text: string) => string,
+        expected = 'BUNDLE_INTEGRITY'
+    ) {
         const path = join(dir, name)
         const prior = readFileSync(path, 'utf8')
         const next = edit(prior)
@@ -59,11 +65,16 @@ export function replayBundleControls(project: string, run: Run, exit: number) {
             { size: readFileSync(path).length, sha256: digest(path) }
         )
         save(index, changed)
-        reject(label)
+        reject(label, expected)
         writeFileSync(path, prior)
         writeFileSync(index, original)
         restored()
     }
+    inconsistent('observationsDigest', 'report.json', (s) =>
+        s.replace(JSON.parse(s).observations, '0'.repeat(64))
+    )
+    inconsistent('observations', 'observations.json', () => '[]')
+    changedTime(project, run, 'single', exit)
     const lock = 'verification/toolchain.lock.json'
     inconsistent('reportIdentity', 'report.json', (s) => {
         const r = JSON.parse(s)
@@ -76,21 +87,46 @@ export function replayBundleControls(project: string, run: Run, exit: number) {
     inconsistent('duplicateDefinition', lock, (s) =>
         s.replace('"definitions": {', '"definitions": {"BUILD.bazel":"",')
     )
-    const name = 'build/traces/test_single_trace.json',
-        file = join(dir, name)
-    const bytes = readFileSync(file),
-        trace = json(file)
-    trace.traces.pop()
-    save(file, trace)
-    const b = json(index)
-    Object.assign(
-        b.inventory.find((x: any) => x.path === name),
-        { size: readFileSync(file).length, sha256: digest(file) }
-    )
-    save(index, b)
-    reject('truncated', 'TRACE_INCOMPLETE')
-    writeFileSync(file, bytes)
-    writeFileSync(index, original)
-    restored()
+    for (const id of ['single', 'relay_bounce']) {
+        const name = `build/traces/test_${id}_trace.json`
+        inconsistent(
+            'truncated-' + id,
+            name,
+            (s) => {
+                const trace = JSON.parse(s)
+                trace.traces.pop()
+                return JSON.stringify(trace)
+            },
+            'TRACE_INCOMPLETE'
+        )
+    }
     return outcomes
+}
+
+export function changedTime(project: string, run: Run, id: string, exit = 0) {
+    const dir = mkdtempSync(join(tmpdir(), 'changed time '))
+    const original = realpathSync(join(project, '.rattle-tolk/runs/latest'))
+    cpSync(original, dir, { recursive: true })
+    const index = join(dir, 'bundle.json')
+    const b = json(index)
+    const rows = json(join(dir, 'observations.json'))
+    rows[0][0].lt = String(BigInt(rows[0][0].lt) + 1n)
+    const report = json(join(dir, 'report.json'))
+    report.observations = sha(canonical(rows))
+    for (const [name, data] of Object.entries({ 'observations.json': rows, 'report.json': report })) {
+        const path = join(dir, name)
+        save(path, data)
+        Object.assign(
+            b.inventory.find((x: any) => x.path === name),
+            {
+                size: readFileSync(path).length,
+                sha256: digest(path)
+            }
+        )
+    }
+    save(index, b)
+    const r = run(project, ['replay', index, '--case', id], 5)
+    assert.equal(r.error.code, 'BUNDLE_INTEGRITY')
+    assert.notEqual(r.traceCheck, 'mismatch')
+    run(project, ['replay', join(original, 'bundle.json'), '--case', id], exit)
 }

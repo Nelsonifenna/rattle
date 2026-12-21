@@ -1,6 +1,6 @@
 import { followup } from './compat/followup.ts'
 import { criteria } from './compat/evidence.ts'
-import { replayBundleControls } from './compat/replay.ts'
+import { changedTime, replayBundleControls } from './compat/replay.ts'
 import { assertReport } from './compat/report.ts'
 import { regenerate } from './compat/regenerate.ts'
 import { failureControls } from './compat/failures.ts'
@@ -125,6 +125,7 @@ try {
         observations: b.observations
     })
     const books = checked(evaa)
+    changedTime(evaa, run, 'positions')
     assert.equal(books.coverage.positions.steps, 2)
     assert.equal(replay(evaa, 'positions').traceCheck, 'matched')
     change(

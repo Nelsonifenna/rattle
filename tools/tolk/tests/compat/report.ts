@@ -22,6 +22,6 @@ export function assertReport(r: any, command: 'check' | 'replay') {
             (a: any) => a.test === 'test single' && a.getter === 'current' && a.expected === '7'
         )
     )
-    assert.equal(r.additionalTests.length, command === 'check' ? 0 : 2)
+    assert.equal(r.additionalTests.length, 0)
     assert.deepEqual(r.uncheckedAmounts, [])
 }
