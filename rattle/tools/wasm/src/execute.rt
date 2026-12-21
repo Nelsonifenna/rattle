@@ -203,7 +203,7 @@ impl Frame {
         ensures {
             elim result [
               | Ok frame ↦ specs.Entered module.now function arguments budget.old budget.new frame
-              | Err fault ↦ specs.Refused module.now function fault
+              | Err fault ↦ specs.Refused module.now function arguments fault
             ]
         }
     {
@@ -299,7 +299,7 @@ impl Frame {
                     ≡ map specs.value-bits self.new.stack ++ [ value ])
                   × (self.new.function ≡ self.old.function) × (self.new.pc ≡ self.old.pc)
                   × (self.new.locals ≡ self.old.locals) × (self.new.labels ≡ self.old.labels)
-              | Err fault ↦ fault ≡ types.InvalidState
+              | Err fault ↦ (fault ≡ types.InvalidState) × specs.Wide self.old.stack
             ]
         }
     {
@@ -318,7 +318,7 @@ impl Frame {
                     ≡ map specs.value-bits self.new.stack ++ [ value ])
                   × (self.new.function ≡ self.old.function) × (self.new.pc ≡ self.old.pc)
                   × (self.new.locals ≡ self.old.locals) × (self.new.labels ≡ self.old.labels)
-              | Err fault ↦ fault ≡ types.InvalidState
+              | Err fault ↦ (fault ≡ types.InvalidState) × (self.old.stack ≡ [])
             ]
         }
     {

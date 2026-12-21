@@ -22,10 +22,11 @@ from RattleWasm.Binary use Signed32, Signed64, Unsigned, Unsigned64
 from Rattle.core.specs.Text.Utf8 use IsUtf8
 from RattleWasm.Module use
     Code, Extern, Index, Vector, function, global, memory, Export as ModelExport,
+    global-type as model-global-type,
     Global as ModelGlobal, Limits as ModelLimits, Module as Model, Segment as ModelSegment
 from RattleWasm.Execution use zeros
 from RattleWasm.Machine use
-    Callee, Config, Exported, Invocation, Run, active, exit, faulted, frame, repeat,
+    Callee, Config, Exported, Invocation, Run, active, exit, faulted, frame, pages, repeat,
     Frame as ModelFrame, Label as ModelLabel, Store as MachineStore
 from RattleWasm.Numeric use BinaryOp, Scalar, UnaryOp, f32, i32, i64
 from RattleWasm.Typing use Context, Expression, GlobalType, Partial, push, results-of, Signature as
@@ -803,6 +804,36 @@ traps (DivideByZero _ _) = true
 traps (MemoryBounds _ _) = true
 traps _ = false
 
+abbrev pub Wide : List execute-Value → Type 0
+Wide stack =
+    (stack ≡ []) ⊎ ((rest : List execute-Value) × (value : ℕ) × (stack ≡ rest ++ [ I64 value ])
+      × (4294967296 ≤ value))
+
+abbrev pub Fits : Scalar → ℕ → Type 0
+Fits i32 x = x < 2 ^ 32
+Fits i64 _ = ⊤
+Fits f32 x = x < 2 ^ 32
+
+abbrev pub Values : List Scalar → List ℕ → Type 0
+Values [] [] = ⊤
+Values (t ∷ ts) (x ∷ xs) = Fits t x × Values ts xs
+Values _ _ = ⊥
+
+abbrev pub Bytes : List ℕ → Type 0
+Bytes [] = ⊤
+Bytes (x ∷ xs) = (x < 256) × Bytes xs
+
+abbrev pub StoreFits : Model → MachineStore → Type 0
+StoreFits m st =
+    Values (map (λ g. g.scalar) (map model-global-type m.globals)) st.globals × Bytes st.memory
+    × ((l : ModelLimits) → m.memory ≡ some l → pages st.memory ≤ l.maximum)
+
+abbrev pub Fitted : Model → List ℕ → List ℕ → MachineStore → Type 0
+Fitted model name arguments st =
+    StoreFits model st × ((l : ModelLimits) → model.memory ≡ some l → l.maximum < 2 ^ 32)
+    × ((i : ℕ) (s : ModelSignature) (c : Code) → Exported model.exports name i → Callee model i s c
+      → Values s.parameters arguments)
+
 abbrev pub Stopped : Model → List ℕ → List ℕ → ℕ → MachineStore → MachineStore → execute-Fault
     → Type 0
 Stopped model name arguments budget st final fault =
@@ -810,11 +841,15 @@ Stopped model name arguments budget st final fault =
       → (C0 : Config) × Start model name arguments st C0 × Run model budget C0 (faulted final))
     × (fault ≡ Budget
       → (C0 C : Config) × Start model name arguments st C0 × Run model budget C0 C)
+    × (fault ≡ InvalidState → Fitted model name arguments st → ⊥)
 
 abbrev pub Typed : Module → Type 0
 Typed runtime = map (λ body. body.ty) runtime.bodies ≡ runtime.functions
 
-abbrev pub Refused : Module → ℕ → execute-Fault → Type 0
-Refused runtime index fault =
-    (fault ≡ InvalidState)
+abbrev pub Refused : Module → ℕ → List execute-Value → execute-Fault → Type 0
+Refused runtime index arguments fault =
+    ((fault ≡ InvalidState)
+      × ((get_elem? runtime.bodies index ≡ none)
+        ⊎ ((body : Body) × (get_elem? runtime.bodies index ≡ some body)
+          × (length body.locals < length arguments))))
     ⊎ ((fault ≡ Budget) × (body : Body) × (get_elem? runtime.bodies index ≡ some body))

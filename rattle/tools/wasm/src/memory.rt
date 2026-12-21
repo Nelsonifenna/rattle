@@ -49,7 +49,12 @@ pub(crate) fn initialize(limits: Limits, segments: &[Segment<'_>]) -> Result<Vec
 }
 
 pub(crate) fn size(bytes: &[u8]) -> Option<u32>
-    ensures { elim result [ | Some n ↦ n ≡ length bytes.now / 65536 | None ↦ ⊤ ] }
+    ensures {
+        elim result [
+          | Some n ↦ n ≡ length bytes.now / 65536
+          | None ↦ 4294967295 < length bytes.now / 65536
+        ]
+    }
 {
     let pages = bytes.len() / PAGE;
     if pages > u32::MAX as usize {
@@ -72,7 +77,8 @@ pub(crate) fn grow(
                   × (length bytes.old / 65536 + delta ≤ limits.maximum)
                   × (bytes.new ≡ bytes.old ++ blank (delta * 65536))
                   × (budget.new + delta ≡ budget.old))
-          | Err fault ↦ (fault ≡ types.InvalidState) ⊎ (fault ≡ types.Budget)
+          | Err fault ↦ ((fault ≡ types.InvalidState) × (4294967295 < length bytes.old / 65536))
+              ⊎ (fault ≡ types.Budget)
         ]
     }
 {

@@ -68,11 +68,12 @@ The claims are the `ensures` clauses in [`src/lib.rt`](src/lib.rt) and [`src/exe
 - **`invoke_with_budget`, `invoke`**: from the instance's store, with the arguments' bits,
   - a result is the model's `Invocation` to that result and the new store, in at most `budget` steps;
   - `Unreachable`, `DivideByZero` or `MemoryBounds` is a model run that faults with the new store, which keeps the writes made before the trap;
-  - `Budget` is a prefix of a model run.
+  - `Budget` is a prefix of a model run;
+  - `InvalidState` never happens if the store fits the model (each global's bits fit its type, memory bytes are below 256 and pages stay within the maximum), the memory's maximum is below 2^32 pages, and the arguments' bits fit the export's parameter types.
 
 For a sequence of calls and host copies, chain each claim's final store to the next one's start.
 
-**Not proved**: that a valid module with enough resources is never refused. A call may still return `InvalidState`, `Results`, `FrameLimit`, `OperandLimit` or `MemoryLimit`, and the contracts say nothing about those. The model also lets `memory.grow` fail at any time, as the specification does.
+**Not proved**: that a valid module with enough resources is never refused. A call may still return `Results`, `FrameLimit`, `OperandLimit` or `MemoryLimit`, and the contracts say nothing about those. The model also lets `memory.grow` fail at any time, as the specification does.
 
 No operation of the library is restricted to experimental builds: the crate has no `unproved` code, axioms or unchecked cases. The command's `main` and the functions that read the file and parse the arguments are `#[unconfined]`, since they do IO, so they promise nothing themselves.
 
