@@ -94,6 +94,8 @@ The original run never reached `relay-bounce`, so replay returns `2` with `CASE_
 
 If a trace is incomplete, inspect the report and raw files in the run directory
 
+If an extra test fails while a required test is missing, `JUNIT_CASE` identifies the missing case and `error.failures` lists the failed tests
+
 The driver writes a replay command only after it has validated the traces
 
 A missing getter assertion stops the run before the first comparison, so replay reports `GETTER_COVERAGE` with zero completed cases

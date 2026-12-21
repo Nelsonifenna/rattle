@@ -50,7 +50,7 @@ import {
     verifyTestScope,
     verifyVerdict
 } from './evidence.ts'
-import { readCase, junitCases } from './trace.ts'
+import { readTrace, junitCases } from './trace.ts'
 import { prepareCase } from './compare.ts'
 import { callOracle, messageFields } from './wire.ts'
 import { ToolError, type Manifest, type Schema } from './types.ts'
@@ -219,10 +219,10 @@ function compare(
     const hashes = artifacts(build, schema, true)
     if (!run && canonical(hashes) !== canonical(report.code))
         throw new ToolError(5, 'BUNDLE_INTEGRITY', 'Recorded code hashes differ from the build')
-    const tests = junitCases(join(build, 'junit'))
+    const tests = junitCases(join(build, 'junit'), cases)
     const traces = cases.map((c) => {
         report.case = c.id
-        return readCase(build, c, m, tests)
+        return readTrace(build, c, m)
     })
     const normalized = traces.map((rows) =>
         rows.map((o) => {
@@ -522,7 +522,7 @@ function main() {
     report.modelProof = opts.dev ? 'unproved' : 'proved'
     if (command === 'prove') return
     start('test')
-    testActon(build, log)
+    testActon(build, log, m.cases)
     report.getterAssertions = readAssertions(dirname(build), m, schema)
     capture(dir, build, schema)
     done()

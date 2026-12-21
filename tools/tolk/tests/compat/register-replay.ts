@@ -106,16 +106,26 @@ export function registerReplay(project: string, run: Run, report: any) {
             }
         )
         restore()
-        editEvidence(
-            dir,
-            junit,
-            (s) =>
-                s
-                    .replaceAll('failures="0"', 'failures="1"')
-                    .replace('</testcase>', '<failure>Expected 1</failure></testcase>'),
-            () => assert.equal(replay(1).error.code, 'ACTON_ASSERTION')
-        )
-        restore()
+        for (const missing of [true, false]) {
+            editEvidence(
+                dir,
+                junit,
+                (s) =>
+                    (missing ? s.replace('test public register', 'test unrelated') : s)
+                        .replaceAll('failures="0"', 'failures="1"')
+                        .replace('</testcase>', '<failure>Expected 1</failure></testcase>'),
+                () => {
+                    const r = replay(missing ? 5 : 1)
+                    assert.equal(r.error.code, missing ? 'JUNIT_CASE' : 'ACTON_ASSERTION')
+                    assert.deepEqual(r.coverage, {})
+                    if (missing) {
+                        assert.equal(r.case, 'public-register')
+                        assert.deepEqual(r.error.failures, ['test unrelated'])
+                    }
+                }
+            )
+            restore()
+        }
         for (const tool of ['acton', 'tolk', 'bazel', 'node'])
             changeReport((r) => (r.versions[tool] = tool === 'node' ? 'v25.0.0' : '9.9.9'))
         changeReport((r) => (r.sources = '0'.repeat(64)))

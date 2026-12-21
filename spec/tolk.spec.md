@@ -563,6 +563,10 @@ Additional tests must pass and the report must state which of them the model cov
 
 Reconcile the reported JUnit totals for each suite and file with the actual test outcomes before classifying a failure
 
+Then require exactly one result per declared test in manifest order, even when Acton exits with an assertion failure
+
+For a missing or repeated result return `5` with `JUNIT_CASE`, the case ID, the number of results found, any failed test names and the Acton status when available
+
 Accept flat Acton suites only, reject nested suites and unsupported outcome attributes with `JUNIT_INVALID`
 
 A skipped or disabled test makes the evidence incomplete even when another test failed, return `5` with `JUNIT_SKIPPED` after reconciling the counts

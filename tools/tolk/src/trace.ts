@@ -35,7 +35,7 @@ function cell(s: string): Cell {
 const integer = (b: Buffer) => BigInt('0x' + b.toString('hex'))
 const hash = (m: Message) => beginCell().store(storeMessage(m)).endCell().hash().toString('hex')
 
-export function junitCases(dir: string) {
+export function junitCases(dir: string, required: readonly Pick<Case, 'id' | 'test'>[] = []) {
     if (!existsSync(dir)) fail('TRACE_MISSING', dir)
     const entities: Record<string, string> = { amp: '&', lt: '<', gt: '>', apos: "'", quot: '"' }
     function decode(name: string) {
@@ -116,6 +116,17 @@ export function junitCases(dir: string) {
         }
         if (doc.testsuites) reconcile(doc.testsuites, total, f)
         if (!total.tests) fail('JUNIT_CASE', 'No test cases in ' + f)
+    }
+    const countsByName = new Map<string, number>()
+    for (const name of names) countsByName.set(name, (countsByName.get(name) ?? 0) + 1)
+    for (const { id, test } of required) {
+        const found = countsByName.get(test) ?? 0
+        if (found !== 1)
+            throw new ToolError(5, 'JUNIT_CASE', 'Expected one JUnit result for ' + test, {
+                case: id,
+                found,
+                failures
+            })
     }
     if (!names.length) fail('JUNIT_CASE', 'No test cases in ' + dir)
     if (skipped.length) fail('JUNIT_SKIPPED', skipped.join(', '))
@@ -266,11 +277,13 @@ function tree(records: Observation[]) {
     }
 }
 
-export function readCase(build: string, item: Case, manifest: Manifest, tests?: string[]): Observation[] {
+export function readCase(build: string, item: Case, manifest: Manifest): Observation[] {
+    junitCases(join(build, 'junit'), [item])
+    return readTrace(build, item, manifest)
+}
+
+export function readTrace(build: string, item: Case, manifest: Manifest): Observation[] {
     try {
-        tests ??= junitCases(join(build, 'junit'))
-        if (tests.filter((name) => name === item.test).length !== 1)
-            fail('JUNIT_CASE', 'Expected one passing case for ' + item.test)
         const dir = join(build, 'traces')
         const cases = readdirSync(dir)
             .filter((f) => f.endsWith('_trace.json'))

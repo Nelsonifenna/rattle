@@ -21,7 +21,7 @@ import { ToolError, type Manifest } from './types.ts'
 function error(code: string, message: string, details: Record<string, unknown> = {}): never {
     throw new ToolError(code === 'ACTON_ARTIFACT' ? 5 : 2, code, message, details)
 }
-function run(args: string[], cwd: string, log?: string): void {
+function run(args: string[], cwd: string, log?: string, required?: Manifest['cases']): void {
     const r = spawnSync(args[0]!, args.slice(1), {
         cwd,
         encoding: 'utf8',
@@ -43,9 +43,11 @@ function run(args: string[], cwd: string, log?: string): void {
             throw new ToolError(1, 'ACTON_SOURCE', r.stderr || 'Contract build failed', details)
         if (args[1] === 'test' && existsSync(join(cwd, 'build/junit'))) {
             try {
-                junitCases(join(cwd, 'build/junit'))
+                junitCases(join(cwd, 'build/junit'), required)
             } catch (e) {
-                if (e instanceof ToolError) throw new ToolError(e.exit, e.code, e.message, details)
+                if (e instanceof ToolError)
+                    throw new ToolError(e.exit, e.code, e.message, { ...e.details, ...details })
+                throw e
             }
         }
     }
@@ -252,7 +254,7 @@ export function buildActon(destination: string, manifest?: Manifest, log?: strin
             if (!existsSync(p)) error('ACTON_ARTIFACT', `Acton did not produce required artifact ${p}`)
     return join(destination, 'build')
 }
-export function testActon(buildDir: string, log?: string): void {
+export function testActon(buildDir: string, log?: string, required?: Manifest['cases']): void {
     const project = resolve(buildDir, '..')
     run(['acton', 'wrapper', '--all'], project, log)
     run(
@@ -276,6 +278,7 @@ export function testActon(buildDir: string, log?: string): void {
             '--no-studio-reporting'
         ],
         project,
-        log
+        log,
+        required
     )
 }

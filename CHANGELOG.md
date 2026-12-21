@@ -8,6 +8,7 @@
 - Bound offline replay to the original manifest, proof status and completed cases
 - Rejected ambiguous traces and incomplete JUnit results, distinguished saved interruptions from live failures and added an [optional digest check](tools/tolk/README.md#replay-a-saved-run) for the bundle index
 - Checked the local proof tools in `doctor`, kept Acton logs and showed which inputs changed on `lock --update`
+- Reported missing required tests even when an extra Acton test fails
 - Added [proof scope and ABI review](tools/tolk/README.md#review-a-schema-change) and checks for incomplete traces, changed proof inputs and inconsistent replay bundles
 - Accelerated [automatic builds](CONTRIBUTING.md#releases) with the latest attested compiler
 - Added the experimental [Tolk driver](tools/tolk/README.md) with checked Counter and Relay models, local Acton trace comparison and offline replay of the first mismatched write

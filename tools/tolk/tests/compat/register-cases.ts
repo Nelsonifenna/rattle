@@ -32,6 +32,21 @@ export function registerCases(source: string, run: Run) {
                 check
             )
 
+        const failing = '\nget fun `test extra`() { expect(1).toEqual(2); }\n'
+        writeFileSync(test, original + failing)
+        assert.equal(run(project, ['test'], 1).error.code, 'ACTON_ASSERTION')
+        writeFileSync(test, original.replace(item.test, 'test renamed register') + failing)
+        const missing = run(project, ['test'], 5)
+        assert.equal(missing.case, item.id)
+        assert.equal(missing.error.code, 'JUNIT_CASE')
+        assert.equal(missing.error.status, 1)
+        assert.deepEqual(missing.error.failures, ['test extra'])
+        assert.deepEqual(missing.coverageOrder, [])
+        assert(!readdirSync(dir(missing)).includes('bundle.json'))
+        assert.equal(missing.replay, undefined)
+        writeFileSync(test, original)
+        assert.deepEqual(run(project, ['test']).coverage[item.id], { steps: 6, transactions: 8 })
+
         const extra = structuredClone(config)
         delete extra.cases[0].roots[0].valueNano
         save(manifest, extra)

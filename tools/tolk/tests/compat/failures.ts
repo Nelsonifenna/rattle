@@ -60,6 +60,19 @@ export function failureControls(pair: string, run: Run) {
         const r = run(pair, ['test'], 1)
         check('assertion', r, 'ACTON_ASSERTION', 'test')
         assert.equal(r.error.status, 1)
+        writeFileSync(
+            test,
+            assertions.replace('test single', 'test renamed') +
+                '\nget fun `test extra`() { expect(1).toEqual(2); }\n'
+        )
+        const missing = run(pair, ['test'], 5)
+        check('missingWithFailure', missing, 'JUNIT_CASE', 'test')
+        assert.equal(missing.case, 'single')
+        assert.equal(missing.error.status, 1)
+        assert.deepEqual(missing.error.failures, ['test extra'])
+        assert.deepEqual(missing.coverage, {})
+        assert.equal(missing.replay, undefined)
+        assert(!existsSync(join(pair, '.rattle-tolk/runs', missing.runId, 'bundle.json')))
     } finally {
         writeFileSync(test, assertions)
     }

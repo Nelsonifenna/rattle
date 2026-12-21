@@ -290,6 +290,22 @@ test('Reconcile every JUnit total before reporting an assertion', () => {
         .replace('failures="0"', 'failures="1"')
         .replace('failures="0"', 'failures="1"')
     assert.throws(() => read(failed), reason('ACTON_ASSERTION'))
+    const required = [{ id: 'public-register', test: 'second' }]
+    assert.throws(() => junitCases(dir, required), reason('ACTON_ASSERTION'))
+    writeFileSync(xml, failed.replace('second', 'other'))
+    assert.throws(() => junitCases(dir, required), {
+        code: 'JUNIT_CASE',
+        exit: 5,
+        details: { case: 'public-register', found: 0, failures: ['first'] }
+    })
+    writeFileSync(xml, failed.replace('first', 'second'))
+    assert.throws(() => junitCases(dir, required), {
+        code: 'JUNIT_CASE',
+        exit: 5,
+        details: { case: 'public-register', found: 2, failures: ['second'] }
+    })
+    writeFileSync(xml, failed.replace('second', 'other').replace('tests="2"', 'tests="3"'))
+    assert.throws(() => junitCases(dir, required), reason('JUNIT_INVALID'))
     const mixed = failed.replace('name="second"/>', 'name="second"><skipped/></testcase>')
     assert.throws(() => read(mixed), { code: 'JUNIT_SKIPPED', exit: 5 })
     assert.deepEqual(read(clean), ['first', 'second'])
