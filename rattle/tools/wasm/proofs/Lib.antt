@@ -8,6 +8,8 @@ pub mod Stack
 pub mod Decoding
 pub mod Arity
 pub mod Unique
+pub mod Ends
+pub mod Preserved
 pub mod Jumping
 pub mod Numbers
 pub mod Running
