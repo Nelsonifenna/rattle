@@ -5,12 +5,13 @@ from RattleGenerated.Prelude use ThisTarget, ⊤
 mod invariants ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use ℕ
 from Rattle.wasm.crate.given use
-    impl-Module-a-read_code-given, impl-Module-a-read_exports-given,
-    impl-Module-a-read_functions-given, impl-Module-a-read_types-given, validate-body-given,
+    impl-Module-a-read_code-given, impl-Module-a-read_data-given, impl-Module-a-read_exports-given,
+    impl-Module-a-read_functions-given, impl-Module-a-read_globals-given,
+    impl-Module-a-read_types-given, validate-body-given,
     validate-declare-given
 from Rattle.wasm.specs use
-    CodeItem, Declared, ExportItem, Kind, LocalGroups, Ops, TypeEntry, fill, ops
-from Rattle.wasm.types use Body, Export, Signature, ValueType
+    CodeItem, DataItem, Declared, ExportItem, GlobalItem, Kind, LocalGroups, Ops, TypeEntry, fill, ops
+from Rattle.wasm.types use Body, Export, Global-Type, Segment, Signature, ValueType
 from RattleOwnership.References use MutValue, RefValue
 from RattleWasm.Binary use Unsigned
 from RattleWasm.Module use Index, Items, Vector
@@ -34,6 +35,20 @@ impl-Module-a-read_functions = record {
   loop-entry = λ now. (middle : List ℕ) × Unsigned 5 now.args.section.old.bytes.now now.entry-end middle
     × (xs : List ℕ) × Items Index now.entry middle xs now.section.old.bytes.now
     × (now.self.old.functions ≡ now.args.self.old.functions ++ xs);
+}
+
+abbrev pub impl-Module-a-read_data {𝓁} : impl-Module-a-read_data-given {𝓁, _}
+impl-Module-a-read_data = record {
+  loop-entry = λ now. (middle : List ℕ) × Unsigned 5 now.args.section.old.bytes.now now.entry-end middle
+    × (xs : List Segment) × Items DataItem now.entry middle xs now.section.old.bytes.now
+    × (now.self.old.data ≡ now.args.self.old.data ++ xs);
+}
+
+abbrev pub impl-Module-a-read_globals {𝓁} : impl-Module-a-read_globals-given {𝓁, _}
+impl-Module-a-read_globals = record {
+  loop-entry = λ now. (middle : List ℕ) × Unsigned 5 now.args.section.old.bytes.now now.entry-end middle
+    × (xs : List Global-Type) × Items GlobalItem now.entry middle xs now.section.old.bytes.now
+    × (now.self.old.globals ≡ now.args.self.old.globals ++ xs);
 }
 
 abbrev pub Started : List ℕ → ℕ → ℕ → List ℕ → List Signature → List Signature → Type 0

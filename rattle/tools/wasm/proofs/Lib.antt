@@ -7,6 +7,10 @@ from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, 
 pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
 from Rattle.wasm.crate.needs use
     impl-Module-a-read_memory-returns-goal, binary-impl-Reader-a-initializer-returns-goal,
+    impl-Module-a-read_globals-loop-entry-init-goal,
+    impl-Module-a-read_globals-loop-entry-preserved-goal,
+    impl-Module-a-read_globals-returns-goal, impl-Module-a-read_data-loop-entry-init-goal,
+    impl-Module-a-read_data-loop-entry-preserved-goal, impl-Module-a-read_data-returns-goal,
     impl-Module-a-read_code-loop-index-init-goal, impl-Module-a-read_code-loop-index-preserved-goal,
     impl-Module-a-read_code-returns-goal,
     binary-impl-Reader-a-op-returns-goal, binary-impl-Reader-a-op-returns-in-Some-goal,
@@ -40,15 +44,19 @@ from RattleWasm.Control use deliver, leave, resolve, restart, restore, top
 from RattleWasm.Execution use plus
 from RattleLanguage.Target use address_space
 from Rattle.wasm.specs use
-    CodeItem, code-item, bounded, unbounded, ExportItem, Kind, MemArg, Targets, TypeEntry, aligned, block-decoded, copy-decoded,
+    CodeItem, DataHead, DataItem, GlobalItem, code-item, data-item, explicit-memory, global-item,
+    memory-zero, bounded, unbounded,
+    ExportItem, Kind, MemArg, Targets, TypeEntry, aligned, block-decoded, copy-decoded,
     declared-locals, empty-block, export-item, fill, fill-decoded, function-target, global-target,
     grow-decoded, i32-constant, i32-decoded, i64-constant, i64-decoded, if-decoded, index-decoded, indexed, kind-i32, kind-i64,
     load, loop-decoded, memory-decoded, memory-exponent, memory-signed, memory-target, memory-type,
     more-groups, more-ops, no-groups, no-ops, ops, plain-decoded, size-decoded, store, type-entry,
     valued-block
-from Rattle.wasm.types use Body, Export, Limits, I32, I64, Instruction, Signature, ValueType
+from Rattle.wasm.types use
+    Body, Export, Global-Type, Limits, Segment, I32, I64, Instruction, Signature, ValueType
 from RattleWasm.Module use Index, done, index, snoc, vector
 from native.List use length, length-take_of_le, take, take-take
+from native.Bool use eqb
 from native.Nat use min-eq_left
 from std.List use List, [], append-nil, append_assoc, map-append, ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
@@ -658,3 +666,80 @@ binary-impl-Reader-a-initializer-returns known =
           let rest = rw way.self-is at ended in
           rw (ty, split, way.if-opcode-eq66.is, way.value-is) (i64-constant (rw rest at decoded))
     ]
+
+pub impl-Module-a-read_globals-loop-entry-init {𝓁} :
+    impl-Module-a-read_globals-loop-entry-init-goal {𝓁}
+impl-Module-a-read_globals-loop-entry-init known =
+    let (count, _, _) = rw known.in_ok-count.is at known.count-count.ensures.value in
+    (_, count, [], done, sym (append-nil _))
+
+pub impl-Module-a-read_globals-loop-entry-preserved {𝓁} :
+    impl-Module-a-read_globals-loop-entry-preserved-goal {𝓁}
+impl-Module-a-read_globals-loop-entry-preserved known =
+    let (middle, count, xs, items, globals) = known.loop-entry.invariant in
+    let (_, ty) = rw known.in_ok-ty.is at known.value_type-ty.ensures.value in
+    let (split, _) = rw known.in_ok-byte.is at known.byte.ensures.value in
+    let kind : Kind known.loop-entry.section.bytes.now known.in_ok-ty.field-0
+        known.borrow-value_type.new.bytes.now =
+      elim ty [ | inl case ↦ rw (case.1, case.0) kind-i32 | inr case ↦ rw (case.1, case.0) kind-i64 ] in
+    let constant = rw known.in_ok-bits.is at known.initializer-bits.ensures.value in
+    let global : Global-Type = record {
+      mutable = known.match-byte.mutable;
+      ty = known.in_ok-ty.field-0;
+      bits = known.in_ok-bits.field-0
+    } in
+    let flag : (known.in_ok-byte.field-0 < 2)
+        × (known.match-byte.mutable ≡ eqb known.in_ok-byte.field-0 1) =
+      elim known.match-byte.branch [
+        | inl way ↦ (rw way.in_0.is omega, rw (way.mutable-is, way.in_0.is) refl)
+        | inr way ↦ (rw way.in_1.is omega, rw (way.mutable-is, way.in_1.is) refl)
+      ] in
+    let item : GlobalItem known.loop-entry.section.bytes.now global
+        known.borrow-initializer.new.bytes.now =
+      rw flag.1 (global-item (rw split at kind) flag.0 constant) in
+    let next : (known.loop-entry.entry + 1) % (address_space known.target) ≡ suc known.loop-entry.entry =
+      grind_qf in
+    (middle, count, xs ++ [ global ], rw next (snoc GlobalItem items item),
+      known.push.ensures.value ∙ ap (λ it. it ++ [ global ]) globals ∙ append_assoc _ xs _)
+
+pub impl-Module-a-read_globals-returns {𝓁} : impl-Module-a-read_globals-returns-goal {𝓁}
+impl-Module-a-read_globals-returns known =
+    let (middle, count, xs, items, globals) = known.loop-entry.invariant in
+    let same : known.loop-entry.entry ≡ known.in_ok-count.field-0 = omega in
+    rw (known.end-section, known.end-self) (xs, vector count (rw same at items), globals)
+
+pub impl-Module-a-read_data-loop-entry-init {𝓁} : impl-Module-a-read_data-loop-entry-init-goal {𝓁}
+impl-Module-a-read_data-loop-entry-init known =
+    let (count, _, _) = rw known.in_ok-count.is at known.count-count.ensures.value in
+    (_, count, [], done, sym (append-nil _))
+
+pub impl-Module-a-read_data-loop-entry-preserved {𝓁} :
+    impl-Module-a-read_data-loop-entry-preserved-goal {𝓁}
+impl-Module-a-read_data-loop-entry-preserved known =
+    let (middle, count, xs, items, segments) = known.loop-entry.invariant in
+    let (step, _) = rw known.in_ok-index.is at known.index.ensures.value in
+    let head : DataHead known.loop-entry.section.bytes.now known.match-index.section.bytes.now =
+      elim known.match-index.branch [
+        | inl way ↦ rw way.section-is (memory-zero (rw way.in_0.is at step))
+        | inr way ↦
+            rw way.section-is (explicit-memory (rw way.in_2.is at step)
+              (rw way.in_ok-memory_index.is at way.memory_index.ensures.value))
+      ] in
+    let constant = rw known.in_ok-initializer.is at known.initializer.ensures.value in
+    let (size, after, length, fits, inner, rest, _) =
+      rw known.in_ok-bytes.is at known.window-bytes.ensures.value in
+    let segment : Segment =
+      record { address = known.address.result; bytes = known.in_ok-bytes.field-0.bytes } in
+    let address : known.address.result ≡ known.in_ok-initializer.field-0 % (2 ^ 32) = grind_qf in
+    let item : DataItem known.loop-entry.section.bytes.now segment known.borrow-window.new.bytes.now =
+      data-item head constant length fits address inner rest in
+    let next : (known.loop-entry.entry + 1) % (address_space known.target) ≡ suc known.loop-entry.entry =
+      grind_qf in
+    (middle, count, xs ++ [ segment ], rw next (snoc DataItem items item),
+      known.push.ensures.value ∙ ap (λ it. it ++ [ segment ]) segments ∙ append_assoc _ xs _)
+
+pub impl-Module-a-read_data-returns {𝓁} : impl-Module-a-read_data-returns-goal {𝓁}
+impl-Module-a-read_data-returns known =
+    let (middle, count, xs, items, segments) = known.loop-entry.invariant in
+    let same : known.loop-entry.entry ≡ known.in_ok-count.field-0 = omega in
+    rw (known.end-section, known.end-self) (xs, vector count (rw same at items), segments)

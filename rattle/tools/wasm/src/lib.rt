@@ -520,8 +520,18 @@ impl<'a> Module<'a> {
         Ok(())
     }
 
-    fn read_globals(&mut self, section: &mut Reader<'a>) -> Result<(), Error> {
-        for _ in 0..section.count(MAX_ENTRIES)? {
+    fn read_globals(&mut self, section: &mut Reader<'a>) -> Result<(), Error>
+        ensures {
+            elim result [
+              | Ok _ ↦ (xs : List types.Global-Type)
+                  × Vector specs.GlobalItem section.old.bytes.now xs section.new.bytes.now
+                  × (self.new.globals ≡ self.old.globals ++ xs)
+              | Err _ ↦ ⊤
+            ]
+        }
+    {
+        let count = section.count(MAX_ENTRIES)?;
+        for entry in 0..count {
             let ty = section.value_type()?;
             let offset = section.offset();
             let mutable = match section.byte()? {
@@ -538,8 +548,18 @@ impl<'a> Module<'a> {
         Ok(())
     }
 
-    fn read_data(&mut self, section: &mut Reader<'a>) -> Result<(), Error> {
-        for _ in 0..section.count(MAX_ENTRIES)? {
+    fn read_data(&mut self, section: &mut Reader<'a>) -> Result<(), Error>
+        ensures {
+            elim result [
+              | Ok _ ↦ (xs : List types.Segment)
+                  × Vector specs.DataItem section.old.bytes.now xs section.new.bytes.now
+                  × (self.new.data ≡ self.old.data ++ xs)
+              | Err _ ↦ ⊤
+            ]
+        }
+    {
+        let count = section.count(MAX_ENTRIES)?;
+        for entry in 0..count {
             let offset = section.offset();
             match section.index()? {
                 0 => {}

@@ -6,13 +6,14 @@ mod specs ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use ℕ, suc, zero, ◌%◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.wasm.types use
     Block, Body, Br, BrIf, Call, Drop, Else, End, Export, F32ConvertI32S, Function, Global,
-    GlobalGet, GlobalSet, I32, I32Add, I32And, I32Clz, I32Const, I32Ctz, I32DivU, I32Eq, I32Eqz,
+    Global-Type, GlobalGet, GlobalSet, I32, I32Add, I32And, I32Clz, I32Const, I32Ctz, I32DivU,
+    I32Eq, I32Eqz,
     I32Extend8S, I32GeU, I32GtU, I32LeU, I32LtS, I32LtU, I32Mul, I32Ne, I32Or, I32ReinterpretF32,
     I32RemU, I32Shl, I32ShrU, I32Sub, I32WrapI64, I32Xor, I64, I64Add, I64And, I64Clz, I64Const,
     I64Ctz, I64DivU, I64Eq, I64Eqz, I64ExtendI32S, I64ExtendI32U, I64GeU, I64GtU, I64LeU, I64LtU,
     I64Mul, I64Ne, I64Or, I64RemU, I64Shl, I64ShrU, I64Sub, I64Xor, If, Instruction, Load, LocalGet,
     Limits, LocalSet, LocalTee, Loop, Memory, MemoryCopy, MemoryFill, MemoryGrow, MemorySize, Op, Return,
-    Select, Signature, Store, Target, Unreachable, ValueType
+    Segment, Select, Signature, Store, Target, Unreachable, ValueType
 from RattleWasm.Binary use Signed32, Signed64, Unsigned, Unsigned64
 from RattleWasm.Module use Vector
 from native.List use drop, length, take
@@ -265,3 +266,28 @@ pub data Constant : ValueType → List ℕ → ℕ → List ℕ → Type 0 where
   i64-constant : {number : ℕ} {bytes rest : List ℕ}
       → Signed64 10 bytes number (11 ∷ rest)
       → Constant I64 (66 ∷ bytes) number rest
+
+pub data GlobalItem : List ℕ → Global-Type → List ℕ → Type 0 where
+  global-item : {flag bits : ℕ} {ty : ValueType} {bytes middle rest : List ℕ}
+      → Kind bytes ty (flag ∷ middle)
+      → flag < 2
+      → Constant ty middle bits rest
+      → GlobalItem bytes (record { mutable = eqb flag 1; ty = ty; bits = bits }) rest
+
+pub data DataHead : List ℕ → List ℕ → Type 0 where
+  memory-zero : {bytes rest : List ℕ} → Unsigned 5 bytes 0 rest → DataHead bytes rest
+  explicit-memory : {bytes middle rest : List ℕ}
+      → Unsigned 5 bytes 2 middle
+      → Unsigned 5 middle 0 rest
+      → DataHead bytes rest
+
+pub data DataItem : List ℕ → Segment → List ℕ → Type 0 where
+  data-item : {number size : ℕ} {bytes middle tail after rest : List ℕ} {segment : Segment}
+      → DataHead bytes middle
+      → Constant I32 middle number tail
+      → Unsigned 5 tail size after
+      → size ≤ length after
+      → segment.address ≡ number % (2 ^ 32)
+      → segment.bytes.now ≡ take size after
+      → rest ≡ drop size after
+      → DataItem bytes segment rest
