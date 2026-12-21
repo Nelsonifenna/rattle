@@ -8,6 +8,7 @@ load("//tests:defs.bzl", "verdict_test")
 rattle_binary(
     name = "rattle_wasm",
     logic = "//tools/wasm:wasm_logic",
+    o3 = True,
     deps = [
         "//library/std",
         "//tools/wasm",

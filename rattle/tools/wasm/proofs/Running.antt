@@ -1035,21 +1035,22 @@ pub execute-impl-Instance-a-invoke_with_budget-run-preserved {𝓁} :
     execute-impl-Instance-a-invoke_with_budget-run-preserved-goal {𝓁}
 execute-impl-Instance-a-invoke_with_budget-run-preserved known =
     let (_, before, running) = known.run.invariant in
-    let bsome : known.checked_sub.result ≡ some known.in_ok-budget.field-0 =
-      grind (known.ok_or-budget.ensures.value, known.in_ok-budget.is) in
-    let spent = rw bsome at known.checked_sub.ensures.value in
-    let csome : known.code.result ≡ some known.in_ok-code.field-0 =
-      grind (known.ok_or-code.ensures.value, known.in_ok-code.is) in
-    let (body, found, code-is) = rw csome at known.code.ensures.value in
-    let isome : known.get.result ≡ some known.in_ok-instruction.field-0 =
-      grind (known.ok_or-instruction.ensures.value, known.in_ok-instruction.is) in
-    let got = rw isome at known.get.ensures.value in
+    let bsome : known.checked_sub-left.result ≡ some known.in-Some-checked_sub.field-0 =
+      known.in-Some-checked_sub.is in
+    let spent = rw bsome at known.checked_sub-left.ensures.value in
+    let osome : known.get-body.result ≡ some known.in-Some-get.field-0 =
+      known.in-Some-get.is in
+    let body = known.in-Some-get.field-0.now in
+    let found = (rw (osome, known.deref-2.ensures.value) at known.get-body.ensures.value).1 in
+    let isome : known.get-instruction.result ≡ some known.in-Some-get-2.field-0 =
+      known.in-Some-get-2.is in
+    let got = (rw (isome, known.deref-3.ensures.value) at known.get-instruction.ensures.value).1 in
     let popped = rw known.in_ok-pop32.is at known.pop32.ensures.value in
     (refl, omega only (spent, before), λ model matched valid well-typed.
       let (C0, C, k, start, run, low, config) = running model matched valid well-typed in
       let at-pc : get_elem? body.code known.run.frame.pc ≡ some
-          known.in_ok-instruction.field-0.now =
-        rw code-is at got.1 in
+          known.in-Some-get-2.field-0.now =
+        got in
       let (r, code-here, tail, ml, Fs, decoded, c-is, moved) = stepped {callers = known.run.callers}
         {globals = known.run.self-globals} {bytes = known.run.self-bytes} matched config found at-pc
             in
@@ -1097,22 +1098,19 @@ pub execute-impl-Instance-a-invoke_with_budget-run-preserved-2 {𝓁} :
     execute-impl-Instance-a-invoke_with_budget-run-preserved-2-goal {𝓁}
 execute-impl-Instance-a-invoke_with_budget-run-preserved-2 known =
     let (_, before, running) = known.run.invariant in
-    let bsome : known.checked_sub.result ≡ some known.in_ok-budget.field-0 =
-      grind (known.ok_or-budget.ensures.value, known.in_ok-budget.is) in
-    let spent = rw bsome at known.checked_sub.ensures.value in
-    let csome : known.code.result ≡ some known.in_ok-code.field-0 =
-      grind (known.ok_or-code.ensures.value, known.in_ok-code.is) in
-    let (body, found, code-is) = rw csome at known.code.ensures.value in
-    let isome : known.get.result ≡ some known.in_ok-instruction.field-0 =
-      grind (known.ok_or-instruction.ensures.value, known.in_ok-instruction.is) in
-    let got = rw code-is at (rw isome at known.get.ensures.value).1 in
-    let jsome : known.jumps.result ≡ some known.in_ok-ok_or.field-0 =
-      grind (known.ok_or.ensures.value, known.in_ok-ok_or.is) in
-    let (body', found', jumps-is) = rw jsome at known.jumps.ensures.value in
-    let gsome : known.get-2.result ≡ some known.in_ok-jump.field-0 =
-      grind (known.ok_or-jump.ensures.value, known.in_ok-jump.is) in
-    let got' = rw jumps-is at (rw gsome at known.get-2.ensures.value).1 in
-    let same : body' ≡ body = some-injective _ _ (sym found' ∙ found) in
+    let bsome : known.checked_sub-left.result ≡ some known.in-Some-checked_sub.field-0 =
+      known.in-Some-checked_sub.is in
+    let spent = rw bsome at known.checked_sub-left.ensures.value in
+    let osome : known.get-body.result ≡ some known.in-Some-get.field-0 =
+      known.in-Some-get.is in
+    let body = known.in-Some-get.field-0.now in
+    let found = (rw (osome, known.deref-2.ensures.value) at known.get-body.ensures.value).1 in
+    let isome : known.get-instruction.result ≡ some known.in-Some-get-2.field-0 =
+      known.in-Some-get-2.is in
+    let got = (rw (isome, known.deref-3.ensures.value) at known.get-instruction.ensures.value).1 in
+    let gsome : known.get-jump.result ≡ some known.in-Some-get-3.field-0 =
+      known.in-Some-get-3.is in
+    let got' = (rw (gsome, known.deref-4.ensures.value) at known.get-jump.ensures.value).1 in
     let fields : (known.not-then.frame-function ≡ known.run.frame.function)
         × (known.not-then.frame-pc ≡ known.run.frame.pc + 1)
         × (known.not-then.frame-locals ≡ known.run.frame.locals)
@@ -1138,13 +1136,13 @@ execute-impl-Instance-a-invoke_with_budget-run-preserved-2 known =
       let got-fm = rw same-body at got in
       let (tail1, decoded, at1) = fetch (code-ops cm) fm.at got-fm in
       let (ctx, jumps) = code-jumps cm in
-      let jumped = jumps known.run.frame.pc known.in_ok-instruction.field-0.now
-        known.in_ok-jump.field-0.now (omega) got-fm (rw (same, same-body) at got') in
+      let jumped = jumps known.run.frame.pc known.in-Some-get-2.field-0.now
+        known.in-Some-get-3.field-0.now (omega) got-fm (rw same-body at got') in
       let (if-body, if-tail, ls, ty-none, entered, left, typed) =
         if-skip (jumped.2 known.in-If.field-0 known.in-If.is) known.in-None-alternate.is in
       let here-is : fm.here ≡ 4 ∷ 64 ∷ if-body =
         rw (← ops-rest at1.1 entered.1) (if-bytes decoded (rw ty-none at known.in-If.is)) in
-      let g = record new { pc = known.in_ok-jump.field-0.now.after } in
+      let g = record new { pc = known.in-Some-get-3.field-0.now.after } in
       let model-stack : reverse (map value-bits known.run.frame.stack)
           ≡ 0 ∷ reverse (map value-bits new.stack) =
         rw (← fields.3, stack-is, known.if-pop32-eq0-in-If.is, map-append value-bits new.stack _)
@@ -1160,23 +1158,20 @@ pub execute-impl-Instance-a-invoke_with_budget-run-preserved-3 {𝓁} :
     execute-impl-Instance-a-invoke_with_budget-run-preserved-3-goal {𝓁}
 execute-impl-Instance-a-invoke_with_budget-run-preserved-3 known =
     let (_, before, running) = known.run.invariant in
-    let bsome : known.checked_sub.result ≡ some known.in_ok-budget.field-0 =
-      grind (known.ok_or-budget.ensures.value, known.in_ok-budget.is) in
-    let spent = rw bsome at known.checked_sub.ensures.value in
-    let csome : known.code.result ≡ some known.in_ok-code.field-0 =
-      grind (known.ok_or-code.ensures.value, known.in_ok-code.is) in
-    let (body, found, code-is) = rw csome at known.code.ensures.value in
-    let isome : known.get.result ≡ some known.in_ok-instruction.field-0 =
-      grind (known.ok_or-instruction.ensures.value, known.in_ok-instruction.is) in
-    let got = rw code-is at (rw isome at known.get.ensures.value).1 in
-    let jsome : known.jumps.result ≡ some known.in_ok-ok_or.field-0 =
-      grind (known.ok_or.ensures.value, known.in_ok-ok_or.is) in
-    let (body', found', jumps-is) = rw jsome at known.jumps.ensures.value in
-    let gsome : known.get-2.result ≡ some known.in_ok-jump.field-0 =
-      grind (known.ok_or-jump.ensures.value, known.in_ok-jump.is) in
-    let got' = rw (jumps-is, some-injective _ _ (sym found' ∙ found)) at
-      (rw gsome at known.get-2.ensures.value).1 in
-    let op = known.in_ok-instruction.field-0.now.op in
+    let bsome : known.checked_sub-left.result ≡ some known.in-Some-checked_sub.field-0 =
+      known.in-Some-checked_sub.is in
+    let spent = rw bsome at known.checked_sub-left.ensures.value in
+    let osome : known.get-body.result ≡ some known.in-Some-get.field-0 =
+      known.in-Some-get.is in
+    let body = known.in-Some-get.field-0.now in
+    let found = (rw (osome, known.deref-2.ensures.value) at known.get-body.ensures.value).1 in
+    let isome : known.get-instruction.result ≡ some known.in-Some-get-2.field-0 =
+      known.in-Some-get-2.is in
+    let got = (rw (isome, known.deref-3.ensures.value) at known.get-instruction.ensures.value).1 in
+    let gsome : known.get-jump.result ≡ some known.in-Some-get-3.field-0 =
+      known.in-Some-get-3.is in
+    let got' = (rw (gsome, known.deref-4.ensures.value) at known.get-jump.ensures.value).1 in
+    let op = known.in-Some-get-2.field-0.now.op in
     let fields : ((d : ℕ) → op ≡ BrIf d → ⊥)
         → (known.not-then.frame-function ≡ known.run.frame.function)
           × (known.not-then.frame-pc ≡ known.run.frame.pc + 1)
@@ -1203,9 +1198,9 @@ execute-impl-Instance-a-invoke_with_budget-run-preserved-3 known =
           let ssome : known.signature-in-Call.result ≡ some known.in_ok-callee.field-0 =
             grind (known.ok_or-callee.ensures.value, known.in_ok-callee.is) in
           let (t, fi, ti) = rw ssome at known.signature-in-Call.ensures.value in
-          let csome2 : known.checked_sub-in-Call.result ≡ some known.in_ok-start.field-0 =
+          let csome2 : known.checked_sub.result ≡ some known.in_ok-start.field-0 =
             grind (known.ok_or-start.ensures.value, known.in_ok-start.is) in
-          let checked = rw csome2 at known.checked_sub-in-Call.ensures.value in
+          let checked = rw csome2 at known.checked_sub.ensures.value in
           let le0 = checked.0 in
           let start-eq = checked.1 in
           let len2 = known.len-in-Call-2.ensures.value in
@@ -1270,23 +1265,20 @@ pub execute-impl-Instance-a-invoke_with_budget-run-preserved-4 {𝓁} :
     execute-impl-Instance-a-invoke_with_budget-run-preserved-4-goal {𝓁}
 execute-impl-Instance-a-invoke_with_budget-run-preserved-4 known =
     let (_, before, running) = known.run.invariant in
-    let bsome : known.checked_sub.result ≡ some known.in_ok-budget.field-0 =
-      grind (known.ok_or-budget.ensures.value, known.in_ok-budget.is) in
-    let spent = rw bsome at known.checked_sub.ensures.value in
-    let csome : known.code.result ≡ some known.in_ok-code.field-0 =
-      grind (known.ok_or-code.ensures.value, known.in_ok-code.is) in
-    let (body, found, code-is) = rw csome at known.code.ensures.value in
-    let isome : known.get.result ≡ some known.in_ok-instruction.field-0 =
-      grind (known.ok_or-instruction.ensures.value, known.in_ok-instruction.is) in
-    let got = rw code-is at (rw isome at known.get.ensures.value).1 in
-    let jsome : known.jumps.result ≡ some known.in_ok-ok_or.field-0 =
-      grind (known.ok_or.ensures.value, known.in_ok-ok_or.is) in
-    let (body', found', jumps-is) = rw jsome at known.jumps.ensures.value in
-    let gsome : known.get-2.result ≡ some known.in_ok-jump.field-0 =
-      grind (known.ok_or-jump.ensures.value, known.in_ok-jump.is) in
-    let got' = rw (jumps-is, some-injective _ _ (sym found' ∙ found)) at
-      (rw gsome at known.get-2.ensures.value).1 in
-    let op = known.in_ok-instruction.field-0.now.op in
+    let bsome : known.checked_sub-left.result ≡ some known.in-Some-checked_sub.field-0 =
+      known.in-Some-checked_sub.is in
+    let spent = rw bsome at known.checked_sub-left.ensures.value in
+    let osome : known.get-body.result ≡ some known.in-Some-get.field-0 =
+      known.in-Some-get.is in
+    let body = known.in-Some-get.field-0.now in
+    let found = (rw (osome, known.deref-2.ensures.value) at known.get-body.ensures.value).1 in
+    let isome : known.get-instruction.result ≡ some known.in-Some-get-2.field-0 =
+      known.in-Some-get-2.is in
+    let got = (rw (isome, known.deref-3.ensures.value) at known.get-instruction.ensures.value).1 in
+    let gsome : known.get-jump.result ≡ some known.in-Some-get-3.field-0 =
+      known.in-Some-get-3.is in
+    let got' = (rw (gsome, known.deref-4.ensures.value) at known.get-jump.ensures.value).1 in
+    let op = known.in-Some-get-2.field-0.now.op in
     let fields : ((d : ℕ) → op ≡ BrIf d → ⊥)
         → (known.not-then.frame-function ≡ known.run.frame.function)
           × (known.not-then.frame-pc ≡ known.run.frame.pc + 1)
@@ -1361,23 +1353,20 @@ pub execute-impl-Instance-a-invoke_with_budget-run-preserved-5 {𝓁} :
     execute-impl-Instance-a-invoke_with_budget-run-preserved-5-goal {𝓁}
 execute-impl-Instance-a-invoke_with_budget-run-preserved-5 known =
     let (_, before, running) = known.run.invariant in
-    let bsome : known.checked_sub.result ≡ some known.in_ok-budget.field-0 =
-      grind (known.ok_or-budget.ensures.value, known.in_ok-budget.is) in
-    let spent = rw bsome at known.checked_sub.ensures.value in
-    let csome : known.code.result ≡ some known.in_ok-code.field-0 =
-      grind (known.ok_or-code.ensures.value, known.in_ok-code.is) in
-    let (body, found, code-is) = rw csome at known.code.ensures.value in
-    let isome : known.get.result ≡ some known.in_ok-instruction.field-0 =
-      grind (known.ok_or-instruction.ensures.value, known.in_ok-instruction.is) in
-    let got = rw code-is at (rw isome at known.get.ensures.value).1 in
-    let jsome : known.jumps.result ≡ some known.in_ok-ok_or.field-0 =
-      grind (known.ok_or.ensures.value, known.in_ok-ok_or.is) in
-    let (body', found', jumps-is) = rw jsome at known.jumps.ensures.value in
-    let gsome : known.get-2.result ≡ some known.in_ok-jump.field-0 =
-      grind (known.ok_or-jump.ensures.value, known.in_ok-jump.is) in
-    let got' = rw (jumps-is, some-injective _ _ (sym found' ∙ found)) at
-      (rw gsome at known.get-2.ensures.value).1 in
-    let op = known.in_ok-instruction.field-0.now.op in
+    let bsome : known.checked_sub-left.result ≡ some known.in-Some-checked_sub.field-0 =
+      known.in-Some-checked_sub.is in
+    let spent = rw bsome at known.checked_sub-left.ensures.value in
+    let osome : known.get-body.result ≡ some known.in-Some-get.field-0 =
+      known.in-Some-get.is in
+    let body = known.in-Some-get.field-0.now in
+    let found = (rw (osome, known.deref-2.ensures.value) at known.get-body.ensures.value).1 in
+    let isome : known.get-instruction.result ≡ some known.in-Some-get-2.field-0 =
+      known.in-Some-get-2.is in
+    let got = (rw (isome, known.deref-3.ensures.value) at known.get-instruction.ensures.value).1 in
+    let gsome : known.get-jump.result ≡ some known.in-Some-get-3.field-0 =
+      known.in-Some-get-3.is in
+    let got' = (rw (gsome, known.deref-4.ensures.value) at known.get-jump.ensures.value).1 in
+    let op = known.in-Some-get-2.field-0.now.op in
     let fields : ((d : ℕ) → op ≡ BrIf d → ⊥)
         → (known.not-then.frame-function ≡ known.run.frame.function)
           × (known.not-then.frame-pc ≡ known.run.frame.pc + 1)
@@ -1448,23 +1437,20 @@ pub execute-impl-Instance-a-invoke_with_budget-run-preserved-6 {𝓁} :
     execute-impl-Instance-a-invoke_with_budget-run-preserved-6-goal {𝓁}
 execute-impl-Instance-a-invoke_with_budget-run-preserved-6 known =
     let (_, before, running) = known.run.invariant in
-    let bsome : known.checked_sub.result ≡ some known.in_ok-budget.field-0 =
-      grind (known.ok_or-budget.ensures.value, known.in_ok-budget.is) in
-    let spent = rw bsome at known.checked_sub.ensures.value in
-    let csome : known.code.result ≡ some known.in_ok-code.field-0 =
-      grind (known.ok_or-code.ensures.value, known.in_ok-code.is) in
-    let (body, found, code-is) = rw csome at known.code.ensures.value in
-    let isome : known.get.result ≡ some known.in_ok-instruction.field-0 =
-      grind (known.ok_or-instruction.ensures.value, known.in_ok-instruction.is) in
-    let got = rw code-is at (rw isome at known.get.ensures.value).1 in
-    let jsome : known.jumps.result ≡ some known.in_ok-ok_or.field-0 =
-      grind (known.ok_or.ensures.value, known.in_ok-ok_or.is) in
-    let (body', found', jumps-is) = rw jsome at known.jumps.ensures.value in
-    let gsome : known.get-2.result ≡ some known.in_ok-jump.field-0 =
-      grind (known.ok_or-jump.ensures.value, known.in_ok-jump.is) in
-    let got' = rw (jumps-is, some-injective _ _ (sym found' ∙ found)) at
-      (rw gsome at known.get-2.ensures.value).1 in
-    let op = known.in_ok-instruction.field-0.now.op in
+    let bsome : known.checked_sub-left.result ≡ some known.in-Some-checked_sub.field-0 =
+      known.in-Some-checked_sub.is in
+    let spent = rw bsome at known.checked_sub-left.ensures.value in
+    let osome : known.get-body.result ≡ some known.in-Some-get.field-0 =
+      known.in-Some-get.is in
+    let body = known.in-Some-get.field-0.now in
+    let found = (rw (osome, known.deref-2.ensures.value) at known.get-body.ensures.value).1 in
+    let isome : known.get-instruction.result ≡ some known.in-Some-get-2.field-0 =
+      known.in-Some-get-2.is in
+    let got = (rw (isome, known.deref-3.ensures.value) at known.get-instruction.ensures.value).1 in
+    let gsome : known.get-jump.result ≡ some known.in-Some-get-3.field-0 =
+      known.in-Some-get-3.is in
+    let got' = (rw (gsome, known.deref-4.ensures.value) at known.get-jump.ensures.value).1 in
+    let op = known.in-Some-get-2.field-0.now.op in
     let fields : ((d : ℕ) → op ≡ BrIf d → ⊥)
         → (known.not-then.frame-function ≡ known.run.frame.function)
           × (known.not-then.frame-pc ≡ known.run.frame.pc + 1)
@@ -1498,7 +1484,7 @@ execute-impl-Instance-a-invoke_with_budget-run-preserved-6 known =
     let grown = rw known.in_ok-previous.is at known.grow-previous.ensures.value in
     let lsome : known.args.self.old.module.now.memory ≡ some known.in_ok-limits.field-0 =
       grind (known.ok_or-limits.ensures.value, known.in_ok-limits.is) in
-    let budget-le : known.borrow-grow-in-MemoryGrow.new ≤ known.in_ok-budget.field-0 =
+    let budget-le : known.borrow-grow-in-MemoryGrow.new ≤ known.in-Some-checked_sub.field-0 =
       elim grown [
         | inl refused ↦ let (_, _, le) = refused in le
         | inr taken ↦ let (_, _, _, spend) = taken in omega only (spend)
@@ -1524,23 +1510,20 @@ pub execute-impl-Instance-a-invoke_with_budget-run-preserved-7 {𝓁} :
     execute-impl-Instance-a-invoke_with_budget-run-preserved-7-goal {𝓁}
 execute-impl-Instance-a-invoke_with_budget-run-preserved-7 known =
     let (_, before, running) = known.run.invariant in
-    let bsome : known.checked_sub.result ≡ some known.in_ok-budget.field-0 =
-      grind (known.ok_or-budget.ensures.value, known.in_ok-budget.is) in
-    let spent = rw bsome at known.checked_sub.ensures.value in
-    let csome : known.code.result ≡ some known.in_ok-code.field-0 =
-      grind (known.ok_or-code.ensures.value, known.in_ok-code.is) in
-    let (body, found, code-is) = rw csome at known.code.ensures.value in
-    let isome : known.get.result ≡ some known.in_ok-instruction.field-0 =
-      grind (known.ok_or-instruction.ensures.value, known.in_ok-instruction.is) in
-    let got = rw code-is at (rw isome at known.get.ensures.value).1 in
-    let jsome : known.jumps.result ≡ some known.in_ok-ok_or.field-0 =
-      grind (known.ok_or.ensures.value, known.in_ok-ok_or.is) in
-    let (body', found', jumps-is) = rw jsome at known.jumps.ensures.value in
-    let gsome : known.get-2.result ≡ some known.in_ok-jump.field-0 =
-      grind (known.ok_or-jump.ensures.value, known.in_ok-jump.is) in
-    let got' = rw (jumps-is, some-injective _ _ (sym found' ∙ found)) at
-      (rw gsome at known.get-2.ensures.value).1 in
-    let op = known.in_ok-instruction.field-0.now.op in
+    let bsome : known.checked_sub-left.result ≡ some known.in-Some-checked_sub.field-0 =
+      known.in-Some-checked_sub.is in
+    let spent = rw bsome at known.checked_sub-left.ensures.value in
+    let osome : known.get-body.result ≡ some known.in-Some-get.field-0 =
+      known.in-Some-get.is in
+    let body = known.in-Some-get.field-0.now in
+    let found = (rw (osome, known.deref-2.ensures.value) at known.get-body.ensures.value).1 in
+    let isome : known.get-instruction.result ≡ some known.in-Some-get-2.field-0 =
+      known.in-Some-get-2.is in
+    let got = (rw (isome, known.deref-3.ensures.value) at known.get-instruction.ensures.value).1 in
+    let gsome : known.get-jump.result ≡ some known.in-Some-get-3.field-0 =
+      known.in-Some-get-3.is in
+    let got' = (rw (gsome, known.deref-4.ensures.value) at known.get-jump.ensures.value).1 in
+    let op = known.in-Some-get-2.field-0.now.op in
     let fields : ((d : ℕ) → op ≡ BrIf d → ⊥)
         → (known.not-then.frame-function ≡ known.run.frame.function)
           × (known.not-then.frame-pc ≡ known.run.frame.pc + 1)
@@ -1597,23 +1580,20 @@ pub execute-impl-Instance-a-invoke_with_budget-run-preserved-8 {𝓁} :
     execute-impl-Instance-a-invoke_with_budget-run-preserved-8-goal {𝓁}
 execute-impl-Instance-a-invoke_with_budget-run-preserved-8 known =
     let (_, before, running) = known.run.invariant in
-    let bsome : known.checked_sub.result ≡ some known.in_ok-budget.field-0 =
-      grind (known.ok_or-budget.ensures.value, known.in_ok-budget.is) in
-    let spent = rw bsome at known.checked_sub.ensures.value in
-    let csome : known.code.result ≡ some known.in_ok-code.field-0 =
-      grind (known.ok_or-code.ensures.value, known.in_ok-code.is) in
-    let (body, found, code-is) = rw csome at known.code.ensures.value in
-    let isome : known.get.result ≡ some known.in_ok-instruction.field-0 =
-      grind (known.ok_or-instruction.ensures.value, known.in_ok-instruction.is) in
-    let got = rw code-is at (rw isome at known.get.ensures.value).1 in
-    let jsome : known.jumps.result ≡ some known.in_ok-ok_or.field-0 =
-      grind (known.ok_or.ensures.value, known.in_ok-ok_or.is) in
-    let (body', found', jumps-is) = rw jsome at known.jumps.ensures.value in
-    let gsome : known.get-2.result ≡ some known.in_ok-jump.field-0 =
-      grind (known.ok_or-jump.ensures.value, known.in_ok-jump.is) in
-    let got' = rw (jumps-is, some-injective _ _ (sym found' ∙ found)) at
-      (rw gsome at known.get-2.ensures.value).1 in
-    let op = known.in_ok-instruction.field-0.now.op in
+    let bsome : known.checked_sub-left.result ≡ some known.in-Some-checked_sub.field-0 =
+      known.in-Some-checked_sub.is in
+    let spent = rw bsome at known.checked_sub-left.ensures.value in
+    let osome : known.get-body.result ≡ some known.in-Some-get.field-0 =
+      known.in-Some-get.is in
+    let body = known.in-Some-get.field-0.now in
+    let found = (rw (osome, known.deref-2.ensures.value) at known.get-body.ensures.value).1 in
+    let isome : known.get-instruction.result ≡ some known.in-Some-get-2.field-0 =
+      known.in-Some-get-2.is in
+    let got = (rw (isome, known.deref-3.ensures.value) at known.get-instruction.ensures.value).1 in
+    let gsome : known.get-jump.result ≡ some known.in-Some-get-3.field-0 =
+      known.in-Some-get-3.is in
+    let got' = (rw (gsome, known.deref-4.ensures.value) at known.get-jump.ensures.value).1 in
+    let op = known.in-Some-get-2.field-0.now.op in
     let fields : ((d : ℕ) → op ≡ BrIf d → ⊥)
         → (known.not-then.frame-function ≡ known.run.frame.function)
           × (known.not-then.frame-pc ≡ known.run.frame.pc + 1)
@@ -1669,23 +1649,20 @@ pub execute-impl-Instance-a-invoke_with_budget-run-preserved-9 {𝓁} :
     execute-impl-Instance-a-invoke_with_budget-run-preserved-9-goal {𝓁}
 execute-impl-Instance-a-invoke_with_budget-run-preserved-9 known =
     let (_, before, running) = known.run.invariant in
-    let bsome : known.checked_sub.result ≡ some known.in_ok-budget.field-0 =
-      grind (known.ok_or-budget.ensures.value, known.in_ok-budget.is) in
-    let spent = rw bsome at known.checked_sub.ensures.value in
-    let csome : known.code.result ≡ some known.in_ok-code.field-0 =
-      grind (known.ok_or-code.ensures.value, known.in_ok-code.is) in
-    let (body, found, code-is) = rw csome at known.code.ensures.value in
-    let isome : known.get.result ≡ some known.in_ok-instruction.field-0 =
-      grind (known.ok_or-instruction.ensures.value, known.in_ok-instruction.is) in
-    let got = rw code-is at (rw isome at known.get.ensures.value).1 in
-    let jsome : known.jumps.result ≡ some known.in_ok-ok_or.field-0 =
-      grind (known.ok_or.ensures.value, known.in_ok-ok_or.is) in
-    let (body', found', jumps-is) = rw jsome at known.jumps.ensures.value in
-    let gsome : known.get-2.result ≡ some known.in_ok-jump.field-0 =
-      grind (known.ok_or-jump.ensures.value, known.in_ok-jump.is) in
-    let got' = rw (jumps-is, some-injective _ _ (sym found' ∙ found)) at
-      (rw gsome at known.get-2.ensures.value).1 in
-    let op = known.in_ok-instruction.field-0.now.op in
+    let bsome : known.checked_sub-left.result ≡ some known.in-Some-checked_sub.field-0 =
+      known.in-Some-checked_sub.is in
+    let spent = rw bsome at known.checked_sub-left.ensures.value in
+    let osome : known.get-body.result ≡ some known.in-Some-get.field-0 =
+      known.in-Some-get.is in
+    let body = known.in-Some-get.field-0.now in
+    let found = (rw (osome, known.deref-2.ensures.value) at known.get-body.ensures.value).1 in
+    let isome : known.get-instruction.result ≡ some known.in-Some-get-2.field-0 =
+      known.in-Some-get-2.is in
+    let got = (rw (isome, known.deref-3.ensures.value) at known.get-instruction.ensures.value).1 in
+    let gsome : known.get-jump.result ≡ some known.in-Some-get-3.field-0 =
+      known.in-Some-get-3.is in
+    let got' = (rw (gsome, known.deref-4.ensures.value) at known.get-jump.ensures.value).1 in
+    let op = known.in-Some-get-2.field-0.now.op in
     let fields : ((d : ℕ) → op ≡ BrIf d → ⊥)
         → (known.not-then.frame-function ≡ known.run.frame.function)
           × (known.not-then.frame-pc ≡ known.run.frame.pc + 1)
@@ -1730,23 +1707,20 @@ pub execute-impl-Instance-a-invoke_with_budget-run-preserved-10 {𝓁} :
     execute-impl-Instance-a-invoke_with_budget-run-preserved-10-goal {𝓁}
 execute-impl-Instance-a-invoke_with_budget-run-preserved-10 known =
     let (_, before, running) = known.run.invariant in
-    let bsome : known.checked_sub.result ≡ some known.in_ok-budget.field-0 =
-      grind (known.ok_or-budget.ensures.value, known.in_ok-budget.is) in
-    let spent = rw bsome at known.checked_sub.ensures.value in
-    let csome : known.code.result ≡ some known.in_ok-code.field-0 =
-      grind (known.ok_or-code.ensures.value, known.in_ok-code.is) in
-    let (body, found, code-is) = rw csome at known.code.ensures.value in
-    let isome : known.get.result ≡ some known.in_ok-instruction.field-0 =
-      grind (known.ok_or-instruction.ensures.value, known.in_ok-instruction.is) in
-    let got = rw code-is at (rw isome at known.get.ensures.value).1 in
-    let jsome : known.jumps.result ≡ some known.in_ok-ok_or.field-0 =
-      grind (known.ok_or.ensures.value, known.in_ok-ok_or.is) in
-    let (body', found', jumps-is) = rw jsome at known.jumps.ensures.value in
-    let gsome : known.get-2.result ≡ some known.in_ok-jump.field-0 =
-      grind (known.ok_or-jump.ensures.value, known.in_ok-jump.is) in
-    let got' = rw (jumps-is, some-injective _ _ (sym found' ∙ found)) at
-      (rw gsome at known.get-2.ensures.value).1 in
-    let op = known.in_ok-instruction.field-0.now.op in
+    let bsome : known.checked_sub-left.result ≡ some known.in-Some-checked_sub.field-0 =
+      known.in-Some-checked_sub.is in
+    let spent = rw bsome at known.checked_sub-left.ensures.value in
+    let osome : known.get-body.result ≡ some known.in-Some-get.field-0 =
+      known.in-Some-get.is in
+    let body = known.in-Some-get.field-0.now in
+    let found = (rw (osome, known.deref-2.ensures.value) at known.get-body.ensures.value).1 in
+    let isome : known.get-instruction.result ≡ some known.in-Some-get-2.field-0 =
+      known.in-Some-get-2.is in
+    let got = (rw (isome, known.deref-3.ensures.value) at known.get-instruction.ensures.value).1 in
+    let gsome : known.get-jump.result ≡ some known.in-Some-get-3.field-0 =
+      known.in-Some-get-3.is in
+    let got' = (rw (gsome, known.deref-4.ensures.value) at known.get-jump.ensures.value).1 in
+    let op = known.in-Some-get-2.field-0.now.op in
     let fields : ((d : ℕ) → op ≡ BrIf d → ⊥)
         → (known.not-then.frame-function ≡ known.run.frame.function)
           × (known.not-then.frame-pc ≡ known.run.frame.pc + 1)
@@ -1840,7 +1814,7 @@ execute-impl-Instance-a-invoke_with_budget-run-preserved-10 known =
               let n = known.not-then in
           let g = known.borrow-branch.new in
           let taken = known.branch.ensures.taken (grind (known.ok_or-2.ensures.value,
-              known.in_ok-ok_or-10.is)) in
+              known.in_ok-ok_or-9.is)) in
           let (fn1, loc1) = known.branch.ensures.frame in
           elim known.after-match-op-11.branch [
             | inl br ↦
@@ -1927,23 +1901,20 @@ pub execute-impl-Instance-a-invoke_with_budget-run-preserved-11 {𝓁} :
     execute-impl-Instance-a-invoke_with_budget-run-preserved-11-goal {𝓁}
 execute-impl-Instance-a-invoke_with_budget-run-preserved-11 known =
     let (_, before, running) = known.run.invariant in
-    let bsome : known.checked_sub.result ≡ some known.in_ok-budget.field-0 =
-      grind (known.ok_or-budget.ensures.value, known.in_ok-budget.is) in
-    let spent = rw bsome at known.checked_sub.ensures.value in
-    let csome : known.code.result ≡ some known.in_ok-code.field-0 =
-      grind (known.ok_or-code.ensures.value, known.in_ok-code.is) in
-    let (body, found, code-is) = rw csome at known.code.ensures.value in
-    let isome : known.get.result ≡ some known.in_ok-instruction.field-0 =
-      grind (known.ok_or-instruction.ensures.value, known.in_ok-instruction.is) in
-    let got = rw code-is at (rw isome at known.get.ensures.value).1 in
-    let jsome : known.jumps.result ≡ some known.in_ok-ok_or.field-0 =
-      grind (known.ok_or.ensures.value, known.in_ok-ok_or.is) in
-    let (body', found', jumps-is) = rw jsome at known.jumps.ensures.value in
-    let gsome : known.get-2.result ≡ some known.in_ok-jump.field-0 =
-      grind (known.ok_or-jump.ensures.value, known.in_ok-jump.is) in
-    let got' = rw (jumps-is, some-injective _ _ (sym found' ∙ found)) at
-      (rw gsome at known.get-2.ensures.value).1 in
-    let op = known.in_ok-instruction.field-0.now.op in
+    let bsome : known.checked_sub-left.result ≡ some known.in-Some-checked_sub.field-0 =
+      known.in-Some-checked_sub.is in
+    let spent = rw bsome at known.checked_sub-left.ensures.value in
+    let osome : known.get-body.result ≡ some known.in-Some-get.field-0 =
+      known.in-Some-get.is in
+    let body = known.in-Some-get.field-0.now in
+    let found = (rw (osome, known.deref-2.ensures.value) at known.get-body.ensures.value).1 in
+    let isome : known.get-instruction.result ≡ some known.in-Some-get-2.field-0 =
+      known.in-Some-get-2.is in
+    let got = (rw (isome, known.deref-3.ensures.value) at known.get-instruction.ensures.value).1 in
+    let gsome : known.get-jump.result ≡ some known.in-Some-get-3.field-0 =
+      known.in-Some-get-3.is in
+    let got' = (rw (gsome, known.deref-4.ensures.value) at known.get-jump.ensures.value).1 in
+    let op = known.in-Some-get-2.field-0.now.op in
     let fields : ((d : ℕ) → op ≡ BrIf d → ⊥)
         → (known.not-then.frame-function ≡ known.run.frame.function)
           × (known.not-then.frame-pc ≡ known.run.frame.pc + 1)
@@ -2290,23 +2261,20 @@ pub execute-impl-Instance-a-invoke_with_budget-run-preserved-12 {𝓁} :
     execute-impl-Instance-a-invoke_with_budget-run-preserved-12-goal {𝓁}
 execute-impl-Instance-a-invoke_with_budget-run-preserved-12 known =
     let (_, before, running) = known.run.invariant in
-    let bsome : known.checked_sub.result ≡ some known.in_ok-budget.field-0 =
-      grind (known.ok_or-budget.ensures.value, known.in_ok-budget.is) in
-    let spent = rw bsome at known.checked_sub.ensures.value in
-    let csome : known.code.result ≡ some known.in_ok-code.field-0 =
-      grind (known.ok_or-code.ensures.value, known.in_ok-code.is) in
-    let (body, found, code-is) = rw csome at known.code.ensures.value in
-    let isome : known.get.result ≡ some known.in_ok-instruction.field-0 =
-      grind (known.ok_or-instruction.ensures.value, known.in_ok-instruction.is) in
-    let got = rw code-is at (rw isome at known.get.ensures.value).1 in
-    let jsome : known.jumps.result ≡ some known.in_ok-ok_or.field-0 =
-      grind (known.ok_or.ensures.value, known.in_ok-ok_or.is) in
-    let (body', found', jumps-is) = rw jsome at known.jumps.ensures.value in
-    let gsome : known.get-2.result ≡ some known.in_ok-jump.field-0 =
-      grind (known.ok_or-jump.ensures.value, known.in_ok-jump.is) in
-    let got' = rw (jumps-is, some-injective _ _ (sym found' ∙ found)) at
-      (rw gsome at known.get-2.ensures.value).1 in
-    let op = known.in_ok-instruction.field-0.now.op in
+    let bsome : known.checked_sub-left.result ≡ some known.in-Some-checked_sub.field-0 =
+      known.in-Some-checked_sub.is in
+    let spent = rw bsome at known.checked_sub-left.ensures.value in
+    let osome : known.get-body.result ≡ some known.in-Some-get.field-0 =
+      known.in-Some-get.is in
+    let body = known.in-Some-get.field-0.now in
+    let found = (rw (osome, known.deref-2.ensures.value) at known.get-body.ensures.value).1 in
+    let isome : known.get-instruction.result ≡ some known.in-Some-get-2.field-0 =
+      known.in-Some-get-2.is in
+    let got = (rw (isome, known.deref-3.ensures.value) at known.get-instruction.ensures.value).1 in
+    let gsome : known.get-jump.result ≡ some known.in-Some-get-3.field-0 =
+      known.in-Some-get-3.is in
+    let got' = (rw (gsome, known.deref-4.ensures.value) at known.get-jump.ensures.value).1 in
+    let op = known.in-Some-get-2.field-0.now.op in
     let fields : ((d : ℕ) → op ≡ BrIf d → ⊥)
         → (known.not-then.frame-function ≡ known.run.frame.function)
           × (known.not-then.frame-pc ≡ known.run.frame.pc + 1)
@@ -2328,7 +2296,7 @@ execute-impl-Instance-a-invoke_with_budget-run-preserved-12 known =
           let g : execute-Frame = record { function = a.frame-function; pc = a.frame-pc;
             locals = a.frame-locals; stack = a.frame-stack; labels = a.frame-labels } in
           let ty = way.in-Block.field-0 in
-          let jump = known.in_ok-jump.field-0.now in
+          let jump = known.in-Some-get-3.field-0.now in
           let label-is : a.frame-labels ≡ known.run.frame.labels
               ++ [ Exit (length known.run.frame.stack) jump.after way.is_some.result ] =
             rw (way.frame-labels-is, way.push.ensures.value, lab0, way.len-in-Block.ensures.value,
@@ -2351,7 +2319,7 @@ execute-impl-Instance-a-invoke_with_budget-run-preserved-12 known =
                 let got-fm = rw same-body at got in
                 let (tail1, decoded, at1) = fetch (code-ops cm) fm.at got-fm in
                 let (ctx, jumps) = code-jumps cm in
-                let bf = (jumps known.run.frame.pc known.in_ok-instruction.field-0.now jump (omega)
+                let bf = (jumps known.run.frame.pc known.in-Some-get-2.field-0.now jump (omega)
                     got-fm
                   (rw same-body at got')).0 ty way.in-Block.is in
                 let here-is : fm.here ≡ 2 ∷ block-type (block-scalar ty) ∷ bf.body =
@@ -2377,7 +2345,7 @@ execute-impl-Instance-a-invoke_with_budget-run-preserved-12 known =
           let g : execute-Frame = record { function = a.frame-function; pc = a.frame-pc;
             locals = a.frame-locals; stack = a.frame-stack; labels = a.frame-labels } in
           let ty = way.in-Loop.field-0 in
-          let jump = known.in_ok-jump.field-0.now in
+          let jump = known.in-Some-get-3.field-0.now in
           let label-is : a.frame-labels ≡ known.run.frame.labels
               ++ [ Repeat (length known.run.frame.stack) (known.run.frame.pc + 1) ] =
             rw (way.frame-labels-is, way.push-in-Loop.ensures.value, lab0,
@@ -2398,7 +2366,7 @@ execute-impl-Instance-a-invoke_with_budget-run-preserved-12 known =
                 let got-fm = rw same-body at got in
                 let (tail1, decoded, at1) = fetch (code-ops cm) fm.at got-fm in
                 let (ctx, jumps) = code-jumps cm in
-                let lf = (jumps known.run.frame.pc known.in_ok-instruction.field-0.now jump (omega)
+                let lf = (jumps known.run.frame.pc known.in-Some-get-2.field-0.now jump (omega)
                     got-fm
                   (rw same-body at got')).1 ty way.in-Loop.is in
                 let here-is : fm.here ≡ 3 ∷ block-type (block-scalar ty) ∷ lf.body =
@@ -2424,7 +2392,7 @@ execute-impl-Instance-a-invoke_with_budget-run-preserved-12 known =
           let g : execute-Frame = record { function = a.frame-function; pc = a.frame-pc;
             locals = a.frame-locals; stack = a.frame-stack; labels = a.frame-labels } in
           let ty = way.in-If.field-0 in
-          let jump = known.in_ok-jump.field-0.now in
+          let jump = known.in-Some-get-3.field-0.now in
           let p = way.borrow-pop32-in-If.new in
           let v = way.in_ok-pop32-2.field-0 in
           let (stp, fnp, pcp, locp, labp) = rw way.in_ok-pop32-2.is at way.pop32-in-If.ensures.value
@@ -2456,7 +2424,7 @@ execute-impl-Instance-a-invoke_with_budget-run-preserved-12 known =
                 let got-fm = rw same-body at got in
                 let (tail1, decoded, at1) = fetch (code-ops cm) fm.at got-fm in
                 let (ctx, jumps) = code-jumps cm in
-                let fact = (jumps known.run.frame.pc known.in_ok-instruction.field-0.now jump
+                let fact = (jumps known.run.frame.pc known.in-Some-get-2.field-0.now jump
                     (omega) got-fm
                   (rw same-body at got')).2 ty way.in-If.is in
                 let opener : fm.here ≡ 4 ∷ block-type (block-scalar ty) ∷ tail1 =
@@ -2572,9 +2540,9 @@ execute-impl-Instance-a-invoke_with_budget-run-preserved-12 known =
           let a = known.after-match-op-2 in
           let g : execute-Frame = record { function = a.frame-function; pc = a.frame-pc;
             locals = a.frame-locals; stack = a.frame-stack; labels = a.frame-labels } in
-          let x = way.in_ok-ok_or-2.field-0 in
+          let x = way.in_ok-ok_or.field-0 in
           let xsome : way.pop.result ≡ some x =
-            grind (way.ok_or-then-not-is_empty.ensures.value, way.in_ok-ok_or-2.is) in
+            grind (way.ok_or.ensures.value, way.in_ok-ok_or.is) in
           let popped : known.run.frame.labels ≡ way.borrow-pop-then-not-is_empty.new ++ [ x ] =
             rw lab0 at (popped-last _ (rw xsome at way.pop.ensures.last) way.pop.ensures.rest) in
           let stack-is : reverse (map value-bits g.stack) ≡ reverse (map value-bits
@@ -2615,14 +2583,14 @@ execute-impl-Instance-a-invoke_with_budget-run-preserved-12 known =
           let a = known.after-match-op-2 in
           let g : execute-Frame = record { function = a.frame-function; pc = a.frame-pc;
             locals = a.frame-locals; stack = a.frame-stack; labels = a.frame-labels } in
-          let vsome : way.pop-in-Drop.result ≡ some way.in_ok-ok_or-3.field-0 =
-            grind (way.ok_or-in-Drop.ensures.value, way.in_ok-ok_or-3.is) in
+          let vsome : way.pop-in-Drop.result ≡ some way.in_ok-ok_or-2.field-0 =
+            grind (way.ok_or-in-Drop.ensures.value, way.in_ok-ok_or-2.is) in
           let popped : known.run.frame.stack ≡ way.borrow-pop-in-Drop.new ++ [
-              way.in_ok-ok_or-3.field-0 ] =
+              way.in_ok-ok_or-2.field-0 ] =
             rw st0 at (popped-last _ (rw vsome at way.pop-in-Drop.ensures.last)
               way.pop-in-Drop.ensures.rest) in
           let stack-is : reverse (map value-bits known.run.frame.stack)
-              ≡ value-bits way.in_ok-ok_or-3.field-0 ∷ reverse (map value-bits g.stack) =
+              ≡ value-bits way.in_ok-ok_or-2.field-0 ∷ reverse (map value-bits g.stack) =
             rw (popped, way.frame-stack-is, map-append value-bits way.borrow-pop-in-Drop.new _)
               (reverse-append (map value-bits way.borrow-pop-in-Drop.new) [ _ ]) in
           (refl, omega only (spent.0, spent.1, before), λ model matched valid wt.
@@ -2703,12 +2671,12 @@ execute-impl-Instance-a-invoke_with_budget-run-preserved-12 known =
             rw (way.frame-stack-is, st1, st0, map-append value-bits known.run.frame.stack _)
               (reverse-append (map value-bits known.run.frame.stack)
                 [ value-bits (way.in_ok-value.field-0.now) ]) in
-          let vsome : way.get-in-LocalGet.result ≡ some way.in_ok-value.field-0 =
+          let vsome : way.get.result ≡ some way.in_ok-value.field-0 =
             grind (way.ok_or-value.ensures.value, way.in_ok-value.is) in
           let at-local : get_elem? known.run.frame.locals way.in-LocalGet.field-0
               ≡ some way.in_ok-value.field-0.now =
             rw loc0 at (rw (vsome, way.deref-in-LocalGet.ensures.value) at
-              way.get-in-LocalGet.ensures.value).1 in
+              way.get.ensures.value).1 in
           (refl, omega only (spent.0, spent.1, before), λ model matched valid wt.
             continue-plain {g = g} {callers = known.run.callers} {globals' = a.self-globals}
                 {bytes' = known.run.self-bytes} matched
@@ -2737,8 +2705,8 @@ execute-impl-Instance-a-invoke_with_budget-run-preserved-12 known =
               value-bits p) =
             rw (popped, map-append value-bits p [ v ]) (reverse-append (map value-bits p) [
                 value-bits v ]) in
-          let msome : way.get_mut.result ≡ some way.in_ok-ok_or-4.field-0 = grind
-              (way.ok_or-in-LocalSet.ensures.value, way.in_ok-ok_or-4.is) in
+          let msome : way.get_mut.result ≡ some way.in_ok-ok_or-3.field-0 = grind
+              (way.ok_or-in-LocalSet.ensures.value, way.in_ok-ok_or-3.is) in
           let gotm = rw msome at way.get_mut.ensures.value in
           let set-is : way.borrow-deref_mut.new ≡ set known.run.frame.locals i v =
             rw (way.deref_mut.ensures.after, way.deref_mut.ensures.before, way.end-value, loc0) at
@@ -2777,8 +2745,8 @@ execute-impl-Instance-a-invoke_with_budget-run-preserved-12 known =
               value-bits p) =
             rw (popped, map-append value-bits p [ v ]) (reverse-append (map value-bits p) [
                 value-bits v ]) in
-          let msome : way.get_mut-in-LocalTee.result ≡ some way.in_ok-ok_or-5.field-0 = grind
-              (way.ok_or-in-LocalTee.ensures.value, way.in_ok-ok_or-5.is) in
+          let msome : way.get_mut-in-LocalTee.result ≡ some way.in_ok-ok_or-4.field-0 = grind
+              (way.ok_or-in-LocalTee.ensures.value, way.in_ok-ok_or-4.is) in
           let gotm = rw msome at way.get_mut-in-LocalTee.ensures.value in
           let set-is : way.borrow-deref_mut-in-LocalTee.new ≡ set known.run.frame.locals i v =
             rw (way.deref_mut-in-LocalTee.ensures.after, way.deref_mut-in-LocalTee.ensures.before,
@@ -2812,14 +2780,14 @@ execute-impl-Instance-a-invoke_with_budget-run-preserved-12 known =
           let (st1, fn1, pc1, loc1, lab1) = rw way.in_ok-push-4.is at
               way.push-in-GlobalGet.ensures.value in
           let stack-is : reverse (map value-bits g.stack)
-              ≡ value-bits (way.in_ok-ok_or-6.field-0.now) ∷ reverse (map value-bits
+              ≡ value-bits (way.in_ok-ok_or-5.field-0.now) ∷ reverse (map value-bits
                   known.run.frame.stack) =
             rw (way.frame-stack-is, st1, st0, map-append value-bits known.run.frame.stack _)
               (reverse-append (map value-bits known.run.frame.stack) [ _ ]) in
-          let vsome : way.get-in-GlobalGet.result ≡ some way.in_ok-ok_or-6.field-0 =
-            grind (way.ok_or-in-GlobalGet.ensures.value, way.in_ok-ok_or-6.is) in
+          let vsome : way.get-in-GlobalGet.result ≡ some way.in_ok-ok_or-5.field-0 =
+            grind (way.ok_or-in-GlobalGet.ensures.value, way.in_ok-ok_or-5.is) in
           let at-global : get_elem? known.run.self-globals way.in-GlobalGet.field-0
-              ≡ some way.in_ok-ok_or-6.field-0.now =
+              ≡ some way.in_ok-ok_or-5.field-0.now =
             (rw (vsome, way.deref-in-GlobalGet.ensures.value) at
               way.get-in-GlobalGet.ensures.value).1 in
           (refl, omega only (spent.0, spent.1, before), λ model matched valid wt.
@@ -2839,10 +2807,10 @@ execute-impl-Instance-a-invoke_with_budget-run-preserved-12 known =
           let g : execute-Frame = record { function = a.frame-function; pc = a.frame-pc;
             locals = a.frame-locals; stack = a.frame-stack; labels = a.frame-labels } in
           let i = way.in-GlobalSet.field-0 in
-          let v = way.in_ok-ok_or-7.field-0 in
+          let v = way.in_ok-ok_or-6.field-0 in
           let p = way.borrow-pop-in-GlobalSet.new in
           let vsome : way.pop-in-GlobalSet.result ≡ some v =
-            grind (way.ok_or-ok_or.ensures.value, way.in_ok-ok_or-7.is) in
+            grind (way.ok_or-ok_or.ensures.value, way.in_ok-ok_or-6.is) in
           let popped : known.run.frame.stack ≡ p ++ [ v ] =
             rw st0 at (popped-last _ (rw vsome at way.pop-in-GlobalSet.ensures.last)
               way.pop-in-GlobalSet.ensures.rest) in
@@ -2850,8 +2818,8 @@ execute-impl-Instance-a-invoke_with_budget-run-preserved-12 known =
               value-bits p) =
             rw (popped, map-append value-bits p [ v ]) (reverse-append (map value-bits p) [
                 value-bits v ]) in
-          let msome : way.get_mut-in-GlobalSet.result ≡ some way.in_ok-ok_or-8.field-0 =
-            grind (way.ok_or-in-GlobalSet.ensures.value, way.in_ok-ok_or-8.is) in
+          let msome : way.get_mut-in-GlobalSet.result ≡ some way.in_ok-ok_or-7.field-0 =
+            grind (way.ok_or-in-GlobalSet.ensures.value, way.in_ok-ok_or-7.is) in
           let gotm = rw msome at way.get_mut-in-GlobalSet.ensures.value in
           let set-is : way.borrow-deref_mut-in-GlobalSet.new ≡ set known.run.self-globals i v =
             rw (way.deref_mut-in-GlobalSet.ensures.after, way.deref_mut-in-GlobalSet.ensures.before,
@@ -2882,13 +2850,13 @@ execute-impl-Instance-a-invoke_with_budget-run-preserved-12 known =
           let (st1, fn1, pc1, loc1, lab1) = rw way.in_ok-push-6.is at
               way.push-in-MemorySize.ensures.value in
           let stack-is : reverse (map value-bits g.stack)
-              ≡ value-bits (I32 way.in_ok-ok_or-9.field-0) ∷ reverse (map value-bits
+              ≡ value-bits (I32 way.in_ok-ok_or-8.field-0) ∷ reverse (map value-bits
                   known.run.frame.stack) =
             rw (way.frame-stack-is, st1, st0, map-append value-bits known.run.frame.stack _)
               (reverse-append (map value-bits known.run.frame.stack) [ _ ]) in
-          let psome : way.size.result ≡ some way.in_ok-ok_or-9.field-0 =
-            grind (way.ok_or-in-MemorySize.ensures.value, way.in_ok-ok_or-9.is) in
-          let pages-is : way.in_ok-ok_or-9.field-0 ≡ pages known.run.self-bytes =
+          let psome : way.size.result ≡ some way.in_ok-ok_or-8.field-0 =
+            grind (way.ok_or-in-MemorySize.ensures.value, way.in_ok-ok_or-8.is) in
+          let pages-is : way.in_ok-ok_or-8.field-0 ≡ pages known.run.self-bytes =
             rw way.deref-in-MemorySize.ensures.value at (rw psome at way.size.ensures.value) in
           (refl, omega only (spent.0, spent.1, before), λ model matched valid wt.
             continue-plain {g = g} {callers = known.run.callers} {globals' = a.self-globals}
@@ -2992,7 +2960,7 @@ execute-impl-Instance-a-invoke_with_budget-run-preserved-12 known =
           let (stp, fnp, pcp, locp, labp) = rw way.in_ok-pop32-11.is at way.pop32-2.ensures.value in
           let (st1, fn1, pc1, loc1, lab1) = rw way.in_ok-push-12.is at way.push-2.ensures.value in
           let (byte, f, uop, ob, small, fr, rng) = unary-from32 way.unary.ensures.value (rw way.n.is
-              (way.ranges-value-field-0-9.value)) which in
+              (way.ranges-value-field-0-4.value)) which in
           let bits : way.unary.result % ((1 * 2 ^ 32) % 2 ^ 64) ≡ f way.in_ok-pop32-11.field-0 =
                 omega only (rng) ∙ sym (rw way.n.is at fr) in
           let src : reverse (map value-bits known.run.frame.stack)
@@ -3028,7 +2996,7 @@ execute-impl-Instance-a-invoke_with_budget-run-preserved-12 known =
           let (stp, fnp, pcp, locp, labp) = rw way.in_ok-pop32-12.is at way.pop32-3.ensures.value in
           let (st1, fn1, pc1, loc1, lab1) = rw way.in_ok-push-13.is at way.push-3.ensures.value in
           let (byte, f, uop, ob, small, fr) = unary-extend way.unary-2.ensures.value (rw way.n.is
-              (way.ranges-value-field-0-9.value)) which in
+              (way.ranges-value-field-0-4.value)) which in
           let bits : way.unary-2.result ≡ f way.in_ok-pop32-12.field-0 = sym (rw way.n.is at fr) in
           let src : reverse (map value-bits known.run.frame.stack)
               ≡ way.in_ok-pop32-12.field-0 ∷ reverse (map value-bits p.stack) =
@@ -3466,35 +3434,29 @@ execute-impl-Instance-a-invoke_with_budget-returns known = (rw known.end-self re
     rw known.end-self (elim known.after-try-function-2.branch [
       | inl way ↦ rw way.value-is (
           let (_, before, running) = known.run.invariant in
-          (λ t. absurd (grind (t, known.ok_or-budget.ensures.value, way.in_err-budget.is)),
+          let none = rw way.in-None-checked_sub.is at known.checked_sub-left.ensures.value in
+          (λ t. absurd (grind (t)),
             λ _. budget-stop {callers = known.run.callers} (running model matched valid wt)
-                (omega)))
-      | inr (inl way) ↦ rw way.value-is (stopped-of _ (grind (way.ok_or-code.ensures.value,
-          way.in_err-code.is)) (λ e. absurd (grind (e, way.ok_or-code.ensures.value,
-              way.in_err-code.is))))
-      | inr (inr (inl way)) ↦ rw way.value-is (stopped-of _ (grind
-          (way.ok_or-instruction.ensures.value, way.in_err-instruction.is)) (λ e. absurd (grind (e,
-              way.ok_or-instruction.ensures.value, way.in_err-instruction.is))))
-      | inr (inr (inr (inl way))) ↦ rw way.value-is (stopped-of _ (grind (way.ok_or.ensures.value,
-          way.in_err-ok_or.is)) (λ e. absurd (grind (e, way.ok_or.ensures.value,
-              way.in_err-ok_or.is))))
-      | inr (inr (inr (inr (inl way)))) ↦ rw way.value-is (stopped-of _ (grind
-          (way.ok_or-jump.ensures.value, way.in_err-jump.is)) (λ e. absurd (grind (e,
-              way.ok_or-jump.ensures.value, way.in_err-jump.is))))
-      | inr (inr (inr (inr (inr way)))) ↦
+                (omega only (none))))
+      | inr (inl way) ↦ rw way.value-is (stopped-of _ refl (λ e. absurd (grind (e))))
+      | inr (inr (inl way)) ↦ rw way.value-is (stopped-of _ refl (λ e. absurd (grind (e))))
+      | inr (inr (inr (inl way))) ↦ rw way.value-is (stopped-of _ refl (λ e. absurd (grind (e))))
+      | inr (inr (inr (inr way))) ↦
           let (_, before, running) = known.run.invariant in
-          let bsome : known.checked_sub.result ≡ some way.in_ok-budget.field-0 =
-            grind (known.ok_or-budget.ensures.value, way.in_ok-budget.is) in
-          let spent = rw bsome at known.checked_sub.ensures.value in
-          let csome : way.code.result ≡ some way.in_ok-code.field-0 =
-            grind (way.ok_or-code.ensures.value, way.in_ok-code.is) in
-          let (body, found, code-is) = rw csome at way.code.ensures.value in
-          let isome : way.get.result ≡ some way.in_ok-instruction.field-0 =
-            grind (way.ok_or-instruction.ensures.value, way.in_ok-instruction.is) in
-          let got = rw code-is at (rw isome at way.get.ensures.value).1 in
-          let op = way.in_ok-instruction.field-0.now.op in
+          let bsome : known.checked_sub-left.result ≡ some way.in-Some-checked_sub.field-0 =
+            way.in-Some-checked_sub.is in
+          let spent = rw bsome at known.checked_sub-left.ensures.value in
+          let osome : way.get-body.result ≡ some way.in-Some-get.field-0 =
+            way.in-Some-get.is in
+          let body = way.in-Some-get.field-0.now in
+          let found = (rw (osome, way.deref-2.ensures.value) at way.get-body.ensures.value).1 in
+          let isome : way.get-instruction.result ≡ some way.in-Some-get-2.field-0 =
+            way.in-Some-get-2.is in
+          let got = (rw (isome, way.deref-3.ensures.value) at
+            way.get-instruction.ensures.value).1 in
+          let op = way.in-Some-get-2.field-0.now.op in
           rw way.value-is (
-          elim way.after-try-budget-2.branch [
+          elim way.after-match-checked_sub-2.branch [
             | inl w ↦ rw w.value-is (stopped-of _ (grind (w.pop32.ensures.value, w.in_err-pop32.is))
                 (λ e. absurd (grind (e, w.pop32.ensures.value, w.in_err-pop32.is))))
             | inr (inl w) ↦ rw (w.value-is, way.self-globals-is, w.self-globals-is,
@@ -3510,8 +3472,8 @@ execute-impl-Instance-a-invoke_with_budget-returns known = (rw known.end-self re
                     w.in_err-pop32-2.is))))
             | inr (inr (inr (inl w))) ↦ rw w.value-is (stopped-of _ refl (λ e. absurd (grind (e))))
             | inr (inr (inr (inr (inl w)))) ↦ rw w.value-is (stopped-of _ (grind
-                (w.ok_or-then-not-is_empty.ensures.value, w.in_err-ok_or-2.is)) (λ e. absurd (grind
-                    (e, w.ok_or-then-not-is_empty.ensures.value, w.in_err-ok_or-2.is))))
+                (w.ok_or.ensures.value, w.in_err-ok_or.is)) (λ e. absurd (grind
+                    (e, w.ok_or.ensures.value, w.in_err-ok_or.is))))
             | inr (inr (inr (inr (inr (inl w))))) ↦ rw w.value-is (stopped-of _ refl (λ e. absurd
                 (grind (e))))
             | inr (inr (inr (inr (inr (inr (inl w)))))) ↦ rw w.value-is (stopped-of _ (grind
@@ -3529,8 +3491,8 @@ execute-impl-Instance-a-invoke_with_budget-returns known = (rw known.end-self re
                         (omega))
               ])
             | inr (inr (inr (inr (inr (inr (inr (inr (inr (inl w))))))))) ↦ rw w.value-is
-                (stopped-of _ (grind (w.ok_or-in-Drop.ensures.value, w.in_err-ok_or-3.is)) (λ e.
-                    absurd (grind (e, w.ok_or-in-Drop.ensures.value, w.in_err-ok_or-3.is))))
+                (stopped-of _ (grind (w.ok_or-in-Drop.ensures.value, w.in_err-ok_or-2.is)) (λ e.
+                    absurd (grind (e, w.ok_or-in-Drop.ensures.value, w.in_err-ok_or-2.is))))
             | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl w)))))))))) ↦ rw w.value-is
                 (stopped-of _ (grind (w.pop32-condition.ensures.value, w.in_err-condition.is)) (λ e.
                     absurd (grind (e, w.pop32-condition.ensures.value, w.in_err-condition.is))))
@@ -3558,37 +3520,37 @@ execute-impl-Instance-a-invoke_with_budget-returns known = (rw known.end-self re
                         (grind (e, w.ok_or-value-in-LocalSet.ensures.value, w.in_err-value-2.is))))
             | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
                 (inl w))))))))))))))))) ↦ rw w.value-is (stopped-of _ (grind
-                    (w.ok_or-in-LocalSet.ensures.value, w.in_err-ok_or-4.is)) (λ e. absurd (grind
-                        (e, w.ok_or-in-LocalSet.ensures.value, w.in_err-ok_or-4.is))))
+                    (w.ok_or-in-LocalSet.ensures.value, w.in_err-ok_or-3.is)) (λ e. absurd (grind
+                        (e, w.ok_or-in-LocalSet.ensures.value, w.in_err-ok_or-3.is))))
             | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
                 (inr (inl w)))))))))))))))))) ↦ rw w.value-is (stopped-of _ (grind
                     (w.ok_or-value-in-LocalTee.ensures.value, w.in_err-value-3.is)) (λ e. absurd
                         (grind (e, w.ok_or-value-in-LocalTee.ensures.value, w.in_err-value-3.is))))
             | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
                 (inr (inr (inl w))))))))))))))))))) ↦ rw w.value-is (stopped-of _ (grind
-                    (w.ok_or-in-LocalTee.ensures.value, w.in_err-ok_or-5.is)) (λ e. absurd (grind
-                        (e, w.ok_or-in-LocalTee.ensures.value, w.in_err-ok_or-5.is))))
+                    (w.ok_or-in-LocalTee.ensures.value, w.in_err-ok_or-4.is)) (λ e. absurd (grind
+                        (e, w.ok_or-in-LocalTee.ensures.value, w.in_err-ok_or-4.is))))
             | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
                 (inr (inr (inr (inl w)))))))))))))))))))) ↦ rw w.value-is (stopped-of _ (grind
                     (w.push-in-LocalTee.ensures.value, w.in_err-push-3.is)) (λ e. absurd (grind (e,
                         w.push-in-LocalTee.ensures.value, w.in_err-push-3.is))))
             | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
                 (inr (inr (inr (inr (inl w))))))))))))))))))))) ↦ rw w.value-is (stopped-of _ (grind
-                    (w.ok_or-in-GlobalGet.ensures.value, w.in_err-ok_or-6.is)) (λ e. absurd (grind
-                        (e, w.ok_or-in-GlobalGet.ensures.value, w.in_err-ok_or-6.is))))
+                    (w.ok_or-in-GlobalGet.ensures.value, w.in_err-ok_or-5.is)) (λ e. absurd (grind
+                        (e, w.ok_or-in-GlobalGet.ensures.value, w.in_err-ok_or-5.is))))
             | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
                 (inr (inr (inr (inr (inr (inl w)))))))))))))))))))))) ↦ rw w.value-is (stopped-of _
                     (grind (w.push-in-GlobalGet.ensures.value, w.in_err-push-4.is)) (λ e. absurd
                         (grind (e, w.push-in-GlobalGet.ensures.value, w.in_err-push-4.is))))
             | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
                 (inr (inr (inr (inr (inr (inr (inl w))))))))))))))))))))))) ↦ rw w.value-is
-                    (stopped-of _ (grind (w.ok_or-ok_or.ensures.value, w.in_err-ok_or-7.is)) (λ e.
-                        absurd (grind (e, w.ok_or-ok_or.ensures.value, w.in_err-ok_or-7.is))))
+                    (stopped-of _ (grind (w.ok_or-ok_or.ensures.value, w.in_err-ok_or-6.is)) (λ e.
+                        absurd (grind (e, w.ok_or-ok_or.ensures.value, w.in_err-ok_or-6.is))))
             | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
                 (inr (inr (inr (inr (inr (inr (inr (inl w)))))))))))))))))))))))) ↦ rw w.value-is
-                    (stopped-of _ (grind (w.ok_or-in-GlobalSet.ensures.value, w.in_err-ok_or-8.is))
+                    (stopped-of _ (grind (w.ok_or-in-GlobalSet.ensures.value, w.in_err-ok_or-7.is))
                         (λ e. absurd (grind (e, w.ok_or-in-GlobalSet.ensures.value,
-                            w.in_err-ok_or-8.is))))
+                            w.in_err-ok_or-7.is))))
             | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
                 (inr (inr (inr (inr (inr (inr (inr (inr (inl w))))))))))))))))))))))))) ↦ rw
                     w.value-is (stopped-of _ (grind (w.pop32-in-Load.ensures.value,
@@ -3739,9 +3701,9 @@ execute-impl-Instance-a-invoke_with_budget-returns known = (rw known.end-self re
             | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
                 (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
                     (inr (inl w))))))))))))))))))))))))))))))))))) ↦ rw w.value-is (stopped-of _
-                        (grind (w.ok_or-in-MemorySize.ensures.value, w.in_err-ok_or-9.is)) (λ e.
+                        (grind (w.ok_or-in-MemorySize.ensures.value, w.in_err-ok_or-8.is)) (λ e.
                             absurd (grind (e, w.ok_or-in-MemorySize.ensures.value,
-                                w.in_err-ok_or-9.is))))
+                                w.in_err-ok_or-8.is))))
             | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
                 (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
                     (inr (inr (inl w)))))))))))))))))))))))))))))))))))) ↦ rw w.value-is (stopped-of
@@ -3991,8 +3953,8 @@ execute-impl-Instance-a-invoke_with_budget-returns known = (rw known.end-self re
                         (inr (inr (inr (inr (inr (inl
                             w))))))))))))))))))))))))))))))))))))))))))))))))))))))) ↦ rw w.value-is
                                 (stopped-of _ (grind (w.ok_or-2.ensures.value,
-                                    w.in_err-ok_or-10.is)) (λ e. absurd (grind (e,
-                                        w.ok_or-2.ensures.value, w.in_err-ok_or-10.is))))
+                                    w.in_err-ok_or-9.is)) (λ e. absurd (grind (e,
+                                        w.ok_or-2.ensures.value, w.in_err-ok_or-9.is))))
             | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
                 (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr
                     (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr

@@ -6,6 +6,7 @@
 use std::fs;
 use std::io::{self, Read, Write};
 use std::process::ExitCode;
+use std::time::Instant;
 use wasm::Value::{I32, I64};
 use wasm::{Fault, Module};
 
@@ -85,7 +86,9 @@ fn run() -> Result<(), String> {
                 4 => Err(Fault::Budget),
                 _ => panic!(),
             };
+            let start = Instant::now();
             let actual = instance.invoke_with_budget(&name, &params, budget);
+            println!("{}", start.elapsed().as_nanos());
             if actual != expected {
                 let value = actual.map(|v| match v {
                     Some(I32(n)) => Some(n.cast_signed() as i64),
