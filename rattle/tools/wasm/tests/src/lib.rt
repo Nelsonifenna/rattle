@@ -99,6 +99,11 @@ fn named_start_is_an_export() {
         panic!()
     };
     assert!(export.name == "_start");
+    reject(&bytes(b"\x01\x02\x81\x20"), Kind::Limit, 10);
+}
+
+#[test]
+fn valid_modules_outside_the_profile_are_unsupported() {
     reject(
         &bytes(b"\x01\x04\x01\x60\0\0\x03\x02\x01\0\x08\x01\0\x0a\x04\x01\x02\0\x0b"),
         Kind::Unsupported,
@@ -109,7 +114,13 @@ fn named_start_is_an_export() {
         Kind::Unsupported,
         14,
     );
-    reject(&bytes(b"\x01\x02\x81\x20"), Kind::Limit, 10);
+    reject(&bytes(b"\x04\x04\x01\x70\0\0"), Kind::Unsupported, 8);
+    reject(&bytes(b"\x01\x05\x01\x60\0\x01\x7d"), Kind::Unsupported, 14);
+    reject(
+        &function(b"\x0a\x10\x01\x0e\0\x44\0\0\0\0\0\0\0\0\x1a\x41\0\x0b"),
+        Kind::Unsupported,
+        24,
+    );
 }
 
 #[test]
