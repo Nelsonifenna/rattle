@@ -50,7 +50,9 @@ Run this in a fresh demo copy
 )
 rattle-tolk test --json
 run=$(jq -er .runId mismatch.json)
-rattle-tolk replay ".rattle-tolk/runs/$run/bundle.json" --case positions --json
+rc=0
+rattle-tolk replay ".rattle-tolk/runs/$run/bundle.json" --case positions --json || rc=$?
+test "$rc" = 4
 ```
 
 The net check misses both differences, so test and replay exit with `4` at `/audit/consistent` with expected `false` and actual `true`

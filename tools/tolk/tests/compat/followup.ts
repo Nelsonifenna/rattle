@@ -51,7 +51,12 @@ export function followup(pair: string, run: Run, b: any) {
             for (const command of ['doctor', 'test'])
                 assert.equal(run(pair, [command], 3).error.code, 'LOCK_DRIFT')
         })
-    run(pair, ['doctor'])
+    const doctor = run(pair, ['doctor'])
+    assert.equal(doctor.versions.tolk, b.versions.tolk)
+    for (const name of ['node', 'compiler', 'acton', 'bazel', 'timeout', 'flock', 'gcc', 'time'])
+        assert(doctor.paths[name])
+    const log = readFileSync(join(pair, '.rattle-tolk/runs', b.runId, 'acton.log'), 'utf8')
+    for (const step of ['build', 'wrapper', 'test']) assert(log.includes('$ acton ' + step))
     for (const [path, before, after] of [
         ['/cases/0/initial/c/n', '"n": "0"', '"n": "-1"'],
         ['/cases/0/roots/0/type', '"type": "Add"', '"type": "Unknown"'],

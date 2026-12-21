@@ -193,6 +193,7 @@ For an existing project
 
 ```bash
 rattle-tolk init .
+# Map the test, deployments, initial values and incoming messages in rattle-tolk.json
 rattle-tolk build
 rattle-tolk generate
 # Implement the model, specifications and proofs, then review the lock diff
@@ -216,7 +217,7 @@ Reject automatically accepted stubs, `ensures true` and expected values derived 
 | `build` | Build exactly the selected contracts and their declared dependencies, export and validate BoC and ABI files and resolve routes before proofs exist |
 | `generate` | Write only under `verification/generated/`, with `--check` regenerate in a temporary tree and report a diff on any difference |
 | `prove` | Build the checked model executable and record its build parameters without running TVM |
-| `test` | Run local Acton tests and compare against a matching model, show the build command if missing and mark faster `--dev` runs `unproved` |
+| `test` | Run local Acton tests and compare against a matching checked executable, show the build command if missing and mark `--dev` runs `unproved` |
 | `check` | On a clean project with dependencies installed, validate the lock, build, check generated files, prove, test and compare without any prerequisite commands or `--dev` |
 | `replay BUNDLE --case ID` | Repeat the comparison offline using saved evidence and the pinned model, retain the original proof provenance and use `check` for a fresh execution |
 | `lock --update` | Produce a reviewable diff of versions, input schemas, trusted definitions and obligations, keep CI read-only and require review for any property change |

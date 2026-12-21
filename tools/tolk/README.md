@@ -37,7 +37,7 @@ To pin `1.0.0-alpha.2` after publication, append `-s -- --tag 1.0.0-alpha.2` to 
 
 [Alpha.0](https://github.com/ever-guild/rattle/releases/tag/1.0.0-alpha.0) and [alpha.1](https://github.com/ever-guild/rattle/releases/tag/1.0.0-alpha.1) ship the compiler alone
 
-For a live check, put Node.js 24, [Acton 1.2.1](https://github.com/ton-blockchain/acton/releases/tag/v1.2.1), Bazel 9.3.1, GCC, GNU time and flock on PATH
+For a live check, put Node.js 24, [Acton 1.2.1](https://github.com/ton-blockchain/acton/releases/tag/v1.2.1), Bazel 9.3.1, GCC, `which`, `timeout` and `flock` on PATH and install GNU time at `/usr/bin/time`
 
 ## Check EVAA positions
 
@@ -80,6 +80,8 @@ Use the recorded run ID in place of `latest` to keep that result after a new che
 
 Replay verifies the saved files and uses the matching local model executable without a network connection or another Acton run
 
+Both `test` and `test --dev` need the local executable from `prove` or `check`
+
 A `test --dev` run stays `unproved` on replay
 
 Replay checks the original result before showing the selected case
@@ -121,6 +123,8 @@ rattle-tolk replay "$bundle" --case positions --bundle-sha256 "$expected" --json
 
 Keep `.rattle-tolk/` private because each run includes model sources, proofs, the adapter, raw transactions and diagnostics
 
+Read `acton.log` in the run directory for build and test output
+
 Use the original driver for older bundles that lack the proof inputs or `coverageOrder`
 
 ## Change an existing project
@@ -134,7 +138,7 @@ For a new project the importer creates a skeleton and you supply the expected be
 1. Run `rattle-tolk init .` beside `Acton.toml` and map the tests, deployments, initial values and incoming messages in [rattle-tolk.json](examples/pair/rattle-tolk.json)
 2. Run `rattle-tolk build` and `rattle-tolk generate`, then review the [field offsets](examples/pair/verification/generated/layout.json) and [message vectors](examples/pair/verification/generated/vectors.json)
 3. Define the model, specification, proofs and adapter as in [Toggle](tests/compat/toggle/), then list each property in the [scope](examples/pair/verification/scope.json) and [registry](examples/pair/verification/obligations.json)
-4. Run `rattle-tolk lock --update`, review the diff and run `rattle-tolk check --json`
+4. Run `rattle-tolk lock --update`, review `path`, `before` and `after` in `lockDiff` and run `rattle-tolk check --json`
 
 After a Tolk body edit, use `rattle-tolk test` to rebuild the contracts and rerun Acton with the previously checked executable
 

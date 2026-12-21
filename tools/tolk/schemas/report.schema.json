@@ -350,6 +350,19 @@
     "lock": {
       "type": "object"
     },
+    "lockDiff": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["path", "before", "after"],
+        "properties": {
+          "path": { "type": "array", "items": { "type": "string" } },
+          "before": {},
+          "after": {}
+        },
+        "additionalProperties": false
+      }
+    },
     "driver": {
       "type": "string",
       "pattern": "^[0-9a-f]{64}$"

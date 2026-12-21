@@ -98,6 +98,32 @@ export function compiler(project: string) {
     return { root, revision, hash }
 }
 
+export function lockChanges(previous: Record<string, unknown>, next: Record<string, unknown>) {
+    const changes: { path: string[]; before: unknown; after: unknown }[] = []
+    function compare(path: string[], before: unknown, after: unknown) {
+        if (canonical(before) === canonical(after)) return
+        if (
+            before &&
+            after &&
+            typeof before === 'object' &&
+            typeof after === 'object' &&
+            !Array.isArray(before) &&
+            !Array.isArray(after)
+        ) {
+            const a = before as Record<string, unknown>
+            const b = after as Record<string, unknown>
+            for (const key of Object.keys({ ...a, ...b }).sort())
+                compare(
+                    [...path, key],
+                    Object.hasOwn(a, key) ? a[key] : null,
+                    Object.hasOwn(b, key) ? b[key] : null
+                )
+        } else changes.push({ path, before, after })
+    }
+    compare([], previous, next)
+    return changes
+}
+
 export function inputs(project: string, m: Manifest, schema: Schema, update = false, snapshot?: string) {
     let v = join(project, 'verification')
     const registry = join(v, 'obligations.json')
@@ -224,15 +250,16 @@ export function inputs(project: string, m: Manifest, schema: Schema, update = fa
         scope
     }
     const path = join(v, 'toolchain.lock.json')
+    let lockDiff
     if (update) {
         if (process.env.CI) trust('The CI lock is read only')
         if (lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink()) trust('Unexpected lock symlink')
-        if (existsSync(path)) readLock(path)
+        lockDiff = lockChanges(existsSync(path) ? readLock(path) : {}, lock)
         save(path, lock)
     } else if (!existsSync(path) || canonical(readLock(path)) !== canonical(lock))
         throw new ToolError(3, 'LOCK_DRIFT', 'Review verification/toolchain.lock.json and run lock --update')
     const key = modelKey(v, names, lock)
-    return { v, names, libs, tool, key, scope, lock }
+    return { v, names, libs, tool, key, scope, lock, lockDiff }
 }
 
 export function modelKey(root: string, names: string[], lock: Record<string, unknown>) {

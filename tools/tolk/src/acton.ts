@@ -1,5 +1,6 @@
 import { junitCases } from './trace.ts'
 import {
+    appendFileSync,
     cpSync,
     existsSync,
     lstatSync,
@@ -20,13 +21,16 @@ import { ToolError, type Manifest } from './types.ts'
 function error(code: string, message: string, details: Record<string, unknown> = {}): never {
     throw new ToolError(code === 'ACTON_ARTIFACT' ? 5 : 2, code, message, details)
 }
-function run(args: string[], cwd: string): void {
+function run(args: string[], cwd: string, log?: string): void {
     const r = spawnSync(args[0]!, args.slice(1), {
         cwd,
         encoding: 'utf8',
         stdio: ['ignore', 'pipe', 'pipe'],
         timeout: 120000
     })
+    if (log) {
+        appendFileSync(log, '$ ' + args.join(' ') + '\n' + (r.stdout ?? '') + (r.stderr ?? '') + '\n')
+    }
     if (!r.error && r.status === 0) return
     const details = { status: r.status, signal: r.signal, operation: args[1] }
     if (!r.error && !r.signal && r.status === 1) {
@@ -207,7 +211,7 @@ export function copyActon(project: string, work: string) {
     })
 }
 
-export function buildActon(destination: string, manifest?: Manifest) {
+export function buildActon(destination: string, manifest?: Manifest, log?: string) {
     const selected = checkManifestToml(destination, manifest)
     const toml = parseToml(readFileSync(join(destination, 'Acton.toml'), 'utf8')) as Record<string, unknown>
     const contracts = toml.contracts as Record<string, unknown>
@@ -216,7 +220,7 @@ export function buildActon(destination: string, manifest?: Manifest) {
     if (!existsSync(join(destination, '.acton'))) {
         const temp = mkdtempSync(join(tmpdir(), 'rattle-tolk-acton-'))
         try {
-            run(['acton', 'new', 'skeleton', '--template', 'empty', '--name', 'skeleton'], temp)
+            run(['acton', 'new', 'skeleton', '--template', 'empty', '--name', 'skeleton'], temp, log)
             cpSync(join(temp, 'skeleton', '.acton'), join(destination, '.acton'), { recursive: true })
         } finally {
             rmSync(temp, { recursive: true, force: true })
@@ -235,7 +239,8 @@ export function buildActon(destination: string, manifest?: Manifest) {
             '--output-boc',
             'build/boc'
         ],
-        destination
+        destination,
+        log
     )
 
     for (const name of selected)
@@ -247,9 +252,9 @@ export function buildActon(destination: string, manifest?: Manifest) {
             if (!existsSync(p)) error('ACTON_ARTIFACT', `Acton did not produce required artifact ${p}`)
     return join(destination, 'build')
 }
-export function testActon(buildDir: string): void {
+export function testActon(buildDir: string, log?: string): void {
     const project = resolve(buildDir, '..')
-    run(['acton', 'wrapper', '--all'], project)
+    run(['acton', 'wrapper', '--all'], project, log)
     run(
         [
             'acton',
@@ -270,6 +275,7 @@ export function testActon(buildDir: string): void {
             'build/traces',
             '--no-studio-reporting'
         ],
-        project
+        project,
+        log
     )
 }

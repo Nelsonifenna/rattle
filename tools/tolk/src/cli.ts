@@ -100,7 +100,7 @@ function usage(reason: string): never {
 
 function doctor() {
     const disk = statfsSync(project)
-    const paths: Record<string, string> = {}
+    const paths: Record<string, string> = { node: process.execPath }
     report.host = {
         os: platform(),
         arch: arch(),
@@ -110,18 +110,30 @@ function doctor() {
     }
     report.versions = { node: process.version }
     report.paths = paths
-    for (const name of ['acton', 'bazel']) {
-        paths[name] = spawnSync('which', [name], { encoding: 'utf8' }).stdout?.trim()
-        const res = spawnSync(name, ['--version'], { encoding: 'utf8' })
-        report.versions[name] = res.stdout?.trim()
-        if (res.status !== 0 || res.stdout.trim().split(/\s+/)[1] !== (name === 'bazel' ? '9.3.1' : '1.2.1'))
+    const pins = json(join(base, 'fixtures/baseline.json'))
+    for (const name of ['acton', 'bazel', 'flock', 'timeout', 'gcc', 'time']) {
+        const path =
+            name === 'time'
+                ? '/usr/bin/time'
+                : spawnSync('which', [name], { encoding: 'utf8' }).stdout?.trim()
+        if (!path) throw new ToolError(5, 'TOOL_MISSING', 'Check ' + name + ' on PATH')
+        paths[name] = path
+        const res = spawnSync(path, ['--version'], { encoding: 'utf8' })
+        const version = res.stdout?.split('\n')[0].trim()
+        const expected = name === 'bazel' ? '9.3.1' : name === 'acton' ? pins.acton : undefined
+        if (res.status !== 0 || !version || (expected && version.split(/\s+/)[1] !== expected))
             throw new ToolError(5, 'TOOL_VERSION', 'Check ' + name + ' on PATH', {
                 status: res.status,
                 signal: res.signal
             })
+        report.versions[name] = version
     }
+    if (digest(paths.acton) !== pins.actonSha256)
+        throw new ToolError(5, 'ACTON_VERSION', 'Expected the pinned Acton executable')
+    report.versions.tolk = pins.tolk
     if (existsSync('rattle-tolk.json')) {
         const c = compiler(project)
+        paths.compiler = join(c.root, 'rattle/build/rattle')
         report.revision = c.revision
         const m = loadManifest(project)
         inputs(project, m, json(join(project, m.model, 'generated/schema.json')))
@@ -447,7 +459,8 @@ function main() {
     if (!acton || digest(acton) !== pins.actonSha256)
         throw new ToolError(5, 'ACTON_VERSION', 'Expected the pinned Acton executable')
     report.versions = { node: process.version, acton: pins.acton, tolk: pins.tolk, bazel: '9.3.1' }
-    const build = buildActon(snapshot, m)
+    const log = join(dir, 'acton.log')
+    const build = buildActon(snapshot, m, log)
     const schema = resolveSchema(build, m)
     validateFields(m, schema)
     for (const [i, c] of m.cases.entries())
@@ -488,7 +501,10 @@ function main() {
     )
     report.obligations = input.scope
     Object.assign(report, proofScope)
-    if (command === 'lock') report.lock = input.lock
+    if (command === 'lock') {
+        report.lock = input.lock
+        report.lockDiff = input.lockDiff
+    }
     report.revision = input.tool.revision
     done()
     if (command === 'lock') return
@@ -506,7 +522,7 @@ function main() {
     report.modelProof = opts.dev ? 'unproved' : 'proved'
     if (command === 'prove') return
     start('test')
-    testActon(build)
+    testActon(build, log)
     report.getterAssertions = readAssertions(dirname(build), m, schema)
     capture(dir, build, schema)
     done()

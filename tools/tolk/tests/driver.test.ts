@@ -13,7 +13,7 @@ import { generate } from '../src/generate.ts'
 import { readCase, actions, junitCases } from '../src/trace.ts'
 import { compareCase } from '../src/compare.ts'
 import { encodeFields } from '../src/wire.ts'
-import { json, save } from '../src/proof.ts'
+import { json, lockChanges, save } from '../src/proof.ts'
 import { artifacts } from '../src/evidence.ts'
 import { ToolError } from '../src/types.ts'
 
@@ -22,6 +22,16 @@ const temp = mkdtempSync(join(tmpdir(), 'tolk validation '))
 test.after(() => rmSync(temp, { recursive: true, force: true }))
 const project = 'examples/pair',
     m = loadManifest(project)
+test('Review changes to the lock before losing the old values', () => {
+    const before = { definitions: { 'src/main.rt': 'abc' }, scope: { desk: ['S1'] } }
+    const after = { definitions: { 'src/main.rt': 'def' }, scope: { totals: ['S1'] } }
+    assert.deepEqual(lockChanges(before, after), [
+        { path: ['definitions', 'src/main.rt'], before: 'abc', after: 'def' },
+        { path: ['scope', 'desk'], before: ['S1'], after: null },
+        { path: ['scope', 'totals'], before: null, after: ['S1'] }
+    ])
+    assert.deepEqual(lockChanges(before, before), [])
+})
 test('Validate project and resolved interface schemas', () => {
     const ajv = new Ajv2020({ strictRequired: false, allowUnionTypes: true })
     for (const [name, files] of [
