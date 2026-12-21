@@ -1,0 +1,73 @@
+{
+  "schema": 1,
+  "properties": [
+    {
+      "id": "P1",
+      "contract": "Counter",
+      "module": "model",
+      "definition": "counter",
+      "statement": "Total deterministic Add decision for every scalar input",
+      "assumptions": [
+        "The adapter supplies the decoded scalar inputs and address comparisons"
+      ],
+      "negative": "Panic at zero",
+      "sources": [
+        "model/src/lib.rt",
+        "model/specs/Lib.antt",
+        "model/proofs/Lib.antt"
+      ]
+    },
+    {
+      "id": "P2",
+      "contract": "Counter",
+      "module": "model",
+      "definition": "counter",
+      "statement": "An accepted request increases last and adds delta without overflow",
+      "assumptions": [
+        "The adapter supplies the decoded scalar inputs and address comparisons"
+      ],
+      "negative": "Drop the increment",
+      "sources": [
+        "model/src/lib.rt",
+        "model/specs/Lib.antt",
+        "model/proofs/Lib.antt"
+      ]
+    },
+    {
+      "id": "P3",
+      "contract": "Counter",
+      "module": "model",
+      "definition": "counter",
+      "statement": "Unauthorized or stale requests preserve state",
+      "assumptions": [
+        "The adapter supplies the decoded scalar inputs and address comparisons"
+      ],
+      "negative": "Remove the owner check",
+      "sources": [
+        "model/src/lib.rt",
+        "model/specs/Lib.antt",
+        "model/proofs/Lib.antt"
+      ]
+    },
+    {
+      "id": "P6",
+      "contract": "Counter",
+      "module": "model",
+      "definition": "counter",
+      "statement": "Each accepted ID is fresh and n tracks the sum of accepted increments",
+      "assumptions": [
+        "The adapter supplies the decoded scalar inputs and address comparisons"
+      ],
+      "negative": "Accept equality",
+      "sources": [
+        "model/src/lib.rt",
+        "model/specs/Lib.antt",
+        "model/proofs/Lib.antt"
+      ],
+      "theorems": [
+        "sequence",
+        "counter-step"
+      ]
+    }
+  ]
+}

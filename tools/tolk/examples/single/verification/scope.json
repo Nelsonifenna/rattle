@@ -1,0 +1,8 @@
+{
+  "Counter": {
+    "P1": "model::counter",
+    "P2": "model::counter",
+    "P3": "model::counter",
+    "P6": "model::counter sequence counter-step"
+  }
+}

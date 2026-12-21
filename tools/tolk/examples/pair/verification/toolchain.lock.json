@@ -1,0 +1,48 @@
+{
+  "schema": 1,
+  "profile": "ton-internal-v1",
+  "revision": "669308c93895f194ade562d7de490e4549706eea",
+  "compiler": "f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0",
+  "bazel": "9.3.1",
+  "acton": "1.2.1",
+  "tolk": "1.5.0",
+  "node": 24,
+  "dependencies": "7c559e498dd0141da5b466d1b9f407c316761e07fa7e6f5fcf1b770f9daf35de",
+  "interface": "82c7adab19f8542b6e4663f6b3daefcec6ee816cf817ef04016aec26d0d47da6",
+  "definitions": {
+    ".bazelversion": "ea5c03ac72d50565d704d4bb619237f8cdbd0f1f72f91c49762e66521e9a6126",
+    "BUILD.bazel": "e29f7892361bbccd73179318a36f84a23ad14406795f1f8e08c9eb78c9dd07a1",
+    "MODULE.bazel": "068843bb0a727faba4f7d9ab9d8346b25cbe684ff9a9fb4f9226e4d41b23576b",
+    "generated/BUILD.bazel": "2c385ea7ac6b41fcf59f2c3e9cff9fa217ad23dfef2ccdada68b6b0e34f738ef",
+    "generated/layout.json": "6e06a2ebb2515548b138677b308f04f4a370f945031d8d5fa4973b2bd51f07e6",
+    "generated/schema.json": "e39c445f44dddb15410a6830c122abc04d55e97998e66dba74402b7a256ee101",
+    "generated/src/lib.rt": "f1012198ca5ed82b1d5e3bf5219768844abef14d463835971841089b51700d5f",
+    "generated/vectors.json": "b7da20b9200ef80b417bd3366489e27dc9bc74d1280687c84d56e15a64ec5168",
+    "model/BUILD.bazel": "dd55f174dc65f6aa240bfefc401034b646fa200163655b8700b556e544676cf3",
+    "model/proofs/Lib.antt": "24e82b583806c68ea74ac941ecfc520565b0177c4fa8bf7edc2d8073eaa7659f",
+    "model/specs/Lib.antt": "ebec82f819bfddc8e1de8798435b480a7be397d6e38bd24f7e95b590e44c87f8",
+    "model/src/lib.rt": "04d2020068124b56924f5c51b3321ae71f2c4fa2ed0e298db28ac1f37b0567c9",
+    "obligations.json": "1a1d22dd70393321879e2253aae114af4a28f013570ca22840f3605855871438",
+    "relay/BUILD.bazel": "e52dbdc72e7a874662533d5081b8a198cfa78162d092c44f6c70f5efbb0e16e8",
+    "relay/proofs/Lib.antt": "24e82b583806c68ea74ac941ecfc520565b0177c4fa8bf7edc2d8073eaa7659f",
+    "relay/specs/Lib.antt": "6e2b3144e796747197d92846c1df47707cc09aac3936acd18b7f3843fd65d961",
+    "relay/src/lib.rt": "d649147ac74df3258690505cb3b0578ff3ff9e648c5a5958f0554cad859fd6b9",
+    "scope.json": "79a59ac68f8c94948fb09e7fdbc330a8f1843f8912839cd6192d9331cabeedd6",
+    "src/main.rt": "d73afa5093f834cd4672a179f39c1b3eb41dfec9a00463d66ebf881acc03430f"
+  },
+  "scope": {
+    "c": [
+      "P1",
+      "P2",
+      "P3",
+      "P6"
+    ],
+    "r": [
+      "P1",
+      "P3",
+      "P4",
+      "P5",
+      "P6"
+    ]
+  }
+}

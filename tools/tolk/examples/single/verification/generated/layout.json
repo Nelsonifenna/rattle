@@ -1,0 +1,55 @@
+{
+  "schema": 1,
+  "digest": "8c7e1f712debf3026fca94c4199bc6a8a38d22c29f514372b453c5dee55a0f06",
+  "contracts": [
+    {
+      "contract": "Counter",
+      "storage": {
+        "name": "CountState",
+        "bits": 363,
+        "fields": [
+          {
+            "name": "owner",
+            "type": "address",
+            "offset": 0,
+            "bits": 267
+          },
+          {
+            "name": "last",
+            "type": "uint64",
+            "offset": 267,
+            "bits": 64
+          },
+          {
+            "name": "n",
+            "type": "uint32",
+            "offset": 331,
+            "bits": 32
+          }
+        ]
+      },
+      "inputs": [
+        {
+          "opcode": "41444431",
+          "name": "Add",
+          "bits": 128,
+          "fields": [
+            {
+              "name": "q",
+              "type": "uint64",
+              "offset": 32,
+              "bits": 64
+            },
+            {
+              "name": "delta",
+              "type": "uint32",
+              "offset": 96,
+              "bits": 32
+            }
+          ]
+        }
+      ],
+      "outputs": []
+    }
+  ]
+}

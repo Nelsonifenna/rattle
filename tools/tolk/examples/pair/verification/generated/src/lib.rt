@@ -1,0 +1,35 @@
+// Generated from the resolved ABI
+pub const SCHEMA_HASH: [u8; 32] = [130, 199, 173, 171, 25, 248, 84, 43, 110, 70, 99, 246, 179, 218, 239, 206, 198, 238, 129, 108, 248, 23, 239, 4, 1, 106, 236, 38, 208, 212, 125, 166];
+
+pub struct CounterStorage {
+    pub field_owner: [u8; 32],
+    pub field_last: u64,
+    pub field_n: u32,
+}
+
+pub struct CounterInAdd {
+    pub field_q: u64,
+    pub field_delta: u32,
+}
+pub const OP_CounterInAdd: u32 = 0x41444431;
+
+pub struct RelayStorage {
+    pub field_owner: [u8; 32],
+    pub field_issued: u64,
+    pub field_lastDest: [u8; 32],
+    pub field_lastDelta: u32,
+    pub field_failed: bool,
+}
+
+pub struct RelayInForward {
+    pub field_q: u64,
+    pub field_delta: u32,
+    pub field_dest: [u8; 32],
+}
+pub const OP_RelayInForward: u32 = 0x46574431;
+
+pub struct RelayOutAdd {
+    pub field_q: u64,
+    pub field_delta: u32,
+}
+pub const OP_RelayOutAdd: u32 = 0x41444431;
