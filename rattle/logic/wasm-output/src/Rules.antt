@@ -26,9 +26,9 @@ from RattleTrees.Tree use Tree, iterate, node, pure, ◌>>=◌
 from RattleWasm.Binary use Signed32, Unsigned, byte
 from RattleWasm.Execution use binary-step, get-local, literal, set-local, tee-local, unary-step
 from RattleWasm.Machine use
-    Config, Frame, Label, Run, Step, Store, active, again as back, block as enter, branch,
-    by-return, else-end, else-taken, end as close, exit as onward, finished, frame, halt,
-    if-skipped, loop as begin, next, out, plain, repeat, then-taken, unwind
+    Config, Frame, Label, Run, Step, Store, active, again as back, back as hand-back,
+    block as enter, branch, by-return, else-end, else-taken, end as close, exit as onward, finished,
+    frame, halt, if-skipped, loop as begin, next, out, plain, repeat, then-taken, unwind
 from RattleWasm.Module use Module
 from RattleWasm.Numeric use ne64, wrap
 from RattleWasm.Typing use Context as Typed, Expression
@@ -337,18 +337,30 @@ mod _ (context : Context) {m : Module} where
   pushed locals v agree (literally {bits = bits} value) has = (bits, grind, plain (literal value))
   pushed locals v agree (signed {bits = bits} value) has = (bits, grind, plain (literal value))
 
+-- Where a `return` goes: out of the call, or back to the caller with the result on its stack.
+abbrev pub home : Store → List Frame → ℕ → Config
+home st [] n = finished [ n ] st
+home st (frame r code stack ls labels ∷ cs) n = active (frame r code (n ∷ stack) ls labels) cs st
+
+goes-home :
+    {m : Module} (st : Store) (cs : List Frame) {junk stack ls : List ℕ} {labels : List Label}
+    {n : ℕ}
+    → Step m (active (frame 1 (15 ∷ junk) (n ∷ stack) ls labels) cs st) (home st cs n)
+goes-home st [] = out by-return
+goes-home st (frame r code stack ls labels ∷ cs) = hand-back by-return
+
 mod _ (program : Program) (platform : Platform) (context : Context) (types : List Ty) (count : ℕ)
-    {m : Module} {st : Store} where
+    {m : Module} {st : Store} {cs : List Frame} where
   -- The start of a statement: nothing is on the stack.
   abbrev pub At : List ℕ → List ℕ → List Label → Config
-  At code ls labels = active (frame 1 code [] ls labels) [] st
+  At code ls labels = active (frame 1 code [] ls labels) cs st
 
   -- Where a branch to a label goes.
   abbrev pub land : Label → ℕ → List Label → List ℕ → Config
   land (onward keep tail height) index labels ls =
-      active (frame 1 tail (unwind keep height []) ls (drop (suc index) labels)) [] st
+      active (frame 1 tail (unwind keep height []) ls (drop (suc index) labels)) cs st
   land (repeat body height) index labels ls =
-      active (frame 1 body (unwind 0 height []) ls (drop index labels)) [] st
+      active (frame 1 body (unwind 0 height []) ls (drop index labels)) cs st
 
   pub data Jump (start : Config) : List Bool → List Label → ℕ → List ℕ → Type 0 where
     jump :
@@ -370,7 +382,7 @@ mod _ (program : Program) (platform : Platform) (context : Context) (types : Lis
       × Agree (length types) locals ls
       × Jump start scopes labels depth ls
   Outcome start scopes labels rest (returning v) =
-      (n : ℕ) × (word v ≡ some n) × Reaches m start (finished [ n ] st)
+      (n : ℕ) × (word v ≡ some n) × Reaches m start (home st cs n)
 
   onto : {a b : Config} {scopes : List Bool} {labels : List Label} {depth : ℕ} {ls : List ℕ}
       → Reaches m a b
@@ -476,7 +488,7 @@ mod _ (program : Program) (platform : Platform) (context : Context) (types : Lis
       × Agree (length types) locals ls
       × Jump start scopes labels depth ls
   Leaves start scopes labels (returning v) =
-      (n : ℕ) × (word v ≡ some n) × Reaches m start (finished [ n ] st)
+      (n : ℕ) × (word v ≡ some n) × Reaches m start (home st cs n)
 
   after-leaves : {a b : Config} {scopes : List Bool} {labels : List Label}
       → Reaches m a b
@@ -600,7 +612,7 @@ mod _ (program : Program) (platform : Platform) (context : Context) (types : Lis
             subst
               (λ k.
                 Step m (At code ls labels)
-                  (active (frame 1 (4 ∷ 64 ∷ first) [ k ] ls labels) [] st))
+                  (active (frame 1 (4 ∷ 64 ∷ first) [ k ] ls labels) cs st))
               nothing step.2 in
           seq more split.2 split.0 flow
             (after (then tested (then (else-taken {ty = none} typed-first typed-second) here))
@@ -877,7 +889,7 @@ mod _ (program : Program) (platform : Platform) (context : Context) (types : Lis
               (return-gives context types o locals w e) ends in
           let step = pushed context {st = st} {r = 1} locals w agree push e in
           subst (λ f. Outcome (At code ls labels) scopes labels rest f) (pure-ends ended).0
-            (step.0, step.1, then step.2 (then (out by-return) here))
+            (step.0, step.1, then step.2 (then (goes-home st cs) here))
   simulates {scopes = scopes} {rest = rest}
         (exits {depth = depth} {index = index} {more = more} {bytes = bytes} number target) labels
         level flow j mem mem' locals ls fits agree ends =
