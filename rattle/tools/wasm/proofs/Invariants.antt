@@ -7,14 +7,16 @@ from Prim.Native.Nat use ℕ
 from Rattle.wasm.crate.given use
     impl-Module-a-read_code-given, impl-Module-a-read_data-given, impl-Module-a-read_exports-given,
     impl-Module-a-read_functions-given, impl-Module-a-read_globals-given,
-    impl-Module-a-read_types-given, validate-body-given,
+    impl-Module-a-read_types-given, impl-Module-a-validate-given, validate-body-given,
     validate-declare-given
 from Rattle.wasm.specs use
-    CodeItem, DataItem, Declared, ExportItem, GlobalItem, Kind, LocalGroups, Ops, TypeEntry, fill, ops
+    CodeItem, DataItem, Declared, ExportItem, GlobalItem, Kind, LocalGroups, Ops, Sections, TypeEntry,
+    empty, fill, ops
 from Rattle.wasm.types use Body, Export, Global-Type, Segment, Signature, ValueType
 from RattleOwnership.References use MutValue, RefValue
 from RattleWasm.Binary use Unsigned
-from RattleWasm.Module use Index, Items, Vector
+from RattleWasm.Module use Index, Items, Vector, magic
+from native.List use drop
 from std.List use List, ◌++◌, ◌∷◌
 from std.Path use ◌≡◌
 
@@ -35,6 +37,12 @@ impl-Module-a-read_functions = record {
   loop-entry = λ now. (middle : List ℕ) × Unsigned 5 now.args.section.old.bytes.now now.entry-end middle
     × (xs : List ℕ) × Items Index now.entry middle xs now.section.old.bytes.now
     × (now.self.old.functions ≡ now.args.self.old.functions ++ xs);
+}
+
+abbrev pub impl-Module-a-validate {𝓁} : impl-Module-a-validate-given {𝓁, _}
+impl-Module-a-validate = record {
+  loop-input = λ now. (now.args.bytes.now ≡ magic ++ drop 8 now.args.bytes.now)
+    × Sections (drop 8 now.args.bytes.now) empty now.last now.data_count now.module now.input.bytes.now;
 }
 
 abbrev pub impl-Module-a-read_data {𝓁} : impl-Module-a-read_data-given {𝓁, _}

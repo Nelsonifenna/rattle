@@ -11,6 +11,8 @@ from Rattle.wasm.crate.needs use
     impl-Module-a-read_globals-loop-entry-preserved-goal,
     impl-Module-a-read_globals-returns-goal, impl-Module-a-read_data-loop-entry-init-goal,
     impl-Module-a-read_data-loop-entry-preserved-goal, impl-Module-a-read_data-returns-goal,
+    impl-Module-a-validate-loop-input-init-goal, impl-Module-a-validate-loop-input-preserved-goal,
+    impl-Module-a-validate-loop-input-preserved-2-goal, impl-Module-a-validate-returns-2-goal,
     impl-Module-a-read_code-loop-index-init-goal, impl-Module-a-read_code-loop-index-preserved-goal,
     impl-Module-a-read_code-returns-goal,
     binary-impl-Reader-a-op-returns-goal, binary-impl-Reader-a-op-returns-in-Some-goal,
@@ -44,7 +46,8 @@ from RattleWasm.Control use deliver, leave, resolve, restart, restore, top
 from RattleWasm.Execution use plus
 from RattleLanguage.Target use address_space
 from Rattle.wasm.specs use
-    CodeItem, DataHead, DataItem, GlobalItem, code-item, data-item, explicit-memory, global-item,
+    CodeItem, DataHead, data-count, no-data-count, custom-section, known-section, no-sections, order, Read, read-code, read-count,
+    read-data, read-exports, read-functions, read-globals, read-memory, read-types, DataItem, GlobalItem, code-item, data-item, explicit-memory, global-item,
     memory-zero, bounded, unbounded,
     ExportItem, Kind, MemArg, Targets, TypeEntry, aligned, block-decoded, copy-decoded,
     declared-locals, empty-block, export-item, fill, fill-decoded, function-target, global-target,
@@ -54,7 +57,7 @@ from Rattle.wasm.specs use
     valued-block
 from Rattle.wasm.types use
     Body, Export, Global-Type, Limits, Segment, I32, I64, Instruction, Signature, ValueType
-from RattleWasm.Module use Index, done, index, snoc, vector
+from RattleWasm.Module use Index, done, index, magic, snoc, vector
 from native.List use length, length-take_of_le, take, take-take
 from native.Bool use eqb
 from native.Nat use min-eq_left
@@ -193,7 +196,8 @@ pub impl-Module-a-read_functions-returns {𝓁} : impl-Module-a-read_functions-r
 impl-Module-a-read_functions-returns known =
     let (middle, count, xs, items, functions) = known.loop-entry.invariant in
     let same : known.loop-entry.entry ≡ known.in_ok-count.field-0 = omega in
-    rw (known.end-section, known.end-self) (xs, vector count (rw same at items), functions)
+    rw (known.end-section, known.end-self) (xs, vector count (rw same at items), functions,
+      refl, refl, refl, refl, refl, refl)
 
 pub impl-Module-a-read_types-loop-entry-init {𝓁} : impl-Module-a-read_types-loop-entry-init-goal {𝓁}
 impl-Module-a-read_types-loop-entry-init known =
@@ -260,7 +264,8 @@ pub impl-Module-a-read_types-returns {𝓁} : impl-Module-a-read_types-returns-g
 impl-Module-a-read_types-returns known =
     let (middle, count, xs, items, types) = known.loop-entry.invariant in
     let same : known.loop-entry.entry ≡ known.in_ok-count.field-0 = omega in
-    rw (known.end-section, known.end-self) (xs, vector count (rw same at items), types)
+    rw (known.end-section, known.end-self) (xs, vector count (rw same at items), types,
+      refl, refl, refl, refl, refl, refl)
 
 pub impl-Module-a-read_exports-loop-entry-init {𝓁} :
     impl-Module-a-read_exports-loop-entry-init-goal {𝓁}
@@ -296,7 +301,8 @@ pub impl-Module-a-read_exports-returns-2 {𝓁} : impl-Module-a-read_exports-ret
 impl-Module-a-read_exports-returns-2 known =
     let (middle, count, xs, items, exports) = known.loop-entry.invariant in
     let same : known.loop-entry.entry ≡ known.in_ok-count.field-0 = omega in
-    rw (known.end-section, known.end-self) (xs, vector count (rw same at items), exports)
+    rw (known.end-section, known.end-self) (xs, vector count (rw same at items), exports,
+      refl, refl, refl, refl, refl, refl)
 
 pub kind-of : {old new : List ℕ} {ty : ValueType}
     → ((ty ≡ I32) × (old ≡ 127 ∷ new)) ⊎ ((ty ≡ I64) × (old ≡ 126 ∷ new))
@@ -628,7 +634,8 @@ pub impl-Module-a-read_code-returns {𝓁} : impl-Module-a-read_code-returns-goa
 impl-Module-a-read_code-returns known =
     let (count, xs, items, bodies) = known.loop-index.invariant in
     let same : known.loop-index.index ≡ known.in_ok-count.field-0 = omega in
-    rw (known.end-section, known.end-self) (xs, vector count (rw same at items), bodies)
+    rw (known.end-section, known.end-self) (xs, vector count (rw same at items), bodies,
+      refl, refl, refl, refl, refl, refl)
 
 pub impl-Module-a-read_memory-returns {𝓁} : impl-Module-a-read_memory-returns-goal {𝓁}
 impl-Module-a-read_memory-returns known =
@@ -646,7 +653,7 @@ impl-Module-a-read_memory-returns known =
       | inr way ↦
           let zero : known.in_ok-flags.field-0 ≡ 0 = omega in
           rw (way.end-section, way.maximum-is) (unbounded (rw (split, zero) at one) low omega)
-    ], refl))
+    ], refl), refl, refl, refl, refl, refl, refl)
 
 pub binary-impl-Reader-a-initializer-returns {𝓁} : binary-impl-Reader-a-initializer-returns-goal {𝓁}
 binary-impl-Reader-a-initializer-returns known =
@@ -706,7 +713,8 @@ pub impl-Module-a-read_globals-returns {𝓁} : impl-Module-a-read_globals-retur
 impl-Module-a-read_globals-returns known =
     let (middle, count, xs, items, globals) = known.loop-entry.invariant in
     let same : known.loop-entry.entry ≡ known.in_ok-count.field-0 = omega in
-    rw (known.end-section, known.end-self) (xs, vector count (rw same at items), globals)
+    rw (known.end-section, known.end-self) (xs, vector count (rw same at items), globals,
+      refl, refl, refl, refl, refl, refl)
 
 pub impl-Module-a-read_data-loop-entry-init {𝓁} : impl-Module-a-read_data-loop-entry-init-goal {𝓁}
 impl-Module-a-read_data-loop-entry-init known =
@@ -742,4 +750,90 @@ pub impl-Module-a-read_data-returns {𝓁} : impl-Module-a-read_data-returns-goa
 impl-Module-a-read_data-returns known =
     let (middle, count, xs, items, segments) = known.loop-entry.invariant in
     let same : known.loop-entry.entry ≡ known.in_ok-count.field-0 = omega in
-    rw (known.end-section, known.end-self) (xs, vector count (rw same at items), segments)
+    rw (known.end-section, known.end-self) (xs, vector count (rw same at items), segments,
+      refl, refl, refl, refl, refl, refl)
+
+pub impl-Module-a-validate-loop-input-init {𝓁} : impl-Module-a-validate-loop-input-init-goal {𝓁}
+impl-Module-a-validate-loop-input-init known =
+    let (_, prefix, rest, _) = rw known.in_ok-take.is at known.take.ensures.value in
+    let header : take 8 known.args.bytes.now ≡ magic = grind_qf in
+    (grind_qf, rw (rest, known.new.ensures.value, known.new-2.ensures.value, known.new-3.ensures.value,
+      known.new-4.ensures.value, known.new-5.ensures.value, known.new-6.ensures.value) no-sections)
+
+pub impl-Module-a-validate-loop-input-preserved {𝓁} :
+    impl-Module-a-validate-loop-input-preserved-goal {𝓁}
+impl-Module-a-validate-loop-input-preserved known =
+    let (header, walked) = known.loop-input.invariant in
+    let (split, _) = rw known.in_ok-id.is at known.byte-id.ensures.value in
+    let (size, after, count, fits, inner, rest, _) =
+      rw known.in_ok-section.is at known.window-section.ensures.value in
+    let (named, inside, label, room, _, text, _, _) =
+      rw known.in_ok-name.is at known.name.ensures.value in
+    (header, rw rest (custom-section (rw (split, known.if-id-eq0.is) at walked) count fits
+      (rw inner at label) room text))
+
+pub impl-Module-a-validate-loop-input-preserved-2 {𝓁} :
+    impl-Module-a-validate-loop-input-preserved-2-goal {𝓁}
+impl-Module-a-validate-loop-input-preserved-2 known =
+    let (header, walked) = known.loop-input.invariant in
+    let (split, _) = rw known.in_ok-id.is at known.byte-id.ensures.value in
+    let (size, after, count, fits, inner, rest, _) =
+      rw known.in_ok-section.is at known.window-section.ensures.value in
+    let ended = rw known.in_ok-finish.is at known.finish.ensures.value in
+    let same : known.match-id.order ≡ order known.in_ok-id.field-0 = grind_qf in
+    let read : Read known.in_ok-id.field-0 (take size after) known.loop-input.module
+        known.match-id-2.module known.loop-input.data_count known.match-id-2.data_count =
+      elim known.match-id-2.branch [
+        | inl way ↦
+          let (_, items, grown, a, b, c, d, e, f) =
+            rw way.in_ok-read_types.is at way.read_types.ensures.value in
+          rw (way.in_1.is, way.module-is, way.data_count-is)
+            (read-types (rw (inner, rw way.section-is at ended) at items) grown (a, b, c, d, e, f))
+        | inr (inl way) ↦
+          let (_, items, grown, a, b, c, d, e, f) =
+            rw way.in_ok-read_functions.is at way.read_functions.ensures.value in
+          rw (way.in_3.is, way.module-is, way.data_count-is)
+            (read-functions (rw (inner, rw way.section-is at ended) at items) grown (a, b, c, d, e, f))
+        | inr (inr (inl way)) ↦
+          let (shape, a, b, c, d, e, f) = rw way.in_ok-read_memory.is at way.read_memory.ensures.value in
+          rw (way.in_5.is, way.module-is, way.data_count-is)
+            (read-memory (rw (inner, rw way.section-is at ended) at shape) (a, b, c, d, e, f))
+        | inr (inr (inr (inl way))) ↦
+          let (_, items, grown, a, b, c, d, e, f) =
+            rw way.in_ok-read_globals.is at way.read_globals.ensures.value in
+          rw (way.in_6.is, way.module-is, way.data_count-is)
+            (read-globals (rw (inner, rw way.section-is at ended) at items) grown (a, b, c, d, e, f))
+        | inr (inr (inr (inr (inl way)))) ↦
+          let (_, items, grown, a, b, c, d, e, f) =
+            rw way.in_ok-read_exports.is at way.read_exports.ensures.value in
+          rw (way.in_7.is, way.module-is, way.data_count-is)
+            (read-exports (rw (inner, rw way.section-is at ended) at items) grown (a, b, c, d, e, f))
+        | inr (inr (inr (inr (inr (inl way))))) ↦
+          let (counted, bound, _) = rw way.in_ok-count.is at way.count.ensures.value in
+          rw (way.in_12-id.is, way.module-is, way.data_count-is)
+            (read-count (rw (inner, rw way.section-is at ended) at counted) bound)
+        | inr (inr (inr (inr (inr (inr (inl way)))))) ↦
+          let (_, items, grown, a, b, c, d, e, f) =
+            rw way.in_ok-read_code.is at way.read_code.ensures.value in
+          rw (way.in_10-id.is, way.module-is, way.data_count-is)
+            (read-code (rw (inner, rw way.section-is at ended) at items) grown (a, b, c, d, e, f))
+        | inr (inr (inr (inr (inr (inr (inr way)))))) ↦
+          let (_, items, grown, a, b, c, d, e, f) =
+            rw way.in_ok-read_data.is at way.read_data.ensures.value in
+          rw (way.in_11-id.is, way.module-is, way.data_count-is)
+            (read-data (rw (inner, rw way.section-is at ended) at items) grown (a, b, c, d, e, f))
+      ] in
+    (header, rw (rest, same)
+      (known-section (rw split at walked) count fits (rw same at known.if-order-last.is) read))
+
+pub impl-Module-a-validate-returns-2 {𝓁} : impl-Module-a-validate-returns-2-goal {𝓁}
+impl-Module-a-validate-returns-2 known =
+    let (header, walked) = known.loop-input.invariant in
+    let finished : known.loop-input.input.bytes.now ≡ [] = grind_qf in
+    (header, known.loop-input.last, known.loop-input.data_count, rw finished at walked,
+      rw (known.len-3.ensures.value, known.len-4.ensures.value) at known.if-len-len.is,
+      elim known.after-match-data_count.branch [
+        | inl way ↦
+            rw (way.in-Some.is, way.if-count-len.is, way.len-in-Some.ensures.value) data-count
+        | inr way ↦ rw way.in-None.is no-data-count
+      ])

@@ -12,7 +12,7 @@ use binary::Reader;
 pub use execute::{Fault, Instance, Value};
 
 ghost { from RattleWasm.Binary use Signed32, Signed64, Unsigned, Unsigned64 };
-ghost { from RattleWasm.Module use Index, Vector };
+ghost { from RattleWasm.Module use Index, Vector, magic };
 
 #[total]
 fn unsigned(input: &mut &[u8], left: u8) -> Option<u32>
@@ -336,7 +336,18 @@ impl<'a> Module<'a> {
         Some(self.bodies.get(index)?.jumps.as_slice())
     }
 
-    pub fn validate(bytes: &'a [u8]) -> Result<Self, Error> {
+    pub fn validate(bytes: &'a [u8]) -> Result<Self, Error>
+        ensures {
+            elim result [
+              | Ok parsed ↦ (bytes.now ≡ magic ++ drop 8 bytes.now)
+                  × (last : ℕ) × (count : Option ℕ)
+                  × specs.Sections (drop 8 bytes.now) specs.empty last count parsed []
+                  × (length parsed.functions ≡ length parsed.bodies)
+                  × specs.Counted count parsed.data
+              | Err _ ↦ ⊤
+            ]
+        }
+    {
         if bytes.len() > MAX_BYTES {
             return Err(Error {
                 kind: Kind::Limit,
@@ -424,6 +435,8 @@ impl<'a> Module<'a> {
               | Ok _ ↦ (xs : List types.Signature)
                   × Vector specs.TypeEntry section.old.bytes.now xs section.new.bytes.now
                   × (self.new.types ≡ self.old.types ++ xs)
+                  × (self.new.functions ≡ self.old.functions) × (self.new.memory ≡ self.old.memory) × (self.new.globals ≡ self.old.globals)
+                  × (self.new.data ≡ self.old.data) × (self.new.exports ≡ self.old.exports) × (self.new.bodies ≡ self.old.bodies)
               | Err _ ↦ ⊤
             ]
         }
@@ -460,6 +473,8 @@ impl<'a> Module<'a> {
             elim result [
               | Ok _ ↦ (xs : List ℕ) × Vector Index section.old.bytes.now xs section.new.bytes.now
                   × (self.new.functions ≡ self.old.functions ++ xs)
+                  × (self.new.types ≡ self.old.types) × (self.new.memory ≡ self.old.memory) × (self.new.globals ≡ self.old.globals)
+                  × (self.new.data ≡ self.old.data) × (self.new.exports ≡ self.old.exports) × (self.new.bodies ≡ self.old.bodies)
               | Err _ ↦ ⊤
             ]
         }
@@ -482,11 +497,14 @@ impl<'a> Module<'a> {
     fn read_memory(&mut self, section: &mut Reader<'a>) -> Result<(), Error>
         ensures {
             elim result [
-              | Ok _ ↦ (Unsigned 5 section.old.bytes.now 0 section.new.bytes.now
+              | Ok _ ↦ ((Unsigned 5 section.old.bytes.now 0 section.new.bytes.now
                     × (self.new.memory ≡ self.old.memory))
                   ⊎ ((limits : types.Limits)
                     × specs.OneMemory section.old.bytes.now limits section.new.bytes.now
-                    × (self.new.memory ≡ Some limits))
+                    × (self.new.memory ≡ Some limits)))
+                  × (self.new.types ≡ self.old.types) × (self.new.functions ≡ self.old.functions)
+                  × (self.new.globals ≡ self.old.globals) × (self.new.data ≡ self.old.data)
+                  × (self.new.exports ≡ self.old.exports) × (self.new.bodies ≡ self.old.bodies)
               | Err _ ↦ ⊤
             ]
         }
@@ -526,6 +544,8 @@ impl<'a> Module<'a> {
               | Ok _ ↦ (xs : List types.Global-Type)
                   × Vector specs.GlobalItem section.old.bytes.now xs section.new.bytes.now
                   × (self.new.globals ≡ self.old.globals ++ xs)
+                  × (self.new.types ≡ self.old.types) × (self.new.functions ≡ self.old.functions) × (self.new.memory ≡ self.old.memory)
+                  × (self.new.data ≡ self.old.data) × (self.new.exports ≡ self.old.exports) × (self.new.bodies ≡ self.old.bodies)
               | Err _ ↦ ⊤
             ]
         }
@@ -554,6 +574,8 @@ impl<'a> Module<'a> {
               | Ok _ ↦ (xs : List types.Segment)
                   × Vector specs.DataItem section.old.bytes.now xs section.new.bytes.now
                   × (self.new.data ≡ self.old.data ++ xs)
+                  × (self.new.types ≡ self.old.types) × (self.new.functions ≡ self.old.functions) × (self.new.memory ≡ self.old.memory)
+                  × (self.new.globals ≡ self.old.globals) × (self.new.exports ≡ self.old.exports) × (self.new.bodies ≡ self.old.bodies)
               | Err _ ↦ ⊤
             ]
         }
@@ -592,6 +614,8 @@ impl<'a> Module<'a> {
               | Ok _ ↦ (xs : List types.Export)
                   × Vector specs.ExportItem section.old.bytes.now xs section.new.bytes.now
                   × (self.new.exports ≡ self.old.exports ++ xs)
+                  × (self.new.types ≡ self.old.types) × (self.new.functions ≡ self.old.functions) × (self.new.memory ≡ self.old.memory)
+                  × (self.new.globals ≡ self.old.globals) × (self.new.data ≡ self.old.data) × (self.new.bodies ≡ self.old.bodies)
               | Err _ ↦ ⊤
             ]
         }
@@ -638,6 +662,8 @@ impl<'a> Module<'a> {
               | Ok _ ↦ (xs : List types.Body)
                   × Vector specs.CodeItem section.old.bytes.now xs section.new.bytes.now
                   × (self.new.bodies ≡ self.old.bodies ++ xs)
+                  × (self.new.types ≡ self.old.types) × (self.new.functions ≡ self.old.functions) × (self.new.memory ≡ self.old.memory)
+                  × (self.new.globals ≡ self.old.globals) × (self.new.data ≡ self.old.data) × (self.new.exports ≡ self.old.exports)
               | Err _ ↦ ⊤
             ]
         }

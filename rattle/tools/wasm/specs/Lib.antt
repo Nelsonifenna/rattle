@@ -12,14 +12,17 @@ from Rattle.wasm.types use
     I32RemU, I32Shl, I32ShrU, I32Sub, I32WrapI64, I32Xor, I64, I64Add, I64And, I64Clz, I64Const,
     I64Ctz, I64DivU, I64Eq, I64Eqz, I64ExtendI32S, I64ExtendI32U, I64GeU, I64GtU, I64LeU, I64LtU,
     I64Mul, I64Ne, I64Or, I64RemU, I64Shl, I64ShrU, I64Sub, I64Xor, If, Instruction, Load, LocalGet,
-    Limits, LocalSet, LocalTee, Loop, Memory, MemoryCopy, MemoryFill, MemoryGrow, MemorySize, Op, Return,
+    Limits, LocalSet, LocalTee, Loop, Memory, MemoryCopy, MemoryFill, MemoryGrow, MemorySize, Module,
+    Op, Return,
     Segment, Select, Signature, Store, Target, Unreachable, ValueType
 from RattleWasm.Binary use Signed32, Signed64, Unsigned, Unsigned64
-from RattleWasm.Module use Vector
+from Rattle.core.specs.Text.Utf8 use IsUtf8
+from RattleWasm.Module use Index, Vector
 from native.List use drop, length, take
 from native.Bool use eqb, ltb
 from std.Bool use Bool, cond, true, ◌&&◌, ◌||◌
 from std.List use List, [], map, ◌++◌, ◌∷◌
+from std.Logic use ◌⊎◌
 from std.Option use Option, none, some
 from std.Path use ◌≡◌
 
@@ -291,3 +294,111 @@ pub data DataItem : List ℕ → Segment → List ℕ → Type 0 where
       → segment.bytes.now ≡ take size after
       → rest ≡ drop size after
       → DataItem bytes segment rest
+
+abbrev pub types-only : Module → Module → Type 0
+types-only old new =
+    (new.functions ≡ old.functions) × (new.memory ≡ old.memory) × (new.globals ≡ old.globals)
+    × (new.data ≡ old.data) × (new.exports ≡ old.exports) × (new.bodies ≡ old.bodies)
+
+abbrev pub functions-only : Module → Module → Type 0
+functions-only old new =
+    (new.types ≡ old.types) × (new.memory ≡ old.memory) × (new.globals ≡ old.globals)
+    × (new.data ≡ old.data) × (new.exports ≡ old.exports) × (new.bodies ≡ old.bodies)
+
+abbrev pub memory-only : Module → Module → Type 0
+memory-only old new =
+    (new.types ≡ old.types) × (new.functions ≡ old.functions) × (new.globals ≡ old.globals)
+    × (new.data ≡ old.data) × (new.exports ≡ old.exports) × (new.bodies ≡ old.bodies)
+
+abbrev pub globals-only : Module → Module → Type 0
+globals-only old new =
+    (new.types ≡ old.types) × (new.functions ≡ old.functions) × (new.memory ≡ old.memory)
+    × (new.data ≡ old.data) × (new.exports ≡ old.exports) × (new.bodies ≡ old.bodies)
+
+abbrev pub data-only : Module → Module → Type 0
+data-only old new =
+    (new.types ≡ old.types) × (new.functions ≡ old.functions) × (new.memory ≡ old.memory)
+    × (new.globals ≡ old.globals) × (new.exports ≡ old.exports) × (new.bodies ≡ old.bodies)
+
+abbrev pub exports-only : Module → Module → Type 0
+exports-only old new =
+    (new.types ≡ old.types) × (new.functions ≡ old.functions) × (new.memory ≡ old.memory)
+    × (new.globals ≡ old.globals) × (new.data ≡ old.data) × (new.bodies ≡ old.bodies)
+
+abbrev pub bodies-only : Module → Module → Type 0
+bodies-only old new =
+    (new.types ≡ old.types) × (new.functions ≡ old.functions) × (new.memory ≡ old.memory)
+    × (new.globals ≡ old.globals) × (new.data ≡ old.data) × (new.exports ≡ old.exports)
+
+pub data Read : ℕ → List ℕ → Module → Module → Option ℕ → Option ℕ → Type 0 where
+  read-types : {body : List ℕ} {old new : Module} {count : Option ℕ} {xs : List Signature}
+      → Vector TypeEntry body xs []
+      → new.types ≡ old.types ++ xs
+      → types-only old new
+      → Read 1 body old new count count
+  read-functions : {body : List ℕ} {old new : Module} {count : Option ℕ} {xs : List ℕ}
+      → Vector Index body xs []
+      → new.functions ≡ old.functions ++ xs
+      → functions-only old new
+      → Read 3 body old new count count
+  read-memory : {body : List ℕ} {old new : Module} {count : Option ℕ}
+      → (Unsigned 5 body 0 [] × (new.memory ≡ old.memory))
+        ⊎ ((limits : Limits) × OneMemory body limits [] × (new.memory ≡ some limits))
+      → memory-only old new
+      → Read 5 body old new count count
+  read-globals : {body : List ℕ} {old new : Module} {count : Option ℕ} {xs : List Global-Type}
+      → Vector GlobalItem body xs []
+      → new.globals ≡ old.globals ++ xs
+      → globals-only old new
+      → Read 6 body old new count count
+  read-exports : {body : List ℕ} {old new : Module} {count : Option ℕ} {xs : List Export}
+      → Vector ExportItem body xs []
+      → new.exports ≡ old.exports ++ xs
+      → exports-only old new
+      → Read 7 body old new count count
+  read-code : {body : List ℕ} {old new : Module} {count : Option ℕ} {xs : List Body}
+      → Vector CodeItem body xs []
+      → new.bodies ≡ old.bodies ++ xs
+      → bodies-only old new
+      → Read 10 body old new count count
+  read-data : {body : List ℕ} {old new : Module} {count : Option ℕ} {xs : List Segment}
+      → Vector DataItem body xs []
+      → new.data ≡ old.data ++ xs
+      → data-only old new
+      → Read 11 body old new count count
+  read-count : {body : List ℕ} {current : Module} {count : Option ℕ} {n : ℕ}
+      → Unsigned 5 body n []
+      → n ≤ 4096
+      → Read 12 body current current count (some n)
+
+abbrev pub order : ℕ → ℕ
+order id = cond (eqb id 12) 10 (cond (eqb id 10) 11 (cond (eqb id 11) 12 id))
+
+pub data Sections : List ℕ → Module → ℕ → Option ℕ → Module → List ℕ → Type 0 where
+  no-sections : {bytes : List ℕ} {start : Module} → Sections bytes start 0 none start bytes
+  custom-section : {last size named : ℕ} {count : Option ℕ} {start current : Module}
+      {bytes rest after inner : List ℕ}
+      → Sections bytes start last count current (0 ∷ rest)
+      → Unsigned 5 rest size after
+      → size ≤ length after
+      → Unsigned 5 (take size after) named inner
+      → named ≤ length inner
+      → IsUtf8 (take named inner)
+      → Sections bytes start last count current (drop size after)
+  known-section : {id last size : ℕ} {count next : Option ℕ} {start old new : Module}
+      {bytes rest after : List ℕ}
+      → Sections bytes start last count old (id ∷ rest)
+      → Unsigned 5 rest size after
+      → size ≤ length after
+      → last < order id
+      → Read id (take size after) old new count next
+      → Sections bytes start (order id) next new (drop size after)
+
+abbrev pub empty : Module
+empty = record {
+  types = []; functions = []; memory = none; globals = []; «data» = []; exports = []; bodies = []
+}
+
+pub data Counted : Option ℕ → List Segment → Type 0 where
+  no-data-count : {segments : List Segment} → Counted none segments
+  data-count : {segments : List Segment} → Counted (some (length segments)) segments
