@@ -1,7 +1,7 @@
 -- Copyright 2026 Anthropic PBC
 -- SPDX-License-Identifier: Apache-2.0
 
-from Prim.Native.Nat use suc, zero, ℕ
+from Prim.Native.Nat use ℕ
 from RattleDenotation.Context use Context as Running
 from RattleDenotation.Denotation use run_function
 from RattleDenotation.Program use Program
@@ -22,12 +22,14 @@ from RattleWasm.Numeric use BinaryOp as WasmOp, Scalar, add64, extend-s, ne64, s
 from RattleWasm.Typing use
     Body, Context, Expression, Signature, binary-op, end, get, i32, i64, if-then, leave,
     next as then, set, tee, trap, unary-op
+from RattleWasmOutput.Linking use passed-at
 from RattleWasmOutput.Operators use Checked, added-signed, subtracted-signed
-from RattleWasmOutput.Rules use Agree, Emits, checks, copied, counted, function-lands, returns
+from RattleWasmOutput.Rules use
+    Emits, checks, copied, counted, function-lands, no-gets, none-passed, one-get, one-passed,
+    returns
 from RattleWasmOutput.Runs use Ends
-from RattleWasmOutput.Words use word
+from RattleWasmOutput.Words use word, word-words
 from native.Decide use ℕ_discrete
-from native.List use get_elem?
 from std.Bool use Bool, false, true
 from std.List use List, List-discrete, [], ◌++◌, ◌∷◌
 from std.Option use Option, none, some
@@ -149,20 +151,11 @@ pair-function op = record {
 
 emits : {op : BinaryOp} {opcode : ℕ} {wide : ℕ → ℕ} {f : ℕ → ℕ → ℕ}
     → Checked op (int int32) opcode 172 wide f
-    → Emits (λ _ _. ⊥) 3 13 [] (pair-function op).body (checked opcode) []
+    → Emits (λ _ _ _. ⊥) [ 1, 1, 1 ] 13 [] (pair-function op).body (checked opcode) []
 emits rule =
-    checks rule (copied (byte omega)) (copied (byte omega)) (byte omega) (byte omega) overflow
-      (byte omega) (byte omega) omega omega omega (returns (copied (byte omega)))
-
-held : (a b : Value) (x y : ℕ)
-    → word a ≡ some x
-    → word b ≡ some y
-    → Agree 3 (get_elem? [ a, b ]) (x ∷ y ∷ zeros declared-locals)
-held a b x y first second zero w has =
-    let same : a ≡ w = cc has in (x, rw (← same) first, refl, omega)
-held a b x y first second (suc zero) w has =
-    let same : b ≡ w = cc has in (y, rw (← same) second, refl, omega)
-held a b x y first second (suc (suc l)) w has = absurd (cc has)
+    checks rule (copied refl (one-get (byte omega) no-gets))
+      (copied refl (one-get (byte omega) no-gets)) (byte omega) (byte omega) overflow (byte omega)
+      (byte omega) refl omega omega omega (returns (copied refl (one-get (byte omega) no-gets)))
 
 -- Whatever the MIR function returns for two arguments, calling the export with their words
 -- returns the result's word. Runs that fault on overflow are not covered.
@@ -188,16 +181,24 @@ refines = (pair-decodes, pair-valid,
     λ program platform context a b v x y steps mem mem' first second run.
       let lands =
         function-lands program platform context {m = pair-module} {st = empty}
-          {ls = x ∷ y ∷ zeros declared-locals} (pair-function (add strict)) [ a, b ] v (λ _ _. ⊥)
-          (λ limit id index link. absurd link) (emits added-signed) (held a b x y first second)
+          {ls = x ∷ y ∷ zeros declared-locals} (pair-function (add strict)) [ a, b ] v (λ _ _ _. ⊥)
+          (λ limit id index sizes link. absurd link) (emits added-signed)
+          (passed-at
+            (one-passed (word-words a x first) refl refl
+              (one-passed (word-words b y second) refl refl none-passed))
+            [ 1 ] (zeros declared-locals))
           run in
       let path = counted lands.2 in
       (lands.0, path.0, lands.1, invocation here (callee refl refl refl) refl path.1),
     λ program platform context a b v x y steps mem mem' first second run.
       let lands =
         function-lands program platform context {m = pair-module} {st = empty}
-          {ls = x ∷ y ∷ zeros declared-locals} (pair-function (sub strict)) [ a, b ] v (λ _ _. ⊥)
-          (λ limit id index link. absurd link) (emits subtracted-signed) (held a b x y first second)
+          {ls = x ∷ y ∷ zeros declared-locals} (pair-function (sub strict)) [ a, b ] v (λ _ _ _. ⊥)
+          (λ limit id index sizes link. absurd link) (emits subtracted-signed)
+          (passed-at
+            (one-passed (word-words a x first) refl refl
+              (one-passed (word-words b y second) refl refl none-passed))
+            [ 1 ] (zeros declared-locals))
           run in
       let path = counted lands.2 in
       (lands.0, path.0, lands.1,

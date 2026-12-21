@@ -3,18 +3,56 @@
 
 from Prim.Native.Nat use suc, ℕ, ◌-◌, ◌^◌
 from RattleIntegers.Integer use negsuc, pos
-from RattleLanguage.Options use only_if
-from RattleLanguage.Syntax use i32, u32
-from RattleLanguage.Value use Value, int
+from RattleLanguage.Options use bind, only_if
+from RattleLanguage.Syntax use i32, u32, u8
+from RattleLanguage.Value use Value, Values, aggregate, int, next_value, no_values, ptr
 from native.Bool use ltb
 from std.Bool use false, true
+from std.List use List, [], ◌++◌, ◌∷◌
 from std.Option use Option, none, some
+from std.Path use ap, refl, subst, ◌∙◌, ◌≡◌
 
--- The Wasm word that holds a MIR value. A number outside its type has none.
+-- The Wasm word of a value that takes one. A number outside its type has none, and a pointer's
+-- word is its address, without its provenance.
+abbrev scalar : Value → Option ℕ
+scalar (Value.bool true) = some 1
+scalar (Value.bool false) = some 0
+scalar (int u8 (pos n)) = only_if (ltb n (2 ^ 8)) n
+scalar (int u32 (pos n)) = only_if (ltb n (2 ^ 32)) n
+scalar (int i32 (pos n)) = only_if (ltb n (2 ^ 31)) n
+scalar (int i32 (negsuc n)) = only_if (ltb n (2 ^ 31)) (2 ^ 32 - suc n)
+scalar (ptr pointer) = only_if (ltb pointer.address (2 ^ 32)) pointer.address
+scalar _ = none
+
+-- The Wasm words that hold a MIR value: a struct's are those of its fields in order.
+abbrev mutual
+  pub words : Value → Option (List ℕ)
+  words (aggregate _ _ fields) = all-words fields
+  words v = bind (scalar v) λ n. some [ n ]
+
+  pub all-words : Values → Option (List ℕ)
+  all-words no_values = some []
+  all-words (next_value first rest) =
+      bind (words first) λ a. bind (all-words rest) λ b. some (a ++ b)
+
+abbrev single : List ℕ → Option ℕ
+single [ n ] = some n
+single _ = none
+
+-- The word of a value that is held in one.
 abbrev pub word : Value → Option ℕ
-word (Value.bool true) = some 1
-word (Value.bool false) = some 0
-word (int u32 (pos n)) = only_if (ltb n (2 ^ 32)) n
-word (int i32 (pos n)) = only_if (ltb n (2 ^ 31)) n
-word (int i32 (negsuc n)) = only_if (ltb n (2 ^ 31)) (2 ^ 32 - suc n)
-word _ = none
+word v = bind (words v) single
+
+pub one-word : (v : Value) (n : ℕ) → words v ≡ some [ n ] → word v ≡ some n
+one-word v n e = ap (λ x. bind x single) e
+
+pub word-words : (v : Value) (n : ℕ) → word v ≡ some n → words v ≡ some [ n ]
+word-words v n is = go (words v) refl
+  where
+    go : (ws : Option (List ℕ)) → words v ≡ ws → words v ≡ some [ n ]
+    go none e = absurd (cc (subst (λ x. bind x single ≡ some n) e is))
+    go (some []) e = absurd (cc (subst (λ x. bind x single ≡ some n) e is))
+    go (some [ x ]) e =
+        let same : x ≡ n = cc (subst (λ x. bind x single ≡ some n) e is) in
+        e ∙ ap (λ y. some [ y ]) same
+    go (some (x ∷ y ∷ zs)) e = absurd (cc (subst (λ x. bind x single ≡ some n) e is))

@@ -1,7 +1,7 @@
 -- Copyright 2026 Anthropic PBC
 -- SPDX-License-Identifier: Apache-2.0
 
-from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌<◌, ◌^◌
+from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌, ◌<◌, ◌^◌
 from RattleDenotation.Context use Context as Running
 from RattleDenotation.Denotation use run_function
 from RattleDenotation.Program use Program
@@ -22,13 +22,14 @@ from RattleWasm.Numeric use Scalar, lts32
 from RattleWasm.Typing use
     Body, Context, Expression, Signature, binary-op, const, end, get, i32, i64, if-else, leave,
     next as then, set, trap
+from RattleWasmOutput.Linking use passed-at
 from RattleWasmOutput.Operators use less-signed
 from RattleWasmOutput.Rules use
-    Agree, Emits, assigns, computes, conds, copied, counted, done, function-lands, returns, signed
+    Emits, assigns, computes, conds, copied, counted, done, function-lands, no-gets, none-passed,
+    one-get, one-passed, returns, signed
 from RattleWasmOutput.Runs use Ends
-from RattleWasmOutput.Words use word
+from RattleWasmOutput.Words use word, word-words
 from native.Decide use dec_lt, ℕ_discrete
-from native.List use get_elem?
 from std.Bool use Bool, false, true
 from std.List use List, List-discrete, [], ◌++◌, ◌∷◌
 from std.Option use Option, none, some
@@ -146,13 +147,14 @@ clamp-function bound low = record {
 emits : (bound low : ℕ)
     → bound < 64
     → low < 64
-    → Emits (λ _ _. ⊥) 3 13 [] (clamp-function bound low).body (code bound low) []
+    → Emits (λ _ _ _. ⊥) [ 1, 1, 1 ] 13 [] (clamp-function bound low).body (code bound low) []
 emits bound low near small =
-    computes less-signed (copied (byte omega)) (signed (positive omega near λ last. absurd omega))
-      (byte omega) omega
-      (conds (copied (byte omega)) (taken low small) skipped
-        (assigns (signed (positive omega small λ last. absurd omega)) (byte omega) omega done)
-        (assigns (copied (byte omega)) (byte omega) omega done) (returns (copied (byte omega))))
+    computes less-signed (copied refl (one-get (byte omega) no-gets))
+      (signed (positive omega near λ last. absurd omega)) (byte omega) refl omega
+      (conds (copied refl (one-get (byte omega) no-gets)) (taken low small) skipped
+        (assigns (signed (positive omega small λ last. absurd omega)) (byte omega) refl omega done)
+        (assigns (copied refl (one-get (byte omega) no-gets)) (byte omega) refl omega done)
+        (returns (copied refl (one-get (byte omega) no-gets))))
 
 -- Whatever the MIR function returns for an argument, calling the export with the argument's
 -- word returns the result's word.
@@ -173,18 +175,13 @@ refines bound low near small = (clamp-decodes bound low, clamp-valid bound low n
     λ program platform context argument v x steps mem mem' is run.
       let lands =
         function-lands program platform context {m = clamp-module bound low} {st = empty}
-          {ls = x ∷ zeros declared-locals} (clamp-function bound low) [ argument ] v (λ _ _. ⊥)
-          (λ limit id index link. absurd link) (emits bound low near small) (held argument x is)
+          {ls = x ∷ zeros declared-locals} (clamp-function bound low) [ argument ] v (λ _ _ _. ⊥)
+          (λ limit id index sizes link. absurd link) (emits bound low near small)
+          (passed-at (one-passed (word-words argument x is) refl refl none-passed) [ 1, 1 ]
+            (zeros declared-locals))
           run in
       let path = counted lands.2 in
       (lands.0, path.0, lands.1, invocation here (callee refl refl refl) refl path.1))
-  where
-    held : (argument : Value) (x : ℕ)
-        → word argument ≡ some x
-        → Agree 3 (get_elem? [ argument ]) (x ∷ zeros declared-locals)
-    held argument x is zero w has =
-        let same : argument ≡ w = cc has in (x, rw (← same) is, refl, omega)
-    held argument x is (suc l) w has = absurd (cc has)
 
 -- ponytail: accepts the emitter's exact layout for `clamp` with one-byte constants 0–63, by
 -- comparing bytes; the statement rules replace the comparison as they grow.

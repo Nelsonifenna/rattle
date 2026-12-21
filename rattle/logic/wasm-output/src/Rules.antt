@@ -4,7 +4,7 @@
 -- MIR over 32-bit integer locals, and the Wasm that the emitter gives for it: one rule for each
 -- statement, and one proof that the rule's code does what the statement means.
 
-from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌<◌, ◌^◌, ◌≤◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
 from RattleDenotation.Context use Context, as_bool, concrete, has_type, have_types
 from RattleDenotation.Denotation use
     Flow, after_block, after_iteration, and_then, exiting, finish_with, normally, or_fault,
@@ -38,34 +38,60 @@ from RattleWasmOutput.Operators use
     Checked, Direct, applies, checked-plain, checked-sound, direct-plain, direct-sound, widens
 from RattleWasmOutput.Runs use
     Ends, along, bind-fault-ends, bind-pure-ends, bound, call-ends, fault-ends, pure-ends, step-ends
-from RattleWasmOutput.Words use word
+from RattleWasmOutput.Words use one-word, word, word-words, words
 from native.Decide use ℕ_discrete
 from native.List use drop, get_elem?, length, length-set, set
 from std.Bool use Bool, false, true
-from std.List use List, [], ◌∷◌
+from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use inr, ◌⊎◌
 from std.Option use Option, none, some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
--- Each MIR local that has a value is one of the first `mir` locals, and is in the Wasm local of
--- the same index. The Wasm locals after those are the emitter's own.
-abbrev pub Agree : ℕ → Locals → List ℕ → Type 0
-Agree mir locals ls =
+-- Where the MIR's locals are among the Wasm locals: a layout says how many Wasm locals each MIR
+-- local takes, and they come in order. The Wasm locals after those are the emitter's own.
+abbrev pub slot : List ℕ → ℕ → ℕ
+slot [] l = 0
+slot (w ∷ ws) zero = 0
+slot (w ∷ ws) (suc l) = w + slot ws l
+
+abbrev pub span : List ℕ → ℕ → ℕ
+span [] l = 0
+span (w ∷ ws) zero = w
+span (w ∷ ws) (suc l) = span ws l
+
+abbrev pub total : List ℕ → ℕ
+total [] = 0
+total (w ∷ ws) = w + total ws
+
+-- Each MIR local that has a value has the value's words in its Wasm locals.
+abbrev pub Agree : List ℕ → Locals → List ℕ → Type 0
+Agree lay locals ls =
     (l : Local) (v : Value)
     → locals l ≡ some v
-    → (n : ℕ) × (word v ≡ some n) × (get_elem? ls l ≡ some n) × (l < mir)
+    → (ws : List ℕ) × (words v ≡ some ws)
+      × (length ws ≡ span lay l)
+      × ((k : ℕ) → k < length ws → get_elem? ls (slot lay l + k) ≡ get_elem? ws k)
 
--- The code that pushes an operand, and what follows it.
-pub data Pushes : Operand → List ℕ → List ℕ → Type 0 where
-  copied : {l : Local} {bytes rest : List ℕ}
-      → Unsigned 5 bytes l rest
-      → Pushes (copy l) (32 ∷ bytes) rest
+-- The code that pushes some Wasm locals in a row.
+pub data Gets : ℕ → ℕ → List ℕ → List ℕ → Type 0 where
+  no-gets : {s : ℕ} {rest : List ℕ} → Gets s zero rest rest
+  one-get : {s w : ℕ} {bytes mid rest : List ℕ}
+      → Unsigned 5 bytes s mid
+      → Gets (suc s) w mid rest
+      → Gets s (suc w) (32 ∷ bytes) rest
+
+-- The code that pushes an operand, how many words it pushes, and what follows it.
+pub data Pushes (lay : List ℕ) : Operand → ℕ → List ℕ → List ℕ → Type 0 where
+  copied : {l : Local} {size : ℕ} {code rest : List ℕ}
+      → span lay l ≡ size
+      → Gets (slot lay l) size code rest
+      → Pushes lay (copy l) size code rest
   literally : {bits : ℕ} {bytes rest : List ℕ}
       → Signed32 5 bytes bits rest
-      → Pushes (constant (int u32) bits) (65 ∷ bytes) rest
+      → Pushes lay (constant (int u32) bits) 1 (65 ∷ bytes) rest
   signed : {bits : ℕ} {bytes rest : List ℕ}
       → Signed32 5 bytes bits rest
-      → Pushes (constant (int i32) bits) (65 ∷ bytes) rest
+      → Pushes lay (constant (int i32) bits) 1 (65 ∷ bytes) rest
 
 -- Where an `exit` goes. Wasm has a label for each `if` too, which MIR doesn't count: `true` is a
 -- block or a loop of the MIR, and `false` is an `if`.
@@ -78,91 +104,94 @@ pub data Target : List Bool → ℕ → ℕ → Type 0 where
       → Target scopes depth index
       → Target (false ∷ scopes) depth (suc index)
 
--- The code of a body, and what follows it. `count` is the number of Wasm locals, of which the
--- first `mir` are the MIR's.
--- The code that pushes a call's arguments in order.
-pub data PushesAll : List Operand → List ℕ → List ℕ → Type 0 where
-  none-pushed : {rest : List ℕ} → PushesAll [] rest rest
-  one-pushed : {o : Operand} {others : List Operand} {code mid rest : List ℕ}
-      → Pushes o code mid
-      → PushesAll others mid rest
-      → PushesAll (o ∷ others) code rest
+-- The code that pushes a call's arguments in order, and how many words each one takes.
+pub data PushesAll (lay : List ℕ) : List Operand → List ℕ → List ℕ → List ℕ → Type 0 where
+  none-pushed : {rest : List ℕ} → PushesAll lay [] [] rest rest
+  one-pushed : {o : Operand} {others : List Operand} {size : ℕ} {sizes code mid rest : List ℕ}
+      → Pushes lay o size code mid
+      → PushesAll lay others sizes mid rest
+      → PushesAll lay (o ∷ others) (size ∷ sizes) code rest
 
-pub data Emits (linked : FunctionId → ℕ → Type 0) (mir count : ℕ)
+-- The code of a body, and what follows it. `count` is the number of Wasm locals.
+pub data Emits (linked : FunctionId → ℕ → List ℕ → Type 0) (lay : List ℕ) (count : ℕ)
     : List Bool → Body → List ℕ → List ℕ → Type 0 where
-  done : {scopes : List Bool} {rest : List ℕ} → Emits linked mir count scopes skip rest rest
+  done : {scopes : List Bool} {rest : List ℕ} → Emits linked lay count scopes skip rest rest
   returns : {scopes : List Bool} {o : Operand} {more : Body} {code junk rest : List ℕ}
-      → Pushes o code (15 ∷ junk)
-      → Emits linked mir count scopes (return o ⨾ more) code rest
+      → Pushes lay o 1 code (15 ∷ junk)
+      → Emits linked lay count scopes (return o ⨾ more) code rest
   exits : {scopes : List Bool} {depth index : ℕ} {more : Body} {bytes junk rest : List ℕ}
       → Unsigned 5 bytes index junk
       → Target scopes depth index
-      → Emits linked mir count scopes (exit depth ⨾ more) (12 ∷ bytes) rest
+      → Emits linked lay count scopes (exit depth ⨾ more) (12 ∷ bytes) rest
   assigns :
       {scopes : List Bool} {o : Operand} {target : Local} {more : Body}
       {code bytes after rest : List ℕ}
-      → Pushes o code (33 ∷ bytes)
-      → Unsigned 5 bytes target after
-      → target < count
-      → Emits linked mir count scopes more after rest
-      → Emits linked mir count scopes (assign target (operand o) ⨾ more) code rest
+      → Pushes lay o 1 code (33 ∷ bytes)
+      → Unsigned 5 bytes (slot lay target) after
+      → span lay target ≡ 1
+      → slot lay target < count
+      → Emits linked lay count scopes more after rest
+      → Emits linked lay count scopes (assign target (operand o) ⨾ more) code rest
   computes :
       {scopes : List Bool} {op : BinaryOp} {ty : Ty} {opcode : ℕ} {l r : Operand} {target : Local}
       {more : Body} {code mid bytes after rest : List ℕ}
       → Direct op ty opcode
-      → Pushes l code mid
-      → Pushes r mid (opcode ∷ 33 ∷ bytes)
-      → Unsigned 5 bytes target after
-      → target < count
-      → Emits linked mir count scopes more after rest
-      → Emits linked mir count scopes (assign target (binary op ty l r) ⨾ more) code rest
+      → Pushes lay l 1 code mid
+      → Pushes lay r 1 mid (opcode ∷ 33 ∷ bytes)
+      → Unsigned 5 bytes (slot lay target) after
+      → span lay target ≡ 1
+      → slot lay target < count
+      → Emits linked lay count scopes more after rest
+      → Emits linked lay count scopes (assign target (binary op ty l r) ⨾ more) code rest
   checks :
       {c : Typed} {ls' : _} {scopes : List Bool} {op : BinaryOp} {ty : Ty} {opcode extend : ℕ}
       {wide : ℕ → ℕ} {f : ℕ → ℕ → ℕ} {l r : Operand} {target scratch : ℕ} {more : Body}
       {code m1 w1 w2 w3 tb after rest : List ℕ}
       → Checked op ty opcode extend wide f
-      → Pushes l code (extend ∷ m1)
-      → Pushes r m1 (extend ∷ opcode ∷ 34 ∷ w1)
+      → Pushes lay l 1 code (extend ∷ m1)
+      → Pushes lay r 1 m1 (extend ∷ opcode ∷ 34 ∷ w1)
       → Unsigned 5 w1 scratch (167 ∷ extend ∷ 32 ∷ w2)
       → Unsigned 5 w2 scratch (82 ∷ 4 ∷ 64 ∷ 0 ∷ 11 ∷ 32 ∷ w3)
       → Expression c ([] ∷ ls') 11 (0 ∷ 11 ∷ 32 ∷ w3) [] [] (32 ∷ w3)
       → Unsigned 5 w3 scratch (167 ∷ 33 ∷ tb)
-      → Unsigned 5 tb target after
-      → target < count
+      → Unsigned 5 tb (slot lay target) after
+      → span lay target ≡ 1
+      → slot lay target < count
       → scratch < count
-      → mir ≤ scratch
-      → Emits linked mir count scopes more after rest
-      → Emits linked mir count scopes (assign target (binary op ty l r) ⨾ more) code rest
+      → total lay ≤ scratch
+      → Emits linked lay count scopes more after rest
+      → Emits linked lay count scopes (assign target (binary op ty l r) ⨾ more) code rest
   calls :
-      {scopes : List Bool} {id : FunctionId} {arguments : List Operand} {target index : ℕ}
-      {more : Body} {code ib tb after rest : List ℕ}
-      → PushesAll arguments code (16 ∷ ib)
+      {scopes : List Bool} {id : FunctionId} {arguments : List Operand} {sizes : List ℕ}
+      {target index : ℕ} {more : Body} {code ib tb after rest : List ℕ}
+      → PushesAll lay arguments sizes code (16 ∷ ib)
       → Unsigned 5 ib index (33 ∷ tb)
-      → Unsigned 5 tb target after
-      → target < count
-      → linked id index
-      → Emits linked mir count scopes more after rest
-      → Emits linked mir count scopes (invoke target (function id []) arguments ⨾ more) code rest
+      → Unsigned 5 tb (slot lay target) after
+      → span lay target ≡ 1
+      → slot lay target < count
+      → linked id index sizes
+      → Emits linked lay count scopes more after rest
+      → Emits linked lay count scopes (invoke target (function id []) arguments ⨾ more) code rest
   conds :
       {c : Typed} {ls' : _} {scopes : List Bool} {o : Operand} {on_true on_false more : Body}
       {code first second after rest : List ℕ}
-      → Pushes o code (4 ∷ 64 ∷ first)
+      → Pushes lay o 1 code (4 ∷ 64 ∷ first)
       → Expression c ([] ∷ ls') 5 first [] [] second
       → Expression c ([] ∷ ls') 11 second [] [] after
-      → Emits linked mir count (false ∷ scopes) on_true first (5 ∷ second)
-      → Emits linked mir count (false ∷ scopes) on_false second (11 ∷ after)
-      → Emits linked mir count scopes more after rest
-      → Emits linked mir count scopes (Statement.cond o on_true on_false ⨾ more) code rest
+      → Emits linked lay count (false ∷ scopes) on_true first (5 ∷ second)
+      → Emits linked lay count (false ∷ scopes) on_false second (11 ∷ after)
+      → Emits linked lay count scopes more after rest
+      → Emits linked lay count scopes (Statement.cond o on_true on_false ⨾ more) code rest
   blocks : {c : Typed} {ls' : _} {scopes : List Bool} {body more : Body} {inner after rest : List ℕ}
       → Expression c ([] ∷ ls') 11 inner [] [] after
-      → Emits linked mir count (true ∷ scopes) body inner (11 ∷ after)
-      → Emits linked mir count scopes more after rest
-      → Emits linked mir count scopes (block body ⨾ more) (2 ∷ 64 ∷ inner) rest
+      → Emits linked lay count (true ∷ scopes) body inner (11 ∷ after)
+      → Emits linked lay count scopes more after rest
+      → Emits linked lay count scopes (block body ⨾ more) (2 ∷ 64 ∷ inner) rest
   loops :
       {c : Typed} {ls' : _} {scopes : List Bool} {body more : Body} {inner after junk rest : List ℕ}
       → Expression c ([] ∷ ls') 11 inner [] [] after
-      → Emits linked mir count (true ∷ scopes) body inner (12 ∷ 0 ∷ junk)
-      → Emits linked mir count scopes (loop body ⨾ more) (3 ∷ 64 ∷ inner) rest
+      → Emits linked lay count (true ∷ scopes) body inner (12 ∷ 0 ∷ junk)
+      → Emits linked lay count scopes (loop body ⨾ more) (3 ∷ 64 ∷ inner) rest
 
 pub data Reaches (m : Module) : Config → Config → Type 0 where
   here : {c : Config} → Reaches m c c
@@ -188,29 +217,103 @@ set-other (x ∷ xs) zero (suc j) a apart = refl
 set-other (x ∷ xs) (suc i) zero a apart = refl
 set-other (x ∷ xs) (suc i) (suc j) a apart = set-other xs i j a λ e. apart (ap suc e)
 
-kept : {mir : ℕ} {locals : Locals} {ls : List ℕ} (target n : ℕ) (w : Value)
-    → Agree mir locals ls
+set-one : (ls : List ℕ) (s n i k : ℕ)
+    → s < length ls
+    → i ≡ s + k
+    → k < 1
+    → get_elem? (set ls s n) i ≡ get_elem? [ n ] k
+set-one ls s n i zero inside at small =
+    let same : s ≡ i = omega in
+    subst (λ x. get_elem? (set ls s n) x ≡ some n) same (set-same ls s n inside)
+set-one ls s n i (suc k) inside at small = absurd omega
+
+-- A local of one word shares its Wasm local with no other local.
+clear : (lay : List ℕ) (a b k : ℕ)
+    → (a ≡ b → ⊥)
+    → k < span lay a
+    → span lay b ≡ 1
+    → slot lay a + k ≡ slot lay b
+    → ⊥
+clear [] a b k apart small narrow same = absurd omega
+clear (w ∷ ws) zero zero k apart small narrow same = apart refl
+clear (w ∷ ws) zero (suc b) k apart small narrow same = absurd omega
+clear (w ∷ ws) (suc a) zero k apart small narrow same = absurd omega
+clear (w ∷ ws) (suc a) (suc b) k apart small narrow same =
+    clear ws a b k (λ e. apart (ap suc e)) small narrow omega
+
+below : (lay : List ℕ) (l k : ℕ) → k < span lay l → slot lay l + k < total lay
+below [] l k small = absurd omega
+below (w ∷ ws) zero k small = omega
+below (w ∷ ws) (suc l) k small = omega (below ws l k small)
+
+kept : {lay : List ℕ} {locals : Locals} {ls : List ℕ} (target n : ℕ) (w : Value)
+    → Agree lay locals ls
     → word w ≡ some n
-    → target < length ls
-    → target < mir
-    → Agree mir (update locals target w) (set ls target n)
-kept {mir = mir} {ls = ls} target n w agree is inside low l v has = go (ℕ_discrete l target)
+    → slot lay target < length ls
+    → span lay target ≡ 1
+    → Agree lay (update locals target w) (set ls (slot lay target) n)
+kept {lay = lay} {ls = ls} target n w agree is inside narrow l v has = go (ℕ_discrete l target)
   where
     go :
         Dec (l ≡ target)
-        → (k : ℕ) × (word v ≡ some k) × (get_elem? (set ls target n) l ≡ some k) × (l < mir)
-    go (yes p) = (n, grind, grind (set-same ls target n inside), omega (p, low))
+        → (ws : List ℕ) × (words v ≡ some ws)
+          × (length ws ≡ span lay l)
+          × ((k : ℕ)
+              → k < length ws
+              → get_elem? (set ls (slot lay target) n) (slot lay l + k) ≡ get_elem? ws k)
+    go (yes p) = ([ n ], grind (word-words w n is),
+        subst (λ x. 1 ≡ span lay x) (sym p) (sym narrow),
+        λ k small.
+          set-one ls (slot lay target) n (slot lay l + k) k inside (omega (ap (slot lay) p)) small)
     go (no q) =
-        let held = agree l v grind in (held.0, held.1, grind (set-other ls target l n), held.3)
+        let held = agree l v grind in
+        (held.0, held.1, held.2,
+          λ k small.
+            set-other ls (slot lay target) (slot lay l + k) n
+              (λ e. clear lay l target k q (omega (small, held.2)) narrow (sym e))
+            ∙ held.3 k small)
 
 -- Setting one of the emitter's own locals leaves the MIR's locals alone.
-spared : {mir : ℕ} {locals : Locals} {ls : List ℕ} (own n : ℕ)
-    → Agree mir locals ls
-    → mir ≤ own
-    → Agree mir locals (set ls own n)
-spared {ls = ls} own n agree above l v has =
+spared : {lay : List ℕ} {locals : Locals} {ls : List ℕ} (own n : ℕ)
+    → Agree lay locals ls
+    → total lay ≤ own
+    → Agree lay locals (set ls own n)
+spared {lay = lay} {ls = ls} own n agree above l v has =
     let held = agree l v has in
-    (held.0, held.1, set-other ls own l n (λ e. absurd (omega (e, held.3, above))) ∙ held.2, held.3)
+    (held.0, held.1, held.2,
+      λ k small.
+        set-other ls own (slot lay l + k) n
+          (λ e. absurd (omega (e, below lay l k (omega (small, held.2)), above)))
+        ∙ held.3 k small)
+
+-- A local of one word has the word of its value in its Wasm local.
+one : {lay : List ℕ} {locals : Locals} {ls : List ℕ}
+    → Agree lay locals ls
+    → (l : Local) (v : Value) → locals l ≡ some v
+    → span lay l ≡ 1
+    → (n : ℕ) × (word v ≡ some n) × (get_elem? ls (slot lay l) ≡ some n)
+one {lay = lay} {ls = ls} agree l v has narrow =
+    let held = agree l v has in go held.0 held.1 (held.2 ∙ narrow) held.3
+  where
+    go : (ws : List ℕ)
+        → words v ≡ some ws
+        → length ws ≡ 1
+        → ((k : ℕ) → k < length ws → get_elem? ls (slot lay l + k) ≡ get_elem? ws k)
+        → (n : ℕ) × (word v ≡ some n) × (get_elem? ls (slot lay l) ≡ some n)
+    go [] e size at = absurd omega
+    go [ n ] e size at =
+        let same : slot lay l + 0 ≡ slot lay l = omega in
+        (n, one-word v n e, subst (λ i. get_elem? ls i ≡ some n) same (at 0 omega))
+    go (n ∷ x ∷ xs) e size at = absurd omega
+
+-- A stack after words are pushed on it one by one.
+abbrev pub pile : List ℕ → List ℕ → List ℕ
+pile [] stack = stack
+pile (word ∷ words) stack = pile words (word ∷ stack)
+
+pile-append : (a b stack : List ℕ) → pile (a ++ b) stack ≡ pile b (pile a stack)
+pile-append [] b stack = refl
+pile-append (x ∷ a) b stack = pile-append a b (x ∷ stack)
 
 nth : {A : Type 0} (xs : List A) (i : ℕ) → i < length xs → (x : A) × (get_elem? xs i ≡ some x)
 nth [] i inside = absurd omega
@@ -221,13 +324,6 @@ reach : {scopes : List Bool} {depth index : ℕ} → Target scopes depth index �
 reach found = omega
 reach (deeper t) = omega (reach t)
 reach (through t) = omega (reach t)
-
-present : {A B : Type 0} (xs : List A) (i : ℕ) (k : A → Option B) (b : B)
-    → bind (get_elem? xs i) k ≡ some b
-    → i < length xs
-present [] i k b has = absurd (cc has)
-present (x ∷ xs) zero k b has = omega
-present (x ∷ xs) (suc i) k b has = omega (present xs i k b has)
 
 -- What each statement's tree is, by what its operands are.
 mod _ (context : Context) (types : List Ty) where
@@ -302,11 +398,6 @@ mod _ (context : Context) (types : List Ty) where
       → changed ≡ update locals target w
   written locals changed w wrote = grind
 
-  written-inside : (target : Local) (locals changed : Locals) (w : Value)
-      → write context types locals target w ≡ some changed
-      → target < length types
-  written-inside target locals changed w wrote = present types target _ changed wrote
-
   return-faults : (o : Operand) (locals : Locals)
       → read context locals o ≡ none
       → run_statement context types (return o) locals ≡ node fault
@@ -378,43 +469,80 @@ mod _ (context : Context) (types : List Ty) where
 
 mod _ (context : Context) {m : Module} where
   pushed :
-      {o : Operand} {code rest stack ls : List ℕ} {labels : List Label} {cs : List Frame}
-      {st : Store} {r mir : ℕ} (locals : Locals) (v : Value)
-      → Agree mir locals ls
-      → Pushes o code rest
+      {lay : List ℕ} {o : Operand} {code rest stack ls : List ℕ} {labels : List Label}
+      {cs : List Frame} {st : Store} {r : ℕ} (locals : Locals) (v : Value)
+      → Agree lay locals ls
+      → Pushes lay o 1 code rest
       → read context locals o ≡ some v
       → (n : ℕ) × (word v ≡ some n)
         × Step m
             (active (frame r code stack ls labels) cs st)
             (active (frame r rest (n ∷ stack) ls labels) cs st)
-  pushed locals v agree (copied index) has =
-      let held = agree _ v has in (held.0, held.1, plain (get-local index held.2))
+  pushed locals v agree (copied narrow (one-get index no-gets)) has =
+      let held = one agree _ v has narrow in (held.0, held.1, plain (get-local index held.2))
   pushed locals v agree (literally {bits = bits} value) has = (bits, grind, plain (literal value))
   pushed locals v agree (signed {bits = bits} value) has = (bits, grind, plain (literal value))
 
--- The arguments of a call, and the words that stand for them.
-pub data Passed : List Value → List ℕ → Type 0 where
-  none-passed : Passed [] []
-  one-passed : {v : Value} {n : ℕ} {values : List Value} {words : List ℕ}
-      → word v ≡ some n
-      → Passed values words
-      → Passed (v ∷ values) (n ∷ words)
+  got :
+      {code rest ls : List ℕ} {labels : List Label} {cs : List Frame} {st : Store} {r s w : ℕ}
+      (stack : List ℕ)
+      → Gets s w code rest
+      → (ws : List ℕ) → length ws ≡ w
+      → ((k : ℕ) → k < length ws → get_elem? ls (s + k) ≡ get_elem? ws k)
+      → Reaches m
+          (active (frame r code stack ls labels) cs st)
+          (active (frame r rest (pile ws stack) ls labels) cs st)
+  got stack no-gets [] size at = here
+  got stack no-gets (x ∷ xs) size at = absurd omega
+  got stack (one-get index more) [] size at = absurd omega
+  got {ls = ls} {s = s} stack (one-get index more) (x ∷ xs) size at =
+      let same : s + 0 ≡ s = omega in
+      let top : get_elem? ls s ≡ some x = subst (λ i. get_elem? ls i ≡ some x) same (at 0 omega) in
+      then (plain (get-local index top)) (
+        got (x ∷ stack) more xs omega λ k small.
+          let moved : s + suc k ≡ suc s + k = omega in
+          subst (λ i. get_elem? ls i ≡ get_elem? xs k) moved (at (suc k) omega))
 
--- A stack after words are pushed on it one by one.
-abbrev pub pile : List ℕ → List ℕ → List ℕ
-pile [] stack = stack
-pile (word ∷ words) stack = pile words (word ∷ stack)
+  -- An operand of any size: its words go on the stack in order.
+  pushed-wide :
+      {lay : List ℕ} {o : Operand} {size : ℕ} {code rest ls : List ℕ} {labels : List Label}
+      {cs : List Frame} {st : Store} {r : ℕ} (stack : List ℕ) (locals : Locals) (v : Value)
+      → Agree lay locals ls
+      → Pushes lay o size code rest
+      → read context locals o ≡ some v
+      → (ws : List ℕ) × (words v ≡ some ws)
+        × (length ws ≡ size)
+        × Reaches m
+            (active (frame r code stack ls labels) cs st)
+            (active (frame r rest (pile ws stack) ls labels) cs st)
+  pushed-wide stack locals v agree (copied wide gets) has =
+      let held = agree _ v has in
+      (held.0, held.1, held.2 ∙ wide, got stack gets held.0 (held.2 ∙ wide) held.3)
+  pushed-wide stack locals v agree (literally {bits = bits} value) has =
+      ([ bits ], word-words v bits grind, refl, then (plain (literal value)) here)
+  pushed-wide stack locals v agree (signed {bits = bits} value) has =
+      ([ bits ], word-words v bits grind, refl, then (plain (literal value)) here)
 
-mod _ (program : Program) (platform : Platform) (linked : FunctionId → ℕ → Type 0) {m : Module}
-    {st : Store} where
+-- The arguments of a call, how many words each takes, and the words that stand for them all.
+pub data Passed : List Value → List ℕ → List ℕ → Type 0 where
+  none-passed : Passed [] [] []
+  one-passed : {v : Value} {ws : List ℕ} {size : ℕ} {values : List Value} {sizes rest all : List ℕ}
+      → words v ≡ some ws
+      → length ws ≡ size
+      → ws ++ rest ≡ all
+      → Passed values sizes rest
+      → Passed (v ∷ values) (size ∷ sizes) all
+
+mod _ (program : Program) (platform : Platform) (linked : FunctionId → ℕ → List ℕ → Type 0)
+    {m : Module} {st : Store} where
   -- What a linked function's index has to do for every call that takes fewer than `limit` steps.
   abbrev pub Called : ℕ → Type 1
   Called limit =
-      (id : FunctionId) (index : ℕ)
-      → linked id index
+      (id : FunctionId) (index : ℕ) (sizes : List ℕ)
+      → linked id index sizes
       → (i : ℕ) → i < limit
       → (values : List Value) (words : List ℕ) (result : Concrete) (mem mem' : Memory) (v : Value)
-      → Passed values words
+      → Passed values sizes words
       → Ends program platform i mem
           (enter-callee program (call (record { id = id; generic_args = [] }) values result)) mem' v
       → (r : ℕ) (bytes rest stack ls : List ℕ) (labels : List Label) (cs : List Frame)
@@ -425,33 +553,36 @@ mod _ (program : Program) (platform : Platform) (linked : FunctionId → ℕ →
 
 mod _ (context : Context) {m : Module} where
   pushed-all :
-      {arguments : List Operand} {code rest stack ls : List ℕ} {labels : List Label}
-      {cs : List Frame} {st : Store} {r mir : ℕ} (locals : Locals) (values : List Value)
-      → Agree mir locals ls
-      → PushesAll arguments code rest
+      {lay : List ℕ} {arguments : List Operand} {sizes code rest stack ls : List ℕ}
+      {labels : List Label} {cs : List Frame} {st : Store} {r : ℕ} (locals : Locals)
+      (values : List Value)
+      → Agree lay locals ls
+      → PushesAll lay arguments sizes code rest
       → traverse (read context locals) arguments ≡ some values
-      → (words : List ℕ) × Passed values words
+      → (words : List ℕ) × Passed values sizes words
         × Reaches m
             (active (frame r code stack ls labels) cs st)
             (active (frame r rest (pile words stack) ls labels) cs st)
   pushed-all locals values agree none-pushed has =
-      let same : [] ≡ values = cc has in ([], subst (λ x. Passed x []) same none-passed, here)
+      let same : [] ≡ values = cc has in ([], subst (λ x. Passed x [] []) same none-passed, here)
   pushed-all {code = code} {stack = stack} {ls = ls} {labels = labels} {cs = cs} {st = st} {r = r}
         locals values agree
-        (one-pushed {o = o} {others = others} {mid = between} {rest = rest} push more) has =
-      go (λ n vs d. pushed-all {stack = n ∷ stack} locals vs agree more d) (read context locals o)
-        refl (traverse (read context locals) others) refl
+        (one-pushed {o = o} {others = others} {size = size} {sizes = sizes} {mid = between}
+          {rest = rest} push more)
+        has =
+      go (λ ws vs d. pushed-all {stack = pile ws stack} locals vs agree more d)
+        (read context locals o) refl (traverse (read context locals) others) refl
     where
       go :
-          ((n : ℕ) (vs : List Value)
+          ((ws : List ℕ) (vs : List Value)
             → traverse (read context locals) others ≡ some vs
-            → (words : List ℕ) × Passed vs words
+            → (words : List ℕ) × Passed vs sizes words
               × Reaches m
-                  (active (frame r between (n ∷ stack) ls labels) cs st)
-                  (active (frame r rest (pile words (n ∷ stack)) ls labels) cs st))
+                  (active (frame r between (pile ws stack) ls labels) cs st)
+                  (active (frame r rest (pile words (pile ws stack)) ls labels) cs st))
           → (first : Option Value) → read context locals o ≡ first
           → (later : Option (List Value)) → traverse (read context locals) others ≡ later
-          → (words : List ℕ) × Passed values words
+          → (words : List ℕ) × Passed values (size ∷ sizes) words
             × Reaches m
                 (active (frame r code stack ls labels) cs st)
                 (active (frame r rest (pile words stack) ls labels) cs st)
@@ -478,10 +609,17 @@ mod _ (context : Context) {m : Module} where
               e has in
           let same : v ∷ vs ≡ values =
             cc (subst (λ x. bind x (λ more. some (v ∷ more)) ≡ some values) d first) in
-          let step = pushed context {st = st} {r = r} locals v agree push e in
+          let step = pushed-wide context {m = m} {st = st} {r = r} stack locals v agree push e in
           let tail = again step.0 vs d in
-          (step.0 ∷ tail.0, subst (λ x. Passed x (step.0 ∷ tail.0)) same (one-passed step.1 tail.1),
-            then step.2 tail.2)
+          (step.0 ++ tail.0,
+            subst (λ x. Passed x (size ∷ sizes) (step.0 ++ tail.0)) same
+              (one-passed step.1 step.2 refl tail.1),
+            join step.3 (
+              subst
+                (λ x.
+                  Reaches m (active (frame r between (pile step.0 stack) ls labels) cs st)
+                    (active (frame r rest x ls labels) cs st))
+                (sym (pile-append step.0 tail.0 stack)) tail.2))
 
 -- Where a `return` goes: out of the call, or back to the caller with the result on its stack.
 abbrev pub home : Store → List Frame → ℕ → Config
@@ -496,7 +634,8 @@ goes-home st [] = out by-return
 goes-home st (frame r code stack ls labels ∷ cs) = hand-back by-return
 
 mod _ (program : Program) (platform : Platform) (context : Context) (types : List Ty) (count : ℕ)
-    {m : Module} {st : Store} {cs : List Frame} (linked : FunctionId → ℕ → Type 0) (limit : ℕ)
+    (lay : List ℕ) {m : Module} {st : Store} {cs : List Frame}
+    (linked : FunctionId → ℕ → List ℕ → Type 0) (limit : ℕ)
     (called : Called program platform linked {m = m} {st = st} limit) where
   -- The start of a statement: nothing is on the stack.
   abbrev pub At : List ℕ → List ℕ → List Label → Config
@@ -522,12 +661,10 @@ mod _ (program : Program) (platform : Platform) (context : Context) (types : Lis
   abbrev pub Outcome : Config → List Bool → List Label → List ℕ → Flow → Type 0
   Outcome start scopes labels rest (normally locals) =
       (ls : List ℕ) × (length ls ≡ count)
-      × Agree (length types) locals ls
+      × Agree lay locals ls
       × Reaches m start (At rest ls labels)
   Outcome start scopes labels rest (exiting depth locals) =
-      (ls : List ℕ) × (length ls ≡ count)
-      × Agree (length types) locals ls
-      × Jump start scopes labels depth ls
+      (ls : List ℕ) × (length ls ≡ count) × Agree lay locals ls × Jump start scopes labels depth ls
   Outcome start scopes labels rest (returning v) =
       (n : ℕ) × (word v ≡ some n) × Reaches m start (home st cs n)
 
@@ -603,7 +740,7 @@ mod _ (program : Program) (platform : Platform) (context : Context) (types : Lis
       (j : ℕ) (mem mem' : Memory) (locals : Locals) (ls : List ℕ)
       → j ≤ limit
       → length ls ≡ count
-      → Agree (length types) locals ls
+      → Agree lay locals ls
       → Ends program platform j mem (run_body context types body locals) mem' flow
       → Outcome (At code ls labels) scopes labels rest flow
 
@@ -633,9 +770,7 @@ mod _ (program : Program) (platform : Platform) (context : Context) (types : Lis
   abbrev Leaves : Config → List Bool → List Label → Flow → Type 0
   Leaves start scopes labels (normally locals) = ⊥
   Leaves start scopes labels (exiting depth locals) =
-      (ls : List ℕ) × (length ls ≡ count)
-      × Agree (length types) locals ls
-      × Jump start scopes labels depth ls
+      (ls : List ℕ) × (length ls ≡ count) × Agree lay locals ls × Jump start scopes labels depth ls
   Leaves start scopes labels (returning v) =
       (n : ℕ) × (word v ≡ some n) × Reaches m start (home st cs n)
 
@@ -654,7 +789,7 @@ mod _ (program : Program) (platform : Platform) (context : Context) (types : Lis
       → ((k : ℕ) (locals : Locals) (ls : List ℕ)
           → b ≡ suc k
           → length ls ≡ count
-          → Agree (length types) locals ls
+          → Agree lay locals ls
           → Ends program platform k mem (iterate (Round body) locals) mem' flow
           → Leaves (At inner ls (repeat inner 0 ∷ labels)) scopes labels flow)
       → Outcome start (true ∷ scopes) (repeat inner 0 ∷ labels) (12 ∷ 0 ∷ junk) round
@@ -680,7 +815,7 @@ mod _ (program : Program) (platform : Platform) (context : Context) (types : Lis
       → (fuel i : ℕ) {mem mem' : Memory} (locals : Locals) (ls : List ℕ) → i < fuel
       → i ≤ limit
       → length ls ≡ count
-      → Agree (length types) locals ls
+      → Agree lay locals ls
       → Ends program platform i mem (iterate (Round body) locals) mem' flow
       → Leaves (At inner ls (repeat inner 0 ∷ labels)) scopes labels flow
   rounds body flow inside zero i locals ls small under fits agree ends = absurd omega
@@ -709,7 +844,7 @@ mod _ (program : Program) (platform : Platform) (context : Context) (types : Lis
   cond-case :
       {c : Typed} {ls' : _} {scopes : List Bool} {labels : List Label} {o : Operand}
       {on_true on_false more : Body} {code first second tail rest : List ℕ} (flow : Flow)
-      → Pushes o code (4 ∷ 64 ∷ first)
+      → Pushes lay o 1 code (4 ∷ 64 ∷ first)
       → Expression c ([] ∷ ls') 5 first [] [] second
       → Expression c ([] ∷ ls') 11 second [] [] tail
       → ((f : Flow) → Next (false ∷ scopes) (onward 0 tail 0 ∷ labels) on_true first (5 ∷ second) f)
@@ -837,15 +972,17 @@ mod _ (program : Program) (platform : Platform) (context : Context) (types : Lis
       {l r : Operand} {target : Local} {more : Body} {code mid bytes tail rest : List ℕ}
       (flow : Flow)
       → Direct op ty opcode
-      → Pushes l code mid
-      → Pushes r mid (opcode ∷ 33 ∷ bytes)
-      → Unsigned 5 bytes target tail
-      → target < count
+      → Pushes lay l 1 code mid
+      → Pushes lay r 1 mid (opcode ∷ 33 ∷ bytes)
+      → Unsigned 5 bytes (slot lay target) tail
+      → span lay target ≡ 1
+      → slot lay target < count
       → Next scopes labels more tail rest flow
       → Next scopes labels (assign target (binary op ty l r) ⨾ more) code rest flow
   binary-case {scopes = scopes} {labels = labels} {op = op} {ty = ty} {l = l} {r = r}
         {target = target} {more = more} {code = code} {bytes = bytes} {rest = rest} flow direct
-        push-left push-right index inside onward-to j mem mem' locals ls under fits agree ends =
+        push-left push-right index narrow inside onward-to j mem mem' locals ls under fits agree
+        ends =
       first (read_as context locals ty l) refl
     where
       fourth : (a b v : Value) (result : Option Locals)
@@ -867,22 +1004,21 @@ mod _ (program : Program) (platform : Platform) (context : Context) (types : Lis
           let result =
             direct-sound {rest = 33 ∷ bytes} {s = []} {ls = ls} context a b v left.0 right.0 direct
               typed.1 g left.1 right.1 in
-          let within : target < length ls = omega (fits, inside) in
+          let within : slot lay target < length ls = omega (fits, inside) in
           let ran : Ends program platform j _ (run_body context types more changed) _ flow =
             bind-pure-ends (and_then (run_body context types more))
               (binary-gives context types op ty l r target locals changed a b v
                 (direct-plain direct) e f g d)
               ends in
-          let agreed : Agree (length types) changed (set ls target result.0) =
-            rw (written context types locals changed v d) (
-              kept target result.0 v agree result.1 within
-                (written-inside context types target locals changed v d)) in
+          let agreed : Agree lay changed (set ls (slot lay target) result.0) =
+            rw (written context types locals changed v d)
+              (kept target result.0 v agree result.1 within narrow) in
           after
             (then left.2
               (then right.2 (then (plain result.2) (then (plain (set-local index within)) here))))
             flow
-            (onward-to j _ _ changed (set ls target result.0) under
-              (length-set ls target result.0 ∙ fits) agreed ran)
+            (onward-to j _ _ changed (set ls (slot lay target) result.0) under
+              (length-set ls (slot lay target) result.0 ∙ fits) agreed ran)
 
       third : (a b : Value) (value : Option Value)
           → read_as context locals ty l ≡ some a
@@ -916,22 +1052,23 @@ mod _ (program : Program) (platform : Platform) (context : Context) (types : Lis
       {opcode extend : ℕ} {wide : ℕ → ℕ} {f : ℕ → ℕ → ℕ} {l r : Operand} {target scratch : ℕ}
       {more : Body} {code m1 w1 w2 w3 tb tail rest : List ℕ} (flow : Flow)
       → Checked op ty opcode extend wide f
-      → Pushes l code (extend ∷ m1)
-      → Pushes r m1 (extend ∷ opcode ∷ 34 ∷ w1)
+      → Pushes lay l 1 code (extend ∷ m1)
+      → Pushes lay r 1 m1 (extend ∷ opcode ∷ 34 ∷ w1)
       → Unsigned 5 w1 scratch (167 ∷ extend ∷ 32 ∷ w2)
       → Unsigned 5 w2 scratch (82 ∷ 4 ∷ 64 ∷ 0 ∷ 11 ∷ 32 ∷ w3)
       → Expression c ([] ∷ ls') 11 (0 ∷ 11 ∷ 32 ∷ w3) [] [] (32 ∷ w3)
       → Unsigned 5 w3 scratch (167 ∷ 33 ∷ tb)
-      → Unsigned 5 tb target tail
-      → target < count
+      → Unsigned 5 tb (slot lay target) tail
+      → span lay target ≡ 1
+      → slot lay target < count
       → scratch < count
-      → length types ≤ scratch
+      → total lay ≤ scratch
       → Next scopes labels more tail rest flow
       → Next scopes labels (assign target (binary op ty l r) ⨾ more) code rest flow
   checked-case {scopes = scopes} {labels = labels} {op = op} {ty = ty} {wide = wide} {f = f} {l = l}
         {r = r} {target = target} {scratch = scratch} {more = more} {code = code} {rest = rest} flow
-        checked push-left push-right first-scratch second-scratch typed third-scratch index inside
-        spare above onward-to j mem mem' locals ls under fits agree ends =
+        checked push-left push-right first-scratch second-scratch typed third-scratch index narrow
+        inside spare above onward-to j mem mem' locals ls under fits agree ends =
       first (read_as context locals ty l) refl
     where
       fourth : (a b v : Value) (result : Option Locals)
@@ -954,7 +1091,7 @@ mod _ (program : Program) (platform : Platform) (context : Context) (types : Lis
           let sound = checked-sound context a b v left.0 right.0 checked known.1 h left.1 right.1 in
           let sum : ℕ = f (wide left.0) (wide right.0) in
           let room : scratch < length ls = omega (fits, spare) in
-          let within : target < length (set ls scratch sum) =
+          let within : slot lay target < length (set ls scratch sum) =
             omega (fits, inside, length-set ls scratch sum) in
           let fetched : get_elem? (set ls scratch sum) scratch ≡ some sum =
             set-same ls scratch sum room in
@@ -963,11 +1100,11 @@ mod _ (program : Program) (platform : Platform) (context : Context) (types : Lis
               (binary-gives context types op ty l r target locals changed a b v
                 (checked-plain checked) e g h d)
               ends in
-          let agreed : Agree (length types) changed
-              (set (set ls scratch sum) target (sum % 2 ^ 32)) =
+          let agreed : Agree lay changed
+              (set (set ls scratch sum) (slot lay target) (sum % 2 ^ 32)) =
             rw (written context types locals changed v d) (
               kept target (sum % 2 ^ 32) v (spared scratch sum agree above) sound.0 within
-                (written-inside context types target locals changed v d)) in
+                narrow) in
           after
             (then left.2 (
               then (plain (widens checked)) (
@@ -984,8 +1121,9 @@ mod _ (program : Program) (platform : Platform) (context : Context) (types : Lis
                                     then (plain (unary-step wrap))
                                       (then (plain (set-local index within)) here))))))))))))))
             flow
-            (onward-to j _ _ changed (set (set ls scratch sum) target (sum % 2 ^ 32)) under
-              (length-set (set ls scratch sum) target (sum % 2 ^ 32)
+            (onward-to j _ _ changed (set (set ls scratch sum) (slot lay target) (sum % 2 ^ 32))
+              under
+              (length-set (set ls scratch sum) (slot lay target) (sum % 2 ^ 32)
                 ∙ length-set ls scratch sum
                 ∙ fits)
               agreed ran)
@@ -1019,7 +1157,7 @@ mod _ (program : Program) (platform : Platform) (context : Context) (types : Lis
 
   -- Code that the rules give for a body does what the body's tree does.
   pub simulates : {scopes : List Bool} {body : Body} {code rest : List ℕ}
-      → Emits linked (length types) count scopes body code rest
+      → Emits linked lay count scopes body code rest
       → (labels : List Label) → length labels ≡ length scopes
       → (flow : Flow) → Next scopes labels body code rest flow
   simulates {scopes = scopes} {rest = rest} done labels level flow j mem mem' locals ls under fits
@@ -1053,7 +1191,8 @@ mod _ (program : Program) (platform : Platform) (context : Context) (types : Lis
       subst (λ f. Outcome (At (12 ∷ bytes) ls labels) scopes labels rest f) (pure-ends ended).0 (ls,
           fits, agree, jump index label.0 target label.1 (then (hop label.0 number label.1) here))
   simulates {scopes = scopes} {code = code} {rest = rest}
-        (assigns {o = o} {target = target} {more = more} {after = tail} push index inside emitted)
+        (assigns {o = o} {target = target} {more = more} {after = tail} push index narrow inside
+          emitted)
         labels level flow j mem mem' locals ls under fits agree ends =
       go (simulates emitted labels level flow) (read context locals o) refl
     where
@@ -1067,17 +1206,16 @@ mod _ (program : Program) (platform : Platform) (context : Context) (types : Lis
             (assign-refused context types o target locals w e d) ends)
       stored onward-to w (some changed) e d =
           let step = pushed context {st = st} {r = 1} locals w agree push e in
-          let within : target < length ls = omega (fits, inside) in
+          let within : slot lay target < length ls = omega (fits, inside) in
           let ran : Ends program platform j _ (run_body context types more changed) _ flow =
             bind-pure-ends (and_then (run_body context types more))
               (assign-gives context types o target locals changed w e d) ends in
-          let agreed : Agree (length types) changed (set ls target step.0) =
-            rw (written context types locals changed w d) (
-              kept target step.0 w agree step.1 within
-                (written-inside context types target locals changed w d)) in
+          let agreed : Agree lay changed (set ls (slot lay target) step.0) =
+            rw (written context types locals changed w d)
+              (kept target step.0 w agree step.1 within narrow) in
           after (then step.2 (then (plain (set-local index within)) here)) flow (
-            onward-to j _ _ changed (set ls target step.0) under
-              (length-set ls target step.0 ∙ fits) agreed ran)
+            onward-to j _ _ changed (set ls (slot lay target) step.0) under
+              (length-set ls (slot lay target) step.0 ∙ fits) agreed ran)
 
       go :
           Next scopes labels more tail rest flow
@@ -1089,7 +1227,7 @@ mod _ (program : Program) (platform : Platform) (context : Context) (types : Lis
       go onward-to (some w) e = stored onward-to w (write context types locals target w) e refl
   simulates {scopes = scopes} {code = code} {rest = rest}
         (calls {id = id} {arguments = arguments} {target = target} {index = index} {more = more}
-          {ib = ib} {tb = tb} {after = tail} pushes number place inside link emitted)
+          {ib = ib} {tb = tb} {after = tail} pushes number place narrow inside link emitted)
         labels level flow j mem mem' locals ls under fits agree ends =
       go (simulates emitted labels level flow) (traverse (read context locals) arguments) refl
         (bind (get_elem? types target) (concrete context)) refl
@@ -1108,17 +1246,16 @@ mod _ (program : Program) (platform : Platform) (context : Context) (types : Lis
           bind-fault-ends (and_then (run_body context types more))
             (finish-refused context types target locals v d) rest-ends)
       stored onward-to v n k mid is reach small rest-ends (some changed) d =
-          let within : target < length ls = omega (fits, inside) in
+          let within : slot lay target < length ls = omega (fits, inside) in
           let ran : Ends program platform k _ (run_body context types more changed) _ flow =
             bind-pure-ends (and_then (run_body context types more))
               (finish-gives context types target locals changed v d) rest-ends in
-          let agreed : Agree (length types) changed (set ls target n) =
-            rw (written context types locals changed v d) (
-              kept target n v agree is within
-                (written-inside context types target locals changed v d)) in
+          let agreed : Agree lay changed (set ls (slot lay target) n) =
+            rw (written context types locals changed v d)
+              (kept target n v agree is within narrow) in
           after (join reach (then (plain (set-local place within)) here)) flow (
-            onward-to k _ _ changed (set ls target n) small (length-set ls target n ∙ fits) agreed
-              ran)
+            onward-to k _ _ changed (set ls (slot lay target) n) small
+              (length-set ls (slot lay target) n ∙ fits) agreed ran)
 
       go :
           Next scopes labels more tail rest flow
@@ -1149,21 +1286,21 @@ mod _ (program : Program) (platform : Platform) (context : Context) (types : Lis
           let passed =
             pushed-all context {stack = []} {st = st} {r = 1} locals values agree pushes e in
           let landed =
-            called id index link parts.1 (omega (under, parts.3)) values passed.0 result _ _ parts.0
-              passed.1 parts.5 1 ib (33 ∷ tb) [] ls labels cs number in
+            called id index _ link parts.1 (omega (under, parts.3)) values passed.0 result _ _
+              parts.0 passed.1 parts.5 1 ib (33 ∷ tb) [] ls labels cs number in
           stored onward-to parts.0 landed.0 parts.2 parts.4 landed.1 (join passed.2 landed.2)
             (omega (under, parts.3)) parts.6 (write context types locals target parts.0) refl
-  simulates (computes direct push-left push-right index inside emitted) labels level flow j mem mem'
-        locals ls under fits agree ends =
-      binary-case flow direct push-left push-right index inside
+  simulates (computes direct push-left push-right index narrow inside emitted) labels level flow j
+        mem mem' locals ls under fits agree ends =
+      binary-case flow direct push-left push-right index narrow inside
         (simulates emitted labels level flow) j mem mem' locals ls under fits agree ends
   simulates
         (checks checked push-left push-right first-scratch second-scratch typed third-scratch index
-          inside spare above emitted)
+          narrow inside spare above emitted)
         labels level flow j mem mem' locals ls under fits agree ends =
       checked-case flow checked push-left push-right first-scratch second-scratch typed
-        third-scratch index inside spare above (simulates emitted labels level flow) j mem mem'
-        locals ls under fits agree ends
+        third-scratch index narrow inside spare above (simulates emitted labels level flow) j mem
+        mem' locals ls under fits agree ends
   simulates (conds push typed-first typed-second taken skipped emitted) labels level flow j mem mem'
         locals ls under fits agree ends =
       cond-case flow push typed-first typed-second (simulates taken (_ ∷ labels) (ap suc level))
@@ -1203,12 +1340,13 @@ Lands m st code ls v =
 mod _ (program : Program) (platform : Platform) (context : Context) {m : Module} {st : Store} where
   -- A function's code, started with its arguments in its locals, returns what its MIR returns.
   pub function-returns :
-      {code rest ls : List ℕ} {n : ℕ} {mem mem' : Memory} {cs : List Frame} (f : Function)
-      (arguments : List Value) (v : Value) (linked : FunctionId → ℕ → Type 0) (limit : ℕ)
+      {code rest ls : List ℕ} {n : ℕ} {mem mem' : Memory} {cs : List Frame} {lay : List ℕ}
+      (f : Function) (arguments : List Value) (v : Value)
+      (linked : FunctionId → ℕ → List ℕ → Type 0) (limit : ℕ)
       → Called program platform linked {m = m} {st = st} limit
       → n ≤ limit
-      → Emits linked (length (local_types f)) (length ls) [] f.body code rest
-      → Agree (length (local_types f)) (get_elem? arguments) ls
+      → Emits linked lay (length ls) [] f.body code rest
+      → Agree lay (get_elem? arguments) ls
       → Ends program platform n mem (run_function context f arguments) mem' v
       → (k : ℕ) × (word v ≡ some k)
         × Reaches m (active (frame 1 code [] ls []) cs st) (home st cs k)
@@ -1237,9 +1375,9 @@ mod _ (program : Program) (platform : Platform) (context : Context) {m : Module}
               (bind-pure-ends _ enters ends) in
           let same : split.0 ≡ returning v =
             returned program platform context f.result split.0 v split.6 in
-          simulates program platform context (local_types f) (length ls) linked limit called emitted
-            [] refl (returning v) split.1 _ _ (get_elem? arguments) ls (omega (small, split.3)) refl
-            agree
+          simulates program platform context (local_types f) (length ls) _ linked limit called
+            emitted [] refl (returning v) split.1 _ _ (get_elem? arguments) ls
+            (omega (small, split.3)) refl agree
             (subst
               (λ x.
                 Ends program platform split.1 mem
@@ -1247,11 +1385,11 @@ mod _ (program : Program) (platform : Platform) (context : Context) {m : Module}
               same split.5)
 
   pub function-lands :
-      {code rest ls : List ℕ} {n : ℕ} {mem mem' : Memory} (f : Function) (arguments : List Value)
-      (v : Value) (linked : FunctionId → ℕ → Type 0)
+      {code rest ls lay : List ℕ} {n : ℕ} {mem mem' : Memory} (f : Function)
+      (arguments : List Value) (v : Value) (linked : FunctionId → ℕ → List ℕ → Type 0)
       → ((limit : ℕ) → Called program platform linked {m = m} {st = st} limit)
-      → Emits linked (length (local_types f)) (length ls) [] f.body code rest
-      → Agree (length (local_types f)) (get_elem? arguments) ls
+      → Emits linked lay (length ls) [] f.body code rest
+      → Agree lay (get_elem? arguments) ls
       → Ends program platform n mem (run_function context f arguments) mem' v
       → Lands m st code ls v
   function-lands {n = n} f arguments v linked called emitted agree ends =

@@ -3,7 +3,7 @@
 
 -- An export that calls another function of the module twice.
 
-from Prim.Native.Nat use suc, zero, ℕ
+from Prim.Native.Nat use ℕ, ◌+◌
 from RattleDenotation.Context use Context as Running
 from RattleDenotation.Denotation use run_function
 from RattleDenotation.Program use Program
@@ -24,15 +24,15 @@ from RattleWasm.Numeric use Scalar, add64, extend-s, ne64, wrap
 from RattleWasm.Typing use
     Body, Context, Expression, Signature, binary-op, call as call-typed, const, end, get, i32, i64,
     if-then, leave, next as then, set, tee, trap, unary-op
-from RattleWasmOutput.Linking use Table, links
+from RattleWasmOutput.Linking use Table, links, passed-at
 from RattleWasmOutput.Operators use added-signed
 from RattleWasmOutput.Rules use
-    Agree, Emits, calls, checks, copied, counted, function-lands, none-pushed, one-pushed, returns,
-    signed
+    Emits, calls, checks, copied, counted, function-lands, no-gets, none-passed, none-pushed,
+    one-get, one-passed, one-pushed, returns, signed, total
 from RattleWasmOutput.Runs use Ends
-from RattleWasmOutput.Words use word
+from RattleWasmOutput.Words use word, word-words
 from native.Decide use ℕ_discrete
-from native.List use get_elem?
+from native.List use length
 from std.Bool use Bool, false, true
 from std.List use List, List-discrete, [], ◌++◌, ◌∷◌
 from std.Option use Option, none, some
@@ -183,38 +183,40 @@ twice-function bump = record {
 }
 
 -- The MIR function `bump` is the module's function 1.
-abbrev Linked : FunctionId → FunctionId → ℕ → Type 0
-Linked bump id position = (id ≡ bump) × (position ≡ 1)
+abbrev Linked : FunctionId → FunctionId → ℕ → List ℕ → Type 0
+Linked bump id position sizes = (id ≡ bump) × (position ≡ 1) × (sizes ≡ [ 1 ])
 
-outer-emits :
-    (bump : FunctionId) → Emits (Linked bump) 3 8 [] (twice-function bump).body outer-code []
+outer-emits : (bump : FunctionId)
+    → Emits (Linked bump) [ 1, 1, 1 ] 8 [] (twice-function bump).body outer-code []
 outer-emits bump =
-    calls (one-pushed (copied (byte omega)) none-pushed) (byte omega) (byte omega) omega
-      (refl, refl)
-      (calls (one-pushed (copied (byte omega)) none-pushed) (byte omega) (byte omega) omega
-        (refl, refl) (returns (copied (byte omega))))
+    calls (one-pushed (copied refl (one-get (byte omega) no-gets)) none-pushed) (byte omega)
+      (byte omega) refl omega (refl, refl, refl)
+      (calls (one-pushed (copied refl (one-get (byte omega) no-gets)) none-pushed) (byte omega)
+        (byte omega) refl omega (refl, refl, refl)
+        (returns (copied refl (one-get (byte omega) no-gets))))
 
-inner-emits : (bump : FunctionId) → Emits (Linked bump) 2 7 [] bump-function.body inner-code []
+inner-emits :
+    (bump : FunctionId) → Emits (Linked bump) [ 1, 1 ] 7 [] bump-function.body inner-code []
 inner-emits bump =
-    checks added-signed (copied (byte omega)) (signed (positive omega omega λ last. absurd omega))
-      (byte omega) (byte omega) overflow (byte omega) (byte omega) omega omega omega
-      (returns (copied (byte omega)))
+    checks added-signed (copied refl (one-get (byte omega) no-gets))
+      (signed (positive omega omega λ last. absurd omega)) (byte omega) (byte omega) overflow
+      (byte omega) (byte omega) refl omega omega omega
+      (returns (copied refl (one-get (byte omega) no-gets)))
 
 table : (program : Program) (platform : Platform) (bump : FunctionId)
     → program.functions bump ≡ some bump-function
     → Table program platform (Linked bump) {m = twice-module} {st = empty}
-table program platform bump has id position link = (bump-function, unary,
-    record { locals = inner-locals; code = inner-code }, [], ap program.functions link.0 ∙ has,
-    refl,
+table program platform bump has id position sizes link = (bump-function, unary,
+    record { locals = inner-locals; code = inner-code }, [], [ 1 ],
+    ap program.functions link.0 ∙ has, refl,
     subst (λ x. Callee twice-module x unary (record { locals = inner-locals; code = inner-code }))
       (sym link.1) (callee refl refl refl),
-    refl, refl, omega, inner-emits bump)
-
-held : (argument : Value) (x : ℕ)
-    → word argument ≡ some x
-    → Agree 3 (get_elem? [ argument ]) (x ∷ zeros outer-locals)
-held argument x is zero w has = let same : argument ≡ w = cc has in (x, rw (← same) is, refl, omega)
-held argument x is (suc l) w has = absurd (cc has)
+    refl, omega (ap total link.2),
+    subst
+      (λ s.
+        Emits (Linked bump) (s ++ [ 1 ]) (total s + length (zeros inner-locals)) []
+          bump-function.body inner-code [])
+      (sym link.2) (inner-emits bump))
 
 -- Whatever the MIR function returns for an argument, in a program that has `bump`, calling the
 -- export with the argument's word returns the result's word.
@@ -238,7 +240,10 @@ refines = (twice-decodes, twice-valid,
         function-lands program platform context {m = twice-module} {st = empty}
           {ls = x ∷ zeros outer-locals} (twice-function bump) [ argument ] v (Linked bump)
           (links program platform (Linked bump) (table program platform bump has))
-          (outer-emits bump) (held argument x is) run in
+          (outer-emits bump)
+          (passed-at (one-passed (word-words argument x is) refl refl none-passed) [ 1, 1 ]
+            (zeros outer-locals))
+          run in
       let path = counted lands.2 in
       (lands.0, path.0, lands.1, invocation here (callee refl refl refl) refl path.1))
 
