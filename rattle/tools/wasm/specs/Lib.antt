@@ -21,7 +21,8 @@ from RattleWasm.Module use
     Code, Extern, Index, Vector, function, global, memory, Export as ModelExport,
     Global as ModelGlobal, Limits as ModelLimits, Module as Model, Segment as ModelSegment
 from RattleWasm.Numeric use Scalar, f32, i32, i64
-from RattleWasm.Typing use Context, Expression, GlobalType, Partial, Signature as ModelSignature
+from RattleWasm.Typing use Context, Expression, GlobalType, Partial, push, Signature as
+    ModelSignature
 from native.List use drop, get_elem?, get_or, length, take
 from native.Bool use eqb, ltb
 from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
@@ -242,16 +243,6 @@ pub data Ops : List ℕ → List Op → List ℕ → Type 0 where
       → Decoded middle op rest
       → Ops bytes (done ++ [ op ]) rest
 
-pub data CodeItem : List ℕ → Body → List ℕ → Type 0 where
-  code-item : {size : ℕ} {bytes after middle : List ℕ} {parameters declared : List ValueType}
-      {body : Body}
-      → Unsigned 5 bytes size after
-      → size ≤ length after
-      → Declared (take size after) declared middle
-      → body.locals ≡ parameters ++ declared
-      → Ops middle (ops body.code) []
-      → CodeItem bytes body (drop size after)
-
 pub data OneMemory : List ℕ → Limits → List ℕ → Type 0 where
   unbounded : {minimum : ℕ} {bytes limits rest : List ℕ}
       → Unsigned 5 bytes 1 (0 ∷ limits)
@@ -299,110 +290,6 @@ pub data DataItem : List ℕ → Segment → List ℕ → Type 0 where
       → rest ≡ drop size after
       → DataItem bytes segment rest
 
-abbrev pub types-only : Module → Module → Type 0
-types-only old new =
-    (new.functions ≡ old.functions) × (new.memory ≡ old.memory) × (new.globals ≡ old.globals)
-    × (new.data ≡ old.data) × (new.exports ≡ old.exports) × (new.bodies ≡ old.bodies)
-
-abbrev pub functions-only : Module → Module → Type 0
-functions-only old new =
-    (new.types ≡ old.types) × (new.memory ≡ old.memory) × (new.globals ≡ old.globals)
-    × (new.data ≡ old.data) × (new.exports ≡ old.exports) × (new.bodies ≡ old.bodies)
-
-abbrev pub memory-only : Module → Module → Type 0
-memory-only old new =
-    (new.types ≡ old.types) × (new.functions ≡ old.functions) × (new.globals ≡ old.globals)
-    × (new.data ≡ old.data) × (new.exports ≡ old.exports) × (new.bodies ≡ old.bodies)
-
-abbrev pub globals-only : Module → Module → Type 0
-globals-only old new =
-    (new.types ≡ old.types) × (new.functions ≡ old.functions) × (new.memory ≡ old.memory)
-    × (new.data ≡ old.data) × (new.exports ≡ old.exports) × (new.bodies ≡ old.bodies)
-
-abbrev pub data-only : Module → Module → Type 0
-data-only old new =
-    (new.types ≡ old.types) × (new.functions ≡ old.functions) × (new.memory ≡ old.memory)
-    × (new.globals ≡ old.globals) × (new.exports ≡ old.exports) × (new.bodies ≡ old.bodies)
-
-abbrev pub exports-only : Module → Module → Type 0
-exports-only old new =
-    (new.types ≡ old.types) × (new.functions ≡ old.functions) × (new.memory ≡ old.memory)
-    × (new.globals ≡ old.globals) × (new.data ≡ old.data) × (new.bodies ≡ old.bodies)
-
-abbrev pub bodies-only : Module → Module → Type 0
-bodies-only old new =
-    (new.types ≡ old.types) × (new.functions ≡ old.functions) × (new.memory ≡ old.memory)
-    × (new.globals ≡ old.globals) × (new.data ≡ old.data) × (new.exports ≡ old.exports)
-
-pub data Read : ℕ → List ℕ → Module → Module → Option ℕ → Option ℕ → Type 0 where
-  read-types : {body : List ℕ} {old new : Module} {count : Option ℕ} {xs : List Signature}
-      → Vector TypeEntry body xs []
-      → new.types ≡ old.types ++ xs
-      → types-only old new
-      → Read 1 body old new count count
-  read-functions : {body : List ℕ} {old new : Module} {count : Option ℕ} {xs : List ℕ}
-      → Vector Index body xs []
-      → new.functions ≡ old.functions ++ xs
-      → functions-only old new
-      → Read 3 body old new count count
-  read-memory : {body : List ℕ} {old new : Module} {count : Option ℕ}
-      → (Unsigned 5 body 0 [] × (new.memory ≡ old.memory))
-        ⊎ ((limits : Limits) × OneMemory body limits [] × (new.memory ≡ some limits))
-      → memory-only old new
-      → Read 5 body old new count count
-  read-globals : {body : List ℕ} {old new : Module} {count : Option ℕ} {xs : List Global-Type}
-      → Vector GlobalItem body xs []
-      → new.globals ≡ old.globals ++ xs
-      → globals-only old new
-      → Read 6 body old new count count
-  read-exports : {body : List ℕ} {old new : Module} {count : Option ℕ} {xs : List Export}
-      → Vector ExportItem body xs []
-      → new.exports ≡ old.exports ++ xs
-      → exports-only old new
-      → Read 7 body old new count count
-  read-code : {body : List ℕ} {old new : Module} {count : Option ℕ} {xs : List Body}
-      → Vector CodeItem body xs []
-      → new.bodies ≡ old.bodies ++ xs
-      → bodies-only old new
-      → Read 10 body old new count count
-  read-data : {body : List ℕ} {old new : Module} {count : Option ℕ} {xs : List Segment}
-      → Vector DataItem body xs []
-      → new.data ≡ old.data ++ xs
-      → data-only old new
-      → Read 11 body old new count count
-  read-count : {body : List ℕ} {current : Module} {count : Option ℕ} {n : ℕ}
-      → Unsigned 5 body n []
-      → n ≤ 4096
-      → Read 12 body current current count (some n)
-
-abbrev pub order : ℕ → ℕ
-order id = cond (eqb id 12) 10 (cond (eqb id 10) 11 (cond (eqb id 11) 12 id))
-
-pub data Sections : List ℕ → Module → ℕ → Option ℕ → Module → List ℕ → Type 0 where
-  no-sections : {bytes : List ℕ} {start : Module} → Sections bytes start 0 none start bytes
-  custom-section : {last size named : ℕ} {count : Option ℕ} {start current : Module}
-      {bytes rest after inner : List ℕ}
-      → Sections bytes start last count current (0 ∷ rest)
-      → Unsigned 5 rest size after
-      → size ≤ length after
-      → Unsigned 5 (take size after) named inner
-      → named ≤ length inner
-      → IsUtf8 (take named inner)
-      → Sections bytes start last count current (drop size after)
-  known-section : {id last size : ℕ} {count next : Option ℕ} {start old new : Module}
-      {bytes rest after : List ℕ}
-      → Sections bytes start last count old (id ∷ rest)
-      → Unsigned 5 rest size after
-      → size ≤ length after
-      → last < order id
-      → Read id (take size after) old new count next
-      → Sections bytes start (order id) next new (drop size after)
-
-abbrev pub empty : Module
-empty = record {
-  types = []; functions = []; memory = none; globals = []; «data» = []; exports = []; bodies = []
-}
-
 pub data Counted : Option ℕ → List Segment → Type 0 where
   no-data-count : {segments : List Segment} → Counted none segments
   data-count : {segments : List Segment} → Counted (some (length segments)) segments
@@ -435,26 +322,6 @@ export-of e = record { name = e.name.now; target = extern e.target }
 
 abbrev pub segment-of : Segment → ModelSegment
 segment-of s = record { address = s.address; bytes = s.bytes.now }
-
-pub data CodeMatch : Body → Code → Type 0 where
-  code-match : {body : Body} {parameters declared : List ValueType} {bytes : List ℕ}
-      → body.locals ≡ parameters ++ declared
-      → Ops bytes (ops body.code) []
-      → CodeMatch body (record { locals = map scalar declared; code = bytes })
-
-pub data Pairwise : List Body → List Code → Type 0 where
-  no-pairs : Pairwise [] []
-  more-pairs : {bodies : List Body} {codes : List Code} {body : Body} {code : Code}
-      → CodeMatch body code
-      → Pairwise bodies codes
-      → Pairwise (body ∷ bodies) (code ∷ codes)
-
-abbrev pub Matches : Module → Model → Type 0
-Matches runtime model =
-    (model.types ≡ map signature runtime.types) × (model.functions ≡ runtime.functions)
-    × (model.memory ≡ memory-of runtime.memory) × (model.globals ≡ map global-of runtime.globals)
-    × (model.exports ≡ map export-of runtime.exports) × Pairwise runtime.bodies model.codes
-    × (model.segments ≡ map segment-of runtime.«data»)
 
 pub data Instances : List (Option ValueType) → List Scalar → Type 0 where
   no-instances : Instances [] []
@@ -544,13 +411,168 @@ abbrev pub has-memory : Option Limits → Bool
 has-memory (some _) = true
 has-memory none = false
 
-abbrev pub checker-context : Module → List ValueType → List ValueType → Context
-checker-context m locals results = record {
-  functions = resolve (map signature m.types) m.functions;
+abbrev pub context-of : List Signature → List ℕ → List Global-Type → Option Limits
+    → List ValueType → List ValueType → Context
+context-of types functions globals limits locals results = record {
+  functions = resolve (map signature types) functions;
   locals = map scalar locals;
   results = map scalar results;
-  globals = map global-type m.globals;
-  memory = has-memory m.memory;
+  globals = map global-type globals;
+  memory = has-memory limits;
+}
+
+abbrev pub checker-context : Module → List ValueType → List ValueType → Context
+checker-context m locals results = context-of m.types m.functions m.globals m.memory locals results
+
+abbrev pub Checked : List Signature → List ℕ → List Global-Type → Option Limits
+    → List ValueType → List ValueType → List ℕ → List ℕ → Type 0
+Checked types functions globals limits locals results bytes rest =
+    Expression (context-of types functions globals limits locals results) [ map scalar results ] 11
+      bytes [] (push (map scalar results) []) rest
+
+pub data CodeMatch (types : List Signature) (functions : List ℕ) (globals : List Global-Type)
+    (limits : Option Limits) : Body → Code → Type 0 where
+  code-match : {body : Body} {declared : List ValueType} {bytes : List ℕ} {s : Signature}
+      → get_elem? types body.ty ≡ some s
+      → body.locals ≡ s.parameters ++ declared
+      → Ops bytes (ops body.code) []
+      → Checked types functions globals limits body.locals s.results bytes []
+      → CodeMatch types functions globals limits body
+          (record { locals = map scalar declared; code = bytes })
+
+pub data Pairwise (types : List Signature) (functions : List ℕ) (globals : List Global-Type)
+    (limits : Option Limits) : List Body → List Code → Type 0 where
+  no-pairs : Pairwise types functions globals limits [] []
+  more-pairs : {bodies : List Body} {codes : List Code} {body : Body} {code : Code}
+      → CodeMatch types functions globals limits body code
+      → Pairwise types functions globals limits bodies codes
+      → Pairwise types functions globals limits (body ∷ bodies) (code ∷ codes)
+
+abbrev pub Matches : Module → Model → Type 0
+Matches runtime model =
+    (model.types ≡ map signature runtime.types) × (model.functions ≡ runtime.functions)
+    × (model.memory ≡ memory-of runtime.memory) × (model.globals ≡ map global-of runtime.globals)
+    × (model.exports ≡ map export-of runtime.exports)
+    × Pairwise runtime.types runtime.functions runtime.globals runtime.memory runtime.bodies
+      model.codes
+    × (model.segments ≡ map segment-of runtime.«data»)
+
+pub data CodeItem (types : List Signature) (functions : List ℕ) (globals : List Global-Type)
+    (limits : Option Limits) : List ℕ → Body → List ℕ → Type 0 where
+  code-item : {size : ℕ} {bytes after middle : List ℕ} {declared : List ValueType} {body : Body}
+      {s : Signature}
+      → Unsigned 5 bytes size after
+      → size ≤ length after
+      → Declared (take size after) declared middle
+      → get_elem? types body.ty ≡ some s
+      → body.locals ≡ s.parameters ++ declared
+      → Ops middle (ops body.code) []
+      → Checked types functions globals limits body.locals s.results middle []
+      → CodeItem types functions globals limits bytes body (drop size after)
+
+abbrev pub types-only : Module → Module → Type 0
+types-only old new =
+    (new.functions ≡ old.functions) × (new.memory ≡ old.memory) × (new.globals ≡ old.globals)
+    × (new.data ≡ old.data) × (new.exports ≡ old.exports) × (new.bodies ≡ old.bodies)
+
+abbrev pub functions-only : Module → Module → Type 0
+functions-only old new =
+    (new.types ≡ old.types) × (new.memory ≡ old.memory) × (new.globals ≡ old.globals)
+    × (new.data ≡ old.data) × (new.exports ≡ old.exports) × (new.bodies ≡ old.bodies)
+
+abbrev pub memory-only : Module → Module → Type 0
+memory-only old new =
+    (new.types ≡ old.types) × (new.functions ≡ old.functions) × (new.globals ≡ old.globals)
+    × (new.data ≡ old.data) × (new.exports ≡ old.exports) × (new.bodies ≡ old.bodies)
+
+abbrev pub globals-only : Module → Module → Type 0
+globals-only old new =
+    (new.types ≡ old.types) × (new.functions ≡ old.functions) × (new.memory ≡ old.memory)
+    × (new.data ≡ old.data) × (new.exports ≡ old.exports) × (new.bodies ≡ old.bodies)
+
+abbrev pub data-only : Module → Module → Type 0
+data-only old new =
+    (new.types ≡ old.types) × (new.functions ≡ old.functions) × (new.memory ≡ old.memory)
+    × (new.globals ≡ old.globals) × (new.exports ≡ old.exports) × (new.bodies ≡ old.bodies)
+
+abbrev pub exports-only : Module → Module → Type 0
+exports-only old new =
+    (new.types ≡ old.types) × (new.functions ≡ old.functions) × (new.memory ≡ old.memory)
+    × (new.globals ≡ old.globals) × (new.data ≡ old.data) × (new.bodies ≡ old.bodies)
+
+abbrev pub bodies-only : Module → Module → Type 0
+bodies-only old new =
+    (new.types ≡ old.types) × (new.functions ≡ old.functions) × (new.memory ≡ old.memory)
+    × (new.globals ≡ old.globals) × (new.data ≡ old.data) × (new.exports ≡ old.exports)
+
+pub data Read : ℕ → List ℕ → Module → Module → Option ℕ → Option ℕ → Type 0 where
+  read-types : {body : List ℕ} {old new : Module} {count : Option ℕ} {xs : List Signature}
+      → Vector TypeEntry body xs []
+      → new.types ≡ old.types ++ xs
+      → types-only old new
+      → Read 1 body old new count count
+  read-functions : {body : List ℕ} {old new : Module} {count : Option ℕ} {xs : List ℕ}
+      → Vector Index body xs []
+      → new.functions ≡ old.functions ++ xs
+      → functions-only old new
+      → Read 3 body old new count count
+  read-memory : {body : List ℕ} {old new : Module} {count : Option ℕ}
+      → (Unsigned 5 body 0 [] × (new.memory ≡ old.memory))
+        ⊎ ((limits : Limits) × OneMemory body limits [] × (new.memory ≡ some limits))
+      → memory-only old new
+      → Read 5 body old new count count
+  read-globals : {body : List ℕ} {old new : Module} {count : Option ℕ} {xs : List Global-Type}
+      → Vector GlobalItem body xs []
+      → new.globals ≡ old.globals ++ xs
+      → globals-only old new
+      → Read 6 body old new count count
+  read-exports : {body : List ℕ} {old new : Module} {count : Option ℕ} {xs : List Export}
+      → Vector ExportItem body xs []
+      → new.exports ≡ old.exports ++ xs
+      → exports-only old new
+      → Read 7 body old new count count
+  read-code : {body : List ℕ} {old new : Module} {count : Option ℕ} {xs : List Body}
+      → Vector (CodeItem old.types old.functions old.globals old.memory) body xs []
+      → map (λ item. item.ty) xs ≡ old.functions
+      → new.bodies ≡ old.bodies ++ xs
+      → bodies-only old new
+      → Read 10 body old new count count
+  read-data : {body : List ℕ} {old new : Module} {count : Option ℕ} {xs : List Segment}
+      → Vector DataItem body xs []
+      → new.data ≡ old.data ++ xs
+      → data-only old new
+      → Read 11 body old new count count
+  read-count : {body : List ℕ} {current : Module} {count : Option ℕ} {n : ℕ}
+      → Unsigned 5 body n []
+      → n ≤ 4096
+      → Read 12 body current current count (some n)
+
+abbrev pub order : ℕ → ℕ
+order id = cond (eqb id 12) 10 (cond (eqb id 10) 11 (cond (eqb id 11) 12 id))
+
+pub data Sections : List ℕ → Module → ℕ → Option ℕ → Module → List ℕ → Type 0 where
+  no-sections : {bytes : List ℕ} {start : Module} → Sections bytes start 0 none start bytes
+  custom-section : {last size named : ℕ} {count : Option ℕ} {start current : Module}
+      {bytes rest after inner : List ℕ}
+      → Sections bytes start last count current (0 ∷ rest)
+      → Unsigned 5 rest size after
+      → size ≤ length after
+      → Unsigned 5 (take size after) named inner
+      → named ≤ length inner
+      → IsUtf8 (take named inner)
+      → Sections bytes start last count current (drop size after)
+  known-section : {id last size : ℕ} {count next : Option ℕ} {start old new : Module}
+      {bytes rest after : List ℕ}
+      → Sections bytes start last count old (id ∷ rest)
+      → Unsigned 5 rest size after
+      → size ≤ length after
+      → last < order id
+      → Read id (take size after) old new count next
+      → Sections bytes start (order id) next new (drop size after)
+
+abbrev pub empty : Module
+empty = record {
+  types = []; functions = []; memory = none; globals = []; «data» = []; exports = []; bodies = []
 }
 
 abbrev pub result-list : Option ValueType → List ValueType

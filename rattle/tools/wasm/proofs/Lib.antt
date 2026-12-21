@@ -13,7 +13,8 @@ from Rattle.wasm.crate.proofs.Decoding use block-at, if-at, loop-at, br-at, br-i
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_reverse
 from Rattle.wasm.crate.proofs.Stack use
     empty-of-length, empty-of-short, holds-block, holds-unit, nested-body, none-of, not-ended,
-    result-types, holds-empty, holds-nil, holds-start, take-snoc, holds-popped, holds-pushed,
+    result-types, holds-empty, holds-nil, holds-start, take-snoc, take-get, take-all, holds-popped,
+        holds-pushed,
         select-holds, stopped,
         holds-last, holds-mono, holds-push, holds-some,
     pushed-none, regroup, stacked-cons, stacked-snoc
@@ -43,9 +44,10 @@ from Rattle.wasm.crate.needs use
     impl-Module-a-read_exports-returns-2-goal, impl-Module-a-read_types-loop-entry-init-goal, impl-Module-a-read_types-loop-entry-preserved-goal,
     impl-Module-a-read_types-loop-input-init-goal, impl-Module-a-read_types-loop-input-preserved-goal,
     impl-Module-a-read_types-loop-output-init-goal, impl-Module-a-read_types-loop-output-preserved-goal,
-    impl-Module-a-read_types-returns-goal, validate-body-returns-goal,
+    impl-Module-a-read_types-returns-goal,
         validate-impl-Checker-target-returns-goal, validate-impl-Checker-step-returns-goal,
-    validate-impl-Checker-expression-decode-init-goal, validate-impl-Checker-close-returns-goal,
+    validate-impl-Checker-expression-decode-init-goal, validate-body-returns-goal,
+        validate-impl-Checker-close-returns-goal,
     validate-impl-Checker-expression-returns-in-Else-goal,
     validate-impl-Checker-expression-returns-in-End-goal,
     validate-impl-Checker-expression-decode-preserved-goal,
@@ -66,6 +68,7 @@ from RattleWasm.Binary use
     continued, continued64, more as more32, more64, negative, negative64, peel, positive, positive64, terminal, terminal64
 from RattleWasm.Control use deliver, leave, resolve, restart, restore, top
 from RattleWasm.Execution use plus
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_clones
 from RattleWasm.Typing use Scalar, begun, blocked, close, end, if-elsed, if-thened, looped, push,
     results-of, branched, branched-if, discard, leave, select, stepped, trap
 from RattleLanguage.Target use address_space
@@ -877,41 +880,65 @@ validate-impl-Operands-stop-returns known =
 
 pub validate-body-returns {𝓁} : validate-body-returns-goal {𝓁}
 validate-body-returns known =
+    let found-ty =
+      (rw (known.in-Some.is, known.deref.ensures.value) at known.get-ty.ensures.value).1 in
+    let found-signature =
+      (rw (known.in-Some-get.is, known.deref-2.ensures.value) at
+        known.get-signature.ensures.value).1 in
+    let signature = known.in-Some-get.field-0.now in
+    let parameters : known.to_vec-locals.result ≡ signature.parameters =
+      rw (← known.as_slice.ensures.value)
+        (equal_clones _ _ known.to_vec-locals.ensures.value) in
+    let results : known.to_vec.result ≡ signature.results =
+      rw (← known.as_slice-2.ensures.value) (equal_clones _ _ known.to_vec.ensures.value) in
     let (more, declared, locals) = rw known.in_ok-declare.is at known.declare.ensures.value in
-    let (kept, grown, _, _, _, _, _) = rw known.in_ok-expression.is at
+    let (kept, grown, _, _, _, armed, closes) = rw known.in_ok-expression.is at
         known.expression.ensures.value in
-    (_, more, _, declared, kept ∙ locals, grown _ (rw known.new-2.ensures.value no-ops))
+    let labels = known.push.ensures.value ∙ ap (λ it. it ++ _) known.new.ensures.value in
+    (signature, found-ty, found-signature, more, _, declared,
+      kept ∙ locals ∙ ap (λ it. it ++ more) parameters,
+      grown _ (rw known.new-2.ensures.value no-ops),
+      rw (← kept, results, labels, not-ended _ armed) at closes)
 
 pub impl-Module-a-read_code-loop-index-init {𝓁} : impl-Module-a-read_code-loop-index-init-goal {𝓁}
 impl-Module-a-read_code-loop-index-init known =
     let (count, _, _) = rw known.in_ok-count.is at known.count-count.ensures.value in
-    (count, [], done, sym (append-nil _))
+    (count, [], done, refl, sym (append-nil _))
 
 pub impl-Module-a-read_code-loop-index-preserved {𝓁} :
     impl-Module-a-read_code-loop-index-preserved-goal {𝓁}
 impl-Module-a-read_code-loop-index-preserved known =
-    let (count, xs, items, bodies) = known.loop-index.invariant in
+    let (count, xs, items, tys, bodies) = known.loop-index.invariant in
     let (_, _, size, fits, inner, rest, _) =
       rw known.in_ok-input.is at known.window-input.ensures.value in
-    let (parameters, declared, _, header, locals, decoded) =
+    let (s, at-function, at-type, declared, _, header, locals, decoded, checked) =
       rw known.in_ok-body.is at known.body-body.ensures.value in
     let empty = rw known.in_ok-finish.is at known.finish.ensures.value in
     let body = known.in_ok-body.field-0 in
-    let entry : CodeItem known.loop-index.section.bytes.now body known.borrow-window.new.bytes.now =
+    let entry : CodeItem known.args.self.old.types known.args.self.old.functions
+        known.args.self.old.globals known.args.self.old.memory known.loop-index.section.bytes.now
+            body
+        known.borrow-window.new.bytes.now =
       rw rest
-        (code-item {parameters = parameters} {declared = declared} size fits (rw inner at header) locals
-          (rw empty at decoded)) in
+        (code-item {declared = declared} {s = s} size fits (rw inner at header) at-type locals
+          (rw empty at decoded) (rw empty at checked)) in
+    let typed : map (λ item. item.ty) (xs ++ [ body ])
+        ≡ take (suc known.loop-index.index) known.args.self.old.functions =
+      map-append (λ item. item.ty) xs [ body ] ∙ ap (λ it. it ++ [ body.ty ]) tys
+        ∙ sym (take-get _ _ _ at-function) in
     let next : (known.loop-index.index + 1) % (address_space known.target) ≡ suc known.loop-index.index =
       grind_qf in
     rw next
-      (count, xs ++ [ body ], snoc CodeItem items entry,
+      (count, xs ++ [ body ], snoc _ items entry, typed,
         known.push.ensures.value ∙ ap (λ it. it ++ [ body ]) bodies ∙ append_assoc _ xs _)
 
 pub impl-Module-a-read_code-returns {𝓁} : impl-Module-a-read_code-returns-goal {𝓁}
 impl-Module-a-read_code-returns known =
-    let (count, xs, items, bodies) = known.loop-index.invariant in
+    let (count, xs, items, tys, bodies) = known.loop-index.invariant in
     let same : known.loop-index.index ≡ known.in_ok-count.field-0 = omega in
-    rw (known.end-section, known.end-self) (xs, vector count (rw same at items), bodies,
+    let aligned : known.loop-index.index ≡ length known.args.self.old.functions = grind_qf in
+    rw (known.end-section, known.end-self) (xs, vector count (rw same at items),
+      tys ∙ rw aligned (take-all _), bodies,
       refl, refl, refl, refl, refl, refl)
 
 pub impl-Module-a-read_memory-returns {𝓁} : impl-Module-a-read_memory-returns-goal {𝓁}
@@ -1090,10 +1117,11 @@ impl-Module-a-validate-loop-input-preserved-2 known =
           rw (way.in_12-id.is, way.module-is, way.data_count-is)
             (read-count (rw (inner, rw way.section-is at ended) at counted) bound)
         | inr (inr (inr (inr (inr (inr (inl way)))))) ↦
-          let (_, items, grown, a, b, c, d, e, f) =
+          let (_, items, typed, grown, a, b, c, d, e, f) =
             rw way.in_ok-read_code.is at way.read_code.ensures.value in
           rw (way.in_10-id.is, way.module-is, way.data_count-is)
-            (read-code (rw (inner, rw way.section-is at ended) at items) grown (a, b, c, d, e, f))
+            (read-code (rw (inner, rw way.section-is at ended) at items) typed grown
+              (a, b, c, d, e, f))
         | inr (inr (inr (inr (inr (inr (inr way)))))) ↦
           let (_, items, grown, a, b, c, d, e, f) =
             rw way.in_ok-read_data.is at way.read_data.ensures.value in
@@ -1114,7 +1142,7 @@ impl-Module-a-validate-returns-2 known =
             rw (way.in-Some.is, way.if-count-len.is, way.len-in-Some.ensures.value) data-count
         | inr way ↦ rw way.in-None.is no-data-count
       ] in
-    let (model, decoding, matched) = decodes-of ended counted in
+    let (model, decoding, matched, _) = decodes-of ended counted in
     (header, known.loop-input.last, known.loop-input.data_count, ended,
       rw (known.len-3.ensures.value, known.len-4.ensures.value) at known.if-len-len.is, counted,
       model, rw (sym header) at decoding, matched)

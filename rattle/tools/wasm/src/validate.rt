@@ -608,16 +608,24 @@ pub(crate) fn body(
 ) -> Result<Body, Error>
     ensures {
         elim result [
-          | Ok body ↦ (parameters : List types.ValueType) × (declared : List types.ValueType)
-              × (middle : List ℕ)
+          | Ok body ↦ (s : types.Signature)
+              × (get_elem? module.now.functions index ≡ Some body.ty)
+              × (get_elem? module.now.types body.ty ≡ Some s)
+              × (declared : List types.ValueType) × (middle : List ℕ)
               × specs.Declared input.old.bytes.now declared middle
-              × (body.locals ≡ parameters ++ declared)
+              × (body.locals ≡ s.parameters ++ declared)
               × specs.Ops middle (specs.ops body.code) input.new.bytes.now
+              × specs.Checked module.now.types module.now.functions module.now.globals
+                  module.now.memory body.locals s.results middle input.new.bytes.now
           | Err _ ↦ ⊤
         ]
     }
 {
-    let Some(signature) = module.signature(index) else {
+    let Some(ty) = module.functions.get(index) else {
+        return Err(input.error(Kind::Invalid));
+    };
+    let ty = *ty;
+    let Some(signature) = module.types.get(ty) else {
         return Err(input.error(Kind::Invalid));
     };
     if signature.parameters.len() > max_locals {
@@ -644,6 +652,7 @@ pub(crate) fn body(
     checker.labels.push(outer);
     checker.expression(input, outer, false)?;
     Ok(Body {
+        ty,
         locals: checker.locals,
         code: checker.code,
         jumps: checker.jumps,

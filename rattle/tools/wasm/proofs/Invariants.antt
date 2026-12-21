@@ -17,8 +17,8 @@ from Rattle.wasm.types use Body, Export, Global-Type, Segment, Signature, ValueT
 from RattleOwnership.References use MutValue, RefValue
 from RattleWasm.Binary use Unsigned
 from RattleWasm.Module use Index, Items, Vector, magic
-from native.List use drop
-from std.List use List, ◌++◌, ◌∷◌
+from native.List use drop, take
+from std.List use List, map, ◌++◌, ◌∷◌
 from std.Path use ◌≡◌
 
 abbrev pub unsigned-size : MutValue (RefValue (List ℕ)) → ℕ → ℕ
@@ -121,7 +121,11 @@ abbrev pub impl-Module-a-read_code {𝓁} : impl-Module-a-read_code-given {𝓁,
 impl-Module-a-read_code = record {
   loop-index = λ now. Unsigned 5 now.args.section.old.bytes.now now.index-end
       now.section-initial.old.bytes.now
-    × (xs : List Body) × Items CodeItem now.index now.section-initial.old.bytes.now xs
-      now.section.old.bytes.now
+    × (xs : List Body)
+    × Items
+        (CodeItem now.args.self.old.types now.args.self.old.functions now.args.self.old.globals
+          now.args.self.old.memory)
+        now.index now.section-initial.old.bytes.now xs now.section.old.bytes.now
+    × (map (λ item. item.ty) xs ≡ take now.index now.args.self.old.functions)
     × (now.self.old.bodies ≡ now.args.self.old.bodies ++ xs);
 }

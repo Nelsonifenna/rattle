@@ -370,6 +370,16 @@ pub take-snoc : {A : Type 0} (xs : List A) (x : A) → take (length (xs ++ [ x ]
 take-snoc xs x =
     ap (λ n. take n (xs ++ [ x ])) (grind (length-append xs [ x ])) ∙ take_left xs [ x ]
 
+pub take-get : {A : Type 0} (xs : List A) (index : ℕ) (x : A)
+    → get_elem? xs index ≡ some x → take (suc index) xs ≡ take index xs ++ [ x ]
+take-get [] _ _ found = grind (found)
+take-get (y ∷ ys) zero x found = grind (found)
+take-get (y ∷ ys) (suc index) x found = ap (λ it. y ∷ it) (take-get ys index x found)
+
+pub take-all : {A : Type 0} (xs : List A) → take (length xs) xs ≡ xs
+take-all [] = refl
+take-all (y ∷ ys) = ap (λ it. y ∷ it) (take-all ys)
+
 pub holds-start : {P : List Scalar → Type 0} → P [] → Holds false [] P
 holds-start found [] junk no-instances adjust = rw (adjust refl) found
 holds-start _ (_ ∷ _) _ impossible _ = elim impossible [ ]

@@ -3,13 +3,14 @@
 
 from RattleGenerated.Prelude use ThisTarget
 mod Bridge ⦃this_target : ThisTarget⦄ where
-from Prim.Native.Nat use suc, zero, ℕ, ◌≤◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌, ◌≤◌
 from Rattle.wasm.specs use
     Constant, DataHead, DataItem, ExportItem, GlobalItem, Kind, OneMemory, Targets, TypeEntry,
     bounded, data-item, explicit-memory, export-item, function-target, global-item, global-target,
     signature, type-entry, global-of, export-of, extern, segment-of, limits,
     i32-constant, i64-constant, kind-i32, kind-i64, memory-target, memory-zero, scalar, unbounded,
-    CodeItem, CodeMatch, Declared, LocalGroups, Pairwise, code-item, code-match, declared-locals,
+    CodeItem, CodeMatch, Declared, order, LocalGroups, Pairwise, code-item, code-match,
+        declared-locals,
     fill,
     more-groups, more-pairs, no-groups, no-pairs, Counted, Matches, Read, Sections, custom-section,
     data-count, known-section, no-data-count, no-sections, read-code, read-count, read-data,
@@ -33,7 +34,7 @@ from native.List use drop, length, take
 from RattleWasm.Numeric use Scalar
 from RattleWasm.Typing use block-type
 from std.List use List, [], map, map-append, ◌++◌, ◌∷◌
-from std.Logic use inl, inr
+from std.Logic use inl, inr, ◌⊎◌
 from std.Option use Option, none, some
 from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
 
@@ -144,87 +145,135 @@ pub locals-of : {bytes rest : List ℕ} {ls : List ValueType}
     → Declared bytes ls rest → Locals bytes (map scalar ls) rest
 locals-of (declared-locals count groups) = declared count (groups-of groups)
 
-pub code-entry-of : {bytes rest : List ℕ} {body : Body}
-    → CodeItem bytes body rest → (code : Code) × CodeEntry bytes code rest × CodeMatch body code
-code-entry-of (code-item {middle = middle} {declared = names} size fits locals same ops) =
+pub code-entry-of : {types : List Signature} {functions : List ℕ} {globals : List Global-Type}
+    {limits : Option Limits} {bytes rest : List ℕ} {body : Body}
+    → CodeItem types functions globals limits bytes body rest
+    → (code : Code) × CodeEntry bytes code rest × CodeMatch types functions globals limits body code
+code-entry-of (code-item {middle = middle} {declared = names} size fits locals at same ops
+    checked) =
     (record { locals = map scalar names; code = middle }, code-entry size fits (locals-of locals),
-      code-match same ops)
+      code-match at same ops checked)
 
-codes-of-items : {n : ℕ} {bytes rest : List ℕ} {bodies : List Body}
-    → Items CodeItem n bytes bodies rest
-    → (codes : List Code) × Items CodeEntry n bytes codes rest × Pairwise bodies codes
+codes-of-items : {types : List Signature} {functions : List ℕ} {globals : List Global-Type}
+    {limits : Option Limits} {n : ℕ} {bytes rest : List ℕ} {bodies : List Body}
+    → Items (CodeItem types functions globals limits) n bytes bodies rest
+    → (codes : List Code) × Items CodeEntry n bytes codes rest
+      × Pairwise types functions globals limits bodies codes
 codes-of-items done = ([], done, no-pairs)
 codes-of-items (item first others) =
     let (code, entry, matched) = code-entry-of first in
     let (codes, entries, pairs) = codes-of-items others in
     (code ∷ codes, item entry entries, more-pairs matched pairs)
 
-pub codes-of : {bytes rest : List ℕ} {bodies : List Body}
-    → Vector CodeItem bytes bodies rest
-    → (codes : List Code) × Vector CodeEntry bytes codes rest × Pairwise bodies codes
+pub codes-of : {types : List Signature} {functions : List ℕ} {globals : List Global-Type}
+    {limits : Option Limits} {bytes rest : List ℕ} {bodies : List Body}
+    → Vector (CodeItem types functions globals limits) bytes bodies rest
+    → (codes : List Code) × Vector CodeEntry bytes codes rest
+      × Pairwise types functions globals limits bodies codes
 codes-of (vector count items) =
     let (codes, entries, pairs) = codes-of-items items in (codes, vector count entries, pairs)
 
-pub pairwise-append : {a b : List Body} {c d : List Code}
-    → Pairwise a c → Pairwise b d → Pairwise (a ++ b) (c ++ d)
+pub pairwise-append : {types : List Signature} {functions : List ℕ} {globals : List Global-Type}
+    {limits : Option Limits} {a b : List Body} {c d : List Code}
+    → Pairwise types functions globals limits a c → Pairwise types functions globals limits b d
+    → Pairwise types functions globals limits (a ++ b) (c ++ d)
 pairwise-append no-pairs rest = rest
 pairwise-append (more-pairs first others) rest = more-pairs first (pairwise-append others rest)
 
-step-of : {id : ℕ} {body : List ℕ} {old new : Module} {count next : Option ℕ} {before : Model}
+no-codes : {types : List Signature} {functions : List ℕ} {globals : List Global-Type}
+    {limits : Option Limits} {codes : List Code}
+    → Pairwise types functions globals limits [] codes → codes ≡ []
+no-codes no-pairs = refl
+
+abbrev pub Aligned : Module → Type 0
+Aligned m = (m.bodies ≡ []) ⊎ (map (λ item. item.ty) m.bodies ≡ m.functions)
+
+abbrev Phase : ℕ → Module → Type 0
+Phase last m = (last < 11 → m.bodies ≡ []) × Aligned m
+
+step-of : {id last : ℕ} {body : List ℕ} {old new : Module} {count next : Option ℕ}
+    {before : Model}
     → Matches old before
+    → Phase last old
+    → last < order id
     → Read id body old new count next
     → (after : Model) × Content id body before after count next × Matches new after
-step-of {before = m} (mt, mf, mm, mg, me, mp, ms)
+      × Phase (order id) new
+step-of {before = m} (mt, mf, mm, mg, me, mp, ms) (early, aligned) ordered
     (read-types {old = old} {xs = xs} items grown (f, k, g, d, e, b)) =
+    let empty = early (grind (ordered)) in
     (_, type-content (vector-map type-function items),
       (rw (grown, map-append signature old.types xs, mt) refl, rw f mf, rw k mm, rw g mg, rw e me,
-        rw b mp, rw d ms))
-step-of (mt, mf, mm, mg, me, mp, ms) (read-functions items grown (t, k, g, d, e, b)) =
+        rw (b, empty, no-codes (rw empty at mp)) no-pairs, rw d ms),
+      (λ _. b ∙ empty, inl (b ∙ empty)))
+step-of (mt, mf, mm, mg, me, mp, ms) (early, aligned) ordered
+    (read-functions items grown (t, k, g, d, e, b)) =
+    let empty = early (grind (ordered)) in
     (_, function-content items,
-      (rw t mt, rw (grown, mf) refl, rw k mm, rw g mg, rw e me, rw b mp, rw d ms))
-step-of (mt, mf, mm, mg, me, mp, ms) (read-memory shape (t, f, g, d, e, b)) =
+      (rw t mt, rw (grown, mf) refl, rw k mm, rw g mg, rw e me,
+        rw (b, empty, no-codes (rw empty at mp)) no-pairs, rw d ms),
+      (λ _. b ∙ empty, inl (b ∙ empty)))
+step-of (mt, mf, mm, mg, me, mp, ms) (early, aligned) ordered (read-memory shape (t, f, g, d, e,
+    b)) =
+    let empty = early (grind (ordered)) in
     elim shape [
       | inl (none-declared, keep) ↦
           (_, no-memory-content none-declared,
-            (rw t mt, rw f mf, rw keep mm, rw g mg, rw e me, rw b mp, rw d ms))
+            (rw t mt, rw f mf, rw keep mm, rw g mg, rw e me,
+              rw (b, empty, no-codes (rw empty at mp)) no-pairs, rw d ms),
+            (λ _. b ∙ empty, inl (b ∙ empty)))
       | inr (l, one, set) ↦
           (_, memory-content (memory-of-one one),
-            (rw t mt, rw f mf, rw set refl, rw g mg, rw e me, rw b mp, rw d ms))
+            (rw t mt, rw f mf, rw set refl, rw g mg, rw e me,
+              rw (b, empty, no-codes (rw empty at mp)) no-pairs, rw d ms),
+            (λ _. b ∙ empty, inl (b ∙ empty)))
     ]
-step-of (mt, mf, mm, mg, me, mp, ms)
+step-of (mt, mf, mm, mg, me, mp, ms) (early, aligned) ordered
     (read-globals {old = old} {xs = xs} items grown (t, f, k, d, e, b)) =
+    let empty = early (grind (ordered)) in
     (_, global-content (vector-map global-entry-of items),
       (rw t mt, rw f mf, rw k mm, rw (grown, map-append global-of old.globals xs, mg) refl, rw e me,
-        rw b mp, rw d ms))
-step-of (mt, mf, mm, mg, me, mp, ms)
+        rw (b, empty, no-codes (rw empty at mp)) no-pairs, rw d ms),
+      (λ _. b ∙ empty, inl (b ∙ empty)))
+step-of (mt, mf, mm, mg, me, mp, ms) (early, aligned) ordered
     (read-exports {old = old} {xs = xs} items grown (t, f, k, g, d, b)) =
+    let empty = early (grind (ordered)) in
     (_, export-content (vector-map export-entry-of items),
       (rw t mt, rw f mf, rw k mm, rw g mg, rw (grown, map-append export-of old.exports xs, me) refl,
-        rw b mp, rw d ms))
-step-of (mt, mf, mm, mg, me, mp, ms) (read-code items grown (t, f, k, g, d, e)) =
+        rw (t, f, k, g, b) mp, rw d ms),
+      (λ _. b ∙ empty, inl (b ∙ empty)))
+step-of (mt, mf, mm, mg, me, mp, ms) (early, aligned) ordered
+    (read-code {xs = xs} items typed grown (t, f, k, g, d, e)) =
+    let empty = early (grind (ordered)) in
     let (codes, entries, pairs) = codes-of items in
     (_, code-content entries,
-      (rw t mt, rw f mf, rw k mm, rw g mg, rw e me, rw grown (pairwise-append mp pairs), rw d ms))
-step-of (mt, mf, mm, mg, me, mp, ms)
+      (rw t mt, rw f mf, rw k mm, rw g mg, rw e me,
+        rw (t, f, k, g, grown) (pairwise-append mp pairs), rw d ms),
+      (λ bad. absurd (grind (bad)), inr (rw (grown, empty, f) typed)))
+step-of (mt, mf, mm, mg, me, mp, ms) (early, aligned) ordered
     (read-data {old = old} {xs = xs} items grown (t, f, k, g, e, b)) =
     (_, data-content (vector-map data-entry-of items),
-      (rw t mt, rw f mf, rw k mm, rw g mg, rw e me, rw b mp,
-        rw (grown, map-append segment-of old.«data» xs, ms) refl))
-step-of matched (read-count counted _) = (_, count-content counted, matched)
+      (rw t mt, rw f mf, rw k mm, rw g mg, rw e me, rw (t, f, k, g, b) mp,
+        rw (grown, map-append segment-of old.«data» xs, ms) refl),
+      (λ bad. absurd (grind (bad)), rw (b, f) aligned))
+step-of matched (early, aligned) ordered (read-count counted _) =
+    (_, count-content counted, matched, (λ _. early (grind (ordered)), aligned))
 
 walk-of : {bytes rest : List ℕ} {first current : Module} {last : ℕ} {count : Option ℕ}
     {start-model : Model}
     → Matches first start-model
+    → Phase 0 first
     → Sections bytes first last count current rest
     → (model : Model) × Walk bytes start-model last count model rest × Matches current model
-walk-of matched no-sections = (_, start, matched)
-walk-of matched (custom-section walked size fits label room _) =
-    let (model, walk, now) = walk-of matched walked in
-    (model, custom walk size fits label room, now)
-walk-of matched (known-section walked size fits ordered read) =
-    let (model, walk, now) = walk-of matched walked in
-    let (after, content, next) = step-of now read in
-    (after, known walk size fits ordered content, next)
+      × Phase last current
+walk-of matched phase no-sections = (_, start, matched, phase)
+walk-of matched phase (custom-section walked size fits label room _) =
+    let (model, walk, now, reached) = walk-of matched phase walked in
+    (model, custom walk size fits label room, now, reached)
+walk-of matched phase (known-section walked size fits ordered read) =
+    let (model, walk, now, reached) = walk-of matched phase walked in
+    let (after, content, next, phase-next) = step-of now reached ordered read in
+    (after, known walk size fits ordered content, next, phase-next)
 
 length-segments : (xs : List Segment) → length (map segment-of xs) ≡ length xs
 length-segments [] = refl
@@ -239,8 +288,9 @@ counted-of {xs = xs} data-count =
 pub decodes-of : {bytes : List ℕ} {last : ℕ} {count : Option ℕ} {current : Module}
     → Sections bytes empty last count current []
     → Counted count current.«data»
-    → (model : Model) × Decodes (magic ++ bytes) model × Matches current model
+    → (model : Model) × Decodes (magic ++ bytes) model × Matches current model × Aligned current
 decodes-of walked counted =
-    let (model, walk, matched) = walk-of (refl, refl, refl, refl, refl, no-pairs, refl) walked in
+    let (model, walk, matched, (_, aligned)) =
+      walk-of (refl, refl, refl, refl, refl, no-pairs, refl) (λ _. refl, inl refl) walked in
     let (_, _, _, _, _, _, segments) = matched in
-    (model, decoded walk (rw segments (counted-of counted)), matched)
+    (model, decoded walk (rw segments (counted-of counted)), matched, aligned)

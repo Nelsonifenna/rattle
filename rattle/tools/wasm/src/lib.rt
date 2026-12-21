@@ -14,6 +14,7 @@ pub use execute::{Fault, Instance, Value};
 ghost { from RattleWasm.Binary use Signed32, Signed64, Unsigned, Unsigned64 };
 ghost { from RattleWasm.Module use Decodes, Index, Vector, magic, Module as Model };
 ghost { from native.List use get_elem? };
+ghost { from std.List use map };
 
 #[total]
 fn unsigned(input: &mut &[u8], left: u8) -> Option<u32>
@@ -284,6 +285,7 @@ pub struct Jump {
 
 #[derive(Drop)]
 struct Body {
+    ty: usize,
     locals: Vec<ValueType>,
     code: Vec<Instruction>,
     jumps: Vec<Jump>,
@@ -670,7 +672,11 @@ impl<'a> Module<'a> {
         ensures {
             elim result [
               | Ok _ ↦ (xs : List types.Body)
-                  × Vector specs.CodeItem section.old.bytes.now xs section.new.bytes.now
+                  × Vector
+                      (specs.CodeItem self.old.types self.old.functions self.old.globals
+                          self.old.memory)
+                      section.old.bytes.now xs section.new.bytes.now
+                  × (map (λ item. item.ty) xs ≡ self.old.functions)
                   × (self.new.bodies ≡ self.old.bodies ++ xs)
                   × (self.new.types ≡ self.old.types) × (self.new.functions ≡ self.old.functions) × (self.new.memory ≡ self.old.memory)
                   × (self.new.globals ≡ self.old.globals) × (self.new.data ≡ self.old.data) × (self.new.exports ≡ self.old.exports)
