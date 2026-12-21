@@ -20,11 +20,11 @@
     "generated/vectors.json": "3026d21c1c085c7916feb457b9917772c7f014320565989664cf4c81b83f3e29",
     "model/BUILD.bazel": "dd55f174dc65f6aa240bfefc401034b646fa200163655b8700b556e544676cf3",
     "model/proofs/Lib.antt": "24e82b583806c68ea74ac941ecfc520565b0177c4fa8bf7edc2d8073eaa7659f",
-    "model/specs/Lib.antt": "e2999cf62cc1d3533ca489ca6bbecad83485cbe3bd48c8aced13b9cf43d3e10d",
+    "model/specs/Lib.antt": "8425b11bd97b9a8cb0676d7decdec584eb08365afbca8544fd003fa11ca9fd77",
     "model/src/lib.rt": "f9d7ee0e09dca3131a271b55afaf52ff98ba51a123547aa77abc852650bf35d1",
-    "obligations.json": "70b631f941dbe795a6a8877194acd35408ce80efcda81b46863b3e81393e1099",
-    "scope.json": "2eb4c46b9527341687a36085e8ce6b406b527caba79b4b47ea094559468300b2",
-    "src/main.rt": "8474588dcce27714ae1bd6fe3c3551d8450e35ae722d6e0197f3abe0f5703b36"
+    "obligations.json": "54df5fb110c1eade0dbf6384b64f1e37120e41e2342fb6af591099458ebc096b",
+    "scope.json": "28c3088e69eac40e14c438fb224b0852ab3e895199d8c106dbb82106d3a6e38f",
+    "src/main.rt": "7c395bcfc6e268df616d1acf3477980dac6e072affd0559e028ba5df76e897c7"
   },
   "scope": {
     "book": [

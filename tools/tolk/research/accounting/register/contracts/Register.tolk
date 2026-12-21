@@ -5,8 +5,11 @@ contract Register {
     incomingMessages: Shift
 }
 
+// Only deployment carries StateInit in the supported profile
+fun incomingStateInit(): cell? asm "INMSG_STATEINIT"
+
 fun onInternalMessage(in: InMessage) {
-    if (in.body.isEmpty()) { return; }
+    if (in.body.isEmpty() && incomingStateInit() != null) { return; }
     assert (in.body.remainingBitsCount() == 113 && in.body.remainingRefsCount() == 0) throw 400;
     assert (in.body.preloadUint(32) == 0x53484654) throw 400;
     val m = Shift.fromSlice(in.body);

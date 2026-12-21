@@ -92,7 +92,8 @@
       ],
       "theorems": [
         "register-history",
-        "register-example"
+        "register-example",
+        "register-priority"
       ]
     }
   ]

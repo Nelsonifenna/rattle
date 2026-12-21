@@ -4,6 +4,6 @@
     "L2": "model::register register-position",
     "L3": "model::register register-totals register-replacement",
     "L6": "model::register register-sequence",
-    "L7": "model::register register-history register-example"
+    "L7": "model::register register-history register-example register-priority"
   }
 }

@@ -80,7 +80,7 @@ fn process(p: &[u8], out: &mut [u8]) -> usize {
     let mut exit = 0u16;
     if bounced {
         exit = 400;
-    } else if bits != 0 {
+    } else {
         if bits != 113 || get(p, body, 32) != generated::OP_RegisterInShift as u64 {
             exit = 400;
         } else {

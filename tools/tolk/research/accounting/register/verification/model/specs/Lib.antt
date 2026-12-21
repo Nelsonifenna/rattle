@@ -96,3 +96,26 @@ pub register-replacement : (s : Book) (sender : Bool) (q slot : ℕ) (up : Bool)
 register-replacement s sender q slot up d ok =
     ((grind_qf ok, grind_qf ok, grind_qf ok), (grind_qf ok, grind_qf ok, grind_qf ok),
       grind_qf ok, grind_qf ok, grind_qf ok, grind_qf ok)
+
+pub book-valid : {s : Book} → History s → (canonical s.1 s.2 ≡ true) × (canonical s.3 s.4 ≡ true)
+book-valid genesis = (refl, refl)
+book-valid (request sender q slot up d h) =
+    let prev = book-valid h in (grind_qf prev.0, grind_qf prev.1)
+
+-- Decide from the proposed slots before looking at the transition result
+abbrev pub priority : Book → Bool → ℕ → ℕ → Bool → ℕ → ℕ
+priority s sender q slot up d =
+    let fresh = position (cond (eqb slot 0) s.1 s.3) (cond (eqb slot 0) s.2 s.4) up d in
+    let pos = fresh.0 + cond (eqb slot 0) s.3 s.1 in
+    let neg = fresh.1 + cond (eqb slot 0) s.4 s.2 in
+    cond sender (cond (ltb s.7 q)
+      (cond (leb slot 1) (cond (ltb 0 d)
+        (cond (leb fresh.0 255) (cond (leb fresh.1 255)
+          (cond (leb pos 255) (cond (leb neg 255) 0 405) 405) 403) 403) 403) 403) 402) 401
+
+pub register-priority : {s : Book} → History s → (sender : Bool) (q slot : ℕ) (up : Bool) (d : ℕ)
+    → (step s sender q slot up d).0 ≡ priority s sender q slot up d
+register-priority h sender q slot up d =
+    let sums = register-history h in
+    let valid = book-valid h in
+    grind_qf (valid.0, valid.1, sums.0, sums.1) steps 12000000
