@@ -2,15 +2,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use base::ItemId;
-use layout::{ItemMap, Layouts};
-use limits::CompilationConfig;
+use layout::Layouts;
 use mir::{
-    BinaryOp, BodyBuf, Entry, Function, Generics, IntTy, List, Mode, Operand, PackedFunction,
-    Rvalue, Statement, Ty,
+    AbortKind, BinaryOp, BodyBuf, Entry, Function, FunctionRef, Generics, IntTy, List, Mode,
+    Operand, PackedFunction, Rvalue, Statement, Ty,
 };
-use o3_worker::Worker;
-use wasm::{Instruction, Module, Op, ValueType};
-use x64_backend::Signatures;
+use o3::{Options, Tables};
+use test_programs::{Backend, Fixed, Program, executable, save};
+use wasm::{Instruction, Module, Op, Value, ValueType};
+use x64_backend::{Compiled, Signatures};
 
 const ADD: &[u8] = b"\0asm\x01\0\0\0\x01\x07\x01\x60\x02\x7f\x7f\x01\x7f\x03\x02\x01\0\x07\x07\x01\
     \x03add\0\0\x0a\x09\x01\x07\0\x20\0\x20\x01\x6a\x0b";
@@ -20,20 +20,100 @@ const SUM: &[u8] = b"\0asm\x01\0\0\0\x01\x06\x01\x60\x01\x7f\x01\x7f\x03\x02\x01
     \x03sum\0\0\x0a\x23\x01\x21\x01\x01\x7f\x02\x40\x03\x40\x20\0\x45\x0d\x01\x20\x01\x20\0\
     \x6a\x21\x01\x20\0\x41\x01\x6b\x21\0\x0c\0\x0b\x0b\x20\x01\x0b";
 
+const STATUS: Ty = Ty::Int(IntTy::U8);
+
+#[derive(Drop)]
+struct O3 {
+    tables: &'static mut Tables,
+}
+
+impl Backend for O3 {
+    fn compile<'a>(
+        &mut self,
+        id: ItemId,
+        function: &'a Function<'a>,
+        layouts: &'a Layouts<'a>,
+        signatures: &'a Signatures<'a>,
+    ) -> Option<Compiled> {
+        o3::compile(id, function, layouts, signatures, Options::usual(), self.tables).ok()
+    }
+}
+
 fn main() {
-    let Some(mut worker) = Worker::fresh() else {
-        return;
+    let tables = o3_worker::zeroed::tables().expect("room for the tables");
+    let mut backend = O3 {
+        tables: Box::leak(Box::new(tables)),
     };
-    for (name, bytes) in [("add", ADD), ("answer", ANSWER), ("sum", SUM)] {
+    let cases: [(&str, &[u8], &[u32]); 4] = [
+        ("add", ADD, &[3, 4]),
+        ("answer", ANSWER, &[]),
+        ("sum", SUM, &[10]),
+        ("sum_zero", SUM, &[0]),
+    ];
+    for (name, bytes, arguments) in cases {
         let Ok(module) = Module::validate(bytes) else {
             println!("{}: invalid", name);
+            continue;
+        };
+        let Some(expected) = interpreted(&module, arguments) else {
+            println!("{}: not interpreted", name);
             continue;
         };
         let Some(function) = lower(&module, 0) else {
             println!("{}: not lowered", name);
             continue;
         };
-        println!("{}: compiled {}", name, compiles(&function.get(), &mut worker));
+        save(name, executable(&program(function, arguments, expected), true, &mut backend));
+    }
+}
+
+fn interpreted(module: &Module<'_>, arguments: &[u32]) -> Option<u32> {
+    let export = module.exports().first()?.name;
+    let mut instance = module.instantiate().ok()?;
+    let mut values = Vec::new();
+    for argument in arguments {
+        values.push(Value::I32(*argument));
+    }
+    match instance.invoke(export, &values) {
+        Ok(Some(Value::I32(bits))) => Some(bits),
+        _ => None,
+    }
+}
+
+fn program(function: PackedFunction, arguments: &[u32], expected: u32) -> Program {
+    let id = ItemId::root("wasm0");
+    let mut operands = Vec::new();
+    for argument in arguments {
+        operands.push(Operand::Constant(I32, *argument as u64));
+    }
+    let mut body = BodyBuf::new();
+    let callee = FunctionRef::Function(id, List::empty());
+    body.push(&Statement::Call(1, callee, List::new(&operands)));
+    let is_right = Rvalue::Binary(
+        BinaryOp::Eq,
+        I32,
+        Operand::Copy(1),
+        Operand::Constant(I32, expected as u64),
+    );
+    body.push(&Statement::Assign(0, is_right));
+    let mut aborts = BodyBuf::new();
+    aborts.push(&Statement::Abort(AbortKind::UserAbort));
+    body.push_cond(Operand::Copy(0), &mut BodyBuf::new(), &mut aborts);
+    body.push(&Statement::Return(Operand::Constant(STATUS, 0)));
+    let main = PackedFunction::new(&Function {
+        generics: Generics {
+            parameter_count: 0,
+            terms: List::empty(),
+        },
+        parameters: List::empty(),
+        result: STATUS,
+        variables: List::new(&[Ty::Bool, I32]),
+        entry: Entry::Start,
+        body: body.as_body(),
+    });
+    Program {
+        functions: vec![(id, function), (Fixed::Main.id(), main)],
+        declarations: Vec::new(),
     }
 }
 
@@ -375,13 +455,4 @@ fn lower(module: &Module<'_>, index: usize) -> Option<PackedFunction> {
         entry: Entry::Start,
         body: body.as_body(),
     }))
-}
-
-fn compiles(function: &Function<'_>, worker: &mut Worker) -> bool {
-    let items = ItemMap::new(CompilationConfig::default());
-    let Ok(layouts) = Layouts::new(&function.generics, &mut &items) else {
-        return false;
-    };
-    let (id, signatures) = (ItemId::root("wasm"), Signatures::new());
-    worker.compile(id, function, &layouts, &signatures).is_ok()
 }

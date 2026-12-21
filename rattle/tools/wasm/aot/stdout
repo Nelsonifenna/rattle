@@ -1,3 +1,4 @@
-add: compiled true
-answer: compiled true
-sum: compiled true
+add: true
+answer: true
+sum: true
+sum_zero: true
