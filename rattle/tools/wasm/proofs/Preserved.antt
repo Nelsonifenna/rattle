@@ -1,0 +1,2242 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+from RattleGenerated.Prelude use ThisTarget, ⊤
+mod Preserved ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from native.Nat use pow-add, pow-le-pow_right
+from RattleWasm.Binary use Signed32, Signed64, Unsigned, more, negative, positive
+from Rattle.wasm.crate.proofs.Unique use signed32-rest, signed64-rest, unsigned-rest, unsigned-value
+from RattleWasm.Numeric use signed-f32
+from RattleIeee.Float use binary32
+from RattleIeee.Convert use of_int
+from RattleIeee.Round use minus
+from native.Bool use ltb
+from std.Bool use cond
+from RattleSep.Proofs.Ieee.Bits use to_bits-lt
+from RattleSep.Proofs.Ieee.Fits use of_int-fits
+from Rattle.wasm.crate.proofs.Numbers use byte-lt, ctz-le, flag-lt
+from native.Bits use bit_and-le_left, bit_or-lt-two-pow, bit_xor-lt-two-pow
+from native.Nat use div-le_self, mod-le
+from std.Option use some-injective
+from RattleWasm.Machine use Exported, here as e-here, later as e-later
+from RattleWasm.Machine use
+    Callee, callee as m-callee, Run, halt as m-halt, next as m-next, Config, Returning, by-branch,
+    by-end, by-return, active, arity, blank, unwind, copy-of, fill-of, memory-signed, repeated,
+    bytes-of, exit, faulted, finished, frame, little, loaded, pages,
+    repeat,
+    Frame as ModelFrame, Label as ModelLabel, Store as MachineStore
+from RattleWasm.Machine use Step as MachineStep,
+    plain as m-plain, fault as m-fault, block as m-block, loop as m-loop, if-taken as m-if-taken,
+    if-skipped as m-if-skipped, then-taken as m-then-taken, else-taken as m-else-taken,
+    else-end as m-else-end, end as m-end, branch as m-branch, again as m-again,
+    branch-if as m-branch-if, again-if as m-again-if, stay as m-stay, back as m-back, out as m-out,
+    back-if as m-back-if, out-if as m-out-if, call as m-call, constant64 as m-constant64,
+    choose as m-choose, global-get as m-global-get, global-set as m-global-set, load as m-load,
+    load-fault as m-load-fault, store as m-store, store-fault as m-store-fault,
+    memory-size as m-memory-size, memory-grow as m-memory-grow, memory-refuse as m-memory-refuse,
+    memory-fill as m-memory-fill, fill-fault as m-fill-fault, memory-copy as m-memory-copy,
+    copy-fault as m-copy-fault
+from RattleWasm.Module use Code, Export, exports-in-range, Limits, Resolved, Typed, Valid,
+    resolved-none, resolved-one,
+    typed-none, typed-one, context-with, global-type, has-memory,
+    Module as Model
+from RattleWasm.Numeric use Scalar, f32, i32, i64
+from Rattle.wasm.specs use Bytes, Fits, StoreFits, Values
+from RattleWasm.Typing use Body, fallthrough, starts, block-type, results-of, GlobalType, MemArg,
+    memory-exponent, memory-type, Context, Expression, Labels, Signature, Step, push, is-memory,
+    block, br, br-if, end, if-else, if-then, loop, next, discard, unary-op, binary-op, load, store
+from RattleWasm.Typing use
+    trap as t-trap, leave as t-leave, discard as t-discard, select as t-select, call as t-call,
+    get as t-get, set as t-set, tee as t-tee, const as t-const, eq as t-eq, lt-s as t-lt-s,
+    gt-u as t-gt-u, le-u as t-le-u, ne as t-ne, add32 as t-add32, or32 as t-or32, add as t-add,
+    sub as t-sub, mul as t-mul, wrap as t-wrap, extend-s as t-extend-s, extend-u as t-extend-u,
+    const64 as t-const64, global-get as t-global-get, global-set as t-global-set,
+    memory-size as t-memory-size, memory-grow as t-memory-grow, memory-copy as t-memory-copy,
+    memory-fill as t-memory-fill, load as t-load, store as t-store
+from RattleWasm.Numeric use UnaryOp, BinaryOp,
+    eqz32 as u-eqz32, eqz64 as u-eqz64, clz32 as u-clz32, ctz32 as u-ctz32, clz64 as u-clz64,
+    ctz64 as u-ctz64, convert as u-convert, reinterpret as u-reinterpret, extend8 as u-extend8,
+    wrap as u-wrap, extend-s as u-extend-s, extend-u as u-extend-u,
+    eq32 as b-eq32, ne32 as b-ne32, lts32 as b-lts32, lt32 as b-lt32, gtu32 as b-gtu32,
+    leu32 as b-leu32, ge32 as b-ge32, eq64 as b-eq64, ne64 as b-ne64, lt64 as b-lt64,
+    gt64 as b-gt64,
+    le64 as b-le64, ge64 as b-ge64, add32 as b-add32, sub32 as b-sub32, mul32 as b-mul32,
+    div32 as b-div32, rem32 as b-rem32, and32 as b-and32, or32 as b-or32, xor32 as b-xor32,
+    shl32 as b-shl32, shr32 as b-shr32, add64 as b-add64, sub64 as b-sub64, mul64 as b-mul64,
+    div64 as b-div64, rem64 as b-rem64, and64 as b-and64, or64 as b-or64, xor64 as b-xor64,
+    shl64 as b-shl64, shr64 as b-shr64
+from RattleWasm.Execution use Transition, add-stack, zeros, running, literal, plus, unary-step,
+    binary-step,
+    get-local, set-local, tee-local
+from RattleWasm.Execution use discard as drop-value
+from Rattle.wasm.crate.proofs.Ends use Stop, control, ends, memarg-rest, shape-control, shape-of
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌
+from std.Bool use Bool, false, true
+from native.Bool use eqb, leb
+from std.Bool use ◌&&◌
+from native.List use drop, get_elem?, length, length-append, length-reverse, lengths, set, take
+from std.List use List, [], map, reverse, reverse-cons, reverse-reverse, ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+abbrev pub frame-context : Model → List Signature → Signature → Code → Context
+frame-context m fs s cd =
+    context-with (map global-type m.globals) (has-memory m.memory) fs s cd.locals
+
+pub data Under (c : Context)
+    : Labels → List ModelLabel → List Scalar → ℕ → List ℕ → List Scalar → Type 0 where
+  base : Under c [ c.results ] [] [] 11 [] (push c.results [])
+  exit-under : {ls : Labels} {ml : List ModelLabel} {rt seg below after : List Scalar} {stop : ℕ}
+      {tail rest : List ℕ}
+      → Expression c ls stop tail (push rt seg) after rest
+      → Under c ls ml below stop rest after
+      → Under c (rt ∷ ls) (exit (length rt) tail (length (seg ++ below)) ∷ ml) (seg ++ below) 11
+          tail (push rt [])
+  else-under : {ls : Labels} {ml : List ModelLabel} {rt seg below after : List Scalar} {stop : ℕ}
+      {other tail rest : List ℕ}
+      → Expression c ls stop tail (push rt seg) after rest
+      → Under c ls ml below stop rest after
+      → Under c (rt ∷ ls) (exit (length rt) tail (length (seg ++ below)) ∷ ml) (seg ++ below) 5
+          other (push rt [])
+  repeat-under : {ls : Labels} {ml : List ModelLabel} {rt seg below after : List Scalar} {stop : ℕ}
+      {body tail rest : List ℕ}
+      → Expression c ([] ∷ ls) 11 body [] (push rt []) tail
+      → Expression c ls stop tail (push rt seg) after rest
+      → Under c ls ml below stop rest after
+      → Under c ([] ∷ ls) (repeat body (length (seg ++ below)) ∷ ml) (seg ++ below) 11 tail
+          (push rt [])
+
+pub record Framed (m : Model) (fs : List Signature) (F : ModelFrame) (pending results : List Scalar)
+    : Type 0 where
+  pub index : ℕ
+  pub signature : Signature
+  pub code : Code
+  pub callee : Callee m index signature code
+  pub resolved : get_elem? fs index ≡ some signature
+  pub results-is : results ≡ signature.results
+  pub here : List ℕ
+  pub stack : List ℕ
+  pub locals : List ℕ
+  pub labels : List ModelLabel
+  pub is : F ≡ frame (length signature.results) here stack locals labels
+  pub local-fit : Values (signature.parameters ++ code.locals) locals
+  pub seg : List Scalar
+  pub below : List Scalar
+  pub stack-fit : Values (seg ++ below) stack
+  pub ls : Labels
+  pub stop : ℕ
+  pub rest : List ℕ
+  pub after : List Scalar
+  pub top :
+    Expression (frame-context m fs signature code) ls stop here (push pending seg) after rest
+  pub under : Under (frame-context m fs signature code) ls labels below stop rest after
+
+abbrev pub Callers : Model → List Signature → List Scalar → List ModelFrame → Type 0
+Callers _ _ _ [] = ⊤
+Callers m fs pending (G ∷ Gs) =
+    (rt : List Scalar) × Framed m fs G pending rt × Callers m fs rt Gs
+
+abbrev pub TypedConfig : Model → List Signature → Config → Type 0
+TypedConfig m fs (active F Fs st) =
+    StoreFits m st × (rt : List Scalar) × Framed m fs F [] rt × Callers m fs rt Fs
+TypedConfig m _ (finished _ st) = StoreFits m st
+TypedConfig m _ (faulted st) = StoreFits m st
+
+unary-same : {op : ℕ} {a b a' b' : Scalar} {f f' : ℕ → ℕ} → UnaryOp op a b f → UnaryOp op a' b' f'
+    → (a ≡ a') × (b ≡ b') × (f ≡ f')
+unary-same u-eqz32 u-eqz32 = (refl, refl, refl)
+unary-same u-eqz64 u-eqz64 = (refl, refl, refl)
+unary-same u-clz32 u-clz32 = (refl, refl, refl)
+unary-same u-ctz32 u-ctz32 = (refl, refl, refl)
+unary-same u-clz64 u-clz64 = (refl, refl, refl)
+unary-same u-ctz64 u-ctz64 = (refl, refl, refl)
+unary-same u-convert u-convert = (refl, refl, refl)
+unary-same u-reinterpret u-reinterpret = (refl, refl, refl)
+unary-same u-extend8 u-extend8 = (refl, refl, refl)
+unary-same u-wrap u-wrap = (refl, refl, refl)
+unary-same u-extend-s u-extend-s = (refl, refl, refl)
+unary-same u-extend-u u-extend-u = (refl, refl, refl)
+
+binary-same : {op : ℕ} {a b a' b' : Scalar} {f f' : ℕ → ℕ → Option ℕ}
+    → BinaryOp op a b f → BinaryOp op a' b' f' → (a ≡ a') × (b ≡ b') × (f ≡ f')
+binary-same b-eq32 b-eq32 = (refl, refl, refl)
+binary-same b-ne32 b-ne32 = (refl, refl, refl)
+binary-same b-lts32 b-lts32 = (refl, refl, refl)
+binary-same b-lt32 b-lt32 = (refl, refl, refl)
+binary-same b-gtu32 b-gtu32 = (refl, refl, refl)
+binary-same b-leu32 b-leu32 = (refl, refl, refl)
+binary-same b-ge32 b-ge32 = (refl, refl, refl)
+binary-same b-eq64 b-eq64 = (refl, refl, refl)
+binary-same b-ne64 b-ne64 = (refl, refl, refl)
+binary-same b-lt64 b-lt64 = (refl, refl, refl)
+binary-same b-gt64 b-gt64 = (refl, refl, refl)
+binary-same b-le64 b-le64 = (refl, refl, refl)
+binary-same b-ge64 b-ge64 = (refl, refl, refl)
+binary-same b-add32 b-add32 = (refl, refl, refl)
+binary-same b-sub32 b-sub32 = (refl, refl, refl)
+binary-same b-mul32 b-mul32 = (refl, refl, refl)
+binary-same b-div32 b-div32 = (refl, refl, refl)
+binary-same b-rem32 b-rem32 = (refl, refl, refl)
+binary-same b-and32 b-and32 = (refl, refl, refl)
+binary-same b-or32 b-or32 = (refl, refl, refl)
+binary-same b-xor32 b-xor32 = (refl, refl, refl)
+binary-same b-shl32 b-shl32 = (refl, refl, refl)
+binary-same b-shr32 b-shr32 = (refl, refl, refl)
+binary-same b-add64 b-add64 = (refl, refl, refl)
+binary-same b-sub64 b-sub64 = (refl, refl, refl)
+binary-same b-mul64 b-mul64 = (refl, refl, refl)
+binary-same b-div64 b-div64 = (refl, refl, refl)
+binary-same b-rem64 b-rem64 = (refl, refl, refl)
+binary-same b-and64 b-and64 = (refl, refl, refl)
+binary-same b-or64 b-or64 = (refl, refl, refl)
+binary-same b-xor64 b-xor64 = (refl, refl, refl)
+binary-same b-shl64 b-shl64 = (refl, refl, refl)
+binary-same b-shr64 b-shr64 = (refl, refl, refl)
+
+unary-binary : {op : ℕ} {a b a' b' : Scalar} {f : ℕ → ℕ} {g : ℕ → ℕ → Option ℕ}
+    → UnaryOp op a b f → BinaryOp op a' b' g → ⊥
+unary-binary u-eqz32 v = elim v [ ]
+unary-binary u-eqz64 v = elim v [ ]
+unary-binary u-clz32 v = elim v [ ]
+unary-binary u-ctz32 v = elim v [ ]
+unary-binary u-clz64 v = elim v [ ]
+unary-binary u-ctz64 v = elim v [ ]
+unary-binary u-convert v = elim v [ ]
+unary-binary u-reinterpret v = elim v [ ]
+unary-binary u-extend8 v = elim v [ ]
+unary-binary u-wrap v = elim v [ ]
+unary-binary u-extend-s v = elim v [ ]
+unary-binary u-extend-u v = elim v [ ]
+
+unary-memory : {op : ℕ} {a b : Scalar} {f : ℕ → ℕ} → UnaryOp op a b f → is-memory op ≡ true → ⊥
+unary-memory u-eqz32 h = grind (h)
+unary-memory u-eqz64 h = grind (h)
+unary-memory u-clz32 h = grind (h)
+unary-memory u-ctz32 h = grind (h)
+unary-memory u-clz64 h = grind (h)
+unary-memory u-ctz64 h = grind (h)
+unary-memory u-convert h = grind (h)
+unary-memory u-reinterpret h = grind (h)
+unary-memory u-extend8 h = grind (h)
+unary-memory u-wrap h = grind (h)
+unary-memory u-extend-s h = grind (h)
+unary-memory u-extend-u h = grind (h)
+
+binary-memory : {op : ℕ} {a b : Scalar} {f : ℕ → ℕ → Option ℕ} → BinaryOp op a b f
+    → is-memory op ≡ true → ⊥
+binary-memory b-eq32 h = grind (h)
+binary-memory b-ne32 h = grind (h)
+binary-memory b-lts32 h = grind (h)
+binary-memory b-lt32 h = grind (h)
+binary-memory b-gtu32 h = grind (h)
+binary-memory b-leu32 h = grind (h)
+binary-memory b-ge32 h = grind (h)
+binary-memory b-eq64 h = grind (h)
+binary-memory b-ne64 h = grind (h)
+binary-memory b-lt64 h = grind (h)
+binary-memory b-gt64 h = grind (h)
+binary-memory b-le64 h = grind (h)
+binary-memory b-ge64 h = grind (h)
+binary-memory b-add32 h = grind (h)
+binary-memory b-sub32 h = grind (h)
+binary-memory b-mul32 h = grind (h)
+binary-memory b-div32 h = grind (h)
+binary-memory b-rem32 h = grind (h)
+binary-memory b-and32 h = grind (h)
+binary-memory b-or32 h = grind (h)
+binary-memory b-xor32 h = grind (h)
+binary-memory b-shl32 h = grind (h)
+binary-memory b-shr32 h = grind (h)
+binary-memory b-add64 h = grind (h)
+binary-memory b-sub64 h = grind (h)
+binary-memory b-mul64 h = grind (h)
+binary-memory b-div64 h = grind (h)
+binary-memory b-rem64 h = grind (h)
+binary-memory b-and64 h = grind (h)
+binary-memory b-or64 h = grind (h)
+binary-memory b-xor64 h = grind (h)
+binary-memory b-shl64 h = grind (h)
+binary-memory b-shr64 h = grind (h)
+
+pub inv-unary : {c : Context} {op : ℕ} {rest tail : List ℕ} {x mid : List Scalar} {a b : Scalar}
+    {f : ℕ → ℕ}
+    → Step c (op ∷ rest) x mid tail → UnaryOp op a b f
+    → (s : List Scalar) × (x ≡ a ∷ s) × (mid ≡ b ∷ s) × (tail ≡ rest)
+inv-unary t-trap u = elim u [ ]
+inv-unary t-leave u = elim u [ ]
+inv-unary t-discard u = elim u [ ]
+inv-unary t-select u = elim u [ ]
+inv-unary (t-call _ _) u = elim u [ ]
+inv-unary (t-get _ _) u = elim u [ ]
+inv-unary (t-set _ _) u = elim u [ ]
+inv-unary (t-tee _ _) u = elim u [ ]
+inv-unary (t-const _) u = elim u [ ]
+inv-unary t-eq u = elim u [ ]
+inv-unary t-lt-s u = elim u [ ]
+inv-unary t-gt-u u = elim u [ ]
+inv-unary t-le-u u = elim u [ ]
+inv-unary t-ne u = elim u [ ]
+inv-unary t-add32 u = elim u [ ]
+inv-unary t-or32 u = elim u [ ]
+inv-unary t-add u = elim u [ ]
+inv-unary t-sub u = elim u [ ]
+inv-unary t-mul u = elim u [ ]
+inv-unary t-wrap u-wrap = (_, refl, refl, refl)
+inv-unary t-extend-s u-extend-s = (_, refl, refl, refl)
+inv-unary t-extend-u u-extend-u = (_, refl, refl, refl)
+inv-unary (t-const64 _) u = elim u [ ]
+inv-unary (t-global-get _ _) u = elim u [ ]
+inv-unary (t-global-set _ _ _) u = elim u [ ]
+inv-unary (t-memory-size _ _) u = elim u [ ]
+inv-unary (t-memory-grow _ _) u = elim u [ ]
+inv-unary (t-memory-copy _ _ _ _) u = elim u [ ]
+inv-unary (t-memory-fill _ _ _) u = elim u [ ]
+inv-unary (unary-op v) u =
+    let (ea, eb, _) = unary-same v u in (_, ap (λ t. t ∷ _) ea, ap (λ t. t ∷ _) eb, refl)
+inv-unary (binary-op v) u = absurd (unary-binary u v)
+inv-unary (t-load _ h _ _) u = absurd (unary-memory u h)
+inv-unary (t-store _ h _ _) u = absurd (unary-memory u h)
+
+pub inv-binary : {c : Context} {op : ℕ} {rest tail : List ℕ} {x mid : List Scalar} {a b : Scalar}
+    {f : ℕ → ℕ → Option ℕ}
+    → Step c (op ∷ rest) x mid tail → BinaryOp op a b f
+    → (s : List Scalar) × (x ≡ a ∷ a ∷ s) × (mid ≡ b ∷ s) × (tail ≡ rest)
+inv-binary t-trap u = elim u [ ]
+inv-binary t-leave u = elim u [ ]
+inv-binary t-discard u = elim u [ ]
+inv-binary t-select u = elim u [ ]
+inv-binary (t-call _ _) u = elim u [ ]
+inv-binary (t-get _ _) u = elim u [ ]
+inv-binary (t-set _ _) u = elim u [ ]
+inv-binary (t-tee _ _) u = elim u [ ]
+inv-binary (t-const _) u = elim u [ ]
+inv-binary t-eq b-eq32 = (_, refl, refl, refl)
+inv-binary t-lt-s b-lts32 = (_, refl, refl, refl)
+inv-binary t-gt-u b-gtu32 = (_, refl, refl, refl)
+inv-binary t-le-u b-leu32 = (_, refl, refl, refl)
+inv-binary t-ne b-ne64 = (_, refl, refl, refl)
+inv-binary t-add32 b-add32 = (_, refl, refl, refl)
+inv-binary t-or32 b-or32 = (_, refl, refl, refl)
+inv-binary t-add b-add64 = (_, refl, refl, refl)
+inv-binary t-sub b-sub64 = (_, refl, refl, refl)
+inv-binary t-mul b-mul64 = (_, refl, refl, refl)
+inv-binary t-wrap u = elim u [ ]
+inv-binary t-extend-s u = elim u [ ]
+inv-binary t-extend-u u = elim u [ ]
+inv-binary (t-const64 _) u = elim u [ ]
+inv-binary (t-global-get _ _) u = elim u [ ]
+inv-binary (t-global-set _ _ _) u = elim u [ ]
+inv-binary (t-memory-size _ _) u = elim u [ ]
+inv-binary (t-memory-grow _ _) u = elim u [ ]
+inv-binary (t-memory-copy _ _ _ _) u = elim u [ ]
+inv-binary (t-memory-fill _ _ _) u = elim u [ ]
+inv-binary (binary-op v) u =
+    let (ea, eb, _) = binary-same v u in
+    (_, ap (λ t. t ∷ t ∷ _) ea, ap (λ t. t ∷ _) eb, refl)
+inv-binary (unary-op v) u = absurd (unary-binary v u)
+inv-binary (t-load _ h _ _) u = absurd (binary-memory u h)
+inv-binary (t-store _ h _ _) u = absurd (binary-memory u h)
+
+pub signed32-fits : {l v : ℕ} {bytes r : List ℕ} → Signed32 l bytes v r → v < 2 ^ 32
+signed32-fits (positive _ b _) = omega only (b)
+signed32-fits (negative _ _ b _) = omega only (b)
+signed32-fits (more _ _ _ _) = omega
+
+convert-fits : (n : ℕ) → signed-f32 n < 2 ^ 32
+convert-fits n =
+    let z = minus n (cond (ltb n (2 ^ 31)) 0 (2 ^ 32)) in
+    grind (to_bits-lt binary32 (of_int binary32 z) (of_int-fits binary32 z))
+
+pub unary-fits : {op x : ℕ} {a b : Scalar} {f : ℕ → ℕ} → UnaryOp op a b f → Fits a x → Fits b (f x)
+unary-fits u-eqz32 _ = flag-lt _
+unary-fits u-eqz64 _ = flag-lt _
+unary-fits u-clz32 _ = omega
+unary-fits {x = x} u-ctz32 _ = omega only (ctz-le 32 x)
+unary-fits u-clz64 _ = tt
+unary-fits u-ctz64 _ = tt
+unary-fits {x = x} u-convert _ = convert-fits x
+unary-fits u-reinterpret h = h
+unary-fits {x = x} u-extend8 _ = byte-lt _ (x % 256) omega
+unary-fits u-wrap _ = omega
+unary-fits u-extend-s _ = tt
+unary-fits u-extend-u _ = tt
+
+pub binary-fits : {op x y z : ℕ} {a b : Scalar} {f : ℕ → ℕ → Option ℕ}
+    → BinaryOp op a b f → Fits a x → Fits a y → f x y ≡ some z → Fits b z
+binary-fits b-eq32 _ _ e = rw (← some-injective _ _ e) (flag-lt _)
+binary-fits b-ne32 _ _ e = rw (← some-injective _ _ e) (flag-lt _)
+binary-fits b-lts32 _ _ e = rw (← some-injective _ _ e) (flag-lt _)
+binary-fits b-lt32 _ _ e = rw (← some-injective _ _ e) (flag-lt _)
+binary-fits b-gtu32 _ _ e = rw (← some-injective _ _ e) (flag-lt _)
+binary-fits b-leu32 _ _ e = rw (← some-injective _ _ e) (flag-lt _)
+binary-fits b-ge32 _ _ e = rw (← some-injective _ _ e) (flag-lt _)
+binary-fits b-eq64 _ _ e = rw (← some-injective _ _ e) (flag-lt _)
+binary-fits b-ne64 _ _ e = rw (← some-injective _ _ e) (flag-lt _)
+binary-fits b-lt64 _ _ e = rw (← some-injective _ _ e) (flag-lt _)
+binary-fits b-gt64 _ _ e = rw (← some-injective _ _ e) (flag-lt _)
+binary-fits b-le64 _ _ e = rw (← some-injective _ _ e) (flag-lt _)
+binary-fits b-ge64 _ _ e = rw (← some-injective _ _ e) (flag-lt _)
+binary-fits b-add32 _ _ e = rw (← some-injective _ _ e) omega
+binary-fits b-sub32 _ _ e = rw (← some-injective _ _ e) omega
+binary-fits b-mul32 _ _ e = rw (← some-injective _ _ e) omega
+binary-fits {y = zero} b-div32 _ _ e = absurd (grind (e))
+binary-fits {x = x} {y = suc n} b-div32 hx _ e =
+    rw (← some-injective _ _ e) (omega only (div-le_self x (suc n), hx))
+binary-fits {y = zero} b-rem32 _ _ e = absurd (grind (e))
+binary-fits {x = x} {y = suc n} b-rem32 hx _ e =
+    rw (← some-injective _ _ e) (omega only (mod-le x (suc n), hx))
+binary-fits {x = x} {y = y} b-and32 hx _ e =
+    rw (← some-injective _ _ e) (omega only (bit_and-le_left x y, hx))
+binary-fits {x = x} {y = y} b-or32 hx hy e =
+    rw (← some-injective _ _ e) (bit_or-lt-two-pow 32 x y hx hy)
+binary-fits {x = x} {y = y} b-xor32 hx hy e =
+    rw (← some-injective _ _ e) (bit_xor-lt-two-pow 32 x y hx hy)
+binary-fits b-shl32 _ _ e = rw (← some-injective _ _ e) omega
+binary-fits {x = x} {y = y} b-shr32 hx _ e =
+    rw (← some-injective _ _ e) (omega only (div-le_self x (2 ^ (y % 32)), hx))
+binary-fits b-add64 _ _ _ = tt
+binary-fits b-sub64 _ _ _ = tt
+binary-fits b-mul64 _ _ _ = tt
+binary-fits b-div64 _ _ _ = tt
+binary-fits b-rem64 _ _ _ = tt
+binary-fits b-and64 _ _ _ = tt
+binary-fits b-or64 _ _ _ = tt
+binary-fits b-xor64 _ _ _ = tt
+binary-fits b-shl64 _ _ _ = tt
+binary-fits b-shr64 _ _ _ = tt
+
+pub under-stop : {c : Context} {ls : Labels} {ml : List ModelLabel} {below after : List Scalar}
+    {stop : ℕ} {rest : List ℕ}
+    → Under c ls ml below stop rest after → Stop stop
+under-stop base = inr refl
+under-stop (exit-under _ _) = inr refl
+under-stop (else-under _ _) = inl refl
+under-stop (repeat-under _ _ _) = inr refl
+
+pub next-view : {c : Context} {ls : Labels} {stop b : ℕ} {more r : List ℕ} {x y : List Scalar}
+    → Stop stop → control b ≡ false → Expression c ls stop (b ∷ more) x y r
+    → (mid : List Scalar) × (tail : List ℕ) × Step c (b ∷ more) x mid tail
+      × Expression c ls stop tail mid y r
+next-view s h end = absurd (grind (s, h))
+next-view _ _ (next st e) = (_, _, st, e)
+next-view _ h (br _ _ _) = absurd (grind (h))
+next-view _ h (br-if _ _ _) = absurd (grind (h))
+next-view _ h (block _ _) = absurd (grind (h))
+next-view _ h (loop _ _) = absurd (grind (h))
+next-view _ h (if-then _ _) = absurd (grind (h))
+next-view _ h (if-else _ _ _) = absurd (grind (h))
+
+abbrev frame-arity : ModelFrame → ℕ
+frame-arity (frame a _ _ _ _) = a
+
+abbrev frame-code : ModelFrame → List ℕ
+frame-code (frame _ b _ _ _) = b
+
+abbrev frame-stack : ModelFrame → List ℕ
+frame-stack (frame _ _ c _ _) = c
+
+abbrev frame-locals : ModelFrame → List ℕ
+frame-locals (frame _ _ _ d _) = d
+
+abbrev frame-labels : ModelFrame → List ModelLabel
+frame-labels (frame _ _ _ _ e) = e
+
+pub frame-parts : {a a' : ℕ} {b b' c c' d d' : List ℕ} {e e' : List ModelLabel}
+    → frame a b c d e ≡ frame a' b' c' d' e'
+    → (a ≡ a') × (b ≡ b') × (c ≡ c') × (d ≡ d') × (e ≡ e')
+frame-parts is =
+    (ap frame-arity is, ap frame-code is, ap frame-stack is, ap frame-locals is, ap frame-labels is)
+
+pub typed-stack : {m : Model} {fs : List Signature} {r : ℕ} {here stack locals : List ℕ}
+    {labels : List ModelLabel} {rt : List Scalar}
+    → Framed m fs (frame r here stack locals labels) [] rt
+    → (c : Context) × (ls : Labels) × (stop : ℕ) × (seg below after : List Scalar) × (rest : List ℕ)
+      × Stop stop × Expression c ls stop here seg after rest × Values (seg ++ below) stack
+typed-stack fr =
+    let (_, here-is, stack-is, _, _) = frame-parts fr.is in
+    (_, fr.ls, fr.stop, fr.seg, fr.below, fr.after, fr.rest, under-stop fr.under,
+      rw (← here-is) at fr.top, rw (← stack-is) at fr.stack-fit)
+
+pub fallthrough-top : {o : Option (List Scalar)} {x m : List Scalar}
+    → fallthrough o x ≡ some m → (s : List Scalar) × (x ≡ i32 ∷ s)
+fallthrough-top {o = none} h = absurd (grind (h))
+fallthrough-top {o = some _} {x = []} h = absurd (grind (h))
+fallthrough-top {o = some _} {x = i32 ∷ s} _ = (s, refl)
+fallthrough-top {o = some _} {x = i64 ∷ _} h = absurd (grind (h))
+fallthrough-top {o = some _} {x = f32 ∷ _} h = absurd (grind (h))
+
+pub moved : {m : Model} {fs : List Signature} {F : ModelFrame} {rt : List Scalar} {r : ℕ}
+    {labels : List ModelLabel}
+    → (fr : Framed m fs F [] rt) → (here stack locals : List ℕ) (mid : List Scalar)
+    → r ≡ length fr.signature.results → labels ≡ fr.labels
+    → Expression (frame-context m fs fr.signature fr.code) fr.ls fr.stop here mid fr.after fr.rest
+    → Values (mid ++ fr.below) stack → Values (fr.signature.parameters ++ fr.code.locals) locals
+    → Framed m fs (frame r here stack locals labels) [] rt
+moved fr here stack locals mid r-is labels-is e sf lf = record {
+    index = fr.index; signature = fr.signature; code = fr.code; callee = fr.callee;
+    resolved = fr.resolved; results-is = fr.results-is; here = here; stack = stack;
+    locals = locals; labels = fr.labels; is = rw (r-is, labels-is) refl; local-fit = lf; seg = mid;
+    below = fr.below; stack-fit = sf; ls = fr.ls; stop = fr.stop; rest = fr.rest;
+    after = fr.after; top = e; under = fr.under
+  }
+
+pub inv-drop : {c : Context} {rest tail : List ℕ} {x mid : List Scalar}
+    → Step c (26 ∷ rest) x mid tail → (ty : Scalar) × (x ≡ ty ∷ mid) × (tail ≡ rest)
+inv-drop discard = (_, refl, refl)
+inv-drop (unary-op u) = elim u [ ]
+inv-drop (binary-op u) = elim u [ ]
+inv-drop (load _ h _ _) = absurd (grind (h))
+inv-drop (store _ h _ _) = absurd (grind (h))
+
+pub values-get : (ts : List Scalar) (xs : List ℕ) (i : ℕ) {t : Scalar} {x : ℕ}
+    → Values ts xs → get_elem? ts i ≡ some t → get_elem? xs i ≡ some x → Fits t x
+values-get [] _ _ _ bad _ = absurd (grind (bad))
+values-get (_ ∷ _) [] _ fit _ _ = absurd fit
+values-get (_ ∷ _) (_ ∷ _) zero fit gt gx =
+    rw (← some-injective _ _ gt, ← some-injective _ _ gx) fit.0
+values-get (_ ∷ ts) (_ ∷ xs) (suc i) fit gt gx = values-get ts xs i fit.1 gt gx
+
+pub values-set : (ts : List Scalar) (xs : List ℕ) (i : ℕ) {t : Scalar} {v : ℕ}
+    → Values ts xs → get_elem? ts i ≡ some t → Fits t v → Values ts (set xs i v)
+values-set [] _ _ _ bad _ = absurd (grind (bad))
+values-set (_ ∷ _) [] _ fit _ _ = absurd fit
+values-set (_ ∷ _) (_ ∷ _) zero fit gt fv = (rw (some-injective _ _ gt) fv, fit.1)
+values-set (_ ∷ ts) (_ ∷ xs) (suc i) fit gt fv = (fit.0, values-set ts xs i fit.1 gt fv)
+
+add-stack-is : (before after : List ℕ) → add-stack before ≡ some after
+    → (a : ℕ) × (b : ℕ) × (s : List ℕ) × (before ≡ b ∷ a ∷ s)
+      × (after ≡ ((a + b) % 4294967296) ∷ s)
+add-stack-is [] _ e = absurd (grind (e))
+add-stack-is [ _ ] _ e = absurd (grind (e))
+add-stack-is (b ∷ a ∷ s) _ e = (a, b, s, refl, sym (some-injective _ _ e))
+
+pub inv-65 : {c : Context} {bytes tail : List ℕ} {x mid : List Scalar}
+    → Step c (65 ∷ bytes) x mid tail
+    → (v : ℕ) × Signed32 5 bytes v tail × (mid ≡ i32 ∷ x)
+inv-65 (t-const sv) = (_, sv, refl)
+inv-65 (unary-op u) = elim u [ ]
+inv-65 (binary-op u) = elim u [ ]
+inv-65 (t-load _ h _ _) = absurd (grind (h))
+inv-65 (t-store _ h _ _) = absurd (grind (h))
+
+pub inv-32 : {c : Context} {bytes tail : List ℕ} {x mid : List Scalar}
+    → Step c (32 ∷ bytes) x mid tail
+    → (index : ℕ) × (ty : Scalar) × Unsigned 5 bytes index tail
+      × (get_elem? c.locals index ≡ some ty) × (mid ≡ ty ∷ x)
+inv-32 (t-get u g) = (_, _, u, g, refl)
+inv-32 (unary-op u) = elim u [ ]
+inv-32 (binary-op u) = elim u [ ]
+inv-32 (t-load _ h _ _) = absurd (grind (h))
+inv-32 (t-store _ h _ _) = absurd (grind (h))
+
+pub inv-33 : {c : Context} {bytes tail : List ℕ} {x mid : List Scalar}
+    → Step c (33 ∷ bytes) x mid tail
+    → (index : ℕ) × (ty : Scalar) × Unsigned 5 bytes index tail
+      × (get_elem? c.locals index ≡ some ty) × (x ≡ ty ∷ mid)
+inv-33 (t-set u g) = (_, _, u, g, refl)
+inv-33 (unary-op u) = elim u [ ]
+inv-33 (binary-op u) = elim u [ ]
+inv-33 (t-load _ h _ _) = absurd (grind (h))
+inv-33 (t-store _ h _ _) = absurd (grind (h))
+
+pub inv-34 : {c : Context} {bytes tail : List ℕ} {x mid : List Scalar}
+    → Step c (34 ∷ bytes) x mid tail
+    → (index : ℕ) × (ty : Scalar) × (s : List Scalar) × Unsigned 5 bytes index tail
+      × (get_elem? c.locals index ≡ some ty) × (x ≡ ty ∷ s) × (mid ≡ ty ∷ s)
+inv-34 (t-tee u g) = (_, _, _, u, g, refl, refl)
+inv-34 (unary-op u) = elim u [ ]
+inv-34 (binary-op u) = elim u [ ]
+inv-34 (t-load _ h _ _) = absurd (grind (h))
+inv-34 (t-store _ h _ _) = absurd (grind (h))
+
+pub unary-straight : {op : ℕ} {a b : Scalar} {f : ℕ → ℕ} → UnaryOp op a b f → control op ≡ false
+unary-straight u-eqz32 = refl
+unary-straight u-eqz64 = refl
+unary-straight u-clz32 = refl
+unary-straight u-ctz32 = refl
+unary-straight u-clz64 = refl
+unary-straight u-ctz64 = refl
+unary-straight u-convert = refl
+unary-straight u-reinterpret = refl
+unary-straight u-extend8 = refl
+unary-straight u-wrap = refl
+unary-straight u-extend-s = refl
+unary-straight u-extend-u = refl
+
+pub binary-straight : {op : ℕ} {a b : Scalar} {f : ℕ → ℕ → Option ℕ}
+    → BinaryOp op a b f → control op ≡ false
+binary-straight b-eq32 = refl
+binary-straight b-ne32 = refl
+binary-straight b-lts32 = refl
+binary-straight b-lt32 = refl
+binary-straight b-gtu32 = refl
+binary-straight b-leu32 = refl
+binary-straight b-ge32 = refl
+binary-straight b-eq64 = refl
+binary-straight b-ne64 = refl
+binary-straight b-lt64 = refl
+binary-straight b-gt64 = refl
+binary-straight b-le64 = refl
+binary-straight b-ge64 = refl
+binary-straight b-add32 = refl
+binary-straight b-sub32 = refl
+binary-straight b-mul32 = refl
+binary-straight b-div32 = refl
+binary-straight b-rem32 = refl
+binary-straight b-and32 = refl
+binary-straight b-or32 = refl
+binary-straight b-xor32 = refl
+binary-straight b-shl32 = refl
+binary-straight b-shr32 = refl
+binary-straight b-add64 = refl
+binary-straight b-sub64 = refl
+binary-straight b-mul64 = refl
+binary-straight b-div64 = refl
+binary-straight b-rem64 = refl
+binary-straight b-and64 = refl
+binary-straight b-or64 = refl
+binary-straight b-xor64 = refl
+binary-straight b-shl64 = refl
+binary-straight b-shr64 = refl
+
+pub preserve-plain : {m : Model} {fs : List Signature} {rt : List Scalar} {r : ℕ}
+    {code code' stack stack' locals locals' : List ℕ} {labels : List ModelLabel}
+    → Framed m fs (frame r code stack locals labels) [] rt
+    → Transition (running code stack locals) (running code' stack' locals')
+    → Framed m fs (frame r code' stack' locals' labels) [] rt
+preserve-plain fr drop-value =
+    let (r-is, here-is, stack-is, locals-is, labels-is) = frame-parts fr.is in
+    let top = rw (← here-is) at fr.top in
+    let (mid, tail, st, e) = next-view (under-stop fr.under) refl top in
+    let (ty, x-is, tail-is) = inv-drop st in
+    let fit = rw (← stack-is, x-is) at fr.stack-fit in
+    moved fr _ _ _ mid r-is labels-is (rw tail-is at e) fit.1 (rw (← locals-is) at fr.local-fit)
+
+preserve-plain fr (literal sv) =
+    let (r-is, here-is, stack-is, locals-is, labels-is) = frame-parts fr.is in
+    let top = rw (← here-is) at fr.top in
+    let (mid, tail, st, e) = next-view (under-stop fr.under) refl top in
+    let lf = rw (← locals-is) at fr.local-fit in
+    let (_, sv', mid-is) = inv-65 st in
+    let fit = rw (← stack-is) at fr.stack-fit in
+    moved fr _ _ _ mid r-is labels-is (rw (signed32-rest sv' sv) at e)
+      (rw mid-is (signed32-fits sv, fit)) lf
+preserve-plain fr (plus h) =
+    let (r-is, here-is, stack-is, locals-is, labels-is) = frame-parts fr.is in
+    let top = rw (← here-is) at fr.top in
+    let (mid, tail, st, e) = next-view (under-stop fr.under) refl top in
+    let lf = rw (← locals-is) at fr.local-fit in
+    let (s, x-is, mid-is, tail-is) = inv-binary st b-add32 in
+    let (a, b, s0, before-is, after-is) = add-stack-is _ _ h in
+    let fit = rw (← stack-is, before-is, x-is) at fr.stack-fit in
+    moved fr _ _ _ mid r-is labels-is (rw tail-is at e) (rw (after-is, mid-is) (omega, fit.1.1)) lf
+preserve-plain fr (unary-step u) =
+    let (r-is, here-is, stack-is, locals-is, labels-is) = frame-parts fr.is in
+    let top = rw (← here-is) at fr.top in
+    let (mid, tail, st, e) = next-view (under-stop fr.under) (unary-straight u) top in
+    let lf = rw (← locals-is) at fr.local-fit in
+    let (s, x-is, mid-is, tail-is) = inv-unary st u in
+    let fit = rw (← stack-is, x-is) at fr.stack-fit in
+    moved fr _ _ _ mid r-is labels-is (rw tail-is at e) (rw mid-is (unary-fits u fit.0, fit.1)) lf
+preserve-plain fr (binary-step u ok) =
+    let (r-is, here-is, stack-is, locals-is, labels-is) = frame-parts fr.is in
+    let top = rw (← here-is) at fr.top in
+    let (mid, tail, st, e) = next-view (under-stop fr.under) (binary-straight u) top in
+    let lf = rw (← locals-is) at fr.local-fit in
+    let (s, x-is, mid-is, tail-is) = inv-binary st u in
+    let fit = rw (← stack-is, x-is) at fr.stack-fit in
+    moved fr _ _ _ mid r-is labels-is (rw tail-is at e)
+      (rw mid-is (binary-fits u fit.1.0 fit.0 ok, fit.1.1)) lf
+preserve-plain fr (get-local u g) =
+    let (r-is, here-is, stack-is, locals-is, labels-is) = frame-parts fr.is in
+    let top = rw (← here-is) at fr.top in
+    let (mid, tail, st, e) = next-view (under-stop fr.under) refl top in
+    let lf = rw (← locals-is) at fr.local-fit in
+    let (_, _, u', g', mid-is) = inv-32 st in
+    let fit = rw (← stack-is) at fr.stack-fit in
+    let value = values-get _ _ _ lf (rw (unsigned-value u' u) at g') g in
+    moved fr _ _ _ mid r-is labels-is (rw (unsigned-rest u' u) at e) (rw mid-is (value, fit)) lf
+preserve-plain fr (set-local u _) =
+    let (r-is, here-is, stack-is, locals-is, labels-is) = frame-parts fr.is in
+    let top = rw (← here-is) at fr.top in
+    let (mid, tail, st, e) = next-view (under-stop fr.under) refl top in
+    let lf = rw (← locals-is) at fr.local-fit in
+    let (_, _, u', g', x-is) = inv-33 st in
+    let fit = rw (← stack-is, x-is) at fr.stack-fit in
+    moved fr _ _ _ mid r-is labels-is (rw (unsigned-rest u' u) at e) fit.1
+      (values-set _ _ _ lf (rw (unsigned-value u' u) at g') fit.0)
+preserve-plain fr (tee-local u _) =
+    let (r-is, here-is, stack-is, locals-is, labels-is) = frame-parts fr.is in
+    let top = rw (← here-is) at fr.top in
+    let (mid, tail, st, e) = next-view (under-stop fr.under) refl top in
+    let lf = rw (← locals-is) at fr.local-fit in
+    let (_, _, _, u', g', x-is, mid-is) = inv-34 st in
+    let fit = rw (← stack-is, x-is) at fr.stack-fit in
+    moved fr _ _ _ mid r-is labels-is (rw (unsigned-rest u' u) at e) (rw mid-is fit)
+      (values-set _ _ _ lf (rw (unsigned-value u' u) at g') fit.0)
+
+open-next : {m : Model} {fs : List Signature} {rt : List Scalar} {r b : ℕ}
+    {more stack locals : List ℕ} {labels : List ModelLabel}
+    → (fr : Framed m fs (frame r (b ∷ more) stack locals labels) [] rt) → control b ≡ false
+    → (mid : List Scalar) × (tail : List ℕ)
+      × Step (frame-context m fs fr.signature fr.code) (b ∷ more) fr.seg mid tail
+      × Expression (frame-context m fs fr.signature fr.code) fr.ls fr.stop tail mid fr.after fr.rest
+      × Values (fr.seg ++ fr.below) stack
+      × Values (fr.signature.parameters ++ fr.code.locals) locals
+      × (r ≡ length fr.signature.results) × (labels ≡ fr.labels)
+open-next fr h =
+    let (r-is, here-is, stack-is, locals-is, labels-is) = frame-parts fr.is in
+    let top = rw (← here-is) at fr.top in
+    let (mid, tail, st, e) = next-view (under-stop fr.under) h top in
+    (mid, tail, st, e, rw (← stack-is) at fr.stack-fit, rw (← locals-is) at fr.local-fit, r-is,
+      labels-is)
+
+cond-fits : (t : Scalar) (k : Bool) {x y : ℕ} → Fits t x → Fits t y → Fits t (cond k x y)
+cond-fits _ true fx _ = fx
+cond-fits _ false _ fy = fy
+
+globals-get : (gs : List GlobalType) (xs : List ℕ) (i : ℕ) {g : GlobalType} {x : ℕ}
+    → Values (map (λ g. g.scalar) gs) xs → get_elem? gs i ≡ some g → get_elem? xs i ≡ some x
+    → Fits g.scalar x
+globals-get [] _ _ _ bad _ = absurd (grind (bad))
+globals-get (_ ∷ _) [] _ fit _ _ = absurd fit
+globals-get (_ ∷ _) (_ ∷ _) zero fit gt gx =
+    rw (← some-injective _ _ gt, ← some-injective _ _ gx) fit.0
+globals-get (_ ∷ gs) (_ ∷ xs) (suc i) fit gt gx = globals-get gs xs i fit.1 gt gx
+
+has-some : (mm : Option Limits) → has-memory mm ≡ true → (l : Limits) × (mm ≡ some l)
+has-some none h = absurd (grind (h))
+has-some (some l) _ = (l, refl)
+
+pub inv-66 : {c : Context} {bytes tail : List ℕ} {x mid : List Scalar}
+    → Step c (66 ∷ bytes) x mid tail
+    → (v : ℕ) × Signed64 10 bytes v tail × (mid ≡ i64 ∷ x)
+inv-66 (t-const64 sv) = (_, sv, refl)
+inv-66 (unary-op u) = elim u [ ]
+inv-66 (binary-op u) = elim u [ ]
+inv-66 (t-load _ h _ _) = absurd (grind (h))
+inv-66 (t-store _ h _ _) = absurd (grind (h))
+
+pub inv-27 : {c : Context} {tail : List ℕ} {rest : List ℕ} {x mid : List Scalar}
+    → Step c (27 ∷ rest) x mid tail
+    → (ty : Scalar) × (s : List Scalar) × (x ≡ i32 ∷ ty ∷ ty ∷ s) × (mid ≡ ty ∷ s) × (tail ≡ rest)
+inv-27 t-select = (_, _, refl, refl, refl)
+inv-27 (unary-op u) = elim u [ ]
+inv-27 (binary-op u) = elim u [ ]
+inv-27 (t-load _ h _ _) = absurd (grind (h))
+inv-27 (t-store _ h _ _) = absurd (grind (h))
+
+pub inv-35 : {c : Context} {bytes tail : List ℕ} {x mid : List Scalar}
+    → Step c (35 ∷ bytes) x mid tail
+    → (index : ℕ) × (g : GlobalType) × Unsigned 5 bytes index tail
+      × (get_elem? c.globals index ≡ some g) × (mid ≡ g.scalar ∷ x)
+inv-35 (t-global-get u g) = (_, _, u, g, refl)
+inv-35 (unary-op u) = elim u [ ]
+inv-35 (binary-op u) = elim u [ ]
+inv-35 (t-load _ h _ _) = absurd (grind (h))
+inv-35 (t-store _ h _ _) = absurd (grind (h))
+
+pub inv-63 : {c : Context} {bytes tail : List ℕ} {x mid : List Scalar}
+    → Step c (63 ∷ bytes) x mid tail
+    → (c.memory ≡ true) × Unsigned 5 bytes 0 tail × (mid ≡ i32 ∷ x)
+inv-63 (t-memory-size h u) = (h, u, refl)
+inv-63 (unary-op u) = elim u [ ]
+inv-63 (binary-op u) = elim u [ ]
+inv-63 (t-load _ h _ _) = absurd (grind (h))
+inv-63 (t-store _ h _ _) = absurd (grind (h))
+
+pub inv-64 : {c : Context} {bytes tail : List ℕ} {x mid : List Scalar}
+    → Step c (64 ∷ bytes) x mid tail
+    → (s : List Scalar) × Unsigned 5 bytes 0 tail × (x ≡ i32 ∷ s) × (mid ≡ i32 ∷ s)
+inv-64 (t-memory-grow _ u) = (_, u, refl, refl)
+inv-64 (unary-op u) = elim u [ ]
+inv-64 (binary-op u) = elim u [ ]
+inv-64 (t-load _ h _ _) = absurd (grind (h))
+inv-64 (t-store _ h _ _) = absurd (grind (h))
+
+pub inv-load : {c : Context} {op : ℕ} {bytes tail : List ℕ} {x mid : List Scalar}
+    → is-memory op ≡ true → op < 54 → Step c (op ∷ bytes) x mid tail
+    → (offset : ℕ) × (s : List Scalar) × MemArg (memory-exponent op) bytes offset tail
+      × (x ≡ i32 ∷ s) × (mid ≡ memory-type op ∷ s)
+inv-load h _ t-trap = absurd (grind (h))
+inv-load h _ t-leave = absurd (grind (h))
+inv-load h _ t-discard = absurd (grind (h))
+inv-load h _ t-select = absurd (grind (h))
+inv-load h _ (t-call _ _) = absurd (grind (h))
+inv-load h _ (t-get _ _) = absurd (grind (h))
+inv-load h _ (t-set _ _) = absurd (grind (h))
+inv-load h _ (t-tee _ _) = absurd (grind (h))
+inv-load h _ (t-const _) = absurd (grind (h))
+inv-load h _ t-eq = absurd (grind (h))
+inv-load h _ t-lt-s = absurd (grind (h))
+inv-load h _ t-gt-u = absurd (grind (h))
+inv-load h _ t-le-u = absurd (grind (h))
+inv-load h _ t-ne = absurd (grind (h))
+inv-load h _ t-add32 = absurd (grind (h))
+inv-load h _ t-or32 = absurd (grind (h))
+inv-load h _ t-add = absurd (grind (h))
+inv-load h _ t-sub = absurd (grind (h))
+inv-load h _ t-mul = absurd (grind (h))
+inv-load h _ (t-const64 _) = absurd (grind (h))
+inv-load h _ (t-global-get _ _) = absurd (grind (h))
+inv-load h _ (t-global-set _ _ _) = absurd (grind (h))
+inv-load h _ (t-memory-size _ _) = absurd (grind (h))
+inv-load h _ (t-memory-grow _ _) = absurd (grind (h))
+inv-load h _ (t-memory-copy _ _ _ _) = absurd (grind (h))
+inv-load h _ (t-memory-fill _ _ _) = absurd (grind (h))
+inv-load h _ t-wrap = absurd (grind (h))
+inv-load h _ t-extend-s = absurd (grind (h))
+inv-load h _ t-extend-u = absurd (grind (h))
+inv-load h _ (unary-op u) = absurd (unary-memory u h)
+inv-load h _ (binary-op u) = absurd (binary-memory u h)
+inv-load _ _ (t-load _ _ _ a) = (_, _, a, refl, refl)
+inv-load _ h (t-store _ _ g _) = absurd (omega (h, g))
+
+pub inv-store : {c : Context} {op : ℕ} {bytes tail : List ℕ} {x mid : List Scalar}
+    → is-memory op ≡ true → 53 < op → Step c (op ∷ bytes) x mid tail
+    → (offset : ℕ) × MemArg (memory-exponent op) bytes offset tail
+      × (x ≡ memory-type op ∷ i32 ∷ mid)
+inv-store h _ t-trap = absurd (grind (h))
+inv-store h _ t-leave = absurd (grind (h))
+inv-store h _ t-discard = absurd (grind (h))
+inv-store h _ t-select = absurd (grind (h))
+inv-store h _ (t-call _ _) = absurd (grind (h))
+inv-store h _ (t-get _ _) = absurd (grind (h))
+inv-store h _ (t-set _ _) = absurd (grind (h))
+inv-store h _ (t-tee _ _) = absurd (grind (h))
+inv-store h _ (t-const _) = absurd (grind (h))
+inv-store h _ t-eq = absurd (grind (h))
+inv-store h _ t-lt-s = absurd (grind (h))
+inv-store h _ t-gt-u = absurd (grind (h))
+inv-store h _ t-le-u = absurd (grind (h))
+inv-store h _ t-ne = absurd (grind (h))
+inv-store h _ t-add32 = absurd (grind (h))
+inv-store h _ t-or32 = absurd (grind (h))
+inv-store h _ t-add = absurd (grind (h))
+inv-store h _ t-sub = absurd (grind (h))
+inv-store h _ t-mul = absurd (grind (h))
+inv-store h _ (t-const64 _) = absurd (grind (h))
+inv-store h _ (t-global-get _ _) = absurd (grind (h))
+inv-store h _ (t-global-set _ _ _) = absurd (grind (h))
+inv-store h _ (t-memory-size _ _) = absurd (grind (h))
+inv-store h _ (t-memory-grow _ _) = absurd (grind (h))
+inv-store h _ (t-memory-copy _ _ _ _) = absurd (grind (h))
+inv-store h _ (t-memory-fill _ _ _) = absurd (grind (h))
+inv-store h _ t-wrap = absurd (grind (h))
+inv-store h _ t-extend-s = absurd (grind (h))
+inv-store h _ t-extend-u = absurd (grind (h))
+inv-store h _ (unary-op u) = absurd (unary-memory u h)
+inv-store h _ (binary-op u) = absurd (binary-memory u h)
+inv-store _ h (t-load _ _ g _) = absurd (omega (h, g))
+inv-store _ _ (t-store _ _ _ a) = (_, a, refl)
+
+pub inv-36 : {c : Context} {bytes tail : List ℕ} {x mid : List Scalar}
+    → Step c (36 ∷ bytes) x mid tail
+    → (index : ℕ) × (g : GlobalType) × Unsigned 5 bytes index tail
+      × (get_elem? c.globals index ≡ some g) × (x ≡ g.scalar ∷ mid)
+inv-36 (t-global-set u g _) = (_, _, u, g, refl)
+inv-36 (unary-op u) = elim u [ ]
+inv-36 (binary-op u) = elim u [ ]
+inv-36 (t-load _ h _ _) = absurd (grind (h))
+inv-36 (t-store _ h _ _) = absurd (grind (h))
+
+globals-set : (gs : List GlobalType) (xs : List ℕ) (i : ℕ) {g : GlobalType} {v : ℕ}
+    → Values (map (λ g. g.scalar) gs) xs → get_elem? gs i ≡ some g → Fits g.scalar v
+    → Values (map (λ g. g.scalar) gs) (set xs i v)
+globals-set [] _ _ _ bad _ = absurd (grind (bad))
+globals-set (_ ∷ _) [] _ fit _ _ = absurd fit
+globals-set (_ ∷ _) (_ ∷ _) zero fit gt fv = (rw (some-injective _ _ gt) fv, fit.1)
+globals-set (_ ∷ gs) (_ ∷ xs) (suc i) fit gt fv = (fit.0, globals-set gs xs i fit.1 gt fv)
+
+bytes-append : (a b : List ℕ) → Bytes a → Bytes b → Bytes (a ++ b)
+bytes-append [] _ _ hb = hb
+bytes-append (_ ∷ a) b (h, ha) hb = (h, bytes-append a b ha hb)
+
+bytes-take : (n : ℕ) (a : List ℕ) → Bytes a → Bytes (take n a)
+bytes-take zero _ _ = tt
+bytes-take (suc _) [] _ = tt
+bytes-take (suc n) (_ ∷ a) (h, ha) = (h, bytes-take n a ha)
+
+bytes-drop : (n : ℕ) (a : List ℕ) → Bytes a → Bytes (drop n a)
+bytes-drop zero _ ha = ha
+bytes-drop (suc _) [] _ = tt
+bytes-drop (suc n) (_ ∷ a) (_, ha) = bytes-drop n a ha
+
+bytes-of-bytes : (n v : ℕ) → Bytes (bytes-of n v)
+bytes-of-bytes zero _ = tt
+bytes-of-bytes (suc n) v = (omega, bytes-of-bytes n (v / 256))
+
+bytes-blank : (n : ℕ) → Bytes (blank n)
+bytes-blank zero = tt
+bytes-blank (suc n) = (omega, bytes-blank n)
+
+length-blank : (n : ℕ) → length (blank n) ≡ n
+length-blank zero = refl
+length-blank (suc n) = ap suc (length-blank n)
+
+pages-same : {a b : List ℕ} {k : ℕ} → length a ≡ length b → pages a ≤ k → pages b ≤ k
+pages-same e h = omega (e, h)
+
+written-length : (mem bs : List ℕ) (a : ℕ) → a + length bs ≤ length mem
+    → length mem ≡ length ((take a mem ++ bs) ++ drop (a + length bs) mem)
+written-length _ _ _ h = omega (h, lengths)
+
+little-lt : (raw : List ℕ) → Bytes raw → little raw < 2 ^ (8 * length raw)
+little-lt [] _ = omega
+little-lt (_ ∷ r) (h, hr) =
+    let ih = little-lt r hr in
+    let k : 8 * suc (length r) ≡ 8 * length r + 8 = omega in
+    let e : 2 ^ (8 * suc (length r)) ≡ 2 ^ (8 * length r) * 2 ^ 8 =
+        ap (λ n. 2 ^ n) k ∙ pow-add 2 _ 8 in
+    rw e (omega (h, ih))
+
+pub memory-plain : (op : ℕ) → is-memory op ≡ true → control op ≡ false
+memory-plain _ h = grind (h)
+
+cond-scalar : (k : Bool) → cond k i32 i64 ≡ f32 → ⊥
+cond-scalar true e = grind (e)
+cond-scalar false e = grind (e)
+
+exponent-i32 : (op : ℕ) → is-memory op ≡ true → memory-type op ≡ i32 → memory-exponent op ≤ 2
+exponent-i32 _ h e = grind (h, e)
+
+fits-kind : (op : ℕ) (raw : List ℕ) (t : Scalar) → memory-type op ≡ t → is-memory op ≡ true
+    → Bytes raw → length raw ≤ 2 ^ memory-exponent op → Fits (memory-type op) (loaded op raw)
+fits-kind _ _ i64 e _ _ _ = rw e tt
+fits-kind op _ f32 e _ _ _ = absurd (cond-scalar _ e)
+fits-kind op raw i32 e im b n =
+    let ex = exponent-i32 op im e in
+    let p4 : 2 ^ memory-exponent op ≤ 2 ^ 2 =
+        pow-le-pow_right omega {i = memory-exponent op} {j = 2} ex in
+    let lt = little-lt raw b in
+    let pb : 2 ^ (8 * length raw) ≤ 2 ^ 32 =
+        pow-le-pow_right omega {i = 8 * length raw} {j = 32} (omega (n, p4)) in
+    let r =
+        cond-fits i32 (memory-signed op && leb (2 ^ (8 * length raw - 1)) (little raw))
+          {x = little raw + 2 ^ 32 - 2 ^ (8 * length raw)}
+          {y = little raw} (omega (lt, pb)) (omega (lt, pb)) in
+    rw e r
+
+load-fits : (op : ℕ) (raw : List ℕ) → is-memory op ≡ true → Bytes raw
+    → length raw ≤ 2 ^ memory-exponent op → Fits (memory-type op) (loaded op raw)
+load-fits op raw = fits-kind op raw (memory-type op) refl
+
+pub inv-252 : {c : Context} {bytes tail rest : List ℕ} {x mid : List Scalar}
+    → ((first : List ℕ) × Unsigned 5 bytes 11 first × Unsigned 5 first 0 rest)
+      ⊎ ((first : List ℕ) × (second : List ℕ) × Unsigned 5 bytes 10 first
+        × Unsigned 5 first 0 second × Unsigned 5 second 0 rest)
+    → Step c (252 ∷ bytes) x mid tail
+    → (x ≡ i32 ∷ i32 ∷ i32 ∷ mid) × (tail ≡ rest)
+inv-252 (inl (_, u, w)) (t-memory-fill _ u' w') =
+    (refl, unsigned-rest w' (rw (← unsigned-rest u' u) at w))
+inv-252 (inr (_, _, u, _, _)) (t-memory-fill _ u' _) = absurd (omega (unsigned-value u u'))
+inv-252 (inl (_, u, _)) (t-memory-copy _ u' _ _) = absurd (omega (unsigned-value u u'))
+inv-252 (inr (_, _, u, w, x)) (t-memory-copy _ u' w' x') =
+    let a = unsigned-rest u' u in
+    let b = unsigned-rest (rw a at w') w in
+    (refl, unsigned-rest x' (rw (← b) at x))
+inv-252 _ (unary-op u) = elim u [ ]
+inv-252 _ (binary-op u) = elim u [ ]
+inv-252 _ (t-load _ h _ _) = absurd (grind (h))
+inv-252 _ (t-store _ h _ _) = absurd (grind (h))
+
+bytes-repeated : (n b : ℕ) → b < 256 → Bytes (repeated n b)
+bytes-repeated zero _ _ = tt
+bytes-repeated (suc n) b h = (h, bytes-repeated n b h)
+
+length-repeated : (n b : ℕ) → length (repeated n b) ≡ n
+length-repeated zero _ = refl
+length-repeated (suc n) b = ap suc (length-repeated n b)
+
+filled-length : (mem : List ℕ) (target count b : ℕ) → target + count ≤ length mem
+    → length mem ≡ length (fill-of mem target b count)
+filled-length mem target count b h = omega (h, length-repeated count b, lengths)
+
+copied-length : (mem : List ℕ) (target source count : ℕ) → target + count ≤ length mem
+    → source + count ≤ length mem → length mem ≡ length (copy-of mem target source count)
+copied-length _ _ _ _ h k = omega (h, k, lengths)
+
+remake : {m : Model} {fs : List Signature} {F : ModelFrame} {p q rt : List Scalar}
+    → (fr : Framed m fs F p rt) → (r : ℕ) (here stack locals : List ℕ) (labels : List ModelLabel)
+      (seg below : List Scalar) (ls : Labels) (stop : ℕ) (rest : List ℕ) (after : List Scalar)
+    → r ≡ length fr.signature.results
+    → Values (fr.signature.parameters ++ fr.code.locals) locals → Values (seg ++ below) stack
+    → Expression (frame-context m fs fr.signature fr.code) ls stop here (push q seg) after rest
+    → Under (frame-context m fs fr.signature fr.code) ls labels below stop rest after
+    → Framed m fs (frame r here stack locals labels) q rt
+remake fr r here stack locals labels seg below ls stop rest after r-is lf sf top under = record {
+    index = fr.index; signature = fr.signature; code = fr.code; callee = fr.callee;
+    resolved = fr.resolved; results-is = fr.results-is; here = here; stack = stack;
+    locals = locals; labels = labels; is = rw r-is refl; local-fit = lf; seg = seg;
+    below = below; stack-fit = sf; ls = ls; stop = stop; rest = rest; after = after; top = top;
+    under = under
+  }
+
+app-assoc : (a b c : List Scalar) → (a ++ b) ++ c ≡ a ++ (b ++ c)
+app-assoc [] _ _ = refl
+app-assoc (t ∷ a) b c = ap (λ l. t ∷ l) (app-assoc a b c)
+
+regroup : (a b c : List Scalar) → (a ++ []) ++ (b ++ c) ≡ (a ++ b) ++ c
+regroup [] _ _ = refl
+regroup (t ∷ a) b c = ap (λ l. t ∷ l) (regroup a b c)
+
+values-length : (ts : List Scalar) (xs : List ℕ) → Values ts xs → length xs ≡ length ts
+values-length [] [] _ = refl
+values-length [] (_ ∷ _) v = absurd v
+values-length (_ ∷ _) [] v = absurd v
+values-length (_ ∷ ts) (_ ∷ xs) v = ap suc (values-length ts xs v.1)
+
+arity-length : (ty : Option Scalar) → arity ty ≡ length (results-of ty)
+arity-length none = refl
+arity-length (some _) = refl
+
+block-type-inj : (a b : Option Scalar) → block-type a ≡ block-type b → a ≡ b
+block-type-inj none none e = refl
+block-type-inj none (some i32) e = absurd (grind (e))
+block-type-inj none (some i64) e = absurd (grind (e))
+block-type-inj none (some f32) e = absurd (grind (e))
+block-type-inj (some i32) none e = absurd (grind (e))
+block-type-inj (some i32) (some i32) e = refl
+block-type-inj (some i32) (some i64) e = absurd (grind (e))
+block-type-inj (some i32) (some f32) e = absurd (grind (e))
+block-type-inj (some i64) none e = absurd (grind (e))
+block-type-inj (some i64) (some i32) e = absurd (grind (e))
+block-type-inj (some i64) (some i64) e = refl
+block-type-inj (some i64) (some f32) e = absurd (grind (e))
+block-type-inj (some f32) none e = absurd (grind (e))
+block-type-inj (some f32) (some i32) e = absurd (grind (e))
+block-type-inj (some f32) (some i64) e = absurd (grind (e))
+block-type-inj (some f32) (some f32) e = refl
+
+pub at-11 : {c : Context} {ls : Labels} {s : ℕ} {rest r : List ℕ} {x y : List Scalar}
+    → Expression c ls s (11 ∷ rest) x y r → (s ≡ 11) × (x ≡ y) × (r ≡ rest)
+at-11 end = (refl, refl, refl)
+at-11 (next st _) = absurd (grind (shape-control (shape-of st)))
+
+pub at-5 : {c : Context} {ls : Labels} {s : ℕ} {rest r : List ℕ} {x y : List Scalar}
+    → Expression c ls s (5 ∷ rest) x y r → (s ≡ 5) × (x ≡ y) × (r ≡ rest)
+at-5 end = (refl, refl, refl)
+at-5 (next st _) = absurd (grind (shape-control (shape-of st)))
+
+pub block-typed : {c : Context} {ls : Labels} {s k : ℕ} {inner r : List ℕ} {x y : List Scalar}
+    → Stop s → Expression c ls s (2 ∷ k ∷ inner) x y r
+    → (ty : Option Scalar) × (k ≡ block-type ty) × (tail : List ℕ)
+      × Expression c (results-of ty ∷ ls) 11 inner [] (push (results-of ty) []) tail
+      × Expression c ls s tail (push (results-of ty) x) y r
+block-typed a end = absurd (grind (a))
+block-typed _ (next st _) = absurd (grind (shape-control (shape-of st)))
+block-typed _ (block i e) = (_, refl, _, i, e)
+
+pub loop-typed : {c : Context} {ls : Labels} {s k : ℕ} {inner r : List ℕ} {x y : List Scalar}
+    → Stop s → Expression c ls s (3 ∷ k ∷ inner) x y r
+    → (ty : Option Scalar) × (k ≡ block-type ty) × (tail : List ℕ)
+      × Expression c ([] ∷ ls) 11 inner [] (push (results-of ty) []) tail
+      × Expression c ls s tail (push (results-of ty) x) y r
+loop-typed a end = absurd (grind (a))
+loop-typed _ (next st _) = absurd (grind (shape-control (shape-of st)))
+loop-typed _ (loop i e) = (_, refl, _, i, e)
+
+under-exit-label : {c : Context} {ls : Labels} {ml : List ModelLabel} {below after : List Scalar}
+    {stop keep height : ℕ} {rest tail : List ℕ}
+    → Under c ls (exit keep tail height ∷ ml) below stop rest after
+    → (rt : List Scalar) × (seg : List Scalar) × (below0 : List Scalar) × (ls0 : Labels)
+      × (stop0 : ℕ) × (rest0 : List ℕ) × (after0 : List Scalar)
+      × (ls ≡ rt ∷ ls0) × (below ≡ seg ++ below0) × (keep ≡ length rt)
+      × (height ≡ length (seg ++ below0)) × (after ≡ push rt []) × ((stop ≡ 11) → rest ≡ tail)
+      × Expression c ls0 stop0 tail (push rt seg) after0 rest0
+      × Under c ls0 ml below0 stop0 rest0 after0
+under-exit-label (exit-under k u) =
+    (_, _, _, _, _, _, _, refl, refl, refl, refl, refl, λ _. refl, k, u)
+under-exit-label (else-under k u) =
+    (_, _, _, _, _, _, _, refl, refl, refl, refl, refl, λ e. absurd (grind (e)), k, u)
+
+under-repeat-label : {c : Context} {ls : Labels} {ml : List ModelLabel} {below after : List Scalar}
+    {stop height : ℕ} {rest body : List ℕ}
+    → Under c ls (repeat body height ∷ ml) below stop rest after
+    → (rt : List Scalar) × (seg : List Scalar) × (below0 : List Scalar) × (ls0 : Labels)
+      × (stop0 : ℕ) × (tail : List ℕ) × (rest0 : List ℕ) × (after0 : List Scalar)
+      × (ls ≡ [] ∷ ls0) × (below ≡ seg ++ below0) × (height ≡ length (seg ++ below0))
+      × (after ≡ push rt []) × (stop ≡ 11) × (rest ≡ tail)
+      × Expression c ([] ∷ ls0) 11 body [] (push rt []) tail
+      × Expression c ls0 stop0 tail (push rt seg) after0 rest0
+      × Under c ls0 ml below0 stop0 rest0 after0
+under-repeat-label (repeat-under {rt = rt} {seg = seg} b k u) =
+    (rt, seg, _, _, _, _, _, _, refl, refl, refl, refl, refl, refl, b, k, u)
+
+pub if-typed : {c : Context} {ls : Labels} {s k : ℕ} {inner r : List ℕ} {x y : List Scalar}
+    → Stop s → Expression c ls s (4 ∷ k ∷ inner) x y r
+    → ((before : List Scalar) × (x ≡ i32 ∷ before) × (tail : List ℕ)
+        × Expression c ([] ∷ ls) 11 inner [] [] tail × Expression c ls s tail before y r)
+      ⊎ ((ty : Option Scalar) × (before : List Scalar) × (x ≡ i32 ∷ before) × (k ≡ block-type ty)
+        × (other : List ℕ) × (tail : List ℕ)
+        × Expression c (results-of ty ∷ ls) 5 inner [] (push (results-of ty) []) other
+        × Expression c (results-of ty ∷ ls) 11 other [] (push (results-of ty) []) tail
+        × Expression c ls s tail (push (results-of ty) before) y r)
+if-typed a end = absurd (grind (a))
+if-typed _ (next st _) = absurd (grind (shape-control (shape-of st)))
+if-typed _ (if-then i e) = inl (_, refl, _, i, e)
+if-typed _ (if-else {ty = ty} i j e) = inr (ty, _, refl, refl, _, _, i, j, e)
+
+pub at-12 : {c : Context} {ls : Labels} {s : ℕ} {bytes r : List ℕ} {x y : List Scalar}
+    → Stop s → Expression c ls s (12 ∷ bytes) x y r
+    → (depth : ℕ) × (ty : List Scalar) × (before : List Scalar) × (tail : List ℕ)
+      × (x ≡ push ty before) × Unsigned 5 bytes depth tail × (get_elem? ls depth ≡ some ty)
+at-12 a end = absurd (grind (a))
+at-12 _ (next st _) = absurd (grind (shape-control (shape-of st)))
+at-12 _ (br {ty = ty} {before = before} u g _) = (_, ty, before, _, refl, u, g)
+
+pub at-13 : {c : Context} {ls : Labels} {s : ℕ} {bytes r : List ℕ} {x y : List Scalar}
+    → Stop s → Expression c ls s (13 ∷ bytes) x y r
+    → (depth : ℕ) × (middle : List Scalar) × (tail : List ℕ) × Unsigned 5 bytes depth tail
+      × (fallthrough (get_elem? ls depth) x ≡ some middle) × Expression c ls s tail middle y r
+at-13 a end = absurd (grind (a))
+at-13 _ (next st _) = absurd (grind (shape-control (shape-of st)))
+at-13 _ (br-if u f e) = (_, _, _, u, f, e)
+
+starts-prefix : (a s : List Scalar) → starts a s ≡ true → s ≡ a ++ drop (length a) s
+starts-prefix [] _ _ = refl
+starts-prefix (_ ∷ _) [] h = absurd (grind (h))
+starts-prefix (i32 ∷ a) (i32 ∷ s) h = ap (λ l. i32 ∷ l) (starts-prefix a s h)
+starts-prefix (i32 ∷ _) (i64 ∷ _) h = absurd (grind (h))
+starts-prefix (i32 ∷ _) (f32 ∷ _) h = absurd (grind (h))
+starts-prefix (i64 ∷ _) (i32 ∷ _) h = absurd (grind (h))
+starts-prefix (i64 ∷ a) (i64 ∷ s) h = ap (λ l. i64 ∷ l) (starts-prefix a s h)
+starts-prefix (i64 ∷ _) (f32 ∷ _) h = absurd (grind (h))
+starts-prefix (f32 ∷ _) (i32 ∷ _) h = absurd (grind (h))
+starts-prefix (f32 ∷ _) (i64 ∷ _) h = absurd (grind (h))
+starts-prefix (f32 ∷ a) (f32 ∷ s) h = ap (λ l. f32 ∷ l) (starts-prefix a s h)
+
+fall-cond : (b : Bool) (s mid : List Scalar) → cond b (some s) none ≡ some mid
+    → (b ≡ true) × (s ≡ mid)
+fall-cond true _ _ e = (refl, some-injective _ _ e)
+fall-cond false _ _ e = absurd (grind (e))
+
+fall-view : (o : Option (List Scalar)) (x mid : List Scalar) → fallthrough o x ≡ some mid
+    → (ty : List Scalar) × (o ≡ some ty) × (x ≡ i32 ∷ mid)
+      × (mid ≡ reverse ty ++ drop (length (reverse ty)) mid)
+fall-view none _ _ e = absurd (grind (e))
+fall-view (some _) [] _ e = absurd (grind (e))
+fall-view (some _) (i64 ∷ _) _ e = absurd (grind (e))
+fall-view (some _) (f32 ∷ _) _ e = absurd (grind (e))
+fall-view (some ty) (i32 ∷ s) mid e =
+    let (b-is, s-is) = fall-cond (starts (reverse ty) s) s mid e in
+    (ty, refl, ap (λ l. i32 ∷ l) s-is, rw (← s-is) (starts-prefix (reverse ty) s b-is))
+
+abbrev head-or : List Scalar → Labels → List Scalar
+head-or d [] = d
+head-or _ (x ∷ _) = x
+
+get-drop : (l : Labels) (d : ℕ) {y : List Scalar} {l' : Labels} → drop d l ≡ y ∷ l'
+    → get_elem? l d ≡ some y
+get-drop [] zero e = absurd (grind (e))
+get-drop (x ∷ _) zero e = ap some (ap (head-or x) e)
+get-drop [] (suc _) e = absurd (grind (e))
+get-drop (_ ∷ l) (suc d) e = get-drop l d e
+
+drop-get : (ml : List ModelLabel) (d : ℕ) {lab : ModelLabel} → get_elem? ml d ≡ some lab
+    → drop d ml ≡ lab ∷ drop (suc d) ml
+drop-get [] _ g = absurd (grind (g))
+drop-get (_ ∷ ml) zero g = ap (λ y. y ∷ ml) (some-injective _ _ g)
+drop-get (_ ∷ ml) (suc d) g = drop-get ml d g
+
+peel : (d : ℕ) {c : Context} {ls : Labels} {ml : List ModelLabel} {below after : List Scalar}
+    {stop : ℕ} {rest : List ℕ} {lab : ModelLabel}
+    → Under c ls ml below stop rest after → get_elem? ml d ≡ some lab
+    → (pre : List Scalar) × (below' : List Scalar) × (stop' : ℕ) × (rest' : List ℕ)
+      × (after' : List Scalar) × (below ≡ pre ++ below')
+      × Under c (drop d ls) (lab ∷ drop (suc d) ml) below' stop' rest' after'
+peel zero base g = absurd (grind (g))
+peel zero (exit-under {rt = rt} {seg = seg} k u) g =
+    ([], _, _, _, _, refl, rw (some-injective _ _ g) at (exit-under {rt = rt} {seg = seg} k u))
+peel zero (else-under {rt = rt} {seg = seg} {other = other} k u) g =
+    ([], _, _, _, _, refl, rw (some-injective _ _ g)
+      at (else-under {rt = rt} {seg = seg} {other = other} k u))
+peel zero (repeat-under {rt = rt} {seg = seg} b k u) g =
+    ([], _, _, _, _, refl, rw (some-injective _ _ g) at (repeat-under {rt = rt} {seg = seg} b k u))
+peel (suc _) base g = absurd (grind (g))
+peel (suc d) (exit-under {seg = seg} _ u) g =
+    let (pre, b', s', r', a', b-is, u') = peel d u g in
+    (seg ++ pre, b', s', r', a', ap (λ l. seg ++ l) b-is ∙ sym (app-assoc seg pre b'), u')
+peel (suc d) (else-under {seg = seg} _ u) g =
+    let (pre, b', s', r', a', b-is, u') = peel d u g in
+    (seg ++ pre, b', s', r', a', ap (λ l. seg ++ l) b-is ∙ sym (app-assoc seg pre b'), u')
+peel (suc d) (repeat-under {seg = seg} _ _ u) g =
+    let (pre, b', s', r', a', b-is, u') = peel d u g in
+    (seg ++ pre, b', s', r', a', ap (λ l. seg ++ l) b-is ∙ sym (app-assoc seg pre b'), u')
+
+values-drop-end : (m d : List Scalar) (xs : List ℕ) → Values (m ++ d) xs
+    → Values d (drop (length xs - length d) xs)
+values-drop-end [] d xs v =
+    let z : length xs - length d ≡ 0 = omega (values-length d xs v) in
+    rw z v
+values-drop-end (_ ∷ _) _ [] v = absurd v
+values-drop-end (_ ∷ m) d (_ ∷ xs) v =
+    let le : length d ≤ length xs = omega (values-length _ xs v.1, length-append m d) in
+    let e : suc (length xs) - length d ≡ suc (length xs - length d) = omega le in
+    rw e (values-drop-end m d xs v.1)
+
+values-unwind : (a m d : List Scalar) (xs : List ℕ) → Values (a ++ (m ++ d)) xs
+    → Values (a ++ d) (take (length a) xs ++ drop (length xs - length d) xs)
+values-unwind [] m d xs v = values-drop-end m d xs v
+values-unwind (_ ∷ _) _ _ [] v = absurd v
+values-unwind (_ ∷ a) m d (_ ∷ xs) v =
+    let le : length d ≤ length xs =
+        omega (values-length _ xs v.1, length-append a (m ++ d), length-append m d) in
+    let e : suc (length xs) - length d ≡ suc (length xs - length d) = omega le in
+    rw e (v.0, values-unwind a m d xs v.1)
+
+branch-exit : {m : Model} {fs : List Signature} {F : ModelFrame} {rt : List Scalar}
+    {r d keep height : ℕ} {tail stack locals : List ℕ} {labels : List ModelLabel}
+    {ty before : List Scalar}
+    → (fr : Framed m fs F [] rt) → r ≡ length fr.signature.results
+    → Values (fr.signature.parameters ++ fr.code.locals) locals
+    → Values (push ty before ++ fr.below) stack
+    → Under (frame-context m fs fr.signature fr.code) fr.ls labels fr.below fr.stop fr.rest fr.after
+    → get_elem? fr.ls d ≡ some ty → get_elem? labels d ≡ some (exit keep tail height)
+    → Framed m fs (frame r tail (unwind keep height stack) locals (drop (suc d) labels)) [] rt
+branch-exit {d = d} {keep = keep} {height = height} {tail = tail} {stack = stack}
+    {locals = locals} {labels = labels} {before = before} fr r-is lf fit u g gl =
+    let (pre, _, _, _, _, b-is, u1) = peel d u gl in
+    let (rt0, seg0, below0, ls0, stop0, rest0, after0, ls-is, below-is, keep-is, height-is, _, _,
+      k, u0) = under-exit-label u1 in
+    let ty-is = some-injective _ _ (sym g ∙ get-drop fr.ls d ls-is) in
+    let v0 = rw (b-is, below-is, ty-is, app-assoc (reverse rt0) before (pre ++ (seg0 ++ below0)),
+      ← app-assoc before pre (seg0 ++ below0)) at fit in
+    let v1 = values-unwind (reverse rt0) (before ++ pre) (seg0 ++ below0) stack v0 in
+    let v2 = rw (← app-assoc (reverse rt0) seg0 below0, length-reverse rt0, ← keep-is,
+      ← height-is) at v1 in
+    remake fr _ tail (unwind keep height stack) locals (drop (suc d) labels) (push rt0 seg0) below0
+      ls0 stop0 rest0 after0 r-is lf v2 k u0
+
+branch-repeat : {m : Model} {fs : List Signature} {F : ModelFrame} {rt : List Scalar}
+    {r d height : ℕ} {body stack locals : List ℕ} {labels : List ModelLabel}
+    {ty before : List Scalar}
+    → (fr : Framed m fs F [] rt) → r ≡ length fr.signature.results
+    → Values (fr.signature.parameters ++ fr.code.locals) locals
+    → Values (push ty before ++ fr.below) stack
+    → Under (frame-context m fs fr.signature fr.code) fr.ls labels fr.below fr.stop fr.rest fr.after
+    → get_elem? fr.ls d ≡ some ty → get_elem? labels d ≡ some (repeat body height)
+    → Framed m fs (frame r body (unwind 0 height stack) locals (drop d labels)) [] rt
+branch-repeat {d = d} {height = height} {body = body} {stack = stack} {locals = locals}
+    {labels = labels} {before = before} fr r-is lf fit u g gl =
+    let (pre, _, _, _, _, b-is, u1) = peel d u gl in
+    let (rt0, seg0, below0, ls0, stop0, tail0, rest0, after0, ls-is, below-is, height-is, _, _,
+      _, b, k, u0) = under-repeat-label u1 in
+    let ty-is = some-injective _ _ (sym g ∙ get-drop fr.ls d ls-is) in
+    let v0 = rw (b-is, below-is, ty-is, ← app-assoc before pre (seg0 ++ below0)) at fit in
+    let v1 = values-unwind [] (before ++ pre) (seg0 ++ below0) stack v0 in
+    let v2 = rw (← height-is) at v1 in
+    let under = rw (← height-is, ← drop-get labels d gl)
+      at (repeat-under {rt = rt0} {seg = seg0} b k u0) in
+    remake fr _ body (unwind 0 height stack) locals (drop d labels) [] (seg0 ++ below0) ([] ∷ ls0)
+      11 tail0 (push rt0 []) r-is lf v2 b under
+
+pub inv-15 : {c : Context} {rest tail : List ℕ} {x mid : List Scalar}
+    → Step c (15 ∷ rest) x mid tail → (before : List Scalar) × (x ≡ push c.results before)
+inv-15 (t-leave {before = before}) = (before, refl)
+inv-15 (unary-op u) = elim u [ ]
+inv-15 (binary-op u) = elim u [ ]
+inv-15 (t-load _ h _ _) = absurd (grind (h))
+inv-15 (t-store _ h _ _) = absurd (grind (h))
+
+under-base : {c : Context} {ls : Labels} {below after : List Scalar} {stop : ℕ} {rest : List ℕ}
+    → Under c ls [] below stop rest after → (below ≡ []) × (after ≡ push c.results [])
+under-base base = (refl, refl)
+
+under-results : {c : Context} {ls : Labels} {ml : List ModelLabel} {below after : List Scalar}
+    {stop : ℕ} {rest : List ℕ}
+    → Under c ls ml below stop rest after → get_elem? ls (length ml) ≡ some c.results
+under-results base = refl
+under-results (exit-under _ u) = under-results u
+under-results (else-under _ u) = under-results u
+under-results (repeat-under _ _ u) = under-results u
+
+values-take : (a b : List Scalar) (xs : List ℕ) → Values (a ++ b) xs → Values a (take (length a) xs)
+values-take [] _ _ _ = tt
+values-take (_ ∷ _) _ [] v = absurd v
+values-take (_ ∷ a) b (_ ∷ xs) v = (v.0, values-take a b xs v.1)
+
+values-append : (a b : List Scalar) (xs ys : List ℕ) → Values a xs → Values b ys
+    → Values (a ++ b) (xs ++ ys)
+values-append [] _ [] _ _ w = w
+values-append [] _ (_ ∷ _) _ v _ = absurd v
+values-append (_ ∷ _) _ [] _ v _ = absurd v
+values-append (_ ∷ a) b (_ ∷ xs) ys v w = (v.0, values-append a b xs ys v.1 w)
+
+returning-values : {m : Model} {fs : List Signature} {rt : List Scalar} {r : ℕ}
+    {code stack locals : List ℕ} {labels : List ModelLabel}
+    → (fr : Framed m fs (frame r code stack locals labels) [] rt) → Returning code labels
+    → (y : List Scalar) × Values (reverse rt ++ y) stack
+returning-values fr by-return =
+    let (_, here-is, stack-is, _, _) = frame-parts fr.is in
+    let top = rw (← here-is) at fr.top in
+    let (_, _, st, _) = next-view (under-stop fr.under) refl top in
+    let (before, x-is) = inv-15 st in
+    let v = rw (← stack-is, x-is, app-assoc (reverse fr.signature.results) before fr.below)
+      at fr.stack-fit in
+    (before ++ fr.below, rw fr.results-is v)
+returning-values fr by-end =
+    let (_, here-is, stack-is, _, labels-is) = frame-parts fr.is in
+    let top = rw (← here-is) at fr.top in
+    let (_, x-is, _) = at-11 top in
+    let (below-is, after-is) = under-base (rw (← labels-is) at fr.under) in
+    let v = rw (← stack-is, x-is, after-is, below-is,
+      app-assoc (reverse fr.signature.results) [] []) at fr.stack-fit in
+    ([], rw fr.results-is v)
+returning-values {labels = labels} fr (by-branch w) =
+    let (_, here-is, stack-is, _, labels-is) = frame-parts fr.is in
+    let top = rw (← here-is) at fr.top in
+    let (_, ty, before, _, x-is, w', g) = at-12 (under-stop fr.under) top in
+    let res = under-results (rw (← labels-is) at fr.under) in
+    let ty-is = some-injective _ _ (sym (rw (unsigned-value w' w) at g) ∙ res) in
+    let v = rw (← stack-is, x-is, ty-is, app-assoc (reverse fr.signature.results) before fr.below)
+      at fr.stack-fit in
+    (before ++ fr.below, rw fr.results-is v)
+
+return-to : {m : Model} {fs : List Signature} {rt rt' y : List Scalar} {r r' : ℕ}
+    {code' stack stack' locals' : List ℕ} {labels' : List ModelLabel}
+    → (gfr : Framed m fs (frame r' code' stack' locals' labels') rt rt') → r ≡ length rt
+    → Values (reverse rt ++ y) stack
+    → Framed m fs (frame r' code' (take r stack ++ stack') locals' labels') [] rt'
+return-to {rt = rt} {y = y} {code' = code'} {stack = stack} {labels' = labels'} gfr r-is v =
+    let (r'-is, here-is, stack-is, locals-is, labels-is) = frame-parts gfr.is in
+    let vt = rw (length-reverse rt, ← r-is) at (values-take (reverse rt) y stack v) in
+    let vs = rw (← stack-is) at gfr.stack-fit in
+    let fit = rw (← app-assoc (reverse rt) gfr.seg gfr.below) at (values-append _ _ _ _ vt vs) in
+    remake gfr _ code' _ _ labels' (push rt gfr.seg) gfr.below gfr.ls gfr.stop gfr.rest gfr.after
+      r'-is (rw (← locals-is) at gfr.local-fit) fit (rw (← here-is) at gfr.top)
+      (rw (← labels-is) at gfr.under)
+
+pub inv-16 : {c : Context} {bytes tail : List ℕ} {x mid : List Scalar}
+    → Step c (16 ∷ bytes) x mid tail
+    → (index : ℕ) × (f : Signature) × (sx : List Scalar) × Unsigned 5 bytes index tail
+      × (get_elem? c.functions index ≡ some f) × (x ≡ reverse f.parameters ++ sx)
+      × (mid ≡ push f.results sx)
+inv-16 (t-call {f = f} {s = sx} u g) = (_, f, sx, u, g, refl, refl)
+inv-16 (unary-op u) = elim u [ ]
+inv-16 (binary-op u) = elim u [ ]
+inv-16 (t-load _ h _ _) = absurd (grind (h))
+inv-16 (t-store _ h _ _) = absurd (grind (h))
+
+resolved-get : {types : List Signature} {ts : List ℕ} {ss : List Signature} {t : ℕ}
+    {s : Signature} (i : ℕ)
+    → Resolved types ts ss → get_elem? ts i ≡ some t → get_elem? types t ≡ some s
+    → get_elem? ss i ≡ some s
+resolved-get _ resolved-none bad _ = absurd (grind (bad))
+resolved-get {types = types} zero (resolved-one g _) gt gs =
+    sym g ∙ ap (λ k. get_elem? types k) (some-injective _ _ gt) ∙ gs
+resolved-get (suc i) (resolved-one _ r) gt gs = resolved-get i r gt gs
+
+typed-get : {g : List GlobalType} {h : Bool} {fs ss : List Signature} {cs : List Code}
+    {s : Signature} {c : Code} (i : ℕ)
+    → Typed g h fs ss cs → get_elem? ss i ≡ some s → get_elem? cs i ≡ some c
+    → Body (context-with g h fs s c.locals) c.code
+typed-get _ typed-none bad _ = absurd (grind (bad))
+typed-get zero (typed-one b _) gs gc = rw (some-injective _ _ gs, some-injective _ _ gc) at b
+typed-get (suc i) (typed-one _ t) gs gc = typed-get i t gs gc
+
+values-drop-front : (a b : List Scalar) (xs : List ℕ) → Values (a ++ b) xs
+    → Values b (drop (length a) xs)
+values-drop-front [] _ _ v = v
+values-drop-front (_ ∷ _) _ [] v = absurd v
+values-drop-front (_ ∷ a) b (_ ∷ xs) v = values-drop-front a b xs v.1
+
+values-reverse : (ts : List Scalar) (xs : List ℕ) → Values ts xs → Values (reverse ts) (reverse xs)
+values-reverse [] [] _ = tt
+values-reverse [] (_ ∷ _) v = absurd v
+values-reverse (_ ∷ _) [] v = absurd v
+values-reverse (t ∷ ts) (x ∷ xs) v =
+    rw (reverse-cons t ts, reverse-cons x xs)
+      (values-append _ _ _ _ (values-reverse ts xs v.1) (v.0, tt))
+
+zero-fits : (t : Scalar) → Fits t 0
+zero-fits i32 = omega
+zero-fits i64 = tt
+zero-fits f32 = omega
+
+zeros-fit : (ts : List Scalar) → Values ts (zeros ts)
+zeros-fit [] = tt
+zeros-fit (t ∷ ts) = (zero-fits t, zeros-fit ts)
+
+pub enter : {m : Model} {i : ℕ} {s : Signature} {c : Code} {locals : List ℕ} (v : Valid m)
+    → Callee m i s c → Values (s.parameters ++ c.locals) locals
+    → Framed m v.functions (frame (length s.results) c.code [] locals []) [] s.results
+enter {i = i} {s = s} {c = c} {locals = locals} v (m-callee ft ts cc) lf =
+    let rs = resolved-get i v.resolved ft ts in
+    record {
+      index = i; signature = s; code = c; callee = m-callee ft ts cc; resolved = rs;
+      results-is = refl; here = c.code; stack = []; locals = locals; labels = []; is = refl;
+      local-fit = lf; seg = []; below = []; stack-fit = tt; ls = [ s.results ]; stop = 11;
+      rest = []; after = push s.results []; top = typed-get i v.bodies rs cc; under = base
+    }
+
+pub preserve : {m : Model} {a b : Config} (v : Valid m)
+    → ((l : Limits) → m.memory ≡ some l → l.maximum < 2 ^ 32)
+    → MachineStep m a b → TypedConfig m v.functions a → TypedConfig m v.functions b
+preserve _ _ (m-plain t) (sf, rt, fr, cs) = (sf, rt, preserve-plain fr t, cs)
+preserve _ _ (m-fault _) (sf, _, _, _) = sf
+preserve _ _ (m-block {ty = ty} {body = body} {tail = tail} {stack = stack} e) (sf, rt, fr, cs) =
+    let (r-is, here-is, stack-is, locals-is, labels-is) = frame-parts fr.is in
+    let top = rw (← here-is) at fr.top in
+    let sfit = rw (← stack-is) at fr.stack-fit in
+    let lf = rw (← locals-is) at fr.local-fit in
+    let (ty', k-is, _, i, k) = block-typed (under-stop fr.under) top in
+    let ty-is = block-type-inj ty ty' k-is in
+    let i1 = rw (← ty-is) at i in
+    let k1 = rw (← ty-is) at k in
+    let t-is = (ends (inr refl) (inr refl) i1 e).1 in
+    let under = exit-under {rt = results-of ty} {seg = fr.seg} (rw t-is at k1)
+      (rw (← labels-is) at fr.under) in
+    let under' = rw (← arity-length ty, ← values-length _ _ sfit) at under in
+    (sf, rt, remake fr _ body stack _ _ [] (fr.seg ++ fr.below) (results-of ty ∷ fr.ls) 11 tail
+      (push (results-of ty) []) r-is lf sfit (rw t-is at i1) under', cs)
+preserve _ _ (m-loop {ty = ty} {body = body} {tail = tail} {stack = stack} e) (sf, rt, fr, cs) =
+    let (r-is, here-is, stack-is, locals-is, labels-is) = frame-parts fr.is in
+    let top = rw (← here-is) at fr.top in
+    let sfit = rw (← stack-is) at fr.stack-fit in
+    let lf = rw (← locals-is) at fr.local-fit in
+    let (ty', k-is, _, i, k) = loop-typed (under-stop fr.under) top in
+    let ty-is = block-type-inj ty ty' k-is in
+    let i1 = rw (← ty-is) at i in
+    let k1 = rw (← ty-is) at k in
+    let t-is = (ends (inr refl) (inr refl) i1 e).1 in
+    let i2 = rw t-is at i1 in
+    let under = repeat-under {rt = results-of ty} {seg = fr.seg} i2 (rw t-is at k1)
+      (rw (← labels-is) at fr.under) in
+    let under' = rw (← values-length _ _ sfit) at under in
+    (sf, rt, remake fr _ body stack _ _ [] (fr.seg ++ fr.below) ([] ∷ fr.ls) 11 tail
+      (push (results-of ty) []) r-is lf sfit i2 under', cs)
+preserve _ _ (m-if-taken {body = body} {tail = tail} {stack = stack} e _) (sf, rt, fr, cs) =
+    let (r-is, here-is, stack-is, locals-is, labels-is) = frame-parts fr.is in
+    let top = rw (← here-is) at fr.top in
+    let sfit = rw (← stack-is) at fr.stack-fit in
+    let lf = rw (← locals-is) at fr.local-fit in
+    elim (if-typed (under-stop fr.under) top) [
+      | inl v ↦
+          let (before, x-is, _, i, k) = v in
+          let t-is = (ends (inr refl) (inr refl) i e).1 in
+          let fit = rw x-is at sfit in
+          let under = exit-under {rt = []} {seg = before} (rw t-is at k)
+            (rw (← labels-is) at fr.under) in
+          let under' = rw (← values-length _ _ fit.1) at under in
+          (sf, rt, remake fr _ body stack _ _ [] (before ++ fr.below) ([] ∷ fr.ls) 11 tail []
+            r-is lf fit.1 (rw t-is at i) under', cs)
+      | inr v ↦
+          let (_, _, _, _, _, _, i, _, _) = v in
+          absurd (grind ((ends (inl refl) (inr refl) i e).0))
+    ]
+preserve _ _ (m-if-skipped {tail = tail} {stack = stack} e) (sf, rt, fr, cs) =
+    let (r-is, here-is, stack-is, locals-is, labels-is) = frame-parts fr.is in
+    let top = rw (← here-is) at fr.top in
+    let sfit = rw (← stack-is) at fr.stack-fit in
+    let lf = rw (← locals-is) at fr.local-fit in
+    elim (if-typed (under-stop fr.under) top) [
+      | inl v ↦
+          let (before, x-is, _, i, k) = v in
+          let t-is = (ends (inr refl) (inr refl) i e).1 in
+          let fit = rw x-is at sfit in
+          (sf, rt, moved fr tail stack _ before r-is labels-is (rw t-is at k) fit.1 lf, cs)
+      | inr v ↦
+          let (_, _, _, _, _, _, i, _, _) = v in
+          absurd (grind ((ends (inl refl) (inr refl) i e).0))
+    ]
+preserve _ _
+    (m-then-taken {ty = ty} {body = body} {other = other} {tail = tail} {stack = stack} e f _)
+    (sf, rt, fr, cs) =
+    let (r-is, here-is, stack-is, locals-is, labels-is) = frame-parts fr.is in
+    let top = rw (← here-is) at fr.top in
+    let sfit = rw (← stack-is) at fr.stack-fit in
+    let lf = rw (← locals-is) at fr.local-fit in
+    elim (if-typed (under-stop fr.under) top) [
+      | inl v ↦
+          let (_, _, _, i, _) = v in
+          absurd (grind ((ends (inr refl) (inl refl) i e).0))
+      | inr v ↦
+          let (ty', before, x-is, k-is, _, _, i, j, k) = v in
+          let ty-is = block-type-inj ty ty' k-is in
+          let i1 = rw (← ty-is) at i in
+          let o-is = (ends (inl refl) (inl refl) i1 e).1 in
+          let j1 = rw (← ty-is, o-is) at j in
+          let t-is = (ends (inr refl) (inr refl) j1 f).1 in
+          let k1 = rw (← ty-is, t-is) at k in
+          let fit = rw x-is at sfit in
+          let under = else-under {rt = results-of ty} {seg = before} {other = other} k1
+            (rw (← labels-is) at fr.under) in
+          let under' = rw (← arity-length ty, ← values-length _ _ fit.1) at under in
+          (sf, rt, remake fr _ body stack _ _ [] (before ++ fr.below) (results-of ty ∷ fr.ls) 5
+            other (push (results-of ty) []) r-is lf fit.1 (rw o-is at i1) under', cs)
+    ]
+preserve _ _ (m-else-taken {ty = ty} {other = other} {tail = tail} {stack = stack} e f)
+    (sf, rt, fr, cs) =
+    let (r-is, here-is, stack-is, locals-is, labels-is) = frame-parts fr.is in
+    let top = rw (← here-is) at fr.top in
+    let sfit = rw (← stack-is) at fr.stack-fit in
+    let lf = rw (← locals-is) at fr.local-fit in
+    elim (if-typed (under-stop fr.under) top) [
+      | inl v ↦
+          let (_, _, _, i, _) = v in
+          absurd (grind ((ends (inr refl) (inl refl) i e).0))
+      | inr v ↦
+          let (ty', before, x-is, k-is, _, _, i, j, k) = v in
+          let ty-is = block-type-inj ty ty' k-is in
+          let i1 = rw (← ty-is) at i in
+          let o-is = (ends (inl refl) (inl refl) i1 e).1 in
+          let j1 = rw (← ty-is, o-is) at j in
+          let t-is = (ends (inr refl) (inr refl) j1 f).1 in
+          let k1 = rw (← ty-is, t-is) at k in
+          let fit = rw x-is at sfit in
+          let under = exit-under {rt = results-of ty} {seg = before} k1
+            (rw (← labels-is) at fr.under) in
+          let under' = rw (← arity-length ty, ← values-length _ _ fit.1) at under in
+          (sf, rt, remake fr _ other stack _ _ [] (before ++ fr.below) (results-of ty ∷ fr.ls) 11
+            tail (push (results-of ty) []) r-is lf fit.1 (rw t-is at j1) under', cs)
+    ]
+preserve _ _ (m-else-end {tail = tail} {stack = stack} {labels = labels}) (sf, rt, fr, cs) =
+    let (r-is, here-is, stack-is, locals-is, labels-is) = frame-parts fr.is in
+    let top = rw (← here-is) at fr.top in
+    let sfit = rw (← stack-is) at fr.stack-fit in
+    let lf = rw (← locals-is) at fr.local-fit in
+    let (_, x-is, _) = at-5 top in
+    let u = rw (← labels-is) at fr.under in
+    let (rt0, seg0, below0, _, _, _, _, _, below-is, _, _, after-is, _, k, u0) =
+      under-exit-label u in
+    let fit = rw (x-is, after-is, below-is, regroup (reverse rt0) seg0 below0) at sfit in
+    (sf, rt, remake fr _ tail stack _ labels (push rt0 seg0) below0 _ _ _ _ r-is lf fit k u0, cs)
+preserve _ _ (m-end {rest = rest} {stack = stack} {label = exit _ tail _} {labels = labels})
+    (sf, rt, fr, cs) =
+    let (r-is, here-is, stack-is, locals-is, labels-is) = frame-parts fr.is in
+    let top = rw (← here-is) at fr.top in
+    let sfit = rw (← stack-is) at fr.stack-fit in
+    let lf = rw (← locals-is) at fr.local-fit in
+    let (s-is, x-is, r-is') = at-11 top in
+    let u = rw (← labels-is) at fr.under in
+    let (rt0, seg0, below0, _, _, _, _, _, below-is, _, _, after-is, rest-is, k, u0) =
+      under-exit-label u in
+    let t-is : tail ≡ rest = sym (rest-is s-is) ∙ r-is' in
+    let fit = rw (x-is, after-is, below-is, regroup (reverse rt0) seg0 below0) at sfit in
+    (sf, rt, remake fr _ rest stack _ labels (push rt0 seg0) below0 _ _ _ _ r-is lf fit
+      (rw t-is at k) u0, cs)
+preserve _ _ (m-end {rest = rest} {stack = stack} {label = repeat _ _} {labels = labels})
+    (sf, rt, fr, cs) =
+    let (r-is, here-is, stack-is, locals-is, labels-is) = frame-parts fr.is in
+    let top = rw (← here-is) at fr.top in
+    let sfit = rw (← stack-is) at fr.stack-fit in
+    let lf = rw (← locals-is) at fr.local-fit in
+    let (s-is, x-is, r-is') = at-11 top in
+    let u = rw (← labels-is) at fr.under in
+    let (rt0, seg0, below0, _, _, _, _, _, _, below-is, _, after-is, _, rest-is, _, k, u0) =
+      under-repeat-label u in
+    let t-is = sym rest-is ∙ r-is' in
+    let fit = rw (x-is, after-is, below-is, regroup (reverse rt0) seg0 below0) at sfit in
+    (sf, rt, remake fr _ rest stack _ labels (push rt0 seg0) below0 _ _ _ _ r-is lf fit
+      (rw t-is at k) u0, cs)
+preserve _ _ (m-branch w g) (sf, rt, fr, cs) =
+    let (r-is, here-is, stack-is, locals-is, labels-is) = frame-parts fr.is in
+    let top = rw (← here-is) at fr.top in
+    let sfit = rw (← stack-is) at fr.stack-fit in
+    let lf = rw (← locals-is) at fr.local-fit in
+    let u = rw (← labels-is) at fr.under in
+    let (_, _, _, _, x-is, w', gt) = at-12 (under-stop fr.under) top in
+    (sf, rt, branch-exit fr r-is lf (rw x-is at sfit) u (rw (unsigned-value w' w) at gt) g, cs)
+preserve _ _ (m-again w g) (sf, rt, fr, cs) =
+    let (r-is, here-is, stack-is, locals-is, labels-is) = frame-parts fr.is in
+    let top = rw (← here-is) at fr.top in
+    let sfit = rw (← stack-is) at fr.stack-fit in
+    let lf = rw (← locals-is) at fr.local-fit in
+    let u = rw (← labels-is) at fr.under in
+    let (_, _, _, _, x-is, w', gt) = at-12 (under-stop fr.under) top in
+    (sf, rt, branch-repeat fr r-is lf (rw x-is at sfit) u (rw (unsigned-value w' w) at gt) g, cs)
+preserve _ _ (m-branch-if w g _) (sf, rt, fr, cs) =
+    let (r-is, here-is, stack-is, locals-is, labels-is) = frame-parts fr.is in
+    let top = rw (← here-is) at fr.top in
+    let sfit = rw (← stack-is) at fr.stack-fit in
+    let lf = rw (← locals-is) at fr.local-fit in
+    let u = rw (← labels-is) at fr.under in
+    let (depth, middle, _, w', fl, _) = at-13 (under-stop fr.under) top in
+    let (_, o-is, x-is, m-is) = fall-view (get_elem? fr.ls depth) fr.seg middle fl in
+    let fit = rw m-is at (rw x-is at sfit).1 in
+    (sf, rt, branch-exit fr r-is lf fit u (rw (unsigned-value w' w) at o-is) g, cs)
+preserve _ _ (m-again-if w g _) (sf, rt, fr, cs) =
+    let (r-is, here-is, stack-is, locals-is, labels-is) = frame-parts fr.is in
+    let top = rw (← here-is) at fr.top in
+    let sfit = rw (← stack-is) at fr.stack-fit in
+    let lf = rw (← locals-is) at fr.local-fit in
+    let u = rw (← labels-is) at fr.under in
+    let (depth, middle, _, w', fl, _) = at-13 (under-stop fr.under) top in
+    let (_, o-is, x-is, m-is) = fall-view (get_elem? fr.ls depth) fr.seg middle fl in
+    let fit = rw m-is at (rw x-is at sfit).1 in
+    (sf, rt, branch-repeat fr r-is lf fit u (rw (unsigned-value w' w) at o-is) g, cs)
+preserve _ _ (m-stay {rest = rest} {stack = stack} w) (sf, rt, fr, cs) =
+    let (r-is, here-is, stack-is, locals-is, labels-is) = frame-parts fr.is in
+    let top = rw (← here-is) at fr.top in
+    let sfit = rw (← stack-is) at fr.stack-fit in
+    let lf = rw (← locals-is) at fr.local-fit in
+    let u = rw (← labels-is) at fr.under in
+    let (depth, middle, _, w', fl, e) = at-13 (under-stop fr.under) top in
+    let (_, _, x-is, _) = fall-view (get_elem? fr.ls depth) fr.seg middle fl in
+    (sf, rt, moved fr rest stack _ middle r-is labels-is (rw (unsigned-rest w' w) at e)
+      (rw x-is at sfit).1 lf, cs)
+preserve _ _ (m-back ret) (sf, rt, fr, cs) =
+    let (rt', gfr, cs') = cs in
+    let (_, v) = returning-values fr ret in
+    let (r-is, _, _, _, _) = frame-parts fr.is in
+    (sf, rt', return-to gfr (r-is ∙ ap length (sym fr.results-is)) v, cs')
+preserve _ _ (m-out _) (sf, _, _, _) = sf
+preserve _ _ (m-back-if {stack = stack} {labels = labels} w _) (sf, rt, fr, cs) =
+    let (rt', gfr, cs') = cs in
+    let (r-is, here-is, stack-is, _, labels-is) = frame-parts fr.is in
+    let top = rw (← here-is) at fr.top in
+    let (depth, middle, _, w', fl, _) = at-13 (under-stop fr.under) top in
+    let (ty, o-is, x-is, m-is) = fall-view (get_elem? fr.ls depth) fr.seg middle fl in
+    let res = under-results (rw (← labels-is) at fr.under) in
+    let ty-is = some-injective _ _ (sym (rw (unsigned-value w' w) at o-is) ∙ res) in
+    let y = drop (length (reverse ty)) middle ++ fr.below in
+    let v1 : Values (middle ++ fr.below) stack = (rw (← stack-is, x-is) at fr.stack-fit).1 in
+    let eq : middle ++ fr.below ≡ reverse rt ++ y =
+        ap (λ l. l ++ fr.below) m-is ∙ app-assoc (reverse ty) (drop (length (reverse ty)) middle)
+          fr.below ∙ ap (λ t. reverse t ++ y) (ty-is ∙ sym fr.results-is) in
+    (sf, rt', return-to gfr (r-is ∙ ap length (sym fr.results-is)) (rw eq at v1), cs')
+preserve _ _ (m-out-if _ _) (sf, _, _, _) = sf
+preserve {m = m} v _
+    (m-call {r = r} {i = i} {s = s} {c = cd} {rest = rest} {stack = stack} {ls = locals}
+      {labels = labels} w (m-callee ft ts cc) _) (sf, rt, fr, cs) =
+    let (_, _, st, e, sfit, lf, r-is, l-is) = open-next fr refl in
+    let (_, f, sx, w', gf, x-is, mid-is) = inv-16 st in
+    let rs = resolved-get i v.resolved ft ts in
+    let f-is = some-injective _ _ (sym (rw (unsigned-value w' w) at gf) ∙ rs) in
+    let whole : Values (reverse s.parameters ++ (sx ++ fr.below)) stack =
+        rw (x-is, f-is, app-assoc (reverse s.parameters) sx fr.below) at sfit in
+    let kept = rw (length-reverse s.parameters) at
+      (values-drop-front (reverse s.parameters) (sx ++ fr.below) stack whole) in
+    let taken = rw (length-reverse s.parameters) at
+      (values-take (reverse s.parameters) (sx ++ fr.below) stack whole) in
+    let args = rw (reverse-reverse s.parameters) at
+      (values-reverse (reverse s.parameters) _ taken) in
+    let top = rw (mid-is, f-is, unsigned-rest w' w) at e in
+    let caller = remake {q = s.results} fr r rest (drop (length s.parameters) stack) locals labels
+      sx fr.below fr.ls fr.stop fr.rest fr.after r-is lf kept top (rw (← l-is) at fr.under) in
+    let entered = enter v (m-callee ft ts cc) (values-append _ _ _ _ args (zeros-fit cd.locals)) in
+    (sf, s.results, entered, (rt, caller, cs))
+preserve _ _ (m-constant64 sv) (sf, rt, fr, cs) =
+    let (mid, tail, st, e, sfit, lf, r-is, l-is) = open-next fr refl in
+    let (_, sv', mid-is) = inv-66 st in
+    (sf, rt, moved fr _ _ _ mid r-is l-is (rw (signed64-rest sv' sv) at e) (rw mid-is (tt, sfit))
+      lf, cs)
+preserve _ _ (m-choose {c = k}) (sf, rt, fr, cs) =
+    let (mid, tail, st, e, sfit, lf, r-is, l-is) = open-next fr refl in
+    let (t, _, x-is, mid-is, tail-is) = inv-27 st in
+    let fit = rw x-is at sfit in
+    (sf, rt, moved fr _ _ _ mid r-is l-is (rw tail-is at e)
+      (rw mid-is (cond-fits t (eqb k 0) fit.1.0 fit.1.1.0, fit.1.1.1)) lf, cs)
+preserve {m = m} _ _ (m-global-get u g) (sf, rt, fr, cs) =
+    let (mid, tail, st, e, sfit, lf, r-is, l-is) = open-next fr refl in
+    let (_, gt, u', g', mid-is) = inv-35 st in
+    let i-is = unsigned-value u' u in
+    let value = globals-get (map global-type m.globals) _ _ sf.0 (rw i-is at g') g in
+    (sf, rt, moved fr _ _ _ mid r-is l-is (rw (unsigned-rest u' u) at e)
+      (rw mid-is (value, sfit)) lf,
+      cs)
+preserve {m = m} _ _ (m-global-set {value = value} u _) (sf, rt, fr, cs) =
+    let (mid, tail, t, e, sfit, lf, r-is, l-is) = open-next fr refl in
+    let (_, _, u', g', x-is) = inv-36 t in
+    let fit = rw x-is at sfit in
+    let g = rw (unsigned-value u' u) at g' in
+    ((globals-set (map global-type m.globals) _ _ sf.0 g fit.0, sf.1, sf.2), rt,
+      moved fr _ _ _ mid r-is l-is (rw (unsigned-rest u' u) at e) fit.1 lf, cs)
+preserve _ _ (m-load {op = op} {offset = offset} {address = address} {st = st} im lt ma _)
+    (sf, rt, fr, cs) =
+    let (mid, tail, t, e, sfit, lf, r-is, l-is) = open-next fr (memory-plain op im) in
+    let (_, _, ma', x-is, mid-is) = inv-load im lt t in
+    let fit = rw x-is at sfit in
+    let raw =
+        bytes-take (2 ^ memory-exponent op) _ (bytes-drop (address + offset) st.memory sf.1) in
+    (sf, rt, moved fr _ _ _ mid r-is l-is (rw (memarg-rest ma' ma) at e)
+      (rw mid-is (load-fits op _ im raw (omega lengths), fit.1)) lf, cs)
+preserve _ _ (m-load-fault _ _ _ _) (sf, _, _, _) = sf
+preserve _ _ (m-store {op = op} {offset = offset} {address = address} {value = value} {st = st}
+    im lt ma w) (sf, rt, fr, cs) =
+    let (mid, tail, t, e, sfit, lf, r-is, l-is) = open-next fr (memory-plain op im) in
+    let (_, ma', x-is) = inv-store im lt t in
+    let fit = rw x-is at sfit in
+    let (acc, memory-is) = w in
+    let bs = bytes-of (2 ^ memory-exponent op) value in
+    let fresh = bytes-append _ _
+      (bytes-append _ _ (bytes-take (address + offset) _ sf.1) (bytes-of-bytes _ value))
+      (bytes-drop (address + offset + length bs) _ sf.1) in
+    let same = written-length st.memory bs (address + offset) acc in
+    ((sf.0, rw memory-is fresh, λ l h. pages-same (rw memory-is same) (sf.2 l h)), rt,
+      moved fr _ _ _ _ r-is l-is (rw (memarg-rest ma' ma) at e) fit.1.1 lf, cs)
+preserve _ _ (m-store-fault _ _ _ _) (sf, _, _, _) = sf
+preserve {m = m} _ bd (m-memory-size u) (sf, rt, fr, cs) =
+    let (mid, tail, st, e, sfit, lf, r-is, l-is) = open-next fr refl in
+    let (h, u', mid-is) = inv-63 st in
+    let (l, lim-is) = has-some m.memory h in
+    (sf, rt, moved fr _ _ _ mid r-is l-is (rw (unsigned-rest u' u) at e)
+      (rw mid-is (omega (sf.2 l lim-is, bd l lim-is), sfit)) lf, cs)
+preserve {m = m} _ bd (m-memory-grow {delta = delta} {st = st} u lim-is room) (sf, rt, fr, cs) =
+    let (mid, tail, t, e, sfit, lf, r-is, l-is) = open-next fr refl in
+    let (_, u', x-is, mid-is) = inv-64 t in
+    let fit = rw x-is at sfit in
+    let grown = length-append st.memory (blank (delta * 65536)) ∙ ap (λ n. length st.memory + n)
+      (length-blank (delta * 65536)) in
+    ((sf.0, bytes-append _ _ sf.1 (bytes-blank _),
+      λ l' h. rw (← some-injective _ _ (sym lim-is ∙ h)) (omega (grown, room))), rt,
+      moved fr _ _ _ mid r-is l-is (rw (unsigned-rest u' u) at e)
+        (rw mid-is (omega (sf.2 _ lim-is, bd _ lim-is), fit.1)) lf, cs)
+preserve _ _ (m-memory-refuse u) (sf, rt, fr, cs) =
+    let (mid, tail, st, e, sfit, lf, r-is, l-is) = open-next fr refl in
+    let (_, u', x-is, mid-is) = inv-64 st in
+    let fit = rw x-is at sfit in
+    (sf, rt, moved fr _ _ _ mid r-is l-is (rw (unsigned-rest u' u) at e)
+      (rw mid-is (omega, fit.1)) lf, cs)
+preserve _ _ (m-memory-fill {target = target} {byte = byte} {count = count} {st = st} u w acc)
+    (sf, rt, fr, cs) =
+    let (mid, tail, t, e, sfit, lf, r-is, l-is) = open-next fr refl in
+    let (x-is, tail-is) = inv-252 (inl (_, u, w)) t in
+    let fit = rw x-is at sfit in
+    let fresh = bytes-append _ _
+      (bytes-append _ _ (bytes-take target _ sf.1) (bytes-repeated count (byte % 256) omega))
+      (bytes-drop (target + count) _ sf.1) in
+    let same = filled-length st.memory target count (byte % 256) acc in
+    ((sf.0, fresh, λ l h. pages-same same (sf.2 l h)), rt,
+      moved fr _ _ _ _ r-is l-is (rw tail-is at e) fit.1.1.1 lf, cs)
+preserve _ _ (m-fill-fault _ _ _) (sf, _, _, _) = sf
+preserve _ _ (m-memory-copy {target = target} {source = source} {count = count} {st = st}
+    u w x acc acc') (sf, rt, fr, cs) =
+    let (mid, tail, t, e, sfit, lf, r-is, l-is) = open-next fr refl in
+    let (x-is, tail-is) = inv-252 (inr (_, _, u, w, x)) t in
+    let fit = rw x-is at sfit in
+    let fresh = bytes-append _ _
+      (bytes-append _ _ (bytes-take target _ sf.1) (bytes-take count _ (bytes-drop source _ sf.1)))
+      (bytes-drop (target + count) _ sf.1) in
+    let same = copied-length st.memory target source count acc acc' in
+    ((sf.0, fresh, λ l h. pages-same same (sf.2 l h)), rt,
+      moved fr _ _ _ _ r-is l-is (rw tail-is at e) fit.1.1.1 lf, cs)
+preserve _ _ (m-copy-fault _ _ _ _) (sf, _, _, _) = sf
+
+pub preserve-run : {m : Model} {budget : ℕ} {a b : Config} (v : Valid m)
+    → ((l : Limits) → m.memory ≡ some l → l.maximum < 2 ^ 32)
+    → Run m budget a b → TypedConfig m v.functions a → TypedConfig m v.functions b
+preserve-run _ _ m-halt t = t
+preserve-run v bd (m-next st r) t = preserve-run v bd r (preserve v bd st t)
+
+pub start-typed : {m : Model} {i : ℕ} {s : Signature} {c : Code} {arguments : List ℕ}
+    {st : MachineStore} (v : Valid m)
+    → StoreFits m st → Callee m i s c → Values s.parameters arguments
+    → TypedConfig m v.functions
+        (active (frame (length s.results) c.code [] (arguments ++ zeros c.locals) []) [] st)
+start-typed {s = s} {c = c} v sf cl args =
+    (sf, s.results, enter v cl (values-append _ _ _ _ args (zeros-fit c.locals)), tt)
+
+pub unary-typed : {m : Model} {fs : List Signature} {r byte : ℕ} {tail S locals : List ℕ}
+    {labels : List ModelLabel} {rt : List Scalar} {a b : Scalar} {f : ℕ → ℕ}
+    → Framed m fs (frame r (byte ∷ tail) S locals labels) [] rt → UnaryOp byte a b f
+    → (s : List Scalar) × Values (a ∷ s) S
+unary-typed {S = S} fr u =
+    let (_, _, _, seg, below, _, _, stop, ex, vals) = typed-stack fr in
+    let (_, _, st, _) = next-view stop (unary-straight u) ex in
+    let (s, x-is, _, _) = inv-unary st u in
+    (s ++ below, subst (λ z. Values (z ++ below) S) x-is vals)
+
+pub binary-typed : {m : Model} {fs : List Signature} {r byte : ℕ} {tail S locals : List ℕ}
+    {labels : List ModelLabel} {rt : List Scalar} {a b : Scalar} {f : ℕ → ℕ → Option ℕ}
+    → Framed m fs (frame r (byte ∷ tail) S locals labels) [] rt → BinaryOp byte a b f
+    → (s : List Scalar) × Values (a ∷ a ∷ s) S
+binary-typed {S = S} fr u =
+    let (_, _, _, seg, below, _, _, stop, ex, vals) = typed-stack fr in
+    let (_, _, st, _) = next-view stop (binary-straight u) ex in
+    let (s, x-is, _, _) = inv-binary st u in
+    (s ++ below, subst (λ z. Values (z ++ below) S) x-is vals)
+
+pub drop-typed : {m : Model} {fs : List Signature} {r : ℕ} {bytes S locals : List ℕ}
+    {labels : List ModelLabel} {rt : List Scalar}
+    → Framed m fs (frame r (26 ∷ bytes) S locals labels) [] rt
+    → (t : Scalar) × (s : List Scalar) × Values (t ∷ s) S
+drop-typed {S = S} fr =
+    let (_, _, _, seg, below, _, _, stop, ex, vals) = typed-stack fr in
+    let (_, _, st, _) = next-view stop refl ex in
+    let (t, x-is, _) = inv-drop st in
+    (t, _, subst (λ z. Values (z ++ below) S) x-is vals)
+
+pub select-typed : {m : Model} {fs : List Signature} {r : ℕ} {bytes S locals : List ℕ}
+    {labels : List ModelLabel} {rt : List Scalar}
+    → Framed m fs (frame r (27 ∷ bytes) S locals labels) [] rt
+    → (t : Scalar) × (s : List Scalar) × Values (i32 ∷ t ∷ t ∷ s) S
+select-typed {S = S} fr =
+    let (_, _, _, seg, below, _, _, stop, ex, vals) = typed-stack fr in
+    let (_, _, st, _) = next-view stop refl ex in
+    let (t, _, x-is, _, _) = inv-27 st in
+    (t, _, subst (λ z. Values (z ++ below) S) x-is vals)
+
+pub grow-typed : {m : Model} {fs : List Signature} {r : ℕ} {bytes S locals : List ℕ}
+    {labels : List ModelLabel} {rt : List Scalar}
+    → Framed m fs (frame r (64 ∷ bytes) S locals labels) [] rt
+    → (s : List Scalar) × Values (i32 ∷ s) S
+grow-typed {S = S} fr =
+    let (_, _, _, seg, below, _, _, stop, ex, vals) = typed-stack fr in
+    let (_, _, st, _) = next-view stop refl ex in
+    let (_, _, x-is, _) = inv-64 st in
+    (_, subst (λ z. Values (z ++ below) S) x-is vals)
+
+pub bulk-typed : {m : Model} {fs : List Signature} {r : ℕ} {bytes S locals rest : List ℕ}
+    {labels : List ModelLabel} {rt : List Scalar}
+    → Framed m fs (frame r (252 ∷ bytes) S locals labels) [] rt
+    → ((first : List ℕ) × Unsigned 5 bytes 11 first × Unsigned 5 first 0 rest)
+      ⊎ ((first : List ℕ) × (second : List ℕ) × Unsigned 5 bytes 10 first
+        × Unsigned 5 first 0 second × Unsigned 5 second 0 rest)
+    → (s : List Scalar) × Values (i32 ∷ i32 ∷ i32 ∷ s) S
+bulk-typed {S = S} fr d =
+    let (_, _, _, seg, below, _, _, stop, ex, vals) = typed-stack fr in
+    let (_, _, st, _) = next-view stop refl ex in
+    let (x-is, _) = inv-252 d st in
+    (_, subst (λ z. Values (z ++ below) S) x-is vals)
+
+pub set-typed : {m : Model} {fs : List Signature} {r : ℕ} {bytes S locals : List ℕ}
+    {labels : List ModelLabel} {rt : List Scalar}
+    → Framed m fs (frame r (33 ∷ bytes) S locals labels) [] rt
+    → (t : Scalar) × (s : List Scalar) × Values (t ∷ s) S
+set-typed {S = S} fr =
+    let (_, _, _, seg, below, _, _, stop, ex, vals) = typed-stack fr in
+    let (_, _, st, _) = next-view stop refl ex in
+    let (_, t, _, _, x-is) = inv-33 st in
+    (t, _, subst (λ z. Values (z ++ below) S) x-is vals)
+
+pub tee-typed : {m : Model} {fs : List Signature} {r : ℕ} {bytes S locals : List ℕ}
+    {labels : List ModelLabel} {rt : List Scalar}
+    → Framed m fs (frame r (34 ∷ bytes) S locals labels) [] rt
+    → (t : Scalar) × (s : List Scalar) × Values (t ∷ s) S
+tee-typed {S = S} fr =
+    let (_, _, _, seg, below, _, _, stop, ex, vals) = typed-stack fr in
+    let (_, _, st, _) = next-view stop refl ex in
+    let (_, t, _, _, _, x-is, _) = inv-34 st in
+    (t, _, subst (λ z. Values (z ++ below) S) x-is vals)
+
+pub gset-typed : {m : Model} {fs : List Signature} {r : ℕ} {bytes S locals : List ℕ}
+    {labels : List ModelLabel} {rt : List Scalar}
+    → Framed m fs (frame r (36 ∷ bytes) S locals labels) [] rt
+    → (t : Scalar) × (s : List Scalar) × Values (t ∷ s) S
+gset-typed {S = S} fr =
+    let (_, _, _, seg, below, _, _, stop, ex, vals) = typed-stack fr in
+    let (_, _, st, _) = next-view stop refl ex in
+    let (_, g, _, _, x-is) = inv-36 st in
+    (g.scalar, _, subst (λ z. Values (z ++ below) S) x-is vals)
+
+pub if-top : {m : Model} {fs : List Signature} {r k : ℕ} {bytes S locals : List ℕ}
+    {labels : List ModelLabel} {rt : List Scalar}
+    → Framed m fs (frame r (4 ∷ k ∷ bytes) S locals labels) [] rt
+    → (s : List Scalar) × Values (i32 ∷ s) S
+if-top {S = S} fr =
+    let (_, _, _, seg, below, _, _, stop, ex, vals) = typed-stack fr in
+    elim (if-typed stop ex) [
+      | inl (_, x-is, _, _, _) ↦ (_, subst (λ z. Values (z ++ below) S) x-is vals)
+      | inr (_, _, x-is, _, _, _, _, _, _) ↦ (_, subst (λ z. Values (z ++ below) S) x-is vals)
+    ]
+
+pub load-typed : {m : Model} {fs : List Signature} {r op : ℕ} {bytes S locals : List ℕ}
+    {labels : List ModelLabel} {rt : List Scalar}
+    → Framed m fs (frame r (op ∷ bytes) S locals labels) [] rt → is-memory op ≡ true → op < 54
+    → (s : List Scalar) × Values (i32 ∷ s) S
+load-typed {op = op} {S = S} fr im lt =
+    let (_, _, _, seg, below, _, _, stop, ex, vals) = typed-stack fr in
+    let (_, _, st, _) = next-view stop (memory-plain op im) ex in
+    let (_, _, _, x-is, _) = inv-load im lt st in
+    (_, subst (λ z. Values (z ++ below) S) x-is vals)
+
+pub store-typed : {m : Model} {fs : List Signature} {r op : ℕ} {bytes S locals : List ℕ}
+    {labels : List ModelLabel} {rt : List Scalar}
+    → Framed m fs (frame r (op ∷ bytes) S locals labels) [] rt → is-memory op ≡ true → 53 < op
+    → (s : List Scalar) × Values (memory-type op ∷ i32 ∷ s) S
+store-typed {op = op} {S = S} fr im lt =
+    let (_, _, _, seg, below, _, _, stop, ex, vals) = typed-stack fr in
+    let (_, _, st, _) = next-view stop (memory-plain op im) ex in
+    let (_, _, x-is) = inv-store im lt st in
+    (_, subst (λ z. Values (z ++ below) S) x-is vals)
+
+pub values-at : (ts : List Scalar) (xs : List ℕ) (i : ℕ) {t : Scalar}
+    → Values ts xs → get_elem? ts i ≡ some t → i < length xs
+values-at [] _ _ _ g = absurd (grind (g))
+values-at (_ ∷ _) [] _ v _ = absurd v
+values-at (_ ∷ _) (_ ∷ _) zero _ _ = omega
+values-at (_ ∷ ts) (_ ∷ xs) (suc i) v g = omega only (values-at ts xs i v.1 g)
+
+pub values-in : {A : Type 0} (f : A → Scalar) (ys : List A) (xs : List ℕ) (i : ℕ) {y : A}
+    → Values (map f ys) xs → get_elem? ys i ≡ some y → i < length xs
+values-in _ [] _ _ _ g = absurd (grind (g))
+values-in _ (_ ∷ _) [] _ v _ = absurd v
+values-in _ (_ ∷ _) (_ ∷ _) zero _ _ = omega
+values-in f (_ ∷ ys) (_ ∷ xs) (suc i) v g = omega only (values-in f ys xs i v.1 g)
+
+pub get-in : {m : Model} {fs : List Signature} {r index : ℕ} {bytes rest S locals : List ℕ}
+    {labels : List ModelLabel} {rt : List Scalar}
+    → Framed m fs (frame r (32 ∷ bytes) S locals labels) [] rt → Unsigned 5 bytes index rest
+    → index < length locals
+get-in fr u =
+    let (_, here-is, _, locals-is, _) = frame-parts fr.is in
+    let top = rw (← here-is) at fr.top in
+    let (_, _, st, _) = next-view (under-stop fr.under) refl top in
+    let lf = rw (← locals-is) at fr.local-fit in
+    let (_, _, u', g', _) = inv-32 st in
+    values-at _ _ _ lf (rw (unsigned-value u' u) at g')
+
+pub set-in : {m : Model} {fs : List Signature} {r index : ℕ} {bytes rest S locals : List ℕ}
+    {labels : List ModelLabel} {rt : List Scalar}
+    → Framed m fs (frame r (33 ∷ bytes) S locals labels) [] rt → Unsigned 5 bytes index rest
+    → index < length locals
+set-in fr u =
+    let (_, here-is, _, locals-is, _) = frame-parts fr.is in
+    let top = rw (← here-is) at fr.top in
+    let (_, _, st, _) = next-view (under-stop fr.under) refl top in
+    let lf = rw (← locals-is) at fr.local-fit in
+    let (_, _, u', g', _) = inv-33 st in
+    values-at _ _ _ lf (rw (unsigned-value u' u) at g')
+
+pub tee-in : {m : Model} {fs : List Signature} {r index : ℕ} {bytes rest S locals : List ℕ}
+    {labels : List ModelLabel} {rt : List Scalar}
+    → Framed m fs (frame r (34 ∷ bytes) S locals labels) [] rt → Unsigned 5 bytes index rest
+    → index < length locals
+tee-in fr u =
+    let (_, here-is, _, locals-is, _) = frame-parts fr.is in
+    let top = rw (← here-is) at fr.top in
+    let (_, _, st, _) = next-view (under-stop fr.under) refl top in
+    let lf = rw (← locals-is) at fr.local-fit in
+    let (_, _, _, u', g', _, _) = inv-34 st in
+    values-at _ _ _ lf (rw (unsigned-value u' u) at g')
+
+pub gget-in : {m : Model} {fs : List Signature} {r index : ℕ} {bytes rest S locals : List ℕ}
+    {labels : List ModelLabel} {rt : List Scalar} {gs : List ℕ}
+    → Framed m fs (frame r (35 ∷ bytes) S locals labels) [] rt → Unsigned 5 bytes index rest
+    → Values (map (λ g. g.scalar) (map global-type m.globals)) gs
+    → index < length gs
+gget-in fr u gf =
+    let (_, here-is, _, locals-is, _) = frame-parts fr.is in
+    let top = rw (← here-is) at fr.top in
+    let (_, _, st, _) = next-view (under-stop fr.under) refl top in
+    let lf = rw (← locals-is) at fr.local-fit in
+    let (_, _, u', g', _) = inv-35 st in
+    values-in (λ g. g.scalar) _ _ _ gf (rw (unsigned-value u' u) at g')
+
+pub gset-in : {m : Model} {fs : List Signature} {r index : ℕ} {bytes rest S locals : List ℕ}
+    {labels : List ModelLabel} {rt : List Scalar} {gs : List ℕ}
+    → Framed m fs (frame r (36 ∷ bytes) S locals labels) [] rt → Unsigned 5 bytes index rest
+    → Values (map (λ g. g.scalar) (map global-type m.globals)) gs
+    → index < length gs
+gset-in fr u gf =
+    let (_, here-is, _, locals-is, _) = frame-parts fr.is in
+    let top = rw (← here-is) at fr.top in
+    let (_, _, st, _) = next-view (under-stop fr.under) refl top in
+    let lf = rw (← locals-is) at fr.local-fit in
+    let (_, _, u', g', _) = inv-36 st in
+    values-in (λ g. g.scalar) _ _ _ gf (rw (unsigned-value u' u) at g')
+
+pub compare-total : {op x y : ℕ} {f : ℕ → ℕ → Option ℕ} → BinaryOp op i64 i32 f → f x y ≡ none → ⊥
+compare-total b-eq64 h = absurd (grind (h))
+compare-total b-ne64 h = absurd (grind (h))
+compare-total b-lt64 h = absurd (grind (h))
+compare-total b-gt64 h = absurd (grind (h))
+compare-total b-le64 h = absurd (grind (h))
+compare-total b-ge64 h = absurd (grind (h))
+
+grow-memory-of : {c : Context} {bytes tail : List ℕ} {x mid : List Scalar}
+    → Step c (64 ∷ bytes) x mid tail → c.memory ≡ true
+grow-memory-of (t-memory-grow h _) = h
+grow-memory-of (unary-op u) = elim u [ ]
+grow-memory-of (binary-op u) = elim u [ ]
+grow-memory-of (t-load _ h _ _) = absurd (grind (h))
+grow-memory-of (t-store _ h _ _) = absurd (grind (h))
+
+pub grow-memory : {m : Model} {fs : List Signature} {r : ℕ} {bytes S locals : List ℕ}
+    {labels : List ModelLabel} {rt : List Scalar}
+    → Framed m fs (frame r (64 ∷ bytes) S locals labels) [] rt → has-memory m.memory ≡ true
+grow-memory fr =
+    let (_, here-is, _, _, _) = frame-parts fr.is in
+    let top = rw (← here-is) at fr.top in
+    let (_, _, st, _) = next-view (under-stop fr.under) refl top in
+    grow-memory-of st
+
+pub size-memory : {m : Model} {fs : List Signature} {r : ℕ} {bytes S locals : List ℕ}
+    {labels : List ModelLabel} {rt : List Scalar}
+    → Framed m fs (frame r (63 ∷ bytes) S locals labels) [] rt → has-memory m.memory ≡ true
+size-memory fr =
+    let (_, here-is, _, _, _) = frame-parts fr.is in
+    let top = rw (← here-is) at fr.top in
+    let (_, _, st, _) = next-view (under-stop fr.under) refl top in
+    (inv-63 st).0
+
+and-split : (a b : Bool) → (a && b) ≡ true → (a ≡ true) × (b ≡ true)
+and-split true true _ = (refl, refl)
+and-split true false h = absurd (grind (h))
+and-split false _ h = absurd (grind (h))
+
+export-range : {m : Model} {es : List Export} {name : List ℕ} {i : ℕ}
+    → exports-in-range m es ≡ true → Exported es name i → ltb i (length m.functions) ≡ true
+export-range h e-here = (and-split _ _ h).0
+export-range {m = m} h (e-later _ rest) = export-range {m = m} (and-split _ _ h).1 rest
+
+get-some : {A : Type 0} (xs : List A) (i : ℕ) → i < length xs → (x : A) × (get_elem? xs i ≡ some x)
+get-some [] _ h = absurd (omega only (h))
+get-some (x ∷ _) zero _ = (x, refl)
+get-some (_ ∷ xs) (suc i) h = get-some xs i (omega only (h))
+
+resolved-at : {types : List Signature} {ts : List ℕ} {ss : List Signature} {t : ℕ} (i : ℕ)
+    → Resolved types ts ss → get_elem? ts i ≡ some t → (s : Signature) × (get_elem? types t ≡ some
+        s)
+resolved-at _ resolved-none bad = absurd (grind (bad))
+resolved-at zero (resolved-one g _) gt = (_, rw (some-injective _ _ gt) at g)
+resolved-at (suc i) (resolved-one _ r) gt = resolved-at i r gt
+
+pub exported-callable : {m : Model} {name : List ℕ} {i : ℕ} → Valid m → Exported m.exports name i
+    → (t : ℕ) × (s : Signature) × (get_elem? m.functions i ≡ some t) × (get_elem? m.types t ≡ some
+        s)
+exported-callable {m = m} {i = i} v e =
+    let lt : i < length m.functions = grind (export-range v.exported e) in
+    let (t, ft) = get-some m.functions i lt in
+    let (s, ts) = resolved-at i v.resolved ft in
+    (t, s, ft, ts)
+
+pub resolved-back : {types : List Signature} {ts : List ℕ} {ss : List Signature} {s : Signature}
+    (i : ℕ) → Resolved types ts ss → get_elem? ss i ≡ some s
+    → (t : ℕ) × (get_elem? ts i ≡ some t) × (get_elem? types t ≡ some s)
+resolved-back _ resolved-none bad = absurd (grind (bad))
+resolved-back zero (resolved-one g _) gs = (_, refl, rw (some-injective _ _ gs) at g)
+resolved-back (suc i) (resolved-one _ r) gs = resolved-back i r gs
+
+pub call-typed : {m : Model} {fs : List Signature} {r index : ℕ} {bytes rest S locals : List ℕ}
+    {labels : List ModelLabel} {rt : List Scalar}
+    → Framed m fs (frame r (16 ∷ bytes) S locals labels) [] rt → Unsigned 5 bytes index rest
+    → (f : Signature) × (get_elem? fs index ≡ some f) × (length f.parameters ≤ length S)
+call-typed {S = S} fr u =
+    let (_, here-is, stack-is, _, _) = frame-parts fr.is in
+    let top = rw (← here-is) at fr.top in
+    let (_, _, st, _) = next-view (under-stop fr.under) refl top in
+    let fit = rw (← stack-is) at fr.stack-fit in
+    let (_, f, sx, u', g, x-is, _) = inv-16 st in
+    let sized = values-length _ _ (subst (λ z. Values (z ++ fr.below) S) x-is fit) in
+    (f, rw (unsigned-value u' u) at g,
+      omega only (sized, length-append (reverse f.parameters ++ sx) fr.below,
+        length-append (reverse f.parameters) sx, length-reverse f.parameters))
+
+
+under-last : {c : Context} {ls : Labels} {ml : List ModelLabel} {below after : List Scalar}
+    {stop : ℕ} {rest : List ℕ}
+    → Under c ls ml below stop rest after → get_elem? ls (length ml) ≡ some c.results
+under-last base = refl
+under-last (exit-under _ u) = under-last u
+under-last (else-under _ u) = under-last u
+under-last (repeat-under _ _ u) = under-last u
+
+under-empty : {c : Context} {ls : Labels} {below after : List Scalar} {stop : ℕ} {rest : List ℕ}
+    → Under c ls [] below stop rest after → after ≡ push c.results []
+under-empty base = refl
+
+
+cond-some : (b : Bool) {x m : List Scalar} → cond b (some x) none ≡ some m → b ≡ true
+cond-some true _ = refl
+cond-some false h = absurd (grind (h))
+
+pub return-fits : {m : Model} {fs : List Signature} {r : ℕ} {bytes S locals : List ℕ}
+    {labels : List ModelLabel} {rt : List Scalar}
+    → Framed m fs (frame r (15 ∷ bytes) S locals labels) [] rt → r ≤ length S
+return-fits {S = S} fr =
+    let (r-is, here-is, stack-is, _, _) = frame-parts fr.is in
+    let top = rw (← here-is) at fr.top in
+    let (_, _, st, _) = next-view (under-stop fr.under) refl top in
+    let fit = rw (← stack-is) at fr.stack-fit in
+    let (b, x-is) = inv-15 st in
+    let sized = values-length _ _ (subst (λ z. Values (z ++ fr.below) S) x-is fit) in
+    omega only (r-is, sized, length-append (push fr.signature.results b) fr.below,
+      length-append (reverse fr.signature.results) b, length-reverse fr.signature.results)
+
+pub end-fits : {m : Model} {fs : List Signature} {r : ℕ} {bytes S locals : List ℕ}
+    {labels : List ModelLabel} {rt : List Scalar}
+    → Framed m fs (frame r (11 ∷ bytes) S locals labels) [] rt → labels ≡ [] → r ≤ length S
+end-fits {m = m} {fs = fs} {S = S} fr nil =
+    let (r-is, here-is, stack-is, _, lab-is) = frame-parts fr.is in
+    let top = rw (← here-is) at fr.top in
+    let (_, seg-is, _) = at-11 top in
+    let under = subst (λ z. Under (frame-context m fs fr.signature fr.code) fr.ls z fr.below fr.stop
+        fr.rest fr.after) (sym lab-is ∙ nil) fr.under in
+    let fit = rw (← stack-is) at fr.stack-fit in
+    let sized = values-length _ _
+      (subst (λ z. Values (z ++ fr.below) S) (seg-is ∙ under-empty under) fit) in
+    omega only (r-is, sized, length-append (push fr.signature.results []) fr.below,
+      length-append (reverse fr.signature.results) [], length-reverse fr.signature.results)
+
+pub br-fits : {m : Model} {fs : List Signature} {r : ℕ} {bytes tail S locals : List ℕ}
+    {labels : List ModelLabel} {rt : List Scalar}
+    → Framed m fs (frame r (12 ∷ bytes) S locals labels) [] rt
+    → Unsigned 5 bytes (length labels) tail → r ≤ length S
+br-fits {S = S} fr u =
+    let (r-is, here-is, stack-is, _, lab-is) = frame-parts fr.is in
+    let top = rw (← here-is) at fr.top in
+    let (_, ty, before, _, x-is, u', g) = at-12 (under-stop fr.under) top in
+    let g' = subst (λ z. get_elem? fr.ls z ≡ some ty) (unsigned-value u' u ∙ ap length lab-is) g in
+    let ty-is = some-injective _ _ (sym g' ∙ under-last fr.under) in
+    let fit = rw (← stack-is) at fr.stack-fit in
+    let sized = values-length _ _ (subst (λ z. Values (z ++ fr.below) S) x-is fit) in
+    omega only (r-is, sized, ap length ty-is, length-append (push ty before) fr.below,
+      length-append (reverse ty) before, length-reverse ty)
+
+pub br-if-fits : {m : Model} {fs : List Signature} {r : ℕ} {bytes tail S locals : List ℕ}
+    {labels : List ModelLabel} {rt : List Scalar}
+    → Framed m fs (frame r (13 ∷ bytes) S locals labels) [] rt
+    → Unsigned 5 bytes (length labels) tail → suc r ≤ length S
+br-if-fits {S = S} fr u =
+    let (r-is, here-is, stack-is, _, lab-is) = frame-parts fr.is in
+    let top = rw (← here-is) at fr.top in
+    let (_, mid, _, u', f, _) = at-13 (under-stop fr.under) top in
+    let g = subst (λ z. get_elem? fr.ls z ≡ some fr.signature.results)
+      (sym (unsigned-value u' u ∙ ap length lab-is)) (under-last fr.under) in
+    let f' = subst (λ o. fallthrough o fr.seg ≡ some mid) g f in
+    let (s, seg-is) = fallthrough-top {o = some fr.signature.results} f' in
+    let f'' = subst (λ z. fallthrough (some fr.signature.results) z ≡ some mid) seg-is f' in
+    let pre = starts-prefix (reverse fr.signature.results) s (cond-some _ f'') in
+    let fits : length (reverse fr.signature.results) ≤ length s =
+      omega only (ap length pre, length-append (reverse fr.signature.results)
+        (drop (length (reverse fr.signature.results)) s)) in
+    let fit = rw (← stack-is) at fr.stack-fit in
+    let sized = values-length ((i32 ∷ s) ++ fr.below) S
+      (subst (λ z. Values (z ++ fr.below) S) seg-is fit) in
+    omega only (r-is, sized, fits, length-append (i32 ∷ s) fr.below,
+      length-reverse fr.signature.results)
+
+expr-empty : {c : Context} {ls : Labels} {stop : ℕ} {x y : List Scalar} {r : List ℕ}
+    → Expression c ls stop [] x y r → ⊥
+expr-empty (next st _) = elim st [ ]
+
+pub framed-empty : {m : Model} {fs : List Signature} {r : ℕ} {S locals : List ℕ}
+    {labels : List ModelLabel} {rt : List Scalar}
+    → Framed m fs (frame r [] S locals labels) [] rt → ⊥
+framed-empty fr =
+    let (_, here-is, _, _, _) = frame-parts fr.is in
+    expr-empty (rw (← here-is) at fr.top)
+
+under-else : {c : Context} {ls : Labels} {ml : List ModelLabel} {below after : List Scalar}
+    {stop : ℕ} {rest : List ℕ}
+    → Under c ls ml below stop rest after → stop ≡ 5
+    → (a : ℕ) × (t : List ℕ) × (h : ℕ) × (more : List ModelLabel) × (ml ≡ exit a t h ∷ more)
+under-else base s = absurd (grind (s))
+under-else (exit-under _ _) s = absurd (grind (s))
+under-else (else-under _ _) _ = (_, _, _, _, refl)
+under-else (repeat-under _ _ _) s = absurd (grind (s))
+
+pub else-head : {m : Model} {fs : List Signature} {r : ℕ} {bytes S locals : List ℕ}
+    {labels : List ModelLabel} {rt : List Scalar}
+    → Framed m fs (frame r (5 ∷ bytes) S locals labels) [] rt
+    → (a : ℕ) × (t : List ℕ) × (h : ℕ) × (outer : List ModelLabel) × (labels ≡ exit a t h ∷ outer)
+else-head fr =
+    let (_, here-is, _, _, lab-is) = frame-parts fr.is in
+    let (s-is, _, _) = at-5 (rw (← here-is) at fr.top) in
+    let (a, t, h, outer, ml-is) = under-else fr.under s-is in
+    (a, t, h, outer, lab-is ∙ ml-is)
+
+abbrev pub label-height : ModelLabel → ℕ
+label-height (exit _ _ h) = h
+label-height (repeat _ h) = h
+
+abbrev pub label-arity : ModelLabel → ℕ
+label-arity (exit a _ _) = a
+label-arity (repeat _ _) = 0
+
+under-label : {c : Context} {ls : Labels} {ml : List ModelLabel} {below after : List Scalar}
+    {stop : ℕ} {rest : List ℕ}
+    → Under c ls ml below stop rest after → (d : ℕ) {l : ModelLabel} → get_elem? ml d ≡ some l
+    → (ty : List Scalar) × (get_elem? ls d ≡ some ty) × (label-height l ≤ length below)
+      × (label-arity l ≡ length ty)
+under-label base _ g = absurd (grind (g))
+under-label (exit-under {rt = rt} {seg = seg} {below = below} _ _) zero g =
+    let l-is = some-injective _ _ g in
+    (rt, refl, subst (λ z. label-height z ≤ length (seg ++ below)) l-is omega,
+      subst (λ z. label-arity z ≡ length rt) l-is refl)
+under-label (exit-under {seg = seg} {below = below} _ u) (suc d) g =
+    let (ty, gl, h, a) = under-label u d g in
+    (ty, gl, omega only (h, length-append seg below), a)
+under-label (else-under {rt = rt} {seg = seg} {below = below} _ _) zero g =
+    let l-is = some-injective _ _ g in
+    (rt, refl, subst (λ z. label-height z ≤ length (seg ++ below)) l-is omega,
+      subst (λ z. label-arity z ≡ length rt) l-is refl)
+under-label (else-under {seg = seg} {below = below} _ u) (suc d) g =
+    let (ty, gl, h, a) = under-label u d g in
+    (ty, gl, omega only (h, length-append seg below), a)
+under-label (repeat-under {seg = seg} {below = below} _ _ _) zero g =
+    let l-is = some-injective _ _ g in
+    ([], refl, subst (λ z. label-height z ≤ length (seg ++ below)) l-is omega,
+      subst (λ z. label-arity z ≡ 0) l-is refl)
+under-label (repeat-under {seg = seg} {below = below} _ _ u) (suc d) g =
+    let (ty, gl, h, a) = under-label u d g in
+    (ty, gl, omega only (h, length-append seg below), a)
+
+under-depth : {c : Context} {ls : Labels} {ml : List ModelLabel} {below after : List Scalar}
+    {stop : ℕ} {rest : List ℕ}
+    → Under c ls ml below stop rest after → (d : ℕ) {ty : List Scalar} → get_elem? ls d ≡ some ty
+    → d ≤ length ml
+under-depth base zero _ = omega
+under-depth base (suc _) g = absurd (grind (g))
+under-depth (exit-under _ _) zero _ = omega
+under-depth (exit-under _ u) (suc d) g = omega only (under-depth u d g)
+under-depth (else-under _ _) zero _ = omega
+under-depth (else-under _ u) (suc d) g = omega only (under-depth u d g)
+under-depth (repeat-under _ _ _) zero _ = omega
+under-depth (repeat-under _ _ u) (suc d) g = omega only (under-depth u d g)
+
+fall-some : {o : Option (List Scalar)} {x m : List Scalar}
+    → fallthrough o x ≡ some m → (ty : List Scalar) × (o ≡ some ty)
+fall-some {o = none} h = absurd (grind (h))
+fall-some {o = some ty} _ = (ty, refl)
+
+pub br-ready : {m : Model} {fs : List Signature} {r d : ℕ} {bytes tail S locals : List ℕ}
+    {labels : List ModelLabel} {rt : List Scalar}
+    → Framed m fs (frame r (12 ∷ bytes) S locals labels) [] rt → Unsigned 5 bytes d tail
+    → (d ≤ length labels)
+      × ((l : ModelLabel) → get_elem? labels d ≡ some l
+          → (label-height l ≤ length S) × (label-arity l ≡ 1 → suc (label-height l) ≤ length S))
+br-ready {d = d} {S = S} fr u =
+    let (_, here-is, stack-is, _, lab-is) = frame-parts fr.is in
+    let top = rw (← here-is) at fr.top in
+    let (_, ty, before, _, x-is, u', g) = at-12 (under-stop fr.under) top in
+    let g' = subst (λ z. get_elem? fr.ls z ≡ some ty) (unsigned-value u' u) g in
+    let fit = rw (← stack-is) at fr.stack-fit in
+    let sized = values-length (push ty before ++ fr.below) S
+      (subst (λ z. Values (z ++ fr.below) S) x-is fit) in
+    let total : length ty + length fr.below ≤ length S =
+      omega only (sized, length-append (push ty before) fr.below,
+        length-append (reverse ty) before, length-reverse ty) in
+    (omega only (under-depth fr.under d g', ap length lab-is),
+      λ l gl.
+        let gl' = subst (λ z. get_elem? z d ≡ some l) lab-is gl in
+        let (ty', gt, hl, al) = under-label fr.under d gl' in
+        let same = some-injective _ _ (sym g' ∙ gt) in
+        (omega only (hl, total), λ one. omega only (hl, al, one, ap length same, total)))
+
+pub br-if-ready : {m : Model} {fs : List Signature} {r d : ℕ} {bytes tail S locals : List ℕ}
+    {labels : List ModelLabel} {rt : List Scalar}
+    → Framed m fs (frame r (13 ∷ bytes) S locals labels) [] rt → Unsigned 5 bytes d tail
+    → (d ≤ length labels)
+      × ((l : ModelLabel) → get_elem? labels d ≡ some l
+          → (suc (label-height l) ≤ length S)
+            × (label-arity l ≡ 1 → suc (suc (label-height l)) ≤ length S))
+br-if-ready {d = d} {S = S} fr u =
+    let (_, here-is, stack-is, _, lab-is) = frame-parts fr.is in
+    let top = rw (← here-is) at fr.top in
+    let (_, mid, _, u', f, _) = at-13 (under-stop fr.under) top in
+    let (ty, g) = fall-some f in
+    let g' = subst (λ z. get_elem? fr.ls z ≡ some ty) (unsigned-value u' u) g in
+    let f' = subst (λ o. fallthrough o fr.seg ≡ some mid) g f in
+    let (s, seg-is) = fallthrough-top {o = some ty} f' in
+    let f'' = subst (λ z. fallthrough (some ty) z ≡ some mid) seg-is f' in
+    let pre = starts-prefix (reverse ty) s (cond-some _ f'') in
+    let fits : length ty ≤ length s =
+      omega only (ap length pre, length-append (reverse ty) (drop (length (reverse ty)) s),
+        length-reverse ty) in
+    let fit = rw (← stack-is) at fr.stack-fit in
+    let sized = values-length ((i32 ∷ s) ++ fr.below) S
+      (subst (λ z. Values (z ++ fr.below) S) seg-is fit) in
+    let total : suc (length s + length fr.below) ≡ length S =
+      omega only (sized, length-append (i32 ∷ s) fr.below) in
+    (omega only (under-depth fr.under d g', ap length lab-is),
+      λ l gl.
+        let gl' = subst (λ z. get_elem? z d ≡ some l) lab-is gl in
+        let (ty', gt, hl, al) = under-label fr.under d gl' in
+        let same = some-injective _ _ (sym g' ∙ gt) in
+        (omega only (hl, total), λ one. omega only (hl, al, one, ap length same, total, fits)))

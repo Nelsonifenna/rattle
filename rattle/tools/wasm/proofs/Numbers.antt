@@ -458,6 +458,28 @@ pub byte-lt : (b : Bool) (x : ℕ) → x < 256 → x + cond b 0 (2 ^ 32 - 256) <
 byte-lt true x low = omega only (low)
 byte-lt false x low = omega only (low)
 
+pub unary32-pick : {op : Op} → (op ≡ I32Eqz) ⊎ (op ≡ I32Clz) ⊎ (op ≡ I32Ctz) ⊎ (op ≡ I32Extend8S)
+    → (byte : ℕ) × (f : ℕ → ℕ) × UnaryOp byte i32 i32 f × (opcode op ≡ byte) × (ltb byte 256 ≡ true)
+unary32-pick (inl e) = (69, _, eqz32, rw e refl, refl)
+unary32-pick (inr (inl e)) = (103, _, clz32, rw e refl, refl)
+unary32-pick (inr (inr (inl e))) = (104, _, ctz32, rw e refl, refl)
+unary32-pick (inr (inr (inr e))) = (192, _, extend8, rw e refl, refl)
+
+pub extend-pick : {op : Op} → (op ≡ I64ExtendI32S) ⊎ (op ≡ I64ExtendI32U)
+    → (byte : ℕ) × (f : ℕ → ℕ) × UnaryOp byte i32 i64 f × (opcode op ≡ byte) × (ltb byte 256 ≡ true)
+extend-pick (inl e) = (172, _, extend-s, rw e refl, refl)
+extend-pick (inr e) = (173, _, extend-u, rw e refl, refl)
+
+pub narrow-pick : {op : Op} → (op ≡ I64Eqz) ⊎ (op ≡ I32WrapI64)
+    → (byte : ℕ) × (f : ℕ → ℕ) × UnaryOp byte i64 i32 f × (opcode op ≡ byte) × (ltb byte 256 ≡ true)
+narrow-pick (inl e) = (80, _, eqz64, rw e refl, refl)
+narrow-pick (inr e) = (167, _, wrap, rw e refl, refl)
+
+pub wide-pick : {op : Op} → (op ≡ I64Clz) ⊎ (op ≡ I64Ctz)
+    → (byte : ℕ) × (f : ℕ → ℕ) × UnaryOp byte i64 i64 f × (opcode op ≡ byte) × (ltb byte 256 ≡ true)
+wide-pick (inl e) = (121, _, clz64, rw e refl, refl)
+wide-pick (inr e) = (122, _, ctz64, rw e refl, refl)
+
 pub unary-from32 : {op : Op} {n result : ℕ} → Unary op n result → n < 2 ^ 32
     → (op ≡ I32Eqz) ⊎ (op ≡ I32Clz) ⊎ (op ≡ I32Ctz) ⊎ (op ≡ I32Extend8S)
     → (byte : ℕ) × (f : ℕ → ℕ) × UnaryOp byte i32 i32 f × (opcode op ≡ byte) × (ltb byte 256 ≡

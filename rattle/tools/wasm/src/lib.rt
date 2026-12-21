@@ -334,7 +334,9 @@ impl<'a> Module<'a> {
             elim result [
               | Some found ↦ (t : ℕ) × (get_elem? self.now.functions index ≡ Some t)
                   × (get_elem? self.now.types t ≡ Some found.now)
-              | None ↦ ⊤
+              | None ↦ (get_elem? self.now.functions index ≡ None)
+                  ⊎ ((t : ℕ) × (get_elem? self.now.functions index ≡ Some t)
+                    × (get_elem? self.now.types t ≡ None))
             ]
         }
     {
@@ -346,7 +348,7 @@ impl<'a> Module<'a> {
             elim result [
               | Some found ↦ (body : types.Body) × (get_elem? self.now.bodies index ≡ Some body)
                   × (found.now ≡ body.locals)
-              | None ↦ ⊤
+              | None ↦ get_elem? self.now.bodies index ≡ None
             ]
         }
     {
