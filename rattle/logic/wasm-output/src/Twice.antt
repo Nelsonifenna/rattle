@@ -1,0 +1,272 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- An export that calls another function of the module twice.
+
+from Prim.Native.Nat use suc, zero, ℕ
+from RattleDenotation.Context use Context as Running
+from RattleDenotation.Denotation use run_function
+from RattleDenotation.Program use Program
+from RattleLanguage.Syntax use
+    Function, FunctionId, add, assign, binary as compute, call as invoke, constant, copy,
+    function as named, i32 as int32, int, return, skip, strict, ◌⨾◌
+from RattleLanguage.Target use Target as Platform
+from RattleLanguage.Value use Value
+from RattleMemory.Memory use Memory
+from RattleWasm.Binary use byte, positive
+from RattleWasm.Execution use Locals, copies, declared, group, none-left, zeros
+from RattleWasm.Machine use Callee, Invocation, Store, callee, here, invocation
+from RattleWasm.Module use
+    Decodes, FunctionType, Module, Valid, code-entry, context, decodes, done, function,
+    function-export, function-type, index, item, resolved-none, resolved-one, section, typed-none,
+    typed-one, value-type, vector
+from RattleWasm.Numeric use Scalar, add64, extend-s, ne64, wrap
+from RattleWasm.Typing use
+    Body, Context, Expression, Signature, binary-op, call as call-typed, const, end, get, i32, i64,
+    if-then, leave, next as then, set, tee, trap, unary-op
+from RattleWasmOutput.Linking use Table, links
+from RattleWasmOutput.Operators use added-signed
+from RattleWasmOutput.Rules use
+    Agree, Emits, calls, checks, copied, counted, function-lands, none-pushed, one-pushed, returns,
+    signed
+from RattleWasmOutput.Runs use Ends
+from RattleWasmOutput.Words use word
+from native.Decide use ℕ_discrete
+from native.List use get_elem?
+from std.Bool use Bool, false, true
+from std.List use List, List-discrete, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+abbrev unary : Signature
+unary = record { parameters = [ i32 ]; results = [ i32 ] }
+
+abbrev outer-locals : List Scalar
+outer-locals = copies 6 i32 (copies 1 i64 [])
+
+abbrev inner-locals : List Scalar
+inner-locals = copies 5 i32 (copies 1 i64 [])
+
+abbrev outer-code : List ℕ
+outer-code = [ 32, 0, 16, 1, 33, 2, 32, 2, 16, 1, 33, 1, 32, 1, 15, 0, 11 ]
+
+abbrev inner-code : List ℕ
+inner-code = [ 32, 0, 172, 65, 1, 172, 124, 34, 6, 167, 172, 32, 6, 82, 4, 64, 0, 11, 32, 6, 167,
+    33, 1, 32, 1, 15, 0, 11 ]
+
+abbrev name : List ℕ
+name = [ 116, 119, 105, 99, 101 ]
+
+abbrev pub twice-module : Module
+twice-module = record {
+  types = [ unary, unary ];
+  functions = [ 0, 1 ];
+  memory = none;
+  globals = [];
+  exports = [ record { name = name; target = function 0 } ];
+  codes = [
+    record { locals = outer-locals; code = outer-code },
+    record { locals = inner-locals; code = inner-code },
+  ];
+  segments = [];
+}
+
+abbrev sections : List ℕ
+sections =
+    [ 1, 11, 2, 96, 1, 127, 1, 127, 96, 1, 127, 1, 127, 3, 3, 2, 0, 1, 7, 9, 1, 5, 116, 119, 105,
+      99, 101, 0, 0, 10, 58, 2, 22, 2, 6, 127, 1, 126 ]
+    ++ outer-code
+    ++ (33 ∷ 2 ∷ 5 ∷ 127 ∷ 1 ∷ 126 ∷ inner-code)
+
+abbrev pub twice-export : List ℕ
+twice-export = [ 0, 97, 115, 109, 1, 0, 0, 0 ] ++ sections
+
+unary-type : {rest : List ℕ} → FunctionType (96 ∷ 1 ∷ 127 ∷ 1 ∷ 127 ∷ rest) unary rest
+unary-type =
+    function-type (vector (byte omega) (item (value-type {ty = i32}) done))
+      (vector (byte omega) (item (value-type {ty = i32}) done))
+
+declared-outer : {rest : List ℕ} → Locals (2 ∷ 6 ∷ 127 ∷ 1 ∷ 126 ∷ rest) outer-locals rest
+declared-outer =
+    declared (byte omega) (group {ty = i32} (byte omega) (group {ty = i64} (byte omega) none-left))
+
+declared-inner : {rest : List ℕ} → Locals (2 ∷ 5 ∷ 127 ∷ 1 ∷ 126 ∷ rest) inner-locals rest
+declared-inner =
+    declared (byte omega) (group {ty = i32} (byte omega) (group {ty = i64} (byte omega) none-left))
+
+pub twice-decodes : Decodes twice-export twice-module
+twice-decodes =
+    decodes {s1 = sections}
+      (section (byte omega) omega (vector (byte omega) (item unary-type (item unary-type done))))
+      (section (byte omega) omega
+        (vector (byte omega) (item (index (byte omega)) (item (index (byte omega)) done))))
+      (section (byte omega) omega
+        (vector (byte omega) (item (function-export (byte omega) omega refl (byte omega)) done)))
+      (section (byte omega) omega (
+        vector (byte omega) (
+          item (code-entry (byte omega) omega declared-outer)
+            (item (code-entry (byte omega) omega declared-inner) done))))
+
+abbrev outside : Context
+outside = context [ unary, unary ] unary outer-locals
+
+abbrev inside : Context
+inside = context [ unary, unary ] unary inner-locals
+
+outer-body : Body outside outer-code
+outer-body = then (get (byte omega) refl) (
+    then (call-typed {s = []} (byte omega) refl) (
+      then (set (byte omega) refl) (
+        then (get (byte omega) refl) (
+          then (call-typed {s = []} (byte omega) refl) (
+            then (set (byte omega) refl)
+              (then (get (byte omega) refl) (then {middle = [ i32 ]} leave (then trap end))))))))
+
+overflow : {rest : List ℕ} → Expression inside [ [], [ i32 ] ] 11 (0 ∷ 11 ∷ rest) [] [] rest
+overflow = then trap end
+
+inner-body : Body inside inner-code
+inner-body = then (get (byte omega) refl) (
+    then (unary-op extend-s) (
+      then (const (positive omega omega λ last. absurd omega)) (
+        then (unary-op extend-s) (
+          then (binary-op add64) (
+            then (tee (byte omega) refl) (
+              then (unary-op wrap) (
+                then (unary-op extend-s) (
+                  then (get (byte omega) refl) (
+                    then (binary-op ne64) (
+                      if-then overflow (
+                        then (get (byte omega) refl) (
+                          then (unary-op wrap) (
+                            then (set (byte omega) refl) (
+                              then (get (byte omega) refl)
+                                (then {middle = [ i32 ]} leave (then trap end))))))))))))))))
+
+pub twice-valid : Valid twice-module
+twice-valid = record {
+  functions = [ unary, unary ];
+  resolved = resolved-one refl (resolved-one refl resolved-none);
+  bodies = typed-one outer-body (typed-one inner-body typed-none);
+  exported = refl;
+  placed = refl;
+}
+
+abbrev empty : Store
+empty = record { globals = []; memory = [] }
+
+-- The MIR that the two bodies were emitted from: `bump(bump(x))`, and `x + 1`, faulting on
+-- overflow.
+abbrev pub bump-function : Function
+bump-function = record {
+  generics = record { parameter_count = 0; terms = [] };
+  parameters = [ int int32 ];
+  result = int int32;
+  variables = [ int int32 ];
+  body =
+      assign 1 (compute (add strict) (int int32) (copy 0) (constant (int int32) 1))
+      ⨾ return (copy 1)
+      ⨾ skip;
+}
+
+abbrev pub twice-function : FunctionId → Function
+twice-function bump = record {
+  generics = record { parameter_count = 0; terms = [] };
+  parameters = [ int int32 ];
+  result = int int32;
+  variables = [ int int32, int int32 ];
+  body =
+      invoke 2 (named bump []) [ copy 0 ]
+      ⨾ invoke 1 (named bump []) [ copy 2 ]
+      ⨾ return (copy 1)
+      ⨾ skip;
+}
+
+-- The MIR function `bump` is the module's function 1.
+abbrev Linked : FunctionId → FunctionId → ℕ → Type 0
+Linked bump id position = (id ≡ bump) × (position ≡ 1)
+
+outer-emits :
+    (bump : FunctionId) → Emits (Linked bump) 3 8 [] (twice-function bump).body outer-code []
+outer-emits bump =
+    calls (one-pushed (copied (byte omega)) none-pushed) (byte omega) (byte omega) omega
+      (refl, refl)
+      (calls (one-pushed (copied (byte omega)) none-pushed) (byte omega) (byte omega) omega
+        (refl, refl) (returns (copied (byte omega))))
+
+inner-emits : (bump : FunctionId) → Emits (Linked bump) 2 7 [] bump-function.body inner-code []
+inner-emits bump =
+    checks added-signed (copied (byte omega)) (signed (positive omega omega λ last. absurd omega))
+      (byte omega) (byte omega) overflow (byte omega) (byte omega) omega omega omega
+      (returns (copied (byte omega)))
+
+table : (program : Program) (platform : Platform) (bump : FunctionId)
+    → program.functions bump ≡ some bump-function
+    → Table program platform (Linked bump) {m = twice-module} {st = empty}
+table program platform bump has id position link = (bump-function, unary,
+    record { locals = inner-locals; code = inner-code }, [], ap program.functions link.0 ∙ has,
+    refl,
+    subst (λ x. Callee twice-module x unary (record { locals = inner-locals; code = inner-code }))
+      (sym link.1) (callee refl refl refl),
+    refl, refl, omega, inner-emits bump)
+
+held : (argument : Value) (x : ℕ)
+    → word argument ≡ some x
+    → Agree 3 (get_elem? [ argument ]) (x ∷ zeros outer-locals)
+held argument x is zero w has = let same : argument ≡ w = cc has in (x, rw (← same) is, refl, omega)
+held argument x is (suc l) w has = absurd (cc has)
+
+-- Whatever the MIR function returns for an argument, in a program that has `bump`, calling the
+-- export with the argument's word returns the result's word.
+abbrev pub Refines : List ℕ → Type 1
+Refines bytes =
+    Decodes bytes twice-module
+    × Valid twice-module
+    × ((program : Program) (platform : Platform) (context : Running) (bump : FunctionId)
+          (argument v : Value) (x steps : ℕ) (mem mem' : Memory)
+        → program.functions bump ≡ some bump-function
+        → word argument ≡ some x
+        → Ends program platform steps mem (run_function context (twice-function bump) [ argument ])
+            mem' v
+        → (n budget : ℕ) × (word v ≡ some n)
+          × Invocation twice-module name [ x ] budget empty [ n ] empty)
+
+pub refines : Refines twice-export
+refines = (twice-decodes, twice-valid,
+    λ program platform context bump argument v x steps mem mem' has is run.
+      let lands =
+        function-lands program platform context {m = twice-module} {st = empty}
+          {ls = x ∷ zeros outer-locals} (twice-function bump) [ argument ] v (Linked bump)
+          (links program platform (Linked bump) (table program platform bump has))
+          (outer-emits bump) (held argument x is) run in
+      let path = counted lands.2 in
+      (lands.0, path.0, lands.1, invocation here (callee refl refl refl) refl path.1))
+
+-- ponytail: accepts the emitter's exact layout for this one module, by comparing bytes; a checker
+-- that reads the code against the rules replaces the comparison.
+pub check : (bytes : List ℕ) → Option (Refines bytes)
+check bytes = elim (List-discrete ℕ_discrete twice-export bytes) [
+  | yes same ↦ some (subst Refines same refines)
+  | no _ ↦ none
+]
+
+abbrev accepts {ℓ} : {A : Type ℓ} → Option A → Bool
+accepts none = false
+accepts (some _) = true
+
+abbrev compiled : List ℕ
+compiled = [ 0, 97, 115, 109, 1, 0, 0, 0, 1, 11, 2, 96, 1, 127, 1, 127, 96, 1, 127, 1, 127, 3, 3, 2,
+    0, 1, 7, 9, 1, 5, 116, 119, 105, 99, 101, 0, 0, 10, 58, 2, 22, 2, 6, 127, 1, 126, 32, 0, 16, 1,
+    33, 2, 32, 2, 16, 1, 33, 1, 32, 1, 15, 0, 11, 33, 2, 5, 127, 1, 126, 32, 0, 172, 65, 1, 172,
+    124, 34, 6, 167, 172, 32, 6, 82, 4, 64, 0, 11, 32, 6, 167, 33, 1, 32, 1, 15, 0, 11 ]
+
+-- The first call goes to the export itself.
+abbrev calls-itself : List ℕ
+calls-itself = [ 0, 97, 115, 109, 1, 0, 0, 0, 1, 11, 2, 96, 1, 127, 1, 127, 96, 1, 127, 1, 127, 3,
+    3, 2, 0, 1, 7, 9, 1, 5, 116, 119, 105, 99, 101, 0, 0, 10, 58, 2, 22, 2, 6, 127, 1, 126, 32, 0,
+    16, 0, 33, 2, 32, 2, 16, 1, 33, 1, 32, 1, 15, 0, 11, 33, 2, 5, 127, 1, 126, 32, 0, 172, 65, 1,
+    172, 124, 34, 6, 167, 172, 32, 6, 82, 4, 64, 0, 11, 32, 6, 167, 33, 1, 32, 1, 15, 0, 11 ]
+
+pub verdicts : [ accepts (check compiled), accepts (check calls-itself) ] ≡ [ true, false ]
+unfolding check List-discrete ℕ_discrete
+verdicts = refl
