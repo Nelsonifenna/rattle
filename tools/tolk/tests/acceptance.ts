@@ -149,7 +149,7 @@ try {
     assert.equal(run(evaa, ['test']).traceCheck, 'matched')
     const probes = exerciseOracle(binary(single, a), binary(pair, b), work)
     for (const id of ['T02', 'T03', 'T04', 'T06', 'T08'] as const) record(id, probes[id])
-    const original = instances(single, work, binary(single, a))
+    const original = instances(single, work, binary(single, a), run)
     writeFileSync(join(single, 'tests/flow.test.tolk'), original)
     assert.equal(run(single, ['test']).traceCheck, 'matched')
     record('T05', { ids: [1, 2, 2], steps: 3 })

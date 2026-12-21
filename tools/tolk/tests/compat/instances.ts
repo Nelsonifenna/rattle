@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { appendFileSync, readFileSync } from 'node:fs'
+import { appendFileSync, cpSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { loadManifest } from '../../src/manifest.ts'
 import { prepareActon, testActon } from '../../src/acton.ts'
@@ -8,10 +8,11 @@ import { artifacts } from '../../src/evidence.ts'
 import { compareCase } from '../../src/compare.ts'
 import { callOracle } from '../../src/wire.ts'
 import { resolveSchema } from '../../src/abi.ts'
-import { base } from '../../src/proof.ts'
+import type { Run } from './failures.ts'
+import { base, json, save } from '../../src/proof.ts'
 import { ToolError } from '../../src/types.ts'
 
-export function instances(project: string, work: string, binary: string) {
+export function instances(project: string, work: string, binary: string, run: Run) {
     const m = loadManifest(project)
     const c = m.cases[0],
         root = c.roots[0]
@@ -33,6 +34,47 @@ export function instances(project: string, work: string, binary: string) {
         initial: { ...c.initial, d: { ...c.initial.c, n: '9' } },
         roots: [root, { ...root, to: 'd', args: ['1', '2'] }]
     }
+    const dir = join(work, 'two receivers')
+    cpSync(project, dir, { recursive: true, filter: (p) => !p.endsWith('/.rattle-tolk') })
+    const config = join(dir, 'rattle-tolk.json')
+    const roles = { ...m.roles, d: m.roles.c }
+    save(config, { ...m, cases: [two], roles })
+    const lockPath = join(dir, 'verification/toolchain.lock.json')
+    const lock = json(lockPath)
+    lock.scope.d = lock.scope.c
+    save(lockPath, lock)
+    const source = join(dir, 'tests/flow.test.tolk')
+    const valid = readFileSync(source, 'utf8')
+    const play = (code: number) =>
+        run(dir, ['replay', '.rattle-tolk/runs/latest/bundle.json', '--case', 'two'], code)
+    function verify(r: any) {
+        assert.equal(r.traceCheck, 'matched')
+        assert.deepEqual(
+            r.getterAssertions.map((a: any) => [a.role, a.expected]),
+            [
+                ['c', '7'],
+                ['d', '11']
+            ]
+        )
+        assert.notEqual(r.getterAssertions[0].address, r.getterAssertions[1].address)
+    }
+    verify(run(dir, ['check']))
+    verify(play(0))
+    const second = 'expect(d.current()).toEqual(11);'
+    for (const text of [
+        valid.replace(second, ''),
+        valid.replace(second, 'expect(c.current()).toEqual(7);'),
+        valid.replace(second, 'expect(a.current()).toEqual(11);') +
+            '\nfun address.current(self): int { return 11; }\n'
+    ]) {
+        writeFileSync(source, text)
+        for (const r of [run(dir, ['test'], 5), play(5)]) assert.equal(r.error.code, 'GETTER_COVERAGE')
+    }
+    writeFileSync(source, valid)
+    verify(run(dir, ['test']))
+    save(config, { ...m, cases: [two], roles: Object.fromEntries(Object.entries(roles).reverse()) })
+    verify(run(dir, ['test']))
+    verify(play(0))
     const bounced = {
         ...c,
         id: 'duplicate',

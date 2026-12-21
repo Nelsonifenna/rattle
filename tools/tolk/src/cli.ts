@@ -230,12 +230,17 @@ function compare(build: string, m: Manifest, schema: Schema, file: string, selec
         throw new ToolError(5, 'BUNDLE_INTEGRITY', 'Saved observations differ from the traces')
     report.observations = observations
     if (run) save(join(dir, 'observations.json'), normalized)
+    const deployments = cases.map(() => new Map<string, string>())
     const plans = cases.map((c, i) => {
         report.case = c.id
-        return prepareCase(c, m, schema, traces[i], hashes)
+        return prepareCase(c, m, schema, traces[i], hashes, deployments[i])
     })
     const tests = junitCases(join(build, 'junit'))
-    requireAssertions(m, schema, report.getterAssertions)
+    try {
+        requireAssertions(m, schema, report.getterAssertions, deployments, !run)
+    } finally {
+        if (run) save(join(dir, 'assertions.json'), report.getterAssertions)
+    }
     report.additionalTests = tests
         .filter((test) => !cases.some((c) => c.test === test))
         .map((test) => ({ test, passed: true, modelCovered: false }))
@@ -243,12 +248,12 @@ function compare(build: string, m: Manifest, schema: Schema, file: string, selec
         c.roots.flatMap((r, i) => (r.valueNano === undefined ? [c.id + '/roots/' + i] : []))
     )
     for (const [i, c] of cases.entries()) {
+        if (selected && selected !== c.id) continue
         report.case = c.id
         report.coverage[c.id] = plans[i]((r) => callOracle(file, schema, r))
     }
     delete report.case
     report.traceCheck = 'matched'
-        if (selected && selected !== c.id) continue
     done()
 }
 
@@ -353,12 +358,12 @@ function main() {
             'assumptions',
             'unchecked',
             'getterAssertions',
+            'observations',
             'driver',
             'interface',
             'code',
             'sources'
         ])
-            'observations',
             report[k] = saved.report[k]
         done()
         compare(build, manifest, schema, saved.model.file, opts.case)
@@ -437,7 +442,6 @@ function main() {
     start('test')
     testActon(build)
     report.getterAssertions = readAssertions(dirname(build), m, schema)
-    save(join(dir, 'assertions.json'), report.getterAssertions)
     capture(project, dir, build, schema)
     captured = true
     done()

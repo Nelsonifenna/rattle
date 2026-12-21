@@ -63,7 +63,8 @@ export function prepareCase(
     manifest: Manifest,
     schema: Schema,
     observations: Observation[],
-    hashes: Record<string, string>
+    hashes: Record<string, string>,
+    deployments?: Map<string, string>
 ) {
     const addresses = new Map<string, Address>(),
         states = new Map<string, Cell>()
@@ -136,6 +137,7 @@ export function prepareCase(
                 const initial = encode(c.storage[1], item.initial[name])
                 initialChecks.push(() => checkState(o, name, initial, o.post, 'INITIAL_MISMATCH'))
                 states.set(name, initial)
+                deployments?.set(name, info.dest.toRawString())
             }
             addresses.set(name, info.dest)
             continue
