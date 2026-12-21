@@ -7,11 +7,46 @@ use crate::{
     Reader, ValueType,
 };
 
+ghost { from RattleWasm.Numeric use Scalar };
+
 #[derive(Clone, Copy)]
 struct Label {
     result: Option<ValueType>,
     repeat: bool,
     outer: bool,
+}
+
+const NOTHING: [ValueType; 0] = [];
+const ONE_I32: [ValueType; 1] = [I32];
+const ONE_I64: [ValueType; 1] = [I64];
+const ONE_F32: [ValueType; 1] = [F32];
+const TWO_I32: [ValueType; 2] = [I32, I32];
+const TWO_I64: [ValueType; 2] = [I64, I64];
+const I32_I64: [ValueType; 2] = [I32, I64];
+const I32_F32: [ValueType; 2] = [I32, F32];
+const THREE_I32: [ValueType; 3] = [I32, I32, I32];
+
+fn one(ty: ValueType) -> &'static [ValueType] {
+    match ty {
+        I32 => &ONE_I32,
+        I64 => &ONE_I64,
+        F32 => &ONE_F32,
+    }
+}
+
+fn addressed(ty: ValueType) -> &'static [ValueType] {
+    match ty {
+        I32 => &TWO_I32,
+        I64 => &I32_I64,
+        F32 => &I32_F32,
+    }
+}
+
+fn result_types(result: Option<ValueType>) -> &'static [ValueType] {
+    match result {
+        Some(ty) => one(ty),
+        None => &NOTHING,
+    }
 }
 
 #[derive(Drop)]
@@ -28,17 +63,47 @@ fn invalid(offset: usize) -> Error {
 }
 
 impl Operands {
-    fn pop_any(&mut self, offset: usize) -> Result<Option<ValueType>, Error> {
-        if self.values.is_empty() {
-            if self.unreachable {
-                return Ok(None);
-            }
-            return Err(invalid(offset));
+    fn pop_any<level l>(&mut self, offset: usize) -> Result<Option<ValueType>, Error>
+    where
+        l >= 1,
+        logic l
+        ensures {
+            (P : List Scalar → Type 0)
+            → specs.Holds self.old.unreachable self.old.values P
+            → elim result [
+              | Ok popped ↦ (self.new.unreachable ≡ self.old.unreachable)
+                  × specs.Holds self.new.unreachable self.new.values (specs.Popped popped P)
+              | Err _ ↦ ⊤
+            ]
         }
-        self.values.pop().ok_or(invalid(offset))
+    {
+        match self.values.pop() {
+            Some(value) => Ok(value),
+            None => {
+                if self.unreachable {
+                    Ok(None)
+                } else {
+                    Err(invalid(offset))
+                }
+            }
+        }
     }
 
-    fn pop(&mut self, expected: ValueType, offset: usize) -> Result<(), Error> {
+    fn pop<level l>(&mut self, expected: ValueType, offset: usize) -> Result<(), Error>
+    where
+        l >= 1,
+        logic l
+        ensures {
+            (P : List Scalar → Type 0)
+            → specs.Holds self.old.unreachable self.old.values P
+            → elim result [
+              | Ok _ ↦ (self.new.unreachable ≡ self.old.unreachable)
+                  × specs.Holds self.new.unreachable self.new.values
+                      (λ s. P (specs.scalar expected ∷ s))
+              | Err _ ↦ ⊤
+            ]
+        }
+    {
         if let Some(actual) = self.pop_any(offset)? {
             if actual != expected {
                 return Err(invalid(offset));
@@ -47,30 +112,18 @@ impl Operands {
         Ok(())
     }
 
-    fn take(&mut self, label: Label, results: &[ValueType], offset: usize) -> Result<(), Error> {
-        if label.outer {
-            let count = results.len();
-            for i in 0..count {
-                let ty = *results.get(count - 1 - i).ok_or(invalid(offset))?;
-                self.pop(ty, offset)?;
-            }
-        } else {
-            if let Some(ty) = label.result {
-                self.pop(ty, offset)?;
-            }
+    fn pop_all(&mut self, types: &[ValueType], offset: usize) -> Result<(), Error> {
+        if let Some((last, rest)) = types.split_last() {
+            self.pop(*last, offset)?;
+            self.pop_all(rest, offset)?;
         }
         Ok(())
     }
 
-    fn give(&mut self, label: Label, results: &[ValueType]) {
-        if label.outer {
-            for i in 0..results.len() {
-                if let Some(ty) = results.get(i) {
-                    self.values.push(Some(*ty));
-                }
-            }
-        } else if label.result.is_some() {
-            self.values.push(label.result);
+    fn push_all(&mut self, types: &[ValueType]) {
+        if let Some((first, rest)) = types.split_first() {
+            self.values.push(Some(*first));
+            self.push_all(rest);
         }
     }
 
@@ -113,52 +166,157 @@ impl Checker<'_, '_> {
         )
     }
 
-    fn step(
-        &self,
-        op: Op,
-        label: Label,
-        operands: &mut Operands,
-        offset: usize,
-    ) -> Result<(), Error> {
+    fn closing(&self, label: Label) -> &[ValueType] {
+        if label.outer {
+            self.results.as_slice()
+        } else {
+            result_types(label.result)
+        }
+    }
+
+    fn branching(&self, label: Label) -> &[ValueType] {
+        if label.repeat {
+            &NOTHING
+        } else {
+            self.closing(label)
+        }
+    }
+
+    fn arity(&self, op: Op) -> Result<(&[ValueType], &[ValueType]), Error> {
+        if self.module.memory.is_none()
+            && matches!(op,
+            Op::Load { .. } | Op::Store { .. } | Op::MemorySize | Op::MemoryGrow |
+            Op::MemoryCopy | Op::MemoryFill)
+        {
+            return Err(self.error(Kind::Invalid));
+        }
         match op {
-            Op::Unreachable => operands.stop(),
-            Op::Return => {
-                let outer = Label {
-                    outer: true,
-                    ..label
-                };
-                operands.take(outer, self.results.as_slice(), offset)?;
-                operands.stop();
-            }
-            Op::Br(depth) | Op::BrIf(depth) => {
-                let target = self.target(depth)?;
-                let conditional = matches!(op, Op::BrIf(_));
-                if conditional {
-                    operands.pop(I32, offset)?;
-                }
-                if !target.repeat {
-                    operands.take(target, self.results.as_slice(), offset)?;
-                    if conditional {
-                        operands.give(target, self.results.as_slice());
-                    }
-                }
-                if !conditional {
-                    operands.stop();
-                }
-            }
             Op::Call(index) => {
                 let Some(signature) = self.module.signature(index) else {
                     return Err(self.error(Kind::Invalid));
                 };
-                for parameter in signature.parameters.iter().rev() {
-                    operands.pop(*parameter, offset)?;
+                Ok((
+                    signature.parameters.as_slice(),
+                    signature.results.as_slice(),
+                ))
+            }
+            Op::LocalGet(index) => {
+                let Some(ty) = self.locals.get(index) else {
+                    return Err(self.error(Kind::Invalid));
+                };
+                Ok((&NOTHING, one(*ty)))
+            }
+            Op::LocalSet(index) => {
+                let Some(ty) = self.locals.get(index) else {
+                    return Err(self.error(Kind::Invalid));
+                };
+                Ok((one(*ty), &NOTHING))
+            }
+            Op::LocalTee(index) => {
+                let Some(ty) = self.locals.get(index) else {
+                    return Err(self.error(Kind::Invalid));
+                };
+                Ok((one(*ty), one(*ty)))
+            }
+            Op::GlobalGet(index) => {
+                let Some(global) = self.module.globals.get(index) else {
+                    return Err(self.error(Kind::Invalid));
+                };
+                Ok((&NOTHING, one(global.ty)))
+            }
+            Op::GlobalSet(index) => {
+                let Some(global) = self.module.globals.get(index) else {
+                    return Err(self.error(Kind::Invalid));
+                };
+                if !global.mutable {
+                    return Err(self.error(Kind::Invalid));
                 }
-                for ty in &signature.results {
-                    operands.values.push(Some(*ty));
-                }
+                Ok((one(global.ty), &NOTHING))
+            }
+            Op::Load { ty, .. } => Ok((&ONE_I32, one(ty))),
+            Op::Store { ty, .. } => Ok((addressed(ty), &NOTHING)),
+            Op::MemoryCopy => Ok((&THREE_I32, &NOTHING)),
+            Op::MemoryFill => Ok((&THREE_I32, &NOTHING)),
+            Op::MemoryGrow => Ok((&ONE_I32, &ONE_I32)),
+            Op::MemorySize => Ok((&NOTHING, &ONE_I32)),
+            Op::I32Const(_) => Ok((&NOTHING, &ONE_I32)),
+            Op::I64Const(_) => Ok((&NOTHING, &ONE_I64)),
+            Op::I32Eqz => Ok((&ONE_I32, &ONE_I32)),
+            Op::I32Clz => Ok((&ONE_I32, &ONE_I32)),
+            Op::I32Ctz => Ok((&ONE_I32, &ONE_I32)),
+            Op::I32Extend8S => Ok((&ONE_I32, &ONE_I32)),
+            Op::I32Eq => Ok((&TWO_I32, &ONE_I32)),
+            Op::I32Ne => Ok((&TWO_I32, &ONE_I32)),
+            Op::I32LtS => Ok((&TWO_I32, &ONE_I32)),
+            Op::I32LtU => Ok((&TWO_I32, &ONE_I32)),
+            Op::I32GtU => Ok((&TWO_I32, &ONE_I32)),
+            Op::I32LeU => Ok((&TWO_I32, &ONE_I32)),
+            Op::I32GeU => Ok((&TWO_I32, &ONE_I32)),
+            Op::I32Add => Ok((&TWO_I32, &ONE_I32)),
+            Op::I32Sub => Ok((&TWO_I32, &ONE_I32)),
+            Op::I32Mul => Ok((&TWO_I32, &ONE_I32)),
+            Op::I32DivU => Ok((&TWO_I32, &ONE_I32)),
+            Op::I32RemU => Ok((&TWO_I32, &ONE_I32)),
+            Op::I32And => Ok((&TWO_I32, &ONE_I32)),
+            Op::I32Or => Ok((&TWO_I32, &ONE_I32)),
+            Op::I32Xor => Ok((&TWO_I32, &ONE_I32)),
+            Op::I32Shl => Ok((&TWO_I32, &ONE_I32)),
+            Op::I32ShrU => Ok((&TWO_I32, &ONE_I32)),
+            Op::I64Eq => Ok((&TWO_I64, &ONE_I32)),
+            Op::I64Ne => Ok((&TWO_I64, &ONE_I32)),
+            Op::I64LtU => Ok((&TWO_I64, &ONE_I32)),
+            Op::I64GtU => Ok((&TWO_I64, &ONE_I32)),
+            Op::I64LeU => Ok((&TWO_I64, &ONE_I32)),
+            Op::I64GeU => Ok((&TWO_I64, &ONE_I32)),
+            Op::I64Add => Ok((&TWO_I64, &ONE_I64)),
+            Op::I64Sub => Ok((&TWO_I64, &ONE_I64)),
+            Op::I64Mul => Ok((&TWO_I64, &ONE_I64)),
+            Op::I64DivU => Ok((&TWO_I64, &ONE_I64)),
+            Op::I64RemU => Ok((&TWO_I64, &ONE_I64)),
+            Op::I64And => Ok((&TWO_I64, &ONE_I64)),
+            Op::I64Or => Ok((&TWO_I64, &ONE_I64)),
+            Op::I64Xor => Ok((&TWO_I64, &ONE_I64)),
+            Op::I64Shl => Ok((&TWO_I64, &ONE_I64)),
+            Op::I64ShrU => Ok((&TWO_I64, &ONE_I64)),
+            Op::I64Clz => Ok((&ONE_I64, &ONE_I64)),
+            Op::I64Ctz => Ok((&ONE_I64, &ONE_I64)),
+            Op::I32WrapI64 => Ok((&ONE_I64, &ONE_I32)),
+            Op::I64Eqz => Ok((&ONE_I64, &ONE_I32)),
+            Op::F32ConvertI32S => Ok((&ONE_I32, &ONE_F32)),
+            Op::I32ReinterpretF32 => Ok((&ONE_F32, &ONE_I32)),
+            Op::I64ExtendI32S => Ok((&ONE_I32, &ONE_I64)),
+            Op::I64ExtendI32U => Ok((&ONE_I32, &ONE_I64)),
+            _ => Err(self.error(Kind::Invalid)),
+        }
+    }
+
+    fn step(&self, op: Op, operands: &mut Operands, offset: usize) -> Result<(), Error> {
+        match op {
+            Op::Unreachable => {
+                operands.stop();
+                Ok(())
+            }
+            Op::Return => {
+                operands.pop_all(self.results.as_slice(), offset)?;
+                operands.stop();
+                Ok(())
+            }
+            Op::Br(depth) => {
+                let types = self.branching(self.target(depth)?);
+                operands.pop_all(types, offset)?;
+                operands.stop();
+                Ok(())
+            }
+            Op::BrIf(depth) => {
+                let types = self.branching(self.target(depth)?);
+                operands.pop(I32, offset)?;
+                operands.pop_all(types, offset)?;
+                operands.push_all(types);
+                Ok(())
             }
             Op::Drop => {
                 operands.pop_any(offset)?;
+                Ok(())
             }
             Op::Select => {
                 operands.pop(I32, offset)?;
@@ -168,120 +326,15 @@ impl Checker<'_, '_> {
                     return Err(self.error(Kind::Invalid));
                 }
                 operands.values.push(left.or(right));
+                Ok(())
             }
-            Op::LocalGet(index) | Op::LocalSet(index) | Op::LocalTee(index) => {
-                let Some(ty) = self.locals.get(index) else {
-                    return Err(self.error(Kind::Invalid));
-                };
-                let ty = *ty;
-                if !matches!(op, Op::LocalGet(_)) {
-                    operands.pop(ty, offset)?;
-                }
-                if !matches!(op, Op::LocalSet(_)) {
-                    operands.values.push(Some(ty));
-                }
+            _ => {
+                let (inputs, outputs) = self.arity(op)?;
+                operands.pop_all(inputs, offset)?;
+                operands.push_all(outputs);
+                Ok(())
             }
-            Op::GlobalGet(index) | Op::GlobalSet(index) => {
-                let global = self
-                    .module
-                    .globals
-                    .get(index)
-                    .ok_or(self.error(Kind::Invalid))?;
-                if matches!(op, Op::GlobalGet(_)) {
-                    operands.values.push(Some(global.ty));
-                } else {
-                    if !global.mutable {
-                        return Err(self.error(Kind::Invalid));
-                    }
-                    operands.pop(global.ty, offset)?;
-                }
-            }
-            Op::Load { ty, .. } => {
-                operands.pop(I32, offset)?;
-                operands.values.push(Some(ty));
-            }
-            Op::Store { ty, .. } => {
-                operands.pop(ty, offset)?;
-                operands.pop(I32, offset)?;
-            }
-            Op::MemoryCopy | Op::MemoryFill => {
-                operands.pop(I32, offset)?;
-                operands.pop(I32, offset)?;
-                operands.pop(I32, offset)?;
-            }
-            Op::MemoryGrow => {
-                operands.pop(I32, offset)?;
-                operands.values.push(Some(I32));
-            }
-            Op::I32Const(_) | Op::MemorySize => operands.values.push(Some(I32)),
-            Op::I64Const(_) => operands.values.push(Some(I64)),
-            Op::I32Eqz | Op::I32Clz | Op::I32Ctz | Op::I32Extend8S => {
-                operands.pop(I32, offset)?;
-                operands.values.push(Some(I32));
-            }
-            Op::I32Eq
-            | Op::I32Ne
-            | Op::I32LtS
-            | Op::I32LtU
-            | Op::I32GtU
-            | Op::I32LeU
-            | Op::I32GeU
-            | Op::I32Add
-            | Op::I32Sub
-            | Op::I32Mul
-            | Op::I32DivU
-            | Op::I32RemU
-            | Op::I32And
-            | Op::I32Or
-            | Op::I32Xor
-            | Op::I32Shl
-            | Op::I32ShrU => {
-                operands.pop(I32, offset)?;
-                operands.pop(I32, offset)?;
-                operands.values.push(Some(I32));
-            }
-            Op::I64Eq | Op::I64Ne | Op::I64LtU | Op::I64GtU | Op::I64LeU | Op::I64GeU => {
-                operands.pop(I64, offset)?;
-                operands.pop(I64, offset)?;
-                operands.values.push(Some(I32));
-            }
-            Op::I64Add
-            | Op::I64Sub
-            | Op::I64Mul
-            | Op::I64DivU
-            | Op::I64RemU
-            | Op::I64And
-            | Op::I64Or
-            | Op::I64Xor
-            | Op::I64Shl
-            | Op::I64ShrU => {
-                operands.pop(I64, offset)?;
-                operands.pop(I64, offset)?;
-                operands.values.push(Some(I64));
-            }
-            Op::I64Clz | Op::I64Ctz => {
-                operands.pop(I64, offset)?;
-                operands.values.push(Some(I64));
-            }
-            Op::I32WrapI64 | Op::I64Eqz => {
-                operands.pop(I64, offset)?;
-                operands.values.push(Some(I32));
-            }
-            Op::F32ConvertI32S => {
-                operands.pop(I32, offset)?;
-                operands.values.push(Some(F32));
-            }
-            Op::I32ReinterpretF32 => {
-                operands.pop(F32, offset)?;
-                operands.values.push(Some(I32));
-            }
-            Op::I64ExtendI32S | Op::I64ExtendI32U => {
-                operands.pop(I32, offset)?;
-                operands.values.push(Some(I64));
-            }
-            _ => return Err(self.error(Kind::Invalid)),
         }
-        Ok(())
     }
 
     fn nested(
@@ -338,13 +391,6 @@ impl Checker<'_, '_> {
                 after: 0,
             });
             let opener = self.code.len() - 1;
-            if self.module.memory.is_none()
-                && matches!(op,
-                Op::Load { .. } | Op::Store { .. } | Op::MemorySize | Op::MemoryGrow |
-                Op::MemoryCopy | Op::MemoryFill)
-            {
-                return Err(self.error(Kind::Invalid));
-            }
             match op {
                 Op::Block(result) | Op::Loop(result) => {
                     let inner = Label {
@@ -387,13 +433,13 @@ impl Checker<'_, '_> {
                     if matches!(op, Op::Else) && !arm {
                         return Err(self.error(Kind::Malformed));
                     }
-                    operands.take(label, self.results.as_slice(), offset)?;
+                    operands.pop_all(self.closing(label), offset)?;
                     if !operands.values.is_empty() {
                         return Err(self.error(Kind::Invalid));
                     }
                     return Ok(matches!(op, Op::Else));
                 }
-                _ => self.step(op, label, &mut operands, offset)?,
+                _ => self.step(op, &mut operands, offset)?,
             }
             if self
                 .height

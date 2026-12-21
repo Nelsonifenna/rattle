@@ -4,7 +4,9 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 pub mod Bridge
+pub mod Stack
 from Rattle.wasm.crate.proofs.Bridge use decodes-of
+from Rattle.wasm.crate.proofs.Stack use empty-of-length, holds-empty, holds-last
 from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌
 pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
 from Rattle.wasm.crate.needs use
@@ -33,7 +35,7 @@ from Rattle.wasm.crate.needs use
     impl-Module-a-read_types-loop-output-init-goal, impl-Module-a-read_types-loop-output-preserved-goal,
     impl-Module-a-read_types-returns-goal, validate-body-returns-goal,
     validate-impl-Checker-expression-decode-preserved-goal,
-    validate-impl-Checker-expression-returns-in-Else-goal,
+    validate-impl-Checker-expression-returns-in-Else-goal, validate-impl-Operands-pop_any-returns-goal,
     validate-declare-loop-copy-init-goal,
     validate-declare-loop-copy-preserved-goal, validate-declare-loop-group-init-goal,
     validate-declare-loop-group-preserved-goal, validate-declare-returns-goal,
@@ -629,6 +631,25 @@ validate-impl-Checker-expression-decode-preserved known =
               (kept ∙ same, λ start before. grown start (pushed start before))
         ]
       | inr (inr way) ↦ rw (way.self-is, way.input-is) (same, pushed)
+    ]
+
+pub validate-impl-Operands-pop_any-returns {𝓁} : validate-impl-Operands-pop_any-returns-goal {𝓁}
+validate-impl-Operands-pop_any-returns known = λ P holds.
+    elim known.match-pop.branch [
+      | inl way ↦
+        let found = sym (rw way.in-Some.is at known.pop.ensures.last) in
+        rw (way.value-is, known.end-self, known.pop.ensures.rest)
+          (refl, holds-last known.args.self.old.values way.in-Some.field-0 found holds)
+      | inr way ↦
+        elim way.if-unreachable.branch [
+          | inl inner ↦
+            let empty = empty-of-length known.args.self.old.values
+              (known.pop.ensures.some way.in-None.is) in
+            rw (way.value-is, inner.value-is, known.end-self, known.pop.ensures.rest, empty,
+                inner.if-unreachable.is)
+              (refl, holds-empty {P = P} (rw (inner.if-unreachable.is, empty) at holds))
+          | inr inner ↦ rw (way.value-is, inner.value-is) tt
+        ]
     ]
 
 pub validate-body-returns {𝓁} : validate-body-returns-goal {𝓁}

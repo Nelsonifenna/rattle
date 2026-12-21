@@ -24,8 +24,8 @@ from RattleWasm.Numeric use Scalar, f32, i32, i64
 from RattleWasm.Typing use Signature as ModelSignature
 from native.List use drop, length, take
 from native.Bool use eqb, ltb
-from std.Bool use Bool, cond, true, ◌&&◌, ◌||◌
-from std.List use List, [], map, ◌++◌, ◌∷◌
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], map, reverse, ◌++◌, ◌∷◌
 from std.Logic use ◌⊎◌
 from std.Option use Option, none, some
 from std.Path use ◌≡◌
@@ -455,3 +455,75 @@ Matches runtime model =
     × (model.memory ≡ memory-of runtime.memory) × (model.globals ≡ map global-of runtime.globals)
     × (model.exports ≡ map export-of runtime.exports) × Pairwise runtime.bodies model.codes
     × (model.segments ≡ map segment-of runtime.«data»)
+
+pub data Instances : List (Option ValueType) → List Scalar → Type 0 where
+  no-instances : Instances [] []
+  known-instance : {values : List (Option ValueType)} {s : List Scalar} {ty : ValueType}
+      → Instances values s
+      → Instances (some ty ∷ values) (scalar ty ∷ s)
+  any-instance : {values : List (Option ValueType)} {s : List Scalar} {ty : Scalar}
+      → Instances values s
+      → Instances (none ∷ values) (ty ∷ s)
+
+abbrev pub Holds : Bool → List (Option ValueType) → (List Scalar → Type 0) → Type 0
+Holds unreachable values P = (s junk : List Scalar) → Instances (reverse values) s
+    → (unreachable ≡ false → junk ≡ [])
+    → P (s ++ junk)
+
+abbrev pub Popped : Option ValueType → (List Scalar → Type 0) → List Scalar → Type 0
+Popped (some ty) P s = P (scalar ty ∷ s)
+Popped none P s = (ty : Scalar) → P (ty ∷ s)
+
+abbrev pub opcode : Op → ℕ
+opcode Unreachable = 0
+opcode Else = 5
+opcode End = 11
+opcode Return = 15
+opcode Drop = 26
+opcode Select = 27
+opcode I32Eqz = 69
+opcode I32Eq = 70
+opcode I32Ne = 71
+opcode I32LtS = 72
+opcode I32LtU = 73
+opcode I32GtU = 75
+opcode I32LeU = 77
+opcode I32GeU = 79
+opcode I64Eqz = 80
+opcode I64Eq = 81
+opcode I64Ne = 82
+opcode I64LtU = 84
+opcode I64GtU = 86
+opcode I64LeU = 88
+opcode I64GeU = 90
+opcode I32Clz = 103
+opcode I32Ctz = 104
+opcode I32Add = 106
+opcode I32Sub = 107
+opcode I32Mul = 108
+opcode I32DivU = 110
+opcode I32RemU = 112
+opcode I32And = 113
+opcode I32Or = 114
+opcode I32Xor = 115
+opcode I32Shl = 116
+opcode I32ShrU = 118
+opcode I64Clz = 121
+opcode I64Ctz = 122
+opcode I64Add = 124
+opcode I64Sub = 125
+opcode I64Mul = 126
+opcode I64DivU = 128
+opcode I64RemU = 130
+opcode I64And = 131
+opcode I64Or = 132
+opcode I64Xor = 133
+opcode I64Shl = 134
+opcode I64ShrU = 136
+opcode I32WrapI64 = 167
+opcode I64ExtendI32S = 172
+opcode I64ExtendI32U = 173
+opcode F32ConvertI32S = 178
+opcode I32ReinterpretF32 = 188
+opcode I32Extend8S = 192
+opcode _ = 256

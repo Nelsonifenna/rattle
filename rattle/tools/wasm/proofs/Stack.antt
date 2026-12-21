@@ -1,0 +1,234 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+from RattleGenerated.Prelude use ThisTarget
+mod Stack ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌-◌
+from Rattle.wasm.specs use
+    opcode, plain-op, Holds, Instances, Popped, any-instance, known-instance, no-instances, scalar
+from Rattle.wasm.types use
+    Drop, Else, End, F32ConvertI32S, I32Add, I32And, I32Clz, I32Ctz, I32DivU, I32Eq, I32Eqz,
+    I32Extend8S,
+    I32GeU, I32GtU, I32LeU, I32LtS, I32LtU, I32Mul, I32Ne, I32Or, I32ReinterpretF32,
+    I32RemU, I32Shl,
+    I32ShrU, I32Sub, I32WrapI64, I32Xor, I64Add, I64And, I64Clz, I64Ctz, I64DivU, I64Eq, I64Eqz,
+    I64ExtendI32S, I64ExtendI32U, I64GeU, I64GtU, I64LeU, I64LtU, I64Mul, I64Ne, I64Or, I64RemU,
+    I64Shl,
+    I64ShrU, I64Sub, I64Xor, Op, Return, Select, Unreachable, ValueType
+from RattleWasm.Numeric use Scalar
+from native.List use get_elem?, length, take
+from native.Bool use eqb
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], reverse, reverse-cons, ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+from std.Logic use inl, inr, ◌⊎◌
+
+pub reverse-snoc : {A : Type 0} (xs : List A) (x : A) → reverse (xs ++ [ x ]) ≡ x ∷ reverse xs
+reverse-snoc [] x = reverse-cons x []
+reverse-snoc (y ∷ ys) x =
+    reverse-cons y (ys ++ [ x ]) ∙ ap (λ it. it ++ [ y ]) (reverse-snoc ys x)
+      ∙ ap (λ it. x ∷ it) (sym (reverse-cons y ys))
+
+pub split-last : {A : Type 0} (xs : List A) (x : A)
+    → get_elem? xs (length xs - 1) ≡ some x
+    → xs ≡ take (length xs - 1) xs ++ [ x ]
+split-last [] _ found = grind (found)
+split-last (y ∷ []) x found = grind (found)
+split-last (y ∷ z ∷ zs) x found =
+    let inner = split-last (z ∷ zs) x (grind (found)) in
+    grind (inner)
+
+pub holds-snoc : {unreachable : Bool} {P : List Scalar → Type 0}
+    (values : List (Option ValueType)) (last : Option ValueType)
+    → Holds unreachable (values ++ [ last ]) P
+    → Holds unreachable values (Popped last P)
+holds-snoc {P = P} values (some ty) holds s junk instances adjust =
+    holds (scalar ty ∷ s) junk (rw (reverse-snoc values (some ty)) (known-instance instances))
+      adjust
+holds-snoc {P = P} values none holds s junk instances adjust = λ ty.
+    holds (ty ∷ s) junk (rw (reverse-snoc values none) (any-instance instances)) adjust
+
+pub holds-last : {unreachable : Bool} {P : List Scalar → Type 0}
+    (values : List (Option ValueType)) (last : Option ValueType)
+    → get_elem? values (length values - 1) ≡ some last
+    → Holds unreachable values P
+    → Holds unreachable (take (length values - 1) values) (Popped last P)
+holds-last values last found holds =
+    holds-snoc (take (length values - 1) values) last
+      (rw (sym (split-last values last found)) holds)
+
+pub holds-empty : {P : List Scalar → Type 0}
+    → Holds true [] P
+    → Holds true [] (Popped none P)
+holds-empty holds [] junk no-instances _ =
+    λ ty. holds [] (ty ∷ junk) no-instances (λ bad. grind (bad))
+holds-empty _ (_ ∷ _) _ impossible _ = elim impossible [ ]
+
+pub empty-of-length : {A : Type 0} (xs : List A) → length xs ≡ 0 → xs ≡ []
+empty-of-length [] _ = refl
+empty-of-length (_ ∷ _) bad = grind (bad)
+
+pub cond-some : (b : Bool) (x y : Option Op) (op : Op) → cond b x y ≡ some op
+    → ((b ≡ true) × (x ≡ some op)) ⊎ ((b ≡ false) × (y ≡ some op))
+cond-some true _ _ _ found = inl (refl, found)
+cond-some false _ _ _ found = inr (refl, found)
+
+pub plain-byte : (byte : ℕ) (op : Op) → plain-op byte ≡ some op → byte ≡ opcode op
+plain-byte byte op found =
+    elim (cond-some (eqb byte 0) (some Unreachable) _ op found) [
+      | inl hit ↦ grind only (hit.0, hit.1)
+      | inr no-0 ↦
+    elim (cond-some (eqb byte 5) (some Else) _ op no-0.1) [
+      | inl hit ↦ grind only (hit.0, hit.1)
+      | inr no-1 ↦
+    elim (cond-some (eqb byte 11) (some End) _ op no-1.1) [
+      | inl hit ↦ grind only (hit.0, hit.1)
+      | inr no-2 ↦
+    elim (cond-some (eqb byte 15) (some Return) _ op no-2.1) [
+      | inl hit ↦ grind only (hit.0, hit.1)
+      | inr no-3 ↦
+    elim (cond-some (eqb byte 26) (some Drop) _ op no-3.1) [
+      | inl hit ↦ grind only (hit.0, hit.1)
+      | inr no-4 ↦
+    elim (cond-some (eqb byte 27) (some Select) _ op no-4.1) [
+      | inl hit ↦ grind only (hit.0, hit.1)
+      | inr no-5 ↦
+    elim (cond-some (eqb byte 69) (some I32Eqz) _ op no-5.1) [
+      | inl hit ↦ grind only (hit.0, hit.1)
+      | inr no-6 ↦
+    elim (cond-some (eqb byte 70) (some I32Eq) _ op no-6.1) [
+      | inl hit ↦ grind only (hit.0, hit.1)
+      | inr no-7 ↦
+    elim (cond-some (eqb byte 71) (some I32Ne) _ op no-7.1) [
+      | inl hit ↦ grind only (hit.0, hit.1)
+      | inr no-8 ↦
+    elim (cond-some (eqb byte 72) (some I32LtS) _ op no-8.1) [
+      | inl hit ↦ grind only (hit.0, hit.1)
+      | inr no-9 ↦
+    elim (cond-some (eqb byte 73) (some I32LtU) _ op no-9.1) [
+      | inl hit ↦ grind only (hit.0, hit.1)
+      | inr no-10 ↦
+    elim (cond-some (eqb byte 75) (some I32GtU) _ op no-10.1) [
+      | inl hit ↦ grind only (hit.0, hit.1)
+      | inr no-11 ↦
+    elim (cond-some (eqb byte 77) (some I32LeU) _ op no-11.1) [
+      | inl hit ↦ grind only (hit.0, hit.1)
+      | inr no-12 ↦
+    elim (cond-some (eqb byte 79) (some I32GeU) _ op no-12.1) [
+      | inl hit ↦ grind only (hit.0, hit.1)
+      | inr no-13 ↦
+    elim (cond-some (eqb byte 80) (some I64Eqz) _ op no-13.1) [
+      | inl hit ↦ grind only (hit.0, hit.1)
+      | inr no-14 ↦
+    elim (cond-some (eqb byte 81) (some I64Eq) _ op no-14.1) [
+      | inl hit ↦ grind only (hit.0, hit.1)
+      | inr no-15 ↦
+    elim (cond-some (eqb byte 82) (some I64Ne) _ op no-15.1) [
+      | inl hit ↦ grind only (hit.0, hit.1)
+      | inr no-16 ↦
+    elim (cond-some (eqb byte 84) (some I64LtU) _ op no-16.1) [
+      | inl hit ↦ grind only (hit.0, hit.1)
+      | inr no-17 ↦
+    elim (cond-some (eqb byte 86) (some I64GtU) _ op no-17.1) [
+      | inl hit ↦ grind only (hit.0, hit.1)
+      | inr no-18 ↦
+    elim (cond-some (eqb byte 88) (some I64LeU) _ op no-18.1) [
+      | inl hit ↦ grind only (hit.0, hit.1)
+      | inr no-19 ↦
+    elim (cond-some (eqb byte 90) (some I64GeU) _ op no-19.1) [
+      | inl hit ↦ grind only (hit.0, hit.1)
+      | inr no-20 ↦
+    elim (cond-some (eqb byte 103) (some I32Clz) _ op no-20.1) [
+      | inl hit ↦ grind only (hit.0, hit.1)
+      | inr no-21 ↦
+    elim (cond-some (eqb byte 104) (some I32Ctz) _ op no-21.1) [
+      | inl hit ↦ grind only (hit.0, hit.1)
+      | inr no-22 ↦
+    elim (cond-some (eqb byte 106) (some I32Add) _ op no-22.1) [
+      | inl hit ↦ grind only (hit.0, hit.1)
+      | inr no-23 ↦
+    elim (cond-some (eqb byte 107) (some I32Sub) _ op no-23.1) [
+      | inl hit ↦ grind only (hit.0, hit.1)
+      | inr no-24 ↦
+    elim (cond-some (eqb byte 108) (some I32Mul) _ op no-24.1) [
+      | inl hit ↦ grind only (hit.0, hit.1)
+      | inr no-25 ↦
+    elim (cond-some (eqb byte 110) (some I32DivU) _ op no-25.1) [
+      | inl hit ↦ grind only (hit.0, hit.1)
+      | inr no-26 ↦
+    elim (cond-some (eqb byte 112) (some I32RemU) _ op no-26.1) [
+      | inl hit ↦ grind only (hit.0, hit.1)
+      | inr no-27 ↦
+    elim (cond-some (eqb byte 113) (some I32And) _ op no-27.1) [
+      | inl hit ↦ grind only (hit.0, hit.1)
+      | inr no-28 ↦
+    elim (cond-some (eqb byte 114) (some I32Or) _ op no-28.1) [
+      | inl hit ↦ grind only (hit.0, hit.1)
+      | inr no-29 ↦
+    elim (cond-some (eqb byte 115) (some I32Xor) _ op no-29.1) [
+      | inl hit ↦ grind only (hit.0, hit.1)
+      | inr no-30 ↦
+    elim (cond-some (eqb byte 116) (some I32Shl) _ op no-30.1) [
+      | inl hit ↦ grind only (hit.0, hit.1)
+      | inr no-31 ↦
+    elim (cond-some (eqb byte 118) (some I32ShrU) _ op no-31.1) [
+      | inl hit ↦ grind only (hit.0, hit.1)
+      | inr no-32 ↦
+    elim (cond-some (eqb byte 121) (some I64Clz) _ op no-32.1) [
+      | inl hit ↦ grind only (hit.0, hit.1)
+      | inr no-33 ↦
+    elim (cond-some (eqb byte 122) (some I64Ctz) _ op no-33.1) [
+      | inl hit ↦ grind only (hit.0, hit.1)
+      | inr no-34 ↦
+    elim (cond-some (eqb byte 124) (some I64Add) _ op no-34.1) [
+      | inl hit ↦ grind only (hit.0, hit.1)
+      | inr no-35 ↦
+    elim (cond-some (eqb byte 125) (some I64Sub) _ op no-35.1) [
+      | inl hit ↦ grind only (hit.0, hit.1)
+      | inr no-36 ↦
+    elim (cond-some (eqb byte 126) (some I64Mul) _ op no-36.1) [
+      | inl hit ↦ grind only (hit.0, hit.1)
+      | inr no-37 ↦
+    elim (cond-some (eqb byte 128) (some I64DivU) _ op no-37.1) [
+      | inl hit ↦ grind only (hit.0, hit.1)
+      | inr no-38 ↦
+    elim (cond-some (eqb byte 130) (some I64RemU) _ op no-38.1) [
+      | inl hit ↦ grind only (hit.0, hit.1)
+      | inr no-39 ↦
+    elim (cond-some (eqb byte 131) (some I64And) _ op no-39.1) [
+      | inl hit ↦ grind only (hit.0, hit.1)
+      | inr no-40 ↦
+    elim (cond-some (eqb byte 132) (some I64Or) _ op no-40.1) [
+      | inl hit ↦ grind only (hit.0, hit.1)
+      | inr no-41 ↦
+    elim (cond-some (eqb byte 133) (some I64Xor) _ op no-41.1) [
+      | inl hit ↦ grind only (hit.0, hit.1)
+      | inr no-42 ↦
+    elim (cond-some (eqb byte 134) (some I64Shl) _ op no-42.1) [
+      | inl hit ↦ grind only (hit.0, hit.1)
+      | inr no-43 ↦
+    elim (cond-some (eqb byte 136) (some I64ShrU) _ op no-43.1) [
+      | inl hit ↦ grind only (hit.0, hit.1)
+      | inr no-44 ↦
+    elim (cond-some (eqb byte 167) (some I32WrapI64) _ op no-44.1) [
+      | inl hit ↦ grind only (hit.0, hit.1)
+      | inr no-45 ↦
+    elim (cond-some (eqb byte 172) (some I64ExtendI32S) _ op no-45.1) [
+      | inl hit ↦ grind only (hit.0, hit.1)
+      | inr no-46 ↦
+    elim (cond-some (eqb byte 173) (some I64ExtendI32U) _ op no-46.1) [
+      | inl hit ↦ grind only (hit.0, hit.1)
+      | inr no-47 ↦
+    elim (cond-some (eqb byte 178) (some F32ConvertI32S) _ op no-47.1) [
+      | inl hit ↦ grind only (hit.0, hit.1)
+      | inr no-48 ↦
+    elim (cond-some (eqb byte 188) (some I32ReinterpretF32) _ op no-48.1) [
+      | inl hit ↦ grind only (hit.0, hit.1)
+      | inr no-49 ↦
+    elim (cond-some (eqb byte 192) (some I32Extend8S) _ op no-49.1) [
+      | inl hit ↦ grind only (hit.0, hit.1)
+      | inr no-50 ↦
+    grind only (no-50.1)
+    ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ]
+    ] ] ] ] ] ] ] ] ] ] ]
