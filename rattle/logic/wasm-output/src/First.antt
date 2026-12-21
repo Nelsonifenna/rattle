@@ -3,7 +3,7 @@
 
 -- A function that takes a slice of bytes and returns the first one, or zero for an empty slice.
 
-from Prim.Native.Nat use ℕ, ◌+◌
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from RattleDenotation.Context use Context as Running
 from RattleDenotation.Denotation use run_function
 from RattleDenotation.Program use Program
@@ -14,26 +14,36 @@ from RattleLanguage.Syntax use
 from RattleLanguage.Target use Target as Platform, wasm_js
 from RattleLanguage.Value use Value
 from RattleMemory.Memory use Memory
-from RattleWasm.Binary use byte, positive, terminal64
-from RattleWasm.Execution use copies, zeros
-from RattleWasm.Machine use Callee, Store, callee
-from RattleWasm.Module use Code, Module, context-with, function, memory
-from RattleWasm.Numeric use Scalar, add32, extend-u, ne64, sub64, wrap
+from RattleWasm.Binary use Signed32, byte, continued, more, positive, terminal, terminal64
+from RattleWasm.Execution use
+    binary-step, copies, declared, get-local, group, literal, none-left, zeros
+from RattleWasm.Machine use
+    Callee, Invocation, Store, active, by-end, call, callee, frame, here as exported, if-skipped,
+    invocation, memory-size, out, pages, plain
+from RattleWasm.Module use
+    Code, Decodes, FunctionType, Module, Valid, bounded-memory, code-content, code-entry,
+    context-with, decoded, done as done-items, export-content, function, function-content,
+    function-export, function-type, global-content, global-entry, i32-constant, index, item, known,
+    memory, memory-content, memory-export, resolved-none, resolved-one, start, type-content,
+    typed-none, typed-one, uncounted, value-type, vector
+from RattleWasm.Numeric use Scalar, add32, extend-u, gtu32, lt32, ne64, shl32, sub32, sub64, wrap
 from RattleWasm.Typing use
-    Context, Expression, Labels, Signature, aligned, binary-op, const, end, get, i32, i64, if-then,
-    load as load-typed, next as then, set, tee, trap, unary-op
+    Body, Context, Expression, Labels, Signature, aligned, binary-op, call as call-typed, const,
+    end, get, i32, i64, if-else, if-then, leave, load as load-typed, memory-size as size-typed,
+    next as then, set, tee, trap, unary-op
 from RattleWasmOutput.Linking use Table, links, passed-at
 from RattleWasmOutput.Operators use Aimed, more-word, subtracted-word
 from RattleWasmOutput.Rules use
-    Backs, Emits, Lands, assigns, calls, casts, checks, computes, conds, copied, done,
-    function-lands, literally, loads, moves, no-gets, none-passed, none-pushed, one-get, one-passed,
-    one-pushed, picks, returns, sets, total, worded
+    Backs, Emits, Reaches, assigns, calls, casts, checks, computes, conds, copied, counted, done,
+    function-returns, here, join, literally, loads, moves, no-gets, none-passed, none-pushed,
+    one-get, one-passed, one-pushed, picks, returns, sets, then as step, total, worded
 from RattleWasmOutput.Runs use Ends
-from RattleWasmOutput.Words use words
+from RattleWasmOutput.Words use word, words
+from native.Decide use ℕ_discrete
 from native.List use length
-from std.Bool use true
-from std.List use List, [], ◌++◌, ◌∷◌
-from std.Option use some
+from std.Bool use Bool, false, true
+from std.List use List, List-discrete, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 abbrev binary : Signature
@@ -76,7 +86,7 @@ abbrev pub first-module : Module
 first-module = record {
   types = [ binary, binary ];
   functions = [ 0, 1, 0 ];
-  memory = some (record { minimum = 1; maximum = 257 });
+  memory = some (record { minimum = 257; maximum = 8192 });
   globals = [ record { mutable = true; scalar = i32; value = 16777216 } ];
   exports = [
     record { name = [ 102, 105, 114, 115, 116 ]; target = function 2 },
@@ -260,29 +270,263 @@ table program platform slice len st built has id position sizes link = (len-func
           (len-function slice).body len-code [])
       (sym link.2) (len-emits slice len))
 
--- Whatever the MIR function returns for a slice, in a program that has `len` and from a memory
--- whose bytes are in the store's linear memory, the body's code returns the result's word when it
--- starts with the slice's two words.
-pub first-lands :
-    (program : Program) (platform : Platform) (context : Running) (slice : Ty) (len : FunctionId)
-    (st : Store) (given v : Value) (p n steps : ℕ) (mem mem' : Memory)
-    → program.declarations.target ≡ wasm_js
-    → Aimed context
-    → program.functions len ≡ some (len-function slice)
-    → words given ≡ some [ p, n ]
-    → Backs st mem
-    → Ends program platform steps mem
-        (run_function context (first-function slice len) [ given ])
-        mem' v
-    → Lands first-module st first-code (p ∷ n ∷ zeros first-locals) v
-first-lands program platform context slice len st given v p n steps mem mem' built aimed has is
-      backs run =
-    function-lands program platform context aimed {m = first-module} {st = st} (Backs st) (Unit {0})
-      (λ _ mem good. good) {ls = p ∷ n ∷ zeros first-locals} (first-function slice len) [ given ] v
-      (Linked len)
-      (links program platform built (Linked len) (Backs st) (Unit {0}) (λ _ mem good. good)
-        (table program platform slice len st built has))
-      (first-emits slice len)
-      (passed-at (one-passed is refl refl none-passed) [ 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 ]
-        (zeros first-locals))
-      backs run
+stack-base : {rest : List ℕ} → Signed32 5 (128 ∷ 128 ∷ 128 ∷ 8 ∷ rest) 16777216 rest
+stack-base =
+    more omega omega omega
+      (more omega omega omega (more omega omega omega (positive omega omega λ last. absurd omega)))
+
+abbrev outside : Context
+outside =
+    context-with [ record { mutable = true; scalar = i32 } ] true [ binary, binary, binary ] binary
+      []
+
+refused : {rest : List ℕ} → Expression outside [ [], [ i32 ] ] 11 (0 ∷ 11 ∷ rest) [] [] rest
+refused = then trap end
+
+-- The wrapper lets a buffer through that is above the stack and inside linear memory.
+entry-reaches : (st : Store) (p n : ℕ)
+    → 16777216 ≤ p
+    → pages st.memory < 65536
+    → p ≤ pages st.memory * 65536
+    → n ≤ pages st.memory * 65536 - p
+    → Reaches first-module (active (frame 1 entry-code [] [ p, n ] []) [] st) (
+        active
+          (frame 1 first-code [] (p ∷ n ∷ zeros first-locals) [])
+          [ frame 1 [ 11 ] [] [ p, n ] [] ]
+          st)
+entry-reaches st p n above small within fits = step (plain (get-local (byte omega) refl)) (
+    step (plain (literal stack-base)) (
+      step (plain (binary-step lt32 (grind above))) (
+        step (if-skipped refused) (
+          step (plain (get-local (byte omega) refl)) (
+            step (memory-size (byte omega)) (
+              step (plain (literal (positive omega omega λ last. absurd omega))) (
+                step (plain (binary-step shl32 refl)) (
+                  step (plain (binary-step gtu32 (grind (small, within)))) (
+                    step (if-skipped refused) (
+                      step (plain (get-local (byte omega) refl)) (
+                        step (memory-size (byte omega)) (
+                          step (plain (literal (positive omega omega λ last. absurd omega))) (
+                            step (plain (binary-step shl32 refl)) (
+                              step (plain (get-local (byte omega) refl)) (
+                                step (plain (binary-step sub32 refl)) (
+                                  step (plain (binary-step gtu32 (grind (small, within, fits)))) (
+                                    step (if-skipped refused) (
+                                      step (plain (get-local (byte omega) refl)) (
+                                        step (plain (get-local (byte omega) refl)) (
+                                          step (call (byte omega) (callee refl refl refl) omega)
+                                            here))))))))))))))))))))
+
+abbrev name : List ℕ
+name = [ 102, 105, 114, 115, 116 ]
+
+abbrev sections : List ℕ
+sections =
+    [ 1, 13, 2, 96, 2, 127, 127, 1, 127, 96, 2, 127, 127, 1, 127, 3, 4, 3, 0, 1, 0, 5, 6, 1, 1, 129,
+      2, 128, 64, 6, 9, 1, 127, 1, 65, 128, 128, 128, 8, 11, 7, 18, 2, 5, 102, 105, 114, 115, 116,
+      0, 2, 6, 109, 101, 109, 111, 114, 121, 2, 0, 10, 176, 1, 3, 111, 2, 14, 127, 1, 126 ]
+    ++ first-code
+    ++ (14 ∷ 2 ∷ 10 ∷ 127 ∷ 1 ∷ 126 ∷ len-code)
+    ++ (47 ∷ 0 ∷ entry-code)
+
+abbrev pub first-export : List ℕ
+first-export = [ 0, 97, 115, 109, 1, 0, 0, 0 ] ++ sections
+
+binary-type : {rest : List ℕ} → FunctionType (96 ∷ 2 ∷ 127 ∷ 127 ∷ 1 ∷ 127 ∷ rest) binary rest
+binary-type =
+    function-type
+      (vector (byte omega) (item (value-type {ty = i32}) (item (value-type {ty = i32}) done-items)))
+      (vector (byte omega) (item (value-type {ty = i32}) done-items))
+
+pub first-decodes : Decodes first-export first-module
+first-decodes =
+    decoded {bytes = sections}
+      (known
+        (known
+          (known
+            (known
+              (known
+                (known start (byte omega) omega omega (
+                  type-content
+                    (vector (byte omega) (item binary-type (item binary-type done-items)))))
+                (byte omega) omega omega
+                (function-content (
+                  vector (byte omega) (
+                    item (index (byte omega))
+                      (item (index (byte omega)) (item (index (byte omega)) done-items))))))
+              (byte omega) omega omega
+              (memory-content (
+                bounded-memory (byte omega)
+                  (continued omega omega omega (terminal omega omega λ last. absurd omega))
+                  (continued omega omega omega (terminal omega omega λ last. absurd omega)) omega
+                  omega)))
+            (byte omega) omega omega
+            (global-content (
+              vector (byte omega) (
+                item (global-entry (value-type {ty = i32}) omega (i32-constant stack-base))
+                  done-items))))
+          (byte omega) omega omega
+          (export-content (
+            vector (byte omega) (
+              item (function-export (byte omega) omega refl (byte omega))
+                (item (memory-export (byte omega) omega refl (byte omega)) done-items)))))
+        (continued omega omega omega (terminal omega omega λ last. absurd omega)) omega omega
+        (code-content (
+          vector (byte omega) (
+            item
+              (code-entry (byte omega) omega (
+                declared (byte omega)
+                  (group {ty = i32} (byte omega) (group {ty = i64} (byte omega) none-left))))
+              (item
+                (code-entry (byte omega) omega (
+                  declared (byte omega)
+                    (group {ty = i32} (byte omega) (group {ty = i64} (byte omega) none-left))))
+                (item (code-entry (byte omega) omega (declared (byte omega) none-left))
+                  done-items))))))
+      uncounted
+
+first-body : Body inside first-code
+first-body = then (get (byte omega) refl) (
+    then (get (byte omega) refl) (
+      then (call-typed {s = []} (byte omega) refl) (
+        then (set (byte omega) refl) (
+          then (get (byte omega) refl) (
+            then (const (positive omega omega λ last. absurd omega)) (
+              then (binary-op gtu32) (
+                then (set (byte omega) refl) (
+                  then (get (byte omega) refl) (
+                    if-else {ty = none} taken-typed otherwise-typed (
+                      then (get (byte omega) refl)
+                        (then {middle = [ i32 ]} leave (then trap end))))))))))))
+
+len-body :
+    Body
+      (context-with
+        [ record { mutable = true; scalar = i32 } ]
+        true
+        [ binary, binary, binary ]
+        binary len-locals)
+      len-code
+len-body = then (get (byte omega) refl) (
+    then (set (byte omega) refl)
+      (then (get (byte omega) refl) (then {middle = [ i32 ]} leave (then trap end))))
+
+entry-body : Body outside entry-code
+entry-body = then (get (byte omega) refl) (
+    then (const stack-base) (
+      then (binary-op lt32) (
+        if-then refused (
+          then (get (byte omega) refl) (
+            then (size-typed refl (byte omega)) (
+              then (const (positive omega omega λ last. absurd omega)) (
+                then (binary-op shl32) (
+                  then (binary-op gtu32) (
+                    if-then refused (
+                      then (get (byte omega) refl) (
+                        then (size-typed refl (byte omega)) (
+                          then (const (positive omega omega λ last. absurd omega)) (
+                            then (binary-op shl32) (
+                              then (get (byte omega) refl) (
+                                then (binary-op sub32) (
+                                  then (binary-op gtu32) (
+                                    if-then refused (
+                                      then (get (byte omega) refl) (
+                                        then (get (byte omega) refl) (
+                                          then (call-typed {s = []} (byte omega) refl)
+                                            end))))))))))))))))))))
+
+pub first-valid : Valid first-module
+first-valid = record {
+  functions = [ binary, binary, binary ];
+  resolved = resolved-one refl (resolved-one refl (resolved-one refl resolved-none));
+  bodies = typed-one first-body (typed-one len-body (typed-one entry-body typed-none));
+  exported = refl;
+  placed = refl;
+}
+
+-- Whatever the MIR function returns for a slice, in a program that has `len`, calling the export
+-- with the slice's two words returns the result's word and leaves the store as it was. The host
+-- owes the three bounds that the wrapper tests, and that the bytes of the MIR's memory are in
+-- linear memory.
+-- ponytail: `Backs` is assumed; the statement that builds the MIR memory from the store's bytes,
+-- as one read-only block, is left to prove. A memory of 65536 pages is left out.
+abbrev pub Refines : List ℕ → Type 1
+Refines bytes =
+    Decodes bytes first-module
+    × Valid first-module
+    × ((program : Program) (platform : Platform) (context : Running) (slice : Ty) (len : FunctionId)
+          (st : Store) (given v : Value) (p n steps : ℕ) (mem mem' : Memory)
+        → program.declarations.target ≡ wasm_js
+        → Aimed context
+        → program.functions len ≡ some (len-function slice)
+        → words given ≡ some [ p, n ]
+        → 16777216 ≤ p
+        → pages st.memory < 65536
+        → p ≤ pages st.memory * 65536
+        → n ≤ pages st.memory * 65536 - p
+        → Backs st mem
+        → Ends program platform steps mem
+            (run_function context (first-function slice len) [ given ]) mem' v
+        → (k budget : ℕ) × (word v ≡ some k)
+          × Invocation first-module name [ p, n ] budget st [ k ] st)
+
+pub refines : Refines first-export
+refines = (first-decodes, first-valid,
+    λ program platform context slice len st given v p n steps mem mem' built aimed has is above
+        small within fits backs run.
+      let landed =
+        function-returns program platform context aimed {m = first-module} {st = st} (Backs st)
+          (Unit {0}) (λ _ mem good. good) {ls = p ∷ n ∷ zeros first-locals}
+          {cs = [ frame 1 [ 11 ] [] [ p, n ] [] ]} (first-function slice len) [ given ] v
+          (Linked len) steps
+          (links program platform built (Linked len) (Backs st) (Unit {0}) (λ _ mem good. good)
+            (table program platform slice len st built has) steps)
+          omega (first-emits slice len)
+          (passed-at (one-passed is refl refl none-passed) [ 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 ]
+            (zeros first-locals))
+          backs run in
+      let path = counted (
+        join (entry-reaches st p n above small within fits)
+          (join landed.2 (step (out by-end) here))) in
+      (landed.0, path.0, landed.1, invocation exported (callee refl refl refl) refl path.1))
+
+-- ponytail: accepts the emitter's exact layout for this one module, by comparing bytes; a checker
+-- that reads the code against the rules replaces the comparison.
+pub check : (bytes : List ℕ) → Option (Refines bytes)
+check bytes = elim (List-discrete ℕ_discrete first-export bytes) [
+  | yes same ↦ some (subst Refines same refines)
+  | no _ ↦ none
+]
+
+abbrev accepts {ℓ} : {A : Type ℓ} → Option A → Bool
+accepts none = false
+accepts (some _) = true
+
+abbrev compiled : List ℕ
+compiled = [ 0, 97, 115, 109, 1, 0, 0, 0, 1, 13, 2, 96, 2, 127, 127, 1, 127, 96, 2, 127, 127, 1,
+    127, 3, 4, 3, 0, 1, 0, 5, 6, 1, 1, 129, 2, 128, 64, 6, 9, 1, 127, 1, 65, 128, 128, 128, 8, 11,
+    7, 18, 2, 5, 102, 105, 114, 115, 116, 0, 2, 6, 109, 101, 109, 111, 114, 121, 2, 0, 10, 176, 1,
+    3, 111, 2, 14, 127, 1, 126, 32, 0, 32, 1, 16, 1, 33, 4, 32, 4, 65, 0, 75, 33, 3, 32, 3, 4, 64,
+    65, 0, 33, 5, 32, 1, 33, 9, 32, 0, 33, 7, 32, 9, 173, 32, 5, 173, 125, 34, 16, 167, 173, 32, 16,
+    82, 4, 64, 0, 11, 32, 16, 167, 33, 9, 32, 9, 173, 65, 1, 173, 125, 34, 16, 167, 173, 32, 16, 82,
+    4, 64, 0, 11, 32, 16, 167, 33, 9, 32, 7, 32, 5, 106, 33, 13, 32, 13, 45, 0, 0, 33, 6, 32, 6, 33,
+    2, 5, 65, 0, 33, 2, 11, 32, 2, 15, 0, 11, 14, 2, 10, 127, 1, 126, 32, 1, 33, 2, 32, 2, 15, 0,
+    11, 47, 0, 32, 0, 65, 128, 128, 128, 8, 73, 4, 64, 0, 11, 32, 0, 63, 0, 65, 16, 116, 75, 4, 64,
+    0, 11, 32, 1, 63, 0, 65, 16, 116, 32, 0, 107, 75, 4, 64, 0, 11, 32, 0, 32, 1, 16, 0, 11 ]
+
+-- The load reads the byte after the one that the MIR reads.
+abbrev reads-next : List ℕ
+reads-next = [ 0, 97, 115, 109, 1, 0, 0, 0, 1, 13, 2, 96, 2, 127, 127, 1, 127, 96, 2, 127, 127, 1,
+    127, 3, 4, 3, 0, 1, 0, 5, 6, 1, 1, 129, 2, 128, 64, 6, 9, 1, 127, 1, 65, 128, 128, 128, 8, 11,
+    7, 18, 2, 5, 102, 105, 114, 115, 116, 0, 2, 6, 109, 101, 109, 111, 114, 121, 2, 0, 10, 176, 1,
+    3, 111, 2, 14, 127, 1, 126, 32, 0, 32, 1, 16, 1, 33, 4, 32, 4, 65, 0, 75, 33, 3, 32, 3, 4, 64,
+    65, 0, 33, 5, 32, 1, 33, 9, 32, 0, 33, 7, 32, 9, 173, 32, 5, 173, 125, 34, 16, 167, 173, 32, 16,
+    82, 4, 64, 0, 11, 32, 16, 167, 33, 9, 32, 9, 173, 65, 1, 173, 125, 34, 16, 167, 173, 32, 16, 82,
+    4, 64, 0, 11, 32, 16, 167, 33, 9, 32, 7, 32, 5, 106, 33, 13, 32, 13, 45, 0, 1, 33, 6, 32, 6, 33,
+    2, 5, 65, 0, 33, 2, 11, 32, 2, 15, 0, 11, 14, 2, 10, 127, 1, 126, 32, 1, 33, 2, 32, 2, 15, 0,
+    11, 47, 0, 32, 0, 65, 128, 128, 128, 8, 73, 4, 64, 0, 11, 32, 0, 63, 0, 65, 16, 116, 75, 4, 64,
+    0, 11, 32, 1, 63, 0, 65, 16, 116, 32, 0, 107, 75, 4, 64, 0, 11, 32, 0, 32, 1, 16, 0, 11 ]
+
+pub verdicts : [ accepts (check compiled), accepts (check reads-next) ] ≡ [ true, false ]
+unfolding check List-discrete ℕ_discrete
+verdicts = refl
