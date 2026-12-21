@@ -242,10 +242,10 @@ fn statics(
             writable: true,
         })),
     ));
-    let used = used_len(image);
-    if used > 0 {
+    let (start, end) = used(image);
+    if start < end {
         let mut terms = TermBuf::new();
-        terms.push(&Term::FixedArray(BYTE, used as u64));
+        terms.push(&Term::FixedArray(BYTE, (end - start) as u64));
         let id = ItemId::root(IMAGE_ID);
         declarations.push((
             id,
@@ -256,7 +256,7 @@ fn statics(
                 initial: Constant::Aggregate(
                     Ty::Term(0),
                     0,
-                    Constants::from_bytes(&image[..used]),
+                    Constants::from_bytes(&image[start..end]),
                 ),
                 writable: false,
             })),
@@ -265,12 +265,16 @@ fn statics(
     Some(declarations)
 }
 
-fn used_len(image: &[u8]) -> usize {
-    let mut used = image.len();
-    while used > 0 && image[used - 1] == 0 {
-        used -= 1;
+fn used(image: &[u8]) -> (usize, usize) {
+    let mut end = image.len();
+    while end > 0 && image[end - 1] == 0 {
+        end -= 1;
     }
-    used
+    let mut start = 0;
+    while start < end && image[start] == 0 {
+        start += 1;
+    }
+    (start, end)
 }
 
 fn function_id(index: usize) -> ItemId {
@@ -308,14 +312,21 @@ fn program(
     expected: Option<u32>,
 ) -> Program {
     let mut body = BodyBuf::new();
-    let used = used_len(image);
-    if used > 0 {
+    let (start, end) = used(image);
+    if start < end {
         body.push(&Statement::Assign(2, Rvalue::StaticPointer(ItemId::root(MEMORY_ID))));
+        let further = [Projection::Further(Operand::Constant(USIZE, start as u64))];
+        let place = Place {
+            pointer: Operand::Copy(2),
+            ty: BYTE,
+            projections: List::new(&further),
+        };
+        body.push(&Statement::Assign(2, Rvalue::AddressOf(place)));
         body.push(&Statement::Assign(3, Rvalue::StaticPointer(ItemId::root(IMAGE_ID))));
         let operands = [
             Operand::Copy(2),
             Operand::Copy(3),
-            Operand::Constant(USIZE, used as u64),
+            Operand::Constant(USIZE, (end - start) as u64),
         ];
         body.push(&Statement::Bulk(4, BulkOp::CopyNonoverlapping, List::new(&operands)));
     }
