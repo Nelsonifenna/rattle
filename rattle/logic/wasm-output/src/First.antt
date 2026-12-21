@@ -1,0 +1,288 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- A function that takes a slice of bytes and returns the first one, or zero for an empty slice.
+
+from Prim.Native.Nat use ℕ, ◌+◌
+from RattleDenotation.Context use Context as Running
+from RattleDenotation.Denotation use run_function
+from RattleDenotation.Program use Program
+from RattleLanguage.Syntax use
+    Function, FunctionId, Statement, Ty, address_of, assign, binary as compute, call as invoke,
+    cast, constant, copy, deref, extract, function as named, further, gt, int, load as fetch,
+    operand, raw_pointer, return, skip, strict, sub, u32, u8, usize, ◌⨾◌
+from RattleLanguage.Target use Target as Platform, wasm_js
+from RattleLanguage.Value use Value
+from RattleMemory.Memory use Memory
+from RattleWasm.Binary use byte, positive, terminal64
+from RattleWasm.Execution use copies, zeros
+from RattleWasm.Machine use Callee, Store, callee
+from RattleWasm.Module use Code, Module, context-with, function, memory
+from RattleWasm.Numeric use Scalar, add32, extend-u, ne64, sub64, wrap
+from RattleWasm.Typing use
+    Context, Expression, Labels, Signature, aligned, binary-op, const, end, get, i32, i64, if-then,
+    load as load-typed, next as then, set, tee, trap, unary-op
+from RattleWasmOutput.Linking use Table, links, passed-at
+from RattleWasmOutput.Operators use Aimed, more-word, subtracted-word
+from RattleWasmOutput.Rules use
+    Backs, Emits, Lands, assigns, calls, casts, checks, computes, conds, copied, done,
+    function-lands, literally, loads, moves, no-gets, none-passed, none-pushed, one-get, one-passed,
+    one-pushed, picks, returns, sets, total, worded
+from RattleWasmOutput.Runs use Ends
+from RattleWasmOutput.Words use words
+from native.List use length
+from std.Bool use true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+abbrev binary : Signature
+binary = record { parameters = [ i32, i32 ]; results = [ i32 ] }
+
+abbrev pub first-locals : List Scalar
+first-locals = copies 14 i32 (copies 1 i64 [])
+
+abbrev len-locals : List Scalar
+len-locals = copies 10 i32 (copies 1 i64 [])
+
+abbrev after : List ℕ
+after = [ 32, 2, 15, 0, 11 ]
+
+abbrev otherwise : List ℕ
+otherwise = 65 ∷ 0 ∷ 33 ∷ 2 ∷ 11 ∷ after
+
+abbrev taken : List ℕ
+taken =
+    [ 65, 0, 33, 5, 32, 1, 33, 9, 32, 0, 33, 7, 32, 9, 173, 32, 5, 173, 125, 34, 16, 167, 173, 32,
+      16, 82, 4, 64, 0, 11, 32, 16, 167, 33, 9, 32, 9, 173, 65, 1, 173, 125, 34, 16, 167, 173, 32,
+      16, 82, 4, 64, 0, 11, 32, 16, 167, 33, 9, 32, 7, 32, 5, 106, 33, 13, 32, 13, 45, 0, 0, 33, 6,
+      32, 6, 33, 2 ]
+    ++ (5 ∷ otherwise)
+
+abbrev pub first-code : List ℕ
+first-code = [ 32, 0, 32, 1, 16, 1, 33, 4, 32, 4, 65, 0, 75, 33, 3, 32, 3, 4, 64 ] ++ taken
+
+abbrev len-code : List ℕ
+len-code = [ 32, 1, 33, 2, 32, 2, 15, 0, 11 ]
+
+abbrev entry-code : List ℕ
+entry-code = [ 32, 0, 65, 128, 128, 128, 8, 73, 4, 64, 0, 11, 32, 0, 63, 0, 65, 16, 116, 75, 4, 64,
+    0, 11, 32, 1, 63, 0, 65, 16, 116, 32, 0, 107, 75, 4, 64, 0, 11, 32, 0, 32, 1, 16, 0, 11 ]
+
+abbrev len-entry : Code
+len-entry = record { locals = len-locals; code = len-code }
+
+abbrev pub first-module : Module
+first-module = record {
+  types = [ binary, binary ];
+  functions = [ 0, 1, 0 ];
+  memory = some (record { minimum = 1; maximum = 257 });
+  globals = [ record { mutable = true; scalar = i32; value = 16777216 } ];
+  exports = [
+    record { name = [ 102, 105, 114, 115, 116 ]; target = function 2 },
+    record { name = [ 109, 101, 109, 111, 114, 121 ]; target = memory },
+  ];
+  codes = [ record { locals = first-locals; code = first-code }, len-entry,
+      record { locals = []; code = entry-code } ];
+  segments = [];
+}
+
+abbrev inside : Context
+inside =
+    context-with [ record { mutable = true; scalar = i32 } ] true [ binary, binary, binary ] binary
+      first-locals
+
+overflow : {ls : Labels} {rest : List ℕ} → Expression inside ([] ∷ ls) 11 (0 ∷ 11 ∷ rest) [] [] rest
+overflow = then trap end
+
+taken-typed : Expression inside [ [], [ i32 ] ] 5 taken [] [] otherwise
+taken-typed = then (const (positive omega omega λ last. absurd omega)) (
+    then (set (byte omega) refl) (
+      then (get (byte omega) refl) (
+        then (set (byte omega) refl) (
+          then (get (byte omega) refl) (
+            then (set (byte omega) refl) (
+              then (get (byte omega) refl) (
+                then (unary-op extend-u) (
+                  then (get (byte omega) refl) (
+                    then (unary-op extend-u) (
+                      then (binary-op sub64) (
+                        then (tee (byte omega) refl) (
+                          then (unary-op wrap) (
+                            then (unary-op extend-u) (
+                              then (get (byte omega) refl) (
+                                then (binary-op ne64) (
+                                  if-then overflow (
+                                    then (get (byte omega) refl) (
+                                      then (unary-op wrap) (
+                                        then (set (byte omega) refl) (
+                                          then (get (byte omega) refl) (
+                                            then (unary-op extend-u) (
+                                              then
+                                                (const (positive omega omega λ last. absurd omega))
+                                                (then (unary-op extend-u) (
+                                                  then (binary-op sub64) (
+                                                    then (tee (byte omega) refl) (
+                                                      then (unary-op wrap) (
+                                                        then (unary-op extend-u) (
+                                                          then (get (byte omega) refl) (
+                                                            then (binary-op ne64) (
+                                                            if-then overflow
+                                                            tail))))))))))))))))))))))))))))))
+  where
+    tail :
+        Expression inside
+          [ [], [ i32 ] ]
+          5
+          ([ 32, 16, 167, 33, 9, 32, 7, 32, 5, 106, 33, 13, 32, 13, 45, 0, 0, 33, 6, 32, 6, 33, 2 ]
+            ++ (5 ∷ otherwise))
+          [] [] otherwise
+    tail = then (get (byte omega) refl) (
+        then (unary-op wrap) (
+          then (set (byte omega) refl) (
+            then (get (byte omega) refl) (
+              then (get (byte omega) refl) (
+                then (binary-op add32) (
+                  then (set (byte omega) refl) (
+                    then (get (byte omega) refl) (
+                      then
+                        (load-typed refl refl omega (
+                          aligned (byte omega) omega omega
+                            (terminal64 omega omega λ last. absurd omega) omega))
+                        (then (set (byte omega) refl)
+                          (then (get (byte omega) refl) (then (set (byte omega) refl) end)))))))))))
+
+otherwise-typed : Expression inside [ [], [ i32 ] ] 11 otherwise [] [] after
+otherwise-typed =
+    then (const (positive omega omega λ last. absurd omega)) (then (set (byte omega) refl) end)
+
+-- The MIR that the two bodies were emitted from. `slice` is the type of a `&[u8]`: a pointer to
+-- the first byte, and the count.
+abbrev pub len-function : Ty → Function
+len-function slice = record {
+  generics = record { parameter_count = 0; terms = [] };
+  parameters = [ slice ];
+  result = usize;
+  variables = [ usize ];
+  body = assign 1 (extract (copy 0) 0 1) ⨾ return (copy 1) ⨾ skip;
+}
+
+abbrev pub first-function : Ty → FunctionId → Function
+first-function slice len = record {
+  generics = record { parameter_count = 0; terms = [] };
+  parameters = [ slice ];
+  result = int u32;
+  variables = [ int u32, Ty.bool, usize, usize, int u8, raw_pointer, usize, usize, usize, usize,
+      usize, raw_pointer ];
+  body =
+      invoke 3 (named len []) [ copy 0 ]
+      ⨾ assign 2 (compute gt usize (copy 3) (constant usize 0))
+      ⨾ Statement.cond (copy 2)
+          (assign 4 (operand (constant usize 0))
+            ⨾ assign 8 (extract (copy 0) 0 1)
+            ⨾ assign 6 (extract (copy 0) 0 0)
+            ⨾ assign 8 (compute (sub strict) usize (copy 8) (copy 4))
+            ⨾ assign 8 (compute (sub strict) usize (copy 8) (constant usize 1))
+            ⨾ assign 12 (address_of (further (deref (copy 6) (int u8)) (copy 4)))
+            ⨾ assign 5 (fetch (deref (copy 12) (int u8)))
+            ⨾ assign 1 (cast (int u8) (int u32) (copy 5))
+            ⨾ skip)
+          (assign 1 (operand (constant (int u32) 0)) ⨾ skip)
+      ⨾ return (copy 1)
+      ⨾ skip;
+}
+
+-- The MIR function `len` is the module's function 1, and takes a slice's two words.
+abbrev Linked : FunctionId → FunctionId → ℕ → List ℕ → Type 0
+Linked len id position sizes = (id ≡ len) × (position ≡ 1) × (sizes ≡ [ 2 ])
+
+abbrev layout : List ℕ
+layout = [ 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 ]
+
+first-emits : (slice : Ty) (len : FunctionId)
+    → Emits (Linked len) (Unit {0}) layout 17 [] (first-function slice len).body first-code []
+first-emits slice len =
+    calls
+      (one-pushed (copied refl (one-get (byte omega) (one-get (byte omega) no-gets))) none-pushed)
+      (byte omega) (byte omega) refl omega (refl, refl, refl)
+      (computes more-word (copied refl (one-get (byte omega) no-gets))
+        (worded (positive omega omega λ last. absurd omega)) (byte omega) refl omega
+        (conds (copied refl (one-get (byte omega) no-gets)) taken-typed otherwise-typed
+          (assigns (worded (positive omega omega λ last. absurd omega)) (byte omega) refl omega (
+            sets (picks omega (byte omega)) (byte omega) refl omega (
+              sets (picks omega (byte omega)) (byte omega) refl omega (
+                checks {ls' = [ [], [ i32 ] ]} subtracted-word
+                  (copied refl (one-get (byte omega) no-gets))
+                  (copied refl (one-get (byte omega) no-gets)) (byte omega) (byte omega) overflow
+                  (byte omega) (byte omega) refl omega omega omega
+                  (checks {ls' = [ [], [ i32 ] ]} subtracted-word
+                    (copied refl (one-get (byte omega) no-gets))
+                    (worded (positive omega omega λ last. absurd omega)) (byte omega) (byte omega)
+                    overflow (byte omega) (byte omega) refl omega omega omega
+                    (sets
+                      (moves (copied refl (one-get (byte omega) no-gets))
+                        (copied refl (one-get (byte omega) no-gets)))
+                      (byte omega) refl omega
+                      (loads tt (copied refl (one-get (byte omega) no-gets))
+                        (aligned (byte omega) omega omega
+                          (terminal64 omega omega λ last. absurd omega) omega)
+                        (byte omega) refl omega
+                        (sets (casts (copied refl (one-get (byte omega) no-gets))) (byte omega) refl
+                          omega done))))))))
+          (assigns (literally (positive omega omega λ last. absurd omega)) (byte omega) refl omega
+            done)
+          (returns (copied refl (one-get (byte omega) no-gets)))))
+
+len-emits : (slice : Ty) (len : FunctionId)
+    → Emits (Linked len) (Unit {0}) [ 2, 1 ] 13 [] (len-function slice).body len-code []
+len-emits slice len =
+    sets (picks omega (byte omega)) (byte omega) refl omega
+      (returns (copied refl (one-get (byte omega) no-gets)))
+
+table :
+    (program : Program) (platform : Platform) (slice : Ty) (len : FunctionId) (st : Store)
+    (built : program.declarations.target ≡ wasm_js)
+    → program.functions len ≡ some (len-function slice)
+    → Table program platform built
+        (Linked len)
+        (Backs st)
+        (Unit {0})
+        {m = first-module}
+        {st = st}
+        λ _ mem good. good
+table program platform slice len st built has id position sizes link = (len-function slice, binary,
+    len-entry, [], [ 1 ], ap program.functions link.0 ∙ has, refl,
+    subst (λ x. Callee first-module x binary len-entry) (sym link.1) (callee refl refl refl), refl,
+    omega (ap total link.2),
+    subst
+      (λ s.
+        Emits (Linked len) (Unit {0}) (s ++ [ 1 ]) (total s + length (zeros len-locals)) []
+          (len-function slice).body len-code [])
+      (sym link.2) (len-emits slice len))
+
+-- Whatever the MIR function returns for a slice, in a program that has `len` and from a memory
+-- whose bytes are in the store's linear memory, the body's code returns the result's word when it
+-- starts with the slice's two words.
+pub first-lands :
+    (program : Program) (platform : Platform) (context : Running) (slice : Ty) (len : FunctionId)
+    (st : Store) (given v : Value) (p n steps : ℕ) (mem mem' : Memory)
+    → program.declarations.target ≡ wasm_js
+    → Aimed context
+    → program.functions len ≡ some (len-function slice)
+    → words given ≡ some [ p, n ]
+    → Backs st mem
+    → Ends program platform steps mem
+        (run_function context (first-function slice len) [ given ])
+        mem' v
+    → Lands first-module st first-code (p ∷ n ∷ zeros first-locals) v
+first-lands program platform context slice len st given v p n steps mem mem' built aimed has is
+      backs run =
+    function-lands program platform context aimed {m = first-module} {st = st} (Backs st) (Unit {0})
+      (λ _ mem good. good) {ls = p ∷ n ∷ zeros first-locals} (first-function slice len) [ given ] v
+      (Linked len)
+      (links program platform built (Linked len) (Backs st) (Unit {0}) (λ _ mem good. good)
+        (table program platform slice len st built has))
+      (first-emits slice len)
+      (passed-at (one-passed is refl refl none-passed) [ 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 ]
+        (zeros first-locals))
+      backs run
