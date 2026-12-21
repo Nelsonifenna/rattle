@@ -25,7 +25,9 @@ from Rattle.wasm.crate.needs use
     impl-Module-a-export-returns-in-Function-goal, impl-Module-a-export-loop-export-preserved-goal,
     execute-impl-Module-a-instantiate-loop-global-init-goal,
     execute-impl-Module-a-instantiate-loop-global-preserved-goal,
-    execute-impl-Module-a-instantiate-returns-2-goal
+    execute-impl-Module-a-instantiate-returns-2-goal,
+    execute-impl-Instance-a-read_memory-returns-goal,
+    execute-impl-Instance-a-write_memory-returns-goal
 from Rattle.core.specs.Lemmas.Text.Pattern use text_eq-eq
 from Rattle.core.specs.Lemmas.Traits.Clone use equal_clones
 from Rattle.wasm.specs use
@@ -68,7 +70,8 @@ from RattleWasm.Machine use
     Callee, Config, Exported, Returning, active, again, again-if, arity, back, back-if, block, call,
         branch, branch-if, by-branch, by-end, by-return, choose, else-end, else-taken, end, exit,
             if-taken, loop, repeat,
-    then-taken, unwind, constant64, fault, faulted, finished, with-memory, without-memory, out,
+    then-taken, unwind, constant64, fault, faulted, finished, written, with-memory, without-memory,
+        out,
         out-if, Invocation, invocation,
         load-fault, store-fault, copy-fault, fill-fault, global-get, global-set, little, load as
             machine-load, loaded,
@@ -79,7 +82,8 @@ from RattleWasm.Machine use
 from RattleWasm.Typing use Context, Expression, Scalar, block-type, push
 from RattleWasm.Module use Code, Module as Model
 from RattleWasm.Typing use Signature as ModelSignature
-from native.List use drop_left, length-drop, length-take_of_le, take-append-drop, take_left,
+from native.List use drop_left, drop-take, length-drop, length-take_of_le, take-append-drop,
+    take_left,
     length-append, length-reverse, map-set, set, take, drop, drop-append_of_le, drop-length,
         get_elem?, length, length-map
 from std.List use List, [], reverse, reverse-append, reverse-reverse, append-nil, append_assoc, map,
@@ -309,8 +313,8 @@ execute-impl-Instance-a-invoke_with_budget-run-init known =
 
 pub execute-impl-Instance-a-invoke_with_budget-returns-in_err-frame {𝓁} :
     execute-impl-Instance-a-invoke_with_budget-returns-in_err-frame-goal {𝓁}
-execute-impl-Instance-a-invoke_with_budget-returns-in_err-frame known model matched valid
-    well-typed =
+execute-impl-Instance-a-invoke_with_budget-returns-in_err-frame known = (rw known.end-self refl,
+  λ model matched valid well-typed.
     let fsome : known.export.result ≡ some known.in_ok-function.field-0 =
       grind (known.ok_or-function.ensures.value, known.in_ok-function.is) in
     let exported = known.export.ensures.value _ fsome in
@@ -328,7 +332,7 @@ execute-impl-Instance-a-invoke_with_budget-returns-in_err-frame known model matc
       | inr (budget, body, found) ↦ (λ trap. absurd (grind (rw budget at trap)), λ _.
           let (C0, start) = start-of matched well-typed exported at-function at-type arity found in
           (C0, C0, start, halt))
-    ]
+    ])
 
 pub index-inverse : {here tail : List ℕ} {op : Op} {byte index : ℕ}
     → Decoded here op tail → index-op byte index ≡ some op
@@ -3428,6 +3432,28 @@ execute-impl-Module-a-instantiate-returns-2 known model matched valid =
           (without-memory none-memory (nil-of-length _ no-segments))
     ])
 
+pub execute-impl-Instance-a-read_memory-returns {𝓁} :
+    execute-impl-Instance-a-read_memory-returns-goal {𝓁}
+execute-impl-Instance-a-read_memory-returns known =
+    let bytes0 = known.args.self.now.bytes in
+    let a = known.args.address in
+    let n = length known.args.output.old in
+    let access : Access (length bytes0) a n true =
+      rw (known.len.ensures.value, known.len-2.ensures.value, known.address.is,
+        known.if-not-fits.is) at known.fits.ensures.value in
+    let src-is : known.deref.result.now ≡ bytes0 = known.deref.ensures.value in
+    let part-is : known.index.result.now ≡ take n (drop a bytes0) =
+      rw (src-is, known.address.is, known.len-3.ensures.value) at known.index.ensures.value
+        ∙ drop-take a (a + n) bytes0 ∙ ap (λ k. take k (drop a bytes0)) omega in
+    (access, known.end-output ∙ known.copy_from_slice.ensures.value ∙ part-is)
+
+pub execute-impl-Instance-a-write_memory-returns {𝓁} :
+    execute-impl-Instance-a-write_memory-returns-goal {𝓁}
+execute-impl-Instance-a-write_memory-returns known =
+    let stored = rw (known.if-not-store.is, known.deref_mut.ensures.before,
+      known.deref_mut.ensures.after) at known.store.ensures.value in
+    rw known.end-self (refl, refl, written stored)
+
 pub stopped-of : {model : Model} {name args : List ℕ} {budget : ℕ} {st final : MachineStore}
     (f : execute-Fault) → traps f ≡ false → (f ≡ Budget → ⊥) → Stopped model name args budget st
         final f
@@ -3435,7 +3461,8 @@ stopped-of _ quiet other = (λ t. absurd (grind (t, quiet)), λ b. absurd (other
 
 pub execute-impl-Instance-a-invoke_with_budget-returns {𝓁} :
     execute-impl-Instance-a-invoke_with_budget-returns-goal {𝓁}
-execute-impl-Instance-a-invoke_with_budget-returns known model matched valid wt =
+execute-impl-Instance-a-invoke_with_budget-returns known = (rw known.end-self refl,
+  λ model matched valid wt.
     rw known.end-self (elim known.after-try-function-2.branch [
       | inl way ↦ rw way.value-is (
           let (_, before, running) = known.run.invariant in
@@ -4574,4 +4601,4 @@ execute-impl-Instance-a-invoke_with_budget-returns known model matched valid wt 
                                         w.in_err-push-18.is)) (λ e. absurd (grind (e,
                                             w.push-8.ensures.value, w.in_err-push-18.is))))
           ])
-    ])
+    ]))

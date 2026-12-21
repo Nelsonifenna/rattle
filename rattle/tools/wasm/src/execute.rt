@@ -11,7 +11,9 @@ const MAX_FRAMES: usize = 128;
 const DEFAULT_BUDGET: usize = 1_000_000;
 
 ghost { from RattleWasm.Control use BranchReady, Taken };
-ghost { from RattleWasm.Machine use Instantiated, Invocation };
+ghost { from RattleWasm.Machine use Instantiated, Invocation, Written, blank };
+ghost { from RattleWasm.Memory use Access };
+ghost { from native.List use drop, length, take };
 ghost { from RattleWasm.Module use Valid, Module as Model };
 ghost { from std.List use map };
 ghost { from RattleWasm.Numeric use signed-f32 as signed_f32 };
@@ -328,7 +330,15 @@ impl<'a> Instance<'a> {
         self.module.memory.and_then(|_| memory::size(&self.bytes))
     }
 
-    pub fn read_memory(&self, address: u32, output: &mut [u8]) -> Result<(), Fault> {
+    pub fn read_memory(&self, address: u32, output: &mut [u8]) -> Result<(), Fault>
+        ensures {
+            elim result [
+              | Ok _ ↦ Access (length self.now.bytes) address (length output.old) true
+                  × (output.new ≡ take (length output.old) (drop address self.now.bytes))
+              | Err _ ↦ output.new ≡ output.old
+            ]
+        }
+    {
         if self.module.memory.is_none() {
             return Err(Fault::NoMemory);
         }
@@ -340,7 +350,16 @@ impl<'a> Instance<'a> {
         Ok(())
     }
 
-    pub fn write_memory(&mut self, address: u32, source: &[u8]) -> Result<(), Fault> {
+    pub fn write_memory(&mut self, address: u32, source: &[u8]) -> Result<(), Fault>
+        ensures {
+            (self.new.module ≡ self.old.module) × (self.new.globals ≡ self.old.globals)
+            × elim result [
+              | Ok _ ↦ Written (specs.store-of self.old.globals self.old.bytes) address source.now
+                  (specs.store-of self.new.globals self.new.bytes)
+              | Err _ ↦ self.new.bytes ≡ self.old.bytes
+            ]
+        }
+    {
         if self.module.memory.is_none() {
             return Err(Fault::NoMemory);
         }
@@ -350,7 +369,16 @@ impl<'a> Instance<'a> {
         Ok(())
     }
 
-    pub fn grow_memory(&mut self, delta: u32) -> Result<u32, Fault> {
+    pub fn grow_memory(&mut self, delta: u32) -> Result<u32, Fault>
+        ensures {
+            (self.new.module ≡ self.old.module) × (self.new.globals ≡ self.old.globals)
+            × elim result [
+              | Ok previous ↦ (previous ≡ length self.old.bytes / 65536)
+                  × (self.new.bytes ≡ self.old.bytes ++ blank (delta * 65536))
+              | Err _ ↦ ⊤
+            ]
+        }
+    {
         let limits = self.module.memory.ok_or(Fault::NoMemory)?;
         let mut budget = delta as usize;
         let previous = memory::grow(&mut self.bytes, limits, delta, &mut budget)?;
@@ -360,7 +388,21 @@ impl<'a> Instance<'a> {
         Ok(previous)
     }
 
-    pub fn invoke(&mut self, name: &str, arguments: &[Value]) -> Result<Option<Value>, Fault> {
+    pub fn invoke(&mut self, name: &str, arguments: &[Value]) -> Result<Option<Value>, Fault>
+        ensures {
+            (self.new.module ≡ self.old.module)
+            × ((model : Model) → specs.Matches self.old.module.now model → Valid model
+            → specs.Typed self.old.module.now →
+            elim result [
+              | Ok out ↦ Invocation model name.now (map specs.value-bits arguments.now)
+                  types.execute-DEFAULT_BUDGET (specs.store-of self.old.globals self.old.bytes)
+                  (specs.option-bits out) (specs.store-of self.new.globals self.new.bytes)
+              | Err fault ↦ specs.Stopped model name.now (map specs.value-bits arguments.now)
+                  types.execute-DEFAULT_BUDGET (specs.store-of self.old.globals self.old.bytes)
+                  (specs.store-of self.new.globals self.new.bytes) fault
+            ])
+        }
+    {
         self.invoke_with_budget(name, arguments, DEFAULT_BUDGET)
     }
 
@@ -371,7 +413,8 @@ impl<'a> Instance<'a> {
         mut budget: usize,
     ) -> Result<Option<Value>, Fault>
         ensures {
-            (model : Model) → specs.Matches self.old.module.now model → Valid model
+            (self.new.module ≡ self.old.module)
+            × ((model : Model) → specs.Matches self.old.module.now model → Valid model
             → specs.Typed self.old.module.now →
             elim result [
               | Ok out ↦ Invocation model name.now (map specs.value-bits arguments.now) budget
@@ -380,7 +423,7 @@ impl<'a> Instance<'a> {
               | Err fault ↦ specs.Stopped model name.now (map specs.value-bits arguments.now) budget
                   (specs.store-of self.old.globals self.old.bytes)
                   (specs.store-of self.new.globals self.new.bytes) fault
-            ]
+            ])
         }
     {
         let module = self.module;
