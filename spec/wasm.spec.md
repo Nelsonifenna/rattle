@@ -47,6 +47,18 @@ The [41 baseline cases](../tools/wasm/tests/results.mjs) cover the default profi
 
 A passing comparison, a proof of one lowering rule or a proof of the guest program alone leaves the release blocked
 
+## Evidence from the fork imports
+
+The [worker pool](../tools/wasm/host.mjs) runs on Node.js and in both browsers, the [WASI example](../tools/wasm/tests/wasi/) checks permitted and denied file access, arguments, environment counts, clocks and random bytes
+
+The [two AnTT models](../tools/wasm/README.md#check-the-proofs) share one constant export fixture assembled with WABT
+
+The refinement uses the donor's 32-bit `wasm_js` target with no threads or system calls
+
+The application generator carries 64-bit addresses and checks them before narrowing, its full output contains imports and memory outside the integer decoder's profile
+
+Keep the application verdict at `unchecked` until the proof covers those differences and consumes the actual output of the application generator
+
 ## Pilot on the released compiler
 
 Replayed the [alpha.1](https://github.com/ever-guild/rattle/releases/tag/1.0.0-alpha.1) experiment without network access using the [alpha.2 archive](https://github.com/ever-guild/rattle/releases/tag/1.0.0-alpha.2), its [matching source](https://github.com/ever-guild/rattle/tree/b49407d26f132d3c2dc5433d9f2c59a73d01c19c/rattle), [pinned generator and host](https://github.com/mikamika06/rattle-wasm/tree/eddf482896cb6552ec5566c951a60f856d181f8c) and Node.js 24.21.0

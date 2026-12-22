@@ -25,6 +25,10 @@ cp tools/wasm/tests/counter/main.rt "$work/external project/"
     "$work/prefix/wasm/bin/rattle-wasm" build --wasi
     "$work/wazero" run .rattle-wasm/program.wasi.wasm > actual
     cmp actual "$root/tools/wasm/tests/counter/expected.txt"
+    cp "$root"/tools/wasm/tests/wasi/{main.rt,wasi.json} .
+    "$work/prefix/wasm/bin/rattle-wasm" build --wasi
+    "$work/wazero" run .rattle-wasm/program.wasi.wasm foo bar > actual
+    printf 'args 3\nenvironment 0\npreopen false\n' | cmp - actual
     cp "$root"/tools/wasm/tests/ffi/{main.rt,ffi.json,ffi.mjs} .
     "$work/prefix/wasm/bin/rattle-wasm" build --ffi
     "$work/prefix/wasm/bin/rattle-wasm" run --ffi > actual
@@ -39,7 +43,10 @@ node --test tools/wasm/tests/{counter/test,profile.test,threads.test,ffi.test,wa
     node tests/browser.mjs
 )
 (cd antt && cargo build --locked -p antt)
-(cd tools/wasm/proofs && ../../../antt/target/debug/antt check --no-cache src)
+for project in . shared model core output; do
+    (cd "tools/wasm/proofs/$project" && "$root/antt/target/debug/antt" check --no-cache src)
+done
+node tools/wasm/proofs/check.mjs
 (cd "$work" && node "$root/tools/wasm/tests/acceptance.mjs")
 (cd "$work" && node --test "$root/tools/wasm/tests/results.test.mjs")
 jq --arg w "$(cut -d' ' -f1 candidate/SHA256SUMS.wasm)" \

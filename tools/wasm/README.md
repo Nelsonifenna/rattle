@@ -40,6 +40,8 @@ Cross-Origin-Embedder-Policy: require-corp
 
 The main worker and up to 16 child workers share one memory, a single output budget and a deadline
 
+Each idle worker can run the next job, including jobs started by another worker
+
 The engine has its own call stack limit, Chromium exhausted it at 6,000 nested calls in the [thread diagnostic](vendor/diagnostic/threads/main.rs)
 
 The browser test runs 600 nested calls and checks the corresponding output, Node.js runs all 6,000
@@ -53,7 +55,31 @@ rattle-wasm build --wasi
 wazero run .rattle-wasm/program.wasi.wasm
 ```
 
-The module imports only `fd_write` and `proc_exit`, the runtime controls output and time limits
+Counter imports only `fd_write` and `proc_exit`, the runtime controls output and time limits
+
+To request more calls, copy [main.rt](tests/wasi/main.rt) and [wasi.json](tests/wasi/wasi.json) into a new directory
+
+```bash
+rattle-wasm build --wasi
+wazero run .rattle-wasm/program.wasi.wasm foo bar
+mkdir input
+printf hello > input/note.txt
+wazero run -mount="$PWD/input:/input:ro" -env=TEST=yes .rattle-wasm/program.wasi.wasm foo bar
+```
+
+The first run reports three arguments, no environment variables and no preopened directory
+
+The second sees one variable and reads five bytes from `note.txt`
+
+Declare a call such as `wasi_fd_read` in the source and list `fd_read` in `wasi.json`
+
+The [adapter](wasi.mjs) checks the imported name and signature against the 46 Preview 1 entries and records the manifest digest and resulting imports in `build.json`
+
+The manifest selects imports, the runtime supplies permissions
+
+Keep pointer conversions checked and pass 32-bit addresses to Preview 1
+
+Use trusted programs even with a read-only mount
 
 The adapter rejects live floating point remainder calls and uses the first 12 bytes of the generator's reserved page for the write request
 
@@ -106,7 +132,13 @@ Every report retains `proof: unchecked`
 
 The [AnTT proof](proofs/src/Lib.antt) shows that the model of the address guard preserves every in-range address and traps on the same out-of-range inputs
 
-The connection to the [emitted instructions](vendor/src/operand.rs), the rest of the translation and the host semantics remain open
+The [constant export check](proofs/check.mjs) passes the same 44 bytes to two AnTT models
+
+One decodes the module and runs export `x` to completion, the other proves agreement with the corresponding MIR function under its target assumptions and rejects a change from 42 to 43
+
+WABT assembles [this fixture](proofs/constant.wat) separately from the installed generator
+
+The connection to the [emitted instructions](vendor/src/operand.rs), the full application module and the host semantics remain open
 
 Publication stays blocked under the [five release requirements](../../spec/wasm.spec.md#required-for-alpha3)
 
@@ -136,7 +168,32 @@ The [suite](tests/acceptance.mjs) checks the 26 reference outputs and declared s
 
 In the default profile a passing diagnostic can mean an expected refusal, `floats` requests fused operations, `threads` requests threading and `generics` emits 1,925 fallback traps
 
+## Check the proofs
+
+From the repository root with Cargo, Node.js and WABT on PATH
+
+```bash
+set -euo pipefail
+root=$PWD
+(cd antt && cargo build --locked -p antt)
+for project in . shared model core output; do
+    (cd "tools/wasm/proofs/$project" && "$root/antt/target/debug/antt" check --no-cache src)
+done
+node tools/wasm/proofs/check.mjs
+```
+
 ## Upstream and local changes
+
+| Source | Selected change |
+|---|---|
+| [mikamika06](https://github.com/mikamika06/rattle-wasm/blob/eddf482896cb6552ec5566c951a60f856d181f8c/host/threads.mjs) | Reuse worker slots with atomics in [Node.js and browsers](host.mjs), retain the local worker limit |
+| [Jerry Xiao](https://github.com/i098/rattle.wasm/blob/a36819b40ee1fd2b7144deb1eeb7bb449dc793e8/rattle/compiler/backend/codegen/wasm64/src/wasi.rt) | Adapt the [Preview 1 signatures](wasi.mjs) to the wasm32 import checker, leave the separate WASI threads extension out |
+| [Gordon Smith](https://github.com/GordonSmith/rattle/tree/b91791ecce2331259048e992ff10a74d8941a5b3/wasm-model) | Use the [integer decoder and machine](proofs/model/) with the [shared byte definitions](proofs/shared/) |
+| [David Sancho](https://github.com/davesnx/rattle-wasm/tree/3a544d0cdfa5ec717de353bfa255fca41a83d4da/rattle/logic/wasm-output) | Use the [Core semantics](proofs/core/) and [constant export proof](proofs/output/), keep the target definition local to the proof project |
+
+The selected imports retain their source revisions as merge parents
+
+The models use the repository [Apache license](../../LICENSE) and [notices](../../NOTICE)
 
 [The upstream revision](https://github.com/mikamika06/rattle-wasm/tree/eddf482896cb6552ec5566c951a60f856d181f8c) supplies the [MIR generator](vendor/src/), [diagnostic programs](vendor/diagnostic/), [license](vendor/LICENSE) and [notices](vendor/NOTICE)
 
