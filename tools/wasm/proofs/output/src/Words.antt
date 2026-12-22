@@ -1,0 +1,146 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from RattleIntegers.Integer use negsuc, pos
+from RattleLanguage.Options use bind, only_if
+from RattleLanguage.Syntax use i32, u16, u32, u64, u8
+from RattleLanguage.Value use
+    Value, Values, aggregate, from_values, int, next_value, no_values, ptr, unit
+from native.Bool use ltb
+from native.List use get_elem?, length, length-append
+from std.Bool use false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, ◌∙◌, ◌≡◌
+
+-- The Wasm word of a value that takes one. A number outside its type has none, and a pointer's
+-- word is its address, without its provenance.
+abbrev scalar : Value → Option ℕ
+scalar unit = some 0
+scalar (Value.bool true) = some 1
+scalar (Value.bool false) = some 0
+scalar (int u8 (pos n)) = only_if (ltb n (2 ^ 8)) n
+scalar (int u16 (pos n)) = only_if (ltb n (2 ^ 16)) n
+scalar (int u32 (pos n)) = only_if (ltb n (2 ^ 32)) n
+scalar (int u64 (pos n)) = only_if (ltb n (2 ^ 64)) n
+scalar (int i32 (pos n)) = only_if (ltb n (2 ^ 31)) n
+scalar (int i32 (negsuc n)) = only_if (ltb n (2 ^ 31)) (2 ^ 32 - suc n)
+scalar (ptr pointer) = only_if (ltb pointer.address (2 ^ 32)) pointer.address
+scalar _ = none
+
+abbrev wide : Option (List ℕ) → Option (List ℕ)
+wide (some (x ∷ y ∷ xs)) = some (x ∷ y ∷ xs)
+wide _ = none
+
+abbrev mutual
+  pub words : Value → Option (List ℕ)
+  words (aggregate _ _ no_values) = none
+  words (aggregate _ _ (next_value _ no_values)) = none
+  words (aggregate _ _ fields) = wide (flat fields)
+  words v = bind (scalar v) λ n. some [ n ]
+
+  pub flat : Values → Option (List ℕ)
+  flat no_values = some []
+  flat (next_value first rest) = bind (words first) λ ns. bind (flat rest) λ ms. some (ns ++ ms)
+
+abbrev single : List ℕ → Option ℕ
+single [ n ] = some n
+single _ = none
+
+-- The word of a value that is held in one.
+abbrev pub word : Value → Option ℕ
+word v = bind (words v) single
+
+pub one-word : (v : Value) (n : ℕ) → words v ≡ some [ n ] → word v ≡ some n
+one-word v n e = ap (λ x. bind x single) e
+
+pub word-words : (v : Value) (n : ℕ) → word v ≡ some n → words v ≡ some [ n ]
+word-words v n is = go (words v) refl
+  where
+    go : (ws : Option (List ℕ)) → words v ≡ ws → words v ≡ some [ n ]
+    go none e = absurd (cc (subst (λ x. bind x single ≡ some n) e is))
+    go (some []) e = absurd (cc (subst (λ x. bind x single ≡ some n) e is))
+    go (some [ x ]) e =
+        let same : x ≡ n = cc (subst (λ x. bind x single ≡ some n) e is) in
+        e ∙ ap (λ y. some [ y ]) same
+    go (some (x ∷ y ∷ zs)) e = absurd (cc (subst (λ x. bind x single ≡ some n) e is))
+
+pub flat-cons : (v : Value) (vs : Values) (ns ms : List ℕ)
+    → words v ≡ some ns
+    → flat vs ≡ some ms
+    → flat (next_value v vs) ≡ some (ns ++ ms)
+flat-cons v vs ns ms first rest = rw (first, rest) refl
+
+pub together : (ty : _) (v w : Value) (vs : Values) (ws : List ℕ)
+    → 2 ≤ length ws
+    → flat (next_value v (next_value w vs)) ≡ some ws
+    → words (aggregate ty 0 (next_value v (next_value w vs))) ≡ some ws
+together ty v w vs [] size e = absurd omega
+together ty v w vs [ x ] size e = absurd omega
+together ty v w vs (x ∷ y ∷ xs) size e = ap wide e
+
+positive : (v : Value) (ws : List ℕ) → words v ≡ some ws → 0 < length ws
+positive v [] e = absurd grind
+positive v (x ∷ xs) e = omega
+
+uncons : (first : Value) (rest : Values) (ws : List ℕ)
+    → flat (next_value first rest) ≡ some ws
+    → (ns ms : List ℕ) × (words first ≡ some ns)
+      × (flat rest ≡ some ms)
+      × (ns ++ ms ≡ ws)
+      × (0 < length ns)
+uncons first rest ws e = go (words first) refl (flat rest) refl
+  where
+    go : (a : Option (List ℕ))
+        → words first ≡ a
+        → (b : Option (List ℕ)) → flat rest ≡ b
+        → (ns ms : List ℕ) × (words first ≡ some ns)
+          × (flat rest ≡ some ms)
+          × (ns ++ ms ≡ ws)
+          × (0 < length ns)
+    go none p b q = absurd (cc (rw p at e))
+    go (some ns) p none q = absurd (cc (rw (p, q) at e))
+    go (some ns) p (some ms) q = (ns, ms, p, q, cc (rw (p, q) at e), positive first ns p)
+
+pub enough : (fields : Values) (ws : List ℕ)
+    → flat fields ≡ some ws
+    → length (from_values fields) ≤ length ws
+enough no_values ws e = omega
+enough (next_value v vs) ws e =
+    let p = uncons v vs ws e in omega (p.5, ap length p.4, length-append p.0 p.1, enough vs p.1 p.3)
+
+just : (ns : List ℕ) → length ns ≡ 1 → (x : ℕ) × (ns ≡ [ x ])
+just [] small = absurd omega
+just [ x ] small = (x, refl)
+just (x ∷ y ∷ xs) small = absurd omega
+
+pub flat-at : (fields : Values) (ws : List ℕ) (index : ℕ) (f : Value)
+    → flat fields ≡ some ws
+    → length ws ≡ length (from_values fields)
+    → get_elem? (from_values fields) index ≡ some f
+    → (n : ℕ) × (word f ≡ some n) × (get_elem? ws index ≡ some n)
+flat-at no_values ws index f e count has = absurd (cc has)
+flat-at (next_value v vs) ws zero f e count has =
+    let p = uncons v vs ws e in
+    let h =
+      just p.0 (omega (count, p.5, ap length p.4, length-append p.0 p.1, enough vs p.1 p.3)) in
+    let same : v ≡ f = cc has in
+    (h.0, one-word f h.0 (rw (← same, ← h.1) p.2), rw (← p.4, h.1) refl)
+flat-at (next_value v vs) ws (suc i) f e count has =
+    let p = uncons v vs ws e in
+    let h =
+      just p.0 (omega (count, p.5, ap length p.4, length-append p.0 p.1, enough vs p.1 p.3)) in
+    let same : length ws ≡ suc (length p.1) = rw (← p.4, h.1) refl in
+    let tail = flat-at vs p.1 i f p.3 (omega (count, same)) has in
+    (tail.0, tail.1, rw (← p.4, h.1) tail.2)
+
+pub struct-words : (ty : _) (own : ℕ) (fields : Values) (ws : List ℕ)
+    → words (aggregate ty own fields) ≡ some ws
+    → length ws ≡ 2
+    → (flat fields ≡ some ws) × (length ws ≡ length (from_values fields))
+struct-words ty own no_values ws e size = absurd (cc e)
+struct-words ty own (next_value first no_values) ws e size = absurd (cc e)
+struct-words ty own (next_value first (next_value second rest)) ws e size =
+    let fields = next_value first (next_value second rest) in
+    let same : flat fields ≡ some ws = grind in (same, omega (size, enough fields ws same))

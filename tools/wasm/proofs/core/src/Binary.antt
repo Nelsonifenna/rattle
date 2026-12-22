@@ -1,0 +1,129 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from native.Bool use ltb
+from native.List use drop
+from std.Bool use cond
+from std.List use List, [], ◌∷◌
+from std.Path use refl, ◌≡◌
+
+pub data Unsigned : ℕ → List ℕ → ℕ → List ℕ → Type 0 where
+  terminal : {left byte : ℕ} {rest : List ℕ}
+      → 0 < left
+      → byte < 128
+      → (left ≡ 1 → byte < 16)
+      → Unsigned left (byte ∷ rest) byte rest
+  continued : {left byte high : ℕ} {tail rest : List ℕ}
+      → 1 < left
+      → 127 < byte
+      → byte < 256
+      → Unsigned (left - 1) tail high rest
+      → Unsigned left (byte ∷ tail) (high * 128 + (byte - 128)) rest
+
+unfoldable pub width : List ℕ → ℕ
+width [] = 0
+width (byte ∷ tail) = cond (ltb byte 128) 1 (suc (width tail))
+
+pub bounded :
+    {left value : ℕ} {input rest : List ℕ} → Unsigned left input value rest → width input ≤ left
+unfolding width
+bounded (terminal room final _) = grind
+bounded (continued room continuation _ high) = grind (bounded high)
+
+pub suffix : {left value : ℕ} {input rest : List ℕ}
+    → Unsigned left input value rest
+    → drop (width input) input ≡ rest
+unfolding width
+suffix (terminal _ final _) = grind
+suffix (continued _ continuation _ high) = grind (suffix high)
+
+pub data Signed32 : ℕ → List ℕ → ℕ → List ℕ → Type 0 where
+  positive : {left byte : ℕ} {rest : List ℕ}
+      → 0 < left
+      → byte < 64
+      → (left ≡ 1 → byte < 8)
+      → Signed32 left (byte ∷ rest) byte rest
+  negative : {left byte : ℕ} {rest : List ℕ}
+      → 0 < left
+      → 63 < byte
+      → byte < 128
+      → (left ≡ 1 → 119 < byte)
+      → Signed32 left (byte ∷ rest) (4294967168 + byte) rest
+  more : {left byte high : ℕ} {tail rest : List ℕ}
+      → 1 < left
+      → 127 < byte
+      → byte < 256
+      → Signed32 (left - 1) tail high rest
+      → Signed32 left (byte ∷ tail) ((high * 128 + (byte - 128)) % 4294967296) rest
+
+pub data Unsigned64 : ℕ → List ℕ → ℕ → List ℕ → Type 0 where
+  terminal64 : {left byte : ℕ} {rest : List ℕ}
+      → 0 < left
+      → byte < 128
+      → (left ≡ 1 → byte < 2)
+      → Unsigned64 left (byte ∷ rest) byte rest
+  continued64 : {left byte high : ℕ} {tail rest : List ℕ}
+      → 1 < left
+      → 127 < byte
+      → byte < 256
+      → Unsigned64 (left - 1) tail high rest
+      → Unsigned64 left (byte ∷ tail) ((high * 128 + (byte - 128)) % 18446744073709551616) rest
+
+pub data Signed64 : ℕ → List ℕ → ℕ → List ℕ → Type 0 where
+  positive64 : {left byte : ℕ} {rest : List ℕ}
+      → 0 < left
+      → byte < 64
+      → (left ≡ 1 → byte < 1)
+      → Signed64 left (byte ∷ rest) byte rest
+  negative64 : {left byte : ℕ} {rest : List ℕ}
+      → 0 < left
+      → 63 < byte
+      → byte < 128
+      → (left ≡ 1 → 126 < byte)
+      → Signed64 left (byte ∷ rest) (18446744073709551488 + byte) rest
+  more64 : {left byte high : ℕ} {tail rest : List ℕ}
+      → 1 < left
+      → 127 < byte
+      → byte < 256
+      → Signed64 (left - 1) tail high rest
+      → Signed64 left (byte ∷ tail) ((high * 128 + (byte - 128)) % 18446744073709551616) rest
+
+abbrev pub cap : ℕ → ℕ
+cap zero = 0
+cap (suc zero) = 16
+cap (suc (suc n)) = cap (suc n) * 128
+
+cap-large : (n : ℕ) → 16 ≤ cap (suc n)
+cap-large zero = omega
+cap-large (suc n) = omega (cap-large n)
+
+pub capped :
+    {left value : ℕ} {input rest : List ℕ} → Unsigned left input value rest → value < cap left
+capped {left = zero} (terminal room _ _) = absurd omega
+capped {left = suc zero} (terminal _ final small) = small refl
+capped {left = suc (suc n)} (terminal _ final _) = omega (cap-large n)
+capped {left = zero} (continued room _ _ _) = absurd omega
+capped {left = suc zero} (continued room _ _ _) = absurd omega
+capped {left = suc (suc n)} (continued _ above below high) =
+    let e : suc (suc n) - 1 ≡ suc n = omega in omega (rw e at (capped high))
+
+cap-four : (n : ℕ) → n ≤ 4 → cap n ≤ 33554432
+cap-four zero _ = omega
+cap-four (suc zero) _ = omega
+cap-four (suc (suc zero)) _ = omega
+cap-four (suc (suc (suc zero))) _ = omega
+cap-four (suc (suc (suc (suc zero)))) _ = omega
+cap-four (suc (suc (suc (suc (suc _))))) small = absurd omega
+
+pub peel : {left byte value : ℕ} {tail rest : List ℕ}
+    → Unsigned left (byte ∷ tail) value rest
+    → 127 < byte
+    → left ≤ 5
+    → (high : ℕ) × Unsigned (left - 1) tail high rest × (high < 33554432)
+peel (terminal _ final _) above _ = absurd omega
+peel {left} (continued {high} room _ _ inner) _ small =
+    (high, inner, omega (capped inner, cap-four (left - 1) omega))
+
+pub byte : {b : ℕ} {rest : List ℕ} → b < 128 → Unsigned 5 (b ∷ rest) b rest
+byte small = terminal omega small λ last. absurd omega

@@ -1,0 +1,403 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌<◌, ◌≤◌
+from RattleWasm.Binary use Signed32, Signed64, Unsigned
+from RattleWasm.Execution use Locals
+from RattleWasm.Numeric use Scalar, i32, i64
+from RattleWasm.Typing use Body, Context, GlobalType, Signature, block-type
+from native.Bool use eqb, ltb
+from native.List use drop, get_elem?, length, take
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], map, ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+mod _ {A : Type 0} (Item : List ℕ → A → List ℕ → Type 0) where
+  pub data Items : ℕ → List ℕ → List A → List ℕ → Type 0 where
+    done : {bytes : List ℕ} → Items zero bytes [] bytes
+    item : {n : ℕ} {bytes middle rest : List ℕ} {x : A} {xs : List A}
+        → Item bytes x middle
+        → Items n middle xs rest
+        → Items (suc n) bytes (x ∷ xs) rest
+
+  pub snoc : {n : ℕ} {bytes middle rest : List ℕ} {xs : List A} {x : A}
+      → Items n bytes xs middle
+      → Item middle x rest
+      → Items (suc n) bytes (xs ++ [ x ]) rest
+  snoc done last = item last done
+  snoc (item first others) last = item first (snoc others last)
+
+  pub data Vector : List ℕ → List A → List ℕ → Type 0 where
+    vector : {n : ℕ} {bytes middle rest : List ℕ} {xs : List A}
+        → Unsigned 5 bytes n middle
+        → Items n middle xs rest
+        → Vector bytes xs rest
+
+  pub data Section (id : ℕ) : List ℕ → List A → List ℕ → Type 0 where
+    section : {size : ℕ} {bytes after : List ℕ} {xs : List A}
+        → Unsigned 5 bytes size after
+        → size ≤ length after
+        → Vector (take size after) xs []
+        → Section id (id ∷ bytes) xs (drop size after)
+
+pub data ValueType : List ℕ → Scalar → List ℕ → Type 0 where
+  value-type : {ty : Scalar} {rest : List ℕ} → ValueType (block-type (some ty) ∷ rest) ty rest
+
+pub data FunctionType : List ℕ → Signature → List ℕ → Type 0 where
+  function-type : {bytes middle rest : List ℕ} {parameters results : List Scalar}
+      → Vector ValueType bytes parameters middle
+      → Vector ValueType middle results rest
+      → FunctionType (96 ∷ bytes) (record { parameters = parameters; results = results }) rest
+
+pub data Index : List ℕ → ℕ → List ℕ → Type 0 where
+  index : {bytes rest : List ℕ} {n : ℕ} → Unsigned 5 bytes n rest → Index bytes n rest
+
+pub data Extern : Type 0 where
+  function : ℕ → Extern
+  memory : Extern
+  global : ℕ → Extern
+
+pub record Export : Type 0 where
+  pub name : List ℕ
+  pub target : Extern
+
+pub data ExportEntry : List ℕ → Export → List ℕ → Type 0 where
+  function-export : {size index : ℕ} {bytes after tail rest : List ℕ}
+      → Unsigned 5 bytes size after
+      → size ≤ length after
+      → drop size after ≡ 0 ∷ tail
+      → Unsigned 5 tail index rest
+      → ExportEntry bytes (record { name = take size after; target = function index }) rest
+  memory-export : {size : ℕ} {bytes after tail rest : List ℕ}
+      → Unsigned 5 bytes size after
+      → size ≤ length after
+      → drop size after ≡ 2 ∷ tail
+      → Unsigned 5 tail 0 rest
+      → ExportEntry bytes (record { name = take size after; target = memory }) rest
+  global-export : {size index : ℕ} {bytes after tail rest : List ℕ}
+      → Unsigned 5 bytes size after
+      → size ≤ length after
+      → drop size after ≡ 3 ∷ tail
+      → Unsigned 5 tail index rest
+      → ExportEntry bytes (record { name = take size after; target = global index }) rest
+
+pub record Limits : Type 0 where
+  pub minimum : ℕ
+  pub maximum : ℕ
+
+pub data Memories : List ℕ → Option Limits → List ℕ → Type 0 where
+  no-memory : {bytes rest : List ℕ} → Unsigned 5 bytes 0 rest → Memories bytes none rest
+  unbounded-memory : {minimum : ℕ} {bytes limits rest : List ℕ}
+      → Unsigned 5 bytes 1 (0 ∷ limits)
+      → Unsigned 5 limits minimum rest
+      → minimum ≤ 65536
+      → Memories bytes (some (record { minimum = minimum; maximum = 65536 })) rest
+  bounded-memory : {minimum maximum : ℕ} {bytes limits middle rest : List ℕ}
+      → Unsigned 5 bytes 1 (1 ∷ limits)
+      → Unsigned 5 limits minimum middle
+      → Unsigned 5 middle maximum rest
+      → minimum ≤ maximum
+      → maximum ≤ 65536
+      → Memories bytes (some (record { minimum = minimum; maximum = maximum })) rest
+
+pub data Constant : Scalar → List ℕ → ℕ → List ℕ → Type 0 where
+  i32-constant : {value : ℕ} {bytes rest : List ℕ}
+      → Signed32 5 bytes value (11 ∷ rest)
+      → Constant i32 (65 ∷ bytes) value rest
+  i64-constant : {value : ℕ} {bytes rest : List ℕ}
+      → Signed64 10 bytes value (11 ∷ rest)
+      → Constant i64 (66 ∷ bytes) value rest
+
+pub record Global : Type 0 where
+  pub mutable : Bool
+  pub scalar : Scalar
+  pub value : ℕ
+
+pub data GlobalEntry : List ℕ → Global → List ℕ → Type 0 where
+  global-entry : {flag value : ℕ} {ty : Scalar} {bytes middle rest : List ℕ}
+      → ValueType bytes ty (flag ∷ middle)
+      → flag < 2
+      → Constant ty middle value rest
+      → GlobalEntry bytes (record { mutable = eqb flag 1; scalar = ty; value = value }) rest
+
+pub record Segment : Type 0 where
+  pub address : ℕ
+  pub bytes : List ℕ
+
+pub data DataMemory : List ℕ → List ℕ → Type 0 where
+  memory-zero : {bytes rest : List ℕ} → Unsigned 5 bytes 0 rest → DataMemory bytes rest
+  explicit-memory : {bytes middle rest : List ℕ}
+      → Unsigned 5 bytes 2 middle
+      → Unsigned 5 middle 0 rest
+      → DataMemory bytes rest
+
+pub data DataEntry : List ℕ → Segment → List ℕ → Type 0 where
+  data-entry : {address size : ℕ} {bytes middle tail after : List ℕ}
+      → DataMemory bytes middle
+      → Constant i32 middle address tail
+      → Unsigned 5 tail size after
+      → size ≤ length after
+      → DataEntry bytes
+          (record { address = address % 4294967296; bytes = take size after })
+          (drop size after)
+
+pub data Counted : Option ℕ → List Segment → Type 0 where
+  uncounted : {segments : List Segment} → Counted none segments
+  counted : {segments : List Segment} → Counted (some (length segments)) segments
+
+pub record Code : Type 0 where
+  pub locals : List Scalar
+  pub code : List ℕ
+
+pub data CodeEntry : List ℕ → Code → List ℕ → Type 0 where
+  code-entry : {size : ℕ} {bytes after code : List ℕ} {locals : List Scalar}
+      → Unsigned 5 bytes size after
+      → size ≤ length after
+      → Locals (take size after) locals code
+      → CodeEntry bytes (record { locals = locals; code = code }) (drop size after)
+
+pub record Module : Type 0 where
+  pub types : List Signature
+  pub functions : List ℕ
+  pub memory : Option Limits
+  pub globals : List Global
+  pub exports : List Export
+  pub codes : List Code
+  pub segments : List Segment
+
+abbrev pub magic : List ℕ
+magic = [ 0, 97, 115, 109, 1, 0, 0, 0 ]
+
+pub data Content : ℕ → List ℕ → Module → Module → Option ℕ → Option ℕ → Type 0 where
+  type-content : {body : List ℕ} {old : Module} {count : Option ℕ} {xs : List Signature}
+      → Vector FunctionType body xs []
+      → Content 1 body old
+          (record {
+            types = old.types ++ xs;
+            functions = old.functions;
+            memory = old.memory;
+            globals = old.globals;
+            exports = old.exports;
+            codes = old.codes;
+            segments = old.segments;
+          })
+          count count
+  function-content : {body : List ℕ} {old : Module} {count : Option ℕ} {xs : List ℕ}
+      → Vector Index body xs []
+      → Content 3 body old
+          (record {
+            types = old.types;
+            functions = old.functions ++ xs;
+            memory = old.memory;
+            globals = old.globals;
+            exports = old.exports;
+            codes = old.codes;
+            segments = old.segments;
+          })
+          count count
+  no-memory-content : {body : List ℕ} {old : Module} {count : Option ℕ}
+      → Unsigned 5 body 0 []
+      → Content 5 body old old count count
+  memory-content : {body : List ℕ} {old : Module} {count : Option ℕ} {limits : Limits}
+      → Memories body (some limits) []
+      → Content 5 body old
+          (record {
+            types = old.types;
+            functions = old.functions;
+            memory = some limits;
+            globals = old.globals;
+            exports = old.exports;
+            codes = old.codes;
+            segments = old.segments;
+          })
+          count count
+  global-content : {body : List ℕ} {old : Module} {count : Option ℕ} {xs : List Global}
+      → Vector GlobalEntry body xs []
+      → Content 6 body old
+          (record {
+            types = old.types;
+            functions = old.functions;
+            memory = old.memory;
+            globals = old.globals ++ xs;
+            exports = old.exports;
+            codes = old.codes;
+            segments = old.segments;
+          })
+          count count
+  export-content : {body : List ℕ} {old : Module} {count : Option ℕ} {xs : List Export}
+      → Vector ExportEntry body xs []
+      → Content 7 body old
+          (record {
+            types = old.types;
+            functions = old.functions;
+            memory = old.memory;
+            globals = old.globals;
+            exports = old.exports ++ xs;
+            codes = old.codes;
+            segments = old.segments;
+          })
+          count count
+  count-content : {body : List ℕ} {old : Module} {count : Option ℕ} {n : ℕ}
+      → Unsigned 5 body n []
+      → Content 12 body old old count (some n)
+  code-content : {body : List ℕ} {old : Module} {count : Option ℕ} {xs : List Code}
+      → Vector CodeEntry body xs []
+      → Content 10 body old
+          (record {
+            types = old.types;
+            functions = old.functions;
+            memory = old.memory;
+            globals = old.globals;
+            exports = old.exports;
+            codes = old.codes ++ xs;
+            segments = old.segments;
+          })
+          count count
+  data-content : {body : List ℕ} {old : Module} {count : Option ℕ} {xs : List Segment}
+      → Vector DataEntry body xs []
+      → Content 11 body old
+          (record {
+            types = old.types;
+            functions = old.functions;
+            memory = old.memory;
+            globals = old.globals;
+            exports = old.exports;
+            codes = old.codes;
+            segments = old.segments ++ xs;
+          })
+          count count
+
+abbrev pub order : ℕ → ℕ
+order id = cond (eqb id 12) 10 (cond (eqb id 10) 11 (cond (eqb id 11) 12 id))
+
+pub data Walk : List ℕ → Module → ℕ → Option ℕ → Module → List ℕ → Type 0 where
+  start : {bytes : List ℕ} {first : Module} → Walk bytes first 0 none first bytes
+  custom :
+      {last size named : ℕ} {count : Option ℕ} {first current : Module}
+      {bytes rest after inner : List ℕ}
+      → Walk bytes first last count current (0 ∷ rest)
+      → Unsigned 5 rest size after
+      → size ≤ length after
+      → Unsigned 5 (take size after) named inner
+      → named ≤ length inner
+      → Walk bytes first last count current (drop size after)
+  known :
+      {id last size : ℕ} {count next : Option ℕ} {first old new : Module}
+      {bytes rest after : List ℕ}
+      → Walk bytes first last count old (id ∷ rest)
+      → Unsigned 5 rest size after
+      → size ≤ length after
+      → last < order id
+      → Content id (take size after) old new count next
+      → Walk bytes first (order id) next new (drop size after)
+
+abbrev pub empty : Module
+empty = record {
+  types = [];
+  functions = [];
+  memory = none;
+  globals = [];
+  exports = [];
+  codes = [];
+  segments = [];
+}
+
+pub data Decodes : List ℕ → Module → Type 0 where
+  decoded : {last : ℕ} {count : Option ℕ} {bytes : List ℕ} {m : Module}
+      → Walk bytes empty last count m []
+      → Counted count m.segments
+      → Decodes (magic ++ bytes) m
+
+through :
+    {A : Type 0} {Item : List ℕ → A → List ℕ → Type 0} {id last : ℕ} {count : Option ℕ}
+    {first old : Module} {new : List A → Module} {bytes before rest : List ℕ} {xs : List A}
+    → Walk bytes first last count old before
+    → last < order id
+    → ((body : List ℕ) (ys : List A)
+        → Vector Item body ys []
+        → Content id body old (new ys) count count)
+    → Section Item id before xs rest
+    → Walk bytes first (order id) count (new xs) rest
+through walk ordered content (section size fits items) =
+    known walk size fits ordered (content _ _ items)
+
+pub decodes :
+    {s1 s2 s3 s4 : List ℕ} {types : List Signature} {functions : List ℕ} {exports : List Export}
+    {codes : List Code}
+    → Section FunctionType 1 s1 types s2
+    → Section Index 3 s2 functions s3
+    → Section ExportEntry 7 s3 exports s4
+    → Section CodeEntry 10 s4 codes []
+    → Decodes (magic ++ s1) (record {
+      types = types;
+      functions = functions;
+      memory = none;
+      globals = [];
+      exports = exports;
+      codes = codes;
+      segments = [];
+    })
+decodes types functions exports codes =
+    decoded
+      (through
+        (through
+          (through (through start omega (λ _ _. type-content) types) omega (λ _ _. function-content)
+            functions)
+          omega (λ _ _. export-content) exports)
+        omega (λ _ _. code-content) codes)
+      uncounted
+
+pub data Resolved (types : List Signature) : List ℕ → List Signature → Type 0 where
+  resolved-none : Resolved types [] []
+  resolved-one : {t : ℕ} {s : Signature} {ts : List ℕ} {ss : List Signature}
+      → get_elem? types t ≡ some s
+      → Resolved types ts ss
+      → Resolved types (t ∷ ts) (s ∷ ss)
+
+abbrev pub context-with :
+    List GlobalType → Bool → List Signature → Signature → List Scalar → Context
+context-with globals has functions s locals = record {
+  functions = functions;
+  locals = s.parameters ++ locals;
+  results = s.results;
+  globals = globals;
+  memory = has;
+}
+
+abbrev pub context : List Signature → Signature → List Scalar → Context
+context functions s locals = context-with [] false functions s locals
+
+pub data Typed (globals : List GlobalType) (has : Bool) (functions : List Signature)
+    : List Signature → List Code → Type 0 where
+  typed-none : Typed globals has functions [] []
+  typed-one : {s : Signature} {c : Code} {ss : List Signature} {cs : List Code}
+      → Body (context-with globals has functions s c.locals) c.code
+      → Typed globals has functions ss cs
+      → Typed globals has functions (s ∷ ss) (c ∷ cs)
+
+abbrev pub global-type : Global → GlobalType
+global-type g = record { mutable = g.mutable; scalar = g.scalar }
+
+abbrev pub has-memory : Option Limits → Bool
+has-memory none = false
+has-memory (some _) = true
+
+abbrev pub in-range : Module → Extern → Bool
+in-range m (function at) = ltb at (length m.functions)
+in-range m memory = has-memory m.memory
+in-range m (global at) = ltb at (length m.globals)
+
+abbrev pub exports-in-range : Module → List Export → Bool
+exports-in-range _ [] = true
+exports-in-range m (e ∷ rest) = in-range m e.target && exports-in-range m rest
+
+abbrev pub segments-placed : Module → Bool
+segments-placed m = has-memory m.memory || eqb (length m.segments) 0
+
+pub record Valid (m : Module) : Type 0 where
+  pub functions : List Signature
+  pub resolved : Resolved m.types m.functions functions
+  pub bodies : Typed (map global-type m.globals) (has-memory m.memory) functions functions m.codes
+  pub exported : exports-in-range m m.exports ≡ true
+  pub placed : segments-placed m ≡ true

@@ -1,0 +1,23 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+-- Extracted for the standalone output checks
+
+from RattleLanguage.Target use Target, bits32, little_endian
+from std.Bool use false, true
+from std.Path use refl
+
+abbrev pub wasm_js : Target
+wasm_js = record {
+  pointer_size = bits32;
+  pointer_align = 4;
+  int_max_align = 8;
+  are_powers = (2, 3, refl, refl);
+  endianness = little_endian;
+  max_atomic_size = 4;
+  has_fetch = λ _ _. false;
+  page_size = 65536;
+  has_system_calls = false;
+  has_mapping = true;
+  has_threads = false;
+  has_thread_locals = false;
+}
