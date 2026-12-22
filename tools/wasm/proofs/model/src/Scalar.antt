@@ -1,0 +1,412 @@
+from Prim.Native.Nat use bit_and, bit_or, bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌
+from native.Bits use two-pow-pos
+from native.Bool use eqb, ltb
+from native.Nat use mod-lt
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.Path use refl, ◌≡◌
+
+pub data Width : Type 0 where
+  w32 : Width
+  w64 : Width
+
+abbrev pub width : Width → ℕ
+width w32 = 32
+width w64 = 64
+
+abbrev pub modulus : Width → ℕ
+modulus w = 2 ^ width w
+
+abbrev pub Word : Width → Type 0
+Word w = (bits : ℕ) × bits < modulus w
+
+unfoldable pub normalize : (w : Width) → ℕ → Word w
+normalize w bits = (bits % modulus w, mod-lt bits (two-pow-pos (width w)))
+
+pub word-bits : {w : Width} → Word w → ℕ
+word-bits word = word.0
+
+unfoldable pub add : {w : Width} → Word w → Word w → Word w
+add {w} left right = normalize w (left.0 + right.0)
+
+unfoldable pub sub : {w : Width} → Word w → Word w → Word w
+sub {w} left right = normalize w (left.0 + modulus w - right.0)
+
+unfoldable pub mul : {w : Width} → Word w → Word w → Word w
+mul {w} left right = normalize w (left.0 * right.0)
+
+unfoldable pub bit-and : {w : Width} → Word w → Word w → Word w
+bit-and {w} left right = normalize w (bit_and left.0 right.0)
+
+unfoldable pub bit-or : {w : Width} → Word w → Word w → Word w
+bit-or {w} left right = normalize w (bit_or left.0 right.0)
+
+unfoldable pub bit-xor : {w : Width} → Word w → Word w → Word w
+bit-xor {w} left right = normalize w (bit_xor left.0 right.0)
+
+unfoldable pub bit-not : {w : Width} → Word w → Word w
+bit-not {w} value = normalize w (modulus w - 1 - value.0)
+
+unfoldable pub is-negative : {w : Width} → Word w → Bool
+is-negative {w} word = not (ltb word.0 (modulus w / 2))
+
+unfoldable pub magnitude : {w : Width} → Word w → ℕ
+magnitude {w} word = cond (is-negative word) (modulus w - word.0) word.0
+
+unfoldable pub signed-word : (w : Width) → Bool → ℕ → Word w
+signed-word w negative magnitude = normalize w (cond negative (modulus w - magnitude) magnitude)
+
+unfoldable pub shift-amount : {w : Width} → Word w → ℕ
+shift-amount {w} count = count.0 % width w
+
+unfoldable pub shl : {w : Width} → Word w → Word w → Word w
+shl {w} value count = normalize w (value.0 * 2 ^ shift-amount count)
+
+unfoldable pub shr-u : {w : Width} → Word w → Word w → Word w
+shr-u {w} value count = normalize w (value.0 / 2 ^ shift-amount count)
+
+unfoldable pub shr-s : {w : Width} → Word w → Word w → Word w
+shr-s {w} value count =
+    let amount = 2 ^ shift-amount count in
+    cond (is-negative value) (normalize w (modulus w - ((magnitude value + amount - 1) / amount)))
+      (normalize w (value.0 / amount))
+
+unfoldable pub rotl : {w : Width} → Word w → Word w → Word w
+rotl {w} value count =
+    let amount = shift-amount count in
+    normalize w ((value.0 * 2 ^ amount) % modulus w + value.0 / (2 ^ (width w - amount)))
+
+unfoldable pub rotr : {w : Width} → Word w → Word w → Word w
+rotr {w} value count =
+    let amount = shift-amount count in
+    normalize w (value.0 / (2 ^ amount) + (value.0 % (2 ^ amount)) * 2 ^ (width w - amount))
+
+unfoldable pub count-leading-zeros-from : ℕ → ℕ → ℕ
+count-leading-zeros-from zero _ = 0
+count-leading-zeros-from (suc bits) value =
+    cond (ltb value (2 ^ bits)) (suc (count-leading-zeros-from bits value))
+      (count-leading-zeros-from bits value)
+
+unfoldable pub count-leading-zeros : {w : Width} → Word w → ℕ
+count-leading-zeros {w} value = count-leading-zeros-from (width w) value.0
+
+unfoldable pub count-trailing-zeros-from : ℕ → ℕ → ℕ
+count-trailing-zeros-from zero _ = 0
+count-trailing-zeros-from (suc bits) value =
+    cond (eqb (value % 2) 0) (suc (count-trailing-zeros-from bits (value / 2))) 0
+
+unfoldable pub count-trailing-zeros : {w : Width} → Word w → ℕ
+count-trailing-zeros {w} value = count-trailing-zeros-from (width w) value.0
+
+unfoldable pub count-ones-from : ℕ → ℕ → ℕ
+count-ones-from zero _ = 0
+count-ones-from (suc bits) value = value % 2 + count-ones-from bits (value / 2)
+
+unfoldable pub count-ones : {w : Width} → Word w → ℕ
+count-ones {w} value = count-ones-from (width w) value.0
+
+unfoldable pub ult : {w : Width} → Word w → Word w → Bool
+ult left right = ltb left.0 right.0
+
+unfoldable pub slt : {w : Width} → Word w → Word w → Bool
+slt left right =
+    cond (is-negative left) (cond (is-negative right) (ltb (magnitude right) (magnitude left)) true)
+      (cond (is-negative right) false (ltb left.0 right.0))
+
+unfoldable pub eqz : {w : Width} → Word w → Bool
+eqz word = eqb word.0 0
+
+pub data CompareOp : Type 0 where
+  eq-op : CompareOp
+  ne-op : CompareOp
+  lt-s-op : CompareOp
+  lt-u-op : CompareOp
+  gt-s-op : CompareOp
+  gt-u-op : CompareOp
+  le-s-op : CompareOp
+  le-u-op : CompareOp
+  ge-s-op : CompareOp
+  ge-u-op : CompareOp
+
+unfoldable pub eval-compare : {w : Width} → CompareOp → Word w → Word w → Bool
+eval-compare eq-op left right = eqb left.0 right.0
+eval-compare ne-op left right = not (eqb left.0 right.0)
+eval-compare lt-s-op left right = slt left right
+eval-compare lt-u-op left right = ult left right
+eval-compare gt-s-op left right = slt right left
+eval-compare gt-u-op left right = ult right left
+eval-compare le-s-op left right = not (slt right left)
+eval-compare le-u-op left right = not (ult right left)
+eval-compare ge-s-op left right = not (slt left right)
+eval-compare ge-u-op left right = not (ult left right)
+
+pub data NarrowWidth : Type 0 where
+  n8 : NarrowWidth
+  n16 : NarrowWidth
+  n32 : NarrowWidth
+
+abbrev pub narrow-bit-width : NarrowWidth → ℕ
+narrow-bit-width n8 = 8
+narrow-bit-width n16 = 16
+narrow-bit-width n32 = 32
+
+abbrev pub narrow-modulus : NarrowWidth → ℕ
+narrow-modulus width = 2 ^ narrow-bit-width width
+
+unfoldable pub truncate-narrow : NarrowWidth → Word w32 → Word w32
+truncate-narrow width value = normalize w32 (value.0 % narrow-modulus width)
+
+unfoldable pub extend-narrow-signed : {w : Width} → NarrowWidth → Word w → Word w
+extend-narrow-signed {w} narrow-width value =
+    let low = value.0 % narrow-modulus narrow-width in
+    cond (ltb low (narrow-modulus narrow-width / 2)) (normalize w low)
+      (normalize w (modulus w - (narrow-modulus narrow-width - low)))
+
+unfoldable pub bool-to-i32 : Bool → Word w32
+bool-to-i32 true = normalize w32 1
+bool-to-i32 false = normalize w32 0
+
+unfoldable pub wrap-i64-to-i32 : Word w64 → Word w32
+wrap-i64-to-i32 value = normalize w32 value.0
+
+unfoldable pub extend-i32-u-to-i64 : Word w32 → Word w64
+extend-i32-u-to-i64 value = normalize w64 value.0
+
+unfoldable pub extend-i32-s-to-i64 : Word w32 → Word w64
+extend-i32-s-to-i64 value =
+    signed-word w64 (is-negative {w = w32} value) (magnitude {w = w32} value)
+
+pub data ExecResult (w : Width) : Type 0 where
+  returned : Word w → ExecResult w
+  trapped : ExecResult w
+
+unfoldable pub udiv : {w : Width} → Word w → Word w → ExecResult w
+udiv {w} left right = cond (eqb right.0 0) trapped (returned (normalize w (left.0 / right.0)))
+
+unfoldable pub urem : {w : Width} → Word w → Word w → ExecResult w
+urem {w} left right = cond (eqb right.0 0) trapped (returned (normalize w (left.0 % right.0)))
+
+unfoldable pub sdiv-overflows : {w : Width} → Word w → Word w → Bool
+sdiv-overflows {w} left right = eqb left.0 (modulus w / 2) && eqb right.0 (modulus w - 1)
+
+unfoldable pub sdiv : {w : Width} → Word w → Word w → ExecResult w
+sdiv {w} left right = cond (eqb right.0 0) trapped (
+    cond (sdiv-overflows left right) trapped (
+      returned (
+        signed-word w
+          ((is-negative left && not (is-negative right))
+            || (not (is-negative left) && is-negative right))
+          (magnitude left / magnitude right))))
+
+unfoldable pub srem : {w : Width} → Word w → Word w → ExecResult w
+srem {w} left right =
+    cond (eqb right.0 0) trapped
+      (returned (signed-word w (is-negative left) (magnitude left % magnitude right)))
+
+pub data BinaryOp : Type 0 where
+  add-op : BinaryOp
+  sub-op : BinaryOp
+  mul-op : BinaryOp
+  and-op : BinaryOp
+  or-op : BinaryOp
+  xor-op : BinaryOp
+  udiv-op : BinaryOp
+  urem-op : BinaryOp
+  sdiv-op : BinaryOp
+  srem-op : BinaryOp
+  shl-op : BinaryOp
+  shr-u-op : BinaryOp
+  shr-s-op : BinaryOp
+  rotl-op : BinaryOp
+  rotr-op : BinaryOp
+
+unfoldable pub eval-binary : {w : Width} → BinaryOp → Word w → Word w → ExecResult w
+eval-binary add-op left right = returned (add left right)
+eval-binary sub-op left right = returned (sub left right)
+eval-binary mul-op left right = returned (mul left right)
+eval-binary and-op left right = returned (bit-and left right)
+eval-binary or-op left right = returned (bit-or left right)
+eval-binary xor-op left right = returned (bit-xor left right)
+eval-binary udiv-op left right = udiv left right
+eval-binary urem-op left right = urem left right
+eval-binary sdiv-op left right = sdiv left right
+eval-binary srem-op left right = srem left right
+eval-binary shl-op left right = returned (shl left right)
+eval-binary shr-u-op left right = returned (shr-u left right)
+eval-binary shr-s-op left right = returned (shr-s left right)
+eval-binary rotl-op left right = returned (rotl left right)
+eval-binary rotr-op left right = returned (rotr left right)
+
+pub max-i32 : Word w32
+max-i32 = normalize w32 (modulus w32 - 1)
+
+pub max-i64 : Word w64
+max-i64 = normalize w64 (modulus w64 - 1)
+
+pub add-wraps-at-i32-boundary : word-bits {w = w32} (add {w = w32} max-i32 (normalize w32 1)) ≡ 0
+unfolding add max-i32 normalize word-bits
+add-wraps-at-i32-boundary = refl
+
+pub add-wraps-at-i64-boundary : word-bits {w = w64} (add {w = w64} max-i64 (normalize w64 1)) ≡ 0
+unfolding add max-i64 normalize word-bits
+add-wraps-at-i64-boundary = refl
+
+pub sub-wraps-below-zero :
+    word-bits {w = w32} (sub {w = w32} (normalize w32 0) (normalize w32 1)) ≡ modulus w32 - 1
+unfolding sub normalize word-bits
+sub-wraps-below-zero = refl
+
+pub mul-wraps-at-i32-boundary :
+    word-bits {w = w32} (mul {w = w32} max-i32 (normalize w32 2)) ≡ modulus w32 - 2
+unfolding mul max-i32 normalize word-bits
+mul-wraps-at-i32-boundary = refl
+
+pub bit-and-i32-calculates :
+    word-bits {w = w32} (bit-and {w = w32} (normalize w32 10) (normalize w32 12)) ≡ 8
+unfolding bit-and normalize word-bits
+bit-and-i32-calculates = refl
+
+pub bit-or-i32-calculates :
+    word-bits {w = w32} (bit-or {w = w32} (normalize w32 10) (normalize w32 12)) ≡ 14
+unfolding bit-or normalize word-bits
+bit-or-i32-calculates = refl
+
+pub bit-xor-i32-calculates :
+    word-bits {w = w32} (bit-xor {w = w32} (normalize w32 10) (normalize w32 12)) ≡ 6
+unfolding bit-xor normalize word-bits
+bit-xor-i32-calculates = refl
+
+pub bit-not-i32-calculates :
+    word-bits {w = w32} (bit-not {w = w32} (normalize w32 0)) ≡ modulus w32 - 1
+unfolding bit-not normalize word-bits
+bit-not-i32-calculates = refl
+
+pub unsigned-division-by-zero-traps : udiv {w = w32} (normalize w32 7) (normalize w32 0) ≡ trapped
+unfolding udiv normalize
+unsigned-division-by-zero-traps = refl
+
+pub unsigned-division-calculates :
+    udiv {w = w32} (normalize w32 7) (normalize w32 2) ≡ returned (normalize w32 3)
+unfolding udiv normalize
+unsigned-division-calculates = refl
+
+pub unsigned-remainder-by-zero-traps : urem {w = w32} (normalize w32 7) (normalize w32 0) ≡ trapped
+unfolding urem normalize
+unsigned-remainder-by-zero-traps = refl
+
+pub unsigned-remainder-calculates :
+    urem {w = w32} (normalize w32 7) (normalize w32 3) ≡ returned (normalize w32 1)
+unfolding urem normalize
+unsigned-remainder-calculates = refl
+
+pub signed-division-overflow-traps :
+    sdiv {w = w32} (normalize w32 (modulus w32 / 2)) (normalize w32 (modulus w32 - 1)) ≡ trapped
+unfolding sdiv sdiv-overflows normalize
+signed-division-overflow-traps = refl
+
+pub signed-division-truncates-toward-zero :
+    sdiv {w = w32} (normalize w32 (modulus w32 - 7)) (normalize w32 2)
+    ≡ returned (normalize w32 (modulus w32 - 3))
+unfolding sdiv sdiv-overflows signed-word magnitude is-negative normalize
+signed-division-truncates-toward-zero = refl
+
+pub signed-remainder-keeps-dividend-sign :
+    srem {w = w32} (normalize w32 (modulus w32 - 7)) (normalize w32 2)
+    ≡ returned (normalize w32 (modulus w32 - 1))
+unfolding srem signed-word magnitude is-negative normalize
+signed-remainder-keeps-dividend-sign = refl
+
+pub signed-less-than-recognizes-negative :
+    slt {w = w32} (normalize w32 (modulus w32 - 1)) (normalize w32 0) ≡ true
+unfolding slt is-negative magnitude normalize
+signed-less-than-recognizes-negative = refl
+
+pub unsigned-less-than-sees-bit-pattern :
+    ult {w = w32} (normalize w32 (modulus w32 - 1)) (normalize w32 0) ≡ false
+unfolding ult normalize
+unsigned-less-than-sees-bit-pattern = refl
+
+pub shift-count-is-reduced-modulo-i32-width :
+    shl {w = w32} (normalize w32 3) (normalize w32 32) ≡ normalize w32 3
+unfolding shl shift-amount normalize
+shift-count-is-reduced-modulo-i32-width = refl
+
+pub arithmetic-shift-rounds-negative-down :
+    shr-s {w = w32} (normalize w32 (modulus w32 - 7)) (normalize w32 1)
+    ≡ normalize w32 (modulus w32 - 4)
+unfolding shr-s shift-amount is-negative magnitude normalize
+arithmetic-shift-rounds-negative-down = refl
+
+pub signed-narrow-i8-sign-extends :
+    word-bits {w = w32} (extend-narrow-signed {w = w32} n8 (normalize w32 255)) ≡ modulus w32 - 1
+unfolding extend-narrow-signed normalize word-bits
+signed-narrow-i8-sign-extends = refl
+
+pub unsigned-narrow-i8-zero-extends :
+    word-bits {w = w32} (truncate-narrow n8 (normalize w32 511)) ≡ 255
+unfolding truncate-narrow normalize word-bits
+unsigned-narrow-i8-zero-extends = refl
+
+pub true-encodes-as-canonical-i32 : word-bits {w = w32} (bool-to-i32 true) ≡ 1
+unfolding bool-to-i32 normalize word-bits
+true-encodes-as-canonical-i32 = refl
+
+pub false-encodes-as-canonical-i32 : word-bits {w = w32} (bool-to-i32 false) ≡ 0
+unfolding bool-to-i32 normalize word-bits
+false-encodes-as-canonical-i32 = refl
+
+pub signed-i32-extends-to-i64 :
+    word-bits {w = w64} (extend-i32-s-to-i64 (normalize w32 (modulus w32 - 1))) ≡ modulus w64 - 1
+unfolding extend-i32-s-to-i64 signed-word is-negative magnitude normalize word-bits
+signed-i32-extends-to-i64 = refl
+
+pub unsigned-i32-extends-to-i64 :
+    word-bits {w = w64} (extend-i32-u-to-i64 (normalize w32 (modulus w32 - 1))) ≡ modulus w32 - 1
+unfolding extend-i32-u-to-i64 normalize word-bits
+unsigned-i32-extends-to-i64 = refl
+
+pub i64-wraps-to-low-i32 :
+    word-bits {w = w32} (wrap-i64-to-i32 (normalize w64 (modulus w32 + 5))) ≡ 5
+unfolding wrap-i64-to-i32 normalize word-bits
+i64-wraps-to-low-i32 = refl
+
+pub rotate-left-masks-count-at-i32-width :
+    word-bits {w = w32} (rotl {w = w32} (normalize w32 1) (normalize w32 33)) ≡ 2
+unfolding rotl shift-amount normalize word-bits
+rotate-left-masks-count-at-i32-width = refl
+
+pub rotate-right-wraps-low-bit :
+    word-bits {w = w32} (rotr {w = w32} (normalize w32 1) (normalize w32 1)) ≡ modulus w32 / 2
+unfolding rotr shift-amount normalize word-bits
+rotate-right-wraps-low-bit = refl
+
+pub leading-zero-count-includes-zero-case : count-leading-zeros {w = w32} (normalize w32 0) ≡ 32
+unfolding count-leading-zeros count-leading-zeros-from normalize
+leading-zero-count-includes-zero-case = refl
+
+pub trailing-zero-count-includes-zero-case : count-trailing-zeros {w = w64} (normalize w64 0) ≡ 64
+unfolding count-trailing-zeros count-trailing-zeros-from normalize
+trailing-zero-count-includes-zero-case = refl
+
+pub population-count-counts-set-bits : count-ones {w = w32} (normalize w32 61680) ≡ 8
+unfolding count-ones count-ones-from normalize
+population-count-counts-set-bits = refl
+
+pub i64-sign-extends-i32-width :
+    word-bits {w = w64} (extend-narrow-signed {w = w64} n32 (normalize w64 (modulus w32 - 1)))
+    ≡ modulus w64 - 1
+unfolding extend-narrow-signed normalize word-bits
+i64-sign-extends-i32-width = refl
+
+pub eqz-recognizes-zero : eqz {w = w32} (normalize w32 0) ≡ true
+unfolding eqz normalize
+eqz-recognizes-zero = refl
+
+pub signed-less-equal-orders-negative :
+    eval-compare {w = w32} le-s-op (normalize w32 (modulus w32 - 1)) (normalize w32 0) ≡ true
+unfolding eval-compare slt is-negative magnitude normalize
+signed-less-equal-orders-negative = refl
+
+pub unsigned-less-equal-orders-negative-bit-pattern :
+    eval-compare {w = w32} le-u-op (normalize w32 (modulus w32 - 1)) (normalize w32 0) ≡ false
+unfolding eval-compare ult normalize
+unsigned-less-equal-orders-negative-bit-pattern = refl

@@ -1,0 +1,8 @@
+{
+  "name": "wasm-backend-shared",
+  "mounts": {
+    "std": "../../../../antt/lib",
+    "native": "../../../../antt/lib/native"
+  },
+  "native-extensions": ["nat"]
+}

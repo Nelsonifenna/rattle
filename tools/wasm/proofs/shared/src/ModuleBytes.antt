@@ -1,0 +1,77 @@
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌/◌
+from native.Bool use ltb
+from native.List use length, replicate
+from std.Bool use cond
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+
+-- The bytes that the backend's `module_bytes`, in rattle/compiler/backend/wasm/src/lib.rt, writes
+-- for functions with the given parameter counts, export names (`none` for a function that isn't
+-- exported) and bodies, in the order in which it writes them. Each function has the type of its
+-- own index, with i32 parameters and an i32 result.
+
+-- What `push_u32` writes: for each width that its contract states, that clause's bytes.
+unfoldable pub u32-bytes : ℕ → List ℕ
+u32-bytes value =
+    cond (ltb value 128) [ value ] (
+    cond (ltb value 16384) [ value % 128 + 128, value / 128 ] (
+    cond (ltb value 2097152) [ value % 128 + 128, value / 128 % 128 + 128, value / 16384 ] (
+    cond (ltb value 268435456)
+      [ value % 128 + 128, value / 128 % 128 + 128, value / 16384 % 128 + 128, value / 2097152 ]
+      [ value % 128 + 128, value / 128 % 128 + 128, value / 16384 % 128 + 128,
+          value / 2097152 % 128 + 128, value / 268435456 ])))
+
+-- What `write_section` writes: the section's id, its payload's length, and the payload.
+unfoldable pub section-bytes : ℕ → List ℕ → List ℕ
+section-bytes id payload = [ id ] ++ u32-bytes (length payload) ++ payload
+
+-- Function types: 0x60, the number of parameters, 0x7F (i32) for each, and one i32 result.
+unfoldable pub type-entries : List ℕ → List ℕ
+type-entries [] = []
+type-entries (parameters ∷ rest) =
+    [ 96 ] ++ u32-bytes parameters ++ replicate parameters 127 ++ [ 1, 127 ] ++ type-entries rest
+
+-- The type indices of `count` functions from `index` on: each function's own.
+unfoldable pub index-entries : ℕ → ℕ → List ℕ
+index-entries _ zero = []
+index-entries index (suc count) = u32-bytes index ++ index-entries (suc index) count
+
+unfoldable pub export-count : List (Option (List ℕ)) → ℕ
+export-count [] = 0
+export-count (none ∷ rest) = export-count rest
+export-count (some _ ∷ rest) = suc (export-count rest)
+
+-- The exports of the functions from `index` on: each name's length and bytes, 0x00 for a
+-- function, and its index.
+unfoldable pub export-entries : ℕ → List (Option (List ℕ)) → List ℕ
+export-entries _ [] = []
+export-entries index (none ∷ rest) = export-entries (suc index) rest
+export-entries index (some name ∷ rest) =
+    u32-bytes (length name) ++ name ++ [ 0 ] ++ u32-bytes index ++ export-entries (suc index) rest
+
+-- Code entries: each body's length, then the body.
+unfoldable pub code-entries : List (List ℕ) → List ℕ
+code-entries [] = []
+code-entries (body ∷ rest) = u32-bytes (length body) ++ body ++ code-entries rest
+
+-- What each section holds: a vector's count, then its entries.
+unfoldable pub type-payload : ℕ → List ℕ → List ℕ
+type-payload count parameters = u32-bytes count ++ type-entries parameters
+
+unfoldable pub function-payload : ℕ → List ℕ
+function-payload count = u32-bytes count ++ index-entries 0 count
+
+unfoldable pub export-payload : List (Option (List ℕ)) → List ℕ
+export-payload names = u32-bytes (export-count names) ++ export-entries 0 names
+
+unfoldable pub code-payload : ℕ → List (List ℕ) → List ℕ
+code-payload count bodies = u32-bytes count ++ code-entries bodies
+
+-- The header, then the type, function, export and code sections of `count` functions.
+unfoldable pub module-bytes : ℕ → List ℕ → List (Option (List ℕ)) → List (List ℕ) → List ℕ
+module-bytes count parameters names bodies =
+    [ 0, 97, 115, 109, 1, 0, 0, 0 ]
+      ++ section-bytes 1 (type-payload count parameters)
+      ++ section-bytes 3 (function-payload count)
+      ++ section-bytes 7 (export-payload names)
+      ++ section-bytes 10 (code-payload count bodies)

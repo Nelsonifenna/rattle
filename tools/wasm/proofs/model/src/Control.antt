@@ -1,0 +1,1038 @@
+from Prim.Native.Nat use suc, zero, ℕ
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use refl, ◌≡◌
+from WasmModel.Machine use
+    Check, Instruction, LabelKind, Stack, StateStepResult, TypeStack, Value, ValueType, accepted,
+    block-label, drop-value, eval-state-step, has-type, i32-binary, i32-eqz, i32-ty, i32-val,
+    i64-eqz, i64-ty, local-get, local-set, loop-label, nop, push-i32, push-i64, rejected,
+    state-stepped, state-stuck, state-trap, type-at, validate-local-get, validate-local-set,
+    validate-step
+from WasmModel.Scalar use add-op, eqz, normalize, w32, w64
+
+pub data ResultType : Type 0 where
+  no-result : ResultType
+  i32-result : ResultType
+  i64-result : ResultType
+
+pub data CallSignature : Type 0 where
+  call-signature : TypeStack → ResultType → CallSignature
+
+pub data CallSignatureLookup : Type 0 where
+  found-call-signature : CallSignature → CallSignatureLookup
+  missing-call-signature : CallSignatureLookup
+
+pub call-signature-at : ℕ → List CallSignature → CallSignatureLookup
+call-signature-at zero (signature ∷ _) = found-call-signature signature
+call-signature-at zero [] = missing-call-signature
+call-signature-at (suc index) (_ ∷ rest) = call-signature-at index rest
+call-signature-at (suc _) [] = missing-call-signature
+
+unfoldable pub reverse-types-into : TypeStack → TypeStack → TypeStack
+reverse-types-into [] reversed = reversed
+reverse-types-into (value-type ∷ rest) reversed = reverse-types-into rest (value-type ∷ reversed)
+
+pub finish-call-result : ResultType → TypeStack → TypeStack
+finish-call-result no-result stack = stack
+finish-call-result i32-result stack = i32-ty ∷ stack
+finish-call-result i64-result stack = i64-ty ∷ stack
+
+-- After an instruction that never falls through, Core types the rest of its
+-- sequence with a polymorphic stack: below the values pushed since, a value of
+-- any type can be popped. `true` marks such a dead stack, which holds only the
+-- values pushed since.
+pub pop-type : Bool → ValueType → TypeStack → Check TypeStack
+pop-type _ i32-ty (i32-ty ∷ stack) = accepted stack
+pop-type _ i64-ty (i64-ty ∷ stack) = accepted stack
+pop-type true _ [] = accepted []
+pop-type _ _ _ = rejected
+
+pub pop-result : Bool → ResultType → TypeStack → Check TypeStack
+pop-result _ no-result stack = accepted stack
+pop-result dead i32-result stack = pop-type dead i32-ty stack
+pop-result dead i64-result stack = pop-type dead i64-ty stack
+
+pub consume-call-arguments : Bool → TypeStack → ResultType → TypeStack → Check TypeStack
+consume-call-arguments _ [] result stack = accepted (finish-call-result result stack)
+consume-call-arguments dead (parameter ∷ parameters) result stack =
+    elim (pop-type dead parameter stack) [
+      | accepted rest ↦ consume-call-arguments dead parameters result rest
+      | rejected ↦ rejected
+    ]
+
+pub validate-call-signature : Bool → CallSignatureLookup → TypeStack → Check TypeStack
+validate-call-signature dead (found-call-signature (call-signature parameters result)) stack =
+    consume-call-arguments dead (reverse-types-into parameters []) result stack
+validate-call-signature _ missing-call-signature _ = rejected
+
+pub validate-call : Bool → ℕ → List CallSignature → TypeStack → Check TypeStack
+validate-call dead index signatures stack =
+    validate-call-signature dead (call-signature-at index signatures) stack
+
+mutual
+  pub data ControlInstruction : Type 0 where
+    basic : Instruction → ControlInstruction
+    block : ControlSequence → ControlInstruction
+    loop : ControlSequence → ControlInstruction
+    if-control : ControlSequence → ControlSequence → ControlInstruction
+    call-function : ℕ → ControlInstruction
+    branch : ℕ → ControlInstruction
+    branch-if : ℕ → ControlInstruction
+    return-control : ControlInstruction
+    unreachable-control : ControlInstruction
+
+  pub data ControlSequence : Type 0 where
+    sequence-end : ControlSequence
+    sequence-cons : ControlInstruction → ControlSequence → ControlSequence
+
+abbrev pub call-index-assignment-return-code : ℕ → ControlSequence
+call-index-assignment-return-code index =
+    sequence-cons (call-function index)
+      (sequence-cons (basic (local-set 0))
+        (sequence-cons (basic (local-get 0)) sequence-end))
+
+abbrev pub call-assignment-return-code : ControlSequence
+call-assignment-return-code = call-index-assignment-return-code 0
+
+abbrev pub i32-argument-call-assignment-return-code : ControlSequence
+i32-argument-call-assignment-return-code =
+    sequence-cons (basic (local-get 0))
+      (sequence-cons (call-function 0)
+        (sequence-cons (basic (local-set 1))
+          (sequence-cons (basic (local-get 1)) sequence-end)))
+
+abbrev pub two-i32-argument-call-assignment-return-code : ControlSequence
+two-i32-argument-call-assignment-return-code =
+    sequence-cons (basic (local-get 0))
+      (sequence-cons (basic (local-get 1))
+        (sequence-cons (call-function 0)
+          (sequence-cons (basic (local-set 2))
+            (sequence-cons (basic (local-get 2)) sequence-end))))
+
+pub data ControlFrame : Type 0 where
+  block-frame : Stack → ControlSequence → ControlFrame
+  loop-frame : Stack → ControlSequence → ControlSequence → ControlFrame
+
+pub data ControlState : Type 0 where
+  control-state : ControlSequence → List ControlFrame → List Value → Stack → ControlState
+
+pub data ControlStepResult : Type 0 where
+  control-next : ControlState → ControlStepResult
+  control-finished : List Value → Stack → ControlStepResult
+  control-returned : List Value → Stack → ControlStepResult
+  control-trap : ControlStepResult
+  control-stuck : ControlStepResult
+
+pub data ControlFlow : Type 0 where
+  flow-stack : TypeStack → ControlFlow
+  flow-no-fallthrough : ControlFlow
+
+pub data BranchDestination : Type 0 where
+  branch-to-block : Stack → ControlSequence → List ControlFrame → BranchDestination
+  branch-to-loop : Stack → ControlSequence → ControlFrame → List ControlFrame → BranchDestination
+  branch-to-function : BranchDestination
+  branch-missing : BranchDestination
+
+-- The function's own label lies past the enclosing frames.
+unfoldable pub resolve-control-branch : ℕ → List ControlFrame → BranchDestination
+resolve-control-branch zero (block-frame base continuation ∷ outer) =
+    branch-to-block base continuation outer
+resolve-control-branch zero (loop-frame base body continuation ∷ outer) =
+    branch-to-loop base body (loop-frame base body continuation) outer
+resolve-control-branch (suc depth) (_ ∷ rest) = resolve-control-branch depth rest
+resolve-control-branch zero [] = branch-to-function
+resolve-control-branch (suc _) [] = branch-missing
+
+-- A branch to the function's label returns from the function, as `return` does.
+unfoldable pub apply-control-branch : BranchDestination → List Value → Stack → ControlStepResult
+apply-control-branch (branch-to-block base continuation outer) locals _ =
+    control-next (control-state continuation outer locals base)
+apply-control-branch (branch-to-loop base body target outer) locals _ =
+    control-next (control-state body (target ∷ outer) locals base)
+apply-control-branch branch-to-function locals stack = control-returned locals stack
+apply-control-branch branch-missing _ _ = control-stuck
+
+unfoldable pub choose-if-body : Bool → ControlSequence → ControlSequence → ControlSequence
+choose-if-body true _ else-body = else-body
+choose-if-body false then-body _ = then-body
+
+unfoldable pub branch-if-result :
+    Bool → ℕ → List ControlFrame → List Value → Stack → ControlSequence → ControlStepResult
+branch-if-result true _ frames locals stack rest =
+    control-next (control-state rest frames locals stack)
+branch-if-result false depth frames locals stack _ =
+    apply-control-branch (resolve-control-branch depth frames) locals stack
+
+unfoldable pub lift-control-step :
+    StateStepResult → ControlSequence → List ControlFrame → ControlStepResult
+lift-control-step (state-stepped locals stack) rest frames =
+    control-next (control-state rest frames locals stack)
+lift-control-step state-trap _ _ = control-trap
+lift-control-step state-stuck _ _ = control-stuck
+
+pub flow-from-stack-check : Check TypeStack → Check ControlFlow
+flow-from-stack-check (accepted stack) = accepted (flow-stack stack)
+flow-from-stack-check rejected = rejected
+
+pub merge-control-flow : ControlFlow → ControlFlow → Check ControlFlow
+merge-control-flow (flow-stack []) (flow-stack []) = accepted (flow-stack [])
+merge-control-flow (flow-stack []) flow-no-fallthrough = accepted (flow-stack [])
+merge-control-flow flow-no-fallthrough (flow-stack []) = accepted (flow-stack [])
+merge-control-flow flow-no-fallthrough flow-no-fallthrough = accepted (flow-stack [])
+merge-control-flow _ _ = rejected
+
+pub merge-if-checks : Check ControlFlow → Check ControlFlow → Check ControlFlow
+merge-if-checks (accepted then-flow) (accepted else-flow) = merge-control-flow then-flow else-flow
+merge-if-checks _ _ = rejected
+
+-- A label's code has its declared type `[] → []` even when its body never falls
+-- through, so the code after it is reachable with the values below the label.
+pub finish-scoped-control : Check ControlFlow → TypeStack → Check ControlFlow
+finish-scoped-control (accepted (flow-stack [])) stack = accepted (flow-stack stack)
+finish-scoped-control (accepted flow-no-fallthrough) stack = accepted (flow-stack stack)
+finish-scoped-control _ _ = rejected
+
+pub finish-if-control : Check TypeStack → Check ControlFlow → Check ControlFlow
+finish-if-control (accepted stack) arms = finish-scoped-control arms stack
+finish-if-control rejected _ = rejected
+
+-- A basic instruction pops at most two values, each of one type or, for `drop`,
+-- of any, and pushes values of fixed types. So a dead stack is tried with no,
+-- then one, then two typed values below it, which finds a typing whenever
+-- unknown values give one, and the instruction pops each value added.
+pub dead-step-stacks : TypeStack → List TypeStack
+dead-step-stacks known =
+    [ known, known ++ [ i32-ty ], known ++ [ i64-ty ], known ++ [ i32-ty, i32-ty ],
+      known ++ [ i32-ty, i64-ty ], known ++ [ i64-ty, i32-ty ], known ++ [ i64-ty, i64-ty ] ]
+
+pub first-valid-step : TypeStack → Instruction → List TypeStack → Check TypeStack
+first-valid-step _ _ [] = rejected
+first-valid-step locals instruction (stack ∷ stacks) =
+    elim (validate-step locals instruction stack) [
+      | accepted next ↦ accepted next
+      | rejected ↦ first-valid-step locals instruction stacks
+    ]
+
+pub validate-basic : Bool → TypeStack → Instruction → TypeStack → Check TypeStack
+validate-basic false locals instruction stack = validate-step locals instruction stack
+validate-basic true locals instruction known =
+    first-valid-step locals instruction (dead-step-stacks known)
+
+pub finish-return : Check TypeStack → Check ControlFlow
+finish-return (accepted _) = accepted flow-no-fallthrough
+finish-return rejected = rejected
+
+-- `return` pops the function's result and drops any values below it.
+pub validate-return-stack : ResultType → Bool → TypeStack → Check ControlFlow
+validate-return-stack result dead stack = finish-return (pop-result dead result stack)
+
+-- Block and loop labels take no values, so a branch to one pops none. The
+-- function's own label lies past the enclosing ones, and a branch to it returns.
+pub validate-branch-depth :
+    ℕ → List LabelKind → ResultType → Bool → TypeStack → Check ControlFlow
+validate-branch-depth zero (_ ∷ _) _ _ _ = accepted flow-no-fallthrough
+validate-branch-depth (suc depth) (_ ∷ labels) result dead stack =
+    validate-branch-depth depth labels result dead stack
+validate-branch-depth zero [] result dead stack = validate-return-stack result dead stack
+validate-branch-depth (suc _) [] _ _ _ = rejected
+
+pub push-result-check : ResultType → Check TypeStack → Check ControlFlow
+push-result-check result (accepted stack) = accepted (flow-stack (finish-call-result result stack))
+push-result-check _ rejected = rejected
+
+-- A conditional branch leaves its label's values for the code after it: none
+-- for a block or loop, and the function's result for the function's label, as
+-- that label's types even when the stack is dead.
+pub conditional-branch-target :
+    ℕ → List LabelKind → ResultType → Bool → TypeStack → Check ControlFlow
+conditional-branch-target zero (_ ∷ _) _ _ stack = accepted (flow-stack stack)
+conditional-branch-target (suc depth) (_ ∷ labels) result dead stack =
+    conditional-branch-target depth labels result dead stack
+conditional-branch-target zero [] result dead stack =
+    push-result-check result (pop-result dead result stack)
+conditional-branch-target (suc _) [] _ _ _ = rejected
+
+pub validate-conditional-branch :
+    ℕ → List LabelKind → ResultType → Bool → TypeStack → Check ControlFlow
+validate-conditional-branch depth labels result dead stack =
+    elim (pop-type dead i32-ty stack) [
+      | accepted rest ↦ conditional-branch-target depth labels result dead rest
+      | rejected ↦ rejected
+    ]
+
+pub result-type-stack : ResultType → TypeStack
+result-type-stack no-result = []
+result-type-stack i32-result = [ i32-ty ]
+result-type-stack i64-result = [ i64-ty ]
+
+pub finish-control-function : ResultType → Check ControlFlow → Check TypeStack
+finish-control-function result (accepted flow-no-fallthrough) = accepted (result-type-stack result)
+finish-control-function no-result (accepted (flow-stack [])) = accepted []
+finish-control-function i32-result (accepted (flow-stack [ i32-ty ])) = accepted [ i32-ty ]
+finish-control-function i64-result (accepted (flow-stack [ i64-ty ])) = accepted [ i64-ty ]
+finish-control-function _ _ = rejected
+
+-- A dead sequence ends with the values it pushed on top of unknown ones, so they
+-- must be the top of what its label's end expects: none at the end of a block,
+-- loop or arm, and the result at the end of the function's own sequence.
+pub finish-dead-stack : List LabelKind → ResultType → TypeStack → Check ControlFlow
+finish-dead-stack _ _ [] = accepted flow-no-fallthrough
+finish-dead-stack [] i32-result [ i32-ty ] = accepted flow-no-fallthrough
+finish-dead-stack [] i64-result [ i64-ty ] = accepted flow-no-fallthrough
+finish-dead-stack _ _ _ = rejected
+
+-- The `Bool` says whether the stack is dead. A label's body starts live with the
+-- empty stack, as Core types it in a frame of its own.
+mutual
+  pub validate-control-sequence :
+      TypeStack
+      → List CallSignature
+      → List LabelKind
+      → ResultType
+      → Bool
+      → ControlSequence
+      → TypeStack
+      → Check ControlFlow
+  validate-control-sequence _ _ _ _ false sequence-end stack = accepted (flow-stack stack)
+  validate-control-sequence _ _ labels result true sequence-end known =
+      finish-dead-stack labels result known
+  validate-control-sequence locals signatures labels result dead (sequence-cons instruction rest)
+        stack =
+      elim (validate-control-instruction locals signatures labels result dead instruction stack) [
+        | accepted (flow-stack next) ↦
+            validate-control-sequence locals signatures labels result dead rest next
+        | accepted flow-no-fallthrough ↦
+            validate-control-sequence locals signatures labels result true rest []
+        | rejected ↦ rejected
+      ]
+
+  pub validate-control-instruction :
+      TypeStack
+      → List CallSignature
+      → List LabelKind
+      → ResultType
+      → Bool
+      → ControlInstruction
+      → TypeStack
+      → Check ControlFlow
+  validate-control-instruction locals _ _ _ dead (basic instruction) stack =
+      flow-from-stack-check (validate-basic dead locals instruction stack)
+  validate-control-instruction locals signatures labels result _ (block body) stack =
+      finish-scoped-control
+        (validate-control-sequence locals signatures (block-label ∷ labels) result false body [])
+        stack
+  validate-control-instruction locals signatures labels result _ (loop body) stack =
+      finish-scoped-control
+        (validate-control-sequence locals signatures (loop-label ∷ labels) result false body [])
+        stack
+  validate-control-instruction locals signatures labels result dead
+        (if-control then-body else-body) stack =
+      finish-if-control (pop-type dead i32-ty stack) (
+        merge-if-checks
+          (validate-control-sequence locals signatures (block-label ∷ labels) result false
+            then-body [])
+          (validate-control-sequence locals signatures (block-label ∷ labels) result false
+            else-body []))
+  validate-control-instruction _ signatures _ _ dead (call-function index) stack =
+      flow-from-stack-check (validate-call dead index signatures stack)
+  validate-control-instruction _ _ labels result dead (branch depth) stack =
+      validate-branch-depth depth labels result dead stack
+  validate-control-instruction _ _ labels result dead (branch-if depth) stack =
+      validate-conditional-branch depth labels result dead stack
+  validate-control-instruction _ _ _ result dead return-control stack =
+      validate-return-stack result dead stack
+  validate-control-instruction _ _ _ _ _ unreachable-control _ = accepted flow-no-fallthrough
+
+unfoldable pub validate-control-function-with-calls :
+    List CallSignature → TypeStack → ResultType → ControlSequence → Check TypeStack
+unfolding finish-control-function result-type-stack validate-control-sequence
+    validate-control-instruction finish-scoped-control finish-if-control merge-if-checks
+    merge-control-flow validate-branch-depth validate-conditional-branch conditional-branch-target
+    push-result-check validate-return-stack finish-return pop-result pop-type
+    flow-from-stack-check validate-basic validate-step first-valid-step dead-step-stacks
+    finish-dead-stack validate-call validate-call-signature consume-call-arguments
+    finish-call-result reverse-types-into call-signature-at
+validate-control-function-with-calls signatures locals result body =
+    finish-control-function result
+      (validate-control-sequence locals signatures [] result false body [])
+
+unfoldable pub validate-control-function :
+    TypeStack → ResultType → ControlSequence → Check TypeStack
+unfolding validate-control-function-with-calls
+validate-control-function locals result body =
+    validate-control-function-with-calls [] locals result body
+
+abbrev pub CopyLocalTypes : TypeStack → List (ℕ × ℕ) → ℕ → Type 0
+CopyLocalTypes locals [] result = type-at result locals ≡ has-type i32-ty
+CopyLocalTypes locals ((destination, source) ∷ rest) result =
+    type-at destination locals ≡ has-type i32-ty
+    × type-at source locals ≡ has-type i32-ty
+    × CopyLocalTypes locals rest result
+
+abbrev pub copy-code : List (ℕ × ℕ) → ℕ → ControlSequence
+copy-code [] result = sequence-cons (basic (local-get result)) sequence-end
+copy-code ((destination, source) ∷ rest) result =
+    sequence-cons (basic (local-get source))
+      (sequence-cons (basic (local-set destination)) (copy-code rest result))
+
+pub copy-code-validates :
+    (signatures : List CallSignature) (locals : TypeStack)
+    (copies : List (ℕ × ℕ)) (result : ℕ)
+    → CopyLocalTypes locals copies result
+    → validate-control-function-with-calls signatures locals i32-result
+        (copy-code copies result)
+        ≡ accepted [ i32-ty ]
+unfolding validate-control-function-with-calls
+    finish-control-function result-type-stack validate-control-sequence
+    validate-control-instruction flow-from-stack-check validate-basic validate-step
+    validate-local-get validate-local-set type-at CopyLocalTypes copy-code
+copy-code-validates signatures locals [] result result-type =
+    rw result-type refl
+copy-code-validates signatures locals ((destination, source) ∷ rest) result
+    (destination-type, source-type, rest-types) =
+  rw (source-type, destination-type,
+    copy-code-validates signatures locals rest result rest-types) refl
+
+unfoldable pub control-step : ControlState → ControlStepResult
+control-step (control-state sequence-end [] locals stack) = control-finished locals stack
+control-step (control-state sequence-end (block-frame _ rest ∷ frames) locals stack) =
+    control-next (control-state rest frames locals stack)
+control-step (control-state sequence-end (loop-frame _ _ rest ∷ frames) locals stack) =
+    control-next (control-state rest frames locals stack)
+control-step (control-state (sequence-cons (basic instruction) rest) frames locals stack) =
+    lift-control-step (eval-state-step instruction locals stack) rest frames
+control-step (control-state (sequence-cons (block body) rest) frames locals stack) =
+    control-next (control-state body (block-frame stack rest ∷ frames) locals stack)
+control-step (control-state (sequence-cons (loop body) rest) frames locals stack) =
+    control-next (control-state body (loop-frame stack body rest ∷ frames) locals stack)
+control-step
+      (control-state
+        (sequence-cons (if-control then-body else-body) rest)
+        frames locals
+        (i32-val condition ∷ stack)) =
+    control-next (
+      control-state (choose-if-body (eqz {w = w32} condition) then-body else-body)
+        (block-frame stack rest ∷ frames) locals stack)
+control-step (control-state (sequence-cons (if-control _ _) _) _ _ _) = control-stuck
+control-step (control-state (sequence-cons (call-function _) _) _ _ _) = control-stuck
+control-step (control-state (sequence-cons (branch depth) _) frames locals stack) =
+    apply-control-branch (resolve-control-branch depth frames) locals stack
+control-step
+      (control-state
+        (sequence-cons (branch-if depth) rest)
+        frames locals
+        (i32-val condition ∷ stack)) =
+    branch-if-result (eqz {w = w32} condition) depth frames locals stack rest
+control-step (control-state (sequence-cons (branch-if _) _) _ _ _) = control-stuck
+control-step (control-state (sequence-cons return-control _) _ locals stack) =
+    control-returned locals stack
+control-step (control-state (sequence-cons unreachable-control _) _ _ _) = control-trap
+
+pub block-branch-skips-to-continuation :
+    control-step (
+      control-state
+        (sequence-cons (branch 0) sequence-end)
+        [ block-frame [] (sequence-cons (basic nop) sequence-end) ]
+        []
+        [ i32-val (normalize w32 1) ])
+    ≡ control-next (control-state (sequence-cons (basic nop) sequence-end) [] [] [])
+unfolding control-step apply-control-branch resolve-control-branch
+block-branch-skips-to-continuation = refl
+
+pub loop-branch-restarts-body :
+    control-step (
+      control-state
+        (sequence-cons (branch 0) sequence-end)
+        [ loop-frame []
+            (sequence-cons (basic nop) sequence-end)
+            (sequence-cons (basic nop) sequence-end) ]
+        []
+        [ i32-val (normalize w32 1) ])
+    ≡ control-next (
+        control-state
+          (sequence-cons (basic nop) sequence-end)
+          [ loop-frame []
+              (sequence-cons (basic nop) sequence-end)
+              (sequence-cons (basic nop) sequence-end) ]
+          [] [])
+unfolding control-step apply-control-branch resolve-control-branch
+loop-branch-restarts-body = refl
+
+pub zero-branch-condition-falls-through :
+    control-step (
+      control-state
+        (sequence-cons (branch-if 0) (sequence-cons (basic nop) sequence-end))
+        [ block-frame [] (sequence-cons (basic nop) sequence-end) ]
+        []
+        [ i32-val (normalize w32 0) ])
+    ≡ control-next (
+        control-state
+          (sequence-cons (basic nop) sequence-end)
+          [ block-frame [] (sequence-cons (basic nop) sequence-end) ]
+          [] [])
+unfolding control-step branch-if-result eqz normalize
+zero-branch-condition-falls-through = refl
+
+pub if-zero-selects-else :
+    control-step (
+      control-state
+        (sequence-cons
+          (if-control
+            (sequence-cons (basic nop) sequence-end)
+            (sequence-cons unreachable-control sequence-end))
+          sequence-end)
+        [] []
+        [ i32-val (normalize w32 0) ])
+    ≡ control-next (
+        control-state
+          (sequence-cons unreachable-control sequence-end)
+          [ block-frame [] sequence-end ]
+          [] [])
+unfolding control-step choose-if-body eqz normalize
+if-zero-selects-else = refl
+
+pub nested-branch-selects-outer-block :
+    control-step (
+      control-state
+        (sequence-cons (branch 1) sequence-end)
+        [ block-frame [] sequence-end, block-frame [] (sequence-cons (basic nop) sequence-end) ]
+        []
+        [ i32-val (normalize w32 1) ])
+    ≡ control-next (control-state (sequence-cons (basic nop) sequence-end) [] [] [])
+unfolding control-step apply-control-branch resolve-control-branch
+nested-branch-selects-outer-block = refl
+
+pub branch-to-the-function-label-returns :
+    control-step (
+      control-state
+        (sequence-cons (branch 1) sequence-end)
+        [ block-frame [] sequence-end ]
+        []
+        [ i32-val (normalize w32 1), i32-val (normalize w32 7) ])
+    ≡ control-returned [] [ i32-val (normalize w32 1), i32-val (normalize w32 7) ]
+unfolding control-step apply-control-branch resolve-control-branch
+branch-to-the-function-label-returns = refl
+
+pub taken-conditional-branch-to-the-function-label-returns :
+    control-step (
+      control-state
+        (sequence-cons (branch-if 0) (sequence-cons (basic nop) sequence-end))
+        [] []
+        [ i32-val (normalize w32 1), i32-val (normalize w32 7) ])
+    ≡ control-returned [] [ i32-val (normalize w32 7) ]
+unfolding control-step branch-if-result apply-control-branch resolve-control-branch eqz normalize
+taken-conditional-branch-to-the-function-label-returns = refl
+
+pub missing-branch-target-is-stuck :
+    control-step (control-state (sequence-cons (branch 1) sequence-end) [] [] []) ≡ control-stuck
+unfolding control-step apply-control-branch resolve-control-branch
+missing-branch-target-is-stuck = refl
+
+pub nonzero-branch-condition-takes-branch :
+    control-step (
+      control-state
+        (sequence-cons (branch-if 0) (sequence-cons (basic nop) sequence-end))
+        [ block-frame [] (sequence-cons (basic nop) sequence-end) ]
+        []
+        [ i32-val (normalize w32 1) ])
+    ≡ control-next (control-state (sequence-cons (basic nop) sequence-end) [] [] [])
+unfolding control-step branch-if-result apply-control-branch resolve-control-branch eqz normalize
+nonzero-branch-condition-takes-branch = refl
+
+pub if-nonzero-selects-then :
+    control-step (
+      control-state
+        (sequence-cons
+          (if-control
+            (sequence-cons (basic nop) sequence-end)
+            (sequence-cons unreachable-control sequence-end))
+          sequence-end)
+        [] []
+        [ i32-val (normalize w32 1) ])
+    ≡ control-next (
+        control-state
+          (sequence-cons (basic nop) sequence-end)
+          [ block-frame [] sequence-end ]
+          [] [])
+unfolding control-step choose-if-body eqz normalize
+if-nonzero-selects-then = refl
+
+pub return-is-terminal :
+    control-step (
+      control-state (sequence-cons return-control sequence-end) [] [] [ i32-val (normalize w32 7) ])
+    ≡ control-returned [] [ i32-val (normalize w32 7) ]
+unfolding control-step normalize
+return-is-terminal = refl
+
+pub unreachable-traps :
+    control-step (control-state (sequence-cons unreachable-control sequence-end) [] [] [])
+    ≡ control-trap
+unfolding control-step
+unreachable-traps = refl
+
+pub validates-balanced-no-result-block :
+    validate-control-function [] no-result (
+      sequence-cons
+        (block (
+          sequence-cons
+            (basic (push-i32 (normalize w32 1)))
+            (sequence-cons (basic drop-value) sequence-end)))
+        sequence-end)
+    ≡ accepted []
+unfolding validate-control-function
+validates-balanced-no-result-block = refl
+
+pub rejects-stack-underflow-inside-block :
+    validate-control-function [] no-result
+      (sequence-cons (block (sequence-cons (basic i32-eqz) sequence-end)) sequence-end)
+    ≡ rejected
+unfolding validate-control-function
+rejects-stack-underflow-inside-block = refl
+
+pub validates-a-loop-that-branches-to-itself :
+    validate-control-function [] no-result
+      (sequence-cons (loop (sequence-cons (branch 0) sequence-end)) sequence-end)
+    ≡ accepted []
+unfolding validate-control-function
+validates-a-loop-that-branches-to-itself = refl
+
+pub rejects-a-branch-outside-the-supported-depth :
+    validate-control-function [] no-result (sequence-cons (branch 1) sequence-end) ≡ rejected
+unfolding validate-control-function
+rejects-a-branch-outside-the-supported-depth = refl
+
+pub validates-a-typed-return :
+    validate-control-function [] i32-result (
+      sequence-cons
+        (basic (push-i32 (normalize w32 7)))
+        (sequence-cons return-control sequence-end))
+    ≡ accepted [ i32-ty ]
+unfolding validate-control-function
+validates-a-typed-return = refl
+
+pub rejects-a-return-with-the-wrong-result :
+    validate-control-function [] i32-result (sequence-cons return-control sequence-end) ≡ rejected
+unfolding validate-control-function
+rejects-a-return-with-the-wrong-result = refl
+
+pub validates-direct-call-arguments-in-reverse-stack-order :
+    validate-control-function-with-calls
+      [ call-signature [ i32-ty, i64-ty ] i32-result ]
+      [] i32-result
+      (sequence-cons (basic (push-i32 (normalize w32 1))) (
+        sequence-cons
+          (basic (push-i64 (normalize w64 2)))
+          (sequence-cons (call-function 0) sequence-end)))
+    ≡ accepted [ i32-ty ]
+unfolding validate-control-function-with-calls finish-control-function result-type-stack
+    validate-control-sequence validate-control-instruction flow-from-stack-check validate-call
+    validate-call-signature consume-call-arguments finish-call-result reverse-types-into
+    call-signature-at validate-step
+validates-direct-call-arguments-in-reverse-stack-order = refl
+
+pub rejects-direct-call-with-wrong-argument-types :
+    validate-control-function-with-calls
+      [ call-signature [ i32-ty, i64-ty ] no-result ]
+      [] no-result
+      (sequence-cons (basic (push-i32 (normalize w32 1))) (
+        sequence-cons
+          (basic (push-i32 (normalize w32 2)))
+          (sequence-cons (call-function 0) sequence-end)))
+    ≡ rejected
+unfolding validate-control-function-with-calls finish-control-function result-type-stack
+    validate-control-sequence validate-control-instruction flow-from-stack-check validate-call
+    validate-call-signature consume-call-arguments finish-call-result reverse-types-into
+    call-signature-at validate-step
+rejects-direct-call-with-wrong-argument-types = refl
+
+pub rejects-direct-call-to-missing-function :
+    validate-control-function-with-calls [] [] no-result
+      (sequence-cons (call-function 0) sequence-end)
+    ≡ rejected
+unfolding validate-control-function-with-calls finish-control-function result-type-stack
+    validate-control-sequence validate-control-instruction flow-from-stack-check validate-call
+    validate-call-signature call-signature-at
+rejects-direct-call-to-missing-function = refl
+
+pub validates-both-no-result-if-arms :
+    validate-control-function [] no-result (
+      sequence-cons (basic (push-i32 (normalize w32 1))) (
+        sequence-cons
+          (if-control (sequence-cons (basic nop) sequence-end) sequence-end)
+          sequence-end))
+    ≡ accepted []
+unfolding validate-control-function
+validates-both-no-result-if-arms = refl
+
+pub rejects-if-without-an-i32-condition :
+    validate-control-function [] no-result
+      (sequence-cons (if-control sequence-end sequence-end) sequence-end)
+    ≡ rejected
+unfolding validate-control-function
+rejects-if-without-an-i32-condition = refl
+
+pub validates-conditional-branch-to-block :
+    validate-control-function [] no-result (
+      sequence-cons
+        (block (
+          sequence-cons
+            (basic (push-i32 (normalize w32 0)))
+            (sequence-cons (branch-if 0) sequence-end)))
+        sequence-end)
+    ≡ accepted []
+unfolding validate-control-function
+validates-conditional-branch-to-block = refl
+
+-- A `return` inside a label still returns from the function, and a label's code
+-- has type `[] → []` even when its body never falls through; wabt and V8 agree
+-- with each verdict below.
+pub rejects-a-result-function-ending-in-an-endless-loop :
+    validate-control-function [] i32-result
+      (sequence-cons (loop (sequence-cons (branch 0) sequence-end)) sequence-end)
+    ≡ rejected
+unfolding validate-control-function
+rejects-a-result-function-ending-in-an-endless-loop = refl
+
+pub rejects-a-result-function-ending-in-a-trapping-block :
+    validate-control-function [] i32-result
+      (sequence-cons (block (sequence-cons unreachable-control sequence-end)) sequence-end)
+    ≡ rejected
+unfolding validate-control-function
+rejects-a-result-function-ending-in-a-trapping-block = refl
+
+pub rejects-a-result-function-ending-in-an-if-whose-arms-trap :
+    validate-control-function [] i32-result (
+      sequence-cons (basic (push-i32 (normalize w32 1))) (
+        sequence-cons
+          (if-control
+            (sequence-cons unreachable-control sequence-end)
+            (sequence-cons unreachable-control sequence-end))
+          sequence-end))
+    ≡ rejected
+unfolding validate-control-function
+rejects-a-result-function-ending-in-an-if-whose-arms-trap = refl
+
+pub rejects-an-empty-return-inside-a-block-of-a-result-function :
+    validate-control-function [] i32-result (
+      sequence-cons
+        (block (sequence-cons return-control sequence-end))
+        (sequence-cons unreachable-control sequence-end))
+    ≡ rejected
+unfolding validate-control-function
+rejects-an-empty-return-inside-a-block-of-a-result-function = refl
+
+pub validates-a-typed-return-inside-a-block :
+    validate-control-function [] i32-result (
+      sequence-cons
+        (block (
+          sequence-cons
+            (basic (push-i32 (normalize w32 1)))
+            (sequence-cons return-control sequence-end)))
+        (sequence-cons unreachable-control sequence-end))
+    ≡ accepted [ i32-ty ]
+unfolding validate-control-function
+validates-a-typed-return-inside-a-block = refl
+
+pub validates-code-after-a-block-that-returns :
+    validate-control-function [] i32-result (
+      sequence-cons
+        (block (
+          sequence-cons
+            (basic (push-i32 (normalize w32 1)))
+            (sequence-cons return-control sequence-end)))
+        (sequence-cons (basic (push-i32 (normalize w32 0))) sequence-end))
+    ≡ accepted [ i32-ty ]
+unfolding validate-control-function
+validates-code-after-a-block-that-returns = refl
+
+pub validates-a-typed-return-inside-an-if-arm :
+    validate-control-function [] i32-result (
+      sequence-cons (basic (push-i32 (normalize w32 1))) (
+        sequence-cons
+          (if-control (
+              sequence-cons
+                (basic (push-i32 (normalize w32 1)))
+                (sequence-cons return-control sequence-end))
+            sequence-end)
+          (sequence-cons (basic (push-i32 (normalize w32 0))) sequence-end)))
+    ≡ accepted [ i32-ty ]
+unfolding validate-control-function
+validates-a-typed-return-inside-an-if-arm = refl
+
+pub validates-a-typed-return-inside-a-loop :
+    validate-control-function [] i32-result (
+      sequence-cons
+        (loop (
+          sequence-cons
+            (basic (push-i32 (normalize w32 1)))
+            (sequence-cons return-control sequence-end)))
+        (sequence-cons unreachable-control sequence-end))
+    ≡ accepted [ i32-ty ]
+unfolding validate-control-function
+validates-a-typed-return-inside-a-loop = refl
+
+pub validates-a-typed-return-inside-an-else-arm :
+    validate-control-function [] i32-result (
+      sequence-cons (basic (push-i32 (normalize w32 0))) (
+        sequence-cons
+          (if-control sequence-end (
+              sequence-cons
+                (basic (push-i32 (normalize w32 1)))
+                (sequence-cons return-control sequence-end)))
+          (sequence-cons (basic (push-i32 (normalize w32 0))) sequence-end)))
+    ≡ accepted [ i32-ty ]
+unfolding validate-control-function
+validates-a-typed-return-inside-an-else-arm = refl
+
+-- A branch depth counts enclosing labels outward from the innermost one; wabt
+-- and V8 agree with each verdict below.
+pub validates-a-branch-to-an-outer-block :
+    validate-control-function [] no-result (
+      sequence-cons
+        (block (sequence-cons (loop (sequence-cons (branch 1) sequence-end)) sequence-end))
+        sequence-end)
+    ≡ accepted []
+unfolding validate-control-function
+validates-a-branch-to-an-outer-block = refl
+
+pub validates-a-conditional-branch-to-an-outer-loop :
+    validate-control-function [] no-result (
+      sequence-cons
+        (loop (
+          sequence-cons
+            (block (
+              sequence-cons
+                (basic (push-i32 (normalize w32 0)))
+                (sequence-cons (branch-if 1) sequence-end)))
+            sequence-end))
+        sequence-end)
+    ≡ accepted []
+unfolding validate-control-function
+validates-a-conditional-branch-to-an-outer-loop = refl
+
+pub validates-a-branch-from-an-if-arm-out-of-a-loop :
+    validate-control-function [] no-result (
+      sequence-cons
+        (block (
+          sequence-cons
+            (loop (
+              sequence-cons (basic (push-i32 (normalize w32 1))) (
+                sequence-cons
+                  (if-control sequence-end (sequence-cons (branch 2) sequence-end))
+                  (sequence-cons (branch 0) sequence-end))))
+            sequence-end))
+        sequence-end)
+    ≡ accepted []
+unfolding validate-control-function
+validates-a-branch-from-an-if-arm-out-of-a-loop = refl
+
+pub validates-code-after-a-branch-to-an-outer-block :
+    validate-control-function [] no-result (
+      sequence-cons
+        (block (
+          sequence-cons
+            (block (sequence-cons (branch 1) (sequence-cons (basic nop) sequence-end)))
+            sequence-end))
+        sequence-end)
+    ≡ accepted []
+unfolding validate-control-function
+validates-code-after-a-branch-to-an-outer-block = refl
+
+pub rejects-a-branch-past-the-outermost-label :
+    validate-control-function [] no-result (
+      sequence-cons
+        (block (sequence-cons (loop (sequence-cons (branch 3) sequence-end)) sequence-end))
+        sequence-end)
+    ≡ rejected
+unfolding validate-control-function
+rejects-a-branch-past-the-outermost-label = refl
+
+pub validates-code-after-a-branch-to-an-outer-loop :
+    validate-control-function [] no-result (
+      sequence-cons
+        (loop (
+          sequence-cons
+            (block (sequence-cons (branch 1) (sequence-cons (basic nop) sequence-end)))
+            sequence-end))
+        sequence-end)
+    ≡ accepted []
+unfolding validate-control-function
+validates-code-after-a-branch-to-an-outer-loop = refl
+
+-- Core types the code after an instruction that never falls through with a
+-- polymorphic stack, lets a label's code leave the values below it in place, lets
+-- `return` drop values below the result, and lets a branch name the function's
+-- own label; wabt 1.0.36 and V8 agree with each verdict below.
+pub validates-a-result-after-unreachable :
+    validate-control-function [] i32-result (
+      sequence-cons unreachable-control
+        (sequence-cons (basic (push-i32 (normalize w32 1))) sequence-end))
+    ≡ accepted [ i32-ty ]
+unfolding validate-control-function
+validates-a-result-after-unreachable = refl
+
+pub validates-an-operator-with-unknown-operands :
+    validate-control-function [] i32-result (
+      sequence-cons unreachable-control (
+        sequence-cons
+          (basic (push-i32 (normalize w32 10)))
+          (sequence-cons (basic (i32-binary add-op)) sequence-end)))
+    ≡ accepted [ i32-ty ]
+unfolding validate-control-function
+validates-an-operator-with-unknown-operands = refl
+
+pub validates-a-drop-of-an-unknown-value-after-return :
+    validate-control-function [] no-result
+      (sequence-cons return-control (sequence-cons (basic drop-value) sequence-end))
+    ≡ accepted []
+unfolding validate-control-function
+validates-a-drop-of-an-unknown-value-after-return = refl
+
+pub validates-labels-and-an-operator-on-a-dead-stack :
+    validate-control-function [] i32-result (
+      sequence-cons unreachable-control (
+        sequence-cons (block (sequence-cons (basic nop) sequence-end)) (
+          sequence-cons (if-control sequence-end sequence-end)
+            (sequence-cons (basic (i32-binary add-op)) sequence-end))))
+    ≡ accepted [ i32-ty ]
+unfolding validate-control-function
+validates-labels-and-an-operator-on-a-dead-stack = refl
+
+pub rejects-a-mistyped-operand-after-unreachable :
+    validate-control-function [] no-result (
+      sequence-cons unreachable-control (
+        sequence-cons (basic (push-i64 (normalize w64 0))) (
+          sequence-cons (basic i32-eqz) (sequence-cons (basic drop-value) sequence-end))))
+    ≡ rejected
+unfolding validate-control-function
+rejects-a-mistyped-operand-after-unreachable = refl
+
+pub rejects-a-value-left-at-the-end-of-a-dead-block :
+    validate-control-function [] no-result (
+      sequence-cons
+        (block (
+          sequence-cons unreachable-control
+            (sequence-cons (basic (push-i32 (normalize w32 1))) sequence-end)))
+        sequence-end)
+    ≡ rejected
+unfolding validate-control-function
+rejects-a-value-left-at-the-end-of-a-dead-block = refl
+
+pub rejects-a-function-result-left-at-the-end-of-a-dead-block :
+    validate-control-function [] i32-result (
+      sequence-cons
+        (block (
+          sequence-cons unreachable-control
+            (sequence-cons (basic (push-i32 (normalize w32 1))) sequence-end)))
+        (sequence-cons unreachable-control sequence-end))
+    ≡ rejected
+unfolding validate-control-function
+rejects-a-function-result-left-at-the-end-of-a-dead-block = refl
+
+pub rejects-a-dead-result-of-the-wrong-type :
+    validate-control-function [] i32-result (
+      sequence-cons unreachable-control
+        (sequence-cons (basic (push-i64 (normalize w64 1))) sequence-end))
+    ≡ rejected
+unfolding validate-control-function
+rejects-a-dead-result-of-the-wrong-type = refl
+
+pub validates-a-dead-call-with-unknown-arguments :
+    validate-control-function-with-calls
+      [ call-signature [ i32-ty, i64-ty ] i32-result ]
+      [] i32-result (
+        sequence-cons unreachable-control (
+          sequence-cons
+            (basic (push-i64 (normalize w64 2)))
+            (sequence-cons (call-function 0) sequence-end)))
+    ≡ accepted [ i32-ty ]
+unfolding validate-control-function-with-calls
+validates-a-dead-call-with-unknown-arguments = refl
+
+pub rejects-a-dead-call-with-a-mistyped-argument :
+    validate-control-function-with-calls
+      [ call-signature [ i32-ty, i64-ty ] i32-result ]
+      [] i32-result (
+        sequence-cons unreachable-control (
+          sequence-cons
+            (basic (push-i32 (normalize w32 2)))
+            (sequence-cons (call-function 0) sequence-end)))
+    ≡ rejected
+unfolding validate-control-function-with-calls
+rejects-a-dead-call-with-a-mistyped-argument = refl
+
+pub validates-labels-above-a-value :
+    validate-control-function [] i32-result (
+      sequence-cons (basic (push-i32 (normalize w32 1))) (
+        sequence-cons (block (sequence-cons (basic nop) sequence-end)) (
+          sequence-cons (loop (sequence-cons (basic nop) sequence-end)) (
+            sequence-cons (basic (push-i32 (normalize w32 0)))
+              (sequence-cons (if-control sequence-end sequence-end) sequence-end)))))
+    ≡ accepted [ i32-ty ]
+unfolding validate-control-function
+validates-labels-above-a-value = refl
+
+pub rejects-a-block-that-pops-a-value-below-it :
+    validate-control-function [] i32-result (
+      sequence-cons (basic (push-i32 (normalize w32 1))) (
+        sequence-cons (basic (push-i32 (normalize w32 2))) (
+          sequence-cons (block (sequence-cons (basic drop-value) sequence-end)) sequence-end)))
+    ≡ rejected
+unfolding validate-control-function
+rejects-a-block-that-pops-a-value-below-it = refl
+
+pub validates-a-return-above-other-values :
+    validate-control-function [] i32-result (
+      sequence-cons (basic (push-i64 (normalize w64 1))) (
+        sequence-cons (basic (push-i32 (normalize w32 2)))
+          (sequence-cons return-control sequence-end)))
+    ≡ accepted [ i32-ty ]
+unfolding validate-control-function
+validates-a-return-above-other-values = refl
+
+pub validates-a-branch-to-the-function-label :
+    validate-control-function [] i32-result (
+      sequence-cons
+        (block (
+          sequence-cons
+            (basic (push-i32 (normalize w32 7)))
+            (sequence-cons (branch 1) sequence-end)))
+        (sequence-cons unreachable-control sequence-end))
+    ≡ accepted [ i32-ty ]
+unfolding validate-control-function
+validates-a-branch-to-the-function-label = refl
+
+pub rejects-a-branch-to-the-function-label-without-the-result :
+    validate-control-function [] i32-result (sequence-cons (branch 0) sequence-end) ≡ rejected
+unfolding validate-control-function
+rejects-a-branch-to-the-function-label-without-the-result = refl
+
+pub validates-a-conditional-branch-to-the-function-label :
+    validate-control-function [] i32-result (
+      sequence-cons (basic (push-i32 (normalize w32 7))) (
+        sequence-cons (basic (push-i32 (normalize w32 1)))
+          (sequence-cons (branch-if 0) sequence-end)))
+    ≡ accepted [ i32-ty ]
+unfolding validate-control-function
+validates-a-conditional-branch-to-the-function-label = refl
+
+-- After a conditional branch to the function's label, the stack holds that
+-- label's result type, also when it was dead.
+pub validates-a-dead-conditional-branch-to-the-function-label :
+    validate-control-function [] i32-result
+      (sequence-cons unreachable-control (sequence-cons (branch-if 0) sequence-end))
+    ≡ accepted [ i32-ty ]
+unfolding validate-control-function
+validates-a-dead-conditional-branch-to-the-function-label = refl
+
+pub rejects-a-mistyped-use-of-a-dead-conditional-branch-result :
+    validate-control-function [] i32-result (
+      sequence-cons
+        (block (
+          sequence-cons unreachable-control (
+            sequence-cons (branch-if 1) (
+              sequence-cons (basic i64-eqz) (sequence-cons (basic drop-value) sequence-end)))))
+        (sequence-cons unreachable-control sequence-end))
+    ≡ rejected
+unfolding validate-control-function
+rejects-a-mistyped-use-of-a-dead-conditional-branch-result = refl

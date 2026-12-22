@@ -1,0 +1,442 @@
+from Prim.Native.Nat use suc, zero, ℕ
+from std.List use List, [], ◌∷◌
+from std.Path use refl, ◌≡◌
+from WasmModel.Scalar use
+    BinaryOp, CompareOp, ExecResult, Word, add, add-op, bool-to-i32, count-leading-zeros,
+    count-ones, count-trailing-zeros, eqz, eval-binary, eval-compare, extend-i32-s-to-i64,
+    extend-i32-u-to-i64, extend-narrow-signed, n16, n32, n8, normalize, returned, rotl-op, rotr-op,
+    trapped, udiv, udiv-op, w32, w64, wrap-i64-to-i32
+
+pub data Value : Type 0 where
+  i32-val : Word w32 → Value
+  i64-val : Word w64 → Value
+
+pub data ValueType : Type 0 where
+  i32-ty : ValueType
+  i64-ty : ValueType
+
+pub value-type : Value → ValueType
+value-type (i32-val _) = i32-ty
+value-type (i64-val _) = i64-ty
+
+abbrev pub Stack : Type 0
+Stack = List Value
+
+abbrev pub TypeStack : Type 0
+TypeStack = List ValueType
+
+pub data Instruction : Type 0 where
+  push-i32 : Word w32 → Instruction
+  push-i64 : Word w64 → Instruction
+  i32-binary : BinaryOp → Instruction
+  i64-binary : BinaryOp → Instruction
+  i32-compare : CompareOp → Instruction
+  i64-compare : CompareOp → Instruction
+  i32-eqz : Instruction
+  i64-eqz : Instruction
+  i32-clz : Instruction
+  i32-ctz : Instruction
+  i32-popcnt : Instruction
+  i64-clz : Instruction
+  i64-ctz : Instruction
+  i64-popcnt : Instruction
+  i32-wrap-i64 : Instruction
+  i64-extend-i32-s : Instruction
+  i64-extend-i32-u : Instruction
+  i32-extend8-s : Instruction
+  i32-extend16-s : Instruction
+  i64-extend8-s : Instruction
+  i64-extend16-s : Instruction
+  i64-extend32-s : Instruction
+  local-get : ℕ → Instruction
+  local-set : ℕ → Instruction
+  drop-value : Instruction
+  nop : Instruction
+
+pub data TypeLookup : Type 0 where
+  has-type : ValueType → TypeLookup
+  missing-type : TypeLookup
+
+unfoldable pub type-at : ℕ → TypeStack → TypeLookup
+type-at zero (local-type ∷ _) = has-type local-type
+type-at zero [] = missing-type
+type-at (suc index) (_ ∷ rest) = type-at index rest
+type-at (suc _) [] = missing-type
+
+pub data Check (A : Type 0) : Type 0 where
+  accepted : A → Check A
+  rejected : Check A
+
+pub data LabelKind : Type 0 where
+  block-label : LabelKind
+  loop-label : LabelKind
+
+pub data BranchTarget : Type 0 where
+  exit-block : BranchTarget
+  repeat-loop : BranchTarget
+  missing-target : BranchTarget
+
+pub branch-target : ℕ → List LabelKind → BranchTarget
+branch-target zero (block-label ∷ _) = exit-block
+branch-target zero (loop-label ∷ _) = repeat-loop
+branch-target (suc depth) (_ ∷ rest) = branch-target depth rest
+branch-target _ [] = missing-target
+
+pub check-branch-target : BranchTarget → Check BranchTarget
+check-branch-target exit-block = accepted exit-block
+check-branch-target repeat-loop = accepted repeat-loop
+check-branch-target missing-target = rejected
+
+pub validate-branch : ℕ → List LabelKind → Check BranchTarget
+validate-branch depth labels = check-branch-target (branch-target depth labels)
+
+unfoldable pub validate-local-get : TypeLookup → TypeStack → Check TypeStack
+validate-local-get (has-type local-type) stack = accepted (local-type ∷ stack)
+validate-local-get missing-type _ = rejected
+
+unfoldable pub validate-local-set : TypeLookup → TypeStack → Check TypeStack
+validate-local-set (has-type i32-ty) (i32-ty ∷ rest) = accepted rest
+validate-local-set (has-type i64-ty) (i64-ty ∷ rest) = accepted rest
+validate-local-set _ _ = rejected
+
+unfoldable pub validate-step : TypeStack → Instruction → TypeStack → Check TypeStack
+unfolding validate-local-get validate-local-set type-at
+validate-step _ (push-i32 _) stack = accepted (i32-ty ∷ stack)
+validate-step _ (push-i64 _) stack = accepted (i64-ty ∷ stack)
+validate-step _ (i32-binary _) (i32-ty ∷ i32-ty ∷ rest) = accepted (i32-ty ∷ rest)
+validate-step _ (i32-binary _) _ = rejected
+validate-step _ (i64-binary _) (i64-ty ∷ i64-ty ∷ rest) = accepted (i64-ty ∷ rest)
+validate-step _ (i64-binary _) _ = rejected
+validate-step _ (i32-compare _) (i32-ty ∷ i32-ty ∷ rest) = accepted (i32-ty ∷ rest)
+validate-step _ (i32-compare _) _ = rejected
+validate-step _ (i64-compare _) (i64-ty ∷ i64-ty ∷ rest) = accepted (i32-ty ∷ rest)
+validate-step _ (i64-compare _) _ = rejected
+validate-step _ i32-eqz (i32-ty ∷ rest) = accepted (i32-ty ∷ rest)
+validate-step _ i32-eqz _ = rejected
+validate-step _ i64-eqz (i64-ty ∷ rest) = accepted (i32-ty ∷ rest)
+validate-step _ i64-eqz _ = rejected
+validate-step _ i32-clz (i32-ty ∷ rest) = accepted (i32-ty ∷ rest)
+validate-step _ i32-clz _ = rejected
+validate-step _ i32-ctz (i32-ty ∷ rest) = accepted (i32-ty ∷ rest)
+validate-step _ i32-ctz _ = rejected
+validate-step _ i32-popcnt (i32-ty ∷ rest) = accepted (i32-ty ∷ rest)
+validate-step _ i32-popcnt _ = rejected
+validate-step _ i64-clz (i64-ty ∷ rest) = accepted (i64-ty ∷ rest)
+validate-step _ i64-clz _ = rejected
+validate-step _ i64-ctz (i64-ty ∷ rest) = accepted (i64-ty ∷ rest)
+validate-step _ i64-ctz _ = rejected
+validate-step _ i64-popcnt (i64-ty ∷ rest) = accepted (i64-ty ∷ rest)
+validate-step _ i64-popcnt _ = rejected
+validate-step _ i32-wrap-i64 (i64-ty ∷ rest) = accepted (i32-ty ∷ rest)
+validate-step _ i32-wrap-i64 _ = rejected
+validate-step _ i64-extend-i32-s (i32-ty ∷ rest) = accepted (i64-ty ∷ rest)
+validate-step _ i64-extend-i32-s _ = rejected
+validate-step _ i64-extend-i32-u (i32-ty ∷ rest) = accepted (i64-ty ∷ rest)
+validate-step _ i64-extend-i32-u _ = rejected
+validate-step _ i32-extend8-s (i32-ty ∷ rest) = accepted (i32-ty ∷ rest)
+validate-step _ i32-extend8-s _ = rejected
+validate-step _ i32-extend16-s (i32-ty ∷ rest) = accepted (i32-ty ∷ rest)
+validate-step _ i32-extend16-s _ = rejected
+validate-step _ i64-extend8-s (i64-ty ∷ rest) = accepted (i64-ty ∷ rest)
+validate-step _ i64-extend8-s _ = rejected
+validate-step _ i64-extend16-s (i64-ty ∷ rest) = accepted (i64-ty ∷ rest)
+validate-step _ i64-extend16-s _ = rejected
+validate-step _ i64-extend32-s (i64-ty ∷ rest) = accepted (i64-ty ∷ rest)
+validate-step _ i64-extend32-s _ = rejected
+validate-step locals (local-get index) stack = validate-local-get (type-at index locals) stack
+validate-step locals (local-set index) stack = validate-local-set (type-at index locals) stack
+validate-step _ drop-value (_ ∷ rest) = accepted rest
+validate-step _ drop-value [] = rejected
+validate-step _ nop stack = accepted stack
+
+pub data LocalRead : Type 0 where
+  local-value : Value → LocalRead
+  no-local : LocalRead
+
+unfoldable pub read-local : ℕ → List Value → LocalRead
+read-local zero (value ∷ _) = local-value value
+read-local zero [] = no-local
+read-local (suc index) (_ ∷ rest) = read-local index rest
+read-local (suc _) [] = no-local
+
+pub data LocalWrite : Type 0 where
+  locals-updated : List Value → LocalWrite
+  local-write-failed : LocalWrite
+
+unfoldable pub rebuild-local : Value → LocalWrite → LocalWrite
+rebuild-local head (locals-updated rest) = locals-updated (head ∷ rest)
+rebuild-local _ local-write-failed = local-write-failed
+
+unfoldable pub write-local : ℕ → Value → List Value → LocalWrite
+write-local zero value (_ ∷ rest) = locals-updated (value ∷ rest)
+write-local zero _ [] = local-write-failed
+write-local (suc index) value (head ∷ rest) = rebuild-local head (write-local index value rest)
+write-local (suc _) _ [] = local-write-failed
+
+pub data StepResult : Type 0 where
+  stepped : Stack → StepResult
+  step-trap : StepResult
+  stuck : StepResult
+
+unfoldable pub result-i32 : ExecResult w32 → Stack → StepResult
+result-i32 (returned value) rest = stepped (i32-val value ∷ rest)
+result-i32 trapped _ = step-trap
+
+unfoldable pub result-i64 : ExecResult w64 → Stack → StepResult
+result-i64 (returned value) rest = stepped (i64-val value ∷ rest)
+result-i64 trapped _ = step-trap
+
+unfoldable pub eval-step : Instruction → Stack → StepResult
+eval-step (push-i32 value) stack = stepped (i32-val value ∷ stack)
+eval-step (push-i64 value) stack = stepped (i64-val value ∷ stack)
+eval-step (i32-binary op) (i32-val right ∷ i32-val left ∷ rest) =
+    result-i32 (eval-binary {w = w32} op left right) rest
+eval-step (i32-binary _) _ = stuck
+eval-step (i64-binary op) (i64-val right ∷ i64-val left ∷ rest) =
+    result-i64 (eval-binary {w = w64} op left right) rest
+eval-step (i64-binary _) _ = stuck
+eval-step (i32-compare op) (i32-val right ∷ i32-val left ∷ rest) =
+    stepped (i32-val (bool-to-i32 (eval-compare {w = w32} op left right)) ∷ rest)
+eval-step (i32-compare _) _ = stuck
+eval-step (i64-compare op) (i64-val right ∷ i64-val left ∷ rest) =
+    stepped (i32-val (bool-to-i32 (eval-compare {w = w64} op left right)) ∷ rest)
+eval-step (i64-compare _) _ = stuck
+eval-step i32-eqz (i32-val value ∷ rest) =
+    stepped (i32-val (bool-to-i32 (eqz {w = w32} value)) ∷ rest)
+eval-step i32-eqz _ = stuck
+eval-step i64-eqz (i64-val value ∷ rest) =
+    stepped (i32-val (bool-to-i32 (eqz {w = w64} value)) ∷ rest)
+eval-step i64-eqz _ = stuck
+eval-step i32-clz (i32-val value ∷ rest) =
+    stepped (i32-val (normalize w32 (count-leading-zeros {w = w32} value)) ∷ rest)
+eval-step i32-clz _ = stuck
+eval-step i32-ctz (i32-val value ∷ rest) =
+    stepped (i32-val (normalize w32 (count-trailing-zeros {w = w32} value)) ∷ rest)
+eval-step i32-ctz _ = stuck
+eval-step i32-popcnt (i32-val value ∷ rest) =
+    stepped (i32-val (normalize w32 (count-ones {w = w32} value)) ∷ rest)
+eval-step i32-popcnt _ = stuck
+eval-step i64-clz (i64-val value ∷ rest) =
+    stepped (i64-val (normalize w64 (count-leading-zeros {w = w64} value)) ∷ rest)
+eval-step i64-clz _ = stuck
+eval-step i64-ctz (i64-val value ∷ rest) =
+    stepped (i64-val (normalize w64 (count-trailing-zeros {w = w64} value)) ∷ rest)
+eval-step i64-ctz _ = stuck
+eval-step i64-popcnt (i64-val value ∷ rest) =
+    stepped (i64-val (normalize w64 (count-ones {w = w64} value)) ∷ rest)
+eval-step i64-popcnt _ = stuck
+eval-step i32-wrap-i64 (i64-val value ∷ rest) = stepped (i32-val (wrap-i64-to-i32 value) ∷ rest)
+eval-step i32-wrap-i64 _ = stuck
+eval-step i64-extend-i32-s (i32-val value ∷ rest) =
+    stepped (i64-val (extend-i32-s-to-i64 value) ∷ rest)
+eval-step i64-extend-i32-s _ = stuck
+eval-step i64-extend-i32-u (i32-val value ∷ rest) =
+    stepped (i64-val (extend-i32-u-to-i64 value) ∷ rest)
+eval-step i64-extend-i32-u _ = stuck
+eval-step i32-extend8-s (i32-val value ∷ rest) =
+    stepped (i32-val (extend-narrow-signed {w = w32} n8 value) ∷ rest)
+eval-step i32-extend8-s _ = stuck
+eval-step i32-extend16-s (i32-val value ∷ rest) =
+    stepped (i32-val (extend-narrow-signed {w = w32} n16 value) ∷ rest)
+eval-step i32-extend16-s _ = stuck
+eval-step i64-extend8-s (i64-val value ∷ rest) =
+    stepped (i64-val (extend-narrow-signed {w = w64} n8 value) ∷ rest)
+eval-step i64-extend8-s _ = stuck
+eval-step i64-extend16-s (i64-val value ∷ rest) =
+    stepped (i64-val (extend-narrow-signed {w = w64} n16 value) ∷ rest)
+eval-step i64-extend16-s _ = stuck
+eval-step i64-extend32-s (i64-val value ∷ rest) =
+    stepped (i64-val (extend-narrow-signed {w = w64} n32 value) ∷ rest)
+eval-step i64-extend32-s _ = stuck
+eval-step (local-get _) _ = stuck
+eval-step (local-set _) _ = stuck
+eval-step drop-value (_ ∷ rest) = stepped rest
+eval-step drop-value [] = stuck
+eval-step nop stack = stepped stack
+
+pub data StateStepResult : Type 0 where
+  state-stepped : List Value → Stack → StateStepResult
+  state-trap : StateStepResult
+  state-stuck : StateStepResult
+
+unfoldable pub lift-step : List Value → StepResult → StateStepResult
+lift-step locals (stepped stack) = state-stepped locals stack
+lift-step _ step-trap = state-trap
+lift-step _ stuck = state-stuck
+
+unfoldable pub local-read-step : LocalRead → List Value → Stack → StateStepResult
+local-read-step (local-value value) locals stack = state-stepped locals (value ∷ stack)
+local-read-step no-local _ _ = state-stuck
+
+unfoldable pub local-write-step : LocalWrite → Stack → StateStepResult
+local-write-step (locals-updated locals) stack = state-stepped locals stack
+local-write-step local-write-failed _ = state-stuck
+
+unfoldable pub eval-state-step : Instruction → List Value → Stack → StateStepResult
+eval-state-step (local-get index) locals stack =
+    local-read-step (read-local index locals) locals stack
+eval-state-step (local-set index) locals (value ∷ rest) =
+    local-write-step (write-local index value locals) rest
+eval-state-step (local-set _) _ [] = state-stuck
+eval-state-step instruction locals stack = lift-step locals (eval-step instruction stack)
+
+pub i32-add-validates :
+    validate-step [] (i32-binary add-op) [ i32-ty, i32-ty ] ≡ accepted [ i32-ty ]
+unfolding validate-step
+i32-add-validates = refl
+
+pub i32-add-rejects-mixed-stack : validate-step [] (i32-binary add-op) [ i32-ty, i64-ty ] ≡ rejected
+unfolding validate-step
+i32-add-rejects-mixed-stack = refl
+
+pub local-get-validates-against-local-types :
+    validate-step [ i32-ty, i64-ty ] (local-get 1) [] ≡ accepted [ i64-ty ]
+unfolding validate-step validate-local-get type-at
+local-get-validates-against-local-types = refl
+
+pub local-set-rejects-a-mismatched-type :
+    validate-step [ i32-ty ] (local-set 0) [ i64-ty ] ≡ rejected
+unfolding validate-step validate-local-set type-at
+local-set-rejects-a-mismatched-type = refl
+
+pub i32-add-executes :
+    eval-step (i32-binary add-op) [ i32-val (normalize w32 4), i32-val (normalize w32 3) ]
+    ≡ stepped [ i32-val (normalize w32 7) ]
+unfolding eval-step result-i32 eval-binary add normalize
+i32-add-executes = refl
+
+pub i32-eqz-pushes-canonical-true :
+    eval-step i32-eqz [ i32-val (normalize w32 0) ] ≡ stepped [ i32-val (normalize w32 1) ]
+unfolding eval-step eqz bool-to-i32 normalize
+i32-eqz-pushes-canonical-true = refl
+
+pub i64-eqz-validates-i32-result : validate-step [] i64-eqz [ i64-ty ] ≡ accepted [ i32-ty ]
+unfolding validate-step
+i64-eqz-validates-i32-result = refl
+
+pub i64-eqz-executes-to-canonical-true :
+    eval-step i64-eqz [ i64-val (normalize w64 0) ] ≡ stepped [ i32-val (normalize w32 1) ]
+unfolding eval-step eqz bool-to-i32 normalize
+i64-eqz-executes-to-canonical-true = refl
+
+pub division-trap-propagates :
+    eval-step (i32-binary udiv-op) [ i32-val (normalize w32 0), i32-val (normalize w32 7) ]
+    ≡ step-trap
+unfolding eval-step result-i32 eval-binary udiv normalize
+division-trap-propagates = refl
+
+pub invalid-typed-stack-is-stuck :
+    eval-step (i32-binary add-op) [ i64-val (normalize w64 2) ] ≡ stuck
+unfolding eval-step
+invalid-typed-stack-is-stuck = refl
+
+pub local-get-reads-by-index :
+    eval-state-step (local-get 1) [ i32-val (normalize w32 3), i64-val (normalize w64 9) ] []
+    ≡ state-stepped
+        [ i32-val (normalize w32 3), i64-val (normalize w64 9) ]
+        [ i64-val (normalize w64 9) ]
+unfolding eval-state-step local-read-step read-local
+local-get-reads-by-index = refl
+
+pub local-set-updates-by-index :
+    eval-state-step (local-set 0) [ i32-val (normalize w32 3) ] [ i32-val (normalize w32 9) ]
+    ≡ state-stepped [ i32-val (normalize w32 9) ] []
+unfolding eval-state-step local-write-step write-local rebuild-local
+local-set-updates-by-index = refl
+
+pub push-i32-evaluates : (value : Word w32) (locals : List Value) (stack : Stack)
+    → eval-state-step (push-i32 value) locals stack ≡ state-stepped locals (i32-val value ∷ stack)
+unfolding eval-state-step lift-step eval-step
+push-i32-evaluates value locals stack = refl
+
+pub local-get-reads-first-local : (value : Value) (locals : List Value) (stack : Stack)
+    → eval-state-step (local-get 0) (value ∷ locals) stack
+      ≡ state-stepped (value ∷ locals) (value ∷ stack)
+unfolding eval-state-step local-read-step read-local
+local-get-reads-first-local value locals stack = refl
+
+pub local-get-reads-second-local :
+    (first second : Value) (locals : List Value) (stack : Stack)
+    → eval-state-step (local-get 1) (first ∷ second ∷ locals) stack
+      ≡ state-stepped (first ∷ second ∷ locals) (second ∷ stack)
+unfolding eval-state-step local-read-step read-local
+local-get-reads-second-local first second locals stack = refl
+
+pub local-get-reads-third-local :
+    (first second third : Value) (locals : List Value) (stack : Stack)
+    → eval-state-step (local-get 2) (first ∷ second ∷ third ∷ locals) stack
+      ≡ state-stepped (first ∷ second ∷ third ∷ locals) (third ∷ stack)
+unfolding eval-state-step local-read-step read-local
+local-get-reads-third-local first second third locals stack = refl
+
+pub local-set-updates-first-local : (old new : Value) (locals : List Value) (stack : Stack)
+    → eval-state-step (local-set 0) (old ∷ locals) (new ∷ stack)
+      ≡ state-stepped (new ∷ locals) stack
+unfolding eval-state-step local-write-step write-local rebuild-local
+local-set-updates-first-local old new locals stack = refl
+
+pub local-set-updates-second-local :
+    (first old new : Value) (locals : List Value) (stack : Stack)
+    → eval-state-step (local-set 1) (first ∷ old ∷ locals) (new ∷ stack)
+      ≡ state-stepped (first ∷ new ∷ locals) stack
+unfolding eval-state-step local-write-step write-local rebuild-local
+local-set-updates-second-local first old new locals stack = refl
+
+pub local-set-updates-third-local :
+    (first second old new : Value) (locals : List Value) (stack : Stack)
+    → eval-state-step (local-set 2) (first ∷ second ∷ old ∷ locals) (new ∷ stack)
+      ≡ state-stepped (first ∷ second ∷ new ∷ locals) stack
+unfolding eval-state-step local-write-step write-local rebuild-local
+local-set-updates-third-local first second old new locals stack = refl
+
+pub local-get-out-of-range-is-stuck :
+    eval-state-step (local-get 2) [ i32-val (normalize w32 3) ] [] ≡ state-stuck
+unfolding eval-state-step local-read-step read-local
+local-get-out-of-range-is-stuck = refl
+
+pub branch-depth-selects-outer-loop : branch-target 1 [ block-label, loop-label ] ≡ repeat-loop
+unfolding branch-target
+branch-depth-selects-outer-loop = refl
+
+pub branch-depth-selects-block-exit : branch-target 0 [ block-label, loop-label ] ≡ exit-block
+unfolding branch-target
+branch-depth-selects-block-exit = refl
+
+pub branch-rejects-an-out-of-scope-depth : validate-branch 1 [ loop-label ] ≡ rejected
+unfolding validate-branch check-branch-target branch-target
+branch-rejects-an-out-of-scope-depth = refl
+
+pub i32-clz-validates-preserving-type : validate-step [] i32-clz [ i32-ty ] ≡ accepted [ i32-ty ]
+unfolding validate-step
+i32-clz-validates-preserving-type = refl
+
+pub i64-popcnt-rejects-i32 : validate-step [] i64-popcnt [ i32-ty ] ≡ rejected
+unfolding validate-step
+i64-popcnt-rejects-i32 = refl
+
+pub i32-wrap-i64-validates-cross-width :
+    validate-step [] i32-wrap-i64 [ i64-ty ] ≡ accepted [ i32-ty ]
+unfolding validate-step
+i32-wrap-i64-validates-cross-width = refl
+
+pub i64-extend-i32-validates-cross-width :
+    validate-step [] i64-extend-i32-s [ i32-ty ] ≡ accepted [ i64-ty ]
+unfolding validate-step
+i64-extend-i32-validates-cross-width = refl
+
+pub i64-extend32-validates-preserving-type :
+    validate-step [] i64-extend32-s [ i64-ty ] ≡ accepted [ i64-ty ]
+unfolding validate-step
+i64-extend32-validates-preserving-type = refl
+
+pub i32-rotl-uses-width-specific-scalar-operation : (left right : Word w32)
+    → eval-step (i32-binary rotl-op) [ i32-val right, i32-val left ]
+      ≡ result-i32 (eval-binary {w = w32} rotl-op left right) []
+unfolding eval-step
+i32-rotl-uses-width-specific-scalar-operation left right = refl
+
+pub i64-rotr-uses-width-specific-scalar-operation : (left right : Word w64)
+    → eval-step (i64-binary rotr-op) [ i64-val right, i64-val left ]
+      ≡ result-i64 (eval-binary {w = w64} rotr-op left right) []
+unfolding eval-step
+i64-rotr-uses-width-specific-scalar-operation left right = refl

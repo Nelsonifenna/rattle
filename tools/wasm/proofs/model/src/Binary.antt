@@ -1,0 +1,381 @@
+from Prim.Native.Nat use ℕ, ◌+◌
+from native.Bool use eqb, leb, ltb
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use refl, ◌≡◌
+from WasmModel.Control use basic, i32-result, sequence-cons, sequence-end
+from WasmModel.Machine use Check, accepted, i32-val, push-i32, rejected
+from WasmModel.Module use
+    ExecutionState, ExecutionStepResult, WasmModule, emitted-direct-call-executes-to-constant,
+    emitted-direct-call-export-starts-at-caller, emitted-direct-call-module,
+    emitted-direct-call-module-validates, execution-finished, function-declaration,
+    function-export, function-type, run-execution-steps,
+    start-exported-execution, validate-module, wasm-module
+from WasmModel.Scalar use normalize, w32
+from WasmModel.Decode use decode-module, then-check
+from backend.DirectCallBytes use
+    direct-call-bytes as direct-call-module-bytes,
+    direct-call-prefix as direct-call-module-prefix,
+    direct-call-suffix as direct-call-module-suffix,
+    direct-call-minus-sixty-five-bytes
+
+pub answer-module : ℕ → WasmModule
+answer-module value =
+    wasm-module [ function-type [] i32-result ]
+      [ function-declaration 0 []
+          (sequence-cons (basic (push-i32 (normalize w32 value))) sequence-end) ]
+      [ function-export [ 97, 110, 115, 119, 101, 114 ] 0 ]
+
+answer-module-prefix : List ℕ
+answer-module-prefix = [ 0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 127, 3, 2, 1, 0, 7, 10, 1,
+    6, 97, 110, 115, 119, 101, 114, 0, 0, 10, 6, 1, 4, 0, 65 ]
+
+answer-module-bytes : ℕ → List ℕ
+answer-module-bytes value = answer-module-prefix ++ [ value, 11 ]
+
+pub encode-answer-constant : ℕ → Check (List ℕ)
+encode-answer-constant value = cond (ltb value 64) (accepted (answer-module-bytes value)) rejected
+
+has-prefix : List ℕ → List ℕ → Bool
+has-prefix [] _ = true
+has-prefix (expected ∷ expected-rest) (actual ∷ actual-rest) =
+    cond (eqb expected actual) (has-prefix expected-rest actual-rest) false
+has-prefix _ _ = false
+
+remove-prefix : List ℕ → List ℕ → List ℕ
+remove-prefix [] bytes = bytes
+remove-prefix (_ ∷ prefix) (_ ∷ bytes) = remove-prefix prefix bytes
+remove-prefix _ _ = []
+
+same-bytes : List ℕ → List ℕ → Bool
+same-bytes [] [] = true
+same-bytes (expected ∷ expected-rest) (actual ∷ actual-rest) =
+    cond (eqb expected actual) (same-bytes expected-rest actual-rest) false
+same-bytes _ _ = false
+
+decode-answer-tail : List ℕ → Check WasmModule
+decode-answer-tail [ value, end ] =
+    cond (eqb end 11) (cond (ltb value 64) (accepted (answer-module value)) rejected) rejected
+decode-answer-tail _ = rejected
+
+pub decode-answer-constant : List ℕ → Check WasmModule
+decode-answer-constant bytes =
+    cond (has-prefix answer-module-prefix bytes)
+      (decode-answer-tail (remove-prefix answer-module-prefix bytes)) rejected
+
+decode-encoded : Check (List ℕ) → Check WasmModule
+decode-encoded (accepted bytes) = decode-answer-constant bytes
+decode-encoded rejected = rejected
+
+pub roundtrip-answer-constant : ℕ → Check WasmModule
+roundtrip-answer-constant value = decode-encoded (encode-answer-constant value)
+
+pub encoded-answer-constant-roundtrips : (value : ℕ)
+    → ltb value 64 ≡ true
+    → roundtrip-answer-constant value ≡ accepted (answer-module value)
+unfolding roundtrip-answer-constant decode-encoded encode-answer-constant decode-answer-constant
+    decode-answer-tail remove-prefix has-prefix answer-module-prefix answer-module-bytes
+    answer-module
+encoded-answer-constant-roundtrips value is-small = rw (is-small, is-small) refl
+
+pub answer-constant-42-has-backend-bytes :
+    encode-answer-constant 42
+    ≡ accepted [ 0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 127, 3, 2, 1, 0, 7, 10, 1, 6, 97,
+        110, 115, 119, 101, 114, 0, 0, 10, 6, 1, 4, 0, 65, 42, 11 ]
+unfolding encode-answer-constant answer-module-bytes answer-module-prefix
+answer-constant-42-has-backend-bytes = refl
+
+pub rejects-constant-outside-supported-signed-leb-range : encode-answer-constant 64 ≡ rejected
+unfolding encode-answer-constant answer-module-bytes answer-module-prefix
+rejects-constant-outside-supported-signed-leb-range = refl
+
+pub rejects-decoded-constant-outside-supported-signed-leb-range :
+    decode-answer-constant [ 0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 127, 3, 2, 1, 0, 7, 10,
+      1, 6, 97, 110, 115, 119, 101, 114, 0, 0, 10, 6, 1, 4, 0, 65, 64, 11 ]
+    ≡ rejected
+unfolding decode-answer-constant decode-answer-tail remove-prefix has-prefix answer-module-prefix
+rejects-decoded-constant-outside-supported-signed-leb-range = refl
+
+pub rejects-answer-module-with-trailing-byte :
+    decode-answer-constant [ 0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 127, 3, 2, 1, 0, 7, 10,
+      1, 6, 97, 110, 115, 119, 101, 114, 0, 0, 10, 6, 1, 4, 0, 65, 42, 11, 0 ]
+    ≡ rejected
+unfolding decode-answer-constant decode-answer-tail remove-prefix has-prefix answer-module-prefix
+rejects-answer-module-with-trailing-byte = refl
+
+pub answer-constant-42-roundtrips : roundtrip-answer-constant 42 ≡ accepted (answer-module 42)
+unfolding roundtrip-answer-constant decode-encoded encode-answer-constant decode-answer-constant
+    decode-answer-tail remove-prefix has-prefix answer-module-prefix answer-module-bytes
+    answer-module
+answer-constant-42-roundtrips = refl
+
+pub encode-emitted-direct-call : ℕ → Check (List ℕ)
+encode-emitted-direct-call value =
+    cond (ltb value 64) (accepted (direct-call-module-bytes value))
+      (cond (ltb value 128) (accepted (direct-call-module-bytes value)) rejected)
+
+decode-direct-call-value : ℕ → Check WasmModule
+decode-direct-call-value value =
+    cond (ltb value 64)
+      (accepted (emitted-direct-call-module value))
+      (cond (ltb value 128)
+        (accepted (emitted-direct-call-module (4294967168 + value))) rejected)
+
+pub emitted-direct-call-bytes : List ℕ
+emitted-direct-call-bytes = direct-call-module-bytes 42
+
+decode-direct-call-tail : List ℕ → Check WasmModule
+decode-direct-call-tail (value ∷ suffix) =
+    cond (same-bytes suffix direct-call-module-suffix) (decode-direct-call-value value) rejected
+decode-direct-call-tail [] = rejected
+
+pub decode-emitted-direct-call : List ℕ → Check WasmModule
+decode-emitted-direct-call bytes =
+    cond (has-prefix direct-call-module-prefix bytes)
+      (decode-direct-call-tail (remove-prefix direct-call-module-prefix bytes)) rejected
+
+pub decode-encoded-direct-call : Check (List ℕ) → Check WasmModule
+decode-encoded-direct-call (accepted bytes) = decode-emitted-direct-call bytes
+decode-encoded-direct-call rejected = rejected
+
+pub roundtrip-emitted-direct-call : ℕ → Check WasmModule
+roundtrip-emitted-direct-call value = decode-encoded-direct-call (encode-emitted-direct-call value)
+
+pub emitted-direct-call-roundtrips : (value : ℕ)
+    → ltb value 64 ≡ true
+    → roundtrip-emitted-direct-call value ≡ accepted (emitted-direct-call-module value)
+unfolding roundtrip-emitted-direct-call decode-encoded-direct-call encode-emitted-direct-call
+    decode-emitted-direct-call decode-direct-call-tail same-bytes has-prefix remove-prefix
+    direct-call-module-prefix direct-call-module-suffix direct-call-module-bytes decode-direct-call-value
+emitted-direct-call-roundtrips value is-small = rw (is-small, is-small) refl
+
+pub emitted-direct-call-constant-42-has-backend-bytes :
+    encode-emitted-direct-call 42
+    ≡ accepted [ 0, 97, 115, 109, 1, 0, 0, 0, 1, 9, 2, 96, 0, 1, 127, 96, 0, 1, 127, 3, 3, 2, 0, 1,
+        7, 8, 1, 4, 109, 97, 105, 110, 0, 1, 10, 17, 2, 4, 0, 65, 42, 11, 10, 1, 1, 127, 16, 0, 33,
+        0, 32, 0, 11 ]
+unfolding encode-emitted-direct-call direct-call-module-bytes direct-call-module-prefix
+    direct-call-module-suffix
+emitted-direct-call-constant-42-has-backend-bytes = refl
+
+pub emitted-direct-call-negative-one-bytes : List ℕ
+emitted-direct-call-negative-one-bytes = direct-call-module-bytes 127
+
+pub encode-emitted-direct-call-negative-one : Check (List ℕ)
+encode-emitted-direct-call-negative-one = encode-emitted-direct-call 127
+
+pub emitted-direct-call-negative-one-decodes :
+    decode-emitted-direct-call emitted-direct-call-negative-one-bytes
+    ≡ accepted (emitted-direct-call-module 4294967295)
+unfolding decode-emitted-direct-call decode-direct-call-tail same-bytes has-prefix remove-prefix
+    direct-call-module-prefix direct-call-module-suffix direct-call-module-bytes decode-direct-call-value
+    emitted-direct-call-negative-one-bytes
+emitted-direct-call-negative-one-decodes = refl
+
+pub emitted-direct-call-negative-one-roundtrips :
+    decode-encoded-direct-call encode-emitted-direct-call-negative-one
+    ≡ accepted (emitted-direct-call-module 4294967295)
+unfolding decode-encoded-direct-call encode-emitted-direct-call-negative-one
+    encode-emitted-direct-call decode-emitted-direct-call direct-call-module-bytes
+    emitted-direct-call-negative-one-bytes
+emitted-direct-call-negative-one-roundtrips =
+    emitted-direct-call-negative-one-decodes
+
+pub rejects-direct-call-constant-outside-supported-signed-leb-range :
+    encode-emitted-direct-call 128 ≡ rejected
+unfolding encode-emitted-direct-call direct-call-module-bytes direct-call-module-prefix
+    direct-call-module-suffix
+rejects-direct-call-constant-outside-supported-signed-leb-range = refl
+
+pub emitted-direct-call-negative-one-byte-roundtrips : (value : ℕ)
+    → ltb value 64 ≡ false
+    → ltb value 128 ≡ true
+    → roundtrip-emitted-direct-call value
+      ≡ accepted (emitted-direct-call-module (4294967168 + value))
+unfolding roundtrip-emitted-direct-call decode-encoded-direct-call encode-emitted-direct-call
+    decode-emitted-direct-call decode-direct-call-tail decode-direct-call-value same-bytes
+    has-prefix remove-prefix direct-call-module-prefix direct-call-module-suffix direct-call-module-bytes
+emitted-direct-call-negative-one-byte-roundtrips value not-small one-byte =
+    rw (not-small, one-byte, not-small, one-byte) refl
+
+validate-decoded-module : Check WasmModule → Check WasmModule
+validate-decoded-module (accepted decoded) = validate-module decoded
+validate-decoded-module rejected = rejected
+
+pub validate-decoded-direct-call : List ℕ → Check WasmModule
+validate-decoded-direct-call bytes = validate-decoded-module (decode-emitted-direct-call bytes)
+
+pub emitted-direct-call-bytes-decode-to-module :
+    decode-emitted-direct-call emitted-direct-call-bytes ≡ accepted (emitted-direct-call-module 42)
+unfolding decode-emitted-direct-call decode-direct-call-tail same-bytes has-prefix remove-prefix
+    direct-call-module-prefix direct-call-module-suffix direct-call-module-bytes decode-direct-call-value
+    emitted-direct-call-bytes
+emitted-direct-call-bytes-decode-to-module = refl
+
+pub emitted-direct-call-bytes-decode-to-valid-module :
+    validate-decoded-direct-call emitted-direct-call-bytes
+    ≡ accepted (emitted-direct-call-module 42)
+unfolding validate-decoded-direct-call validate-decoded-module emitted-direct-call-bytes
+emitted-direct-call-bytes-decode-to-valid-module =
+    rw (emitted-direct-call-bytes-decode-to-module, emitted-direct-call-module-validates 42) refl
+
+pub rejects-emitted-direct-call-with-trailing-byte :
+    decode-emitted-direct-call (emitted-direct-call-bytes ++ [ 0 ]) ≡ rejected
+unfolding decode-emitted-direct-call decode-direct-call-tail same-bytes has-prefix remove-prefix
+    direct-call-module-prefix direct-call-module-suffix direct-call-module-bytes
+    emitted-direct-call-bytes
+rejects-emitted-direct-call-with-trailing-byte = refl
+
+pub rejects-negative-one-direct-call-with-trailing-byte :
+    decode-emitted-direct-call (emitted-direct-call-negative-one-bytes ++ [ 0 ]) ≡ rejected
+unfolding decode-emitted-direct-call decode-direct-call-tail same-bytes has-prefix remove-prefix
+    direct-call-module-prefix direct-call-module-suffix direct-call-module-bytes
+    emitted-direct-call-negative-one-bytes
+rejects-negative-one-direct-call-with-trailing-byte = refl
+
+start-decoded-direct-call : Check WasmModule → Check ExecutionState
+start-decoded-direct-call (accepted decoded) =
+    start-exported-execution decoded [ 109, 97, 105, 110 ] []
+start-decoded-direct-call rejected = rejected
+
+pub start-emitted-direct-call-bytes : List ℕ → Check ExecutionState
+start-emitted-direct-call-bytes bytes = start-decoded-direct-call (decode-emitted-direct-call bytes)
+
+run-started-direct-call : WasmModule → Check ExecutionState → Check ExecutionStepResult
+run-started-direct-call decoded (accepted state) = accepted (run-execution-steps 6 decoded state)
+run-started-direct-call _ rejected = rejected
+
+run-decoded-direct-call : Check WasmModule → Check ExecutionStepResult
+run-decoded-direct-call (accepted decoded) =
+    run-started-direct-call decoded (start-decoded-direct-call (accepted decoded))
+run-decoded-direct-call rejected = rejected
+
+pub run-encoded-direct-call : ℕ → Check ExecutionStepResult
+run-encoded-direct-call value = run-decoded-direct-call (roundtrip-emitted-direct-call value)
+
+pub run-emitted-direct-call-bytes : List ℕ → Check ExecutionStepResult
+run-emitted-direct-call-bytes bytes = run-decoded-direct-call (decode-emitted-direct-call bytes)
+
+pub emitted-direct-call-encoding-executes-to-value : (value : ℕ)
+    → ltb value 64 ≡ true
+    → run-encoded-direct-call value
+      ≡ accepted (execution-finished [ i32-val (normalize w32 value) ])
+unfolding run-encoded-direct-call run-decoded-direct-call run-started-direct-call
+    start-decoded-direct-call
+emitted-direct-call-encoding-executes-to-value value is-small =
+    rw (emitted-direct-call-roundtrips value is-small,
+        emitted-direct-call-export-starts-at-caller value,
+        emitted-direct-call-executes-to-constant value)
+      refl
+
+pub emitted-direct-call-negative-one-byte-executes : (value : ℕ)
+    → ltb value 64 ≡ false
+    → ltb value 128 ≡ true
+    → run-encoded-direct-call value
+      ≡ accepted (execution-finished [ i32-val (normalize w32 (4294967168 + value)) ])
+unfolding run-encoded-direct-call run-decoded-direct-call run-started-direct-call
+    start-decoded-direct-call
+emitted-direct-call-negative-one-byte-executes value not-small one-byte =
+    rw (emitted-direct-call-negative-one-byte-roundtrips value not-small one-byte,
+        emitted-direct-call-export-starts-at-caller (4294967168 + value),
+        emitted-direct-call-executes-to-constant (4294967168 + value))
+      refl
+
+pub emitted-direct-call-i32-minus-sixty-four-executes :
+    run-encoded-direct-call 64
+    ≡ accepted (execution-finished [ i32-val (normalize w32 4294967232) ])
+emitted-direct-call-i32-minus-sixty-four-executes =
+    emitted-direct-call-negative-one-byte-executes 64 refl refl
+
+pub emitted-direct-call-i32-minus-two-executes :
+    run-encoded-direct-call 126
+    ≡ accepted (execution-finished [ i32-val (normalize w32 4294967294) ])
+emitted-direct-call-i32-minus-two-executes =
+    emitted-direct-call-negative-one-byte-executes 126 refl refl
+
+pub emitted-direct-call-negative-one-bytes-validate :
+    validate-decoded-direct-call emitted-direct-call-negative-one-bytes
+    ≡ accepted (emitted-direct-call-module 4294967295)
+unfolding validate-decoded-direct-call validate-decoded-module emitted-direct-call-negative-one-bytes
+emitted-direct-call-negative-one-bytes-validate =
+    rw (emitted-direct-call-negative-one-decodes,
+        emitted-direct-call-module-validates 4294967295) refl
+
+pub emitted-direct-call-negative-one-executes :
+    run-emitted-direct-call-bytes emitted-direct-call-negative-one-bytes
+    ≡ accepted (execution-finished [ i32-val (normalize w32 4294967295) ])
+unfolding run-emitted-direct-call-bytes emitted-direct-call-negative-one-bytes run-decoded-direct-call
+    normalize run-started-direct-call start-decoded-direct-call
+emitted-direct-call-negative-one-executes =
+    rw (emitted-direct-call-negative-one-decodes,
+        emitted-direct-call-export-starts-at-caller 4294967295,
+        emitted-direct-call-executes-to-constant 4294967295) refl
+
+-- The general decoder of Decode reads each fixture's bytes as the fixed
+-- decoders above do: for every one-byte immediate, the bytes that
+-- `compile_module` is proved to emit decode to the module whose validation
+-- and execution are proved.
+pub answer-constant-decodes : (value : ℕ)
+    → ltb value 64 ≡ true
+    → then-check (encode-answer-constant value) decode-module ≡ accepted (answer-module value)
+unfolding decode-module encode-answer-constant answer-module-bytes answer-module-prefix
+    answer-module
+answer-constant-decodes value is-small =
+    let is-byte : ltb value 256 ≡ true = grind in
+    let in-range : ltb value 2147483648 ≡ true = grind in
+    rw (is-small, is-byte, is-small, in-range) refl
+
+pub emitted-direct-call-decodes : (value : ℕ)
+    → ltb value 64 ≡ true
+    → decode-module (direct-call-module-bytes value) ≡ accepted (emitted-direct-call-module value)
+unfolding decode-module direct-call-module-bytes direct-call-module-prefix
+    direct-call-module-suffix emitted-direct-call-module
+emitted-direct-call-decodes value is-small =
+    let is-byte : ltb value 256 ≡ true = grind in
+    let in-range : ltb value 2147483648 ≡ true = grind in
+    rw (is-byte, is-small, in-range) refl
+
+pub emitted-direct-call-negative-one-byte-decodes : (value : ℕ)
+    → ltb value 64 ≡ false
+    → ltb value 128 ≡ true
+    → decode-module (direct-call-module-bytes value)
+      ≡ accepted (emitted-direct-call-module (4294967168 + value))
+unfolding decode-module direct-call-module-bytes direct-call-module-prefix
+    direct-call-module-suffix emitted-direct-call-module
+emitted-direct-call-negative-one-byte-decodes value not-small one-byte =
+    let is-byte : ltb value 256 ≡ true = grind in
+    let not-below-zero : leb 0 value ≡ true = grind in
+    rw (is-byte, not-small, one-byte, not-below-zero) refl
+
+pub emitted-direct-call-minus-sixty-five-bytes : List ℕ
+emitted-direct-call-minus-sixty-five-bytes = direct-call-minus-sixty-five-bytes
+
+pub emitted-direct-call-minus-sixty-five-bytes-are-shared :
+    emitted-direct-call-minus-sixty-five-bytes ≡ direct-call-minus-sixty-five-bytes
+unfolding direct-call-minus-sixty-five-bytes emitted-direct-call-minus-sixty-five-bytes
+emitted-direct-call-minus-sixty-five-bytes-are-shared = refl
+
+pub emitted-direct-call-minus-sixty-five-decodes :
+    decode-module emitted-direct-call-minus-sixty-five-bytes
+    ≡ accepted (emitted-direct-call-module 4294967231)
+unfolding decode-module emitted-direct-call-minus-sixty-five-bytes
+    direct-call-minus-sixty-five-bytes emitted-direct-call-module
+emitted-direct-call-minus-sixty-five-decodes = refl
+
+emitted-direct-call-minus-sixty-five-validates :
+    validate-decoded-module
+      (decode-module emitted-direct-call-minus-sixty-five-bytes)
+    ≡ accepted (emitted-direct-call-module 4294967231)
+unfolding validate-decoded-module
+emitted-direct-call-minus-sixty-five-validates =
+    rw (emitted-direct-call-minus-sixty-five-decodes,
+        emitted-direct-call-module-validates 4294967231) refl
+
+emitted-direct-call-minus-sixty-five-executes :
+    run-decoded-direct-call (decode-module emitted-direct-call-minus-sixty-five-bytes)
+    ≡ accepted (execution-finished [ i32-val (normalize w32 4294967231) ])
+unfolding run-decoded-direct-call run-started-direct-call start-decoded-direct-call
+emitted-direct-call-minus-sixty-five-executes =
+    rw (emitted-direct-call-minus-sixty-five-decodes,
+        emitted-direct-call-export-starts-at-caller 4294967231,
+        emitted-direct-call-executes-to-constant 4294967231) refl
