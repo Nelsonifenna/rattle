@@ -7,6 +7,8 @@ from RattleWasm.Module use Code, Module, magic, function, memory
 from RattleWasm.Typing use Signature
 from RattleWasmOutput.Entry use Checked, entry-bytes, main, name, signature, start
 from native.List use length
+from RattleWasm.Numeric use i32
+from std.Bool use true
 from std.List use List, [], ◌∷◌, ◌++◌
 from std.Option use some
 from std.Path use refl, ◌≡◌, ap
@@ -42,6 +44,9 @@ Layout bytes helpers names body =
 abbrev pub project : Module → (ℕ → Signature) → (ℕ → Code) → List ℕ → Module
 project m t c imm = record m {
   memory = some (record { minimum = 130; maximum = 4096 });
+  globals = [
+    record { mutable = true; scalar = i32; value = 8454144 },
+    record { mutable = true; scalar = i32; value = 8519680 } ];
   types = [ t 0, t 1, t 2, t 3, t 4, t 5, t 6, t 7, t 8, t 9, t 10, signature, t 12 ];
   functions = [ 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 9, 9, 10, 11, 11 ];
   exports = [

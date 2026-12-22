@@ -132,9 +132,18 @@ test('Read the exported function and memory bounds from WASM sections', (t) => {
     const memory = wasm.indexOf(Buffer.from([5, 6, 1, 1, 130, 1, 128, 32]))
     assert.ok(memory > 0)
     smaller[memory + 7] = 31
+    const table = Buffer.from(wasm)
+    assert.deepEqual([...table.subarray(memory - 6, memory)], [4, 4, 1, 112, 0, 1])
+    table[memory - 1] = 2
+    const stack = Buffer.from(wasm)
+    const init = wasm.indexOf(Buffer.from([127, 1, 65, 128, 128, 132, 4, 11]))
+    assert.ok(init > 0)
+    stack[init + 3] = 129
+    const signed = Buffer.from(wasm)
+    signed[init + 6] = 68
     // Inject each edit after the JS reader so the kernel must reject it independently.
     const original = obligation([42], wasm, mir, source)
-    for (const changed of [redirect, smaller]) {
+    for (const changed of [redirect, smaller, table, stack, signed]) {
         assert.ok(WebAssembly.validate(changed))
         const term = original.replace(list(wasm), list(changed))
         assert.notEqual(term, original)

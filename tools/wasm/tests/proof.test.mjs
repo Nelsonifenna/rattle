@@ -95,9 +95,9 @@ test('Reject a different MIR balance even when the module is unchanged', () => {
         const otherSource = Buffer.concat([bytes, Buffer.from('\n')])
         assert.throws(() => verifyApplication(term, otherSource, mir, module), /TypeMismatch.*checked/)
         const stops = (account, balance) => `
-from RattleWasmOutput.Progress use begin, here, Stops
+from RattleWasmOutput.Progress use begin, here, Stops, step
 ${term}
-pub stops : Stops (λ _. 100) (begin (λ _. 100) 7 60 50) [ ${account} ] ${balance}
+pub stops : Stops (step (λ _. 100)) (begin (λ _. 100) 7 60 50) [ ${account} ] ${balance}
 unfolding policy dec_lt dec_le
 stops = ((translation.7 (λ _. 100) (λ _. 60) 7 50 omega omega omega omega).0 _ here).0
 `
@@ -106,6 +106,19 @@ stops = ((translation.7 (λ _. 100) (λ _. 60) 7 50 omega omega omega omega).0 _
         assert.throws(() => verifyTerm(stops(7, 110)), /TypeMismatch.*stops/)
         const changedSource = Buffer.from(bytes.toString().replace('ceiling - balance', 'ceiling - amount'))
         assert.throws(() => verifyTerm(depositTerm(module, mir, changedSource)), /TypeMismatch.*parsed/)
+        // Keep the module valid so each edit reaches the instruction reader.
+        for (const [offset, before, after] of [
+            [0x451, 127, 126], // Declare two unused i64 locals in place of i32.
+            [0x479, 1, 0], // Leave the if arm one label earlier.
+            [0x482, 125, 124], // Add the balance when computing the remaining room.
+            [0x4b8, 3, 4] // Call map_pages, which has the same signature as the limit import.
+        ]) {
+            const edited = Buffer.from(module)
+            assert.equal(edited[offset], before)
+            edited[offset] = after
+            assert.ok(WebAssembly.validate(edited))
+            assert.throws(() => verifyTerm(depositTerm(edited, mir, bytes)), /TypeMismatch.*instructions/)
+        }
         const renamed = Buffer.from(module)
         const symbol = renamed.indexOf('app::limit')
         assert.ok(symbol > 0)

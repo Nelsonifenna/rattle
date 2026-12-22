@@ -200,7 +200,9 @@ The [layout check](proofs/output/src/Layout.antt) matches the full byte string a
 
 [AnTT](proofs/output/src/Packed.antt) reads the function and declaration tables in `program.rtm` and finds `app::main` by ID. For credit it checks both the deposit rule and the limit wrapper. Changing 20 to 21 in MIR breaks the entry proof even if the WASM module still returns 42
 
-The [section reader](proofs/output/src/Sections.antt) follows `_start` from its export to its signature and body, reads the local variables and checks the resulting Core projection. For credit it also checks the signature and name of the limit import
+The [section reader](proofs/output/src/Sections.antt) checks the callback table and the initial stack and heap addresses. It follows `_start` from its export to its signature and body and builds the Core projection
+
+For `credit`, AnTT reads the local declarations and instructions of both functions from the module. The [progress proof](proofs/output/src/Progress.antt) starts with these frames. Redirecting the limit call to `rattle_map` breaks the proof even though the engine accepts both signatures
 
 The proof relies on the compiler front end, symbol IDs, library linking and the engine’s validation of the whole module. It leaves the helper bodies and debug names opaque
 

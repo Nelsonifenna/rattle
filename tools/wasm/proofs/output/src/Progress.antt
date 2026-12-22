@@ -11,7 +11,8 @@ from std.Path use ◌≡◌, refl, ap, sym, ◌∙◌
 from wasm.Deposit use
     Code, end, get, put, block, branch, choose, greater, minus, plus, call, forward, adapter-locals,
     Run, finish, resume, enter, read, write, jump, yes-arm, no-arm, above, within, sub, add, ask, invoke,
-    args, body, theorem
+    args, body, theorem, initial
+from RattleWasmOutput.Sections use read-credit, Instructions
 from wasm.Credit use policy
 from native.Decide use dec_lt
 from RattleWasmOutput.Deposit use Bound
@@ -47,41 +48,83 @@ chain : {a b c : Words} → Earlier a b → Earlier b c → Earlier a c
 chain same q = q
 chain (before p) q = before (chain p q)
 
-mod _ (limit : ℕ → ℕ) where
-  abbrev pub step : State → Option State
-  step (returned v ((k, ks, ls) ∷ stack) h) = some (active k ks ls [ v ] stack h)
-  step (active end [] ls [ v ] stack h) = some (returned v stack h)
-  step (active end (k ∷ ks) ls s stack h) = some (active k ks ls s stack h)
-  step (active (block ty b k) ks ls [] stack h) = some (active b (k ∷ ks) ls [] stack h)
-  step (active (get i k) ks ls s stack h) =
+mod _ (limit : ℕ → ℕ) (callee : Code) (locals : Words) where
+  abbrev pub execute : State → Option State
+  execute (returned v ((k, ks, ls) ∷ stack) h) = some (active k ks ls [ v ] stack h)
+  execute (active end [] ls [ v ] stack h) = some (returned v stack h)
+  execute (active end (k ∷ ks) ls s stack h) = some (active k ks ls s stack h)
+  execute (active (block ty b k) ks ls [] stack h) = some (active b (k ∷ ks) ls [] stack h)
+  execute (active (get i k) ks ls s stack h) =
       lookup (get_elem? ls i) (λ v. active k ks ls (v ∷ s) stack h)
-  step (active (put i k) ks ls (v ∷ s) stack h) = some (active k ks (set ls i v) s stack h)
-  step (active (branch i _) ks ls s stack h) =
+  execute (active (put i k) ks ls (v ∷ s) stack h) = some (active k ks (set ls i v) s stack h)
+  execute (active (branch i _) ks ls s stack h) =
       lookup (get_elem? ks i) (λ dst. active dst (drop (1 + i) ks) ls s stack h)
-  step (active (choose a b k) ks ls [ v ] stack h) =
+  execute (active (choose a b k) ks ls [ v ] stack h) =
       some (active (cond (eqb v 0) b a) (k ∷ ks) ls [] stack h)
-  step (active (greater k) ks ls [ y, x ] stack h) =
+  execute (active (greater k) ks ls [ y, x ] stack h) =
       some (active k ks ls [ cond (ltb y x) 1 0 ] stack h)
-  step (active (minus k) ks ls [ y, x ] stack h) =
+  execute (active (minus k) ks ls [ y, x ] stack h) =
       cond (ltb x y) none (some (active k ks ls [ x - y ] stack h))
-  step (active (plus k) ks ls [ y, x ] stack h) =
+  execute (active (plus k) ks ls [ y, x ] stack h) =
       some (active k ks ls [ (x + y) % 18446744073709551616 ] stack h)
-  step (active (call i k) ks ls [ a ] stack h) =
+  execute (active (call i k) ks ls [ a ] stack h) =
       cond (eqb i 3) (some (active k ks ls [ limit a ] stack (a ∷ h)))
         (cond (eqb i 17)
-          (some (active forward [] (a ∷ adapter-locals) [] ((k, ks, ls) ∷ stack) h)) none)
-  step _ = none
+          (some (active callee [] (a ∷ locals) [] ((k, ks, ls) ∷ stack) h)) none)
+  execute _ = none
 
+mod _ (step : State → Option State) where
   pub data Stops : State → Words → ℕ → Type 0 where
-    done : {h : Words} {v : ℕ} → Stops (returned v [] h) h v
+    done : {h : Words} {v : ℕ} → step (returned v [] h) ≡ none → Stops (returned v [] h) h v
     next : {x y : State} {h : Words} {v : ℕ}
         → step x ≡ some y → Earlier (history x) (history y) → Stops y h v → Stops x h v
+
+  pub data Prefix : State → State → Type 0 where
+    here : {x : State} → Prefix x x
+    more : {x y z : State} → step x ≡ some y → Prefix y z → Prefix x z
+
+  pub remaining : {x y : State} {h : Words} {v : ℕ}
+      → Stops x h v → Prefix x y → Stops y h v
+  remaining proof here = proof
+  remaining (done stopped) (more g tail) = absurd (none-ne-some _ (sym stopped ∙ g))
+  remaining (next f _ rest) (more g tail) =
+      remaining rest (rw (some-injective _ _ (sym f ∙ g)) tail)
+
+  pub observed : {x : State} {h : Words} {v : ℕ} → Stops x h v → Earlier (history x) h
+  observed (done _) = same
+  observed (next _ order rest) = chain order (observed rest)
+
+  pub final : {x : State} {h : Words} {v : ℕ}
+      → Stops x h v → step x ≡ none → x ≡ returned v [] h
+  final (done _) _ = refl
+  final (next f _ rest) stuck = absurd (none-ne-some _ (sym stuck ∙ f))
+
+  pub finite : {x : State} {h : Words} {v : ℕ} → Stops x h v
+      → (path : ℕ → State) → x ≡ path 0
+      → ((i : ℕ) → step (path i) ≡ some (path (suc i))) → ⊥
+  finite (done stopped) path start move = none-ne-some _ (sym stopped ∙ ap step start ∙ move 0)
+  finite (next f _ rest) path start move =
+      finite rest (λ i. path (suc i))
+        (some-injective _ _ (sym f ∙ ap step start ∙ move 0)) (λ i. move (suc i))
+
+  abbrev pub Guarantee : State → ℕ → ℕ → Type 0
+  Guarantee start a v =
+      (s : State) → Prefix start s →
+        Stops s [ a ] v
+        × Earlier (history s) [ a ]
+        × (step s ≡ none → s ≡ returned v [] [ a ])
+        × ((path : ℕ → State) → s ≡ path 0 →
+          ((i : ℕ) → step (path i) ≡ some (path (suc i))) → ⊥)
+
+mod _ (limit : ℕ → ℕ) where
+  abbrev pub step : State → Option State
+  step = execute limit forward adapter-locals
 
   -- Keep the caller alive while executing all steps of the adapter.
   pub follow : {c : Code} {ks : List Code} {ls s t : Words} {v : ℕ}
       → Run limit c ks ls s t v → (stack : Stack) (h out : Words) (n : ℕ)
-      → Stops (returned v stack (record-calls t h)) out n
-      → Stops (active c ks ls s stack h) out n
+      → Stops step (returned v stack (record-calls t h)) out n
+      → Stops step (active c ks ls s stack h) out n
   follow finish stack h out n rest = next refl same rest
   follow (resume p) stack h out n rest =
       next refl same (follow p stack h out n rest)
@@ -112,50 +155,34 @@ mod _ (limit : ℕ → ℕ) where
         (next refl same (follow p stack (a ∷ h) out n rest)))
 
 
-  pub data Prefix : State → State → Type 0 where
-    here : {x : State} → Prefix x x
-    more : {x y z : State} → step x ≡ some y → Prefix y z → Prefix x z
-
-  pub remaining : {x y : State} {h : Words} {v : ℕ}
-      → Stops x h v → Prefix x y → Stops y h v
-  remaining proof here = proof
-  remaining done (more g tail) = absurd (none-ne-some _ g)
-  remaining (next f _ rest) (more g tail) =
-      remaining rest (rw (some-injective _ _ (sym f ∙ g)) tail)
-
-  pub observed : {x : State} {h : Words} {v : ℕ} → Stops x h v → Earlier (history x) h
-  observed done = same
-  observed (next _ order rest) = chain order (observed rest)
-
-  pub final : {x : State} {h : Words} {v : ℕ}
-      → Stops x h v → step x ≡ none → x ≡ returned v [] h
-  final done _ = refl
-  final (next f _ rest) stuck = absurd (none-ne-some _ (sym stuck ∙ f))
-
-  pub finite : {x : State} {h : Words} {v : ℕ} → Stops x h v
-      → (path : ℕ → State) → x ≡ path 0
-      → ((i : ℕ) → step (path i) ≡ some (path (suc i))) → ⊥
-  finite done path start move = none-ne-some _ (ap step start ∙ move 0)
-  finite (next f _ rest) path start move =
-      finite rest (λ i. path (suc i))
-        (some-injective _ _ (sym f ∙ ap step start ∙ move 0)) (λ i. move (suc i))
-
   abbrev pub begin : ℕ → ℕ → ℕ → State
   begin a b x = active body [] (args limit a b x) [] [] []
 
   abbrev pub Terminates : ℕ → ℕ → ℕ → ℕ → Type 0
-  Terminates a b x v =
-      (s : State) → Prefix (begin a b x) s →
-        Stops s [ a ] v
-        × Earlier (history s) [ a ]
-        × (step s ≡ none → s ≡ returned v [] [ a ])
-        × ((path : ℕ → State) → s ≡ path 0 →
-          ((i : ℕ) → step (path i) ≡ some (path (suc i))) → ⊥)
+  Terminates a b x v = Guarantee step (begin a b x) a v
 
   pub terminates : (a b x : ℕ) → Bound (limit a)
       → Terminates a b x (policy b x (limit a) (dec_lt (limit a) (b + x)))
   terminates a b x hl s prefix =
       let run = theorem limit a b x hl in
-      let path = follow run [] [] [ a ] _ done in
-      let rest = remaining path prefix in
-      (rest, observed rest, final rest, finite rest)
+      let path = follow run [] [] [ a ] _ (done refl) in
+      let rest = remaining step path prefix in
+      (rest, observed step rest, final step rest, finite step rest)
+
+  -- Build both frames and the callback transition from the decoded file.
+  -- No transition exists for a file the reader cannot load.
+  abbrev Frames : Type 0
+  Frames = (List (ℕ × ℕ) × Code) × (List (ℕ × ℕ) × Code)
+
+  abbrev check-loaded : Option Frames → ℕ → ℕ → ℕ → ℕ → Type 0
+  check-loaded none a b x v = ⊥
+  check-loaded (some pair) a b x v =
+      Guarantee (execute limit pair.1.1 (initial pair.1.0))
+        (active pair.0.1 [] (a ∷ b ∷ x ∷ initial pair.0.0) [] [] []) a v
+
+  abbrev pub Loaded : Words → ℕ → ℕ → ℕ → ℕ → Type 0
+  Loaded file = check-loaded (read-credit file)
+
+  pub loaded : (file : Words) → Instructions file → (a b x : ℕ) → Bound (limit a) →
+      Loaded file a b x (policy b x (limit a) (dec_lt (limit a) (b + x)))
+  loaded file proof a b x hl = rw proof (terminates a b x hl)

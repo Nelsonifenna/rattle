@@ -69,6 +69,12 @@ For credit, read the declarations, query, guards and returns. Evaluate the guard
 
 Check the exported theorem in a separate AnTT module. Require the exact three byte strings as indices of the evidence type. Replacing the result with an axiom or leaving only valid intermediate lemmas must fail. Change the source whitespace, MIR checksum, WASM name data and expected return separately and reject the previous evidence
 
+Read the callback table and the mutable i32 stack and heap cursors from the module. Check the initial values and carry the globals into the Core projection. Reject a different table size, a shifted stack address and a negative initializer
+
+Decode the local declarations and instruction sequences of `credit` and its limit wrapper from their length-delimited bodies. Match each `else` and `end` with its enclosing construct. Consume each body in full. Initialize the entry frame and the callback transition from the decoded pair. Require the progress theorem for this pair in the certificate
+
+Reject a changed local type, branch depth, subtraction or call target in AnTT even when the engine validates the changed module
+
 The [instruction proof](../tools/wasm/proofs/output/src/Progress.antt) must cover every prefix, including the call into the limit wrapper and the return to credit. The call history is empty or contains the requested account once. Each reachable state can finish. A state with no successor must be the specified return. Rule out infinite instruction paths under the synchronous host contract
 
 These checks use a restricted source grammar and the two decoded credit bodies. They leave the full compiler front end, other instruction sequences, asynchronous hosts and worker scheduling open

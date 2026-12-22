@@ -15,9 +15,9 @@ from RattleWasmOutput.Entry use literal-rhs, sum-rhs
 from RattleWasmOutput.Packed use EntryRecords, CreditRecords
 from RattleWasmOutput.Trace use Agreement
 from RattleWasmOutput.Deposit use Bound, Agrees, Settlement, program, invoke, word as u64-value, settle
-from RattleWasmOutput.Progress use Terminates, terminates
+from RattleWasmOutput.Progress use Loaded, loaded
 from RattleMachine.Machine use MayHaveTrace, MayEnd, halted, returned
-from RattleWasmOutput.Sections use Credit as DecodedCredit
+from RattleWasmOutput.Sections use Credit as DecodedCredit, Instructions
 from wasm.Credit use policy
 from wasm.Deposit use Run, body, args, refines, Checked, theorem
 
@@ -219,28 +219,28 @@ corresponds source parsed limit a b x ha hb hx hl calls value run =
 
 -- Every prefix can finish, with at most the single limit query. The MIR
 -- program has no platform events. The host query is tracked separately.
-abbrev pub Progress : Bytes → Type 0
-Progress source =
+abbrev pub Progress : Bytes → Bytes → Type 0
+Progress source wasm =
     (limit balances : ℕ → ℕ) (a x : ℕ) → Bound a → Bound (balances a) → Bound x → Bound (limit a)
     → (let v = policy (balances a) x (limit a) (dec_lt (limit a) (balances a + x)) in
-      Terminates limit a (balances a) x v
+      Loaded limit wasm a (balances a) x v
       × ((parse-credit source >>= execute limit a (balances a) x) ≡ some ([ a ], v))
       × MayHaveTrace (program limit) (invoke a (balances a) x) []
       × MayEnd (program limit) (invoke a (balances a) x) (returned (u64-value v)) [])
 
-pub progress : (source : Bytes) → Credit source → Progress source
-progress source parsed limit balances a x ha hb hx hl =
+pub progress : (source wasm : Bytes) → Credit source → Instructions wasm → Progress source wasm
+progress source wasm parsed code limit balances a x ha hb hx hl =
     let v = policy (balances a) x (limit a) (dec_lt (limit a) (balances a + x)) in
     let run = theorem limit a (balances a) x hl in
     let result = (settle limit balances a x ha hb hx hl [ a ] v run).1 in
-    (terminates limit a (balances a) x hl,
+    (loaded limit wasm code a (balances a) x hl,
      corresponds source parsed limit a (balances a) x ha hb hx hl [ a ] v run,
      (result.0, halted (returned (u64-value v)) [], result.1, result.2, refl), result)
 
 abbrev pub Deposit : Bytes → Bytes → Bytes → List Bytes → Bytes → Type 0
 Deposit source mir wasm runtime names =
     Credit source × CreditRecords mir × Checked wasm runtime names × DecodedCredit wasm
-    × Agrees × Settlement × Correspondence source × Progress source
+    × Agrees × Settlement × Correspondence source × Progress source wasm
 
 -- Keep file indices on the evidence itself. The parsed operands can
 -- agree even when the source bytes differ by a single space.

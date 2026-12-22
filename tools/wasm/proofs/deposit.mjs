@@ -76,7 +76,7 @@ export function depositTerm(bytes, mir, source) {
     assert.equal(cursor, 1102, 'Unexpected credit function offset')
     return `from wasm.Deposit use Checked, theorem, refines, Run, body, args
 from wasm.Credit use policy
-from RattleWasmOutput.Sections use Credit as DecodedCredit
+from RattleWasmOutput.Sections use Credit as DecodedCredit, Instructions
 from RattleWasmOutput.Packed use CreditRecords
 from RattleWasmOutput.Source use Credit as SourceCredit, Deposit, CreditEvidence, checked-credit, corresponds, progress
 from RattleWasmOutput.Deposit use Trace, Agrees, agrees, Settlement, settle
@@ -101,6 +101,9 @@ packed = (refl, refl, refl)
 abbrev module-bytes : List ℕ
 module-bytes = ${list(bytes)}
 
+pub instructions : Instructions module-bytes
+instructions = refl
+
 pub decoded : DecodedCredit module-bytes
 decoded = (refl, refl)
 
@@ -115,7 +118,7 @@ unfolding dec_lt dec_le
 result = ((refl, refl, refl, theorem, refines), agrees, settle, decoded)
 
 pub translation : Deposit source-bytes mir-bytes module-bytes runtime names
-translation = (parsed, packed, result.0, decoded, result.1, result.2, corresponds source-bytes parsed, progress source-bytes parsed)
+translation = (parsed, packed, result.0, decoded, result.1, result.2, corresponds source-bytes parsed, progress source-bytes module-bytes parsed instructions)
 
 pub certificate : CreditEvidence source-bytes mir-bytes module-bytes
 certificate = checked-credit runtime names translation

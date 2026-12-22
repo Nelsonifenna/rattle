@@ -55,10 +55,10 @@ body = block 126 (get 0 (call 17 (put 6
     (block 64 (block 64 (block 64 (block 64 first second) refuse) end) accept)))) end
 
 -- Derive the local vector and its initial values from the same declaration groups.
-abbrev frame : List (ℕ × ℕ)
+abbrev pub frame : List (ℕ × ℕ)
 frame = [ (2, 127), (2, 126), (2, 127), (5, 126), (1, 127), (3, 126) ]
 
-abbrev adapter : List (ℕ × ℕ)
+abbrev pub adapter : List (ℕ × ℕ)
 adapter = [ (2, 127), (1, 126) ]
 
 abbrev groups : List (ℕ × ℕ) → List ℕ
@@ -69,7 +69,7 @@ abbrev count : List (ℕ × ℕ) → ℕ
 count [] = 0
 count (g ∷ rest) = g.0 + count rest
 
-abbrev initial : List (ℕ × ℕ) → List ℕ
+abbrev pub initial : List (ℕ × ℕ) → List ℕ
 initial gs = replicate (count gs) 0
 
 abbrev pub adapter-locals : List ℕ

@@ -10,10 +10,11 @@ from std.Option use Option, some, none
 from std.Path use ◌≡◌
 from RattleWasmOutput.Entry use entry-bytes, name
 from RattleWasmOutput.Layout use project
-from RattleWasm.Module use Code, Module, Export as Binding, function, memory
+from RattleWasm.Module use Code, Module, Global, Export as Binding, function, memory
 from RattleWasm.Typing use Signature
 from RattleWasm.Numeric use Scalar, i32, i64
-from wasm.Deposit use exported, wrapper
+from wasm.Deposit use exported, wrapper, frame, body, adapter, forward, Code as Op, end as finish,
+    trap, greater, minus, plus, get, put, call, branch, block, choose
 
 abbrev Bytes : Type 0
 Bytes = List ℕ
@@ -80,6 +81,7 @@ record Image : Type 0 where
     imports : List Import
     functions : List ℕ
     memory : List (ℕ × ℕ)
+    globals : List Global
     exports : List Export
     code : List Bytes
 
@@ -88,21 +90,43 @@ equal [] [] = true
 equal (x ∷ xs) (y ∷ ys) = eqb x y && equal xs ys
 equal _ _ = false
 
+-- The installed runtime starts with one empty callback slot and two
+-- mutable i32 cursors. Accept only nonnegative signed LEB initializers.
+abbrev positive : ℕ → Reader ℕ
+positive _ [] = none
+positive zero (b ∷ bs) = cond (ltb b 8) (some (b, bs)) none
+positive (suc n) (b ∷ bs) = cond (ltb b 64) (some (b, bs))
+    (cond (ltb b 128) none
+        (positive n bs >>= λ r. some (b % 128 + 128 * r.0, r.1)))
+
+abbrev cursor : Reader ℕ
+cursor bs = tagged 127 (tagged 1 (tagged 65 (positive 4))) bs >>= λ value.
+    byte value.1 >>= λ delim. cond (eqb delim.0 11) (some (value.0, delim.1)) none
+
+abbrev mutable-global : ℕ → Global
+mutable-global n = record { mutable = true; scalar = i32; value = n }
+
+abbrev cursors : Bytes → Option (List Global)
+cursors (stack ∷ heap ∷ []) = cond (eqb stack 8454144 && eqb heap 8519680)
+    (some [ mutable-global stack, mutable-global heap ]) none
+cursors _ = none
+
 abbrev decode : Bytes → Option Image
 decode file =
     let bs = drop 8 file in
     section 1 (vector (tagged 96 (pair bytes bytes))) bs >>= λ ts.
     section 2 (vector (pair bytes (pair bytes (tagged 0 u32)))) ts.1 >>= λ imports.
     section 3 (vector u32) imports.1 >>= λ funcs.
-    tagged 4 bytes funcs.1 >>= λ tables.
+    section 4 (vector (tagged 112 (tagged 0 u32))) funcs.1 >>= λ tables.
     section 5 (vector (tagged 1 (pair u32 u32))) tables.1 >>= λ mem.
-    tagged 6 bytes mem.1 >>= λ globals.
+    section 6 (vector cursor) mem.1 >>= λ globals.
+    cursors globals.0 >>= λ gs.
     section 7 (vector (pair bytes (pair byte u32))) globals.1 >>= λ exports.
     section 10 (vector bytes) exports.1 >>= λ code.
     end (tagged 0 bytes code.1) >>= λ _.
-    cond (equal (take 8 file) [ 0, 97, 115, 109, 1, 0, 0, 0 ] && eqb (length funcs.0) (length code.0))
+    cond (equal tables.0 [ 1 ] && equal (take 8 file) [ 0, 97, 115, 109, 1, 0, 0, 0 ] && eqb (length funcs.0) (length code.0))
         (some (record { types = ts.0; imports = imports.0; functions = funcs.0;
-                        memory = mem.0; exports = exports.0; code = code.0 })) none
+                        memory = mem.0; globals = gs; exports = exports.0; code = code.0 })) none
 
 abbrev exported-index : Bytes → List Export → Option ℕ
 exported-index key [] = none
@@ -189,6 +213,7 @@ entry-module m t c image =
           eqb (length image.code + k) 15 && ltb k 14)
       (some (record m {
         memory = some (record { minimum = bounds.0; maximum = bounds.1 });
+        globals = image.globals;
         types = slots t 0 11 ++ [ sig, t 12 ];
         functions = links image.imports ++ image.functions;
         exports = es;
@@ -199,3 +224,57 @@ abbrev pub Projection : Bytes → Bytes → Type 0
 Projection file imm =
     (m : Module) (t : ℕ → Signature) (c : ℕ → Code) →
     (decode file >>= entry-module m t c) ≡ some (project m t c imm)
+
+-- Read a structured instruction sequence up to its own terminator.
+-- Every recursive descent consumes an opcode, including empty arms.
+abbrev unary : ℕ → Option (Op → Op)
+unary b = cond (eqb b 0) (some trap)
+    (cond (eqb b 86) (some greater)
+    (cond (eqb b 125) (some minus)
+    (cond (eqb b 124) (some plus) none)))
+
+abbrev indexed : ℕ → Option (ℕ → Op → Op)
+indexed b = cond (eqb b 32) (some get)
+    (cond (eqb b 33) (some put)
+    (cond (eqb b 16) (some call)
+    (cond (eqb b 12) (some branch) none)))
+
+abbrev simple : ℕ → Reader (Op → Op)
+simple b bs = select (unary b)
+  where
+    select : Option (Op → Op) → Option ((Op → Op) × Bytes)
+    select (some f) = some (f, bs)
+    select none = indexed b >>= λ f. u32 bs >>= λ i. some (f i.0, i.1)
+
+abbrev operator : (ℕ → Reader Op) → ℕ → Reader (Op → Op)
+operator read b bs =
+    cond (eqb b 2)
+        (byte bs >>= λ ty. read 11 ty.1 >>= λ body. some (block ty.0 body.0, body.1))
+        (cond (eqb b 4)
+            (tagged 64 (read 5) bs >>= λ yes-arm. read 11 yes-arm.1 >>= λ no-arm.
+                some (choose yes-arm.0 no-arm.0, no-arm.1))
+            (simple b bs))
+
+abbrev sequence : ℕ → ℕ → Reader Op
+sequence zero stop bs = none
+sequence (suc n) stop bs = byte bs >>= λ b.
+    cond (eqb b.0 stop) (some (finish, b.1))
+        (operator (sequence n) b.0 b.1 >>= λ f.
+         sequence n stop f.1 >>= λ rest. some (f.0 rest.0, rest.1))
+
+abbrev Function : Type 0
+Function = List (ℕ × ℕ) × Op
+
+abbrev function-body : Bytes → Option Function
+function-body bs = vector (pair u32 byte) bs >>= λ parts.
+    end (sequence (length parts.1) 11 parts.1) >>= λ code. some (parts.0, code)
+
+abbrev pub read-credit : Bytes → Option (Function × Function)
+read-credit file = decode file >>= λ m.
+    exported-index [ 99, 114, 101, 100, 105, 116 ] m.exports >>= λ i.
+    definition m i >>= λ f. definition m 17 >>= λ g.
+    function-body f.1 >>= λ entry. function-body g.1 >>= λ adapter.
+    some (entry, adapter)
+
+abbrev pub Instructions : Bytes → Type 0
+Instructions file = read-credit file ≡ some ((frame, body), (adapter, forward))
