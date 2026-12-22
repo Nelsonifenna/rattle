@@ -36,6 +36,10 @@ The [release workflow](.github/workflows/release.yml) signs three archives, thei
 
 The [WASM check](.github/scripts/wasm-package.sh) builds and runs an external project from the installed archive and checks 41 cases, including three expected refusals, with `proof: unchecked`
 
+The extended checks exercise Chromium, Firefox, shared workers, WASI, JS bindings and the AnTT address lemma
+
+Use the untagged `build` channel while [alpha.3](spec/wasm.spec.md#required-for-alpha3) is blocked on the remaining host and translation proofs
+
 Publication requires the same eight files that passed attestation verification
 
 For `1.0.0-alpha.2`, the published [`1.0.0-alpha.1` tag](https://github.com/ever-guild/rattle/releases/tag/1.0.0-alpha.1) must be an ancestor of the candidate

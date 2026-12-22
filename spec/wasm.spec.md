@@ -1,10 +1,10 @@
-# WebAssembly on Node.js for 1.0.0-alpha.3
+# WebAssembly for 1.0.0-alpha.3
 
-Build a trusted Rattle program on Linux x86-64 with AVX2 and run it offline in Node.js 24
+Build a trusted Rattle program on Linux x86-64 with AVX2 and run the same program in Node.js 24, a browser and a WASI runtime
 
 [Release plan](https://github.com/orgs/ever-guild/projects/4/views/1) · [Delivery board](https://github.com/orgs/ever-guild/projects/4/views/2) · [Proposal](https://github.com/ever-guild/rattle/issues/4)
 
-Release status on 22 December 2026 – BLOCKED until the installed package rejects unsupported inputs and passes every release check below
+Release status on 22 December 2026 – BLOCKED until the installed candidate meets all five requirements and passes the existing regression suite
 
 ## Proposed commands
 
@@ -15,13 +15,37 @@ Release status on 22 December 2026 – BLOCKED until the installed package rejec
 
 Keep the adapter under `tools/wasm/` outside the [verified Linux compiler](../rattle/docs/THREAT_MODEL.md) dependency graph
 
-Use ordinary MIR, one thread and bounded output with no host files, inherited environment, network, arbitrary FFI or WASI
+Keep the default Node.js profile single threaded with bounded output and no access to host files, inherited environment, network, FFI or WASI
 
 Record source and tool revisions, flags, input and output digests, applied limits and per-case results separately from proof status
 
 The pilot used [unproved linking](https://github.com/mikamika06/rattle-wasm/blob/eddf482896cb6552ec5566c951a60f856d181f8c/scripts/build-with-rattle.sh) and checked no AnTT proofs
 
 Report `proof: unchecked` even when every execution agrees because the WASM translation has no correctness theorem
+
+## Required for alpha.3
+
+Keep candidate builds available and block publication of `1.0.0-alpha.3` in the release workflow until all five rows have reproducible evidence for the same revision
+
+| Requirement | Acceptance check |
+|---|---|
+| Browser | Load the installed bundle over HTTP in Chromium and Firefox, compare stdout and termination with the interpreter and interrupt a runaway guest |
+| Threads | Run the same shared memory program in Node.js and isolated browser workers, check atomics, joins, thread local storage, nested spawns, failure propagation and resource limits |
+| WASI | Run a standalone module in independent Preview 1 runtimes, check stdout, stderr, exit, short writes and denied capabilities without the Rattle JS host |
+| Arbitrary FFI | Link user defined foreign functions without changing the generator for each symbol, exercise scalar and aggregate arguments, pointers, callbacks and indirect calls, reject ABI mismatches and undeclared bindings |
+| Translation correctness | Check an AnTT theorem from the semantics of accepted Rattle programs through MIR and lowering to the emitted WASM bytes, including memory, traps, concurrency and host calls |
+
+State the assumptions on the engine, scheduler and each host implementation explicitly
+
+For every host satisfying its declared contracts, show that each observable target trace refines an allowed source trace and preserve progress under the stated scheduling assumptions
+
+Include divergence, return values, output, failure reasons and memory visible to foreign code in the statement
+
+Tie the checked result to the actual compiler, generator, inputs, host contracts and module digest, reject changed artifacts, admitted obligations and missing proofs
+
+The [41 baseline cases](../tools/wasm/tests/results.mjs) cover the default profile only
+
+A passing comparison, a proof of one lowering rule or a proof of the guest program alone leaves the release blocked
 
 ## Pilot on the released compiler
 
