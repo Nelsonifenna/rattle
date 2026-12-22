@@ -66,6 +66,7 @@ jobs:
 
   coverage-typescript:
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -73,6 +74,7 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v6
         with:
           node-version: 24
+      - run: .github/scripts/tolk-tools.sh
       - name: Run the tests with coverage
         working-directory: tools/tolk
         run: |
@@ -81,7 +83,8 @@ jobs:
       - name: Convert the lcov report to Cobertura
         working-directory: tools/tolk
         run: |
-          python3 -m pip install --quiet lcov_cobertura
+          python3 -m pip install --quiet lcov_cobertura==2.1.1
+          sed -i 's|^SF:src/|SF:tools/tolk/src/|' coverage/lcov.info
           python3 -m lcov_cobertura coverage/lcov.info --output coverage/cobertura.xml
       - name: Upload coverage artifact
         if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository

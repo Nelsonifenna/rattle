@@ -28,7 +28,7 @@ jobs:
       - name: Check release scripts and version selection
         run: |
           shellcheck -x -S warning .github/scripts/*.sh .github/runner/*.sh .github/runner/accept-job
-          python3 -m pip install --quiet coverage
+          python3 -m pip install --quiet coverage==7.18.0
           python3 -m coverage run -m unittest discover .github/scripts
           python3 -m coverage xml -o coverage-python.xml
       - name: Upload coverage artifact
