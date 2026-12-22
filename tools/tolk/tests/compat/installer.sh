@@ -12,7 +12,7 @@ work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 cd "$work"
 export work RATTLE_PREFIX="$work/user install"
-unset RATTLE_TAG
+unset RATTLE_TAG GH_TOKEN
 mkdir bin tool tool/src
 printf '%040d\n' 1 > REVISION
 cp REVISION tool/
@@ -51,6 +51,13 @@ SH
 cat > bin/gh <<'SH'
 #!/usr/bin/env bash
 set -eu
+if [[ $1 == api ]]; then
+    test "$*" = 'api --hostname github.com repos/ever-guild/rattle/releases/tags/1.0.0-alpha.2'
+    test "$GH_TOKEN" = test-token
+    touch authenticated
+    cat release
+    exit
+fi
 test "$1 $2" = 'attestation verify'
 asset=${3##*/}
 shift 3
@@ -112,6 +119,9 @@ for tag in latest latest 1.0.0-beta.0 1.0.0; do
     test "$("$RATTLE_PREFIX/bin/rattle")" = installed
     test "$("$RATTLE_PREFIX/bin/rattle-tolk")" = installed
 done
+GITHUB_ACTIONS=true GH_TOKEN=test-token bash -s -- --tag 1.0.0-alpha.2 < "$installer"
+test -e authenticated
+bash -s -- --tag 1.0.0 < "$installer"
 echo altered >> "$driver"
 reject
 test "$(readlink "$RATTLE_PREFIX/share/rattle/current")" = 1.0.0

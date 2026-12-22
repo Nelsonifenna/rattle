@@ -97,7 +97,11 @@ install_rattle() {
     stage=$(mktemp -d "$root/.install.XXXXXXXX")
     trap 'rm -rf -- "$stage"' EXIT
     local tag revision source=$stage/release/source asset tool=yes wasm_tool=no
-    download_release_file "https://api.github.com/repos/$repo/releases/$endpoint" "$stage/release.json"
+    if [[ ${GITHUB_ACTIONS:-} == true && -n ${GH_TOKEN:-} ]]; then
+        gh api --hostname github.com "repos/$repo/releases/$endpoint" > "$stage/release.json"
+    else
+        download_release_file "https://api.github.com/repos/$repo/releases/$endpoint" "$stage/release.json"
+    fi
     tag=$(jq -er 'select(.draft == false) | .tag_name | strings' "$stage/release.json")
     [[ $tag =~ $version && ( -z $requested || $tag == "$requested" ) ]] ||
         fail_install 'Unexpected release tag'
