@@ -90,14 +90,23 @@ export function fused(a, b, c, single = false) {
 // A timeout or another worker can end the run during the copy. The reader
 // must always see a complete prefix, even if the writer never resumes.
 export function appendOutput(control, output, chunk) {
-    while (Atomics.compareExchange(control, 2, 0, 1) !== 0) Atomics.wait(control, 2, 1)
+    // Every ticket costs at least one byte of the run's output budget.
+    // Wait on the observed value so a handoff before wait cannot be lost.
+    const ticket = Atomics.add(control, 2, 1)
+    for (;;) {
+        const serving = Atomics.load(control, 3)
+        if (serving === ticket) break
+        Atomics.wait(control, 3, serving)
+    }
     try {
         const start = Atomics.load(control, 1)
         output.set(chunk, start)
         Atomics.store(control, 1, start + chunk.length)
+        return ticket
     } finally {
-        Atomics.store(control, 2, 0)
-        Atomics.notify(control, 2, 1)
+        // Waking one arbitrary waiter could leave the next ticket asleep.
+        Atomics.add(control, 3, 1)
+        Atomics.notify(control, 3)
     }
 }
 
@@ -199,9 +208,9 @@ export async function execute(bytes, { timeoutMs, outputBytes }, shared = false,
     const module = await WebAssembly.compile(bytes)
     const memory = shared ? new WebAssembly.Memory({ initial: 1, maximum: 4096, shared: true }) : undefined
     const pool = shared ? new Int32Array(new SharedArrayBuffer(4 * slotIndex(maxWorkers))) : undefined
-    // Count all writes against the budget. Publish only completed stdout writes.
+    // Control words hold the reserved bytes, published stdout bytes, next ticket and serving ticket.
     const control =
-        typeof SharedArrayBuffer !== 'undefined' ? new Int32Array(new SharedArrayBuffer(12)) : undefined
+        typeof SharedArrayBuffer !== 'undefined' ? new Int32Array(new SharedArrayBuffer(16)) : undefined
     const output = control ? new Uint8Array(new SharedArrayBuffer(outputBytes)) : undefined
     // Browsers without cross-origin isolation deliver each write by structured clone
     const received = control ? undefined : new Uint8Array(outputBytes)

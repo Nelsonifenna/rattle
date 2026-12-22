@@ -86,7 +86,7 @@ Cross-Origin-Embedder-Policy: require-corp
 
 The main worker and up to 16 child workers share one memory, a single output budget and a deadline
 
-Each worker publishes a stdout write after copying its last byte. If the run stops during a copy, the result contains only complete writes
+Workers take a ticket for each nonempty stdout write. They publish complete writes in ticket order. If a worker stops halfway through a copy, the reader still sees the previous [complete prefix](proofs/output/src/Output.antt)
 
 Each idle worker can run the next job, including jobs started by another worker
 

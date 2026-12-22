@@ -1,0 +1,192 @@
+-- Shared stdout. Each nonempty write already has a budget reservation.
+-- The output buffer belongs to the host. A worker can change its suffix
+-- while the supervisor reads the published prefix without taking a lock.
+from Prim.Native.Nat use ℕ, zero, suc, ◌+◌, ◌≤◌, ◌<◌
+from RattleDenotation.Platform use Event, SystemRequest, requested, replied
+from RattleIntegers.Integer use pos
+from native.List use length, length-append, take, length-take, take-take, take-length, take-append_of_le
+from native.Nat use le_refl, le_trans, min-eq_left, min-le_right, le-add_right
+from std.List use List, [], ◌∷◌, ◌++◌, append_assoc
+from std.Path use ◌≡◌, refl, ap, sym, ◌∙◌
+
+abbrev Bytes : Type 0
+Bytes = List ℕ
+
+pub record Write : Type 0 where
+    pub thread : ℕ
+    pub bytes : Bytes
+
+abbrev request : Write → SystemRequest
+request w = record { name = "write"; arguments = [ 1, length w.bytes ]; sent = [ w.bytes ] }
+
+abbrev pub exchange : Write → List Event
+exchange w = [ requested w.thread (request w),
+    replied w.thread (record { request = request w; received = []; result = pos (length w.bytes) }) ]
+
+-- Use the ticket order as the order of the abstract stdout exchanges.
+pub data Log : List Write → Bytes → List Event → Type 0 where
+    empty : Log [] [] []
+    append : {ws : List Write} {bs : Bytes} {events : List Event} → (w : Write) →
+        Log ws bs events → Log (ws ++ [ w ]) (bs ++ w.bytes) (events ++ exchange w)
+
+pub record State : Type 0 where
+    pub issued : ℕ
+    pub serving : ℕ
+    pub published : ℕ
+    pub buffer : Bytes
+    pub waiting : List Write
+
+abbrev pub snapshot : State → Bytes
+snapshot s = take s.published s.buffer
+
+abbrev pub start : Bytes → State
+start buffer = record { issued = 0; serving = 0; published = 0; buffer = buffer; waiting = [] }
+
+abbrev pub enqueue : State → Write → State
+enqueue s w = record s { issued = suc s.issued; waiting = s.waiting ++ [ w ] }
+
+abbrev pub copy : State → Bytes → State
+copy s dirty = record s { buffer = snapshot s ++ dirty }
+
+abbrev pub publish : State → Write → List Write → Bytes → State
+publish s w tail spare = record s {
+    serving = suc s.serving; waiting = tail; published = s.published + length w.bytes;
+    buffer = (snapshot s ++ w.bytes) ++ spare;
+}
+
+-- Calls waiting for a ticket may interleave with any copy. Model the
+-- length store as the handoff. No successor can publish before that store.
+pub data Run : State → List Write → List Write → Type 0 where
+    initial : (buf : Bytes) → Run (start buf) [] []
+    reserve : {s : State} {issued done : List Write} (w : Write) →
+        Run s issued done → Run (enqueue s w) (issued ++ [ w ]) done
+    copying : {s : State} {issued done : List Write} (dirty : Bytes) →
+        Run s issued done → Run (copy s dirty) issued done
+    commit : {s : State} {issued done tail : List Write} (w : Write) (spare : Bytes)
+        → s.waiting ≡ w ∷ tail → Run s issued done →
+        Run (publish s w tail spare) issued (done ++ [ w ])
+
+pub record Valid (s : State) (issued done : List Write) : Type 0 where
+    pub allocated : s.issued ≡ length issued
+    pub released : s.serving ≡ length done
+    pub fifo : issued ≡ done ++ s.waiting
+    pub size : s.published ≡ length (snapshot s)
+    pub events : List Event
+    pub logged : Log done (snapshot s) events
+
+front : (xs spare : Bytes) → take (length xs) (xs ++ spare) ≡ xs
+front xs spare = take-append_of_le (length xs) xs spare (le_refl _) ∙ take-length xs
+
+abbrev snoc : (xs : List Write) (w : Write) → length (xs ++ [ w ]) ≡ suc (length xs)
+snoc xs w = length-append xs [ w ] ∙ (by-one (length xs))
+  where
+    by-one : (n : ℕ) → n + 1 ≡ suc n
+    by-one n = omega
+
+pub valid : {s : State} {issued done : List Write} → Run s issued done → Valid s issued done
+valid (initial buf) = record {
+    allocated = refl; released = refl; fifo = refl; size = refl; events = []; logged = empty;
+}
+valid (reserve {s} {issued} {done} w run) =
+    let ok = valid run in record {
+        allocated = ap suc ok.allocated ∙ sym (snoc issued w);
+        released = ok.released;
+        fifo = ap (λ xs. xs ++ [ w ]) ok.fifo ∙ append_assoc done s.waiting [ w ];
+        size = ok.size; events = ok.events; logged = ok.logged;
+    }
+valid (copying {s} dirty run) =
+    let ok = valid run in
+    let visible : snapshot (copy s dirty) ≡ snapshot s = ap (λ n. take n (snapshot s ++ dirty)) ok.size ∙ front (snapshot s) dirty in
+    record {
+        allocated = ok.allocated; released = ok.released; fifo = ok.fifo;
+        size = ok.size ∙ sym (ap length visible); events = ok.events;
+        logged = rw visible ok.logged;
+    }
+valid (commit {s} {issued} {done} {tail} w spare head run) =
+    let ok = valid run in
+    let size = ap (λ n. n + length w.bytes) ok.size ∙ sym (length-append (snapshot s) w.bytes) in
+    let visible : snapshot (publish s w tail spare) ≡ snapshot s ++ w.bytes =
+        rw size (front (snapshot s ++ w.bytes) spare) in
+    record {
+        allocated = ok.allocated;
+        released = ap suc ok.released ∙ sym (snoc done w);
+        fifo = ok.fifo ∙ ap (λ xs. done ++ xs) head ∙ sym (append_assoc done [ w ] tail);
+        size = size ∙ sym (ap length visible); events = ok.events ++ exchange w;
+        logged = rw visible (append w ok.logged);
+    }
+
+pub ordered : {s : State} {issued done : List Write} → Run s issued done →
+    s.issued ≡ s.serving + length s.waiting
+ordered {s} {issued} {done} run =
+    let ok = valid run in
+    ok.allocated ∙ ap length ok.fifo ∙ length-append done s.waiting ∙
+        ap (λ k. k + length s.waiting) (sym ok.released)
+
+-- A live supervisor and eventual handoff by each earlier owner suffice.
+-- A newly arriving writer cannot increase an existing ticket's distance.
+mod _ (counter : ℕ → ℕ) (ticket : ℕ)
+    (advance : (now : ℕ) → counter now < ticket →
+        (later : ℕ) × now < later × counter later ≡ suc (counter now)) where
+
+    reaches : (distance now : ℕ) → ticket ≡ counter now + distance →
+        (later : ℕ) × now ≤ later × counter later ≡ ticket
+    reaches zero now eq = (now, le_refl now, omega)
+    reaches (suc d) now eq =
+        let step = advance now (by-lt (counter now) d eq) in
+        let next = reaches d step.0 (by-step (counter now) (counter step.0) d eq step.2) in
+        (next.0, trans now step.0 next.0 step.1 next.1, next.2)
+      where
+        by-lt : (n k : ℕ) → ticket ≡ n + suc k → n < ticket
+        by-lt n k e = omega
+        by-step : (n m k : ℕ) → ticket ≡ n + suc k → m ≡ suc n → ticket ≡ m + k
+        by-step n m k e f = omega
+        trans : (n m k : ℕ) → n < m → m ≤ k → n ≤ k
+        trans n m k e f = omega
+
+pub served : {s : State} {issued done : List Write} → Run s issued done →
+    (counter : ℕ → ℕ) (now : ℕ) → s.serving ≡ counter now →
+    ((n : ℕ) → counter n < s.issued →
+        (later : ℕ) × n < later × counter later ≡ suc (counter n)) →
+    (later : ℕ) × now ≤ later × counter later ≡ s.issued
+served {s} run counter now at advance =
+    reaches counter s.issued advance (length s.waiting) now
+        (ordered run ∙ ap (λ k. k + length s.waiting) at)
+
+-- The supervisor loads the length once. Workers may keep copying and
+-- publishing while the supervisor reads the bytes, one at a time.
+pub data Later (first : State) : State → Type 0 where
+    same : Later first first
+    queue : {s : State} (w : Write) → Later first s → Later first (enqueue s w)
+    change : {s : State} (dirty : Bytes) → Later first s → Later first (copy s dirty)
+    store : {s : State} (w : Write) (tail : List Write) (spare : Bytes) →
+        Later first s → Later first (publish s w tail spare)
+
+pub record Stable (first s : State) : Type 0 where
+    pub bound : first.published ≤ s.published
+    pub read : take first.published s.buffer ≡ snapshot first
+
+preserve : {first s : State} → first.published ≡ length (snapshot first) → Stable first s → (tail : Bytes) →
+    take first.published (snapshot s ++ tail) ≡ snapshot first
+preserve {first} {s} size ok tail =
+    let n = first.published in
+    let eq = take-take n s.published s.buffer ∙ ap (λ k. take k s.buffer) (min-eq_left ok.bound) in
+    let complete = eq ∙ ok.read in
+    let count = size ∙ sym (ap length complete) ∙ length-take n (snapshot s) in
+    let enough : n ≤ length (snapshot s) = rw count (min-le_right n (length (snapshot s))) in
+    take-append_of_le n (snapshot s) tail enough ∙ complete
+
+pub stable : {first s : State} {issued done : List Write} →
+    Run first issued done → Later first s → Stable first s
+stable run same = record { bound = le_refl _; read = refl }
+stable run (queue w later) =
+    let ok = stable run later in record { bound = ok.bound; read = ok.read }
+stable run (change dirty later) =
+    let ok = stable run later in record {
+        bound = ok.bound; read = preserve (valid run).size ok dirty;
+    }
+stable {first} run (store {s} w tail spare later) =
+    let ok = stable run later in record {
+        bound = le_trans ok.bound (le-add_right s.published (length w.bytes));
+        read = ap (take first.published) (append_assoc (snapshot s) w.bytes spare) ∙
+            preserve (valid run).size ok (w.bytes ++ spare);
+    }

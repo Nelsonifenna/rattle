@@ -89,6 +89,12 @@ Assume a conforming engine, successful instantiation and enough resources for ea
 
 Check [concurrent stdout](../tools/wasm/tests/threads.test.mjs) with distinguishable writes from four workers. Preserve each worker’s order, keep every write intact and return only the completed prefix if the host stops during a copy
 
+Issue a ticket after reserving the output budget for a nonempty stdout write. Publish its length after the last byte and wake all waiters on handoff. The reader may load the length before another worker starts a copy
+
+The [queue proof](../tools/wasm/proofs/output/src/Output.antt) relates each published prefix to the ordered write requests and replies. The prefix stays readable across later copies and publications. If every earlier owner releases its ticket, each waiting writer gets a turn. Check the first four writes against the observed bytes and reject a one-byte edit
+
+The model assumes atomic handoff, stable input bytes and successful copies. It allows a stop during a copy. It leaves the JS memory model, recovery after a failed copy, stderr and the full MIR thread schedule open
+
 The [case validator](../tools/wasm/tests/results.mjs) checks the source, outcomes and output against the pilot and independent expectations. Packaging, attestation and installation use the same validator and compare the reported tools and limits with the archive
 
 ## One module for five hosts

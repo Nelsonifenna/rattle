@@ -1,3 +1,5 @@
+import { verifyTerm } from '../proofs/entry.mjs'
+import { list } from '../proofs/deposit.mjs'
 import { Worker } from 'node:worker_threads'
 import { nested, exhausted } from './workers.mjs'
 import { test } from 'node:test'
@@ -9,7 +11,7 @@ import { appendOutput, execute, maxWorkers } from '../host.mjs'
 import { build, run, sha } from '../driver.mjs'
 
 test('Publish only complete writes when a worker stops during a copy', () => {
-    const control = new Int32Array(new SharedArrayBuffer(12))
+    const control = new Int32Array(new SharedArrayBuffer(16))
     const output = new Uint8Array(new SharedArrayBuffer(8))
     const snapshot = () => Buffer.from(output.slice(0, Atomics.load(control, 1))).toString()
     appendOutput(control, output, Buffer.from('ok'))
@@ -22,7 +24,8 @@ test('Publish only complete writes when a worker stops during a copy', () => {
     }
     assert.throws(() => appendOutput(control, interrupted, Buffer.from('lost')), /interrupted/)
     assert.equal(snapshot(), 'ok')
-    assert.equal(Atomics.load(control, 2), 0)
+    assert.equal(Atomics.load(control, 2), 2)
+    assert.equal(Atomics.load(control, 3), 2)
     appendOutput(control, output, Buffer.from('!'))
     assert.equal(snapshot(), 'ok!')
 })
@@ -81,25 +84,26 @@ test('Stop a guest that exceeds the worker limit', async () => {
     }
 })
 
-test('Keep concurrent stdout writes intact and publish each one once', async (t) => {
-    const control = new Int32Array(new SharedArrayBuffer(12))
+test('Keep concurrent stdout writes intact and publish each one once', { timeout: 260000 }, async (t) => {
+    const control = new Int32Array(new SharedArrayBuffer(16))
     const output = new Uint8Array(new SharedArrayBuffer(4 * 256 * 32))
+    const tickets = new Uint32Array(new SharedArrayBuffer(4 * 256 * 4))
     const host = new URL('../host.mjs', import.meta.url)
     const source = `
         import { workerData } from 'node:worker_threads'
         import { appendOutput } from ${JSON.stringify(host.href)}
-        const { control, output, id } = workerData
+        const { control, output, tickets, id } = workerData
         for (let n = 0; n < 256; n++) {
             const chunk = new Uint8Array(32).fill(id)
             chunk[0] = n
-            appendOutput(control, output, chunk)
+            tickets[(id - 1) * 256 + n] = appendOutput(control, output, chunk)
         }`
     await Promise.all(
         [1, 2, 3, 4].map(
             (id) =>
                 new Promise((resolve, reject) => {
                     const worker = new Worker(new URL('data:text/javascript,' + encodeURIComponent(source)), {
-                        workerData: { control, output, id }
+                        workerData: { control, output, tickets, id }
                     })
                     t.after(() => worker.terminate())
                     worker.on('error', reject)
@@ -110,11 +114,48 @@ test('Keep concurrent stdout writes intact and publish each one once', async (t)
         )
     )
     assert.equal(Atomics.load(control, 1), output.length)
+    assert.equal(Atomics.load(control, 2), tickets.length)
+    assert.equal(Atomics.load(control, 3), tickets.length)
     const next = [0, 0, 0, 0]
     for (let i = 0; i < output.length; i += 32) {
         const id = output[i + 1]
         assert.equal(output[i], next[id - 1]++)
+        assert.equal(tickets[(id - 1) * 256 + output[i]], i / 32)
         assert.ok(output.subarray(i + 1, i + 32).every((byte) => byte === id))
     }
     assert.deepEqual(next, [256, 256, 256, 256])
+    checkPrefix(tickets, output.slice(0, 4 * 32))
 })
+
+// Reconstruct the calls from their tickets independently of the observed buffer.
+// Replay one legal schedule with all four calls queued before the first copy.
+function checkPrefix(tickets, bytes) {
+    const names = ['a', 'b', 'c', 'd']
+    const writes = names.map((name, ticket) => {
+        const index = tickets.indexOf(ticket)
+        const id = 1 + Math.floor(index / 256)
+        const chunk = Buffer.alloc(32, id)
+        chunk[0] = index % 256
+        return `abbrev ${name} : Write
+${name} = record { thread = ${id}; bytes = ${list(chunk)} }`
+    })
+    let run = '(initial [])'
+    for (const w of names) run = `(reserve ${w} ${run})`
+    for (const [i, w] of names.entries()) {
+        const tail = names.slice(i + 1)
+        run = `(commit {tail = ${tail.length ? `[ ${tail.join(', ')} ]` : '[]'}} ${w} [] refl ${run})`
+    }
+    function claim() {
+        return `from RattleWasmOutput.Output use Write, Log, initial, reserve, commit, valid
+from RattleDenotation.Platform use Event
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Path use refl
+${writes.join('\n')}
+pub checked : (events : List Event) × Log [ a, b, c, d ] ${list(bytes)} events
+checked = let ok = valid ${run} in (ok.events, ok.logged)
+`
+    }
+    verifyTerm(claim())
+    bytes[bytes.length - 1] ^= 1
+    assert.throws(() => verifyTerm(claim()), /TypeMismatch/)
+}

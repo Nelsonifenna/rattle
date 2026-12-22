@@ -13,6 +13,7 @@ Build trusted projects with a verified compiler and a matching source tree. Run 
 | [Address fragments](proofs/address.mjs) | Trust WABT for instruction boundaries and the selection of sites. AnTT checks each distinct byte sequence against its stated operation | Rebuild from source, compare the bundle and [reject changed traps and offsets](tests/address.test.mjs) |
 | [Integer decoder](proofs/model/) | The local change exposes `then-check` for the cross-model fixture | Check the selected projects with AnTT without cache |
 | [Core rules](proofs/core/) and [output refinement](proofs/output/) | The original target has 32-bit addresses. The application generator narrows checked 64-bit addresses | Keep the constant fixture, address guard and application checks separate |
+| [Shared stdout](host.mjs) | Each ticket consumes at least one byte of the 1 MiB budget. Only the current owner writes past the published prefix. Progress assumes each owner eventually releases its ticket | Compare [1,024 writes](tests/threads.test.mjs) with their tickets. Interrupt a copy and check that the reader sees only complete writes |
 | [Preview 1 declarations](wasi.mjs) | Each signature describes the wasm32 boundary. The runtime controls access to files and environment variables | Compare all 46 signatures with wazero. Run [the same bytes](tests/wasi.test.mjs) with two hosts and with the preopen removed |
 
 The [import history](README.md#upstream-and-local-changes) preserves the donor commits. Compare the generator at import and the local edits separately
