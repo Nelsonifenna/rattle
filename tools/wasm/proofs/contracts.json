@@ -9,6 +9,10 @@
         ]
     },
     "u8-entry": {
-        "assumptions": ["The engine runs _start with enough stack and time to return."]
+        "assumptions": [
+            "The printed function describes the compiled MIR and main takes no arguments.",
+            "The fixed module layout selects the two functions in the Core projection.",
+            "The engine runs _start with enough stack and time to return."
+        ]
     }
 }

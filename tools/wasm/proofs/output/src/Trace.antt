@@ -1,0 +1,124 @@
+-- Connect a checked function to the ordinary MIR machine, including the
+-- initial call, frame reservation, caller continuation and main return.
+from Prim.Native.Nat use ℕ, zero, suc
+from RattleDenotation.Denotation use run_function, reserving
+from RattleDenotation.Operations use Invocation, call, for_frame
+from RattleDenotation.Program use Program, no_foreign_code, enter
+from RattleIntegers.Integer use pos
+from RattleLanguage.Syntax use Function, Rvalue, u8, int
+from RattleLanguage.Types use scalar
+from RattleLanguage.Value use Value
+from RattleMachine.History use empty_history
+from RattleMachine.Machine use
+    MayEnd, Starts, State, Steps, first_step, no_steps, schedules, moves, running, halted, halts, returned
+from RattleMachine.Statics use Placement
+from RattleMachine.Thread use Caller, Thread, ThreadStep, at_node, new_thread, calls, reserves, returns
+from RattleMachine.World use World
+from RattleTrees.Node use ret, op
+from RattleTrees.Proofs.Tree use pure-bind, root-node
+from RattleTrees.Tree use pure, root, node
+from std.Logic use inr
+from RattleWasmOutput.Entry use Checked, entry-bytes, mir, source
+from RattleWasmOutput.Layout use Layout, Executes, invoke
+from native.Nat use zero-lt-suc
+from std.Bool use true
+from std.List use List, [], ◌∷◌
+from std.Option use Option, some, none
+from std.Path use refl, ◌≡◌, ap, ◌∙◌
+
+abbrev lookup : Rvalue → ℕ → Option Function
+lookup rhs zero = some (mir rhs)
+lookup rhs (suc _) = none
+
+abbrev pub program : Rvalue → Program
+program rhs = record {
+    declarations = source.declarations;
+    functions = lookup rhs;
+    statics = [];
+    system_calls = λ _. none;
+    foreign = no_foreign_code;
+}
+
+abbrev pub entry : Invocation
+entry = call (record { id = 0; generic_args = [] }) [] (scalar (int u8))
+
+abbrev pub placement : Placement source.declarations.target
+placement = record {
+    of_static = λ _. 0;
+    of_nans = λ _. 0;
+    of_function = λ _ _. (0, zero-lt-suc _);
+    of_table = λ _ _. (0, zero-lt-suc _);
+}
+
+abbrev world : World
+world = record { memory = []; history = empty_history; sleepers = []; trace = [] }
+
+abbrev pub single : Thread → State
+single thread = running [ thread ] world
+
+mod _ (p : Program) (v : Value) where
+  abbrev Ends : Thread → Type 0
+  Ends t = Steps p (single t) (halted (returned v) [])
+
+  advance : {t u : Thread} → ThreadStep p t u → Ends u → Ends t
+  advance {t} move rest =
+      first_step (schedules [ t ] world 0 t refl refl (moves move)) rest
+
+  finish : Ends (at_node (ret v) [])
+  finish = first_step (schedules _ world 0 _ refl refl (halts _ (returned v) refl)) (no_steps _)
+
+  resume : Ends (at_node (ret v) [ pure ])
+  resume = advance (returns v pure []) (rw root-node finish)
+
+  pub complete : Starts p entry (single (new_thread entry)) → enter p entry ≡ reserving true for_frame (pure v)
+      → MayEnd p entry (returned v) []
+  complete begins body =
+      let after-call : Ends (at_node (root (enter p entry)) [ pure ]) =
+        rw body (rw root-node (advance (reserves for_frame (λ _. pure v) [ pure ]) (rw root-node resume))) in
+      (single (new_thread entry), begins, advance (calls entry pure []) after-call)
+
+prologue : (rhs : Rvalue) → enter (program rhs) entry ≡ reserving true for_frame (run_function source (mir rhs) [])
+prologue rhs = simp pure-bind
+
+pub result : (rhs : Rvalue) (n : ℕ)
+    → run_function source (mir rhs) [] ≡ pure (Value.int u8 (pos n))
+    → MayEnd (program rhs) entry (returned (Value.int u8 (pos n))) []
+result rhs n returns-n = complete (program rhs) (Value.int u8 (pos n)) (placement, refl)
+    (prologue rhs ∙ ap (reserving true for_frame) returns-n)
+
+-- Both machines must return the same byte. The MIR run has no platform
+-- events and the Core run preserves the entire initial store.
+abbrev pub Agreement : Rvalue → ℕ → ℕ → List ℕ → List ℕ → List (List ℕ) → List ℕ → Type 0
+Agreement rhs n budget imm bytes helpers names =
+    Layout bytes helpers names (entry-bytes imm)
+    × MayEnd (program rhs) entry (returned (Value.int u8 (pos n))) []
+    × Executes n budget imm
+
+pub agree : {rhs : Rvalue} {n budget : ℕ} {imm bytes : List ℕ} {helpers : List (List ℕ)} {names : List ℕ}
+    → Checked rhs n budget imm [ 0, 16, 14, 11 ] (entry-bytes imm)
+    → Layout bytes helpers names (entry-bytes imm)
+    → Agreement rhs n budget imm bytes helpers names
+agree {rhs} {n} check layout = (layout, result rhs n check.0, invoke check)
+
+-- Execute one synchronous foreign call and resume the original caller.
+-- The two frame reservations are separate scheduling points.
+pub callback : (p : Program) (main query : Invocation) (after : Caller) (reply v : Value)
+    → Starts p main (single (new_thread main))
+    → enter p main ≡ reserving true for_frame (node (op (inr query) after))
+    → enter p query ≡ reserving true for_frame (pure reply)
+    → after reply ≡ pure v
+    → MayEnd p main (returned v) []
+callback p main query after reply v begins outer inner answer =
+    let returned-to-main : Ends p v (at_node (root (after reply)) [ pure ]) =
+        rw answer (rw root-node (resume p v)) in
+    let returned-from-host : Ends p v (at_node (ret reply) [ after, pure ]) =
+        advance p v (returns reply after [ pure ]) returned-to-main in
+    let entered-host : Ends p v (at_node (root (enter p query)) [ after, pure ]) =
+        rw inner (rw root-node (advance p v (reserves for_frame (λ _. pure reply) [ after, pure ])
+          (rw root-node returned-from-host))) in
+    let called-host : Ends p v (at_node (op (inr query) after) [ pure ]) =
+        advance p v (calls query after [ pure ]) entered-host in
+    let entered-main : Ends p v (at_node (root (enter p main)) [ pure ]) =
+        rw outer (rw root-node (advance p v
+          (reserves for_frame (λ _. node (op (inr query) after)) [ pure ]) (rw root-node called-host))) in
+    (single (new_thread main), begins, advance p v (calls main pure []) entered-main)

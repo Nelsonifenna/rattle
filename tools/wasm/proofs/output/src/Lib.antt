@@ -10,3 +10,5 @@ pub mod Entry
 pub mod Deposit
 pub mod Address
 pub mod Layout
+pub mod Trace
+pub mod Simulation

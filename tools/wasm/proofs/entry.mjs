@@ -114,23 +114,31 @@ export function obligation(values, bytes) {
           ' refl (simp pure-bind)'
         : 'checked ' + n + ' ' + a.imm + ' (simp pure-bind) ' + a.enc
     return `
+from Prim.Native.Nat use ℕ
 from RattleTrees.Proofs.Tree use pure-bind
 from RattleWasm.Binary use positive${n < 64 ? '' : ', more'}
-from RattleWasmOutput.Entry use Checked, entry-bytes, ${b ? 'added, sum-rhs, addition' : 'checked, literal-rhs'}
-from RattleWasmOutput.Layout use Layout, Executes, invoke
+from RattleWasmOutput.Entry use Checked, ${b ? 'added, sum-rhs, addition' : 'checked, literal-rhs'}
+from RattleWasmOutput.Trace use Agreement, agree
 from native.Decide use dec_lt, dec_le
-from std.List use [], ◌∷◌, ◌++◌
+from std.List use List, [], ◌∷◌, ◌++◌
 from std.Path use refl
 
 pub entry : Checked (${rhs}) ${n} ${budget} ${imm} [ ${start.join(', ')} ] [ ${main.join(', ')} ]
 entry = ${term}
 
-pub linked : Layout ${list(bytes)}
-    [ ${helpers.map(list).join(',\n      ')} ]
-    ${list(bytes.subarray(-197))} (entry-bytes ${imm})
-    × Executes ${n} ${budget} ${imm}
+abbrev module-bytes : List ℕ
+module-bytes = ${list(bytes)}
+
+abbrev runtime : List (List ℕ)
+runtime = [ ${helpers.map(list).join(',\n      ')} ]
+
+abbrev names : List ℕ
+names = ${list(bytes.subarray(-197))}
+
+pub linked : Agreement (${rhs}) ${n} ${budget} ${imm} module-bytes runtime names
 unfolding dec_lt dec_le
-linked = ((refl, refl, omega, refl), invoke {rhs = ${rhs}} {n = ${n}} {budget = ${budget}} {imm = ${imm}} entry)
+linked = agree {rhs = ${rhs}} {n = ${n}} {budget = ${budget}} {imm = ${imm}}
+    {bytes = module-bytes} {helpers = runtime} {names = names} entry (refl, refl, omega, refl)
 `
 }
 
@@ -202,7 +210,9 @@ export async function checkEntry(project) {
         assert.deepEqual(result, { stdout: Buffer.alloc(0), reason: 'return', code: n })
         return {
             scope: 'u8-entry',
-            theorem: sha(read(join(root, 'output/src/Entry.antt'))),
+            theorem: sha(read(join(root, 'output/src/Trace.antt'))),
+            entry: sha(read(join(root, 'output/src/Entry.antt'))),
+            layout: sha(read(join(root, 'output/src/Layout.antt'))),
             report: sha(read(join(bundle, 'build.json'))),
             result: n,
             source: report.source,

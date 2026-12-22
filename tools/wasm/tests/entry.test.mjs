@@ -67,3 +67,21 @@ test('Reject a different export even when both entry bodies still match', (t) =>
     const term = obligation([42], bytes)
     assert.throws(() => verifyTerm(term), /TypeMismatch|expected type/)
 })
+
+test('Reject a different MIR machine result with the original entry and module', (t) => {
+    const { bundle } = project(t, '20 + 22')
+    const bytes = readFileSync(join(bundle, 'program.wasm'))
+    const term = obligation([20, 22], bytes)
+    const claim = (n) => `
+from RattleMachine.Machine use MayEnd, returned
+from RattleLanguage.Value use Value
+from RattleLanguage.Syntax use u8
+from RattleIntegers.Integer use pos
+from RattleWasmOutput.Trace use program, entry as main-call
+${term}
+pub machine-result : MayEnd (program (sum-rhs 20 22)) main-call (returned (Value.int u8 (pos ${n}))) []
+machine-result = linked.1
+`
+    verifyTerm(claim(42))
+    assert.throws(() => verifyTerm(claim(43)), /TypeMismatch.*machine-result/)
+})

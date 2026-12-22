@@ -1,0 +1,131 @@
+-- A target step is a scheduling point. A silent instruction may take a MIR
+-- pause. Split a host transition with several MIR effects into microsteps.
+from Prim.Native.Nat use ℕ, suc, zero, ◌≤◌
+from RattleDenotation.Operations use Invocation
+from RattleDenotation.Platform use Event
+from RattleDenotation.Program use Program
+from RattleLanguage.Options use all
+from RattleMachine.Fairness use
+    Run, IsFair, MayHang, NeverHalts, Terminates, access_count, is_runnable, mover, missed_writes
+from RattleMachine.History use Message
+from RattleMachine.Machine use
+    MayEnd, MayHaveTrace, Outcome, State, Step, Steps, Starts, first_step, no_steps, running, halted, trace_of
+from RattleMachine.Thread use Thread
+from RattleMachine.World use World
+from RattleWasm.Machine use Config, Step as Instruction, Run as Execution, halt, next
+from RattleWasm.Module use Module
+from RattleWasmOutput.Rules use Reaches, here, then
+from native.Bool use leb
+from std.Bool use true
+from std.List use List
+from std.Option use some
+from std.Path use ◌≡◌, subst
+
+mod _ (p : Program) (main : Invocation) (T : Type 0) (move : T → T → Type 0)
+    (events : T → List Event) (foreign : T → List ℕ) (visible : State → List ℕ → Type 0)
+    (ends : T → Outcome → Type 0) (live : T → Type 0) (rel : T → State → Type 0) where
+
+  -- These are local obligations on the lowering and the host. A match
+  -- relates the complete event history and the bytes visible to foreign code.
+  pub record Match (t : T) : Type 0 where
+    pub state : State
+    pub relates : rel t state
+    pub history : trace_of state ≡ events t
+    pub memory : visible state (foreign t)
+
+  pub record Rules : Type 0 where
+    pub advance : (t u : T) → move t u → (before : Match t)
+        → (after : Match u) × Step p before.state after.state
+    pub finish : (t : T) (at : Match t) (out : Outcome) → ends t out
+        → at.state ≡ halted out (events t)
+    pub active : (t : T) (at : Match t) → live t
+        → (threads : List Thread) × (world : World) × (at.state ≡ running threads world)
+
+  pub data Path : T → T → Type 0 where
+    stop : {t : T} → Path t t
+    more : {t u v : T} → move t u → Path u v → Path t v
+
+  mod _ (rules : Rules) where
+    pub follow : {t u : T} → Path t u → (before : Match t)
+        → (after : Match u) × Steps p before.state after.state
+    follow stop before = (before, no_steps _)
+    follow (more {t} {u} step rest) before =
+        let next = rules.advance t u step before in
+        let later = follow rest next.0 in
+        (later.0, first_step next.1 later.1)
+
+    mod _ (start : T) (first : Match start) (begins : Starts p main first.state) where
+      pub prefix : (t : T) → Path start t → MayHaveTrace p main (events t)
+          × ((s : State) × Steps p first.state s × rel t s × visible s (foreign t))
+      prefix t path =
+          let last = follow path first in
+          ((first.state, last.0.state, begins, last.1, last.0.history),
+           (last.0.state, last.1, last.0.relates, last.0.memory))
+
+      pub ending : (t : T) → Path start t → (out : Outcome) → ends t out
+          → MayEnd p main out (events t)
+      ending t path out done =
+          let last = follow path first in
+          (first.state, begins, subst (Steps p first.state) (rules.finish t last.0 out done) last.1)
+
+    -- Keep one consistent choice of MIR states for the whole run. Arbitrarily
+    -- long finite witnesses alone would not give an infinite execution.
+    mod _ (target : ℕ → T) (step : (n : ℕ) → move (target n) (target (suc n)))
+        (initial : Match (target 0)) where
+      abbrev pub point : (n : ℕ) → Match (target n)
+      point zero = initial
+      point (suc n) = (rules.advance _ _ (step n) (point n)).0
+
+      abbrev pub mirror : Run p
+      mirror = record {
+        state = λ n. (point n).state;
+        step = λ n. (rules.advance _ _ (step n) (point n)).1;
+      }
+
+      pub observations : (n : ℕ) → (trace_of (mirror.state n) ≡ events (target n))
+          × visible (mirror.state n) (foreign (target n))
+      observations n = ((point n).history, (point n).memory)
+
+      pub endless : ((n : ℕ) → live (target n)) → NeverHalts mirror
+      endless stays n = rules.active _ (point n) (stays n)
+
+      -- The schedule has to give every continuously runnable thread a
+      -- turn. A turn must move that thread in the matched MIR step.
+      mod _ (hang : MayHang) (turn : (id time : ℕ) → Type 0)
+          (scheduled : (id now : ℕ) → (later : ℕ) × now ≤ later × turn id later)
+          (moves : (id n : ℕ) → turn id n → is_runnable hang (mirror.state n) id ≡ true
+              → (thread : Thread) × (mover (mirror.step n) ≡ some (id, thread)))
+          (fresh : (now : ℕ) → (since : ℕ) × ((n : ℕ) → since ≤ n →
+              all (λ (w : Message). leb (access_count (mirror.state now)) w.access)
+                (missed_writes (mirror.step n)) ≡ true)) where
+
+        pub fair : IsFair hang mirror
+        fair = record {
+          to_threads = λ id now.
+            let turn-at = scheduled id now in
+            (turn-at.0, turn-at.1, moves id turn-at.0 turn-at.2);
+          to_writes = fresh;
+        }
+
+        pub progress : Starts p main initial.state
+            → Terminates p main (IsFair hang)
+            → ((n : ℕ) → live (target n)) → ⊥
+        progress starts total stays = total mirror starts fair (endless stays)
+
+  -- Embed a Core execution in a host state. The embedding chooses the
+  -- executing worker and must preserve every actual instruction step.
+  mod _ (m : Module) (worker : Config → T)
+      (lift : (a b : Config) → Instruction m a b → move (worker a) (worker b)) where
+
+    pub instructions : {a b : Config} → Reaches m a b → Path (worker a) (worker b)
+    instructions here = stop
+    instructions (then step rest) = more (lift _ _ step) (instructions rest)
+
+    pub execution : {k : ℕ} {a b : Config} → Execution m k a b → Path (worker a) (worker b)
+    execution halt = stop
+    execution (next step rest) = more (lift _ _ step) (execution rest)
+
+    pub refines : (rules : Rules) (a b : Config) (first : Match (worker a))
+        → Starts p main first.state → Reaches m a b
+        → (out : Outcome) → ends (worker b) out → MayEnd p main out (events (worker b))
+    refines rules a b first begins run = ending rules _ first begins _ (instructions run)
