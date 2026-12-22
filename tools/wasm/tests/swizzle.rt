@@ -1,0 +1,17 @@
+#![dialect(Rust)]
+
+use core::simd::prelude::*;
+use core::simd::{SimdElement, LaneCount, SupportedLaneCount};
+
+// The public swizzle_dyn uses u8 lanes. Exercise the generic intrinsic directly
+#[intrinsic = "simd_swizzle"]
+fn pick<T: SimdElement, const N: usize>(a: Simd<T, N>, b: Simd<T, N>) -> Simd<T, N>
+where
+    LaneCount<N>: SupportedLaneCount;
+
+fn main() -> u8 {
+    let table = Simd::from_array([17u64, 25]);
+    let order = Simd::from_array([4294967296u64, 1]);
+    let result = pick(table, order);
+    (result[0] + result[1]) as u8
+}

@@ -60,3 +60,48 @@ test('Check source, module, host and report before execution', async () => {
     }
     assert.equal((await run(source, dir)).reason, 'return')
 })
+
+test('Check the full u64 swizzle index before using a lane address', async () => {
+    const stage = process.env.RATTLE_WASM_STAGE
+    const libs = ['core', 'os', 'access', 'global', 'alloc', 'heap']
+    // Compile an isolated std fixture because only library crates may declare intrinsics
+    execFileSync(
+        join(stage, 'compiler'),
+        [
+            'mir',
+            '--crate-name',
+            'std',
+            '--library-crates',
+            [...libs, 'std'].join(','),
+            ...libs.flatMap((n) => [
+                '--interface',
+                join(stage, n + '.interface'),
+                '--codegen-interface',
+                join(stage, n + '.codegen-interface')
+            ]),
+            '--output',
+            'std.rtm',
+            join(import.meta.dirname, 'swizzle.rt')
+        ],
+        { cwd: dir }
+    )
+    execFileSync(
+        join(stage, 'generator'),
+        [
+            '--crate-name',
+            'std',
+            '--stack-size',
+            '8388608',
+            '--output',
+            'swizzle.wasm',
+            ...libs.map((n) => join(stage, n + '.rtm')),
+            'std.rtm'
+        ],
+        { cwd: dir, stdio: 'pipe' }
+    )
+    const bytes = readFileSync(join(dir, 'swizzle.wasm'))
+    inspect(bytes)
+    const result = await execute(bytes, { timeoutMs: 1000, outputBytes: 8 })
+    assert.equal(result.reason, 'return')
+    assert.equal(result.code, 25)
+})

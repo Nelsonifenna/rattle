@@ -1,3 +1,4 @@
+// Modified by ever-guild/rattle to check swizzle bounds before narrowing u64 indices
 use crate::classes::{Class, Scalar, scalar_class};
 use crate::compiler::{Addr, Compiler, Lower, Slot, no};
 use crate::wasm::code::{ValType, op};
@@ -383,7 +384,8 @@ impl<'p> Compiler<'p> {
                 let table_at = self.address(*table)?;
                 let total = lanes.count * lanes.size;
                 let buffer = Addr::Frame(self.frame_alloc(total as u64, 16)?);
-                let index = self.temp(ValType::I32);
+                let wide = matches!(self.operand_lanes(*indices)?.class, Class::I64);
+                let index = self.temp(if wide { ValType::I64 } else { ValType::I32 });
                 let value = self.temp(val);
                 let mut lane = 0;
                 while lane < lanes.count {
@@ -397,7 +399,11 @@ impl<'p> Compiler<'p> {
                         None => (0, table_lanes.count),
                     };
                     let mark = self.temps_mark();
-                    self.push_index(*indices, lane)?;
+                    if wide {
+                        self.push_lane(*indices, lane)?;
+                    } else {
+                        self.push_index(*indices, lane)?;
+                    }
                     self.f.code.local_set(index);
                     match lanes.class {
                         Class::I64 => self.f.code.i64_const(0),
@@ -406,10 +412,18 @@ impl<'p> Compiler<'p> {
                     }
                     self.f.code.local_set(value);
                     self.f.code.local_get(index);
-                    self.f.code.i32_const(limit as i32);
-                    self.f.code.op(op::I32_LT_U);
+                    if wide {
+                        self.f.code.i64_const(limit as i64);
+                        self.f.code.op(op::I64_LT_U);
+                    } else {
+                        self.f.code.i32_const(limit as i32);
+                        self.f.code.op(op::I32_LT_U);
+                    }
                     self.f.code.if_();
                     self.f.code.local_get(index);
+                    if wide {
+                        self.f.code.op(op::I32_WRAP_I64);
+                    }
                     let block_at = self.offset(table_at, start * lanes.size);
                     let from = self.lane_at(block_at, lanes.size);
                     self.load(from, lanes.scalar)?;
