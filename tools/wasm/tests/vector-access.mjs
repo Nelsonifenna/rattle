@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { inspect } from '../inspect.mjs'
 
@@ -37,4 +37,31 @@ for (const op of ['get', 'set', 'shuffle']) {
     await check(op, op === 'set' ? 42 : 17)
     await check(op + '-end', 'trap')
     await check(op + '-wide', 'trap')
+}
+
+for (const [name, files, reason] of [
+    ['missing-list', ['missing-list'], /damaged/],
+    ['short-name', ['short-name'], /damaged/],
+    ['extra-byte', ['extra-byte'], /damaged/],
+    ['duplicate', ['duplicate'], /duplicate function id/],
+    ['shadow', ['gather', 'load'], /duplicate function id/],
+    [
+        'duplicate-declaration',
+        Array(2).fill(join(process.env.RATTLE_WASM_STAGE, 'global')),
+        /duplicate declaration id/
+    ],
+    ['limits', ['gather', 'depth'], /inconsistent MIR type depth/]
+]) {
+    const output = name + '.wasm'
+    const result = spawnSync(generator, [
+        '--crate-name',
+        'app',
+        '--output',
+        output,
+        ...files.map((file) => file + '.rtm')
+    ])
+    assert.equal(result.status, 1, name)
+    assert.match(result.stderr.toString(), reason, name)
+    assert.ok(!existsSync(output), name)
+    console.log(name, 'rejected')
 }

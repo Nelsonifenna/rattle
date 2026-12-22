@@ -111,17 +111,37 @@ fn save(file: &str, body: &BodyBuf) {
         body: body.as_body(),
     });
     let id = ItemId::root("app").child("main");
-    let functions = encoding::list_to_bytes(&[(id, (Name::new("app::main"), function))], 128);
-    let declarations = encoding::list_to_bytes::<u8>(&[], 0);
+    let main = (id, (Name::new("app::main"), function));
+    let functions = encoding::list_to_bytes(&[main.clone()], 128);
     let mut payload = encoding::strip_checksum(&functions).unwrap().to_vec();
-    payload.extend_from_slice(encoding::strip_checksum(&declarations).unwrap());
+    payload.push(0); // No declarations
+    if file == "gather.rtm" {
+        // Recompute the file checksum so these cases reach the MIR reader.
+        write_unit("missing-list.rtm", payload.clone(), 128);
+        let mut incomplete = payload.clone();
+        incomplete.extend_from_slice(&[1, 4, 97]);
+        write_unit("short-name.rtm", incomplete, 128);
+        let mut extra = payload.clone();
+        extra.extend_from_slice(&[0, 1]);
+        write_unit("extra-byte.rtm", extra, 128);
+        let twice = encoding::list_to_bytes(&[main.clone(), main], 256);
+        let mut duplicate = encoding::strip_checksum(&twice).unwrap().to_vec();
+        duplicate.extend_from_slice(&[0, 0]);
+        write_unit("duplicate.rtm", duplicate, 128);
+        write_unit("depth.rtm", vec![0, 0, 0], 64);
+    }
+    payload.push(0); // No foreign symbols
+    write_unit(file, payload, 128);
+}
+
+fn write_unit(file: &str, payload: Vec<u8>, depth: u32) {
     let mut bytes = Header {
         compiler: b"test",
         kind: b"mir",
     }
     .to_bytes();
     file_header::push_versions(&mut bytes, &[]);
-    bytes.extend_from_slice(&encoding::to_bytes(&CompilationConfig::default()));
+    bytes.extend_from_slice(&encoding::to_bytes(&CompilationConfig::new(depth)));
     bytes.extend_from_slice(&encoding::with_checksum(payload));
     std::fs::write(file, &bytes).unwrap();
 }

@@ -30,6 +30,7 @@ use encoding::{Decoder, Encode};
 use file_header::Header;
 use limits::CompilationConfig;
 use mir::{PackedDeclaration, PackedFunction};
+use std::collections::HashSet;
 use std::io::Write;
 use std::process::ExitCode;
 
@@ -104,8 +105,23 @@ fn run() -> Result<(), String> {
 
     let mut limits = CompilationConfig::default();
     let mut units: Vec<Unit> = Vec::new();
+    let mut function_ids = HashSet::<ItemId>::new();
+    let mut declaration_ids = HashSet::<ItemId>::new();
     for path in &inputs {
         let (found, unit) = read_unit(path.as_str())?;
+        if !units.is_empty() && found.max_type_depth() != limits.max_type_depth() {
+            return Err(format!("error: inconsistent MIR type depth in {}", path));
+        }
+        for item in &unit.functions {
+            if !function_ids.insert(item.0) {
+                return Err(format!("error: duplicate function id in {}", path));
+            }
+        }
+        for item in &unit.declarations {
+            if !declaration_ids.insert(item.0) {
+                return Err(format!("error: duplicate declaration id in {}", path));
+            }
+        }
         limits = found;
         units.push(unit);
     }
@@ -226,6 +242,11 @@ fn decode_unit(input: &mut Decoder<'_>) -> Option<Unit> {
         let item = PackedDeclaration::decode(input).ok()?;
         declarations.push((id, name, item));
         index += 1;
+    }
+    // The compiler writes (Unit, Foreign). Names follow both item tables.
+    let _names: Vec<Name> = input.read_list().ok()?;
+    if input.len() != 0 {
+        return None;
     }
     Some(Unit {
         functions,
