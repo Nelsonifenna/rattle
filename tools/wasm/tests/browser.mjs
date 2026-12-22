@@ -60,6 +60,11 @@ try {
             ]
             cases.push([
                 'node',
+                Buffer.from('fn main() { for _ in 0..10000 { println!("hello"); } }'),
+                sha('hello\n'.repeat(10000))
+            ])
+            cases.push([
+                'node',
                 Buffer.from('fn main() { println!("hello"); loop {} }'),
                 sha('hello\n'),
                 'timeout 1'

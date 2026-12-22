@@ -72,7 +72,7 @@ async function invoke({ ffi, module, memory, pool, slot, job, outputBytes, contr
         written += n
         if (fd === 1n && n) {
             const chunk = new Uint8Array(memory.buffer, Number(ptr), n)
-            if (!control) send({ chunk })
+            if (!control) send({ chunk: chunk.slice() })
             else if (pool) output.set(chunk, Atomics.add(control, 1, n))
             else {
                 const start = Atomics.load(control, 1)
