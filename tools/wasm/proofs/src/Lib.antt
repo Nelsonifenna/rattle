@@ -1,0 +1,34 @@
+from Prim.Native.Nat use ℕ, ◌%◌, ◌<◌
+from native.Nat use mod-eq_of_lt, mod-lt, zero-lt-suc
+from native.Decide use dec_lt
+from std.Option use Option, none, some
+from std.Path use ap, refl, ◌≡◌
+
+-- Model the unsigned result of i32.wrap_i64
+pub wrap : ℕ → ℕ
+wrap x = x % 4294967296
+
+pub wrap-bound : (x : ℕ) → wrap x < 4294967296
+unfolding wrap
+wrap-bound x = mod-lt x (zero-lt-suc 4294967295)
+
+pub checked-address : (x : ℕ) → x < 4294967296 → wrap x ≡ x
+unfolding wrap
+checked-address x h = mod-eq_of_lt h
+
+-- A failed address check traps before the memory operation
+pub source : (x : ℕ) → Dec (x < 4294967296) → Option ℕ
+source x (yes _) = some x
+source x (no _) = none
+
+pub target : (x : ℕ) → Dec (x < 4294967296) → Option ℕ
+target x (yes _) = some (wrap x)
+target x (no _) = none
+
+pub guard-refines : (x : ℕ) (d : Dec (x < 4294967296)) → target x d ≡ source x d
+unfolding target source
+guard-refines x (yes h) = ap some (checked-address x h)
+guard-refines x (no _) = refl
+
+pub checked-wrap : (x : ℕ) → target x (dec_lt x 4294967296) ≡ source x (dec_lt x 4294967296)
+checked-wrap x = guard-refines x (dec_lt x 4294967296)
