@@ -7,6 +7,7 @@ Build trusted projects with a verified compiler and a matching source tree. Run 
 | Import | Local boundary | Check |
 |---|---|---|
 | [MIR generator](vendor/src/) and worker pool | [prepare.sh](prepare.sh) checks the compiler and tree. The generator link uses `--unproved`. [inspect.mjs](inspect.mjs) checks the module interface and memory limits | Compare with the interpreter, reject fallback traps and run the [swizzle regression](tests/profile.test.mjs) |
+| [Vector lowering](vendor/src/vector.rs) | Check each active address before conversion and each index before computing a lane address. An inactive lane may carry an invalid pointer | Run the [MIR cases](tests/vector-access.rt) against the installed generator and check the [sentinel bytes](tests/vector-access.mjs) after each call |
 | [Entry layout](proofs/output/src/Layout.antt) | The Core projection preserves the indices of three imports. The model omits their implementations | Change an export while keeping both executed functions intact and require AnTT to reject the layout |
 | [Address fragments](proofs/address.mjs) | Trust WABT for instruction boundaries and the selection of sites. AnTT checks each distinct byte sequence against its stated operation | Rebuild from source, compare the bundle and [reject changed traps and offsets](tests/address.test.mjs) |
 | [Integer decoder](proofs/model/) | The local change exposes `then-check` for the cross-model fixture | Check the selected projects with AnTT without cache |

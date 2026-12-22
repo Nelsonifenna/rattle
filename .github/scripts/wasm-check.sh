@@ -42,6 +42,8 @@ cp tools/wasm/tests/counter/main.rt "$work/external project/"
 )
 bash tools/wasm/tests/hosts.sh "$work/prefix/wasm/bin/rattle-wasm"
 export RATTLE_WASM_STAGE="$work/prefix/wasm/stage"
+mkdir -p "$work/vector-access"
+bash tools/wasm/tests/vector-access.sh "$work/stage" "$work/vector-access"
 node --test tools/wasm/tests/{counter/test,profile.test,threads.test,ffi.test,wasi.test,fma.test,library.test}.mjs
 (
     cd tools/wasm

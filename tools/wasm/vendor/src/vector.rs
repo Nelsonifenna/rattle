@@ -1,4 +1,4 @@
-// Modified by ever-guild/rattle to check swizzle bounds before narrowing u64 indices
+// Modified by ever-guild/rattle to check vector indices and active lane addresses before narrowing
 use crate::classes::{Class, Scalar, scalar_class};
 use crate::compiler::{Addr, Compiler, Lower, Slot, no};
 use crate::wasm::code::{ValType, op};
@@ -191,20 +191,29 @@ impl<'p> Compiler<'p> {
         Ok(())
     }
 
-    fn push_index(&mut self, operand: Operand, lane: u32) -> Lower<()> {
-        let scalar = self.lane_scalar(operand)?;
-        let class = self.push_lane(operand, lane)?;
-        match class {
-            Class::I32 => {
-                self.unsigned_bits(scalar);
-                Ok(())
-            }
-            Class::I64 => {
-                self.f.code.op(op::I32_WRAP_I64);
-                Ok(())
-            }
-            _ => no("an index that is not an integer"),
+    fn checked_index(&mut self, operand: Operand, lane: u32, limit: u32) -> Lower<()> {
+        let wide = match self.push_lane(operand, lane)? {
+            Class::I32 => false,
+            Class::I64 => true,
+            _ => return no("an index that is not an integer"),
+        };
+        let index = self.temp(if wide { ValType::I64 } else { ValType::I32 });
+        self.f.code.local_tee(index);
+        if wide {
+            self.f.code.i64_const(limit as i64);
+            self.f.code.op(op::I64_GE_U);
+        } else {
+            self.f.code.i32_const(limit as i32);
+            self.f.code.op(op::I32_GE_U);
         }
+        self.f.code.if_();
+        self.f.code.unreachable();
+        self.f.code.end();
+        self.f.code.local_get(index);
+        if wide {
+            self.f.code.op(op::I32_WRAP_I64);
+        }
+        Ok(())
     }
 
     fn lane_at(&mut self, base: Addr, size: u32) -> Addr {
@@ -304,7 +313,7 @@ impl<'p> Compiler<'p> {
                 let lanes = self.operand_lanes(*source)?;
                 self.lane_value(lanes)?;
                 let from = self.address(*source)?;
-                self.push_index(*position, 0)?;
+                self.checked_index(*position, 0, lanes.count)?;
                 let at = self.lane_at(from, lanes.size);
                 self.load(at, lanes.scalar)?;
                 self.finish(target, lanes.class)
@@ -313,7 +322,7 @@ impl<'p> Compiler<'p> {
                 let (to, lanes) = self.vector_target(target)?;
                 let store = self.store_op(lanes.scalar)?;
                 self.move_operand(to, *source)?;
-                self.push_index(*position, 0)?;
+                self.checked_index(*position, 0, lanes.count)?;
                 let at = self.lane_at(to, lanes.size);
                 let offset = self.push_base(at);
                 self.push_class(*new, lanes.class)?;
@@ -367,7 +376,7 @@ impl<'p> Compiler<'p> {
                 let mut lane = 0;
                 while lane < lanes.count {
                     let mark = self.temps_mark();
-                    self.push_index(*indices, lane)?;
+                    self.checked_index(*indices, lane, first_lanes.count + second_lanes.count)?;
                     let from = self.lane_at(both, lanes.size);
                     let at = self.offset(buffer, lane * lanes.size);
                     self.copy(at, from, lanes.size as u64);
@@ -402,7 +411,9 @@ impl<'p> Compiler<'p> {
                     if wide {
                         self.push_lane(*indices, lane)?;
                     } else {
-                        self.push_index(*indices, lane)?;
+                        let scalar = self.lane_scalar(*indices)?;
+                        self.push_lane_class(*indices, lane, Class::I32)?;
+                        self.unsigned_bits(scalar);
                     }
                     self.f.code.local_set(index);
                     match lanes.class {
@@ -470,11 +481,12 @@ impl<'p> Compiler<'p> {
                 let (to, lanes) = self.vector_target(target)?;
                 let val = self.lane_value(lanes)?;
                 let value = self.temp(val);
-                let from = self.pointer_addr(*pointer)?;
                 let mut lane = 0;
                 while lane < lanes.count {
+                    let mark = self.temps_mark();
                     self.push_active(*mask, lane)?;
                     self.f.code.if_with(val);
+                    let from = self.pointer_addr(*pointer)?;
                     let at = self.offset(from, lane * lanes.size);
                     self.load(at, lanes.scalar)?;
                     self.f.code.else_();
@@ -482,6 +494,7 @@ impl<'p> Compiler<'p> {
                     self.f.code.end();
                     self.f.code.local_set(value);
                     self.store_lane(to, lanes, lane, value)?;
+                    self.temps_release(mark);
                     lane += 1;
                 }
                 Ok(())
@@ -493,10 +506,11 @@ impl<'p> Compiler<'p> {
                 let from = self.temp(ValType::I32);
                 let mut lane = 0;
                 while lane < lanes.count {
+                    let mark = self.temps_mark();
                     self.push_active(*mask, lane)?;
                     self.f.code.if_with(val);
                     self.push_lane_class(*pointers, lane, Class::I64)?;
-                    self.f.code.op(op::I32_WRAP_I64);
+                    self.checked_address();
                     self.f.code.local_set(from);
                     self.load(Addr::Local(from, 0), lanes.scalar)?;
                     self.f.code.else_();
@@ -504,6 +518,7 @@ impl<'p> Compiler<'p> {
                     self.f.code.end();
                     self.f.code.local_set(value);
                     self.store_lane(to, lanes, lane, value)?;
+                    self.temps_release(mark);
                     lane += 1;
                 }
                 Ok(())
@@ -511,15 +526,17 @@ impl<'p> Compiler<'p> {
             VectorOp::MaskedStore(mask, pointer, source) => {
                 let lanes = self.operand_lanes(*source)?;
                 let from = self.address(*source)?;
-                let to = self.pointer_addr(*pointer)?;
                 let mut lane = 0;
                 while lane < lanes.count {
+                    let mark = self.temps_mark();
                     self.push_active(*mask, lane)?;
                     self.f.code.if_();
+                    let to = self.pointer_addr(*pointer)?;
                     let at = self.offset(to, lane * lanes.size);
                     let lane_from = self.offset(from, lane * lanes.size);
                     self.copy(at, lane_from, lanes.size as u64);
                     self.f.code.end();
+                    self.temps_release(mark);
                     lane += 1;
                 }
                 Ok(())
@@ -530,14 +547,16 @@ impl<'p> Compiler<'p> {
                 let to = self.temp(ValType::I32);
                 let mut lane = 0;
                 while lane < lanes.count {
+                    let mark = self.temps_mark();
                     self.push_active(*mask, lane)?;
                     self.f.code.if_();
                     self.push_lane_class(*pointers, lane, Class::I64)?;
-                    self.f.code.op(op::I32_WRAP_I64);
+                    self.checked_address();
                     self.f.code.local_set(to);
                     let lane_from = self.offset(from, lane * lanes.size);
                     self.copy(Addr::Local(to, 0), lane_from, lanes.size as u64);
                     self.f.code.end();
+                    self.temps_release(mark);
                     lane += 1;
                 }
                 Ok(())

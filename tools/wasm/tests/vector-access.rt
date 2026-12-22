@@ -1,0 +1,157 @@
+// The front end has no gather or scatter intrinsic. Construct two-lane
+// programs with the same MIR library as the generator.
+use base::{ItemId, Name};
+use file_header::Header;
+use limits::CompilationConfig;
+use mir::Operand::{Constant, Copy};
+use mir::{
+    BodyBuf, Entry, Function, Generics, IntTy, List, Mask, PackedFunction, Rvalue, Statement, Term,
+    Ty, VectorOp,
+};
+
+fn access(file: &str, store: bool, indirect: bool, address: u64, bits: u64) {
+    let byte = Ty::Int(IntTy::U8);
+    let mut body = BodyBuf::new();
+    let pointer = Constant(Ty::RawPointer, address);
+    let mask = Mask::SetBits(Constant(Ty::Usize, bits));
+    if indirect {
+        body.push(&Statement::Vector(
+            0,
+            VectorOp::EachLane(Rvalue::Operand(pointer)),
+        ));
+    }
+    if store {
+        body.push(&Statement::Vector(
+            1,
+            VectorOp::EachLane(Rvalue::Operand(Constant(byte, 42))),
+        ));
+        let op = if indirect {
+            VectorOp::Scatter(mask, Copy(0), Copy(1))
+        } else {
+            VectorOp::MaskedStore(mask, pointer, Copy(1))
+        };
+        body.push(&Statement::Vector(2, op));
+        body.push(&Statement::Return(Constant(byte, 0)));
+    } else {
+        let fallback = Constant(byte, 9);
+        let op = if indirect {
+            VectorOp::Gather(mask, Copy(0), fallback)
+        } else {
+            VectorOp::MaskedLoad(mask, pointer, fallback)
+        };
+        body.push(&Statement::Vector(1, op));
+        body.push(&Statement::Vector(
+            3,
+            VectorOp::GetLane(Copy(1), Constant(Ty::Usize, 1)),
+        ));
+        body.push(&Statement::Return(Copy(3)));
+    }
+    save(file, &body);
+}
+
+fn index(file: &str, op: &str, index: u64) {
+    let byte = Ty::Int(IntTy::U8);
+    let mut body = BodyBuf::new();
+    body.push(&Statement::Vector(
+        1,
+        VectorOp::EachLane(Rvalue::Operand(Constant(byte, 17))),
+    ));
+    let at = Constant(Ty::Usize, index);
+    if op == "get" {
+        body.push(&Statement::Vector(3, VectorOp::GetLane(Copy(1), at)));
+    } else {
+        if op == "set" {
+            body.push(&Statement::Vector(
+                4,
+                VectorOp::SetLane(Copy(1), at, Constant(byte, 42)),
+            ));
+        } else {
+            body.push(&Statement::Vector(
+                5,
+                VectorOp::EachLane(Rvalue::Operand(at)),
+            ));
+            body.push(&Statement::Vector(
+                4,
+                VectorOp::ShuffleBy(Copy(1), Copy(1), Copy(5)),
+            ));
+        }
+        body.push(&Statement::Vector(
+            3,
+            VectorOp::GetLane(Copy(4), Constant(Ty::Usize, 1)),
+        ));
+    }
+    body.push(&Statement::Return(Copy(3)));
+    save(file, &body);
+}
+
+fn save(file: &str, body: &BodyBuf) {
+    let byte = Ty::Int(IntTy::U8);
+    let terms = [
+        Term::FixedSimd(Ty::RawPointer, 2),
+        Term::FixedSimd(byte, 2),
+        Term::FixedSimd(Ty::Usize, 2),
+    ];
+    let variables = [
+        Ty::Term(0),
+        Ty::Term(1),
+        Ty::Unit,
+        byte,
+        Ty::Term(1),
+        Ty::Term(2),
+    ];
+    let function = PackedFunction::new(&Function {
+        generics: Generics {
+            parameter_count: 0,
+            terms: List::new(&terms),
+        },
+        parameters: List::new(&[]),
+        result: byte,
+        variables: List::new(&variables),
+        entry: Entry::Start,
+        body: body.as_body(),
+    });
+    let id = ItemId::root("app").child("main");
+    let functions = encoding::list_to_bytes(&[(id, (Name::new("app::main"), function))], 128);
+    let declarations = encoding::list_to_bytes::<u8>(&[], 0);
+    let mut payload = encoding::strip_checksum(&functions).unwrap().to_vec();
+    payload.extend_from_slice(encoding::strip_checksum(&declarations).unwrap());
+    let mut bytes = Header {
+        compiler: b"test",
+        kind: b"mir",
+    }
+    .to_bytes();
+    file_header::push_versions(&mut bytes, &[]);
+    bytes.extend_from_slice(&encoding::to_bytes(&CompilationConfig::default()));
+    bytes.extend_from_slice(&encoding::with_checksum(payload));
+    std::fs::write(file, &bytes).unwrap();
+}
+
+fn main() {
+    for (name, store, indirect) in [
+        ("gather", false, true),
+        ("scatter", true, true),
+        ("load", false, false),
+        ("store", true, false),
+    ] {
+        access(&format!("{}.rtm", name), store, indirect, 65536, 2);
+        access(
+            &format!("{}-wide.rtm", name),
+            store,
+            indirect,
+            0x1_0001_0000,
+            2,
+        );
+        access(
+            &format!("{}-off.rtm", name),
+            store,
+            indirect,
+            0x1_0001_0000,
+            0,
+        );
+    }
+    for (name, count) in [("get", 2u64), ("set", 2), ("shuffle", 4)] {
+        index(&format!("{}.rtm", name), name, count - 1);
+        index(&format!("{}-end.rtm", name), name, count);
+        index(&format!("{}-wide.rtm", name), name, 0x1_0000_0001);
+    }
+}
