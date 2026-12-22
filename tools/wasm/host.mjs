@@ -125,9 +125,22 @@ async function invoke({ ffi, module, memory, pool, slot, job, outputBytes, contr
         let functions
         if (ffi) {
             const bindings = await import('data:text/javascript;base64,' + ffi)
-            functions = bindings.default(api)
-            for (const entry of WebAssembly.Module.imports(module))
-                if (entry.module === 'ffi' && typeof functions[entry.name] !== 'function') stop('host-error')
+            const supplied = bindings.default(api)
+            if (!supplied || typeof supplied !== 'object' || Array.isArray(supplied))
+                stop('ffi-binding-error')
+            const expected = WebAssembly.Module.imports(module)
+                .filter((entry) => entry.module === 'ffi')
+                .map((entry) => entry.name)
+                .sort()
+            const actual = Reflect.ownKeys(supplied)
+            if (actual.some((name) => typeof name !== 'string')) stop('ffi-binding-error')
+            if (actual.length !== expected.length) stop('ffi-binding-error')
+            functions = Object.create(null)
+            for (const name of expected) {
+                const binding = Object.getOwnPropertyDescriptor(supplied, name)
+                if (typeof binding?.value !== 'function') stop('ffi-binding-error')
+                functions[name] = binding.value
+            }
         }
         const { exports } = new WebAssembly.Instance(module, {
             ffi: functions,
