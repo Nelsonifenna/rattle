@@ -43,7 +43,10 @@ test('Reject a different return value even with a matching digest', async (t) =>
     const result = await execute(bytes, report.limits)
     assert.equal(result.reason, 'return')
     assert.equal(result.code, 43)
-    assert.throws(() => verifyTerm(obligation([42], bytes)), /expected type .Checked .*43/)
+    assert.throws(
+        () => verifyTerm(obligation([42], bytes, readFileSync(join(bundle, 'program.rtm')))),
+        /expected type .Checked .*43/
+    )
     writeFileSync(file, bytes)
     writeFileSync(join(bundle, 'build.json'), JSON.stringify({ ...report, module: sha(bytes) }))
     await assert.rejects(checkEntry(dir), /Module differs from fresh translation/)
@@ -64,14 +67,14 @@ test('Reject a different export even when both entry bodies still match', (t) =>
     assert.equal(bytes[index], 3)
     bytes[index] = 4
     assert.ok(WebAssembly.validate(bytes))
-    const term = obligation([42], bytes)
+    const term = obligation([42], bytes, readFileSync(join(bundle, 'program.rtm')))
     assert.throws(() => verifyTerm(term), /TypeMismatch|expected type/)
 })
 
 test('Reject a different MIR machine result with the original entry and module', (t) => {
     const { bundle } = project(t, '20 + 22')
     const bytes = readFileSync(join(bundle, 'program.wasm'))
-    const term = obligation([20, 22], bytes)
+    const term = obligation([20, 22], bytes, readFileSync(join(bundle, 'program.rtm')))
     const claim = (n) => `
 from RattleMachine.Machine use MayEnd, returned
 from RattleLanguage.Value use Value
@@ -84,4 +87,15 @@ machine-result = linked.1
 `
     verifyTerm(claim(42))
     assert.throws(() => verifyTerm(claim(43)), /TypeMismatch.*machine-result/)
+})
+
+test('Reject a changed MIR summand with the original module', (t) => {
+    const { bundle } = project(t, '20 + 22')
+    const mir = readFileSync(join(bundle, 'program.rtm'))
+    assert.equal(mir[118], 20)
+    mir[118] = 21
+    const term = obligation([20, 22], readFileSync(join(bundle, 'program.wasm')), mir)
+    assert.throws(() => verifyTerm(term), /TypeMismatch.*packed/)
+    mir.writeUInt32LE(0xffffffff, 77)
+    assert.throws(() => obligation([20, 22], readFileSync(join(bundle, 'program.wasm')), mir), /record size/)
 })

@@ -91,11 +91,13 @@ The [AnTT model](../tools/wasm/proofs/src/Credit.antt) relates the unsigned guar
 
 The [credit theorem](../tools/wasm/proofs/src/Deposit.antt) checks a fixed module layout, encodes the two reachable bodies and proves existence and uniqueness of the account query and returned balance in a restricted instruction model
 
-The [MIR refinement](../tools/wasm/proofs/output/src/Deposit.antt) uses Rattle’s `run_function` on the reconstructed function. For every unsigned 64-bit account, balance, amount and limit, it constructs an execution and shows that every completed run in the instruction model matches the MIR query and return value. The [verifier](../tools/wasm/proofs/deposit.mjs) also compares seven calls with a live instance, including two at the u64 boundary
+The [MIR refinement](../tools/wasm/proofs/output/src/Deposit.antt) uses Rattle’s `run_function` on `app::credit` and its `app::limit` wrapper. For every unsigned 64-bit account, balance, amount and limit, it constructs an execution and shows that every completed run in the instruction model matches the MIR query and return value. The [verifier](../tools/wasm/proofs/deposit.mjs) also compares seven calls with a live instance, including two at the u64 boundary
 
 The [settlement proof](../tools/wasm/proofs/output/src/Deposit.antt) constructs a MIR machine execution through the foreign call and its reply for each completed run in the instruction model. Applying the returned value once to the balance map sets the selected account to the specified balance and leaves every other account unchanged
 
-The verifier pins the source, ABI and MIR listing. The front end, correspondence between the printed MIR and its reconstruction, actual host transaction and engine remain trusted. The general trace and progress obligations remain open
+The verifier pins the source, ABI and MIR listing. [AnTT](../tools/wasm/proofs/output/src/Packed.antt) encodes the functions used by the machine proof and checks the function count and leading records in `program.rtm`. The credit check covers `app::limit` and `app::credit`. The entry check covers `app::main`. Reject a different foreign symbol or summand even when the WASM bytes match
+
+The front end, selection of MIR records, host transaction and engine remain trusted. The verifier compares the entire file with a fresh build. The proof leaves the header, remaining records and general MIR decoding open. The general trace and progress obligations remain open
 
 ## Address conversion and integer memory operations
 

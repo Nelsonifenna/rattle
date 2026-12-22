@@ -67,7 +67,7 @@ The certificate records the module, MIR, compiler, generator, library inputs, pr
 
 The [credit theorem](proofs/src/Deposit.antt) covers one limit query and the returned balance for every unsigned input in its instruction model. The host still has to store that balance. The general translation verdict stays `unchecked`
 
-AnTT follows the limit query and reply in the [MIR machine](proofs/output/src/Deposit.antt) for every unsigned 64-bit input. In the model, storing the result for account 7 leaves account 8 unchanged. The verifier runs seven calls in the engine, including a deposit that reaches the largest `u64` and one that would overflow it
+AnTT follows the call from `credit` through `app::limit` to the host and back in the [MIR machine](proofs/output/src/Deposit.antt) for every unsigned 64-bit input. In the model, storing the result for account 7 leaves account 8 unchanged. The verifier runs seven calls in the engine, including a deposit that reaches the largest `u64` and one that would overflow it
 
 ## Run the same program in a browser
 
@@ -194,7 +194,9 @@ For `20 + 22`, the [MIR machine](proofs/output/src/Trace.antt) starts with empty
 
 The [layout check](proofs/output/src/Layout.antt) matches the full byte string against the fixed section layout. It counts three imports and ten helpers before `_start` and checks both calls against type 11. The Core proof works for arbitrary code in the unused slots
 
-This relies on the compiler front end, the MIR listing and the correspondence between the fixed layout and its Core projection. The proof leaves the helper bodies and debug names opaque
+[AnTT](proofs/output/src/Packed.antt) checks the bytes of `app::main` in `program.rtm`. For credit it checks both the deposit rule and the limit wrapper. Changing 20 to 21 in MIR breaks the entry proof even if the WASM module still returns 42
+
+This relies on the compiler front end, the selection of MIR records and the correspondence between the fixed layout and its Core projection. The proof leaves the helper bodies and debug names opaque
 
 Publication stays blocked under the [five release requirements](../../spec/wasm.spec.md#required-for-alpha3)
 

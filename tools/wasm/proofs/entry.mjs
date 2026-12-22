@@ -4,7 +4,7 @@ import { join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import assert from 'node:assert/strict'
 import { compile, identity, run, sha } from '../driver.mjs'
-import { list } from './deposit.mjs'
+import { list, records } from './deposit.mjs'
 
 export const root = existsSync(join(import.meta.dirname, '../support'))
     ? resolve(import.meta.dirname, '../support/tools/wasm/proofs')
@@ -89,7 +89,7 @@ function operand(n) {
     return { imm: '[ ' + imm.join(', ') + ' ]', enc }
 }
 
-export function obligation(values, bytes) {
+export function obligation(values, bytes, mir) {
     assert.ok(values.length === 1 || values.length === 2)
     const [start, main, helpers] = bodies(bytes)
     const [a, b] = values.map(operand)
@@ -118,10 +118,14 @@ from Prim.Native.Nat use ℕ
 from RattleTrees.Proofs.Tree use pure-bind
 from RattleWasm.Binary use positive${n < 64 ? '' : ', more'}
 from RattleWasmOutput.Entry use Checked, ${b ? 'added, sum-rhs, addition' : 'checked, literal-rhs'}
+from RattleWasmOutput.Packed use EntryRecords
 from RattleWasmOutput.Trace use Agreement, agree
 from native.Decide use dec_lt, dec_le
 from std.List use List, [], ◌∷◌, ◌++◌
 from std.Path use refl
+
+pub packed : EntryRecords (${rhs}) ${records(mir, 1)}
+packed = refl
 
 pub entry : Checked (${rhs}) ${n} ${budget} ${imm} [ ${start.join(', ')} ] [ ${main.join(', ')} ]
 entry = ${term}
@@ -204,7 +208,7 @@ export async function checkEntry(project) {
         assert.equal(sha(read(join(bundle, 'program.rtm'))), replay.mir, 'Changed MIR')
         assert.equal(sha(replay.bytes), report.module, 'Module differs from fresh translation')
         assert.deepEqual(replay.interpret(), { stdout: Buffer.alloc(0), outcome: 'returned ' + n })
-        const text = obligation(values, bytes)
+        const text = obligation(values, bytes, read(join(dir, 'app.rtm')))
         verifyTerm(text)
         const result = await run(source, bundle)
         assert.deepEqual(result, { stdout: Buffer.alloc(0), reason: 'return', code: n })

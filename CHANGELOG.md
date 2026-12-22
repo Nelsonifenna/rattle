@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Checked [active vector addresses and lane indices](tools/wasm/vendor/src/vector.rs) before narrowing them to wasm32
+- Checked the [binary MIR records](tools/wasm/proofs/output/src/Packed.antt) for `main`, `credit` and the limit wrapper against the functions used in the proofs
 - Checked the [MIR machine return](tools/wasm/proofs/output/src/Trace.antt) for small `u8` programs and the [account update](tools/wasm/proofs/output/src/Deposit.antt) in the credit model
 - Kept partial writes out of stdout when a WASM worker stops during a copy
 - Checked the [module layout](tools/wasm/proofs/output/src/Layout.antt) and function indices for `u8` entries

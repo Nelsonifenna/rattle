@@ -46,7 +46,7 @@ test('Replay credit from source and reject independent changes', async (t) => {
     const settlement = (balance) => `
 from RattleWasmOutput.Deposit use commit
 from std.Path use ◌≡◌
-${depositTerm(bytes)}
+${depositTerm(bytes, read(join(bundle, 'program.rtm')))}
 pub other-account : commit (λ _. 60) 7 100 8 ≡ ${balance}
 other-account = (result.2 (λ _. 100) (λ _. 60) 7 40 omega omega omega omega [ 7 ] 100 case2.1).3 8 (λ same. omega)
 `
@@ -58,7 +58,7 @@ other-account = (result.2 (λ _. 100) (λ _. 60) 7 40 omega omega omega omega [ 
     write(module, bytes)
     write(join(bundle, 'build.json'), JSON.stringify({ ...report, module: sha(bytes) }, null, 2) + '\n')
     await assert.rejects(certify(project, true), /Changed program.wasm/)
-    const term = depositTerm(bytes)
+    const term = depositTerm(bytes, read(join(bundle, 'program.rtm')))
     assert.throws(() => verifyTerm(term), /TypeMismatch|type mismatch|expected/i)
     await assert.rejects(certify(project, false), /Changed program.wasm/)
     await assert.rejects(certify(project, true), /ENOENT.*certificate.json/)
@@ -88,7 +88,12 @@ test('Reject a different MIR balance even when the module is unchanged', () => {
         const bundle = join(project, '.rattle-wasm')
         mkdirSync(bundle)
         build(bytes, bundle, 'library')
-        const term = depositTerm(read(join(bundle, 'program.wasm')))
+        const mir = read(join(bundle, 'program.rtm'))
+        const module = read(join(bundle, 'program.wasm'))
+        const term = depositTerm(module, mir)
+        assert.equal(mir.readBigUInt64LE(109), 8658350487742529434n)
+        mir[109] ^= 1
+        assert.throws(() => verifyTerm(depositTerm(module, mir)), /TypeMismatch.*packed/)
         const changed = term.replace('Trace 7 60 50 100 60', 'Trace 7 60 50 100 110')
         assert.notEqual(changed, term)
         assert.throws(() => verifyTerm(changed), /case1/)

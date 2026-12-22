@@ -56,7 +56,24 @@ case${i} = ((simp (pure-bind, trigger-bind, node-bind), simp pure-bind),
         .join('')
 }
 
-export function depositTerm(bytes) {
+// The pinned compiler writes a version line, a version vector, the type
+// depth limit and eight metadata bytes before the function table. AnTT checks the
+// count and every byte of the first reachable records, including their sizes.
+export function records(mir, count) {
+    assert.match(mir.subarray(0, 28).toString('latin1'), /^rattle [0-9a-f]{16} mir\n$/)
+    assert.equal(mir.readBigUInt64LE(28), 10n, 'Unexpected MIR version vector length')
+    assert.equal(mir.readUInt32LE(46), 128, 'Unexpected MIR configuration')
+    const start = 58
+    let pos = start + 1
+    for (let i = 0; i < count; ++i) {
+        pos += 9 + mir.readUInt8(pos + 8)
+        pos += 4 + mir.readUInt32LE(pos)
+        assert.ok(pos <= mir.length && pos - start <= 512, 'Invalid MIR record size')
+    }
+    return list(mir.subarray(start, pos))
+}
+
+export function depositTerm(bytes, mir) {
     assert.equal(bytes.length, 1455, 'Unsupported credit module layout')
     new WebAssembly.Module(bytes)
     const runtime = []
@@ -70,11 +87,15 @@ export function depositTerm(bytes) {
     assert.equal(cursor, 1102, 'Unexpected credit function offset')
     return `from wasm.Deposit use Checked, theorem, refines, Run, body, args
 from wasm.Credit use policy
+from RattleWasmOutput.Packed use CreditRecords
 from RattleWasmOutput.Deposit use Trace, Agrees, agrees, Settlement, settle
 from RattleTrees.Proofs.Tree use pure-bind, node-bind, trigger-bind
 from std.List use [], ◌∷◌, ◌++◌
 from std.Path use refl
 from native.Decide use dec_lt, dec_le
+
+pub packed : CreditRecords ${records(mir, 2)}
+packed = refl
 
 pub result : (Checked
     ${list(bytes)}

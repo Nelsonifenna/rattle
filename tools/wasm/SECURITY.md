@@ -36,6 +36,8 @@ In the library profile the application controls imports, memory and budgets. App
 
 A local build report detects drift. Anyone who can replace the bundle can replace the report. Use the signed release and run `rattle-wasm verify` with a trusted installation. The verifier regenerates the proof obligation from the rebuilt module and never executes a proof supplied by the project
 
+The [MIR check](proofs/output/src/Packed.antt) compares the leading function records with the machine model. It relies on the pinned compiler and the [record reader](proofs/deposit.mjs) to locate those records. It leaves the rest of the table and symbol resolution outside the proof
+
 The [release checks](../../.github/scripts/wasm-check.sh) run outside the signing job. The installer checks provenance against the tag revision and validates the cases with code from that revision before activation
 
 The [translation requirements](../../spec/wasm.spec.md#required-for-alpha3) remain open for general programs. Treat the results as scoped evidence

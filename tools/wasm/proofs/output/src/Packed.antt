@@ -1,0 +1,92 @@
+-- Encode the reachable MIR records of the two installed checks.
+-- Each unsupported constructor emits 256, which cannot match an input byte.
+from Prim.Native.Nat use ℕ, zero, suc, ◌%◌, ◌/◌
+from RattleLanguage.Syntax use
+    Function, Body, Statement, Ty, Operand, Rvalue, BinaryOp, copy, constant, operand, binary,
+    unit, bool, usize, raw_pointer, non_null, int, u8, u32, u64, add, sub, strict, gt,
+    skip, seq, assign, block, exit, return, call, function
+from RattleWasmOutput.Trace use main-id
+from RattleWasmOutput.Deposit use credit-id, limit-id, wrapper, mir as credit
+from RattleWasmOutput.Entry use mir
+from std.List use List, [], ◌∷◌, ◌++◌
+from native.List use length
+from std.Path use ◌≡◌
+
+abbrev Bytes : Type 0
+Bytes = List ℕ
+
+abbrev little : ℕ → ℕ → Bytes
+little zero n = []
+little (suc k) n = (n % 256) ∷ little k (n / 256)
+
+abbrev sized : Bytes → Bytes
+sized xs = little 4 (length xs) ++ xs
+
+-- The two programs use only single-byte counts and local indices.
+abbrev raw : ℕ → Bytes → Bytes
+raw zero _ = [ 0 ]
+raw (suc n) xs = suc (suc n) ∷ sized xs
+
+abbrev ty : Ty → Bytes
+ty unit = [ 0 ]
+ty bool = [ 1 ]
+ty usize = [ 2 ]
+ty raw_pointer = [ 4 ]
+ty non_null = [ 5 ]
+ty (int u8) = [ 6, 0 ]
+ty (int u32) = [ 6, 2 ]
+ty (int u64) = [ 6, 3 ]
+ty _ = [ 256 ]
+
+abbrev pack : {A : Type 0} → (A → Bytes) → List A → Bytes
+pack f [] = []
+pack f (x ∷ xs) = f x ++ pack f xs
+
+abbrev vector : {A : Type 0} → (A → Bytes) → List A → Bytes
+vector f xs = raw (length xs) (pack f xs)
+
+abbrev arg : Operand → Bytes
+arg (copy i) = [ 0, i ]
+arg (constant t n) = 1 ∷ (ty t ++ little 8 n)
+
+abbrev operator : BinaryOp → Bytes
+operator (add strict) = [ 0, 0 ]
+operator (sub strict) = [ 1, 0 ]
+operator gt = [ 25 ]
+operator _ = [ 256 ]
+
+abbrev value : Rvalue → Bytes
+value (operand x) = 0 ∷ arg x
+value (binary op t x y) = 2 ∷ (operator op ++ ty t ++ arg x ++ arg y)
+value _ = [ 256 ]
+
+abbrev count : Body → ℕ
+count skip = 0
+count (seq _ more) = suc (count more)
+
+abbrev mutual
+  statements : Body → Bytes
+  statements skip = []
+  statements (seq s tail) = statement s ++ statements tail
+
+  statement : Statement → Bytes
+  statement (assign i rhs) = [ 0, i ] ++ value rhs
+  statement (call i (function id []) args) = [ 4, i, 0 ] ++ little 8 id ++ [ 0 ] ++ vector arg args
+  statement (Statement.cond x a b) = 8 ∷ (arg x ++ raw (count a) (statements a) ++ raw (count b) (statements b))
+  statement (block b) = 10 ∷ raw (count b) (statements b)
+  statement (exit i) = [ 12, i ]
+  statement (return x) = 13 ∷ arg x
+  statement _ = [ 256 ]
+
+abbrev item : ℕ → Bytes → Function → Bytes
+item id name f = little 8 id ++ (length name ∷ name) ++ sized
+    ([ f.generics.parameter_count, length f.generics.terms ] ++ vector ty f.parameters ++ ty f.result ++
+     vector ty f.variables ++ [ 0 ] ++ raw (count f.body) (statements f.body))
+
+abbrev pub EntryRecords : Rvalue → Bytes → Type 0
+EntryRecords rhs bytes = bytes ≡ 5 ∷ item main-id [ 97, 112, 112, 58, 58, 109, 97, 105, 110 ] (mir rhs)
+
+abbrev pub CreditRecords : Bytes → Type 0
+CreditRecords bytes = bytes ≡ 7 ∷
+    (item limit-id [ 97, 112, 112, 58, 58, 108, 105, 109, 105, 116 ] wrapper ++
+     item credit-id [ 97, 112, 112, 58, 58, 99, 114, 101, 100, 105, 116 ] credit)

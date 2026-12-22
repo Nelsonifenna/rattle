@@ -12,3 +12,4 @@ pub mod Address
 pub mod Layout
 pub mod Trace
 pub mod Simulation
+pub mod Packed

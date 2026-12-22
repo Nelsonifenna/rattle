@@ -3,6 +3,7 @@
         "source": "a43a10c3f599bc62451ad72aa9bfd07fb076fea47f468e56edda26311e8f2140",
         "declarations": "ed9631274b2fbfcb9b38aed5a8e6f3eca5502984b2f1cb6fca88b36bf5bdd94b",
         "assumptions": [
+            "The compiler and record reader select the application records checked by AnTT.",
             "The host passes the account, balance and amount as unsigned 64-bit values.",
             "app::limit returns a fixed unsigned 64-bit limit for the account without trapping, re-entering the guest or changing memory.",
             "The host commits the returned balance exactly once."
@@ -10,7 +11,7 @@
     },
     "u8-entry": {
         "assumptions": [
-            "The printed function describes the compiled MIR and main takes no arguments.",
+            "The compiler and record reader select the application records checked by AnTT.",
             "The fixed module layout selects the two functions in the Core projection.",
             "The engine runs _start with enough stack and time to return."
         ]
