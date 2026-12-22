@@ -90,6 +90,40 @@ machine-result = linked.1
     assert.throws(() => verifyTerm(claim(43)), /TypeMismatch.*machine-result/)
 })
 
+test('Require the same result and store for every Core invocation', (t) => {
+    const { bundle, source } = project(t, '20 + 22')
+    const module = readFileSync(join(bundle, 'program.wasm'))
+    const mir = readFileSync(join(bundle, 'program.rtm'))
+    const term = obligation([20, 22], module, mir, source)
+    const claim = (result, last, expectedStore = 'st') => `
+from RattleWasmOutput.Must use Safety, Returns, store-of, initial
+from RattleWasm.Machine use Store, Run, Config
+from RattleWasmOutput.Layout use project
+from RattleWasm.Module use Module, Code
+from RattleWasm.Typing use Signature
+from std.Path use ◌≡◌
+${term}
+pub prefixes : Safety ${result} (addition [ 20 ] [ 22 ])
+prefixes = linked.5
+
+pub all-results : Returns ${last} (addition [ 20 ] [ 22 ])
+all-results = linked.6
+
+pub memory : (m : Module) (t : ℕ → Signature) (c : ℕ → Code) (st : Store) (k : ℕ) (x : Config) →
+    Run (project m t c (addition [ 20 ] [ 22 ])) k (initial st) x →
+    store-of x ≡ ${expectedStore}
+memory m t c st k x run = (linked.5 m t c st k x run).1
+`
+    verifyTerm(claim(42, 42))
+    assert.throws(() => verifyTerm(claim(43, 42)), /TypeMismatch.*prefixes/)
+    assert.throws(() => verifyTerm(claim(42, 43)), /TypeMismatch.*all-results/)
+    assert.throws(() => verifyTerm(claim(42, 42, 'record st { memory = [] }')), /TypeMismatch.*memory/)
+    // A thirteenth prediction would require a successor of a finished state.
+    const extra = term.replace('covered : Coverage 12', 'covered : Coverage 13')
+    assert.notEqual(extra, term)
+    assert.throws(() => verifyTerm(extra), /TypeMismatch.*covered/)
+})
+
 test('Reject a changed MIR summand with the original module', (t) => {
     const { bundle, source } = project(t, '20 + 22')
     const mir = readFileSync(join(bundle, 'program.rtm'))

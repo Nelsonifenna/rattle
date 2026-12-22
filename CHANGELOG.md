@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Proved that [every Core execution](tools/wasm/proofs/output/src/Must.antt) of a checked `u8` entry returns the MIR result and preserves the store
+
 - Decoded both [credit functions](tools/wasm/proofs/output/src/Sections.antt) from WASM and proved progress from their local declarations and instructions
 
 - Tied the [entry and credit proofs](tools/wasm/proofs/output/src/Source.antt) to the exact source, MIR and WASM files and checked the final theorem in a separate AnTT module

@@ -1,0 +1,195 @@
+-- A forecast cannot justify a step. Each step must also exist in the
+-- relational semantics. The forecast rules out alternative successors.
+from Prim.Native.Nat use ℕ, zero, suc
+from native.List use length
+from std.List use List, [], ◌∷◌
+from std.Option use Option, some, none, some-injective
+from std.Path use ◌≡◌, refl, sym, ap, ◌∙◌, subst
+from RattleWasm.Execution use zeros
+from RattleWasm.Machine use
+    Config, Store, Step, Run, halt, next, active, finished, faulted, frame, Invocation,
+    invocation, Exported, here, later, Callee, callee
+from RattleWasm.Module use Module, Export, Code
+from RattleWasm.Typing use Signature
+from RattleWasmOutput.Predict use predict-step, agrees, Fits
+from RattleWasmOutput.Layout use project, Executes
+from RattleWasmOutput.Entry use start, name, signature
+
+abbrev Words : Type 0
+Words = List ℕ
+
+abbrev pub store-of : Config → Store
+store-of (finished _ st) = st
+store-of (active _ _ st) = st
+store-of (faulted st) = st
+
+abbrev require : Option Config → (Config → Type 0) → Type 0
+require none f = ⊥
+require (some y) f = f y
+
+covered : (p : Option Config) (y : Config) (f : Config → Type 0) →
+    Fits p y → require p f → (p ≡ some y) × f y
+covered none y f h impossible = absurd impossible
+covered (some x) y f h cert = (ap some h, rw (sym h) cert)
+
+mod _ (m : Module) where
+  abbrev pub forecast : ℕ → Config → Type 0
+  forecast zero x = zero ≡ zero
+  forecast (suc n) x = require (predict-step m x) (λ y. (store-of x ≡ store-of y) × forecast n y)
+
+  pub data Forced : Config → Config → Type 0 where
+    complete : {v : Words} {st : Store} → Forced (finished v st) (finished v st)
+    single : {x y z : Config} → Step m x y → store-of x ≡ store-of y →
+        ((u : Config) → Step m x u → y ≡ u) → Forced y z → Forced x z
+
+  unique : {x y : Config} → predict-step m x ≡ some y → (u : Config) → Step m x u → y ≡ u
+  unique {x} {y} h u move = transport (predict-step m x) h (agrees move)
+    where
+      transport : (p : Option Config) → p ≡ some y → Fits p u → y ≡ u
+      transport p eq fit = subst (λ q. Fits q u) eq fit
+
+  pub force : {x : Config} {n : ℕ} {v : Words} {st : Store} →
+      Run m n x (finished v st) → forecast n x → Forced x (finished v st)
+  force halt f = complete
+  force (next {budget} {a} {b} first tail) f =
+      let checked = covered (predict-step m a) b
+          (λ y. (store-of a ≡ store-of y) × forecast budget y) (agrees first) f in
+      single first checked.1.0 (unique checked.0) (force tail checked.1.1)
+
+  pub unchanged : {x z : Config} → Forced x z → store-of x ≡ store-of z
+  unchanged complete = refl
+  unchanged (single _ same _ rest) = same ∙ unchanged rest
+
+  pub after : {x y z : Config} {k : ℕ} → Forced x z → Run m k x y → Forced y z
+  after path halt = path
+  after complete (next move rest) = elim move [ ]
+  after (single _ _ one tail) (next {budget} move rest) = after {k = budget} tail (rw (one _ move) rest)
+
+  pub stops : {x z : Config} → Forced x z → ((y : Config) → Step m x y → ⊥) → x ≡ z
+  stops complete stuck = refl
+  stops (single move _ _ _) stuck = absurd (stuck _ move)
+
+  pub finite : {x z : Config} → Forced x z → (path : ℕ → Config) → x ≡ path 0 →
+      ((i : ℕ) → Step m (path i) (path (suc i))) → ⊥
+  finite complete path begin moves =
+      let bad = moves 0 in reject _ _ begin bad
+    where
+      reject : {v : Words} {st : Store} (a b : Config) → finished v st ≡ a → Step m a b → ⊥
+      reject {v} {st} a b h move =
+          let bad : Step m (finished v st) b = rw h move in elim bad [ ]
+  finite (single {x} _ _ one rest) path begin moves =
+      let first : Step m x (path 1) = rw begin (moves 0) in
+      finite rest (λ i. path (suc i)) (one _ first) (λ i. moves (suc i))
+
+-- Resolve the same entry for every derivation of the public invocation.
+same-export : {es : List Export} {key key2 : Words} {i j : ℕ} →
+    Exported es key i → Exported es key2 j → key ≡ key2 → i ≡ j
+same-export here here h = refl
+same-export here (later diff _) h = absurd (diff h)
+same-export (later diff _) here h = absurd (diff (sym h))
+same-export (later _ left) (later _ right) h = same-export left right h
+
+same-slot : {m : Module} {i : ℕ} {a b : Signature} {c d : Code} →
+    Callee m i a c → Callee m i b d → (a ≡ b) × (c ≡ d)
+same-slot (callee {t} one first left) (callee {t = other} two second right) =
+    let same = some-injective _ _ (sym one ∙ two) in
+    (some-injective _ _ (sym first ∙ (rw same second)), some-injective _ _ (sym left ∙ right))
+
+abbrev pub initial : Store → Config
+initial st = active (frame 1 start.code [] [] []) [] st
+
+pub unpack : {m : Module} {budget i : ℕ} {st final : Store} {values : Words} →
+    Exported m.exports name i → Callee m i signature start →
+    Invocation m name [] budget st values final →
+    Run m budget (initial st) (finished values final)
+unpack {m} {budget} {i} {st} {final} {values} exp entry (invocation {s} {c} found slot _ run) =
+    let typed : Callee m i s c = rw (same-export exp found refl) slot in
+    let same = same-slot entry typed in
+    let launch = λ (sig : Signature) (body : Code).
+        active (frame (length sig.results) body.code [] (zeros body.locals) []) [] st in
+    let eq : initial st ≡ launch s c =
+        ap (λ sig. launch sig start) same.0 ∙ ap (launch s) same.1 in
+    subst (λ x. Run m budget x (finished values final)) (sym eq) run
+
+abbrev pub Coverage : ℕ → Words → Type 0
+Coverage budget imm =
+    (m : Module) (t : ℕ → Signature) (c : ℕ → Code) (st : Store) →
+    forecast (project m t c imm) budget (initial st)
+
+abbrev pub Progress : ℕ → Words → Type 0
+Progress n imm =
+    (m : Module) (t : ℕ → Signature) (c : ℕ → Code) (st : Store) →
+    Forced (project m t c imm) (initial st) (finished [ n ] st)
+
+abbrev first-byte : Words → ℕ
+first-byte [] = 0
+first-byte (b ∷ _) = b
+
+selected : (m : Module) (t : ℕ → Signature) (c : ℕ → Code) (imm : Words) →
+    Exported (project m t c imm).exports name 13
+selected m t c imm = later (λ h. let wrong : 109 ≡ 95 = ap first-byte h in omega) here
+
+pub progress : {n budget : ℕ} {imm : Words} →
+    Executes n budget imm → Coverage budget imm → Progress n imm
+progress {n} {budget} {imm} runs checked m t c st =
+    let file = project m t c imm in
+    force file (unpack (selected m t c imm) (callee {t = 11} refl refl refl) (runs m t c st))
+        (checked m t c st)
+
+-- A caller can supply any fuel bound. Every completed invocation has
+-- the certified result and the exact initial store.
+abbrev pub Returns : ℕ → Words → Type 0
+Returns n imm =
+    (m : Module) (t : ℕ → Signature) (c : ℕ → Code) (st final : Store)
+    (fuel : ℕ) (values : Words) →
+    Invocation (project m t c imm) name [] fuel st values final →
+    (values ≡ [ n ]) × (final ≡ st)
+
+abbrev values-of : Config → Words
+values-of (finished vs _) = vs
+values-of _ = []
+
+pub returns : {n : ℕ} {imm : Words} → Progress n imm → Returns n imm
+returns {n} {imm} all m t c st final fuel values execution =
+    let file = project m t c imm in
+    let run = unpack (selected m t c imm) (callee {t = 11} refl refl refl) execution in
+    let last = after file (all m t c st) run in
+    let equal = stops file last (λ y move. elim move [ ]) in
+    (ap values-of equal, ap store-of equal)
+
+-- The caller may stop observing after any prefix, including the empty
+-- one. A fault would be terminal and distinct from a normal return.
+abbrev status : Config → ℕ
+status (faulted _) = 1
+status _ = 0
+
+mod _ (m : Module) where
+  abbrev pub Safe : Config → Words → Store → Type 0
+  Safe start values st =
+      (k : ℕ) (x : Config) → Run m k start x →
+        Forced m x (finished values st)
+        × (store-of x ≡ st)
+        × (((y : Config) → Step m x y → ⊥) → x ≡ finished values st)
+        × ((other : Store) → x ≡ faulted other → ⊥)
+        × ((path : ℕ → Config) → x ≡ path 0 →
+            ((i : ℕ) → Step m (path i) (path (suc i))) → ⊥)
+
+  safe : {x : Config} {values : Words} {st : Store} →
+      Forced m x (finished values st) → Safe x values st
+  safe path k x prefix =
+      let rest = after m path prefix in
+      (rest, unchanged m rest, stops m rest, no-fault _ _ rest, finite m rest)
+    where
+      no-fault : (vs : Words) (s : Store) → Forced m x (finished vs s) →
+          (other : Store) → x ≡ faulted other → ⊥
+      no-fault vs s forced other h =
+          let bad : Forced m (faulted other) (finished vs s) = subst (λ q. Forced m q (finished vs s)) h forced in
+          let impossible : 1 ≡ 0 = ap status (stops m bad (λ y move. elim move [ ])) in omega
+
+abbrev pub Safety : ℕ → Words → Type 0
+Safety n imm =
+    (m : Module) (t : ℕ → Signature) (c : ℕ → Code) (st : Store) →
+    Safe (project m t c imm) (initial st) [ n ] st
+
+pub safety : {n : ℕ} {imm : Words} → Progress n imm → Safety n imm
+safety {imm} all m t c st = safe (project m t c imm) (all m t c st)

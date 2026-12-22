@@ -65,6 +65,10 @@ The rules accept Core instruction paths. Each profile still needs a concrete sta
 
 Read the exact bytes of `main.rt`, `program.rtm` and `program.wasm` into one [AnTT statement](../tools/wasm/proofs/output/src/Source.antt). For a decimal `u8` literal or a strict sum of two literals, check the operands as well as the result. Replacing `20 + 22` with `21 + 21` must break the proof for the original MIR
 
+For a small entry, use the [Core step relation](../tools/wasm/proofs/core/src/Machine.antt) for all paths from the exported function. Each [predicted step](../tools/wasm/proofs/output/src/Predict.antt) must exist in the relation. Every legal transition from that state must reach the same successor. Leave instructions without a prediction outside this proof. For example, the engine can refuse a memory growth request
+
+After any prefix, [prove](../tools/wasm/proofs/output/src/Must.antt) that the store is unchanged and that execution can finish. Exclude faults, infinite paths and a stop before the return. For any instruction budget, every completed invocation must return the certified byte and preserve the original store. Reject an extra step after the return
+
 For credit, read the declarations, query, guards and returns. Evaluate the guards from left to right. When the balance exceeds the limit, return it before subtracting. When the amount exceeds the remaining room, return the balance before adding. For all unsigned 64-bit inputs, relate the parsed rule to the same query and balance in the MIR and WASM models
 
 Check the exported theorem in a separate AnTT module. Require the exact three byte strings as indices of the evidence type. Replacing the result with an axiom or leaving only valid intermediate lemmas must fail. Change the source whitespace, MIR checksum, WASM name data and expected return separately and reject the previous evidence

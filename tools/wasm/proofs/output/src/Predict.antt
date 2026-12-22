@@ -1,0 +1,356 @@
+-- Predict a successor only where all Core derivations must agree.
+-- A missing prediction says nothing about whether the engine can step.
+use Prim.Native.Nat
+from Prim.Native.Nat use ℕ, zero, suc, ◌+◌, ◌-◌, ◌*◌, ◌%◌, ◌^◌
+from native.Bool use eqb, ltb, ltb-eq-true_iff, ltb-eq-false_iff
+from native.List use take, drop, set, length, get_elem?, get_elem?-eq-none
+from std.Bool use cond
+from std.List use List, [], ◌∷◌, ◌++◌, reverse
+from std.Option use Option, some, none, some-injective, none-ne-some
+from std.Path use ◌≡◌, refl, sym, ap
+from RattleWasm.Binary use Signed32, Unsigned, positive, negative, more, terminal, continued
+from RattleWasm.Numeric use Scalar, i32, i64, f32, UnaryOp, BinaryOp,
+    eqz32, eqz64, clz32, ctz32, clz64, ctz64, convert, reinterpret,
+    extend8, wrap, extend-s, extend-u, eq32, ne32, lts32, lt32, gtu32, leu32, ge32, eq64, ne64,
+    lt64, gt64, le64, ge64, add32, sub32, mul32, div32, rem32,
+    and32, or32, xor32, shl32, shr32, add64, sub64, mul64,
+    div64, rem64, and64, or64, xor64, shl64, shr64
+from RattleWasm.Typing use Context, Labels, Step as Typed, Expression, is-memory,
+    trap, leave, discard, select, call, get, set as assign, tee, const, unary-op, binary-op, eq, lt-s, gt-u, le-u, ne,
+    add32 as sum32, or32 as either32, add as sum64, sub, mul, wrap as wrap32, extend-s as signed64,
+    extend-u as unsigned64, const64, global-get, global-set, load, store, memory-size, memory-grow,
+    memory-copy, memory-fill, end, next, br, br-if, block, loop, if-then, if-else
+
+from native.Nat use le_refl
+from RattleWasm.Module use Module
+from RattleWasm.Execution use Transition, State, running, returned, zeros,
+    literal as push, plus, unary-step, binary-step, zero-divisor, discard as pop, get-local, set-local,
+    tee-local, finish, early, unreachable
+from RattleWasm.Machine use Config, Frame, Label, Store, Step, active, finished, faulted, frame,
+    exit, repeat, unwind, callee, plain, fault, block as enter, loop as looping, if-taken, if-skipped,
+    then-taken, else-taken, else-end, end as leave-block, branch, again, branch-if, again-if, stay,
+    back, out, back-if, out-if, call as invoke-step, constant64, choose, global-get as read-global,
+    global-set as write-global, load as fetch, load-fault, store as save, store-fault, memory-size as size,
+    memory-grow as grow, memory-refuse, memory-fill as fill, fill-fault, memory-copy as copy,
+    copy-fault, by-return, by-end, by-branch
+
+abbrev Words : Type 0
+Words = List ℕ
+
+abbrev pub Fits : {A : Type 0} → Option A → A → Type 0
+Fits none a = zero ≡ zero
+Fits (some x) a = x ≡ a
+
+-- Evaluate the immediate and locate the first byte after it. Core supplies
+-- the signed width and the validity of the encodings on actual steps.
+abbrev index : Words → ℕ × Words
+index [] = (0, [])
+index (b ∷ bs) = cond (ltb b 128) (b, bs)
+    (let high = index bs in (high.0 * 128 + (b - 128), high.1))
+
+abbrev signed : Words → ℕ × Words
+signed [] = (0, [])
+signed (b ∷ bs) = cond (ltb b 128) (cond (ltb b 64) b (4294967168 + b), bs)
+    (let high = signed bs in ((high.0 * 128 + (b - 128)) % 4294967296, high.1))
+
+unsigned : {k v : ℕ} {bs rest : Words} → Unsigned k bs v rest → index bs ≡ (v, rest)
+unsigned (terminal {byte = b} _ small _) = rw ((ltb-eq-true_iff b 128).1 small) refl
+unsigned (continued {byte = b} _ large _ tail) =
+    rw ((ltb-eq-false_iff b 128).1 omega) (rw (unsigned tail) refl)
+
+literal : {k v : ℕ} {bs rest : Words} → Signed32 k bs v rest → signed bs ≡ (v, rest)
+literal (positive {byte = b} _ small _) =
+    rw ((ltb-eq-true_iff b 128).1 omega) (rw ((ltb-eq-true_iff b 64).1 small) refl)
+literal (negative {byte = b} _ large small _) =
+    rw ((ltb-eq-true_iff b 128).1 small) (rw ((ltb-eq-false_iff b 64).1 omega) refl)
+literal (more {byte = b} _ large _ tail) =
+    rw ((ltb-eq-false_iff b 128).1 omega) (rw (literal tail) refl)
+
+pub data Op : Type 0 where
+    other dead begin stop jump invoke read write number add mask : Op
+
+abbrev tag : ℕ → Op
+tag n = cond (is-memory n) other
+    (cond (eqb n 0) dead (cond (eqb n 2) begin (cond (eqb n 11) stop
+    (cond (eqb n 12) jump (cond (eqb n 16) invoke (cond (eqb n 32) read
+    (cond (eqb n 33) write (cond (eqb n 65) number (cond (eqb n 106) add
+    (cond (eqb n 113) mask other))))))))))
+
+
+-- Find the matching end of a flat block. A nested control construct
+-- requires its own boundary proof, so stop predicting in that case.
+abbrev skip : (Words → Option Words) → Op → Words → Option Words
+skip f stop bs = some bs
+skip f dead bs = f bs
+skip f number bs = f (signed bs).1
+skip f read bs = f (index bs).1
+skip f write bs = f (index bs).1
+skip f jump bs = f (index bs).1
+skip f add bs = f bs
+skip f mask bs = f bs
+skip f _ bs = none
+
+abbrev scan : ℕ → Words → Option Words
+scan zero _ = none
+scan (suc n) [] = none
+scan (suc n) (op ∷ bs) = skip (scan n) (tag op) bs
+
+unary : {op : ℕ} {a b : Scalar} {f : ℕ → ℕ} → UnaryOp op a b f → tag op ≡ other
+unary eqz32 = refl
+unary eqz64 = refl
+unary clz32 = refl
+unary ctz32 = refl
+unary clz64 = refl
+unary ctz64 = refl
+unary convert = refl
+unary reinterpret = refl
+unary extend8 = refl
+unary wrap = refl
+unary extend-s = refl
+unary extend-u = refl
+
+data Arithmetic : Op → (ℕ → ℕ → Option ℕ) → Type 0 where
+    unsupported : {f : ℕ → ℕ → Option ℕ} → Arithmetic other f
+    addition : Arithmetic add (λ x y. some ((x + y) % 2 ^ 32))
+    conjunction : Arithmetic mask (λ x y. some (Nat.bit_and x y))
+
+classify : {op : ℕ} {a b : Scalar} {f : ℕ → ℕ → Option ℕ} →
+    BinaryOp op a b f → Arithmetic (tag op) f
+classify eq32 = unsupported
+classify ne32 = unsupported
+classify lts32 = unsupported
+classify lt32 = unsupported
+classify gtu32 = unsupported
+classify leu32 = unsupported
+classify ge32 = unsupported
+classify eq64 = unsupported
+classify ne64 = unsupported
+classify lt64 = unsupported
+classify gt64 = unsupported
+classify le64 = unsupported
+classify ge64 = unsupported
+classify add32 = addition
+classify sub32 = unsupported
+classify mul32 = unsupported
+classify div32 = unsupported
+classify rem32 = unsupported
+classify and32 = conjunction
+classify or32 = unsupported
+classify xor32 = unsupported
+classify shl32 = unsupported
+classify shr32 = unsupported
+classify add64 = unsupported
+classify sub64 = unsupported
+classify mul64 = unsupported
+classify div64 = unsupported
+classify rem64 = unsupported
+classify and64 = unsupported
+classify or64 = unsupported
+classify xor64 = unsupported
+classify shl64 = unsupported
+classify shr64 = unsupported
+
+binary : {op : Op} {f : ℕ → ℕ → Option ℕ}
+    → Arithmetic op f → (bs rest : Words) (n : ℕ) →
+    Fits (scan n bs) rest → Fits (skip (scan n) op bs) rest
+binary unsupported bs rest n p = refl
+binary addition bs rest n p = p
+binary conjunction bs rest n p = p
+
+advance : {c : Context} {xs ys : List Scalar} {bs tail rest : Words}
+    → Typed c bs xs ys tail → (n : ℕ) →
+    Fits (scan n tail) rest → Fits (scan (suc n) bs) rest
+advance trap n p = p
+advance leave n p = refl
+advance discard n p = refl
+advance select n p = refl
+advance (call _ _) n p = refl
+advance (get h _) n p = rw (unsigned h) p
+advance (assign h _) n p = rw (unsigned h) p
+advance (tee _ _) n p = refl
+advance (const h) n p = rw (literal h) p
+advance (unary-op h) n p = rw (unary h) refl
+advance (binary-op h) n p = binary (classify h) _ _ n p
+advance eq n p = refl
+advance lt-s n p = refl
+advance gt-u n p = refl
+advance le-u n p = refl
+advance ne n p = refl
+advance sum32 n p = p
+advance either32 n p = refl
+advance sum64 n p = refl
+advance sub n p = refl
+advance mul n p = refl
+advance wrap32 n p = refl
+advance signed64 n p = refl
+advance unsigned64 n p = refl
+advance (const64 _) n p = refl
+advance (global-get _ _) n p = refl
+advance (global-set _ _ _) n p = refl
+advance (load _ h _ _) n p = rw h refl
+advance (store _ h _ _) n p = rw h refl
+advance (memory-size _ _) n p = refl
+advance (memory-grow _ _) n p = refl
+advance (memory-copy _ _ _ _) n p = refl
+advance (memory-fill _ _ _) n p = refl
+
+boundary : {c : Context} {ls : Labels} {xs ys : List Scalar} {bs rest : Words}
+    → Expression c ls 11 bs xs ys rest → (n : ℕ) → Fits (scan n bs) rest
+boundary _ zero = refl
+boundary end (suc n) = refl
+boundary (next h tail) (suc n) = advance h n (boundary tail n)
+boundary (br h _ tail) (suc n) = rw (unsigned h) (boundary tail n)
+boundary (br-if _ _ _) (suc n) = refl
+boundary (block _ _) (suc n) = refl
+boundary (loop _ _) (suc n) = refl
+boundary (if-then _ _) (suc n) = refl
+boundary (if-else _ _ _) (suc n) = refl
+
+abbrev pick : {A B : Type 0} → Option A → (A → Option B) → Option B
+pick none f = none
+pick (some x) f = f x
+
+mod _ (m : Module) (r : ℕ) (labels : List Label) (cs : List Frame) (st : Store) where
+  abbrev resume : Words → Words → Words → Config
+  resume code stack ls = active (frame r code stack ls labels) cs st
+
+  abbrev close : Words → List Label → List Frame → Option Config
+  close stack [] [] = some (finished (take r stack) st)
+  close stack [] (frame n code s ls saved ∷ rest) =
+      some (active (frame n code (take r stack ++ s) ls saved) rest st)
+  close _ _ _ = none
+
+  abbrev open-block : Words → Words → Words → Words → Config
+  open-block code stack ls tail =
+      active (frame r code stack ls (exit 1 tail (length stack) ∷ labels)) cs st
+
+  abbrev transfer : ℕ → Words → Words → Label → Option Config
+  transfer depth stack ls (exit keep tail height) =
+      some (active (frame r tail (unwind keep height stack) ls (drop (suc depth) labels)) cs st)
+  transfer depth stack ls (repeat code height) =
+      some (active (frame r code (unwind 0 height stack) ls (drop depth labels)) cs st)
+
+  abbrev predict : Op → Words → Words → Words → Option Config
+  predict stop bs stack ls = close stack labels cs
+  predict begin (ty ∷ code) stack ls =
+      cond (eqb ty 127)
+        (pick (scan (length code) code) (λ tail. some (open-block code stack ls tail))) none
+  predict jump bs stack ls =
+      let depth = (index bs).0 in pick (get_elem? labels depth) (transfer depth stack ls)
+  predict invoke bs stack ls =
+      let i = (index bs).0 in
+      pick (get_elem? m.functions i) (λ t. pick (get_elem? m.types t) (λ sig.
+      pick (get_elem? m.codes i) (λ body.
+          let n = length sig.parameters in
+          some (active (frame (length sig.results) body.code []
+            (reverse (take n stack) ++ zeros body.locals) [])
+            (frame r (index bs).1 (drop n stack) ls labels ∷ cs) st))))
+  predict read bs stack ls = pick (get_elem? ls (index bs).0)
+      (λ v. some (resume (index bs).1 (v ∷ stack) ls))
+  predict write bs (v ∷ stack) ls = some (resume (index bs).1 stack (set ls (index bs).0 v))
+  predict number bs stack ls = some (resume (signed bs).1 ((signed bs).0 ∷ stack) ls)
+  predict add bs (y ∷ x ∷ stack) ls = some (resume bs (((x + y) % 2 ^ 32) ∷ stack) ls)
+  predict mask bs (y ∷ x ∷ stack) ls = some (resume bs (Nat.bit_and x y ∷ stack) ls)
+  predict _ _ _ _ = none
+
+  abbrev lift : State → Config
+  lift (running code stack ls) = resume code stack ls
+  lift _ = faulted st
+
+  abbrev local-step : Words → Words → Words → Option Config
+  local-step [] stack ls = none
+  local-step (op ∷ bs) stack ls = predict (tag op) bs stack ls
+
+  compute : {op : Op} {x y z : ℕ} {f : ℕ → ℕ → Option ℕ}
+      → Arithmetic op f → (bs stack ls : Words) → f x y ≡ some z →
+        Fits (predict op bs (y ∷ x ∷ stack) ls) (resume bs (z ∷ stack) ls)
+  compute unsupported bs stack ls p = refl
+  compute addition bs stack ls p = rw (sym (some-injective _ _ p)) refl
+  compute conjunction bs stack ls p = rw (sym (some-injective _ _ p)) refl
+
+  no-fault : {op : Op} {x y : ℕ} {f : ℕ → ℕ → Option ℕ}
+      → Arithmetic op f → f x y ≡ none → op ≡ other
+  no-fault unsupported p = refl
+  no-fault addition p = absurd (none-ne-some _ (sym p))
+  no-fault conjunction p = absurd (none-ne-some _ (sym p))
+
+  abbrev Agrees : Option Config → State → Type 0
+  Agrees p (returned _) = zero ≡ zero
+  Agrees p target = Fits p (lift target)
+
+  local : {code stack ls : Words} {target : State} → Transition (running code stack ls) target →
+      Agrees (local-step code stack ls) target
+  local (push h) = rw (literal h) refl
+  local (plus {before = []} h) = absurd (none-ne-some _ h)
+  local (plus {before = [ x ]} h) = absurd (none-ne-some _ h)
+  local (plus {before = y ∷ x ∷ s} h) = rw (sym (some-injective _ _ h)) refl
+  local (unary-step h) = rw (unary h) refl
+  local (binary-step {x} {y} {rest} {s} {ls} h same) =
+      compute {x = x} {y = y} (classify h) rest s ls same
+  local (zero-divisor {x} {y} h same) = rw (no-fault {x = x} {y = y} (classify h) same) refl
+  local pop = refl
+  local (get-local h value) = rw (unsigned h) (rw value refl)
+  local (set-local h _) = rw (unsigned h) refl
+  local (tee-local _ _) = refl
+  local finish = refl
+  local early = refl
+  local unreachable = refl
+
+
+  from-boundary : (code stack ls tail : Words) (answer : Option Words) → Fits answer tail →
+      Fits (pick answer (λ t. some (open-block code stack ls t))) (open-block code stack ls tail)
+  from-boundary code stack ls tail none p = refl
+  from-boundary code stack ls tail (some t) p = ap (open-block code stack ls) p
+
+abbrev pub predict-step : Module → Config → Option Config
+predict-step m (active (frame r code stack ls labels) cs st) =
+    local-step m r labels cs st code stack ls
+predict-step m _ = none
+
+-- Cover the whole Step relation. In particular load/store rules have a
+-- variable opcode, and a branch at function depth is also a return.
+pub agrees : {m : Module} {x y : Config} → Step m x y → Fits (predict-step m x) y
+agrees {m} (plain {r} {labels} {cs} {st} t) = local m r labels cs st t
+agrees {m} (fault {r} {labels} {cs} {st} t) = local m r labels cs st t
+agrees (enter {ty = none} _) = refl
+agrees (enter {ty = some i64} _) = refl
+agrees (enter {ty = some f32} _) = refl
+agrees {m} (enter {r} {ty = some i32} {body} {tail} {stack} {ls} {labels} {cs} {st} expr) =
+    from-boundary m r labels cs st body stack ls tail (scan (length body) body)
+      (boundary expr (length body))
+agrees (looping _) = refl
+agrees (if-taken _ _) = refl
+agrees (if-skipped _) = refl
+agrees (then-taken _ _ _) = refl
+agrees (else-taken _ _) = refl
+agrees else-end = refl
+agrees leave-block = refl
+agrees (branch h found) = rw (unsigned h) (rw found refl)
+agrees (again h found) = rw (unsigned h) (rw found refl)
+agrees (branch-if _ _ _) = refl
+agrees (again-if _ _ _) = refl
+agrees (stay _) = refl
+agrees (back by-return) = refl
+agrees (back by-end) = refl
+agrees (back (by-branch {labels} h)) = rw (unsigned h) (rw (get_elem?-eq-none labels (le_refl _)) refl)
+agrees (out by-return) = refl
+agrees (out by-end) = refl
+agrees (out (by-branch {labels} h)) = rw (unsigned h) (rw (get_elem?-eq-none labels (le_refl _)) refl)
+agrees (back-if _ _) = refl
+agrees (out-if _ _) = refl
+agrees (invoke-step h (callee t sig code) _) = rw (unsigned h) (rw t (rw sig (rw code refl)))
+agrees (constant64 _) = refl
+agrees choose = refl
+agrees (read-global _ _) = refl
+agrees (write-global _ _) = refl
+agrees (fetch mem _ _ _) = rw mem refl
+agrees (load-fault mem _ _ _) = rw mem refl
+agrees (save mem _ _ _) = rw mem refl
+agrees (store-fault mem _ _ _) = rw mem refl
+agrees (size _) = refl
+agrees (grow _ _ _) = refl
+agrees (memory-refuse _) = refl
+agrees (fill _ _ _) = refl
+agrees (fill-fault _ _ _) = refl
+agrees (copy _ _ _ _ _) = refl
+agrees (copy-fault _ _ _ _) = refl

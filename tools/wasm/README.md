@@ -190,7 +190,7 @@ WABT assembles [this fixture](proofs/constant.wat) separately from the installed
 
 The [entry check](proofs/entry.mjs) reads the actual `_start` and `main` bodies from a Node.js bundle, rebuilds the module and compares the MIR, bytes and execution results
 
-For a `u8` literal or the sum of two literals up to 255, [AnTT](proofs/output/src/Entry.antt) checks the MIR result and a WASM execution that returns the same value and preserves the store
+For a `u8` literal or a sum up to 255, [AnTT](proofs/output/src/Entry.antt) checks the MIR result against the Core execution. The [progress proof](proofs/output/src/Must.antt) covers every reachable state. The only possible return is the same byte. No execution can trap or run forever in the model
 
 Changing `20 + 22` to `21 + 21` preserves 42 but breaks the proof for the original MIR. AnTT checks both operands from the source bytes
 

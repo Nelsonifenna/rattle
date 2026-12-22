@@ -122,6 +122,7 @@ from RattleWasmOutput.Sections use Entry as DecodedEntry, Projection
 from RattleWasmOutput.Packed use EntryRecords
 from RattleWasmOutput.Source use Entry as SourceEntry, Translation, EntryEvidence, checked-entry
 from RattleWasmOutput.Trace use Agreement, agree
+from RattleWasmOutput.Must use Coverage
 from native.Decide use dec_lt, dec_le
 from std.List use List, [], ◌∷◌, ◌++◌
 from std.Path use refl
@@ -156,10 +157,13 @@ runtime = [ ${helpers.map(list).join(',\n      ')} ]
 abbrev names : List ℕ
 names = ${list(bytes.subarray(-197))}
 
+pub covered : Coverage ${budget} ${imm}
+covered = λ m t c st. ${'(refl, '.repeat(budget)}refl${')'.repeat(budget)}
+
 pub linked : Agreement (${rhs}) ${n} ${budget} ${imm} module-bytes runtime names
 unfolding dec_lt dec_le
 linked = agree {rhs = ${rhs}} {n = ${n}} {budget = ${budget}} {imm = ${imm}}
-    {bytes = module-bytes} {helpers = runtime} {names = names} entry (refl, refl, omega, refl) decoded projection
+    {bytes = module-bytes} {helpers = runtime} {names = names} entry (refl, refl, omega, refl) decoded projection covered
 
 pub translation : Translation source-bytes mir-bytes module-bytes
     (${rhs}) ${n} ${budget} ${imm} runtime names

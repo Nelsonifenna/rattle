@@ -10,7 +10,7 @@ from RattleLanguage.Types use scalar
 from RattleLanguage.Value use Value
 from RattleMachine.History use empty_history
 from RattleMachine.Machine use
-    MayEnd, Starts, State, Steps, first_step, no_steps, schedules, moves, running, halted, halts, returned
+    MayEnd, MayHaveTrace, Starts, State, Steps, first_step, no_steps, schedules, moves, running, halted, halts, returned
 from RattleMachine.Statics use Placement
 from RattleMachine.Thread use Caller, Thread, ThreadStep, at_node, new_thread, calls, reserves, returns
 from RattleMachine.World use World
@@ -19,6 +19,7 @@ from RattleTrees.Proofs.Tree use pure-bind, root-node
 from RattleTrees.Tree use pure, root, node
 from std.Logic use inr
 from RattleWasmOutput.Entry use Checked, entry-bytes, mir, source
+from RattleWasmOutput.Must use Safety, Coverage, Returns, progress, safety, returns as all-returns
 from RattleWasmOutput.Layout use Layout, Executes, invoke
 from RattleWasmOutput.Sections use Entry as Decoded, Projection
 from native.Nat use zero-lt-suc
@@ -99,14 +100,21 @@ Agreement rhs n budget imm bytes helpers names =
     × Executes n budget imm
     × Decoded bytes imm
     × Projection bytes imm
+    × Safety n imm
+    × Returns n imm
+    × MayHaveTrace (program rhs) entry []
 
 pub agree : {rhs : Rvalue} {n budget : ℕ} {imm bytes : List ℕ} {helpers : List (List ℕ)} {names : List ℕ}
     → Checked rhs n budget imm [ 0, 16, 14, 11 ] (entry-bytes imm)
     → Layout bytes helpers names (entry-bytes imm)
-    → Decoded bytes imm → Projection bytes imm
+    → Decoded bytes imm → Projection bytes imm → Coverage budget imm
     → Agreement rhs n budget imm bytes helpers names
-agree {rhs} {n} check layout decoded projection =
-    (layout, result rhs n check.0, invoke check, decoded, projection)
+agree {rhs} {n} check layout decoded projection coverage =
+    let run = invoke check in
+    let forced = progress run coverage in
+    let ended = result rhs n check.0 in
+    (layout, ended, run, decoded, projection, safety forced, all-returns forced,
+      (ended.0, halted (returned (Value.int u8 (pos n))) [], ended.1, ended.2, refl))
 
 -- Follow the wrapper through its own call and return. Each frame
 -- reservation gives the scheduler a separate step.
