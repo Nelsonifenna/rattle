@@ -11,6 +11,7 @@ fi
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 cd "$work"
+export fixture_tree="${installer%/docs/install}"
 export work RATTLE_PREFIX="$work/user install"
 unset RATTLE_TAG GH_TOKEN
 mkdir bin tool tool/src
@@ -44,7 +45,11 @@ SH
 cat > bin/git <<'SH'
 #!/usr/bin/env bash
 set -eu
-if [[ $1 == init ]]; then mkdir -p "$3/rattle"
+if [[ $1 == init ]]; then
+    mkdir -p "$3/rattle/tests"
+    ln -s "$fixture_tree/tools" "$3/tools"
+    ln -s "$fixture_tree/spec" "$3/spec"
+    ln -s "$fixture_tree/rattle/tests/first_programs" "$3/rattle/tests/first_programs"
 elif [[ $3 == rev-parse ]]; then cat REVISION
 fi
 SH

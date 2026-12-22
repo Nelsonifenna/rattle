@@ -63,12 +63,22 @@ verify_wasm() {
         length == 1 and (.[0] | .revision == $rev and .status == "pass" and
         .proof == "unchecked" and .skipped == [] and
         .archives == {wasm:$w,compiler:$c,tool:$t} and
-        (.cases|length)==41 and all(.cases[]; .status=="pass" and (.name|type)=="string") and
-        (.cases|unique_by(.suite,.name)|length)==41 and
-        ([.cases[]|select(.suite=="reference")]|length)==26 and
-        ([.cases[]|select(.suite=="diagnostic")]|length)==13 and
-        ([.cases[]|select(.suite=="counter")]|length)==2)
+        (.cases | type == "array"))
     ' "$dir/$wasm_report" >/dev/null || fail_install "Incomplete or inconsistent $wasm_report"
+    # Use the validator from the checked source tree, never from the archive
+    local tree=${3:-} scratch
+    if [[ -z $tree ]]; then
+        tree=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+    fi
+    scratch=$(mktemp -d)
+    (
+        trap 'rm -rf -- "$scratch"' EXIT
+        tar --no-same-owner --no-same-permissions -xzf "$dir/$wasm" -C "$scratch" ||
+            fail_install "Cannot read $wasm"
+        tar -xOzf "$dir/$compiler" rattle | cmp -s - "$scratch/stage/compiler" ||
+            fail_install 'WASM compiler differs from the release compiler'
+        node "$tree/tools/wasm/tests/validate-report.mjs" "$dir/$wasm_report" "$scratch"
+    ) || fail_install "Invalid case evidence in $wasm_report"
 }
 
 install_rattle() {
@@ -117,6 +127,9 @@ install_rattle() {
     if [[ $tag != 1.0.0-alpha.0 ]]; then
         command -v gh >/dev/null || fail_install 'Install GitHub CLI and sign in with gh auth login'
     fi
+    if [[ $wasm_tool == yes ]]; then
+        command -v node >/dev/null || fail_install 'Install Node.js to validate WASM evidence'
+    fi
     for asset in "${assets[@]}"; do
         jq -e --arg name "$asset" 'any(.assets[]; .state == "uploaded" and .name == $name)' \
             "$stage/release.json" >/dev/null || fail_install "$tag lacks $asset"
@@ -149,7 +162,7 @@ install_rattle() {
     if [[ $tool == yes ]]; then
         verify_pair "$stage" "$revision"
         if [[ $wasm_tool == yes ]]; then
-            verify_wasm "$stage" "$revision"
+            verify_wasm "$stage" "$revision" "$source"
         fi
     else
         verify_archive "$stage" "$revision" "$compiler" SHA256SUMS REVISION
