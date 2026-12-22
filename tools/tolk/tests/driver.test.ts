@@ -16,6 +16,7 @@ import { encodeFields } from '../src/wire.ts'
 import { json, lockChanges, save } from '../src/proof.ts'
 import { artifacts } from '../src/evidence.ts'
 import { ToolError } from '../src/types.ts'
+import { prependRootFields } from './compat/json.ts'
 import { pairComposition } from './compat/settlement-proof.ts'
 
 const reason = (code: string) => (e: unknown) => e instanceof ToolError && e.code === code
@@ -23,6 +24,15 @@ const temp = mkdtempSync(join(tmpdir(), 'tolk validation '))
 test.after(() => rmSync(temp, { recursive: true, force: true }))
 const project = 'examples/pair',
     m = loadManifest(project)
+test('Fixture edits preserve duplicate keys and change only the root object', () => {
+    const source = ' \n{ "schema":1, "nested":{"schema":2}, "text":"{" }'
+    assert.equal(
+        prependRootFields(source, '"schema":999'),
+        ' \n{"schema":999, "schema":1, "nested":{"schema":2}, "text":"{" }'
+    )
+    assert.equal(prependRootFields('{ }', '"unexpected":true'), '{"unexpected":true }')
+    assert.throws(() => prependRootFields('[{}]', '"schema":1'), /Expected a JSON object/)
+})
 test('Only a checked S1 for both contracts covers the exchange', () => {
     const scope = json('research/accounting/pair/verification/scope.json')
     const report = {
@@ -195,7 +205,7 @@ test('T10, T12 and T13 validate live artifacts and reject altered evidence', () 
         original = json(path)
     writeFileSync(
         path,
-        JSON.stringify(original).replace('{', '{"skipped_traces_count":1,"skipped_traces_count":0,')
+        prependRootFields(JSON.stringify(original), '"skipped_traces_count":1,"skipped_traces_count":0')
     )
     assert.throws(() => readCase(b, c, m), reason('TRACE_INVALID'))
     save(path, original)

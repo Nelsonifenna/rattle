@@ -15,6 +15,7 @@ import { bundle } from '../../src/evidence.ts'
 import { editEvidence } from './replay.ts'
 import { files, modelKey, readLock } from '../../src/proof.ts'
 import { type Run } from './failures.ts'
+import { prependRootFields } from './json.ts'
 
 const body = 'model/src/lib.rt'
 const lock = 'toolchain.lock.json'
@@ -138,7 +139,7 @@ export function registerReplay(project: string, run: Run, report: any) {
         editEvidence(
             dir,
             'build/traces/test_public_register_trace.json',
-            (s) => s.replace('{', '{"skipped_traces_count":1,"skipped_traces_count":0,'),
+            (s) => prependRootFields(s, '"skipped_traces_count":1,"skipped_traces_count":0'),
             () => {
                 const r = replay(5)
                 assert.equal(r.error.code, 'TRACE_INVALID')

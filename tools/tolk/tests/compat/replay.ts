@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { canonical } from '../../src/abi.ts'
 import { digest, sha, json, save } from '../../src/proof.ts'
 import { type Run } from './failures.ts'
+import { prependRootFields } from './json.ts'
 
 // Update only the inventory row so replay has to check the evidence itself
 export function editEvidence(
@@ -117,7 +118,7 @@ export function replayBundleControls(project: string, run: Run, exit: number) {
             writeFileSync(index, original)
             restored()
         }
-        writeFileSync(index, original.toString().replace('{', '{"schema":1,'))
+        writeFileSync(index, prependRootFields(original.toString(), '"schema":1'))
         reject('duplicateKey')
         writeFileSync(index, original)
         restored()
@@ -167,7 +168,7 @@ export function replayBundleControls(project: string, run: Run, exit: number) {
     })
     inconsistent('reportCode', 'report.json', (s) => s.replace(JSON.parse(s).code.Counter, '0'.repeat(64)))
     inconsistent('compiler', lock, (s) => s.replace(JSON.parse(s).compiler, '0'.repeat(64)))
-    inconsistent('duplicateSchema', lock, (s) => s.replace('{', '{"schema":999,'))
+    inconsistent('duplicateSchema', lock, (s) => prependRootFields(s, '"schema":999'))
     inconsistent('duplicateDefinition', lock, (s) =>
         s.replace('"definitions": {', '"definitions": {"BUILD.bazel":"",')
     )

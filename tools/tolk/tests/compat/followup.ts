@@ -3,6 +3,7 @@ import { chmodSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { editEvidence, partialReplay } from './replay.ts'
 import { type Run } from './failures.ts'
+import { prependRootFields } from './json.ts'
 
 export function followup(pair: string, run: Run, b: any) {
     function edit(name: string, mutate: (s: string) => string, test: () => void) {
@@ -43,9 +44,9 @@ export function followup(pair: string, run: Run, b: any) {
     }
     assert.deepEqual(run(pair, ['test']).coverage, b.coverage)
     for (const mutate of [
-        (s: string) => s.replace('{', '{"schema":999,'),
+        (s: string) => prependRootFields(s, '"schema":999'),
         (s: string) => s.replace('"definitions": {', '"definitions": {"BUILD.bazel":"",'),
-        (s: string) => s.replace('{', '{"unexpected":true,')
+        (s: string) => prependRootFields(s, '"unexpected":true')
     ])
         edit('verification/toolchain.lock.json', mutate, () => {
             for (const command of ['doctor', 'test'])

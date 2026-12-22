@@ -7,6 +7,7 @@ import { cpSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { files, json, save, treeDigest } from '../../src/proof.ts'
 import type { Run } from './failures.ts'
+import { prependRootFields } from './json.ts'
 
 export function authorFiles(project: string) {
     return treeDigest(project, files(project, ['.rattle-tolk', 'verification', 'rattle-tolk.json']))
@@ -70,7 +71,7 @@ export function scopeControls(pair: string, run: Run) {
         else if (name === 'target') r.properties[0].definition = 'forward'
         else if (name === 'unknown') r.properties[0].typo = true
         else r.properties = r.properties.filter((p: any) => p.id + '/' + p.contract !== name)
-        if (name === 'key') writeFileSync(path, raw.toString().replace('{', '{"schema":1,'))
+        if (name === 'key') writeFileSync(path, prependRootFields(raw.toString(), '"schema":1'))
         else save(path, r)
         try {
             for (const cmd of [['lock', '--update'], ['doctor']]) {
