@@ -90,6 +90,7 @@ Use the files from the selected checkout, the links below show the first release
 
 ## Optional
 
+- [Roadmap](https://github.com/orgs/ever-guild/projects/4): planned work, check releases for available features
 - [Releases](https://github.com/ever-guild/rattle/releases): other versions and their assets
 - [Examples](https://github.com/ever-guild/rattle/tree/1.0.0-alpha.0/rattle/examples): complete programs with proofs
 - [AnTT primer](https://raw.githubusercontent.com/ever-guild/rattle/1.0.0-alpha.0/antt/docs/primer.md): syntax, terms and tactics
