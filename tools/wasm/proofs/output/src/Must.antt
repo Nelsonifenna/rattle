@@ -11,7 +11,7 @@ from RattleWasm.Machine use
     invocation, Exported, here, later, Callee, callee
 from RattleWasm.Module use Module, Export, Code
 from RattleWasm.Typing use Signature
-from RattleWasmOutput.Predict use predict-step, agrees, Fits
+from RattleWasmOutput.Predict use predict-step, agrees, Fits, unique
 from RattleWasmOutput.Layout use project, Executes
 from RattleWasmOutput.Entry use start, name, signature
 
@@ -41,12 +41,6 @@ mod _ (m : Module) where
     complete : {v : Words} {st : Store} → Forced (finished v st) (finished v st)
     single : {x y z : Config} → Step m x y → store-of x ≡ store-of y →
         ((u : Config) → Step m x u → y ≡ u) → Forced y z → Forced x z
-
-  unique : {x y : Config} → predict-step m x ≡ some y → (u : Config) → Step m x u → y ≡ u
-  unique {x} {y} h u move = transport (predict-step m x) h (agrees move)
-    where
-      transport : (p : Option Config) → p ≡ some y → Fits p u → y ≡ u
-      transport p eq fit = subst (λ q. Fits q u) eq fit
 
   pub force : {x : Config} {n : ℕ} {v : Words} {st : Store} →
       Run m n x (finished v st) → forecast n x → Forced x (finished v st)

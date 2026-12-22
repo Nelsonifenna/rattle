@@ -1,0 +1,105 @@
+-- Recover the effective address and the continuation from the bytes used
+-- in a Core step. The Core rules check the flags and the immediate widths.
+from Prim.Native.Nat use ℕ, zero, suc, ◌+◌, ◌-◌, ◌*◌, ◌%◌, ◌/◌, ◌^◌, ◌<◌
+from native.Bool use ltb, ltb-eq-true_iff, ltb-eq-false_iff, leb, leb-eq-true_iff, leb-eq-false_iff
+from native.List use take, drop, length
+from std.Bool use cond, true, false
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Option use Option, some, none
+from std.Path use ◌≡◌, refl, sym, ap
+from RattleWasm.Binary use Unsigned, terminal, continued, Unsigned64, terminal64, continued64
+from RattleWasm.Typing use MemArg, aligned, indexed, memory-exponent
+from RattleWasm.Memory use Access, Store as Stored
+from RattleWasm.Machine use Config, Frame, Label, Store, active, faulted, frame, loaded, bytes-of
+
+abbrev Words : Type 0
+Words = List ℕ
+
+abbrev pub index : Words → ℕ × Words
+index [] = (0, [])
+index (b ∷ bs) = cond (ltb b 128) (b, bs)
+    (let high = index bs in (high.0 * 128 + (b - 128), high.1))
+
+pub unsigned : {k v : ℕ} {bs rest : Words} → Unsigned k bs v rest → index bs ≡ (v, rest)
+unsigned (terminal {byte = b} _ small _) = rw ((ltb-eq-true_iff b 128).1 small) refl
+unsigned (continued {byte = b} _ large _ tail) =
+    rw ((ltb-eq-false_iff b 128).1 omega) (rw (unsigned tail) refl)
+
+abbrev index64 : Words → ℕ × Words
+index64 [] = (0, [])
+index64 (b ∷ bs) = cond (ltb b 128) (b, bs)
+    (let high = index64 bs in ((high.0 * 128 + (b - 128)) % 18446744073709551616, high.1))
+
+wide : {k v : ℕ} {bs rest : Words} → Unsigned64 k bs v rest → index64 bs ≡ (v, rest)
+wide (terminal64 {byte = b} _ small _) = rw ((ltb-eq-true_iff b 128).1 small) refl
+wide (continued64 {byte = b} _ large _ tail) =
+    rw ((ltb-eq-false_iff b 128).1 omega) (rw (wide tail) refl)
+
+abbrev argument : Words → ℕ × Words
+argument bs =
+    let flags = index bs in
+    index64 (cond (ltb flags.0 64) flags.1 (index flags.1).1)
+
+decoded : {e offset : ℕ} {bs tail : Words} → MemArg e bs offset tail → argument bs ≡ (offset, tail)
+decoded (aligned {flags} h small _ off _) =
+    rw (unsigned h) (rw ((ltb-eq-true_iff flags 64).1 small) (wide off))
+decoded (indexed {flags} h large _ id _ off _) =
+    rw (unsigned h) (rw ((ltb-eq-false_iff flags 64).1 omega) (rw (unsigned id) (wide off)))
+
+pub size-write : (width value : ℕ) → length (bytes-of width value) ≡ width
+size-write zero value = refl
+size-write (suc n) value = ap suc (size-write n (value / 256))
+
+mod _ (r : ℕ) (labels : List Label) (cs : List Frame) (st : Store) (op : ℕ) where
+  abbrev width : ℕ
+  width = 2 ^ memory-exponent op
+
+  abbrev write : ℕ → Words → ℕ → Words → Words → Option Config
+  write offset tail v [] ls = none
+  write offset tail v (x ∷ stack) ls =
+      let at = x + offset in
+      let memory = (take at st.memory ++ bytes-of width v) ++ drop (at + width) st.memory in
+      some (cond (leb (at + width) (length st.memory))
+          (active (frame r tail stack ls labels) cs (record st { memory = memory }))
+          (faulted st))
+
+  abbrev pub execute : Words → Words → Words → Option Config
+  execute bs [] ls = none
+  execute bs (x ∷ stack) ls =
+      let arg = argument bs in
+      let at = x + arg.0 in
+      let raw = take width (drop at st.memory) in
+      cond (ltb op 54)
+        (some (cond (leb (at + width) (length st.memory))
+          (active (frame r arg.1 (loaded op raw ∷ stack) ls labels) cs st)
+          (faulted st)))
+        (write arg.0 arg.1 x stack ls)
+
+  mod _ {bs tail : Words} {offset : ℕ} (arg : MemArg (memory-exponent op) bs offset tail)
+      (x : ℕ) (stack ls : Words) where
+    pub read : op < 54 → Access (length st.memory) (x + offset) width true →
+        execute bs (x ∷ stack) ls ≡ some (active
+          (frame r tail (loaded op (take width (drop (x + offset) st.memory)) ∷ stack) ls labels) cs st)
+    read kind fits = rw (decoded arg) (rw ((ltb-eq-true_iff op 54).1 kind)
+        (rw ((leb-eq-true_iff (x + offset + width) (length st.memory)).1 fits) refl))
+
+    pub read-fault : op < 54 → Access (length st.memory) (x + offset) width false →
+        execute bs (x ∷ stack) ls ≡ some (faulted st)
+    read-fault kind beyond = rw (decoded arg) (rw ((ltb-eq-true_iff op 54).1 kind)
+        (rw ((leb-eq-false_iff (x + offset + width) (length st.memory)).1 beyond) refl))
+
+    pub commit : {memory : Words} (v : ℕ) → 53 < op →
+        Stored st.memory (x + offset) (bytes-of width v) true memory →
+        execute bs (v ∷ x ∷ stack) ls ≡
+          some (active (frame r tail stack ls labels) cs (record st { memory = memory }))
+    commit v kind (fits, written) =
+        let size = size-write width v in
+        let bound : Access (length st.memory) (x + offset) width true = rw (sym size) fits in
+        rw (decoded arg) (rw ((ltb-eq-false_iff op 54).1 omega)
+          (rw ((leb-eq-true_iff (x + offset + width) (length st.memory)).1 bound)
+            (rw written (rw size refl))))
+
+    pub write-fault : (v : ℕ) → 53 < op → Access (length st.memory) (x + offset) width false →
+        execute bs (v ∷ x ∷ stack) ls ≡ some (faulted st)
+    write-fault v kind beyond = rw (decoded arg) (rw ((ltb-eq-false_iff op 54).1 omega)
+        (rw ((leb-eq-false_iff (x + offset + width) (length st.memory)).1 beyond) refl))
