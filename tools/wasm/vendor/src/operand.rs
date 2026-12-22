@@ -76,9 +76,22 @@ impl<'p> Compiler<'p> {
         }
     }
 
+    // Rattle Node profile checks every dereference before narrowing the address
+    pub fn checked_address(&mut self) {
+        let address = self.temp(ValType::I64);
+        self.f.code.local_tee(address);
+        self.f.code.i64_const(0xffff_ffff);
+        self.f.code.op(op::I64_GT_U);
+        self.f.code.if_();
+        self.f.code.unreachable();
+        self.f.code.end();
+        self.f.code.local_get(address);
+        self.f.code.op(op::I32_WRAP_I64);
+    }
+
     pub fn push_pointer(&mut self, operand: Operand) -> Lower<()> {
         self.push_class(operand, Class::I64)?;
-        self.f.code.op(op::I32_WRAP_I64);
+        self.checked_address();
         Ok(())
     }
 

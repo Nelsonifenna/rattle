@@ -87,7 +87,7 @@ impl Module {
             elements: Vec::new(),
             data: Vec::new(),
             memory_pages: 1,
-            memory_max_pages: 65536,
+            memory_max_pages: 4096, // Rattle Node profile limits linear memory to 256 MiB
             is_shared: false,
         }
     }

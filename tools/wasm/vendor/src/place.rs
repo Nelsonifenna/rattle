@@ -1,3 +1,4 @@
+// Modified for the Rattle Node profile to check addresses before narrowing
 use crate::classes::Class;
 use crate::compiler::{Addr, Compiler, Lower, no};
 use crate::wasm::code::{ValType, op};
@@ -80,7 +81,7 @@ impl<'p> Compiler<'p> {
             self.f.code.op(op::I64_ADD);
             rest = 0;
         }
-        self.f.code.op(op::I32_WRAP_I64);
+        self.checked_address();
         let local = self.temp(ValType::I32);
         self.f.code.local_set(local);
         Ok((Addr::Local(local, rest as u32), ty))

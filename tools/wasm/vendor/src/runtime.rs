@@ -442,8 +442,21 @@ impl<'p> Compiler<'p> {
         self.module.define_function(slot, locals, c);
     }
 
+    // Rattle Node profile rejects oversized ranges before converting them to memory32
+    fn check_page_range(c: &mut Code) {
+        for index in 0..2 {
+            c.local_get(index);
+            c.i64_const(0x1000_0000);
+            c.op(op::I64_GT_U);
+            c.if_();
+            c.unreachable();
+            c.end();
+        }
+    }
+
     fn define_unmap_pages(&mut self, slot: u32) {
         let mut c = Code::new();
+        Self::check_page_range(&mut c);
         let mut locals: Vec<ValType> = Vec::new();
         locals.push(ValType::I32);
         locals.push(ValType::I32);
@@ -484,6 +497,7 @@ impl<'p> Compiler<'p> {
 
     fn define_remap_pages(&mut self) {
         let mut c = Code::new();
+        Self::check_page_range(&mut c);
         let mut locals: Vec<ValType> = Vec::new();
         locals.push(ValType::I64);
         let moved = 3;

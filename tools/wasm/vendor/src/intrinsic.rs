@@ -300,10 +300,7 @@ impl<'p> Compiler<'p> {
                 self.push_class(sources[1], Class::I32)?;
                 self.f.code.op(op::I32_EQ);
                 self.f.code.if_();
-                let (address, size) = self.message("a wait that no other thread can end");
-                self.f.code.i32_const(address as i32);
-                self.f.code.i32_const(size as i32);
-                self.f.code.call(crate::compiler::IMPORT_TRAP);
+                // The Node profile traps a blocked wait locally and reserves IMPORT_TRAP for fallback code
                 self.f.code.unreachable();
                 self.f.code.end();
                 Ok(())
