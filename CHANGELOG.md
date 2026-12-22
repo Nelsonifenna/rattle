@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added `rattle-wasm prove` and `verify` for the [credit example](tools/wasm/examples/credit/) and small `u8` entries. The general translation proof remains open
+- Rejected undeclared JS bindings and checked all 41 WASM cases before signing and installation
 - Added `rattle-wasm build --library` and [one deposit rule](tools/wasm/examples/credit/) shared by JavaScript, Go, Rust, Swift and C++
 - Ran the recursive generic and fused arithmetic examples against the interpreter without fallback traps
 - Added an experimental [WebAssembly adapter](tools/wasm/) for trusted Rattle programs in Node.js 24 and browsers, with optional workers, WASI Preview 1 output and JS bindings

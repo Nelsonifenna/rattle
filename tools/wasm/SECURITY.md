@@ -1,0 +1,36 @@
+# Trust boundaries of the WASM adapter
+
+Build trusted projects with a verified compiler and a matching source tree. Run the compiler, the generator, WABT and the host as ordinary local tools. Keep credentials out of their environment
+
+## Check the imports
+
+| Import | Local boundary | Check |
+|---|---|---|
+| [MIR generator](vendor/src/) and worker pool | [prepare.sh](prepare.sh) checks the compiler and tree. The generator link uses `--unproved`. [inspect.mjs](inspect.mjs) checks the module interface and memory limits | Compare with the interpreter, reject fallback traps and run the [swizzle regression](tests/profile.test.mjs) |
+| [Integer decoder](proofs/model/) | The local change exposes `then-check` for the cross-model fixture | Check the selected projects with AnTT without cache |
+| [Core rules](proofs/core/) and [output refinement](proofs/output/) | The original target has 32-bit addresses. The application generator narrows checked 64-bit addresses | Keep the constant fixture, address guard and application checks separate |
+| [Preview 1 declarations](wasi.mjs) | Each signature describes the wasm32 boundary. The runtime controls access to files and environment variables | Run [the same bytes](tests/wasi.test.mjs) with two hosts and with the preopen removed |
+
+The [import history](README.md#upstream-and-local-changes) preserves the donor commits. Compare the generator at import and the local edits separately
+
+```bash
+git diff --exit-code eddf48289:src 58a120af3:tools/wasm/vendor/src
+git diff 58a120af3 HEAD -- tools/wasm/vendor/src
+git diff b91791ecc:wasm-model/src HEAD:tools/wasm/proofs/model/src
+```
+
+## Check the host
+
+The default guest has no FFI or WASI grants. Shared memory requires the worker profile. A deadline limits a test run and says nothing about whether an arbitrary program terminates
+
+The [FFI adapter](tests/ffi/) runs with Node.js privileges. Inspect its source and dependencies before use. A matching signature leaves the implementation, side effects, pointer checks and callback behavior in the host's hands
+
+In the library profile the application controls imports, memory and budgets. Apply the same rules in each embedding. A WASI preopen grants access to the selected directory. Use a fresh directory with only the files required by the guest
+
+## Check the evidence
+
+A local build report detects drift. Anyone who can replace the bundle can replace the report. Use the signed release and run `rattle-wasm verify` with a trusted installation. The verifier regenerates the proof obligation from the rebuilt module and never executes a proof supplied by the project
+
+The [release checks](../../.github/scripts/wasm-check.sh) run outside the signing job. The installer checks provenance against the tag revision and validates the cases with code from that revision before activation
+
+The [translation requirements](../../spec/wasm.spec.md#required-for-alpha3) remain open for general programs. Treat the results as scoped evidence

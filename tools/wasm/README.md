@@ -32,6 +32,8 @@ Build the [credit example](examples/credit/) once and call the same `credit` exp
 ```bash
 cd tools/wasm/examples/credit
 rattle-wasm build --library
+rattle-wasm prove
+rattle-wasm verify
 module="$PWD/.rattle-wasm/program.wasm"
 (cd go && go run . "$module")
 ```
@@ -46,6 +48,12 @@ Rattle checks whether the deposit fits and returns the new balance or the previo
 | 7 | 100 | 50 | 60 |
 | 7 | 100 | 40 | 100 |
 | 8 | 0 | 1 | 0 |
+
+The certificate records the module, MIR, compiler, generator, library inputs, proof sources, AnTT checker and [host assumptions](proofs/contracts.json)
+
+`verify` rebuilds the program and checks a fresh obligation without reading proof code from the certificate. Changing the deposit rule or ABI requires a new proof. A build removes the previous certificate
+
+The [credit theorem](proofs/src/Deposit.antt) covers one limit query and the returned balance for every unsigned input in its instruction model. The host still has to store that balance. The general translation verdict stays `unchecked`
 
 ## Run the same program in a browser
 
@@ -132,6 +140,8 @@ The interface uses the generator's WASM calling convention and requires explicit
 
 ## Read the evidence
 
+Review the [trust boundaries](SECURITY.md) before running a project or granting host access
+
 `build` writes ordinary MIR, `program.wasm`, the matched `host.mjs` and `build.json` in `.rattle-wasm`
 
 `run` checks the source, stage, module, host and limits, uses the installed host and writes raw `stdout` and `run.json`
@@ -170,12 +180,13 @@ Publication stays blocked under the [five release requirements](../../spec/wasm.
 
 ## Reproduce the comparison
 
-From the repository root with the [alpha.2 installation](../../docs/install) at its default prefix, Node.js 24, GNU tools and WABT including `wat2wasm`
+From the repository root with the [alpha.2 installation](../../docs/install) at its default prefix, Node.js 24, Go 1.24, Cargo, GNU tools and WABT including `wat2wasm`
 
 ```bash
 set -euo pipefail
 root=$PWD
 work=$(mktemp -d)
+(cd antt && cargo build --locked -p antt)
 bash tools/wasm/prepare.sh "$HOME/.local/share/rattle/1.0.0-alpha.2/source" "$work/stage"
 bash tools/wasm/package.sh "$work/stage" "$work/assets"
 mkdir "$work/installed" "$work/project"

@@ -13,6 +13,8 @@ Release status on 22 December 2026 – BLOCKED until the installed candidate mee
 | `rattle-wasm build` | Read a local project and emit a module, its matched JS host and a build report |
 | `rattle-wasm build --library` | Export the functions named in `ffi.json` for direct calls from a host application |
 | `rattle-wasm run` | Check the bundle and its limits before instantiation, run the program and record stdout and the reason it stopped |
+| `rattle-wasm prove` | Check a supported bundle with AnTT and save the scope and inputs in `.rattle-wasm/certificate.json` |
+| `rattle-wasm verify` | Rebuild, regenerate the obligation and compare the fresh evidence with the saved certificate |
 
 Keep the adapter under `tools/wasm/` outside the [verified Linux compiler](../rattle/docs/THREAT_MODEL.md) dependency graph
 
@@ -48,6 +50,22 @@ The [41 baseline cases](../tools/wasm/tests/results.mjs) cover the default profi
 
 A passing comparison, a proof of one lowering rule or a proof of the guest program alone leaves the release blocked
 
+## Runtime contracts and evidence
+
+Use the Rattle MIR semantics for the Linux x86-64 target and the WASM instructions of the emitted module. Compare the ordered output bytes, host calls and effects on shared or foreign-visible memory. Observe a return value, an abort, a trap or divergence. Keep timeout, worker exhaustion and output exhaustion separate from guest failures
+
+Assume a conforming engine, successful instantiation and enough resources for each claimed execution. A bounded run cannot establish divergence. A progress proof needs weak fairness for runnable workers, eventual delivery of notifications and completion of each permitted host call
+
+| Profile | Contract | Evidence on the alpha.2 compiler |
+|---|---|---|
+| Node.js and browser | The host supplies only inspected imports and enforces the declared memory, time and output limits | Counter, repeated writes and timeout in Chromium and Firefox |
+| Workers | All workers see one shared memory and follow WASM atomic ordering. Browser workers require cross-origin isolation | One depth-600 module in Node.js and both browsers, nested joins, child abort and the worker limit. Keep depth 6,000 in Node.js |
+| Preview 1 | Each runtime grants the declared descriptors, preopens, arguments and environment. Model short writes and errors as host responses | Node WASI and wazero read the same modules with and without a preopen. Both write two of three bytes to each stream and exit 23 |
+| JS FFI | The trusted adapter implements exactly the declared functions. Describe its allowed effects on guest memory, callbacks and host state for each program | [Scalar and aggregate calls](../tools/wasm/tests/ffi/), checked data pointers and indirect calls. No general native ABI or proof of arbitrary adapters |
+| Library | The host owns the balance and commits the return value once. The limit query terminates without re-entry or memory effects | The same credit module runs in five hosts. The theorem covers the guest under the [credit contract](../tools/wasm/proofs/contracts.json) |
+
+The [case validator](../tools/wasm/tests/results.mjs) checks the source, outcomes and output against the pilot and independent expectations. Packaging, attestation and installation use the same validator and compare the reported tools and limits with the archive
+
 ## One module for five hosts
 
 Build [credit](../tools/wasm/examples/credit/) once, check its digest before each run and call it from JavaScript, Go, Rust, Swift and C++ on Linux x86-64
@@ -58,7 +76,9 @@ Check both directions of the ABI, reject a changed import or export signature an
 
 The [AnTT model](../tools/wasm/proofs/src/Credit.antt) relates the unsigned guard to a comparison of the unbounded sum with the limit
 
-Connecting that model to the emitted function, its callback and the host state remains open
+The [credit theorem](../tools/wasm/proofs/src/Deposit.antt) checks a fixed module layout, encodes the two reachable bodies and proves existence and uniqueness of the account query and returned balance in a restricted instruction model
+
+The verifier pins the source, ABI and MIR listing. The front end, correspondence between the MIR and the instruction model, host balance update and engine remain trusted. The general trace and progress theorems remain open
 
 ## Evidence from the fork imports
 
