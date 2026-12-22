@@ -11,7 +11,7 @@ mod _ (balance amount limit : ℕ) where
   policy (no _) = balance + amount
 
   -- Check the balance before subtraction and the remaining room before addition
-  pub credit : Dec (limit < balance) → Dec (limit - balance < amount) → ℕ
+  unfoldable pub credit : Dec (limit < balance) → Dec (limit - balance < amount) → ℕ
   credit (yes _) _ = balance
   credit (no _) (yes _) = balance
   credit (no _) (no _) = (balance + amount) % 18446744073709551616

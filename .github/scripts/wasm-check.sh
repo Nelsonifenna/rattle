@@ -29,6 +29,15 @@ cp tools/wasm/tests/counter/main.rt "$work/external project/"
     printf '42 7\n' | cmp - actual
     printf 'fn main() -> u8 { 20 + 22 }\n' > main.rt
     "$work/prefix/wasm/bin/rattle-wasm" build
+    cli="$work/prefix/wasm/bin/rattle-wasm"
+    "$cli" prove
+    "$cli" verify
+    mkdir credit
+    cd credit
+    cp "$root"/tools/wasm/examples/credit/{main.rt,ffi.json} .
+    "$cli" build --library
+    "$cli" prove
+    "$cli" verify
 )
 bash tools/wasm/tests/hosts.sh "$work/prefix/wasm/bin/rattle-wasm"
 export RATTLE_WASM_STAGE="$work/prefix/wasm/stage"
@@ -39,12 +48,11 @@ node --test tools/wasm/tests/{counter/test,profile.test,threads.test,ffi.test,wa
     node_modules/.bin/playwright-core install --with-deps chromium firefox
     node tests/browser.mjs
 )
-(cd antt && cargo build --locked -p antt)
 for project in . shared model core output; do
     (cd "tools/wasm/proofs/$project" && "$root/antt/target/debug/antt" check --no-cache src)
 done
 node tools/wasm/proofs/check.mjs
 node tools/wasm/proofs/check-entry.mjs "$work/external project"
-node --test tools/wasm/tests/entry.test.mjs
+node --test tools/wasm/tests/{entry,proof}.test.mjs
 (cd "$work" && node "$root/tools/wasm/tests/acceptance.mjs")
 (cd "$work" && node --test "$root/tools/wasm/tests/results.test.mjs")

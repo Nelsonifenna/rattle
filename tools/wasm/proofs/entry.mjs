@@ -1,12 +1,14 @@
 import { execFileSync } from 'node:child_process'
-import { readFileSync as read, writeFileSync, mkdtempSync, mkdirSync, rmSync } from 'node:fs'
+import { existsSync, readFileSync as read, writeFileSync, mkdtempSync, mkdirSync, rmSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import assert from 'node:assert/strict'
 import { compile, identity, run, sha } from '../driver.mjs'
 
-const root = import.meta.dirname
-const checker = resolve(root, '../../../antt/target/debug/antt')
+export const root = existsSync(join(import.meta.dirname, '../support'))
+    ? resolve(import.meta.dirname, '../support/tools/wasm/proofs')
+    : import.meta.dirname
+export const checker = resolve(root, '../../../antt/target/debug/antt')
 
 // The binary validator checks section bounds, types and indices first
 export function bodies(bytes) {
@@ -121,12 +123,13 @@ entry = ${term}
 `
 }
 
-export function verifyTerm(text) {
+export function verifyTerm(text, library = false) {
     const dir = mkdtempSync(join(tmpdir(), 'rattle-entry-'))
     try {
         const mounts = JSON.parse(read(join(root, 'output/antt-project.json'))).mounts
         for (const [name, path] of Object.entries(mounts)) mounts[name] = resolve(root, 'output', path)
         mounts.RattleWasmOutput = join(root, 'output')
+        if (library) mounts.wasm = root
         mkdirSync(join(dir, 'src'))
         writeFileSync(
             join(dir, 'antt-project.json'),

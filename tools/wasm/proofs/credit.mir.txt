@@ -1,0 +1,23 @@
+app::credit
+  parameters [Int(U64), Int(U64), Int(U64)]
+  result Int(U64)
+  variables [Int(U64), Int(U64), Bool, Bool, Int(U64), Int(U64), NonNull, NonNull, Usize, Int(U32), Unit, RawPointer, NonNull, NonNull]
+  Call(4, Function(ItemId { hash: 14062715444332499589 }, []), [Copy(0)])
+  Block
+    Block
+      Block
+        Block
+          Assign(5, Binary(Gt, Int(U64), Copy(1), Copy(4)))
+          Cond Copy(5)
+          else
+            Exit(0)
+          Exit(1)
+        Assign(7, Binary(Sub(Strict), Int(U64), Copy(4), Copy(1)))
+        Assign(6, Binary(Gt, Int(U64), Copy(2), Copy(7)))
+        Cond Copy(6)
+        else
+          Exit(1)
+      Assign(8, Operand(Copy(1)))
+      Return(Copy(8))
+  Assign(3, Binary(Add(Strict), Int(U64), Copy(1), Copy(2)))
+  Return(Copy(3))

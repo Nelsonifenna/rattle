@@ -10,13 +10,35 @@ trap 'rm -rf -- "$work"' EXIT
 mkdir -p "$work/stage" "$work/notices"
 cp "$here"/{cli,driver,inspect,host,wasi}.mjs "$here/index.html" "$work/"
 cp -R "$here/bin" "$work/"
+repo=$(realpath "$here/../..")
+mkdir -p "$work/proofs" "$work/support/antt/target/debug"
+cp "$here"/proofs/{certificate,entry,deposit}.mjs "$work/proofs/"
+cp "$repo/antt/target/debug/antt" "$work/support/antt/target/debug/"
+cp "$repo/antt/LICENSE" "$work/notices/AnTT"
+(
+    cd "$repo"
+    cp --parents antt/third_party/*/LICENSE* rattle/third_party/{lean4,minirust,rust}/LICENSE* "$work/notices/"
+    while IFS= read -r -d "" file; do
+        case $(realpath "$file") in
+            "$repo/antt/third_party/"*.antt|"$repo/rattle/third_party/"*.antt) ;;
+            *) exit 1 ;;
+        esac
+        cp -L --parents "$file" "$work/support/"
+    done < <(find antt/lib rattle/logic/semantics -type l -name "*.antt" -print0)
+    find antt/lib rattle/logic/semantics tools/wasm/proofs -type f \
+        \( -name '*.antt' -o -name antt-project.json -o -name contracts.json -o -name credit.mir.txt -o -name LICENSE -o -name NOTICE \) \
+        -exec cp --parents '{}' "$work/support/" \;
+)
+# The source tree mounts AnTT through a symlink. Keep the archive link free.
+sed -i 's@"../../../antt/lib@"../../../../antt/lib@g' "$work"/support/rattle/logic/semantics/*/antt-project.json
 cp "$here"/vendor/{LICENSE,NOTICE} "$work/notices/"
 cp -R "$stage/notices" "$work/notices/rattle"
 cp "$stage/REVISION" "$work/"
+node --version > "$work/NODE_VERSION"
 (cd "$stage" && sha256sum --check --quiet SHA256SUMS)
 cp "$stage"/{compiler,generator,REVISION,SHA256SUMS,host.mjs} "$stage"/{core,os,access,global,alloc,heap,std}.{rtm,interface,codegen-interface,object} "$work/stage/"
 cmp "$work/host.mjs" "$work/stage/host.mjs"
 cd "$out"
 asset=rattle-wasm-linux-x86_64.tar.gz
-tar --sort=name --mtime=@0 --owner=0 --group=0 -czf "$asset" -C "$work" REVISION bin stage notices cli.mjs driver.mjs inspect.mjs host.mjs wasi.mjs index.html
+tar --sort=name --mtime=@0 --owner=0 --group=0 -czf "$asset" -C "$work" REVISION NODE_VERSION bin stage notices proofs support cli.mjs driver.mjs inspect.mjs host.mjs wasi.mjs index.html
 sha256sum "$asset" > SHA256SUMS.wasm

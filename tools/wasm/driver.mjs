@@ -80,7 +80,7 @@ export function compile(source, name, dir, file = 'main.rt', show = false, expor
     const mir = [...libs.map((n) => path(n + '.rtm')), name + '.rtm']
     const result = invoke(dir, path('generator'), [
         ...exports.flatMap(({ name }) => ['--export', name]),
-        ...(show ? ['--show', name + '::main'] : []),
+        ...(show ? ['--show', name + '::' + (show === true ? 'main' : show)] : []),
         '--crate-name',
         name,
         '--stack-size',

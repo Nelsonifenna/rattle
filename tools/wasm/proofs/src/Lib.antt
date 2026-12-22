@@ -1,3 +1,4 @@
+pub mod Deposit
 pub mod Credit
 from Prim.Native.Nat use ℕ, ◌%◌, ◌<◌
 from native.Nat use mod-eq_of_lt, mod-lt, zero-lt-suc

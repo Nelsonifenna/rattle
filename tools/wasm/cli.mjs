@@ -1,3 +1,4 @@
+import { certify } from './proofs/certificate.mjs'
 import { mkdirSync, readFileSync, rmSync, lstatSync, existsSync } from 'node:fs'
 import { build, run } from './driver.mjs'
 
@@ -8,29 +9,43 @@ try {
         process.argv.length > 4 ||
         (process.argv[3] && !['--threads', '--wasi', '--ffi', '--library'].includes(process.argv[3])) ||
         (command === 'run' && profile === 'library') ||
-        !['build', 'run'].includes(command)
+        (['prove', 'verify'].includes(command)
+            ? process.argv.length !== 3
+            : !['build', 'run'].includes(command))
     )
         throw Error(
-            'Usage: rattle-wasm build [--threads | --wasi | --ffi | --library] | run [--threads | --ffi]'
+            'Usage: rattle-wasm build [--threads | --wasi | --ffi | --library] | run [--threads | --ffi] | prove | verify'
         )
     const out = '.rattle-wasm'
     if (!existsSync(out)) mkdirSync(out)
     if (!lstatSync(out).isDirectory()) throw Error('Expected a local output directory')
-    for (const file of [
-        'run.json',
-        'stdout',
-        ...(command === 'build'
-            ? ['index.html', 'program.wasi.wasm', 'build.json', 'program.wasm', 'program.rtm', 'host.mjs']
-            : [])
-    ])
-        rmSync(out + '/' + file, { force: true })
-    const source = readFileSync('main.rt')
-    if (command === 'build') console.log(JSON.stringify(build(source, out, profile)))
-    else {
-        const result = await run(source, out, profile)
-        process.stdout.write(result.stdout)
-        console.error(result.reason)
-        process.exitCode = result.code
+    if (command === 'prove' || command === 'verify') {
+        console.log(JSON.stringify(await certify(process.cwd(), command === 'verify')))
+    } else {
+        for (const file of [
+            'run.json',
+            'stdout',
+            ...(command === 'build'
+                ? [
+                      'certificate.json',
+                      'index.html',
+                      'program.wasi.wasm',
+                      'build.json',
+                      'program.wasm',
+                      'program.rtm',
+                      'host.mjs'
+                  ]
+                : [])
+        ])
+            rmSync(out + '/' + file, { force: true })
+        const source = readFileSync('main.rt')
+        if (command === 'build') console.log(JSON.stringify(build(source, out, profile)))
+        else {
+            const result = await run(source, out, profile)
+            process.stdout.write(result.stdout)
+            console.error(result.reason)
+            process.exitCode = result.code
+        }
     }
 } catch (error) {
     console.error(error.message.slice(0, 600))

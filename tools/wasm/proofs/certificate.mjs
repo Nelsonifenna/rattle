@@ -1,0 +1,80 @@
+import assert from 'node:assert/strict'
+import { mkdtempSync, mkdirSync, readFileSync as read, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { build, compile, sha } from '../driver.mjs'
+import { checkEntry, checker, root, verifyTerm } from './entry.mjs'
+import { depositTerm } from './deposit.mjs'
+
+function inputs() {
+    const files = {}
+    for (const tree of ['antt/lib', 'rattle/logic/semantics', 'tools/wasm/proofs']) {
+        const base = resolve(root, '../../..', tree)
+        for (const file of readdirSync(base, { recursive: true }).sort())
+            if (file.endsWith('.antt') || file.endsWith('antt-project.json'))
+                files[tree + '/' + file] = sha(read(join(base, file)))
+    }
+    for (const file of ['entry.mjs', 'deposit.mjs', 'certificate.mjs'])
+        files[file] = sha(read(join(import.meta.dirname, file)))
+    return sha(JSON.stringify(files))
+}
+
+export async function certify(project, verify) {
+    const bundle = join(project, '.rattle-wasm')
+    const file = join(bundle, 'certificate.json')
+    if (!verify) rmSync(file, { force: true })
+    const saved = verify ? read(file, 'utf8') : null
+    const source = read(join(project, 'main.rt'))
+    const report = read(join(bundle, 'build.json'))
+    const { profile } = JSON.parse(report)
+    assert.ok(['node', 'library'].includes(profile), 'No translation theorem for this profile')
+    const scope = profile === 'node' ? 'u8-entry' : 'credit'
+    const contract = JSON.parse(read(join(root, 'contracts.json')))[scope]
+    const scratch = mkdtempSync(join(tmpdir(), 'rattle-proof-'))
+    try {
+        const out = join(scratch, '.rattle-wasm')
+        mkdirSync(out)
+        if (scope === 'credit') {
+            assert.equal(sha(source), contract.source, 'Expected the credit example')
+            const abi = read(join(project, 'ffi.json'))
+            assert.equal(sha(abi), contract.declarations, 'Changed credit ABI')
+            writeFileSync(join(scratch, 'ffi.json'), abi)
+        }
+        const rebuilt = build(source, out, profile)
+        for (const name of ['program.rtm', 'program.wasm', 'build.json', 'host.mjs'])
+            assert.ok(read(join(out, name)).equals(read(join(bundle, name))), 'Changed ' + name)
+        let evidence
+        if (scope === 'credit') {
+            const replay = compile(source, 'app', scratch, 'main.rt', 'credit', rebuilt.exports)
+            const listing = read(join(root, 'credit.mir.txt'), 'utf8').trimEnd()
+            assert.equal(replay.listing, listing, 'Unexpected credit MIR')
+            assert.equal(replay.mir, rebuilt.mir)
+            assert.equal(sha(replay.bytes), rebuilt.module)
+            const term = depositTerm(replay.bytes)
+            verifyTerm(term, true)
+            evidence = { listing: sha(listing), obligation: sha(term) }
+        } else {
+            assert.ok(
+                read(join(out, 'index.html')).equals(read(join(bundle, 'index.html'))),
+                'Changed browser runner'
+            )
+            writeFileSync(join(scratch, 'main.rt'), source)
+            evidence = await checkEntry(scratch)
+        }
+        const result = {
+            ...evidence,
+            scope,
+            contract,
+            inputs: inputs(),
+            checker: sha(read(checker)),
+            report: sha(report),
+            build: rebuilt
+        }
+        const encoded = JSON.stringify(result, null, 2) + '\n'
+        if (verify) assert.ok(saved === encoded, 'Certificate differs from fresh evidence')
+        else writeFileSync(file, encoded, { flag: 'wx' })
+        return { scope, module: rebuilt.module, proof: rebuilt.proof, assumptions: contract.assumptions }
+    } finally {
+        rmSync(scratch, { recursive: true, force: true })
+    }
+}

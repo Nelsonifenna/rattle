@@ -1,0 +1,71 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import {
+    copyFileSync,
+    mkdirSync,
+    mkdtempSync,
+    readFileSync as read,
+    rmSync,
+    writeFileSync as write
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { build, sha } from '../driver.mjs'
+import { certify } from '../proofs/certificate.mjs'
+import { depositTerm } from '../proofs/deposit.mjs'
+import { verifyTerm } from '../proofs/entry.mjs'
+
+test('Replay credit from source and reject independent changes', async (t) => {
+    const project = mkdtempSync(join(tmpdir(), 'credit test '))
+    t.after(() => rmSync(project, { recursive: true, force: true }))
+    const bundle = join(project, '.rattle-wasm')
+    mkdirSync(bundle)
+    for (const name of ['main.rt', 'ffi.json'])
+        copyFileSync(new URL('../examples/credit/' + name, import.meta.url), join(project, name))
+    const report = build(read(join(project, 'main.rt')), bundle, 'library')
+    await assert.rejects(certify(project, true), /ENOENT.*certificate.json/)
+    const result = await certify(project, false)
+    assert.equal(result.scope, 'credit')
+    assert.equal(result.proof, 'unchecked')
+    assert.deepEqual(await certify(project, true), result)
+    const certificate = join(bundle, 'certificate.json')
+    const original = read(certificate)
+    const changed = JSON.parse(original)
+    changed.contract.assumptions = []
+    write(certificate, JSON.stringify(changed, null, 2) + '\n')
+    await assert.rejects(certify(project, true), /Certificate differs/)
+    write(certificate, original)
+    const abi = join(project, 'ffi.json')
+    const declarations = read(abi)
+    write(abi, '{}')
+    await assert.rejects(certify(project, true), /Changed credit ABI/)
+    write(abi, declarations)
+    const module = join(bundle, 'program.wasm')
+    const bytes = read(module)
+    assert.equal(bytes[0x4a3], 0x7c)
+    bytes[0x4a3] = 0x7d
+    assert.ok(WebAssembly.validate(bytes))
+    write(module, bytes)
+    write(join(bundle, 'build.json'), JSON.stringify({ ...report, module: sha(bytes) }, null, 2) + '\n')
+    await assert.rejects(certify(project, true), /Changed program.wasm/)
+    const term = depositTerm(bytes)
+    assert.throws(() => verifyTerm(term, true), /TypeMismatch|type mismatch|expected/i)
+    await assert.rejects(certify(project, false), /Changed program.wasm/)
+    await assert.rejects(certify(project, true), /ENOENT.*certificate.json/)
+})
+
+test('Reject holes and unsupported source programs', async (t) => {
+    assert.throws(
+        () => verifyTerm('pub incomplete : Type 1\nincomplete = ?\n'),
+        /hole|goal|unsolved|refused/i
+    )
+    const project = mkdtempSync(join(tmpdir(), 'unproved test '))
+    t.after(() => rmSync(project, { recursive: true, force: true }))
+    const bundle = join(project, '.rattle-wasm')
+    mkdirSync(bundle)
+    const source = read(new URL('./counter/main.rt', import.meta.url))
+    write(join(project, 'main.rt'), source)
+    build(source, bundle)
+    await assert.rejects(certify(project, false), /Expected a u8 literal/)
+    await assert.rejects(certify(project, true), /ENOENT.*certificate.json/)
+})

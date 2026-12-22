@@ -35,6 +35,7 @@ jobs:
           work="$RUNNER_TEMP/wasm"
           mkdir -p "$work/prefix/wasm"
           bash tools/wasm/prepare.sh "$RUNNER_TEMP/reference/share/rattle/1.0.0-alpha.2/source" "$work/stage"
+          (cd antt && cargo build --locked -p antt)
           bash tools/wasm/package.sh "$work/stage" "$work"
           tar -xzf "$work/rattle-wasm-linux-x86_64.tar.gz" -C "$work/prefix/wasm"
           bash .github/scripts/wasm-check.sh "$work"

@@ -2,7 +2,10 @@
 # Exercise the candidate launcher and roll back through the signed installer
 set -euo pipefail
 root=$(cd "$(dirname "$0")/../../.." && pwd)
+# shellcheck source=docs/install
 source "$root/docs/install"
+rollback_token=${GH_TOKEN:-}
+unset GH_TOKEN GITHUB_TOKEN
 artifacts=$(realpath "$1")
 revision=$2
 verify_wasm "$artifacts" "$revision"
@@ -20,7 +23,7 @@ unset RATTLE_WASM_STAGE
 "$prefix/bin/rattle-wasm" build > build.json
 "$prefix/bin/rattle-wasm" run > actual
 cmp actual "$root/tools/wasm/tests/counter/expected.txt"
-bash "$root/docs/install" --prefix "$prefix" --tag 1.0.0-alpha.2
+GH_TOKEN="$rollback_token" bash "$root/docs/install" --prefix "$prefix" --tag 1.0.0-alpha.2
 test "$(readlink "$base/current")" = 1.0.0-alpha.2
 test ! -L "$prefix/bin/rattle-wasm"
 test -x "$prefix/bin/rattle"

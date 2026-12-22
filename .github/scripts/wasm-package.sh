@@ -2,6 +2,8 @@
 # Run the archived driver in a project outside the checkout
 set -euo pipefail
 source docs/install
+rollback_token=${GH_TOKEN:-}
+unset GH_TOKEN GITHUB_TOKEN
 root=$PWD
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
@@ -10,6 +12,7 @@ verify_archive incoming "$GITHUB_SHA" "$compiler" SHA256SUMS REVISION
 mkdir -p rattle/build "$work/prefix/wasm"
 tar -xzf "incoming/$compiler" -C rattle/build
 bash tools/wasm/prepare.sh "$root" "$work/stage"
+(cd antt && cargo build --locked -p antt)
 bash tools/wasm/package.sh "$work/stage" candidate
 verify_archive candidate "$GITHUB_SHA" "$wasm" "$wasm_sums" REVISION
 tar -xzf "candidate/$wasm" -C "$work/prefix/wasm"
@@ -21,4 +24,4 @@ jq --arg w "$(cut -d' ' -f1 candidate/SHA256SUMS.wasm)" \
 cp incoming/{SHA256SUMS,rattle-linux-x86_64.tar.gz} "$work/"
 cp candidate/* "$work/"
 verify_wasm "$work" "$GITHUB_SHA"
-bash tools/wasm/tests/rollback.sh "$work" "$GITHUB_SHA"
+GH_TOKEN="$rollback_token" bash tools/wasm/tests/rollback.sh "$work" "$GITHUB_SHA"
