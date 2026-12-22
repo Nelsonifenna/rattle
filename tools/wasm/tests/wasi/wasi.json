@@ -1,7 +1,12 @@
 [
     "args_sizes_get",
     "environ_sizes_get",
+    "clock_res_get",
     "clock_time_get",
+    "fd_tell",
+    "fd_seek",
+    "fd_fdstat_get",
+    "fd_filestat_get",
     "random_get",
     "fd_prestat_get",
     "path_open",

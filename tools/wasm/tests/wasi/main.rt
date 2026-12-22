@@ -1,6 +1,11 @@
 unsafe extern "C" {
     safe fn wasi_args_sizes_get(count: u32, bytes: u32) -> u32;
     safe fn wasi_environ_sizes_get(count: u32, bytes: u32) -> u32;
+    safe fn wasi_clock_res_get(id: u32, resolution: u32) -> u32;
+    safe fn wasi_fd_tell(fd: u32, offset: u32) -> u32;
+    safe fn wasi_fd_seek(fd: u32, offset: u64, whence: u32, result: u32) -> u32;
+    safe fn wasi_fd_fdstat_get(fd: u32, status: u32) -> u32;
+    safe fn wasi_fd_filestat_get(fd: u32, status: u32) -> u32;
     safe fn wasi_clock_time_get(id: u32, precision: u64, time: u32) -> u32;
     safe fn wasi_random_get(buf: u32, size: u32) -> u32;
     safe fn wasi_path_open(dir: u32, flags: u32, path: u32, len: u32, open: u32,
@@ -21,6 +26,8 @@ fn main() {
     println!("args {}", count);
     assert_eq!(wasi_environ_sizes_get(n, len), 0);
     println!("environment {}", count);
+    assert_eq!(wasi_clock_res_get(0, buf), 0);
+    assert!(stamp > 0);
     assert_eq!(wasi_clock_time_get(0, 1, buf), 0);
     assert!(stamp > 0);
     assert_eq!(wasi_random_get(buf, 8), 0);
@@ -28,16 +35,26 @@ fn main() {
     println!("preopen {}", allowed);
     let path = b"note.txt";
     let name = u32::try_from(path.as_ptr() as usize).unwrap();
-    let error = wasi_path_open(3, 0, name, 8, 0, 2, 0, 0, n);
+    // Request read, seek, tell and file metadata
+    let rights = 2u64 | 4 | 32 | (1 << 21);
+    let error = wasi_path_open(3, 0, name, 8, 0, rights, 0, 0, n);
     if !allowed {
         assert_ne!(error, 0);
         return;
     }
     assert_eq!(error, 0);
     let fd = count;
+    let mut status = [0u64; 8];
+    let stat = u32::try_from(status.as_mut_ptr() as usize).unwrap();
+    assert_eq!(wasi_fd_fdstat_get(fd, stat), 0);
+    assert_eq!(wasi_fd_filestat_get(fd, stat), 0);
+    assert_eq!(wasi_fd_seek(fd, 0, 0, buf), 0);
+    assert_eq!(stamp, 0);
     let buffers = [buf, 8u32];
     let vec = u32::try_from(buffers.as_ptr() as usize).unwrap();
     assert_eq!(wasi_fd_read(fd, vec, 1, len), 0);
+    assert_eq!(wasi_fd_tell(fd, buf), 0);
+    assert_eq!(stamp, bytes as u64);
     assert_eq!(wasi_fd_close(fd), 0);
     println!("read {} bytes", bytes);
 }
