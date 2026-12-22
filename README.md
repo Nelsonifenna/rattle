@@ -68,40 +68,29 @@ The compiler itself is [bootstrapped directly from AnTT](rattle/README.md#bootst
 
 ## Install the compiler
 
-Use x86-64 Linux with AVX2, GCC, [GitHub CLI](https://cli.github.com/) and [Bazelisk](https://bazel.build/install/bazelisk) installed as `bazel`
+On Linux x86-64 with AVX2, sign in with [GitHub CLI](https://cli.github.com/) and run
 
-From a clean checkout of this fork, install the sources and compiler from the [latest release](https://github.com/ever-guild/rattle/releases/latest)
-
-```sh
-(
-set -e
-tag=$(gh api repos/ever-guild/rattle/releases/latest --jq .tag_name)
-git fetch origin "refs/tags/$tag:refs/tags/$tag"
-git switch --detach "$tag"
-mkdir -p rattle/build
-cd rattle/build
-gh release download "$tag" -R ever-guild/rattle -p rattle-linux-x86_64.tar.gz -p SHA256SUMS
-sha256sum --check SHA256SUMS
-if [ "$tag" != 1.0.0-alpha.0 ]; then
-  for file in rattle-linux-x86_64.tar.gz SHA256SUMS; do
-    gh attestation verify "$file" -R ever-guild/rattle \
-      --signer-workflow ever-guild/rattle/.github/workflows/release.yml \
-      --source-digest "$(git rev-parse HEAD)" --source-ref refs/heads/main
-  done
-fi
-tar -xzf rattle-linux-x86_64.tar.gz
-test "$(cat REVISION)" = "$(git rev-parse HEAD)"
-cd ..
-echo hello | bazel run //tests/programs/cat
-)
+```bash
+curl -fsSL https://ever-guild.github.io/rattle/install | bash
 ```
+
+The [installer](docs/install) checks the release and puts the binaries in `~/.local/bin`
+
+[Latest](https://github.com/ever-guild/rattle/releases/latest) may be experimental
+
+Use [an exact tag](docs/index.md#install-the-release) to keep a project on a stable release
+
+See the [project setup](docs/index.md) for prerequisites and the first build
 
 ## Getting Started
 
 - [Install the compiler](#install-the-compiler) or [build from source](rattle/README.md#building-from-source), then read [the guide](rattle/docs/GUIDE.md)
 - To learn AnTT, read [the primer](antt/docs/primer.md).
 - [Start with an agent](#start-with-an-agent) or use the [Rattle](skills/rattle/SKILL.md) and [AnTT](skills/antt/SKILL.md) skills directly
+- [Check a Tolk contract](docs/index.md#check-a-tolk-contract) and [reconcile EVAA positions](tools/tolk/README.md#check-evaa-positions) with the [rattle-tolk skill](skills/rattle-tolk/SKILL.md)
 - To run binaries on the x86 processor model, follow [its build instructions](x86-model/README.md#building) and look at [the demo applications](x86-model/x86-examples/README.md).
+
+The [EVAA research port](tools/tolk/research/evaa/) retains its [Business Source License 1.1](tools/tolk/research/evaa/LICENSE.md)
 
 ## Security considerations
 

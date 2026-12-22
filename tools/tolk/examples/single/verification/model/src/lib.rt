@@ -1,0 +1,9 @@
+#[total]
+pub fn counter(owner_matches: bool, last: u64, n: u32, q: u64, delta: u32) -> (u16, u64, u32)
+    ensures { result ≡ specs.counter owner_matches last n q delta }
+{
+    if !owner_matches { (401, last, n) }
+    else if q <= last { (402, last, n) }
+    else if delta == 0 || delta > 4294967295 - n { (403, last, n) }
+    else { (0, q, n + delta) }
+}

@@ -1,0 +1,8 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+use Rattle.guard.crate.needs as needs
+from std.Logic use inl, inr
+
+pub fresh {𝓁} : needs.fresh-needs {𝓁}
+fresh = record { returns = λ known. elim known.if-last-q.branch [ inl way ↦ grind_qf | inr way ↦ grind_qf ] }

@@ -1,0 +1,62 @@
+name: Tolk verification
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  attestations: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24
+      - run: .github/scripts/tolk-tools.sh
+      - name: Check contracts and codecs
+        working-directory: tools/tolk
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm run typecheck
+          bash tests/compat/installer.sh
+          bash tests/compat/compiler.sh
+          npm test
+      - run: .github/scripts/runner.sh
+      - name: Prepare the pinned compiler and compare its inputs
+        id: compiler
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/tolk-compiler.sh
+      - name: Build the changed toolchain and verify the installed pair
+        if: steps.compiler.outputs.matching == 'false'
+        run: |
+          rattle/bootstrap/notices.sh
+          rattle/bootstrap.sh "$RATTLE_SOURCE/rattle/build/rattle"
+          .github/scripts/package.sh
+          mkdir incoming
+          cp rattle/build/{rattle-linux-x86_64.tar.gz,SHA256SUMS} incoming/
+          python3 .github/scripts/verify_build.py
+          .github/scripts/tolk-package.sh
+      - name: Check the models, actual deliveries and negative controls
+        if: steps.compiler.outputs.matching == 'true'
+        working-directory: tools/tolk
+        run: npm run acceptance
+      - name: Check the public accounting models and replay the controls
+        if: steps.compiler.outputs.matching == 'true'
+        working-directory: tools/tolk
+        run: node tests/compat/settlement.ts
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: tolk-verification
+          path: |
+            tools/tolk/verification-summary.json
+            tools/tolk/accounting-summary.json

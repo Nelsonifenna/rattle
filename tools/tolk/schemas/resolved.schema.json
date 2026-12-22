@@ -1,0 +1,149 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ever-guild.github.io/rattle-tolk/schemas/resolved.schema.json",
+  "title": "Resolved Rattle Tolk contract schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "contracts",
+    "profile",
+    "schema"
+  ],
+  "properties": {
+    "contracts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "storage",
+          "inputs",
+          "outputs",
+          "getters",
+          "errors"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "storage": {
+            "$ref": "#/$defs/storage"
+          },
+          "inputs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/message"
+            }
+          },
+          "outputs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/message"
+            }
+          },
+          "getters": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "prefixItems": [
+                {
+                  "type": "string",
+                  "minLength": 1
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "enum": [
+                    "int",
+                    "bool"
+                  ]
+                }
+              ],
+              "items": false,
+              "minItems": 3
+            }
+          },
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 256,
+              "maximum": 65535
+            }
+          }
+        }
+      }
+    },
+    "profile": {
+      "const": "ton-internal-v1"
+    },
+    "schema": {
+      "const": 1
+    }
+  },
+  "$defs": {
+    "field": {
+      "type": "array",
+      "prefixItems": [
+        {
+          "type": "string",
+          "minLength": 1
+        },
+        {
+          "enum": [
+            "uint8",
+            "uint16",
+            "uint32",
+            "uint64",
+            "address",
+            "bool"
+          ]
+        }
+      ],
+      "items": false,
+      "minItems": 2
+    },
+    "storage": {
+      "type": "array",
+      "prefixItems": [
+        {
+          "type": "string",
+          "minLength": 1
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/field"
+          }
+        }
+      ],
+      "items": false,
+      "minItems": 2
+    },
+    "message": {
+      "type": "array",
+      "prefixItems": [
+        {
+          "type": "string",
+          "minLength": 1
+        },
+        {
+          "type": "string",
+          "pattern": "^[0-9a-fA-F]+$"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/field"
+          }
+        }
+      ],
+      "minItems": 3,
+      "maxItems": 3,
+      "items": false
+    }
+  }
+}

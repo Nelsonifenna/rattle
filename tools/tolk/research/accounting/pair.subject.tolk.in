@@ -1,0 +1,32 @@
+import "@acton/emulation/network"
+import "@acton/emulation/testing"
+import "@acton/testing/expect"
+import "@contracts/types"
+import "@wrappers/Desk.gen"
+import "@wrappers/Totals.gen"
+
+get fun `test rejection priority for pair`() {
+    testing.setNow(1750000000);
+    testing.setRandomSeed(42);
+    val issuer = testing.treasury("issuer").address;
+    val desk = Desk.fromStorage({
+        issuer, peer: issuer, bound: false, aP: 0, aN: 0, bP: 0, bN: 0,
+        last: 0, busy: false, failed: false, slot: 0, oldP: 0, oldN: 0
+    });
+    val totals = Totals.fromStorage({ owner: desk.address, P: 0, N: 0, last: 0 });
+    expect(desk.deploy(issuer, { value: grams("1") })).toHaveSuccessfulDeploy({ to: desk.address });
+    expect(totals.deploy(issuer, { value: grams("1") })).toHaveSuccessfulDeploy({ to: totals.address });
+    val other = testing.treasury("other").address;
+    expect(desk.sendShift(issuer, 1, 0, true, 1)).toHaveFailedTx({ to: desk.address, exitCode: 404 });
+    expect(desk.sendBind(issuer, issuer)).toHaveFailedTx({ to: desk.address, exitCode: 403 });
+    desk.sendBind(issuer, totals.address);
+    expect(desk.sendBind(issuer, totals.address)).toHaveFailedTx({ to: desk.address, exitCode: 404 });
+    expect(desk.sendShift(other, 0, 2, true, 0)).toHaveFailedTx({ to: desk.address, exitCode: 401 });
+    expect(desk.sendShift(issuer, 0, 2, true, 0)).toHaveFailedTx({ to: desk.address, exitCode: 402 });
+    expect(desk.sendShift(issuer, 1, 2, true, 1)).toHaveFailedTx({ to: desk.address, exitCode: 403 });
+    expect(desk.sendShift(issuer, 1, 0, true, 0)).toHaveFailedTx({ to: desk.address, exitCode: 403 });
+    expect(desk.sendAny(other, beginCell().endCell())).toHaveFailedTx({ to: desk.address, exitCode: 400 });
+    expect(desk.sendAny(other, beginCell().storeUint(0, 1).endCell())).toHaveFailedTx({ to: desk.address, exitCode: 400 });
+    expect(totals.sendAny(other, beginCell().endCell())).toHaveFailedTx({ to: totals.address, exitCode: 400 });
+    expect(totals.sendAny(other, beginCell().storeUint(0, 1).endCell())).toHaveFailedTx({ to: totals.address, exitCode: 400 });
+}

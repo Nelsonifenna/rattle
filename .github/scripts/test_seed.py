@@ -33,6 +33,8 @@ class SeedTest(unittest.TestCase):
                 git("add", "README.md")
                 git("commit", "-qm", "docs")
                 self.assertEqual(plan(tag), (head, "reuse"))
+                git("tag", "1.0.0-beta.0", head)
+                self.assertEqual(plan("1.0.0-beta.0"), (head, "reuse"))
                 for tree in ["antt", "rattle", "x86-model"]:
                     Path(tree).mkdir()
                     (Path(tree) / "source").touch()

@@ -12,7 +12,7 @@ from verify_build import ARCHIVE, verify
 
 
 def plan(tag):
-    if tag == "1.0.0-alpha.0" or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-alpha\.[0-9]+)?", tag):
+    if tag == "1.0.0-alpha.0" or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-(?:alpha|beta)\.[0-9]+)?", tag):
         return None
     ref = f"refs/tags/{tag}^{{commit}}"
     sha = subprocess.check_output(["git", "rev-parse", "--verify", ref], text=True).strip()

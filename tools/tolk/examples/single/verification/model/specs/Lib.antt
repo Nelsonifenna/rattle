@@ -1,0 +1,71 @@
+from std.Path use refl
+from native.Bool use leb-eq-false_iff, eqb-eq-true_iff, eqb-eq-false_iff
+from Prim.Native.Nat use ◌<◌
+from std.Logic use ◌≢◌
+from Prim.Native.Nat use ℕ
+from native.Bool use leb, ltb, eqb
+from std.Bool use Bool, cond, true, false
+from RattleGenerated.Prelude use ◌+◌, ◌-◌, ◌≤◌, ◌≡◌
+
+abbrev pub counter : Bool → ℕ → ℕ → ℕ → ℕ → ℕ × ℕ × ℕ
+counter owner last n q delta =
+  cond owner
+    (cond (leb q last) (402, last, n)
+      (cond (eqb delta 0) (403, last, n)
+        (cond (leb 4294967296 (n + delta)) (403, last, n)
+          (0, q, n + delta))))
+    (401, last, n)
+
+-- Count an arbitrary request ID at one address
+pub data History (initial target : ℕ) : ℕ → ℕ → ℕ → ℕ → Type 0 where
+  start : (last : ℕ) → History initial target last initial 0 0
+  idle : {last n sum hits : ℕ} → History initial target last n sum hits
+      → History initial target last n sum hits
+  other : {last n sum hits : ℕ} (q d : ℕ) → History initial target last n sum hits
+      → last < q → q ≢ target → History initial target q (n + d) (sum + d) hits
+  same : {last n sum hits : ℕ} (q d : ℕ) → History initial target last n sum hits
+      → last < q → q ≡ target → History initial target q (n + d) (sum + d) (hits + 1)
+
+pub sequence : {initial target last n sum hits : ℕ} → History initial target last n sum hits
+    → (n ≡ initial + sum) × (hits ≤ 1) × (0 < hits → target ≤ last)
+sequence (start last) = (omega, omega, λ h. omega h)
+sequence (idle h) = sequence h
+sequence (other q d h fresh different) =
+    let prev = sequence h in
+    (omega prev.0, prev.1, λ hit. omega (prev.2 hit, fresh))
+sequence (same q d h fresh equal) =
+    let prev = sequence h in
+    (omega prev.0, grind (prev.2, fresh, equal), λ hit. omega equal)
+
+abbrev pub count : ℕ → ℕ → ℕ → ℕ
+count target q hits = cond (eqb q target) (hits + 1) hits
+
+pub accept : (initial target last n sum hits q d : ℕ)
+    → History initial target last n sum hits → last < q
+    → History initial target q (n + d) (sum + d) (count target q hits)
+accept initial target last n sum hits q d h fresh = go (eqb q target) refl
+  where
+    go : (b : Bool) → eqb q target ≡ b → History initial target q (n + d) (sum + d) (cond b (hits + 1) hits)
+    go true e = same q d h fresh ((eqb-eq-true_iff q target).0 e)
+    go false e = other q d h fresh ((eqb-eq-false_iff q target).0 e)
+
+abbrev pub after : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ × ℕ × ℕ → Type 0
+after initial target sum hits q d result =
+    History initial target result.1 result.2
+        (cond (eqb result.0 0) (sum + d) sum)
+        (cond (eqb result.0 0) (count target q hits) hits)
+
+-- Every result of the transition extends the history, including each rejection
+pub counter-step : (initial target last n sum hits q d : ℕ) (owner : Bool)
+    → History initial target last n sum hits
+    → after initial target sum hits q d (counter owner last n q d)
+counter-step initial target last n sum hits q d false h = idle h
+counter-step initial target last n sum hits q d true h = go (leb q last) refl (eqb d 0) (leb 4294967296 (n + d))
+  where
+    go : (stale : Bool) → leb q last ≡ stale → (empty overflow : Bool)
+        → after initial target sum hits q d
+            (cond stale (402, last, n) (cond empty (403, last, n) (cond overflow (403, last, n) (0, q, n + d))))
+    go true _ _ _ = idle h
+    go false _ true _ = idle h
+    go false _ false true = idle h
+    go false e false false = accept initial target last n sum hits q d h ((leb-eq-false_iff q last).0 e)

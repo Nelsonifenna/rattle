@@ -1,0 +1,24 @@
+[package]
+name = "evaa"
+description = "EVAA v8 migration for local compatibility checks"
+license = "BUSL-1.1"
+version = "0.1.0"
+[toolchain]
+acton = "1.2.1"
+[contracts.Master]
+src = "contracts/master.tolk"
+depends = []
+[contracts.User]
+src = "contracts/user.tolk"
+depends = []
+[contracts.Blank]
+src = "contracts/blank.tolk"
+depends = []
+[contracts.Reconciliation]
+src = "contracts/Reconciliation.tolk"
+depends = []
+[import-mappings]
+stdlib = ".acton/tolk-stdlib"
+acton = ".acton"
+contracts = "contracts"
+wrappers = "wrappers"

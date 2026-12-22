@@ -1,0 +1,6 @@
+#[total]
+pub fn fresh(last: u64, q: u64) -> u8
+    ensures { result ≡ specs.fresh last q }
+{
+    if last < q { 1 } else { 0 }
+}

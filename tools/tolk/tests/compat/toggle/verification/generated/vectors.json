@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "digest": "767db4979ff27305dae753d118831bf63b6fce3797d2fe68eef5fb30294d54ac",
+  "messages": [
+    {
+      "contract": "Toggle",
+      "type": "Flip",
+      "values": {
+        "number": "1"
+      },
+      "bits": 48,
+      "bodyBoc64": "te6cckEBAQEACAAADEZMSVAAAcEuy10="
+    }
+  ]
+}

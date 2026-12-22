@@ -1,0 +1,6 @@
+#[total]
+pub fn flip(enabled: bool, number: u16) -> (bool, u16)
+    ensures { result ≡ specs.flip enabled number }
+{
+    (!enabled, number)
+}

@@ -1,0 +1,7 @@
+from Prim.Native.Nat use ℕ
+from native.Bool use eqb
+from std.Bool use Bool, cond, false
+
+abbrev pub consistent : ℕ → ℕ → ℕ → ℕ → Bool
+consistent supplied borrowed poolSupply poolBorrow =
+  cond (eqb supplied poolSupply) (eqb borrowed poolBorrow) false

@@ -1,0 +1,68 @@
+// Generated from the resolved ABI
+pub const SCHEMA_HASH: [u8; 32] = [234, 122, 242, 171, 17, 59, 217, 209, 191, 180, 31, 143, 228, 49, 183, 151, 129, 127, 232, 239, 45, 50, 112, 150, 45, 174, 83, 50, 245, 222, 157, 4];
+
+pub struct DeskStorage {
+    pub field_issuer: [u8; 32],
+    pub field_peer: [u8; 32],
+    pub field_bound: bool,
+    pub field_aP: u8,
+    pub field_aN: u8,
+    pub field_bP: u8,
+    pub field_bN: u8,
+    pub field_last: u64,
+    pub field_busy: bool,
+    pub field_failed: bool,
+    pub field_slot: u8,
+    pub field_oldP: u8,
+    pub field_oldN: u8,
+}
+
+pub struct DeskInAck {
+    pub field_q: u64,
+}
+pub const OP_DeskInAck: u32 = 0x41434b31;
+
+pub struct DeskInBind {
+    pub field_peer: [u8; 32],
+}
+pub const OP_DeskInBind: u32 = 0x42494e44;
+
+pub struct DeskInShift {
+    pub field_q: u64,
+    pub field_slot: u8,
+    pub field_up: bool,
+    pub field_d: u8,
+}
+pub const OP_DeskInShift: u32 = 0x53484654;
+
+pub struct DeskOutRecord {
+    pub field_q: u64,
+    pub field_slot: u8,
+    pub field_oldP: u8,
+    pub field_oldN: u8,
+    pub field_newP: u8,
+    pub field_newN: u8,
+}
+pub const OP_DeskOutRecord: u32 = 0x52454344;
+
+pub struct TotalsStorage {
+    pub field_owner: [u8; 32],
+    pub field_P: u8,
+    pub field_N: u8,
+    pub field_last: u64,
+}
+
+pub struct TotalsInRecord {
+    pub field_q: u64,
+    pub field_slot: u8,
+    pub field_oldP: u8,
+    pub field_oldN: u8,
+    pub field_newP: u8,
+    pub field_newN: u8,
+}
+pub const OP_TotalsInRecord: u32 = 0x52454344;
+
+pub struct TotalsOutAck {
+    pub field_q: u64,
+}
+pub const OP_TotalsOutAck: u32 = 0x41434b31;

@@ -1,0 +1,1 @@
+{"contracts":[{"errors":[400,401,402,403],"getters":[["current",130480,"int"]],"inputs":[["Add","41444431",[["q","uint64"],["delta","uint32"]]]],"name":"Counter","outputs":[],"storage":["CountState",[["owner","address"],["last","uint64"],["n","uint32"]]]}],"profile":"ton-internal-v1","schema":1}

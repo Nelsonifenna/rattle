@@ -2,20 +2,84 @@
 
 > Ever Guild research fork of Rattle, a Rust-like language with contracts and proofs in AnTT
 
-For a new project, follow the setup guide below through the final build and run
+## Identify the project
 
-Use the requested tag or GitHub Latest, which may be an experimental alpha
+Read the request and the project's instructions, build files and tests before choosing a setup
+
+Look for `MODULE.bazel`, `BUILD.bazel`, `.rattle-version`, `Acton.toml` and `rattle-tolk.json` in the relevant directories
+
+Proceed directly when the context is clear
+
+If requirements are missing or conflict, ask only what affects the next decision and group related questions in one message
+
+- Are we starting a Rattle program, working on an existing project or checking a Tolk contract?
+- For a new project, what should I call it, where should I create it and what should it do?
+- For an existing project, which directory should I use and what behavior should change or stay the same?
+- For Tolk, which contract and message should I check, and what state do you expect afterwards?
+- Which example or test should pass, and does it need a specific toolchain version?
+
+Wait for the answers before creating files or changing the affected configuration
+
+## Choose the setup
+
+For a new Rattle program, follow the setup guide through the first build and run, then check the requested behavior
+
+For an existing Rattle project, keep its layout, pinned toolchain and build targets unless the user asks to change them
+
+For a Tolk contract, start with the [rattle-tolk skill](https://raw.githubusercontent.com/ever-guild/rattle/main/skills/rattle-tolk/SKILL.md) and work in the Acton project
+
+When installing a release, use the requested tag or the project pin, and resolve GitHub Latest only if neither is set
+
+Latest may be an experimental alpha
 
 Keep the toolchain separate from the user's code, preserve existing files and report any failed check
 
-## Start here
+## Install Rattle
 
 - [Project setup](index.md): prerequisites, commands, project layout, verification and recovery
-- [Release metadata](https://api.github.com/repos/ever-guild/rattle/releases/latest): resolve Latest once and use that tag for both assets for Linux x86-64 with AVX2
-- [Example compiler archive](https://github.com/ever-guild/rattle/releases/download/1.0.0-alpha.0/rattle-linux-x86_64.tar.gz): executable, license notices and source revision
-- [Matching example SHA256SUMS](https://github.com/ever-guild/rattle/releases/download/1.0.0-alpha.0/SHA256SUMS): verify before extraction
+- [Installer](install): `curl -fsSL https://ever-guild.github.io/rattle/install | bash`
+- [Releases](https://github.com/ever-guild/rattle/releases): use `bash -s -- --tag "$tag"` at the end of the pipe for an exact release
+- Add `$HOME/.local/bin` to PATH and keep the resolved tag with the project
 
-## Write and verify code
+## Check a Tolk contract
+
+Use the [prebuilt Tolk driver and compiler](index.md#check-a-tolk-contract) from one signed release
+
+Check the selected tag for the Tolk archive before installation and keep the driver and compiler on the same release
+
+If an archive is missing, report its name and the tag and preserve the project pin
+
+For the [EVAA demo](https://github.com/ever-guild/rattle/tree/main/tools/tolk/research/evaa), create a disposable project with `rattle-tolk new evaa-lab --template evaa` and run `rattle-tolk check --json` inside it
+
+Read the local User and Master getter results for asset 42
+
+Compare 254 supplied and 1 borrowed with both pool snapshots, first 254 and 1, then 255 and 2
+
+Both net to 253
+
+Follow [the negative control](https://github.com/ever-guild/rattle/tree/main/tools/tolk/research/evaa#replay-a-missed-discrepancy) and change only Reconciliation to compare net amounts, run `rattle-tolk test --json` and save the run ID
+
+Restore the source and verify the match
+
+Replay the saved `positions` case by ID and show `/audit/consistent`, expected `false` and actual `true`, exit `4`
+
+Use synthetic state in a local TVM and keep the ports with their [license](https://github.com/ever-guild/rattle/blob/main/tools/tolk/research/evaa/LICENSE.md)
+
+The proof covers only the reconciliation rule and leaves the original protocol, getter implementation and rollback unverified
+
+For a saved run, locate the bundle, case and matching local executable before replay
+
+Replay offline without rebuilding the model or rerunning Acton
+
+For an existing contract, inspect [the supported messages and storage](https://github.com/ever-guild/rattle/blob/main/spec/tolk.spec.md#project) and confirm missing expectations before writing a model
+
+For a live check, run `rattle-tolk check --json` and report the model proof and trace comparison separately
+
+On a mismatch, use the replay command from the report and include the first differing field and both values
+
+A match covers the declared cases only and leaves equivalence for all Tolk executions unproved
+
+## Write and verify Rattle code
 
 Use the files from the selected checkout, the links below show the first release
 

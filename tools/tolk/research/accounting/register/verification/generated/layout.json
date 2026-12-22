@@ -1,0 +1,97 @@
+{
+  "schema": 1,
+  "digest": "419a0c575a4a287867c140eb6eea6f799fc6215c28d07c6535128d5e961ee8df",
+  "contracts": [
+    {
+      "contract": "Register",
+      "storage": {
+        "name": "RegisterState",
+        "bits": 379,
+        "fields": [
+          {
+            "name": "issuer",
+            "type": "address",
+            "offset": 0,
+            "bits": 267
+          },
+          {
+            "name": "aP",
+            "type": "uint8",
+            "offset": 267,
+            "bits": 8
+          },
+          {
+            "name": "aN",
+            "type": "uint8",
+            "offset": 275,
+            "bits": 8
+          },
+          {
+            "name": "bP",
+            "type": "uint8",
+            "offset": 283,
+            "bits": 8
+          },
+          {
+            "name": "bN",
+            "type": "uint8",
+            "offset": 291,
+            "bits": 8
+          },
+          {
+            "name": "P",
+            "type": "uint8",
+            "offset": 299,
+            "bits": 8
+          },
+          {
+            "name": "N",
+            "type": "uint8",
+            "offset": 307,
+            "bits": 8
+          },
+          {
+            "name": "last",
+            "type": "uint64",
+            "offset": 315,
+            "bits": 64
+          }
+        ]
+      },
+      "inputs": [
+        {
+          "opcode": "53484654",
+          "name": "Shift",
+          "bits": 113,
+          "fields": [
+            {
+              "name": "q",
+              "type": "uint64",
+              "offset": 32,
+              "bits": 64
+            },
+            {
+              "name": "slot",
+              "type": "uint8",
+              "offset": 96,
+              "bits": 8
+            },
+            {
+              "name": "up",
+              "type": "bool",
+              "offset": 104,
+              "bits": 1
+            },
+            {
+              "name": "d",
+              "type": "uint8",
+              "offset": 105,
+              "bits": 8
+            }
+          ]
+        }
+      ],
+      "outputs": []
+    }
+  ]
+}

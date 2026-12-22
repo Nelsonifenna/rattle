@@ -1,0 +1,16 @@
+#[total]
+pub fn forward(owner_matches: bool, issued: u64, q: u64, delta: u32, dest: [u8; 32]) -> (u16, u64, bool, u64, u32, [u8; 32])
+    ensures { result ≡ specs.forward owner_matches issued q delta dest }
+{
+    if !owner_matches { (401, issued, false, 0, 0, dest) }
+    else if q <= issued { (402, issued, false, 0, 0, dest) }
+    else { (0, q, true, q, delta, dest) }
+}
+
+#[total]
+pub fn bounce(failed: bool, issued: u64, sender_matches: bool, q: u64, delta: u32, last_delta: u32) -> bool
+    ensures { result ≡ specs.bounce failed issued sender_matches q delta last_delta }
+{
+    if issued > 0 && sender_matches && q == issued && delta == last_delta { true }
+    else { failed }
+}

@@ -1,0 +1,15 @@
+{
+  "Counter": {
+    "P1": "model::counter",
+    "P2": "model::counter",
+    "P3": "model::counter",
+    "P6": "model::counter sequence counter-step"
+  },
+  "Relay": {
+    "P1": "relay::forward",
+    "P3": "relay::forward",
+    "P4": "relay::forward",
+    "P5": "relay::bounce",
+    "P6": "relay::forward sequence forward-step bounce-step"
+  }
+}

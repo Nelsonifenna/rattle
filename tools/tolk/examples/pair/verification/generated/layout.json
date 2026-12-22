@@ -1,0 +1,142 @@
+{
+  "schema": 1,
+  "digest": "82c7adab19f8542b6e4663f6b3daefcec6ee816cf817ef04016aec26d0d47da6",
+  "contracts": [
+    {
+      "contract": "Counter",
+      "storage": {
+        "name": "CountState",
+        "bits": 363,
+        "fields": [
+          {
+            "name": "owner",
+            "type": "address",
+            "offset": 0,
+            "bits": 267
+          },
+          {
+            "name": "last",
+            "type": "uint64",
+            "offset": 267,
+            "bits": 64
+          },
+          {
+            "name": "n",
+            "type": "uint32",
+            "offset": 331,
+            "bits": 32
+          }
+        ]
+      },
+      "inputs": [
+        {
+          "opcode": "41444431",
+          "name": "Add",
+          "bits": 128,
+          "fields": [
+            {
+              "name": "q",
+              "type": "uint64",
+              "offset": 32,
+              "bits": 64
+            },
+            {
+              "name": "delta",
+              "type": "uint32",
+              "offset": 96,
+              "bits": 32
+            }
+          ]
+        }
+      ],
+      "outputs": []
+    },
+    {
+      "contract": "Relay",
+      "storage": {
+        "name": "RelayState",
+        "bits": 631,
+        "fields": [
+          {
+            "name": "owner",
+            "type": "address",
+            "offset": 0,
+            "bits": 267
+          },
+          {
+            "name": "issued",
+            "type": "uint64",
+            "offset": 267,
+            "bits": 64
+          },
+          {
+            "name": "lastDest",
+            "type": "address",
+            "offset": 331,
+            "bits": 267
+          },
+          {
+            "name": "lastDelta",
+            "type": "uint32",
+            "offset": 598,
+            "bits": 32
+          },
+          {
+            "name": "failed",
+            "type": "bool",
+            "offset": 630,
+            "bits": 1
+          }
+        ]
+      },
+      "inputs": [
+        {
+          "opcode": "46574431",
+          "name": "Forward",
+          "bits": 395,
+          "fields": [
+            {
+              "name": "q",
+              "type": "uint64",
+              "offset": 32,
+              "bits": 64
+            },
+            {
+              "name": "delta",
+              "type": "uint32",
+              "offset": 96,
+              "bits": 32
+            },
+            {
+              "name": "dest",
+              "type": "address",
+              "offset": 128,
+              "bits": 267
+            }
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "opcode": "41444431",
+          "name": "Add",
+          "bits": 128,
+          "fields": [
+            {
+              "name": "q",
+              "type": "uint64",
+              "offset": 32,
+              "bits": 64
+            },
+            {
+              "name": "delta",
+              "type": "uint32",
+              "offset": 96,
+              "bits": 32
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

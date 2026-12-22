@@ -1,0 +1,4 @@
+// Port of evaafi/contracts at d9138cb under BUSL-1.1, see LICENSE.md
+const ERROR_UNSUPPORTED_PRICE_ID = 4000
+const ERROR_NOT_SAVED_PRICE_ID = 4001
+const ERROR_REFERRED_PRICE_ID_NOT_FOUND = 4003

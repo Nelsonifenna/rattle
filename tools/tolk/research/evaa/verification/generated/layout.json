@@ -1,0 +1,55 @@
+{
+  "schema": 1,
+  "digest": "807228b997bbe36198e7b9f862dff1e2236ecafd1b1da4a7e359fc161fa5731c",
+  "contracts": [
+    {
+      "contract": "Reconciliation",
+      "storage": {
+        "name": "Books",
+        "bits": 1,
+        "fields": [
+          {
+            "name": "consistent",
+            "type": "bool",
+            "offset": 0,
+            "bits": 1
+          }
+        ]
+      },
+      "inputs": [
+        {
+          "opcode": "424f4f4b",
+          "name": "Snapshot",
+          "bits": 288,
+          "fields": [
+            {
+              "name": "supplied",
+              "type": "uint64",
+              "offset": 32,
+              "bits": 64
+            },
+            {
+              "name": "borrowed",
+              "type": "uint64",
+              "offset": 96,
+              "bits": 64
+            },
+            {
+              "name": "poolSupply",
+              "type": "uint64",
+              "offset": 160,
+              "bits": 64
+            },
+            {
+              "name": "poolBorrow",
+              "type": "uint64",
+              "offset": 224,
+              "bits": 64
+            }
+          ]
+        }
+      ],
+      "outputs": []
+    }
+  ]
+}

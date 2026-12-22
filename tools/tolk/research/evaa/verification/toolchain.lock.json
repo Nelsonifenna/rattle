@@ -1,0 +1,34 @@
+{
+  "schema": 1,
+  "profile": "ton-internal-v1",
+  "revision": "669308c93895f194ade562d7de490e4549706eea",
+  "compiler": "f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0",
+  "bazel": "9.3.1",
+  "acton": "1.2.1",
+  "tolk": "1.5.0",
+  "node": 24,
+  "dependencies": "7c559e498dd0141da5b466d1b9f407c316761e07fa7e6f5fcf1b770f9daf35de",
+  "interface": "807228b997bbe36198e7b9f862dff1e2236ecafd1b1da4a7e359fc161fa5731c",
+  "definitions": {
+    ".bazelversion": "ea5c03ac72d50565d704d4bb619237f8cdbd0f1f72f91c49762e66521e9a6126",
+    "BUILD.bazel": "292433384679a2ba9e7c4a54e2cda5398ae37ed871548c3479359839deb69c3b",
+    "MODULE.bazel": "068843bb0a727faba4f7d9ab9d8346b25cbe684ff9a9fb4f9226e4d41b23576b",
+    "generated/BUILD.bazel": "2c385ea7ac6b41fcf59f2c3e9cff9fa217ad23dfef2ccdada68b6b0e34f738ef",
+    "generated/layout.json": "c00a88872669cf35fbaa36c94b8410dd933b9ba58f3e4e33b90e7f5ba7262c47",
+    "generated/schema.json": "547f373fdfed30d1df9583bafb247a3a2b2171a3ba7062a32acb453c78933cbc",
+    "generated/src/lib.rt": "b42b7cbd134aa9f9b64cc23fecd3003532eae3e7151544ed852d0a5fd30b8eba",
+    "generated/vectors.json": "3c5618795d92bcf897204e5b5bba98d2dd21a44160e6f83be881e75c70150c9c",
+    "model/BUILD.bazel": "dd55f174dc65f6aa240bfefc401034b646fa200163655b8700b556e544676cf3",
+    "model/proofs/Lib.antt": "24e82b583806c68ea74ac941ecfc520565b0177c4fa8bf7edc2d8073eaa7659f",
+    "model/specs/Lib.antt": "a6e4f93dd1f0117a59e3c361ac16fd67b50588d405a968b58060a158e4e9ea71",
+    "model/src/lib.rt": "be32ef808fb69a734928a5f320b96f44ff4a21f500ca1721a55b707fd4a76e9d",
+    "obligations.json": "d4d6981442f93ea86c5a11f0ea5a2026f49da61677084d4bef8bbe7afc2e18d6",
+    "scope.json": "eadd6ef3147bbbdd9e43bc3e82c5d81a1f84866914ea9b262fa0e24507a0350b",
+    "src/main.rt": "cae33ec136285111c0c41981b740ab23f37f589fb3bb4a0f992269bf799f78be"
+  },
+  "scope": {
+    "audit": [
+      "BOOKS"
+    ]
+  }
+}

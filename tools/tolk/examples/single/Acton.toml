@@ -1,0 +1,14 @@
+[package]
+name = "single"
+description = "Trace validation fixture"
+license = "Apache-2.0"
+version = "0.1.0"
+[toolchain]
+acton = "1.2.1"
+[contracts.Counter]
+src = "contracts/Counter.tolk"
+depends = []
+[import-mappings]
+acton = ".acton"
+contracts = "contracts"
+wrappers = "wrappers"

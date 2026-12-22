@@ -1,0 +1,21 @@
+// Generated from the resolved ABI
+pub const SCHEMA_HASH: [u8; 32] = [65, 154, 12, 87, 90, 74, 40, 120, 103, 193, 64, 235, 110, 234, 111, 121, 159, 198, 33, 92, 40, 208, 124, 101, 53, 18, 141, 94, 150, 30, 232, 223];
+
+pub struct RegisterStorage {
+    pub field_issuer: [u8; 32],
+    pub field_aP: u8,
+    pub field_aN: u8,
+    pub field_bP: u8,
+    pub field_bN: u8,
+    pub field_P: u8,
+    pub field_N: u8,
+    pub field_last: u64,
+}
+
+pub struct RegisterInShift {
+    pub field_q: u64,
+    pub field_slot: u8,
+    pub field_up: bool,
+    pub field_d: u8,
+}
+pub const OP_RegisterInShift: u32 = 0x53484654;

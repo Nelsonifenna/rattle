@@ -1,0 +1,38 @@
+import "books"
+import "@acton/build"
+import "@acton/emulation/network"
+import "@acton/emulation/testing"
+import "@acton/testing/expect"
+import "@acton/types/transaction"
+import "@stdlib/tvm-dicts"
+
+fun compareBooks(user: cell, pool: cell, blank: cell) {
+    testing.setNow(1750000000);
+    testing.setRandomSeed(42);
+    val master = testing.treasury("pool").address;
+    val a = testing.treasury("supplier").address;
+    val b = testing.treasury("borrower").address;
+    mount(master, blank, beginCell().endCell());
+    expect(net.runGetMethod<int>(master, 7)).toEqual(0);
+    mount(master, pool, market(a, 254, 1));
+    mount(a, user, position(master, a, 254));
+    mount(b, user, position(master, b, -1));
+    val p = net.runGetMethod<int>(a, "get_asset_principal", [42]);
+    val n = net.runGetMethod<int>(b, "get_asset_principal", [42]);
+    val (supply, borrow) = net.runGetMethod<(int, int)>(master, "get_asset_total_principals", [42]);
+    expect(p).toEqual(254);
+    expect(n).toEqual(-1);
+    expect(supply).toEqual(p);
+    expect(borrow).toEqual(-n);
+    expect(net.runGetMethod<int>(a, "get_asset_principal", [43])).toEqual(0);
+    expect(net.runGetMethod<int>(b, "getAccountAssetBalance", [42, 1000000000000, 1500000000000])).toEqual(-2);
+    expect(net.runGetMethod<int>(a, "getAccountAssetBalance", [42, 1250000000000, 1000000000000])).toEqual(317);
+}
+
+get fun `test EVAA FunC positions`() {
+    compareBooks(build("UserOriginal", "fixtures/user.boc"), build("MasterOriginal", "fixtures/master.boc"), build("BlankOriginal", "fixtures/blank.boc"));
+}
+
+get fun `test EVAA Tolk positions`() {
+    compareBooks(build("User"), build("Master"), build("Blank"));
+}

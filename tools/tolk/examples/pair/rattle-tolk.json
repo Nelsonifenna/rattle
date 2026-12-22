@@ -1,0 +1,141 @@
+{
+  "schema": 1,
+  "profile": "ton-internal-v1",
+  "manifest": "Acton.toml",
+  "model": "verification",
+  "roles": {
+    "issuer": {
+      "treasury": "issuer"
+    },
+    "r": {
+      "contract": "Relay"
+    },
+    "c": {
+      "contract": "Counter"
+    }
+  },
+  "cases": [
+    {
+      "id": "single",
+      "test": "test single",
+      "deploy": [
+        "c"
+      ],
+      "initial": {
+        "c": {
+          "owner": "issuer",
+          "last": "0",
+          "n": "0"
+        }
+      },
+      "roots": [
+        {
+          "from": "issuer",
+          "to": "c",
+          "type": "Add",
+          "args": [
+            "1",
+            "7"
+          ],
+          "valueNano": "100000000",
+          "bounce": false
+        },
+        {
+          "from": "issuer",
+          "to": "c",
+          "type": "Add",
+          "args": [
+            "1",
+            "7"
+          ],
+          "valueNano": "100000000",
+          "bounce": false
+        }
+      ]
+    },
+    {
+      "id": "relay-ok",
+      "test": "test relay ok",
+      "deploy": [
+        "r",
+        "c"
+      ],
+      "initial": {
+        "r": {
+          "owner": "issuer",
+          "issued": "0",
+          "lastDest": "issuer",
+          "lastDelta": "0",
+          "failed": false
+        },
+        "c": {
+          "owner": "r",
+          "last": "0",
+          "n": "0"
+        }
+      },
+      "roots": [
+        {
+          "from": "issuer",
+          "to": "r",
+          "type": "Forward",
+          "args": [
+            "1",
+            "7",
+            "c"
+          ],
+          "valueNano": "300000000",
+          "bounce": false
+        }
+      ]
+    },
+    {
+      "id": "relay-bounce",
+      "test": "test relay bounce",
+      "deploy": [
+        "r",
+        "c"
+      ],
+      "initial": {
+        "r": {
+          "owner": "issuer",
+          "issued": "0",
+          "lastDest": "issuer",
+          "lastDelta": "0",
+          "failed": false
+        },
+        "c": {
+          "owner": "r",
+          "last": "0",
+          "n": "4294967295"
+        }
+      },
+      "roots": [
+        {
+          "from": "issuer",
+          "to": "r",
+          "type": "Forward",
+          "args": [
+            "1",
+            "1",
+            "c"
+          ],
+          "valueNano": "300000000",
+          "bounce": false
+        }
+      ]
+    }
+  ],
+  "routes": [
+    {
+      "from": "r",
+      "to": "c",
+      "type": "Add",
+      "bounce": "only256"
+    }
+  ],
+  "limits": {
+    "transactionsPerCase": 256,
+    "traceBytesPerCase": 16777216
+  }
+}

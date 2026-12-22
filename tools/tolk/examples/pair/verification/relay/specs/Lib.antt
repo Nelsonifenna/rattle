@@ -1,0 +1,72 @@
+from std.Path use refl
+from native.Bool use leb-eq-false_iff, eqb-eq-true_iff, eqb-eq-false_iff
+from Prim.Native.Nat use ◌<◌
+from std.Logic use ◌≢◌
+from Prim.Native.Nat use ℕ
+from native.Bool use leb, eqb
+from std.Bool use Bool, cond, true, false
+from RattleGenerated.Prelude use ◌+◌, ◌≤◌, ◌≡◌, List
+
+abbrev pub forward : Bool → ℕ → ℕ → ℕ → List ℕ → ℕ × ℕ × Bool × ℕ × ℕ × List ℕ
+forward owner issued q delta dest =
+  cond owner
+    (cond (leb q issued) (402, issued, false, 0, 0, dest)
+      (0, q, true, q, delta, dest))
+    (401, issued, false, 0, 0, dest)
+
+abbrev pub bounce : Bool → ℕ → Bool → ℕ → ℕ → ℕ → Bool
+bounce failed issued sender_matches q delta last_delta =
+  cond (eqb issued 0) failed (cond sender_matches (cond (eqb q issued) (cond (eqb delta last_delta) true failed) failed) failed)
+
+-- Each address has its own issued ID and count for one arbitrary request
+pub data History (target : ℕ) : ℕ → ℕ → Type 0 where
+  start : (issued : ℕ) → History target issued 0
+  idle : {issued hits : ℕ} → History target issued hits → History target issued hits
+  other : {issued hits : ℕ} (q : ℕ) → History target issued hits
+      → issued < q → q ≢ target → History target q hits
+  same : {issued hits : ℕ} (q : ℕ) → History target issued hits
+      → issued < q → q ≡ target → History target q (hits + 1)
+
+pub sequence : {target issued hits : ℕ} → History target issued hits
+    → (hits ≤ 1) × (0 < hits → target ≤ issued)
+sequence (start issued) = (omega, λ h. omega h)
+sequence (idle h) = sequence h
+sequence (other q h fresh different) =
+    let prev = sequence h in (prev.0, λ hit. omega (prev.1 hit, fresh))
+sequence (same q h fresh equal) =
+    let prev = sequence h in (grind (prev.1, fresh, equal), λ hit. omega equal)
+
+abbrev pub count : ℕ → ℕ → ℕ → ℕ
+count target q hits = cond (eqb q target) (hits + 1) hits
+
+pub accept : (target issued hits q : ℕ)
+    → History target issued hits → issued < q
+    → History target q (count target q hits)
+accept target issued hits q h fresh = go (eqb q target) refl
+  where
+    go : (b : Bool) → eqb q target ≡ b → History target q (cond b (hits + 1) hits)
+    go true e = same q h fresh ((eqb-eq-true_iff q target).0 e)
+    go false e = other q h fresh ((eqb-eq-false_iff q target).0 e)
+
+abbrev pub after : ℕ → ℕ → ℕ → ℕ × ℕ × Bool × ℕ × ℕ × List ℕ → Type 0
+after target hits q result =
+    History target result.1 (cond (eqb result.0 0) (count target q hits) hits)
+
+pub forward-step : (target issued hits q d : ℕ) (dest : List ℕ) (owner : Bool)
+    → History target issued hits
+    → after target hits q (forward owner issued q d dest)
+forward-step target issued hits q d dest false h = idle h
+forward-step target issued hits q d dest true h = go (leb q issued) refl
+  where
+    go : (stale : Bool) → leb q issued ≡ stale
+        → after target hits q
+            (cond stale (402, issued, false, 0, 0, dest) (0, q, true, q, d, dest))
+    go true _ = idle h
+    go false e = accept target issued hits q h ((leb-eq-false_iff q issued).0 e)
+
+-- A bounce updates only the failure flag
+pub bounce-step : (target issued hits q d lastDelta : ℕ) (failed sender : Bool)
+    → History target issued hits
+    → History target issued hits × Bool
+bounce-step target issued hits q d lastDelta failed sender h =
+    (idle h, bounce failed issued sender q d lastDelta)

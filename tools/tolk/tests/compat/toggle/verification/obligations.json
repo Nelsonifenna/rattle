@@ -1,0 +1,21 @@
+{
+  "schema": 1,
+  "properties": [
+    {
+      "id": "FLIP",
+      "contract": "Toggle",
+      "module": "model",
+      "definition": "flip",
+      "statement": "Flip the flag and store the requested number",
+      "assumptions": [
+        "The adapter checks message length and opcode"
+      ],
+      "negative": "Keep the flag unchanged",
+      "sources": [
+        "model/src/lib.rt",
+        "model/specs/Lib.antt",
+        "model/proofs/Lib.antt"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,158 @@
+{
+  "schema": 1,
+  "profile": "ton-internal-v1",
+  "manifest": "Acton.toml",
+  "model": "verification",
+  "roles": {
+    "issuer": {
+      "treasury": "issuer"
+    },
+    "desk": {
+      "contract": "Desk"
+    },
+    "totals": {
+      "contract": "Totals"
+    }
+  },
+  "cases": [
+    {
+      "id": "public-pair",
+      "test": "test public pair",
+      "deploy": [
+        "desk",
+        "totals"
+      ],
+      "initial": {
+        "desk": {
+          "issuer": "issuer",
+          "peer": "issuer",
+          "bound": false,
+          "aP": "0",
+          "aN": "0",
+          "bP": "0",
+          "bN": "0",
+          "last": "0",
+          "busy": false,
+          "failed": false,
+          "slot": "0",
+          "oldP": "0",
+          "oldN": "0"
+        },
+        "totals": {
+          "owner": "desk",
+          "P": "0",
+          "N": "0",
+          "last": "0"
+        }
+      },
+      "roots": [
+        {
+          "from": "issuer",
+          "to": "desk",
+          "type": "Bind",
+          "args": [
+            "totals"
+          ],
+          "valueNano": "500000000",
+          "bounce": false
+        },
+        {
+          "from": "issuer",
+          "to": "desk",
+          "type": "Shift",
+          "args": [
+            "1",
+            "0",
+            true,
+            "254"
+          ],
+          "valueNano": "500000000",
+          "bounce": false
+        },
+        {
+          "from": "issuer",
+          "to": "desk",
+          "type": "Shift",
+          "args": [
+            "2",
+            "1",
+            false,
+            "1"
+          ],
+          "valueNano": "500000000",
+          "bounce": false
+        },
+        {
+          "from": "issuer",
+          "to": "desk",
+          "type": "Shift",
+          "args": [
+            "2",
+            "1",
+            false,
+            "1"
+          ],
+          "valueNano": "500000000",
+          "bounce": false
+        },
+        {
+          "from": "issuer",
+          "to": "desk",
+          "type": "Shift",
+          "args": [
+            "3",
+            "1",
+            true,
+            "3"
+          ],
+          "valueNano": "500000000",
+          "bounce": false
+        },
+        {
+          "from": "issuer",
+          "to": "desk",
+          "type": "Shift",
+          "args": [
+            "4",
+            "1",
+            true,
+            "1"
+          ],
+          "valueNano": "500000000",
+          "bounce": false
+        },
+        {
+          "from": "issuer",
+          "to": "desk",
+          "type": "Shift",
+          "args": [
+            "5",
+            "1",
+            true,
+            "1"
+          ],
+          "valueNano": "500000000",
+          "bounce": false
+        }
+      ]
+    }
+  ],
+  "routes": [
+    {
+      "from": "desk",
+      "to": "totals",
+      "type": "Record",
+      "bounce": "only256"
+    },
+    {
+      "from": "totals",
+      "to": "desk",
+      "type": "Ack",
+      "bounce": "none"
+    }
+  ],
+  "limits": {
+    "transactionsPerCase": 256,
+    "traceBytesPerCase": 16777216
+  }
+}

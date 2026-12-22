@@ -1,0 +1,27 @@
+{
+  "schema": 1,
+  "digest": "82c7adab19f8542b6e4663f6b3daefcec6ee816cf817ef04016aec26d0d47da6",
+  "messages": [
+    {
+      "contract": "Counter",
+      "type": "Add",
+      "values": {
+        "q": "1",
+        "delta": "2"
+      },
+      "bits": 128,
+      "bodyBoc64": "te6cckEBAQEAEgAAIEFERDEAAAAAAAAAAQAAAAI31Z8d"
+    },
+    {
+      "contract": "Relay",
+      "type": "Forward",
+      "values": {
+        "q": "1",
+        "delta": "2",
+        "dest": "0:0000000000000000000000000000000000000000000000000000000000000003"
+      },
+      "bits": 395,
+      "bodyBoc64": "te6cckEBAQEANAAAY0ZXRDEAAAAAAAAAAQAAAAKAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABwEykpsA=="
+    }
+  ]
+}

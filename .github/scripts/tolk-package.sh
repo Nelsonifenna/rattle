@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# Package the reviewed CLI against the exact compiler that the release job selected
+set -euo pipefail
+
+revision=$(git rev-parse HEAD)
+test "$revision" = "$GITHUB_SHA"
+source docs/install
+verify_archive incoming "$revision" "$compiler" SHA256SUMS REVISION
+work=$(mktemp -d)
+mkdir -p "$work/source/rattle/build"
+compiler="$PWD/incoming/rattle-linux-x86_64.tar.gz"
+git archive "$revision" | tar -xf - -C "$work/source"
+tar -xzf "$compiler" -C "$work/source/rattle/build"
+asset=rattle-tolk-linux-x86_64.tar.gz
+bash tools/tolk/package.sh "$work" "$PWD/candidate"
+unset RATTLE_SOURCE
+export RATTLE_TOLK_HOME="$work/install"
+export RATTLE_ARCHIVE="$compiler" TOLK_ARCHIVE="$PWD/candidate/$asset"
+bash tools/tolk/tests/compat/installer.sh
+npm --prefix tools/tolk run acceptance
+(cd tools/tolk && node tests/compat/settlement.ts)
+cp tools/tolk/verification-summary.json candidate/
+cp incoming/{SHA256SUMS,rattle-linux-x86_64.tar.gz} "$work/"
+cp candidate/{SHA256SUMS.tolk,rattle-tolk-linux-x86_64.tar.gz,verification-summary.json} "$work/"
+bash tools/tolk/tests/compat/installer.sh "$work" "$revision"
+jq -e --arg rev "$revision" '
+    .revision==$rev and .status=="pass" and .skipped==[] and
+    (.tests|length)==20 and all(.tests[]; .status=="pass")
+' candidate/verification-summary.json

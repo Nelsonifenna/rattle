@@ -7,4 +7,6 @@ Rattle is a Rust-like language whose contracts and proofs are written in AnTT, a
 | Rattle code, contracts or proofs (`.rt` files, `specs/`, `proofs/`) | [skills/rattle/SKILL.md](skills/rattle/SKILL.md), then the one below |
 | AnTT definitions or proofs (`.antt` files) | [skills/antt/SKILL.md](skills/antt/SKILL.md) |
 
-The compiler has to be [built from source](rattle/README.md#building-from-source) first, which takes hours. Check for `rattle/build/rattle` before you start that.
+For Tolk contracts and Acton traces, start with the [rattle-tolk skill](skills/rattle-tolk/SKILL.md) and use the compiler pinned by the driver
+
+Check for `rattle/build/rattle` before starting a [source build](rattle/README.md#building-from-source) as a full bootstrap takes hours

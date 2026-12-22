@@ -1,0 +1,6 @@
+from Prim.Native.Nat use ℕ
+from native.Bool use ltb
+from std.Bool use cond
+
+abbrev pub fresh : ℕ → ℕ → ℕ
+fresh last q = cond (ltb last q) 1 0

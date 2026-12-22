@@ -1,0 +1,16 @@
+{
+  "schema": 1,
+  "digest": "8c7e1f712debf3026fca94c4199bc6a8a38d22c29f514372b453c5dee55a0f06",
+  "messages": [
+    {
+      "contract": "Counter",
+      "type": "Add",
+      "values": {
+        "q": "1",
+        "delta": "2"
+      },
+      "bits": 128,
+      "bodyBoc64": "te6cckEBAQEAEgAAIEFERDEAAAAAAAAAAQAAAAI31Z8d"
+    }
+  ]
+}

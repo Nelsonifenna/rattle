@@ -1,0 +1,208 @@
+# Check Tolk contracts with Rattle
+
+`rattle-tolk` runs your Acton tests and compares the contract’s storage and outgoing messages with a checked Rattle model after each application message
+
+## Two books show the same net amount
+
+The [EVAA User contracts](research/evaa/contracts/user.tolk) report 254 units supplied and 1 borrowed
+
+The [pool](research/evaa/contracts/master.tolk) reports 255 supplied and 2 borrowed in a deliberately inconsistent snapshot
+
+| Source | Supplied | Borrowed | Net |
+|---|---:|---:|---:|
+| User positions | 254 | 1 | 253 |
+| Pool snapshot | 255 | 2 | 253 |
+
+A net check accepts both, but the [reconciliation rule](research/evaa/verification/model/specs/Lib.antt) requires each component to agree
+
+[Run the example](#check-evaa-positions) or [check your own contract](#change-an-existing-project)
+
+## Install the release
+
+On Linux x86-64 with AVX2, install Git, curl, jq, GNU tar and [GitHub CLI](https://cli.github.com/), then sign in with `gh auth login`
+
+```bash
+curl -fsSL https://ever-guild.github.io/rattle/install | bash
+```
+
+Add `$HOME/.local/bin` to PATH if needed
+
+The [installer](https://ever-guild.github.io/rattle/install) checks signatures, checksums and the verification report before installing the prebuilt compiler and driver together
+
+The driver finds its libraries next to the installed release
+
+[Latest](https://github.com/ever-guild/rattle/releases/latest) may be experimental
+
+To pin `1.0.0-alpha.2` after publication, append `-s -- --tag 1.0.0-alpha.2` to the command above
+
+[Alpha.0](https://github.com/ever-guild/rattle/releases/tag/1.0.0-alpha.0) and [alpha.1](https://github.com/ever-guild/rattle/releases/tag/1.0.0-alpha.1) ship the compiler alone
+
+For a live check, put Node.js 24, [Acton 1.2.1](https://github.com/ton-blockchain/acton/releases/tag/v1.2.1), Bazel 9.3.1, GCC, `which`, `timeout` and `flock` on PATH and install GNU time at `/usr/bin/time`
+
+## Check EVAA positions
+
+From a directory where `evaa-lab` does not exist
+
+```bash
+rattle-tolk new evaa-lab --template evaa
+cd evaa-lab
+rattle-tolk check --json
+rattle-tolk replay .rattle-tolk/runs/latest/bundle.json --case positions --json
+```
+
+The first run also checks the standard library and may take several minutes
+
+Acton reads two User positions and two pool snapshots from the Tolk ports in a local TVM
+
+Expect `modelProof=proved` and `traceCheck=matched` when the reconciliation contract accepts the first snapshot and flags the second
+
+[Change the rule to compare only the net amount](research/evaa/README.md#replay-a-missed-discrepancy) in the demo copy
+
+Both sends still succeed, but test and replay exit with `4` at `/audit/consistent`, expected `false` and actual `true`
+
+The [EVAA ports](research/evaa/) use the [upstream license](research/evaa/LICENSE.md) and synthetic storage
+
+The Rattle proof covers only the reconciliation rule
+
+[Compare the ports with FunC](research/evaa/README.md#compare-the-port-with-func) or inspect the [small regression cases](ACCEPTANCE.md#reproduce-the-storage-defect)
+
+## Replay a saved run
+
+Use the `replay` command from the original JSON report in the same project
+
+Inspect the last reconciliation run with
+
+```bash
+rattle-tolk replay .rattle-tolk/runs/latest/bundle.json --case positions --json | jq '{traceCheck, coverage}'
+```
+
+Use the recorded run ID in place of `latest` to keep that result after a new check
+
+Replay verifies the saved files and uses the matching local model executable without a network connection or another Acton run
+
+Both `test` and `test --dev` need the local executable from `prove` or `check`
+
+A `test --dev` run stays `unproved` on replay
+
+Replay checks the original result before showing the selected case
+
+Read `coverageOrder` for the order of completed cases, `uncheckedAmounts` for roots without a declared amount and `additionalTests` for tests outside the model
+
+If `single` passed before `relay-ok` failed, you can replay either case
+
+The original run never reached `relay-bounce`, so replay returns `2` with `CASE_NOT_COMPARED` for that case
+
+If a trace is incomplete, inspect the report and raw files in the run directory
+
+If an extra test fails while a required test is missing, `JUNIT_CASE` identifies the missing case and `error.failures` lists the failed tests
+
+For `TRACE_MISSING`, look up `error.path` relative to the run directory, for example `build/boc/Register.boc`
+
+The driver writes a replay command only after it has validated the traces
+
+A missing getter assertion stops the run before the first comparison, so replay reports `GETTER_COVERAGE` with zero completed cases
+
+Changing the bundled model, tool version, source digest or first mismatch gives `BUNDLE_INTEGRITY` and exit `5`
+
+If the model cannot start, replay reports `ORACLE_PROCESS`
+
+After you repair the executable, run `rattle-tolk test` again to get a new result
+
+On replay, `interruptionSource=saved` means the original run stopped there and `interruptionSource=live` means the model failed during replay
+
+Anyone who replaces both the files and their index can rewrite a recorded interruption
+
+Before handing off a run, keep the SHA-256 of its index with the original build record
+
+```bash
+bundle=.rattle-tolk/runs/latest/bundle.json
+expected=$(sha256sum < "$bundle" | cut -d' ' -f1)
+```
+
+When checking the copy, supply the value from that record
+
+```bash
+rattle-tolk replay "$bundle" --case positions --bundle-sha256 "$expected" --json
+```
+
+Keep `.rattle-tolk/` private because each run includes model sources, proofs, the adapter, raw transactions and diagnostics
+
+Read `acton.log` in the run directory for build and test output
+
+Use the original driver for older bundles that lack the proof inputs or `coverageOrder`
+
+## Change an existing project
+
+Start with a trusted Acton project and a test that sends the message you want to check
+
+If you already have a reviewed model and `rattle-tolk.json`, run `rattle-tolk check --json` beside the manifest
+
+For a new project the importer creates a skeleton and you supply the expected behavior
+
+1. Run `rattle-tolk init .` beside `Acton.toml` and map the tests, deployments, initial values and incoming messages in [rattle-tolk.json](examples/pair/rattle-tolk.json)
+2. Run `rattle-tolk build` and `rattle-tolk generate`, then review the [field offsets](examples/pair/verification/generated/layout.json) and [message vectors](examples/pair/verification/generated/vectors.json)
+3. Define the model, specification, proofs and adapter as in [Toggle](tests/compat/toggle/), then list each property in the [scope](examples/pair/verification/scope.json) and [registry](examples/pair/verification/obligations.json)
+4. Run `rattle-tolk lock --update`, review `path`, `before` and `after` in `lockDiff` and run `rattle-tolk check --json`
+
+After a Tolk body edit, use `rattle-tolk test` to rebuild the contracts and rerun Acton with the previously checked executable
+
+After a model change, repeat the full check
+
+## Read the result
+
+| Exit | Meaning |
+|---|---|
+| 0 | Requested work finished, only a complete check reports `pass` |
+| 1 | Contract build or Acton assertion failed |
+| 2 | Invalid configuration, unsupported input or schema drift |
+| 3 | Missing model, changed proof inputs or rejected obligation |
+| 4 | A complete observation disagrees with the model |
+| 5 | Inconclusive tool, resource, evidence or protocol failure |
+
+## Review a schema change
+
+Run `rattle-tolk generate --check --json` to see the old and new field names, widths and offsets
+
+For example, widening `CountState.n` from 32 to 64 bits changes the size of the [stored data](https://docs.ton.org/tolk/types/numbers) from 363 to 395 bits
+
+The [Counter guard](examples/pair/contracts/Counter.tolk) still rejects an increment past `0xffffffff` and the [adapter](examples/pair/verification/src/main.rt) still expects 363 bits
+
+Review both before changing the lock
+
+The [regeneration test](tests/compat/regenerate.ts) renames `Add.q` to `requestId` in both contracts, keeping the bit layout and the arithmetic unchanged
+
+The old model key no longer matches, so `test` asks for a build and `check` compiles the new interface and repeats all seven application steps
+
+To update an earlier alpha.2 checkout, copy the matching scope from [single](examples/single/verification/scope.json) or [pair](examples/pair/verification/scope.json), review the new [sequence proofs](examples/pair/verification/model/specs/Lib.antt) and registry, then run `generate`, `lock --update` and `check`
+
+For other projects use [Toggle](tests/compat/toggle/verification/scope.json) as a guide to declaring your own property IDs
+
+Keep older bundles with their original driver because the new [bundle index](schemas/bundle.schema.json) requires the run, interface, compiler, driver and proof graph identities
+
+## What a match covers
+
+A match covers the declared cases and leaves equivalence for all Tolk executions unproved
+
+[Counter and Relay](examples/pair/verification/) cover additions, forwarding, rejections and bounces
+
+The [adapter](examples/pair/verification/src/main.rt), driver, Tolk compiler and emulator remain trusted
+
+For each getter, put `expect(c.current()).toEqual(7);` or the corresponding literal assertion on its own line in the selected Acton test
+
+The driver checks line coverage, then runs the tests again in an isolated copy to record each wrapper address
+
+With two instances of the same contract, assert each getter on both addresses
+
+Replay checks the saved addresses against the deployments and verifies every trace before comparing the selected case
+
+A missing assertion leaves the check incomplete with exit `5`
+
+To follow a refused update through a second contract, [run the public accounting cases](research/accounting/)
+
+The model gives no guarantee about balances, fees or delivery
+
+Use flat internal workchain 0 messages, ordinary storage cells and the [supported ABI profile](../../spec/tolk.spec.md#project)
+
+See the [acceptance checks](ACCEPTANCE.md), [JSON schemas](schemas/) and [model protocol](../../spec/tolk.spec.md#model) for the exact inputs and limits
+
+For driver development, [run from a checkout](ACCEPTANCE.md#run-the-driver-from-a-checkout) with the reference compiler

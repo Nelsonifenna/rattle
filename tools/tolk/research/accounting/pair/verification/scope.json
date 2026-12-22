@@ -1,0 +1,17 @@
+{
+  "Desk": {
+    "L1": "model::desk",
+    "L2": "model::desk desk-position",
+    "L4": "model::desk desk-pending",
+    "L5": "model::desk desk-intent record-message",
+    "L6": "model::desk desk-sequence",
+    "S1": "model::desk pair-history record-flight ack-flight return-flight completion desk-priority record-priority pair-priority pair-commit"
+  },
+  "Totals": {
+    "L1": "model::totals",
+    "L3": "model::totals record-totals",
+    "L5": "model::totals totals-intent ack-message",
+    "L6": "model::totals totals-sequence",
+    "S1": "model::totals pair-history record-flight ack-flight return-flight completion desk-priority record-priority pair-priority pair-commit"
+  }
+}

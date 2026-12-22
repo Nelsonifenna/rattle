@@ -1,0 +1,219 @@
+#![dialect(Rust)]
+
+// RTK1 carries at most two 1023-bit cells and one send in this template
+use std::io;
+
+fn get(p: &[u8], start: usize, n: usize) -> u64 {
+    let mut x = 0u64;
+    let mut i = start;
+    while i < start + n {
+        x = (x << 1) | (((p[i / 8] >> (7 - i % 8)) & 1) as u64);
+        i += 1;
+    }
+    x
+}
+
+fn put(p: &mut [u8], start: usize, n: usize, x: u64) {
+    let mut i = start;
+    while i < start + n {
+        let mask = 1u8 << (7 - i % 8);
+        let b = i / 8;
+        if ((x >> (start + n - 1 - i)) & 1) == 1 {
+            p[b] |= mask;
+        } else {
+            p[b] &= !mask;
+        }
+        i += 1;
+    }
+}
+
+fn address(p: &[u8], start: usize) -> [u8; 32] {
+    let mut a = [0u8; 32];
+    let mut i = 0;
+    while i < 32 {
+        a[i] = get(p, start + i * 8, 8) as u8;
+        i += 1;
+    }
+    a
+}
+
+fn valid(p: &[u8], pos: usize, bits: usize) -> bool {
+    bits <= 1023 && pos + (bits + 7) / 8 <= p.len()
+        && get(p, pos * 8 + bits, (8 - bits % 8) % 8) == 0
+}
+
+fn process(p: &[u8], out: &mut [u8]) -> usize {
+    if p.len() < 129 || get(p, 0, 32) != 0x52544b31 || get(p, 32, 32) as usize != p.len() - 8
+        || p[42] != 0 || p[75] != 0 || p[108] > 1 || p[109] != 0 {
+        return 0;
+    }
+    let mut i = 0;
+    while i < 40 {
+        if i >= 8 && p[i] != generated::SCHEMA_HASH[i - 8] { return 0; }
+        out[i] = p[i];
+        i += 1;
+    }
+    let kind = get(p, 40 * 8, 16);
+    let sender = address(p, 76 * 8);
+    let bounced = p[108] == 1;
+    let state = 127 * 8;
+    let size = get(p, 125 * 8, 16) as usize;
+    let bytes = (size + 7) / 8;
+    let body_pos = 129 + bytes;
+    if !valid(p, 127, size) || body_pos > p.len() { return 0; }
+    let body = body_pos * 8;
+    let bits = get(p, body - 16, 16) as usize;
+    if !valid(p, body_pos, bits) || body_pos + (bits + 7) / 8 != p.len() { return 0; }
+    if !(kind == 1 && size == 657 || kind == 2 && size == 347) || get(p, state, 11) != 1024 { return 0; }
+    let owner = address(p, state + 11);
+    let next = 45 * 8;
+    i = 0;
+    while i < bytes + 2 {
+        out[43 + i] = p[125 + i];
+        i += 1;
+    }
+    let count = 45 + bytes;
+    let mut len = count + 1;
+    let mut exit = 0u16;
+    if kind == 1 && get(p, state + 267, 11) != 1024 { return 0; }
+    if kind == 2 {
+        if bounced || bits != 136 || get(p, body, 32) != generated::OP_TotalsInRecord as u64 {
+            exit = 400;
+        } else {
+            let r = model::totals(sender == owner,
+                get(p, state + 267, 8) as u8, get(p, state + 275, 8) as u8, get(p, state + 283, 64),
+                get(p, body + 32, 64), get(p, body + 96, 8) as u8,
+                get(p, body + 104, 8) as u8, get(p, body + 112, 8) as u8,
+                get(p, body + 120, 8) as u8, get(p, body + 128, 8) as u8);
+            exit = r.0;
+            put(out, next + 267, 8, r.1 as u64);
+            put(out, next + 275, 8, r.2 as u64);
+            put(out, next + 283, 64, r.3);
+            let ack = model::ack_send(r.4, r.5);
+            if ack.0 {
+                if ack.1 != 2 { return 0; }
+                out[count] = 1;
+                i = 0;
+                while i < 32 { out[count + 2 + i] = owner[i]; i += 1; }
+                out[count + 34] = ack.2;
+                out[count + 35] = if ack.3 { 1 } else { 0 };
+                put(out, (count + 44) * 8, 64, ack.4);
+                put(out, (count + 52) * 8, 16, 96);
+                put(out, (count + 54) * 8, 32, generated::OP_TotalsOutAck as u64);
+                put(out, (count + 58) * 8, 64, ack.5);
+                len = count + 66;
+            }
+        }
+    } else {
+        let peer = address(p, state + 278);
+        let mut candidate = peer;
+        let mut tag = 0u8;
+        let mut q = 0u64;
+        let mut slot = 0u8;
+        let mut up = false;
+        let mut d = 0u8;
+        let mut op = 0u8;
+        let mut on = 0u8;
+        let mut np = 0u8;
+        let mut nn = 0u8;
+        if bounced {
+            if bits == 168 && get(p, body, 32) == 0xffffffff && get(p, body + 32, 32) == generated::OP_DeskOutRecord as u64 {
+                tag = 4;
+                q = get(p, body + 64, 64);
+                slot = get(p, body + 128, 8) as u8;
+                op = get(p, body + 136, 8) as u8;
+                on = get(p, body + 144, 8) as u8;
+                np = get(p, body + 152, 8) as u8;
+                nn = get(p, body + 160, 8) as u8;
+            }
+        } else if bits == 299 && get(p, body, 32) == generated::OP_DeskInBind as u64 {
+            if get(p, body + 32, 11) != 1024 { return 0; }
+            tag = 1;
+            candidate = address(p, body + 43);
+        } else if bits == 113 && get(p, body, 32) == generated::OP_DeskInShift as u64 {
+            tag = 2;
+            q = get(p, body + 32, 64);
+            slot = get(p, body + 96, 8) as u8;
+            up = get(p, body + 104, 1) != 0;
+            d = get(p, body + 105, 8) as u8;
+        } else if bits == 96 && get(p, body, 32) == generated::OP_DeskInAck as u64 {
+            tag = 3;
+            q = get(p, body + 32, 64);
+        }
+        let authorized = if tag < 3 { sender == owner } else { sender == peer };
+        let r = model::desk(tag, authorized, candidate != owner && candidate != address(p, 43 * 8),
+            get(p, state + 534, 1) != 0,
+            get(p, state + 535, 8) as u8, get(p, state + 543, 8) as u8,
+            get(p, state + 551, 8) as u8, get(p, state + 559, 8) as u8,
+            get(p, state + 567, 64), get(p, state + 631, 1) != 0, get(p, state + 632, 1) != 0,
+            get(p, state + 633, 8) as u8, get(p, state + 641, 8) as u8, get(p, state + 649, 8) as u8,
+            q, slot, up, d, op, on, np, nn);
+        exit = r.0;
+        let pending = r.7;
+        if pending.5 {
+            i = 0;
+            while i < 32 { put(out, next + 278 + i * 8, 8, candidate[i] as u64); i += 1; }
+        }
+        put(out, next + 534, 1, if r.1 { 1 } else { 0 });
+        put(out, next + 535, 8, r.2 as u64);
+        put(out, next + 543, 8, r.3 as u64);
+        put(out, next + 551, 8, r.4 as u64);
+        put(out, next + 559, 8, r.5 as u64);
+        put(out, next + 567, 64, r.6);
+        put(out, next + 631, 1, if pending.0 { 1 } else { 0 });
+        put(out, next + 632, 1, if pending.1 { 1 } else { 0 });
+        put(out, next + 633, 8, pending.2 as u64);
+        put(out, next + 641, 8, pending.3 as u64);
+        put(out, next + 649, 8, pending.4 as u64);
+        let record = model::record_send(pending.6, r.6, pending.2, pending.3, pending.4, r.2, r.3, r.4, r.5);
+        if record.0 {
+            if record.1 != 1 { return 0; }
+            out[count] = 1;
+            i = 0;
+            while i < 32 { out[count + 2 + i] = peer[i]; i += 1; }
+            out[count + 34] = record.2;
+            out[count + 35] = if record.3 { 1 } else { 0 };
+            put(out, (count + 44) * 8, 64, record.4);
+            put(out, (count + 52) * 8, 16, 136);
+            put(out, (count + 54) * 8, 32, generated::OP_DeskOutRecord as u64);
+            let payload = record.5;
+            put(out, (count + 58) * 8, 64, payload.0);
+            out[count + 66] = payload.1;
+            out[count + 67] = payload.2;
+            out[count + 68] = payload.3;
+            out[count + 69] = payload.4 as u8;
+            out[count + 70] = payload.5 as u8;
+            len = count + 71;
+        }
+    }
+    out[40] = if exit == 0 { 0 } else { 1 };
+    put(out, 41 * 8, 16, exit as u64);
+    put(out, 32, 32, (len - 8) as u64);
+    len
+}
+
+#[unconfined]
+fn main() -> u8 {
+    let mut input = [0u8; 386];
+    let mut n = 0;
+    loop {
+        if n == input.len() { return 1; }
+        match io::read(0, input.split_at_mut(n).1) {
+            Ok(0) => break,
+            Ok(k) => n += k,
+            Err(_) => return 2,
+        }
+    }
+    let mut output = [0u8; 256];
+    let len = process(input.split_at(n).0, &mut output);
+    if len == 0 { return 1; }
+    let mut written = 0;
+    while written < len {
+        match io::write(1, output.split_at(len).0.split_at(written).1) {
+            Ok(0) => return 2,
+            Ok(k) => written += k,
+            Err(_) => return 2,
+        }
+    }
+    0
+}

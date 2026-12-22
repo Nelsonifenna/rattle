@@ -1,0 +1,18 @@
+{
+  "schema": 1,
+  "digest": "807228b997bbe36198e7b9f862dff1e2236ecafd1b1da4a7e359fc161fa5731c",
+  "messages": [
+    {
+      "contract": "Reconciliation",
+      "type": "Snapshot",
+      "values": {
+        "supplied": "1",
+        "borrowed": "2",
+        "poolSupply": "3",
+        "poolBorrow": "4"
+      },
+      "bits": 288,
+      "bodyBoc64": "te6cckEBAQEAJgAASEJPT0sAAAAAAAAAAQAAAAAAAAACAAAAAAAAAAMAAAAAAAAABHrxjlo="
+    }
+  ]
+}

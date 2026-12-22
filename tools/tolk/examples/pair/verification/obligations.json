@@ -1,0 +1,158 @@
+{
+  "schema": 1,
+  "properties": [
+    {
+      "id": "P1",
+      "contract": "Counter",
+      "module": "model",
+      "definition": "counter",
+      "statement": "Total deterministic Add decision for every scalar input",
+      "assumptions": [
+        "The adapter supplies the decoded scalar inputs and address comparisons"
+      ],
+      "negative": "Panic at zero",
+      "sources": [
+        "model/src/lib.rt",
+        "model/specs/Lib.antt",
+        "model/proofs/Lib.antt"
+      ]
+    },
+    {
+      "id": "P2",
+      "contract": "Counter",
+      "module": "model",
+      "definition": "counter",
+      "statement": "An accepted request increases last and adds delta without overflow",
+      "assumptions": [
+        "The adapter supplies the decoded scalar inputs and address comparisons"
+      ],
+      "negative": "Drop the increment",
+      "sources": [
+        "model/src/lib.rt",
+        "model/specs/Lib.antt",
+        "model/proofs/Lib.antt"
+      ]
+    },
+    {
+      "id": "P3",
+      "contract": "Counter",
+      "module": "model",
+      "definition": "counter",
+      "statement": "Unauthorized or stale requests preserve state",
+      "assumptions": [
+        "The adapter supplies the decoded scalar inputs and address comparisons"
+      ],
+      "negative": "Remove the owner check",
+      "sources": [
+        "model/src/lib.rt",
+        "model/specs/Lib.antt",
+        "model/proofs/Lib.antt"
+      ]
+    },
+    {
+      "id": "P6",
+      "contract": "Counter",
+      "module": "model",
+      "definition": "counter",
+      "statement": "Each accepted ID is fresh and n tracks the sum of accepted increments",
+      "assumptions": [
+        "The adapter supplies the decoded scalar inputs and address comparisons"
+      ],
+      "negative": "Accept equality",
+      "sources": [
+        "model/src/lib.rt",
+        "model/specs/Lib.antt",
+        "model/proofs/Lib.antt"
+      ],
+      "theorems": [
+        "sequence",
+        "counter-step"
+      ]
+    },
+    {
+      "id": "P1",
+      "contract": "Relay",
+      "module": "relay",
+      "definition": "forward",
+      "statement": "Total deterministic Forward decision",
+      "assumptions": [
+        "The adapter supplies the decoded scalar inputs and address comparisons"
+      ],
+      "negative": "Panic at zero",
+      "sources": [
+        "relay/src/lib.rt",
+        "relay/specs/Lib.antt",
+        "relay/proofs/Lib.antt"
+      ]
+    },
+    {
+      "id": "P3",
+      "contract": "Relay",
+      "module": "relay",
+      "definition": "forward",
+      "statement": "Unauthorized or stale requests preserve issued and send nothing",
+      "assumptions": [
+        "The adapter supplies the decoded scalar inputs and address comparisons"
+      ],
+      "negative": "Remove the owner check",
+      "sources": [
+        "relay/src/lib.rt",
+        "relay/specs/Lib.antt",
+        "relay/proofs/Lib.antt"
+      ]
+    },
+    {
+      "id": "P4",
+      "contract": "Relay",
+      "module": "relay",
+      "definition": "forward",
+      "statement": "Forward sends one intent with the supplied destination, ID and delta",
+      "assumptions": [
+        "The adapter supplies the decoded scalar inputs and address comparisons"
+      ],
+      "negative": "Change the sent delta",
+      "sources": [
+        "relay/src/lib.rt",
+        "relay/specs/Lib.antt",
+        "relay/proofs/Lib.antt"
+      ]
+    },
+    {
+      "id": "P5",
+      "contract": "Relay",
+      "module": "relay",
+      "definition": "bounce",
+      "statement": "Only a matching bounce sets failed and matching repeats are idempotent",
+      "assumptions": [
+        "The adapter supplies the decoded scalar inputs and address comparisons"
+      ],
+      "negative": "Ignore the sender",
+      "sources": [
+        "relay/src/lib.rt",
+        "relay/specs/Lib.antt",
+        "relay/proofs/Lib.antt"
+      ]
+    },
+    {
+      "id": "P6",
+      "contract": "Relay",
+      "module": "relay",
+      "definition": "forward",
+      "statement": "Each address accepts a Forward ID at most once, including histories with rejections and bounces",
+      "assumptions": [
+        "The adapter supplies the decoded scalar inputs and address comparisons"
+      ],
+      "negative": "Accept equality",
+      "sources": [
+        "relay/src/lib.rt",
+        "relay/specs/Lib.antt",
+        "relay/proofs/Lib.antt"
+      ],
+      "theorems": [
+        "sequence",
+        "forward-step",
+        "bounce-step"
+      ]
+    }
+  ]
+}

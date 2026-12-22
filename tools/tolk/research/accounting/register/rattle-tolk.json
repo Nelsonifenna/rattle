@@ -1,0 +1,120 @@
+{
+  "schema": 1,
+  "profile": "ton-internal-v1",
+  "manifest": "Acton.toml",
+  "model": "verification",
+  "roles": {
+    "issuer": {
+      "treasury": "issuer"
+    },
+    "book": {
+      "contract": "Register"
+    }
+  },
+  "cases": [
+    {
+      "id": "public-register",
+      "test": "test public register",
+      "deploy": [
+        "book"
+      ],
+      "initial": {
+        "book": {
+          "issuer": "issuer",
+          "aP": "0",
+          "aN": "0",
+          "bP": "0",
+          "bN": "0",
+          "P": "0",
+          "N": "0",
+          "last": "0"
+        }
+      },
+      "roots": [
+        {
+          "from": "issuer",
+          "to": "book",
+          "type": "Shift",
+          "args": [
+            "1",
+            "0",
+            true,
+            "254"
+          ],
+          "valueNano": "500000000",
+          "bounce": false
+        },
+        {
+          "from": "issuer",
+          "to": "book",
+          "type": "Shift",
+          "args": [
+            "2",
+            "1",
+            false,
+            "1"
+          ],
+          "valueNano": "500000000",
+          "bounce": false
+        },
+        {
+          "from": "issuer",
+          "to": "book",
+          "type": "Shift",
+          "args": [
+            "2",
+            "1",
+            false,
+            "1"
+          ],
+          "valueNano": "500000000",
+          "bounce": false
+        },
+        {
+          "from": "issuer",
+          "to": "book",
+          "type": "Shift",
+          "args": [
+            "3",
+            "1",
+            true,
+            "3"
+          ],
+          "valueNano": "500000000",
+          "bounce": false
+        },
+        {
+          "from": "issuer",
+          "to": "book",
+          "type": "Shift",
+          "args": [
+            "4",
+            "1",
+            true,
+            "1"
+          ],
+          "valueNano": "500000000",
+          "bounce": false
+        },
+        {
+          "from": "issuer",
+          "to": "book",
+          "type": "Shift",
+          "args": [
+            "5",
+            "1",
+            true,
+            "1"
+          ],
+          "valueNano": "500000000",
+          "bounce": false
+        }
+      ]
+    }
+  ],
+  "routes": [],
+  "limits": {
+    "transactionsPerCase": 256,
+    "traceBytesPerCase": 16777216
+  }
+}

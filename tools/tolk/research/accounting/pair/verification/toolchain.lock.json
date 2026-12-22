@@ -1,0 +1,46 @@
+{
+  "schema": 1,
+  "profile": "ton-internal-v1",
+  "revision": "669308c93895f194ade562d7de490e4549706eea",
+  "compiler": "f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0",
+  "bazel": "9.3.1",
+  "acton": "1.2.1",
+  "tolk": "1.5.0",
+  "node": 24,
+  "dependencies": "7c559e498dd0141da5b466d1b9f407c316761e07fa7e6f5fcf1b770f9daf35de",
+  "interface": "ea7af2ab113bd9d1bfb41f8fe431b797817fe8ef2d3270962dae5332f5de9d04",
+  "definitions": {
+    ".bazelversion": "ea5c03ac72d50565d704d4bb619237f8cdbd0f1f72f91c49762e66521e9a6126",
+    "BUILD.bazel": "292433384679a2ba9e7c4a54e2cda5398ae37ed871548c3479359839deb69c3b",
+    "MODULE.bazel": "068843bb0a727faba4f7d9ab9d8346b25cbe684ff9a9fb4f9226e4d41b23576b",
+    "generated/BUILD.bazel": "2c385ea7ac6b41fcf59f2c3e9cff9fa217ad23dfef2ccdada68b6b0e34f738ef",
+    "generated/layout.json": "264636d50d42f2ce6fe4d62495df3657b02ad5c77bf49b1fa3e3d643275ed07c",
+    "generated/schema.json": "f658dad1e0b6360ff1f32444a6a2c86e9d1192e715373831be6ef262a8e3d324",
+    "generated/src/lib.rt": "fc05d4763ff27fafed197fc6554dbfadafe20e48c2cc26bf31986c08b34a0c23",
+    "generated/vectors.json": "83d3cfcec91648c6d845045c90165a8214f876379f6e5a9e0c3c577654464e53",
+    "model/BUILD.bazel": "dd55f174dc65f6aa240bfefc401034b646fa200163655b8700b556e544676cf3",
+    "model/proofs/Lib.antt": "24e82b583806c68ea74ac941ecfc520565b0177c4fa8bf7edc2d8073eaa7659f",
+    "model/specs/Lib.antt": "cdd5ae902931ae05a3f604864edccccc734b69ef94ed396360b66e4979aae143",
+    "model/src/lib.rt": "b00d87b4a12e10a2a99fe31430c2ad5b5dba4192cd624ff1bd7bf90a9f10166c",
+    "obligations.json": "807938550b37ff89c77378c587ae8b0f7bd6818919ece9b638a957405edb2240",
+    "scope.json": "8821e2356512cea5048f4468adda343a345107d9a1bc7e17725aee0949137654",
+    "src/main.rt": "e03966082d20598c2c6890932ec04b05944afca4c8e322475720ca88b33e1608"
+  },
+  "scope": {
+    "desk": [
+      "L1",
+      "L2",
+      "L4",
+      "L5",
+      "L6",
+      "S1"
+    ],
+    "totals": [
+      "L1",
+      "L3",
+      "L5",
+      "L6",
+      "S1"
+    ]
+  }
+}

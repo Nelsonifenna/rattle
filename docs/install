@@ -1,0 +1,164 @@
+#!/usr/bin/env bash
+# Keep the entry point last so a partial download cannot start an installation
+
+repo=ever-guild/rattle
+compiler=rattle-linux-x86_64.tar.gz
+driver=rattle-tolk-linux-x86_64.tar.gz
+report=verification-summary.json
+number='(0|[1-9][0-9]*)'
+version="^$number\\.$number\\.$number(-((alpha|beta)\\.$number))?$"
+
+fail_install() {
+    printf 'rattle: %s\n' "$*" >&2
+    exit 1
+}
+
+download_release_file() {
+    curl --proto '=https' --proto-redir '=https' -fsSL --retry 3 "$1" -o "$2"
+}
+
+verify_archive() {
+    local dir=$1 revision=$2 name=$3 sums=$4 member=$5 digest
+    digest=$(sha256sum < "$dir/$name")
+    digest=${digest%% *}
+    printf '%s  %s\n' "$digest" "$name" | cmp -s - "$dir/$sums" ||
+        fail_install "Unexpected checksum for $name"
+    # Accept only regular files and directories in a fresh installation
+    tar -tvzf "$dir/$name" --numeric-owner --quoting-style=escape |
+        awk '/^[^d-]/ { bad=1 } END { exit bad }' ||
+        fail_install "Unexpected archive entry in $name"
+    tar -tzf "$dir/$name" --quoting-style=escape |
+        awk '/^\/|(^|\/)\.\.(\/|$)|\\/ || seen[$0]++ { bad=1 } END { exit bad }' ||
+        fail_install "Unexpected path in $name"
+    tar -xOzf "$dir/$name" "$member" | cmp -s - <(printf '%s\n' "$revision") ||
+        fail_install "Wrong revision in $name"
+}
+
+verify_pair() {
+    local dir=$1 revision=$2
+    verify_archive "$dir" "$revision" "$compiler" SHA256SUMS REVISION
+    verify_archive "$dir" "$revision" "$driver" SHA256SUMS.tolk ./REVISION
+    local c t
+    c=$(sha256sum < "$dir/$compiler")
+    t=$(sha256sum < "$dir/$driver")
+    jq -es --arg rev "$revision" --arg c "${c%% *}" --arg t "${t%% *}" '
+        length == 1 and (.[0] |
+        .revision == $rev and .status == "pass" and .skipped == [] and
+        .archives.compiler == $c and .archives.tool == $t and
+        (.tests | keys) == [range(1;21) | "T" + (if . < 10 then "0" else "" end) + tostring] and
+        all(.tests[]; .status == "pass"))
+    ' "$dir/$report" >/dev/null || fail_install "Incomplete or inconsistent $report"
+}
+
+install_rattle() {
+    local prefix=${RATTLE_PREFIX:-"$HOME/.local"} requested=${RATTLE_TAG:-} endpoint=latest
+    while (($#)); do
+        case "$1" in
+            --tag) requested=${2:?Expected a release tag}; shift 2 ;;
+            --prefix) prefix=${2:?Expected an installation prefix}; shift 2 ;;
+            --help) echo 'Usage: bash install [--tag VERSION] [--prefix DIRECTORY]'; return ;;
+            *) fail_install "Unknown option $1" ;;
+        esac
+    done
+    if [[ -n $requested ]]; then
+        [[ $requested =~ $version ]] || fail_install "Invalid release tag $requested"
+        endpoint=tags/$requested
+    fi
+    [[ $(uname -sm) == 'Linux x86_64' ]] && grep -qw avx2 /proc/cpuinfo ||
+        fail_install 'Rattle requires Linux x86-64 with AVX2'
+    local cmd
+    for cmd in curl jq git tar sha256sum cmp awk diff realpath; do
+        command -v "$cmd" >/dev/null || fail_install "Install $cmd first"
+    done
+    prefix=$(realpath -m "$prefix")
+    local root=$prefix/share/rattle bin=$prefix/bin
+    mkdir -p "$root" "$bin"
+    stage=$(mktemp -d "$root/.install.XXXXXXXX")
+    trap 'rm -rf -- "$stage"' EXIT
+    local tag revision source=$stage/release/source asset tool=yes
+    download_release_file "https://api.github.com/repos/$repo/releases/$endpoint" "$stage/release.json"
+    tag=$(jq -er 'select(.draft == false) | .tag_name | strings' "$stage/release.json")
+    [[ $tag =~ $version && ( -z $requested || $tag == "$requested" ) ]] ||
+        fail_install 'Unexpected release tag'
+    local assets=("$compiler" SHA256SUMS)
+    case "$tag" in
+        1.0.0-alpha.0|1.0.0-alpha.1) tool=no ;;
+        *) assets+=("$driver" SHA256SUMS.tolk "$report") ;;
+    esac
+    if [[ $tag != 1.0.0-alpha.0 ]]; then
+        command -v gh >/dev/null || fail_install 'Install GitHub CLI and sign in with gh auth login'
+    fi
+    for asset in "${assets[@]}"; do
+        jq -e --arg name "$asset" 'any(.assets[]; .state == "uploaded" and .name == $name)' \
+            "$stage/release.json" >/dev/null || fail_install "$tag lacks $asset"
+    done
+    for cmd in rattle rattle-tolk; do
+        if [[ -e $bin/$cmd || -L $bin/$cmd ]]; then
+            [[ $(readlink "$bin/$cmd") == "$root/current/bin/$cmd" ]] ||
+                fail_install "Refusing to overwrite $bin/$cmd"
+        fi
+    done
+    [[ ! -e $root/current || -L $root/current ]] || fail_install "Expected a link at $root/current"
+    printf 'Installing Rattle %s\n' "$tag"
+    git init -q "$source"
+    GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git -C "$source" fetch -q --depth=1 "https://github.com/$repo.git" "refs/tags/$tag:refs/tags/$tag"
+    git -C "$source" checkout -q --detach "refs/tags/$tag"
+    revision=$(git -C "$source" rev-parse HEAD)
+    for asset in "${assets[@]}"; do
+        download_release_file "https://github.com/$repo/releases/download/$tag/$asset" "$stage/$asset"
+        if [[ $tag != 1.0.0-alpha.0 ]]; then
+            gh attestation verify "$stage/$asset" -R "$repo" \
+                --signer-workflow "$repo/.github/workflows/release.yml" \
+                --source-digest "$revision" --source-ref refs/heads/main --deny-self-hosted-runners
+        fi
+    done
+    if [[ $tag == 1.0.0-alpha.0 ]]; then
+        [[ $revision == a5c84c96fff6722989846b0dcffe656132887cf6 ]] || fail_install 'Unexpected alpha.0 revision'
+        printf 'c55c445ee580b55338c522e347ae7a381e5dfd47c84de68c897e65f52ab7f265  %s\n' "$compiler" |
+            cmp -s - "$stage/SHA256SUMS" || fail_install 'Unexpected alpha.0 archive'
+    fi
+    if [[ $tool == yes ]]; then
+        verify_pair "$stage" "$revision"
+    else
+        verify_archive "$stage" "$revision" "$compiler" SHA256SUMS REVISION
+    fi
+    mkdir "$source/rattle/build" "$stage/release/bin"
+    tar --no-same-owner --no-same-permissions -xzf "$stage/$compiler" -C "$source/rattle/build"
+    [[ -x $source/rattle/build/rattle ]] || fail_install 'Missing compiler'
+    ln -s ../source/rattle/build/rattle "$stage/release/bin/rattle"
+    if [[ $tool == yes ]]; then
+        mkdir "$stage/release/tool"
+        tar --no-same-owner --no-same-permissions -xzf "$stage/$driver" -C "$stage/release/tool"
+        [[ -x $stage/release/tool/src/cli.ts ]] || fail_install 'Missing Tolk driver'
+        ln -s ../tool/src/cli.ts "$stage/release/bin/rattle-tolk"
+    fi
+    if [[ -e $root/$tag || -L $root/$tag ]]; then
+        [[ -d $root/$tag && ! -L $root/$tag ]] &&
+            diff -qr --no-dereference -x .git "$stage/release" "$root/$tag" >/dev/null ||
+            fail_install "Existing installation differs at $root/$tag"
+    else
+        mv -T "$stage/release" "$root/$tag"
+    fi
+    ln -s "$tag" "$stage/current"
+    for cmd in rattle rattle-tolk; do
+        if [[ -x $root/$tag/bin/$cmd && ! -L $bin/$cmd ]]; then
+            ln -s "$root/current/bin/$cmd" "$bin/$cmd"
+        fi
+    done
+    mv -Tf "$stage/current" "$root/current"
+    if [[ $tool == no && -L $bin/rattle-tolk ]]; then
+        unlink "$bin/rattle-tolk"
+    fi
+    printf 'Installed %s in %s\n' "$tag" "$root/$tag"
+    if [[ $tool == no ]]; then printf '%s ships the compiler only\n' "$tag"; fi
+    case ":$PATH:" in
+        *":$bin:"*) ;;
+        *) printf 'For this shell run\nexport PATH=%q:"$PATH"\n' "$bin" ;;
+    esac
+}
+
+if [[ -z ${BASH_SOURCE[0]-} || ${BASH_SOURCE[0]} == "$0" ]]; then
+    set -euo pipefail
+    umask 077
+    install_rattle "$@" </dev/null
+fi

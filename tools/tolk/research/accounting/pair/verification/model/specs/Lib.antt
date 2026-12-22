@@ -1,0 +1,458 @@
+from std.Path use refl, ap, ◌∙◌
+from std.List use List, [], ◌∷◌
+from Prim.Native.Nat use ℕ, ◌<◌
+from native.Bool use leb, ltb, eqb, leb-eq-false_iff, leb-eq-true_iff
+from std.Bool use Bool, cond, true, false
+from RattleGenerated.Prelude use ◌+◌, ◌-◌, ◌≤◌, ◌≡◌
+
+abbrev pub canonical : ℕ → ℕ → Bool
+canonical p n = cond (eqb p 0) true (eqb n 0)
+
+abbrev pub position : ℕ → ℕ → Bool → ℕ → ℕ × ℕ
+position p n up d =
+    let credit = p + cond up d 0 in
+    let debt = n + cond up 0 d in
+    (credit - debt, debt - credit)
+
+abbrev pub validRecord : ℕ → ℕ → ℕ → ℕ → ℕ → Bool
+validRecord slot op on np nn =
+    let credit = np + on in
+    let debt = nn + op in
+    cond (ltb 1 slot) false
+      (cond (canonical op on)
+        (cond (canonical np nn)
+          (cond (eqb credit debt) false
+            (cond (ltb (debt + 255) credit) false (leb debt (credit + 255)))) false) false)
+
+abbrev pub Report : Type 0
+Report = ℕ × ℕ × ℕ × ℕ × Bool × ℕ
+
+abbrev pub totals : Bool → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → Report
+totals sender p n last q slot op on np nn =
+    let reject : ℕ → Report = λ code. (code, p, n, last, false, 0) in
+    let nextP = p - op + np in
+    let nextN = n - on + nn in
+    let post = cond (ltb p op) (reject 405)
+      (cond (ltb n on) (reject 405)
+        (cond (ltb 255 nextP) (reject 405)
+          (cond (ltb 255 nextN) (reject 405) (0, nextP, nextN, q, true, q)))) in
+    cond sender
+      (cond (leb q last) (reject 402)
+        (cond (validRecord slot op on np nn) post (reject 403)))
+      (reject 401)
+
+-- The last two flags select a peer write and a single Record to the bound peer
+abbrev pub Desk : Type 0
+Desk = ℕ × Bool × ℕ × ℕ × ℕ × ℕ × ℕ × (Bool × Bool × ℕ × ℕ × ℕ × Bool × Bool)
+
+abbrev pub desk : ℕ → Bool → Bool → Bool → ℕ → ℕ → ℕ → ℕ → ℕ → Bool → Bool → ℕ → ℕ → ℕ
+    → ℕ → ℕ → Bool → ℕ → ℕ → ℕ → ℕ → ℕ → Desk
+desk tag sender peerOk bound ap an bp bn last busy failed saved sp sn q slot up d op on np nn =
+    let reject : ℕ → Desk = λ code. (code, bound, ap, an, bp, bn, last, (busy, failed, saved, sp, sn, false, false)) in
+    let snapshot = cond busy
+          (cond bound (cond failed false (cond (leb saved 1) (canonical sp sn) false)) false)
+          (cond (eqb saved 0) (cond (eqb sp 0) (eqb sn 0) false) false) in
+    let valid = cond (canonical ap an) (cond (canonical bp bn) snapshot false) false in
+    let bind : Desk = cond bound (reject 404) (cond busy (reject 404)
+          (cond peerOk (0, true, ap, an, bp, bn, last, (busy, failed, saved, sp, sn, true, false)) (reject 403))) in
+    let fresh = cond (eqb slot 0) (position ap an up d) (position bp bn up d) in
+    let issue : Desk = cond (eqb slot 0)
+          (0, bound, fresh.0, fresh.1, bp, bn, q, (true, false, slot, ap, an, false, true))
+          (0, bound, ap, an, fresh.0, fresh.1, q, (true, false, slot, bp, bn, false, true)) in
+    let shift : Desk = cond bound (cond busy (reject 404)
+          (cond (leb q last) (reject 402)
+            (cond (ltb 1 slot) (reject 403) (cond (eqb d 0) (reject 403)
+              (cond (ltb 255 fresh.0) (reject 403) (cond (ltb 255 fresh.1) (reject 403) issue)))))) (reject 404) in
+    let matchNew = cond (eqb saved 0)
+          (cond (eqb np ap) (eqb nn an) false) (cond (eqb np bp) (eqb nn bn) false) in
+    let matching = cond (eqb slot saved) (cond (eqb op sp) (cond (eqb on sn) matchNew false) false) false in
+    let restore : Desk = cond (eqb saved 0)
+          (0, bound, sp, sn, bp, bn, last, (false, true, 0, 0, 0, false, false))
+          (0, bound, ap, an, sp, sn, last, (false, true, 0, 0, 0, false, false)) in
+    let finish : Desk = cond (eqb tag 3)
+          (0, bound, ap, an, bp, bn, last, (false, false, 0, 0, 0, false, false))
+          (cond matching restore (reject 402)) in
+    let response = cond bound (cond busy (cond (eqb q last) finish (reject 402)) (reject 404)) (reject 404) in
+    let dispatch = cond (eqb tag 1) bind (cond (eqb tag 2) shift response) in
+    cond (eqb tag 0) (reject 400) (cond (ltb 4 tag) (reject 400)
+      (cond sender (cond valid dispatch (reject 404)) (reject 401)))
+
+abbrev pub replaced : ℕ → ℕ → ℕ → ℕ → Type 0
+replaced total old fresh result =
+    (old ≤ total) × (result + old ≡ total + fresh) × (result ≤ 255)
+
+pub replacement : (other old fresh : ℕ) → other + fresh ≤ 255
+    → replaced (other + old) old fresh (other + fresh)
+replacement other old fresh bound = (omega, omega, bound)
+
+pub desk-position : (p n d : ℕ) (up : Bool)
+    → let r = position p n up d in
+      (canonical r.0 r.1 ≡ true) × (r.0 + n + cond up 0 d ≡ r.1 + p + cond up d 0)
+desk-position p n d true = (grind_qf, omega)
+desk-position p n d false = (grind_qf, omega)
+
+abbrev pub dispatch : Desk → ℕ → Bool → Bool → ℕ → ℕ → Bool → ℕ → ℕ → ℕ → ℕ → ℕ → Desk
+dispatch s tag sender peerOk q slot up d op on np nn =
+    desk tag sender peerOk s.1 s.2 s.3 s.4 s.5 s.6 s.7.0 s.7.1 s.7.2 s.7.3 s.7.4 q slot up d op on np nn
+
+abbrev pub shift : Desk → Bool → ℕ → ℕ → Bool → ℕ → Desk
+shift s sender q slot up d = dispatch s 2 sender false q slot up d 0 0 0 0
+
+abbrev pub newP : Desk → ℕ
+newP s = cond (eqb s.7.2 0) s.2 s.4
+
+abbrev pub newN : Desk → ℕ
+newN s = cond (eqb s.7.2 0) s.3 s.5
+
+abbrev pub post : Desk → Report → Report
+post s t = totals true t.1 t.2 t.3 s.6 s.7.2 s.7.3 s.7.4 (newP s) (newN s)
+
+abbrev pub ack : Desk → ℕ → Desk
+ack s q = dispatch s 3 true false q 0 false 0 0 0 0 0
+
+abbrev pub bounce : Desk → Desk
+bounce s = dispatch s 4 true false s.6 s.7.2 false 0 s.7.3 s.7.4 (newP s) (newN s)
+
+pub desk-sequence : (s : Desk) (sender : Bool) (q slot : ℕ) (up : Bool) (d : ℕ)
+    → let r = shift s sender q slot up d in
+      (s.6 ≤ r.6) × (r.0 ≡ 0 → (s.6 < q) × (r.6 ≡ q))
+desk-sequence s sender q slot up d = (grind_qf, λ ok. (grind_qf ok, grind_qf ok))
+
+pub totals-sequence : (p n last q slot op on np nn : ℕ) (sender : Bool)
+    → let r = totals sender p n last q slot op on np nn in
+      (last ≤ r.3) × (r.0 ≡ 0 → (last < q) × (r.3 ≡ q))
+totals-sequence p n last q slot op on np nn sender = (grind_qf, λ ok. (grind_qf ok, grind_qf ok))
+
+pub record-totals : (p n last q slot op on np nn : ℕ) (sender : Bool)
+    → let r = totals sender p n last q slot op on np nn in
+      r.0 ≡ 0 → (replaced p op np r.1) × (replaced n on nn r.2)
+record-totals p n last q slot op on np nn sender h =
+    ((grind_qf h, grind_qf h, grind_qf h), (grind_qf h, grind_qf h, grind_qf h))
+
+pub totals-intent : (p n last q slot op on np nn : ℕ) (sender : Bool)
+    → let r = totals sender p n last q slot op on np nn in
+      (r.4 ≡ eqb r.0 0) × (r.4 ≡ true → r.5 ≡ q)
+totals-intent p n last q slot op on np nn sender = (grind_qf, λ sent. grind_qf sent)
+
+pub desk-intent : (s : Desk) (sender : Bool) (q slot : ℕ) (up : Bool) (d : ℕ)
+    → let r = shift s sender q slot up d in
+      (r.7.6 ≡ eqb r.0 0) × (r.7.6 ≡ true →
+        (r.1 ≡ true) × (r.7.0 ≡ true) × (r.6 ≡ q) × (r.7.2 ≡ slot)
+        × (r.7.3 ≡ cond (eqb slot 0) s.2 s.4) × (r.7.4 ≡ cond (eqb slot 0) s.3 s.5)
+        × (newP r ≡ (position r.7.3 r.7.4 up d).0) × (newN r ≡ (position r.7.3 r.7.4 up d).1))
+desk-intent s sender q slot up d =
+    (grind_qf, λ sent. (grind_qf sent, grind_qf sent, grind_qf sent, grind_qf sent,
+        grind_qf sent, grind_qf sent, grind_qf sent, grind_qf sent))
+
+-- The adapter resolves peer (1) and owner (2) to addresses and packs the payload
+abbrev pub Send : Type 0 → Type 0
+Send A = Bool × ℕ × ℕ × Bool × ℕ × A
+
+abbrev pub ordered : {A : Type 0} → Send A → List (ℕ × ℕ × Bool × ℕ × A)
+ordered x = cond x.0 ((x.1, x.2, x.3, x.4, x.5) ∷ []) []
+
+abbrev pub ack_send : Bool → ℕ → Send ℕ
+ack_send sent q = (sent, 2, 0, false, 50000000, q)
+
+abbrev pub Payload : Type 0
+Payload = ℕ × ℕ × ℕ × ℕ × ℕ × ℕ
+
+abbrev pub record_send : Bool → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → Send Payload
+record_send sent q slot op on ap an bp bn =
+    (sent, 1, 0, true, 200000000, (q, slot, op, on, cond (eqb slot 0) ap bp, cond (eqb slot 0) an bn))
+
+pub ack-message : (r : Report) → ordered (ack_send r.4 r.5) ≡
+    cond r.4 ((2, 0, false, 50000000, r.5) ∷ []) []
+ack-message r = refl
+
+pub record-message : (s : Desk) →
+    ordered (record_send s.7.6 s.6 s.7.2 s.7.3 s.7.4 s.2 s.3 s.4 s.5) ≡
+    cond s.7.6 ((1, 0, true, 200000000, (s.6, s.7.2, s.7.3, s.7.4, newP s, newN s)) ∷ []) []
+record-message s = refl
+
+pub desk-pending : (s : Desk) (tag : ℕ) (sender peerOk : Bool) (q slot : ℕ) (up : Bool)
+    (d op on np nn : ℕ)
+    → let r = dispatch s tag sender peerOk q slot up d op on np nn in
+      (s.1 ≡ true → r.7.5 ≡ false) ×
+      (s.7.0 ≡ true → r.7.0 ≡ false →
+        (sender ≡ true) × (q ≡ s.6) × (r.6 ≡ s.6) × (r.7.6 ≡ false)
+        × (tag ≡ 4 → (slot ≡ s.7.2) × (op ≡ s.7.3) × (on ≡ s.7.4)
+          × (np ≡ newP s) × (nn ≡ newN s) × (r.7.1 ≡ true)))
+desk-pending s tag sender peerOk q slot up d op on np nn =
+    (λ bound. grind_qf bound, λ busy done.
+      (grind_qf (busy, done) steps 12000000, grind_qf (busy, done) steps 12000000, grind_qf (busy, done) steps 12000000, grind_qf (busy, done) steps 12000000,
+       λ returned. (grind_qf (busy, done, returned), grind_qf (busy, done, returned),
+           grind_qf (busy, done, returned), grind_qf (busy, done, returned),
+           grind_qf (busy, done, returned), grind_qf (busy, done, returned))))
+
+abbrev pub settled : Desk → Report → Type 0
+settled s t = (s.2 + s.4 ≡ t.1) × (s.3 + s.5 ≡ t.2) × (t.1 ≤ 255) × (t.2 ≤ 255)
+
+abbrev pub pending : Desk → Report → Type 0
+pending s t = (s.2 + s.4 + s.7.3 ≡ t.1 + newP s) × (s.3 + s.5 + s.7.4 ≡ t.2 + newN s)
+    × (t.1 ≤ 255) × (t.2 ≤ 255)
+
+pub record-flight : (s : Desk) (t : Report) (sender : Bool) (q slot : ℕ) (up : Bool) (d : ℕ)
+    → settled s t → let r = shift s sender q slot up d in
+      r.7.6 ≡ true → pending r t
+record-flight s t sender q slot up d h sent =
+    (grind_qf (h.0, sent), grind_qf (h.1, sent), h.2, h.3)
+
+pub ack-flight : (s : Desk) (t : Report) → pending s t → (post s t).4 ≡ true → settled s (post s t)
+ack-flight s t h sent =
+    (grind_qf (h.0, sent), grind_qf (h.1, sent), grind_qf sent, grind_qf sent)
+
+pub return-flight : (s : Desk) (t : Report) → pending s t → (post s t).4 ≡ false → pending s (post s t)
+return-flight s t h refused =
+    (grind_qf (h.0, refused), grind_qf (h.1, refused), grind_qf (h.2, refused), grind_qf (h.3, refused))
+
+abbrev pub ready : Desk → Bool
+ready s = cond s.1 (cond s.7.0 (cond s.7.1 false
+    (cond (leb s.7.2 1) (cond (canonical s.7.3 s.7.4)
+      (cond (canonical s.2 s.3) (canonical s.4 s.5) false) false) false)) false) false
+
+pub issued : (s : Desk) (sender : Bool) (q slot : ℕ) (up : Bool) (d : ℕ)
+    → let r = shift s sender q slot up d in r.7.6 ≡ true → ready r ≡ true
+issued s sender q slot up d h = grind_qf h
+
+abbrev pub Slots : Type 0
+Slots = ℕ × ℕ × ℕ × ℕ
+
+abbrev pub before : Desk → Slots
+before s = cond (eqb s.7.2 0) (s.7.3, s.7.4, s.4, s.5) (s.2, s.3, s.7.3, s.7.4)
+
+abbrev pub projection : Desk → Slots → Type 0
+projection s b = (s.2 ≡ b.0) × (s.3 ≡ b.1) × (s.4 ≡ b.2) × (s.5 ≡ b.3)
+
+abbrev pub move : Slots → ℕ → Bool → ℕ → Slots
+move b slot up d =
+    let a = position b.0 b.1 up d in
+    let c = position b.2 b.3 up d in
+    cond (eqb slot 0) (a.0, a.1, b.2, b.3) (b.0, b.1, c.0, c.1)
+
+pub committed : (s : Desk) (b : Slots) (sender : Bool) (q slot : ℕ) (up : Bool) (d : ℕ)
+    → projection s b → let r = shift s sender q slot up d in
+      r.7.6 ≡ true → projection r (move b slot up d)
+committed s b sender q slot up d h sent =
+    (grind_qf (h.0, h.1, sent), grind_qf (h.0, h.1, sent),
+     grind_qf (h.2, h.3, sent), grind_qf (h.2, h.3, sent))
+
+pub snapshot : (s : Desk) (b : Slots) (sender : Bool) (q slot : ℕ) (up : Bool) (d : ℕ)
+    → projection s b → let r = shift s sender q slot up d in
+      r.7.6 ≡ true → ((before r).0 ≡ b.0) × ((before r).1 ≡ b.1) × ((before r).2 ≡ b.2) × ((before r).3 ≡ b.3)
+snapshot s b sender q slot up d h sent =
+    (grind_qf (h.0, sent), grind_qf (h.1, sent), grind_qf (h.2, sent), grind_qf (h.3, sent))
+
+abbrev pub terminal : Desk → Report → Slots → Type 0
+terminal s t b = settled s t × projection s b × (s.7.0 ≡ false)
+
+pub returned : (s : Desk) (t : Report) (b : Slots) → ready s ≡ true → pending s t
+    → ((before s).0 ≡ b.0) × ((before s).1 ≡ b.1) × ((before s).2 ≡ b.2) × ((before s).3 ≡ b.3)
+    → terminal (bounce s) t b
+returned s t b ok h old =
+    ((grind_qf (ok, h.0), grind_qf (ok, h.1), h.2, h.3),
+     (grind_qf (ok, old.0), grind_qf (ok, old.1), grind_qf (ok, old.2), grind_qf (ok, old.3)),
+     grind_qf ok)
+
+pub acknowledged : (s : Desk) (t : Report) (b : Slots) → ready s ≡ true → settled s t
+    → projection s b → t.5 ≡ s.6 → terminal (ack s t.5) t b
+acknowledged s t b ok h book same =
+    ((grind_qf h.0, grind_qf h.1, h.2, h.3),
+     (grind_qf book.0, grind_qf book.1, grind_qf book.2, grind_qf book.3), grind_qf (ok, same))
+
+pub rejected : (s : Desk) (t : Report) (b : Slots) (sender : Bool) (q slot : ℕ) (up : Bool) (d : ℕ)
+    → terminal s t b → let r = shift s sender q slot up d in r.7.6 ≡ false → terminal r t b
+rejected s t b sender q slot up d h denied =
+    ((grind_qf (denied, h.0.0), grind_qf (denied, h.0.1), h.0.2, h.0.3),
+     (grind_qf (denied, h.1.0), grind_qf (denied, h.1.1), grind_qf (denied, h.1.2), grind_qf (denied, h.1.3)),
+     grind_qf (denied, h.2))
+
+abbrev pub bound : Desk
+bound = desk 1 true true false 0 0 0 0 0 false false 0 0 0 0 0 false 0 0 0 0 0
+
+pub data History : Desk → Report → Slots → Type 0 where
+    start : History bound (0, 0, 0, 0, false, 0) (0, 0, 0, 0)
+    idle : {s : Desk} {t : Report} {b : Slots} (sender : Bool) (q slot : ℕ) (up : Bool) (d : ℕ)
+        → History s t b → (shift s sender q slot up d).7.6 ≡ false
+        → History (shift s sender q slot up d) t b
+    success : {s : Desk} {t : Report} {b : Slots} (sender : Bool) (q slot : ℕ) (up : Bool) (d : ℕ)
+        → History s t b → (shift s sender q slot up d).7.6 ≡ true
+        → (post (shift s sender q slot up d) t).4 ≡ true
+        → History (ack (shift s sender q slot up d) (post (shift s sender q slot up d) t).5)
+            (post (shift s sender q slot up d) t) (move b slot up d)
+    refusal : {s : Desk} {t : Report} {b : Slots} (sender : Bool) (q slot : ℕ) (up : Bool) (d : ℕ)
+        → History s t b → (shift s sender q slot up d).7.6 ≡ true
+        → (post (shift s sender q slot up d) t).4 ≡ false
+        → History (bounce (shift s sender q slot up d)) (post (shift s sender q slot up d) t) b
+
+pub reply-id : (s : Desk) (t : Report) → (post s t).4 ≡ true → (post s t).5 ≡ s.6
+reply-id s t agreed = grind_qf agreed
+
+pub pair-history : {s : Desk} {t : Report} {b : Slots} → History s t b → terminal s t b
+pair-history start = ((refl, refl, omega, omega), (refl, refl, refl, refl), refl)
+pair-history (idle {s} {t} {b} sender q slot up d h denied) =
+    rejected s t b sender q slot up d (pair-history h) denied
+pair-history (success {s} {t} {b} sender q slot up d h sent agreed) =
+    let prev = pair-history h in
+    let r = shift s sender q slot up d in
+    let flight = record-flight s t sender q slot up d prev.0 sent in
+    acknowledged r (post r t) (move b slot up d)
+      (issued s sender q slot up d sent) (ack-flight r t flight agreed)
+      (committed s b sender q slot up d prev.1 sent) (reply-id r t agreed)
+pair-history (refusal {s} {t} {b} sender q slot up d h sent denied) =
+    let prev = pair-history h in
+    let r = shift s sender q slot up d in
+    let flight = record-flight s t sender q slot up d prev.0 sent in
+    returned r (post r t) b (issued s sender q slot up d sent)
+      (return-flight r t flight denied) (snapshot s b sender q slot up d prev.1 sent)
+
+pub recovery : History
+    (0, true, 254, 0, 1, 0, 5, (false, false, 0, 0, 0, false, false))
+    (0, 255, 0, 5, true, 5) (254, 0, 1, 0)
+recovery =
+    let a = success true 1 0 true 254 start refl refl in
+    let b = success true 2 1 false 1 a refl refl in
+    let c = refusal true 3 1 true 3 b refl refl in
+    let d = success true 4 1 true 1 c refl refl in
+    success true 5 1 true 1 d refl refl
+
+-- The queue belongs to the scheduler and never enters either local step
+pub data Queue : Type 0 where
+    in-transit : Desk → Report → Queue
+    reply : Desk → Report → Queue
+    returned-record : Desk → Report → Queue
+    empty : Desk → Report → Queue
+
+abbrev pub remaining : Queue → ℕ
+remaining (in-transit _ _) = 2
+remaining (reply _ _) = 1
+remaining (returned-record _ _) = 1
+remaining (empty _ _) = 0
+
+abbrev pub deliver : Queue → Queue
+deliver (in-transit s t) =
+    let r = post s t in cond r.4 (reply s r) (returned-record s r)
+deliver (reply s t) = empty (ack s t.5) t
+deliver (returned-record s t) = empty (bounce s) t
+deliver (empty s t) = empty s t
+
+abbrev pub finished : Queue → Type 0
+finished (empty s _) = (s.0 ≡ 0) × (s.7.0 ≡ false) × (s.7.6 ≡ false)
+finished _ = false ≡ true
+
+abbrev pub drain : Queue → Type 0
+drain queue = (remaining queue ≡ 2) × ((remaining (deliver queue) ≡ 1)
+    × (remaining (deliver (deliver queue)) ≡ 0) × finished (deliver (deliver queue)))
+
+pub completion : (s : Desk) (t : Report) (sender : Bool) (q slot : ℕ) (up : Bool) (d : ℕ)
+    → let r = shift s sender q slot up d in r.7.6 ≡ true → drain (in-transit r t)
+completion s t sender q slot up d sent =
+    let r = shift s sender q slot up d in
+    let ok = issued s sender q slot up d sent in
+    let next = post r t in
+    (refl, go r ok next.4 refl)
+  where
+    go : (r : Desk) → ready r ≡ true → (accepted : Bool) → (post r t).4 ≡ accepted
+        → let next = post r t in
+          let queue = cond accepted (reply r next) (returned-record r next) in
+          (remaining queue ≡ 1) × (remaining (deliver queue) ≡ 0) × finished (deliver queue)
+    go r ok true agreed =
+        let same = reply-id r t agreed in
+        (refl, refl, (grind_qf (ok, same), grind_qf (ok, same), grind_qf (ok, same)))
+    go r ok false _ = (refl, refl, (grind_qf ok, grind_qf ok, grind_qf ok))
+
+-- Totals can lag behind Desk after a return, but never leads it
+abbrev pub clean : Desk → Bool
+clean s = cond s.1 (cond s.7.0 false
+    (cond (eqb s.7.2 0) (cond (eqb s.7.3 0) (cond (eqb s.7.4 0)
+      (cond (canonical s.2 s.3) (canonical s.4 s.5) false) false) false) false)) false
+
+abbrev pub available : Desk → Report → Type 0
+available s t = (clean s ≡ true) × (t.3 ≤ s.6)
+
+pub after-ack : (s : Desk) (t : Report) → ready s ≡ true → (post s t).4 ≡ true
+    → available (ack s (post s t).5) (post s t)
+after-ack s t ok agreed =
+    let same = reply-id s t agreed in (grind_qf (ok, same), grind_qf agreed)
+
+pub after-return : (s : Desk) (t : Report) → ready s ≡ true → t.3 ≤ s.6
+    → available (bounce s) (post s t)
+after-return s t ok seq = (grind_qf ok, grind_qf seq)
+
+pub available-history : {s : Desk} {t : Report} {b : Slots} → History s t b → available s t
+available-history start = (refl, omega)
+available-history (idle {s} {t} {b} sender q slot up d h denied) =
+    let prev = available-history h in
+    (grind_qf (denied, prev.0), grind_qf prev.1)
+available-history (success {s} {t} {b} sender q slot up d h sent agreed) =
+    after-ack (shift s sender q slot up d) t (issued s sender q slot up d sent) agreed
+available-history (refusal {s} {t} {b} sender q slot up d h sent denied) =
+    let prev = available-history h in
+    after-return (shift s sender q slot up d) t (issued s sender q slot up d sent) (grind_qf prev.1)
+
+abbrev pub local-code : Desk → Bool → ℕ → ℕ → Bool → ℕ → ℕ
+local-code s sender q slot up d =
+    let fresh = position (cond (eqb slot 0) s.2 s.4) (cond (eqb slot 0) s.3 s.5) up d in
+    cond sender (cond (ltb s.6 q)
+      (cond (leb slot 1) (cond (ltb 0 d)
+        (cond (leb fresh.0 255) (cond (leb fresh.1 255) 0 403) 403) 403) 403) 402) 401
+
+pub desk-priority : (s : Desk) (sender : Bool) (q slot : ℕ) (up : Bool) (d : ℕ)
+    → clean s ≡ true → let r = shift s sender q slot up d in
+      (r.0 ≡ local-code s sender q slot up d) × (r.7.6 ≡ eqb (local-code s sender q slot up d) 0)
+desk-priority s sender q slot up d ok = (grind_qf ok, grind_qf ok)
+
+-- A complete recount gives the decision independently of the incremental implementation
+abbrev pub component-code : Desk → ℕ
+component-code r = cond (leb (r.2 + r.4) 255) (cond (leb (r.3 + r.5) 255) 0 405) 405
+
+pub record-priority : (r : Desk) (t : Report) → pending r t → t.3 < r.6
+    → validRecord r.7.2 r.7.3 r.7.4 (newP r) (newN r) ≡ true
+    → (r.7.3 ≤ t.1) × (r.7.4 ≤ t.2)
+    → ((post r t).0 ≡ component-code r) × ((post r t).4 ≡ eqb (component-code r) 0)
+record-priority r t sums fresh valid fits =
+    (grind_qf (sums.0, sums.1, fresh, valid, fits.0, fits.1),
+     grind_qf (sums.0, sums.1, fresh, valid, fits.0, fits.1))
+
+pub record-valid : (s : Desk) (sender : Bool) (q slot : ℕ) (up : Bool) (d : ℕ) → d ≤ 255
+    → let r = shift s sender q slot up d in r.7.6 ≡ true
+    → validRecord r.7.2 r.7.3 r.7.4 (newP r) (newN r) ≡ true
+record-valid s sender q slot true d width sent = grind_qf (width, sent) steps 12000000
+record-valid s sender q slot false d width sent = grind_qf (width, sent) steps 12000000
+
+abbrev pub recount : Slots → ℕ
+recount b = cond (leb (b.0 + b.2) 255) (cond (leb (b.1 + b.3) 255) 0 405) 405
+
+pub recount-code : (r : Desk) (b : Slots) → projection r b → component-code r ≡ recount b
+recount-code r b h = grind_qf (h.0, h.1, h.2, h.3)
+
+pub pair-priority : {s : Desk} {t : Report} {b : Slots} → History s t b
+    → (sender : Bool) (q slot : ℕ) (up : Bool) (d : ℕ) → d ≤ 255
+    → let r = shift s sender q slot up d in
+      let code = local-code s sender q slot up d in
+      let remote = recount (move b slot up d) in
+      (r.0 ≡ code) × (r.7.6 ≡ eqb code 0) ×
+      (code ≡ 0 → ((post r t).0 ≡ remote) × ((post r t).4 ≡ eqb remote 0))
+pair-priority {s} {t} {b} h sender q slot up d width =
+    let prev = pair-history h in
+    let idle-state = available-history h in
+    let decision = desk-priority s sender q slot up d idle-state.0 in
+    let r = shift s sender q slot up d in
+    (decision.0, decision.1, λ allowed.
+      let sent : r.7.6 ≡ true = decision.1 ∙ ap (λ x. eqb x 0) allowed in
+      let flight = record-flight s t sender q slot up d prev.0 sent in
+      let valid = record-valid s sender q slot up d width sent in
+      let actual = record-priority r t flight (grind_qf (sent, idle-state.1)) valid
+            (grind_qf (sent, prev.0.0), grind_qf (sent, prev.0.1)) in
+      let same = recount-code r (move b slot up d) (committed s b sender q slot up d prev.1 sent) in
+      (actual.0 ∙ same, actual.1 ∙ ap (λ x. eqb x 0) same))
+
+pub pair-commit : {s : Desk} {t : Report} {b : Slots} → History s t b
+    → (sender : Bool) (q slot : ℕ) (up : Bool) (d : ℕ) → d ≤ 255
+    → local-code s sender q slot up d ≡ 0 → recount (move b slot up d) ≡ 0
+    → let r = shift s sender q slot up d in
+      History (ack r (post r t).5) (post r t) (move b slot up d)
+pair-commit h sender q slot up d width allowed fits =
+    let decision = pair-priority h sender q slot up d width in
+    success sender q slot up d h (decision.1 ∙ ap (λ x. eqb x 0) allowed)
+        ((decision.2 allowed).1 ∙ ap (λ x. eqb x 0) fits)
