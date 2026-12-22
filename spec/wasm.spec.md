@@ -133,7 +133,11 @@ The front end, ID assignment, host transaction and engine remain trusted. The ve
 
 Run [check-memory](../tools/wasm/README.md#check-address-conversions) on the installed Counter before WASI conversion. Reject a changed bundle, a missing trap in a selected sequence or an offset that disagrees with the instruction bytes
 
-For every selected guard, [AnTT](../tools/wasm/proofs/output/src/Address.antt) must construct a path on the Core machine for any continuation and valid scratch slots. Preserve an address that fits in 32 bits and trap with the original store otherwise
+Walk each function body in the validated module independently of WABT. Skip local declarations and instruction immediates, including variable-length indices and branch tables. Compare each opcode and byte offset with the listing. Reject missing, duplicate and displaced instructions, even if a constant contains the expected opcode
+
+For every selected guard, [AnTT](../tools/wasm/proofs/output/src/Address.antt) must construct a Core path for any continuation and valid scratch slots. Require the same successor for every allowed step in the fragment. Every maximal execution must reach its boundary. Preserve an address that fits in 32 bits and trap with the original store otherwise
+
+Decode [memory arguments](../tools/wasm/proofs/output/src/MemoryStep.antt) from the bytes and add the offset without truncating the effective address. Check the last byte against the memory size. For an out-of-bounds store, rule out a partial write and any other outcome. Check a signed 16-bit load after a successful store and reject an unsigned result
 
 For every integer access identified by WABT, check the exact opcode, alignment and offset from the instruction bytes. Start with the operands on the stack. For accesses adjacent to a recognized guard, also check the intervening local indices and execution from the original 64-bit address. Construct the resulting stack or memory for an in-bounds access and a trap for an out-of-bounds access. Relate unsigned reads and integer writes to Rattle bytes without provenance
 
@@ -159,7 +163,7 @@ The [layout proof](../tools/wasm/proofs/output/src/Layout.antt) checks the fixed
 
 The [section reader](../tools/wasm/proofs/output/src/Sections.antt) reads the emitted module from its first byte, checks section lengths and resolves each exported function through the type, import, function and code tables. For a small entry it decodes both local declarations and ties the resulting instructions, export table and memory limits to the Core invocation. For credit it checks the export, wrapper, foreign import and their signatures against the instruction model
 
-Change the index of `_start`, the maximum memory size or the name of the limit import. The engine accepts each edited module and AnTT must reject it. This covers the section order emitted by these two profiles. The engine still validates the full module. The reader skips table and global contents, unused instructions and custom section data
+Change the index of `_start`, the maximum memory size or the name of the limit import. The engine accepts each edited module and AnTT must reject it. This covers the section order emitted by these two profiles. The engine still validates the full module. The reader checks the initial callback table and both mutable cursors. It leaves unused instruction bodies and custom section data opaque
 
 Keep the application verdict at `unchecked` until the proof covers the complete translation and the host contracts
 
@@ -217,7 +221,7 @@ All 26 reference modules imported the same five functions in the replay, checked
 
 Inspect the actual module and reject any unsupported import kind, name or signature before instantiation
 
-Allow the declared `rattle.trap` import and reject any generator fallback trap even on an unexecuted path
+Allow `rattle.trap` at function index 1. Read direct call targets from the module and reject any reference to the fallback in a function body, even on an unexecuted path. Keep imported functions out of exports and callback slots. Reserve slot zero for the null pointer
 
 The [generator](https://github.com/mikamika06/rattle-wasm/blob/eddf482896cb6552ec5566c951a60f856d181f8c/docs/DESIGN.md) wraps 64-bit pointers to 32-bit memory addresses
 

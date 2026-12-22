@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { mkdtempSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -46,7 +47,7 @@ export function inspect(bytes, shared = false, bindings = [], exposed = []) {
     }
     const order = new Map(imports.map(({ module, name }, i) => [module + ':' + name, i]))
     if (bindings.length) abi.sort((a, b) => order.get(a[0] + ':' + a[1]) - order.get(b[0] + ':' + b[1]))
-    if (imports[1]?.name !== 'trap' || imports[1]?.module !== 'rattle')
+    if (imports[0]?.kind !== 'function' || imports[1]?.name !== 'trap' || imports[1]?.module !== 'rattle')
         throw Error('Unexpected fallback index')
     if (
         imports.length !== abi.length ||
@@ -58,6 +59,7 @@ export function inspect(bytes, shared = false, bindings = [], exposed = []) {
         )
     )
         throw Error('Unsupported imports')
+    const imported = imports.filter((i) => i.kind === 'function').length
     let at = 8
     function count() {
         let n = 0
@@ -110,6 +112,7 @@ export function inspect(bytes, shared = false, bindings = [], exposed = []) {
                 const name = vector()
                 const kind = bytes[at++],
                     index = count()
+                if (kind === 0 && index < imported) throw Error('Unexpected re-export of an import')
                 if (kind === 0) published.set(name, index)
             }
         } else if (id === 5) {
@@ -117,10 +120,21 @@ export function inspect(bytes, shared = false, bindings = [], exposed = []) {
             pages = count()
             if (count() !== 4096 || pages < 129) throw Error('Unsupported memory bounds')
         } else if (id === 8) throw Error('Unexpected start section')
-        else at = end
+        else if (id === 9) {
+            // The generator reserves slot zero and installs only locally defined functions.
+            if (
+                count() !== 1 ||
+                count() !== 0 ||
+                bytes[at++] !== 0x41 ||
+                bytes[at++] !== 1 ||
+                bytes[at++] !== 11
+            )
+                throw Error('Unsupported callback table')
+            for (let n = count(); n; n--)
+                if (count() < imported) throw Error('Unexpected import in callback table')
+        } else at = end
         if (at !== end) throw Error('Invalid section')
     }
-    const imported = imports.filter((i) => i.kind === 'function').length
     for (const { name, params, results } of exposed) {
         const index = published.get(Buffer.from(name).toString('hex'))
         const type = types[functions[index - imported]]
@@ -149,9 +163,109 @@ export function inspect(bytes, shared = false, bindings = [], exposed = []) {
             timeout: 15000
         })
         if (!code.includes('Code Disassembly:')) throw Error('No disassembly')
-        if (/\|\s+(?:return_call|call|ref\.func)\s+1\b/.test(code)) throw Error('Generator fallback trap')
+        if (checkListing(bytes, code).some((row) => row.target === 1)) throw Error('Generator fallback trap')
     } finally {
         rmSync(dir, { recursive: true, force: true })
     }
     return { imports, pages }
+}
+
+// Walk the code section independently of WABT. The engine has validated
+// the module. Only accept immediate formats used by the generator.
+export function checkListing(bytes, listing) {
+    const rows = []
+    for (const line of listing.split('\n')) {
+        const match = /^\s*([0-9a-f]+):\s+([0-9a-f ]+)\|\s*(\S+)?/.exec(line)
+        if (!match || !match[3] || match[3].startsWith('local[')) continue
+        rows.push({ start: parseInt(match[1], 16), opcode: parseInt(match[2], 16) })
+    }
+
+    let pos = 8
+    let end = bytes.length
+    let row = 0
+    function byte() {
+        assert.ok(pos < end, 'Truncated WASM instruction or section')
+        return bytes[pos++]
+    }
+    function u32() {
+        let n = 0
+        for (let shift = 0; shift <= 28; shift += 7) {
+            const b = byte()
+            n += (b & 127) * 2 ** shift
+            if (b < 128) return n
+        }
+        throw Error('Invalid WASM index')
+    }
+    function memory() {
+        const flags = u32()
+        assert.ok(flags < 64, 'Expected one implicit wasm32 memory')
+        u32()
+    }
+    function immediate(op) {
+        if ([0, 1, 5, 11, 15, 26, 27].includes(op) || (op >= 0x45 && op <= 0xc4)) return
+        if ((op >= 2 && op <= 4) || [12, 13, 63, 64, 65].includes(op) || (op >= 32 && op <= 36)) return u32()
+        if (op === 14) {
+            for (let n = u32() + 1; n; n--) u32()
+            return
+        }
+        if (op === 17) {
+            u32()
+            return u32()
+        }
+        if (op >= 40 && op <= 62) return memory()
+        if (op === 66) {
+            for (let i = 0; i < 10; i++) if (byte() < 128) return
+            throw Error('Invalid i64 immediate')
+        }
+        if (op === 67 || op === 68) {
+            pos += op === 67 ? 4 : 8
+            return
+        }
+        if (op === 0xfc) {
+            const sub = u32()
+            assert.ok(sub <= 11, 'Unsupported bulk instruction')
+            if (sub === 8 || sub === 10) u32()
+            if (sub >= 8) u32()
+            return
+        }
+        if (op === 0xfe) {
+            const sub = u32()
+            assert.ok(sub <= 2 || (sub >= 16 && sub <= 78), 'Unsupported atomic instruction')
+            return memory()
+        }
+        throw Error('Unsupported WASM opcode ' + op)
+    }
+
+    while (pos < bytes.length) {
+        const id = byte()
+        const sectionEnd = u32() + pos
+        assert.ok(sectionEnd <= bytes.length, 'Truncated WASM section')
+        if (id !== 10) {
+            pos = sectionEnd
+            continue
+        }
+        end = sectionEnd
+        for (let n = u32(); n; n--) {
+            end = u32() + pos
+            assert.ok(end <= sectionEnd, 'Truncated WASM body')
+            for (let groups = u32(); groups; groups--) {
+                u32()
+                assert.ok([124, 125, 126, 127].includes(byte()), 'Expected numeric locals')
+            }
+            while (pos < end) {
+                const expected = rows[row++]
+                assert.equal(expected?.start, pos, 'WABT instruction offset mismatch at byte ' + pos)
+                const opcode = byte()
+                assert.equal(expected.opcode, opcode, 'WABT opcode mismatch at byte ' + expected.start)
+                if ([0x10, 0x12, 0xd2].includes(opcode)) expected.target = u32()
+                else immediate(opcode)
+            }
+            assert.equal(pos, end, 'Instruction crosses a function boundary')
+            end = sectionEnd
+        }
+        assert.equal(pos, sectionEnd, 'Unexpected code section bytes')
+        end = bytes.length
+    }
+    assert.equal(row, rows.length, 'Unexpected WABT instruction after the code section')
+    return rows
 }

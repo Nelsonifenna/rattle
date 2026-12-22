@@ -6,12 +6,12 @@ import { tmpdir } from 'node:os'
 import { execFileSync } from 'node:child_process'
 import { build, run, sha } from '../driver.mjs'
 import { execute } from '../host.mjs'
-import { inspect } from '../inspect.mjs'
+import { checkListing, inspect } from '../inspect.mjs'
 
 const dir = mkdtempSync(join(tmpdir(), 'wasm test '))
 test.after(() => rmSync(dir, { recursive: true, force: true }))
 const source = readFileSync(new URL('./counter/main.rt', import.meta.url))
-function moduleWith(body, signature = 'i32', name = 'report', reverse = false) {
+function moduleWith(body, signature = 'i32', name = 'report', reverse = false, extra = '') {
     const file = join(dir, 'test.wat')
     const imports = [
         '(import "sys" "write" (func (param i64 i64 i64) (result i64)))',
@@ -26,6 +26,7 @@ function moduleWith(body, signature = 'i32', name = 'report', reverse = false) {
       (import "rattle" "remainder" (func (param f64 f64) (result f64)))
       ${imports.join('\n')}
       (memory (export "memory") 129 4096)
+      ${extra}
       (func (export "_start") (result i32) ${body} i32.const 0))`
     )
     execFileSync('wat2wasm', [file, '-o', file + '.wasm'])
@@ -36,6 +37,24 @@ test('Reject unsupported imports, signatures and unreachable fallback calls', ()
     assert.throws(() => inspect(moduleWith('', 'i64')), /signature/)
     assert.throws(() => inspect(moduleWith('', 'i32', 'socket')), /imports/)
     assert.throws(() => inspect(moduleWith('unreachable i32.const 0 i32.const 0 call 1')), /fallback/)
+})
+test('Keep imported functions out of exports and callback slots', () => {
+    const table = (index) =>
+        moduleWith('', 'i32', 'report', false, '(table 2 funcref) (elem (i32.const 1) func ' + index + ')')
+    inspect(table(5))
+    assert.throws(() => inspect(table(1)), /import in callback table/)
+    assert.throws(
+        () => inspect(moduleWith('', 'i32', 'report', false, '(export "callback" (func 1))')),
+        /re-export/
+    )
+})
+test('Read the fallback index from the module even when the listing names a different target', () => {
+    inspect(moduleWith('i32.const 16 nop drop'))
+    const bytes = moduleWith('i32.const 0 i32.const 0 call 1')
+    const listing = execFileSync('wasm-objdump', ['-d', join(dir, 'test.wat.wasm')], { encoding: 'utf8' })
+    assert.match(listing, /call 1/)
+    const rows = checkListing(bytes, listing.replace('call 1', 'call 0'))
+    assert.equal(rows.find((row) => row.opcode === 16).target, 1)
 })
 for (const [reason, body] of Object.entries({
     trap: 'unreachable',

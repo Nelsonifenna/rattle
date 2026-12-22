@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Checked every Core path through a [WASM address guard](tools/wasm/proofs/output/src/Address.antt) and compared instruction offsets and opcodes with WABT
+
 - Proved that [every Core execution](tools/wasm/proofs/output/src/Must.antt) of a checked `u8` entry returns the MIR result and preserves the store
 
 - Decoded both [credit functions](tools/wasm/proofs/output/src/Sections.antt) from WASM and proved progress from their local declarations and instructions

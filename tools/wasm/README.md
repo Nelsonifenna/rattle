@@ -29,7 +29,9 @@ The interpreter, native executable and Node.js all exit successfully with the wr
 
 Run `rattle-wasm check-memory` after building the original Counter. Put WABT’s `wasm-objdump` on PATH
 
-The command rebuilds the bundle and checks the [address instructions](proofs/output/src/Address.antt) with AnTT. An address above `4294967295` must trap before the conversion can discard its high bits
+The command rebuilds the bundle and compares every instruction offset and opcode with WABT. AnTT checks the [address instructions](proofs/output/src/Address.antt) on the Core machine. An address above `4294967295` must trap before the conversion can discard its high bits
+
+The proof covers every path through each checked fragment. For example, a 16-bit store of `65534` writes `fe ff` and a signed 16-bit load reads `-2`. If only one byte fits, the store traps and leaves memory unchanged
 
 Counter has 811 matching guards. The check follows 487 through a load and 163 through a store. For each of the other 161 it stops at the conversion
 

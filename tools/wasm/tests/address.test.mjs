@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { build, sha } from '../driver.mjs'
 import { inspectMemory } from '../proofs/certificate.mjs'
+import { checkListing } from '../inspect.mjs'
 import { addressEvidence } from '../proofs/address.mjs'
 import { verifyTerm } from '../proofs/entry.mjs'
 
@@ -21,6 +22,41 @@ function project(t) {
     t.after(() => rmSync(dir, { recursive: true, force: true }))
     return dir
 }
+
+test('Reject a missing or misplaced WABT instruction before checking memory', (t) => {
+    const dir = project(t)
+    const wat = join(dir, 'listing.wat')
+    const wasm = join(dir, 'listing.wasm')
+    write(
+        wat,
+        `(module (memory 1 1 shared)
+        (func (param i32)
+          i32.const 40 drop
+          i64.const -9223372036854775808 drop
+          f32.const 1 drop f64.const 2 drop
+          local.get 0 i32.load drop
+          local.get 0 i32.atomic.load drop)
+        (func (local i64) i32.const 0 i32.const 0 i32.const 1 memory.copy))`
+    )
+    execFileSync('wat2wasm', ['--enable-threads', wat, '-o', wasm])
+    const bytes = read(wasm)
+    new WebAssembly.Module(bytes)
+    const listing = execFileSync('wasm-objdump', ['-d', wasm], { encoding: 'utf8' })
+    const rows = checkListing(bytes, listing)
+    assert.equal(rows.filter(({ opcode }) => opcode === 40).length, 1)
+    const load = listing.split('\n').find((line) => line.includes('i32.load'))
+    assert.ok(load)
+    const immediate = bytes.indexOf(Buffer.from([65, 40, 26])) + 1
+    assert.ok(immediate > 0)
+    const moved = load.replace(/[0-9a-f]+:/, immediate.toString(16) + ':')
+    for (const edit of ['', moved, load + '\n' + load])
+        assert.throws(() => checkListing(bytes, listing.replace(load, edit)), /instruction offset mismatch/)
+    assert.throws(
+        () => checkListing(bytes, listing.replace(load, load.replace(': 28', ': 29'))),
+        /opcode mismatch/
+    )
+    assert.throws(() => checkListing(bytes, listing + '\n' + load), /after the code section/)
+})
 
 test('Counter checks local address fragments without certifying the program', (t) => {
     const dir = project(t)
@@ -99,4 +135,82 @@ test('Check standalone integer loads and stores from stack operands', (t) => {
     assert.match(evidence.text, /IntegerWrite 61 255/)
     assert.match(evidence.text, /IntegerRead 50 255/)
     verifyTerm(evidence.text)
+})
+
+test('Force the same memory effect on every Core path through a guard', (t) => {
+    const dir = project(t)
+    const wat = join(dir, 'guard.wat')
+    const wasm = join(dir, 'guard.wasm')
+    write(
+        wat,
+        `(module (memory (export "memory") 1)
+      (func (export "put") (param i64 i64) (local i32)
+        local.get 0 local.tee 0 i64.const 4294967295 i64.gt_u
+        if unreachable end
+        local.get 0 i32.wrap_i64 local.set 2 local.get 2 local.get 1
+        i64.store16 offset=1)
+      (func (export "get") (param i32) (result i64)
+        local.get 0 i64.load16_s offset=1))`
+    )
+    execFileSync('wat2wasm', [wat, '-o', wasm])
+    const { memory, put, get } = new WebAssembly.Instance(new WebAssembly.Module(read(wasm))).exports
+    const bytes = new Uint8Array(memory.buffer)
+    bytes.set([7, 8, 9])
+    put(0n, 65534n)
+    assert.equal(get(0), -2n)
+    const before = bytes.slice()
+    for (const address of [65534n, 4294967295n, 4294967296n]) {
+        assert.throws(() => put(address, 42n), WebAssembly.RuntimeError)
+        assert.deepEqual(bytes, before)
+    }
+    const evidence = addressEvidence(wasm)
+    assert.equal(evidence.sites.length, 1)
+    assert.deepEqual(
+        evidence.offsets.map(([, hex]) => hex),
+        ['3d0101', '320101']
+    )
+    const claim = (low, signed, after) => `
+from RattleWasm.Machine use Store, Run, Config, Step, active, frame, faulted
+from RattleWasm.Module use Module
+from RattleWasmOutput.Predict use Exact, trap-result
+from std.List use []
+from std.Path use ◌≡◌
+${evidence.text}
+abbrev st : Store
+st = record { globals = []; memory = [ 7, 8, 9 ] }
+
+abbrev updated : Store
+updated = record st { memory = [ 7, ${low}, 255 ] }
+
+pub writes : (m : Module) → Exact m
+    (active (frame 0 [ 61, 1, 1, 11 ] [ 65534, 0 ] [] []) [] st)
+    (active (frame 0 [ 11 ] [] [] []) [] updated)
+writes m = ((access0 [ 11 ] m 0 [] [] [] [] st 0 65534).0 omega).0
+
+pub reads : (m : Module) → Exact m
+    (active (frame 1 [ 50, 1, 1, 11 ] [ 0 ] [] []) [] updated)
+    (active (frame 1 [ 11 ] [ ${signed} ] [] []) [] updated)
+reads m = ((access1 [ 11 ] m 1 [] [] [] [] updated 0).0 omega).0
+
+abbrev start : ℕ → Config
+start x = active (frame 0 [ 34, 0, 66, 255, 255, 255, 255, 15, 86, 4, 64, 0, 11,
+    32, 0, 167, 33, 2, 32, 2, 32, 1, 61, 1, 1, 11 ] [ x ] [ x, 42, 0 ] []) [] st
+
+pub wide : (m : Module) (n : ℕ) (y : Config) → Run m n (start 4294967296) y →
+    ((u : Config) → Step m y u → ⊥) → y ≡ faulted ${after}
+wide m n y run stuck =
+    trap-result (((site0 [ 11 ]).1.1 m 0 [] [ 4294967296, 42, 0 ] [] [] st omega 4294967296).1 omega)
+        run stuck
+
+pub beyond : (m : Module) (n : ℕ) (y : Config) → Run m n (start 1) y →
+    ((u : Config) → Step m y u → ⊥) → y ≡ faulted st
+beyond m n y run stuck =
+    trap-result (((site0 [ 11 ]).2 m 0 [] [ 1, 42, 0 ] [] [] st omega omega 1 omega 42 refl).1 omega)
+        run stuck
+`
+    const signed = '18446744073709551614'
+    verifyTerm(claim(254, signed, 'st'))
+    assert.throws(() => verifyTerm(claim(255, signed, 'st')), /TypeMismatch.*writes/)
+    assert.throws(() => verifyTerm(claim(254, '65534', 'st')), /TypeMismatch.*reads/)
+    assert.throws(() => verifyTerm(claim(254, signed, 'updated')), /TypeMismatch.*wide/)
 })

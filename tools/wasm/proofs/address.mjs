@@ -3,25 +3,17 @@ import { execFileSync } from 'node:child_process'
 import { readFileSync as read } from 'node:fs'
 import { join } from 'node:path'
 import { sha } from '../driver.mjs'
+import { checkListing } from '../inspect.mjs'
 import { verifyTerm } from './entry.mjs'
 
-// WABT locates instruction boundaries. Take all proof inputs from the binary.
+// Take all proof inputs from the validated binary.
 function instructions(file, bytes) {
     const listing = execFileSync('wasm-objdump', ['-d', file], {
         encoding: 'utf8',
         timeout: 30000,
         maxBuffer: 64 * 1024 * 1024
     })
-    const rows = []
-    for (const line of listing.split('\n')) {
-        const match = /^\s*([0-9a-f]+):\s+([0-9a-f ]+)\|\s*(\S+)?/.exec(line)
-        if (!match || !match[3] || match[3].startsWith('local[')) continue
-        const start = parseInt(match[1], 16)
-        const opcode = bytes[start]
-        assert.equal(opcode, parseInt(match[2], 16), 'WABT instruction offset mismatch')
-        rows.push({ start, opcode })
-    }
-    return rows
+    return checkListing(bytes, listing)
 }
 
 // The length of an unsigned immediate also selects the constructor for each continuation byte.
