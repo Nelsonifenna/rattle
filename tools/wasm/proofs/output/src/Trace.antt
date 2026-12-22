@@ -20,6 +20,7 @@ from RattleTrees.Tree use pure, root, node
 from std.Logic use inr
 from RattleWasmOutput.Entry use Checked, entry-bytes, mir, source
 from RattleWasmOutput.Layout use Layout, Executes, invoke
+from RattleWasmOutput.Sections use Entry as Decoded, Projection
 from native.Nat use zero-lt-suc
 from native.Bool use eqb
 from std.Bool use true, cond
@@ -96,12 +97,16 @@ Agreement rhs n budget imm bytes helpers names =
     Layout bytes helpers names (entry-bytes imm)
     × MayEnd (program rhs) entry (returned (Value.int u8 (pos n))) []
     × Executes n budget imm
+    × Decoded bytes imm
+    × Projection bytes imm
 
 pub agree : {rhs : Rvalue} {n budget : ℕ} {imm bytes : List ℕ} {helpers : List (List ℕ)} {names : List ℕ}
     → Checked rhs n budget imm [ 0, 16, 14, 11 ] (entry-bytes imm)
     → Layout bytes helpers names (entry-bytes imm)
+    → Decoded bytes imm → Projection bytes imm
     → Agreement rhs n budget imm bytes helpers names
-agree {rhs} {n} check layout = (layout, result rhs n check.0, invoke check)
+agree {rhs} {n} check layout decoded projection =
+    (layout, result rhs n check.0, invoke check, decoded, projection)
 
 -- Follow the wrapper through its own call and return. Each frame
 -- reservation gives the scheduler a separate step.

@@ -118,6 +118,7 @@ from Prim.Native.Nat use ℕ
 from RattleTrees.Proofs.Tree use pure-bind
 from RattleWasm.Binary use positive${n < 64 ? '' : ', more'}
 from RattleWasmOutput.Entry use Checked, ${b ? 'added, sum-rhs, addition' : 'checked, literal-rhs'}
+from RattleWasmOutput.Sections use Entry as DecodedEntry, Projection
 from RattleWasmOutput.Packed use EntryRecords
 from RattleWasmOutput.Trace use Agreement, agree
 from native.Decide use dec_lt, dec_le
@@ -133,6 +134,12 @@ entry = ${term}
 abbrev module-bytes : List ℕ
 module-bytes = ${list(bytes)}
 
+pub decoded : DecodedEntry module-bytes ${imm}
+decoded = refl
+
+pub projection : Projection module-bytes ${imm}
+projection = λ m t c. refl
+
 abbrev runtime : List (List ℕ)
 runtime = [ ${helpers.map(list).join(',\n      ')} ]
 
@@ -142,7 +149,7 @@ names = ${list(bytes.subarray(-197))}
 pub linked : Agreement (${rhs}) ${n} ${budget} ${imm} module-bytes runtime names
 unfolding dec_lt dec_le
 linked = agree {rhs = ${rhs}} {n = ${n}} {budget = ${budget}} {imm = ${imm}}
-    {bytes = module-bytes} {helpers = runtime} {names = names} entry (refl, refl, omega, refl)
+    {bytes = module-bytes} {helpers = runtime} {names = names} entry (refl, refl, omega, refl) decoded projection
 `
 }
 

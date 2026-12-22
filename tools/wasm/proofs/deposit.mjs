@@ -76,22 +76,30 @@ export function depositTerm(bytes, mir) {
     assert.equal(cursor, 1102, 'Unexpected credit function offset')
     return `from wasm.Deposit use Checked, theorem, refines, Run, body, args
 from wasm.Credit use policy
+from RattleWasmOutput.Sections use Credit as DecodedCredit
 from RattleWasmOutput.Packed use CreditRecords
 from RattleWasmOutput.Deposit use Trace, Agrees, agrees, Settlement, settle
 from RattleTrees.Proofs.Tree use pure-bind, node-bind, trigger-bind
-from std.List use [], ◌∷◌, ◌++◌
+from Prim.Native.Nat use ℕ
+from std.List use List, [], ◌∷◌, ◌++◌
 from std.Path use refl
 from native.Decide use dec_lt, dec_le
 
 pub packed : CreditRecords ${records(mir)}
 packed = (refl, refl, refl)
 
+abbrev module-bytes : List ℕ
+module-bytes = ${list(bytes)}
+
+pub decoded : DecodedCredit module-bytes
+decoded = (refl, refl)
+
 pub result : (Checked
-    ${list(bytes)}
+    module-bytes
     [ ${runtime.join(',\n      ')} ]
-    ${list(bytes.subarray(1221))}) × Agrees × Settlement
+    ${list(bytes.subarray(1221))}) × Agrees × Settlement × DecodedCredit module-bytes
 unfolding dec_lt dec_le
-result = ((refl, refl, refl, theorem, refines), agrees, settle)
+result = ((refl, refl, refl, theorem, refines), agrees, settle, decoded)
 ${traces()}
 `
 }

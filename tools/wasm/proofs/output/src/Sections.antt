@@ -1,0 +1,201 @@
+-- Read the index spaces used by the entry and credit proofs. The engine
+-- validates the module first. This reader accepts only the section order
+-- and function imports of the installed profiles.
+from Prim.Native.Nat use ℕ, suc, zero, ◌+◌, ◌-◌, ◌*◌, ◌%◌
+from native.Bool use eqb, ltb
+from native.List use take, drop, length, get_elem?
+from std.Bool use Bool, cond, true, false, ◌&&◌
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Option use Option, some, none
+from std.Path use ◌≡◌
+from RattleWasmOutput.Entry use entry-bytes, name
+from RattleWasmOutput.Layout use project
+from RattleWasm.Module use Code, Module, Export as Binding, function, memory
+from RattleWasm.Typing use Signature
+from RattleWasm.Numeric use Scalar, i32, i64
+from wasm.Deposit use exported, wrapper
+
+abbrev Bytes : Type 0
+Bytes = List ℕ
+
+abbrev Reader : Type 0 → Type 0
+Reader A = Bytes → Option (A × Bytes)
+
+infixr 15 ◌>>=◌
+abbrev ◌>>=◌ : {A B : Type 0} → Option A → (A → Option B) → Option B
+none >>= f = none
+some a >>= f = f a
+
+abbrev byte : Reader ℕ
+byte [] = none
+byte (x ∷ xs) = some (x, xs)
+
+-- Unsigned LEB128. At most four bits of the fifth byte belong to a u32.
+abbrev leb : ℕ → Reader ℕ
+leb _ [] = none
+leb zero (b ∷ bs) = cond (ltb b 16) (some (b, bs)) none
+leb (suc n) (b ∷ bs) = cond (ltb b 128) (some (b, bs))
+    (leb n bs >>= λ r. some (b % 128 + 128 * r.0, r.1))
+
+abbrev u32 : Reader ℕ
+u32 = leb 4
+
+abbrev bytes : Reader Bytes
+bytes bs = u32 bs >>= λ r.
+    let chunk = take r.0 r.1 in
+    cond (eqb (length chunk) r.0) (some (chunk, drop r.0 r.1)) none
+
+abbrev tagged : {A : Type 0} → ℕ → Reader A → Reader A
+tagged tag read bs = byte bs >>= λ r. cond (eqb r.0 tag) (read r.1) none
+
+abbrev end : {A : Type 0} → Option (A × Bytes) → Option A
+end (some (x, [])) = some x
+end _ = none
+
+abbrev section : {A : Type 0} → ℕ → Reader A → Reader A
+section tag read bs = tagged tag bytes bs >>= λ r.
+    end (read r.0) >>= λ item. some (item, r.1)
+
+abbrev items : {A : Type 0} → Reader A → ℕ → Reader (List A)
+items read zero bs = some ([], bs)
+items read (suc n) bs = read bs >>= λ r. items read n r.1 >>= λ rs. some (r.0 ∷ rs.0, rs.1)
+
+abbrev vector : {A : Type 0} → Reader A → Reader (List A)
+vector read bs = u32 bs >>= λ r. items read r.0 r.1
+
+abbrev pair : {A B : Type 0} → Reader A → Reader B → Reader (A × B)
+pair a b bs = a bs >>= λ x. b x.1 >>= λ y. some ((x.0, y.0), y.1)
+
+abbrev Sig : Type 0
+Sig = Bytes × Bytes
+
+abbrev Import : Type 0
+Import = Bytes × (Bytes × ℕ)
+
+abbrev Export : Type 0
+Export = Bytes × (ℕ × ℕ)
+
+record Image : Type 0 where
+    types : List Sig
+    imports : List Import
+    functions : List ℕ
+    memory : List (ℕ × ℕ)
+    exports : List Export
+    code : List Bytes
+
+abbrev equal : Bytes → Bytes → Bool
+equal [] [] = true
+equal (x ∷ xs) (y ∷ ys) = eqb x y && equal xs ys
+equal _ _ = false
+
+abbrev decode : Bytes → Option Image
+decode file =
+    let bs = drop 8 file in
+    section 1 (vector (tagged 96 (pair bytes bytes))) bs >>= λ ts.
+    section 2 (vector (pair bytes (pair bytes (tagged 0 u32)))) ts.1 >>= λ imports.
+    section 3 (vector u32) imports.1 >>= λ funcs.
+    tagged 4 bytes funcs.1 >>= λ tables.
+    section 5 (vector (tagged 1 (pair u32 u32))) tables.1 >>= λ mem.
+    tagged 6 bytes mem.1 >>= λ globals.
+    section 7 (vector (pair bytes (pair byte u32))) globals.1 >>= λ exports.
+    section 10 (vector bytes) exports.1 >>= λ code.
+    end (tagged 0 bytes code.1) >>= λ _.
+    cond (equal (take 8 file) [ 0, 97, 115, 109, 1, 0, 0, 0 ] && eqb (length funcs.0) (length code.0))
+        (some (record { types = ts.0; imports = imports.0; functions = funcs.0;
+                        memory = mem.0; exports = exports.0; code = code.0 })) none
+
+abbrev exported-index : Bytes → List Export → Option ℕ
+exported-index key [] = none
+exported-index key ((label, (kind, i)) ∷ xs) =
+    cond (equal key label) (cond (eqb kind 0) (some i) none) (exported-index key xs)
+
+abbrev definition : Image → ℕ → Option (Sig × Bytes)
+definition m i =
+    let k = length m.imports in
+    let j = i - k in
+    cond (ltb i k) none
+      (get_elem? m.functions j >>= λ t. get_elem? m.types t >>= λ ty.
+       get_elem? m.code j >>= λ body. some (ty, body))
+
+abbrev imported : Image → Import → Option (Bytes × Bytes × Sig)
+imported m (ns, (label, t)) = get_elem? m.types t >>= λ ty. some (ns, label, ty)
+
+abbrev local : Bytes → ℕ → Image → Option (ℕ × (Sig × Bytes) × (Sig × Bytes) × List (ℕ × ℕ))
+local key target m =
+    exported-index key m.exports >>= λ i.
+    definition m i >>= λ f.
+    definition m target >>= λ g.
+    some (i, f, g, m.memory)
+
+abbrev pub Entry : Bytes → Bytes → Type 0
+Entry file imm =
+    (decode file >>= local name 14) ≡
+      some (13, (([], [ 127 ]), [ 0, 16, 14, 11 ]), (([], [ 127 ]), entry-bytes imm), [ (130, 4096) ])
+
+abbrev pub Credit : Bytes → Type 0
+Credit file =
+    let image = decode file in
+    let word = [ 126 ] in
+    ((image >>= local [ 99, 114, 101, 100, 105, 116 ] 17) ≡
+      some (16, (([ 126, 126, 126 ], word), exported), ((word, word), wrapper), [ (130, 4096) ]))
+    × ((image >>= λ m. get_elem? m.imports 3 >>= imported m) ≡
+      some ([ 102, 102, 105 ], [ 97, 112, 112, 58, 58, 108, 105, 109, 105, 116 ], (word, word)))
+
+-- Project the decoded entry module into the integer Core. Abstract only
+-- the slots the invocation proof never reads. The Core has no f64 import.
+abbrev scalar : ℕ → Option Scalar
+scalar b = cond (eqb b 127) (some i32) (cond (eqb b 126) (some i64) none)
+
+abbrev copies : ℕ → Scalar → List Scalar
+copies zero t = []
+copies (suc n) t = t ∷ copies n t
+
+abbrev groups : List (ℕ × ℕ) → Option (List Scalar)
+groups [] = some []
+groups ((n, b) ∷ xs) = scalar b >>= λ t. groups xs >>= λ tail. some (copies n t ++ tail)
+
+abbrev instructions : Bytes → Option Code
+instructions body = vector (pair u32 byte) body >>= λ parts.
+    groups parts.0 >>= λ ls. some (record { locals = ls; code = parts.1 })
+
+abbrev slots : {A : Type 0} → (ℕ → A) → ℕ → ℕ → List A
+slots f i zero = []
+slots f i (suc n) = f i ∷ slots f (suc i) n
+
+abbrev links : List Import → Bytes
+links [] = []
+links ((_, (_, t)) ∷ xs) = t ∷ links xs
+
+abbrev bindings : List Export → Option (List Binding)
+bindings [] = some []
+bindings ((label, (kind, i)) ∷ xs) =
+    bindings xs >>= λ tail.
+    cond (eqb kind 0) (some (record { name = label; target = function i } ∷ tail))
+      (cond (eqb kind 2 && eqb i 0) (some (record { name = label; target = memory } ∷ tail)) none)
+
+abbrev returns : Sig → Option Signature
+returns ([], [ b ]) = scalar b >>= λ t. some (record { parameters = []; results = [ t ] })
+returns _ = none
+
+abbrev entry-module : Module → (ℕ → Signature) → (ℕ → Code) → Image → Option Module
+entry-module m t c image =
+    get_elem? image.types 11 >>= λ ty. returns ty >>= λ sig.
+    bindings image.exports >>= λ es.
+    get_elem? image.memory 0 >>= λ bounds.
+    let k = length image.imports in
+    get_elem? image.code (13 - k) >>= λ first. instructions first >>= λ outer.
+    get_elem? image.code (14 - k) >>= λ second. instructions second >>= λ inner.
+    cond (eqb (length image.types) 13 && eqb (length image.memory) 1 &&
+          eqb (length image.code + k) 15 && ltb k 14)
+      (some (record m {
+        memory = some (record { minimum = bounds.0; maximum = bounds.1 });
+        types = slots t 0 11 ++ [ sig, t 12 ];
+        functions = links image.imports ++ image.functions;
+        exports = es;
+        codes = slots c 0 13 ++ [ outer, inner ];
+      })) none
+
+abbrev pub Projection : Bytes → Bytes → Type 0
+Projection file imm =
+    (m : Module) (t : ℕ → Signature) (c : ℕ → Code) →
+    (decode file >>= entry-module m t c) ≡ some (project m t c imm)

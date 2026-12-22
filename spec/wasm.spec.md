@@ -129,7 +129,9 @@ The [machine proof](../tools/wasm/proofs/output/src/Trace.antt) starts the recon
 
 The [layout proof](../tools/wasm/proofs/output/src/Layout.antt) checks the fixed header, section lengths, function bodies and export indices against the entire byte string. It leaves the ten helpers and the name payload opaque. It constructs the export and callee witnesses for a Core projection with arbitrary code in the other slots
 
-The [driver](../tools/wasm/proofs/entry.mjs) supplies the MIR description and splits the module. Correspondence between the fixed layout and the projected machine still needs a general decoder
+The [section reader](../tools/wasm/proofs/output/src/Sections.antt) reads the emitted module from its first byte, checks section lengths and resolves each exported function through the type, import, function and code tables. For a small entry it decodes both local declarations and ties the resulting instructions, export table and memory limits to the Core invocation. For credit it checks the export, wrapper, foreign import and their signatures against the instruction model
+
+Change the index of `_start`, the maximum memory size or the name of the limit import. The engine accepts each edited module and AnTT must reject it. This covers the section order emitted by these two profiles. The engine still validates the full module. The reader skips table and global contents, unused instructions and custom section data
 
 Keep the application verdict at `unchecked` until the proof covers the complete translation and the host contracts
 

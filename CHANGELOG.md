@@ -7,6 +7,7 @@
 - Checked the [binary MIR records](tools/wasm/proofs/output/src/Packed.antt) for `main`, `credit` and the limit wrapper against the functions used in the proofs
 - Checked the [MIR machine return](tools/wasm/proofs/output/src/Trace.antt) for small `u8` programs and the [account update](tools/wasm/proofs/output/src/Deposit.antt) in the credit model
 - Kept partial writes out of stdout when a WASM worker stops during a copy
+- Resolved WASM exports, signatures and function bodies with an [AnTT section reader](tools/wasm/proofs/output/src/Sections.antt) for small entries and credit
 - Checked the [module layout](tools/wasm/proofs/output/src/Layout.antt) and function indices for `u8` entries
 - Added [`rattle-wasm check-memory`](tools/wasm/README.md#check-address-conversions) to check address conversions and report which integer loads and stores AnTT covers
 - Added `rattle-wasm prove` and `verify` for the [credit example](tools/wasm/examples/credit/) and small `u8` entries. The general translation proof remains open

@@ -196,7 +196,9 @@ The [layout check](proofs/output/src/Layout.antt) matches the full byte string a
 
 [AnTT](proofs/output/src/Packed.antt) reads the function and declaration tables in `program.rtm` and finds `app::main` by ID. For credit it checks both the deposit rule and the limit wrapper. Changing 20 to 21 in MIR breaks the entry proof even if the WASM module still returns 42
 
-This relies on the compiler front end, symbol IDs and library linking and the correspondence between the fixed layout and its Core projection. The proof leaves the helper bodies and debug names opaque
+The [section reader](proofs/output/src/Sections.antt) follows `_start` from its export to its signature and body, reads the local variables and checks the resulting Core projection. For credit it also checks the signature and name of the limit import
+
+The proof relies on the compiler front end, symbol IDs, library linking and the engine’s validation of the whole module. It leaves the helper bodies and debug names opaque
 
 Publication stays blocked under the [five release requirements](../../spec/wasm.spec.md#required-for-alpha3)
 

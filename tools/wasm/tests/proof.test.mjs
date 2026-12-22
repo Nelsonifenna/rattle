@@ -91,6 +91,12 @@ test('Reject a different MIR balance even when the module is unchanged', () => {
         const mir = read(join(bundle, 'program.rtm'))
         const module = read(join(bundle, 'program.wasm'))
         const term = depositTerm(module, mir)
+        const renamed = Buffer.from(module)
+        const symbol = renamed.indexOf('app::limit')
+        assert.ok(symbol > 0)
+        renamed[symbol] ^= 1
+        assert.ok(WebAssembly.validate(renamed))
+        assert.throws(() => verifyTerm(depositTerm(renamed, mir)), /TypeMismatch.*decoded/)
         assert.equal(mir.readBigUInt64LE(109), 8658350487742529434n)
         mir[109] ^= 1
         assert.throws(() => verifyTerm(depositTerm(module, mir)), /TypeMismatch.*packed/)

@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { build, sha } from '../driver.mjs'
 import { execute } from '../host.mjs'
+import { list } from '../proofs/deposit.mjs'
 import { bodies, checkEntry, obligation, verifyTerm } from '../proofs/entry.mjs'
 
 function project(t, expression) {
@@ -117,4 +118,26 @@ test('Resolve main by ID across the entire MIR table', (t) => {
     assert.throws(() => check(oversized), /TypeMismatch.*packed/)
     assert.throws(() => check(mir.subarray(0, -1)), /TypeMismatch.*packed/)
     assert.throws(() => check(Buffer.alloc(2049)), /MIR file size/)
+})
+
+test('Read the exported function and memory bounds from WASM sections', (t) => {
+    const { bundle } = project(t, '42')
+    const mir = readFileSync(join(bundle, 'program.rtm'))
+    const wasm = readFileSync(join(bundle, 'program.wasm'))
+    const redirect = Buffer.from(wasm)
+    const start = wasm.indexOf('_start') + 7
+    assert.equal(wasm[start], 13)
+    redirect[start] = 14
+    const smaller = Buffer.from(wasm)
+    const memory = wasm.indexOf(Buffer.from([5, 6, 1, 1, 130, 1, 128, 32]))
+    assert.ok(memory > 0)
+    smaller[memory + 7] = 31
+    // Inject each edit after the JS reader so the kernel must reject it independently.
+    const original = obligation([42], wasm, mir)
+    for (const changed of [redirect, smaller]) {
+        assert.ok(WebAssembly.validate(changed))
+        const term = original.replace(list(wasm), list(changed))
+        assert.notEqual(term, original)
+        assert.throws(() => verifyTerm(term), /TypeMismatch.*decoded/)
+    }
 })

@@ -12,7 +12,7 @@
     "u8-entry": {
         "assumptions": [
             "The compiler assigns the expected symbol IDs and the linked libraries preserve their meanings.",
-            "The fixed module layout selects the two functions in the Core projection.",
+            "The engine implements the integer Core rules for the two reachable functions.",
             "The engine runs _start with enough stack and time to return."
         ]
     }
