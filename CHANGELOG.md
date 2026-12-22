@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.0.0-alpha.2
+
 - Added a [Bash installer](docs/install) for signed compiler and Tolk releases
 - Ported [EVAA Master, User and Blank](tools/tolk/research/evaa/) to Tolk for local research and checked the two sides of a position against pool totals
 - Proved when a [position update](tools/tolk/research/accounting/) must succeed and how two deliveries settle it after acceptance or refusal
