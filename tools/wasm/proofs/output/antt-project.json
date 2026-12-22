@@ -1,6 +1,7 @@
 {
   "name": "RattleWasmOutput",
   "mounts": {
+    "wasm": "..",
     "RattleDenotation": "../../../../rattle/logic/semantics/denotation",
     "RattleIeee": "../../../../rattle/logic/semantics/ieee",
     "RattleIntegers": "../../../../rattle/logic/semantics/integers",

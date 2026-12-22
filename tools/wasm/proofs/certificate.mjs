@@ -51,7 +51,7 @@ export async function certify(project, verify) {
             assert.equal(replay.mir, rebuilt.mir)
             assert.equal(sha(replay.bytes), rebuilt.module)
             const term = depositTerm(replay.bytes)
-            verifyTerm(term, true)
+            verifyTerm(term)
             evidence = { calls: checkCalls(replay.bytes), listing: sha(listing), obligation: sha(term) }
         } else {
             assert.ok(

@@ -1,21 +1,27 @@
 -- The function printed in credit.mir.txt, interpreted with the Linux MIR semantics
-from Prim.Native.Nat use ℕ
+from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌, ◌-◌, ◌+◌, zero, suc
 from RattleDenotation.Denotation use
     and_then, finish_with, or_fault, returned_value, run_body, run_function
 from RattleDenotation.Operations use Call, Op, call as query
-from RattleIntegers.Integer use pos
+from RattleIntegers.Integer use pos, ◌-ℤ◌
 from RattleLanguage.Syntax use
     Body, Function, Statement, add, assign, binary, block, bool, call, copy, exit, function, gt,
     int, local_types, non_null, operand, raw_pointer, return, skip, strict, sub, u32, u64, unit, usize, ◌⨾◌
 from RattleLanguage.Types use scalar
-from RattleLanguage.Value use Value
+from RattleLanguage.Value use Value, fits
 from RattleTrees.Node use op, ◌⊕◌
 from RattleTrees.Tree use Tree, node, pure, ◌>>=◌
 from RattleWasmOutput.Entry use source
 from native.List use get_elem?
 from std.List use List, [], ◌∷◌
 from std.Logic use inr
-from std.Path use ◌≡◌
+from std.Path use ◌≡◌, ap
+from wasm.Credit use policy
+from wasm.Deposit use Run, body, args, theorem, refines
+from native.Decide use dec_lt
+from std.Bool use true
+from native.Bool use leb-eq-true_iff, ltb-eq-true_iff, ltb-eq-false_iff
+from RattleTrees.Proofs.Tree use pure-bind, node-bind, trigger-bind
 
 abbrev guard : Body
 guard = assign 5 (binary gt (int u64) (copy 1) (copy 4)) ⨾
@@ -59,3 +65,65 @@ Trace a b x l n =
         node (op (inr (query (record { id = 14062715444332499589; generic_args = [] })
             [ word a ] (scalar (int u64)))) (answer a b x)))
     × (answer a b x (word l) ≡ pure (word n))
+
+abbrev pub Bound : ℕ → Type 0
+Bound x = x < 18446744073709551616
+
+fit : (n : ℕ) → Bound n → fits u64 (pos n) ≡ true
+fit n h = simp ((leb-eq-true_iff 0 (n + 0)).1 omega, (leb-eq-true_iff (n + 0) 18446744073709551615).1 omega)
+
+difference : (l b : ℕ) → b ≤ l → (pos l -ℤ pos b) ≡ pos (l - b)
+difference l zero h = ap pos omega
+difference l (suc b) h = simp ((leb-eq-true_iff (suc b) l).1 h)
+
+over : (a b x l : ℕ) → Bound a → Bound b → Bound x → Bound l → l < b → Trace a b x l b
+over a b x l ha hb hx hl h =
+    (simp (fit a ha, fit b hb, fit x hx, pure-bind, trigger-bind, node-bind),
+      simp (fit l hl, fit b hb, (ltb-eq-true_iff (l + 0) (b + 0)).1 omega, pure-bind))
+
+full : (a b x l : ℕ) → Bound a → Bound b → Bound x → Bound l
+    → b ≤ l → l - b < x → Trace a b x l b
+full a b x l ha hb hx hl h room =
+    (simp (fit a ha, fit b hb, fit x hx, pure-bind, trigger-bind, node-bind),
+      simp (fit x hx, fit b hb, fit l hl, (ltb-eq-false_iff (l + 0) (b + 0)).1 omega,
+        difference l b h, fit (l - b) omega,
+        (ltb-eq-true_iff ((l - b) + 0) (x + 0)).1 omega, pure-bind))
+
+accept : (a b x l : ℕ) → Bound a → Bound b → Bound x → Bound l
+    → b ≤ l → x ≤ l - b → Trace a b x l (b + x)
+accept a b x l ha hb hx hl h room =
+    (simp (fit a ha, fit b hb, fit x hx, pure-bind, trigger-bind, node-bind),
+      simp (fit x hx, fit b hb, fit l hl, fit (b + x) omega, (ltb-eq-false_iff (l + 0) (b + 0)).1 omega,
+        difference l b h, fit (l - b) omega,
+        (ltb-eq-false_iff ((l - b) + 0) (x + 0)).1 omega, pure-bind))
+
+-- Decide each guard in source order. The reply supplies the only external input.
+source-result : (a b x l : ℕ) → Bound a → Bound b → Bound x → Bound l
+    → Dec (l < b) → Dec (l - b < x) → (d : Dec (l < b + x))
+    → Trace a b x l (policy b x l d)
+unfolding policy
+source-result a b x l ha hb hx hl (yes h) _ (yes _) = over a b x l ha hb hx hl h
+source-result a b x l ha hb hx hl (yes h) _ (no fit) = absurd omega
+source-result a b x l ha hb hx hl (no h) (yes room) (yes _) = full a b x l ha hb hx hl omega room
+source-result a b x l ha hb hx hl (no h) (yes room) (no fit) = absurd omega
+source-result a b x l ha hb hx hl (no h) (no room) (yes high) = absurd omega
+source-result a b x l ha hb hx hl (no h) (no room) (no _) = accept a b x l ha hb hx hl omega omega
+
+-- Both machines can finish. Every completed target run has the same observation as MIR.
+abbrev pub Agrees : Type 0
+Agrees = (limit balances : ℕ → ℕ) (a x : ℕ)
+    → Bound a → Bound (balances a) → Bound x → Bound (limit a)
+    → (Run limit body [] (args limit a (balances a) x) [] [ a ]
+        (policy (balances a) x (limit a) (dec_lt (limit a) (balances a + x))))
+    × ((calls : List ℕ) (value : ℕ)
+        → Run limit body [] (args limit a (balances a) x) [] calls value
+        → (calls ≡ [ a ]) × Trace a (balances a) x (limit a) value)
+
+pub agrees : Agrees
+agrees limit balances a x ha hb hx hl =
+    (theorem limit a (balances a) x hl, λ calls value run.
+      ( (refines limit balances a x hl calls value run).0,
+        rw (refines limit balances a x hl calls value run).1
+          (source-result a (balances a) x (limit a) ha hb hx hl
+            (dec_lt (limit a) (balances a)) (dec_lt (limit a - balances a) x)
+            (dec_lt (limit a) (balances a + x))) ))

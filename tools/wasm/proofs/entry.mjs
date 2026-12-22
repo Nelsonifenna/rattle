@@ -123,13 +123,12 @@ entry = ${term}
 `
 }
 
-export function verifyTerm(text, library = false) {
+export function verifyTerm(text) {
     const dir = mkdtempSync(join(tmpdir(), 'rattle-entry-'))
     try {
         const mounts = JSON.parse(read(join(root, 'output/antt-project.json'))).mounts
         for (const [name, path] of Object.entries(mounts)) mounts[name] = resolve(root, 'output', path)
         mounts.RattleWasmOutput = join(root, 'output')
-        if (library) mounts.wasm = root
         mkdirSync(join(dir, 'src'))
         writeFileSync(
             join(dir, 'antt-project.json'),

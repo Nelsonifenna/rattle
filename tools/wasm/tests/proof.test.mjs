@@ -50,7 +50,7 @@ test('Replay credit from source and reject independent changes', async (t) => {
     write(join(bundle, 'build.json'), JSON.stringify({ ...report, module: sha(bytes) }, null, 2) + '\n')
     await assert.rejects(certify(project, true), /Changed program.wasm/)
     const term = depositTerm(bytes)
-    assert.throws(() => verifyTerm(term, true), /TypeMismatch|type mismatch|expected/i)
+    assert.throws(() => verifyTerm(term), /TypeMismatch|type mismatch|expected/i)
     await assert.rejects(certify(project, false), /Changed program.wasm/)
     await assert.rejects(certify(project, true), /ENOENT.*certificate.json/)
 })
@@ -82,7 +82,7 @@ test('Reject a different MIR balance even when the module is unchanged', () => {
         const term = depositTerm(read(join(bundle, 'program.wasm')))
         const changed = term.replace('Trace 7 60 50 100 60', 'Trace 7 60 50 100 110')
         assert.notEqual(changed, term)
-        assert.throws(() => verifyTerm(changed, true), /case1/)
+        assert.throws(() => verifyTerm(changed), /case1/)
     } finally {
         rmSync(project, { recursive: true, force: true })
     }
