@@ -1,12 +1,27 @@
 import json
 import subprocess
 import unittest
+from pathlib import Path
+from textwrap import dedent
 from unittest.mock import patch
 
 from version import select, select_for_checkout
 
 
 class VersionTest(unittest.TestCase):
+    def test_only_untagged_builds_can_pass_the_wasm_gate(self):
+        workflow = Path(__file__).parents[1] / "workflows" / "release.yml"
+        validation = workflow.read_text().split("- name: Validate build inputs", 1)[1]
+        script = dedent(validation.split("run: |\n", 1)[1].split("\n      - ", 1)[0])
+        for channel in ("build", "alpha", "beta", "stable"):
+            with self.subTest(channel=channel):
+                result = subprocess.run(
+                    ["bash", "-ec", script], capture_output=True, text=True,
+                    env={"CHANNEL": channel, "SOURCE": "github", "RUN": "", "STAGE1": ""})
+                self.assertEqual(result.returncode, 0 if channel == "build" else 1)
+                if channel != "build":
+                    self.assertIn("Publication blocked", result.stdout)
+
     def test_alpha(self):
         tags = ["1.0.1-alpha.9", "1.0.0-alpha.01", "1.0.0-rc.3"]
         self.assertEqual(select("alpha", "1.0.0", tags), "1.0.0-alpha.0")

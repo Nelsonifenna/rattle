@@ -66,10 +66,15 @@ jobs:
       - run: python3 -m unittest discover .github/scripts
       - name: Validate build inputs
         env:
+          CHANNEL: ${{ inputs.channel }}
           SOURCE: ${{ inputs.source }}
           RUN: ${{ inputs.private_run }}
           STAGE1: ${{ inputs.stage1_run }}
         run: |
+          if [[ $CHANNEL != build ]]; then
+            echo "::error::Publication blocked until all five checks in spec/wasm.spec.md pass, including the AnTT translation theorem"
+            exit 1
+          fi
           [[ $SOURCE =~ ^(auto|github|private)$ ]]
           [[ -z $RUN || ( $RUN =~ ^[1-9][0-9]*$ && -z $STAGE1 && $SOURCE != github ) ]]
           [[ -z $STAGE1 || $SOURCE != private ]]
@@ -104,10 +109,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag=$(python3 .github/scripts/version.py "$CHANNEL" "$CORE" "$EXPECTED" "$READY")
-          if [[ $tag == 1.0.0-alpha.3 ]]; then
-            echo "::error::Publication blocked until all five checks in spec/wasm.spec.md pass, including the AnTT translation theorem"
-            exit 1
-          fi
           if [[ $tag == 1.0.0-alpha.2 ]]; then
             gh release view 1.0.0-alpha.1 --json isDraft --jq '.isDraft' | grep -Fx false
           fi

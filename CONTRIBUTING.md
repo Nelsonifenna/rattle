@@ -38,7 +38,7 @@ The [WASM check](.github/scripts/wasm-package.sh) builds and runs an external pr
 
 The extended checks exercise Chromium, Firefox, shared workers, WASI, JS bindings and the AnTT address lemma
 
-Use the untagged `build` channel while [alpha.3](spec/wasm.spec.md#required-for-alpha3) is blocked on the remaining host and translation proofs
+Use the untagged `build` channel while the [WASM requirements](spec/wasm.spec.md#required-for-alpha3) block all tagged releases
 
 Publication requires the same eight files that passed attestation verification
 
