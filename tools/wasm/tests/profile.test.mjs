@@ -4,23 +4,27 @@ import { mkdtempSync, rmSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { execFileSync } from 'node:child_process'
-import { build, run } from '../driver.mjs'
+import { build, run, sha } from '../driver.mjs'
 import { execute } from '../host.mjs'
 import { inspect } from '../inspect.mjs'
 
 const dir = mkdtempSync(join(tmpdir(), 'wasm test '))
 test.after(() => rmSync(dir, { recursive: true, force: true }))
 const source = readFileSync(new URL('./counter/main.rt', import.meta.url))
-function moduleWith(body, signature = 'i32', name = 'report') {
+function moduleWith(body, signature = 'i32', name = 'report', reverse = false) {
     const file = join(dir, 'test.wat')
+    const imports = [
+        '(import "sys" "write" (func (param i64 i64 i64) (result i64)))',
+        `(import "sys" "${name}" (func (param i64 i64) (result i64)))`
+    ]
+    if (reverse) imports.reverse()
     writeFileSync(
         file,
         `(module
       (import "rattle" "abort" (func (param ${signature})))
       (import "rattle" "trap" (func (param i32 i32)))
       (import "rattle" "remainder" (func (param f64 f64) (result f64)))
-      (import "sys" "write" (func (param i64 i64 i64) (result i64)))
-      (import "sys" "${name}" (func (param i64 i64) (result i64)))
+      ${imports.join('\n')}
       (memory (export "memory") 129 4096)
       (func (export "_start") (result i32) ${body} i32.const 0))`
     )
@@ -28,6 +32,7 @@ function moduleWith(body, signature = 'i32', name = 'report') {
     return readFileSync(file + '.wasm')
 }
 test('Reject unsupported imports, signatures and unreachable fallback calls', () => {
+    inspect(moduleWith('', 'i32', 'report', true))
     assert.throws(() => inspect(moduleWith('', 'i64')), /signature/)
     assert.throws(() => inspect(moduleWith('', 'i32', 'socket')), /imports/)
     assert.throws(() => inspect(moduleWith('unreachable i32.const 0 i32.const 0 call 1')), /fallback/)
@@ -104,4 +109,16 @@ test('Check the full u64 swizzle index before using a lane address', async () =>
     const result = await execute(bytes, { timeoutMs: 1000, outputBytes: 8 })
     assert.equal(result.reason, 'return')
     assert.equal(result.code, 25)
+})
+
+test('Record stdout and its digest when the guest misses the deadline', async () => {
+    const input = Buffer.from('fn main() { println!("hello"); loop {} }')
+    build(input, dir)
+    const result = await run(input, dir)
+    assert.equal(result.reason, 'timeout')
+    assert.equal(result.stdout.toString(), 'hello\n')
+    assert.deepEqual(readFileSync(join(dir, 'stdout')), result.stdout)
+    const report = JSON.parse(readFileSync(join(dir, 'run.json')))
+    assert.equal(report.reason, 'timeout')
+    assert.equal(report.stdout, sha(result.stdout))
 })

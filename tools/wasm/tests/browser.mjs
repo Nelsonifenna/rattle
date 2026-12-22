@@ -14,14 +14,17 @@ const files = new Map([
     ['/host.mjs', 'text/javascript'],
     ['/build.json', 'application/json']
 ])
+let isolated = false
 const server = createServer((req, res) => {
     const path = req.url.split('?')[0]
     if (!files.has(path)) return res.writeHead(404).end()
     res.writeHead(200, {
         'Content-Type': files.get(path),
         'Cache-Control': 'no-store',
-        'Cross-Origin-Opener-Policy': 'same-origin',
-        'Cross-Origin-Embedder-Policy': 'require-corp'
+        ...(isolated && {
+            'Cross-Origin-Opener-Policy': 'same-origin',
+            'Cross-Origin-Embedder-Policy': 'require-corp'
+        })
     })
     res.end(readFileSync(join(dir, path === '/' ? 'index.html' : path)))
 })
@@ -55,8 +58,14 @@ try {
                     'd78c9992f787ba7b0d3763d6c586ed9996b383b69c09313dcbb413a790d36fa4'
                 ]
             ]
-            cases.push(['node', Buffer.from('fn main() { loop {} }'), sha(''), 'timeout 1'])
+            cases.push([
+                'node',
+                Buffer.from('fn main() { println!("hello"); loop {} }'),
+                sha('hello\n'),
+                'timeout 1'
+            ])
             for (const [profile, source, expected, status = 'return 0'] of cases) {
+                isolated = profile === 'threads'
                 build(source, dir, profile)
                 await page.goto('http://127.0.0.1:' + server.address().port)
                 await page.waitForFunction(

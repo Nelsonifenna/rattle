@@ -50,11 +50,9 @@ function serve(pool, slot, job, runJob) {
 }
 
 async function invoke({ ffi, module, memory, pool, slot, job, outputBytes, control, output }, send) {
-    let used = 0,
-        written = 0,
+    let written = 0,
         reason = 'return',
         code = 1
-    const out = output ?? new Uint8Array(outputBytes)
     function stop(why) {
         reason = why
         throw Error(why)
@@ -72,10 +70,15 @@ async function invoke({ ffi, module, memory, pool, slot, job, outputBytes, contr
         const offset = control ? Atomics.add(control, 0, n) : written
         if (n > outputBytes - offset) stop('output-limit')
         written += n
-        if (fd === 1n) {
-            const start = control ? Atomics.add(control, 1, n) : used
-            out.set(new Uint8Array(memory.buffer, Number(ptr), n), start)
-            used += n
+        if (fd === 1n && n) {
+            const chunk = new Uint8Array(memory.buffer, Number(ptr), n)
+            if (!control) send({ chunk })
+            else if (pool) output.set(chunk, Atomics.add(control, 1, n))
+            else {
+                const start = Atomics.load(control, 1)
+                output.set(chunk, start)
+                Atomics.store(control, 1, start + n)
+            }
         }
         return size
     }
@@ -105,7 +108,7 @@ async function invoke({ ffi, module, memory, pool, slot, job, outputBytes, contr
         if (job) {
             serve(pool, slot, job, exports.rattle_thread)
         } else {
-            if (control) exports.rattle_init()
+            if (pool) exports.rattle_init()
             code = exports._start() & 255
         }
     } catch (error) {
@@ -117,7 +120,7 @@ async function invoke({ ffi, module, memory, pool, slot, job, outputBytes, contr
                       ? 'overflow'
                       : 'host-error'
     }
-    send({ reason, code, stdout: control ? undefined : out.slice(0, used) })
+    send({ reason, code })
 }
 
 if (node ? threads.workerData === 'rattle-guest' : new URL(import.meta.url).search === '?guest') {
@@ -134,18 +137,22 @@ export async function execute(bytes, { timeoutMs, outputBytes }, shared = false,
     const module = await WebAssembly.compile(bytes)
     const memory = shared ? new WebAssembly.Memory({ initial: 1, maximum: 4096, shared: true }) : undefined
     const pool = shared ? new Int32Array(new SharedArrayBuffer(4 * slotIndex(maxWorkers))) : undefined
-    const control = shared ? new Int32Array(new SharedArrayBuffer(8)) : undefined
-    const output = shared ? new Uint8Array(new SharedArrayBuffer(outputBytes)) : undefined
+    const control =
+        typeof SharedArrayBuffer !== 'undefined' ? new Int32Array(new SharedArrayBuffer(8)) : undefined
+    const output = control ? new Uint8Array(new SharedArrayBuffer(outputBytes)) : undefined
+    // Browsers without cross-origin isolation deliver each write by structured clone
+    const received = control ? undefined : new Uint8Array(outputBytes)
+    let used = 0
     return new Promise((resolve) => {
         const workers = new Set()
         let done = false
         const timer = setTimeout(() => finish({ reason: 'timeout' }), timeoutMs)
-        function finish({ reason, code = 1, stdout = new Uint8Array() }) {
+        function finish({ reason, code = 1 }) {
             if (done) return
             done = true
             clearTimeout(timer)
             for (const worker of workers) worker.terminate()
-            if (shared) stdout = output.slice(0, Atomics.load(control, 1))
+            const stdout = control ? output.slice(0, Atomics.load(control, 1)) : received.slice(0, used)
             resolve({
                 reason,
                 code,
@@ -163,6 +170,12 @@ export async function execute(bytes, { timeoutMs, outputBytes }, shared = false,
                     : new Worker(url, { type: 'module' })
                 workers.add(worker)
                 function receive(msg) {
+                    if (done) return
+                    if (!control && msg.chunk) {
+                        received.set(msg.chunk, used)
+                        used += msg.chunk.length
+                        return
+                    }
                     if (msg.spawn) return start(msg.spawn, msg.slot)
                     workers.delete(worker)
                     worker.terminate()
