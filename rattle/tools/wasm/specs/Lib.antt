@@ -532,6 +532,7 @@ pub data CodeMatch (types : List Signature) (functions : List ℕ) (globals : Li
       → length body.jumps ≡ length body.code
       → Jumps (context-of types functions globals limits body.locals s.results) bytes body.code
           body.jumps 0
+      → body.encoded.now ≡ bytes
       → CodeMatch types functions globals limits body
           (record { locals = map scalar declared; code = bytes })
 
@@ -542,6 +543,26 @@ pub data Pairwise (types : List Signature) (functions : List ℕ) (globals : Lis
       → CodeMatch types functions globals limits body code
       → Pairwise types functions globals limits bodies codes
       → Pairwise types functions globals limits (body ∷ bodies) (code ∷ codes)
+
+abbrev pub code-of : List Signature → Body → Code
+code-of types body =
+    let parameters : List ValueType =
+      elim (get_elem? types body.ty) [ none ↦ [] | some s ↦ s.parameters ] in
+    record {
+      locals = map scalar (drop (length parameters) body.locals);
+      code = body.encoded.now;
+    }
+
+abbrev pub model-of : Module → Model
+model-of m = record {
+  types = map signature m.types;
+  functions = m.functions;
+  memory = memory-of m.memory;
+  globals = map global-of m.globals;
+  exports = map export-of m.exports;
+  codes = map (code-of m.types) m.bodies;
+  segments = map segment-of m.«data»;
+}
 
 abbrev pub Matches : Module → Model → Type 0
 Matches runtime model =
@@ -566,6 +587,7 @@ pub data CodeItem (types : List Signature) (functions : List ℕ) (globals : Lis
       → length body.jumps ≡ length body.code
       → Jumps (context-of types functions globals limits body.locals s.results) middle body.code
           body.jumps 0
+      → body.encoded.now ≡ middle
       → CodeItem types functions globals limits bytes body (drop size after)
 
 abbrev pub types-only : Module → Module → Type 0

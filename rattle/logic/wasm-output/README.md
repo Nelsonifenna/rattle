@@ -1,13 +1,28 @@
 # Checking the zlib WebAssembly exports against MIR
 
-The proposed checker answers one question about a delivered `zip.wasm`:
-does each exported function return the result of its MIR body and leave
-the expected bytes in memory? This design extends the existing proofs to
-the codec. The compiler still builds it with `--unproved`.
+Add `--wasm-check compress_bound` to the compiler arguments in the
+[browser build](../../examples/zlib/browser/build.mjs) to check that
+export before writing `zip.wasm`. The build still uses `--unproved`.
+When all three buffer exports are present, the checker also verifies their
+signatures, wrapper instructions and call targets in the same validated
+module. It checks direct calls in every body, the forwarding call from
+`compress` to `compress_level` at level zero, and the start of `decompress`
+through the construction of `Bits`. It checks both the `u8` and `u32` instances
+of slice `len`, the payload slice helper, `copy_from_slice` and selected min, max and wrapping
+arithmetic helpers. Only `compress_bound` has a complete proof for every
+reachable function.
+
+The [checker](../../compiler/backend/wasm/src/lib.rt) validates the final
+bytes and checks the wrapper and both reachable functions. It compares
+the compiler's packed MIR for `compress_bound` and `stored_size` with
+the functions used in the [proof](src/CompressBound.antt). It accepts
+two instruction sequences for `stored_size` and single-byte call indices.
+The compiler supplies the export's function ID and the two MIR lookups.
+The theorem assumes those lookups agree with the quoted program.
 
 ## What acceptance means
 
-For each requested export, assume the arguments and starting store satisfy
+The goal for each export is the following. Assume the arguments and starting store satisfy
 the wrapper's preconditions. For every returning MIR run with the placement
 and allocation choices below, exhibit a Wasm `Invocation` with the same
 result and related final store. The input bytes stay unchanged, the output
@@ -17,14 +32,13 @@ This direction of simulation leaves open whether every possible Wasm
 execution agrees with MIR. It says nothing about faults or aborts. For
 example, `core::zeros` aborts when allocation returns null. Proving that
 the Wasm traps there needs an outcome beyond the returning runs described
-by `Ends` and `Invocation`. The invariant between calls is separate work.
+by `Ends` and `Invocation`.
 
 ## Check the delivered bytes
 
-Give a Rattle checker with a proved contract the compiler's packed MIR
-functions, declarations, requested export map and final module bytes.
-The trust boundary includes the compiler's quotation of MIR. Hand-written
-MIR fixtures alone cannot establish which program the compiler received.
+To extend the check to the remaining exports, use the same module and
+the compiler's packed MIR, declarations and requested export map.
+The trust boundary includes the compiler's quotation of MIR.
 
 1. Decode and validate the entire module through [`tools/wasm`](../../tools/wasm/proofs/Bridge.antt)
    and its `decodes-of` theorem. Resolve the requested names to wrappers.
@@ -32,21 +46,75 @@ MIR fixtures alone cannot establish which program the compiler received.
    and concrete generic arguments) against its index, parameter types and
    result types. Check the emitter's suggested layouts and indices. Require
    a derivation for every body in the table, including recursive callees.
-3. Extend the call rule in [`Emits`](src/Rules.antt) and the table in
-   [`Linking`](src/Linking.antt) to carry concrete generic arguments.
-   Both currently assume `generic_args = []`. For a call such as
-   [`zeros<T>`](../../examples/zlib/deflate/src/lib.rt), resolve `T` in the
-   caller's context. Use those same arguments to look up the Wasm index and
-   build the callee's MIR context with `context_of`.
+3. For each direct call, supply [`CallSite`](src/Rules.antt) evidence that
+   `read_callee` resolves the MIR terms in the caller's context to the
+   linked function ID and concrete arguments. [`Linking`](src/Linking.antt)
+   uses those arguments in `context_of` when it checks the callee's body.
+   `Linking.entered` handles the extra reservation for type tables.
+   [`First.two-lengths`](src/First.antt) checks two specializations of
+   `len` and `swapped-lengths` rejects calling the wrong one even when
+    the instruction sequences are identical.
 4. Derive `Emits` for each body and compose the simulations with `Linking`.
    Reject missing instances, unsupported statements and unmatched instructions.
 
-Track field layouts and `i32` and `i64` types across arguments, locals and
-multiple results. The codec needs 16- and 32-bit accesses, wide arithmetic,
-casts, bit operations and arithmetic with retained or elided overflow
-checks. Each nested `if` in a `switch` adds a label when resolving branch
-depths. For `memory.copy`, relate the destination to the source bytes
-before the write.
+[`Graph`](../../compiler/backend/wasm/specs/Lib.antt) pairs each body's
+MIR calls in traversal order with the decoded `call` indices. It rejects
+extra or missing calls. `site` gives `CallSite` for each position and
+`Ports` links the three wrappers to the same table. The checker verifies
+scalar parameter and result types. For generic types it checks the
+proposed count of `i32` words against the signature. Deriving that count
+from the concrete field layout remains open.
+
+[`Decompress`](src/Decompress.antt) covers the decoder's first 504 instruction
+bytes. It checks the two stack allocations, the call to `len`, the minimum
+length of eight bytes, both header reads, and the method, window, dictionary
+and divisibility checks. An invalid header returns `-2` after releasing both
+frames. The payload starts after the two-byte header and ends before the
+four-byte checksum. `range-leaf` covers all 191 instruction bytes of the
+slice helper, including the empty range. The decoder constructs `Bits`
+from that slice, position zero and a clear failure flag.
+The checker also matches the final 19 bytes of frame cleanup.
+[`decoder-row`](../../compiler/backend/wasm/specs/Lib.antt) still requires
+the two MIR layouts and a derivation starting with the store of `Bits`
+to its stack frame. `encoder-row`
+checks the forwarding body given the compiler's function lookup.
+
+[`Wrapper.with-helpers`](src/Wrapper.antt) builds a table from `Rows`.
+For each linked instance, supply either a full row or the function lookup
+and a `Helper` proof. The latter uses `Length`, `SliceCopy`, `Subrange` or `BinaryLeaf`
+from the checker. [`Linking.leaf-row`](src/Linking.antt) turns the proof
+into a row that works in any caller's table. The list of arithmetic
+functions comes from the emitter, so its checks alone cannot establish
+that every reachable function has a row.
+
+## Rules available for other exports
+
+[`Rules`](src/Rules.antt) tracks the number of words in each argument,
+local and result. `Places` consumes `local.set` instructions in reverse
+order for assignments, struct construction and calls. [`Twice.pair-call`](src/Twice.antt)
+returns both words and `reversed-pair` rules out swapping their destinations.
+Struct construction flattens nested fields in declaration order. Each
+struct needs at least two fields. The direct field rule requires a two-word
+pair so the field index selects the right word. Single-field structs,
+projections from wider structs and checking the `i32` and `i64` layouts of every
+instance remain open. [`Operators`](src/Operators.antt) covers selected
+wide arithmetic, bit operations, checked and elided arithmetic and casts.
+[`Slot.wide-access`](src/Slot.antt) checks 16- and 32-bit loads and stores
+through direct pointers. These rules require offset zero. Accessing a
+field at a nonzero offset still needs evidence of its layout.
+
+[`Operators.layout-storage`](src/Operators.antt) uses the concrete type
+and layout in the caller's context to determine a frame's size and alignment.
+`framed` tracks the total reserved space across nested frames entered
+outside control labels. [`Fill.nested-verdicts`](src/Fill.antt) checks a
+return from two 16-byte frames and rejects restoring just 16 bytes.
+
+[`Branch`](src/Branch.antt) checks a `switch` whose arm exits across the
+`if` and `block` labels. Its default arm uses `memory.copy`. The copy proof
+reads from the original store, including for overlapping ranges. The rule
+requires a nonzero count. `Branch.copy-emits` derives this fact from the
+length guard in `copy_from_slice` and preserves it through the assignments
+that prepare both pointers. A zero count skips the copy.
 
 ## Memory during one call
 
@@ -70,6 +138,31 @@ Grow memory only when needed. Zero the requested bytes even when reusing
 dirty memory. Match a null result only for a rejected size, exceeding the
 limit or a refused `memory.grow`. A valid request that fits in existing
 memory cannot fail arbitrarily.
+
+[`Runs.Matches`](src/Runs.antt) constrains each mapping choice using the
+initial page count and the heap blocks from this call. [`Stack.choose-map`](src/Stack.antt)
+relates that choice to the current memory size. [`Allocate.buffered-site`](src/Allocate.antt)
+supplies the instruction proof for `Rules.maps`. The MIR target permits
+mapping, unmapping and remapping. The emitter and checker cover only mapping.
+
+[`Wrapper.refines`](src/Wrapper.antt) takes a checked table of the reachable
+functions. For either buffer signature it proves the wrapper resets the heap,
+passes both slices to the body and returns with the stack pointer restored.
+[`Stack.buffered-result`](src/Stack.antt) gives unchanged input bytes and
+agreement on initialized output bytes. The compiler still needs to derive the
+table for each of the three buffer exports.
+
+## Calls on one instance
+
+[`Sequence.sequence`](src/Sequence.antt) composes returning calls given
+`Verified`. The compiler's `verified` theorem constructs it from the
+`compress_bound` proof, `Ports` and the missing `Rows` proofs. The idle store has
+the stack pointer at 16 MiB and byte-valued memory covering the stack,
+in whole pages up to 512 MiB. Each wrapper resets the heap, so the previous
+cursor can have any value. A call preserves these conditions and never
+shrinks memory. `Runs` requires the next MIR call to return for every
+related store left by the previous call. The theorem excludes traps and
+host changes to memory between calls.
 
 ## Acceptance tests
 
@@ -96,3 +189,10 @@ Then check `decompress`, `compress_level` and `compress`. Exercise dirty
 page reuse, growth, refusal and the memory limit. Reject a wrong callee,
 wrong branch depth and reversed copy operands. Completion requires all
 four exports checked together against the same module and MIR.
+
+The [compiler tests](../../tests/unproved/wasm.test.mjs) change the decoder's
+minimum length, read `stream[0]` twice, and change `% 31` to `% 30` in
+separate builds. Other tests move either payload boundary, change how the
+slice helper handles an empty range, or change the initial position or
+failure flag in `Bits`. Each build produces valid Wasm without the check. With
+the check enabled, the compiler rejects each change and leaves no output file.

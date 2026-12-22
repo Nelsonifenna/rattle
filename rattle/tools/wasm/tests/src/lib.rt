@@ -77,6 +77,13 @@ fn compiler_module() {
         panic!()
     };
     assert_eq!(locals.len(), 8);
+    let Some((ty, all, encoded)) = module.definition(0) else {
+        panic!()
+    };
+    assert!(ty.parameters.as_slice() == signature.parameters.as_slice());
+    assert!(all == locals);
+    assert!(encoded == &APP[57..85]);
+    assert!(module.definition(3).is_none());
     let Some(code) = module.code(0) else { panic!() };
     for instruction in code {
         if matches!(instruction.op, Op::Unreachable) {

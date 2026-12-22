@@ -1,0 +1,113 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ
+pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
+from Rattle.core.specs.Lemmas.Text.Pattern use same_bytes
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_back
+from Rattle.mir.specs.Bodies use body_of
+from Rattle.wasm.specs use model-of
+from Rattle.wasm_output.crate.needs use
+    argument-returns-goal, argument-returns-then-eq-goal, arithmetic-returns-goal,
+    arithmetic-returns-in-Some-goal, check_bound-returns-goal, decoder-returns-2-goal,
+    decoder_code-returns-goal, inspect_bound-returns-goal, instruction-returns-goal,
+    same-returns-then-eq-goal
+from Rattle.wasm_output.specs use argument
+from Rattle.wasm_output.types use Argument
+from RattleLanguage.Syntax use Term
+from RattleWasmOutput.CompressBound use checked, from-entry, reduced
+from RattleWasmOutput.Operators use
+    less-unsigned, less-word, more-word, wide-product, wide-sum, wrapping-difference,
+    wrapping-product, wrapping-word-difference, wrapping-word-sum
+from native.List use get_elem?, length, length-map, take, take-append-drop
+from std.List use List, [], map, ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Option use some
+from std.Path use sym, ◌∙◌, ◌≡◌
+
+parameter : (args : List Argument) (terms : List Term) (i : ℕ) (arg : Argument)
+    → get_elem? args i ≡ some arg
+    → get_elem? (map argument args ++ terms) i ≡ some (argument arg)
+parameter [] _ _ _ e = absurd (grind only e)
+parameter (_ ∷ _) _ zero _ e = grind only e
+parameter (_ ∷ rest) terms (suc i) arg e = parameter rest terms i arg e
+
+pub argument-returns-then-eq {𝓁} : argument-returns-then-eq-goal {𝓁}
+argument-returns-then-eq known _ =
+    parameter known.args.caller.arguments.now _ known.args.index known.args.expected grind_qf
+
+pub argument-returns {𝓁} : argument-returns-goal {𝓁}
+argument-returns known accepted =
+    let args = known.args.caller.arguments.now in
+    at_back (map argument args) _ known.args.index known.in_ok-checked_sub.field-0
+      (grind_qf (length-map args argument))
+    ∙ grind_qf
+
+pub inspect_bound-returns {𝓁} : inspect_bound-returns-goal {𝓁}
+inspect_bound-returns known _ =
+    let runtime = known.in-Ok.field-0 in
+    let arith = known.arithmetic.ensures.value known.in_ok-arithmetic.is grind_qf in
+    (model-of runtime, grind_qf, grind_qf, (known.in_ok-wrapper.field-0, known.in_ok-body.field-0,
+        known.in_ok-inner.field-0, arith.0,
+        known.export-wrapper.ensures.value _ known.in_ok-wrapper.is, grind_qf, grind_qf, grind_qf,
+        grind_qf, arith.1),
+      elim known.after-match-buffers.branch [
+        | inl w ↦ rw w.in-Some.is ((grind_qf, grind_qf, grind_qf, grind_qf, grind_qf, grind_qf,
+              grind_qf, grind_qf),
+            grind_qf, grind_qf, grind_qf, grind_qf, (runtime, grind_qf, grind_qf))
+        | inr w ↦ rw w.in-None.is tt
+      ])
+
+pub same-returns-then-eq {𝓁} : same-returns-then-eq-goal {𝓁}
+same-returns-then-eq known _ = (same_bytes _ _).0 (sym known.eq.ensures.value ∙ known.if-eq.is)
+
+pub decoder_code-returns {𝓁} : decoder_code-returns-goal {𝓁}
+decoder_code-returns known =
+    let rest = known.in_ok-head.field-0.1.now in
+    let i = known.in_ok-checked_sub.field-0 in
+    (grind_qf, grind_qf, grind_qf (take-append-drop 504 known.args.code.now), (take i rest,
+      grind_qf (take-append-drop i rest)))
+
+pub decoder-returns-2 {𝓁} : decoder-returns-2-goal {𝓁}
+decoder-returns-2 known _ typed = (known.in_ok-caller.field-0.now, known.in_ok-len.field-0.now,
+    body_of known.in_ok-payload_body.field-0, known.in_ok-decoder_code.field-0.now, grind_qf,
+    grind_qf, known.in_ok-index.field-0.now, known.in_ok-slice.field-0.now, grind_qf, grind_qf,
+    grind_qf, grind_qf, grind_qf, grind_qf, grind_qf, grind_qf, grind_qf, grind_qf, grind_qf,
+    grind_qf, grind_qf, grind_qf)
+
+pub arithmetic-returns-in-Some {𝓁} : arithmetic-returns-in-Some-goal {𝓁}
+arithmetic-returns-in-Some known _ typed = (reduced, grind_qf)
+
+pub arithmetic-returns {𝓁} : arithmetic-returns-goal {𝓁}
+arithmetic-returns known _ typed = (checked, grind_qf)
+
+pub instruction-returns {𝓁} : instruction-returns-goal {𝓁}
+instruction-returns known = elim known.after-match.branch [
+  | inl w ↦ rw (w.value-is, w.in-Lt.is, w.in-Usize.is) less-word
+  | inr (inl w) ↦ rw (w.value-is, w.in-Lt.is, w.in-Int.is, w.in-U32.is) less-unsigned
+  | inr (inr (inl w)) ↦ rw (w.value-is, w.in-Gt.is, w.in-Usize-2.is) more-word
+  | inr (inr (inr (inl w))) ↦
+      rw (w.value-is, w.in-Add.is, w.in-Wrapping.is, w.in-Usize-3.is) wrapping-word-sum
+  | inr (inr (inr (inr (inl w)))) ↦
+      rw (w.value-is, w.in-Add.is, w.in-Wrapping.is, w.in-Int-2.is, w.in-U64.is) wide-sum
+  | inr (inr (inr (inr (inr (inl w))))) ↦
+      rw (w.value-is, w.in-Sub.is, w.in-Wrapping-2.is, w.in-Usize-4.is) wrapping-word-difference
+  | inr (inr (inr (inr (inr (inr (inl w)))))) ↦
+      rw (w.value-is, w.in-Sub.is, w.in-Wrapping-2.is, w.in-Int-3.is, w.in-U32-2.is)
+        wrapping-difference
+  | inr (inr (inr (inr (inr (inr (inr (inl w))))))) ↦
+      rw (w.value-is, w.in-Mul.is, w.in-Wrapping-3.is, w.in-Int-4.is, w.in-U32-3.is)
+        wrapping-product
+  | inr (inr (inr (inr (inr (inr (inr (inr (inl w)))))))) ↦
+      rw (w.value-is, w.in-Mul.is, w.in-Wrapping-3.is, w.in-Int-4.is, w.in-U64-2.is) wide-product
+  | inr (inr (inr (inr (inr (inr (inr (inr (inr w)))))))) ↦ rw w.value-is tt
+]
+
+pub check_bound-returns {𝓁} : check_bound-returns-goal {𝓁}
+check_bound-returns known accepted program entry callee =
+    let cert = known.inspect_bound.ensures.value accepted in
+    (cert.0, cert.1, cert.2,
+      from-entry program known.args.root cert.0 (known.args.inner, grind_qf, grind_qf) cert.3,
+      cert.4)
