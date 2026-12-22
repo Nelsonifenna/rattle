@@ -1,3 +1,4 @@
+// Modified by ever-guild/rattle to expose named application functions
 mod call;
 mod casts;
 mod census;
@@ -33,7 +34,7 @@ use std::io::Write;
 use std::process::ExitCode;
 
 const USAGE: &str =
-    "usage: rattle-wasm --crate-name NAME --output FILE.wasm [--census FILE] [--show WORD] [--stack-size BYTES] MIR...";
+    "usage: rattle-wasm --crate-name NAME --output FILE.wasm [--census FILE] [--show WORD] [--export NAME] [--stack-size BYTES] MIR...";
 
 struct Unit {
     functions: Vec<(ItemId, Name, PackedFunction)>,
@@ -61,6 +62,7 @@ fn run() -> Result<(), String> {
     let mut crate_name = String::new();
     let mut output = String::new();
     let mut census = String::new();
+    let mut names: Vec<String> = Vec::new();
     let mut shown = String::new();
     let mut stack = String::new();
     let mut inputs: Vec<String> = Vec::new();
@@ -70,6 +72,7 @@ fn run() -> Result<(), String> {
         let takes_a_value = word == "--crate-name"
             || word == "--output"
             || word == "--census"
+            || word == "--export"
             || word == "--show"
             || word == "--stack-size";
         if takes_a_value {
@@ -82,6 +85,8 @@ fn run() -> Result<(), String> {
                 output = words[at + 1].clone();
             } else if word == "--census" {
                 census = words[at + 1].clone();
+            } else if word == "--export" {
+                names.push(words[at + 1].clone());
             } else if word == "--show" {
                 shown = words[at + 1].clone();
             } else {
@@ -131,6 +136,16 @@ fn run() -> Result<(), String> {
         ));
     }
 
+    let mut exports: Vec<(String, ItemId)> = Vec::new();
+    for name in &names {
+        let id = ItemId::root(crate_name.as_str()).child(name.as_str());
+        match program.function(id) {
+            Some(function) if function.generics.parameter_count == 0 => {
+                exports.push((name.clone(), id));
+            }
+            _ => return Err(format!("expected a non-generic function named {}", name)),
+        }
+    }
     let mut options = Options::new();
     if !stack.is_empty() {
         let bytes = match stack.parse::<u32>() {
@@ -143,7 +158,7 @@ fn run() -> Result<(), String> {
         options.stack_bytes = (bytes + 0xffff) / 0x10000 * 0x10000;
     }
     let mut compiler = Compiler::new(&program, options);
-    let output_module = match compiler.build(main) {
+    let output_module = match compiler.build(main, &exports) {
         Ok(built) => built,
         Err(reason) => return Err(format!("error: {}", reason)),
     };

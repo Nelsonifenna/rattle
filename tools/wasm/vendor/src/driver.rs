@@ -25,14 +25,14 @@ pub struct Output {
 }
 
 impl<'p> Compiler<'p> {
-    pub fn build(&mut self, main: ItemId) -> Lower<Output> {
+    pub fn build(&mut self, main: ItemId, exports: &[(String, ItemId)]) -> Lower<Output> {
         if self.program.function(main).is_none() {
             return no("the program has no main");
         }
         let mut passes = 0;
         loop {
             passes += 1;
-            self.pass(main)?;
+            self.pass(main, exports)?;
             if !self.changed {
                 break;
             }
@@ -135,7 +135,7 @@ impl<'p> Compiler<'p> {
         }
     }
 
-    fn pass(&mut self, main: ItemId) -> Lower<()> {
+    fn pass(&mut self, main: ItemId, exports: &[(String, ItemId)]) -> Lower<()> {
         self.reset();
         self.add_imports();
         let top = FIRST_PAGE + self.options.stack_bytes;
@@ -166,6 +166,10 @@ impl<'p> Compiler<'p> {
             .alloc(self.key_count as u64 * self.witness_count as u64 * 4, 4);
 
         let entry = self.instance(main, Vec::new())?;
+        for (name, id) in exports {
+            let slot = self.instance(*id, Vec::new())?;
+            self.module.export_function(name.as_str(), slot);
+        }
         self.fill_rows();
         loop {
             let job = match self.queue.pop() {
@@ -176,11 +180,11 @@ impl<'p> Compiler<'p> {
                     }
                     let waiting = &self.later[self.later_taken];
                     let job = Job {
+                        argument: waiting.argument,
                         id: waiting.id,
                         args: waiting.args.clone(),
                         slot: waiting.slot,
                     };
-                        argument: waiting.argument,
                     self.later_taken += 1;
                     job
                 }

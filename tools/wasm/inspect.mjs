@@ -25,7 +25,7 @@ function signature(types) {
     return types.map((type) => codes.get(type)).join('')
 }
 
-export function inspect(bytes, shared = false, bindings = []) {
+export function inspect(bytes, shared = false, bindings = [], exposed = []) {
     if (bytes.length > 8 * 1024 * 1024) throw Error('Module too large')
     const module = new WebAssembly.Module(bytes)
     const imports = WebAssembly.Module.imports(module)
@@ -76,6 +76,8 @@ export function inspect(bytes, shared = false, bindings = []) {
         return bytes.subarray(start, at).toString('hex')
     }
     const types = []
+    const functions = []
+    const published = new Map()
     let pages
     while (at < bytes.length) {
         const id = bytes[at++]
@@ -101,6 +103,15 @@ export function inspect(bytes, shared = false, bindings = []) {
                 if (!type || type[0] !== params || type[1] !== results)
                     throw Error('Changed signature for ' + name)
             }
+        } else if (id === 3) {
+            for (let n = count(); n; n--) functions.push(count())
+        } else if (id === 7) {
+            for (let n = count(); n; n--) {
+                const name = vector()
+                const kind = bytes[at++],
+                    index = count()
+                if (kind === 0) published.set(name, index)
+            }
         } else if (id === 5) {
             if (shared || count() !== 1 || count() !== 1) throw Error('Expected one bounded private memory')
             pages = count()
@@ -108,6 +119,13 @@ export function inspect(bytes, shared = false, bindings = []) {
         } else if (id === 8) throw Error('Unexpected start section')
         else at = end
         if (at !== end) throw Error('Invalid section')
+    }
+    const imported = imports.filter((i) => i.kind === 'function').length
+    for (const { name, params, results } of exposed) {
+        const index = published.get(Buffer.from(name).toString('hex'))
+        const type = types[functions[index - imported]]
+        if (!type || type[0] !== signature(params) || type[1] !== signature(results))
+            throw Error('Changed export signature for ' + name)
     }
     const exports = WebAssembly.Module.exports(module)
     if (

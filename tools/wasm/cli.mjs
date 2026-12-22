@@ -6,10 +6,13 @@ try {
     const profile = process.argv[3]?.slice(2) ?? 'node'
     if (
         process.argv.length > 4 ||
-        (process.argv[3] && !['--threads', '--wasi', '--ffi'].includes(process.argv[3])) ||
+        (process.argv[3] && !['--threads', '--wasi', '--ffi', '--library'].includes(process.argv[3])) ||
+        (command === 'run' && profile === 'library') ||
         !['build', 'run'].includes(command)
     )
-        throw Error('Usage: rattle-wasm build [--threads | --wasi | --ffi] | run [--threads | --ffi]')
+        throw Error(
+            'Usage: rattle-wasm build [--threads | --wasi | --ffi | --library] | run [--threads | --ffi]'
+        )
     const out = '.rattle-wasm'
     if (!existsSync(out)) mkdirSync(out)
     if (!lstatSync(out).isDirectory()) throw Error('Expected a local output directory')

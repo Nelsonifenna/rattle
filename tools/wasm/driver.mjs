@@ -65,7 +65,7 @@ function invoke(cwd, tool, args) {
     if (r.status !== 0) throw Error([tool, r.signal || r.status, r.stderr.toString().slice(0, 500)].join(' '))
     return r
 }
-export function compile(source, name, dir, file = 'main.rt', show = false) {
+export function compile(source, name, dir, file = 'main.rt', show = false, exports = []) {
     const options = [...flags, '--crate-name', name]
     const deps = libs.flatMap((n) => [
         '--interface',
@@ -79,6 +79,7 @@ export function compile(source, name, dir, file = 'main.rt', show = false) {
     step('mir', name + '.rtm')
     const mir = [...libs.map((n) => path(n + '.rtm')), name + '.rtm']
     const result = invoke(dir, path('generator'), [
+        ...exports.flatMap(({ name }) => ['--export', name]),
         ...(show ? ['--show', name + '::main'] : []),
         '--crate-name',
         name,
@@ -118,6 +119,25 @@ export function compile(source, name, dir, file = 'main.rt', show = false) {
 }
 
 function foreign(profile, out) {
+    if (profile === 'library') {
+        const declarations = read(resolve(out, '../ffi.json'))
+        const { imports, exports } = JSON.parse(declarations)
+        if (
+            !Array.isArray(imports) ||
+            !Array.isArray(exports) ||
+            !exports.length ||
+            new Set(exports.map((e) => e.name)).size !== exports.length ||
+            exports.some(
+                ({ name }) =>
+                    typeof name !== 'string' ||
+                    !/^[a-zA-Z_][a-zA-Z_0-9]*$/.test(name) ||
+                    ['memory', 'callbacks', 'main', '_start'].includes(name) ||
+                    name.startsWith('rattle_')
+            )
+        )
+            throw Error('Invalid library declarations')
+        return { bindings: imports, exports, meta: { declarations: sha(declarations), exports } }
+    }
     if (profile !== 'ffi') return { meta: {} }
     const declarations = read(resolve(out, '../ffi.json'))
     const bindings = JSON.parse(declarations)
@@ -131,7 +151,7 @@ function foreign(profile, out) {
 }
 
 export function build(source, out, profile = 'node') {
-    if (!['node', 'threads', 'wasi', 'ffi'].includes(profile)) throw Error('Unknown profile')
+    if (!['node', 'threads', 'wasi', 'ffi', 'library'].includes(profile)) throw Error('Unknown profile')
     const id = identity()
     const manifest = resolve(out, '../wasi.json')
     const declarations = profile === 'wasi' && existsSync(manifest) ? read(manifest) : null
@@ -139,7 +159,9 @@ export function build(source, out, profile = 'node') {
     const bindings = wasiBindings(calls)
     if (
         (profile !== 'threads' && /\bthread\b/.test(source.toString())) ||
-        (profile !== 'ffi' && !bindings.length && /\b(?:unsafe|extern)\b/.test(source.toString())) ||
+        (!['library', 'ffi'].includes(profile) &&
+            !bindings.length &&
+            /\b(?:unsafe|extern)\b/.test(source.toString())) ||
         /\b(?:include(?:_str|_bytes)?|asm|global_asm|env|option_env)\b|\bmod\s+\w+\s*;|#\s*\[\s*path\b/.test(
             source.toString()
         )
@@ -147,10 +169,15 @@ export function build(source, out, profile = 'node') {
         throw Error('Unsupported source in the standalone profile')
     const dir = mkdtempSync(join(tmpdir(), 'rattle-build-'))
     try {
-        const { bytes, traps, mir } = compile(source, 'app', dir)
-        if (traps) throw Error('Generator fallback traps: ' + traps)
         const ffi = foreign(profile, out)
-        const inspection = inspect(bytes, profile === 'threads', profile === 'wasi' ? bindings : ffi.bindings)
+        const { bytes, traps, mir } = compile(source, 'app', dir, 'main.rt', false, ffi.exports)
+        if (traps) throw Error('Generator fallback traps: ' + traps)
+        const inspection = inspect(
+            bytes,
+            profile === 'threads',
+            profile === 'wasi' ? bindings : ffi.bindings,
+            ffi.exports
+        )
         const wasi = profile === 'wasi' ? toWasi(bytes, calls) : null
         const report = {
             profile,
@@ -176,7 +203,7 @@ export function build(source, out, profile = 'node') {
         write(join(out, 'program.wasm'), bytes)
         write(join(out, 'host.mjs'), host)
         if (wasi) write(join(out, 'program.wasi.wasm'), wasi)
-        else if (profile !== 'ffi') write(join(out, 'index.html'), page)
+        else if (!['library', 'ffi'].includes(profile)) write(join(out, 'index.html'), page)
         write(join(out, 'build.json'), JSON.stringify(report, null, 2) + '\n')
         return report
     } finally {

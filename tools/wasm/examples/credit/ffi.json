@@ -1,0 +1,4 @@
+{
+    "imports": [{ "name": "app::limit", "params": ["i64"], "results": ["i64"] }],
+    "exports": [{ "name": "credit", "params": ["i64", "i64", "i64"], "results": ["i64"] }]
+}

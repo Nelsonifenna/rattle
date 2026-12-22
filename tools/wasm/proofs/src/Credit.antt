@@ -1,0 +1,35 @@
+-- Arithmetic model of examples/credit/main.rt after the host returns a limit
+from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌, ◌-◌, ◌<◌
+from native.Nat use mod-eq_of_lt
+from native.Decide use dec_lt
+from std.Path use refl, ◌≡◌
+
+mod _ (balance amount limit : ℕ) where
+  -- The specification compares the unbounded sum with the account limit
+  pub policy : Dec (limit < balance + amount) → ℕ
+  policy (yes _) = balance
+  policy (no _) = balance + amount
+
+  -- Check the balance before subtraction and the remaining room before addition
+  pub credit : Dec (limit < balance) → Dec (limit - balance < amount) → ℕ
+  credit (yes _) _ = balance
+  credit (no _) (yes _) = balance
+  credit (no _) (no _) = (balance + amount) % 18446744073709551616
+
+  pub agrees : limit < 18446744073709551616
+      → (over : Dec (limit < balance)) → (full : Dec (limit - balance < amount))
+      → (refuse : Dec (limit < balance + amount))
+      → credit over full ≡ policy refuse
+  unfolding credit policy
+  agrees bound (yes h) _ (yes _) = refl
+  agrees bound (yes h) _ (no fit) = absurd omega
+  agrees bound (no _) (yes _) (yes _) = refl
+  agrees bound (no ok) (yes h) (no fit) = absurd omega
+  agrees bound (no ok) (no room) (yes h) = absurd omega
+  agrees bound (no ok) (no room) (no fit) = mod-eq_of_lt omega
+
+  pub checked-credit : limit < 18446744073709551616
+      → credit (dec_lt limit balance) (dec_lt (limit - balance) amount)
+        ≡ policy (dec_lt limit (balance + amount))
+  checked-credit bound = agrees bound (dec_lt limit balance)
+      (dec_lt (limit - balance) amount) (dec_lt limit (balance + amount))
