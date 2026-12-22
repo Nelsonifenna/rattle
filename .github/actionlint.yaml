@@ -1,0 +1,6 @@
+# actionlint v1.7.12 does not yet recognize GitHub's "code-quality" permission
+# scope, used by actions/upload-code-coverage for code coverage reporting.
+paths:
+  .github/workflows/*.yml:
+    ignore:
+      - 'unknown permission scope "code-quality"'
