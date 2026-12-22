@@ -1,16 +1,88 @@
-import { build } from '../driver.mjs'
+import { build, sha } from '../driver.mjs'
 import { openSync, closeSync } from 'node:fs'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { WASI } from 'node:wasi'
 import { toWasi } from '../wasi.mjs'
 
 const dir = mkdtempSync(join(tmpdir(), 'rattle-wasi-test-'))
 test.after(() => rmSync(dir, { recursive: true, force: true }))
+const goHost = join(dir, 'preview1')
+const goDir = join(import.meta.dirname, 'wasi-host')
+execFileSync('go', ['build', '-mod=readonly', '-o', goHost, '.'], { cwd: goDir })
+const runtime = execFileSync('go', ['list', '-m', 'github.com/tetratelabs/wazero'], {
+    cwd: goDir,
+    encoding: 'utf8'
+}).trim()
+
+function compare(file, grant, code, stdout, stderr) {
+    const run = spawnSync(goHost, [file, grant, join(file, '../..')], { encoding: 'utf8', timeout: 15000 })
+    assert.equal(run.status, code, run.stderr)
+    assert.equal(run.stdout, stdout)
+    assert.equal(run.stderr, stderr)
+    console.log(
+        JSON.stringify({
+            node: process.version,
+            runtime,
+            module: sha(readFileSync(file)),
+            grant,
+            code,
+            stdout,
+            stderr
+        })
+    )
+}
+
+test('Both Preview 1 hosts return short counts on separate streams and exit 23', () => {
+    const wat = join(dir, 'short.wat')
+    const file = join(dir, 'short.wasm')
+    writeFileSync(
+        wat,
+        `(module
+      (import "rattle" "abort" (func (param i32)))
+      (import "rattle" "trap" (func (param i32 i32)))
+      (import "rattle" "remainder" (func (param f64 f64) (result f64)))
+      (import "sys" "report" (func $report (param i64 i64) (result i64)))
+      (import "sys" "write" (func $write (param i64 i64 i64) (result i64)))
+      (memory (export "memory") 129 4096)
+      (data (i32.const 65536) "ERRout")
+      (func (export "_start") (result i32)
+        i64.const 65536 i64.const 3 call $report i64.const 2 i64.ne if unreachable end
+        i64.const 1 i64.const 65539 i64.const 3 call $write i64.const 2 i64.ne if unreachable end
+        i32.const 23))`
+    )
+    execFileSync('wat2wasm', [wat, '-o', file])
+    const bytes = toWasi(readFileSync(file))
+    writeFileSync(file, bytes)
+    const out = join(dir, 'out'),
+        err = join(dir, 'err')
+    const stdout = openSync(out, 'w'),
+        stderr = openSync(err, 'w')
+    try {
+        const wasi = new WASI({ version: 'preview1', returnOnExit: true, stdout, stderr })
+        const imports = wasi.getImportObject()
+        const write = imports.wasi_snapshot_preview1.fd_write
+        imports.wasi_snapshot_preview1.fd_write = (fd, p, n, o) => {
+            const memory = new DataView(instance.exports.memory.buffer)
+            assert.equal(n, 1)
+            assert.equal(memory.getUint32(p + 4, true), 3)
+            memory.setUint32(p + 4, 2, true)
+            return write(fd, p, n, o)
+        }
+        const instance = new WebAssembly.Instance(new WebAssembly.Module(bytes), imports)
+        assert.equal(wasi.start(instance), 23)
+    } finally {
+        closeSync(stdout)
+        closeSync(stderr)
+    }
+    assert.equal(readFileSync(out, 'utf8'), 'ou')
+    assert.equal(readFileSync(err, 'utf8'), 'ER')
+    compare(file, 'short', 23, 'ou', 'ER')
+})
 
 test('converts an inspected profile module for Node WASI preview1', () => {
     const report = build(readFileSync(new URL('./counter/main.rt', import.meta.url)), dir, 'wasi')
@@ -137,6 +209,13 @@ test('Use only declared WASI imports and read a file only with a preopen', () =>
             } finally {
                 closeSync(stdout)
             }
+            compare(
+                join(bundle, 'program.wasi.wasm'),
+                allow ? 'allow' : 'deny',
+                0,
+                readFileSync(out, 'utf8'),
+                ''
+            )
             assert.equal(
                 readFileSync(out, 'utf8'),
                 allow

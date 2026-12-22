@@ -1,3 +1,4 @@
+import { nested, exhausted } from './workers.mjs'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
@@ -37,16 +38,7 @@ test('Join nested workers and stop the process on a child abort', async () => {
             ['42u32', 'return'],
             ['panic!("child")', 'user-abort']
         ]) {
-            const source = Buffer.from(`#![dialect(Rust)]
-use std::thread;
-
-fn main() {
-    let outer = thread::spawn(|| {
-        let inner = thread::spawn(|| -> u32 { ${body} });
-        inner.join().unwrap()
-    });
-    println!("{}", outer.join().unwrap());
-}`)
+            const source = nested(body)
             build(source, dir, 'threads')
             const result = await run(source, dir, 'threads')
             assert.equal(result.reason, reason)
@@ -60,18 +52,7 @@ fn main() {
 test('Stop a guest that exceeds the worker limit', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'worker-limit-'))
     try {
-        const source = Buffer.from(`#![dialect(Rust)]
-use std::thread;
-
-fn main() {
-    let mut workers = Vec::new();
-    for _ in 0..17 {
-        workers.push(thread::spawn(|| -> u32 { loop {} }));
-    }
-    for worker in workers {
-        println!("{}", worker.join().unwrap());
-    }
-}`)
+        const source = exhausted
         build(source, dir, 'threads')
         const result = await run(source, dir, 'threads')
         assert.equal(result.reason, 'worker-limit')
