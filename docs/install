@@ -5,6 +5,9 @@ repo=ever-guild/rattle
 compiler=rattle-linux-x86_64.tar.gz
 driver=rattle-tolk-linux-x86_64.tar.gz
 report=verification-summary.json
+wasm=rattle-wasm-linux-x86_64.tar.gz
+wasm_sums=SHA256SUMS.wasm
+wasm_report="wasm-summary.json"
 number='(0|[1-9][0-9]*)'
 version="^$number\\.$number\\.$number(-((alpha|beta)\\.$number))?$"
 
@@ -50,6 +53,24 @@ verify_pair() {
     ' "$dir/$report" >/dev/null || fail_install "Incomplete or inconsistent $report"
 }
 
+verify_wasm() {
+    local dir=$1 revision=$2 w c t
+    verify_archive "$dir" "$revision" "$wasm" "$wasm_sums" REVISION
+    w=$(sha256sum < "$dir/$wasm")
+    c=$(sha256sum < "$dir/$compiler")
+    t=$(sha256sum < "$dir/$driver")
+    jq -es --arg rev "$revision" --arg w "${w%% *}" --arg c "${c%% *}" --arg t "${t%% *}" '
+        length == 1 and (.[0] | .revision == $rev and .status == "pass" and
+        .proof == "unchecked" and .skipped == [] and
+        .archives == {wasm:$w,compiler:$c,tool:$t} and
+        (.cases|length)==41 and all(.cases[]; .status=="pass" and (.name|type)=="string") and
+        (.cases|unique_by(.suite,.name)|length)==41 and
+        ([.cases[]|select(.suite=="reference")]|length)==26 and
+        ([.cases[]|select(.suite=="diagnostic")]|length)==13 and
+        ([.cases[]|select(.suite=="counter")]|length)==2)
+    ' "$dir/$wasm_report" >/dev/null || fail_install "Incomplete or inconsistent $wasm_report"
+}
+
 install_rattle() {
     local prefix=${RATTLE_PREFIX:-"$HOME/.local"} requested=${RATTLE_TAG:-} endpoint=latest
     while (($#)); do
@@ -75,7 +96,7 @@ install_rattle() {
     mkdir -p "$root" "$bin"
     stage=$(mktemp -d "$root/.install.XXXXXXXX")
     trap 'rm -rf -- "$stage"' EXIT
-    local tag revision source=$stage/release/source asset tool=yes
+    local tag revision source=$stage/release/source asset tool=yes wasm_tool=no
     download_release_file "https://api.github.com/repos/$repo/releases/$endpoint" "$stage/release.json"
     tag=$(jq -er 'select(.draft == false) | .tag_name | strings' "$stage/release.json")
     [[ $tag =~ $version && ( -z $requested || $tag == "$requested" ) ]] ||
@@ -85,6 +106,10 @@ install_rattle() {
         1.0.0-alpha.0|1.0.0-alpha.1) tool=no ;;
         *) assets+=("$driver" SHA256SUMS.tolk "$report") ;;
     esac
+    case "$tag" in
+        1.0.0-alpha.[0-2]) wasm_tool=no ;;
+        *) wasm_tool=yes; assets+=("$wasm" "$wasm_sums" "$wasm_report") ;;
+    esac
     if [[ $tag != 1.0.0-alpha.0 ]]; then
         command -v gh >/dev/null || fail_install 'Install GitHub CLI and sign in with gh auth login'
     fi
@@ -92,7 +117,7 @@ install_rattle() {
         jq -e --arg name "$asset" 'any(.assets[]; .state == "uploaded" and .name == $name)' \
             "$stage/release.json" >/dev/null || fail_install "$tag lacks $asset"
     done
-    for cmd in rattle rattle-tolk; do
+    for cmd in rattle rattle-tolk rattle-wasm; do
         if [[ -e $bin/$cmd || -L $bin/$cmd ]]; then
             [[ $(readlink "$bin/$cmd") == "$root/current/bin/$cmd" ]] ||
                 fail_install "Refusing to overwrite $bin/$cmd"
@@ -119,6 +144,9 @@ install_rattle() {
     fi
     if [[ $tool == yes ]]; then
         verify_pair "$stage" "$revision"
+        if [[ $wasm_tool == yes ]]; then
+            verify_wasm "$stage" "$revision"
+        fi
     else
         verify_archive "$stage" "$revision" "$compiler" SHA256SUMS REVISION
     fi
@@ -126,6 +154,12 @@ install_rattle() {
     tar --no-same-owner --no-same-permissions -xzf "$stage/$compiler" -C "$source/rattle/build"
     [[ -x $source/rattle/build/rattle ]] || fail_install 'Missing compiler'
     ln -s ../source/rattle/build/rattle "$stage/release/bin/rattle"
+    if [[ $wasm_tool == yes ]]; then
+        mkdir "$stage/release/wasm"
+        tar --no-same-owner --no-same-permissions -xzf "$stage/$wasm" -C "$stage/release/wasm"
+        [[ -x $stage/release/wasm/bin/rattle-wasm ]] || fail_install 'Missing WASM tool'
+        ln -s ../wasm/bin/rattle-wasm "$stage/release/bin/rattle-wasm"
+    fi
     if [[ $tool == yes ]]; then
         mkdir "$stage/release/tool"
         tar --no-same-owner --no-same-permissions -xzf "$stage/$driver" -C "$stage/release/tool"
@@ -140,12 +174,13 @@ install_rattle() {
         mv -T "$stage/release" "$root/$tag"
     fi
     ln -s "$tag" "$stage/current"
-    for cmd in rattle rattle-tolk; do
+    for cmd in rattle rattle-tolk rattle-wasm; do
         if [[ -x $root/$tag/bin/$cmd && ! -L $bin/$cmd ]]; then
             ln -s "$root/current/bin/$cmd" "$bin/$cmd"
         fi
     done
     mv -Tf "$stage/current" "$root/current"
+    if [[ $wasm_tool == no && -L $bin/rattle-wasm ]]; then unlink "$bin/rattle-wasm"; fi
     if [[ $tool == no && -L $bin/rattle-tolk ]]; then
         unlink "$bin/rattle-tolk"
     fi

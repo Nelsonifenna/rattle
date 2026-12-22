@@ -100,6 +100,7 @@ cp pristine SHA256SUMS.tolk
 touch "$RATTLE_PREFIX/bin/rattle"
 reject
 unlink "$RATTLE_PREFIX/bin/rattle"
+source "$(dirname "$installer")/../tools/wasm/tests/installer.sh"
 for tag in latest latest 1.0.0-beta.0 1.0.0; do
     if [[ $tag == latest ]]; then
         bash < "$installer"
