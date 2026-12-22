@@ -4,6 +4,7 @@ import { join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import assert from 'node:assert/strict'
 import { compile, identity, run, sha } from '../driver.mjs'
+import { list } from './deposit.mjs'
 
 export const root = existsSync(join(import.meta.dirname, '../support'))
     ? resolve(import.meta.dirname, '../support/tools/wasm/proofs')
@@ -76,7 +77,7 @@ export function bodies(bytes) {
     }
     assert.equal(entry, 13)
     for (const i of [13, 14]) assert.deepEqual(types[functions[i - imports.length]], [[], [127]])
-    return [code[13 - imports.length], code[14 - imports.length]]
+    return [code[13 - imports.length], code[14 - imports.length], code.slice(0, 10)]
 }
 
 // Use the MIR value to construct the signed LEB witness independently of the emitted body
@@ -90,12 +91,13 @@ function operand(n) {
 
 export function obligation(values, bytes) {
     assert.ok(values.length === 1 || values.length === 2)
-    const [start, main] = bodies(bytes)
+    const [start, main, helpers] = bodies(bytes)
     const [a, b] = values.map(operand)
     const n = values.reduce((x, y) => x + y)
     assert.ok(n <= 255, 'Strict u8 addition overflows')
     const rhs = b ? 'sum-rhs ' + values.join(' ') : 'literal-rhs ' + n
-    const code = b ? '12 (addition ' + a.imm + ' ' + b.imm + ')' : '8 ' + a.imm
+    const budget = b ? 12 : 8
+    const imm = b ? '(addition ' + a.imm + ' ' + b.imm + ')' : a.imm
     const term = b
         ? 'added ' +
           values.join(' ') +
@@ -114,12 +116,21 @@ export function obligation(values, bytes) {
     return `
 from RattleTrees.Proofs.Tree use pure-bind
 from RattleWasm.Binary use positive${n < 64 ? '' : ', more'}
-from RattleWasmOutput.Entry use Checked, ${b ? 'added, sum-rhs, addition' : 'checked, literal-rhs'}
-from std.List use [], ◌∷◌
-${b ? 'from std.Path use refl' : ''}
+from RattleWasmOutput.Entry use Checked, entry-bytes, ${b ? 'added, sum-rhs, addition' : 'checked, literal-rhs'}
+from RattleWasmOutput.Layout use Layout, Executes, invoke
+from native.Decide use dec_lt, dec_le
+from std.List use [], ◌∷◌, ◌++◌
+from std.Path use refl
 
-pub entry : Checked (${rhs}) ${n} ${code} [ ${start.join(', ')} ] [ ${main.join(', ')} ]
+pub entry : Checked (${rhs}) ${n} ${budget} ${imm} [ ${start.join(', ')} ] [ ${main.join(', ')} ]
 entry = ${term}
+
+pub linked : Layout ${list(bytes)}
+    [ ${helpers.map(list).join(',\n      ')} ]
+    ${list(bytes.subarray(-197))} (entry-bytes ${imm})
+    × Executes ${n} ${budget} ${imm}
+unfolding dec_lt dec_le
+linked = ((refl, refl, omega, refl), invoke {rhs = ${rhs}} {n = ${n}} {budget = ${budget}} {imm = ${imm}} entry)
 `
 }
 

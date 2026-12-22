@@ -1,0 +1,68 @@
+-- The generator emits three imports and ten helpers before _start and main.
+-- Only the last two functions run. Leave every other function body arbitrary.
+from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌
+from RattleLanguage.Syntax use Rvalue
+from RattleWasm.Machine use Store, Invocation, callee, later, here
+from RattleWasm.Module use Code, Module, magic, function, memory
+from RattleWasm.Typing use Signature
+from RattleWasmOutput.Entry use Checked, entry-bytes, main, name, signature, start
+from native.List use length
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Path use refl, ◌≡◌, ap
+from wasm.Deposit use sizes, framed
+
+abbrev header : List ℕ
+header = magic ++
+    [ 1, 81 ] ++
+    [ 13, 96, 1, 127, 0, 96, 2, 127, 127, 0, 96, 2, 124, 124, 1, 124, 96, 1, 126, 1, 126, 96 ] ++
+    [ 2, 126, 126, 0, 96, 3, 126, 126, 126, 1, 126, 96, 3, 127, 127, 127, 1, 127, 96, 2 ] ++
+    [ 126, 126, 1, 126, 96, 4, 126, 126, 126, 126, 2, 126, 126, 96, 3, 126, 126, 126, 2, 126 ] ++
+    [ 126, 96, 4, 126, 126, 126, 126, 4, 126, 126, 126, 126, 96, 0, 1, 127, 96, 0, 0 ] ++
+    [ 2, 49, 3, 6, 114, 97, 116, 116, 108, 101, 5, 97, 98, 111, 114, 116, 0, 0, 6 ] ++
+    [ 114, 97, 116, 116, 108, 101, 4, 116, 114, 97, 112, 0, 1, 6, 114, 97 ] ++
+    [ 116, 116, 108, 101, 9, 114, 101, 109, 97, 105, 110, 100, 101, 114, 0, 2 ] ++
+    [ 3, 13, 12, 3, 4, 5, 6, 7, 8, 9, 9, 9, 10, 11, 11 ] ++
+    [ 4, 4, 1, 112, 0, 1, 5, 6, 1, 1, 130, 1, 128, 32, 6, 17 ] ++
+    [ 2, 127, 1, 65, 128, 128, 132, 4, 11, 127, 1, 65, 128, 128, 136, 4, 11 ] ++
+    [ 7, 32, 3, 6, 109, 101, 109, 111, 114, 121, 2, 0, 6 ] ++ name ++
+    [ 0, 13, 10, 114, 97, 116, 116, 108, 101, 95, 109, 97, 112, 0, 3 ]
+
+-- The code payload has 810 bytes before the main body, including its length.
+abbrev pub Layout : List ℕ → List (List ℕ) → List ℕ → List ℕ → Type 0
+Layout bytes helpers names body =
+    (sizes helpers ≡ [ 123, 84, 72, 70, 90, 25, 45, 45, 48, 190 ])
+    × (length names ≡ 197)
+    × (length body < 86)
+    × (bytes ≡ header ++ ([ 10, 170 + length body, 6, 12 ] ++ framed helpers ++
+        [ 4, 0, 16, 14, 11, length body ] ++ body ++ (0 ∷ 197 ∷ 1 ∷ names)))
+
+-- Project the two reachable slots into the Core machine. This model has
+-- no imports, so keep their numerical positions in the function index space.
+abbrev pub project : Module → (ℕ → Signature) → (ℕ → Code) → List ℕ → Module
+project m t c imm = record m {
+  types = [ t 0, t 1, t 2, t 3, t 4, t 5, t 6, t 7, t 8, t 9, t 10, signature, t 12 ];
+  functions = [ 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 9, 9, 10, 11, 11 ];
+  exports = [
+    record { name = [ 109, 101, 109, 111, 114, 121 ]; target = memory },
+    record { name = name; target = function 13 },
+    record { name = [ 114, 97, 116, 116, 108, 101, 95, 109, 97, 112 ]; target = function 3 } ];
+  codes = [ c 0, c 1, c 2, c 3, c 4, c 5, c 6, c 7, c 8, c 9, c 10, c 11, c 12, start, main imm ];
+}
+
+abbrev first : List ℕ → ℕ
+first [] = 0
+first (x ∷ _) = x
+
+abbrev pub Executes : ℕ → ℕ → List ℕ → Type 0
+Executes n budget imm =
+    (m : Module) (t : ℕ → Signature) (c : ℕ → Code) (st : Store) →
+    Invocation (project m t c imm) name [] budget st [ n ] st
+
+pub invoke : {rhs : Rvalue} {n budget : ℕ} {imm : List ℕ}
+    → Checked rhs n budget imm [ 0, 16, 14, 11 ] (entry-bytes imm)
+    → Executes n budget imm
+invoke {rhs} {n} {budget} {imm} check m t c st =
+    check.3 (project m t c imm) st
+      (later {e = record { name = [ 109, 101, 109, 111, 114, 121 ]; target = memory }}
+        {name = name} (λ same. let wrong : 109 ≡ 95 = ap first same in omega) here)
+      (callee {t = 11} refl refl refl) (callee {t = 11} refl refl refl)

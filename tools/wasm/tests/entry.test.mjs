@@ -55,3 +55,15 @@ test('Reject a changed MIR and a sum outside the proof scope', async (t) => {
     await assert.rejects(checkEntry(dir), /MIR/)
     assert.throws(() => obligation([255, 1], readFileSync(join(bundle, 'program.wasm'))), /overflows/)
 })
+
+test('Reject a different export even when both entry bodies still match', (t) => {
+    const { bundle } = project(t, '42')
+    const bytes = readFileSync(join(bundle, 'program.wasm'))
+    const name = Buffer.from('rattle_map')
+    const index = bytes.indexOf(name) + name.length + 1
+    assert.equal(bytes[index], 3)
+    bytes[index] = 4
+    assert.ok(WebAssembly.validate(bytes))
+    const term = obligation([42], bytes)
+    assert.throws(() => verifyTerm(term), /TypeMismatch|expected type/)
+})

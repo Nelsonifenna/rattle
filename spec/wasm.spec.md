@@ -105,7 +105,9 @@ The application generator carries 64-bit addresses and checks them before narrow
 
 The [entry proof](../tools/wasm/proofs/output/src/Entry.antt) checks both function bodies from the installed generator for a `u8` literal or a sum of two literals that fits in `u8`
 
-The [driver](../tools/wasm/proofs/entry.mjs) still supplies the MIR description, module sections and function lookup facts
+The [layout proof](../tools/wasm/proofs/output/src/Layout.antt) checks the fixed header, section lengths, function bodies and export indices against the entire byte string. It leaves the ten helpers and the name payload opaque. It constructs the export and callee witnesses for a Core projection with arbitrary code in the other slots
+
+The [driver](../tools/wasm/proofs/entry.mjs) supplies the MIR description and splits the module. Correspondence between the fixed layout and the projected machine still needs a general decoder
 
 Keep the application verdict at `unchecked` until the proof covers the complete translation and the host contracts
 

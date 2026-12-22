@@ -188,7 +188,9 @@ The [entry check](proofs/entry.mjs) reads the actual `_start` and `main` bodies 
 
 For a `u8` literal or the sum of two literals up to 255, [AnTT](proofs/output/src/Entry.antt) checks the MIR result and a WASM execution that returns the same value and preserves the store
 
-This relies on the compiler front end, the MIR listing and the JavaScript reader that locates the functions and checks their signatures
+The [layout check](proofs/output/src/Layout.antt) matches the full byte string against the fixed section layout. It counts three imports and ten helpers before `_start` and checks both calls against type 11. The Core proof works for arbitrary code in the unused slots
+
+This relies on the compiler front end, the MIR listing and the correspondence between the fixed layout and its Core projection. The proof leaves the helper bodies and debug names opaque
 
 Publication stays blocked under the [five release requirements](../../spec/wasm.spec.md#required-for-alpha3)
 
