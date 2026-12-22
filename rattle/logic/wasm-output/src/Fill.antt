@@ -1,0 +1,675 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌≤◌
+from RattleDenotation.Context use Context as Running
+from RattleDenotation.Denotation use run_function
+from RattleDenotation.Program use Program
+from RattleIntegers.Integer use pos
+from RattleLanguage.Options use repeat
+from RattleLanguage.Syntax use
+    Body as Mir, Function, array, assign, cast, constant, copy, deref, element_of, int, load,
+    operand, raw_pointer, return, skip, store, u32, u8, usize, with_storage, ◌⨾◌
+from RattleLanguage.Target use Target as Platform
+from RattleLanguage.Types use array_of, scalar
+from RattleLanguage.Value use Value, aggregate, no_provenance, to_values
+from RattleMemory.Memory use Memory
+from RattleWasm.Binary use byte, continued, more, positive, terminal, terminal64
+from RattleWasm.Execution use copies, declared, group, none-left, zeros
+from RattleWasm.Machine use Invocation, Store, callee, here as exported, invocation
+from RattleWasm.Module use
+    Decodes, FunctionType, Module, Valid, bounded-memory, code-content, code-entry, context-with,
+    decoded, done as done-items, export-content, function, function-content, function-export,
+    function-type, global-content, global-entry, i32-constant, index, item, known, memory,
+    memory-content, memory-export, resolved-none, resolved-one, start, type-content, typed-none,
+    typed-one, uncounted, value-type, vector
+from RattleWasm.Numeric use Scalar, add32, ge32, gtu32, lt32, sub32
+from RattleWasm.Typing use
+    Body, Context, Expression, Labels, Signature, aligned, binary-op, const, end, get, global-get,
+    global-set, i32, i64, if-then, leave, load as load-typed, memory-fill, next as then, set,
+    store as store-typed, trap
+from RattleWasmOutput.First use stack-base
+from RattleWasmOutput.Host use Bytewise
+from RattleWasmOutput.Linking use passed-at
+from RattleWasmOutput.Operators use Aimed, Fields, Storage, Zeroes, initial
+from RattleWasmOutput.Rules use
+    Emits, assigns, at-index, casts, copied, counted, done, falling, falls-assign, falls-store,
+    falls-through, fills, followed, framed, function-lands, loads, narrows, no-gets, none-passed,
+    one-get, one-passed, puts, returning-from, returns, sets, worded
+from RattleWasmOutput.Runs use Ends
+from RattleWasmOutput.Stack use Stacked, stacked-backs, stacked-keep, stacked-ops, stacked-reserve
+from RattleWasmOutput.Words use word, word-words
+from native.Bool use ltb, ltb-eq-false_iff
+from native.Decide use ℕ_discrete
+from native.List use length
+from std.Bool use Bool, false, true
+from std.List use List, List-discrete, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use refl, subst, ◌≡◌
+
+abbrev unary : Signature
+unary = record { parameters = [ i32 ]; results = [ i32 ] }
+
+pub data Variant : Type 0 where
+  four : Variant
+  nine : Variant
+
+abbrev size : Variant → ℕ
+size four = 4
+size nine = 9
+
+depth : (n : ℕ) → (n ≡ 0) ⊎ ((d : ℕ) × (n ≡ suc d))
+depth zero = inl refl
+depth (suc d) = inr (d, refl)
+
+storage : (v : Variant) → Storage (array (int u8) (size v)) (size v)
+storage four context aimed = elim (depth context.declarations.limits.max_type_depth) [
+  | inl e ↦ inl (rw e refl)
+  | inr d ↦ inr (rw (aimed, d.1) refl, λ p. rw (aimed, d.1) refl)
+]
+storage nine context aimed = elim (depth context.declarations.limits.max_type_depth) [
+  | inl e ↦ inl (rw e refl)
+  | inr d ↦ inr (rw (aimed, d.1) refl, λ p. rw (aimed, d.1) refl)
+]
+
+abbrev initial-value : Variant → Value
+initial-value v =
+    aggregate (array_of (scalar (int u8)) (size v)) 0
+      (to_values (repeat (size v) (Value.int u8 (pos 0))))
+
+zeroes : (v : Variant) → Zeroes (size v)
+zeroes four context aimed = (initial-value four, λ _. refl, refl,
+    λ p. elim (depth context.declarations.limits.max_type_depth) [
+      | inl e ↦ inl (rw e refl)
+      | inr d ↦
+          rw (aimed, d.1)
+            (inr (_, refl,
+              elim [
+                | zero ↦ λ _. (no_provenance, refl)
+                | suc zero ↦ λ _. (no_provenance, refl)
+                | suc (suc zero) ↦ λ _. (no_provenance, refl)
+                | suc (suc (suc zero)) ↦ λ _. (no_provenance, refl)
+                | suc (suc (suc (suc i))) ↦ λ h. absurd omega
+              ]))
+    ])
+zeroes nine context aimed = (initial-value nine, λ _. refl, refl,
+    λ p. elim (depth context.declarations.limits.max_type_depth) [
+      | inl e ↦ inl (rw e refl)
+      | inr d ↦
+          rw (aimed, d.1)
+            (inr (_, refl,
+              elim [
+                | zero ↦ λ _. (no_provenance, refl)
+                | suc zero ↦ λ _. (no_provenance, refl)
+                | suc (suc zero) ↦ λ _. (no_provenance, refl)
+                | suc (suc (suc zero)) ↦ λ _. (no_provenance, refl)
+                | suc (suc (suc (suc zero))) ↦ λ _. (no_provenance, refl)
+                | suc (suc (suc (suc (suc zero)))) ↦ λ _. (no_provenance, refl)
+                | suc (suc (suc (suc (suc (suc zero))))) ↦ λ _. (no_provenance, refl)
+                | suc (suc (suc (suc (suc (suc (suc zero)))))) ↦ λ _. (no_provenance, refl)
+                | suc (suc (suc (suc (suc (suc (suc (suc zero))))))) ↦ λ _. (no_provenance, refl)
+                | suc (suc (suc (suc (suc (suc (suc (suc (suc i)))))))) ↦ λ h. absurd omega
+              ]))
+    ])
+
+fields : (v : Variant) → Fields (size v)
+fields four context aimed locals d deep p next zero = rw (aimed, deep) refl
+fields four context aimed locals d deep p next (suc zero) = rw (aimed, deep) refl
+fields four context aimed locals d deep p next (suc (suc zero)) = rw (aimed, deep) refl
+fields four context aimed locals d deep p next (suc (suc (suc zero))) = rw (aimed, deep) refl
+fields four context aimed locals d deep p next (suc (suc (suc (suc i)))) =
+    let past : ltb (suc (suc (suc (suc i)))) 4 ≡ false = (ltb-eq-false_iff _ _).1 omega in
+    rw (aimed, deep, past) refl
+fields nine context aimed locals d deep p next zero = rw (aimed, deep) refl
+fields nine context aimed locals d deep p next (suc zero) = rw (aimed, deep) refl
+fields nine context aimed locals d deep p next (suc (suc zero)) = rw (aimed, deep) refl
+fields nine context aimed locals d deep p next (suc (suc (suc zero))) = rw (aimed, deep) refl
+fields nine context aimed locals d deep p next (suc (suc (suc (suc zero)))) = rw (aimed, deep) refl
+fields nine context aimed locals d deep p next (suc (suc (suc (suc (suc zero))))) =
+    rw (aimed, deep) refl
+fields nine context aimed locals d deep p next (suc (suc (suc (suc (suc (suc zero)))))) =
+    rw (aimed, deep) refl
+fields nine context aimed locals d deep p next (suc (suc (suc (suc (suc (suc (suc zero))))))) =
+    rw (aimed, deep) refl
+fields nine context aimed locals d deep p next
+      (suc (suc (suc (suc (suc (suc (suc (suc zero)))))))) =
+    rw (aimed, deep) refl
+fields nine context aimed locals d deep p next
+      (suc (suc (suc (suc (suc (suc (suc (suc (suc i))))))))) =
+    let past : ltb (suc (suc (suc (suc (suc (suc (suc (suc (suc i))))))))) 9 ≡ false =
+      (ltb-eq-false_iff _ _).1 omega in
+    rw (aimed, deep, past) refl
+
+abbrev fill-locals : Variant → List Scalar
+fill-locals four = copies 15 i32 (copies 1 i64 [])
+fill-locals nine = copies 16 i32 (copies 1 i64 [])
+
+abbrev fill-code : Variant → List ℕ
+fill-code four = [ 35, 0, 65, 200, 0, 73, 4, 64, 0, 11, 35, 0, 65, 8, 107, 36, 0, 35, 0, 33, 2, 32,
+    2, 65, 0, 65, 4, 252, 11, 0, 32, 0, 65, 255, 1, 75, 4, 64, 0, 11, 32, 0, 33, 3, 65, 1, 33, 4,
+    32, 2, 32, 4, 65, 4, 79, 4, 64, 0, 11, 32, 4, 106, 33, 13, 32, 13, 32, 3, 58, 0, 0, 65, 1, 33,
+    5, 32, 2, 32, 5, 65, 4, 79, 4, 64, 0, 11, 32, 5, 106, 33, 13, 32, 13, 45, 0, 0, 33, 6, 32, 6,
+    33, 1, 35, 0, 65, 8, 106, 36, 0, 32, 1, 15, 0, 11 ]
+fill-code nine = [ 35, 0, 65, 208, 0, 73, 4, 64, 0, 11, 35, 0, 65, 16, 107, 36, 0, 35, 0, 33, 2, 32,
+    2, 65, 0, 65, 9, 252, 11, 0, 32, 0, 65, 255, 1, 75, 4, 64, 0, 11, 32, 0, 33, 3, 65, 1, 33, 4,
+    32, 2, 32, 4, 65, 9, 79, 4, 64, 0, 11, 32, 4, 106, 33, 14, 32, 14, 32, 3, 58, 0, 0, 65, 1, 33,
+    6, 32, 2, 32, 6, 65, 9, 79, 4, 64, 0, 11, 32, 6, 106, 33, 14, 32, 14, 45, 0, 0, 33, 7, 32, 7,
+    33, 5, 32, 5, 35, 0, 65, 16, 106, 36, 0, 15, 35, 0, 65, 16, 106, 36, 0, 0, 11 ]
+
+abbrev name : List ℕ
+name = [ 102, 105, 108, 108 ]
+
+abbrev pub fill-module : Variant → Module
+fill-module v = record {
+  types = [ unary ];
+  functions = [ 0 ];
+  memory = some (record { minimum = 257; maximum = 8192 });
+  globals = [ record { mutable = true; scalar = i32; value = 16777216 } ];
+  exports = [
+    record { name = name; target = function 0 },
+    record { name = [ 109, 101, 109, 111, 114, 121 ]; target = memory },
+  ];
+  codes = [ record { locals = fill-locals v; code = fill-code v } ];
+  segments = [];
+}
+
+abbrev inside : Variant → Context
+inside v =
+    context-with [ record { mutable = true; scalar = i32 } ] true [ unary ] unary (fill-locals v)
+
+overflow : (v : Variant) {ls : Labels} {rest : List ℕ}
+    → Expression (inside v) ([] ∷ ls) 11 (0 ∷ 11 ∷ rest) [] [] rest
+overflow v = then trap end
+
+abbrev prefix : (v : Variant) → ℕ → ℕ → ℕ → Mir
+prefix v idx loaded result =
+    assign 3 (initial (size v))
+    ⨾ store (deref (copy 2) (array (int u8) (size v))) (copy 3)
+    ⨾ assign 4 (cast (int u32) (int u8) (copy 0))
+    ⨾ assign 5 (operand (constant usize 1))
+    ⨾ store (element_of (deref (copy 2) (array (int u8) (size v))) (copy 5)) (copy 4)
+    ⨾ assign idx (operand (constant usize 1))
+    ⨾ assign loaded (load (element_of (deref (copy 2) (array (int u8) (size v))) (copy idx)))
+    ⨾ assign result (cast (int u8) (int u32) (copy loaded))
+    ⨾ skip
+
+abbrev pub fill-function : Variant → Function
+fill-function four = record {
+  generics = record { parameter_count = 0; terms = [] };
+  parameters = [ int u32 ];
+  result = int u32;
+  variables = [ int u32, raw_pointer, array (int u8) 4, int u8, usize, usize, int u8 ];
+  body = with_storage 2 (array (int u8) 4) (prefix four 6 7 1) ⨾ return (copy 1) ⨾ skip;
+}
+fill-function nine = record {
+  generics = record { parameter_count = 0; terms = [] };
+  parameters = [ int u32 ];
+  result = int u32;
+  variables = [ int u32, raw_pointer, array (int u8) 9, int u8, usize, int u32, usize, int u8 ];
+  body =
+      with_storage 2 (array (int u8) 9) (followed (prefix nine 7 8 6) (return (copy 6) ⨾ skip))
+      ⨾ skip;
+}
+
+abbrev widths : Variant → List ℕ
+widths four = [ 1, 1, 0, 1, 1, 1, 1 ]
+widths nine = [ 1, 1, 0, 1, 1, 1, 1, 1 ]
+
+abbrev tail : Variant → List ℕ
+tail four = []
+tail nine = [ 15, 35, 0, 65, 16, 106, 36, 0, 0, 11 ]
+
+fill-emits : (v : Variant)
+    → Emits
+        (λ _ _ _. ⊥)
+        (Unit {0})
+        (Unit {0})
+        (Unit {0})
+        (1 ∷ widths v)
+        (length (0 ∷ zeros (fill-locals v)))
+        []
+        (fill-function v).body
+        (fill-code v)
+        (tail v)
+fill-emits four =
+    framed {ls' = [ [ i32 ] ]} {body = prefix four 6 7 1} {last = skip} tt (storage four)
+      (byte omega) (more omega omega omega (positive omega omega λ last. absurd omega))
+      (overflow four) (byte omega) (positive omega omega λ last. absurd omega) (byte omega)
+      (byte omega) (byte omega) refl omega
+      (falls-assign refl (
+        falls-store (
+          falls-assign refl (
+            falls-assign refl (
+              falls-store
+                (falls-assign refl (falls-assign refl (falls-assign refl falls-through))))))))
+      (fills tt (zeroes four) omega refl (copied refl (one-get (byte omega) no-gets))
+        (positive omega omega λ last. absurd omega) (positive omega omega λ last. absurd omega)
+        (byte omega) (byte omega)
+        (sets
+          (narrows {ls' = [ [ i32 ] ]} (copied refl (one-get (byte omega) no-gets))
+            (more omega omega omega (positive omega omega λ last. absurd omega)) (overflow four)
+            (copied refl (one-get (byte omega) no-gets)))
+          (byte omega) refl omega
+          (assigns (worded (positive omega omega λ last. absurd omega)) (byte omega) refl omega (
+            puts tt
+              (at-index {scratch = 13} {ls' = [ [ i32 ] ]} tt (fields four)
+                (copied refl (one-get (byte omega) no-gets))
+                (copied refl (one-get (byte omega) no-gets))
+                (positive omega omega λ last. absurd omega) (overflow four)
+                (copied refl (one-get (byte omega) no-gets)) (byte omega) (byte omega) omega omega)
+              (copied refl (one-get (byte omega) no-gets))
+              (aligned (byte omega) omega omega (terminal64 omega omega λ last. absurd omega) omega)
+              (assigns (worded (positive omega omega λ last. absurd omega)) (byte omega) refl omega
+                (loads tt
+                  (at-index {scratch = 13} {ls' = [ [ i32 ] ]} tt (fields four)
+                    (copied refl (one-get (byte omega) no-gets))
+                    (copied refl (one-get (byte omega) no-gets))
+                    (positive omega omega λ last. absurd omega) (overflow four)
+                    (copied refl (one-get (byte omega) no-gets)) (byte omega) (byte omega) omega
+                    omega)
+                  (aligned (byte omega) omega omega (terminal64 omega omega λ last. absurd omega)
+                    omega)
+                  (byte omega) refl omega
+                  (sets (casts (copied refl (one-get (byte omega) no-gets))) (byte omega) refl omega
+                    done)))))))
+      falling (byte omega) (positive omega omega λ last. absurd omega) (byte omega)
+      (returns (copied refl (one-get (byte omega) no-gets)))
+fill-emits nine =
+    framed {ls' = [ [ i32 ] ]} {body = prefix nine 7 8 6} {last = return (copy 6) ⨾ skip} tt
+      (storage nine) (byte omega)
+      (more omega omega omega (positive omega omega λ last. absurd omega)) (overflow nine)
+      (byte omega) (positive omega omega λ last. absurd omega) (byte omega) (byte omega)
+      (byte omega) refl omega
+      (falls-assign refl (
+        falls-store (
+          falls-assign refl (
+            falls-assign refl (
+              falls-store
+                (falls-assign refl (falls-assign refl (falls-assign refl falls-through))))))))
+      (fills tt (zeroes nine) omega refl (copied refl (one-get (byte omega) no-gets))
+        (positive omega omega λ last. absurd omega) (positive omega omega λ last. absurd omega)
+        (byte omega) (byte omega)
+        (sets
+          (narrows {ls' = [ [ i32 ] ]} (copied refl (one-get (byte omega) no-gets))
+            (more omega omega omega (positive omega omega λ last. absurd omega)) (overflow nine)
+            (copied refl (one-get (byte omega) no-gets)))
+          (byte omega) refl omega
+          (assigns (worded (positive omega omega λ last. absurd omega)) (byte omega) refl omega (
+            puts tt
+              (at-index {scratch = 14} {ls' = [ [ i32 ] ]} tt (fields nine)
+                (copied refl (one-get (byte omega) no-gets))
+                (copied refl (one-get (byte omega) no-gets))
+                (positive omega omega λ last. absurd omega) (overflow nine)
+                (copied refl (one-get (byte omega) no-gets)) (byte omega) (byte omega) omega omega)
+              (copied refl (one-get (byte omega) no-gets))
+              (aligned (byte omega) omega omega (terminal64 omega omega λ last. absurd omega) omega)
+              (assigns (worded (positive omega omega λ last. absurd omega)) (byte omega) refl omega
+                (loads tt
+                  (at-index {scratch = 14} {ls' = [ [ i32 ] ]} tt (fields nine)
+                    (copied refl (one-get (byte omega) no-gets))
+                    (copied refl (one-get (byte omega) no-gets))
+                    (positive omega omega λ last. absurd omega) (overflow nine)
+                    (copied refl (one-get (byte omega) no-gets)) (byte omega) (byte omega) omega
+                    omega)
+                  (aligned (byte omega) omega omega (terminal64 omega omega λ last. absurd omega)
+                    omega)
+                  (byte omega) refl omega
+                  (sets (casts (copied refl (one-get (byte omega) no-gets))) (byte omega) refl omega
+                    done)))))))
+      (returning-from (copied refl (one-get (byte omega) no-gets))) (byte omega)
+      (positive omega omega λ last. absurd omega) (byte omega) done
+
+abbrev header : Variant → List ℕ
+header four = [ 1, 6, 1, 96, 1, 127, 1, 127, 3, 2, 1, 0, 5, 6, 1, 1, 129, 2, 128, 64, 6, 9, 1, 127,
+    1, 65, 128, 128, 128, 8, 11, 7, 17, 2, 4, 102, 105, 108, 108, 0, 0, 6, 109, 101, 109, 111, 114,
+    121, 2, 0, 10, 121, 1, 119, 2, 15, 127, 1, 126 ]
+header nine = [ 1, 6, 1, 96, 1, 127, 1, 127, 3, 2, 1, 0, 5, 6, 1, 1, 129, 2, 128, 64, 6, 9, 1, 127,
+    1, 65, 128, 128, 128, 8, 11, 7, 17, 2, 4, 102, 105, 108, 108, 0, 0, 6, 109, 101, 109, 111, 114,
+    121, 2, 0, 10, 128, 1, 1, 126, 2, 16, 127, 1, 126 ]
+
+abbrev pub fill-export : Variant → List ℕ
+fill-export v = [ 0, 97, 115, 109, 1, 0, 0, 0 ] ++ (header v ++ fill-code v)
+
+unary-type : {rest : List ℕ} → FunctionType (96 ∷ 1 ∷ 127 ∷ 1 ∷ 127 ∷ rest) unary rest
+unary-type =
+    function-type (vector (byte omega) (item (value-type {ty = i32}) done-items))
+      (vector (byte omega) (item (value-type {ty = i32}) done-items))
+
+pub fill-decodes : (v : Variant) → Decodes (fill-export v) (fill-module v)
+fill-decodes four =
+    decoded {bytes = header four ++ fill-code four}
+      (known
+        (known
+          (known
+            (known
+              (known
+                (known start (byte omega) omega omega
+                  (type-content (vector (byte omega) (item unary-type done-items))))
+                (byte omega) omega omega
+                (function-content (vector (byte omega) (item (index (byte omega)) done-items))))
+              (byte omega) omega omega
+              (memory-content (
+                bounded-memory (byte omega)
+                  (continued omega omega omega (terminal omega omega λ last. absurd omega))
+                  (continued omega omega omega (terminal omega omega λ last. absurd omega)) omega
+                  omega)))
+            (byte omega) omega omega
+            (global-content (
+              vector (byte omega) (
+                item (global-entry (value-type {ty = i32}) omega (i32-constant stack-base))
+                  done-items))))
+          (byte omega) omega omega
+          (export-content (
+            vector (byte omega) (
+              item (function-export (byte omega) omega refl (byte omega))
+                (item (memory-export (byte omega) omega refl (byte omega)) done-items)))))
+        (byte omega) omega omega
+        (code-content (
+          vector (byte omega) (
+            item
+              (code-entry (byte omega) omega (
+                declared (byte omega)
+                  (group {ty = i32} (byte omega) (group {ty = i64} (byte omega) none-left))))
+              done-items))))
+      uncounted
+fill-decodes nine =
+    decoded {bytes = header nine ++ fill-code nine}
+      (known
+        (known
+          (known
+            (known
+              (known
+                (known start (byte omega) omega omega
+                  (type-content (vector (byte omega) (item unary-type done-items))))
+                (byte omega) omega omega
+                (function-content (vector (byte omega) (item (index (byte omega)) done-items))))
+              (byte omega) omega omega
+              (memory-content (
+                bounded-memory (byte omega)
+                  (continued omega omega omega (terminal omega omega λ last. absurd omega))
+                  (continued omega omega omega (terminal omega omega λ last. absurd omega)) omega
+                  omega)))
+            (byte omega) omega omega
+            (global-content (
+              vector (byte omega) (
+                item (global-entry (value-type {ty = i32}) omega (i32-constant stack-base))
+                  done-items))))
+          (byte omega) omega omega
+          (export-content (
+            vector (byte omega) (
+              item (function-export (byte omega) omega refl (byte omega))
+                (item (memory-export (byte omega) omega refl (byte omega)) done-items)))))
+        (continued omega omega omega (terminal omega omega λ last. absurd omega)) omega omega
+        (code-content (
+          vector (byte omega) (
+            item
+              (code-entry (byte omega) omega (
+                declared (byte omega)
+                  (group {ty = i32} (byte omega) (group {ty = i64} (byte omega) none-left))))
+              done-items))))
+      uncounted
+
+fill-body : (v : Variant) → Body (inside v) (fill-code v)
+fill-body four = then (global-get (byte omega) refl) (
+    then (const (more omega omega omega (positive omega omega λ last. absurd omega))) (
+      then (binary-op lt32) (
+        if-then (overflow four) (
+          then (global-get (byte omega) refl) (
+            then (const (positive omega omega λ last. absurd omega)) (
+              then (binary-op sub32) (
+                then (global-set (byte omega) refl refl) (
+                  then (global-get (byte omega) refl) (
+                    then (set (byte omega) refl) (
+                      then (get (byte omega) refl) (
+                        then (const (positive omega omega λ last. absurd omega)) (
+                          then (const (positive omega omega λ last. absurd omega)) (
+                            then (memory-fill refl (byte omega) (byte omega)) (
+                              then (get (byte omega) refl) (
+                                then
+                                  (const (
+                                    more omega omega omega
+                                      (positive omega omega λ last. absurd omega)))
+                                  (then (binary-op gtu32) (
+                                    if-then (overflow four) (
+                                      then (get (byte omega) refl) (
+                                        then (set (byte omega) refl) (
+                                          then (const (positive omega omega λ last. absurd omega)) (
+                                            then (set (byte omega) refl) (
+                                              then (get (byte omega) refl) (
+                                                then (get (byte omega) refl) (
+                                                  then
+                                                    (const
+                                                      (positive omega omega λ last. absurd omega))
+                                                    (then (binary-op ge32) (
+                                                      if-then (overflow four) (
+                                                        then (get (byte omega) refl) (
+                                                          then (binary-op add32) (
+                                                            then (set (byte omega) refl) (
+                                                            then (get (byte omega) refl) (
+                                                            then (get (byte omega) refl) (
+                                                            then
+                                                            (store-typed refl refl omega (
+                                                            aligned (byte omega) omega omega
+                                                            (terminal64 omega omega
+                                                            λ last. absurd omega)
+                                                            omega))
+                                                            (then
+                                                            (const (
+                                                            positive omega omega
+                                                            λ last. absurd omega))
+                                                            (then (set (byte omega) refl) (
+                                                            then (get (byte omega) refl) (
+                                                            then (get (byte omega) refl) (
+                                                            then
+                                                            (const (
+                                                            positive omega omega
+                                                            λ last. absurd omega))
+                                                            (then (binary-op ge32) (
+                                                            if-then (overflow four) (
+                                                            then (get (byte omega) refl) (
+                                                            then (binary-op add32) (
+                                                            then (set (byte omega) refl) (
+                                                            then (get (byte omega) refl) (
+                                                            then
+                                                            (load-typed refl refl omega (
+                                                            aligned (byte omega) omega omega
+                                                            (terminal64 omega omega
+                                                            λ last. absurd omega)
+                                                            omega))
+                                                            (then (set (byte omega) refl) (
+                                                            then (get (byte omega) refl) (
+                                                            then (set (byte omega) refl) (
+                                                            then (global-get (byte omega) refl) (
+                                                            then
+                                                            (const (
+                                                            positive omega omega
+                                                            λ last. absurd omega))
+                                                            (then (binary-op add32) (
+                                                            then (global-set (byte omega) refl refl)
+                                                            (then (get (byte omega) refl) (
+                                                            then {middle = [ i32 ]} leave
+                                                            (then trap end))))))))))))))))))))))))))
+                                                            ))))))))))))))))))))))))))))
+fill-body nine = then (global-get (byte omega) refl) (
+    then (const (more omega omega omega (positive omega omega λ last. absurd omega))) (
+      then (binary-op lt32) (
+        if-then (overflow nine) (
+          then (global-get (byte omega) refl) (
+            then (const (positive omega omega λ last. absurd omega)) (
+              then (binary-op sub32) (
+                then (global-set (byte omega) refl refl) (
+                  then (global-get (byte omega) refl) (
+                    then (set (byte omega) refl) (
+                      then (get (byte omega) refl) (
+                        then (const (positive omega omega λ last. absurd omega)) (
+                          then (const (positive omega omega λ last. absurd omega)) (
+                            then (memory-fill refl (byte omega) (byte omega)) (
+                              then (get (byte omega) refl) (
+                                then
+                                  (const (
+                                    more omega omega omega
+                                      (positive omega omega λ last. absurd omega)))
+                                  (then (binary-op gtu32) (
+                                    if-then (overflow nine) (
+                                      then (get (byte omega) refl) (
+                                        then (set (byte omega) refl) (
+                                          then (const (positive omega omega λ last. absurd omega)) (
+                                            then (set (byte omega) refl) (
+                                              then (get (byte omega) refl) (
+                                                then (get (byte omega) refl) (
+                                                  then
+                                                    (const
+                                                      (positive omega omega λ last. absurd omega))
+                                                    (then (binary-op ge32) (
+                                                      if-then (overflow nine) (
+                                                        then (get (byte omega) refl) (
+                                                          then (binary-op add32) (
+                                                            then (set (byte omega) refl) (
+                                                            then (get (byte omega) refl) (
+                                                            then (get (byte omega) refl) (
+                                                            then
+                                                            (store-typed refl refl omega (
+                                                            aligned (byte omega) omega omega
+                                                            (terminal64 omega omega
+                                                            λ last. absurd omega)
+                                                            omega))
+                                                            (then
+                                                            (const (
+                                                            positive omega omega
+                                                            λ last. absurd omega))
+                                                            (then (set (byte omega) refl) (
+                                                            then (get (byte omega) refl) (
+                                                            then (get (byte omega) refl) (
+                                                            then
+                                                            (const (
+                                                            positive omega omega
+                                                            λ last. absurd omega))
+                                                            (then (binary-op ge32) (
+                                                            if-then (overflow nine) (
+                                                            then (get (byte omega) refl) (
+                                                            then (binary-op add32) (
+                                                            then (set (byte omega) refl) (
+                                                            then (get (byte omega) refl) (
+                                                            then
+                                                            (load-typed refl refl omega (
+                                                            aligned (byte omega) omega omega
+                                                            (terminal64 omega omega
+                                                            λ last. absurd omega)
+                                                            omega))
+                                                            (then (set (byte omega) refl) (
+                                                            then (get (byte omega) refl) (
+                                                            then (set (byte omega) refl) (
+                                                            then (get (byte omega) refl) (
+                                                            then (global-get (byte omega) refl) (
+                                                            then
+                                                            (const (
+                                                            positive omega omega
+                                                            λ last. absurd omega))
+                                                            (then (binary-op add32) (
+                                                            then (global-set (byte omega) refl refl)
+                                                            (then {middle = [ i32 ]} leave (
+                                                            then (global-get (byte omega) refl) (
+                                                            then
+                                                            (const (
+                                                            positive omega omega
+                                                            λ last. absurd omega))
+                                                            (then (binary-op add32) (
+                                                            then (global-set (byte omega) refl refl)
+                                                            (then trap end))))))))))))))))))))))))))
+                                                            ))))))))))))))))))))))))))))))))
+
+pub fill-valid : (v : Variant) → Valid (fill-module v)
+fill-valid v = record {
+  functions = [ unary ];
+  resolved = resolved-one refl resolved-none;
+  bodies = typed-one (fill-body v) typed-none;
+  exported = refl;
+  placed = refl;
+}
+
+abbrev pub Refines : Variant → List ℕ → Type 1
+Refines variant bytes =
+    Decodes bytes (fill-module variant)
+    × Valid (fill-module variant)
+    × ((program : Program) (platform : Platform) (context : Running) (st : Store) (a v : Value)
+          (x steps : ℕ) (mem' : Memory)
+        → Aimed context
+        → word a ≡ some x
+        → st.globals ≡ [ 16777216 ]
+        → 16777216 ≤ length st.memory
+        → Bytewise st
+        → Ends program platform steps [] (run_function context (fill-function variant) [ a ]) mem' v
+        → (st' : Store) × (k budget : ℕ) × (word v ≡ some k)
+          × Invocation (fill-module variant) name [ x ] budget st [ k ] st'
+          × Stacked st' mem')
+
+pub refines : (variant : Variant) → Refines variant (fill-export variant)
+refines variant = (fill-decodes variant, fill-valid variant,
+    λ program platform context st a v x steps mem' aimed holds top room bytewise run.
+      let lands =
+        function-lands program platform context aimed {m = fill-module variant} Stacked (Unit {0})
+          (λ _. stacked-backs) (Unit {0}) (λ _. stacked-keep) (Unit {0})
+          (λ _. stacked-reserve platform) (λ _. stacked-ops) {ls = x ∷ zeros (fill-locals variant)}
+          {st = st} (fill-function variant) [ a ] v (λ _ _ _. ⊥)
+          (λ limit id idx sizes link. absurd link) (fill-emits variant)
+          (passed-at (one-passed (word-words a x holds) refl refl none-passed) (widths variant)
+            (zeros (fill-locals variant)))
+          (top, omega, room, bytewise, λ id b has live. absurd (cc has),
+            λ i j p q hp hq lp lq ne at ip iq. absurd (cc hp))
+          run in
+      let path = counted lands.3 in
+      (lands.0, lands.1, path.0, lands.2, invocation exported (callee refl refl refl) refl path.1,
+        lands.4))
+
+pub check : (v : Variant) (bytes : List ℕ) → Option (Refines v bytes)
+check v bytes = elim (List-discrete ℕ_discrete (fill-export v) bytes) [
+  | yes same ↦ some (subst (Refines v) same (refines v))
+  | no _ ↦ none
+]
+
+abbrev accepts {ℓ} : {A : Type ℓ} → Option A → Bool
+accepts none = false
+accepts (some _) = true
+
+abbrev compiled : Variant → List ℕ
+compiled four = [ 0, 97, 115, 109, 1, 0, 0, 0, 1, 6, 1, 96, 1, 127, 1, 127, 3, 2, 1, 0, 5, 6, 1, 1,
+    129, 2, 128, 64, 6, 9, 1, 127, 1, 65, 128, 128, 128, 8, 11, 7, 17, 2, 4, 102, 105, 108, 108, 0,
+    0, 6, 109, 101, 109, 111, 114, 121, 2, 0, 10, 121, 1, 119, 2, 15, 127, 1, 126, 35, 0, 65, 200,
+    0, 73, 4, 64, 0, 11, 35, 0, 65, 8, 107, 36, 0, 35, 0, 33, 2, 32, 2, 65, 0, 65, 4, 252, 11, 0,
+    32, 0, 65, 255, 1, 75, 4, 64, 0, 11, 32, 0, 33, 3, 65, 1, 33, 4, 32, 2, 32, 4, 65, 4, 79, 4, 64,
+    0, 11, 32, 4, 106, 33, 13, 32, 13, 32, 3, 58, 0, 0, 65, 1, 33, 5, 32, 2, 32, 5, 65, 4, 79, 4,
+    64, 0, 11, 32, 5, 106, 33, 13, 32, 13, 45, 0, 0, 33, 6, 32, 6, 33, 1, 35, 0, 65, 8, 106, 36, 0,
+    32, 1, 15, 0, 11 ]
+compiled nine = [ 0, 97, 115, 109, 1, 0, 0, 0, 1, 6, 1, 96, 1, 127, 1, 127, 3, 2, 1, 0, 5, 6, 1, 1,
+    129, 2, 128, 64, 6, 9, 1, 127, 1, 65, 128, 128, 128, 8, 11, 7, 17, 2, 4, 102, 105, 108, 108, 0,
+    0, 6, 109, 101, 109, 111, 114, 121, 2, 0, 10, 128, 1, 1, 126, 2, 16, 127, 1, 126, 35, 0, 65,
+    208, 0, 73, 4, 64, 0, 11, 35, 0, 65, 16, 107, 36, 0, 35, 0, 33, 2, 32, 2, 65, 0, 65, 9, 252, 11,
+    0, 32, 0, 65, 255, 1, 75, 4, 64, 0, 11, 32, 0, 33, 3, 65, 1, 33, 4, 32, 2, 32, 4, 65, 9, 79, 4,
+    64, 0, 11, 32, 4, 106, 33, 14, 32, 14, 32, 3, 58, 0, 0, 65, 1, 33, 6, 32, 2, 32, 6, 65, 9, 79,
+    4, 64, 0, 11, 32, 6, 106, 33, 14, 32, 14, 45, 0, 0, 33, 7, 32, 7, 33, 5, 32, 5, 35, 0, 65, 16,
+    106, 36, 0, 15, 35, 0, 65, 16, 106, 36, 0, 0, 11 ]
+
+abbrev short-fill : Variant → List ℕ
+short-fill four = [ 0, 97, 115, 109, 1, 0, 0, 0, 1, 6, 1, 96, 1, 127, 1, 127, 3, 2, 1, 0, 5, 6, 1,
+    1, 129, 2, 128, 64, 6, 9, 1, 127, 1, 65, 128, 128, 128, 8, 11, 7, 17, 2, 4, 102, 105, 108, 108,
+    0, 0, 6, 109, 101, 109, 111, 114, 121, 2, 0, 10, 121, 1, 119, 2, 15, 127, 1, 126, 35, 0, 65,
+    200, 0, 73, 4, 64, 0, 11, 35, 0, 65, 8, 107, 36, 0, 35, 0, 33, 2, 32, 2, 65, 0, 65, 3, 252, 11,
+    0, 32, 0, 65, 255, 1, 75, 4, 64, 0, 11, 32, 0, 33, 3, 65, 1, 33, 4, 32, 2, 32, 4, 65, 4, 79, 4,
+    64, 0, 11, 32, 4, 106, 33, 13, 32, 13, 32, 3, 58, 0, 0, 65, 1, 33, 5, 32, 2, 32, 5, 65, 4, 79,
+    4, 64, 0, 11, 32, 5, 106, 33, 13, 32, 13, 45, 0, 0, 33, 6, 32, 6, 33, 1, 35, 0, 65, 8, 106, 36,
+    0, 32, 1, 15, 0, 11 ]
+short-fill nine = [ 0, 97, 115, 109, 1, 0, 0, 0, 1, 6, 1, 96, 1, 127, 1, 127, 3, 2, 1, 0, 5, 6, 1,
+    1, 129, 2, 128, 64, 6, 9, 1, 127, 1, 65, 128, 128, 128, 8, 11, 7, 17, 2, 4, 102, 105, 108, 108,
+    0, 0, 6, 109, 101, 109, 111, 114, 121, 2, 0, 10, 128, 1, 1, 126, 2, 16, 127, 1, 126, 35, 0, 65,
+    208, 0, 73, 4, 64, 0, 11, 35, 0, 65, 16, 107, 36, 0, 35, 0, 33, 2, 32, 2, 65, 0, 65, 8, 252, 11,
+    0, 32, 0, 65, 255, 1, 75, 4, 64, 0, 11, 32, 0, 33, 3, 65, 1, 33, 4, 32, 2, 32, 4, 65, 9, 79, 4,
+    64, 0, 11, 32, 4, 106, 33, 14, 32, 14, 32, 3, 58, 0, 0, 65, 1, 33, 6, 32, 2, 32, 6, 65, 9, 79,
+    4, 64, 0, 11, 32, 6, 106, 33, 14, 32, 14, 45, 0, 0, 33, 7, 32, 7, 33, 5, 32, 5, 35, 0, 65, 16,
+    106, 36, 0, 15, 35, 0, 65, 16, 106, 36, 0, 0, 11 ]
+
+pub verdicts : (v : Variant)
+    → [ accepts (check v (compiled v)), accepts (check v (short-fill v)) ] ≡ [ true, false ]
+unfolding check List-discrete ℕ_discrete
+verdicts four = refl
+verdicts nine = refl

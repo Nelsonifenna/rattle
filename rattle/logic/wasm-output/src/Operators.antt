@@ -3,12 +3,15 @@
 
 -- MIR operators that one Wasm instruction computes.
 
-from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌
-from RattleDenotation.Context use Context, concrete, gives, has_type, performs, with_layout
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌
+from RattleDenotation.Context use
+    Action, Context, as_pointer, as_usize, concrete, gives, has_type, performs, with_layout
 from RattleDenotation.Denotation use or_fault, run_action
-from RattleDenotation.Expressions use begin_storage, end_storage, needed_align, scalar_value
+from RattleDenotation.Expressions use
+    Locals, begin_storage, end_storage, evaluate, needed_align, offset_by, scalar_value, with_field,
+    with_place
 from RattleDenotation.Intrinsics use as_word, moved_by
-from RattleDenotation.Operations use Call, Op, on_memory
+from RattleDenotation.Operations use Call, Op, abort, on_memory
 from RattleIntegers.Integer use pos, ℤ, ◌*ℤ◌
 from RattleLanguage.Bytes use Bytes
 from RattleLanguage.Layout use layout_of
@@ -16,20 +19,22 @@ from RattleLanguage.MemoryOp use allocate_stack, free_stack, load, store
 from RattleLanguage.Operators use binary_mode, binary_value, cast_value
 from RattleLanguage.Options use bind
 from RattleLanguage.Syntax use
-    BinaryOp, Operand, Ty, add, deref, gt, i32, int, lt, strict, sub, u32, u8, usize
+    BinaryOp, Intrinsic, Local, Operand, Place, Rvalue, Ty, add, array, constant, copy, deref, div,
+    element_of, gt, i32, int, intrinsic, lt, mul, strict, sub, type_overflow, u32, u8, usize
 from RattleLanguage.Target use wasm_js
-from RattleLanguage.Types use scalar
+from RattleLanguage.Types use Concrete, array_of, scalar
 from RattleLanguage.Value use
     Byte, Pointer, Provenance, Value, byte, has_nan, no_provenance, ptr, uninit, unit
 from RattleTrees.Node use fault, op, ◌⊕◌
 from RattleTrees.Tree use Tree, node, pure
 from RattleWasm.Execution use Transition, binary-step, running, unary-step
-from RattleWasm.Numeric use add64, extend-s, extend-u, gtu32, lt32, lts32, sub64
+from RattleWasm.Numeric use
+    add32, add64, div32, extend-s, extend-u, gtu32, lt32, lts32, mul32, mul64, sub64
 from RattleWasmOutput.Words use word
 from native.Bool use ltb
 from std.Bool use cond, false, true
-from std.List use List, ◌∷◌
-from std.Logic use inl
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
 from std.Option use Option, none, some
 from std.Path use refl, sym, ◌∙◌, ◌≡◌
 
@@ -57,6 +62,9 @@ pub data Direct : BinaryOp → Ty → ℕ → Type 0 where
   more-unsigned : Direct gt (int u32) 75
   more-word : Direct gt usize 75
   less-word : Direct lt usize 73
+  divided-word : Direct (div strict) usize 110
+  sum-word : Direct (add strict) usize 106
+  product-word : Direct (mul strict) usize 108
 
 pub direct-plain :
     {op : BinaryOp} {ty : Ty} {opcode : ℕ} → Direct op ty opcode → binary_mode op ≡ strict
@@ -64,6 +72,9 @@ direct-plain less-signed = refl
 direct-plain more-unsigned = refl
 direct-plain more-word = refl
 direct-plain less-word = refl
+direct-plain divided-word = refl
+direct-plain sum-word = refl
+direct-plain product-word = refl
 
 pub direct-sound :
     {op : BinaryOp} {ty : Ty} {opcode : ℕ} {rest s ls : List ℕ} (context : Context) (a b v : Value)
@@ -86,6 +97,15 @@ direct-sound context a b v x y aimed more-word typed computed left right =
 direct-sound context a b v x y aimed less-word typed computed left right =
     let known : has_type context a (int u32) ≡ true = sym (word-typed context a aimed) ∙ typed in
     (bit v, grind, binary-step lt32 grind)
+direct-sound context a b v x y aimed divided-word typed computed left right =
+    let known : has_type context a (int u32) ≡ true = sym (word-typed context a aimed) ∙ typed in
+    (x / y, grind, binary-step div32 grind)
+direct-sound context a b v x y aimed sum-word typed computed left right =
+    let known : has_type context a (int u32) ≡ true = sym (word-typed context a aimed) ∙ typed in
+    ((x + y) % 2 ^ 32, grind, binary-step add32 refl)
+direct-sound context a b v x y aimed product-word typed computed left right =
+    let known : has_type context a (int u32) ≡ true = sym (word-typed context a aimed) ∙ typed in
+    ((x * y) % 2 ^ 32, grind, binary-step mul32 refl)
 
 -- A MIR operator that faults on overflow: the code widens both operands to 64 bits, applies
 -- `opcode`, and traps unless the result survives narrowing. `extend` is the widening opcode and
@@ -110,6 +130,7 @@ pub data Checked : BinaryOp → Ty → (opcode extend : ℕ) → (ℕ → ℕ) �
       Checked (sub strict) (int u32) 125 173 (λ n. n) λ a b. (2 ^ 64 + a - b) % 2 ^ 64
   added-word : Checked (add strict) usize 124 173 (λ n. n) λ a b. (a + b) % 2 ^ 64
   subtracted-word : Checked (sub strict) usize 125 173 (λ n. n) λ a b. (2 ^ 64 + a - b) % 2 ^ 64
+  multiplied-word : Checked (mul strict) usize 126 173 (λ n. n) λ a b. (a * b) % 2 ^ 64
 
 pub checked-plain : {op : BinaryOp} {ty : Ty} {opcode extend : ℕ} {wide : ℕ → ℕ} {f : ℕ → ℕ → ℕ}
     → Checked op ty opcode extend wide f
@@ -120,6 +141,7 @@ checked-plain added-unsigned = refl
 checked-plain subtracted-unsigned = refl
 checked-plain added-word = refl
 checked-plain subtracted-word = refl
+checked-plain multiplied-word = refl
 
 pub widens :
     {op : BinaryOp} {ty : Ty} {opcode extend : ℕ} {wide : ℕ → ℕ} {f : ℕ → ℕ → ℕ}
@@ -132,6 +154,7 @@ widens added-unsigned = unary-step extend-u
 widens subtracted-unsigned = unary-step extend-u
 widens added-word = unary-step extend-u
 widens subtracted-word = unary-step extend-u
+widens multiplied-word = unary-step extend-u
 
 pub applies :
     {op : BinaryOp} {ty : Ty} {opcode extend : ℕ} {wide : ℕ → ℕ} {f : ℕ → ℕ → ℕ}
@@ -144,6 +167,7 @@ applies added-unsigned = binary-step add64 refl
 applies subtracted-unsigned = binary-step sub64 refl
 applies added-word = binary-step add64 refl
 applies subtracted-word = binary-step sub64 refl
+applies multiplied-word = binary-step mul64 refl
 
 -- A result that MIR defines is the narrowed wide result, which narrowing leaves intact.
 pub checked-sound :
@@ -165,6 +189,9 @@ checked-sound context a b v x y aimed added-word typed computed left right =
     let known : has_type context a (int u32) ≡ true = sym (word-typed context a aimed) ∙ typed in
     (grind, grind)
 checked-sound context a b v x y aimed subtracted-word typed computed left right =
+    let known : has_type context a (int u32) ≡ true = sym (word-typed context a aimed) ∙ typed in
+    (grind, grind)
+checked-sound context a b v x y aimed multiplied-word typed computed left right =
     let known : has_type context a (int u32) ≡ true = sym (word-typed context a aimed) ∙ typed in
     (grind, grind)
 
@@ -288,18 +315,116 @@ pub quiet : (v : Value) (n : ℕ) → word v ≡ some n → has_nan v ≡ false
 quiet v n is = grind
 
 -- Stack storage for a `u8` is a block of one byte, at any address.
-abbrev pub claiming : Tree (Op ⊕ Call) Value
-claiming = node (op (inl (on_memory (allocate_stack 1 1))) λ pointer. pure (ptr pointer))
+abbrev pub claiming : ℕ → Tree (Op ⊕ Call) Value
+claiming size = node (op (inl (on_memory (allocate_stack size 1))) λ pointer. pure (ptr pointer))
 
 pub begins :
-    (context : Context) → Aimed context → run_action (begin_storage context (int u8)) ≡ claiming
+    (context : Context) → Aimed context → run_action (begin_storage context (int u8)) ≡ claiming 1
 begins context aimed = rw aimed refl
 
-abbrev pub releasing : Pointer → Tree (Op ⊕ Call) Value
-releasing pointer = node (op (inl (on_memory (free_stack pointer 1))) λ _. pure unit)
+abbrev pub releasing : ℕ → Pointer → Tree (Op ⊕ Call) Value
+releasing size pointer = node (op (inl (on_memory (free_stack pointer size))) λ _. pure unit)
 
 pub finishes : (context : Context)
     → Aimed context
     → (pointer : Pointer)
-    → run_action (end_storage context (int u8) (ptr pointer)) ≡ releasing pointer
+    → run_action (end_storage context (int u8) (ptr pointer)) ≡ releasing 1 pointer
 finishes context aimed pointer = simp aimed
+
+abbrev pub overflowed : Option Action
+overflowed = performs (abort type_overflow) absurd
+
+abbrev pub Storage : Ty → ℕ → Type 0
+Storage ty size =
+    (context : Context)
+    → Aimed context
+    → (begin_storage context ty ≡ overflowed)
+      ⊎ ((run_action (begin_storage context ty) ≡ claiming size)
+          × ((pointer : Pointer)
+              → run_action (end_storage context ty (ptr pointer)) ≡ releasing size pointer))
+
+pub byte-storage : Storage (int u8) 1
+byte-storage context aimed = inr (begins context aimed, finishes context aimed)
+
+abbrev pub initial : ℕ → Rvalue
+initial size = intrinsic (Intrinsic.repeat (array (int u8) size)) [ constant (int u8) 0 ]
+
+abbrev pub array-write : Context → ℕ → Pointer → Option Value → Option Action
+array-write context size pointer source =
+    with_layout context (array_of (scalar (int u8)) size) λ layout.
+      bind (bind source (layout.encode 0))
+        λ bytes. performs (on_memory (store pointer layout.size layout.align bytes)) λ _. some unit
+
+abbrev pub Initialised : Context → ℕ → Type 0
+Initialised context size =
+    (v : Value) × ((locals : Locals) → run_action (evaluate context locals (initial size)) ≡ pure v)
+    × (has_nan v ≡ false)
+    × ((pointer : Pointer)
+        → (array-write context size pointer (some v) ≡ overflowed)
+          ⊎ ((bytes : Bytes) × (array-write context size pointer (some v)
+                ≡ performs (on_memory (store pointer size 1 bytes)) λ _. some unit)
+              × ((i : ℕ) → i < size → (p : Provenance) × (bytes i ≡ byte 0 p))))
+
+abbrev pub Zeroes : ℕ → Type 0
+Zeroes size = (context : Context) → Aimed context → Initialised context size
+
+abbrev pub Fields : ℕ → Type 0
+Fields size =
+    (context : Context)
+    → Aimed context
+    → (locals : Locals) (d : ℕ) → context.declarations.limits.max_type_depth ≡ suc d
+    → (pointer : Pointer) (next : Pointer → Concrete → Option Action) (i : ℕ)
+    → with_field context locals 0 i next pointer (array_of (scalar (int u8)) size)
+      ≡ cond (ltb i size) (next (offset_by pointer i) (scalar (int u8))) none
+
+pub data BytePlace : Type 0 where
+  direct : (l : Local) → BytePlace
+  indexed : (l index : Local) (size : ℕ) → Fields size → BytePlace
+
+abbrev pub place-of : BytePlace → Place
+place-of (direct l) = deref (copy l) (int u8)
+place-of (indexed l index size fields) =
+    element_of (deref (copy l) (array (int u8) size)) (copy index)
+
+abbrev pub element : ℕ → ℕ → Option ℕ → Option Pointer → Option Value
+element (suc d) size (some i) (some p) = cond (ltb i size) (some (ptr (offset_by p i))) none
+element _ _ _ _ = none
+
+abbrev pub location : Context → Locals → BytePlace → Option Value
+location context locals (direct l) = locals l
+location context locals (indexed l index size fields) =
+    element context.declarations.limits.max_type_depth size (bind (locals index) (as_usize context))
+      (bind (locals l) as_pointer)
+
+abbrev pub Resolves : (Pointer → Concrete → Option Action) → Option Value → Option Action
+Resolves next x = bind (bind x as_pointer) λ pointer. next pointer (scalar (int u8))
+
+pub located : (context : Context)
+    → Aimed context
+    → (locals : Locals) (p : BytePlace)
+    → ((next : Pointer → Concrete → Option Action)
+        → with_place context locals (place-of p) next ≡ overflowed)
+      ⊎ ((next : Pointer → Concrete → Option Action)
+          → with_place context locals (place-of p) next ≡ Resolves next (location context locals p))
+located context aimed locals (direct l) = inr λ _. refl
+located context aimed locals (indexed l index size fields) =
+    go context.declarations.limits.max_type_depth refl (bind (locals index) (as_usize context))
+      (bind (locals l) as_pointer)
+  where
+    at : Option ℕ → Option Pointer → (Pointer → Concrete → Option Action) → Option Action
+    at i base next = bind i λ k.
+        bind base
+          λ pointer. with_field context locals 0 k next pointer (array_of (scalar (int u8)) size)
+
+    go : (depth : ℕ)
+        → context.declarations.limits.max_type_depth ≡ depth
+        → (i : Option ℕ) (base : Option Pointer)
+        → ((next : Pointer → Concrete → Option Action) → at i base next ≡ overflowed)
+          ⊎ ((next : Pointer → Concrete → Option Action)
+              → at i base next ≡ Resolves next (element depth size i base))
+    go zero e none base = inr λ _. refl
+    go zero e (some i) none = inr λ _. refl
+    go zero e (some i) (some p) = inl λ _. rw e refl
+    go (suc d) e none base = inr λ _. refl
+    go (suc d) e (some i) none = inr λ _. refl
+    go (suc d) e (some i) (some p) = inr λ next. fields context aimed locals d e p next i ∙ grind

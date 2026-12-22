@@ -24,7 +24,7 @@ from RattleWasm.Module use Code, Module
 from RattleWasm.Typing use Signature
 from RattleWasmOutput.Operators use Aimed
 from RattleWasmOutput.Rules use
-    Agree, Backs, Called, Emits, Keeps, Passed, Reaches, Releases, Reserves, function-returns, home,
+    Agree, Backs, Called, Emits, Keeps, Passed, Reaches, Reserves, StackOps, function-returns, home,
     none-passed, one-passed, pile, slot, then, total
 from RattleWasmOutput.Runs use
     Ends, abort-ends, along, bind-fault-ends, bind-pure-ends, reserve-ends
@@ -96,9 +96,9 @@ passed-length (one-passed {ws = ws} {rest = rest} is size whole more) =
 pub passed-at : {values : List Value} {sizes all : List ℕ}
     → Passed values sizes all
     → (later extra : List ℕ) → Agree (sizes ++ later) (get_elem? values) (all ++ extra)
-passed-at none-passed later extra l v has = absurd (cc has)
-passed-at (one-passed {v = first} {ws = ws} {rest = rest} is size whole more) later extra zero v
-      has =
+passed-at none-passed later extra l v has live = absurd (cc has)
+passed-at (one-passed {v = first} {ws = ws} {rest = rest} is size whole more) later extra zero v has
+      live =
     let same : first ≡ v = cc has in
     (ws, rw (← same) is, size,
       λ k small.
@@ -108,8 +108,8 @@ passed-at (one-passed {v = first} {ws = ws} {rest = rest} is size whole more) la
             ∙ prefix-at (ws ++ rest) extra k (omega (small, length-append ws rest))
             ∙ prefix-at ws rest k small))
 passed-at (one-passed {ws = ws} {size = width} {sizes = sizes} {rest = rest} is size whole more)
-      later extra (suc l) v has =
-    let found = passed-at more later extra l v has in
+      later extra (suc l) v has live =
+    let found = passed-at more later extra l v has live in
     (found.0, found.1, found.2,
       λ k small.
         ap (λ x. get_elem? (x ++ extra) (width + slot (sizes ++ later) l + k)) (sym whole)
@@ -121,7 +121,7 @@ mod _ (program : Program) (platform : Platform) (aimed : program.declarations.ta
     (linked : FunctionId → ℕ → List ℕ → Type 0) (Good : Store → Memory → Type 0) (reads : Type 0)
     {m : Module} (sound : reads → (st : Store) (mem : Memory) → Good st mem → Backs st mem)
     (writes : Type 0) (safely : writes → Keeps Good) (stacks : Type 0)
-    (reserved : stacks → Reserves platform Good) (released : stacks → Releases Good) where
+    (reserved : stacks → Reserves platform Good) (operations : stacks → StackOps Good) where
   -- What the checker has to find for each linked function: its MIR, its code, and that the code
   -- was emitted from the MIR.
   abbrev pub Table : Type 0
@@ -161,7 +161,7 @@ mod _ (program : Program) (platform : Platform) (aimed : program.declarations.ta
         omega (length-append words (zeros c.locals), width) in
       let returned =
         function-returns program platform context known {m = m} Good reads sound writes safely
-          stacks reserved released {cs = cs} {st = st} f values v linked limit called small
+          stacks reserved operations {cs = cs} {st = st} f values v linked limit called small
           (subst (λ x. Emits linked reads writes stacks (sizes ++ later) x [] f.body c.code rest)
             sized emitted)
           (passed-at passed later (zeros c.locals)) good ends in

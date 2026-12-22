@@ -37,7 +37,8 @@ from RattleWasmOutput.Operators use Aimed, more-word, subtracted-word
 from RattleWasmOutput.Rules use
     Backs, Emits, Reaches, assigns, calls, casts, checks, computes, conds, copied, counted, done,
     ended, function-returns, here, join, literally, loads, moves, no-gets, none-passed, none-pushed,
-    one-get, one-passed, one-pushed, picks, returns, sets, then as step, total, worded
+    one-get, one-passed, one-pushed, picks, returns, sets, then as step, through-pointer, total,
+    worded
 from RattleWasmOutput.Runs use Ends
 from RattleWasmOutput.Words use word, words
 from native.Decide use ℕ_discrete
@@ -234,7 +235,7 @@ first-emits slice len =
                       (moves (copied refl (one-get (byte omega) no-gets))
                         (copied refl (one-get (byte omega) no-gets)))
                       (byte omega) refl omega
-                      (loads tt (copied refl (one-get (byte omega) no-gets))
+                      (loads tt (through-pointer (copied refl (one-get (byte omega) no-gets)))
                         (aligned (byte omega) omega omega
                           (terminal64 omega omega λ last. absurd omega) omega)
                         (byte omega) refl omega

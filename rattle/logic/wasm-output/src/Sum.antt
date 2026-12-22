@@ -39,7 +39,7 @@ from RattleWasmOutput.Rules use
     Backs, Emits, assigns, blocks, calls, casts, checks, computes, conds, copied, counted, deeper,
     done, ended, exits, found, function-returns, here, join, literally, loads, loops, moves,
     no-gets, none-passed, none-pushed, one-get, one-passed, one-pushed, picks, returns, sets,
-    then as step, through, total, worded
+    then as step, through, through-pointer, total, worded
 from RattleWasmOutput.Runs use Ends
 from RattleWasmOutput.Words use word, words
 from native.Decide use ℕ_discrete
@@ -291,7 +291,8 @@ sum-emits slice len =
                                   (moves (copied refl (one-get (byte omega) no-gets))
                                     (copied refl (one-get (byte omega) no-gets)))
                                   (byte omega) refl omega
-                                  (loads tt (copied refl (one-get (byte omega) no-gets))
+                                  (loads tt
+                                    (through-pointer (copied refl (one-get (byte omega) no-gets)))
                                     (aligned (byte omega) omega omega
                                       (terminal64 omega omega λ last. absurd omega) omega)
                                     (byte omega) refl omega

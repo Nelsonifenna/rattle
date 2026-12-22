@@ -16,3 +16,5 @@ pub mod Host
 pub mod Poke
 pub mod Stack
 pub mod Slot
+pub mod Fill
+pub mod CompressBound
