@@ -89,7 +89,7 @@ function operand(n) {
     return { imm: '[ ' + imm.join(', ') + ' ]', enc }
 }
 
-export function obligation(values, bytes, mir) {
+export function obligation(values, bytes, mir, source) {
     assert.ok(values.length === 1 || values.length === 2)
     const [start, main, helpers] = bodies(bytes)
     const [a, b] = values.map(operand)
@@ -120,12 +120,22 @@ from RattleWasm.Binary use positive${n < 64 ? '' : ', more'}
 from RattleWasmOutput.Entry use Checked, ${b ? 'added, sum-rhs, addition' : 'checked, literal-rhs'}
 from RattleWasmOutput.Sections use Entry as DecodedEntry, Projection
 from RattleWasmOutput.Packed use EntryRecords
+from RattleWasmOutput.Source use Entry as SourceEntry, Translation
 from RattleWasmOutput.Trace use Agreement, agree
 from native.Decide use dec_lt, dec_le
 from std.List use List, [], ◌∷◌, ◌++◌
 from std.Path use refl
 
-pub packed : EntryRecords (${rhs}) ${records(mir)}
+abbrev source-bytes : List ℕ
+source-bytes = ${list(source)}
+
+abbrev mir-bytes : List ℕ
+mir-bytes = ${records(mir)}
+
+pub parsed : SourceEntry source-bytes (${rhs}) ${n}
+parsed = refl
+
+pub packed : EntryRecords (${rhs}) mir-bytes
 packed = refl
 
 pub entry : Checked (${rhs}) ${n} ${budget} ${imm} [ ${start.join(', ')} ] [ ${main.join(', ')} ]
@@ -150,6 +160,10 @@ pub linked : Agreement (${rhs}) ${n} ${budget} ${imm} module-bytes runtime names
 unfolding dec_lt dec_le
 linked = agree {rhs = ${rhs}} {n = ${n}} {budget = ${budget}} {imm = ${imm}}
     {bytes = module-bytes} {helpers = runtime} {names = names} entry (refl, refl, omega, refl) decoded projection
+
+pub translation : Translation source-bytes mir-bytes module-bytes
+    (${rhs}) ${n} ${budget} ${imm} runtime names
+translation = (parsed, packed, linked)
 `
 }
 
@@ -215,7 +229,7 @@ export async function checkEntry(project) {
         assert.equal(sha(read(join(bundle, 'program.rtm'))), replay.mir, 'Changed MIR')
         assert.equal(sha(replay.bytes), report.module, 'Module differs from fresh translation')
         assert.deepEqual(replay.interpret(), { stdout: Buffer.alloc(0), outcome: 'returned ' + n })
-        const text = obligation(values, bytes, read(join(dir, 'app.rtm')))
+        const text = obligation(values, bytes, read(join(dir, 'app.rtm')), source)
         verifyTerm(text)
         const result = await run(source, bundle)
         assert.deepEqual(result, { stdout: Buffer.alloc(0), reason: 'return', code: n })

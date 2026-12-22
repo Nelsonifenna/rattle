@@ -16,7 +16,7 @@ function project(t, expression) {
     const source = Buffer.from('fn main() -> u8 { ' + expression + ' }\n')
     writeFileSync(join(dir, 'main.rt'), source)
     const report = build(source, bundle)
-    return { dir, bundle, report }
+    return { dir, bundle, report, source }
 }
 
 for (const [expression, n] of [
@@ -35,7 +35,7 @@ for (const [expression, n] of [
 }
 
 test('Reject a different return value even with a matching digest', async (t) => {
-    const { dir, bundle, report } = project(t, '42')
+    const { dir, bundle, report, source } = project(t, '42')
     const file = join(bundle, 'program.wasm')
     const bytes = readFileSync(file)
     const [, body] = bodies(bytes)
@@ -45,7 +45,7 @@ test('Reject a different return value even with a matching digest', async (t) =>
     assert.equal(result.reason, 'return')
     assert.equal(result.code, 43)
     assert.throws(
-        () => verifyTerm(obligation([42], bytes, readFileSync(join(bundle, 'program.rtm')))),
+        () => verifyTerm(obligation([42], bytes, readFileSync(join(bundle, 'program.rtm')), source)),
         /expected type .Checked .*43/
     )
     writeFileSync(file, bytes)
@@ -61,21 +61,21 @@ test('Reject a changed MIR and a sum outside the proof scope', async (t) => {
 })
 
 test('Reject a different export even when both entry bodies still match', (t) => {
-    const { bundle } = project(t, '42')
+    const { bundle, source } = project(t, '42')
     const bytes = readFileSync(join(bundle, 'program.wasm'))
     const name = Buffer.from('rattle_map')
     const index = bytes.indexOf(name) + name.length + 1
     assert.equal(bytes[index], 3)
     bytes[index] = 4
     assert.ok(WebAssembly.validate(bytes))
-    const term = obligation([42], bytes, readFileSync(join(bundle, 'program.rtm')))
+    const term = obligation([42], bytes, readFileSync(join(bundle, 'program.rtm')), source)
     assert.throws(() => verifyTerm(term), /TypeMismatch|expected type/)
 })
 
 test('Reject a different MIR machine result with the original entry and module', (t) => {
-    const { bundle } = project(t, '20 + 22')
+    const { bundle, source } = project(t, '20 + 22')
     const bytes = readFileSync(join(bundle, 'program.wasm'))
-    const term = obligation([20, 22], bytes, readFileSync(join(bundle, 'program.rtm')))
+    const term = obligation([20, 22], bytes, readFileSync(join(bundle, 'program.rtm')), source)
     const claim = (n) => `
 from RattleMachine.Machine use MayEnd, returned
 from RattleLanguage.Value use Value
@@ -91,19 +91,19 @@ machine-result = linked.1
 })
 
 test('Reject a changed MIR summand with the original module', (t) => {
-    const { bundle } = project(t, '20 + 22')
+    const { bundle, source } = project(t, '20 + 22')
     const mir = readFileSync(join(bundle, 'program.rtm'))
     assert.equal(mir[118], 20)
     mir[118] = 21
-    const term = obligation([20, 22], readFileSync(join(bundle, 'program.wasm')), mir)
+    const term = obligation([20, 22], readFileSync(join(bundle, 'program.wasm')), mir, source)
     assert.throws(() => verifyTerm(term), /TypeMismatch.*packed/)
 })
 
 test('Resolve main by ID across the entire MIR table', (t) => {
-    const { bundle } = project(t, '20 + 22')
+    const { bundle, source } = project(t, '20 + 22')
     const mir = readFileSync(join(bundle, 'program.rtm'))
     const wasm = readFileSync(join(bundle, 'program.wasm'))
-    const check = (bytes) => verifyTerm(obligation([20, 22], wasm, bytes))
+    const check = (bytes) => verifyTerm(obligation([20, 22], wasm, bytes, source))
     const main = mir.subarray(59, 140)
     const allocator = mir.subarray(140, 308)
     assert.equal(main.readBigUInt64LE(), 12930405624297993497n)
@@ -121,7 +121,7 @@ test('Resolve main by ID across the entire MIR table', (t) => {
 })
 
 test('Read the exported function and memory bounds from WASM sections', (t) => {
-    const { bundle } = project(t, '42')
+    const { bundle, source } = project(t, '42')
     const mir = readFileSync(join(bundle, 'program.rtm'))
     const wasm = readFileSync(join(bundle, 'program.wasm'))
     const redirect = Buffer.from(wasm)
@@ -133,11 +133,22 @@ test('Read the exported function and memory bounds from WASM sections', (t) => {
     assert.ok(memory > 0)
     smaller[memory + 7] = 31
     // Inject each edit after the JS reader so the kernel must reject it independently.
-    const original = obligation([42], wasm, mir)
+    const original = obligation([42], wasm, mir, source)
     for (const changed of [redirect, smaller]) {
         assert.ok(WebAssembly.validate(changed))
         const term = original.replace(list(wasm), list(changed))
         assert.notEqual(term, original)
         assert.throws(() => verifyTerm(term), /TypeMismatch.*decoded/)
+    }
+})
+
+test('Check operands against the original source even when the sum is unchanged', (t) => {
+    const { bundle, source } = project(t, '20 + 22')
+    const wasm = readFileSync(join(bundle, 'program.wasm'))
+    const mir = readFileSync(join(bundle, 'program.rtm'))
+    const check = (text) => verifyTerm(obligation([20, 22], wasm, mir, Buffer.from(text)))
+    check(' fn\tmain ( ) ->u8{20+22}\r\n')
+    for (const edit of ['21 + 21', '42', '020 + 22', '20 + 22 + 0']) {
+        assert.throws(() => check(source.toString().replace('20 + 22', edit)), /TypeMismatch.*parsed/)
     }
 })

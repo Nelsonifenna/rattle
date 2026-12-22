@@ -62,7 +62,7 @@ export function records(mir) {
     return list(mir)
 }
 
-export function depositTerm(bytes, mir) {
+export function depositTerm(bytes, mir, source) {
     assert.equal(bytes.length, 1455, 'Unsupported credit module layout')
     new WebAssembly.Module(bytes)
     const runtime = []
@@ -78,6 +78,7 @@ export function depositTerm(bytes, mir) {
 from wasm.Credit use policy
 from RattleWasmOutput.Sections use Credit as DecodedCredit
 from RattleWasmOutput.Packed use CreditRecords
+from RattleWasmOutput.Source use Credit as SourceCredit, Deposit, corresponds, progress
 from RattleWasmOutput.Deposit use Trace, Agrees, agrees, Settlement, settle
 from RattleTrees.Proofs.Tree use pure-bind, node-bind, trigger-bind
 from Prim.Native.Nat use ℕ
@@ -85,7 +86,16 @@ from std.List use List, [], ◌∷◌, ◌++◌
 from std.Path use refl
 from native.Decide use dec_lt, dec_le
 
-pub packed : CreditRecords ${records(mir)}
+abbrev source-bytes : List ℕ
+source-bytes = ${list(source)}
+
+abbrev mir-bytes : List ℕ
+mir-bytes = ${records(mir)}
+
+pub parsed : SourceCredit source-bytes
+parsed = refl
+
+pub packed : CreditRecords mir-bytes
 packed = (refl, refl, refl)
 
 abbrev module-bytes : List ℕ
@@ -94,12 +104,18 @@ module-bytes = ${list(bytes)}
 pub decoded : DecodedCredit module-bytes
 decoded = (refl, refl)
 
-pub result : (Checked
-    module-bytes
-    [ ${runtime.join(',\n      ')} ]
-    ${list(bytes.subarray(1221))}) × Agrees × Settlement × DecodedCredit module-bytes
+abbrev runtime : List (List ℕ)
+runtime = [ ${runtime.join(',\n      ')} ]
+
+abbrev names : List ℕ
+names = ${list(bytes.subarray(1221))}
+
+pub result : Checked module-bytes runtime names × Agrees × Settlement × DecodedCredit module-bytes
 unfolding dec_lt dec_le
 result = ((refl, refl, refl, theorem, refines), agrees, settle, decoded)
+
+pub translation : Deposit source-bytes mir-bytes module-bytes runtime names
+translation = (parsed, packed, result.0, decoded, result.1, result.2, corresponds source-bytes parsed, progress source-bytes parsed)
 ${traces()}
 `
 }

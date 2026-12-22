@@ -67,6 +67,8 @@ The certificate records the module, MIR, compiler, generator, library inputs, pr
 
 The [credit theorem](proofs/src/Deposit.antt) covers one limit query and the returned balance for every unsigned input in its instruction model. The host still has to store that balance. The general translation verdict stays `unchecked`
 
+The [source check](proofs/output/src/Source.antt) reads the operands in `main.rt`. If a balance of 60 and a deposit of 50 meet a limit of 100, the result stays 60. The [progress proof](proofs/output/src/Progress.antt) shows that the instruction model reaches this return after exactly one query for the requested account, assuming the host answers synchronously
+
 AnTT follows the call from `credit` through `app::limit` to the host and back in the [MIR machine](proofs/output/src/Deposit.antt) for every unsigned 64-bit input. In the model, storing the result for account 7 leaves account 8 unchanged. The verifier runs seven calls in the engine, including a deposit that reaches the largest `u64` and one that would overflow it
 
 ## Run the same program in a browser
@@ -189,6 +191,8 @@ WABT assembles [this fixture](proofs/constant.wat) separately from the installed
 The [entry check](proofs/entry.mjs) reads the actual `_start` and `main` bodies from a Node.js bundle, rebuilds the module and compares the MIR, bytes and execution results
 
 For a `u8` literal or the sum of two literals up to 255, [AnTT](proofs/output/src/Entry.antt) checks the MIR result and a WASM execution that returns the same value and preserves the store
+
+Changing `20 + 22` to `21 + 21` preserves 42 but breaks the proof for the original MIR. AnTT checks both operands from the source bytes
 
 For `20 + 22`, the [MIR machine](proofs/output/src/Trace.antt) starts with empty memory and returns 42 without a system call. The [test](tests/entry.test.mjs) asks AnTT to use the same execution as evidence for 43 and checks that it refuses
 

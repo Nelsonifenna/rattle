@@ -22,7 +22,8 @@ test('Replay credit from source and reject independent changes', async (t) => {
     mkdirSync(bundle)
     for (const name of ['main.rt', 'ffi.json'])
         copyFileSync(new URL('../examples/credit/' + name, import.meta.url), join(project, name))
-    const report = build(read(join(project, 'main.rt')), bundle, 'library')
+    const source = read(join(project, 'main.rt'))
+    const report = build(source, bundle, 'library')
     await assert.rejects(certify(project, true), /ENOENT.*certificate.json/)
     const result = await certify(project, false)
     assert.equal(result.scope, 'credit')
@@ -46,7 +47,7 @@ test('Replay credit from source and reject independent changes', async (t) => {
     const settlement = (balance) => `
 from RattleWasmOutput.Deposit use commit
 from std.Path use ◌≡◌
-${depositTerm(bytes, read(join(bundle, 'program.rtm')))}
+${depositTerm(bytes, read(join(bundle, 'program.rtm')), source)}
 pub other-account : commit (λ _. 60) 7 100 8 ≡ ${balance}
 other-account = (result.2 (λ _. 100) (λ _. 60) 7 40 omega omega omega omega [ 7 ] 100 case2.1).3 8 (λ same. omega)
 `
@@ -58,7 +59,7 @@ other-account = (result.2 (λ _. 100) (λ _. 60) 7 40 omega omega omega omega [ 
     write(module, bytes)
     write(join(bundle, 'build.json'), JSON.stringify({ ...report, module: sha(bytes) }, null, 2) + '\n')
     await assert.rejects(certify(project, true), /Changed program.wasm/)
-    const term = depositTerm(bytes, read(join(bundle, 'program.rtm')))
+    const term = depositTerm(bytes, read(join(bundle, 'program.rtm')), source)
     assert.throws(() => verifyTerm(term), /TypeMismatch|type mismatch|expected/i)
     await assert.rejects(certify(project, false), /Changed program.wasm/)
     await assert.rejects(certify(project, true), /ENOENT.*certificate.json/)
@@ -90,21 +91,33 @@ test('Reject a different MIR balance even when the module is unchanged', () => {
         build(bytes, bundle, 'library')
         const mir = read(join(bundle, 'program.rtm'))
         const module = read(join(bundle, 'program.wasm'))
-        const term = depositTerm(module, mir)
+        const term = depositTerm(module, mir, bytes)
+        const stops = (account, balance) => `
+from RattleWasmOutput.Progress use begin, here, Stops
+${term}
+pub stops : Stops (λ _. 100) (begin (λ _. 100) 7 60 50) [ ${account} ] ${balance}
+unfolding policy dec_lt dec_le
+stops = ((translation.7 (λ _. 100) (λ _. 60) 7 50 omega omega omega omega).0 _ here).0
+`
+        verifyTerm(stops(7, 60))
+        assert.throws(() => verifyTerm(stops(8, 60)), /TypeMismatch.*stops/)
+        assert.throws(() => verifyTerm(stops(7, 110)), /TypeMismatch.*stops/)
+        const changedSource = Buffer.from(bytes.toString().replace('ceiling - balance', 'ceiling - amount'))
+        assert.throws(() => verifyTerm(depositTerm(module, mir, changedSource)), /TypeMismatch.*parsed/)
         const renamed = Buffer.from(module)
         const symbol = renamed.indexOf('app::limit')
         assert.ok(symbol > 0)
         renamed[symbol] ^= 1
         assert.ok(WebAssembly.validate(renamed))
-        assert.throws(() => verifyTerm(depositTerm(renamed, mir)), /TypeMismatch.*decoded/)
+        assert.throws(() => verifyTerm(depositTerm(renamed, mir, bytes)), /TypeMismatch.*decoded/)
         assert.equal(mir.readBigUInt64LE(109), 8658350487742529434n)
         mir[109] ^= 1
-        assert.throws(() => verifyTerm(depositTerm(module, mir)), /TypeMismatch.*packed/)
+        assert.throws(() => verifyTerm(depositTerm(module, mir, bytes)), /TypeMismatch.*packed/)
         const names = read(join(bundle, 'program.rtm'))
         const adapter = names.indexOf('app::limit::adapter')
         assert.ok(adapter > 0)
         names[adapter] ^= 1
-        assert.throws(() => verifyTerm(depositTerm(module, names)), /TypeMismatch.*packed/)
+        assert.throws(() => verifyTerm(depositTerm(module, names, bytes)), /TypeMismatch.*packed/)
         const changed = term.replace('Trace 7 60 50 100 60', 'Trace 7 60 50 100 110')
         assert.notEqual(changed, term)
         assert.throws(() => verifyTerm(changed), /case1/)

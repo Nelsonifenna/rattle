@@ -57,7 +57,7 @@ mir = record {
     body = call 4 (function limit-id []) [ copy 0 ] ⨾ rest;
 }
 
-abbrev word : ℕ → Value
+abbrev pub word : ℕ → Value
 word n = Value.int u64 (pos n)
 
 abbrev inputs : ℕ → ℕ → ℕ → List Value

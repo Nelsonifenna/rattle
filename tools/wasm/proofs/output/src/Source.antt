@@ -1,0 +1,243 @@
+-- Read the source bytes independently of the compiler and the JS driver.
+-- This grammar covers the two application checks. It has no comments,
+-- type inference, macro expansion or implicit conversions.
+from Prim.Native.Char use code
+from Prim.Native.String use String, [] as empty, ◌∷◌ as cons
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌
+from native.Bool use eqb, leb, ltb, ltb-eq-true_iff, ltb-eq-false_iff
+from native.Decide use dec_lt
+from std.Bool use Bool, cond, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Option use Option, some, none
+from std.Path use ◌≡◌, refl
+from RattleLanguage.Syntax use Rvalue
+from RattleWasmOutput.Entry use literal-rhs, sum-rhs
+from RattleWasmOutput.Packed use EntryRecords, CreditRecords
+from RattleWasmOutput.Trace use Agreement
+from RattleWasmOutput.Deposit use Bound, Agrees, Settlement, program, invoke, word as u64-value, settle
+from RattleWasmOutput.Progress use Terminates, terminates
+from RattleMachine.Machine use MayHaveTrace, MayEnd, halted, returned
+from RattleWasmOutput.Sections use Credit as DecodedCredit
+from wasm.Credit use policy
+from wasm.Deposit use Run, body, args, refines, Checked, theorem
+
+abbrev Bytes : Type 0
+Bytes = List ℕ
+
+infixl 15 ◌>>=◌
+abbrev ◌>>=◌ : {A B : Type 0} → Option A → (A → Option B) → Option B
+none >>= f = none
+some a >>= f = f a
+
+abbrev space : ℕ → Bool
+space b = eqb b 32 || (leb 9 b && leb b 13)
+
+abbrev trim : Bytes → Bytes
+trim [] = []
+trim (x ∷ xs) = cond (space x) (trim xs) (x ∷ xs)
+
+abbrev digit : ℕ → Bool
+digit b = leb 48 b && leb b 57
+
+abbrev letter : ℕ → Bool
+letter b = (leb 97 b && leb b 122) || (leb 65 b && leb b 90) || eqb b 95
+
+abbrev boundary : Bytes → Option Bytes
+boundary [] = some []
+boundary (x ∷ xs) = cond (letter x || digit x) none (some (trim (x ∷ xs)))
+
+abbrev prefix : String → Bytes → Option Bytes
+prefix empty bs = some bs
+prefix (cons _ _) [] = none
+prefix (cons c rest) (b ∷ bs) = cond (eqb (code c) b) (prefix rest bs) none
+
+abbrev word : String → Bytes → Option Bytes
+word key bs = prefix key bs >>= boundary
+
+abbrev token : String → Bytes → Option Bytes
+token key bs = prefix key bs >>= λ rest. some (trim rest)
+
+abbrev finish : {A : Type 0} → A → Bytes → Option A
+finish a [] = some a
+finish _ _ = none
+
+-- Stop as soon as the literal no longer fits. A single zero is valid.
+abbrev digits : ℕ → Bytes → Option (ℕ × Bytes)
+digits n [] = some (n, [])
+digits n (b ∷ bs) =
+    let next = n * 10 + (b - 48) in
+    cond (digit b) (cond (ltb next 256) (digits next bs) none)
+      (some (n, trim (b ∷ bs)))
+
+abbrev decimal : Bytes → Option (ℕ × Bytes)
+decimal [] = none
+decimal (b ∷ bs) = cond (digit b)
+    (cond (eqb b 48) (some (0, trim bs)) (digits (b - 48) bs)) none
+
+pub data Expr : Type 0 where
+    literal : ℕ → Expr
+    add : ℕ → ℕ → Expr
+
+abbrev close : Expr → Bytes → Option Expr
+close e bs = token "}" bs >>= finish e
+
+abbrev tail : ℕ → Bytes → Option Expr
+tail a bs = more (token "+" bs)
+  where
+    more : Option Bytes → Option Expr
+    more none = close (literal a) bs
+    more (some rest) = decimal rest >>= λ b. close (add a b.0) b.1
+
+abbrev parse : Bytes → Option Expr
+parse bs = word "fn" (trim bs) >>= word "main" >>= token "(" >>= token ")" >>=
+    token "->" >>= word "u8" >>= token "{" >>= decimal >>= λ a. tail a.0 a.1
+
+abbrev evaluate : Expr → Option (Rvalue × ℕ)
+evaluate (literal a) = some (literal-rhs a, a)
+evaluate (add a b) = cond (ltb (a + b) 256) (some (sum-rhs a b, a + b)) none
+
+abbrev pub Entry : Bytes → Rvalue → ℕ → Type 0
+Entry bs rhs n = (parse bs >>= evaluate) ≡ some (rhs, n)
+
+abbrev pub Translation : Bytes → Bytes → Bytes → Rvalue → ℕ → ℕ → Bytes → List Bytes → Bytes → Type 0
+Translation source mir wasm rhs n budget imm runtime names =
+    Entry source rhs n × EntryRecords rhs mir × Agreement rhs n budget imm wasm runtime names
+
+-- The credit grammar fixes the declarations and reads the operands of
+-- both guards and both returns. A different operand gives a different rule.
+pub data Var : Type 0 where
+    account balance amount ceiling : Var
+
+pub record Rule : Type 0 where
+    pub query : Var
+    pub left : Var
+    pub right : Var
+    pub request : Var
+    pub total : Var
+    pub used : Var
+    pub refused : Var
+    pub base : Var
+    pub delta : Var
+
+abbrev variable : Bytes → Option (Var × Bytes)
+variable bs = choose (word "account" bs) (word "balance" bs) (word "amount" bs) (word "ceiling" bs)
+  where
+    choose : Option Bytes → Option Bytes → Option Bytes → Option Bytes → Option (Var × Bytes)
+    choose (some xs) _ _ _ = some (account, xs)
+    choose _ (some xs) _ _ = some (balance, xs)
+    choose _ _ (some xs) _ = some (amount, xs)
+    choose _ _ _ (some xs) = some (ceiling, xs)
+    choose _ _ _ _ = none
+
+abbrev parameter : String → Bytes → Option Bytes
+parameter key bs = word key bs >>= token ":" >>= word "u64"
+
+abbrev declarations : Bytes → Option Bytes
+declarations bs =
+    word "unsafe" (trim bs) >>= word "extern" >>= token "\"C\"" >>= token "{" >>=
+    word "safe" >>= word "fn" >>= word "limit" >>= token "(" >>= parameter "account" >>=
+    token ")" >>= token "->" >>= word "u64" >>= token ";" >>= token "}" >>=
+    word "pub" >>= word "extern" >>= token "\"C\"" >>= word "fn" >>= word "credit" >>= token "(" >>=
+    parameter "account" >>= token "," >>= parameter "balance" >>= token "," >>= parameter "amount" >>=
+    token ")" >>= token "->" >>= word "u64" >>= token "{"
+
+abbrev parse-credit : Bytes → Option Rule
+parse-credit bs =
+    declarations bs >>= word "let" >>= word "ceiling" >>= token "=" >>= word "limit" >>=
+    token "(" >>= variable >>= λ a.
+    token ")" a.1 >>= token ";" >>= word "if" >>= variable >>= λ b.
+    token ">" b.1 >>= variable >>= λ c.
+    token "||" c.1 >>= variable >>= λ x.
+    token ">" x.1 >>= variable >>= λ l.
+    token "-" l.1 >>= variable >>= λ u.
+    token "{" u.1 >>= word "return" >>= variable >>= λ r.
+    token ";" r.1 >>= token "}" >>= variable >>= λ y.
+    token "+" y.1 >>= variable >>= λ z.
+    token "}" z.1 >>= word "fn" >>= word "main" >>= token "(" >>= token ")" >>=
+    token "{" >>= token "}" >>= finish (record {
+      query = a.0; left = b.0; right = c.0; request = x.0; total = l.0;
+      used = u.0; refused = r.0; base = y.0; delta = z.0;
+    })
+
+abbrev rule : Rule
+rule = record {
+    query = account; left = balance; right = ceiling; request = amount; total = ceiling;
+    used = balance; refused = balance; base = balance; delta = amount;
+}
+
+abbrev pub Credit : Bytes → Type 0
+Credit bs = parse-credit bs ≡ some rule
+
+abbrev read : ℕ → ℕ → ℕ → ℕ → Var → ℕ
+read a b x l account = a
+read a b x l balance = b
+read a b x l amount = x
+read a b x l ceiling = l
+
+abbrev argument : ℕ → ℕ → ℕ → Var → Option ℕ
+argument a b x ceiling = none
+argument a b x v = some (read a b x 0 v)
+
+-- An invalid subtraction or addition gives no result. The first true
+-- guard returns immediately, before the next operation can fault.
+abbrev execute : (ℕ → ℕ) → ℕ → ℕ → ℕ → Rule → Option (List ℕ × ℕ)
+execute limit a b x r =
+    argument a b x r.query >>= λ id.
+    let get = read a b x (limit id) in
+    let refuse = some ([ id ], get r.refused) in
+    let sum = get r.base + get r.delta in
+    cond (ltb (get r.right) (get r.left)) refuse
+      (cond (ltb (get r.total) (get r.used)) none
+        (cond (ltb (get r.total - get r.used) (get r.request)) refuse
+          (cond (ltb sum 18446744073709551616) (some ([ id ], sum)) none)))
+
+mod _ (limit : ℕ → ℕ) (a b x : ℕ) (hl : Bound (limit a)) where
+  guard-result : Dec (limit a < b) → Dec (limit a - b < x) → (d : Dec (limit a < b + x))
+      → execute limit a b x rule ≡ some ([ a ], policy b x (limit a) d)
+  unfolding policy
+  guard-result (yes h) _ (yes _) = simp ((ltb-eq-true_iff (limit a) b).1 h)
+  guard-result (yes h) _ (no fit) = absurd omega
+  guard-result (no h) (yes full) (yes _) =
+      simp ((ltb-eq-false_iff (limit a) b).1 omega, (ltb-eq-true_iff (limit a - b) x).1 full)
+  guard-result (no h) (yes full) (no fit) = absurd omega
+  guard-result (no h) (no room) (yes high) = absurd omega
+  guard-result (no h) (no room) (no fit) =
+      simp ((ltb-eq-false_iff (limit a) b).1 omega, (ltb-eq-false_iff (limit a - b) x).1 omega,
+            (ltb-eq-true_iff (b + x) 18446744073709551616).1 omega)
+
+abbrev pub Correspondence : Bytes → Type 0
+Correspondence source =
+    (limit : ℕ → ℕ) (a b x : ℕ) → Bound a → Bound b → Bound x → Bound (limit a)
+    → (calls : List ℕ) (value : ℕ) → Run limit body [] (args limit a b x) [] calls value
+    → (parse-credit source >>= execute limit a b x) ≡ some (calls, value)
+
+pub corresponds : (source : Bytes) → Credit source → Correspondence source
+corresponds source parsed limit a b x ha hb hx hl calls value run =
+    let same = refines limit (λ _. b) a x hl calls value run in
+    rw parsed (rw same.0 (rw same.1 (guard-result limit a b x hl
+        (dec_lt (limit a) b) (dec_lt (limit a - b) x) (dec_lt (limit a) (b + x)))))
+
+-- Every prefix can finish, with at most the single limit query. The MIR
+-- program has no platform events. The host query is tracked separately.
+abbrev pub Progress : Bytes → Type 0
+Progress source =
+    (limit balances : ℕ → ℕ) (a x : ℕ) → Bound a → Bound (balances a) → Bound x → Bound (limit a)
+    → (let v = policy (balances a) x (limit a) (dec_lt (limit a) (balances a + x)) in
+      Terminates limit a (balances a) x v
+      × ((parse-credit source >>= execute limit a (balances a) x) ≡ some ([ a ], v))
+      × MayHaveTrace (program limit) (invoke a (balances a) x) []
+      × MayEnd (program limit) (invoke a (balances a) x) (returned (u64-value v)) [])
+
+pub progress : (source : Bytes) → Credit source → Progress source
+progress source parsed limit balances a x ha hb hx hl =
+    let v = policy (balances a) x (limit a) (dec_lt (limit a) (balances a + x)) in
+    let run = theorem limit a (balances a) x hl in
+    let result = (settle limit balances a x ha hb hx hl [ a ] v run).1 in
+    (terminates limit a (balances a) x hl,
+     corresponds source parsed limit a (balances a) x ha hb hx hl [ a ] v run,
+     (result.0, halted (returned (u64-value v)) [], result.1, result.2, refl), result)
+
+abbrev pub Deposit : Bytes → Bytes → Bytes → List Bytes → Bytes → Type 0
+Deposit source mir wasm runtime names =
+    Credit source × CreditRecords mir × Checked wasm runtime names × DecodedCredit wasm
+    × Agrees × Settlement × Correspondence source × Progress source

@@ -72,6 +72,9 @@ count (g ∷ rest) = g.0 + count rest
 abbrev initial : List (ℕ × ℕ) → List ℕ
 initial gs = replicate (count gs) 0
 
+abbrev pub adapter-locals : List ℕ
+adapter-locals = initial adapter
+
 abbrev pub wrapper : List ℕ
 wrapper = length adapter ∷ (groups adapter ++ (encode forward ++ [ 11 ]))
 

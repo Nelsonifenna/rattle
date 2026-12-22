@@ -61,6 +61,16 @@ For progress, show that continuously runnable workers take turns and that atomic
 
 The rules accept Core instruction paths. Each profile still needs a concrete state relation, an initial match, a proof for every transition and a mapping from its scheduler and host guarantees to the fairness conditions. Keep these premises visible in the review
 
+## Source and progress checks
+
+Read the exact bytes of `main.rt`, `program.rtm` and `program.wasm` into one [AnTT statement](../tools/wasm/proofs/output/src/Source.antt). For a decimal `u8` literal or a strict sum of two literals, check the operands as well as the result. Replacing `20 + 22` with `21 + 21` must break the proof for the original MIR
+
+For credit, read the declarations, query, guards and returns. Evaluate the guards from left to right. When the balance exceeds the limit, return it before subtracting. When the amount exceeds the remaining room, return the balance before adding. For all unsigned 64-bit inputs, relate the parsed rule to the same query and balance in the MIR and WASM models
+
+The [instruction proof](../tools/wasm/proofs/output/src/Progress.antt) must cover every prefix, including the call into the limit wrapper and the return to credit. The call history is empty or contains the requested account once. Each reachable state can finish. A state with no successor must be the specified return. Rule out infinite instruction paths under the synchronous host contract
+
+These checks use a restricted source grammar and the two decoded credit bodies. They leave the full compiler front end, other instruction sequences, asynchronous hosts and worker scheduling open
+
 ## Runtime contracts and evidence
 
 Use the Rattle MIR semantics for the Linux x86-64 target and the WASM instructions of the emitted module. Compare the ordered output bytes, host calls and effects on shared or foreign-visible memory. Observe a return value, an abort, a trap or divergence. Keep timeout, worker exhaustion and output exhaustion separate from guest failures
