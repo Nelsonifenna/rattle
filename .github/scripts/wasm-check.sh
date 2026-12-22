@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+# Run the same archive checks on pull requests and release candidates
+set -euo pipefail
+root=$PWD
+work=$(realpath "$1")
+mkdir -p "$work/external project"
+GOBIN="$work" go install github.com/tetratelabs/wazero/cmd/wazero@v1.9.0
+cp tools/wasm/tests/counter/main.rt "$work/external project/"
+(
+    cd "$work/external project"
+    unset RATTLE_WASM_STAGE
+    "$work/prefix/wasm/bin/rattle-wasm" build
+    "$work/prefix/wasm/bin/rattle-wasm" run > actual
+    cmp actual "$root/tools/wasm/tests/counter/expected.txt"
+    "$work/prefix/wasm/bin/rattle-wasm" build --wasi
+    "$work/wazero" run .rattle-wasm/program.wasi.wasm > actual
+    cmp actual "$root/tools/wasm/tests/counter/expected.txt"
+    cp "$root"/tools/wasm/tests/wasi/{main.rt,wasi.json} .
+    "$work/prefix/wasm/bin/rattle-wasm" build --wasi
+    "$work/wazero" run .rattle-wasm/program.wasi.wasm foo bar > actual
+    printf 'args 3\nenvironment 0\npreopen false\n' | cmp - actual
+    mkdir input
+    printf hello > input/note.txt
+    "$work/wazero" run -mount="$PWD/input:/input:ro" -env=TEST=yes .rattle-wasm/program.wasi.wasm foo bar > actual
+    printf 'args 3\nenvironment 1\npreopen true\nread 5 bytes\n' | cmp - actual
+    cp "$root"/tools/wasm/tests/ffi/{main.rt,ffi.json,ffi.mjs} .
+    "$work/prefix/wasm/bin/rattle-wasm" build --ffi
+    "$work/prefix/wasm/bin/rattle-wasm" run --ffi > actual
+    printf '42 7\n' | cmp - actual
+    printf 'fn main() -> u8 { 20 + 22 }\n' > main.rt
+    "$work/prefix/wasm/bin/rattle-wasm" build
+)
+bash tools/wasm/tests/hosts.sh "$work/prefix/wasm/bin/rattle-wasm"
+export RATTLE_WASM_STAGE="$work/prefix/wasm/stage"
+node --test tools/wasm/tests/{counter/test,profile.test,threads.test,ffi.test,wasi.test,fma.test,library.test}.mjs
+(
+    cd tools/wasm
+    npm ci --ignore-scripts --no-audit --no-fund
+    node_modules/.bin/playwright-core install --with-deps chromium firefox
+    node tests/browser.mjs
+)
+(cd antt && cargo build --locked -p antt)
+for project in . shared model core output; do
+    (cd "tools/wasm/proofs/$project" && "$root/antt/target/debug/antt" check --no-cache src)
+done
+node tools/wasm/proofs/check.mjs
+node tools/wasm/proofs/check-entry.mjs "$work/external project"
+node --test tools/wasm/tests/entry.test.mjs
+(cd "$work" && node "$root/tools/wasm/tests/acceptance.mjs")
+(cd "$work" && node --test "$root/tools/wasm/tests/results.test.mjs")

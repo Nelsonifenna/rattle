@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added `rattle-wasm build --library` and [one deposit rule](tools/wasm/examples/credit/) shared by JavaScript, Go, Rust, Swift and C++
+- Ran the recursive generic and fused arithmetic examples against the interpreter without fallback traps
 - Added an experimental [WebAssembly adapter](tools/wasm/) for trusted Rattle programs in Node.js 24 and browsers, with optional workers, WASI Preview 1 output and JS bindings
 - Reused browser and Node.js workers, added [explicit WASI imports](tools/wasm/tests/wasi/) and checked [one constant export](tools/wasm/proofs/check.mjs) with two AnTT models
 - Checked the [emitted entry functions](tools/wasm/proofs/output/src/Entry.antt) against MIR for `u8` literals and sums that fit in `u8`

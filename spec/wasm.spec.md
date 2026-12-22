@@ -11,6 +11,7 @@ Release status on 22 December 2026 – BLOCKED until the installed candidate mee
 | Command | Result |
 |---|---|
 | `rattle-wasm build` | Read a local project and emit a module, its matched JS host and a build report |
+| `rattle-wasm build --library` | Export the functions named in `ffi.json` for direct calls from a host application |
 | `rattle-wasm run` | Check the bundle and its limits before instantiation, run the program and record stdout and the reason it stopped |
 
 Keep the adapter under `tools/wasm/` outside the [verified Linux compiler](../rattle/docs/THREAT_MODEL.md) dependency graph
@@ -47,9 +48,21 @@ The [41 baseline cases](../tools/wasm/tests/results.mjs) cover the default profi
 
 A passing comparison, a proof of one lowering rule or a proof of the guest program alone leaves the release blocked
 
+## One module for five hosts
+
+Build [credit](../tools/wasm/examples/credit/) once, check its digest before each run and call it from JavaScript, Go, Rust, Swift and C++ on Linux x86-64
+
+Keep account limits and balances in the host, apply the deposit rule inside the module and check the balances `60, 60, 100, 0` in every host
+
+Check both directions of the ABI, reject a changed import or export signature and reject undeclared imports
+
+The [AnTT model](../tools/wasm/proofs/src/Credit.antt) relates the unsigned guard to a comparison of the unbounded sum with the limit
+
+Connecting that model to the emitted function, its callback and the host state remains open
+
 ## Evidence from the fork imports
 
-The [worker pool](../tools/wasm/host.mjs) runs on Node.js and in both browsers, the [WASI example](../tools/wasm/tests/wasi/) checks permitted and denied file access, arguments, environment counts, clocks and random bytes
+The [worker pool](../tools/wasm/host.mjs) runs on Node.js and in both browsers, the [WASI example](../tools/wasm/tests/wasi/) checks permitted and denied file access, arguments, environment counts, clock resolution, time, random bytes, file metadata, seek and position
 
 The [two AnTT models](../tools/wasm/README.md#check-the-proofs) share one constant export fixture assembled with WABT
 

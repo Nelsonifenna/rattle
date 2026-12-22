@@ -1,0 +1,45 @@
+name: WASM verification
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  attestations: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24
+      - run: .github/scripts/runner.sh
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y wabt
+          swiftc --version
+          go version
+          rustc --version
+      - name: Install the signed reference compiler
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash docs/install --tag 1.0.0-alpha.2 --prefix "$RUNNER_TEMP/reference"
+      - name: Check the archive in five hosts and both browsers
+        run: |
+          work="$RUNNER_TEMP/wasm"
+          mkdir -p "$work/prefix/wasm"
+          bash tools/wasm/prepare.sh "$RUNNER_TEMP/reference/share/rattle/1.0.0-alpha.2/source" "$work/stage"
+          bash tools/wasm/package.sh "$work/stage" "$work"
+          tar -xzf "$work/rattle-wasm-linux-x86_64.tar.gz" -C "$work/prefix/wasm"
+          bash .github/scripts/wasm-check.sh "$work"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: wasm-verification
+          path: ${{ runner.temp }}/wasm/wasm-summary.json

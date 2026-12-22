@@ -25,6 +25,28 @@ Change `self.last = q;` to `self.last = q + 1;` and repeat both commands
 
 The interpreter, native executable and Node.js all exit successfully with the wrong first write, the [independent trace](tests/counter/expected.txt) expects `last=1` where each runner reports `last=2`
 
+## Share a rule across applications
+
+Build the [credit example](examples/credit/) once and call the same `credit` export from Go, Rust, Swift, C++ or JavaScript
+
+```bash
+cd tools/wasm/examples/credit
+rattle-wasm build --library
+module="$PWD/.rattle-wasm/program.wasm"
+(cd go && go run . "$module")
+```
+
+The host supplies the account limit and stores the balance between calls
+
+Rattle checks whether the deposit fits and returns the new balance or the previous balance on refusal
+
+| Account | Limit | Deposit | Balance |
+|---|---:|---:|---:|
+| 7 | 100 | 60 | 60 |
+| 7 | 100 | 50 | 60 |
+| 7 | 100 | 40 | 100 |
+| 8 | 0 | 1 | 0 |
+
 ## Run the same program in a browser
 
 Serve the generated `.rattle-wasm` directory on localhost or HTTPS and open `index.html`
@@ -163,14 +185,18 @@ cd "$work/project"
 "$work/installed/bin/rattle-wasm" build
 "$work/installed/bin/rattle-wasm" run
 export RATTLE_WASM_STAGE="$work/installed/stage"
-node --test "$root"/tools/wasm/tests/{counter/test,profile.test,threads.test,ffi.test,wasi.test}.mjs
+node --test "$root"/tools/wasm/tests/{counter/test,profile.test,threads.test,ffi.test,wasi.test,fma.test,library.test}.mjs
 node "$root/tools/wasm/tests/acceptance.mjs"
 node --test "$root/tools/wasm/tests/results.test.mjs"
 ```
 
 The [suite](tests/acceptance.mjs) checks the 26 reference outputs and declared stops, 13 diagnostics against [pilot observations](../../spec/wasm/pilot.tsv) and both Counter traces
 
-In the default profile a passing diagnostic can mean an expected refusal, `floats` requests fused operations, `threads` requests threading and `generics` emits 1,925 fallback traps
+The default profile runs `floats` with a single rounding step and `generics` with no fallback traps
+
+The generator specializes direct generic calls with a known final `u8` argument and stops at a known return branch for an immutable counter
+
+The default profile rejects `threads`, the [worker test](tests/threads.test.mjs) runs it with `--threads`
 
 ## Check the proofs
 
