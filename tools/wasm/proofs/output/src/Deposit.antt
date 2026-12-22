@@ -1,0 +1,61 @@
+-- The function printed in credit.mir.txt, interpreted with the Linux MIR semantics
+from Prim.Native.Nat use ℕ
+from RattleDenotation.Denotation use
+    and_then, finish_with, or_fault, returned_value, run_body, run_function
+from RattleDenotation.Operations use Call, Op, call as query
+from RattleIntegers.Integer use pos
+from RattleLanguage.Syntax use
+    Body, Function, Statement, add, assign, binary, block, bool, call, copy, exit, function, gt,
+    int, local_types, non_null, operand, raw_pointer, return, skip, strict, sub, u32, u64, unit, usize, ◌⨾◌
+from RattleLanguage.Types use scalar
+from RattleLanguage.Value use Value
+from RattleTrees.Node use op, ◌⊕◌
+from RattleTrees.Tree use Tree, node, pure, ◌>>=◌
+from RattleWasmOutput.Entry use source
+from native.List use get_elem?
+from std.List use List, [], ◌∷◌
+from std.Logic use inr
+from std.Path use ◌≡◌
+
+abbrev guard : Body
+guard = assign 5 (binary gt (int u64) (copy 1) (copy 4)) ⨾
+    Statement.cond (copy 5) skip (exit 0 ⨾ skip) ⨾ exit 1 ⨾ skip
+
+abbrev room : Body
+room = block guard ⨾
+    assign 7 (binary (sub strict) (int u64) (copy 4) (copy 1)) ⨾
+    assign 6 (binary gt (int u64) (copy 2) (copy 7)) ⨾
+    Statement.cond (copy 6) skip (exit 1 ⨾ skip) ⨾ skip
+
+abbrev rest : Body
+rest = block (block (block room ⨾ assign 8 (operand (copy 1)) ⨾ return (copy 8) ⨾ skip) ⨾ skip) ⨾
+    assign 3 (binary (add strict) (int u64) (copy 1) (copy 2)) ⨾ return (copy 3) ⨾ skip
+
+abbrev pub mir : Function
+mir = record {
+    generics = record { parameter_count = 0; terms = [] };
+    parameters = [ int u64, int u64, int u64 ];
+    result = int u64;
+    variables = [ int u64, int u64, bool, bool, int u64, int u64, non_null, non_null,
+        usize, int u32, unit, raw_pointer, non_null, non_null ];
+    body = call 4 (function 14062715444332499589 []) [ copy 0 ] ⨾ rest;
+}
+
+abbrev word : ℕ → Value
+word n = Value.int u64 (pos n)
+
+abbrev inputs : ℕ → ℕ → ℕ → List Value
+inputs a b x = [ word a, word b, word x ]
+
+abbrev answer : ℕ → ℕ → ℕ → Value → Tree (Op ⊕ Call) Value
+answer a b x l =
+    (finish_with source (local_types mir) (get_elem? (inputs a b x)) 4 l
+      >>= and_then (run_body source (local_types mir) rest))
+    >>= λ flow. or_fault (returned_value source (int u64) flow)
+
+abbrev pub Trace : ℕ → ℕ → ℕ → ℕ → ℕ → Type 0
+Trace a b x l n =
+    (run_function source mir (inputs a b x) ≡
+        node (op (inr (query (record { id = 14062715444332499589; generic_args = [] })
+            [ word a ] (scalar (int u64)))) (answer a b x)))
+    × (answer a b x (word l) ≡ pure (word n))

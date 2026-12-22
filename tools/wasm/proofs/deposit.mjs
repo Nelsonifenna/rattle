@@ -7,6 +7,55 @@ function list(bytes) {
     return '(' + parts.join(' ++ ') + ')'
 }
 
+const max = (1n << 64n) - 1n
+const scenarios = [
+    [7n, 0n, 60n, 100n, 60n],
+    [7n, 60n, 50n, 100n, 60n],
+    [7n, 60n, 40n, 100n, 100n],
+    [8n, 0n, 1n, 0n, 0n],
+    [7n, 101n, 0n, 100n, 101n],
+    [max, max - 1n, 1n, max, max],
+    [max, max, 1n, max, max]
+]
+
+// The engine exposes i64 as signed BigInt. The guest treats each bit pattern as u64.
+export function checkCalls(bytes) {
+    const unexpected = () => {
+        throw Error('Unexpected runtime call from credit')
+    }
+    const module = new WebAssembly.Module(bytes)
+    for (const [account, balance, amount, limit, expected] of scenarios) {
+        const calls = []
+        const { exports } = new WebAssembly.Instance(module, {
+            rattle: { abort: unexpected, trap: unexpected, remainder: unexpected },
+            ffi: {
+                'app::limit': (a) => {
+                    calls.push(BigInt.asUintN(64, a))
+                    return limit
+                }
+            }
+        })
+        const result = exports.credit(account, balance, amount)
+        assert.deepEqual(calls, [account], 'Unexpected account query')
+        assert.equal(BigInt.asUintN(64, result), expected, 'Unexpected credit result')
+    }
+    return scenarios.length
+}
+
+function traces() {
+    return scenarios
+        .map(
+            ([a, b, x, l, n], i) => `
+pub case${i} : Trace ${a} ${b} ${x} ${l} ${n}
+    × Run (λ _. ${l}) body [] (args (λ _. ${l}) ${a} ${b} ${x}) [] [ ${a} ] ${n}
+unfolding policy dec_lt dec_le
+case${i} = ((simp (pure-bind, trigger-bind, node-bind), simp pure-bind),
+    theorem (λ _. ${l}) ${a} ${b} ${x} omega)
+`
+        )
+        .join('')
+}
+
 export function depositTerm(bytes) {
     assert.equal(bytes.length, 1455, 'Unsupported credit module layout')
     new WebAssembly.Module(bytes)
@@ -19,7 +68,10 @@ export function depositTerm(bytes) {
         cursor += size
     }
     assert.equal(cursor, 1102, 'Unexpected credit function offset')
-    return `from wasm.Deposit use Checked, theorem, refines
+    return `from wasm.Deposit use Checked, theorem, refines, Run, body, args
+from wasm.Credit use policy
+from RattleWasmOutput.Deposit use Trace
+from RattleTrees.Proofs.Tree use pure-bind, node-bind, trigger-bind
 from std.List use [], ◌∷◌, ◌++◌
 from std.Path use refl
 from native.Decide use dec_lt, dec_le
@@ -30,5 +82,6 @@ pub result : Checked
     ${list(bytes.subarray(1221))}
 unfolding dec_lt dec_le
 result = (refl, refl, refl, theorem, refines)
+${traces()}
 `
 }

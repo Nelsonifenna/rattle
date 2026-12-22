@@ -31,6 +31,7 @@ test('Replay credit from source and reject independent changes', async (t) => {
     const certificate = join(bundle, 'certificate.json')
     const original = read(certificate)
     const changed = JSON.parse(original)
+    assert.equal(changed.calls, 7)
     changed.contract.assumptions = []
     write(certificate, JSON.stringify(changed, null, 2) + '\n')
     await assert.rejects(certify(project, true), /Certificate differs/)
@@ -68,4 +69,21 @@ test('Reject holes and unsupported source programs', async (t) => {
     build(source, bundle)
     await assert.rejects(certify(project, false), /Expected a u8 literal/)
     await assert.rejects(certify(project, true), /ENOENT.*certificate.json/)
+})
+
+test('Reject a different MIR balance even when the module is unchanged', () => {
+    const bytes = read(new URL('../examples/credit/main.rt', import.meta.url))
+    const project = mkdtempSync(join(tmpdir(), 'mir test '))
+    try {
+        copyFileSync(new URL('../examples/credit/ffi.json', import.meta.url), join(project, 'ffi.json'))
+        const bundle = join(project, '.rattle-wasm')
+        mkdirSync(bundle)
+        build(bytes, bundle, 'library')
+        const term = depositTerm(read(join(bundle, 'program.wasm')))
+        const changed = term.replace('Trace 7 60 50 100 60', 'Trace 7 60 50 100 110')
+        assert.notEqual(changed, term)
+        assert.throws(() => verifyTerm(changed, true), /case1/)
+    } finally {
+        rmSync(project, { recursive: true, force: true })
+    }
 })

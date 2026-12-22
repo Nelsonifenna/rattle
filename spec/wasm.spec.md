@@ -78,6 +78,8 @@ The [AnTT model](../tools/wasm/proofs/src/Credit.antt) relates the unsigned guar
 
 The [credit theorem](../tools/wasm/proofs/src/Deposit.antt) checks a fixed module layout, encodes the two reachable bodies and proves existence and uniqueness of the account query and returned balance in a restricted instruction model
 
+The [MIR trace check](../tools/wasm/proofs/output/src/Deposit.antt) uses Rattle’s `run_function` on the reconstructed function. For each of the four deposits, an over-limit balance and two cases at the unsigned 64-bit boundary, AnTT checks the account query and the continuation after the reply. The [verifier](../tools/wasm/proofs/deposit.mjs) compares the same seven results and queries with a live instance
+
 The verifier pins the source, ABI and MIR listing. The front end, correspondence between the MIR and the instruction model, host balance update and engine remain trusted. The general trace and progress theorems remain open
 
 ## Evidence from the fork imports

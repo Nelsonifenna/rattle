@@ -1,6 +1,6 @@
 -- Straight-line integer instructions, structured branches and a single synchronous host call
 from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌, ◌-◌, ◌<◌
-from native.List use get_elem?, set, drop, length
+from native.List use get_elem?, set, drop, length, replicate
 from native.Decide use dec_lt
 from std.List use List, [], ◌∷◌, ◌++◌
 from std.Option use some, some-injective
@@ -54,11 +54,29 @@ abbrev pub body : Code
 body = block 126 (get 0 (call 17 (put 6
     (block 64 (block 64 (block 64 (block 64 first second) refuse) end) accept)))) end
 
+-- Derive the local vector and its initial values from the same declaration groups.
+abbrev frame : List (ℕ × ℕ)
+frame = [ (2, 127), (2, 126), (2, 127), (5, 126), (1, 127), (3, 126) ]
+
+abbrev adapter : List (ℕ × ℕ)
+adapter = [ (2, 127), (1, 126) ]
+
+abbrev groups : List (ℕ × ℕ) → List ℕ
+groups [] = []
+groups (g ∷ rest) = g.0 ∷ g.1 ∷ groups rest
+
+abbrev count : List (ℕ × ℕ) → ℕ
+count [] = 0
+count (g ∷ rest) = g.0 + count rest
+
+abbrev initial : List (ℕ × ℕ) → List ℕ
+initial gs = replicate (count gs) 0
+
 abbrev pub wrapper : List ℕ
-wrapper = [ 2, 2, 127, 1, 126 ] ++ (encode forward ++ [ 11 ])
+wrapper = length adapter ∷ (groups adapter ++ (encode forward ++ [ 11 ]))
 
 abbrev pub exported : List ℕ
-exported = [ 6, 2, 127, 2, 126, 2, 127, 5, 126, 1, 127, 3, 126 ] ++ (encode body ++ [ 11 ])
+exported = length frame ∷ (groups frame ++ (encode body ++ [ 11 ]))
 
 -- Labels hold continuations. All blocks here start at stack height zero.
 -- Run records each queried account in order. The callback has no store effects.
@@ -91,7 +109,7 @@ mod _ (limit : ℕ → ℕ) where
     ask : {a : ℕ} {k : Code} {ks : List Code} {ls t : List ℕ} {n : ℕ}
         → Run k ks ls [ limit a ] t n → Run (call 3 k) ks ls [ a ] (a ∷ t) n
     invoke : {a v : ℕ} {k : Code} {ks : List Code} {ls t : List ℕ} {n : ℕ}
-        → Run forward [] [ a, 0, 0, 0 ] [] [ a ] v
+        → Run forward [] (a ∷ initial adapter) [] [ a ] v
         → Run k ks ls [ v ] t n → Run (call 17 k) ks ls [ a ] (a ∷ t) n
 
   -- Two completed executions from the same configuration agree on the trace and value.
@@ -114,16 +132,17 @@ mod _ (limit : ℕ → ℕ) where
   unique (ask {a} p) (ask q) = (ap (λ t. a ∷ t) (unique p q).0, (unique p q).1)
   unique (invoke {a} f p) (invoke g q) = (ap (λ t. a ∷ t) (unique p (rw (sym (unique f g).1) at q)).0, (unique p (rw (sym (unique f g).1) at q)).1)
 
-  via-host : {a : ℕ} → Run forward [] [ a, 0, 0, 0 ] [] [ a ] (limit a)
+  via-host : {a : ℕ} → Run forward [] (a ∷ initial adapter) [] [ a ] (limit a)
+  unfolding replicate
   via-host = enter (read refl (ask (write (read refl (jump refl (finish))))))
 
   abbrev pub args : ℕ → ℕ → ℕ → List ℕ
-  args a b x = [ a, b, x, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 ]
+  args a b x = a ∷ b ∷ x ∷ initial frame
 
   execute : (a b x : ℕ)
       → (over : Dec (limit a < b)) → (full : Dec (limit a - b < x))
       → Run body [] (args a b x) [] [ a ] (credit b x (limit a) over full)
-  unfolding credit
+  unfolding credit replicate
   execute a b x (yes h) _ =
       enter (read refl (invoke via-host (write (enter (enter (enter (enter (read refl (read refl
       (above h (write (read refl (yes-arm (resume (jump refl (read refl (write (read refl (jump refl

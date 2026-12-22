@@ -6,7 +6,7 @@ from std.Path use refl, ◌≡◌
 
 mod _ (balance amount limit : ℕ) where
   -- The specification compares the unbounded sum with the account limit
-  pub policy : Dec (limit < balance + amount) → ℕ
+  unfoldable pub policy : Dec (limit < balance + amount) → ℕ
   policy (yes _) = balance
   policy (no _) = balance + amount
 

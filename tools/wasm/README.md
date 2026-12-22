@@ -55,6 +55,8 @@ The certificate records the module, MIR, compiler, generator, library inputs, pr
 
 The [credit theorem](proofs/src/Deposit.antt) covers one limit query and the returned balance for every unsigned input in its instruction model. The host still has to store that balance. The general translation verdict stays `unchecked`
 
+AnTT also checks [seven MIR traces](proofs/output/src/Deposit.antt) against the instruction model. The verifier runs the same inputs in the engine, including a deposit that reaches the largest `u64` and one that would overflow it
+
 ## Run the same program in a browser
 
 Serve the generated `.rattle-wasm` directory on localhost or HTTPS and open `index.html`

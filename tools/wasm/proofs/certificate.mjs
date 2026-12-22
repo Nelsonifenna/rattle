@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { build, compile, sha } from '../driver.mjs'
 import { checkEntry, checker, root, verifyTerm } from './entry.mjs'
-import { depositTerm } from './deposit.mjs'
+import { depositTerm, checkCalls } from './deposit.mjs'
 
 function inputs() {
     const files = {}
@@ -52,7 +52,7 @@ export async function certify(project, verify) {
             assert.equal(sha(replay.bytes), rebuilt.module)
             const term = depositTerm(replay.bytes)
             verifyTerm(term, true)
-            evidence = { listing: sha(listing), obligation: sha(term) }
+            evidence = { calls: checkCalls(replay.bytes), listing: sha(listing), obligation: sha(term) }
         } else {
             assert.ok(
                 read(join(out, 'index.html')).equals(read(join(bundle, 'index.html'))),
