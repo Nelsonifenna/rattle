@@ -9,7 +9,7 @@ Build trusted projects with a verified compiler and a matching source tree. Run 
 | [MIR generator](vendor/src/) and worker pool | [prepare.sh](prepare.sh) checks the compiler and tree. The generator link uses `--unproved`. [inspect.mjs](inspect.mjs) checks the module interface and memory limits | Compare with the interpreter, reject fallback traps and run the [swizzle regression](tests/profile.test.mjs) |
 | [Integer decoder](proofs/model/) | The local change exposes `then-check` for the cross-model fixture | Check the selected projects with AnTT without cache |
 | [Core rules](proofs/core/) and [output refinement](proofs/output/) | The original target has 32-bit addresses. The application generator narrows checked 64-bit addresses | Keep the constant fixture, address guard and application checks separate |
-| [Preview 1 declarations](wasi.mjs) | Each signature describes the wasm32 boundary. The runtime controls access to files and environment variables | Run [the same bytes](tests/wasi.test.mjs) with two hosts and with the preopen removed |
+| [Preview 1 declarations](wasi.mjs) | Each signature describes the wasm32 boundary. The runtime controls access to files and environment variables | Compare all 46 signatures with wazero. Run [the same bytes](tests/wasi.test.mjs) with two hosts and with the preopen removed |
 
 The [import history](README.md#upstream-and-local-changes) preserves the donor commits. Compare the generator at import and the local edits separately
 

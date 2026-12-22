@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { WASI } from 'node:wasi'
-import { toWasi } from '../wasi.mjs'
+import { toWasi, wasiBindings } from '../wasi.mjs'
 
 const dir = mkdtempSync(join(tmpdir(), 'rattle-wasi-test-'))
 test.after(() => rmSync(dir, { recursive: true, force: true }))
@@ -18,6 +18,13 @@ const runtime = execFileSync('go', ['list', '-m', 'github.com/tetratelabs/wazero
     cwd: goDir,
     encoding: 'utf8'
 }).trim()
+
+test('Match all 46 imported Preview 1 signatures with wazero', () => {
+    const bindings = JSON.parse(execFileSync(goHost, ['--signatures']))
+    const names = Object.keys(bindings)
+    assert.equal(names.length, 46)
+    assert.deepEqual(wasiBindings(names), Object.values(bindings))
+})
 
 function compare(file, grant, code, stdout, stderr) {
     const run = spawnSync(goHost, [file, grant, join(file, '../..')], { encoding: 'utf8', timeout: 15000 })

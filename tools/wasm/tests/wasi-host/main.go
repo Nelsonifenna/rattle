@@ -3,10 +3,12 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 
 	"github.com/tetratelabs/wazero"
+	"github.com/tetratelabs/wazero/api"
 	"github.com/tetratelabs/wazero/imports/wasi_snapshot_preview1"
 	"github.com/tetratelabs/wazero/sys"
 )
@@ -17,11 +19,38 @@ func (w shortWriter) Write(p []byte) (int, error) {
 	return w.File.Write(p[:min(2, len(p))])
 }
 
+func signature(types []api.ValueType) []string {
+	names := make([]string, len(types))
+	for i, t := range types {
+		names[i] = api.ValueTypeName(t)
+	}
+	return names
+}
+
+func describe(module api.Module) {
+	type binding struct {
+		Name    string   `json:"name"`
+		Params  []string `json:"params"`
+		Results []string `json:"results"`
+	}
+	calls := make(map[string]binding)
+	for name, f := range module.ExportedFunctionDefinitions() {
+		calls[name] = binding{"app::wasi_" + name, signature(f.ParamTypes()), signature(f.ResultTypes())}
+	}
+	if err := json.NewEncoder(os.Stdout).Encode(calls); err != nil {
+		panic(err)
+	}
+}
+
 func run() int {
 	ctx := context.Background()
 	r := wazero.NewRuntime(ctx)
 	defer r.Close(ctx)
 	wasi_snapshot_preview1.MustInstantiate(ctx, r)
+	if len(os.Args) == 2 && os.Args[1] == "--signatures" {
+		describe(r.Module("wasi_snapshot_preview1"))
+		return 0
+	}
 	b, err := os.ReadFile(os.Args[1])
 	if err != nil {
 		panic(err)
