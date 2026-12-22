@@ -19,7 +19,7 @@ Run [Checks](https://github.com/ever-guild/rattle/actions/workflows/checks.yml) 
 
 | Mode | Result |
 |---|---|
-| `build` | Downloadable compiler and Tolk archives with a verification report and no tag |
+| `build` | Downloadable compiler, Tolk and WASM archives with both verification reports and no tag |
 | `alpha` | Next alpha for this core, starting at `1.0.0-alpha.0` |
 | `beta` | Next beta for this core, starting at `1.0.0-beta.0`, closes the alpha channel |
 | `stable` | The exact core, `1.0.0` requires a prior beta and explicit readiness approval |
@@ -32,9 +32,11 @@ Leave `expected` empty for an untagged `build` or set it to the exact tag for pu
 
 The [installed Tolk check](.github/scripts/tolk-package.sh) requires both archives from the selected commit and all twenty acceptance results before publication
 
-The [release workflow](.github/workflows/release.yml) signs both archives, both checksum files and the report together after the installed checks pass
+The [release workflow](.github/workflows/release.yml) signs three archives, their checksum files and both reports together after the installed checks pass
 
-Publication requires the same five files that passed attestation verification
+The [WASM check](.github/scripts/wasm-package.sh) builds and runs an external project from the installed archive and checks 41 cases, including three expected refusals, with `proof: unchecked`
+
+Publication requires the same eight files that passed attestation verification
 
 For `1.0.0-alpha.2`, the published [`1.0.0-alpha.1` tag](https://github.com/ever-guild/rattle/releases/tag/1.0.0-alpha.1) must be an ancestor of the candidate
 
