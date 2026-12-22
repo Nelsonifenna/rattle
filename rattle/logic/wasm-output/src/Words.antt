@@ -1,47 +1,48 @@
 -- Copyright 2026 Anthropic PBC
 -- SPDX-License-Identifier: Apache-2.0
 
-from Prim.Native.Nat use suc, zero, ℕ, ◌-◌, ◌^◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
 from RattleIntegers.Integer use negsuc, pos
 from RattleLanguage.Options use bind, only_if
-from RattleLanguage.Syntax use i32, u32, u8
-from RattleLanguage.Value use Value, Values, aggregate, from_values, int, next_value, no_values, ptr
+from RattleLanguage.Syntax use i32, u16, u32, u64, u8
+from RattleLanguage.Value use
+    Value, Values, aggregate, from_values, int, next_value, no_values, ptr, unit
 from native.Bool use ltb
-from native.List use get_elem?
+from native.List use get_elem?, length, length-append
 from std.Bool use false, true
-from std.List use List, [], ◌∷◌
+from std.List use List, [], ◌++◌, ◌∷◌
 from std.Option use Option, none, some
-from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+from std.Path use ap, refl, subst, ◌∙◌, ◌≡◌
 
 -- The Wasm word of a value that takes one. A number outside its type has none, and a pointer's
 -- word is its address, without its provenance.
 abbrev scalar : Value → Option ℕ
+scalar unit = some 0
 scalar (Value.bool true) = some 1
 scalar (Value.bool false) = some 0
 scalar (int u8 (pos n)) = only_if (ltb n (2 ^ 8)) n
+scalar (int u16 (pos n)) = only_if (ltb n (2 ^ 16)) n
 scalar (int u32 (pos n)) = only_if (ltb n (2 ^ 32)) n
+scalar (int u64 (pos n)) = only_if (ltb n (2 ^ 64)) n
 scalar (int i32 (pos n)) = only_if (ltb n (2 ^ 31)) n
 scalar (int i32 (negsuc n)) = only_if (ltb n (2 ^ 31)) (2 ^ 32 - suc n)
 scalar (ptr pointer) = only_if (ltb pointer.address (2 ^ 32)) pointer.address
 scalar _ = none
 
--- ponytail: a struct's fields each take one word, which covers a slice; a struct inside a struct
--- has no words. Give `Agree` the shape of each local when a rule needs nested fields.
-abbrev pub flat : Values → Option (List ℕ)
-flat no_values = some []
-flat (next_value first rest) = bind (scalar first) λ n. bind (flat rest) λ ns. some (n ∷ ns)
+abbrev wide : Option (List ℕ) → Option (List ℕ)
+wide (some (x ∷ y ∷ xs)) = some (x ∷ y ∷ xs)
+wide _ = none
 
-abbrev pick : Option ℕ → Value → Option (List ℕ)
-pick (some n) v = some [ n ]
--- ponytail: a struct of one field has no words, so that a value held in one word is a scalar. Give
--- `Agree` the shape of each local to lift this.
-pick none (aggregate _ _ (next_value _ no_values)) = none
-pick none (aggregate _ _ fields) = flat fields
-pick none v = none
+abbrev mutual
+  pub words : Value → Option (List ℕ)
+  words (aggregate _ _ no_values) = none
+  words (aggregate _ _ (next_value _ no_values)) = none
+  words (aggregate _ _ fields) = wide (flat fields)
+  words v = bind (scalar v) λ n. some [ n ]
 
--- The Wasm words that hold a MIR value: a struct's are those of its fields in order.
-abbrev pub words : Value → Option (List ℕ)
-words v = pick (scalar v) v
+  pub flat : Values → Option (List ℕ)
+  flat no_values = some []
+  flat (next_value first rest) = bind (words first) λ ns. bind (flat rest) λ ms. some (ns ++ ms)
 
 abbrev single : List ℕ → Option ℕ
 single [ n ] = some n
@@ -65,61 +66,81 @@ word-words v n is = go (words v) refl
         e ∙ ap (λ y. some [ y ]) same
     go (some (x ∷ y ∷ zs)) e = absurd (cc (subst (λ x. bind x single ≡ some n) e is))
 
-pub scalar-word : (v : Value) (n : ℕ) → scalar v ≡ some n → word v ≡ some n
-scalar-word v n e = ap (λ x. bind (pick x v) single) e
+pub flat-cons : (v : Value) (vs : Values) (ns ms : List ℕ)
+    → words v ≡ some ns
+    → flat vs ≡ some ms
+    → flat (next_value v vs) ≡ some (ns ++ ms)
+flat-cons v vs ns ms first rest = rw (first, rest) refl
+
+pub together : (ty : _) (v w : Value) (vs : Values) (ws : List ℕ)
+    → 2 ≤ length ws
+    → flat (next_value v (next_value w vs)) ≡ some ws
+    → words (aggregate ty 0 (next_value v (next_value w vs))) ≡ some ws
+together ty v w vs [] size e = absurd omega
+together ty v w vs [ x ] size e = absurd omega
+together ty v w vs (x ∷ y ∷ xs) size e = ap wide e
+
+positive : (v : Value) (ws : List ℕ) → words v ≡ some ws → 0 < length ws
+positive v [] e = absurd grind
+positive v (x ∷ xs) e = omega
 
 uncons : (first : Value) (rest : Values) (ws : List ℕ)
     → flat (next_value first rest) ≡ some ws
-    → (n : ℕ) × (ns : List ℕ) × (scalar first ≡ some n) × (flat rest ≡ some ns) × (n ∷ ns ≡ ws)
-uncons first rest ws e = go (scalar first) refl (flat rest) refl
+    → (ns ms : List ℕ) × (words first ≡ some ns)
+      × (flat rest ≡ some ms)
+      × (ns ++ ms ≡ ws)
+      × (0 < length ns)
+uncons first rest ws e = go (words first) refl (flat rest) refl
   where
-    go : (a : Option ℕ)
-        → scalar first ≡ a
+    go : (a : Option (List ℕ))
+        → words first ≡ a
         → (b : Option (List ℕ)) → flat rest ≡ b
-        → (n : ℕ) × (ns : List ℕ) × (scalar first ≡ some n) × (flat rest ≡ some ns) × (n ∷ ns ≡ ws)
-    go none p b q =
-        absurd (cc (subst (λ x. bind x (λ n. bind (flat rest) λ ns. some (n ∷ ns)) ≡ some ws) p e))
-    go (some n) p none q = absurd (cc (
-          subst (λ x. bind x (λ ns. some (n ∷ ns)) ≡ some ws) q
-            (subst (λ x. bind x (λ n. bind (flat rest) λ ns. some (n ∷ ns)) ≡ some ws) p e)))
-    go (some n) p (some ns) q = (n, ns, p, q,
-        cc (
-          subst (λ x. bind x (λ ns. some (n ∷ ns)) ≡ some ws) q
-            (subst (λ x. bind x (λ n. bind (flat rest) λ ns. some (n ∷ ns)) ≡ some ws) p e)))
+        → (ns ms : List ℕ) × (words first ≡ some ns)
+          × (flat rest ≡ some ms)
+          × (ns ++ ms ≡ ws)
+          × (0 < length ns)
+    go none p b q = absurd (cc (rw p at e))
+    go (some ns) p none q = absurd (cc (rw (p, q) at e))
+    go (some ns) p (some ms) q = (ns, ms, p, q, cc (rw (p, q) at e), positive first ns p)
 
--- A field of a struct has its word at the field's index among the struct's words.
+pub enough : (fields : Values) (ws : List ℕ)
+    → flat fields ≡ some ws
+    → length (from_values fields) ≤ length ws
+enough no_values ws e = omega
+enough (next_value v vs) ws e =
+    let p = uncons v vs ws e in omega (p.5, ap length p.4, length-append p.0 p.1, enough vs p.1 p.3)
+
+just : (ns : List ℕ) → length ns ≡ 1 → (x : ℕ) × (ns ≡ [ x ])
+just [] small = absurd omega
+just [ x ] small = (x, refl)
+just (x ∷ y ∷ xs) small = absurd omega
+
 pub flat-at : (fields : Values) (ws : List ℕ) (index : ℕ) (f : Value)
     → flat fields ≡ some ws
+    → length ws ≡ length (from_values fields)
     → get_elem? (from_values fields) index ≡ some f
     → (n : ℕ) × (word f ≡ some n) × (get_elem? ws index ≡ some n)
-flat-at no_values ws index f e has = absurd (cc has)
-flat-at (next_value first rest) ws zero f e has =
-    let parts = uncons first rest ws e in
-    let same : first ≡ f = cc has in
-    (parts.0, scalar-word f parts.0 (rw (← same) parts.2), ap (λ x. get_elem? x zero) (sym parts.4))
-flat-at (next_value first rest) ws (suc i) f e has =
-    let parts = uncons first rest ws e in
-    let later = flat-at rest parts.1 i f parts.3 has in
-    (later.0, later.1, ap (λ x. get_elem? x (suc i)) (sym parts.4) ∙ later.2)
+flat-at no_values ws index f e count has = absurd (cc has)
+flat-at (next_value v vs) ws zero f e count has =
+    let p = uncons v vs ws e in
+    let h =
+      just p.0 (omega (count, p.5, ap length p.4, length-append p.0 p.1, enough vs p.1 p.3)) in
+    let same : v ≡ f = cc has in
+    (h.0, one-word f h.0 (rw (← same, ← h.1) p.2), rw (← p.4, h.1) refl)
+flat-at (next_value v vs) ws (suc i) f e count has =
+    let p = uncons v vs ws e in
+    let h =
+      just p.0 (omega (count, p.5, ap length p.4, length-append p.0 p.1, enough vs p.1 p.3)) in
+    let same : length ws ≡ suc (length p.1) = rw (← p.4, h.1) refl in
+    let tail = flat-at vs p.1 i f p.3 (omega (count, same)) has in
+    (tail.0, tail.1, rw (← p.4, h.1) tail.2)
 
--- The words of a struct of two or no fields are those of its fields.
 pub struct-words : (ty : _) (own : ℕ) (fields : Values) (ws : List ℕ)
     → words (aggregate ty own fields) ≡ some ws
-    → flat fields ≡ some ws
-struct-words ty own no_values ws e = e
-struct-words ty own (next_value first no_values) ws e = absurd (cc e)
-struct-words ty own (next_value first (next_value second rest)) ws e = e
-
--- A value that is held in one word is a scalar.
-plain-word : (v : Value) (n : ℕ) → word v ≡ some n → scalar v ≡ some n
-plain-word v n is = grind
-
--- A struct of two scalars has their two words.
-pub pair-words : (ty : _) (own : ℕ) (a b : Value) (p n : ℕ)
-    → word a ≡ some p
-    → word b ≡ some n
-    → words (aggregate ty own (next_value a (next_value b no_values))) ≡ some [ p, n ]
-pair-words ty own a b p n first second =
-    ap (λ x. bind x λ i. bind (bind (scalar b) λ j. some [ j ]) λ js. some (i ∷ js))
-      (plain-word a p first)
-    ∙ ap (λ x. bind (bind x λ j. some [ j ]) λ js. some (p ∷ js)) (plain-word b n second)
+    → length ws ≡ 2
+    → (flat fields ≡ some ws) × (length ws ≡ length (from_values fields))
+struct-words ty own no_values ws e size = absurd (cc e)
+struct-words ty own (next_value first no_values) ws e size = absurd (cc e)
+struct-words ty own (next_value first (next_value second rest)) ws e size =
+    let fields = next_value first (next_value second rest) in
+    let same : flat fields ≡ some ws = grind in (same, omega (size, enough fields ws same))

@@ -617,12 +617,12 @@ fn declare(
     Ok(())
 }
 
-pub(crate) fn body(
+pub(crate) fn body<'a>(
     module: &Module<'_>,
     index: usize,
-    input: &mut Reader<'_>,
+    input: &mut Reader<'a>,
     max_locals: usize,
-) -> Result<Body, Error>
+) -> Result<Body<'a>, Error>
     ensures {
         elim result [
           | Ok body ↦ (s : types.Signature)
@@ -637,6 +637,7 @@ pub(crate) fn body(
               × (length body.jumps ≡ length body.code)
               × specs.Jumps (specs.checker-context module.now body.locals s.results) middle
                   body.code body.jumps 0
+              × (body.encoded.now ≡ middle)
           | Err _ ↦ ⊤
         ]
     }
@@ -653,6 +654,7 @@ pub(crate) fn body(
     }
     let mut locals = signature.parameters.as_slice().to_vec();
     declare(input, &mut locals, max_locals)?;
+    let encoded = input.bytes;
     let offset = input.offset();
     let mut checker = Checker {
         module,
@@ -674,6 +676,7 @@ pub(crate) fn body(
     Ok(Body {
         ty,
         locals: checker.locals,
+        encoded,
         code: checker.code,
         jumps: checker.jumps,
     })

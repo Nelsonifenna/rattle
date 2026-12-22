@@ -47,6 +47,10 @@ Only an explicit `#![targets("x86_64-linux")]` lets the whole crate assume a 64-
 
 `rattle build --unproved --target wasm-js` builds an experimental WebAssembly module without a proof verdict. List source crates in dependency order and give `--wasm-export NAME` once per public function to export. Each name must identify exactly one public function at a crate root. The build needs no `main`. Every crate must declare `wasm-js`, including any `core` it uses. The standard `core` still targets Linux.
 
+For the [zlib browser module](../examples/zlib/browser/build.mjs), add `--wasm-check compress_bound` alongside `--wasm-export compress_bound` to require the [MIR check](../logic/wasm-output/README.md) before writing the file. It requires the full module's heap reset, so a build of that export alone fails the check. The build still requires `--unproved`.
+
+If you also export `decompress`, `compress_level` and `compress` together, the checker verifies their wrappers, direct call targets and generic arguments. It checks the forwarding body of `compress` and the start of `decompress` through header validation, payload slicing and construction of `Bits`. It also checks the payload slice helper, both slice `len` bodies, `copy_from_slice` and selected arithmetic helpers. Only `compress_bound` has all its reachable bodies checked against MIR.
+
 With `--incremental` or `--watch`, the compiler reuses unchanged crates and writes a complete Wasm module on each successful build. It resolves the requested exports again and follows their calls after each edit. A failed build removes the previous module. Fix the source and rebuild in the same session. Start a new session to change the target, export list, features or limits. Wasm builds reject prebuilt `.rti` inputs.
 
 Exported functions accept and return `i32`, `u32`, `isize` and `usize` as WebAssembly `i32` values. JavaScript sees signed results. Use `result >>> 0` to read an unsigned result. Constants and static initializers use 32-bit pointers and a 32-bit `usize`.

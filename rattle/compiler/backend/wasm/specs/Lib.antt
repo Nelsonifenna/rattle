@@ -1,0 +1,415 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+from RattleGenerated.Prelude use ThisTarget
+mod specs ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_end, at_front, same_or_not
+from Rattle.mir.specs.Items use function_of
+from Rattle.mir.specs.Meaning use ty_of
+from Rattle.mir.specs.Walks use all_in_body
+from Rattle.wasm.specs use Matches
+from Rattle.wasm.types use Body, Call, I32, I64, Instruction, Module, Op, Signature, ValueType
+from Rattle.wasm_output.types use Argument, Buffers, Instance
+from RattleDenotation.Context use Context
+from RattleDenotation.Denotation use context_of
+from RattleDenotation.Expressions use Locals, read_callee, read_known
+from RattleDenotation.Program use Program
+from RattleLanguage.Options use repeat, traverse
+from RattleLanguage.Proofs.Options use bind_found, only_if_found
+from RattleLanguage.Syntax use
+    Body as Mir, FunctionRef, GenericArg, Statement, Term, Ty, call, const_term, function, generic,
+    impl_term, int, known, type_term, u64
+from RattleLanguage.Target use wasm_js
+from RattleLanguage.Types use
+    Concrete, Declarations, Environment, a_const, add_terms, concrete_term, instantiate, lookup,
+    no_args, part_of, scalar, witness_of
+from RattleLanguage.Value use Callee
+from RattleMemory.Memory use Memory
+from RattleWasm.Machine use Callee as Definition, Store
+from RattleWasm.Module use Module as Model
+from RattleWasm.Typing use i32, i64
+from RattleWasmOutput.CompressBound use Refines
+from RattleWasmOutput.Decompress use
+    body as decoding, emits, header, header-code, payload, payload-code, prefix, read-header,
+    sliced, slots, Subrange, suffix, validate-header, validated-header, validation-code, variables
+from RattleWasmOutput.Linking use Row
+from RattleWasmOutput.Operators use Storage
+from RattleWasmOutput.Rules use CallSite, Emitting, Maps, total
+from RattleWasmOutput.Runs use Platform
+from RattleWasmOutput.Sequence use Codec, Idle, Verified, decode, encode, encode-level
+from RattleWasmOutput.Wrapper use
+    Port, Rows, compress, compress-level, decompress, forward-code, forward-row, forwarding,
+    signature, widths
+from native.Bool use eqb
+from native.List use get_elem?, length, length-append, length-map
+from std.Bool use Bool, false, true
+from std.List use List, [], append_assoc, map, ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Option use Option, some, some-injective
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+abbrev pub argument : Argument → Term
+argument (Argument.«Type» ty) = type_term (ty_of ty)
+argument (Argument.Const n) = const_term n
+argument (Argument.Impl id) = impl_term id []
+
+abbrev pub value : Argument → Concrete
+value (Argument.«Type» ty) = scalar (ty_of ty)
+value (Argument.Const n) = a_const n
+value (Argument.Impl id) = witness_of id no_args
+
+abbrev pub Closed : Argument → Type 0
+Closed a =
+    (d : Declarations) (earlier : Environment)
+    → concrete_term d.target (part_of d d.limits.max_type_depth) earlier (argument a)
+      ≡ some (value a)
+
+abbrev pub environment : Instance → List Term
+environment item = map argument item.arguments.now ++ (function_of item.source.now).generics.terms
+
+abbrev pub resolves : List Term → List GenericArg → List Argument → Type 0
+resolves _ [] args = args ≡ []
+resolves env (first ∷ rest) args =
+    (i : ℕ) × (a : Argument) × (tail : List Argument) × (args ≡ a ∷ tail)
+    × (first ≡ known i)
+    × (get_elem? env i ≡ some (argument a))
+    × Closed a
+    × resolves env rest tail
+
+abbrev Tracks : List Term → Environment → Type 0
+Tracks terms env =
+    (i : ℕ) (a : Argument)
+    → Closed a
+    → get_elem? terms i ≡ some (argument a)
+    → get_elem? env i ≡ some (some (value a))
+
+same-value : (x y : Argument) → argument x ≡ argument y → value x ≡ value y
+same-value (Argument.«Type» _) (Argument.«Type» _) e = grind only e
+same-value (Argument.«Type» _) (Argument.Const _) e = absurd (grind only e)
+same-value (Argument.«Type» _) (Argument.Impl _) e = absurd (grind only e)
+same-value (Argument.Const _) (Argument.«Type» _) e = absurd (grind only e)
+same-value (Argument.Const _) (Argument.Const _) e = grind only e
+same-value (Argument.Const _) (Argument.Impl _) e = absurd (grind only e)
+same-value (Argument.Impl _) (Argument.«Type» _) e = absurd (grind only e)
+same-value (Argument.Impl _) (Argument.Const _) e = absurd (grind only e)
+same-value (Argument.Impl _) (Argument.Impl _) e = grind only e
+
+parameters : (args : List Argument) → Tracks (map argument args) (map some (map value args))
+parameters [] _ _ _ e = absurd (grind only e)
+parameters (x ∷ _) zero a _ e = ap (λ v. some (some v)) (same-value x a (grind only e))
+parameters (_ ∷ rest) (suc i) a closed e = parameters rest i a closed e
+
+extend : (d : Declarations) (t : Term) (ts : List Term) (env : Environment) (v : Option Concrete)
+    → v ≡ concrete_term d.target (part_of d d.limits.max_type_depth) env t
+    → Tracks ts env
+    → length ts ≡ length env
+    → Tracks (ts ++ [ t ]) (env ++ [ v ])
+extend d t ts env v given before len i a closed found = elim (same_or_not i (length ts)) [
+  | inl last ↦
+      let same =
+        some-injective t (argument a)
+          (sym (ap (get_elem? (ts ++ [ t ])) last ∙ at_end ts t) ∙ found) in
+      ap (get_elem? (env ++ [ v ])) (last ∙ len)
+      ∙ at_end env v
+      ∙ ap some (
+          given
+          ∙ ap (concrete_term d.target (part_of d d.limits.max_type_depth) env) same
+          ∙ closed d env)
+  | inr other ↦
+      let below : i < length ts =
+        omega only (other, at_bound (ts ++ [ t ]) i found, length-append ts [ t ]) in
+      at_front env [ v ] i (omega only (below, len))
+      ∙ before i a closed (sym (at_front ts [ t ] i below) ∙ found)
+]
+
+empty-tail : (ts : List Term) → ts ++ [] ≡ ts
+empty-tail [] = refl
+empty-tail (x ∷ xs) = ap (λ rest. x ∷ rest) (empty-tail xs)
+
+track : (d : Declarations) (terms ts : List Term) (env : Environment)
+    → Tracks ts env
+    → length ts ≡ length env
+    → Tracks (ts ++ terms) (add_terms d.target (part_of d d.limits.max_type_depth) terms env)
+track d [] ts env before len = rw (empty-tail ts) before
+track d (t ∷ rest) ts env before len =
+    let v = concrete_term d.target (part_of d d.limits.max_type_depth) env t in
+    rw (sym (append_assoc ts [ t ] rest)) (
+      track d rest (ts ++ [ t ]) (env ++ [ v ]) (extend d t ts env v refl before len)
+        (omega only (len, length-append ts [ t ], length-append env [ v ])))
+
+read-arguments :
+    (ctx : Context) (locals : Locals) (ts : List Term) (args : List GenericArg)
+    (expected : List Argument)
+    → Tracks ts ctx.environment
+    → resolves ts args expected
+    → traverse (read_known ctx locals) args ≡ some (map value expected)
+read-arguments ctx locals ts [] expected tracks empty = rw empty refl
+read-arguments ctx locals ts (first ∷ rest) expected tracks
+      (i, a, tail, eq, head, found, closed, more) =
+    rw (eq, head)
+      (grind (tracks i a closed found, read-arguments ctx locals ts rest tail tracks more))
+
+pub resolved :
+    (caller callee : Instance) (d : Declarations) (ctx : Context) (args : List GenericArg)
+    → context_of d (function_of caller.source.now) (map value caller.arguments.now) ≡ some ctx
+    → resolves (environment caller) args callee.arguments.now
+    → (locals : Locals)
+    → read_callee ctx locals (function callee.id args)
+      ≡ some (record { id = callee.id; generic_args = map value callee.arguments.now })
+resolved caller callee d ctx args built ok locals =
+    let xs = caller.arguments.now in
+    let gen = (function_of caller.source.now).generics in
+    let terms = gen.terms in
+    let built-env =
+      bind_found (instantiate d gen (map value xs))
+        (λ env. some (record { declarations = d; environment = env })) built in
+    let equal =
+      only_if_found (eqb (length (map value xs)) gen.parameter_count)
+        (add_terms d.target (part_of d d.limits.max_type_depth) terms (map some (map value xs)))
+        built-env.1 in
+    let actual : built-env.0 ≡ ctx.environment = grind only built-env.2 in
+    let tracks : Tracks (environment caller) ctx.environment =
+      subst (Tracks (environment caller)) (equal.1 ∙ actual) (
+        track d terms (map argument xs) (map some (map value xs)) (parameters xs)
+          (grind (length-map xs argument, length-map xs value, length-map (map value xs) some))) in
+    grind (read-arguments ctx locals (environment caller) args callee.arguments.now tracks ok)
+
+abbrev pub target : Op → List ℕ → List ℕ
+target (Call i) rest = i ∷ rest
+target _ rest = rest
+
+abbrev pub targets : List Instruction → List ℕ
+targets [] = []
+targets (op ∷ rest) = target op.op (targets rest)
+
+abbrev pub invoked : Statement → List FunctionRef → List FunctionRef
+invoked (call _ ref _) rest = ref ∷ rest
+invoked _ rest = rest
+
+abbrev pub calls : List Statement → List FunctionRef
+calls [] = []
+calls (first ∷ rest) = invoked first (calls rest)
+
+abbrev pub Edges : List Instance → List Term → List FunctionRef → List ℕ → Type 0
+Edges _ _ [] indices = indices ≡ []
+Edges table env (ref ∷ rest) indices =
+    (i : ℕ) × (tail : List ℕ) × (callee : Instance) × (args : List GenericArg) × (indices ≡ i
+        ∷ tail)
+    × (get_elem? table i ≡ some callee)
+    × (ref ≡ function callee.id args)
+    × resolves env args callee.arguments.now
+    × Edges table env rest tail
+
+abbrev pub represented : Instance → Callee
+represented item = record { id = item.id; generic_args = map value item.arguments.now }
+
+abbrev pub Linked : List Instance → Callee → ℕ → List ℕ → ℕ → Type 0
+Linked table callee i sizes width =
+    (item : Instance) × (get_elem? table i ≡ some item)
+    × (callee ≡ represented item)
+    × (sizes ≡ item.sizes.now)
+    × (width ≡ item.width)
+
+pub site :
+    (table : List Instance) (caller : Instance) (d : Declarations) (ctx : Context)
+    (refs : List FunctionRef) (indices : List ℕ) (position : ℕ) (ref : FunctionRef)
+    → context_of d (function_of caller.source.now) (map value caller.arguments.now) ≡ some ctx
+    → Edges table (environment caller) refs indices
+    → get_elem? refs position ≡ some ref
+    → (index : ℕ) × (sizes : List ℕ) × (width : ℕ) × (get_elem? indices position ≡ some index)
+      × CallSite ctx (Linked table) ref index sizes width
+site table caller d ctx [] indices position ref built edges found = absurd (grind only found)
+site table caller d ctx (first ∷ _) indices zero ref built edges found =
+    let item = edges.2 in
+    let is : ref ≡ function item.id edges.3 = sym (some-injective first ref found) ∙ edges.6 in
+    (edges.0, item.sizes.now, item.width, rw edges.4 refl, (represented item,
+      rw is (resolved caller item d ctx edges.3 built edges.7), (item, edges.5, refl, refl, refl)))
+site table caller d ctx (_ ∷ rest) indices (suc j) ref built edges found =
+    rw edges.4 (site table caller d ctx rest edges.1 j ref built edges.8 found)
+
+abbrev pub narrow : ℕ → List ValueType → List ValueType
+narrow zero tail = tail
+narrow (suc n) tail = I32 ∷ narrow n tail
+
+abbrev pub Shape : Ty → ℕ → List ValueType → List ValueType → Type 0
+Shape (int u64) size words tail = (size ≡ 1) × (words ≡ I64 ∷ tail)
+Shape (generic _) size words tail = words ≡ narrow size tail
+Shape _ size words tail = (size ≡ 1) × (words ≡ I32 ∷ tail)
+
+abbrev pub Inputs : List Ty → List ℕ → List ValueType → Type 0
+Inputs [] sizes words = (sizes ≡ []) × (words ≡ [])
+Inputs (ty ∷ rest) sizes words =
+    (n : ℕ) × (later : List ℕ) × (tail : List ValueType) × (sizes ≡ n ∷ later)
+    × Shape ty n words tail
+    × Inputs rest later tail
+
+abbrev pub Layout : Instance → Signature → Type 0
+Layout item s =
+    let f = function_of item.source.now in
+    Inputs f.parameters item.sizes.now s.parameters
+    × Shape f.result item.width s.results []
+    × (length s.parameters ≡ total item.sizes.now)
+    × (length s.results ≡ item.width)
+
+abbrev pub Checked : Module → List Instance → ℕ → List Instance → Type 0
+Checked runtime _ i [] = length runtime.functions ≡ suc (suc (suc (suc i)))
+Checked runtime table i (item ∷ rest) =
+    let f = function_of item.source.now in
+    (code : Body) × (get_elem? runtime.bodies i ≡ some code)
+    × (length item.arguments.now ≡ f.generics.parameter_count)
+    × Edges table (environment item) (calls (all_in_body f.body [])) (targets code.code)
+    × ((t : ℕ) × (s : Signature) × (get_elem? runtime.functions i ≡ some t)
+        × (get_elem? runtime.types t ≡ some s)
+        × Layout item s)
+    × Checked runtime table (suc i) rest
+
+abbrev pub Graph : Model → List Instance → Type 0
+Graph m table = (runtime : Module) × Matches runtime m × Checked runtime table 0 table
+
+abbrev pub Root : List Instance → ℕ → ℕ → Bool → Type 0
+Root table i id level = Linked table (record { id = id; generic_args = [] }) i (widths level) 1
+
+abbrev pub Forward : Model → Buffers → Type 0
+Forward m ids =
+    (item : Instance) × (get_elem? ids.table.now ids.encode ≡ some item)
+    × ((function_of item.source.now).body ≡ forwarding ids.encoder_level)
+    × Definition m ids.encode (signature false) (forward-code ids.level)
+
+abbrev pub Decoder : Model → Buffers → Type 0
+Decoder m ids =
+    (item len : Instance) × (rest : Mir) × (inner : List ℕ) × (get_elem? ids.table.now ids.decode
+      ≡ some item)
+    × (get_elem? ids.table.now ids.narrow ≡ some len)
+    × (j : ℕ) × (slice : Instance) × ((function_of item.source.now).body
+        ≡ decoding len.id (header (validate-header (payload len.id slice.id rest))))
+    × (ids.narrow < 128)
+    × Definition m ids.decode (signature false) (record {
+      locals = repeat 142 i32 ++ [ i64 ];
+      code =
+          prefix ids.narrow
+          ++ (header-code ++ (validation-code ++ (payload-code ids.narrow j ++ inner)));
+    })
+    × ((middle : List ℕ) × (inner ≡ middle ++ suffix))
+    × (item.arguments.now ≡ [])
+    × (len.sizes.now ≡ [ 2 ])
+    × (len.width ≡ 1)
+    × resolves (environment item) [ known 0 ] len.arguments.now
+    × (j < 128)
+    × (get_elem? ids.table.now j ≡ some slice)
+    × (slice.arguments.now ≡ [])
+    × (slice.sizes.now ≡ [ 2, 2 ])
+    × (slice.width ≡ 2)
+    × Subrange m j (function_of slice.source.now)
+
+abbrev pub Ports : Model → Buffers → Type 0
+Ports m ids =
+    Port m decompress false ids.decode
+    × Port m compress-level true ids.level
+    × Port m compress false ids.encode
+    × Root ids.table.now ids.decode ids.decoder false
+    × Root ids.table.now ids.level ids.encoder_level true
+    × Root ids.table.now ids.encode ids.encoder false
+    × Forward m ids
+    × Decoder m ids
+
+pub encoder-row :
+    (m : Model) (ids : Buffers) (program : Program) (platform : Platform)
+    (Good : Store → Memory → Type 0) (ports : Ports m ids)
+    → program.functions ids.encoder ≡ some (function_of ports.6.0.source.now)
+    → Row program platform
+        (Linked ids.table.now)
+        Good
+        (Unit {0})
+        (Unit {0})
+        (Unit {0})
+        m
+        (record { id = ids.encoder; generic_args = [] })
+        ids.encode
+        [ 2, 2 ]
+        1
+encoder-row m ids program platform Good ports found =
+    forward-row (Linked ids.table.now) ids.encoder_level ids.level ports.1.3 ports.4 {m = m}
+      {program = program} {platform = platform} {Good = Good}
+      {root = record { id = ids.encoder; generic_args = [] }} {i = ids.encode}
+      (function_of ports.6.0.source.now) found ports.6.2 ports.6.3
+
+pub decoder-row :
+    (m : Model) (ids : Buffers) (program : Program) (platform : Platform)
+    (Good : Store → Memory → Type 0) (ports : Ports m ids)
+    → program.functions ids.decoder ≡ some (function_of ports.7.0.source.now)
+    → ((ctx : Context)
+        → context_of program.declarations (function_of ports.7.0.source.now) [] ≡ some ctx
+        → Storage (generic 3) 16 4 ctx
+          × Storage (generic 4) 12 4 ctx
+          × Emitting 1
+              (CallSite ctx (Linked ids.table.now), (Maps m platform Good, ctx))
+              (Unit {0})
+              (Unit {0})
+              (Unit {0})
+              (slots variables)
+              147 32 [] ports.7.2 ports.7.3 suffix)
+    → Row program platform
+        (Linked ids.table.now)
+        Good
+        (Unit {0})
+        (Unit {0})
+        (Unit {0})
+        m
+        (record { id = ids.decoder; generic_args = [] })
+        ids.decode
+        [ 2, 2 ]
+        1
+decoder-row m ids program platform Good ports found inner =
+    let check = ports.7 in
+    let item = check.0 in
+    let len = check.1 in
+    let slice = check.7 in
+    (function_of item.source.now, signature false,
+      record {
+        locals = repeat 142 i32 ++ [ i64 ];
+        code =
+            prefix ids.narrow
+            ++ (header-code ++ (validation-code ++ (payload-code ids.narrow check.6 ++ check.3)));
+      },
+      [], [ 1, 1, 1, 1, 1, 1, 2, 2, 2, 1, 1, 1, 1, 1 ] ++ variables, found, check.10, refl, refl,
+      λ ctx built.
+        let resume = inner ctx built in
+        let call : CallSite ctx (Linked ids.table.now) (function len.id [ known 0 ]) ids.narrow
+            [ 2 ] 1 =
+          (represented len,
+            resolved item len program.declarations ctx [ known 0 ] (rw check.12 built) check.15,
+            (len, check.5, refl, sym check.13, sym check.14)) in
+        let range : CallSite ctx (Linked ids.table.now) (function slice.id []) check.6 [ 2, 2 ] 2 =
+          (represented slice, rw check.18 λ _. refl, (slice, check.17, refl, sym check.19,
+            sym check.20)) in
+        rw check.8 (
+          emits {locals = variables} tt resume.0 resume.1 check.9 call
+            (read-header tt (validated-header (sliced check.9 check.16 call range resume.2)))))
+
+abbrev pub source : Buffers → Codec → ℕ
+source ids decode = ids.decoder
+source ids encode-level = ids.encoder_level
+source ids encode = ids.encoder
+
+abbrev pub body : Buffers → Codec → ℕ
+body ids decode = ids.decode
+body ids encode-level = ids.level
+body ids encode = ids.encode
+
+each : {P : Codec → Type 0} → P decode → P encode-level → P encode → (c : Codec) → P c
+each x _ _ decode = x
+each _ y _ encode-level = y
+each _ _ z encode = z
+
+pub verified :
+    (m : Model) (ids : Buffers) (program : Program) (bound : ℕ) (a b : Concrete)
+    (built : program.declarations.target ≡ wasm_js)
+    → Refines program bound m
+    → Ports m ids
+    → ((memory : List ℕ) (p n q k : ℕ)
+        → Idle memory
+        → Rows m program wasm_js built (Linked ids.table.now) memory p n q k)
+    → Verified program bound (source ids) a b m built (body ids) (Linked ids.table.now)
+verified m ids program bound a b built measure ports rows =
+    (measure, each ports.0 ports.1 ports.2, each ports.3 ports.4 ports.5, rows)

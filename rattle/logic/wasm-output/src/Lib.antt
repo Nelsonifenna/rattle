@@ -15,6 +15,10 @@ pub mod Sum
 pub mod Host
 pub mod Poke
 pub mod Stack
+pub mod Allocate
+pub mod Wrapper
+pub mod Decompress
+pub mod Sequence
 pub mod Slot
 pub mod Fill
 pub mod CompressBound

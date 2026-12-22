@@ -18,6 +18,7 @@ use mir::{
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use types::{ItemKind, LangItem};
+use wasm_output::Argument;
 
 #[derive(Drop)]
 pub struct Source {
@@ -76,13 +77,6 @@ fn exported(sources: &[&Source], name: &str) -> Result<ItemId, String> {
     found.ok_or_else(|| format!("error: no public root function named `{name}` for Wasm export"))
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-enum Argument {
-    Type(Ty),
-    Const(u64),
-    Impl(ItemId),
-}
-
 type Instance = (ItemId, Vec<Argument>);
 
 #[derive(Drop)]
@@ -90,6 +84,7 @@ struct Reachable {
     numbers: HashMap<Instance, usize>,
     order: Vec<Instance>,
     entries: Vec<(usize, Vec<(usize, bool)>)>,
+    layouts: Option<Vec<(Vec<usize>, usize)>>,
     memory: bool,
     heap: bool,
 }
@@ -110,7 +105,7 @@ impl Reachable {
 #[never_panics]
 #[unconfined]
 pub fn write(sources: &[&Source], arguments: &Arguments<'_>) -> Result<(), String> {
-    let bytes = emit(sources, &arguments.wasm_exports)?;
+    let bytes = emit(sources, &arguments.wasm_exports, arguments.wasm_check)?;
     if let Err(error) = disk::write(arguments.output, &bytes).and_then(|()| super::note_unproved())
     {
         disk::remove_old(arguments.output)?;
@@ -120,7 +115,7 @@ pub fn write(sources: &[&Source], arguments: &Arguments<'_>) -> Result<(), Strin
 }
 
 #[never_panics]
-fn emit(sources: &[&Source], names: &[&str]) -> Result<Vec<u8>, String> {
+fn emit(sources: &[&Source], names: &[&str], check: Option<&str>) -> Result<Vec<u8>, String> {
     let mut functions: HashMap<ItemId, &Named<PackedFunction>> = HashMap::new();
     let mut declarations = HashMap::new();
     let mut forbidden = HashSet::new();
@@ -150,15 +145,23 @@ fn emit(sources: &[&Source], names: &[&str]) -> Result<Vec<u8>, String> {
         numbers: HashMap::new(),
         order: Vec::new(),
         entries: Vec::new(),
+        layouts: check.map(|_| Vec::new()),
         memory: false,
         heap: false,
     };
+    let (mut decode, mut level, mut encode_index) = (None, None, None);
     for &name in names {
         let id = (exported(sources, name)?, Vec::new());
         if next.numbers.contains_key(&id) {
             return Err(format!("error: duplicate Wasm export `{name}`"));
         }
-        next.include(id);
+        let index = next.include(id);
+        match name {
+            "decompress" => decode = Some(index),
+            "compress_level" => level = Some(index),
+            "compress" => encode_index = Some(index),
+            _ => {}
+        }
     }
 
     let (mut signatures, mut indices, mut code) = (Vec::new(), Vec::new(), Vec::new());
@@ -220,7 +223,103 @@ fn emit(sources: &[&Source], names: &[&str]) -> Result<Vec<u8>, String> {
         exports,
     )?;
     section(&mut module, 10, index, code)?;
+    if let Some(name) = check {
+        let root = exported(sources, name)?;
+        let buffers = match (decode, level, encode_index) {
+            (Some(a), Some(b), Some(c)) => Some((a, b, c)),
+            _ => None,
+        };
+        check_bound(&module, root, &functions, &next, buffers).ok_or_else(
+            || format!("error: Wasm checker rejected `{name}` against its MIR"),
+        )?;
+    }
     Ok(module)
+}
+
+#[never_panics]
+fn check_bound(
+    bytes: &[u8],
+    root: ItemId,
+    functions: &HashMap<ItemId, &Named<PackedFunction>>,
+    reachable: &Reachable,
+    buffers: Option<(usize, usize, usize)>,
+) -> Option<()> {
+    let entry = functions.get(&root)?.item();
+    let Statement::Call(_, FunctionRef::Function(inner, _), _) = entry.get().body.next()? else {
+        return None;
+    };
+    let mut binary = Vec::new();
+    let mut table = Vec::new();
+    let buffers = if let Some((decode, level, encode)) = buffers {
+        let (decoder, _) = reachable.order.get(decode)?;
+        let mut body = functions.get(decoder)?.item().get().body;
+        let len = loop {
+            match body.next()? {
+                Statement::WithStorage(_, _, nested) => body = nested,
+                Statement::Call(_, FunctionRef::Function(id, _), _) => break id,
+                _ => return None,
+            }
+        };
+        let narrow = reachable
+            .numbers
+            .get(&(len, vec![Argument::Type(Ty::Int(IntTy::U8))]))?;
+        let wide = reachable
+            .numbers
+            .get(&(len, vec![Argument::Type(Ty::Int(IntTy::U32))]))?;
+        let mut copier = None;
+        let layouts = reachable.layouts.as_ref()?;
+        for (index, (id, args)) in reachable.order.iter().enumerate() {
+            let source = functions.get(id)?.item();
+            let (sizes, width) = layouts.get(index)?;
+            table.push(wasm_output::Instance {
+                id: *id,
+                arguments: args,
+                source,
+                sizes,
+                width: *width,
+            });
+            if let Some(
+                Statement::Assign(2 | 3, Rvalue::Binary(_, _, Operand::Copy(0), Operand::Copy(1))),
+            ) = source.get().body.next()
+            {
+                binary.push((index, source));
+            }
+            for statement in mir::AllStatements::new(source.get().body) {
+                if let Statement::Bulk(_, BulkOp::CopyBytes, _) = statement {
+                    if copier.is_some() {
+                        return None;
+                    }
+                    copier = Some((source, index));
+                }
+            }
+        }
+        let (copy, transfer) = copier?;
+        Some(wasm_output::Buffers {
+            decode,
+            level,
+            encode,
+            decoder: *decoder,
+            encoder_level: reachable.order.get(level)?.0,
+            encoder: reachable.order.get(encode)?.0,
+            length: functions.get(&len)?.item(),
+            narrow: *narrow,
+            wide: *wide,
+            copy,
+            transfer,
+            binary: &binary,
+            table: &table,
+        })
+    } else {
+        None
+    };
+    wasm_output::check_bound(
+        bytes,
+        root,
+        entry,
+        inner,
+        functions.get(&inner)?.item(),
+        buffers,
+    )
 }
 
 #[never_panics]
@@ -606,6 +705,16 @@ fn encode<'a>(
         }
     }
     bytes(signatures, &returns)?;
+    if let Some(layouts) = &mut next.layouts {
+        let mut sizes = Vec::new();
+        for slots in &indices {
+            let Some((start, end)) = slots else {
+                return Err(String::from("missing Wasm parameter"));
+            };
+            sizes.push(end.saturating_sub(*start));
+        }
+        layouts.push((sizes, returns.len()));
+    }
     let mut initialized = vec![true; indices.len()];
     let mut variables = Vec::new();
     for ty in function.variables {
