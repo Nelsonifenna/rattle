@@ -6,6 +6,7 @@
   },
   "scripts": {
     "test": "bash tests/check.sh && bash tests/compat/accounting.sh && node --test tests/*.test.ts tests/compat/import.ts",
+    "test:coverage": "mkdir -p coverage && node --experimental-test-coverage --test-coverage-include='src/**/*.ts' --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=coverage/lcov.info --test tests/*.test.ts tests/compat/import.ts",
     "test:guard": "bash tests/guard.sh",
     "typecheck": "tsc",
     "acceptance": "node tests/acceptance.ts"

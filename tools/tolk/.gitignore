@@ -6,3 +6,4 @@ bazel-*/
 MODULE.bazel.lock
 verification-summary.json
 accounting-summary.json
+/coverage/
