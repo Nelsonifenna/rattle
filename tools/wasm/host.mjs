@@ -2,7 +2,54 @@ const node = typeof process !== 'undefined' && !!process.versions?.node
 export const maxWorkers = 16
 const threads = node ? await import('node:worker_threads') : null
 
-async function invoke({ ffi, module, memory, job, outputBytes, control, output }, send) {
+// Adapted from mikamika06/rattle-wasm host/threads.mjs at eddf48289
+// Keep the worker bound local to the run and reserve one slot per active guest thread
+const IDLE = 1,
+    CLAIMED = 2,
+    RUN = 3
+const slotIndex = (slot) => 1 + slot * 6
+
+function spawner(pool, send, stop) {
+    return (entry, argument, region, bytes) => {
+        if (!pool) stop('host-error')
+        const job = [
+            entry,
+            Number(BigInt.asIntN(32, argument)),
+            Number(BigInt.asIntN(32, argument >> 32n)),
+            region,
+            bytes
+        ]
+        for (let slot = 0; slot < maxWorkers; slot++) {
+            const at = slotIndex(slot)
+            if (Atomics.compareExchange(pool, at, IDLE, CLAIMED) !== IDLE) continue
+            job.forEach((value, index) => Atomics.store(pool, at + 1 + index, value))
+            Atomics.store(pool, at, RUN)
+            Atomics.notify(pool, at)
+            return 1
+        }
+        const slot = Atomics.add(pool, 0, 1)
+        if (slot >= maxWorkers) stop('worker-limit')
+        send({ spawn: job, slot })
+        return 1
+    }
+}
+
+function serve(pool, slot, job, runJob) {
+    const at = slotIndex(slot)
+    for (;;) {
+        const argument = (BigInt.asUintN(32, BigInt(job[2])) << 32n) | BigInt.asUintN(32, BigInt(job[1]))
+        runJob(job[0], argument, job[3], job[4])
+        Atomics.store(pool, at, IDLE)
+        for (;;) {
+            const state = Atomics.load(pool, at)
+            if (state === RUN) break
+            Atomics.wait(pool, at, state)
+        }
+        job = [1, 2, 3, 4, 5].map((index) => Atomics.load(pool, at + index))
+    }
+}
+
+async function invoke({ ffi, module, memory, pool, slot, job, outputBytes, control, output }, send) {
     let used = 0,
         written = 0,
         reason = 'return',
@@ -49,20 +96,14 @@ async function invoke({ ffi, module, memory, job, outputBytes, control, output }
                     stop(kind === 0 ? 'user-abort' : kind >= 1 && kind <= 4 ? 'overflow' : 'host-error'),
                 trap: () => stop('trap'),
                 remainder: (a, b) => a % b,
-                spawn(...args) {
-                    if (!control || Atomics.add(control, 2, 1) >= maxWorkers) stop('worker-limit')
-                    send({ spawn: args })
-                    return 1
-                }
+                spawn: spawner(pool, send, stop)
             },
             sys: { write, report: (p, n) => write(2n, p, n) }
         })
         memory = exports.memory
         Object.assign(api, { memory, callbacks: exports.callbacks })
         if (job) {
-            exports.rattle_thread(...job)
-            Atomics.sub(control, 2, 1)
-            code = 0
+            serve(pool, slot, job, exports.rattle_thread)
         } else {
             if (control) exports.rattle_init()
             code = exports._start() & 255
@@ -92,7 +133,8 @@ export async function execute(bytes, { timeoutMs, outputBytes }, shared = false,
         throw Error('Shared memory requires cross-origin isolation')
     const module = await WebAssembly.compile(bytes)
     const memory = shared ? new WebAssembly.Memory({ initial: 1, maximum: 4096, shared: true }) : undefined
-    const control = shared ? new Int32Array(new SharedArrayBuffer(12)) : undefined
+    const pool = shared ? new Int32Array(new SharedArrayBuffer(4 * slotIndex(maxWorkers))) : undefined
+    const control = shared ? new Int32Array(new SharedArrayBuffer(8)) : undefined
     const output = shared ? new Uint8Array(new SharedArrayBuffer(outputBytes)) : undefined
     return new Promise((resolve) => {
         const workers = new Set()
@@ -104,9 +146,14 @@ export async function execute(bytes, { timeoutMs, outputBytes }, shared = false,
             clearTimeout(timer)
             for (const worker of workers) worker.terminate()
             if (shared) stdout = output.slice(0, Atomics.load(control, 1))
-            resolve({ reason, code, stdout: node ? Buffer.from(stdout) : stdout })
+            resolve({
+                reason,
+                code,
+                ...(shared ? { workersStarted: Math.min(maxWorkers, Atomics.load(pool, 0)) } : {}),
+                stdout: node ? Buffer.from(stdout) : stdout
+            })
         }
-        function start(job) {
+        function start(job, slot) {
             if (done) return
             const fail = () => finish({ reason: 'host-error' })
             try {
@@ -116,7 +163,7 @@ export async function execute(bytes, { timeoutMs, outputBytes }, shared = false,
                     : new Worker(url, { type: 'module' })
                 workers.add(worker)
                 function receive(msg) {
-                    if (msg.spawn) return start(msg.spawn)
+                    if (msg.spawn) return start(msg.spawn, msg.slot)
                     workers.delete(worker)
                     worker.terminate()
                     if (!job || msg.reason !== 'return') finish(msg)
@@ -131,7 +178,7 @@ export async function execute(bytes, { timeoutMs, outputBytes }, shared = false,
                     worker.onmessage = (e) => receive(e.data)
                     worker.onerror = fail
                 }
-                worker.postMessage({ ffi, module, memory, control, output, job, outputBytes })
+                worker.postMessage({ ffi, module, memory, pool, slot, control, output, job, outputBytes })
             } catch {
                 fail()
             }

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { execute, maxWorkers } from '../host.mjs'
 import { build, run, sha } from '../driver.mjs'
 
 test('Run the shared memory diagnostic and check the interpreter digest', async () => {
@@ -13,11 +14,16 @@ test('Run the shared memory diagnostic and check the interpreter digest', async 
                 readFileSync(new URL('../vendor/diagnostic/threads/main.rs', import.meta.url))
         )
         assert.throws(() => build(source, dir), /Unsupported source/)
-        build(source, dir, 'threads')
+        const report = build(source, dir, 'threads')
         await assert.rejects(run(source, dir), /Unsupported imports/)
         const result = await run(source, dir, 'threads')
         assert.equal(result.reason, 'return')
         assert.equal(result.code, 0)
+        // The diagnostic spawns over 30 jobs, including six concurrent threads
+        const second = await execute(readFileSync(join(dir, 'program.wasm')), report.limits, true)
+        assert.equal(second.reason, 'return')
+        assert.deepEqual(second.stdout, result.stdout)
+        assert.ok(second.workersStarted > 0 && second.workersStarted < maxWorkers)
         assert.equal(sha(result.stdout), '5f5e6e05de907b3e331b041a0eb3a5915424062e304c97d9ac19f6a1af657523')
     } finally {
         rmSync(dir, { recursive: true, force: true })
