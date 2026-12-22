@@ -67,7 +67,7 @@ The certificate records the module, MIR, compiler, generator, library inputs, pr
 
 The [credit theorem](proofs/src/Deposit.antt) covers one limit query and the returned balance for every unsigned input in its instruction model. The host still has to store that balance. The general translation verdict stays `unchecked`
 
-AnTT checks [the reconstructed MIR](proofs/output/src/Deposit.antt) against the instruction model for every unsigned 64-bit input. The verifier runs seven calls in the engine, including a deposit that reaches the largest `u64` and one that would overflow it
+AnTT follows the limit query and reply in the [MIR machine](proofs/output/src/Deposit.antt) for every unsigned 64-bit input. In the model, storing the result for account 7 leaves account 8 unchanged. The verifier runs seven calls in the engine, including a deposit that reaches the largest `u64` and one that would overflow it
 
 ## Run the same program in a browser
 
@@ -189,6 +189,8 @@ WABT assembles [this fixture](proofs/constant.wat) separately from the installed
 The [entry check](proofs/entry.mjs) reads the actual `_start` and `main` bodies from a Node.js bundle, rebuilds the module and compares the MIR, bytes and execution results
 
 For a `u8` literal or the sum of two literals up to 255, [AnTT](proofs/output/src/Entry.antt) checks the MIR result and a WASM execution that returns the same value and preserves the store
+
+For `20 + 22`, the [MIR machine](proofs/output/src/Trace.antt) starts with empty memory and returns 42 without a system call. The [test](tests/entry.test.mjs) asks AnTT to use the same execution as evidence for 43 and checks that it refuses
 
 The [layout check](proofs/output/src/Layout.antt) matches the full byte string against the fixed section layout. It counts three imports and ten helpers before `_start` and checks both calls against type 11. The Core proof works for arbitrary code in the unused slots
 

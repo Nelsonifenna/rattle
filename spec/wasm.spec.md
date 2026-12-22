@@ -51,6 +51,16 @@ The [41 baseline cases](../tools/wasm/tests/results.mjs) cover the default profi
 
 A passing comparison, a proof of one lowering rule or a proof of the guest program alone leaves the release blocked
 
+## Trace refinement
+
+Use the [MIR machine](../rattle/logic/semantics/machine/src/Machine.antt) as the source of allowed executions. A finite target prefix must have a matching `MayHaveTrace`. A completed execution must have a `MayEnd` with the same outcome and ordered platform events. Check the bytes visible to foreign code at each matched state
+
+The [simulation rules](../tools/wasm/proofs/output/src/Simulation.antt) lift local step proofs to finite paths and construct one consistent MIR run for an infinite path. A silent instruction may take a MIR pause. Split host operations with several MIR effects into steps. A live target must stay paired with a running source
+
+For progress, show that continuously runnable workers take turns and that atomic reads eventually stop skipping old writes. Under those conditions, a target that runs forever yields a fair, nonterminating source run. This contradicts termination of the source when that property holds
+
+The rules accept Core instruction paths. Each profile still needs a concrete state relation, an initial match, a proof for every transition and a mapping from its scheduler and host guarantees to the fairness conditions. Keep these premises visible in the review
+
 ## Runtime contracts and evidence
 
 Use the Rattle MIR semantics for the Linux x86-64 target and the WASM instructions of the emitted module. Compare the ordered output bytes, host calls and effects on shared or foreign-visible memory. Observe a return value, an abort, a trap or divergence. Keep timeout, worker exhaustion and output exhaustion separate from guest failures
@@ -83,7 +93,9 @@ The [credit theorem](../tools/wasm/proofs/src/Deposit.antt) checks a fixed modul
 
 The [MIR refinement](../tools/wasm/proofs/output/src/Deposit.antt) uses Rattle’s `run_function` on the reconstructed function. For every unsigned 64-bit account, balance, amount and limit, it constructs an execution and shows that every completed run in the instruction model matches the MIR query and return value. The [verifier](../tools/wasm/proofs/deposit.mjs) also compares seven calls with a live instance, including two at the u64 boundary
 
-The verifier pins the source, ABI and MIR listing. The front end, correspondence between the printed MIR and its reconstruction, host balance update and engine remain trusted. The general trace and progress theorems remain open
+The [settlement proof](../tools/wasm/proofs/output/src/Deposit.antt) constructs a MIR machine execution through the foreign call and its reply for each completed run in the instruction model. Applying the returned value once to the balance map sets the selected account to the specified balance and leaves every other account unchanged
+
+The verifier pins the source, ABI and MIR listing. The front end, correspondence between the printed MIR and its reconstruction, actual host transaction and engine remain trusted. The general trace and progress obligations remain open
 
 ## Address conversion and integer memory operations
 
@@ -94,6 +106,8 @@ For every selected guard, [AnTT](../tools/wasm/proofs/output/src/Address.antt) m
 For every integer access identified by WABT, check the exact opcode, alignment and offset from the instruction bytes. Start with the operands on the stack. For accesses adjacent to a recognized guard, also check the intervening local indices and execution from the original 64-bit address. Construct the resulting stack or memory for an in-bounds access and a trap for an out-of-bounds access. Relate unsigned reads and integer writes to Rattle bytes without provenance
 
 Report static counts separately for guards, loads, stores and other integer accesses. Leave the program unchecked. The proof assumes instruction boundaries and local availability. It does not establish allocation validity, reachability from the entry point or agreement across threads
+
+Run [vector access tests](../tools/wasm/tests/vector-access.mjs) on the installed generator. For gather, scatter and contiguous masked accesses, trap on active addresses above the wasm32 range and skip inactive addresses. Check that the low address keeps its original bytes. For dynamic gets, sets and shuffles, accept the last valid index and reject both the first invalid index and a wide index with valid low bits
 
 ## Evidence from the fork imports
 
@@ -106,6 +120,8 @@ The refinement uses the donor's 32-bit `wasm_js` target with no threads or syste
 The application generator carries 64-bit addresses and checks them before narrowing, its full output contains imports and memory outside the integer decoder's profile
 
 The [entry proof](../tools/wasm/proofs/output/src/Entry.antt) checks both function bodies from the installed generator for a `u8` literal or a sum of two literals that fits in `u8`
+
+The [machine proof](../tools/wasm/proofs/output/src/Trace.antt) starts the reconstructed MIR program with empty memory, reserves a frame and returns through the caller. It constructs a `MayEnd` with that byte and no platform events. The matching Core execution preserves its initial store
 
 The [layout proof](../tools/wasm/proofs/output/src/Layout.antt) checks the fixed header, section lengths, function bodies and export indices against the entire byte string. It leaves the ten helpers and the name payload opaque. It constructs the export and callee witnesses for a Core projection with arbitrary code in the other slots
 
