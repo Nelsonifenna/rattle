@@ -32,9 +32,14 @@ MIR fixtures alone cannot establish which program the compiler received.
    and concrete generic arguments) against its index, parameter types and
    result types. Check the emitter's suggested layouts and indices. Require
    a derivation for every body in the table, including recursive callees.
-3. Derive [`Emits`](src/Rules.antt) for each body and use
-   [`Linking`](src/Linking.antt) to compose the simulations. Reject missing
-   instances, unsupported statements and unmatched instructions.
+3. Extend the call rule in [`Emits`](src/Rules.antt) and the table in
+   [`Linking`](src/Linking.antt) to carry concrete generic arguments.
+   Both currently assume `generic_args = []`. For a call such as
+   [`zeros<T>`](../../examples/zlib/deflate/src/lib.rt), resolve `T` in the
+   caller's context. Use those same arguments to look up the Wasm index and
+   build the callee's MIR context with `context_of`.
+4. Derive `Emits` for each body and compose the simulations with `Linking`.
+   Reject missing instances, unsupported statements and unmatched instructions.
 
 Track field layouts and `i32` and `i64` types across arguments, locals and
 multiple results. The codec needs 16- and 32-bit accesses, wide arithmetic,
