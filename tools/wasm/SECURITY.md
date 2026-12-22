@@ -7,6 +7,7 @@ Build trusted projects with a verified compiler and a matching source tree. Run 
 | Import | Local boundary | Check |
 |---|---|---|
 | [MIR generator](vendor/src/) and worker pool | [prepare.sh](prepare.sh) checks the compiler and tree. The generator link uses `--unproved`. [inspect.mjs](inspect.mjs) checks the module interface and memory limits | Compare with the interpreter, reject fallback traps and run the [swizzle regression](tests/profile.test.mjs) |
+| [MIR reader](vendor/src/main.rs) | Read the foreign names after the two item tables. Require a common type depth and unique IDs within each table across all input files | [Recompute the checksum](tests/vector-access.rt) for malformed payloads and check that the generator writes no module |
 | [Vector lowering](vendor/src/vector.rs) | Check each active address before conversion and each index before computing a lane address. An inactive lane may carry an invalid pointer | Run the [MIR cases](tests/vector-access.rt) against the installed generator and check the [sentinel bytes](tests/vector-access.mjs) after each call |
 | [Entry layout](proofs/output/src/Layout.antt) | The Core projection preserves the indices of three imports. The model omits their implementations | Change an export while keeping both executed functions intact and require AnTT to reject the layout |
 | [Address fragments](proofs/address.mjs) | Trust WABT for instruction boundaries and the selection of sites. AnTT checks each distinct byte sequence against its stated operation | Rebuild from source, compare the bundle and [reject changed traps and offsets](tests/address.test.mjs) |
@@ -36,7 +37,7 @@ In the library profile the application controls imports, memory and budgets. App
 
 A local build report detects drift. Anyone who can replace the bundle can replace the report. Use the signed release and run `rattle-wasm verify` with a trusted installation. The verifier regenerates the proof obligation from the rebuilt module and never executes a proof supplied by the project
 
-The [MIR check](proofs/output/src/Packed.antt) compares the leading function records with the machine model. It relies on the pinned compiler and the [record reader](proofs/deposit.mjs) to locate those records. It leaves the rest of the table and symbol resolution outside the proof
+The [MIR check](proofs/output/src/Packed.antt) reads both application tables, resolves each reachable function by ID and checks the foreign names. The compiler assigns those IDs and checks the file format. AnTT leaves checksums, linked libraries and unused bodies outside the proof
 
 The [release checks](../../.github/scripts/wasm-check.sh) run outside the signing job. The installer checks provenance against the tag revision and validates the cases with code from that revision before activation
 

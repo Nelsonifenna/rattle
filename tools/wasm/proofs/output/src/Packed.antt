@@ -1,15 +1,18 @@
 -- Encode the reachable MIR records of the two installed checks.
 -- Each unsupported constructor emits 256, which cannot match an input byte.
-from Prim.Native.Nat use ℕ, zero, suc, ◌%◌, ◌/◌
+from Prim.Native.Nat use ℕ, zero, suc, ◌%◌, ◌/◌, ◌+◌, ◌*◌
 from RattleLanguage.Syntax use
     Function, Body, Statement, Ty, Operand, Rvalue, BinaryOp, copy, constant, operand, binary,
     unit, bool, usize, raw_pointer, non_null, int, u8, u32, u64, add, sub, strict, gt,
     skip, seq, assign, block, exit, return, call, function
 from RattleWasmOutput.Trace use main-id
-from RattleWasmOutput.Deposit use credit-id, limit-id, wrapper, mir as credit
+from RattleWasmOutput.Deposit use credit-id, limit-id, foreign-id, wrapper, mir as credit
 from RattleWasmOutput.Entry use mir
 from std.List use List, [], ◌∷◌, ◌++◌
-from native.List use length
+from native.List use length, take, drop
+from native.Bool use eqb, ltb
+from std.Bool use Bool, cond, true, false, ◌&&◌
+from std.Option use Option, some, none
 from std.Path use ◌≡◌
 
 abbrev Bytes : Type 0
@@ -78,15 +81,82 @@ abbrev mutual
   statement (return x) = 13 ∷ arg x
   statement _ = [ 256 ]
 
-abbrev item : ℕ → Bytes → Function → Bytes
-item id name f = little 8 id ++ (length name ∷ name) ++ sized
-    ([ f.generics.parameter_count, length f.generics.terms ] ++ vector ty f.parameters ++ ty f.result ++
-     vector ty f.variables ++ [ 0 ] ++ raw (count f.body) (statements f.body))
+abbrev payload : Function → Bytes
+payload f = [ f.generics.parameter_count, length f.generics.terms ] ++ vector ty f.parameters ++ ty f.result ++
+    vector ty f.variables ++ [ 0 ] ++ raw (count f.body) (statements f.body)
+
+-- Read both tables from the start of the file. The two profiles use only
+-- one-byte compact lengths. Bodies of unrelated items stay opaque.
+record Row : Type 0 where
+    id : ℕ
+    name : Bytes
+    body : Bytes
+
+abbrev number : Bytes → ℕ
+number [] = 0
+number (b ∷ bs) = b + 256 * number bs
+
+abbrev find : ℕ → List Row → Option Row
+find id [] = none
+find id (r ∷ rs) = cond (eqb id r.id) (some r) (find id rs)
+
+abbrev fresh : ℕ → List Row → Bool
+fresh id [] = true
+fresh id (r ∷ rs) = cond (eqb id r.id) false (fresh id rs)
+
+abbrev rows : ℕ → Bytes → List Row → (List Row → Bytes → Option (List Row)) → Option (List Row)
+rows zero bs seen done = done seen bs
+rows (suc n) (a ∷ b ∷ c ∷ d ∷ e ∷ f ∷ g ∷ h ∷ size ∷ rest) seen done =
+    let id = number [ a, b, c, d, e, f, g, h ] in
+    let field = drop size rest in
+    let len = number (take 4 field) in
+    let body = drop 4 field in
+    cond (ltb size 255 && fresh id seen && eqb (length (take 4 field)) 4 && eqb (length (take len body)) len)
+        (rows n (drop len body) (record { id = id; name = take size rest; body = take len body } ∷ seen) done)
+        none
+rows (suc _) _ _ _ = none
+
+abbrev matches : Bytes → Bytes → Bool
+matches [] [] = true
+matches (a ∷ xs) (b ∷ ys) = eqb a b && matches xs ys
+matches _ _ = false
+
+-- The version line carries the compiler hash. Link versions, the type
+-- depth limit and the final eight-byte checksums come from the compiler.
+abbrev table : Bytes → ℕ → ℕ → Bytes → Option (List Row)
+table bytes functions declarations imports =
+    let header = [ 32, 109, 105, 114, 10 ] ++ little 8 10 ++ take 10 (drop 36 bytes) ++ little 4 128 in
+    cond (matches (take 7 bytes) [ 114, 97, 116, 116, 108, 101, 32 ] &&
+          matches (take 27 (drop 23 bytes)) header &&
+          matches (take 1 (drop 58 bytes)) [ functions ])
+        (rows functions (drop 59 bytes) [] (λ fs tail.
+            cond (matches (take 1 tail) [ declarations ])
+              (rows declarations (drop 1 tail) [] (λ _ rest.
+                cond (matches (take (length imports) rest) imports &&
+                      eqb (length (drop (length imports) rest)) 8) (some fs) none))
+              none))
+        none
+
+abbrev main-row : Rvalue → Row
+main-row rhs = record { id = main-id; name = [ 97, 112, 112, 58, 58, 109, 97, 105, 110 ]; body = payload (mir rhs) }
+
+abbrev select : ℕ → Option (List Row) → Option Row
+select id none = none
+select id (some fs) = find id fs
 
 abbrev pub EntryRecords : Rvalue → Bytes → Type 0
-EntryRecords rhs bytes = bytes ≡ 5 ∷ item main-id [ 97, 112, 112, 58, 58, 109, 97, 105, 110 ] (mir rhs)
+EntryRecords rhs bytes = select main-id (table bytes 5 1 [ 0 ]) ≡ some (main-row rhs)
+
+-- The foreign list contains limit and app::limit::adapter.
+abbrev imports : Bytes
+imports = [ 2, 5, 108, 105, 109, 105, 116, 19, 97, 112, 112, 58, 58, 108,
+            105, 109, 105, 116, 58, 58, 97, 100, 97, 112, 116, 101, 114 ]
 
 abbrev pub CreditRecords : Bytes → Type 0
-CreditRecords bytes = bytes ≡ 7 ∷
-    (item limit-id [ 97, 112, 112, 58, 58, 108, 105, 109, 105, 116 ] wrapper ++
-     item credit-id [ 97, 112, 112, 58, 58, 99, 114, 101, 100, 105, 116 ] credit)
+CreditRecords bytes =
+    let fs = table bytes 7 3 imports in
+    (select limit-id fs ≡ some (record {
+        id = limit-id; name = [ 97, 112, 112, 58, 58, 108, 105, 109, 105, 116 ]; body = payload wrapper }))
+    × (select credit-id fs ≡ some (record {
+        id = credit-id; name = [ 97, 112, 112, 58, 58, 99, 114, 101, 100, 105, 116 ]; body = payload credit }))
+    × (select foreign-id fs ≡ none)

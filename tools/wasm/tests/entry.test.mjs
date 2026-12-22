@@ -96,6 +96,25 @@ test('Reject a changed MIR summand with the original module', (t) => {
     mir[118] = 21
     const term = obligation([20, 22], readFileSync(join(bundle, 'program.wasm')), mir)
     assert.throws(() => verifyTerm(term), /TypeMismatch.*packed/)
-    mir.writeUInt32LE(0xffffffff, 77)
-    assert.throws(() => obligation([20, 22], readFileSync(join(bundle, 'program.wasm')), mir), /record size/)
+})
+
+test('Resolve main by ID across the entire MIR table', (t) => {
+    const { bundle } = project(t, '20 + 22')
+    const mir = readFileSync(join(bundle, 'program.rtm'))
+    const wasm = readFileSync(join(bundle, 'program.wasm'))
+    const check = (bytes) => verifyTerm(obligation([20, 22], wasm, bytes))
+    const main = mir.subarray(59, 140)
+    const allocator = mir.subarray(140, 308)
+    assert.equal(main.readBigUInt64LE(), 12930405624297993497n)
+    assert.equal(allocator.readBigUInt64LE(), 753638104249797872n)
+    // Moving a record leaves its ID intact. Reusing the ID makes lookup ambiguous.
+    check(Buffer.concat([mir.subarray(0, 59), allocator, main, mir.subarray(308)]))
+    const duplicate = Buffer.from(mir)
+    main.copy(duplicate, 140, 0, 8)
+    assert.throws(() => check(duplicate), /TypeMismatch.*packed/)
+    const oversized = Buffer.from(mir)
+    oversized.writeUInt32LE(0xffffffff, 77)
+    assert.throws(() => check(oversized), /TypeMismatch.*packed/)
+    assert.throws(() => check(mir.subarray(0, -1)), /TypeMismatch.*packed/)
+    assert.throws(() => check(Buffer.alloc(2049)), /MIR file size/)
 })

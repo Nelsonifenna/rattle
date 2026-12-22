@@ -95,9 +95,11 @@ The [MIR refinement](../tools/wasm/proofs/output/src/Deposit.antt) uses Rattleâ€
 
 The [settlement proof](../tools/wasm/proofs/output/src/Deposit.antt) constructs a MIR machine execution through the foreign call and its reply for each completed run in the instruction model. Applying the returned value once to the balance map sets the selected account to the specified balance and leaves every other account unchanged
 
-The verifier pins the source, ABI and MIR listing. [AnTT](../tools/wasm/proofs/output/src/Packed.antt) encodes the functions used by the machine proof and checks the function count and leading records in `program.rtm`. The credit check covers `app::limit` and `app::credit`. The entry check covers `app::main`. Reject a different foreign symbol or summand even when the WASM bytes match
+The verifier pins the source, ABI and MIR listing. [AnTT](../tools/wasm/proofs/output/src/Packed.antt) reads the complete `program.rtm`, checks both table boundaries and the foreign names, and finds the functions used by the machine proof by ID. The credit check covers `app::limit` and `app::credit`. The entry check covers `app::main`. Reject a different foreign symbol or summand even when the WASM bytes match
 
-The front end, selection of MIR records, host transaction and engine remain trusted. The verifier compares the entire file with a fresh build. The proof leaves the header, remaining records and general MIR decoding open. The general trace and progress obligations remain open
+The [generator](../tools/wasm/vendor/src/main.rs) must read the foreign list and consume the full payload. Reject a duplicate function or declaration ID across input files, inconsistent type depth, a truncated list or extra bytes. Exercise these checks with valid file checksums
+
+The front end, ID assignment, host transaction and engine remain trusted. The verifier compares the entire file with a fresh build. The proof leaves checksums, library linking, unused bodies and general MIR decoding open. The general trace and progress obligations remain open
 
 ## Address conversion and integer memory operations
 

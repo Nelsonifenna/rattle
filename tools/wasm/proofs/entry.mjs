@@ -124,7 +124,7 @@ from native.Decide use dec_lt, dec_le
 from std.List use List, [], ◌∷◌, ◌++◌
 from std.Path use refl
 
-pub packed : EntryRecords (${rhs}) ${records(mir, 1)}
+pub packed : EntryRecords (${rhs}) ${records(mir)}
 packed = refl
 
 pub entry : Checked (${rhs}) ${n} ${budget} ${imm} [ ${start.join(', ')} ] [ ${main.join(', ')} ]

@@ -94,6 +94,11 @@ test('Reject a different MIR balance even when the module is unchanged', () => {
         assert.equal(mir.readBigUInt64LE(109), 8658350487742529434n)
         mir[109] ^= 1
         assert.throws(() => verifyTerm(depositTerm(module, mir)), /TypeMismatch.*packed/)
+        const names = read(join(bundle, 'program.rtm'))
+        const adapter = names.indexOf('app::limit::adapter')
+        assert.ok(adapter > 0)
+        names[adapter] ^= 1
+        assert.throws(() => verifyTerm(depositTerm(module, names)), /TypeMismatch.*packed/)
         const changed = term.replace('Trace 7 60 50 100 60', 'Trace 7 60 50 100 110')
         assert.notEqual(changed, term)
         assert.throws(() => verifyTerm(changed), /case1/)

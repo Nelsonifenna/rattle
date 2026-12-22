@@ -56,21 +56,10 @@ case${i} = ((simp (pure-bind, trigger-bind, node-bind), simp pure-bind),
         .join('')
 }
 
-// The pinned compiler writes a version line, a version vector, the type
-// depth limit and eight metadata bytes before the function table. AnTT checks the
-// count and every byte of the first reachable records, including their sizes.
-export function records(mir, count) {
-    assert.match(mir.subarray(0, 28).toString('latin1'), /^rattle [0-9a-f]{16} mir\n$/)
-    assert.equal(mir.readBigUInt64LE(28), 10n, 'Unexpected MIR version vector length')
-    assert.equal(mir.readUInt32LE(46), 128, 'Unexpected MIR configuration')
-    const start = 58
-    let pos = start + 1
-    for (let i = 0; i < count; ++i) {
-        pos += 9 + mir.readUInt8(pos + 8)
-        pos += 4 + mir.readUInt32LE(pos)
-        assert.ok(pos <= mir.length && pos - start <= 512, 'Invalid MIR record size')
-    }
-    return list(mir.subarray(start, pos))
+// Give AnTT the complete file. It locates the tables and checks the IDs.
+export function records(mir) {
+    assert.ok(mir.length > 0 && mir.length <= 2048, 'Unsupported MIR file size')
+    return list(mir)
 }
 
 export function depositTerm(bytes, mir) {
@@ -94,8 +83,8 @@ from std.List use [], ◌∷◌, ◌++◌
 from std.Path use refl
 from native.Decide use dec_lt, dec_le
 
-pub packed : CreditRecords ${records(mir, 2)}
-packed = refl
+pub packed : CreditRecords ${records(mir)}
+packed = (refl, refl, refl)
 
 pub result : (Checked
     ${list(bytes)}

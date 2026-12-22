@@ -194,9 +194,9 @@ For `20 + 22`, the [MIR machine](proofs/output/src/Trace.antt) starts with empty
 
 The [layout check](proofs/output/src/Layout.antt) matches the full byte string against the fixed section layout. It counts three imports and ten helpers before `_start` and checks both calls against type 11. The Core proof works for arbitrary code in the unused slots
 
-[AnTT](proofs/output/src/Packed.antt) checks the bytes of `app::main` in `program.rtm`. For credit it checks both the deposit rule and the limit wrapper. Changing 20 to 21 in MIR breaks the entry proof even if the WASM module still returns 42
+[AnTT](proofs/output/src/Packed.antt) reads the function and declaration tables in `program.rtm` and finds `app::main` by ID. For credit it checks both the deposit rule and the limit wrapper. Changing 20 to 21 in MIR breaks the entry proof even if the WASM module still returns 42
 
-This relies on the compiler front end, the selection of MIR records and the correspondence between the fixed layout and its Core projection. The proof leaves the helper bodies and debug names opaque
+This relies on the compiler front end, symbol IDs and library linking and the correspondence between the fixed layout and its Core projection. The proof leaves the helper bodies and debug names opaque
 
 Publication stays blocked under the [five release requirements](../../spec/wasm.spec.md#required-for-alpha3)
 

@@ -138,13 +138,16 @@ agrees limit balances a x ha hb hx hl =
             (dec_lt (limit a) (balances a)) (dec_lt (limit a - balances a) x)
             (dec_lt (limit a) (balances a + x))) ))
 
+abbrev pub foreign-id : ℕ
+foreign-id = 8658350487742529434
+
 abbrev pub wrapper : Function
 wrapper = record {
     generics = record { parameter_count = 0; terms = [] };
     parameters = [ int u64 ];
     result = int u64;
     variables = [ int u64 ];
-    body = call 1 (function 8658350487742529434 []) [ copy 0 ] ⨾ return (copy 1) ⨾ skip;
+    body = call 1 (function foreign-id []) [ copy 0 ] ⨾ return (copy 1) ⨾ skip;
 }
 
 abbrev forward : ℕ → Value → Tree (Op ⊕ Call) Value
@@ -157,7 +160,7 @@ forward a l =
 -- symbol or argument shape faults instead of receiving a default limit.
 abbrev respond : (ℕ → ℕ) → ℕ → List Value → Concrete → Tree (Op ⊕ Call) Value
 respond limit id [ Value.int u64 (pos a) ] (scalar (int u64)) =
-    cond (eqb id 8658350487742529434) (pure (word (limit a))) (node fault)
+    cond (eqb id foreign-id) (pure (word (limit a))) (node fault)
 respond _ _ _ _ = node fault
 
 abbrev pub program : (ℕ → ℕ) → Program
@@ -178,7 +181,7 @@ request a = query (record { id = limit-id; generic_args = [] })
     [ word a ] (scalar (int u64))
 
 abbrev external : ℕ → Invocation
-external a = query (record { id = 8658350487742529434; generic_args = [] })
+external a = query (record { id = foreign-id; generic_args = [] })
     [ word a ] (scalar (int u64))
 
 pub machine : (limit : ℕ → ℕ) (a b x n : ℕ) → Bound a → Bound (limit a) → Trace a b x (limit a) n
