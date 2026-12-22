@@ -1,0 +1,33 @@
+#![dialect(Rust)]
+
+// Compute one swap in the smallest units of each token
+#[unconfined]
+fn main() -> u8 {
+    let mut args = std::env::args().skip(1);
+    let mut values = [0u64; 8];
+    for v in &mut values {
+        *v = args.next().unwrap().parse::<u64>().unwrap();
+    }
+    let [x, y, protocol, supply, lp, fee, amount, minimum] = values;
+    // These bounds keep x * y * 10000 below 10^35 and both fee products within u64
+    assert!(x > 0 && x < 10000000000000 && y > 0 && y < 1000000000000000000);
+    assert!(supply > 1000000000 && amount > 0 && amount <= 10000000000);
+    assert!(lp <= 100 && fee <= 100 && protocol < 10000000000000);
+    let scaled = (x as u128) * 10000;
+    let divisor = scaled + (amount as u128) * ((10000 - fee - lp) as u128);
+    let remaining = ((scaled * (y as u128) + divisor - 1) / divisor) as u64;
+    let paid = y - remaining;
+    if rule::accepts(paid, minimum) {
+        let cut = amount * fee / 10000;
+        let reward = amount * lp / 10000;
+        // Use the remainder from the high limb to compute the low 64 bits of Q128 growth
+        let numerator = (reward as u128) << 64;
+        let high = numerator / (supply as u128);
+        let low = ((numerator % (supply as u128)) << 64) / (supply as u128);
+        println!("{} {} {} {} {} {}", x + amount - cut - reward, remaining,
+                 protocol + cut, paid, high as u64, low as u64);
+    } else {
+        println!("{} {} {} 0 0 0", x, y, protocol);
+    }
+    0
+}

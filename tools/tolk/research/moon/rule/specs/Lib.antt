@@ -1,0 +1,13 @@
+from Prim.Native.Nat use ℕ, ◌<◌
+from native.Bool use leb, eqb, leb-eq-true_iff, leb-eq-false_iff, eqb-eq-false_iff
+from std.Bool use Bool, cond, true, false
+from RattleGenerated.Prelude use ◌+◌, ◌≡◌
+
+abbrev pub accepts : ℕ → ℕ → Bool
+accepts paid minimum = cond (eqb paid 0) false (leb minimum paid)
+
+pub exact : (paid : ℕ) → 0 < paid → accepts paid paid ≡ true
+exact paid positive = grind_qf (positive, eqb-eq-false_iff paid 0, leb-eq-true_iff paid paid)
+
+pub above : (paid : ℕ) → accepts paid (paid + 1) ≡ false
+above paid = grind_qf (leb-eq-false_iff (paid + 1) paid)

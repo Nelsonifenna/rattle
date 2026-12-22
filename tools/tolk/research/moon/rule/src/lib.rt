@@ -1,0 +1,6 @@
+#[total]
+pub fn accepts(paid: u64, minimum: u64) -> bool
+    ensures { result ≡ specs.accepts paid minimum }
+{
+    paid != 0 && paid >= minimum
+}
