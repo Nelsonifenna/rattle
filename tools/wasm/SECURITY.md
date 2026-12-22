@@ -17,8 +17,8 @@ Build trusted projects with a verified compiler and a matching source tree. Run 
 The [import history](README.md#upstream-and-local-changes) preserves the donor commits. Compare the generator at import and the local edits separately
 
 ```bash
-git diff --exit-code eddf48289:src 58a120af3:tools/wasm/vendor/src
-git diff 58a120af3 HEAD -- tools/wasm/vendor/src
+git diff --exit-code eddf48289:src 132e10e21:tools/wasm/vendor/src
+git diff 132e10e21 HEAD -- tools/wasm/vendor/src
 git diff b91791ecc:wasm-model/src HEAD:tools/wasm/proofs/model/src
 ```
 

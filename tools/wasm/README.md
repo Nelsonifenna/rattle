@@ -273,13 +273,13 @@ The models use the repository [Apache license](../../LICENSE) and [notices](../.
 
 [The upstream revision](https://github.com/mikamika06/rattle-wasm/tree/eddf482896cb6552ec5566c951a60f856d181f8c) supplies the [MIR generator](vendor/src/), [diagnostic programs](vendor/diagnostic/), [license](vendor/LICENSE) and [notices](vendor/NOTICE)
 
-The [import commit](https://github.com/ever-guild/rattle/commit/58a120af35de65d6cb24e016f6ea9da997239cf4) keeps the upstream history as its second parent, including the original authors and commit IDs
+The [import commit](https://github.com/ever-guild/rattle/commit/132e10e21cf47237cf3aa16f7ff390410a21bb7d) keeps the upstream history as its second parent, including the original authors and commit IDs
 
 Follow the original paths to review the generator and diagnostic changes before the import
 
 ```bash
 git log eddf482896cb6552ec5566c951a60f856d181f8c -- src tests/rattle
-git diff 58a120af3 HEAD -- tools/wasm/vendor
+git diff 132e10e21 HEAD -- tools/wasm/vendor
 ```
 
 The [build script](prepare.sh) adapts the upstream crate order and builds the generator with Rattle from the matching source and compiler
