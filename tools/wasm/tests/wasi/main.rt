@@ -1,0 +1,43 @@
+unsafe extern "C" {
+    safe fn wasi_args_sizes_get(count: u32, bytes: u32) -> u32;
+    safe fn wasi_environ_sizes_get(count: u32, bytes: u32) -> u32;
+    safe fn wasi_clock_time_get(id: u32, precision: u64, time: u32) -> u32;
+    safe fn wasi_random_get(buf: u32, size: u32) -> u32;
+    safe fn wasi_path_open(dir: u32, flags: u32, path: u32, len: u32, open: u32,
+        rights: u64, inherited: u64, fdflags: u32, fd: u32) -> u32;
+    safe fn wasi_fd_read(fd: u32, buffers: u32, len: u32, read: u32) -> u32;
+    safe fn wasi_fd_close(fd: u32) -> u32;
+    safe fn wasi_fd_prestat_get(fd: u32, info: u32) -> u32;
+}
+
+fn main() {
+    let mut count = 0u32;
+    let mut bytes = 0u32;
+    let mut stamp = 0u64;
+    let n = u32::try_from(&mut count as *mut u32 as usize).unwrap();
+    let len = u32::try_from(&mut bytes as *mut u32 as usize).unwrap();
+    let buf = u32::try_from(&mut stamp as *mut u64 as usize).unwrap();
+    assert_eq!(wasi_args_sizes_get(n, len), 0);
+    println!("args {}", count);
+    assert_eq!(wasi_environ_sizes_get(n, len), 0);
+    println!("environment {}", count);
+    assert_eq!(wasi_clock_time_get(0, 1, buf), 0);
+    assert!(stamp > 0);
+    assert_eq!(wasi_random_get(buf, 8), 0);
+    let allowed = wasi_fd_prestat_get(3, buf) == 0;
+    println!("preopen {}", allowed);
+    let path = b"note.txt";
+    let name = u32::try_from(path.as_ptr() as usize).unwrap();
+    let error = wasi_path_open(3, 0, name, 8, 0, 2, 0, 0, n);
+    if !allowed {
+        assert_ne!(error, 0);
+        return;
+    }
+    assert_eq!(error, 0);
+    let fd = count;
+    let buffers = [buf, 8u32];
+    let vec = u32::try_from(buffers.as_ptr() as usize).unwrap();
+    assert_eq!(wasi_fd_read(fd, vec, 1, len), 0);
+    assert_eq!(wasi_fd_close(fd), 0);
+    println!("read {} bytes", bytes);
+}

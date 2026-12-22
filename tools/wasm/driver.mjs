@@ -1,11 +1,18 @@
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { readFileSync as read, writeFileSync as write, mkdtempSync, rmSync, chmodSync } from 'node:fs'
+import {
+    existsSync,
+    readFileSync as read,
+    writeFileSync as write,
+    mkdtempSync,
+    rmSync,
+    chmodSync
+} from 'node:fs'
 import { join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import assert from 'node:assert/strict'
 import { inspect } from './inspect.mjs'
-import { toWasi } from './wasi.mjs'
+import { toWasi, wasiBindings } from './wasi.mjs'
 import { execute, maxWorkers } from './host.mjs'
 
 export const sha = (bytes) => createHash('sha256').update(bytes).digest('hex')
@@ -124,9 +131,13 @@ function foreign(profile, out) {
 export function build(source, out, profile = 'node') {
     if (!['node', 'threads', 'wasi', 'ffi'].includes(profile)) throw Error('Unknown profile')
     const id = identity()
+    const manifest = resolve(out, '../wasi.json')
+    const declarations = profile === 'wasi' && existsSync(manifest) ? read(manifest) : null
+    const calls = declarations ? JSON.parse(declarations) : []
+    const bindings = wasiBindings(calls)
     if (
         (profile !== 'threads' && /\bthread\b/.test(source.toString())) ||
-        (profile !== 'ffi' && /\b(?:unsafe|extern)\b/.test(source.toString())) ||
+        (profile !== 'ffi' && !bindings.length && /\b(?:unsafe|extern)\b/.test(source.toString())) ||
         /\b(?:include(?:_str|_bytes)?|asm|global_asm|env|option_env)\b|\bmod\s+\w+\s*;|#\s*\[\s*path\b/.test(
             source.toString()
         )
@@ -137,13 +148,21 @@ export function build(source, out, profile = 'node') {
         const { bytes, traps, mir } = compile(source, 'app', dir)
         if (traps) throw Error('Generator fallback traps: ' + traps)
         const ffi = foreign(profile, out)
-        const inspection = inspect(bytes, profile === 'threads', ffi.bindings)
-        const wasi = profile === 'wasi' ? toWasi(bytes) : null
+        const inspection = inspect(bytes, profile === 'threads', profile === 'wasi' ? bindings : ffi.bindings)
+        const wasi = profile === 'wasi' ? toWasi(bytes, calls) : null
         const report = {
             profile,
             ...(profile === 'threads' ? { maxWorkers } : {}),
             ...ffi.meta,
-            ...(wasi ? { wasi: sha(wasi) } : {}),
+            ...(wasi
+                ? {
+                      wasi: sha(wasi),
+                      wasiImports: WebAssembly.Module.imports(new WebAssembly.Module(wasi)).map(
+                          (entry) => entry.name
+                      )
+                  }
+                : {}),
+            ...(declarations ? { wasiManifest: sha(declarations) } : {}),
             ...id,
             source: sha(source),
             mir,

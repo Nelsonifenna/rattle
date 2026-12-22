@@ -100,3 +100,51 @@ test('Return short writes and errors to the guest and preserve stderr', () => {
         [1, 65536, 3, 1]
     ])
 })
+
+test('Use only declared WASI imports and read a file only with a preopen', () => {
+    const project = mkdtempSync(join(tmpdir(), 'wasi-project-'))
+    try {
+        const bundle = mkdtempSync(join(project, 'out-'))
+        const source = readFileSync(new URL('./wasi/main.rt', import.meta.url))
+        const names = JSON.parse(readFileSync(new URL('./wasi/wasi.json', import.meta.url)))
+        const manifest = join(project, 'wasi.json')
+        assert.throws(() => build(source, bundle, 'wasi'), /Unsupported source/)
+        writeFileSync(manifest, JSON.stringify(['unknown']))
+        assert.throws(() => build(source, bundle, 'wasi'), /Unknown WASI/)
+        writeFileSync(manifest, JSON.stringify(names.slice(1)))
+        assert.throws(() => build(source, bundle, 'wasi'), /Unsupported imports/)
+        writeFileSync(manifest, JSON.stringify(names))
+        const report = build(source, bundle, 'wasi')
+        assert.deepEqual(report.wasiImports.sort(), [...names, 'fd_write', 'proc_exit'].sort())
+        const module = new WebAssembly.Module(readFileSync(join(bundle, 'program.wasi.wasm')))
+        assert.ok(
+            WebAssembly.Module.imports(module).every((entry) => entry.module === 'wasi_snapshot_preview1')
+        )
+        writeFileSync(join(project, 'note.txt'), 'hello')
+        for (const allow of [false, true]) {
+            const out = join(project, 'stdout')
+            const stdout = openSync(out, 'w')
+            const wasi = new WASI({
+                version: 'preview1',
+                returnOnExit: true,
+                stdout,
+                args: ['program', 'demo'],
+                env: allow ? { DEMO: 'yes' } : {},
+                preopens: allow ? { '/input': project } : {}
+            })
+            try {
+                assert.equal(wasi.start(new WebAssembly.Instance(module, wasi.getImportObject())), 0)
+            } finally {
+                closeSync(stdout)
+            }
+            assert.equal(
+                readFileSync(out, 'utf8'),
+                allow
+                    ? 'args 2\nenvironment 1\npreopen true\nread 5 bytes\n'
+                    : 'args 2\nenvironment 0\npreopen false\n'
+            )
+        }
+    } finally {
+        rmSync(project, { recursive: true, force: true })
+    }
+})
