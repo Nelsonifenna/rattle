@@ -1,0 +1,102 @@
+import { build } from '../driver.mjs'
+import { openSync, closeSync } from 'node:fs'
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { execFileSync } from 'node:child_process'
+import { WASI } from 'node:wasi'
+import { toWasi } from '../wasi.mjs'
+
+const dir = mkdtempSync(join(tmpdir(), 'rattle-wasi-test-'))
+test.after(() => rmSync(dir, { recursive: true, force: true }))
+
+test('converts an inspected profile module for Node WASI preview1', () => {
+    const report = build(readFileSync(new URL('./counter/main.rt', import.meta.url)), dir, 'wasi')
+    assert.match(report.wasi, /^[0-9a-f]{64}$/)
+    const converted = readFileSync(join(dir, 'program.wasi.wasm'))
+    const module = new WebAssembly.Module(converted)
+    assert.deepEqual(
+        WebAssembly.Module.imports(module).map(({ module, name }) => [module, name]),
+        [
+            ['wasi_snapshot_preview1', 'proc_exit'],
+            ['wasi_snapshot_preview1', 'fd_write']
+        ]
+    )
+    const out = join(dir, 'stdout')
+    const stdout = openSync(out, 'w')
+    const wasi = new WASI({
+        stdout,
+        returnOnExit: true,
+        version: 'preview1',
+        args: [],
+        env: {},
+        preopens: {}
+    })
+    const instance = new WebAssembly.Instance(module, { wasi_snapshot_preview1: wasi.wasiImport })
+    try {
+        assert.equal(wasi.start(instance), 0)
+    } finally {
+        closeSync(stdout)
+    }
+    assert.deepEqual(readFileSync(out), readFileSync(new URL('./counter/expected.txt', import.meta.url)))
+})
+
+test('rejects a module with a live unsupported remainder call', () => {
+    const wat = join(dir, 'live-remainder.wat')
+    const wasm = join(dir, 'live-remainder.wasm')
+    writeFileSync(
+        wat,
+        `(module
+      (import "rattle" "abort" (func $abort (param i32)))
+      (import "rattle" "trap" (func $trap (param i32 i32)))
+      (import "rattle" "remainder" (func $rem (param f64 f64) (result f64)))
+      (import "sys" "write" (func $write (param i64 i64 i64) (result i64)))
+      (import "sys" "report" (func $report (param i64 i64) (result i64)))
+      (memory (export "memory") 129 4096)
+      (func (export "_start") (result i32) f64.const 3 f64.const 2 call $rem drop i32.const 0))`
+    )
+    execFileSync('wat2wasm', [wat, '-o', wasm])
+    assert.throws(() => toWasi(readFileSync(wasm)), /Unsupported live imports/)
+})
+
+test('Return short writes and errors to the guest and preserve stderr', () => {
+    const wat = join(dir, 'write.wat')
+    writeFileSync(
+        wat,
+        `(module
+      (import "rattle" "abort" (func (param i32)))
+      (import "rattle" "trap" (func (param i32 i32)))
+      (import "rattle" "remainder" (func (param f64 f64) (result f64)))
+      (import "sys" "report" (func $report (param i64 i64) (result i64)))
+      (import "sys" "write" (func $write (param i64 i64 i64) (result i64)))
+      (memory (export "memory") 129 4096)
+      (func (export "_start") (result i32)
+        i64.const 65536 i64.const 5 call $report i64.const 2 i64.ne if unreachable end
+        i64.const 1 i64.const 65536 i64.const 3 call $write i64.const -1 i64.ne if unreachable end
+        i32.const 23))`
+    )
+    execFileSync('wat2wasm', [wat, '-o', wat + '.wasm'])
+    const module = new WebAssembly.Module(toWasi(readFileSync(wat + '.wasm')))
+    const calls = []
+    const instance = new WebAssembly.Instance(module, {
+        wasi_snapshot_preview1: {
+            proc_exit(code) {
+                throw Error('exit ' + code)
+            },
+            fd_write(fd, ptr, count, out) {
+                const view = new DataView(instance.exports.memory.buffer)
+                calls.push([fd, view.getUint32(ptr, true), view.getUint32(ptr + 4, true), count])
+                if (fd === 1) return 8
+                view.setUint32(out, 2, true)
+                return 0
+            }
+        }
+    })
+    assert.throws(() => instance.exports._start(), /exit 23/)
+    assert.deepEqual(calls, [
+        [2, 65536, 5, 1],
+        [1, 65536, 3, 1]
+    ])
+})
