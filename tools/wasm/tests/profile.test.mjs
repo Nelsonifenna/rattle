@@ -1,0 +1,62 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync, readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { execFileSync } from 'node:child_process'
+import { build, run } from '../driver.mjs'
+import { execute } from '../host.mjs'
+import { inspect } from '../inspect.mjs'
+
+const dir = mkdtempSync(join(tmpdir(), 'wasm test '))
+test.after(() => rmSync(dir, { recursive: true, force: true }))
+const source = readFileSync(new URL('./counter/main.rt', import.meta.url))
+function moduleWith(body, signature = 'i32', name = 'report') {
+    const file = join(dir, 'test.wat')
+    writeFileSync(
+        file,
+        `(module
+      (import "rattle" "abort" (func (param ${signature})))
+      (import "rattle" "trap" (func (param i32 i32)))
+      (import "rattle" "remainder" (func (param f64 f64) (result f64)))
+      (import "sys" "write" (func (param i64 i64 i64) (result i64)))
+      (import "sys" "${name}" (func (param i64 i64) (result i64)))
+      (memory (export "memory") 129 4096)
+      (func (export "_start") (result i32) ${body} i32.const 0))`
+    )
+    execFileSync('wat2wasm', [file, '-o', file + '.wasm'])
+    return readFileSync(file + '.wasm')
+}
+test('Reject unsupported imports, signatures and unreachable fallback calls', () => {
+    assert.throws(() => inspect(moduleWith('', 'i64')), /signature/)
+    assert.throws(() => inspect(moduleWith('', 'i32', 'socket')), /imports/)
+    assert.throws(() => inspect(moduleWith('unreachable i32.const 0 i32.const 0 call 1')), /fallback/)
+})
+for (const [reason, body] of Object.entries({
+    trap: 'unreachable',
+    'user-abort': 'i32.const 0 call 0',
+    overflow: 'i32.const 1 call 0',
+    timeout: 'loop br 0 end',
+    'host-error': 'i64.const 1 i64.const 4294967296 i64.const 1 call 3 drop',
+    'output-limit': 'i64.const 1 i64.const 0 i64.const 42 call 3 drop'
+}))
+    test(reason, async () => {
+        const bytes = moduleWith(body)
+        inspect(bytes)
+        const result = await execute(bytes, { timeoutMs: 1000, outputBytes: 8 })
+        assert.equal(result.reason, reason)
+    })
+test('Check source, module, host and report before execution', async () => {
+    assert.throws(() => build(Buffer.from('fn main() { let n: u8 = false; }'), dir), /error/)
+    assert.throws(() => build(Buffer.from('mod dependency;'), dir), /Unsupported/)
+    build(source, dir)
+    await assert.rejects(run(Buffer.from('different'), dir))
+    for (const name of ['program.wasm', 'program.rtm', 'host.mjs', 'build.json']) {
+        const path = join(dir, name)
+        const original = readFileSync(path)
+        writeFileSync(path, 'edited')
+        await assert.rejects(run(source, dir))
+        writeFileSync(path, original)
+    }
+    assert.equal((await run(source, dir)).reason, 'return')
+})

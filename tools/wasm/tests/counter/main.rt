@@ -1,0 +1,25 @@
+#![dialect(Rust)]
+
+struct Counter {
+    last: u64,
+    count: u64,
+}
+
+impl Counter {
+    fn add(&mut self, q: u64, delta: u64) -> bool {
+        if q <= self.last {
+            return false;
+        }
+        self.last = q;
+        self.count += delta;
+        true
+    }
+}
+
+fn main() {
+    let mut counter = Counter { last: 0, count: 0 };
+    for (q, delta) in [(1, 7), (1, 7), (2, 1)] {
+        let accepted = counter.add(q, delta);
+        println!("request={q} accepted={accepted} last={} count={}", counter.last, counter.count);
+    }
+}
