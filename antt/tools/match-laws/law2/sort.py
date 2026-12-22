@@ -17,10 +17,11 @@ import collections
 import json
 import os
 import sys
+from pathlib import Path
 
 OUT, L = sys.argv[1], sys.argv[2]
 show = len(sys.argv) > 3
-meta = json.load(open(OUT + "/meta.json"))
+meta = json.loads(Path(OUT + "/meta.json").read_text())
 
 
 def load(k):
@@ -32,14 +33,14 @@ def load(k):
         if not os.path.isdir(os.path.join(R, d)):
             continue  # run.py's way-LABEL.txt lies beside the folders
         try:
-            j = json.load(open(os.path.join(R, d, L + ".json")))
+            j = json.loads(Path(R, d, L + ".json").read_text())
         except Exception:
             bad += 1
             continue
         if not j.get("declarations"):
             bad += 1
             continue  # a file that does not parse gives a report with no declaration: it is LOST, as a missing report is
-        if "panicked" in open(os.path.join(R, d, L + ".err"), errors="replace").read():
+        if "panicked" in Path(R, d, L + ".err").read_text(errors="replace"):
             pan += 1
         for x in j["declarations"]:
             e = (x.get("errors") or [{}])[0]
@@ -238,7 +239,7 @@ with open("%s/fam-%s.tsv" % (OUT, L), "w") as o:
             )
             + "\n"
         )
-open("%s/lost-%s.txt" % (OUT, L), "w").write("%d %d\n" % (badv, bade))
+Path("%s/lost-%s.txt" % (OUT, L)).write_text("%d %d\n" % (badv, bade))
 P = []
 P.append(
     "LAW 2, way %s, set %s: files without a report: v %d, e %d; files with a panic: v %d, e %d"
@@ -265,7 +266,7 @@ for k in "ve":
             % (
                 k,
                 " | ".join(
-                    open("%s/%s/way-%s.txt" % (OUT, k, L)).read().split("\n")[:3]
+                    Path("%s/%s/way-%s.txt" % (OUT, k, L)).read_text().split("\n")[:3]
                 ),
             )
         )
@@ -395,5 +396,5 @@ for k, rs in sorted(
     P.append(
         "   at %s := %s (family %d, %s): %s" % (r[7], r[8], r[4], r[5], r[10][:150])
     )
-open("%s/score-%s.txt" % (OUT, L), "w").write("\n".join(P) + "\n")
+Path("%s/score-%s.txt" % (OUT, L)).write_text("\n".join(P) + "\n")
 print("\n".join(P))

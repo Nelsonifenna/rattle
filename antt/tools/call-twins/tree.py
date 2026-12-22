@@ -16,6 +16,7 @@ import os
 import re
 import shutil
 import sys
+from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 # (importing antt_words must leave no __pycache__ in the source tree)
@@ -53,7 +54,7 @@ for d, _, fs in os.walk(dst):
         if not f.endswith(".antt") or f.endswith(".core.antt"):
             continue
         p = os.path.join(d, f)
-        lines = open(p, encoding="utf8").read().split("\n")
+        lines = Path(p).read_text(encoding="utf8").split("\n")
         n = 0
         for i, ln in enumerate(lines):
             s = ln.lstrip(" ")
@@ -84,7 +85,7 @@ for d, _, fs in os.walk(dst):
             indented += ind > 0
         if n:
             lines.insert(after_the_header(lines), Z)
-            open(p, "w", encoding="utf8").write("\n".join(lines))
+            Path(p).write_text("\n".join(lines), encoding="utf8")
             files += 1
             clauses += n
 print(

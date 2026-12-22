@@ -7,12 +7,13 @@ import collections
 import json
 import os
 import sys
+from pathlib import Path
 
 ROOT = sys.argv[2].rstrip("/") + "/"
 R = ROOT + "z/"
-meta = json.load(open(ROOT + "z-meta.json"))
+meta = json.loads(Path(ROOT + "z-meta.json").read_text())
 H = sys.argv[1].rstrip("/") + "/old/"
-M = {m["fid"]: m for m in json.load(open(H + "meta.json"))}
+M = {m["fid"]: m for m in json.loads(Path(H + "meta.json").read_text())}
 V = {}
 bad = 0
 pan = 0
@@ -21,14 +22,14 @@ for d in sorted(os.listdir(R)):
     if not os.path.isfile(p):
         continue
     try:
-        j = json.load(open(p))
+        j = json.loads(Path(p).read_text())
     except Exception:
         bad += 1
         continue
     if not j.get("declarations"):
         bad += 1
         continue
-    if "panicked" in open(R + d + "/z.err", errors="replace").read():
+    if "panicked" in Path(R + d + "/z.err").read_text(errors="replace"):
         pan += 1
     for x in j["declarations"]:
         e = (x.get("errors") or [{}])[0]
@@ -84,12 +85,12 @@ for k, v in ex.items():
     if n > 30:
         break
 # the control
-PL = json.load(open(ROOT + "zp-list.json"))
+PL = json.loads(Path(ROOT + "zp-list.json").read_text())
 PV = {}
 for d in sorted(os.listdir(ROOT + "zp/")):
     if not os.path.isdir(ROOT + "zp/" + d):
         continue
-    j = json.load(open(ROOT + "zp/" + d + "/z.json"))
+    j = json.loads(Path(ROOT + "zp/" + d + "/z.json").read_text())
     for x in j.get("declarations", []):
         e = (x.get("errors") or [{}])[0]
         PV[x["name"].split(".")[-1]] = (x["status"], e.get("kind", ""))

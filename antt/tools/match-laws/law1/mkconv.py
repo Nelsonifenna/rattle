@@ -28,6 +28,7 @@ import os
 import re
 import shutil
 import sys
+from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 try:
@@ -357,7 +358,7 @@ def kind(d, lines):
 
 def one_folder(src, dst, names, res, stat):
     """src text to dst with the questions. names: the folder's groups {g: [member, ...]}, all admitted in order."""
-    text = open(os.path.join(src, "Lib.antt"), encoding="utf8").read()
+    text = Path(src, "Lib.antt").read_text(encoding="utf8")
     lines, defs = read_defs(text)
     known = known_names(text)
     pairs, notasked, out, members = [], [], [PRELUDE.strip("\n")], {}
@@ -449,93 +450,92 @@ def one_folder(src, dst, names, res, stat):
     for g, m1, mk in plan:
         ms = [m1]
         d1, sh1, why1, x1 = prep(m1)
-        if True:
-            dk, shk, whyk, xk = prep(mk)
-            why = why1 or whyk
-            ren = {}
-            if why is None:
-                # the binders of both; the first's stand first and win a name both have
-                ren = aligned(sh1, shk) or {}
-                seen = {n: t for n, t, i in sh1[1]}
-                ctx = [(n, t) for n, t, i in sh1[1]]
-                ctx += [(n, t) for n, t, i in shk[1] if n not in seen and n not in ren]
-                names1 = set(seen)
-                namesk = set(n for n, t, i in shk[1])
-                t1 = tokens(sh1[2]) | set(w for n, t, i in sh1[1] for w in tokens(t))
-                tk = set(
-                    w
-                    for n, t, i in shk[1]
-                    if n not in seen and n not in ren
-                    for w in tokens(t)
-                )
-                hid = [
-                    n
-                    for n, t in ctx
-                    if (n not in names1 and n in t1) or (n not in namesk and n in tk)
-                ]
-                if hid:
-                    why = "a binder hides a name of the other member"
-            if why:
-                notasked.append({"g": g, "first": ms[0], "k": mk, "why": why})
-                stat["notasked"] += 1
-                continue
-            ids["p"] += 1
-            p = ids["p"]
-            en, sn, qn = "lawe%d" % p, "laws%d" % p, "lawq%d" % p
-            lv = list(dict.fromkeys(d1.levels + dk.levels))
-            pre = list(dict.fromkeys(sh1[0] + shk[0] + d1.unf + dk.unf))
-            unf = [ms[0], mk] + d1.unf + dk.unf + x1["partners"] + xk["partners"]
-            a, b = app(d1, sh1), app(dk, shk, None, ren)
-            # fk's arguments are the binders that it has, by name, so they stand in ctx
-            ty = "LawId (%s) (%s) (%s)" % (sh1[2], a, b)
-            out.append(question(en, lv, pre, ctx, unf, ty, "lawrefl"))
-            e = " ".join("(%s : %s)" % x for x in ctx) + " → " + ty if ctx else ty
-            out.append(question(sn, lv, pre, [], pre, "(%s) → (%s)" % (e, e), "λ x. x"))
-            out.append(
-                question(
-                    qn,
-                    lv,
-                    pre,
-                    [],
-                    unf,
-                    sh1[3],
-                    " ".join([mk] + ["{%s}" % l for l in dk.levels]),
-                )
+        dk, shk, whyk, xk = prep(mk)
+        why = why1 or whyk
+        ren = {}
+        if why is None:
+            # the binders of both; the first's stand first and win a name both have
+            ren = aligned(sh1, shk) or {}
+            seen = {n: t for n, t, i in sh1[1]}
+            ctx = [(n, t) for n, t, i in sh1[1]]
+            ctx += [(n, t) for n, t, i in shk[1] if n not in seen and n not in ren]
+            names1 = set(seen)
+            namesk = set(n for n, t, i in shk[1])
+            t1 = tokens(sh1[2]) | set(w for n, t, i in sh1[1] for w in tokens(t))
+            tk = set(
+                w
+                for n, t, i in shk[1]
+                if n not in seen and n not in ren
+                for w in tokens(t)
             )
-            pairs.append(
-                {
-                    "g": g,
-                    "first": ms[0],
-                    "k": mk,
-                    "e": en,
-                    "s": sn,
-                    "q": qn,
-                    "sameb": same_binders(sh1, shk) and sh1[4] == shk[4],
-                    "ownsame": [(n, i) for n, t, i in sh1[1][sh1[4] :]]
-                    == [(n, i) for n, t, i in shk[1][shk[4] :]],
-                    "text": x1["norm"] == xk["norm"],
-                    "textb": x1["normb"] == xk["normb"] or bool(ren),
-                    "regime": sorted(set(sh1[0] + d1.unf))
-                    == sorted(set(shk[0] + dk.unf)),
-                    "c1": x1["c"],
-                    "ck": xk["c"],
-                    "h1": x1["h"],
-                    "hk": xk["h"],
-                    "kind": kind(d1, lines),
-                    "size": sum(len(l) for l in lines[d1.first : d1.last])
-                    + sum(len(l) for l in lines[dk.first : dk.last]),
-                }
+            hid = [
+                n
+                for n, t in ctx
+                if (n not in names1 and n in t1) or (n not in namesk and n in tk)
+            ]
+            if hid:
+                why = "a binder hides a name of the other member"
+        if why:
+            notasked.append({"g": g, "first": ms[0], "k": mk, "why": why})
+            stat["notasked"] += 1
+            continue
+        ids["p"] += 1
+        p = ids["p"]
+        en, sn, qn = "lawe%d" % p, "laws%d" % p, "lawq%d" % p
+        lv = list(dict.fromkeys(d1.levels + dk.levels))
+        pre = list(dict.fromkeys(sh1[0] + shk[0] + d1.unf + dk.unf))
+        unf = [ms[0], mk] + d1.unf + dk.unf + x1["partners"] + xk["partners"]
+        a, b = app(d1, sh1), app(dk, shk, None, ren)
+        # fk's arguments are the binders that it has, by name, so they stand in ctx
+        ty = "LawId (%s) (%s) (%s)" % (sh1[2], a, b)
+        out.append(question(en, lv, pre, ctx, unf, ty, "lawrefl"))
+        e = " ".join("(%s : %s)" % x for x in ctx) + " → " + ty if ctx else ty
+        out.append(question(sn, lv, pre, [], pre, "(%s) → (%s)" % (e, e), "λ x. x"))
+        out.append(
+            question(
+                qn,
+                lv,
+                pre,
+                [],
+                unf,
+                sh1[3],
+                " ".join([mk] + ["{%s}" % l for l in dk.levels]),
             )
-            stat["pairs"] += 1
+        )
+        pairs.append(
+            {
+                "g": g,
+                "first": ms[0],
+                "k": mk,
+                "e": en,
+                "s": sn,
+                "q": qn,
+                "sameb": same_binders(sh1, shk) and sh1[4] == shk[4],
+                "ownsame": [(n, i) for n, t, i in sh1[1][sh1[4] :]]
+                == [(n, i) for n, t, i in shk[1][shk[4] :]],
+                "text": x1["norm"] == xk["norm"],
+                "textb": x1["normb"] == xk["normb"] or bool(ren),
+                "regime": sorted(set(sh1[0] + d1.unf)) == sorted(set(shk[0] + dk.unf)),
+                "c1": x1["c"],
+                "ck": xk["c"],
+                "h1": x1["h"],
+                "hk": xk["h"],
+                "kind": kind(d1, lines),
+                "size": sum(len(l) for l in lines[d1.first : d1.last])
+                + sum(len(l) for l in lines[dk.first : dk.last]),
+            }
+        )
+        stat["pairs"] += 1
     os.makedirs(dst, exist_ok=True)
     with open(os.path.join(dst, "Lib.antt"), "w", encoding="utf8") as o:
         o.write(text.rstrip("\n") + "\n\n" + "\n\n".join(out) + "\n")
     shutil.copy(os.path.join(src, "antt-project.json"), dst)
-    json.dump(
-        {"pairs": pairs, "notasked": notasked},
-        open(os.path.join(dst, "law-index.json"), "w"),
-        ensure_ascii=False,
-    )
+    with open(os.path.join(dst, "law-index.json"), "w") as output:
+        json.dump(
+            {"pairs": pairs, "notasked": notasked},
+            output,
+            ensure_ascii=False,
+        )
 
 
 def main():

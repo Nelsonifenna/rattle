@@ -1106,8 +1106,8 @@ def cases():
             with open(os.path.join(d, file), "w", encoding="utf-8") as f:
                 f.write(text)
 
-        def got(file):
-            with open(os.path.join(d, file), encoding="utf-8") as f:
+        def got(file, newline=None):
+            with open(os.path.join(d, file), encoding="utf-8", newline=newline) as f:
                 return f.read()
 
         put(
@@ -1377,17 +1377,16 @@ def cases():
                 status(projects=[d + "/maps/map.json"], check=check),
                 ("stopped", 2),
             )
+        put("bad/antt-project.json", "{")
         expect(
             "a project file that is no JSON",
-            (put("bad/antt-project.json", "{"), status("bad"))[1],
+            status("bad"),
             ("stopped", 2),
         )
+        put("bad/antt-project.json", '{"libraries": [{"src": "src"}]}')
         expect(
             "a project file of another form",
-            (
-                put("bad/antt-project.json", '{"libraries": [{"src": "src"}]}'),
-                status("bad"),
-            )[1],
+            status("bad"),
             ("stopped", 2),
         )
         expect(
@@ -1434,7 +1433,7 @@ def cases():
             "carriage returns stay",
             (
                 status("late"),
-                open(d + "/late/src/Z.antt", newline="", encoding="utf-8").read(),
+                got("late/src/Z.antt", newline=""),
             ),
             (0, "use late.A.{a}\r\nx : T\r\ny\r: T\n"),
         )
@@ -1460,10 +1459,10 @@ def cases():
         )
         moves, os.replace = os.replace, lambda *_: (_ for _ in ()).throw(OSError("no"))
         try:
-            replace(d + "/late/src/A.antt", "half")
-        except OSError:
-            pass
-        os.replace = moves
+            with contextlib.suppress(OSError):
+                replace(d + "/late/src/A.antt", "half")
+        finally:
+            os.replace = moves
         expect(
             "a writing that fails leaves the text, and nothing beside it",
             (got("late/src/A.antt"), len(os.listdir(d + "/late/src"))),

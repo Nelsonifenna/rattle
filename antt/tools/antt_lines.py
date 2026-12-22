@@ -10,6 +10,7 @@ The layout is another test's to hold: crates/antt/tests/fmt_clean.rs. `unbroken/
 
 import re
 import sys
+from pathlib import Path
 
 try:
     from .antt_words import (
@@ -145,11 +146,11 @@ def same_words(a: str, b: str) -> bool:
 
 def write(path: str, text: str) -> None:
     """Writes `text` below the file's license lines unless the file has its words already, and says what is left to do."""
-    old = open(path, encoding="utf-8").read()
+    old = Path(path).read_text(encoding="utf-8")
     if not same_words(old, text):
         head = LICENSE.match(old)
         text = (head[0] if head else "") + LICENSE.sub("", text)
-        open(path, "w", encoding="utf-8").write(text)
+        Path(path).write_text(text, encoding="utf-8")
         print("written; now lay it out: antt fmt " + path)
 
 

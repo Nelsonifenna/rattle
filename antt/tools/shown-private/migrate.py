@@ -25,6 +25,7 @@ import os
 import re
 import sys
 import tempfile
+from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 # (importing antt_words must leave no __pycache__ in the source tree)
@@ -169,7 +170,7 @@ def migrate(root, output, word, dry):
         )
     for f, found in sorted(by_file.items()):
         path = os.path.join(root, f)
-        lines = open(path, encoding="utf-8").read().split("\n")
+        lines = Path(path).read_text(encoding="utf-8").split("\n")
         # (from the bottom up, so that a line that is put in moves nothing that is still to be found by its number)
         for line, names, user, how, word in sorted(found, reverse=True):
             if how != "mark":
@@ -186,7 +187,7 @@ def migrate(root, output, word, dry):
                         % (f, wrong or "done", word, n, user)
                     )
         if not dry:
-            open(path, "w", encoding="utf-8").write("\n".join(lines))
+            Path(path).write_text("\n".join(lines), encoding="utf-8")
     return said
 
 
@@ -222,9 +223,9 @@ def self_test():
     )
     with tempfile.TemporaryDirectory() as d:
         os.makedirs(os.path.join(d, "src"))
-        open(os.path.join(d, "src/A.antt"), "w", encoding="utf-8").write(text)
+        Path(d, "src/A.antt").write_text(text, encoding="utf-8")
         said = migrate(d, out, "pub", False)
-        got = open(os.path.join(d, "src/A.antt"), encoding="utf-8").read()
+        got = Path(d, "src/A.antt").read_text(encoding="utf-8")
     assert got == want, "\n" + got
     assert len(said) == 10 and all(": done: " in s for s in said), said
     print("shown-private: self-test passed")

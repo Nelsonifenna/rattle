@@ -17,6 +17,7 @@ import collections
 import json
 import os
 import sys
+from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 try:
@@ -41,7 +42,7 @@ for s in sys.argv[3:] or SETS:
         if not os.path.isfile(p):
             continue
         r = report(os.path.join(R, d), label) or {}
-        for e in json.load(open(p)):
+        for e in json.loads(Path(p).read_text()):
             st = lambda n: r.get(n, ("missing", ""))  # noqa: B023
             y = ""
             if e["kind"] == "ResourceLimit":

@@ -112,10 +112,10 @@ def sources(below=""):
 
 def module_of(file):
     """The parts of the name under which users import the file."""
-    if file.is_relative_to(ROOT / "src"):
-        return "mathlib", *file.relative_to(ROOT / "src").with_suffix("").parts
-    parts = file.relative_to(ROOT / "coded/src").with_suffix("").parts
-    return "mathlib", "Base", *parts
+    local = file.is_relative_to(ROOT / "src")
+    root = ROOT / ("src" if local else "coded/src")
+    prefix = ("mathlib",) if local else ("mathlib", "Base")
+    return prefix + file.relative_to(root).with_suffix("").parts
 
 
 @cache
@@ -440,15 +440,14 @@ def show(name):
         print(f"{name}: no such name; nearest:")
         tail = re.escape(name.split(".")[-1])
         near = pattern(rf"(?i)(^|[.-]){tail}'?$", most=8)
-        if near := near or pattern("(?i)" + tail, most=8):
-            return near
+        if near or pattern("(?i)" + tail, most=8):
+            return
         parts = set(re.split("[._-]", name.lower()))
         alike = [r for r in table()[0] if r[0] and not HELPER.search(r[0])]
         alike = [r for r in alike if parts & set(re.split("[._]", r[0].lower()))]
         alike.sort(key=lambda r: len(parts ^ set(re.split("[._]", r[0].lower()))))
-        return print(
-            "\n".join(f"{r[0]}\t{r[1]}\t{r[2]}" for r in alike[:8]) or "-- none"
-        )
+        print("\n".join(f"{r[0]}\t{r[1]}\t{r[2]}" for r in alike[:8]) or "-- none")
+        return
     for row in [r for r in hits if r[2:] in defaults()]:
         hits = list(dict.fromkeys([row, *hits, *by_lean[row[0]]]))
     for row in hits:
@@ -596,7 +595,8 @@ def instances(cls, asked):
     if not found or found[0][0]:
         if (below := [w if w in named else unfolded(w) for w in asked]) != asked:
             print(f"-- none; {' '.join(asked)} unfolds to {' '.join(below)}")
-            return instances(cls, below)
+            instances(cls, below)
+            return
         more = " These have a variable in place of one:" * bool(found)
         print("-- no instance has every word." + more)
     else:
@@ -1880,7 +1880,8 @@ if __name__ == "__main__":
         main(sys.argv[1:])
         sys.stdout.flush()
     except BrokenPipeError:
-        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        with open(os.devnull, "w") as sink:
+            os.dup2(sink.fileno(), sys.stdout.fileno())
     except re.error as e:
         sys.exit(f"find.py: not a pattern: {e.pattern}: {e}")
     except (OSError, UnicodeError) as e:

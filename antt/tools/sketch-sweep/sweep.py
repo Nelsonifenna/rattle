@@ -36,6 +36,7 @@ import tempfile
 import time
 import traceback
 import typing
+from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.dont_write_bytecode = True  # nothing is written into the tree that holds this tool
@@ -150,7 +151,7 @@ def sketches_of(tree, paths):
     """Every sketch of the texts, and the texts that could not be read."""
     made, unread = [], []
     for path in paths:
-        source = open(os.path.join(tree, path), encoding="utf-8").read()
+        source = Path(tree, path).read_text(encoding="utf-8")
         holes = holes_of(source)
         if holes is None:
             unread.append(path)
@@ -183,8 +184,8 @@ def lay_out(tree, sketch, folder):
     """
     os.makedirs(folder)
     if sketch.alone:
-        open(os.path.join(folder, "Lib.antt"), "w", encoding="utf-8").write(sketch.text)
-        open(os.path.join(folder, "antt-project.json"), "w").write(SCRATCH_PROJECT)
+        Path(folder, "Lib.antt").write_text(sketch.text, encoding="utf-8")
+        Path(folder, "antt-project.json").write_text(SCRATCH_PROJECT)
         return "Lib.antt"
     project = project_of(tree, sketch.path)
     need = {
@@ -216,7 +217,7 @@ def lay_out(tree, sketch, folder):
             % sketch.path
         )
     new = os.path.join(folder, "the-sketch")
-    open(new, "w", encoding="utf-8").write(sketch.text)
+    Path(new).write_text(sketch.text, encoding="utf-8")
     os.replace(new, target)
     return sketch.path
 
@@ -482,8 +483,8 @@ def one(a, sketch):
     seen, seconds = [], []
     for side, program in (("base", a.base), ("head", a.head)):
         status, out, err, took = run(program, folder, file, a.timeout, a.memory)
-        open(os.path.join(folder, side + ".json"), "wb").write(out)
-        open(os.path.join(folder, side + ".stderr"), "wb").write(err)
+        Path(folder, side + ".json").write_bytes(out)
+        Path(folder, side + ".stderr").write_bytes(err)
         seen.append(read(status, out, err))
         seconds.append(took)
     return seen, seconds, judge(seen[0], seen[1], a.words)
@@ -1007,20 +1008,12 @@ def cases():
         tree, work = os.path.join(top, "tree"), os.path.join(top, "work")
         os.makedirs(os.path.join(tree, FIXTURES, "area"))
         os.makedirs(os.path.join(tree, "p", "src"))
-        open(
-            os.path.join(tree, FIXTURES, "area", "T.antt"), "w", encoding="utf-8"
-        ).write(CASE)
-        open(os.path.join(tree, FIXTURES, "area", "U.antt"), "w").write(
-            "f : A\nf = (a\n"
-        )
-        open(os.path.join(tree, FIXTURES, "area", "V.antt"), "w").write(
-            "data A : Type\n"
-        )
-        open(os.path.join(tree, "p", "antt-project.json"), "w").write('{"name": "p"}')
-        open(os.path.join(tree, "p", "src", "Lib.antt"), "w").write("mod B\n")
-        open(os.path.join(tree, "p", "src", "B.antt"), "w").write(
-            "use p.C\nf : A\nf = a\n"
-        )
+        Path(tree, FIXTURES, "area", "T.antt").write_text(CASE, encoding="utf-8")
+        Path(tree, FIXTURES, "area", "U.antt").write_text("f : A\nf = (a\n")
+        Path(tree, FIXTURES, "area", "V.antt").write_text("data A : Type\n")
+        Path(tree, "p", "antt-project.json").write_text('{"name": "p"}')
+        Path(tree, "p", "src", "Lib.antt").write_text("mod B\n")
+        Path(tree, "p", "src", "B.antt").write_text("use p.C\nf : A\nf = a\n")
         for name in (
             "antt",
             "antt-flip-10-dear-12-panic-16-owes-19",
@@ -1030,7 +1023,7 @@ def cases():
             "antt-short-10-dear-10",
             "antt-blind-all",
         ):
-            open(os.path.join(top, name), "w").write(STAND_IN)
+            Path(top, name).write_text(STAND_IN)
             os.chmod(os.path.join(top, name), 0o755)
         base, head = (
             os.path.join(top, "antt"),
@@ -1085,28 +1078,21 @@ def cases():
                 "head.stderr",
             ]
             and "add zero n = ?\n"
-            in open(
-                os.path.join(kept, "area__T:10", "Lib.antt"), encoding="utf-8"
-            ).read(),
+            in Path(kept, "area__T:10", "Lib.antt").read_text(encoding="utf-8"),
         )
-        rows = (
-            open(os.path.join(work, "out", "rows.tsv"), encoding="utf-8")
-            .read()
-            .split("\n")
-        )
+        rows = Path(work, "out", "rows.tsv").read_text(encoding="utf-8").split("\n")
         expect(
             "a row for each sketch, and the line in a file",
             len(rows) == 1 + 8 + 1
             and rows[1].startswith(
                 "area/T:10\t" + FIXTURES + "/area/T.antt\tverdict-or-status\t0\t3\t"
             )
-            and open(os.path.join(work, "out", "line.txt"), encoding="utf-8").read()
+            and Path(work, "out", "line.txt").read_text(encoding="utf-8")
             == line + "\n",
         )
         expect(
             "the tree's own text is as it was, though the sketch's copy shared it",
-            open(os.path.join(tree, "p", "src", "B.antt")).read()
-            == "use p.C\nf : A\nf = a\n",
+            Path(tree, "p", "src", "B.antt").read_text() == "use p.C\nf : A\nf = a\n",
         )
         status, line = called(
             [
@@ -1158,9 +1144,7 @@ def cases():
         )
         expect(
             "a run that cannot begin leaves the last run's rows and folders",
-            open(os.path.join(work, "out", "rows.tsv"), encoding="utf-8")
-            .read()
-            .count("\n")
+            Path(work, "out", "rows.tsv").read_text(encoding="utf-8").count("\n")
             == 1 + 3
             and os.listdir(os.path.join(work, "out", "differs")) != [],
         )
@@ -1204,20 +1188,18 @@ def cases():
             and "COULD NOT RUN: the base showed a goal in only 5 of 8 sketches: is it antt?;"
             in line,
         )
-        open(os.path.join(tree, "p", "antt-project.json"), "w").write("not JSON")
+        Path(tree, "p", "antt-project.json").write_text("not JSON")
         status, line = called(["--base", base, "--head", base] + usual)
         expect(
             "a failure of this script's own is never SAME",
             status == 3 and "COULD NOT RUN: this script failed" in line,
         )
-        open(os.path.join(tree, "p", "antt-project.json"), "w").write('{"name": "p"}')
+        Path(tree, "p", "antt-project.json").write_text('{"name": "p"}')
         os.makedirs(os.path.join(tree, "q", "src"))
-        open(os.path.join(tree, "q", "antt-project.json"), "w").write(
+        Path(tree, "q", "antt-project.json").write_text(
             json.dumps({"name": "q", "src": os.path.join(tree, "p")})
         )
-        open(os.path.join(tree, "q", "src", "D.antt"), "w").write(
-            "use p.B\nf : A\nf = a\n"
-        )
+        Path(tree, "q", "src", "D.antt").write_text("use p.B\nf : A\nf = a\n")
         for text, why in (
             (os.path.join(tree, "p", "src", "B.antt"), "give its path below TREE"),
             (os.path.join("..", "tree", "p", "src", "B.antt"), "below TREE"),
@@ -1231,13 +1213,13 @@ def cases():
                 + text,
                 status == 3
                 and why in line
-                and open(os.path.join(tree, "p", "src", "B.antt")).read()
+                and Path(tree, "p", "src", "B.antt").read_text()
                 == "use p.C\nf : A\nf = a\n"
                 and os.path.isfile(os.path.join(tree, "p", "antt-project.json")),
             )
         shutil.rmtree(os.path.join(tree, "q"))
         os.makedirs(os.path.join(tree, "r"))
-        open(os.path.join(tree, "r", "E.antt"), "w").write("use p.B\nf : A\nf = a\n")
+        Path(tree, "r", "E.antt").write_text("use p.B\nf : A\nf = a\n")
         os.symlink(os.path.join(tree, "r"), os.path.join(tree, "p", "src", "s"))
         status, line = called(
             ["--base", base, "--head", base]
@@ -1248,14 +1230,11 @@ def cases():
             "a text behind a symbolic link to a folder is refused, and is not replaced",
             status == 3
             and "lies behind a symbolic link" in line
-            and open(os.path.join(tree, "r", "E.antt")).read()
-            == "use p.B\nf : A\nf = a\n",
+            and Path(tree, "r", "E.antt").read_text() == "use p.B\nf : A\nf = a\n",
         )
         os.remove(os.path.join(tree, "p", "src", "s"))
-        open(os.path.join(tree, "antt-project.json"), "w").write(
-            '{"name": "t", "src": "r"}'
-        )
-        open(os.path.join(tree, "base.json"), "w").write("kept")
+        Path(tree, "antt-project.json").write_text('{"name": "t", "src": "r"}')
+        Path(tree, "base.json").write_text("kept")
         status, line = called(
             ["--base", base, "--head", base]
             + usual
@@ -1265,7 +1244,7 @@ def cases():
             "a project that is TREE itself is refused: the reports would be written through its hard links",
             status == 3
             and "or is TREE itself" in line
-            and open(os.path.join(tree, "base.json")).read() == "kept",
+            and Path(tree, "base.json").read_text() == "kept",
         )
         shutil.rmtree(os.path.join(tree, "r"))
         os.remove(os.path.join(tree, "antt-project.json"))
@@ -1417,9 +1396,7 @@ def main(argv):
     try:  # written last and whole: whoever reads the file never sees half a line
         out = os.path.join(a.work, "out")
         os.makedirs(out, exist_ok=True)
-        open(os.path.join(out, "line.txt.part"), "w", encoding="utf-8").write(
-            line + "\n"
-        )
+        Path(out, "line.txt.part").write_text(line + "\n", encoding="utf-8")
         os.replace(os.path.join(out, "line.txt.part"), os.path.join(out, "line.txt"))
     except OSError:
         traceback.print_exc(file=sys.stdout)

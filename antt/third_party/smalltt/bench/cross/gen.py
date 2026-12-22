@@ -18,6 +18,7 @@ Usage: gen.py SMALLTT_BENCH_DIR OUT_DIR
 
 import os
 import sys
+from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -97,9 +98,7 @@ def main():
     bench_dir, out_dir = sys.argv[1], sys.argv[2]
     preludes = {
         "antt": (
-            open(
-                os.path.join(HERE, "conv_eval.prelude.core.antt"), encoding="utf-8"
-            ).read(),
+            Path(HERE, "conv_eval.prelude.core.antt").read_text(encoding="utf-8"),
             ".core.antt",
         ),
         "lean": (prelude(bench_dir, "conv_eval.lean", "-- Nat conversion"), ".lean"),

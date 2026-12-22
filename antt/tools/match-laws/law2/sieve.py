@@ -13,14 +13,16 @@ import os
 import random
 import re
 import sys
+from pathlib import Path
 
 H = sys.argv[1].rstrip("/") + "/"
 W = "old"
 L = sys.argv[2]
 ROOT = sys.argv[3].rstrip("/") + "/"
 OUT = ROOT + "z/"
-meta = {m["fid"]: m for m in json.load(open(H + W + "/meta.json"))}
-rows = [l.rstrip("\n").split("\t") for l in open(H + W + "/fails-" + L + ".tsv")]
+meta = {m["fid"]: m for m in json.loads(Path(H + W + "/meta.json").read_text())}
+with open(H + W + "/fails-" + L + ".tsv") as source:
+    rows = [l.rstrip("\n").split("\t") for l in source]
 want = collections.defaultdict(set)
 for r in rows:
     if r[0] == "TERM" and r[1].startswith("X14"):
@@ -60,7 +62,8 @@ def args_of(st):
 
 def values(f, st):
     a = args_of(st)
-    a[0]
+    if not a:
+        raise IndexError("missing arguments")
     fam = f["fam"]
     if fam == "A":
         i = a[2]
@@ -126,7 +129,7 @@ EL = re.compile(r"^  e(\d+)-(\S+) : IdR \((.*)\) (g\d+-\S+) \((g\d+-b .*)\)$")
 BLOCK = ("module _ ", "mod _ ")
 zmeta = []
 for folder, fids in sorted(by.items()):
-    txt = open(H + W + "/e/" + folder + "/Lib.antt").read().split("\n")
+    txt = Path(H + W + "/e/" + folder + "/Lib.antt").read_text().split("\n")
     first = next(i for i, l in enumerate(txt) if l.startswith(BLOCK))
     # the head ends at the first line of the first family; 'abbrev x…' of a D instance may stand above it, so cut back to the last blank before
     pre = txt[:first]
@@ -213,10 +216,11 @@ n = 0
 for folder, (pre, keep) in out_units.items():
     d = OUT + folder
     os.makedirs(d, exist_ok=True)
-    open(d + "/Lib.antt", "w").write("\n".join(pre) + "\n" + "\n".join(keep) + "\n")
-    open(d + "/antt-project.json", "w").write('{"name":"scratch","src":"."}')
+    Path(d + "/Lib.antt").write_text("\n".join(pre) + "\n" + "\n".join(keep) + "\n")
+    Path(d + "/antt-project.json").write_text('{"name":"scratch","src":"."}')
     n += 1
-json.dump(zmeta, open(ROOT + "z-meta.json", "w"), ensure_ascii=False)
+with open(ROOT + "z-meta.json", "w") as output:
+    json.dump(zmeta, output, ensure_ascii=False)
 # the control on the sieve: a planted body in six instances at an exception, in a copy: the open question stays X14 by its tag; the canonical questions must say no
 import shutil
 
@@ -238,7 +242,7 @@ for fid, lab in pick:
     d = P + fo
     if not os.path.isdir(d):
         shutil.copytree(OUT + fo, d)
-    ls = open(d + "/Lib.antt").read().split("\n")
+    ls = Path(d + "/Lib.antt").read_text().split("\n")
     n = 0
     for i, l in enumerate(ls):
         if re.match(r"^  [gi]%d-%s (.* )?= " % (fid, re.escape(lab)), l):
@@ -246,8 +250,9 @@ for fid, lab in pick:
             if nl != l:
                 n += 1
                 ls[i] = nl
-    open(d + "/Lib.antt", "w").write("\n".join(ls))
+    Path(d + "/Lib.antt").write_text("\n".join(ls))
     pl.append((fid, lab, n))
-json.dump(pl, open(ROOT + "zp-list.json", "w"))
+with open(ROOT + "zp-list.json", "w") as output:
+    json.dump(pl, output)
 print("planted", pl)
 print("folders", n, dict(cnt))

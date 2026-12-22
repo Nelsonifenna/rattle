@@ -30,6 +30,7 @@ import traceback
 from array import array
 from collections import deque
 from concurrent.futures import ProcessPoolExecutor
+from contextlib import ExitStack
 from pathlib import Path
 
 ALONE = sys.argv[1:2] == ["--library"]
@@ -409,7 +410,8 @@ class Run:
                     continue
                 half = len(modules) // 2
                 self.batch(modules[:half])
-                return self.batch(modules[half:])
+                self.batch(modules[half:])
+                return
             for x in doc["modules"]:
                 m = self.modules.get(x["name"].removeprefix(LIB + "."))
                 if not m or not x["name"].startswith(LIB + "."):
@@ -490,11 +492,23 @@ def recheck(call, folder, labels):
     """Runs antt-core, and files its output: the axioms, then one file for each label.
     Gives the exit status, the last line, the number of items, and for each label the theorem with the definition that its type names."""
     folder.mkdir()
-    files = (
-        open(folder / f"{x}.txt", "w", encoding="utf-8") for x in ["axioms", *labels]
-    )
-    f, found, recent, line, items = next(files), [], deque(maxlen=40), "", ""
-    with subprocess.Popen(call, stdout=subprocess.PIPE, encoding="utf-8") as p:
+    names = iter(["axioms", *labels])
+    found, recent, line, items = [], deque(maxlen=40), "", ""
+    with (
+        ExitStack() as current,
+        subprocess.Popen(call, stdout=subprocess.PIPE, encoding="utf-8") as p,
+    ):
+
+        def next_file():
+            current.close()
+            name = next(names, None)
+            if name is not None:
+                return current.enter_context(
+                    (folder / f"{name}.txt").open("w", encoding="utf-8")
+                )
+            return None
+
+        f = next_file()
         for line in p.stdout:
             if f:
                 f.write(line)
@@ -508,8 +522,7 @@ def recheck(call, folder, labels):
                     f"\n-- {labels[len(found)]}\n{''.join(body)}{recent[-1]}{line}"
                 )
             if line.startswith(("-- it rests on", "native extensions enabled")):
-                f.close()
-                f = next(files, None)
+                f = next_file()
             recent.append(line)
     return p.returncode, line, items, found
 

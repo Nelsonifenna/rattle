@@ -8,6 +8,7 @@ If a file or a pair is lost, its first line says NO SCORE: a lost question is ne
 import collections
 import os
 import sys
+from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 try:
@@ -128,5 +129,5 @@ if tot["lost"]:
         "NO SCORE: %d lost. The figures below are what remains; they are no score."
         % tot["lost"],
     )
-open(os.path.join(root, "score-%s.txt" % label), "w").write("\n".join(lines) + "\n")
+Path(root, "score-%s.txt" % label).write_text("\n".join(lines) + "\n")
 print(("NO SCORE (%d lost) " % tot["lost"] if tot["lost"] else "") + sumline)

@@ -23,6 +23,7 @@ import collections
 import json
 import os
 import sys
+from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 try:
@@ -93,7 +94,7 @@ def tally(root, s, label, write=True):
         f = os.path.join(R, d)
         if not os.path.isdir(f):
             continue
-        ix = json.load(open(os.path.join(f, "law-index.json")))
+        ix = json.loads(Path(f, "law-index.json").read_text())
         r = report(f, label)
         if r is None:
             c["files lost"] += 1

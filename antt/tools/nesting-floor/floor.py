@@ -48,6 +48,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+from pathlib import Path
 
 FLOOR = 56_000
 SHALLOW = 100
@@ -356,9 +357,9 @@ def cases():
                     f"called with {args}: exit status {run.returncode}, wanted {want}, with {word!r} and without {never!r}, in: {run.stdout}"
                 )
         by_hand = os.path.join(d, "by-hand")
-        if sorted(os.listdir(by_hand)) != ["Lib.antt", "antt-project.json"] or open(
-            os.path.join(by_hand, "Lib.antt"), encoding="utf8"
-        ).read() != text(3):
+        if sorted(os.listdir(by_hand)) != ["Lib.antt", "antt-project.json"] or Path(
+            by_hand, "Lib.antt"
+        ).read_text(encoding="utf8") != text(3):
             wrong.append(f"--text 3 FOLDER wrote otherwise: {os.listdir(by_hand)}")
     if "f (suc n) = λ x. f n (f n (f n x))\n" not in text(3):
         wrong.append(f"the nest 3 calls deep is written otherwise: {text(3)!r}")

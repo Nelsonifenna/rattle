@@ -17,6 +17,7 @@ import json
 import os
 import re
 import sys
+from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 try:
@@ -115,7 +116,7 @@ def main():
         for f, gl in sorted(by.items()):
             src = os.path.join(root, s, f)
             dst = os.path.join(root, "%s.conv.%s" % (s, label), f)
-            text = open(os.path.join(src, "Lib.antt"), encoding="utf8").read()
+            text = Path(src, "Lib.antt").read_text(encoding="utf8")
             lines, defs = read_defs(text)
             known = known_names(text)
             out, idx, n = [], [], 0
@@ -218,20 +219,22 @@ def main():
             if not os.path.isfile(
                 p
             ):  # no group of this folder had two admitted members: mkconv wrote nothing
-                open(p, "w", encoding="utf8").write(
-                    text.rstrip("\n") + "\n\n" + PRELUDE.strip("\n") + "\n"
+                Path(p).write_text(
+                    text.rstrip("\n") + "\n\n" + PRELUDE.strip("\n") + "\n",
+                    encoding="utf8",
                 )
-                open(os.path.join(dst, "antt-project.json"), "w").write(
+                Path(dst, "antt-project.json").write_text(
                     '{"name":"scratch","src":"."}'
                 )
-                json.dump(
-                    {"pairs": [], "notasked": []},
-                    open(os.path.join(dst, "law-index.json"), "w"),
-                )
-            open(p, "a", encoding="utf8").write("\n" + "\n\n".join(out) + "\n")
-            json.dump(
-                idx, open(os.path.join(dst, "two-index.json"), "w"), ensure_ascii=False
-            )
+                with open(os.path.join(dst, "law-index.json"), "w") as output:
+                    json.dump(
+                        {"pairs": [], "notasked": []},
+                        output,
+                    )
+            with open(p, "a", encoding="utf8") as output:
+                output.write("\n" + "\n\n".join(out) + "\n")
+            with open(os.path.join(dst, "two-index.json"), "w") as output:
+                json.dump(idx, output, ensure_ascii=False)
         print(
             "%-6s folders %3d groups at two verdicts %5d (admitted, refused) pairs %5d hybrids %5d"
             % (s, len(by), sum(len(v) for v in by.values()), c["pairs"], c["hybrids"])

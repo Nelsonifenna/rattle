@@ -14,6 +14,7 @@ record CoreNatLaws, and into the export with only the binders that EXPLICIT name
 import os
 import re
 import sys
+from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.dont_write_bytecode = True  # nothing is written into the tree that holds this tool
@@ -26,7 +27,9 @@ args = sys.argv[1:]
 check = "--check" in args
 args = [a for a in args if a != "--check"]
 root = args[0] if args else "."
-lines = unbroken(open(root + "/lib/src/Nat.antt", encoding="utf-8").read()).split("\n")
+lines = unbroken(Path(root + "/lib/src/Nat.antt").read_text(encoding="utf-8")).split(
+    "\n"
+)
 
 # what the structure NatStr, the section of Laws.antt and the imports give a meaning to
 VOCABULARY = set(
@@ -394,7 +397,7 @@ for name, text in written.items():
     path = root + "/lib/native/src/" + name
     if not check:
         write(path, text)
-    elif not same_words(open(path, encoding="utf-8").read(), text):
+    elif not same_words(Path(path).read_text(encoding="utf-8"), text):
         stale.append(path)
 if stale:
     sys.exit(

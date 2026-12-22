@@ -26,6 +26,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from contextlib import nullcontext
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent  # bench/workload
@@ -109,9 +110,13 @@ def main() -> None:
     ap.add_argument("--out", default="-")
     a = ap.parse_args()
     threads = [int(x) for x in a.threads.split(",")]
-    out = sys.stdout if a.out == "-" else open(a.out, "w")
-    cols = "file items threads runs proc_ms wall_ms prep_ms check_ms used_threads started sum_check_ms crit_ms rss_mb"
-    print("\t".join(cols.split()), file=out, flush=True)
+    with nullcontext(sys.stdout) if a.out == "-" else open(a.out, "w") as out:
+        cols = "file items threads runs proc_ms wall_ms prep_ms check_ms used_threads started sum_check_ms crit_ms rss_mb"
+        print("\t".join(cols.split()), file=out, flush=True)
+        measure(a, threads, out)
+
+
+def measure(a, threads, out):
     with tempfile.TemporaryDirectory() as td:
         for label, f in inputs(Path(td)):
             configs: list[tuple[str, int | None]] = [(a.bin, j) for j in threads]

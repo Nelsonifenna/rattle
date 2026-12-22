@@ -25,6 +25,7 @@ import shutil
 import subprocess
 import sys
 import traceback
+from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -79,7 +80,7 @@ class Text:
 
     def __init__(self, stem):
         self.stem, self.short = stem, stem.split("-")[0]
-        self.body = open(os.path.join(TEXTS, stem + ".antt"), encoding="utf-8").read()
+        self.body = Path(TEXTS, stem + ".antt").read_text(encoding="utf-8")
         self.watch, self.false = [], []
         for line in self.body.split("\n"):
             if line.startswith("-- WATCH:"):
@@ -104,7 +105,7 @@ class Table:
             {},
             [],
         )
-        for n, line in enumerate(open(path, encoding="utf-8").read().split("\n"), 1):
+        for n, line in enumerate(Path(path).read_text(encoding="utf-8").split("\n"), 1):
             words = line.split()
             if line.startswith("# floor ") and len(words) == 4 and words[3].isdigit():
                 self.floors[words[2]] = int(words[3])
@@ -255,10 +256,7 @@ def fits(tree):
     for name, _, edits in faults.FAULTS + faults.TRACERS:
         for path, old, new in edits:
             try:
-                now = (
-                    planted.get(path)
-                    or open(os.path.join(tree, path), encoding="utf-8").read()
-                )
+                now = planted.get(path) or Path(tree, path).read_text(encoding="utf-8")
             except OSError:
                 now = ""
             if now.count(old) != 1:
@@ -266,10 +264,9 @@ def fits(tree):
             else:
                 planted[path] = now.replace(old, new)
     try:
-        helper = (
-            planted.get(faults.HELPER_FILE)
-            or open(os.path.join(tree, faults.HELPER_FILE), encoding="utf-8").read()
-        )
+        helper = planted.get(faults.HELPER_FILE) or Path(
+            tree, faults.HELPER_FILE
+        ).read_text(encoding="utf-8")
         planted[faults.HELPER_FILE] = helper + faults.HELPER
     except OSError:
         misfits.append(("(the switch itself)", faults.HELPER_FILE, 0))
@@ -298,7 +295,7 @@ def copy_plant_build(tree, work, target, jobs, score):
     for d in ("crates", "kernels", "tools"):  # the workspace's members
         shutil.copytree(os.path.join(tree, d), os.path.join(copy, d))
     for path, text in planted.items():
-        open(os.path.join(copy, path), "w", encoding="utf-8").write(text)
+        Path(copy, path).write_text(text, encoding="utf-8")
     env = dict(os.environ, CARGO_TARGET_DIR=target)
     env.pop(
         "CARGO_BUILD_BUILD_DIR", None
@@ -334,17 +331,15 @@ class Runs:
         )
         os.makedirs(self.dir)
         os.makedirs(self.reports)
-        prelude = open(os.path.join(TEXTS, "PRELUDE"), encoding="utf-8").read()
+        prelude = Path(TEXTS, "PRELUDE").read_text(encoding="utf-8")
         for t in texts.values():
-            open(os.path.join(self.dir, t.stem + ".antt"), "w", encoding="utf-8").write(
-                prelude + "\n" + t.body
+            Path(self.dir, t.stem + ".antt").write_text(
+                prelude + "\n" + t.body, encoding="utf-8"
             )
-        open(os.path.join(self.dir, "Lib.antt"), "w").write(
+        Path(self.dir, "Lib.antt").write_text(
             "".join("mod %s\n" % t.stem for t in texts.values())
         )
-        open(os.path.join(self.dir, "antt-project.json"), "w").write(
-            '{"name": "t", "src": "."}\n'
-        )
+        Path(self.dir, "antt-project.json").write_text('{"name": "t", "src": "."}\n')
 
     def one(self, key):
         on, short = key
@@ -375,7 +370,7 @@ class Runs:
             )
         except subprocess.TimeoutExpired:
             return {"exit": "timeout", "verdict": "no-report", "declarations": {}}
-        open(os.path.join(self.reports, "%s@%s.json" % (on, short)), "wb").write(
+        Path(os.path.join(self.reports, "%s@%s.json" % (on, short))).write_bytes(
             ran.stdout
         )
         try:
@@ -796,9 +791,7 @@ def main():
     try:  # written last and whole: whoever reads the file never sees half a line
         out = os.path.join(os.path.abspath(a.work), "out")
         os.makedirs(out, exist_ok=True)
-        open(os.path.join(out, "line.txt.part"), "w", encoding="utf-8").write(
-            line + "\n"
-        )
+        Path(out, "line.txt.part").write_text(line + "\n", encoding="utf-8")
         os.replace(os.path.join(out, "line.txt.part"), os.path.join(out, "line.txt"))
     except OSError:
         traceback.print_exc(file=sys.stderr)

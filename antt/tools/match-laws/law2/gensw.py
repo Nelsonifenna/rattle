@@ -21,6 +21,7 @@ import os
 import random
 import re
 import sys
+from pathlib import Path
 
 try:
     from . import gens as G
@@ -2029,13 +2030,16 @@ def main():
     if what in ("sysb", "systopb"):
         (sysgen if what == "sysb" else sysgen_top)(int(sys.argv[4]), int(sys.argv[5]))
     elif what in ("sys", "systop"):
-        bm = {m["fid"]: m["draw"] for m in json.load(open(sys.argv[6] + "/meta.json"))}
+        bm = {
+            m["fid"]: m["draw"]
+            for m in json.loads(Path(sys.argv[6] + "/meta.json").read_text())
+        }
         only = set()
         for d in sorted(os.listdir(sys.argv[6] + "/v")):
             if not os.path.isdir(os.path.join(sys.argv[6], "v", d)):
                 continue
-            for x in json.load(
-                open(os.path.join(sys.argv[6], "v", d, sys.argv[7] + ".json"))
+            for x in json.loads(
+                Path(sys.argv[6], "v", d, sys.argv[7] + ".json").read_text()
             )["declarations"]:
                 m = re.match(r"^g(\d+)-b$", x["name"].split(".")[-1])
                 if m and x["status"] == "admitted":
@@ -2056,17 +2060,14 @@ def main():
         for k, i in (("v", 0), ("e", 1)):
             p = os.path.join(out, k, folder)
             os.makedirs(p, exist_ok=True)
-            open(os.path.join(p, "Lib.antt"), "w").write(
-                PRE + "\n" + "\n".join(x[i] for x in L)
-            )
-            open(os.path.join(p, "antt-project.json"), "w").write(
-                '{"name":"scratch","src":"."}'
-            )
-    json.dump(
-        [m for m, _, _ in FAMS],
-        open(os.path.join(out, "meta.json"), "w"),
-        ensure_ascii=False,
-    )
+            Path(p, "Lib.antt").write_text(PRE + "\n" + "\n".join(x[i] for x in L))
+            Path(p, "antt-project.json").write_text('{"name":"scratch","src":"."}')
+    with open(os.path.join(out, "meta.json"), "w") as output:
+        json.dump(
+            [m for m, _, _ in FAMS],
+            output,
+            ensure_ascii=False,
+        )
 
     print(
         what,

@@ -51,6 +51,7 @@ import os
 import re
 import sys
 import tempfile
+from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 # (importing antt_words must leave no __pycache__ in the source tree)
@@ -130,7 +131,7 @@ def parse_file(path):
     header's telescope (name '_'; private when every declaration of the section is).  ops: every operator name that
     appears outside where blocks, from which operator parts and their roles are derived.
     """
-    lines = open(path, encoding="utf-8", errors="replace").read().split("\n")
+    lines = Path(path).read_text(encoding="utf-8", errors="replace").split("\n")
     decls, ops = [], set()
     where_stack = []  # indents of open 'where' lines; anything indented past the top is a local item
     member_of = None  # (indent, is_private, 'data' or 'record') while inside a data/record declaration's block
@@ -530,7 +531,7 @@ def self_test():
     found = audit_file(os.path.join(here, "Exposing.antt"))
     _, n_pub, n_aff, exposing = found
     _, _, _, clean = audit_file(os.path.join(here, "Clean.antt"))
-    text = open(os.path.join(here, "Exposing.antt"), encoding="utf-8").read()
+    text = Path(here, "Exposing.antt").read_text(encoding="utf-8")
     for word in ("mod _", "module _"):
         with tempfile.NamedTemporaryFile("w", encoding="utf-8") as respelled:
             respelled.write(re.sub(SECTION, word, text))

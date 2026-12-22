@@ -15,10 +15,8 @@ from collections import Counter
 
 
 def load(p):
-    return {
-        (r[0], r[1]): r
-        for r in (l.rstrip("\n").split("\t") for l in open(p, encoding="utf8"))
-    }
+    with open(p, encoding="utf8") as source:
+        return {(r[0], r[1]): r for r in (l.rstrip("\n").split("\t") for l in source)}
 
 
 a, b = load(sys.argv[1]), load(sys.argv[2])
@@ -35,11 +33,12 @@ _sk = {}
 def sketch(f):
     if f not in _sk:
         try:
-            _sk[f] = any(
-                "?" in l or "{!" in l
-                for l in open(f, encoding="utf8")
-                if not l.lstrip().startswith("--")
-            )
+            with open(f, encoding="utf8") as source:
+                _sk[f] = any(
+                    "?" in l or "{!" in l
+                    for l in source
+                    if not l.lstrip().startswith("--")
+                )
         except OSError:
             _sk[f] = False
     return _sk[f]

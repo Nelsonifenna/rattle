@@ -21,6 +21,7 @@ import sys
 import tempfile
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 try:
@@ -59,7 +60,7 @@ for d, _, fs in sorted(os.walk(root)):
         project = project_of(p)
         if project is None:
             continue
-        lines = open(p, encoding="utf8").read().split("\n")
+        lines = Path(p).read_text(encoding="utf8").split("\n")
         rec = {}
         sigs = {}
         for ln in lines:
@@ -164,9 +165,9 @@ def worker(w):
         )
     for spec in specs[w::W]:
         p = os.path.join(tree, spec[1])
-        text = open(p, encoding="utf8").read()
+        text = Path(p).read_text(encoding="utf8")
         here = os.path.join(tree, spec[0])
-        open(p, "w", encoding="utf8").write(twin(text, spec))
+        Path(p).write_text(twin(text, spec), encoding="utf8")
         q = subprocess.run(
             base
             + (["--allow-holes"] if spec[6] == "H" else [])
@@ -175,7 +176,7 @@ def worker(w):
             env=env,
             capture_output=True,
         )
-        open(p, "w", encoding="utf8").write(text)
+        Path(p).write_text(text, encoding="utf8")
         t = (q.stdout + q.stderr).decode("utf8", "replace")
         kinds = [k for k in KIND.findall(t) if k not in ("note", "goal")]
         rows.append(
@@ -197,7 +198,7 @@ def worker(w):
 with ThreadPoolExecutor(W) as ex:
     rows = sorted(r for rs in ex.map(worker, range(W)) for r in rs)
 shutil.rmtree(tmp, ignore_errors=True)
-open(out, "w", encoding="utf8").write("".join("\t".join(r) + "\n" for r in rows))
+Path(out).write_text("".join("\t".join(r) + "\n" for r in rows), encoding="utf8")
 for mode in ("S", "B", "H"):
     rs = [r for r in rows if r[5] == mode]
     print(

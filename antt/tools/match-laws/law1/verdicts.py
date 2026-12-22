@@ -15,17 +15,18 @@ import collections
 import json
 import os
 import sys
+from pathlib import Path
 
 
 def known_empty():
     f = os.path.join(sys.argv[1], "known-empty.txt")
-    return set(open(f).read().split()) if os.path.exists(f) else set()
+    return set(Path(f).read_text().split()) if os.path.exists(f) else set()
 
 
 def read_report(f):
     """The report at f, or None if it is missing, does not parse, or holds no declarations, or stopped."""
     try:
-        j = json.load(open(f))
+        j = json.loads(Path(f).read_text())
     except Exception:
         return None
     return j if j.get("declarations") and not j.get("stopped") else None

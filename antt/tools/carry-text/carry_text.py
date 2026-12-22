@@ -18,6 +18,7 @@ String, "A" as Char and "length" as count. No proof is read or copied. It is too
 import os
 import re
 import sys
+from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.dont_write_bytecode = True  # nothing is written into the tree that holds this tool
@@ -34,7 +35,7 @@ lines = [
     chained(line)
     for f in ("List/Basic", "List")
     for line in unbroken(
-        turned(open(root + "/lib/src/" + f + ".antt", encoding="utf-8").read())
+        turned(Path(root + "/lib/src/" + f + ".antt").read_text(encoding="utf-8"))
     ).split("\n")
 ]
 
@@ -333,7 +334,7 @@ for name, text in written.items():
     path = root + "/lib/native-text/src/" + name
     if not check:
         write(path, text)
-    elif not same_words(open(path, encoding="utf-8").read(), text):
+    elif not same_words(Path(path).read_text(encoding="utf-8"), text):
         stale.append(path)
 if stale:
     sys.exit(

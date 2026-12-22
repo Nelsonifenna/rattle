@@ -10,13 +10,12 @@ import os
 import re
 import shutil
 import sys
+from pathlib import Path
 
 SRC, L, DST = sys.argv[1:4]
-meta = json.load(open(SRC + "/meta.json"))
-fam = {
-    l.split("\t")[0]: l.rstrip("\n").split("\t")
-    for l in open("%s/fam-%s.tsv" % (SRC, L))
-}
+meta = json.loads(Path(SRC + "/meta.json").read_text())
+with open("%s/fam-%s.tsv" % (SRC, L)) as source:
+    fam = {l.split("\t")[0]: l.rstrip("\n").split("\t") for l in source}
 good = (
     lambda m: fam[str(m["fid"])][3:6] == ["admitted", "-", "-"]
     and m["form"][0] == "c"
@@ -44,24 +43,25 @@ for k in "ve":
         shutil.copy(
             "%s/%s/%s/%s" % (SRC, k, folder, a), "%s/%s/%s/%s" % (DST, k, folder, b)
         )
-    w = open("%s/%s/way-%s.txt" % (SRC, k, L)).read().split("\n")
+    w = Path("%s/%s/way-%s.txt" % (SRC, k, L)).read_text().split("\n")
     w[2] = "texts (planted on purpose)"
-    open("%s/%s/way-clean.txt" % (DST, k), "w").write("\n".join(w))
-json.dump(M, open(DST + "/meta.json", "w"), ensure_ascii=False)
+    Path("%s/%s/way-clean.txt" % (DST, k)).write_text("\n".join(w))
+with open(DST + "/meta.json", "w") as output:
+    json.dump(M, output, ensure_ascii=False)
 ok = [m for m in M if good(m)]
 assert len(ok) >= 3, len(ok)
 
 
 def edit(k, pat, old, new, times):
     p = "%s/%s/%s/Lib.antt" % (DST, k, folder)
-    ls = open(p).read().split("\n")
+    ls = Path(p).read_text().split("\n")
     n = 0
     for i, l in enumerate(ls):
         if re.match(pat, l) and old in l and n < times:
             ls[i] = l.replace(old, new)
             n += 1
     assert n == times, (pat, n)
-    open(p, "w").write("\n".join(ls))
+    Path(p).write_text("\n".join(ls))
 
 
 f1, f2, f3 = ok[0], ok[1], ok[2]
@@ -70,7 +70,7 @@ edit("e", r"^  g%d-%s .* = zero$" % (f1["fid"], lab(f1)), " = zero", " = suc zer
 edit("e", r"^  i%d-%s .* = zero$" % (f1["fid"], lab(f1)), " = zero", " = suc zero", 1)
 edit("v", r"^  g%d-%s .* = zero$" % (f2["fid"], lab(f2)), " = zero", " = record {}", 1)
 edit("v", r"^  w%d-%s = " % (f3["fid"], lab(f3)), " = ", " = kI ", 1)
-open(DST + "/folder.txt", "w").write(folder)
+Path(DST + "/folder.txt").write_text(folder)
 print(
     "planted: TERM in family %d at %s; VERDICT in %d at %s; VOID in %d at %s"
     % (f1["fid"], lab(f1), f2["fid"], lab(f2), f3["fid"], lab(f3))

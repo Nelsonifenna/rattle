@@ -11,10 +11,8 @@ from collections import Counter
 
 
 def load(p):
-    return {
-        tuple(r[:6]): r
-        for r in (l.rstrip("\n").split("\t") for l in open(p, encoding="utf8"))
-    }
+    with open(p, encoding="utf8") as source:
+        return {tuple(r[:6]): r for r in (l.rstrip("\n").split("\t") for l in source)}
 
 
 a, b = load(sys.argv[1]), load(sys.argv[2])

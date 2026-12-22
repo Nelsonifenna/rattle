@@ -10,6 +10,7 @@ import os
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 R, label, B = sys.argv[1:4]
 env = dict(os.environ)
@@ -48,11 +49,11 @@ def one(d):
 # THE WAY IS WRITTEN DOWN beside the set, so that cmp2.py can say which two ways it compares, and refuse two sets of texts that differ
 import hashlib
 
-sha = lambda p: hashlib.sha256(open(p, "rb").read()).hexdigest()[:16]
+sha = lambda p: hashlib.sha256(Path(p).read_bytes()).hexdigest()[:16]
 texts = hashlib.sha256(
     "".join(sha(os.path.join(d, "Lib.antt")) for d in dirs).encode()
 ).hexdigest()[:16]
-open(os.path.join(R, "way-%s.txt" % label), "w").write(
+Path(R, "way-%s.txt" % label).write_text(
     "program %s %s\nvariables %s\ntexts %s\n"
     % (B, sha(B), " ".join(sys.argv[4:]) or "(none)", texts)
 )

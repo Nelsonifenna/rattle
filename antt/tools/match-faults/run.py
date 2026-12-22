@@ -24,6 +24,7 @@ import shutil
 import subprocess
 import sys
 import traceback
+from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -69,7 +70,7 @@ class Text:
 
     def __init__(self, stem):
         self.stem, self.short = stem, stem.split("-")[0]
-        self.body = open(os.path.join(TEXTS, stem + ".antt"), encoding="utf-8").read()
+        self.body = Path(TEXTS, stem + ".antt").read_text(encoding="utf-8")
         self.faults, self.watch, self.true = [], [], []
         for line in self.body.split("\n"):
             for word, into in (
@@ -94,7 +95,7 @@ def rows_wanted(texts):
 def read_table(path):
     """expected.tsv: the control in its head, then a row for each set of faults and text, with a cell for each column."""
     control, rows, wrong = None, {}, []
-    for n, line in enumerate(open(path, encoding="utf-8").read().split("\n"), 1):
+    for n, line in enumerate(Path(path).read_text(encoding="utf-8").split("\n"), 1):
         words = line.split()
         if line.startswith("# control ") and len(words) == 6:
             control = tuple(words[2:6])
@@ -149,7 +150,7 @@ def planted(tree):
     for path, old, new in faults.EDITS:
         text = after.get(path)
         if text is None:
-            text = open(os.path.join(tree, path), encoding="utf-8").read()
+            text = Path(tree, path).read_text(encoding="utf-8")
         if text.count(old) != 1:
             first = old.strip().split("\n")[0].strip()
             raise CouldNotRun(
@@ -157,9 +158,8 @@ def planted(tree):
                 % (path, text.count(old), first)
             )
         after[path] = text.replace(old, new)
-    helper = (
-        after.get(faults.HELPER_FILE)
-        or open(os.path.join(tree, faults.HELPER_FILE), encoding="utf-8").read()
+    helper = after.get(faults.HELPER_FILE) or Path(tree, faults.HELPER_FILE).read_text(
+        encoding="utf-8"
     )
     after[faults.HELPER_FILE] = helper + faults.HELPER
     return after
@@ -173,7 +173,7 @@ def build(tree, work, target, jobs):
     for name in ("crates", "kernels", "tools"):  # the workspace's members
         shutil.copytree(os.path.join(tree, name), os.path.join(copy, name))
     for path, text in planted(copy).items():
-        open(os.path.join(copy, path), "w", encoding="utf-8").write(text)
+        Path(copy, path).write_text(text, encoding="utf-8")
     env = dict(os.environ, CARGO_TARGET_DIR=target, CARGO_BUILD_JOBS=str(jobs))
     # (the dev profile on purpose: its assertions count among the guards)
     ran = subprocess.run(
@@ -195,9 +195,7 @@ def build(tree, work, target, jobs):
         stderr=subprocess.STDOUT,
         text=True,
     )
-    open(os.path.join(work, "out", "build.log"), "w", encoding="utf-8").write(
-        ran.stdout
-    )
+    Path(work, "out", "build.log").write_text(ran.stdout, encoding="utf-8")
     if ran.returncode != 0:
         raise CouldNotRun("the build of the planted copy failed: DIR/out/build.log")
     program = os.path.join(work, "antt-with-faults")
@@ -236,12 +234,8 @@ def one_run(program, work, prelude, text, on, column, variables):
         work, "texts", "%s@%s@%s" % (on.replace(",", "+"), text.short, column)
     )
     os.makedirs(folder)
-    open(os.path.join(folder, "Lib.antt"), "w", encoding="utf-8").write(
-        prelude + "\n" + text.body
-    )
-    open(os.path.join(folder, "antt-project.json"), "w", encoding="utf-8").write(
-        PROJECT
-    )
+    Path(folder, "Lib.antt").write_text(prelude + "\n" + text.body, encoding="utf-8")
+    Path(folder, "antt-project.json").write_text(PROJECT, encoding="utf-8")
     env = {k: v for k, v in os.environ.items() if not k.startswith("ANTT_")}
     env.update(variables)
     if on != NO_FAULT:
@@ -262,7 +256,7 @@ def one_run(program, work, prelude, text, on, column, variables):
 
 
 def run_all(program, work, texts, jobs):
-    prelude = open(os.path.join(TEXTS, "PRELUDE"), encoding="utf-8").read()
+    prelude = Path(TEXTS, "PRELUDE").read_text(encoding="utf-8")
     found = {}
     with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
         waiting = {
@@ -342,7 +336,7 @@ def control_bites(found, control):
 def write_found(path, found, control):
     lines = [
         "# What the run found, in the shape of expected.tsv.",
-        "# control %s %s %s %s" % control,
+        "# control " + " ".join(control),
         "#",
         "# faults\ttext\t" + "\t".join(c for c, _ in COLUMNS),
     ]
@@ -352,7 +346,7 @@ def write_found(path, found, control):
         [-1] if r[0] == NO_FAULT else [order.index(f) for f in r[0].split(",")],
     )
     lines += ["\t".join(list(r) + found[r]) for r in sorted(found, key=key)]
-    open(path, "w", encoding="utf-8").write("\n".join(lines) + "\n")
+    Path(path).write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
 # ---------------------------------------------------------------- the command
@@ -443,9 +437,7 @@ def main():
         )
     line = "MATCH-FAULTS " + line
     if args.work and os.path.isdir(os.path.join(args.work, "out")):
-        open(os.path.join(args.work, "out", "line.txt"), "w", encoding="utf-8").write(
-            line + "\n"
-        )
+        Path(args.work, "out", "line.txt").write_text(line + "\n", encoding="utf-8")
     print(line)
     sys.exit(status)
 

@@ -7,14 +7,18 @@
 # It names the two ways (run.py wrote them down), refuses to compare over texts that differ, and warns where the two ways are one. Since refusing a base lowers a score, the scores are also given ON THE BASES THAT BOTH ADMIT.
 import collections
 import sys
+from pathlib import Path
 
 OUT, A, B = sys.argv[1:4]
-ld = lambda L: {
-    l.split("\t")[0]: l.rstrip("\n").split("\t")
-    for l in open("%s/fam-%s.tsv" % (OUT, L))
-}
+
+
+def ld(L):
+    with open("%s/fam-%s.tsv" % (OUT, L)) as rows:
+        return {l.split("\t")[0]: l.rstrip("\n").split("\t") for l in rows}
+
+
 a, b = ld(A), ld(B)
-way = lambda L, k: open("%s/%s/way-%s.txt" % (OUT, k, L)).read().split("\n")
+way = lambda L, k: Path("%s/%s/way-%s.txt" % (OUT, k, L)).read_text().split("\n")
 bad = []
 for k in "ve":
     x, y = way(A, k), way(B, k)
@@ -28,7 +32,7 @@ for k in "ve":
             "   (one program, two settings. A variable that the program does not read also gives NOTHING MOVES: hold the switch to a run that is known to differ)"
         )
 for L in (A, B):
-    v, e = open("%s/lost-%s.txt" % (OUT, L)).read().split()
+    v, e = Path("%s/lost-%s.txt" % (OUT, L)).read_text().split()
     if v != "0" or e != "0":
         bad.append(
             "%s LOST %s files of set v and %s of set e (no report, or an empty one)"
@@ -78,8 +82,10 @@ for k in a:
         ):
             if x[col] != y[col]:
                 n("%s: %s" % (nm, "more" if int(y[col]) > int(x[col]) else "FEWER"))
-fa = set(open("%s/fails-%s.tsv" % (OUT, A)))
-fb = set(open("%s/fails-%s.tsv" % (OUT, B)))
+with open("%s/fails-%s.tsv" % (OUT, A)) as source:
+    fa = set(source)
+with open("%s/fails-%s.tsv" % (OUT, B)) as source:
+    fb = set(source)
 print(
     "LAW 2, %s: %s against %s: families %d; the same in every column %d"
     % (OUT, A, B, len(a), c["the same"])

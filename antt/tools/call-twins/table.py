@@ -17,6 +17,7 @@ import subprocess
 import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 sys.dont_write_bytecode = True
 try:
@@ -35,10 +36,10 @@ prog, out, roots = argv[0], argv[1], argv[2:]
 
 def one(p):
     with tempfile.TemporaryDirectory() as s:
-        raw = open(p, "rb").read()
-        open(s + "/Lib.antt", "wb").write(raw)
-        open(s + "/antt-project.json", "w", encoding="utf8").write(
-            project_for(raw.decode("utf8", "replace"))
+        raw = Path(p).read_bytes()
+        Path(s + "/Lib.antt").write_bytes(raw)
+        Path(s + "/antt-project.json").write_text(
+            project_for(raw.decode("utf8", "replace")), encoding="utf8"
         )
         code = "\n".join(
             l
@@ -109,7 +110,7 @@ files = sorted(
 )
 with ThreadPoolExecutor(int(os.environ.get("JOBS", "16"))) as ex:
     rows = [r for rs in ex.map(one, files) for r in rs]
-open(out, "w", encoding="utf8").write("".join("\t".join(r) + "\n" for r in rows))
+Path(out).write_text("".join("\t".join(r) + "\n" for r in rows), encoding="utf8")
 print(
     "files",
     len(files),

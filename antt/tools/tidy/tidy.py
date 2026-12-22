@@ -153,7 +153,9 @@ def ends(code, start, end):
     outer = re.findall(rf"^ {{0,{depth - 1}}}\S.*", code[:start], re.M) if depth else []
     in_block = not outer or re.search(r"\b(do|where) *$", outer[-1])
     below = indent(code, end + 1 + after.start(1)) < depth + bool(in_block)
-    starts = re.fullmatch(r"(?!then$|else$|in$)\w.*|[|\]]|", after[1])
+    starts = after[1] not in {"then", "else", "in"} and re.fullmatch(
+        r"\w.*|[|\]]|", after[1]
+    )
     return "," not in inner and (
         after[0].startswith(")") or "\n" in after[0] and below and starts
     )
@@ -252,11 +254,10 @@ def place(path):
     parts = path.split(".")
     ours = parts[0] in LIBRARIES
     folder = ORDER.index(parts[1]) if parts[1:] and parts[1] in ORDER else len(ORDER)
-    return (
-        (ours, parts[0] not in ORDER, OPTIONS.last in parts, folder, parts)
-        if ours
-        else (ours,)
+    order = (
+        (parts[0] not in ORDER, OPTIONS.last in parts, folder, parts) if ours else ()
     )
+    return ours, order
 
 
 def read_uses(text):

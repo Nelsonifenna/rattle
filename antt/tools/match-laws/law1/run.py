@@ -54,10 +54,11 @@ for s in SETS.split(","):
             + sha(os.path.join(d, "Lib.antt")).encode()
             + b"\n"
         )
-    json.dump(
-        {"bin": BIN, "sha256": prog, "vars": VARS, "texts": h.hexdigest()},
-        open(os.path.join(ROOT, s, "way-%s.json" % LABEL), "w"),
-    )
+    with open(os.path.join(ROOT, s, "way-%s.json" % LABEL), "w") as output:
+        json.dump(
+            {"bin": BIN, "sha256": prog, "vars": VARS, "texts": h.hexdigest()},
+            output,
+        )
 if os.environ.get("RECORD_ONLY"):
     sys.exit(0)
 

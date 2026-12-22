@@ -13,6 +13,7 @@ import random
 import re
 import shutil
 import sys
+from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 try:
@@ -30,10 +31,11 @@ for s in SETS:
     f = os.path.join(root, "pairs-%s-%s.tsv" % (s, label))
     if not os.path.exists(f):
         continue
-    for l in open(f, encoding="utf8"):
-        p = l.rstrip("\n").split("\t")
-        if p[3] == "CONVERT":
-            cand.append((s, p[0], p[1], p[2]))
+    with open(f, encoding="utf8") as source:
+        for l in source:
+            p = l.rstrip("\n").split("\t")
+            if p[3] == "CONVERT":
+                cand.append((s, p[0], p[1], p[2]))
 rnd.shuffle(cand)
 by = collections.defaultdict(list)
 for c in cand:
@@ -52,7 +54,7 @@ tried = 0
 with open(os.path.join(out, "plantm-list.tsv"), "w") as o:
     for (s, d), L in sorted(fold.items()):
         src = os.path.join(root, s, d)
-        text = open(os.path.join(src, "Lib.antt"), encoding="utf8").read()
+        text = Path(src, "Lib.antt").read_text(encoding="utf8")
         lines, defs = read_defs(text)
         edits = 0
         for g, first, k in L:
@@ -77,9 +79,7 @@ with open(os.path.join(out, "plantm-list.tsv"), "w") as o:
         if edits:
             dst = os.path.join(O, "%s__%s" % (s, d))
             os.makedirs(dst)
-            open(os.path.join(dst, "Lib.antt"), "w", encoding="utf8").write(
-                "\n".join(lines)
-            )
+            Path(dst, "Lib.antt").write_text("\n".join(lines), encoding="utf8")
             shutil.copy(os.path.join(src, "antt-project.json"), dst)
 print(
     "candidates", len(cand), "drawn", len(pick), "mutated", tried, "folders", len(fold)

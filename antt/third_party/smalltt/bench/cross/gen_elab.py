@@ -22,6 +22,7 @@ Usage: gen_elab.py SMALLTT_BENCH_DIR OUT_DIR      (keep OUT_DIR outside the antt
 import os
 import shutil
 import sys
+from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 COPIES = {
@@ -100,7 +101,7 @@ ANTT_ID_PRELUDE = "abbrev id {ℓ} : {A : Type ℓ} → A → A\nid x = x\n\ndat
 
 
 def cut(path, marker):
-    src = open(path, encoding="utf-8").read()
+    src = Path(path).read_text(encoding="utf-8")
     i = src.index(marker)
     return src[: src.rfind("\n", 0, i) + 1], src
 
@@ -118,7 +119,7 @@ def main():
         f.write('{"name": "cross", "src": "."}\n')
     # stlc families
     for fam, sizes in COPIES.items():
-        block = open(os.path.join(HERE, fam + ".antt.block"), encoding="utf-8").read()
+        block = Path(HERE, fam + ".antt.block").read_text(encoding="utf-8")
         for tag, k in sizes.items():
             with open(
                 os.path.join(out, "antt", f"{fam}{tag}.antt"), "w", encoding="utf-8"

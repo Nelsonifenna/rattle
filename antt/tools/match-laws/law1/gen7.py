@@ -6,6 +6,7 @@
 import os
 import random
 import sys
+from pathlib import Path
 
 OUT = sys.argv[1]
 PRE = r"""data ℕ : Type 0 where
@@ -268,11 +269,6 @@ def sigargs(places, sp, fid, param=None):
     return binders, terms
 
 
-def sig(name, binders, extra, res):
-    bs = " ".join("(%s : %s)" % b for b in binders)
-    return "%s : %s → %s%s\n" % (name, bs, extra, res)
-
-
 DEP = {}
 
 
@@ -302,7 +298,6 @@ def gen_group(fid, places, kind, goal, sp, gname, F, param=None):
     if kind == "c":
         if goal != "n":
             return None
-        s = sig(name, binders, "", "(%s) → ℕ" % ty_ if False else "")
         s = (
             name
             + " : "
@@ -584,6 +579,7 @@ def gen_group(fid, places, kind, goal, sp, gname, F, param=None):
             s += "  %s %s (%s r) = suc (%s %s r)\n" % (a, lhs, c1, b, rec_args)
             s += "\n"
         return s
+    return None
 
 
 FAMS = [
@@ -734,7 +730,7 @@ for fam in FAMS:
             for m, lab in assigns:
                 sp = [m.get(j, "-") for j in range(len(places))]
                 if not oe:
-                    sp = [lab] + ["-"] * (len(places) - 1) if False else sp + [lab]
+                    sp.append(lab)
                 t = gen_group(
                     fid, places, kind, goal, sp, "%s-%s" % (gid, lab), "F" + fid, param
                 )
@@ -743,10 +739,8 @@ for fam in FAMS:
                     count += 1
         fo = os.path.join(OUT, fid)
         os.makedirs(fo, exist_ok=True)
-        open(os.path.join(fo, "Lib.antt"), "w").write(d)
-        open(os.path.join(fo, "antt-project.json"), "w").write(
-            '{"name":"scratch","src":"."}'
-        )
+        Path(fo, "Lib.antt").write_text(d)
+        Path(fo, "antt-project.json").write_text('{"name":"scratch","src":"."}')
 
 
 # ---- three more folders: blanks of recursive calls (11.2a), equations between constructors of an indexed family (7.3), calls that keep a place (11.3) ----
@@ -808,10 +802,8 @@ ETA = {
 def more(name, groups):
     fo = os.path.join(OUT, name)
     os.makedirs(fo, exist_ok=True)
-    open(os.path.join(fo, "Lib.antt"), "w").write(MORE + "\n".join(groups))
-    open(os.path.join(fo, "antt-project.json"), "w").write(
-        '{"name":"scratch","src":"."}'
-    )
+    Path(fo, "Lib.antt").write_text(MORE + "\n".join(groups))
+    Path(fo, "antt-project.json").write_text('{"name":"scratch","src":"."}')
     return len(groups)
 
 

@@ -7,14 +7,17 @@ public class Demo extends Thread {
     interface Tree { int size(); }
 
     record Leaf() implements Tree {
+        @Override
         public int size() { return 1; }
     }
 
     record Node(Tree left, Tree right) implements Tree {
+        @Override
         public int size() { return 1 + left.size() + right.size(); }
     }
 
     record Stump() implements Tree {
+        @Override
         public int size() { return 0; }
     }
 
@@ -27,6 +30,7 @@ public class Demo extends Thread {
     static final AtomicLong nodes = new AtomicLong();
     static int trees;
 
+    @Override
     public void run() {
         for (int i = 0; i < 30; i++) {
             nodes.addAndGet(grow(10).size());

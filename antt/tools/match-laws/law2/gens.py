@@ -10,6 +10,7 @@ import os
 import random
 import re
 import sys
+from pathlib import Path
 
 TOK = re.compile(r"(\s+|[(){}.;,])")
 
@@ -352,6 +353,7 @@ def fill_term(s, c, place0):
         return (
             "hs nn ox" if s == "S" else None
         )  # an outer point of the circle beneath a function that is stuck on an own binder at 'loop'
+    return None
 
 
 def par(t):
@@ -907,11 +909,10 @@ def main():
     for folder, L in files.items():
         p = os.path.join(out, folder)
         os.makedirs(p, exist_ok=True)
-        open(os.path.join(p, "Lib.antt"), "w").write(PRE + "\n" + "\n".join(L))
-        open(os.path.join(p, "antt-project.json"), "w").write(
-            '{"name":"scratch","src":"."}'
-        )
-    json.dump(meta, open(out.rstrip("/") + ".meta.json", "w"), ensure_ascii=False)
+        Path(p, "Lib.antt").write_text(PRE + "\n" + "\n".join(L))
+        Path(p, "antt-project.json").write_text('{"name":"scratch","src":"."}')
+    with open(out.rstrip("/") + ".meta.json", "w") as output:
+        json.dump(meta, output, ensure_ascii=False)
     print(
         "shapes in the grid",
         total,

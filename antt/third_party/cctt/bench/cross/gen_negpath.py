@@ -22,6 +22,7 @@ Usage: gen_negpath.py ANTT_BENCH_DIR CCTT_DIR OUT_DIR
 
 import os
 import sys
+from pathlib import Path
 
 SIZES = [1000, 10000, 100000, 1000000]
 CCTT_NUM = {1000: "n1k", 10000: "n10k", 100000: "n100k", 1000000: "n1m"}
@@ -52,7 +53,7 @@ def main():
     if len(sys.argv) != 4:
         sys.exit(__doc__)
     antt_bench, cctt_dir, out = sys.argv[1:]
-    src = open(os.path.join(antt_bench, "negpath.core.antt"), encoding="utf-8").read()
+    src = Path(antt_bench, "negpath.core.antt").read_text(encoding="utf-8")
     prelude = src[: src.index("double : ℕ → ℕ")]
     os.makedirs(os.path.join(out, "antt"), exist_ok=True)
     os.makedirs(os.path.join(out, "agda-cubical"), exist_ok=True)

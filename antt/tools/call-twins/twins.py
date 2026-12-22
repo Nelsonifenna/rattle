@@ -35,6 +35,7 @@ import re
 import resource
 import sys
 from collections import Counter
+from pathlib import Path
 
 Z = (
     "data ZZ0 : Type 0 where\n  zz0c : ZZ0\n  zz1c : ZZ0\n\ndata ZZI (a : ZZ0) : ZZ0 → Type 0 where\n  zzrf : ZZI a a\n\nzzdd : ZZ0 → ZZ0\nzzdd x = x\n\n"
@@ -237,7 +238,7 @@ def main():
     used = 0
     for p in files:
         try:
-            t = open(p, encoding="utf8").read()
+            t = Path(p).read_text(encoding="utf8")
         except Exception:
             continue
         if len(t) > 12000 or (
@@ -298,7 +299,7 @@ def main():
             ls = list(ls)
             ls.insert(h, Z)
             n = "%s--%s%s.antt" % (base, mode, "" if k is None else "-%03d" % k)
-            open(os.path.join(out, n), "w", encoding="utf8").write("\n".join(ls))
+            Path(out, n).write_text("\n".join(ls), encoding="utf8")
             man.append((n, p, mode, str(i + 1), arg))
 
         def headed(ln, pre="", post=""):
@@ -439,8 +440,8 @@ def main():
                         )
                         emit("V", kv, s, i, part)
                     kv += 1
-    open(os.path.join(out, "MANIFEST.tsv"), "w", encoding="utf8").write(
-        "".join("\t".join(r) + "\n" for r in man)
+    Path(out, "MANIFEST.tsv").write_text(
+        "".join("\t".join(r) + "\n" for r in man), encoding="utf8"
     )
     print(
         "files",

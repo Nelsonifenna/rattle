@@ -2699,7 +2699,8 @@ def pasted_at_an_error(farm, maker, project, path, source, declaration, error, p
         stopped = stop_of(again)
         if stopped:
             mine = pinned(stopped, ranges, [("print", under + opens + held)]) == "print"
-            return refuse(r, stopped, "the print's" if mine else "the harness's")
+            refuse(r, stopped, "the print's" if mine else "the harness's")
+            return
         goals_there = (g for d in again["declarations"] for g in d.get("goals") or [])
         probe = next(
             (
@@ -3022,9 +3023,8 @@ def listed_goals(farms, project, path, source, spans):
     The programs are given a hole one right after the other, so that their seconds are taken under one load, and they go first by turns. (Which has the first
     turn of all hangs on the first hole's place, so that over many lots with an odd number of holes neither has it more often.)"""
     each = [Holes(farm, project, path, source, spans) for farm in farms]
-    for turn in itertools.count(min(spans)[0]):
-        if not any(holes.pending for holes in each):
-            return [holes.rest() for holes in each]
+    turn = min(spans)[0]
+    while any(holes.pending for holes in each):
         begun = [
             (holes, holes.begin_turn(one_alone))
             for holes in (each if turn % 2 == 0 else each[::-1])
@@ -3032,6 +3032,8 @@ def listed_goals(farms, project, path, source, spans):
         ]
         for holes, its_turn in begun:
             holes.end_turn(*its_turn)
+        turn += 1
+    return [holes.rest() for holes in each]
 
 
 def work(job):

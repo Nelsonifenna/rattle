@@ -16,6 +16,7 @@ import sys
 import tempfile
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 sys.dont_write_bytecode = True
 try:
@@ -26,18 +27,16 @@ except ImportError:  # run by its path
 resource.setrlimit(resource.RLIMIT_AS, (8_000_000_000, 20_000_000_000))
 prog, out, d = sys.argv[1:4]
 extra = sys.argv[4:]
-man = [
-    l.rstrip("\n").split("\t")
-    for l in open(os.path.join(d, "MANIFEST.tsv"), encoding="utf8")
-]
+with open(os.path.join(d, "MANIFEST.tsv"), encoding="utf8") as source:
+    man = [l.rstrip("\n").split("\t") for l in source]
 KIND = re.compile(r"^\S+?:\d+:\d+: (\w+):", re.M)
 
 
 def one(r):
     with tempfile.TemporaryDirectory() as s:
-        text = open(os.path.join(d, r[0]), encoding="utf8").read()
-        open(s + "/Lib.antt", "w", encoding="utf8").write(text)
-        open(s + "/antt-project.json", "w", encoding="utf8").write(project_for(text))
+        text = Path(d, r[0]).read_text(encoding="utf8")
+        Path(s + "/Lib.antt").write_text(text, encoding="utf8")
+        Path(s + "/antt-project.json").write_text(project_for(text), encoding="utf8")
         c = (
             [
                 "nice",
@@ -74,7 +73,7 @@ def one(r):
 
 with ThreadPoolExecutor(int(os.environ.get("JOBS", "16"))) as ex:
     rows = list(ex.map(one, man))
-open(out, "w", encoding="utf8").write("".join("\t".join(r) + "\n" for r in rows))
+Path(out).write_text("".join("\t".join(r) + "\n" for r in rows), encoding="utf8")
 for mode in sorted(set(r[1] for r in rows)):
     rs = [r for r in rows if r[1] == mode]
     print(
