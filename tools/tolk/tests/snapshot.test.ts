@@ -1,0 +1,330 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { execFileSync, spawnSync } from 'node:child_process'
+import {
+    mkdtempSync,
+    rmSync,
+    readFileSync,
+    writeFileSync,
+    cpSync,
+    mkdirSync,
+    existsSync,
+    symlinkSync,
+    renameSync,
+    unlinkSync
+} from 'node:fs'
+import { join, resolve } from 'node:path'
+import { tmpdir } from 'node:os'
+import {
+    Address,
+    beginCell,
+    Cell,
+    loadTransaction,
+    storeTransaction,
+    loadShardAccount,
+    storeShardAccount
+} from '@ton/core'
+import { sha, save, json } from '../src/proof.ts'
+import { manifest, loadCase } from '../src/snapshot-input.ts'
+import { runActon } from '../src/snapshot-acton.ts'
+import { validateSteps } from '../src/snapshot-trace.ts'
+import { ToolError } from '../src/types.ts'
+
+const failure = (exit: number) => (e: unknown) => e instanceof ToolError && e.exit === exit
+function counter(t: test.TestContext, sends = false) {
+    const cwd = mkdtempSync(join(tmpdir(), 'snapshot test '))
+    t.after(() => rmSync(cwd, { recursive: true, force: true }))
+    // Remove the contract sources after compilation so the runner has only the saved cells
+    execFileSync('acton', ['new', 'fixture', '--template', 'empty', '--name', 'fixture'], { cwd })
+    const fixture = join(cwd, 'fixture')
+    cpSync('examples/single/contracts', join(fixture, 'contracts'), { recursive: true })
+    cpSync('examples/single/Acton.toml', join(fixture, 'Acton.toml'))
+    if (sends) {
+        const file = join(fixture, 'contracts/Counter.tolk')
+        const source = readFileSync(file, 'utf8')
+        writeFileSync(
+            file,
+            source.replace(
+                'contract.setData(s.toCell());',
+                `contract.setData(s.toCell());
+    if (a.q == 2) {
+        reserveGramsOnBalance(500000000, RESERVE_MODE_EXACT_AMOUNT);
+    }
+    createMessage({
+        bounce: BounceMode.NoBounce,
+        dest: in.senderAddress,
+        value: 10000000,
+        body: a
+    }).send(a.q == 2 ? SEND_MODE_CARRY_ALL_BALANCE : SEND_MODE_REGULAR);`
+            )
+        )
+    }
+    execFileSync('acton', ['build', '--output-boc', 'build/boc'], { cwd: fixture })
+    function boc(file: string, cell: Cell) {
+        const bytes = cell.toBoc()
+        writeFileSync(join(cwd, file), bytes)
+        return { file, sha256: sha(bytes), hash: cell.hash().toString('hex') }
+    }
+    const sender = new Address(0, Buffer.alloc(32, 1)),
+        address = new Address(0, Buffer.alloc(32, 2)).toRawString()
+    const code = boc('counter.boc', Cell.fromBoc(readFileSync(join(fixture, 'build/boc/Counter.boc')))[0])
+    rmSync(fixture, { recursive: true })
+    const data = boc('initial.boc', beginCell().storeAddress(sender).storeUint(0, 96).endCell())
+    const account = {
+        type: 'active',
+        network: 'local',
+        balance: '1000000000',
+        address,
+        code,
+        data,
+        origin: { source: 'synthetic', capturedAt: '2026-12-22T00:00:00Z' }
+    }
+    const messages = [1, 2].map((q) => ({
+        sender: sender.toRawString(),
+        destination: address,
+        value: '100000000',
+        bounce: false,
+        body: boc(
+            q + '.boc',
+            beginCell().storeUint(0x41444431, 32).storeUint(q, 64).storeUint(7, 32).endCell()
+        )
+    }))
+    const input = {
+        schema: 1,
+        profile: 'ton-snapshot-v1',
+        assumptions: [],
+        decoder: 'decoder.mjs',
+        model: 'main.rt',
+        emulator: { clock: 1750000000, seed: '42', acton: '1.2.1' },
+        cases: [{ id: 'counter', account, messages }]
+    }
+    return { cwd, input, account }
+}
+
+test('Counter starts at the saved address and carries the full shard into step two', (t) => {
+    const { cwd, input, account } = counter(t)
+    const sender = Address.parse(input.cases[0].messages[0].sender)
+    const spec = manifest(JSON.stringify(input))
+    const c = loadCase(cwd, spec.cases[0])
+    const { steps } = runActon(c, spec.emulator)
+    const result = validateSteps(c, steps, spec.emulator)
+    assert.equal(result.length, 2)
+    assert(result[0].pre.equals(c.data))
+    assert(result[0].post.equals(result[1].pre))
+    assert.equal(
+        result[1].post
+            .beginParse()
+            .skip(267 + 64)
+            .loadUint(32),
+        14
+    )
+    const check = (changes: Partial<typeof c>) =>
+        assert.throws(() => validateSteps({ ...c, ...changes }, steps, spec.emulator), failure(5))
+    check({ code: Cell.EMPTY })
+    check({ data: Cell.EMPTY })
+    for (const edit of [{ balance: '1' }, { address: sender.toRawString() }])
+        check({ spec: { ...c.spec, account: { ...c.spec.account, ...edit } } })
+    for (const edit of [
+        { shard_account_before: steps[0].shard_account_before },
+        { actions: null },
+        { lt: '1' }
+    ])
+        assert.throws(() => validateSteps(c, [steps[0], { ...steps[1], ...edit }], spec.emulator), failure(5))
+    assert.throws(() => validateSteps(c, steps.slice(1), spec.emulator), failure(5))
+    assert.throws(() => manifest(JSON.stringify({ ...input, profile: 'ton-internal-v1' })), failure(2))
+    input.cases[0].messages[0].destination = sender.toRawString()
+    assert.throws(() => manifest(JSON.stringify(input)), failure(2))
+    input.cases[0].messages[0].destination = account.address
+    account.type = 'frozen'
+    assert.throws(() => manifest(JSON.stringify(input)), failure(2))
+    writeFileSync(join(cwd, 'initial.boc'), Cell.EMPTY.toBoc())
+    assert.throws(() => loadCase(cwd, c.spec), failure(5))
+})
+test('Only snapshot run accepts --manifest with --dev', () => {
+    for (const args of [
+        ['snapshot', 'run', '--manifest', 'snapshot.json'],
+        ['check', '--dev'],
+        ['check', '--manifest', 'snapshot.json']
+    ]) {
+        const r = spawnSync(process.execPath, [resolve('src/cli.ts'), ...args, '--json'], {
+            encoding: 'utf8'
+        })
+        assert.equal(r.status, 2, r.stderr)
+        assert.equal(JSON.parse(r.stdout).error.code, 'USAGE')
+    }
+})
+
+// CI runs the driver tests before installing Rattle
+// The compiler stub copies a shell oracle into the same cache as a development build
+function project(t: test.TestContext, sends = false) {
+    const { cwd, input } = counter(t, sends)
+    const tool = join(cwd, 'tool'),
+        build = join(cwd, 'source/rattle/build')
+    mkdirSync(build, { recursive: true })
+    for (const dir of ['src', 'schemas']) cpSync(dir, join(tool, dir), { recursive: true })
+    cpSync('fixtures/baseline.json', join(tool, 'fixtures/baseline.json'))
+    symlinkSync(resolve('node_modules'), join(tool, 'node_modules'))
+    for (const dir of [tool, build]) writeFileSync(join(dir, 'REVISION'), 'a'.repeat(40))
+    writeFileSync(
+        join(build, 'rattle'),
+        `#!/bin/sh
+set -eu
+test "$1" = build && test "$2" = --unproved || exit 1
+while test "$1" != --output; do shift; done
+cp ../../main.rt "$2"
+chmod +x "$2"
+`,
+        { mode: 0o700 }
+    )
+    const main = join(cwd, 'main.rt'),
+        decoder = join(cwd, input.decoder),
+        file = join(cwd, 'snapshot.json')
+    writeFileSync(main, '#!/bin/sh\necho "$(($1 + $2))"\n')
+    writeFileSync(
+        decoder,
+        `
+export const state = cell => ({'/counter/n':String(cell.beginParse().skip(331).loadUint(32))})
+export function request(body, message) {
+    const s = body.beginParse().skip(32)
+    return {q:String(s.loadUintBig(64)), delta:String(s.loadUint(32)), destination:message.sender}
+}
+export const args = (state, request) => [state['/counter/n'], request.delta]
+export const predict = (value, state, {q,destination}) => ({
+    state:{'/counter/n':value}, exit:0, sends:[{q,destination,mode:q === '2'?'128':'0',bounce:'false'}]
+})
+export const send = ({body,destination,mode,bounce}) => ({
+    q:String(body.beginParse().skip(32).loadUintBig(64)), destination, mode:String(mode), bounce:String(bounce)
+})
+`
+    )
+    save(file, input)
+    function cli(args: string[], exit: number) {
+        const offline = args[0] === 'replay'
+        const r = spawnSync(process.execPath, [join(tool, 'src/cli.ts'), ...args, '--json'], {
+            encoding: 'utf8',
+            cwd,
+            env: {
+                ...process.env,
+                RATTLE_SOURCE: offline ? '/absent' : join(cwd, 'source'),
+                PATH: offline ? '' : process.env.PATH
+            }
+        })
+        assert.equal(r.status, exit, r.stderr + r.stdout)
+        return JSON.parse(r.stdout)
+    }
+    const run = (exit: number) => cli(['snapshot', 'run', '--manifest', 'snapshot.json', '--dev'], exit)
+    return { cwd, input, file, main, decoder, run, cli }
+}
+
+test('Counter exit 402 is unsupported and leaves no development executable', (t) => {
+    const { cwd, input, file, run } = project(t)
+    input.cases[0].messages.reverse()
+    save(file, input)
+    const rejected = run(2)
+    assert.equal(rejected.error.code, 'UNSUPPORTED')
+    assert.match(rejected.error.message, /counter step 2 Compute exit 402/)
+    assert.equal(rejected.error.step, 2)
+    assert(!existsSync(join(cwd, '.rattle-tolk/snapshot-dev', rejected.runId)))
+    unlinkSync(join(cwd, 'initial.boc'))
+    assert.equal(run(2).error.code, 'SNAPSHOT_MISSING')
+    unlinkSync(file)
+    assert.equal(run(2).error.code, 'SNAPSHOT_MISSING')
+})
+
+test('Snapshot CLI checks both send modes and replays the first disagreement offline', (t) => {
+    const { cwd, main, decoder, file, run, cli } = project(t, true)
+    const matched = run(0)
+    assert.equal(matched.traceCheck, 'matched')
+    assert.equal(matched.modelProof, 'unproved')
+    assert.deepEqual(json(join(cwd, matched.report)), matched)
+    const { observations: rows, sendsChecked, deliveriesFollowed } = matched.coverage.counter
+    assert.equal(sendsChecked, 2)
+    assert.equal(deliveriesFollowed, 0)
+    assert.deepEqual(rows[0].actions, [{ type: 'sendMsg', mode: 0 }])
+    assert.deepEqual(rows[1].actions, [
+        { type: 'reserve', mode: 0 },
+        { type: 'sendMsg', mode: 128 }
+    ])
+    for (const row of rows) assert.equal(row.sends[0].nominal, '10000000')
+    assert(BigInt(rows[0].sends[0].actual) < 10000000n)
+    assert(BigInt(rows[1].sends[0].actual) > 10000000n)
+    const replay = (report: typeof matched, exit: number, digest = report.bundleSha256) =>
+        cli(['replay', report.bundle, '--case', 'counter', '--bundle-sha256', digest], exit)
+    assert.equal(replay(matched, 0).traceCheck, 'matched')
+    const original = readFileSync(main)
+    writeFileSync(main, '#!/bin/sh\necho "$(($1 + $2 + ($1 > 0)))"\n')
+    const wrong = run(4)
+    writeFileSync(main, original)
+    const step = json(join(cwd, wrong.bundle)).cases[0].steps[1]
+    assert.equal(wrong.case, 'counter')
+    assert.equal(wrong.lt, step.lt)
+    assert.equal(wrong.error.transaction, Cell.fromBase64(step.raw_transaction).hash().toString('hex'))
+    assert.equal(wrong.error.code, 'STATE_MISMATCH')
+    assert.equal(wrong.error.step, 2)
+    assert.equal(wrong.error.path, '/counter/n')
+    assert.equal(wrong.error.expected, '15')
+    assert.equal(wrong.error.actual, '14')
+    assert.deepEqual(replay(wrong, 4).error, wrong.error)
+    const oracle = join(cwd, '.rattle-tolk/snapshot-dev', matched.runId, 'oracle')
+    for (const path of [file, decoder, oracle, join(cwd, matched.bundle)]) {
+        const bytes = readFileSync(path)
+        writeFileSync(path, Buffer.concat([bytes, Buffer.of(32)]))
+        assert.equal(replay(matched, 5).error.code, 'SNAPSHOT_INTEGRITY')
+        writeFileSync(path, bytes)
+    }
+    renameSync(oracle, oracle + '.saved')
+    symlinkSync(oracle + '.saved', oracle)
+    assert.equal(replay(matched, 5).error.code, 'SNAPSHOT_INTEGRITY')
+    unlinkSync(oracle)
+    renameSync(oracle + '.saved', oracle)
+    const bundle = join(cwd, matched.bundle)
+    const changed = json(bundle)
+    changed.runId = '-'.repeat(36)
+    save(bundle, changed)
+    assert.equal(replay(matched, 5, sha(readFileSync(bundle))).error.code, 'SNAPSHOT_INTEGRITY')
+    writeFileSync(decoder, readFileSync(decoder, 'utf8').replace("'/counter/n':value", "'/wrong':value"))
+    assert.match(run(5).error.message, /field layout/)
+})
+
+test('A failed reserve is unsupported and a damaged send is inconsistent evidence', (t) => {
+    const { cwd, input, account } = counter(t, true)
+    const spec = manifest(JSON.stringify(input))
+    const c = loadCase(cwd, spec.cases[0])
+    const { steps } = runActon(c, spec.emulator)
+    validateSteps(c, steps, spec.emulator)
+    const [first, last] = steps
+    for (const field of ['src', 'dest', 'bounce', 'body', 'count']) {
+        const tx = loadTransaction(Cell.fromBase64(last.raw_transaction).beginParse())
+        const m = tx.outMessages.get(0)!
+        assert(m.info.type === 'internal')
+        const other = new Address(0, Buffer.alloc(32, 3))
+        if (field === 'src') m.info.src = other
+        if (field === 'dest') m.info.dest = other
+        if (field === 'bounce') m.info.bounce = !m.info.bounce
+        if (field === 'body') m.body = Cell.EMPTY
+        if (field === 'count') tx.outMessagesCount++
+        // Keep the transaction reference consistent so the check reaches the action list
+        const cell = beginCell().store(storeTransaction(tx)).endCell()
+        const shard = loadShardAccount(Cell.fromBase64(last.shard_account).beginParse())
+        shard.lastTransactionHash = BigInt('0x' + cell.hash().toString('hex'))
+        const changed = {
+            ...last,
+            raw_transaction: cell.toBoc().toString('base64'),
+            shard_account: beginCell().store(storeShardAccount(shard)).endCell().toBoc().toString('base64')
+        }
+        assert.throws(
+            () => validateSteps(c, [first, changed], spec.emulator),
+            (e) =>
+                e instanceof ToolError &&
+                e.exit === 5 &&
+                e.message.endsWith(field === 'count' ? 'action count' : 'outMessages/0')
+        )
+    }
+    account.balance = '100000000'
+    const poor = loadCase(cwd, manifest(JSON.stringify(input)).cases[0])
+    const failed = runActon(poor, spec.emulator)
+    assert.throws(
+        () => validateSteps(poor, failed.steps, spec.emulator),
+        (e) => e instanceof ToolError && e.exit === 2 && e.message.includes('Action result 37')
+    )
+})

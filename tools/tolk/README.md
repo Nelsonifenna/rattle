@@ -17,6 +17,47 @@ A net check accepts both, but the [reconciliation rule](research/evaa/verificati
 
 [Run the example](#check-evaa-positions) or [check your own contract](#change-an-existing-project)
 
+## Compare a saved TON account
+
+Run one transaction per request from saved code, data, balance and address with the [snapshot profile](../../spec/tolk.spec.md#saved-active-accounts)
+
+The comparison stops at outgoing messages, so a transfer request tells you nothing about the recipient’s final balance
+
+Use Node.js 24, [Acton 1.2.1](https://github.com/ton-blockchain/acton/releases/tag/v1.2.1) and the prebuilt compiler that matches your driver
+
+Check that `rattle-tolk help` lists `snapshot run` before starting because the [alpha.2 driver](https://github.com/ever-guild/rattle/releases/tag/1.0.0-alpha.2) predates this command
+
+Run from the [Moon example](research/moon/) project directory to compare all four pools and replay the USDT case
+
+```bash
+rattle-tolk snapshot run --manifest snapshot.json --dev --json > run.json
+rattle-tolk replay "$(jq -r .bundle run.json)" --case USDT \
+    --bundle-sha256 "$(jq -r .bundleSha256 run.json)" --json
+```
+
+| Exit | Result |
+|---|---|
+| `0` | The selected fields match with `traceCheck=matched` and `modelProof=unproved` |
+| `2` | The run lacks a required input, the manifest is invalid or the transaction falls outside the profile |
+| `4` | The report identifies the first difference and gives the expected and observed values |
+| `5` | A tool failed, evidence is inconsistent or replay lacks a required file |
+
+### Replay a snapshot offline
+
+Use `replay` from the report to reproduce the first difference or select another case from `replays`
+
+Keep the digest separately and retain the original driver, manifest, BoCs and decoder in the same project layout
+
+| Local file | Contents |
+|---|---|
+| `.rattle-tolk/runs/<id>/snapshot-bundle.json` | Raw transactions, account code and storage, message bodies and addresses |
+| `.rattle-tolk/runs/<id>/report.json` | Selected state and message values, first difference and replay commands |
+| `.rattle-tolk/snapshot-dev/<id>/oracle` | Original development executable used even after the model source changes |
+
+Keep these files private and replay only trusted projects because the decoder and executable run locally
+
+Replay needs neither Acton nor a compiler
+
 ## Install the release
 
 On Linux x86-64 with AVX2, install Git, curl, jq, GNU tar and [GitHub CLI](https://cli.github.com/), then sign in with `gh auth login`

@@ -328,7 +328,7 @@ function compare(
     done()
 }
 
-function main() {
+async function main() {
     for (const path of [
         '.rattle-tolk',
         '.rattle-tolk/models',
@@ -344,6 +344,7 @@ function main() {
         allowPositionals: true,
         options: {
             json: { type: 'boolean' },
+            manifest: { type: 'string' },
             template: { type: 'string' },
             check: { type: 'boolean' },
             update: { type: 'boolean' },
@@ -362,6 +363,7 @@ function main() {
             'lock --update',
             'prove',
             'test [--dev]',
+            'snapshot run --manifest FILE --dev',
             'check',
             'replay BUNDLE --case ID [--bundle-sha256 SHA256]'
         ]
@@ -370,7 +372,8 @@ function main() {
     if (!process.versions.node.startsWith('24.'))
         throw new ToolError(5, 'NODE_VERSION', 'Expected Node.js 24')
     if (
-        (opts.dev && command !== 'test') ||
+        (opts.dev && command !== 'test' && command !== 'snapshot') ||
+        (opts.manifest !== undefined && command !== 'snapshot') ||
         (opts.check && command !== 'generate') ||
         (opts.update && command !== 'lock') ||
         (opts.case && command !== 'replay') ||
@@ -378,6 +381,22 @@ function main() {
         (opts.template && command !== 'new')
     )
         usage('Unexpected option')
+    if (command === 'snapshot' || (command === 'replay' && args[0]?.endsWith('/snapshot-bundle.json'))) {
+        const { snapshot } = await import('./snapshot.ts')
+        if (command === 'snapshot') {
+            if (!opts.dev || !opts.manifest || args.length !== 1 || args[0] !== 'run')
+                usage('snapshot run --manifest FILE --dev')
+        } else if (args.length !== 1 || !opts.case || !opts['bundle-sha256'])
+            usage('replay BUNDLE --case ID --bundle-sha256 SHA256')
+        start('compare')
+        await snapshot(
+            report,
+            opts.manifest ?? args[0],
+            command === 'replay' ? { id: opts.case!, digest: opts['bundle-sha256'] } : undefined
+        )
+        done()
+        return
+    }
     if (command === 'new') {
         if (!opts.template || !['single', 'pair', 'evaa'].includes(opts.template) || args.length !== 1)
             usage('new PATH --template single|pair|evaa')
@@ -531,7 +550,7 @@ function main() {
 }
 
 try {
-    main()
+    await main()
 } catch (e) {
     const err =
         e instanceof ToolError
@@ -552,6 +571,10 @@ try {
     process.exitCode = err.exit
 } finally {
     rmSync(work, { recursive: true, force: true })
+    if (command === 'snapshot' && report.bundle) {
+        report.report = '.rattle-tolk/runs/' + runId + '/report.json'
+        save(join(dir, 'report.json'), report)
+    }
     if (run) {
         const relative = '.rattle-tolk/runs/' + runId
         report.report = relative + '/report.json'

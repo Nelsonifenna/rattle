@@ -230,6 +230,87 @@ Use English for diagnostics and field names, identify skipped stages on every co
 
 ## Project format and generation
 
+### Saved active accounts
+
+Use [`ton-snapshot-v1`](../tools/tolk/src/snapshot-types.ts) to compare one transaction per request when the deployed address, balance, code and data are available but the deployment history is missing
+
+The [snapshot command](../tools/tolk/README.md#compare-a-saved-ton-account) requires `--dev` and stops at outgoing messages
+
+The deployment and delivery checks for `ton-internal-v1` still apply to projects that start from `StateInit`
+
+#### Inputs
+
+The [manifest reader](../tools/tolk/src/snapshot-input.ts) accepts schema `1` with ordered cases, unique case IDs, an `assumptions` array and local paths to the model and decoder
+
+Keep the manifest under the working directory and its inputs under the manifest directory
+
+| Field | Required value |
+|---|---|
+| `account` | One active account per case with a workchain `0` address, network, decimal balance in nanograms, code, data and origin |
+| `origin` | Source and capture time, plus block and last transaction references when known |
+| `code`, `data`, `body` | Binary single-root BoC `file`, file digest `sha256` and root representation `hash`, both hashes in lowercase hexadecimal |
+| `emulator` | [Acton 1.2.1](https://github.com/ton-blockchain/acton/releases/tag/v1.2.1), Unix `clock` as `uint32` and decimal `seed` as `uint256` |
+| `messages` | Ordered internal messages with sender, destination equal to the account address, decimal value in nanograms, boolean `bounce` and body |
+
+Identify synthetic inputs in `origin` and use the case `clock` to override the emulator clock when capture times differ
+
+The [Moon example](../tools/tolk/research/moon/prepare.mjs) records the RPC response digest and the block reference without claiming proof of inclusion
+
+#### Transaction boundary
+
+The [Acton harness](../tools/tolk/src/snapshot-acton.ts) creates a fresh shard account for each case at the supplied address
+
+It sets the last payment time to the case clock and initializes storage usage and previous transaction identifiers to zero
+
+The run records the local configuration digest and the account metadata used by the harness
+
+The [trace reader](../tools/tolk/src/snapshot-trace.ts) checks the following before the model runs
+
+1. Match the first prestate against the complete initial shard account
+2. Match each subsequent prestate against the preceding poststate, including balance and transaction metadata
+3. Verify the transaction identity, state update hashes, inbound message and action list hash
+4. Match each send in order against the outgoing message by source, destination, bounce flag and body
+
+The profile requires successful compute and action phases, unchanged code and ordinary internal messages without extra currencies, deployment or bounced inputs
+
+A contract rejection or failed action returns `UNSUPPORTED` with exit `2`, while missing or inconsistent trace evidence returns exit `5`
+
+A reserve in mode `0` creates no message while a send in mode `0` or `128` creates one
+
+The report separates the nominal action value, the native value sent and any token or refund amount selected from the body
+
+The cursor stops after one transaction, so the run establishes no recipient balance or fee calculation
+
+#### Model and comparison
+
+Implement [`Decoder`](../tools/tolk/src/snapshot-types.ts) in a self-contained JavaScript module with stable state paths starting with `/` and string values
+
+Decode integers exactly and check their ranges before narrowing them
+
+The [driver](../tools/tolk/src/snapshot.ts) initializes the model from the first prestate and gives each prediction only the previous model state and the decoded request
+
+The [development build](../tools/tolk/src/snapshot-model.ts) accepts an optional library crate named `rule`
+
+The model reads the arguments from `args` and writes one reply to stdout for `predict` to decode
+
+Compare the compute exit first, state fields in decoder order next, then the send count and message fields
+
+On the first difference the report gives the case, one-based step, transaction hash, LT, field path and both values
+
+When comparing fresh runs use the ordered inputs, application data hashes and decoded outcomes because message headers can contain different wall-clock times
+
+#### Trust and proof scope
+
+Review the inputs, decoder, executable and emulator before use
+
+The bundle digest identifies the saved run without authenticating its author
+
+A match covers the selected fields and requests with `modelProof=unproved` and `tolkEquivalence=not-proved`
+
+A separately checked rule covers only its contract and assumptions
+
+Checked commands ignore the development cache, which retains the executable only after the driver saves a bundle
+
 ### File ownership
 
 | Path | Owner and purpose |

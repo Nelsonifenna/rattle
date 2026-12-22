@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added [offline replay for saved TON accounts](tools/tolk/README.md#compare-a-saved-ton-account) to locate the first difference in state or outgoing messages
+
 ## 1.0.0-alpha.2
 
 - Added a [Bash installer](docs/install) for signed compiler and Tolk releases
