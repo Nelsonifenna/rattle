@@ -1,3 +1,4 @@
+// Modified for Rattle alpha.3 to link foreign functions and callbacks
 use crate::classes::Class;
 use crate::compiler::{
     ABORT_STACK, Addr, CELL_BREAK, CELL_FIRST_REGION, Compiler, FIRST_PAGE, FIXED_IMPORTS, Func,
@@ -69,7 +70,7 @@ impl<'p> Compiler<'p> {
         self.changed = false;
         self.witness_count = self.carried.witnesses.len() as u32;
         self.key_count = self.carried.keys.len() as u32;
-        self.import_count = FIXED_IMPORTS + self.carried.imports.len() as u32;
+        self.import_count = FIXED_IMPORTS + self.carried.imports.len() as u32 + self.carried.foreign.len() as u32;
         if self.carried.threaded {
             self.import_count += 1;
         }
@@ -114,6 +115,12 @@ impl<'p> Compiler<'p> {
             self.module
                 .add_import(from, name.as_str(), &FuncType::new(params, results));
             index += 1;
+        }
+        for binding in &self.carried.foreign {
+            self.module.add_import("ffi", binding.0.as_str(), &binding.1);
+        }
+        if !self.carried.foreign.is_empty() {
+            self.module.export_table();
         }
         if self.carried.threaded {
             let mut params: Vec<ValType> = Vec::new();

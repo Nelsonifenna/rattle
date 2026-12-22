@@ -1,3 +1,4 @@
+// Modified for Rattle alpha.3 to link foreign functions and callbacks
 use crate::classes::{Class, Info, Scalar, scalar_class, scalar_of};
 use crate::image::Image;
 use crate::parts::{Leaf, Part};
@@ -79,6 +80,7 @@ pub struct Carried {
     pub witnesses: Vec<Concrete>,
     pub keys: Vec<Key>,
     pub imports: Vec<SystemImport>,
+    pub foreign: Vec<(String, FuncType)>,
     pub threaded: bool,
 }
 
@@ -88,6 +90,7 @@ impl Carried {
             witnesses: Vec::new(),
             keys: Vec::new(),
             imports: Vec::new(),
+            foreign: Vec::new(),
             threaded: false,
         }
     }

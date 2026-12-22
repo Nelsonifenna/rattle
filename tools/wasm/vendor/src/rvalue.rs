@@ -1,3 +1,4 @@
+// Modified for Rattle alpha.3 to link foreign functions and callbacks
 use crate::casts::CastKind;
 use crate::classes::{Class, is_wide, scalar_class};
 use crate::compiler::{
@@ -208,7 +209,12 @@ impl<'p> Compiler<'p> {
                 self.function_pointer(callee)?;
                 self.finish(target, Class::I64)
             }
-            Rvalue::CFunctionPointer(_) => no("foreign functions are outside v0"),
+            Rvalue::CFunctionPointer(id) => {
+                let slot = self.instance(*id, Vec::new())?;
+                let element = self.table_index(slot);
+                self.f.code.i64_const(element as i64);
+                self.finish(target, Class::I64)
+            }
             Rvalue::TablePointer(index) => {
                 let concrete = self.lookup(*index)?;
                 let address = self.witness_address(concrete);

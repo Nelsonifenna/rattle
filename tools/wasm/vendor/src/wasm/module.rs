@@ -1,3 +1,4 @@
+// Modified for Rattle alpha.3 to link foreign functions and callbacks
 use crate::wasm::code::{Code, ValType, op};
 use crate::wasm::leb;
 
@@ -187,6 +188,14 @@ impl Module {
             name: String::from(name),
             kind: EXPORT_FUNCTION,
             index,
+        });
+    }
+
+    pub fn export_table(&mut self) {
+        self.exports.push(Export {
+            name: String::from("callbacks"),
+            kind: 1,
+            index: 0,
         });
     }
 
