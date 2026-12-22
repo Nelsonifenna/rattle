@@ -10,6 +10,7 @@ cp tools/wasm/tests/counter/main.rt "$work/external project/"
     cd "$work/external project"
     unset RATTLE_WASM_STAGE
     "$work/prefix/wasm/bin/rattle-wasm" build
+    "$work/prefix/wasm/bin/rattle-wasm" check-memory | jq -e '.guards == 811 and .loads == 487 and .stores == 163 and .otherIntegerMemoryOperations == 1968 and .proof == "unchecked"'
     "$work/prefix/wasm/bin/rattle-wasm" run > actual
     cmp actual "$root/tools/wasm/tests/counter/expected.txt"
     "$work/prefix/wasm/bin/rattle-wasm" build --wasi
@@ -53,6 +54,6 @@ for project in . shared model core output; do
 done
 node tools/wasm/proofs/check.mjs
 node tools/wasm/proofs/check-entry.mjs "$work/external project"
-node --test tools/wasm/tests/{entry,proof}.test.mjs
+node --test tools/wasm/tests/{entry,proof,address}.test.mjs
 (cd "$work" && node "$root/tools/wasm/tests/acceptance.mjs")
 (cd "$work" && node --test "$root/tools/wasm/tests/results.test.mjs")

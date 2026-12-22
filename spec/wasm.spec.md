@@ -13,6 +13,7 @@ Release status on 22 December 2026 – BLOCKED until the installed candidate mee
 | `rattle-wasm build` | Read a local project and emit a module, its matched JS host and a build report |
 | `rattle-wasm build --library` | Export the functions named in `ffi.json` for direct calls from a host application |
 | `rattle-wasm run` | Check the bundle and its limits before instantiation, run the program and record stdout and the reason it stopped |
+| `rattle-wasm check-memory` | Rebuild a generator bundle and check the address fragments found in the emitted bytes |
 | `rattle-wasm prove` | Check a supported bundle with AnTT and save the scope and inputs in `.rattle-wasm/certificate.json` |
 | `rattle-wasm verify` | Rebuild, regenerate the obligation and compare the fresh evidence with the saved certificate |
 
@@ -81,6 +82,16 @@ The [credit theorem](../tools/wasm/proofs/src/Deposit.antt) checks a fixed modul
 The [MIR refinement](../tools/wasm/proofs/output/src/Deposit.antt) uses Rattle’s `run_function` on the reconstructed function. For every unsigned 64-bit account, balance, amount and limit, it constructs an execution and shows that every completed run in the instruction model matches the MIR query and return value. The [verifier](../tools/wasm/proofs/deposit.mjs) also compares seven calls with a live instance, including two at the u64 boundary
 
 The verifier pins the source, ABI and MIR listing. The front end, correspondence between the printed MIR and its reconstruction, host balance update and engine remain trusted. The general trace and progress theorems remain open
+
+## Address conversion and integer memory operations
+
+Run [check-memory](../tools/wasm/README.md#check-address-conversions) on the installed Counter before WASI conversion. Reject a changed bundle, a missing trap in a selected sequence or an offset that disagrees with the instruction bytes
+
+For every selected guard, [AnTT](../tools/wasm/proofs/output/src/Address.antt) must construct a path on the Core machine for any continuation and valid scratch slots. Preserve an address that fits in 32 bits and trap with the original store otherwise
+
+For every integer access identified by WABT, check the exact opcode, alignment and offset from the instruction bytes. Start with the operands on the stack. For accesses adjacent to a recognized guard, also check the intervening local indices and execution from the original 64-bit address. Construct the resulting stack or memory for an in-bounds access and a trap for an out-of-bounds access. Relate unsigned reads and integer writes to Rattle bytes without provenance
+
+Report static counts separately for guards, loads, stores and other integer accesses. Leave the program unchecked. The proof assumes instruction boundaries and local availability. It does not establish allocation validity, reachability from the entry point or agreement across threads
 
 ## Evidence from the fork imports
 

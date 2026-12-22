@@ -1,4 +1,4 @@
-import { certify } from './proofs/certificate.mjs'
+import { certify, inspectMemory } from './proofs/certificate.mjs'
 import { mkdirSync, readFileSync, rmSync, lstatSync, existsSync } from 'node:fs'
 import { build, run } from './driver.mjs'
 
@@ -9,17 +9,18 @@ try {
         process.argv.length > 4 ||
         (process.argv[3] && !['--threads', '--wasi', '--ffi', '--library'].includes(process.argv[3])) ||
         (command === 'run' && profile === 'library') ||
-        (['prove', 'verify'].includes(command)
+        (['prove', 'verify', 'check-memory'].includes(command)
             ? process.argv.length !== 3
             : !['build', 'run'].includes(command))
     )
         throw Error(
-            'Usage: rattle-wasm build [--threads | --wasi | --ffi | --library] | run [--threads | --ffi] | prove | verify'
+            'Usage: rattle-wasm build [--threads | --wasi | --ffi | --library] | run [--threads | --ffi] | prove | verify | check-memory'
         )
     const out = '.rattle-wasm'
     if (!existsSync(out)) mkdirSync(out)
     if (!lstatSync(out).isDirectory()) throw Error('Expected a local output directory')
-    if (command === 'prove' || command === 'verify') {
+    if (command === 'check-memory') console.log(JSON.stringify(inspectMemory(process.cwd())))
+    else if (command === 'prove' || command === 'verify') {
         console.log(JSON.stringify(await certify(process.cwd(), command === 'verify')))
     } else {
         for (const file of [

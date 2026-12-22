@@ -25,6 +25,18 @@ Change `self.last = q;` to `self.last = q + 1;` and repeat both commands
 
 The interpreter, native executable and Node.js all exit successfully with the wrong first write, the [independent trace](tests/counter/expected.txt) expects `last=1` where each runner reports `last=2`
 
+## Check address conversions
+
+Run `rattle-wasm check-memory` after building the original Counter. Put WABT’s `wasm-objdump` on PATH
+
+The command rebuilds the bundle and checks the [address instructions](proofs/output/src/Address.antt) with AnTT. An address above `4294967295` must trap before the conversion can discard its high bits
+
+Counter has 811 matching guards. The check follows 487 through a load and 163 through a store. For each of the other 161 it stops at the conversion
+
+AnTT checks all 2,618 integer loads and stores from their stack operands. For the 1,968 under `otherIntegerMemoryOperations`, the check starts there and assumes the address is already on the stack. These counts describe the code, including functions the example never calls
+
+The command leaves `proof: unchecked` and writes no program certificate
+
 ## Share a rule across applications
 
 Build the [credit example](examples/credit/) once and call the same `credit` export from Go, Rust, Swift, C++ or JavaScript

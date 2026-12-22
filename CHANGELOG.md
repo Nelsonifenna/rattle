@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Added [`rattle-wasm check-memory`](tools/wasm/README.md#check-address-conversions) to check address conversions and report which integer loads and stores AnTT covers
 - Added `rattle-wasm prove` and `verify` for the [credit example](tools/wasm/examples/credit/) and small `u8` entries. The general translation proof remains open
 - Rejected undeclared JS bindings and checked all 41 WASM cases before signing and installation
 - Added `rattle-wasm build --library` and [one deposit rule](tools/wasm/examples/credit/) shared by JavaScript, Go, Rust, Swift and C++
