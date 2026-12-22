@@ -65,7 +65,13 @@ for crate in $(crate_closure "${roots[@]}"); do
     mapfile -t deps < <(crate_dependencies "$crate")
     compile "$(crate_name "$crate")" "$(crate_root "$crate")" "${deps[@]}"
 done
-compile rattle_wasm "$repo/tools/wasm/vendor/src/main.rs" library/core "${roots[@]}"
+# The compiler embeds source names in diagnostics. Keep the checkout path out of the binary.
+cd "$repo/tools/wasm"
+compile rattle_wasm vendor/src/main.rs library/core "${roots[@]}"
 "$compiler" link --unproved --crate-name rattle_wasm --library-crates "$LIBRARY" --output "$out/generator" "${objects[@]}"
 chmod +x "$out/generator"
+if grep -aFq -- "$repo/tools/wasm/vendor/" "$out/generator"; then
+    echo "The generator contains the checkout path" >&2
+    exit 1
+fi
 bash "$repo/tools/wasm/seal.sh" "$source_tree" "$out"
