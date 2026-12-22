@@ -2,7 +2,7 @@
 
 [Ever Guild](https://github.com/ever-guild/rattle) maintains this research fork of [Anthropic Rattle](https://github.com/anthropics/rattle) and welcomes reproducible experiments, bug fixes and tools
 
-[Quickstart](https://ever-guild.github.io/rattle/) · [Releases](https://github.com/ever-guild/rattle/releases) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
+[Quickstart](https://ever-guild.github.io/rattle/) · [Roadmap](https://github.com/orgs/ever-guild/projects/4/views/1) · [Releases](https://github.com/ever-guild/rattle/releases) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
 
 > [!WARNING]
 > Rattle is not security audited, so it should not be used for deployment or verification of untrusted or malicious code.
