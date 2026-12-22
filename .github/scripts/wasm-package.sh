@@ -33,6 +33,8 @@ cp tools/wasm/tests/counter/main.rt "$work/external project/"
     "$work/prefix/wasm/bin/rattle-wasm" build --ffi
     "$work/prefix/wasm/bin/rattle-wasm" run --ffi > actual
     printf '42 7\n' | cmp - actual
+    printf 'fn main() -> u8 { 20 + 22 }\n' > main.rt
+    "$work/prefix/wasm/bin/rattle-wasm" build
 )
 export RATTLE_WASM_STAGE="$work/prefix/wasm/stage"
 node --test tools/wasm/tests/{counter/test,profile.test,threads.test,ffi.test,wasi.test}.mjs
@@ -47,6 +49,8 @@ for project in . shared model core output; do
     (cd "tools/wasm/proofs/$project" && "$root/antt/target/debug/antt" check --no-cache src)
 done
 node tools/wasm/proofs/check.mjs
+node tools/wasm/proofs/check-entry.mjs "$work/external project"
+node --test tools/wasm/tests/entry.test.mjs
 (cd "$work" && node "$root/tools/wasm/tests/acceptance.mjs")
 (cd "$work" && node --test "$root/tools/wasm/tests/results.test.mjs")
 jq --arg w "$(cut -d' ' -f1 candidate/SHA256SUMS.wasm)" \

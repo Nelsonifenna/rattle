@@ -1,0 +1,209 @@
+import { execFileSync } from 'node:child_process'
+import { readFileSync as read, writeFileSync, mkdtempSync, mkdirSync, rmSync } from 'node:fs'
+import { join, resolve } from 'node:path'
+import { tmpdir } from 'node:os'
+import assert from 'node:assert/strict'
+import { compile, identity, run, sha } from '../driver.mjs'
+
+const root = import.meta.dirname
+const checker = resolve(root, '../../../antt/target/debug/antt')
+
+// The binary validator checks section bounds, types and indices first
+export function bodies(bytes) {
+    const module = new WebAssembly.Module(bytes)
+    const imports = WebAssembly.Module.imports(module)
+    assert.deepEqual(
+        imports.map((i) => [i.module, i.name, i.kind]),
+        ['abort', 'trap', 'remainder'].map((n) => ['rattle', n, 'function'])
+    )
+    let pos = 8
+    function byte() {
+        if (pos >= bytes.length) throw Error('Truncated module')
+        return bytes[pos++]
+    }
+    function count() {
+        let n = 0
+        for (let shift = 0; shift <= 28; shift += 7) {
+            const b = byte()
+            n += (b & 127) * 2 ** shift
+            if (b < 128) return n
+        }
+        throw Error('Bad section index')
+    }
+    function vector() {
+        const size = count()
+        const start = pos
+        pos += size
+        assert.ok(pos <= bytes.length)
+        return bytes.subarray(start, pos)
+    }
+    const types = [],
+        functions = [],
+        code = []
+    let entry
+    while (pos < bytes.length) {
+        const section = byte()
+        const end = count() + pos
+        switch (section) {
+            case 1:
+                for (let n = count(); n; n--) {
+                    assert.equal(byte(), 0x60)
+                    types.push([[...vector()], [...vector()]])
+                }
+                break
+            case 3:
+                for (let n = count(); n; n--) functions.push(count())
+                break
+            case 7:
+                for (let n = count(); n; n--) {
+                    const name = vector().toString()
+                    const kind = byte(),
+                        index = count()
+                    if (name === '_start' && kind === 0) entry = index
+                }
+                break
+            case 8:
+                throw Error('Unexpected start function')
+            case 10:
+                for (let n = count(); n; n--) code.push(vector())
+                break
+            default:
+                pos = end
+        }
+        assert.equal(pos, end)
+    }
+    assert.equal(entry, 13)
+    for (const i of [13, 14]) assert.deepEqual(types[functions[i - imports.length]], [[], [127]])
+    return [code[13 - imports.length], code[14 - imports.length]]
+}
+
+// Use the MIR value to construct the signed LEB witness independently of the emitted body
+function operand(n) {
+    assert.ok(Number.isInteger(n) && n >= 0 && n <= 255)
+    const imm = n < 64 ? [n] : [(n % 128) + 128, Math.floor(n / 128)]
+    const last = '(positive omega omega λ last. absurd omega)'
+    const enc = n < 64 ? last : '(more {high = ' + imm[1] + '} omega omega omega ' + last + ')'
+    return { imm: '[ ' + imm.join(', ') + ' ]', enc }
+}
+
+export function obligation(values, bytes) {
+    assert.ok(values.length === 1 || values.length === 2)
+    const [start, main] = bodies(bytes)
+    const [a, b] = values.map(operand)
+    const n = values.reduce((x, y) => x + y)
+    assert.ok(n <= 255, 'Strict u8 addition overflows')
+    const rhs = b ? 'sum-rhs ' + values.join(' ') : 'literal-rhs ' + n
+    const code = b ? '12 (addition ' + a.imm + ' ' + b.imm + ')' : '8 ' + a.imm
+    const term = b
+        ? 'added ' +
+          values.join(' ') +
+          ' ' +
+          n +
+          ' ' +
+          a.imm +
+          ' ' +
+          b.imm +
+          ' ' +
+          a.enc +
+          ' ' +
+          b.enc +
+          ' refl (simp pure-bind)'
+        : 'checked ' + n + ' ' + a.imm + ' (simp pure-bind) ' + a.enc
+    return `
+from RattleTrees.Proofs.Tree use pure-bind
+from RattleWasm.Binary use positive${n < 64 ? '' : ', more'}
+from RattleWasmOutput.Entry use Checked, ${b ? 'added, sum-rhs, addition' : 'checked, literal-rhs'}
+from std.List use [], ◌∷◌
+${b ? 'from std.Path use refl' : ''}
+
+pub entry : Checked (${rhs}) ${n} ${code} [ ${start.join(', ')} ] [ ${main.join(', ')} ]
+entry = ${term}
+`
+}
+
+export function verifyTerm(text) {
+    const dir = mkdtempSync(join(tmpdir(), 'rattle-entry-'))
+    try {
+        const mounts = JSON.parse(read(join(root, 'output/antt-project.json'))).mounts
+        for (const [name, path] of Object.entries(mounts)) mounts[name] = resolve(root, 'output', path)
+        mounts.RattleWasmOutput = join(root, 'output')
+        mkdirSync(join(dir, 'src'))
+        writeFileSync(
+            join(dir, 'antt-project.json'),
+            JSON.stringify({ name: 'Application', mounts, 'native-extensions': ['nat', 'char', 'string'] })
+        )
+        writeFileSync(join(dir, 'src/Lib.antt'), text)
+        execFileSync(checker, ['check', '--no-cache', 'src'], { cwd: dir, stdio: 'pipe', timeout: 120000 })
+    } catch (error) {
+        throw Error(error.stdout?.toString() || error.message, { cause: error })
+    } finally {
+        rmSync(dir, { recursive: true, force: true })
+    }
+}
+
+export async function checkEntry(project) {
+    const bundle = join(project, '.rattle-wasm')
+    const source = read(join(project, 'main.rt'))
+    const bytes = read(join(bundle, 'program.wasm'))
+    const report = JSON.parse(read(join(bundle, 'build.json')))
+    const id = identity()
+    assert.equal(report.profile, 'node')
+    assert.equal(report.module, sha(bytes))
+    assert.equal(report.source, sha(source))
+    const dir = mkdtempSync(join(tmpdir(), 'rattle-emit-'))
+    try {
+        const match =
+            /^fn\s+main\s*\(\s*\)\s*->\s*u8\s*\{\s*(0|[1-9][0-9]{0,2})(?:\s*\+\s*(0|[1-9][0-9]{0,2}))?\s*\}\s*$/.exec(
+                source.toString()
+            )
+        assert.ok(match, 'Expected a u8 literal or a sum of two u8 literals')
+        const values = match
+            .slice(1)
+            .filter((x) => x !== undefined)
+            .map(Number)
+        const n = values.reduce((x, y) => x + y)
+        assert.ok(n <= 255, 'Result outside u8')
+        const replay = compile(source, 'app', dir, 'main.rt', true)
+        const constants = values.map((v) => 'Constant(Int(U8), ' + v + ')')
+        const rhs =
+            values.length === 1
+                ? 'Operand(' + constants[0] + ')'
+                : 'Binary(Add(Strict), Int(U8), ' + constants.join(', ') + ')'
+        assert.equal(
+            replay.listing,
+            `app::main
+  parameters []
+  result Int(U8)
+  variables [Int(U8), NonNull, NonNull, Usize, Int(U32), Unit, RawPointer, NonNull, NonNull]
+  Assign(0, ${rhs})
+  Return(Copy(0))`
+        )
+        assert.equal(replay.traps, 0)
+        assert.equal(replay.mir, report.mir)
+        assert.equal(sha(read(join(bundle, 'program.rtm'))), replay.mir, 'Changed MIR')
+        assert.equal(sha(replay.bytes), report.module, 'Module differs from fresh translation')
+        assert.deepEqual(replay.interpret(), { stdout: Buffer.alloc(0), outcome: 'returned ' + n })
+        const text = obligation(values, bytes)
+        verifyTerm(text)
+        const result = await run(source, bundle)
+        assert.deepEqual(result, { stdout: Buffer.alloc(0), reason: 'return', code: n })
+        return {
+            scope: 'u8-entry',
+            theorem: sha(read(join(root, 'output/src/Entry.antt'))),
+            report: sha(read(join(bundle, 'build.json'))),
+            result: n,
+            source: report.source,
+            mir: report.mir,
+            module: report.module,
+            stage: id.stage,
+            compiler: id.compiler,
+            generator: id.generatorBinary,
+            host: id.host,
+            checker: sha(read(checker)),
+            obligation: sha(text),
+            proof: report.proof
+        }
+    } finally {
+        rmSync(dir, { recursive: true, force: true })
+    }
+}

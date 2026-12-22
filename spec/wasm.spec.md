@@ -25,7 +25,7 @@ Report `proof: unchecked` even when every execution agrees because the WASM tran
 
 ## Required for alpha.3
 
-Keep candidate builds available and block publication of `1.0.0-alpha.3` in the release workflow until all five rows have reproducible evidence for the same revision
+Keep candidate builds available and block every tagged release in the release workflow until all five rows have reproducible evidence for the same revision
 
 | Requirement | Acceptance check |
 |---|---|
@@ -57,7 +57,11 @@ The refinement uses the donor's 32-bit `wasm_js` target with no threads or syste
 
 The application generator carries 64-bit addresses and checks them before narrowing, its full output contains imports and memory outside the integer decoder's profile
 
-Keep the application verdict at `unchecked` until the proof covers those differences and consumes the actual output of the application generator
+The [entry proof](../tools/wasm/proofs/output/src/Entry.antt) checks both function bodies from the installed generator for a `u8` literal or a sum of two literals that fits in `u8`
+
+The [driver](../tools/wasm/proofs/entry.mjs) still supplies the MIR description, module sections and function lookup facts
+
+Keep the application verdict at `unchecked` until the proof covers the complete translation and the host contracts
 
 ## Pilot on the released compiler
 

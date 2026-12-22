@@ -4,6 +4,8 @@
 
 - Added an experimental [WebAssembly adapter](tools/wasm/) for trusted Rattle programs in Node.js 24 and browsers, with optional workers, WASI Preview 1 output and JS bindings
 - Reused browser and Node.js workers, added [explicit WASI imports](tools/wasm/tests/wasi/) and checked [one constant export](tools/wasm/proofs/check.mjs) with two AnTT models
+- Checked the [emitted entry functions](tools/wasm/proofs/output/src/Entry.antt) against MIR for `u8` literals and sums that fit in `u8`
+- Preserved stdout on timeout and checked 64-bit swizzle indices before narrowing them to memory offsets
 
 - Added [offline replay for saved TON accounts](tools/tolk/README.md#compare-a-saved-ton-account) to locate the first difference in state or outgoing messages
 

@@ -138,7 +138,11 @@ One decodes the module and runs export `x` to completion, the other proves agree
 
 WABT assembles [this fixture](proofs/constant.wat) separately from the installed generator
 
-The connection to the [emitted instructions](vendor/src/operand.rs), the full application module and the host semantics remain open
+The [entry check](proofs/entry.mjs) reads the actual `_start` and `main` bodies from a Node.js bundle, rebuilds the module and compares the MIR, bytes and execution results
+
+For a `u8` literal or the sum of two literals up to 255, [AnTT](proofs/output/src/Entry.antt) checks the MIR result and a WASM execution that returns the same value and preserves the store
+
+This relies on the compiler front end, the MIR listing and the JavaScript reader that locates the functions and checks their signatures
 
 Publication stays blocked under the [five release requirements](../../spec/wasm.spec.md#required-for-alpha3)
 
@@ -181,6 +185,21 @@ for project in . shared model core output; do
 done
 node tools/wasm/proofs/check.mjs
 ```
+
+With the installed candidate from the comparison above, check a program that returns 42
+
+```bash
+mkdir "$work/entry"
+printf 'fn main() -> u8 { 20 + 22 }\n' > "$work/entry/main.rt"
+(cd "$work/entry" && "$work/installed/bin/rattle-wasm" build)
+export RATTLE_WASM_STAGE="$work/installed/stage"
+node "$root/tools/wasm/proofs/check-entry.mjs" "$work/entry"
+node --test "$root/tools/wasm/tests/entry.test.mjs"
+```
+
+The check reports `scope: u8-entry` and `result: 42` while the full translation remains `unchecked`
+
+The [negative test](tests/entry.test.mjs) changes a literal from 42 to 43 and runs the changed module, then asks AnTT to check the original claim against those bytes
 
 ## Upstream and local changes
 

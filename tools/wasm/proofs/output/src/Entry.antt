@@ -1,0 +1,186 @@
+-- Execution of the two reachable functions of a u8 application
+use Prim.Native.Nat
+from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌, ◌^◌
+from RattleDenotation.Context use Context as MirContext
+from RattleDenotation.Denotation use run_function
+from RattleIntegers.Integer use pos
+from RattleLanguage.Syntax use
+    Function, Rvalue, add, binary, strict, assign, constant, copy, int, non_null, operand, raw_pointer, return, skip,
+    u32, u8, unit, usize, ◌⨾◌
+from RattleLanguage.Target use x86_64
+from RattleLanguage.Value use Value
+from RattleTrees.Tree use pure
+from RattleWasm.Binary use Signed32, byte, more, positive
+from RattleWasm.Execution use
+    Locals, binary-step, declared, get-local, group, literal, none-left, set-local
+from RattleWasm.Machine use
+    Callee, Exported, Invocation, Store, back, block, branch, by-end, call, halt,
+    invocation, next as step, out, plain
+from RattleWasm.Module use Code, Module
+from RattleWasm.Numeric use Scalar, i32, i64, add32, and32
+from RattleWasm.Typing use
+    Context, Expression, Signature, binary-op, br, const, end, get, next, set, trap
+from std.Bool use true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use none, some
+from std.Path use ap, refl, ◌≡◌
+
+abbrev pub mir : Rvalue → Function
+mir rhs = record {
+  generics = record { parameter_count = 0; terms = [] };
+  parameters = [];
+  result = int u8;
+  variables = [ int u8, non_null, non_null, usize, int u32, unit, raw_pointer, non_null, non_null ];
+  body = assign 0 rhs ⨾ return (copy 0) ⨾ skip;
+}
+
+abbrev pub source : MirContext
+source = record {
+  declarations = record {
+    target = x86_64;
+    limits = record { max_type_depth = 128 };
+    types = λ _. none;
+    impls = λ _. none;
+    any_trait = 0;
+    thread_locals = λ _. none;
+  };
+  environment = [];
+}
+
+abbrev pub signature : Signature
+signature = record { parameters = []; results = [ i32 ] }
+
+abbrev pub start : Code
+start = record { locals = []; code = [ 16, 14, 11 ] }
+
+abbrev pub locals : List Scalar
+locals = [ i32, i32, i32, i64, i64, i64, i32, i64, i64, i64 ]
+
+abbrev context : Context
+context = record {
+  functions = [];
+  locals = locals;
+  results = [ i32 ];
+  globals = [];
+  memory = true;
+}
+
+abbrev pub main : List ℕ → Code
+main immediate = record {
+  locals = locals;
+  code = [ 2, 127, 65 ] ++ immediate ++ [ 33, 2, 32, 2, 12, 0, 0, 11, 11 ];
+}
+
+abbrev pub name : List ℕ
+name = [ 95, 115, 116, 97, 114, 116 ]
+
+mod _ (n : ℕ) (imm : List ℕ)
+    (enc : Signed32 5 (imm ++ [ 33, 2, 32, 2, 12, 0, 0, 11, 11 ]) n
+      [ 33, 2, 32, 2, 12, 0, 0, 11, 11 ]) where
+
+  typed : Expression context [ [ i32 ] ] 11
+      (65 ∷ (imm ++ [ 33, 2, 32, 2, 12, 0, 0, 11, 11 ])) [] [ i32 ] [ 11 ]
+  typed = next (const enc) (
+      next (set {ty = i32} (byte omega) refl) (
+        next (get {ty = i32} (byte omega) refl) (
+          br {ty = [ i32 ]} {middle = []} (byte omega) refl (next trap end))))
+
+  pub executes : (m : Module) (st : Store)
+      → Exported m.exports name 13
+      → Callee m 13 signature start
+      → Callee m 14 signature (main imm)
+      → Invocation m name [] 8 st [ n ] st
+  executes m st exported wrapper body =
+      invocation exported wrapper refl (
+        step (call (byte omega) body omega) (
+          step (block {ty = some i32} typed) (
+            step (plain (literal enc)) (
+              step (plain (set-local (byte omega) omega)) (
+                step (plain (get-local (byte omega) refl)) (
+                  step (branch (byte omega) refl) (
+                    step (back by-end) (step (out by-end) halt))))))))
+
+-- The host selects the two functions by index. The kernel checks their complete
+-- local declarations and instruction streams and preserves any initial store
+abbrev pub literal-rhs : ℕ → Rvalue
+literal-rhs n = operand (constant (int u8) n)
+
+abbrev pub sum-rhs : ℕ → ℕ → Rvalue
+sum-rhs a b = binary (add strict) (int u8) (constant (int u8) a) (constant (int u8) b)
+
+abbrev pub Checked : Rvalue → ℕ → ℕ → List ℕ → List ℕ → List ℕ → Type 0
+Checked rhs n budget imm wrapper body =
+    (run_function source (mir rhs) [] ≡ pure (Value.int u8 (pos n)))
+    × Locals wrapper [] start.code
+    × Locals body locals (main imm).code
+    × ((m : Module) (st : Store)
+       → Exported m.exports name 13
+       → Callee m 13 signature start
+       → Callee m 14 signature (main imm)
+       → Invocation m name [] budget st [ n ] st)
+
+abbrev pub entry-bytes : List ℕ → List ℕ
+entry-bytes imm = [ 4, 3, 127, 3, 126, 1, 127, 3, 126 ] ++ (main imm).code
+
+main-locals : (imm : List ℕ) → Locals (entry-bytes imm) locals (main imm).code
+main-locals imm =
+      declared (byte omega) (
+        group {ty = i32} (byte omega) (
+          group {ty = i64} (byte omega) (
+            group {ty = i32} (byte omega) (
+              group {ty = i64} (byte omega) none-left))))
+
+pub checked : (n : ℕ) (imm : List ℕ)
+    → run_function source (mir (literal-rhs n)) [] ≡ pure (Value.int u8 (pos n))
+    → Signed32 5 (imm ++ [ 33, 2, 32, 2, 12, 0, 0, 11, 11 ]) n
+        [ 33, 2, 32, 2, 12, 0, 0, 11, 11 ]
+    → Checked (literal-rhs n) n 8 imm [ 0, 16, 14, 11 ] (entry-bytes imm)
+checked n imm result enc =
+    (result, declared (byte omega) none-left,
+      main-locals imm,
+      executes n imm enc)
+
+-- Strict addition must return in MIR. The final mask implements the u8 representation
+abbrev suffix : List ℕ
+suffix = [ 33, 2, 32, 2, 12, 0, 0, 11, 11 ]
+
+abbrev pub addition : List ℕ → List ℕ → List ℕ
+addition left right = left ++ (65 ∷ (right ++ [ 106, 65, 255, 1, 113 ]))
+
+mod _ (a b n : ℕ) (left right : List ℕ)
+    (first : Signed32 5 (addition left right ++ suffix) a
+       (65 ∷ (right ++ [ 106, 65, 255, 1, 113 ] ++ suffix)))
+    (second : Signed32 5 (right ++ [ 106, 65, 255, 1, 113 ] ++ suffix) b
+       ([ 106, 65, 255, 1, 113 ] ++ suffix))
+    (masked : Nat.bit_and ((a + b) % 2 ^ 32) 255 ≡ n) where
+
+  sum-typed : Expression context [ [ i32 ] ] 11
+      (65 ∷ (addition left right ++ suffix)) [] [ i32 ] [ 11 ]
+  sum-typed = next (const first) (
+      next (const second) (
+        next (binary-op add32) (
+          next (const (more {high = 1} omega omega omega (positive omega omega λ _. omega))) (
+            next (binary-op and32) (
+              next (set {ty = i32} (byte omega) refl) (
+                next (get {ty = i32} (byte omega) refl) (
+                  br {ty = [ i32 ]} {middle = []} (byte omega) refl (next trap end))))))))
+
+  pub added : run_function source (mir (sum-rhs a b)) [] ≡ pure (Value.int u8 (pos n))
+      → Checked (sum-rhs a b) n 12 (addition left right) [ 0, 16, 14, 11 ]
+          (entry-bytes (addition left right))
+  added result =
+      (result, declared (byte omega) none-left, main-locals (addition left right),
+        λ m st exported wrapper body.
+          invocation exported wrapper refl (
+            step (call (byte omega) body omega) (
+              step (block {ty = some i32} sum-typed) (
+                step (plain (literal first)) (
+                  step (plain (literal second)) (
+                    step (plain (binary-step add32 refl)) (
+                      step (plain (literal (
+                        more {high = 1} omega omega omega (positive omega omega λ _. omega)))) (
+                        step (plain (binary-step and32 (ap some masked))) (
+                          step (plain (set-local (byte omega) omega)) (
+                            step (plain (get-local (byte omega) refl)) (
+                              step (branch (byte omega) refl) (
+                                step (back by-end) (step (out by-end) halt)))))))))))))

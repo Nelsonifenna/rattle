@@ -1,0 +1,57 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { build, sha } from '../driver.mjs'
+import { execute } from '../host.mjs'
+import { bodies, checkEntry, obligation, verifyTerm } from '../proofs/entry.mjs'
+
+function project(t, expression) {
+    const dir = mkdtempSync(join(tmpdir(), 'entry test '))
+    t.after(() => rmSync(dir, { recursive: true, force: true }))
+    const bundle = join(dir, '.rattle-wasm')
+    mkdirSync(bundle)
+    const source = Buffer.from('fn main() -> u8 { ' + expression + ' }\n')
+    writeFileSync(join(dir, 'main.rt'), source)
+    const report = build(source, bundle)
+    return { dir, bundle, report }
+}
+
+for (const [expression, n] of [
+    ['0', 0],
+    ['64', 64],
+    ['20 + 22', 42],
+    ['128 + 127', 255]
+]) {
+    test('Check the emitted entry for ' + expression, async (t) => {
+        const { dir, report } = project(t, expression)
+        const result = await checkEntry(dir)
+        assert.equal(result.module, report.module)
+        assert.equal(result.result, n)
+        assert.equal(result.proof, 'unchecked')
+    })
+}
+
+test('Reject a different return value even with a matching digest', async (t) => {
+    const { dir, bundle, report } = project(t, '42')
+    const file = join(bundle, 'program.wasm')
+    const bytes = readFileSync(file)
+    const [, body] = bodies(bytes)
+    assert.equal(body[12], 42)
+    body[12] = 43
+    const result = await execute(bytes, report.limits)
+    assert.equal(result.reason, 'return')
+    assert.equal(result.code, 43)
+    assert.throws(() => verifyTerm(obligation([42], bytes)), /expected type .Checked .*43/)
+    writeFileSync(file, bytes)
+    writeFileSync(join(bundle, 'build.json'), JSON.stringify({ ...report, module: sha(bytes) }))
+    await assert.rejects(checkEntry(dir), /Module differs from fresh translation/)
+})
+
+test('Reject a changed MIR and a sum outside the proof scope', async (t) => {
+    const { dir, bundle } = project(t, '63')
+    writeFileSync(join(bundle, 'program.rtm'), 'changed')
+    await assert.rejects(checkEntry(dir), /MIR/)
+    assert.throws(() => obligation([255, 1], readFileSync(join(bundle, 'program.wasm'))), /overflows/)
+})

@@ -6,3 +6,4 @@ pub mod Operators
 pub mod Rules
 pub mod Runs
 pub mod Constant
+pub mod Entry

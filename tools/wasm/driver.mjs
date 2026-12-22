@@ -65,7 +65,7 @@ function invoke(cwd, tool, args) {
     if (r.status !== 0) throw Error([tool, r.signal || r.status, r.stderr.toString().slice(0, 500)].join(' '))
     return r
 }
-export function compile(source, name, dir, file = 'main.rt') {
+export function compile(source, name, dir, file = 'main.rt', show = false) {
     const options = [...flags, '--crate-name', name]
     const deps = libs.flatMap((n) => [
         '--interface',
@@ -79,6 +79,7 @@ export function compile(source, name, dir, file = 'main.rt') {
     step('mir', name + '.rtm')
     const mir = [...libs.map((n) => path(n + '.rtm')), name + '.rtm']
     const result = invoke(dir, path('generator'), [
+        ...(show ? ['--show', name + '::main'] : []),
         '--crate-name',
         name,
         '--stack-size',
@@ -92,6 +93,7 @@ export function compile(source, name, dir, file = 'main.rt') {
     return {
         bytes: read(join(dir, 'program.wasm')),
         traps: Number(match[1]),
+        ...(show ? { listing: result.stderr.toString().split('\nwasm bytes:')[0] } : {}),
         mir: sha(read(join(dir, name + '.rtm'))),
         interpret() {
             const r = invoke(dir, path('compiler'), ['interpret', ...options, '--output', 'outcome', ...mir])
