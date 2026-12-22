@@ -12,11 +12,15 @@ const MOST_COPIES: u32 = 1024;
 
 impl<'p> Compiler<'p> {
     pub fn instance(&mut self, id: ItemId, args: Vec<Concrete>) -> Lower<u32> {
+        self.specialize(id, args, None)
+    }
+
+    fn specialize(&mut self, id: ItemId, args: Vec<Concrete>, argument: Option<u8>) -> Lower<u32> {
         match self.instances.get(&id) {
             Some(known) => {
                 let mut index = 0;
                 while index < known.len() {
-                    if known[index].args == args {
+                    if known[index].args == args && known[index].argument == argument {
                         return Ok(known[index].slot);
                     }
                     index += 1;
@@ -51,6 +55,7 @@ impl<'p> Compiler<'p> {
             .declare_function(name.as_str(), &FuncType::new(Vec::new(), Vec::new()));
         self.module.set_function_type(slot, type_index);
         let entry = Instance {
+            argument,
             args: args.clone(),
             slot,
         };
@@ -63,9 +68,9 @@ impl<'p> Compiler<'p> {
             }
         }
         if again {
-            self.later.push(Job { id, args, slot });
+            self.later.push(Job { id, args, slot, argument });
         } else {
-            self.queue.push(Job { id, args, slot });
+            self.queue.push(Job { id, args, slot, argument });
         }
         Ok(slot)
     }
@@ -218,7 +223,19 @@ impl<'p> Compiler<'p> {
                     return self.foreign_call(*id, target, &sources);
                 }
                 let args = self.known_all(generic)?;
-                let slot = self.instance(*id, args)?;
+                let argument = if !args.is_empty() && !sources.is_empty() {
+                    match sources[sources.len() - 1] {
+                        Operand::Constant(mir::Ty::Int(mir::IntTy::U8), n) => Some(n as u8),
+                        Operand::Copy(local) => match self.f.previous {
+                            Some((target, n)) if target == local => Some(n),
+                            _ => None,
+                        },
+                        _ => None,
+                    }
+                } else {
+                    None
+                };
+                let slot = self.specialize(*id, args, argument)?;
                 self.push_arguments(target, &sources)?;
                 self.call_slot(slot);
                 self.take_result(target)

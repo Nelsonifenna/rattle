@@ -49,6 +49,44 @@ function serve(pool, slot, job, runJob) {
     }
 }
 
+// Decode each finite operand as an integer times a power of two. Keep all bits
+// through cancellation and round once, including at the subnormal boundary.
+const bits = new DataView(new ArrayBuffer(8))
+function parts(value) {
+    bits.setFloat64(0, value)
+    const word = bits.getBigUint64(0)
+    const exponent = Number((word >> 52n) & 2047n)
+    const fraction = word & ((1n << 52n) - 1n)
+    const significand = exponent ? fraction + (1n << 52n) : fraction
+    return [value < 0 ? -significand : significand, Math.max(1, exponent) - 1075]
+}
+
+export function fused(a, b, c, single = false) {
+    if (![a, b, c].every(Number.isFinite)) {
+        if (Number.isFinite(a) && Number.isFinite(b)) return c
+        return a * b + c
+    }
+    if (!a || !b) return a * b + c
+    const [x, i] = parts(a)
+    const [y, j] = parts(b)
+    const [z, k] = parts(c)
+    const base = Math.min(i + j, k)
+    const sum = ((x * y) << BigInt(i + j - base)) + (z << BigInt(k - base))
+    if (sum === 0n) return 0
+    const magnitude = sum < 0n ? -sum : sum
+    const precision = single ? 24 : 53
+    const shift = Math.max(0, magnitude.toString(2).length - precision, (single ? -149 : -1074) - base)
+    let rounded = magnitude >> BigInt(shift)
+    if (shift) {
+        const lost = magnitude - (rounded << BigInt(shift))
+        const half = 1n << BigInt(shift - 1)
+        if (lost > half || (lost === half && rounded & 1n)) rounded++
+    }
+    const value = Number(rounded) * 2 ** (base + shift)
+    const signed = sum < 0n ? -value : value
+    return single ? Math.fround(signed) : signed
+}
+
 async function invoke({ ffi, module, memory, pool, slot, job, outputBytes, control, output }, send) {
     let written = 0,
         reason = 'return',
@@ -99,6 +137,8 @@ async function invoke({ ffi, module, memory, pool, slot, job, outputBytes, contr
                     stop(kind === 0 ? 'user-abort' : kind >= 1 && kind <= 4 ? 'overflow' : 'host-error'),
                 trap: () => stop('trap'),
                 remainder: (a, b) => a % b,
+                fused,
+                fused_single: (a, b, c) => fused(a, b, c, true),
                 spawn: spawner(pool, send, stop)
             },
             sys: { write, report: (p, n) => write(2n, p, n) }

@@ -11,17 +11,17 @@ export function verifyCases(cases) {
     assert.equal(rows.length, 41)
     assert.equal(new Set(rows.map(([suite, name]) => suite + '/' + name)).size, 41)
     assert.equal(cases.length, 41)
-    for (const [i, [suite, name, outcome, stdout, , traps]] of rows.entries()) {
+    for (const [i, [suite, name, outcome, stdout]] of rows.entries()) {
         const c = cases[i]
         assert.deepEqual(
             [c.suite, c.name, c.status, c.interpreter.outcome, c.traps],
-            [suite, name, 'pass', outcome, Number(traps || 0)]
+            [suite, name, 'pass', outcome, 0]
         )
         for (const digest of [c.source, c.mir, c.module, c.interpreter.stdout])
             assert.match(digest, /^[0-9a-f]{64}$/)
         if (stdout) assert.equal(c.interpreter.stdout, stdout)
-        if (['floats', 'threads', 'generics'].includes(name)) {
-            assert.equal(c.node.reason, name === 'generics' ? 'fallback-trap' : 'unsupported-import')
+        if (name === 'threads') {
+            assert.equal(c.node.reason, 'unsupported-import')
             continue
         }
         assert.equal(c.node.stdout, c.interpreter.stdout)

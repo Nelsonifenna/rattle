@@ -97,11 +97,13 @@ impl Carried {
 }
 
 pub struct Instance {
+    pub argument: Option<u8>,
     pub args: Vec<Concrete>,
     pub slot: u32,
 }
 
 pub struct Job {
+    pub argument: Option<u8>,
     pub id: ItemId,
     pub args: Vec<Concrete>,
     pub slot: u32,
@@ -158,6 +160,8 @@ pub struct Unsupported {
 }
 
 pub struct Func {
+    pub parameter: Option<(u32, u8)>,
+    pub previous: Option<(u32, u8)>,
     pub name: String,
     pub env: Option<Environment>,
     pub locals: Vec<Slot>,
@@ -187,6 +191,8 @@ pub struct Func {
 impl Func {
     pub fn new() -> Func {
         Func {
+            parameter: None,
+            previous: None,
             name: String::new(),
             env: None,
             locals: Vec::new(),

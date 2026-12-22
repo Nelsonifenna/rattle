@@ -7,6 +7,8 @@ const base = [
     ['rattle', 'abort', '7f', ''],
     ['rattle', 'trap', '7f7f', ''],
     ['rattle', 'remainder', '7c7c', '7c'],
+    ['rattle', 'fused', '7c7c7c', '7c'],
+    ['rattle', 'fused_single', '7d7d7d', '7d'],
     ['sys', 'write', '7e7e7e', '7e'],
     ['sys', 'report', '7e7e', '7e']
 ]
@@ -28,10 +30,11 @@ export function inspect(bytes, shared = false, bindings = []) {
     const module = new WebAssembly.Module(bytes)
     const imports = WebAssembly.Module.imports(module)
     const abi = base.slice(0, 3)
+    const optional = base.slice(3)
     for (const { module, name } of imports) {
-        if (module !== 'sys') continue
-        const entry = base.find(([m, n]) => m === module && n === name)
-        if (!entry || abi.includes(entry)) throw Error('Unsupported imports')
+        const entry = optional.find(([m, n]) => m === module && n === name)
+        if (!entry) continue
+        if (abi.includes(entry)) throw Error('Unsupported imports')
         abi.push(entry)
     }
     if (shared) abi.push(['rattle', 'spawn', '7f7e7f7f', '7f'], ['env', 'memory'])

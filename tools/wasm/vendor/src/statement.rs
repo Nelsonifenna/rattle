@@ -1,3 +1,4 @@
+// Modified by ever-guild/rattle to stop specializing at a known base case
 use crate::classes::Class;
 use crate::compiler::{
     ABORT_HEAP, ABORT_STACK, ABORT_TABLE, ABORT_TYPE, ABORT_USER, Addr, Compiler, Label, Lower, no,
@@ -5,7 +6,19 @@ use crate::compiler::{
 use crate::wasm::code::{ValType, op};
 use base::ItemId;
 use layout::{Concrete, View};
-use mir::{AbortKind, Arm, Body, Declaration, Generics, List, Operand, Statement, Term, Ty};
+use mir::{BinaryOp, IntTy, Rvalue, Mode, AbortKind, Arm, Body, Declaration, Generics, List, Operand, Statement, Term, Ty};
+
+fn ends_in_return(body: Body<'_>) -> bool {
+    let mut returns = false;
+    for statement in body {
+        returns = match statement {
+            Statement::Return(_) => true,
+            Statement::WithStorage(_, _, nested) => ends_in_return(nested),
+            _ => false,
+        };
+    }
+    returns
+}
 
 impl<'p> Compiler<'p> {
     pub fn body(&mut self, body: Body<'_>) {
@@ -17,8 +30,37 @@ impl<'p> Compiler<'p> {
                 return;
             }
         }
+        // Only propagate a direct u8 subtraction to the immediately following
+        // call. A mutable parameter or an intervening statement loses the fact.
+        let mut previous = None;
+        let mut equal = None;
         for statement in body {
+            self.f.previous = previous;
             self.guarded(&statement);
+            self.f.previous = None;
+            previous = None;
+            if let Some((index, value)) = self.f.parameter {
+                match statement {
+                    Statement::Cond(Operand::Copy(test), yes, no)
+                        if equal == Some(test) && no.is_empty() && ends_in_return(yes.clone()) => {
+                        self.f.code.unreachable();
+                        return;
+                    }
+                    Statement::Assign(target, Rvalue::Binary(op, Ty::Int(IntTy::U8),
+                        Operand::Copy(source), Operand::Constant(Ty::Int(IntTy::U8), bits)))
+                        if source == index => {
+                        equal = None;
+                        match op {
+                            BinaryOp::Eq if value == bits as u8 => equal = Some(target),
+                            BinaryOp::Sub(Mode::Strict) if value >= bits as u8 => {
+                                previous = Some((target, value - bits as u8));
+                            }
+                            _ => {}
+                        }
+                    }
+                    _ => equal = None,
+                }
+            }
         }
     }
 

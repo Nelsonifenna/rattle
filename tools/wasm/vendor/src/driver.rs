@@ -180,6 +180,7 @@ impl<'p> Compiler<'p> {
                         args: waiting.args.clone(),
                         slot: waiting.slot,
                     };
+                        argument: waiting.argument,
                     self.later_taken += 1;
                     job
                 }
@@ -390,7 +391,16 @@ impl<'p> Compiler<'p> {
         };
 
         match function.entry {
-            Entry::Start => self.body(function.body.clone()),
+            Entry::Start => {
+                if let Some(value) = job.argument {
+                    let mut writes: Vec<u32> = Vec::new();
+                    let index = (function.parameters.len() - 1) as u32;
+                    if self.written(&function.body, &mut writes) && !writes.contains(&index) {
+                        self.f.parameter = Some((index, value));
+                    }
+                }
+                self.body(function.body.clone());
+            }
             Entry::Resume(tag, local, labels) => {
                 self.coroutine(&tag, local, labels, function.body.clone())
             }

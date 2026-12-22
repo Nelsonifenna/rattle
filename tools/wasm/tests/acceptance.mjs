@@ -17,7 +17,7 @@ const pilot = read(join(root, 'spec/wasm/pilot.tsv'), 'utf8')
 const cases = []
 const toolchain = identity()
 const limits = { timeoutMs: 10000, outputBytes: 1048576 }
-for (const [suite, name, outcome, stdoutHash, , fallback] of [
+for (const [suite, name, outcome, stdoutHash] of [
     ...pilot,
     ['counter', 'original', 'returned 0'],
     ['counter', 'mutant', 'returned 0']
@@ -50,13 +50,10 @@ for (const [suite, name, outcome, stdoutHash, , fallback] of [
             assert.deepEqual(r.stdout, read(join(ref, 'expected.txt')))
         }
         if (stdoutHash) assert.equal(row.interpreter.stdout, stdoutHash)
-        assert.equal(app.traps, Number(fallback || 0))
-        if (['generics', 'threads', 'floats'].includes(name)) {
-            assert.throws(
-                () => inspect(app.bytes),
-                name !== 'generics' ? /Unsupported imports/ : /fallback trap/
-            )
-            row.node = { reason: name !== 'generics' ? 'unsupported-import' : 'fallback-trap' }
+        assert.equal(app.traps, 0)
+        if (name === 'threads') {
+            assert.throws(() => inspect(app.bytes), /Unsupported imports/)
+            row.node = { reason: 'unsupported-import' }
         } else {
             inspect(app.bytes)
             const actual = await execute(app.bytes, limits)
