@@ -37,6 +37,8 @@ In the library profile the application controls imports, memory and budgets. App
 
 A local build report detects drift. Anyone who can replace the bundle can replace the report. Use the signed release and run `rattle-wasm verify` with a trusted installation. The verifier regenerates the proof obligation from the rebuilt module and never executes a proof supplied by the project
 
+A [second AnTT module](proofs/entry.mjs) imports the final theorem and requires evidence indexed by the exact source, MIR and WASM bytes. The entry check also fixes the return value. A missing theorem, a hole, an axiom or evidence for a different file fails the check. The certificate records a digest of both modules
+
 The [MIR check](proofs/output/src/Packed.antt) reads both application tables, resolves each reachable function by ID and checks the foreign names. The compiler assigns those IDs and checks the file format. AnTT leaves checksums, linked libraries and unused bodies outside the proof
 
 The [release checks](../../.github/scripts/wasm-check.sh) run outside the signing job. The installer checks provenance against the tag revision and validates the cases with code from that revision before activation

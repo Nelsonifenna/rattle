@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Tied the [entry and credit proofs](tools/wasm/proofs/output/src/Source.antt) to the exact source, MIR and WASM files and checked the final theorem in a separate AnTT module
+- Proved that [every execution prefix](tools/wasm/proofs/output/src/Progress.antt) in the credit instruction model reaches the specified balance under the synchronous host contract
 - Rejected duplicate MIR IDs, inconsistent type depth and malformed foreign lists in the [WASM generator](tools/wasm/vendor/src/main.rs)
 - Checked [active vector addresses and lane indices](tools/wasm/vendor/src/vector.rs) before narrowing them to wasm32
 - Checked the [binary MIR records](tools/wasm/proofs/output/src/Packed.antt) for `main`, `credit` and the limit wrapper against the functions used in the proofs

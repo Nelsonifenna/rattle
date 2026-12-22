@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { build, compile, sha } from '../driver.mjs'
 import { checkMemory } from './address.mjs'
-import { checkEntry, checker, root, verifyTerm } from './entry.mjs'
+import { checkEntry, checker, root, verifyApplication } from './entry.mjs'
 import { depositTerm, checkCalls } from './deposit.mjs'
 
 function inputs() {
@@ -85,8 +85,13 @@ export async function certify(project, verify) {
             assert.equal(replay.mir, rebuilt.mir)
             assert.equal(sha(replay.bytes), rebuilt.module)
             const term = depositTerm(replay.bytes, read(join(scratch, 'app.rtm')), source)
-            verifyTerm(term)
-            evidence = { calls: checkCalls(replay.bytes), listing: sha(listing), obligation: sha(term) }
+            const obligation = verifyApplication(
+                term,
+                source,
+                read(join(bundle, 'program.rtm')),
+                read(join(bundle, 'program.wasm'))
+            )
+            evidence = { calls: checkCalls(replay.bytes), listing: sha(listing), obligation }
         } else {
             writeFileSync(join(scratch, 'main.rt'), source)
             evidence = await checkEntry(scratch)

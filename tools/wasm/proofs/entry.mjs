@@ -120,7 +120,7 @@ from RattleWasm.Binary use positive${n < 64 ? '' : ', more'}
 from RattleWasmOutput.Entry use Checked, ${b ? 'added, sum-rhs, addition' : 'checked, literal-rhs'}
 from RattleWasmOutput.Sections use Entry as DecodedEntry, Projection
 from RattleWasmOutput.Packed use EntryRecords
-from RattleWasmOutput.Source use Entry as SourceEntry, Translation
+from RattleWasmOutput.Source use Entry as SourceEntry, Translation, EntryEvidence, checked-entry
 from RattleWasmOutput.Trace use Agreement, agree
 from native.Decide use dec_lt, dec_le
 from std.List use List, [], ◌∷◌, ◌++◌
@@ -164,10 +164,34 @@ linked = agree {rhs = ${rhs}} {n = ${n}} {budget = ${budget}} {imm = ${imm}}
 pub translation : Translation source-bytes mir-bytes module-bytes
     (${rhs}) ${n} ${budget} ${imm} runtime names
 translation = (parsed, packed, linked)
+
+pub certificate : EntryEvidence source-bytes mir-bytes module-bytes ${n}
+certificate = checked-entry (${rhs}) ${budget} ${imm} runtime names translation
 `
 }
 
-export function verifyTerm(text) {
+// Ask a separate module to check the exported theorem against the files
+// supplied by the verifier. A partial set of valid lemmas cannot satisfy it.
+export function verifyApplication(term, source, mir, wasm, result) {
+    const entry = result !== undefined
+    if (entry) assert.ok(Number.isInteger(result) && result >= 0 && result <= 255)
+    const type = entry ? 'EntryEvidence' : 'CreditEvidence'
+    const claim = `pub mod Proof
+from Application.Proof use certificate
+from RattleWasmOutput.Source use ${type}
+from std.List use [], ◌∷◌, ◌++◌
+
+pub checked : ${type}
+    ${list(source)}
+    ${records(mir)}
+    ${list(wasm)}${entry ? ' ' + result : ''}
+checked = certificate
+`
+    verifyTerm(term, claim)
+    return sha(JSON.stringify([term, claim]))
+}
+
+export function verifyTerm(text, claim) {
     const dir = mkdtempSync(join(tmpdir(), 'rattle-entry-'))
     try {
         const mounts = JSON.parse(read(join(root, 'output/antt-project.json'))).mounts
@@ -178,10 +202,15 @@ export function verifyTerm(text) {
             join(dir, 'antt-project.json'),
             JSON.stringify({ name: 'Application', mounts, 'native-extensions': ['nat', 'char', 'string'] })
         )
-        writeFileSync(join(dir, 'src/Lib.antt'), text)
+        if (claim !== undefined) writeFileSync(join(dir, 'src/Proof.antt'), text)
+        writeFileSync(join(dir, 'src/Lib.antt'), claim ?? text)
         execFileSync(checker, ['check', '--no-cache', 'src'], { cwd: dir, stdio: 'pipe', timeout: 120000 })
     } catch (error) {
-        throw Error(error.stdout?.toString() || error.message, { cause: error })
+        const diagnostic = [error.stdout, error.stderr]
+            .filter(Boolean)
+            .map((part) => part.toString())
+            .join('\n')
+        throw Error(diagnostic || error.message, { cause: error })
     } finally {
         rmSync(dir, { recursive: true, force: true })
     }
@@ -230,7 +259,7 @@ export async function checkEntry(project) {
         assert.equal(sha(replay.bytes), report.module, 'Module differs from fresh translation')
         assert.deepEqual(replay.interpret(), { stdout: Buffer.alloc(0), outcome: 'returned ' + n })
         const text = obligation(values, bytes, read(join(dir, 'app.rtm')), source)
-        verifyTerm(text)
+        const obligationHash = verifyApplication(text, source, read(join(bundle, 'program.rtm')), bytes, n)
         const result = await run(source, bundle)
         assert.deepEqual(result, { stdout: Buffer.alloc(0), reason: 'return', code: n })
         return {
@@ -248,7 +277,7 @@ export async function checkEntry(project) {
             generator: id.generatorBinary,
             host: id.host,
             checker: sha(read(checker)),
-            obligation: sha(text),
+            obligation: obligationHash,
             proof: report.proof
         }
     } finally {

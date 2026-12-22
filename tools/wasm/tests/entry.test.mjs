@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { build, sha } from '../driver.mjs'
 import { execute } from '../host.mjs'
 import { list } from '../proofs/deposit.mjs'
-import { bodies, checkEntry, obligation, verifyTerm } from '../proofs/entry.mjs'
+import { bodies, checkEntry, obligation, verifyApplication, verifyTerm } from '../proofs/entry.mjs'
 
 function project(t, expression) {
     const dir = mkdtempSync(join(tmpdir(), 'entry test '))
@@ -150,5 +150,30 @@ test('Check operands against the original source even when the sum is unchanged'
     check(' fn\tmain ( ) ->u8{20+22}\r\n')
     for (const edit of ['21 + 21', '42', '020 + 22', '20 + 22 + 0']) {
         assert.throws(() => check(source.toString().replace('20 + 22', edit)), /TypeMismatch.*parsed/)
+    }
+})
+
+test('Require the final theorem for the exact source, MIR, module and result', (t) => {
+    const { bundle, source } = project(t, '42')
+    const wasm = readFileSync(join(bundle, 'program.wasm'))
+    const mir = readFileSync(join(bundle, 'program.rtm'))
+    const term = obligation([42], wasm, mir, source)
+    const incomplete = term.slice(0, term.indexOf('pub certificate :'))
+    verifyTerm(incomplete)
+    assert.throws(() => verifyApplication(incomplete, source, mir, wasm, 42), /certificate/)
+    const axiom = incomplete + 'axiom ' + term.slice(term.indexOf('pub certificate :')).split('\n')[0] + '\n'
+    assert.throws(() => verifyApplication(axiom, source, mir, wasm, 42), /AxiomNotAccepted/)
+    const otherSource = Buffer.concat([source, Buffer.from(' ')])
+    const otherMir = Buffer.from(mir)
+    otherMir[otherMir.length - 1] ^= 1
+    const otherModule = Buffer.from(wasm)
+    otherModule[otherModule.length - 1] ^= 1
+    for (const files of [
+        [otherSource, mir, wasm, 42],
+        [source, otherMir, wasm, 42],
+        [source, mir, otherModule, 42],
+        [source, mir, wasm, 43]
+    ]) {
+        assert.throws(() => verifyApplication(term, ...files), /TypeMismatch.*checked/)
     }
 })

@@ -13,7 +13,7 @@ import { join } from 'node:path'
 import { build, sha } from '../driver.mjs'
 import { certify } from '../proofs/certificate.mjs'
 import { depositTerm } from '../proofs/deposit.mjs'
-import { verifyTerm } from '../proofs/entry.mjs'
+import { verifyApplication, verifyTerm } from '../proofs/entry.mjs'
 
 test('Replay credit from source and reject independent changes', async (t) => {
     const project = mkdtempSync(join(tmpdir(), 'credit test '))
@@ -92,6 +92,8 @@ test('Reject a different MIR balance even when the module is unchanged', () => {
         const mir = read(join(bundle, 'program.rtm'))
         const module = read(join(bundle, 'program.wasm'))
         const term = depositTerm(module, mir, bytes)
+        const otherSource = Buffer.concat([bytes, Buffer.from('\n')])
+        assert.throws(() => verifyApplication(term, otherSource, mir, module), /TypeMismatch.*checked/)
         const stops = (account, balance) => `
 from RattleWasmOutput.Progress use begin, here, Stops
 ${term}

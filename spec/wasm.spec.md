@@ -67,6 +67,8 @@ Read the exact bytes of `main.rt`, `program.rtm` and `program.wasm` into one [An
 
 For credit, read the declarations, query, guards and returns. Evaluate the guards from left to right. When the balance exceeds the limit, return it before subtracting. When the amount exceeds the remaining room, return the balance before adding. For all unsigned 64-bit inputs, relate the parsed rule to the same query and balance in the MIR and WASM models
 
+Check the exported theorem in a separate AnTT module. Require the exact three byte strings as indices of the evidence type. Replacing the result with an axiom or leaving only valid intermediate lemmas must fail. Change the source whitespace, MIR checksum, WASM name data and expected return separately and reject the previous evidence
+
 The [instruction proof](../tools/wasm/proofs/output/src/Progress.antt) must cover every prefix, including the call into the limit wrapper and the return to credit. The call history is empty or contains the requested account once. Each reachable state can finish. A state with no successor must be the specified return. Rule out infinite instruction paths under the synchronous host contract
 
 These checks use a restricted source grammar and the two decoded credit bodies. They leave the full compiler front end, other instruction sequences, asynchronous hosts and worker scheduling open

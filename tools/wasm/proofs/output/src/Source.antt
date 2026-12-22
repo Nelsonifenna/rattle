@@ -241,3 +241,15 @@ abbrev pub Deposit : Bytes → Bytes → Bytes → List Bytes → Bytes → Type
 Deposit source mir wasm runtime names =
     Credit source × CreditRecords mir × Checked wasm runtime names × DecodedCredit wasm
     × Agrees × Settlement × Correspondence source × Progress source
+
+-- Keep file indices on the evidence itself. The parsed operands can
+-- agree even when the source bytes differ by a single space.
+pub data EntryEvidence : Bytes → Bytes → Bytes → ℕ → Type 0 where
+    checked-entry : {source mir wasm : Bytes} {n : ℕ}
+        → (rhs : Rvalue) (budget : ℕ) (imm : Bytes) (runtime : List Bytes) (names : Bytes)
+        → Translation source mir wasm rhs n budget imm runtime names
+        → EntryEvidence source mir wasm n
+
+pub data CreditEvidence : Bytes → Bytes → Bytes → Type 0 where
+    checked-credit : {source mir wasm : Bytes} → (runtime : List Bytes) (names : Bytes)
+        → Deposit source mir wasm runtime names → CreditEvidence source mir wasm

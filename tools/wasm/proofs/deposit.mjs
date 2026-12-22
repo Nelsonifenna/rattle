@@ -78,7 +78,7 @@ export function depositTerm(bytes, mir, source) {
 from wasm.Credit use policy
 from RattleWasmOutput.Sections use Credit as DecodedCredit
 from RattleWasmOutput.Packed use CreditRecords
-from RattleWasmOutput.Source use Credit as SourceCredit, Deposit, corresponds, progress
+from RattleWasmOutput.Source use Credit as SourceCredit, Deposit, CreditEvidence, checked-credit, corresponds, progress
 from RattleWasmOutput.Deposit use Trace, Agrees, agrees, Settlement, settle
 from RattleTrees.Proofs.Tree use pure-bind, node-bind, trigger-bind
 from Prim.Native.Nat use ℕ
@@ -116,6 +116,9 @@ result = ((refl, refl, refl, theorem, refines), agrees, settle, decoded)
 
 pub translation : Deposit source-bytes mir-bytes module-bytes runtime names
 translation = (parsed, packed, result.0, decoded, result.1, result.2, corresponds source-bytes parsed, progress source-bytes parsed)
+
+pub certificate : CreditEvidence source-bytes mir-bytes module-bytes
+certificate = checked-credit runtime names translation
 ${traces()}
 `
 }

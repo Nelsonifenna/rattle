@@ -63,7 +63,7 @@ Rattle checks whether the deposit fits and returns the new balance or the previo
 
 The certificate records the module, MIR, compiler, generator, library inputs, proof sources, AnTT checker and [host assumptions](proofs/contracts.json)
 
-`verify` rebuilds the program and checks a fresh obligation without reading proof code from the certificate. Changing the deposit rule or ABI requires a new proof. A build removes the previous certificate
+`verify` rebuilds the program and checks a fresh obligation without reading proof code from the certificate. A separate AnTT module checks the final theorem against the exact source, MIR and WASM files. Even an extra space in the source requires fresh evidence. A build removes the previous certificate
 
 The [credit theorem](proofs/src/Deposit.antt) covers one limit query and the returned balance for every unsigned input in its instruction model. The host still has to store that balance. The general translation verdict stays `unchecked`
 
