@@ -43,6 +43,15 @@ test('Replay credit from source and reject independent changes', async (t) => {
     write(abi, declarations)
     const module = join(bundle, 'program.wasm')
     const bytes = read(module)
+    const settlement = (balance) => `
+from RattleWasmOutput.Deposit use commit
+from std.Path use ◌≡◌
+${depositTerm(bytes)}
+pub other-account : commit (λ _. 60) 7 100 8 ≡ ${balance}
+other-account = (result.2 (λ _. 100) (λ _. 60) 7 40 omega omega omega omega [ 7 ] 100 case2.1).3 8 (λ same. omega)
+`
+    verifyTerm(settlement(60))
+    assert.throws(() => verifyTerm(settlement(100)), /TypeMismatch.*other-account/)
     assert.equal(bytes[0x4a3], 0x7c)
     bytes[0x4a3] = 0x7d
     assert.ok(WebAssembly.validate(bytes))

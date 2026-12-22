@@ -70,7 +70,7 @@ export function depositTerm(bytes) {
     assert.equal(cursor, 1102, 'Unexpected credit function offset')
     return `from wasm.Deposit use Checked, theorem, refines, Run, body, args
 from wasm.Credit use policy
-from RattleWasmOutput.Deposit use Trace, Agrees, agrees
+from RattleWasmOutput.Deposit use Trace, Agrees, agrees, Settlement, settle
 from RattleTrees.Proofs.Tree use pure-bind, node-bind, trigger-bind
 from std.List use [], ◌∷◌, ◌++◌
 from std.Path use refl
@@ -79,9 +79,9 @@ from native.Decide use dec_lt, dec_le
 pub result : (Checked
     ${list(bytes)}
     [ ${runtime.join(',\n      ')} ]
-    ${list(bytes.subarray(1221))}) × Agrees
+    ${list(bytes.subarray(1221))}) × Agrees × Settlement
 unfolding dec_lt dec_le
-result = ((refl, refl, refl, theorem, refines), agrees)
+result = ((refl, refl, refl, theorem, refines), agrees, settle)
 ${traces()}
 `
 }

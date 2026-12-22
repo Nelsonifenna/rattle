@@ -1,26 +1,30 @@
 -- The function printed in credit.mir.txt, interpreted with the Linux MIR semantics
 from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌, ◌-◌, ◌+◌, zero, suc
 from RattleDenotation.Denotation use
-    and_then, finish_with, or_fault, returned_value, run_body, run_function
-from RattleDenotation.Operations use Call, Op, call as query
+    and_then, reserving, finish_with, or_fault, returned_value, run_body, run_function
+from RattleDenotation.Operations use Call, Op, for_frame, Invocation, call as query
 from RattleIntegers.Integer use pos, ◌-ℤ◌
 from RattleLanguage.Syntax use
     Body, Function, Statement, add, assign, binary, block, bool, call, copy, exit, function, gt,
     int, local_types, non_null, operand, raw_pointer, return, skip, strict, sub, u32, u64, unit, usize, ◌⨾◌
-from RattleLanguage.Types use scalar
+from RattleLanguage.Types use Concrete, scalar
 from RattleLanguage.Value use Value, fits
-from RattleTrees.Node use op, ◌⊕◌
+from RattleTrees.Node use fault, op, ◌⊕◌
 from RattleTrees.Tree use Tree, node, pure, ◌>>=◌
 from RattleWasmOutput.Entry use source
+from RattleWasmOutput.Trace use callback, placement
+from RattleDenotation.Program use Program, enter
+from RattleMachine.Machine use MayEnd, returned
+from std.Option use some, none
 from native.List use get_elem?
 from std.List use List, [], ◌∷◌
-from std.Logic use inr
-from std.Path use ◌≡◌, ap
+from std.Logic use inr, ◌≢◌
+from std.Path use ◌≡◌, ap, refl, ◌∙◌
 from wasm.Credit use policy
 from wasm.Deposit use Run, body, args, theorem, refines
 from native.Decide use dec_lt
-from std.Bool use true
-from native.Bool use leb-eq-true_iff, ltb-eq-true_iff, ltb-eq-false_iff
+from std.Bool use true, cond
+from native.Bool use eqb, eqb-eq-true_iff, eqb-eq-false_iff, leb-eq-true_iff, ltb-eq-true_iff, ltb-eq-false_iff
 from RattleTrees.Proofs.Tree use pure-bind, node-bind, trigger-bind
 
 abbrev guard : Body
@@ -127,3 +131,62 @@ agrees limit balances a x ha hb hx hl =
           (source-result a (balances a) x (limit a) ha hb hx hl
             (dec_lt (limit a) (balances a)) (dec_lt (limit a - balances a) x)
             (dec_lt (limit a) (balances a + x))) ))
+
+-- The host answers app::limit for the account in the request. A different
+-- symbol or argument shape faults instead of receiving a default limit.
+abbrev respond : (ℕ → ℕ) → ℕ → List Value → Concrete → Tree (Op ⊕ Call) Value
+respond limit id [ Value.int u64 (pos a) ] (scalar (int u64)) =
+    cond (eqb id 14062715444332499589) (pure (word (limit a))) (node fault)
+respond _ _ _ _ = node fault
+
+abbrev pub program : (ℕ → ℕ) → Program
+program limit = record {
+    declarations = source.declarations;
+    functions = λ id. cond (eqb id 0) (some mir) none;
+    statics = [];
+    system_calls = λ _. none;
+    foreign = respond limit;
+}
+
+abbrev pub invoke : ℕ → ℕ → ℕ → Invocation
+invoke a b x = query (record { id = 0; generic_args = [] }) (inputs a b x) (scalar (int u64))
+
+abbrev request : ℕ → Invocation
+request a = query (record { id = 14062715444332499589; generic_args = [] })
+    [ word a ] (scalar (int u64))
+
+pub machine : (limit : ℕ → ℕ) (a b x n : ℕ) → Trace a b x (limit a) n
+    → MayEnd (program limit) (invoke a b x) (returned (word n)) []
+machine limit a b x n run =
+    let start : enter (program limit) (invoke a b x)
+          ≡ reserving true for_frame (run_function source mir (inputs a b x)) = simp pure-bind in
+    callback (program limit) (invoke a b x) (request a) (answer a b x) (word (limit a)) (word n)
+      (placement, refl) (start ∙ ap (reserving true for_frame) run.0) refl run.1
+
+abbrev pub commit : (ℕ → ℕ) → ℕ → ℕ → ℕ → ℕ
+commit balances a value id = cond (eqb id a) value (balances id)
+
+pub account : (balances : ℕ → ℕ) (a value : ℕ) →
+    (commit balances a value a ≡ value)
+    × ((id : ℕ) → id ≢ a → commit balances a value id ≡ balances id)
+account balances a value =
+    (simp ((eqb-eq-true_iff a a).1 refl), λ id other. simp ((eqb-eq-false_iff id a).1 other))
+
+-- Every completed run of the instruction model has a matching machine
+-- execution. The caller applies exactly one update to its balance map.
+abbrev pub Settlement : Type 0
+Settlement = (limit balances : ℕ → ℕ) (a x : ℕ)
+    → Bound a → Bound (balances a) → Bound x → Bound (limit a)
+    → (calls : List ℕ) (value : ℕ)
+    → Run limit body [] (args limit a (balances a) x) [] calls value
+    → (calls ≡ [ a ])
+      × MayEnd (program limit) (invoke a (balances a) x) (returned (word value)) []
+      × (commit balances a value a ≡ policy (balances a) x (limit a) (dec_lt (limit a) (balances a + x)))
+      × ((id : ℕ) → id ≢ a → commit balances a value id ≡ balances id)
+
+pub settle : Settlement
+settle limit balances a x ha hb hx hl calls value run =
+    let same = (agrees limit balances a x ha hb hx hl).1 calls value run in
+    let update = account balances a value in
+    (same.0, machine limit a (balances a) x value same.1,
+     update.0 ∙ (refines limit balances a x hl calls value run).1, update.1)

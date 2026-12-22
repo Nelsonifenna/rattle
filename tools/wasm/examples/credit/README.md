@@ -70,4 +70,6 @@ The example uses trusted inputs and synchronous calls on Linux, other platforms 
 
 The [proof](../../proofs/src/Credit.antt) checks the arithmetic rule for every unsigned limit, including a balance above the limit and a sum that would overflow
 
-The translation and the host callbacks remain unchecked
+The [settlement proof](../../proofs/output/src/Deposit.antt) follows the call to `app::limit` in the MIR machine. With one update to the balance map, a deposit to account 7 leaves account 8 unchanged
+
+The [JavaScript host](main.mjs) checks both balances after the last call. Your application still has to commit the result exactly once. The general translation and actual host callbacks remain unchecked
