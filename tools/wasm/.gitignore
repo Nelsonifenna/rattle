@@ -1,3 +1,4 @@
 .rattle-wasm/
 /stage/
 /wasm-summary.json
+/node_modules/
