@@ -31,14 +31,13 @@ from RattleWasm.Typing use
 from RattleWasmOutput.First use stack-base
 from RattleWasmOutput.Host use Bytewise
 from RattleWasmOutput.Linking use passed-at
-from RattleWasmOutput.Operators use Aimed
+from RattleWasmOutput.Operators use Aimed, byte-storage
 from RattleWasmOutput.Rules use
-    Emits, assigns, bytely, casts, copied, counted, done, falls-assign, falls-store, falls-through,
-    framed, function-lands, loads, narrows, no-gets, none-passed, one-get, one-passed, puts,
-    returns, sets
+    Emits, assigns, bytely, casts, copied, counted, done, falling, falls-assign, falls-store,
+    falls-through, framed, function-lands, loads, narrows, no-gets, none-passed, one-get,
+    one-passed, puts, returns, sets, through-pointer
 from RattleWasmOutput.Runs use Ends
-from RattleWasmOutput.Stack use
-    Stacked, stacked-backs, stacked-keep, stacked-release, stacked-reserve
+from RattleWasmOutput.Stack use Stacked, stacked-backs, stacked-keep, stacked-ops, stacked-reserve
 from RattleWasmOutput.Words use word, word-words
 from native.Decide use ℕ_discrete
 from native.List use length
@@ -110,13 +109,13 @@ slot-emits :
       [ 1, 1, 1, 1, 1, 1 ]
       16 [] slot-function.body slot-code []
 slot-emits =
-    framed {ls' = [ [ i32 ] ]} tt (byte omega)
+    framed {ls' = [ [ i32 ] ]} tt byte-storage (byte omega)
       (more omega omega omega (positive omega omega λ last. absurd omega)) overflow (byte omega)
       (positive omega omega λ last. absurd omega) (byte omega) (byte omega) (byte omega) refl omega
       (falls-store (
         falls-assign refl
           (falls-assign refl (falls-store (falls-assign refl (falls-assign refl falls-through))))))
-      (puts tt (copied refl (one-get (byte omega) no-gets))
+      (puts tt (through-pointer (copied refl (one-get (byte omega) no-gets)))
         (bytely (positive omega omega λ last. absurd omega) omega)
         (aligned (byte omega) omega omega (terminal64 omega omega λ last. absurd omega) omega)
         (assigns (copied refl (one-get (byte omega) no-gets)) (byte omega) refl omega (
@@ -125,16 +124,16 @@ slot-emits =
               (more omega omega omega (positive omega omega λ last. absurd omega)) overflow
               (copied refl (one-get (byte omega) no-gets)))
             (byte omega) refl omega
-            (puts tt (copied refl (one-get (byte omega) no-gets))
+            (puts tt (through-pointer (copied refl (one-get (byte omega) no-gets)))
               (copied refl (one-get (byte omega) no-gets))
               (aligned (byte omega) omega omega (terminal64 omega omega λ last. absurd omega) omega)
-              (loads tt (copied refl (one-get (byte omega) no-gets))
+              (loads tt (through-pointer (copied refl (one-get (byte omega) no-gets)))
                 (aligned (byte omega) omega omega (terminal64 omega omega λ last. absurd omega)
                   omega)
                 (byte omega) refl omega
                 (sets (casts (copied refl (one-get (byte omega) no-gets))) (byte omega) refl omega
                   done))))))
-      (byte omega) (positive omega omega λ last. absurd omega) (byte omega)
+      falling (byte omega) (positive omega omega λ last. absurd omega) (byte omega)
       (returns (copied refl (one-get (byte omega) no-gets)))
 
 abbrev sections : List ℕ
@@ -284,9 +283,8 @@ refines = (slot-decodes, slot-valid,
       let lands =
         function-lands program platform context aimed {m = slot-module} Stacked (Unit {0})
           (λ _. stacked-backs) (Unit {0}) (λ _. stacked-keep) (Unit {0})
-          (λ _. stacked-reserve platform) (λ _. stacked-release) {ls = x ∷ zeros slot-locals}
-          {st = st} slot-function [ a ] v (λ _ _ _. ⊥) (λ limit id index sizes link. absurd link)
-          slot-emits
+          (λ _. stacked-reserve platform) (λ _. stacked-ops) {ls = x ∷ zeros slot-locals} {st = st}
+          slot-function [ a ] v (λ _ _ _. ⊥) (λ limit id index sizes link. absurd link) slot-emits
           (passed-at (one-passed (word-words a x holds) refl refl none-passed) [ 1, 1, 1, 1, 1 ]
             (zeros slot-locals))
           (top, omega, room, bytewise, λ id b has live. absurd (cc has),
