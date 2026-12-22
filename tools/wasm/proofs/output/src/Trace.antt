@@ -1,6 +1,6 @@
 -- Connect a checked function to the ordinary MIR machine, including the
 -- initial call, frame reservation, caller continuation and main return.
-from Prim.Native.Nat use ℕ, zero, suc
+from Prim.Native.Nat use ℕ
 from RattleDenotation.Denotation use run_function, reserving
 from RattleDenotation.Operations use Invocation, call, for_frame
 from RattleDenotation.Program use Program, no_foreign_code, enter
@@ -21,14 +21,17 @@ from std.Logic use inr
 from RattleWasmOutput.Entry use Checked, entry-bytes, mir, source
 from RattleWasmOutput.Layout use Layout, Executes, invoke
 from native.Nat use zero-lt-suc
-from std.Bool use true
+from native.Bool use eqb
+from std.Bool use true, cond
 from std.List use List, [], ◌∷◌
 from std.Option use Option, some, none
 from std.Path use refl, ◌≡◌, ap, ◌∙◌
 
+abbrev pub main-id : ℕ
+main-id = 12930405624297993497
+
 abbrev lookup : Rvalue → ℕ → Option Function
-lookup rhs zero = some (mir rhs)
-lookup rhs (suc _) = none
+lookup rhs id = cond (eqb id main-id) (some (mir rhs)) none
 
 abbrev pub program : Rvalue → Program
 program rhs = record {
@@ -40,7 +43,7 @@ program rhs = record {
 }
 
 abbrev pub entry : Invocation
-entry = call (record { id = 0; generic_args = [] }) [] (scalar (int u8))
+entry = call (record { id = main-id; generic_args = [] }) [] (scalar (int u8))
 
 abbrev pub placement : Placement source.declarations.target
 placement = record {
@@ -100,25 +103,36 @@ pub agree : {rhs : Rvalue} {n budget : ℕ} {imm bytes : List ℕ} {helpers : Li
     → Agreement rhs n budget imm bytes helpers names
 agree {rhs} {n} check layout = (layout, result rhs n check.0, invoke check)
 
--- Execute one synchronous foreign call and resume the original caller.
--- The two frame reservations are separate scheduling points.
-pub callback : (p : Program) (main query : Invocation) (after : Caller) (reply v : Value)
+-- Follow the wrapper through its own call and return. Each frame
+-- reservation gives the scheduler a separate step.
+pub callback : (p : Program) (main wrapper query : Invocation) (after forward : Caller) (reply v : Value)
     → Starts p main (single (new_thread main))
-    → enter p main ≡ reserving true for_frame (node (op (inr query) after))
+    → enter p main ≡ reserving true for_frame (node (op (inr wrapper) after))
+    → enter p wrapper ≡ reserving true for_frame (node (op (inr query) forward))
     → enter p query ≡ reserving true for_frame (pure reply)
+    → forward reply ≡ pure reply
     → after reply ≡ pure v
     → MayEnd p main (returned v) []
-callback p main query after reply v begins outer inner answer =
+callback p main wrapper query after forward reply v begins outer middle inner pass answer =
     let returned-to-main : Ends p v (at_node (root (after reply)) [ pure ]) =
         rw answer (rw root-node (resume p v)) in
-    let returned-from-host : Ends p v (at_node (ret reply) [ after, pure ]) =
+    let returned-from-wrapper : Ends p v (at_node (ret reply) [ after, pure ]) =
         advance p v (returns reply after [ pure ]) returned-to-main in
-    let entered-host : Ends p v (at_node (root (enter p query)) [ after, pure ]) =
-        rw inner (rw root-node (advance p v (reserves for_frame (λ _. pure reply) [ after, pure ])
+    let returned-to-wrapper : Ends p v (at_node (root (forward reply)) [ after, pure ]) =
+        rw pass (rw root-node returned-from-wrapper) in
+    let returned-from-host : Ends p v (at_node (ret reply) [ forward, after, pure ]) =
+        advance p v (returns reply forward [ after, pure ]) returned-to-wrapper in
+    let entered-host : Ends p v (at_node (root (enter p query)) [ forward, after, pure ]) =
+        rw inner (rw root-node (advance p v (reserves for_frame (λ _. pure reply) [ forward, after, pure ])
           (rw root-node returned-from-host))) in
-    let called-host : Ends p v (at_node (op (inr query) after) [ pure ]) =
-        advance p v (calls query after [ pure ]) entered-host in
+    let called-host : Ends p v (at_node (op (inr query) forward) [ after, pure ]) =
+        advance p v (calls query forward [ after, pure ]) entered-host in
+    let entered-wrapper : Ends p v (at_node (root (enter p wrapper)) [ after, pure ]) =
+        rw middle (rw root-node (advance p v
+          (reserves for_frame (λ _. node (op (inr query) forward)) [ after, pure ]) (rw root-node called-host))) in
+    let called-wrapper : Ends p v (at_node (op (inr wrapper) after) [ pure ]) =
+        advance p v (calls wrapper after [ pure ]) entered-wrapper in
     let entered-main : Ends p v (at_node (root (enter p main)) [ pure ]) =
         rw outer (rw root-node (advance p v
-          (reserves for_frame (λ _. node (op (inr query) after)) [ pure ]) (rw root-node called-host))) in
+          (reserves for_frame (λ _. node (op (inr wrapper) after)) [ pure ]) (rw root-node called-wrapper))) in
     (single (new_thread main), begins, advance p v (calls main pure []) entered-main)

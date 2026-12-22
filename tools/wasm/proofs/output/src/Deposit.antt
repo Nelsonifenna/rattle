@@ -1,4 +1,4 @@
--- The function printed in credit.mir.txt, interpreted with the Linux MIR semantics
+-- The credit function and its limit wrapper under the Linux MIR semantics
 from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌, ◌-◌, ◌+◌, zero, suc
 from RattleDenotation.Denotation use
     and_then, reserving, finish_with, or_fault, returned_value, run_body, run_function
@@ -41,6 +41,12 @@ abbrev rest : Body
 rest = block (block (block room ⨾ assign 8 (operand (copy 1)) ⨾ return (copy 8) ⨾ skip) ⨾ skip) ⨾
     assign 3 (binary (add strict) (int u64) (copy 1) (copy 2)) ⨾ return (copy 3) ⨾ skip
 
+abbrev pub credit-id : ℕ
+credit-id = 17317086188824489805
+
+abbrev pub limit-id : ℕ
+limit-id = 14062715444332499589
+
 abbrev pub mir : Function
 mir = record {
     generics = record { parameter_count = 0; terms = [] };
@@ -48,7 +54,7 @@ mir = record {
     result = int u64;
     variables = [ int u64, int u64, bool, bool, int u64, int u64, non_null, non_null,
         usize, int u32, unit, raw_pointer, non_null, non_null ];
-    body = call 4 (function 14062715444332499589 []) [ copy 0 ] ⨾ rest;
+    body = call 4 (function limit-id []) [ copy 0 ] ⨾ rest;
 }
 
 abbrev word : ℕ → Value
@@ -66,7 +72,7 @@ answer a b x l =
 abbrev pub Trace : ℕ → ℕ → ℕ → ℕ → ℕ → Type 0
 Trace a b x l n =
     (run_function source mir (inputs a b x) ≡
-        node (op (inr (query (record { id = 14062715444332499589; generic_args = [] })
+        node (op (inr (query (record { id = limit-id; generic_args = [] })
             [ word a ] (scalar (int u64)))) (answer a b x)))
     × (answer a b x (word l) ≡ pure (word n))
 
@@ -132,36 +138,62 @@ agrees limit balances a x ha hb hx hl =
             (dec_lt (limit a) (balances a)) (dec_lt (limit a - balances a) x)
             (dec_lt (limit a) (balances a + x))) ))
 
--- The host answers app::limit for the account in the request. A different
+abbrev pub wrapper : Function
+wrapper = record {
+    generics = record { parameter_count = 0; terms = [] };
+    parameters = [ int u64 ];
+    result = int u64;
+    variables = [ int u64 ];
+    body = call 1 (function 8658350487742529434 []) [ copy 0 ] ⨾ return (copy 1) ⨾ skip;
+}
+
+abbrev forward : ℕ → Value → Tree (Op ⊕ Call) Value
+forward a l =
+    (finish_with source (local_types wrapper) (get_elem? [ word a ]) 1 l
+      >>= and_then (run_body source (local_types wrapper) (return (copy 1) ⨾ skip)))
+    >>= λ flow. or_fault (returned_value source (int u64) flow)
+
+-- Only the foreign symbol called by app::limit reaches the host. A different
 -- symbol or argument shape faults instead of receiving a default limit.
 abbrev respond : (ℕ → ℕ) → ℕ → List Value → Concrete → Tree (Op ⊕ Call) Value
 respond limit id [ Value.int u64 (pos a) ] (scalar (int u64)) =
-    cond (eqb id 14062715444332499589) (pure (word (limit a))) (node fault)
+    cond (eqb id 8658350487742529434) (pure (word (limit a))) (node fault)
 respond _ _ _ _ = node fault
 
 abbrev pub program : (ℕ → ℕ) → Program
 program limit = record {
     declarations = source.declarations;
-    functions = λ id. cond (eqb id 0) (some mir) none;
+    functions = λ id. cond (eqb id credit-id) (some mir)
+        (cond (eqb id limit-id) (some wrapper) none);
     statics = [];
     system_calls = λ _. none;
     foreign = respond limit;
 }
 
 abbrev pub invoke : ℕ → ℕ → ℕ → Invocation
-invoke a b x = query (record { id = 0; generic_args = [] }) (inputs a b x) (scalar (int u64))
+invoke a b x = query (record { id = credit-id; generic_args = [] }) (inputs a b x) (scalar (int u64))
 
 abbrev request : ℕ → Invocation
-request a = query (record { id = 14062715444332499589; generic_args = [] })
+request a = query (record { id = limit-id; generic_args = [] })
     [ word a ] (scalar (int u64))
 
-pub machine : (limit : ℕ → ℕ) (a b x n : ℕ) → Trace a b x (limit a) n
+abbrev external : ℕ → Invocation
+external a = query (record { id = 8658350487742529434; generic_args = [] })
+    [ word a ] (scalar (int u64))
+
+pub machine : (limit : ℕ → ℕ) (a b x n : ℕ) → Bound a → Bound (limit a) → Trace a b x (limit a) n
     → MayEnd (program limit) (invoke a b x) (returned (word n)) []
-machine limit a b x n run =
+machine limit a b x n ha hl run =
     let start : enter (program limit) (invoke a b x)
           ≡ reserving true for_frame (run_function source mir (inputs a b x)) = simp pure-bind in
-    callback (program limit) (invoke a b x) (request a) (answer a b x) (word (limit a)) (word n)
-      (placement, refl) (start ∙ ap (reserving true for_frame) run.0) refl run.1
+    let bridge : enter (program limit) (request a)
+          ≡ reserving true for_frame (run_function source wrapper [ word a ]) = simp pure-bind in
+    let ask : run_function source wrapper [ word a ] ≡ node (op (inr (external a)) (forward a)) =
+          simp (fit a ha, pure-bind, trigger-bind, node-bind) in
+    callback (program limit) (invoke a b x) (request a) (external a)
+      (answer a b x) (forward a) (word (limit a)) (word n)
+      (placement, refl) (start ∙ ap (reserving true for_frame) run.0)
+      (bridge ∙ ap (reserving true for_frame) ask) refl (simp (fit (limit a) hl, pure-bind)) run.1
 
 abbrev pub commit : (ℕ → ℕ) → ℕ → ℕ → ℕ → ℕ
 commit balances a value id = cond (eqb id a) value (balances id)
@@ -188,5 +220,5 @@ pub settle : Settlement
 settle limit balances a x ha hb hx hl calls value run =
     let same = (agrees limit balances a x ha hb hx hl).1 calls value run in
     let update = account balances a value in
-    (same.0, machine limit a (balances a) x value same.1,
+    (same.0, machine limit a (balances a) x value ha hl same.1,
      update.0 ∙ (refines limit balances a x hl calls value run).1, update.1)
