@@ -65,6 +65,8 @@ Assume a conforming engine, successful instantiation and enough resources for ea
 | JS FFI | The trusted adapter implements exactly the declared functions. Describe its allowed effects on guest memory, callbacks and host state for each program | [Scalar and aggregate calls](../tools/wasm/tests/ffi/), checked data pointers and indirect calls. No general native ABI or proof of arbitrary adapters |
 | Library | The host owns the balance and commits the return value once. The limit query terminates without re-entry or memory effects | The same credit module runs in five hosts. The theorem covers the guest under the [credit contract](../tools/wasm/proofs/contracts.json) |
 
+Check [concurrent stdout](../tools/wasm/tests/threads.test.mjs) with distinguishable writes from four workers. Preserve each worker’s order, keep every write intact and return only the completed prefix if the host stops during a copy
+
 The [case validator](../tools/wasm/tests/results.mjs) checks the source, outcomes and output against the pilot and independent expectations. Packaging, attestation and installation use the same validator and compare the reported tools and limits with the archive
 
 ## One module for five hosts

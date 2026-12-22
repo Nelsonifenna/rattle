@@ -25,6 +25,8 @@ git diff b91791ecc:wasm-model/src HEAD:tools/wasm/proofs/model/src
 
 The default guest has no FFI or WASI grants. Shared memory requires the worker profile. A deadline limits a test run and says nothing about whether an arbitrary program terminates
 
+The [worker pool](host.mjs) serializes writes to the shared output buffer. The supervising thread reads the published length without taking the lock, so it can stop a guest in the middle of a write
+
 The [FFI adapter](tests/ffi/) runs with Node.js privileges. Inspect its source and dependencies before use. A matching signature leaves the implementation, side effects, pointer checks and callback behavior in the host's hands
 
 In the library profile the application controls imports, memory and budgets. Apply the same rules in each embedding. A WASI preopen grants access to the selected directory. Use a fresh directory with only the files required by the guest

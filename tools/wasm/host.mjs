@@ -87,6 +87,20 @@ export function fused(a, b, c, single = false) {
     return single ? Math.fround(signed) : signed
 }
 
+// A timeout or another worker can end the run during the copy. The reader
+// must always see a complete prefix, even if the writer never resumes.
+export function appendOutput(control, output, chunk) {
+    while (Atomics.compareExchange(control, 2, 0, 1) !== 0) Atomics.wait(control, 2, 1)
+    try {
+        const start = Atomics.load(control, 1)
+        output.set(chunk, start)
+        Atomics.store(control, 1, start + chunk.length)
+    } finally {
+        Atomics.store(control, 2, 0)
+        Atomics.notify(control, 2, 1)
+    }
+}
+
 async function invoke({ ffi, module, memory, pool, slot, job, outputBytes, control, output }, send) {
     let written = 0,
         reason = 'return',
@@ -111,12 +125,7 @@ async function invoke({ ffi, module, memory, pool, slot, job, outputBytes, contr
         if (fd === 1n && n) {
             const chunk = new Uint8Array(memory.buffer, Number(ptr), n)
             if (!control) send({ chunk: chunk.slice() })
-            else if (pool) output.set(chunk, Atomics.add(control, 1, n))
-            else {
-                const start = Atomics.load(control, 1)
-                output.set(chunk, start)
-                Atomics.store(control, 1, start + n)
-            }
+            else appendOutput(control, output, chunk)
         }
         return size
     }
@@ -190,8 +199,9 @@ export async function execute(bytes, { timeoutMs, outputBytes }, shared = false,
     const module = await WebAssembly.compile(bytes)
     const memory = shared ? new WebAssembly.Memory({ initial: 1, maximum: 4096, shared: true }) : undefined
     const pool = shared ? new Int32Array(new SharedArrayBuffer(4 * slotIndex(maxWorkers))) : undefined
+    // Count all writes against the budget. Publish only completed stdout writes.
     const control =
-        typeof SharedArrayBuffer !== 'undefined' ? new Int32Array(new SharedArrayBuffer(8)) : undefined
+        typeof SharedArrayBuffer !== 'undefined' ? new Int32Array(new SharedArrayBuffer(12)) : undefined
     const output = control ? new Uint8Array(new SharedArrayBuffer(outputBytes)) : undefined
     // Browsers without cross-origin isolation deliver each write by structured clone
     const received = control ? undefined : new Uint8Array(outputBytes)

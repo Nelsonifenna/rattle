@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Kept partial writes out of stdout when a WASM worker stops during a copy
 - Checked the [module layout](tools/wasm/proofs/output/src/Layout.antt) and function indices for `u8` entries
 - Added [`rattle-wasm check-memory`](tools/wasm/README.md#check-address-conversions) to check address conversions and report which integer loads and stores AnTT covers
 - Added `rattle-wasm prove` and `verify` for the [credit example](tools/wasm/examples/credit/) and small `u8` entries. The general translation proof remains open

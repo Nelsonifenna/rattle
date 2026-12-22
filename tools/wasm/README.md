@@ -84,6 +84,8 @@ Cross-Origin-Embedder-Policy: require-corp
 
 The main worker and up to 16 child workers share one memory, a single output budget and a deadline
 
+Each worker publishes a stdout write after copying its last byte. If the run stops during a copy, the result contains only complete writes
+
 Each idle worker can run the next job, including jobs started by another worker
 
 The engine has its own call stack limit, Chromium exhausted it at 6,000 nested calls in the [thread diagnostic](vendor/diagnostic/threads/main.rs)

@@ -1,11 +1,31 @@
+import { Worker } from 'node:worker_threads'
 import { nested, exhausted } from './workers.mjs'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { execute, maxWorkers } from '../host.mjs'
+import { appendOutput, execute, maxWorkers } from '../host.mjs'
 import { build, run, sha } from '../driver.mjs'
+
+test('Publish only complete writes when a worker stops during a copy', () => {
+    const control = new Int32Array(new SharedArrayBuffer(12))
+    const output = new Uint8Array(new SharedArrayBuffer(8))
+    const snapshot = () => Buffer.from(output.slice(0, Atomics.load(control, 1))).toString()
+    appendOutput(control, output, Buffer.from('ok'))
+    const interrupted = {
+        set(chunk, start) {
+            output[start] = chunk[0]
+            assert.equal(snapshot(), 'ok')
+            throw Error('interrupted')
+        }
+    }
+    assert.throws(() => appendOutput(control, interrupted, Buffer.from('lost')), /interrupted/)
+    assert.equal(snapshot(), 'ok')
+    assert.equal(Atomics.load(control, 2), 0)
+    appendOutput(control, output, Buffer.from('!'))
+    assert.equal(snapshot(), 'ok!')
+})
 
 test('Run the shared memory diagnostic and check the interpreter digest', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'threads-'))
@@ -59,4 +79,42 @@ test('Stop a guest that exceeds the worker limit', async () => {
     } finally {
         rmSync(dir, { recursive: true, force: true })
     }
+})
+
+test('Keep concurrent stdout writes intact and publish each one once', async (t) => {
+    const control = new Int32Array(new SharedArrayBuffer(12))
+    const output = new Uint8Array(new SharedArrayBuffer(4 * 256 * 32))
+    const host = new URL('../host.mjs', import.meta.url)
+    const source = `
+        import { workerData } from 'node:worker_threads'
+        import { appendOutput } from ${JSON.stringify(host.href)}
+        const { control, output, id } = workerData
+        for (let n = 0; n < 256; n++) {
+            const chunk = new Uint8Array(32).fill(id)
+            chunk[0] = n
+            appendOutput(control, output, chunk)
+        }`
+    await Promise.all(
+        [1, 2, 3, 4].map(
+            (id) =>
+                new Promise((resolve, reject) => {
+                    const worker = new Worker(new URL('data:text/javascript,' + encodeURIComponent(source)), {
+                        workerData: { control, output, id }
+                    })
+                    t.after(() => worker.terminate())
+                    worker.on('error', reject)
+                    worker.on('exit', (code) =>
+                        code === 0 ? resolve() : reject(Error('Worker exited with ' + code))
+                    )
+                })
+        )
+    )
+    assert.equal(Atomics.load(control, 1), output.length)
+    const next = [0, 0, 0, 0]
+    for (let i = 0; i < output.length; i += 32) {
+        const id = output[i + 1]
+        assert.equal(output[i], next[id - 1]++)
+        assert.ok(output.subarray(i + 1, i + 32).every((byte) => byte === id))
+    }
+    assert.deepEqual(next, [256, 256, 256, 256])
 })
