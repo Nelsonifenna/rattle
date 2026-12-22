@@ -3,7 +3,7 @@ import { mkdtempSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-const abi = [
+const base = [
     ['rattle', 'abort', '7f', ''],
     ['rattle', 'trap', '7f7f', ''],
     ['rattle', 'remainder', '7c7c', '7c'],
@@ -11,14 +11,47 @@ const abi = [
     ['sys', 'report', '7e7e', '7e']
 ]
 
-export function inspect(bytes) {
+function signature(types) {
+    const codes = new Map([
+        ['i32', '7f'],
+        ['i64', '7e'],
+        ['f32', '7d'],
+        ['f64', '7c']
+    ])
+    if (!Array.isArray(types) || types.some((type) => !codes.has(type)))
+        throw Error('Unsupported FFI signature')
+    return types.map((type) => codes.get(type)).join('')
+}
+
+export function inspect(bytes, shared = false, bindings = []) {
     if (bytes.length > 8 * 1024 * 1024) throw Error('Module too large')
     const module = new WebAssembly.Module(bytes)
     const imports = WebAssembly.Module.imports(module)
+    const abi = base.slice(0, 3)
+    for (const { module, name } of imports) {
+        if (module !== 'sys') continue
+        const entry = base.find(([m, n]) => m === module && n === name)
+        if (!entry || abi.includes(entry)) throw Error('Unsupported imports')
+        abi.push(entry)
+    }
+    if (shared) abi.push(['rattle', 'spawn', '7f7e7f7f', '7f'], ['env', 'memory'])
+    if (!Array.isArray(bindings) || new Set(bindings.map((b) => b.name)).size !== bindings.length)
+        throw Error('Invalid FFI declarations')
+    for (const { name, params, results } of bindings) {
+        if (typeof name !== 'string' || !name.startsWith('app::')) throw Error('Invalid foreign symbol')
+        abi.push(['ffi', name, signature(params), signature(results)])
+    }
+    const order = new Map(imports.map(({ module, name }, i) => [module + ':' + name, i]))
+    if (bindings.length) abi.sort((a, b) => order.get(a[0] + ':' + a[1]) - order.get(b[0] + ':' + b[1]))
+    if (imports[1]?.name !== 'trap' || imports[1]?.module !== 'rattle')
+        throw Error('Unexpected fallback index')
     if (
         imports.length !== abi.length ||
         imports.some(
-            ({ module, name, kind }, i) => kind !== 'function' || module !== abi[i][0] || name !== abi[i][1]
+            ({ module, name, kind }, i) =>
+                kind !== (abi[i][2] === undefined ? 'memory' : 'function') ||
+                module !== abi[i][0] ||
+                name !== abi[i][1]
         )
     )
         throw Error('Unsupported imports')
@@ -54,13 +87,19 @@ export function inspect(bytes) {
             for (const [, name, params, results] of abi) {
                 vector()
                 vector()
+                if (name === 'memory') {
+                    if (bytes[at++] !== 2 || count() !== 3 || count() !== 1 || count() !== 4096)
+                        throw Error('Unsupported shared memory')
+                    pages = 1
+                    continue
+                }
                 if (bytes[at++] !== 0) throw Error('Unsupported import kind')
                 const type = types[count()]
                 if (!type || type[0] !== params || type[1] !== results)
                     throw Error('Changed signature for ' + name)
             }
         } else if (id === 5) {
-            if (count() !== 1 || count() !== 1) throw Error('Expected one bounded private memory')
+            if (shared || count() !== 1 || count() !== 1) throw Error('Expected one bounded private memory')
             pages = count()
             if (count() !== 4096 || pages < 129) throw Error('Unsupported memory bounds')
         } else if (id === 8) throw Error('Unexpected start section')
@@ -70,6 +109,10 @@ export function inspect(bytes) {
     const exports = WebAssembly.Module.exports(module)
     if (
         !pages ||
+        (shared &&
+            ['rattle_init', 'rattle_thread'].some(
+                (name) => !exports.some((e) => e.name === name && e.kind === 'function')
+            )) ||
         !exports.some((e) => e.name === 'memory' && e.kind === 'memory') ||
         !exports.some((e) => e.name === '_start' && e.kind === 'function')
     )

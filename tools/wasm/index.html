@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Rattle program</title>
+<h1>Rattle program</h1>
+<pre id="output"></pre>
+<p id="status">Loading</p>
+<script type="module">
+    import { execute } from './host.mjs'
+    const status = document.querySelector('#status')
+    try {
+        const report = await (await fetch('./build.json')).json()
+        const bytes = await (await fetch('./program.wasm')).arrayBuffer()
+        const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))
+        const hex = Array.from(digest, b => b.toString(16).padStart(2, '0')).join('')
+        if (hex !== report.module) throw Error('Changed module')
+        if (!['node', 'threads'].includes(report.profile)) throw Error('Unsupported browser profile')
+        const result = await execute(bytes, { timeoutMs: 10000, outputBytes: 1048576 }, report.profile === 'threads')
+        document.querySelector('#output').textContent = new TextDecoder().decode(result.stdout)
+        status.textContent = result.reason + ' ' + result.code
+    } catch (error) {
+        status.textContent = error.message
+    }
+</script>
+</html>

@@ -5,7 +5,8 @@ import { join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import assert from 'node:assert/strict'
 import { inspect } from './inspect.mjs'
-import { execute } from './host.mjs'
+import { toWasi } from './wasi.mjs'
+import { execute, maxWorkers } from './host.mjs'
 
 export const sha = (bytes) => createHash('sha256').update(bytes).digest('hex')
 const home = import.meta.dirname
@@ -15,6 +16,7 @@ const libs = ['core', 'os', 'access', 'global', 'alloc', 'heap', 'std']
 const flags = ['--library-crates', 'core,os,access,heap,global,alloc,std']
 const limits = { stackBytes: 8388608, memoryBytes: 268435456, outputBytes: 1048576, timeoutMs: 10000 }
 const host = read(join(home, 'host.mjs'))
+const page = read(join(home, 'index.html'))
 const expected = [
     'compiler',
     'generator',
@@ -45,7 +47,9 @@ export function identity() {
         proof: 'unchecked',
         flags,
         limits,
-        host: sha(host)
+        host: sha(host),
+        browser: sha(page),
+        wasiAdapter: sha(read(join(home, 'wasi.mjs')))
     }
 }
 function invoke(cwd, tool, args) {
@@ -104,10 +108,26 @@ export function compile(source, name, dir, file = 'main.rt') {
     }
 }
 
-export function build(source, out) {
+function foreign(profile, out) {
+    if (profile !== 'ffi') return { meta: {} }
+    const declarations = read(resolve(out, '../ffi.json'))
+    const bindings = JSON.parse(declarations)
+    if (!Array.isArray(bindings) || !bindings.length) throw Error('Missing FFI declarations')
+    const code = read(resolve(out, '../ffi.mjs'))
+    return {
+        bindings,
+        code: code.toString('base64'),
+        meta: { ffi: sha(code), declarations: sha(declarations) }
+    }
+}
+
+export function build(source, out, profile = 'node') {
+    if (!['node', 'threads', 'wasi', 'ffi'].includes(profile)) throw Error('Unknown profile')
     const id = identity()
     if (
-        /\b(?:unsafe|extern|include(?:_str|_bytes)?|thread|asm|global_asm|env|option_env)\b|\bmod\s+\w+\s*;|#\s*\[\s*path\b/.test(
+        (profile !== 'threads' && /\bthread\b/.test(source.toString())) ||
+        (profile !== 'ffi' && /\b(?:unsafe|extern)\b/.test(source.toString())) ||
+        /\b(?:include(?:_str|_bytes)?|asm|global_asm|env|option_env)\b|\bmod\s+\w+\s*;|#\s*\[\s*path\b/.test(
             source.toString()
         )
     )
@@ -116,24 +136,37 @@ export function build(source, out) {
     try {
         const { bytes, traps, mir } = compile(source, 'app', dir)
         if (traps) throw Error('Generator fallback traps: ' + traps)
+        const ffi = foreign(profile, out)
+        const inspection = inspect(bytes, profile === 'threads', ffi.bindings)
+        const wasi = profile === 'wasi' ? toWasi(bytes) : null
         const report = {
+            profile,
+            ...(profile === 'threads' ? { maxWorkers } : {}),
+            ...ffi.meta,
+            ...(wasi ? { wasi: sha(wasi) } : {}),
             ...id,
             source: sha(source),
             mir,
             module: sha(bytes),
             traps,
-            inspection: inspect(bytes)
+            inspection
         }
         write(join(out, 'program.rtm'), read(join(dir, 'app.rtm')))
         write(join(out, 'program.wasm'), bytes)
         write(join(out, 'host.mjs'), host)
+        if (wasi) write(join(out, 'program.wasi.wasm'), wasi)
+        else if (profile !== 'ffi') write(join(out, 'index.html'), page)
         write(join(out, 'build.json'), JSON.stringify(report, null, 2) + '\n')
         return report
     } finally {
         rmSync(dir, { recursive: true, force: true })
     }
 }
-export async function run(source, out) {
+export async function run(source, out, profile = 'node') {
+    if (!['node', 'threads', 'ffi'].includes(profile))
+        throw Error('Run program.wasi.wasm with a WASI runtime')
+    const ffi = foreign(profile, out)
+    if (profile !== 'ffi') assert.deepEqual(read(join(out, 'index.html')), page, 'Changed browser runner')
     const id = identity()
     const bytes = read(join(out, 'program.wasm'))
     const report = JSON.parse(read(join(out, 'build.json')))
@@ -144,14 +177,17 @@ export async function run(source, out) {
         {
             ...id,
             source: sha(source),
+            profile,
+            ...(profile === 'threads' ? { maxWorkers } : {}),
+            ...ffi.meta,
             mir: report.mir,
             module: sha(bytes),
             traps: 0,
-            inspection: inspect(bytes)
+            inspection: inspect(bytes, profile === 'threads', ffi.bindings)
         },
         'Bundle mismatch'
     )
-    const { stdout, reason, code } = await execute(bytes, limits)
+    const { stdout, reason, code } = await execute(bytes, limits, profile === 'threads', ffi.code)
     write(join(out, 'stdout'), stdout)
     write(
         join(out, 'run.json'),

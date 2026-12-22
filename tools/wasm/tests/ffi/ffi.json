@@ -1,0 +1,4 @@
+[
+    { "name": "app::swap", "params": ["i64", "i64"], "results": ["i64", "i64"] },
+    { "name": "app::apply", "params": ["i64", "i64"], "results": ["i64"] }
+]

@@ -3,21 +3,28 @@ import { build, run } from './driver.mjs'
 
 try {
     const command = process.argv[2]
-    if (process.argv.length !== 3 || !['build', 'run'].includes(command))
-        throw Error('Usage: rattle-wasm build | run')
+    const profile = process.argv[3]?.slice(2) ?? 'node'
+    if (
+        process.argv.length > 4 ||
+        (process.argv[3] && !['--threads', '--wasi', '--ffi'].includes(process.argv[3])) ||
+        !['build', 'run'].includes(command)
+    )
+        throw Error('Usage: rattle-wasm build [--threads | --wasi | --ffi] | run [--threads | --ffi]')
     const out = '.rattle-wasm'
     if (!existsSync(out)) mkdirSync(out)
     if (!lstatSync(out).isDirectory()) throw Error('Expected a local output directory')
     for (const file of [
         'run.json',
         'stdout',
-        ...(command === 'build' ? ['build.json', 'program.wasm', 'program.rtm', 'host.mjs'] : [])
+        ...(command === 'build'
+            ? ['index.html', 'program.wasi.wasm', 'build.json', 'program.wasm', 'program.rtm', 'host.mjs']
+            : [])
     ])
         rmSync(out + '/' + file, { force: true })
     const source = readFileSync('main.rt')
-    if (command === 'build') console.log(JSON.stringify(build(source, out)))
+    if (command === 'build') console.log(JSON.stringify(build(source, out, profile)))
     else {
-        const result = await run(source, out)
+        const result = await run(source, out, profile)
         process.stdout.write(result.stdout)
         console.error(result.reason)
         process.exitCode = result.code
