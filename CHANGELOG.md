@@ -2,7 +2,9 @@
 
 ## Unreleased
 
-- Checked [Counter imports, field stores and formatter entry](tools/wasm/proofs/output/src/CounterExecution.antt) and rejected five engine-valid changes
+- Checked [worker exhaustion](tools/wasm/tests/threads.test.mjs) when a child finishes during a scan
+- Derived [one installed f64 call](tools/wasm/proofs/output/src/Echo.antt) from the guest entry to a zero return under the echo contract
+- Checked [Counter imports, field stores, formatter entry and data](tools/wasm/proofs/output/src/CounterExecution.antt) and rejected six engine-valid changes
 - Checked [worker reuse and f64 calls](tools/wasm/tests/host-step.antt) in AnTT
 - Required [host calls](tools/wasm/proofs/output/src/Host.antt) to match the active instruction and preserve the caller’s continuation in the WASM proof models
 - Checked the [Counter method](tools/wasm/proofs/output/src/Counter.antt) against the compiled MIR and compared the ordered guest output with the requests in `main.rt`

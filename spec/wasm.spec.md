@@ -65,7 +65,11 @@ Both certificates require [MirDecoder](../tools/wasm/proofs/output/src/MirDecode
 
 [Memory](../tools/wasm/proofs/output/src/MemorySimulation.antt), [workers](../tools/wasm/proofs/output/src/ConcurrencySimulation.antt) and [FFI](../tools/wasm/proofs/output/src/FfiSimulation.antt) compare the decoded return words with the MIR result. Each worker reads the current shared memory before its next Core step
 
-The [host call model](../tools/wasm/proofs/output/src/Host.antt) reads the call index, checks the declaration and argument widths, and preserves the caller’s stack, locals, labels and continuation. The [section reader](../tools/wasm/proofs/output/src/Sections.antt) resolves function imports by index and reads i32, i64, f32 and f64 signatures. Counter checks all five imports in order. The [FFI example](../tools/wasm/tests/host-step.antt) binds the call to the guest import table and checks the f64 argument and result as 64-bit words. Callback slots, effects and permissions still need to match each installed host
+The [host call model](../tools/wasm/proofs/output/src/Host.antt) reads the call index, checks the declaration and argument widths, and preserves the caller’s stack, locals, labels and continuation. The [section reader](../tools/wasm/proofs/output/src/Sections.antt) resolves function imports by index and reads i32, i64, f32 and f64 signatures. Counter checks all five imports in order. The [import-only fixture](../tools/wasm/tests/host-step.antt) checks f64 argument and result widths
+
+The [installed echo test](../tools/wasm/tests/echo.test.mjs) builds a guest that passes 1.0 to `app::echo`. [AnTT](../tools/wasm/proofs/output/src/Echo.antt) decodes the module, checks the empty callback table and allocator body, initializes the globals and 130 memory pages and derives a Core path from `_start` to the import and back to a zero return. The manifest and JavaScript binding must match the fixture byte for byte. The host contract requires the same result bits, unchanged memory and no events
+
+The proof assumes the JavaScript host follows that contract. It establishes one execution of this module. The general correspondence with source and MIR, nested callbacks and permissions for other hosts remain open. The installed CLI keeps rejecting this example as a translation certificate
 
 | Modeled operation | What determines the successor |
 |---|---|
@@ -76,7 +80,9 @@ The [host call model](../tools/wasm/proofs/output/src/Host.antt) reads the call 
 
 The [pool model](../tools/wasm/proofs/output/src/ConcurrencySimulation.antt) scans child slots in ascending order. In a stable pool a spawn reuses the first idle child before allocating another. The child keeps its globals, reads current shared memory and receives the argument reconstructed from two 32-bit words. Reuse preserves pool size
 
-The [transition tests](../tools/wasm/tests/host-step.test.mjs) cover a full pool with one idle child, all children busy and a child finishing after its slot was probed. That scan continues at the next slot. A new scan can claim the idle child. Connecting these individual steps to concurrent scans, blocking waits, notification delivery, joins and fair scheduling remains open
+The [host](../tools/wasm/host.mjs) probes each slot once. If a child finishes just after its probe, the caller continues at the next slot. After 16 misses, a reservation that returns 16 stops the run with `worker-limit` even if an earlier slot has become idle. The [Node tests](../tools/wasm/tests/threads.test.mjs) reproduce this schedule, successful reuse and exhaustion with all children busy
+
+[AnTT](../tools/wasm/proofs/output/src/ConcurrencySimulation.antt) derives exhaustion from the caller’s probe history and the previous allocation count. Child completions use current shared memory and project to worker steps. An uncontested idle first slot rules out a complete scan of misses. Competing claims, blocking waits, notification delivery, joins and fair scheduling remain open
 
 To certify these profiles and [WASI Preview 1](../tools/wasm/proofs/output/src/WasiSimulation.antt), supply the step, completion and progress proofs for the emitted instructions and host effects. The worker theorem also requires a scheduling argument. These obligations remain open
 
@@ -243,6 +249,8 @@ The [Counter check](../tools/wasm/proofs/output/src/Counter.antt) reads the meth
 The [test](../tools/wasm/tests/address.test.mjs) compares stdout with the three lines derived from the requests. A separate [AnTT consumer](../tools/wasm/proofs/output/src/CounterExecution.antt) reads the module prefix through function 21. It resolves the exported entry, checks the calls to `main`, `add` and `Arguments::begin`, and proves both field stores and the formatter’s first global read at the selected instruction boundaries
 
 Redirecting the method call, changing either field offset, reading the heap cursor in the formatter or swapping the two `sys` names breaks the check with the original MIR and stdout. These local steps assume execution reaches each site with the stated operands
+
+A separate check reads all seven active data segments, checks that they fit in memory without overlapping and matches the first payload against the labels used to derive the expected lines. Changing `request=` to `Request=` leaves the code prefix intact and changes all three lines. AnTT rejects the original claim. The test supplies the prefix and data section separately, leaving the intervening code outside the proof
 
 Proving reachability from the initialized store, the linked formatter and all target executions remains open. Keep `prove` and `verify` closed for Counter
 

@@ -25,7 +25,7 @@ Change `self.last = q;` to `self.last = q + 1;` and repeat both commands
 
 The interpreter, native executable and Node.js all exit successfully with the wrong first write, the [independent trace](tests/counter/expected.txt) expects `last=1` where each runner reports `last=2`
 
-The [Counter test](tests/address.test.mjs) checks `add` against its MIR and compares the three requests with the bytes printed by Node.js. AnTT checks [both field stores and the formatter’s first read](proofs/output/src/CounterExecution.antt) and rejects swapped imports. `rattle-wasm prove` still rejects Counter because the proof does not yet cover every path from startup to output
+The [Counter test](tests/address.test.mjs) checks `add` against its MIR and compares the three requests with the bytes printed by Node.js. AnTT checks [both field stores and the formatter’s first read](proofs/output/src/CounterExecution.antt) and rejects swapped imports or a changed format string. `rattle-wasm prove` still rejects Counter because the proof does not yet cover every path from startup to output
 
 ## Check address conversions
 
@@ -140,6 +140,8 @@ Use trusted programs even with a read-only mount
 The adapter rejects live floating point remainder calls and uses the first 12 bytes of the generator's reserved page for the write request
 
 ## Call a host function
+
+The [echo example](tests/echo/) passes 1.0 to JavaScript and returns zero. The [archive test](tests/echo.test.mjs) checks this execution in AnTT under an identity contract. General FFI translation remains open
 
 Copy the three files from [the FFI example](tests/ffi/) to an empty directory
 
