@@ -11,6 +11,8 @@ from RattleWasm.Numeric use i32, i64, f64
 from RattleWasm.Typing use
     Context, Expression, Signature, next, get, set, const, float64, trap, br, end,
     call as typed-call, block as nested
+from RattleWasmOutput.MirDecoder use Unit, decode-unit, lookup-id, little
+from RattleWasmOutput.Trace use main-id
 from RattleWasmOutput.Source use ascii
 from RattleWasmOutput.Entry use signature, name
 from RattleWasmOutput.Sections use echo-module, host-imports
@@ -190,9 +192,38 @@ execute file none bound bad = absurd bad
 execute file (some m) bound (placed, entry, start, caller, target) =
     (placed, entry, start, before m initial caller target, exchange file m initial bound, after m initial)
 
-abbrev pub Checked : Words → Words → Words → Type 0
-Checked file abi host = (abi ≡ manifest) × (host ≡ binding) × Execution file (echo-module file)
+abbrev source : Words
+source = ascii "unsafe extern \"C\" {" ++ [ 10 ] ++
+    ascii "    safe fn echo(value: f64) -> f64;" ++ [ 10, 125, 10, 10 ] ++
+    ascii "fn main() {" ++ [ 10 ] ++ ascii "    echo(1.0);" ++ [ 10, 125, 10 ]
 
-pub check : (file abi host : Words) → abi ≡ manifest → host ≡ binding →
-    host-imports file ≡ some imports → Input (echo-module file) → Checked file abi host
-check file abi host a b bound slots = (a, b, execute file (echo-module file) bound slots)
+abbrev echo-id : ℕ
+echo-id = 7314518383618090901
+
+-- Pin both application records. The call operand names the adapter and the
+-- literal carries the same bits as the guest's f64 argument.
+abbrev adapter-body : Words
+adapter-body = [ 0, 0, 2, 2, 0, 0, 0, 7, 1, 7, 1, 2, 2, 0, 0, 0, 7, 1, 0, 3, 22, 0, 0, 0 ] ++
+    [ 4, 1, 0, 230, 238, 106, 249, 130, 43, 68, 11, 0, 2, 2, 0, 0, 0, 0, 0, 13, 0, 1 ]
+
+abbrev main-body : Words
+main-body = [ 0, 0, 0, 6, 0, 11, 13, 0, 0, 0, 6, 0, 7, 1, 5, 5, 2, 6, 2, 0 ] ++
+    [ 4, 5, 5, 0, 4, 51, 0, 0, 0, 10, 2, 28, 0, 0, 0, 4, 1, 0 ] ++ little 8 echo-id ++
+    [ 0, 2, 11, 0, 0, 0, 1, 7, 1 ] ++ little 8 bits ++
+    [ 0, 0, 0, 1, 6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 13, 0, 0 ]
+
+abbrev Application : Option Unit → Type 0
+Application none = ⊥
+Application (some u) =
+    (lookup-id echo-id u.functions ≡ some (record { id = echo-id; name = ascii "app::echo"; body = adapter-body })) ×
+    (lookup-id main-id u.functions ≡ some (record { id = main-id; name = ascii "app::main"; body = main-body }))
+
+abbrev pub Checked : Words → Words → Words → Words → Words → Type 0
+Checked file abi host src mir = (src ≡ source) × Application (decode-unit mir) ×
+    (abi ≡ manifest) × (host ≡ binding) × Execution file (echo-module file)
+
+pub check : (file abi host src mir : Words) → src ≡ source → Application (decode-unit mir) →
+    abi ≡ manifest → host ≡ binding → host-imports file ≡ some imports →
+    Input (echo-module file) → Checked file abi host src mir
+check file abi host src mir exact app a b bound slots =
+    (exact, app, a, b, execute file (echo-module file) bound slots)
