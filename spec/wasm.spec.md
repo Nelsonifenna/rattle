@@ -71,7 +71,9 @@ After any prefix, [prove](../tools/wasm/proofs/output/src/Must.antt) that the st
 
 For credit, read the declarations, query, guards and returns. Evaluate the guards from left to right. When the balance exceeds the limit, return it before subtracting. When the amount exceeds the remaining room, return the balance before adding. For all unsigned 64-bit inputs, relate the parsed rule to the same query and balance in the MIR and WASM models
 
-Check the exported theorem in a separate AnTT module. Require the exact three byte strings as indices of the evidence type. Replacing the result with an axiom or leaving only valid intermediate lemmas must fail. Change the source whitespace, MIR checksum, WASM name data and expected return separately and reject the previous evidence
+For a finite sequence of deposits with fixed limits, [carry the balance map](../tools/wasm/proofs/output/src/History.antt) across calls. Require progress from the decoded instructions, a matching MIR execution and an unchanged balance for every other account at each step. Preserve the unsigned range across all commits. Check the four returns `60, 60, 100, 0` and both final balances from the example
+
+Check the exported theorem in a separate AnTT module. Index the evidence type by the three byte strings and the ordered host assumptions. For credit, also require the import and export names, parameter types and result types. Drop the commit obligation from the installed contract and require a fresh proof to fail even without a saved certificate. Replacing the result with an axiom or leaving only valid intermediate lemmas must fail. Change the source whitespace, MIR checksum, WASM name data and expected return separately and reject the previous evidence
 
 Read the callback table and the mutable i32 stack and heap cursors from the module. Check the initial values and carry the globals into the Core projection. Reject a different table size, a shifted stack address and a negative initializer
 

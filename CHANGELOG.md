@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Bound the WASM proofs to the host assumptions and checked [repeated deposits](tools/wasm/proofs/output/src/History.antt) across accounts
 - Checked every Core path through a [WASM address guard](tools/wasm/proofs/output/src/Address.antt) and compared instruction offsets and opcodes with WABT
 
 - Proved that [every Core execution](tools/wasm/proofs/output/src/Must.antt) of a checked `u8` entry returns the MIR result and preserves the store

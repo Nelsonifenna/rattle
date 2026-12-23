@@ -20,3 +20,4 @@ pub mod Output
 pub mod Predict
 pub mod Must
 pub mod MemoryStep
+pub mod History

@@ -93,7 +93,22 @@ test('Reject a different MIR balance even when the module is unchanged', () => {
         const module = read(join(bundle, 'program.wasm'))
         const term = depositTerm(module, mir, bytes)
         const otherSource = Buffer.concat([bytes, Buffer.from('\n')])
-        assert.throws(() => verifyApplication(term, otherSource, mir, module), /TypeMismatch.*checked/)
+        const { credit } = JSON.parse(read(new URL('../proofs/contracts.json', import.meta.url)))
+        const abi = JSON.parse(read(join(project, 'ffi.json')))
+        const altered = structuredClone(abi)
+        altered.imports[0].results = ['i32']
+        const weaker = credit.assumptions.slice(0, -1)
+        for (const [input, terms, declarations] of [
+            [otherSource, credit.assumptions, abi],
+            [bytes, weaker, abi],
+            [bytes, credit.assumptions, altered],
+            [bytes, credit.assumptions, { imports: abi.exports, exports: abi.imports }]
+        ]) {
+            assert.throws(
+                () => verifyApplication(term, input, mir, module, undefined, terms, declarations),
+                /TypeMismatch.*checked/
+            )
+        }
         const stops = (account, balance) => `
 from RattleWasmOutput.Progress use begin, here, Stops, step
 ${term}
@@ -139,4 +154,40 @@ stops = ((translation.7 (λ _. 100) (λ _. 60) 7 50 omega omega omega omega).0 _
     } finally {
         rmSync(project, { recursive: true, force: true })
     }
+})
+
+test('Carry a committed balance through a refusal and a deposit to another account', (t) => {
+    const project = mkdtempSync(join(tmpdir(), 'history test '))
+    t.after(() => rmSync(project, { recursive: true, force: true }))
+    copyFileSync(new URL('../examples/credit/ffi.json', import.meta.url), join(project, 'ffi.json'))
+    const source = read(new URL('../examples/credit/main.rt', import.meta.url))
+    const bundle = join(project, '.rattle-wasm')
+    mkdirSync(bundle)
+    build(source, bundle, 'library')
+    const term = depositTerm(read(join(bundle, 'program.wasm')), read(join(bundle, 'program.rtm')), source)
+    const trace = (results) => `
+from RattleWasmOutput.History use History, after, request, empty
+from std.Path use ◌≡◌
+from RattleWasmOutput.Deposit use Bound
+from native.Bool use eqb
+from std.Bool use Bool, cond, true, false
+${term}
+abbrev cap : ℕ → ℕ
+cap a = cond (eqb a 7) 100 0
+bounded : (b : Bool) → Bound (cond b 100 0)
+bounded true = omega
+bounded false = omega
+abbrev requests : List (ℕ × ℕ)
+requests = [ (7, 60), (7, 50), (7, 40), (8, 1) ]
+pub deposits : History cap module-bytes (λ _. 0) requests [ ${results} ] (after cap (λ _. 0) requests)
+unfolding policy dec_lt dec_le
+deposits = history-proof cap (λ a _. bounded (eqb a 7)) (λ _. 0) (λ a h. omega) requests
+    (request omega omega (request omega omega (request omega omega (request omega omega empty))))
+pub balances : (after cap (λ _. 0) requests 7 ≡ 100) × (after cap (λ _. 0) requests 8 ≡ 0)
+unfolding policy dec_lt dec_le
+balances = (refl, refl)
+`
+    verifyTerm(trace('60, 60, 100, 0'))
+    assert.throws(() => verifyTerm(trace('60, 60, 40, 0')), /TypeMismatch.*deposits/)
+    assert.throws(() => verifyTerm(trace('60, 60, 100, 100')), /TypeMismatch.*deposits/)
 })

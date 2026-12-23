@@ -39,6 +39,20 @@ cp tools/wasm/tests/counter/main.rt "$work/external project/"
     "$cli" build --library
     "$cli" prove
     "$cli" verify
+    # A weaker contract must fail even when there is no old certificate to compare.
+    altered="$work/changed contract"
+    cp -R "$work/prefix/wasm" "$altered"
+    terms="$altered/support/tools/wasm/proofs/contracts.json"
+    jq 'del(.credit.assumptions[-1])' "$terms" > "$terms.new"
+    mv "$terms.new" "$terms"
+    if "$altered/bin/rattle-wasm" prove 2> rejection; then
+        echo 'Accepted credit without a host commit' >&2
+        exit 1
+    else
+        test "$?" -eq 2
+    fi
+    grep -q 'TypeMismatch.*checked' rejection
+    test ! -e .rattle-wasm/certificate.json
 )
 bash tools/wasm/tests/hosts.sh "$work/prefix/wasm/bin/rattle-wasm"
 export RATTLE_WASM_STAGE="$work/prefix/wasm/stage"

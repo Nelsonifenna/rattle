@@ -215,7 +215,8 @@ test('Require the final theorem for the exact source, MIR, module and result', (
         [otherSource, mir, wasm, 42],
         [source, otherMir, wasm, 42],
         [source, mir, otherModule, 42],
-        [source, mir, wasm, 43]
+        [source, mir, wasm, 43],
+        [source, mir, wasm, 42, []]
     ]) {
         assert.throws(() => verifyApplication(term, ...files), /TypeMismatch.*checked/)
     }

@@ -89,12 +89,15 @@ export async function certify(project, verify) {
                 term,
                 source,
                 read(join(bundle, 'program.rtm')),
-                read(join(bundle, 'program.wasm'))
+                read(join(bundle, 'program.wasm')),
+                undefined,
+                contract.assumptions,
+                JSON.parse(read(join(scratch, 'ffi.json')))
             )
             evidence = { calls: checkCalls(replay.bytes), listing: sha(listing), obligation }
         } else {
             writeFileSync(join(scratch, 'main.rt'), source)
-            evidence = await checkEntry(scratch)
+            evidence = await checkEntry(scratch, contract.assumptions)
         }
         const result = {
             ...evidence,

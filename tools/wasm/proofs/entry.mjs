@@ -120,7 +120,7 @@ from RattleWasm.Binary use positive${n < 64 ? '' : ', more'}
 from RattleWasmOutput.Entry use Checked, ${b ? 'added, sum-rhs, addition' : 'checked, literal-rhs'}
 from RattleWasmOutput.Sections use Entry as DecodedEntry, Projection
 from RattleWasmOutput.Packed use EntryRecords
-from RattleWasmOutput.Source use Entry as SourceEntry, Translation, EntryEvidence, checked-entry
+from RattleWasmOutput.Source use Entry as SourceEntry, Translation, EntryEvidence, checked-entry, entry-terms
 from RattleWasmOutput.Trace use Agreement, agree
 from RattleWasmOutput.Must use Coverage
 from native.Decide use dec_lt, dec_le
@@ -169,14 +169,36 @@ pub translation : Translation source-bytes mir-bytes module-bytes
     (${rhs}) ${n} ${budget} ${imm} runtime names
 translation = (parsed, packed, linked)
 
-pub certificate : EntryEvidence source-bytes mir-bytes module-bytes ${n}
+pub certificate : EntryEvidence entry-terms source-bytes mir-bytes module-bytes ${n}
 certificate = checked-entry (${rhs}) ${budget} ${imm} runtime names translation
 `
 }
 
+function strings(values) {
+    assert.ok(Array.isArray(values), 'Expected a list of host terms')
+    const encoded = values.map((value) => {
+        assert.ok(typeof value === 'string' && value.length > 0, 'Expected a host term')
+        return list(Buffer.from(value))
+    })
+    return encoded.length ? '[ ' + encoded.join(', ') + ' ]' : '[]'
+}
+
+function signatures(declarations) {
+    assert.ok(Array.isArray(declarations), 'Expected host declarations')
+    const encoded = declarations.map(({ name, params, results }) => {
+        assert.ok(typeof name === 'string' && name.length > 0, 'Expected a host name')
+        return '(' + list(Buffer.from(name)) + ', ' + strings(params) + ', ' + strings(results) + ')'
+    })
+    return encoded.length ? '[ ' + encoded.join(', ') + ' ]' : '[]'
+}
+
+function entryTerms() {
+    return JSON.parse(read(join(root, 'contracts.json')))['u8-entry'].assumptions
+}
+
 // Ask a separate module to check the exported theorem against the files
 // supplied by the verifier. A partial set of valid lemmas cannot satisfy it.
-export function verifyApplication(term, source, mir, wasm, result) {
+export function verifyApplication(term, source, mir, wasm, result, terms = entryTerms(), abi) {
     const entry = result !== undefined
     if (entry) assert.ok(Number.isInteger(result) && result >= 0 && result <= 255)
     const type = entry ? 'EntryEvidence' : 'CreditEvidence'
@@ -186,6 +208,7 @@ from RattleWasmOutput.Source use ${type}
 from std.List use [], ◌∷◌, ◌++◌
 
 pub checked : ${type}
+    ${strings(terms)}${entry ? '' : ' ' + signatures(abi.imports) + ' ' + signatures(abi.exports)}
     ${list(source)}
     ${records(mir)}
     ${list(wasm)}${entry ? ' ' + result : ''}
@@ -220,7 +243,7 @@ export function verifyTerm(text, claim) {
     }
 }
 
-export async function checkEntry(project) {
+export async function checkEntry(project, terms = entryTerms()) {
     const bundle = join(project, '.rattle-wasm')
     const source = read(join(project, 'main.rt'))
     const bytes = read(join(bundle, 'program.wasm'))
@@ -263,7 +286,14 @@ export async function checkEntry(project) {
         assert.equal(sha(replay.bytes), report.module, 'Module differs from fresh translation')
         assert.deepEqual(replay.interpret(), { stdout: Buffer.alloc(0), outcome: 'returned ' + n })
         const text = obligation(values, bytes, read(join(dir, 'app.rtm')), source)
-        const obligationHash = verifyApplication(text, source, read(join(bundle, 'program.rtm')), bytes, n)
+        const obligationHash = verifyApplication(
+            text,
+            source,
+            read(join(bundle, 'program.rtm')),
+            bytes,
+            n,
+            terms
+        )
         const result = await run(source, bundle)
         assert.deepEqual(result, { stdout: Buffer.alloc(0), reason: 'return', code: n })
         return {

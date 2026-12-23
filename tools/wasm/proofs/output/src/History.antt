@@ -1,0 +1,85 @@
+-- The host commits once between calls. Every later request reads that map.
+from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌
+from native.Decide use dec_lt
+from native.Bool use eqb
+from std.Bool use Bool, cond, true, false
+from std.List use List, [], ◌∷◌
+from std.Path use ◌≡◌
+from std.Logic use ◌≢◌
+from wasm.Credit use policy
+from wasm.Deposit use theorem
+from RattleMachine.Machine use MayEnd, returned
+from RattleWasmOutput.Deposit use Bound, commit, account, settle, program, invoke, word
+from RattleWasmOutput.Progress use Loaded, loaded
+from RattleWasmOutput.Sections use Instructions
+
+abbrev Map : Type 0
+Map = ℕ → ℕ
+
+abbrev Requests : Type 0
+Requests = List (ℕ × ℕ)
+
+abbrev pub Valid : Map → Type 0
+Valid balances = (a : ℕ) → Bound a → Bound (balances a)
+
+choose : (test : Bool) (x y : ℕ) → Bound x → Bound y → Bound (cond test x y)
+choose true x y hx hy = hx
+choose false x y hx hy = hy
+
+fits : (b x l : ℕ) → Bound b → Bound l → (over : Dec (l < b + x)) → Bound (policy b x l over)
+unfolding policy
+fits b x l hb hl (yes _) = hb
+fits b x l hb hl (no room) = omega
+
+pub data Allowed : Requests → Type 0 where
+    empty : Allowed []
+    request : {a x : ℕ} {rest : Requests} → Bound a → Bound x → Allowed rest → Allowed ((a, x) ∷ rest)
+
+mod _ (limit : Map) where
+  abbrev value : Map → ℕ → ℕ → ℕ
+  value balances a x = policy (balances a) x (limit a) (dec_lt (limit a) (balances a + x))
+
+  abbrev pub answers : Map → Requests → List ℕ
+  answers balances [] = []
+  answers balances ((a, x) ∷ rest) =
+      let v = value balances a x in v ∷ answers (commit balances a v) rest
+
+  abbrev pub after : Map → Requests → Map
+  after balances [] = balances
+  after balances ((a, x) ∷ rest) = after (commit balances a (value balances a x)) rest
+
+  mod _ (file : List ℕ) where
+    pub data History : Map → Requests → List ℕ → Map → Type 0 where
+        complete : {balances : Map} → Valid balances → History balances [] [] balances
+        transfer : {balances final : Map} {a x v : ℕ} {rest : Requests} {vs : List ℕ}
+            → Loaded limit file a (balances a) x v
+            → MayEnd (program limit) (invoke a (balances a) x) (returned (word v)) []
+            → commit balances a v a ≡ v
+            → ((id : ℕ) → id ≢ a → commit balances a v id ≡ balances id)
+            → History (commit balances a v) rest vs final
+            → History balances ((a, x) ∷ rest) (v ∷ vs) final
+
+    pub batch : Instructions file → Valid limit → (balances : Map) → Valid balances
+        → (requests : Requests) → Allowed requests
+        → History balances requests (answers balances requests) (after balances requests)
+    batch code bounds balances valid [] empty = complete valid
+    batch code bounds balances valid ((a, x) ∷ rest) (request ha hx tail) =
+        let hl = bounds a ha in
+        let hb = valid a ha in
+        let v = value balances a x in
+        let hv = fits (balances a) x (limit a) hb hl (dec_lt (limit a) (balances a + x)) in
+        let run = theorem limit a (balances a) x hl in
+        let result = settle limit balances a x ha hb hx hl [ a ] v run in
+        let next : Valid (commit balances a v) =
+            λ id h. choose (eqb id a) v (balances id) hv (valid id h) in
+        transfer (loaded limit file code a (balances a) x hl) result.1
+            (account balances a v).0 result.3
+            (batch code bounds (commit balances a v) next rest tail)
+
+abbrev pub Repeated : List ℕ → Type 0
+Repeated file = (limit : Map) → Valid limit → (balances : Map) → Valid balances
+    → (requests : Requests) → Allowed requests
+    → History limit file balances requests (answers limit balances requests) (after limit balances requests)
+
+pub repeated : (file : List ℕ) → Instructions file → Repeated file
+repeated file code limit = batch limit file code

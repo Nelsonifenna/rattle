@@ -15,6 +15,7 @@ from RattleWasmOutput.Entry use literal-rhs, sum-rhs
 from RattleWasmOutput.Packed use EntryRecords, CreditRecords
 from RattleWasmOutput.Trace use Agreement
 from RattleWasmOutput.Deposit use Bound, Agrees, Settlement, program, invoke, word as u64-value, settle
+from RattleWasmOutput.History use Repeated
 from RattleWasmOutput.Progress use Loaded, loaded
 from RattleMachine.Machine use MayHaveTrace, MayEnd, halted, returned
 from RattleWasmOutput.Sections use Credit as DecodedCredit, Instructions
@@ -242,14 +243,44 @@ Deposit source mir wasm runtime names =
     Credit source × CreditRecords mir × Checked wasm runtime names × DecodedCredit wasm
     × Agrees × Settlement × Correspondence source × Progress source wasm
 
+-- The consumer supplies the published assumptions as UTF-8 bytes.
+-- The two contracts use ASCII. Keep the import and export lists separate.
+abbrev ascii : String → Bytes
+ascii empty = []
+ascii (cons c rest) = code c ∷ ascii rest
+
+abbrev libraries : Bytes
+libraries = ascii "The compiler assigns the expected symbol IDs and the linked libraries preserve their meanings."
+
+abbrev pub entry-terms : List Bytes
+entry-terms = [ libraries,
+    ascii "The engine implements the integer Core rules for the two reachable functions.",
+    ascii "The engine runs _start with enough stack and time to return." ]
+
+abbrev pub credit-terms : List Bytes
+credit-terms = [ libraries,
+    ascii "The host passes the account, balance and amount as unsigned 64-bit values.",
+    ascii "app::limit returns a fixed unsigned 64-bit limit for the account without trapping, re-entering the guest or changing memory.",
+    ascii "The host commits the returned balance exactly once." ]
+
+abbrev Signatures : Type 0
+Signatures = List (Bytes × List Bytes × List Bytes)
+
+abbrev pub queries : Signatures
+queries = [ (ascii "app::limit", [ ascii "i64" ], [ ascii "i64" ]) ]
+
+abbrev pub operations : Signatures
+operations = [ (ascii "credit", [ ascii "i64", ascii "i64", ascii "i64" ], [ ascii "i64" ]) ]
+
 -- Keep file indices on the evidence itself. The parsed operands can
 -- agree even when the source bytes differ by a single space.
-pub data EntryEvidence : Bytes → Bytes → Bytes → ℕ → Type 0 where
+pub data EntryEvidence : List Bytes → Bytes → Bytes → Bytes → ℕ → Type 0 where
     checked-entry : {source mir wasm : Bytes} {n : ℕ}
         → (rhs : Rvalue) (budget : ℕ) (imm : Bytes) (runtime : List Bytes) (names : Bytes)
         → Translation source mir wasm rhs n budget imm runtime names
-        → EntryEvidence source mir wasm n
+        → EntryEvidence entry-terms source mir wasm n
 
-pub data CreditEvidence : Bytes → Bytes → Bytes → Type 0 where
+pub data CreditEvidence : List Bytes → Signatures → Signatures → Bytes → Bytes → Bytes → Type 0 where
     checked-credit : {source mir wasm : Bytes} → (runtime : List Bytes) (names : Bytes)
-        → Deposit source mir wasm runtime names → CreditEvidence source mir wasm
+        → Deposit source mir wasm runtime names → Repeated wasm
+        → CreditEvidence credit-terms queries operations source mir wasm

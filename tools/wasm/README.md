@@ -65,9 +65,9 @@ Rattle checks whether the deposit fits and returns the new balance or the previo
 
 The certificate records the module, MIR, compiler, generator, library inputs, proof sources, AnTT checker and [host assumptions](proofs/contracts.json)
 
-`verify` rebuilds the program and checks a fresh obligation without reading proof code from the certificate. A separate AnTT module checks the final theorem against the exact source, MIR and WASM files. Even an extra space in the source requires fresh evidence. A build removes the previous certificate
+`verify` rebuilds the program and checks a fresh obligation without reading proof code from the certificate. A separate AnTT module checks the final theorem against the exact source, MIR and WASM files and the ordered host assumptions. For credit it also checks the names and signatures in `ffi.json`. Removing the requirement to commit the balance invalidates the proof even if the module stays the same. Even an extra space in the source requires fresh evidence. A build removes the previous certificate
 
-The [credit theorem](proofs/src/Deposit.antt) covers one limit query and the returned balance for every unsigned input in its instruction model. The host still has to store that balance. The general translation verdict stays `unchecked`
+The [credit theorem](proofs/src/Deposit.antt) covers one limit query and the returned balance for every unsigned input in its instruction model. The [history proof](proofs/output/src/History.antt) carries each result into the next call for any finite list of deposits. It assumes the host commits each returned balance once and keeps the limits fixed. The general translation verdict stays `unchecked`
 
 The [source check](proofs/output/src/Source.antt) reads the operands in `main.rt`. If a balance of 60 and a deposit of 50 meet a limit of 100, the result stays 60. The [progress proof](proofs/output/src/Progress.antt) shows that the instruction model reaches this return after exactly one query for the requested account, assuming the host answers synchronously
 
