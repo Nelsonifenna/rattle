@@ -206,11 +206,15 @@ The [layout check](proofs/output/src/Layout.antt) matches the full byte string a
 
 [AnTT](proofs/output/src/Packed.antt) reads the function and declaration tables in `program.rtm` and finds `app::main` by ID. For credit it checks both the deposit rule and the limit wrapper. Changing 20 to 21 in MIR breaks the entry proof even if the WASM module still returns 42
 
-The [section reader](proofs/output/src/Sections.antt) checks the callback table and the initial stack and heap addresses. It follows `_start` from its export to its signature and body and builds the Core projection
+The [section reader](proofs/output/src/Sections.antt) checks the callback table and the initial stack and heap addresses, follows `_start` from its export to its signature and body, and builds the Core projection
 
-For `credit`, AnTT reads the local declarations and instructions of both functions from the module. The [progress proof](proofs/output/src/Progress.antt) starts with these frames. Redirecting the limit call to `rattle_map` breaks the proof even though the engine accepts both signatures
+[EntrySimulation](proofs/output/src/EntrySimulation.antt) and [CreditSimulation](proofs/output/src/CreditSimulation.antt) concretely discharge the [Simulation](proofs/output/src/Simulation.antt) obligations (`Match`, `Rules.advance`, `Rules.finish`, `Rules.active`, instruction lifting, prefix and ending refinement, non-divergence, and foreign-visible memory) and bind them into `EntryEvidence` and `CreditEvidence` in [Source](proofs/output/src/Source.antt)
 
-The proof relies on the compiler front end, symbol IDs, library linking and the engine’s validation of the whole module. It leaves the helper bodies and debug names opaque
+Additional AnTT modules formalize general binary MIR decoding with unique-ID checks ([MirDecoder](proofs/output/src/MirDecoder.antt)), compositional structured source-to-MIR lowering ([StructuredSource](proofs/output/src/StructuredSource.antt)), linear memory backing and traps ([MemorySimulation](proofs/output/src/MemorySimulation.antt)), sequentially consistent atomics and weak-fairness worker progress ([ConcurrencySimulation](proofs/output/src/ConcurrencySimulation.antt)), WASI Preview 1 write guards and short writes ([WasiSimulation](proofs/output/src/WasiSimulation.antt)), and bidirectional FFI binding and callback table validation ([FfiSimulation](proofs/output/src/FfiSimulation.antt))
+
+For `credit`, AnTT reads the local declarations and instructions of both functions from the module and starts the [progress proof](proofs/output/src/Progress.antt) from those frames, so redirecting the limit call to `rattle_map` breaks the proof even though the engine accepts both signatures
+
+The proof still relies on the compiler front end, symbol IDs, library linking, arbitrary-program lowering outside the certified scopes, and the engine’s validation of the whole module, leaving helper bodies and debug names opaque
 
 Publication stays blocked under the [five release requirements](../../spec/wasm.spec.md#required-for-alpha3)
 

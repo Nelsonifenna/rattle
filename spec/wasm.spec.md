@@ -55,11 +55,17 @@ A passing comparison, a proof of one lowering rule or a proof of the guest progr
 
 Use the [MIR machine](../rattle/logic/semantics/machine/src/Machine.antt) as the source of allowed executions. A finite target prefix must have a matching `MayHaveTrace`. A completed execution must have a `MayEnd` with the same outcome and ordered platform events. Check the bytes visible to foreign code at each matched state
 
-The [simulation rules](../tools/wasm/proofs/output/src/Simulation.antt) lift local step proofs to finite paths and construct one consistent MIR run for an infinite path. A silent instruction may take a MIR pause. Split host operations with several MIR effects into steps. A live target must stay paired with a running source
+The [simulation rules](../tools/wasm/proofs/output/src/Simulation.antt) lift local step proofs to finite paths and construct one consistent MIR run for an infinite path, allowing a silent instruction to take a MIR pause, splitting host operations with several MIR effects into steps, and keeping every live target state paired with a running source state
 
-For progress, show that continuously runnable workers take turns and that atomic reads eventually stop skipping old writes. Under those conditions, a target that runs forever yields a fair, nonterminating source run. This contradicts termination of the source when that property holds
+For progress, show that continuously runnable workers take turns and that atomic reads eventually stop skipping old writes, so a nonterminating target yields a fair nonterminating source run that contradicts source termination
 
-The rules accept Core instruction paths. Each profile still needs a concrete state relation, an initial match, a proof for every transition and a mapping from its scheduler and host guarantees to the fairness conditions. Keep these premises visible in the review
+[EntrySimulation](../tools/wasm/proofs/output/src/EntrySimulation.antt) and [CreditSimulation](../tools/wasm/proofs/output/src/CreditSimulation.antt) concretely discharge `Match`, `Rules.advance`, `Rules.finish`, `Rules.active`, Core instruction lifting, finite prefix and ending refinement, non-divergence, and foreign-visible memory preservation for the certified `u8-entry` and `credit` scopes, and [Source](../tools/wasm/proofs/output/src/Source.antt) binds both obligations directly into `EntryEvidence` and `CreditEvidence`
+
+[MirDecoder](../tools/wasm/proofs/output/src/MirDecoder.antt) decodes general multi-function `.rtm` units with unique-ID checks and matches the `u8-entry` and `credit` MIR payloads, while [StructuredSource](../tools/wasm/proofs/output/src/StructuredSource.antt) proves compositional lowering soundness into `run_function` for assignments, calls, conditionals, nested blocks, loops, exits, returns, and aborts
+
+[MemorySimulation](../tools/wasm/proofs/output/src/MemorySimulation.antt), [ConcurrencySimulation](../tools/wasm/proofs/output/src/ConcurrencySimulation.antt), [WasiSimulation](../tools/wasm/proofs/output/src/WasiSimulation.antt), and [FfiSimulation](../tools/wasm/proofs/output/src/FfiSimulation.antt) instantiate `Simulation.antt` for linear memory backing, traps and aborts, sequentially consistent atomics and weak-fairness progress (`age = 0` passes over zero writes), WASI Preview 1 write guards and short writes, and bidirectional FFI binding and callback table validation
+
+Whole-program lowering across arbitrary Rattle crates, linked standard libraries, floating-point and SIMD instructions, coroutines, trait witness tables, and verification of the Rust compiler front end and generator binaries remain open, so keep `proof: unchecked` and publication blocked until those premises are discharged
 
 ## Source and progress checks
 
