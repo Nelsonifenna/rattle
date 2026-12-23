@@ -33,6 +33,14 @@ cp tools/wasm/tests/counter/main.rt "$work/external project/"
     cli="$work/prefix/wasm/bin/rattle-wasm"
     "$cli" prove
     "$cli" verify
+    (
+        mkdir threads
+        cd threads
+        printf '#![dialect(Rust)]\n' > main.rt
+        cat "$root/tools/wasm/vendor/diagnostic/threads/main.rs" >> main.rt
+        "$cli" build --threads
+        "$cli" check-memory | jq -e '(.allocatorLocks | map(.body)) == [0, 1, 13, 14] and .proof == "unchecked"'
+    )
     mkdir credit
     cd credit
     cp "$root"/tools/wasm/examples/credit/{main.rt,ffi.json} .

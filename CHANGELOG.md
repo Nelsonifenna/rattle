@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Checked the four threaded allocator helpers and proved [mutual exclusion](tools/wasm/proofs/output/src/Mutex.antt) under the shared lock protocol
 - Bound the WASM proofs to the host assumptions and checked [repeated deposits](tools/wasm/proofs/output/src/History.antt) across accounts
 - Checked every Core path through a [WASM address guard](tools/wasm/proofs/output/src/Address.antt) and compared instruction offsets and opcodes with WABT
 

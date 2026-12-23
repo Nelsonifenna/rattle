@@ -1,0 +1,127 @@
+-- Shared allocator lock. The cell starts at zero and only these sequences
+-- write it. The scheduler may interleave any number of workers. A wait or
+-- notification does not transfer ownership. A resumed worker retries CAS.
+from Prim.Native.Nat use ℕ, suc, ◌≤◌, ◌%◌, ◌+◌, ◌*◌, ◌<◌
+from native.List use length
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Path use ◌≡◌, refl
+from RattleWasm.Binary use Signed32, positive, more
+
+abbrev Words : Type 0
+Words = List ℕ
+
+-- The lock follows the first page and the eight MiB stack.
+abbrev cell : Words
+cell = [ 128, 128, 132, 4 ]
+
+abbrev acquire : Words
+acquire = [ 3, 64, 65 ] ++ cell ++
+    [ 65, 0, 65, 1, 254, 72, 2, 0, 4, 64, 65 ] ++ cell ++
+    [ 65, 1, 66, 127, 254, 1, 2, 0, 26, 12, 1, 11, 11 ]
+
+abbrev release : Words
+release = [ 65 ] ++ cell ++ [ 65, 0, 254, 23, 2, 0, 65 ] ++ cell ++
+    [ 65, 1, 254, 0, 2, 0, 26 ]
+
+pub data Event : Type 0 where
+    enter : ℕ → Event
+    leave : ℕ → Event
+
+-- Use a list of active workers so the state space admits overlap.
+-- A release removes the calling worker wherever it occurs in the list.
+pub data Remove : ℕ → Words → Words → Type 0 where
+    first : {id : ℕ} {xs : Words} → Remove id (id ∷ xs) xs
+    later : {id other : ℕ} {xs ys : Words} → Remove id xs ys → Remove id (other ∷ xs) (other ∷ ys)
+
+pub data Run : ℕ → Words → List Event → Type 0 where
+    start : Run 0 [] []
+    -- The compare-exchange returns the previous word. Zero skips the wait.
+    success : {xs : Words} {log : List Event} → (id : ℕ) → Run 0 xs log →
+        Run 1 (id ∷ xs) (enter id ∷ log)
+    failed : {n : ℕ} {xs : Words} {log : List Event} → (id : ℕ) →
+        Run (suc n) xs log → Run (suc n) xs log
+    pause : {n : ℕ} {xs : Words} {log : List Event} →
+        Run n xs log → Run n xs log
+    store : {n id : ℕ} {xs ys : Words} {log : List Event} →
+        Run n xs log → Remove id xs ys → Run 0 ys (leave id ∷ log)
+
+-- Read the newest event first. Each completed pair has the same owner.
+pub data Pairs : List Event → Type 0 where
+    nil : Pairs []
+    pair : {id : ℕ} {log : List Event} → Pairs log → Pairs (leave id ∷ enter id ∷ log)
+
+pub data Serial : ℕ → Words → List Event → Type 0 where
+    free : {log : List Event} → Pairs log → Serial 0 [] log
+    held : {id : ℕ} {log : List Event} → Pairs log → Serial 1 [ id ] (enter id ∷ log)
+
+finish : {n id : ℕ} {xs ys : Words} {log : List Event} →
+    Serial n xs log → Remove id xs ys → Serial 0 ys (leave id ∷ log)
+finish (free _) impossible = elim impossible [ ]
+finish (held pairs) first = free (pair pairs)
+finish (held _) (later impossible) = elim impossible [ ]
+
+pub serial : {n : ℕ} {xs : Words} {log : List Event} → Run n xs log → Serial n xs log
+serial start = free nil
+serial (success id path) = acquired (serial path)
+  where
+    acquired : {owners : Words} {events : List Event} → Serial 0 owners events →
+        Serial 1 (id ∷ owners) (enter id ∷ events)
+    acquired (free pairs) = held pairs
+serial (failed _ path) = serial path
+serial (pause path) = serial path
+serial (store path remove) = finish (serial path) remove
+
+count : {n : ℕ} {xs : Words} {log : List Event} → Serial n xs log → length xs ≤ 1
+count (free _) = omega
+count (held _) = omega
+
+-- Check the complete wrappers including locals and the return after
+-- notification. Calls use function indices after the imported functions.
+pub data Helper : Type 0 where
+    map-pages : Helper
+    unmap-pages : Helper
+    take-region : Helper
+    give-region : Helper
+
+abbrev load-break : Words
+load-break = [ 65, 132, 128, 132, 4, 40, 0, 0, 36, 1 ]
+
+abbrev store-break : Words
+store-break = [ 65, 132, 128, 132, 4, 35, 1, 54, 0, 0 ]
+
+abbrev regions : Words
+regions = [ 65, 136, 128, 132, 4 ]
+
+abbrev read-count : Words
+read-count = regions ++ [ 40, 0, 0, 34, 1 ]
+
+abbrev wrapper : Helper → ℕ → Words
+wrapper map-pages k = [ 0 ] ++ acquire ++ load-break ++ [ 32, 0, 16, k + 11 ] ++
+    store-break ++ release ++ [ 11 ]
+wrapper unmap-pages k = [ 0 ] ++ acquire ++ load-break ++ [ 32, 0, 32, 1, 16, k + 12 ] ++
+    store-break ++ release ++ [ 11 ]
+wrapper take-region k = [ 1, 2, 127 ] ++ acquire ++ read-count ++
+    [ 4, 64, 32, 1, 65, 1, 107, 33, 1 ] ++ regions ++
+    [ 32, 1, 54, 0, 0, 32, 1, 65, 2, 116, 40, 0, 140, 128, 132, 4, 33, 0, 11 ] ++
+    release ++ [ 32, 0, 11 ]
+wrapper give-region k = [ 1, 2, 127 ] ++ acquire ++ read-count ++
+    [ 65, 32, 73, 4, 64, 32, 1, 65, 2, 116, 32, 0, 54, 0, 140, 128, 132, 4 ] ++ regions ++
+    [ 32, 1, 65, 1, 106, 54, 0, 0, 65, 1, 33, 2, 11 ] ++ release ++ [ 32, 2, 11 ]
+
+-- Keep every region slot past the lock, heap cursor and count. The
+-- caller must preserve the count invariant across a critical section.
+abbrev Slots : Type 0
+Slots = (i : ℕ) → i < 32 → (8454144 + 12 ≤ 8454156 + i * 4)
+    × (8454156 + i * 4 + 4 ≤ 8454284)
+
+abbrev pub Checked : Helper → ℕ → Words → Type 0
+Checked helper k bytes = (bytes ≡ wrapper helper k) × (k + 12 < 128)
+    × ((tail : Words) → Signed32 5 (cell ++ tail) 8454144 tail)
+    × (8454144 % 4 ≡ 0) × Slots
+    × ((n : ℕ) (xs : Words) (log : List Event) → Run n xs log → Serial n xs log × (length xs ≤ 1))
+
+pub checked : {helper : Helper} {k : ℕ} {bytes : Words} →
+    bytes ≡ wrapper helper k → k + 12 < 128 → Checked helper k bytes
+checked a b = (a, b, (λ tail. more omega omega omega
+    (more omega omega omega (more omega omega omega (positive omega omega λ last. omega)))),
+    refl, (λ i valid. (omega, omega)), λ n xs log path. (serial path, count (serial path)))

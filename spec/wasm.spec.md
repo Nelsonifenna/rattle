@@ -99,6 +99,10 @@ Assume a conforming engine, successful instantiation and enough resources for ea
 | JS FFI | The trusted adapter implements exactly the declared functions. Describe its allowed effects on guest memory, callbacks and host state for each program | [Scalar and aggregate calls](../tools/wasm/tests/ffi/), checked data pointers and indirect calls. No general native ABI or proof of arbitrary adapters |
 | Library | The host owns the balance and commits the return value once. The limit query terminates without re-entry or memory effects | The same credit module runs in five hosts. The theorem covers the guest under the [credit contract](../tools/wasm/proofs/contracts.json) |
 
+Check the [allocator lock](../tools/wasm/proofs/output/src/Mutex.antt) in the installed thread diagnostic. Read code bodies 0, 1, 13 and 14 by index. Check the local declarations, compare-exchange, wait loop, protected instructions, release store, notification and return. Require the same aligned address in all four helpers
+
+Start with a zeroed lock. Assume that only the protocol writes this word, compare-exchange and store are atomic and only a holder releases it. Prove that at most one worker holds the lock after every finite interleaving. Match each release to the worker that acquired the lock. For region indices below 32, keep the four-byte slot inside the reserved array. The proof leaves the initial memory layout, the region count invariant, the callees, starvation and worker failure open
+
 Check [concurrent stdout](../tools/wasm/tests/threads.test.mjs) with distinguishable writes from four workers. Preserve each worker’s order, keep every write intact and return only the completed prefix if the host stops during a copy
 
 Issue a ticket after reserving the output budget for a nonempty stdout write. Publish its length after the last byte and wake all waiters on handoff. The reader may load the length before another worker starts a copy

@@ -14,7 +14,7 @@ import { join } from 'node:path'
 import { build, sha } from '../driver.mjs'
 import { inspectMemory } from '../proofs/certificate.mjs'
 import { checkListing } from '../inspect.mjs'
-import { addressEvidence } from '../proofs/address.mjs'
+import { addressEvidence, mutexEvidence } from '../proofs/address.mjs'
 import { verifyTerm } from '../proofs/entry.mjs'
 
 function project(t) {
@@ -213,4 +213,43 @@ beyond m n y run stuck =
     assert.throws(() => verifyTerm(claim(255, signed, 'st')), /TypeMismatch.*writes/)
     assert.throws(() => verifyTerm(claim(254, '65534', 'st')), /TypeMismatch.*reads/)
     assert.throws(() => verifyTerm(claim(254, signed, 'updated')), /TypeMismatch.*wide/)
+})
+
+test('Check all four allocator locks against the shared module', (t) => {
+    const dir = project(t)
+    const source = Buffer.from(
+        '#![dialect(Rust)]\n' + read(new URL('../vendor/diagnostic/threads/main.rs', import.meta.url))
+    )
+    build(source, dir, 'threads')
+    const file = join(dir, 'program.wasm')
+    const bytes = read(file)
+    const listing = execFileSync('wasm-objdump', ['-d', file], { encoding: 'utf8', maxBuffer: 128 << 20 })
+    const rows = checkListing(bytes, listing)
+    const evidence = mutexEvidence(bytes, rows)
+    const check = (module) =>
+        verifyTerm(`
+from RattleWasmOutput.Mutex use Checked as Mutex, checked as mutex, map-pages, unmap-pages, take-region, give-region
+from std.List use [], ◌∷◌, ◌++◌
+from std.Path use refl
+${mutexEvidence(module, rows).text}
+`)
+    assert.deepEqual(
+        evidence.sites.map((s) => s.body),
+        [0, 1, 13, 14]
+    )
+    check(bytes)
+    const [map, unmap, take, give] = evidence.sites
+    for (const [at, before, after, body] of [
+        [map.enter + 1, 132, 128, 0], // Read the lock instead of the heap cursor.
+        [map.take + 8, 0, 1, 0], // Compare with a held lock.
+        [unmap.take + 18, 128, 132, 1], // Wait on a different word.
+        [take.give + 6, 0, 1, 13], // Keep the lock held.
+        [give.give + 17, 1, 0, 14] // Notify no worker.
+    ]) {
+        const changed = Buffer.from(bytes)
+        assert.equal(changed[at], before)
+        changed[at] = after
+        assert.ok(WebAssembly.validate(changed))
+        assert.throws(() => check(changed), new RegExp('TypeMismatch.*allocator' + body + '\\b'))
+    }
 })

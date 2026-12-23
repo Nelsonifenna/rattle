@@ -245,9 +245,11 @@ export function checkListing(bytes, listing) {
             continue
         }
         end = sectionEnd
-        for (let n = u32(); n; n--) {
+        const bodies = u32()
+        for (let body = 0; body < bodies; body++) {
             end = u32() + pos
             assert.ok(end <= sectionEnd, 'Truncated WASM body')
+            const bodyStart = pos
             for (let groups = u32(); groups; groups--) {
                 u32()
                 assert.ok([124, 125, 126, 127].includes(byte()), 'Expected numeric locals')
@@ -255,6 +257,8 @@ export function checkListing(bytes, listing) {
             while (pos < end) {
                 const expected = rows[row++]
                 assert.equal(expected?.start, pos, 'WABT instruction offset mismatch at byte ' + pos)
+                expected.body = body
+                expected.bodyStart = bodyStart
                 const opcode = byte()
                 assert.equal(expected.opcode, opcode, 'WABT opcode mismatch at byte ' + expected.start)
                 if ([0x10, 0x12, 0xd2].includes(opcode)) expected.target = u32()

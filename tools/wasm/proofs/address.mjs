@@ -4,6 +4,7 @@ import { readFileSync as read } from 'node:fs'
 import { join } from 'node:path'
 import { sha } from '../driver.mjs'
 import { checkListing } from '../inspect.mjs'
+import { list } from './deposit.mjs'
 import { verifyTerm } from './entry.mjs'
 
 // Take all proof inputs from the validated binary.
@@ -116,10 +117,44 @@ function fragment(bytes, rows, k) {
     }
 }
 
-export function addressEvidence(file) {
+// The first two helpers map and unmap pages. The region helpers return
+// one local after unlocking. Locate them by body index, ignoring names.
+export function mutexEvidence(bytes, rows) {
+    const sites = []
+    let text = ''
+    const imports = WebAssembly.Module.imports(new WebAssembly.Module(bytes)).filter(
+        (i) => i.kind === 'function'
+    ).length
+    const helpers = [
+        [0, 'map-pages'],
+        [1, 'unmap-pages'],
+        [13, 'take-region'],
+        [14, 'give-region']
+    ]
+    for (const [body, helper] of helpers) {
+        const code = rows.filter((row) => row.body === body)
+        const end = code.length - (body < 2 ? 1 : 2)
+        assert.ok(end > 21 && code.at(-1).opcode === 11, 'Missing allocator lock in body ' + body)
+        const take = code[0].start
+        const enter = code[14].start
+        const give = code[end - 7].start
+        const exit = code[end].start
+        const start = code[0].bodyStart
+        const stop = code.at(-1).start + 1
+        sites.push({ body, start, take, enter, give, exit, stop })
+        text += `
+pub allocator${body} : Mutex ${helper} ${imports} ${list(bytes.subarray(start, stop))}
+allocator${body} = mutex {helper = ${helper}} {k = ${imports}} refl omega
+`
+    }
+    return { sites, text }
+}
+
+export function addressEvidence(file, threaded = false) {
     const bytes = read(file)
     new WebAssembly.Module(bytes)
     const rows = instructions(file, bytes)
+    const locks = threaded ? mutexEvidence(bytes, rows) : { sites: [], text: '' }
     const patterns = new Map()
     const sites = []
     const accesses = new Map()
@@ -151,9 +186,10 @@ export function addressEvidence(file) {
         `from Prim.Native.Nat use ℕ
 from RattleWasm.Binary use terminal, continued, terminal64, continued64
 from RattleWasm.Typing use aligned
+from RattleWasmOutput.Mutex use Checked as Mutex, checked as mutex, map-pages, unmap-pages, take-region, give-region
 from RattleWasmOutput.Address use Checked, checked, narrow, load-at, store-at, guarded, reading, writing
 from RattleWasmOutput.Address use IntegerRead, IntegerWrite, integer-read, integer-write
-from std.List use List, ◌∷◌
+from std.List use List, ◌∷◌, [], ◌++◌
 from std.Path use refl
 ` +
         Array.from(
@@ -163,12 +199,24 @@ pub site${f.id} : (tail : List ℕ) → Checked ${f.index} ${f.action} ${f.state
 site${f.id} tail = checked (${f.term})
 `
         ).join('') +
-        Array.from(accesses.values()).join('')
-    return { text, sites, offsets, patterns: patterns.size, operations: offsets.length, module: sha(bytes) }
+        Array.from(accesses.values()).join('') +
+        locks.text
+    return {
+        text,
+        sites,
+        offsets,
+        locks: locks.sites,
+        patterns: patterns.size,
+        operations: offsets.length,
+        module: sha(bytes)
+    }
 }
 
 export function checkMemory(out, report) {
-    const { text, sites, offsets, patterns, operations, module } = addressEvidence(join(out, 'program.wasm'))
+    const { text, sites, offsets, locks, patterns, operations, module } = addressEvidence(
+        join(out, 'program.wasm'),
+        report.profile === 'threads'
+    )
     assert.equal(module, report.module)
     verifyTerm(text)
     const counts = (kind) => sites.filter((s) => s[2] === kind).length
@@ -177,6 +225,7 @@ export function checkMemory(out, report) {
         proof: 'unchecked',
         module,
         mir: report.mir,
+        allocatorLocks: locks,
         guards: sites.length,
         loads: counts('load'),
         stores: counts('store'),
@@ -184,7 +233,7 @@ export function checkMemory(out, report) {
         guardsOnly: counts('guard'),
         otherIntegerMemoryOperations: operations - counts('load') - counts('store'),
         patterns,
-        locations: sha(JSON.stringify({ sites, offsets })),
+        locations: sha(JSON.stringify({ sites, offsets, locks })),
         obligation: sha(text)
     }
 }
