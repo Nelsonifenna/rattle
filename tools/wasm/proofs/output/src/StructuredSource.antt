@@ -5,14 +5,14 @@
 from Prim.Native.Nat use ℕ
 from RattleDenotation.Context use Context, as_bool, concrete, have_types
 from RattleDenotation.Denotation use
-    Flow, and_then, after_block, after_iteration, finish_with, normally, exiting, returning,
+    choose_nans, run_action, Flow, and_then, after_block, after_iteration, finish_with, normally, exiting, returning,
     or_fault, aborting, reserving, returned_value, run_body, run_function, run_rvalue, run_statement
-from RattleDenotation.Expressions use Locals, evaluate, read, read_callee
+from RattleDenotation.Expressions use Locals, evaluate, read, read_callee, store_action
 from RattleDenotation.Operations use Call, Op, for_tables, call as invoke-op
 from RattleDenotation.Tables use late_method
 from RattleLanguage.Options use bind, is_some, only_if, traverse
 from RattleLanguage.Syntax use
-    AbortKind, Body, Function, FunctionId, Local, Operand, Rvalue, Statement, Ty,
+    Place, store, Term, AbortKind, Body, Function, FunctionId, Local, Operand, Rvalue, Statement, Ty,
     abort, assign, binary, block, bool, call, cond as mir-cond, constant, copy, exit,
     function, gt, int, loop, non_null, operand, raw_pointer, return, skip, strict,
     sub, add, u32, u64, u8, unit, usize, unreachable, ◌⨾◌
@@ -31,6 +31,7 @@ from std.Path use ◌≡◌, refl, ap, sym, ◌∙◌
 -- Structured source statements covering imperative Rattle programs.
 pub data SStmt : Type 0 where
   sskip : SStmt
+  sstore : Place → Operand → SStmt
   sassign : Local → Rvalue → SStmt
   scall : Local → FunctionId → List Operand → SStmt
   sif : Operand → SStmt → SStmt → SStmt
@@ -43,6 +44,7 @@ pub data SStmt : Type 0 where
   sseq : SStmt → SStmt → SStmt
 
 pub record SFunc : Type 0 where
+  pub terms : List Term
   pub parameters : List Ty
   pub result : Ty
   pub variables : List Ty
@@ -55,6 +57,7 @@ append-body (s ⨾ rest) tail = s ⨾ append-body rest tail
 
 abbrev pub lower-stmt : SStmt → Body
 lower-stmt sskip = skip
+lower-stmt (sstore p x) = store p x ⨾ skip
 lower-stmt (sassign dst rhs) = assign dst rhs ⨾ skip
 lower-stmt (scall dst id args) = call dst (function id []) args ⨾ skip
 lower-stmt (sif test yes-arm no-arm) = mir-cond test (lower-stmt yes-arm) (lower-stmt no-arm) ⨾ skip
@@ -68,7 +71,7 @@ lower-stmt (sseq a b) = append-body (lower-stmt a) (lower-stmt b)
 
 abbrev pub lower-func : SFunc → Function
 lower-func f = record {
-  generics = record { parameter_count = 0; terms = [] };
+  generics = record { parameter_count = 0; terms = f.terms };
   parameters = f.parameters;
   result = f.result;
   variables = f.variables;
@@ -79,6 +82,9 @@ lower-func f = record {
 mod _ (ctx : Context) (types : List Ty) where
   abbrev pub eval-stmt : SStmt → Locals → Tree (Op ⊕ Call) Flow
   eval-stmt sskip locals = pure (normally locals)
+  eval-stmt (sstore p x) locals =
+      choose_nans (read ctx locals x) >>= λ nans.
+      run_action (store_action ctx locals p x nans) >>= λ _. pure (normally locals)
   eval-stmt (sassign dst rhs) locals =
       reserving (is_some (late_method (assign dst rhs))) for_tables (
         run_rvalue ctx.declarations.target rhs (evaluate ctx locals rhs)
@@ -138,6 +144,7 @@ mod _ (ctx : Context) (types : List Ty) where
   pub lower-stmt-sound : (s : SStmt) (locals : Locals)
       → eval-stmt s locals ≡ run_body ctx types (lower-stmt s) locals
   lower-stmt-sound sskip _ = refl
+  lower-stmt-sound (sstore p x) locals = sym (single-body (store p x) locals)
   lower-stmt-sound (sassign dst rhs) locals = sym (single-body (assign dst rhs) locals)
   lower-stmt-sound (scall dst id args) locals = sym (single-body (call dst (function id []) args) locals)
   lower-stmt-sound (sif test yes-arm no-arm) locals =
@@ -198,6 +205,7 @@ lower-func-sound ctx f args =
 -- Concrete instantiations: u8 entry, credit, limit wrapper, and a counting loop.
 abbrev pub entry-sfunc : Rvalue → SFunc
 entry-sfunc rhs = record {
+  terms = [];
   parameters = [];
   result = int u8;
   variables = [ int u8, non_null, non_null, usize, int u32, unit, raw_pointer, non_null, non_null ];
@@ -211,6 +219,7 @@ entry-corresponds rhs = (refl, lower-func-sound source (entry-sfunc rhs) [])
 
 abbrev pub wrapper-sfunc : SFunc
 wrapper-sfunc = record {
+  terms = [];
   parameters = [ int u64 ];
   result = int u64;
   variables = [ int u64 ];
@@ -222,22 +231,26 @@ pub wrapper-corresponds : (a : Value)
       × (eval-func source wrapper-sfunc [ a ] ≡ run_function source limit-wrapper [ a ])
 wrapper-corresponds a = (refl, lower-func-sound source wrapper-sfunc [ a ])
 
-abbrev pub credit-sfunc : SFunc
-credit-sfunc = record {
+abbrev pub credit-body : Local → Local → Local → Local → Local → Local → Local → Local → Local → SFunc
+credit-body query left right request total used refused base delta = record {
+  terms = [];
   parameters = [ int u64, int u64, int u64 ];
   result = int u64;
   variables = [ int u64, int u64, bool, bool, int u64, int u64, non_null, non_null,
       usize, int u32, unit, raw_pointer, non_null, non_null ];
-  body = sseq (scall 4 limit-id [ copy 0 ])
+  body = sseq (scall 4 limit-id [ copy query ])
     (sseq (sblock (sblock (sseq (sblock (sseq
-        (sblock (sseq (sassign 5 (binary gt (int u64) (copy 1) (copy 4)))
+        (sblock (sseq (sassign 5 (binary gt (int u64) (copy left) (copy right)))
           (sseq (sif (copy 5) sskip (sexit 0)) (sexit 1))))
-        (sseq (sassign 7 (binary (sub strict) (int u64) (copy 4) (copy 1)))
-          (sseq (sassign 6 (binary gt (int u64) (copy 2) (copy 7)))
+        (sseq (sassign 7 (binary (sub strict) (int u64) (copy total) (copy used)))
+          (sseq (sassign 6 (binary gt (int u64) (copy request) (copy 7)))
             (sif (copy 6) sskip (sexit 1))))))
-      (sseq (sassign 8 (operand (copy 1))) (sreturn (copy 8))))))
-    (sseq (sassign 3 (binary (add strict) (int u64) (copy 1) (copy 2))) (sreturn (copy 3))));
+      (sseq (sassign 8 (operand (copy refused))) (sreturn (copy 8))))))
+    (sseq (sassign 3 (binary (add strict) (int u64) (copy base) (copy delta))) (sreturn (copy 3))));
 }
+
+abbrev pub credit-sfunc : SFunc
+credit-sfunc = credit-body 0 1 4 2 4 1 1 1 2
 
 pub credit-corresponds : (a b x : ℕ)
     → (lower-func credit-sfunc ≡ credit-mir)
@@ -247,6 +260,7 @@ credit-corresponds a b x = (refl, lower-func-sound source credit-sfunc (inputs a
 -- Concrete looping source function (increment counter until target, break, return).
 abbrev pub loop-sfunc : SFunc
 loop-sfunc = record {
+  terms = [];
   parameters = [ int u64 ];
   result = int u64;
   variables = [ int u64, bool ];

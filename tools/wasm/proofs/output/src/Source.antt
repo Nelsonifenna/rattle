@@ -10,8 +10,13 @@ from std.Bool use Bool, cond, ◌&&◌, ◌||◌
 from std.List use List, [], ◌∷◌
 from std.Option use Option, some, none
 from std.Path use ◌≡◌, refl
-from RattleLanguage.Syntax use Rvalue
-from RattleWasmOutput.Entry use literal-rhs, sum-rhs
+from RattleLanguage.Syntax use Rvalue, Function
+from RattleLanguage.Value use Value
+from RattleDenotation.Denotation use run_function
+from RattleWasmOutput.StructuredSource use
+    SFunc, lower-func, eval-func, lower-func-sound, entry-sfunc, credit-body, credit-sfunc, wrapper-sfunc
+from RattleWasmOutput.Deposit use mir as credit-mir, wrapper as limit-wrapper
+from RattleWasmOutput.Entry use literal-rhs, sum-rhs, mir as entry-mir, source as context
 from RattleWasmOutput.EntrySimulation use EntrySimulated
 from RattleWasmOutput.CreditSimulation use CreditSimulated
 from RattleWasmOutput.MirDecoder use EntryUnit, CreditUnit
@@ -29,7 +34,7 @@ abbrev Bytes : Type 0
 Bytes = List ℕ
 
 infixl 15 ◌>>=◌
-abbrev ◌>>=◌ : {A B : Type 0} → Option A → (A → Option B) → Option B
+abbrev pub ◌>>=◌ : {A B : Type 0} → Option A → (A → Option B) → Option B
 none >>= f = none
 some a >>= f = f a
 
@@ -55,13 +60,13 @@ prefix empty bs = some bs
 prefix (cons _ _) [] = none
 prefix (cons c rest) (b ∷ bs) = cond (eqb (code c) b) (prefix rest bs) none
 
-abbrev word : String → Bytes → Option Bytes
+abbrev pub word : String → Bytes → Option Bytes
 word key bs = prefix key bs >>= boundary
 
-abbrev token : String → Bytes → Option Bytes
+abbrev pub token : String → Bytes → Option Bytes
 token key bs = prefix key bs >>= λ rest. some (trim rest)
 
-abbrev finish : {A : Type 0} → A → Bytes → Option A
+abbrev pub finish : {A : Type 0} → A → Bytes → Option A
 finish a [] = some a
 finish _ _ = none
 
@@ -73,7 +78,7 @@ digits n (b ∷ bs) =
     cond (digit b) (cond (ltb next 256) (digits next bs) none)
       (some (n, trim (b ∷ bs)))
 
-abbrev decimal : Bytes → Option (ℕ × Bytes)
+abbrev pub decimal : Bytes → Option (ℕ × Bytes)
 decimal [] = none
 decimal (b ∷ bs) = cond (digit b)
     (cond (eqb b 48) (some (0, trim bs)) (digits (b - 48) bs)) none
@@ -250,7 +255,7 @@ Deposit source mir wasm runtime names =
 
 -- The consumer supplies the published assumptions as UTF-8 bytes.
 -- The two contracts use ASCII. Keep the import and export lists separate.
-abbrev ascii : String → Bytes
+abbrev pub ascii : String → Bytes
 ascii empty = []
 ascii (cons c rest) = code c ∷ ascii rest
 
@@ -277,15 +282,47 @@ queries = [ (ascii "app::limit", [ ascii "i64" ], [ ascii "i64" ]) ]
 abbrev pub operations : Signatures
 operations = [ (ascii "credit", [ ascii "i64", ascii "i64", ascii "i64" ], [ ascii "i64" ]) ]
 
+-- Use the same functions for source evaluation and the encoded MIR lookup.
+abbrev pub Lowering : SFunc → Function → Type 0
+Lowering tree f = (lower-func tree ≡ f)
+    × ((values : List Value) → eval-func context tree values ≡ run_function context f values)
+
+abbrev pub entry-tree : Bytes → Option SFunc
+entry-tree bs = (parse bs >>= evaluate) >>= λ result. some (entry-sfunc result.0)
+
+abbrev pub credit-tree : Bytes → Option SFunc
+credit-tree bs = parse-credit bs >>= λ r.
+    let slot = read 0 1 2 4 in
+    some (credit-body (slot r.query) (slot r.left) (slot r.right) (slot r.request)
+        (slot r.total) (slot r.used) (slot r.refused) (slot r.base) (slot r.delta))
+
+abbrev pub EntryLowering : Bytes → Bytes → Rvalue → Type 0
+EntryLowering bs file rhs = EntryUnit file rhs × (entry-tree bs ≡ some (entry-sfunc rhs))
+    × Lowering (entry-sfunc rhs) (entry-mir rhs)
+
+pub lower-entry : (bs file : Bytes) (rhs : Rvalue) (n : ℕ) → Entry bs rhs n →
+    EntryUnit file rhs → EntryLowering bs file rhs
+lower-entry bs file rhs n parsed unit =
+    (unit, rw parsed refl, (refl, lower-func-sound context (entry-sfunc rhs)))
+
+abbrev pub CreditLowering : Bytes → Bytes → Type 0
+CreditLowering bs file = CreditUnit file × (credit-tree bs ≡ some credit-sfunc)
+    × Lowering credit-sfunc credit-mir × Lowering wrapper-sfunc limit-wrapper
+
+pub lower-credit : (bs file : Bytes) → Credit bs → CreditUnit file → CreditLowering bs file
+lower-credit bs file parsed unit =
+    (unit, rw parsed refl, (refl, lower-func-sound context credit-sfunc),
+        (refl, lower-func-sound context wrapper-sfunc))
+
 -- Keep file indices on the evidence itself. The parsed operands can
 -- agree even when the source bytes differ by a single space.
 pub data EntryEvidence : List Bytes → Bytes → Bytes → Bytes → ℕ → Type 0 where
     checked-entry : {source mir wasm : Bytes} {n : ℕ}
         → (rhs : Rvalue) (budget : ℕ) (imm : Bytes) (runtime : List Bytes) (names : Bytes)
         → Translation source mir wasm rhs n budget imm runtime names
-        → EntryUnit mir rhs → EntryEvidence entry-terms source mir wasm n
+        → EntryLowering source mir rhs → EntryEvidence entry-terms source mir wasm n
 
 pub data CreditEvidence : List Bytes → Signatures → Signatures → Bytes → Bytes → Bytes → Type 0 where
     checked-credit : {source mir wasm : Bytes} → (runtime : List Bytes) (names : Bytes)
         → Deposit source mir wasm runtime names → Repeated wasm
-        → CreditUnit mir → CreditEvidence credit-terms queries operations source mir wasm
+        → CreditLowering source mir → CreditEvidence credit-terms queries operations source mir wasm

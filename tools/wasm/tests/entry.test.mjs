@@ -201,9 +201,12 @@ test('Require the final theorem for the exact source, MIR, module and result', (
     const wasm = readFileSync(join(bundle, 'program.wasm'))
     const mir = readFileSync(join(bundle, 'program.rtm'))
     const term = obligation([42], wasm, mir, source)
-    const omitted = term.replace('translation decoded-unit', 'translation')
+    const omitted = term.replace('translation lowering', 'translation decoded-unit')
     assert.notEqual(omitted, term)
     assert.throws(() => verifyTerm(omitted), /TypeMismatch.*certificate/)
+    const missingLookup = term.replace('parsed decoded-unit', 'parsed')
+    assert.notEqual(missingLookup, term)
+    assert.throws(() => verifyTerm(missingLookup), /TypeMismatch.*lowering/)
     const incomplete = term.slice(0, term.indexOf('pub certificate :'))
     verifyTerm(incomplete)
     assert.throws(() => verifyApplication(incomplete, source, mir, wasm, 42), /certificate/)
@@ -242,10 +245,15 @@ from RattleWasm.Typing use Signature
 from RattleWasmOutput.Layout use project
 from RattleWasmOutput.Must use initial
 from RattleWasmOutput.Trace use program, entry as main-call
+from RattleWasmOutput.StructuredSource use entry-sfunc, lower-func
+from RattleWasmOutput.Entry use mir as entry-mir
 from RattleWasmOutput.EntrySimulation use
     EntryRules, EntryMatch, entry-ending, entry-no-divergence
 from std.Path use ◌≡◌
 ${term}
+pub lowered-entry : lower-func (entry-sfunc (sum-rhs 20 22)) ≡ entry-mir (sum-rhs 20 22)
+lowered-entry = lowering.2.0
+
 pub sim-rules : (m : Module) (t : ℕ → Signature) (c : ℕ → Code) (st : Store)
     → EntryRules (sum-rhs 20 22) ${result} (addition [ 20 ] [ 22 ]) m t c st (translation.3 m t c st).0
 sim-rules m t c st = (translation.3 m t c st).3

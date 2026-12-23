@@ -92,9 +92,12 @@ test('Reject a different MIR balance even when the module is unchanged', () => {
         const mir = read(join(bundle, 'program.rtm'))
         const module = read(join(bundle, 'program.wasm'))
         const term = depositTerm(module, mir, bytes)
-        const omitted = term.replace('history-proof decoded-unit', 'history-proof')
+        const omitted = term.replace('history-proof lowering', 'history-proof decoded-unit')
         assert.notEqual(omitted, term)
         assert.throws(() => verifyTerm(omitted), /TypeMismatch.*certificate/)
+        const missingLookup = term.replace('parsed decoded-unit', 'parsed')
+        assert.notEqual(missingLookup, term)
+        assert.throws(() => verifyTerm(missingLookup), /TypeMismatch.*lowering/)
         const otherSource = Buffer.concat([bytes, Buffer.from('\n')])
         const { credit } = JSON.parse(read(new URL('../proofs/contracts.json', import.meta.url)))
         const abi = JSON.parse(read(join(project, 'ffi.json')))
@@ -210,7 +213,8 @@ from RattleWasmOutput.Entry use mir as entry-mir, sum-rhs, source as entry-sourc
 from RattleWasmOutput.Packed use payload as packed-payload
 from RattleWasmOutput.MirDecoder use encode-function, matches-credit, matches-wrapper, matches-entry-sum
 from RattleWasmOutput.StructuredSource use
-    eval-func, lower-func, credit-sfunc, credit-corresponds, loop-sfunc, loop-corresponds
+    eval-func, lower-func, credit-sfunc, credit-body, loop-sfunc, loop-corresponds
+from RattleWasmOutput.Source use credit-tree
 from RattleWasmOutput.MemorySimulation use abort-kind-of, abort-code-of, abort-roundtrip
 from RattleWasmOutput.ConcurrencySimulation use EntryIndexCheck, entry-ok, entry-trap
 from RattleWasmOutput.WasiSimulation use write-return, wasi-ok, short-write-two-of-three
@@ -243,7 +247,10 @@ mir-entry-ok = matches-entry-sum 20 22
 
 pub src-credit-ok : (lower-func credit-sfunc ≡ credit-mir)
     × (eval-func entry-source credit-sfunc (credit-inputs 7 60 40) ≡ run_function entry-source credit-mir (credit-inputs 7 60 40))
-src-credit-ok = credit-corresponds 7 60 40
+src-credit-ok = (lowering.2.0, lowering.2.1 (credit-inputs 7 60 40))
+
+pub parsed-guard : credit-tree source-bytes ≡ some (credit-body 0 1 4 2 4 1 1 1 2)
+parsed-guard = lowering.1
 
 pub src-loop-ok : (args : List Value)
     → eval-func entry-source loop-sfunc args ≡ run_function entry-source (lower-func loop-sfunc) args
@@ -264,6 +271,8 @@ ffi-null-ok {m} {ic} {tbl} {sig} h = null-callback-rejected {m = m} {ic = ic} {t
 `
     verifyTerm(claim(100))
     assert.throws(() => verifyTerm(claim(60)), /TypeMismatch.*sim-commit/)
+    const wrongGuard = claim(100).replace('credit-body 0 1 4', 'credit-body 0 2 4')
+    assert.throws(() => verifyTerm(wrongGuard), /TypeMismatch.*parsed-guard/)
 })
 
 test('Check the returned word and refresh shared memory on a worker turn', () => {

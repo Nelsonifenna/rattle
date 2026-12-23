@@ -81,7 +81,7 @@ from RattleWasmOutput.CreditSimulation use CreditSimulated, simulate-credit
 from RattleWasmOutput.History use Repeated, repeated
 from RattleWasmOutput.Packed use CreditRecords
 from RattleWasmOutput.MirDecoder use CreditUnit, credit-unit
-from RattleWasmOutput.Source use Credit as SourceCredit, Deposit, CreditEvidence, credit-terms, queries, operations, checked-credit, corresponds, progress
+from RattleWasmOutput.Source use CreditLowering, lower-credit, Credit as SourceCredit, Deposit, CreditEvidence, credit-terms, queries, operations, checked-credit, corresponds, progress
 from RattleWasmOutput.Deposit use Trace, Agrees, agrees, Settlement, settle
 from RattleTrees.Proofs.Tree use pure-bind, node-bind, trigger-bind
 from Prim.Native.Nat use ℕ
@@ -103,6 +103,9 @@ packed = (refl, refl, refl)
 
 pub decoded-unit : CreditUnit mir-bytes
 decoded-unit = credit-unit mir-bytes refl refl
+
+pub lowering : CreditLowering source-bytes mir-bytes
+lowering = lower-credit source-bytes mir-bytes parsed decoded-unit
 
 abbrev module-bytes : List ℕ
 module-bytes = ${list(bytes)}
@@ -133,7 +136,7 @@ pub history-proof : Repeated module-bytes
 history-proof = repeated module-bytes instructions
 
 pub certificate : CreditEvidence credit-terms queries operations source-bytes mir-bytes module-bytes
-certificate = checked-credit runtime names translation history-proof decoded-unit
+certificate = checked-credit runtime names translation history-proof lowering
 ${traces()}
 `
 }

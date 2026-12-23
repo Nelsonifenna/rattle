@@ -122,7 +122,7 @@ from RattleWasmOutput.EntrySimulation use EntrySimulated, simulate-progress
 from RattleWasmOutput.Sections use Entry as DecodedEntry, Projection
 from RattleWasmOutput.Packed use EntryRecords
 from RattleWasmOutput.MirDecoder use EntryUnit, entry-unit
-from RattleWasmOutput.Source use Entry as SourceEntry, Translation, EntryEvidence, checked-entry, entry-terms
+from RattleWasmOutput.Source use EntryLowering, lower-entry, Entry as SourceEntry, Translation, EntryEvidence, checked-entry, entry-terms
 from RattleWasmOutput.Trace use Agreement, agree
 from RattleWasmOutput.Must use Coverage, progress
 from native.Decide use dec_lt, dec_le
@@ -143,6 +143,9 @@ packed = refl
 
 pub decoded-unit : EntryUnit mir-bytes (${rhs})
 decoded-unit = entry-unit mir-bytes (${rhs}) refl
+
+pub lowering : EntryLowering source-bytes mir-bytes (${rhs})
+lowering = lower-entry source-bytes mir-bytes (${rhs}) ${n} parsed decoded-unit
 
 pub entry : Checked (${rhs}) ${n} ${budget} ${imm} [ ${start.join(', ')} ] [ ${main.join(', ')} ]
 entry = ${term}
@@ -178,7 +181,7 @@ pub translation : Translation source-bytes mir-bytes module-bytes
 translation = (parsed, packed, linked, simulated)
 
 pub certificate : EntryEvidence entry-terms source-bytes mir-bytes module-bytes ${n}
-certificate = checked-entry (${rhs}) ${budget} ${imm} runtime names translation decoded-unit
+certificate = checked-entry (${rhs}) ${budget} ${imm} runtime names translation lowering
 `
 }
 
