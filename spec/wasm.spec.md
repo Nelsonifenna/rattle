@@ -65,7 +65,7 @@ Both certificates require [MirDecoder](../tools/wasm/proofs/output/src/MirDecode
 
 [Memory](../tools/wasm/proofs/output/src/MemorySimulation.antt), [workers](../tools/wasm/proofs/output/src/ConcurrencySimulation.antt) and [FFI](../tools/wasm/proofs/output/src/FfiSimulation.antt) compare the decoded return words with the MIR result. Each worker reads the current shared memory before its next Core step
 
-The [host call model](../tools/wasm/proofs/output/src/Host.antt) reads the call index, checks the declaration and argument widths, and preserves the caller’s stack, locals, labels and continuation. The import table and host policy are inputs. Bind them to each decoded module before claiming translation correctness
+The [host call model](../tools/wasm/proofs/output/src/Host.antt) reads the call index, checks the declaration and argument widths, and preserves the caller’s stack, locals, labels and continuation. The [section reader](../tools/wasm/proofs/output/src/Sections.antt) resolves function imports by index and reads i32, i64, f32 and f64 signatures. Counter checks all five imports in order. The [FFI example](../tools/wasm/tests/host-step.antt) binds the call to the guest import table and checks the f64 argument and result as 64-bit words. Callback slots, effects and permissions still need to match each installed host
 
 | Modeled operation | What determines the successor |
 |---|---|
@@ -74,7 +74,9 @@ The [host call model](../tools/wasm/proofs/output/src/Host.antt) reads the call 
 | Foreign call and tail callback | The full declaration, host permission, checked memory patch, appended events and callback table slot determine the return or callback frame |
 | Shared execution | An enabled worker may print, spawn, release a lock with an aligned i32 store or return from a mismatched wait. Supervisor stops are separate from guest returns |
 
-The [transition tests](../tools/wasm/tests/host-step.test.mjs) check individual steps. Further work includes other Preview 1 calls, nested callbacks, blocking waits, notification delivery, worker reuse and scheduling
+The [pool model](../tools/wasm/proofs/output/src/ConcurrencySimulation.antt) scans child slots in ascending order. In a stable pool a spawn reuses the first idle child before allocating another. The child keeps its globals, reads current shared memory and receives the argument reconstructed from two 32-bit words. Reuse preserves pool size
+
+The [transition tests](../tools/wasm/tests/host-step.test.mjs) cover a full pool with one idle child, all children busy and a child finishing after its slot was probed. That scan continues at the next slot. A new scan can claim the idle child. Connecting these individual steps to concurrent scans, blocking waits, notification delivery, joins and fair scheduling remains open
 
 To certify these profiles and [WASI Preview 1](../tools/wasm/proofs/output/src/WasiSimulation.antt), supply the step, completion and progress proofs for the emitted instructions and host effects. The worker theorem also requires a scheduling argument. These obligations remain open
 
@@ -238,7 +240,9 @@ Report the first difference at request 1 before comparing the final state
 
 The [Counter check](../tools/wasm/proofs/output/src/Counter.antt) reads the method and three requests from the fixture. It checks the lowered method against the unique `app::impl-Counter::add` record in the complete application MIR, including both field stores and the overflow call. Its evaluation agrees with `run_function` for every supplied context and argument list
 
-The [test](../tools/wasm/tests/address.test.mjs) compares the observed stdout bytes with the ordered lines derived from those requests. Changing an operand, swapping two lines or rebuilding with the wrong first store breaks the check. A separate [AnTT consumer](../tools/wasm/proofs/output/src/CounterExecution.antt) checks the module prefix through function 20. It resolves the exported entry, the call to main and the method signature. At the selected instruction offsets, it proves the call to `add` and both i64 stores for any stack and store satisfying the stated conditions. Redirecting the call to another function with the same signature or changing either field offset breaks the proof with the original MIR and stdout
+The [test](../tools/wasm/tests/address.test.mjs) compares stdout with the three lines derived from the requests. A separate [AnTT consumer](../tools/wasm/proofs/output/src/CounterExecution.antt) reads the module prefix through function 21. It resolves the exported entry, checks the calls to `main`, `add` and `Arguments::begin`, and proves both field stores and the formatter’s first global read at the selected instruction boundaries
+
+Redirecting the method call, changing either field offset, reading the heap cursor in the formatter or swapping the two `sys` names breaks the check with the original MIR and stdout. These local steps assume execution reaches each site with the stated operands
 
 Proving reachability from the initialized store, the linked formatter and all target executions remains open. Keep `prove` and `verify` closed for Counter
 

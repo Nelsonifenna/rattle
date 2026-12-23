@@ -25,7 +25,7 @@ Change `self.last = q;` to `self.last = q + 1;` and repeat both commands
 
 The interpreter, native executable and Node.js all exit successfully with the wrong first write, the [independent trace](tests/counter/expected.txt) expects `last=1` where each runner reports `last=2`
 
-The [Counter test](tests/address.test.mjs) checks `add` against its MIR and compares the three requests with the bytes printed by Node.js. AnTT also checks the [call and both field stores](proofs/output/src/CounterExecution.antt) in the emitted code. `rattle-wasm prove` still rejects Counter because the proof does not yet cover every path from startup to output
+The [Counter test](tests/address.test.mjs) checks `add` against its MIR and compares the three requests with the bytes printed by Node.js. AnTT checks [both field stores and the formatter’s first read](proofs/output/src/CounterExecution.antt) and rejects swapped imports. `rattle-wasm prove` still rejects Counter because the proof does not yet cover every path from startup to output
 
 ## Check address conversions
 

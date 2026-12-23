@@ -2,7 +2,8 @@
 
 ## Unreleased
 
-- Checked the [Counter call and field stores](tools/wasm/proofs/output/src/CounterExecution.antt) in the emitted WebAssembly and rejected three engine-valid changes
+- Checked [Counter imports, field stores and formatter entry](tools/wasm/proofs/output/src/CounterExecution.antt) and rejected five engine-valid changes
+- Checked [worker reuse and f64 calls](tools/wasm/tests/host-step.antt) in AnTT
 - Required [host calls](tools/wasm/proofs/output/src/Host.antt) to match the active instruction and preserve the caller’s continuation in the WASM proof models
 - Checked the [Counter method](tools/wasm/proofs/output/src/Counter.antt) against the compiled MIR and compared the ordered guest output with the requests in `main.rt`
 - Required a [source lowering proof](tools/wasm/proofs/output/src/Source.antt) for both WASM certificates
