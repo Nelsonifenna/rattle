@@ -7,6 +7,7 @@ from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from RattleDenotation.Operations use Invocation
 from RattleDenotation.Platform use Event
 from RattleDenotation.Program use Program
+from RattleLanguage.Value use Value
 from RattleMachine.Machine use Outcome, State, Step, running, halted, returned, faulted as mir-faulted
 from RattleMachine.Thread use Thread
 from RattleMachine.World use World
@@ -22,7 +23,7 @@ from native.Bool use eqb
 from native.List use get_elem?, length, take, drop
 from std.Bool use Bool, cond, true, false, ◌&&◌
 from std.List use List, [], ◌∷◌
-from std.Option use some
+from std.Option use Option, some
 from std.Path use ◌≡◌
 
 abbrev Words : Type 0
@@ -145,10 +146,10 @@ ffi-events s = s.host-trace
 abbrev pub ffi-foreign : FfiState → Words
 ffi-foreign s = (store-of s.cfg).memory
 
-abbrev pub FfiEnds : FfiState → Outcome → Type 0
-FfiEnds s (returned _) = (vs : Words) × (st : Store) × (s.cfg ≡ finished vs st)
-FfiEnds s mir-faulted = (st : Store) × (s.cfg ≡ faulted st)
-FfiEnds _ _ = ⊥
+abbrev pub FfiEnds : (Words → Option Value) → FfiState → Outcome → Type 0
+FfiEnds decode s (returned v) = (vs : Words) × (st : Store) × (s.cfg ≡ finished vs st) × (decode vs ≡ some v)
+FfiEnds _ s mir-faulted = (st : Store) × (s.cfg ≡ faulted st)
+FfiEnds _ _ _ = ⊥
 
 abbrev pub FfiLive : FfiState → Type 0
 FfiLive s = (fr : Frame) × (cs : List Frame) × (st : Store) × (s.cfg ≡ active fr cs st)
@@ -156,6 +157,7 @@ FfiLive s = (fr : Frame) × (cs : List Frame) × (st : Store) × (s.cfg ≡ acti
 mod _ (p : Program) (main : Invocation) (m : Module) (import-count : ℕ)
     (tbl : CallbackTable m import-count) (declared : List FfiDecl) (supplied : List Words)
     (valid-bindings : BindingsValid declared supplied)
+    (decode-result : Words → Option Value)
     (visible : State → Words → Type 0) (rel : FfiState → State → Type 0) where
 
   -- Target transitions for arbitrary declared FFI:
@@ -179,10 +181,10 @@ mod _ (p : Program) (main : Invocation) (m : Module) (import-count : ℕ)
   ffi-lift _ _ _ step = core-ffi step
 
   abbrev pub FfiMatch : FfiState → Type 0
-  FfiMatch = Match p main FfiState FfiMove ffi-events ffi-foreign visible FfiEnds FfiLive rel
+  FfiMatch = Match p main FfiState FfiMove ffi-events ffi-foreign visible (FfiEnds decode-result) FfiLive rel
 
   abbrev pub FfiRules : Type 0
-  FfiRules = Rules p main FfiState FfiMove ffi-events ffi-foreign visible FfiEnds FfiLive rel
+  FfiRules = Rules p main FfiState FfiMove ffi-events ffi-foreign visible (FfiEnds decode-result) FfiLive rel
 
   pub mk-ffi-rules :
       ((a b : Config) (es : List Event) → CoreStep m a b
@@ -196,7 +198,7 @@ mod _ (p : Program) (main : Invocation) (m : Module) (import-count : ℕ)
           → CallbackValid m import-count tbl slot sig
           → (before : FfiMatch (record { cfg = a; host-trace = es }))
           → (after : FfiMatch (record { cfg = b; host-trace = es })) × Step p before.state after.state)
-      → ((t : FfiState) (at : FfiMatch t) (out : Outcome) → FfiEnds t out
+      → ((t : FfiState) (at : FfiMatch t) (out : Outcome) → FfiEnds decode-result t out
           → at.state ≡ halted out (ffi-events t))
       → ((t : FfiState) (at : FfiMatch t) → FfiLive t
           → (ts : List Thread) × (w : World) × (at.state ≡ running ts w))

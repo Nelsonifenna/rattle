@@ -4,6 +4,7 @@ from Prim.Native.Nat use ℕ, zero, suc, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌
 from RattleDenotation.Operations use Invocation, on_memory, plain, reserve, for_frame
 from RattleDenotation.Platform use Event, map_refused
 from RattleDenotation.Program use Program
+from RattleLanguage.Value use Value
 from RattleLanguage.Bytes use end_of, range
 from RattleLanguage.MemoryOp use allocate_stack, map_pages
 from RattleLanguage.Syntax use
@@ -257,17 +258,18 @@ abbrev pub mem-foreign : MemState → Words
 mem-foreign (mem-core c _) = (store-of c).memory
 mem-foreign (mem-aborted _ st _) = st.memory
 
-abbrev pub MemEnds : MemState → Outcome → Type 0
-MemEnds (mem-core (finished _ _) _) (RattleMachine.Machine.returned _) = Unit {0}
-MemEnds (mem-core (faulted _) _) mir-faulted = Unit {0}
-MemEnds (mem-aborted k _ _) (aborted k') = k ≡ k'
-MemEnds _ _ = ⊥
+abbrev pub MemEnds : (Words → Option Value) → MemState → Outcome → Type 0
+MemEnds decode (mem-core (finished vs _) _) (RattleMachine.Machine.returned v) = decode vs ≡ some v
+MemEnds _ (mem-core (faulted _) _) mir-faulted = Unit {0}
+MemEnds _ (mem-aborted k _ _) (aborted k') = k ≡ k'
+MemEnds _ _ _ = ⊥
 
 abbrev pub MemLive : MemState → Type 0
 MemLive (mem-core (active _ _ _) _) = Unit {0}
 MemLive _ = ⊥
 
 mod _ (p : Program) (main : Invocation) (m : Module)
+    (decode-result : Words → Option Value)
     (visible : State → Words → Type 0) (rel : MemState → State → Type 0) where
 
   -- Target transition relation lifting every Core WASM instruction step alongside
@@ -287,10 +289,10 @@ mod _ (p : Program) (main : Invocation) (m : Module)
 
   -- Concrete Rules builder from local step preservation for Core, abort, and map-refusal.
   abbrev pub MemMatch : MemState → Type 0
-  MemMatch = Match p main MemState MemMove mem-events mem-foreign visible MemEnds MemLive rel
+  MemMatch = Match p main MemState MemMove mem-events mem-foreign visible (MemEnds decode-result) MemLive rel
 
   abbrev pub MemRules : Type 0
-  MemRules = Rules p main MemState MemMove mem-events mem-foreign visible MemEnds MemLive rel
+  MemRules = Rules p main MemState MemMove mem-events mem-foreign visible (MemEnds decode-result) MemLive rel
 
   pub mk-mem-rules :
       ((a b : Config) (es : List Event) → CoreStep m a b → (before : MemMatch (mem-core a es))
@@ -301,7 +303,7 @@ mod _ (p : Program) (main : Invocation) (m : Module)
       → ((a b : Config) (es : List Event) (size : ℕ)
           → (before : MemMatch (mem-core a es))
           → (after : MemMatch (mem-core b (es ++ [ map_refused size ]))) × Step p before.state after.state)
-      → ((t : MemState) (at : MemMatch t) (out : Outcome) → MemEnds t out
+      → ((t : MemState) (at : MemMatch t) (out : Outcome) → MemEnds decode-result t out
           → at.state ≡ halted out (mem-events t))
       → ((t : MemState) (at : MemMatch t) → MemLive t
           → (ts : List Thread) × (w : World) × (at.state ≡ running ts w))

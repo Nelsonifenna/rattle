@@ -6,13 +6,14 @@ from RattleDenotation.Operations use
     Invocation, AtomicOp, RequestAnswer, atomic, wait, spawn, on_world
 from RattleDenotation.Platform use Event, spawn_refused
 from RattleDenotation.Program use Program
+from RattleLanguage.Value use Value
 from RattleLanguage.Syntax use Ordering
 from RattleLanguage.Value use Pointer
 from RattleMachine.Fairness use
     IsFair, MayHang, Terminates, is_runnable, mover, missed_writes
 from RattleMachine.History use learn
 from RattleMachine.Machine use
-    Outcome, State, Step, Starts,
+    Outcome, State, Step, Starts, returned,
     schedules, performs, spawns, spawn_fails, running, is_asleep
 from RattleMachine.Proofs.Progress use nothing_newer
 from RattleMachine.Thread use Thread, Caller, Computation, at_node, new_thread
@@ -34,8 +35,8 @@ from native.List use get_elem?, length, set
 from std.Bool use Bool, true, false
 from std.List use List, [], ◌∷◌, ◌++◌
 from std.Logic use inl
-from std.Option use some
-from std.Path use ◌≡◌, refl, ap, subst
+from std.Option use Option, some
+from std.Path use ◌≡◌, refl, ap, subst, sym
 
 abbrev Words : Type 0
 Words = List ℕ
@@ -169,17 +170,29 @@ system-events sys = sys.trace
 abbrev pub system-foreign : WorkerSystem → Words
 system-foreign sys = sys.shared-memory
 
-abbrev pub WorkerEnds : WorkerSystem → Outcome → Type 0
-WorkerEnds sys out =
+abbrev pub WorkerEnds : (Words → Option Value) → WorkerSystem → Outcome → Type 0
+WorkerEnds decode sys (returned v) =
     (res : Words) × (st : Store) × (get_elem? sys.workers 0 ≡ some (RattleWasm.Machine.finished res st))
-    × (st.memory ≡ sys.shared-memory)
+    × (st.memory ≡ sys.shared-memory) × (decode res ≡ some v)
+WorkerEnds _ _ _ = ⊥
 
 abbrev pub WorkerLive : WorkerSystem → Type 0
 WorkerLive sys =
     (id : ℕ) × (fr : Frame) × (cs : List Frame) × (st : Store)
     × (get_elem? sys.workers id ≡ some (active fr cs st))
 
+-- A resumed worker sees every write since its last turn.
+abbrev pub resume : Config → Words → Config
+resume (active fr cs st) bytes = active fr cs (record st { memory = bytes })
+resume cfg _ = cfg
+
+resume-self : (a : Config) → resume a (RattleWasmOutput.Must.store-of a).memory ≡ a
+resume-self (active _ _ _) = refl
+resume-self (RattleWasm.Machine.finished _ _) = refl
+resume-self (RattleWasm.Machine.faulted _) = refl
+
 mod _ (p : Program) (main : Invocation) (m : Module)
+    (decode-result : Words → Option Value)
     (visible : State → Words → Type 0) (rel : WorkerSystem → State → Type 0) where
 
   -- Multi-worker target transitions:
@@ -188,7 +201,7 @@ mod _ (p : Program) (main : Invocation) (m : Module)
   pub data WorkerMove : WorkerSystem → WorkerSystem → Type 0 where
     core-worker : {sys : WorkerSystem} {a b : Config} (id : ℕ)
         → get_elem? sys.workers id ≡ some a
-        → CoreStep m a b
+        → CoreStep m (resume a sys.shared-memory) b
         → WorkerMove sys (record sys {
             workers = set sys.workers id b;
             shared-memory = (RattleWasmOutput.Must.store-of b).memory;
@@ -215,7 +228,8 @@ mod _ (p : Program) (main : Invocation) (m : Module)
             set-overwrite sys.workers id a b in
       subst (λ ws. WorkerMove (embed-worker sys id a)
               (record sys { workers = ws; shared-memory = (RattleWasmOutput.Must.store-of b).memory }))
-        overw (core-worker {sys = embed-worker sys id a} id at step)
+        overw (core-worker {sys = embed-worker sys id a} id at
+          (subst (λ cfg. CoreStep m cfg b) (sym (resume-self a)) step))
     where
       set-same-poly : {A : Type 0} (xs : List A) (i : ℕ) (v : A) → i < length xs
           → get_elem? (set xs i v) i ≡ some v
@@ -231,11 +245,11 @@ mod _ (p : Program) (main : Invocation) (m : Module)
 
   abbrev pub WorkerMatch : WorkerSystem → Type 0
   WorkerMatch = Match p main WorkerSystem WorkerMove
-      system-events system-foreign visible WorkerEnds WorkerLive rel
+      system-events system-foreign visible (WorkerEnds decode-result) WorkerLive rel
 
   abbrev pub WorkerRules : Type 0
   WorkerRules = Rules p main WorkerSystem WorkerMove
-      system-events system-foreign visible WorkerEnds WorkerLive rel
+      system-events system-foreign visible (WorkerEnds decode-result) WorkerLive rel
 
   -- Under sequential consistency (every matched MIR step has `missed_writes ≡ []`)
   -- and weak scheduler fairness (`scheduled` + `moves`), every infinite multi-worker
@@ -244,31 +258,31 @@ mod _ (p : Program) (main : Invocation) (m : Module)
       (step : (n : ℕ) → WorkerMove (target n) (target (suc n)))
       (initial : WorkerMatch (target 0))
       (sc : (n : ℕ) → IsSC ((mirror p main WorkerSystem WorkerMove
-              system-events system-foreign visible WorkerEnds WorkerLive rel
+              system-events system-foreign visible (WorkerEnds decode-result) WorkerLive rel
               rules target step initial).step n))
       (hang : MayHang) (turn : (id time : ℕ) → Type 0)
       (scheduled : (id now : ℕ) → (later : ℕ) × now ≤ later × turn id later)
       (moves : (id n : ℕ) → turn id n
           → is_runnable hang
               ((mirror p main WorkerSystem WorkerMove
-                  system-events system-foreign visible WorkerEnds WorkerLive rel
+                  system-events system-foreign visible (WorkerEnds decode-result) WorkerLive rel
                   rules target step initial).state n) id ≡ true
           → (thread : Thread) × (mover
               ((mirror p main WorkerSystem WorkerMove
-                  system-events system-foreign visible WorkerEnds WorkerLive rel
+                  system-events system-foreign visible (WorkerEnds decode-result) WorkerLive rel
                   rules target step initial).step n) ≡ some (id, thread)))
       → IsFair hang (mirror p main WorkerSystem WorkerMove
-          system-events system-foreign visible WorkerEnds WorkerLive rel
+          system-events system-foreign visible (WorkerEnds decode-result) WorkerLive rel
           rules target step initial)
         × (Starts p main initial.state → Terminates p main (IsFair hang)
             → ((n : ℕ) → WorkerLive (target n)) → ⊥)
   sc-fair-and-progress rules target step initial sc hang turn scheduled moves =
       let fresh = always-fresh p main WorkerSystem WorkerMove
-            system-events system-foreign visible WorkerEnds WorkerLive rel
+            system-events system-foreign visible (WorkerEnds decode-result) WorkerLive rel
             rules target step initial sc in
       (fair p main WorkerSystem WorkerMove
-          system-events system-foreign visible WorkerEnds WorkerLive rel
+          system-events system-foreign visible (WorkerEnds decode-result) WorkerLive rel
           rules target step initial hang turn scheduled moves fresh,
        progress p main WorkerSystem WorkerMove
-          system-events system-foreign visible WorkerEnds WorkerLive rel
+          system-events system-foreign visible (WorkerEnds decode-result) WorkerLive rel
           rules target step initial hang turn scheduled moves fresh)

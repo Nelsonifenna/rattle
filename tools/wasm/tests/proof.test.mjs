@@ -265,3 +265,48 @@ ffi-null-ok {m} {ic} {tbl} {sig} h = null-callback-rejected {m = m} {ic = ic} {t
     verifyTerm(claim(100))
     assert.throws(() => verifyTerm(claim(60)), /TypeMismatch.*sim-commit/)
 })
+
+test('Check the returned word and refresh shared memory on a worker turn', () => {
+    const claim = (memory, foreign, worker, byte) => `
+from Prim.Native.Nat use ℕ
+from RattleLanguage.Value use Value
+from RattleMachine.Machine use returned
+from RattleWasm.Machine use Store, finished, active, frame
+from RattleWasmOutput.Deposit use word
+from RattleWasmOutput.MemorySimulation use MemEnds, mem-core
+from RattleWasmOutput.FfiSimulation use FfiEnds
+from RattleWasmOutput.ConcurrencySimulation use WorkerEnds, resume
+from RattleWasmOutput.Output use start
+from std.Option use Option, some, none
+from std.List use List, [], ◌∷◌
+from std.Path use ◌≡◌, refl
+
+abbrev decode : List ℕ → Option Value
+decode (n ∷ []) = some (word n)
+decode _ = none
+
+abbrev st : Store
+st = record { globals = [ 1 ]; memory = [ 2 ] }
+
+pub memory-result : MemEnds decode (mem-core (finished [ 42 ] st) []) (returned (word ${memory}))
+memory-result = refl
+
+pub foreign-result : FfiEnds decode (record { cfg = finished [ 42 ] st; host-trace = [] })
+    (returned (word ${foreign}))
+foreign-result = ([ 42 ], st, refl, refl)
+
+pub worker-result : WorkerEnds decode
+    (record { workers = [ finished [ 42 ] st ]; shared-memory = [ 2 ]; out = start []; trace = [] })
+    (returned (word ${worker}))
+worker-result = ([ 42 ], st, refl, refl, refl)
+
+pub resumed : resume (active (frame 0 [] [] [] []) [] st) [ 3 ]
+    ≡ active (frame 0 [] [] [] []) [] (record st { memory = [ ${byte} ] })
+resumed = refl
+`
+    verifyTerm(claim(42, 42, 42, 3))
+    assert.throws(() => verifyTerm(claim(43, 42, 42, 3)), /TypeMismatch.*memory-result/)
+    assert.throws(() => verifyTerm(claim(42, 43, 42, 3)), /TypeMismatch.*foreign-result/)
+    assert.throws(() => verifyTerm(claim(42, 42, 43, 3)), /TypeMismatch.*worker-result/)
+    assert.throws(() => verifyTerm(claim(42, 42, 42, 2)), /TypeMismatch.*resumed/)
+})
