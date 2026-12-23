@@ -56,12 +56,13 @@ reject_translation() {
     "$work/prefix/wasm/bin/rattle-wasm" run --ffi > actual
     printf '42 7\n' | cmp - actual
     (
-        mkdir echo
-        cd echo
+        mkdir "$work/external project/echo"
+        cd "$work/external project/echo"
         cp "$root"/tools/wasm/tests/echo/{main.rt,ffi.json,ffi.mjs} .
         "$cli" build --ffi
         "$cli" run --ffi
         reject_translation
+        RATTLE_ECHO_PROJECT="$PWD" node --test "$root/tools/wasm/tests/echo.test.mjs"
     )
     (
         mkdir threads
@@ -112,6 +113,6 @@ for project in . shared model core output; do
 done
 node tools/wasm/proofs/check.mjs
 node tools/wasm/proofs/check-entry.mjs "$work/external project"
-RATTLE_ECHO_PROJECT="$work/external project/echo" node --test tools/wasm/tests/{entry,proof,address,host-step,echo}.test.mjs
+node --test tools/wasm/tests/{entry,proof,address,host-step}.test.mjs
 (cd "$work" && node "$root/tools/wasm/tests/acceptance.mjs")
 (cd "$work" && node --test "$root/tools/wasm/tests/results.test.mjs")
