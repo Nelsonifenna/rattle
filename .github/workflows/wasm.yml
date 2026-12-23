@@ -2,14 +2,51 @@ name: WASM verification
 on:
   pull_request:
     branches: [main]
+    paths-ignore:
+      - README.md
+      - CHANGELOG.md
+      - CONTRIBUTING.md
+      - SECURITY.md
+      - docs/.nojekyll
+      - docs/index.html
+      - docs/index.md
+      - docs/rattle.svg
+      - docs/llms.txt
+      - docs/social/preview.svg
+      - tools/tolk/**
+      - spec/tolk.spec.md
   workflow_dispatch:
+
+concurrency:
+  group: wasm-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
   attestations: read
 
 jobs:
+  changes:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    outputs:
+      wasm: ${{ steps.select.outputs.wasm }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+          sparse-checkout: .github
+      - id: select
+        name: Select WASM checks
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: python3 .github/scripts/ci.py --wasm
+
   verify:
+    needs: changes
+    if: needs.changes.outputs.wasm == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
