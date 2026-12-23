@@ -67,7 +67,7 @@ Both certificates require [MirDecoder](../tools/wasm/proofs/output/src/MirDecode
 
 The [host call model](../tools/wasm/proofs/output/src/Host.antt) reads the call index, checks the declaration and argument widths, and preserves the caller’s stack, locals, labels and continuation. The [section reader](../tools/wasm/proofs/output/src/Sections.antt) resolves function imports by index and reads i32, i64, f32 and f64 signatures. Counter checks all five imports in order. The [import-only fixture](../tools/wasm/tests/host-step.antt) checks f64 argument and result widths
 
-The [installed echo test](../tools/wasm/tests/echo.test.mjs) builds a guest that passes 1.0 to `app::echo`. [AnTT](../tools/wasm/proofs/output/src/Echo.antt) decodes the module, checks the empty callback table and allocator body, initializes the globals and 130 memory pages and derives a Core path from `_start` to the import and back to a zero return. The manifest and JavaScript binding must match the fixture byte for byte. The host contract requires the same result bits, unchanged memory and no events
+The [installed echo test](../tools/wasm/tests/echo.test.mjs) builds a guest that passes 1.0 to `app::echo`. [AnTT](../tools/wasm/proofs/output/src/Echo.antt) decodes the module, checks the empty callback table and allocator body, initializes the globals and 130 memory pages and derives a Core path from `_start` to the import and back to a zero return. The source, manifest and JavaScript binding must match the fixture byte for byte. The checker decodes the application MIR, looks up `app::main` and `app::echo` by ID and checks both bodies, including the call target and the bits of 1.0. The host contract requires the same result bits, unchanged memory and no events
 
 The proof assumes the JavaScript host follows that contract. It establishes one execution of this module. The general correspondence with source and MIR, nested callbacks and permissions for other hosts remain open. The installed CLI keeps rejecting this example as a translation certificate
 
@@ -82,7 +82,9 @@ The [pool model](../tools/wasm/proofs/output/src/ConcurrencySimulation.antt) sca
 
 The [host](../tools/wasm/host.mjs) probes each slot once. If a child finishes just after its probe, the caller continues at the next slot. After 16 misses, a reservation that returns 16 stops the run with `worker-limit` even if an earlier slot has become idle. The [Node tests](../tools/wasm/tests/threads.test.mjs) reproduce this schedule, successful reuse and exhaustion with all children busy
 
-[AnTT](../tools/wasm/proofs/output/src/ConcurrencySimulation.antt) derives exhaustion from the caller’s probe history and the previous allocation count. Child completions use current shared memory and project to worker steps. An uncontested idle first slot rules out a complete scan of misses. Competing claims, blocking waits, notification delivery, joins and fair scheduling remain open
+[AnTT](../tools/wasm/proofs/output/src/ConcurrencySimulation.antt) uses the same scan history for reuse, allocation and exhaustion. Each pending call keeps its cursor. A second call can interrupt the first, reserve slot 15 and send its job before the worker starts. The first call then reads 16 and stops. The counter reaches 17, while the pool still has 15 children and one queued job. The capacity proof includes every queued job
+
+The [witnesses](../tools/wasm/tests/host-step.antt) cover nested calls and startup in send order. Child completions use current shared memory and project to worker steps. Arbitrary interleavings, competing claims on an idle slot, blocking waits, notification delivery, joins and fair scheduling remain open
 
 To certify these profiles and [WASI Preview 1](../tools/wasm/proofs/output/src/WasiSimulation.antt), supply the step, completion and progress proofs for the emitted instructions and host effects. The worker theorem also requires a scheduling argument. These obligations remain open
 
@@ -246,11 +248,11 @@ Report the first difference at request 1 before comparing the final state
 
 The [Counter check](../tools/wasm/proofs/output/src/Counter.antt) reads the method and three requests from the fixture. It checks the lowered method against the unique `app::impl-Counter::add` record in the complete application MIR, including both field stores and the overflow call. Its evaluation agrees with `run_function` for every supplied context and argument list
 
-The [test](../tools/wasm/tests/address.test.mjs) compares stdout with the three lines derived from the requests. A separate [AnTT consumer](../tools/wasm/proofs/output/src/CounterExecution.antt) reads the module prefix through function 21. It resolves the exported entry, checks the calls to `main`, `add` and `Arguments::begin`, and proves both field stores and the formatter’s first global read at the selected instruction boundaries
+The [test](../tools/wasm/tests/address.test.mjs) compares stdout with the three lines derived from the requests. A separate [AnTT consumer](../tools/wasm/proofs/output/src/CounterExecution.antt) takes the complete module in consecutive chunks and decodes the prefix through function 22. It resolves the exported entry, checks the calls to `main`, `add` and `Arguments::begin`, and proves both field stores and the first global reads in `Arguments::begin` and `Printer::display` at the selected instruction boundaries
 
 Redirecting the method call, changing either field offset, reading the heap cursor in the formatter or swapping the two `sys` names breaks the check with the original MIR and stdout. These local steps assume execution reaches each site with the stated operands
 
-A separate check reads all seven active data segments, checks that they fit in memory without overlapping and matches the first payload against the labels used to derive the expected lines. Changing `request=` to `Request=` leaves the code prefix intact and changes all three lines. AnTT rejects the original claim. The test supplies the prefix and data section separately, leaving the intervening code outside the proof
+A separate check reads all seven active data segments, checks that they fit in memory without overlapping and matches the first payload against the labels used to derive the expected lines. Changing `request=` to `Request=` leaves the code prefix intact and changes all three lines. AnTT rejects the original claim. The checker verifies the size of the intervening code and trailing names without interpreting them. Changing the global index at `0xf21` preserves the old prefix, data and stdout. The local `display` step rejects it
 
 Proving reachability from the initialized store, the linked formatter and all target executions remains open. Keep `prove` and `verify` closed for Counter
 

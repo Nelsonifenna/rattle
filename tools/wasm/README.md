@@ -94,6 +94,8 @@ After `build --threads`, run `rattle-wasm check-memory`. The four entries in `al
 
 The `initializer` field shows the requested page count and the destination and length of each copy. With fresh memory and successful growth, [initialization](proofs/output/src/Initialize.antt) sets the heap cursor to the end of memory and leaves the lock free and the [region stack](proofs/output/src/Regions.antt) empty. Each completed operation keeps up to 32 entries and returns the last saved region first. The proof leaves starvation, worker failure and the page allocator calls open
 
+The [pool](proofs/output/src/ConcurrencySimulation.antt) counts a new worker as soon as the host reserves its slot. If two calls race for the last slot, the first reservation wins even if the worker has yet to start. The other call stops with `worker-limit`
+
 Workers take a ticket for each nonempty stdout write. They publish complete writes in ticket order. If a worker stops halfway through a copy, the reader still sees the previous [complete prefix](proofs/output/src/Output.antt)
 
 Each idle worker can run the next job, including jobs started by another worker
@@ -141,7 +143,7 @@ The adapter rejects live floating point remainder calls and uses the first 12 by
 
 ## Call a host function
 
-The [echo example](tests/echo/) passes 1.0 to JavaScript and returns zero. The [archive test](tests/echo.test.mjs) checks this execution in AnTT under an identity contract. General FFI translation remains open
+The [echo example](tests/echo/) passes 1.0 to JavaScript and returns zero. The [archive test](tests/echo.test.mjs) checks the source and both application MIR bodies in AnTT. It follows one execution under an identity contract. General FFI translation remains open
 
 Copy the three files from [the FFI example](tests/ffi/) to an empty directory
 
