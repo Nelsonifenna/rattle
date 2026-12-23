@@ -1,0 +1,131 @@
+-- Match Counter::add against its record in the complete application MIR.
+-- The two type IDs refer to Counter and the overflow handler's result.
+from Prim.Native.Nat use ℕ, ◌+◌, ◌/◌, ◌%◌
+from native.Bool use ltb
+from std.Bool use cond, Bool
+from RattleLanguage.Syntax use
+    Place, deref, field_of, named_term, generic, non_null, bool, int, u64, u8, usize,
+    u32, unit, raw_pointer, static_pointer, load, copy, binary, le, constant,
+    unary, not, gt, add, strict, operand
+from RattleWasmOutput.MirDecoder use Bytes, UnitHasFunction, Found, found
+from RattleDenotation.Context use Context
+from RattleDenotation.Denotation use run_function
+from RattleLanguage.Value use Value
+from RattleWasmOutput.Source use word, token, decimal, ascii, finish, ◌>>=◌
+from RattleWasmOutput.StructuredSource use
+    SFunc, SStmt, sassign, sstore, sreturn, sskip, scall, sif, sunreachable, sseq,
+    lower-func, eval-func, lower-func-sound
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Option use Option, some, none
+from std.Path use ◌≡◌
+
+abbrev field : ℕ → Place
+field i = field_of (deref (copy 0) (generic 0)) 0 i
+
+infixr 12 ◌then◌
+abbrev ◌then◌ : SStmt → SStmt → SStmt
+◌then◌ = sseq
+
+abbrev method : ℕ → ℕ → SFunc
+method next increment = record {
+  terms = [ named_term 14900305037787725448 [], named_term 9170520492979491060 [] ];
+  parameters = [ non_null, int u64, int u64 ];
+  result = bool;
+  variables = [ non_null, bool, bool, int u64, int u64, int u64, int u64, bool, generic 1,
+      non_null, non_null, usize, int u32, unit, raw_pointer, non_null, non_null ];
+  body =
+    sassign 3 (static_pointer 17584211730070451229) then
+    sassign 6 (load (field 0)) then
+    sassign 5 (binary le (int u64) (copy 1) (copy 6)) then
+    sif (copy 5) (sreturn (constant bool 0)) sskip then
+    sstore (field 0) (copy next) then
+    sassign 7 (load (field 1)) then
+    sassign 9 (unary not (int u64) (copy increment)) then
+    sassign 10 (binary gt (int u64) (copy 7) (copy 9)) then
+    sif (copy 10) (scall 11 4175302284485605729
+      [ constant (int u8) 0, copy 3, constant (int u64) 55834574856 ] then sunreachable) sskip then
+    sassign 8 (binary (add strict) (int u64) (copy 7) (copy increment)) then
+    sstore (field 1) (copy 8) then
+    sassign 4 (operand (constant bool 1)) then
+    sreturn (copy 4);
+}
+
+abbrev argument : Bytes → Option (ℕ × Bytes)
+argument bs = choose (word "q" bs) (word "delta" bs)
+  where
+    choose : Option Bytes → Option Bytes → Option (ℕ × Bytes)
+    choose (some rest) _ = some (1, rest)
+    choose _ (some rest) = some (2, rest)
+    choose _ _ = none
+
+abbrev parse-prefix : Bytes → Option (SFunc × Bytes)
+parse-prefix bs =
+    token "#![dialect(Rust)]" bs >>= token "struct Counter {" >>= token "last: u64," >>=
+    token "count: u64," >>= token "}" >>= token "impl Counter {" >>=
+    token "fn add(&mut self, q: u64, delta: u64) -> bool {" >>= token "if q <= self.last {" >>=
+    token "return false;" >>= token "}" >>= token "self.last =" >>= argument >>= λ next.
+    token ";" next.1 >>= token "self.count +=" >>= argument >>= λ increment.
+    token ";" increment.1 >>= word "true" >>= token "}" >>= token "}" >>= token "fn main()" >>= λ rest.
+    some (method next.0 increment.0, rest)
+
+abbrev parse-method : Bytes → Option SFunc
+parse-method bs = parse-prefix bs >>= λ pair. some pair.0
+
+abbrev name : Bytes
+name = [ 97, 112, 112, 58, 58, 105, 109, 112, 108, 45, 67, 111, 117, 110, 116, 101, 114, 58, 58, 97, 100, 100 ]
+
+abbrev pub HasAdd : Bytes → Bytes → Type 0
+HasAdd bs file = (tree : SFunc) × (parse-method bs ≡ some tree)
+    × UnitHasFunction file 18339417902888484103 name (lower-func tree)
+    × ((ctx : Context) (args : List Value) → eval-func ctx tree args ≡ run_function ctx (lower-func tree) args)
+
+pub check-add : (bs file : Bytes) → parse-method bs ≡ some (method 1 2) →
+    Found file 18339417902888484103 name (lower-func (method 1 2)) → HasAdd bs file
+check-add bs file parsed row =
+    (method 1 2, parsed, found file 18339417902888484103 name (lower-func (method 1 2)) row,
+        λ ctx. lower-func-sound ctx (method 1 2))
+
+-- Check one observed trace independently of the compiler and guest.
+-- The input grammar admits three requests with operands below 256.
+abbrev Request : Type 0
+Request = ℕ × ℕ
+
+abbrev request : Bytes → Option (Request × Bytes)
+request bs =
+    token "(" bs >>= decimal >>= λ q.
+    token "," q.1 >>= decimal >>= λ delta.
+    token ")" delta.1 >>= λ rest. some ((q.0, delta.0), rest)
+
+abbrev requests : Bytes → Option (List Request)
+requests bs =
+    token "{" bs >>= token "let mut counter = Counter { last: 0, count: 0 };" >>=
+    token "for (q, delta) in [" >>= request >>= λ a.
+    token "," a.1 >>= request >>= λ b.
+    token "," b.1 >>= request >>= λ c.
+    token "] {" c.1 >>= token "let accepted = counter.add(q, delta);" >>=
+    token "println!(\"request={q} accepted={accepted} last={} count={}\", counter.last, counter.count);" >>=
+    token "}" >>= token "}" >>= finish [ a.0, b.0, c.0 ]
+
+-- Even three accepted deltas sum to at most 765.
+abbrev number : ℕ → Bytes
+number n = cond (ltb n 10) [ 48 + n ]
+    (cond (ltb n 100) [ 48 + n / 10, 48 + n % 10 ]
+        [ 48 + n / 100, 48 + (n / 10) % 10, 48 + n % 10 ])
+
+abbrev line : ℕ → Bool → ℕ → ℕ → Bytes
+line q ok last count = ascii "request=" ++ number q ++ ascii " accepted=" ++
+    cond ok (ascii "true") (ascii "false") ++ ascii " last=" ++ number last ++
+    ascii " count=" ++ number count ++ [ 10 ]
+
+abbrev trace : List Request → ℕ → ℕ → Bytes
+trace [] _ _ = []
+trace ((q, delta) ∷ rest) last count =
+    let ok = ltb last q in
+    let next = cond ok q last in
+    let total = cond ok (count + delta) count in
+    line q ok next total ++ trace rest next total
+
+abbrev pub Observed : Bytes → Bytes → Type 0
+Observed bs output =
+    (parse-method bs ≡ some (method 1 2)) ×
+    (parse-prefix bs >>= λ pair. requests pair.1 >>= λ xs. some (trace xs 0 0)) ≡ some output

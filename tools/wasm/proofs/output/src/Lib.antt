@@ -20,6 +20,7 @@ pub mod WasiSimulation
 pub mod FfiSimulation
 pub mod Packed
 pub mod MirDecoder
+pub mod Counter
 pub mod StructuredSource
 pub mod Sections
 pub mod Source

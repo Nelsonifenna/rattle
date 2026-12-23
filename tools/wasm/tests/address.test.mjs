@@ -11,10 +11,12 @@ import {
 import { execFileSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { build, sha } from '../driver.mjs'
+import { build, run, sha } from '../driver.mjs'
 import { inspectMemory } from '../proofs/certificate.mjs'
 import { checkListing, inspect } from '../inspect.mjs'
 import { addressEvidence, initialization, mutexEvidence } from '../proofs/address.mjs'
+import { list } from '../proofs/deposit.mjs'
+import { mutate } from './counter/check.mjs'
 import { verifyTerm } from '../proofs/entry.mjs'
 
 function project(t) {
@@ -56,6 +58,46 @@ test('Reject a missing or misplaced WABT instruction before checking memory', (t
         /opcode mismatch/
     )
     assert.throws(() => checkListing(bytes, listing + '\n' + load), /after the code section/)
+})
+
+test('Match Counter::add in the application MIR and check each line of guest output', async (t) => {
+    const source = read(new URL('./counter/main.rt', import.meta.url), 'utf8')
+    const compile = (text) => {
+        const out = project(t)
+        build(Buffer.from(text), out)
+        return out
+    }
+    const dir = compile(source)
+    const { stdout, code } = await run(Buffer.from(source), dir)
+    assert.equal(code, 0)
+    const claim = (out, input = source, output = stdout) => `
+from Prim.Native.Nat use ℕ
+from RattleWasmOutput.Counter use HasAdd, check-add, Observed
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Path use refl
+
+abbrev file : List ℕ
+file = ${list(read(join(out, 'program.rtm')))}
+
+abbrev input : List ℕ
+input = ${list(Buffer.from(input))}
+
+pub counter-method : HasAdd input file
+counter-method = check-add input file refl refl
+
+pub counter-output : Observed input ${list(output)}
+counter-output = (refl, refl)
+`
+    verifyTerm(claim(dir))
+    const edited = compile(mutate(source))
+    assert.throws(() => verifyTerm(claim(edited)), /TypeMismatch.*counter-method/)
+    const changed = source.replace('self.count += delta;', 'self.count += q;')
+    assert.throws(() => verifyTerm(claim(dir, changed)), /TypeMismatch.*counter-method/)
+    const [first, second, third] = stdout.toString().trimEnd().split('\n')
+    const swapped = Buffer.from([second, first, third, ''].join('\n'))
+    assert.throws(() => verifyTerm(claim(dir, source, swapped)), /TypeMismatch.*counter-output/)
+    const different = source.replace('(2, 1)', '(2, 3)')
+    assert.throws(() => verifyTerm(claim(dir, different)), /TypeMismatch.*counter-output/)
 })
 
 test('Counter checks local address fragments without certifying the program', (t) => {

@@ -5,6 +5,8 @@
 from Prim.Native.Nat use ℕ, zero, suc, ◌%◌, ◌/◌, ◌+◌, ◌*◌
 from RattleIeee.Float use Format, binary32, binary64
 from RattleLanguage.Syntax use
+    Term, named_term, type_term, Place, deref, field_of, element_of, further, unaligned,
+    load, address_of, variant_at, static_pointer, store,
     Function, Body, Statement, Ty, IntTy, Operand, Rvalue, Mode, UnaryOp, BinaryOp,
     BulkOp, AbortKind, FunctionRef, GenericArg,
     unit, bool, usize, isize, raw_pointer, non_null, int, float, maybe_nan, generic,
@@ -362,6 +364,20 @@ encode-callee (indirect p) = 2 ∷ encode-operand p
 encode-callee (indirect_c p) = 3 ∷ encode-operand p
 encode-callee _ = [ 256 ]
 
+-- Walk from the outer projection back to the base pointer. The file
+-- stores the same projections in the order in which they are applied.
+abbrev place-bytes : Place → List Bytes → Bytes
+place-bytes (deref ptr t) parts = encode-operand ptr ++ encode-ty t ++ encode-vector (λ x. x) parts
+place-bytes (field_of p v i) parts = place-bytes p ((0 ∷ (encode-count v ++ encode-count i)) ∷ parts)
+place-bytes (element_of p x) parts = place-bytes p ((1 ∷ encode-operand x) ∷ parts)
+place-bytes (further p x) parts = place-bytes p ((2 ∷ encode-operand x) ∷ parts)
+place-bytes (unaligned p) parts = place-bytes p ([ 3 ] ∷ parts)
+
+abbrev encode-term : Term → Bytes
+encode-term (named_term id args) = 4 ∷ (little 8 id ++ encode-vector encode-count args)
+encode-term (type_term t) = 0 ∷ encode-ty t
+encode-term _ = [ 256 ]
+
 abbrev pub encode-rvalue : Rvalue → Bytes
 encode-rvalue (operand x) = 0 ∷ encode-operand x
 encode-rvalue (unary op t x) = 1 ∷ (encode-unary op ++ encode-ty t ++ encode-operand x)
@@ -373,6 +389,10 @@ encode-rvalue (bit_cast a b x) = 7 ∷ (encode-ty a ++ encode-ty b ++ encode-ope
 encode-rvalue (construct t v xs) = 10 ∷ (encode-ty t ++ encode-count v ++ encode-vector encode-operand xs)
 encode-rvalue (extract x v i) = 11 ∷ (encode-operand x ++ encode-count v ++ encode-count i)
 encode-rvalue (variant_of x) = 12 ∷ encode-operand x
+encode-rvalue (load p) = 13 ∷ place-bytes p []
+encode-rvalue (address_of p) = 14 ∷ place-bytes p []
+encode-rvalue (variant_at p) = 15 ∷ place-bytes p []
+encode-rvalue (static_pointer id) = 25 ∷ little 8 id
 encode-rvalue (size_of t) = 16 ∷ encode-ty t
 encode-rvalue (align_of t) = 17 ∷ encode-ty t
 encode-rvalue _ = [ 256 ]
@@ -388,6 +408,7 @@ abbrev mutual
 
   encode-stmt : Statement → Bytes
   encode-stmt (assign i rhs) = 0 ∷ (encode-count i ++ encode-rvalue rhs)
+  encode-stmt (store p x) = 1 ∷ (place-bytes p [] ++ encode-operand x)
   encode-stmt (bulk i op xs) = 3 ∷ (encode-count i ++ (encode-bulk op ∷ encode-vector encode-operand xs))
   encode-stmt (call i ref xs) = 4 ∷ (encode-count i ++ encode-callee ref ++ encode-vector encode-operand xs)
   encode-stmt (with_storage i t b) = 6 ∷ (encode-count i ++ encode-ty t ++ encode-raw (body-len b) (encode-stmts b))
@@ -403,7 +424,7 @@ abbrev mutual
 
 abbrev pub encode-function : Function → Bytes
 encode-function f =
-    encode-count f.generics.parameter_count ++ encode-count (length f.generics.terms) ++
+    encode-count f.generics.parameter_count ++ encode-vector encode-term f.generics.terms ++
     encode-vector encode-ty f.parameters ++ encode-ty f.result ++
     encode-vector encode-ty f.variables ++ [ 0 ] ++
     encode-raw (body-len f.body) (encode-stmts f.body)
@@ -433,11 +454,11 @@ abbrev select : ℕ → Option Unit → Option Record
 select _ none = none
 select id (some u) = lookup-id id u.functions
 
-abbrev Found : Bytes → ℕ → Bytes → Function → Type 0
+abbrev pub Found : Bytes → ℕ → Bytes → Function → Type 0
 Found file id name f = select id (decode-unit file) ≡
     some (record { id = id; name = name; body = encode-function f })
 
-found : (file : Bytes) (id : ℕ) (name : Bytes) (f : Function) →
+pub found : (file : Bytes) (id : ℕ) (name : Bytes) (f : Function) →
     Found file id name f → UnitHasFunction file id name f
 found file id name f = prove (decode-unit file) refl
   where
