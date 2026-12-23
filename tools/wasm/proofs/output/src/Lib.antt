@@ -22,6 +22,7 @@ pub mod FfiSimulation
 pub mod Packed
 pub mod MirDecoder
 pub mod Counter
+pub mod CounterExecution
 pub mod StructuredSource
 pub mod Sections
 pub mod Source

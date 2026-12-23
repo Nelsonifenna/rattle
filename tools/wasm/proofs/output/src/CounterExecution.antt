@@ -1,0 +1,123 @@
+-- The section reader resolves _start, main and add. These local Core
+-- steps assume execution reaches each stated instruction boundary.
+from Prim.Native.Nat use ℕ, ◌+◌
+from RattleWasm.Binary use terminal, terminal64
+from RattleWasm.Execution use zeros
+from RattleWasm.Machine use
+    Frame, Label, Store, Step, Callee, callee, Exported, here, active, frame, call, store, bytes-of
+from RattleWasm.Memory use Store as Stored
+from RattleWasm.Module use Module, Code, function
+from RattleWasmOutput.Entry use name
+from RattleWasm.Numeric use i32, i64
+from RattleWasm.Typing use Signature, aligned
+from RattleWasmOutput.Counter use HasAdd, Observed
+from RattleWasmOutput.Sections use counter-bodies
+from native.List use drop
+from std.Bool use true
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Option use Option, some, none
+from std.Path use refl, ◌≡◌, sym, subst
+
+abbrev Bytes : Type 0
+Bytes = List ℕ
+
+abbrev add-type : Signature
+add-type = record { parameters = [ i64, i64, i64 ]; results = [ i32 ] }
+
+abbrev main-type : Signature
+main-type = record { parameters = []; results = [ i32 ] }
+
+-- Project the three selected functions into Core. Other bodies and types
+-- are arbitrary. No assumption about a callee is needed in this projection.
+abbrev wrapper : Code
+wrapper = record { locals = []; code = [ 16, 16, 11 ] }
+
+abbrev project : Code → Code → Module → (ℕ → Signature) → (ℕ → Code) → Module
+project main method m t c = record m {
+  types = [ t 0, t 1, t 2, t 3, t 4, t 5, t 6, t 7, t 8, t 9, t 10, main-type, t 12, t 13, add-type ];
+  functions = [ 0, 1, 2, 3, 4, 5, 6, 3, 7, 4, 8, 9, 9, 9, 10, 11, 11, 12, 1, 13, 14 ];
+  exports = [ record { name = name; target = function 15 } ];
+  codes = [ c 0, c 1, c 2, c 3, c 4, c 5, c 6, c 7, c 8, c 9, c 10, c 11, c 12, c 13,
+      c 14, wrapper, main, c 17, c 18, c 19, method ];
+}
+
+abbrev Resolution : Code → Code → Type 0
+Resolution main method = (m : Module) (t : ℕ → Signature) (c : ℕ → Code) →
+    let image = project main method m t c in
+    Exported image.exports name 15 × Callee image 15 main-type wrapper
+    × Callee image 16 main-type main × Callee image 20 add-type method
+
+resolve : (main method : Code) → Resolution main method
+resolve main method m t c = (here, callee {t = 11} refl refl refl,
+    callee {t = 11} refl refl refl, callee {t = 14} refl refl refl)
+
+abbrev Start : Code → Type 0
+Start main = (m : Module) (st : Store) → Callee m 16 main-type main →
+    Step m (active (frame 1 [ 16, 16, 11 ] [] [] []) [] st)
+      (active (frame 1 main.code [] (zeros main.locals) []) [ frame 1 [ 11 ] [] [] [] ] st)
+
+abbrev Invoke : Bytes → Code → Type 0
+Invoke code method =
+    (m : Module) (st : Store) (r ptr q delta : ℕ) (stack ls : Bytes) (labels : List Label)
+    (cs : List Frame) → Callee m 20 add-type method →
+    Step m (active (frame r code (delta ∷ q ∷ ptr ∷ stack) ls labels) cs st)
+      (active (frame 1 method.code [] ([ ptr, q, delta ] ++ zeros method.locals) [])
+        (frame r (drop 2 code) stack ls labels ∷ cs) st)
+
+abbrev Update : Bytes → ℕ → Type 0
+Update code offset =
+    (m : Module) (st : Store) (r address value : ℕ) (stack ls : Bytes) (labels : List Label)
+    (cs : List Frame) (memory : Bytes) →
+    Stored st.memory (address + offset) (bytes-of 8 value) true memory →
+    Step m (active (frame r code (value ∷ address ∷ stack) ls labels) cs st)
+      (active (frame r (drop 3 code) stack ls labels) cs (record st { memory = memory }))
+
+abbrev Sites : Option (Code × Code) → Type 0
+Sites none = ⊥
+Sites (some (main, method)) =
+    Resolution main method × Start main × Invoke (drop 474 main.code) method
+    × Update (drop 76 method.code) 0 × Update (drop 171 method.code) 8
+
+abbrev pub Checked : Bytes → Type 0
+Checked prefix = Sites (counter-bodies prefix)
+
+pub start-main : (main : Code) → Start main
+start-main main m st body = call (terminal omega omega (λ h. omega)) body omega
+
+pub invoke-add : (tail : Bytes) (method : Code) → Invoke (16 ∷ 20 ∷ tail) method
+invoke-add tail method m st r ptr q delta stack ls labels cs body =
+    call (terminal omega omega (λ h. omega)) body omega
+
+pub save-last : (tail : Bytes) → Update (55 ∷ 0 ∷ 0 ∷ tail) 0
+save-last tail m st r address value stack ls labels cs memory writes =
+    store refl omega (aligned (terminal omega omega (λ h. omega)) omega omega
+      (terminal64 omega omega (λ h. omega)) omega) writes
+
+pub save-count : (tail : Bytes) → Update (55 ∷ 0 ∷ 8 ∷ tail) 8
+save-count tail m st r address value stack ls labels cs memory writes =
+    store refl omega (aligned (terminal omega omega (λ h. omega)) omega omega
+      (terminal64 omega omega (λ h. omega)) omega) writes
+
+abbrev Shape : Option (Code × Code) → Type 0
+Shape none = ⊥
+Shape (some (main, method)) =
+    (drop 474 main.code ≡ 16 ∷ 20 ∷ drop 476 main.code)
+    × (drop 76 method.code ≡ 55 ∷ 0 ∷ 0 ∷ drop 79 method.code)
+    × (drop 171 method.code ≡ 55 ∷ 0 ∷ 8 ∷ drop 174 method.code)
+
+local-steps : (decoded : Option (Code × Code)) → Shape decoded → Sites decoded
+local-steps none bad = absurd bad
+local-steps (some (main, method)) (jump, last, count) =
+    (resolve main method, start-main main,
+     subst (λ code. Invoke code method) (sym jump) (invoke-add (drop 476 main.code) method),
+     subst (λ code. Update code 0) (sym last) (save-last (drop 79 method.code)),
+     subst (λ code. Update code 8) (sym count) (save-count (drop 174 method.code)))
+
+pub check : (prefix : Bytes) → Shape (counter-bodies prefix) → Checked prefix
+check prefix = local-steps (counter-bodies prefix)
+
+-- Keep the measured output distinct from the Core step obligations.
+pub record LocalEvidence (source mir prefix output : Bytes) : Type 0 where
+    pub method : HasAdd source mir
+    pub observed : Observed source output
+    pub steps : Checked prefix
