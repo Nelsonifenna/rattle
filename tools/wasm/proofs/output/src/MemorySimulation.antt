@@ -275,7 +275,7 @@ MemLive (mem-core (active _ _ _) _) = Unit {0}
 MemLive _ = ⊥
 
 abbrev pub abort-import : Import
-abort-import = record { space = "rattle"; name = [ 97, 98, 111, 114, 116 ];
+abort-import = record { space = [ 114, 97, 116, 116, 108, 101 ]; name = [ 97, 98, 111, 114, 116 ];
     sig = record { parameters = [ i32 ]; results = [] } }
 
 -- map_pages is the first local helper. Refusal needs a real execution

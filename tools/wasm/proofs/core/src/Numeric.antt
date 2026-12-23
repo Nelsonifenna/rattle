@@ -14,7 +14,7 @@ from std.Option use Option, none, some
 from std.Path use refl, ◌≡◌
 
 pub data Scalar : Type 0 where
-  i32 i64 f32 : Scalar
+  i32 i64 f32 f64 : Scalar
 
 abbrev flag : Bool → ℕ
 flag b = cond b 1 0

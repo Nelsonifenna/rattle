@@ -1,7 +1,7 @@
 -- Concurrency, sequentially consistent WASM atomics, worker pool scheduling,
 -- allocator lock, region stack, shared stdout ticket queue, and fairness-based
 -- progress simulation against RattleMachine.Machine and Simulation.antt.
-from Prim.Native.Nat use ℕ, zero, suc, ◌%◌, ◌+◌, ◌*◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use ℕ, zero, suc, ◌/◌, ◌%◌, ◌+◌, ◌*◌, ◌<◌, ◌≤◌
 from RattleDenotation.Operations use
     Invocation, AtomicOp, RequestAnswer, atomic, wait, spawn, on_world
 from RattleDenotation.Platform use Event, spawn_refused
@@ -24,7 +24,7 @@ from RattleTrees.Node use op
 from RattleTrees.Tree use root
 from RattleWasm.Machine use Config, Frame, Store, Step as CoreStep, active
 from RattleWasm.Module use Module, Code
-from RattleWasm.Machine use Callee, Exported, frame, faulted, bytes-of, little
+from RattleWasm.Machine use Callee, Exported, frame, finished, faulted, bytes-of, little
 from RattleWasm.Memory use Store as Stored
 from RattleWasm.Execution use zeros
 from RattleWasm.Numeric use i32, i64
@@ -36,12 +36,13 @@ from RattleWasmOutput.Output use
 from RattleWasmOutput.Regions use Execution as RegionRun, Valid as RegionValid, valid as region-valid, Event as RegionEvent
 from RattleWasmOutput.Simulation use
     Match, Rules, mirror, always-fresh, fair, progress
-from native.List use get_elem?, length, set, take, drop
+from native.Nat use div-add-mod
+from native.List use get_elem?, length, length-set, set, take, drop
 from std.Bool use Bool, true, false
 from std.List use List, [], ◌∷◌, ◌++◌, map
 from std.Logic use inl
-from std.Option use Option, some
-from std.Path use ◌≡◌, refl, ap, subst, sym
+from std.Option use Option, some, none
+from std.Path use ◌≡◌, refl, ap, subst, sym, ◌∙◌
 
 abbrev Words : Type 0
 Words = List ℕ
@@ -197,11 +198,11 @@ resume-self (RattleWasm.Machine.finished _ _) = refl
 resume-self (RattleWasm.Machine.faulted _) = refl
 
 abbrev pub stdout-import : Import
-stdout-import = record { space = "sys"; name = [ 119, 114, 105, 116, 101 ];
+stdout-import = record { space = [ 115, 121, 115 ]; name = [ 119, 114, 105, 116, 101 ];
     sig = record { parameters = [ i64, i64, i64 ]; results = [ i64 ] } }
 
 abbrev pub spawn-import : Import
-spawn-import = record { space = "rattle"; name = [ 115, 112, 97, 119, 110 ];
+spawn-import = record { space = [ 114, 97, 116, 116, 108, 101 ]; name = [ 115, 112, 97, 119, 110 ];
     sig = record { parameters = [ i32, i64, i32, i32 ]; results = [ i32 ] } }
 
 abbrev pub Enabled : WorkerSystem → ℕ → Site → Words → Type 0
@@ -219,6 +220,78 @@ printed sys id s ptr n =
       out = publish (enqueue sys.out w) w [] [];
       trace = sys.trace ++ exchange w;
     }
+
+-- Slot zero belongs to the parent. A scan never revisits a busy slot.
+abbrev pub scan : ℕ → List Config → Option ℕ
+scan i [] = none
+scan i (finished [] _ ∷ rest) = some i
+scan i (_ ∷ rest) = scan (suc i) rest
+
+abbrev pub idle : WorkerSystem → Option ℕ
+idle sys = scan 1 (drop 1 sys.workers)
+
+-- Both words cross the Int32Array boundary as unsigned bit patterns.
+abbrev pub halves : ℕ → ℕ × ℕ
+halves arg = (arg % 4294967296, arg / 4294967296)
+
+abbrev pub unpack : ℕ × ℕ → ℕ
+unpack pair = pair.0 + 4294967296 * pair.1
+
+pub round-trip : (arg : ℕ) → unpack (halves arg) ≡ arg
+round-trip arg = omega (div-add-mod arg 4294967296)
+
+-- One successful compareExchange reserves the slot until the job returns.
+pub data Slot : Type 0 where
+  free : Slot
+  claimed : Slot
+  ready : ℕ → ℕ × ℕ → ℕ → ℕ → Slot
+  running-job : Words → Slot
+
+abbrev pub claim : Slot → Option Slot
+claim free = some claimed
+claim _ = none
+
+abbrev pub publish-job : Slot → ℕ → ℕ → ℕ → ℕ → Option Slot
+publish-job claimed entry arg region size = some (ready entry (halves arg) region size)
+publish-job _ _ _ _ _ = none
+
+abbrev pub wake : Slot → Option Slot
+wake (ready entry pair region size) = some (running-job [ entry, unpack pair, region, size ])
+wake _ = none
+
+pub dispatch : (entry arg region size : ℕ) →
+    wake (ready entry (halves arg) region size) ≡ some (running-job [ entry, arg, region, size ])
+dispatch entry arg region size =
+    ap (λ x. some (running-job [ entry, x, region, size ])) (round-trip arg)
+
+-- After a failed probe, completion can change the pool but not the cursor.
+pub data Probe (m : Module) : List Config → ℕ → List Config → ℕ → Type 0 where
+  miss : (ws : List Config) (i : ℕ) (fr : Frame) (cs : List Frame) (st : Store)
+      → get_elem? ws i ≡ some (active fr cs st) → Probe m ws i ws (suc i)
+  complete : (ws : List Config) (i j : ℕ) (fr : Frame) (st : Store)
+      → 0 < j → get_elem? ws j ≡ some (active fr [] st)
+      → CoreStep m (active fr [] st) (finished [] st)
+      → Probe m ws i (set ws j (finished [] st)) i
+
+abbrev pub reused : WorkerSystem → ℕ → ℕ → Site → Store → Code → Words → WorkerSystem
+reused sys id slot s old c args =
+    let child = active (frame 0 c.code [] (args ++ zeros c.locals) []) []
+        (record old { memory = sys.shared-memory }) in
+    record sys { workers = set (set sys.workers id (returned-to s [ 1 ] sys.shared-memory)) slot child }
+
+pub pool-size : (sys : WorkerSystem) (id slot : ℕ) (s : Site) (old : Store) (c : Code) (args : Words) →
+    length (reused sys id slot s old c args).workers ≡ length sys.workers
+pool-size sys id slot s old c args =
+    let parent = returned-to s [ 1 ] sys.shared-memory in
+    let child = active (frame 0 c.code [] (args ++ zeros c.locals) []) []
+        (record old { memory = sys.shared-memory }) in
+    length-set (set sys.workers id parent) slot child ∙ length-set sys.workers id parent
+
+-- Only a busy child can justify a failed probe in a stable pool.
+abbrev pub busy-children : List Config → Type 0
+busy-children [] = Unit {0}
+busy-children (active _ _ _ ∷ rest) = busy-children rest
+busy-children _ = ⊥
 
 pub data WorkerHost (m : Module) (imports : List Import) : WorkerSystem → WorkerSystem → Type 0 where
   stdout : (sys : WorkerSystem) (id : ℕ) (s : Site) (ptr n : ℕ)
@@ -247,9 +320,18 @@ pub data WorkerHost (m : Module) (imports : List Import) : WorkerSystem → Work
       → WorkerHost m imports sys (record sys {
           workers = set sys.workers id (returned-to s [ 1 ] sys.shared-memory);
         })
+  reuse-child : (sys : WorkerSystem) (id slot : ℕ) (s : Site) (old : Store)
+      (entry arg region size idx : ℕ) (c : Code)
+      → Enabled sys id s [ entry, arg, region, size ]
+      → Calls imports s spawn-import [ entry, arg, region, size ]
+      → length sys.workers ≤ 17 → idle sys ≡ some slot
+      → get_elem? sys.workers slot ≡ some (finished [] old)
+      → Exported m.exports [ 114, 97, 116, 116, 108, 101, 95, 116, 104, 114, 101, 97, 100 ] idx
+      → Callee m idx (record { parameters = spawn-import.sig.parameters; results = [] }) c
+      → WorkerHost m imports sys (reused sys id slot s old c [ entry, unpack (halves arg), region, size ])
   start-child : (sys : WorkerSystem) (id : ℕ) (s : Site) (args : Words) (idx : ℕ) (c : Code)
       → Enabled sys id s args → Calls imports s spawn-import args
-      → length sys.workers < 17
+      → idle sys ≡ none → length sys.workers < 17
       → Exported m.exports [ 114, 97, 116, 116, 108, 101, 95, 116, 104, 114, 101, 97, 100 ] idx
       → Callee m idx (record { parameters = spawn-import.sig.parameters; results = [] }) c
       → WorkerHost m imports sys (record sys {
@@ -265,9 +347,7 @@ pub data SupervisorStop (imports : List Import) : WorkerSystem → Type 0 where
   worker-limit : (sys : WorkerSystem) (id : ℕ) (s : Site) (args : Words)
       → Enabled sys id s args → Calls imports s spawn-import args
       → length sys.workers ≡ 17
-      → ((slot : ℕ) → 0 < slot → slot < 17 →
-           (fr : Frame) × (cs : List Frame) × (st : Store) ×
-           (get_elem? sys.workers slot ≡ some (active fr cs st)))
+      → busy-children (drop 1 sys.workers)
       → SupervisorStop imports sys
   output-limit : (sys : WorkerSystem) (id : ℕ) (s : Site) (ptr n : ℕ)
       → Enabled sys id s [ 1, ptr, n ] → Calls imports s stdout-import [ 1, ptr, n ]

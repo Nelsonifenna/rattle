@@ -5,21 +5,23 @@ from RattleWasm.Memory use Store as Stored
 from RattleWasm.Machine use bytes-of
 from RattleLanguage.Syntax use user_abort
 from RattleWasm.Binary use terminal, positive64
-from RattleWasm.Machine use Store, active, finished, faulted, frame, callee, next, halt, constant64, out, by-end
-from RattleWasm.Module use Module, Code
-from RattleWasm.Numeric use i32, i64
+from RattleWasm.Machine use Config, Store, here, active, finished, faulted, frame, callee, next, halt, constant64, out, by-end
+from RattleWasm.Module use Module, Code, function
+from RattleWasm.Numeric use i32, i64, f32, f64
+from RattleWasmOutput.Sections use host-imports
 from RattleWasm.Typing use Signature
 from RattleWasmOutput.Host use Site, calling, returned-to, caller
 from RattleWasmOutput.MemorySimulation use MemHost, mem-core, mem-aborted, abort-import, abort-call, map-refuse-call
 from RattleWasmOutput.WasiSimulation use WasiHost, wasi-core, wasi-exited, exit-import, exit-event, proc-exit-step, committed,
     wasi-write-events, WriteSite, write-import, fd-write-step, fd-write-error
 from RattleWasmOutput.FfiSimulation use
-    FfiDecl, CallbackTable, FfiHost, Contract, callback, answer, foreign-import, foreign-call, callback-invoke
+    GuestCall, FfiDecl, CallbackTable, FfiHost, Contract, callback, answer, foreign-import, foreign-call, callback-invoke
 from RattleWasmOutput.ConcurrencySimulation use WorkerHost, WorkerSystem, stdout-import, printed, stdout, atomic-store, wait-mismatch,
-    SupervisorStop, child-fault
+    SupervisorStop, child-fault, worker-limit, spawn-import, reuse-child, idle, scan, Probe, miss, complete,
+    free, claimed, ready, running-job, claim, publish-job, wake
 from RattleWasmOutput.Output use start
-from native.List use get_elem?, take, drop
-from std.List use List, [], ◌∷◌
+from native.List use get_elem?, take, drop, length
+from std.List use List, [], ◌∷◌, ◌++◌
 from std.Option use none, some
 from std.Bool use true, false
 from std.Path use refl, ◌≡◌
@@ -147,3 +149,88 @@ mismatch = wait-mismatch waiting 0 site 0 0 10 refl refl omega omega omega (λ h
 
 pub failed-child : SupervisorStop [] (record sys { workers = [ calling site [ 1, 0, 3 ], faulted st ] })
 failed-child = child-fault _ 1 st omega refl
+
+-- A complete module with one import ffi.c : f64 -> f64.
+abbrev double : FfiDecl
+double = record decl { sig = record { parameters = [ f64 ]; results = [ f64 ] } }
+
+abbrev double-file : List ℕ
+double-file = [ 0, 97, 115, 109, 1, 0, 0, 0, 1, 6, 1, 96, 1, 124, 1, 124,
+    2, 9, 1, 3, 102, 102, 105, 1, 99, 0, 0 ]
+
+pub decoded-double : host-imports double-file ≡ some [ foreign-import double ]
+decoded-double = refl
+
+abbrev echo : Contract
+echo _ args _ _ ptr payload events reply =
+    (ptr ≡ 0) × (payload ≡ []) × (events ≡ []) × (reply ≡ answer args)
+
+pub double-step : GuestCall double-file app 1 table [ double ] [ double.name ] echo
+    (record { cfg = calling site [ 4607182418800017408 ]; host-trace = [] })
+    (record { cfg = returned-to site [ 4607182418800017408 ] st.memory; host-trace = [] })
+double-step = ([ foreign-import double ], decoded-double, foreign-call site [] double 0 [ 4607182418800017408 ] 0 [] st.memory [] [ 4607182418800017408 ]
+    refl (refl, refl, refl, refl, refl) refl
+    (0, terminal omega omega (λ _. omega), refl, (omega, tt))
+    (refl, refl, refl, refl) (omega, refl) (omega, tt))
+
+abbrev busy : Config
+busy = active (frame 0 [ 11 ] [] [] []) [] st
+
+abbrev others : List Config
+others = [ busy, busy, busy, busy, busy, busy, busy, busy, busy, busy, busy, busy, busy, busy, busy ]
+
+abbrev spawning : Config
+spawning = calling site [ 7, 9223372039002259457, 32, 64 ]
+
+abbrev full : WorkerSystem
+full = record sys { workers = [ spawning, finished [] st ] ++ others; shared-memory = [ 88 ] }
+
+abbrev thread : Code
+thread = record { locals = []; code = [ 11 ] }
+
+abbrev threaded : Module
+threaded = record m {
+    exports = [ record { name = [ 114, 97, 116, 116, 108, 101, 95, 116, 104, 114, 101, 97, 100 ]; target = function 1 } ];
+    types = [ spawn-import.sig, record { parameters = spawn-import.sig.parameters; results = [] } ];
+    functions = [ 0, 1 ]; codes = [ code, thread ];
+}
+
+pub restart : WorkerHost threaded [ spawn-import ] full (record full {
+    workers = [ returned-to site [ 1 ] [ 88 ],
+        active (frame 0 [ 11 ] [] [ 7, 9223372039002259457, 32, 64 ] []) []
+            (record st { memory = [ 88 ] }) ] ++ others;
+})
+restart = reuse-child full 0 1 site st 7 9223372039002259457 32 64 1 thread refl
+    (0, terminal omega omega (λ _. omega), refl, (omega, (omega, (omega, (omega, tt)))))
+    omega refl refl here (callee refl refl refl)
+
+pub reserve : claim free ≡ some claimed
+reserve = refl
+
+pub exclusive : claim claimed ≡ none
+exclusive = refl
+
+pub release-job : publish-job claimed 7 9223372039002259457 32 64 ≡ some (ready 7 (2147483649, 2147483648) 32 64)
+release-job = refl
+
+pub receive : wake (ready 7 (2147483649, 2147483648) 32 64) ≡ some (running-job [ 7, 9223372039002259457, 32, 64 ])
+receive = refl
+
+abbrev occupied : List Config
+occupied = [ spawning, busy ] ++ others
+
+pub exhausted : (length occupied ≡ 17) × (scan 1 (drop 1 occupied) ≡ none)
+exhausted = (refl, refl)
+
+pub limit : SupervisorStop [ spawn-import ] (record full { workers = occupied })
+limit = worker-limit _ 0 site [ 7, 9223372039002259457, 32, 64 ] refl
+    (0, terminal omega omega (λ _. omega), refl, (omega, (omega, (omega, (omega, tt))))) refl tt
+
+pub passed : Probe threaded occupied 1 occupied 2
+passed = miss occupied 1 _ [] st refl
+
+pub late : Probe threaded occupied 2 full.workers 2
+late = complete occupied 2 1 _ st omega refl (out by-end)
+
+pub next-scan : (scan 2 (drop 2 full.workers) ≡ none) × (idle full ≡ some 1)
+next-scan = (refl, refl)

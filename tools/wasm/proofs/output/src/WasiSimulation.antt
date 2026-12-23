@@ -170,10 +170,10 @@ WasiLive (wasi-core (active _ _ _) _) = Unit {0}
 WasiLive _ = ⊥
 
 abbrev pub exit-import : Import
-exit-import = record { space = "wasi_snapshot_preview1"; name = [ 112, 114, 111, 99, 95, 101, 120, 105, 116 ]; sig = proc-exit-sig }
+exit-import = record { space = [ 119, 97, 115, 105, 95, 115, 110, 97, 112, 115, 104, 111, 116, 95, 112, 114, 101, 118, 105, 101, 119, 49 ]; name = [ 112, 114, 111, 99, 95, 101, 120, 105, 116 ]; sig = proc-exit-sig }
 
 abbrev pub write-import : Import
-write-import = record { space = "wasi_snapshot_preview1"; name = [ 102, 100, 95, 119, 114, 105, 116, 101 ]; sig = fd-write-sig }
+write-import = record { space = [ 119, 97, 115, 105, 95, 115, 110, 97, 112, 115, 104, 111, 116, 95, 112, 114, 101, 118, 105, 101, 119, 49 ]; name = [ 102, 100, 95, 119, 114, 105, 116, 101 ]; sig = fd-write-sig }
 
 abbrev pub exit-event : ℕ → Event
 exit-event code = requested 0 (record { name = "proc_exit"; arguments = [ code ]; sent = [] })

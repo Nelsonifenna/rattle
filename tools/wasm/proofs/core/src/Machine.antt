@@ -6,7 +6,7 @@ from RattleWasm.Binary use Signed64, Unsigned
 from RattleWasm.Execution use Transition, running, trapped, zeros
 from RattleWasm.Memory use Access, Store as Stored
 from RattleWasm.Module use Code, Export, Limits, Module, Segment, function
-from RattleWasm.Numeric use Scalar, f32, i32, i64
+from RattleWasm.Numeric use Scalar, f32, f64, i32, i64
 from RattleWasm.Typing use
     Expression, MemArg, Signature, block-type, is-memory, memory-exponent, memory-type, push,
     results-of
@@ -61,6 +61,7 @@ abbrev pub scalar-bits : Scalar → ℕ
 scalar-bits i32 = 32
 scalar-bits i64 = 64
 scalar-bits f32 = 32
+scalar-bits f64 = 64
 
 abbrev pub loaded : ℕ → List ℕ → ℕ
 loaded op raw =

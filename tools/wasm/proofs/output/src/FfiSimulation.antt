@@ -23,6 +23,7 @@ from RattleWasm.Execution use zeros
 from RattleWasmOutput.Host use caller
 from RattleWasmOutput.Host use Site, Import, Calls, calling, returned-to, Fits
 from RattleWasmOutput.Must use store-of
+from RattleWasmOutput.Sections use host-imports
 from RattleWasmOutput.Simulation use Match, Rules
 from native.Bool use eqb
 from native.List use get_elem?, length, take, drop
@@ -48,6 +49,7 @@ abbrev scalar-eq : Scalar → Scalar → Bool
 scalar-eq i32 i32 = true
 scalar-eq i64 i64 = true
 scalar-eq RattleWasm.Numeric.f32 RattleWasm.Numeric.f32 = true
+scalar-eq RattleWasm.Numeric.f64 RattleWasm.Numeric.f64 = true
 scalar-eq _ _ = false
 
 abbrev scalars-eq : List Scalar → List Scalar → Bool
@@ -160,7 +162,7 @@ abbrev pub FfiLive : FfiState → Type 0
 FfiLive s = (fr : Frame) × (cs : List Frame) × (st : Store) × (s.cfg ≡ active fr cs st)
 
 abbrev pub foreign-import : FfiDecl → Import
-foreign-import decl = record { space = "ffi"; name = decl.name; sig = decl.sig }
+foreign-import decl = record { space = [ 102, 102, 105 ]; name = decl.name; sig = decl.sig }
 
 -- The contract selects a result or a tail callback and the precise bytes
 -- and events it may produce. It cannot replace a caller or the prior trace.
@@ -196,6 +198,14 @@ pub data FfiHost (m : Module) (ic : ℕ) (tbl : CallbackTable m ic)
           (record { cfg = calling s args; host-trace = es })
           (record { cfg = active (frame (length sig.results) c.code [] (values ++ zeros c.locals) [])
               (caller s ∷ s.callers) (record s.store { memory = memory }); host-trace = es ++ events })
+
+-- Select the call table from the type and import sections of the guest.
+-- The callback table and effect contract remain separate obligations.
+abbrev pub GuestCall : Words → (m : Module) → (ic : ℕ) → CallbackTable m ic →
+    List FfiDecl → List Words → Contract → FfiState → FfiState → Type 0
+GuestCall file m ic tbl declared supplied permit before after =
+    (imports : List Import) × (host-imports file ≡ some imports)
+    × FfiHost m ic tbl declared supplied imports permit before after
 
 mod _ (p : Program) (main : Invocation) (m : Module) (import-count : ℕ)
     (tbl : CallbackTable m import-count) (declared : List FfiDecl) (supplied : List Words)

@@ -7,6 +7,15 @@ const source = readFileSync(new URL('./host-step.antt', import.meta.url), 'utf8'
 test('Check the host transitions and their exact successors', () => verifyTerm(source))
 
 const changes = [
+    ['limit', 'record full { workers = occupied }', 'record full { workers = full.workers }'],
+    ['restart', 'reuse-child full 0 1', 'reuse-child full 0 2'],
+    ['restart', 'record st { memory = [ 88 ] }', 'record st { memory = [ 89 ] }'],
+    ['exclusive', 'claim claimed ≡ none', 'claim claimed ≡ some claimed'],
+    ['receive', 'wake (ready 7 (2147483649,', 'wake (ready 7 (2147483648,'],
+    ['next-scan', 'scan 2 (drop 2 full.workers) ≡ none', 'scan 2 (drop 2 full.workers) ≡ some 1'],
+    ['decoded-double', '96, 1, 124, 1, 124', '96, 1, 125, 1, 124'],
+    ['decoded-double', '96, 1, 124, 1, 124', '96, 1, 124, 1, 125'],
+    ['double-step', 'returned-to site [ 4607182418800017408 ]', 'returned-to site [ 0 ]'],
     ['abort-step', 'calling site [ 0 ]', 'active (frame 1 [ 106, 11 ] [ 1, 2 ] [] []) [] st'],
     ['refuse-step', 'returned-to site [ 0 ] st.memory', 'returned-to site [ 0 ] []'],
     ['exit-step', 'calling site [ 23 ]', 'finished [ 23 ] st'],

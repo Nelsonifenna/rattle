@@ -8,11 +8,12 @@ from std.Bool use Bool, cond, true, false, ◌&&◌
 from std.List use List, [], ◌∷◌, ◌++◌
 from std.Option use Option, some, none
 from std.Path use ◌≡◌
+from RattleWasmOutput.Host use Import as HostImport
 from RattleWasmOutput.Entry use entry-bytes, name
 from RattleWasmOutput.Layout use project
 from RattleWasm.Module use Code, Module, Global, Export as Binding, function, memory
 from RattleWasm.Typing use Signature
-from RattleWasm.Numeric use Scalar, i32, i64
+from RattleWasm.Numeric use Scalar, i32, i64, f32, f64
 from wasm.Deposit use exported, wrapper, frame, body, adapter, forward, Code as Op, end as finish,
     trap, greater, minus, plus, get, put, call, branch, block, choose
 
@@ -166,9 +167,10 @@ Credit file =
       some ([ 102, 102, 105 ], [ 97, 112, 112, 58, 58, 108, 105, 109, 105, 116 ], (word, word)))
 
 -- Project the decoded entry module into the integer Core. Abstract only
--- the slots the invocation proof never reads. The Core has no f64 import.
-abbrev scalar : ℕ → Option Scalar
-scalar b = cond (eqb b 127) (some i32) (cond (eqb b 126) (some i64) none)
+-- the slots the invocation proof never reads.
+abbrev pub scalar : ℕ → Option Scalar
+scalar b = cond (eqb b 127) (some i32) (cond (eqb b 126) (some i64)
+    (cond (eqb b 125) (some f32) (cond (eqb b 124) (some f64) none)))
 
 abbrev copies : ℕ → Scalar → List Scalar
 copies zero t = []
@@ -278,6 +280,26 @@ read-credit file = decode file >>= λ m.
 
 abbrev pub Instructions : Bytes → Type 0
 Instructions file = read-credit file ≡ some ((frame, body), (adapter, forward))
+
+abbrev scalars : Bytes → Option (List Scalar)
+scalars [] = some []
+scalars (b ∷ bs) = scalar b >>= λ t. scalars bs >>= λ ts. some (t ∷ ts)
+
+abbrev import-table : List Sig → List Import → Option (List HostImport)
+import-table ts [] = some []
+import-table ts ((space, (label, i)) ∷ rest) =
+    get_elem? ts i >>= λ sig. scalars sig.0 >>= λ args. scalars sig.1 >>= λ results.
+    import-table ts rest >>= λ tail.
+    some (record { space = space; name = label;
+        sig = record { parameters = args; results = results } } ∷ tail)
+
+-- Read both sections in order. Only function imports belong to this profile.
+abbrev pub host-imports : Bytes → Option (List HostImport)
+host-imports file =
+    section 1 (vector (tagged 96 (pair bytes bytes))) (drop 8 file) >>= λ ts.
+    section 2 (vector (pair bytes (pair bytes (tagged 0 u32)))) ts.1 >>= λ imports.
+    cond (equal (take 8 file) [ 0, 97, 115, 109, 1, 0, 0, 0 ])
+        (import-table ts.0 imports.0) none
 
 -- Read the Counter prefix through function 20. The remaining bodies,
 -- data segments and debug names are outside this local obligation.

@@ -10,7 +10,7 @@ from std.Option use Option, some, none, some-injective, none-ne-some
 from std.Path use ◌≡◌, refl, sym, subst
 from RattleWasm.Binary use Signed64, positive64, negative64, more64, Signed32, positive, negative, more
 from RattleWasmOutput.MemoryStep use index, unsigned, execute, read as read-memory, read-fault, commit, write-fault
-from RattleWasm.Numeric use Scalar, i32, i64, f32, UnaryOp, BinaryOp,
+from RattleWasm.Numeric use Scalar, i32, i64, f32, f64, UnaryOp, BinaryOp,
     eqz32, eqz64, clz32, ctz32, clz64, ctz64, convert, reinterpret,
     extend8, wrap, extend-s, extend-u, eq32, ne32, lts32, lt32, gtu32, leu32, ge32, eq64, ne64,
     lt64, gt64, le64, ge64, add32, sub32, mul32, div32, rem32,
@@ -362,6 +362,7 @@ agrees {m} (fault {r} {labels} {cs} {st} t) = local m r labels cs st t
 agrees (enter {ty = none} _) = refl
 agrees (enter {ty = some i64} _) = refl
 agrees (enter {ty = some f32} _) = refl
+agrees (enter {ty = some f64} _) = refl
 agrees {m} (enter {r} {ty = some i32} {body} {tail} {stack} {ls} {labels} {cs} {st} expr) =
     via (scan (length body) body) (11 ∷ tail)
         (λ xs. some (open-block m r labels cs st body stack ls (drop 1 xs))) _
