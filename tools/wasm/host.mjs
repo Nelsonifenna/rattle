@@ -9,7 +9,7 @@ const IDLE = 1,
     RUN = 3
 const slotIndex = (slot) => 1 + slot * 6
 
-function spawner(pool, send, stop) {
+export function spawner(pool, send, stop) {
     return (entry, argument, region, bytes) => {
         if (!pool) stop('host-error')
         const job = [

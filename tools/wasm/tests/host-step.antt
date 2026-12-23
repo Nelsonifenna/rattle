@@ -18,6 +18,7 @@ from RattleWasmOutput.FfiSimulation use
     GuestCall, FfiDecl, CallbackTable, FfiHost, Contract, callback, answer, foreign-import, foreign-call, callback-invoke
 from RattleWasmOutput.ConcurrencySimulation use WorkerHost, WorkerSystem, stdout-import, printed, stdout, atomic-store, wait-mismatch,
     SupervisorStop, child-fault, worker-limit, spawn-import, reuse-child, idle, scan, Probe, miss, complete,
+    Sweep, scanned, observe, fetch-add,
     free, claimed, ready, running-job, claim, publish-job, wake
 from RattleWasmOutput.Output use start
 from native.List use get_elem?, take, drop, length
@@ -147,7 +148,10 @@ pub mismatch : WorkerHost m [] waiting
     (record waiting { workers = [ returned-to site [ 1 ] waiting.shared-memory ] })
 mismatch = wait-mismatch waiting 0 site 0 0 10 refl refl omega omega omega (λ h. omega)
 
-pub failed-child : SupervisorStop [] (record sys { workers = [ calling site [ 1, 0, 3 ], faulted st ] })
+abbrev crashed : WorkerSystem
+crashed = record sys { workers = [ calling site [ 1, 0, 3 ], faulted st ] }
+
+pub failed-child : SupervisorStop m [] crashed crashed
 failed-child = child-fault _ 1 st omega refl
 
 -- A complete module with one import ffi.c : f64 -> f64.
@@ -182,8 +186,11 @@ others = [ busy, busy, busy, busy, busy, busy, busy, busy, busy, busy, busy, bus
 abbrev spawning : Config
 spawning = calling site [ 7, 9223372039002259457, 32, 64 ]
 
+abbrev fresh : Store
+fresh = record st { memory = [ 88 ] }
+
 abbrev full : WorkerSystem
-full = record sys { workers = [ spawning, finished [] st ] ++ others; shared-memory = [ 88 ] }
+full = record sys { workers = [ spawning, finished [] fresh ] ++ others; shared-memory = [ 88 ] }
 
 abbrev thread : Code
 thread = record { locals = []; code = [ 11 ] }
@@ -200,7 +207,7 @@ pub restart : WorkerHost threaded [ spawn-import ] full (record full {
         active (frame 0 [ 11 ] [] [ 7, 9223372039002259457, 32, 64 ] []) []
             (record st { memory = [ 88 ] }) ] ++ others;
 })
-restart = reuse-child full 0 1 site st 7 9223372039002259457 32 64 1 thread refl
+restart = reuse-child full 0 1 site fresh 7 9223372039002259457 32 64 1 thread refl
     (0, terminal omega omega (λ _. omega), refl, (omega, (omega, (omega, (omega, tt)))))
     omega refl refl here (callee refl refl refl)
 
@@ -222,15 +229,50 @@ occupied = [ spawning, busy ] ++ others
 pub exhausted : (length occupied ≡ 17) × (scan 1 (drop 1 occupied) ≡ none)
 exhausted = (refl, refl)
 
-pub limit : SupervisorStop [ spawn-import ] (record full { workers = occupied })
-limit = worker-limit _ 0 site [ 7, 9223372039002259457, 32, 64 ] refl
-    (0, terminal omega omega (λ _. omega), refl, (omega, (omega, (omega, (omega, tt))))) refl tt
-
-pub passed : Probe threaded occupied 1 occupied 2
+pub passed : Probe threaded [ 88 ] occupied 1 occupied 2
 passed = miss occupied 1 _ [] st refl
 
-pub late : Probe threaded occupied 2 full.workers 2
+pub late : Probe threaded [ 88 ] occupied 2 full.workers 2
 late = complete occupied 2 1 _ st omega refl (out by-end)
 
 pub next-scan : (scan 2 (drop 2 full.workers) ≡ none) × (idle full ≡ some 1)
 next-scan = (refl, refl)
+
+abbrev job : List ℕ
+job = [ 7, 9223372039002259457, 32, 64 ]
+
+abbrev initial-pool : WorkerSystem
+initial-pool = record full { workers = occupied }
+
+-- Only child one changes. Each other child is busy at its own probe.
+remaining : (first : Config) →
+    let ws = [ spawning, first ] ++ others in Sweep threaded [ 88 ] 0 site job ws 2 ws
+remaining first =
+    let ws = [ spawning, first ] ++ others in
+    observe refl (miss ws 2 _ [] st refl) (
+    observe refl (miss ws 3 _ [] st refl) (
+    observe refl (miss ws 4 _ [] st refl) (
+    observe refl (miss ws 5 _ [] st refl) (
+    observe refl (miss ws 6 _ [] st refl) (
+    observe refl (miss ws 7 _ [] st refl) (
+    observe refl (miss ws 8 _ [] st refl) (
+    observe refl (miss ws 9 _ [] st refl) (
+    observe refl (miss ws 10 _ [] st refl) (
+    observe refl (miss ws 11 _ [] st refl) (
+    observe refl (miss ws 12 _ [] st refl) (
+    observe refl (miss ws 13 _ [] st refl) (
+    observe refl (miss ws 14 _ [] st refl) (
+    observe refl (miss ws 15 _ [] st refl) (
+    observe refl (miss ws 16 _ [] st refl) (
+    scanned ws refl)))))))))))))))
+
+pub limit : SupervisorStop threaded [ spawn-import ] initial-pool initial-pool
+limit = worker-limit initial-pool 0 site job occupied 16 17 refl
+    (0, terminal omega omega (λ _. omega), refl, (omega, (omega, (omega, (omega, tt)))))
+    omega (observe refl passed (remaining busy)) (fetch-add occupied 16 refl) omega
+
+pub late-limit : SupervisorStop threaded [ spawn-import ] initial-pool full
+late-limit = worker-limit initial-pool 0 site job full.workers 16 17 refl
+    (0, terminal omega omega (λ _. omega), refl, (omega, (omega, (omega, (omega, tt)))))
+    omega (observe refl passed (observe refl late (remaining (finished [] fresh))))
+    (fetch-add full.workers 16 refl) omega

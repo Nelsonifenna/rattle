@@ -7,9 +7,15 @@ const source = readFileSync(new URL('./host-step.antt', import.meta.url), 'utf8'
 test('Check the host transitions and their exact successors', () => verifyTerm(source))
 
 const changes = [
-    ['limit', 'record full { workers = occupied }', 'record full { workers = full.workers }'],
+    ['limit', 'worker-limit initial-pool 0 site job occupied', 'worker-limit full 0 site job occupied'],
+    [
+        'late-limit',
+        'observe refl passed (observe refl late (remaining (finished [] fresh)))',
+        'observe refl late (remaining (finished [] fresh))'
+    ],
+    ['late-limit', 'fetch-add full.workers 16 refl', 'fetch-add full.workers 15 refl'],
     ['restart', 'reuse-child full 0 1', 'reuse-child full 0 2'],
-    ['restart', 'record st { memory = [ 88 ] }', 'record st { memory = [ 89 ] }'],
+    ['restart', 'record st { memory = [ 88 ] }) ]', 'record st { memory = [ 89 ] }) ]'],
     ['exclusive', 'claim claimed ≡ none', 'claim claimed ≡ some claimed'],
     ['receive', 'wake (ready 7 (2147483649,', 'wake (ready 7 (2147483648,'],
     ['next-scan', 'scan 2 (drop 2 full.workers) ≡ none', 'scan 2 (drop 2 full.workers) ≡ some 1'],

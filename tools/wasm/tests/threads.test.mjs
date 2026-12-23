@@ -7,8 +7,46 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { appendOutput, execute, maxWorkers } from '../host.mjs'
+import { appendOutput, execute, maxWorkers, spawner } from '../host.mjs'
 import { build, run, sha } from '../driver.mjs'
+
+// Observe the real compareExchange and finish the first job at a fixed point.
+for (const schedule of ['idle before scan', 'busy throughout', 'idle after first probe']) {
+    test('Scan a full worker pool with slot zero ' + schedule, (t) => {
+        const pool = new Int32Array(new SharedArrayBuffer(97 * 4))
+        pool[0] = 16
+        for (let i = 0; i < 16; i++) pool[1 + 6 * i] = 3
+        if (schedule === 'idle before scan') pool[1] = 1
+        const seen = []
+        const exchange = Atomics.compareExchange
+        t.mock.method(Atomics, 'compareExchange', (array, index, expected, replacement) => {
+            const previous = exchange(array, index, expected, replacement)
+            if (array === pool) {
+                seen.push(index)
+                if (index === 1 && schedule === 'idle after first probe') Atomics.store(pool, 1, 1)
+            }
+            return previous
+        })
+        const spawn = spawner(pool, assert.fail, (reason) => {
+            throw Error(reason)
+        })
+        const start = () => spawn(7, 9223372039002259457n, 32, 64)
+        if (schedule === 'idle before scan') {
+            assert.equal(start(), 1)
+            assert.deepEqual(seen, [1])
+            assert.deepEqual([...pool.slice(0, 7)], [16, 3, 7, -2147483647, -2147483648, 32, 64])
+        } else {
+            assert.throws(start, /^Error: worker-limit$/)
+            assert.deepEqual(
+                seen,
+                Array.from({ length: 16 }, (_, i) => 1 + 6 * i)
+            )
+            assert.equal(pool[0], 17)
+            assert.equal(pool[1], schedule === 'busy throughout' ? 3 : 1)
+            assert.ok(pool.slice(2, 7).every((word) => word === 0))
+        }
+    })
+}
 
 test('Publish only complete writes when a worker stops during a copy', () => {
     const control = new Int32Array(new SharedArrayBuffer(16))

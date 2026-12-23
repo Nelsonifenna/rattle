@@ -265,13 +265,13 @@ dispatch entry arg region size =
     ap (λ x. some (running-job [ entry, x, region, size ])) (round-trip arg)
 
 -- After a failed probe, completion can change the pool but not the cursor.
-pub data Probe (m : Module) : List Config → ℕ → List Config → ℕ → Type 0 where
+pub data Probe (m : Module) (memory : Words) : List Config → ℕ → List Config → ℕ → Type 0 where
   miss : (ws : List Config) (i : ℕ) (fr : Frame) (cs : List Frame) (st : Store)
-      → get_elem? ws i ≡ some (active fr cs st) → Probe m ws i ws (suc i)
+      → get_elem? ws i ≡ some (active fr cs st) → Probe m memory ws i ws (suc i)
   complete : (ws : List Config) (i j : ℕ) (fr : Frame) (st : Store)
       → 0 < j → get_elem? ws j ≡ some (active fr [] st)
-      → CoreStep m (active fr [] st) (finished [] st)
-      → Probe m ws i (set ws j (finished [] st)) i
+      → CoreStep m (resume (active fr [] st) memory) (finished [] (record st { memory = memory }))
+      → Probe m memory ws i (set ws j (finished [] (record st { memory = memory }))) i
 
 abbrev pub reused : WorkerSystem → ℕ → ℕ → Site → Store → Code → Words → WorkerSystem
 reused sys id slot s old c args =
@@ -287,11 +287,47 @@ pool-size sys id slot s old c args =
         (record old { memory = sys.shared-memory }) in
     length-set (set sys.workers id parent) slot child ∙ length-set sys.workers id parent
 
--- Only a busy child can justify a failed probe in a stable pool.
-abbrev pub busy-children : List Config → Type 0
-busy-children [] = Unit {0}
-busy-children (active _ _ _ ∷ rest) = busy-children rest
-busy-children _ = ⊥
+-- A scanner owns a pending spawn. Each miss advances its cursor once.
+-- Returning from a child does not rewind any scanner.
+pub data Sweep (m : Module) (memory : Words) (id : ℕ) (s : Site) (args : Words)
+    : List Config → ℕ → List Config → Type 0 where
+  scanned : (ws : List Config)
+      → get_elem? ws id ≡ some (calling s args)
+      → Sweep m memory id s args ws 17 ws
+  observe : {ws next last : List Config} {i j : ℕ}
+      → get_elem? ws id ≡ some (calling s args)
+      → Probe m memory ws i next j
+      → Sweep m memory id s args next j last
+      → Sweep m memory id s args ws i last
+
+-- Completion only adds idle slots. Without a competing claim, an idle
+-- first child rules out every history that reaches the allocation counter.
+still-idle : (ws : List Config) (j : ℕ) (old fresh : Store) →
+    get_elem? ws 1 ≡ some (finished [] old) →
+    (st : Store) × (get_elem? (set ws j (finished [] fresh)) 1 ≡ some (finished [] st))
+still-idle [] j old fresh h = absurd (cc h)
+still-idle (x ∷ []) j old fresh h = absurd (cc h)
+still-idle (x ∷ y ∷ xs) zero old fresh h = (old, h)
+still-idle (x ∷ y ∷ xs) (suc zero) old fresh h = (fresh, refl)
+still-idle (x ∷ y ∷ xs) (suc (suc j)) old fresh h = (old, h)
+
+pub no-idle-miss : {m : Module} {memory : Words} {id : ℕ} {s : Site} {args : Words}
+    {ws last : List Config} {i : ℕ} → Sweep m memory id s args ws i last →
+    i ≡ 1 → (old : Store) → get_elem? ws 1 ≡ some (finished [] old) → ⊥
+no-idle-miss (scanned _ _) eq old h = omega
+no-idle-miss (observe _ (miss ws i fr cs st at) _) eq old h =
+    let busy : get_elem? ws 1 ≡ some (active fr cs st) =
+        subst (λ n. get_elem? ws n ≡ some (active fr cs st)) eq at in
+    cc (busy, h)
+no-idle-miss {memory = memory} (observe _ (complete ws i j fr st _ _ _) rest) eq old h =
+    let kept = still-idle ws j old (record st { memory = memory }) h in
+    no-idle-miss rest eq kept.0 kept.1
+
+-- Atomics.add returns the old count. The parent occupies index zero in
+-- workers and is not included in the host's count of allocated slots.
+pub data Reservation : List Config → ℕ → ℕ → Type 0 where
+  fetch-add : (ws : List Config) (count : ℕ) → length ws ≡ suc count
+      → Reservation ws count (suc count)
 
 pub data WorkerHost (m : Module) (imports : List Import) : WorkerSystem → WorkerSystem → Type 0 where
   stdout : (sys : WorkerSystem) (id : ℕ) (s : Site) (ptr n : ℕ)
@@ -341,18 +377,19 @@ pub data WorkerHost (m : Module) (imports : List Import) : WorkerSystem → Work
         })
 
 -- A supervisor stop has no guest successor or fabricated MIR return.
-pub data SupervisorStop (imports : List Import) : WorkerSystem → Type 0 where
+pub data SupervisorStop (m : Module) (imports : List Import) : WorkerSystem → WorkerSystem → Type 0 where
   child-fault : (sys : WorkerSystem) (id : ℕ) (st : Store)
-      → 0 < id → get_elem? sys.workers id ≡ some (faulted st) → SupervisorStop imports sys
+      → 0 < id → get_elem? sys.workers id ≡ some (faulted st) → SupervisorStop m imports sys sys
   worker-limit : (sys : WorkerSystem) (id : ℕ) (s : Site) (args : Words)
+      (last : List Config) (old updated : ℕ)
       → Enabled sys id s args → Calls imports s spawn-import args
-      → length sys.workers ≡ 17
-      → busy-children (drop 1 sys.workers)
-      → SupervisorStop imports sys
+      → length sys.workers ≤ 17 → Sweep m sys.shared-memory id s args sys.workers 1 last
+      → Reservation last old updated → 16 ≤ old
+      → SupervisorStop m imports sys (record sys { workers = last })
   output-limit : (sys : WorkerSystem) (id : ℕ) (s : Site) (ptr n : ℕ)
       → Enabled sys id s [ 1, ptr, n ] → Calls imports s stdout-import [ 1, ptr, n ]
       → ptr + n ≤ length sys.shared-memory → 1048576 < sys.out.published + n
-      → SupervisorStop imports sys
+      → SupervisorStop m imports sys sys
 
 mod _ (p : Program) (main : Invocation) (m : Module) (imports : List Import)
     (decode-result : Words → Option Value)
@@ -371,6 +408,22 @@ mod _ (p : Program) (main : Invocation) (m : Module) (imports : List Import)
           })
     host-worker : {sys next : WorkerSystem} → WorkerHost m imports sys next
         → WorkerMove sys next
+
+  -- Misses observe the pool without executing a guest instruction.
+  -- Each completion in the scan is a real WorkerMove with fresh memory.
+  pub data WorkerPath : WorkerSystem → WorkerSystem → Type 0 where
+    stationary : {sys : WorkerSystem} → WorkerPath sys sys
+    moving : {a b c : WorkerSystem} → WorkerMove a b → WorkerPath b c → WorkerPath a c
+
+  pub scan-path : (sys : WorkerSystem) {id : ℕ} {s : Site} {args : Words}
+      {ws : List Config} {i : ℕ} {last : List Config} → Sweep m sys.shared-memory id s args ws i last →
+      WorkerPath (record sys { workers = ws }) (record sys { workers = last })
+  scan-path sys (scanned _ _) = stationary
+  scan-path sys (observe _ (miss _ _ _ _ _ _) rest) = scan-path sys rest
+  scan-path sys (observe _ (complete ws _ j fr st _ at step) rest) =
+      moving (core-worker {sys = record sys { workers = ws }} {a = active fr [] st}
+        {b = finished [] (record st { memory = sys.shared-memory })} j at step)
+        (scan-path sys rest)
 
   -- Concrete instruction lifting relation for any worker `id` in a fixed background system.
   abbrev pub embed-worker : WorkerSystem → ℕ → Config → WorkerSystem
