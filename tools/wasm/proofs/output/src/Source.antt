@@ -12,6 +12,8 @@ from std.Option use Option, some, none
 from std.Path use ◌≡◌, refl
 from RattleLanguage.Syntax use Rvalue
 from RattleWasmOutput.Entry use literal-rhs, sum-rhs
+from RattleWasmOutput.EntrySimulation use EntrySimulated
+from RattleWasmOutput.CreditSimulation use CreditSimulated
 from RattleWasmOutput.Packed use EntryRecords, CreditRecords
 from RattleWasmOutput.Trace use Agreement
 from RattleWasmOutput.Deposit use Bound, Agrees, Settlement, program, invoke, word as u64-value, settle
@@ -103,6 +105,7 @@ Entry bs rhs n = (parse bs >>= evaluate) ≡ some (rhs, n)
 abbrev pub Translation : Bytes → Bytes → Bytes → Rvalue → ℕ → ℕ → Bytes → List Bytes → Bytes → Type 0
 Translation source mir wasm rhs n budget imm runtime names =
     Entry source rhs n × EntryRecords rhs mir × Agreement rhs n budget imm wasm runtime names
+    × EntrySimulated rhs n imm
 
 -- The credit grammar fixes the declarations and reads the operands of
 -- both guards and both returns. A different operand gives a different rule.
@@ -242,6 +245,7 @@ abbrev pub Deposit : Bytes → Bytes → Bytes → List Bytes → Bytes → Type
 Deposit source mir wasm runtime names =
     Credit source × CreditRecords mir × Checked wasm runtime names × DecodedCredit wasm
     × Agrees × Settlement × Correspondence source × Progress source wasm
+    × CreditSimulated wasm
 
 -- The consumer supplies the published assumptions as UTF-8 bytes.
 -- The two contracts use ASCII. Keep the import and export lists separate.

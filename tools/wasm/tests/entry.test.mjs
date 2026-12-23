@@ -221,3 +221,50 @@ test('Require the final theorem for the exact source, MIR, module and result', (
         assert.throws(() => verifyApplication(term, ...files), /TypeMismatch.*checked/)
     }
 })
+
+test('Extract concrete Simulation rules, match, lifting and trace refinement from EntryEvidence', (t) => {
+    const { bundle, source } = project(t, '20 + 22')
+    const wasm = readFileSync(join(bundle, 'program.wasm'))
+    const mir = readFileSync(join(bundle, 'program.rtm'))
+    const term = obligation([20, 22], wasm, mir, source)
+    const claim = (result) => `
+from Prim.Native.Nat use ℕ, suc
+from RattleMachine.Machine use MayEnd, returned
+from RattleLanguage.Value use Value
+from RattleLanguage.Syntax use u8
+from RattleIntegers.Integer use pos
+from RattleWasm.Machine use Config, Store, Run as CoreRun, Step as CoreStep, finished
+from RattleWasm.Module use Module, Code
+from RattleWasm.Typing use Signature
+from RattleWasmOutput.Layout use project
+from RattleWasmOutput.Must use initial
+from RattleWasmOutput.Trace use program, entry as main-call
+from RattleWasmOutput.EntrySimulation use
+    EntryRules, EntryMatch, entry-ending, entry-no-divergence
+from std.Path use ◌≡◌
+${term}
+pub sim-rules : (m : Module) (t : ℕ → Signature) (c : ℕ → Code) (st : Store)
+    → EntryRules (sum-rhs 20 22) ${result} (addition [ 20 ] [ 22 ]) m t c st (translation.3 m t c st).0
+sim-rules m t c st = (translation.3 m t c st).3
+
+pub sim-match : (m : Module) (t : ℕ → Signature) (c : ℕ → Code) (st : Store)
+    → EntryMatch (sum-rhs 20 22) ${result} (addition [ 20 ] [ 22 ]) m t c st (translation.3 m t c st).0 (initial st)
+sim-match m t c st = (translation.3 m t c st).4
+
+pub sim-ending : (m : Module) (t : ℕ → Signature) (c : ℕ → Code) (st : Store) (k : ℕ)
+    → CoreRun (project m t c (addition [ 20 ] [ 22 ])) k (initial st) (finished [ ${result} ] st)
+    → MayEnd (program (sum-rhs 20 22)) main-call (returned (Value.int u8 (pos ${result}))) []
+sim-ending m t c st k run =
+    let s = translation.3 m t c st in
+    entry-ending (sum-rhs 20 22) ${result} (addition [ 20 ] [ 22 ]) m t c st s.0 s.1 s.2 k run
+
+pub sim-finite : (m : Module) (t : ℕ → Signature) (c : ℕ → Code) (st : Store)
+    → (path : ℕ → Config) → initial st ≡ path 0
+    → ((i : ℕ) → CoreStep (project m t c (addition [ 20 ] [ 22 ])) (path i) (path (suc i))) → ⊥
+sim-finite m t c st path start moves =
+    let s = translation.3 m t c st in
+    entry-no-divergence (sum-rhs 20 22) ${result} (addition [ 20 ] [ 22 ]) m t c st s.0 s.1 path start moves
+`
+    verifyTerm(claim(42))
+    assert.throws(() => verifyTerm(claim(43)), /TypeMismatch.*sim-rules/)
+})

@@ -191,3 +191,74 @@ balances = (refl, refl)
     assert.throws(() => verifyTerm(trace('60, 60, 40, 0')), /TypeMismatch.*deposits/)
     assert.throws(() => verifyTerm(trace('60, 60, 100, 100')), /TypeMismatch.*deposits/)
 })
+
+test('Extract concrete Simulation rules, match, termination and subsystem lemmas from CreditEvidence', (t) => {
+    const project = mkdtempSync(join(tmpdir(), 'credit sim '))
+    t.after(() => rmSync(project, { recursive: true, force: true }))
+    copyFileSync(new URL('../examples/credit/ffi.json', import.meta.url), join(project, 'ffi.json'))
+    const source = read(new URL('../examples/credit/main.rt', import.meta.url))
+    const bundle = join(project, '.rattle-wasm')
+    mkdirSync(bundle)
+    build(source, bundle, 'library')
+    const term = depositTerm(read(join(bundle, 'program.wasm')), read(join(bundle, 'program.rtm')), source)
+    const claim = (committed) => `
+from RattleWasmOutput.Deposit use commit, mir as credit-mir, wrapper as limit-wrapper, inputs as credit-inputs
+from RattleWasmOutput.Entry use mir as entry-mir, sum-rhs, source as entry-source
+from RattleWasmOutput.Packed use payload as packed-payload
+from RattleWasmOutput.MirDecoder use encode-function, matches-credit, matches-wrapper, matches-entry-sum
+from RattleWasmOutput.StructuredSource use
+    eval-func, lower-func, credit-sfunc, credit-corresponds, loop-sfunc, loop-corresponds
+from RattleWasmOutput.MemorySimulation use abort-kind-of, abort-code-of, abort-roundtrip
+from RattleWasmOutput.ConcurrencySimulation use EntryIndexCheck, entry-ok, entry-trap
+from RattleWasmOutput.WasiSimulation use write-return, wasi-ok, short-write-two-of-three
+from RattleWasmOutput.FfiSimulation use CallbackTable, CallbackValid, null-callback-rejected
+from RattleDenotation.Denotation use run_function
+from RattleIntegers.Integer use pos
+from RattleLanguage.Syntax use AbortKind
+from RattleLanguage.Value use Value
+from RattleWasm.Module use Module
+from RattleWasm.Typing use Signature
+from std.Option use some
+from std.Path use ◌≡◌
+${term}
+pub sim-commit : commit (λ _. 60) 7 ${committed} 7 ≡ ${committed}
+unfolding policy dec_lt dec_le
+sim-commit = (translation.8 (λ _. 100) (λ _. 60) 7 40 [ 1, 2, 3 ] omega omega omega omega).4
+
+pub sim-other : commit (λ _. 60) 7 ${committed} 8 ≡ 60
+unfolding policy dec_lt dec_le
+sim-other = (translation.8 (λ _. 100) (λ _. 60) 7 40 [ 1, 2, 3 ] omega omega omega omega).5 8 (λ same. omega)
+
+pub mir-credit-ok : encode-function credit-mir ≡ packed-payload credit-mir
+mir-credit-ok = matches-credit
+
+pub mir-wrapper-ok : encode-function limit-wrapper ≡ packed-payload limit-wrapper
+mir-wrapper-ok = matches-wrapper
+
+pub mir-entry-ok : encode-function (entry-mir (sum-rhs 20 22)) ≡ packed-payload (entry-mir (sum-rhs 20 22))
+mir-entry-ok = matches-entry-sum 20 22
+
+pub src-credit-ok : (lower-func credit-sfunc ≡ credit-mir)
+    × (eval-func entry-source credit-sfunc (credit-inputs 7 60 40) ≡ run_function entry-source credit-mir (credit-inputs 7 60 40))
+src-credit-ok = credit-corresponds 7 60 40
+
+pub src-loop-ok : (args : List Value)
+    → eval-func entry-source loop-sfunc args ≡ run_function entry-source (lower-func loop-sfunc) args
+src-loop-ok = loop-corresponds
+
+pub mem-abort-ok : (k : AbortKind) → abort-kind-of (abort-code-of k) ≡ some k
+mem-abort-ok = abort-roundtrip
+
+pub conc-idx-ok : EntryIndexCheck 7 × EntryIndexCheck 4294967303
+conc-idx-ok = (entry-ok omega, entry-trap omega)
+
+pub wasi-short-ok : write-return {len = 3} (wasi-ok 2 omega) ≡ some (pos 2)
+wasi-short-ok = short-write-two-of-three
+
+pub ffi-null-ok : {m : Module} {ic : ℕ} {tbl : CallbackTable m ic} {sig : Signature}
+    → CallbackValid m ic tbl 0 sig → ⊥
+ffi-null-ok {m} {ic} {tbl} {sig} h = null-callback-rejected {m = m} {ic = ic} {tbl = tbl} {sig = sig} h
+`
+    verifyTerm(claim(100))
+    assert.throws(() => verifyTerm(claim(60)), /TypeMismatch.*sim-commit/)
+})

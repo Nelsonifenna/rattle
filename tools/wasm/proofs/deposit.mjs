@@ -77,6 +77,7 @@ export function depositTerm(bytes, mir, source) {
     return `from wasm.Deposit use Checked, theorem, refines, Run, body, args
 from wasm.Credit use policy
 from RattleWasmOutput.Sections use Credit as DecodedCredit, Instructions
+from RattleWasmOutput.CreditSimulation use CreditSimulated, simulate-credit
 from RattleWasmOutput.History use Repeated, repeated
 from RattleWasmOutput.Packed use CreditRecords
 from RattleWasmOutput.Source use Credit as SourceCredit, Deposit, CreditEvidence, credit-terms, queries, operations, checked-credit, corresponds, progress
@@ -118,8 +119,11 @@ pub result : Checked module-bytes runtime names × Agrees × Settlement × Decod
 unfolding dec_lt dec_le
 result = ((refl, refl, refl, theorem, refines), agrees, settle, decoded)
 
+pub simulated : CreditSimulated module-bytes
+simulated = simulate-credit module-bytes instructions
+
 pub translation : Deposit source-bytes mir-bytes module-bytes runtime names
-translation = (parsed, packed, result.0, decoded, result.1, result.2, corresponds source-bytes parsed, progress source-bytes module-bytes parsed instructions)
+translation = (parsed, packed, result.0, decoded, result.1, result.2, corresponds source-bytes parsed, progress source-bytes module-bytes parsed instructions, simulated)
 
 pub history-proof : Repeated module-bytes
 history-proof = repeated module-bytes instructions

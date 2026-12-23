@@ -94,7 +94,12 @@ export async function certify(project, verify) {
                 contract.assumptions,
                 JSON.parse(read(join(scratch, 'ffi.json')))
             )
-            evidence = { calls: checkCalls(replay.bytes), listing: sha(listing), obligation }
+            evidence = {
+                calls: checkCalls(replay.bytes),
+                listing: sha(listing),
+                simulation: sha(read(join(root, 'output/src/CreditSimulation.antt'))),
+                obligation
+            }
         } else {
             writeFileSync(join(scratch, 'main.rt'), source)
             evidence = await checkEntry(scratch, contract.assumptions)

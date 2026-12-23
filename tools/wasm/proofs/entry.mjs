@@ -118,11 +118,12 @@ from Prim.Native.Nat use ℕ
 from RattleTrees.Proofs.Tree use pure-bind
 from RattleWasm.Binary use positive${n < 64 ? '' : ', more'}
 from RattleWasmOutput.Entry use Checked, ${b ? 'added, sum-rhs, addition' : 'checked, literal-rhs'}
+from RattleWasmOutput.EntrySimulation use EntrySimulated, simulate-progress
 from RattleWasmOutput.Sections use Entry as DecodedEntry, Projection
 from RattleWasmOutput.Packed use EntryRecords
 from RattleWasmOutput.Source use Entry as SourceEntry, Translation, EntryEvidence, checked-entry, entry-terms
 from RattleWasmOutput.Trace use Agreement, agree
-from RattleWasmOutput.Must use Coverage
+from RattleWasmOutput.Must use Coverage, progress
 from native.Decide use dec_lt, dec_le
 from std.List use List, [], ◌∷◌, ◌++◌
 from std.Path use refl
@@ -165,9 +166,12 @@ unfolding dec_lt dec_le
 linked = agree {rhs = ${rhs}} {n = ${n}} {budget = ${budget}} {imm = ${imm}}
     {bytes = module-bytes} {helpers = runtime} {names = names} entry (refl, refl, omega, refl) decoded projection covered
 
+pub simulated : EntrySimulated (${rhs}) ${n} ${imm}
+simulated = simulate-progress {rhs = ${rhs}} {n = ${n}} {imm = ${imm}} entry.0 (progress {imm = ${imm}} linked.2 covered)
+
 pub translation : Translation source-bytes mir-bytes module-bytes
     (${rhs}) ${n} ${budget} ${imm} runtime names
-translation = (parsed, packed, linked)
+translation = (parsed, packed, linked, simulated)
 
 pub certificate : EntryEvidence entry-terms source-bytes mir-bytes module-bytes ${n}
 certificate = checked-entry (${rhs}) ${budget} ${imm} runtime names translation
@@ -299,6 +303,7 @@ export async function checkEntry(project, terms = entryTerms()) {
         return {
             scope: 'u8-entry',
             theorem: sha(read(join(root, 'output/src/Trace.antt'))),
+            simulation: sha(read(join(root, 'output/src/EntrySimulation.antt'))),
             entry: sha(read(join(root, 'output/src/Entry.antt'))),
             layout: sha(read(join(root, 'output/src/Layout.antt'))),
             report: sha(read(join(bundle, 'build.json'))),
