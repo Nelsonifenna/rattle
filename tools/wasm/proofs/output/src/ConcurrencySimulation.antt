@@ -1,0 +1,274 @@
+-- Concurrency, sequentially consistent WASM atomics, worker pool scheduling,
+-- allocator lock, region stack, shared stdout ticket queue, and fairness-based
+-- progress simulation against RattleMachine.Machine and Simulation.antt.
+from Prim.Native.Nat use ℕ, zero, suc, ◌+◌, ◌*◌, ◌<◌, ◌≤◌
+from RattleDenotation.Operations use
+    Invocation, AtomicOp, RequestAnswer, atomic, wait, spawn, on_world
+from RattleDenotation.Platform use Event, spawn_refused
+from RattleDenotation.Program use Program
+from RattleLanguage.Syntax use Ordering
+from RattleLanguage.Value use Pointer
+from RattleMachine.Fairness use
+    IsFair, MayHang, Terminates, is_runnable, mover, missed_writes
+from RattleMachine.History use learn
+from RattleMachine.Machine use
+    Outcome, State, Step, Starts,
+    schedules, performs, spawns, spawn_fails, running, is_asleep
+from RattleMachine.Proofs.Progress use nothing_newer
+from RattleMachine.Thread use Thread, Caller, Computation, at_node, new_thread
+from RattleMachine.World use World, perform
+from RattleMemory.Memory use ThreadId
+from RattleMemory.Result use done
+from RattleTrees.Node use op
+from RattleTrees.Tree use root
+from RattleWasm.Machine use Config, Frame, Store, Step as CoreStep, active
+from RattleWasm.Module use Module
+from RattleWasmOutput.Initialize use Ready
+from RattleWasmOutput.Mutex use Run as LockRun, Serial, serial, Event as LockEvent
+from RattleWasmOutput.Output use
+    Write, State as OutState, Run as OutRun, Valid as OutValid, Later, valid as out-valid
+from RattleWasmOutput.Regions use Execution as RegionRun, Valid as RegionValid, valid as region-valid, Event as RegionEvent
+from RattleWasmOutput.Simulation use
+    Match, Rules, mirror, always-fresh, fair, progress
+from native.List use get_elem?, length, set
+from std.Bool use Bool, true, false
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Logic use inl
+from std.Option use some
+from std.Path use ◌≡◌, refl, ap, subst
+
+abbrev Words : Type 0
+Words = List ℕ
+
+abbrev InitMemory : Type 0
+InitMemory = ℕ → ℕ
+
+-- 1. Sequentially consistent WASM atomics and wait32 always read the latest
+--    message (age = 0) in RattleMachine.World, so they pass over zero writes.
+pub atomic-age0-no-missed : {p : Program} {ts : List Thread} {w after : World}
+    {me : ThreadId} {ord : Ordering} {aop : AtomicOp} {ptr : Pointer} {size : ℕ}
+    {next : RequestAnswer (atomic ord aop ptr size) → Computation} {cs : List Caller}
+    {ans : RequestAnswer (atomic ord aop ptr size)}
+    (at : get_elem? ts me ≡ some (at_node (op (inl (on_world (atomic ord aop ptr size))) next) cs))
+    (awake : is_asleep w me ≡ false)
+    (ok : perform p.declarations.target me (atomic ord aop ptr size) 0 w ≡ done (ans, after))
+    → missed_writes {program = p} (schedules ts w me _ at awake (performs (atomic ord aop ptr size) next cs 0 ans after ok)) ≡ []
+atomic-age0-no-missed {w = w} {ptr = ptr} {size = size} _ _ _ = nothing_newer w ptr size
+
+pub wait-age0-no-missed : {p : Program} {ts : List Thread} {w after : World}
+    {me : ThreadId} {ptr : Pointer} {expected : ℕ} {tout : Bool}
+    {next : RequestAnswer (wait ptr expected tout) → Computation} {cs : List Caller}
+    {ans : RequestAnswer (wait ptr expected tout)}
+    (at : get_elem? ts me ≡ some (at_node (op (inl (on_world (wait ptr expected tout))) next) cs))
+    (awake : is_asleep w me ≡ false)
+    (ok : perform p.declarations.target me (wait ptr expected tout) 0 w ≡ done (ans, after))
+    → missed_writes {program = p} (schedules ts w me _ at awake (performs (wait ptr expected tout) next cs 0 ans after ok)) ≡ []
+wait-age0-no-missed {w = w} {ptr = ptr} _ _ _ = nothing_newer w ptr 4
+
+-- A MIR step is sequentially consistent if it passes over no older writes.
+abbrev pub IsSC : {p : Program} {a b : State} → Step p a b → Type 0
+IsSC step = missed_writes step ≡ []
+
+-- 2. Worker pool model matching tools/wasm/host.mjs (maxWorkers = 16,
+--    slot states IDLE=1, CLAIMED=2, RUN=3) and vendor/src/runtime.rs.
+abbrev pub max-workers : ℕ
+max-workers = 16
+
+pub data SlotState : Type 0 where
+  slot-idle slot-claimed slot-run : SlotState
+
+pub record WorkerPool : Type 0 where
+  pub started : ℕ
+  pub bounded : started ≤ max-workers
+  pub slots : List SlotState
+  pub workers : List Config
+
+-- Checked worker entry index: indices >= 2^32 are rejected before stack
+-- allocation or calling rattle.spawn (matching vendor/src/intrinsic.rs).
+pub data EntryIndexCheck : ℕ → Type 0 where
+  entry-ok : {idx : ℕ} → idx < 4294967296 → EntryIndexCheck idx
+  entry-trap : {idx : ℕ} → 4294967296 ≤ idx → EntryIndexCheck idx
+
+-- Successful worker spawn refines MIR `spawns`, propagating the parent's
+-- happens-before view to the newly created thread.
+pub mir-spawn-step : (p : Program) (ts : List Thread) (w : World) (me : ThreadId)
+    (inv : Invocation) (stack-size : ℕ) (next : Bool → Computation) (cs : List Caller)
+    → get_elem? ts me ≡ some (at_node (op (inl (spawn inv stack-size)) next) cs)
+    → is_asleep w me ≡ false
+    → Step p (running ts w)
+        (running (set ts me (at_node (root (next true)) cs) ++ [ new_thread inv ])
+          (record w { history = learn (length ts) (w.history.views me) w.history }))
+mir-spawn-step p ts w me inv stack-size next cs at awake =
+    schedules ts w me _ at awake (spawns {stack_size = stack-size} inv next cs)
+
+-- Refused worker spawn (oversized stack or failed page mapping) refines MIR `spawn_fails`.
+pub mir-spawn-refused-step : (p : Program) (ts : List Thread) (w : World) (me : ThreadId)
+    (inv : Invocation) (stack-size : ℕ) (next : Bool → Computation) (cs : List Caller)
+    → get_elem? ts me ≡ some (at_node (op (inl (spawn inv stack-size)) next) cs)
+    → is_asleep w me ≡ false
+    → Step p (running ts w)
+        (running (set ts me (at_node (root (next false)) cs))
+          (record w { trace = w.trace ++ [ spawn_refused stack-size ] }))
+mir-spawn-refused-step p ts w me inv stack-size next cs at awake =
+    schedules ts w me _ at awake (spawn_fails {stack_size = stack-size} inv next cs)
+
+-- 3. Combined allocator + region-stack + shared-stdout runtime invariant
+--    linking Initialize.antt, Mutex.antt, Regions.antt, and Output.antt.
+pub record RuntimeSafety (lock-val : ℕ) (owners : Words) (lock-log : List LockEvent)
+    (reg-count : ℕ) (reg-slots : InitMemory) (reg-log : List RegionEvent)
+    (out-st : OutState) (issued done : List Write) : Type 0 where
+  pub mutex-serial : Serial lock-val owners lock-log
+  pub mutex-bound : length owners ≤ 1
+  pub regions-valid : RegionValid reg-count reg-slots reg-log
+  pub stdout-valid : OutValid out-st issued done
+
+pub runtime-safe : {lock-val reg-count : ℕ} {owners : Words} {lock-log : List LockEvent}
+    {reg-slots : InitMemory} {reg-log : List RegionEvent}
+    {out-st : OutState} {issued done : List Write}
+    → LockRun lock-val owners lock-log
+    → RegionRun reg-count reg-slots reg-log
+    → OutRun out-st issued done
+    → RuntimeSafety lock-val owners lock-log reg-count reg-slots reg-log out-st issued done
+runtime-safe lrun rrun orun =
+    let s = serial lrun in
+    record {
+      mutex-serial = s;
+      mutex-bound = bound-of s;
+      regions-valid = region-valid rrun;
+      stdout-valid = out-valid orun;
+    }
+  where
+    bound-of : {n : ℕ} {xs : Words} {lg : List LockEvent} → Serial n xs lg → length xs ≤ 1
+    bound-of (RattleWasmOutput.Mutex.free _) = omega
+    bound-of (RattleWasmOutput.Mutex.held _) = omega
+
+-- Initialized shared memory immediately satisfies the lock and region invariants.
+pub initial-runtime-safe : (m : InitMemory) (size : ℕ) (buf : Words)
+    → Ready m size
+    → RuntimeSafety (m 8454144 + 256 * (m (8454144 + 1) + 256 * (m (8454144 + 2) + 256 * m (8454144 + 3))))
+        [] []
+        (m 8454152 + 256 * (m (8454152 + 1) + 256 * (m (8454152 + 2) + 256 * m (8454152 + 3))))
+        (λ i. m (8454156 + i * 4) + 256 * (m (8454156 + i * 4 + 1)
+          + 256 * (m (8454156 + i * 4 + 2) + 256 * m (8454156 + i * 4 + 3)))) []
+        (RattleWasmOutput.Output.start buf) [] []
+initial-runtime-safe _ _ buf ready =
+    runtime-safe ready.0 ready.2 (RattleWasmOutput.Output.initial buf)
+
+-- 4. Multi-worker target state machine and concrete Simulation.antt instantiation.
+--    Lifts any single worker's Core WASM step into the multi-worker transition relation,
+--    and discharges write-freshness and fairness-based progress under weak scheduling.
+pub record WorkerSystem : Type 0 where
+  pub workers : List Config
+  pub shared-memory : Words
+  pub out : OutState
+  pub trace : List Event
+
+abbrev pub system-events : WorkerSystem → List Event
+system-events sys = sys.trace
+
+abbrev pub system-foreign : WorkerSystem → Words
+system-foreign sys = sys.shared-memory
+
+abbrev pub WorkerEnds : WorkerSystem → Outcome → Type 0
+WorkerEnds sys out =
+    (res : Words) × (st : Store) × (get_elem? sys.workers 0 ≡ some (RattleWasm.Machine.finished res st))
+    × (st.memory ≡ sys.shared-memory)
+
+abbrev pub WorkerLive : WorkerSystem → Type 0
+WorkerLive sys =
+    (id : ℕ) × (fr : Frame) × (cs : List Frame) × (st : Store)
+    × (get_elem? sys.workers id ≡ some (active fr cs st))
+
+mod _ (p : Program) (main : Invocation) (m : Module)
+    (visible : State → Words → Type 0) (rel : WorkerSystem → State → Type 0) where
+
+  -- Multi-worker target transitions:
+  -- 1. Any worker `id` executes a decoded Core WASM instruction step.
+  -- 2. A worker executes an atomic / wait / notify / spawn / stdout host step.
+  pub data WorkerMove : WorkerSystem → WorkerSystem → Type 0 where
+    core-worker : {sys : WorkerSystem} {a b : Config} (id : ℕ)
+        → get_elem? sys.workers id ≡ some a
+        → CoreStep m a b
+        → WorkerMove sys (record sys {
+            workers = set sys.workers id b;
+            shared-memory = (RattleWasmOutput.Must.store-of b).memory;
+          })
+    host-worker : {sys next : WorkerSystem} (id : ℕ)
+        → (issued done : List Write) → OutRun next.out issued done
+        → Later sys.out next.out
+        → WorkerMove sys next
+
+  -- Concrete instruction lifting relation for any worker `id` in a fixed background system.
+  abbrev pub embed-worker : WorkerSystem → ℕ → Config → WorkerSystem
+  embed-worker sys id cfg = record sys {
+    workers = set sys.workers id cfg;
+    shared-memory = (RattleWasmOutput.Must.store-of cfg).memory;
+  }
+
+  pub worker-lift : (sys : WorkerSystem) (id : ℕ) → id < length sys.workers
+      → (a b : Config) → CoreStep m a b
+      → WorkerMove (embed-worker sys id a) (embed-worker sys id b)
+  worker-lift sys id inside a b step =
+      let at : get_elem? (set sys.workers id a) id ≡ some a =
+            set-same-poly sys.workers id a inside in
+      let overw : set (set sys.workers id a) id b ≡ set sys.workers id b =
+            set-overwrite sys.workers id a b in
+      subst (λ ws. WorkerMove (embed-worker sys id a)
+              (record sys { workers = ws; shared-memory = (RattleWasmOutput.Must.store-of b).memory }))
+        overw (core-worker {sys = embed-worker sys id a} id at step)
+    where
+      set-same-poly : {A : Type 0} (xs : List A) (i : ℕ) (v : A) → i < length xs
+          → get_elem? (set xs i v) i ≡ some v
+      set-same-poly [] _ _ small = absurd omega
+      set-same-poly (_ ∷ _) zero _ _ = refl
+      set-same-poly (_ ∷ xs) (suc i) v small = set-same-poly xs i v omega
+
+      set-overwrite : {A : Type 0} (xs : List A) (i : ℕ) (x y : A)
+          → set (set xs i x) i y ≡ set xs i y
+      set-overwrite [] _ _ _ = refl
+      set-overwrite (_ ∷ _) zero _ _ = refl
+      set-overwrite (z ∷ zs) (suc i) x y = ap (λ rest. z ∷ rest) (set-overwrite zs i x y)
+
+  abbrev pub WorkerMatch : WorkerSystem → Type 0
+  WorkerMatch = Match p main WorkerSystem WorkerMove
+      system-events system-foreign visible WorkerEnds WorkerLive rel
+
+  abbrev pub WorkerRules : Type 0
+  WorkerRules = Rules p main WorkerSystem WorkerMove
+      system-events system-foreign visible WorkerEnds WorkerLive rel
+
+  -- Under sequential consistency (every matched MIR step has `missed_writes ≡ []`)
+  -- and weak scheduler fairness (`scheduled` + `moves`), every infinite multi-worker
+  -- execution yields an `IsFair` MIR run, so terminating MIR programs cannot diverge.
+  pub sc-fair-and-progress : (rules : WorkerRules) (target : ℕ → WorkerSystem)
+      (step : (n : ℕ) → WorkerMove (target n) (target (suc n)))
+      (initial : WorkerMatch (target 0))
+      (sc : (n : ℕ) → IsSC ((mirror p main WorkerSystem WorkerMove
+              system-events system-foreign visible WorkerEnds WorkerLive rel
+              rules target step initial).step n))
+      (hang : MayHang) (turn : (id time : ℕ) → Type 0)
+      (scheduled : (id now : ℕ) → (later : ℕ) × now ≤ later × turn id later)
+      (moves : (id n : ℕ) → turn id n
+          → is_runnable hang
+              ((mirror p main WorkerSystem WorkerMove
+                  system-events system-foreign visible WorkerEnds WorkerLive rel
+                  rules target step initial).state n) id ≡ true
+          → (thread : Thread) × (mover
+              ((mirror p main WorkerSystem WorkerMove
+                  system-events system-foreign visible WorkerEnds WorkerLive rel
+                  rules target step initial).step n) ≡ some (id, thread)))
+      → IsFair hang (mirror p main WorkerSystem WorkerMove
+          system-events system-foreign visible WorkerEnds WorkerLive rel
+          rules target step initial)
+        × (Starts p main initial.state → Terminates p main (IsFair hang)
+            → ((n : ℕ) → WorkerLive (target n)) → ⊥)
+  sc-fair-and-progress rules target step initial sc hang turn scheduled moves =
+      let fresh = always-fresh p main WorkerSystem WorkerMove
+            system-events system-foreign visible WorkerEnds WorkerLive rel
+            rules target step initial sc in
+      (fair p main WorkerSystem WorkerMove
+          system-events system-foreign visible WorkerEnds WorkerLive rel
+          rules target step initial hang turn scheduled moves fresh,
+       progress p main WorkerSystem WorkerMove
+          system-events system-foreign visible WorkerEnds WorkerLive rel
+          rules target step initial hang turn scheduled moves fresh)

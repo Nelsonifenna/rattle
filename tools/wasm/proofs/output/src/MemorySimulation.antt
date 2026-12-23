@@ -1,0 +1,319 @@
+-- Memory, allocation, address guard, and trap simulation against
+-- RattleMemory.Memory, RattleMachine.World, RattleMachine.Machine, and Simulation.antt.
+from Prim.Native.Nat use ℕ, zero, suc, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌, ◌^◌
+from RattleDenotation.Operations use Invocation, on_memory, plain, reserve, for_frame
+from RattleDenotation.Platform use Event, map_refused
+from RattleDenotation.Program use Program
+from RattleLanguage.Bytes use end_of, range
+from RattleLanguage.MemoryOp use allocate_stack, map_pages
+from RattleLanguage.Syntax use
+    AbortKind, user_abort, stack_overflow, heap_overflow, type_overflow, table_overflow
+from RattleLanguage.Target use Target
+from RattleLanguage.Value use byte, no_provenance
+from RattleMachine.Machine use
+    Outcome, State, Step, schedules, halts, performs, exhausts, running, halted, aborted,
+    faulted as mir-faulted
+from RattleMachine.Thread use Thread, Caller, Computation, at_node
+from RattleMachine.World use World, perform_plain
+from RattleMemory.Memory use Block, Memory, ThreadId, has_address, new_block, pages
+from RattleMemory.Result use done
+from RattleTrees.Node use op, fault
+from RattleWasm.Machine use
+    Config, Frame, Label, Store, Step as CoreStep, Run as CoreRun, active, finished, faulted,
+    frame, blank
+from RattleWasm.Memory use Access, Store as Stored, outside
+from RattleWasm.Module use Module
+from RattleWasm.Typing use memory-exponent
+from RattleWasmOutput.Address use Checked, Protected, store-at, saved
+from RattleWasmOutput.Must use store-of
+from RattleWasmOutput.Predict use trap-result
+from RattleWasmOutput.Simulation use Match, Rules
+from native.List use get_elem?, length, take, drop, length-append
+from std.Bool use true, false
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Logic use inl
+from std.Option use Option, some, none
+from std.Path use ◌≡◌, refl, sym, ap, subst, ◌∙◌
+
+abbrev Words : Type 0
+Words = List ℕ
+
+-- Bijective mapping between the generator's rattle.abort codes (0..4)
+-- in tools/wasm/vendor/src/compiler.rs and MIR AbortKind.
+abbrev pub abort-kind-of : ℕ → Option AbortKind
+abort-kind-of zero = some user_abort
+abort-kind-of (suc zero) = some stack_overflow
+abort-kind-of (suc (suc zero)) = some heap_overflow
+abort-kind-of (suc (suc (suc zero))) = some type_overflow
+abort-kind-of (suc (suc (suc (suc zero)))) = some table_overflow
+abort-kind-of _ = none
+
+abbrev pub abort-code-of : AbortKind → ℕ
+abort-code-of user_abort = 0
+abort-code-of stack_overflow = 1
+abort-code-of heap_overflow = 2
+abort-code-of type_overflow = 3
+abort-code-of table_overflow = 4
+
+pub abort-roundtrip : (k : AbortKind) → abort-kind-of (abort-code-of k) ≡ some k
+abort-roundtrip user_abort = refl
+abort-roundtrip stack_overflow = refl
+abort-roundtrip heap_overflow = refl
+abort-roundtrip type_overflow = refl
+abort-roundtrip table_overflow = refl
+
+-- A single MIR block is backed by WASM linear memory when its range fits
+-- in linear memory (and wasm32) and every initialized byte at a live address
+-- agrees with the corresponding linear memory byte.
+abbrev pub BacksBlock : Words → Block → Type 0
+BacksBlock wasm b =
+    (b.live ≡ true → end_of b.addresses ≤ length wasm × end_of b.addresses < 4294967296)
+    × ((addr n : ℕ) (p : _) → has_address b addr ≡ true → b.contents addr ≡ byte n p
+        → get_elem? wasm addr ≡ some n)
+
+-- Whole-memory correspondence between WASM linear memory and MIR Memory.
+abbrev pub BacksMemory : Words → Memory → Type 0
+BacksMemory wasm mem =
+    (id : ℕ) (b : Block) → get_elem? mem id ≡ some b → BacksBlock wasm b
+
+-- Foreign-visible memory slice: bytes in [base, base + size) agree with the
+-- slice exposed to host/foreign code.
+abbrev pub ForeignSlice : Words → ℕ → ℕ → Words → Type 0
+ForeignSlice wasm base size visible =
+    (base + size ≤ length wasm) × (visible ≡ take size (drop base wasm))
+
+-- Appending zero-filled pages (as in memory.grow) preserves every existing byte.
+get-append-left : {A : Type 0} (xs ys : List A) (i : ℕ) → i < length xs
+    → get_elem? (xs ++ ys) i ≡ get_elem? xs i
+get-append-left [] _ _ small = absurd omega
+get-append-left (x ∷ xs) ys zero _ = refl
+get-append-left (x ∷ xs) ys (suc i) small = get-append-left xs ys i omega
+
+get-append-right : {A : Type 0} (xs ys : List A) (i : ℕ)
+    → get_elem? (xs ++ ys) (length xs + i) ≡ get_elem? ys i
+get-append-right [] ys i = ap (get_elem? ys) omega
+get-append-right (x ∷ xs) ys i =
+    let eq : suc (length xs) + i ≡ suc (length xs + i) = omega in
+    ap (get_elem? (x ∷ (xs ++ ys))) eq ∙ get-append-right xs ys i
+
+get-blank : (n i : ℕ) → i < n → get_elem? (blank n) i ≡ some 0
+get-blank zero _ small = absurd omega
+get-blank (suc _) zero _ = refl
+get-blank (suc n) (suc i) small = get-blank n i omega
+
+length-blank : (n : ℕ) → length (blank n) ≡ n
+length-blank zero = refl
+length-blank (suc n) = ap suc (length-blank n)
+
+-- Growing WASM linear memory by `delta * 65536` zero bytes preserves BacksMemory
+-- for every previously allocated MIR block.
+pub grow-preserves-backs : (wasm : Words) (mem : Memory) (delta : ℕ)
+    → BacksMemory wasm mem → BacksMemory (wasm ++ blank (delta * 65536)) mem
+grow-preserves-backs wasm mem delta backs id b found =
+    let bb = backs id b found in
+    (λ live.
+      let rng = bb.0 live in
+      (omega (rng.0, length-append wasm (blank (delta * 65536))), rng.1),
+     λ addr n p has eq.
+      let live : b.live ≡ true = grind_qf only has in
+      let inside : addr < end_of b.addresses = grind_qf only has in
+      let rng = bb.0 live in
+      get-append-left wasm (blank (delta * 65536)) addr (omega (inside, rng.0))
+        ∙ bb.1 addr n p has eq)
+
+-- A newly mapped zero-initialized MIR page block placed at `start = length wasm`
+-- is backed by `wasm ++ blank (delta * 65536)` whenever `size ≤ delta * 65536`
+-- and `start + size < 4294967296`.
+pub mapped-block-backed : (wasm : Words) (delta size : ℕ)
+    → size ≤ delta * 65536 → length wasm + size < 4294967296
+    → BacksBlock (wasm ++ blank (delta * 65536))
+        (new_block pages (range (length wasm) size) (λ _. byte 0 no_provenance))
+mapped-block-backed wasm delta size fits small =
+    (λ _. (omega (fits, length-append wasm (blank (delta * 65536)), length-blank (delta * 65536)), small),
+     λ addr n p has eq.
+      let val : 0 ≡ n = cc eq in
+      let ge : length wasm ≤ addr = grind_qf only has in
+      let lt : addr < length wasm + size = grind_qf only has in
+      let offset : length wasm + (addr - length wasm) ≡ addr = omega in
+      subst (λ a. get_elem? (wasm ++ blank (delta * 65536)) a ≡ some n) offset
+        (get-append-right wasm (blank (delta * 65536)) (addr - length wasm)
+          ∙ get-blank (delta * 65536) (addr - length wasm) omega
+          ∙ ap some val))
+
+-- Disjoint-region writes preserve any non-overlapping foreign-visible slice.
+pub write-preserves-prefix : {before after bytes : Words} {addr base size : ℕ}
+    → Stored before addr bytes true after
+    → base + size ≤ addr
+    → take size (drop base after) ≡ take size (drop base before)
+write-preserves-prefix {before} {after} {bytes} {addr} {base} {size} stored disjoint =
+    let same = (outside stored).0 in
+    let step1 : drop base (take addr after) ≡ drop base (take addr before) = ap (drop base) same in
+    let keep : (xs : Words) → take size (drop base (take addr xs)) ≡ take size (drop base xs) =
+          λ xs. go xs addr base size disjoint in
+    sym (keep after) ∙ ap (take size) step1 ∙ keep before
+  where
+    go : (xs : Words) (a b s : ℕ) → b + s ≤ a → take s (drop b (take a xs)) ≡ take s (drop b xs)
+    go [] zero _ _ _ = refl
+    go [] (suc _) _ _ _ = refl
+    go (_ ∷ _) zero _ zero _ = refl
+    go (_ ∷ _) zero _ (suc _) h = absurd omega
+    go (x ∷ xs) (suc a) zero zero _ = refl
+    go (x ∷ xs) (suc a) zero (suc s) h = ap (λ ys. x ∷ ys) (go xs a zero s omega)
+    go (_ ∷ xs) (suc a) (suc b) s h = go xs a b s omega
+
+-- Guarded address conversion + memory operations:
+-- Out-of-range 64-bit addresses and out-of-bounds integer accesses trap cleanly
+-- while leaving the entire WASM store (and foreign-visible memory) unchanged.
+pub guard-trap-preserves-store : {m : Module} {i : ℕ} {bytes rest : Words}
+    → Protected i bytes rest
+    → (r : ℕ) (stack ls : Words) (labels : List Label) (cs : List Frame) (st : Store)
+    → i < length ls → (x : ℕ) → 4294967296 ≤ x
+    → (n : ℕ) (y : Config)
+    → CoreRun m n (active (frame r bytes (x ∷ stack) ls labels) cs st) y
+    → ((u : Config) → CoreStep m y u → ⊥)
+    → y ≡ faulted st
+guard-trap-preserves-store {m} prot r stack ls labels cs st slot x large n y run stuck =
+    trap-result ((prot m r stack ls labels cs st slot x).1 large) run stuck
+
+pub store-oob-preserves-store : {m : Module} {i j v op offset : ℕ} {bytes tail : Words}
+    → Checked i (store-at j v op offset) bytes tail
+    → (r : ℕ) (stack ls : Words) (labels : List Label) (cs : List Frame) (st : Store)
+    → i < length ls → j < length ls → (x : ℕ) → x < 4294967296
+    → (value : ℕ) → get_elem? (saved ls i j x) v ≡ some value
+    → Access (length st.memory) (x + offset) (2 ^ memory-exponent op) false
+    → (n : ℕ) (y : Config)
+    → CoreRun m n (active (frame r bytes (x ∷ stack) ls labels) cs st) y
+    → ((u : Config) → CoreStep m y u → ⊥)
+    → y ≡ faulted st
+store-oob-preserves-store {m} chk r stack ls labels cs st slot temp x small value found oob n y run stuck =
+    trap-result ((chk.2 m r stack ls labels cs st slot temp x small value found).1 oob) run stuck
+
+-- MIR machine steps for memory/allocation/abort/trap transitions:
+-- 1. User or runtime abort refines MIR `halts _ (aborted kind) refl`.
+pub mir-abort-step : (p : Program) (ts : List Thread) (w : World) (me : ThreadId)
+    (k : AbortKind) (next : ⊥ → Computation) (cs : List Caller)
+    → get_elem? ts me ≡ some (at_node (op (inl (RattleDenotation.Operations.abort k)) next) cs)
+    → RattleMachine.Machine.is_asleep w me ≡ false
+    → Step p (running ts w) (halted (aborted k) w.trace)
+mir-abort-step p ts w me k next cs at awake =
+    schedules ts w me _ at awake (halts _ (aborted k) refl)
+
+-- 2. Stack overflow in prologue refines MIR `exhausts` on `allocate_stack` or `reserve for_frame`.
+pub mir-stack-overflow-frame : (p : Program) (ts : List Thread) (w : World) (me : ThreadId)
+    (next : Unit {0} → Computation) (cs : List Caller)
+    → get_elem? ts me ≡ some (at_node (op (inl (reserve for_frame)) next) cs)
+    → RattleMachine.Machine.is_asleep w me ≡ false
+    → Step p (running ts w) (halted (aborted stack_overflow) w.trace)
+mir-stack-overflow-frame p ts w me next cs at awake =
+    schedules ts w me _ at awake (exhausts {kind = stack_overflow} _ refl)
+
+pub mir-stack-overflow-alloc : (p : Program) (ts : List Thread) (w : World) (me : ThreadId)
+    (size align : ℕ) (next : RattleLanguage.Value.Pointer → Computation) (cs : List Caller)
+    → get_elem? ts me ≡ some (at_node (op (inl (on_memory (allocate_stack size align))) next) cs)
+    → RattleMachine.Machine.is_asleep w me ≡ false
+    → Step p (running ts w) (halted (aborted stack_overflow) w.trace)
+mir-stack-overflow-alloc p ts w me size align next cs at awake =
+    schedules ts w me _ at awake (exhausts {kind = stack_overflow} _ refl)
+
+-- 3. Unreachable / out-of-bounds / undefined behavior trap refines MIR `halts _ faulted refl`.
+pub mir-fault-step : (p : Program) (ts : List Thread) (w : World) (me : ThreadId)
+    (cs : List Caller)
+    → get_elem? ts me ≡ some (at_node fault cs)
+    → RattleMachine.Machine.is_asleep w me ≡ false
+    → Step p (running ts w) (halted mir-faulted w.trace)
+mir-fault-step p ts w me cs at awake =
+    schedules ts w me _ at awake (halts _ mir-faulted refl)
+
+-- 4. Page mapping refusal (`rt.map_pages` returning 0) refines MIR `perform_plain (map_pages size) none`,
+--    recording `map_refused size` on `w.trace` and leaving memory unchanged.
+pub mir-map-refused : (target : Target) (me : ThreadId) (size : ℕ) (w : World)
+    → perform_plain target me (map_pages size) none w
+      ≡ done (none, record w { trace = w.trace ++ [ map_refused size ] })
+mir-map-refused _ _ _ _ = refl
+
+pub mir-map-refused-step : (p : Program) (ts : List Thread) (w : World) (me : ThreadId)
+    (size : ℕ) (next : Option RattleLanguage.Value.Pointer → Computation) (cs : List Caller)
+    → get_elem? ts me ≡ some (at_node (op (inl (on_memory (map_pages size))) next) cs)
+    → RattleMachine.Machine.is_asleep w me ≡ false
+    → Step p (running ts w)
+        (running (native.List.set ts me (at_node (RattleTrees.Tree.root (next none)) cs))
+          (record w { trace = w.trace ++ [ map_refused size ] }))
+mir-map-refused-step p ts w me size next cs at awake =
+    schedules ts w me _ at awake
+      (performs (plain (map_pages size)) next cs none none
+        (record w { trace = w.trace ++ [ map_refused size ] }) refl)
+
+-- General Simulation.antt instantiation for a Core WASM + memory/allocation/abort/trap
+-- target state machine parameterized by a step-wise lowering witness.
+pub data MemState : Type 0 where
+  mem-core : Config → List Event → MemState
+  mem-aborted : AbortKind → Store → List Event → MemState
+
+abbrev pub mem-events : MemState → List Event
+mem-events (mem-core _ es) = es
+mem-events (mem-aborted _ _ es) = es
+
+abbrev pub mem-foreign : MemState → Words
+mem-foreign (mem-core c _) = (store-of c).memory
+mem-foreign (mem-aborted _ st _) = st.memory
+
+abbrev pub MemEnds : MemState → Outcome → Type 0
+MemEnds (mem-core (finished _ _) _) (RattleMachine.Machine.returned _) = Unit {0}
+MemEnds (mem-core (faulted _) _) mir-faulted = Unit {0}
+MemEnds (mem-aborted k _ _) (aborted k') = k ≡ k'
+MemEnds _ _ = ⊥
+
+abbrev pub MemLive : MemState → Type 0
+MemLive (mem-core (active _ _ _) _) = Unit {0}
+MemLive _ = ⊥
+
+mod _ (p : Program) (main : Invocation) (m : Module)
+    (visible : State → Words → Type 0) (rel : MemState → State → Type 0) where
+
+  -- Target transition relation lifting every Core WASM instruction step alongside
+  -- runtime abort and page-mapping refusal transitions.
+  pub data MemMove : MemState → MemState → Type 0 where
+    core-step : {a b : Config} {es : List Event}
+        → CoreStep m a b → MemMove (mem-core a es) (mem-core b es)
+    abort-call : {fr : Frame} {cs : List Frame} {st : Store} {es : List Event} (k : AbortKind)
+        → MemMove (mem-core (active fr cs st) es) (mem-aborted k st es)
+    map-refuse-call : {a b : Config} {es : List Event} (size : ℕ)
+        → MemMove (mem-core a es) (mem-core b (es ++ [ map_refused size ]))
+
+  -- Concrete instruction lifting relation from Core WASM to MemState.
+  pub mem-lift : (es : List Event) (a b : Config)
+      → CoreStep m a b → MemMove (mem-core a es) (mem-core b es)
+  mem-lift _ _ _ step = core-step step
+
+  -- Concrete Rules builder from local step preservation for Core, abort, and map-refusal.
+  abbrev pub MemMatch : MemState → Type 0
+  MemMatch = Match p main MemState MemMove mem-events mem-foreign visible MemEnds MemLive rel
+
+  abbrev pub MemRules : Type 0
+  MemRules = Rules p main MemState MemMove mem-events mem-foreign visible MemEnds MemLive rel
+
+  pub mk-mem-rules :
+      ((a b : Config) (es : List Event) → CoreStep m a b → (before : MemMatch (mem-core a es))
+          → (after : MemMatch (mem-core b es)) × Step p before.state after.state)
+      → ((fr : Frame) (cs : List Frame) (st : Store) (es : List Event) (k : AbortKind)
+          → (before : MemMatch (mem-core (active fr cs st) es))
+          → (after : MemMatch (mem-aborted k st es)) × Step p before.state after.state)
+      → ((a b : Config) (es : List Event) (size : ℕ)
+          → (before : MemMatch (mem-core a es))
+          → (after : MemMatch (mem-core b (es ++ [ map_refused size ]))) × Step p before.state after.state)
+      → ((t : MemState) (at : MemMatch t) (out : Outcome) → MemEnds t out
+          → at.state ≡ halted out (mem-events t))
+      → ((t : MemState) (at : MemMatch t) → MemLive t
+          → (ts : List Thread) × (w : World) × (at.state ≡ running ts w))
+      → MemRules
+  mk-mem-rules on-core on-abort on-refuse on-finish on-active = record {
+    advance = λ t u step before. elim-move step before;
+    finish = on-finish;
+    active = on-active;
+  }
+    where
+      elim-move : {t u : MemState} → MemMove t u → (before : MemMatch t)
+          → (after : MemMatch u) × Step p before.state after.state
+      elim-move (core-step {a} {b} {es} s) before = on-core a b es s before
+      elim-move (abort-call {fr} {cs} {st} {es} k) before = on-abort fr cs st es k before
+      elim-move (map-refuse-call {a} {b} {es} sz) before = on-refuse a b es sz before
