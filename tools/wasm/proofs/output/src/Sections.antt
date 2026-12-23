@@ -301,6 +301,10 @@ host-imports file =
     cond (equal (take 8 file) [ 0, 97, 115, 109, 1, 0, 0, 0 ])
         (import-table ts.0 imports.0) none
 
+abbrev memory-pages : List (ℕ × ℕ) → Bytes
+memory-pages ((lo, hi) ∷ []) = [ lo, hi ]
+memory-pages _ = []
+
 -- Read the Counter prefix through function 21. The remaining bodies,
 -- data segments and debug names are outside this local obligation.
 abbrev pub counter-bodies : Bytes → Option (Code × Code × Code)
@@ -325,6 +329,8 @@ counter-bodies file =
     definition image 21 >>= λ fmt. instructions fmt.1 >>= λ formatter.
     instructions main.1 >>= λ caller. instructions method.1 >>= λ callee.
     cond (equal (take 8 file) [ 0, 97, 115, 109, 1, 0, 0, 0 ]
+        && eqb size.0 97492
+        && equal (memory-pages mem.0) [ 131, 4096 ]
         && eqb (length imports.0) 5 && eqb count.0 (length funcs.0)
         && equal (links imports.0 ++ take 17 funcs.0) [ 0, 1, 2, 3, 4, 5, 6, 3, 7, 4, 8, 9, 9, 9, 10, 11, 11, 12, 1, 13, 14, 3 ]
         && equal globals.0 [ 8454144, 8585216 ] && eqb entry 15
@@ -333,3 +339,21 @@ counter-bodies file =
         && equal fmt.0.0 [ 126, 126, 126 ] && equal fmt.0.1 [ 126 ]
         && equal method.0.0 [ 126, 126, 126 ] && equal method.0.1 [ 127 ])
         (some (caller, callee, formatter)) none
+
+-- Decode all active segments. Later segments cannot overwrite the template.
+abbrev active-segment : Reader (ℕ × Bytes)
+active-segment = tagged 0 (pair (tagged 65 (positive 4)) (tagged 11 bytes))
+
+abbrev in-memory : ℕ → List (ℕ × Bytes) → Bool
+in-memory low [] = ltb low 8585217
+in-memory low ((address, payload) ∷ rest) =
+    ltb low (address + 1) && in-memory (address + length payload) rest
+
+abbrev template : List (ℕ × Bytes) → Option Bytes
+template [] = none
+template ((address, payload) ∷ rest) =
+    cond (eqb address 8454149 && eqb (length rest) 6 && in-memory (address + length payload) rest)
+        (some payload) none
+
+abbrev pub counter-template : Bytes → Option Bytes
+counter-template file = end (section 11 (vector active-segment) file) >>= template

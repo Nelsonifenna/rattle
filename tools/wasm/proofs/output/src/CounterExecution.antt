@@ -10,8 +10,8 @@ from RattleWasm.Module use Module, Code, function
 from RattleWasmOutput.Entry use name
 from RattleWasm.Numeric use i32, i64, f64
 from RattleWasm.Typing use Signature, aligned
-from RattleWasmOutput.Counter use HasAdd, Observed
-from RattleWasmOutput.Sections use counter-bodies, host-imports
+from RattleWasmOutput.Counter use HasAdd, Observed, template
+from RattleWasmOutput.Sections use counter-bodies, host-imports, counter-template
 from RattleWasmOutput.Host use Import
 from native.List use drop, get_elem?
 from std.Bool use true
@@ -159,7 +159,8 @@ pub check : (prefix : Bytes) → (host-imports prefix ≡ some imports) × Shape
 check prefix (bound, shape) = (bound, local-steps (counter-bodies prefix) shape)
 
 -- Keep the measured output distinct from the Core step obligations.
-pub record LocalEvidence (source mir prefix output : Bytes) : Type 0 where
+pub record LocalEvidence (source mir prefix segments output : Bytes) : Type 0 where
     pub method : HasAdd source mir
     pub observed : Observed source output
     pub steps : Checked prefix
+    pub format-bytes : counter-template segments ≡ some template

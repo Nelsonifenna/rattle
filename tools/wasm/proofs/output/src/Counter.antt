@@ -112,10 +112,22 @@ number n = cond (ltb n 10) [ 48 + n ]
     (cond (ltb n 100) [ 48 + n / 10, 48 + n % 10 ]
         [ 48 + n / 100, 48 + (n / 10) % 10, 48 + n % 10 ])
 
+abbrev label-request : Bytes
+label-request = ascii "request="
+abbrev label-accepted : Bytes
+label-accepted = ascii " accepted="
+abbrev label-last : Bytes
+label-last = ascii " last="
+abbrev label-count : Bytes
+label-count = ascii " count="
+
+abbrev pub template : Bytes
+template = label-request ++ label-accepted ++ label-last ++ label-count ++ [ 10, 0, 0, 0, 1 ]
+
 abbrev line : ℕ → Bool → ℕ → ℕ → Bytes
-line q ok last count = ascii "request=" ++ number q ++ ascii " accepted=" ++
-    cond ok (ascii "true") (ascii "false") ++ ascii " last=" ++ number last ++
-    ascii " count=" ++ number count ++ [ 10 ]
+line q ok last count = label-request ++ number q ++ label-accepted ++
+    cond ok (ascii "true") (ascii "false") ++ label-last ++ number last ++
+    label-count ++ number count ++ [ 10 ]
 
 abbrev trace : List Request → ℕ → ℕ → Bytes
 trace [] _ _ = []

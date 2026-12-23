@@ -11,6 +11,7 @@ import {
 import { execFileSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { execute } from '../host.mjs'
 import { build, run, sha } from '../driver.mjs'
 import { inspectMemory } from '../proofs/certificate.mjs'
 import { checkListing, inspect } from '../inspect.mjs'
@@ -94,6 +95,7 @@ counter-output = (refl, refl)
     const check = (wasm) => {
         assert.ok(WebAssembly.validate(wasm))
         const prefix = list(wasm.subarray(0, 0xf0f))
+        const segments = list(wasm.subarray(0x1820c, 0x186aa))
         const producer = `from RattleWasmOutput.CounterExecution use LocalEvidence, Checked, check
 ${claim(dir)}
 abbrev prefix : List ℕ
@@ -102,15 +104,15 @@ prefix = ${prefix}
 pub counter-steps : Checked prefix
 counter-steps = check prefix (refl, (refl, refl, refl, refl, refl))
 
-pub evidence : LocalEvidence input file prefix ${list(stdout)}
-evidence = record { method = counter-method; observed = counter-output; steps = counter-steps }
+pub evidence : LocalEvidence input file prefix ${segments} ${list(stdout)}
+evidence = record { method = counter-method; observed = counter-output; steps = counter-steps; format-bytes = refl }
 `
         const consumer = `pub mod Proof
 from Application.Proof use evidence
 from RattleWasmOutput.CounterExecution use LocalEvidence
 from std.List use [], ◌∷◌, ◌++◌
 
-pub checked : LocalEvidence ${list(Buffer.from(source))} ${list(mir)} ${prefix} ${list(stdout)}
+pub checked : LocalEvidence ${list(Buffer.from(source))} ${list(mir)} ${prefix} ${segments} ${list(stdout)}
 checked = evidence
 `
         verifyTerm(producer, consumer)
@@ -141,6 +143,16 @@ checked = evidence
     ])
     assert.notEqual(sha(swappedImports), sha(module))
     assert.throws(() => check(swappedImports), /TypeMismatch.*counter-steps/)
+    // The string literal is in active memory, well past the checked code.
+    const changedLabel = Buffer.from(module)
+    assert.equal(changedLabel[0x18218], 114)
+    changedLabel[0x18218] = 82
+    assert.deepEqual(changedLabel.subarray(0, 0xf0f), module.subarray(0, 0xf0f))
+    assert.notEqual(sha(changedLabel), sha(module))
+    assert.throws(() => check(changedLabel), /TypeMismatch.*evidence/)
+    const observed = await execute(changedLabel, { timeoutMs: 10000, outputBytes: 1024 }, false)
+    assert.equal(observed.code, 0)
+    assert.equal(observed.stdout.toString(), stdout.toString().replaceAll('request=', 'Request='))
     const edited = compile(mutate(source))
     assert.throws(() => verifyTerm(claim(edited)), /TypeMismatch.*counter-method/)
     const changed = source.replace('self.count += delta;', 'self.count += q;')
