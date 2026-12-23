@@ -7,7 +7,11 @@ Target [ever-guild/rattle main](https://github.com/ever-guild/rattle/tree/main) 
 3. Run the relevant [Rattle tests](rattle/README.md#testing) or [AnTT checks](antt/README.md), share the commands and results and list any checks you skipped
 4. Record user-visible changes under [Unreleased](CHANGELOG.md#unreleased) and explain any change to the [trusted base](rattle/docs/THREAT_MODEL.md)
 
-[Checks](.github/workflows/checks.yml) run on pull requests, a full bootstrap is optional for contributors
+[Checks](.github/workflows/checks.yml) select tests from the full pull request diff and explain each skip in the run summary
+
+README and site edits skip Checks, the [installer](docs/install) and [Tolk spec](spec/tolk.spec.md) have their own tests
+
+Run [Checks](https://github.com/ever-guild/rattle/actions/workflows/checks.yml) manually for the full suite, a local bootstrap is optional
 
 ## Releases
 

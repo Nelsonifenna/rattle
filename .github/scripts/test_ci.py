@@ -1,0 +1,106 @@
+from contextlib import chdir
+from io import StringIO
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import ci
+
+
+def selected(decisions):
+    return {name for name, (run, _) in decisions.items() if run}
+
+
+class SelectionTest(unittest.TestCase):
+    def checks(self, *files, event="pull_request", wasm=True):
+        with patch.object(ci, "diff", return_value=files):
+            return selected(ci.plan(event, "base", wasm))
+
+    def test_docs_and_executable_inputs(self):
+        self.assertEqual(self.checks("README.md", "docs/index.html", "docs/social/preview.svg"), set())
+        self.assertEqual(self.checks("docs/install", "docs/llms.txt"), {"installer"})
+        self.assertEqual(self.checks("spec/tolk.spec.md"), {"unit"})
+
+    def test_tooling_does_not_select_models(self):
+        self.assertEqual(self.checks("antt/tools/call-twins/table.py", "antt/mathlib/tools/find.py",
+                                     "antt/third_party/smalltt/bench/cross/gen.py", ci.JAVA_DEMO),
+                         {"helpers", "java"})
+        self.assertEqual(self.checks(".github/scripts/test_version.py"), {"python"})
+        self.assertEqual(self.checks(".github/workflows/pages.yml"), {"lint"})
+
+    def test_compiler_and_workspace_inputs(self):
+        for path in ["antt/tools/agda2antt/build.py", "antt/Cargo.lock", "antt/crates/new/src/lib.rs"]:
+            with self.subTest(path=path):
+                self.assertEqual(self.checks(path), {"antt", "bootstrap", "acceptance", "accounting", "wasm"})
+        self.assertEqual(self.checks("x86-model/src/lib.rs", wasm=False),
+                         {"bootstrap", "acceptance", "accounting"})
+        self.assertIn("installer", self.checks("rattle/tests/first_programs/hello/src/main.rt"))
+
+    def test_tolk_dependencies(self):
+        self.assertEqual(self.checks("tools/tolk/tests/driver.test.ts"), {"unit"})
+        self.assertEqual(self.checks("tools/tolk/tests/acceptance.ts"), {"unit", "acceptance"})
+        self.assertEqual(self.checks("tools/tolk/research/accounting/model.rt"), {"unit", "accounting"})
+        self.assertEqual(self.checks("tools/tolk/examples/pair/Acton.toml"), ci.TOLK)
+        self.assertEqual(self.checks("tools/tolk/package-lock.json", "docs/install"), ci.TOLK | {"installer"})
+
+    def test_wasm_installer_fixture(self):
+        self.assertEqual(self.checks("tools/wasm/proofs/check.mjs"), {"wasm"})
+        self.assertEqual(self.checks("tools/wasm/tests/results.mjs"), {"installer", "wasm"})
+        self.assertEqual(self.checks("tools/tolk/tests/compat/installer.sh", ".github/workflows/wasm.yml",
+                                     ".github/workflows/release.yml", "spec/wasm/pilot.tsv"),
+                         {"lint", "python", "installer", "wasm"})
+
+    def test_manual_unknown_and_broken_diff(self):
+        self.assertEqual(self.checks(event="workflow_dispatch"), set(ci.ALL))
+        self.assertEqual(self.checks("README.md", "new/area"), set(ci.ALL))
+        for base in (None, "", "0" * 40):
+            self.assertEqual(selected(ci.plan("pull_request", base, True)), set(ci.ALL))
+        with patch.object(ci, "diff", side_effect=subprocess.CalledProcessError(1, "git")):
+            self.assertEqual(selected(ci.plan("pull_request", "missing", True)), set(ci.ALL))
+            with self.assertRaises(subprocess.CalledProcessError):
+                ci.compiler_changed("missing")
+
+    def test_push_respects_existing_event_policy(self):
+        self.assertEqual(self.checks("tools/tolk/src/cli.ts", event="push"), {"unit"})
+        self.assertEqual(self.checks("antt/Cargo.lock", event="push"), {"antt", "bootstrap"})
+
+    def test_summary_has_one_decision_per_check_and_no_untrusted_paths(self):
+        outputs, summary = StringIO(), StringIO()
+        with patch.object(ci, "diff", return_value=["tools/tolk/tests/unsafe\nname.test.ts"]):
+            ci.report(ci.plan("pull_request", "base", False), outputs, summary)
+        self.assertNotIn("unsafe", outputs.getvalue() + summary.getvalue())
+        self.assertIn("unit=true\n", outputs.getvalue())
+        self.assertIn("accounting=false\n", outputs.getvalue())
+        self.assertNotIn("wasm=", outputs.getvalue())
+        self.assertIn("Skip | Inputs unchanged", summary.getvalue())
+
+    def test_diff_includes_earlier_commits_and_both_sides_of_renames(self):
+        def git(*args):
+            return subprocess.check_output(
+                ["git", "-c", "user.name=Test", "-c", "user.email=test@example.org",
+                 "-c", "commit.gpgSign=false", *args], text=True).strip()
+
+        def snapshot():
+            git("add", "-A")
+            git("commit", "-qm", "snapshot")
+            return git("rev-parse", "HEAD")
+
+        with tempfile.TemporaryDirectory() as work, chdir(work):
+            git("init", "--quiet")
+            Path("antt/tools").mkdir(parents=True)
+            source = Path("antt/input\nwith newline")
+            source.write_text("source")
+            base = snapshot()
+            Path("antt/tools/test.py").touch()
+            snapshot()
+            self.assertFalse(ci.compiler_changed(base))
+            source.rename("README.md")
+            snapshot()
+            Path("docs").mkdir()
+            Path("docs/install").touch()
+            snapshot()
+            self.assertTrue(ci.compiler_changed(base))
+            self.assertEqual(selected(ci.plan("pull_request", base, False)),
+                             {"helpers", "antt", "bootstrap", "acceptance", "accounting", "installer"})

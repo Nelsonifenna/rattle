@@ -2,14 +2,9 @@
 # A comparison error must stop the job before either toolchain is selected
 set -euo pipefail
 
+ci_script=$(realpath "$(dirname "${BASH_SOURCE[0]}")/ci.py")
 compiler_matches() {
-    local status=0
-    git diff --quiet "$1" HEAD -- antt rattle x86-model || status=$?
-    case $status in
-        0) echo true ;;
-        1) echo false ;;
-        *) return "$status" ;;
-    esac
+    python3 "$ci_script" compiler "$1"
 }
 
 if [[ ${BASH_SOURCE[0]} == "$0" ]]; then

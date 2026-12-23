@@ -1,9 +1,16 @@
 name: Tolk verification
 on:
-  push:
-    branches: [main]
-  pull_request:
-    branches: [main]
+  workflow_call:
+    inputs:
+      unit:
+        type: boolean
+        required: true
+      acceptance:
+        type: boolean
+        required: true
+      accounting:
+        type: boolean
+        required: true
   workflow_dispatch:
 
 permissions:
@@ -12,7 +19,7 @@ permissions:
 
 jobs:
   verify:
-    if: github.event_name != 'push'
+    if: inputs.acceptance || inputs.accounting || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     steps:
@@ -24,14 +31,9 @@ jobs:
         with:
           node-version: 24
       - run: .github/scripts/tolk-tools.sh
-      - name: Check contracts and codecs
+      - name: Install model dependencies
         working-directory: tools/tolk
-        run: |
-          npm ci --ignore-scripts --no-audit --no-fund
-          npm run typecheck
-          bash tests/compat/installer.sh
-          bash tests/compat/compiler.sh
-          npm test
+        run: npm ci --ignore-scripts --no-audit --no-fund
       - run: .github/scripts/runner.sh
       - name: Prepare the pinned compiler and compare its inputs
         id: compiler
@@ -49,11 +51,11 @@ jobs:
           python3 .github/scripts/verify_build.py
           .github/scripts/tolk-package.sh
       - name: Check the models, actual deliveries and negative controls
-        if: steps.compiler.outputs.matching == 'true'
+        if: steps.compiler.outputs.matching == 'true' && (inputs.acceptance || github.event_name == 'workflow_dispatch')
         working-directory: tools/tolk
         run: npm run acceptance
       - name: Check the public accounting models and replay the controls
-        if: steps.compiler.outputs.matching == 'true'
+        if: steps.compiler.outputs.matching == 'true' && (inputs.accounting || github.event_name == 'workflow_dispatch')
         working-directory: tools/tolk
         run: node tests/compat/settlement.ts
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
@@ -65,6 +67,7 @@ jobs:
             tools/tolk/accounting-summary.json
 
   coverage-typescript:
+    if: inputs.unit || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -75,10 +78,18 @@ jobs:
         with:
           node-version: 24
       - run: .github/scripts/tolk-tools.sh
-      - name: Run the tests with coverage
+      - name: Check the installer and compiler selection on standalone runs
+        if: github.event_name == 'workflow_dispatch' && !inputs.unit
+        run: |
+          bash tools/tolk/tests/compat/installer.sh
+          bash tools/tolk/tests/compat/compiler.sh
+      - name: Check contracts and codecs with coverage
         working-directory: tools/tolk
         run: |
           npm ci --ignore-scripts --no-audit --no-fund
+          npm run typecheck
+          bash tests/check.sh
+          bash tests/compat/accounting.sh
           npm run test:coverage
       - name: Convert the lcov report to Cobertura
         working-directory: tools/tolk

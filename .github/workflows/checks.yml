@@ -3,21 +3,69 @@ name: Checks
 on:
   push:
     branches: [main]
+    paths-ignore: &docs
+      - README.md
+      - CHANGELOG.md
+      - CONTRIBUTING.md
+      - SECURITY.md
+      - docs/.nojekyll
+      - docs/index.html
+      - docs/index.md
+      - docs/rattle.svg
+      - docs/llms.txt
+      - docs/social/preview.svg
   pull_request:
     branches: [main]
+    paths-ignore: *docs
   workflow_dispatch:
+
+concurrency:
+  group: checks-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
 
 jobs:
+  changes:
+    runs-on: ubuntu-24.04
+    outputs:
+      lint: ${{ steps.select.outputs.lint }}
+      python: ${{ steps.select.outputs.python }}
+      helpers: ${{ steps.select.outputs.helpers }}
+      java: ${{ steps.select.outputs.java }}
+      bootstrap: ${{ steps.select.outputs.bootstrap }}
+      antt: ${{ steps.select.outputs.antt }}
+      installer: ${{ steps.select.outputs.installer }}
+      unit: ${{ steps.select.outputs.unit }}
+      acceptance: ${{ steps.select.outputs.acceptance }}
+      accounting: ${{ steps.select.outputs.accounting }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The PR merge commit has the event base as its first parent
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 0 }}
+          sparse-checkout: .github
+      - id: select
+        name: Select checks
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: python3 .github/scripts/ci.py
+
   checks:
+    needs: changes
+    if: >-
+      needs.changes.outputs.lint == 'true' || needs.changes.outputs.python == 'true' ||
+      needs.changes.outputs.helpers == 'true' || needs.changes.outputs.java == 'true' ||
+      needs.changes.outputs.bootstrap == 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Check workflows
+      - name: Check workflows and shell scripts
+        if: needs.changes.outputs.lint == 'true'
         run: |
           cd "$RUNNER_TEMP"
           curl -fsSLo actionlint.tar.gz https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz
@@ -25,31 +73,83 @@ jobs:
           tar -xzf actionlint.tar.gz actionlint
           cd "$GITHUB_WORKSPACE"
           "$RUNNER_TEMP/actionlint" .github/workflows/*.yml .github/runner/build.yml
-      - name: Check release scripts and version selection
-        run: |
           shellcheck -x -S warning .github/scripts/*.sh .github/runner/*.sh .github/runner/accept-job
+      - name: Check CI scripts and compiler selection
+        if: needs.changes.outputs.python == 'true'
+        run: |
+          bash tools/tolk/tests/compat/compiler.sh
           python3 -m pip install --quiet coverage==7.18.0
           python3 -m coverage run -m unittest discover .github/scripts
           python3 -m coverage xml -o coverage-python.xml
       - name: Upload coverage artifact
-        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+        if: needs.changes.outputs.python == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: coverage-report-python
           path: coverage-python.xml
+      - name: Check Python tools
+        if: needs.changes.outputs.helpers == 'true'
+        run: python3 .github/scripts/ci.py helpers
+      - name: Compile the Java demo
+        if: needs.changes.outputs.java == 'true' && hashFiles('x86-model/x86-examples/java/Demo.java') != ''
+        run: javac -proc:none -d "$RUNNER_TEMP" x86-model/x86-examples/java/Demo.java
       - name: Check bootstrap isolation and generated sources
+        if: needs.changes.outputs.bootstrap == 'true'
         run: |
           bash -n rattle/bootstrap.sh
           bash -n rattle/reference/stage0/stage0.sh
           rattle/bootstrap/check-steps.sh
           rattle/reference/mounts/generate.sh --check
+
+  antt:
+    needs: changes
+    if: needs.changes.outputs.antt == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: antt
       - name: Check AnTT
         working-directory: antt
         run: cargo check --locked --package antt
 
+  installer:
+    needs: changes
+    if: needs.changes.outputs.installer == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24
+      - name: Check installation and rollback
+        run: |
+          bash -n docs/install
+          bash tools/tolk/tests/compat/installer.sh
+
+  tolk:
+    needs: changes
+    if: >-
+      needs.changes.outputs.unit == 'true' || needs.changes.outputs.acceptance == 'true' ||
+      needs.changes.outputs.accounting == 'true'
+    permissions:
+      contents: read
+      attestations: read
+      code-quality: write
+    uses: ./.github/workflows/tolk.yml
+    with:
+      unit: ${{ needs.changes.outputs.unit == 'true' }}
+      acceptance: ${{ needs.changes.outputs.acceptance == 'true' }}
+      accounting: ${{ needs.changes.outputs.accounting == 'true' }}
+
   upload-coverage-python:
-    needs: checks
-    if: ${{ !cancelled() && needs.checks.result == 'success' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    needs: [changes, checks]
+    if: >-
+      needs.checks.result == 'success' && needs.changes.outputs.python == 'true' &&
+      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-24.04
     permissions:
       contents: read
