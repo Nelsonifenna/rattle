@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Required [MIR function lookup](tools/wasm/proofs/output/src/MirDecoder.antt) in both WASM certificates and checked return values and shared memory in the simulation models
 - Rejected [worker entry indices](tools/wasm/vendor/src/intrinsic.rs) above the wasm32 range before allocating a stack or calling the host
 - Checked [shared memory initialization](tools/wasm/proofs/output/src/Initialize.antt) and proved that the worker region stack keeps at most 32 entries in last-in, first-out order
 - Checked the four threaded allocator helpers and proved [mutual exclusion](tools/wasm/proofs/output/src/Mutex.antt) under the shared lock protocol

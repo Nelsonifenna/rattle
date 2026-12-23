@@ -210,7 +210,9 @@ The [section reader](proofs/output/src/Sections.antt) checks the callback table 
 
 [EntrySimulation](proofs/output/src/EntrySimulation.antt) and [CreditSimulation](proofs/output/src/CreditSimulation.antt) concretely discharge the [Simulation](proofs/output/src/Simulation.antt) obligations (`Match`, `Rules.advance`, `Rules.finish`, `Rules.active`, instruction lifting, prefix and ending refinement, non-divergence, and foreign-visible memory) and bind them into `EntryEvidence` and `CreditEvidence` in [Source](proofs/output/src/Source.antt)
 
-Additional AnTT modules formalize general binary MIR decoding with unique-ID checks ([MirDecoder](proofs/output/src/MirDecoder.antt)), compositional structured source-to-MIR lowering ([StructuredSource](proofs/output/src/StructuredSource.antt)), linear memory backing and traps ([MemorySimulation](proofs/output/src/MemorySimulation.antt)), sequentially consistent atomics and weak-fairness worker progress ([ConcurrencySimulation](proofs/output/src/ConcurrencySimulation.antt)), WASI Preview 1 write guards and short writes ([WasiSimulation](proofs/output/src/WasiSimulation.antt)), and bidirectional FFI binding and callback table validation ([FfiSimulation](proofs/output/src/FfiSimulation.antt))
+Both certificates require [MirDecoder](proofs/output/src/MirDecoder.antt) to find each function by ID and match its name and body. A second function with the same ID invalidates the certificate
+
+[StructuredSource](proofs/output/src/StructuredSource.antt) starts from a separate syntax tree. The [memory](proofs/output/src/MemorySimulation.antt), [worker](proofs/output/src/ConcurrencySimulation.antt), [WASI](proofs/output/src/WasiSimulation.antt) and [FFI](proofs/output/src/FfiSimulation.antt) models still need proofs that each generated step preserves the source behavior and that execution makes progress
 
 For `credit`, AnTT reads the local declarations and instructions of both functions from the module and starts the [progress proof](proofs/output/src/Progress.antt) from those frames, so redirecting the limit call to `rattle_map` breaks the proof even though the engine accepts both signatures
 
