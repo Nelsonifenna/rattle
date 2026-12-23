@@ -61,7 +61,7 @@ For progress, show that continuously runnable workers take turns and that atomic
 
 [EntrySimulation](../tools/wasm/proofs/output/src/EntrySimulation.antt) and [CreditSimulation](../tools/wasm/proofs/output/src/CreditSimulation.antt) concretely discharge `Match`, `Rules.advance`, `Rules.finish`, `Rules.active`, Core instruction lifting, finite prefix and ending refinement, non-divergence, and foreign-visible memory preservation for the certified `u8-entry` and `credit` scopes, and [Source](../tools/wasm/proofs/output/src/Source.antt) binds both obligations directly into `EntryEvidence` and `CreditEvidence`
 
-Both certificates require [MirDecoder](../tools/wasm/proofs/output/src/MirDecoder.antt) to read the function table, reject duplicate IDs and match the name and encoded body of each required function. Other bodies remain byte strings. [StructuredSource](../tools/wasm/proofs/output/src/StructuredSource.antt) proves lowering for a separate syntax tree. Connecting that tree to arbitrary source files remains open
+Both certificates require [MirDecoder](../tools/wasm/proofs/output/src/MirDecoder.antt) to read the function table, reject duplicate IDs and match the name and encoded body of each required function. Other bodies remain byte strings. [StructuredSource](../tools/wasm/proofs/output/src/StructuredSource.antt) checks the trees built from the parsed entry and credit operands. Each certificate requires the lowered functions to match those records and the tree evaluation to agree with `run_function` for every argument list
 
 [Memory](../tools/wasm/proofs/output/src/MemorySimulation.antt), [workers](../tools/wasm/proofs/output/src/ConcurrencySimulation.antt) and [FFI](../tools/wasm/proofs/output/src/FfiSimulation.antt) compare the decoded return words with the MIR result. Each worker reads the current shared memory before its next Core step
 
@@ -224,6 +224,10 @@ Compare the interpreter, native ELF and Node.js separately with the expected col
 Both versions exit with zero
 
 Report the first difference at request 1 before comparing the final state
+
+The [Counter check](../tools/wasm/proofs/output/src/Counter.antt) reads the method and three requests from the fixture. It checks the lowered method against the unique `app::impl-Counter::add` record in the complete application MIR, including both field stores and the overflow call. Its evaluation agrees with `run_function` for every supplied context and argument list
+
+The [test](../tools/wasm/tests/address.test.mjs) compares the observed stdout bytes with the ordered lines derived from those requests. Changing an operand, swapping two lines or rebuilding with the wrong first store breaks the check. Proving the caller, the linked formatter and all target executions remains open. Keep `prove` and `verify` closed for Counter
 
 ## Host boundary
 

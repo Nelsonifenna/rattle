@@ -25,6 +25,8 @@ Change `self.last = q;` to `self.last = q + 1;` and repeat both commands
 
 The interpreter, native executable and Node.js all exit successfully with the wrong first write, the [independent trace](tests/counter/expected.txt) expects `last=1` where each runner reports `last=2`
 
+The [Counter test](tests/address.test.mjs) checks the source of `add` against its MIR and compares the three requests with the bytes printed by Node.js. `rattle-wasm prove` still rejects Counter because the caller and its WASM execution remain outside that proof
+
 ## Check address conversions
 
 Run `rattle-wasm check-memory` after building the original Counter. Put WABT’s `wasm-objdump` on PATH
@@ -212,7 +214,7 @@ The [section reader](proofs/output/src/Sections.antt) checks the callback table 
 
 Both certificates require [MirDecoder](proofs/output/src/MirDecoder.antt) to find each function by ID and match its name and body. A second function with the same ID invalidates the certificate
 
-[StructuredSource](proofs/output/src/StructuredSource.antt) starts from a separate syntax tree. The [memory](proofs/output/src/MemorySimulation.antt), [worker](proofs/output/src/ConcurrencySimulation.antt), [WASI](proofs/output/src/WasiSimulation.antt) and [FFI](proofs/output/src/FfiSimulation.antt) models still need proofs that each generated step preserves the source behavior and that execution makes progress
+[StructuredSource](proofs/output/src/StructuredSource.antt) checks that the parsed entry and credit operations lower to the functions in those records. The [memory](proofs/output/src/MemorySimulation.antt), [worker](proofs/output/src/ConcurrencySimulation.antt), [WASI](proofs/output/src/WasiSimulation.antt) and [FFI](proofs/output/src/FfiSimulation.antt) models still need proofs that each generated step preserves the source behavior and that execution makes progress
 
 For `credit`, AnTT reads the local declarations and instructions of both functions from the module and starts the [progress proof](proofs/output/src/Progress.antt) from those frames, so redirecting the limit call to `rattle_map` breaks the proof even though the engine accepts both signatures
 
