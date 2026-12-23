@@ -1,18 +1,19 @@
--- The section reader resolves _start, main and add. These local Core
+-- The section reader resolves _start, main, add and the formatter. These local Core
 -- steps assume execution reaches each stated instruction boundary.
 from Prim.Native.Nat use ℕ, ◌+◌
 from RattleWasm.Binary use terminal, terminal64
 from RattleWasm.Execution use zeros
 from RattleWasm.Machine use
-    Frame, Label, Store, Step, Callee, callee, Exported, here, active, frame, call, store, bytes-of
+    Frame, Label, Store, Step, Callee, callee, Exported, here, active, frame, call, store, bytes-of, global-get
 from RattleWasm.Memory use Store as Stored
 from RattleWasm.Module use Module, Code, function
 from RattleWasmOutput.Entry use name
-from RattleWasm.Numeric use i32, i64
+from RattleWasm.Numeric use i32, i64, f64
 from RattleWasm.Typing use Signature, aligned
 from RattleWasmOutput.Counter use HasAdd, Observed
-from RattleWasmOutput.Sections use counter-bodies
-from native.List use drop
+from RattleWasmOutput.Sections use counter-bodies, host-imports
+from RattleWasmOutput.Host use Import
+from native.List use drop, get_elem?
 from std.Bool use true
 from std.List use List, [], ◌∷◌, ◌++◌
 from std.Option use Option, some, none
@@ -27,29 +28,45 @@ add-type = record { parameters = [ i64, i64, i64 ]; results = [ i32 ] }
 abbrev main-type : Signature
 main-type = record { parameters = []; results = [ i32 ] }
 
--- Project the three selected functions into Core. Other bodies and types
+abbrev fmt-type : Signature
+fmt-type = record { parameters = [ i64, i64, i64 ]; results = [ i64 ] }
+
+abbrev imports : List Import
+imports = [
+    record { space = [ 114, 97, 116, 116, 108, 101 ]; name = [ 97, 98, 111, 114, 116 ];
+        sig = record { parameters = [ i32 ]; results = [] } },
+    record { space = [ 114, 97, 116, 116, 108, 101 ]; name = [ 116, 114, 97, 112 ];
+        sig = record { parameters = [ i32, i32 ]; results = [] } },
+    record { space = [ 114, 97, 116, 116, 108, 101 ]; name = [ 114, 101, 109, 97, 105, 110, 100, 101, 114 ];
+        sig = record { parameters = [ f64, f64 ]; results = [ f64 ] } },
+    record { space = [ 115, 121, 115 ]; name = [ 119, 114, 105, 116, 101 ]; sig = fmt-type },
+    record { space = [ 115, 121, 115 ]; name = [ 114, 101, 112, 111, 114, 116 ];
+        sig = record { parameters = [ i64, i64 ]; results = [ i64 ] } }
+]
+
+-- Project the four selected functions into Core. Other bodies and types
 -- are arbitrary. No assumption about a callee is needed in this projection.
 abbrev wrapper : Code
 wrapper = record { locals = []; code = [ 16, 16, 11 ] }
 
-abbrev project : Code → Code → Module → (ℕ → Signature) → (ℕ → Code) → Module
-project main method m t c = record m {
-  types = [ t 0, t 1, t 2, t 3, t 4, t 5, t 6, t 7, t 8, t 9, t 10, main-type, t 12, t 13, add-type ];
-  functions = [ 0, 1, 2, 3, 4, 5, 6, 3, 7, 4, 8, 9, 9, 9, 10, 11, 11, 12, 1, 13, 14 ];
+abbrev project : Code → Code → Code → Module → (ℕ → Signature) → (ℕ → Code) → Module
+project main method fmt m t c = record m {
+  types = [ t 0, t 1, t 2, fmt-type, t 4, t 5, t 6, t 7, t 8, t 9, t 10, main-type, t 12, t 13, add-type ];
+  functions = [ 0, 1, 2, 3, 4, 5, 6, 3, 7, 4, 8, 9, 9, 9, 10, 11, 11, 12, 1, 13, 14, 3 ];
   exports = [ record { name = name; target = function 15 } ];
   codes = [ c 0, c 1, c 2, c 3, c 4, c 5, c 6, c 7, c 8, c 9, c 10, c 11, c 12, c 13,
-      c 14, wrapper, main, c 17, c 18, c 19, method ];
+      c 14, wrapper, main, c 17, c 18, c 19, method, fmt ];
 }
 
-abbrev Resolution : Code → Code → Type 0
-Resolution main method = (m : Module) (t : ℕ → Signature) (c : ℕ → Code) →
-    let image = project main method m t c in
+abbrev Resolution : Code → Code → Code → Type 0
+Resolution main method fmt = (m : Module) (t : ℕ → Signature) (c : ℕ → Code) →
+    let image = project main method fmt m t c in
     Exported image.exports name 15 × Callee image 15 main-type wrapper
-    × Callee image 16 main-type main × Callee image 20 add-type method
+    × Callee image 16 main-type main × Callee image 20 add-type method × Callee image 21 fmt-type fmt
 
-resolve : (main method : Code) → Resolution main method
-resolve main method m t c = (here, callee {t = 11} refl refl refl,
-    callee {t = 11} refl refl refl, callee {t = 14} refl refl refl)
+resolve : (main method fmt : Code) → Resolution main method fmt
+resolve main method fmt m t c = (here, callee {t = 11} refl refl refl,
+    callee {t = 11} refl refl refl, callee {t = 14} refl refl refl, callee {t = 3} refl refl refl)
 
 abbrev Start : Code → Type 0
 Start main = (m : Module) (st : Store) → Callee m 16 main-type main →
@@ -72,14 +89,35 @@ Update code offset =
     Step m (active (frame r code (value ∷ address ∷ stack) ls labels) cs st)
       (active (frame r (drop 3 code) stack ls labels) cs (record st { memory = memory }))
 
-abbrev Sites : Option (Code × Code) → Type 0
+abbrev Format : Bytes → Code → Type 0
+Format code fmt = (m : Module) (st : Store) (r a b c : ℕ) (stack ls : Bytes)
+    (labels : List Label) (cs : List Frame) → Callee m 21 fmt-type fmt →
+    Step m (active (frame r code (c ∷ b ∷ a ∷ stack) ls labels) cs st)
+      (active (frame 1 fmt.code [] ([ a, b, c ] ++ zeros fmt.locals) [])
+        (frame r (drop 2 code) stack ls labels ∷ cs) st)
+
+abbrev Cursor : Bytes → Type 0
+Cursor code = (m : Module) (st : Store) (value : ℕ) (ls : Bytes) (cs : List Frame) →
+    get_elem? st.globals 0 ≡ some value →
+    Step m (active (frame 1 code [] ls []) cs st)
+      (active (frame 1 (drop 2 code) [ value ] ls []) cs st)
+
+begin-format : (tail : Bytes) (fmt : Code) → Format (16 ∷ 21 ∷ tail) fmt
+begin-format tail fmt m st r a b c stack ls labels cs body =
+    call (terminal omega omega (λ h. omega)) body omega
+
+read-cursor : (tail : Bytes) → Cursor (35 ∷ 0 ∷ tail)
+read-cursor tail m st value ls cs slot = global-get (terminal omega omega (λ h. omega)) slot
+
+abbrev Sites : Option (Code × Code × Code) → Type 0
 Sites none = ⊥
-Sites (some (main, method)) =
-    Resolution main method × Start main × Invoke (drop 474 main.code) method
+Sites (some (main, method, fmt)) =
+    Resolution main method fmt × Start main × Invoke (drop 474 main.code) method
     × Update (drop 76 method.code) 0 × Update (drop 171 method.code) 8
+    × Format (drop 651 main.code) fmt × Cursor fmt.code
 
 abbrev pub Checked : Bytes → Type 0
-Checked prefix = Sites (counter-bodies prefix)
+Checked prefix = (host-imports prefix ≡ some imports) × Sites (counter-bodies prefix)
 
 pub start-main : (main : Code) → Start main
 start-main main m st body = call (terminal omega omega (λ h. omega)) body omega
@@ -98,23 +136,27 @@ save-count tail m st r address value stack ls labels cs memory writes =
     store refl omega (aligned (terminal omega omega (λ h. omega)) omega omega
       (terminal64 omega omega (λ h. omega)) omega) writes
 
-abbrev Shape : Option (Code × Code) → Type 0
+abbrev Shape : Option (Code × Code × Code) → Type 0
 Shape none = ⊥
-Shape (some (main, method)) =
+Shape (some (main, method, fmt)) =
     (drop 474 main.code ≡ 16 ∷ 20 ∷ drop 476 main.code)
     × (drop 76 method.code ≡ 55 ∷ 0 ∷ 0 ∷ drop 79 method.code)
     × (drop 171 method.code ≡ 55 ∷ 0 ∷ 8 ∷ drop 174 method.code)
+    × (drop 651 main.code ≡ 16 ∷ 21 ∷ drop 653 main.code)
+    × (fmt.code ≡ 35 ∷ 0 ∷ drop 2 fmt.code)
 
-local-steps : (decoded : Option (Code × Code)) → Shape decoded → Sites decoded
+local-steps : (decoded : Option (Code × Code × Code)) → Shape decoded → Sites decoded
 local-steps none bad = absurd bad
-local-steps (some (main, method)) (jump, last, count) =
-    (resolve main method, start-main main,
+local-steps (some (main, method, fmt)) (jump, last, count, begin, cursor) =
+    (resolve main method fmt, start-main main,
      subst (λ code. Invoke code method) (sym jump) (invoke-add (drop 476 main.code) method),
      subst (λ code. Update code 0) (sym last) (save-last (drop 79 method.code)),
-     subst (λ code. Update code 8) (sym count) (save-count (drop 174 method.code)))
+     subst (λ code. Update code 8) (sym count) (save-count (drop 174 method.code)),
+     subst (λ code. Format code fmt) (sym begin) (begin-format (drop 653 main.code) fmt),
+     subst Cursor (sym cursor) (read-cursor (drop 2 fmt.code)))
 
-pub check : (prefix : Bytes) → Shape (counter-bodies prefix) → Checked prefix
-check prefix = local-steps (counter-bodies prefix)
+pub check : (prefix : Bytes) → (host-imports prefix ≡ some imports) × Shape (counter-bodies prefix) → Checked prefix
+check prefix (bound, shape) = (bound, local-steps (counter-bodies prefix) shape)
 
 -- Keep the measured output distinct from the Core step obligations.
 pub record LocalEvidence (source mir prefix output : Bytes) : Type 0 where

@@ -90,18 +90,17 @@ counter-output = (refl, refl)
 `
     const module = read(join(dir, 'program.wasm'))
     const mir = read(join(dir, 'program.rtm'))
-    // The Counter build ends function 20 at this exclusive offset. AnTT
-    // checks the section lengths, function boundaries and both signatures.
+    // Function 21 ends here. AnTT reads the import table and the formatter body.
     const check = (wasm) => {
         assert.ok(WebAssembly.validate(wasm))
-        const prefix = list(wasm.subarray(0, 0xe91))
+        const prefix = list(wasm.subarray(0, 0xf0f))
         const producer = `from RattleWasmOutput.CounterExecution use LocalEvidence, Checked, check
 ${claim(dir)}
 abbrev prefix : List ℕ
 prefix = ${prefix}
 
 pub counter-steps : Checked prefix
-counter-steps = check prefix (refl, refl, refl)
+counter-steps = check prefix (refl, (refl, refl, refl, refl, refl))
 
 pub evidence : LocalEvidence input file prefix ${list(stdout)}
 evidence = record { method = counter-method; observed = counter-output; steps = counter-steps }
@@ -122,7 +121,9 @@ checked = evidence
     for (const [pos, before, after] of [
         [0xa4e, 20, 119],
         [0xe26, 0, 8],
-        [0xe85, 8, 0]
+        [0xe85, 8, 0],
+        // Read the heap cursor in place of the stack cursor in Arguments::begin.
+        [0xe9c, 0, 1]
     ]) {
         const bytes = Buffer.from(module)
         assert.equal(bytes[pos], before)
@@ -130,6 +131,16 @@ checked = evidence
         assert.notEqual(sha(bytes), sha(module))
         assert.throws(() => check(bytes), /TypeMismatch.*counter-steps/)
     }
+    // Swap the two sys names without changing either type index.
+    const swappedImports = Buffer.concat([
+        module.subarray(0, 0x281),
+        module.subarray(0x28d, 0x294),
+        module.subarray(0x287, 0x28d),
+        module.subarray(0x281, 0x287),
+        module.subarray(0x294)
+    ])
+    assert.notEqual(sha(swappedImports), sha(module))
+    assert.throws(() => check(swappedImports), /TypeMismatch.*counter-steps/)
     const edited = compile(mutate(source))
     assert.throws(() => verifyTerm(claim(edited)), /TypeMismatch.*counter-method/)
     const changed = source.replace('self.count += delta;', 'self.count += q;')
