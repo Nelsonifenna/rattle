@@ -48,6 +48,71 @@ for (const schedule of ['idle before scan', 'busy throughout', 'idle after first
     })
 }
 
+// Delay worker startup until both reservations have returned.
+for (const schedule of ['idle before scan', 'idle after first probe', 'compete for last slot']) {
+    test('Reserve the last worker slot with ' + schedule, (t) => {
+        const pool = new Int32Array(new SharedArrayBuffer(97 * 4))
+        pool[0] = 15
+        for (let i = 0; i < 15; i++) pool[1 + 6 * i] = 3
+        const events = []
+        const exchange = Atomics.compareExchange
+        const add = Atomics.add
+        let competing = false
+        t.mock.method(Atomics, 'compareExchange', (array, index, expected, replacement) => {
+            const previous = exchange(array, index, expected, replacement)
+            if (array === pool) {
+                events.push(['probe', index, previous])
+                if (index === 1 && schedule === 'idle after first probe') Atomics.store(pool, 1, 1)
+            }
+            return previous
+        })
+        t.mock.method(Atomics, 'add', (array, index, value) => {
+            if (array === pool && index === 0 && schedule === 'compete for last slot' && !competing) {
+                competing = true
+                assert.equal(spawn(22, 8589934595n, 64, 128), 1)
+            }
+            const previous = add(array, index, value)
+            if (array === pool && index === 0) events.push(['reserve', previous])
+            return previous
+        })
+        const spawn = spawner(
+            pool,
+            (message) => events.push(['send', message]),
+            (reason) => {
+                throw Error(reason)
+            }
+        )
+        const start = () => spawn(7, 9223372039002259457n, 32, 64)
+        const misses = Array.from({ length: 16 }, (_, i) => ['probe', 1 + 6 * i, i === 15 ? 0 : 3])
+        if (schedule === 'idle before scan') {
+            Atomics.store(pool, 1, 1)
+            assert.equal(start(), 1)
+            assert.deepEqual(events, [['probe', 1, 1]])
+            assert.deepEqual([...pool.slice(0, 7)], [15, 3, 7, -2147483647, -2147483648, 32, 64])
+        } else if (schedule === 'idle after first probe') {
+            assert.equal(start(), 1)
+            assert.deepEqual(events, [
+                ...misses,
+                ['reserve', 15],
+                ['send', { spawn: [7, -2147483647, -2147483648, 32, 64], slot: 15 }]
+            ])
+            assert.equal(pool[0], 16)
+            assert.equal(pool[1], 1)
+        } else {
+            assert.throws(start, /^Error: worker-limit$/)
+            assert.deepEqual(events, [
+                ...misses,
+                ...misses,
+                ['reserve', 15],
+                ['send', { spawn: [22, 3, 2, 64, 128], slot: 15 }],
+                ['reserve', 16]
+            ])
+            assert.equal(pool[0], 17)
+            assert.equal(pool[91], 0)
+        }
+    })
+}
+
 test('Publish only complete writes when a worker stops during a copy', () => {
     const control = new Int32Array(new SharedArrayBuffer(16))
     const output = new Uint8Array(new SharedArrayBuffer(8))

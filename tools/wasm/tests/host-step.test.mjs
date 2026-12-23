@@ -7,14 +7,23 @@ const source = readFileSync(new URL('./host-step.antt', import.meta.url), 'utf8'
 test('Check the host transitions and their exact successors', () => verifyTerm(source))
 
 const changes = [
-    ['limit', 'worker-limit initial-pool 0 site job occupied', 'worker-limit full 0 site job occupied'],
+    ['tail-scan', 'unallocated ws 16 refl', 'unallocated ws 15 refl'],
+    ['late-send', 'fetch-add released.workers [] 15 refl', 'fetch-add released.workers [] 14 refl'],
+    [
+        'late-start',
+        'start-child replied [] [] 15 job',
+        'start-child replied [] [] 15 [ 22, 8589934595, 64, 128 ]'
+    ],
+    ['second-sent', 'race won paused [ sent 15 second-job ]', 'race won paused [ sent 15 job ]'],
+    ['last-slot', 'fetch-add won.workers [ sent 15 second-job ] 16 refl', 'fetch-add won.workers [] 16 refl'],
+    ['limit', 'worker-limit initial-pool [] [] 0 site job', 'worker-limit full [] [] 0 site job'],
     [
         'late-limit',
         'observe refl passed (observe refl late (remaining (finished [] fresh)))',
         'observe refl late (remaining (finished [] fresh))'
     ],
-    ['late-limit', 'fetch-add full.workers 16 refl', 'fetch-add full.workers 15 refl'],
-    ['restart', 'reuse-child full 0 1', 'reuse-child full 0 2'],
+    ['late-limit', 'fetch-add full.workers [] 16 refl', 'fetch-add full.workers [] 15 refl'],
+    ['restart', 'reuse-child full [] [] 0 1', 'reuse-child full [] [] 0 2'],
     ['restart', 'record st { memory = [ 88 ] }) ]', 'record st { memory = [ 89 ] }) ]'],
     ['exclusive', 'claim claimed ≡ none', 'claim claimed ≡ some claimed'],
     ['receive', 'wake (ready 7 (2147483649,', 'wake (ready 7 (2147483648,'],
@@ -52,3 +61,35 @@ for (const [name, before, after] of changes) {
         assert.throws(() => verifyTerm(edited), new RegExp('TypeMismatch.*' + name))
     })
 }
+
+test('Reject reuse behind the current cursor', () => {
+    assert.throws(
+        () =>
+            verifyTerm(
+                source +
+                    `
+pub rewind : History threaded [ spawn-import ] (small busy) replied [] []
+rewind = reuse-child released [] [] 0 1 site fresh 7 9223372039002259457 32 64 1 thread
+    past-first refl omega refl here (callee refl refl refl)
+`
+            ),
+        /TypeMismatch.*rewind/
+    )
+})
+
+test('Reject a second publication to a reserved slot before startup', () => {
+    assert.throws(
+        () =>
+            verifyTerm(
+                source +
+                    `
+pub duplicate : History threaded [ spawn-import ] race
+    (record won { workers = [ returned-to site [ 1 ] [ 88 ], returned-to site [ 1 ] [ 88 ] ] ++ drop 1 others })
+    [] [ sent 15 second-job, sent 15 job ]
+duplicate = send-job won [] [ sent 15 second-job ] 0 site 7 9223372039002259457 32 64 15
+    second-sent refl (fetch-add won.workers [ sent 15 second-job ] 15 refl) omega
+`
+            ),
+        /TypeMismatch.*duplicate/
+    )
+})

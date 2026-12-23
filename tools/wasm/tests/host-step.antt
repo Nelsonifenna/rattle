@@ -18,7 +18,8 @@ from RattleWasmOutput.FfiSimulation use
     GuestCall, FfiDecl, CallbackTable, FfiHost, Contract, callback, answer, foreign-import, foreign-call, callback-invoke
 from RattleWasmOutput.ConcurrencySimulation use WorkerHost, WorkerSystem, stdout-import, printed, stdout, atomic-store, wait-mismatch,
     SupervisorStop, child-fault, worker-limit, spawn-import, reuse-child, idle, scan, Probe, miss, complete,
-    Sweep, scanned, observe, fetch-add,
+    Sweep, scanned, observe, fetch-add, unallocated, History, Ticket, begin-scan, interrupt, finish-scan,
+    ticket, sent, send-job, start-child, dispatched, probe-slot,
     free, claimed, ready, running-job, claim, publish-job, wake
 from RattleWasmOutput.Output use start
 from native.List use get_elem?, take, drop, length
@@ -207,9 +208,9 @@ pub restart : WorkerHost threaded [ spawn-import ] full (record full {
         active (frame 0 [ 11 ] [] [ 7, 9223372039002259457, 32, 64 ] []) []
             (record st { memory = [ 88 ] }) ] ++ others;
 })
-restart = reuse-child full 0 1 site fresh 7 9223372039002259457 32 64 1 thread refl
-    (0, terminal omega omega (λ _. omega), refl, (omega, (omega, (omega, (omega, tt)))))
-    omega refl refl here (callee refl refl refl)
+restart = dispatched (reuse-child full [] [] 0 1 site fresh 7 9223372039002259457 32 64 1 thread
+    (begin-scan 0 site _ refl (0, terminal omega omega (λ _. omega), refl, (omega, (omega, (omega, (omega, tt))))) omega)
+    refl omega refl here (callee refl refl refl))
 
 pub reserve : claim free ≡ some claimed
 reserve = refl
@@ -267,12 +268,103 @@ remaining first =
     scanned ws refl)))))))))))))))
 
 pub limit : SupervisorStop threaded [ spawn-import ] initial-pool initial-pool
-limit = worker-limit initial-pool 0 site job occupied 16 17 refl
-    (0, terminal omega omega (λ _. omega), refl, (omega, (omega, (omega, (omega, tt)))))
-    omega (observe refl passed (remaining busy)) (fetch-add occupied 16 refl) omega
+limit = worker-limit initial-pool [] [] 0 site job 16 17
+    (finish-scan initial-pool [] [] 0 site job 1 occupied
+        (begin-scan 0 site job refl (0, terminal omega omega (λ _. omega), refl, (omega, (omega, (omega, (omega, tt))))) omega)
+        (observe refl passed (remaining busy))) refl (fetch-add occupied [] 16 refl) omega
 
 pub late-limit : SupervisorStop threaded [ spawn-import ] initial-pool full
-late-limit = worker-limit initial-pool 0 site job full.workers 16 17 refl
-    (0, terminal omega omega (λ _. omega), refl, (omega, (omega, (omega, (omega, tt)))))
-    omega (observe refl passed (observe refl late (remaining (finished [] fresh))))
-    (fetch-add full.workers 16 refl) omega
+late-limit = worker-limit full [] [] 0 site job 16 17
+    (finish-scan initial-pool [] [] 0 site job 1 full.workers
+        (begin-scan 0 site job refl (0, terminal omega omega (λ _. omega), refl, (omega, (omega, (omega, (omega, tt))))) omega)
+        (observe refl passed (observe refl late (remaining (finished [] fresh)))))
+    refl (fetch-add full.workers [] 16 refl) omega
+
+abbrev small : Config → WorkerSystem
+small first = record full { workers = [ spawning, first ] ++ drop 1 others }
+
+pub early-reuse : WorkerHost threaded [ spawn-import ] (small (finished [] fresh))
+    (record full { workers = [ returned-to site [ 1 ] [ 88 ],
+        active (frame 0 [ 11 ] [] job []) [] fresh ] ++ drop 1 others })
+early-reuse = dispatched (reuse-child (small (finished [] fresh)) [] [] 0 1 site fresh 7 9223372039002259457 32 64 1 thread
+    (begin-scan 0 site job refl (0, terminal omega omega (λ _. omega), refl, (omega, (omega, (omega, (omega, tt))))) omega)
+    refl omega refl here (callee refl refl refl))
+
+-- Both requests see the same fourteen busy children and one unallocated slot.
+tail-scan : (first : Config) (id : ℕ) (args : List ℕ) →
+    let ws = (small first).workers in
+    get_elem? ws id ≡ some (calling site args) → Sweep threaded [ 88 ] id site args ws 2 ws
+tail-scan first id args at =
+    let ws = (small first).workers in
+    observe at (miss ws 2 _ [] st refl) (
+    observe at (miss ws 3 _ [] st refl) (
+    observe at (miss ws 4 _ [] st refl) (
+    observe at (miss ws 5 _ [] st refl) (
+    observe at (miss ws 6 _ [] st refl) (
+    observe at (miss ws 7 _ [] st refl) (
+    observe at (miss ws 8 _ [] st refl) (
+    observe at (miss ws 9 _ [] st refl) (
+    observe at (miss ws 10 _ [] st refl) (
+    observe at (miss ws 11 _ [] st refl) (
+    observe at (miss ws 12 _ [] st refl) (
+    observe at (miss ws 13 _ [] st refl) (
+    observe at (miss ws 14 _ [] st refl) (
+    observe at (miss ws 15 _ [] st refl) (
+    observe at (unallocated ws 16 refl) (scanned ws at)))))))))))))))
+
+abbrev released : WorkerSystem
+released = small (finished [] fresh)
+
+pub past-first : History threaded [ spawn-import ] (small busy) released [ ticket 0 site job 2 ] []
+past-first = probe-slot (small busy) [] [] 0 site job 2 2 released.workers
+    (probe-slot (small busy) [] [] 0 site job 1 2 (small busy).workers
+        (begin-scan 0 site job refl (0, terminal omega omega (λ _. omega), refl, (omega, (omega, (omega, (omega, tt))))) omega)
+        omega (miss _ 1 _ [] st refl))
+    omega (complete _ 2 1 _ st omega refl (out by-end))
+
+abbrev replied : WorkerSystem
+replied = record released { workers = [ returned-to site [ 1 ] [ 88 ], finished [] fresh ] ++ drop 1 others }
+
+pub late-send : History threaded [ spawn-import ] (small busy) replied [] [ sent 15 job ]
+late-send = send-job released [] [] 0 site 7 9223372039002259457 32 64 15
+    (finish-scan released [] [] 0 site job 2 released.workers past-first
+        (tail-scan (finished [] fresh) 0 job refl))
+    refl (fetch-add released.workers [] 15 refl) omega
+
+pub late-start : WorkerHost threaded [ spawn-import ] (small busy) (record replied {
+    workers = replied.workers ++ [ active (frame 0 [ 11 ] [] job []) []
+        (record { globals = []; memory = [ 88 ] }) ];
+})
+late-start = dispatched (start-child replied [] [] 15 job 1 thread late-send refl omega here (callee refl refl refl))
+
+abbrev second-job : List ℕ
+second-job = [ 22, 8589934595, 64, 128 ]
+
+abbrev rival : Config
+rival = calling site second-job
+
+abbrev race : WorkerSystem
+race = small rival
+
+abbrev paused : List Ticket
+paused = [ ticket 0 site job 17 ]
+
+pub first-scanned : History threaded [ spawn-import ] race race paused []
+first-scanned = finish-scan race [] [] 0 site job 1 race.workers
+    (begin-scan 0 site job refl (0, terminal omega omega (λ _. omega), refl, (omega, (omega, (omega, (omega, tt))))) omega)
+    (observe refl (miss race.workers 1 _ [] st refl) (tail-scan rival 0 job refl))
+
+abbrev won : WorkerSystem
+won = small (returned-to site [ 1 ] [ 88 ])
+
+pub second-sent : History threaded [ spawn-import ] race won paused [ sent 15 second-job ]
+second-sent = send-job race paused [] 1 site 22 8589934595 64 128 15
+    (finish-scan race paused [] 1 site second-job 1 race.workers
+        (interrupt race paused [] 1 site second-job first-scanned ((λ eq. omega), refl) refl
+            (0, terminal omega omega (λ _. omega), refl, (omega, (omega, (omega, (omega, tt))))))
+        (observe refl (miss race.workers 1 _ [] st refl) (tail-scan rival 1 second-job refl)))
+    refl (fetch-add race.workers [] 15 refl) omega
+
+pub last-slot : SupervisorStop threaded [ spawn-import ] race won
+last-slot = worker-limit won [] [ sent 15 second-job ] 0 site job 16 17 second-sent refl
+    (fetch-add won.workers [ sent 15 second-job ] 16 refl) omega
