@@ -5,11 +5,36 @@ root=$PWD
 work=$(realpath "$1")
 mkdir -p "$work/external project"
 GOBIN="$work" go install github.com/tetratelabs/wazero/cmd/wazero@v1.9.0
-cp tools/wasm/tests/counter/main.rt "$work/external project/"
+# A valid certificate from another build cannot supply a missing theorem.
+reject_translation() {
+    local reason=${1:-No translation theorem for this profile} action
+    cp "$work/entry.json" .rattle-wasm/certificate.json
+    for action in verify prove; do
+        if "$cli" "$action" 2> rejection; then
+            echo "Unexpected success for $action in $PWD" >&2
+            exit 1
+        else
+            test "$?" -eq 2
+        fi
+        grep -Fq "$reason" rejection
+    done
+    test ! -e .rattle-wasm/certificate.json
+}
+
 (
     cd "$work/external project"
     unset RATTLE_WASM_STAGE
+    printf 'fn main() -> u8 { 20 + 22 }\n' > main.rt
     "$work/prefix/wasm/bin/rattle-wasm" build
+    cli="$work/prefix/wasm/bin/rattle-wasm"
+    "$cli" prove
+    "$cli" verify
+    cp .rattle-wasm/certificate.json "$work/entry.json"
+    mkdir profiles
+    cd profiles
+    cp "$root/tools/wasm/tests/counter/main.rt" .
+    "$work/prefix/wasm/bin/rattle-wasm" build
+    reject_translation 'Expected a u8 literal or a sum of two u8 literals'
     "$work/prefix/wasm/bin/rattle-wasm" check-memory | jq -e '.guards == 811 and .loads == 487 and .stores == 163 and .otherIntegerMemoryOperations == 1968 and .proof == "unchecked"'
     "$work/prefix/wasm/bin/rattle-wasm" run > actual
     cmp actual "$root/tools/wasm/tests/counter/expected.txt"
@@ -19,6 +44,7 @@ cp tools/wasm/tests/counter/main.rt "$work/external project/"
     cp "$root"/tools/wasm/tests/wasi/{main.rt,wasi.json} .
     "$work/prefix/wasm/bin/rattle-wasm" build --wasi
     "$work/wazero" run .rattle-wasm/program.wasi.wasm foo bar > actual
+    reject_translation
     printf 'args 3\nenvironment 0\npreopen false\n' | cmp - actual
     mkdir input
     printf hello > input/note.txt
@@ -26,23 +52,21 @@ cp tools/wasm/tests/counter/main.rt "$work/external project/"
     printf 'args 3\nenvironment 1\npreopen true\nread 5 bytes\n' | cmp - actual
     cp "$root"/tools/wasm/tests/ffi/{main.rt,ffi.json,ffi.mjs} .
     "$work/prefix/wasm/bin/rattle-wasm" build --ffi
+    reject_translation
     "$work/prefix/wasm/bin/rattle-wasm" run --ffi > actual
     printf '42 7\n' | cmp - actual
-    printf 'fn main() -> u8 { 20 + 22 }\n' > main.rt
-    "$work/prefix/wasm/bin/rattle-wasm" build
-    cli="$work/prefix/wasm/bin/rattle-wasm"
-    "$cli" prove
-    "$cli" verify
     (
         mkdir threads
         cd threads
         printf '#![dialect(Rust)]\n' > main.rt
         cat "$root/tools/wasm/vendor/diagnostic/threads/main.rs" >> main.rt
         "$cli" build --threads
+        reject_translation
         "$cli" check-memory | jq -e '(.allocatorLocks | map(.body)) == [0, 1, 13, 14]
             and .initializer.body == 17 and .initializer.pages >= 130
             and (.initializer.writes | length) > 0 and .proof == "unchecked"'
     )
+    cd "$work/external project"
     mkdir credit
     cd credit
     cp "$root"/tools/wasm/examples/credit/{main.rt,ffi.json} .
