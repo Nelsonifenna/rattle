@@ -16,6 +16,8 @@ pub mod EntrySimulation
 pub mod CreditSimulation
 pub mod MemorySimulation
 pub mod ConcurrencySimulation
+pub mod WasiSimulation
+pub mod FfiSimulation
 pub mod Packed
 pub mod MirDecoder
 pub mod StructuredSource

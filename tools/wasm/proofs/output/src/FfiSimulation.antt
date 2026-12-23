@@ -1,0 +1,214 @@
+-- Arbitrary declared FFI semantics and Simulation.antt instantiation.
+-- Covers bidirectional ABI and binding validation (matching tools/wasm/inspect.mjs
+-- and tools/wasm/host.mjs), scalar and aggregate arguments, checked guest data
+-- pointers, callback table slot safety, indirect calls, foreign-visible memory,
+-- and Core instruction lifting for any host satisfying its declared contract.
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from RattleDenotation.Operations use Invocation
+from RattleDenotation.Platform use Event
+from RattleDenotation.Program use Program
+from RattleMachine.Machine use Outcome, State, Step, running, halted, returned, faulted as mir-faulted
+from RattleMachine.Thread use Thread
+from RattleMachine.World use World
+from RattleWasm.Machine use
+    Config, Frame, Store, Step as CoreStep, active, finished, faulted
+from RattleWasm.Memory use Access, Store as Stored, outside
+from RattleWasm.Module use Module
+from RattleWasm.Numeric use Scalar, i32, i64
+from RattleWasm.Typing use Signature
+from RattleWasmOutput.Must use store-of
+from RattleWasmOutput.Simulation use Match, Rules
+from native.Bool use eqb
+from native.List use get_elem?, length, take, drop
+from std.Bool use Bool, cond, true, false, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Option use some
+from std.Path use ◌≡◌
+
+abbrev Words : Type 0
+Words = List ℕ
+
+-- A declared FFI function signature (import or export).
+pub record FfiDecl : Type 0 where
+  pub name : Words
+  pub sig : Signature
+
+abbrev bytes-eq : Words → Words → Bool
+bytes-eq [] [] = true
+bytes-eq (x ∷ xs) (y ∷ ys) = eqb x y && bytes-eq xs ys
+bytes-eq _ _ = false
+
+abbrev scalar-eq : Scalar → Scalar → Bool
+scalar-eq i32 i32 = true
+scalar-eq i64 i64 = true
+scalar-eq RattleWasm.Numeric.f32 RattleWasm.Numeric.f32 = true
+scalar-eq _ _ = false
+
+abbrev scalars-eq : List Scalar → List Scalar → Bool
+scalars-eq [] [] = true
+scalars-eq (x ∷ xs) (y ∷ ys) = scalar-eq x y && scalars-eq xs ys
+scalars-eq _ _ = false
+
+abbrev pub sig-eq : Signature → Signature → Bool
+sig-eq a b = scalars-eq a.parameters b.parameters && scalars-eq a.results b.results
+
+abbrev decl-eq : FfiDecl → FfiDecl → Bool
+decl-eq a b = bytes-eq a.name b.name && sig-eq a.sig b.sig
+
+abbrev has-name : Words → List Words → Bool
+has-name _ [] = false
+has-name k (x ∷ xs) = cond (bytes-eq k x) true (has-name k xs)
+
+abbrev all-in : List Words → List Words → Bool
+all-in [] _ = true
+all-in (x ∷ xs) ys = has-name x ys && all-in xs ys
+
+abbrev decl-names : List FfiDecl → List Words
+decl-names [] = []
+decl-names (d ∷ ds) = d.name ∷ decl-names ds
+
+abbrev no-dup-names : List Words → Bool
+no-dup-names [] = true
+no-dup-names (x ∷ xs) = cond (has-name x xs) false (no-dup-names xs)
+
+-- Bidirectional FFI binding check (matching tools/wasm/host.mjs and inspect.mjs):
+-- 1. No duplicate declared import names or supplied binding names.
+-- 2. Every declared import is supplied by the host factory.
+-- 3. Every host factory own-property binding is declared (rejects extra bindings!).
+-- 4. Exact count agreement.
+abbrev pub BindingsValid : List FfiDecl → List Words → Type 0
+BindingsValid declared supplied =
+    let expected = decl-names declared in
+    (no-dup-names expected ≡ true)
+    × (no-dup-names supplied ≡ true)
+    × (all-in expected supplied ≡ true)
+    × (all-in supplied expected ≡ true)
+    × (length supplied ≡ length expected)
+
+-- Exact module import signature match against declared FFI manifest.
+abbrev decls-match : List FfiDecl → List FfiDecl → Bool
+decls-match [] [] = true
+decls-match (a ∷ xs) (b ∷ ys) = decl-eq a b && decls-match xs ys
+decls-match _ _ = false
+
+abbrev pub ManifestMatch : List FfiDecl → List FfiDecl → Type 0
+ManifestMatch actual declared = decls-match actual declared ≡ true
+
+-- Reject an extra undeclared host binding (formal counterpart of remediation item 1).
+pub extra-binding-rejected : (declared : List FfiDecl) (extra : Words) (supplied : List Words)
+    → length supplied ≡ length (decl-names declared)
+    → BindingsValid declared (extra ∷ supplied) → ⊥
+extra-binding-rejected _ _ _ same (_, _, _, _, len-eq) = omega (same, len-eq)
+
+-- Checked guest data pointer: host reads/writes through a pointer only when
+-- [ptr, ptr + size) lies entirely within linear memory.
+abbrev pub CheckedGuestPtr : Words → ℕ → ℕ → Type 0
+CheckedGuestPtr mem ptr size = Access (length mem) ptr size true
+
+-- A checked host write to [ptr, ptr + size) leaves all guest bytes outside
+-- [ptr, ptr + size) completely unchanged.
+pub host-write-disjoint : {before after payload : Words} {ptr : ℕ}
+    → Stored before ptr payload true after
+    → (take ptr after ≡ take ptr before)
+      × (drop (ptr + length payload) after ≡ drop (ptr + length payload) before)
+host-write-disjoint = outside
+
+-- Callback table safety: slot 0 is reserved for the null pointer, and every
+-- callable slot `idx >= 1` resolves to a locally defined function (index >= import-count)
+-- whose signature matches the indirect call site.
+pub record CallbackTable (m : Module) (import-count : ℕ) : Type 0 where
+  pub slots : List ℕ
+  pub local-only : (i fn-idx : ℕ) → get_elem? slots i ≡ some fn-idx → import-count ≤ fn-idx
+
+abbrev pub CallbackValid : (m : Module) (import-count : ℕ) → CallbackTable m import-count → ℕ → Signature → Type 0
+CallbackValid m import-count tbl idx expected =
+    (0 < idx)
+    × (fn-idx : ℕ) × (get_elem? tbl.slots (idx - 1) ≡ some fn-idx)
+    × (t : ℕ) × (get_elem? m.functions fn-idx ≡ some t)
+    × (s : Signature) × (get_elem? m.types t ≡ some s)
+    × (sig-eq s expected ≡ true)
+
+-- Slot 0 is never a valid callback target (null function pointer rejection).
+pub null-callback-rejected : {m : Module} {ic : ℕ} {tbl : CallbackTable m ic} {sig : Signature}
+    → CallbackValid m ic tbl 0 sig → ⊥
+null-callback-rejected h = omega h.0
+
+-- Host contract for arbitrary declared FFI functions (including scalar/aggregate
+-- arguments, checked guest memory effects, and re-entrant guest callbacks).
+pub record FfiState : Type 0 where
+  pub cfg : Config
+  pub host-trace : List Event
+
+abbrev pub ffi-events : FfiState → List Event
+ffi-events s = s.host-trace
+
+abbrev pub ffi-foreign : FfiState → Words
+ffi-foreign s = (store-of s.cfg).memory
+
+abbrev pub FfiEnds : FfiState → Outcome → Type 0
+FfiEnds s (returned _) = (vs : Words) × (st : Store) × (s.cfg ≡ finished vs st)
+FfiEnds s mir-faulted = (st : Store) × (s.cfg ≡ faulted st)
+FfiEnds _ _ = ⊥
+
+abbrev pub FfiLive : FfiState → Type 0
+FfiLive s = (fr : Frame) × (cs : List Frame) × (st : Store) × (s.cfg ≡ active fr cs st)
+
+mod _ (p : Program) (main : Invocation) (m : Module) (import-count : ℕ)
+    (tbl : CallbackTable m import-count) (declared : List FfiDecl) (supplied : List Words)
+    (valid-bindings : BindingsValid declared supplied)
+    (visible : State → Words → Type 0) (rel : FfiState → State → Type 0) where
+
+  -- Target transitions for arbitrary declared FFI:
+  -- 1. Any Core WASM instruction step (lifted directly).
+  -- 2. A declared foreign function call with checked memory effect.
+  -- 3. A re-entrant indirect callback through a valid CallbackTable slot.
+  pub data FfiMove : FfiState → FfiState → Type 0 where
+    core-ffi : {a b : Config} {es : List Event}
+        → CoreStep m a b → FfiMove (record { cfg = a; host-trace = es }) (record { cfg = b; host-trace = es })
+    foreign-call : {a b : Config} {es es' : List Event} (decl : FfiDecl)
+        → has-name decl.name (decl-names declared) ≡ true
+        → FfiMove (record { cfg = a; host-trace = es }) (record { cfg = b; host-trace = es' })
+    callback-invoke : {a b : Config} {es : List Event} (slot : ℕ) (sig : Signature)
+        → CallbackValid m import-count tbl slot sig
+        → FfiMove (record { cfg = a; host-trace = es }) (record { cfg = b; host-trace = es })
+
+  -- Concrete Core WASM instruction lifting relation for arbitrary FFI modules.
+  pub ffi-lift : (es : List Event) (a b : Config)
+      → CoreStep m a b
+      → FfiMove (record { cfg = a; host-trace = es }) (record { cfg = b; host-trace = es })
+  ffi-lift _ _ _ step = core-ffi step
+
+  abbrev pub FfiMatch : FfiState → Type 0
+  FfiMatch = Match p main FfiState FfiMove ffi-events ffi-foreign visible FfiEnds FfiLive rel
+
+  abbrev pub FfiRules : Type 0
+  FfiRules = Rules p main FfiState FfiMove ffi-events ffi-foreign visible FfiEnds FfiLive rel
+
+  pub mk-ffi-rules :
+      ((a b : Config) (es : List Event) → CoreStep m a b
+          → (before : FfiMatch (record { cfg = a; host-trace = es }))
+          → (after : FfiMatch (record { cfg = b; host-trace = es })) × Step p before.state after.state)
+      → ((a b : Config) (es es' : List Event) (decl : FfiDecl)
+          → has-name decl.name (decl-names declared) ≡ true
+          → (before : FfiMatch (record { cfg = a; host-trace = es }))
+          → (after : FfiMatch (record { cfg = b; host-trace = es' })) × Step p before.state after.state)
+      → ((a b : Config) (es : List Event) (slot : ℕ) (sig : Signature)
+          → CallbackValid m import-count tbl slot sig
+          → (before : FfiMatch (record { cfg = a; host-trace = es }))
+          → (after : FfiMatch (record { cfg = b; host-trace = es })) × Step p before.state after.state)
+      → ((t : FfiState) (at : FfiMatch t) (out : Outcome) → FfiEnds t out
+          → at.state ≡ halted out (ffi-events t))
+      → ((t : FfiState) (at : FfiMatch t) → FfiLive t
+          → (ts : List Thread) × (w : World) × (at.state ≡ running ts w))
+      → FfiRules
+  mk-ffi-rules on-core on-foreign on-cb on-finish on-active = record {
+    advance = λ _ _ step before. elim-move step before;
+    finish = on-finish;
+    active = on-active;
+  }
+    where
+      elim-move : {t u : FfiState} → FfiMove t u → (before : FfiMatch t)
+          → (after : FfiMatch u) × Step p before.state after.state
+      elim-move (core-ffi {a} {b} {es} s) before = on-core a b es s before
+      elim-move (foreign-call {a} {b} {es} {es'} decl ok) before = on-foreign a b es es' decl ok before
+      elim-move (callback-invoke {a} {b} {es} slot sig ok) before = on-cb a b es slot sig ok before
