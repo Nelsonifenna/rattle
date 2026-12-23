@@ -21,13 +21,14 @@ from RattleLanguage.Syntax use
     skip, seq, assign, bulk, call, with_storage, cond as mir-cond, block, loop, exit,
     return, label, abort, unreachable, function, indirect, indirect_c, known
 from RattleWasmOutput.Entry use mir as entry-mir, literal-rhs, sum-rhs
-from RattleWasmOutput.Deposit use mir as credit-mir, wrapper as limit-wrapper
+from RattleWasmOutput.Trace use main-id
+from RattleWasmOutput.Deposit use credit-id, limit-id, mir as credit-mir, wrapper as limit-wrapper
 from RattleWasmOutput.Packed use payload as packed-payload
 from native.Bool use eqb, ltb
 from native.List use length, take, drop
 from std.Bool use Bool, cond, true, false, ◌&&◌
 from std.List use List, [], ◌∷◌, ◌++◌
-from std.Option use Option, some, none
+from std.Option use Option, some, none, none-ne-some
 from std.Path use ◌≡◌, refl
 
 abbrev pub Bytes : Type 0
@@ -425,3 +426,46 @@ abbrev pub UnitHasFunction : Bytes → ℕ → Bytes → Function → Type 0
 UnitHasFunction file id name f =
     (u : Unit) × (decode-unit file ≡ some u) × (unique-ids u.functions ≡ true)
     × (lookup-id id u.functions ≡ some (record { id = id; name = name; body = encode-function f }))
+
+-- A successful lookup supplies the decoded unit as well as a proof
+-- that no second function in the file can shadow this ID.
+abbrev select : ℕ → Option Unit → Option Record
+select _ none = none
+select id (some u) = lookup-id id u.functions
+
+abbrev Found : Bytes → ℕ → Bytes → Function → Type 0
+Found file id name f = select id (decode-unit file) ≡
+    some (record { id = id; name = name; body = encode-function f })
+
+found : (file : Bytes) (id : ℕ) (name : Bytes) (f : Function) →
+    Found file id name f → UnitHasFunction file id name f
+found file id name f = prove (decode-unit file) refl
+  where
+    prove : (result : Option Unit) → decode-unit file ≡ result →
+        select id result ≡ some (record { id = id; name = name; body = encode-function f }) →
+        UnitHasFunction file id name f
+    prove none _ bad = absurd (none-ne-some _ bad)
+    prove (some u) decoded row = (u, decoded, (decode-unit-unique file u decoded).0, row)
+
+abbrev main-name : Bytes
+main-name = [ 97, 112, 112, 58, 58, 109, 97, 105, 110 ]
+
+abbrev credit-name : Bytes
+credit-name = [ 97, 112, 112, 58, 58, 99, 114, 101, 100, 105, 116 ]
+
+abbrev limit-name : Bytes
+limit-name = [ 97, 112, 112, 58, 58, 108, 105, 109, 105, 116 ]
+
+abbrev pub EntryUnit : Bytes → Rvalue → Type 0
+EntryUnit file rhs = UnitHasFunction file main-id main-name (entry-mir rhs)
+
+pub entry-unit : (file : Bytes) (rhs : Rvalue) → Found file main-id main-name (entry-mir rhs) → EntryUnit file rhs
+entry-unit file rhs = found file main-id main-name (entry-mir rhs)
+
+abbrev pub CreditUnit : Bytes → Type 0
+CreditUnit file = UnitHasFunction file credit-id credit-name credit-mir
+    × UnitHasFunction file limit-id limit-name limit-wrapper
+
+pub credit-unit : (file : Bytes) → Found file credit-id credit-name credit-mir →
+    Found file limit-id limit-name limit-wrapper → CreditUnit file
+credit-unit file a b = (found file credit-id credit-name credit-mir a, found file limit-id limit-name limit-wrapper b)
