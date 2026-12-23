@@ -19,7 +19,7 @@ from RattleWasm.Numeric use Scalar, i32, i64, f32, f64, UnaryOp, BinaryOp,
 from RattleWasm.Typing use Context, block-type, Labels, Step as Typed, Expression, is-memory,
     trap, leave, discard, select, call, get, set as assign, tee, const, unary-op, binary-op, eq, lt-s, gt-u, le-u, ne,
     add32 as sum32, or32 as either32, add as sum64, sub, mul, wrap as wrap32, extend-s as signed64,
-    extend-u as unsigned64, const64, global-get, global-set, load, store, memory-size, memory-grow,
+    extend-u as unsigned64, const64, float64, global-get, global-set, load, store, memory-size, memory-grow,
     memory-copy, memory-fill, end, next, br, br-if, block, loop, if-then, if-else
 
 from native.Nat use le_refl
@@ -30,7 +30,7 @@ from RattleWasm.Execution use Transition, State, running, returned, zeros,
 from RattleWasm.Machine use Config, Frame, Label, Store, Step, Run, halt, next as move-on, active, finished, faulted, frame,
     exit, repeat, unwind, callee, plain, fault, block as enter, loop as looping, if-taken, if-skipped,
     then-taken, else-taken, else-end, end as leave-block, branch, again, branch-if, again-if, stay,
-    back, out, back-if, out-if, call as invoke-step, constant64, choose, global-get as read-global,
+    back, out, back-if, out-if, call as invoke-step, constant64, float-literal, choose, global-get as read-global,
     global-set as write-global, load as fetch, load-fault, store as save, store-fault, memory-size as size,
     memory-grow as grow, memory-refuse, memory-fill as fill, fill-fault, memory-copy as copy,
     copy-fault, by-return, by-end, by-branch
@@ -203,6 +203,7 @@ advance mul n p = refl
 advance wrap32 n p = refl
 advance signed64 n p = refl
 advance unsigned64 n p = refl
+advance (float64 _ _) n p = refl
 advance (const64 _) n p = refl
 advance (global-get _ _) n p = refl
 advance (global-set _ _ _) n p = refl
@@ -396,6 +397,7 @@ agrees (out (by-branch {labels} h)) = rw (unsigned h) (rw (get_elem?-eq-none lab
 agrees (back-if _ _) = refl
 agrees (out-if _ _) = refl
 agrees (invoke-step h (callee t sig code) _) = rw (unsigned h) (rw t (rw sig (rw code refl)))
+agrees (float-literal _ _) = refl
 agrees (constant64 h) = rw (literal64 h) refl
 agrees choose = refl
 agrees (read-global _ _) = refl

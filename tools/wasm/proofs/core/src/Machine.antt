@@ -8,7 +8,7 @@ from RattleWasm.Memory use Access, Store as Stored
 from RattleWasm.Module use Code, Export, Limits, Module, Segment, function
 from RattleWasm.Numeric use Scalar, f32, f64, i32, i64
 from RattleWasm.Typing use
-    Expression, MemArg, Signature, block-type, is-memory, memory-exponent, memory-type, push,
+    Expression, MemArg, Signature, octets, block-type, is-memory, memory-exponent, memory-type, push,
     results-of
 from native.Bool use eqb, leb
 from native.List use drop, get_elem?, length, set, take
@@ -265,6 +265,13 @@ pub data Step (m : Module) : Config → Config → Type 0 where
               (reverse (take (length s.parameters) stack) ++ zeros c.locals)
               [])
             (frame r rest (drop (length s.parameters) stack) ls labels ∷ cs) st)
+  float-literal :
+      {r : ℕ} {bytes rest stack ls : List ℕ} {labels : List Label} {cs : List Frame}
+      {st : Store}
+      → length bytes ≡ 8 → octets bytes ≡ true
+      → Step m
+          (active (frame r (68 ∷ (bytes ++ rest)) stack ls labels) cs st)
+          (active (frame r rest (little bytes ∷ stack) ls labels) cs st)
   constant64 :
       {r value : ℕ} {bytes rest stack ls : List ℕ} {labels : List Label} {cs : List Frame}
       {st : Store}

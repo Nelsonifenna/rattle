@@ -1,0 +1,7 @@
+unsafe extern "C" {
+    safe fn echo(value: f64) -> f64;
+}
+
+fn main() {
+    echo(1.0);
+}

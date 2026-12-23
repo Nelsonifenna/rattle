@@ -6,7 +6,7 @@ from RattleWasm.Binary use Signed32, Signed64, Unsigned, Unsigned64
 from RattleWasm.Numeric use BinaryOp, UnaryOp
 pub from RattleWasm.Numeric use Scalar, f32, f64, i32, i64
 from native.Bool use eqb, ltb
-from native.List use get_elem?
+from native.List use get_elem?, length
 from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
 from std.List use List, [], reverse, ◌++◌, ◌∷◌
 from std.Option use Option, none, some
@@ -74,6 +74,10 @@ pub data MemArg : ℕ → List ℕ → ℕ → List ℕ → Type 0 where
       → offset < 4294967296
       → MemArg exponent bytes offset rest
 
+abbrev pub octets : List ℕ → Bool
+octets [] = true
+octets (b ∷ bs) = ltb b 256 && octets bs
+
 pub data Step (c : Context) : List ℕ → List Scalar → List Scalar → List ℕ → Type 0 where
   trap : {before after : List Scalar} {rest : List ℕ} → Step c (0 ∷ rest) before after rest
   leave : {before after : List Scalar} {rest : List ℕ}
@@ -119,6 +123,9 @@ pub data Step (c : Context) : List ℕ → List Scalar → List Scalar → List 
   wrap : {rest : List ℕ} {s : List Scalar} → Step c (167 ∷ rest) (i64 ∷ s) (i32 ∷ s) rest
   extend-s : {rest : List ℕ} {s : List Scalar} → Step c (172 ∷ rest) (i32 ∷ s) (i64 ∷ s) rest
   extend-u : {rest : List ℕ} {s : List Scalar} → Step c (173 ∷ rest) (i32 ∷ s) (i64 ∷ s) rest
+  float64 : {bytes rest : List ℕ} {s : List Scalar}
+      → length bytes ≡ 8 → octets bytes ≡ true
+      → Step c (68 ∷ (bytes ++ rest)) s (f64 ∷ s) rest
   const64 : {bytes rest : List ℕ} {value : ℕ} {s : List Scalar}
       → Signed64 10 bytes value rest
       → Step c (66 ∷ bytes) s (i64 ∷ s) rest

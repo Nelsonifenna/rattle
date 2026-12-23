@@ -1,0 +1,198 @@
+-- One installed guest, one f64 call, no callbacks or memory changes.
+from Prim.Native.Nat use ℕ, suc, zero, ◌≤◌
+from RattleWasm.Binary use byte, positive
+from RattleWasm.Execution use zeros, get-local, set-local, literal
+from RattleWasm.Machine use
+    Store, Run, Instantiated, blank, Exported, Callee,
+    active, finished, frame, exit, next as step, halt, block, plain, call, float-literal,
+    branch, by-end, back, out, end as leave-block
+from RattleWasm.Module use Module, Code
+from RattleWasm.Numeric use i32, i64, f64
+from RattleWasm.Typing use
+    Context, Expression, Signature, next, get, set, const, float64, trap, br, end,
+    call as typed-call, block as nested
+from RattleWasmOutput.Source use ascii
+from RattleWasmOutput.Entry use signature, name
+from RattleWasmOutput.Sections use echo-module, host-imports
+from RattleWasmOutput.Host use Site, Import, calling, returned-to
+from RattleWasmOutput.FfiSimulation use
+    FfiDecl, Contract, answer, CallbackTable, GuestCall, foreign-import, foreign-call
+from native.List use get_elem?
+from std.Bool use true
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Option use Option, some, none
+from std.Path use refl, ◌≡◌
+
+abbrev Words : Type 0
+Words = List ℕ
+
+abbrev one : Words
+one = [ 0, 0, 0, 0, 0, 0, 240, 63 ]
+
+abbrev bits : ℕ
+bits = 4607182418800017408
+
+abbrev double : Signature
+double = record { parameters = [ f64 ]; results = [ f64 ] }
+
+abbrev wrapper : Code
+wrapper = record { locals = []; code = [ 16, 15, 11 ] }
+
+abbrev finish : Words
+finish = [ 65, 0, 33, 2, 32, 2, 12, 0, 0, 11, 11 ]
+
+abbrev inner : Words
+inner = [ 68 ] ++ one ++ [ 16, 16, 33, 3, 11 ] ++ finish
+
+abbrev main : Code
+main = record {
+    locals = [ i32, i32, i32, f64, i64, i64, i64, i32, i64, i64, i64 ];
+    code = [ 2, 127, 2, 64 ] ++ inner;
+}
+
+abbrev tail : Words
+tail = [ 33, 3, 32, 3, 12, 0, 0, 11, 11 ]
+
+abbrev adapter : Code
+adapter = record { locals = [ i32, i32, f64 ]; code = [ 2, 124, 32, 0, 16, 3 ] ++ tail }
+
+abbrev site : Store → Site
+site st = record {
+    arity = 1; bytes = 3 ∷ tail; tail = tail; stack = []; locals = [ bits, 0, 0, 0 ];
+    labels = [ exit 1 [ 11 ] 0 ];
+    callers = [
+        frame 1 ([ 33, 3, 11 ] ++ finish) [] (zeros main.locals) [ exit 0 finish 0, exit 1 [ 11 ] 0 ],
+        frame 1 [ 11 ] [] [] []
+    ]; store = st;
+}
+
+-- Block typing reads only the two call signatures at indices 3 and 16.
+-- Callee lookup and host dispatch use the complete decoded index spaces.
+abbrev context : Context
+context = record {
+    functions = [ signature, signature, signature, double, signature, signature, signature, signature,
+        signature, signature, signature, signature, signature, signature, signature, signature, double ];
+    locals = main.locals; results = [ i32 ]; globals = []; memory = true;
+}
+
+typed-inner : Expression context [ [], [ i32 ] ] 11 inner [] [] finish
+typed-inner = next (float64 {bytes = one} refl refl) (
+    next (typed-call {f = double} {s = []} (byte omega) refl) (
+    next (set {ty = f64} (byte omega) refl) end))
+
+typed-main : Expression context [ [ i32 ] ] 11 ([ 2, 64 ] ++ inner) [] [ i32 ] [ 11 ]
+typed-main = nested {ty = none} typed-inner (
+    next (const (positive omega omega (λ _. omega))) (
+    next (set {ty = i32} (byte omega) refl) (
+    next (get {ty = i32} (byte omega) refl) (
+    br {ty = [ i32 ]} {middle = []} (byte omega) refl (next trap end)))))
+
+typed-adapter : Expression (record context { locals = f64 ∷ adapter.locals; results = [ f64 ] })
+    [ [ f64 ] ] 11 ([ 32, 0, 16, 3 ] ++ tail) [] [ f64 ] [ 11 ]
+typed-adapter = next (get {ty = f64} (byte omega) refl) (
+    next (typed-call {f = double} {s = []} (byte omega) refl) (
+    next (set {ty = f64} (byte omega) refl) (
+    next (get {ty = f64} (byte omega) refl) (
+    br {ty = [ f64 ]} {middle = []} (byte omega) refl (next trap end)))))
+
+abbrev Before : Module → Store → Type 0
+Before m st = Run m 7 (active (frame 1 wrapper.code [] [] []) [] st) (calling (site st) [ bits ])
+
+before : (m : Module) (st : Store) → Callee m 15 signature main → Callee m 16 double adapter → Before m st
+before m st caller callee-slot =
+    step (call (byte omega) caller omega) (
+    step (block {ty = some i32} typed-main) (
+    step (block {ty = none} typed-inner) (
+    step (float-literal {bytes = one} refl refl) (
+    step (call (byte omega) callee-slot omega) (
+    step (block {ty = some f64} typed-adapter) (
+    step (plain (get-local (byte omega) refl)) halt))))))
+
+abbrev After : Module → Store → Type 0
+After m st = Run m 12 (returned-to (site st) [ bits ] st.memory) (finished [ 0 ] st)
+
+after : (m : Module) (st : Store) → After m st
+after m st =
+    step (plain (set-local (byte omega) omega)) (
+    step (plain (get-local (byte omega) refl)) (
+    step (branch (byte omega) refl) (
+    step (back by-end) (
+    step (plain (set-local (byte omega) omega)) (
+    step leave-block (
+    step (plain (literal (positive omega omega (λ _. omega)))) (
+    step (plain (set-local (byte omega) omega)) (
+    step (plain (get-local (byte omega) refl)) (
+    step (branch (byte omega) refl) (
+    step (back by-end) (step (out by-end) halt)))))))))))
+
+abbrev decl : FfiDecl
+decl = record { name = [ 97, 112, 112, 58, 58, 101, 99, 104, 111 ]; sig = double }
+
+abbrev imports : List Import
+imports = [
+    record { space = [ 114, 97, 116, 116, 108, 101 ]; name = [ 97, 98, 111, 114, 116 ];
+        sig = record { parameters = [ i32 ]; results = [] } },
+    record { space = [ 114, 97, 116, 116, 108, 101 ]; name = [ 116, 114, 97, 112 ];
+        sig = record { parameters = [ i32, i32 ]; results = [] } },
+    record { space = [ 114, 97, 116, 116, 108, 101 ]; name = [ 114, 101, 109, 97, 105, 110, 100, 101, 114 ];
+        sig = record { parameters = [ f64, f64 ]; results = [ f64 ] } },
+    foreign-import decl
+]
+
+abbrev table : (m : Module) → CallbackTable m 4
+table m = record { slots = []; local-only = local }
+  where
+    local : (i fn : ℕ) → get_elem? [] i ≡ some fn → 4 ≤ fn
+    local zero fn h = absurd (cc h)
+    local (suc _) fn h = absurd (cc h)
+
+-- Pin both files. The JavaScript binding is trusted to implement this contract.
+abbrev manifest : Words
+manifest = ascii "[{ \"name\": \"app::echo\", \"params\": [\"f64\"], \"results\": [\"f64\"] }]" ++ [ 10 ]
+
+abbrev binding : Words
+binding = ascii "export default () => ({ 'app::echo': (value) => value })" ++ [ 10 ]
+
+abbrev identity : Contract
+identity d args _ _ ptr payload events reply =
+    (d ≡ decl) × (args ≡ [ bits ]) × (ptr ≡ 0) × (payload ≡ [])
+    × (events ≡ []) × (reply ≡ answer args)
+
+abbrev Exchange : Words → Module → Store → Type 0
+Exchange file m st = GuestCall file m 4 (table m) [ decl ] [ decl.name ] identity
+    (record { cfg = calling (site st) [ bits ]; host-trace = [] })
+    (record { cfg = returned-to (site st) [ bits ] st.memory; host-trace = [] })
+
+exchange : (file : Words) (m : Module) (st : Store) →
+    host-imports file ≡ some imports → Exchange file m st
+exchange file m st bound =
+    (imports, bound, foreign-call (site st) [] decl 0 [ bits ] 0 [] st.memory [] [ bits ]
+        refl (refl, refl, refl, refl, refl) refl
+        (3, byte omega, refl, (omega, tt))
+        (refl, refl, refl, refl, refl, refl) (omega, refl) (omega, tt))
+
+abbrev initial : Store
+initial = record { globals = [ 8454144, 8519680 ]; memory = blank 8519680 }
+
+abbrev Input : Option Module → Type 0
+Input none = ⊥
+Input (some m) = Instantiated m initial × Exported m.exports name 14
+    × Callee m 14 signature wrapper × Callee m 15 signature main × Callee m 16 double adapter
+
+abbrev Execution : Words → Option Module → Type 0
+Execution file none = ⊥
+Execution file (some m) = Instantiated m initial × Exported m.exports name 14
+    × Callee m 14 signature wrapper × Before m initial × Exchange file m initial × After m initial
+
+execute : (file : Words) (image : Option Module) →
+    host-imports file ≡ some imports → Input image → Execution file image
+execute file none bound bad = absurd bad
+execute file (some m) bound (placed, entry, start, caller, target) =
+    (placed, entry, start, before m initial caller target, exchange file m initial bound, after m initial)
+
+abbrev pub Checked : Words → Words → Words → Type 0
+Checked file abi host = (abi ≡ manifest) × (host ≡ binding) × Execution file (echo-module file)
+
+pub check : (file abi host : Words) → abi ≡ manifest → host ≡ binding →
+    host-imports file ≡ some imports → Input (echo-module file) → Checked file abi host
+check file abi host a b bound slots = (a, b, execute file (echo-module file) bound slots)

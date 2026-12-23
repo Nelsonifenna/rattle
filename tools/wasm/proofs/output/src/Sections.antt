@@ -340,6 +340,62 @@ counter-bodies file =
         && equal method.0.0 [ 126, 126, 126 ] && equal method.0.1 [ 127 ])
         (some (caller, callee, formatter)) none
 
+-- The echo guest has four function imports and one empty funcref slot.
+-- The decoder rejects element sections, data segments and extra tables.
+abbrev signatures : List Sig → Option (List Signature)
+signatures [] = some []
+signatures ((ps, rs) ∷ ts) =
+    scalars ps >>= λ args. scalars rs >>= λ results. signatures ts >>= λ tail.
+    some (record { parameters = args; results = results } ∷ tail)
+
+abbrev bodies : List Bytes → Option (List Code)
+bodies [] = some []
+bodies (bs ∷ rest) = instructions bs >>= λ c. bodies rest >>= λ tail. some (c ∷ tail)
+
+-- Pin the complete rt.map_pages body, including its local declarations.
+abbrev allocator : Bytes
+allocator = [
+    2, 2, 127, 1, 126, 32, 0, 80, 32, 0, 66, 128, 128, 128, 128, 4, 86, 114,
+    4, 64, 66, 0, 15, 11, 35, 1, 65, 255, 255, 255, 0, 106, 65, 128, 128, 128,
+    127, 113, 33, 1, 32, 1, 173, 32, 0, 124, 66, 255, 255, 3, 124, 66, 128, 128,
+    124, 131, 34, 3, 66, 128, 128, 252, 255, 15, 86, 32, 1, 35, 1, 73, 114, 4,
+    64, 66, 0, 15, 11, 32, 3, 167, 33, 2, 32, 2, 65, 16, 118, 63, 0, 75,
+    4, 64, 2, 64, 32, 2, 65, 16, 118, 63, 0, 107, 64, 0, 65, 127, 70, 4,
+    64, 66, 0, 15, 11, 11, 11, 32, 2, 36, 1, 32, 1, 173, 11
+]
+
+abbrev echo-exports : List Export
+echo-exports = [
+    ([ 99, 97, 108, 108, 98, 97, 99, 107, 115 ], (1, 0)),
+    ([ 109, 101, 109, 111, 114, 121 ], (2, 0)),
+    (name, (0, 14)),
+    ([ 114, 97, 116, 116, 108, 101, 95, 109, 97, 112 ], (0, 4))
+]
+
+abbrev same-exports : List Export → List Export → Bool
+same-exports [] [] = true
+same-exports ((a, (k, i)) ∷ more) ((b, (l, j)) ∷ bs) =
+    equal a b && eqb k l && eqb i j && same-exports more bs
+same-exports _ _ = false
+
+abbrev pub echo-module : Bytes → Option Module
+echo-module file = decode file >>= λ image.
+    signatures image.types >>= λ ts. bodies image.code >>= λ code.
+    get_elem? image.code 0 >>= λ helper.
+    get_elem? image.memory 0 >>= λ limits.
+    bindings (drop 1 image.exports) >>= λ exports.
+    let imported : Code = record { locals = []; code = [ 0, 11 ] } in
+    cond (equal (links image.imports) [ 0, 1, 2, 3 ]
+        && equal image.functions [ 4, 5, 6, 7, 8, 9, 10, 10, 10, 11, 12, 12, 3 ]
+        && same-exports image.exports echo-exports && equal helper allocator
+        && eqb (length image.memory) 1 && eqb limits.0 130 && eqb limits.1 4096)
+      (some (record {
+        types = ts; functions = links image.imports ++ image.functions;
+        memory = some (record { minimum = limits.0; maximum = limits.1 });
+        globals = image.globals; exports = exports;
+        codes = [ imported, imported, imported, imported ] ++ code; segments = [];
+      })) none
+
 -- Decode all active segments. Later segments cannot overwrite the template.
 abbrev active-segment : Reader (ℕ × Bytes)
 active-segment = tagged 0 (pair (tagged 65 (positive 4)) (tagged 11 bytes))
