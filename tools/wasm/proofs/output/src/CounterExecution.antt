@@ -13,7 +13,7 @@ from RattleWasm.Typing use Signature, aligned
 from RattleWasmOutput.Counter use HasAdd, Observed, template
 from RattleWasmOutput.Sections use counter-bodies, host-imports, counter-template
 from RattleWasmOutput.Host use Import
-from native.List use drop, get_elem?
+from native.List use length, drop, get_elem?
 from std.Bool use true
 from std.List use List, [], ◌∷◌, ◌++◌
 from std.Option use Option, some, none
@@ -109,12 +109,12 @@ begin-format tail fmt m st r a b c stack ls labels cs body =
 read-cursor : (tail : Bytes) → Cursor (35 ∷ 0 ∷ tail)
 read-cursor tail m st value ls cs slot = global-get (terminal omega omega (λ h. omega)) slot
 
-abbrev Sites : Option (Code × Code × Code) → Type 0
+abbrev Sites : Option (Code × Code × Code × Code) → Type 0
 Sites none = ⊥
-Sites (some (main, method, fmt)) =
+Sites (some (main, method, fmt, display)) =
     Resolution main method fmt × Start main × Invoke (drop 474 main.code) method
     × Update (drop 76 method.code) 0 × Update (drop 171 method.code) 8
-    × Format (drop 651 main.code) fmt × Cursor fmt.code
+    × Format (drop 651 main.code) fmt × Cursor fmt.code × Cursor display.code
 
 abbrev pub Checked : Bytes → Type 0
 Checked prefix = (host-imports prefix ≡ some imports) × Sites (counter-bodies prefix)
@@ -136,31 +136,46 @@ save-count tail m st r address value stack ls labels cs memory writes =
     store refl omega (aligned (terminal omega omega (λ h. omega)) omega omega
       (terminal64 omega omega (λ h. omega)) omega) writes
 
-abbrev Shape : Option (Code × Code × Code) → Type 0
+abbrev Shape : Option (Code × Code × Code × Code) → Type 0
 Shape none = ⊥
-Shape (some (main, method, fmt)) =
+Shape (some (main, method, fmt, display)) =
     (drop 474 main.code ≡ 16 ∷ 20 ∷ drop 476 main.code)
     × (drop 76 method.code ≡ 55 ∷ 0 ∷ 0 ∷ drop 79 method.code)
     × (drop 171 method.code ≡ 55 ∷ 0 ∷ 8 ∷ drop 174 method.code)
     × (drop 651 main.code ≡ 16 ∷ 21 ∷ drop 653 main.code)
+    × (display.code ≡ 35 ∷ 0 ∷ drop 2 display.code)
     × (fmt.code ≡ 35 ∷ 0 ∷ drop 2 fmt.code)
 
-local-steps : (decoded : Option (Code × Code × Code)) → Shape decoded → Sites decoded
+local-steps : (decoded : Option (Code × Code × Code × Code)) → Shape decoded → Sites decoded
 local-steps none bad = absurd bad
-local-steps (some (main, method, fmt)) (jump, last, count, begin, cursor) =
+local-steps (some (main, method, fmt, display)) (jump, last, count, begin, print, cursor) =
     (resolve main method fmt, start-main main,
      subst (λ code. Invoke code method) (sym jump) (invoke-add (drop 476 main.code) method),
      subst (λ code. Update code 0) (sym last) (save-last (drop 79 method.code)),
      subst (λ code. Update code 8) (sym count) (save-count (drop 174 method.code)),
      subst (λ code. Format code fmt) (sym begin) (begin-format (drop 653 main.code) fmt),
-     subst Cursor (sym cursor) (read-cursor (drop 2 fmt.code)))
+     subst Cursor (sym cursor) (read-cursor (drop 2 fmt.code)),
+     subst Cursor (sym print) (read-cursor (drop 2 display.code)))
 
 pub check : (prefix : Bytes) → (host-imports prefix ≡ some imports) × Shape (counter-bodies prefix) → Checked prefix
 check prefix (bound, shape) = (bound, local-steps (counter-bodies prefix) shape)
 
--- Keep the measured output distinct from the Core step obligations.
-pub record LocalEvidence (source mir prefix segments output : Bytes) : Type 0 where
+-- The installed file travels in consecutive chunks to keep terms shallow.
+-- Only the prefix and active data have local semantic checks.
+pub record Image : Type 0 where
+    pub prefix : Bytes
+    pub linked : List Bytes
+    pub segments : Bytes
+    pub names : List Bytes
+
+abbrev size : List Bytes → ℕ
+size [] = 0
+size (chunk ∷ rest) = length chunk + size rest
+
+pub record LocalEvidence (source mir : Bytes) (image : Image) (output : Bytes) : Type 0 where
     pub method : HasAdd source mir
     pub observed : Observed source output
-    pub steps : Checked prefix
-    pub format-bytes : counter-template segments ≡ some template
+    pub layout : (length image.prefix ≡ 4084) × (size image.linked ≡ 94744)
+        × (length image.segments ≡ 1182) × (size image.names ≡ 20072)
+    pub steps : Checked image.prefix
+    pub format-bytes : counter-template image.segments ≡ some template

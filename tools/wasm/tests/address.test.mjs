@@ -91,28 +91,35 @@ counter-output = (refl, refl)
 `
     const module = read(join(dir, 'program.wasm'))
     const mir = read(join(dir, 'program.rtm'))
-    // Function 21 ends here. AnTT reads the import table and the formatter body.
+    // Function 22 ends at 0xff4. Preserve every byte in file order.
+    const chunks = (bytes) => {
+        const parts = []
+        for (let i = 0; i < bytes.length; i += 2048) parts.push(list(bytes.subarray(i, i + 2048)))
+        return '[ ' + parts.join(', ') + ' ]'
+    }
     const check = (wasm) => {
         assert.ok(WebAssembly.validate(wasm))
-        const prefix = list(wasm.subarray(0, 0xf0f))
+        const prefix = list(wasm.subarray(0, 0xff4))
         const segments = list(wasm.subarray(0x1820c, 0x186aa))
+        const image = `(record { prefix = ${prefix}; linked = ${chunks(wasm.subarray(0xff4, 0x1820c))};
+    segments = ${segments}; names = ${chunks(wasm.subarray(0x186aa))} })`
         const producer = `from RattleWasmOutput.CounterExecution use LocalEvidence, Checked, check
 ${claim(dir)}
 abbrev prefix : List ℕ
 prefix = ${prefix}
 
 pub counter-steps : Checked prefix
-counter-steps = check prefix (refl, (refl, refl, refl, refl, refl))
+counter-steps = check prefix (refl, (refl, refl, refl, refl, refl, refl))
 
-pub evidence : LocalEvidence input file prefix ${segments} ${list(stdout)}
-evidence = record { method = counter-method; observed = counter-output; steps = counter-steps; format-bytes = refl }
+pub evidence : LocalEvidence input file ${image} ${list(stdout)}
+evidence = record { method = counter-method; observed = counter-output; layout = (refl, refl, refl, refl); steps = counter-steps; format-bytes = refl }
 `
         const consumer = `pub mod Proof
 from Application.Proof use evidence
 from RattleWasmOutput.CounterExecution use LocalEvidence
 from std.List use [], ◌∷◌, ◌++◌
 
-pub checked : LocalEvidence ${list(Buffer.from(source))} ${list(mir)} ${prefix} ${segments} ${list(stdout)}
+pub checked : LocalEvidence ${list(Buffer.from(source))} ${list(mir)} ${image} ${list(stdout)}
 checked = evidence
 `
         verifyTerm(producer, consumer)
@@ -125,11 +132,21 @@ checked = evidence
         [0xe26, 0, 8],
         [0xe85, 8, 0],
         // Read the heap cursor in place of the stack cursor in Arguments::begin.
-        [0xe9c, 0, 1]
+        [0xe9c, 0, 1],
+        // Read the wrong global in Printer::display after the old prefix.
+        [0xf21, 0, 1]
     ]) {
         const bytes = Buffer.from(module)
         assert.equal(bytes[pos], before)
         bytes[pos] = after
+        assert.ok(WebAssembly.validate(bytes))
+        if (pos === 0xf21) {
+            assert.deepEqual(bytes.subarray(0, 0xf0f), module.subarray(0, 0xf0f))
+            assert.deepEqual(bytes.subarray(0x1820c), module.subarray(0x1820c))
+            const observed = await execute(bytes, { timeoutMs: 10000, outputBytes: 1024 }, false)
+            assert.equal(observed.code, 0)
+            assert.deepEqual(observed.stdout, stdout)
+        }
         assert.notEqual(sha(bytes), sha(module))
         assert.throws(() => check(bytes), /TypeMismatch.*counter-steps/)
     }
