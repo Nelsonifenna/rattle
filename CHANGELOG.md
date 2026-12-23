@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Rejected [worker entry indices](tools/wasm/vendor/src/intrinsic.rs) above the wasm32 range before allocating a stack or calling the host
+- Checked [shared memory initialization](tools/wasm/proofs/output/src/Initialize.antt) and proved that the worker region stack keeps at most 32 entries in last-in, first-out order
 - Checked the four threaded allocator helpers and proved [mutual exclusion](tools/wasm/proofs/output/src/Mutex.antt) under the shared lock protocol
 - Bound the WASM proofs to the host assumptions and checked [repeated deposits](tools/wasm/proofs/output/src/History.antt) across accounts
 - Checked every Core path through a [WASM address guard](tools/wasm/proofs/output/src/Address.antt) and compared instruction offsets and opcodes with WABT

@@ -23,7 +23,7 @@ abbrev Reader : Type 0 → Type 0
 Reader A = Bytes → Option (A × Bytes)
 
 infixr 15 ◌>>=◌
-abbrev ◌>>=◌ : {A B : Type 0} → Option A → (A → Option B) → Option B
+abbrev pub ◌>>=◌ : {A B : Type 0} → Option A → (A → Option B) → Option B
 none >>= f = none
 some a >>= f = f a
 
@@ -38,7 +38,7 @@ leb zero (b ∷ bs) = cond (ltb b 16) (some (b, bs)) none
 leb (suc n) (b ∷ bs) = cond (ltb b 128) (some (b, bs))
     (leb n bs >>= λ r. some (b % 128 + 128 * r.0, r.1))
 
-abbrev u32 : Reader ℕ
+abbrev pub u32 : Reader ℕ
 u32 = leb 4
 
 abbrev bytes : Reader Bytes
@@ -46,7 +46,7 @@ bytes bs = u32 bs >>= λ r.
     let chunk = take r.0 r.1 in
     cond (eqb (length chunk) r.0) (some (chunk, drop r.0 r.1)) none
 
-abbrev tagged : {A : Type 0} → ℕ → Reader A → Reader A
+abbrev pub tagged : {A : Type 0} → ℕ → Reader A → Reader A
 tagged tag read bs = byte bs >>= λ r. cond (eqb r.0 tag) (read r.1) none
 
 abbrev end : {A : Type 0} → Option (A × Bytes) → Option A
@@ -92,7 +92,7 @@ equal _ _ = false
 
 -- The installed runtime starts with one empty callback slot and two
 -- mutable i32 cursors. Accept only nonnegative signed LEB initializers.
-abbrev positive : ℕ → Reader ℕ
+abbrev pub positive : ℕ → Reader ℕ
 positive _ [] = none
 positive zero (b ∷ bs) = cond (ltb b 8) (some (b, bs)) none
 positive (suc n) (b ∷ bs) = cond (ltb b 64) (some (b, bs))

@@ -39,7 +39,9 @@ cp tools/wasm/tests/counter/main.rt "$work/external project/"
         printf '#![dialect(Rust)]\n' > main.rt
         cat "$root/tools/wasm/vendor/diagnostic/threads/main.rs" >> main.rt
         "$cli" build --threads
-        "$cli" check-memory | jq -e '(.allocatorLocks | map(.body)) == [0, 1, 13, 14] and .proof == "unchecked"'
+        "$cli" check-memory | jq -e '(.allocatorLocks | map(.body)) == [0, 1, 13, 14]
+            and .initializer.body == 17 and .initializer.pages >= 130
+            and (.initializer.writes | length) > 0 and .proof == "unchecked"'
     )
     mkdir credit
     cd credit

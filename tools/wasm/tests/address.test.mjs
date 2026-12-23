@@ -13,8 +13,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { build, sha } from '../driver.mjs'
 import { inspectMemory } from '../proofs/certificate.mjs'
-import { checkListing } from '../inspect.mjs'
-import { addressEvidence, mutexEvidence } from '../proofs/address.mjs'
+import { checkListing, inspect } from '../inspect.mjs'
+import { addressEvidence, initialization, mutexEvidence } from '../proofs/address.mjs'
 import { verifyTerm } from '../proofs/entry.mjs'
 
 function project(t) {
@@ -215,7 +215,7 @@ beyond m n y run stuck =
     assert.throws(() => verifyTerm(claim(254, signed, 'updated')), /TypeMismatch.*wide/)
 })
 
-test('Check all four allocator locks against the shared module', (t) => {
+function sharedDiagnostic(t) {
     const dir = project(t)
     const source = Buffer.from(
         '#![dialect(Rust)]\n' + read(new URL('../vendor/diagnostic/threads/main.rs', import.meta.url))
@@ -225,6 +225,11 @@ test('Check all four allocator locks against the shared module', (t) => {
     const bytes = read(file)
     const listing = execFileSync('wasm-objdump', ['-d', file], { encoding: 'utf8', maxBuffer: 128 << 20 })
     const rows = checkListing(bytes, listing)
+    return { bytes, rows }
+}
+
+test('Check all four allocator locks against the shared module', (t) => {
+    const { bytes, rows } = sharedDiagnostic(t)
     const evidence = mutexEvidence(bytes, rows)
     const check = (module) =>
         verifyTerm(`
@@ -251,5 +256,100 @@ ${mutexEvidence(module, rows).text}
         changed[at] = after
         assert.ok(WebAssembly.validate(changed))
         assert.throws(() => check(changed), new RegExp('TypeMismatch.*allocator' + body + '\\b'))
+    }
+})
+
+test('Check the initializer and keep the shared region stack within 32 slots', (t) => {
+    const { bytes, rows } = sharedDiagnostic(t)
+    const code = rows.filter((row) => row.body === 17)
+    const check = (module) => {
+        const { site, text } = initialization(module, rows)
+        verifyTerm(`
+from RattleWasmOutput.Initialize use Checked as Initialized, checked as initialize, image, done
+from std.List use [], ◌∷◌, ◌++◌
+from std.Path use refl
+${text}
+`)
+        return site
+    }
+    const { pages, writes, cursorOffset } = check(bytes)
+    assert.equal(writes[0][0], 8454150)
+    const imported = WebAssembly.Module.imports(new WebAssembly.Module(bytes)).filter(
+        (i) => i.kind === 'function'
+    ).length
+    function redirect(module, name, from, to) {
+        const index = module.indexOf(name) + name.length + 1
+        assert.equal(module[index], imported + from)
+        module[index] = imported + to
+        assert.ok(WebAssembly.validate(module))
+    }
+    const changed = Buffer.from(bytes)
+    redirect(changed, 'rattle_init', 17, 13)
+    assert.throws(() => inspect(changed, true), /Unexpected shared entry rattle_init/)
+
+    // Turn the first passive segment into an active write at zero.
+    const flag = cursorOffset - 2
+    assert.deepEqual([...bytes.subarray(flag - 1, cursorOffset)], [writes.length, 1, 1])
+    const active = Buffer.concat([
+        bytes.subarray(0, flag),
+        Buffer.from([0, 65, 0, 11]),
+        bytes.subarray(flag + 1)
+    ])
+    const size = flag - 4
+    assert.equal(active[size - 1], 11)
+    assert.ok(active[size] < 253)
+    active[size] += 3
+    assert.ok(WebAssembly.validate(active))
+    assert.throws(() => inspect(active, true), /Expected passive worker data/)
+
+    // Export both private helpers for the test without changing any function body.
+    const exposed = Buffer.from(bytes)
+    redirect(exposed, '_start', 10, 13)
+    redirect(exposed, 'rattle_thread', 16, 14)
+    const memory = new WebAssembly.Memory({ initial: 1, maximum: 4096, shared: true })
+    const unexpected = () => assert.fail('Unexpected host call')
+    const {
+        exports: { rattle_init, _start: take, rattle_thread: give }
+    } = new WebAssembly.Instance(new WebAssembly.Module(exposed), {
+        env: { memory },
+        rattle: { abort: unexpected, trap: unexpected, remainder: unexpected, spawn: unexpected },
+        sys: { write: unexpected, report: unexpected }
+    })
+    rattle_init()
+    assert.equal(memory.buffer.byteLength, pages * 65536)
+    const words = new DataView(memory.buffer)
+    const state = (n) => {
+        assert.equal(words.getUint32(8454144, true), 0)
+        assert.equal(words.getUint32(8454148, true), pages * 65536)
+        assert.equal(words.getUint32(8454152, true), n)
+    }
+    state(0)
+    assert.equal(take(), 0)
+    for (let i = 1; i <= 32; i++) {
+        assert.equal(give(i * 65536), 1)
+        state(i)
+    }
+    assert.equal(give(33 * 65536), 0)
+    state(32)
+    for (let i = 32; i > 0; i--) {
+        assert.equal(take(), i * 65536)
+        state(i - 1)
+    }
+    assert.equal(take(), 0)
+    state(0)
+
+    for (const [at, before, after] of [
+        [cursorOffset, 132, 131], // Move the initial heap cursor back one page.
+        [code[10].start + 1, 134, 128], // Overwrite the lock.
+        [code[10].start + 1, 134, 136], // Overwrite the region count.
+        [code[4].start + 1, 132, 131], // Grow by a different page count.
+        [code[12].start + 1, 1, 0], // Omit the heap cursor byte.
+        [code[14].start + 2, 0, 1] // Drop another segment.
+    ]) {
+        const edited = Buffer.from(bytes)
+        assert.equal(edited[at], before)
+        edited[at] = after
+        assert.ok(WebAssembly.validate(edited))
+        assert.throws(() => check(edited), /TypeMismatch.*initialized|omega.*initialized|initialized.*omega/i)
     }
 })

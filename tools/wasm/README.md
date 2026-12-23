@@ -88,7 +88,9 @@ Cross-Origin-Embedder-Policy: require-corp
 
 The main worker and up to 16 child workers share one memory, a single output budget and a deadline
 
-After `build --threads`, run `rattle-wasm check-memory`. The four entries in `allocatorLocks` locate the page and region helpers. AnTT checks their instruction bytes and proves [mutual exclusion](proofs/output/src/Mutex.antt) in a model of the lock. A worker that wakes up must win the next compare-exchange before it can enter. The proof assumes a zeroed lock, atomic operations and no other writes to the lock. It leaves starvation and the behavior of the protected calls open
+After `build --threads`, run `rattle-wasm check-memory`. The four entries in `allocatorLocks` locate the page and region helpers. AnTT checks their instruction bytes and proves [mutual exclusion](proofs/output/src/Mutex.antt) in a model of the lock. A worker that wakes up must win the next compare-exchange before it can enter. The proof assumes atomic operations and no other writes to the lock
+
+The `initializer` field shows the requested page count and the destination and length of each copy. With fresh memory and successful growth, [initialization](proofs/output/src/Initialize.antt) sets the heap cursor to the end of memory and leaves the lock free and the [region stack](proofs/output/src/Regions.antt) empty. Each completed operation keeps up to 32 entries and returns the last saved region first. The proof leaves starvation, worker failure and the page allocator calls open
 
 Workers take a ticket for each nonempty stdout write. They publish complete writes in ticket order. If a worker stops halfway through a copy, the reader still sees the previous [complete prefix](proofs/output/src/Output.antt)
 

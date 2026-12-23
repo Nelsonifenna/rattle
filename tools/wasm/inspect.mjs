@@ -80,6 +80,7 @@ export function inspect(bytes, shared = false, bindings = [], exposed = []) {
     const types = []
     const functions = []
     const published = new Map()
+    const segments = []
     let pages
     while (at < bytes.length) {
         const id = bytes[at++]
@@ -132,8 +133,27 @@ export function inspect(bytes, shared = false, bindings = [], exposed = []) {
                 throw Error('Unsupported callback table')
             for (let n = count(); n; n--)
                 if (count() < imported) throw Error('Unexpected import in callback table')
+        } else if (shared && id === 11) {
+            for (let n = count(); n; n--) {
+                if (count() !== 1) throw Error('Expected passive worker data')
+                const length = count()
+                segments.push({ start: at, length })
+                at += length
+                if (at > end) throw Error('Truncated worker data')
+            }
         } else at = end
         if (at !== end) throw Error('Invalid section')
+    }
+    if (shared) {
+        for (const [name, body, params] of [
+            ['rattle_init', 17, ''],
+            ['rattle_thread', 16, '7f7e7f7f']
+        ]) {
+            const index = published.get(Buffer.from(name).toString('hex'))
+            const type = types[functions[body]]
+            if (index !== imported + body || !type || type[0] !== params || type[1] !== '')
+                throw Error('Unexpected shared entry ' + name)
+        }
     }
     for (const { name, params, results } of exposed) {
         const index = published.get(Buffer.from(name).toString('hex'))
@@ -144,10 +164,6 @@ export function inspect(bytes, shared = false, bindings = [], exposed = []) {
     const exports = WebAssembly.Module.exports(module)
     if (
         !pages ||
-        (shared &&
-            ['rattle_init', 'rattle_thread'].some(
-                (name) => !exports.some((e) => e.name === name && e.kind === 'function')
-            )) ||
         !exports.some((e) => e.name === 'memory' && e.kind === 'memory') ||
         !exports.some((e) => e.name === '_start' && e.kind === 'function')
     )
@@ -167,7 +183,7 @@ export function inspect(bytes, shared = false, bindings = [], exposed = []) {
     } finally {
         rmSync(dir, { recursive: true, force: true })
     }
-    return { imports, pages }
+    return shared ? { imports, pages, segments } : { imports, pages }
 }
 
 // Walk the code section independently of WABT. The engine has validated

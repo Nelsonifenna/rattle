@@ -1,0 +1,92 @@
+-- Each completed critical section contributes one operation. Read the
+-- index before a push and decrement it before a pop, as in the wrappers.
+from Prim.Native.Nat use ℕ, suc, ◌<◌, ◌≤◌
+from native.List use length
+from std.List use List, [], ◌∷◌
+from std.Bool use cond
+from std.Path use ◌≡◌, refl, ap
+from native.Bool use eqb, eqb-eq-true_iff, eqb-eq-false_iff
+
+abbrev Slots : Type 0
+Slots = ℕ → ℕ
+
+abbrev put : Slots → ℕ → ℕ → Slots
+put slots i v j = cond (eqb j i) v (slots j)
+
+pub data Event : Type 0 where
+    saved : ℕ → Event
+    full : ℕ → Event
+    taken : ℕ → Event
+    empty : Event
+
+pub data Execution : ℕ → Slots → List Event → Type 0 where
+    begin : {slots : Slots} → Execution 0 slots []
+    give : {n : ℕ} {slots : Slots} {log : List Event} → (v : ℕ) → n < 32 →
+        Execution n slots log → Execution (suc n) (put slots n v) (saved v ∷ log)
+    reject : {n : ℕ} {slots : Slots} {log : List Event} → (v : ℕ) → 32 ≤ n →
+        Execution n slots log → Execution n slots (full v ∷ log)
+    take : {n : ℕ} {slots : Slots} {log : List Event} →
+        Execution (suc n) slots log → Execution n slots (taken (slots n) ∷ log)
+    miss : {slots : Slots} {log : List Event} →
+        Execution 0 slots log → Execution 0 slots (empty ∷ log)
+
+abbrev Values : Type 0
+Values = List ℕ
+
+-- The abstract stack never reads a stale slot after a pop.
+pub data Stack : ℕ → Slots → Values → Type 0 where
+    base : {slots : Slots} → Stack 0 slots []
+    top : {n x : ℕ} {slots : Slots} {xs : Values} →
+        Stack n slots xs → slots n ≡ x → Stack (suc n) slots (x ∷ xs)
+
+size : {n : ℕ} {slots : Slots} {xs : Values} → Stack n slots xs → length xs ≡ n
+size base = refl
+size (top stack _) = ap suc (size stack)
+
+pub data History : Values → List Event → Type 0 where
+    start : History [] []
+    push : {x : ℕ} {xs : Values} {log : List Event} →
+        length xs < 32 → History xs log → History (x ∷ xs) (saved x ∷ log)
+    skip : {x : ℕ} {xs : Values} {log : List Event} →
+        length xs ≡ 32 → History xs log → History xs (full x ∷ log)
+    pop : {x : ℕ} {xs : Values} {log : List Event} →
+        History (x ∷ xs) log → History xs (taken x ∷ log)
+    absent : {log : List Event} → History [] log → History [] (empty ∷ log)
+
+pub record Valid (n : ℕ) (slots : Slots) (log : List Event) : Type 0 where
+    pub bound : n ≤ 32
+    pub values : Values
+    pub stack : Stack n slots values
+    pub history : History values log
+
+preserve : {n : ℕ} {slots : Slots} {xs : Values} → Stack n slots xs →
+    (i v : ℕ) → n ≤ i → Stack n (put slots i v) xs
+preserve base i v space = base
+preserve (top {n} stack value) i v space =
+    top (preserve stack i v omega) (rw ((eqb-eq-false_iff n i).1 (λ same. omega)) value)
+
+remove : {n : ℕ} {slots : Slots} {xs : Values} {log : List Event} →
+    suc n ≤ 32 → Stack (suc n) slots xs → History xs log → Valid n slots (taken (slots n) ∷ log)
+remove bound (top stack value) history = record {
+    bound = omega; values = _; stack = stack; history = rw value (pop history);
+}
+
+missed : {slots : Slots} {xs : Values} {log : List Event} →
+    Stack 0 slots xs → History xs log → Valid 0 slots (empty ∷ log)
+missed base history = record { bound = omega; values = []; stack = base; history = absent history }
+
+pub valid : {n : ℕ} {slots : Slots} {log : List Event} → Execution n slots log → Valid n slots log
+valid begin = record { bound = omega; values = []; stack = base; history = start }
+valid (give {n} v space run) =
+    let ok = valid run in record {
+        bound = omega; values = v ∷ ok.values;
+        stack = top (preserve ok.stack n v omega) (simp ((eqb-eq-true_iff n n).1 refl)); history = push (rw (size ok.stack) space) ok.history;
+    }
+valid (reject v limit run) =
+    let ok = valid run in record {
+        bound = ok.bound; values = ok.values; stack = ok.stack; history = skip (let a = size ok.stack in let b = ok.bound in omega) ok.history;
+    }
+valid (take run) =
+    let ok = valid run in remove ok.bound ok.stack ok.history
+valid (miss run) =
+    let ok = valid run in missed ok.stack ok.history

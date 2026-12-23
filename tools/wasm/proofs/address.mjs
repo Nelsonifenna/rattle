@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process'
 import { readFileSync as read } from 'node:fs'
 import { join } from 'node:path'
 import { sha } from '../driver.mjs'
-import { checkListing } from '../inspect.mjs'
+import { checkListing, inspect } from '../inspect.mjs'
 import { list } from './deposit.mjs'
 import { verifyTerm } from './entry.mjs'
 
@@ -150,10 +150,50 @@ allocator${body} = mutex {helper = ${helper}} {k = ${imports}} refl omega
     return { sites, text }
 }
 
+// Recover a candidate copy plan. AnTT independently reads the entire
+// initializer, including both page counts, memory.init and data.drop.
+export function initialization(bytes, rows) {
+    const { segments } = inspect(bytes, true)
+    const code = rows.filter((row) => row.body === 17)
+    assert.ok(segments.length && code.length === 11 + 5 * segments.length, 'Unexpected worker initializer')
+    const start = code[0].bodyStart
+    const stop = code.at(-1).start + 1
+    const operand = (row) => unsigned(bytes.subarray(row.start + 1)).n
+    const pages = operand(code[0])
+    const writes = segments.map(({ length }, i) => [operand(code[10 + 5 * i]), length])
+    const first = segments[0]
+    assert.ok(first.length > 0 && first.length <= 4, 'Expected one heap cursor word')
+    const cursor = list(bytes.subarray(first.start, first.start + first.length))
+    const address = writes[0][0]
+    let safe = 'done'
+    for (let i = writes.length - 1; i > 0; i--) {
+        const [d, n] = writes[i]
+        safe = `(image {size = ${pages * 65536}} {d = ${d}} {n = ${n}} omega omega ${safe})`
+    }
+    const plan =
+        writes.length === 1
+            ? '[]'
+            : '[ ' +
+              writes
+                  .slice(1)
+                  .map(([d, n]) => '(' + d + ', ' + n + ')')
+                  .join(', ') +
+              ' ]'
+    const body = list(bytes.subarray(start, stop))
+    const lengths = '[ ' + segments.map((s) => s.length).join(', ') + ' ]'
+    const text = `
+pub initialized : Initialized ${body} ${lengths} ${pages} ${cursor} ${address} ${plan}
+initialized = initialize {body = ${body}} {lengths = ${lengths}} {pages = ${pages}}
+    {bytes = ${cursor}} {d = ${address}} {writes = ${plan}} refl omega omega omega omega refl ${safe}
+`
+    return { text, site: { body: 17, start, stop, pages, writes, cursorOffset: first.start } }
+}
+
 export function addressEvidence(file, threaded = false) {
     const bytes = read(file)
     new WebAssembly.Module(bytes)
     const rows = instructions(file, bytes)
+    const init = threaded ? initialization(bytes, rows) : { text: '', site: null }
     const locks = threaded ? mutexEvidence(bytes, rows) : { sites: [], text: '' }
     const patterns = new Map()
     const sites = []
@@ -186,6 +226,7 @@ export function addressEvidence(file, threaded = false) {
         `from Prim.Native.Nat use ℕ
 from RattleWasm.Binary use terminal, continued, terminal64, continued64
 from RattleWasm.Typing use aligned
+from RattleWasmOutput.Initialize use Checked as Initialized, checked as initialize, image, done
 from RattleWasmOutput.Mutex use Checked as Mutex, checked as mutex, map-pages, unmap-pages, take-region, give-region
 from RattleWasmOutput.Address use Checked, checked, narrow, load-at, store-at, guarded, reading, writing
 from RattleWasmOutput.Address use IntegerRead, IntegerWrite, integer-read, integer-write
@@ -200,12 +241,14 @@ site${f.id} tail = checked (${f.term})
 `
         ).join('') +
         Array.from(accesses.values()).join('') +
-        locks.text
+        locks.text +
+        init.text
     return {
         text,
         sites,
         offsets,
         locks: locks.sites,
+        init: init.site,
         patterns: patterns.size,
         operations: offsets.length,
         module: sha(bytes)
@@ -213,7 +256,7 @@ site${f.id} tail = checked (${f.term})
 }
 
 export function checkMemory(out, report) {
-    const { text, sites, offsets, locks, patterns, operations, module } = addressEvidence(
+    const { text, sites, offsets, locks, init, patterns, operations, module } = addressEvidence(
         join(out, 'program.wasm'),
         report.profile === 'threads'
     )
@@ -226,6 +269,7 @@ export function checkMemory(out, report) {
         module,
         mir: report.mir,
         allocatorLocks: locks,
+        initializer: init,
         guards: sites.length,
         loads: counts('load'),
         stores: counts('store'),
@@ -233,7 +277,7 @@ export function checkMemory(out, report) {
         guardsOnly: counts('guard'),
         otherIntegerMemoryOperations: operations - counts('load') - counts('store'),
         patterns,
-        locations: sha(JSON.stringify({ sites, offsets, locks })),
+        locations: sha(JSON.stringify({ sites, offsets, locks, init })),
         obligation: sha(text)
     }
 }

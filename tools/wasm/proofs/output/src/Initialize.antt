@@ -1,0 +1,122 @@
+-- The host starts the main worker with one fresh page. Successful growth
+-- supplies zero bytes. Passive segments only write through memory.init.
+from Prim.Native.Nat use ℕ, suc, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌
+from native.List use length, get_elem?
+from std.List use List, [], ◌∷◌
+from std.Bool use cond, ◌&&◌
+from std.Option use Option, some, none
+from std.Path use ◌≡◌, refl
+from native.Bool use eqb, ltb, ltb-eq-true_iff, ltb-eq-false_iff
+from RattleWasmOutput.Sections use positive, tagged, u32, ◌>>=◌
+from RattleWasmOutput.Mutex use Run, start
+from RattleWasmOutput.Regions use Event, Execution, Valid, valid, begin
+
+abbrev Words : Type 0
+Words = List ℕ
+
+abbrev Copies : Type 0
+Copies = List (ℕ × ℕ)
+
+abbrev skip : Words → Words → Option Words
+skip [] bs = some bs
+skip (x ∷ xs) [] = none
+skip (x ∷ xs) (y ∷ ys) = cond (eqb x y) (skip xs ys) none
+
+-- Check the source offset, full length, memory index and data.drop.
+abbrev copies : ℕ → Words → Words → Option Copies
+copies i [] [ end ] = cond (eqb end 11) (some []) none
+copies i (n ∷ ns) bs = tagged 65 (positive 4) bs >>= λ dst.
+    tagged 65 (tagged 0 (tagged 65 (positive 4))) dst.1 >>= λ size.
+    tagged 252 (tagged 8 u32) size.1 >>= λ src.
+    tagged 0 (tagged 252 (tagged 9 u32)) src.1 >>= λ free.
+    cond (eqb n size.0 && eqb i src.0 && eqb i free.0)
+        (copies (suc i) ns free.1 >>= λ rest. some ((dst.0, n) ∷ rest)) none
+copies _ _ _ = none
+
+-- With one initial page and at least 130 requested, the branch grows
+-- by the requested count minus one. A failed grow cannot initialize
+-- the heap cursor above the first page.
+abbrev grow : ℕ → Words → Words → Option (ℕ × Copies)
+grow p lengths bs = skip [ 63, 0, 107, 64, 0, 26, 11 ] bs >>= λ tail.
+    copies 0 lengths tail >>= λ writes. some (p, writes)
+
+abbrev pub decode : Words → Words → Option (ℕ × Copies)
+decode bs lengths = tagged 0 (tagged 65 (positive 4)) bs >>= λ a.
+    tagged 63 (tagged 0 (tagged 75 (tagged 4 (tagged 64 (tagged 65 (positive 4)))))) a.1 >>= λ b.
+    cond (eqb a.0 b.0) (grow a.0 lengths b.1) none
+
+abbrev Memory : Type 0
+Memory = ℕ → ℕ
+
+abbrev write : Memory → Memory → ℕ → ℕ → Memory
+write m block dst n at = cond (ltb at dst) (m at)
+    (cond (ltb at (dst + n)) (block (at - dst)) (m at))
+
+abbrev pub apply : (ℕ → Memory) → ℕ → Memory → Copies → Memory
+apply source i m [] = m
+apply source i m ((d, n) ∷ tail) = apply source (suc i) (write m (source i) d n) tail
+
+abbrev word : Memory → ℕ → ℕ
+word m p = m p + 256 * (m (p + 1) + 256 * (m (p + 2) + 256 * m (p + 3)))
+
+abbrev Clear : Memory → ℕ → Type 0
+Clear m size = ((x : ℕ) → 8454144 ≤ x → x < 8454148 → m x ≡ 0)
+    × ((x : ℕ) → 8454152 ≤ x → x < 8454284 → m x ≡ 0)
+    × (word m 8454148 ≡ size)
+
+-- The first piece may set the heap cursor. Later pieces start beyond
+-- all 32 region slots. Every write fits inside the grown memory.
+pub data Safe : ℕ → Copies → Type 0 where
+    done : {size : ℕ} → Safe size []
+    image : {size d n : ℕ} {rest : Copies} → 8454284 ≤ d →
+        d + n ≤ size → Safe size rest → Safe size ((d, n) ∷ rest)
+
+before : (m block : Memory) (d n x : ℕ) → x < d → write m block d n x ≡ m x
+before m block d n x early = rw ((ltb-eq-true_iff x d).1 early) refl
+
+preserve : {size : ℕ} {writes : Copies} → Safe size writes →
+    (source : ℕ → Memory) (i : ℕ) (m : Memory) → Clear m size → Clear (apply source i m writes) size
+preserve done source i m h = h
+preserve (image {d} {n} lo fits rest) source i m h =
+    let same = before m (source i) d n in
+    preserve rest source (suc i) (write m (source i) d n)
+        (λ x a b. rw (same x omega) (h.0 x a b),
+         λ x a b. rw (same x omega) (h.1 x a b),
+         rw (same 8454148 omega, same 8454149 omega, same 8454150 omega, same 8454151 omega) h.2)
+
+abbrev lookup : Option ℕ → ℕ
+lookup none = 0
+lookup (some b) = b
+
+abbrev header : Words → ℕ → Memory
+header bytes d = write (λ _. 0) (λ i. lookup (get_elem? bytes i)) d (length bytes)
+
+abbrev pub Ready : Memory → ℕ → Type 0
+Ready m size = Run (word m 8454144) [] [] × (word m 8454148 ≡ size)
+    × Execution (word m 8454152) (λ i. word m (8454156 + i * 4)) []
+
+ready : (m : Memory) (size : ℕ) → Clear m size → Ready m size
+ready m size h = (rw (h.0 8454144 omega omega, h.0 8454145 omega omega,
+    h.0 8454146 omega omega, h.0 8454147 omega omega) start, h.2,
+    rw (h.1 8454152 omega omega, h.1 8454153 omega omega,
+    h.1 8454154 omega omega, h.1 8454155 omega omega) begin)
+
+abbrev pub Checked : Words → Words → ℕ → Words → ℕ → Copies → Type 0
+Checked body lengths pages bytes d writes =
+    (decode body lengths ≡ some (pages, (d, length bytes) ∷ writes))
+    × (130 ≤ pages) × (pages ≤ 4096) × (8454148 ≤ d) × (d + length bytes ≤ 8454152)
+    × Safe (pages * 65536) writes
+    × ((source : ℕ → Memory) → Ready (apply source 1 (header bytes d) writes) (pages * 65536))
+    × ((n : ℕ) (slots : Memory) (log : List Event) → Execution n slots log → Valid n slots log)
+
+pub checked : {body lengths : Words} {pages : ℕ} {bytes : Words} {d : ℕ} {writes : Copies} →
+    decode body lengths ≡ some (pages, (d, length bytes) ∷ writes) → 130 ≤ pages → pages ≤ 4096 →
+    8454148 ≤ d → d + length bytes ≤ 8454152 → word (header bytes d) 8454148 ≡ pages * 65536 →
+    Safe (pages * 65536) writes → Checked body lengths pages bytes d writes
+checked {bytes} {d} decode-ok lo hi a b cursor safe =
+    let clean : Clear (header bytes d) _ =
+        (λ x l r. rw ((ltb-eq-true_iff x d).1 omega) refl,
+         λ x l r. rw ((ltb-eq-false_iff x d).1 omega, (ltb-eq-false_iff x (d + length bytes)).1 omega) refl,
+         cursor) in
+    (decode-ok, lo, hi, a, b, safe, λ source.
+        ready _ _ (preserve safe source 1 _ clean), λ _ _ _ run. valid run)
