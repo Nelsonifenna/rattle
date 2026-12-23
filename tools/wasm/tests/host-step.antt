@@ -1,0 +1,149 @@
+from Prim.Native.Nat use ℕ, suc, zero, ◌≤◌
+from RattleDenotation.Platform use Event, map_refused
+from RattleIntegers.Integer use pos, negsuc
+from RattleWasm.Memory use Store as Stored
+from RattleWasm.Machine use bytes-of
+from RattleLanguage.Syntax use user_abort
+from RattleWasm.Binary use terminal, positive64
+from RattleWasm.Machine use Store, active, finished, faulted, frame, callee, next, halt, constant64, out, by-end
+from RattleWasm.Module use Module, Code
+from RattleWasm.Numeric use i32, i64
+from RattleWasm.Typing use Signature
+from RattleWasmOutput.Host use Site, calling, returned-to, caller
+from RattleWasmOutput.MemorySimulation use MemHost, mem-core, mem-aborted, abort-import, abort-call, map-refuse-call
+from RattleWasmOutput.WasiSimulation use WasiHost, wasi-core, wasi-exited, exit-import, exit-event, proc-exit-step, committed,
+    wasi-write-events, WriteSite, write-import, fd-write-step, fd-write-error
+from RattleWasmOutput.FfiSimulation use
+    FfiDecl, CallbackTable, FfiHost, Contract, callback, answer, foreign-import, foreign-call, callback-invoke
+from RattleWasmOutput.ConcurrencySimulation use WorkerHost, WorkerSystem, stdout-import, printed, stdout, atomic-store, wait-mismatch,
+    SupervisorStop, child-fault
+from RattleWasmOutput.Output use start
+from native.List use get_elem?, take, drop
+from std.List use List, [], ◌∷◌
+from std.Option use none, some
+from std.Bool use true, false
+from std.Path use refl, ◌≡◌
+
+abbrev st : Store
+st = record { globals = [ 9 ]; memory = [ 65, 66, 67 ] }
+
+abbrev site : Site
+site = record { arity = 1; bytes = [ 0, 11 ]; tail = [ 11 ]; stack = [ 7 ];
+    locals = [ 5 ]; labels = []; callers = []; store = st }
+
+abbrev code : Code
+code = record { locals = []; code = [ 66, 0, 11 ] }
+
+abbrev m : Module
+m = record { types = [ record { parameters = [ i64 ]; results = [ i64 ] } ];
+    functions = [ 0 ]; memory = none; globals = []; exports = []; codes = [ code ]; segments = [] }
+
+pub abort-step : MemHost m [ abort-import ]
+    (mem-core (calling site [ 0 ]) []) (mem-aborted user_abort st [])
+abort-step = abort-call site [] user_abort (0, terminal omega omega (λ _. omega), refl, (omega, tt))
+
+pub refuse-step : MemHost m []
+    (mem-core (calling site [ 4096 ]) [])
+    (mem-core (returned-to site [ 0 ] st.memory) [ map_refused 4096 ])
+refuse-step = map-refuse-call site [] 4096 2 code (terminal omega omega (λ _. omega))
+    (callee refl refl refl) omega
+    (next (constant64 (positive64 omega omega (λ _. omega))) (next (out by-end) halt))
+
+pub exit-step : WasiHost [ exit-import ] (λ _. true)
+    (wasi-core (calling site [ 23 ]) []) (wasi-exited 23 st [ exit-event 23 ])
+exit-step = proc-exit-step site [] 23 (0, terminal omega omega (λ _. omega), refl, (omega, tt))
+
+pub short-step : (s : Site) (mem : List ℕ)
+    → WriteSite [ write-import ] s 1 65536 3
+    → Stored s.store.memory 8 (bytes-of 4 2) true mem
+    → WasiHost [ write-import ] (λ _. true)
+      (wasi-core (calling s [ 1, 0, 1, 8 ]) [])
+      (wasi-core (returned-to s [ 0 ] mem)
+        (wasi-write-events 0 1 (take 3 (drop 65536 s.store.memory)) (pos 2)))
+short-step s mem guard wrote = fd-write-step s [] 1 65536 3 2 mem guard refl omega wrote
+
+pub denied : (s : Site) → WriteSite [ write-import ] s 1 65536 3 →
+    WasiHost [ write-import ] (λ _. false)
+      (wasi-core (calling s [ 1, 0, 1, 8 ]) [])
+      (wasi-core (returned-to s [ 8 ] s.store.memory)
+        (wasi-write-events 0 1 (take 3 (drop 65536 s.store.memory)) (negsuc 0)))
+denied s guard = fd-write-error s [] 1 65536 3 8 guard omega omega
+
+pub written : committed (wasi-write-events 0 1 st.memory (pos 2)) ≡ some [ 65, 66 ]
+written = refl
+
+abbrev sys : WorkerSystem
+sys = record { workers = [ calling site [ 1, 0, 3 ] ]; shared-memory = st.memory;
+    out = start []; trace = [] }
+
+pub worker-step : WorkerHost m [ stdout-import ] sys (printed sys 0 site 0 3)
+worker-step = stdout sys 0 site 0 3 refl
+    (0, terminal omega omega (λ _. omega), refl, (omega, (omega, (omega, tt)))) omega omega refl omega
+
+abbrev sig : Signature
+sig = record { parameters = [ i32 ]; results = [ i32 ] }
+
+abbrev decl : FfiDecl
+decl = record { name = [ 99 ]; sig = sig }
+
+abbrev local-code : Code
+local-code = record { locals = []; code = [ 32, 0, 11 ] }
+
+abbrev app : Module
+app = record m { types = [ sig ]; functions = [ 0, 0 ]; codes = [ local-code, local-code ] }
+
+abbrev table : CallbackTable app 1
+table = record { slots = [ 1 ]; local-only = local }
+  where
+    local : (i fn : ℕ) → get_elem? [ 1 ] i ≡ some fn → 1 ≤ fn
+    local zero fn eq = let same : 1 ≡ fn = cc eq in omega
+    local (suc _) _ eq = absurd (cc eq)
+
+abbrev permitted : Contract
+permitted _ _ _ _ ptr payload events reply =
+    (ptr ≡ 1) × (payload ≡ [ 80 ]) × (events ≡ [])
+    × (reply ≡ answer [ 42 ])
+
+pub ffi-step : FfiHost app 1 table [ decl ] [ decl.name ] [ foreign-import decl ] permitted
+    (record { cfg = calling site [ 41 ]; host-trace = [ map_refused 8 ] })
+    (record { cfg = returned-to site [ 42 ] [ 65, 80, 67 ]; host-trace = [ map_refused 8 ] })
+ffi-step = foreign-call site [ map_refused 8 ] decl 0 [ 41 ] 1 [ 80 ] [ 65, 80, 67 ] [] [ 42 ]
+    refl (refl, refl, refl, refl, refl) refl
+    (0, terminal omega omega (λ _. omega), refl, (omega, tt))
+    (refl, refl, refl, refl) (omega, refl) (omega, tt)
+
+abbrev reenter : Contract
+reenter _ _ _ _ ptr payload events reply =
+    (ptr ≡ 0) × (payload ≡ []) × (events ≡ []) × (reply ≡ callback 1 sig [ 41 ])
+
+pub callback-step : FfiHost app 1 table [ decl ] [ decl.name ] [ foreign-import decl ] reenter
+    (record { cfg = calling site [ 41 ]; host-trace = [] })
+    (record { cfg = active (frame 1 local-code.code [] [ 41 ] []) [ caller site ] st; host-trace = [] })
+callback-step = callback-invoke site [] decl 0 [ 41 ] 0 [] st.memory [] 1 sig [ 41 ] 1 local-code
+    refl (refl, refl, refl, refl, refl) refl
+    (0, terminal omega omega (λ _. omega), refl, (omega, tt))
+    (refl, refl, refl, refl) (omega, refl) omega refl (callee refl refl refl) (omega, tt) refl
+
+abbrev atomic-sys : WorkerSystem
+atomic-sys = record sys {
+    shared-memory = [ 1, 0, 0, 0, 88 ];
+    workers = [ active (frame 1 [ 254, 23, 2, 0, 11 ] [ 0, 0, 7 ] [ 5 ] []) [] st, finished [] st ];
+}
+
+pub unlock : WorkerHost m [] atomic-sys (record atomic-sys {
+    shared-memory = [ 0, 0, 0, 0, 88 ];
+    workers = [ returned-to site [] [ 0, 0, 0, 0, 88 ], finished [] st ];
+})
+unlock = atomic-store atomic-sys 0 site 0 0 [ 0, 0, 0, 0, 88 ] refl refl omega (omega, refl)
+
+abbrev waiting : WorkerSystem
+waiting = record atomic-sys {
+    workers = [ active (frame 1 [ 254, 1, 2, 0, 11 ] [ 10, 0, 0, 7 ] [ 5 ] []) [] st ];
+}
+
+pub mismatch : WorkerHost m [] waiting
+    (record waiting { workers = [ returned-to site [ 1 ] waiting.shared-memory ] })
+mismatch = wait-mismatch waiting 0 site 0 0 10 refl refl omega omega omega (λ h. omega)
+
+pub failed-child : SupervisorStop [] (record sys { workers = [ calling site [ 1, 0, 3 ], faulted st ] })
+failed-child = child-fault _ 1 st omega refl

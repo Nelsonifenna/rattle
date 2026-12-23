@@ -1,0 +1,55 @@
+-- A host call consumes the instruction and its arguments once. The caller
+-- retains its locals, labels, pending instructions and the rest of the stack.
+from Prim.Native.Nat use ℕ, ◌<◌, ◌^◌
+from Prim.Native.String use String
+from RattleWasm.Binary use Unsigned
+from RattleWasm.Machine use Config, Frame, Label, Store, active, frame
+from RattleWasm.Numeric use Scalar, i32, i64, f32
+from RattleWasm.Typing use Signature
+from native.List use get_elem?
+from std.List use List, [], ◌∷◌, ◌++◌, reverse
+from std.Option use some
+from std.Path use ◌≡◌
+
+abbrev Words : Type 0
+Words = List ℕ
+
+pub record Import : Type 0 where
+  pub space : String
+  pub name : Words
+  pub sig : Signature
+
+pub record Site : Type 0 where
+  pub arity : ℕ
+  pub bytes : Words
+  pub tail : Words
+  pub stack : Words
+  pub locals : Words
+  pub labels : List Label
+  pub callers : List Frame
+  pub store : Store
+
+abbrev pub Fits : List Scalar → Words → Type 0
+Fits [] [] = Unit {0}
+Fits (i32 ∷ ts) (x ∷ xs) = (x < 2 ^ 32) × Fits ts xs
+Fits (i64 ∷ ts) (x ∷ xs) = (x < 2 ^ 64) × Fits ts xs
+Fits (f32 ∷ ts) (x ∷ xs) = (x < 2 ^ 32) × Fits ts xs
+Fits _ _ = ⊥
+
+abbrev pub Calls : List Import → Site → Import → Words → Type 0
+Calls imports site decl args =
+    (i : ℕ) × Unsigned 5 site.bytes i site.tail
+    × (get_elem? imports i ≡ some decl) × Fits decl.sig.parameters args
+
+abbrev pub calling : Site → Words → Config
+calling site args = active
+    (frame site.arity (16 ∷ site.bytes) (reverse args ++ site.stack) site.locals site.labels)
+    site.callers site.store
+
+abbrev pub caller : Site → Frame
+caller site = frame site.arity site.tail site.stack site.locals site.labels
+
+abbrev pub returned-to : Site → Words → Words → Config
+returned-to site results memory = active
+    (frame site.arity site.tail (reverse results ++ site.stack) site.locals site.labels)
+    site.callers (record site.store { memory = memory })

@@ -11,6 +11,7 @@ pub mod Deposit
 pub mod Address
 pub mod Layout
 pub mod Trace
+pub mod Host
 pub mod Simulation
 pub mod EntrySimulation
 pub mod CreditSimulation

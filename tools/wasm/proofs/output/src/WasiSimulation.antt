@@ -1,7 +1,5 @@
--- WASI Preview 1 adapter semantics and Simulation.antt instantiation.
--- Models the exact write/report/abort/trap/_start wrappers emitted by
--- tools/wasm/wasi.mjs, page-0 iovec isolation, short writes, denied
--- capabilities, proc_exit termination, and Core instruction lifting.
+-- Model proc_exit and the single-iovec fd_write import in wasi.mjs.
+-- The remaining Preview 1 calls need their own response rules.
 from Prim.Native.Nat use ℕ, zero, suc, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from Prim.Native.String use String
 from RattleDenotation.Operations use Invocation, system_call, on_world, await_reply
@@ -17,11 +15,13 @@ from RattleMemory.Memory use ThreadId
 from RattleMemory.Result use done
 from RattleTrees.Node use op
 from RattleWasm.Machine use
-    Config, Frame, Store, Step as CoreStep, active, faulted
+    Config, Store, Step as CoreStep, active, faulted
 from RattleWasm.Memory use Store as Stored, outside
 from RattleWasm.Module use Module
 from RattleWasm.Numeric use Scalar, i32
 from RattleWasm.Typing use Signature
+from RattleWasm.Machine use bytes-of
+from RattleWasmOutput.Host use Site, Import, Calls, calling, returned-to
 from RattleWasmOutput.Must use store-of
 from RattleWasmOutput.Simulation use Match, Rules
 from native.List use get_elem?, length, take, drop, set
@@ -169,24 +169,58 @@ abbrev pub WasiLive : WasiState → Type 0
 WasiLive (wasi-core (active _ _ _) _) = Unit {0}
 WasiLive _ = ⊥
 
+abbrev pub exit-import : Import
+exit-import = record { space = "wasi_snapshot_preview1"; name = [ 112, 114, 111, 99, 95, 101, 120, 105, 116 ]; sig = proc-exit-sig }
+
+abbrev pub write-import : Import
+write-import = record { space = "wasi_snapshot_preview1"; name = [ 102, 100, 95, 119, 114, 105, 116, 101 ]; sig = fd-write-sig }
+
+abbrev pub exit-event : ℕ → Event
+exit-event code = requested 0 (record { name = "proc_exit"; arguments = [ code ]; sent = [] })
+
+-- This rule covers the one-iovec adapter in wasi.mjs. A successful host
+-- response stores only the byte count at offset 8. The request keeps the
+-- full buffer, while the result determines its committed prefix.
+abbrev pub WriteSite : List Import → Site → ℕ → ℕ → ℕ → Type 0
+WriteSite imports s fd ptr len =
+    Calls imports s write-import [ fd, 0, 1, 8 ]
+    × WriteGuard (length s.store.memory) fd ptr len
+    × (take 8 s.store.memory ≡ bytes-of 4 ptr ++ bytes-of 4 len)
+
+-- The reply reports how much of the submitted buffer reached the file.
+abbrev pub committed : List Event → Option Words
+committed (requested _ _ ∷ replied _ reply ∷ []) = sent-prefix reply.result reply.request.sent
+  where
+    sent-prefix : ℤ → List Words → Option Words
+    sent-prefix (pos n) (payload ∷ []) = some (take n payload)
+    sent-prefix _ _ = none
+committed _ = none
+
+pub data WasiHost (imports : List Import) (granted : ℕ → Bool) : WasiState → WasiState → Type 0 where
+  proc-exit-step : (s : Site) (es : List Event) (code : ℕ)
+      → Calls imports s exit-import [ code ]
+      → WasiHost imports granted (wasi-core (calling s [ code ]) es)
+          (wasi-exited code s.store (es ++ [ exit-event code ]))
+  fd-write-step : (s : Site) (es : List Event) (fd ptr len n : ℕ) (memory : Words)
+      → WriteSite imports s fd ptr len → granted fd ≡ true → n ≤ len
+      → Stored s.store.memory 8 (bytes-of 4 n) true memory
+      → WasiHost imports granted (wasi-core (calling s [ fd, 0, 1, 8 ]) es)
+          (wasi-core (returned-to s [ 0 ] memory)
+            (es ++ wasi-write-events 0 fd (take len (drop ptr s.store.memory)) (pos n)))
+  fd-write-error : (s : Site) (es : List Event) (fd ptr len errno : ℕ)
+      → WriteSite imports s fd ptr len → 0 < errno → errno < 65536
+      → WasiHost imports granted (wasi-core (calling s [ fd, 0, 1, 8 ]) es)
+          (wasi-core (returned-to s [ errno ] s.store.memory)
+            (es ++ wasi-write-events 0 fd (take len (drop ptr s.store.memory)) (negsuc 0)))
+
 mod _ (p : Program) (main : Invocation) (m : Module)
+    (imports : List Import) (granted : ℕ → Bool)
     (visible : State → Words → Type 0) (rel : WasiState → State → Type 0) where
 
   pub data WasiMove : WasiState → WasiState → Type 0 where
     core-wasi : {a b : Config} {es : List Event}
         → CoreStep m a b → WasiMove (wasi-core a es) (wasi-core b es)
-    fd-write-step : {a b : Config} {es : List Event} {fd ptr len : ℕ}
-        (guard : WriteGuard (length (store-of a).memory) fd ptr len)
-        (res : FdWriteResult len) (ret : ℤ)
-        → write-return res ≡ some ret
-        → WasiMove (wasi-core a es)
-            (wasi-core b (es ++ wasi-write-events 0 fd (take len (drop ptr (store-of a).memory)) ret))
-    proc-exit-step : {fr : Frame} {cs : List Frame} {st : Store} {es : List Event}
-        (code : ℕ) (req : SystemRequest)
-        → WasiMove (wasi-core (active fr cs st) es)
-            (wasi-exited code st (es ++ [ requested 0 req ]))
-    preview1-call : {a b : Config} {es evs : List Event}
-        → WasiMove (wasi-core a es) (wasi-core b (es ++ evs))
+    host-step : {a b : WasiState} → WasiHost imports granted a b → WasiMove a b
 
   -- Concrete Core WASM instruction lifting relation for WASI modules.
   pub wasi-lift : (es : List Event) (a b : Config)
@@ -202,26 +236,14 @@ mod _ (p : Program) (main : Invocation) (m : Module)
   pub mk-wasi-rules :
       ((a b : Config) (es : List Event) → CoreStep m a b → (before : WasiMatch (wasi-core a es))
           → (after : WasiMatch (wasi-core b es)) × Step p before.state after.state)
-      → ((a b : Config) (es : List Event) (fd ptr len : ℕ)
-          (guard : WriteGuard (length (store-of a).memory) fd ptr len)
-          (res : FdWriteResult len) (ret : ℤ) → write-return res ≡ some ret
-          → (before : WasiMatch (wasi-core a es))
-          → (after : WasiMatch (wasi-core b (es ++ wasi-write-events 0 fd (take len (drop ptr (store-of a).memory)) ret)))
-            × Step p before.state after.state)
-      → ((fr : Frame) (cs : List Frame) (st : Store) (es : List Event) (code : ℕ) (req : SystemRequest)
-          → (before : WasiMatch (wasi-core (active fr cs st) es))
-          → (after : WasiMatch (wasi-exited code st (es ++ [ requested 0 req ])))
-            × Step p before.state after.state)
-      → ((a b : Config) (es evs : List Event)
-          → (before : WasiMatch (wasi-core a es))
-          → (after : WasiMatch (wasi-core b (es ++ evs)))
-            × Step p before.state after.state)
+      → ((a b : WasiState) → WasiHost imports granted a b
+          → (before : WasiMatch a) → (after : WasiMatch b) × Step p before.state after.state)
       → ((t : WasiState) (at : WasiMatch t) (out : Outcome) → WasiEnds t out
           → at.state ≡ halted out (wasi-events t))
       → ((t : WasiState) (at : WasiMatch t) → WasiLive t
           → (ts : List Thread) × (w : World) × (at.state ≡ running ts w))
       → WasiRules
-  mk-wasi-rules on-core on-write on-exit on-p1 on-finish on-active = record {
+  mk-wasi-rules on-core on-host on-finish on-active = record {
     advance = λ _ _ step before. elim-move step before;
     finish = on-finish;
     active = on-active;
@@ -230,9 +252,4 @@ mod _ (p : Program) (main : Invocation) (m : Module)
       elim-move : {t u : WasiState} → WasiMove t u → (before : WasiMatch t)
           → (after : WasiMatch u) × Step p before.state after.state
       elim-move (core-wasi {a} {b} {es} s) before = on-core a b es s before
-      elim-move (fd-write-step {a} {b} {es} {fd} {ptr} {len} g res ret ok) before =
-          on-write a b es fd ptr len g res ret ok before
-      elim-move (proc-exit-step {fr} {cs} {st} {es} code req) before =
-          on-exit fr cs st es code req before
-      elim-move (preview1-call {a} {b} {es} {evs}) before =
-          on-p1 a b es evs before
+      elim-move (host-step {a} {b} witness) before = on-host a b witness before

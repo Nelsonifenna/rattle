@@ -104,6 +104,6 @@ for project in . shared model core output; do
 done
 node tools/wasm/proofs/check.mjs
 node tools/wasm/proofs/check-entry.mjs "$work/external project"
-node --test tools/wasm/tests/{entry,proof,address}.test.mjs
+node --test tools/wasm/tests/{entry,proof,address,host-step}.test.mjs
 (cd "$work" && node "$root/tools/wasm/tests/acceptance.mjs")
 (cd "$work" && node --test "$root/tools/wasm/tests/results.test.mjs")

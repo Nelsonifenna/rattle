@@ -1,7 +1,7 @@
 -- Concurrency, sequentially consistent WASM atomics, worker pool scheduling,
 -- allocator lock, region stack, shared stdout ticket queue, and fairness-based
 -- progress simulation against RattleMachine.Machine and Simulation.antt.
-from Prim.Native.Nat use ℕ, zero, suc, ◌+◌, ◌*◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use ℕ, zero, suc, ◌%◌, ◌+◌, ◌*◌, ◌<◌, ◌≤◌
 from RattleDenotation.Operations use
     Invocation, AtomicOp, RequestAnswer, atomic, wait, spawn, on_world
 from RattleDenotation.Platform use Event, spawn_refused
@@ -23,17 +23,22 @@ from RattleMemory.Result use done
 from RattleTrees.Node use op
 from RattleTrees.Tree use root
 from RattleWasm.Machine use Config, Frame, Store, Step as CoreStep, active
-from RattleWasm.Module use Module
+from RattleWasm.Module use Module, Code
+from RattleWasm.Machine use Callee, Exported, frame, faulted, bytes-of, little
+from RattleWasm.Memory use Store as Stored
+from RattleWasm.Execution use zeros
+from RattleWasm.Numeric use i32, i64
+from RattleWasmOutput.Host use Site, Import, Calls, calling, returned-to
 from RattleWasmOutput.Initialize use Ready
 from RattleWasmOutput.Mutex use Run as LockRun, Serial, serial, Event as LockEvent
 from RattleWasmOutput.Output use
-    Write, State as OutState, Run as OutRun, Valid as OutValid, Later, valid as out-valid
+    Write, State as OutState, Run as OutRun, Valid as OutValid, enqueue, publish, exchange, valid as out-valid
 from RattleWasmOutput.Regions use Execution as RegionRun, Valid as RegionValid, valid as region-valid, Event as RegionEvent
 from RattleWasmOutput.Simulation use
     Match, Rules, mirror, always-fresh, fair, progress
-from native.List use get_elem?, length, set
+from native.List use get_elem?, length, set, take, drop
 from std.Bool use Bool, true, false
-from std.List use List, [], ◌∷◌, ◌++◌
+from std.List use List, [], ◌∷◌, ◌++◌, map
 from std.Logic use inl
 from std.Option use Option, some
 from std.Path use ◌≡◌, refl, ap, subst, sym
@@ -191,13 +196,91 @@ resume-self (active _ _ _) = refl
 resume-self (RattleWasm.Machine.finished _ _) = refl
 resume-self (RattleWasm.Machine.faulted _) = refl
 
-mod _ (p : Program) (main : Invocation) (m : Module)
+abbrev pub stdout-import : Import
+stdout-import = record { space = "sys"; name = [ 119, 114, 105, 116, 101 ];
+    sig = record { parameters = [ i64, i64, i64 ]; results = [ i64 ] } }
+
+abbrev pub spawn-import : Import
+spawn-import = record { space = "rattle"; name = [ 115, 112, 97, 119, 110 ];
+    sig = record { parameters = [ i32, i64, i32, i32 ]; results = [ i32 ] } }
+
+abbrev pub Enabled : WorkerSystem → ℕ → Site → Words → Type 0
+Enabled sys id s args = get_elem? sys.workers id ≡ some (calling s args)
+
+abbrev pub chunk : WorkerSystem → ℕ → ℕ → ℕ → Write
+chunk sys id ptr n = record { thread = id; bytes = take n (drop ptr sys.shared-memory) }
+
+-- A complete nonempty write at the front of the ticket queue.
+abbrev pub printed : WorkerSystem → ℕ → Site → ℕ → ℕ → WorkerSystem
+printed sys id s ptr n =
+    let w = chunk sys id ptr n in
+    record sys {
+      workers = set sys.workers id (returned-to s [ n ] sys.shared-memory);
+      out = publish (enqueue sys.out w) w [] [];
+      trace = sys.trace ++ exchange w;
+    }
+
+pub data WorkerHost (m : Module) (imports : List Import) : WorkerSystem → WorkerSystem → Type 0 where
+  stdout : (sys : WorkerSystem) (id : ℕ) (s : Site) (ptr n : ℕ)
+      → Enabled sys id s [ 1, ptr, n ] → Calls imports s stdout-import [ 1, ptr, n ]
+      → 0 < n → ptr + n ≤ length sys.shared-memory
+      → sys.out.waiting ≡ [] → sys.out.published + n ≤ 1048576
+      → WorkerHost m imports sys (printed sys id s ptr n)
+  -- The allocator releases its lock with i32.atomic.store align=4 offset=0.
+  atomic-store : (sys : WorkerSystem) (id : ℕ) (s : Site) (ptr value : ℕ) (memory : Words)
+      → get_elem? sys.workers id ≡ some (active
+          (frame s.arity (254 ∷ 23 ∷ 2 ∷ 0 ∷ s.tail) (value ∷ ptr ∷ s.stack) s.locals s.labels)
+          s.callers s.store)
+      → ptr % 4 ≡ 0 → value < 4294967296
+      → Stored sys.shared-memory ptr (bytes-of 4 value) true memory
+      → WorkerHost m imports sys (record sys {
+          workers = set sys.workers id (returned-to s [] memory); shared-memory = memory;
+        })
+  -- A mismatched wait32 returns 1 immediately without joining a wait queue.
+  wait-mismatch : (sys : WorkerSystem) (id : ℕ) (s : Site) (ptr expected timeout : ℕ)
+      → get_elem? sys.workers id ≡ some (active
+          (frame s.arity (254 ∷ 1 ∷ 2 ∷ 0 ∷ s.tail) (timeout ∷ expected ∷ ptr ∷ s.stack) s.locals s.labels)
+          s.callers s.store)
+      → ptr % 4 ≡ 0 → ptr + 4 ≤ length sys.shared-memory
+      → expected < 4294967296 → timeout < 18446744073709551616
+      → (little (take 4 (drop ptr sys.shared-memory)) ≡ expected → ⊥)
+      → WorkerHost m imports sys (record sys {
+          workers = set sys.workers id (returned-to s [ 1 ] sys.shared-memory);
+        })
+  start-child : (sys : WorkerSystem) (id : ℕ) (s : Site) (args : Words) (idx : ℕ) (c : Code)
+      → Enabled sys id s args → Calls imports s spawn-import args
+      → length sys.workers < 17
+      → Exported m.exports [ 114, 97, 116, 116, 108, 101, 95, 116, 104, 114, 101, 97, 100 ] idx
+      → Callee m idx (record { parameters = spawn-import.sig.parameters; results = [] }) c
+      → WorkerHost m imports sys (record sys {
+          workers = set sys.workers id (returned-to s [ 1 ] sys.shared-memory) ++
+            [ active (frame 0 c.code [] (args ++ zeros c.locals) []) []
+              (record { globals = map (λ g. g.value) m.globals; memory = sys.shared-memory }) ];
+        })
+
+-- A supervisor stop has no guest successor or fabricated MIR return.
+pub data SupervisorStop (imports : List Import) : WorkerSystem → Type 0 where
+  child-fault : (sys : WorkerSystem) (id : ℕ) (st : Store)
+      → 0 < id → get_elem? sys.workers id ≡ some (faulted st) → SupervisorStop imports sys
+  worker-limit : (sys : WorkerSystem) (id : ℕ) (s : Site) (args : Words)
+      → Enabled sys id s args → Calls imports s spawn-import args
+      → length sys.workers ≡ 17
+      → ((slot : ℕ) → 0 < slot → slot < 17 →
+           (fr : Frame) × (cs : List Frame) × (st : Store) ×
+           (get_elem? sys.workers slot ≡ some (active fr cs st)))
+      → SupervisorStop imports sys
+  output-limit : (sys : WorkerSystem) (id : ℕ) (s : Site) (ptr n : ℕ)
+      → Enabled sys id s [ 1, ptr, n ] → Calls imports s stdout-import [ 1, ptr, n ]
+      → ptr + n ≤ length sys.shared-memory → 1048576 < sys.out.published + n
+      → SupervisorStop imports sys
+
+mod _ (p : Program) (main : Invocation) (m : Module) (imports : List Import)
     (decode-result : Words → Option Value)
     (visible : State → Words → Type 0) (rel : WorkerSystem → State → Type 0) where
 
   -- Multi-worker target transitions:
   -- 1. Any worker `id` executes a decoded Core WASM instruction step.
-  -- 2. A worker executes an atomic / wait / notify / spawn / stdout host step.
+  -- 2. An enabled worker executes one of the modeled atomic or host operations.
   pub data WorkerMove : WorkerSystem → WorkerSystem → Type 0 where
     core-worker : {sys : WorkerSystem} {a b : Config} (id : ℕ)
         → get_elem? sys.workers id ≡ some a
@@ -206,9 +289,7 @@ mod _ (p : Program) (main : Invocation) (m : Module)
             workers = set sys.workers id b;
             shared-memory = (RattleWasmOutput.Must.store-of b).memory;
           })
-    host-worker : {sys next : WorkerSystem} (id : ℕ)
-        → (issued done : List Write) → OutRun next.out issued done
-        → Later sys.out next.out
+    host-worker : {sys next : WorkerSystem} → WorkerHost m imports sys next
         → WorkerMove sys next
 
   -- Concrete instruction lifting relation for any worker `id` in a fixed background system.

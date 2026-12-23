@@ -26,6 +26,12 @@ from RattleWasm.Memory use Access, Store as Stored, outside
 from RattleWasm.Module use Module
 from RattleWasm.Typing use memory-exponent
 from RattleWasmOutput.Address use Checked, Protected, store-at, saved
+from RattleWasm.Machine use Callee
+from RattleWasm.Module use Code
+from RattleWasm.Binary use Unsigned
+from RattleWasm.Execution use zeros
+from RattleWasm.Numeric use i32, i64
+from RattleWasmOutput.Host use Site, Import, Calls, calling, returned-to
 from RattleWasmOutput.Must use store-of
 from RattleWasmOutput.Predict use trap-result
 from RattleWasmOutput.Simulation use Match, Rules
@@ -268,19 +274,34 @@ abbrev pub MemLive : MemState → Type 0
 MemLive (mem-core (active _ _ _) _) = Unit {0}
 MemLive _ = ⊥
 
+abbrev pub abort-import : Import
+abort-import = record { space = "rattle"; name = [ 97, 98, 111, 114, 116 ];
+    sig = record { parameters = [ i32 ]; results = [] } }
+
+-- map_pages is the first local helper. Refusal needs a real execution
+-- of its body returning zero with the caller's store intact.
+pub data MemHost (m : Module) (imports : List Import) : MemState → MemState → Type 0 where
+  abort-call : (s : Site) (es : List Event) (k : AbortKind)
+      → Calls imports s abort-import [ abort-code-of k ]
+      → MemHost m imports (mem-core (calling s [ abort-code-of k ]) es) (mem-aborted k s.store es)
+  map-refuse-call : (s : Site) (es : List Event) (size budget : ℕ) (c : Code)
+      → Unsigned 5 s.bytes (length imports) s.tail
+      → Callee m (length imports) (record { parameters = [ i64 ]; results = [ i64 ] }) c
+      → size < 2 ^ 64
+      → CoreRun m budget (active (frame 1 c.code [] (size ∷ zeros c.locals) []) [] s.store)
+          (finished [ 0 ] s.store)
+      → MemHost m imports (mem-core (calling s [ size ]) es)
+          (mem-core (returned-to s [ 0 ] s.store.memory) (es ++ [ map_refused size ]))
+
 mod _ (p : Program) (main : Invocation) (m : Module)
+    (imports : List Import)
     (decode-result : Words → Option Value)
     (visible : State → Words → Type 0) (rel : MemState → State → Type 0) where
 
-  -- Target transition relation lifting every Core WASM instruction step alongside
-  -- runtime abort and page-mapping refusal transitions.
   pub data MemMove : MemState → MemState → Type 0 where
     core-step : {a b : Config} {es : List Event}
         → CoreStep m a b → MemMove (mem-core a es) (mem-core b es)
-    abort-call : {fr : Frame} {cs : List Frame} {st : Store} {es : List Event} (k : AbortKind)
-        → MemMove (mem-core (active fr cs st) es) (mem-aborted k st es)
-    map-refuse-call : {a b : Config} {es : List Event} (size : ℕ)
-        → MemMove (mem-core a es) (mem-core b (es ++ [ map_refused size ]))
+    host-step : {a b : MemState} → MemHost m imports a b → MemMove a b
 
   -- Concrete instruction lifting relation from Core WASM to MemState.
   pub mem-lift : (es : List Event) (a b : Config)
@@ -297,18 +318,14 @@ mod _ (p : Program) (main : Invocation) (m : Module)
   pub mk-mem-rules :
       ((a b : Config) (es : List Event) → CoreStep m a b → (before : MemMatch (mem-core a es))
           → (after : MemMatch (mem-core b es)) × Step p before.state after.state)
-      → ((fr : Frame) (cs : List Frame) (st : Store) (es : List Event) (k : AbortKind)
-          → (before : MemMatch (mem-core (active fr cs st) es))
-          → (after : MemMatch (mem-aborted k st es)) × Step p before.state after.state)
-      → ((a b : Config) (es : List Event) (size : ℕ)
-          → (before : MemMatch (mem-core a es))
-          → (after : MemMatch (mem-core b (es ++ [ map_refused size ]))) × Step p before.state after.state)
+      → ((a b : MemState) → MemHost m imports a b
+          → (before : MemMatch a) → (after : MemMatch b) × Step p before.state after.state)
       → ((t : MemState) (at : MemMatch t) (out : Outcome) → MemEnds decode-result t out
           → at.state ≡ halted out (mem-events t))
       → ((t : MemState) (at : MemMatch t) → MemLive t
           → (ts : List Thread) × (w : World) × (at.state ≡ running ts w))
       → MemRules
-  mk-mem-rules on-core on-abort on-refuse on-finish on-active = record {
+  mk-mem-rules on-core on-host on-finish on-active = record {
     advance = λ t u step before. elim-move step before;
     finish = on-finish;
     active = on-active;
@@ -317,5 +334,4 @@ mod _ (p : Program) (main : Invocation) (m : Module)
       elim-move : {t u : MemState} → MemMove t u → (before : MemMatch t)
           → (after : MemMatch u) × Step p before.state after.state
       elim-move (core-step {a} {b} {es} s) before = on-core a b es s before
-      elim-move (abort-call {fr} {cs} {st} {es} k) before = on-abort fr cs st es k before
-      elim-move (map-refuse-call {a} {b} {es} sz) before = on-refuse a b es sz before
+      elim-move (host-step {a} {b} witness) before = on-host a b witness before

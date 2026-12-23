@@ -17,12 +17,17 @@ from RattleWasm.Memory use Access, Store as Stored, outside
 from RattleWasm.Module use Module
 from RattleWasm.Numeric use Scalar, i32, i64
 from RattleWasm.Typing use Signature
+from RattleWasm.Machine use Callee, frame
+from RattleWasm.Module use Code
+from RattleWasm.Execution use zeros
+from RattleWasmOutput.Host use caller
+from RattleWasmOutput.Host use Site, Import, Calls, calling, returned-to, Fits
 from RattleWasmOutput.Must use store-of
 from RattleWasmOutput.Simulation use Match, Rules
 from native.Bool use eqb
 from native.List use get_elem?, length, take, drop
 from std.Bool use Bool, cond, true, false, ◌&&◌
-from std.List use List, [], ◌∷◌
+from std.List use List, [], ◌∷◌, ◌++◌
 from std.Option use Option, some
 from std.Path use ◌≡◌
 
@@ -154,25 +159,54 @@ FfiEnds _ _ _ = ⊥
 abbrev pub FfiLive : FfiState → Type 0
 FfiLive s = (fr : Frame) × (cs : List Frame) × (st : Store) × (s.cfg ≡ active fr cs st)
 
+abbrev pub foreign-import : FfiDecl → Import
+foreign-import decl = record { space = "ffi"; name = decl.name; sig = decl.sig }
+
+-- The contract selects a result or a tail callback and the precise bytes
+-- and events it may produce. It cannot replace a caller or the prior trace.
+pub data Reply : Type 0 where
+  answer : Words → Reply
+  callback : ℕ → Signature → Words → Reply
+
+abbrev pub Contract : Type 1
+Contract = FfiDecl → Words → Words → List Event → ℕ → Words → List Event → Reply → Type 0
+
+pub data FfiHost (m : Module) (ic : ℕ) (tbl : CallbackTable m ic)
+    (declared : List FfiDecl) (supplied : List Words) (imports : List Import) (permit : Contract)
+    : FfiState → FfiState → Type 0 where
+  foreign-call : (s : Site) (es : List Event) (d : FfiDecl) (index : ℕ) (args : Words)
+      (ptr : ℕ) (payload memory : Words) (events : List Event) (results : Words)
+      → length imports ≡ ic → BindingsValid declared supplied
+      → get_elem? declared index ≡ some d → Calls imports s (foreign-import d) args
+      → permit d args s.store.memory es ptr payload events (answer results)
+      → Stored s.store.memory ptr payload true memory → Fits d.sig.results results
+      → FfiHost m ic tbl declared supplied imports permit
+          (record { cfg = calling s args; host-trace = es })
+          (record { cfg = returned-to s results memory; host-trace = es ++ events })
+  callback-invoke : (s : Site) (es : List Event) (d : FfiDecl) (index : ℕ) (args : Words)
+      (ptr : ℕ) (payload memory : Words) (events : List Event)
+      (slot : ℕ) (sig : Signature) (values : Words) (fn : ℕ) (c : Code)
+      → length imports ≡ ic → BindingsValid declared supplied
+      → get_elem? declared index ≡ some d → Calls imports s (foreign-import d) args
+      → permit d args s.store.memory es ptr payload events (callback slot sig values)
+      → Stored s.store.memory ptr payload true memory
+      → 0 < slot → get_elem? tbl.slots (slot - 1) ≡ some fn → Callee m fn sig c
+      → Fits sig.parameters values → sig.results ≡ d.sig.results
+      → FfiHost m ic tbl declared supplied imports permit
+          (record { cfg = calling s args; host-trace = es })
+          (record { cfg = active (frame (length sig.results) c.code [] (values ++ zeros c.locals) [])
+              (caller s ∷ s.callers) (record s.store { memory = memory }); host-trace = es ++ events })
+
 mod _ (p : Program) (main : Invocation) (m : Module) (import-count : ℕ)
     (tbl : CallbackTable m import-count) (declared : List FfiDecl) (supplied : List Words)
-    (valid-bindings : BindingsValid declared supplied)
+    (imports : List Import) (permit : Contract)
     (decode-result : Words → Option Value)
     (visible : State → Words → Type 0) (rel : FfiState → State → Type 0) where
 
-  -- Target transitions for arbitrary declared FFI:
-  -- 1. Any Core WASM instruction step (lifted directly).
-  -- 2. A declared foreign function call with checked memory effect.
-  -- 3. A re-entrant indirect callback through a valid CallbackTable slot.
   pub data FfiMove : FfiState → FfiState → Type 0 where
     core-ffi : {a b : Config} {es : List Event}
         → CoreStep m a b → FfiMove (record { cfg = a; host-trace = es }) (record { cfg = b; host-trace = es })
-    foreign-call : {a b : Config} {es es' : List Event} (decl : FfiDecl)
-        → has-name decl.name (decl-names declared) ≡ true
-        → FfiMove (record { cfg = a; host-trace = es }) (record { cfg = b; host-trace = es' })
-    callback-invoke : {a b : Config} {es : List Event} (slot : ℕ) (sig : Signature)
-        → CallbackValid m import-count tbl slot sig
-        → FfiMove (record { cfg = a; host-trace = es }) (record { cfg = b; host-trace = es })
+    host-step : {a b : FfiState} → FfiHost m import-count tbl declared supplied imports permit a b → FfiMove a b
 
   -- Concrete Core WASM instruction lifting relation for arbitrary FFI modules.
   pub ffi-lift : (es : List Event) (a b : Config)
@@ -190,20 +224,14 @@ mod _ (p : Program) (main : Invocation) (m : Module) (import-count : ℕ)
       ((a b : Config) (es : List Event) → CoreStep m a b
           → (before : FfiMatch (record { cfg = a; host-trace = es }))
           → (after : FfiMatch (record { cfg = b; host-trace = es })) × Step p before.state after.state)
-      → ((a b : Config) (es es' : List Event) (decl : FfiDecl)
-          → has-name decl.name (decl-names declared) ≡ true
-          → (before : FfiMatch (record { cfg = a; host-trace = es }))
-          → (after : FfiMatch (record { cfg = b; host-trace = es' })) × Step p before.state after.state)
-      → ((a b : Config) (es : List Event) (slot : ℕ) (sig : Signature)
-          → CallbackValid m import-count tbl slot sig
-          → (before : FfiMatch (record { cfg = a; host-trace = es }))
-          → (after : FfiMatch (record { cfg = b; host-trace = es })) × Step p before.state after.state)
+      → ((a b : FfiState) → FfiHost m import-count tbl declared supplied imports permit a b
+          → (before : FfiMatch a) → (after : FfiMatch b) × Step p before.state after.state)
       → ((t : FfiState) (at : FfiMatch t) (out : Outcome) → FfiEnds decode-result t out
           → at.state ≡ halted out (ffi-events t))
       → ((t : FfiState) (at : FfiMatch t) → FfiLive t
           → (ts : List Thread) × (w : World) × (at.state ≡ running ts w))
       → FfiRules
-  mk-ffi-rules on-core on-foreign on-cb on-finish on-active = record {
+  mk-ffi-rules on-core on-host on-finish on-active = record {
     advance = λ _ _ step before. elim-move step before;
     finish = on-finish;
     active = on-active;
@@ -212,5 +240,4 @@ mod _ (p : Program) (main : Invocation) (m : Module) (import-count : ℕ)
       elim-move : {t u : FfiState} → FfiMove t u → (before : FfiMatch t)
           → (after : FfiMatch u) × Step p before.state after.state
       elim-move (core-ffi {a} {b} {es} s) before = on-core a b es s before
-      elim-move (foreign-call {a} {b} {es} {es'} decl ok) before = on-foreign a b es es' decl ok before
-      elim-move (callback-invoke {a} {b} {es} slot sig ok) before = on-cb a b es slot sig ok before
+      elim-move (host-step {a} {b} witness) before = on-host a b witness before
