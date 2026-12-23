@@ -81,7 +81,7 @@ abbrev mutual
   statement (return x) = 13 ∷ arg x
   statement _ = [ 256 ]
 
-abbrev payload : Function → Bytes
+abbrev pub payload : Function → Bytes
 payload f = [ f.generics.parameter_count, length f.generics.terms ] ++ vector ty f.parameters ++ ty f.result ++
     vector ty f.variables ++ [ 0 ] ++ raw (count f.body) (statements f.body)
 
