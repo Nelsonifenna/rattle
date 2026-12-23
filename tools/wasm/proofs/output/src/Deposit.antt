@@ -60,10 +60,10 @@ mir = record {
 abbrev pub word : ℕ → Value
 word n = Value.int u64 (pos n)
 
-abbrev inputs : ℕ → ℕ → ℕ → List Value
+abbrev pub inputs : ℕ → ℕ → ℕ → List Value
 inputs a b x = [ word a, word b, word x ]
 
-abbrev answer : ℕ → ℕ → ℕ → Value → Tree (Op ⊕ Call) Value
+abbrev pub answer : ℕ → ℕ → ℕ → Value → Tree (Op ⊕ Call) Value
 answer a b x l =
     (finish_with source (local_types mir) (get_elem? (inputs a b x)) 4 l
       >>= and_then (run_body source (local_types mir) rest))
@@ -150,7 +150,7 @@ wrapper = record {
     body = call 1 (function foreign-id []) [ copy 0 ] ⨾ return (copy 1) ⨾ skip;
 }
 
-abbrev forward : ℕ → Value → Tree (Op ⊕ Call) Value
+abbrev pub forward : ℕ → Value → Tree (Op ⊕ Call) Value
 forward a l =
     (finish_with source (local_types wrapper) (get_elem? [ word a ]) 1 l
       >>= and_then (run_body source (local_types wrapper) (return (copy 1) ⨾ skip)))
@@ -176,11 +176,11 @@ program limit = record {
 abbrev pub invoke : ℕ → ℕ → ℕ → Invocation
 invoke a b x = query (record { id = credit-id; generic_args = [] }) (inputs a b x) (scalar (int u64))
 
-abbrev request : ℕ → Invocation
+abbrev pub request : ℕ → Invocation
 request a = query (record { id = limit-id; generic_args = [] })
     [ word a ] (scalar (int u64))
 
-abbrev external : ℕ → Invocation
+abbrev pub external : ℕ → Invocation
 external a = query (record { id = foreign-id; generic_args = [] })
     [ word a ] (scalar (int u64))
 

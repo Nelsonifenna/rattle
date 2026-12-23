@@ -12,6 +12,8 @@ pub mod Address
 pub mod Layout
 pub mod Trace
 pub mod Simulation
+pub mod EntrySimulation
+pub mod CreditSimulation
 pub mod Packed
 pub mod Sections
 pub mod Source

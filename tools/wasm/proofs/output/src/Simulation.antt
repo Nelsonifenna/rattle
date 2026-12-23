@@ -17,9 +17,9 @@ from RattleWasm.Module use Module
 from RattleWasmOutput.Rules use Reaches, here, then
 from native.Bool use leb
 from std.Bool use true
-from std.List use List
+from std.List use List, []
 from std.Option use some
-from std.Path use ◌≡◌, subst
+from std.Path use ◌≡◌, subst, ap
 
 mod _ (p : Program) (main : Invocation) (T : Type 0) (move : T → T → Type 0)
     (events : T → List Event) (foreign : T → List ℕ) (visible : State → List ℕ → Type 0)
@@ -89,6 +89,16 @@ mod _ (p : Program) (main : Invocation) (T : Type 0) (move : T → T → Type 0)
       pub endless : ((n : ℕ) → live (target n)) → NeverHalts mirror
       endless stays n = rules.active _ (point n) (stays n)
 
+      -- A target whose matched MIR steps never skip an older write meets
+      -- the write-freshness half of fairness without further assumptions.
+      pub always-fresh : ((n : ℕ) → missed_writes (mirror.step n) ≡ [])
+          → (now : ℕ) → (since : ℕ) × ((n : ℕ) → since ≤ n →
+              all (λ (w : Message). leb (access_count (mirror.state now)) w.access)
+                (missed_writes (mirror.step n)) ≡ true)
+      always-fresh none-missed now =
+          (now, λ n _. ap (all (λ (w : Message). leb (access_count (mirror.state now)) w.access))
+            (none-missed n))
+
       -- The schedule has to give every continuously runnable thread a
       -- turn. A turn must move that thread in the matched MIR step.
       mod _ (hang : MayHang) (turn : (id time : ℕ) → Type 0)
@@ -125,7 +135,49 @@ mod _ (p : Program) (main : Invocation) (T : Type 0) (move : T → T → Type 0)
     execution halt = stop
     execution (next step rest) = more (lift _ _ step) (execution rest)
 
+    pub prefix-core : (rules : Rules) (a b : Config) (k : ℕ) (first : Match (worker a))
+        → Starts p main first.state → Execution m k a b
+        → MayHaveTrace p main (events (worker b))
+          × ((s : State) × Steps p first.state s × rel (worker b) s × visible s (foreign (worker b)))
+    prefix-core rules a b k first begins run = prefix rules _ first begins _ (execution run)
+
+    pub ending-core : (rules : Rules) (a b : Config) (k : ℕ) (first : Match (worker a))
+        → Starts p main first.state → Execution m k a b
+        → (out : Outcome) → ends (worker b) out → MayEnd p main out (events (worker b))
+    ending-core rules a b k first begins run = ending rules _ first begins _ (execution run)
+
     pub refines : (rules : Rules) (a b : Config) (first : Match (worker a))
         → Starts p main first.state → Reaches m a b
         → (out : Outcome) → ends (worker b) out → MayEnd p main out (events (worker b))
     refines rules a b first begins run = ending rules _ first begins _ (instructions run)
+
+    -- Lift an infinite Core instruction path to a consistent MIR run,
+    -- preserving observations, nontermination, and progress under fairness.
+    mod _ (rules : Rules) (cfg : ℕ → Config)
+        (step : (n : ℕ) → Instruction m (cfg n) (cfg (suc n)))
+        (initial : Match (worker (cfg 0))) where
+
+      abbrev pub core-mirror : Run p
+      core-mirror = mirror rules (λ n. worker (cfg n)) (λ n. lift _ _ (step n)) initial
+
+      pub core-observations : (n : ℕ)
+          → (trace_of (core-mirror.state n) ≡ events (worker (cfg n)))
+            × visible (core-mirror.state n) (foreign (worker (cfg n)))
+      core-observations = observations rules (λ n. worker (cfg n)) (λ n. lift _ _ (step n)) initial
+
+      pub core-endless : ((n : ℕ) → live (worker (cfg n))) → NeverHalts core-mirror
+      core-endless = endless rules (λ n. worker (cfg n)) (λ n. lift _ _ (step n)) initial
+
+      pub core-progress : (hang : MayHang) (turn : (id time : ℕ) → Type 0)
+          → ((id now : ℕ) → (later : ℕ) × now ≤ later × turn id later)
+          → ((id n : ℕ) → turn id n → is_runnable hang (core-mirror.state n) id ≡ true
+              → (thread : Thread) × (mover (core-mirror.step n) ≡ some (id, thread)))
+          → ((now : ℕ) → (since : ℕ) × ((n : ℕ) → since ≤ n →
+              all (λ (w : Message). leb (access_count (core-mirror.state now)) w.access)
+                (missed_writes (core-mirror.step n)) ≡ true))
+          → Starts p main initial.state
+          → Terminates p main (IsFair hang)
+          → ((n : ℕ) → live (worker (cfg n))) → ⊥
+      core-progress hang turn scheduled moves fresh =
+          progress rules (λ n. worker (cfg n)) (λ n. lift _ _ (step n)) initial
+            hang turn scheduled moves fresh
