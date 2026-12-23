@@ -58,7 +58,11 @@ impl<'p> Compiler<'p> {
         one.push(ValType::I32);
         self.runtime.region_take = self.helper("rt.region_take", Vec::new(), one.clone());
         self.runtime.region_give = self.helper("rt.region_give", one.clone(), one.clone());
-        self.runtime.spawn = self.helper("rt.spawn", wide(3), one);
+        let mut spawn = Vec::new(); // Modified for Rattle to receive a checked i32 entry index.
+        spawn.push(ValType::I32);
+        spawn.push(ValType::I64);
+        spawn.push(ValType::I64);
+        self.runtime.spawn = self.helper("rt.spawn", spawn, one);
         let mut thread: Vec<ValType> = Vec::new();
         thread.push(ValType::I32);
         thread.push(ValType::I64);
@@ -268,7 +272,6 @@ impl<'p> Compiler<'p> {
         c.end();
         c.end();
         c.local_get(0);
-        c.op(op::I32_WRAP_I64);
         c.local_get(1);
         c.local_get(region);
         c.local_get(bytes);

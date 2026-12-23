@@ -65,3 +65,37 @@ for (const [name, files, reason] of [
     assert.ok(!existsSync(output), name)
     console.log(name, 'rejected')
 }
+
+for (const name of ['spawn', 'spawn-wide']) {
+    const generated = spawnSync(generator, ['--crate-name', 'app', '--output', name + '.wasm', name + '.rtm'])
+    assert.equal(generated.status, 0, generated.stderr?.toString())
+    assert.match(generated.stderr.toString(), /^statements compiled to traps: 0$/m, name)
+    const bytes = readFileSync(name + '.wasm')
+    inspect(bytes, true)
+    const memory = new WebAssembly.Memory({ initial: 1, maximum: 4096, shared: true })
+    const calls = []
+    const { instance } = await WebAssembly.instantiate(bytes, {
+        env: { memory },
+        rattle: {
+            ...imports.rattle,
+            spawn(entry, argument) {
+                calls.push([entry, argument])
+                return 1
+            }
+        }
+    })
+    instance.exports.rattle_init()
+    if (name === 'spawn') {
+        assert.equal(instance.exports._start(), 0)
+        assert.deepEqual(calls, [[7, 19n]])
+    } else {
+        const before = Buffer.from(new Uint8Array(memory.buffer))
+        assert.throws(instance.exports._start, WebAssembly.RuntimeError)
+        assert.deepEqual(calls, [])
+        assert.ok(
+            before.equals(Buffer.from(memory.buffer)),
+            'Changed memory before rejecting the worker entry'
+        )
+    }
+    console.log(name, 'passed')
+}

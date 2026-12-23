@@ -298,7 +298,7 @@ git diff 132e10e21 HEAD -- tools/wasm/vendor
 
 The [build script](prepare.sh) adapts the upstream crate order and builds the generator with Rattle from the matching source and compiler
 
-Local changes check addresses before narrowing, bound page ranges and memory, and use an explicit unreachable instruction for a blocked single-thread wait so the trap import is reserved for unsupported lowering
+Local changes check addresses and worker entry indices before narrowing, bound page ranges and memory, and use an explicit unreachable instruction for a blocked single-thread wait so the trap import is reserved for unsupported lowering
 
 The build uses a relative source path for the generator. Moving the checkout keeps the generator binary identical with the same compiler and library inputs
 

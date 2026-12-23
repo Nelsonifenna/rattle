@@ -5,8 +5,8 @@ use file_header::Header;
 use limits::CompilationConfig;
 use mir::Operand::{Constant, Copy};
 use mir::{
-    BodyBuf, Entry, Function, Generics, IntTy, List, Mask, PackedFunction, Rvalue, Statement, Term,
-    Ty, VectorOp,
+    BodyBuf, Entry, Function, Generics, IntTy, Intrinsic, List, Mask, PackedFunction, Rvalue, Statement,
+    Term, Ty, VectorOp,
 };
 
 fn access(file: &str, store: bool, indirect: bool, address: u64, bits: u64) {
@@ -84,6 +84,21 @@ fn index(file: &str, op: &str, index: u64) {
     save(file, &body);
 }
 
+fn spawn(file: &str, entry: u64) {
+    let mut body = BodyBuf::new();
+    let args = [
+        Constant(Ty::RawPointer, entry),
+        Constant(Ty::RawPointer, 19),
+        Constant(Ty::Usize, 0),
+    ];
+    body.push(&Statement::Assign(
+        6,
+        Rvalue::Intrinsic(Intrinsic::Spawn, List::new(&args)),
+    ));
+    body.push(&Statement::Return(Constant(Ty::Int(IntTy::U8), 0)));
+    save(file, &body);
+}
+
 fn save(file: &str, body: &BodyBuf) {
     let byte = Ty::Int(IntTy::U8);
     let terms = [
@@ -98,6 +113,7 @@ fn save(file: &str, body: &BodyBuf) {
         byte,
         Ty::Term(1),
         Ty::Term(2),
+        Ty::Bool,
     ];
     let function = PackedFunction::new(&Function {
         generics: Generics {
@@ -147,6 +163,8 @@ fn write_unit(file: &str, payload: Vec<u8>, depth: u32) {
 }
 
 fn main() {
+    spawn("spawn.rtm", 7);
+    spawn("spawn-wide.rtm", 4294967303);
     for (name, store, indirect) in [
         ("gather", false, true),
         ("scatter", true, true),

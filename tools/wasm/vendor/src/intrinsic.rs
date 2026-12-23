@@ -267,7 +267,8 @@ impl<'p> Compiler<'p> {
                 if count != 3 {
                     return no("a spawn without three operands");
                 }
-                self.push_class(sources[0], Class::I64)?;
+                // Modified for Rattle to check the table index before reserving a worker stack.
+                self.push_pointer(sources[0])?;
                 self.push_class(sources[1], Class::I64)?;
                 self.push_class(sources[2], Class::I64)?;
                 self.call_slot(self.runtime.spawn);
