@@ -3,6 +3,7 @@ import { resolve } from 'node:path'
 import { Address, Cell } from '@ton/core'
 import { Ajv2020 } from 'ajv/dist/2020.js'
 import { inside } from './acton.ts'
+import { snapshotSchema } from './snapshot-types.ts'
 import { parseUnique } from './json.ts'
 import { sha } from './proof.ts'
 import { ToolError } from './types.ts'
@@ -68,7 +69,7 @@ const validSteps = new Ajv2020().compile<RawStep[]>({
 const valid = new Ajv2020().compile<Snapshot>(
     object(
         {
-            schema: { const: 1 },
+            schema: { const: snapshotSchema },
             profile: { const: 'ton-snapshot-v1' },
             emulator: object({ acton: { const: '1.2.1' }, clock, seed: decimal }),
             model: text,

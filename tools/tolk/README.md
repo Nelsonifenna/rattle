@@ -130,7 +130,7 @@ For a live check, put Node.js 24, [Acton 1.2.1](https://github.com/ton-blockchai
 
 ## Identify the installed driver
 
-Run these commands from an empty directory or from the project you want to check
+Run these commands from an empty directory or from the project you want to check, with `jq` on PATH
 
 ```bash
 command -v rattle-tolk
@@ -142,7 +142,11 @@ jq '{driverInfo, commands, compiler: .paths.compiler, revision, error}' doctor.j
 
 The package version and revision identify the driver, while `paths.compiler` and the top-level `revision` describe the compiler checked for the project
 
-An unpacked source tree without a recorded revision or Git history reports a null driver revision
+An installation reads its revision from `REVISION`
+
+In a source checkout the revision names the driver's own `HEAD` and excludes uncommitted edits
+
+An invalid `REVISION` or an unpacked tree without a recorded revision or Git history gives `null`
 
 Check `commands` for `snapshot run` before preparing a saved account
 

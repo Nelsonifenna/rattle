@@ -54,6 +54,7 @@ import {
 import { readTrace, junitCases } from './trace.ts'
 import { prepareCase } from './compare.ts'
 import { callOracle, messageFields } from './wire.ts'
+import { snapshotSchema } from './snapshot-types.ts'
 import { ToolError, type Manifest, type Schema } from './types.ts'
 
 const project = process.cwd(),
@@ -121,7 +122,12 @@ function driverRevision() {
     }
     const root = resolve(base, '../..')
     if (join(root, 'tools/tolk') !== base || !existsSync(join(root, '.git'))) return null
-    const head = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' })
+    // A Git hook can set GIT_DIR to the caller's repository
+    const head = spawnSync('git', ['rev-parse', '--verify', 'HEAD'], {
+        cwd: root,
+        env: { PATH: process.env.PATH },
+        encoding: 'utf8'
+    })
     const revision = head.stdout?.trim()
     return head.status === 0 && /^[0-9a-f]{40}$/.test(revision) ? revision : null
 }
@@ -131,7 +137,7 @@ function identifyDriver() {
     const schemas: Record<string, number> = {}
     for (const name of ['manifest', 'resolved', 'lock', 'obligations', 'bundle', 'report'])
         schemas[name] = json(join(base, 'schemas', name + '.schema.json')).properties.schema.const
-    if (snapshots) schemas.snapshot = 1
+    if (snapshots) schemas.snapshot = snapshotSchema
     report.commands = commands
     report.driverInfo = {
         path: realpathSync(process.argv[1]),
