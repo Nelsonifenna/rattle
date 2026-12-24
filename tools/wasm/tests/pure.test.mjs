@@ -175,6 +175,52 @@ test('Reject fresh proofs for changed source, duplicate ABI keys, MIR, exports, 
         assert.throws(() => verifyTerm(libraryTerm(input), libraryClaim(input)), /TypeMismatch.*certificate/)
     }
 
+    const proof = libraryTerm(original)
+    const startup = `from RattleDenotation.Program use no_foreign_code
+from RattleWasmOutput.MirStartup use Startup
+from native.List use length
+from std.Path use ◌≡◌
+${proof}
+
+abbrev started : Startup mir none
+started = startup mir none (tt, λ _. refl)
+
+pub blocks : length (started.loaded no_foreign_code).memory ≡ 1
+blocks = refl
+`
+    verifyTerm(startup)
+    const isolated = proof.replace('(λ p id x found. simp (found, pure-bind))', 'refl')
+    assert.notEqual(isolated, proof)
+    assert.throws(() => verifyTerm(isolated), /TypeMismatch.*certificate/)
+
+    // Change the limit and recompute the file checksums in AnTT. The file
+    // still decodes, but the certificate must use the installed type depth.
+    const deeper =
+        `from RattleWasmOutput.MirFile use File, decode-file, encode-file
+from RattleWasmOutput.MirTogether use depth
+from std.Option use Option, some
+from std.Path use ◌≡◌
+` +
+        proof
+            .replace('abbrev mir : Bytes', 'abbrev input : Bytes')
+            .replace('mir = ', 'input = ')
+            .replace(
+                'abbrev file : Bytes',
+                `abbrev change : Option File → Bytes
+change none = []
+change (some f) = encode-file (record f { unit = record f.unit { max-type-depth = 129 } })
+
+abbrev mir : Bytes
+mir = change (decode-file input)
+
+pub valid : depth mir ≡ some 129
+valid = refl
+
+abbrev file : Bytes`
+            )
+    verifyTerm(deeper.slice(0, deeper.indexOf('pub certificate :')))
+    assert.throws(() => verifyTerm(deeper), /TypeMismatch.*certificate/)
+
     // Both byte strings express the same function. The consumer must still
     // require the source from this invocation, down to its last byte.
     const extraSpace = { ...original, source: Buffer.concat([source, Buffer.from(' ')]) }

@@ -23,8 +23,13 @@ export function libraryTerm(input) {
     const bindings = ['src', 'abi', 'mir', 'file'].map(
         (name, i) => `abbrev ${name} : Bytes\n${name} = ${data[i]}`
     )
-    const rows = '((refl, refl), refl, refl, refl, refl, refl, '.repeat(count) + 'tt' + ')'.repeat(count)
-    return `from RattleWasmOutput.CounterMemory use Bytes
+    const plain = 'λ p id x found. simp (found, pure-bind)'
+    const row = '((refl, refl), refl, refl, refl, refl, refl, (' + plain + '), '
+    const rows = row.repeat(count) + 'tt' + ')'.repeat(count)
+    return `from RattleTrees.Proofs.Tree use pure-bind
+from RattleWasmOutput.CounterMemory use Bytes
+from RattleWasmOutput.MirStartup use startup
+from std.Option use none
 from RattleWasmOutput.PureLink use Library, check
 from std.List use List, [], ◌∷◌, ◌++◌
 from std.Path use refl
@@ -35,7 +40,8 @@ abbrev assumptions : List Bytes
 assumptions = ${terms}
 
 pub certificate : Library src abi mir file assumptions ${count}
-certificate = check src abi mir file assumptions ${count} refl refl refl refl refl
+certificate = check src abi mir file assumptions ${count} refl refl
+    (startup mir none (tt, λ _. refl)) refl refl refl refl
     ${rows}
 `
 }

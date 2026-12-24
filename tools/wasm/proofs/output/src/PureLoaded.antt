@@ -1,0 +1,53 @@
+-- A pure export keeps its guest execution when unrelated functions,
+-- declarations and statics are present on either side of the application.
+from Prim.Native.Nat use ℕ, ◌<◌, ◌^◌
+from RattleDenotation.Denotation use reserving, run_function
+from RattleDenotation.Operations use for_frame
+from RattleDenotation.Program use Program, enter
+from RattleLanguage.Target use x86_64
+from RattleWasmOutput.CounterImage use Program as Guest
+from RattleWasmOutput.CounterMachine use Store
+from RattleWasmOutput.CounterMemory use Bytes
+from RattleWasmOutput.Entry use source
+from RattleWasmOutput.ExactCast use Status
+from RattleWasmOutput.MirInitial use Loaded, native, same
+from RattleWasmOutput.MirLink use Environment, Image, link, program
+from RattleWasmOutput.MirSource use Resolves
+from RattleWasmOutput.MirTogether use retains, Standard, limit
+from RattleWasmOutput.PureCall use
+    Computes, Expr, Functions, Simulates, answer, guest, initial, invoke, program as local, syntax
+from RattleWasmOutput.PureSimulation use Evaluates, From, transfer
+from RattleWasmOutput.PureWord use word
+from RattleWasmOutput.StructuredSource use lower-func
+from std.Bool use true
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Option use some
+from std.Path use ap, ◌∙◌, ◌≡◌
+
+-- Check the actual prologue and the dependence on declaration tables
+-- for the expression read from the source. Keep the name and input free.
+abbrev pub Plain : Expr → Type 0
+Plain e = (p : Program) (id x : ℕ) → p.functions id ≡ some (lower-func (syntax e)) →
+    enter (native p) (invoke id e x) ≡
+      reserving true for_frame (run_function source (lower-func (syntax e)) [ word x ])
+
+abbrev pub InFiles : Bytes → ℕ → Expr → Type 0
+InFiles file id e = (env : Environment) (before after : List Bytes) (i : Image) →
+    link (before ++ (file ∷ after)) ≡ some i →
+    env.target ≡ x86_64 →
+    (l : Loaded (program env i)) →
+    (g : Guest) (st : Store) (view : Store → Bytes) (x : ℕ) → x < 2 ^ 32 →
+    From Status (guest e g view) (view st) l.memory (program env i)
+      (invoke id e x) (answer e x) (initial e st x)
+
+pub extend : (file : Bytes) (id : ℕ) (e : Expr) (rows : Functions) →
+    Resolves [ file ] id (lower-func (syntax e)) → Standard file → Plain e →
+    Computes e → Simulates rows id e → InFiles file id e
+extend file id e rows resolved standard plain computes proof env before after i ok arch l g st view x small =
+    let depth = limit file standard before after i ok in
+    let p = program env i in
+    let found = retains file id (lower-func (syntax e)) resolved env before after i ok in
+    let body : Evaluates (native p) (invoke id e x) (answer e x) =
+          plain p id x found ∙ ap (reserving true for_frame) (computes x small) in
+    transfer Status (guest e g view) (view st) (local rows) (invoke id e x) (answer e x)
+      (initial e st x) (proof g st view x small) p l (rw (same p arch depth) at body)
