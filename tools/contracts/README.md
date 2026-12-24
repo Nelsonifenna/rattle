@@ -303,7 +303,7 @@ Run `packaging/smoke.sh` after a debug build to test missing files, rollback and
 
 `python3 acceptance/audit.py` checks the inventory and lists open gates. Add `--require-complete` to return 5 while any gate remains open. Run the host checks separately
 
-**Release decision** Keep WC/1 in draft. The offline tools do not include an AVM stand, a NEAR sandbox or the proof toolchain. [A06](acceptance/matrix.json) still needs an observed reserve transfer after a same-DApp split
+**Release decision** Keep WC/1 in draft. The offline package excludes the AVM runtime, NEAR sandbox and proof toolchain. [A06](acceptance/matrix.json) still needs an observed reserve transfer after a same-DApp split
 
 ## Run the AVM examples
 
@@ -364,6 +364,8 @@ The memory test records a successful guest output that the stand discards with s
 The routing test deploys the same receiver in two DApps. It checks every callback against its cause, separates fees from transferred value and verifies the unpaid rent threshold. The ninth delivery reaches a frozen account. Review `routing-evidence/settlement.json` for the nine outcomes
 
 Use `rattle-contract audit resources --evidence fee.json` for one ordinary internal delivery. [The schema](schemas/wc.json) names the inputs. Each endpoint carries the same view and epoch, its 34-byte thread and its DApp and account IDs concatenated as lowercase hex. Amounts and meter readings use decimal strings. The audit checks the supplied route, cap, charge and recipient. It cannot authenticate the view or prove a transfer
+
+[Replay the A06 router offline](adapters/acki/stand/README.md) with `acceptance/avm-open.sh /tmp/a06`. This independent host changes the partition between send and delivery. Its journal records the local result. Only the target runtime can confirm the production behavior
 
 The split test saves `split.json` and exits 5 on SDK 0.7.7. Check `missing` for the evidence still needed. The `splitQuote` field has no committed balance changes
 
