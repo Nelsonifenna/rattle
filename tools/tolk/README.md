@@ -44,6 +44,85 @@ rattle-tolk replay "$(jq -r .bundle run.json)" --case USDT \
 | `4` | The report identifies the first difference and gives the expected and observed values |
 | `5` | A tool failed, evidence is inconsistent or replay lacks a required file |
 
+### Select a model by code hash
+
+For two versions of the same contract, replace the top-level `model`, `decoder` and optional `rule` with `versions`
+
+Use one entry for each root hash of the code cell
+
+```json
+{
+  "versions": [
+    {
+      "codeHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "layout": "owner,64,32",
+      "model": "counter/main.rt",
+      "decoder": "counter/decode.mjs",
+      "rules": [
+        {
+          "source": "counter/spec.md#increment",
+          "interval": { "from": 1750000000 },
+          "configuration": { "network": "local" },
+          "evidence": "documented"
+        }
+      ]
+    }
+  ]
+}
+```
+
+Replace the example hash with `account.code.hash`
+
+A rule can restrict the effective clock with inclusive `from` and `through` seconds, the network and the SHA-256 of the Acton configuration in `configSha256`
+
+For an assumption inferred from examples use `"evidence": "observed"` and give the reason in `reason`
+
+Inspect `versionSelection` for the layout, applicable rules, assumptions and exclusions
+
+The source names identify the rules in scope, with no automatic proof claim
+
+In the [two Counter cases](tests/snapshot.test.ts), the same requests take a 16-bit and a 32-bit counter to 14
+
+Each case uses its own decoder and the executable recorded under its code hash in `bindings`
+
+`crossVersion.pairs` excludes this pair from the compatible count because its layouts and starting data differ
+
+An unknown or ambiguous hash leaves the affected cases unchecked and the full comparison incomplete with exit `5`
+
+Replay a selected case with the command in `replays`
+
+Keep the original capture for every case and the decoder and cached executable of the selected version
+
+### Compare cell representations
+
+A decoder can return `cells` from `predict` alongside the usual decoded fields
+
+```js
+const cells = {
+    post: {
+        boc: predictedData.toBoc().toString('base64'),
+        fields: [{ path: '/counter/n', expected: { bitOffset: 331, bitWidth: 32 } }]
+    },
+    bodies: [{ boc: reply.toBoc().toString('base64') }]
+}
+```
+
+Use one entry per outgoing body, with `null` for an unchecked body
+
+Each field uses a zero-based bit offset within the cell at `refPath`, an array of reference indices from the root
+
+Give a separate `actual` location if a variable-length field moved
+
+[Cell comparisons](src/cell-diff.ts) keep the unsigned field values and their locations separate from the first structural difference
+
+For example, `00101` and `101` both give 5 and differ at bit zero
+
+Set `compareCanonicalBytes: true` next to `boc` to compare the predicted file bytes with the canonical serialization of the observed cell
+
+The transaction embeds that cell and supplies no independent BoC file for it
+
+With no cell prediction the driver checks only decoded fields
+
 ### Require snapshot fields
 
 The model and the decoder can both leave out the same field

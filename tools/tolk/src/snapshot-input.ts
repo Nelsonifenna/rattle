@@ -6,6 +6,7 @@ import { inside } from './acton.ts'
 import { snapshotSchema } from './snapshot-types.ts'
 import { parseUnique } from './json.ts'
 import { propertySchema } from './properties.ts'
+import { snapshotVersionsSchema } from './snapshot-versions.ts'
 import { sha } from './proof.ts'
 import { ToolError } from './types.ts'
 import type { Snapshot, Boc, SnapshotCase, RawStep } from './snapshot-types.ts'
@@ -82,11 +83,12 @@ const valid = new Ajv2020().compile<Snapshot>(
             }),
             properties: propertySchema,
             decoder: text,
+            versions: snapshotVersionsSchema,
             requiredFields: { type: 'array', minItems: 1, maxItems: 256, items: field },
             assumptions: { type: 'array', items: text },
             cases: { type: 'array', minItems: 1, maxItems: 64, items: item }
         },
-        ['rule', 'ruleCheck', 'properties', 'requiredFields']
+        ['rule', 'ruleCheck', 'properties', 'model', 'decoder', 'versions', 'requiredFields']
     )
 )
 
@@ -111,6 +113,12 @@ export function manifest(data: string) {
         throw new ToolError(2, 'SNAPSHOT_JSON', String(e))
     }
     if (!valid(v)) throw new ToolError(2, 'SNAPSHOT_PROFILE', JSON.stringify(valid.errors))
+    if (v.versions ? v.model || v.decoder || v.rule : !v.model || !v.decoder)
+        throw new ToolError(2, 'SNAPSHOT_PROFILE', 'Use model and decoder together or select versions')
+    for (const version of v.versions ?? [])
+        for (const { interval, source } of version.rules)
+            if ((interval.from ?? 0) > (interval.through ?? 4294967295))
+                throw new ToolError(2, 'RULE_INTERVAL', source)
     const paths = new Set<string>()
     for (const { path, when, sources } of v.requiredFields ?? []) {
         const send = /^\/sends\/(0|[1-9][0-9]*)\/[^/]+$/.test(path)

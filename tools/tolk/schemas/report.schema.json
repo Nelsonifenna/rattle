@@ -393,7 +393,10 @@
     "step": {},
     "path": {},
     "expected": {},
-    "actual": {}
+    "actual": {},
+    "bindings": {"type": "object"},
+    "versionSelection": {"type":"object"},
+    "crossVersion": {"type":"object"}
   },
   "additionalProperties": false,
   "if": {"properties": {"profile": {"const": "ton-snapshot-v1"}}},
@@ -538,6 +541,9 @@
   },
   "else": {
     "properties": {
+      "bindings": false,
+      "versionSelection": false,
+      "crossVersion": false,
       "coverage": {
         "type": "object",
         "additionalProperties": {
