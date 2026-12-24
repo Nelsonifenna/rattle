@@ -12,7 +12,7 @@
       "id": "C01",
       "requirement": "Fresh template: unfilled model blocks check, completed template builds, proves and matches",
       "gate_status": "partial",
-      "scope": "Both templates block without proof. Both guest pairs build twice and match the six steps on local hosts. The proof covers arithmetic and history under assumptions. Strict execution and the link to the full transition remain open",
+      "scope": "Both templates block without proof. Both guest pairs build twice and match the six steps on local hosts. The checked transition preserves balances by induction. Fresh execution from the driver remains open",
       "evidence": [
         "tools/contracts/tests/offline.rs#c01_c06_templates_require_proofs_and_positive_witnesses",
         "tools/contracts/adapters/near/tests/sandbox.rs#async fn interleaved",

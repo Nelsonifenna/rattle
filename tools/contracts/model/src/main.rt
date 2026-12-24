@@ -2,30 +2,6 @@
 #![total(derives)]
 #![targets("x86_64-linux")]
 
-#[derive(Copy, Clone, PartialEq)]
-pub enum TicketState { Pending, Completed, Refused }
-#[derive(Copy, Clone, PartialEq)]
-pub enum Ticket {
-    Empty,
-    Active { id: u64, beneficiary: u64, amount: u64, state: TicketState },
-}
-#[derive(Copy, Clone, PartialEq)]
-pub struct Ledger { free: u64, done: u64, a: Ticket, b: Ticket }
-#[derive(Copy, Clone, PartialEq)]
-pub enum Slot { A, B }
-#[derive(Copy, Clone, PartialEq)]
-pub enum Command {
-    Reserve { slot: Slot, id: u64, beneficiary: u64, amount: u64 },
-    ResolveSuccess { slot: Slot, id: u64, sender: u64 },
-    ResolveRefusal { slot: Slot, id: u64, sender: u64 },
-}
-#[derive(Copy, Clone, PartialEq)]
-pub enum Refusal { InsufficientFunds, ZeroAmount, ReusedIdentifier, UnknownTicket, WrongSender, AlreadyTerminal, Overflow }
-#[derive(Copy, Clone, PartialEq)]
-pub enum Effect { NoEffect, Request { slot: Slot, id: u64, beneficiary: u64, amount: u64 } }
-#[derive(Copy, Clone, PartialEq)]
-pub struct Outcome { ledger: Ledger, effect: Effect }
-
 #[total]
 pub fn reserve(owner: bool, fresh: bool, free: u64, amount: u64) -> (u8, u64, u8)
     ensures { result ≡ specs.reserve owner fresh free amount }
@@ -49,101 +25,63 @@ pub fn finish(authorized: bool, pending: bool, success: bool, f: u64, d: u64, n:
     else { (4, f, d) }
 }
 
-#[total]
-fn resolve(ledger: Ledger, slot: Slot, id: u64, sender: u64, success: bool) -> Result<Outcome, Refusal> {
-    let ticket = match slot { Slot::A => ledger.a, Slot::B => ledger.b };
-    match ticket {
-        Ticket::Empty => Err(Refusal::UnknownTicket),
-        Ticket::Active { id: old, beneficiary, amount, state } => {
-            if old != id { return Err(Refusal::UnknownTicket); }
-            let (code, free, done) = finish(beneficiary == sender,
-                state == TicketState::Pending, success, ledger.free, ledger.done, amount);
-            if code == 1 { return Err(Refusal::WrongSender); }
-            if code == 3 { return Err(Refusal::AlreadyTerminal); }
-            if code != 0 { return Err(Refusal::Overflow); }
-            let state = if success { TicketState::Completed } else { TicketState::Refused };
-            let terminal = Ticket::Active { id, beneficiary, amount, state };
-            let next = match slot {
-                Slot::A => Ledger { free, done, a: terminal, b: ledger.b },
-                Slot::B => Ledger { free, done, a: ledger.a, b: terminal },
-            };
-            Ok(Outcome { ledger: next, effect: Effect::NoEffect })
-        },
-    }
-}
 
 #[total]
-pub fn transition(ledger: Ledger, command: Command) -> Result<Outcome, Refusal> {
-    match command {
-        Command::Reserve { slot, id, beneficiary, amount } => {
-            let valid = match slot {
-                Slot::A => id == 1 && beneficiary == 10,
-                Slot::B => id == 2 && beneficiary == 20,
-            };
-            let existing = match slot { Slot::A => ledger.a, Slot::B => ledger.b };
-            let fresh = match existing { Ticket::Empty => true, Ticket::Active { .. } => false };
-            let (decision, free, sends) = reserve(valid, fresh, ledger.free, amount);
-            if decision == 1 { return Err(Refusal::WrongSender); }
-            if decision == 2 { return Err(Refusal::ReusedIdentifier); }
-            if decision == 3 { return Err(Refusal::ZeroAmount); }
-            if sends != 1 { return Err(Refusal::InsufficientFunds); }
-            let ticket = Ticket::Active { id, beneficiary, amount, state: TicketState::Pending };
-            let next = match slot {
-                Slot::A => Ledger { free, done: ledger.done, a: ticket, b: ledger.b },
-                Slot::B => Ledger { free, done: ledger.done, a: ledger.a, b: ticket },
-            };
-            Ok(Outcome { ledger: next, effect: Effect::Request { slot, id, beneficiary, amount } })
-        },
-        Command::ResolveSuccess { slot, id, sender } => resolve(ledger, slot, id, sender, true),
-        Command::ResolveRefusal { slot, id, sender } => resolve(ledger, slot, id, sender, false),
+pub fn admit(sender: u64, expected: u64, peer: u64, bound: u64, id: u64, ticket: u64, version: u64) -> bool
+    ensures { result ≡ specs.admit sender expected peer bound id ticket version }
+{
+    sender == expected && peer == bound && id == ticket && version == 1
+}
+
+// One slot and its counterparty. The other beneficiary cannot receive this credit.
+#[total]
+pub fn transition(sending: bool, authorized: bool, success: bool, phase: u8,
+    f: u64, own: u64, other: u64, n: u64) -> (u8, u64, u64, u64, u8, u8)
+    ensures { result ≡ specs.transition sending authorized success phase f own other n }
+{
+    if sending {
+        let (code, free, requests) = reserve(authorized, phase == 0, f, n);
+        (code, free, own, other, if code == 0 { 1 } else { phase }, requests)
+    } else {
+        let (code, free, completed) = finish(authorized, phase == 1, success, f, own, n);
+        let next = if code == 0 { if success { 2 } else { 3 } } else { phase };
+        (code, free, completed, other, next, 0)
     }
 }
 
 use std::io::{self, Write};
 
-// Only prevalidated command IDs for the bounded WC/1 example enter this bridge
-fn apply(ledger: Ledger, code: u8) -> (Ledger, u8, u8) {
-    let command = match code {
-        1 => Command::Reserve { slot: Slot::A, id: 1, beneficiary: 10, amount: 4 },
-        2 => Command::Reserve { slot: Slot::B, id: 2, beneficiary: 20, amount: 3 },
-        3 => Command::ResolveSuccess { slot: Slot::B, id: 2, sender: 20 },
-        4 => return (ledger, 2, 0), // A failed to commit
-        5 | 6 => Command::ResolveRefusal { slot: Slot::A, id: 1, sender: 10 },
-        7 => Command::ResolveSuccess { slot: Slot::B, id: 2, sender: 10 },
-        _ => return (ledger, 1, 0),
-    };
-    match transition(ledger, command) {
-        Ok(outcome) => {
-            let effect = match outcome.effect {
-                Effect::Request { slot: Slot::A, .. } => 1,
-                Effect::Request { slot: Slot::B, .. } => 2,
-                Effect::NoEffect => 0,
-            };
-            (outcome.ledger, 0, effect)
-        },
-        Err(Refusal::AlreadyTerminal) => (ledger, 3, 0),
-        Err(_) => (ledger, 1, 0),
-    }
-}
-
-fn phase(ticket: Ticket) -> u8 {
-    match ticket {
-        Ticket::Empty => 0,
-        Ticket::Active { state: TicketState::Pending, .. } => 1,
-        Ticket::Active { state: TicketState::Completed, .. } => 2,
-        Ticket::Active { state: TicketState::Refused, .. } => 3,
-    }
-}
-
+// The checked machine has two fixed tickets. These codecs map the locked command
+// vocabulary to authenticated inputs without reading host outcomes.
 fn main() -> io::Result<std::process::ExitCode> {
-    let mut ledger = Ledger { free: 10, done: 0, a: Ticket::Empty, b: Ticket::Empty };
+    let mut free = 10u64;
+    let mut p = 0u64;
+    let mut q = 0u64;
+    let mut a = 0u8;
+    let mut b = 0u8;
     for arg in std::env::args().skip(1) {
         let code: u8 = arg.parse().unwrap();
-        let (next, status, effect) = apply(ledger, code);
-        ledger = next;
-        let a = phase(ledger.a);
-        let b = phase(ledger.b);
-        let line = format!("{} {} {} {} {} {} {}\n", code, status, ledger.free, ledger.done, a, b, effect);
+        let second = matches!(code, 2 | 3 | 7);
+        let sending = matches!(code, 1 | 2 | 8 | 9 | 10);
+        let success = matches!(code, 3 | 7);
+        let (id, bound, amount, phase, own, other) =
+            if second { (2, 20, 3, b, q, p) } else { (1, 10, 4, a, p, q) };
+        let expected = if sending { 1 } else { bound };
+        let sender = match code { 7 => 10, 8 => 2, _ => expected };
+        let peer = if code == 9 { 20 } else { bound };
+        let ticket = if code == 10 { 2 } else { id };
+        let version = if code == 4 { 0 } else { 1 };
+        let valid = admit(sender, expected, peer, bound, id, ticket, version) && code >= 1 && code <= 10;
+        let (decision, remaining, completed, unchanged, next, count) =
+            transition(sending, valid, success, phase, free, own, other, amount);
+        free = remaining;
+        if second { b = next; q = completed; p = unchanged; }
+        else { a = next; p = completed; q = unchanged; }
+        let status = if code == 4 && decision == 1 { 2 }
+            else if !sending && decision == 3 && phase >= 2 { 3 }
+            else if decision == 0 { 0 } else { 1 };
+        let effect = if count == 0 { 0 } else { id };
+        let line = format!("{} {} {} {} {} {} {} {}\n", code, status, free, p, q, a, b, effect);
         io::stdout().write_all(line.as_bytes())?;
     }
     Ok(std::process::ExitCode::SUCCESS)

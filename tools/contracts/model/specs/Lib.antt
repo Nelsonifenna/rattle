@@ -1,6 +1,6 @@
 from Prim.Native.Nat use ℕ, ◌<◌
 from std.Bool use Bool, cond, true, false
-from std.Path use refl
+from std.Path use refl, subst⁻¹
 from native.Bool use leb, eqb, leb-eq-true_iff, leb-eq-false_iff, eqb-eq-true_iff
 from RattleGenerated.Prelude use ◌+◌, ◌-◌, ◌≤◌, ◌≡◌
 
@@ -105,3 +105,145 @@ settlement f d n bound = go (leb (d + n) 18446744073709551615) (leb (f + n) 1844
     go true true _ _ = (refl, refl)
     go false _ h _ = grind (bound, h)
     go true false _ h = grind (bound, h)
+
+-- The adapter supplies the authenticated sender and maps addresses to fixed roles.
+abbrev pub admit : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → Bool
+admit sender expected peer bound id ticket version =
+    cond (eqb sender expected)
+        (cond (eqb peer bound)
+            (cond (eqb id ticket) (eqb version 1) false)
+            false)
+        false
+
+-- Status, free credits, bound and other balances, durable phase, request count
+abbrev pub transition : Bool → Bool → Bool → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ × ℕ × ℕ × ℕ × ℕ × ℕ
+transition sending authorized success phase f own other n =
+    cond sending
+      (let r = reserve authorized (eqb phase 0) f n
+       in (r.0, r.1, own, other, cond (eqb r.0 0) 1 phase, r.2))
+      (let r = finish authorized (eqb phase 1) success f own n
+       in (r.0, r.1, r.2, other, cond (eqb r.0 0) (cond success 2 3) phase, 0))
+
+pub first_send : transition true (admit 1 1 10 10 1 1 1) false 0 10 0 0 4 ≡ (0, 6, 0, 0, 1, 1)
+first_send = refl
+
+pub step_send : (f own other n : ℕ) → 0 < n → n ≤ f
+    → transition true true false 0 f own other n ≡ (0, f - n, own, other, 1, 1)
+step_send f own other n positive fits = go (reserve true true f n) (progress f n positive fits)
+  where
+    go : (r : ℕ × ℕ × ℕ) → r ≡ (0, f - n, 1)
+        → ◌≡◌ {A = ℕ × ℕ × ℕ × ℕ × ℕ × ℕ}
+            (r.0, r.1, own, other, cond (eqb r.0 0) 1 0, r.2) (0, f - n, own, other, 1, 1)
+    go r eq = grind (eq)
+
+pub step_success : (f own other n : ℕ) → f + own + n ≤ 18446744073709551615
+    → transition false true true 1 f own other n ≡ (0, f, own + n, other, 2, 0)
+step_success f own other n bound = go (finish true true true f own n) (settlement f own n bound).0
+  where
+    go : (r : ℕ × ℕ × ℕ) → r ≡ (0, f, own + n)
+        → ◌≡◌ {A = ℕ × ℕ × ℕ × ℕ × ℕ × ℕ}
+            (r.0, r.1, r.2, other, cond (eqb r.0 0) 2 1, 0) (0, f, own + n, other, 2, 0)
+    go r eq = grind (eq)
+
+pub step_refusal : (f own other n : ℕ) → f + own + n ≤ 18446744073709551615
+    → transition false true false 1 f own other n ≡ (0, f + n, own, other, 3, 0)
+step_refusal f own other n bound = go (finish true true false f own n) (settlement f own n bound).1
+  where
+    go : (r : ℕ × ℕ × ℕ) → r ≡ (0, f + n, own)
+        → ◌≡◌ {A = ℕ × ℕ × ℕ × ℕ × ℕ × ℕ}
+            (r.0, r.1, r.2, other, cond (eqb r.0 0) 3 1, 0) (0, f + n, own, other, 3, 0)
+    go r eq = grind (eq)
+
+pub step_unauthorized : (sending success : Bool) (phase f own other n : ℕ)
+    → transition sending false success phase f own other n ≡ (1, f, own, other, phase, 0)
+step_unauthorized true success phase f own other n = refl
+step_unauthorized false success phase f own other n = refl
+
+pub rejected_sender : (f own other n : ℕ)
+    → transition true (admit 2 1 10 10 1 1 1) false 0 f own other n ≡ (1, f, own, other, 0, 0)
+rejected_sender f own other n = refl
+
+pub stale_refusal : (f own other n : ℕ)
+    → transition false (admit 10 10 10 10 1 1 0) false 1 f own other n ≡ (1, f, own, other, 1, 0)
+stale_refusal f own other n = refl
+
+pub step_terminal : (s : Bool) (f own other n : ℕ)
+    → (transition false true s 2 f own other n ≡ (3, f, own, other, 2, 0))
+        × (transition false true s 3 f own other n ≡ (3, f, own, other, 3, 0))
+        × (transition true true s 2 f own other n ≡ (2, f, own, other, 2, 0))
+        × (transition true true s 3 f own other n ≡ (2, f, own, other, 3, 0))
+step_terminal s f own other n = (refl, refl, refl, refl)
+
+pub step_invalid : (f own other : ℕ)
+    → (transition true true false 0 f own other 0 ≡ (3, f, own, other, 0, 0))
+        × (transition true true false 1 f own other 1 ≡ (2, f, own, other, 1, 0))
+        × (transition false true true 0 f own other 1 ≡ (3, f, own, other, 0, 0))
+step_invalid f own other = (refl, refl, refl)
+
+pub step_limit : (f own other n : ℕ) → f < n
+    → transition true true false 0 f own other n ≡ (4, f, own, other, 0, 0)
+step_limit f own other n over = go (eqb n 0) (leb n f) refl refl
+  where
+    go : (zero fits : Bool) → eqb n 0 ≡ zero → leb n f ≡ fits
+        → let r = cond {A = ℕ × ℕ × ℕ} zero (3, f, 0) (cond fits (0, f - n, 1) (4, f, 0))
+          in ◌≡◌ {A = ℕ × ℕ × ℕ × ℕ × ℕ × ℕ}
+            (r.0, r.1, own, other, cond (eqb r.0 0) 1 0, r.2) (4, f, own, other, 0, 0)
+    go true _ h _ = grind (over, h)
+    go false true _ h = grind (over, h)
+    go false false _ _ = refl
+
+-- Extend a conserved history with the actual balances returned by the machine.
+-- The two settlement orientations correspond to the bound slot P or Q.
+pub send_history : {issued f p a b : ℕ} (n : ℕ) → History issued f p a b → 0 < n → n ≤ f
+    → let r = transition true true false 0 f a b n
+      in History issued r.1 (p + n) r.2 r.3
+send_history {issued = issued} {f = f} {p = p} {a = a} {b = b} n h positive fits =
+    subst⁻¹ (λ (r : ℕ × ℕ × ℕ × ℕ × ℕ × ℕ). History issued r.1 (p + n) r.2 r.3) (step_send f a b n positive fits) (send n h positive fits)
+
+pub pay_p : {issued f p a b : ℕ} (n : ℕ) → History issued f p a b → n ≤ p → f + a + n ≤ 18446744073709551615
+    → let r = transition false true true 1 f a b n
+      in History issued r.1 (p - n) r.2 r.3
+pay_p {issued = issued} {f = f} {p = p} {a = a} {b = b} n h fits bound =
+    subst⁻¹ (λ (r : ℕ × ℕ × ℕ × ℕ × ℕ × ℕ). History issued r.1 (p - n) r.2 r.3) (step_success f a b n bound) (accepted n h fits)
+
+pub pay_q : {issued f p a b : ℕ} (n : ℕ) → History issued f p a b → n ≤ p → f + b + n ≤ 18446744073709551615
+    → let r = transition false true true 1 f b a n
+      in History issued r.1 (p - n) r.3 r.2
+pay_q {issued = issued} {f = f} {p = p} {a = a} {b = b} n h fits bound =
+    subst⁻¹ (λ (r : ℕ × ℕ × ℕ × ℕ × ℕ × ℕ). History issued r.1 (p - n) r.3 r.2) (step_success f b a n bound) (elsewhere n h fits)
+
+pub reimburse : {issued f p a b : ℕ} (n : ℕ) → History issued f p a b → n ≤ p → f + a + n ≤ 18446744073709551615
+    → let r = transition false true false 1 f a b n
+      in History issued r.1 (p - n) r.2 r.3
+reimburse {issued = issued} {f = f} {p = p} {a = a} {b = b} n h fits bound =
+    subst⁻¹ (λ (r : ℕ × ℕ × ℕ × ℕ × ℕ × ℕ). History issued r.1 (p - n) r.2 r.3) (step_refusal f a b n bound) (compensated n h fits)
+
+pub machine_trace : History 10 7 0 0 3
+machine_trace = idle (reimburse 4 (idle (pay_q 3 (send_history 3 (send_history 4 initial omega omega) omega omega) omega omega)) omega omega)
+
+pub final_total : 7 + 0 + 0 + 3 ≡ 10
+final_total = sequence machine_trace
+
+pub start : History 10 10 0 0 0
+start = initial
+
+pub wrong_sender : (sender expected peer bound id ticket version : ℕ) → eqb sender expected ≡ false
+    → admit sender expected peer bound id ticket version ≡ false
+wrong_sender sender expected peer bound id ticket version unequal = rw unequal
+
+pub wrong_peer : (sender expected peer bound id ticket version : ℕ) → eqb peer bound ≡ false
+    → admit sender expected peer bound id ticket version ≡ false
+wrong_peer sender expected peer bound id ticket version unequal = go (eqb sender expected)
+  where
+    go : (owner : Bool)
+        → cond owner (cond (eqb peer bound) (cond (eqb id ticket) (eqb version 1) false) false) false ≡ false
+    go false = refl
+    go true = rw unequal
+
+pub wrong_ticket : (f own other n : ℕ)
+    → transition true (admit 1 1 10 10 1 2 1) false 0 f own other n ≡ (1, f, own, other, 0, 0)
+wrong_ticket f own other n = refl
+
+pub rejected_peer : (f own other n : ℕ)
+    → transition false (admit 10 20 20 20 2 2 1) true 1 f own other n ≡ (1, f, own, other, 1, 0)
+rejected_peer f own other n = refl

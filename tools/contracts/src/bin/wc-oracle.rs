@@ -62,7 +62,8 @@ fn predict(input: Request) -> Option<Value> {
     let n = amount(&c.amount)?;
     let free = amount(&next.free)?;
     let mut effects = vec![];
-    let valid = c.peer == bound && c.sender == "owner" && c.version == "1";
+    let sender = if c.kind == "reserve" { "owner" } else { bound };
+    let valid = c.peer == bound && c.sender == sender && c.version == "1";
     let terminal = next.consumed.contains(&c.ticket);
     let pending = next.pending.get(&c.ticket);
     let decision = match c.kind.as_str() {

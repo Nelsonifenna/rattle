@@ -28,7 +28,7 @@
       "ticket": "B",
       "amount": "3",
       "peer": "Q",
-      "sender": "owner",
+      "sender": "Q",
       "version": "1"
     },
     {
@@ -36,7 +36,7 @@
       "ticket": "A",
       "amount": "4",
       "peer": "P",
-      "sender": "owner",
+      "sender": "P",
       "version": "1"
     },
     {
@@ -44,7 +44,7 @@
       "ticket": "A",
       "amount": "4",
       "peer": "P",
-      "sender": "owner",
+      "sender": "P",
       "version": "1"
     },
     {
@@ -52,7 +52,7 @@
       "ticket": "A",
       "amount": "4",
       "peer": "P",
-      "sender": "owner",
+      "sender": "P",
       "version": "1"
     }
   ]

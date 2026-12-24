@@ -88,7 +88,7 @@ def main(argv=None, model=MODEL):
                 try:
                     result = subprocess.run([model, *codes], capture_output=True, check=True, timeout=5)
                     lines = result.stdout.decode("ascii").splitlines()
-                    if len(lines) != len(order) or any(len(row.split()) != 7 for row in lines):
+                    if len(lines) != len(order) or any(len(row.split()) != 8 for row in lines):
                         raise ValueError("incomplete step record")
                     parsed = [list(map(int, row.split())) for row in lines]
                 except (OSError, ValueError, subprocess.SubprocessError) as error:
@@ -101,7 +101,7 @@ def main(argv=None, model=MODEL):
                     a = 1 if "A" in state["pending"] else 3 if "A" in state["seen"] else 0
                     b = 1 if "B" in state["pending"] else 2 if "B" in state["seen"] else 0
                     status = {"4": 2, "6": 3}.get(code, 0)
-                    expected = [int(code), status, state["free"], sum(state["done"].values()), a, b, int(code) if effects else 0]
+                    expected = [int(code), status, state["free"], state["done"].get("P", 0), state["done"].get("Q", 0), a, b, int(code) if effects else 0]
                     require(line == expected, f"Rattle diverged at {codes} step {code}: {line}")
             expected = fixture["expected_terminal"]
             require(terminal["free"] == expected["free"] and terminal["pending"] == expected["pending"] and terminal["done"] == expected["done"], f"wrong terminal ledger for {[c['id'] for c in order]}")

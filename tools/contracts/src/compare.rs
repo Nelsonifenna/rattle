@@ -3,6 +3,7 @@ use crate::project::{io, *};
 use crate::{Problem, Result, digest, evidence, incomplete, input, invalid, wire};
 use serde_json::{Value, json};
 use std::io::Write;
+mod coverage;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -255,7 +256,10 @@ fn evaluate(files: &mut Files, strict: bool, claim: &str) -> Result<Value> {
         {
             return Err(incomplete("Changed inputs for reviewed model"));
         }
-        Some(crate::proof::reference(c, steps.len())?)
+        let program = crate::proof::verified_program(c)?;
+        let (rows, exercises) = coverage::exercise(&program, &scenario, profile)?;
+        files.insert("proof/exercises.json".into(), json_bytes(&exercises));
+        Some(rows)
     } else {
         None
     };
@@ -383,6 +387,10 @@ fn evaluate(files: &mut Files, strict: bool, claim: &str) -> Result<Value> {
         "completedSteps":completed,"requiredSteps":steps.len(),"observedSchedules":1,"requiredSchedules":15,
         "assumptions":scope["assumptions"],"trust":["wc-oracle (Rust reference)","WC JSON bridge","synthetic inputs"],
         "uncovered":["native execution","Rattle refinement","host settlement"],"obligations":proof});
+    if checked.is_some() {
+        report["modelSchedules"] = json!({"completed":15,"required":15,"seed":"0"});
+        report["negativeControls"] = take(files, "proof/exercises.json")?["controls"].clone();
+    }
     if recorded {
         report["origin"] = raw["origin"].clone();
         report["trust"] = json!([

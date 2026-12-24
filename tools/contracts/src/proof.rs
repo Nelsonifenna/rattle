@@ -43,21 +43,96 @@ fn path(key: &str) -> Result<PathBuf> {
 }
 pub fn registry() -> Value {
     let names: [&[&str]; 6] = [
-        &["initial", "example"],
-        &["preservation", "sequence"],
-        &["ownership", "accepted", "elsewhere"],
-        &["unauthorized", "uncommitted"],
-        &["progress", "witness"],
-        &["settlement", "terminal", "compensated", "consumed"],
+        &["start", "first_send"],
+        &[
+            "sequence",
+            "send_history",
+            "pay_p",
+            "pay_q",
+            "reimburse",
+            "machine_trace",
+            "final_total",
+        ],
+        &[
+            "step_send",
+            "step_success",
+            "step_refusal",
+            "pay_p",
+            "pay_q",
+        ],
+        &[
+            "wrong_sender",
+            "wrong_peer",
+            "wrong_ticket",
+            "rejected_sender",
+            "rejected_peer",
+            "step_unauthorized",
+            "stale_refusal",
+        ],
+        &[
+            "progress",
+            "witness",
+            "first_send",
+            "step_send",
+            "step_invalid",
+            "step_limit",
+        ],
+        &[
+            "settlement",
+            "step_terminal",
+            "step_success",
+            "step_refusal",
+            "step_invalid",
+        ],
     ];
     let properties:Vec<_>=PROPERTIES.iter().zip(names).map(|(name,lemmas)|json!({
         "propertyId":name,"actor":"vault","version":"1","origin":"WC/1 §4.2","review":"reviewed",
-        "methods":["reserve","resolve"],"predicate":name,"definitions":["reserve","finish","transition"],
+        "methods":["reserve","resolve"],"predicate":name,"definitions":["admit","reserve","finish","transition"],
         "source":MODEL,"theoremSource":THEOREMS,"theorems":lemmas,"proof":null,
         "assumptions":["authenticated-commands","initial-supply-10","two-fixed-peers","application-credits-only"],
         "cases":["interleaved"],"controls":controls()
     })).collect();
     json!({"schema":"wc/obligations/1","properties":properties})
+}
+// The local checker builds the exact graph above, including the public AnTT
+// declarations. Check the length-prefixed names in that verdict too. Looking
+// for strings in an arbitrary supplied artifact would not check a theorem.
+fn dependencies(theorem: &[u8]) -> Result<Value> {
+    let spec = std::str::from_utf8(SPECS).expect("internal spec");
+    let mut result = json!({});
+    let symbols = theorem;
+    let mut names = std::collections::BTreeSet::new();
+    for (at, window) in symbols.windows(6).enumerate() {
+        if window != b"specs." {
+            continue;
+        }
+        if at == 0 {
+            continue;
+        }
+        let n = usize::from(symbols[at - 1]);
+        if n > 6
+            && let Some(s) = symbols.get(at + 6..at + n)
+            && let Ok(label) = std::str::from_utf8(s)
+        {
+            names.insert(label);
+        }
+    }
+    for prop in registry()["properties"].as_array().unwrap() {
+        let mut refs = vec![];
+        for (k, prefix) in [("theorems", "pub "), ("definitions", "abbrev pub ")] {
+            for name in prop[k].as_array().unwrap() {
+                let key = name.as_str().unwrap();
+                let declaration = format!("{prefix}{key} :");
+                let line = spec.lines().position(|l| l.starts_with(&declaration));
+                if !names.contains(key) || line.is_none() {
+                    return Err(Problem(3, "UNCHECKED_DEPENDENCY", key.into()));
+                }
+                refs.push(json!({"name":key,"source":THEOREMS,"line":line.unwrap()+1}));
+            }
+        }
+        result[prop["propertyId"].as_str().unwrap()] = json!(refs);
+    }
+    Ok(result)
 }
 pub fn graph() -> Value {
     let mut inputs = json!({});
@@ -176,9 +251,9 @@ fn run_checker() -> Result<Value> {
         ));
     }
     Ok(
-        json!({"graph":graph(),"executableSha256":digest(&executable),"theoremSha256":digest(&theorem),
-        "reviewedDomain":"WC/1 reservation arithmetic, two fixed beneficiaries and bounded histories",
-        "trusted":["prebuilt Rattle and matching sources","Bazel toolchain and cache","slot-to-beneficiary mapping","history construction","command and result codecs"]}),
+        json!({"graph":graph(),"executableSha256":digest(&executable),"theoremSha256":digest(&theorem),"dependencies":dependencies(&theorem)?,
+        "reviewedDomain":"WC/1 reservation transition, two fixed beneficiaries and bounded histories",
+        "trusted":["prebuilt Rattle and matching sources","Bazel toolchain and cache","slot-to-beneficiary mapping","authenticated inputs","command and result codecs"]}),
     )
 }
 
@@ -233,8 +308,8 @@ pub fn prove(args: Project) -> Result<Value> {
 
 /// Run the pinned local Linux oracle. The argument list is the authenticated input prefix.
 /// Neither the path nor the executable ever comes from the evidence directory.
-pub fn reference(checker: &Value, steps: usize) -> Result<Vec<Value>> {
-    if checker["graph"] != graph() || !(1..=6).contains(&steps) {
+pub fn verified_program(checker: &Value) -> Result<PathBuf> {
+    if checker["graph"] != graph() {
         return Err(incomplete("Unknown proof graph or step domain"));
     }
     let bin = path("WC_MODEL_HOME")?.join("bazel-bin");
@@ -247,10 +322,11 @@ pub fn reference(checker: &Value, steps: usize) -> Result<Vec<Value>> {
         )
     };
     let bytes = input::read(&program, input::BYTE_LIMIT).map_err(|_| absent())?;
-    if digest(&bytes) != checker["executableSha256"]
-        || digest(
-            &input::read(&bin.join("program.theorem"), input::BYTE_LIMIT).map_err(|_| absent())?,
-        ) != checker["theoremSha256"]
+    let theorem =
+        input::read(&bin.join("program.theorem"), input::BYTE_LIMIT).map_err(|_| absent())?;
+    if dependencies(&theorem)? != checker["dependencies"]
+        || digest(&bytes) != checker["executableSha256"]
+        || digest(&theorem) != checker["theoremSha256"]
         || input::read(&bin.join("program.verdict"), input::BYTE_LIMIT).map_err(|_| absent())?
             != bytes
     {
@@ -260,14 +336,21 @@ pub fn reference(checker: &Value, steps: usize) -> Result<Vec<Value>> {
             "Rattle verdict or theorem differs".into(),
         ));
     }
+    Ok(program)
+}
+pub fn reference(program: &Path, commands: &[u8]) -> Result<Vec<Value>> {
+    let steps = commands.len();
+    if !(1..=6).contains(&steps) || commands.iter().any(|c| !(1..=10).contains(c)) {
+        return Err(incomplete("Unknown command or schedule length"));
+    }
     let dir = tempfile::tempdir().map_err(io)?;
     let out = Command::new(program)
-        .args((1..=steps).map(|i| i.to_string()))
+        .args(commands.iter().map(u8::to_string))
         .current_dir(dir.path())
         .env_clear()
         .stdin(Stdio::null())
         .output()
-        .map_err(|_| absent())?;
+        .map_err(|_| Problem(5, "REPLAY_TOOL_MISSING", "Missing Rattle oracle".into()))?;
     if !out.status.success() || out.stdout.len() > 1024 {
         return Err(incomplete("Rattle worker failure"));
     }
@@ -278,10 +361,14 @@ pub fn reference(checker: &Value, steps: usize) -> Result<Vec<Value>> {
         .enumerate()
     {
         let fields: Vec<_> = line.split_whitespace().collect();
-        let [code, status, free, done, a, b, effect] = fields.as_slice() else {
+        let [code, status, free, p, q, a, b, effect] = fields.as_slice() else {
             return Err(incomplete("Model record width"));
         };
-        if code.parse::<usize>().ok() != Some(i + 1) {
+        if code
+            .parse::<u8>()
+            .ok()
+            .is_none_or(|n| Some(&n) != commands.get(i))
+        {
             return Err(incomplete("Model step order"));
         }
         let mut pending = json!({});
@@ -299,14 +386,12 @@ pub fn reference(checker: &Value, steps: usize) -> Result<Vec<Value>> {
                 _ => return Err(incomplete("Unknown model phase")),
             }
         }
-        let total: u64 = completed
-            .as_object()
-            .unwrap()
-            .values()
-            .map(|n| n.as_str().unwrap().parse::<u64>().unwrap())
-            .sum();
-        if done.parse::<u64>().ok() != Some(total) {
-            return Err(incomplete("Model credit projection differs"));
+        for (actor, balance) in [("P", *p), ("Q", *q)] {
+            if completed[actor].as_str().unwrap_or("0") != balance {
+                return Err(incomplete(format!(
+                    "Model credit for {actor} differs from its ticket"
+                )));
+            }
         }
         let decision = match *status {
             "0" => "accepted",

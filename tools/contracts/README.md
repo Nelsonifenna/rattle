@@ -99,9 +99,9 @@ cd ..
 python3 acceptance/schedules.py --rattle
 ```
 
-The columns are command, decision, free credit, completed credit, A, B and send. Decision 2 leaves the handler uncommitted. Decision 3 leaves a terminal ticket unchanged
+The columns are command, decision, free credit, P balance, Q balance, A phase, B phase and send. Decision 2 leaves the handler uncommitted. Decision 3 leaves a terminal ticket unchanged
 
-[AnTT](model/specs/Lib.antt) checks the debit and settlement rules, a conservation theorem by induction and a positive witness. The [Rattle contracts](model/src/main.rt) link the two arithmetic functions to those rules. The two-slot command decoder, beneficiary mapping, history construction and SDK wrappers remain trusted
+[AnTT](model/specs/Lib.antt) proves that a valid send creates one request, success credits the bound slot and a refusal restores the reserve once. The history proof uses the balances returned by the [Rattle transition](model/src/main.rt). It preserves the sum by induction. The command codec, slot mapping, host authentication and SDK wrappers remain trusted
 
 ## Prove the reference model
 
@@ -114,7 +114,7 @@ rattle-contract lock --project example --update
 rattle-contract prove --project example
 ```
 
-The checker builds only the trusted model. It compares all project proof inputs as data. A checked model and synthetic observations still leave native coverage open
+The checker builds only the trusted model. It compares project proof inputs as data and records the theorem dependencies for each property. A checked run repeats all 15 causal orders with two independent models and exercises six negative controls. The host trace covers its own order
 
 ## Build and run the hosts
 
