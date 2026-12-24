@@ -37,6 +37,28 @@ def economics(block):
     require(wire.hex() == block["economicsHex"], "Economics section differs")
 
 
+def messages(block, actors):
+    require(re.fullmatch("[0-9a-f]{68}", block["providerThread"]), "Invalid provider thread")
+    for row in block["internalMessages"]:
+        digest(row["messageId"])
+        require(row["location"] in {"consumed", "same-block", "produced"}, "Unknown queue")
+        src, dst = row["source"], row["destination"]
+        require(src in actors or dst in actors, "Unrelated internal message")
+        for address in (src, dst):
+            require(re.fullmatch("[0-9a-f]{64}:[0-9a-f]{64}", address), "Invalid account")
+        require(row["sameDapp"] is (src[:64] == dst[:64]), "Wrong DApp relation")
+        amount(row["reserveShells"])
+        last = -1
+        for coin in row["value"]:
+            require(last < coin["currencyId"] < 2**32, "Unordered currencies")
+            last = coin["currencyId"]
+            amount(coin["amount"])
+        if row["callback"] is not None:
+            digest(row["callback"]["cause"])
+            require(re.fullmatch("[0-9a-f]{64}:[0-9a-f]{64}", row["callback"]["account"]),
+                    "Invalid callback account")
+
+
 def check(report, source):
     require(report["historicalEligible"] is False and report["settlement"] == "unknown"
             and report["finality"] == report["anchor"] == report["attestation"] == "unverified",
@@ -57,6 +79,14 @@ def check(report, source):
         block = by_id[event["block"]]
         require(event["leaf9"] == block["leaf9"] and event["routingView"] == block["routingViewId"],
                 "Block commitment or routing view differs")
+    if report["source"]["source"] == "SDK Shellnet fixtures":
+        wallet, = (e for e in events if e["event"] == "wallet.callback")
+        request, reply = by_id[wallet["block"]]["internalMessages"]
+        require(request["location"] == reply["location"] == "same-block"
+                and reply["messageId"] == wallet["eventTxHash"]
+                and reply["callback"]["cause"] == request["messageId"]
+                and reply["method"] == request["handler"]
+                and reply["callback"]["status"] == 0, "SDK wallet callback differs")
     images = {}
     for block in blocks:
         for name in ("blockId", "leaf9", "routingViewId"):
@@ -65,6 +95,7 @@ def check(report, source):
             for root in ("accountStateRoot", "codeRegistryRoot", "internalEventRingRoot"):
                 digest(block[name][root])
         economics(block)
+        messages(block, {":".join(e["source"]) for e in events if e["block"] == block["blockId"]})
         for update in block["accountUpdates"]:
             body = update["body"]
             if body is None:

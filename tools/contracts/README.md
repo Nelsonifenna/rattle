@@ -247,17 +247,31 @@ Run `python3 acceptance/bind.py near-fixtures` after the sandbox stops. It check
 
 ## Check indexed AVM events
 
-Add `--events --event-blocks` to an AVM capture. The reader filters by both IDs, follows the cursor and saves each distinct block once. The limit is 64 requests and 40 MiB. An account reader 404 with `account_not_found` leaves a replayable snapshot and exits 5
+Choose a Block Manager v2 origin that serves `/v2/account` and `/graphql`. Only `capture` contacts it. Run from `tools/contracts` with a locked AVM project and a fresh output directory
 
 ```sh
-index=$(jq -er .indexSha256 capture.json)
-rattle-contract audit avm-events --evidence snapshot --index-sha256 "$index"
-acceptance/avm-history.sh history snapshot "$index"
+run=$(mktemp -d)
+rattle-contract capture --project review --network "$NETWORK" \
+  --endpoint "$BLOCK_MANAGER" --genesis "$DISCRIMINATOR" --account "$DAPP:$ACCOUNT_ID" \
+  --events --event-blocks --event-from "$FROM" --event-to "$TO" \
+  --out "$run/snapshot" > "$run/capture.json"
+index=$(jq -er .indexSha256 "$run/capture.json")
+rattle-contract audit avm-events --evidence "$run/snapshot" --index-sha256 "$index"
+acceptance/avm-history.sh "$run/history" "$run/snapshot" "$index"
+jq '.blockAssertions[].internalMessages[]' "$run/history/history.json"
 ```
+
+The project selects the reader. `bind` checks the saved lock digest before comparing code. For a standalone read replace `--project review` with `--target acki-avm-v2`. You supply the network and discriminator
+
+Both times are inclusive Unix seconds. Omit both to follow all indexed pages. The window filters events only. Account state is still latest. The reader filters by both IDs and saves each distinct block once. The limit is 64 requests and 40 MiB. An account reader 404 with `account_not_found` leaves a replayable snapshot and exits 5
 
 The audit reconstructs the read offline. Initial selection belongs to the deploy event. Later selection requires upgrade evidence. An empty index cannot rule out delivery
 
-The history check needs the pinned SDK and cached host dependencies. It compares all event fields and message hashes against the AVM block part, then reports any missing links with exit 5. A deploy can start in an earlier block. Read `source.json` for coverage and `history.json` for the individual links
+For offline block checks set `SDK_SOURCE` to SDK 0.7.7 and cache the Rust 1.98.0 host dependencies. Captures start with an empty system minter list. For a network with minters set `AVM_SYSTEM_MINTERS` to its sorted SDK file. Each line holds `DAPP:ACCOUNT SELECTED_CODE CURRENCY_ID` with lowercase hex IDs and a decimal currency ID. The report saves the list and its digest
+
+The checker compares event fields and message hashes against the AVM block part. Missing links exit 5. A deploy can start in an earlier block. Read `source.json` for coverage and `history.json` for the individual links
+
+`internalMessages` lists messages to or from the event sources in each block. Check the method, currencies, fuel reserve and callback cause. A produced message can still await delivery. The provider reports the thread
 
 The Merkle root binds leaf 9 of 16 to the supplied block ID. The config hash comes from the block part. The provider supplies the order. The anchor, attestation and finality stay open
 

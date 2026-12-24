@@ -261,11 +261,14 @@
       "scope": "Two latest reads, event-only input and consumed status cannot prove a common cut. Recheck both IDs, cursors and block links. The SDK verifies two of five indexed rows against leaf 9 and decodes three other stand blocks. Anchor and finality remain unchecked. Group records by block. Verify full images and available range bases by address and hash. Account images alone leave the active routing rules unknown",
       "evidence": [
         "tools/contracts/tests/offline.rs#a10_provider_observations_cannot_establish_a_finalized_cut",
+        "tools/contracts/tests/offline.rs#capture_checks_the_project_and_event_window_before_reading",
+        "tools/contracts/src/acquire/events.rs#window_needs_ordered_unix_seconds",
         "tools/contracts/src/acquire.rs#avm_readback_is_latest_only_and_uses_both_ids",
         "tools/contracts/src/acquire/events.rs#replay_follows_both_ids_across_pages_and_rejects_bad_joins",
         "tools/contracts/acceptance/avm-history.sh#real_blocks",
         "tools/contracts/adapters/acki/history.rs#wc_event_membership",
         "tools/contracts/adapters/acki/history.rs#rebuild_image_ranges",
+        "tools/contracts/adapters/acki/history.rs#related_messages",
         "tools/contracts/acceptance/blocks.py#economicsHex",
         "tools/contracts/acceptance/blocks.py#Events differ from the staged capture"
       ]

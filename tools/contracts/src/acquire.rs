@@ -17,8 +17,12 @@ mod events;
 
 #[derive(clap::Args)]
 pub struct Capture {
+    /// Select a reader without a project
+    #[arg(long, required_unless_present = "project", conflicts_with = "project")]
+    target: Option<Target>,
+    /// Use the target and input lock of this project
     #[arg(long)]
-    target: Target,
+    project: Option<PathBuf>,
     #[arg(long)]
     network: String,
     #[arg(long)]
@@ -32,12 +36,18 @@ pub struct Capture {
     genesis: Option<String>,
     #[arg(long, default_value = "")]
     prefix_base64: String,
-    /// Read all indexed AVM event pages for this address
+    /// Read indexed AVM events for this address, optionally within a time window
     #[arg(long)]
     events: bool,
     /// Preserve GraphQL block data and all 16 leaves for each indexed block
     #[arg(long, requires = "events")]
     event_blocks: bool,
+    /// First included AVM event time in Unix seconds
+    #[arg(long, requires_all = ["events", "event_to"])]
+    event_from: Option<u32>,
+    /// Last included AVM event time in Unix seconds
+    #[arg(long, requires_all = ["events", "event_from"])]
+    event_to: Option<u32>,
     #[arg(long)]
     out: PathBuf,
 }
@@ -301,6 +311,7 @@ impl Reader<'_> {
         {
             return Err(invalid("Expected an AVM network discriminator"));
         }
+        let window = events::window(meta)?;
         let url = format!(
             "{}/v2/account?account_id={account}&dapp_id={dapp}",
             self.endpoint.trim_end_matches('/')
@@ -320,7 +331,7 @@ impl Reader<'_> {
             "codeHash":readback["codeHash"],"algorithm":"BLAKE3","route":readback["route"],"shard":null,"state":"account-readback"})
         };
         if meta["events"] == true {
-            snapshot["events"] = self.events(dapp, account, meta["eventBlocks"] == true)?;
+            snapshot["events"] = self.events(dapp, account, meta["eventBlocks"] == true, window)?;
         }
         Ok(snapshot)
     }
@@ -500,10 +511,16 @@ fn collect(meta: &Value, saved: Option<&Files>) -> Result<(Value, Files)> {
         .any(|key| meta.get(key).is_some_and(|v| !v.is_boolean()))
         || meta["eventBlocks"] == true && meta["events"] != true
         || meta["events"] == true && meta["target"] != "acki-avm-v2"
+        || meta.get("eventWindow").is_some() && meta["events"] != true
     {
         return Err(invalid("Event reads require an AVM account and --events"));
     }
     let base = text(meta, "endpoint")?;
+    if let Some(lock) = meta.get("projectLockSha256")
+        && !lock.as_str().is_some_and(events::hash)
+    {
+        return Err(invalid("Invalid project lock digest"));
+    }
     endpoint(base)?;
     let network = text(meta, "network")?;
     if network.len() > 128
@@ -534,6 +551,9 @@ fn collect(meta: &Value, saved: Option<&Files>) -> Result<(Value, Files)> {
     for key in ["target", "network", "endpoint", "observedAt"] {
         result[key] = meta[key].clone()
     }
+    if let Some(lock) = meta.get("projectLockSha256") {
+        result["projectLockSha256"] = lock.clone();
+    }
     result["receiver"] = meta["account"].clone();
     result["trust"] = json!({"source":"provider","inclusion":"unchecked","finality":"unchecked","queries":r.calls,
         "facts":{"account":"provider","state":"provider","codeHash":"provider","block":"provider","protocol":"provider"},
@@ -549,19 +569,33 @@ fn collect(meta: &Value, saved: Option<&Files>) -> Result<(Value, Files)> {
     Ok((result, r.files))
 }
 pub fn capture(a: Capture) -> Result<Value> {
+    let (reader, lock) = match (&a.project, a.target) {
+        (Some(root), None) => {
+            let lock = verify(root)?;
+            (target(&load(root)?)?, Some(digest(&json_bytes(&lock))))
+        }
+        (None, Some(reader)) => (reader, None),
+        _ => return Err(invalid("Choose --project or --target")),
+    };
     let clock = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(|_| incomplete("Clock unavailable"))?;
     let block = a.block.unwrap_or_else(|| {
-        if a.target == Target::Near {
+        if reader == Target::Near {
             "final".into()
         } else {
             "latest".into()
         }
     });
     let mut meta = json!({"schema":"wc/snapshot-request/1","endpoint":a.endpoint,"network":a.network,
-        "account":a.account,"target":id(a.target),"block":block,"genesis":a.genesis,
+        "account":a.account,"target":id(reader),"block":block,"genesis":a.genesis,
         "prefix":a.prefix_base64,"observedAt":clock.as_secs().to_string()});
+    if let Some(lock) = lock {
+        meta["projectLockSha256"] = json!(lock);
+    }
+    if let (Some(from), Some(to)) = (a.event_from, a.event_to) {
+        meta["eventWindow"] = json!({"from":from,"to":to});
+    }
     if a.events {
         meta["events"] = json!(true);
         meta["eventBlocks"] = json!(a.event_blocks);
@@ -605,7 +639,13 @@ pub fn events_report(path: &std::path::Path, index: &str) -> Result<Value> {
 fn binding(args: &Bind) -> Result<(Value, Files)> {
     let (result, raw) = restore(&args.snapshot, &args.index_sha256)?;
     let project = load(&args.project)?;
-    verify(&args.project)?;
+    let lock = verify(&args.project)?;
+    if result
+        .get("projectLockSha256")
+        .is_some_and(|id| id != &digest(&json_bytes(&lock)))
+    {
+        return Err(invalid("Snapshot belongs to a different project lock"));
+    }
     if project["target"] != result["target"] {
         return Err(invalid("Project and provider targets differ"));
     }
@@ -701,6 +741,16 @@ mod tests {
         assert_eq!(snapshot["anchor"], "latest-only");
         assert_eq!(snapshot["historicalEligible"], false);
         assert_eq!(collect(&request, Some(&files)).unwrap().1, files);
+        let mut scoped = request.clone();
+        scoped["projectLockSha256"] = json!("01".repeat(32));
+        let (pinned, archive) = collect(&scoped, Some(&saved)).unwrap();
+        assert_eq!(pinned["projectLockSha256"], scoped["projectLockSha256"]);
+        assert_eq!(collect(&scoped, Some(&archive)).unwrap().1, archive);
+        scoped["projectLockSha256"] = json!("not a digest");
+        assert!(collect(&scoped, Some(&saved)).is_err());
+        scoped = request.clone();
+        scoped["eventWindow"] = json!({"from":1,"to":1});
+        assert!(collect(&scoped, Some(&saved)).is_err());
         let mut missing = saved.clone();
         missing.insert("rpc/000.status".into(), b"404".to_vec());
         assert!(collect(&request, Some(&missing)).is_err());

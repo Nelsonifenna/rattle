@@ -9,8 +9,35 @@ const PAGE: &str = "query($dapp: String, $account: String, $after: String) {
   } }
 }";
 
-fn hash(s: &str) -> bool {
+pub(super) fn hash(s: &str) -> bool {
     hex_bytes(s, 32)
+}
+
+pub(super) fn window(meta: &Value) -> Result<Option<(u32, u32)>> {
+    let Some(value) = meta.get("eventWindow") else {
+        return Ok(None);
+    };
+    let seconds = |key: &str| {
+        value[key]
+            .as_u64()
+            .and_then(|n| u32::try_from(n).ok())
+            .ok_or_else(|| crate::invalid("Expected Unix seconds for both event bounds"))
+    };
+    let (from, to) = (seconds("from")?, seconds("to")?);
+    if from > to || value.as_object().is_none_or(|o| o.len() != 2) {
+        return Err(crate::invalid("Invalid AVM event window"));
+    }
+    Ok(Some((from, to)))
+}
+
+fn query(window: Option<(u32, u32)>) -> String {
+    match window {
+        None => PAGE.to_owned(),
+        Some((from, to)) => PAGE.replace(
+            "first: 50",
+            &format!("time_from: {from}, time_to: {to}, first: 50"),
+        ),
+    }
 }
 
 fn hex_bytes(s: &str, n: usize) -> bool {
@@ -77,8 +104,15 @@ fn row(node: &Value, dapp: &str, account: &str) -> Result<Value> {
 }
 
 impl Reader<'_> {
-    pub(super) fn events(&mut self, dapp: &str, account: &str, blocks: bool) -> Result<Value> {
+    pub(super) fn events(
+        &mut self,
+        dapp: &str,
+        account: &str,
+        blocks: bool,
+        window: Option<(u32, u32)>,
+    ) -> Result<Value> {
         let url = format!("{}/graphql", self.endpoint.trim_end_matches('/'));
+        let query = query(window);
         let mut after: Option<String> = None;
         let mut records = Vec::new();
         let mut seen = BTreeSet::new();
@@ -86,7 +120,7 @@ impl Reader<'_> {
         let mut pages = 0;
         loop {
             let request =
-                json!({"query":PAGE,"variables":{"dapp":dapp,"account":account,"after":after}});
+                json!({"query":query,"variables":{"dapp":dapp,"account":account,"after":after}});
             let response = self.exchange(&url, request)?;
             if response.get("errors").is_some() {
                 return Err(incomplete("GraphQL event query failed"));
@@ -104,6 +138,13 @@ impl Reader<'_> {
             for edge in edges {
                 let node = &edge["node"];
                 let record = row(node, dapp, account)?;
+                if let Some((from, to)) = window
+                    && !node["time"]
+                        .as_u64()
+                        .is_some_and(|t| (u64::from(from)..=u64::from(to)).contains(&t))
+                {
+                    return Err(incomplete("AVM event outside the requested time window"));
+                }
                 let order = text(node, "chain_order")?;
                 let block = text(node, "block_id")?.to_owned();
                 if after.as_deref().is_some_and(|s| s >= order)
@@ -154,11 +195,13 @@ impl Reader<'_> {
                 captured.push(json!({"id":id,"response":format!("rpc/{seq:03}.response.json")}));
             }
         }
-        Ok(
-            json!({"source":"provider","pages":pages,"records":records,"blocks":captured,
+        let mut history = json!({"source":"provider","pages":pages,"records":records,"blocks":captured,
             "inclusion":"unchecked","finality":"unchecked","completeHistory":false,"currentSelection":"unknown",
-            "settlement":"unknown","accountStateBinding":"unknown"}),
-        )
+            "settlement":"unknown","accountStateBinding":"unknown"});
+        if let Some((from, to)) = window {
+            history["window"] = json!({"from":from,"to":to});
+        }
+        Ok(history)
     }
 }
 
@@ -169,6 +212,10 @@ mod tests {
     const ORIGIN: &str = "https://provider.invalid";
 
     fn read(saved: &Files) -> crate::Result<Value> {
+        read_window(saved, None)
+    }
+
+    fn read_window(saved: &Files, bounds: Option<(u32, u32)>) -> crate::Result<Value> {
         let mut reader = Reader {
             files: Files::new(),
             saved: Some(saved),
@@ -176,7 +223,24 @@ mod tests {
             total: 0,
             endpoint: ORIGIN.into(),
         };
-        reader.events(&"ab".repeat(32), &"cd".repeat(32), true)
+        reader.events(&"ab".repeat(32), &"cd".repeat(32), true, bounds)
+    }
+
+    #[test]
+    fn window_needs_ordered_unix_seconds() {
+        for bounds in [
+            json!({"from":18,"to":17}),
+            json!({"from":1}),
+            json!({"from":0,"to":4294967296u64}),
+            json!({"from":0,"to":1,"extra":2}),
+        ] {
+            assert!(window(&json!({"eventWindow":bounds})).is_err());
+        }
+        assert_eq!(
+            window(&json!({"eventWindow":{"from":17,"to":17}})).unwrap(),
+            Some((17, 17))
+        );
+        assert_eq!(window(&json!({})).unwrap(), None);
     }
 
     #[test]
@@ -224,6 +288,27 @@ mod tests {
             json_bytes(&json!({"data":{"blockchain":{"block":response}}})),
         );
         let history = read(&saved).unwrap();
+        let mut bounded = saved.clone();
+        for i in 0..2 {
+            let path = format!("rpc/{i:03}.request.json");
+            let mut request: Value = serde_json::from_slice(&saved[&path]).unwrap();
+            request["body"]["query"] =
+                json!(PAGE.replace("first: 50", "time_from: 17, time_to: 17, first: 50"));
+            bounded.insert(path, json_bytes(&request));
+        }
+        assert_eq!(
+            read_window(&bounded, Some((17, 17))).unwrap()["window"],
+            json!({"from":17,"to":17})
+        );
+        assert!(read_window(&bounded, Some((17, 18))).is_err());
+        assert!(read(&bounded).is_err());
+        let mut other: Value = serde_json::from_slice(&bounded["rpc/001.response.json"]).unwrap();
+        other["data"]["blockchain"]["avm_events"]["edges"][0]["node"]["time"] = json!(18);
+        bounded.insert("rpc/001.response.json".into(), json_bytes(&other));
+        assert_eq!(
+            read_window(&bounded, Some((17, 17))).unwrap_err().2,
+            "AVM event outside the requested time window"
+        );
         assert_eq!(history["pages"], 2);
         assert_eq!(
             history["records"][0]["initialSelection"]["selectedCode"],

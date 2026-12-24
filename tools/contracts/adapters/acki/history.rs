@@ -132,6 +132,75 @@ impl Images {
     }
 }
 
+// An outbound bundle is evidence of production. It cannot establish delivery.
+fn related_messages(
+    queue: &avm_block::MessageQueueDelta<'_>,
+    config: &avm_config::AvmExecutionConfig,
+    actors: &std::collections::BTreeSet<String>,
+) -> Vec<Value> {
+    use avm_message_codec::{MessageView, extra_currency_at, message_hash, parse_message_view};
+    let address =
+        |a: avm_types::AccountAddress| format!("{}:{}", hex(&a.dapp_id), hex(&a.account_id));
+    let mut messages = vec![];
+    let mut record = |bytes: &[u8], location: &str| {
+        let view = parse_message_view(bytes, config).expect("canonical message");
+        let MessageView::Internal(m) = view else {
+            return;
+        };
+        let from = m.source_account_address();
+        let to = m.dst_account_address();
+        let (source, destination) = (address(from), address(to));
+        if !actors.contains(&source) && !actors.contains(&destination) {
+            return;
+        }
+        let amounts = m.extra_currencies();
+        let value = (0..usize::from(amounts.count))
+            .map(|i| {
+                let coin = extra_currency_at(amounts, i).expect("currency");
+                json!({"currencyId":coin.currency_id, "amount":coin.amount.to_string()})
+            })
+            .collect::<Vec<_>>();
+        let callback = m.callback_header().map(|h| json!({
+            "cause":hex(&h.header.cause_msg_hash), "account":address(h.header.cause_account_address),
+            "status":h.header.status_code
+        }));
+        messages.push(json!({
+            "messageId":hex(&message_hash(&view)), "location":location,
+            "source":source, "destination":destination, "sameDapp":from.dapp_id==to.dapp_id,
+            "method":m.method_id().to_string(), "deploy":m.is_deploy(), "vmCredit":m.is_vm_credit(),
+            "reserveShells":m.fuel_fee_shells().to_string(), "value":value,
+            "handler":m.callback_request().map(|r| r.request.handler_method_id.to_string()),
+            "callback":callback
+        }));
+    };
+    for range in &queue.consumed_ranges {
+        for item in &range.payload.records {
+            let start = item.byte_offset as usize;
+            record(
+                &range.payload.message_bytes_blob[start..start + item.byte_len as usize],
+                "consumed",
+            );
+        }
+    }
+    let local = &queue.same_block_local_messages;
+    for item in &local.records {
+        let start = item.byte_offset as usize;
+        record(
+            &local.message_bytes_blob[start..start + item.byte_len as usize],
+            "same-block",
+        );
+    }
+    for bundle in &queue.produced_internal_message_bundles {
+        for span in bundle.message_offsets.windows(2) {
+            record(
+                &bundle.message_bytes_blob[span[0] as usize..span[1] as usize],
+                "produced",
+            );
+        }
+    }
+    messages
+}
+
 #[test]
 fn wc_event_membership() {
     let source = json("review/events.json");
@@ -144,7 +213,7 @@ fn wc_event_membership() {
     let mut images = Images::default();
     let mut config = network(
         "../../../profiles/wasmtime-release-profile.v1",
-        "shellnet/system-minters.txt",
+        "review/system-minters.txt",
     );
     let ids = rows
         .iter()
@@ -172,6 +241,19 @@ fn wc_event_membership() {
         let verified = verify(part, leaf, &config);
         let parsed = avm_block::parse_avm_block_part(part, &config).unwrap();
         let delta = parsed.apply_segment.message_queue_delta();
+        assert_eq!(parsed.header.routing_view_id, delta.routing_view_id);
+        let actors = rows
+            .iter()
+            .filter(|r| r["block_id"] == id)
+            .map(|row| {
+                format!(
+                    "{}:{}",
+                    row["src_dapp_id"].as_str().unwrap(),
+                    row["src_account"].as_str().unwrap()
+                )
+            })
+            .collect();
+        let messages = related_messages(delta, &config.config, &actors);
         let segment = &parsed.apply_segment;
         let mut updates = Vec::new();
         for update in segment.account_updates() {
@@ -225,6 +307,7 @@ fn wc_event_membership() {
             .unwrap_or_default();
         block_assertions.push(json!({
             "blockId":id, "leaf9":hex(carried.as_ref()), "routingViewId":hex(&header.routing_view_id),
+            "providerThread":block["thread_id"], "internalMessages":messages,
             "previousStateRoots":{
                 "accountStateRoot":hex(&before.account_state_root),
                 "codeRegistryRoot":hex(&before.code_registry_root),
@@ -286,7 +369,7 @@ fn wc_event_membership() {
         .iter()
         .filter(|item| item["messageMatched"] != true)
         .count();
-    let report = json!({"checked":evidence,"blockAssertions":block_assertions,"missingMessageLinks":missing,"inclusion":"relative-to-supplied-block-id",
+    let report = json!({"source":json("review/source.json"),"checked":evidence,"blockAssertions":block_assertions,"missingMessageLinks":missing,"inclusion":"relative-to-supplied-block-id",
         "networkConfig":"hash-from-block-part","chainOrder":"provider","state":"unknown",
         "anchor":"unverified","attestation":"unverified","finality":"unverified",
         "settlement":"unknown","historicalEligible":false});

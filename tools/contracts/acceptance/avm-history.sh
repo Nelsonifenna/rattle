@@ -50,6 +50,7 @@ if ! cargo +1.98.0 test --offline --locked --manifest-path host/Cargo.toml \
   exit 1
 fi
 python3 -B "$here/blocks.py" "$work/history.json" "$base/fixtures/review/events.json" || exit 5
+jq -e --slurpfile source "$out/source.json" '.source == $source[0]' "$work/history.json" >/dev/null || exit 5
 cp "$work/history.json" host/PROVENANCE.md "$out/"
 cat "$out/history.json"
 if ! jq -e '.missingMessageLinks == 0' "$out/history.json" >/dev/null; then

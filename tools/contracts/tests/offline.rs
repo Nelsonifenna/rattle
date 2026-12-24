@@ -48,6 +48,40 @@ fn compare(p: &str, steps: &Value, exit: i32) -> Value {
     )
 }
 #[test]
+fn capture_checks_the_project_and_event_window_before_reading() {
+    let d = tempfile::tempdir().unwrap();
+    let p = create(d.path(), "acki-avm-v2");
+    let out = Path::new(&p).join(".rattle-contract/events");
+    let account = format!("{}:{}", "ab".repeat(32), "cd".repeat(32));
+    let args = [
+        "capture",
+        "--project",
+        &p,
+        "--network",
+        "local",
+        "--genesis",
+        "test",
+        "--account",
+        &account,
+        "--endpoint",
+        "https://provider.invalid",
+        "--events",
+        "--event-from",
+        "21",
+        "--event-to",
+        "20",
+        "--out",
+        out.to_str().unwrap(),
+    ];
+    assert_eq!(
+        command(&args, 2)["error"]["message"],
+        "Invalid AVM event window"
+    );
+    fs::write(Path::new(&p).join("changed.txt"), "changed").unwrap();
+    assert_eq!(command(&args, 2)["error"]["code"], "STALE_LOCK");
+    assert!(!out.exists());
+}
+#[test]
 fn c01_c06_templates_require_proofs_and_positive_witnesses() {
     for target in ["near-wasm-v1", "acki-avm-v2"] {
         let d = tempfile::tempdir().unwrap();
