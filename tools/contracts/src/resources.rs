@@ -65,6 +65,15 @@ pub fn audit(input: &Value) -> Result<Value> {
             .ok_or_else(|| bad("compute plus memory overflow"))?;
         let required = ceil(total, f).ok_or_else(|| need("fuel_per_unit"))?;
         let expected = reserve.min(required);
+        if used
+            > f.checked_mul(reserve)
+                .ok_or_else(|| bad("fuel budget overflow"))?
+        {
+            return Err(bad("compute exceeds paid budget"));
+        }
+        if success && required > reserve {
+            return Err(bad("payment shortfall cannot commit guest success"));
+        }
         if charged != expected {
             return Err(bad("charged reserve differs from ceiling formula"));
         }
@@ -100,7 +109,7 @@ mod tests {
             [8, 100, 201, 2, 10, 1, 0, 1, 0, 0, 8, 0],
             [8, 100, 180, 2, 10, 0, 1, 1, 2, 6, 0, 0],
             [8, 100, 181, 2, 10, 0, 1, 1, 3, 5, 0, 0],
-            [8, 100, 781, 2, 10, 0, 1, 1, 8, 0, 0, 0],
+            [8, 100, 780, 2, 10, 0, 1, 1, 8, 0, 0, 0],
         ];
         for r in rows {
             let v = json!({"prepaid":r[0],"fuel_per_unit":r[1],"used":r[2],"pages":r[3],"page_price":r[4],"local_free":r[5]!=0,"ordinary_success":r[6]!=0,"callback_requested":r[7]!=0,"charged":r[8],"receiver":r[9],"via_callback":r[10],"burned":r[11]});
@@ -117,6 +126,12 @@ mod tests {
     fn callback_failure_and_batch_commit_field_checked() {
         let mut v = json!({"prepaid":8,"fuel_per_unit":100,"used":201,"pages":2,"page_price":10,"local_free":false,"ordinary_success":false,"callback_requested":true,"charged":3,"receiver":0,"via_callback":5,"burned":0});
         assert!(audit(&v).is_ok());
+        let mut shortfall = v.clone();
+        shortfall["ordinary_success"] = json!(true);
+        shortfall["used"] = json!(781);
+        shortfall["via_callback"] = json!(0);
+        shortfall["charged"] = json!(8);
+        assert!(audit(&shortfall).is_err());
         v["via_callback"] = json!(4);
         assert!(audit(&v).is_err());
     }

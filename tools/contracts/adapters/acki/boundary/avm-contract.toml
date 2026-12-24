@@ -1,0 +1,28 @@
+[build]
+stack_bytes = 32768
+arena_bytes = 262144
+max_memory_bytes = 4194304
+
+[descriptor]
+execution_mode = "message_isolated"
+state_schema_id = "a505a505a505a505a505a505a505a505a505a505a505a505a505a505a505a505"
+owner_key_offset = 0
+
+[abi]
+state_root_type_id = 1
+
+[[abi.types]]
+id = 1
+kind = "fixed_bytes"
+name = "counters"
+len = 65476
+
+[[abi.types]]
+id = 2
+kind = "fixed_bytes"
+name = "command"
+len = 1
+
+[[abi.methods]]
+name = "boundary.set"
+input_type_id = 2

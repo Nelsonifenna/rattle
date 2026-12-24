@@ -201,11 +201,21 @@ Run from `tools/contracts` after the corresponding local builds
 python3 acceptance/receipts.py near-evidence
 rattle-contract audit near-rpc --evidence near-evidence/fail-rpc.json
 acceptance/avm-batch.sh batch-evidence
+acceptance/avm-rotation.sh rotation-evidence
+acceptance/avm-boundary.sh boundary-evidence
+acceptance/avm-memory.sh memory-evidence
+acceptance/avm-cross.sh near-evidence rotation-evidence cross-evidence
 acceptance/avm-profiles.sh "$SDK_074" "$SDK_075" profile-evidence
 ```
 
 The NEAR audit follows the reservation fixture through all action receipts, dependencies and refunds. It expects one gas refund per call receipt. The fixture suite also runs both arrival orders, a gas-starved callback, deployment before a callback and a storage stake failure
 
-The AVM batch test uses two internal messages. The second pair traps in `process_batch` and runs individually. Inspect the saved invocation order, raw state and fee journal. The stand reports total charges. Per-invocation memory charges remain open
+The AVM batch test uses two internal messages. The second pair traps in `process_batch` and runs individually. Inspect the saved invocation order, raw state and fee journal. The stand reports total batch charges
+
+The wallet test rotates keys twice over five stand heights. The boundary test reads the mode from each guest input and compares the entire update with the committed data. Run `python3 acceptance/boundary.py boundary-evidence` to repeat the comparison offline
+
+The memory test records a successful guest output that the stand discards with status 56. Check the compute meter, page price, reserve and total debit with `rattle-contract audit memory --evidence memory-evidence/memory.json`. Zero reserve fails external routing, so the preflight control uses the SDK payment preview on the captured input
+
+The cross-target test deploys the same bytes on both local hosts. AVM rejects the NEAR imports after charging. NEAR stores the AVM module and rejects its method signature on invocation
 
 Use separate Linux x86_64 SDK directories for [0.7.4](https://github.com/gosh-sh/avm-sdk/releases/tag/avm-dev-3875e2abc74a-sdk-54ec233286ad) and [0.7.5](https://github.com/gosh-sh/avm-sdk/releases/tag/avm-dev-7df503c0d9af-sdk-9e56dad96f38). The profile test checks the same contract source with fresh builds, state and replay journals

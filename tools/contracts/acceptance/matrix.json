@@ -110,10 +110,11 @@
     {
       "id": "C11",
       "requirement": "Same file on wrong chain adapter has explicit admission result, target not selected by magic alone",
-      "gate_status": "partial",
-      "scope": "Profile selection and signatures only",
+      "gate_status": "verified",
+      "scope": "NEAR accepts the exact AVM batch bytes and refuses process_message at method resolution. AVM admits the operation and rejects the NEAR module at import validation",
       "evidence": [
-        "tools/contracts/tests/inspect.rs#c11_same_bytes"
+        "tools/contracts/acceptance/avm-cross.sh#ImportNotAllowed",
+        "tools/contracts/adapters/near/tests/cross.rs#MethodInvalidSignature"
       ]
     },
     {
@@ -138,12 +139,11 @@
     {
       "id": "A02",
       "requirement": "Missing descriptor, foreign ACAB and unsupported import preserve partial inventory and block dependent claims",
-      "gate_status": "partial",
-      "scope": "Corrupt ACAB schema, missing descriptor, wrong import and supplied triple digests. Native admission for a substituted triple remains open",
+      "gate_status": "verified",
+      "scope": "SDK 0.7.7. Missing descriptor and wallet ACAB rejected before funding. NEAR imports rejected at deployment after charging. Static inventory remains available",
       "evidence": [
-        "tools/contracts/tests/offline.rs#a02_preserves",
-        "tools/contracts/tests/inspect.rs#wrong_host_signatures",
-        "tools/contracts/adapters/acki/run.sh#abi_hash"
+        "tools/contracts/acceptance/avm-cross.sh#ACAB_SCHEMA_MISMATCH",
+        "tools/contracts/acceptance/avm-cross.sh#ImportNotAllowed"
       ]
     },
     {
@@ -159,19 +159,22 @@
     {
       "id": "A04",
       "requirement": "Owner-key rotation respects pre-block boundary and unrelated writes preserve key",
-      "gate_status": "partial",
-      "scope": "Synthetic pre-block comparison only",
+      "gate_status": "verified",
+      "scope": "SDK wallet on five consecutive stand heights. Early, stale and superseded signers refused. Two rotations and unrelated calls preserve the expected key. Equal timestamps do not imply a shared height",
       "evidence": [
-        "tools/contracts/src/avm_runtime.rs#nonce_refusal"
+        "tools/contracts/acceptance/avm-rotation.sh#call premature",
+        "tools/contracts/src/avm_runtime.rs#pre_block_owner_key"
       ]
     },
     {
       "id": "A05",
       "requirement": "Previous image sizes 65535/65536/65537 select full/full/patch, reject overlap and wrong mode",
-      "gate_status": "partial",
-      "scope": "Patch boundary and range checks without host execution",
+      "gate_status": "verified",
+      "scope": "Previous image measured by journal deltas and decoded guest input. Full, full and patch verified byte for byte. SDK refused wrong mode and overlap with no guest output",
       "evidence": [
-        "tools/contracts/src/patches.rs#patch_mode_boundary"
+        "tools/contracts/acceptance/avm-boundary.sh#boundary.set",
+        "tools/contracts/acceptance/boundary.py#sizes ==",
+        "tools/contracts/adapters/acki/boundary/src/lib.rs#StateUpdate::DataPatchList"
       ]
     },
     {
@@ -186,7 +189,13 @@
     {
       "id": "A07",
       "requirement": "Paid page charges distinguish preflight and end-call status 56 and correct charge",
-      "gate_status": "blocked"
+      "gate_status": "verified",
+      "scope": "Zero-reserve SDK payment preview rejects before guest execution. Paid stand call with reserve one succeeds at the guest boundary and rolls back with status 56. Audit separates charge from total debit",
+      "evidence": [
+        "tools/contracts/acceptance/avm-memory.sh#check-contract-tests",
+        "tools/contracts/src/memory.rs#preflight_passed",
+        "tools/contracts/adapters/acki/memory/src/lib.rs#with_capacity"
+      ]
     },
     {
       "id": "A08",

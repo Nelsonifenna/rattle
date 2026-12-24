@@ -9,6 +9,7 @@ mod compare;
 mod evidence;
 mod input;
 mod lifecycle;
+mod memory;
 mod near_graph;
 mod near_runtime;
 mod patches;
@@ -65,6 +66,7 @@ enum Audit {
     Avm,
     Batch,
     Resources,
+    Memory,
     Receipts,
     NearRpc,
     Capture,
@@ -223,7 +225,7 @@ fn dispatch(command: Command) -> Result<Value> {
         Command::Inspect(args) => Ok(inventory_report(args)),
         Command::Near(command) => near_runtime::run(command),
         Command::Audit { kind, evidence } => {
-            let doc = if matches!(kind, Audit::NearRpc | Audit::Batch) {
+            let doc = if matches!(kind, Audit::NearRpc | Audit::Batch | Audit::Memory) {
                 wire::provider(&input::read(&evidence, input::BYTE_LIMIT)?)?
             } else {
                 wire::read(&evidence)?
@@ -232,6 +234,7 @@ fn dispatch(command: Command) -> Result<Value> {
                 Audit::NearRpc => near_graph::audit(&doc),
                 Audit::Batch => lifecycle::audit(&doc),
                 Audit::Avm => avm_runtime::audit(&doc),
+                Audit::Memory => memory::audit(&doc),
                 Audit::Resources => resources::audit(&doc),
                 Audit::Receipts => receipts::audit(&doc),
                 Audit::Capture => capture::audit(&doc),
