@@ -69,7 +69,42 @@ export function wasiBindings(names) {
     })
 }
 
+// The Wasmtime 52 command adapter requests fresh 64 KiB pages for its stack
+// and state. A separate memory.grow leaves Rattle's heap cursor behind.
+function component(dir, text, adapter) {
+    const map = text.match(/\(export "rattle_map" \(func (\$[^)]+)\)\)/)
+    if (!map) throw Error('A WASI component needs the Rattle page allocator')
+    const wat = join(dir, 'command.wat')
+    const core = join(dir, 'command.wasm')
+    const shim = join(dir, 'adapter.wasm')
+    const output = join(dir, 'component.wasm')
+    const alloc = `
+      (func (export "cabi_realloc") (param $ptr i32) (param $old i32)
+          (param $align i32) (param $bytes i32) (result i32)
+        (local $allocation i32)
+        (if (i32.or (local.get $ptr) (local.get $old)) (then unreachable))
+        (if (i32.ne (local.get $bytes) (i32.const 65536)) (then unreachable))
+        (if (i32.gt_u (local.get $align) (i32.const 65536)) (then unreachable))
+        (local.set $allocation (i32.wrap_i64 (call ${map[1]} (i64.const 65536))))
+        (if (i32.eqz (local.get $allocation)) (then unreachable))
+        (local.get $allocation)))`
+    writeFileSync(wat, text.trimEnd().slice(0, -1) + alloc)
+    writeFileSync(shim, adapter)
+    execFileSync('wat2wasm', [wat, '-o', core], { timeout: 15000 })
+    const tools = (...args) => execFileSync('wasm-tools', args, { timeout: 30000, stdio: 'pipe' })
+    const version = tools('--version').toString().trim()
+    tools('component', 'new', core, '--adapt', 'wasi_snapshot_preview1=' + shim, '-o', output)
+    tools('validate', output)
+    const wit = tools('component', 'wit', output)
+    if (!wit.toString().includes('export wasi:cli/run@0.2.12;')) throw Error('Expected a WASI 0.2.12 command')
+    return { bytes: readFileSync(output), wit, version }
+}
+
 export function toWasi(bytes, names = []) {
+    return buildCommand(bytes, names).wasi
+}
+
+export function buildCommand(bytes, names, adapter) {
     const allowed = new Map(wasiBindings(names).map((binding, i) => [binding.name, names[i]]))
     const dir = mkdtempSync(join(tmpdir(), 'rattle-wasi-'))
     try {
@@ -158,7 +193,10 @@ export function toWasi(bytes, names = []) {
           (func (export "_start") call ${start[1]} i32.const 255 i32.and call ${exit} unreachable))`
         writeFileSync(outputWat, text)
         execFileSync('wat2wasm', [outputWat, '-o', output], { timeout: 15000 })
-        return readFileSync(output)
+        return {
+            wasi: readFileSync(output),
+            component: adapter ? component(dir, text, adapter) : null
+        }
     } finally {
         rmSync(dir, { recursive: true, force: true })
     }

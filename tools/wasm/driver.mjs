@@ -12,7 +12,7 @@ import { join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import assert from 'node:assert/strict'
 import { inspect } from './inspect.mjs'
-import { toWasi, wasiBindings } from './wasi.mjs'
+import { buildCommand, wasiBindings } from './wasi.mjs'
 import { execute, maxWorkers } from './host.mjs'
 
 export const sha = (bytes) => createHash('sha256').update(bytes).digest('hex')
@@ -219,8 +219,15 @@ function checkSource(source, profile, hasWasiImports) {
     }
 }
 
-export function build(source, out, profile = 'node') {
+// This adapter uses two page allocations. Other versions need their own ABI check.
+const commandAdapter = 'e4ce74157b24d8cfee1c110bf43fa4b036c61483796f7fe6311d42bd818128a6'
+
+export function build(source, out, profile = 'node', adapterPath = null) {
     if (!['node', 'threads', 'wasi', 'ffi', 'library'].includes(profile)) throw Error('Unknown profile')
+    if (adapterPath && profile !== 'wasi') throw Error('A command adapter requires --wasi')
+    const adapter = adapterPath ? read(adapterPath) : null
+    if (adapter && sha(adapter) !== commandAdapter)
+        throw Error('Expected the Wasmtime 52.0.1 command adapter for WASI 0.2.12')
     const id = identity()
     const manifest = resolve(out, '../wasi.json')
     const declarations = profile === 'wasi' && existsSync(manifest) ? read(manifest) : null
@@ -238,7 +245,7 @@ export function build(source, out, profile = 'node') {
             profile === 'wasi' ? bindings : ffi.bindings,
             ffi.exports
         )
-        const wasi = profile === 'wasi' ? toWasi(bytes, calls) : null
+        const { wasi, component } = profile === 'wasi' ? buildCommand(bytes, calls, adapter) : {}
         const report = {
             profile,
             ...(profile === 'threads' ? { maxWorkers } : {}),
@@ -249,6 +256,14 @@ export function build(source, out, profile = 'node') {
                       wasiImports: WebAssembly.Module.imports(new WebAssembly.Module(wasi)).map(
                           (entry) => entry.name
                       )
+                  }
+                : {}),
+            ...(component
+                ? {
+                      component: sha(component.bytes),
+                      componentWit: sha(component.wit),
+                      componentAdapter: commandAdapter,
+                      wasmTools: component.version
                   }
                 : {}),
             ...(declarations ? { wasiManifest: sha(declarations) } : {}),
@@ -262,6 +277,10 @@ export function build(source, out, profile = 'node') {
         write(join(out, 'program.rtm'), read(join(dir, 'app.rtm')))
         write(join(out, 'program.wasm'), bytes)
         write(join(out, 'host.mjs'), host)
+        if (component) {
+            write(join(out, 'program.component.wasm'), component.bytes)
+            write(join(out, 'program.component.wit'), component.wit)
+        }
         if (wasi) write(join(out, 'program.wasi.wasm'), wasi)
         else if (!['library', 'ffi'].includes(profile)) write(join(out, 'index.html'), page)
         write(join(out, 'build.json'), JSON.stringify(report, null, 2) + '\n')

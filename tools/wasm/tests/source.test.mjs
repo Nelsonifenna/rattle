@@ -20,6 +20,23 @@ function invoke(cwd, ...args) {
     return result
 }
 
+test('Accept a command adapter only on a WASI build', (t) => {
+    const cwd = project(t)
+    for (const args of [
+        ['build', '--component', 'adapter.wasm'],
+        ['build', '--wasi', '--component'],
+        ['build', '--wasi', '--component', ''],
+        ['build', '--wasi', '--component', 'adapter.wasm', 'extra'],
+        ['build', '--library', '--component', 'adapter.wasm'],
+        ['run', '--wasi', '--component', 'adapter.wasm']
+    ]) {
+        const { status, stderr, stdout } = invoke(cwd, ...args)
+        assert.equal(status, 2, args.join(' '))
+        assert.match(stderr, /^Usage: rattle-wasm build /)
+        assert.equal(stdout, '')
+    }
+})
+
 test('Keep comments and quoted literals out of the standalone restrictions', (t) => {
     const cwd = project(t)
     const source = String.raw`// env
