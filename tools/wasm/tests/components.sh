@@ -44,6 +44,7 @@ mkdir code
     test ! -s p2.err
     test ! -s p1.out
     test ! -s p2.out
+    node "$tests/component-pages.mjs" "$cli" "$component"
     cp "$wasi" before.wasm
     "$cli" build --wasi > plain.json
     cmp before.wasm "$wasi"

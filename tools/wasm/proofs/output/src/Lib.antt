@@ -40,6 +40,7 @@ pub mod PureSource
 pub mod PureLink
 pub mod CastExports
 pub mod CounterImage
+pub mod ComponentPages
 pub mod CounterCode
 pub mod CounterMemory
 pub mod StructuredSource

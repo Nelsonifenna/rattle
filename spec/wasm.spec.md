@@ -440,6 +440,22 @@ Record the component, adapter and WIT digests and the wasm-tools version. Clear 
 - Build [the argument rule](../tools/wasm/examples/pairs/main.rt) as a pure library. Replay the certificate and require the first Core module in the component to match the verified bytes
 - Validate the component against the [released command world](https://github.com/WebAssembly/WASI/releases/tag/v0.3.0). Import only `wasi:cli/environment@0.3.0` for `get-arguments`. Export `wasi:cli/run@0.3.0` with an async result. Require exit 0 for pairs and 1 for an unmatched argument, with no trap or diagnostic output
 
+### Check the command allocator
+
+[Extract the Core module](../tools/wasm/tests/component-pages.mjs) from the installed component for `fn main() -> u8 { 20 + 22 }`. [AnTT](../tools/wasm/proofs/output/src/ComponentPages.antt) reads the memory limits, both cursors, the exports, signatures, locals and instructions. It follows `cabi_realloc(0, 0, 8, 65536)` through its call to the decoded `rattle_map`. The two requests come from the pinned adapter. One more page comes from the guest
+
+For each position, either caller can request the page with any stack pointer and prior memory contents. A grant returns the indicated byte address and preserves the stack and old bytes. A refusal leaves the store unchanged. The guest sees zero and the adapter traps
+
+| Pages before | Growth | Byte address | Pages after |
+|---:|---:|---:|---:|
+| 130 | 31 | 10485760 | 161 |
+| 161 | 32 | 12582912 | 193 |
+| 193 | 32 | 14680064 | 225 |
+
+Run all three orders in the engine and check the first and last byte of each earlier page. A module that writes the new heap cursor into the stack global still validates. AnTT must reject it. These checks cover three one-page requests, with no other growth between them. Other allocation sizes, the adapter's control flow and the component linker remain outside this result
+
+### Compare installed commands
+
 Run the [installed CLI on all 41 inputs](../tools/wasm/tests/commands.mjs) after checking the [interpreter report](../tools/wasm/tests/results.mjs). Both formats matched stdout on 39 inputs. wazero 1.9.0 preserved all 39 exit codes. The two formats on Wasmtime 52.0.1 preserved 37 codes with default settings
 
 | Input | Result |

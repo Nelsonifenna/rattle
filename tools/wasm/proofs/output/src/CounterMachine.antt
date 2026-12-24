@@ -57,7 +57,7 @@ resume r stack (frame k saved ls bound results labels ∷ cs) st =
     next (active (frame k (take r stack ++ saved) ls bound results labels) cs st)
 resume _ _ _ _ = unsupported
 
-abbrev parameters : ℕ → Bytes → ℕ → Option (ℕ × Bytes)
+abbrev pub parameters : ℕ → Bytes → ℕ → Option (ℕ × Bytes)
 parameters zero stack args = some (args, stack)
 parameters (suc _) [] _ = none
 parameters (suc n) (x ∷ stack) args = parameters n stack (shift_left args 64 + x)
@@ -72,7 +72,7 @@ mod _ (p : Program) (ls bound results : ℕ) (labels : List Label) (cs : List Fr
   abbrev continue : Code → Bytes → State
   continue k stack = active (frame k stack ls bound results labels) cs st
 
-  abbrev invoke : Function → Code → Option (ℕ × Bytes) → Step
+  abbrev pub invoke : Function → Code → Option (ℕ × Bytes) → Step
   invoke _ _ none = unsupported
   invoke f k (some (args, rest)) = next (
       active (frame f.code [] args (f.parameters + f.locals) f.results [])
