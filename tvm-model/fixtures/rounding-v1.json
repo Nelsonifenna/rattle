@@ -1,0 +1,263 @@
+{
+  "schema": "tvm.rounding.v1",
+  "fift": {
+    "globalVersion": 19,
+    "mode": 60,
+    "referenceBuildSha256": "ca68f953713754b23374a1282e25342e009b51c6590ee82db1a623262f6cb6d5"
+  },
+  "gas": "1000000",
+  "rows": [
+    {
+      "mode": "down",
+      "a": 0,
+      "b": 2,
+      "code": "b5ee9c72010101010004000004a904",
+      "stdout": "EXIT\t0\nGAS\t31\nC4\t96a296d224f285c67bee93c30f8a309157f0daa35dc5b87e410b78630a09cfc7\nC5\t96a296d224f285c67bee93c30f8a309157f0daa35dc5b87e410b78630a09cfc7\nDEPTH\t1\nSTACK\t0\tint:0\n"
+    },
+    {
+      "mode": "nearest",
+      "a": 0,
+      "b": 2,
+      "code": "b5ee9c72010101010004000004a905",
+      "stdout": "EXIT\t0\nGAS\t31\nC4\t96a296d224f285c67bee93c30f8a309157f0daa35dc5b87e410b78630a09cfc7\nC5\t96a296d224f285c67bee93c30f8a309157f0daa35dc5b87e410b78630a09cfc7\nDEPTH\t1\nSTACK\t0\tint:0\n"
+    },
+    {
+      "mode": "up",
+      "a": 0,
+      "b": 2,
+      "code": "b5ee9c72010101010004000004a906",
+      "stdout": "EXIT\t0\nGAS\t31\nC4\t96a296d224f285c67bee93c30f8a309157f0daa35dc5b87e410b78630a09cfc7\nC5\t96a296d224f285c67bee93c30f8a309157f0daa35dc5b87e410b78630a09cfc7\nDEPTH\t1\nSTACK\t0\tint:0\n"
+    },
+    {
+      "mode": "down",
+      "a": 6,
+      "b": 3,
+      "code": "b5ee9c72010101010004000004a904",
+      "stdout": "EXIT\t0\nGAS\t31\nC4\t96a296d224f285c67bee93c30f8a309157f0daa35dc5b87e410b78630a09cfc7\nC5\t96a296d224f285c67bee93c30f8a309157f0daa35dc5b87e410b78630a09cfc7\nDEPTH\t1\nSTACK\t0\tint:2\n"
+    },
+    {
+      "mode": "nearest",
+      "a": 6,
+      "b": 3,
+      "code": "b5ee9c72010101010004000004a905",
+      "stdout": "EXIT\t0\nGAS\t31\nC4\t96a296d224f285c67bee93c30f8a309157f0daa35dc5b87e410b78630a09cfc7\nC5\t96a296d224f285c67bee93c30f8a309157f0daa35dc5b87e410b78630a09cfc7\nDEPTH\t1\nSTACK\t0\tint:2\n"
+    },
+    {
+      "mode": "up",
+      "a": 6,
+      "b": 3,
+      "code": "b5ee9c72010101010004000004a906",
+      "stdout": "EXIT\t0\nGAS\t31\nC4\t96a296d224f285c67bee93c30f8a309157f0daa35dc5b87e410b78630a09cfc7\nC5\t96a296d224f285c67bee93c30f8a309157f0daa35dc5b87e410b78630a09cfc7\nDEPTH\t1\nSTACK\t0\tint:2\n"
+    },
+    {
+      "mode": "down",
+      "a": -6,
+      "b": 3,
+      "code": "b5ee9c72010101010004000004a904",
+      "stdout": "EXIT\t0\nGAS\t31\nC4\t96a296d224f285c67bee93c30f8a309157f0daa35dc5b87e410b78630a09cfc7\nC5\t96a296d224f285c67bee93c30f8a309157f0daa35dc5b87e410b78630a09cfc7\nDEPTH\t1\nSTACK\t0\tint:-2\n"
+    },
+    {
+      "mode": "nearest",
+      "a": -6,
+      "b": 3,
+      "code": "b5ee9c72010101010004000004a905",
+      "stdout": "EXIT\t0\nGAS\t31\nC4\t96a296d224f285c67bee93c30f8a309157f0daa35dc5b87e410b78630a09cfc7\nC5\t96a296d224f285c67bee93c30f8a309157f0daa35dc5b87e410b78630a09cfc7\nDEPTH\t1\nSTACK\t0\tint:-2\n"
+    },
+    {
+      "mode": "up",
+      "a": -6,
+      "b": 3,
+      "code": "b5ee9c72010101010004000004a906",
+      "stdout": "EXIT\t0\nGAS\t31\nC4\t96a296d224f285c67bee93c30f8a309157f0daa35dc5b87e410b78630a09cfc7\nC5\t96a296d224f285c67bee93c30f8a309157f0daa35dc5b87e410b78630a09cfc7\nDEPTH\t1\nSTACK\t0\tint:-2\n"
+    },
+    {
+      "mode": "down",
+      "a": 5,
+      "b": 4,
+      "code": "b5ee9c72010101010004000004a904",
+      "stdout": "EXIT\t0\nGAS\t31\nC4\t96a296d224f285c67bee93c30f8a309157f0daa35dc5b87e410b78630a09cfc7\nC5\t96a296d224f285c67bee93c30f8a309157f0daa35dc5b87e410b78630a09cfc7\nDEPTH\t1\nSTACK\t0\tint:1\n"
+    },
+    {
+      "mode": "nearest",
+      "a": 5,
+      "b": 4,
+      "code": "b5ee9c72010101010004000004a905",
+      "stdout": "EXIT\t0\nGAS\t31\nC4\t96a296d224f285c67bee93c30f8a309157f0daa35dc5b87e410b78630a09cfc7\nC5\t96a296d224f285c67bee93c30f8a309157f0daa35dc5b87e410b78630a09cfc7\nDEPTH\t1\nSTACK\t0\tint:1\n"
+    },
+    {
+      "mode": "up",
+      "a": 5,
+      "b": 4,
+      "code": "b5ee9c72010101010004000004a906",
+      "stdout": "EXIT\t0\nGAS\t31\nC4\t96a296d224f285c67bee93c30f8a309157f0daa35dc5b87e410b78630a09cfc7\nC5\t96a296d224f285c67bee93c30f8a309157f0daa35dc5b87e410b78630a09cfc7\nDEPTH\t1\nSTACK\t0\tint:2\n"
+    },
+    {
+      "mode": "down",
+      "a": 6,
+      "b": 4,
+      "code": "b5ee9c72010101010004000004a904",
+      "stdout": "EXIT\t0\nGAS\t31\nC4\t96a296d224f285c67bee93c30f8a309157f0daa35dc5b87e410b78630a09cfc7\nC5\t96a296d224f285c67bee93c30f8a309157f0daa35dc5b87e410b78630a09cfc7\nDEPTH\t1\nSTACK\t0\tint:1\n"
+    },
+    {
+      "mode": "nearest",
+      "a": 6,
+      "b": 4,
+      "code": "b5ee9c72010101010004000004a905",
+      "stdout": "EXIT\t0\nGAS\t31\nC4\t96a296d224f285c67bee93c30f8a309157f0daa35dc5b87e410b78630a09cfc7\nC5\t96a296d224f285c67bee93c30f8a309157f0daa35dc5b87e410b78630a09cfc7\nDEPTH\t1\nSTACK\t0\tint:2\n"
+    },
+    {
+      "mode": "up",
+      "a": 6,
+      "b": 4,
+      "code": "b5ee9c72010101010004000004a906",
+      "stdout": "EXIT\t0\nGAS\t31\nC4\t96a296d224f285c67bee93c30f8a309157f0daa35dc5b87e410b78630a09cfc7\nC5\t96a296d224f285c67bee93c30f8a309157f0daa35dc5b87e410b78630a09cfc7\nDEPTH\t1\nSTACK\t0\tint:2\n"
+    },
+    {
+      "mode": "down",
+      "a": 7,
+      "b": 4,
+      "code": "b5ee9c72010101010004000004a904",
+      "stdout": "EXIT\t0\nGAS\t31\nC4\t96a296d224f285c67bee93c30f8a309157f0daa35dc5b87e410b78630a09cfc7\nC5\t96a296d224f285c67bee93c30f8a309157f0daa35dc5b87e410b78630a09cfc7\nDEPTH\t1\nSTACK\t0\tint:1\n"
+    },
+    {
+      "mode": "nearest",
+      "a": 7,
+      "b": 4,
+      "code": "b5ee9c72010101010004000004a905",
+      "stdout": "EXIT\t0\nGAS\t31\nC4\t96a296d224f285c67bee93c30f8a309157f0daa35dc5b87e410b78630a09cfc7\nC5\t96a296d224f285c67bee93c30f8a309157f0daa35dc5b87e410b78630a09cfc7\nDEPTH\t1\nSTACK\t0\tint:2\n"
+    },
+    {
+      "mode": "up",
+      "a": 7,
+      "b": 4,
+      "code": "b5ee9c72010101010004000004a906",
+      "stdout": "EXIT\t0\nGAS\t31\nC4\t96a296d224f285c67bee93c30f8a309157f0daa35dc5b87e410b78630a09cfc7\nC5\t96a296d224f285c67bee93c30f8a309157f0daa35dc5b87e410b78630a09cfc7\nDEPTH\t1\nSTACK\t0\tint:2\n"
+    },
+    {
+      "mode": "down",
+      "a": -5,
+      "b": 4,
+      "code": "b5ee9c72010101010004000004a904",
+      "stdout": "EXIT\t0\nGAS\t31\nC4\t96a296d224f285c67bee93c30f8a309157f0daa35dc5b87e410b78630a09cfc7\nC5\t96a296d224f285c67bee93c30f8a309157f0daa35dc5b87e410b78630a09cfc7\nDEPTH\t1\nSTACK\t0\tint:-2\n"
+    },
+    {
+      "mode": "nearest",
+      "a": -5,
+      "b": 4,
+      "code": "b5ee9c72010101010004000004a905",
+      "stdout": "EXIT\t0\nGAS\t31\nC4\t96a296d224f285c67bee93c30f8a309157f0daa35dc5b87e410b78630a09cfc7\nC5\t96a296d224f285c67bee93c30f8a309157f0daa35dc5b87e410b78630a09cfc7\nDEPTH\t1\nSTACK\t0\tint:-1\n"
+    },
+    {
+      "mode": "up",
+      "a": -5,
+      "b": 4,
+      "code": "b5ee9c72010101010004000004a906",
+      "stdout": "EXIT\t0\nGAS\t31\nC4\t96a296d224f285c67bee93c30f8a309157f0daa35dc5b87e410b78630a09cfc7\nC5\t96a296d224f285c67bee93c30f8a309157f0daa35dc5b87e410b78630a09cfc7\nDEPTH\t1\nSTACK\t0\tint:-1\n"
+    },
+    {
+      "mode": "down",
+      "a": -6,
+      "b": 4,
+      "code": "b5ee9c72010101010004000004a904",
+      "stdout": "EXIT\t0\nGAS\t31\nC4\t96a296d224f285c67bee93c30f8a309157f0daa35dc5b87e410b78630a09cfc7\nC5\t96a296d224f285c67bee93c30f8a309157f0daa35dc5b87e410b78630a09cfc7\nDEPTH\t1\nSTACK\t0\tint:-2\n"
+    },
+    {
+      "mode": "nearest",
+      "a": -6,
+      "b": 4,
+      "code": "b5ee9c72010101010004000004a905",
+      "stdout": "EXIT\t0\nGAS\t31\nC4\t96a296d224f285c67bee93c30f8a309157f0daa35dc5b87e410b78630a09cfc7\nC5\t96a296d224f285c67bee93c30f8a309157f0daa35dc5b87e410b78630a09cfc7\nDEPTH\t1\nSTACK\t0\tint:-1\n"
+    },
+    {
+      "mode": "up",
+      "a": -6,
+      "b": 4,
+      "code": "b5ee9c72010101010004000004a906",
+      "stdout": "EXIT\t0\nGAS\t31\nC4\t96a296d224f285c67bee93c30f8a309157f0daa35dc5b87e410b78630a09cfc7\nC5\t96a296d224f285c67bee93c30f8a309157f0daa35dc5b87e410b78630a09cfc7\nDEPTH\t1\nSTACK\t0\tint:-1\n"
+    },
+    {
+      "mode": "down",
+      "a": -7,
+      "b": 4,
+      "code": "b5ee9c72010101010004000004a904",
+      "stdout": "EXIT\t0\nGAS\t31\nC4\t96a296d224f285c67bee93c30f8a309157f0daa35dc5b87e410b78630a09cfc7\nC5\t96a296d224f285c67bee93c30f8a309157f0daa35dc5b87e410b78630a09cfc7\nDEPTH\t1\nSTACK\t0\tint:-2\n"
+    },
+    {
+      "mode": "nearest",
+      "a": -7,
+      "b": 4,
+      "code": "b5ee9c72010101010004000004a905",
+      "stdout": "EXIT\t0\nGAS\t31\nC4\t96a296d224f285c67bee93c30f8a309157f0daa35dc5b87e410b78630a09cfc7\nC5\t96a296d224f285c67bee93c30f8a309157f0daa35dc5b87e410b78630a09cfc7\nDEPTH\t1\nSTACK\t0\tint:-2\n"
+    },
+    {
+      "mode": "up",
+      "a": -7,
+      "b": 4,
+      "code": "b5ee9c72010101010004000004a906",
+      "stdout": "EXIT\t0\nGAS\t31\nC4\t96a296d224f285c67bee93c30f8a309157f0daa35dc5b87e410b78630a09cfc7\nC5\t96a296d224f285c67bee93c30f8a309157f0daa35dc5b87e410b78630a09cfc7\nDEPTH\t1\nSTACK\t0\tint:-1\n"
+    },
+    {
+      "mode": "down",
+      "a": -5,
+      "b": 2,
+      "code": "b5ee9c72010101010004000004a904",
+      "stdout": "EXIT\t0\nGAS\t31\nC4\t96a296d224f285c67bee93c30f8a309157f0daa35dc5b87e410b78630a09cfc7\nC5\t96a296d224f285c67bee93c30f8a309157f0daa35dc5b87e410b78630a09cfc7\nDEPTH\t1\nSTACK\t0\tint:-3\n"
+    },
+    {
+      "mode": "nearest",
+      "a": -5,
+      "b": 2,
+      "code": "b5ee9c72010101010004000004a905",
+      "stdout": "EXIT\t0\nGAS\t31\nC4\t96a296d224f285c67bee93c30f8a309157f0daa35dc5b87e410b78630a09cfc7\nC5\t96a296d224f285c67bee93c30f8a309157f0daa35dc5b87e410b78630a09cfc7\nDEPTH\t1\nSTACK\t0\tint:-2\n"
+    },
+    {
+      "mode": "up",
+      "a": -5,
+      "b": 2,
+      "code": "b5ee9c72010101010004000004a906",
+      "stdout": "EXIT\t0\nGAS\t31\nC4\t96a296d224f285c67bee93c30f8a309157f0daa35dc5b87e410b78630a09cfc7\nC5\t96a296d224f285c67bee93c30f8a309157f0daa35dc5b87e410b78630a09cfc7\nDEPTH\t1\nSTACK\t0\tint:-2\n"
+    },
+    {
+      "mode": "down",
+      "a": 5,
+      "b": -2,
+      "code": "b5ee9c72010101010004000004a904",
+      "stdout": "EXIT\t0\nGAS\t31\nC4\t96a296d224f285c67bee93c30f8a309157f0daa35dc5b87e410b78630a09cfc7\nC5\t96a296d224f285c67bee93c30f8a309157f0daa35dc5b87e410b78630a09cfc7\nDEPTH\t1\nSTACK\t0\tint:-3\n"
+    },
+    {
+      "mode": "nearest",
+      "a": 5,
+      "b": -2,
+      "code": "b5ee9c72010101010004000004a905",
+      "stdout": "EXIT\t0\nGAS\t31\nC4\t96a296d224f285c67bee93c30f8a309157f0daa35dc5b87e410b78630a09cfc7\nC5\t96a296d224f285c67bee93c30f8a309157f0daa35dc5b87e410b78630a09cfc7\nDEPTH\t1\nSTACK\t0\tint:-2\n"
+    },
+    {
+      "mode": "up",
+      "a": 5,
+      "b": -2,
+      "code": "b5ee9c72010101010004000004a906",
+      "stdout": "EXIT\t0\nGAS\t31\nC4\t96a296d224f285c67bee93c30f8a309157f0daa35dc5b87e410b78630a09cfc7\nC5\t96a296d224f285c67bee93c30f8a309157f0daa35dc5b87e410b78630a09cfc7\nDEPTH\t1\nSTACK\t0\tint:-2\n"
+    },
+    {
+      "mode": "down",
+      "a": -5,
+      "b": -2,
+      "code": "b5ee9c72010101010004000004a904",
+      "stdout": "EXIT\t0\nGAS\t31\nC4\t96a296d224f285c67bee93c30f8a309157f0daa35dc5b87e410b78630a09cfc7\nC5\t96a296d224f285c67bee93c30f8a309157f0daa35dc5b87e410b78630a09cfc7\nDEPTH\t1\nSTACK\t0\tint:2\n"
+    },
+    {
+      "mode": "nearest",
+      "a": -5,
+      "b": -2,
+      "code": "b5ee9c72010101010004000004a905",
+      "stdout": "EXIT\t0\nGAS\t31\nC4\t96a296d224f285c67bee93c30f8a309157f0daa35dc5b87e410b78630a09cfc7\nC5\t96a296d224f285c67bee93c30f8a309157f0daa35dc5b87e410b78630a09cfc7\nDEPTH\t1\nSTACK\t0\tint:3\n"
+    },
+    {
+      "mode": "up",
+      "a": -5,
+      "b": -2,
+      "code": "b5ee9c72010101010004000004a906",
+      "stdout": "EXIT\t0\nGAS\t31\nC4\t96a296d224f285c67bee93c30f8a309157f0daa35dc5b87e410b78630a09cfc7\nC5\t96a296d224f285c67bee93c30f8a309157f0daa35dc5b87e410b78630a09cfc7\nDEPTH\t1\nSTACK\t0\tint:3\n"
+    }
+  ]
+}

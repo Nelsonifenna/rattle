@@ -1,0 +1,77 @@
+from native.Int use ℤ, 𝟘, 𝟙, mul-one, mul-add, mul-div_cancel_left, ◌*◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌, ◌+◌, ◌-◌, neg, mul-div-add-mod,
+    mod_nonneg, mod-lt-abs, linear, abs_of_nonneg, ≤_of_<, mul-neg, add-mul, mod-eq-sub-mul-div
+from std.Path use ◌≡◌
+
+-- The divisor is positive at the point where a TVM instruction may use one of these quotients
+unfoldable pub div-down : (a b : ℤ) → 𝟘 < b → ℤ
+div-down a b positive = a / b
+
+unfoldable pub div-up : (a b : ℤ) → 𝟘 < b → ℤ
+div-up a b positive = neg (neg a / b)
+
+unfoldable pub div-nearest : (a b : ℤ) → 𝟘 < b → ℤ
+div-nearest a b positive = (a + a + b) / (b + b)
+
+pub floor-bounds : (a : ℤ) {b : ℤ} → 𝟘 < b → (𝟘 ≤ a % b) × (a % b < b)
+floor-bounds a {b} h = (mod_nonneg a (λ e. omega (linear, h)),
+    rw (abs_of_nonneg (≤_of_< h)) at (mod-lt-abs a {b = b} (λ e. omega (linear, h))))
+
+pub down-rem : (a : ℤ) {b : ℤ} (h : 𝟘 < b) →
+    (𝟘 ≤ a - b * div-down a b h) × (a - b * div-down a b h < b)
+unfolding div-down
+down-rem a {b} h = rw (mod-eq-sub-mul-div a b) at (floor-bounds a h)
+
+pub up-rem : (a : ℤ) {b : ℤ} (h : 𝟘 < b) →
+    (neg b < a - b * div-up a b h) × (a - b * div-up a b h ≤ 𝟘)
+unfolding div-up
+up-rem a {b} h =
+    rw mul-neg (bound a b _ _ (mul-div-add-mod (neg a) b)
+        (floor-bounds (neg a) h).0 (floor-bounds (neg a) h).1)
+  where
+    bound : (a b p r : ℤ) → p + r ≡ neg a → 𝟘 ≤ r → r < b →
+        (neg b < a - neg p) × (a - neg p ≤ 𝟘)
+    bound a b p r e l u = (omega linear, omega linear)
+
+-- The lower endpoint belongs to the interval and the upper one does not
+pub nearest-rem : (a : ℤ) {b : ℤ} (h : 𝟘 < b) →
+    let r = a - b * div-nearest a b h in (neg b ≤ r + r) × (r + r < b)
+unfolding div-nearest
+nearest-rem a {b} h =
+    let limits = floor-bounds (a + a + b) {b = b + b} (omega (linear, h)) in
+    bound a b _ _ (rw add-mul at (mul-div-add-mod (a + a + b) (b + b))) limits.0 limits.1
+  where
+    bound : (a b p r : ℤ) → p + p + r ≡ a + a + b → 𝟘 ≤ r → r < b + b →
+        (neg b ≤ (a - p) + (a - p)) × ((a - p) + (a - p) < b)
+    bound a b p r e l u = (omega linear, omega linear)
+
+pub down-quotient : (a : ℤ) {b : ℤ} (h : 𝟘 < b) →
+    let p = b * div-down a b h in (p ≤ a) × (a < p + b)
+down-quotient a {b} h = bound a b _ (down-rem a h)
+  where
+    bound : (a b p : ℤ) → (𝟘 ≤ a - p) × (a - p < b) → (p ≤ a) × (a < p + b)
+    bound a b p e = (omega (linear, e.0), omega (linear, e.1))
+
+pub up-quotient : (a : ℤ) {b : ℤ} (h : 𝟘 < b) →
+    let p = b * div-up a b h in (p - b < a) × (a ≤ p)
+up-quotient a {b} h = bound a b _ (up-rem a h)
+  where
+    bound : (a b p : ℤ) → (neg b < a - p) × (a - p ≤ 𝟘) → (p - b < a) × (a ≤ p)
+    bound a b p e = (omega (linear, e.0), omega (linear, e.1))
+
+pub nearest-quotient : (a : ℤ) {b : ℤ} (h : 𝟘 < b) →
+    let p = b * div-nearest a b h in (p + p - b ≤ a + a) × (a + a < p + p + b)
+nearest-quotient a {b} h = bound a b _ (nearest-rem a h)
+  where
+    bound : (a b p : ℤ) → (neg b ≤ (a - p) + (a - p)) × ((a - p) + (a - p) < b) →
+        (p + p - b ≤ a + a) × (a + a < p + p + b)
+    bound a b p e = (omega (linear, e.0), omega (linear, e.1))
+
+-- A tie between q and q + 1 selects the larger integer, including when a is negative
+pub half-up : (a b q : ℤ) (h : 𝟘 < b) → a + a ≡ b * q + b * q + b →
+    div-nearest a b h ≡ q + 𝟙
+unfolding div-nearest
+half-up a b q h e =
+    rw (tie a b q e) (mul-div_cancel_left _ (λ z. omega (linear, h)))
+  where
+    tie : (a b q : ℤ) → a + a ≡ b * q + b * q + b → a + a + b ≡ (b + b) * (q + 𝟙)
+    tie a b q e = rw (mul-add, mul-one, add-mul) (omega linear)

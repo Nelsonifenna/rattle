@@ -1,0 +1,56 @@
+from native.Int use 𝟘, 𝟙, neg_succ, of_nat, ◌+◌, ◌-◌, computes
+from std.Bool use true, false
+from std.List use [], ◌∷◌
+from std.Path use ◌≡◌, refl
+from tvm.Values use MAX, MIN, initial, accept, integer, null, nan, ok, err, add, qadd, add-stack,
+    integer-overflow, type-error, underflow, out-of-gas, invalid, execute-add, charge
+from tvm.Division use div-down, div-up, div-nearest
+from tvm.Rounding use divide, positive, down, up, nearest
+
+mod _ where
+    unfolding div-down div-up div-nearest computes MIN MAX accept divide positive add-stack invalid charge
+
+    pub below : initial (integer (MIN - 𝟙) ∷ []) ≡ false
+    below = refl
+
+    pub endpoints :
+        initial (integer MIN ∷ integer (MIN + 𝟙) ∷ integer (neg_succ 0) ∷ integer 𝟘 ∷
+            integer 𝟙 ∷ integer (MAX - 𝟙) ∷ integer MAX ∷ null ∷ []) ≡ true
+    endpoints = refl
+
+    pub above : initial (integer (MAX + 𝟙) ∷ []) ≡ false
+    above = refl
+
+    pub no-external-nan : initial (nan ∷ []) ≡ false
+    no-external-nan = refl
+
+    pub ordinary : add-stack add (integer 𝟙 ∷ integer MAX ∷ []) ≡ err integer-overflow
+    ordinary = refl
+
+    pub quiet : add-stack qadd (integer (neg_succ 0) ∷ integer MIN ∷ null ∷ []) ≡ ok (nan ∷ null ∷ [])
+    quiet = refl
+
+    pub depth-first : add-stack qadd (null ∷ []) ≡ err underflow
+    depth-first = refl
+
+    pub type-first : add-stack qadd (nan ∷ null ∷ []) ≡ err type-error
+    type-first = refl
+
+    pub budget : execute-add add (of_nat 17) [] ≡ (neg_succ 0, err out-of-gas)
+    budget = refl
+
+    pub charged : execute-add qadd (of_nat 26) (integer 𝟙 ∷ integer 𝟙 ∷ []) ≡
+        (𝟘, ok (integer (of_nat 2) ∷ []))
+    charged = refl
+
+    pub zero-divisor : divide nearest 𝟙 𝟘 [] ≡ err integer-overflow
+    zero-divisor = refl
+
+    pub too-wide : divide down MIN (neg_succ 0) [] ≡ err integer-overflow
+    too-wide = refl
+
+    pub negative-divisor : divide up (of_nat 3) (neg_succ 1) [] ≡ ok (integer (neg_succ 0) ∷ [])
+    negative-divisor = refl
+
+    pub negative-tie : divide nearest (neg_succ 4) (of_nat 2) [] ≡ ok (integer (neg_succ 1) ∷ [])
+    negative-tie = refl
