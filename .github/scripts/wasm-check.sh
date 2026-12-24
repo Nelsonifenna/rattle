@@ -137,3 +137,5 @@ node tools/wasm/proofs/check-entry.mjs "$work/external project"
 RATTLE_HOST_HOME="$work/prefix/wasm" node --test tools/wasm/tests/{entry,proof,address,host-step,casts}.test.mjs
 (cd "$work" && node "$root/tools/wasm/tests/acceptance.mjs")
 (cd "$work" && node --test "$root/tools/wasm/tests/results.test.mjs")
+PATH="$components:$PATH" node tools/wasm/tests/commands.mjs "$work/prefix/wasm/bin/rattle-wasm" \
+    "$components/wasi_snapshot_preview1.command.wasm" "$work/wasm-summary.json"
