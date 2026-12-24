@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Clarified [EVAA lab prerequisites and saved replay files](tools/tolk/research/evaa/README.md#run-the-check)
+
 - Checked the nominal value and [offline replay](tools/tolk/tests/snapshot.test.ts) of internal messages sent with mode `1` in saved account traces
 
 - Added a [WASM skill](skills/rattle-wasm/SKILL.md) and a [deposit example](docs/index.md#run-a-wasm-library) that shares one module between JavaScript and Go
