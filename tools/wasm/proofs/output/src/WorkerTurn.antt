@@ -1,0 +1,177 @@
+-- A slot owns its stack and globals. Every turn reads the current memory,
+-- even when an earlier sender has yet to publish its job.
+from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌, ◌<◌, ◌≤◌
+from RattleDenotation.Platform use Event
+from RattleWasm.Machine use
+    Config, Frame, Step, Store, active, bytes-of, faulted, finished, frame, little
+from RattleWasm.Memory use Store as Stored
+from RattleWasm.Module use Module
+from RattleWasm.Numeric use i64
+from RattleWasmOutput.Host use Calls, Import, Site, calling, returned-to
+from RattleWasmOutput.Must use store-of
+from RattleWasmOutput.Output use State, Write, enqueue, exchange, publish
+from RattleWasmOutput.WorkerWait use Awake, Notify, Waiter, parked, selected
+from native.List use drop, length, take
+from std.Bool use true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use refl, ◌≡◌
+
+abbrev Words : Type 0
+Words = List ℕ
+
+pub record Shared : Type 0 where
+  pub memory : Words
+  pub out : State
+  pub trace : List Event
+  pub sleepers : List Waiter
+
+abbrev pub output-import : Import
+output-import = record {
+  space = [ 115, 121, 115 ];
+  name = [ 119, 114, 105, 116, 101 ];
+  sig = record { parameters = [ i64, i64, i64 ]; results = [ i64 ] };
+}
+
+abbrev pub payload : Shared → ℕ → ℕ → ℕ → Write
+payload sh id ptr n = record { thread = id; bytes = take n (drop ptr sh.memory) }
+
+abbrev pub emit : Shared → Write → Shared
+emit sh w = record sh { out = publish (enqueue sh.out w) w [] []; trace = sh.trace ++ exchange w }
+
+abbrev pub latest : Store → Shared → Store
+latest st sh = record st { memory = sh.memory }
+
+abbrev pub word : Shared → ℕ → ℕ
+word sh ptr = little (take 4 (drop ptr sh.memory))
+
+abbrev pub waiting : Site → ℕ → ℕ → ℕ → Config
+waiting s ptr expected timeout =
+    active
+      (frame s.arity (254 ∷ 1 ∷ 2 ∷ 0 ∷ s.tail) (timeout ∷ expected ∷ ptr ∷ s.stack) s.locals
+        s.labels)
+      s.callers s.store
+
+abbrev pub notifying : Site → ℕ → ℕ → Config
+notifying s ptr count =
+    active (frame s.arity (254 ∷ 0 ∷ 2 ∷ 0 ∷ s.tail) (count ∷ ptr ∷ s.stack) s.locals s.labels)
+      s.callers s.store
+
+abbrev pub reading : Site → ℕ → Config
+reading s ptr =
+    active (frame s.arity (254 ∷ 16 ∷ 2 ∷ 0 ∷ s.tail) (ptr ∷ s.stack) s.locals s.labels) s.callers
+      s.store
+
+pub data Turn (m : Module) (imports : List Import) (id : ℕ)
+    : Shared → Config → Shared → Config → Type 0 where
+  core : {fr : Frame} {cs : List Frame} {st : Store} {next : Config} (sh : Shared)
+      → Step m (active fr cs (latest st sh)) next
+      → Turn m imports id sh (active fr cs st) (record sh { memory = (store-of next).memory }) next
+  store : (sh : Shared) (s : Site) (ptr value : ℕ) (memory : Words)
+      → ptr % 4 ≡ 0
+      → value < 4294967296
+      → Stored sh.memory ptr (bytes-of 4 value) true memory
+      → Turn m imports id sh
+          (active
+            (frame s.arity (254 ∷ 23 ∷ 2 ∷ 0 ∷ s.tail) (value ∷ ptr ∷ s.stack) s.locals s.labels)
+            s.callers s.store)
+          (record sh { memory = memory })
+          (returned-to s [] memory)
+  write : (sh : Shared) (s : Site) (ptr n : ℕ)
+      → Calls imports s output-import [ 1, ptr, n ]
+      → 0 < n
+      → ptr + n ≤ length sh.memory
+      → sh.out.waiting ≡ []
+      → sh.out.published + n ≤ 1048576
+      → Turn m imports id sh
+          (calling s [ 1, ptr, n ])
+          (emit sh (payload sh id ptr n))
+          (returned-to s [ n ] sh.memory)
+  load : (sh : Shared) (s : Site) (ptr : ℕ)
+      → ptr % 4 ≡ 0
+      → ptr + 4 ≤ length sh.memory
+      → Turn m imports id sh (reading s ptr) sh (returned-to s [ word sh ptr ] sh.memory)
+  mismatch : (sh : Shared) (s : Site) (ptr expected timeout : ℕ)
+      → Awake id sh.sleepers
+      → ptr % 4 ≡ 0
+      → ptr + 4 ≤ length sh.memory
+      → expected < 4294967296
+      → timeout < 18446744073709551616
+      → (word sh ptr ≡ expected → ⊥)
+      → Turn m imports id sh (waiting s ptr expected timeout) sh (returned-to s [ 1 ] sh.memory)
+  park : (sh : Shared) (s : Site) (ptr expected timeout : ℕ)
+      → Awake id sh.sleepers
+      → ptr % 4 ≡ 0
+      → ptr + 4 ≤ length sh.memory
+      → expected < 4294967296
+      → timeout < 18446744073709551616
+      → word sh ptr ≡ expected
+      → Turn m imports id sh
+          (waiting s ptr expected timeout)
+          (record sh { sleepers = sh.sleepers ++ [ parked id ptr ] })
+          (waiting s ptr expected timeout)
+  notify : (sh : Shared) (s : Site) (ptr count k : ℕ) (next : List Waiter)
+      → ptr % 4 ≡ 0
+      → ptr + 4 ≤ length sh.memory
+      → count < 4294967296
+      → Notify ptr count sh.sleepers next k
+      → Turn m imports id sh
+          (notifying s ptr count)
+          (record sh { sleepers = next })
+          (returned-to s [ k ] sh.memory)
+  -- A notified worker consumes the receipt exactly once. A finite wait
+  -- can instead time out before selection, when its deadline expires.
+  receive : (sh : Shared) (s : Site) (ptr expected timeout : ℕ) (before after : List Waiter)
+      → sh.sleepers ≡ before ++ (selected id ptr ∷ after)
+      → Turn m imports id sh
+          (waiting s ptr expected timeout)
+          (record sh { sleepers = before ++ after })
+          (returned-to s [ 0 ] sh.memory)
+  expire : (sh : Shared) (s : Site) (ptr expected timeout : ℕ) (before after : List Waiter)
+      → timeout < 9223372036854775808
+      → sh.sleepers ≡ before ++ (parked id ptr ∷ after)
+      → Turn m imports id sh
+          (waiting s ptr expected timeout)
+          (record sh { sleepers = before ++ after })
+          (returned-to s [ 2 ] sh.memory)
+
+-- A trace can stop at any instruction. A scheduler can switch slots there.
+pub data Turns (m : Module) (imports : List Import) (id : ℕ)
+    : Shared → Config → Shared → Config → Type 0 where
+  pause : {sh : Shared} {a : Config} → Turns m imports id sh a sh a
+  continue : {a b c : Config} {s t u : Shared}
+      → Turn m imports id s a t b
+      → Turns m imports id t b u c
+      → Turns m imports id s a u c
+
+pub retired :
+    {m : Module} {imports : List Import} {id : ℕ} {a b : Shared} {st : Store} {words : Words}
+    {c : Config}
+    → Turns m imports id a (finished words st) b c
+    → (a ≡ b) × (c ≡ finished words st)
+retired pause = (refl, refl)
+retired (continue step _) = elim step [ ]
+
+pub failed : {m : Module} {imports : List Import} {id : ℕ} {a b : Shared} {st : Store} {c : Config}
+    → Turns m imports id a (faulted st) b c
+    → (a ≡ b) × (c ≡ faulted st)
+failed pause = (refl, refl)
+failed (continue step _) = elim step [ ]
+
+-- Rattle records the request and its reply in separate MIR steps.
+-- An individual turn issues at most one exchange.
+pub data Effect (before : List Event) : List Event → Type 0 where
+  silent : Effect before before
+  printed : (w : Write) → Effect before (before ++ exchange w)
+
+pub effect : {m : Module} {imports : List Import} {id : ℕ} {a b : Shared} {x y : Config}
+    → Turn m imports id a x b y
+    → Effect a.trace b.trace
+effect (core _ _) = silent
+effect (store _ _ _ _ _ _ _ _) = silent
+effect {id = id} (write sh _ ptr n _ _ _ _ _) = printed (payload sh id ptr n)
+effect (load _ _ _ _ _) = silent
+effect (mismatch _ _ _ _ _ _ _ _ _ _ _) = silent
+effect (park _ _ _ _ _ _ _ _ _ _ _) = silent
+effect (notify _ _ _ _ _ _ _ _ _ _) = silent
+effect (receive _ _ _ _ _ _ _ _) = silent
+effect (expire _ _ _ _ _ _ _ _ _) = silent

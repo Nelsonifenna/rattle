@@ -1,5 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { list } from '../proofs/deposit.mjs'
 import { readFileSync } from 'node:fs'
 import { verifyTerm } from '../proofs/entry.mjs'
 
@@ -55,7 +57,7 @@ const changes = [
     ['short-step', 'WasiHost [ write-import ] (λ _. true)', 'WasiHost [ write-import ] (λ _. false)'],
     ['unlock', 'shared-memory = [ 0, 0, 0, 0, 88 ]', 'shared-memory = [ 0, 0, 0, 0, 89 ]'],
     ['mismatch', 'site [ 1 ] waiting.shared-memory', 'site [ 0 ] waiting.shared-memory'],
-    ['worker-step', 'stdout sys 0', 'stdout sys 1'],
+    ['worker-step', 'run-worker sys 0', 'run-worker sys 1'],
     ['worker-step', '(printed sys 0 site 0 3)', '(record sys { shared-memory = [] })'],
     [
         'ffi-step',
@@ -90,6 +92,84 @@ rewind = reuse-child released [] [] 0 1 site fresh 7 9223372039002259457 32 64 1
             ),
         /TypeMismatch.*rewind/
     )
+})
+
+const worker = readFileSync(new URL('./worker-run.antt', import.meta.url), 'utf8')
+const moduleBytes = execFileSync('wat2wasm', ['--enable-threads', '-', '--output=-'], {
+    input: readFileSync(new URL('./worker.wat', import.meta.url))
+})
+
+function replay(bytes) {
+    assert.ok(WebAssembly.validate(bytes))
+    verifyTerm(worker + '\npub module-bytes : binary ≡ ' + list(bytes) + '\nmodule-bytes = refl\n')
+}
+
+test('Run B and C in slot 15 before A sends and preserve both effects on collection', () =>
+    replay(moduleBytes))
+
+test('Reject a worker that stores at address 12', () => {
+    const changed = Buffer.from(moduleBytes)
+    const pc = changed.indexOf(Buffer.from([65, 16, 32, 0, 254, 23]))
+    assert.ok(pc > 0)
+    changed[pc + 1] = 12
+    assert.throws(() => replay(changed), /TypeMismatch.*module-bytes/)
+})
+
+for (const [name, before, after] of [
+    ['before-send', 'snapshot fourth.out ≡ [ 66, 67 ]', 'snapshot fourth.out ≡ [ 67 ]'],
+    ['before-send', 'snapshot fourth.out ≡ [ 66, 67 ]', 'snapshot fourth.out ≡ [ 66, 67, 67 ]'],
+    ['before-send', 'fourth.shared-memory)) ≡ 67', 'fourth.shared-memory)) ≡ 66'],
+    ['ran-C', 'execute 67 0 66', 'execute 67 0 0'],
+    ['retain-globals', 'instance [ 11 ] (page 66 rest-of-page)', 'instance [ 12 ] (page 66 rest-of-page)'],
+    ['lost-C', 'active-D ] 2 external C 16 17', 'active-D ] 2 external C 15 16'],
+    ['won-D', '1 body posted-D', '1 body taken-D'],
+    ['claimed-C', '1 15 B (result 66) 2 external', '1 15 B (result 67) 2 external'],
+    ['dispatch-once', '[] [] 2 15 C (finished [] (result 67))', '[] [] 2 15 C again'],
+    [
+        'notify-parent',
+        'wake-site 0 4294967295 1 [ selected 0 0 ]',
+        'wake-site 0 4294967295 1 [ selected 1 0 ]'
+    ],
+    [
+        'receive-once',
+        'returned-to channel [ 0 ] done.shared-memory',
+        'returned-to channel [ 0 ] join-start.shared-memory'
+    ],
+    [
+        'reload-flag',
+        'workers = [ returned-to channel [ 1 ] done.shared-memory ]',
+        'workers = [ returned-to channel [ 0 ] done.shared-memory ]'
+    ],
+    ['late-wait', 'channel [ 1 ] done.shared-memory,', 'channel [ 0 ] done.shared-memory,'],
+    ['finite-timeout', 'returned-to channel [ 2 ]', 'returned-to channel [ 0 ]'],
+    [
+        'interrupted-join',
+        'fail {m = guest} {imports = []} crashed 1',
+        'fail {m = guest} {imports = []} crashed 2'
+    ]
+]) {
+    test('Reject a worker schedule with ' + after, () => {
+        const edited = worker.replace(before, after)
+        assert.notEqual(edited, worker)
+        assert.throws(() => verifyTerm(edited), new RegExp('TypeMismatch.*' + name))
+    })
+}
+
+test('Reject a second send from A after C completes', () => {
+    const attempt = `
+pub twice : Pool last [] [ sent 0 14 A, finished-C ]
+twice = send-job fourth [] [] [ finished-C ] 0 external 14 A sent-A refl
+`
+    assert.throws(() => verifyTerm(worker + attempt), /TypeMismatch.*twice/)
+})
+
+test('Reject a worker limit that skips an idle job in slot 15', () => {
+    const attempt = `
+pub skipped : Pool second [ ticket 2 external C 17 ] [ pending, finished-B ]
+skipped = finish-scan second [] [ pending, finished-B ] 2 external C 16 second.workers tt
+    probe-C (observe refl (unallocated second.workers 16 refl) (scanned second.workers refl))
+`
+    assert.throws(() => verifyTerm(worker + attempt), /TypeMismatch.*skipped/)
 })
 
 test('Reject a second publication to a reserved slot before startup', () => {
