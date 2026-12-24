@@ -269,11 +269,14 @@ RATTLE_WASM_CLI="$work/installed/bin/rattle-wasm" node --test "$root/tools/wasm/
 export RATTLE_WASM_STAGE="$work/installed/stage"
 node --test --test-name-pattern='Derive Counter|Tie a rejected Counter|Stop before a Counter|Explore both answers' "$root/tools/wasm/tests/address.test.mjs"
 node --test "$root"/tools/wasm/tests/{counter/test,profile.test,threads.test,ffi.test,wasi.test,fma.test,library.test}.mjs
+RATTLE_HOST_HOME="$work/installed" node --test "$root/tools/wasm/tests/exports.test.mjs"
 node "$root/tools/wasm/tests/acceptance.mjs"
 node --test "$root/tools/wasm/tests/results.test.mjs"
 ```
 
 The [suite](tests/acceptance.mjs) checks the 26 reference outputs and declared stops, 13 diagnostics against [pilot observations](../../spec/wasm/pilot.tsv) and both Counter traces
+
+The [library test](tests/exports.test.mjs) calls seven exports 549 times. For example, `maximum()` returns the bits of `4294967295u32`. JavaScript sees `-1` until the caller reads the result as unsigned with `>>> 0`. The test compares each answer with the MIR interpreter and native Linux code
 
 If a Counter runner prints a different line, read `firstDifference` in `wasm-summary.json`. A change from `count=7` to `count=8` on the second line in Node.js gives `runner: "node"` and `write: 2`. Both lines still start with `request=1`
 
@@ -316,6 +319,7 @@ The [negative test](tests/entry.test.mjs) changes a literal from 42 to 43 and ru
 
 | Source | Selected change |
 |---|---|
+| [Brendan Irvine-Broque](https://github.com/irvinebroque/rattle/commit/90a02dd1b1bdf1622ec9a140dea9759b6d3794d3) | Compare the [math functions and arguments](tests/exports/) with the installed library build |
 | [mikamika06](https://github.com/ever-guild/rattle/blob/eddf482896cb6552ec5566c951a60f856d181f8c/host/threads.mjs) | Reuse worker slots with atomics in [Node.js and browsers](host.mjs), retain the local worker limit |
 | [Jerry Xiao](https://github.com/i098/rattle.wasm/blob/a36819b40ee1fd2b7144deb1eeb7bb449dc793e8/rattle/compiler/backend/codegen/wasm64/src/wasi.rt) | Adapt the [Preview 1 signatures](wasi.mjs) to the wasm32 import checker, leave the separate WASI threads extension out |
 | [Gordon Smith](https://github.com/GordonSmith/rattle/tree/b91791ecce2331259048e992ff10a74d8941a5b3/wasm-model) | Use the [integer decoder and machine](proofs/model/) with the [shared byte definitions](proofs/shared/) |
