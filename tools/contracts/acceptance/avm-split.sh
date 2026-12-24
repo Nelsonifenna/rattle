@@ -6,7 +6,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 sdk=$(realpath -e "${SDK_SOURCE:?Set SDK_SOURCE to AVM SDK 0.7.7}")
 (
   cd "$sdk"
-  printf '%s  SHA256SUMS\n' c890867186550d75204867397b347033a115086970f6d960035c6e4883e252ff | sha256sum --check
+  printf '%s  SHA256SUMS\n' c890867186550d75204867397b347033a115086970f6d960035c6e4883e252ff | sha256sum --quiet --check
   sha256sum --quiet --check SHA256SUMS
 )
 source_dir=$(realpath -e "$1")
@@ -31,5 +31,4 @@ cp "$here/../adapters/acki/split.rs" host/node/libs/avm-state-index/examples/spl
 cargo +1.98.0 run --locked --offline --manifest-path host/Cargo.toml \
   --package avm-state-index --example split > routes.txt
 cp views.bin mask.bin request.bin routes.txt host/PROVENANCE.md "$out"
-python3 -B "$here/split.py" "$source_dir" "$out" >"$out/split.json"
-cat "$out/split.json"
+python3 -B "$here/split.py" "$source_dir" "$out" | tee "$out/split.json"

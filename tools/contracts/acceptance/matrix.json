@@ -128,7 +128,6 @@
       "scope": "NEAR accepts the exact AVM batch bytes and refuses process_message at method resolution. AVM admits the operation and rejects the NEAR module at import validation",
       "evidence": [
         "tools/contracts/acceptance/avm-cross.sh#ImportNotAllowed",
-        "tools/contracts/acceptance/companions.py#Wrong actor",
         "tools/contracts/adapters/near/tests/cross.rs#MethodInvalidSignature"
       ]
     },
@@ -155,10 +154,12 @@
       "id": "A02",
       "requirement": "Missing descriptor, foreign ACAB and unsupported import preserve partial inventory and block dependent claims",
       "gate_status": "verified",
-      "scope": "SDK 0.7.7. Missing descriptor and wallet ACAB rejected before funding. NEAR imports rejected at deployment after charging. Static inventory remains available",
+      "scope": "SDK 0.7.7. Missing descriptor and wallet ACAB rejected before funding. NEAR imports rejected at deployment after charging. Static inventory remains available Both actor triples match unique build records. A swapped ACAB, ambiguous match or altered comparison fails",
       "evidence": [
         "tools/contracts/acceptance/avm-cross.sh#ACAB_SCHEMA_MISMATCH",
-        "tools/contracts/acceptance/avm-cross.sh#ImportNotAllowed"
+        "tools/contracts/acceptance/avm-cross.sh#ImportNotAllowed",
+        "tools/contracts/acceptance/companions.py#Wrong actor",
+        "tools/contracts/tests/offline.rs#a02_preserves_inventory_and_refuses_conflicting_companions"
       ]
     },
     {
@@ -198,7 +199,7 @@
       "id": "A06",
       "requirement": "Same-DApp split/unsplit and failures preserve payer, meter, reserve, value and terminal status",
       "gate_status": "partial",
-      "scope": "Nine stand deliveries cover unsplit same-DApp, paid cross-DApp, remote and callback failures, rent and frozen rejection. The SDK routing index separates the original accounts under a controlled split. A paid replay verifies cost. No committed post-split reserve transfer was observed",
+      "scope": "Nine stand deliveries cover unsplit same-DApp, paid cross-DApp, remote and callback failures, rent and frozen rejection. The SDK routing index separates the original accounts under a controlled split. A paid replay verifies cost. No committed post-split reserve transfer was observed. The split check exits 5",
       "evidence": [
         "tools/contracts/acceptance/avm-routing.sh#route.deploy",
         "tools/contracts/acceptance/routing.py#paidReplay",

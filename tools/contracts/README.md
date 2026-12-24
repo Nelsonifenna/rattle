@@ -299,6 +299,8 @@ The installer checks both binaries, the model, templates, collector sources and 
 
 Run `packaging/smoke.sh` after a debug build to test missing files, rollback and old replay. Pass a previous source tree with its own debug binaries to exercise a previous driver
 
+`python3 acceptance/audit.py` checks the inventory and lists open gates. Add `--require-complete` to return 5 while any gate remains open. Run the host checks separately
+
 **Release decision** Keep WC/1 in draft. The offline tools do not include an AVM stand, a NEAR sandbox or the proof toolchain. [A06](acceptance/matrix.json) still needs an observed reserve transfer after a same-DApp split
 
 ## Review host effects
@@ -315,9 +317,9 @@ acceptance/avm-ingress.sh boundary-evidence ingress-evidence
 acceptance/avm-history.sh block-evidence
 acceptance/avm-memory.sh memory-evidence
 acceptance/avm-routing.sh routing-evidence
-acceptance/avm-split.sh routing-evidence split-evidence
 acceptance/avm-cross.sh near-evidence rotation-evidence cross-evidence
 acceptance/avm-profiles.sh "$SDK_074" "$SDK_075" profile-evidence
+acceptance/avm-split.sh routing-evidence split-evidence
 ```
 
 The NEAR audit follows the reservation fixture through all action receipts, dependencies and refunds. It expects one gas refund per call receipt. The fixture suite also runs both arrival orders, a gas-starved callback, deployment before a callback and a storage stake failure
@@ -343,6 +345,8 @@ The memory test records a successful guest output that the stand discards with s
 The routing test deploys the same receiver in two DApps. It checks every callback against its cause, separates fees from transferred value and verifies the unpaid rent threshold. The ninth delivery reaches a frozen account. Review `routing-evidence/settlement.json` for the nine outcomes
 
 Use `rattle-contract audit resources --evidence fee.json` for one ordinary internal delivery. [The schema](schemas/wc.json) names the inputs. Each endpoint carries the same view and epoch, its 34-byte thread and its DApp and account IDs concatenated as lowercase hex. Amounts and meter readings use decimal strings. The audit checks the supplied route, cap, charge and recipient. It cannot authenticate the view or prove a transfer
+
+The split test saves `split.json` and exits 5 on SDK 0.7.7. Check `missing` for the evidence still needed. The `splitQuote` field has no committed balance changes
 
 The split test passes that same-DApp message to the SDK routing index. Both addresses start on one thread. A change to one account bit in the routing rule puts them on different threads. The paid guest replay costs one SHELL. The audit rejects stale routing, mixed epochs and a refund to the callback on success. Extract the unsplit example with `jq .localFeeInput split-evidence/split.json > fee.json`. The stand has no partition switch, so A06 still needs the actual post-split reserve transfer
 

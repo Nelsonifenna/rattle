@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Validate WC acceptance matrix IDs and that cited test evidence is tracked."""
+import argparse
 import json
-import re
 import subprocess
 import sys
 from pathlib import Path
@@ -17,6 +17,9 @@ def fail(message):
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--require-complete", action="store_true", help="Exit 5 for open matrix entries")
+    args = parser.parse_args()
     matrix = json.loads(MATRIX.read_text())
     rows = matrix.get("rows", [])
     ids = [row.get("id") for row in rows]
@@ -24,8 +27,13 @@ def main():
         return fail(f"matrix IDs/order differ; expected 36, found {len(ids)}")
     tracked = set(subprocess.check_output(["git", "ls-files", "-z"], cwd=ROOT).decode().split("\0"))
     errors = []
+    pending = []
     for row in rows:
-        gate = row.get("gate_status", "blocked")
+        gate = row.get("gate_status")
+        if gate != "verified":
+            pending.append(row["id"])
+        if not row.get("scope") or not row.get("requirement"):
+            errors.append(f"{row['id']} needs a requirement and a scope")
         if gate not in {"blocked", "partial", "verified"}:
             errors.append(f"{row['id']}: invalid gate_status {gate!r}")
         evidence = row.get("evidence", [])
@@ -41,8 +49,11 @@ def main():
                 errors.append(f"{row['id']}: evidence selector missing: {ref}")
     if errors:
         return fail("\n".join(errors))
-    print(f"OK: {len(rows)} IDs; evidence paths tracked; non-blocked rows have references")
-    print("NOTE: evidence links are inventory references, not proof that future gates passed")
+    print(f"Checked evidence links for {len(rows)} gates. No host checks ran")
+    if pending:
+        print("Open gates", ", ".join(pending))
+        if args.require_complete:
+            return 5
     return 0
 
 
