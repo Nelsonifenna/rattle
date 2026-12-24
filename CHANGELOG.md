@@ -6,6 +6,7 @@ Build the [deposit rule](tools/wasm/README.md#share-a-rule-across-applications) 
 
 With a balance of 60 and a limit of 100, a deposit of 50 leaves the balance at 60 and a deposit of 40 brings it to 100
 
+- Clarified [EVAA lab prerequisites and saved replay files](tools/tolk/research/evaa/README.md#run-the-check)
 - Run a trusted program in Node.js 24, [Chromium or Firefox](tools/wasm/README.md#run-the-same-program-in-a-browser) with optional workers and shared memory
 - Build a [WASI command](tools/wasm/README.md#choose-the-wasi-version) for a runtime that supplies the file and environment access the program needs
 - [Check a packet sequence across zero](tools/wasm/README.md#track-a-packet-sequence-across-zero) for every pair of `u32` inputs and [replay the proof](tools/wasm/README.md#check-the-proof-with-antt) with the bundled AnTT checker

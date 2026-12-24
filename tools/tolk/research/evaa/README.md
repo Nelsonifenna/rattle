@@ -12,12 +12,18 @@ Both pool snapshots show 253 net, but only the first agrees with the two account
 
 ## Run the check
 
-From this project directory with the [release tools](https://github.com/ever-guild/rattle/tree/main/tools/tolk#install-the-release) on PATH
+Install the [release prerequisites](https://github.com/ever-guild/rattle/tree/main/tools/tolk#install-the-release) first, including Node.js 24 and Acton 1.2.1, and put the release tools on PATH
+
+Then from this project directory
 
 ```bash
 rattle-tolk check --json
 rattle-tolk replay .rattle-tolk/runs/latest/bundle.json --case positions --json
 ```
+
+The first check also verifies the standard library and can take several minutes
+
+`bundle.json` indexes the files in its run directory. Replay also needs the matching local model executable, so keep the whole run directory and project model together rather than copying `bundle.json` alone
 
 Expect `modelProof=proved` and `traceCheck=matched` for two steps
 
