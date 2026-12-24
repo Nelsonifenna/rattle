@@ -205,6 +205,7 @@ acceptance/avm-rotation.sh rotation-evidence
 acceptance/avm-boundary.sh boundary-evidence
 acceptance/avm-ingress.sh boundary-evidence ingress-evidence
 acceptance/avm-memory.sh memory-evidence
+acceptance/avm-routing.sh routing-evidence
 acceptance/avm-cross.sh near-evidence rotation-evidence cross-evidence
 acceptance/avm-profiles.sh "$SDK_074" "$SDK_075" profile-evidence
 ```
@@ -222,6 +223,10 @@ The stand identifies runtime `7df503c0d9af`. The bundled host sources identify `
 Run `python3 acceptance/upgrade.py upgrade-evidence` to recheck the published package, both selections and the pending forward across migration. The sender retains a forward count of one and a callback count of zero. Queue delivery remains unknown
 
 The memory test records a successful guest output that the stand discards with status 56. Check the compute meter, page price, reserve and total debit with `rattle-contract audit memory --evidence memory-evidence/memory.json`. Zero reserve fails external routing, so the preflight control uses the SDK payment preview on the captured input
+
+The routing test deploys the same receiver in two DApps. It checks every callback against its cause, separates fees from transferred value and verifies the unpaid rent threshold. The ninth delivery reaches a frozen account. Review `routing-evidence/settlement.json` for the nine outcomes
+
+The stand exposes no partition switch. A paid replay of the local guest input measures the fee under that policy. A06 still needs an observed split within one DApp
 
 The cross-target test deploys the same bytes on both local hosts. AVM rejects the NEAR imports after charging. NEAR stores the AVM module and rejects its method signature on invocation
 

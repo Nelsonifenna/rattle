@@ -186,8 +186,10 @@
       "id": "A06",
       "requirement": "Same-DApp split/unsplit and failures preserve payer, meter, reserve, value and terminal status",
       "gate_status": "partial",
-      "scope": "Synthetic reserve destinations and charges",
+      "scope": "Nine stand deliveries cover unsplit same-DApp, paid cross-DApp, remote and callback failures, rent and frozen rejection. Pricing the same guest input as paid is a counterfactual. No observed partition split",
       "evidence": [
+        "tools/contracts/acceptance/avm-routing.sh#route.deploy",
+        "tools/contracts/acceptance/routing.py#paidReplay",
         "tools/contracts/src/resources.rs#eight_scenario_vectors"
       ]
     },
