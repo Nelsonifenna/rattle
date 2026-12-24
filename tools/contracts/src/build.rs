@@ -269,6 +269,7 @@ pub fn run(args: Build) -> Result<Value> {
     if m["actors"] != crate::project::manifest(t)["actors"] {
         return Err(invalid("Unknown actor build recipe"));
     }
+    require_helpers(t, &lock, true)?;
     let out = match args.out {
         Some(dir) => dir,
         None => crate::compare::bundle_dir(root)?,

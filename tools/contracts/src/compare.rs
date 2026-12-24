@@ -118,6 +118,7 @@ pub fn missing_proofs(registry: &Value) -> Vec<Value> {
     }).collect()
 }
 const BUNDLE_INPUTS: &[(&str, &str)] = &[
+    ("interface.json", INTERFACE),
     ("scope.json", SCOPE),
     ("projection.json", PROJECTION),
     ("proof/obligations.json", REGISTRY),
@@ -162,7 +163,8 @@ fn validate_inputs(files: &Files, lock: &Value) -> Result<()> {
         || lock["driver"] != driver
         || lock["checkerGraph"] != crate::proof::graph()
         || lock["oracleProtocol"] != "wc/step/1"
-        || tools != json!({"oracleSha256":lock["oracle"],"driverSha256":driver,"runtime":runtime})
+        || tools
+            != json!({"helpers":lock["helpers"],"oracleSha256":lock["oracle"],"driverSha256":driver,"runtime":runtime})
         || lock["oracle"] != oracle_hash()?
     {
         return Err(Problem(
@@ -553,7 +555,7 @@ pub fn run(args: Run, strict: bool) -> Result<Value> {
         }
     };
     files.insert("raw/observations.json".into(), observations);
-    files.insert("tools.json".into(),json_bytes(&json!({"oracleSha256":lock["oracle"],"driverSha256":lock["driver"],"runtime":if files.contains_key("host/run.json"){"executed"}else{"not-run"}})));
+    files.insert("tools.json".into(),json_bytes(&json!({"helpers":lock["helpers"],"oracleSha256":lock["oracle"],"driverSha256":lock["driver"],"runtime":if files.contains_key("host/run.json"){"executed"}else{"not-run"}})));
     let mut report = evaluate(&mut files, strict, &args.claim)?;
     let bundle = match args.bundle {
         Some(dir) => dir,

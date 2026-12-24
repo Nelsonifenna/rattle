@@ -23,6 +23,14 @@ Use `acki-avm-v2` for the other starter. Both start with open obligations. A fre
 
 Use `attach` with the same selection as `inspect` and a fresh `--out` outside the source tree. The sidecar records the source inventory and a copy of the selected bytes. It excludes Git metadata and Cargo target directories. Run `generate` and review the diff before `lock --update`
 
+## Review a change
+
+Edit `verification/interface.json` with the wrapper. Keep the origin of each declaration explicit. A raw attachment starts with no declared methods. Exports remain separate
+
+`generate --check` returns 2 on drift without writing. Review `changes` for added, removed and changed methods, callers, codecs, state, effects, gas, dependencies, tests and proof coverage. The driver reads the AVM manifest, Cargo inputs and wrapper hashes without running build scripts. A changed Rust file still needs review
+
+`generate` writes only `verification/generated.json`. Then `lock --update` shows the file and tool changes and invalidates earlier evidence. Neither command approves the semantics. Execution requires the recorded worker programs. Offline replay checks the saved tool inventory without running those programs
+
 ## Inspect a contract offline
 
 Run from `tools/contracts` with Rust and Cargo. The example uses WABT to assemble a fixture whose start function would trap if called
@@ -171,7 +179,7 @@ rattle-contract reexecute --project local --bundle run --index-sha256 "$index" -
 
 Only `check` can report a scoped pass. It runs the host in an isolated network namespace. A supplied recording leaves strict execution open. Replay does no build or network I/O. Reexecution rebuilds both guests, starts a new host and maps the new identities to the original roles and causal positions. Both fee journals remain available
 
-Run the complete acceptance check for each profile. Each invocation creates a new project, runs both executions and rejects five reindexed substitutions
+Run the complete acceptance check for each profile. Each invocation creates a new project, runs both executions and rejects seven reindexed substitutions
 
 ```sh
 acceptance/reference.sh near-wasm-v1 near-check

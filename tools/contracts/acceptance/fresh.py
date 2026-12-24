@@ -91,7 +91,7 @@ def mutate(driver, original, scratch, name, field, value):
                             capture_output=True, timeout=60)
     reply = json.loads(result.stdout)
     require(result.returncode == 5 and reply["error"]["code"] in
-            {"INVALID_INPUT", "REPLAY_DIVERGENCE", "REPLAY_TOOL_MISMATCH"},
+            {"INVALID_INPUT", "REPLAY_DIVERGENCE", "REPLAY_TOOL_MISMATCH", "REPLAY_INPUT_MISMATCH"},
             f"Wrong refusal for {name} {reply.get('error')}")
 
 
@@ -113,6 +113,8 @@ def main(root):
     require(sha(driver) == read(original / "lock.json")["driver"], "Use the same driver")
     with tempfile.TemporaryDirectory() as work:
         for name, field, value in [
+            ("tools.json", ["helpers", "/usr/bin/bwrap"], "0" * 64),
+            ("interface.json", ["gas"], {}),
             ("host/run.json", ["runtime", "hostSha256"], "0" * 64),
             ("host/build.json", ["actors", 0, "comparison", "contract.wasm", "identical"], False),
             ("proof/exercises.json", ["schedules"], []),
@@ -120,7 +122,7 @@ def main(root):
             ("report.json", ["pass"], False),
         ]:
             mutate(driver, original, Path(work), name, field, value)
-    print(f"{first['target']} verified two host runs, 15 model orders and five rejected substitutions")
+    print(f"{first['target']} verified two host runs, 15 model orders and seven rejected substitutions")
 
 
 if __name__ == "__main__":

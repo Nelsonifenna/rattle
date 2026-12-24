@@ -581,3 +581,92 @@ fn c01_untrusted_runner_pin_cannot_approve_a_near_fixture() {
     );
     assert!(!project.exists());
 }
+
+#[test]
+fn generation_and_lock_explain_semantic_drift_without_approving_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let p = create(dir.path(), "acki-avm-v2");
+    let root = Path::new(&p);
+    let generated = root.join("verification/generated.json");
+    let before = fs::read(&generated).unwrap();
+    let abi = root.join("contracts/worker/avm-contract.toml");
+    let change = fs::read_to_string(&abi)
+        .unwrap()
+        .replace("peer.bind", "peer.attach")
+        .replace("external", "internal")
+        .replace("owner_key_offset = 0", "owner_key_offset = 2")
+        .replace("len = 64", "len = 32");
+    fs::write(abi, change).unwrap();
+    let deps = root.join("contracts/worker/Cargo.toml");
+    fs::write(
+        &deps,
+        fs::read_to_string(&deps).unwrap() + "\nnewlib = \"=1.2.3\"\n",
+    )
+    .unwrap();
+    let interface = root.join("verification/interface.json");
+    let mut declaration = read(&interface);
+    declaration["gas"]["worker.request"] = json!("9 SHELL");
+    declaration["effects"]["worker.request"] = json!([]);
+    write(&interface, &declaration);
+    let scope = root.join("verification/scope.json");
+    let mut scope_data = read(&scope);
+    scope_data["cases"] = json!([]);
+    scope_data["assumptions"] = json!([]);
+    scope_data["properties"] = json!([]);
+    write(&scope, &scope_data);
+    let diff = command(&["generate", "--check", "--project", &p], 2);
+    assert_eq!(fs::read(&generated).unwrap(), before);
+    assert_eq!(
+        command(&["lock", "--update", "--project", &p], 2)["error"]["code"],
+        "GENERATION_DRIFT"
+    );
+    assert_eq!(diff["error"]["code"], "GENERATION_DRIFT");
+    let changes = &diff["changes"];
+    for field in [
+        "entrypoints",
+        "callerClasses",
+        "codecs",
+        "state",
+        "gas",
+        "effects",
+        "dependencies",
+        "tests",
+        "assumptions",
+        "proofCoverage",
+        "sources",
+    ] {
+        assert!(changes[field].is_object(), "{field}");
+    }
+    assert_eq!(changes["entrypoints"]["removed"]["peer.bind"]["input"], 2);
+    assert_eq!(changes["callerClasses"]["added"]["peer.attach"], "internal");
+    assert_eq!(
+        changes["gas"]["changed"]["worker.request"]["before"],
+        "8 SHELL"
+    );
+    assert_eq!(
+        changes["gas"]["changed"]["worker.request"]["after"],
+        "9 SHELL"
+    );
+    assert_eq!(
+        command(&["generate", "--project", &p], 0)["changes"],
+        *changes
+    );
+    let updated = command(&["lock", "--update", "--project", &p], 0);
+    assert_eq!(updated["priorEvidenceValid"], false);
+    assert_eq!(updated["semanticsApproved"], false);
+    assert_eq!(updated["changes"]["state"], changes["state"]);
+    assert_eq!(read(&interface), declaration);
+    let lock = root.join("rattle-contract.lock.json");
+    let mut stale = read(&lock);
+    stale["helpers"]["/usr/bin/bwrap"] = json!("0".repeat(64));
+    write(&lock, &stale);
+    assert_eq!(
+        command(&["build", "--project", &p], 2)["error"]["code"],
+        "STALE_LOCK"
+    );
+    assert_eq!(
+        command(&["lock", "--update", "--project", &p], 0)["changes"]["toolchain"]["changed"]["helpers"]
+            ["before"],
+        stale["helpers"]
+    );
+}

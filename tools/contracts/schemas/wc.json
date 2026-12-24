@@ -4,6 +4,7 @@
   "oneOf": [
     {"$ref": "#/$defs/project"},
     {"$ref": "#/$defs/lock"},
+    {"$ref": "#/$defs/interface"},
     {"$ref": "#/$defs/request"},
     {"$ref": "#/$defs/reply"},
     {"$ref": "#/$defs/observations"},
@@ -14,6 +15,16 @@
     "digest": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
     "target": {"enum": ["near-wasm-v1", "acki-avm-v2"]},
     "credits": {"type": "string", "pattern": "^(0|[1-9][0-9]{0,38})$"},
+    "interface": {
+      "type": "object", "additionalProperties": false,
+      "required": ["schema", "origin", "entrypoints", "callerClasses", "codecs", "state", "effects", "gas"],
+      "properties": {
+        "schema": {"const": "wc/interface/1"}, "origin": {"type": "string", "minLength": 1},
+        "entrypoints": {"type": "object"}, "callerClasses": {"type": "object"},
+        "codecs": {"type": "object"}, "state": {"type": "object"},
+        "effects": {"type": "object"}, "gas": {"type": "object"}
+      }
+    },
     "actor": {
       "type": "object",
       "required": ["id", "code"],
@@ -55,16 +66,17 @@
     },
     "lock": {
       "type": "object", "additionalProperties": false,
-      "required": ["schema", "files", "inputs", "driver", "checkerGraph", "oracle", "oracleProtocol", "sourceBinding"],
+      "required": ["schema", "files", "inputs", "driver", "helpers", "checkerGraph", "oracle", "oracleProtocol", "sourceBinding"],
       "properties": {
         "schema": {"const": "wc/lock/1"},
         "files": {"type": "object", "minProperties": 1, "maxProperties": 4096, "additionalProperties": {"$ref": "#/$defs/digest"}},
         "inputs": {
           "type": "object",
           "required": ["schema", "target", "actors", "bounds", "runtime.json", "verification/cases/interleaved.json",
-                       "verification/scope.json", "verification/negative/controls.json", "verification/projection.json", "verification/obligations.json"],
+                       "review", "verification/interface.json", "verification/scope.json", "verification/negative/controls.json", "verification/projection.json", "verification/obligations.json"],
           "properties": {"schema": {"const": "wc/inputs/1"}, "target": {"$ref": "#/$defs/target"}}
         },
+        "helpers": {"type": "object", "minProperties": 6, "additionalProperties": {"oneOf": [{"$ref": "#/$defs/digest"}, {"type": "null"}]}},
         "driver": {"$ref": "#/$defs/digest"},
         "checkerGraph": {"type": "object", "required": ["compiler", "bazel", "inputs", "target", "targetIsa"]},
         "oracle": {"$ref": "#/$defs/digest"},
@@ -178,7 +190,7 @@
           "operation": {"const": "check"}, "claim": {"const": "local"}, "coverage": {"const": "complete"},
           "runtimeAdmission": {"const": "executed"}, "sourceBinding": {"const": "exact-bytes"},
           "traceCheck": {"const": "matched"}, "modelProof": {"const": "proved"}, "exit": {"const": 0},
-          "negativeControls": {"type": "object", "minProperties": 6}, "diagnostics": {"const": []}
+          "negativeControls": {"type": "object", "minProperties": 8, "required": ["first-write", "missing-request", "wrong-beneficiary", "second-credit", "wrong-peer", "wrong-sender", "stale-resolution", "handler-without-ticket"]}, "diagnostics": {"const": []}
         }
       }
     }

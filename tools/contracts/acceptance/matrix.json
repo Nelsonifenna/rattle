@@ -16,7 +16,7 @@
       "evidence": [
         "tools/contracts/tests/offline.rs#c01_c06_templates_require_proofs_and_positive_witnesses",
         "tools/contracts/acceptance/reference.sh#reexecute",
-        "tools/contracts/acceptance/fresh.py#five rejected substitutions",
+        "tools/contracts/acceptance/fresh.py#seven rejected substitutions",
         "tools/contracts/adapters/near/tests/sandbox.rs#async fn interleaved",
         "tools/contracts/acceptance/interleaved.py#Verified six host steps",
         "tools/contracts/src/native/near.rs#yield_id",

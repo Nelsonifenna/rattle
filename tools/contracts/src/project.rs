@@ -9,6 +9,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
+mod review;
+pub use review::{interface, require_helpers};
+pub const INTERFACE: &str = "verification/interface.json";
 pub const MANIFEST: &str = "rattle-contract.json";
 pub const LOCK: &str = "rattle-contract.lock.json";
 pub const SCOPE: &str = "verification/scope.json";
@@ -245,6 +248,7 @@ fn create(out: &Path, m: Value, attached: bool, approved: bool) -> Result<Value>
     if !attached {
         sdk(out, t)?;
     }
+    put(out, INTERFACE, &json_bytes(&interface(t, attached)))?;
     put(out, SCOPE, &json_bytes(&scope(t, approved)))?;
     put(
         out,
@@ -336,9 +340,18 @@ pub fn attach(args: Attach) -> Result<Value> {
 fn generated(root: &Path) -> Result<Value> {
     let m = load(root)?;
     let mut result = json!({"schema":"wc/inputs/1","actors":m["actors"],"target":m["target"],"bounds":m["bounds"]});
-    for name in [SCOPE, PROJECTION, REGISTRY, CASE, CONTROLS, "runtime.json"] {
+    for name in [
+        INTERFACE,
+        SCOPE,
+        PROJECTION,
+        REGISTRY,
+        CASE,
+        CONTROLS,
+        "runtime.json",
+    ] {
         result[name] = wire::read(&input::confined(root, Path::new(name))?)?;
     }
+    result["review"] = review::describe(root, &m, &result)?;
     Ok(result)
 }
 fn replace(root: &Path, path: &str, data: &[u8]) -> Result<()> {
@@ -347,30 +360,54 @@ fn replace(root: &Path, path: &str, data: &[u8]) -> Result<()> {
     f.persist(root.join(path)).map_err(|e| io(e.error))?;
     Ok(())
 }
+const GENERATED: &str = "verification/generated.json";
 fn generate_at(root: &Path, check: bool) -> Result<Value> {
-    let data = json_bytes(&generated(root)?);
-    let path = "verification/generated.json";
-    let same = input::read(&root.join(path), input::BYTE_LIMIT).is_ok_and(|b| b == data);
+    let next = generated(root)?;
+    let data = json_bytes(&next);
+    let path = root.join(GENERATED);
+    let previous = if path.try_exists().map_err(io)? {
+        input::read(
+            &input::confined(root, Path::new(GENERATED))?,
+            input::BYTE_LIMIT,
+        )?
+    } else {
+        Vec::new()
+    };
+    let same = previous == data;
+    let before = if previous.is_empty() {
+        Value::Null
+    } else {
+        wire::parse(&previous)?
+    };
+    let mut report = json!({"operation":"generate","changed":!same,"sha256":digest(&data),
+        "changes":review::changes(&before["review"],&next["review"]),"semanticsApproved":false});
     if !same {
         if check {
-            return Err(Problem(
-                2,
-                "GENERATION_DRIFT",
-                "Regenerate verification inputs".into(),
-            ));
+            report["exit"] = json!(2);
+            report["error"] =
+                json!({"code":"GENERATION_DRIFT","message":"Regenerate verification inputs"});
+        } else {
+            replace(root, GENERATED, &data)?;
         }
-        replace(root, path, &data)?;
     }
-    Ok(json!({"operation":"generate","changed":!same,"sha256":digest(&data)}))
+    Ok(report)
 }
 pub fn generate(args: Generate) -> Result<Value> {
     generate_at(&args.root.project, args.check)
 }
 pub fn snapshot(root: &Path) -> Result<Value> {
     let files = tree(root, false)?;
-    generate_at(root, true)?;
+    let inputs = generated(root)?;
+    let path = input::confined(root, Path::new(GENERATED))?;
+    if input::read(&path, input::BYTE_LIMIT)? != json_bytes(&inputs) {
+        return Err(Problem(
+            2,
+            "GENERATION_DRIFT",
+            "Regenerate verification inputs".into(),
+        ));
+    }
     Ok(
-        json!({"schema":"wc/lock/1","files":files,"inputs":generated(root)?,
+        json!({"schema":"wc/lock/1","files":files,"inputs":inputs,"helpers":review::helpers(target(&load(root)?)?),
         "driver":digest(&input::read(&std::env::current_exe().map_err(io)?,128*1024*1024)?),
         "checkerGraph":crate::proof::graph(),"oracle":crate::compare::oracle_hash()?,"oracleProtocol":"wc/step/1","sourceBinding":"missing"}),
     )
@@ -400,7 +437,7 @@ pub fn lock(args: Lock) -> Result<Value> {
         replace(root, LOCK, &json_bytes(&after))?;
     }
     Ok(
-        json!({"operation":"lock","changed":before!=after,"priorEvidenceValid":before==after,"before":before,"after":after,"semanticsApproved":false}),
+        json!({"operation":"lock","changed":before!=after,"priorEvidenceValid":before==after,"before":before,"after":after,"changes":review::locked(&before,&after),"semanticsApproved":false}),
     )
 }
 pub fn doctor(args: Project) -> Result<Value> {

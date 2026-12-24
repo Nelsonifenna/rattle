@@ -279,6 +279,7 @@ pub fn execute(project: &Path, lock: &Value, files: &mut Files) -> Result<()> {
     let t = target(&m)?;
     let runtime = &lock["inputs"]["runtime.json"];
     if lock["inputs"][SCOPE] != scope(t, true)
+        || lock["inputs"][INTERFACE] != interface(t, false)
         || runtime != &profile(t, &m["bounds"], true)?
         || m["bounds"] != manifest(t)["bounds"]
     {
@@ -298,6 +299,7 @@ pub fn execute(project: &Path, lock: &Value, files: &mut Files) -> Result<()> {
     }
     let work = tmp.path().join("work");
     fs::create_dir(&work).map_err(io)?;
+    require_helpers(t, lock, true)?;
     let out = worker(t, &work, &dir, runtime)?;
     native::collect(&out, &id(t), files)?;
     if verify(project)? != *lock {
@@ -320,6 +322,7 @@ pub fn validate(files: &Files, lock: &Value) -> Result<()> {
     };
     let m = wire::parse(get("manifest.json")?)?;
     let t = target(&m)?;
+    require_helpers(t, lock, false)?;
     let mut baseline = manifest(t);
     baseline["model"] = json!("reservation-v1");
     let run = wire::parse(get("host/run.json")?)?;
@@ -328,6 +331,7 @@ pub fn validate(files: &Files, lock: &Value) -> Result<()> {
     let runner = &runtime["collector"]["runnerSha256"];
     if m != baseline
         || lock["inputs"][SCOPE] != scope(t, true)
+        || lock["inputs"][INTERFACE] != interface(t, false)
         || *runtime != config(t, &m["bounds"], runner)
         || (t == Target::Near
             && runner

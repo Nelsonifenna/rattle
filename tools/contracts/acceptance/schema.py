@@ -35,6 +35,7 @@ def main(bin_dir, bundles):
                 subprocess.run([bin_dir / "rattle-contract", *argv], stdout=subprocess.DEVNULL, check=True)
             validator.validate(read(root / "rattle-contract.json"))
             validator.validate(read(root / "rattle-contract.lock.json"))
+            validator.validate(read(root / "verification/interface.json"))
             state = corpus["initial"]
             for command in corpus["commands"]:
                 req = dict(schema="wc/step/1", profile=target, modelState=state, command=command)
@@ -45,7 +46,7 @@ def main(bin_dir, bundles):
                 state = reply["nextState"]
                 invalid(validator, dict(req, observed=reply))
     for bundle in bundles:
-        for name in ("manifest", "lock", "index", "report", "raw/observations"):
+        for name in ("manifest", "lock", "interface", "index", "report", "raw/observations"):
             validator.validate(read(bundle / f"{name}.json"))
         report = read(bundle / "report.json")
         for field, value in (("coverage", "partial"), ("operation", "compare"), ("modelProof", "unproved"),
