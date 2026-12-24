@@ -11,8 +11,8 @@ from RattleWasmOutput.Entry use name
 from RattleWasm.Numeric use i32, i64, f64
 from RattleWasm.Typing use Signature, aligned
 from RattleWasmOutput.Counter use HasAdd, Observed, template
-from RattleWasmOutput.Sections use counter-bodies, host-imports, counter-template
-from RattleWasmOutput.Host use Import
+from RattleWasmOutput.Sections use counter-bodies, counter-linked, host-imports, counter-template
+from RattleWasmOutput.Host use Import, Site, Calls, Fits, calling
 from native.List use length, drop, get_elem?
 from std.Bool use true
 from std.List use List, [], ◌∷◌, ◌++◌
@@ -160,10 +160,43 @@ local-steps (some (main, method, fmt, display)) (jump, last, count, begin, print
 pub check : (prefix : Bytes) → (host-imports prefix ≡ some imports) × Shape (counter-bodies prefix) → Checked prefix
 check prefix (bound, shape) = (bound, local-steps (counter-bodies prefix) shape)
 
+abbrev write-import : Import
+write-import = record { space = [ 115, 121, 115 ]; name = [ 119, 114, 105, 116, 101 ]; sig = fmt-type }
+
+-- The wrapper calls sys.write with its file descriptor, pointer and length.
+abbrev WriteCall : Bytes → Type 0
+WriteCall code = (site : Site) (fd ptr n : ℕ) → Fits fmt-type.parameters [ fd, ptr, n ] →
+    let call-site = record site { bytes = drop 1 code; tail = drop 2 code } in
+    Calls imports call-site write-import [ fd, ptr, n ] ×
+    (calling call-site [ fd, ptr, n ] ≡ active
+        (frame site.arity code (n ∷ ptr ∷ fd ∷ site.stack) site.locals site.labels) site.callers site.store)
+
+write-call : (tail : Bytes) → WriteCall (16 ∷ 3 ∷ tail)
+write-call tail site fd ptr n fits = ((3, terminal omega omega (λ _. omega), refl, fits), refl)
+
+abbrev LinkedShape : Option (Code × Code) → Type 0
+LinkedShape none = ⊥
+LinkedShape (some (display, write)) =
+    (display.code ≡ 35 ∷ 0 ∷ drop 2 display.code) × (drop 37 write.code ≡ 16 ∷ 3 ∷ drop 39 write.code)
+
+abbrev Linked : Option (Code × Code) → Type 0
+Linked none = ⊥
+Linked (some (display, write)) = Cursor display.code × WriteCall (drop 37 write.code)
+
+linked-steps : (decoded : Option (Code × Code)) → LinkedShape decoded → Linked decoded
+linked-steps none bad = absurd bad
+linked-steps (some (display, write)) (cursor, output) =
+    (subst Cursor (sym cursor) (read-cursor (drop 2 display.code)),
+     subst WriteCall (sym output) (write-call (drop 39 write.code)))
+
+pub check-linked : (block : Bytes) → LinkedShape (counter-linked block) → Linked (counter-linked block)
+check-linked block shape = linked-steps (counter-linked block) shape
+
 -- The installed file travels in consecutive chunks to keep terms shallow.
--- Only the prefix and active data have local semantic checks.
+-- The suffix after the write wrapper has no execution proof.
 pub record Image : Type 0 where
     pub prefix : Bytes
+    pub printing : Bytes
     pub linked : List Bytes
     pub segments : Bytes
     pub names : List Bytes
@@ -175,7 +208,8 @@ size (chunk ∷ rest) = length chunk + size rest
 pub record LocalEvidence (source mir : Bytes) (image : Image) (output : Bytes) : Type 0 where
     pub method : HasAdd source mir
     pub observed : Observed source output
-    pub layout : (length image.prefix ≡ 4084) × (size image.linked ≡ 94744)
+    pub layout : (length image.prefix ≡ 4084) × (length image.printing ≡ 4440) × (size image.linked ≡ 90304)
         × (length image.segments ≡ 1182) × (size image.names ≡ 20072)
+    pub output-call : Linked (counter-linked image.printing)
     pub steps : Checked image.prefix
     pub format-bytes : counter-template image.segments ≡ some template

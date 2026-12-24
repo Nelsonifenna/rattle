@@ -101,9 +101,10 @@ counter-output = (refl, refl)
         assert.ok(WebAssembly.validate(wasm))
         const prefix = list(wasm.subarray(0, 0xff4))
         const segments = list(wasm.subarray(0x1820c, 0x186aa))
-        const image = `(record { prefix = ${prefix}; linked = ${chunks(wasm.subarray(0xff4, 0x1820c))};
+        const image = `(record { prefix = ${prefix}; printing = ${list(wasm.subarray(0xff4, 0x214c))};
+    linked = ${chunks(wasm.subarray(0x214c, 0x1820c))};
     segments = ${segments}; names = ${chunks(wasm.subarray(0x186aa))} })`
-        const producer = `from RattleWasmOutput.CounterExecution use LocalEvidence, Checked, check
+        const producer = `from RattleWasmOutput.CounterExecution use LocalEvidence, Checked, check, check-linked
 ${claim(dir)}
 abbrev prefix : List ℕ
 prefix = ${prefix}
@@ -112,7 +113,8 @@ pub counter-steps : Checked prefix
 counter-steps = check prefix (refl, (refl, refl, refl, refl, refl, refl))
 
 pub evidence : LocalEvidence input file ${image} ${list(stdout)}
-evidence = record { method = counter-method; observed = counter-output; layout = (refl, refl, refl, refl); steps = counter-steps; format-bytes = refl }
+evidence = record { method = counter-method; observed = counter-output; layout = (refl, refl, refl, refl, refl);
+    output-call = check-linked ${list(wasm.subarray(0xff4, 0x214c))} (refl, refl); steps = counter-steps; format-bytes = refl }
 `
         const consumer = `pub mod Proof
 from Application.Proof use evidence
@@ -149,6 +151,20 @@ checked = evidence
         }
         assert.notEqual(sha(bytes), sha(module))
         assert.throws(() => check(bytes), /TypeMismatch.*counter-steps/)
+    }
+    // Redirect the linked write wrapper to a local function of the same type.
+    for (const [pos, before, after] of [
+        [0x1006, 0, 1],
+        [0x2142, 3, 21]
+    ]) {
+        const bytes = Buffer.from(module)
+        assert.equal(bytes[pos], before)
+        bytes[pos] = after
+        assert.ok(WebAssembly.validate(bytes))
+        assert.deepEqual(bytes.subarray(0, 0xff4), module.subarray(0, 0xff4))
+        assert.deepEqual(bytes.subarray(0x1820c), module.subarray(0x1820c))
+        assert.notEqual(sha(bytes), sha(module))
+        assert.throws(() => check(bytes), /TypeMismatch.*evidence/)
     }
     // Swap the two sys names without changing either type index.
     const swappedImports = Buffer.concat([

@@ -333,6 +333,8 @@ counter-bodies file =
         && eqb size.0 97492
         && equal (memory-pages mem.0) [ 131, 4096 ]
         && eqb (length imports.0) 5 && eqb count.0 (length funcs.0)
+        && eqb count.0 587 && equal (take 1 (drop 18 funcs.0)) [ 15 ]
+        && equal (take 1 (drop 48 funcs.0)) [ 26 ]
         && equal (links imports.0 ++ take 18 funcs.0) [ 0, 1, 2, 3, 4, 5, 6, 3, 7, 4, 8, 9, 9, 9, 10, 11, 11, 12, 1, 13, 14, 3, 15 ]
         && equal globals.0 [ 8454144, 8585216 ] && eqb entry 15
         && equal start.0.0 [] && equal start.0.1 [ 127 ] && equal start.1 [ 0, 16, 16, 11 ]
@@ -341,6 +343,15 @@ counter-bodies file =
         && equal fmt.0.0 [ 126, 126, 126 ] && equal fmt.0.1 [ 126 ]
         && equal method.0.0 [ 126, 126, 126 ] && equal method.0.1 [ 127 ])
         (some (caller, callee, formatter, print)) none
+
+-- The next 31 length-prefixed bodies run from the second display routine
+-- through the Linux write wrapper. Reject trailing or truncated bodies.
+abbrev pub counter-linked : Bytes → Option (Code × Code)
+counter-linked payload =
+    end (items bytes 31 payload) >>= λ code.
+    get_elem? code 0 >>= λ first. instructions first >>= λ display.
+    get_elem? code 30 >>= λ last. instructions last >>= λ write.
+    some (display, write)
 
 -- The echo guest has four function imports and one empty funcref slot.
 -- The decoder rejects element sections, data segments and extra tables.
