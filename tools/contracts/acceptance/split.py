@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
 """A06. Check the SDK route result and meter without claiming a committed split."""
+from copy import deepcopy
 import hashlib
+import os
+import subprocess
+import tempfile
 import json
 from pathlib import Path
 import sys
@@ -10,6 +14,30 @@ from routing import address, balance, currencies, internal, number
 def require(ok, message):
     if not ok:
         raise ValueError(message)
+
+
+def audit(data, status):
+    driver = os.environ.get("WC_DRIVER", Path(__file__).resolve().parents[1] / "target/debug/rattle-contract")
+    with tempfile.TemporaryDirectory() as work:
+        path = Path(work) / "route.json"
+        path.write_text(json.dumps(data))
+        run = subprocess.run([driver, "audit", "resources", "--evidence", path], capture_output=True, timeout=30)
+    reply = json.loads(run.stdout)
+    require(run.returncode == reply["exit"] == status, (status, reply))
+    return reply
+
+
+def routes(data, sender, receiver):
+    require(len(data) == 216, "Expected two routing views")
+    for i, start in enumerate((0, 108), 1):
+        row = data[start:start+108]
+        view = row[:32]
+        epoch = number(row, 32, 8)
+        require(view == bytes([i]) * 32 and epoch == i, "Wrong SDK view")
+        require(row[40:74] == bytes([1]) * 34 and row[74:] == bytes([i]) * 34, "Wrong SDK threads")
+        yield {"sender": {"view": view.hex(), "epoch": str(epoch), "address": sender.hex(), "thread": row[40:74].hex()},
+               "receiver": {"view": view.hex(), "epoch": str(epoch), "address": receiver.hex(), "thread": row[74:].hex()},
+               "message": "ordinary-internal", "mode": "MessageIsolated"}
 
 
 def check(source, out):
@@ -45,7 +73,34 @@ def check(source, out):
     for actor, i, fee in [("local", 1, 0), ("receiver", 2, cost)]:
         require(change(actor, i, 2) == value[2] + reserve - fee, "Unexpected receiver charge")
         require(change(actor, i, 7) == value[7], "Transferred currency differs")
-    return {"view": "controlled SDK address rules", "messageSha256": hashlib.sha256(request).hexdigest(),
+    first, second = routes((out / "views.bin").read_bytes(), sender, receiver)
+    observed = {"schema": "wc/ordinary-fee/1", "routing": first, "local_free": True,
+                "prepaid": str(reserve), "used": str(pay["compute_fuel_used"]), "pages": str(pay["pages_at_end"]),
+                "page_price": str(pay["memory_page_price"]), "fuel_per_unit": str(pay["fuel_per_shell"]),
+                "message_cap": "1031871955", "ordinary_success": True, "callback_requested": True,
+                "charged": "0", "receiver": str(change("local", 1, 2) - value[2]), "via_callback": "0", "burned": "0"}
+    local_audit = audit(observed, 0)["findings"]
+    require(local_audit["unusedShells"] == str(reserve) and local_audit["recipient"] == "receiver",
+            "Local receiver did not get the full reserve")
+    wrong = deepcopy(observed)
+    wrong["routing"] = second
+    audit(wrong, 4)
+    wrong["local_free"] = False
+    wrong["charged"] = pay["total_charged_shells"]
+    wrong["receiver"] = "0"
+    wrong["via_callback"] = pay["remaining_reserve_shells"]
+    require(pay["remaining_reserve_to"] == "callback", "Changed preview")
+    audit(wrong, 4)
+    # No post-split balances exist. A paid quote alone cannot supply them.
+    for field in ("receiver", "via_callback", "burned"):
+        del wrong[field]
+    gap = audit(wrong, 5)
+    require(gap["error"]["code"] == "INCOMPLETE_RESOURCE_INPUT", gap)
+    stale = deepcopy(observed)
+    stale["routing"]["receiver"] = second["receiver"]
+    audit(stale, 5)
+    return {"view": "controlled SDK address rules", "localAudit": local_audit, "localFeeInput": observed,
+            "missingSplitEvidence": gap["error"], "rejected": ["local fee after split", "callback on success", "mixed epochs"], "messageSha256": hashlib.sha256(request).hexdigest(),
             "before": [local, local], "after": [sender_thread, receiver_thread],
             "meter": {"fuel": pay["compute_fuel_used"], "pages": pay["pages_at_end"]},
             "paidGuest": {"status": pay["vm_status"], "cost": str(cost)},

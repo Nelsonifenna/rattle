@@ -204,6 +204,7 @@
         "tools/contracts/acceptance/routing.py#paidReplay",
         "tools/contracts/adapters/acki/split.rs#resolve_thread",
         "tools/contracts/acceptance/split.py#observedSplitSettlement",
+        "tools/contracts/src/resources.rs#charge_depends_on_route_and_success_not_callback_request",
         "tools/contracts/src/resources.rs#eight_scenario_vectors"
       ]
     },

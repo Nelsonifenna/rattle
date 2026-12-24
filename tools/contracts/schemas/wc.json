@@ -5,6 +5,7 @@
     {"$ref": "#/$defs/project"},
     {"$ref": "#/$defs/lock"},
     {"$ref": "#/$defs/interface"},
+    {"$ref": "#/$defs/ordinaryFee"},
     {"$ref": "#/$defs/request"},
     {"$ref": "#/$defs/reply"},
     {"$ref": "#/$defs/observations"},
@@ -23,6 +24,40 @@
         "entrypoints": {"type": "object"}, "callerClasses": {"type": "object"},
         "codecs": {"type": "object"}, "state": {"type": "object"},
         "effects": {"type": "object"}, "gas": {"type": "object"}
+      }
+    },
+    "endpoint": {
+      "type": "object", "additionalProperties": false,
+      "required": ["view", "epoch", "thread", "address"],
+      "properties": {
+        "view": {"$ref": "#/$defs/digest"},
+        "epoch": {"type": "string", "pattern": "^(0|[1-9][0-9]{0,19})$"},
+        "thread": {"type": "string", "pattern": "^[0-9a-f]{68}$"},
+        "address": {"type": "string", "pattern": "^[0-9a-f]{128}$"}
+      }
+    },
+    "ordinaryFee": {
+      "type": "object", "additionalProperties": false,
+      "required": ["schema", "routing", "local_free", "prepaid", "fuel_per_unit", "message_cap",
+                   "used", "pages", "page_price", "ordinary_success", "callback_requested",
+                   "charged", "receiver", "via_callback", "burned"],
+      "properties": {
+        "schema": {"const": "wc/ordinary-fee/1"},
+        "routing": {
+          "type": "object", "additionalProperties": false,
+          "required": ["mode", "message", "sender", "receiver"],
+          "properties": {
+            "mode": {"const": "MessageIsolated"}, "message": {"const": "ordinary-internal"},
+            "sender": {"$ref": "#/$defs/endpoint"}, "receiver": {"$ref": "#/$defs/endpoint"}
+          }
+        },
+        "local_free": {"type": "boolean"}, "ordinary_success": {"type": "boolean"},
+        "callback_requested": {"type": "boolean"}, "prepaid": {"$ref": "#/$defs/credits"},
+        "fuel_per_unit": {"$ref": "#/$defs/credits"}, "message_cap": {"$ref": "#/$defs/credits"},
+        "used": {"$ref": "#/$defs/credits"}, "pages": {"$ref": "#/$defs/credits"},
+        "page_price": {"$ref": "#/$defs/credits"}, "charged": {"$ref": "#/$defs/credits"},
+        "receiver": {"$ref": "#/$defs/credits"}, "via_callback": {"$ref": "#/$defs/credits"},
+        "burned": {"$ref": "#/$defs/credits"}
       }
     },
     "actor": {

@@ -20,7 +20,8 @@ fn main() {
     let other = [2; 34];
     let local = AvmRoutingView::from(([1; 32], home, 1, vec![(sender.dapp_id, home)]));
     let before = resolve_thread(&local, sender).unwrap();
-    assert_eq!(before, resolve_thread(&local, receiver).unwrap());
+    let peer = resolve_thread(&local, receiver).unwrap();
+    assert_eq!(before, peer);
     assert_eq!(before.routing_epoch, 1);
 
     // Select a real bit on which the two account IDs differ, keeping the DApp
@@ -48,6 +49,16 @@ fn main() {
     assert_eq!(resolve_thread(&reversed, receiver).unwrap().thread_id, home);
     let missing = AvmRoutingView::from_address_rules([4; 32], home, 4, vec![select]);
     assert!(resolve_thread(&missing, sender).is_err());
+    let mut views = Vec::new();
+    for (view, from, to) in [(&local, before, peer), (&split, src, dst)] {
+        assert_eq!(from.routing_epoch, view.routing_epoch);
+        assert_eq!(to.routing_epoch, view.routing_epoch);
+        views.extend_from_slice(&view.view_id);
+        views.extend_from_slice(&view.routing_epoch.to_le_bytes());
+        views.extend_from_slice(&from.thread_id);
+        views.extend_from_slice(&to.thread_id);
+    }
+    fs::write("views.bin", views).unwrap();
     fs::write("mask.bin", mask).unwrap();
     println!(
         "{} {} {} {}",

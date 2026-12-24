@@ -30,6 +30,6 @@ mkdir -p host/node/libs/avm-state-index/examples
 cp "$here/../adapters/acki/split.rs" host/node/libs/avm-state-index/examples/split.rs
 cargo +1.98.0 run --locked --offline --manifest-path host/Cargo.toml \
   --package avm-state-index --example split > routes.txt
-cp mask.bin request.bin routes.txt host/PROVENANCE.md "$out"
+cp views.bin mask.bin request.bin routes.txt host/PROVENANCE.md "$out"
 python3 -B "$here/split.py" "$source_dir" "$out" >"$out/split.json"
 cat "$out/split.json"

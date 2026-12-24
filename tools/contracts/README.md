@@ -342,7 +342,9 @@ The memory test records a successful guest output that the stand discards with s
 
 The routing test deploys the same receiver in two DApps. It checks every callback against its cause, separates fees from transferred value and verifies the unpaid rent threshold. The ninth delivery reaches a frozen account. Review `routing-evidence/settlement.json` for the nine outcomes
 
-The split test passes that same-DApp message to the SDK routing index. Both addresses start on one thread. A change to one account bit in the routing rule puts them on different threads. The paid guest replay costs one SHELL. The stand has no partition switch, so A06 still needs the actual post-split reserve transfer
+Use `rattle-contract audit resources --evidence fee.json` for one ordinary internal delivery. [The schema](schemas/wc.json) names the inputs. Each endpoint carries the same view and epoch, its 34-byte thread and its DApp and account IDs concatenated as lowercase hex. Amounts and meter readings use decimal strings. The audit checks the supplied route, cap, charge and recipient. It cannot authenticate the view or prove a transfer
+
+The split test passes that same-DApp message to the SDK routing index. Both addresses start on one thread. A change to one account bit in the routing rule puts them on different threads. The paid guest replay costs one SHELL. The audit rejects stale routing, mixed epochs and a refund to the callback on success. Extract the unsplit example with `jq .localFeeInput split-evidence/split.json > fee.json`. The stand has no partition switch, so A06 still needs the actual post-split reserve transfer
 
 The cross-target test deploys the same bytes on both local hosts. AVM rejects the NEAR imports after charging. NEAR stores the AVM module and rejects its method signature on invocation
 
