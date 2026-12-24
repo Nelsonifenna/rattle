@@ -16,15 +16,21 @@ Follow the [project pin](../../docs/llms.txt) and use the checker that belongs t
 
 For [native Rattle](../rattle/SKILL.md) use the Bazel target with the prebuilt compiler, for [Tolk](../rattle-tolk/SKILL.md) use the driver and for [WASM certificates](../rattle-wasm/SKILL.md) use the checker packaged with `rattle-wasm`
 
-For a standalone AnTT library find its `antt-project.json` and use the matching `antt` executable already on PATH or in the checkout
+For a standalone library find `antt-project.json` and use the project's pinned checker or the [prebuilt checker](../../docs/index.md#check-an-antt-library) inside the matching WASM archive
 
-The checker inside the WASM adapter serves its certificate commands. Check for a separate `antt` command before planning a standalone proof
+Set `tag` to the project pin when present. For the bundled checker run the following in a project shell
 
-If the checker is missing, report the required version and stop before building tools
+```bash
+release=$(realpath -e "${RATTLE_PREFIX:-$HOME/.local}/share/rattle/${tag:-current}")
+ANTT="$release/wasm/support/antt"
+test -x "$ANTT/target/debug/antt" && export PATH="$ANTT/target/debug:$PATH"
+```
+
+Stop if the selected checker is missing and report the tag and path. Keep existing library mounts and leave the installed files unchanged
 
 Only on explicit request run `cargo build --release -p antt` from the matching `antt/` directory and use `target/release/antt`
 
-In the examples below `ANTT` stands for the path to that directory
+In the examples below replace `ANTT` with the absolute path to the matching library root
 
 ## Project and loop
 

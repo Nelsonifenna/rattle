@@ -38,7 +38,7 @@ The release installer keeps the compiler, Tolk driver and WASM adapter together 
 
 Install with `curl -fsSL https://ever-guild.github.io/rattle/install | bash` for Latest or end the pipe with `bash -s -- --tag "$tag"` for a resolved tag
 
-Use [the installer](install) for provenance, checksum and report checks. Put `"${RATTLE_PREFIX:-$HOME/.local}/share/rattle/$tag/bin"` first on PATH for a pinned project
+Use [the installer](install) for provenance, checksum and report checks. Set `release="${RATTLE_PREFIX:-$HOME/.local}/share/rattle/$tag"` and put `"$release/bin"` first on PATH for a pinned project
 
 Latest may be experimental and older versions ship fewer tools. Before installing, check the [assets](https://github.com/ever-guild/rattle/releases) for the chosen task
 
@@ -62,7 +62,9 @@ Read `skills/rattle/SKILL.md`, `skills/antt/SKILL.md` and `rattle/docs/GUIDE.md`
 
 Use the native target's `.dev` command for feedback and `bazel build` for the verdict. Report the checked claim or first open goal and keep the original specification and proof settings
 
-For standalone AnTT use the existing project checker. Report a missing checker before attempting a source build
+For standalone AnTT use the project checker or the [prebuilt checker](index.md#check-an-antt-library) in the matching WASM archive
+
+The installed checker lives at `$release/wasm/support/antt/target/debug/antt` under the selected release directory. Check it before reporting a missing tool
 
 ## Run a WebAssembly guest
 

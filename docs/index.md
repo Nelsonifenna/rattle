@@ -26,6 +26,8 @@ The installer checks provenance, checksums and verification reports and keeps ea
 | `rattle-wasm` | Compile one Rattle source file for a browser, Node.js, WASI or another host |
 | `rattle-tolk` | Compare Tolk state with a Rattle model or replay a saved transaction |
 
+The WASM archive also contains a [prebuilt AnTT checker](#check-an-antt-library) for standalone proofs
+
 Add `$HOME/.local/bin` to PATH for the default installation
 
 Set `RATTLE_PREFIX` to choose another prefix. With a pin use the release's own `bin` directory even if another tag is current
@@ -112,6 +114,26 @@ Keep Rattle sources in `src/`, AnTT definitions in `specs/` and proofs in `proof
 Use `bazel run //:program.dev` for feedback and `bazel build //:program` for a verdict
 
 Keep proofs enabled and report unresolved goals without weakening contracts or adding axioms
+
+## Check an AnTT library
+
+Use the project's own checker when pinned. Otherwise run the checker bundled with the matching WASM adapter from the directory containing `antt-project.json`
+
+```bash
+(
+  set -euo pipefail
+  release=$(realpath -e "${RATTLE_PREFIX:-$HOME/.local}/share/rattle/${tag:-current}")
+  ANTT="$release/wasm/support/antt"
+  test -x "$ANTT/target/debug/antt"
+  "$ANTT/target/debug/antt" check --no-cache src
+)
+```
+
+The [AnTT skill](https://github.com/ever-guild/rattle/blob/main/skills/antt/SKILL.md) explains the library mounts, proof goals and diagnostics
+
+Keep the project's existing mounts. For a new library the archive includes `std` in `$ANTT/lib` and `native` in `$ANTT/lib/native`
+
+Check the result for rejected declarations, holes and assumptions before reporting what the proof establishes
 
 ## Run a WASM library
 
