@@ -233,14 +233,6 @@ fn validate_state_pages(doc: &Value) -> Result<Value> {
                     "state page {i} cursor does not continue previous page"
                 )));
             }
-            if rows.is_empty()
-                && pages[i - 1]
-                    .get("nextAfterKeyBase64")
-                    .and_then(Value::as_str)
-                    == page.get("afterKeyBase64").and_then(Value::as_str)
-            {
-                return Err(invalid("state pagination made no progress"));
-            }
         }
     }
     if !complete {
@@ -349,6 +341,34 @@ mod tests {
         assert!(validate_state_pages(&json!({"statePages":x})).is_err());
         let y = json!([{"blockHash":"a","entries":[],"nextAfterKeyBase64":"YQ=="}]);
         assert!(validate_state_pages(&json!({"statePages":y})).is_err());
+    }
+
+    #[test]
+    fn empty_complete_terminal_page_is_valid_after_full_page() {
+        let pages = json!([
+            {"accountId":"a","blockHash":"b","prefixBase64":"","entries":[{"keyBase64":"YQ==","valueBase64":"MQ=="}],"nextAfterKeyBase64":"YQ=="},
+            {"accountId":"a","blockHash":"b","prefixBase64":"","afterKeyBase64":"YQ==","entries":[],"complete":true}
+        ]);
+        let result = validate_state_pages(&json!({"statePages":pages}));
+        assert_eq!(result.ok().unwrap()["keys"], 1);
+    }
+
+    #[test]
+    fn empty_nonterminal_and_invalid_terminal_cursor_are_rejected() {
+        let first = json!({"accountId":"a","blockHash":"b","prefixBase64":"","entries":[{"keyBase64":"YQ==","valueBase64":"MQ=="}],"nextAfterKeyBase64":"YQ=="});
+        let empty_nonterminal = json!([first.clone(), {"accountId":"a","blockHash":"b","prefixBase64":"","afterKeyBase64":"YQ==","entries":[],"nextAfterKeyBase64":"YQ=="}]);
+        assert!(validate_state_pages(&json!({"statePages":empty_nonterminal})).is_err());
+        let bad_cursor = json!([first, {"accountId":"a","blockHash":"b","prefixBase64":"","afterKeyBase64":"Yg==","entries":[],"complete":true}]);
+        assert!(validate_state_pages(&json!({"statePages":bad_cursor})).is_err());
+    }
+
+    #[test]
+    fn empty_terminal_does_not_weaken_duplicate_key_rejection() {
+        let pages = json!([
+            {"accountId":"a","blockHash":"b","prefixBase64":"","entries":[{"keyBase64":"YQ==","valueBase64":"MQ=="}],"nextAfterKeyBase64":"YQ=="},
+            {"accountId":"a","blockHash":"b","prefixBase64":"","afterKeyBase64":"YQ==","entries":[{"keyBase64":"YQ==","valueBase64":"Mg=="}],"complete":true}
+        ]);
+        assert!(validate_state_pages(&json!({"statePages":pages})).is_err());
     }
     #[test]
     fn graph_requires_descendants_and_refunds() {
