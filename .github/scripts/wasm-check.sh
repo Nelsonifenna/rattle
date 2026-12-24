@@ -115,6 +115,10 @@ reject_translation() {
     test ! -e .rattle-wasm/certificate.json
 )
 bash tools/wasm/tests/hosts.sh "$work/prefix/wasm/bin/rattle-wasm"
+components="$work/component-tools"
+bash tools/wasm/tests/component-tools.sh "$components"
+PATH="$components:$PATH" bash tools/wasm/tests/components.sh "$work/prefix/wasm/bin/rattle-wasm" \
+    "$components/wasi_snapshot_preview1.command.wasm" "$components/cli"
 export RATTLE_WASM_STAGE="$work/prefix/wasm/stage"
 mkdir -p "$work/vector-access"
 bash tools/wasm/tests/vector-access.sh "$work/stage" "$work/vector-access"
