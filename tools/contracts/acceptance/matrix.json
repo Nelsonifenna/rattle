@@ -12,9 +12,11 @@
       "id": "C01",
       "requirement": "Fresh template: unfilled model blocks check, completed template builds, proves and matches",
       "gate_status": "partial",
-      "scope": "Both templates compile and require proofs. Host comparison and mandatory proofs remain open",
+      "scope": "Both starters compile. AnTT checks the arithmetic and history model. Native host comparison remains open",
       "evidence": [
-        "tools/contracts/tests/offline.rs#c01_c06"
+        "tools/contracts/tests/offline.rs#c01_c06",
+        "tools/contracts/model/specs/Lib.antt#pub settlement",
+        "tools/contracts/adapters/near/tests/sandbox.rs#reservation_receipts"
       ]
     },
     {
@@ -67,10 +69,12 @@
       "id": "C07",
       "requirement": "Reserve A/B, reverse completion, fail A handler, resolve twice, preserve accounting and ownership",
       "gate_status": "verified",
-      "scope": "Synthetic six-step ledger, ownership mutation and duplicate resolution",
+      "scope": "Independent Rattle transition, AnTT arithmetic and all 15 synthetic orders. Host correspondence remains separate",
       "evidence": [
-        "tools/contracts/tests/offline.rs#c04_c05_c07",
-        "tools/contracts/templates/common/domain.rs#six_step_trace"
+        "tools/contracts/model/src/main.rt#fn finish",
+        "tools/contracts/model/specs/Lib.antt#pub sequence",
+        "tools/contracts/acceptance/schedules.py#--rattle",
+        "tools/contracts/tests/offline.rs#c04_c05_c07"
       ]
     },
     {
@@ -227,7 +231,13 @@
     {
       "id": "N04",
       "requirement": "Nonpayable deposit, unauthorized caller and repeated init reject without application-state change",
-      "gate_status": "blocked"
+      "gate_status": "verified",
+      "scope": "Protocol 86 sandbox, raw state after each denial, deposit, caller, repeated init and private callback",
+      "evidence": [
+        "tools/contracts/adapters/near/tests/sandbox.rs#repeat-init",
+        "tools/contracts/adapters/near/tests/sandbox.rs#attached-deposit",
+        "tools/contracts/adapters/near/tests/sandbox.rs#wrong-caller"
+      ]
     },
     {
       "id": "N05",
@@ -238,15 +248,20 @@
       "id": "N06",
       "requirement": "Second action failure and later remote receipt failure have distinct rollback/refund outcomes",
       "gate_status": "partial",
-      "scope": "Synthetic action rollback and failed child",
+      "scope": "Sandbox rollback at action 1 and committed reservation after a failed child. Refund routing remains open",
       "evidence": [
-        "tools/contracts/src/receipts.rs#action_rollback"
+        "tools/contracts/adapters/near/tests/sandbox.rs#second-action-failed"
       ]
     },
     {
       "id": "N07",
       "requirement": "Then failure, malformed success, over-limit result and callback OOG preserve prior commits and distinguish failure classes",
-      "gate_status": "blocked"
+      "gate_status": "partial",
+      "scope": "Sandbox child failure, malformed and oversized replies, peer recovery. Callback out of gas remains open",
+      "evidence": [
+        "tools/contracts/adapters/near/tests/sandbox.rs#oversized",
+        "tools/contracts/templates/worker/src/lib.rs#confirm_refusal"
+      ]
     },
     {
       "id": "N08",
@@ -285,8 +300,9 @@
       "id": "N12",
       "requirement": "Final success with failed child or absent refund evidence inspects every branch and does not infer settlement",
       "gate_status": "partial",
-      "scope": "Saved descendant and refund evidence only",
+      "scope": "Sandbox child failure under successful root, missing refund check on supplied records",
       "evidence": [
+        "tools/contracts/adapters/near/tests/sandbox.rs#receipt_failures",
         "tools/contracts/src/near_runtime.rs#graph_requires"
       ]
     }

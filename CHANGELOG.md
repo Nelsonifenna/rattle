@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Added [reservation projects and offline replay](tools/contracts/README.md#replay-the-example), a [Rattle model](tools/contracts/model/) and a [local NEAR sandbox test](tools/contracts/adapters/near/)
 - Added [offline contract inspection](tools/contracts/) for NEAR and Acki Nacki Wasm modules and saved AVM account payloads
 - Proved [signed division, rounding and the ADD and QADD stack rules](tvm-model/CLAIM.md#signed-arithmetic) in AnTT and checked 36 Fift results
 - Indexed [919 TVM instructions](tvm-model/COVERAGE.md) and compared [24 arithmetic programs](tvm-model/README.md) in Lean and Fift

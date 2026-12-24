@@ -105,13 +105,13 @@ impl Contract {
         }
     }
 
-    /// Private callback; failed calls panic, so the pending state remains available for reviewed recovery.
+    /// A failed callback leaves the reservation pending
     #[private]
     pub fn resolve(&mut self, id: u64, peer: AccountId) -> bool {
         let peer_key = self.account_key(peer.clone());
         assert_eq!(env::promise_results_count(), 1, "expected one peer result");
         let results = env::promise_result_checked(0, 64 * 1024)
-            .unwrap_or_else(|_| env::panic_str("peer result exceeds bound"));
+            .unwrap_or_else(|_| env::panic_str("failed or oversized peer result"));
         let disposition = match near_sdk::serde_json::from_slice::<PeerReply>(&results) {
             Ok(reply) if reply.id == id && reply.version == self.version && reply.peer == peer => {
                 reply.disposition.into()
@@ -134,12 +134,12 @@ impl Contract {
         true
     }
 
-    /// Explicit owner resolution after independent recovery evidence establishes a definitive refusal.
+    /// The bound peer can confirm a definitive refusal after its first reply failed
     pub fn recover_refusal(&mut self, id: u64, peer: AccountId, evidence_version: u32) {
         assert_eq!(
             env::predecessor_account_id(),
-            self.authorized_sender,
-            "unauthorized recovery"
+            peer,
+            "peer confirmation required"
         );
         assert_eq!(evidence_version, self.version, "recovery version mismatch");
         let peer_key = self

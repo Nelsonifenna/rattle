@@ -85,3 +85,27 @@ cargo clippy --locked --all-targets -- -D warnings
 ```
 
 [Integration tests](tests/inspect.rs) cover C02, C03, the static part of C11 and A01. The [21 readback cases](tests/fixtures/avm/account-readback-vectors.json) come from the [pinned AVM SDK](https://github.com/gosh-sh/avm-sdk/blob/da280e8cb8c6ddebbba7b74f8bd3910403a9a6fc/examples/wallet/account-readback-vectors.json) under its [MIT license](tests/fixtures/avm/LICENSE.md)
+
+## Check the model
+
+Use the prebuilt Rattle 1.0.0-alpha.2 and its matching sources with Bazel 9.3.1
+
+```sh
+cd model
+ln -s "$HOME/.local/share/rattle/1.0.0-alpha.2/source" .rattle
+bazel build //:program
+bazel-bin/program 1 2 3 4 5 6
+cd ..
+python3 acceptance/schedules.py --rattle
+```
+
+The columns are command, decision, free credit, completed credit, A, B and send. Decision 2 leaves the handler uncommitted. Decision 3 leaves a terminal ticket unchanged
+
+[AnTT](model/specs/Lib.antt) checks the debit and settlement rules, a conservation theorem by induction and a positive witness. The [Rattle contracts](model/src/main.rt) link the two arithmetic functions to those rules. The two-slot command decoder, beneficiary mapping, history construction and SDK wrappers remain trusted
+
+## Run the hosts
+
+- [NEAR](adapters/near/) builds both guests with Rust 1.99.1 and near-sdk 5.33.0. Set `NEAR_SANDBOX_BIN_PATH` to the Linux x86_64 sandbox 2.13.0 binary, protocol 86. With the locked Cargo dependencies cached, run `adapters/near/run.sh /tmp/near-evidence`. It saves the deployed Wasm, receipt outcomes and raw storage reads. Use a fresh directory
+- [AVM](acceptance/avm-stand.sh) checks the SDK manifest, builds the official contract A example, deploys to an isolated local stand and replays its journal. Set `SDK_SOURCE` to the extracted Linux x86_64 SDK 0.7.7. Run `acceptance/avm-stand.sh /tmp/avm-evidence` with Rust 1.99.1, the Wasm target and jq installed
+
+The local sandbox and stand do not establish network identity, historical execution or delivery guarantees

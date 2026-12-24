@@ -1,0 +1,107 @@
+from Prim.Native.Nat use ℕ, ◌<◌
+from std.Bool use Bool, cond, true, false
+from std.Path use refl
+from native.Bool use leb, eqb, leb-eq-true_iff, leb-eq-false_iff, eqb-eq-true_iff
+from RattleGenerated.Prelude use ◌+◌, ◌-◌, ◌≤◌, ◌≡◌
+
+-- Decision, remaining free credit and the number of committed sends
+abbrev pub reserve : Bool → Bool → ℕ → ℕ → ℕ × ℕ × ℕ
+reserve owner fresh free amount =
+    cond owner
+        (cond fresh
+            (cond (eqb amount 0) (3, free, 0)
+                (cond (leb amount free) (0, free - amount, 1) (4, free, 0)))
+            (2, free, 0))
+        (1, free, 0)
+
+pub unauthorized : (fresh : Bool) (free amount : ℕ)
+    → reserve false fresh free amount ≡ (1, free, 0)
+unauthorized fresh free amount = refl
+
+pub consumed : (free amount : ℕ) → reserve true false free amount ≡ (2, free, 0)
+consumed free amount = refl
+
+pub witness : reserve true true 10 4 ≡ (0, 6, 1)
+witness = refl
+
+pub progress : (free amount : ℕ) → 0 < amount → amount ≤ free
+    → reserve true true free amount ≡ (0, free - amount, 1)
+progress free amount positive fits = go (eqb amount 0) (leb amount free) refl refl
+  where
+    go : (zero ok : Bool) → eqb amount 0 ≡ zero → leb amount free ≡ ok
+        → ◌≡◌ {A = ℕ × ℕ × ℕ} (cond zero (3, free, 0) (cond ok (0, free - amount, 1) (4, free, 0))) (0, free - amount, 1)
+    go true ok h _ = grind (positive, h)
+    go false false _ h = grind (fits, h)
+    go false true _ _ = refl
+
+-- One arbitrary beneficiary and the sum of all other beneficiaries
+abbrev pub credit : Bool → ℕ → ℕ → ℕ → ℕ × ℕ
+credit bound own other amount = cond bound (own + amount, other) (own, other + amount)
+
+pub ownership : (own other amount : ℕ)
+    → (credit true own other amount ≡ (own + amount, other))
+        × (credit false own other amount ≡ (own, other + amount))
+ownership own other amount = (refl, refl)
+
+-- Histories count pending application credit, independent of host fees
+pub data History (issued : ℕ) : ℕ → ℕ → ℕ → ℕ → Type 0 where
+    initial : History issued issued 0 0 0
+    idle : {f p a b : ℕ} → History issued f p a b → History issued f p a b
+    send : {f p a b : ℕ} (n : ℕ) → History issued f p a b → 0 < n → n ≤ f
+        → History issued (f - n) (p + n) a b
+    accepted : {f p a b : ℕ} (n : ℕ) → History issued f p a b → n ≤ p
+        → History issued f (p - n) (a + n) b
+    elsewhere : {f p a b : ℕ} (n : ℕ) → History issued f p a b → n ≤ p
+        → History issued f (p - n) a (b + n)
+    compensated : {f p a b : ℕ} (n : ℕ) → History issued f p a b → n ≤ p
+        → History issued (f + n) (p - n) a b
+
+pub sequence : {issued f p a b : ℕ} → History issued f p a b → f + p + a + b ≡ issued
+sequence initial = omega
+sequence (idle h) = sequence h
+sequence (send n h positive fits) = omega (sequence h, fits)
+sequence (accepted n h fits) = omega (sequence h, fits)
+sequence (elsewhere n h fits) = omega (sequence h, fits)
+sequence (compensated n h fits) = omega (sequence h, fits)
+
+pub preservation : (f p a b n : ℕ) → 0 < n → n ≤ f
+    → (reserve true true f n).1 + (p + n) + a + b ≡ f + p + a + b
+preservation f p a b n positive fits = go (reserve true true f n) (progress f n positive fits)
+  where
+    go : (r : ℕ × ℕ × ℕ) → r ≡ (0, f - n, 1) → r.1 + (p + n) + a + b ≡ f + p + a + b
+    go r eq = grind (fits, eq)
+
+pub example : History 10 7 0 0 3
+example = idle (compensated 4 (idle (elsewhere 3 (send 3 (send 4 initial omega omega) omega omega) omega)) omega)
+
+-- The SDK supplies a committed, authenticated decision or leaves the ticket pending
+abbrev pub finish : Bool → Bool → Bool → ℕ → ℕ → ℕ → ℕ × ℕ × ℕ
+finish authorized pending success f d n =
+    cond authorized
+        (cond pending
+            (cond success
+                (cond (leb (d + n) 18446744073709551615) (0, f, d + n) (4, f, d))
+                (cond (leb (f + n) 18446744073709551615) (0, f + n, d) (4, f, d)))
+            (3, f, d))
+        (1, f, d)
+
+pub uncommitted : (pending success : Bool) (f d n : ℕ)
+    → finish false pending success f d n ≡ (1, f, d)
+uncommitted pending success f d n = refl
+
+pub terminal : (success : Bool) (f d n : ℕ)
+    → finish true false success f d n ≡ (3, f, d)
+terminal success f d n = refl
+
+pub settlement : (f d n : ℕ) → f + d + n ≤ 18446744073709551615
+    → (finish true true true f d n ≡ (0, f, d + n))
+        × (finish true true false f d n ≡ (0, f + n, d))
+settlement f d n bound = go (leb (d + n) 18446744073709551615) (leb (f + n) 18446744073709551615) refl refl
+  where
+    go : (x y : Bool) → leb (d + n) 18446744073709551615 ≡ x
+        → leb (f + n) 18446744073709551615 ≡ y
+        → (◌≡◌ {A = ℕ × ℕ × ℕ} (cond x (0, f, d + n) (4, f, d)) (0, f, d + n))
+            × (◌≡◌ {A = ℕ × ℕ × ℕ} (cond y (0, f + n, d) (4, f, d)) (0, f + n, d))
+    go true true _ _ = (refl, refl)
+    go false _ h _ = grind (bound, h)
+    go true false _ h = grind (bound, h)
