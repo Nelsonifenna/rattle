@@ -6,6 +6,7 @@ import { build, compile, sha } from '../driver.mjs'
 import { checkMemory } from './address.mjs'
 import { checkEntry, checker, root, verifyApplication } from './entry.mjs'
 import { depositTerm, checkCalls } from './deposit.mjs'
+import { checkLibrary } from './pure.mjs'
 
 function inputs() {
     const files = {}
@@ -15,8 +16,9 @@ function inputs() {
             if (file.endsWith('.antt') || file.endsWith('antt-project.json'))
                 files[tree + '/' + file] = sha(read(join(base, file)))
     }
-    for (const file of ['entry.mjs', 'deposit.mjs', 'certificate.mjs', 'address.mjs'])
+    for (const file of ['entry.mjs', 'deposit.mjs', 'certificate.mjs', 'address.mjs', 'pure.mjs'])
         files[file] = sha(read(join(import.meta.dirname, file)))
+    files['contracts.json'] = sha(read(join(root, 'contracts.json')))
     return sha(JSON.stringify(files))
 }
 
@@ -66,12 +68,13 @@ export async function certify(project, verify) {
     const report = read(join(bundle, 'build.json'))
     const { profile } = JSON.parse(report)
     assert.ok(['node', 'library'].includes(profile), 'No translation theorem for this profile')
-    const scope = profile === 'node' ? 'u8-entry' : 'credit'
-    const contract = JSON.parse(read(join(root, 'contracts.json')))[scope]
+    const contracts = JSON.parse(read(join(root, 'contracts.json')))
+    const scope =
+        profile === 'node' ? 'u8-entry' : sha(source) === contracts.credit.source ? 'credit' : 'pure-u32'
+    const contract = contracts[scope]
     const scratch = mkdtempSync(join(tmpdir(), 'rattle-proof-'))
     try {
         if (scope === 'credit') {
-            assert.equal(sha(source), contract.source, 'Expected the credit example')
             const abi = read(join(project, 'ffi.json'))
             assert.equal(sha(abi), contract.declarations, 'Changed credit ABI')
         }
@@ -102,7 +105,10 @@ export async function certify(project, verify) {
             }
         } else {
             writeFileSync(join(scratch, 'main.rt'), source)
-            evidence = await checkEntry(scratch, contract.assumptions)
+            evidence =
+                scope === 'pure-u32'
+                    ? checkLibrary(project, scratch, contract.assumptions)
+                    : await checkEntry(scratch, contract.assumptions)
         }
         const result = {
             ...evidence,
@@ -116,7 +122,13 @@ export async function certify(project, verify) {
         const encoded = JSON.stringify(result, null, 2) + '\n'
         if (verify) assert.ok(saved === encoded, 'Certificate differs from fresh evidence')
         else writeFileSync(file, encoded, { flag: 'wx' })
-        return { scope, module: rebuilt.module, proof: rebuilt.proof, assumptions: contract.assumptions }
+        return {
+            scope,
+            ...(scope === 'pure-u32' ? { exports: rebuilt.exports.map(({ name }) => name) } : {}),
+            module: rebuilt.module,
+            proof: rebuilt.proof,
+            assumptions: contract.assumptions
+        }
     } finally {
         rmSync(scratch, { recursive: true, force: true })
     }

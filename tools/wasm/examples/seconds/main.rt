@@ -1,0 +1,9 @@
+pub fn whole_minutes(seconds: u32) -> u32 {
+    seconds / 60
+}
+
+pub fn seconds_left(seconds: u32) -> u32 {
+    seconds % 60
+}
+
+fn main() {}

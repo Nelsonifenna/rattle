@@ -1,0 +1,181 @@
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import {
+    cpSync,
+    existsSync,
+    mkdirSync,
+    mkdtempSync,
+    readFileSync as read,
+    rmSync,
+    writeFileSync as write
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { test } from 'node:test'
+import { pathToFileURL } from 'node:url'
+
+const home = resolve(process.env.RATTLE_HOST_HOME || join(import.meta.dirname, '..'))
+const load = (name) => import(pathToFileURL(join(home, name)))
+const { build, sha } = await load('driver.mjs')
+const { root, verifyTerm } = await load('proofs/entry.mjs')
+const { libraryTerm, libraryClaim } = await load('proofs/pure.mjs')
+const terms = JSON.parse(read(join(root, 'contracts.json')))['pure-u32'].assumptions
+const example = new URL('../examples/seconds/', import.meta.url)
+
+function project(t) {
+    const dir = mkdtempSync(join(tmpdir(), 'rattle seconds '))
+    t.after(() => rmSync(dir, { recursive: true, force: true }))
+    cpSync(example, dir, { recursive: true })
+    const bundle = join(dir, '.rattle-wasm')
+    const cli = (...args) =>
+        JSON.parse(execFileSync(join(home, 'bin/rattle-wasm'), args, { cwd: dir, stdio: 'pipe' }))
+    return { dir, bundle, cli }
+}
+
+test('Prove both time conversions, replay the installed certificate and reject stale evidence', (t) => {
+    const { dir, bundle, cli } = project(t)
+    const report = cli('build', '--library')
+    const result = cli('prove')
+    assert.equal(result.scope, 'pure-u32')
+    assert.equal(result.proof, 'unchecked')
+    assert.deepEqual(result.exports, ['whole_minutes', 'seconds_left'])
+    assert.equal(result.module, report.module)
+    assert.deepEqual(result.assumptions, terms)
+    assert.deepEqual(cli('verify'), result)
+    assert.equal(
+        execFileSync(process.execPath, ['main.mjs'], { cwd: dir, encoding: 'utf8' }),
+        '125s = 2m 5s\n'
+    )
+
+    const path = join(bundle, 'certificate.json')
+    const certificate = JSON.parse(read(path))
+    assert.equal(certificate.build.declarations, sha(read(join(dir, 'ffi.json'))))
+    assert.equal(certificate.build.mir, sha(read(join(bundle, 'program.rtm'))))
+    assert.match(certificate.obligation, /^[0-9a-f]{64}$/)
+    certificate.contract.assumptions.pop()
+    write(path, JSON.stringify(certificate, null, 2) + '\n')
+    assert.throws(() => cli('verify'), /Certificate differs/)
+
+    const file = join(dir, 'main.rt')
+    write(file, read(file, 'utf8').replace('seconds % 60', 'seconds % 61'))
+    assert.throws(() => cli('prove'), /Changed program.rtm/)
+    assert.equal(existsSync(path), false)
+
+    // One unsupported function must invalidate the whole library.
+    write(file, read(file, 'utf8').replace('seconds % 61', 'seconds + 1'))
+    cli('build', '--library')
+    assert.throws(() => cli('prove'), /No pure-u32 certificate/)
+    assert.equal(existsSync(path), false)
+})
+
+test('Reject zero divisors even when source, MIR and instructions agree', (t) => {
+    const { dir, bundle, cli } = project(t)
+    const source = join(dir, 'main.rt')
+    const original = read(source, 'utf8')
+    for (const op of ['/', '%']) {
+        write(source, original.replace(op + ' 60', op + ' 0'))
+        assert.equal(cli('build', '--library').traps, 0)
+        assert.throws(() => cli('prove'), /No pure-u32 certificate/)
+        assert.equal(existsSync(join(bundle, 'certificate.json')), false)
+    }
+})
+
+function inputs(dir, bundle, source, abi) {
+    mkdirSync(bundle)
+    write(join(dir, 'ffi.json'), abi)
+    build(source, bundle, 'library')
+    return {
+        source,
+        abi,
+        mir: read(join(bundle, 'program.rtm')),
+        wasm: read(join(bundle, 'program.wasm')),
+        terms
+    }
+}
+
+test('Resolve user names and unsigned literals through every export of one library', (t) => {
+    const { dir, bundle } = project(t)
+    const functions = [
+        ['same', 'u32', 'n'],
+        ['constant', 'u32', '4294967295'],
+        ['mask', 'u32', 'n & 255'],
+        ['high', 'u32', 'n | 2147483648'],
+        ['flip', 'u32', 'n ^ 4294967295'],
+        ['minutes', 'u32', 'n / 60'],
+        ['left', 'u32', 'n % 60'],
+        ['byte', 'u8', 'n as u8'],
+        ['signed', 'i32', 'n as i32']
+    ]
+    const source = Buffer.from(
+        functions.map(([name, type, body]) => `pub fn ${name}(n:u32)->${type}{${body}}\n`).join('') +
+            'fn main() {}\n'
+    )
+    const exports = functions.map(([name]) => ({ name, params: ['i32'], results: ['i32'] }))
+    const actual = inputs(dir, bundle, source, Buffer.from(JSON.stringify({ imports: [], exports })))
+    verifyTerm(libraryTerm(actual), libraryClaim(actual))
+    const stop = () => {
+        throw Error('Unexpected import')
+    }
+    const module = new WebAssembly.Module(actual.wasm)
+    const f = new WebAssembly.Instance(module, {
+        rattle: {
+            abort(kind) {
+                assert.equal(kind, 5)
+                throw Error('LossyCast')
+            },
+            trap: stop,
+            remainder: stop
+        }
+    }).exports
+    for (const n of [0, 1, 59, 60, 125, 255, 256, 2147483647, 2147483648, 4294967295]) {
+        assert.equal(f.same(n) >>> 0, n)
+        assert.equal(f.constant(n) >>> 0, 4294967295)
+        assert.equal(f.mask(n), n & 255)
+        assert.equal(f.high(n) >>> 0, (n | 2147483648) >>> 0)
+        assert.equal(f.flip(n) >>> 0, 4294967295 - n)
+        assert.equal(f.minutes(n), Math.floor(n / 60))
+        assert.equal(f.left(n), n % 60)
+        for (const [cast, limit] of [
+            [f.byte, 255],
+            [f.signed, 2147483647]
+        ])
+            if (n <= limit) assert.equal(cast(n), n)
+            else assert.throws(() => cast(n), /LossyCast/)
+    }
+})
+
+function change(bytes, pattern, offset, value) {
+    const position = bytes.indexOf(pattern)
+    assert.notEqual(position, -1)
+    assert.equal(bytes.lastIndexOf(pattern), position)
+    const changed = Buffer.from(bytes)
+    changed[position + offset] = value
+    assert.notDeepEqual(changed, bytes)
+    return changed
+}
+
+test('Reject fresh proofs for changed source, duplicate ABI keys, MIR, exports, code or host terms', (t) => {
+    const { dir, bundle } = project(t)
+    const source = read(join(dir, 'main.rt'))
+    const abi = read(join(dir, 'ffi.json'))
+    const original = inputs(dir, bundle, source, abi)
+    const { mir, wasm } = original
+    const altered = [
+        { source: Buffer.from(source.toString().replace('seconds % 60', 'seconds % 61')) },
+        { abi: Buffer.from(abi.toString().replace('"imports"', '"imports": [], "imports"')) },
+        { mir: change(mir, 'app::seconds_left', 5, 65) },
+        { wasm: change(wasm, Buffer.from([...Buffer.from('seconds_left'), 0, 16]), 13, 15) },
+        { wasm: change(wasm, Buffer.from([32, 0, 65, 60, 112, 33, 3]), 4, 110) },
+        { terms: terms.slice(0, -1) }
+    ]
+    for (const edit of altered) {
+        const input = { ...original, ...edit }
+        assert.ok(WebAssembly.validate(input.wasm))
+        assert.throws(() => verifyTerm(libraryTerm(input), libraryClaim(input)), /TypeMismatch.*certificate/)
+    }
+
+    // Both byte strings express the same function. The consumer must still
+    // require the source from this invocation, down to its last byte.
+    const extraSpace = { ...original, source: Buffer.concat([source, Buffer.from(' ')]) }
+    assert.throws(() => verifyTerm(libraryTerm(original), libraryClaim(extraSpace)), /TypeMismatch.*checked/)
+})

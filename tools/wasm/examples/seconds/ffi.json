@@ -1,0 +1,7 @@
+{
+    "imports": [],
+    "exports": [
+        { "name": "whole_minutes", "params": ["i32"], "results": ["i32"] },
+        { "name": "seconds_left", "params": ["i32"], "results": ["i32"] }
+    ]
+}

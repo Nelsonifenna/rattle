@@ -92,6 +92,7 @@ reject_translation() {
             and (.initializer.writes | length) > 0 and .proof == "unchecked"'
     )
     cd "$work/external project"
+    RATTLE_HOST_HOME="$work/prefix/wasm" node --test "$root/tools/wasm/tests/pure.test.mjs"
     mkdir credit
     cd credit
     cp "$root"/tools/wasm/examples/credit/{main.rt,ffi.json} .
