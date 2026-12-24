@@ -2,6 +2,8 @@ import { verifyTerm } from '../proofs/entry.mjs'
 import { list } from '../proofs/deposit.mjs'
 import { Worker } from 'node:worker_threads'
 import { once } from 'node:events'
+import { execFileSync } from 'node:child_process'
+import { setTimeout as delay } from 'node:timers/promises'
 import { nested, exhausted } from './workers.mjs'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -49,9 +51,68 @@ for (const schedule of ['idle before scan', 'busy throughout', 'idle after first
     })
 }
 
+// Exercise the guest entry, output buffer and idle loop on the real worker.
+async function reuseBeforeDelivery(t, pool, { slot, spawn }) {
+    const bytes = execFileSync('wat2wasm', ['--enable-threads', '-', '--output=-'], {
+        input: `(module
+            (import "env" "memory" (memory 1 1 shared))
+            (import "sys" "write" (func $write (param i64 i64 i64) (result i64)))
+            (export "memory" (memory 0))
+            (func (export "rattle_thread") (param i32 i64 i32 i32)
+                i32.const 16 local.get 0 i32.atomic.store
+                i64.const 1 i64.const 16 i64.const 1 call $write drop))`
+    })
+    const module = new WebAssembly.Module(bytes)
+    const memory = new WebAssembly.Memory({ initial: 1, maximum: 1, shared: true })
+    const control = new Int32Array(new SharedArrayBuffer(16))
+    const output = new Uint8Array(new SharedArrayBuffer(8))
+    const worker = new Worker(new URL('../host.mjs', import.meta.url), {
+        workerData: 'rattle-guest',
+        env: {},
+        execArgv: []
+    })
+    t.after(() => worker.terminate())
+    const unexpected = []
+    worker.on('message', (message) => unexpected.push(message))
+    worker.on('error', (error) => unexpected.push(error))
+    worker.postMessage({
+        module,
+        memory,
+        control,
+        output,
+        outputBytes: output.length,
+        pool,
+        slot,
+        job: spawn
+    })
+
+    async function idle(expected) {
+        const deadline = Date.now() + 5000
+        while (Atomics.load(pool, 1 + slot * 6) !== 1 || Atomics.load(control, 1) !== expected.length) {
+            assert.deepEqual(unexpected, [])
+            assert.ok(Date.now() < deadline, 'Expected idle slot 15 after ' + expected)
+            await delay(5)
+        }
+        assert.equal(Atomics.load(pool, 0), 16)
+        assert.equal(Atomics.load(pool, 1 + 14 * 6), 0)
+        assert.equal(Atomics.load(new Int32Array(memory.buffer), 4), expected.charCodeAt(expected.length - 1))
+        assert.equal(Buffer.from(output.slice(0, expected.length)).toString(), expected)
+        assert.deepEqual(unexpected, [])
+    }
+
+    await idle('B')
+    const reuse = spawner(pool, assert.fail, assert.fail)
+    assert.equal(reuse(67, 0n, 64, 128), 1)
+    await idle('BC')
+}
+
 // Pause A after the atomic increment. Let B finish before A can send.
-for (const allocated of [14, 15]) {
-    test('Pause a sender after reserving slot ' + allocated, { timeout: 15000 }, async (t) => {
+for (const { allocated, reuse } of [{ allocated: 14 }, { allocated: 15 }, { allocated: 14, reuse: true }]) {
+    const name = reuse
+        ? 'Run and reuse slot 15 before slot 14 sends'
+        : 'Pause a sender after reserving slot ' + allocated
+    const entry = reuse ? 66 : 22
+    test(name, { timeout: 15000 }, async (t) => {
         const pool = new Int32Array(new SharedArrayBuffer(97 * 4))
         pool[0] = allocated
         for (let i = 0; i < allocated; i++) pool[1 + i * 6] = 3
@@ -68,8 +129,13 @@ for (const allocated of [14, 15]) {
         const a = start('A', [7, 9223372039002259457n, 32, 64], gate)
         await once(a, 'message')
         assert.deepEqual(events, [['A', 'reserve', allocated]])
-        const b = start('B', [22, 8589934595n, 64, 128])
+        const b = start('B', [entry, 8589934595n, 64, 128])
         assert.deepEqual(await once(b, 'exit'), [0])
+        if (reuse) {
+            assert.deepEqual(events[2], ['B', 'send', { slot: 15, spawn: [66, 3, 2, 64, 128] }])
+            await reuseBeforeDelivery(t, pool, events[2][2])
+            assert.equal(Atomics.load(gate, 0), 0)
+        }
         const done = once(a, 'exit')
         Atomics.store(gate, 0, 1)
         Atomics.notify(gate, 0)
@@ -78,7 +144,7 @@ for (const allocated of [14, 15]) {
             ['A', 'reserve', allocated],
             ['B', 'reserve', allocated + 1],
             allocated === 14
-                ? ['B', 'send', { slot: 15, spawn: [22, 3, 2, 64, 128] }]
+                ? ['B', 'send', { slot: 15, spawn: [entry, 3, 2, 64, 128] }]
                 : ['B', 'stop', 'worker-limit'],
             ['A', 'send', { slot: allocated, spawn: [7, -2147483647, -2147483648, 32, 64] }]
         ])

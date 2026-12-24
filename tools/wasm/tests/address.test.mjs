@@ -61,6 +61,84 @@ test('Reject a missing or misplaced WABT instruction before checking memory', (t
     assert.throws(() => checkListing(bytes, listing + '\n' + load), /after the code section/)
 })
 
+// Observe the instructions outside the current Counter execution proof.
+// Keep the original payloads so equal bytes on a different fd cannot pass.
+test('Trace Counter writes and distinguish a redirected descriptor from a trapping helper', async (t) => {
+    const dir = project(t)
+    const source = read(new URL('./counter/main.rt', import.meta.url))
+    const expected = read(new URL('./counter/expected.txt', import.meta.url))
+    build(source, dir)
+    const file = join(dir, 'program.wasm')
+    const original = read(file)
+    const listing = execFileSync('wasm-objdump', ['-d', file], {
+        encoding: 'utf8',
+        maxBuffer: 8 * 1024 * 1024
+    })
+    const rows = checkListing(original, listing)
+    const imports = WebAssembly.Module.imports(new WebAssembly.Module(original)).filter(
+        (i) => i.kind === 'function'
+    )
+    const writer = imports.findIndex((i) => i.module === 'sys' && i.name === 'write')
+    assert.ok(writer >= 0)
+    const writes = rows.filter((row) => row.opcode === 0x10 && row.target === writer)
+    assert.equal(writes.length, 1)
+    const wrapper = rows.filter((row) => row.body === writes[0].body)
+    const call = wrapper.indexOf(writes[0])
+    assert.deepEqual(
+        wrapper.slice(call - 4, call).map((row) => row.opcode),
+        [0x20, 0xad, 0x20, 0x20]
+    )
+    const descriptor = wrapper[call - 4]
+    const asPtr = wrapper.find((row) => row.opcode === 0x10 && row.target === 55)
+    assert.ok(asPtr)
+    const helper = rows.filter((row) => row.body === asPtr.target - imports.length)
+    assert.equal(helper[0].opcode, 0x02)
+
+    function edit(row, before, after) {
+        const bytes = Buffer.from(original)
+        assert.deepEqual([...bytes.subarray(row.start, row.start + before.length)], before)
+        bytes.set(after, row.start)
+        assert.ok(WebAssembly.validate(bytes))
+        assert.notEqual(sha(bytes), sha(original))
+        return bytes
+    }
+
+    async function observe(bytes, fd) {
+        const trace = []
+        const { exports } = new WebAssembly.Instance(new WebAssembly.Module(bytes), {
+            rattle: { abort: assert.fail, trap: assert.fail, remainder: assert.fail },
+            sys: {
+                report: assert.fail,
+                write(descriptor, ptr, len) {
+                    const view = new Uint8Array(exports.memory.buffer, Number(ptr), Number(len))
+                    trace.push([descriptor, Buffer.from(view)])
+                    return len
+                }
+            }
+        })
+        const result = await execute(bytes, { timeoutMs: 10000, outputBytes: 1024 }, false)
+        if (fd === null) {
+            assert.throws(() => exports._start(), WebAssembly.RuntimeError)
+            assert.deepEqual(trace, [])
+            assert.equal(result.reason, 'trap')
+        } else {
+            assert.equal(exports._start(), 0)
+            assert.deepEqual(trace, [
+                [fd, expected.subarray(0, 39)],
+                [fd, expected.subarray(39, 79)],
+                [fd, expected.subarray(79, 118)]
+            ])
+            assert.equal(result.reason, 'return')
+            assert.equal(result.code, 0)
+        }
+        assert.deepEqual(result.stdout, fd === 1n ? expected : Buffer.alloc(0))
+    }
+
+    await observe(original, 1n)
+    await observe(edit(descriptor, [0x20, 0], [0x41, 2]), 2n)
+    await observe(edit(helper[1], [0x20, 0], [0, 0]), null)
+})
+
 test('Match Counter::add in the application MIR and check each line of guest output', async (t) => {
     const source = read(new URL('./counter/main.rt', import.meta.url), 'utf8')
     const compile = (text) => {
