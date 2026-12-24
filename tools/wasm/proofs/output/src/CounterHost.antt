@@ -1,6 +1,6 @@
 -- The installed Node.js host accepts a complete write or stops before it.
 -- Only descriptor 1 contributes to stdout. The caller receives the length.
-from Prim.Native.Nat use ℕ, ◌-◌, ◌≤◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌-◌, ◌<◌, ◌≤◌
 from RattleDenotation.Platform use Event
 from RattleIntegers.Integer use pos
 from RattleWasmOutput.Counter use HasAdd, Observed
@@ -15,13 +15,13 @@ from RattleWasmOutput.CounterTrace use
     successful
 from RattleWasmOutput.Sections use host-imports
 from RattleWasmOutput.WasiSimulation use wasi-write-events
-from native.Bool use eqb, leb, leb-eq-true_iff
+from native.Bool use eqb, leb, leb-eq-false_iff, leb-eq-true_iff
 from native.List use drop, drop-drop, length, take, take-append-drop
-from std.Bool use Bool, cond
+from std.Bool use Bool, cond, false, true
 from std.List use List, [], append-nil, ◌++◌
 from std.Logic use inl, inr, ◌⊎◌
 from std.Option use some
-from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 pub record Evidence (source mir : Bytes) (libraries : List Library) (file : Image)
     (table : List Binding) (out : Bytes) : Type 0 where
@@ -72,6 +72,69 @@ fits cap out bound = rw ((leb-eq-true_iff 39 cap).1 omega) (
     rw ((leb-eq-true_iff 40 (cap - 39)).1 omega)
       (rw ((leb-eq-true_iff 39 (cap - 39 - 40)).1 omega) refl))
 
+-- The single worker posts one message per accepted write. A timeout may
+-- leave any number of these messages in the queue, including the last one.
+abbrev pub received : Result → ℕ → Bytes
+received (accepted _ _ _ _ _) zero = []
+received (accepted fd _ _ payload next) (suc n) = cond (eqb fd 1) payload [] ++ received next n
+received _ _ = []
+
+pub data Published (out : Bytes) : Bytes → Type 0 where
+  empty : Published out []
+  first : Published out (take 39 out)
+  second : Published out (take 39 out ++ take 40 (drop 39 out))
+  all : Published out out
+
+abbrev limited : Bytes → Bool → Bool → Bool → Result
+limited out a b c =
+    cond a
+      (accepted 1 8454208 39 (take 39 out) (
+        cond b
+          (accepted 1 8454208 40 (take 40 (drop 39 out))
+            (cond c (accepted 1 8454208 39 (drop 79 out) (exit 0)) output-limit))
+          output-limit))
+      output-limit
+
+mod _ (out : Bytes) where
+  one : Published out (take 39 out ++ [])
+  one = subst (Published out) (sym (append-nil (take 39 out))) first
+
+  two : Published out (take 39 out ++ (take 40 (drop 39 out) ++ []))
+  two =
+      subst (Published out) (ap (λ s. take 39 out ++ s) (sym (append-nil (take 40 (drop 39 out)))))
+        second
+
+  observed : (a b c : Bool) (n : ℕ) → Published out (received (limited out a b c) n)
+  observed false _ _ _ = empty
+  observed true _ _ zero = empty
+  observed true false _ (suc _) = one
+  observed true true _ (suc zero) = one
+  observed true true false (suc (suc _)) = two
+  observed true true true (suc (suc zero)) = two
+  observed true true true (suc (suc (suc _))) = subst (Published out) (sym (all-bytes out)) all
+
+  -- The byte budget is charged before a write becomes visible.
+  pub no-write : (cap : ℕ) → cap < 39 → deliver cap (prints 1 out) ≡ output-limit
+  no-write cap bound = rw ((leb-eq-false_iff 39 cap).1 bound) refl
+
+  pub one-write : (cap : ℕ)
+      → 39 ≤ cap
+      → cap < 79
+      → deliver cap (prints 1 out) ≡ accepted 1 8454208 39 (take 39 out) output-limit
+  one-write cap lo hi =
+      rw ((leb-eq-true_iff 39 cap).1 lo) (rw ((leb-eq-false_iff 40 (cap - 39)).1 omega) refl)
+
+  pub two-writes : (cap : ℕ)
+      → 79 ≤ cap
+      → cap < 118
+      → deliver cap (prints 1 out)
+        ≡ accepted 1 8454208 39
+            (take 39 out)
+            (accepted 1 8454208 40 (take 40 (drop 39 out)) output-limit)
+  two-writes cap lo hi = rw ((leb-eq-true_iff 39 cap).1 omega) (
+      rw ((leb-eq-true_iff 40 (cap - 39)).1 omega)
+        (rw ((leb-eq-false_iff 39 (cap - 39 - 40)).1 omega) refl))
+
 mod _ (file : Image) (out : Bytes) (execution : Execution file out) where
   pub prints-all : (cap : ℕ)
       → 118 ≤ cap
@@ -93,6 +156,18 @@ mod _ (file : Image) (out : Bytes) (execution : Execution file out) where
           → (deliver cap tree ≡ deliver cap (prints 1 out)) ⊎ (deliver cap tree ≡ stopped 2)
       result (inl same) = inl (ap (deliver cap) same)
       result (inr same) = inr (ap (deliver cap) same)
+
+  pub timeout : (policy : ℕ → Bool) (cap n : ℕ)
+      → Published out (received (deliver cap (select policy 0 (execute file))) n)
+  timeout policy cap n = result (host-results policy cap)
+    where
+      result : {r : Result}
+          → (r ≡ deliver cap (prints 1 out)) ⊎ (r ≡ stopped 2)
+          → Published out (received r n)
+      result (inl same) =
+          subst (λ r. Published out (received r n)) (sym same)
+            (observed out (leb 39 cap) (leb 40 (cap - 39)) (leb 39 (cap - 39 - 40)) n)
+      result (inr same) = subst (λ r. Published out (received r n)) (sym same) empty
 
   pub prefix : (policy : ℕ → Bool) (cap n : ℕ)
       → let bytes = stdout (deliver cap (select policy 0 (execute file))) in
