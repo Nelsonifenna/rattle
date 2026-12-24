@@ -1,0 +1,4 @@
+from Prim.Native.Nat use ℕ, ◌+◌
+
+abbrev pub add : ℕ → ℕ → ℕ
+add x y = x + y

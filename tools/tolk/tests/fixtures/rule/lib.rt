@@ -1,0 +1,6 @@
+#[total]
+pub fn add(x: u32, y: u32) -> u64
+    ensures { result ≡ specs.add x y }
+{
+    (x as u64) + (y as u64)
+}

@@ -602,6 +602,10 @@ try {
     measure()
     report.status = 'fail'
     report.stages[stage] = 'failed'
+    if (report.profile === 'ton-snapshot-v1')
+        for (const p of report.properties ?? [])
+            if (p.outcome === 'UNKNOWN' && p.method === 'finite-observation' && !p.observed)
+                p.stoppingPoint = err.code + ' at ' + p.stoppingPoint
     if (err.code === 'PROOF_REJECTED') report.modelProof = 'rejected'
     if (command === 'replay' && stage === 'compare' && interrupted(err.code))
         report.interruptionSource ??= 'live'

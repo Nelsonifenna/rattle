@@ -1,3 +1,5 @@
+import type { Property } from './properties.ts'
+import type { RuleCheck } from './snapshot-rules.ts'
 import type { Cell } from '@ton/core'
 
 export const snapshotSchema = 1
@@ -30,6 +32,8 @@ export type Snapshot = {
     emulator: Emulator
     model: string
     rule?: string
+    ruleCheck?: RuleCheck
+    properties?: Property[]
     decoder: string
     assumptions: string[]
     requiredFields?: RequiredField[]

@@ -1,4 +1,6 @@
 import test from 'node:test'
+import { Ajv2020 } from 'ajv/dist/2020.js'
+import reportSchema from '../schemas/report.schema.json' with { type: 'json' }
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
 import {
@@ -633,3 +635,108 @@ test('A failed reserve is unsupported and a damaged send is inconsistent evidenc
         (e) => e instanceof ToolError && e.exit === 2 && e.message.includes('Action result 37')
     )
 })
+
+const validReport = new Ajv2020({ strictRequired: false, allowUnionTypes: true }).compile(reportSchema)
+const invariant = {
+    id: 'nonnegative',
+    precondition: { path: '/exit', op: 'eq', value: '0' },
+    assertion: { path: '/counter/n', op: 'gte', value: '0' },
+    scope: { messages: [1, 2] }
+}
+
+test('Snapshot rules distinguish finite checks, counterexamples and diagnostics on replay', (t) => {
+    const { input, run, cli, file } = project(t, true)
+    const upper = { ...invariant, id: 'upper', assertion: { path: '/counter/n', op: 'lte', value: '7' } }
+    const properties = [
+        invariant,
+        upper,
+        { ...upper, id: 'notice', diagnostic: true },
+        { ...upper, id: 'disabled', selected: false }
+    ]
+    save(file, { ...input, properties })
+    const report = run(0)
+    assert.equal(validReport(report), true, JSON.stringify(validReport.errors))
+    assert.equal(report.status, 'completed')
+    assert.deepEqual(
+        report.properties.map((p: any) => p.outcome),
+        ['UNKNOWN', 'COUNTEREXAMPLE', 'WARNING', 'NOT_CHECKED']
+    )
+    assert.equal(report.properties[0].observed, 2)
+    const row = report.properties[1].counterexample
+    assert.deepEqual(row.input, input.cases[0].messages[1])
+    assert.equal(row.message, 2)
+    assert.equal(row.actual, '14')
+    assert.equal(row.replay, report.replay)
+    const replay = cli(
+        ['replay', report.bundle, '--case', 'counter', '--bundle-sha256', report.bundleSha256],
+        0
+    )
+    assert.deepEqual(replay.properties, report.properties)
+    assert.equal(validReport(replay), true, JSON.stringify(validReport.errors))
+    assert.equal(
+        validReport({ ...report, properties: [{ ...report.properties[0], outcome: 'PROVED' }] }),
+        false
+    )
+    for (const bad of [
+        [invariant, invariant],
+        [{ ...invariant, scope: { cases: ['missing'] } }],
+        [{ ...invariant, scope: { messages: [0] } }],
+        [{ ...invariant, proof: true }]
+    ])
+        assert.throws(() => manifest(JSON.stringify({ ...input, properties: bad })), failure(2))
+    assert.throws(
+        () => manifest(JSON.stringify({ ...input, ruleCheck: { definition: 'add', spec: 'x', proof: 'y' } })),
+        failure(2)
+    )
+})
+
+// Acceptance runs after the pinned compiler is installed
+if (process.env.RATTLE_TOLK_RULE_TEST === '1')
+    test('Checked snapshot rule follows the direct call and its exact specification', (t) => {
+        const { cwd, input, file, main } = project(t, true)
+        const root = resolve('tests/fixtures/rule')
+        cpSync(root, cwd, { recursive: true })
+        const ruleCheck = { definition: 'add', spec: 'Spec.antt', proof: 'Proof.antt' }
+        save(file, { ...input, rule: 'lib.rt', ruleCheck, properties: [invariant] })
+        function run(args: string[], status = 0) {
+            const offline = args[0] === 'replay'
+            const r = spawnSync(process.execPath, [resolve('src/cli.ts'), ...args, '--json'], {
+                encoding: 'utf8',
+                cwd,
+                env: offline ? { ...process.env, PATH: '', RATTLE_SOURCE: '/absent' } : process.env
+            })
+            assert.equal(r.status, status, r.stderr + r.stdout)
+            return JSON.parse(r.stdout)
+        }
+        const args = ['snapshot', 'run', '--dev', '--manifest', 'snapshot.json']
+        const report = run(args)
+        assert.equal(validReport(report), true, JSON.stringify(validReport.errors))
+        assert.equal(report.modelProof, 'unproved')
+        assert.equal(report.tolkEquivalence, 'not-proved')
+        assert.equal(report.properties[0].outcome, 'UNKNOWN')
+        assert.equal(report.properties[1].outcome, 'PROVED')
+        assert.equal(report.ruleEvidence.callSite, 'main.rt:8')
+        assert.equal(report.ruleEvidence.inputs.spec, sha(readFileSync(join(root, 'Spec.antt'))))
+        assert.equal(report.ruleEvidence.executable, report.model.executable)
+        assert.deepEqual(report.coverage.counter.observations[1].ruleCall, {
+            definition: 'add',
+            args: ['7', '7'],
+            result: '14'
+        })
+        const replay = ['replay', report.bundle, '--case', 'counter', '--bundle-sha256', report.bundleSha256]
+        assert.deepEqual(run(replay).properties, report.properties)
+        const spec = join(cwd, ruleCheck.spec)
+        const original = readFileSync(spec, 'utf8')
+        writeFileSync(spec, original.replace('x + y', 'x + x'))
+        assert.equal(run(replay, 5).error.code, 'RULE_INTEGRITY')
+        assert.equal(run(args, 3).error.code, 'RULE_REJECTED')
+        writeFileSync(spec, original)
+        writeFileSync(main, readFileSync(main, 'utf8').replace('rule::add(x, y)', '(x as u64) + (y as u64)'))
+        const inline = run(args)
+        assert.equal(inline.traceCheck, 'matched')
+        assert.equal(inline.ruleEvidence.connection, 'unknown')
+        assert.deepEqual(inline.checkedProperties, [])
+        assert.equal(inline.properties[1].outcome, 'UNKNOWN')
+        assert.equal(inline.model.rule, report.model.rule)
+        assert.equal(inline.coverage.counter.observations[0].ruleCall, undefined)
+    })

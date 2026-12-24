@@ -343,6 +343,22 @@ A match covers the selected fields and requests with `modelProof=unproved` and `
 
 A separately checked rule covers only its contract and assumptions
 
+For [ruleCheck](../tools/tolk/README.md#check-a-rule-used-by-the-model), record the exact direct adapter, call site, input types, checked declaration and digests of the library, specification, proof, compiler, typing, theorem and development executable
+
+Use the same captured library bytes for both builds and check the receipt again on replay
+
+Attribute a theorem only to the named library contract when the complete adapter matches
+
+Report the connection as unknown when the model uses another wrapper
+
+For [properties](../tools/tolk/README.md#check-a-property-on-saved-inputs), use unique identifiers, a precondition, an assertion and an optional selection of cases and one-based message numbers in each scope
+
+Record the outcome, method, semantic version, input identity, assumptions and limits independently of the command status
+
+A finite match, a missing value and an interrupted comparison all leave the universal claim unknown
+
+Retain the first applicable counterexample with its input and replay command
+
 Checked commands ignore the development cache, which retains the executable only after the driver saves a bundle
 
 ### File ownership

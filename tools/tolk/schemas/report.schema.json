@@ -27,7 +27,10 @@
       "minLength": 1
     },
     "profile": {
-      "const": "ton-internal-v1"
+      "enum": [
+        "ton-internal-v1",
+        "ton-snapshot-v1"
+      ]
     },
     "status": {
       "enum": [
@@ -62,25 +65,7 @@
         "minLength": 1
       }
     },
-    "coverage": {
-      "type": "object",
-      "additionalProperties": {
-        "type": "object",
-        "required": [
-          "transactions",
-          "steps"
-        ],
-        "properties": {
-          "transactions": {
-            "type": "integer"
-          },
-          "steps": {
-            "type": "integer"
-          }
-        },
-        "additionalProperties": false
-      }
-    },
+    "coverage": {},
     "stages": {
       "type": "object",
       "additionalProperties": {
@@ -115,21 +100,54 @@
     "driverInfo": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["path", "version", "revision", "profiles", "schemas"],
+      "required": [
+        "path",
+        "version",
+        "revision",
+        "profiles",
+        "schemas"
+      ],
       "properties": {
-        "path": { "type": "string", "minLength": 1 },
-        "version": { "type": "string", "minLength": 1 },
-        "revision": { "type": ["string", "null"], "pattern": "^[0-9a-f]{40}$" },
+        "path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "revision": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[0-9a-f]{40}$"
+        },
         "profiles": {
           "type": "array",
-          "items": { "enum": ["ton-internal-v1", "ton-snapshot-v1"] },
+          "items": {
+            "enum": [
+              "ton-internal-v1",
+              "ton-snapshot-v1"
+            ]
+          },
           "minItems": 1,
           "uniqueItems": true
         },
         "schemas": {
           "type": "object",
-          "required": ["manifest", "resolved", "lock", "obligations", "bundle", "report"],
-          "additionalProperties": { "type": "integer", "minimum": 1 }
+          "required": [
+            "manifest",
+            "resolved",
+            "lock",
+            "obligations",
+            "bundle",
+            "report"
+          ],
+          "additionalProperties": {
+            "type": "integer",
+            "minimum": 1
+          }
         }
       }
     },
@@ -170,73 +188,7 @@
       "type": "string",
       "minLength": 1
     },
-    "model": {
-      "type": "object",
-      "required": [
-        "key",
-        "revision",
-        "hash",
-        "flags",
-        "graph"
-      ],
-      "properties": {
-        "key": {
-          "type": "string",
-          "pattern": "^[0-9a-f]{64}$"
-        },
-        "revision": {
-          "type": "string",
-          "pattern": "^[0-9a-f]{40}$"
-        },
-        "hash": {
-          "type": "string",
-          "pattern": "^[0-9a-f]{64}$"
-        },
-        "flags": {
-          "type": "array",
-          "items": {
-            "type": "string",
-            "minLength": 1
-          },
-          "minItems": 1
-        },
-        "resources": {
-          "type": "string",
-          "minLength": 1
-        },
-        "graph": {
-          "type": "object",
-          "required": [
-            "actions",
-            "modules",
-            "threads"
-          ],
-          "properties": {
-            "actions": {
-              "type": "string",
-              "pattern": "^[0-9a-f]{64}$"
-            },
-            "modules": {
-              "type": "array",
-              "minItems": 1,
-              "items": {
-                "type": "string"
-              }
-            },
-            "threads": {
-              "type": "object",
-              "minProperties": 1,
-              "additionalProperties": {
-                "type": "integer",
-                "minimum": 1
-              }
-            }
-          },
-          "additionalProperties": false
-        }
-      },
-      "additionalProperties": false
-    },
+    "model": {},
     "obligations": {
       "type": "object",
       "additionalProperties": {
@@ -375,9 +327,18 @@
       "type": "array",
       "items": {
         "type": "object",
-        "required": ["path", "before", "after"],
+        "required": [
+          "path",
+          "before",
+          "after"
+        ],
         "properties": {
-          "path": { "type": "array", "items": { "type": "string" } },
+          "path": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
           "before": {},
           "after": {}
         },
@@ -419,36 +380,231 @@
     },
     "dev": {
       "type": "boolean"
-    }
+    },
+    "checkedProperties": {},
+    "ruleEvidence": {},
+    "bundle": {},
+    "bundleSha256": {},
+    "replays": {},
+    "decoder": {},
+    "emulator": {},
+    "properties": {},
+    "transaction": {},
+    "step": {},
+    "path": {},
+    "expected": {},
+    "actual": {}
   },
   "additionalProperties": false,
-  "allOf": [
-    {
-      "if": {
-        "properties": {
-          "traceCheck": {
-            "const": "mismatch"
+  "if": {"properties": {"profile": {"const": "ton-snapshot-v1"}}},
+  "then": {
+    "properties": {
+      "coverage": {
+        "type": "object",
+        "additionalProperties": {
+          "type": "object",
+          "required": ["steps", "observations", "uncheckedSteps"],
+          "properties": {
+            "observations": {"type": "array", "items": {"type": "object"}},
+            "steps": {"type": "integer", "minimum": 0},
+            "uncheckedSteps": {"type": "array", "items": {"type": "integer", "minimum": 0}}
           }
         }
       },
-      "then": {
-        "required": [
-          "case",
-          "traceIndex",
-          "lt",
-          "instance",
-          "message",
-          "error",
-          "causalPath",
-          "lastMatchingStep",
-          "uncheckedSuffix",
-          "shortestFailingPrefix",
-          "fullTrace",
-          "getterAssertions",
-          "additionalTests",
-          "uncheckedAmounts"
-        ]
-      }
+      "model": {
+        "type": "object",
+        "required": ["source", "compiler", "revision", "executable"],
+        "properties": {
+          "source": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+          "compiler": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+          "revision": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
+          "executable": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+          "rule": {"type": "string", "pattern": "^[a-f0-9]{64}$"}
+        },
+        "additionalProperties": false
+      },
+      "modelProof": {"const": "unproved"},
+      "status": {"enum": ["completed", "fail"]},
+      "checkedProperties": {"type": "array", "items": {"type": "string", "minLength": 1}},
+      "ruleEvidence": {"type": "object"},
+      "bundle": {"type": "string", "minLength": 1},
+      "bundleSha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+      "replays": {"type": "object", "additionalProperties": {"type": "string", "minLength": 1}},
+      "decoder": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+      "emulator": {"type": "object"},
+      "properties": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "required": ["id", "outcome", "method", "semanticVersion", "artifact", "assumptions", "limits"],
+          "properties": {
+            "id": {"type": "string", "minLength": 1},
+            "outcome": {"enum": ["PROVED", "COUNTEREXAMPLE", "WARNING", "UNKNOWN", "NOT_CHECKED"]},
+            "method": {"type": "string", "minLength": 1},
+            "semanticVersion": {"type": "string", "minLength": 1},
+            "artifact": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+            "assumptions": {"type": "array", "items": {"type": "string", "minLength": 1}},
+            "limits": {"type": "array", "items": {"type": "string", "minLength": 1}},
+            "observed": {"type": "integer", "minimum": 0},
+            "codeHashes": {"type": "array", "items": {"type": "string", "pattern": "^[a-f0-9]{64}$"}},
+            "property": {"type": "object"},
+            "stoppingPoint": {"type": "string", "minLength": 1},
+            "theorem": {"type": "string", "minLength": 1},
+            "evidence": {
+              "type": "object",
+              "required": [
+                "verification",
+                "connection",
+                "definition",
+                "callSite",
+                "inputs",
+                "theorem",
+                "typing",
+                "compiler",
+                "adapter",
+                "executable",
+                "preconditions",
+                "trusted"
+              ],
+              "properties": {
+                "connection": {"const": "direct-adapter"},
+                "verification": {"const": "checked"},
+                "definition": {"type": "string", "minLength": 1},
+                "callSite": {"type": "string", "minLength": 1},
+                "theorem": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+                "typing": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+                "compiler": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+                "adapter": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+                "executable": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+                "inputs": {
+                  "type": "object",
+                  "required": ["rule", "spec", "proof", "target"],
+                  "additionalProperties": {"type": "string", "pattern": "^[a-f0-9]{64}$"}
+                },
+                "preconditions": {"type": "array", "items": {"type": "string", "minLength": 1}},
+                "trusted": {"type": "array", "items": {"type": "string", "minLength": 1}}
+              }
+            },
+            "counterexample": {
+              "type": "object",
+              "required": ["case", "message", "path", "expected", "actual", "transaction", "input", "replay", "request", "lt"],
+              "properties": {
+                "case": {"type": "string", "minLength": 1},
+                "message": {"type": "integer", "minimum": 1},
+                "path": {"type": "string", "minLength": 1},
+                "expected": {"type": "string", "minLength": 1},
+                "actual": {"type": "string"},
+                "transaction": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+                "input": {"type": "object"},
+                "replay": {"type": "string", "minLength": 1},
+                "request": {"type": "object"},
+                "lt": {"type": "string", "minLength": 1}
+              },
+              "additionalProperties": false
+            }
+          },
+          "additionalProperties": false,
+          "allOf": [
+            {
+              "if": {"properties": {"outcome": {"const": "PROVED"}}},
+              "then": {
+                "required": ["theorem", "evidence"],
+                "properties": {
+                  "method": {"const": "AnTT"},
+                  "semanticVersion": {"const": "rattle-rule-v1"},
+                  "assumptions": {"type": "array", "minItems": 1}
+                }
+              },
+              "else": {"properties": {"theorem": false,"evidence": false}}
+            },
+            {
+              "if": {"properties": {"outcome": {"const": "COUNTEREXAMPLE"}}},
+              "then": {"required": ["counterexample"]},
+              "else": {"properties": {"counterexample": false}}
+            },
+            {
+              "if": {"properties": {"outcome": {"enum": ["WARNING", "UNKNOWN"]}}},
+              "then": {"required": ["stoppingPoint"]}
+            }
+          ]
+        }
+      },
+      "transaction": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+      "step": {"type": "integer", "minimum": 0},
+      "path": {"type": "string", "minLength": 1},
+      "expected": {},
+      "actual": {}
     }
-  ]
+  },
+  "else": {
+    "properties": {
+      "coverage": {
+        "type": "object",
+        "additionalProperties": {
+          "type": "object",
+          "required": ["transactions", "steps"],
+          "properties": {"transactions": {"type": "integer"},"steps": {"type": "integer"}},
+          "additionalProperties": false
+        }
+      },
+      "model": {
+        "type": "object",
+        "required": ["key", "revision", "hash", "flags", "graph"],
+        "properties": {
+          "key": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+          "revision": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
+          "hash": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+          "flags": {"type": "array", "items": {"type": "string", "minLength": 1},"minItems": 1},
+          "resources": {"type": "string", "minLength": 1},
+          "graph": {
+            "type": "object",
+            "required": ["actions", "modules", "threads"],
+            "properties": {
+              "actions": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+              "modules": {"type": "array", "minItems": 1,"items": {"type": "string"}},
+              "threads": {"type": "object", "minProperties": 1,"additionalProperties": {"type": "integer", "minimum": 1}}
+            },
+            "additionalProperties": false
+          }
+        },
+        "additionalProperties": false
+      },
+      "checkedProperties": false,
+      "ruleEvidence": false,
+      "bundle": false,
+      "bundleSha256": false,
+      "replays": false,
+      "decoder": false,
+      "emulator": false,
+      "properties": false,
+      "transaction": false,
+      "step": false,
+      "path": false,
+      "expected": false,
+      "actual": false
+    },
+    "allOf": [
+      {
+        "if": {"properties": {"traceCheck": {"const": "mismatch"}}},
+        "then": {
+          "required": [
+            "case",
+            "traceIndex",
+            "lt",
+            "instance",
+            "message",
+            "error",
+            "causalPath",
+            "lastMatchingStep",
+            "uncheckedSuffix",
+            "shortestFailingPrefix",
+            "fullTrace",
+            "getterAssertions",
+            "additionalTests",
+            "uncheckedAmounts"
+          ]
+        }
+      }
+    ]
+  }
 }

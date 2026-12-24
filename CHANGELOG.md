@@ -4,6 +4,7 @@
 
 - Indexed [919 TVM instructions](tvm-model/COVERAGE.md) and compared [24 arithmetic programs](tvm-model/README.md) in Lean and Fift
 - Reported the module, definition, goal and kind of a [rejected Tolk proof](tools/tolk/README.md#read-the-result) in JSON
+- Linked [checked Rattle rules](tools/tolk/README.md#check-a-rule-used-by-the-model) to their calls and reported snapshot properties separately from trace matches
 - Listed the selected [Tolk driver](tools/tolk/README.md#identify-the-installed-driver), supported commands and schema versions in `doctor --json` even when a tool is missing
 - Checked the nominal value and [offline replay](tools/tolk/tests/snapshot.test.ts) of internal messages sent with mode `1` in saved account traces
 - Checked [required snapshot fields](tools/tolk/README.md#require-snapshot-fields) against the model, local execution and saved transactions

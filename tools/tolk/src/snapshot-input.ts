@@ -5,6 +5,7 @@ import { Ajv2020 } from 'ajv/dist/2020.js'
 import { inside } from './acton.ts'
 import { snapshotSchema } from './snapshot-types.ts'
 import { parseUnique } from './json.ts'
+import { propertySchema } from './properties.ts'
 import { sha } from './proof.ts'
 import { ToolError } from './types.ts'
 import type { Snapshot, Boc, SnapshotCase, RawStep } from './snapshot-types.ts'
@@ -74,12 +75,18 @@ const valid = new Ajv2020().compile<Snapshot>(
             emulator: object({ acton: { const: '1.2.1' }, clock, seed: decimal }),
             model: text,
             rule: text,
+            ruleCheck: object({
+                definition: { type: 'string', pattern: '^[a-z][a-z0-9_]*$' },
+                spec: text,
+                proof: text
+            }),
+            properties: propertySchema,
             decoder: text,
             requiredFields: { type: 'array', minItems: 1, maxItems: 256, items: field },
             assumptions: { type: 'array', items: text },
             cases: { type: 'array', minItems: 1, maxItems: 64, items: item }
         },
-        ['rule', 'requiredFields']
+        ['rule', 'ruleCheck', 'properties', 'requiredFields']
     )
 )
 
@@ -140,6 +147,13 @@ export function manifest(data: string) {
             if (!a.equals(address(m.destination))) throw new ToolError(2, 'SNAPSHOT_DESTINATION', c.id)
             if (BigInt(m.value) >= 1n << 120n) throw new ToolError(2, 'SNAPSHOT_RANGE', 'value')
         }
+    }
+    if (v.ruleCheck && !v.rule) throw new ToolError(2, 'RULE_MISSING', 'ruleCheck requires rule')
+    const names = new Set<string>()
+    for (const p of v.properties ?? []) {
+        if (names.has(p.id) || p.scope.cases?.some((id) => !ids.has(id)))
+            throw new ToolError(2, 'SNAPSHOT_PROPERTY', p.id)
+        names.add(p.id)
     }
     return v
 }

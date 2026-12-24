@@ -7,7 +7,9 @@ import { digest, save, sha } from './proof.ts'
 import { ToolError } from './types.ts'
 import { initialShard, runActon } from './snapshot-acton.ts'
 import { validateSteps } from './snapshot-trace.ts'
-import { developmentModel } from './snapshot-model.ts'
+import type { developmentModel } from './snapshot-model.ts'
+import { buildModel, ruleEvidence } from './snapshot-rules.ts'
+import { evaluateProperties, ruleProperty } from './properties.ts'
 import { loadCase, local, manifest } from './snapshot-input.ts'
 import { observeFields } from './snapshot-fields.ts'
 import type { Decoder, Fields, LoadedCase, BoundaryStep, RequiredField } from './snapshot-types.ts'
@@ -19,6 +21,7 @@ type Bundle = {
     manifestSha256: string
     decoder: string
     model: ReturnType<typeof developmentModel>
+    ruleReceipt?: string
     modelProof: 'unproved'
     cases: ReturnType<typeof runActon>[]
 }
@@ -100,6 +103,9 @@ function compare(
             savedTransaction: external?.hash,
             savedLt: external?.lt,
             request,
+            ...(report.ruleEvidence?.connection === 'direct-adapter'
+                ? { ruleCall: { definition: report.ruleEvidence.definition, args, result: r.stdout.trim() } }
+                : {}),
             pre: t.pre.hash().toString('hex'),
             post: t.post.hash().toString('hex'),
             exit: t.exit,
@@ -168,6 +174,17 @@ export async function snapshot(
         root = dirname(manifestFile)
     if (replay && !spec.cases.some((c) => c.id === replay.id))
         throw new ToolError(2, 'UNKNOWN_CASE', replay.id)
+    const claims = (interrupted?: string) =>
+        evaluateProperties(spec.properties ?? [], {
+            cases: spec.cases,
+            selected: replay?.id,
+            replays: report.replays,
+            coverage: report.coverage,
+            artifact: sha(source),
+            assumptions: spec.assumptions,
+            interrupted
+        })
+    if (spec.properties) report.properties = claims()
     const cases = spec.cases.map((c) => loadCase(root, c, missing))
     const external = cases.map((c) => {
         if (!c.saved) return []
@@ -195,13 +212,13 @@ export async function snapshot(
             manifestSha256: sha(source),
             modelProof: 'unproved',
             decoder: sha(decoderBytes),
-            model: developmentModel(
-                project,
-                executable,
-                local(root, spec.model),
-                spec.rule ? local(root, spec.rule) : undefined
-            ),
+            ...buildModel(project, root, cache, spec),
             cases: cases.map((c) => runActon(c, spec.emulator))
+        }
+        const rule = ruleEvidence(root, cache, spec, bundle.model, bundle.ruleReceipt)
+        if (rule) {
+            report.ruleEvidence = rule
+            if (rule.connection === 'direct-adapter') report.checkedProperties.push('rule.' + rule.definition)
         }
         if (bundle.cases.length !== cases.length) damaged('case count')
         // Check every case before reporting the first model mismatch
@@ -239,6 +256,11 @@ export async function snapshot(
         cases: bundle.cases.map(({ configSha256, metadata }) => ({ configSha256, metadata }))
     }
     const decoder: Decoder = await import('data:text/javascript;base64,' + decoderBytes.toString('base64'))
+    function properties(interrupted?: string) {
+        if (!spec.properties && !report.ruleEvidence) return
+        report.properties = claims(interrupted)
+        if (report.ruleEvidence) report.properties.push(ruleProperty(report.ruleEvidence))
+    }
     for (const [i, c] of cases.entries()) {
         if (replay && c.spec.id !== replay.id) continue
         report.replays[c.spec.id] =
@@ -250,8 +272,14 @@ export async function snapshot(
             report.bundleSha256 +
             ' --json'
         report.replay = report.replays[c.spec.id]
-        compare(c, all[i], decoder, executable, report, spec.requiredFields ?? [], external[i])
+        try {
+            compare(c, all[i], decoder, executable, report, spec.requiredFields ?? [], external[i])
+        } catch (e) {
+            properties(e instanceof ToolError ? e.code : 'comparison interrupted')
+            throw e
+        }
     }
+    properties()
     report.replay = report.replays[report.coverageOrder[0]]
     report.traceCheck = 'matched'
 }

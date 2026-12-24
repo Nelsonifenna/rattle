@@ -88,6 +88,71 @@ The step keeps the local `transaction` and `lt` alongside `savedTransaction` and
 
 Only a comparison with an available saved value counts toward `comparisons.saved`
 
+### Check a property on saved inputs
+
+To check the first two requests in the [Counter example](tests/snapshot.test.ts), add this list to the manifest
+
+```json
+{
+  "properties": [
+    {
+      "id": "upper",
+      "precondition": { "path": "/exit", "op": "eq", "value": "0" },
+      "assertion": { "path": "/counter/n", "op": "lte", "value": "7" },
+      "scope": { "cases": ["counter"], "messages": [1, 2] }
+    }
+  ]
+}
+```
+
+Counter reaches 14 on the second request
+
+Read `properties[0].counterexample` for the request, transaction, field value and replay command
+
+`eq` compares strings, `gte` and `lte` compare signed decimal integers
+
+Use a state path, `/exit`, `/request/delta` or `/sends/0/q`
+
+An empty scope selects every message in the current run
+
+| Outcome | Evidence |
+|---|---|
+| `COUNTEREXAMPLE` | An input satisfies the precondition and violates the assertion |
+| `WARNING` | The same observation with `diagnostic: true` |
+| `UNKNOWN` | See `observed` for the number of applicable checks and `stoppingPoint` for the limit or missing value |
+| `NOT_CHECKED` | `selected: false` or a case outside the replay |
+| `PROVED` | A checked library contract with its own identifier, inputs and assumptions |
+
+A property result leaves the comparison status and exit code unchanged
+
+### Check a rule used by the model
+
+Copy the [four input files](tests/fixtures/rule/) next to the manifest and set these paths
+
+```json
+{
+  "model": "main.rt",
+  "rule": "lib.rt",
+  "ruleCheck": { "definition": "add", "spec": "Spec.antt", "proof": "Proof.antt" }
+}
+```
+
+The [driver](src/snapshot-rules.ts) recognizes the complete two-argument adapter and the total function declaration in this example
+
+It builds the library separately, checks its typing and theorem with AnTT and records the digests and trusted inputs in `ruleEvidence`
+
+The contract for `rule.add` covers two unsigned 32-bit arguments and an unsigned 64-bit result
+
+Read `ruleCall` in the observation for the arguments and result of the call
+
+Replacing the call with inline addition leaves the connection unknown even if both executions return 14
+
+Keep the original rule inputs, adapter and the entire snapshot cache for offline replay
+
+Editing the specification invalidates the receipt
+
+The wrapper, decoder and compilation remain trusted and the finite Counter check still gives no universal guarantee about Tolk
+
 ### Replay a snapshot offline
 
 Use `replay` from the report to reproduce the first difference or select another case from `replays`

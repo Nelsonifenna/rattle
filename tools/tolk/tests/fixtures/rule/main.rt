@@ -1,0 +1,11 @@
+#![dialect(Rust)]
+
+#[unconfined]
+fn main() -> u8 {
+    let mut args = std::env::args().skip(1);
+    let x = args.next().unwrap().parse::<u32>().unwrap();
+    let y = args.next().unwrap().parse::<u32>().unwrap();
+    let result = rule::add(x, y);
+    println!("{}", result);
+    0
+}
