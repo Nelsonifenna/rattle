@@ -51,7 +51,7 @@ def position(row):
         require(set(at) == {"queueSeq"}, "Missing account queue position")
         seq = at["queueSeq"]
         require(re.fullmatch("0|[1-9][0-9]{0,19}", seq) and int(seq) < 2**64, "Invalid queue sequence")
-        return location, row["destination"], seq
+        return location, (row["destination"], seq)
     if location == "same-block":
         require(set(at) == {"producer", "output", "consumer"}, "Missing local position")
         require(ordinal("producer") < ordinal("consumer"), "Invalid execution order")
@@ -62,7 +62,7 @@ def position(row):
             "Missing bundle position")
     require(re.fullmatch("[0-9a-f]{68}", at["sourceThread"]), "Invalid bundle thread")
     digest(at["sourceBlockId"])
-    return location, ordinal("destinationSlot", 16), ordinal("index")
+    return location, (ordinal("destinationSlot", 16), ordinal("index"))
 
 
 def messages(block, actors):
