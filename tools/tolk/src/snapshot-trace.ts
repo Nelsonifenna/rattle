@@ -32,12 +32,14 @@ function outgoing(tx: Transaction, encoded: string | null, pool: Address) {
     )
         invalid('action count')
     const sends: BoundarySend[] = []
-    for (const action of actions) {
+    for (const [index, action] of actions.entries()) {
         if (action.type === 'reserve') {
             if (action.mode !== 0 || action.currency.other) unsupported('reserve mode or extra currency')
             continue
         }
-        if (action.type !== 'sendMsg' || ![0, 128].includes(action.mode)) unsupported('action ' + action.type)
+        if (action.type !== 'sendMsg') unsupported('action ' + action.type)
+        if (![0, 1, 128].includes(action.mode))
+            unsupported(`action ${index + 1} sendMsg mode ${action.mode}, expected 0, 1 or 128`)
         const sent = action.outMsg,
             nominal = sent.info
         if (nominal.type !== 'internal' || sent.init || nominal.value.other || nominal.dest.workChain !== 0)
@@ -57,7 +59,9 @@ function outgoing(tx: Transaction, encoded: string | null, pool: Address) {
             nominal.bounced ||
             !message.body.equals(sent.body)
         )
-            invalid('outMessages/' + sends.length)
+            invalid(`action ${index + 1} outMessages/${sends.length}`)
+        if (action.mode === 1 && actual.value.coins !== nominal.value.coins)
+            invalid(`action ${index + 1} sendMsg mode 1 outMessages/${sends.length}/value`)
         sends.push({
             destination: actual.dest.toRawString(),
             bounce: actual.bounce,

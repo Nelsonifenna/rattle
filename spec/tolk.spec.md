@@ -275,7 +275,9 @@ The profile requires successful compute and action phases, unchanged code and or
 
 A contract rejection or failed action returns `UNSUPPORTED` with exit `2`, while missing or inconsistent trace evidence returns exit `5`
 
-A reserve in mode `0` creates no message while a send in mode `0` or `128` creates one
+A reserve in mode `0` creates no message while a send in mode `0`, `1` or `128` creates one
+
+Mode `1` pays forwarding fees separately, so the outgoing value must equal the nominal value
 
 The report separates the nominal action value, the native value sent and any token or refund amount selected from the body
 

@@ -31,7 +31,7 @@ import { validateSteps } from '../src/snapshot-trace.ts'
 import { ToolError } from '../src/types.ts'
 
 const failure = (exit: number) => (e: unknown) => e instanceof ToolError && e.exit === exit
-function counter(t: test.TestContext, sends = false) {
+function counter(t: test.TestContext, sends = false, extraMode?: number) {
     const cwd = mkdtempSync(join(tmpdir(), 'snapshot test '))
     t.after(() => rmSync(cwd, { recursive: true, force: true }))
     // Remove the contract sources after compilation so the runner has only the saved cells
@@ -49,6 +49,16 @@ function counter(t: test.TestContext, sends = false) {
                 `contract.setData(s.toCell());
     if (a.q == 2) {
         reserveGramsOnBalance(500000000, RESERVE_MODE_EXACT_AMOUNT);
+        ${
+            extraMode === undefined
+                ? ''
+                : `createMessage({
+            bounce: BounceMode.NoBounce,
+            dest: in.senderAddress,
+            value: 12000000,
+            body: a
+        }).send(${extraMode});`
+        }
     }
     createMessage({
         bounce: BounceMode.NoBounce,
@@ -156,8 +166,8 @@ test('Only snapshot run accepts --manifest with --dev', () => {
 
 // CI runs the driver tests before installing Rattle
 // The compiler stub copies a shell oracle into the same cache as a development build
-function project(t: test.TestContext, sends = false) {
-    const { cwd, input } = counter(t, sends)
+function project(t: test.TestContext, sends = false, extraMode?: number) {
+    const { cwd, input } = counter(t, sends, extraMode)
     const tool = join(cwd, 'tool'),
         build = join(cwd, 'source/rattle/build')
     mkdirSync(build, { recursive: true })
@@ -189,9 +199,13 @@ export function request(body, message) {
     return {q:String(s.loadUintBig(64)), delta:String(s.loadUint(32)), destination:message.sender}
 }
 export const args = (state, request) => [state['/counter/n'], request.delta]
-export const predict = (value, state, {q,destination}) => ({
-    state:{'/counter/n':value}, exit:0, sends:[{q,destination,mode:q === '2'?'128':'0',bounce:'false'}]
-})
+export function predict(value, state, {q,destination}) {
+    const modes = q === '2' ? ${extraMode === undefined ? "['128']" : `['${extraMode}', '128']`} : ['0']
+    return {
+        state:{'/counter/n':value}, exit:0,
+        sends:modes.map(mode => ({q,destination,mode,bounce:'false'}))
+    }
+}
 export const send = ({body,destination,mode,bounce}) => ({
     q:String(body.beginParse().skip(32).loadUintBig(64)), destination, mode:String(mode), bounce:String(bounce)
 })
@@ -231,7 +245,7 @@ test('Counter exit 402 is unsupported and leaves no development executable', (t)
     assert.equal(run(2).error.code, 'SNAPSHOT_MISSING')
 })
 
-test('Snapshot CLI checks both send modes and replays the first disagreement offline', (t) => {
+test('Snapshot CLI checks send modes 0 and 128 and replays the first disagreement offline', (t) => {
     const { cwd, main, decoder, file, run, cli } = project(t, true)
     const matched = run(0)
     assert.equal(matched.traceCheck, 'matched')
@@ -286,14 +300,40 @@ test('Snapshot CLI checks both send modes and replays the first disagreement off
     assert.match(run(5).error.message, /field layout/)
 })
 
+test('Snapshot replays a separately paid send before carrying the balance offline', (t) => {
+    const { run, cli } = project(t, true, 1)
+    const matched = run(0)
+    const [, last] = matched.coverage.counter.observations
+    assert.deepEqual(last.actions, [
+        { type: 'reserve', mode: 0 },
+        { type: 'sendMsg', mode: 1 },
+        { type: 'sendMsg', mode: 128 }
+    ])
+    assert.equal(last.sends.length, 2)
+    assert.equal(last.sends[0].nominal, '12000000')
+    assert.equal(last.sends[0].actual, last.sends[0].nominal)
+    assert.equal(last.sends[1].mode, 128)
+    const replay = cli(
+        ['replay', matched.bundle, '--case', 'counter', '--bundle-sha256', matched.bundleSha256],
+        0
+    )
+    assert.equal(replay.traceCheck, 'matched')
+    assert.deepEqual(replay.coverage.counter.observations, matched.coverage.counter.observations)
+})
+
+test('Snapshot names the unsupported action and mode', (t) => {
+    const { run } = project(t, true, 2)
+    assert.match(run(2).error.message, /action 2 sendMsg mode 2, expected 0, 1 or 128/)
+})
+
 test('A failed reserve is unsupported and a damaged send is inconsistent evidence', (t) => {
-    const { cwd, input, account } = counter(t, true)
+    const { cwd, input, account } = counter(t, true, 1)
     const spec = manifest(JSON.stringify(input))
     const c = loadCase(cwd, spec.cases[0])
     const { steps } = runActon(c, spec.emulator)
     validateSteps(c, steps, spec.emulator)
     const [first, last] = steps
-    for (const field of ['src', 'dest', 'bounce', 'body', 'count']) {
+    for (const field of ['src', 'dest', 'bounce', 'value', 'body', 'count']) {
         const tx = loadTransaction(Cell.fromBase64(last.raw_transaction).beginParse())
         const m = tx.outMessages.get(0)!
         assert(m.info.type === 'internal')
@@ -301,6 +341,7 @@ test('A failed reserve is unsupported and a damaged send is inconsistent evidenc
         if (field === 'src') m.info.src = other
         if (field === 'dest') m.info.dest = other
         if (field === 'bounce') m.info.bounce = !m.info.bounce
+        if (field === 'value') m.info.value.coins--
         if (field === 'body') m.body = Cell.EMPTY
         if (field === 'count') tx.outMessagesCount++
         // Keep the transaction reference consistent so the check reaches the action list
@@ -312,12 +353,15 @@ test('A failed reserve is unsupported and a damaged send is inconsistent evidenc
             raw_transaction: cell.toBoc().toString('base64'),
             shard_account: beginCell().store(storeShardAccount(shard)).endCell().toBoc().toString('base64')
         }
+        const detail =
+            field === 'count'
+                ? 'action count'
+                : field === 'value'
+                  ? 'action 2 sendMsg mode 1 outMessages/0/value'
+                  : 'action 2 outMessages/0'
         assert.throws(
             () => validateSteps(c, [first, changed], spec.emulator),
-            (e) =>
-                e instanceof ToolError &&
-                e.exit === 5 &&
-                e.message.endsWith(field === 'count' ? 'action count' : 'outMessages/0')
+            (e) => e instanceof ToolError && e.exit === 5 && e.message.endsWith(detail)
         )
     }
     account.balance = '100000000'
