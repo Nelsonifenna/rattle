@@ -2,6 +2,7 @@
 """Replay local captures offline. Reindex mutations to exercise semantic checks."""
 import hashlib
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -9,7 +10,7 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-DRIVER = ROOT / "target/debug/rattle-contract"
+DRIVER = Path(os.environ.get("WC_DRIVER", ROOT / "target/debug/rattle-contract"))
 
 
 def read(path):
@@ -61,7 +62,7 @@ def check(run, temp):
     empty = read(run / "empty-result.json")
     assert bind(run / "empty", empty["indexSha256"], "global", 5)["codeBinding"] == "unknown"
     index = read(run / "switched-result.json")["indexSha256"]
-    assert bind(run / "switched", index, "yield", 5)["codeBinding"] == "mismatch"
+    assert bind(run / "switched", index, "yield", 5)["codeBinding"] == "different"
 
     for name, path, message in [
         ("other block", "rpc/008.response.json", "Cross-block"),

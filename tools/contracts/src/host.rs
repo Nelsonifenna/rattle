@@ -178,6 +178,15 @@ fn worker(t: Target, root: &Path, build: &Path, runtime: &Value) -> Result<PathB
             tools.push((stand, STAND.to_string()));
         }
     }
+    finish(&mut cmd, &log, tools)?;
+    Ok(out)
+}
+
+fn finish(
+    cmd: &mut Command,
+    log: &tempfile::NamedTempFile,
+    tools: Vec<(PathBuf, String)>,
+) -> Result<()> {
     let status = cmd.status().map_err(io)?;
     if !status.success() {
         let log = input::read(log.path(), 4 * 1024 * 1024).unwrap_or_default();
@@ -194,7 +203,68 @@ fn worker(t: Target, root: &Path, build: &Path, runtime: &Value) -> Result<PathB
     for (p, h) in tools {
         pin(&p, &h)?;
     }
-    Ok(out)
+    Ok(())
+}
+
+pub fn fork_view(data: &Value, wasm: &[u8]) -> Result<Value> {
+    let tmp = tempfile::tempdir().map_err(io)?;
+    let dir = tmp.path().join("input");
+    let work = tmp.path().join("work");
+    fs::create_dir(&work).map_err(io)?;
+    let bytes = json_bytes(data);
+    if bytes.len() as u64 > input::BYTE_LIMIT {
+        return Err(incomplete("Fork input exceeds the worker limit"));
+    }
+    put(&dir, "input.json", &bytes)?;
+    put(&dir, "code.wasm", wasm)?;
+    let runner = variable("WC_FORK_RUNNER")?;
+    let hash =
+        env::var("WC_FORK_RUNNER_SHA256").map_err(|_| incomplete("Pin WC_FORK_RUNNER_SHA256"))?;
+    let sandbox = variable("NEAR_SANDBOX_BIN_PATH")?;
+    pin(&sandbox, NEAR)?;
+    pin(&runner, &hash)?;
+    let log = tempfile::NamedTempFile::new().map_err(io)?;
+    let mut cmd = command(&work, &dir, &log)?;
+    cmd.arg("--ro-bind")
+        .arg(&runner)
+        .arg("/runner")
+        .arg("--ro-bind")
+        .arg(&sandbox)
+        .arg("/near-sandbox")
+        .args([
+            "--setenv",
+            "NEAR_SANDBOX_BIN_PATH",
+            "/near-sandbox",
+            "/runner",
+            "--exact",
+            "read_receiver",
+            "--nocapture",
+        ]);
+    finish(
+        &mut cmd,
+        &log,
+        vec![(sandbox, NEAR.into()), (runner, hash.clone())],
+    )?;
+    let observed = wire::read(&input::confined(&work, Path::new("observed.json"))?)?;
+    if observed["receiver"] != data["receiver"]
+        || observed["method"] != data["method"]
+        || observed["keys"] != data["rows"].as_array().unwrap().len()
+        || observed["stateUnchanged"] != true
+        || observed["wasmSha256"] != digest(wasm)
+        || !observed["resultBase64"].is_string()
+    {
+        return Err(incomplete(
+            "Fork execution differs from the imported receiver",
+        ));
+    }
+    let mut budget = limits();
+    budget["hostOrders"] = json!(0);
+    budget["modelOrders"] = json!(0);
+    budget["viewCalls"] = json!(1);
+    Ok(
+        json!({"observed":observed,"hostSha256":NEAR,"runnerSha256":hash,"inputSha256":digest(&bytes),
+        "collectorSha256":digest(include_bytes!("../adapters/near/tests/fork.rs")),"limits":budget}),
+    )
 }
 
 fn artifact(t: Target, actor: &str, ext: &str) -> String {

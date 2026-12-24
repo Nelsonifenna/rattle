@@ -514,6 +514,9 @@ pub fn capture(a: Capture) -> Result<Value> {
 }
 
 pub fn bind(args: Bind) -> Result<Value> {
+    binding(&args).map(|(report, _)| report)
+}
+fn binding(args: &Bind) -> Result<(Value, Files)> {
     let raw = evidence::verify_bundle(&args.snapshot, &args.index_sha256)?;
     let meta = wire::parse(
         raw.get("request.json")
@@ -530,6 +533,7 @@ pub fn bind(args: Bind) -> Result<Value> {
     }
     let path = args
         .wasm
+        .clone()
         .unwrap_or_else(|| args.project.join("artifacts/contract.wasm"));
     let bytes = input::read(&path, input::BYTE_LIMIT)?;
     let sha = digest(&bytes);
@@ -543,18 +547,19 @@ pub fn bind(args: Bind) -> Result<Value> {
             "hash-match"
         }
         _ if result["codeHash"].is_null() => "unknown",
-        _ => "mismatch",
+        _ => "different",
     };
-    let exit = if matches!(binding, "mismatch" | "unknown") {
+    let exit = if matches!(binding, "different" | "unknown") {
         5
     } else {
         0
     };
-    Ok(
+    Ok((
         json!({"operation":"bind","exit":exit,"snapshot":result,"indexSha256":args.index_sha256,
         "artifactSha256":sha,"codeBinding":binding,"interfaceBinding":"unknown","sourceBinding":"missing",
         "runtimeAdmission":"not-run","deployedEligible":false,"historicalEligible":false}),
-    )
+        raw,
+    ))
 }
 
 #[cfg(test)]
@@ -632,4 +637,110 @@ mod tests {
         request["block"] = json!("final");
         assert_eq!(collect(&request, Some(&saved)).unwrap_err().0, 2);
     }
+}
+
+#[derive(clap::Args)]
+pub struct Fork {
+    #[command(flatten)]
+    bind: Bind,
+    #[arg(long)]
+    method: String,
+    #[arg(long, default_value = "e30=")]
+    args_base64: String,
+    #[arg(long)]
+    out: PathBuf,
+}
+
+pub fn fork(args: Fork) -> Result<Value> {
+    let method = &args.method;
+    if method.is_empty()
+        || method.len() > 128
+        || !method
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        || decode(&args.args_base64)?.len() > 65536
+    {
+        return Err(invalid("Expected a bounded view name and base64 arguments"));
+    }
+    let lock = verify(&args.bind.project)?;
+    let (bound, raw) = binding(&args.bind)?;
+    let cut = &bound["snapshot"];
+    if bound["codeBinding"] != "exact-bytes"
+        || cut["target"] != "near-wasm-v1"
+        || cut["anchor"] != "block-pinned"
+        || cut["protocol"] != 86
+        || cut["state"]["completeForPrefix"] != true
+        || cut["state"]["prefix"] != ""
+    {
+        return Err(incomplete(
+            "Fork needs verified NEAR bytes and the complete unfiltered protocol 86 receiver",
+        ));
+    }
+    let mut account = None;
+    let mut rows = vec![];
+    for (name, data) in &raw {
+        let Some(seq) = name.strip_suffix(".request.json") else {
+            continue;
+        };
+        let call = wire::parse(data)?;
+        let params = &call["body"]["params"];
+        let Some(kind) = params.get("request_type").and_then(Value::as_str) else {
+            continue;
+        };
+        if !matches!(kind, "view_account" | "view_state") {
+            continue;
+        }
+        let reply = wire::provider(
+            raw.get(&format!("{seq}.response.json"))
+                .ok_or_else(|| incomplete("Missing fork response"))?,
+        )?;
+        let body = &reply["result"];
+        if params["account_id"] != cut["receiver"] || body["block_hash"] != cut["block"] {
+            return Err(incomplete("Fork block or receiver differs"));
+        }
+        if kind == "view_account" {
+            if account.replace(body.clone()).is_some() {
+                return Err(incomplete("Multiple account states"));
+            }
+        } else {
+            for kv in body["values"]
+                .as_array()
+                .ok_or_else(|| incomplete("Missing fork state"))?
+            {
+                rows.push(json!({"key":kv["key"],"value":kv["value"]}));
+            }
+        }
+    }
+    let a = account.ok_or_else(|| incomplete("Missing receiver account"))?;
+    if rows.len() != cut["state"]["keys"]
+        || wire::decimal(&a["amount"]).is_none()
+        || wire::decimal(&a["locked"]).is_none()
+        || !a["storage_usage"].is_u64()
+    {
+        return Err(incomplete("Invalid receiver bounds"));
+    }
+    let input = json!({"receiver":cut["receiver"],"method":method,"args":args.args_base64,
+        "amount":a["amount"],"locked":a["locked"],"storageUsage":a["storage_usage"],"rows":rows});
+    let wasm = raw
+        .get("code.wasm")
+        .ok_or_else(|| incomplete("Missing selected bytes"))?;
+    let execution = crate::host::fork_view(&input, wasm)?;
+    if verify(&args.bind.project)? != lock {
+        return Err(invalid("Fork project changed"));
+    }
+    let mut report = json!({"operation":"fork","claim":"fork","codeBinding":"exact-bytes","sourceBinding":"missing",
+        "modelProof":"not-run","traceCheck":"not-run","coverage":"partial","runtimeAdmission":"executed",
+        "anchor":"block-pinned","snapshotIndexSha256":args.bind.index_sha256,"snapshot":cut,"execution":execution,
+        "trust":cut["trust"],"deployedEligible":false,"historicalEligible":false,"implementationEquivalence":"not-proved",
+        "assumptions":["single receiver","resolved code installed locally","fresh sandbox block context","no access keys or remote dependencies imported"]});
+    let mut payloads = Files::new();
+    for (name, data) in raw {
+        payloads.insert(format!("snapshot/{name}"), data);
+    }
+    payloads.insert("input.json".into(), json_bytes(&input));
+    payloads.insert("report.json".into(), json_bytes(&report));
+    payloads.insert("lock.json".into(), json_bytes(&lock));
+    report["indexSha256"] = json!(evidence::write_bundle(&args.out, &payloads)?);
+    report["bundle"] = json!(args.out);
+    Ok(report)
 }

@@ -282,10 +282,12 @@
       "id": "N02",
       "requirement": "Global-by-ID changes or shard disagreement require per-receipt resolution or exit 5",
       "gate_status": "verified",
-      "scope": "Two sandbox revision calls straddle a global code switch. Read by receipt block. Refuse conflicting saved shard hashes and stale publisher data",
+      "scope": "Two sandbox revision calls straddle a global code switch. Read by receipt block. Import 517 receiver keys in a fresh sandbox and verify revisions 1, 2 and 1. Reject conflicting shard hashes and stale code",
       "evidence": [
         "tools/contracts/adapters/near/tests/fixtures.rs#fn probe",
-        "tools/contracts/tests/near.rs#execution_specific_code_and_replication"
+        "tools/contracts/tests/near.rs#execution_specific_code_and_replication",
+        "tools/contracts/adapters/near/tests/fork.rs#read_receiver",
+        "tools/contracts/acceptance/fork.py#Verified 517 keys"
       ]
     },
     {

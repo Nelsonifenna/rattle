@@ -40,6 +40,8 @@ enum Command {
     Init(project::Init),
     Capture(acquire::Capture),
     Bind(acquire::Bind),
+    /// Import one captured NEAR receiver into a fresh sandbox and call a view
+    Fork(acquire::Fork),
     Build(build::Build),
     Attach(project::Attach),
     Doctor(project::Project),
@@ -216,6 +218,7 @@ fn dispatch(command: Command) -> Result<Value> {
     match command {
         Command::Capture(args) => acquire::capture(args),
         Command::Bind(args) => acquire::bind(args),
+        Command::Fork(args) => acquire::fork(args),
         Command::Build(args) => build::run(args),
         Command::Init(args) => project::init(args),
         Command::Attach(args) => project::attach(args),
@@ -286,7 +289,8 @@ fn main() -> ExitCode {
         .unwrap_or("result");
     let detail = report["error"]["message"]
         .as_str()
-        .or_else(|| report["traceCheck"].as_str())
+        .or_else(|| report["traceCheck"].as_str().filter(|s| *s != "not-run"))
+        .or_else(|| report["runtimeAdmission"].as_str())
         .unwrap_or("recorded");
     eprintln!("{status} · {detail} · exit {exit}");
     ExitCode::from(exit)

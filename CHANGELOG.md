@@ -15,6 +15,7 @@
 - Added a [WASM skill](skills/rattle-wasm/SKILL.md) and a [deposit example](docs/index.md#run-a-wasm-library) that shares one module between JavaScript and Go
 - Updated the [agent prompts](docs/llms.txt) to reuse the project pin, prebuilt tools and expected behavior for native programs, Tolk, WebAssembly and AnTT
 - Documented how to [check a standalone AnTT library](docs/index.md#check-an-antt-library) with the checker included in the WASM archive
+- Added [isolated contract checks and repeat runs](tools/contracts/README.md#check-a-fresh-local-project) for both SDKs and [NEAR receiver imports](tools/contracts/README.md#read-one-imported-receiver)
 - Added [reservation projects and offline replay](tools/contracts/README.md#replay-the-example), a [Rattle model](tools/contracts/model/) and a [local NEAR sandbox test](tools/contracts/adapters/near/)
 - Added [offline contract inspection](tools/contracts/) for NEAR and Acki Nacki Wasm modules and saved AVM account payloads
 - Allowed comments and quoted literals such as `"thread"` in the [standalone WASM profiles](tools/wasm/tests/source.test.mjs) and rejected external modules across comments

@@ -229,6 +229,23 @@ For AVM use `--target acki-avm-v2 --network "$NETWORK" --genesis "$DISCRIMINATOR
 
 Run `python3 acceptance/bind.py near-fixtures` after the sandbox stops. It checks the code selected at each revision call and rejects changed pages, code and verdicts after reindexing
 
+## Read one imported receiver
+
+`fork` imports a complete protocol 86 receiver into a new isolated NEAR sandbox. It checks every key, balance and code byte before calling one view. It resolves a global reference at the source block and installs those bytes locally. The sandbox has a fresh block context and no imported keys or dependencies
+
+```sh
+export WC_FORK_RUNNER=$(cargo test --manifest-path adapters/near/Cargo.toml \
+  --locked --offline --test fork --no-run --message-format json | \
+  jq -er 'select(.target.name=="fork" and .executable!=null) | .executable')
+export WC_FORK_RUNNER_SHA256=$(sha256sum "$WC_FORK_RUNNER" | cut -d' ' -f1)
+rattle-contract fork --project review --snapshot snapshot --method revision \
+  --index-sha256 "$(jq -er .indexSha256 capture.json)" --out fork-run
+```
+
+The example calls `revision` with `{}`. Supply other arguments with `--args-base64`. A filtered prefix, stale module or absent code leaves the fork incomplete. The output preserves provider trust and the original snapshot. It cannot certify a past execution
+
+Run `python3 -B acceptance/fork.py near-fixtures fork-check` to read three imported receivers around a global code update
+
 ## Install the offline tools
 
 Build a local candidate with Python 3.11 or later and Rust on Linux x86_64. Choose a new directory and a unique revision label
