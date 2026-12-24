@@ -58,18 +58,18 @@ function checked(cwd: string) {
     assert(Object.values(data.stages).every((s) => s === 'completed'))
     return data
 }
-function replay(cwd: string, id: string, exit = 0) {
-    return run(cwd, ['replay', '.rattle-tolk/runs/latest/bundle.json', '--case', id], exit)
+function replay(cwd: string, id: string, exit = 0, runId = 'latest') {
+    return run(cwd, ['replay', `.rattle-tolk/runs/${runId}/bundle.json`, '--case', id], exit)
 }
 function binary(dir: string, data: any) {
     return join(dir, '.rattle-tolk/models', data.model.key, 'oracle')
 }
-function change(file: string, find: string, replacement: string, check: () => void) {
+function change<T>(file: string, find: string, replacement: string, check: () => T) {
     const original = readFileSync(file, 'utf8')
     assert(original.includes(find))
     writeFileSync(file, original.replace(find, replacement))
     try {
-        check()
+        return check()
     } finally {
         writeFileSync(file, original)
     }
@@ -128,12 +128,13 @@ try {
     changedTime(evaa, run, 'positions')
     assert.equal(books.coverage.positions.steps, 2)
     assert.equal(replay(evaa, 'positions').traceCheck, 'matched')
-    change(
+    const failedBooks = change(
         join(evaa, 'contracts/Reconciliation.tolk'),
         'm.supplied == m.poolSupply && m.borrowed == m.poolBorrow',
         'm.supplied - m.borrowed == m.poolSupply - m.poolBorrow',
         () => {
             const wrong = run(evaa, ['test'], 4)
+            assert.equal(wrong.error.code, 'STATE_MISMATCH')
             assert.equal(wrong.error.path, '/audit/consistent')
             assert.equal(wrong.error.expected, false)
             assert.equal(wrong.error.actual, true)
@@ -144,9 +145,15 @@ try {
                 coverage: books.coverage,
                 mismatch: wrong.error
             }
+            return wrong
         }
     )
-    assert.equal(run(evaa, ['test']).traceCheck, 'matched')
+    const restoredBooks = run(evaa, ['test'])
+    assert.equal(restoredBooks.traceCheck, 'matched')
+    assert.equal(replay(evaa, 'positions').originalRun, restoredBooks.runId)
+    const savedFailure = replay(evaa, 'positions', 4, failedBooks.runId)
+    assert.equal(savedFailure.originalRun, failedBooks.runId)
+    assert.deepEqual(savedFailure.error, failedBooks.error)
     const probes = exerciseOracle(binary(single, a), binary(pair, b), work)
     for (const id of ['T02', 'T03', 'T04', 'T06', 'T08'] as const) record(id, probes[id])
     const original = instances(single, work, binary(single, a), run)
