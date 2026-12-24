@@ -13,6 +13,8 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+mod events;
+
 #[derive(clap::Args)]
 pub struct Capture {
     #[arg(long)]
@@ -30,6 +32,12 @@ pub struct Capture {
     genesis: Option<String>,
     #[arg(long, default_value = "")]
     prefix_base64: String,
+    /// Read all indexed AVM event pages for this address
+    #[arg(long)]
+    events: bool,
+    /// Preserve GraphQL block data and all 16 leaves for each indexed block
+    #[arg(long, requires = "events")]
+    event_blocks: bool,
     #[arg(long)]
     out: PathBuf,
 }
@@ -131,7 +139,7 @@ fn endpoint(s: &str) -> Result<()> {
     }
     Ok(())
 }
-fn fetch(url: &str, request: &Value) -> Result<Vec<u8>> {
+fn fetch(url: &str, request: &Value) -> Result<(u16, Vec<u8>)> {
     let mut cmd = Command::new("/usr/bin/curl");
     cmd.env_clear()
         .args([
@@ -141,7 +149,8 @@ fn fetch(url: &str, request: &Value) -> Result<Vec<u8>> {
             "=https,http",
             "--silent",
             "--show-error",
-            "--fail",
+            "--write-out",
+            "%{http_code}",
             "--max-filesize",
             "16777216",
             "--max-time",
@@ -165,7 +174,14 @@ fn fetch(url: &str, request: &Value) -> Result<Vec<u8>> {
             format!("Provider request failed ({})", result.status),
         ));
     }
-    Ok(result.stdout)
+    let mut raw = result.stdout;
+    let end = raw.len().saturating_sub(3);
+    let status = std::str::from_utf8(&raw[end..])
+        .ok()
+        .and_then(|code| code.parse().ok())
+        .ok_or_else(|| incomplete("Missing HTTP response code"))?;
+    raw.truncate(end);
+    Ok((status, raw))
 }
 struct Reader<'a> {
     files: Files,
@@ -185,14 +201,23 @@ impl Reader<'_> {
         let res = format!("rpc/{seq:03}.response.json");
         let envelope = json!({"url":url,"body":request});
         let bytes = json_bytes(&envelope);
-        let raw = if let Some(files) = self.saved {
+        let status_file = format!("rpc/{seq:03}.status");
+        let (status, raw) = if let Some(files) = self.saved {
             if files.get(&req) != Some(&bytes) {
                 return Err(incomplete(format!("Request {seq} differs")));
             }
-            files
-                .get(&res)
-                .ok_or_else(|| incomplete(format!("Missing response {seq}")))?
-                .clone()
+            let status = match files.get(&status_file).map(Vec::as_slice) {
+                None => 200,
+                Some(b"404") => 404,
+                Some(_) => return Err(incomplete("Unexpected saved HTTP response code")),
+            };
+            (
+                status,
+                files
+                    .get(&res)
+                    .ok_or_else(|| incomplete(format!("Missing response {seq}")))?
+                    .clone(),
+            )
         } else {
             fetch(url, &request)?
         };
@@ -200,7 +225,20 @@ impl Reader<'_> {
         if self.total > 40 * 1024 * 1024 {
             return Err(incomplete("Capture storage limit"));
         }
+        if status != 200 && !(status == 404 && request.is_null()) {
+            return Err(Problem(
+                5,
+                "READ_UNAVAILABLE",
+                format!("Provider returned HTTP {status}"),
+            ));
+        }
         let doc = wire::provider(&raw)?;
+        if status == 404 {
+            if doc["code"] != "account_not_found" || doc.get("boc").is_some() {
+                return Err(incomplete("Unexpected account reader 404"));
+            }
+            self.files.insert(status_file, b"404".to_vec());
+        }
         if crate::capture::forbidden(&doc) {
             return Err(incomplete("Sensitive provider field"));
         }
@@ -268,15 +306,23 @@ impl Reader<'_> {
             self.endpoint.trim_end_matches('/')
         );
         let result = self.exchange(&url, Value::Null)?;
-        let payload = decode(text(&result, "boc")?)?;
-        let mut readback = adapters::acki::readback(&payload, account)?;
-        if readback["route"] == "acki-tvm" {
-            readback["gap"] = json!("TVM execution unavailable")
-        }
-        Ok(
+        let mut snapshot = if self.files.contains_key("rpc/000.status") {
+            json!({"anchor":"latest-only","genesis":genesis,"genesisTrust":"configured","block":null,
+                "account":null,"codeHash":null,"algorithm":"BLAKE3","route":null,"shard":null,
+                "state":"no-observation","readerStatus":404})
+        } else {
+            let payload = decode(text(&result, "boc")?)?;
+            let mut readback = adapters::acki::readback(&payload, account)?;
+            if readback["route"] == "acki-tvm" {
+                readback["gap"] = json!("TVM execution unavailable")
+            }
             json!({"anchor":"latest-only","genesis":genesis,"genesisTrust":"configured","block":null,"account":readback,
-            "codeHash":readback["codeHash"],"algorithm":"BLAKE3","route":readback["route"],"shard":null,"state":"account-readback"}),
-        )
+            "codeHash":readback["codeHash"],"algorithm":"BLAKE3","route":readback["route"],"shard":null,"state":"account-readback"})
+        };
+        if meta["events"] == true {
+            snapshot["events"] = self.events(dapp, account, meta["eventBlocks"] == true)?;
+        }
+        Ok(snapshot)
     }
     fn near(&mut self, meta: &Value) -> Result<Value> {
         let account = text(meta, "account")?;
@@ -449,6 +495,14 @@ fn collect(meta: &Value, saved: Option<&Files>) -> Result<(Value, Files)> {
     {
         return Err(incomplete("Invalid capture metadata"));
     }
+    if ["events", "eventBlocks"]
+        .iter()
+        .any(|key| meta.get(key).is_some_and(|v| !v.is_boolean()))
+        || meta["eventBlocks"] == true && meta["events"] != true
+        || meta["events"] == true && meta["target"] != "acki-avm-v2"
+    {
+        return Err(invalid("Event reads require an AVM account and --events"));
+    }
     let base = text(meta, "endpoint")?;
     endpoint(base)?;
     let network = text(meta, "network")?;
@@ -505,19 +559,28 @@ pub fn capture(a: Capture) -> Result<Value> {
             "latest".into()
         }
     });
-    let meta = json!({"schema":"wc/snapshot-request/1","endpoint":a.endpoint,"network":a.network,
+    let mut meta = json!({"schema":"wc/snapshot-request/1","endpoint":a.endpoint,"network":a.network,
         "account":a.account,"target":id(a.target),"block":block,"genesis":a.genesis,
         "prefix":a.prefix_base64,"observedAt":clock.as_secs().to_string()});
+    if a.events {
+        meta["events"] = json!(true);
+        meta["eventBlocks"] = json!(a.event_blocks);
+    }
     let (result, files) = collect(&meta, None)?;
     let index = evidence::write_bundle(&a.out, &files)?;
-    Ok(json!({"operation":"capture","snapshot":result,"indexSha256":index}))
+    let exit = if result["state"] == "no-observation" {
+        5
+    } else {
+        0
+    };
+    Ok(json!({"operation":"capture","exit":exit,"snapshot":result,"indexSha256":index}))
 }
 
 pub fn bind(args: Bind) -> Result<Value> {
     binding(&args).map(|(report, _)| report)
 }
-fn binding(args: &Bind) -> Result<(Value, Files)> {
-    let raw = evidence::verify_bundle(&args.snapshot, &args.index_sha256)?;
+fn restore(path: &std::path::Path, index: &str) -> Result<(Value, Files)> {
+    let raw = evidence::verify_bundle(path, index)?;
     let meta = wire::parse(
         raw.get("request.json")
             .ok_or_else(|| incomplete("Capture request missing"))?,
@@ -526,9 +589,24 @@ fn binding(args: &Bind) -> Result<(Value, Files)> {
     if files != raw {
         return Err(incomplete("Saved files differ from reconstructed capture"));
     }
+    Ok((result, raw))
+}
+
+pub fn events_report(path: &std::path::Path, index: &str) -> Result<Value> {
+    let (result, _) = restore(path, index)?;
+    if result["target"] != "acki-avm-v2" || result["events"].is_null() {
+        return Err(incomplete("Expected an AVM snapshot with --events"));
+    }
+    Ok(
+        json!({"operation":"audit","findings":result,"indexSha256":index,"runtimeAdmission":"not-run"}),
+    )
+}
+
+fn binding(args: &Bind) -> Result<(Value, Files)> {
+    let (result, raw) = restore(&args.snapshot, &args.index_sha256)?;
     let project = load(&args.project)?;
     verify(&args.project)?;
-    if project["target"] != meta["target"] {
+    if project["target"] != result["target"] {
         return Err(invalid("Project and provider targets differ"));
     }
     let path = args
@@ -623,6 +701,20 @@ mod tests {
         assert_eq!(snapshot["anchor"], "latest-only");
         assert_eq!(snapshot["historicalEligible"], false);
         assert_eq!(collect(&request, Some(&files)).unwrap().1, files);
+        let mut missing = saved.clone();
+        missing.insert("rpc/000.status".into(), b"404".to_vec());
+        assert!(collect(&request, Some(&missing)).is_err());
+        missing.insert(
+            "rpc/000.response.json".into(),
+            json_bytes(&json!({"code":"account_not_found"})),
+        );
+        let (absent, archive) = collect(&request, Some(&missing)).unwrap();
+        assert_eq!(absent["state"], "no-observation");
+        assert_eq!(absent["readerStatus"], 404);
+        assert!(absent["account"].is_null() && absent["codeHash"].is_null());
+        assert_eq!(collect(&request, Some(&archive)).unwrap().1, archive);
+        missing.remove("rpc/000.status");
+        assert!(collect(&request, Some(&missing)).is_err());
         request["account"] = json!(format!("{id}:{id}"));
         assert!(collect(&request, Some(&saved)).is_err());
         request["account"] = json!(format!("{dapp}:{id}"));

@@ -61,6 +61,9 @@ enum Command {
         kind: Audit,
         #[arg(long)]
         evidence: PathBuf,
+        /// External digest of the saved AVM events snapshot
+        #[arg(long)]
+        index_sha256: Option<String>,
     },
     #[command(subcommand)]
     Near(near_runtime::NearCommand),
@@ -76,6 +79,7 @@ enum Audit {
     NearRpc,
     NearTrace,
     AvmTrace,
+    AvmEvents,
     Capture,
 }
 
@@ -234,6 +238,19 @@ fn dispatch(command: Command) -> Result<Value> {
         Command::Inspect(args) => Ok(inventory_report(args)),
         Command::Near(command) => near_runtime::run(command),
         Command::Audit {
+            kind: Audit::AvmEvents,
+            evidence,
+            index_sha256,
+        } => acquire::events_report(
+            &evidence,
+            &index_sha256.ok_or_else(|| invalid("Supply --index-sha256 for avm-events"))?,
+        ),
+        Command::Audit {
+            index_sha256: Some(_),
+            ..
+        } => Err(invalid("Only avm-events accepts --index-sha256")),
+        Command::Audit {
+            index_sha256: None,
             kind: kind @ (Audit::NearTrace | Audit::AvmTrace),
             evidence,
         } => {
@@ -248,14 +265,18 @@ fn dispatch(command: Command) -> Result<Value> {
                 json!({"operation":"audit","findings":native::project(&files,target)?,"runtimeAdmission":"recorded"}),
             )
         }
-        Command::Audit { kind, evidence } => {
+        Command::Audit {
+            kind,
+            evidence,
+            index_sha256: None,
+        } => {
             let doc = if matches!(kind, Audit::NearRpc | Audit::Batch | Audit::Memory) {
                 wire::provider(&input::read(&evidence, input::BYTE_LIMIT)?)?
             } else {
                 wire::read(&evidence)?
             };
             let findings = match kind {
-                Audit::NearTrace | Audit::AvmTrace => unreachable!(),
+                Audit::NearTrace | Audit::AvmTrace | Audit::AvmEvents => unreachable!(),
                 Audit::NearRpc => near_graph::audit(&doc),
                 Audit::Batch => lifecycle::audit(&doc),
                 Audit::Avm => avm_runtime::audit(&doc),

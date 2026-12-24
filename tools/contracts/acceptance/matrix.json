@@ -242,10 +242,13 @@
       "id": "A10",
       "requirement": "Two latest reads, event-only data and consumed status cannot claim common finalized snapshot or historical pass",
       "gate_status": "verified",
-      "scope": "Provider controls cover two latest reads with a shared label, event-only input and a consumed message. Refuse a historical claim and leave settlement unknown",
+      "scope": "Two latest reads, event-only input and consumed status cannot prove a common cut. Recheck both IDs, cursors and block links. The SDK verifies two of five indexed rows against leaf 9 and decodes three other stand blocks. Anchor and finality remain unchecked",
       "evidence": [
         "tools/contracts/tests/offline.rs#a10_provider_observations_cannot_establish_a_finalized_cut",
-        "tools/contracts/src/acquire.rs#avm_readback_is_latest_only_and_uses_both_ids"
+        "tools/contracts/src/acquire.rs#avm_readback_is_latest_only_and_uses_both_ids",
+        "tools/contracts/src/acquire/events.rs#replay_follows_both_ids_across_pages_and_rejects_bad_joins",
+        "tools/contracts/acceptance/avm-history.sh#real_blocks",
+        "tools/contracts/adapters/acki/history.rs#wc_event_membership"
       ]
     },
     {

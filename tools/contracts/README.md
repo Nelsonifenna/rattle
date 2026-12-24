@@ -235,6 +235,22 @@ For AVM use `--target acki-avm-v2 --network "$NETWORK" --genesis "$DISCRIMINATOR
 
 Run `python3 acceptance/bind.py near-fixtures` after the sandbox stops. It checks the code selected at each revision call and rejects changed pages, code and verdicts after reindexing
 
+## Check indexed AVM events
+
+Add `--events --event-blocks` to an AVM capture. The reader filters by both IDs, follows the cursor and saves each distinct block once. The limit is 64 requests and 40 MiB. An account reader 404 with `account_not_found` leaves a replayable snapshot and exits 5
+
+```sh
+index=$(jq -er .indexSha256 capture.json)
+rattle-contract audit avm-events --evidence snapshot --index-sha256 "$index"
+acceptance/avm-history.sh history snapshot "$index"
+```
+
+The audit reconstructs the read offline. Initial selection belongs to the deploy event. Later selection requires upgrade evidence. An empty index cannot rule out delivery
+
+The history check needs the pinned SDK and cached host dependencies. It compares all event fields and message hashes against the AVM block part, then reports any missing links with exit 5. A deploy can start in an earlier block. Read `source.json` for coverage and `history.json` for the individual links
+
+The Merkle root binds leaf 9 of 16 to the supplied block ID. The config hash comes from the block part. The provider supplies the order. The check leaves the anchor, attestation, finality and account state open
+
 ## Read one imported receiver
 
 `fork` imports a complete protocol 86 receiver into a new isolated NEAR sandbox. It checks every key, balance and code byte before calling one view. It resolves a global reference at the source block and installs those bytes locally. The sandbox has a fresh block context and no imported keys or dependencies
@@ -286,6 +302,7 @@ acceptance/avm-batch.sh batch-evidence
 acceptance/avm-rotation.sh rotation-evidence
 acceptance/avm-boundary.sh boundary-evidence
 acceptance/avm-ingress.sh boundary-evidence ingress-evidence
+acceptance/avm-history.sh block-evidence
 acceptance/avm-memory.sh memory-evidence
 acceptance/avm-routing.sh routing-evidence
 acceptance/avm-split.sh routing-evidence split-evidence
@@ -299,7 +316,9 @@ The AVM batch test uses two internal messages. The second pair traps in `process
 
 The wallet test rotates keys twice over five stand heights. The boundary test reads the mode from each guest input and compares the entire update with the committed data. Run `python3 acceptance/boundary.py boundary-evidence` to repeat the comparison offline
 
-The ingress and split tests build the SDK host crates with Rust 1.98.0. Cache the locked dependencies first with `cargo +1.98.0 fetch --locked --manifest-path "$SDK_SOURCE/host/Cargo.toml" --target x86_64-unknown-linux-gnu`
+The history test reads five SDK blocks. Two Shellnet blocks cover two of five indexed rows. The other three blocks come from a separate node build and carry messages without events
+
+The ingress, history and split tests build the SDK host crates with Rust 1.98.0. Cache the locked dependencies first with `cargo +1.98.0 fetch --locked --manifest-path "$SDK_SOURCE/host/Cargo.toml" --target x86_64-unknown-linux-gnu`
 
 The stand identifies runtime `7df503c0d9af`. The bundled host sources identify `3875e2abc74a` in `host/PROVENANCE.md`. This is a compatibility check. It verifies five recorded message IDs, signatures and nonce changes, including two charged failures. The library rejects each repeated input in the current batch and in the next block
 
