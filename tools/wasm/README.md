@@ -76,6 +76,7 @@ Choose your own function and parameter names. Give each function one `u32` param
 |---|---|---|
 | `x` or `k` | `u32` | The input or the constant |
 | `x & k`, `x \| k`, `x ^ k` | `u32` | Bitwise AND, OR or XOR |
+| `x + k`, `x - k` | `u32` | The sum or difference if it fits. The host must stop on `rattle.abort(6)` otherwise |
 | `x / k`, `x % k` | `u32` | Unsigned quotient or remainder for `k > 0` |
 | `x as u8`, `x as i32` | `u8`, `i32` | The input if it fits. The host must stop on `rattle.abort(5)` otherwise |
 
@@ -83,7 +84,9 @@ Keep the default dialect and end the file with `fn main() {}`. Use the [manifest
 
 The [checker](proofs/output/src/PureLink.antt) reads the names, types and expressions, finds each function once in MIR and follows its export to the instructions in the final module. One unsupported function prevents a certificate for the whole library. A build alone can still succeed
 
-The proof assumes a validating engine and enough stack and time to run each call in a fresh frame. It checks the result or cast failure and the unchanged store. Test the host separately
+The proof assumes a validating engine and enough stack and time to run each call in a fresh frame. It checks the result or fault and the unchanged store. Test the host separately
+
+For example, `pub fn next(id: u32) -> u32 { id + 1 }` returns 4294967295 for 4294967294. With 4294967295 the host must stop the call. [AnTT](../../spec/wasm.spec.md#strict-integer-arithmetic) checks both outcomes for every input
 
 ## Share a rule across applications
 
@@ -226,7 +229,17 @@ Review the [trust boundaries](SECURITY.md) before running a project or granting 
 
 `run` checks the source, stage, module, host and limits, uses the installed host and writes raw `stdout` and `run.json`
 
-Read `reason` alongside `code` to distinguish a return, user abort, overflow, lossy cast, trap, timeout, output limit and host error
+Read `reason` alongside `code`. A program can return 1 or stop with code 1 after a fault
+
+| Expression | Result in the default dialect |
+|---|---|
+| [`4294967295u32 + 1`](tests/arithmetic/overflow.rt) | `overflow` |
+| [`4294967295u32 / 0`](tests/arithmetic/division-by-zero.rt) | `division-by-zero` |
+| [`4294967295u32 << 32`](tests/arithmetic/shift-out-of-range.rt) | `shift-out-of-range` |
+| `4294967295u32.wrapping_add(1)` | 0 |
+| `4294967295u32.saturating_add(1)` | 4294967295 |
+
+The first three programs print `before` and stop with code 1. In the Rust dialect the operator checks report `user-abort`. [WASI Preview 1](#run-without-the-js-host) keeps earlier output and exits with code 1
 
 For example, the [byte conversion](tests/casts/loss.rt) prints `before` and tries to fit `256u32` in a `u8`. Node.js and the browser stop with `lossy-cast` and code 1. WASI exits with code 1. In the Rust dialect the same cast returns 0
 

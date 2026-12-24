@@ -69,13 +69,15 @@ For CLI runs read `reason` and `code` together in `.rattle-wasm/run.json` and co
 
 For example, `fn main() -> u8 { 20 + 22 }` returns 42 with empty stdout. The shell also sees exit code 42
 
+For [arithmetic faults](../../spec/wasm.spec.md#strict-integer-arithmetic), report the operation, types, inputs, earlier output and `reason`. Keep the dialect and the requested arithmetic. Changing `x + 1` to `x.wrapping_add(1)` would return 0 at the upper limit
+
 For `lossy-cast`, identify the conversion and report the input value when known. The [byte example](../../tools/wasm/tests/casts/loss.rt) prints `before` and stops on `256u32` because `u8` ends at 255. Keep the project dialect and ask how to handle out-of-range values if the contract leaves that open
 
 After building, run `rattle-wasm prove` followed by `rattle-wasm verify` for one of the following scopes. Report the scope and [assumptions](../../tools/wasm/proofs/contracts.json) with the result
 
 - `u8-entry` checks a literal or a non-overflowing sum of two literals
 - `credit` checks the exact deposit example. It assumes a fixed limit per account and one host commit per returned balance
-- `pure-u32` checks every declared function for all `u32` inputs. Use [the supported expressions](../../tools/wasm/README.md#check-your-own-u32-exports) and the [seconds manifest](../../tools/wasm/examples/seconds/ffi.json). Keep source order, key order and an empty import list. Report the export names and check the host stops on `rattle.abort(5)` for a lossy cast
+- `pure-u32` checks every declared function for all `u32` inputs. Use [the supported expressions](../../tools/wasm/README.md#check-your-own-u32-exports) and the [seconds manifest](../../tools/wasm/examples/seconds/ffi.json). Keep source order, key order and an empty import list. Report the export names and check the host stops on `rattle.abort(5)` for a lossy cast or `rattle.abort(6)` for overflow in `x + k` or `x - k`
 
 For the [seconds example](../../tools/wasm/examples/seconds/), copy the directory from the matching release, build with `--library`, check both exports and run `node main.mjs`. Expect `125s = 2m 5s`
 

@@ -72,6 +72,8 @@ Follow the [WASM skill](https://raw.githubusercontent.com/ever-guild/rattle/main
 
 For a [pure u32 library](https://github.com/ever-guild/rattle/tree/main/tools/wasm#check-your-own-u32-exports) run `rattle-wasm build --library`, `rattle-wasm prove` and `rattle-wasm verify`. Check that `pure-u32` lists all requested exports. The [seconds example](index.md#run-a-wasm-library) turns 125 seconds into two minutes and five seconds
 
+For [strict integer arithmetic](https://github.com/ever-guild/rattle/blob/main/spec/wasm.spec.md#strict-integer-arithmetic) keep the project dialect and report the first failing input and reason. A pure `u32` export can add or subtract a constant. Check that the host stops on overflow
+
 For the [deposit example](index.md#run-a-wasm-library) build the library once and pass the same bytes to the chosen hosts
 
 Expect balances `60, 60, 100, 0`. Adding 50 to 60 exceeds the limit of 100, so the second balance stays 60
