@@ -211,6 +211,10 @@ pub fn controls() -> Value {
         "wrong-sender"
     ])
 }
+pub fn candidate_registry() -> Value {
+    let properties:Vec<Value>=PROPERTIES.iter().map(|name|json!({"propertyId":name,"actor":"vault","version":"1","origin":"WC/1 §4.2","review":"candidate","methods":["reserve","resolve"],"predicate":name,"definition":"transition","source":MODEL,"theorems":[],"assumptions":["authenticated-commands"],"cases":["interleaved"],"controls":controls(),"proof":null})).collect();
+    json!({"schema":"wc/obligations/1","properties":properties})
+}
 fn create(out: &Path, m: Value, attached: bool) -> Result<Value> {
     let t = target(&m)?;
     if out.try_exists().map_err(io)? {
@@ -238,14 +242,13 @@ fn create(out: &Path, m: Value, attached: bool) -> Result<Value> {
         "assumptions":["authenticated-commands","initial-supply-10"],"approved":false}),
         ),
     )?;
-    let properties:Vec<Value>=PROPERTIES.iter().map(|name|json!({"propertyId":name,"actor":"vault","version":"1","origin":"WC/1 §4.2","review":"candidate","methods":["reserve","resolve"],"predicate":name,"definition":"transition","source":MODEL,"theorems":[],"assumptions":["authenticated-commands"],"cases":["interleaved"],"controls":controls(),"proof":null})).collect();
     put(
         out,
         REGISTRY,
         &json_bytes(&if m["model"] == "reservation-v1" {
             crate::proof::registry()
         } else {
-            json!({"schema":"wc/obligations/1","properties":properties})
+            candidate_registry()
         }),
     )?;
     put(out, PROJECTION, &json_bytes(&projection()))?;

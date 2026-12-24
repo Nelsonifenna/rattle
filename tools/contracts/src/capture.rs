@@ -134,23 +134,105 @@ pub fn audit(input: &Value) -> Result<Value> {
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
-    let latest = unpinned || blocks.is_empty();
     if blocks.len() > 1 {
         return Err(fail("Cross-block join is forbidden"));
     }
-    if target == "acki-avm-v2"
-        && input.get("route").and_then(Value::as_str) == Some("tvm-bridge")
-        && input
-            .get("observed_legs")
-            .and_then(Value::as_array)
-            .is_none_or(|a| a.len() < 2)
-    {
-        return Err(fail("TVM bridge has an unobserved leg"));
+    let acki = target == "acki-avm-v2";
+    // A block label supplied alongside /v2/account does not bind its response.
+    let account = acki && exchanges.iter().any(|e| e["method"] == "account");
+    let latest = account || unpinned || blocks.is_empty();
+    let mut diagnostics = Vec::new();
+    if latest {
+        diagnostics.push("NO_COMMON_FINALIZED_SNAPSHOT")
     }
-
-    Ok(
-        json!({"schema":"wc/capture-audit/1","target":target,"network":net,"exchanges":allowed,"anchor":if latest{"latest-only"}else{"block-pinned"},"historicalEligible":false,"trust":"provider","gaps":gaps,"diagnostics":if latest {vec!["NO_COMMON_FINALIZED_SNAPSHOT"]}else if !gaps.is_empty(){vec!["EVIDENCE_GAP"]}else{vec![]}}),
-    )
+    if !gaps.is_empty() {
+        diagnostics.push("EVIDENCE_GAP")
+    }
+    if acki && exchanges.iter().any(|e| e["method"] == "events") {
+        diagnostics.push("EVENTS_DO_NOT_BIND_ACCOUNT_STATE");
+    }
+    if acki
+        && exchanges.iter().any(|e| {
+            e["method"] == "message"
+                && matches!(
+                    e["response"]["status"].as_str(),
+                    Some("queued" | "consumed")
+                )
+        })
+    {
+        diagnostics.push("DELIVERY_FINALITY_UNKNOWN");
+    }
+    if input["claim"]
+        .as_str()
+        .is_some_and(|c| matches!(c, "deployed" | "historical" | "finalized"))
+    {
+        return Err(fail(
+            "Provider observations cannot establish the requested anchor",
+        ));
+    }
+    let mut report = json!({"schema":"wc/capture-audit/1","target":target,"network":net,
+        "exchanges":allowed,"anchor":if latest{"latest-only"}else{"block-pinned"},
+        "historicalEligible":false,"commonFinalizedSnapshot":false,"settlement":"unknown",
+        "trust":"provider","gaps":gaps,"diagnostics":diagnostics});
+    let nested: Vec<_> = exchanges
+        .iter()
+        .filter(|e| e["response"]["op"] == "RUNWASM")
+        .collect();
+    let route = input
+        .get("route")
+        .map(|_| text(input, "route"))
+        .transpose()?;
+    if !nested.is_empty() && route != Some("tvm-runwasm") {
+        return Err(fail("RUNWASM requires a separate tvm-runwasm observation"));
+    }
+    match route {
+        None => {}
+        Some("tvm-bridge") if acki => {
+            let legs = input["observed_legs"]
+                .as_array()
+                .ok_or_else(|| fail("Missing bridge legs"))?;
+            if legs.len() != 2
+                || !legs.iter().any(|l| l == "avm")
+                || !legs.iter().any(|l| l == "tvm")
+            {
+                return Err(Problem(
+                    5,
+                    "CROSS_VM_GAP",
+                    "TVM bridge has an unobserved leg".into(),
+                ));
+            }
+            return Err(Problem(
+                5,
+                "CROSS_VM_GAP",
+                "Correlate the transfer, fees, scales and final credit across both VMs".into(),
+            ));
+        }
+        Some("tvm-runwasm") if acki => {
+            let [exchange] = nested.as_slice() else {
+                return Err(fail("Require one RUNWASM component observation"));
+            };
+            let component = &exchange["response"]["component"];
+            let bytes = hex::decode(text(component, "wasm")?)
+                .map_err(|_| fail("Malformed component bytes"))?;
+            if !wasmparser::Parser::is_component(&bytes) {
+                return Err(fail("RUNWASM needs a component with its own interface"));
+            }
+            wasmparser::Validator::new()
+                .validate_all(&bytes)
+                .map_err(|_| fail("Invalid component"))?;
+            report["route"] = json!("tvm-runwasm");
+            report["component"] = json!({"sha256":crate::digest(&bytes),"size":bytes.len(),"parent":"acki-tvm",
+                "scope":"inventory-only","wit":"unverified","instructionSemantics":"unverified",
+                "arguments":component.get("arguments").is_some_and(|v|!v.is_null()),
+                "result":component.get("result").is_some_and(|v|!v.is_null())});
+            report["gaps"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!("TVM instruction semantics and WIT contract required"));
+        }
+        _ => return Err(crate::invalid("Unsupported VM route for this target")),
+    }
+    Ok(report)
 }
 
 #[cfg(test)]

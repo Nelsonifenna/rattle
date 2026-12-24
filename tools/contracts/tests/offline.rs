@@ -292,3 +292,204 @@ fn c09_relocking_a_changed_proof_does_not_authorize_it() {
     let r = command(&["prove", "--project", p], 3);
     assert_eq!(r["error"]["code"], "UNREVIEWED_MODEL");
 }
+
+#[test]
+fn c06_rejection_only_and_empty_or_dangling_registry_never_pass() {
+    let dir = tempfile::tempdir().unwrap();
+    let p = create(dir.path(), "acki-avm-v2");
+    let root = Path::new(&p);
+    let relock = || {
+        command(&["generate", "--project", &p], 0);
+        command(&["lock", "--update", "--project", &p], 0);
+    };
+    let registry = root.join("verification/obligations.json");
+    let original = read(&registry);
+    let mut broken = original.clone();
+    broken["properties"][0]["cases"] = json!(["absent"]);
+    let mut empty = original.clone();
+    empty["properties"] = json!([]);
+    for reg in [empty, broken] {
+        write(&registry, &reg);
+        relock();
+        assert_eq!(
+            compare(&p, &observations(), 5)["error"]["code"],
+            "INCOMPLETE_REGISTRY"
+        );
+    }
+    write(&registry, &original);
+    let case = root.join("verification/cases/interleaved.json");
+    let mut refusals = read(&case);
+    for command in refusals["commands"].as_array_mut().unwrap() {
+        command["sender"] = json!("unauthorized");
+    }
+    write(&case, &refusals);
+    relock();
+    assert_eq!(
+        compare(&p, &observations(), 5)["error"]["code"],
+        "MISSING_POSITIVE_CASE"
+    );
+}
+
+#[test]
+fn c09_reindexed_inputs_and_forged_first_difference_are_refused() {
+    use sha2::{Digest, Sha256};
+    let hash = |data: &[u8]| format!("{:x}", Sha256::digest(data));
+    let dir = tempfile::tempdir().unwrap();
+    let p = create(dir.path(), "near-wasm-v1");
+    let mut obs = observations();
+    obs["steps"][1]["free"] = json!("0");
+    let report = compare(&p, &obs, 4);
+    let name = report["bundle"].as_str().unwrap();
+    let root = Path::new(name);
+    let index = root.join("index.json");
+    let original = read(&index);
+    let mut forged = read(&root.join("report.json"));
+    forged["firstMismatch"]["pointer"] = json!("/forged");
+    for (key, change, code) in [
+        (
+            "proof/model.rt",
+            b"// changed".to_vec(),
+            "REPLAY_INPUT_MISMATCH",
+        ),
+        ("projection.json", b"{}".to_vec(), "REPLAY_INPUT_MISMATCH"),
+        ("runtime.json", b"{}".to_vec(), "REPLAY_INPUT_MISMATCH"),
+        ("tools.json", b"{}".to_vec(), "REPLAY_TOOL_MISMATCH"),
+        (
+            "report.json",
+            serde_json::to_vec(&forged).unwrap(),
+            "REPLAY_DIVERGENCE",
+        ),
+    ] {
+        let file = root.join(key);
+        let saved = fs::read(&file).unwrap();
+        fs::write(&file, &change).unwrap();
+        let mut next = original.clone();
+        let entry = next["files"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|r| r["path"] == key)
+            .unwrap();
+        entry["size"] = json!(change.len());
+        entry["sha256"] = json!(hash(&change));
+        write(&index, &next);
+        let digest = hash(&fs::read(&index).unwrap());
+        let res = command(&["replay", "--bundle", name, "--index-sha256", &digest], 5);
+        assert_eq!(res["error"]["code"], code, "{key}");
+        fs::write(&file, saved).unwrap();
+    }
+    write(&index, &original);
+    let res = command(
+        &[
+            "replay",
+            "--bundle",
+            name,
+            "--index-sha256",
+            report["indexSha256"].as_str().unwrap(),
+        ],
+        4,
+    );
+    assert_eq!(report["firstMismatch"], res["firstMismatch"]);
+}
+
+fn saved_exchange(method: &str, response: Value) -> Value {
+    json!({"method":method,"request":{"source":"recorded"},"response":response,"trust":"provider"})
+}
+fn audit_provider(input: &Value, exit: i32) -> Value {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("capture.json");
+    write(&path, input);
+    command(
+        &["audit", "capture", "--evidence", path.to_str().unwrap()],
+        exit,
+    )
+}
+fn archive(exchanges: Value) -> Value {
+    json!({"target":"acki-avm-v2","network":{"name":"fixture","genesis":"sdk-fixture","adapter":"acki-avm-v2","provider":"saved","observedAt":"1"},"acquisition":"read-only","exchanges":exchanges,"facts":[],"gaps":[]})
+}
+#[test]
+fn a10_provider_observations_cannot_establish_a_finalized_cut() {
+    let mut a = saved_exchange("account", json!({"state":"active"}));
+    a["request"]["account"] = json!("a");
+    a["block"] = json!("provider-label");
+    let mut b = a.clone();
+    b["request"]["account"] = json!("b");
+    let latest = archive(json!([a, b]));
+    let event = archive(json!([saved_exchange(
+        "events",
+        json!({"events":[{"kind":"sent"}]})
+    )]));
+    let consumed = archive(json!([saved_exchange(
+        "message",
+        json!({"status":"consumed"})
+    )]));
+    for (mut input, reason) in [
+        (latest, "NO_COMMON_FINALIZED_SNAPSHOT"),
+        (event, "EVENTS_DO_NOT_BIND_ACCOUNT_STATE"),
+        (consumed, "DELIVERY_FINALITY_UNKNOWN"),
+    ] {
+        let r = audit_provider(&input, 0);
+        let facts = &r["findings"];
+        assert_eq!(facts["anchor"], "latest-only");
+        assert_eq!(facts["historicalEligible"], false);
+        assert_eq!(facts["commonFinalizedSnapshot"], false);
+        assert_eq!(facts["settlement"], "unknown");
+        assert!(
+            facts["diagnostics"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|d| d == reason)
+        );
+        input["claim"] = json!("historical");
+        assert_eq!(
+            audit_provider(&input, 5)["error"]["code"],
+            "CAPTURE_INCOMPLETE"
+        );
+    }
+}
+#[test]
+fn a11_component_stays_with_its_parent_and_bridge_credit_stays_open() {
+    let bytes = wat::parse_str("(component (core module (func)))").unwrap();
+    let guest = saved_exchange(
+        "message",
+        json!({"op":"RUNWASM","component":{"wasm":hex::encode(&bytes),"arguments":[]}}),
+    );
+    let mut nested = archive(json!([guest]));
+    audit_provider(&nested, 5);
+    nested["route"] = json!("tvm-runwasm");
+    let r = audit_provider(&nested, 0);
+    assert_eq!(r["findings"]["route"], "tvm-runwasm");
+    assert_eq!(r["findings"]["component"]["parent"], "acki-tvm");
+    assert_eq!(r["findings"]["component"]["scope"], "inventory-only");
+    assert_eq!(r["findings"]["component"]["result"], false);
+    assert_eq!(r["runtimeAdmission"], "not-run");
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("nested.wasm");
+    fs::write(&path, &bytes).unwrap();
+    for target in ["acki-avm-v2", "near-wasm-v1"] {
+        let r = command(
+            &[
+                "inspect",
+                "--target",
+                target,
+                "--wasm",
+                path.to_str().unwrap(),
+            ],
+            2,
+        );
+        assert_eq!(r["error"]["code"], "UNSUPPORTED_COMPONENT");
+    }
+    nested["exchanges"][0]["response"]["component"]["wasm"] =
+        json!(hex::encode(&bytes[..bytes.len() - 1]));
+    audit_provider(&nested, 5);
+    let mut bridge = archive(json!([saved_exchange(
+        "message",
+        json!({"status":"consumed"})
+    )]));
+    bridge["route"] = json!("tvm-bridge");
+    for legs in [json!(["avm"]), json!(["avm", "avm"]), json!(["avm", "tvm"])] {
+        bridge["observed_legs"] = legs;
+        assert_eq!(audit_provider(&bridge, 5)["error"]["code"], "CROSS_VM_GAP");
+    }
+}

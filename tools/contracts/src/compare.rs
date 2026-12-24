@@ -114,13 +114,85 @@ pub fn missing_proofs(registry: &Value) -> Vec<Value> {
             "code":if declared{"CHECKER_RECORD_REQUIRED"}else{"MISSING_OBLIGATION"}})
     }).collect()
 }
+const BUNDLE_INPUTS: &[(&str, &str)] = &[
+    ("scope.json", SCOPE),
+    ("projection.json", PROJECTION),
+    ("proof/obligations.json", REGISTRY),
+    ("proof/model.rt", MODEL),
+    (
+        "proof/reservation.antt",
+        "verification/proofs/reservation.antt",
+    ),
+    ("negative.json", CONTROLS),
+    ("cases.json", CASE),
+    ("runtime.json", "runtime.json"),
+    ("manifest.json", MANIFEST),
+];
+
+/// An index authenticates bytes. Check their meaning against the recorded project
+/// and locally installed tools before starting either prediction process.
+fn validate_inputs(files: &Files, lock: &Value) -> Result<()> {
+    for &(key, name) in BUNDLE_INPUTS {
+        let bytes = files
+            .get(key)
+            .ok_or_else(|| incomplete(format!("Missing {key}")))?;
+        if lock["files"][name] != digest(bytes)
+            || (name.ends_with(".json")
+                && name != MANIFEST
+                && lock["inputs"][name] != wire::parse(bytes)?)
+        {
+            return Err(Problem(5, "REPLAY_INPUT_MISMATCH", key.into()));
+        }
+    }
+    let m = take(files, "manifest.json")?;
+    let tools = take(files, "tools.json")?;
+    let driver = digest(&input::read(
+        &std::env::current_exe().map_err(io)?,
+        128 * 1024 * 1024,
+    )?);
+    if lock["schema"] != "wc/lock/1"
+        || lock["driver"] != driver
+        || lock["checkerGraph"] != crate::proof::graph()
+        || lock["oracleProtocol"] != "wc/step/1"
+        || tools != json!({"oracleSha256":lock["oracle"],"driverSha256":driver,"runtime":"not-run"})
+        || lock["oracle"] != oracle_hash()?
+    {
+        return Err(Problem(
+            5,
+            "REPLAY_TOOL_MISMATCH",
+            "Install the recorded driver and oracle".into(),
+        ));
+    }
+    if ["actors", "target", "bounds"]
+        .iter()
+        .any(|k| m[k] != lock["inputs"][k])
+        || (files.contains_key("proof/checker.json") != files.contains_key("proof/Lib.antt"))
+        || (files.contains_key("proof/Lib.antt")
+            && lock["files"][crate::proof::TACTIC] != digest(&files["proof/Lib.antt"]))
+    {
+        return Err(Problem(
+            5,
+            "REPLAY_INPUT_MISMATCH",
+            "Manifest or proof graph".into(),
+        ));
+    }
+    Ok(())
+}
+
 fn evaluate(files: &mut Files, strict: bool, claim: &str) -> Result<Value> {
     let lock = take(files, "lock.json")?;
+    validate_inputs(files, &lock)?;
     let profile = &lock["inputs"]["target"];
     let scenario = take(files, "cases.json")?;
     let corpus = wire::parse(CASE_BYTES)?;
-    if scenario != corpus
-        || take(files, "projection.json")? != projection()
+    if scenario != corpus {
+        return Err(Problem(
+            5,
+            "MISSING_POSITIVE_CASE",
+            "The reviewed reservation and compensation sequence is required".into(),
+        ));
+    }
+    if take(files, "projection.json")? != projection()
         || take(files, "negative.json")? != controls()
     {
         return Err(invalid(
@@ -129,6 +201,18 @@ fn evaluate(files: &mut Files, strict: bool, claim: &str) -> Result<Value> {
     }
     let scope = take(files, "scope.json")?;
     let reg = take(files, "proof/obligations.json")?;
+    let expected_registry = if take(files, "manifest.json")?["model"] == "reservation-v1" {
+        crate::proof::registry()
+    } else {
+        candidate_registry()
+    };
+    if reg != expected_registry {
+        return Err(Problem(
+            5,
+            "INCOMPLETE_REGISTRY",
+            "Expected every obligation, case and negative control once".into(),
+        ));
+    }
     let raw = take(files, "raw/observations.json")?;
     if raw["schema"] != "wc/observations/1"
         || raw["origin"] != "synthetic"
@@ -214,6 +298,25 @@ fn evaluate(files: &mut Files, strict: bool, claim: &str) -> Result<Value> {
         }
         expected.push(want);
         actual.push(got.clone());
+    }
+    // Require observable progress from the independent prediction as well as a
+    // declared case. A pair of models that always refuse cannot be witnesses.
+    if expected[0]["effects"] != json!(["send:A:P:4"])
+        || expected[1]["effects"] != json!(["send:B:Q:3"])
+        || expected[2]["done"] != json!({"Q":"3"})
+        || expected[3]["decision"] != "uncommitted"
+        || expected[4]["free"] != "7"
+        || expected[4]["pending"] != json!({})
+        || expected[5]["decision"] != "duplicate"
+        || ![0, 1, 2, 4]
+            .iter()
+            .all(|i: &usize| expected[*i]["decision"] == "accepted")
+    {
+        return Err(Problem(
+            5,
+            "MISSING_POSITIVE_WITNESS",
+            "No reservation, settlement and compensation witness".into(),
+        ));
     }
     let trace = if !first.is_null() {
         "mismatch"
@@ -333,25 +436,19 @@ pub fn run(args: Run, strict: bool) -> Result<Value> {
         files.insert("proof/checker.json".into(), json_bytes(&proof["checker"]));
         files.insert("proof/Lib.antt".into(), crate::proof::PROOFS.to_owned());
     }
-    for (key, name) in [
-        ("scope.json", SCOPE),
-        ("projection.json", PROJECTION),
-        ("proof/obligations.json", REGISTRY),
-        ("proof/model.rt", MODEL),
-        (
-            "proof/reservation.antt",
-            "verification/proofs/reservation.antt",
-        ),
-        ("negative.json", CONTROLS),
-        ("cases.json", CASE),
-        ("lock.json", LOCK),
-        ("manifest.json", MANIFEST),
-    ] {
+    files.insert(
+        "lock.json".into(),
+        input::read(&input::confined(root, Path::new(LOCK))?, input::BYTE_LIMIT)?,
+    );
+    for &(key, name) in BUNDLE_INPUTS {
         let b = input::read(&input::confined(root, Path::new(name))?, input::BYTE_LIMIT)?;
-        if name != LOCK && lock["files"][name] != digest(&b) {
+        if lock["files"][name] != digest(&b) {
             return Err(invalid("Input changed during collection"));
         }
         files.insert(key.into(), b);
+    }
+    if take(&files, "lock.json")? != lock {
+        return Err(invalid("Lock changed during collection"));
     }
     files.insert(
         "raw/observations.json".into(),
@@ -370,15 +467,6 @@ pub fn run(args: Run, strict: bool) -> Result<Value> {
 }
 pub fn replay(args: Replay) -> Result<Value> {
     let mut files = evidence::verify_bundle(&args.bundle, &args.index_sha256)?;
-    let tools = take(&files, "tools.json")?;
-    let lock = take(&files, "lock.json")?;
-    if tools["oracleSha256"] != oracle_hash()? || tools["oracleSha256"] != lock["oracle"] {
-        return Err(Problem(
-            5,
-            "REPLAY_TOOL_MISMATCH",
-            "Installed oracle differs".into(),
-        ));
-    }
     let saved = take(&files, "report.json")?;
     let prior = files.clone();
     let mut report = evaluate(

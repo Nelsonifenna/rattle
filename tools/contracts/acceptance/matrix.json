@@ -59,10 +59,12 @@
     {
       "id": "C06",
       "requirement": "Removing positive case blocks pass and detects vacuous registry or missing coverage",
-      "gate_status": "partial",
-      "scope": "Removing the positive case blocks comparison. Registry proof coverage remains open",
+      "gate_status": "verified",
+      "scope": "Both templates require the reviewed positive corpus and property links. Empty, dangling and refusal-only sets fail after regeneration and relocking. Prediction must witness send, credit, compensation and duplicate",
       "evidence": [
-        "tools/contracts/tests/offline.rs#c01_c06"
+        "tools/contracts/tests/offline.rs#c06_rejection_only_and_empty_or_dangling_registry_never_pass",
+        "tools/contracts/src/compare.rs#MISSING_POSITIVE_WITNESS",
+        "tools/contracts/src/proof.rs#UNREVIEWED_MODEL"
       ]
     },
     {
@@ -90,11 +92,12 @@
     {
       "id": "C09",
       "requirement": "Model/host/projection swap or saved mismatch detected before replay",
-      "gate_status": "partial",
-      "scope": "Changed model rejected after an explicit lock update. Bundle mutations and installed tool identity checked",
+      "gate_status": "verified",
+      "scope": "Offline replay checks original lock, runtime file, projection, model, proof graph and installed tool identities. Reindexed substitutions and changed first mismatch fail",
       "evidence": [
-        "tools/contracts/tests/offline.rs#c09_relocking",
-        "tools/contracts/tests/offline.rs#c09_c12"
+        "tools/contracts/tests/offline.rs#c09_reindexed_inputs_and_forged_first_difference_are_refused",
+        "tools/contracts/tests/offline.rs#c09_relocking_a_changed_proof_does_not_authorize_it",
+        "tools/contracts/src/compare.rs#validate_inputs"
       ]
     },
     {
@@ -221,21 +224,21 @@
     {
       "id": "A10",
       "requirement": "Two latest reads, event-only data and consumed status cannot claim common finalized snapshot or historical pass",
-      "gate_status": "partial",
-      "scope": "Read a latest-only account, audit mixed provider facts. No common finality or historical claim",
+      "gate_status": "verified",
+      "scope": "Provider controls cover two latest reads with a shared label, event-only input and a consumed message. Refuse a historical claim and leave settlement unknown",
       "evidence": [
-        "tools/contracts/src/acquire.rs#avm_readback_is_latest_only_and_uses_both_ids",
-        "tools/contracts/src/capture.rs#latest-only"
+        "tools/contracts/tests/offline.rs#a10_provider_observations_cannot_establish_a_finalized_cut",
+        "tools/contracts/src/acquire.rs#avm_readback_is_latest_only_and_uses_both_ids"
       ]
     },
     {
       "id": "A11",
       "requirement": "TVM/nested component/one-leg bridge observation routes correctly and exposes cross-VM gap",
-      "gate_status": "partial",
-      "scope": "TVM inventory and single bridge leg refusal",
+      "gate_status": "verified",
+      "scope": "Two TVM envelopes routed to inventory. A valid nested component remains tied to TVM, with instruction and WIT gaps. One bridge leg cannot establish credit. No TVM execution claim",
       "evidence": [
-        "tools/contracts/src/capture.rs#one_bridge_leg",
-        "tools/contracts/tests/inspect.rs#a01_all_sdk"
+        "tools/contracts/tests/inspect.rs#a01_all_sdk_vectors_including_both_native_envelopes",
+        "tools/contracts/tests/offline.rs#a11_component_stays_with_its_parent_and_bridge_credit_stays_open"
       ]
     },
     {

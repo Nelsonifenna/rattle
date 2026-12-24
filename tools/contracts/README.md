@@ -219,3 +219,11 @@ The memory test records a successful guest output that the stand discards with s
 The cross-target test deploys the same bytes on both local hosts. AVM rejects the NEAR imports after charging. NEAR stores the AVM module and rejects its method signature on invocation
 
 Use separate Linux x86_64 SDK directories for [0.7.4](https://github.com/gosh-sh/avm-sdk/releases/tag/avm-dev-3875e2abc74a-sdk-54ec233286ad) and [0.7.5](https://github.com/gosh-sh/avm-sdk/releases/tag/avm-dev-7df503c0d9af-sdk-9e56dad96f38). The profile test checks the same contract source with fresh builds, state and replay journals
+
+## Review a saved run
+
+Keep the index digest outside the archive. Replay verifies the recorded inputs against the project lock and checks the installed driver, oracle and proof graph before prediction. Use the original tool version for an older run
+
+`audit capture --evidence archive.json` reports provider observations. Two latest account reads cannot establish a shared block. An event or a consumed message leaves settlement open
+
+Use `route: "tvm-runwasm"` for a recorded TVM `RUNWASM` response. The audit validates the nested component bytes and reports the missing WIT and instruction semantics. A bridge needs both legs, transfer correspondence, fees, scales and final credit. Leg names alone leave the check incomplete

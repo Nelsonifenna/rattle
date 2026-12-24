@@ -194,7 +194,8 @@ pub fn prove(args: Project) -> Result<Value> {
     }
     let lock = verify(root)?;
     let scope = &lock["inputs"][SCOPE];
-    if reg != registry()
+    if m["cases"] != json!(["interleaved"])
+        || reg != registry()
         || lock["files"][MODEL] != digest(BODY)
         || lock["files"][THEOREMS] != digest(SPECS)
         || lock["files"][TACTIC] != digest(PROOFS)
