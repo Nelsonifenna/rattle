@@ -230,7 +230,7 @@ Read `reason` alongside `code` to distinguish a return, user abort, overflow, lo
 
 For example, the [byte conversion](tests/casts/loss.rt) prints `before` and tries to fit `256u32` in a `u8`. Node.js and the browser stop with `lossy-cast` and code 1. WASI exits with code 1. In the Rust dialect the same cast returns 0
 
-AnTT [checks two conversions](../../spec/wasm.spec.md#exact-numeric-casts) for every `u32` input in the test suite. The CLI still limits certificates to the entry and credit examples
+Build the [two exported casts](tests/casts/) as a [pure library](#check-your-own-u32-exports). Run `rattle-wasm prove` and `rattle-wasm verify`. Both list `byte` and `signed` under `pure-u32`. [AnTT](../../spec/wasm.spec.md#exact-numeric-casts) checks every `u32` input, including the first values that fail, 256 and 2147483648
 
 A build or bundle error exits with 2 before running the guest
 
