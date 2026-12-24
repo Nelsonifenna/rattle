@@ -86,8 +86,8 @@ export function runReferences(tools: ReturnType<typeof referenceTools>, input: R
         return {
             status: p.status,
             signal: p.signal,
-            stdout: p.stdout,
-            stderr: p.stderr,
+            stdout: p.stdout ?? '',
+            stderr: p.stderr ?? '',
             ...(p.error ? { error: p.error.message } : {})
         }
     }

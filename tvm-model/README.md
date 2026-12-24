@@ -18,6 +18,8 @@ The last command checks the [source lock](sources.lock.json), the CP0 fingerprin
 
 It works offline with the TVM dependencies installed, without Lean, Fift or Acton
 
+Omit `--sources` for the offline check. An empty `--sources` value gives exit `2`
+
 The [coverage table](COVERAGE.md) explains why 12 comparisons by instruction ID give 11 IDs in successful programs and zero checked theorems
 
 ## Follow a request
@@ -135,6 +137,10 @@ Keep the index digest separately from `.rattle-tvm/runs/`
 [Replay](../tools/tvm/lib/bundle.ts) checks the six regular files, their sizes and hashes, the profile, source lock, adapter, driver and tool pins, then computes the report again from the captured outputs
 
 It runs no code from the bundle
+
+If a reference fails to start, the capture keeps the process error and records empty output streams
+
+Replay reports the same failure with exit `5`
 
 | Exit | Meaning |
 |---|---|

@@ -58,8 +58,8 @@ async function main() {
     const fiftPin = values['fift-sha256']
     if (fiftPin !== undefined && !/^[0-9a-f]{64}$/.test(fiftPin)) return usage()
     if (command === 'inventory') {
-        if (!values.check) return usage()
-        const inventory = checkInventory(values.sources ? resolve(values.sources) : undefined)
+        if (!values.check || values.sources === '') return usage()
+        const inventory = checkInventory(values.sources === undefined ? undefined : resolve(values.sources))
         return { ...inventory, ...(values.counter ? { counter: await counterProbe() } : {}), status: 0 }
     }
     if (command === 'replay') {

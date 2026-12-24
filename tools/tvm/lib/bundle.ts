@@ -76,7 +76,6 @@ function report(input: Request, capture: Capture, info: Build) {
         acceptance: 'pending'
     }
     try {
-        requireEvidence(validCapture(capture), 'Invalid reference capture')
         const comparison = compare(input, capture)
         return { ...common, ...comparison, status: comparison.comparison === 'matched' ? 0 : 4 }
     } catch (error) {
@@ -86,6 +85,7 @@ function report(input: Request, capture: Capture, info: Build) {
 
 export function saveBundle(parent: string, input: Request, capture: Capture, info: Build) {
     requireEvidence(validBuild(info), 'Invalid build identity')
+    requireEvidence(validCapture(capture), 'Invalid reference capture')
     const result = report(input, capture, info)
     requireEvidence(validReport(result), 'Invalid reference report')
     const files = [info, capture, lock, profile, result, input]

@@ -64,7 +64,7 @@ export function compare(input: Request, capture: Capture, expected?: Projected) 
                 record.error === undefined &&
                 typeof record.stdout === 'string' &&
                 typeof record.stderr === 'string',
-            name + ' did not complete'
+            name + ' did not complete' + (record?.error ? ' (' + record.error + ')' : '')
         )
     }
     const lean = readLean(input, capture.lean.stdout)

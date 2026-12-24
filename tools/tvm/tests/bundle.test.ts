@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync, statSync } from 'node:fs'
+import { mkdtempSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { build, replay, saveBundle } from '../lib/bundle.ts'
 import { digest, model, read, root } from '../lib/data.ts'
+import { runReferences } from '../lib/sources.ts'
 import { captureFile, type Corpus, vectors } from '../lib/vectors.ts'
 
 const corpus = read<Corpus>(captureFile)
@@ -68,6 +69,50 @@ test('replay keeps runner failure separate from a different result', (t) => {
     }
 })
 
+test('replay preserves a failure to start either reference', (t) => {
+    const dir = scratch(t)
+    const fift = join(dir, 'fift')
+    writeFileSync(fift, '', { mode: 0o644 })
+    const failed = runReferences(
+        {
+            checkout: dir,
+            bin: dir,
+            lib: dir,
+            paths: corpus.binaries,
+            adapter: join(model, 'reference/lean/Runner.lean'),
+            lake: join(dir, 'missing-lake'),
+            fift
+        },
+        input
+    )
+    for (const [name, reason] of [
+        ['lean', 'ENOENT'],
+        ['fift', 'EACCES']
+    ] as const) {
+        const record = failed[name]
+        assert.equal(record.stdout, '')
+        assert.equal(record.stderr, '')
+        assert(record.error?.includes(reason))
+        const capture = { ...sample, [name]: record }
+        const saved = saveBundle(dir, input, capture, info)
+        assert.equal(saved.status, 5)
+        assert.equal(saved.comparison, 'incomplete')
+        assert.deepEqual(read(join(saved.bundle, 'capture.json')), capture)
+        const report = cli(dir, 5, 'replay', '--bundle', saved.bundle, '--index-sha256', saved.indexSha256)
+        assert.equal(report.replayed, true)
+        assert.equal(report.comparison, 'incomplete')
+        assert.match(report.reason, new RegExp(name + '.*' + reason))
+    }
+})
+
+test('a malformed capture leaves no bundle or staging directory', (t) => {
+    const dir = scratch(t)
+    const invalid = structuredClone(sample)
+    Reflect.deleteProperty(invalid.fift, 'stderr')
+    assert.throws(() => saveBundle(dir, input, invalid, info), /Invalid reference capture/)
+    assert.deepEqual(readdirSync(dir), [])
+})
+
 test('replay rejects changes to the set of regular files, bytes and build pin', (t) => {
     const dir = scratch(t)
     const run = () => saveBundle(dir, input, sample, info)
@@ -109,5 +154,16 @@ test('CLI validates a full request before trying either runner', (t) => {
     assert.equal(cli(dir, 5, ...args).code, 'MISSING_SOURCES')
     assert.equal(cli(dir, 2, ...args, '--request', file).code, 'USAGE')
     assert.equal(cli(dir, 2, 'accept', '--profile', input.profile).code, 'USAGE')
-    assert.equal(cli(dir, 0, 'inventory', '--check').all.ids, 919)
+})
+
+test('inventory distinguishes an omitted source directory from an empty one', (t) => {
+    const dir = scratch(t)
+    const offline = cli(dir, 0, 'inventory', '--check')
+    assert.equal(offline.all.ids, 919)
+    assert.equal(offline.sources, 'offline')
+    for (const args of [['--sources', ''], ['--sources=']]) {
+        const result = cli(dir, 2, 'inventory', '--check', ...args)
+        assert.equal(result.code, 'USAGE')
+        assert.equal(result.comparison, 'incomplete')
+    }
 })
