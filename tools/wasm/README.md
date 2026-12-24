@@ -151,7 +151,9 @@ Declare a call such as `wasi_fd_read` in the source and list `fd_read` in `wasi.
 
 The [adapter](wasi.mjs) checks the imported name and signature against the 46 Preview 1 entries and records the manifest digest and resulting imports in `build.json`
 
-The manifest selects imports, the runtime supplies permissions
+The manifest selects imports. The runtime supplies permissions
+
+The [Preview 1 checks](tests/preview.test.mjs) read the final module after adaptation. The stream guest submits three bytes per stream. If the host accepts two each time, it writes `ER` to stderr and `ou` to stdout and exits 23. The [proof](tests/wasi-streams.antt) covers every allowed count and error for this guest
 
 Keep pointer conversions checked and pass 32-bit addresses to Preview 1
 
@@ -161,7 +163,7 @@ The adapter rejects live floating point remainder calls and uses the first 12 by
 
 ## Call a host function
 
-The [echo example](tests/echo/) passes 1.0 to JavaScript and returns zero. The [archive test](tests/echo.test.mjs) checks the source and both application MIR bodies in AnTT. It follows one execution under an identity contract. General FFI translation remains open
+The [Echo example](tests/echo/) passes 1.0 to JavaScript and returns zero. The [archive test](tests/echo.test.mjs) checks the source, linked MIR and every guest execution under an identity contract. The host must return the same bits and leave memory unchanged
 
 Copy the three files from [the FFI example](tests/ffi/) to an empty directory
 
@@ -173,6 +175,10 @@ rattle-wasm run --ffi
 Rattle passes 21 and a callback to JS, the callback doubles the value and a second JS function swaps the fields of a pair
 
 The program prints `42 7`
+
+To follow a callback inside another callback, run the same commands with the three files from [the nested example](tests/ffi-nested/)
+
+The host calls `outer`, then `inner`, and changes a word in guest memory from 41 to 42. The program returns 42 with empty stdout. The [trace check](tests/foreign.test.mjs) catches a change in callback order even if the return value stays 42
 
 Declare each symbol and its WASM parameter and result types in `ffi.json`
 
@@ -238,7 +244,7 @@ The [section reader](proofs/output/src/Sections.antt) checks the callback table 
 
 Both certificates require [MirDecoder](proofs/output/src/MirDecoder.antt) to find each function by ID and match its name and body. A second function with the same ID invalidates the certificate
 
-[StructuredSource](proofs/output/src/StructuredSource.antt) checks that the parsed entry and credit operations lower to the functions in those records. The [memory](proofs/output/src/MemorySimulation.antt), [worker](proofs/output/src/ConcurrencySimulation.antt), [WASI](proofs/output/src/WasiSimulation.antt) and [FFI](proofs/output/src/FfiSimulation.antt) models still need proofs that each generated step preserves the source behavior and that execution makes progress
+[StructuredSource](proofs/output/src/StructuredSource.antt) checks that the parsed entry and credit operations lower to the functions in those records. The [host examples](../../spec/wasm.spec.md#host-calls-in-the-final-module) keep `proof: unchecked`. The [memory](proofs/output/src/MemorySimulation.antt), [worker](proofs/output/src/ConcurrencySimulation.antt), [WASI](proofs/output/src/WasiSimulation.antt) and [FFI](proofs/output/src/FfiSimulation.antt) models still need proofs that each generated step preserves the source behavior and that execution makes progress
 
 For `credit`, AnTT reads the local declarations and instructions of both functions from the module and starts the [progress proof](proofs/output/src/Progress.antt) from those frames, so redirecting the limit call to `rattle_map` breaks the proof even though the engine accepts both signatures
 
