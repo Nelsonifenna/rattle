@@ -82,9 +82,11 @@ The [pool model](../tools/wasm/proofs/output/src/ConcurrencySimulation.antt) sca
 
 The [host](../tools/wasm/host.mjs) probes each slot once. If a child finishes just after its probe, the caller continues at the next slot. After 16 misses, a reservation that returns 16 stops the run with `worker-limit` even if an earlier slot has become idle. The [Node tests](../tools/wasm/tests/threads.test.mjs) reproduce this schedule, successful reuse and exhaustion with all children busy
 
-[AnTT](../tools/wasm/proofs/output/src/ConcurrencySimulation.antt) uses the same scan history for reuse, allocation and exhaustion. Each pending call keeps its cursor. A second call can interrupt the first, reserve slot 15 and send its job before the worker starts. The first call then reads 16 and stops. The counter reaches 17, while the pool still has 15 children and one queued job. The capacity proof includes every queued job
+[AnTT](../tools/wasm/proofs/output/src/ConcurrencySimulation.antt) uses the same scan history for reuse, allocation and exhaustion. Each pending call keeps its cursor. A second call can interrupt the first, reserve slot 15 and send its job before the worker starts. The first call then reads 16 and stops. The counter reaches 17, while the pool still has 15 children and one queued job. The capacity proof counts each slot once from reservation through startup
 
-The [witnesses](../tools/wasm/tests/host-step.antt) cover nested calls and startup in send order. Child completions use current shared memory and project to worker steps. Arbitrary interleavings, competing claims on an idle slot, blocking waits, notification delivery, joins and fair scheduling remain open
+The [witnesses](../tools/wasm/tests/host-step.antt) separate reservation, send and delivery. A can reserve 14 and pause. B can then reserve 15, send its job and start before A sends. With 15 children, A reserves the last slot and B reaches the limit before A sends. The closed supervisor discards the delayed message
+
+The model holds a child that started out of order in its slot until earlier slots join the worker list. It does not model guest instructions in that interval. Child completions use current shared memory and project to worker steps. Arbitrary interleavings, competing claims on an idle slot, blocking waits, notification delivery, joins and fair scheduling remain open
 
 To certify these profiles and [WASI Preview 1](../tools/wasm/proofs/output/src/WasiSimulation.antt), supply the step, completion and progress proofs for the emitted instructions and host effects. The worker theorem also requires a scheduling argument. These obligations remain open
 
@@ -252,7 +254,7 @@ The [test](../tools/wasm/tests/address.test.mjs) compares stdout with the three 
 
 Redirecting the method call, changing either field offset, reading the heap cursor in the formatter or swapping the two `sys` names breaks the check with the original MIR and stdout. These local steps assume execution reaches each site with the stated operands
 
-A separate check reads all seven active data segments, checks that they fit in memory without overlapping and matches the first payload against the labels used to derive the expected lines. Changing `request=` to `Request=` leaves the code prefix intact and changes all three lines. AnTT rejects the original claim. The checker verifies the size of the intervening code and trailing names without interpreting them. Changing the global index at `0xf21` preserves the old prefix, data and stdout. The local `display` step rejects it
+A separate check reads all seven active data segments, checks that they fit in memory without overlapping and matches the first payload against the labels used to derive the expected lines. Changing `request=` to `Request=` leaves the code prefix intact and changes all three lines. AnTT rejects the original claim. The checker reads the next 31 body lengths through function 53. It checks the second display routine’s cursor and the call to `sys.write` with the descriptor, pointer and length in stack order. Redirecting the call at `0x2141` to a local function of the same type passes engine validation and fails the call check. The remaining 90,304 code bytes and trailing names have only size checks. Changing the global index at `0xf21` preserves the old prefix, data and stdout. The local `display` step rejects it
 
 Proving reachability from the initialized store, the linked formatter and all target executions remains open. Keep `prove` and `verify` closed for Counter
 

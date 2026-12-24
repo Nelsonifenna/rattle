@@ -36,7 +36,7 @@ git diff b91791ecc:wasm-model/src HEAD:tools/wasm/proofs/model/src
 
 The default guest has no FFI or WASI grants. Shared memory requires the worker profile. A deadline limits a test run and says nothing about whether an arbitrary program terminates
 
-The [spawn control](tests/threads.test.mjs) probes each slot once. A child can finish after its probe and leave a free slot when the host reports `worker-limit`. The [pool proof](proofs/output/src/ConcurrencySimulation.antt) counts queued jobs before startup. A failed reservation can increase the atomic counter to 17 without creating a seventeenth child. The proof covers nested scans and ordered startup. It leaves arbitrary delivery order and fair progress open
+The [spawn control](tests/threads.test.mjs) probes each slot once. A child can finish after its probe and leave a free slot when the host reports `worker-limit`. The [pool proof](proofs/output/src/ConcurrencySimulation.antt) counts held, sent and started slots once. A failed reservation can increase the atomic counter to 17 without creating a seventeenth child. Delivery can start slot 15 before slot 14. Shutdown discards late messages. Execution before the earlier slot starts and fair progress remain open
 
 The [worker pool](host.mjs) serializes writes to the shared output buffer. The supervising thread reads the published length without taking the lock, so it can stop a guest in the middle of a write
 

@@ -25,7 +25,7 @@ Change `self.last = q;` to `self.last = q + 1;` and repeat both commands
 
 The interpreter, native executable and Node.js all exit successfully with the wrong first write, the [independent trace](tests/counter/expected.txt) expects `last=1` where each runner reports `last=2`
 
-The [Counter test](tests/address.test.mjs) checks `add` against its MIR and compares the three requests with the bytes printed by Node.js. AnTT checks [both field stores and the formatter’s first read](proofs/output/src/CounterExecution.antt) and rejects swapped imports or a changed format string. `rattle-wasm prove` still rejects Counter because the proof does not yet cover every path from startup to output
+The [Counter test](tests/address.test.mjs) checks `add` against its MIR and compares the three requests with the bytes printed by Node.js. AnTT checks [both field stores, the display routines and the call to sys.write](proofs/output/src/CounterExecution.antt) and rejects swapped imports or a changed format string. `rattle-wasm prove` still rejects Counter because the proof does not yet cover every path from startup to output
 
 ## Check address conversions
 
@@ -94,7 +94,7 @@ After `build --threads`, run `rattle-wasm check-memory`. The four entries in `al
 
 The `initializer` field shows the requested page count and the destination and length of each copy. With fresh memory and successful growth, [initialization](proofs/output/src/Initialize.antt) sets the heap cursor to the end of memory and leaves the lock free and the [region stack](proofs/output/src/Regions.antt) empty. Each completed operation keeps up to 32 entries and returns the last saved region first. The proof leaves starvation, worker failure and the page allocator calls open
 
-The [pool](proofs/output/src/ConcurrencySimulation.antt) counts a new worker as soon as the host reserves its slot. If two calls race for the last slot, the first reservation wins even if the worker has yet to start. The other call stops with `worker-limit`
+The [pool](proofs/output/src/ConcurrencySimulation.antt) counts a new worker as soon as the host reserves its slot. If two calls race for the last slot, the first reservation wins even if the worker has yet to start. The other call stops with `worker-limit`. With two slots left, the second sender can start its worker first. The supervisor ignores jobs that arrive after shutdown
 
 Workers take a ticket for each nonempty stdout write. They publish complete writes in ticket order. If a worker stops halfway through a copy, the reader still sees the previous [complete prefix](proofs/output/src/Output.antt)
 

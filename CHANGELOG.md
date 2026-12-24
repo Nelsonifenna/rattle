@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Checked [out-of-order worker startup](tools/wasm/tests/threads.test.mjs) and late messages after shutdown
+- Checked the [linked Counter write call](tools/wasm/proofs/output/src/CounterExecution.antt) against the `sys.write` import
 - Counted [reserved worker slots](tools/wasm/proofs/output/src/ConcurrencySimulation.antt) before startup and checked two callers racing for the last slot
 - Checked the [echo source and both MIR bodies](tools/wasm/proofs/output/src/Echo.antt) against the installed example
 - Checked the first global read in [Counter’s display routine](tools/wasm/tests/address.test.mjs) with the full module as input
