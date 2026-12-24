@@ -94,3 +94,29 @@ test('Separate equivalent cells from differently encoded BoCs', () => {
         diffCells({ expected: cell, actual: cell, expectedBoc: bits(0, 1).toBoc(), actualBoc: cell.toBoc() })
     )
 })
+
+test('A missing observed field preserves the width or reference mismatch', () => {
+    const expected = bits(0, 8),
+        actual = bits(0, 4)
+    const fields = [{ path: '/id', expected: range(0, 8) }]
+    const short = diffCells({ expected, actual, fields })
+    assert.equal(short.representation.firstDifference?.kind, 'width')
+    assert.equal(short.fields[0].actual.unsigned, null)
+    assert.equal(short.fields[0].matched, false)
+    const ref = diffCells({
+        expected: beginCell().storeRef(expected).endCell(),
+        actual: beginCell().endCell(),
+        fields: [{ path: '/id', expected: range(0, 8, [0]) }]
+    })
+    assert.equal(ref.representation.firstDifference?.kind, 'reference')
+    assert.equal(ref.fields[0].actual.unsigned, null)
+    assert.throws(() => diffCells({ expected: actual, actual: expected, fields }), /Field outside cell/)
+    assert.throws(
+        () => diffCells({ expected, actual, fields: [{ path: '/id', expected: range(0, 8, [0]) }] }),
+        /Missing reference/
+    )
+    assert.throws(
+        () => diffCells({ expected, actual, fields: [{ ...fields[0], actual: range(0, 4, [4]) }] }),
+        /Invalid field location/
+    )
+})

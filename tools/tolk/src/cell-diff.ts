@@ -55,31 +55,36 @@ function first(a: Cell, b: Cell, refPath: number[] = []): Difference | undefined
     throw new ToolError(5, 'CELL_SHAPE', location.path)
 }
 
-function field(cell: Cell, { bitOffset, bitWidth, refPath = [] }: Location) {
+function field(cell: Cell, { bitOffset, bitWidth, refPath = [] }: Location, allowMissing = false) {
     if (
         !Array.isArray(refPath) ||
         !refPath.every((i) => Number.isInteger(i) && i >= 0 && i < 4) ||
         !Number.isInteger(bitOffset) ||
         !Number.isInteger(bitWidth) ||
         bitOffset < 0 ||
-        bitWidth < 0
+        bitWidth < 0 ||
+        bitOffset + bitWidth > 1023
     )
         throw new ToolError(5, 'CELL_LOCATION', 'Invalid field location')
-    for (const i of refPath) {
-        if (!cell.refs[i]) throw new ToolError(5, 'CELL_LOCATION', 'Missing reference ' + i)
-        cell = cell.refs[i]
-    }
-    if (bitOffset + bitWidth > cell.bits.length) throw new ToolError(5, 'CELL_LOCATION', 'Field outside cell')
-    let value = 0n
-    for (let i = 0; i < bitWidth; i++) value = value * 2n + BigInt(cell.bits.at(bitOffset + i))
-    return {
+    const location = {
         bitOffset,
         bitWidth,
         refPath,
         refIndex: refPath.at(-1),
-        storage: refPath.length ? 'reference' : 'inline',
-        unsigned: String(value)
+        storage: refPath.length ? 'reference' : 'inline'
     }
+    function missing(detail: string) {
+        if (!allowMissing) throw new ToolError(5, 'CELL_LOCATION', detail)
+        return { ...location, unsigned: null, missing: detail }
+    }
+    for (const i of refPath) {
+        if (!cell.refs[i]) return missing('Missing reference ' + i)
+        cell = cell.refs[i]
+    }
+    if (bitOffset + bitWidth > cell.bits.length) return missing('Field outside cell')
+    let value = 0n
+    for (let i = 0; i < bitWidth; i++) value = value * 2n + BigInt(cell.bits.at(bitOffset + i))
+    return { ...location, unsigned: String(value) }
 }
 
 export function diffCells(input: {
@@ -90,12 +95,12 @@ export function diffCells(input: {
     actualBoc?: Buffer
 }) {
     const { expected, actual, expectedBoc, actualBoc } = input
+    const firstDifference = first(expected, actual)
     const fields = (input.fields ?? []).map((f) => {
         const left = field(expected, f.expected)
-        const right = field(actual, f.actual ?? f.expected)
+        const right = field(actual, f.actual ?? f.expected, !!firstDifference)
         return { path: f.path, expected: left, actual: right, matched: left.unsigned === right.unsigned }
     })
-    const firstDifference = first(expected, actual)
     let bytes: 'not-compared' | 'equal' | 'different' = 'not-compared'
     if (expectedBoc && actualBoc) {
         if (!root(expectedBoc).equals(expected) || !root(actualBoc).equals(actual))

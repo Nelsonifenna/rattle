@@ -868,12 +868,13 @@ test('Compare predicted storage and message bodies after the decoded fields', (t
     const source = readFileSync(decoder, 'utf8')
     const messages = input.cases[0].messages
     const owner = Address.parse(messages[0].sender)
-    const predict = (wrong = false, bytes = false) => {
+    const predict = (wrong = false, bytes = false, extra = false) => {
         const cells = messages.map((m, i) => {
             const post = beginCell()
                 .storeAddress(owner)
                 .storeUint(i + 1, 64)
                 .storeUint(7 * (i + 1) + (wrong && i === 1 ? 1 : 0), 32)
+                .storeUint(0, extra ? 1 : 0)
                 .endCell()
             const body = beginCell()
                 .storeUint(0x41444431, 32)
@@ -885,7 +886,7 @@ test('Compare predicted storage and message bodies after the decoded fields', (t
                 post: {
                     boc: post.toBoc({ idx: true }).toString('base64'),
                     compareCanonicalBytes: bytes,
-                    fields: [{ path: '/counter/n', expected: { bitOffset: 331, bitWidth: 32 } }]
+                    fields: [{ path: '/counter/n', expected: { bitOffset: 331, bitWidth: extra ? 33 : 32 } }]
                 },
                 bodies: [{ boc: body.toBoc().toString('base64') }]
             }
@@ -912,6 +913,12 @@ test('Compare predicted storage and message bodies after the decoded fields', (t
         4
     )
     assert.deepEqual(replay.coverage.counter, mismatch.coverage.counter)
+    predict(false, false, true)
+    const shorter = run(4)
+    assert.equal(shorter.error.code, 'CELL_MISMATCH')
+    const cell = shorter.coverage.counter.observations[0].cells[0]
+    assert.equal(cell.representation.firstDifference.kind, 'width')
+    assert.equal(cell.fields[0].actual.missing, 'Field outside cell')
     predict(false, true)
     const changed = run(4)
     assert.equal(changed.error.code, 'BOC_MISMATCH')
