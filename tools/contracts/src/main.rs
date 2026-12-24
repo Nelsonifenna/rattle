@@ -7,6 +7,7 @@ mod build;
 mod capture;
 mod compare;
 mod evidence;
+mod host;
 mod input;
 mod lifecycle;
 mod memory;
@@ -48,6 +49,7 @@ enum Command {
     Compare(compare::Run),
     Check(compare::Run),
     Replay(compare::Replay),
+    Reexecute(compare::Reexecute),
 
     /// Inventory a prebuilt module or a decoded Acki Nacki account payload
     Inspect(Inspect),
@@ -224,6 +226,7 @@ fn dispatch(command: Command) -> Result<Value> {
         Command::Compare(args) => compare::run(args, false),
         Command::Check(args) => compare::run(args, true),
         Command::Replay(args) => compare::replay(args),
+        Command::Reexecute(args) => compare::reexecute(args),
 
         Command::Inspect(args) => Ok(inventory_report(args)),
         Command::Near(command) => near_runtime::run(command),

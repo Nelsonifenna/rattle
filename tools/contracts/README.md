@@ -139,6 +139,37 @@ For an attached binary, `build --project review --rebuilt other.wasm` reports th
 
 The local sandbox and stand do not establish network identity, historical execution or delivery guarantees
 
+## Check a fresh local project
+
+Use the trusted model, tool paths and cached inputs above. Prepare the NEAR collector once in the reviewed checkout. Keep its absolute path and digest outside the contract tree
+
+```sh
+export WC_NEAR_RUNNER=$(cargo test --manifest-path adapters/near/Cargo.toml \
+  --locked --offline --test sandbox --no-run --message-format json | \
+  jq -er 'select(.target.name=="sandbox" and .executable!=null) | .executable')
+export WC_NEAR_RUNNER_SHA256=$(sha256sum "$WC_NEAR_RUNNER" | cut -d' ' -f1)
+```
+
+Read [the local scope](src/project.rs) before using `--approve-scope`. The two tickets start with ten application credits. The operator trusts the local host, its meter, account authentication and the SDK codecs. The scope covers the six ordered host steps and 15 causal model orders. It excludes liveness, deployed identity and Rust equivalence
+
+```sh
+rattle-contract init --target near-wasm-v1 --reference --approve-scope --out local
+rattle-contract lock --project local --update
+rattle-contract check --project local --bundle run > check.json
+index=$(jq -er .indexSha256 check.json)
+rattle-contract replay --bundle run --index-sha256 "$index"
+rattle-contract reexecute --project local --bundle run --index-sha256 "$index" --out again
+```
+
+Only `check` can report a scoped pass. It runs the host in an isolated network namespace. A supplied recording leaves strict execution open. Replay does no build or network I/O. Reexecution rebuilds both guests, starts a new host and maps the new identities to the original roles and causal positions. Both fee journals remain available
+
+Run the complete acceptance check for each profile. Each invocation creates a new project, runs both executions and rejects five reindexed substitutions
+
+```sh
+acceptance/reference.sh near-wasm-v1 near-check
+acceptance/reference.sh acki-avm-v2 avm-check
+```
+
 ## Replay interleaved NEAR requests
 
 ```sh

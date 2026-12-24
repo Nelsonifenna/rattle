@@ -45,6 +45,9 @@ pub struct Init {
     /// Include the checked two-ticket example and its proof sources
     #[arg(long)]
     reference: bool,
+    /// Accept the fixed local reference assumptions and host schedule
+    #[arg(long, requires = "reference")]
+    approve_scope: bool,
     #[arg(long)]
     out: PathBuf,
 }
@@ -220,33 +223,27 @@ pub fn candidate_registry() -> Value {
     let properties:Vec<Value>=PROPERTIES.iter().map(|name|json!({"propertyId":name,"actor":"vault","version":"1","origin":"WC/1 §4.2","review":"candidate","methods":["reserve","resolve"],"predicate":name,"definition":"transition","source":MODEL,"theorems":[],"assumptions":["authenticated-commands"],"cases":["interleaved"],"controls":controls(),"proof":null})).collect();
     json!({"schema":"wc/obligations/1","properties":properties})
 }
-fn create(out: &Path, m: Value, attached: bool) -> Result<Value> {
+pub fn scope(t: Target, approved: bool) -> Value {
+    json!({"schema":"wc/scope/1","target":id(t),"actor":"vault","version":"1",
+        "methods":["reserve","resolve"],"properties":PROPERTIES,"cases":["interleaved"],"peers":["P","Q"],
+        "hostOrders":[[1,2,3,4,5,6]],"modelOrders":{"chains":[[1,4,5,6],[2,3]],"required":15},
+        "assumptions":["authenticated-commands","initial-supply-10","two-fixed-peers","application-credits-only","local-sdk-codecs","host-meter","no-liveness"],
+        "approved":approved})
+}
+fn create(out: &Path, m: Value, attached: bool, approved: bool) -> Result<Value> {
     let t = target(&m)?;
     if out.try_exists().map_err(io)? {
         return Err(invalid("Output must be a new directory"));
     }
+    let runtime = crate::host::profile(t, &m["bounds"], approved)?;
     fs::create_dir(out).map_err(io)?;
     put(out, MANIFEST, &json_bytes(&m))?;
     put(out, ".gitignore", b"/.rattle-contract/\n**/target/\n")?;
-    put(
-        out,
-        "runtime.json",
-        &json_bytes(
-            &json!({"sdk":if t==Target::Near{"5.33.0"}else{"0.7.7"},"hostSha256":null,"network":false,"rust":"1.99.1","seed":"0","unit":"application-credit","bounds":m["bounds"]}),
-        ),
-    )?;
+    put(out, "runtime.json", &json_bytes(&runtime))?;
     if !attached {
         sdk(out, t)?;
     }
-    put(
-        out,
-        SCOPE,
-        &json_bytes(
-            &json!({"schema":"wc/scope/1","target":id(t),"actor":"vault","version":"1",
-        "methods":["reserve","resolve"],"properties":PROPERTIES,"cases":["interleaved"],"peers":["P","Q"],
-        "assumptions":["authenticated-commands","initial-supply-10"],"approved":false}),
-        ),
-    )?;
+    put(out, SCOPE, &json_bytes(&scope(t, approved)))?;
     put(
         out,
         REGISTRY,
@@ -285,7 +282,7 @@ pub fn init(args: Init) -> Result<Value> {
     if args.reference {
         m["model"] = json!("reservation-v1");
     }
-    create(&args.out, m, false)
+    create(&args.out, m, false, args.approve_scope)
 }
 pub fn attach(args: Attach) -> Result<Value> {
     let a = args.input;
@@ -321,7 +318,7 @@ pub fn attach(args: Attach) -> Result<Value> {
     };
     m["selection"] = selection["selection"].clone();
     m["wasmSha256"] = json!(digest(&bytes));
-    let report = create(&args.out, m, true)?;
+    let report = create(&args.out, m, true, false)?;
     put(&args.out, "original.json", &json_bytes(&original))?;
     put(&args.out, "artifacts/contract.wasm", &bytes)?;
     Ok(report)

@@ -224,6 +224,14 @@ fn compile(root: &Path, lock: &Value, t: Target, actor: &str) -> Result<Files> {
     }
     Ok(files)
 }
+pub fn guests(project: &Path, out: &Path) -> Result<Value> {
+    run(Build {
+        project: project.into(),
+        rebuilt: None,
+        out: Some(out.into()),
+    })
+}
+
 pub fn run(args: Build) -> Result<Value> {
     let root = &args.project;
     let m = load(root)?;

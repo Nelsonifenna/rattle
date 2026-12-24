@@ -4,6 +4,8 @@ use crate::{Problem, Result, digest, evidence, incomplete, input, invalid, wire}
 use serde_json::{Value, json};
 use std::io::Write;
 mod coverage;
+mod reexecute;
+pub use reexecute::{Reexecute, reexecute};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -147,6 +149,11 @@ fn validate_inputs(files: &Files, lock: &Value) -> Result<()> {
     }
     let m = take(files, "manifest.json")?;
     let tools = take(files, "tools.json")?;
+    let runtime = if files.contains_key("host/run.json") {
+        "executed"
+    } else {
+        "not-run"
+    };
     let driver = digest(&input::read(
         &std::env::current_exe().map_err(io)?,
         128 * 1024 * 1024,
@@ -155,7 +162,7 @@ fn validate_inputs(files: &Files, lock: &Value) -> Result<()> {
         || lock["driver"] != driver
         || lock["checkerGraph"] != crate::proof::graph()
         || lock["oracleProtocol"] != "wc/step/1"
-        || tools != json!({"oracleSha256":lock["oracle"],"driverSha256":driver,"runtime":"not-run"})
+        || tools != json!({"oracleSha256":lock["oracle"],"driverSha256":driver,"runtime":runtime})
         || lock["oracle"] != oracle_hash()?
     {
         return Err(Problem(
@@ -215,7 +222,19 @@ fn evaluate(files: &mut Files, strict: bool, claim: &str) -> Result<Value> {
         ));
     }
     let raw = take(files, "raw/observations.json")?;
+    let executed = files.keys().any(|k| k.starts_with("host/"));
+    if executed {
+        if !strict || !files.contains_key("proof/checker.json") || claim != "local" {
+            return Err(incomplete(
+                "Only a checked local execution can carry a host record",
+            ));
+        }
+        crate::host::validate(files, &lock)?;
+    }
     let recorded = files.keys().any(|k| k.starts_with("native/"));
+    if executed && !recorded {
+        return Err(incomplete("Missing host trace"));
+    }
     if recorded {
         let projected = crate::native::project(
             files,
@@ -356,9 +375,9 @@ fn evaluate(files: &mut Files, strict: bool, claim: &str) -> Result<Value> {
         if checked.is_none() {
             diagnostics.push(json!({"code":"REQUIRED_PROOFS_MISSING"}));
         }
-        if recorded {
+        if recorded && !executed {
             diagnostics.push(json!({"code":"FRESH_HOST_EXECUTION_REQUIRED"}));
-        } else {
+        } else if !recorded {
             diagnostics.push(json!({"code":"NATIVE_OBSERVATIONS_MISSING"}));
         }
     }
@@ -375,7 +394,7 @@ fn evaluate(files: &mut Files, strict: bool, claim: &str) -> Result<Value> {
     } else {
         match trace {
             "mismatch" => 4,
-            "matched" if !strict => 0,
+            "matched" if !strict || (executed && diagnostics.is_empty()) => 0,
             _ => 5,
         }
     };
@@ -400,6 +419,37 @@ fn evaluate(files: &mut Files, strict: bool, claim: &str) -> Result<Value> {
         ]);
         report["runtimeAdmission"] = json!("recorded");
         report["uncovered"] = json!(["unobserved schedules", "host provenance", "Rust refinement"]);
+    }
+    if executed {
+        report["sourceBinding"] = json!("exact-bytes");
+        report["codeBinding"] = json!("local-only");
+        report["runtimeAdmission"] = json!("executed");
+        report["host"] = take(files, "host/run.json")?;
+        report["requiredSchedules"] = json!(1);
+        report["coverage"] = json!(
+            if completed == steps.len() && trace != "incomplete" && prefix {
+                "complete"
+            } else {
+                "partial"
+            }
+        );
+        report["pass"] = json!(exit == 0);
+        report["uncovered"] = json!([
+            "Rust refinement",
+            "other host schedules",
+            "network identity",
+            "liveness"
+        ]);
+        report["trust"] = json!([
+            "local host and runtime meter",
+            "pinned SDK and collector",
+            "command and projection codecs",
+            "Rattle compiler, Bazel and prebuilt sources",
+            "installed Rust oracle"
+        ]);
+        report["actors"] = raw["actors"].clone();
+        report["uncoveredMethods"] = json!(["methods outside reserve and resolve"]);
+        report["omittedFields"] = json!(["native fee ledger outside application credits"]);
     }
     for (name, v) in [
         ("report.json", report.clone()),
@@ -434,7 +484,10 @@ pub fn run(args: Run, strict: bool) -> Result<Value> {
     if strict && args.unproved {
         return Err(invalid("--unproved is restricted to compare"));
     }
-    if strict && args.evidence.is_none() {
+    if strict
+        && args.evidence.is_none()
+        && (m["model"] != "reservation-v1" || args.claim != "local")
+    {
         if root.join(LOCK).exists() {
             verify(root)?;
         }
@@ -460,9 +513,10 @@ pub fn run(args: Run, strict: bool) -> Result<Value> {
             "Expected interleaved".into(),
         ));
     }
-    let evidence = args
-        .evidence
-        .ok_or_else(|| incomplete("Supply --evidence with observed steps"))?;
+    if !strict && args.evidence.is_none() {
+        return Err(incomplete("Supply --evidence with observed steps"));
+    }
+    let evidence = args.evidence;
     let mut files = Files::new();
     if m["model"] == "reservation-v1" && strict {
         let proof = crate::proof::prove(Project {
@@ -485,17 +539,21 @@ pub fn run(args: Run, strict: bool) -> Result<Value> {
     if take(&files, "lock.json")? != lock {
         return Err(invalid("Lock changed during collection"));
     }
-    let observations = if evidence.is_dir() {
-        let target = m["target"]
-            .as_str()
-            .ok_or_else(|| invalid("Invalid target"))?;
-        crate::native::collect(&evidence, target, &mut files)?;
-        json_bytes(&crate::native::project(&files, target)?)
-    } else {
-        input::read(&evidence, input::BYTE_LIMIT)?
+    let observations = match evidence {
+        Some(path) if !path.is_dir() => input::read(&path, input::BYTE_LIMIT)?,
+        source => {
+            let target = m["target"]
+                .as_str()
+                .ok_or_else(|| invalid("Invalid target"))?;
+            match source {
+                Some(path) => crate::native::collect(&path, target, &mut files)?,
+                None => crate::host::execute(root, &lock, &mut files)?,
+            }
+            json_bytes(&crate::native::project(&files, target)?)
+        }
     };
     files.insert("raw/observations.json".into(), observations);
-    files.insert("tools.json".into(),json_bytes(&json!({"oracleSha256":lock["oracle"],"driverSha256":lock["driver"],"runtime":"not-run"})));
+    files.insert("tools.json".into(),json_bytes(&json!({"oracleSha256":lock["oracle"],"driverSha256":lock["driver"],"runtime":if files.contains_key("host/run.json"){"executed"}else{"not-run"}})));
     let mut report = evaluate(&mut files, strict, &args.claim)?;
     let bundle = match args.bundle {
         Some(dir) => dir,
@@ -523,6 +581,10 @@ pub fn replay(args: Replay) -> Result<Value> {
             "REPLAY_DIVERGENCE",
             "Recomputed evidence differs from the saved run".into(),
         ));
+    }
+    if report.as_object_mut().unwrap().remove("pass").is_some() {
+        report["runtimeAdmission"] = json!("recorded");
+        report["replayKind"] = json!("oracle-only");
     }
     report["operation"] = json!("replay");
     report["indexSha256"] = json!(args.index_sha256);

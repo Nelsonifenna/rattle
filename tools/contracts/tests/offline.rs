@@ -493,3 +493,76 @@ fn a11_component_stays_with_its_parent_and_bridge_credit_stays_open() {
         assert_eq!(audit_provider(&bridge, 5)["error"]["code"], "CROSS_VM_GAP");
     }
 }
+
+#[test]
+fn c01_reference_approval_is_explicit_and_never_comes_from_relocking() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("reference");
+    let path = root.to_str().unwrap();
+    command(
+        &[
+            "init",
+            "--reference",
+            "--target",
+            "acki-avm-v2",
+            "--out",
+            path,
+        ],
+        0,
+    );
+    let lock = command(&["lock", "--project", path, "--update"], 0);
+    let scope = &lock["after"]["inputs"]["verification/scope.json"];
+    assert_eq!(scope["approved"], false);
+    assert_eq!(scope["modelOrders"]["required"], 15);
+    assert_eq!(scope["hostOrders"], json!([[1, 2, 3, 4, 5, 6]]));
+    assert_eq!(lock["semanticsApproved"], false);
+    let report = compare(path, &observations(), 0);
+    let copy = dir.path().join("rerun");
+    let refusal = command(
+        &[
+            "reexecute",
+            "--bundle",
+            report["bundle"].as_str().unwrap(),
+            "--index-sha256",
+            report["indexSha256"].as_str().unwrap(),
+            "--project",
+            path,
+            "--out",
+            copy.to_str().unwrap(),
+        ],
+        5,
+    );
+    assert!(
+        refusal["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("isolated local check")
+    );
+    assert!(!copy.exists());
+}
+
+#[test]
+fn c01_untrusted_runner_pin_cannot_approve_a_near_fixture() {
+    let d = tempfile::tempdir().unwrap();
+    let project = d.path().join("reference");
+    let out = Command::new(CLI)
+        .args([
+            "init",
+            "--reference",
+            "--approve-scope",
+            "--target",
+            "near-wasm-v1",
+            "--out",
+        ])
+        .arg(&project)
+        .env("WC_NEAR_RUNNER", ORACLE)
+        .env("WC_NEAR_RUNNER_SHA256", "0".repeat(64))
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(5));
+    assert_eq!(
+        serde_json::from_slice::<Value>(&out.stdout).unwrap()["error"]["code"],
+        "HOST_TOOL_MISMATCH"
+    );
+    assert!(!project.exists());
+}
