@@ -19,6 +19,8 @@ pub mod MemorySimulation
 pub mod ConcurrencySimulation
 pub mod WasiSimulation
 pub mod FfiSimulation
+pub mod GuestProgress
+pub mod EchoSource
 pub mod Echo
 pub mod Packed
 pub mod MirDecoder
