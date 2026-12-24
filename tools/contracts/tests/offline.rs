@@ -139,6 +139,39 @@ fn c04_c05_c07_first_write_effect_presence_and_ownership() {
     assert_eq!(compare(&p, &obs, 5)["completedSteps"], 4);
 }
 #[test]
+fn contradiction_requires_complete_observation_through_first_mismatch() {
+    let d = tempfile::tempdir().unwrap();
+    let p = create(d.path(), "near-wasm-v1");
+
+    // A mismatch encountered before a missing later field in the same step
+    // cannot establish a contradiction.
+    let mut obs = observations();
+    obs["steps"][0]["free"] = json!("5");
+    obs["steps"][0].as_object_mut().unwrap().remove("effects");
+    let report = compare(&p, &obs, 5);
+    assert!(report["firstMismatch"].is_null());
+    assert_eq!(report["traceCheck"], "incomplete");
+
+    // The same rule holds when the missing field appears earlier in the
+    // comparison order than the mismatching value.
+    let mut obs = observations();
+    obs["steps"][0].as_object_mut().unwrap().remove("free");
+    obs["steps"][0]["effects"] = json!([]);
+    let report = compare(&p, &obs, 5);
+    assert!(report["firstMismatch"].is_null());
+    assert_eq!(report["traceCheck"], "incomplete");
+
+    // Incompleteness after a fully observed contradiction does not erase the
+    // already witnessed first mismatch.
+    let mut obs = observations();
+    obs["steps"][0]["free"] = json!("5");
+    obs["steps"][3].as_object_mut().unwrap().remove("done");
+    let report = compare(&p, &obs, 4);
+    assert_eq!(report["firstMismatch"]["pointer"], "/steps/0/free");
+    assert_eq!(report["traceCheck"], "mismatch");
+}
+
+#[test]
 fn c09_c12_offline_replay_recomputes_before_reporting() {
     let d = tempfile::tempdir().unwrap();
     let p = create(d.path(), "acki-avm-v2");

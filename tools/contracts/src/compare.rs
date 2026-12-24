@@ -314,25 +314,28 @@ fn evaluate(files: &mut Files, strict: bool, claim: &str) -> Result<Value> {
         }
         graph.push(json!({"index":i,"actor":"vault","target":profile,"prior":i.checked_sub(1),"input":c,"raw":format!("raw/observations.json#/steps/{i}")}));
         let got = observed.get(i).unwrap_or(&Value::Null);
-        let mut entire = true;
-        for key in ["free", "pending", "done", "consumed", "effects", "decision"] {
-            let pointer = format!("/steps/{i}/{key}");
+        let fields = ["free", "pending", "done", "consumed", "effects", "decision"];
+        let before = gaps.len();
+        for key in fields {
             if got[key].is_null() {
-                entire = false;
-                gaps.push(json!({"code":"MISSING_OBSERVATION","pointer":pointer}));
-            } else if prefix
-                && first.is_null()
-                && let Some(mut changed) = mismatch(&pointer, &want[key], &got[key])
-            {
-                changed["prefixSteps"] = json!(i + 1);
-                changed["rawRef"] = json!(format!("raw/observations.json#/steps/{i}"));
-                first = changed;
+                gaps.push(
+                    json!({"code":"MISSING_OBSERVATION","pointer":format!("/steps/{i}/{key}")}),
+                );
             }
         }
-        if entire {
-            completed += 1
-        } else {
-            prefix = false;
+        let entire = gaps.len() == before;
+        completed += usize::from(entire);
+        prefix &= entire;
+        if prefix && first.is_null() {
+            for key in fields {
+                let pointer = format!("/steps/{i}/{key}");
+                if let Some(mut changed) = mismatch(&pointer, &want[key], &got[key]) {
+                    changed["prefixSteps"] = json!(i + 1);
+                    changed["rawRef"] = json!(format!("raw/observations.json#/steps/{i}"));
+                    first = changed;
+                    break;
+                }
+            }
         }
         expected.push(want);
         actual.push(got.clone());
