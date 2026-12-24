@@ -74,6 +74,12 @@ Inspect `coverage.counter.observations[].requiredFields`, `coverage.counter.comp
 
 A missing required value gives exit `5` with its path and sources
 
+The driver compares the exit, state and send count before checking required send fields
+
+If a saved value differs, the error names the saved transaction and its LT
+
+The step keeps the local `transaction` and `lt` alongside `savedTransaction` and `savedLt`
+
 Only a comparison with an available saved value counts toward `comparisons.saved`
 
 ### Replay a snapshot offline

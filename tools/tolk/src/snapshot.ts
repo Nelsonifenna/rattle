@@ -57,6 +57,9 @@ function compare(
         observations
     })
     report.coverageOrder.push(id)
+    const exitRules = required.filter(({ path }) => path === '/exit')
+    const stateRules = required.filter(({ path }) => path !== '/exit' && !path.startsWith('/sends/'))
+    const sendRules = required.filter(({ path }) => path.startsWith('/sends/'))
     let state = fields(decoder.state(steps[0].pre))
     for (const [i, t] of steps.entries()) {
         coverage.uncheckedSteps.shift()
@@ -95,6 +98,7 @@ function compare(
             ...location,
             requiredFields: evidence,
             savedTransaction: external?.hash,
+            savedLt: external?.lt,
             request,
             pre: t.pre.hash().toString('hex'),
             post: t.post.hash().toString('hex'),
@@ -103,22 +107,22 @@ function compare(
             actions: t.actions,
             sends
         })
-        const checks = observeFields(
-            required,
-            prediction,
-            { exit: t.exit, state: actual, sends: sends.map((s) => s.fields) },
-            external && {
-                exit: external.exit,
-                state: decoder.state(external.post),
-                sends: external.sends.map((s) => decoder.send(s))
-            },
-            location,
-            evidence,
-            coverage.comparisons
-        )
+        const local = { exit: t.exit, state: actual, sends: sends.map((s) => s.fields) }
+        const recorded = external && {
+            lt: external.lt,
+            hash: external.hash,
+            exit: external.exit,
+            state: decoder.state(external.post),
+            sends: external.sends.map((s) => decoder.send(s))
+        }
+        const observe = (rules: RequiredField[]) =>
+            observeFields(rules, prediction, local, recorded, location, evidence, coverage.comparisons)
+        let checks = observe(exitRules)
         check('EXIT_MISMATCH', '/exit', prediction.exit, t.exit)
+        checks = observe(stateRules)
         compareFields(prediction.state, actual, '')
         check('MESSAGE_MISMATCH', '/sends/length', prediction.sends.length, sends.length)
+        checks = observe(sendRules)
         for (const [j, s] of sends.entries()) {
             compareFields(prediction.sends[j], s.fields, '/sends/' + j + '/')
             coverage.sendsChecked++

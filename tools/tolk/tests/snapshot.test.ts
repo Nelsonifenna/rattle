@@ -274,6 +274,40 @@ export const predict = value => ({state:{'/counter/n':value}, exit:0, sends:[]})
     assert.equal(wrong.coverage.counter.observations.length, 1)
 })
 
+test('A required send field preserves the first exit, state or send count mismatch', (t) => {
+    const { decoder, input, file, run, cli } = project(t, true)
+    const reply = { path: '/sends/0/q', when: 'sent', sources: ['model', 'local'] }
+    save(file, { ...input, requiredFields: [reply] })
+    const source = readFileSync(decoder, 'utf8')
+    const noSend = source.replace('sends:modes.map', 'sends:[].map')
+    for (const [model, code, path, expected, actual] of [
+        [noSend.replace('exit:0', 'exit:401'), 'EXIT_MISMATCH', '/exit', 401, 0],
+        [noSend.replace("'/counter/n':value", "'/counter/n':'8'"), 'STATE_MISMATCH', '/counter/n', '8', '7'],
+        [noSend, 'MESSAGE_MISMATCH', '/sends/length', 0, 1]
+    ] as const) {
+        writeFileSync(decoder, model)
+        const wrong = run(4)
+        assert.equal(wrong.traceCheck, 'mismatch')
+        assert.equal(wrong.error.code, code)
+        assert.equal(wrong.error.path, path)
+        assert.equal(wrong.error.expected, expected)
+        assert.equal(wrong.error.actual, actual)
+        const replay = cli(
+            ['replay', wrong.bundle, '--case', 'counter', '--bundle-sha256', wrong.bundleSha256],
+            4
+        )
+        assert.deepEqual(replay.error, wrong.error)
+    }
+
+    writeFileSync(decoder, source.replace('({q,destination,mode,bounce:', '({destination,mode,bounce:'))
+    const missing = run(5)
+    assert.equal(missing.error.code, 'SNAPSHOT_FIELD_MISSING')
+    assert.deepEqual(missing.error.missing, ['model'])
+    writeFileSync(decoder, source)
+    save(file, { ...input, requiredFields: [{ ...reply, when: 'always', path: '/sends/1/q' }] })
+    assert.deepEqual(run(5).error.missing, ['model', 'local'])
+})
+
 test('Counter compares the model, local execution and a pinned saved transaction separately', (t) => {
     const { cwd, input, file, run, cli } = project(t, true)
     const requiredFields = [
@@ -315,6 +349,60 @@ test('Counter compares the model, local execution and a pinned saved transaction
     assert.equal(missing.coverage.counter.comparisons.saved, 1)
     pin([steps[1]])
     assert.equal(run(5).error.code, 'SNAPSHOT_EVIDENCE')
+})
+
+test('A saved field mismatch identifies the transaction with the differing value', (t) => {
+    const { cwd, input, file, run, cli } = project(t, true)
+    const spec = manifest(JSON.stringify(input))
+    const { steps } = runActon(loadCase(cwd, spec.cases[0]), spec.emulator)
+    const last = steps[1]
+    const tx = loadTransaction(Cell.fromBase64(last.raw_transaction).beginParse())
+    const shard = loadShardAccount(Cell.fromBase64(last.shard_account).beginParse())
+    const storage = shard.account!.storage
+    assert(storage.state.type === 'active')
+    const state = storage.state.state
+    // Give the saved step its own LT and counter, keeping both references consistent
+    tx.lt += 100n
+    shard.lastTransactionLt = tx.lt
+    storage.lastTransLt += 100n
+    state.data = beginCell().storeBits(state.data!.beginParse().loadBits(331)).storeUint(15, 32).endCell()
+    const account = () => beginCell().store(storeShardAccount(shard)).endCell()
+    tx.stateUpdate.newHash = account().refs[0].hash()
+    const cell = beginCell().store(storeTransaction(tx)).endCell()
+    const hash = cell.hash().toString('hex')
+    shard.lastTransactionHash = BigInt('0x' + hash)
+    const path = join(cwd, 'saved.json')
+    save(path, [
+        steps[0],
+        {
+            ...last,
+            lt: String(tx.lt),
+            raw_transaction: cell.toBoc().toString('base64'),
+            shard_account: account().toBoc().toString('base64')
+        }
+    ])
+    const saved = { file: 'saved.json', sha256: sha(readFileSync(path)) }
+    save(file, {
+        ...input,
+        requiredFields: [{ path: '/counter/n', when: 'always', sources: ['model', 'local', 'saved'] }],
+        cases: [{ ...input.cases[0], saved }]
+    })
+    const wrong = run(4)
+    assert.equal(wrong.error.source, 'saved')
+    assert.deepEqual([wrong.error.expected, wrong.error.actual], ['14', '15'])
+    assert.equal(wrong.lt, String(tx.lt))
+    assert.equal(wrong.error.transaction, hash)
+    const observation = wrong.coverage.counter.observations[1]
+    assert.notEqual(observation.lt, wrong.lt)
+    assert.notEqual(observation.transaction, hash)
+    assert.equal(observation.savedLt, wrong.lt)
+    assert.equal(observation.savedTransaction, hash)
+    const replay = cli(
+        ['replay', wrong.bundle, '--case', 'counter', '--bundle-sha256', wrong.bundleSha256],
+        4
+    )
+    assert.equal(replay.lt, wrong.lt)
+    assert.deepEqual(replay.error, wrong.error)
 })
 
 test('Snapshot rejects ambiguous required paths and missing comparison sources', (t) => {

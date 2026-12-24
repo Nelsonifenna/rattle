@@ -16,7 +16,7 @@ export function observeFields(
     rules: RequiredField[],
     model: Values,
     local: Values,
-    saved: Values | undefined,
+    saved: (Values & { lt: string; hash: string }) | undefined,
     location: Record<string, unknown>,
     evidence: unknown[],
     counts: { local: number; saved: number }
@@ -47,6 +47,7 @@ export function observeFields(
                     row.status = 'mismatch'
                     throw new ToolError(4, code, path, {
                         ...location,
+                        ...(source === 'saved' && saved ? { lt: saved.lt, transaction: saved.hash } : {}),
                         path,
                         source,
                         expected: values.model,

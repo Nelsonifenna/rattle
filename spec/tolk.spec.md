@@ -305,7 +305,9 @@ Each rule requires `model` and `local` and can also require `saved`
 
 The condition `always` applies on every step, while `sent` applies to send fields when the local transaction has at least one outgoing message
 
-Check that all applicable values are present before comparing them, including paths omitted on both sides
+Check required values at each stage of the comparison, including paths omitted on both sides
+
+Check send fields only after the exit, state and send count agree
 
 An absent value gives exit `5` and a list of missing sources, a different value gives exit `4` with both values
 
@@ -314,6 +316,8 @@ The optional case field `saved` pins a separate file by SHA-256 containing conse
 A shorter sequence provides no evidence for the remaining requests
 
 Validate that sequence with the same transaction checks on each run and replay, without passing saved outcomes to the model
+
+On a difference with a saved value, report the hash and LT of the saved transaction and retain both transaction identities in the step
 
 Report counts of comparisons for the declared paths separately for local and saved evidence, leave later steps unchecked after the first failure
 
