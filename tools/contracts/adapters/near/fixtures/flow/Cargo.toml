@@ -1,0 +1,14 @@
+[package]
+name = "wc-near-flow"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+near-sdk = "=5.33.0"
+
+[features]
+v2 = []

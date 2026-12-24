@@ -1,11 +1,18 @@
 #!/usr/bin/env bash
-# Build and exercise SDK 0.7.7 contract-a-v1 on a disposable local stand.
+# Build and exercise the pinned SDK contract-a-v1 on a disposable local stand.
 set -euo pipefail
+umask 077
 
-SDK_SOURCE=${SDK_SOURCE:?Set SDK_SOURCE to the extracted SDK 0.7.7 directory}
+SDK_SOURCE=${SDK_SOURCE:?Set SDK_SOURCE to the extracted SDK directory}
 (
   cd "$SDK_SOURCE"
-  echo 'c890867186550d75204867397b347033a115086970f6d960035c6e4883e252ff  SHA256SUMS' | sha256sum --check
+  case "${WC_AVM_BUNDLE:-0.7.7}" in
+    0.7.7) expected=c890867186550d75204867397b347033a115086970f6d960035c6e4883e252ff ;;
+    0.7.5) expected=227f2a441460d1ce39445a10156939c88dd83e433c23a10f500ea4e7f762acbc ;;
+    0.7.4) expected=7c1225e19d394a1129c7a49cf76f6caefa5c6f679e136c19d1ac877dfb64459d ;;
+    *) exit 2 ;;
+  esac
+  printf '%s  SHA256SUMS\n' "$expected" | sha256sum --check
   sha256sum --quiet --check SHA256SUMS
   grep -Fxq 'wasm_profile_id=2' profiles/wasmtime-release-profile.v1
 )
@@ -86,5 +93,7 @@ jq -e '.status == "ok" and .receipt_count == 2 and .accepted_input_count == 2' "
 echo "Replayed contract-a-v1 at $ADDRESS"
 if [[ $# == 1 ]]; then
   mkdir -- "$1"
+  cp "$PROFILE" "$SDK/BUILD-MANIFEST.json" "$1"
+  (cd "$SDK" && sha256sum profiles/wasmtime-release-profile.v1 bin/avm-local-stand bin/avm-contract-build examples/contract-a-v1/src/lib.rs) > "$1/tools.sha256"
   cp "$WORK"/*.json "$ART"/contract.* "$EXAMPLE/target/avm-build-provenance.txt" "$1"
 fi

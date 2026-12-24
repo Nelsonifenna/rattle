@@ -86,6 +86,9 @@ async fn reservation_receipts() -> Result<()> {
     for (name, call) in cases.drain(..) {
         let result = call.transact().await?;
         record(name, &result)?;
+        if name == "attached-deposit" {
+            details(&worker.rpc_addr(), name, &result)?;
+        }
         assert!(result.is_failure(), "{name}");
         assert_eq!(pre, vault.view_state().await?, "{name}");
     }
@@ -104,6 +107,7 @@ async fn reservation_receipts() -> Result<()> {
         .transact()
         .await?;
     record("second-action-failed", &batch)?;
+    details(&worker.rpc_addr(), "second-action-failed", &batch)?;
     assert!(batch.is_failure());
     assert_eq!(batch.receipt_failures().len(), 1);
     let status = format!("{:?}", batch.receipt_failures()[0].clone().into_result());
@@ -133,7 +137,21 @@ async fn reservation_receipts() -> Result<()> {
             .transact()
             .await?;
         record(mode, &tx)?;
+        details(&worker.rpc_addr(), mode, &tx)?;
         assert!(tx.is_success(), "{mode}: {tx:?}");
+        if let Some(reason) = match mode {
+            "fail" => Some("peer receipt failed"),
+            "malformed" => Some("peer result malformed"),
+            "oversized" => Some("peer result too large"),
+            _ => None,
+        } {
+            assert!(
+                tx.receipt_failures()
+                    .iter()
+                    .any(|r| &r.executor_id == vault.id() && r.logs.iter().any(|s| s == reason)),
+                "{mode}: {tx:?}"
+            );
+        }
         let children = tx.receipt_outcomes();
         assert!(
             children
@@ -190,4 +208,45 @@ async fn reservation_receipts() -> Result<()> {
         assert_eq!(state["consumed"], json!([1, 2, 4]));
     }
     Ok(())
+}
+
+fn details(
+    endpoint: &str,
+    name: &str,
+    r: &near_workspaces::result::ExecutionFinalResult,
+) -> Result<Value> {
+    use std::process::Command;
+    assert!(endpoint.starts_with("http://127.0.0.1:") || endpoint.starts_with("http://localhost:"));
+    let tx = r.outcome();
+    let request = json!({"id":1,"jsonrpc":"2.0","method":"EXPERIMENTAL_tx_status",
+      "params":{"tx_hash":tx.transaction_hash.to_string(),"sender_account_id":tx.executor_id.as_str(),"wait_until":"FINAL"}});
+    let run = Command::new("/usr/bin/curl")
+        .env_clear()
+        .args([
+            "-q",
+            "--silent",
+            "--fail",
+            "--max-filesize",
+            "16777216",
+            "--max-time",
+            "12",
+            "--header",
+            "content-type: application/json",
+            "--data-binary",
+            &request.to_string(),
+            "--url",
+            endpoint,
+        ])
+        .output()?;
+    assert!(run.status.success());
+    let path = PathBuf::from(env::var("WC_NEAR_OUT")?).join(format!("{name}-rpc.json"));
+    fs::write(path, &run.stdout)?;
+    let doc: Value = serde_json::from_slice(&run.stdout)?;
+    assert!(doc["error"].is_null(), "{doc}");
+    let observed = &doc["result"];
+    assert_eq!(
+        observed["transaction"]["hash"],
+        tx.transaction_hash.to_string()
+    );
+    Ok(observed.clone())
 }

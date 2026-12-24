@@ -110,13 +110,22 @@ impl Contract {
     pub fn resolve(&mut self, id: u64, peer: AccountId) -> bool {
         let peer_key = self.account_key(peer.clone());
         assert_eq!(env::promise_results_count(), 1, "expected one peer result");
-        let results = env::promise_result_checked(0, 64 * 1024)
-            .unwrap_or_else(|_| env::panic_str("failed or oversized peer result"));
+        let reject = |cause: &str| -> ! {
+            env::log_str(cause);
+            env::panic_str(cause);
+        };
+        let results = match env::promise_result_checked(0, 64 * 1024) {
+            Ok(raw) => raw,
+            Err(near_sdk::PromiseError::Failed) => reject("peer receipt failed"),
+            Err(near_sdk::PromiseError::TooLong(_)) => reject("peer result too large"),
+            Err(_) => reject("peer result unavailable"),
+        };
         let disposition = match near_sdk::serde_json::from_slice::<PeerReply>(&results) {
             Ok(reply) if reply.id == id && reply.version == self.version && reply.peer == peer => {
                 reply.disposition.into()
             }
-            _ => env::panic_str("peer response binding mismatch"),
+            Ok(_) => reject("peer response binding mismatch"),
+            Err(_) => reject("peer result malformed"),
         };
         let ledger = self.ledger();
         let result = transition(

@@ -379,3 +379,101 @@ async fn probe(target: &Contract, name: &str, expected: u8) -> Result<String> {
     assert_eq!(outcome.json::<u8>()?, expected);
     Ok(block)
 }
+
+#[tokio::test]
+async fn flow_join() -> Result<()> {
+    let wasm = module("flow")?;
+    let worker = near_workspaces::sandbox().await?;
+    for (slow, detached, starve) in [
+        (1, false, false),
+        (2, false, false),
+        (1, true, false),
+        (2, true, false),
+        (1, false, true),
+    ] {
+        let c = worker.dev_deploy(&wasm).await?;
+        assert_eq!(c.view_code().await?, wasm);
+        let case = format!("join-{slow}-{detached}-{starve}");
+        let result = c
+            .call("start")
+            .args_json(json!({"slow":slow,"detached":detached,"starve":starve}))
+            .max_gas()
+            .transact()
+            .await?;
+        record(&case, &result)?;
+        let state = c.view_state().await?;
+        let arrival = state[b"arrival".as_slice()].clone();
+        assert_eq!(arrival, [3 - slow, slow]);
+        assert_eq!(result.receipt_failures().len(), usize::from(starve));
+        let logs = result.logs();
+        for leaf in ["leaf 1", "leaf 2"] {
+            assert_eq!(logs.iter().filter(|l| **l == leaf).count(), 1)
+        }
+        save(
+            &format!("{case}-state"),
+            json!({"arrival":arrival,"joined":state.get(b"joined".as_slice()),"pending":state.get(b"pending".as_slice()),"wasmSha256":sha(&wasm)}),
+        )?;
+        if starve {
+            assert!(result.is_failure());
+            let cause = format!("{:?}", result.receipt_failures()[0].clone().into_result());
+            assert!(
+                cause.contains("GasExceeded") || cause.contains("Exceeded the prepaid gas"),
+                "{cause}"
+            );
+            assert_eq!(state[b"pending".as_slice()], b"1");
+            assert!(!state.contains_key(b"joined".as_slice()));
+            assert!(!logs.contains(&"joined"));
+        } else {
+            assert_eq!(state[b"joined".as_slice()], [1, 2]);
+            assert!(!state.contains_key(b"pending".as_slice()));
+            assert_eq!(logs.iter().filter(|l| **l == "joined").count(), 1);
+            let returned: Vec<u8> = result.json()?;
+            assert_eq!(returned, if detached { vec![9] } else { vec![1, 2] });
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn flow_upgrade_and_storage() -> Result<()> {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    let old = module("flow")?;
+    let new = module("flow-v2")?;
+    assert_ne!(sha(&old), sha(&new));
+    let worker = near_workspaces::sandbox().await?;
+    let vault = worker.dev_deploy(&old).await?;
+    assert_eq!(vault.view_code().await?, old);
+    let r = vault
+        .call("send")
+        .args_json(json!({"replacement":STANDARD.encode(&new)}))
+        .max_gas()
+        .transact()
+        .await?;
+    record("upgrade-callback", &r)?;
+    assert_eq!(r.json::<u8>()?, 2);
+    assert_eq!(vault.view_code().await?, new);
+    let state = vault.view_state().await?;
+    assert!(!state.contains_key(b"pending".as_slice()));
+    assert_eq!(state[b"arrival".as_slice()], [1]);
+    assert_eq!(state[b"settled".as_slice()], b"version-2");
+    let small = worker
+        .root_account()?
+        .create_subaccount("small")
+        .initial_balance(NearToken::from_near(3))
+        .transact()
+        .await?
+        .into_result()?;
+    let limited = small.deploy(&old).await?.into_result()?;
+    let before = limited.view_state().await?;
+    let failed = limited.call("overdraw").max_gas().transact().await?;
+    record("stake-shortfall", &failed)?;
+    assert!(failed.is_failure(), "{failed:?}");
+    let reason = format!("{:?}", failed.receipt_failures()[0].clone().into_result());
+    assert!(reason.contains("LackBalanceForState"), "{reason}");
+    assert!(failed.logs().contains(&"wrote both values"));
+    assert_eq!(limited.view_state().await?, before);
+    save(
+        "upgrade-state",
+        json!({"before":sha(&old),"after":sha(&new),"arrival":state[b"arrival".as_slice()],"settled":state[b"settled".as_slice()],"rollback":true}),
+    )
+}

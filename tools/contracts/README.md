@@ -192,3 +192,20 @@ python3 packaging/bundle.py rollback "$HOME/.local/share/wc" "$OLD_REVISION" "$O
 The installer stages both binaries and their model, templates and inventory schema. It checks every file before changing `current`. Run `packaging/smoke.sh` after a debug build to test missing files, rollback and old replay. Pass a previous source tree with its own debug binaries to exercise a previous driver
 
 **Release decision** Keep WC/1 in draft. The offline tools do not include an AVM stand, a NEAR sandbox or the proof toolchain. A distribution tag depends on the [remaining gates](acceptance/matrix.json)
+
+## Review host effects
+
+Run from `tools/contracts` after the corresponding local builds
+
+```sh
+python3 acceptance/receipts.py near-evidence
+rattle-contract audit near-rpc --evidence near-evidence/fail-rpc.json
+acceptance/avm-batch.sh batch-evidence
+acceptance/avm-profiles.sh "$SDK_074" "$SDK_075" profile-evidence
+```
+
+The NEAR audit follows the reservation fixture through all action receipts, dependencies and refunds. It expects one gas refund per call receipt. The fixture suite also runs both arrival orders, a gas-starved callback, deployment before a callback and a storage stake failure
+
+The AVM batch test uses two internal messages. The second pair traps in `process_batch` and runs individually. Inspect the saved invocation order, raw state and fee journal. The stand reports total charges. Per-invocation memory charges remain open
+
+Use separate Linux x86_64 SDK directories for [0.7.4](https://github.com/gosh-sh/avm-sdk/releases/tag/avm-dev-3875e2abc74a-sdk-54ec233286ad) and [0.7.5](https://github.com/gosh-sh/avm-sdk/releases/tag/avm-dev-7df503c0d9af-sdk-9e56dad96f38). The profile test checks the same contract source with fresh builds, state and replay journals

@@ -191,7 +191,13 @@
     {
       "id": "A08",
       "requirement": "Batch success/fallback accounts for exactly one committed effects set",
-      "gate_status": "blocked"
+      "gate_status": "verified",
+      "scope": "Two internal inputs reach process_batch. A second pair triggers a trap followed by two process_message calls. Check raw counters, ordering, one committed effect set, replay roots and fees. Page charge decomposition stays open",
+      "evidence": [
+        "tools/contracts/acceptance/avm-batch.sh#double-count",
+        "tools/contracts/src/lifecycle.rs#BATCH_CONTRADICTION",
+        "tools/contracts/adapters/acki/batch/src/lib.rs#process_batch"
+      ]
     },
     {
       "id": "A09",
@@ -226,7 +232,12 @@
     {
       "id": "A12",
       "requirement": "0.7.4 and 0.7.5 profiles keep separate state and observations",
-      "gate_status": "blocked"
+      "gate_status": "verified",
+      "scope": "SDK 0.7.4 and 0.7.5. Byte-identical source and manifests, independent builds, stand state, tool hashes, profile bytes and replay roots",
+      "evidence": [
+        "tools/contracts/acceptance/avm-profiles.sh#config_hash",
+        "tools/contracts/acceptance/avm-stand.sh#WC_AVM_BUNDLE"
+      ]
     },
     {
       "id": "N01",
@@ -281,29 +292,31 @@
     {
       "id": "N06",
       "requirement": "Second action failure and later remote receipt failure have distinct rollback/refund outcomes",
-      "gate_status": "partial",
-      "scope": "Sandbox rollback at action 1 and committed reservation after a failed child. Refund routing remains open",
+      "gate_status": "verified",
+      "scope": "Protocol 86 sandbox. Failed action at index 1 rolls back both calls. A later receipt failure preserves the reservation. Check every gas and balance refund in this fixture",
       "evidence": [
-        "tools/contracts/adapters/near/tests/sandbox.rs#second-action-failed"
+        "tools/contracts/adapters/near/tests/sandbox.rs#second-action-failed",
+        "tools/contracts/acceptance/receipts.py#second-action-failed",
+        "tools/contracts/src/near_graph.rs#Gas refund signer"
       ]
     },
     {
       "id": "N07",
       "requirement": "Then failure, malformed success, over-limit result and callback OOG preserve prior commits and distinguish failure classes",
-      "gate_status": "partial",
-      "scope": "Sandbox child failure, malformed and oversized replies, peer recovery. Callback out of gas remains open",
+      "gate_status": "verified",
+      "scope": "Protocol 86 sandbox. Separate child failure, malformed successful bytes, oversized response and callback gas exhaustion. Preserve prior writes and pending work",
       "evidence": [
-        "tools/contracts/adapters/near/tests/sandbox.rs#oversized",
-        "tools/contracts/templates/worker/src/lib.rs#confirm_refusal"
+        "tools/contracts/adapters/near/tests/sandbox.rs#peer result too large",
+        "tools/contracts/adapters/near/tests/fixtures.rs#fn flow_join"
       ]
     },
     {
       "id": "N08",
       "requirement": "Parallel join both orders and detached/returned promises preserve dependency order, forwarding and effects",
-      "gate_status": "partial",
-      "scope": "Synthetic callback index order",
+      "gate_status": "verified",
+      "scope": "Both arrival orders in a sandbox. Check the two leaf effects, dependency order, callback state, forwarded result and detached return",
       "evidence": [
-        "tools/contracts/src/receipts.rs#callback_order"
+        "tools/contracts/adapters/near/tests/fixtures.rs#fn flow_join"
       ]
     },
     {
@@ -327,16 +340,20 @@
     {
       "id": "N11",
       "requirement": "Upgrade between send/callback and storage stake shortfall preserve version and atomic state per receipt",
-      "gate_status": "blocked"
+      "gate_status": "verified",
+      "scope": "Deploy v2 between send and callback, check pending data under the new code. A storage stake shortfall rolls back both guest writes on a separate account",
+      "evidence": [
+        "tools/contracts/adapters/near/tests/fixtures.rs#fn flow_upgrade_and_storage"
+      ]
     },
     {
       "id": "N12",
       "requirement": "Final success with failed child or absent refund evidence inspects every branch and does not infer settlement",
-      "gate_status": "partial",
-      "scope": "Sandbox child failure under successful root, missing refund check on supplied records",
+      "gate_status": "verified",
+      "scope": "A successful transaction can have two failed descendants. Require all child outcomes and refund receipts in this sandbox fixture. Missing evidence gives 5",
       "evidence": [
-        "tools/contracts/adapters/near/tests/sandbox.rs#receipt_failures",
-        "tools/contracts/src/near_runtime.rs#graph_requires"
+        "tools/contracts/acceptance/receipts.py#Missing outcome",
+        "tools/contracts/src/near_graph.rs#No balance refund"
       ]
     }
   ]
