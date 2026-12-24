@@ -1,4 +1,5 @@
 //! WC/1 driver. Each command reports only the operation it completed.
+mod acquire;
 mod adapters;
 mod avm_runtime;
 mod binding;
@@ -32,6 +33,8 @@ struct Cli {
 #[derive(Subcommand)]
 enum Command {
     Init(project::Init),
+    Capture(acquire::Capture),
+    Bind(acquire::Bind),
     Build(build::Build),
     Attach(project::Attach),
     Doctor(project::Project),
@@ -200,6 +203,8 @@ fn inspect(args: &Inspect, report: &mut Value) -> Result<u8> {
 
 fn dispatch(command: Command) -> Result<Value> {
     match command {
+        Command::Capture(args) => acquire::capture(args),
+        Command::Bind(args) => acquire::bind(args),
         Command::Build(args) => build::run(args),
         Command::Init(args) => project::init(args),
         Command::Attach(args) => project::attach(args),

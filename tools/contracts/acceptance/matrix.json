@@ -80,10 +80,11 @@
     {
       "id": "C08",
       "requirement": "Truncated scheduler or killed worker exits 5 and reports explored/omitted cases",
-      "gate_status": "partial",
-      "scope": "Bounded scheduling reports skipped orders. Killed-worker coverage remains open",
+      "gate_status": "verified",
+      "scope": "Bounded search runs 2 of 15 synthetic schedules. SIGKILL leaves the interrupted schedule and its successors open with exit 5",
       "evidence": [
-        "tools/contracts/acceptance/schedules.py#max-schedules"
+        "tools/contracts/acceptance/interruption.py#SIGKILL",
+        "tools/contracts/acceptance/schedules.py#WORKER_FAILED"
       ]
     },
     {
@@ -206,9 +207,10 @@
       "id": "A10",
       "requirement": "Two latest reads, event-only data and consumed status cannot claim common finalized snapshot or historical pass",
       "gate_status": "partial",
-      "scope": "Latest-only reads are provider statements",
+      "scope": "Read a latest-only account, audit mixed provider facts. No common finality or historical claim",
       "evidence": [
-        "tools/contracts/src/capture.rs#latest_reads"
+        "tools/contracts/src/acquire.rs#avm_readback_is_latest_only_and_uses_both_ids",
+        "tools/contracts/src/capture.rs#latest-only"
       ]
     },
     {
@@ -229,21 +231,31 @@
     {
       "id": "N01",
       "requirement": "Local/global-by-hash/global-by-ID/no-code accounts bind executing bytes and receiver state separately",
-      "gate_status": "blocked"
+      "gate_status": "verified",
+      "scope": "Protocol 86 sandbox. Local, no code, global by hash and global by publisher. Check executing bytes and the receiver's own storage",
+      "evidence": [
+        "tools/contracts/adapters/near/tests/fixtures.rs#fn global_accounts",
+        "tools/contracts/acceptance/bind.py#unknown"
+      ]
     },
     {
       "id": "N02",
       "requirement": "Global-by-ID changes or shard disagreement require per-receipt resolution or exit 5",
-      "gate_status": "blocked"
+      "gate_status": "verified",
+      "scope": "Two sandbox revision calls straddle a global code switch. Read by receipt block. Refuse conflicting saved shard hashes and stale publisher data",
+      "evidence": [
+        "tools/contracts/adapters/near/tests/fixtures.rs#fn probe",
+        "tools/contracts/tests/near.rs#execution_specific_code_and_replication"
+      ]
     },
     {
       "id": "N03",
       "requirement": "Mixed-block state pages, truncated prefix and omitted receipt reject with exact missing evidence",
-      "gate_status": "partial",
-      "scope": "Cross-block refusal, missing tail, child and refund",
+      "gate_status": "verified",
+      "scope": "517 receiver entries over two pinned pages. Reject a mixed block, a missing page, a repeated key, a truncated prefix and an omitted child. Provider claims only",
       "evidence": [
-        "tools/contracts/src/near_runtime.rs#state_pages_reject",
-        "tools/contracts/src/near_runtime.rs#graph_requires"
+        "tools/contracts/acceptance/bind.py#missing page",
+        "tools/contracts/tests/near.rs#missing_state_prefix_and_receipt"
       ]
     },
     {

@@ -134,6 +134,7 @@ jobs:
           cargo clippy --locked --all-targets -- -D warnings
           python3 acceptance/audit.py
           python3 acceptance/schedules.py
+          python3 -B acceptance/interruption.py
           status=0
           python3 acceptance/schedules.py --max-schedules 2 > partial.json || status=$?
           test "$status" = 5

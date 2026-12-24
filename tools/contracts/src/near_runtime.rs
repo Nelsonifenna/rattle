@@ -50,7 +50,7 @@ fn resolve(path: &Path) -> Result<Value> {
         let view_block = string(reference, "blockHash")
             .map_err(|_| incomplete(format!("execution {i}: account block missing")))?;
         if view_block != block {
-            return Err(invalid(format!(
+            return Err(incomplete(format!(
                 "execution {i}: account snapshot block mismatch"
             )));
         }
@@ -58,30 +58,40 @@ fn resolve(path: &Path) -> Result<Value> {
             .get("code")
             .ok_or_else(|| incomplete(format!("execution {i}: missing code resolution")))?;
         let kind = string(code, "kind")?;
+        let global_hash = reference["globalContractHash"].as_str();
+        let global_id = reference["globalContractAccountId"].as_str();
+        let zero = "11111111111111111111111111111111";
+        if global_hash.is_some() != (kind == "global-hash")
+            || global_id.is_some() != (kind == "global-account")
+            || (kind != "local" && reference["codeHash"].as_str().is_some_and(|s| s != zero))
+        {
+            return Err(incomplete(format!(
+                "execution {i}: conflicting account code references"
+            )));
+        }
         if kind == "none" {
-            if reference
-                .get("codeHash")
-                .and_then(Value::as_str)
-                .is_some_and(|h| !h.is_empty())
-                || reference.get("globalContractHash").is_some()
-                || reference.get("globalContractAccountId").is_some()
+            if code["error"] != "NO_CONTRACT_CODE"
+                || code["blockHash"] != block
+                || code["accountId"] != account
+                || !code["codeBase64"].is_null()
+                || !code["hash"].is_null()
             {
-                return Err(invalid(format!(
-                    "execution {i}: no-code claim conflicts with account reference"
+                return Err(incomplete(format!(
+                    "execution {i}: missing pinned no-code response"
                 )));
             }
             resolved.push(json!({"index":i,"accountId":account,"blockHash":block,"resolution":"no-code","execution":"not-admitted"}));
             continue;
         }
         if !matches!(kind, "local" | "global-hash" | "global-account") {
-            return Err(invalid(format!(
+            return Err(incomplete(format!(
                 "execution {i}: unsupported code kind {kind}"
             )));
         }
         let code_block = string(code, "blockHash")
             .map_err(|_| incomplete(format!("execution {i}: code block missing")))?;
         if code_block != block {
-            return Err(invalid(format!(
+            return Err(incomplete(format!(
                 "execution {i}: code resolved at a different block"
             )));
         }
@@ -89,8 +99,8 @@ fn resolve(path: &Path) -> Result<Value> {
         let bytes = decode64(encoded)
             .ok_or_else(|| incomplete(format!("execution {i}: malformed codeBase64")))?;
         let hash = base58(&Sha256::digest(&bytes));
-        if string(code, "hash")? != hash {
-            return Err(invalid(format!(
+        if bytes.is_empty() || string(code, "hash")? != hash {
+            return Err(incomplete(format!(
                 "execution {i}: view_code hash does not match bytes"
             )));
         }
@@ -100,12 +110,12 @@ fn resolve(path: &Path) -> Result<Value> {
             _ => string(reference, "globalContractAccountId")?,
         };
         if kind != "global-account" && expected != hash {
-            return Err(invalid(format!(
+            return Err(incomplete(format!(
                 "execution {i}: code hash conflicts with account reference"
             )));
         }
         if kind == "global-account" && string(code, "publisherAccountId")? != expected {
-            return Err(invalid(format!(
+            return Err(incomplete(format!(
                 "execution {i}: global publisher account mismatch"
             )));
         }
@@ -136,6 +146,13 @@ fn resolve(path: &Path) -> Result<Value> {
         resolved.push(json!({"index":i,"accountId":account,"blockHash":block,"resolution":kind,"codeHash":hash,"wasmBytes":bytes.len()}));
     }
     let state = validate_state_pages(&doc)?;
+    if state["status"] == "complete-prefix-scan"
+        && !executions
+            .iter()
+            .any(|e| e["blockHash"] == state["blockHash"] && e["accountId"] == state["accountId"])
+    {
+        return Err(incomplete("State page has no matching account execution"));
+    }
     let graph = validate_graph(&doc)?;
     Ok(
         json!({"schema":"wc/near-resolution/1","operation":"near-resolve","trust":"provider","chainId":chain,"genesisHash":genesis,"resolved":resolved,"statePages":state,"receiptGraph":graph,"finality":"not-verified","limitations":["RPC signatures and state proofs are not verified","missing receipts cannot be ruled out","global-account publisher code must be resolved at each execution"]}),
@@ -153,11 +170,24 @@ fn validate_state_pages(doc: &Value) -> Result<Value> {
         return Err(incomplete("statePages is empty"));
     }
     let block = string(&pages[0], "blockHash")?;
+    let actor = string(&pages[0], "accountId")?;
+    let prefix =
+        decode64(string(&pages[0], "prefixBase64")?).ok_or_else(|| incomplete("Invalid prefix"))?;
+    if pages[0].get("afterKeyBase64").is_some() {
+        return Err(incomplete("Missing first page"));
+    }
     let mut keys = std::collections::BTreeSet::new();
     let mut complete = false;
     for (i, page) in pages.iter().enumerate() {
+        if string(page, "accountId")? != actor
+            || decode64(string(page, "prefixBase64")?).as_ref() != Some(&prefix)
+        {
+            return Err(incomplete(format!(
+                "state page {i} has a different actor or prefix"
+            )));
+        }
         if string(page, "blockHash")? != block {
-            return Err(invalid("state pages mix block hashes"));
+            return Err(incomplete(format!("state page {i} mixes block hashes")));
         }
         let rows = page
             .get("entries")
@@ -165,15 +195,31 @@ fn validate_state_pages(doc: &Value) -> Result<Value> {
             .ok_or_else(|| incomplete(format!("state page {i} missing entries")))?;
         for row in rows {
             let key = string(row, "keyBase64")?;
-            if !keys.insert(key.to_owned()) {
+            let raw = decode64(key).ok_or_else(|| incomplete("Invalid state key"))?;
+            decode64(string(row, "valueBase64")?)
+                .ok_or_else(|| incomplete("Invalid state value"))?;
+            if !raw.starts_with(&prefix) {
+                return Err(incomplete(format!(
+                    "state page {i} contains an out-of-prefix key"
+                )));
+            }
+            if !keys.insert(raw) {
                 return Err(invalid("duplicate state key across pages"));
             }
         }
         if page.get("complete").and_then(Value::as_bool) == Some(true) {
-            if i + 1 != pages.len() {
+            if i + 1 != pages.len() || page.get("nextAfterKeyBase64").is_some() {
                 return Err(invalid("pages continue after complete marker"));
             }
             complete = true;
+        }
+        if !complete
+            && (rows.is_empty()
+                || rows.last().and_then(|r| r.get("keyBase64")) != page.get("nextAfterKeyBase64"))
+        {
+            return Err(incomplete(format!(
+                "state page {i} has no matching continuation cursor"
+            )));
         }
         if i > 0 {
             let expected = pages[i - 1]
@@ -202,7 +248,9 @@ fn validate_state_pages(doc: &Value) -> Result<Value> {
             "state pagination has no explicit completion marker",
         ));
     }
-    Ok(json!({"status":"complete-prefix-scan","blockHash":block,"keys":keys.len()}))
+    Ok(
+        json!({"status":"complete-prefix-scan","accountId":actor,"blockHash":block,"keys":keys.len()}),
+    )
 }
 
 fn validate_graph(doc: &Value) -> Result<Value> {
@@ -214,8 +262,16 @@ fn validate_graph(doc: &Value) -> Result<Value> {
         .and_then(Value::as_array)
         .ok_or_else(|| incomplete("receiptGraph.receipts missing"))?;
     let mut ids = std::collections::BTreeSet::new();
+    if receipts.is_empty() {
+        return Err(incomplete("Empty receipt graph"));
+    }
     for r in receipts {
-        ids.insert(string(r, "id")?.to_owned());
+        if !ids.insert(string(r, "id")?.to_owned()) {
+            return Err(incomplete("Duplicate receipt ID"));
+        }
+        if !r["children"].is_array() {
+            return Err(incomplete("Missing receipt children"));
+        }
     }
     for r in receipts {
         let id = string(r, "id")?;

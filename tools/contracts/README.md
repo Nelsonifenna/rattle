@@ -154,3 +154,20 @@ The token and receiver share one fixture account. Only the pinned SDK resolver i
 Run `acceptance/avm-upgrade.sh upgrade-evidence` with the same SDK. The stand builds both versions of contract A. A publish and a default change leave the running account on v1. The explicit upgrade writes the migration marker, retains the owner key and keeps one forward without a successful callback. The v2 probe checks the new code. Replay checks both roots and cumulative fees
 
 The application counters record an unanswered request. The stand queue is empty. This test cannot establish callback delivery after upgrade
+
+## Bind code to a read
+
+Build both binaries first. Use an HTTPS origin without a path, query or credentials. The NEAR reader selects one block, resolves code on the receiver, checks any global reference and scans one prefix. Supply a base64 key prefix with `--prefix-base64` to limit the read
+
+```sh
+rattle-contract capture --target near-wasm-v1 --network "$CHAIN_ID" \
+  --account "$ACCOUNT" --block final --endpoint "$RPC_ORIGIN" --out snapshot > capture.json
+rattle-contract bind --project review --snapshot snapshot \
+  --index-sha256 "$(jq -r .indexSha256 capture.json)"
+```
+
+For AVM use `--target acki-avm-v2 --network "$NETWORK" --genesis "$DISCRIMINATOR" --account "$DAPP:$ACCOUNT_ID"` and omit `--block`. This reader returns a latest-only account. A code hash leaves the ACAB, descriptor and history open
+
+`bind` runs offline against a locked project. It checks every request, response and saved byte again. Use `--wasm` to select an independent module for a starter. A provider observation cannot authenticate inclusion or finality. Keep captures private and retain the index digest separately
+
+Run `python3 acceptance/bind.py near-fixtures` after the sandbox stops. It checks the code selected at each revision call and rejects changed pages, code and verdicts after reindexing

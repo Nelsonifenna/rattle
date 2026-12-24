@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 fn fail(detail: impl Into<String>) -> Problem {
     Problem(5, "CAPTURE_INCOMPLETE", detail.into())
 }
-fn forbidden(v: &Value) -> bool {
+pub(super) fn forbidden(v: &Value) -> bool {
     match v {
         Value::Object(m) => m.iter().any(|(k, x)| {
             let k = k.to_ascii_lowercase();

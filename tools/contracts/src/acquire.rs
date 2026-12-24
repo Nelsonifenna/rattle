@@ -1,0 +1,635 @@
+//! Capture and binding share the same allowlisted request builder. Binding is offline.
+use crate::{
+    Problem, Result, Target, adapters, digest, evidence, incomplete, input, invalid, project::*,
+    wire,
+};
+use base64::{Engine, engine::general_purpose::STANDARD};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::BTreeSet,
+    path::PathBuf,
+    process::{Command, Stdio},
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+#[derive(clap::Args)]
+pub struct Capture {
+    #[arg(long)]
+    target: Target,
+    #[arg(long)]
+    network: String,
+    #[arg(long)]
+    account: String,
+    #[arg(long)]
+    endpoint: String,
+    #[arg(long)]
+    block: Option<String>,
+    /// Network discriminator for the AVM reader
+    #[arg(long)]
+    genesis: Option<String>,
+    #[arg(long, default_value = "")]
+    prefix_base64: String,
+    #[arg(long)]
+    out: PathBuf,
+}
+#[derive(clap::Args)]
+pub struct Bind {
+    #[arg(long, default_value = ".")]
+    project: PathBuf,
+    #[arg(long)]
+    snapshot: PathBuf,
+    #[arg(long)]
+    index_sha256: String,
+    #[arg(long)]
+    wasm: Option<PathBuf>,
+}
+fn text<'a>(v: &'a Value, k: &str) -> Result<&'a str> {
+    v.get(k)
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| incomplete(format!("Missing {k}")))
+}
+fn decode(s: &str) -> Result<Vec<u8>> {
+    STANDARD.decode(s).map_err(|_| incomplete("Invalid base64"))
+}
+fn height_hash(s: &str) -> Result<()> {
+    if s.len() > 44
+        || bs58::decode(s)
+            .into_vec()
+            .ok()
+            .is_none_or(|b| b.len() != 32)
+    {
+        return Err(incomplete("Invalid block hash"));
+    }
+    Ok(())
+}
+fn shard(config: &Value, account: &str) -> Result<u64> {
+    let layout = &config["shard_layout"];
+    let v = layout
+        .get("V2")
+        .or_else(|| layout.get("V3"))
+        .ok_or_else(|| incomplete("Unsupported shard layout"))?;
+    let ids = v["shard_ids"]
+        .as_array()
+        .ok_or_else(|| incomplete("Missing shard IDs"))?;
+    let bounds = v["boundary_accounts"]
+        .as_array()
+        .ok_or_else(|| incomplete("Missing boundaries"))?
+        .iter()
+        .map(Value::as_str)
+        .collect::<Option<Vec<_>>>()
+        .ok_or_else(|| incomplete("Invalid boundary"))?;
+    if ids.len() != bounds.len() + 1
+        || bounds.windows(2).any(|p| p[0] >= p[1])
+        || ids
+            .iter()
+            .filter_map(Value::as_u64)
+            .collect::<BTreeSet<_>>()
+            .len()
+            != ids.len()
+    {
+        return Err(incomplete("Ambiguous shard layout"));
+    }
+    ids[bounds.partition_point(|b| *b <= account)]
+        .as_u64()
+        .ok_or_else(|| incomplete("Invalid shard"))
+}
+fn endpoint(s: &str) -> Result<()> {
+    let rest = s
+        .strip_prefix("https://")
+        .or_else(|| {
+            s.strip_prefix("http://")
+                .filter(|p| matches!(p.split([':', '/']).next(), Some("localhost" | "127.0.0.1")))
+        })
+        .ok_or_else(|| invalid("Use a public HTTPS read endpoint or local test server"))?;
+    let authority = rest.strip_suffix('/').unwrap_or(rest);
+    let (host, port) = authority
+        .split_once(':')
+        .map_or((authority, None), |(host, port)| (host, Some(port)));
+    if host.is_empty()
+        || host.split('.').any(|label| {
+            label.is_empty()
+                || label.starts_with('-')
+                || label.ends_with('-')
+                || !label
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || c == b'-')
+        })
+        || port.is_some_and(|p| {
+            p.parse::<u16>()
+                .ok()
+                .is_none_or(|n| n == 0 || n.to_string() != p)
+        })
+        || rest.is_empty()
+        || rest.starts_with('/')
+        || rest.contains(['@', '?', '#', '\\', '%'])
+        || !rest.bytes().all(|c| c.is_ascii_graphic())
+        || rest.len() > 512
+    {
+        return Err(invalid("Expected a credential-free endpoint"));
+    }
+    Ok(())
+}
+fn fetch(url: &str, request: &Value) -> Result<Vec<u8>> {
+    let mut cmd = Command::new("/usr/bin/curl");
+    cmd.env_clear()
+        .args([
+            "-q",
+            "--globoff",
+            "--proto",
+            "=https,http",
+            "--silent",
+            "--show-error",
+            "--fail",
+            "--max-filesize",
+            "16777216",
+            "--max-time",
+            "12",
+        ])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null());
+    if !request.is_null() {
+        cmd.args([
+            "--header",
+            "content-type: application/json",
+            "--data-binary",
+        ])
+        .arg(request.to_string());
+    }
+    let result = cmd.arg("--url").arg(url).output().map_err(io)?;
+    if !result.status.success() {
+        return Err(Problem(
+            5,
+            "READ_UNAVAILABLE",
+            format!("Provider request failed ({})", result.status),
+        ));
+    }
+    Ok(result.stdout)
+}
+struct Reader<'a> {
+    files: Files,
+    saved: Option<&'a Files>,
+    calls: usize,
+    total: usize,
+    endpoint: String,
+}
+impl Reader<'_> {
+    fn exchange(&mut self, url: &str, request: Value) -> Result<Value> {
+        if self.calls >= 64 {
+            return Err(incomplete("Provider call limit"));
+        }
+        let seq = self.calls;
+        self.calls += 1;
+        let req = format!("rpc/{seq:03}.request.json");
+        let res = format!("rpc/{seq:03}.response.json");
+        let envelope = json!({"url":url,"body":request});
+        let bytes = json_bytes(&envelope);
+        let raw = if let Some(files) = self.saved {
+            if files.get(&req) != Some(&bytes) {
+                return Err(incomplete(format!("Request {seq} differs")));
+            }
+            files
+                .get(&res)
+                .ok_or_else(|| incomplete(format!("Missing response {seq}")))?
+                .clone()
+        } else {
+            fetch(url, &request)?
+        };
+        self.total += raw.len() + bytes.len();
+        if self.total > 40 * 1024 * 1024 {
+            return Err(incomplete("Capture storage limit"));
+        }
+        let doc = wire::provider(&raw)?;
+        if crate::capture::forbidden(&doc) {
+            return Err(incomplete("Sensitive provider field"));
+        }
+        self.files.insert(req, bytes);
+        self.files.insert(res, raw);
+        Ok(doc)
+    }
+    fn rpc(&mut self, method: &str, params: Value) -> Result<Value> {
+        let id = self.calls;
+        let response = self.exchange(
+            &self.endpoint.clone(),
+            json!({"jsonrpc":"2.0","id":id,"method":method,"params":params}),
+        )?;
+        if response["id"] != id || response["jsonrpc"] != "2.0" {
+            return Err(incomplete("RPC response identity mismatch"));
+        }
+        let cause = &response["error"]["cause"];
+        if method == "query"
+            && params["request_type"] == "view_code"
+            && response.get("result").is_none()
+            && cause["name"] == "NO_CONTRACT_CODE"
+            && cause["info"]["contract_account_id"] == params["account_id"]
+            && cause["info"]["block_hash"] == params["block_id"]
+        {
+            return Ok(json!({"block_hash":params["block_id"],"no_code":true}));
+        }
+        if response.get("error").is_some()
+            || response["result"].is_null()
+            || response["result"].get("no_code").is_some()
+        {
+            return Err(incomplete(format!("RPC {method} returned no result")));
+        }
+        Ok(response["result"].clone())
+    }
+    fn query(&mut self, block: &str, mut params: Value) -> Result<Value> {
+        params["block_id"] = json!(block);
+        let v = self.rpc("query", params)?;
+        if text(&v, "block_hash")? != block {
+            return Err(incomplete("Cross-block query response"));
+        }
+        Ok(v)
+    }
+    fn acki(&mut self, meta: &Value) -> Result<Value> {
+        let (dapp, account) = text(meta, "account")?
+            .split_once(':')
+            .ok_or_else(|| invalid("Expected DAPP:ACCOUNT"))?;
+        if [dapp, account].iter().any(|s| {
+            s.len() != 64
+                || !s
+                    .bytes()
+                    .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+        }) {
+            return Err(invalid("Expected two lowercase 32-byte IDs"));
+        }
+        let genesis = text(meta, "genesis")?;
+        if genesis.len() > 128
+            || !genesis
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"._-:".contains(&b))
+        {
+            return Err(invalid("Expected an AVM network discriminator"));
+        }
+        let url = format!(
+            "{}/v2/account?account_id={account}&dapp_id={dapp}",
+            self.endpoint.trim_end_matches('/')
+        );
+        let result = self.exchange(&url, Value::Null)?;
+        let payload = decode(text(&result, "boc")?)?;
+        let mut readback = adapters::acki::readback(&payload, account)?;
+        if readback["route"] == "acki-tvm" {
+            readback["gap"] = json!("TVM execution unavailable")
+        }
+        Ok(
+            json!({"anchor":"latest-only","genesis":genesis,"genesisTrust":"configured","block":null,"account":readback,
+            "codeHash":readback["codeHash"],"algorithm":"BLAKE3","route":readback["route"],"shard":null,"state":"account-readback"}),
+        )
+    }
+    fn near(&mut self, meta: &Value) -> Result<Value> {
+        let account = text(meta, "account")?;
+        if !(2..=64).contains(&account.len())
+            || account.split(['.', '-', '_']).any(str::is_empty)
+            || !account
+                .bytes()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || b"._-".contains(&c))
+        {
+            return Err(invalid("Invalid NEAR account ID"));
+        }
+        let block = text(meta, "block")?;
+        let selector = if block == "final" {
+            json!({"finality":"final"})
+        } else {
+            height_hash(block)?;
+            json!({"block_id":block})
+        };
+        let prefix = meta["prefix"]
+            .as_str()
+            .ok_or_else(|| invalid("Missing prefix"))?;
+        let key_space = decode(prefix)?;
+        let config = self.rpc("EXPERIMENTAL_genesis_config", json!([]))?;
+        if text(&config, "chain_id")? != text(meta, "network")? {
+            return Err(incomplete("Chain ID differs"));
+        }
+        let height = config["genesis_height"]
+            .as_u64()
+            .ok_or_else(|| incomplete("Genesis height missing"))?;
+        let genesis = self.rpc("block", json!({"block_id":height}))?;
+        let genesis_id = text(&genesis["header"], "hash")?;
+        height_hash(genesis_id)?;
+        if genesis["header"]["height"] != height
+            || meta["genesis"].as_str().is_some_and(|s| s != genesis_id)
+        {
+            return Err(incomplete("Genesis reference differs"));
+        }
+        let target = self.rpc("block", selector)?;
+        let b = text(&target["header"], "hash")?;
+        height_hash(b)?;
+        if block != "final" && b != block {
+            return Err(incomplete("Block hash differs"));
+        }
+        let protocol = self.rpc("EXPERIMENTAL_protocol_config", json!({"block_id":b}))?;
+        if protocol.get("block_hash").is_some_and(|x| x != b) {
+            return Err(incomplete("Protocol config refers to another block"));
+        }
+        let version = protocol["protocol_version"]
+            .as_u64()
+            .ok_or_else(|| incomplete("Missing protocol version"))?;
+        let reference = self.query(
+            b,
+            json!({"request_type":"view_account","account_id":account}),
+        )?;
+        let shard_id = shard(&protocol, account)?;
+        if reference.get("shard_id").is_some_and(|s| s != shard_id)
+            || reference["block_height"] != target["header"]["height"]
+            || protocol["chain_id"] != config["chain_id"]
+            || protocol["genesis_height"] != height
+        {
+            return Err(incomplete("Shard, height or network differs"));
+        }
+        let global_hash = reference["global_contract_hash"].as_str();
+        let global_account = reference["global_contract_account_id"].as_str();
+        if global_hash.is_some() && global_account.is_some() {
+            return Err(incomplete("Conflicting global code references"));
+        }
+        let local = reference["code_hash"].as_str();
+        let zero = "11111111111111111111111111111111";
+        if (global_hash.is_some() || global_account.is_some()) && local != Some(zero) {
+            return Err(incomplete("Conflicting local and global references"));
+        }
+        let mut code = Value::Null;
+        let kind;
+        if global_hash.is_some() || global_account.is_some() || local.is_some_and(|h| h != zero) {
+            let view = self.query(b, json!({"request_type":"view_code","account_id":account}))?;
+            let bytes = decode(text(&view, "code_base64")?)?;
+            let hash = bs58::encode(Sha256::digest(&bytes)).into_string();
+            if text(&view, "hash")? != hash {
+                return Err(incomplete("Executing code hash differs"));
+            }
+            let extra = if let Some(h) = global_hash {
+                kind = "global-hash";
+                if h != hash {
+                    return Err(incomplete("Global hash differs"));
+                }
+                Some(json!({"request_type":"view_global_contract_code","code_hash":h}))
+            } else if let Some(publisher) = global_account {
+                kind = "global-account";
+                Some(
+                    json!({"request_type":"view_global_contract_code_by_account_id","account_id":publisher}),
+                )
+            } else {
+                kind = "local";
+                if local != Some(&hash) {
+                    return Err(incomplete("Local hash differs"));
+                }
+                None
+            };
+            if let Some(request) = extra {
+                let global = self.query(b, request)?;
+                if text(&global, "hash")? != hash || decode(text(&global, "code_base64")?)? != bytes
+                {
+                    return Err(incomplete("Executing and global bytes disagree"));
+                }
+            }
+            self.files.insert("code.wasm".into(), bytes);
+            code = json!(hash);
+        } else {
+            let view = self.query(b, json!({"request_type":"view_code","account_id":account}))?;
+            if local != Some(zero) || view["no_code"] != true {
+                return Err(incomplete(
+                    "No code requires a pinned NO_CONTRACT_CODE response",
+                ));
+            }
+            kind = "none";
+        }
+        let mut cursor: Option<String> = None;
+        let mut keys = BTreeSet::new();
+        let mut pages = 0;
+        loop {
+            let mut query = json!({"request_type":"view_state","account_id":account,"prefix_base64":prefix,"limit":512});
+            if let Some(key) = &cursor {
+                query["after_key_base64"] = json!(key)
+            }
+            let page = self.query(b, query)?;
+            pages += 1;
+            let rows = page["values"]
+                .as_array()
+                .ok_or_else(|| incomplete("Missing state page"))?;
+            if rows.len() > 512 {
+                return Err(incomplete("State page exceeds limit"));
+            }
+            let mut tail = None;
+            for row in rows {
+                let k = row["key"]
+                    .as_str()
+                    .ok_or_else(|| incomplete("Missing state key"))?;
+                let key = decode(k)?;
+                if !key.starts_with(&key_space) || !keys.insert(key) {
+                    return Err(incomplete("Out-of-prefix or duplicate key"));
+                }
+                decode(
+                    row["value"]
+                        .as_str()
+                        .ok_or_else(|| incomplete("Missing state value"))?,
+                )?;
+                tail = Some(k);
+            }
+            if page["last_key"].is_null() {
+                break;
+            }
+            let last = text(&page, "last_key")?;
+            if tail != Some(last) || cursor.as_deref() == Some(last) {
+                return Err(incomplete("Non-progressing state cursor"));
+            }
+            cursor = Some(last.to_owned());
+        }
+        Ok(
+            json!({"anchor":"block-pinned","genesis":genesis_id,"block":b,"shard":shard_id,
+            "protocol":version,"reference":kind,"codeHash":code,"algorithm":"base58-sha256",
+            "state":{"prefix":prefix,"pages":pages,"keys":keys.len(),"completeForPrefix":true},"exactHistoricalRuntime":false}),
+        )
+    }
+}
+
+fn collect(meta: &Value, saved: Option<&Files>) -> Result<(Value, Files)> {
+    if meta["schema"] != "wc/snapshot-request/1"
+        || text(meta, "observedAt")?.parse::<u64>().is_err()
+    {
+        return Err(incomplete("Invalid capture metadata"));
+    }
+    let base = text(meta, "endpoint")?;
+    endpoint(base)?;
+    let network = text(meta, "network")?;
+    if network.len() > 128
+        || !network
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+    {
+        return Err(invalid("Expected a network name"));
+    }
+    let mut r = Reader {
+        files: Files::new(),
+        saved,
+        calls: 0,
+        total: 0,
+        endpoint: base.to_owned(),
+    };
+    let mut result = match text(meta, "target")? {
+        "near-wasm-v1" => r.near(meta)?,
+        "acki-avm-v2" => {
+            if meta["block"] != "latest" || meta["prefix"] != "" {
+                return Err(invalid("AVM account reads are latest-only"));
+            }
+            r.acki(meta)?
+        }
+        _ => return Err(invalid("Unknown target")),
+    };
+    result["schema"] = json!("wc/snapshot/1");
+    for key in ["target", "network", "endpoint", "observedAt"] {
+        result[key] = meta[key].clone()
+    }
+    result["receiver"] = meta["account"].clone();
+    result["trust"] = json!({"source":"provider","inclusion":"unchecked","finality":"unchecked","queries":r.calls,
+        "facts":{"account":"provider","state":"provider","codeHash":"provider","block":"provider","protocol":"provider"},
+        "trustRoot":base});
+    result["adapter"] = json!(if meta["target"] == "near-wasm-v1" {
+        "near-jsonrpc/2.0"
+    } else {
+        "block-manager/v2"
+    });
+    result["historicalEligible"] = json!(false);
+    r.files.insert("request.json".into(), json_bytes(meta));
+    r.files.insert("snapshot.json".into(), json_bytes(&result));
+    Ok((result, r.files))
+}
+pub fn capture(a: Capture) -> Result<Value> {
+    let clock = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|_| incomplete("Clock unavailable"))?;
+    let block = a.block.unwrap_or_else(|| {
+        if a.target == Target::Near {
+            "final".into()
+        } else {
+            "latest".into()
+        }
+    });
+    let meta = json!({"schema":"wc/snapshot-request/1","endpoint":a.endpoint,"network":a.network,
+        "account":a.account,"target":id(a.target),"block":block,"genesis":a.genesis,
+        "prefix":a.prefix_base64,"observedAt":clock.as_secs().to_string()});
+    let (result, files) = collect(&meta, None)?;
+    let index = evidence::write_bundle(&a.out, &files)?;
+    Ok(json!({"operation":"capture","snapshot":result,"indexSha256":index}))
+}
+
+pub fn bind(args: Bind) -> Result<Value> {
+    let raw = evidence::verify_bundle(&args.snapshot, &args.index_sha256)?;
+    let meta = wire::parse(
+        raw.get("request.json")
+            .ok_or_else(|| incomplete("Capture request missing"))?,
+    )?;
+    let (result, files) = collect(&meta, Some(&raw))?;
+    if files != raw {
+        return Err(incomplete("Saved files differ from reconstructed capture"));
+    }
+    let project = load(&args.project)?;
+    verify(&args.project)?;
+    if project["target"] != meta["target"] {
+        return Err(invalid("Project and provider targets differ"));
+    }
+    let path = args
+        .wasm
+        .unwrap_or_else(|| args.project.join("artifacts/contract.wasm"));
+    let bytes = input::read(&path, input::BYTE_LIMIT)?;
+    let sha = digest(&bytes);
+    if project["wasmSha256"].as_str().is_some_and(|s| s != sha) {
+        return Err(invalid("Wasm differs from attached artifact"));
+    }
+    crate::wasm::inventory(&bytes)?;
+    let binding = match target(&project)? {
+        Target::Near if raw.get("code.wasm") == Some(&bytes) => "exact-bytes",
+        Target::Acki if result["codeHash"] == blake3::hash(&bytes).to_hex().as_str() => {
+            "hash-match"
+        }
+        _ if result["codeHash"].is_null() => "unknown",
+        _ => "mismatch",
+    };
+    let exit = if matches!(binding, "mismatch" | "unknown") {
+        5
+    } else {
+        0
+    };
+    Ok(
+        json!({"operation":"bind","exit":exit,"snapshot":result,"indexSha256":args.index_sha256,
+        "artifactSha256":sha,"codeBinding":binding,"interfaceBinding":"unknown","sourceBinding":"missing",
+        "runtimeAdmission":"not-run","deployedEligible":false,"historicalEligible":false}),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn restrict_transport_and_avoid_secret_inputs() {
+        for value in [
+            "http://node.invalid",
+            "http://localhost:80@other.invalid",
+            "https://name:word@node.invalid",
+            "https://node.invalid/key",
+            "https://node.invalid?t=1",
+            "https://node.invalid#x",
+            "file:///tmp/x",
+        ] {
+            assert!(endpoint(value).is_err(), "{value}")
+        }
+        assert!(endpoint("http://127.0.0.1:3030").is_ok());
+        assert!(endpoint("https://rpc.example.org").is_ok());
+        let provider =
+            wire::provider(br#"{"ratio":0.8,"nanoseconds":1700000000000000000}"#).unwrap();
+        assert_eq!(provider["nanoseconds"], "1700000000000000000");
+        assert!(wire::provider(br#"{"hash":1,"hash":2}"#).is_err());
+    }
+    #[test]
+    fn reject_ambiguous_shard_layout() {
+        let mut p =
+            json!({"shard_layout":{"V2":{"boundary_accounts":["bb","dd"],"shard_ids":[7,3,9]}}});
+        assert_eq!(shard(&p, "aa").unwrap(), 7);
+        assert_eq!(shard(&p, "bb").unwrap(), 3);
+        assert_eq!(shard(&p, "cc").unwrap(), 3);
+        assert_eq!(shard(&p, "dd").unwrap(), 9);
+        p["shard_layout"]["V2"]["shard_ids"] = json!([7, 3, 7]);
+        assert!(shard(&p, "aa").is_err())
+    }
+    #[test]
+    fn avm_readback_is_latest_only_and_uses_both_ids() {
+        let vectors: Value = serde_json::from_str(include_str!(
+            "../tests/fixtures/avm/account-readback-vectors.json"
+        ))
+        .unwrap();
+        let dapp = "ab".repeat(32);
+        let id = vectors["account_id"].as_str().unwrap();
+        let mut request = json!({"schema":"wc/snapshot-request/1","endpoint":"https://provider.invalid","network":"fixture","target":"acki-avm-v2",
+            "observedAt":"1","account":format!("{dapp}:{id}"),"genesis":"fixture-genesis","block":"latest","prefix":""});
+        let url = format!("https://provider.invalid/v2/account?account_id={id}&dapp_id={dapp}");
+        let bytes = hex::decode(vectors["vectors"][0]["payload"].as_str().unwrap()).unwrap();
+        let mut saved = Files::from([
+            (
+                "rpc/000.request.json".into(),
+                json_bytes(&json!({"url":url,"body":null})),
+            ),
+            (
+                "rpc/000.response.json".into(),
+                json_bytes(&json!({"boc":STANDARD.encode(bytes)})),
+            ),
+        ]);
+        let (snapshot, files) = collect(&request, Some(&saved)).unwrap();
+        assert_eq!(snapshot["codeHash"], vectors["vectors"][0]["code_hash"]);
+        assert_eq!(snapshot["anchor"], "latest-only");
+        assert_eq!(snapshot["historicalEligible"], false);
+        assert_eq!(collect(&request, Some(&files)).unwrap().1, files);
+        request["account"] = json!(format!("{id}:{id}"));
+        assert!(collect(&request, Some(&saved)).is_err());
+        request["account"] = json!(format!("{dapp}:{id}"));
+        saved.insert(
+            "rpc/000.response.json".into(),
+            json_bytes(&json!({"private_key":"forbidden"})),
+        );
+        assert_eq!(
+            collect(&request, Some(&saved)).unwrap_err().2,
+            "Sensitive provider field"
+        );
+        request["block"] = json!("final");
+        assert_eq!(collect(&request, Some(&saved)).unwrap_err().0, 2);
+    }
+}

@@ -14,6 +14,9 @@ pub struct YieldProbe {
 }
 #[near]
 impl YieldProbe {
+    pub fn revision() -> u8 {
+        1
+    }
     #[init]
     pub fn new() -> Self {
         Self {

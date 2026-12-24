@@ -218,3 +218,164 @@ async fn yield_resume() -> Result<()> {
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn global_accounts() -> Result<()> {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    use sha2::{Digest, Sha256};
+    use std::process::Command;
+    let wasm = module("global")?;
+    let worker = near_workspaces::sandbox().await?;
+    let endpoint = worker.rpc_addr().trim_end_matches('/').to_owned();
+    assert!(endpoint.starts_with("http://127.0.0.1:") || endpoint.starts_with("http://localhost:"));
+    let raw = Command::new("/usr/bin/curl")
+        .env_clear()
+        .args([
+            "-q",
+            "--fail",
+            "--silent",
+            "--max-time",
+            "5",
+            &format!("{endpoint}/status"),
+        ])
+        .output()?;
+    assert!(raw.status.success(), "status RPC {endpoint} {}", raw.status);
+    let network: Value = serde_json::from_slice(&raw.stdout)?;
+    let chain = network["chain_id"].as_str().unwrap();
+    let driver = env::var("WC_DRIVER")?;
+    let capture = |name: &str,
+                   account: &str,
+                   kind: &str,
+                   bytes: Option<&[u8]>,
+                   block: &str|
+     -> Result<Value> {
+        let dir = PathBuf::from(env::var("WC_NEAR_OUT")?).join(name);
+        let run = Command::new(&driver)
+            .args([
+                "capture",
+                "--target",
+                "near-wasm-v1",
+                "--endpoint",
+                &endpoint,
+                "--network",
+                chain,
+                "--account",
+                account,
+                "--block",
+                block,
+                "--out",
+            ])
+            .arg(&dir)
+            .output()?;
+        assert!(
+            !run.stdout.is_empty(),
+            "{}",
+            String::from_utf8_lossy(&run.stderr)
+        );
+        let result: Value = serde_json::from_slice(&run.stdout)?;
+        assert!(run.status.success(), "{name} {result}");
+        assert_eq!(result["snapshot"]["reference"], kind);
+        assert_eq!(result["snapshot"]["shard"], 0);
+        assert_eq!(result["snapshot"]["protocol"], 86);
+        if kind.starts_with("global") {
+            assert_eq!(result["snapshot"]["state"]["pages"], 2);
+            assert_eq!(result["snapshot"]["state"]["keys"], 517);
+            assert_eq!(result["snapshot"]["block"], block);
+        }
+        if let Some(data) = bytes {
+            assert!(fs::read(dir.join("code.wasm"))? == data)
+        } else {
+            assert!(!dir.join("code.wasm").exists())
+        }
+        save(&format!("{name}-result"), result.clone())?;
+        Ok(result)
+    };
+    let publisher = worker.dev_deploy(&wasm).await?;
+    let by_hash = worker.dev_deploy(&wasm).await?;
+    let by_id = worker.dev_deploy(&wasm).await?;
+    let empty = worker.dev_create_account().await?;
+    worker.fast_forward(5).await?;
+    capture(
+        "publisher",
+        publisher.id().as_str(),
+        "local",
+        Some(&wasm),
+        "final",
+    )?;
+    capture("empty", empty.id().as_str(), "none", None, "final")?;
+    let code = module("yield")?;
+    for by_account in [false, true] {
+        let r = publisher
+            .call("publish")
+            .args_json(json!({"module":STANDARD.encode(&code),"by_id":by_account}))
+            .max_gas()
+            .transact()
+            .await?;
+        record(&format!("publish-{by_account}"), &r)?;
+        r.into_result()?;
+        worker.fast_forward(5).await?;
+        let digest = (!by_account).then(|| Sha256::digest(&code).to_vec());
+        let target = if by_account { &by_id } else { &by_hash };
+        let label = if by_account {
+            "global-account"
+        } else {
+            "global-hash"
+        };
+        let r = target
+            .call("select")
+            .args_json(json!({"publisher":publisher.id(),"digest":digest,"label":label}))
+            .max_gas()
+            .transact()
+            .await?;
+        record(&format!("select-{label}"), &r)?;
+        r.into_result()?;
+        worker.fast_forward(5).await?;
+        assert_eq!(
+            target.view_state().await?[b"owner".as_slice()],
+            label.as_bytes()
+        );
+        let block = probe(target, label, 1).await?;
+        capture(label, target.id().as_str(), label, Some(&code), &block)?;
+    }
+    let next = module("near-codecs")?;
+    let r = publisher
+        .call("publish")
+        .args_json(json!({"module":STANDARD.encode(&next),"by_id":true}))
+        .max_gas()
+        .transact()
+        .await?;
+    record("republish", &r)?;
+    r.into_result()?;
+    worker.fast_forward(5).await?;
+    capture(
+        "switched",
+        by_id.id().as_str(),
+        "global-account",
+        Some(&next),
+        &probe(&by_id, "switched", 2).await?,
+    )?;
+    capture(
+        "immutable",
+        by_hash.id().as_str(),
+        "global-hash",
+        Some(&code),
+        &probe(&by_hash, "immutable", 1).await?,
+    )?;
+    assert_eq!(publisher.view_code().await?, wasm);
+    assert_eq!(
+        by_id.view_state().await?[b"owner".as_slice()],
+        b"global-account"
+    );
+    Ok(())
+}
+
+async fn probe(target: &Contract, name: &str, expected: u8) -> Result<String> {
+    let outcome = target.call("revision").max_gas().transact().await?;
+    record(&format!("revision-{name}"), &outcome)?;
+    let first = &outcome.receipt_outcomes()[0];
+    assert_eq!(&first.executor_id, target.id());
+    assert!(first.is_success());
+    let block = first.block_hash.to_string();
+    assert_eq!(outcome.json::<u8>()?, expected);
+    Ok(block)
+}

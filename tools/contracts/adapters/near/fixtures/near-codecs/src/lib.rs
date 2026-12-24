@@ -23,6 +23,9 @@ pub struct CodecFixture {
 
 #[near]
 impl CodecFixture {
+    pub fn revision() -> u8 {
+        2
+    }
     #[init]
     pub fn new() -> Self {
         Self {

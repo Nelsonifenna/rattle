@@ -1198,6 +1198,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "wc-near-global"
+version = "0.1.0"
+dependencies = [
+ "near-sdk",
+]
+
+[[package]]
 name = "wc-near-yield"
 version = "0.1.0"
 dependencies = [

@@ -60,39 +60,52 @@ def replay(commands, initial):
     return state
 
 
-def main():
+MODEL = HERE.parent / "model/bazel-bin/program"
+
+
+def main(argv=None, model=MODEL):
     parser = argparse.ArgumentParser()
     parser.add_argument("--max-schedules", type=int, default=16, choices=range(17))
     parser.add_argument("--rattle", action="store_true", help="Run the locally built model for each ordering")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     fixture = json.loads(FIXTURE.read_text())
     commands = fixture["commands"]
     by_id = {c["id"]: c for c in commands}
     require(len(by_id) == len(commands), "duplicate command IDs")
     deps = [(by_id[a]["id"], by_id[b]["id"]) for a, b in fixture["dependencies"]]
     valid = []
+    failure = None
+    explored = 0
     for order in itertools.permutations(commands):
         positions = {c["id"]: i for i, c in enumerate(order)}
         if all(positions[a] < positions[b] for a, b in deps):
             valid.append(order)
-            if len(valid) > args.max_schedules:
+            if failure or len(valid) > args.max_schedules:
                 continue
             terminal = replay(order, fixture["initial"])
             if args.rattle:
                 codes = [str(commands.index(cmd) + 1) for cmd in order]
-                result = subprocess.run([HERE.parent / "model/bazel-bin/program", *codes], capture_output=True, check=True, timeout=5)
-                lines = result.stdout.decode("ascii").splitlines()
-                require(len(lines) == len(order), "missing model steps")
+                try:
+                    result = subprocess.run([model, *codes], capture_output=True, check=True, timeout=5)
+                    lines = result.stdout.decode("ascii").splitlines()
+                    if len(lines) != len(order) or any(len(row.split()) != 7 for row in lines):
+                        raise ValueError("incomplete step record")
+                    parsed = [list(map(int, row.split())) for row in lines]
+                except (OSError, ValueError, subprocess.SubprocessError) as error:
+                    failure = dict(code="WORKER_FAILED", reason=type(error).__name__,
+                                   status=getattr(error, "returncode", None), index=explored)
+                    continue
                 state = {**fixture["initial"], "pending": {}, "done": {}, "seen": set()}
-                for code, cmd, line in zip(codes, order, lines):
+                for code, cmd, line in zip(codes, order, parsed, strict=True):
                     effects = apply(state, cmd)
                     a = 1 if "A" in state["pending"] else 3 if "A" in state["seen"] else 0
                     b = 1 if "B" in state["pending"] else 2 if "B" in state["seen"] else 0
                     status = {"4": 2, "6": 3}.get(code, 0)
                     expected = [int(code), status, state["free"], sum(state["done"].values()), a, b, int(code) if effects else 0]
-                    require(list(map(int, line.split())) == expected, f"Rattle diverged at {codes} step {code}: {line}")
+                    require(line == expected, f"Rattle diverged at {codes} step {code}: {line}")
             expected = fixture["expected_terminal"]
             require(terminal["free"] == expected["free"] and terminal["pending"] == expected["pending"] and terminal["done"] == expected["done"], f"wrong terminal ledger for {[c['id'] for c in order]}")
+            explored += 1
     require(len(valid) == 15, f"expected 15 causally valid interleavings, got {len(valid)}")
 
     mutation = dict(by_id[fixture["wrong_peer_mutation"]["command"]])
@@ -104,10 +117,10 @@ def main():
     else:
         raise AssertionError("wrong peer mutation was accepted")
 
-    explored = min(args.max_schedules, len(valid))
     orders = [[c["id"] for c in order] for order in valid]
     print(json.dumps({"origin": "synthetic", "seed": "0", "rattle": args.rattle,
                       "explored": orders[:explored], "omitted": orders[explored:],
+                      "requestedLimit": args.max_schedules, "failure": failure,
                       "required": len(valid), "wrongPeer": "rejected"}, indent=2))
     return 0 if explored == len(valid) else 5
 
