@@ -1,0 +1,80 @@
+---
+name: rattle-wasm
+description: Build and run a standalone Rattle program as WebAssembly with rattle-wasm. Use for Node.js, browsers, threads, WASI Preview 1, FFI callbacks, shared libraries for Go, Rust, Swift or C++, memory checks and AnTT certificates
+license: Apache-2.0
+---
+
+# Run Rattle as WebAssembly
+
+## Find the guest and the host
+
+Read the [shared instructions](../../docs/llms.txt) and inspect `main.rt`, `ffi.json`, `ffi.mjs`, `wasi.json` and any existing `.rattle-wasm/build.json`
+
+Reuse the agreed release, target runtime, permitted host calls and expected output
+
+Ask only for missing decisions that affect the build, such as whether the host calls an export or the guest calls the host
+
+Work in a trusted, standalone guest directory. Keep the native Bazel project and its proofs intact
+
+Read the [Rattle](../rattle/SKILL.md) and [AnTT](../antt/SKILL.md) skills before editing language code or proofs
+
+## Use a prebuilt tool
+
+Follow [Install the release](../../docs/index.md#install-the-release) on Linux x86-64 with AVX2, Node.js 24 and WABT including `wasm-objdump`
+
+Use the prebuilt `rattle-wasm` from the same release as the compiler and examples
+
+Put `"${RATTLE_PREFIX:-$HOME/.local}/share/rattle/$tag/bin"` first on PATH for a pinned project
+
+Older releases may lack `rattle-wasm-linux-x86_64.tar.gz`. Check the asset before installing and stop with the tag and missing name before creating files
+
+Identify a user-supplied candidate separately from a published release
+
+Only [build the adapter from source](../../tools/wasm/README.md#reproduce-the-comparison) on explicit request
+
+Keep the bundled compiler, generator, libraries, checker and host together and leave `RATTLE_WASM_STAGE` unset for installed runs
+
+## Choose one profile
+
+Run commands beside `main.rt`. A build replaces the previous output and certificate in `.rattle-wasm/`, so save any evidence needed for comparison first
+
+| Target | Build | Observe |
+|---|---|---|
+| Node.js | `rattle-wasm build` | `rattle-wasm run` |
+| [Browser](../../tools/wasm/README.md#run-the-same-program-in-a-browser) | `rattle-wasm build` | Serve `.rattle-wasm/` on localhost or HTTPS and open `index.html` |
+| Shared memory | `rattle-wasm build --threads` | `rattle-wasm run --threads` or serve the browser page with cross-origin isolation |
+| [WASI Preview 1](../../tools/wasm/README.md#run-without-the-js-host) | `rattle-wasm build --wasi` | `wazero run .rattle-wasm/program.wasi.wasm` |
+| [Node.js callbacks](../../tools/wasm/README.md#call-a-host-function) | `rattle-wasm build --ffi` | `rattle-wasm run --ffi` with reviewed `ffi.json` and `ffi.mjs` |
+| [Library export](../../tools/wasm/examples/credit/README.md) | `rattle-wasm build --library` | Pass `.rattle-wasm/program.wasm` to the host with the imports and exports declared in `ffi.json` |
+
+For browser threads set `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp`. The host allows up to 16 child workers
+
+Review the [host boundary](../../tools/wasm/SECURITY.md) before running code. A JS binding runs with Node.js privileges
+
+For WASI check requested calls in `wasi.json` and grant only the agreed arguments, environment and directories
+
+## Compare the same bytes across hosts
+
+For the [deposit example](../../docs/index.md#run-a-wasm-library) copy the released credit example to a fresh directory, build once and keep the module digest
+
+Run the selected hosts against those bytes. JavaScript and Go can call the module directly, Rust uses Wasmtime and Swift and C++ share its C interface
+
+Expect balances `60, 60, 100, 0`. Adding 50 to 60 exceeds the limit of 100, so the second call returns 60
+
+Report the host, module digest, expected and observed values and the first difference
+
+## Explain the evidence
+
+For CLI runs read `reason` and `code` together in `.rattle-wasm/run.json` and compare the raw `stdout` file with the expected bytes
+
+For example, `fn main() -> u8 { 20 + 22 }` returns 42 with empty stdout. The shell also sees exit code 42
+
+Use `rattle-wasm prove` followed by `rattle-wasm verify` for a supported `u8` entry or the exact credit example. Report the scope and [assumptions](../../tools/wasm/proofs/contracts.json) with the result
+
+The entry accepts a literal or a non-overflowing sum of two literals. Credit assumes a fixed limit per account and one host commit per returned balance
+
+Use `rattle-wasm check-memory` on a generator module before WASI conversion to inspect address checks. Report the covered instructions separately from whole-program behavior
+
+Read the translation verdict from the report. Keep `proof: unchecked` whenever it appears, even after a successful scoped check
+
+Report unsupported guests or certificates explicitly. The tool takes Rattle source and its own build outputs

@@ -25,9 +25,11 @@ The comparison stops at outgoing messages, so a transfer request tells you nothi
 
 Use Node.js 24, [Acton 1.2.1](https://github.com/ton-blockchain/acton/releases/tag/v1.2.1) and the prebuilt compiler that matches your driver
 
-Check that `rattle-tolk help` lists `snapshot run` before starting because the [alpha.2 driver](https://github.com/ever-guild/rattle/releases/tag/1.0.0-alpha.2) predates this command
+On older pins check that `rattle-tolk help` lists `snapshot run` before starting
 
-Run from the [Moon example](research/moon/) project directory to compare all four pools and replay the USDT case
+Run from the [prepared Moon project](research/moon/#prepare-the-requests) to compare all four pools and replay the USDT case
+
+Reproducing the reference run requires the four [original captures](research/moon/#original-captures) kept outside the release
 
 ```bash
 rattle-tolk snapshot run --manifest snapshot.json --dev --json > run.json
@@ -66,7 +68,7 @@ On Linux x86-64 with AVX2, install Git, curl, jq, GNU tar and [GitHub CLI](https
 curl -fsSL https://ever-guild.github.io/rattle/install | bash
 ```
 
-Add `$HOME/.local/bin` to PATH if needed
+Add `${RATTLE_PREFIX:-$HOME/.local}/bin` to PATH if needed
 
 The [installer](https://ever-guild.github.io/rattle/install) checks signatures, checksums and the verification report before installing the prebuilt compiler and driver together
 
@@ -74,7 +76,9 @@ The driver finds its libraries next to the installed release
 
 [Latest](https://github.com/ever-guild/rattle/releases/latest) may be experimental
 
-To pin `1.0.0-alpha.2` after publication, append `-s -- --tag 1.0.0-alpha.2` to the command above
+To pin [alpha.2](https://github.com/ever-guild/rattle/releases/tag/1.0.0-alpha.2), end the pipe with `bash -s -- --tag 1.0.0-alpha.2`
+
+For an existing pin put `"${RATTLE_PREFIX:-$HOME/.local}/share/rattle/$tag/bin"` first on PATH
 
 [Alpha.0](https://github.com/ever-guild/rattle/releases/tag/1.0.0-alpha.0) and [alpha.1](https://github.com/ever-guild/rattle/releases/tag/1.0.0-alpha.1) ship the compiler alone
 

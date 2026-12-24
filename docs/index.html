@@ -139,6 +139,8 @@
       </div>
       <div class="tabs" role="tablist" aria-label="Choose a task" hidden>
         <button role="tab" id="new-tab" aria-controls="new">New project</button>
+        <button role="tab" id="proof-tab" aria-controls="proof">Check a proof</button>
+        <button role="tab" id="wasm-tab" aria-controls="wasm">WASM</button>
         <button role="tab" id="tolk-tab" aria-controls="tolk">Tolk · EVAA</button>
         <button role="tab" id="contract-tab" aria-controls="contract">My contract</button>
         <button role="tab" id="replay-tab" aria-controls="replay">Replay a trace</button>
@@ -149,6 +151,20 @@
         <div class="prompt"><code>Use https://ever-guild.github.io/rattle/llms.txt
 Create and run a Rattle project with the prebuilt compiler
 Show its path and run command</code></div>
+      </section>
+      <section id="proof" class="case">
+        <h3>Check a function against its contract</h3>
+        <p>See what <a href="https://github.com/ever-guild/rattle/blob/main/skills/antt/SKILL.md">AnTT</a> verified or which claim still needs a proof</p>
+        <div class="prompt"><code>Use https://ever-guild.github.io/rattle/llms.txt
+Check a function in my Rattle project with its pinned compiler
+Keep the contract unchanged and explain the result</code></div>
+      </section>
+      <section id="wasm" class="case">
+        <h3>Run one deposit rule in JavaScript and Go</h3>
+        <p>Both hosts call the same <a href="https://github.com/ever-guild/rattle/blob/main/docs/index.md#run-a-wasm-library">WASM library</a> and keep the balance at 60 when adding 50 would exceed 100</p>
+        <div class="prompt"><code>Use https://ever-guild.github.io/rattle/llms.txt
+Use prebuilt rattle-wasm to run one credit module in JavaScript and Go
+Compare the balances and explain what the certificate covers</code></div>
       </section>
       <section id="tolk" class="case">
         <h3>Catch a discrepancy the net balance hides</h3>
@@ -166,7 +182,7 @@ Check it against a Rattle model and report the proof and trace results</code></d
       </section>
       <section id="replay" class="case">
         <h3>Reproduce a recorded result offline</h3>
-        <p>Use a <a href="https://github.com/ever-guild/rattle/tree/main/tools/tolk#replay-a-saved-run">saved trace</a> and its checked model to see the same result without rerunning Acton</p>
+        <p>Replay a <a href="https://github.com/ever-guild/rattle/tree/main/tools/tolk#replay-a-saved-run">saved trace</a> or <a href="https://github.com/ever-guild/rattle/tree/main/tools/tolk#replay-a-snapshot-offline">account snapshot</a> locally without rerunning Acton</p>
         <div class="prompt"><code>Use https://ever-guild.github.io/rattle/llms.txt
 Replay my saved Tolk case offline with its local model
 Show the first difference or confirm a match</code></div>
@@ -177,7 +193,7 @@ Show the first difference or confirm a match</code></div>
         <h2 id="install">Install on Linux x86-64</h2>
         <a class="external" href="https://github.com/ever-guild/rattle/blob/main/docs/index.md#choose-the-workspace">Setup guide</a>
       </div>
-      <p>Get the <a href="https://github.com/ever-guild/rattle/releases/latest">latest compiler</a> in <code>~/.local/bin</code> and <code>rattle-tolk</code> when available</p>
+      <p>Install the prebuilt compiler, Tolk and WASM tools from <a href="https://github.com/ever-guild/rattle/releases/latest">one release</a> in <code>~/.local/bin</code></p>
       <div class="prompt"><code>curl -fsSL https://ever-guild.github.io/rattle/install | bash</code></div>
     </section>
     <template id="copy-control">

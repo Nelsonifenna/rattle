@@ -22,11 +22,15 @@ This repository contains several major artifacts:
 | [`rattle/`](rattle/README.md) | The Rattle language: its compiler, program logic, standard library and examples |
 | [`antt/`](antt/README.md) | AnTT, the dependent type theory and proof assistant in which contracts and proofs are written |
 | [`x86-model/`](x86-model/README.md) | A formal model of x86 processors and Linux processes, in both Lean and AnTT |
+| [`tools/tolk/`](tools/tolk/README.md) | Compare saved Tolk state with a Rattle model and replay a trace offline |
+| [`tools/wasm/`](tools/wasm/README.md) | Run a Rattle program in WebAssembly or share a library across hosts, experimental |
 
 ## Start with an agent
 
 ```text
-Create a Rattle project using https://ever-guild.github.io/rattle/llms.txt
+Use https://ever-guild.github.io/rattle/llms.txt
+Create and run a Rattle project with the prebuilt compiler
+Show its path and run command
 ```
 
 ## Overview
@@ -84,10 +88,12 @@ See the [project setup](docs/index.md) for prerequisites and the first build
 
 ## Getting Started
 
-- [Install the compiler](#install-the-compiler) or [build from source](rattle/README.md#building-from-source), then read [the guide](rattle/docs/GUIDE.md)
+- [Install the compiler](#install-the-compiler) and read [the guide](rattle/docs/GUIDE.md)
 - To learn AnTT, read [the primer](antt/docs/primer.md).
 - [Start with an agent](#start-with-an-agent) or use the [Rattle](skills/rattle/SKILL.md) and [AnTT](skills/antt/SKILL.md) skills directly
 - [Check a Tolk contract](docs/index.md#check-a-tolk-contract) and [reconcile EVAA positions](tools/tolk/README.md#check-evaa-positions) with the [rattle-tolk skill](skills/rattle-tolk/SKILL.md)
+- [Run one WASM library in JavaScript and Go](docs/index.md#run-a-wasm-library) with the [rattle-wasm skill](skills/rattle-wasm/SKILL.md)
+- For work on the toolchain itself, see [building from source](rattle/README.md#building-from-source)
 - To run binaries on the x86 processor model, follow [its build instructions](x86-model/README.md#building) and look at [the demo applications](x86-model/x86-examples/README.md).
 
 The [EVAA research port](tools/tolk/research/evaa/) retains its [Business Source License 1.1](tools/tolk/research/evaa/LICENSE.md)

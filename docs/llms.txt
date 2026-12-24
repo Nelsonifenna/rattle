@@ -1,53 +1,84 @@
 # Rattle
 
-> Ever Guild research fork of Rattle, a Rust-like language with contracts and proofs in AnTT
+> A Rust-like language with proofs in AnTT, maintained by [Ever Guild](https://github.com/ever-guild/rattle)
 
-## Identify the project
+## Reuse the project context
 
-Read the request and the project's instructions, build files and tests before choosing a setup
+Read the request, project instructions, manifests, tests and saved reports before choosing a setup
 
-Look for `MODULE.bazel`, `BUILD.bazel`, `.rattle-version`, `Acton.toml` and `rattle-tolk.json` in the relevant directories
+Carry the directory, release tag, target, expected behavior and last verified command across prompts for this project
 
-Proceed directly when the context is clear
+Use the project's existing instructions and version files for durable decisions. Keep private inputs, credentials and traces out of shared notes
 
-If requirements are missing or conflict, ask only what affects the next decision and group related questions in one message
+Proceed when the context is clear. Ask only for missing decisions that affect the next step and group related questions in one message
 
-- Are we starting a Rattle program, working on an existing project or checking a Tolk contract?
-- For a new project, what should I call it, where should I create it and what should it do?
-- For an existing project, which directory should I use and what behavior should change or stay the same?
-- For Tolk, which contract and message should I check, and what state do you expect afterwards?
-- Which example or test should pass, and does it need a specific toolchain version?
+- Is this a new program, an existing project, a Tolk check or a saved run to replay?
+- What should the program do, where should it live and which example must pass?
+- For WebAssembly, which host will run it and what may the host read, write or call?
+- For Tolk, which contract, message, initial state and change should the check cover?
 
-Wait for the answers before creating files or changing the affected configuration
+Resolve conflicting pins or expectations before changing files
 
-## Choose the setup
+## Choose the task
 
-For a new Rattle program, follow the setup guide through the first build and run, then check the requested behavior
+| Evidence in the project | Start here |
+|---|---|
+| `MODULE.bazel`, `BUILD.bazel` or a new native program | [Rattle](https://raw.githubusercontent.com/ever-guild/rattle/main/skills/rattle/SKILL.md) and [project setup](index.md) |
+| `antt-project.json` or proof obligations | [AnTT](https://raw.githubusercontent.com/ever-guild/rattle/main/skills/antt/SKILL.md) |
+| Standalone `main.rt` for WebAssembly, `ffi.json` or `wasi.json` | [Rattle WASM](https://raw.githubusercontent.com/ever-guild/rattle/main/skills/rattle-wasm/SKILL.md) |
+| `Acton.toml`, `rattle-tolk.json`, a saved TON account or trace | [Rattle Tolk](https://raw.githubusercontent.com/ever-guild/rattle/main/skills/rattle-tolk/SKILL.md) |
 
-For an existing Rattle project, keep its layout, pinned toolchain and build targets unless the user asks to change them
+Keep existing layouts, targets and tests. For offline replay use the original local driver, bundle and model without installing or rebuilding anything
 
-For a Tolk contract, start with the [rattle-tolk skill](https://raw.githubusercontent.com/ever-guild/rattle/main/skills/rattle-tolk/SKILL.md) and work in the Acton project
+## Use a prebuilt release
 
-When installing a release, use the requested tag or the project pin, and resolve GitHub Latest only if neither is set
+Reuse a matching installation first. Honor the requested tag and `.rattle-version`, resolve [Latest](https://github.com/ever-guild/rattle/releases/latest) once only when neither is set
 
-Latest may be an experimental alpha
+The release installer keeps the compiler, Tolk driver and WASM adapter together with the matching libraries, examples and reports
 
-Keep the toolchain separate from the user's code, preserve existing files and report any failed check
+Install with `curl -fsSL https://ever-guild.github.io/rattle/install | bash` for Latest or end the pipe with `bash -s -- --tag "$tag"` for a resolved tag
 
-## Install Rattle
+Use [the installer](install) for provenance, checksum and report checks. Put `"${RATTLE_PREFIX:-$HOME/.local}/share/rattle/$tag/bin"` first on PATH for a pinned project
 
-- [Project setup](index.md): prerequisites, commands, project layout, verification and recovery
-- [Installer](install): `curl -fsSL https://ever-guild.github.io/rattle/install | bash`
-- [Releases](https://github.com/ever-guild/rattle/releases): use `bash -s -- --tag "$tag"` at the end of the pipe for an exact release
-- Add `$HOME/.local/bin` to PATH and keep the resolved tag with the project
+Latest may be experimental and older versions ship fewer tools. Before installing, check the [assets](https://github.com/ever-guild/rattle/releases) for the chosen task
+
+- Native Rattle needs `rattle-linux-x86_64.tar.gz`
+- Tolk needs the compiler and `rattle-tolk-linux-x86_64.tar.gz`
+- WebAssembly needs the matching `rattle-wasm-linux-x86_64.tar.gz`
+
+If a required asset is missing, report its name and tag before creating files and preserve the pin
+
+Keep the toolchain separate from the user's code. Never switch tags or substitute intermediate Actions artifacts to work around a missing release
+
+Build the toolchain from source only on explicit request, even if an older guide suggests a bootstrap
+
+## Write and verify Rattle code
+
+For a new native project follow [the starter](index.md#create-the-module) through the first build and run, then check the requested behavior
+
+For an existing function identify its contract and owning target, asking for the function only if several fit the request
+
+Read `skills/rattle/SKILL.md`, `skills/antt/SKILL.md` and `rattle/docs/GUIDE.md` in the matching release tree before editing code or proofs
+
+Use the native target's `.dev` command for feedback and `bazel build` for the verdict. Report the checked claim or first open goal and keep the original specification and proof settings
+
+For standalone AnTT use the existing project checker. Report a missing checker before attempting a source build
+
+## Run a WebAssembly guest
+
+Follow the [WASM skill](https://raw.githubusercontent.com/ever-guild/rattle/main/skills/rattle-wasm/SKILL.md) for a single-file guest, browser workers, WASI Preview 1, callbacks or a library
+
+For the [deposit example](index.md#run-a-wasm-library) build the library once and pass the same bytes to the chosen hosts
+
+Expect balances `60, 60, 100, 0`. Adding 50 to 60 exceeds the limit of 100, so the second balance stays 60
+
+Report the module digest, host results and certificate scope and assumptions separately. Preserve the translation verdict from the report, including `proof: unchecked`
 
 ## Check a Tolk contract
 
-Use the [prebuilt Tolk driver and compiler](index.md#check-a-tolk-contract) from one signed release
+For a saved TON account, compare one transaction with `rattle-tolk snapshot run --manifest snapshot.json --dev --json` and follow the [snapshot guide](https://github.com/ever-guild/rattle/tree/main/tools/tolk#compare-a-saved-ton-account) for replay
 
-Check the selected tag for the Tolk archive before installation and keep the driver and compiler on the same release
-
-If an archive is missing, report its name and the tag and preserve the project pin
+Report outgoing messages and keep the development model marked `unproved`. Check the driver's help for `snapshot run` on older pins
 
 For the [EVAA demo](https://github.com/ever-guild/rattle/tree/main/tools/tolk/research/evaa), create a disposable project with `rattle-tolk new evaa-lab --template evaa` and run `rattle-tolk check --json` inside it
 
@@ -79,18 +110,14 @@ On a mismatch, use the replay command from the report and include the first diff
 
 A match covers the declared cases only and leaves equivalence for all Tolk executions unproved
 
-## Write and verify Rattle code
+## Report the result
 
-Use the files from the selected checkout, the links below show the first release
+Give the project path, version, command to repeat, expected and actual result and first failure or remaining assumption
 
-- [Rattle skill](https://raw.githubusercontent.com/ever-guild/rattle/1.0.0-alpha.0/skills/rattle/SKILL.md): read first for Rattle code, contracts and proofs
-- [AnTT skill](https://raw.githubusercontent.com/ever-guild/rattle/1.0.0-alpha.0/skills/antt/SKILL.md): read next for definitions and proofs
-- [Language guide](https://raw.githubusercontent.com/ever-guild/rattle/1.0.0-alpha.0/rattle/docs/GUIDE.md): crate layout, contracts and verification
-- [Threat model](https://raw.githubusercontent.com/ever-guild/rattle/1.0.0-alpha.0/rattle/docs/THREAT_MODEL.md): trusted components, assumptions and known limits
+## References
 
-## Optional
-
-- [Roadmap](https://github.com/orgs/ever-guild/projects/4): planned work, check releases for available features
-- [Releases](https://github.com/ever-guild/rattle/releases): other versions and their assets
-- [Examples](https://github.com/ever-guild/rattle/tree/1.0.0-alpha.0/rattle/examples): complete programs with proofs
-- [AnTT primer](https://raw.githubusercontent.com/ever-guild/rattle/1.0.0-alpha.0/antt/docs/primer.md): syntax, terms and tactics
+- [Language guide](https://github.com/ever-guild/rattle/blob/main/rattle/docs/GUIDE.md)
+- [Examples with proofs](https://github.com/ever-guild/rattle/tree/main/rattle/examples)
+- [AnTT primer](https://github.com/ever-guild/rattle/blob/main/antt/docs/primer.md)
+- [Threat model](https://github.com/ever-guild/rattle/blob/main/rattle/docs/THREAT_MODEL.md)
+- [Roadmap](https://github.com/orgs/ever-guild/projects/4)

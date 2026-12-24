@@ -6,9 +6,9 @@ An account with 60 and a limit of 100 keeps 60 when you try to add 50, then acce
 
 ## Build once
 
-Use the alpha.3 candidate, Node.js 24 and WABT on Linux x86-64 with AVX2
+Use the [prebuilt adapter and matching example](../../../../docs/index.md#run-a-wasm-library), Node.js 24 and WABT on Linux x86-64 with AVX2
 
-From this directory run
+From a copy of this directory run
 
 ```bash
 rattle-wasm build --library

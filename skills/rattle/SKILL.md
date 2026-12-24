@@ -1,16 +1,30 @@
 ---
 name: rattle
-description: Write, prove and speed up Rattle programs (.rt files, with specs/ and proofs/ in AnTT). Use for contracts, loop invariants, open goals, proof errors and fast code under a fixed spec.
+description: Create a Rattle project with a prebuilt compiler or work on an existing .rt program. Use for Bazel targets, contracts, loop invariants, open goals, proof errors and performance under a fixed specification
 license: Apache-2.0
 ---
 
 # Writing and proving Rattle
 
-Rattle looks like Rust, but contracts and proofs are written in AnTT, a proof assistant like Agda. Paths here start at the root of Rattle's repository, which holds `rattle/` and `antt/`. From another Bazel module, the `local_path_override` in `MODULE.bazel` names the `rattle/` folder.
+Rattle uses AnTT for contracts and proofs
 
-Read `rattle/docs/GUIDE.md` once (5,000 tokens). This page adds what the guide leaves you to find out. For AnTT's syntax and tactics, use the `antt` skill. Search the long documents by heading, and don't read them whole.
+## Choose the project
 
-## The loop
+Read the [shared instructions](../../docs/llms.txt) and reuse the project's directory, release pin, targets and expected behavior
+
+For a new native program follow the [project setup](../../docs/index.md) with the prebuilt compiler and run the starter before editing it
+
+For an existing Bazel module keep its `MODULE.bazel` and `BUILD.bazel` targets and check that `.rattle-version` agrees with the installed toolchain
+
+The paths below start at the repository root beside `rattle/` and `antt/`. The `local_path_override` points to `rattle/` inside that tree
+
+For a standalone WebAssembly guest follow [rattle-wasm](../rattle-wasm/SKILL.md) and for a Tolk model follow [rattle-tolk](../rattle-tolk/SKILL.md)
+
+Use the matching release sources for language examples and only bootstrap the compiler on explicit request
+
+Read `rattle/docs/GUIDE.md` and the [AnTT skill](../antt/SKILL.md) before writing code or proofs
+
+## Check a native target
 
 1. Write the spec, the code and its contracts. Put the default tactic's line in `proofs/Lib.antt`.
 2. From your Bazel module's root, run `bazel run //PACKAGE:NAME.dev`, adding `-- --only PREFIX` for some functions. A small crate takes seconds, so run it after each edit.

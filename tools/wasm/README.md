@@ -2,13 +2,21 @@
 
 Build a trusted, standalone `main.rt` on Linux x86-64 with AVX2 and run it offline with Node.js 24 and WABT (`wasm-objdump`)
 
-The adapter is an experimental [alpha.3 candidate](../../spec/wasm.spec.md) and alpha.2 supplies the compiler and matching sources for this experiment
+Use the [prebuilt adapter](../../docs/index.md#install-the-release) and the examples from the same tag
 
-## Try the installed candidate
+The [WASM skill](../../skills/rattle-wasm/SKILL.md) helps choose a host and interpret the evidence
 
-With the candidate on PATH, copy the [Counter](tests/counter/main.rt) into an empty directory as `main.rt`
+## Run the installed example
+
+After installation use an empty directory for [Counter](tests/counter/main.rt)
+
+Set `tag` to the project pin or use the current installation
 
 ```bash
+release=$(realpath -e "${RATTLE_PREFIX:-$HOME/.local}/share/rattle/${tag:-current}")
+export PATH="$release/bin:$PATH"
+unset RATTLE_WASM_STAGE
+cp "$release/source/tools/wasm/tests/counter/main.rt" .
 rattle-wasm build
 rattle-wasm run
 ```
@@ -26,6 +34,10 @@ Change `self.last = q;` to `self.last = q + 1;` and repeat both commands
 The interpreter, native executable and Node.js all exit successfully with the wrong first write, the [independent trace](tests/counter/expected.txt) expects `last=1` where each runner reports `last=2`
 
 The [Counter test](tests/address.test.mjs) checks `add` against its MIR and compares the three requests with the bytes printed by Node.js. AnTT checks [both field stores, the display routines and the call to sys.write](proofs/output/src/CounterExecution.antt) and rejects swapped imports or a changed format string. `rattle-wasm prove` still rejects Counter because the proof does not yet cover every path from startup to output
+
+The [execution test](tests/address.test.mjs) records writes of 39, 40 and 39 bytes. Changing the descriptor to 2 keeps the three payloads and the zero exit code but leaves stdout empty. A trap in `as_ptr` stops the guest before it writes anything
+
+The current local lemma still accepts the original sample in both cases. See the [open proof obligations](../../spec/wasm.spec.md#open-counter-proof-obligations)
 
 ## Check address conversions
 
@@ -45,12 +57,16 @@ The command leaves `proof: unchecked` and writes no program certificate
 
 Build the [credit example](examples/credit/) once and call the same `credit` export from Go, Rust, Swift, C++ or JavaScript
 
+With the release selected above, [copy the example](../../docs/index.md#run-a-wasm-library) into a fresh directory
+
 ```bash
-cd tools/wasm/examples/credit
+mkdir credit && cd credit
+cp -R "$release"/source/tools/wasm/examples/credit/. .
 rattle-wasm build --library
 rattle-wasm prove
 rattle-wasm verify
 module="$PWD/.rattle-wasm/program.wasm"
+node main.mjs "$module"
 (cd go && go run . "$module")
 ```
 
@@ -95,6 +111,8 @@ After `build --threads`, run `rattle-wasm check-memory`. The four entries in `al
 The `initializer` field shows the requested page count and the destination and length of each copy. With fresh memory and successful growth, [initialization](proofs/output/src/Initialize.antt) sets the heap cursor to the end of memory and leaves the lock free and the [region stack](proofs/output/src/Regions.antt) empty. Each completed operation keeps up to 32 entries and returns the last saved region first. The proof leaves starvation, worker failure and the page allocator calls open
 
 The [pool](proofs/output/src/ConcurrencySimulation.antt) counts a new worker as soon as the host reserves its slot. If two calls race for the last slot, the first reservation wins even if the worker has yet to start. The other call stops with `worker-limit`. With two slots left, the second sender can start its worker first. The supervisor ignores jobs that arrive after shutdown
+
+The [host test](tests/threads.test.mjs) holds sender A at slot 14. Slot 15 runs B and then C before A sends. The guest writes `BC` and stores 67 at address 16. The model still needs to cover that execution and reuse before collection
 
 Workers take a ticket for each nonempty stdout write. They publish complete writes in ticket order. If a worker stops halfway through a copy, the reader still sees the previous [complete prefix](proofs/output/src/Output.antt)
 
@@ -186,6 +204,8 @@ The default [host](host.mjs) counts diagnostic writes against that budget and re
 
 The driver accepts one source file and rejects unsupported imports and generated fallback traps even on paths the example never takes
 
+The [source check](tests/source.test.mjs) skips nested comments and quoted literals. A program may print `"thread"` or contain `// env`. Both `mod x;` and `mod/**/x;` ask for another file and fail before compilation
+
 Use trusted code and a trusted local installation, the local hashes detect drift and cannot authenticate a replacement of both a file and its report
 
 The [Linux compiler](../../rattle/docs/THREAT_MODEL.md) stays unchanged, linking the generator and the native control uses `--unproved` and the WASM translation has no correctness theorem
@@ -224,9 +244,11 @@ For `credit`, AnTT reads the local declarations and instructions of both functio
 
 The proof still relies on the compiler front end, symbol IDs, library linking, arbitrary-program lowering outside the certified scopes, and the engine’s validation of the whole module, leaving helper bodies and debug names opaque
 
-Publication stays blocked under the [five release requirements](../../spec/wasm.spec.md#required-for-alpha3)
+See the [candidate evidence](../../spec/wasm.spec.md#candidate-evidence-and-next-decisions) for the boundary between the runtime checks and the [five release requirements](../../spec/wasm.spec.md#required-for-alpha3)
 
 ## Reproduce the comparison
+
+This optional source build reproduces the PR experiment for contributors. Use the installed adapter for application development
 
 From the repository root with the [alpha.2 installation](../../docs/install) at its default prefix, Node.js 24, Go 1.24, Cargo, GNU tools and WABT including `wat2wasm`
 
@@ -243,6 +265,7 @@ cp tools/wasm/tests/counter/main.rt "$work/project/"
 cd "$work/project"
 "$work/installed/bin/rattle-wasm" build
 "$work/installed/bin/rattle-wasm" run
+RATTLE_WASM_CLI="$work/installed/bin/rattle-wasm" node --test "$root/tools/wasm/tests/source.test.mjs"
 export RATTLE_WASM_STAGE="$work/installed/stage"
 node --test "$root"/tools/wasm/tests/{counter/test,profile.test,threads.test,ffi.test,wasi.test,fma.test,library.test}.mjs
 node "$root/tools/wasm/tests/acceptance.mjs"
@@ -290,24 +313,24 @@ The [negative test](tests/entry.test.mjs) changes a literal from 42 to 43 and ru
 
 | Source | Selected change |
 |---|---|
-| [mikamika06](https://github.com/mikamika06/rattle-wasm/blob/eddf482896cb6552ec5566c951a60f856d181f8c/host/threads.mjs) | Reuse worker slots with atomics in [Node.js and browsers](host.mjs), retain the local worker limit |
+| [mikamika06](https://github.com/ever-guild/rattle/blob/eddf482896cb6552ec5566c951a60f856d181f8c/host/threads.mjs) | Reuse worker slots with atomics in [Node.js and browsers](host.mjs), retain the local worker limit |
 | [Jerry Xiao](https://github.com/i098/rattle.wasm/blob/a36819b40ee1fd2b7144deb1eeb7bb449dc793e8/rattle/compiler/backend/codegen/wasm64/src/wasi.rt) | Adapt the [Preview 1 signatures](wasi.mjs) to the wasm32 import checker, leave the separate WASI threads extension out |
 | [Gordon Smith](https://github.com/GordonSmith/rattle/tree/b91791ecce2331259048e992ff10a74d8941a5b3/wasm-model) | Use the [integer decoder and machine](proofs/model/) with the [shared byte definitions](proofs/shared/) |
 | [David Sancho](https://github.com/davesnx/rattle-wasm/tree/3a544d0cdfa5ec717de353bfa255fca41a83d4da/rattle/logic/wasm-output) | Use the [Core semantics](proofs/core/) and [constant export proof](proofs/output/), keep the target definition local to the proof project |
 
-The selected imports retain their source revisions as merge parents
+The [four imports](../../spec/wasm.spec.md#evidence-from-the-fork-imports) retain the original authors and source revisions as merge parents
 
 The models use the repository [Apache license](../../LICENSE) and [notices](../../NOTICE)
 
-[The upstream revision](https://github.com/mikamika06/rattle-wasm/tree/eddf482896cb6552ec5566c951a60f856d181f8c) supplies the [MIR generator](vendor/src/), [diagnostic programs](vendor/diagnostic/), [license](vendor/LICENSE) and [notices](vendor/NOTICE)
+[The upstream revision](https://github.com/ever-guild/rattle/tree/eddf482896cb6552ec5566c951a60f856d181f8c) supplies the [MIR generator](vendor/src/), [diagnostic programs](vendor/diagnostic/), [license](vendor/LICENSE) and [notices](vendor/NOTICE)
 
-The [import commit](https://github.com/ever-guild/rattle/commit/132e10e21cf47237cf3aa16f7ff390410a21bb7d) keeps the upstream history as its second parent, including the original authors and commit IDs
+The [import commit](https://github.com/ever-guild/rattle/commit/bdd7d02fa7ee17de8c3611a5136d5cec2940840e) keeps the upstream history as its second parent, including the original authors and commit IDs
 
 Follow the original paths to review the generator and diagnostic changes before the import
 
 ```bash
 git log eddf482896cb6552ec5566c951a60f856d181f8c -- src tests/rattle
-git diff 132e10e21 HEAD -- tools/wasm/vendor
+git diff bdd7d02fa HEAD -- tools/wasm/vendor
 ```
 
 The [build script](prepare.sh) adapts the upstream crate order and builds the generator with Rattle from the matching source and compiler

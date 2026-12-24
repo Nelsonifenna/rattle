@@ -47,13 +47,14 @@ It reads the transfer recipient from the body and keeps the refund amount separa
 
 ## Run offline
 
-Follow the [checkout instructions](../../ACCEPTANCE.md#run-the-driver-from-a-checkout) for the pinned compiler
+Use the [prebuilt driver](../../README.md#install-the-release) and compiler from the same release
 
-For an installed candidate set `RATTLE_TOLK_CLI` to the absolute path of [`tool/src/cli.ts`](../../src/cli.ts) and `RATTLE_SOURCE` to the matching release source directory
-
-The published [alpha.2 driver](https://github.com/ever-guild/rattle/releases/tag/1.0.0-alpha.2) predates the snapshot command
+On older pins check that `rattle-tolk help` lists `snapshot run`
 
 ```bash
+release=$(realpath -e "${RATTLE_PREFIX:-$HOME/.local}/share/rattle/${tag:-current}")
+export RATTLE_TOLK_CLI="$release/tool/src/cli.ts"
+export RATTLE_SOURCE="$release/source"
 node research/moon/check.mjs "$work/project"
 ```
 

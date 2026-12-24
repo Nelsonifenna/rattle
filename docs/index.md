@@ -1,8 +1,38 @@
 # Rattle project setup
 
-Create an independent Bazel module with one executable and a local copy of the [released toolchain](https://github.com/ever-guild/rattle/releases)
+Use the [prebuilt toolchain](https://github.com/ever-guild/rattle/releases) for a native program, a [WASM library](#run-a-wasm-library) or a [Tolk check](#check-a-tolk-contract)
 
-For a Tolk contract, go straight to [the Acton example](#check-a-tolk-contract)
+For existing projects keep the release pin and follow the [project instructions](llms.txt)
+
+## Install the release
+
+Use Linux x86-64 with AVX2, Node.js 24, Git, curl, jq, GNU tar, gzip, sha256sum and [GitHub CLI](https://cli.github.com/)
+
+Reuse a matching installation or sign in with `gh auth login` and run the [installer](install)
+
+```bash
+curl -fsSL https://ever-guild.github.io/rattle/install | bash
+```
+
+[Latest](https://github.com/ever-guild/rattle/releases/latest) may be experimental
+
+For a requested or pinned version set `tag` to the exact release and end the pipe with `bash -s -- --tag "$tag"`
+
+The installer checks provenance, checksums and verification reports and keeps each release with its libraries
+
+| Command | Use |
+|---|---|
+| `rattle` | Build native programs and check their contracts |
+| `rattle-wasm` | Compile one Rattle source file for a browser, Node.js, WASI or another host |
+| `rattle-tolk` | Compare Tolk state with a Rattle model or replay a saved transaction |
+
+Add `$HOME/.local/bin` to PATH for the default installation
+
+Set `RATTLE_PREFIX` to choose another prefix. With a pin use the release's own `bin` directory even if another tag is current
+
+For older pins check the [release assets](https://github.com/ever-guild/rattle/releases) before installing. If a tool is missing, report its archive name and tag and leave the project unchanged
+
+Keep one release throughout. Use [source builds](https://github.com/ever-guild/rattle/tree/main/rattle#building-from-source) only on explicit request
 
 ## Choose the workspace
 
@@ -14,34 +44,21 @@ If `rattle-app` already exists, preserve it and ask for a new path
 
 Run the commands below in Bash from the empty project root, stopping on the first failure
 
-Use x86-64 Linux with AVX2, 16 GiB RAM, network access, Git, [GitHub CLI](https://cli.github.com/), curl, jq, GNU tar, gzip, sha256sum, GCC and [Bazelisk](https://bazel.build/install/bazelisk) on PATH as `bazel`
+For a native project allow 16 GiB RAM and put GCC and [Bazelisk](https://bazel.build/install/bazelisk) on PATH as `bazel`
 
 Allow 12 GiB of free disk space and several minutes for the first build to download dependencies and check the standard library
 
 Use an isolated environment with trusted inputs and private caches for research only
 
-## Install the release
-
-Sign in with `gh auth login` and run the [installer](install)
+Link the new Bazel project to the installed version so a later install leaves the project on its original tag
 
 ```bash
-curl -fsSL https://ever-guild.github.io/rattle/install | bash
-```
-
-[Latest](https://github.com/ever-guild/rattle/releases/latest) may be experimental
-
-For a requested or pinned version, end the pipe with `bash -s -- --tag "$tag"`
-
-The installer checks provenance and checksums, installs the binaries under `~/.local/bin` and keeps each release with its libraries
-
-Link this project to the installed version so a later install leaves the project on its original tag
-
-```bash
-export PATH="$HOME/.local/bin:$PATH"
+export PATH="${RATTLE_PREFIX:-$HOME/.local}/bin:$PATH"
 (
   set -euo pipefail
   test -z "$(ls -A)"
-  release=$(realpath -e "${RATTLE_PREFIX:-$HOME/.local}/share/rattle/current")
+  release=$(realpath -e "${RATTLE_PREFIX:-$HOME/.local}/share/rattle/${tag:-current}")
+  test -x "$release/bin/rattle"
   ln -s "$release/source" .rattle
   basename "$release" > .rattle-version
   git -C .rattle rev-parse HEAD
@@ -50,13 +67,11 @@ export PATH="$HOME/.local/bin:$PATH"
 
 Keep `.rattle-version` with the project so other checkouts can request the same release
 
-If an asset is missing or either check fails, stop and report the tag, URL and failed check
-
-Do not mix versions, use intermediate Actions artifacts or bootstrap the compiler as a fallback
+If a check fails, report the tag, URL and first error
 
 ## Create the module
 
-Use the [external project example](https://github.com/ever-guild/rattle/tree/1.0.0-alpha.0/rattle/tests/outside) from the checked out tag
+Use the [external project example](https://github.com/ever-guild/rattle/tree/main/rattle/tests/outside) from the installed tag
 
 ```bash
 (
@@ -98,13 +113,54 @@ Use `bazel run //:program.dev` for feedback and `bazel build //:program` for a v
 
 Keep proofs enabled and report unresolved goals without weakening contracts or adding axioms
 
+## Run a WASM library
+
+Try the [credit rule](https://github.com/ever-guild/rattle/tree/main/tools/wasm/examples/credit) in JavaScript and Go with one compiled module
+
+Use the [installed release](#install-the-release), WABT including `wasm-objdump` and Go 1.24 or later
+
+Start where `credit` does not exist. Set `tag` for a pinned version or use the current installation
+
+```bash
+(
+  set -euo pipefail
+  release=$(realpath -e "${RATTLE_PREFIX:-$HOME/.local}/share/rattle/${tag:-current}")
+  tag=$(basename "$release")
+  if [[ ! -x "$release/bin/rattle-wasm" ]]; then
+    echo "$tag has no rattle-wasm-linux-x86_64.tar.gz" >&2
+    exit 1
+  fi
+  unset RATTLE_WASM_STAGE
+  export PATH="$release/bin:$PATH"
+  mkdir credit
+  cd credit
+  cp -R "$release"/source/tools/wasm/examples/credit/. .
+  printf '%s\n' "$tag" > .rattle-version
+  rattle-wasm build --library
+  rattle-wasm prove
+  rattle-wasm verify
+  module="$PWD/.rattle-wasm/program.wasm"
+  sha256sum "$module"
+  node main.mjs "$module"
+  (cd go && go run . "$module")
+)
+```
+
+Both hosts print `60, 60, 100, 0` on separate lines
+
+Account 7 starts at zero and accepts 60. Adding 50 would exceed its limit of 100, so it keeps 60 and accepts the next 40. Account 8 has a limit of zero
+
+The certificate covers this rule under its host assumptions. Report the scope and the translation verdict separately
+
+See the [WASM skill](https://github.com/ever-guild/rattle/blob/main/skills/rattle-wasm/SKILL.md) for browsers, shared memory, WASI, FFI and other hosts
+
 ## Check a Tolk contract
 
-Choose a [release](https://github.com/ever-guild/rattle/releases) containing both the prebuilt compiler and `rattle-tolk-linux-x86_64.tar.gz`
+Use the prebuilt compiler and `rattle-tolk` from the [same installation](#install-the-release)
 
 Follow the [installation guide](https://github.com/ever-guild/rattle/tree/main/tools/tolk#install-the-release) for prerequisites, the installer and PATH
 
-The installer verifies signed provenance, checksums and the report against one tagged commit before extracting either archive
+For a pinned project put `"${RATTLE_PREFIX:-$HOME/.local}/share/rattle/$tag/bin"` first on PATH
 
 ## Reconcile EVAA positions
 
@@ -122,3 +178,19 @@ Both snapshots show 253 net, yet the second overstates supply and borrowing by o
 [Check the net alone](https://github.com/ever-guild/rattle/tree/main/tools/tolk/research/evaa#replay-a-missed-discrepancy) in the demo copy and replay the missed discrepancy after restoring the rule
 
 For an existing project, follow the [Tolk skill](https://github.com/ever-guild/rattle/blob/main/skills/rattle-tolk/SKILL.md) and ask for the expected state change if the tests leave it unclear
+
+## Compare a saved TON account
+
+Use the installed driver in a trusted project with `snapshot.json`, the saved account data, decoder and model
+
+Work in a project copy and run one transaction per request with the [snapshot profile](https://github.com/ever-guild/rattle/tree/main/tools/tolk#compare-a-saved-ton-account)
+
+```bash
+rattle-tolk snapshot run --manifest snapshot.json --dev --json > run.json
+```
+
+Compare the selected fields and outgoing messages. The development model stays `unproved` and the recipient's final state is outside the comparison
+
+Use the report's replay command with its bundle digest and keep the original model and decoder for offline checks
+
+The [Moon example](https://github.com/ever-guild/rattle/tree/main/tools/tolk/research/moon) shows how the check distinguishes a refund from a transfer request. Reproducing that experiment requires the four original account captures, kept outside the release

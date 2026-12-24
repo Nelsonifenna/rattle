@@ -1,12 +1,12 @@
 ---
 name: rattle-tolk
-description: Check Tolk contracts in Acton projects against a Rattle model, diagnose proof failures and replay mismatches in TON transaction traces with rattle-tolk
+description: Check Tolk contracts in Acton against a Rattle model, reconcile EVAA positions, compare saved TON accounts and replay traces offline with rattle-tolk
 license: Apache-2.0
 ---
 
 # Check Tolk state after each message
 
-Prefer the [prebuilt compiler and driver](../../tools/tolk/README.md#install-the-release) from one signed release
+Follow the [shared instructions](../../docs/llms.txt) and use the [prebuilt compiler and driver](../../tools/tolk/README.md#install-the-release) from one signed release
 
 Use the requested tag or the project pin when available
 
@@ -16,9 +16,9 @@ If a required asset is missing, report its name and the tag before changing the 
 
 For offline replay, use the original local driver, model and saved bundle without installing tools or running Acton
 
-Install with `curl -fsSL https://ever-guild.github.io/rattle/install | bash` and add `$HOME/.local/bin` to PATH
+Reuse an installed release or install it with the [release installer](../../docs/index.md#install-the-release)
 
-For a pin, use `bash -s -- --tag "$tag"` at the end of the pipe and run the driver from that release
+Put `"${RATTLE_PREFIX:-$HOME/.local}/share/rattle/$tag/bin"` first on PATH and only build the toolchain from source on request
 
 The installed driver finds its own sources
 
@@ -26,7 +26,10 @@ Run one proof at a time per revision
 
 ## Choose the project
 
+Ask for the contract, message, initial state and expected change only where the project and tests leave a choice open
+
 - For a demonstration, follow the [EVAA demo](../../tools/tolk/README.md#check-evaa-positions) in a fresh directory to check, change, restore and replay the example
+- For a saved TON account, follow the [snapshot profile](../../tools/tolk/README.md#compare-a-saved-ton-account). Check `rattle-tolk help` for `snapshot run` on older pins
 - For a project with [a manifest](../../tools/tolk/examples/pair/rattle-tolk.json), work beside `rattle-tolk.json` and check for drift with `rattle-tolk generate --check`
 - For an existing Acton project without a manifest, check the [supported ABI](../../spec/tolk.spec.md#project) before running `rattle-tolk init .` beside `Acton.toml`
 
@@ -41,6 +44,14 @@ Compare the [scope](../../tools/tolk/examples/pair/verification/scope.json) with
 Check `verification/generated/layout.json` and `vectors.json` for changes to names, offsets and widths
 
 Review the adapter and proof inputs before running `rattle-tolk lock --update` and inspect the resulting diff
+
+## Compare a saved account
+
+Run `rattle-tolk snapshot run --manifest snapshot.json --dev --json` in the trusted project and use the replay command and bundle digest from the report
+
+Keep the account data, decoder and original executable private and preserve their paths for [offline replay](../../tools/tolk/README.md#replay-a-snapshot-offline)
+
+Report the selected fields after one transaction and any outgoing messages. The recipient's final state is outside the check and the development model stays `unproved`
 
 ## Check and replay
 
