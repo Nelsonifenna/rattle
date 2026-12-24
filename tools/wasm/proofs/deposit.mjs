@@ -105,7 +105,7 @@ pub decoded-unit : CreditUnit mir-bytes
 decoded-unit = credit-unit mir-bytes refl refl
 
 pub lowering : CreditLowering source-bytes mir-bytes
-lowering = lower-credit source-bytes mir-bytes parsed decoded-unit
+lowering = lower-credit source-bytes mir-bytes parsed decoded-unit refl refl
 
 abbrev module-bytes : List ℕ
 module-bytes = ${list(bytes)}

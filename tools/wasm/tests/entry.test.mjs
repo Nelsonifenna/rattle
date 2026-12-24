@@ -142,8 +142,14 @@ test('Resolve main by ID across the entire MIR table', (t) => {
     const allocator = mir.subarray(140, 308)
     assert.equal(main.readBigUInt64LE(), 12930405624297993497n)
     assert.equal(allocator.readBigUInt64LE(), 753638104249797872n)
-    // Moving a record leaves its ID intact. Reusing the ID makes lookup ambiguous.
-    check(Buffer.concat([mir.subarray(0, 59), allocator, main, mir.subarray(308)]))
+    // The lookup follows the ID when the table moves. The old checksum belongs to the old order.
+    const moved = Buffer.concat([mir.subarray(0, 59), allocator, main, mir.subarray(308)])
+    assert.throws(() => check(moved), /TypeMismatch.*lowering/)
+    const reordered = obligation([20, 22], wasm, moved, source).replace(
+        list(moved),
+        `(${list(moved.subarray(0, -8))} ++ checksum ${list(moved.subarray(58, -8))})`
+    )
+    verifyTerm('from RattleWasmOutput.MirFile use checksum\n' + reordered)
     const duplicate = Buffer.from(mir)
     main.copy(duplicate, 140, 0, 8)
     assert.throws(() => check(duplicate), /TypeMismatch.*packed/)

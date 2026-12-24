@@ -272,7 +272,11 @@ The [section reader](proofs/output/src/Sections.antt) checks the callback table 
 
 [EntrySimulation](proofs/output/src/EntrySimulation.antt) and [CreditSimulation](proofs/output/src/CreditSimulation.antt) concretely discharge the [Simulation](proofs/output/src/Simulation.antt) obligations (`Match`, `Rules.advance`, `Rules.finish`, `Rules.active`, instruction lifting, prefix and ending refinement, non-divergence, and foreign-visible memory) and bind them into `EntryEvidence` and `CreditEvidence` in [Source](proofs/output/src/Source.antt)
 
-All three certificate scopes require [MirDecoder](proofs/output/src/MirDecoder.antt) to find each function by ID and match its name and body. A second function with the same ID invalidates the certificate
+For entry, credit and `pure-u32`, AnTT [reads the entire application MIR](proofs/output/src/MirLink.antt), including unused functions, type definitions, witnesses and static data. It checks all three file checksums and resolves the lowered functions by ID. Changing an unused body to an invalid instruction now stops verification even with a fresh checksum
+
+The [call proof](proofs/output/src/MirSource.antt) covers every decoded body, including a switch with any number of arms, calls through a table and a resumed coroutine. A structured tree that lowers to that body gives the same result and effects as entering the function with the same arguments. Checking the source parser still requires a separate proof
+
+The [archive test](tests/mir-libraries.mjs) checks the function and declaration payloads of all seven libraries separately. A certificate still needs a proof that the linked program and its initialized memory agree with the emitted module
 
 [StructuredSource](proofs/output/src/StructuredSource.antt) checks that the parsed entry and credit operations lower to the functions in those records. The [memory](proofs/output/src/MemorySimulation.antt), [worker](proofs/output/src/ConcurrencySimulation.antt), [WASI](proofs/output/src/WasiSimulation.antt) and [FFI](proofs/output/src/FfiSimulation.antt) models still need proofs that each generated step preserves the source behavior and that execution makes progress
 

@@ -52,7 +52,9 @@ A local build report detects drift. Anyone who can replace the bundle can replac
 
 A [second AnTT module](proofs/entry.mjs) imports the final theorem and requires evidence indexed by the exact source, MIR and WASM bytes. The entry check also fixes the return value. The [pure library consumer](proofs/pure.mjs) reads the original `ffi.json` bytes separately from the rebuilt copy. A missing theorem, a hole, an axiom or evidence for a different file fails the check. The certificate records a digest of both modules
 
-For entry and credit, the [certificate check](proofs/output/src/Packed.antt) reads both application tables, resolves each reachable function by ID and checks the foreign names. The compiler assigns those IDs and checks the file format. The certificates leave checksums, linked libraries and unused bodies outside the proof
+The [application check](proofs/output/src/MirLink.antt) reads each function and declaration, verifies the three file checksums and resolves the expected functions. For entry and credit the [foreign names](proofs/output/src/Packed.antt) must match. Checksums detect damaged files. The verifier still compares the inputs with a fresh build
+
+The [call proof](proofs/output/src/MirSource.antt) starts with a tree that lowers to the selected function. Outside the three source profiles, the parser and the compiler still supply that tree. The compiler assigns the IDs. Checking a call leaves the initial store and the translation of arbitrary library code open
 
 The separate [Counter test](tests/address.test.mjs) checks the source, both application bodies, format strings and [linked functions](proofs/output/src/CounterLinks.antt). It compares the direct calls with the MIR. A matching name alone cannot establish what a library function does
 

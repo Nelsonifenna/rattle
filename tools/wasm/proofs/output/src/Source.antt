@@ -15,13 +15,15 @@ from RattleLanguage.Value use Value
 from RattleDenotation.Denotation use run_function
 from RattleWasmOutput.StructuredSource use
     SFunc, lower-func, eval-func, lower-func-sound, entry-sfunc, credit-body, credit-sfunc, wrapper-sfunc
-from RattleWasmOutput.Deposit use mir as credit-mir, wrapper as limit-wrapper
+from RattleWasmOutput.Deposit use mir as credit-mir, wrapper as limit-wrapper, credit-id, limit-id
 from RattleWasmOutput.Entry use literal-rhs, sum-rhs, mir as entry-mir, source as context
 from RattleWasmOutput.EntrySimulation use EntrySimulated
 from RattleWasmOutput.CreditSimulation use CreditSimulated
 from RattleWasmOutput.MirDecoder use EntryUnit, CreditUnit
 from RattleWasmOutput.Packed use EntryRecords, CreditRecords
-from RattleWasmOutput.Trace use Agreement
+from RattleWasmOutput.Trace use Agreement, main-id
+from RattleWasmOutput.MirSource use Resolves, resolution
+from RattleWasmOutput.MirLink use resolve
 from RattleWasmOutput.Deposit use Bound, Agrees, Settlement, program, invoke, word as u64-value, settle
 from RattleWasmOutput.History use Repeated
 from RattleWasmOutput.Progress use Loaded, loaded
@@ -299,20 +301,26 @@ credit-tree bs = parse-credit bs >>= λ r.
 abbrev pub EntryLowering : Bytes → Bytes → Rvalue → Type 0
 EntryLowering bs file rhs = EntryUnit file rhs × (entry-tree bs ≡ some (entry-sfunc rhs))
     × Lowering (entry-sfunc rhs) (entry-mir rhs)
+    × Resolves [ file ] main-id (entry-mir rhs)
 
 pub lower-entry : (bs file : Bytes) (rhs : Rvalue) (n : ℕ) → Entry bs rhs n →
-    EntryUnit file rhs → EntryLowering bs file rhs
-lower-entry bs file rhs n parsed unit =
-    (unit, rw parsed refl, (refl, lower-func-sound context (entry-sfunc rhs)))
+    EntryUnit file rhs → resolve [ file ] main-id ≡ some (entry-mir rhs) → EntryLowering bs file rhs
+lower-entry bs file rhs n parsed unit main =
+    (unit, rw parsed refl, (refl, lower-func-sound context (entry-sfunc rhs)),
+     resolution [ file ] main-id (entry-mir rhs) main)
 
 abbrev pub CreditLowering : Bytes → Bytes → Type 0
 CreditLowering bs file = CreditUnit file × (credit-tree bs ≡ some credit-sfunc)
     × Lowering credit-sfunc credit-mir × Lowering wrapper-sfunc limit-wrapper
+    × Resolves [ file ] credit-id credit-mir × Resolves [ file ] limit-id limit-wrapper
 
-pub lower-credit : (bs file : Bytes) → Credit bs → CreditUnit file → CreditLowering bs file
-lower-credit bs file parsed unit =
+pub lower-credit : (bs file : Bytes) → Credit bs → CreditUnit file →
+    resolve [ file ] credit-id ≡ some credit-mir → resolve [ file ] limit-id ≡ some limit-wrapper →
+    CreditLowering bs file
+lower-credit bs file parsed unit credit limit =
     (unit, rw parsed refl, (refl, lower-func-sound context credit-sfunc),
-        (refl, lower-func-sound context wrapper-sfunc))
+        (refl, lower-func-sound context wrapper-sfunc),
+        resolution [ file ] credit-id credit-mir credit, resolution [ file ] limit-id limit-wrapper limit)
 
 -- Keep file indices on the evidence itself. The parsed operands can
 -- agree even when the source bytes differ by a single space.

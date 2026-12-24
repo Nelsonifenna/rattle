@@ -164,6 +164,7 @@ test('Reject fresh proofs for changed source, duplicate ABI keys, MIR, exports, 
         { source: Buffer.from(source.toString().replace('seconds % 60', 'seconds % 61')) },
         { abi: Buffer.from(abi.toString().replace('"imports"', '"imports": [], "imports"')) },
         { mir: change(mir, 'app::seconds_left', 5, 65) },
+        { mir: change(mir, mir.subarray(-8), 0, mir.at(-8) ^ 1) },
         { wasm: change(wasm, Buffer.from([...Buffer.from('seconds_left'), 0, 16]), 13, 15) },
         { wasm: change(wasm, Buffer.from([32, 0, 65, 60, 112, 33, 3]), 4, 110) },
         { terms: terms.slice(0, -1) }

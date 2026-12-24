@@ -100,7 +100,7 @@ For progress, show that continuously runnable workers take turns and that atomic
 
 [EntrySimulation](../tools/wasm/proofs/output/src/EntrySimulation.antt) and [CreditSimulation](../tools/wasm/proofs/output/src/CreditSimulation.antt) concretely discharge `Match`, `Rules.advance`, `Rules.finish`, `Rules.active`, Core instruction lifting, finite prefix and ending refinement, non-divergence, and foreign-visible memory preservation for the certified `u8-entry` and `credit` scopes, and [Source](../tools/wasm/proofs/output/src/Source.antt) binds both obligations directly into `EntryEvidence` and `CreditEvidence`
 
-All three certificate scopes require [MirDecoder](../tools/wasm/proofs/output/src/MirDecoder.antt) to read the function table, reject duplicate IDs and match the name and encoded body of each required function. Other bodies remain byte strings. [StructuredSource](../tools/wasm/proofs/output/src/StructuredSource.antt) checks the trees built from the parsed source operands. Each certificate requires the lowered functions to match those records and the tree evaluation to agree with `run_function` for every argument list
+All three certificate scopes read the [complete application MIR](../tools/wasm/proofs/output/src/MirLink.antt) and resolve each required function by ID. Its name, written body and meaning at entry must agree with the source proof. [StructuredSource](../tools/wasm/proofs/output/src/StructuredSource.antt) checks the trees built from the parsed source operands. [Prove](../tools/wasm/proofs/output/src/MirSource.antt) that every decoded function lowers back to itself. For any tree that lowers to the selected function, require its evaluation to agree with `enter` for all type arguments, argument values and result types. Include the prologue, witness scopes and resume dispatch
 
 [Memory](../tools/wasm/proofs/output/src/MemorySimulation.antt), [workers](../tools/wasm/proofs/output/src/ConcurrencySimulation.antt) and [FFI](../tools/wasm/proofs/output/src/FfiSimulation.antt) compare the decoded return words with the MIR result. Each worker reads the current shared memory before its next Core step
 
@@ -216,7 +216,13 @@ The verifier pins the source, ABI and MIR listing. [AnTT](../tools/wasm/proofs/o
 
 The [generator](../tools/wasm/vendor/src/main.rs) must read the foreign list and consume the full payload. Reject a duplicate function or declaration ID across input files, inconsistent type depth, a truncated list or extra bytes. Exercise these checks with valid file checksums
 
-The front end, ID assignment, host transaction and engine remain trusted. The verifier compares the entire file with a fresh build. The proof leaves checksums, library linking, unused bodies and general MIR decoding open. The general trace and progress obligations remain open
+## MIR files and function calls
+
+The [file reader](../tools/wasm/proofs/output/src/MirFile.antt) checks the version block, compilation limits and unit against their checksums. Re-encoding must recover every byte. Decode the [functions](../tools/wasm/proofs/output/src/MirRead.antt) and [declarations](../tools/wasm/proofs/output/src/MirDeclaration.antt) before using any ID. Distinguish a coroutine’s written body from the function run on resume. Preserve the order of static initializers
+
+[Link](../tools/wasm/proofs/output/src/MirLink.antt) only files with the same compiler, versions and type depth. Construct the MIR program from those files and the supplied target, Any trait and host calls. [Test](../tools/wasm/tests/mir.test.mjs) duplicate IDs across files, a change in type depth and an invalid unused function with fresh checksums. Check every [library payload](../tools/wasm/tests/mir-libraries.mjs) in AnTT without cache
+
+The front end, ID assignment, host transaction and engine remain trusted. Entry, credit and `pure-u32` resolve the application file. The library tests check individual payloads. The proof must still relate the full linked program and its initial store to the emitted module and establish trace refinement and progress for every accepted program
 
 ## Pure u32 exports
 

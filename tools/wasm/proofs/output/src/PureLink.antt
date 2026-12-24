@@ -9,6 +9,8 @@ from RattleWasmOutput.CounterExecution use imports
 from RattleWasmOutput.CounterMemory use Bytes
 from RattleWasmOutput.Entry use source
 from RattleWasmOutput.MirDecoder use Found, Record, UnitHasFunction, bytes-eq, decode-unit, found
+from RattleWasmOutput.MirSource use Resolves, resolution
+from RattleWasmOutput.MirLink use resolve as lookup-function
 from RattleWasmOutput.PureCall use
     Computes, Expr, Functions, Selects, Simulates, ValidExpr, calculate, code, computes, convert,
     simulate, syntax
@@ -84,6 +86,7 @@ Row mir f = Found mir (symbol mir f) (name f) (lower-func (syntax f.expr))
 pub record Linked (mir file : Bytes) (rows : Functions) (slot : ℕ) (f : Function) : Type 0 where
   pub unique : ids mir f ≡ some [ symbol mir f ]
   pub row : UnitHasFunction mir (symbol mir f) (name f) (lower-func (syntax f.expr))
+  pub from-file : Resolves [ mir ] (symbol mir f) (lower-func (syntax f.expr))
   pub selected : Selects rows (symbol mir f) f.expr
   pub decoded : Physical file slot f
   pub lower : (args : List Value)
@@ -98,6 +101,7 @@ Ready mir file rows slot (f ∷ fs) =
     Legal f.expr
     × (ids mir f ≡ some [ symbol mir f ])
     × Row mir f
+    × (lookup-function [ mir ] (symbol mir f) ≡ some (lower-func (syntax f.expr)))
     × Selects rows (symbol mir f) f.expr
     × Physical file slot f
     × Ready mir file rows (suc slot) fs
@@ -110,10 +114,11 @@ link : (mir file : Bytes) (rows : Functions) (slot : ℕ) (fs : List Function)
     → Ready mir file rows slot fs
     → All mir file rows slot fs
 link _ _ _ _ [] _ = tt
-link mir file rows slot (f ∷ fs) (ok, unique, row, selected, physical, tail) =
+link mir file rows slot (f ∷ fs) (ok, unique, row, actual, selected, physical, tail) =
     (record {
       unique = unique;
       row = found mir (symbol mir f) (name f) (lower-func (syntax f.expr)) row;
+      from-file = resolution [ mir ] (symbol mir f) (lower-func (syntax f.expr)) actual;
       selected = selected;
       decoded = physical;
       lower = lower-func-sound source (syntax f.expr);

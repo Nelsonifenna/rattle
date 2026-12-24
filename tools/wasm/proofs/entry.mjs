@@ -145,7 +145,7 @@ pub decoded-unit : EntryUnit mir-bytes (${rhs})
 decoded-unit = entry-unit mir-bytes (${rhs}) refl
 
 pub lowering : EntryLowering source-bytes mir-bytes (${rhs})
-lowering = lower-entry source-bytes mir-bytes (${rhs}) ${n} parsed decoded-unit
+lowering = lower-entry source-bytes mir-bytes (${rhs}) ${n} parsed decoded-unit refl
 
 pub entry : Checked (${rhs}) ${n} ${budget} ${imm} [ ${start.join(', ')} ] [ ${main.join(', ')} ]
 entry = ${term}

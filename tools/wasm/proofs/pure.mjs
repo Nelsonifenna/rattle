@@ -23,7 +23,7 @@ export function libraryTerm(input) {
     const bindings = ['src', 'abi', 'mir', 'file'].map(
         (name, i) => `abbrev ${name} : Bytes\n${name} = ${data[i]}`
     )
-    const rows = '((refl, refl), refl, refl, refl, refl, '.repeat(count) + 'tt' + ')'.repeat(count)
+    const rows = '((refl, refl), refl, refl, refl, refl, refl, '.repeat(count) + 'tt' + ')'.repeat(count)
     return `from RattleWasmOutput.CounterMemory use Bytes
 from RattleWasmOutput.PureLink use Library, check
 from std.List use List, [], ◌∷◌, ◌++◌
