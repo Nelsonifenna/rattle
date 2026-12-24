@@ -98,6 +98,9 @@ test('Reject a different MIR balance even when the module is unchanged', () => {
         const missingLookup = term.replace('parsed decoded-unit', 'parsed')
         assert.notEqual(missingLookup, term)
         assert.throws(() => verifyTerm(missingLookup), /TypeMismatch.*lowering/)
+        const isolated = term.replace('instructions, simulated, application', 'instructions, simulated')
+        assert.notEqual(isolated, term)
+        assert.throws(() => verifyTerm(isolated), /TypeMismatch.*translation/)
         const otherSource = Buffer.concat([bytes, Buffer.from('\n')])
         const { credit } = JSON.parse(read(new URL('../proofs/contracts.json', import.meta.url)))
         const abi = JSON.parse(read(join(project, 'ffi.json')))
@@ -208,7 +211,12 @@ test('Extract concrete Simulation rules, match, termination and subsystem lemmas
     build(source, bundle, 'library')
     const term = depositTerm(read(join(bundle, 'program.wasm')), read(join(bundle, 'program.rtm')), source)
     const claim = (committed) => `
-from RattleWasmOutput.Deposit use commit, mir as credit-mir, wrapper as limit-wrapper, inputs as credit-inputs
+from RattleWasmOutput.Deposit use commit, mir as credit-mir, wrapper as limit-wrapper, inputs as credit-inputs, program
+from RattleWasmOutput.MirStartup use heap, target, Startup, Host
+from RattleWasmOutput.MirLink use resolve
+from RattleWasmOutput.MirFile use decode-file, encode-file
+from native.List use length
+from std.Option use none
 from RattleWasmOutput.Entry use mir as entry-mir, sum-rhs, source as entry-source
 from RattleWasmOutput.Packed use payload as packed-payload
 from RattleWasmOutput.MirDecoder use encode-function, matches-credit, matches-wrapper, matches-entry-sum
@@ -228,6 +236,35 @@ from RattleWasm.Typing use Signature
 from std.Option use some
 from std.Path use ◌≡◌
 ${term}
+abbrev first : Startup mir-bytes (some foreign-id)
+first = startup mir-bytes (some foreign-id) (refl, λ _. refl)
+
+abbrev host : Host
+host = (program (λ _. 100)).foreign
+
+pub statics : length (first.loaded host).memory ≡ 3
+statics = refl
+
+pub actual : commit (λ _. 60) 7 100 7 ≡ 100
+unfolding policy dec_lt dec_le
+actual = (translation.9.4 (λ _. 100) (target host) [ heap mir-bytes ] [] first.image
+          first.read refl first.free (λ _ _ _. refl) (first.loaded host)
+          (λ _. 60) 7 40 [ 1, 2, 3 ] omega omega omega omega).4
+
+-- A library can take the query ID without duplicating any Rattle function.
+-- Its body would then run instead of the host.
+abbrev shadow : List ℕ
+shadow = elim (decode-file mir-bytes) [
+  | none ↦ []
+  | some f ↦ encode-file (record f { unit = record f.unit {
+        functions = [ record { id = foreign-id; name = [ 120 ]; body = encode-function limit-wrapper } ];
+        declarations = []; foreign = []
+    } })
+]
+
+pub blocked : resolve [ shadow, mir-bytes ] foreign-id ≡ some limit-wrapper
+blocked = refl
+
 pub sim-commit : commit (λ _. 60) 7 ${committed} 7 ≡ ${committed}
 unfolding policy dec_lt dec_le
 sim-commit = (translation.8 (λ _. 100) (λ _. 60) 7 40 [ 1, 2, 3 ] omega omega omega omega).4
@@ -271,6 +308,9 @@ ffi-null-ok {m} {ic} {tbl} {sig} h = null-callback-rejected {m = m} {ic = ic} {t
 `
     verifyTerm(claim(100))
     assert.throws(() => verifyTerm(claim(60)), /TypeMismatch.*sim-commit/)
+    const shadowed = claim(100).replace('foreign-id ≡ some limit-wrapper', 'foreign-id ≡ none')
+    assert.notEqual(shadowed, claim(100))
+    assert.throws(() => verifyTerm(shadowed), /TypeMismatch.*blocked/)
     const wrongGuard = claim(100).replace('credit-body 0 1 4', 'credit-body 0 2 4')
     assert.throws(() => verifyTerm(wrongGuard), /TypeMismatch.*parsed-guard/)
 })

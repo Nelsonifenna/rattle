@@ -14,7 +14,18 @@ function vector(items) {
     return '(' + blocks.join(' ++\n        ') + ')'
 }
 
-function unit(bytes, registry) {
+export function declarationIn(bytes, name) {
+    let source
+    const library = unit(bytes, new Map(), (id, label) => {
+        if (label.toString() !== name) return
+        assert.equal(source, undefined, 'Duplicate MIR declaration ' + name)
+        source = { id, label }
+    })
+    assert.ok(source, 'Missing MIR declaration ' + name)
+    return { library, ...source }
+}
+
+function unit(bytes, registry, declaration) {
     let pos = 0
     function take(n) {
         const at = pos
@@ -40,7 +51,7 @@ function unit(bytes, registry) {
                 const key = label.toString('hex')
                 assert.ok(!registry.has(key), 'Duplicate MIR function name')
                 registry.set(key, { id, body })
-            }
+            } else declaration?.(id, label)
             rows.push(bytes.subarray(at, pos))
         }
         return { prefix, rows }

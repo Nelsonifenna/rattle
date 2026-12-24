@@ -7,7 +7,7 @@ from RattleDenotation.Denotation use run_function, reserving
 from RattleDenotation.Operations use Call, Op, for_frame, reserve
 from RattleDenotation.Platform use Event
 from RattleDenotation.Program use Program, enter
-from RattleLanguage.Syntax use u64
+from RattleLanguage.Syntax use int, u64
 from RattleLanguage.Value use fits
 from RattleIntegers.Integer use pos
 from RattleMachine.Machine use
@@ -20,7 +20,7 @@ from RattleTrees.Proofs.Tree use pure-bind, trigger-bind, node-bind, root-node
 from RattleTrees.Tree use pure, root, node
 from RattleWasmOutput.Deposit use
     Bound, Trace, program, invoke, request, external, answer, forward, word, mir, wrapper, inputs,
-    agrees, commit, account
+    agrees, commit, account, foreign-id, credit-id, limit-id
 from RattleWasmOutput.Entry use source
 from RattleWasmOutput.Progress use
     State as InstState, active as inst-active, returned as inst-returned,
@@ -28,11 +28,17 @@ from RattleWasmOutput.Progress use
     finite as inst-finite
 from RattleWasmOutput.Sections use read-credit, Instructions
 from RattleWasmOutput.Simulation use Match, Rules, Path, prefix, ending
-from RattleWasmOutput.Trace use placement, single as one-thread
+from RattleWasmOutput.Trace use placement
+from RattleWasmOutput.MirInitial use Loaded, Keeps, alone, starts, native as on-target, same
+from RattleWasmOutput.MirLink use Environment, Image, program as combined, link, resolve
+from RattleWasmOutput.MirSource use Resolves
+from RattleWasmOutput.MirTogether use retains, Standard, limit as file-depth
+from RattleLanguage.Target use x86_64
+from RattleLanguage.Types use scalar
 from native.Bool use leb-eq-true_iff
 from native.Decide use dec_lt
 from std.Bool use true
-from std.List use List, [], ◌∷◌
+from std.List use List, [], ◌∷◌, ◌++◌
 from std.Logic use inl, inr, ◌≢◌
 from std.Option use Option, some, none, some-injective, none-ne-some
 from std.Path use ◌≡◌, refl, sym, ap, subst, ◌∙◌
@@ -87,41 +93,91 @@ credit-ge10 limit a b x v =
 fit-u64 : (n : ℕ) → Bound n → fits u64 (pos n) ≡ true
 fit-u64 n h = simp ((leb-eq-true_iff 0 (n + 0)).1 omega, (leb-eq-true_iff (n + 0) 18446744073709551615).1 omega)
 
+-- The host decides the limit. The MIR loader must leave its ID
+-- unresolved and must find both Rattle functions in the application.
+pub record Instance (limit : ℕ → ℕ) : Type 0 where
+  pub code : Program
+  pub loaded : Loaded code
+  pub outer : (a b x : ℕ) → enter code (invoke a b x) ≡
+      reserving true for_frame (run_function source mir (inputs a b x))
+  pub middle : (a : ℕ) → enter code (request a) ≡
+      reserving true for_frame (run_function source wrapper [ word a ])
+  pub inner : (a : ℕ) → Bound a → Bound (limit a) → enter code (external a) ≡
+      reserving true for_frame (pure (word (limit a)))
+
+abbrev pub example : (limit : ℕ → ℕ) → Instance limit
+example limit = record {
+    code = program limit;
+    loaded = record { placement = placement; memory = []; ready = refl };
+    outer = λ a b x. simp pure-bind;
+    middle = λ a. simp pure-bind;
+    inner = λ _ _ _. refl
+}
+
+abbrev pub Responds : Environment → (ℕ → ℕ) → Type 0
+Responds env limit = (a : ℕ) → Bound a → Bound (limit a) →
+    env.foreign foreign-id [ word a ] (scalar (int u64)) ≡ pure (word (limit a))
+
+abbrev pub instantiate : (file : Words) →
+    Resolves [ file ] credit-id mir → Resolves [ file ] limit-id wrapper →
+    (limit : ℕ → ℕ) (env : Environment) (before after : List Words) (i : Image) →
+    link (before ++ (file ∷ after)) ≡ some i →
+    env.target ≡ x86_64 → i.first.unit.max-type-depth ≡ 128 →
+    (combined env i).functions foreign-id ≡ none → Responds env limit →
+    Loaded (combined env i) → Instance limit
+instantiate file credit bridge limit env before after i ok arch depth outside reply boot =
+    let p = combined env i in
+    let at-main = retains file credit-id mir credit env before after i ok in
+    let at-limit = retains file limit-id wrapper bridge env before after i ok in
+    let main : (a b x : ℕ) → enter (on-target p) (invoke a b x) ≡
+          reserving true for_frame (run_function source mir (inputs a b x)) =
+          λ a b x. simp (at-main, pure-bind) in
+    let wrap : (a : ℕ) → enter (on-target p) (request a) ≡
+          reserving true for_frame (run_function source wrapper [ word a ]) =
+          λ a. simp (at-limit, pure-bind) in
+    record {
+      code = p;
+      loaded = boot;
+      outer = rw (same p arch depth) at main;
+      middle = rw (same p arch depth) at wrap;
+      inner = λ a ha hl. rw outside (ap (reserving true for_frame) (reply a ha hl))
+    }
+
 -- Exact 10-step MIR machine trajectory for `app::credit` calling `app::limit`
 -- and receiving the synchronous host reply `limit a`.
-mod _ (limit : ℕ → ℕ) (a b x v : ℕ) where
+mod _ (limit : ℕ → ℕ) (q : Instance limit) (a b x v : ℕ) where
   abbrev p : Program
-  p = program limit
+  p = q.code
 
   abbrev m0 : State
-  m0 = one-thread (new_thread (invoke a b x))
+  m0 = alone q.loaded.memory (new_thread (invoke a b x))
 
   abbrev m1 : State
-  m1 = one-thread (at_node (root (enter p (invoke a b x))) [ pure ])
+  m1 = alone q.loaded.memory (at_node (root (enter p (invoke a b x))) [ pure ])
 
   abbrev m2 : State
-  m2 = one-thread (at_node (op (inr (request a)) (answer a b x)) [ pure ])
+  m2 = alone q.loaded.memory (at_node (op (inr (request a)) (answer a b x)) [ pure ])
 
   abbrev m3 : State
-  m3 = one-thread (at_node (root (enter p (request a))) [ answer a b x, pure ])
+  m3 = alone q.loaded.memory (at_node (root (enter p (request a))) [ answer a b x, pure ])
 
   abbrev m4 : State
-  m4 = one-thread (at_node (op (inr (external a)) (forward a)) [ answer a b x, pure ])
+  m4 = alone q.loaded.memory (at_node (op (inr (external a)) (forward a)) [ answer a b x, pure ])
 
   abbrev m5 : State
-  m5 = one-thread (at_node (root (enter p (external a))) [ forward a, answer a b x, pure ])
+  m5 = alone q.loaded.memory (at_node (root (enter p (external a))) [ forward a, answer a b x, pure ])
 
   abbrev m6 : State
-  m6 = one-thread (at_node (ret (word (limit a))) [ forward a, answer a b x, pure ])
+  m6 = alone q.loaded.memory (at_node (ret (word (limit a))) [ forward a, answer a b x, pure ])
 
   abbrev m7 : State
-  m7 = one-thread (at_node (ret (word (limit a))) [ answer a b x, pure ])
+  m7 = alone q.loaded.memory (at_node (ret (word (limit a))) [ answer a b x, pure ])
 
   abbrev m8 : State
-  m8 = one-thread (at_node (ret (word v)) [ pure ])
+  m8 = alone q.loaded.memory (at_node (ret (word v)) [ pure ])
 
   abbrev m9 : State
-  m9 = one-thread (at_node (ret (word v)) [])
+  m9 = alone q.loaded.memory (at_node (ret (word v)) [])
 
   abbrev m10 : State
   m10 = halted (returned (word v)) []
@@ -151,6 +207,19 @@ mod _ (limit : ℕ → ℕ) (a b x v : ℕ) where
   trace-empty (suc (suc (suc (suc (suc (suc (suc (suc zero)))))))) = refl
   trace-empty (suc (suc (suc (suc (suc (suc (suc (suc (suc zero))))))))) = refl
   trace-empty (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc _)))))))))) = refl
+
+  unchanged-ram : (k : ℕ) → Keeps q.loaded.memory (mir-at k)
+  unchanged-ram zero = tt
+  unchanged-ram (suc zero) = refl
+  unchanged-ram (suc (suc zero)) = refl
+  unchanged-ram (suc (suc (suc zero))) = refl
+  unchanged-ram (suc (suc (suc (suc zero)))) = refl
+  unchanged-ram (suc (suc (suc (suc (suc zero))))) = refl
+  unchanged-ram (suc (suc (suc (suc (suc (suc zero)))))) = refl
+  unchanged-ram (suc (suc (suc (suc (suc (suc (suc zero))))))) = refl
+  unchanged-ram (suc (suc (suc (suc (suc (suc (suc (suc zero)))))))) = refl
+  unchanged-ram (suc (suc (suc (suc (suc (suc (suc (suc (suc zero))))))))) = refl
+  unchanged-ram (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc _)))))))))) = refl
 
   running-positive : (k : ℕ) → (ts : List Thread) × (w : World) × (mir-at (suc k) ≡ running ts w)
   running-positive zero = (_, _, refl)
@@ -182,26 +251,26 @@ mod _ (limit : ℕ → ℕ) (a b x v : ℕ) where
   step-at _ _ _ zero =
       schedules _ _ 0 _ refl refl (halts _ (returned (word v)) refl)
   step-at _ _ _ (suc zero) =
-      subst (λ nd. Step p m8 (one-thread (at_node nd [])))
+      subst (λ nd. Step p m8 (alone q.loaded.memory (at_node nd [])))
         (root-node {E = Op ⊕ Call} (ret (word v)))
         (schedules _ _ 0 _ refl refl (moves (returns (word v) pure [])))
   step-at _ _ tr (suc (suc zero)) =
       let eq : root (answer a b x (word (limit a))) ≡ ret (word v) =
             ap root tr.1 ∙ root-node {E = Op ⊕ Call} (ret (word v)) in
-      subst (λ nd. Step p m7 (one-thread (at_node nd [ pure ]))) eq
+      subst (λ nd. Step p m7 (alone q.loaded.memory (at_node nd [ pure ]))) eq
         (schedules _ _ 0 _ refl refl (moves (returns (word (limit a)) (answer a b x) [ pure ])))
   step-at _ hl _ (suc (suc (suc zero))) =
       let pass : forward a (word (limit a)) ≡ pure (word (limit a)) =
             simp (fit-u64 (limit a) hl, pure-bind) in
       let eq : root (forward a (word (limit a))) ≡ ret (word (limit a)) =
             ap root pass ∙ root-node {E = Op ⊕ Call} (ret (word (limit a))) in
-      subst (λ nd. Step p m6 (one-thread (at_node nd [ answer a b x, pure ]))) eq
+      subst (λ nd. Step p m6 (alone q.loaded.memory (at_node nd [ answer a b x, pure ]))) eq
         (schedules _ _ 0 _ refl refl (moves (returns (word (limit a)) (forward a) [ answer a b x, pure ])))
-  step-at _ _ _ (suc (suc (suc (suc zero)))) =
+  step-at ha hl _ (suc (suc (suc (suc zero)))) =
       let before : Thread = at_node (op (inl (reserve for_frame)) (λ _. pure (word (limit a))))
             [ forward a, answer a b x, pure ] in
-      rw root-node (
-        subst (λ nd. Step p (one-thread before) (one-thread (at_node nd [ forward a, answer a b x, pure ])))
+      rw (q.inner a ha hl, root-node) (
+        subst (λ nd. Step p (alone q.loaded.memory before) (alone q.loaded.memory (at_node nd [ forward a, answer a b x, pure ])))
           (root-node {E = Op ⊕ Call} (ret (word (limit a))))
           (schedules [ before ] _ 0 before refl refl
             (moves (reserves for_frame (λ _. pure (word (limit a))) [ forward a, answer a b x, pure ]))))
@@ -209,7 +278,7 @@ mod _ (limit : ℕ → ℕ) (a b x v : ℕ) where
       schedules _ _ 0 _ refl refl (moves (calls (external a) (forward a) [ answer a b x, pure ]))
   step-at ha _ _ (suc (suc (suc (suc (suc (suc zero)))))) =
       let bridge : enter p (request a) ≡ reserving true for_frame (run_function source wrapper [ word a ]) =
-            simp pure-bind in
+            q.middle a in
       let ask : run_function source wrapper [ word a ] ≡ node (op (inr (external a)) (forward a)) =
             simp (fit-u64 a ha, pure-bind, trigger-bind, node-bind) in
       let body : enter p (request a) ≡ reserving true for_frame (node (op (inr (external a)) (forward a))) =
@@ -217,7 +286,7 @@ mod _ (limit : ℕ → ℕ) (a b x v : ℕ) where
       let before : Thread = at_node (op (inl (reserve for_frame)) (λ _. node (op (inr (external a)) (forward a))))
             [ answer a b x, pure ] in
       rw body (rw root-node (
-        subst (λ nd. Step p (one-thread before) (one-thread (at_node nd [ answer a b x, pure ])))
+        subst (λ nd. Step p (alone q.loaded.memory before) (alone q.loaded.memory (at_node nd [ answer a b x, pure ])))
           (root-node {E = Op ⊕ Call} (op (inr (external a)) (forward a)))
           (schedules [ before ] _ 0 before refl refl
             (moves (reserves for_frame (λ _. node (op (inr (external a)) (forward a))) [ answer a b x, pure ])))))
@@ -225,13 +294,13 @@ mod _ (limit : ℕ → ℕ) (a b x v : ℕ) where
       schedules _ _ 0 _ refl refl (moves (calls (request a) (answer a b x) [ pure ]))
   step-at _ _ tr (suc (suc (suc (suc (suc (suc (suc (suc zero)))))))) =
       let start : enter p (invoke a b x) ≡ reserving true for_frame (run_function source mir (inputs a b x)) =
-            simp pure-bind in
+            q.outer a b x in
       let body : enter p (invoke a b x) ≡ reserving true for_frame (node (op (inr (request a)) (answer a b x))) =
             start ∙ ap (reserving true for_frame) tr.0 in
       let before : Thread = at_node (op (inl (reserve for_frame)) (λ _. node (op (inr (request a)) (answer a b x))))
             [ pure ] in
       rw body (rw root-node (
-        subst (λ nd. Step p (one-thread before) (one-thread (at_node nd [ pure ])))
+        subst (λ nd. Step p (alone q.loaded.memory before) (alone q.loaded.memory (at_node nd [ pure ])))
           (root-node {E = Op ⊕ Call} (op (inr (request a)) (answer a b x)))
           (schedules [ before ] _ 0 before refl refl
             (moves (reserves for_frame (λ _. node (op (inr (request a)) (answer a b x))) [ pure ])))))
@@ -244,7 +313,7 @@ mod _ (limit : ℕ → ℕ) (a b x v : ℕ) where
 abbrev pub CreditConfig : Type 0
 CreditConfig = InstState × Words
 
-mod _ (limit : ℕ → ℕ) (a b x v : ℕ) (mem0 : Words) (callee : Code) (locals : Words)
+mod _ (limit : ℕ → ℕ) (q : Instance limit) (a b x v : ℕ) (mem0 : Words) (callee : Code) (locals : Words)
     (ha : Bound a) (hl : Bound (limit a)) (tr : Trace a b x (limit a) v) where
 
   abbrev step-fn : InstState → Option InstState
@@ -260,7 +329,7 @@ mod _ (limit : ℕ → ℕ) (a b x v : ℕ) (mem0 : Words) (callee : Code) (loca
   CreditForeign s = s.1
 
   abbrev pub CreditVisible : State → Words → Type 0
-  CreditVisible _ bytes = bytes ≡ mem0
+  CreditVisible s bytes = Keeps q.loaded.memory s × bytes ≡ mem0
 
   abbrev pub CreditEnds : CreditConfig → Outcome → Type 0
   CreditEnds s out = (s.0 ≡ inst-returned v [] [ a ]) × (out ≡ returned (word v))
@@ -270,51 +339,51 @@ mod _ (limit : ℕ → ℕ) (a b x v : ℕ) (mem0 : Words) (callee : Code) (loca
 
   abbrev pub CreditRel : CreditConfig → State → Type 0
   CreditRel s ms =
-      (st : Stops step-fn s.0 [ a ] v) × (ms ≡ mir-at limit a b x v (stops-left st)) × (s.1 ≡ mem0)
+      (st : Stops step-fn s.0 [ a ] v) × (ms ≡ mir-at limit q a b x v (stops-left st)) × (s.1 ≡ mem0)
 
   abbrev pub CreditMatch : CreditConfig → Type 0
-  CreditMatch = Match (program limit) (invoke a b x) CreditConfig CreditMove
+  CreditMatch = Match q.code (invoke a b x) CreditConfig CreditMove
       CreditEvents CreditForeign CreditVisible CreditEnds CreditLive CreditRel
 
   abbrev pub CreditRules : Type 0
-  CreditRules = Rules (program limit) (invoke a b x) CreditConfig CreditMove
+  CreditRules = Rules q.code (invoke a b x) CreditConfig CreditMove
       CreditEvents CreditForeign CreditVisible CreditEnds CreditLive CreditRel
 
   advance-stops : {c d : CreditConfig} (st : Stops step-fn c.0 [ a ] v) (ms : State)
-      → ms ≡ mir-at limit a b x v (stops-left st) → c.1 ≡ mem0
+      → ms ≡ mir-at limit q a b x v (stops-left st) → c.1 ≡ mem0
       → CreditMove c d
-      → (after : CreditMatch d) × Step (program limit) ms after.state
+      → (after : CreditMatch d) × Step q.code ms after.state
   advance-stops (done stuck) _ _ _ (go, _) = absurd (none-ne-some _ (sym stuck ∙ go))
   advance-stops {d = (d0, d1)} (next {y} go _ rest) ms eq mem-eq (step-eq, mem-keep) =
       let same : y ≡ d0 = some-injective _ _ (sym go ∙ step-eq) in
       let mem-after : d1 ≡ mem0 = mem-keep ∙ mem-eq in
-      let at-y : (after : CreditMatch (y, d1)) × Step (program limit) ms after.state =
+      let at-y : (after : CreditMatch (y, d1)) × Step q.code ms after.state =
             (record {
-              state = mir-at limit a b x v (stops-left rest);
+              state = mir-at limit q a b x v (stops-left rest);
               relates = (rest, refl, mem-after);
-              history = trace-empty limit a b x v (stops-left rest);
-              memory = mem-after;
-            }, subst (λ st0. Step (program limit) st0 (mir-at limit a b x v (stops-left rest)))
-                 (sym eq) (step-at limit a b x v ha hl tr (stops-left rest))) in
-      subst (λ z. (after : CreditMatch (z, d1)) × Step (program limit) ms after.state) same at-y
+              history = trace-empty limit q a b x v (stops-left rest);
+              memory = (unchanged-ram limit q a b x v (stops-left rest), mem-after);
+            }, subst (λ st0. Step q.code st0 (mir-at limit q a b x v (stops-left rest)))
+                 (sym eq) (step-at limit q a b x v ha hl tr (stops-left rest))) in
+      subst (λ z. (after : CreditMatch (z, d1)) × Step q.code ms after.state) same at-y
 
   finish-stops : {c : CreditConfig} (st : Stops step-fn c.0 [ a ] v) (ms : State) (out : Outcome)
-      → ms ≡ mir-at limit a b x v (stops-left st) → CreditEnds c out
+      → ms ≡ mir-at limit q a b x v (stops-left st) → CreditEnds c out
       → step-fn (inst-returned v [] [ a ]) ≡ none
       → ms ≡ halted out []
   finish-stops st ms out eq (done-s, done-out) stuck =
       let z : stops-left st ≡ 0 =
             (subst (λ z. (q : Stops step-fn z [ a ] v) → (stops-left q ≡ 0) × (v ≡ v))
               (sym done-s) (done-zero stuck) st).0 in
-      eq ∙ ap (mir-at limit a b x v) z ∙ ap (λ o. halted o []) (sym done-out)
+      eq ∙ ap (mir-at limit q a b x v) z ∙ ap (λ o. halted o []) (sym done-out)
 
   active-stops : {c : CreditConfig} (st : Stops step-fn c.0 [ a ] v) (ms : State)
-      → ms ≡ mir-at limit a b x v (stops-left st) → CreditLive c
+      → ms ≡ mir-at limit q a b x v (stops-left st) → CreditLive c
       → (ts : List Thread) × (w : World) × (ms ≡ running ts w)
   active-stops st ms eq is-live =
       let pos-k = live-positive is-live st in
-      let run = running-positive limit a b x v pos-k.0 in
-      (run.0, run.1, eq ∙ ap (mir-at limit a b x v) pos-k.1 ∙ run.2)
+      let run = running-positive limit q a b x v pos-k.0 in
+      (run.0, run.1, eq ∙ ap (mir-at limit q a b x v) pos-k.1 ∙ run.2)
 
   pub credit-rules : step-fn (inst-returned v [] [ a ]) ≡ none → CreditRules
   credit-rules stuck = record {
@@ -328,27 +397,27 @@ mod _ (limit : ℕ → ℕ) (a b x v : ℕ) (mem0 : Words) (callee : Code) (loca
 
   pub credit-prefix : (stuck : step-fn (inst-returned v [] [ a ]) ≡ none)
       → (start : CreditConfig) (first : CreditMatch start)
-      → Starts (program limit) (invoke a b x) first.state
+      → Starts q.code (invoke a b x) first.state
       → (t : CreditConfig)
-      → Path (program limit) (invoke a b x) CreditConfig CreditMove
+      → Path q.code (invoke a b x) CreditConfig CreditMove
           CreditEvents CreditForeign CreditVisible CreditEnds CreditLive CreditRel start t
-      → MayHaveTrace (program limit) (invoke a b x) []
-        × ((s : State) × Steps (program limit) first.state s × CreditRel t s × (t.1 ≡ mem0))
+      → MayHaveTrace q.code (invoke a b x) []
+        × ((s : State) × Steps q.code first.state s × CreditRel t s × CreditVisible s t.1)
   credit-prefix stuck start first begins t path =
-      prefix (program limit) (invoke a b x) CreditConfig CreditMove
+      prefix q.code (invoke a b x) CreditConfig CreditMove
         CreditEvents CreditForeign CreditVisible CreditEnds CreditLive CreditRel
         (credit-rules stuck) start first begins t path
 
   pub credit-ending : (stuck : step-fn (inst-returned v [] [ a ]) ≡ none)
       → (start : CreditConfig) (first : CreditMatch start)
-      → Starts (program limit) (invoke a b x) first.state
+      → Starts q.code (invoke a b x) first.state
       → (t : CreditConfig)
-      → Path (program limit) (invoke a b x) CreditConfig CreditMove
+      → Path q.code (invoke a b x) CreditConfig CreditMove
           CreditEvents CreditForeign CreditVisible CreditEnds CreditLive CreditRel start t
       → (out : Outcome) → CreditEnds t out
-      → MayEnd (program limit) (invoke a b x) out []
+      → MayEnd q.code (invoke a b x) out []
   credit-ending stuck start first begins t path out ended =
-      ending (program limit) (invoke a b x) CreditConfig CreditMove
+      ending q.code (invoke a b x) CreditConfig CreditMove
         CreditEvents CreditForeign CreditVisible CreditEnds CreditLive CreditRel
         (credit-rules stuck) start first begins t path out ended
 
@@ -363,39 +432,68 @@ mod _ (limit : ℕ → ℕ) (a b x v : ℕ) (mem0 : Words) (callee : Code) (loca
 abbrev Frames : Type 0
 Frames = (List (ℕ × ℕ) × Code) × (List (ℕ × ℕ) × Code)
 
-abbrev pub CreditSimulatedAt : Option Frames → Type 0
-CreditSimulatedAt none = ⊥
-CreditSimulatedAt (some pair) =
-    (limit balances : ℕ → ℕ) (a x : ℕ) (mem0 : Words)
+abbrev pub At : (limit : ℕ → ℕ) → Instance limit → Option Frames → Type 0
+At _ _ none = ⊥
+At limit q (some pair) =
+    (balances : ℕ → ℕ) (a x : ℕ) (mem0 : Words)
     → (ha : Bound a) → (hb : Bound (balances a)) → (hx : Bound x) → (hl : Bound (limit a))
     → let v = policy (balances a) x (limit a) (dec_lt (limit a) (balances a + x)) in
       let start : CreditConfig =
             (inst-active pair.0.1 [] (a ∷ balances a ∷ x ∷ initial pair.0.0) [] [] [], mem0) in
       (tr : Trace a (balances a) x (limit a) v)
-      × CreditRules limit a (balances a) x v mem0 pair.1.1 (initial pair.1.0) ha hl tr
-      × CreditMatch limit a (balances a) x v mem0 pair.1.1 (initial pair.1.0) ha hl tr start
-      × Starts (program limit) (invoke a (balances a) x) (m0 limit a (balances a) x v)
+      × CreditRules limit q a (balances a) x v mem0 pair.1.1 (initial pair.1.0) ha hl tr
+      × (first : CreditMatch limit q a (balances a) x v mem0 pair.1.1 (initial pair.1.0) ha hl tr start)
+      × Starts q.code (invoke a (balances a) x) first.state
       × (commit balances a v a ≡ v)
       × ((id : ℕ) → id ≢ a → commit balances a v id ≡ balances id)
 
-abbrev pub CreditSimulated : Words → Type 0
-CreditSimulated file = CreditSimulatedAt (read-credit file)
-
-pub simulate-credit : (file : Words) → Instructions file → CreditSimulated file
-simulate-credit file decoded =
-    rw decoded (λ limit balances a x mem0 ha hb hx hl.
+pub run-in : (file : Words) → Instructions file →
+    (limit : ℕ → ℕ) (q : Instance limit) → At limit q (read-credit file)
+run-in file decoded limit q =
+    rw decoded (λ balances a x mem0 ha hb hx hl.
       let v = policy (balances a) x (limit a) (dec_lt (limit a) (balances a + x)) in
       let run = theorem limit a (balances a) x hl in
       let tr = ((agrees limit balances a x ha hb hx hl).1 [ a ] v run).1 in
       let stops = follow limit run [] [] [ a ] v (done refl) in
       let ge10 = credit-ge10 limit a (balances a) x v stops in
-      let rules = credit-rules limit a (balances a) x v mem0 _ _ ha hl tr refl in
-      let init : CreditMatch limit a (balances a) x v mem0 _ _ ha hl tr
+      let rules = credit-rules limit q a (balances a) x v mem0 _ _ ha hl tr refl in
+      let init : CreditMatch limit q a (balances a) x v mem0 _ _ ha hl tr
                    (inst-begin limit a (balances a) x, mem0) = record {
-            state = m0 limit a (balances a) x v;
-            relates = (stops, sym (at-least-ten limit a (balances a) x v (stops-left stops) ge10), refl);
+            state = m0 limit q a (balances a) x v;
+            relates = (stops, sym (at-least-ten limit q a (balances a) x v (stops-left stops) ge10), refl);
             history = refl;
-            memory = refl;
+            memory = (refl, refl);
           } in
       let upd = account balances a v in
-      (tr, rules, init, (placement, refl), upd.0, upd.1))
+      (tr, rules, init, starts q.code (invoke a (balances a) x) q.loaded, upd.0, upd.1))
+
+abbrev pub CreditSimulated : Words → Type 0
+CreditSimulated file = (limit : ℕ → ℕ) → At limit (example limit) (read-credit file)
+
+pub simulate-credit : (file : Words) → Instructions file → CreditSimulated file
+simulate-credit file decoded limit = run-in file decoded limit (example limit)
+
+-- The host contract applies only to the declared query. Defining the
+-- foreign ID in a linked library changes the call and needs another proof.
+abbrev pub InFiles : Words → Words → Type 0
+InFiles file wasm =
+    (credit : Resolves [ file ] credit-id mir) ×
+    (bridge : Resolves [ file ] limit-id wrapper) ×
+    (resolve [ file ] foreign-id ≡ none) × (standard : Standard file) ×
+    ((limit : ℕ → ℕ) (env : Environment) (before after : List Words) (i : Image) →
+     (ok : link (before ++ (file ∷ after)) ≡ some i) →
+     (arch : env.target ≡ x86_64) →
+     (outside : (combined env i).functions foreign-id ≡ none) →
+     (reply : Responds env limit) → (boot : Loaded (combined env i)) →
+     At limit (instantiate file credit bridge limit env before after i ok arch
+          (file-depth file standard before after i ok) outside reply boot)
+       (read-credit wasm))
+
+pub linked-credit : (file wasm : Words) → Instructions wasm →
+    Resolves [ file ] credit-id mir → Resolves [ file ] limit-id wrapper →
+    resolve [ file ] foreign-id ≡ none → Standard file → InFiles file wasm
+linked-credit file wasm decoded credit bridge absent standard =
+    (credit, bridge, absent, standard, λ limit env before after i ok arch outside reply boot.
+      run-in wasm decoded limit
+        (instantiate file credit bridge limit env before after i ok arch
+          (file-depth file standard before after i ok) outside reply boot))

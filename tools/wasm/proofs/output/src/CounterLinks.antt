@@ -169,3 +169,12 @@ duplicate-slot = refl
 
 ordered-slots : skip-runtime 2 [ (14, []), (15, []) ] ≡ some []
 ordered-slots = refl
+
+-- Look up a declaration in its original physical table before using
+-- its payload in a smaller link.
+abbrev pub declared : ℕ → Library → ℕ → Bytes → Bool
+declared depth file id body =
+    elim (library depth file blank >>= λ index. lookup id index.declarations) [
+      | none ↦ false
+      | some value ↦ eqb value (marked body)
+    ]

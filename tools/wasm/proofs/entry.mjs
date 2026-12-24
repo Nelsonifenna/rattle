@@ -118,9 +118,12 @@ from Prim.Native.Nat use ℕ
 from RattleTrees.Proofs.Tree use pure-bind
 from RattleWasm.Binary use positive${n < 64 ? '' : ', more'}
 from RattleWasmOutput.Entry use Checked, ${b ? 'added, sum-rhs, addition' : 'checked, literal-rhs'}
-from RattleWasmOutput.EntrySimulation use EntrySimulated, simulate-progress
+from RattleWasmOutput.EntrySimulation use EntrySimulated, simulate-progress, InFiles, linked-entry, extend
+from RattleWasmOutput.MirInitial use ${b ? 'sum' : 'literal'}
 from RattleWasmOutput.Sections use Entry as DecodedEntry, Projection
 from RattleWasmOutput.Packed use EntryRecords
+from RattleWasmOutput.MirStartup use startup
+from std.Option use none
 from RattleWasmOutput.MirDecoder use EntryUnit, entry-unit
 from RattleWasmOutput.Source use EntryLowering, lower-entry, Entry as SourceEntry, Translation, EntryEvidence, checked-entry, entry-terms
 from RattleWasmOutput.Trace use Agreement, agree
@@ -176,12 +179,18 @@ linked = agree {rhs = ${rhs}} {n = ${n}} {budget = ${budget}} {imm = ${imm}}
 pub simulated : EntrySimulated (${rhs}) ${n} ${imm}
 simulated = simulate-progress {rhs = ${rhs}} {n = ${n}} {imm = ${imm}} entry.0 (progress {imm = ${imm}} linked.2 covered)
 
+pub application : InFiles mir-bytes ${n} ${imm}
+application = linked-entry mir-bytes (${rhs}) ${n} ${imm} lowering.3 refl
+    (extend (${rhs}) ${n} ${imm} (${b ? 'sum ' + values.join(' ') : 'literal ' + n})
+        entry.0 (progress {imm = ${imm}} linked.2 covered))
+
 pub translation : Translation source-bytes mir-bytes module-bytes
     (${rhs}) ${n} ${budget} ${imm} runtime names
-translation = (parsed, packed, linked, simulated)
+translation = (parsed, packed, linked, simulated, application)
 
 pub certificate : EntryEvidence entry-terms source-bytes mir-bytes module-bytes ${n}
 certificate = checked-entry (${rhs}) ${budget} ${imm} runtime names translation lowering
+    (startup mir-bytes none (tt, λ _. refl))
 `
 }
 
