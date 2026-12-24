@@ -27,6 +27,7 @@ reject_translation() {
     printf 'fn main() -> u8 { 20 + 22 }\n' > main.rt
     "$work/prefix/wasm/bin/rattle-wasm" build
     cli="$work/prefix/wasm/bin/rattle-wasm"
+    RATTLE_WASM_CLI="$cli" node --test "$root/tools/wasm/tests/source.test.mjs"
     "$cli" prove
     "$cli" verify
     cp .rattle-wasm/certificate.json "$work/entry.json"

@@ -150,6 +150,75 @@ function foreign(profile, out) {
     }
 }
 
+// Follow compiler/syntax/src/{scan,raw}.rt for the tokens used by the profile.
+// The compiler still receives the original bytes, including literal contents.
+function* sourceTokens(text) {
+    // A quote followed by a word can start a lifetime. Match a character
+    // first only for an escape or a single scalar followed by a closing quote.
+    const token = /[ \t\n\r\f]+|\/\/[^\n]*|\/\*|[bc]?r(#*)"|[bc]?"|b?'(?=\\|.')|'\w+|r#\w+|\w+|./suy
+    while (token.lastIndex < text.length) {
+        const [part, hashes] = token.exec(text)
+        if (/^[ \t\n\r\f]/.test(part) || part.startsWith('//')) continue
+        if (part === '/*') {
+            let depth = 1
+            while (depth) {
+                if (token.lastIndex >= text.length) throw Error('Unterminated block comment')
+                if (text.startsWith('/*', token.lastIndex)) {
+                    depth++
+                    token.lastIndex += 2
+                } else if (text.startsWith('*/', token.lastIndex)) {
+                    depth--
+                    token.lastIndex += 2
+                } else token.lastIndex++
+            }
+            continue
+        }
+        if (hashes !== undefined) {
+            const end = text.indexOf('"' + hashes, token.lastIndex)
+            if (end < 0) throw Error('Unterminated raw string')
+            token.lastIndex = end + 1 + hashes.length
+        } else if (part.endsWith('"') || part.endsWith("'")) {
+            const quote = part.at(-1)
+            while (text[token.lastIndex] !== quote) {
+                if (token.lastIndex >= text.length) throw Error('Unterminated quoted literal')
+                token.lastIndex += text[token.lastIndex] === '\\' ? 2 : 1
+            }
+            token.lastIndex++
+        } else {
+            yield part
+            continue
+        }
+        // A literal separates surrounding tokens even when its contents are ignored.
+        yield 'literal'
+    }
+}
+
+function checkSource(source, profile, hasWasiImports) {
+    const foreign = profile === 'library' || profile === 'ffi' || hasWasiImports
+    const unsupported = new Set([
+        'include',
+        'include_str',
+        'include_bytes',
+        'asm',
+        'global_asm',
+        'env',
+        'option_env'
+    ])
+    let previous, older
+    for (const word of sourceTokens(source.toString('utf8'))) {
+        if (
+            unsupported.has(word) ||
+            (word === 'thread' && profile !== 'threads') ||
+            (!foreign && (word === 'unsafe' || word === 'extern')) ||
+            (older === 'mod' && /^(?:r#)?\w+$/.test(previous) && word === ';') ||
+            (older === '#' && previous === '[' && word === 'path')
+        )
+            throw Error('Unsupported source in the standalone profile')
+        older = previous
+        previous = word
+    }
+}
+
 export function build(source, out, profile = 'node') {
     if (!['node', 'threads', 'wasi', 'ffi', 'library'].includes(profile)) throw Error('Unknown profile')
     const id = identity()
@@ -157,16 +226,7 @@ export function build(source, out, profile = 'node') {
     const declarations = profile === 'wasi' && existsSync(manifest) ? read(manifest) : null
     const calls = declarations ? JSON.parse(declarations) : []
     const bindings = wasiBindings(calls)
-    if (
-        (profile !== 'threads' && /\bthread\b/.test(source.toString())) ||
-        (!['library', 'ffi'].includes(profile) &&
-            !bindings.length &&
-            /\b(?:unsafe|extern)\b/.test(source.toString())) ||
-        /\b(?:include(?:_str|_bytes)?|asm|global_asm|env|option_env)\b|\bmod\s+\w+\s*;|#\s*\[\s*path\b/.test(
-            source.toString()
-        )
-    )
-        throw Error('Unsupported source in the standalone profile')
+    checkSource(source, profile, bindings.length > 0)
     const dir = mkdtempSync(join(tmpdir(), 'rattle-build-'))
     try {
         const ffi = foreign(profile, out)
