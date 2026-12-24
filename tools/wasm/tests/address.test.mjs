@@ -18,6 +18,7 @@ import { checkListing, inspect } from '../inspect.mjs'
 import { addressEvidence, initialization, mutexEvidence } from '../proofs/address.mjs'
 import { list } from '../proofs/deposit.mjs'
 import { mutate } from './counter/check.mjs'
+import { verifyCounter } from './counter/image.mjs'
 import { verifyTerm } from '../proofs/entry.mjs'
 
 function project(t) {
@@ -61,15 +62,16 @@ test('Reject a missing or misplaced WABT instruction before checking memory', (t
     assert.throws(() => checkListing(bytes, listing + '\n' + load), /after the code section/)
 })
 
-// Observe the instructions outside the current Counter execution proof.
-// Keep the original payloads so equal bytes on a different fd cannot pass.
-test('Trace Counter writes and distinguish a redirected descriptor from a trapping helper', async (t) => {
+test('Derive Counter writes from the module and reject both edited output claims', async (t) => {
     const dir = project(t)
     const source = read(new URL('./counter/main.rt', import.meta.url))
     const expected = read(new URL('./counter/expected.txt', import.meta.url))
-    build(source, dir)
+    const report = build(source, dir)
     const file = join(dir, 'program.wasm')
     const original = read(file)
+    const mir = read(join(dir, 'program.rtm'))
+    assert.equal(report.module, sha(original))
+    assert.equal(report.mir, sha(mir))
     const listing = execFileSync('wasm-objdump', ['-d', file], {
         encoding: 'utf8',
         maxBuffer: 8 * 1024 * 1024
@@ -111,7 +113,7 @@ test('Trace Counter writes and distinguish a redirected descriptor from a trappi
                 report: assert.fail,
                 write(descriptor, ptr, len) {
                     const view = new Uint8Array(exports.memory.buffer, Number(ptr), Number(len))
-                    trace.push([descriptor, Buffer.from(view)])
+                    trace.push([descriptor, ptr, len, Buffer.from(view)])
                     return len
                 }
             }
@@ -124,19 +126,120 @@ test('Trace Counter writes and distinguish a redirected descriptor from a trappi
         } else {
             assert.equal(exports._start(), 0)
             assert.deepEqual(trace, [
-                [fd, expected.subarray(0, 39)],
-                [fd, expected.subarray(39, 79)],
-                [fd, expected.subarray(79, 118)]
+                [fd, 8454208n, 39n, expected.subarray(0, 39)],
+                [fd, 8454208n, 40n, expected.subarray(39, 79)],
+                [fd, 8454208n, 39n, expected.subarray(79, 118)]
             ])
             assert.equal(result.reason, 'return')
             assert.equal(result.code, 0)
         }
         assert.deepEqual(result.stdout, fd === 1n ? expected : Buffer.alloc(0))
+        const check = () => verifyCounter(source, mir, bytes, expected, fd)
+        if (fd === 1n) check()
+        else assert.throws(check, /TypeMismatch.*verify-execution/)
     }
 
     await observe(original, 1n)
     await observe(edit(descriptor, [0x20, 0], [0x41, 2]), 2n)
     await observe(edit(helper[1], [0x20, 0], [0, 0]), null)
+})
+
+test('Stop before a Counter write that exceeds the remaining host budget', async (t) => {
+    const dir = project(t)
+    const expected = read(new URL('./counter/expected.txt', import.meta.url))
+    build(read(new URL('./counter/main.rt', import.meta.url)), dir)
+    const bytes = read(join(dir, 'program.wasm'))
+    for (const [limit, written] of [
+        [38, 0],
+        [39, 39],
+        [78, 39],
+        [79, 79],
+        [117, 79],
+        [118, 118]
+    ]) {
+        const result = await execute(bytes, { timeoutMs: 10000, outputBytes: limit }, false)
+        assert.equal(result.reason, written === 118 ? 'return' : 'output-limit')
+        assert.equal(result.code, written === 118 ? 0 : 1)
+        assert.deepEqual(result.stdout, expected.subarray(0, written))
+    }
+})
+
+test('Explore both answers to every Counter memory growth request', (t) => {
+    const dir = project(t)
+    const expected = read(new URL('./counter/expected.txt', import.meta.url))
+    build(read(new URL('./counter/main.rt', import.meta.url)), dir)
+    // Let the test host refuse an allocation even below the engine limit.
+    // The AnTT check above always reads the untouched module.
+    const text = execFileSync('wasm2wat', [join(dir, 'program.wasm')], {
+        encoding: 'utf8',
+        maxBuffer: 8 * 1024 * 1024
+    })
+    assert.equal(text.match(/\bmemory\.grow\b/g)?.length, 1)
+    const wat = join(dir, 'growth.wat')
+    const wasm = join(dir, 'growth.wasm')
+    write(
+        wat,
+        text
+            .replace(/^(  \(func )/m, '  (import "test" "grow" (func $grow (param i32) (result i32)))\n$1')
+            .replace('memory.grow', 'call $grow')
+    )
+    execFileSync('wat2wasm', [wat, '-o', wasm])
+    const module = new WebAssembly.Module(read(wasm))
+    const pending = [[]]
+    let printed = 0,
+        refused = 0
+    const fork = Symbol('grow')
+    const abort = Symbol('abort')
+    while (pending.length) {
+        const answers = pending.pop()
+        const writes = []
+        let i = 0
+        const { exports } = new WebAssembly.Instance(module, {
+            rattle: {
+                abort(kind) {
+                    assert.equal(kind, 2)
+                    throw abort
+                },
+                trap: assert.fail,
+                remainder: assert.fail
+            },
+            test: {
+                grow(pages) {
+                    if (i === answers.length) {
+                        assert.ok(i < 18)
+                        pending.push([...answers, false], [...answers, true])
+                        throw fork
+                    }
+                    return answers[i++] ? exports.memory.grow(pages) : -1
+                }
+            },
+            sys: {
+                write(fd, ptr, n) {
+                    assert.equal(fd, 1n)
+                    assert.equal(ptr, 8454208n)
+                    writes.push(Buffer.from(new Uint8Array(exports.memory.buffer, Number(ptr), Number(n))))
+                    return n
+                },
+                report: assert.fail
+            }
+        })
+        try {
+            assert.equal(exports._start(), 0)
+            assert.deepEqual(
+                writes.map((bytes) => bytes.length),
+                [39, 40, 39]
+            )
+            assert.deepEqual(Buffer.concat(writes), expected)
+            printed++
+        } catch (error) {
+            if (error === fork) continue
+            if (error !== abort) throw error
+            assert.deepEqual(writes, [])
+            refused++
+        }
+        assert.equal(i, answers.length)
+    }
+    assert.deepEqual({ printed, refused }, { printed: 68, refused: 9 })
 })
 
 test('Match Counter::add in the application MIR and check each line of guest output', async (t) => {

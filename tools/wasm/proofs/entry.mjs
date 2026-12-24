@@ -229,7 +229,7 @@ checked = certificate
     return sha(JSON.stringify([term, claim]))
 }
 
-export function verifyTerm(text, claim) {
+export function verifyTerm(text, claim, { stepLimit } = {}) {
     const dir = mkdtempSync(join(tmpdir(), 'rattle-entry-'))
     try {
         const mounts = JSON.parse(read(join(root, 'output/antt-project.json'))).mounts
@@ -242,7 +242,12 @@ export function verifyTerm(text, claim) {
         )
         if (claim !== undefined) writeFileSync(join(dir, 'src/Proof.antt'), text)
         writeFileSync(join(dir, 'src/Lib.antt'), claim ?? text)
-        execFileSync(checker, ['check', '--no-cache', 'src'], { cwd: dir, stdio: 'pipe', timeout: 120000 })
+        const limits = stepLimit === undefined ? [] : ['--step-limit', String(stepLimit)]
+        execFileSync(checker, ['check', '--no-cache', ...limits, 'src'], {
+            cwd: dir,
+            stdio: 'pipe',
+            timeout: 120000
+        })
     } catch (error) {
         const diagnostic = [error.stdout, error.stderr]
             .filter(Boolean)

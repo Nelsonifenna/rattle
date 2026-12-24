@@ -31,7 +31,7 @@ main-type = record { parameters = []; results = [ i32 ] }
 abbrev fmt-type : Signature
 fmt-type = record { parameters = [ i64, i64, i64 ]; results = [ i64 ] }
 
-abbrev imports : List Import
+abbrev pub imports : List Import
 imports = [
     record { space = [ 114, 97, 116, 116, 108, 101 ]; name = [ 97, 98, 111, 114, 116 ];
         sig = record { parameters = [ i32 ]; results = [] } },
@@ -193,7 +193,7 @@ pub check-linked : (block : Bytes) → LinkedShape (counter-linked block) → Li
 check-linked block shape = linked-steps (counter-linked block) shape
 
 -- The installed file travels in consecutive chunks to keep terms shallow.
--- The suffix after the write wrapper has no execution proof.
+-- CounterTrace checks the execution separately, including the linked suffix.
 pub record Image : Type 0 where
     pub prefix : Bytes
     pub printing : Bytes

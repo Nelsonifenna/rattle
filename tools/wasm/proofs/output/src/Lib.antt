@@ -24,6 +24,13 @@ pub mod Packed
 pub mod MirDecoder
 pub mod Counter
 pub mod CounterExecution
+pub mod CounterHost
+pub mod CounterTrace
+pub mod CounterMachine
+pub mod CounterInteger
+pub mod CounterImage
+pub mod CounterCode
+pub mod CounterMemory
 pub mod StructuredSource
 pub mod Sections
 pub mod Source

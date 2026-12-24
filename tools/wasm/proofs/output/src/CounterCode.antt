@@ -1,0 +1,128 @@
+-- Decode the structured integer instructions in the validated Counter image.
+-- A function ends at its own end marker. A branch cannot enter a sibling arm.
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌
+from RattleWasmOutput.CounterMemory use Bytes, low
+from RattleWasmOutput.Sections use tagged, u32, ◌>>=◌
+from native.Bool use eqb, leb, ltb
+from native.List use length
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.List use [], ◌∷◌
+from std.Option use Option, none, some
+from std.Path use refl, ◌≡◌
+
+pub data Code : Type 0 where
+  done : Code
+  block : ℕ → Code → Code → Code
+  loop : Code → Code → Code
+  choose : Code → Code → Code → Code
+  branch : ℕ → Code → Code
+  branch-if : ℕ → Code → Code
+  table : Bytes → ℕ → Code → Code
+  call : ℕ → Code → Code
+  get : ℕ → Code → Code
+  put : ℕ → Code → Code
+  tee : ℕ → Code → Code
+  read-global : ℕ → Code → Code
+  write-global : ℕ → Code → Code
+  push : ℕ → Code → Code
+  access : ℕ → ℕ → Code → Code
+  plain : ℕ → Code → Code
+
+abbrev Reader : Type 0 → Type 0
+Reader A = Bytes → Option (A × Bytes)
+
+abbrev signed : ℕ → Reader ℕ
+signed zero _ = none
+signed (suc _) [] = none
+signed (suc n) (b ∷ bs) =
+    cond (ltb b 128) (some (cond (ltb b 64) b (18446744073709551616 + b - 128), bs))
+      (signed n bs >>= λ high. some (low 64 (b - 128 + 128 * high.0), high.1))
+
+abbrev indices : ℕ → Reader Bytes
+indices zero bs = some ([], bs)
+indices (suc n) bs = u32 bs >>= λ i. indices n i.1 >>= λ rest. some (i.0 ∷ rest.0, rest.1)
+
+abbrev Op : Type 0
+Op = Code → Code
+
+abbrev indexed : ℕ → Option (ℕ → Op)
+indexed op = cond (eqb op 32) (some get) (
+    cond (eqb op 33) (some put) (
+      cond (eqb op 34) (some tee) (
+        cond (eqb op 16) (some call) (
+          cond (eqb op 12) (some branch) (
+            cond (eqb op 13) (some branch-if)
+              (cond (eqb op 35) (some read-global) (cond (eqb op 36) (some write-global) none)))))))
+
+abbrev no-operand : ℕ → Reader Op
+no-operand op bs =
+    cond (eqb op 0 || eqb op 15 || eqb op 27 || (leb 69 op && leb op 196)) (some (plain op, bs))
+      none
+
+abbrev bulk : Reader Op
+bulk bs = u32 bs >>= λ sub.
+    cond (eqb sub.0 10) (tagged 0 (tagged 0 λ tail. some (plain 252, tail)) sub.1)
+      (cond (eqb sub.0 11) (tagged 0 (λ tail. some (plain 253, tail)) sub.1) none)
+
+abbrev simple : ℕ → Reader Op
+simple op bs =
+    cond (eqb op 65 || eqb op 66)
+      (signed 10 bs >>= λ v. some (push (low (cond (eqb op 65) 32 64) v.0), v.1))
+      (cond (leb 40 op && leb op 62)
+        (u32 bs >>= λ align. u32 align.1 >>= λ offset.
+          cond (ltb align.0 64) (some (access op offset.0, offset.1)) none)
+        (cond (eqb op 63 || eqb op 64) (tagged 0 (λ tail. some (plain op, tail)) bs)
+          (cond (eqb op 252) (bulk bs) (no-operand op bs))))
+
+abbrev instruction : ℕ → Reader Op
+instruction op bs = select (indexed op)
+  where
+    select : Option (ℕ → Op) → Option (Op × Bytes)
+    select (some f) = u32 bs >>= λ i. some (f i.0, i.1)
+    select none =
+        cond (eqb op 14)
+          (u32 bs >>= λ n. indices n.0 n.1 >>= λ targets.
+            u32 targets.1 >>= λ other. some (table targets.0 other.0, other.1))
+          (simple op bs)
+
+abbrev Arm : Type 0
+Arm = Code × Bool
+
+abbrev closed : (Arm × Bytes) → Option (Code × Bytes)
+closed ((body, false), rest) = some (body, rest)
+closed _ = none
+
+abbrev arms : Reader Arm → (Arm × Bytes) → Option (Op × Bytes)
+arms read ((taken, false), rest) = some (choose taken done, rest)
+arms read ((taken, true), rest) =
+    (read rest >>= closed) >>= λ skipped. some (choose taken skipped.0, skipped.1)
+
+abbrev control : Reader Arm → ℕ → Reader Op
+control read _ [] = none
+control read op (ty ∷ bs) =
+    cond (eqb op 2 && (eqb ty 64 || eqb ty 127 || eqb ty 126))
+      ((read bs >>= closed) >>= λ body. some (block (cond (eqb ty 64) 0 1) body.0, body.1))
+      (cond (eqb op 3 && eqb ty 64) ((read bs >>= closed) >>= λ body. some (loop body.0, body.1))
+        (cond (eqb op 4 && eqb ty 64) (read bs >>= arms read) none))
+
+abbrev sequence : ℕ → Reader Arm
+sequence zero _ = none
+sequence (suc _) [] = none
+sequence (suc n) (b ∷ bs) = cond (eqb b 11 || eqb b 5) (some ((done, eqb b 5), bs)) (
+    cond (leb 2 b && leb b 4) (control (sequence n) b bs) (instruction b bs) >>= λ f.
+    sequence n f.1 >>= λ rest. some ((f.0 rest.0.0, rest.0.1), rest.1))
+
+abbrev pub decode : Bytes → Option Code
+decode bs = finish (sequence (length bs) bs)
+  where
+    finish : Option (Arm × Bytes) → Option Code
+    finish (some ((body, false), [])) = some body
+    finish _ = none
+
+nested :
+    decode [ 2, 64, 4, 64, 65, 127, 5, 65, 1, 11, 11, 11 ]
+    ≡ some (block 0 (choose (push 4294967295 done) (push 1 done) done) done)
+nested = refl
+
+no-extra-end : decode [ 11, 11 ] ≡ none
+no-extra-end = refl

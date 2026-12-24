@@ -1,0 +1,89 @@
+-- Store the little-endian bytes of a touched 4 KiB block in a native number.
+-- All other bytes start at zero. Growing memory changes only the bound.
+from Prim.Native.Nat use
+    bit_and, bit_or, min, shift_left, shift_right, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌
+from native.Bool use eqb, leb, ltb
+from native.List use length
+from std.Bool use Bool, cond, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some
+from std.Path use refl, ◌≡◌
+
+abbrev pub Bytes : Type 0
+Bytes = List ℕ
+
+abbrev pub Memory : Type 0
+Memory = List (ℕ × ℕ)
+
+abbrev pub pack : Bytes → ℕ
+pack [] = 0
+pack (x ∷ xs) = x + shift_left (pack xs) 8
+
+abbrev pub unpack : ℕ → ℕ → Bytes
+unpack zero _ = []
+unpack (suc n) value = bit_and value 255 ∷ unpack n (shift_right value 8)
+
+abbrev find-block : Memory → ℕ → ℕ
+find-block [] _ = 0
+find-block ((i, bits) ∷ rest) j = cond (eqb i j) bits (find-block rest j)
+
+abbrev replace-block : Memory → ℕ → ℕ → Memory
+replace-block [] j value = [ (j, value) ]
+replace-block ((i, bits) ∷ rest) j value =
+    cond (eqb i j) ((j, value) ∷ rest) ((i, bits) ∷ replace-block rest j value)
+
+abbrev pub low : ℕ → ℕ → ℕ
+low n x = bit_and x (shift_left 1 n - 1)
+
+abbrev pub slice : ℕ → ℕ → ℕ → ℕ
+slice bits offset n = low n (shift_right bits offset)
+
+abbrev pub insert : ℕ → ℕ → ℕ → ℕ → ℕ
+insert bits offset n x =
+    let end = offset + n in
+    bit_or (bit_or (low offset bits) (shift_left (low n x) offset))
+      (shift_left (shift_right bits end) end)
+
+-- One transfer may span two blocks. Capture the source before a copy
+-- so overlapping ranges have the same behavior as memory.copy.
+abbrev pub fits : ℕ → ℕ → ℕ → Bool
+fits pages address size = leb size 4096 && leb (address + size) (pages * 65536)
+
+abbrev pub load : Memory → ℕ → ℕ → ℕ
+load ram address size =
+    let i = address / 4096 in
+    let at = address % 4096 in
+    let a = min (4096 - at) size in
+    let first = slice (find-block ram i) (8 * at) (8 * a) in
+    cond (eqb a size) first
+      (first + shift_left (low (8 * (size - a)) (find-block ram (suc i))) (8 * a))
+
+abbrev pub store : Memory → ℕ → ℕ → ℕ → Memory
+store ram address size value =
+    let i = address / 4096 in
+    let at = address % 4096 in
+    let a = min (4096 - at) size in
+    let first = replace-block ram i (insert (find-block ram i) (8 * at) (8 * a) value) in
+    cond (eqb a size) first (
+      replace-block first (suc i)
+        (insert (find-block ram (suc i)) 0 (8 * (size - a)) (shift_right value (8 * a))))
+
+abbrev pub initialize : ℕ → Memory → List (ℕ × Bytes) → Option Memory
+initialize _ ram [] = some ram
+initialize pages ram ((at, bs) ∷ rest) =
+    let n = length bs in
+    cond (fits pages at n) (initialize pages (store ram at n (pack bs)) rest) none
+
+-- After a refused allocation the guest may clear a whole 2 MiB region.
+-- Removing its complete blocks restores their implicit zero values.
+abbrev pub clear : ℕ → ℕ → Memory → Memory
+clear lo hi [] = []
+clear lo hi ((i, bits) ∷ rest) =
+    let tail = clear lo hi rest in cond (leb lo i && ltb i hi) tail ((i, bits) ∷ tail)
+
+clear-range : clear 1 3 [ (0, 7), (1, 8), (2, 9), (3, 10) ] ≡ [ (0, 7), (3, 10) ]
+clear-range = refl
+
+crossing :
+    unpack 6 (load (store (store [] 4094 4 67305985) 4095 2 1541) 4093 6) ≡ [ 0, 1, 5, 6, 4, 0 ]
+crossing = refl

@@ -1,0 +1,100 @@
+-- The installed Node.js host accepts a complete write or stops before it.
+-- Only descriptor 1 contributes to stdout. The caller receives the length.
+from Prim.Native.Nat use ℕ, ◌-◌, ◌≤◌
+from RattleDenotation.Platform use Event
+from RattleIntegers.Integer use pos
+from RattleWasmOutput.Counter use HasAdd, Observed
+from RattleWasmOutput.CounterExecution use imports
+from RattleWasmOutput.CounterImage use Image
+from RattleWasmOutput.CounterMemory use Bytes
+from RattleWasmOutput.CounterTrace use
+    Dialogue, Execution, abort, all-replies, execute, finish, prints, select, send, success,
+    successful
+from RattleWasmOutput.Sections use host-imports
+from RattleWasmOutput.WasiSimulation use wasi-write-events
+from native.Bool use eqb, leb, leb-eq-true_iff
+from native.List use drop, drop-drop, length, take, take-append-drop
+from std.Bool use Bool, cond
+from std.List use List, [], append-nil, ◌++◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub record Evidence (source mir : Bytes) (file : Image) (out : Bytes) : Type 0 where
+  pub method : HasAdd source mir
+  pub expected : Observed source out
+  pub size : length out ≡ 118
+  pub bindings : host-imports file.header ≡ some imports
+  pub execution : Execution file out
+
+pub data Result : Type 0 where
+  accepted : ℕ → ℕ → ℕ → Bytes → Result → Result
+  exit : ℕ → Result
+  stopped : ℕ → Result
+  output-limit : Result
+  invalid : Result
+
+abbrev pub deliver : ℕ → Dialogue → Result
+deliver cap (send fd ptr n payload rest) =
+    cond (leb n cap) (accepted fd ptr n payload (deliver (cap - n) rest)) output-limit
+deliver _ (finish n) = exit n
+deliver _ (abort n) = stopped n
+deliver _ _ = invalid
+
+abbrev pub stdout : Result → Bytes
+stdout (accepted fd _ _ payload rest) = cond (eqb fd 1) payload [] ++ stdout rest
+stdout _ = []
+
+abbrev pub events : Result → List Event
+events (accepted fd _ n payload rest) = wasi-write-events 0 fd payload (pos n) ++ events rest
+events _ = []
+
+abbrev pub full : Bytes → Result
+full out =
+    accepted 1 8454208 39 (take 39 out)
+      (accepted 1 8454208 40 (take 40 (drop 39 out)) (accepted 1 8454208 39 (drop 79 out) (exit 0)))
+
+pub all-bytes : (out : Bytes) → stdout (full out) ≡ out
+all-bytes out =
+    let end = append-nil (drop 79 out) ∙ sym (drop-drop 40 39 out) in
+    let tail = ap (λ s. take 40 (drop 39 out) ++ s) end ∙ take-append-drop 40 (drop 39 out) in
+    ap (λ s. take 39 out ++ s) tail ∙ take-append-drop 39 out
+
+pub fits : (cap : ℕ) (out : Bytes) → 118 ≤ cap → deliver cap (prints 1 out) ≡ full out
+fits cap out bound = rw ((leb-eq-true_iff 39 cap).1 omega) (
+    rw ((leb-eq-true_iff 40 (cap - 39)).1 omega)
+      (rw ((leb-eq-true_iff 39 (cap - 39 - 40)).1 omega) refl))
+
+mod _ (file : Image) (out : Bytes) (execution : Execution file out) where
+  pub prints-all : (cap : ℕ)
+      → 118 ≤ cap
+      → (stdout (deliver cap (success file)) ≡ out)
+        × (events (deliver cap (success file)) ≡ events (full out))
+  prints-all cap bound =
+      let result = ap (deliver cap) (successful file out execution) ∙ fits cap out bound in
+      (ap stdout result ∙ all-bytes out, ap events result)
+
+  -- Every sequence of growth replies gives the same ordered calls up
+  -- to the host limit, or aborts with kind 2 before the first call.
+  pub host-results : (policy : ℕ → Bool) (cap : ℕ)
+      → let actual = deliver cap (select policy 0 (execute file)) in
+        (actual ≡ deliver cap (prints 1 out)) ⊎ (actual ≡ stopped 2)
+  host-results policy cap = result (all-replies file out execution policy)
+    where
+      result : {tree : Dialogue}
+          → (tree ≡ prints 1 out) ⊎ (tree ≡ abort 2)
+          → (deliver cap tree ≡ deliver cap (prints 1 out)) ⊎ (deliver cap tree ≡ stopped 2)
+      result (inl same) = inl (ap (deliver cap) same)
+      result (inr same) = inr (ap (deliver cap) same)
+
+  pub prefix : (policy : ℕ → Bool) (cap n : ℕ)
+      → let bytes = stdout (deliver cap (select policy 0 (execute file))) in
+        (take n bytes ≡ take n (stdout (deliver cap (prints 1 out)))) ⊎ (take n bytes ≡ take n [])
+  prefix policy cap n = result (host-results policy cap)
+    where
+      result : {r : Result}
+          → (r ≡ deliver cap (prints 1 out)) ⊎ (r ≡ stopped 2)
+          → (take n (stdout r) ≡ take n (stdout (deliver cap (prints 1 out))))
+            ⊎ (take n (stdout r) ≡ take n [])
+      result (inl same) = inl (ap (λ r. take n (stdout r)) same)
+      result (inr same) = inr (ap (λ r. take n (stdout r)) same)

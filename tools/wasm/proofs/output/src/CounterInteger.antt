@@ -1,0 +1,70 @@
+-- Integer operators reached by Counter. Refuse an unsupported instruction
+-- and every lossy conversion, even if a later load happens to be in bounds.
+from Prim.Native.Nat use
+    bit_and, bit_or, bit_xor, shift_left, shift_right, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌
+from RattleWasmOutput.CounterMemory use Bytes, low
+from RattleWasmOutput.Sections use ◌>>=◌
+from native.Bool use eqb, leb, ltb
+from std.Bool use Bool, cond, ◌||◌
+from std.List use [], ◌∷◌
+from std.Option use Option, none, some
+from std.Path use refl, ◌≡◌
+
+abbrev flag : Bool → ℕ
+flag b = cond b 1 0
+
+-- Opcodes below are relative to i32.eq and i64.eq.
+abbrev compare : ℕ → ℕ → ℕ → ℕ → Option ℕ
+compare op width a b =
+    let sign = shift_left 1 (width - 1) in
+    cond (eqb op 0) (some (flag (eqb a b))) (
+      cond (eqb op 1) (some (cond (eqb a b) 0 1)) (
+        cond (eqb op 2) (some (flag (ltb (bit_xor sign a) (bit_xor sign b)))) (
+          cond (eqb op 3) (some (flag (ltb a b))) (
+            cond (eqb op 5) (some (flag (ltb b a))) (
+              cond (eqb op 7) (some (flag (leb a b)))
+                (cond (eqb op 9) (some (flag (leb b a))) none))))))
+
+-- The two widths use the same offsets from their add instructions.
+abbrev arithmetic : ℕ → ℕ → ℕ → ℕ → Option ℕ
+arithmetic op width a b = cond (eqb op 0) (some (low width (a + b))) (
+    cond (eqb op 1) (some (low width (a + shift_left 1 width - b))) (
+      cond (eqb op 2) (some (low width (a * b))) (
+        cond (eqb op 4) (cond (eqb b 0) none (some (a / b))) (
+          cond (eqb op 6) (cond (eqb b 0) none (some (a % b))) (
+            cond (eqb op 7) (some (bit_and a b)) (
+              cond (eqb op 8) (some (bit_or a b)) (
+                cond (eqb op 9) (some (bit_xor a b)) (
+                  cond (eqb op 10) (some (low width (shift_left a (b % width))))
+                    (cond (eqb op 12) (some (shift_right a (b % width))) none)))))))))
+
+abbrev binary : ℕ → ℕ → Bytes → Option Bytes
+binary _ _ [] = none
+binary op b (a ∷ stack) =
+    cond (ltb op 70) none (
+      cond (ltb op 80) (compare (op - 70) 32 a b) (
+        cond (ltb op 81) none (
+          cond (ltb op 91) (compare (op - 81) 64 a b) (
+            cond (ltb op 106) none
+              (cond (ltb op 124) (arithmetic (op - 106) 32 a b) (arithmetic (op - 124) 64 a b))))))
+    >>= λ x. some (x ∷ stack)
+
+abbrev select : ℕ → Bytes → Option Bytes
+select c (b ∷ a ∷ stack) = some (cond (eqb c 0) b a ∷ stack)
+select _ _ = none
+
+abbrev pub integer : ℕ → Bytes → Option Bytes
+integer _ [] = none
+integer op (x ∷ stack) = cond (eqb op 167) (cond (ltb x 4294967296) (some (x ∷ stack)) none) (
+    cond (eqb op 173) (some (x ∷ stack)) (
+      cond (eqb op 69 || eqb op 80) (some (flag (eqb x 0) ∷ stack))
+        (cond (eqb op 27) (select x stack) (binary op x stack))))
+
+wrap-negative : integer 107 [ 1, 0 ] ≡ some [ 4294967295 ]
+wrap-negative = refl
+
+no-truncation : integer 167 [ 4294967296 ] ≡ none
+no-truncation = refl
+
+less-than-zero : integer 83 [ 0, 18446744073709551615 ] ≡ some [ 1 ]
+less-than-zero = refl

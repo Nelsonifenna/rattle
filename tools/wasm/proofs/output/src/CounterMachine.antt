@@ -1,0 +1,208 @@
+-- One step of the validated, single-threaded integer guest. The decision
+-- at memory.grow belongs to the engine. A write suspends before its reply.
+from Prim.Native.Nat use shift_left, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌
+from RattleWasmOutput.CounterCode use
+    Code, access, block, branch, branch-if, call, choose, done, get, loop, plain, push, put,
+    read-global, table, tee, write-global
+from RattleWasmOutput.CounterImage use Function, Program, resolve
+from RattleWasmOutput.CounterInteger use integer
+from RattleWasmOutput.CounterMemory use
+    Bytes, Memory, clear, fits, insert, load, slice, store, unpack
+from native.Bool use eqb, leb, ltb
+from native.List use take
+from std.Bool use cond, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+
+pub data Label : Type 0 where
+  target : ℕ → Code → Bytes → Code → Label
+
+-- A frame carries the remaining instructions, stack, packed local values,
+-- local count, result count and innermost label first.
+pub data Frame : Type 0 where
+  frame : Code → Bytes → ℕ → ℕ → ℕ → List Label → Frame
+
+pub record Store : Type 0 where
+  pub stack : ℕ
+  pub heap : ℕ
+  pub pages : ℕ
+  pub ram : Memory
+
+pub data State : Type 0 where
+  active : Frame → List Frame → Store → State
+
+pub data Step : Type 0 where
+  next : State → Step
+  grow : ℕ → State → State → Step
+  write : ℕ → ℕ → ℕ → Bytes → State → Step
+  returned : ℕ → Step
+  aborted : ℕ → Step
+  trap : Step
+  unsupported : Step
+
+abbrev enter : Option Function → Store → Option State
+enter none _ = none
+enter (some f) st =
+    cond (eqb f.parameters 0 && eqb f.results 1)
+      (some (active (frame f.code [] 0 f.locals 1 []) [] st)) none
+
+abbrev pub start : Program → Option State
+start program =
+    enter (resolve program program.entry)
+      (record { stack = program.stack; heap = program.heap; ram = program.memory; pages = 131 })
+
+abbrev resume : ℕ → Bytes → List Frame → Store → Step
+resume (suc zero) (x ∷ _) [] _ = returned x
+resume r stack (frame k saved ls bound results labels ∷ cs) st =
+    next (active (frame k (take r stack ++ saved) ls bound results labels) cs st)
+resume _ _ _ _ = unsupported
+
+abbrev parameters : ℕ → Bytes → ℕ → Option (ℕ × Bytes)
+parameters zero stack args = some (args, stack)
+parameters (suc _) [] _ = none
+parameters (suc n) (x ∷ stack) args = parameters n stack (shift_left args 64 + x)
+
+abbrev lookup : ℕ → Bytes → ℕ → ℕ
+lookup _ [] other = other
+lookup zero (x ∷ _) _ = x
+lookup (suc n) (_ ∷ rest) other = lookup n rest other
+
+mod _ (p : Program) (ls bound results : ℕ) (labels : List Label) (cs : List Frame)
+    (st : Store) where
+  abbrev continue : Code → Bytes → State
+  continue k stack = active (frame k stack ls bound results labels) cs st
+
+  abbrev invoke : Function → Code → Option (ℕ × Bytes) → Step
+  invoke _ _ none = unsupported
+  invoke f k (some (args, rest)) = next (
+      active (frame f.code [] args (f.parameters + f.locals) f.results [])
+        (frame k rest ls bound results labels ∷ cs) st)
+
+  abbrev imported : ℕ → Code → Bytes → Step
+  imported zero _ (x ∷ _) = aborted x
+  imported (suc (suc (suc zero))) k (n ∷ ptr ∷ fd ∷ stack) =
+      cond ((eqb fd 1 || eqb fd 2) && fits st.pages ptr n)
+        (write fd ptr n (unpack n (load st.ram ptr n)) (continue k (n ∷ stack))) unsupported
+  imported _ _ _ = unsupported
+
+  abbrev dispatch : ℕ → Code → Bytes → Step
+  dispatch i k stack = cond (ltb i 5) (imported i k stack) (defined (resolve p i))
+    where
+      defined : Option Function → Step
+      defined none = unsupported
+      defined (some f) = invoke f k (parameters f.parameters stack 0)
+
+  abbrev jump : ℕ → List Label → Bytes → Step
+  jump zero [] stack = resume results stack cs st
+  jump zero (target arity destination saved _ ∷ rest) stack =
+      next (active (frame destination (take arity stack ++ saved) ls bound results rest) cs st)
+  jump (suc n) (_ ∷ rest) stack = jump n rest stack
+  jump _ _ _ = unsupported
+
+  abbrev leave : List Label → Bytes → Step
+  leave [] stack = resume results stack cs st
+  leave (target _ _ _ after ∷ rest) stack =
+      next (active (frame after stack ls bound results rest) cs st)
+
+  abbrev label : ℕ → Code → Code → Code → Bytes → Step
+  label n dest body k stack =
+      next (active (frame body stack ls bound results (target n dest stack k ∷ labels)) cs st)
+
+  abbrev assign : ℕ → ℕ → Code → Bytes → Step
+  assign i x k stack =
+      cond (ltb i bound)
+        (next (active (frame k stack (insert ls (64 * i) 64 x) bound results labels) cs st))
+        unsupported
+
+  abbrev commit : Code → Bytes → Store → Step
+  commit k stack updated = next (active (frame k stack ls bound results labels) cs updated)
+
+  abbrev read-memory : ℕ → ℕ → Code → Bytes → Step
+  read-memory width address k stack =
+      cond (fits st.pages address width) (next (continue k (load st.ram address width ∷ stack)))
+        trap
+
+  abbrev save : ℕ → ℕ → ℕ → Code → Bytes → Step
+  save width address value k stack =
+      cond (fits st.pages address width)
+        (commit k stack (record st { ram = store st.ram address width value })) trap
+
+  abbrev write-memory : ℕ → ℕ → ℕ → Code → Bytes → Step
+  write-memory _ _ _ _ [] = unsupported
+  write-memory op off value k (a ∷ s) =
+      let at = a + off in
+      cond (eqb op 54) (save 4 at value k s) (
+        cond (eqb op 55) (save 8 at value k s) (
+          cond (eqb op 58) (save 1 at value k s)
+            (cond (eqb op 59) (save 2 at value k s) unsupported)))
+
+  abbrev memory : ℕ → ℕ → Code → Bytes → Step
+  memory _ _ _ [] = unsupported
+  memory op off k (x ∷ s) =
+      let at = x + off in
+      cond (eqb op 40) (read-memory 4 at k s) (
+        cond (eqb op 41) (read-memory 8 at k s) (
+          cond (eqb op 45) (read-memory 1 at k s)
+            (cond (eqb op 47) (read-memory 2 at k s) (write-memory op off x k s))))
+
+  abbrev bulk : ℕ → Code → Bytes → Step
+  bulk op k (n ∷ source ∷ dest ∷ s) =
+      cond (leb n 4096)
+        (cond (eqb op 252)
+          (cond (fits st.pages source n) (save n dest (load st.ram source n) k s) trap)
+          (save n dest ((shift_left 1 (8 * n) - 1) / 255 * (source % 256)) k s))
+        (cond
+          (eqb op 253
+            && eqb (source % 256) 0
+            && eqb (dest % 4096) 0
+            && eqb (n % 4096) 0
+            && leb (dest + n) (st.pages * 65536))
+          (commit k s (record st { ram = clear (dest / 4096) ((dest + n) / 4096) st.ram }))
+          unsupported)
+  bulk _ _ _ = unsupported
+
+  abbrev request : Code → Bytes → Step
+  request k [] = unsupported
+  request k (n ∷ stack) =
+      let fail = continue k (4294967295 ∷ stack) in
+      let grant =
+        active (frame k (st.pages ∷ stack) ls bound results labels) cs
+          (record st { pages = st.pages + n }) in
+      cond (leb (st.pages + n) 4096) (grow n grant fail) (next fail)
+
+  abbrev calculate : Code → Option Bytes → Step
+  calculate _ none = unsupported
+  calculate k (some stack) = next (continue k stack)
+
+  abbrev simple : ℕ → Code → Bytes → Step
+  simple op k stack = cond (eqb op 0) trap (
+      cond (eqb op 15) (resume results stack cs st) (
+        cond (eqb op 63) (next (continue k (st.pages ∷ stack))) (
+          cond (eqb op 64) (request k stack)
+            (cond (eqb op 252 || eqb op 253) (bulk op k stack) (calculate k (integer op stack))))))
+
+  abbrev execute : Code → Bytes → Step
+  execute done s = leave labels s
+  execute (push x k) s = next (continue k (x ∷ s))
+  execute (get i k) s =
+      cond (ltb i bound) (next (continue k (slice ls (64 * i) 64 ∷ s))) unsupported
+  execute (put i k) (x ∷ s) = assign i x k s
+  execute (tee i k) (x ∷ s) = assign i x k (x ∷ s)
+  execute (read-global zero k) s = next (continue k (st.stack ∷ s))
+  execute (read-global (suc zero) k) s = next (continue k (st.heap ∷ s))
+  execute (write-global zero k) (x ∷ s) = commit k s (record st { stack = x })
+  execute (write-global (suc zero) k) (x ∷ s) = commit k s (record st { heap = x })
+  execute (block n body k) s = label n k body k s
+  execute (loop body k) s = label 0 (loop body k) body k s
+  execute (choose t f k) (x ∷ s) = label 0 k (cond (eqb x 0) f t) k s
+  execute (branch n _) s = jump n labels s
+  execute (branch-if n k) (x ∷ s) = cond (eqb x 0) (next (continue k s)) (jump n labels s)
+  execute (table targets other _) (x ∷ s) = jump (lookup x targets other) labels s
+  execute (call i k) s = dispatch i k s
+  execute (access op off k) s = memory op off k s
+  execute (plain op k) s = simple op k s
+  execute _ _ = unsupported
+
+abbrev pub step : Program → State → Step
+step p (active (frame code stack ls bound results labels) cs st) =
+    execute p ls bound results labels cs st code stack

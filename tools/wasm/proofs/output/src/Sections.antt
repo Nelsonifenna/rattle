@@ -305,10 +305,17 @@ abbrev memory-pages : List (ℕ × ℕ) → Bytes
 memory-pages ((lo, hi) ∷ []) = [ lo, hi ]
 memory-pages _ = []
 
--- Read the Counter prefix through function 22. The remaining bodies,
--- data segments and debug names are outside this local obligation.
-abbrev pub counter-bodies : Bytes → Option (Code × Code × Code × Code)
-counter-bodies file =
+pub record CounterHeader : Type 0 where
+    pub image : Image
+    pub entry : ℕ
+    pub cursors : Bytes
+    pub code-bytes : ℕ
+    pub rest : Bytes
+
+-- Read through the count of length-prefixed bodies. The entry and
+-- globals come from the same sections for both execution checks.
+abbrev pub counter-header : Bytes → Option CounterHeader
+counter-header file =
     section 1 (vector (tagged 96 (pair bytes bytes))) (drop 8 file) >>= λ ts.
     section 2 (vector (pair bytes (pair bytes (tagged 0 u32)))) ts.1 >>= λ imports.
     section 3 (vector u32) imports.1 >>= λ funcs.
@@ -319,25 +326,38 @@ counter-bodies file =
     tagged 9 bytes exports.1 >>= λ elements.
     tagged 10 u32 elements.1 >>= λ size.
     u32 size.1 >>= λ count.
-    end (items bytes 18 count.1) >>= λ code.
     exported-index name exports.0 >>= λ entry.
     let image : Image = record { types = ts.0; imports = imports.0; functions = funcs.0;
-        memory = mem.0; globals = []; exports = exports.0; code = code } in
-    definition image entry >>= λ start.
-    definition image 16 >>= λ main.
-    definition image 20 >>= λ method.
-    definition image 21 >>= λ fmt. instructions fmt.1 >>= λ formatter.
-    definition image 22 >>= λ display. instructions display.1 >>= λ print.
-    instructions main.1 >>= λ caller. instructions method.1 >>= λ callee.
+        memory = mem.0; globals = []; exports = exports.0; code = [] } in
     cond (equal (take 8 file) [ 0, 97, 115, 109, 1, 0, 0, 0 ]
-        && eqb size.0 97492
+        && eqb size.0 97492 && equal tables.0 [ 3 ]
         && equal (memory-pages mem.0) [ 131, 4096 ]
         && eqb (length imports.0) 5 && eqb count.0 (length funcs.0)
         && eqb count.0 587 && equal (take 1 (drop 18 funcs.0)) [ 15 ]
         && equal (take 1 (drop 48 funcs.0)) [ 26 ]
         && equal (links imports.0 ++ take 18 funcs.0) [ 0, 1, 2, 3, 4, 5, 6, 3, 7, 4, 8, 9, 9, 9, 10, 11, 11, 12, 1, 13, 14, 3, 15 ]
-        && equal globals.0 [ 8454144, 8585216 ] && eqb entry 15
-        && equal start.0.0 [] && equal start.0.1 [ 127 ] && equal start.1 [ 0, 16, 16, 11 ]
+        && equal globals.0 [ 8454144, 8585216 ] && eqb entry 15)
+        (some (record { image = image; entry = entry; cursors = globals.0;
+            code-bytes = size.0 - (length size.1 - length count.1); rest = count.1 })) none
+
+abbrev pub counter-signature : CounterHeader → ℕ → Option (Bytes × Bytes)
+counter-signature h i = get_elem? h.image.functions i >>= get_elem? h.image.types
+
+abbrev pub counter-code : Bytes → Option Code
+counter-code record-bytes = end (bytes record-bytes) >>= instructions
+
+-- Read the Counter prefix through function 22 for the local Core steps.
+abbrev pub counter-bodies : Bytes → Option (Code × Code × Code × Code)
+counter-bodies file = counter-header file >>= λ h.
+    end (items bytes 18 h.rest) >>= λ code.
+    let image = record h.image { code = code } in
+    definition image h.entry >>= λ start.
+    definition image 16 >>= λ main.
+    definition image 20 >>= λ method.
+    definition image 21 >>= λ fmt. instructions fmt.1 >>= λ formatter.
+    definition image 22 >>= λ display. instructions display.1 >>= λ print.
+    instructions main.1 >>= λ caller. instructions method.1 >>= λ callee.
+    cond (equal start.0.0 [] && equal start.0.1 [ 127 ] && equal start.1 [ 0, 16, 16, 11 ]
         && equal main.0.0 [] && equal main.0.1 [ 127 ]
         && equal display.0.0 [ 126, 126, 126, 126 ] && equal display.0.1 [ 126 ]
         && equal fmt.0.0 [ 126, 126, 126 ] && equal fmt.0.1 [ 126 ]
@@ -424,5 +444,8 @@ template ((address, payload) ∷ rest) =
     cond (eqb address 8454149 && eqb (length rest) 6 && in-memory (address + length payload) rest)
         (some payload) none
 
+abbrev pub counter-segments : Bytes → Option (List (ℕ × Bytes))
+counter-segments file = end (section 11 (vector active-segment) file)
+
 abbrev pub counter-template : Bytes → Option Bytes
-counter-template file = end (section 11 (vector active-segment) file) >>= template
+counter-template file = counter-segments file >>= template
