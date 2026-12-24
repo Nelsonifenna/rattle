@@ -1,0 +1,80 @@
+-- Check an ordinary u32 adjustment before allowing the result back to its caller.
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from RattleDenotation.Denotation use or_fault, run_function
+from RattleIntegers.Integer use negsuc, pos, ◌-ℤ◌
+from RattleLanguage.Syntax use Rvalue, add, binary, constant, copy, int, strict, sub, u32
+from RattleLanguage.Value use Value
+from RattleTrees.Proofs.Tree use node-bind, pure-bind
+from RattleWasmOutput.Entry use source
+from RattleWasmOutput.PureWord use tree, word
+from RattleWasmOutput.StructuredSource use SFunc, lower-func
+from native.Bool use leb, leb-eq-false_iff, leb-eq-true_iff, ltb, ltb-eq-false_iff, ltb-eq-true_iff
+from native.Nat use add-zero, sub-zero, zero-add
+from std.Bool use Bool, cond, false, true
+from std.List use [], ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, ◌≡◌
+
+pub data Change : Type 0 where
+  increase decrease : Change
+
+abbrev pub syntax : Change → ℕ → SFunc
+syntax increase k = tree (binary (add strict) (int u32) (copy 0) (constant (int u32) k))
+syntax decrease k = tree (binary (sub strict) (int u32) (copy 0) (constant (int u32) k))
+
+abbrev pub limit : Change → ℕ → ℕ
+limit increase k = 4294967295 - k
+limit decrease k = k
+
+abbrev pub reject : Change → ℕ → ℕ → Bool
+reject increase k x = ltb (limit increase k) x
+reject decrease k x = ltb x k
+
+abbrev pub amount : Change → ℕ → ℕ → ℕ
+amount increase k x = x + k
+amount decrease k x = x - k
+
+abbrev pub answer : Change → ℕ → ℕ → Option Value
+answer op k x = cond (reject op k x) none (some (word (amount op k x)))
+
+abbrev Computes : Change → ℕ → ℕ → Type 0
+Computes op k x =
+    run_function source (lower-func (syntax op k)) [ word x ] ≡ or_fault (answer op k x)
+
+fit : (x : ℕ) → x < 2 ^ 32 → leb x 4294967295 ≡ true
+fit x hx = (leb-eq-true_iff x 4294967295).1 omega
+
+negative : (x k : ℕ) → x < suc k → (pos x -ℤ pos (suc k)) ≡ negsuc (suc k - suc x)
+negative x k h = simp ((leb-eq-false_iff (suc k) x).1 h)
+
+pub compute : (op : Change) (k x : ℕ) → k < 2 ^ 32 → x < 2 ^ 32 → Computes op k x
+compute increase k x hk hx = decide (reject increase k x) refl
+  where
+    decide : (b : Bool) → ltb (4294967295 - k) x ≡ b → Computes increase k x
+    decide false h =
+        let bound = (ltb-eq-false_iff _ _).0 h in
+        simp (h, pure-bind, add-zero, (leb-eq-true_iff 0 x).1 omega, fit x hx,
+          (leb-eq-true_iff 0 k).1 omega, fit k hk, (ltb-eq-true_iff k (2 ^ 32)).1 hk,
+          (leb-eq-true_iff 0 (x + k)).1 omega, fit (x + k) omega)
+    decide true h =
+        let bound = (ltb-eq-true_iff _ _).0 h in
+        simp (h, pure-bind, node-bind, add-zero, (leb-eq-true_iff 0 x).1 omega, fit x hx,
+          (leb-eq-true_iff 0 k).1 omega, fit k hk, (ltb-eq-true_iff k (2 ^ 32)).1 hk, add-zero,
+          (leb-eq-true_iff 0 (x + k)).1 omega, (leb-eq-false_iff (x + k) 4294967295).1 omega)
+compute decrease zero x hk hx = simp (pure-bind, (leb-eq-true_iff 0 x).1 omega, fit x hx,
+    (ltb-eq-false_iff x 0).1 omega, add-zero, sub-zero, zero-add)
+compute decrease (suc k) x hk hx = decide (ltb x (suc k)) refl
+  where
+    decide : (b : Bool) → ltb x (suc k) ≡ b → Computes decrease (suc k) x
+    decide false h =
+        let bound = (ltb-eq-false_iff _ _).0 h in
+        simp (h, pure-bind, add-zero, (leb-eq-true_iff 0 x).1 omega, fit x hx,
+          (leb-eq-true_iff 0 (suc k)).1 omega, fit (suc k) hk,
+          (ltb-eq-true_iff (suc k) (2 ^ 32)).1 hk, (leb-eq-true_iff (suc k) x).1 omega,
+          (leb-eq-true_iff 0 (x - suc k)).1 omega, fit (x - suc k) omega)
+    decide true h =
+        let bound = (ltb-eq-true_iff _ _).0 h in
+        simp (h, pure-bind, node-bind, add-zero, (leb-eq-true_iff 0 x).1 omega, fit x hx,
+          (leb-eq-true_iff 0 (suc k)).1 omega, fit (suc k) hk,
+          (ltb-eq-true_iff (suc k) (2 ^ 32)).1 hk, negative x k bound, zero-add,
+          (leb-eq-false_iff (suc (suc k - suc x)) 0).1 omega)

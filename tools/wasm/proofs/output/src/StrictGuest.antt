@@ -1,0 +1,146 @@
+-- Match the guard, the branch to abort(6) and the successful return to
+-- the same machine used for all other pure u32 exports.
+from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from RattleDenotation.Platform use Event
+from RattleMachine.Machine use returned
+from RattleWasm.Binary use terminal
+from RattleWasm.Machine use faulted as stopped
+from RattleWasm.Module use Module
+from RattleWasmOutput.CounterCode use Code, block, call, choose, done, get, plain, push
+from RattleWasmOutput.CounterExecution use imports
+from RattleWasmOutput.CounterImage use Program
+from RattleWasmOutput.CounterMachine use Store
+from RattleWasmOutput.CounterMemory use Bytes, low
+from RattleWasmOutput.ExactCast use Status, first
+from RattleWasmOutput.Host use Site, calling
+from RattleWasmOutput.MemorySimulation use MemHost, mem-core, strict-arithmetic-fault, word-overflow
+from RattleWasmOutput.PureGuest use back, frame-at, leave, machine, outer
+from RattleWasmOutput.PureSimulation use Chain, done as end, outcome, tick
+from RattleWasmOutput.PureWord use word
+from RattleWasmOutput.StrictWord use Change, amount, answer, decrease, increase, limit, reject
+from native.Bits use bit_and-two-pow-sub-one
+from native.Bool use ltb-eq-false_iff
+from native.List use take
+from native.Nat use add-mod_right, mod-eq_of_lt
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌
+from std.Option use none, some
+from std.Path use ap, refl, ◌∙◌, ◌≡◌
+
+abbrev compare : Change → ℕ
+compare increase = 75
+compare decrease = 73
+
+abbrev operation : Change → ℕ
+operation increase = 106
+operation decrease = 107
+
+abbrev accept : Change → ℕ → Code
+accept op k = get 0 (push k (plain (operation op) leave))
+
+abbrev refuse : Code
+refuse = push 6 (call 0 (plain 0 done))
+
+abbrev test : Change → ℕ → Code
+test op k = choose refuse done (accept op k)
+
+abbrev before : Change → ℕ → Code
+before op k = push (limit op k) (plain (compare op) (test op k))
+
+abbrev pub body : Change → ℕ → Code
+body op k = block 1 (get 0 (before op k)) done
+
+abbrev pub start : Change → ℕ → Store → ℕ → Status
+start op k st x = frame-at st (body op k) [] x []
+
+abbrev site : Site → Site
+site s = record s { bytes = 0 ∷ s.tail; stack = [] }
+
+abbrev pub Stop : Type 0
+Stop =
+    (m : Module) (s : Site) (es : List Event)
+    → MemHost m (take 3 imports) (mem-core (calling (site s) [ 6 ]) es)
+        (mem-core (stopped s.store) es)
+
+pub stop : Stop
+stop m s es =
+    strict-arithmetic-fault (site s) es 6 word-overflow
+      (0, terminal omega omega λ _. omega, refl, (omega, tt))
+
+abbrev pub cost : Bool → ℕ
+cost b = cond b 7 13
+
+pub enough : (b : Bool) → 4 ≤ cost b
+enough false = omega
+enough true = omega
+
+difference : (x k : ℕ) → k ≤ x → x < 2 ^ 32 → low 32 (x + 4294967296 - k) ≡ x - k
+difference x k h l =
+    let move : x + 4294967296 - k ≡ x - k + 4294967296 = omega in
+    bit_and-two-pow-sub-one 32 (x + 4294967296 - k)
+    ∙ ap (λ z. z % 4294967296) move
+    ∙ add-mod_right (x - k) 4294967296
+    ∙ mod-eq_of_lt omega
+
+mod _ (p : Program) (st : Store) (view : Store → Bytes) where
+  abbrev Gives : Status → ℕ → ℕ → Type 0
+  Gives state x n = Chain Status (machine p view) (view st) (returned (word x)) state n
+
+  compute : (op : Change) (k x : ℕ)
+      → k < 2 ^ 32
+      → x < 2 ^ 32
+      → reject op k x ≡ false
+      → Gives (frame-at st (plain (operation op) leave) [ k, x ] x outer) (amount op k x) 5
+  compute increase k x hk hx h =
+      let bound = (ltb-eq-false_iff (4294967295 - k) x).0 h in
+      tick {u = frame-at st leave [ x + k ] x outer}
+        (rw (bit_and-two-pow-sub-one 32 (x + k), mod-eq_of_lt {n = x + k} {m = 4294967296} omega)
+          refl)
+        refl refl (back p st view (x + k) x omega)
+  compute decrease k x hk hx h =
+      let bound = (ltb-eq-false_iff x k).0 h in
+      tick {u = frame-at st leave [ x - k ] x outer} (rw (difference x k omega hx) refl) refl refl
+        (back p st view (x - k) x omega)
+
+  pub steps : (op : Change) (k x : ℕ)
+      → k < 2 ^ 32
+      → x < 2 ^ 32
+      → Chain Status
+          (machine p view)
+          (view st)
+          (outcome (answer op k x))
+          (start op k st x)
+          (cost (reject op k x))
+  steps op k x hk hx = decide (reject op k x) refl
+    where
+      compare-step : (d : Change) (b : Bool)
+          → reject d k x ≡ b
+          → (machine p view).next
+              (frame-at st (plain (compare d) (test d k)) [ limit d k, x ] x outer)
+            ≡ some (frame-at st (test d k) [ cond b 1 0 ] x outer)
+      compare-step increase _ h = rw h refl
+      compare-step decrease _ h = rw h refl
+
+      decide : (b : Bool)
+          → reject op k x ≡ b
+          → Chain Status
+              (machine p view)
+              (view st)
+              (outcome (cond b none (some (word (amount op k x)))))
+              (start op k st x)
+              (cost b)
+      decide true h = tick refl refl refl (
+          tick {u = frame-at st (before op k) [ x ] x outer} (rw (first x omega) refl) refl refl (
+            tick refl refl refl (
+              tick (compare-step op true h) refl refl (
+                tick refl refl refl
+                  (tick refl refl refl (tick refl refl refl (end refl refl refl)))))))
+      decide false h = tick refl refl refl (
+          tick {u = frame-at st (before op k) [ x ] x outer} (rw (first x omega) refl) refl refl (
+            tick refl refl refl (
+              tick (compare-step op false h) refl refl (
+                tick refl refl refl (
+                  tick refl refl refl (
+                    tick {u = frame-at st (push k (plain (operation op) leave)) [ x ] x outer}
+                      (rw (first x omega) refl) refl refl
+                      (tick refl refl refl (compute op k x hk hx h))))))))
