@@ -48,6 +48,25 @@ test('keep missing, extra and unterminated Counter writes distinct', () => {
     }
 })
 
+test('report a missing write before an extra write in an earlier runner', () => {
+    const runs = observations(expected)
+    runs.interpreter = expected + 'extra\n'
+    runs.native = expected.slice(0, expected.indexOf('request=2'))
+    assert.deepEqual(checkCounter('original', runs), {
+        write: 3,
+        runner: 'native',
+        expected: expected.trimEnd().split('\n').at(-1),
+        actual: null
+    })
+    runs.native = expected + 'later\n'
+    assert.deepEqual(checkCounter('original', runs), {
+        write: 4,
+        runner: 'interpreter',
+        expected: null,
+        actual: 'extra'
+    })
+})
+
 test('report a runner error separately from the shared Counter mutation', async () => {
     assert.match(
         mutate(await readFile(new URL('./main.rt', import.meta.url), 'utf8')),

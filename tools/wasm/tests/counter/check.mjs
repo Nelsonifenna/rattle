@@ -15,10 +15,13 @@ function writes(stdout) {
 }
 
 function firstDifference(expected, runners) {
-    for (let i = 0; i <= expected.length; i++) {
+    const line = (s) => s.replace(/\n$/, '')
+    for (let i = 0; i < expected.length; i++) {
         for (const [runner, actual] of runners) {
+            if (i >= actual.length) {
+                return { write: i + 1, runner, expected: line(expected[i]), actual: null }
+            }
             if (actual[i] === expected[i]) continue
-            const line = (s) => s?.replace(/\n$/, '') ?? null
             const keepNewline = line(expected[i]) === line(actual[i])
             return {
                 write: i + 1,
@@ -26,6 +29,11 @@ function firstDifference(expected, runners) {
                 expected: keepNewline ? expected[i] : line(expected[i]),
                 actual: keepNewline ? actual[i] : line(actual[i])
             }
+        }
+    }
+    for (const [runner, actual] of runners) {
+        if (actual.length > expected.length) {
+            return { write: expected.length + 1, runner, expected: null, actual: line(actual[expected.length]) }
         }
     }
     return null
