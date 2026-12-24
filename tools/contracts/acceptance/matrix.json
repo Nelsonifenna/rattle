@@ -12,11 +12,12 @@
       "id": "C01",
       "requirement": "Fresh template: unfilled model blocks check, completed template builds, proves and matches",
       "gate_status": "partial",
-      "scope": "Trusted checker and two independent host lanes. Full projection and proof coverage remain open",
+      "scope": "Both templates block without proof. The NEAR guest pair builds twice and matches the checked six-step model on real yield and recovery receipts. Supplied recordings do not establish host provenance. Strict execution and AVM closure remain open",
       "evidence": [
-        "tools/contracts/src/proof.rs#run_checker",
-        "tools/contracts/adapters/acki/run.sh#vault.reserve",
-        "tools/contracts/adapters/near/tests/sandbox.rs#reservation_receipts"
+        "tools/contracts/tests/offline.rs#c01_c06_templates_require_proofs_and_positive_witnesses",
+        "tools/contracts/adapters/near/tests/sandbox.rs#async fn interleaved",
+        "tools/contracts/acceptance/interleaved.py#Verified six host steps",
+        "tools/contracts/src/native/near.rs#yield_id"
       ]
     },
     {

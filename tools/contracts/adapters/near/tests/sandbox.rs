@@ -250,3 +250,137 @@ fn details(
     );
     Ok(observed.clone())
 }
+
+/// Keep both requests outstanding. Resume B before A and inspect every cut.
+#[tokio::test]
+async fn interleaved() -> Result<()> {
+    use near_workspaces::Contract;
+    async fn save(vault: &Contract, step: usize) -> Result<Value> {
+        let map = vault.view_state().await?;
+        assert_eq!(map.len(), 1);
+        let borsh = map.get(b"STATE".as_slice()).expect("missing state");
+        let view: Value = vault.view("state").await?.json()?;
+        let out = PathBuf::from(env::var("WC_NEAR_OUT")?);
+        fs::write(
+            out.join(format!("cut-{step}.json")),
+            serde_json::to_vec(&json!({"state":STANDARD.encode(borsh),"view":view}))?,
+        )?;
+        Ok(view)
+    }
+    async fn held(peer: &Contract, id: u64, amount: &str) -> Result<()> {
+        for _ in 0..60 {
+            let item: Value = peer
+                .view("waiting")
+                .args_json(json!({"id":id}))
+                .await?
+                .json()?;
+            if !item.is_null() {
+                assert_eq!(item, json!([amount, peer.id()]));
+                let state = peer.view_state().await?;
+                assert_eq!(state.len(), 1);
+                let out = PathBuf::from(env::var("WC_NEAR_OUT")?);
+                fs::write(
+                    out.join(format!("held-{id}.borsh")),
+                    &state[b"STATE".as_slice()],
+                )?;
+                return Ok(());
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        panic!("request {id} failed to yield")
+    }
+    let inputs = PathBuf::from(env::var("WC_NEAR_WASM")?);
+    let out = PathBuf::from(env::var("WC_NEAR_OUT")?);
+    assert_eq!(sha(&fs::read(env::var("NEAR_SANDBOX_BIN_PATH")?)?), HOST);
+    let vault_wasm = fs::read(inputs.join("vault.wasm"))?;
+    let worker_wasm = fs::read(inputs.join("worker.wasm"))?;
+    let worker = near_workspaces::sandbox().await?;
+    let owner = worker.dev_create_account().await?;
+    let vault = worker.dev_deploy(&vault_wasm).await?;
+    let p = worker.dev_deploy(&worker_wasm).await?;
+    let q = worker.dev_deploy(&worker_wasm).await?;
+    assert_eq!(vault.view_code().await?, vault_wasm);
+    for (peer, fixture) in [(&p, "held-malformed"), (&q, "held-success")] {
+        assert_eq!(peer.view_code().await?, worker_wasm);
+        peer.call("new")
+            .args_json(json!({"vault":vault.id(),"owner":owner.id(),"version":1,"fixture":fixture}))
+            .transact()
+            .await?
+            .into_result()?;
+    }
+    vault
+        .call("new")
+        .args_json(json!({"free":"10","max_amount":"10","authorized_sender":owner.id()}))
+        .transact()
+        .await?
+        .into_result()?;
+    fs::write(
+        out.join("interleaved-actors.json"),
+        serde_json::to_vec(&json!({
+            "sandbox":HOST,"vault":vault.id(),"owner":owner.id(),"P":p.id(),"Q":q.id(),
+            "vaultSha256":sha(&vault_wasm),"workerSha256":sha(&worker_wasm)
+        }))?,
+    )?;
+    assert_eq!(save(&vault, 0).await?["free"], "10");
+    let reserve = |peer: &Contract, id: u64, amount: &str| {
+        owner
+            .call(vault.id(), "reserve")
+            .args_json(json!({"id":id,"amount":amount,"peer":peer.id(),"beneficiary":peer.id()}))
+            .max_gas()
+    };
+    let a = reserve(&p, 1, "4").transact_async().await?;
+    held(&p, 1, "4").await?;
+    assert_eq!(save(&vault, 1).await?["free"], "6");
+    let b = reserve(&q, 2, "3").transact_async().await?;
+    held(&q, 2, "3").await?;
+    let both = save(&vault, 2).await?;
+    assert_eq!(both["free"], "3");
+    assert_eq!(both["pending"].as_array().unwrap().len(), 2);
+    let release_b = owner
+        .call(q.id(), "release")
+        .args_json(json!({"id":2}))
+        .max_gas()
+        .transact()
+        .await?;
+    details(&worker.rpc_addr(), "release-b", &release_b)?;
+    release_b.into_result()?;
+    let b = b.await?;
+    details(&worker.rpc_addr(), "reserve-b", &b)?;
+    assert!(b.receipt_failures().is_empty(), "{b:?}");
+    let settled = save(&vault, 3).await?;
+    assert_eq!(settled["completed"], json!([[q.id(), "3"]]));
+    let release_a = owner
+        .call(p.id(), "release")
+        .args_json(json!({"id":1}))
+        .max_gas()
+        .transact()
+        .await?;
+    details(&worker.rpc_addr(), "release-a", &release_a)?;
+    release_a.into_result()?;
+    let a = a.await?;
+    details(&worker.rpc_addr(), "reserve-a", &a)?;
+    assert!(
+        a.receipt_failures()
+            .iter()
+            .any(|r| &r.executor_id == vault.id()
+                && r.logs.iter().any(|log| log == "peer result malformed")),
+        "{a:?}"
+    );
+    assert_eq!(save(&vault, 4).await?, settled);
+    for step in [5, 6] {
+        let resolution = owner
+            .call(p.id(), "confirm_refusal")
+            .args_json(json!({"id":1}))
+            .max_gas()
+            .transact()
+            .await?;
+        details(&worker.rpc_addr(), &format!("recovery-{step}"), &resolution)?;
+        resolution.into_result()?;
+        let end = save(&vault, step).await?;
+        assert_eq!(end["free"], "7");
+        assert_eq!(end["consumed"], json!([2, 1]));
+        assert_eq!(end["completed"], json!([[q.id(), "3"]]));
+        assert_eq!(end["pending"], json!([]));
+    }
+    Ok(())
+}

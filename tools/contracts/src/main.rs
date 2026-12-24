@@ -10,6 +10,7 @@ mod evidence;
 mod input;
 mod lifecycle;
 mod memory;
+mod native;
 mod near_graph;
 mod near_runtime;
 mod patches;
@@ -69,6 +70,7 @@ enum Audit {
     Memory,
     Receipts,
     NearRpc,
+    NearTrace,
     Capture,
 }
 
@@ -224,6 +226,16 @@ fn dispatch(command: Command) -> Result<Value> {
 
         Command::Inspect(args) => Ok(inventory_report(args)),
         Command::Near(command) => near_runtime::run(command),
+        Command::Audit {
+            kind: Audit::NearTrace,
+            evidence,
+        } => {
+            let mut files = project::Files::new();
+            native::collect(&evidence, "near-wasm-v1", &mut files)?;
+            Ok(
+                json!({"operation":"audit","findings":native::project(&files,"near-wasm-v1")?,"runtimeAdmission":"recorded"}),
+            )
+        }
         Command::Audit { kind, evidence } => {
             let doc = if matches!(kind, Audit::NearRpc | Audit::Batch | Audit::Memory) {
                 wire::provider(&input::read(&evidence, input::BYTE_LIMIT)?)?
@@ -231,6 +243,7 @@ fn dispatch(command: Command) -> Result<Value> {
                 wire::read(&evidence)?
             };
             let findings = match kind {
+                Audit::NearTrace => unreachable!(),
                 Audit::NearRpc => near_graph::audit(&doc),
                 Audit::Batch => lifecycle::audit(&doc),
                 Audit::Avm => avm_runtime::audit(&doc),

@@ -139,6 +139,19 @@ For an attached binary, `build --project review --rebuilt other.wasm` reports th
 
 The local sandbox and stand do not establish network identity, historical execution or delivery guarantees
 
+## Replay interleaved NEAR requests
+
+```sh
+python3 acceptance/interleaved.py near-evidence
+rattle-contract audit near-trace --evidence near-evidence
+rattle-contract compare --project example --evidence near-evidence --bundle near-run > near.json
+rattle-contract replay --bundle near-run --index-sha256 "$(jq -er .indexSha256 near.json)"
+```
+
+Two peers hold their replies. Q completes B first. The malformed response from P leaves A pending. P confirms its refusal twice. Only the first confirmation restores four credits
+
+The driver checks seven Borsh snapshots against the views, follows the yield tokens and checks the requests, callbacks, recoveries and refunds. The archive retains all six transaction responses. A supplied recording alone cannot establish host provenance
+
 ## Exercise NEAR callbacks
 
 Run `adapters/near/fixtures.sh near-fixtures` with the pinned sandbox and cached Cargo dependencies. The [sandbox tests](adapters/near/tests/fixtures.rs) retain receipt outcomes and state alongside each guest

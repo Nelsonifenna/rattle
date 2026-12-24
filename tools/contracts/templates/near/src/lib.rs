@@ -87,7 +87,7 @@ impl Contract {
                     })
                     .unwrap(),
                     NearToken::from_yoctonear(0),
-                    CALLBACK_GAS,
+                    Gas::from_tgas(30),
                 )
                 .then(
                     Promise::new(env::current_account_id()).function_call(

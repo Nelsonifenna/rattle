@@ -214,13 +214,26 @@ fn evaluate(files: &mut Files, strict: bool, claim: &str) -> Result<Value> {
         ));
     }
     let raw = take(files, "raw/observations.json")?;
-    if raw["schema"] != "wc/observations/1"
-        || raw["origin"] != "synthetic"
-        || raw["case"] != scenario["id"]
-    {
-        return Err(incomplete(
-            "Expected an explicitly synthetic interleaved observation",
-        ));
+    let recorded = files.keys().any(|k| k.starts_with("native/"));
+    if recorded {
+        let projected = crate::native::project(
+            files,
+            profile
+                .as_str()
+                .ok_or_else(|| incomplete("Missing profile"))?,
+        )?;
+        if raw != projected {
+            return Err(Problem(
+                5,
+                "REPLAY_DIVERGENCE",
+                "Saved native projection differs from raw evidence".into(),
+            ));
+        }
+    } else if raw["origin"] != "synthetic" {
+        return Err(incomplete("Native observations require raw host evidence"));
+    }
+    if raw["schema"] != "wc/observations/1" || raw["case"] != scenario["id"] {
+        return Err(incomplete("Expected the interleaved observation"));
     }
     let observed = raw["steps"]
         .as_array()
@@ -339,7 +352,11 @@ fn evaluate(files: &mut Files, strict: bool, claim: &str) -> Result<Value> {
         if checked.is_none() {
             diagnostics.push(json!({"code":"REQUIRED_PROOFS_MISSING"}));
         }
-        diagnostics.push(json!({"code":"NATIVE_OBSERVATIONS_MISSING"}));
+        if recorded {
+            diagnostics.push(json!({"code":"FRESH_HOST_EXECUTION_REQUIRED"}));
+        } else {
+            diagnostics.push(json!({"code":"NATIVE_OBSERVATIONS_MISSING"}));
+        }
     }
     if claim != "local" {
         diagnostics.push(json!({"code":"MISSING_ANCHOR"}));
@@ -358,7 +375,7 @@ fn evaluate(files: &mut Files, strict: bool, claim: &str) -> Result<Value> {
             _ => 5,
         }
     };
-    let report = json!({"schema":"wc/report/1","operation":if strict{"check"}else{"compare"},"exit":exit,
+    let mut report = json!({"schema":"wc/report/1","operation":if strict{"check"}else{"compare"},"exit":exit,
         "claim":claim,"target":profile,"actor":"vault","version":"1","origin":"synthetic",
         "sourceBinding":"not-requested","codeBinding":"unknown","interfaceBinding":"assumed","runtimeAdmission":"not-run",
         "anchor":"local","modelProof":if checked.is_some(){"proved"}else{"unproved"},"traceCheck":trace,"coverage":"partial",
@@ -366,6 +383,16 @@ fn evaluate(files: &mut Files, strict: bool, claim: &str) -> Result<Value> {
         "completedSteps":completed,"requiredSteps":steps.len(),"observedSchedules":1,"requiredSchedules":15,
         "assumptions":scope["assumptions"],"trust":["wc-oracle (Rust reference)","WC JSON bridge","synthetic inputs"],
         "uncovered":["native execution","Rattle refinement","host settlement"],"obligations":proof});
+    if recorded {
+        report["origin"] = raw["origin"].clone();
+        report["trust"] = json!([
+            "supplied local host recording",
+            "WC projection and codecs",
+            "installed oracle"
+        ]);
+        report["runtimeAdmission"] = json!("recorded");
+        report["uncovered"] = json!(["unobserved schedules", "host provenance", "Rust refinement"]);
+    }
     for (name, v) in [
         ("report.json", report.clone()),
         ("expected.json", json!(expected)),
@@ -450,10 +477,16 @@ pub fn run(args: Run, strict: bool) -> Result<Value> {
     if take(&files, "lock.json")? != lock {
         return Err(invalid("Lock changed during collection"));
     }
-    files.insert(
-        "raw/observations.json".into(),
-        input::read(&evidence, input::BYTE_LIMIT)?,
-    );
+    let observations = if evidence.is_dir() {
+        let target = m["target"]
+            .as_str()
+            .ok_or_else(|| invalid("Invalid target"))?;
+        crate::native::collect(&evidence, target, &mut files)?;
+        json_bytes(&crate::native::project(&files, target)?)
+    } else {
+        input::read(&evidence, input::BYTE_LIMIT)?
+    };
+    files.insert("raw/observations.json".into(), observations);
     files.insert("tools.json".into(),json_bytes(&json!({"oracleSha256":lock["oracle"],"driverSha256":lock["driver"],"runtime":"not-run"})));
     let mut report = evaluate(&mut files, strict, &args.claim)?;
     let bundle = match args.bundle {

@@ -31,6 +31,12 @@ fn amount(v: &Value) -> Result<u128> {
 }
 
 pub fn audit(doc: &Value) -> Result<Value> {
+    audit_with_resume(doc, None)
+}
+/// The fixture's external yield ID must come from the peer's saved Borsh state.
+/// Keep the standalone audit closed when the resume record is unavailable.
+pub fn audit_with_resume(doc: &Value, resume: Option<(&str, &str)>) -> Result<Value> {
+    let mut resumed = false;
     let d = &doc["result"];
     if d["final_execution_status"] != "FINAL" || !doc["error"].is_null() {
         return Err(incomplete("Missing final transaction results"));
@@ -114,17 +120,36 @@ pub fn audit(doc: &Value) -> Result<Value> {
         {
             return Err(incomplete(format!("Missing forwarded result {forward}")));
         }
-        for item in list(body, "input_data_ids")? {
-            if !inputs.insert((
-                item.as_str().ok_or_else(|| incomplete("Invalid data ID"))?,
-                receiver,
-            )) {
-                return Err(incomplete("Repeated dependency"));
+        let deps = list(body, "input_data_ids")?;
+        if body["is_promise_yield"] == true {
+            let (token, peer) = resume.ok_or_else(|| incomplete("Unbound yield input"))?;
+            if resumed || deps != [json!(token)] || receiver != peer {
+                return Err(incomplete("Unexpected yield dependency or receiver"));
+            }
+            resumed = true;
+        } else {
+            for item in deps {
+                if !inputs.insert((
+                    item.as_str().ok_or_else(|| incomplete("Invalid data ID"))?,
+                    receiver,
+                )) {
+                    return Err(incomplete("Repeated dependency"));
+                }
             }
         }
-        for item in list(body, "output_data_receivers")? {
-            if !outputs.insert((field(item, "data_id")?, field(item, "receiver_id")?)) {
-                return Err(incomplete("Duplicate output"));
+        let targets = list(body, "output_data_receivers")?;
+        if let Some(forward) = status["SuccessReceiptId"].as_str() {
+            let child = refs
+                .get(forward)
+                .ok_or_else(|| incomplete("Missing forwarded child"))?;
+            if list(&child["receipt"]["Action"], "output_data_receivers")? != targets {
+                return Err(incomplete("Forwarded output recipients differ"));
+            }
+        } else {
+            for item in targets {
+                if !outputs.insert((field(item, "data_id")?, field(item, "receiver_id")?)) {
+                    return Err(incomplete("Duplicate output"));
+                }
             }
         }
         if failure {
@@ -187,7 +212,11 @@ pub fn audit(doc: &Value) -> Result<Value> {
             "status":status,"inputs":body["input_data_ids"],"outputs":body["output_data_receivers"],
             "actions":actions,"gasBurnt":gas.to_string(),"tokensBurnt":out["tokens_burnt"],"logs":list(out,"logs")?}));
     }
-    if refs.len() != visited.len() || outcomes.len() != visited.len() || inputs != outputs {
+    if resumed != resume.is_some()
+        || refs.len() != visited.len()
+        || outcomes.len() != visited.len()
+        || inputs != outputs
+    {
         return Err(incomplete("Disconnected receipts or missing dependency"));
     }
     // This fixture prepays enough for every function call to yield a gas refund.
