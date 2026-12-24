@@ -100,7 +100,7 @@ reject_translation() {
 )
 bash tools/wasm/tests/hosts.sh "$work/prefix/wasm/bin/rattle-wasm"
 export RATTLE_WASM_STAGE="$work/prefix/wasm/stage"
-RATTLE_HOST_HOME="$work/prefix/wasm" node --test tools/wasm/tests/foreign.test.mjs
+RATTLE_HOST_HOME="$work/prefix/wasm" node --test tools/wasm/tests/{foreign,preview}.test.mjs
 mkdir -p "$work/vector-access"
 bash tools/wasm/tests/vector-access.sh "$work/stage" "$work/vector-access"
 node --test tools/wasm/tests/{counter/test,profile.test,threads.test,ffi.test,wasi.test,fma.test,library.test}.mjs

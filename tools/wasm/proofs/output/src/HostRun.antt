@@ -108,6 +108,9 @@ mod _ (g : Guest) where
   seek zero s = none
   seek (suc n) s = advance (seek n) (turn s)
 
+  pub same-turn : (n : ℕ) {s t : State} → turn s ≡ turn t → seek (suc n) s ≡ seek (suc n) t
+  same-turn n = ap (advance (seek n))
+
   pub data Reaches : State → Boundary → Type 0 where
     stop : {s : State} {b : Boundary} → turn s ≡ boundary (some b) → Reaches s b
     step : {s t : State} {b : Boundary} → turn s ≡ internal t → Reaches t b → Reaches s b

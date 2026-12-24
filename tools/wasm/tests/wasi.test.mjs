@@ -45,23 +45,8 @@ function compare(file, grant, code, stdout, stderr) {
 }
 
 test('Both Preview 1 hosts return short counts on separate streams and exit 23', () => {
-    const wat = join(dir, 'short.wat')
+    const wat = join(import.meta.dirname, 'short-write.wat')
     const file = join(dir, 'short.wasm')
-    writeFileSync(
-        wat,
-        `(module
-      (import "rattle" "abort" (func (param i32)))
-      (import "rattle" "trap" (func (param i32 i32)))
-      (import "rattle" "remainder" (func (param f64 f64) (result f64)))
-      (import "sys" "report" (func $report (param i64 i64) (result i64)))
-      (import "sys" "write" (func $write (param i64 i64 i64) (result i64)))
-      (memory (export "memory") 129 4096)
-      (data (i32.const 65536) "ERRout")
-      (func (export "_start") (result i32)
-        i64.const 65536 i64.const 3 call $report i64.const 2 i64.ne if unreachable end
-        i64.const 1 i64.const 65539 i64.const 3 call $write i64.const 2 i64.ne if unreachable end
-        i32.const 23))`
-    )
     execFileSync('wat2wasm', [wat, '-o', file])
     const bytes = toWasi(readFileSync(file))
     writeFileSync(file, bytes)
@@ -78,7 +63,11 @@ test('Both Preview 1 hosts return short counts on separate streams and exit 23',
             assert.equal(n, 1)
             assert.equal(memory.getUint32(p + 4, true), 3)
             memory.setUint32(p + 4, 2, true)
-            return write(fd, p, n, o)
+            try {
+                return write(fd, p, n, o)
+            } finally {
+                memory.setUint32(p + 4, 3, true)
+            }
         }
         const instance = new WebAssembly.Instance(new WebAssembly.Module(bytes), imports)
         assert.equal(wasi.start(instance), 23)

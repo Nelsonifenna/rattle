@@ -1,5 +1,5 @@
 -- Model proc_exit and the single-iovec fd_write import in wasi.mjs.
--- The remaining Preview 1 calls need their own response rules.
+-- Preview checks the file guest and all its declared imports after adaptation.
 from Prim.Native.Nat use ℕ, zero, suc, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from Prim.Native.String use String
 from RattleDenotation.Operations use Invocation, system_call, on_world, await_reply

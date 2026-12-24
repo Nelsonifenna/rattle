@@ -6,9 +6,9 @@ import { tmpdir } from 'node:os'
 import { split } from './host-image.mjs'
 
 // Use the compiler, adapter and checker from the same unpacked archive.
-const home = process.env.RATTLE_HOST_HOME || resolve(import.meta.dirname, '..')
+export const home = process.env.RATTLE_HOST_HOME || resolve(import.meta.dirname, '..')
 const { build, sha } = await import(pathToFileURL(join(home, 'driver.mjs')))
-const { verifyTerm } = await import(pathToFileURL(join(home, 'proofs/entry.mjs')))
+export const { verifyTerm } = await import(pathToFileURL(join(home, 'proofs/entry.mjs')))
 
 export function fixture(t, name, profile) {
     const dir = mkdtempSync(join(tmpdir(), 'rattle-guest-'))
@@ -25,7 +25,17 @@ export function fixture(t, name, profile) {
 
 // The consumer reads the final binary independently of the producer.
 // It requires the complete transcript, including the first failed call.
-export function checkReport({ bytes, expected, model, imports, initial = '[]', produced = bytes }) {
+export function checkReport({
+    bytes,
+    expected,
+    model,
+    imports,
+    initial = '[]',
+    produced = bytes,
+    wasiProfile,
+    reports = [{ expected, initial }]
+}) {
+    assert.ok(reports.length)
     const source = split(produced).image
     const file = split(bytes).image
     const prelude = `from RattleWasmOutput.CounterImage use Image
@@ -34,24 +44,38 @@ from RattleWasmOutput.HostDialogue use Evidence, Report, verify, enter, leave, r
 from std.List use [], ◌∷◌, ◌++◌
 from std.Path use refl
 ${imports}`
-    const proof = `${prelude}
+    const names = reports.map((_, i) => 'execution-' + i)
+    let proof = `${prelude}
 abbrev input : Image
 input = ${source}
-abbrev report : Report
-report = ${expected}
-pub execution : Evidence ${model} ${initial} input report
-execution = verify ${model} ${initial} input report refl
 `
-    const consumer = `pub mod Proof
-from Application.Proof use execution
+    let consumer = `pub mod Proof
+from Application.Proof use ${names.join(', ')}${wasiProfile ? ', wrappers' : ''}
 ${prelude}
 abbrev final-file : Image
 final-file = ${file}
-abbrev observed : Report
-observed = ${expected}
-pub checked : Evidence ${model} ${initial} final-file observed
-checked = execution
 `
+    if (wasiProfile) {
+        proof += `pub wrappers : Checked ${wasiProfile} input
+wrappers = check ${wasiProfile} input (refl, refl)
+`
+        consumer += `pub adapted : Checked ${wasiProfile} final-file
+adapted = wrappers
+`
+    }
+    for (const [i, report] of reports.entries()) {
+        const run = model + ' ' + report.initial
+        proof += `abbrev report-${i} : Report
+report-${i} = ${report.expected}
+pub ${names[i]} : Evidence ${run} input report-${i}
+${names[i]} = verify ${run} input report-${i} refl
+`
+        consumer += `abbrev observed-${i} : Report
+observed-${i} = ${report.expected}
+pub checked-${i} : Evidence ${run} final-file observed-${i}
+checked-${i} = ${names[i]}
+`
+    }
     verifyTerm(proof, consumer, { stepLimit: 500_000_000 })
 }
 

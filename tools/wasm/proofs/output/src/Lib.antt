@@ -18,6 +18,10 @@ pub mod CreditSimulation
 pub mod MemorySimulation
 pub mod ConcurrencySimulation
 pub mod WasiSimulation
+pub mod WasiImage
+pub mod WasiReturn
+pub mod Preview
+pub mod WasiStreams
 pub mod FfiSimulation
 pub mod GuestProgress
 pub mod EchoSource

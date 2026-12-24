@@ -9,7 +9,7 @@ from RattleWasmOutput.Sections use
     HostHeader, counter-names, counter-segments, host-header, host-signature, ◌>>=◌
 from native.Bool use eqb, ltb
 from native.List use get_elem?, length
-from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.Bool use Bool, cond, ◌&&◌
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Option use Option, none, some
 

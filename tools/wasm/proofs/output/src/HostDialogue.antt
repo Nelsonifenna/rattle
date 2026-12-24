@@ -7,7 +7,7 @@ from RattleWasmOutput.CounterMemory use Bytes
 from RattleWasmOutput.HostImage use Guest, decode, start
 from RattleWasmOutput.HostRun use Boundary, Progress, certified, seek
 from std.Bool use Bool, cond, false, true
-from std.List use List, [], ◌++◌, ◌∷◌
+from std.List use List, ◌++◌
 from std.Option use Option, none, none-ne-some, some, some-injective
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
@@ -40,11 +40,11 @@ Contract Q = Q → Boundary → Option (Answer Q)
 abbrev pub record-events : List Event → Report → Report
 record-events es r = record r { events = es ++ r.events }
 
-mod _ (Q : Type 0) (g : Guest) (service : Contract Q) (budget : ℕ) where
-  abbrev prepend : List Event → Option Report → Option Report
-  prepend _ none = none
-  prepend es (some r) = some (record-events es r)
+abbrev pub prepend : List Event → Option Report → Option Report
+prepend _ none = none
+prepend es (some r) = some (record-events es r)
 
+mod _ (Q : Type 0) (g : Guest) (service : Contract Q) (budget : ℕ) where
   abbrev handle : (Q → State → Option Report) → Option (Answer Q) → Option Report
   handle _ none = none
   handle _ (some (complete r)) = some r
@@ -57,6 +57,18 @@ mod _ (Q : Type 0) (g : Guest) (service : Contract Q) (budget : ℕ) where
   abbrev pub run : ℕ → Q → State → Option Report
   run zero q s = none
   run (suc n) q s = handle (run n) (decide q (seek g budget s))
+
+  abbrev pub answer-run : ℕ → Option (Answer Q) → Option Report
+  answer-run n = handle (run n)
+
+  pub last-call : (n : ℕ) (es : List Event) (q : Q) (s : State) (b : Boundary) (r : Report)
+      → seek g budget s ≡ some b
+      → service q b ≡ some (complete r)
+      → answer-run (suc n) (some (continue es q s)) ≡ some (record-events es r)
+  last-call n es q s b r reached answer =
+      let end : run (suc n) q s ≡ some r =
+        ap (λ x. handle (run n) (decide q x)) reached ∙ ap (handle (run n)) answer in
+      ap (prepend es) end
 
   -- Each phase includes a run, the uniqueness of its next boundary
   -- and a proof that no infinite internal execution can avoid it.
