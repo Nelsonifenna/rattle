@@ -66,6 +66,8 @@ The first command after the build checks the [recorded VM steps](fixtures/steps-
 
 Use `--case V04` for the one-byte ADD with 17 and 25 on the stack, `--case Saved` or `--case Live` for [the nested calls](reference/fift/nested.fif)
 
+The report records the checker, model and adapter digests and rejects changes during comparison
+
 Each result includes its input, three separate traces, the AnTT normal form and the command to replay that case offline
 
 Offsets and widths count bits from the start of the code cell, step numbers start at zero and the top of the stack is on the right

@@ -1,3 +1,4 @@
+import { readdirSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { canonical, digest, Failure, model, read, requireEvidence } from './data.ts'
 import { checkEvidence } from './sources.ts'
@@ -7,6 +8,27 @@ import { interpret } from './step-ir.ts'
 import { evaluate } from './step-antt.ts'
 
 const path = join(model, 'fixtures/steps-v1.json')
+
+// Keep the adapter versions with the evidence so the checked traces can be reproduced
+export function executors() {
+    const src = join(model, 'antt/src')
+    const files = readdirSync(src)
+        .filter((file) => file.endsWith('.antt'))
+        .sort()
+    const inputs = [
+        'profile.ts',
+        'step-ir.ts',
+        'step-antt.ts',
+        'step-model.ts',
+        'step-reference.ts',
+        'step-compare.ts'
+    ]
+    return {
+        antt: Object.fromEntries(files.map((file) => [file, digest(join(src, file))])),
+        project: digest(join(model, 'antt/antt-project.json')),
+        adapters: Object.fromEntries(inputs.map((file) => [file, digest(join(import.meta.dirname, file))]))
+    }
+}
 
 export function recordings(sources?: string) {
     checkEvidence()
@@ -61,7 +83,13 @@ export function compareSteps(checker: string, selected?: string, sources?: strin
     const cases = inputs.filter((x) => selected === undefined || selected === x.id)
     if (!cases.length) throw new Failure(2, 'UNKNOWN_CASE', 'Select a case in fixtures/steps-v1.json')
     const { build, rows } = recordings(sources)
+    const versions = executors()
+    const checkerSha256 = digest(resolve(checker))
     const forms = evaluate(resolve(checker), cases)
+    requireEvidence(
+        canonical(executors()) === canonical(versions) && digest(resolve(checker)) === checkerSha256,
+        'Executor changed while comparing steps'
+    )
     const results = cases.map((input, i) => {
         const run = reference(input, rows[inputs.indexOf(input)])
         return { ...compareStep(input, run, interpret(input), forms[i].result), normalForm: forms[i].normal }
@@ -74,7 +102,8 @@ export function compareSteps(checker: string, selected?: string, sources?: strin
         proof: 'not-proved',
         build,
         captureSha256: digest(path),
-        checkerSha256: digest(resolve(checker)),
+        checkerSha256,
+        executors: versions,
         freshReference: sources !== undefined,
         cellHashes,
         results,
@@ -82,7 +111,7 @@ export function compareSteps(checker: string, selected?: string, sources?: strin
             'Only the listed programs and initial states',
             'Register view covers c4 and the saved c4 in c0',
             'Only the arithmetic profile checks exhaustion',
-            'The call fixture has fixed gas and free stack depth',
+            'The call fixture assumes enough gas and stack capacity',
             'No fees, action phase, other register saves or unlisted instruction costs'
         ]
     }

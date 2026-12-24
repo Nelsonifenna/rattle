@@ -155,7 +155,7 @@ export function interpret(input: Input) {
             final: { gas, exit, stack, c4: exit === 0 ? c4 : input.c4, committed: exit === 0 }
         }) satisfies Run & { edges: typeof edges }
     const unknown = (at: number): never => {
-        throw new Failure(2, 'UNCHECKED_PATH', 'Unchecked instruction or target at bit ' + at)
+        throw new Failure(5, 'UNCHECKED_PATH', 'Unchecked instruction or target at bit ' + at)
     }
     for (let i = 0; i < input.fuel; i++) {
         const inst: Instruction | undefined =

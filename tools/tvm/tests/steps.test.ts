@@ -7,7 +7,7 @@ import { model, read } from '../lib/data.ts'
 import { inputs, difference } from '../lib/step-model.ts'
 import { interpret, resolveEdge } from '../lib/step-ir.ts'
 import { reference } from '../lib/step-reference.ts'
-import { compareStep, recordings } from '../lib/step-compare.ts'
+import { compareStep, executors, recordings } from '../lib/step-compare.ts'
 import { evaluate } from '../lib/step-antt.ts'
 
 const { rows } = recordings()
@@ -60,7 +60,11 @@ test('Resolve both nested calls and restore c4 only on the saved return', () => 
     assert.equal(resolveEdge(224, undefined, 'none').status, 'unchecked')
     assert.equal(resolveEdge(224, { pc: 232, end: 248 }, undefined).status, 'unchecked')
     const unknown = { ...input('Saved'), codeBocHex: input('Saved').codeBocHex.replace('ed4401', 'ffff01') }
-    assert.throws(() => interpret(unknown), /Unchecked instruction or target at bit 0/)
+    assert.throws(() => interpret(unknown), {
+        status: 5,
+        code: 'UNCHECKED_PATH',
+        message: 'Unchecked instruction or target at bit 0'
+    })
     assert.throws(() => interpret({ ...input('Saved'), fuel: 8 }), /stopped at bit 80/)
 })
 
@@ -82,6 +86,15 @@ test('Keep the final return, instruction exhaustion and exception charge separat
     after.steps[19].pc++
     const d = compareStep(input('Saved'), before, interpret(input('Saved')), after).firstDifference
     assert.deepEqual([d?.field, d?.expected, d?.actual, d?.transition.pc], ['pc', 232, 233, 224])
+})
+
+test('Identify the two evaluators and the trace adapters by file digest', () => {
+    const versions = executors()
+    for (const name of ['Program.antt', 'Continuation.antt'])
+        assert.match(versions.antt[name], /^[a-f0-9]{64}$/)
+    for (const name of ['step-ir.ts', 'step-antt.ts', 'step-reference.ts'])
+        assert.match(versions.adapters[name], /^[a-f0-9]{64}$/)
+    assert.notEqual(versions.antt['Program.antt'], versions.antt['Continuation.antt'])
 })
 
 const checker = process.env.RATTLE_TVM_ANTT
