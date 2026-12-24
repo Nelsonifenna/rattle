@@ -312,6 +312,8 @@ acceptance/avm-profiles.sh "$SDK_074" "$SDK_075" profile-evidence
 
 The NEAR audit follows the reservation fixture through all action receipts, dependencies and refunds. It expects one gas refund per call receipt. The fixture suite also runs both arrival orders, a gas-starved callback, deployment before a callback and a storage stake failure
 
+The codec test compares the full key set after collection writes, drop and deletion. It flushes one write, detects an alias through a second map and checks that the failed receipt rolls back the flushed key
+
 The AVM batch test uses two internal messages. The second pair traps in `process_batch`. Both messages run individually with the original bytes and order. The stand records the committed state and fees
 
 Run `python3 acceptance/batch.py batch-evidence` to recheck the separate SDK payment previews. Each batch pays once for two ending pages. Of the 40 SHELL reserved, 39 go to the library collector on success or remain for fallback after the trap. The preview cannot establish a committed credit
@@ -334,7 +336,7 @@ The split test passes that same-DApp message to the SDK routing index. Both addr
 
 The cross-target test deploys the same bytes on both local hosts. AVM rejects the NEAR imports after charging. NEAR stores the AVM module and rejects its method signature on invocation
 
-Use separate Linux x86_64 SDK directories for [0.7.4](https://github.com/gosh-sh/avm-sdk/releases/tag/avm-dev-3875e2abc74a-sdk-54ec233286ad) and [0.7.5](https://github.com/gosh-sh/avm-sdk/releases/tag/avm-dev-7df503c0d9af-sdk-9e56dad96f38). The profile test checks the same contract source with fresh builds, state and replay journals
+Use separate Linux x86_64 SDK directories for [0.7.4](https://github.com/gosh-sh/avm-sdk/releases/tag/avm-dev-3875e2abc74a-sdk-54ec233286ad) and [0.7.5](https://github.com/gosh-sh/avm-sdk/releases/tag/avm-dev-7df503c0d9af-sdk-9e56dad96f38). The profile test checks the same contract source with fresh builds, state and replay journals. Both SDKs must refuse the other journal on inspect and replay without changing it
 
 ## Review a saved run
 

@@ -267,10 +267,11 @@
       "id": "A12",
       "requirement": "0.7.4 and 0.7.5 profiles keep separate state and observations",
       "gate_status": "verified",
-      "scope": "SDK 0.7.4 and 0.7.5. Byte-identical source and manifests, independent builds, stand state, tool hashes, profile bytes and replay roots",
+      "scope": "SDK 0.7.4 and 0.7.5 build identical source in separate states. Both inspect and replay refuse the other SDK's journal with a config hash mismatch. Each rejected journal stays byte-identical",
       "evidence": [
         "tools/contracts/acceptance/avm-profiles.sh#config_hash",
-        "tools/contracts/acceptance/avm-stand.sh#WC_AVM_BUNDLE"
+        "tools/contracts/acceptance/avm-stand.sh#WC_STAND_COPY",
+        "tools/contracts/acceptance/avm-profiles.sh#differs from active"
       ]
     },
     {
@@ -320,9 +321,10 @@
       "id": "N05",
       "requirement": "JSON U128 boundary, Borsh override, nondefault key and lazy write round-trip byte-exactly",
       "gate_status": "verified",
-      "scope": "Protocol 86 sandbox. JSON decimal boundaries, raw Borsh arguments and returns, custom state key and exact lazy bytes after commit",
+      "scope": "Protocol 86 sandbox. Check JSON U128 limits, Borsh arguments and returns, the custom state key, lazy bytes, disjoint map prefixes, drop, deletion and atomic rejection of an aliased key",
       "evidence": [
-        "tools/contracts/adapters/near/tests/fixtures.rs#fn codecs"
+        "tools/contracts/adapters/near/tests/fixtures.rs#fn codecs",
+        "tools/contracts/adapters/near/fixtures/near-codecs/src/lib.rs#collision_probe"
       ]
     },
     {

@@ -93,6 +93,7 @@ jq -e '.status == "ok" and .receipt_count == 2 and .accepted_input_count == 2' "
 echo "Replayed contract-a-v1 at $ADDRESS"
 if [[ $# == 1 ]]; then
   mkdir -- "$1"
+  if [[ -n ${WC_STAND_COPY:-} ]]; then cp "$STATE" "$WC_STAND_COPY"; fi
   cp "$PROFILE" "$SDK/BUILD-MANIFEST.json" "$1"
   (cd "$SDK" && sha256sum profiles/wasmtime-release-profile.v1 bin/avm-local-stand bin/avm-contract-build examples/contract-a-v1/src/lib.rs) > "$1/tools.sha256"
   cp "$WORK"/*.json "$ART"/contract.* "$EXAMPLE/target/avm-build-provenance.txt" "$1"

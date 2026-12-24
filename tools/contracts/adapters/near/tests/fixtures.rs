@@ -61,11 +61,44 @@ async fn codecs() -> Result<()> {
     expected.extend_from_slice(b"persisted");
     assert_eq!(state, expected);
     assert_eq!(raw.len(), 2);
-    assert_eq!(raw[b"WC-CODEC".as_slice()], [1, 0, 0, 0, 0]);
+    let prefixes = [1, 0, 0, 0, 0, 1, 0, 0, 0, 1, 1, 0, 0, 0, 2];
+    assert_eq!(raw[b"WC-CODEC".as_slice()], prefixes);
     assert_eq!(raw[&[0u8][..]], expected);
+
+    let write = contract.call("write_collections").transact().await?;
+    record("codec-collections", &write)?;
+    write.into_result()?;
+    let mut keys = raw.clone();
+    keys.insert(vec![1, 1], vec![11]);
+    keys.insert(vec![2, 1], vec![22]);
+    assert_eq!(contract.view_state().await?, keys);
+
+    let dropped = contract.call("write_dropped_collection").transact().await?;
+    record("codec-drop", &dropped)?;
+    dropped.into_result()?;
+    keys.insert(vec![3, 7], vec![77]);
+    assert_eq!(contract.view_state().await?, keys);
+    let values: Value = contract.view("collection_values").await?.json()?;
+    assert_eq!(values, json!([11, 22, 77]));
+
+    // The guest detects the alias. The sandbox must roll back even the flushed write.
+    let collision = contract.call("collision_probe").transact().await?;
+    record("codec-collision", &collision)?;
+    assert!(collision.is_failure());
+    assert!(format!("{collision:?}").contains("storage prefix collision"));
+    assert_eq!(contract.view_state().await?, keys);
+
+    let removed = contract.call("delete_left").transact().await?;
+    record("codec-delete", &removed)?;
+    assert_eq!(removed.json::<u8>()?, 11);
+    keys.remove(&vec![1, 1]);
+    assert_eq!(contract.view_state().await?, keys);
+    let values: Value = contract.view("collection_values").await?.json()?;
+    assert_eq!(values, json!([null, 22, 77]));
     save(
         "codec-state",
-        json!({"state":raw[b"WC-CODEC".as_slice()],"snapshot":raw[&[0u8][..]],"wasmSha256":sha(&wasm)}),
+        json!({"state":prefixes,"snapshot":expected,
+       "removed":[1,1],"right":[2,1],"dropped":[3,7],"collision":[1,9],"wasmSha256":sha(&wasm)}),
     )
 }
 

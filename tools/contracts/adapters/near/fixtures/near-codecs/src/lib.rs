@@ -1,10 +1,17 @@
 use near_sdk::borsh::{self, BorshDeserialize, BorshSerialize};
 use near_sdk::serde::{Deserialize, Serialize};
-use near_sdk::{near, store::LazyOption, BorshStorageKey, PanicOnDefault};
+use near_sdk::{
+    near,
+    store::{LazyOption, LookupMap},
+    BorshStorageKey, PanicOnDefault,
+};
 
 #[derive(BorshStorageKey, BorshSerialize)]
 enum Prefix {
     Snapshot,
+    Left,
+    Right,
+    Dropped,
 }
 
 #[derive(BorshDeserialize, BorshSerialize, Serialize, Deserialize, Clone, PartialEq, Eq)]
@@ -19,6 +26,8 @@ pub struct Snapshot {
 #[derive(PanicOnDefault)]
 pub struct CodecFixture {
     snapshot: LazyOption<Snapshot>,
+    left: LookupMap<u8, u8>,
+    right: LookupMap<u8, u8>,
 }
 
 #[near]
@@ -30,11 +39,47 @@ impl CodecFixture {
     pub fn new() -> Self {
         Self {
             snapshot: LazyOption::new(Prefix::Snapshot, None),
+            left: LookupMap::new(Prefix::Left),
+            right: LookupMap::new(Prefix::Right),
         }
     }
 
     pub fn write_snapshot(&mut self, amount: near_sdk::json_types::U128, label: String) {
         self.snapshot.set(Some(Snapshot { amount, label }));
+    }
+
+    pub fn write_collections(&mut self) {
+        self.left.insert(1, 11);
+        self.right.insert(1, 22);
+    }
+
+    pub fn delete_left(&mut self) -> Option<u8> {
+        self.left.remove(&1)
+    }
+
+    /// Flush a local map on drop before returning.
+    pub fn write_dropped_collection(&mut self) {
+        let mut collection: LookupMap<u8, u8> = LookupMap::new(Prefix::Dropped);
+        collection.insert(7, 77);
+        drop(collection);
+    }
+
+    pub fn collection_values(&self) -> (Option<u8>, Option<u8>, Option<u8>) {
+        (
+            self.left.get(&1).copied(),
+            self.right.get(&1).copied(),
+            LookupMap::<u8, u8>::new(Prefix::Dropped).get(&7).copied(),
+        )
+    }
+
+    /// Two maps with one prefix alias the same native key. Refuse before that ambiguity can commit.
+    pub fn collision_probe(&mut self) {
+        let mut first: LookupMap<u8, u8> = LookupMap::new(Prefix::Left);
+        let mut second: LookupMap<u8, u8> = LookupMap::new(Prefix::Left);
+        first.insert(9, 41);
+        first.flush();
+        assert_eq!(second.get(&9), Some(&41), "unexpected storage key");
+        assert!(second.insert(9, 42).is_none(), "storage prefix collision");
     }
 
     /// Receive one raw little-endian Borsh u128 and return it in Borsh.
