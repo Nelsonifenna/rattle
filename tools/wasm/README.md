@@ -33,11 +33,11 @@ Change `self.last = q;` to `self.last = q + 1;` and repeat both commands
 
 The interpreter, native executable and Node.js all exit successfully with the wrong first write, the [independent trace](tests/counter/expected.txt) expects `last=1` where each runner reports `last=2`
 
-The [Counter test](tests/address.test.mjs) checks `add` against its MIR and compares the three requests with the bytes printed by Node.js. AnTT checks [both field stores, the display routines and the call to sys.write](proofs/output/src/CounterExecution.antt) and rejects swapped imports or a changed format string. `rattle-wasm prove` still rejects Counter because the proof does not yet cover every path from startup to output
+The [Counter check](tests/address.test.mjs) starts at `_start` in the installed module. AnTT derives three writes to stdout of 39, 40 and 39 bytes and a zero return. A 78-byte budget keeps only the first line. At 79 bytes the second line fits
 
-The [execution test](tests/address.test.mjs) records writes of 39, 40 and 39 bytes. Changing the descriptor to 2 keeps the three payloads and the zero exit code but leaves stdout empty. A trap in `as_ptr` stops the guest before it writes anything
+Changing the descriptor to 2 still returns zero and leaves stdout empty. A trap in `as_ptr` stops the guest before it writes anything. [AnTT](proofs/output/src/CounterTrace.antt) rejects the original output claim after either edit, even with fresh module digests
 
-The current local lemma still accepts the original sample in both cases. See the [open proof obligations](../../spec/wasm.spec.md#open-counter-proof-obligations)
+This [proof](../../spec/wasm.spec.md#counter-execution) covers the single-threaded example under the Node.js write contract. It runs in the test suite. The installed `prove` and `verify` commands still reject Counter
 
 ## Check address conversions
 
@@ -208,7 +208,7 @@ The [source check](tests/source.test.mjs) skips nested comments and quoted liter
 
 Use trusted code and a trusted local installation, the local hashes detect drift and cannot authenticate a replacement of both a file and its report
 
-The [Linux compiler](../../rattle/docs/THREAT_MODEL.md) stays unchanged, linking the generator and the native control uses `--unproved` and the WASM translation has no correctness theorem
+The [Linux compiler](../../rattle/docs/THREAT_MODEL.md) stays unchanged, linking the generator and the native control uses `--unproved` and the general translation proof remains open
 
 Every report retains `proof: unchecked`
 
@@ -242,7 +242,7 @@ Both certificates require [MirDecoder](proofs/output/src/MirDecoder.antt) to fin
 
 For `credit`, AnTT reads the local declarations and instructions of both functions from the module and starts the [progress proof](proofs/output/src/Progress.antt) from those frames, so redirecting the limit call to `rattle_map` breaks the proof even though the engine accepts both signatures
 
-The proof still relies on the compiler front end, symbol IDs, library linking, arbitrary-program lowering outside the certified scopes, and the engine’s validation of the whole module, leaving helper bodies and debug names opaque
+The two certificates rely on the compiler front end, symbol IDs, library linking and engine validation. The separate [Counter test](tests/counter/image.mjs) also checks the names, signatures, linked bodies and calls for that example
 
 See the [candidate evidence](../../spec/wasm.spec.md#candidate-evidence-and-next-decisions) for the boundary between the runtime checks and the [five release requirements](../../spec/wasm.spec.md#required-for-alpha3)
 
@@ -267,6 +267,7 @@ cd "$work/project"
 "$work/installed/bin/rattle-wasm" run
 RATTLE_WASM_CLI="$work/installed/bin/rattle-wasm" node --test "$root/tools/wasm/tests/source.test.mjs"
 export RATTLE_WASM_STAGE="$work/installed/stage"
+node --test --test-name-pattern='Derive Counter|Tie a rejected Counter|Stop before a Counter|Explore both answers' "$root/tools/wasm/tests/address.test.mjs"
 node --test "$root"/tools/wasm/tests/{counter/test,profile.test,threads.test,ffi.test,wasi.test,fma.test,library.test}.mjs
 node "$root/tools/wasm/tests/acceptance.mjs"
 node --test "$root/tools/wasm/tests/results.test.mjs"

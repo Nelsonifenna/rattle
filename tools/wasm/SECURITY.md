@@ -50,7 +50,11 @@ A local build report detects drift. Anyone who can replace the bundle can replac
 
 A [second AnTT module](proofs/entry.mjs) imports the final theorem and requires evidence indexed by the exact source, MIR and WASM bytes. The entry check also fixes the return value. A missing theorem, a hole, an axiom or evidence for a different file fails the check. The certificate records a digest of both modules
 
-The [MIR check](proofs/output/src/Packed.antt) reads both application tables, resolves each reachable function by ID and checks the foreign names. The compiler assigns those IDs and checks the file format. AnTT leaves checksums, linked libraries and unused bodies outside the proof
+The [certificate check](proofs/output/src/Packed.antt) reads both application tables, resolves each reachable function by ID and checks the foreign names. The compiler assigns those IDs and checks the file format. The certificates leave checksums, linked libraries and unused bodies outside the proof
+
+The separate [Counter test](tests/address.test.mjs) checks the source, both application bodies, format strings and [linked functions](proofs/output/src/CounterLinks.antt). It compares the direct calls with the MIR. A matching name alone cannot establish what a library function does
+
+The [execution proof](proofs/output/src/CounterTrace.antt) assumes a validated module, successful instantiation, enough engine stack and the single-worker [write contract](proofs/output/src/CounterHost.antt). It checks every growth reply and stops on an unsupported instruction. It leaves the general correspondence between the MIR libraries and their compiled code open
 
 The [release checks](../../.github/scripts/wasm-check.sh) run outside the signing job. The installer checks provenance against the tag revision and validates the cases with code from that revision before activation
 

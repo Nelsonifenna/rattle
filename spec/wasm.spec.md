@@ -14,17 +14,17 @@ On 24 December 2026 the [reference run](https://github.com/ever-guild/rattle/act
 
 All 26 reference cases, 13 diagnostics and two Counter cases met their expectations with no skips or fallback traps. The [separate checks](https://github.com/ever-guild/rattle/actions/runs/51491304961) passed the installer and skipped the standalone AnTT and Tolk jobs on that revision
 
-The [review changes](https://github.com/ever-guild/rattle/commit/7a33aa0bb6acde563f25bd61f72b78032e2a6d64) add [installed source checks](../tools/wasm/tests/source.test.mjs), [Counter observations](#open-counter-proof-obligations) and [worker reuse](../tools/wasm/tests/threads.test.mjs) while an earlier sender waits
+The [review changes](https://github.com/ever-guild/rattle/commit/7a33aa0bb6acde563f25bd61f72b78032e2a6d64) add [installed source checks](../tools/wasm/tests/source.test.mjs), [Counter observations](#counter-execution) and [worker reuse](../tools/wasm/tests/threads.test.mjs) while an earlier sender waits
 
 The local archive used Node.js 24.21.0, the same alpha.2 compiler and the [pinned generator](#evidence-from-the-fork-imports). All seven source checks, 39 runtime tests and 71 proof and execution tests passed without skips
 
-The [current PR checks](https://github.com/ever-guild/rattle/pull/9/checks) test the merge ref. Changing the [report validator](../tools/wasm/tests/validate-report.mjs) alone selects both WASM and installer checks
+The [PR #9 checks](https://github.com/ever-guild/rattle/pull/9/checks) test the merge ref. Changing the [report validator](../tools/wasm/tests/validate-report.mjs) alone selects both WASM and installer checks
 
 The [certificates](../tools/wasm/proofs/certificate.mjs) cover a `u8` literal, a non-overflowing sum of two `u8` literals or the exact credit library under its [host contract](../tools/wasm/proofs/contracts.json)
 
 Keep `proof: unchecked` on application reports and reject unsupported or stale certificates
 
-First prove [Counter execution](#open-counter-proof-obligations) from the linked bodies, then cover the Echo host and the scheduler, the final WASI and FFI modules and the remaining accepted language features
+The [Counter proof](#counter-execution) covers the installed example. Next bind [host effects](https://github.com/ever-guild/rattle/issues/60) to the final WASI and FFI modules, prove [worker progress](https://github.com/ever-guild/rattle/issues/61) and establish [trace refinement](https://github.com/ever-guild/rattle/issues/62) for every accepted program
 
 For each change record the tested revision, build inputs, positive run, negative controls, skipped checks and remaining assumptions here and in the PR checklist, [usage guide](../tools/wasm/README.md) and [changelog](../CHANGELOG.md)
 
@@ -304,42 +304,60 @@ Both versions exit with zero
 
 Report the first difference at request 1 before comparing the final state
 
-The [Counter check](../tools/wasm/proofs/output/src/Counter.antt) reads the method and three requests from the fixture. It checks the lowered method against the unique `app::impl-Counter::add` record in the complete application MIR, including both field stores and the overflow call. Its evaluation agrees with `run_function` for every supplied context and argument list
+The [method check](../tools/wasm/proofs/output/src/Counter.antt) reads `Counter::add` and all three requests. The [main check](../tools/wasm/proofs/output/src/CounterMain.antt) lowers the requests, iterator, match arms and formatting calls. Both trees must agree with `run_function` for every context and argument list
 
-The [test](../tools/wasm/tests/address.test.mjs) compares stdout with the three lines derived from the requests. A separate [AnTT consumer](../tools/wasm/proofs/output/src/CounterExecution.antt) takes the complete module in consecutive chunks and decodes the prefix through function 22. It resolves the exported entry, checks the calls to `main`, `add` and `Arguments::begin`, and proves both field stores and the first global reads in `Arguments::begin` and `Printer::display` at the selected instruction boundaries
+AnTT matches the complete encoded bodies of `app::main` and `app::impl-Counter::add` by unique ID. It checks the Counter declaration and all five format strings. Changing the second delta from 7 to 8 leaves stdout unchanged because the duplicate request fails. Pairing either source with the other MIR must fail
 
-Redirecting the method call, changing either field offset, reading the heap cursor in the formatter or swapping the two `sys` names breaks the check with the original MIR and stdout. These local steps assume execution reaches each site with the stated operands
+The [local checks](../tools/wasm/proofs/output/src/CounterExecution.antt) still catch a redirected call, a changed field offset or global index, swapped imports and a changed format string. A local step assumes the guest reaches it with the stated operands
 
-A separate check reads all seven active data segments, checks that they fit in memory without overlapping and matches the first payload against the labels used to derive the expected lines. Changing `request=` to `Request=` leaves the code prefix intact and changes all three lines. AnTT rejects the original claim. The checker reads the next 31 body lengths through function 53. It checks the second display routine’s cursor and the call to `sys.write` with the descriptor, pointer and length in stack order. Redirecting the call at `0x2141` to a local function of the same type passes engine validation and fails the call check. The remaining 90,304 code bytes and trailing names have only size checks. Changing the global index at `0xf21` preserves the old prefix, data and stdout. The local `display` step rejects it
+### Counter execution
 
-Proving reachability from the initialized store, the linked formatter and all target executions remains open. Keep `prove` and `verify` closed for Counter
+The [execution check](../tools/wasm/tests/counter/image.mjs) starts at the exported `_start` in the installed module. It rebuilds the claim from the source, application MIR, seven library units and module bytes. The consumer checks it in a fresh AnTT project with the cache disabled
 
-### Open Counter proof obligations
+The [link check](../tools/wasm/proofs/output/src/CounterLinks.antt) rejects duplicate function IDs or names and checks 576 slots against 531 distinct MIR functions. It keeps the name, ID, MIR body, parameter and result types and framed code of each specialization. The [call check](../tools/wasm/proofs/output/src/CounterCalls.antt) follows the entry and compares the direct calls in `main` and `add` with the MIR, including the overflow branch. Swapping the names of `enter_main` and `leave_main` preserves stdout and fails this check
+
+The [decoder](../tools/wasm/proofs/output/src/CounterImage.antt) reads the signatures, frames all 587 bodies, initializes both globals and copies seven active data segments into 131 zeroed pages. The [integer machine](../tools/wasm/proofs/output/src/CounterMachine.antt) executes the reachable instructions. It tracks calls, branches, locals, the operand stack and memory. A lossy address conversion, unsupported step, trap or exhausted step budget fails the original claim
+
+The [execution proof](../tools/wasm/proofs/output/src/CounterTrace.antt) follows both legal replies to every `memory.grow`, including retries. All 77 paths finish before 150,000 steps. On 68 paths the guest writes three times and returns zero if the host accepts every write. On nine paths it aborts with kind 2 before writing
+
+| Write | Descriptor | Pointer | Bytes and reply | Cumulative bytes |
+|---|---|---|---|---|
+| 1 | 1 | 8454208 | 39 | 39 |
+| 2 | 1 | 8454208 | 40 | 79 |
+| 3 | 1 | 8454208 | 39 | 118 |
+
+The [host proof](../tools/wasm/proofs/output/src/CounterHost.antt) checks each payload against the lines derived from the source. The single worker posts a complete write or stops before it exceeds the budget. A timeout can leave zero, one, two or three complete lines visible
+
+A separate [engine test](../tools/wasm/tests/address.test.mjs) replaces only the growth instruction in a test copy to exercise both replies. AnTT checks the unmodified module
 
 The [default app build](../tools/wasm/tests/address.test.mjs) uses `--library-crates core,os,access,heap,global,alloc,std`, the [standalone compiler flags](../tools/wasm/driver.mjs) and the [Counter source](../tools/wasm/tests/counter/main.rt)
+
+The [proof revision](https://github.com/ever-guild/rattle/commit/4713c71e46c79bef9b31f9c93b84000b10ddfa87) checks the signed alpha.2 reference and the binaries from the [untagged build](https://github.com/ever-guild/rattle/actions/runs/51529849966) of `e52c48c01`. The stage inventories differ. The compiler, generator, seven MIR libraries, application MIR and WASM bytes match
 
 | Review input | SHA-256 |
 |---|---|
 | Compiler executable | `f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0` |
 | Generator executable | `62958dd9cc5c958c309096cdf347fe645beb0903d0fe03a5b338ebd093a4aa3b` |
-| Stage inventory | `4de3dfe620710f35bd640ede192b2a99513eefad94b2d67fff8e0577ffb292cb` |
+| Reference stage inventory | `4de3dfe620710f35bd640ede192b2a99513eefad94b2d67fff8e0577ffb292cb` |
+| Untagged stage inventory | `c83cba67c5c62b1eddd64e969a16e3909d280387d78409570e0473ad82eeb356` |
+| Source | `955134784a3259614166eb4ddbc2de1083e5655e825ecb7f038c3d7bf65e77f6` |
 | Application MIR | `fbf1cd8cc623cc25922e89ddb3a2a790818a0788974c17eb533eeaced0e86153` |
 | Module | `88f6d25496d6e1f23d38314316e6058c0844259024988628b23e25da25caffc1` |
 
-The original returns zero after three writes of 39, 40 and 39 bytes to descriptor 1. The [AnTT consumer](../tools/wasm/tests/address.test.mjs) checks the source, application MIR and [local evidence](../tools/wasm/proofs/output/src/CounterExecution.antt)
+The [control test](../tools/wasm/tests/address.test.mjs) locates both instructions by decoding their bodies and checks the original bytes. Both edits pass engine validation. The producer checks the new behavior with a fresh digest. The independent consumer keeps the original source, MIR and 118-byte stdout claim
 
-Regenerating that evidence without the AnTT cache still admits the original 118-byte sample after either edit below. The installed `prove` and `verify` commands reject Counter
-
-| Valid edit to this module | Observed behavior | Obligation |
+| Edit in this build | Engine result | AnTT result |
 |---|---|---|
-| At `0x213a` change `20 00` to `41 02` | All three writes go to descriptor 2, stdout is empty and exit is zero | Derive the descriptor, pointer, length and payload from the stack and memory at each call |
-| At `0x21de` in `as_ptr` change `20` to `00` | The guest traps before output | Resolve and execute all reachable helpers, including the linked suffix |
+| At `0x213a` change `20 00` to `41 02` | All three writes go to descriptor 2. Stdout is empty and exit is zero | Reject at `verify-execution` |
+| At `0x21de` in `as_ptr` change `20` to `00` | Trap before the first write | Reject at `verify-execution` |
 
-The runtime test finds each instruction in its decoded body, checks the original bytes, validates the edited module and compares the recorded writes with the independent [host](../tools/wasm/host.mjs) result. The offsets identify only this build
+Keep the independent `q + 1` source test. All three runners can agree on a source error
 
-The next proof must check the original positively and reject both false claims in an independent AnTT consumer even with fresh digests. Keep the source, linked MIR and original output claim fixed
+### Open Counter proof obligations
 
-Derive the initialized store, both branches, all ordered writes and the final outcome for every permitted execution. Keep the `q + 1` source variant as a separate oracle test. A faithful translation can preserve a source error
+The proof assumes engine validation, successful instantiation, enough engine stack and the single-worker [host contract](../tools/wasm/host.mjs). It uses the decoded integer instructions reached by this module. The compiler supplies symbol IDs and specialization names
+
+The [general theorem](https://github.com/ever-guild/rattle/issues/62) must still relate the linked library semantics and the full MIR execution to the target, including effects and progress. Keep `proof: unchecked` and reject Counter in `prove` and `verify` until the certificate covers that claim
 
 ## Host boundary
 
