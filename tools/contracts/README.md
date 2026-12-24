@@ -1,6 +1,29 @@
-# Inspect a Rust contract offline
+# Check Rust contract evidence
 
-[WC/1, first stage](../../spec/wasm-contracts.spec.md#9-implementation-plan) inventories a prebuilt Wasm module or a saved Acki Nacki account from local files
+[WC/1](../../spec/wasm-contracts.spec.md) is in development. See the [36 acceptance gates](acceptance/matrix.json) before relying on a result
+
+## Replay the example
+
+Run from `tools/contracts`. Keep both binaries together. The example uses a synthetic six-step trace and an independent Rust reference. It makes no claim about a deployed contract
+
+```sh
+cargo build --locked
+export PATH="$PWD/target/debug:$PATH"
+rattle-contract init --target near-wasm-v1 --template reservation --out reserve
+rattle-contract generate --project reserve --check
+rattle-contract lock --project reserve --update
+rattle-contract compare --project reserve --evidence templates/common/observations.json \
+  --bundle saved-run > result.json
+rattle-contract replay --bundle saved-run --index-sha256 "$(jq -r .indexSha256 result.json)"
+```
+
+Keep the digest outside the bundle. Replay verifies the files and recomputes each step with the installed oracle. It never runs code from the bundle
+
+Use `acki-avm-v2` for the other starter. Both start with open obligations. A fresh `check` exits 3. A matching comparison leaves these obligations open
+
+Use `attach` with the same selection as `inspect` and a fresh `--out` outside the source tree. The sidecar records the source inventory and a copy of the selected bytes. It excludes Git metadata and Cargo target directories. Run `generate` and review the diff before `lock --update`
+
+## Inspect a contract offline
 
 Run from `tools/contracts` with Rust and Cargo. The example uses WABT to assemble a fixture whose start function would trap if called
 
@@ -39,11 +62,14 @@ Read the [JSON report](schemas/inspect.json) on stdout and the summary on stderr
 
 | Exit | Meaning |
 |---|---|
-| 0 | Static inventory or readback finished |
+| 0 | Requested operation finished |
+| 1 | Unexpected build or test failure |
 | 2 | Invalid selection or a profile conflict, with inventory when available |
+| 3 | Missing or rejected proof |
+| 4 | Comparable contradiction |
 | 5 | Incomplete input, malformed bytes, digest mismatch or an exceeded limit |
 
-The driver never instantiates the guest, executes build hooks or contacts a node. Use an immutable input tree. Limits include 16 MiB per binary, 512 sections, 4096 interface entries, 64 memories, 128 values per signature, 64 workspace members and 4096 account balances
+Static inspection never instantiates the guest, executes build hooks or contacts a node. Use an immutable input tree. Limits include 16 MiB per binary, 512 sections, 4096 interface entries, 64 memories, 128 values per signature, 64 workspace members and 4096 account balances
 
 - NEAR checks the [98 env signatures](src/adapters/near.tsv) from the [pinned nearcore interface](https://github.com/near/nearcore/blob/b93ea8499e8956462f72a60fa9ecdb68b2ef042a/runtime/near-vm-runner/src/imports.rs) under its [MIT license](src/adapters/near.LICENSE). The columns give the host name, Wasm signature and required feature. Keep gated imports conditional. An exported `() -> ()` function outside the `__` namespace is only a method candidate
 - AVM checks [SDK exports](https://github.com/gosh-sh/avm-sdk/blob/da280e8cb8c6ddebbba7b74f8bd3910403a9a6fc/crates/avm-contract-sdk/src/lib.rs) and [the optional precompile signature](https://github.com/gosh-sh/avm-sdk/blob/da280e8cb8c6ddebbba7b74f8bd3910403a9a6fc/crates/avm-contract-sdk/src/crypto.rs). The descriptor, ACAB, execution mode, extra exports and runtime profile remain unverified
@@ -53,6 +79,8 @@ The driver never instantiates the guest, executes build hooks or contacts a node
 
 ```sh
 cargo test --locked
+python3 acceptance/schedules.py
+python3 acceptance/audit.py
 cargo clippy --locked --all-targets -- -D warnings
 ```
 

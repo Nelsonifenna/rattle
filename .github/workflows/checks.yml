@@ -126,11 +126,18 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout: tools/contracts
-      - name: Check static inventory and account readback
+      - name: Check contract evidence and replay
         working-directory: tools/contracts
         run: |
           cargo fmt --check
           cargo test --locked
+          cargo clippy --locked --all-targets -- -D warnings
+          python3 acceptance/audit.py
+          python3 acceptance/schedules.py
+          status=0
+          python3 acceptance/schedules.py --max-schedules 2 > partial.json || status=$?
+          test "$status" = 5
+          jq -e '(.explored | length) == 2 and (.omitted | length) == 13' partial.json
 
   installer:
     needs: changes

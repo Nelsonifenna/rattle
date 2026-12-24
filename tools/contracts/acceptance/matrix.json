@@ -1,0 +1,294 @@
+{
+  "schema": "wc/acceptance-matrix/1",
+  "spec": "spec/wasm-contracts.spec.md#8-acceptance-matrix",
+  "status_policy": "Verified covers the stated gate and evidence type only. Partial means at least one check remains open.",
+  "gate_status_values": [
+    "blocked",
+    "partial",
+    "verified"
+  ],
+  "rows": [
+    {
+      "id": "C01",
+      "requirement": "Fresh template: unfilled model blocks check, completed template builds, proves and matches",
+      "gate_status": "partial",
+      "scope": "Both templates compile and require proofs. Host comparison and mandatory proofs remain open",
+      "evidence": [
+        "tools/contracts/tests/offline.rs#c01_c06"
+      ]
+    },
+    {
+      "id": "C02",
+      "requirement": "Existing workspace with multiple outputs requires explicit selection and preserves originals",
+      "gate_status": "verified",
+      "scope": "Explicit package and output selection, sidecar outside source",
+      "evidence": [
+        "tools/contracts/tests/offline.rs#c02_sidecar",
+        "tools/contracts/tests/inspect.rs#c02_requires"
+      ]
+    },
+    {
+      "id": "C03",
+      "requirement": "Binary without ABI/source/projection gets inventory only, without inferred typed interface",
+      "gate_status": "verified",
+      "scope": "Binary inventory only",
+      "evidence": [
+        "tools/contracts/tests/inspect.rs#c03_inventory"
+      ]
+    },
+    {
+      "id": "C04",
+      "requirement": "Correct receipt log with wrong first storage write exits 4 at first changed key even if final state agrees",
+      "gate_status": "verified",
+      "scope": "Synthetic poststate at each step, including an early divergent key",
+      "evidence": [
+        "tools/contracts/tests/offline.rs#c04_c05_c07"
+      ]
+    },
+    {
+      "id": "C05",
+      "requirement": "Unknown effects list exits 5, complete observed list missing required action exits 4",
+      "gate_status": "verified",
+      "scope": "Synthetic unknown and empty effect lists",
+      "evidence": [
+        "tools/contracts/tests/offline.rs#c04_c05_c07"
+      ]
+    },
+    {
+      "id": "C06",
+      "requirement": "Removing positive case blocks pass and detects vacuous registry or missing coverage",
+      "gate_status": "partial",
+      "scope": "Removing the positive case blocks comparison. Registry proof coverage remains open",
+      "evidence": [
+        "tools/contracts/tests/offline.rs#c01_c06"
+      ]
+    },
+    {
+      "id": "C07",
+      "requirement": "Reserve A/B, reverse completion, fail A handler, resolve twice, preserve accounting and ownership",
+      "gate_status": "verified",
+      "scope": "Synthetic six-step ledger, ownership mutation and duplicate resolution",
+      "evidence": [
+        "tools/contracts/tests/offline.rs#c04_c05_c07",
+        "tools/contracts/templates/common/domain.rs#six_step_trace"
+      ]
+    },
+    {
+      "id": "C08",
+      "requirement": "Truncated scheduler or killed worker exits 5 and reports explored/omitted cases",
+      "gate_status": "partial",
+      "scope": "Bounded scheduling reports skipped orders. Killed-worker coverage remains open",
+      "evidence": [
+        "tools/contracts/acceptance/schedules.py#max-schedules"
+      ]
+    },
+    {
+      "id": "C09",
+      "requirement": "Model/host/projection swap or saved mismatch detected before replay",
+      "gate_status": "partial",
+      "scope": "Index and tool changes before offline replay. Runtime host binding remains open",
+      "evidence": [
+        "tools/contracts/tests/offline.rs#c09_c12"
+      ]
+    },
+    {
+      "id": "C10",
+      "requirement": "Dirty rebuild, changed optimization or metadata records byte difference and withholds source claim",
+      "gate_status": "blocked"
+    },
+    {
+      "id": "C11",
+      "requirement": "Same file on wrong chain adapter has explicit admission result, target not selected by magic alone",
+      "gate_status": "partial",
+      "scope": "Profile selection and signatures only",
+      "evidence": [
+        "tools/contracts/tests/inspect.rs#c11_same_bytes"
+      ]
+    },
+    {
+      "id": "C12",
+      "requirement": "Offline replay reproduces first mismatch, removing trusted oracle exits 5 without fetch or bundled execution",
+      "gate_status": "verified",
+      "scope": "Offline synthetic comparison with an installed Rust reference",
+      "evidence": [
+        "tools/contracts/tests/offline.rs#c09_c12"
+      ]
+    },
+    {
+      "id": "A01",
+      "requirement": "Official 21 readback vectors plus malformed lengths produce exact labels, two native envelopes route to TVM inventory",
+      "gate_status": "verified",
+      "scope": "Frozen SDK vectors and malformed input",
+      "evidence": [
+        "tools/contracts/tests/inspect.rs#a01_all_sdk",
+        "tools/contracts/tests/inspect.rs#a01_rejects"
+      ]
+    },
+    {
+      "id": "A02",
+      "requirement": "Missing descriptor, foreign ACAB and unsupported import preserve partial inventory and block dependent claims",
+      "gate_status": "blocked"
+    },
+    {
+      "id": "A03",
+      "requirement": "Wrong key, replayed nonce, external value and post-admission failure distinguish refusal, nonce consumption and charge",
+      "gate_status": "partial",
+      "scope": "Real stand refuses a wrong identity and zero fee without changing state",
+      "evidence": [
+        "tools/contracts/acceptance/avm-stand.sh#AccountKeyNotAllowed"
+      ]
+    },
+    {
+      "id": "A04",
+      "requirement": "Owner-key rotation respects pre-block boundary and unrelated writes preserve key",
+      "gate_status": "partial",
+      "scope": "Synthetic pre-block comparison only",
+      "evidence": [
+        "tools/contracts/src/avm_runtime.rs#nonce_refusal"
+      ]
+    },
+    {
+      "id": "A05",
+      "requirement": "Previous image sizes 65535/65536/65537 select full/full/patch, reject overlap and wrong mode",
+      "gate_status": "partial",
+      "scope": "Patch boundary and range checks without host execution",
+      "evidence": [
+        "tools/contracts/src/patches.rs#patch_mode_boundary"
+      ]
+    },
+    {
+      "id": "A06",
+      "requirement": "Same-DApp split/unsplit and failures preserve payer, meter, reserve, value and terminal status",
+      "gate_status": "partial",
+      "scope": "Synthetic reserve destinations and charges",
+      "evidence": [
+        "tools/contracts/src/resources.rs#eight_scenario_vectors"
+      ]
+    },
+    {
+      "id": "A07",
+      "requirement": "Paid page charges distinguish preflight and end-call status 56 and correct charge",
+      "gate_status": "blocked"
+    },
+    {
+      "id": "A08",
+      "requirement": "Batch success/fallback accounts for exactly one committed effects set",
+      "gate_status": "blocked"
+    },
+    {
+      "id": "A09",
+      "requirement": "Publish/default/upgrade with pending operation binds selected code and migration",
+      "gate_status": "blocked"
+    },
+    {
+      "id": "A10",
+      "requirement": "Two latest reads, event-only data and consumed status cannot claim common finalized snapshot or historical pass",
+      "gate_status": "partial",
+      "scope": "Latest-only reads are provider statements",
+      "evidence": [
+        "tools/contracts/src/capture.rs#latest_reads"
+      ]
+    },
+    {
+      "id": "A11",
+      "requirement": "TVM/nested component/one-leg bridge observation routes correctly and exposes cross-VM gap",
+      "gate_status": "partial",
+      "scope": "TVM inventory and single bridge leg refusal",
+      "evidence": [
+        "tools/contracts/src/capture.rs#one_bridge_leg",
+        "tools/contracts/tests/inspect.rs#a01_all_sdk"
+      ]
+    },
+    {
+      "id": "A12",
+      "requirement": "0.7.4 and 0.7.5 profiles keep separate state and observations",
+      "gate_status": "blocked"
+    },
+    {
+      "id": "N01",
+      "requirement": "Local/global-by-hash/global-by-ID/no-code accounts bind executing bytes and receiver state separately",
+      "gate_status": "blocked"
+    },
+    {
+      "id": "N02",
+      "requirement": "Global-by-ID changes or shard disagreement require per-receipt resolution or exit 5",
+      "gate_status": "blocked"
+    },
+    {
+      "id": "N03",
+      "requirement": "Mixed-block state pages, truncated prefix and omitted receipt reject with exact missing evidence",
+      "gate_status": "partial",
+      "scope": "Cross-block refusal, missing tail, child and refund",
+      "evidence": [
+        "tools/contracts/src/near_runtime.rs#state_pages_reject",
+        "tools/contracts/src/near_runtime.rs#graph_requires"
+      ]
+    },
+    {
+      "id": "N04",
+      "requirement": "Nonpayable deposit, unauthorized caller and repeated init reject without application-state change",
+      "gate_status": "blocked"
+    },
+    {
+      "id": "N05",
+      "requirement": "JSON U128 boundary, Borsh override, nondefault key and lazy write round-trip byte-exactly",
+      "gate_status": "blocked"
+    },
+    {
+      "id": "N06",
+      "requirement": "Second action failure and later remote receipt failure have distinct rollback/refund outcomes",
+      "gate_status": "partial",
+      "scope": "Synthetic action rollback and failed child",
+      "evidence": [
+        "tools/contracts/src/receipts.rs#action_rollback"
+      ]
+    },
+    {
+      "id": "N07",
+      "requirement": "Then failure, malformed success, over-limit result and callback OOG preserve prior commits and distinguish failure classes",
+      "gate_status": "blocked"
+    },
+    {
+      "id": "N08",
+      "requirement": "Parallel join both orders and detached/returned promises preserve dependency order, forwarding and effects",
+      "gate_status": "partial",
+      "scope": "Synthetic callback index order",
+      "evidence": [
+        "tools/contracts/src/receipts.rs#callback_order"
+      ]
+    },
+    {
+      "id": "N09",
+      "requirement": "Yield success, timeout and late resume allow one terminal transition under pinned protocol",
+      "gate_status": "partial",
+      "scope": "Reject two terminal transitions in saved records",
+      "evidence": [
+        "tools/contracts/src/receipts.rs#multiple_yield"
+      ]
+    },
+    {
+      "id": "N10",
+      "requirement": "FT resolver 10/8/3 refunds or burns 3 as applicable, used amounts 7 and 10",
+      "gate_status": "partial",
+      "scope": "Synthetic refunds, burns and failed resolver. SDK execution remains open",
+      "evidence": [
+        "tools/contracts/src/receipts.rs#unregistered_ft",
+        "tools/contracts/src/receipts.rs#ft_observed"
+      ]
+    },
+    {
+      "id": "N11",
+      "requirement": "Upgrade between send/callback and storage stake shortfall preserve version and atomic state per receipt",
+      "gate_status": "blocked"
+    },
+    {
+      "id": "N12",
+      "requirement": "Final success with failed child or absent refund evidence inspects every branch and does not infer settlement",
+      "gate_status": "partial",
+      "scope": "Saved descendant and refund evidence only",
+      "evidence": [
+        "tools/contracts/src/near_runtime.rs#graph_requires"
+      ]
+    }
+  ]
+}

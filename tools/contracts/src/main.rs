@@ -1,7 +1,17 @@
-//! Static inventory. No Cargo invocation, module instantiation or network calls.
+//! WC/1 driver. Each command reports only the operation it completed.
 mod adapters;
+mod avm_runtime;
+mod capture;
+mod compare;
+mod evidence;
 mod input;
+mod near_runtime;
+mod patches;
+mod project;
+mod receipts;
+mod resources;
 mod wasm;
+mod wire;
 
 use clap::{Parser, Subcommand, ValueEnum};
 use serde_json::{Value, json};
@@ -10,7 +20,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 #[derive(Parser)]
-#[command(about = "Inspect saved contract bytes without running a guest or build")]
+#[command(about = "Inspect and compare Rust contract evidence")]
 struct Cli {
     #[command(subcommand)]
     command: Command,
@@ -18,8 +28,35 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    Init(project::Init),
+    Attach(project::Attach),
+    Doctor(project::Project),
+    Generate(project::Generate),
+    Lock(project::Lock),
+    Prove(project::Project),
+    Compare(compare::Run),
+    Check(compare::Run),
+    Replay(compare::Replay),
+
     /// Inventory a prebuilt module or a decoded Acki Nacki account payload
     Inspect(Inspect),
+    /// Check saved observations without invoking a guest or node
+    Audit {
+        #[arg(value_enum)]
+        kind: Audit,
+        #[arg(long)]
+        evidence: PathBuf,
+    },
+    #[command(subcommand)]
+    Near(near_runtime::NearCommand),
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum Audit {
+    Avm,
+    Resources,
+    Receipts,
+    Capture,
 }
 
 #[derive(Clone, Copy, PartialEq, ValueEnum)]
@@ -56,6 +93,7 @@ struct Inspect {
     account_id: Option<String>,
 }
 
+#[derive(Debug)]
 struct Problem(u8, &'static str, String);
 type Result<T> = std::result::Result<T, Problem>;
 
@@ -116,8 +154,60 @@ fn inspect(args: &Inspect, report: &mut Value) -> Result<u8> {
     Ok(if conflict { 2 } else { 0 })
 }
 
+fn dispatch(command: Command) -> Result<Value> {
+    match command {
+        Command::Init(args) => project::init(args),
+        Command::Attach(args) => project::attach(args),
+        Command::Doctor(args) => project::doctor(args),
+        Command::Generate(args) => project::generate(args),
+        Command::Lock(args) => project::lock(args),
+        Command::Prove(args) => compare::prove(args),
+        Command::Compare(args) => compare::run(args, false),
+        Command::Check(args) => compare::run(args, true),
+        Command::Replay(args) => compare::replay(args),
+
+        Command::Inspect(args) => Ok(inventory_report(args)),
+        Command::Near(command) => near_runtime::run(command),
+        Command::Audit { kind, evidence } => {
+            let doc = wire::read(&evidence)?;
+            let findings = match kind {
+                Audit::Avm => avm_runtime::audit(&doc),
+                Audit::Resources => resources::audit(&doc),
+                Audit::Receipts => receipts::audit(&doc),
+                Audit::Capture => capture::audit(&doc),
+            }?;
+            Ok(json!({"operation":"audit","findings":findings,"runtimeAdmission":"not-run"}))
+        }
+    }
+}
+
 fn main() -> ExitCode {
-    let Command::Inspect(args) = Cli::parse().command;
+    let mut report = match dispatch(Cli::parse().command) {
+        Ok(v) => v,
+        Err(Problem(exit, code, message)) => {
+            json!({"exit":exit,"error":{"code":code,"message":message}})
+        }
+    };
+    report["implementationEquivalence"] = json!("not-proved");
+    let exit = report["exit"].as_u64().unwrap_or(0) as u8;
+    report["exit"] = json!(exit);
+    if report["schema"].is_null() {
+        report["schema"] = json!("wc/result/1");
+    }
+    println!("{report:#}");
+    let status = report["error"]["code"]
+        .as_str()
+        .or_else(|| report["operation"].as_str())
+        .unwrap_or("result");
+    let detail = report["error"]["message"]
+        .as_str()
+        .or_else(|| report["traceCheck"].as_str())
+        .unwrap_or("recorded");
+    eprintln!("{status} · {detail} · exit {exit}");
+    ExitCode::from(exit)
+}
+
+fn inventory_report(args: Inspect) -> Value {
     let target = args.target.to_possible_value().unwrap();
     let mut report = json!({
         "schema": "wc/inspect/1", "operation": "inspect", "target": target.get_name(),
@@ -139,25 +229,5 @@ fn main() -> ExitCode {
         }
     };
     report["exit"] = json!(exit);
-    println!("{report:#}");
-    let summary = if let Some(inventory) = report.get("inventory") {
-        format!(
-            "{} imports, {} exports, {} conflicts",
-            inventory["imports"].as_array().unwrap().len(),
-            inventory["exports"].as_array().unwrap().len(),
-            report["profile"]["conflicts"].as_array().unwrap().len()
-        )
-    } else if let Some(account) = report.get("account") {
-        format!("{} · {}", account["route"], account["state"])
-    } else {
-        format!(
-            "{} · {}",
-            report["error"]["code"], report["error"]["message"]
-        )
-    };
-    eprintln!(
-        "{} · {summary} · exit {exit} · no runtime or proof",
-        target.get_name()
-    );
-    ExitCode::from(exit)
+    report
 }

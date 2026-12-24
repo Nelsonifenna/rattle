@@ -1,0 +1,16 @@
+{
+  "schema": "wc/synthetic-schedule/1",
+  "label": "synthetic-offline; not execution or proof evidence",
+  "initial": {"free":10,"pending":{},"done":{},"issued":10},
+  "commands": [
+    {"id":"reserve-A","kind":"reserve","ticket":"A","amount":4,"peer":"P"},
+    {"id":"reserve-B","kind":"reserve","ticket":"B","amount":3,"peer":"Q"},
+    {"id":"commit-B","kind":"commit","ticket":"B","amount":3,"peer":"Q"},
+    {"id":"handler-failed-A","kind":"handler_failed","ticket":"A","amount":4,"peer":"P"},
+    {"id":"resolve-refusal-A","kind":"resolve_refusal","ticket":"A","amount":4,"peer":"P"},
+    {"id":"duplicate-resolution-A","kind":"resolve_refusal","ticket":"A","amount":4,"peer":"P"}
+  ],
+  "dependencies": [["reserve-A","handler-failed-A"],["handler-failed-A","resolve-refusal-A"],["resolve-refusal-A","duplicate-resolution-A"],["reserve-B","commit-B"]],
+  "expected_terminal": {"free":7,"pending":{},"done":{"Q":3},"issued":10},
+  "wrong_peer_mutation": {"command":"commit-B","peer":"P"}
+}

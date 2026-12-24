@@ -28,7 +28,7 @@ pub fn read(path: &Path, max: u64) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
-fn confined(root: &Path, path: &Path) -> Result<PathBuf> {
+pub fn confined(root: &Path, path: &Path) -> Result<PathBuf> {
     let mut file = root.to_path_buf();
     for component in path.components() {
         match component {

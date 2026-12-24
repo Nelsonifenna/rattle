@@ -2,10 +2,14 @@
 name = "rattle-contract"
 version = "0.0.0"
 edition = "2024"
+default-run = "rattle-contract"
 publish = false
 license = "Apache-2.0"
 
 [dependencies]
+base64 = "0.22"
+bs58 = "0.5"
+tempfile = "3"
 blake3 = "1"
 clap = { version = "4.5", features = ["derive"] }
 hex = "0.4"

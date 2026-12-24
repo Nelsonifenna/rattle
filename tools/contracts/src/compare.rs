@@ -1,0 +1,359 @@
+//! Offline comparison. Only pre-context and the model's own state enter the oracle.
+use crate::project::{io, *};
+use crate::{Problem, Result, digest, evidence, incomplete, input, invalid, wire};
+use serde_json::{Value, json};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+#[derive(clap::Args)]
+pub struct Run {
+    #[arg(long, default_value = ".")]
+    pub project: PathBuf,
+    #[arg(long)]
+    pub evidence: Option<PathBuf>,
+    #[arg(long)]
+    pub bundle: Option<PathBuf>,
+    #[arg(long,default_value="local",value_parser=["local","fork","deployed","historical"])]
+    pub claim: String,
+    #[arg(long)]
+    pub unproved: bool,
+}
+#[derive(clap::Args)]
+pub struct Replay {
+    #[arg(long)]
+    bundle: PathBuf,
+    #[arg(long)]
+    index_sha256: String,
+}
+fn oracle() -> Result<PathBuf> {
+    let p = std::env::current_exe()
+        .map_err(io)?
+        .with_file_name("wc-oracle");
+    if std::fs::symlink_metadata(&p).is_ok_and(|m| m.is_file()) {
+        Ok(p)
+    } else {
+        Err(Problem(
+            5,
+            "REPLAY_TOOL_MISSING",
+            "Install wc-oracle beside rattle-contract".into(),
+        ))
+    }
+}
+pub fn oracle_hash() -> Result<String> {
+    Ok(digest(&input::read(&oracle()?, 64 * 1024 * 1024)?))
+}
+fn predict(request: &Value) -> Result<Value> {
+    let work = tempfile::tempdir().map_err(io)?;
+    let output = work.path().join("step.json");
+    let file = std::fs::File::create(&output).map_err(io)?;
+    let mut child = Command::new(oracle()?)
+        .env_clear()
+        .current_dir(work.path())
+        .stdin(Stdio::piped())
+        .stderr(Stdio::null())
+        .stdout(file)
+        .spawn()
+        .map_err(|e| Problem(5, "REPLAY_TOOL_MISSING", e.to_string()))?;
+    let buf = json_bytes(request);
+    if buf.len() > 4096 || child.stdin.take().unwrap().write_all(&buf).is_err() {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(incomplete("Step input rejected"));
+    }
+    let now = Instant::now();
+    loop {
+        if let Some(status) = child.try_wait().map_err(io)? {
+            if !status.success() {
+                return Err(incomplete("Oracle rejected step"));
+            }
+            break;
+        }
+        if now.elapsed() > Duration::from_secs(2) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(Problem(5, "WORKER_TIMEOUT", "Oracle timed out".into()));
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    let reply = wire::parse(&input::read(&output, 16384)?)?;
+    if reply["schema"] != "wc/step/1" || !reply["nextState"].is_object() {
+        return Err(incomplete("Invalid step reply"));
+    }
+    Ok(reply)
+}
+
+fn mismatch(path: &str, expected: &Value, actual: &Value) -> Option<Value> {
+    if expected == actual {
+        return None;
+    }
+    if let (Some(a), Some(b)) = (expected.as_object(), actual.as_object()) {
+        for k in a.keys().chain(b.keys().filter(|k| !a.contains_key(*k))) {
+            let child = format!("{path}/{}", k.replace('~', "~0").replace('/', "~1"));
+            if a.get(k) != b.get(k) {
+                return Some(
+                    json!({"pointer":child,"expected":a.get(k),"actual":b.get(k),"expectedPresent":a.contains_key(k),"actualPresent":b.contains_key(k)}),
+                );
+            }
+        }
+    }
+    Some(json!({"pointer":path,"expected":expected,"actual":actual}))
+}
+fn take(files: &Files, name: &str) -> Result<Value> {
+    wire::parse(
+        files
+            .get(name)
+            .ok_or_else(|| incomplete(format!("Missing {name}")))?,
+    )
+}
+fn missing_proofs(registry: &Value) -> Vec<Value> {
+    PROPERTIES.iter().map(|name|{
+        let declared=registry["properties"].as_array().is_some_and(|props|props.iter().any(|p|p["propertyId"]==*name));
+        json!({"propertyId":name,"actor":"vault","version":"1","status":"missing","declared":declared,
+            "code":if declared{"CHECKER_RECORD_REQUIRED"}else{"MISSING_OBLIGATION"}})
+    }).collect()
+}
+pub fn prove(args: Project) -> Result<Value> {
+    let root = &args.project;
+    load(root)?;
+    let reg = wire::read(&input::confined(root, Path::new(REGISTRY))?)?;
+    Ok(json!({"operation":"prove","modelProof":"unproved","exit":3,
+        "obligations":missing_proofs(&reg),"coverage":"none","diagnostics":["REQUIRED_PROOFS_MISSING"]}))
+}
+fn evaluate(files: &mut Files, strict: bool, claim: &str) -> Result<Value> {
+    let lock = take(files, "lock.json")?;
+    let profile = &lock["inputs"]["target"];
+    let scenario = take(files, "cases.json")?;
+    let corpus = wire::parse(CASE_BYTES)?;
+    if scenario != corpus
+        || take(files, "projection.json")? != projection()
+        || take(files, "negative.json")? != controls()
+    {
+        return Err(invalid(
+            "Expected the locked WC/1 reservation corpus, controls and projection",
+        ));
+    }
+    let scope = take(files, "scope.json")?;
+    let reg = take(files, "proof/obligations.json")?;
+    let raw = take(files, "raw/observations.json")?;
+    if raw["schema"] != "wc/observations/1"
+        || raw["origin"] != "synthetic"
+        || raw["case"] != scenario["id"]
+    {
+        return Err(incomplete(
+            "Expected an explicitly synthetic interleaved observation",
+        ));
+    }
+    let observed = raw["steps"]
+        .as_array()
+        .ok_or_else(|| incomplete("Missing ordered observations"))?;
+    let steps = scenario["commands"].as_array().unwrap();
+    if observed.len() > steps.len() {
+        return Err(invalid("Unbound observation after case"));
+    }
+    let mut state = scenario["initial"].clone();
+    let mut gaps = vec![];
+    let mut expected = vec![];
+    let mut graph = vec![];
+    let mut actual = vec![];
+    let mut first = Value::Null;
+    let mut completed = 0;
+    let mut prefix = true;
+    if scope["cases"] != json!(["interleaved"]) || scope["properties"] != json!(PROPERTIES) {
+        gaps.push(json!({"code":"MISSING_WITNESS_OR_PROPERTY"}));
+    }
+    for (i, c) in steps.iter().enumerate() {
+        let request =
+            json!({"schema":"wc/step/1","profile":profile,"modelState":state,"command":c});
+        let reply = predict(&request)?;
+        state = reply["nextState"].clone();
+        let mut want = reply["projectedAfter"].clone();
+        want["decision"] = reply["decision"].clone();
+        want["effects"] = reply["orderedEffects"].clone();
+        graph.push(json!({"index":i,"actor":"vault","target":profile,"prior":i.checked_sub(1),"input":c,"raw":format!("raw/observations.json#/steps/{i}")}));
+        let got = observed.get(i).unwrap_or(&Value::Null);
+        let mut entire = true;
+        for key in ["free", "pending", "done", "consumed", "effects", "decision"] {
+            let pointer = format!("/steps/{i}/{key}");
+            if got[key].is_null() {
+                entire = false;
+                gaps.push(json!({"code":"MISSING_OBSERVATION","pointer":pointer}));
+            } else if prefix
+                && first.is_null()
+                && let Some(mut changed) = mismatch(&pointer, &want[key], &got[key])
+            {
+                changed["prefixSteps"] = json!(i + 1);
+                changed["rawRef"] = json!(format!("raw/observations.json#/steps/{i}"));
+                first = changed;
+            }
+        }
+        if entire {
+            completed += 1
+        } else {
+            prefix = false;
+        }
+        expected.push(want);
+        actual.push(got.clone());
+    }
+    let trace = if !first.is_null() {
+        "mismatch"
+    } else if !gaps.is_empty() {
+        "incomplete"
+    } else {
+        "matched"
+    };
+    let proof = missing_proofs(&reg);
+    let mut diagnostics = gaps;
+    if strict {
+        diagnostics.push(json!({"code":"REQUIRED_PROOFS_MISSING"}));
+    }
+    if claim != "local" {
+        diagnostics.push(json!({"code":"MISSING_ANCHOR"}));
+    }
+    if !first.is_null() {
+        diagnostics.push(json!({"code":"CONTRADICTION","first":first}));
+    }
+    let exit = if strict {
+        3
+    } else if claim != "local" {
+        5
+    } else {
+        match trace {
+            "mismatch" => 4,
+            "matched" => 0,
+            _ => 5,
+        }
+    };
+    let report = json!({"schema":"wc/report/1","operation":if strict{"check"}else{"compare"},"exit":exit,
+        "claim":claim,"target":profile,"actor":"vault","version":"1","origin":"synthetic",
+        "sourceBinding":"not-requested","codeBinding":"unknown","interfaceBinding":"assumed","runtimeAdmission":"not-run",
+        "anchor":"local","modelProof":"unproved","traceCheck":trace,"coverage":"partial",
+        "implementationEquivalence":"not-proved","firstMismatch":first,"diagnostics":diagnostics,
+        "completedSteps":completed,"requiredSteps":steps.len(),"observedSchedules":1,"requiredSchedules":15,
+        "assumptions":scope["assumptions"],"trust":["wc-oracle (Rust reference)","WC JSON bridge","synthetic inputs"],
+        "uncovered":["native execution","Rattle refinement","host settlement"],"obligations":proof});
+    for (name, v) in [
+        ("report.json", report.clone()),
+        ("expected.json", json!(expected)),
+        ("actual.json", json!(actual)),
+        ("graph.json", json!(graph)),
+        ("proof/result.json", json!(proof)),
+    ] {
+        files.insert(name.into(), json_bytes(&v));
+    }
+    Ok(report)
+}
+fn bundle_dir(root: &Path) -> Result<PathBuf> {
+    let mut base = root.to_path_buf();
+    for dir in [".rattle-contract", "runs"] {
+        base.push(dir);
+        if !base.try_exists().map_err(io)? {
+            std::fs::create_dir(&base).map_err(io)?;
+        }
+        if !std::fs::symlink_metadata(&base).map_err(io)?.is_dir() {
+            return Err(invalid("Expected private directory"));
+        }
+    }
+    Ok(tempfile::tempdir_in(base)
+        .map_err(io)?
+        .keep()
+        .join("evidence"))
+}
+pub fn run(args: Run, strict: bool) -> Result<Value> {
+    let root = &args.project;
+    let m = load(root)?;
+    if strict && args.unproved {
+        return Err(invalid("--unproved is restricted to compare"));
+    }
+    if strict && args.evidence.is_none() {
+        if root.join(LOCK).exists() {
+            verify(root)?;
+        }
+        let mut r = prove(Project {
+            project: args.project,
+        })?;
+        r["operation"] = json!("check");
+        r["claim"] = json!(args.claim);
+        r["traceCheck"] = json!("not-run");
+        r["diagnostics"] = json!(["REQUIRED_PROOFS_MISSING", "NATIVE_OBSERVATIONS_MISSING"]);
+        return Ok(r);
+    }
+    let lock = verify(root)?;
+    if m["cases"] != json!(["interleaved"]) {
+        return Err(Problem(
+            5,
+            "MISSING_POSITIVE_CASE",
+            "Expected interleaved".into(),
+        ));
+    }
+    let evidence = args
+        .evidence
+        .ok_or_else(|| incomplete("Supply --evidence with observed steps"))?;
+    let mut files = Files::new();
+    for (key, name) in [
+        ("scope.json", SCOPE),
+        ("projection.json", PROJECTION),
+        ("proof/obligations.json", REGISTRY),
+        ("proof/model.rt", MODEL),
+        (
+            "proof/reservation.antt",
+            "verification/proofs/reservation.antt",
+        ),
+        ("negative.json", CONTROLS),
+        ("cases.json", CASE),
+        ("lock.json", LOCK),
+        ("manifest.json", MANIFEST),
+    ] {
+        let b = input::read(&input::confined(root, Path::new(name))?, input::BYTE_LIMIT)?;
+        if name != LOCK && lock["files"][name] != digest(&b) {
+            return Err(invalid("Input changed during collection"));
+        }
+        files.insert(key.into(), b);
+    }
+    files.insert(
+        "raw/observations.json".into(),
+        input::read(&evidence, input::BYTE_LIMIT)?,
+    );
+    files.insert("tools.json".into(),json_bytes(&json!({"oracleSha256":lock["oracle"],"driverSha256":lock["driver"],"runtime":"not-run"})));
+    let mut report = evaluate(&mut files, strict, &args.claim)?;
+    let bundle = match args.bundle {
+        Some(dir) => dir,
+        None => bundle_dir(root)?,
+    };
+    let index = evidence::write_bundle(&bundle, &files)?;
+    report["indexSha256"] = json!(index);
+    report["bundle"] = json!(bundle);
+    Ok(report)
+}
+pub fn replay(args: Replay) -> Result<Value> {
+    let mut files = evidence::verify_bundle(&args.bundle, &args.index_sha256)?;
+    let tools = take(&files, "tools.json")?;
+    let lock = take(&files, "lock.json")?;
+    if tools["oracleSha256"] != oracle_hash()? || tools["oracleSha256"] != lock["oracle"] {
+        return Err(Problem(
+            5,
+            "REPLAY_TOOL_MISMATCH",
+            "Installed oracle differs".into(),
+        ));
+    }
+    let saved = take(&files, "report.json")?;
+    let prior = files.clone();
+    let mut report = evaluate(
+        &mut files,
+        saved["operation"] == "check",
+        saved["claim"]
+            .as_str()
+            .ok_or_else(|| incomplete("Missing claim"))?,
+    )?;
+    if files != prior {
+        return Err(Problem(
+            5,
+            "REPLAY_DIVERGENCE",
+            "Recomputed evidence differs from the saved run".into(),
+        ));
+    }
+    report["operation"] = json!("replay");
+    report["indexSha256"] = json!(args.index_sha256);
+    Ok(report)
+}
