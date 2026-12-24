@@ -26,7 +26,7 @@ The [certificates](../tools/wasm/proofs/certificate.mjs) cover a `u8` literal, a
 
 Keep `proof: unchecked` on application reports and reject unsupported or stale certificates
 
-The [Counter proof](#counter-execution) covers the installed example. The [worker proof](#worker-execution-and-progress) covers reuse before collection and the join protocol. Next bind [host effects](https://github.com/ever-guild/rattle/issues/60) to the final WASI and FFI modules and establish [trace refinement](https://github.com/ever-guild/rattle/issues/62) for every accepted program
+The [Counter proof](#counter-execution) covers the installed example. Track [host calls](https://github.com/ever-guild/rattle/issues/60) and [worker progress](https://github.com/ever-guild/rattle/issues/61) separately. The release still needs [trace refinement](https://github.com/ever-guild/rattle/issues/62) for every accepted program
 
 For each change record the tested revision, build inputs, positive run, negative controls, skipped checks and remaining assumptions here and in the PR checklist, [usage guide](../tools/wasm/README.md) and [changelog](../CHANGELOG.md)
 
@@ -145,6 +145,8 @@ The [join proof](../tools/wasm/proofs/output/src/WorkerJoin.antt) starts with th
 The projection into the target separates each stdout request from its reply. The [general proof](https://github.com/ever-guild/rattle/issues/62) still needs a source match for each instruction and a fair MIR execution for every supported program. The local scheduling proofs do not establish that match
 
 At [2f08d7d07](https://github.com/ever-guild/rattle/commit/2f08d7d073ff38d5a2cf9e0d6c4b5eb17649c81a) the local archive used Node.js 24.21.0 and the compiler, generator and libraries from [the untagged build](https://github.com/ever-guild/rattle/actions/runs/51529849966). All 41 case records matched without skips. AnTT checked all 1,543 declarations in the output library without a cache and replayed the worker from the unpacked archive. The [controls](../tools/wasm/tests/host-step.test.mjs) change the store address, slot, argument, output, notification recipient or memory. Each changed claim must fail
+
+At [b136d14d5](https://github.com/ever-guild/rattle/commit/b136d14d5bfb917029e416bf648bf524148878da) AnTT checked all 1,549 declarations without a cache. The [delay tests](../tools/wasm/tests/host-step.test.mjs) reject a different sequence of probes or a stop from another history even when the pool, queue and cursor agree. All 41 archive cases still match
 
 Whole-program lowering across arbitrary Rattle crates, linked standard libraries, floating-point and SIMD instructions, coroutines, trait witness tables, and verification of the Rust compiler front end and generator binaries remain open, so keep `proof: unchecked` and publication blocked until those premises are discharged
 
