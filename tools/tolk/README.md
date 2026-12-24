@@ -76,6 +76,12 @@ A missing required value gives exit `5` with its path and sources
 
 The driver compares the exit, state and send count before checking required send fields
 
+Add `saved` to a send rule to check the saved send count as well
+
+If one transaction sends a reply and the other sends none, the driver reports `/sends/length` with exit `4` before applying `sent`
+
+An absent saved step or a missing field in an existing reply still gives exit `5` when the rule applies
+
 If a saved value differs, the error names the saved transaction and its LT
 
 The step keeps the local `transaction` and `lt` alongside `savedTransaction` and `savedLt`

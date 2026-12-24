@@ -21,6 +21,20 @@ export function observeFields(
     evidence: unknown[],
     counts: { local: number; saved: number }
 ) {
+    const savedLocation = saved ? { ...location, lt: saved.lt, transaction: saved.hash } : location
+    const checkSavedSends = rules.some(
+        ({ path, sources }) => path.startsWith('/sends/') && sources.includes('saved')
+    )
+    if (checkSavedSends && saved && model.sends.length !== saved.sends.length) {
+        const path = '/sends/length'
+        throw new ToolError(4, 'MESSAGE_MISMATCH', path, {
+            ...savedLocation,
+            path,
+            source: 'saved',
+            expected: model.sends.length,
+            actual: saved.sends.length
+        })
+    }
     const checks = new Map<string, (code: string) => void>()
     for (const rule of rules) {
         const { path, when, sources } = rule
@@ -36,8 +50,10 @@ export function observeFields(
         const missing = sources.filter((source) => values[source] === undefined)
         const row = { ...rule, ...values, status: 'incomplete', missing }
         evidence.push(row)
-        if (missing.length)
-            throw new ToolError(5, 'SNAPSHOT_FIELD_MISSING', path, { ...location, path, missing })
+        if (missing.length) {
+            const at = missing.length === 1 && missing[0] === 'saved' ? savedLocation : location
+            throw new ToolError(5, 'SNAPSHOT_FIELD_MISSING', path, { ...at, path, missing })
+        }
         row.status = 'unchecked'
         checks.set(path, (code) => {
             for (const source of ['local', 'saved'] as const) {
@@ -46,8 +62,7 @@ export function observeFields(
                 if (values.model !== values[source]) {
                     row.status = 'mismatch'
                     throw new ToolError(4, code, path, {
-                        ...location,
-                        ...(source === 'saved' && saved ? { lt: saved.lt, transaction: saved.hash } : {}),
+                        ...(source === 'saved' ? savedLocation : location),
                         path,
                         source,
                         expected: values.model,

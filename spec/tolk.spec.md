@@ -309,6 +309,12 @@ Check required values at each stage of the comparison, including paths omitted o
 
 Check send fields only after the exit, state and send count agree
 
+When a send rule includes `saved`, compare the model and saved send counts before applying `sent`, even when the local transaction sends nothing
+
+A different count gives exit `4` at `/sends/length` with the saved transaction hash and LT
+
+The count check contributes no field comparisons
+
 An absent value gives exit `5` and a list of missing sources, a different value gives exit `4` with both values
 
 The optional case field `saved` pins a separate file by SHA-256 containing consecutive raw transactions, shard accounts and action lists starting at the initial state

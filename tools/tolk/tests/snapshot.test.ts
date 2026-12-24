@@ -27,11 +27,13 @@ import {
 import { sha, save, json } from '../src/proof.ts'
 import { manifest, loadCase } from '../src/snapshot-input.ts'
 import { runActon } from '../src/snapshot-acton.ts'
+import { observeFields } from '../src/snapshot-fields.ts'
 import { validateSteps } from '../src/snapshot-trace.ts'
+import type { RawStep, RequiredField } from '../src/snapshot-types.ts'
 import { ToolError } from '../src/types.ts'
 
 const failure = (exit: number) => (e: unknown) => e instanceof ToolError && e.exit === exit
-function counter(t: test.TestContext, sends = false, extraMode?: number) {
+function counter(t: test.TestContext, sends: boolean | 'seeded' = false, extraMode?: number) {
     const cwd = mkdtempSync(join(tmpdir(), 'snapshot test '))
     t.after(() => rmSync(cwd, { recursive: true, force: true }))
     // Remove the contract sources after compilation so the runner has only the saved cells
@@ -47,6 +49,7 @@ function counter(t: test.TestContext, sends = false, extraMode?: number) {
             source.replace(
                 'contract.setData(s.toCell());',
                 `contract.setData(s.toCell());
+    ${sends === 'seeded' ? 'if (a.q == 2 && random.range(2) == 0) { return; }' : ''}
     if (a.q == 2) {
         reserveGramsOnBalance(500000000, RESERVE_MODE_EXACT_AMOUNT);
         ${
@@ -166,7 +169,7 @@ test('Only snapshot run accepts --manifest with --dev', () => {
 
 // CI runs the driver tests before installing Rattle
 // The compiler stub copies a shell oracle into the same cache as a development build
-function project(t: test.TestContext, sends = false, extraMode?: number) {
+function project(t: test.TestContext, sends: boolean | 'seeded' = false, extraMode?: number) {
     const { cwd, input } = counter(t, sends, extraMode)
     const tool = join(cwd, 'tool'),
         build = join(cwd, 'source/rattle/build')
@@ -349,6 +352,76 @@ test('Counter compares the model, local execution and a pinned saved transaction
     assert.equal(missing.coverage.counter.comparisons.saved, 1)
     pin([steps[1]])
     assert.equal(run(5).error.code, 'SNAPSHOT_EVIDENCE')
+})
+
+test('Counter compares the saved send count before it checks the reply fields', (t) => {
+    const { cwd, input, decoder, file, run, cli } = project(t, 'seeded')
+    const spec = manifest(JSON.stringify(input))
+    const c = loadCase(cwd, spec.cases[0])
+    // Both runs use the same code, initial account and requests. Only seed 43 gives a second reply
+    const silent = runActon(c, { ...spec.emulator, seed: '42' }).steps
+    const replying = runActon(c, { ...spec.emulator, seed: '43' }).steps
+    const source = readFileSync(decoder, 'utf8')
+    const reply = { path: '/sends/0/q', when: 'sent', sources: ['model', 'local', 'saved'] }
+    function pin(seed: string, rows: RawStep[], requiredFields = [reply]) {
+        const path = join(cwd, 'saved.json')
+        save(path, rows)
+        const saved = { file: 'saved.json', sha256: sha(readFileSync(path)) }
+        save(file, {
+            ...input,
+            emulator: { ...input.emulator, seed },
+            requiredFields,
+            cases: [{ ...input.cases[0], saved }]
+        })
+        const noReply = source.replace('sends:modes.map', "sends:(q === '2' ? [] : modes).map")
+        writeFileSync(decoder, seed === '42' ? noReply : source)
+    }
+    for (const [seed, rows, expected, actual] of [
+        ['43', silent, 1, 0],
+        ['42', replying, 0, 1]
+    ] as const) {
+        pin(seed, rows)
+        const wrong = run(4)
+        const hash = Cell.fromBase64(rows[1].raw_transaction).hash().toString('hex')
+        assert.equal(wrong.error.code, 'MESSAGE_MISMATCH')
+        assert.equal(wrong.error.path, '/sends/length')
+        assert.equal(wrong.error.source, 'saved')
+        assert.deepEqual([wrong.error.expected, wrong.error.actual], [expected, actual])
+        assert.equal(wrong.error.transaction, hash)
+        assert.equal(wrong.lt, rows[1].lt)
+        assert.notEqual(wrong.coverage.counter.observations[1].transaction, hash)
+        assert.deepEqual(wrong.coverage.counter.comparisons, { local: 1, saved: 1 })
+        const replay = cli(
+            ['replay', wrong.bundle, '--case', 'counter', '--bundle-sha256', wrong.bundleSha256],
+            4
+        )
+        assert.deepEqual(replay.error, wrong.error)
+        assert.equal(replay.lt, wrong.lt)
+    }
+
+    pin('43', silent.slice(0, 1))
+    const missing = run(5)
+    assert.equal(missing.error.code, 'SNAPSHOT_FIELD_MISSING')
+    assert.deepEqual(missing.error.missing, ['saved'])
+    assert.equal(missing.coverage.counter.comparisons.saved, 1)
+
+    pin('43', silent, [
+        { ...reply, sources: ['model', 'local'] },
+        { path: '/counter/n', when: 'always', sources: ['model', 'local', 'saved'] }
+    ])
+    assert.equal(run(0).traceCheck, 'matched')
+})
+
+test('A saved reply without a required field is incomplete at equal send counts', () => {
+    const rule: RequiredField = { path: '/sends/0/q', when: 'sent', sources: ['model', 'local', 'saved'] }
+    const model = { exit: 0, state: {}, sends: [{ q: '1' }] }
+    const saved = { ...model, sends: [{}], lt: '200', hash: 'b'.repeat(64) }
+    const location = { lt: '100', transaction: 'a'.repeat(64) }
+    assert.throws(() => observeFields([rule], model, model, saved, location, [], { local: 0, saved: 0 }), {
+        exit: 5,
+        code: 'SNAPSHOT_FIELD_MISSING',
+        details: { lt: saved.lt, transaction: saved.hash, path: rule.path, missing: ['saved'] }
+    })
 })
 
 test('A saved field mismatch identifies the transaction with the differing value', (t) => {
