@@ -297,6 +297,28 @@ The model reads the arguments from `args` and writes one reply to stdout for `pr
 
 Compare the compute exit first, state fields in decoder order next, then the send count and message fields
 
+The optional [requiredFields list](../tools/tolk/README.md#require-snapshot-fields) declares unique paths independently of the model and decoder
+
+Use `/exit` for the numeric compute result, an exact state path for a string value or `/sends/0/q` for the field `q` of the first send
+
+Each rule requires `model` and `local` and can also require `saved`
+
+The condition `always` applies on every step, while `sent` applies to send fields when the local transaction has at least one outgoing message
+
+Check that all applicable values are present before comparing them, including paths omitted on both sides
+
+An absent value gives exit `5` and a list of missing sources, a different value gives exit `4` with both values
+
+The optional case field `saved` pins a separate file by SHA-256 containing consecutive raw transactions, shard accounts and action lists starting at the initial state
+
+A shorter sequence provides no evidence for the remaining requests
+
+Validate that sequence with the same transaction checks on each run and replay, without passing saved outcomes to the model
+
+Report counts of comparisons for the declared paths separately for local and saved evidence, leave later steps unchecked after the first failure
+
+The digest and transaction checks establish consistency with the supplied capture, with no claim about network inclusion
+
 On the first difference the report gives the case, one-based step, transaction hash, LT, field path and both values
 
 When comparing fresh runs use the ordered inputs, application data hashes and decoded outcomes because message headers can contain different wall-clock times

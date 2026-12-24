@@ -4,6 +4,7 @@
 
 - Reported the module, definition, goal and kind of a [rejected Tolk proof](tools/tolk/README.md#read-the-result) in JSON
 - Checked the nominal value and [offline replay](tools/tolk/tests/snapshot.test.ts) of internal messages sent with mode `1` in saved account traces
+- Checked [required snapshot fields](tools/tolk/README.md#require-snapshot-fields) against the model, local execution and saved transactions
 
 - Added a [WASM skill](skills/rattle-wasm/SKILL.md) and a [deposit example](docs/index.md#run-a-wasm-library) that shares one module between JavaScript and Go
 - Updated the [agent prompts](docs/llms.txt) to reuse the project pin, prebuilt tools and expected behavior for native programs, Tolk, WebAssembly and AnTT

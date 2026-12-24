@@ -230,6 +230,106 @@ export const send = ({body,destination,mode,bounce}) => ({
     return { cwd, input, file, main, decoder, run, cli }
 }
 
+test('Required fields distinguish a missing path from a step without a reply', (t) => {
+    const { cwd, decoder, input, file, run, cli } = project(t)
+    const count = { path: '/counter/n', when: 'always', sources: ['model', 'local'] }
+    const reply = { path: '/sends/0/q', when: 'sent', sources: ['model', 'local'] }
+    const manifest = { ...input, requiredFields: [count, reply] }
+    save(file, manifest)
+    const code = `
+export const state = cell => ({'/counter/n':String(cell.beginParse().skip(331).loadUint(32))})
+export const request = body => ({delta:String(body.beginParse().skip(96).loadUint(32))})
+export const args = (state, request) => [state['/counter/n'], request.delta]
+export const predict = value => ({state:{'/counter/n':value}, exit:0, sends:[]})
+`
+    writeFileSync(decoder, code)
+    const matched = run(0)
+    const rows = matched.coverage.counter.observations
+    assert.deepEqual(matched.coverage.counter.comparisons, { local: 2, saved: 0 })
+    assert.equal(rows[1].requiredFields[0].model, '14')
+    assert.equal(rows[1].requiredFields[0].local, '14')
+    assert.equal(rows[1].requiredFields[1].status, 'not-applicable')
+    assert.deepEqual(matched.coverage.counter.uncheckedSteps, [])
+    const replay = cli(
+        ['replay', matched.bundle, '--case', 'counter', '--bundle-sha256', matched.bundleSha256],
+        0
+    )
+    assert.deepEqual(replay.coverage, matched.coverage)
+
+    writeFileSync(decoder, code.replaceAll('/counter/n', '/counter/other'))
+    const missing = run(5)
+    assert.equal(missing.error.code, 'SNAPSHOT_FIELD_MISSING')
+    assert.equal(missing.error.path, count.path)
+    assert.deepEqual(missing.error.missing, ['model', 'local'])
+    assert.deepEqual(missing.coverage.counter.uncheckedSteps, [2])
+    assert.equal(missing.coverage.counter.steps, 0)
+    assert(existsSync(join(cwd, missing.report)))
+
+    writeFileSync(decoder, code.replace('exit:0', 'exit:17'))
+    const wrong = run(4)
+    assert.equal(wrong.error.path, '/exit')
+    assert.equal(wrong.error.expected, 17)
+    assert.equal(wrong.error.actual, 0)
+    assert.deepEqual(wrong.coverage.counter.uncheckedSteps, [2])
+    assert.equal(wrong.coverage.counter.observations.length, 1)
+})
+
+test('Counter compares the model, local execution and a pinned saved transaction separately', (t) => {
+    const { cwd, input, file, run, cli } = project(t, true)
+    const requiredFields = [
+        { path: '/counter/n', when: 'always', sources: ['model', 'local', 'saved'] },
+        { path: '/sends/0/q', when: 'sent', sources: ['model', 'local'] }
+    ]
+    const spec = manifest(JSON.stringify(input))
+    const { steps } = runActon(loadCase(cwd, spec.cases[0]), spec.emulator)
+    function pin(rows: unknown[]) {
+        const path = join(cwd, 'saved.json')
+        save(path, rows)
+        const saved = { file: 'saved.json', sha256: sha(readFileSync(path)) }
+        save(file, { ...input, requiredFields, cases: [{ ...input.cases[0], saved }] })
+    }
+    pin(steps)
+    const matched = run(0)
+    const evidence = matched.coverage.counter
+    assert.deepEqual(evidence.comparisons, { local: 4, saved: 2 })
+    const [value, reply] = evidence.observations[1].requiredFields
+    assert.deepEqual([value.model, value.local, value.saved], ['14', '14', '14'])
+    assert.equal(reply.status, 'matched')
+    assert.equal(reply.local, '2')
+    assert.equal(
+        evidence.observations[1].savedTransaction,
+        Cell.fromBase64(steps[1].raw_transaction).hash().toString('hex')
+    )
+    const replay = (expected: number) =>
+        cli(
+            ['replay', matched.bundle, '--case', 'counter', '--bundle-sha256', matched.bundleSha256],
+            expected
+        )
+    assert.deepEqual(replay(0).coverage, matched.coverage)
+    save(join(cwd, 'saved.json'), [])
+    assert.equal(replay(5).error.code, 'SNAPSHOT_DIGEST')
+    pin(steps.slice(0, 1))
+    const missing = run(5)
+    assert.deepEqual(missing.error.missing, ['saved'])
+    assert.equal(missing.error.path, '/counter/n')
+    assert.equal(missing.coverage.counter.comparisons.saved, 1)
+    pin([steps[1]])
+    assert.equal(run(5).error.code, 'SNAPSHOT_EVIDENCE')
+})
+
+test('Snapshot rejects ambiguous required paths and missing comparison sources', (t) => {
+    const { input } = counter(t)
+    const count = { path: '/counter/n', when: 'always', sources: ['model', 'local'] }
+    for (const requiredFields of [
+        [count, count],
+        [{ ...count, sources: ['saved'] }],
+        [{ ...count, when: 'sent' }],
+        [{ ...count, path: '/sends/01/destination' }],
+        [{ ...count, sources: ['model', 'local', 'oracle'] }]
+    ])
+        assert.throws(() => manifest(JSON.stringify({ ...input, requiredFields })), failure(2))
+})
+
 test('Counter exit 402 is unsupported and leaves no development executable', (t) => {
     const { cwd, input, file, run } = project(t)
     input.cases[0].messages.reverse()

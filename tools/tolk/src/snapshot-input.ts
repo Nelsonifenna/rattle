@@ -6,7 +6,7 @@ import { inside } from './acton.ts'
 import { parseUnique } from './json.ts'
 import { sha } from './proof.ts'
 import { ToolError } from './types.ts'
-import type { Snapshot, Boc, SnapshotCase } from './snapshot-types.ts'
+import type { Snapshot, Boc, SnapshotCase, RawStep } from './snapshot-types.ts'
 
 const text = { type: 'string', minLength: 1 }
 const hash = { type: 'string', pattern: '^[a-f0-9]{64}$' }
@@ -43,10 +43,28 @@ const item = object(
         id: { type: 'string', pattern: '^[A-Za-z0-9_-]+$' },
         clock,
         account,
+        saved: object({ file: text, sha256: hash }),
         messages: { type: 'array', minItems: 1, maxItems: 256, items: message }
     },
-    ['clock']
+    ['clock', 'saved']
 )
+const field = object({
+    path: { type: 'string', pattern: '^/[^/]+(/[^/]+)*$' },
+    when: { enum: ['always', 'sent'] },
+    sources: { type: 'array', uniqueItems: true, items: { enum: ['model', 'local', 'saved'] } }
+})
+const validSteps = new Ajv2020().compile<RawStep[]>({
+    type: 'array',
+    minItems: 1,
+    maxItems: 256,
+    items: object({
+        lt: decimal,
+        raw_transaction: text,
+        shard_account_before: text,
+        shard_account: text,
+        actions: { anyOf: [text, { type: 'null' }] }
+    })
+})
 const valid = new Ajv2020().compile<Snapshot>(
     object(
         {
@@ -56,10 +74,11 @@ const valid = new Ajv2020().compile<Snapshot>(
             model: text,
             rule: text,
             decoder: text,
+            requiredFields: { type: 'array', minItems: 1, maxItems: 256, items: field },
             assumptions: { type: 'array', items: text },
             cases: { type: 'array', minItems: 1, maxItems: 64, items: item }
         },
-        ['rule']
+        ['rule', 'requiredFields']
     )
 )
 
@@ -84,6 +103,19 @@ export function manifest(data: string) {
         throw new ToolError(2, 'SNAPSHOT_JSON', String(e))
     }
     if (!valid(v)) throw new ToolError(2, 'SNAPSHOT_PROFILE', JSON.stringify(valid.errors))
+    const paths = new Set<string>()
+    for (const { path, when, sources } of v.requiredFields ?? []) {
+        const send = /^\/sends\/(0|[1-9][0-9]*)\/[^/]+$/.test(path)
+        if (
+            paths.has(path) ||
+            !sources.includes('model') ||
+            !sources.includes('local') ||
+            (when === 'sent' && !send) ||
+            (/^\/sends(?:\/|$)/.test(path) && !send)
+        )
+            throw new ToolError(2, 'SNAPSHOT_FIELD', path)
+        paths.add(path)
+    }
     const ids = new Set<string>()
     function address(value: string) {
         try {
@@ -97,6 +129,8 @@ export function manifest(data: string) {
     if (BigInt(v.emulator.seed) >= 1n << 256n) throw new ToolError(2, 'SNAPSHOT_RANGE', 'seed')
     for (const c of v.cases) {
         const a = address(c.account.address)
+        if (c.saved && !v.requiredFields?.some((f) => f.sources.includes('saved')))
+            throw new ToolError(2, 'SNAPSHOT_FIELD', 'No field requests saved evidence for ' + c.id)
         if (ids.has(c.id)) throw new ToolError(2, 'DUPLICATE_CASE', c.id)
         ids.add(c.id)
         if (BigInt(c.account.balance) >= 1n << 120n) throw new ToolError(2, 'SNAPSHOT_RANGE', 'balance')
@@ -110,6 +144,17 @@ export function manifest(data: string) {
 }
 
 export function loadCase(root: string, spec: SnapshotCase, missing: 2 | 5 = 2) {
+    function savedSteps(file: string, digest: string) {
+        const bytes = readFileSync(local(root, file, 5))
+        if (sha(bytes) !== digest) throw new ToolError(5, 'SNAPSHOT_DIGEST', file)
+        try {
+            const rows = parseUnique(bytes.toString())
+            if (validSteps(rows) && rows.length <= spec.messages.length) return rows
+        } catch {
+            // Report the pinned file for malformed or duplicate keys
+        }
+        throw new ToolError(5, 'SNAPSHOT_EVIDENCE', file)
+    }
     function cell(b: Boc) {
         const bytes = readFileSync(local(root, b.file, missing))
         if (sha(bytes) !== b.sha256) throw new ToolError(5, 'SNAPSHOT_DIGEST', b.file)
@@ -124,6 +169,7 @@ export function loadCase(root: string, spec: SnapshotCase, missing: 2 | 5 = 2) {
     }
     return {
         spec,
+        saved: spec.saved && savedSteps(spec.saved.file, spec.saved.sha256),
         code: cell(spec.account.code),
         data: cell(spec.account.data),
         bodies: spec.messages.map((m) => cell(m.body))

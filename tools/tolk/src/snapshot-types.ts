@@ -14,8 +14,14 @@ export type SnapshotCase = {
         origin: { source: string; capturedAt: string; block?: string; lastTransaction?: string }
     }
     messages: { sender: string; destination: string; value: string; bounce: boolean; body: Boc }[]
+    saved?: { file: string; sha256: string }
 }
 export type Emulator = { acton: string; clock: number; seed: string }
+export type RequiredField = {
+    path: string
+    when: 'always' | 'sent'
+    sources: ('model' | 'local' | 'saved')[]
+}
 export type Snapshot = {
     profile: 'ton-snapshot-v1'
     schema: 1
@@ -24,6 +30,7 @@ export type Snapshot = {
     rule?: string
     decoder: string
     assumptions: string[]
+    requiredFields?: RequiredField[]
     cases: SnapshotCase[]
 }
 export type LoadedCase = {
@@ -31,6 +38,7 @@ export type LoadedCase = {
     code: Cell
     data: Cell
     bodies: Cell[]
+    saved?: RawStep[]
 }
 export type RawStep = {
     lt: string

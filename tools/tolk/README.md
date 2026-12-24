@@ -44,6 +44,38 @@ rattle-tolk replay "$(jq -r .bundle run.json)" --case USDT \
 | `4` | The report identifies the first difference and gives the expected and observed values |
 | `5` | A tool failed, evidence is inconsistent or replay lacks a required file |
 
+### Require snapshot fields
+
+The model and the decoder can both leave out the same field
+
+List the paths the run must check in the top level of `snapshot.json`
+
+```json
+{
+  "requiredFields": [
+    { "path": "/exit", "when": "always", "sources": ["model", "local"] },
+    { "path": "/counter/n", "when": "always", "sources": ["model", "local", "saved"] },
+    { "path": "/sends/0/q", "when": "sent", "sources": ["model", "local"] }
+  ]
+}
+```
+
+In the [Counter test](tests/snapshot.test.ts), the last rule checks the query ID in the first outgoing message
+
+A step without a send records `not-applicable` for that rule
+
+For `saved`, add `"saved": { "file": "saved.json", "sha256": "…" }` to each case that needs the observation
+
+Use the SHA-256 of the file bytes and a JSON array of [raw steps](src/snapshot-types.ts) starting at the same initial shard account
+
+The reader checks the transaction chain, inbound messages, state roots and actions before comparison
+
+Inspect `coverage.counter.observations[].requiredFields`, `coverage.counter.comparisons` and `coverage.counter.uncheckedSteps` in the report
+
+A missing required value gives exit `5` with its path and sources
+
+Only a comparison with an available saved value counts toward `comparisons.saved`
+
 ### Replay a snapshot offline
 
 Use `replay` from the report to reproduce the first difference or select another case from `replays`

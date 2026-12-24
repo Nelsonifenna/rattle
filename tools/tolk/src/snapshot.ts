@@ -9,7 +9,8 @@ import { initialShard, runActon } from './snapshot-acton.ts'
 import { validateSteps } from './snapshot-trace.ts'
 import { developmentModel } from './snapshot-model.ts'
 import { loadCase, local, manifest } from './snapshot-input.ts'
-import type { Decoder, Fields, LoadedCase, BoundaryStep } from './snapshot-types.ts'
+import { observeFields } from './snapshot-fields.ts'
+import type { Decoder, Fields, LoadedCase, BoundaryStep, RequiredField } from './snapshot-types.ts'
 
 type Bundle = {
     profile: 'ton-snapshot-v1'
@@ -41,7 +42,9 @@ function compare(
     steps: BoundaryStep[],
     decoder: Decoder,
     file: string,
-    report: Record<string, any>
+    report: Record<string, any>,
+    required: RequiredField[],
+    saved: BoundaryStep[]
 ) {
     const id = c.spec.id
     const observations: unknown[] = []
@@ -49,13 +52,17 @@ function compare(
         steps: 0,
         sendsChecked: 0,
         deliveriesFollowed: 0,
+        uncheckedSteps: steps.map((_, i) => i + 1),
+        comparisons: { local: 0, saved: 0 },
         observations
     })
     report.coverageOrder.push(id)
     let state = fields(decoder.state(steps[0].pre))
     for (const [i, t] of steps.entries()) {
+        coverage.uncheckedSteps.shift()
         const location = { case: id, step: i + 1, traceIndex: i, lt: t.lt, transaction: t.hash }
         function check(code: string, path: string, expected: unknown, actual: unknown) {
+            checks.get(path)?.(code)
             if (expected !== actual)
                 throw new ToolError(4, code, path, { ...location, path, expected, actual })
         }
@@ -73,17 +80,21 @@ function compare(
         if (r.error || r.status !== 0)
             throw new ToolError(5, 'MODEL_EXECUTION', r.stderr || String(r.error ?? r.status), location)
         const prediction = decoder.predict(r.stdout.trim(), state, request)
-        const actual = fields(decoder.state(t.post))
+        const actual = decoder.state(t.post)
         const sends = t.sends.map((s) => ({
-            fields: fields(decoder.send(s)),
+            fields: decoder.send(s),
             destination: s.destination,
             nominal: s.nominal,
             actual: s.actual,
             mode: s.mode,
             scope: 'outside'
         }))
+        const evidence: unknown[] = []
+        const external = saved[i]
         observations.push({
             ...location,
+            requiredFields: evidence,
+            savedTransaction: external?.hash,
             request,
             pre: t.pre.hash().toString('hex'),
             post: t.post.hash().toString('hex'),
@@ -92,6 +103,19 @@ function compare(
             actions: t.actions,
             sends
         })
+        const checks = observeFields(
+            required,
+            prediction,
+            { exit: t.exit, state: actual, sends: sends.map((s) => s.fields) },
+            external && {
+                exit: external.exit,
+                state: decoder.state(external.post),
+                sends: external.sends.map((s) => decoder.send(s))
+            },
+            location,
+            evidence,
+            coverage.comparisons
+        )
         check('EXIT_MISMATCH', '/exit', prediction.exit, t.exit)
         compareFields(prediction.state, actual, '')
         check('MESSAGE_MISMATCH', '/sends/length', prediction.sends.length, sends.length)
@@ -141,6 +165,11 @@ export async function snapshot(
     if (replay && !spec.cases.some((c) => c.id === replay.id))
         throw new ToolError(2, 'UNKNOWN_CASE', replay.id)
     const cases = spec.cases.map((c) => loadCase(root, c, missing))
+    const external = cases.map((c) => {
+        if (!c.saved) return []
+        const messages = c.spec.messages.slice(0, c.saved.length)
+        return validateSteps({ ...c, spec: { ...c.spec, messages } }, c.saved, spec.emulator)
+    })
     const decoderBytes = readFileSync(local(root, spec.decoder, missing))
     if (saved && saved.decoder !== sha(decoderBytes)) damaged('decoder')
     const cache = join(project, '.rattle-tolk', 'snapshot-dev', saved?.runId ?? report.runId)
@@ -217,7 +246,7 @@ export async function snapshot(
             report.bundleSha256 +
             ' --json'
         report.replay = report.replays[c.spec.id]
-        compare(c, all[i], decoder, executable, report)
+        compare(c, all[i], decoder, executable, report, spec.requiredFields ?? [], external[i])
     }
     report.replay = report.replays[report.coverageOrder[0]]
     report.traceCheck = 'matched'
