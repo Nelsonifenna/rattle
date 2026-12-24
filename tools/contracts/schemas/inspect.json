@@ -43,7 +43,11 @@
         "buildReportSha256": { "$ref": "#/$defs/digest" },
         "buildBinding": { "enum": ["unverified", "matching-supplied-digests"] },
         "descriptorCodeBinding": { "const": "none-in-descriptor" }
-      }
+      },
+      "oneOf": [
+        { "properties": { "buildBinding": { "const": "unverified" } }, "not": { "anyOf": [{ "required": ["buildActor"] }, { "required": ["buildReportSha256"] }] } },
+        { "required": ["buildActor", "buildReportSha256"], "properties": { "buildBinding": { "const": "matching-supplied-digests" } } }
+      ]
     },
     "error": {
       "type": "object", "additionalProperties": false, "required": ["code", "message"],
@@ -162,7 +166,24 @@
     },
     {
       "required": ["error"],
-      "properties": { "exit": { "enum": [2, 5] }, "inventory": false, "account": false, "profile": false }
+      "properties": { "exit": { "enum": [2, 5] }, "inventory": false, "account": false, "profile": false, "triple": false }
+    },
+    {
+      "required": ["error", "sha256", "size", "inventory", "profile"],
+      "properties": {
+        "anchor": { "const": "local" }, "codeBinding": { "const": "local-only" },
+        "exit": { "enum": [2, 5] }, "account": false, "triple": false
+      },
+      "oneOf": [
+        { "properties": { "interfaceBinding": { "const": "raw-only" },
+          "profile": { "properties": { "conflicts": { "maxItems": 0 } } } } },
+        { "properties": { "interfaceBinding": { "const": "conflict" },
+          "profile": { "properties": { "conflicts": { "minItems": 1 } } } } }
+      ],
+      "if": { "properties": { "target": { "const": "near-wasm-v1" } } },
+      "then": {
+        "properties": { "exit": { "const": 2 }, "error": { "properties": { "code": { "const": "INVALID_SELECTION" } } } }
+      }
     }
   ],
   "$defs": {
