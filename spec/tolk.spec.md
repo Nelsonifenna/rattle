@@ -291,6 +291,20 @@ Decode integers exactly and check their ranges before narrowing them
 
 The [driver](../tools/tolk/src/snapshot.ts) initializes the model from the first prestate and gives each prediction only the previous model state and the decoded request
 
+For [versioned inputs](../tools/tolk/README.md#select-a-model-by-code-hash), select exactly one layout, model and decoder by the verified code cell hash
+
+Keep the source, inclusive validity interval, configuration constraints and basis for each rule
+
+Report which observations supplied assumptions and why a case or pair was excluded
+
+An unknown or ambiguous binding cannot use a previous executable
+
+After checking decoded fields the model may request a [representation check](../tools/tolk/README.md#compare-cell-representations) on the final data or outgoing bodies
+
+Compare bits and references in order, identify the first differing cell and preserve each field's offset, width and reference path on both sides
+
+Only compare BoC bytes on explicit request and identify the observed encoding as a reserialization
+
 The [development build](../tools/tolk/src/snapshot-model.ts) accepts an optional library crate named `rule`
 
 The model reads the arguments from `args` and writes one reply to stdout for `predict` to decode
