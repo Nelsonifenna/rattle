@@ -23,7 +23,7 @@ from std.List use List, [], ◌∷◌, ◌++◌, reverse
 from std.Option use Option, some, none
 from std.Path use refl, ◌≡◌
 
-abbrev traverse : {A B : Type 0} → (A → Option B) → List A → Option (List B)
+abbrev pub traverse : {A B : Type 0} → (A → Option B) → List A → Option (List B)
 traverse f [] = some []
 traverse f (x ∷ xs) = f x >>= λ y. traverse f xs >>= λ ys. some (y ∷ ys)
 
@@ -31,10 +31,10 @@ pub record Image : Type 0 where
   pub first : File
   pub rest : List File
 
-abbrev files-of : Image → List File
+abbrev pub files-of : Image → List File
 files-of i = i.first ∷ i.rest
 
-abbrev collect : {A : Type 0} → (File → List A) → List File → List A
+abbrev pub collect : {A : Type 0} → (File → List A) → List File → List A
 collect _ [] = []
 collect f (x ∷ xs) = f x ++ collect f xs
 
@@ -47,7 +47,7 @@ declarations i = collect (λ f. reverse f.unit.declarations) (files-of i)
 abbrev pub foreign-names : Image → List Bytes
 foreign-names i = collect (λ f. f.unit.foreign) (files-of i)
 
-abbrev same-build : File → List File → Bool
+abbrev pub same-build : File → List File → Bool
 same-build _ [] = true
 same-build f (x ∷ xs) =
     bytes-eq f.compiler x.compiler && bytes-eq f.versions x.versions &&
@@ -135,6 +135,7 @@ files-exact (b ∷ bs) fs ok = first (files-exact bs) (decode-file b) refl
             rw (← same, file-exact b f h, ih xs e) refl
 
 pub record Linked (bs : List Bytes) (i : Image) : Type 0 where
+  pub parsed : traverse decode-file bs ≡ some (files-of i)
   pub input : traverse pack-file (files-of i) ≡ some bs
   pub compatible : same-build i.first i.rest ≡ true
   pub distinct-functions : unique-ids (functions i) ≡ true
@@ -155,6 +156,7 @@ evidence bs i read ok =
     let c = (and-eq-true_iff (build && ids) decls).0 b.0 in
     let d = (and-eq-true_iff build ids).0 c.0 in
     record {
+        parsed = read;
         input = files-exact bs (files-of i) read;
         compatible = d.0; distinct-functions = d.1; distinct-declarations = c.1;
         bodies = b.1; items = a.1

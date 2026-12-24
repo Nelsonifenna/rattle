@@ -50,6 +50,9 @@ pub mod CounterCode
 pub mod CounterMemory
 pub mod StructuredSource
 pub mod MirSource
+pub mod MirInitial
+pub mod MirStartup
+pub mod MirTogether
 pub mod Sections
 pub mod Source
 pub mod Progress
