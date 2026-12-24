@@ -1,0 +1,167 @@
+-- Match the two source functions to the application MIR and to the actual
+-- exported bodies, including the host import that ends a failing call.
+from Prim.Native.Nat use ℕ, ◌<◌, ◌^◌
+from RattleDenotation.Denotation use or_fault, reserving, run_function
+from RattleDenotation.Operations use Invocation, call, for_frame
+from RattleDenotation.Program use Program as Source, enter, no_foreign_code
+from RattleIntegers.Integer use pos
+from RattleLanguage.Syntax use int, u32
+from RattleLanguage.Types use scalar
+from RattleLanguage.Value use Value
+from RattleTrees.Proofs.Tree use pure-bind
+from RattleWasm.Numeric use Scalar, i32, i64
+from RattleWasmOutput.CounterCode use Code, decode
+from RattleWasmOutput.CounterExecution use imports
+from RattleWasmOutput.CounterImage use Program
+from RattleWasmOutput.CounterMachine use Store
+from RattleWasmOutput.CounterMemory use Bytes
+from RattleWasmOutput.Entry use source
+from RattleWasmOutput.ExactCast use
+    Goal, Run, Status, agree, at, body, byte, chain, enough, execute, inside, machine, signed,
+    source-result, tree, ty
+from RattleWasmOutput.MirDecoder use Found, UnitHasFunction, found
+from RattleWasmOutput.PureSimulation use Refines, check as simulate
+from RattleWasmOutput.Sections use host-imports, read-export, ◌>>=◌
+from RattleWasmOutput.Source use ascii
+from RattleWasmOutput.StructuredSource use eval-func, lower-func, lower-func-sound
+from RattleWasmOutput.Trace use placement
+from native.Bool use eqb
+from native.List use take
+from std.Bool use cond, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, ◌∙◌, ◌≡◌
+
+abbrev input : Bytes
+input =
+    ascii "pub fn byte(x: u32) -> u8 {"
+    ++ [ 10 ]
+    ++ ascii "    x as u8"
+    ++ [ 10, 125, 10, 10 ]
+    ++ ascii "pub fn signed(x: u32) -> i32 {"
+    ++ [ 10 ]
+    ++ ascii "    x as i32"
+    ++ [ 10, 125, 10, 10 ]
+    ++ ascii "fn main() {}"
+    ++ [ 10 ]
+
+abbrev manifest : Bytes
+manifest =
+    ascii
+      "{\"imports\":[],\"exports\":[{\"name\":\"byte\",\"params\":[\"i32\"],\"results\":[\"i32\"]},"
+    ++ ascii "{\"name\":\"signed\",\"params\":[\"i32\"],\"results\":[\"i32\"]}]}"
+    ++ [ 10 ]
+
+abbrev id : Goal → ℕ
+id byte = 5893710343075312644
+id signed = 1383655797011996306
+
+abbrev key : Goal → Bytes
+key byte = ascii "byte"
+key signed = ascii "signed"
+
+abbrev slot : Goal → ℕ
+slot byte = 15
+slot signed = 16
+
+abbrev name : Goal → Bytes
+name d = ascii "app::" ++ key d
+
+abbrev locals : List Scalar
+locals = [ i32, i32, i32, i64, i64, i64, i32, i64, i64, i64, i32 ]
+
+abbrev read : Bytes → Goal → Option (ℕ × (Bytes × Bytes) × List Scalar × Code)
+read file d =
+    read-export file (key d) >>= λ f. decode f.2.code >>= λ code. some (f.0, f.1, f.2.locals, code)
+
+abbrev Physical : Bytes → Goal → Type 0
+Physical file d = read file d ≡ some (slot d, ([ 127 ], [ 127 ]), locals, body d)
+
+abbrev Row : Bytes → Goal → Type 0
+Row mir d = Found mir (id d) (name d) (lower-func (tree d))
+
+-- Project just the two linked MIR functions. Neither calls another
+-- function, reads a static nor accesses a platform service.
+abbrev pub program : Source
+program = record {
+  declarations = source.declarations;
+  functions = λ i.
+      cond (eqb i (id byte)) (some (lower-func (tree byte)))
+        (cond (eqb i (id signed)) (some (lower-func (tree signed))) none);
+  statics = [];
+  system_calls = λ _. none;
+  foreign = no_foreign_code;
+}
+
+abbrev pub invoke : Goal → ℕ → Invocation
+invoke d x =
+    call (record { id = id d; generic_args = [] }) [ Value.int u32 (pos x) ] (scalar (int (ty d)))
+
+prologue : (d : Goal) (x : ℕ)
+    → enter program (invoke d x)
+      ≡ reserving true for_frame
+          (run_function source (lower-func (tree d)) [ Value.int u32 (pos x) ])
+prologue byte x = simp pure-bind
+prologue signed x = simp pure-bind
+
+abbrev pub Simulates : Goal → Type 0
+Simulates d =
+    (p : Program) (st : Store) (view : Store → Bytes) (x : ℕ)
+    → x < 2 ^ 32
+    → Refines Status (machine p d view) (view st) program (invoke d x) (source-result d x)
+        (inside (at st (body d) [] x []))
+
+pub all-steps : (d : Goal) → Simulates d
+all-steps d p st view x small =
+    let path = execute p st d x small in
+    simulate Status (machine p d view) (view st) program (invoke d x) (source-result d x) _
+      (placement, refl) (prologue d x ∙ ap (reserving true for_frame) (agree d x small))
+      (chain view path) (enough p st d x small)
+
+pub record Linked (mir file : Bytes) (d : Goal) : Type 0 where
+  pub row : UnitHasFunction mir (id d) (name d) (lower-func (tree d))
+  pub decoded : Physical file d
+  pub lower : (args : List Value)
+      → eval-func source (tree d) args ≡ run_function source (lower-func (tree d)) args
+  pub result : (x : ℕ)
+      → x < 2 ^ 32
+      → run_function source (lower-func (tree d)) [ Value.int u32 (pos x) ]
+        ≡ or_fault (source-result d x)
+  pub guest : (p : Program) (st : Store) (x : ℕ)
+      → x < 2 ^ 32
+      → Run p st d (at st (body d) [] x []) (source-result d x)
+  pub simulation : Simulates d
+
+link : (mir file : Bytes) (d : Goal) → Row mir d → Physical file d → Linked mir file d
+link mir file d row decoded = record {
+  row = found mir (id d) (name d) (lower-func (tree d)) row;
+  decoded = decoded;
+  lower = lower-func-sound source (tree d);
+  result = agree d;
+  guest = λ p st. execute p st d;
+  simulation = all-steps d;
+}
+
+pub record Checked (src abi mir file : Bytes) : Type 0 where
+  pub program : src ≡ input
+  pub interface : abi ≡ manifest
+  pub host : host-imports file ≡ some (take 3 imports)
+  pub first : Linked mir file byte
+  pub second : Linked mir file signed
+
+pub check : (src abi mir file : Bytes)
+    → src ≡ input
+    → abi ≡ manifest
+    → host-imports file ≡ some (take 3 imports)
+    → Row mir byte
+    → Physical file byte
+    → Row mir signed
+    → Physical file signed
+    → Checked src abi mir file
+check src abi mir file a b h r f s g = record {
+  program = a;
+  interface = b;
+  host = h;
+  first = link mir file byte r f;
+  second = link mir file signed s g;
+}

@@ -184,6 +184,13 @@ abbrev instructions : Bytes → Option Code
 instructions body = vector (pair u32 byte) body >>= λ parts.
     groups parts.0 >>= λ ls. some (record { locals = ls; code = parts.1 })
 
+-- Resolve the export through both index spaces before decoding the body.
+abbrev pub read-export : Bytes → Bytes → Option (ℕ × Sig × Code)
+read-export file key = decode file >>= λ image.
+    exported-index key image.exports >>= λ i.
+    definition image i >>= λ fn. instructions fn.1 >>= λ body.
+    some (i, fn.0, body)
+
 abbrev slots : {A : Type 0} → (ℕ → A) → ℕ → ℕ → List A
 slots f i zero = []
 slots f i (suc n) = f i ∷ slots f (suc i) n

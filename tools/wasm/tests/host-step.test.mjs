@@ -47,6 +47,8 @@ const changes = [
     ['decoded-double', '96, 1, 124, 1, 124', '96, 1, 124, 1, 125'],
     ['double-step', 'returned-to site [ 4607182418800017408 ]', 'returned-to site [ 0 ]'],
     ['abort-step', 'calling site [ 0 ]', 'active (frame 1 [ 106, 11 ] [ 1, 2 ] [] []) [] st'],
+    ['cast-step', 'calling site [ 5 ]', 'calling site [ 4 ]'],
+    ['cast-step', '(faulted st) [ map_refused 9 ]', '(faulted st) []'],
     ['refuse-step', 'returned-to site [ 0 ] st.memory', 'returned-to site [ 0 ] []'],
     ['exit-step', 'calling site [ 23 ]', 'finished [ 23 ] st'],
     ['exit-step', 'wasi-exited 23', 'wasi-exited 24'],

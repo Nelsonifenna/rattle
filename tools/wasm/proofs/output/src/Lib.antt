@@ -31,6 +31,9 @@ pub mod CounterHost
 pub mod CounterTrace
 pub mod CounterMachine
 pub mod CounterInteger
+pub mod ExactCast
+pub mod PureSimulation
+pub mod CastExports
 pub mod CounterImage
 pub mod CounterCode
 pub mod CounterMemory

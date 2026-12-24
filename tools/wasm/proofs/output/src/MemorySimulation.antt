@@ -45,8 +45,8 @@ from std.Path use ◌≡◌, refl, sym, ap, subst, ◌∙◌
 abbrev Words : Type 0
 Words = List ℕ
 
--- Bijective mapping between the generator's rattle.abort codes (0..4)
--- in tools/wasm/vendor/src/compiler.rs and MIR AbortKind.
+-- Codes 0 through 4 name MIR aborts. Code 5 signals a failed exact
+-- cast. The source machine faults and preserves the trace in that case.
 abbrev pub abort-kind-of : ℕ → Option AbortKind
 abort-kind-of zero = some user_abort
 abort-kind-of (suc zero) = some stack_overflow
@@ -284,6 +284,9 @@ pub data MemHost (m : Module) (imports : List Import) : MemState → MemState �
   abort-call : (s : Site) (es : List Event) (k : AbortKind)
       → Calls imports s abort-import [ abort-code-of k ]
       → MemHost m imports (mem-core (calling s [ abort-code-of k ]) es) (mem-aborted k s.store es)
+  lossy-cast : (s : Site) (es : List Event)
+      → Calls imports s abort-import [ 5 ]
+      → MemHost m imports (mem-core (calling s [ 5 ]) es) (mem-core (faulted s.store) es)
   map-refuse-call : (s : Site) (es : List Event) (size budget : ℕ) (c : Code)
       → Unsigned 5 s.bytes (length imports) s.tail
       → Callee m (length imports) (record { parameters = [ i64 ]; results = [ i64 ] }) c

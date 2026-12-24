@@ -1,0 +1,1 @@
+{"imports":[],"exports":[{"name":"byte","params":["i32"],"results":["i32"]},{"name":"signed","params":["i32"],"results":["i32"]}]}

@@ -1,0 +1,274 @@
+-- A checked u32 cast keeps its operand while it compares a scratch local.
+-- On failure it calls rattle.abort(5) before the next instruction can run.
+from Prim.Native.Nat use shift_left-mul, shift_right-div, suc, zero, ℕ, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
+from RattleDenotation.Denotation use or_fault, run_function
+from RattleDenotation.Platform use Event
+from RattleIntegers.Integer use pos
+from RattleLanguage.Operators use cast_value
+from RattleLanguage.Syntax use
+    IntTy, cast, copy, i32, int, non_null, raw_pointer, u32, u8, unit, usize
+from RattleLanguage.Value use Value
+from RattleMachine.Machine use Outcome
+from RattleTrees.Proofs.Tree use node-bind, pure-bind
+from RattleWasm.Binary use terminal
+from RattleWasm.Machine use faulted
+from RattleWasm.Module use Module
+from RattleWasmOutput.CounterCode use
+    Code, block, branch, call, choose, done, get, plain, push, put, tee
+from RattleWasmOutput.CounterExecution use imports
+from RattleWasmOutput.CounterImage use Program
+from RattleWasmOutput.CounterMachine use
+    Label, State, Step, Store, active, frame, next, step, target
+from RattleWasmOutput.CounterMemory use Bytes, insert, low, slice
+from RattleWasmOutput.CounterTrace use Dialogue, finish, run
+from RattleWasmOutput.Entry use source
+from RattleWasmOutput.Host use Site, calling
+from RattleWasmOutput.MemorySimulation use MemHost, lossy-cast, mem-core
+from RattleWasmOutput.PureSimulation use Chain, Guest, done as end, outcome, tick
+from RattleWasmOutput.StructuredSource use SFunc, lower-func, sassign, sreturn, sseq
+from native.Bits use bit_and-two-pow-sub-one, digit_laws, eq_of_test_bit-eq
+from native.Bool use leb-eq-false_iff, leb-eq-true_iff, ltb, ltb-eq-false_iff, ltb-eq-true_iff
+from native.List use take
+from native.Nat use add-zero, div-one, mod-eq_of_lt
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, ◌∙◌, ◌≡◌
+
+-- A local occupies a distinct 64-bit lane of the packed frame.
+read-back :
+    (bits offset width x : ℕ) → slice (insert bits offset width x) offset width ≡ low width x
+read-back bits offset width x =
+    eq_of_test_bit-eq _ _ λ i. simp (shift_left-mul, shift_right-div, digit_laws) grind_qf
+
+pub read-after-tee :
+    (bits offset x : ℕ) → x < 2 ^ 64 → slice (insert bits offset 64 x) offset 64 ≡ x
+read-after-tee bits offset x small =
+    read-back bits offset 64 x ∙ bit_and-two-pow-sub-one 64 x ∙ mod-eq_of_lt small
+
+pub data Goal : Type 0 where
+  byte signed : Goal
+
+abbrev pub ty : Goal → IntTy
+ty byte = u8
+ty signed = i32
+
+abbrev limit : Goal → ℕ
+limit byte = 255
+limit signed = 2147483647
+
+abbrev pub source-result : Goal → ℕ → Option Value
+source-result d x = cast_value (int (ty d)) (Value.int u32 (pos x))
+
+abbrev accepted : Goal → ℕ → Option Value
+accepted d x = some (Value.int (ty d) (pos x))
+
+small-source : (d : Goal) (x : ℕ) → x ≤ limit d → source-result d x ≡ accepted d x
+small-source byte x h = simp (add-zero, (leb-eq-true_iff 0 x).1 omega, (leb-eq-true_iff x 255).1 h)
+small-source signed x h =
+    simp
+      (add-zero, (leb-eq-true_iff 0 (x + 2147483648)).1 omega, (leb-eq-true_iff x 2147483647).1 h)
+
+large-source : (d : Goal) (x : ℕ) → limit d < x → source-result d x ≡ none
+large-source byte x h = simp (add-zero, (leb-eq-true_iff 0 x).1 omega, (leb-eq-false_iff x 255).1 h)
+large-source signed x h =
+    simp
+      (add-zero, (leb-eq-true_iff 0 (x + 2147483648)).1 omega, (leb-eq-false_iff x 2147483647).1 h)
+
+first : (x : ℕ) → x < 2 ^ 64 → slice x 0 64 ≡ x
+first x small =
+    rw (shift_right-div x 0, div-one x) (bit_and-two-pow-sub-one 64 x ∙ mod-eq_of_lt small)
+
+abbrev leave : Code
+leave = put 3 (get 3 (branch 0 (plain 0 done)))
+
+abbrev keep : Goal → Code
+keep byte = push 255 (plain 113 leave)
+keep signed = leave
+
+abbrev refuse : Code
+refuse = push 5 (call 0 (plain 0 done))
+
+abbrev test : Goal → Code
+test d = choose refuse done (keep d)
+
+abbrev before : Goal → Code
+before d = push (limit d) (plain 75 (test d))
+
+abbrev pub body : Goal → Code
+body d = block 1 (get 0 (tee 11 (get 11 (before d)))) done
+
+abbrev pub at : Store → Code → Bytes → ℕ → List Label → State
+at st k stack bits labels = active (frame k stack bits 12 1 labels) [] st
+
+abbrev outer : List Label
+outer = [ target 1 done [] done ]
+
+abbrev saved : Goal → ℕ → List Label
+saved d x = target 0 (keep d) [ x ] (keep d) ∷ outer
+
+-- The argument 5 is above the original input on the stack. The host
+-- keeps the store and all earlier events, with no return to the guest.
+abbrev site : Site → ℕ → Site
+site s x = record s { bytes = 0 ∷ s.tail; stack = [ x ] }
+
+abbrev pub Stop : ℕ → Type 0
+Stop x =
+    (m : Module) (s : Site) (es : List Event)
+    → MemHost m (take 3 imports) (mem-core (calling (site s x) [ 5 ]) es)
+        (mem-core (faulted s.store) es)
+
+stop : (x : ℕ) → Stop x
+stop x m s es = lossy-cast (site s x) es (0, terminal omega omega λ _. omega, refl, (omega, tt))
+
+-- A library call has no entry wrapper. Use the actual frame and the
+-- integer machine until it returns or calls the decoded abort import.
+pub data Status : Type 0 where
+  inside : State → Status
+  answer : ℕ → Store → Status
+  refused : Store → Status
+
+abbrev state-store : State → Store
+state-store (active _ _ st) = st
+
+abbrev snapshot : Status → Store
+snapshot (inside s) = state-store s
+snapshot (answer _ st) = st
+snapshot (refused st) = st
+
+abbrev terminal-result : Store → Dialogue → Option Status
+terminal-result st (finish x) = some (answer x st)
+terminal-result _ _ = none
+
+abbrev resume : Program → State → Step → Option Status
+resume _ _ (next b) = some (inside b)
+resume p s _ = terminal-result (state-store s) (run p 1 s)
+
+abbrev forward : Program → Status → Option Status
+forward _ (inside (active (frame (call zero _) (k ∷ _) _ _ _ _) _ st)) =
+    std.Bool.cond (native.Bool.eqb k 5) (some (refused st)) none
+forward p (inside s) = resume p s (step p s)
+forward _ _ = none
+
+abbrev observe : Goal → Status → Option Outcome
+observe _ (inside _) = none
+observe d (answer x _) = some (outcome (accepted d x))
+observe _ (refused _) = some (outcome none)
+
+abbrev pub machine : Program → Goal → (Store → Bytes) → Guest Status
+machine p d view = record { next = forward p; finish = observe d; view = λ t. view (snapshot t) }
+
+abbrev turn : Program → State → Option Status × Store
+turn p s = (forward p (inside s), state-store s)
+
+pub data Run (p : Program) (st : Store) (d : Goal) : State → Option Value → Type 0 where
+  result : {x bits : ℕ}
+      → run p 1 (at st done [ x ] bits []) ≡ finish x
+      → Run p st d (at st done [ x ] bits []) (accepted d x)
+  loss : {x bits : ℕ}
+      → Stop x
+      → Run p st d (at st (call 0 (plain 0 done)) [ 5, x ] bits (saved d x)) none
+  later : {a b : State} {o : Option Value}
+      → turn p a ≡ (some (inside b), st)
+      → Run p st d b o
+      → Run p st d a o
+
+abbrev pub count :
+    {p : Program} {st : Store} {d : Goal} {s : State} {r : Option Value} → Run p st d s r → ℕ
+count (result _) = 1
+count (loss _) = 1
+count (later _ rest) = suc (count rest)
+
+pub chain :
+    {p : Program} {st : Store} {d : Goal} {s : State} {r : Option Value} (view : Store → Bytes)
+    (path : Run p st d s r)
+    → Chain Status (machine p d view) (view st) (outcome r) (inside s) (count path)
+chain _ (result _) = tick refl refl refl (end refl refl refl)
+chain _ (loss _) = tick refl refl refl (end refl refl refl)
+chain view (later here rest) =
+    tick (ap (λ pair. pair.0) here) refl (ap (λ pair. view pair.1) here) (chain view rest)
+
+mod _ (p : Program) (st : Store) where
+  returned-word :
+      (d : Goal) (x ls : ℕ) → x < 2 ^ 64 → Run p st d (at st leave [ x ] ls outer) (accepted d x)
+  returned-word d x ls small = later refl (
+      later {b = at st (branch 0 (plain 0 done)) [ x ] (insert ls 192 64 x) outer}
+        (rw (read-after-tee ls 192 x small) refl) (later refl (result refl)))
+
+  pass : (d : Goal) (x ls : ℕ)
+      → x ≤ limit d
+      → Run p st d (at st (keep d) [ x ] ls outer) (source-result d x)
+  pass byte x ls h = rw (small-source byte x h) (
+      later refl (
+        later {b = at st leave [ x ] ls outer}
+          (rw (bit_and-two-pow-sub-one 8 x, mod-eq_of_lt {n = x} {m = 256} omega) refl)
+          (returned-word byte x ls omega)))
+  pass signed x ls h = rw (small-source signed x h) (returned-word signed x ls omega)
+
+  checked :
+      (d : Goal) (x ls : ℕ) → Run p st d (at st (before d) [ x, x ] ls outer) (source-result d x)
+  checked d x ls = decide (ltb (limit d) x) refl
+    where
+      decide : (b : Bool)
+          → ltb (limit d) x ≡ b
+          → Run p st d (at st (before d) [ x, x ] ls outer) (source-result d x)
+      decide false h = later refl (
+          later {b = at st (test d) [ 0, x ] ls outer} (rw h refl)
+            (later refl (later refl (pass d x ls ((ltb-eq-false_iff _ _).0 h)))))
+      decide true h = rw (large-source d x ((ltb-eq-true_iff _ _).0 h)) (
+          later refl (
+            later {b = at st (test d) [ 1, x ] ls outer} (rw h refl)
+              (later refl (later refl (loss (stop x))))))
+
+  pub execute :
+      (d : Goal) (x : ℕ) → x < 2 ^ 32 → Run p st d (at st (body d) [] x []) (source-result d x)
+  execute d x small = later refl (
+      later {b = at st (tee 11 (get 11 (before d))) [ x ] x outer} (rw (first x omega) refl) (
+        later refl (
+          later {b = at st (before d) [ x, x ] (insert x 704 64 x) outer}
+            (rw (read-after-tee x 704 x omega) refl) (checked d x (insert x 704 64 x)))))
+
+-- block, local.get, local.tee and local.get precede either branch.
+pub enough : (p : Program) (st : Store) (d : Goal) (x : ℕ) (small : x < 2 ^ 32)
+    → 4 ≤ count (execute p st d x small)
+unfolding execute
+enough p st d x small = four _
+  where
+    four : (n : ℕ) → 4 ≤ suc (suc (suc (suc n)))
+    four n = omega
+
+abbrev pub tree : Goal → SFunc
+tree d = record {
+  terms = [];
+  parameters = [ int u32 ];
+  result = int (ty d);
+  variables =
+      [ int (ty d), non_null, non_null, usize, int u32, unit, raw_pointer, non_null, non_null ];
+  body = sseq (sassign 1 (cast (int u32) (int (ty d)) (copy 0))) (sreturn (copy 1));
+}
+
+abbrev pub Same : Goal → ℕ → Type 0
+Same d x =
+    run_function source (lower-func (tree d)) [ Value.int u32 (pos x) ]
+    ≡ or_fault (source-result d x)
+
+small-mir : (d : Goal) (x : ℕ) → x < 2 ^ 32 → x ≤ limit d → Same d x
+small-mir byte x small h = simp (pure-bind, add-zero, (leb-eq-true_iff 0 x).1 omega,
+    (leb-eq-true_iff x 4294967295).1 omega, (leb-eq-true_iff x 255).1 h)
+small-mir signed x small h = simp (pure-bind, add-zero, (leb-eq-true_iff 0 x).1 omega,
+    (leb-eq-true_iff x 4294967295).1 omega, (leb-eq-true_iff 0 (x + 2147483648)).1 omega,
+    (leb-eq-true_iff x 2147483647).1 h)
+
+large-mir : (d : Goal) (x : ℕ) → x < 2 ^ 32 → limit d < x → Same d x
+large-mir byte x small h = simp (pure-bind, node-bind, add-zero, (leb-eq-true_iff 0 x).1 omega,
+    (leb-eq-true_iff x 4294967295).1 omega, (leb-eq-false_iff x 255).1 h)
+large-mir signed x small h = simp (pure-bind, node-bind, add-zero, (leb-eq-true_iff 0 x).1 omega,
+    (leb-eq-true_iff x 4294967295).1 omega, (leb-eq-true_iff 0 (x + 2147483648)).1 omega,
+    (leb-eq-false_iff x 2147483647).1 h)
+
+pub agree : (d : Goal) (x : ℕ) → x < 2 ^ 32 → Same d x
+agree d x h = decide (ltb (limit d) x) refl
+  where
+    decide : (b : Bool) → ltb (limit d) x ≡ b → Same d x
+    decide false le = small-mir d x h ((ltb-eq-false_iff _ _).0 le)
+    decide true gt = large-mir d x h ((ltb-eq-true_iff _ _).0 gt)
