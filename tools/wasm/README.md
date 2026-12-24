@@ -275,6 +275,8 @@ node --test "$root/tools/wasm/tests/results.test.mjs"
 
 The [suite](tests/acceptance.mjs) checks the 26 reference outputs and declared stops, 13 diagnostics against [pilot observations](../../spec/wasm/pilot.tsv) and both Counter traces
 
+If a Counter runner prints a different line, read `firstDifference` in `wasm-summary.json`. A change from `count=7` to `count=8` on the second line in Node.js gives `runner: "node"` and `write: 2`. Both lines still start with `request=1`
+
 The default profile runs `floats` with a single rounding step and `generics` with no fallback traps
 
 The generator specializes direct generic calls with a known final `u8` argument and stops at a known return branch for an immutable counter

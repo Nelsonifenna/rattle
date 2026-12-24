@@ -6,9 +6,11 @@ Build a trusted Rattle program on Linux x86-64 with AVX2 and run the same progra
 
 **Release blocked** · [PR #9](https://github.com/ever-guild/rattle/pull/9) meets four of the [five requirements](#required-for-alpha3) on the experimental candidate
 
-General translation correctness and the installed release check on a single main revision remain open
+General translation correctness and the final check of all five requirements on one main revision remain open
 
 ## Candidate evidence and next decisions
+
+The [untagged build](https://github.com/ever-guild/rattle/actions/runs/51529849966) of [e52c48c01](https://github.com/ever-guild/rattle/commit/e52c48c0110de3ad80f8c31c007236b722026b1d) passed the installed compiler, Tolk and WASM checks. All 41 case records match the [reference run for PR #9](https://github.com/ever-guild/rattle/actions/runs/51523062559/job/159231439166). Repeat the installed checks when the [translation proof](https://github.com/ever-guild/rattle/issues/62) is ready
 
 On 24 December 2026 the [reference run](https://github.com/ever-guild/rattle/actions/runs/51491304931/job/159127672920) for `4347b94ac` used merge ref `19ff53920` and the signed [alpha.2 compiler](https://github.com/ever-guild/rattle/tree/b49407d26f132d3c2dc5433d9f2c59a73d01c19c)
 
@@ -302,7 +304,11 @@ Compare the interpreter, native ELF and Node.js separately with the expected col
 
 Both versions exit with zero
 
-Report the first difference at request 1 before comparing the final state
+For the source mutation all three runners agree on the wrong first write. Keep `firstDifference.request` equal to 1
+
+For a [runner error](../tools/wasm/tests/counter/test.mjs) keep all three observations and fail the case. Report the first differing write in order, the runner and both lines. The second write repeats request 1
+
+With the signed alpha.2 compiler and Node.js 24.21.0, changing only `count=7` to `count=8` on line 2 identified each runner in turn. Restoring the line reproduced all 41 reference records without skips
 
 The [method check](../tools/wasm/proofs/output/src/Counter.antt) reads `Counter::add` and all three requests. The [main check](../tools/wasm/proofs/output/src/CounterMain.antt) lowers the requests, iterator, match arms and formatting calls. Both trees must agree with `run_function` for every context and argument list
 

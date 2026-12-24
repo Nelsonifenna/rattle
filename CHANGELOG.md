@@ -8,6 +8,7 @@
 - Checked the nominal value and [offline replay](tools/tolk/tests/snapshot.test.ts) of internal messages sent with mode `1` in saved account traces
 - Checked [required snapshot fields](tools/tolk/README.md#require-snapshot-fields) against the model, local execution and saved transactions
 
+- Kept all three [Counter results](tools/wasm/tests/acceptance.mjs) and reported which runner first wrote a different line
 - Added a [WASM skill](skills/rattle-wasm/SKILL.md) and a [deposit example](docs/index.md#run-a-wasm-library) that shares one module between JavaScript and Go
 - Updated the [agent prompts](docs/llms.txt) to reuse the project pin, prebuilt tools and expected behavior for native programs, Tolk, WebAssembly and AnTT
 - Documented how to [check a standalone AnTT library](docs/index.md#check-an-antt-library) with the checker included in the WASM archive

@@ -1,18 +1,44 @@
-import { readFile } from 'node:fs/promises'
+import { readFileSync } from 'node:fs'
 
-export async function checkCounter(stdout) {
-    const expected = (await readFile(new URL('./expected.txt', import.meta.url), 'utf8')).trim().split('\n')
-    const actual = stdout.trim().split('\n')
-    for (let i = 0; i < Math.max(expected.length, actual.length); i++) {
-        if (expected[i] !== actual[i]) {
+const original = readFileSync(new URL('./expected.txt', import.meta.url), 'utf8')
+const mutant =
+    'request=1 accepted=true last=2 count=7\n' +
+    'request=1 accepted=false last=2 count=7\n' +
+    'request=2 accepted=false last=2 count=7\n'
+
+export function counterTrace(name) {
+    return name === 'mutant' ? mutant : original
+}
+
+function writes(stdout) {
+    return stdout.length ? stdout.toString().split(/(?<=\n)/) : []
+}
+
+function firstDifference(expected, runners) {
+    for (let i = 0; i <= expected.length; i++) {
+        for (const [runner, actual] of runners) {
+            if (actual[i] === expected[i]) continue
+            const line = (s) => s?.replace(/\n$/, '') ?? null
+            const keepNewline = line(expected[i]) === line(actual[i])
             return {
-                request: i + 1,
-                expected: expected[i] ?? null,
-                actual: actual[i] ?? null
+                write: i + 1,
+                runner,
+                expected: keepNewline ? expected[i] : line(expected[i]),
+                actual: keepNewline ? actual[i] : line(actual[i])
             }
         }
     }
     return null
+}
+
+export function checkCounter(name, observations) {
+    const runners = ['interpreter', 'native', 'node'].map((runner) => [runner, writes(observations[runner])])
+    const difference = firstDifference(writes(counterTrace(name)), runners)
+    if (difference || name !== 'mutant') return difference
+
+    // All runners reproduced the source mutation. Check it against the original requests.
+    const change = firstDifference(writes(original), runners)
+    return change && { request: change.write, expected: change.expected, actual: change.actual }
 }
 
 export function mutate(source) {

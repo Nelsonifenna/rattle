@@ -23,7 +23,7 @@ for (const [suite, name, outcome, stdoutHash] of expectedCases()) {
         Object.assign(row, { source: sha(source), mir: app.mir, module: sha(app.bytes), traps: app.traps })
         const r = app.interpret()
         row.interpreter = { outcome: r.outcome, stdout: sha(r.stdout) }
-        assert.equal(r.outcome, outcome)
+        if (suite !== 'counter') assert.equal(r.outcome, outcome)
         if (suite === 'reference') {
             assert.equal(
                 r.outcome,
@@ -47,18 +47,18 @@ for (const [suite, name, outcome, stdoutHash] of expectedCases()) {
                 : outcome === 'aborted: UserAbort'
                   ? 'user-abort'
                   : 'overflow'
-            assert.equal(actual.reason, expected)
-            if (expected === 'return') assert.equal(actual.code, Number(outcome.split(' ')[1]))
-            assert.equal(row.node.stdout, row.interpreter.stdout)
             if (suite === 'counter') {
                 const native = app.native()
                 row.native = { code: 0, stdout: sha(native) }
-                assert.deepEqual(native, r.stdout)
-                for (const bytes of [r.stdout, native, actual.stdout]) {
-                    row.firstDifference = await checkCounter(bytes.toString())
-                    assert.equal(row.firstDifference?.request ?? null, name === 'mutant' ? 1 : null)
-                }
+                row.firstDifference = checkCounter(name, { interpreter: r.stdout, native, node: actual.stdout })
+                const diff = row.firstDifference
+                if (diff?.runner) throw Error(`${diff.runner} differs at Counter write ${diff.write}`)
+                assert.equal(diff?.request ?? null, name === 'mutant' ? 1 : null)
+                assert.equal(r.outcome, outcome)
             }
+            assert.equal(actual.reason, expected)
+            if (expected === 'return') assert.equal(actual.code, Number(outcome.split(' ')[1]))
+            assert.equal(row.node.stdout, row.interpreter.stdout)
         }
         row.status = 'pass'
     } catch (e) {

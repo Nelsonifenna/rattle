@@ -1,16 +1,10 @@
-import { mutate } from './counter/check.mjs'
+import { counterTrace, mutate } from './counter/check.mjs'
 import { isDeepStrictEqual } from 'node:util'
 import { createHash as sha256 } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 
 const pilot = readFileSync(new URL('../../../spec/wasm/pilot.tsv', import.meta.url), 'utf8')
 const hex = /^[0-9a-f]{64}$/
-const counterExpected = readFileSync(new URL('./counter/expected.txt', import.meta.url))
-const counterActual = Buffer.from(
-    'request=1 accepted=true last=2 count=7\n' +
-        'request=1 accepted=false last=2 count=7\n' +
-        'request=2 accepted=false last=2 count=7\n'
-)
 
 export function caseSource(suite, name) {
     const file =
@@ -100,7 +94,7 @@ export function verifyCases(cases) {
         if (suite === 'counter') {
             const native = item.native
             if (!native || native.code !== 0 || native.stdout !== node.stdout) fail('native result mismatch')
-            const trace = name === 'mutant' ? counterActual : counterExpected
+            const trace = counterTrace(name)
             const difference =
                 name === 'mutant'
                     ? {
