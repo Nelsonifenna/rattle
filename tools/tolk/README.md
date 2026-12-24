@@ -128,6 +128,26 @@ For an existing pin put `"${RATTLE_PREFIX:-$HOME/.local}/share/rattle/$tag/bin"`
 
 For a live check, put Node.js 24, [Acton 1.2.1](https://github.com/ton-blockchain/acton/releases/tag/v1.2.1), Bazel 9.3.1, GCC, `which`, `timeout` and `flock` on PATH and install GNU time at `/usr/bin/time`
 
+## Identify the installed driver
+
+Run these commands from an empty directory or from the project you want to check
+
+```bash
+command -v rattle-tolk
+rattle-tolk doctor --json > doctor.json
+jq '{driverInfo, commands, compiler: .paths.compiler, revision, error}' doctor.json
+```
+
+`driverInfo.path` resolves the selected entry point, including a symlink on `PATH`
+
+The package version and revision identify the driver, while `paths.compiler` and the top-level `revision` describe the compiler checked for the project
+
+An unpacked source tree without a recorded revision or Git history reports a null driver revision
+
+Check `commands` for `snapshot run` before preparing a saved account
+
+The list comes from `help` and stays in the report alongside the profiles and schema versions if a missing tool makes `doctor` exit with `5`
+
 ## Check EVAA positions
 
 From a directory where `evaa-lab` does not exist

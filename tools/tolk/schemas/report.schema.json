@@ -112,6 +112,27 @@
       "type": "string",
       "minLength": 1
     },
+    "driverInfo": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "version", "revision", "profiles", "schemas"],
+      "properties": {
+        "path": { "type": "string", "minLength": 1 },
+        "version": { "type": "string", "minLength": 1 },
+        "revision": { "type": ["string", "null"], "pattern": "^[0-9a-f]{40}$" },
+        "profiles": {
+          "type": "array",
+          "items": { "enum": ["ton-internal-v1", "ton-snapshot-v1"] },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "schemas": {
+          "type": "object",
+          "required": ["manifest", "resolved", "lock", "obligations", "bundle", "report"],
+          "additionalProperties": { "type": "integer", "minimum": 1 }
+        }
+      }
+    },
     "commands": {
       "type": "array",
       "items": {

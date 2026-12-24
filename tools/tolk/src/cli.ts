@@ -8,6 +8,7 @@ import {
     mkdirSync,
     mkdtempSync,
     readFileSync,
+    realpathSync,
     renameSync,
     rmSync,
     statfsSync,
@@ -96,6 +97,49 @@ function done() {
 }
 function usage(reason: string): never {
     throw new ToolError(2, 'USAGE', reason)
+}
+
+const commands = [
+    'doctor',
+    'new PATH --template single|pair|evaa',
+    'init .',
+    'build',
+    'generate [--check]',
+    'lock --update',
+    'prove',
+    'test [--dev]',
+    'snapshot run --manifest FILE --dev',
+    'check',
+    'replay BUNDLE --case ID [--bundle-sha256 SHA256]'
+]
+
+function driverRevision() {
+    const file = join(base, 'REVISION')
+    if (existsSync(file)) {
+        const revision = readFileSync(file, 'utf8').trim()
+        return /^[0-9a-f]{40}$/.test(revision) ? revision : null
+    }
+    const root = resolve(base, '../..')
+    if (join(root, 'tools/tolk') !== base || !existsSync(join(root, '.git'))) return null
+    const head = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' })
+    const revision = head.stdout?.trim()
+    return head.status === 0 && /^[0-9a-f]{40}$/.test(revision) ? revision : null
+}
+
+function identifyDriver() {
+    const snapshots = commands.some((usage) => usage.startsWith('snapshot run '))
+    const schemas: Record<string, number> = {}
+    for (const name of ['manifest', 'resolved', 'lock', 'obligations', 'bundle', 'report'])
+        schemas[name] = json(join(base, 'schemas', name + '.schema.json')).properties.schema.const
+    if (snapshots) schemas.snapshot = 1
+    report.commands = commands
+    report.driverInfo = {
+        path: realpathSync(process.argv[1]),
+        version: json(join(base, 'package.json')).version,
+        revision: driverRevision(),
+        profiles: snapshots ? ['ton-internal-v1', 'ton-snapshot-v1'] : ['ton-internal-v1'],
+        schemas
+    }
 }
 
 function doctor() {
@@ -354,21 +398,10 @@ async function main() {
         }
     })
     if (command === 'help' || command === '--help') {
-        report.commands = [
-            'doctor',
-            'new PATH --template single|pair|evaa',
-            'init .',
-            'build',
-            'generate [--check]',
-            'lock --update',
-            'prove',
-            'test [--dev]',
-            'snapshot run --manifest FILE --dev',
-            'check',
-            'replay BUNDLE --case ID [--bundle-sha256 SHA256]'
-        ]
+        report.commands = commands
         return
     }
+    if (command === 'doctor') identifyDriver()
     if (!process.versions.node.startsWith('24.'))
         throw new ToolError(5, 'NODE_VERSION', 'Expected Node.js 24')
     if (
