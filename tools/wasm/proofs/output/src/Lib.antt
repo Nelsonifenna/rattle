@@ -49,6 +49,7 @@ pub mod CounterImage
 pub mod CounterCode
 pub mod CounterMemory
 pub mod StructuredSource
+pub mod MirSource
 pub mod Sections
 pub mod Source
 pub mod Progress

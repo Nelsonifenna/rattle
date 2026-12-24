@@ -29,14 +29,18 @@ test('Decode the whole application and bind every lookup to the input files', (t
     const access = read(join(stage, 'access.rtm'))
 
     verifyTerm(`
-from RattleDenotation.Program use no_foreign_code
+from RattleDenotation.Program use no_foreign_code, enter
+from RattleDenotation.Operations use call
+from RattleLanguage.Types use Concrete
+from RattleLanguage.Value use Value
+from RattleWasmOutput.MirSource use Resolves, resolution, lift, interpret, roundtrip
 from RattleLanguage.Target use x86_64
 from RattleWasmOutput.MirDecoder use Bytes, lookup-id, ◌>>=◌
 from RattleWasmOutput.MirFile use File, decode-file, encode-file
 from RattleWasmOutput.MirLink use Environment, program, link, functions, declarations, resolve
 from RattleWasmOutput.MirPayload use Definition, start
 from RattleWasmOutput.MirRead use decode-function
-from RattleLanguage.Syntax use int, u128, non_null, usize, u32, unit, raw_pointer, assign, operand,
+from RattleLanguage.Syntax use Function, int, u128, non_null, usize, u32, unit, raw_pointer, assign, operand,
     constant, return, copy, skip, ◌⨾◌
 from Prim.Native.Nat use ℕ
 from native.List use length
@@ -89,6 +93,19 @@ count = refl
 
 abbrev env : Environment
 env = record { target = x86_64; any-trait = 0; system-calls = λ _. none; foreign = no_foreign_code }
+
+-- Call the decoded function with its own generic arguments and prologue.
+abbrev top : Function
+top = (literal 340282366920938463463374607431768211455).written
+
+pub resolved : Resolves inputs 12884730828121765814 top
+resolved = resolution inputs 12884730828121765814 top refl
+
+pub entered : (gs : List Concrete) (args : List Value) (result : Concrete) →
+    interpret (program env resolved.image).declarations top (lift top) gs args result ≡
+      enter (program env resolved.image)
+        (call (record { id = 12884730828121765814; generic_args = gs }) args result)
+entered = resolved.executes env (lift top) (roundtrip top)
 
 pub heap : (link inputs >>= λ i. some (length (program env i).statics)) ≡ some 1
 heap = refl
