@@ -53,6 +53,38 @@ AnTT checks all 2,618 integer loads and stores from their stack operands. For th
 
 The command leaves `proof: unchecked` and writes no program certificate
 
+## Check your own u32 exports
+
+The [seconds example](examples/seconds/) splits 125 seconds into two minutes and five seconds
+
+With the [prebuilt adapter](../../docs/index.md#install-the-release) and the matching `release` selected above, start in a directory where `seconds` does not exist
+
+```bash
+mkdir seconds && cd seconds
+cp -R "$release"/source/tools/wasm/examples/seconds/. .
+rattle-wasm build --library
+rattle-wasm prove
+rattle-wasm verify
+node main.mjs
+```
+
+The host prints `125s = 2m 5s`. The `pure-u32` certificate covers both [functions](examples/seconds/main.rt) for every input from 0 through 4294967295. The general translation verdict stays `proof: unchecked`
+
+Choose your own function and parameter names. Give each function one `u32` parameter and one expression. Write the constant `k` in decimal within the `u32` range
+
+| Expression for an input `x` | Return type | Result |
+|---|---|---|
+| `x` or `k` | `u32` | The input or the constant |
+| `x & k`, `x \| k`, `x ^ k` | `u32` | Bitwise AND, OR or XOR |
+| `x / k`, `x % k` | `u32` | Unsigned quotient or remainder for `k > 0` |
+| `x as u8`, `x as i32` | `u8`, `i32` | The input if it fits. The host must stop on `rattle.abort(5)` otherwise |
+
+Keep the default dialect and end the file with `fn main() {}`. Use the [manifest](examples/seconds/ffi.json) with an empty import list, one `i32` parameter and one `i32` result per export. Keep the keys and functions in the order shown. Use plain identifiers and omit comments, attributes and helper functions
+
+The [checker](proofs/output/src/PureLink.antt) reads the names, types and expressions, finds each function once in MIR and follows its export to the instructions in the final module. One unsupported function prevents a certificate for the whole library. A build alone can still succeed
+
+The proof assumes a validating engine and enough stack and time to run each call in a fresh frame. It checks the result or cast failure and the unchanged store. Test the host separately
+
 ## Share a rule across applications
 
 Build the [credit example](examples/credit/) once and call the same `credit` export from Go, Rust, Swift, C++ or JavaScript
@@ -240,13 +272,13 @@ The [section reader](proofs/output/src/Sections.antt) checks the callback table 
 
 [EntrySimulation](proofs/output/src/EntrySimulation.antt) and [CreditSimulation](proofs/output/src/CreditSimulation.antt) concretely discharge the [Simulation](proofs/output/src/Simulation.antt) obligations (`Match`, `Rules.advance`, `Rules.finish`, `Rules.active`, instruction lifting, prefix and ending refinement, non-divergence, and foreign-visible memory) and bind them into `EntryEvidence` and `CreditEvidence` in [Source](proofs/output/src/Source.antt)
 
-Both certificates require [MirDecoder](proofs/output/src/MirDecoder.antt) to find each function by ID and match its name and body. A second function with the same ID invalidates the certificate
+All three certificate scopes require [MirDecoder](proofs/output/src/MirDecoder.antt) to find each function by ID and match its name and body. A second function with the same ID invalidates the certificate
 
 [StructuredSource](proofs/output/src/StructuredSource.antt) checks that the parsed entry and credit operations lower to the functions in those records. The [memory](proofs/output/src/MemorySimulation.antt), [worker](proofs/output/src/ConcurrencySimulation.antt), [WASI](proofs/output/src/WasiSimulation.antt) and [FFI](proofs/output/src/FfiSimulation.antt) models still need proofs that each generated step preserves the source behavior and that execution makes progress
 
 For `credit`, AnTT reads the local declarations and instructions of both functions from the module and starts the [progress proof](proofs/output/src/Progress.antt) from those frames, so redirecting the limit call to `rattle_map` breaks the proof even though the engine accepts both signatures
 
-The two certificates rely on the compiler front end, symbol IDs, library linking and engine validation. The separate [Counter test](tests/counter/image.mjs) also checks the names, signatures, linked bodies and calls for that example
+The entry and credit certificates rely on the compiler front end, symbol IDs, library linking and engine validation. The [pure export proof](proofs/output/src/PureCall.antt) reads each symbol ID from the application MIR. Its functions never call a linked library. The separate [Counter test](tests/counter/image.mjs) also checks the names, signatures, linked bodies and calls for that example
 
 See the [candidate evidence](../../spec/wasm.spec.md#candidate-evidence-and-next-decisions) for the boundary between the runtime checks and the [five release requirements](../../spec/wasm.spec.md#required-for-alpha3)
 

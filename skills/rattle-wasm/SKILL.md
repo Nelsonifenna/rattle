@@ -71,9 +71,15 @@ For example, `fn main() -> u8 { 20 + 22 }` returns 42 with empty stdout. The she
 
 For `lossy-cast`, identify the conversion and report the input value when known. The [byte example](../../tools/wasm/tests/casts/loss.rt) prints `before` and stops on `256u32` because `u8` ends at 255. Keep the project dialect and ask how to handle out-of-range values if the contract leaves that open
 
-Use `rattle-wasm prove` followed by `rattle-wasm verify` for a supported `u8` entry or the exact credit example. Report the scope and [assumptions](../../tools/wasm/proofs/contracts.json) with the result
+After building, run `rattle-wasm prove` followed by `rattle-wasm verify` for one of the following scopes. Report the scope and [assumptions](../../tools/wasm/proofs/contracts.json) with the result
 
-The entry accepts a literal or a non-overflowing sum of two literals. Credit assumes a fixed limit per account and one host commit per returned balance
+- `u8-entry` checks a literal or a non-overflowing sum of two literals
+- `credit` checks the exact deposit example. It assumes a fixed limit per account and one host commit per returned balance
+- `pure-u32` checks every declared function for all `u32` inputs. Use [the supported expressions](../../tools/wasm/README.md#check-your-own-u32-exports) and the [seconds manifest](../../tools/wasm/examples/seconds/ffi.json). Keep source order, key order and an empty import list. Report the export names and check the host stops on `rattle.abort(5)` for a lossy cast
+
+For the [seconds example](../../tools/wasm/examples/seconds/), copy the directory from the matching release, build with `--library`, check both exports and run `node main.mjs`. Expect `125s = 2m 5s`
+
+If a library has an unsupported function, keep it in the project and report the gap. A certificate for a reduced example would cover only that example
 
 Use `rattle-wasm check-memory` on a generator module before WASI conversion to inspect address checks. Report the covered instructions separately from whole-program behavior
 

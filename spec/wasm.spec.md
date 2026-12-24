@@ -22,7 +22,7 @@ The local archive used Node.js 24.21.0, the same alpha.2 compiler and the [pinne
 
 The [PR #9 checks](https://github.com/ever-guild/rattle/pull/9/checks) test the merge ref. Changing the [report validator](../tools/wasm/tests/validate-report.mjs) alone selects both WASM and installer checks
 
-The [certificates](../tools/wasm/proofs/certificate.mjs) cover a `u8` literal, a non-overflowing sum of two `u8` literals or the exact credit library under its [host contract](../tools/wasm/proofs/contracts.json)
+The [certificates](../tools/wasm/proofs/certificate.mjs) cover a `u8` literal or a non-overflowing sum of two such literals, the exact credit library and [pure u32 exports](#pure-u32-exports) under their [host contracts](../tools/wasm/proofs/contracts.json)
 
 Keep `proof: unchecked` on application reports and reject unsupported or stale certificates
 
@@ -100,7 +100,7 @@ For progress, show that continuously runnable workers take turns and that atomic
 
 [EntrySimulation](../tools/wasm/proofs/output/src/EntrySimulation.antt) and [CreditSimulation](../tools/wasm/proofs/output/src/CreditSimulation.antt) concretely discharge `Match`, `Rules.advance`, `Rules.finish`, `Rules.active`, Core instruction lifting, finite prefix and ending refinement, non-divergence, and foreign-visible memory preservation for the certified `u8-entry` and `credit` scopes, and [Source](../tools/wasm/proofs/output/src/Source.antt) binds both obligations directly into `EntryEvidence` and `CreditEvidence`
 
-Both certificates require [MirDecoder](../tools/wasm/proofs/output/src/MirDecoder.antt) to read the function table, reject duplicate IDs and match the name and encoded body of each required function. Other bodies remain byte strings. [StructuredSource](../tools/wasm/proofs/output/src/StructuredSource.antt) checks the trees built from the parsed entry and credit operands. Each certificate requires the lowered functions to match those records and the tree evaluation to agree with `run_function` for every argument list
+All three certificate scopes require [MirDecoder](../tools/wasm/proofs/output/src/MirDecoder.antt) to read the function table, reject duplicate IDs and match the name and encoded body of each required function. Other bodies remain byte strings. [StructuredSource](../tools/wasm/proofs/output/src/StructuredSource.antt) checks the trees built from the parsed source operands. Each certificate requires the lowered functions to match those records and the tree evaluation to agree with `run_function` for every argument list
 
 [Memory](../tools/wasm/proofs/output/src/MemorySimulation.antt), [workers](../tools/wasm/proofs/output/src/ConcurrencySimulation.antt) and [FFI](../tools/wasm/proofs/output/src/FfiSimulation.antt) compare the decoded return words with the MIR result. Each worker reads the current shared memory before its next Core step
 
@@ -175,7 +175,8 @@ Assume a conforming engine, successful instantiation and enough resources for ea
 | Workers | All workers see one shared memory and follow WASM atomic ordering. Browser workers require cross-origin isolation | One depth-600 module in Node.js and both browsers, nested joins, child abort and the worker limit. Keep depth 6,000 in Node.js |
 | Preview 1 | Each runtime grants the declared descriptors, preopens, arguments and environment. Model short writes and errors as host responses | Node WASI and wazero read the same modules with and without a preopen. Both write two of three bytes to each stream and exit 23 |
 | JS FFI | The trusted adapter implements exactly the declared functions. Describe its allowed effects on guest memory, callbacks and host state for each program | [Scalar and aggregate calls](../tools/wasm/tests/ffi/), checked data pointers and indirect calls. No general native ABI or proof of arbitrary adapters |
-| Library | The host owns the balance and commits the return value once. The limit query terminates without re-entry or memory effects | The same credit module runs in five hosts. The theorem covers the guest under the [credit contract](../tools/wasm/proofs/contracts.json) |
+| Pure library | Start each call in a fresh frame and stop on a lossy cast | AnTT checks each [export](#pure-u32-exports). The host supplies the input bits and interprets the returned word |
+| Credit library | The host owns the balance and commits the return value once. The limit query terminates without re-entry or memory effects | The same credit module runs in five hosts. The theorem covers the guest under the [credit contract](../tools/wasm/proofs/contracts.json) |
 
 Before reserving a worker stack, check the full 64-bit entry index. Forward the checked i32 value and the original argument to the host. In the [MIR regression](../tools/wasm/tests/vector-access.mjs), forward index 7 once and trap on 4294967303 without a host call or a change to linear memory. The indirect call still checks the table slot and function type
 
@@ -216,6 +217,22 @@ The verifier pins the source, ABI and MIR listing. [AnTT](../tools/wasm/proofs/o
 The [generator](../tools/wasm/vendor/src/main.rs) must read the foreign list and consume the full payload. Reject a duplicate function or declaration ID across input files, inconsistent type depth, a truncated list or extra bytes. Exercise these checks with valid file checksums
 
 The front end, ID assignment, host transaction and engine remain trusted. The verifier compares the entire file with a fresh build. The proof leaves checksums, library linking, unused bodies and general MIR decoding open. The general trace and progress obligations remain open
+
+## Pure u32 exports
+
+The [seconds example](../tools/wasm/examples/seconds/) converts 125 seconds to two minutes and five seconds. The `pure-u32` certificate covers each export for every input in the unsigned 32-bit range
+
+Read all of [the source and ABI](../tools/wasm/proofs/output/src/PureSource.antt). Accept one or more public functions with distinct names, a single `u32` parameter and an expression from the [supported set](../tools/wasm/README.md#check-your-own-u32-exports), followed by an empty `fn main() {}`. Bind the operand to the declared parameter. Check integer literals in decimal and require positive divisors. Use the default dialect. Require an empty list of application imports and one `i32` parameter and result for each export in source order
+
+[Resolve](../tools/wasm/proofs/output/src/PureLink.antt) each qualified name once in the application MIR. Require unique IDs, resolve every invocation in the same MIR program and compare the lowered tree with the complete encoded function. Check all three runtime imports and the whole export table. Follow each function index through the type and code sections and require the decoded locals and instructions
+
+For all inputs, [enter the MIR function](../tools/wasm/proofs/output/src/PureCall.antt) and [follow the guest](../tools/wasm/proofs/output/src/PureGuest.antt) from a fresh call frame. Match every prefix, preserve the store and prove progress to the same return or cast failure. Exclude an infinite target execution. For a lossy cast, require the [host](../tools/wasm/proofs/contracts.json) to stop on `rattle.abort(5)` with no further effect
+
+The [consumer](../tools/wasm/proofs/pure.mjs) indexes the theorem by the original source, raw manifest, MIR, WASM, ordered assumptions and export count. The producer uses the separate rebuild. [Reject](../tools/wasm/tests/pure.test.mjs) an unsupported function, a duplicate JSON key, a changed operand, a second name for the wrong slot, a different MIR record, a changed instruction or a weaker contract. Preserve `proof: unchecked` on the build
+
+This proof assumes engine validation and enough stack and time to finish. It covers the exported calls under the stated contract. Runtime helpers outside those calls, the host implementation and the compiler binaries remain outside the theorem
+
+The [installed check](https://github.com/ever-guild/rattle/commit/5feaf59bafee8b964b2715b93688210bdd108454) used the signed alpha.2 compiler, the [exact cast generator](https://github.com/ever-guild/rattle/commit/f30a592eb13a91376a382badc7a399c9788ed728) and Node.js 24.21.0. AnTT checked 1,649 declarations in 55 output modules without a cache. All four library tests and 41 application comparisons passed without skips. The separate `u8-entry` and `credit` certificates still replayed
 
 ## Exact numeric casts
 
