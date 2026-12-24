@@ -265,7 +265,7 @@
       "id": "A10",
       "requirement": "Two latest reads, event-only data and consumed status cannot claim common finalized snapshot or historical pass",
       "gate_status": "verified",
-      "scope": "Two latest reads, event-only input and consumed status cannot prove a common cut. Recheck both IDs, cursors and block links. The SDK verifies two of five indexed rows against leaf 9 and decodes three other stand blocks. Anchor and finality remain unchecked. Group records by block. Verify full images and available range bases by address and hash. Account images alone leave the active routing rules unknown",
+      "scope": "Two latest reads, event-only input and consumed status cannot prove a common cut. Recheck both IDs, cursors and block links. The SDK verifies two of five indexed rows against leaf 9. Check local execution order and 60 consumed positions in three separate stand blocks. Compare the SDK and block config hashes. Verify full images and available range bases by address and hash. The active routing rules, anchor and finality remain unchecked",
       "evidence": [
         "tools/contracts/tests/offline.rs#a10_provider_observations_cannot_establish_a_finalized_cut",
         "tools/contracts/tests/offline.rs#capture_checks_the_project_and_event_window_before_reading",
@@ -276,6 +276,8 @@
         "tools/contracts/adapters/acki/history.rs#wc_event_membership",
         "tools/contracts/adapters/acki/history.rs#rebuild_image_ranges",
         "tools/contracts/adapters/acki/history.rs#related_messages",
+        "tools/contracts/adapters/acki/history.rs#wc_consumed_positions",
+        "tools/contracts/acceptance/blocks.py#sdk_controls",
         "tools/contracts/acceptance/blocks.py#economicsHex",
         "tools/contracts/acceptance/blocks.py#Events differ from the staged capture"
       ]

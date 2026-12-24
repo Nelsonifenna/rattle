@@ -142,7 +142,7 @@ fn related_messages(
     let address =
         |a: avm_types::AccountAddress| format!("{}:{}", hex(&a.dapp_id), hex(&a.account_id));
     let mut messages = vec![];
-    let mut record = |bytes: &[u8], location: &str| {
+    let mut record = |bytes: &[u8], location: &str, position: Value| {
         let view = parse_message_view(bytes, config).expect("canonical message");
         let MessageView::Internal(m) = view else {
             return;
@@ -165,7 +165,7 @@ fn related_messages(
             "status":h.header.status_code
         }));
         messages.push(json!({
-            "messageId":hex(&message_hash(&view)), "location":location,
+            "messageId":hex(&message_hash(&view)), "location":location, "position":position,
             "source":source, "destination":destination, "sameDapp":from.dapp_id==to.dapp_id,
             "method":m.method_id().to_string(), "deploy":m.is_deploy(), "vmCredit":m.is_vm_credit(),
             "reserveShells":m.fuel_fee_shells().to_string(), "value":value,
@@ -174,11 +174,13 @@ fn related_messages(
         }));
     };
     for range in &queue.consumed_ranges {
-        for item in &range.payload.records {
+        for (index, item) in range.payload.records.iter().enumerate() {
             let start = item.byte_offset as usize;
+            let seq = range.first_queue_seq.checked_add(index as u64).unwrap();
             record(
                 &range.payload.message_bytes_blob[start..start + item.byte_len as usize],
                 "consumed",
+                json!({"queueSeq":seq.to_string()}),
             );
         }
     }
@@ -188,17 +190,71 @@ fn related_messages(
         record(
             &local.message_bytes_blob[start..start + item.byte_len as usize],
             "same-block",
+            json!({"producer":item.producer_execution_ordinal, "output":item.producer_output_ordinal,
+                   "consumer":item.consumer_execution_ordinal}),
         );
     }
     for bundle in &queue.produced_internal_message_bundles {
-        for span in bundle.message_offsets.windows(2) {
+        for (index, span) in bundle.message_offsets.windows(2).enumerate() {
             record(
                 &bundle.message_bytes_blob[span[0] as usize..span[1] as usize],
                 "produced",
+                json!({"sourceThread":hex(&bundle.source_thread_id),
+                      "sourceBlockId":hex(&bundle.source_block_id),
+                      "destinationSlot":bundle.dst_thread_slot, "index":index}),
             );
         }
     }
     messages
+}
+
+// These SDK blocks have no events. Check the consumed positions against the
+// original ranges, including external records skipped by related_messages.
+#[test]
+fn wc_consumed_positions() {
+    let c = network(
+        "next-node-stand/wasmtime-release-profile.v1",
+        "next-node-stand/system-minters.txt",
+    );
+    let ids = String::from_utf8(fixture("next-node-stand/blocks.txt")).unwrap();
+    let mut total = 0;
+    for id in ids.lines() {
+        let bytes = stored_image(&fixture(&format!("next-node-stand/{id}")));
+        let (commitment, part) = avm_part(&bytes);
+        let verified = verify(part, commitment, &c);
+        let parsed = avm_block::parse_avm_block_part(part, &c).unwrap();
+        let queue = parsed.apply_segment.message_queue_delta();
+        let mut actors = std::collections::BTreeSet::new();
+        let mut positions = std::collections::BTreeMap::new();
+        for range in &queue.consumed_ranges {
+            let a = range.account_address;
+            let dst = format!("{}:{}", hex(&a.dapp_id), hex(&a.account_id));
+            actors.insert(dst.clone());
+            for (seq, item) in (range.first_queue_seq..).zip(&range.payload.records) {
+                let at = item.byte_offset as usize;
+                let raw = &range.payload.message_bytes_blob[at..at + item.byte_len as usize];
+                let view = avm_message_codec::parse_message_view(raw, &c.config).unwrap();
+                if matches!(view, avm_message_codec::MessageView::Internal(_)) {
+                    let hash = avm_message_codec::message_hash(&view);
+                    assert!(verified.message_hashes.contains(&hash));
+                    assert!(positions.insert((dst.clone(), seq), hex(&hash)).is_none());
+                }
+            }
+        }
+        for msg in related_messages(queue, &c.config, &actors) {
+            assert_eq!(msg["location"], "consumed");
+            let dst = msg["destination"].as_str().unwrap().to_owned();
+            let seq = msg["position"]["queueSeq"]
+                .as_str()
+                .unwrap()
+                .parse::<u64>()
+                .unwrap();
+            assert_eq!(msg["messageId"], positions.remove(&(dst, seq)).unwrap());
+            total += 1;
+        }
+        assert!(positions.is_empty());
+    }
+    assert_eq!(total, 60);
 }
 
 #[test]
@@ -215,6 +271,7 @@ fn wc_event_membership() {
         "../../../profiles/wasmtime-release-profile.v1",
         "review/system-minters.txt",
     );
+    let sdk_config_hash = config.config_hash;
     let ids = rows
         .iter()
         .map(|row| row["block_id"].as_str().unwrap())
@@ -236,7 +293,7 @@ fn wc_event_membership() {
         let (carried, part) = avm_part(&bytes);
         let leaf = AvmBlockCommitment(leaves[9]);
         assert_eq!(carried, leaf);
-        // Shellnet does not provide an independently derived config for these blocks.
+        // Verify the wire data under its declared hash. Keep the local derivation separate.
         config.config_hash = part[8..40].try_into().unwrap();
         let verified = verify(part, leaf, &config);
         let parsed = avm_block::parse_avm_block_part(part, &config).unwrap();
@@ -307,6 +364,7 @@ fn wc_event_membership() {
             .unwrap_or_default();
         block_assertions.push(json!({
             "blockId":id, "leaf9":hex(carried.as_ref()), "routingViewId":hex(&header.routing_view_id),
+            "configHash":hex(&config.config_hash), "matchesSdkConfig":config.config_hash == sdk_config_hash,
             "providerThread":block["thread_id"], "internalMessages":messages,
             "previousStateRoots":{
                 "accountStateRoot":hex(&before.account_state_root),
@@ -370,7 +428,8 @@ fn wc_event_membership() {
         .filter(|item| item["messageMatched"] != true)
         .count();
     let report = json!({"source":json("review/source.json"),"checked":evidence,"blockAssertions":block_assertions,"missingMessageLinks":missing,"inclusion":"relative-to-supplied-block-id",
-        "networkConfig":"hash-from-block-part","chainOrder":"provider","state":"unknown",
+        "networkConfig":"hash-from-block-part","sdkConfigHash":hex(&sdk_config_hash),
+        "chainOrder":"provider","state":"unknown",
         "anchor":"unverified","attestation":"unverified","finality":"unverified",
         "settlement":"unknown","historicalEligible":false});
     std::fs::write(

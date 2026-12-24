@@ -273,9 +273,17 @@ For offline block checks set `SDK_SOURCE` to SDK 0.7.7 and cache the Rust 1.98.0
 
 The checker compares event fields and message hashes against the AVM block part. Missing links exit 5. A deploy can start in an earlier block. Read `source.json` for coverage and `history.json` for the individual links
 
-`internalMessages` lists messages to or from the event sources in each block. Check the method, currencies, fuel reserve and callback cause. A produced message can still await delivery. The provider reports the thread
+`internalMessages` lists messages to or from the event sources in each block. Check the method, currencies, fuel reserve and callback cause. Read `position` by queue
 
-The Merkle root binds leaf 9 of 16 to the supplied block ID. The config hash comes from the block part. The provider supplies the order. The anchor, attestation and finality stay open
+| Queue | Position |
+|---|---|
+| `consumed` | Sequence number in the destination account queue |
+| `same-block` | Producer execution, output and consumer execution in this block |
+| `produced` | Source thread, source block, destination slot and index in the bundle |
+
+A destination slot alone cannot identify the receiving thread or prove delivery. The provider reports the block thread
+
+The Merkle root binds leaf 9 of 16 to the supplied block ID. Compare each block’s `configHash` with `sdkConfigHash` derived from the SDK profile and chosen minters. If `matchesSdkConfig` is false, the parser still checks the wire data under the hash from the block. The provider supplies the order. Network configuration, anchor, attestation and finality stay open
 
 Read `blockAssertions` once per block. The checker compares ordered debits, credits and burns with the raw economics section. It verifies full images and rebuilds ranges from the same address and old hash. Missing images have `null` balances. A block total cannot tell you which message paid a fee. A routing view ID alone cannot locate a partition
 

@@ -1,4 +1,4 @@
-"""Cross-check SDK output against the raw economics section for each block."""
+"""Check SDK block evidence against the staged capture and raw economics bytes."""
 import json
 from pathlib import Path
 import re
@@ -37,11 +37,42 @@ def economics(block):
     require(wire.hex() == block["economicsHex"], "Economics section differs")
 
 
+def position(row):
+    """Keep delivery order separate from the producer's destination slot."""
+    at = row["position"]
+    location = row["location"]
+
+    def ordinal(key, bits=32):
+        value = at[key]
+        require(type(value) is int and 0 <= value < 2**bits, "Invalid queue ordinal")
+        return value
+
+    if location == "consumed":
+        require(set(at) == {"queueSeq"}, "Missing account queue position")
+        seq = at["queueSeq"]
+        require(re.fullmatch("0|[1-9][0-9]{0,19}", seq) and int(seq) < 2**64, "Invalid queue sequence")
+        return location, row["destination"], seq
+    if location == "same-block":
+        require(set(at) == {"producer", "output", "consumer"}, "Missing local position")
+        require(ordinal("producer") < ordinal("consumer"), "Invalid execution order")
+        ordinal("output")
+        return location, row["messageId"]
+    require(location == "produced", "Unknown queue")
+    require(set(at) == {"sourceThread", "sourceBlockId", "destinationSlot", "index"},
+            "Missing bundle position")
+    require(re.fullmatch("[0-9a-f]{68}", at["sourceThread"]), "Invalid bundle thread")
+    digest(at["sourceBlockId"])
+    return location, ordinal("destinationSlot", 16), ordinal("index")
+
+
 def messages(block, actors):
     require(re.fullmatch("[0-9a-f]{68}", block["providerThread"]), "Invalid provider thread")
+    seen = set()
     for row in block["internalMessages"]:
         digest(row["messageId"])
-        require(row["location"] in {"consumed", "same-block", "produced"}, "Unknown queue")
+        key = position(row)
+        require(key not in seen, "Duplicate queue position")
+        seen.add(key)
         src, dst = row["source"], row["destination"]
         require(src in actors or dst in actors, "Unrelated internal message")
         for address in (src, dst):
@@ -59,10 +90,14 @@ def messages(block, actors):
                     "Invalid callback account")
 
 
-def check(report, source):
+def check(report, source, staged):
     require(report["historicalEligible"] is False and report["settlement"] == "unknown"
             and report["finality"] == report["anchor"] == report["attestation"] == "unverified",
             "Unsupported history claim")
+    require(report["inclusion"] == "relative-to-supplied-block-id"
+            and report["networkConfig"] == "hash-from-block-part" and report["chainOrder"] == "provider"
+            and report["state"] == "unknown", "Unsupported block trust")
+    sdk = digest(report["sdkConfigHash"])
     events = report["checked"]
     expected = [(e["block_id"], e["src_dapp_id"], e["src_account"], e["tx_hash"],
                  e["lt"], e["seq"], e["event_name"]) for e in source]
@@ -77,12 +112,13 @@ def check(report, source):
             "Wrong message coverage")
     for event in events:
         block = by_id[event["block"]]
-        require(event["leaf9"] == block["leaf9"] and event["routingView"] == block["routingViewId"],
-                "Block commitment or routing view differs")
+        require(event["leaf9"] == block["leaf9"] and event["routingView"] == block["routingViewId"]
+                and event["configHash"] == block["configHash"], "Block commitment, view or config differs")
     if report["source"]["source"] == "SDK Shellnet fixtures":
         wallet, = (e for e in events if e["event"] == "wallet.callback")
         request, reply = by_id[wallet["block"]]["internalMessages"]
         require(request["location"] == reply["location"] == "same-block"
+                and request["position"]["consumer"] == reply["position"]["producer"]
                 and reply["messageId"] == wallet["eventTxHash"]
                 and reply["callback"]["cause"] == request["messageId"]
                 and reply["method"] == request["handler"]
@@ -91,6 +127,12 @@ def check(report, source):
     for block in blocks:
         for name in ("blockId", "leaf9", "routingViewId"):
             digest(block[name])
+        matches = digest(block["configHash"]) == sdk
+        require(block["matchesSdkConfig"] is matches, "Wrong SDK config comparison")
+        path = staged / f'block-{block["blockId"]}.json'
+        raw = json.loads(path.read_bytes())["data"]["blockchain"]["block"]
+        require(raw["block_id"] == block["blockId"] and raw["thread_id"] == block["providerThread"]
+                and raw["block_merkle_tree_leaves"][9] == block["leaf9"], "Block differs from capture")
         for name in ("previousStateRoots", "nextStateRoots"):
             for root in ("accountStateRoot", "codeRegistryRoot", "internalEventRingRoot"):
                 digest(block[name][root])
@@ -114,5 +156,37 @@ def check(report, source):
                 require(body["nextBalances"] is not None, "Missing full image")
 
 
+def sdk_controls(report, source, staged):
+    """Mutate the SDK wallet block only after the unchanged corpus passes."""
+    event, = (e for e in report["checked"] if e["event"] == "wallet.callback")
+    block, = (b for b in report["blockAssertions"] if b["blockId"] == event["block"])
+    request, reply = block["internalMessages"]
+    for obj, field, changed, expected in (
+        (report, "inclusion", "finalized", "Unsupported block trust"),
+        (report, "networkConfig", "verified", "Unsupported block trust"),
+        (event, "configHash", "00" * 32, "Block commitment, view or config differs"),
+        (block, "matchesSdkConfig", not block["matchesSdkConfig"], "Wrong SDK config comparison"),
+        (block, "providerThread", "ff" * 34, "Block differs from capture"),
+        (request["position"], "producer", request["position"]["consumer"], "Invalid execution order"),
+        (reply["position"], "producer", request["position"]["producer"], "SDK wallet callback differs"),
+    ):
+        original = obj[field]
+        obj[field] = changed
+        try:
+            check(report, source, staged)
+        except ValueError as error:
+            if str(error) != expected:
+                raise
+        else:
+            raise ValueError(f"Accepted changed {field}")
+        finally:
+            obj[field] = original
+
+
 if __name__ == "__main__":
-    check(json.loads(Path(sys.argv[1]).read_bytes()), json.loads(Path(sys.argv[2]).read_bytes()))
+    events = Path(sys.argv[2])
+    report = json.loads(Path(sys.argv[1]).read_bytes())
+    source = json.loads(events.read_bytes())
+    check(report, source, events.parent)
+    if report["source"]["source"] == "SDK Shellnet fixtures":
+        sdk_controls(report, source, events.parent)
