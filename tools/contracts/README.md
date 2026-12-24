@@ -120,7 +120,7 @@ rattle-contract lock --project example --update
 rattle-contract prove --project example
 ```
 
-The checker builds only the trusted model. It compares project proof inputs as data and records the theorem dependencies for each property. A checked run repeats all 15 causal orders with two independent models and exercises six negative controls. The host trace covers its own order
+The checker builds only the trusted model. It compares project proof inputs as data and reads each declaration, its kernel digest and dependencies from the checked AnTT module. A checked run repeats all 15 causal orders with two independent models and exercises eight negative controls. A failed handler leaves the admitted ticket pending. A stale resolution fails admission. The host trace covers its own order
 
 ## Build and run the hosts
 

@@ -49,6 +49,16 @@ pub fn transition(sending: bool, authorized: bool, success: bool, phase: u8,
     }
 }
 
+// A failed handler leaves the admitted request pending. It cannot settle the ticket.
+#[total]
+pub fn failed_handler(authorized: bool, phase: u8, f: u64, own: u64, other: u64)
+    -> (u8, u64, u64, u64, u8, u8)
+    ensures { result ≡ specs.failed_handler authorized phase f own other }
+{
+    let status = if authorized && phase == 1 { 5 } else { 1 };
+    (status, f, own, other, phase, 0)
+}
+
 use std::io::{self, Write};
 
 // The checked machine has two fixed tickets. These codecs map the locked command
@@ -70,14 +80,18 @@ fn main() -> io::Result<std::process::ExitCode> {
         let sender = match code { 7 => 10, 8 => 2, _ => expected };
         let peer = if code == 9 { 20 } else { bound };
         let ticket = if code == 10 { 2 } else { id };
-        let version = if code == 4 { 0 } else { 1 };
-        let valid = admit(sender, expected, peer, bound, id, ticket, version) && code >= 1 && code <= 10;
+        let version = if code == 11 { 0 } else { 1 };
+        let valid = admit(sender, expected, peer, bound, id, ticket, version) && code >= 1 && code <= 11;
         let (decision, remaining, completed, unchanged, next, count) =
-            transition(sending, valid, success, phase, free, own, other, amount);
+            if code == 4 {
+                failed_handler(valid, phase, free, own, other)
+            } else {
+                transition(sending, valid, success, phase, free, own, other, amount)
+            };
         free = remaining;
         if second { b = next; q = completed; p = unchanged; }
         else { a = next; p = completed; q = unchanged; }
-        let status = if code == 4 && decision == 1 { 2 }
+        let status = if decision == 5 { 2 }
             else if !sending && decision == 3 && phase >= 2 { 3 }
             else if decision == 0 { 0 } else { 1 };
         let effect = if count == 0 { 0 } else { id };

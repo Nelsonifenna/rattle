@@ -216,7 +216,9 @@ pub fn controls() -> Value {
         "wrong-beneficiary",
         "second-credit",
         "wrong-peer",
-        "wrong-sender"
+        "wrong-sender",
+        "stale-resolution",
+        "handler-without-ticket"
     ])
 }
 pub fn candidate_registry() -> Value {

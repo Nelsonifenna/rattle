@@ -163,6 +163,20 @@ pub rejected_sender : (f own other n : ℕ)
     → transition true (admit 2 1 10 10 1 1 1) false 0 f own other n ≡ (1, f, own, other, 0, 0)
 rejected_sender f own other n = refl
 
+abbrev pub failed_handler : Bool → ℕ → ℕ → ℕ → ℕ → ℕ × ℕ × ℕ × ℕ × ℕ × ℕ
+failed_handler authorized phase f own other =
+    (cond authorized (cond (eqb phase 1) 5 1) 1, f, own, other, phase, 0)
+
+pub pending_handler : (f own other : ℕ)
+    → failed_handler (admit 10 10 10 10 1 1 1) 1 f own other ≡ (5, f, own, other, 1, 0)
+pending_handler f own other = refl
+
+pub rejected_handler : (f own other : ℕ)
+    → (failed_handler true 0 f own other ≡ (1, f, own, other, 0, 0))
+        × (failed_handler false 1 f own other ≡ (1, f, own, other, 1, 0))
+        × (failed_handler true 3 f own other ≡ (1, f, own, other, 3, 0))
+rejected_handler f own other = (refl, refl, refl)
+
 pub stale_refusal : (f own other n : ℕ)
     → transition false (admit 10 10 10 10 1 1 0) false 1 f own other n ≡ (1, f, own, other, 1, 0)
 stale_refusal f own other n = refl
@@ -218,8 +232,14 @@ pub reimburse : {issued f p a b : ℕ} (n : ℕ) → History issued f p a b → 
 reimburse {issued = issued} {f = f} {p = p} {a = a} {b = b} n h fits bound =
     subst⁻¹ (λ (r : ℕ × ℕ × ℕ × ℕ × ℕ × ℕ). History issued r.1 (p - n) r.2 r.3) (step_refusal f a b n bound) (compensated n h fits)
 
+pub handler_history : {issued f p a b : ℕ} → History issued f p a b
+    → let r = failed_handler (admit 10 10 10 10 1 1 1) 1 f a b
+      in History issued r.1 p r.2 r.3
+handler_history {issued = issued} {f = f} {p = p} {a = a} {b = b} h =
+    subst⁻¹ (λ (r : ℕ × ℕ × ℕ × ℕ × ℕ × ℕ). History issued r.1 p r.2 r.3) (pending_handler f a b) (idle h)
+
 pub machine_trace : History 10 7 0 0 3
-machine_trace = idle (reimburse 4 (idle (pay_q 3 (send_history 3 (send_history 4 initial omega omega) omega omega) omega omega)) omega omega)
+machine_trace = idle (reimburse 4 (handler_history (pay_q 3 (send_history 3 (send_history 4 initial omega omega) omega omega) omega omega)) omega omega)
 
 pub final_total : 7 + 0 + 0 + 3 ≡ 10
 final_total = sequence machine_trace

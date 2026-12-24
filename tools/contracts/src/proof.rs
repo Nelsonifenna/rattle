@@ -50,6 +50,7 @@ pub fn registry() -> Value {
             "pay_p",
             "pay_q",
             "reimburse",
+            "handler_history",
             "machine_trace",
             "final_total",
         ],
@@ -68,6 +69,7 @@ pub fn registry() -> Value {
             "rejected_peer",
             "step_unauthorized",
             "stale_refusal",
+            "rejected_handler",
         ],
         &[
             "progress",
@@ -79,6 +81,7 @@ pub fn registry() -> Value {
         ],
         &[
             "settlement",
+            "pending_handler",
             "step_terminal",
             "step_success",
             "step_refusal",
@@ -87,36 +90,18 @@ pub fn registry() -> Value {
     ];
     let properties:Vec<_>=PROPERTIES.iter().zip(names).map(|(name,lemmas)|json!({
         "propertyId":name,"actor":"vault","version":"1","origin":"WC/1 §4.2","review":"reviewed",
-        "methods":["reserve","resolve"],"predicate":name,"definitions":["admit","reserve","finish","transition"],
+        "methods":["reserve","resolve"],"predicate":name,"definitions":["admit","reserve","finish","transition","failed_handler"],
         "source":MODEL,"theoremSource":THEOREMS,"theorems":lemmas,"proof":null,
         "assumptions":["authenticated-commands","initial-supply-10","two-fixed-peers","application-credits-only"],
         "cases":["interleaved"],"controls":controls()
     })).collect();
     json!({"schema":"wc/obligations/1","properties":properties})
 }
-// The local checker builds the exact graph above, including the public AnTT
-// declarations. Check the length-prefixed names in that verdict too. Looking
-// for strings in an arbitrary supplied artifact would not check a theorem.
+mod records;
 fn dependencies(theorem: &[u8]) -> Result<Value> {
     let spec = std::str::from_utf8(SPECS).expect("internal spec");
     let mut result = json!({});
-    let symbols = theorem;
-    let mut names = std::collections::BTreeSet::new();
-    for (at, window) in symbols.windows(6).enumerate() {
-        if window != b"specs." {
-            continue;
-        }
-        if at == 0 {
-            continue;
-        }
-        let n = usize::from(symbols[at - 1]);
-        if n > 6
-            && let Some(s) = symbols.get(at + 6..at + n)
-            && let Ok(label) = std::str::from_utf8(s)
-        {
-            names.insert(label);
-        }
-    }
+    let module = records::Module::parse(theorem)?;
     for prop in registry()["properties"].as_array().unwrap() {
         let mut refs = vec![];
         for (k, prefix) in [("theorems", "pub "), ("definitions", "abbrev pub ")] {
@@ -124,10 +109,11 @@ fn dependencies(theorem: &[u8]) -> Result<Value> {
                 let key = name.as_str().unwrap();
                 let declaration = format!("{prefix}{key} :");
                 let line = spec.lines().position(|l| l.starts_with(&declaration));
-                if !names.contains(key) || line.is_none() {
+                if line.is_none() {
                     return Err(Problem(3, "UNCHECKED_DEPENDENCY", key.into()));
                 }
-                refs.push(json!({"name":key,"source":THEOREMS,"line":line.unwrap()+1}));
+                let compiled = module.declaration(key, k)?;
+                refs.push(json!({"name":key,"source":THEOREMS,"line":line.unwrap()+1,"compiled":compiled}));
             }
         }
         result[prop["propertyId"].as_str().unwrap()] = json!(refs);
@@ -340,7 +326,7 @@ pub fn verified_program(checker: &Value) -> Result<PathBuf> {
 }
 pub fn reference(program: &Path, commands: &[u8]) -> Result<Vec<Value>> {
     let steps = commands.len();
-    if !(1..=6).contains(&steps) || commands.iter().any(|c| !(1..=10).contains(c)) {
+    if !(1..=6).contains(&steps) || commands.iter().any(|c| !(1..=11).contains(c)) {
         return Err(incomplete("Unknown command or schedule length"));
     }
     let dir = tempfile::tempdir().map_err(io)?;

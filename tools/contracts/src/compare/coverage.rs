@@ -65,6 +65,40 @@ fn controls_run(
         }
         results[name] = json!({"origin":"synthetic","input":c,"refusal":row});
     }
+    // A genuine failed handler and a stale resolution both preserve the ledger.
+    // Their decisions differ. Compare the whole prefix in both implementations.
+    let mut stale = scenario["commands"][4].clone();
+    stale["version"] = json!("0");
+    let mut state = scenario["initial"].clone();
+    let mut prefix = vec![];
+    let checked = crate::proof::reference(program, &[4, 1, 4, 11, 5, 4])?;
+    for (i, (cmd, decision)) in [
+        (&scenario["commands"][3], "refused"),
+        (&scenario["commands"][0], "accepted"),
+        (&scenario["commands"][3], "uncommitted"),
+        (&stale, "refused"),
+        (&scenario["commands"][4], "accepted"),
+        (&scenario["commands"][3], "refused"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let (after, row) = oracle(profile, &state, cmd)?;
+        if row["decision"] != decision
+            || checked[i] != row
+            || (decision != "accepted" && (after != state || row["effects"] != json!([])))
+        {
+            return Err(incomplete(format!(
+                "Handler or version control differs at {i}"
+            )));
+        }
+        prefix.push(json!({"input":cmd,"decision":decision}));
+        state = after;
+    }
+    results["stale-resolution"] =
+        json!({"origin":"synthetic","prefix":prefix,"refusal":checked[3]});
+    results["handler-without-ticket"] =
+        json!({"origin":"synthetic","before":checked[0],"after":checked[5]});
     let refusal = crate::proof::reference(program, &[10, 2, 7, 3])?;
     if refusal[0]["decision"] != "refused"
         || refusal[2]["decision"] != "refused"

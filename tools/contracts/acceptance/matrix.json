@@ -79,10 +79,11 @@
       "id": "C07",
       "requirement": "Reserve A/B, reverse completion, fail A handler, resolve twice, preserve accounting and ownership",
       "gate_status": "verified",
-      "scope": "All 15 model orders and the specified six-step order on both local hosts. Includes stale handling, duplicate recovery and a wrong-beneficiary control",
+      "scope": "All 15 model orders and the specified six-step order on both local hosts. Distinguishes an admitted handler failure from stale resolution, duplicate recovery and a wrong beneficiary",
       "evidence": [
         "tools/contracts/model/src/main.rt#fn finish",
         "tools/contracts/model/specs/Lib.antt#pub sequence",
+        "tools/contracts/acceptance/fresh.py#Handler dependency",
         "tools/contracts/acceptance/schedules.py#--rattle",
         "tools/contracts/tests/offline.rs#c04_c05_c07",
         "tools/contracts/acceptance/avm_trace.py#first write",

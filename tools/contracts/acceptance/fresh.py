@@ -46,7 +46,20 @@ def inspect(path, index):
     for prop in report["obligations"]:
         names = [entry["name"] for entry in checker["dependencies"][prop["propertyId"]]]
         require(prop["proof"] == "checked" and names == prop["theorems"] + prop["definitions"], "Dependency")
-    require(len(report["obligations"]) == 6 and len(report["negativeControls"]) == 6, "Controls")
+        for entry in checker["dependencies"][prop["propertyId"]]:
+            record = entry["compiled"]
+            kind = "sealed" if entry["name"] in prop["theorems"] else "def"
+            require(record["kernel"][kind] == "Rattle-program-specs." + entry["name"], "Kernel name")
+            require(len(record["whole"]) == len(record["itemsSha256"]) == 64, "Declaration hashes")
+            if entry["name"] == "handler_history":
+                require("Rattle-program-specs.failed_handler" in record["transitiveNeeds"], "Handler dependency")
+    require(len(report["obligations"]) == 6 and len(report["negativeControls"]) == 8, "Controls")
+    stale = report["negativeControls"]["stale-resolution"]
+    require(stale["refusal"]["pending"] == {"A": "4"}, "Stale resolution consumed A")
+    require([c["decision"] for c in stale["prefix"]] ==
+            ["refused", "accepted", "uncommitted", "refused", "accepted", "refused"], "Handler phases")
+    require([c["input"]["version"] for c in stale["prefix"]] == ["1", "1", "1", "0", "1", "1"],
+            "A failed handler has the admitted version")
     tests = read(path / "proof/exercises.json")
     orders = {tuple(run["order"]) for run in tests["schedules"] if len(run["rows"]) == 6}
     require(len(orders) == 15 and not tests["omitted"], "Missing model order")
