@@ -91,13 +91,24 @@ fn state(cut: &Value, actors: &Value, i: usize) -> Result<Value> {
         done[peer(dest)?] = pair[1].clone();
     }
     let ids = list(view, "consumed")?;
+    let peers = list(view, "consumed_peers")?;
+    if peers.len() != ids.len() {
+        return Err(bad("Missing or extra consumed peer"));
+    }
     raw.extend((ids.len() as u32).to_le_bytes());
     let mut consumed = Vec::new();
-    for x in ids {
+    for (x, bound) in ids.iter().zip(peers) {
         let id = x
             .as_u64()
             .ok_or_else(|| incomplete("Unknown consumed ID"))?;
+        let peer = account(bound, actors)?;
+        if id != peer || consumed.contains(&ticket(id)?) {
+            return Err(bad(format!(
+                "cut-{i}: repeated ticket or wrong recovery peer"
+            )));
+        }
         raw.extend(id.to_le_bytes());
+        raw.extend(peer.to_le_bytes());
         consumed.push(ticket(id)?);
     }
     consumed.sort();

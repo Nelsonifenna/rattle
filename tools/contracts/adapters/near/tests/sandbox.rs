@@ -206,7 +206,31 @@ async fn reservation_receipts() -> Result<()> {
         let state: Value = vault.view("state").await?.json()?;
         assert_eq!(state["free"], "4");
         assert_eq!(state["consumed"], json!([1, 2, 4]));
+        assert_eq!(
+            state["consumed_peers"],
+            json!([peer.id(), peer.id(), peer.id()])
+        );
     }
+    // A registered account can name itself but cannot resolve a peer's ticket.
+    let before = vault.view_state().await?;
+    let wrong = owner
+        .call(vault.id(), "recover_refusal")
+        .args_json(json!({"id":4,"peer":owner.id(),"evidence_version":1}))
+        .max_gas()
+        .transact()
+        .await?;
+    assert!(
+        wrong.is_failure()
+            && wrong.receipt_failures().iter().any(|receipt| {
+                &receipt.executor_id == vault.id()
+                    && receipt
+                        .logs
+                        .iter()
+                        .any(|s| s == "domain refusal: WrongPeer")
+            }),
+        "{wrong:?}"
+    );
+    assert_eq!(before, vault.view_state().await?);
     Ok(())
 }
 
@@ -379,6 +403,7 @@ async fn interleaved() -> Result<()> {
         let end = save(&vault, step).await?;
         assert_eq!(end["free"], "7");
         assert_eq!(end["consumed"], json!([2, 1]));
+        assert_eq!(end["consumed_peers"], json!([q.id(), p.id()]));
         assert_eq!(end["completed"], json!([[q.id(), "3"]]));
         assert_eq!(end["pending"], json!([]));
     }

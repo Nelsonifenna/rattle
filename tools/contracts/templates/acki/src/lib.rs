@@ -51,7 +51,9 @@ impl Contract for Reservation {
         data.extend_from_slice(&FORMAT.to_le_bytes());
         data.extend_from_slice(&owner);
         data.extend_from_slice(peer_bytes);
-        encode_ledger(&mut data, &ledger);
+        if !encode_ledger(&mut data, &ledger) {
+            return MessageOutput::failure(FAIL);
+        }
         MessageOutput::success(StateUpdate::FullReplace(data))
     }
 
@@ -105,7 +107,9 @@ impl Contract for Reservation {
             return MessageOutput::failure(FAIL);
         }
         let mut data = input.state[..PREFIX].to_vec();
-        encode_ledger(&mut data, &next);
+        if !encode_ledger(&mut data, &next) {
+            return MessageOutput::failure(FAIL);
+        }
         let mut body = Vec::with_capacity(40);
         body.extend_from_slice(&id.to_le_bytes());
         body.extend_from_slice(&amount.to_le_bytes());
@@ -158,7 +162,11 @@ fn settle(input: MessageInput<'_>, ledger: &domain::Ledger) -> MessageOutput {
                 && header.cause_msg_hash != [0; 32]
                 && header.status_code == 0
                 && version == FORMAT
-                && ledger.pending.get(&id).is_some_and(|t| t.peer == id) =>
+                && (ledger.pending.get(&id).is_some_and(|t| t.peer == id)
+                    || ledger
+                        .consumed
+                        .iter()
+                        .any(|(used, peer)| *used == id && *peer == id)) =>
         {
             match msg.body[12] {
                 0 => return MessageOutput::success(StateUpdate::FullReplace(input.state.to_vec())),
@@ -183,13 +191,26 @@ fn settle(input: MessageInput<'_>, ledger: &domain::Ledger) -> MessageOutput {
         return MessageOutput::failure(FAIL);
     }
     let mut data = input.state[..PREFIX].to_vec();
-    encode_ledger(&mut data, &next);
+    if !encode_ledger(&mut data, &next) {
+        return MessageOutput::failure(FAIL);
+    }
     MessageOutput::success(StateUpdate::FullReplace(data))
 }
 
 // Persist the complete shared ledger representation; pending entries and used
 // operation IDs are retained so replays cannot reserve a previously used ID.
-fn encode_ledger(out: &mut Vec<u8>, l: &domain::Ledger) {
+fn encode_ledger(out: &mut Vec<u8>, l: &domain::Ledger) -> bool {
+    // This adapter's wire codec deliberately uses peer IDs 1 and 2 as operation IDs.
+    // Never discard a differing bound peer from the shared domain state.
+    if l.pending
+        .iter()
+        .any(|(id, t)| id != &t.peer || !matches!(t.peer, 1 | 2))
+        || l.consumed
+            .iter()
+            .any(|(id, peer)| id != peer || !matches!(*peer, 1 | 2))
+    {
+        return false;
+    }
     out.extend_from_slice(&l.free.to_le_bytes());
     out.extend_from_slice(&l.authorized_sender.to_le_bytes());
     out.extend_from_slice(&l.version.to_le_bytes());
@@ -207,9 +228,10 @@ fn encode_ledger(out: &mut Vec<u8>, l: &domain::Ledger) {
         out.extend_from_slice(&a.to_le_bytes());
     }
     out.extend_from_slice(&(l.consumed.len() as u32).to_le_bytes());
-    for id in &l.consumed {
+    for (id, _) in &l.consumed {
         out.extend_from_slice(&id.to_le_bytes());
     }
+    true
 }
 fn decode(data: &[u8]) -> Option<domain::Ledger> {
     if data.get(..4)? != MAGIC || u32::from_le_bytes(data.get(4..8)?.try_into().ok()?) != FORMAT {
@@ -236,14 +258,22 @@ fn decode(data: &[u8]) -> Option<domain::Ledger> {
         i += 8;
         let peer = u64::from_le_bytes(data.get(i..i + 8)?.try_into().ok()?);
         i += 8;
-        l.pending.insert(
-            id,
-            domain::Ticket {
-                amount,
-                beneficiary,
-                peer,
-            },
-        );
+        if id != peer || peer_address(data, peer).is_none() {
+            return None;
+        }
+        if l.pending
+            .insert(
+                id,
+                domain::Ticket {
+                    amount,
+                    beneficiary,
+                    peer,
+                },
+            )
+            .is_some()
+        {
+            return None;
+        }
     }
     let nc = u32::from_le_bytes(data.get(i..i + 4)?.try_into().ok()?) as usize;
     i += 4;
@@ -257,9 +287,17 @@ fn decode(data: &[u8]) -> Option<domain::Ledger> {
     let nd = u32::from_le_bytes(data.get(i..i + 4)?.try_into().ok()?) as usize;
     i += 4;
     for _ in 0..nd {
-        l.consumed
-            .push(u64::from_le_bytes(data.get(i..i + 8)?.try_into().ok()?));
+        let id = u64::from_le_bytes(data.get(i..i + 8)?.try_into().ok()?);
         i += 8;
+        // RLED v1 only stored the ID. Earlier wrappers enforced id == peer,
+        // so reconstruct that binding and reject unknown peer slots.
+        if !matches!(id, 1 | 2)
+            || peer_address(data, id).is_none()
+            || l.consumed.iter().any(|(used, _)| *used == id)
+        {
+            return None;
+        }
+        l.consumed.push((id, id));
     }
     if i != data.len() {
         return None;

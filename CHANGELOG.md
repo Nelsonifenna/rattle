@@ -19,7 +19,7 @@
 - Added an [offline AVM router experiment](tools/contracts/adapters/acki/stand/) to compare the same delivery before and after a partition split
 - Added [AVM SDK examples and escrow checks](tools/contracts/README.md#run-the-avm-examples) and traced account images and fees in saved blocks
 - Added [isolated contract checks and repeat runs](tools/contracts/README.md#check-a-fresh-local-project) for both SDKs and [NEAR receiver imports](tools/contracts/README.md#read-one-imported-receiver)
-- Added [reservation projects and offline replay](tools/contracts/README.md#replay-the-example), a [Rattle model](tools/contracts/model/) and a [local NEAR sandbox test](tools/contracts/adapters/near/)
+- Added [reservation projects and offline replay](tools/contracts/README.md#replay-the-example), a [Rattle model](tools/contracts/model/) and a [local NEAR sandbox test](tools/contracts/adapters/near/). Each settled operation keeps its peer
 - Added [offline contract inspection](tools/contracts/) for NEAR and Acki Nacki Wasm modules and saved AVM account payloads
 - Allowed comments and quoted literals such as `"thread"` in the [standalone WASM profiles](tools/wasm/tests/source.test.mjs) and rejected external modules across comments
 - Selected both WASM and installer checks when the [report validator](tools/wasm/tests/validate-report.mjs) changes alone

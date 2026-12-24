@@ -29,8 +29,8 @@ pub struct Ledger {
     pub free: Amount,
     pub pending: BTreeMap<OperationId, Ticket>,
     pub completed: BTreeMap<Beneficiary, Amount>,
-    /// Terminal operation IDs are never reusable, including after settlement.
-    pub consumed: Vec<OperationId>,
+    /// Terminal operation IDs retain their original peer and insertion order.
+    pub consumed: Vec<(OperationId, Peer)>,
     pub authorized_sender: Sender,
     pub version: Version,
     pub max_amount: Amount,
@@ -94,7 +94,7 @@ impl Ledger {
         }
     }
     fn used(&self, id: OperationId) -> bool {
-        self.pending.contains_key(&id) || self.consumed.contains(&id)
+        self.pending.contains_key(&id) || self.consumed.iter().any(|(used, _)| *used == id)
     }
 }
 
@@ -165,7 +165,10 @@ pub fn transition(ledger: &Ledger, command: Command) -> Result<(Ledger, Vec<Effe
             disposition,
             ..
         } => {
-            if ledger.consumed.contains(&id) {
+            if let Some((_, bound_peer)) = ledger.consumed.iter().find(|(used, _)| *used == id) {
+                if *bound_peer != peer {
+                    return Err(Refusal::WrongPeer);
+                }
                 return Ok((ledger.clone(), effects));
             }
             let ticket = ledger.pending.get(&id).ok_or(Refusal::UnknownOperation)?;
@@ -174,7 +177,7 @@ pub fn transition(ledger: &Ledger, command: Command) -> Result<(Ledger, Vec<Effe
             }
             let ticket = ticket.clone();
             next.pending.remove(&id);
-            next.consumed.push(id);
+            next.consumed.push((id, ticket.peer));
             if disposition == Disposition::Succeeded {
                 let old = next
                     .completed
@@ -282,6 +285,48 @@ mod tests {
         assert_eq!(l.free, 3);
         assert_eq!(l.pending.len(), 1);
     }
+    #[test]
+    fn terminal_peer_is_retained_and_checked_before_idempotent_noop() {
+        for original in [Disposition::Succeeded, Disposition::Refused] {
+            let l = Ledger::new(10, 7, 3, 10);
+            let (l, _) = reserve(&l, 1, 4, 10, 90).unwrap();
+            let (terminal, _) = resolve(&l, 1, 90, original).unwrap();
+            assert_eq!(terminal.consumed, vec![(1, 90)]);
+
+            for disposition in [Disposition::Succeeded, Disposition::Refused] {
+                let (same, effects) = resolve(&terminal, 1, 90, disposition).unwrap();
+                assert_eq!(same, terminal);
+                assert!(effects.is_empty());
+                assert_eq!(
+                    resolve(&terminal, 1, 91, disposition),
+                    Err(Refusal::WrongPeer)
+                );
+            }
+            assert_eq!(reserve(&terminal, 1, 4, 10, 90), Err(Refusal::ReusedId));
+            let unauthorized = transition(
+                &terminal,
+                Command::Resolve {
+                    sender: 8,
+                    id: 1,
+                    peer: 90,
+                    disposition: Disposition::Refused,
+                    expected_version: 3,
+                },
+            );
+            assert_eq!(unauthorized, Err(Refusal::WrongSender));
+        }
+    }
+
+    #[test]
+    fn consumed_peer_order_is_stable() {
+        let l = Ledger::new(10, 7, 3, 10);
+        let (l, _) = reserve(&l, 1, 2, 10, 90).unwrap();
+        let (l, _) = reserve(&l, 2, 2, 20, 91).unwrap();
+        let (l, _) = resolve(&l, 2, 91, Disposition::Succeeded).unwrap();
+        let (l, _) = resolve(&l, 1, 90, Disposition::Refused).unwrap();
+        assert_eq!(l.consumed, vec![(2, 91), (1, 90)]);
+    }
+
     #[test]
     fn zero_max_over_limit_and_reused_id() {
         let l = Ledger::new(10, 7, 3, 5);

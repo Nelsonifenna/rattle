@@ -7,6 +7,11 @@ use std::collections::BTreeMap;
 
 const CALLBACK_GAS: Gas = Gas::from_tgas(10);
 
+fn reject(cause: &str) -> ! {
+    env::log_str(cause);
+    env::panic_str(cause);
+}
+
 #[derive(BorshDeserialize, BorshSerialize, Serialize, Deserialize, Clone)]
 #[serde(crate = "near_sdk::serde")]
 pub struct TicketView {
@@ -21,7 +26,7 @@ pub struct Contract {
     free: u128,
     pending: BTreeMap<u64, TicketView>,
     completed: BTreeMap<u64, u128>,
-    consumed: Vec<u64>,
+    consumed: Vec<(u64, u64)>,
     accounts: Vec<AccountId>,
     authorized_sender: AccountId,
     max_amount: u128,
@@ -110,10 +115,6 @@ impl Contract {
     pub fn resolve(&mut self, id: u64, peer: AccountId) -> bool {
         let peer_key = self.account_key(peer.clone());
         assert_eq!(env::promise_results_count(), 1, "expected one peer result");
-        let reject = |cause: &str| -> ! {
-            env::log_str(cause);
-            env::panic_str(cause);
-        };
         let results = match env::promise_result_checked(0, 64 * 1024) {
             Ok(raw) => raw,
             Err(near_sdk::PromiseError::Failed) => reject("peer receipt failed"),
@@ -167,14 +168,19 @@ impl Contract {
                 expected_version: self.version,
             },
         )
-        .unwrap_or_else(|e| env::panic_str(&format!("domain refusal: {e:?}")))
+        .unwrap_or_else(|e| reject(&format!("domain refusal: {e:?}")))
         .0;
         self.apply(next);
     }
 
     pub fn state(&self) -> StateView {
         StateView {
-            consumed: self.consumed.clone(),
+            consumed: self.consumed.iter().map(|(id, _)| *id).collect(),
+            consumed_peers: self
+                .consumed
+                .iter()
+                .map(|(_, peer)| self.account(*peer).clone())
+                .collect(),
             free: self.free.into(),
             pending: self
                 .pending
@@ -213,7 +219,10 @@ impl Contract {
 #[derive(Serialize)]
 #[serde(crate = "near_sdk::serde")]
 pub struct StateView {
+    /// Legacy ID list, kept in terminal order.
     consumed: Vec<u64>,
+    /// Peer at the same index as `consumed`.
+    consumed_peers: Vec<AccountId>,
     free: near_sdk::json_types::U128,
     pending: Vec<PendingView>,
     completed: Vec<(AccountId, near_sdk::json_types::U128)>,

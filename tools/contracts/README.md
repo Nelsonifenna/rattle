@@ -87,7 +87,7 @@ Static inspection never instantiates the guest, executes build hooks or contacts
 
 The [WC/1 schema](schemas/wc.json) covers the project, lock, oracle protocol, complete observations, index and comparison report. Use [the inventory schema](schemas/inspect.json) for static inspection. The driver also checks canonical integers, confined paths, byte limits, order and hashes
 
-With Python `jsonschema` installed, run `python3 -B acceptance/schema.py target/debug near-check/bundle avm-check/bundle` after the host checks
+With Python `jsonschema` installed, run `python3 -B acceptance/schema.py target/debug near-check/bundle avm-check/bundle` after the host checks. The check compares the inventory before and after each AVM companion error
 
 ## Reproduce the checks
 
@@ -196,6 +196,8 @@ rattle-contract replay --bundle near-run --index-sha256 "$(jq -er .indexSha256 n
 ```
 
 Two peers hold their replies. Q completes B first. The malformed response from P leaves A pending. P confirms its refusal twice. Only the first confirmation restores four credits
+
+The NEAR starter stores each settled ID with its peer. Only that peer can repeat a confirmation. The state view lists `consumed` and `consumed_peers` in the same order. Start a fresh sandbox or migrate the old Borsh state before upgrading. Keep the original driver for earlier recordings
 
 The driver checks seven Borsh snapshots against the views, follows the yield tokens and checks the requests, callbacks, recoveries and refunds. The archive retains all six transaction responses. A supplied recording alone cannot establish host provenance
 

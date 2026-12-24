@@ -26,5 +26,5 @@ fn maximum_credit_and_version_change() {
     };
     let (terminal, _) = transition(&pending, resolve).unwrap();
     assert_eq!(terminal.completed[&8], u128::MAX);
-    assert_eq!(terminal.consumed, vec![1]);
+    assert_eq!(terminal.consumed, vec![(1, 9)]);
 }
