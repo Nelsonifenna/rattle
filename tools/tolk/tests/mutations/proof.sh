@@ -2,6 +2,13 @@
 # Run in a disposable pair project after a successful check
 set -euo pipefail
 tool=$1
+rejected() {
+  jq -e --arg lib "$2" --arg definition "$3" --arg goal "$4" '
+      .modelProof == "rejected" and .error.code == "PROOF_REJECTED" and
+      .error.kind == "transition" and .error.module == $lib and
+      .error.definition == $definition and .error.goal == $goal
+  ' "$1"
+}
 for row in \
  'P1|model|if !owner_matches|if q == 0 { panic!() } else if !owner_matches|counter|panic!abort-allowed' \
  'P2|model|n + delta|n|counter|returns' \
@@ -29,10 +36,15 @@ do
   rc=0
   "$tool" prove --json > "$id.json" || rc=$?
   test "$rc" = 3
-  jq -e --arg goal "$goal" '.modelProof=="rejected" and .error.goal==$goal' "$id.json"
-  grep -F "error: \`$definition\` has goals" .rattle-tolk/runs/latest/bazel.log
+  rejected "$id.json" "$lib" "$definition" "$goal"
   mv original.rt "$src"
   trap - EXIT
   "$tool" prove --json > "$id-restored.json"
   jq -e '.modelProof=="proved"' "$id-restored.json"
 done
+
+# Both transitions leave a returns goal in the same module
+if rejected P5.json relay forward returns; then
+  echo 'The forward control accepted the bounce failure' >&2
+  exit 1
+fi

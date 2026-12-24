@@ -204,6 +204,20 @@ After a model change, repeat the full check
 | 4 | A complete observation disagrees with the model |
 | 5 | Inconclusive tool, resource, evidence or protocol failure |
 
+For a rejected proof, check the module and definition as well as the goal
+
+Two functions in the same module can both fail their `returns` goal
+
+```bash
+jq -e '.modelProof == "rejected" and .error.code == "PROOF_REJECTED" and
+       .error.kind == "transition" and .error.module == "relay" and
+       .error.definition == "forward" and .error.goal == "returns"' run.json
+```
+
+For a named AnTT theorem, `kind` is `theorem` and both `definition` and `goal` name the registered theorem
+
+A syntax error, a timeout or a diagnostic the driver cannot attribute leaves the proof inconclusive with exit `5`
+
 ## Review a schema change
 
 Run `rattle-tolk generate --check --json` to see the old and new field names, widths and offsets

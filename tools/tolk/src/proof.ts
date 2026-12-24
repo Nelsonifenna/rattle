@@ -296,15 +296,52 @@ export function lockWorkspace(work: string) {
     throw new ToolError(5, 'LOCK_FAILED', 'Cannot lock ' + path + ' with flock', { path })
 }
 
-// AnTT checks named lemmas while Rattle loads the contracts
-function rejectedTheorem(input: Inputs, output: string) {
-    if (!output.includes('error executing RattleContracts command')) return
-    const location = output.match(/^error: ([^\n]*)\n\s*--> ([a-z][a-z0-9_]*)\/specs\/Lib\.antt:(\d+):\d+/m)
+// Read the definition, source and first open goal from one compiler diagnostic
+export function proofRejection(input: Pick<Inputs, 'v' | 'libs'>, output: string) {
+    if (/out of memory|signal [0-9]|resource exhausted|timed out|no space left/i.test(output)) return
+    const [header, ...errors] = output.split(/^error: /m)
+    if (!errors.length) return
+    if (header.includes('error executing RattleTheorem command')) {
+        if (errors.length !== 1) return
+        const location = errors[0].match(
+            /^`([A-Za-z0-9_]+)` has goals that its tactic doesn't prove\n\s*--> ([a-z][a-z0-9_]*)\/src\/lib\.rt:(\d+):\d+\n/
+        )
+        const goal = errors[0].match(/^    goal ([^,\n]+), line \d+ :/m)?.[1]
+        if (!location || !goal) return
+        const [, definition, module, line] = location
+        if (!input.libs.includes(module)) return
+        const source = readFileSync(join(input.v, module, 'src/lib.rt'), 'utf8')
+        if (!source.split('\n')[Number(line) - 1]?.startsWith('pub fn ' + definition + '(')) return
+        const registry = json(join(input.v, 'obligations.json'))
+        if (
+            registry.properties.some(
+                (row: { module: string; definition: string }) =>
+                    row.module === module && row.definition === definition
+            )
+        )
+            return { module, definition, goal, kind: 'transition' }
+        return
+    }
+    if (!header.includes('error executing RattleContracts command')) return
+    // Both components of a pair can fail in the same registered theorem
+    const first = rejectedTheorem(input, errors[0])
+    if (!first) return
+    for (const error of errors.slice(1)) {
+        const other = rejectedTheorem(input, error)
+        if (other?.module !== first.module || other.definition !== first.definition) return
+    }
+    return first
+}
+
+function rejectedTheorem(input: Pick<Inputs, 'v' | 'libs'>, output: string) {
+    const location = output.match(/^([^\n]*)\n\s*--> ([a-z][a-z0-9_]*)\/specs\/Lib\.antt:(\d+):\d+/)
     if (!location || !input.libs.includes(location[2])) return
     const [, message, lib, line] = location
     if (!/two types differ|grind_qf`: the goal does not follow/.test(message)) return
     const text = readFileSync(join(input.v, lib, 'specs/Lib.antt'), 'utf8')
-    const lines = text.split('\n').slice(0, Number(line))
+    const source = text.split('\n')
+    if (!Number(line) || Number(line) > source.length) return
+    const lines = source.slice(0, Number(line))
     const declaration = lines.findLast((s) => /^(?:abbrev )?pub /.test(s))
     if (!declaration) return
     const name = declaration.match(/^pub ([\w-]+) :/)?.[1]
@@ -316,7 +353,7 @@ function rejectedTheorem(input: Inputs, output: string) {
                 row.module === lib && row.theorems?.includes(name)
         )
     )
-        return name
+        return { module: lib, definition: name, goal: name, kind: 'theorem' }
 }
 
 export function prove(project: string, input: Inputs, log: string) {
@@ -370,17 +407,14 @@ export function prove(project: string, input: Inputs, log: string) {
                 })
             const signalNumber = output.match(/Command terminated by signal (\d+)/)
             const signal = signalNumber ? Number(signalNumber[1]) : r.signal
-            const goal = output.includes('RattleTheorem')
-                ? output.match(/goal ([^,\n]+), line/)?.[1]
-                : rejectedTheorem(input, output)
-            if (
-                r.status === 1 &&
-                !r.error &&
-                !r.signal &&
-                goal &&
-                !/out of memory|signal [0-9]|resource exhausted|timed out|no space left/i.test(output)
-            )
-                throw new ToolError(3, 'PROOF_REJECTED', goal, { goal, status: r.status })
+            if (r.status === 1 && !r.error && !signal) {
+                const rejection = proofRejection(input, output)
+                if (rejection)
+                    throw new ToolError(3, 'PROOF_REJECTED', rejection.goal, {
+                        ...rejection,
+                        status: r.status
+                    })
+            }
             throw new ToolError(5, 'BAZEL_FAILED', 'See the Bazel log', {
                 status: r.status,
                 signal

@@ -46,6 +46,9 @@ export function proofControls(project: string, run: Run, original: any) {
             assert.equal(rejected.modelProof, 'rejected')
             assert.equal(rejected.error.code, 'PROOF_REJECTED')
             assert.equal(rejected.error.goal, goal)
+            assert.equal(rejected.error.kind, 'theorem')
+            assert.equal(rejected.error.module, 'model')
+            assert.equal(rejected.error.definition, goal)
             results.push(goal)
         } finally {
             for (const [path, text] of saved) writeFileSync(path, text)

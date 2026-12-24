@@ -319,11 +319,19 @@ try {
         const r = run(toggle, ['prove'], 3)
         assert.equal(r.error.code, 'PROOF_REJECTED')
         assert.equal(r.error.goal, 'returns')
-        assert(
-            readFileSync(join(toggle, '.rattle-tolk/runs/latest/bazel.log'), 'utf8').includes(
-                'error: `flip` has goals'
-            )
-        )
+        assert.equal(r.error.module, 'model')
+        assert.equal(r.error.definition, 'flip')
+        assert.equal(r.error.kind, 'transition')
+        const stopped = run(toggle, ['prove'], 5, { ...process.env, RATTLE_TOLK_PROOF_TIMEOUT_MS: '1' })
+        assert.equal(stopped.error.code, 'RESOURCE_LIMIT')
+        assert.notEqual(stopped.modelProof, 'rejected')
+        assert.equal(stopped.error.goal, undefined)
+    })
+    change(join(toggle, 'verification/model/src/lib.rt'), '(!enabled, number)', '(!enabled,', () => {
+        const broken = run(toggle, ['prove'], 5)
+        assert.equal(broken.error.code, 'BAZEL_FAILED')
+        assert.notEqual(broken.modelProof, 'rejected')
+        assert.equal(broken.error.goal, undefined)
     })
     const restored = checked(toggle)
     record('T18', { negative: 'flip/returns', restored: restored.coverage, checked: restored.obligations })
