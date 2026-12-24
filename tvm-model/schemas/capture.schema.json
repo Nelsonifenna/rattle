@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "record": {
+      "type": "object", "additionalProperties": false,
+      "required": ["status", "signal", "stdout", "stderr"],
+      "properties": {
+        "status": { "type": ["integer", "null"] },
+        "signal": { "type": ["string", "null"] },
+        "stdout": { "type": "string" },
+        "stderr": { "type": "string" },
+        "error": { "type": "string" }
+      }
+    }
+  },
+  "type": "object", "additionalProperties": false,
+  "required": ["inputSha256", "lean", "fift"],
+  "properties": {
+    "inputSha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "lean": { "$ref": "#/$defs/record" },
+    "fift": { "$ref": "#/$defs/record" }
+  }
+}

@@ -1,0 +1,272 @@
+{
+  "PUSHINT_4": {
+    "variant": "7i",
+    "file": "TvmLean/Semantics/Exec/Stack/PushInt.lean",
+    "sha256": "ba23097184bcb27e8ae772319011d4ea680ce774ee9a41e1e63917ca25715873",
+    "symbol": "execInstrStackPushInt",
+    "status": "external",
+    "target": null,
+    "proofRoots": [],
+    "reason": "Reference handler, AnTT port pending",
+    "ton": {
+      "path": "crypto/vm/arithops.cpp",
+      "symbol": "exec_push_tinyint4"
+    },
+    "registers": "No direct control register write on success",
+    "controlFlow": "Continue on success, transfer exceptions to c2",
+    "versionScope": "TON global version 19, the Lean reference has no version switch",
+    "gasScope": "Whole program observations on the listed vectors"
+  },
+  "PUSHINT_8": {
+    "variant": "80xx",
+    "file": "TvmLean/Semantics/Exec/Stack/PushInt.lean",
+    "sha256": "ba23097184bcb27e8ae772319011d4ea680ce774ee9a41e1e63917ca25715873",
+    "symbol": "execInstrStackPushInt",
+    "status": "external",
+    "target": null,
+    "proofRoots": [],
+    "reason": "Reference handler, AnTT port pending",
+    "ton": {
+      "path": "crypto/vm/arithops.cpp",
+      "symbol": "exec_push_tinyint8"
+    },
+    "registers": "No direct control register write on success",
+    "controlFlow": "Continue on success, transfer exceptions to c2",
+    "versionScope": "TON global version 19, the Lean reference has no version switch",
+    "gasScope": "Whole program observations on the listed vectors"
+  },
+  "PUSHNAN": {
+    "variant": "83ff",
+    "file": "TvmLean/Semantics/Exec/Stack/PushInt.lean",
+    "sha256": "ba23097184bcb27e8ae772319011d4ea680ce774ee9a41e1e63917ca25715873",
+    "symbol": "execInstrStackPushInt",
+    "status": "external",
+    "target": null,
+    "proofRoots": [],
+    "reason": "Reference handler, AnTT port pending",
+    "ton": {
+      "path": "crypto/vm/arithops.cpp",
+      "symbol": "exec_push_nan"
+    },
+    "registers": "No direct control register write on success",
+    "controlFlow": "Continue on success, transfer exceptions to c2",
+    "versionScope": "TON global version 19, the Lean reference has no version switch",
+    "gasScope": "Whole program observations on the listed vectors"
+  },
+  "ADD": {
+    "variant": "a0",
+    "file": "TvmLean/Semantics/Exec/Arith/Add.lean",
+    "sha256": "070f0d3ec881574dea2340d24d7402a0fa221bc8044aa4ec41d77dce930faff3",
+    "symbol": "execInstrArithAdd",
+    "status": "external",
+    "target": null,
+    "proofRoots": [],
+    "reason": "Reference handler, AnTT port pending",
+    "ton": {
+      "path": "crypto/vm/arithops.cpp",
+      "symbol": "exec_add"
+    },
+    "registers": "No direct control register write on success",
+    "controlFlow": "Continue on success, transfer exceptions to c2",
+    "versionScope": "TON global version 19, the Lean reference has no version switch",
+    "gasScope": "Whole program observations on the listed vectors"
+  },
+  "QADD": {
+    "variant": "b7a0",
+    "file": "TvmLean/Semantics/Exec/Arith/Qadd.lean",
+    "sha256": "3b462691fafba042f14ae1376d5998880ef2274dd4ce7662be8e2b5a96e08756",
+    "symbol": "execInstrArithQadd",
+    "status": "external",
+    "target": null,
+    "proofRoots": [],
+    "reason": "Reference handler, AnTT port pending",
+    "ton": {
+      "path": "crypto/vm/arithops.cpp",
+      "symbol": "exec_add"
+    },
+    "registers": "No direct control register write on success",
+    "controlFlow": "Continue on success, transfer exceptions to c2",
+    "versionScope": "TON global version 19, the Lean reference has no version switch",
+    "gasScope": "Whole program observations on the listed vectors"
+  },
+  "SUB": {
+    "variant": "a1",
+    "file": "TvmLean/Semantics/Exec/Arith/Sub.lean",
+    "sha256": "1b964a35efe3d67881dbffaa3d4a6ff8e971848489685ac078a39db8116a82f4",
+    "symbol": "execInstrArithSub",
+    "status": "external",
+    "target": null,
+    "proofRoots": [],
+    "reason": "Reference handler, AnTT port pending",
+    "ton": {
+      "path": "crypto/vm/arithops.cpp",
+      "symbol": "exec_sub"
+    },
+    "registers": "No direct control register write on success",
+    "controlFlow": "Continue on success, transfer exceptions to c2",
+    "versionScope": "TON global version 19, the Lean reference has no version switch",
+    "gasScope": "Whole program observations on the listed vectors"
+  },
+  "NEGATE": {
+    "variant": "a3",
+    "file": "TvmLean/Semantics/Exec/Arith/Negate.lean",
+    "sha256": "60e89ff66012965d8eefbaa52e34f3fd3e277a750c8c8832df44e3faee3117f4",
+    "symbol": "execInstrArithNegate",
+    "status": "external",
+    "target": null,
+    "proofRoots": [],
+    "reason": "Reference handler, AnTT port pending",
+    "ton": {
+      "path": "crypto/vm/arithops.cpp",
+      "symbol": "exec_negate"
+    },
+    "registers": "No direct control register write on success",
+    "controlFlow": "Continue on success, transfer exceptions to c2",
+    "versionScope": "TON global version 19, the Lean reference has no version switch",
+    "gasScope": "Whole program observations on the listed vectors"
+  },
+  "MUL": {
+    "variant": "a8",
+    "file": "TvmLean/Semantics/Exec/Arith/Mul.lean",
+    "sha256": "0e0932960319a2a3af55e036b050299a365ff4c29ed07b37c83340f8a53cdb11",
+    "symbol": "execInstrArithMul",
+    "status": "external",
+    "target": null,
+    "proofRoots": [],
+    "reason": "Reference handler, AnTT port pending",
+    "ton": {
+      "path": "crypto/vm/arithops.cpp",
+      "symbol": "exec_mul"
+    },
+    "registers": "No direct control register write on success",
+    "controlFlow": "Continue on success, transfer exceptions to c2",
+    "versionScope": "TON global version 19, the Lean reference has no version switch",
+    "gasScope": "Whole program observations on the listed vectors"
+  },
+  "MULDIV": {
+    "variant": "a984",
+    "file": "TvmLean/Semantics/Exec/Arith/MulDivMod.lean",
+    "sha256": "c278b98044f85236b6a9b30870673a3a8d7da2d1167343304a897b4fca9763b9",
+    "symbol": "execInstrArithMulDivMod",
+    "status": "external",
+    "target": null,
+    "proofRoots": [],
+    "reason": "Reference handler, AnTT port pending",
+    "ton": {
+      "path": "crypto/vm/arithops.cpp",
+      "symbol": "exec_muldivmod"
+    },
+    "registers": "No direct control register write on success",
+    "controlFlow": "Continue on success, transfer exceptions to c2",
+    "versionScope": "TON global version 19, the Lean reference has no version switch",
+    "gasScope": "Whole program observations on the listed vectors"
+  },
+  "MULDIVC": {
+    "variant": "a986",
+    "file": "TvmLean/Semantics/Exec/Arith/MulDivMod.lean",
+    "sha256": "c278b98044f85236b6a9b30870673a3a8d7da2d1167343304a897b4fca9763b9",
+    "symbol": "execInstrArithMulDivMod",
+    "status": "external",
+    "target": null,
+    "proofRoots": [],
+    "reason": "Reference handler, AnTT port pending",
+    "ton": {
+      "path": "crypto/vm/arithops.cpp",
+      "symbol": "exec_muldivmod"
+    },
+    "registers": "No direct control register write on success",
+    "controlFlow": "Continue on success, transfer exceptions to c2",
+    "versionScope": "TON global version 19, the Lean reference has no version switch",
+    "gasScope": "Whole program observations on the listed vectors"
+  },
+  "DUP": {
+    "variant": "20",
+    "file": "TvmLean/Semantics/Exec/Stack/Push.lean",
+    "sha256": "960a7e0a5f691063db65bfe5fc1742f8f5db011bd5a9bb489eca090378197b5c",
+    "symbol": "execInstrStackPush",
+    "status": "external",
+    "target": null,
+    "proofRoots": [],
+    "reason": "Reference handler, AnTT port pending",
+    "ton": {
+      "path": "crypto/vm/stackops.cpp",
+      "symbol": "exec_dup"
+    },
+    "registers": "No direct control register write on success",
+    "controlFlow": "Continue on success, transfer exceptions to c2",
+    "versionScope": "TON global version 19, the Lean reference has no version switch",
+    "gasScope": "Whole program observations on the listed vectors"
+  },
+  "SWAP": {
+    "variant": "01",
+    "file": "TvmLean/Semantics/Exec/Stack/Xchg0.lean",
+    "sha256": "cb082416416f5c247b1e50a85616518bd232457e753f460884f999f655c7c1b8",
+    "symbol": "execInstrStackXchg0",
+    "status": "external",
+    "target": null,
+    "proofRoots": [],
+    "reason": "Reference handler, AnTT port pending",
+    "ton": {
+      "path": "crypto/vm/stackops.cpp",
+      "symbol": "exec_swap"
+    },
+    "registers": "No direct control register write on success",
+    "controlFlow": "Continue on success, transfer exceptions to c2",
+    "versionScope": "TON global version 19, the Lean reference has no version switch",
+    "gasScope": "Whole program observations on the listed vectors"
+  },
+  "LDU": {
+    "variant": "width 64",
+    "file": "TvmLean/Semantics/Exec/Cell/Ldu.lean",
+    "sha256": "88522c361289621a0ea8e2db67eb3409e3190dbc5979ecf409140906bbd49494",
+    "symbol": "execInstrCellLdu",
+    "status": "external",
+    "target": null,
+    "proofRoots": [],
+    "reason": "Reference handler, AnTT port pending",
+    "ton": {
+      "path": "crypto/vm/cellops.cpp",
+      "symbol": "exec_load_int_fixed"
+    },
+    "registers": "No direct control register write on success",
+    "controlFlow": "Continue on success, transfer exceptions to c2",
+    "versionScope": "TON global version 19, the Lean reference has no version switch",
+    "gasScope": "Catalogue only"
+  },
+  "GREATER": {
+    "variant": "signed",
+    "file": "TvmLean/Semantics/Exec/Arith/Greater.lean",
+    "sha256": "cf54498aa4e98bc9573938b99084b2b33b27de2090b171bb9bd9dec12ac6b55f",
+    "symbol": "execInstrArithGreater",
+    "status": "external",
+    "target": null,
+    "proofRoots": [],
+    "reason": "Reference handler, AnTT port pending",
+    "ton": {
+      "path": "crypto/vm/arithops.cpp",
+      "symbol": "exec_cmp"
+    },
+    "registers": "No direct control register write on success",
+    "controlFlow": "Continue on success, transfer exceptions to c2",
+    "versionScope": "TON global version 19, the Lean reference has no version switch",
+    "gasScope": "Catalogue only"
+  },
+  "THROWIFNOT": {
+    "variant": "402",
+    "file": "TvmLean/Semantics/Exec/Exception/ThrowIfNot.lean",
+    "sha256": "f30f466480e5a10324ce0939afd9cfa1651bc8e6e8c8552a121181b3d392db74",
+    "symbol": "execInstrExceptionThrowIfNot",
+    "status": "external",
+    "target": null,
+    "proofRoots": [],
+    "reason": "Reference handler, AnTT port pending",
+    "ton": {
+      "path": "crypto/vm/contops.cpp",
+      "symbol": "exec_throw_fixed"
+    },
+    "registers": "No direct control register write on success",
+    "controlFlow": "Continue on true, raise 402 through c2 on false",
+    "versionScope": "TON global version 19, the Lean reference has no version switch",
+    "gasScope": "Catalogue only"
+  }
+}

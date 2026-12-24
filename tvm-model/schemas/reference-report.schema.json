@@ -1,0 +1,79 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "digest": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+    "field": {
+      "anyOf": [
+        { "type": "integer" }, { "type": "boolean" }, { "type": "string" },
+        { "$ref": "observation.schema.json#/properties/stack/items" }
+      ]
+    },
+    "difference": {
+      "type": "object", "additionalProperties": false,
+      "required": ["path", "expected", "actual", "source"],
+      "properties": {
+        "path": { "type": "string", "pattern": "^/(exitCode|stack/(length|[0-9]+)|gasConsumed|committed|c[45]Hash)$" },
+        "expected": { "$ref": "#/$defs/field" },
+        "actual": { "$ref": "#/$defs/field" },
+        "source": { "enum": ["lean", "fift"] }
+      }
+    }
+  },
+  "type": "object", "additionalProperties": false,
+  "required": [
+    "schema", "profile", "profileSha256", "sourceLockSha256", "requestSha256", "buildSha256",
+    "scope", "proof", "coreRecheck", "traceVerification", "proofRoots", "acceptance", "comparison", "status"
+  ],
+  "properties": {
+    "schema": { "const": "tvm.reference-report.v1" },
+    "profile": { "const": "cp0-arith-v1" },
+    "profileSha256": { "$ref": "#/$defs/digest" },
+    "sourceLockSha256": { "$ref": "#/$defs/digest" },
+    "requestSha256": { "$ref": "#/$defs/digest" },
+    "buildSha256": { "$ref": "#/$defs/digest" },
+    "scope": { "const": "reference comparison only" },
+    "proof": { "const": "not-run" },
+    "coreRecheck": { "const": "not-run" },
+    "traceVerification": { "const": "not-run" },
+    "proofRoots": { "const": [] },
+    "acceptance": { "const": "pending" },
+    "comparison": { "enum": ["matched", "mismatch", "incomplete"] },
+    "status": { "enum": [0, 4, 5] },
+    "reason": { "type": "string", "minLength": 1 },
+    "firstDifference": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/difference" }] },
+    "lean": {
+      "type": "object", "additionalProperties": false, "required": ["steps", "observation"],
+      "properties": {
+        "steps": { "type": "integer", "minimum": 1, "maximum": 1000000 },
+        "observation": { "$ref": "observation.schema.json" }
+      }
+    },
+    "fift": {
+      "type": "object", "additionalProperties": false,
+      "required": ["exitCode", "stack", "gasConsumed", "c4Hash", "c5Hash", "committed", "liveC4", "liveC5", "committedState"],
+      "properties": {
+        "exitCode": { "type": "integer" },
+        "stack": { "$ref": "observation.schema.json#/properties/stack" },
+        "gasConsumed": { "$ref": "observation.schema.json#/properties/gasConsumed" },
+        "c4Hash": { "$ref": "#/$defs/digest" },
+        "c5Hash": { "$ref": "#/$defs/digest" },
+        "committed": { "const": "unobserved" },
+        "liveC4": { "const": "unobserved" },
+        "liveC5": { "const": "unobserved" },
+        "committedState": { "const": "unobserved" }
+      }
+    }
+  },
+  "if": { "properties": { "status": { "const": 5 } } },
+  "then": {
+    "required": ["reason"],
+    "properties": { "comparison": { "const": "incomplete" }, "lean": false, "fift": false, "firstDifference": false }
+  },
+  "else": {
+    "required": ["lean", "fift", "firstDifference"],
+    "properties": { "reason": false },
+    "if": { "properties": { "status": { "const": 0 } } },
+    "then": { "properties": { "comparison": { "const": "matched" }, "firstDifference": { "const": null } } },
+    "else": { "properties": { "comparison": { "const": "mismatch" }, "firstDifference": { "$ref": "#/$defs/difference" } } }
+  }
+}

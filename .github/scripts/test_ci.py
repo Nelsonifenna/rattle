@@ -33,17 +33,30 @@ class SelectionTest(unittest.TestCase):
     def test_compiler_and_workspace_inputs(self):
         for path in ["antt/tools/agda2antt/build.py", "antt/Cargo.lock", "antt/crates/new/src/lib.rs"]:
             with self.subTest(path=path):
-                self.assertEqual(self.checks(path), {"antt", "bootstrap", "acceptance", "accounting", "wasm"})
+                self.assertEqual(self.checks(path), {"antt", "bootstrap", "acceptance", "accounting", "wasm", "tvm"})
         self.assertEqual(self.checks("x86-model/src/lib.rs", wasm=False),
                          {"bootstrap", "acceptance", "accounting"})
         self.assertIn("installer", self.checks("rattle/tests/first_programs/hello/src/main.rt"))
+
+    def test_tvm_inputs(self):
+        for path in ["tools/tvm/cli.ts", "tools/tvm/lib/data.ts", "tvm-model/sources.lock.json",
+                     "tvm-model/consumer/src/Lib.antt", "tvm-model/profiles/cp0-arith-v1.json",
+                     "spec/tvm.spec.md", "spec/k.spec.md"]:
+            with self.subTest(path=path):
+                self.assertEqual(self.checks(path), {"tvm"})
+        for path in ["tools/tolk/src/json.ts", "tools/tolk/src/acton.ts", "tools/tolk/src/trace.ts",
+                     "tools/tolk/package.json", "tools/tolk/examples/single/contracts/Counter.tolk"]:
+            with self.subTest(path=path):
+                self.assertEqual(self.checks(path), ci.TOLK | {"tvm"})
+        self.assertIn("tvm", self.checks("antt/lib/native/src/Int.antt"))
 
     def test_tolk_dependencies(self):
         self.assertEqual(self.checks("tools/tolk/tests/driver.test.ts"), {"unit"})
         self.assertEqual(self.checks("tools/tolk/tests/acceptance.ts"), {"unit", "acceptance"})
         self.assertEqual(self.checks("tools/tolk/research/accounting/model.rt"), {"unit", "accounting"})
         self.assertEqual(self.checks("tools/tolk/examples/pair/Acton.toml"), ci.TOLK)
-        self.assertEqual(self.checks("tools/tolk/package-lock.json", "docs/install"), ci.TOLK | {"installer"})
+        self.assertEqual(self.checks("tools/tolk/package-lock.json", "docs/install"),
+                         ci.TOLK | {"installer", "tvm"})
 
     def test_wasm_installer_fixture(self):
         self.assertEqual(self.checks("tools/wasm/proofs/check.mjs"), {"wasm"})
@@ -67,7 +80,7 @@ class SelectionTest(unittest.TestCase):
 
     def test_push_respects_existing_event_policy(self):
         self.assertEqual(self.checks("tools/tolk/src/cli.ts", event="push"), {"unit"})
-        self.assertEqual(self.checks("antt/Cargo.lock", event="push"), {"antt", "bootstrap"})
+        self.assertEqual(self.checks("antt/Cargo.lock", event="push"), {"antt", "bootstrap", "tvm"})
 
     def test_summary_has_one_decision_per_check_and_no_untrusted_paths(self):
         outputs, summary = StringIO(), StringIO()
@@ -106,4 +119,4 @@ class SelectionTest(unittest.TestCase):
             snapshot()
             self.assertTrue(ci.compiler_changed(base))
             self.assertEqual(selected(ci.plan("pull_request", base, False)),
-                             {"helpers", "antt", "bootstrap", "acceptance", "accounting", "installer"})
+                             {"helpers", "antt", "bootstrap", "acceptance", "accounting", "installer", "tvm"})

@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "case", "profile", "globalVersion", "codeBocHex", "stack", "gasLimit", "fuel", "environment"],
+  "properties": {
+    "schema": { "const": "tvm.request.v1" },
+    "case": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,63}$" },
+    "profile": { "const": "cp0-arith-v1" },
+    "globalVersion": { "const": 19 },
+    "codeBocHex": { "type": "string", "pattern": "^(?:[0-9a-f]{2})+$" },
+    "stack": {
+      "type": "array", "maxItems": 32,
+      "items": { "oneOf": [
+        {
+          "type": "object", "additionalProperties": false, "required": ["int"],
+          "properties": { "int": { "type": "string", "pattern": "^(0|-?[1-9][0-9]{0,77})$" } }
+        },
+        {
+          "type": "object", "additionalProperties": false, "required": ["null"],
+          "properties": { "null": { "const": true } }
+        }
+      ] }
+    },
+    "gasLimit": { "type": "string", "pattern": "^(0|[1-9][0-9]{0,18})$" },
+    "fuel": { "type": "integer", "minimum": 1, "maximum": 1000000 },
+    "environment": { "const": "oracle60-v1" }
+  }
+}

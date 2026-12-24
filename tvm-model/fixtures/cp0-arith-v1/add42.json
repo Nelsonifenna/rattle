@@ -1,0 +1,11 @@
+{
+  "schema": "tvm.request.v1",
+  "case": "add42",
+  "profile": "cp0-arith-v1",
+  "globalVersion": 19,
+  "codeBocHex": "b5ee9c7201010101000700000a80148016a0",
+  "stack": [],
+  "gasLimit": "1000000",
+  "fuel": 512,
+  "environment": "oracle60-v1"
+}

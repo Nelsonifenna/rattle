@@ -1,0 +1,95 @@
+#!/usr/bin/env node
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { parseArgs } from 'node:util'
+import { build, replay, saveBundle } from './lib/bundle.ts'
+import { counterProbe } from './lib/counter.ts'
+import { Failure } from './lib/data.ts'
+import { checkInventory } from './lib/inventory.ts'
+import { request } from './lib/profile.ts'
+import { referenceTools, runReferences } from './lib/sources.ts'
+
+const operations = {
+    inventory: ['check', 'sources', 'counter'],
+    compare: ['request', 'references', 'sources', 'fift-sha256'],
+    replay: ['bundle', 'index-sha256', 'fift-sha256']
+}
+function usage(): never {
+    throw new Failure(
+        2,
+        'USAGE',
+        'Expected inventory --check, compare --request FILE --references lean,fift or replay --bundle DIR --index-sha256 HEX'
+    )
+}
+function argumentsForCommand() {
+    try {
+        return parseArgs({
+            allowPositionals: true,
+            tokens: true,
+            options: {
+                json: { type: 'boolean' },
+                check: { type: 'boolean' },
+                counter: { type: 'boolean' },
+                sources: { type: 'string' },
+                request: { type: 'string' },
+                references: { type: 'string' },
+                bundle: { type: 'string' },
+                'index-sha256': { type: 'string' },
+                'fift-sha256': { type: 'string' }
+            }
+        })
+    } catch {
+        return usage()
+    }
+}
+
+async function main() {
+    if (process.versions.node.split('.')[0] !== '24')
+        throw new Failure(5, 'NODE_VERSION', 'Expected Node.js 24')
+    const { positionals, values, tokens } = argumentsForCommand()
+    if (positionals.length !== 1 || !Object.hasOwn(operations, positionals[0])) return usage()
+    const command = positionals[0] as keyof typeof operations
+    const names = tokens.filter((t) => t.kind === 'option').map((t) => t.name)
+    if (
+        new Set(names).size !== names.length ||
+        !names.every((n) => n === 'json' || operations[command].includes(n))
+    )
+        return usage()
+    const fiftPin = values['fift-sha256']
+    if (fiftPin !== undefined && !/^[0-9a-f]{64}$/.test(fiftPin)) return usage()
+    if (command === 'inventory') {
+        if (!values.check) return usage()
+        const inventory = checkInventory(values.sources ? resolve(values.sources) : undefined)
+        return { ...inventory, ...(values.counter ? { counter: await counterProbe() } : {}), status: 0 }
+    }
+    if (command === 'replay') {
+        const pin = values['index-sha256']
+        if (!values.bundle || !pin || !/^[a-f0-9]{64}$/.test(pin)) return usage()
+        return replay(resolve(values.bundle), pin, fiftPin)
+    }
+    if (!values.request || values.references !== 'lean,fift') return usage()
+    const { input, decoded } = request(readFileSync(values.request))
+    const dir = values.sources ?? process.env.TVM_SOURCES
+    if (!dir) throw new Failure(5, 'MISSING_SOURCES', 'Set TVM_SOURCES or use --sources DIR')
+    checkInventory()
+    const tools = referenceTools(resolve(dir), fiftPin)
+    const capture = runReferences(tools, input)
+    return { ...saveBundle(resolve('.rattle-tvm/runs'), input, capture, build(tools)), decoded }
+}
+try {
+    const result = await main()
+    process.exitCode = result.status
+    console.log(JSON.stringify(result))
+} catch (e) {
+    const error = e instanceof Failure ? e : new Failure(5, 'INCOMPLETE_EVIDENCE', String(e))
+    process.exitCode = error.status
+    console.log(
+        JSON.stringify({
+            status: error.status,
+            code: error.code,
+            message: error.message,
+            proof: 'not-run',
+            comparison: 'incomplete'
+        })
+    )
+}

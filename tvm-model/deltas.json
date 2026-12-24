@@ -1,0 +1,35 @@
+{
+  "schema": "tvm.catalogue-deltas.v1",
+  "reviewed": [
+    {
+      "id": "BALANCE",
+      "previous": "Int",
+      "current": "Tuple",
+      "regression": "Check both balance components before admission"
+    },
+    {
+      "id": "STSTDADDR",
+      "previous": "9",
+      "current": "8",
+      "regression": "Check the store error on an exhausted builder"
+    },
+    {
+      "id": "STOPTSTDADDR",
+      "previous": "9",
+      "current": "8",
+      "regression": "Check the optional address store error on an exhausted builder"
+    }
+  ],
+  "unlisted": [],
+  "referenceQuestions": [
+    {
+      "case": "V01",
+      "field": "steps",
+      "lean": 5,
+      "fiftLog": 4,
+      "evidence": "fixtures/cp0-arith-v1/captures.json#/captures/V01",
+      "question": "Can the implicit return and quit transitions be aligned at every halt?",
+      "scope": "Diagnostic only, excluded from comparison"
+    }
+  ]
+}

@@ -1,0 +1,24 @@
+{
+  "id": "cp0-arith-v1",
+  "environment": "oracle60-v1",
+  "codepage": 0,
+  "globalVersion": 19,
+  "maxCodeBytes": 127,
+  "maxInitialStack": 32,
+  "defaultFuel": 512,
+  "instructions": {
+    "PUSHINT_4": "7i",
+    "PUSHINT_8": "80xx",
+    "PUSHNAN": "83ff",
+    "ADD": "a0",
+    "QADD": "b7a0",
+    "SUB": "a1",
+    "NEGATE": "a3",
+    "MUL": "a8",
+    "MULDIV": "a984",
+    "MULDIVC": "a986",
+    "DUP": "20",
+    "SWAP": "01"
+  },
+  "acceptance": "pending"
+}

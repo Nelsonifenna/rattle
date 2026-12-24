@@ -1,0 +1,299 @@
+import { createHash } from 'node:crypto'
+import { readFileSync, readdirSync } from 'node:fs'
+import { join } from 'node:path'
+import { canonical, digest, hash, model, read, requireEvidence } from './data.ts'
+import { sites } from './counter.ts'
+import { profile } from './profile.ts'
+import { checkEvidence, checkSources, lock } from './sources.ts'
+import { checkVectors, captureFile, type Corpus } from './vectors.ts'
+
+type Layout = { prefix: number; checkLen: number; skipLen: number; args: unknown[]; version?: number }
+type Instruction = {
+    name: string
+    category: string
+    layout: Layout
+    signature?: { stack_string: string }
+    description: { gas?: { value: number }[]; exit_codes?: { errno: string }[] }
+    effects?: unknown
+    control_flow?: unknown
+    implementation?: { file_path: string; function_name: string; commit_hash: string }
+}
+type Catalogue = { version: string; instructions: Instruction[] }
+type Origin = {
+    file: string
+    sha256: string
+    symbol: string
+    variant: string
+    target: string | null
+    proofRoots: string[]
+    ton: { path: string; symbol: string }
+}
+type Coverage = {
+    id: string
+    family: string
+    cp: 0
+    prefix: number
+    checkLen: number
+    skipLen: number
+    since: number | null
+    operands: unknown[]
+    stack: string | null
+    effects: unknown
+    flow: unknown
+    gas: unknown
+    index: number
+    suite: string
+    handler: string | null
+    variant: string | null
+    catalogueHandler: { path: string; symbol: string } | null
+    antt: string | null
+    positive: string[]
+    controls: string[]
+    references: string[]
+    proofRoots: string[]
+    assumptions: string[]
+    limitation: string
+}
+export const coverageFile = join(model, 'coverage.json')
+export const origins = read<Record<string, Origin>>(join(model, 'origins.json'))
+
+function catalogue(path: string) {
+    const data: Catalogue = JSON.parse(readFileSync(path, 'utf8'))
+    requireEvidence(
+        data.version === lock.catalogueVersion && data.instructions.length === 919,
+        'Catalogue version or row count'
+    )
+    requireEvidence(new Set(data.instructions.map((i) => i.name)).size === 919, 'Duplicate instruction ID')
+    return data.instructions
+}
+function testPaths(dir: string) {
+    const suites = new Map<string, string>()
+    for (const rel of readdirSync(join(dir, 'Tests/Instr'), { recursive: true, encoding: 'utf8' })) {
+        if (!rel.endsWith('.lean')) continue
+        const path = 'Tests/Instr/' + rel
+        const text = readFileSync(join(dir, path), 'utf8')
+        // Some suites bind a named InstrId, others give the ID directly in the suite
+        const ids = new Set(
+            Array.from(
+                text.matchAll(/(?:\:\s*InstrId|\bid)\s*:=\s*\{\s*name\s*:=\s*"([^"]+)"\s*\}/g),
+                (m) => m[1]
+            )
+        )
+        const id = [...ids][0]
+        requireEvidence(ids.size === 1 && !suites.has(id), 'Ambiguous test ID in ' + path)
+        suites.set(id, path)
+    }
+    requireEvidence(suites.size === 919, 'Test suite count')
+    return suites
+}
+export function leanRows(text: string) {
+    const rows = new Map<
+        string,
+        { line: number; family: string; prefix: number; checkLen: number; skipLen: number }
+    >()
+    for (const [i, line] of text.split('\n').entries()) {
+        const match = line.match(
+            /^  \{ id := \{ name := "([^"]+)" \}, family := "([^"]+)", prefixBits := (\d+), checkLenBits := (\d+), skipLenBits := (\d+) \},$/
+        )
+        if (!match) continue
+        const [, name, family, prefix, checkLen, skipLen] = match
+        requireEvidence(!rows.has(name), 'Duplicate Lean ID ' + name)
+        rows.set(name, {
+            line: i + 1,
+            family,
+            prefix: Number(prefix),
+            checkLen: Number(checkLen),
+            skipLen: Number(skipLen)
+        })
+    }
+    requireEvidence(rows.size === 919, 'Lean index count')
+    return rows
+}
+
+export function buildCoverage(dir: string): Coverage[] {
+    checkSources(dir)
+    const lean = join(dir, 'tvm-lean')
+    const index = leanRows(readFileSync(join(lean, 'TvmLean/Spec/Index.lean'), 'utf8'))
+    const tests = testPaths(lean)
+    const path = join(lean, 'third_party/tvm-specification/tvm-specification.json')
+    const bytes = readFileSync(path)
+    const blob = createHash('sha1')
+        .update('blob ' + bytes.length + '\0')
+        .update(bytes)
+        .digest('hex')
+    const upstream = read<{ commit: string }>(join(lean, 'third_party/tvm-specification/UPSTREAM.json'))
+    requireEvidence(
+        blob === lock.vendored.gitBlob && upstream.commit === lock.vendored.revision,
+        'Donor snapshot identity'
+    )
+    const original = catalogue(path)
+    const reviewed = new Map(
+        catalogue(join(dir, 'catalogue/gen/tvm-specification.json')).map((row) => [row.name, row])
+    )
+    const changes: string[] = []
+    const evidence = checkVectors(read<Corpus>(captureFile))
+    const result = original.map((base): Coverage => {
+        const id = base.name
+        const row = reviewed.get(id),
+            source = index.get(id),
+            suite = tests.get(id)
+        requireEvidence(row && source && suite, 'Unmatched source ' + id)
+        const { prefix, checkLen, skipLen, args, version } = row.layout
+        requireEvidence(
+            row.category === base.category &&
+                base.category === source.family &&
+                canonical(row.layout) === canonical(base.layout) &&
+                prefix === source.prefix &&
+                checkLen === source.checkLen &&
+                skipLen === source.skipLen,
+            'Layout disagreement for ' + id
+        )
+        if (canonical(row) !== canonical(base)) changes.push(id)
+        if (id === 'BALANCE')
+            requireEvidence(
+                base.signature?.stack_string === '∅ -> balance:Int' &&
+                    row.signature?.stack_string === '∅ -> balance:Tuple',
+                id
+            )
+        if (id === 'STSTDADDR' || id === 'STOPTSTDADDR')
+            requireEvidence(
+                base.description.exit_codes?.[0].errno === '9' &&
+                    row.description.exit_codes?.[0].errno === '8',
+                id
+            )
+        const origin = origins[id]
+        const cpp = row.implementation
+        if (cpp)
+            requireEvidence(
+                cpp.commit_hash === lock.catalogueImplementationRevision,
+                'Catalogue implementation revision'
+            )
+        const catalogueHandler = cpp ? { path: cpp.file_path, symbol: cpp.function_name } : null
+        if (origin) {
+            const file = join(lean, origin.file)
+            requireEvidence(
+                digest(file) === origin.sha256 &&
+                    readFileSync(file, 'utf8').includes('def ' + origin.symbol + ' '),
+                'Lean handler ' + id
+            )
+            requireEvidence(
+                cpp &&
+                    canonical(catalogueHandler) === canonical(origin.ton) &&
+                    readFileSync(join(dir, 'ton', cpp.file_path), 'utf8').includes(cpp.function_name + '('),
+                'TON handler ' + id
+            )
+        }
+        const vectors = evidence.get(id)
+        return {
+            id,
+            family: row.category,
+            cp: 0,
+            prefix,
+            checkLen,
+            skipLen,
+            since: version ?? null,
+            operands: args,
+            stack: row.signature?.stack_string ?? null,
+            effects: row.effects ?? null,
+            flow: row.control_flow ?? null,
+            gas: row.description.gas?.map((g) => g.value) ?? null,
+            index: source.line,
+            suite,
+            catalogueHandler,
+            handler: origin?.symbol ?? null,
+            variant: origin?.variant ?? null,
+            antt: origin?.target ?? null,
+            positive: vectors?.positive ?? [],
+            controls: vectors?.controls ?? [],
+            references: vectors ? ['lean', 'fift'] : [],
+            proofRoots: origin?.proofRoots ?? [],
+            assumptions: [],
+            limitation: vectors
+                ? 'reference-only'
+                : sites.some((s) => s.id === id)
+                  ? 'disassembly-only'
+                  : 'outside-profile'
+        }
+    })
+    requireEvidence(
+        changes.sort().join(',') === 'BALANCE,STOPTSTDADDR,STSTDADDR',
+        'Unreviewed catalogue differences'
+    )
+    return result
+}
+
+export function fingerprint(rows: Coverage[]) {
+    return hash(rows.map((r) => [r.id, r.family, r.prefix, r.checkLen, r.skipLen].join('\t') + '\n').join(''))
+}
+
+export function summary(rows: Coverage[]) {
+    const members = rows.filter((row) => Object.hasOwn(profile.instructions, row.id))
+    const counts = (set: Coverage[]) => ({
+        ids: set.length,
+        decoded: set.filter((row) => row.limitation === 'reference-only').length,
+        modelled: set.filter((row) => row.antt !== null).length,
+        compared: set.filter((row) => row.references.includes('lean') && row.references.includes('fift'))
+            .length,
+        checked: set.filter((row) => row.proofRoots.length > 0).length,
+        positive: set.filter((row) => row.positive.length > 0).length,
+        controls: set.filter((row) => row.controls.length > 0).length,
+        untested: set.filter((row) => row.positive.length + row.controls.length === 0).length
+    })
+    return {
+        all: counts(rows),
+        profile: counts(members),
+        withoutPositive: members.filter((r) => !r.positive.length).map((r) => r.id)
+    }
+}
+export function checkInventory(sources?: string) {
+    checkEvidence()
+    const rows = read<Coverage[]>(coverageFile)
+    const counts: Record<string, number> = {}
+    requireEvidence(
+        rows.length === 919 && new Set(rows.map((r) => r.id)).size === 919,
+        'CP0 instruction count'
+    )
+    requireEvidence(fingerprint(rows) === lock.inventorySha256, 'CP0 fingerprint')
+    const covered = checkVectors(read<Corpus>(captureFile))
+    requireEvidence(
+        canonical(Object.keys(origins).sort()) ===
+            canonical([...Object.keys(profile.instructions), ...sites.map((s) => s.id)].sort()),
+        'Origin IDs'
+    )
+    for (const r of rows) {
+        counts[r.family] = (counts[r.family] ?? 0) + 1
+        const evidence = covered.get(r.id)
+        const variant = profile.instructions[r.id]
+        requireEvidence(
+            r.cp === 0 &&
+                Boolean(evidence) === Boolean(variant) &&
+                (!variant || variant === origins[r.id]?.variant) &&
+                r.handler === (origins[r.id]?.symbol ?? null) &&
+                r.variant === (origins[r.id]?.variant ?? null) &&
+                r.limitation ===
+                    (evidence
+                        ? 'reference-only'
+                        : sites.some((s) => s.id === r.id)
+                          ? 'disassembly-only'
+                          : 'outside-profile') &&
+                canonical(r.positive) === canonical(evidence?.positive ?? []) &&
+                canonical(r.controls) === canonical(evidence?.controls ?? []) &&
+                canonical(r.references) === canonical(evidence ? ['lean', 'fift'] : []) &&
+                r.antt === null &&
+                r.proofRoots.length === 0,
+            'Unsupported evidence for ' + r.id
+        )
+    }
+    requireEvidence(canonical(counts) === canonical(lock.families), 'CP0 family counts')
+    if (sources)
+        requireEvidence(canonical(buildCoverage(sources)) === canonical(rows), 'Regenerated ledger differs')
+    return {
+        schema: 'tvm.inventory.v1',
+        fingerprint: lock.inventorySha256,
+        families: counts,
+        ...summary(rows),
+        sources: sources ? 'rebuilt' : 'offline',
+        proof: 'not-run',
+        acceptance: 'pending'
+    }
+}

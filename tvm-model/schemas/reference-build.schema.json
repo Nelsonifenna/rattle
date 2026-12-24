@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "digest": { "type": "string", "pattern": "^[a-f0-9]{64}$" }
+  },
+  "type": "object", "additionalProperties": false,
+  "required": ["revision", "node", "platform", "lean", "lake", "fift", "adapter", "driver"],
+  "properties": {
+    "revision": { "type": "string", "pattern": "^[a-f0-9]{40}$" },
+    "node": { "type": "string", "pattern": "^v24[.][0-9]+[.][0-9]+$" },
+    "platform": { "const": "linux-x64" },
+    "lean": { "$ref": "#/$defs/digest" },
+    "lake": { "$ref": "#/$defs/digest" },
+    "fift": { "$ref": "#/$defs/digest" },
+    "adapter": { "$ref": "#/$defs/digest" },
+    "driver": { "$ref": "#/$defs/digest" }
+  }
+}

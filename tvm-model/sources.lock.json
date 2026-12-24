@@ -1,0 +1,127 @@
+{
+  "schema": "tvm.sources.v1",
+  "baseline": "e52c48c0110de3ad80f8c31c007236b722026b1d",
+  "repositories": {
+    "tvm-lean": {
+      "repository": "Gusarich/tvm-lean",
+      "revision": "e1f334f71a06eb507a5459f1376c5f35826ffc77",
+      "files": {
+        "lean-toolchain": "b95237892fa7ebd207117de3e47fed3fea518f5c52a5bd9c0534d853052ab128",
+        "lakefile.lean": "00fa6b5d45360ba019a0d548ac1457af1bcdb755dda8bc20fbd2df076fe34990",
+        "lake-manifest.json": "d7be42ed05ad6bfeb6d4bf522aad2a8ee9ead9a6de5c5589628a5e0a72999859",
+        "LICENSE": "126e9ede06033e83dbacfd623dca69a76d0b5b1a4e5fd4975a12090504999f55",
+        "TvmLean/Spec/Index.lean": "00dd5e399aa0cd0aaa198057148cca44c04d91e790ef98c54d32e7c5593550e1",
+        "TvmLean/Model/Value/IntVal.lean": "3022cb8024d8deec0e7b1ec472937f604d30053d414e272c028d95da0c2ca73d",
+        "TvmLean/Model/Instr/Codepage/Cp0.lean": "7c3a7beae8926fb3001637d53ded9d0a926453ca6275b5634cc82b6c02966964",
+        "TvmLean/Semantics/Step/Run.lean": "52835e739503b5103c94c0637b90b252dd9d86513f3af190a90358223c919169",
+        "TvmLean/Validation/Oracle/Runner.lean": "4cd544643564f3468b010eb55baeb6af7caef87a2daa405793a07e32c2790bc3",
+        "oracle/fif/ton_oracle_runvm.fif": "c2725cae5154851246d0aaacfbe3789141646ca7984f5386feae987465a58477",
+        "oracle/fif/ton_oracle_runvm_lib.fif": "87842b4fb53b2ac88afdc6d997ffdef86f93e34cf820d8bbd9d688b4da75c639",
+        "third_party/tvm-specification/LICENSE": "f600c131414b70552efca80f8da027ad8d4a5e0cc76e6140e45181729820fbec",
+        "third_party/tvm-specification/UPSTREAM.json": "a8826fb0a3d93d743ec1cd3586a8638161885d7176312675d533f0000288abfa",
+        "third_party/tvm-specification/tvm-specification.json": "d7febdb205ca692645d8e7af21bf227f273d218787209e2b308a6f29670bf98d"
+      }
+    },
+    "catalogue": {
+      "repository": "ton-blockchain/tvm-specification",
+      "revision": "4c5d6da724a84b2609b30f634d8baa4c1161711d",
+      "files": {
+        "gen/tvm-specification.json": "497bb6d8e260156f274ab4aacccefb1e14f2e2fcaca60a35b5126777a335cdd6",
+        "LICENSE": "f600c131414b70552efca80f8da027ad8d4a5e0cc76e6140e45181729820fbec"
+      }
+    },
+    "ton": {
+      "repository": "ton-blockchain/ton",
+      "revision": "0488cdb7cd63d23a7b06df1d0ff009195c5f335d",
+      "files": {
+        "common/global-version.h": "5a5c85535179ea7c2bac8ae7fb1a4da48004b49a14d2c9a3a11ebfa2cbe00448",
+        "crypto/vm/arithops.cpp": "d22e809e22e25bce055998a60557908f2780065a6f9c9969c6053d99c600c39c",
+        "crypto/vm/stackops.cpp": "de0d5eb669f49a7f137bc4e83fbb42783c1aee00037e267206c2df1083a8a575",
+        "crypto/vm/cellops.cpp": "f5f72422c9e67f28e94faf82adaa293e99e2f207b27d8c14b9a1188284f3382c",
+        "crypto/vm/contops.cpp": "9923244842f34e7747d30846ffe8efc8b456de3f6deae8e95535506bc2f1b31e",
+        "crypto/vm/vm.cpp": "1e582d881e2d1be3755c4668ce34c20df1b9a7fe29b3b1529615b4e5b03f704e",
+        "crypto/fift/lib/Asm.fif": "15f42164a64b879c74729bc02b40e06e871ba18381f40ffffdcc50759b59dfba",
+        "crypto/fift/lib/Color.fif": "86e097b821f3ebb07e0b996dc2a2618b23fd373f8fcf985d087413b26555aade",
+        "crypto/fift/lib/Disasm.fif": "f61ff96c974e50bbe3475f819f598b44817b94abe927027bf35258b3d40ab9f6",
+        "crypto/fift/lib/Fift.fif": "bad419afb217f533cfba08eaec1ba33dbbd8b061bf5299447ea672e2561ed7a4",
+        "crypto/fift/lib/FiftExt.fif": "6b51760724219c823f6e888be366c8be6c85121a4e9742b89a08e6becb40d016",
+        "crypto/fift/lib/GetOpt.fif": "68fe293bafa2a19ac339530d293c9975e381975a012e1460b02834c85190acb6",
+        "crypto/fift/lib/Lisp.fif": "d372c3557f4b79ecb587a21d203cd1a49ec2342088166f0b9b1c063d9ae4541e",
+        "crypto/fift/lib/Lists.fif": "ba83bed37731fc228c81632ae872be53f416176d2ca9de5a9b3373176b928f62",
+        "crypto/fift/lib/Stack.fif": "02b958d2ecf41623f903036d34f8d844a0ce4d5a22b0559a838434316ed19664",
+        "crypto/fift/lib/TonUtil.fif": "c0bf66261286bba9b392610b2dd7b003d276959835827eb3d51187b84ae4087a"
+      }
+    }
+  },
+  "vendored": {
+    "repository": "ton-blockchain/tvm-specification",
+    "revision": "522a6893d7445f09339724cb4a9d96823c756ad9",
+    "gitBlob": "b726f7b1acc250cd58fb5b9ad5057ed0124ed525"
+  },
+  "previousCatalogue": {
+    "repository": "ton-org/tvm-spec",
+    "revision": "a9d4fb91bca3a9e53a572912c5d6648ad756f28a",
+    "role": "historical reference only"
+  },
+  "catalogueVersion": "0.0.5",
+  "catalogueImplementationRevision": "f58297f1b668c7b49e8b30b65062951ca7c18acc",
+  "inventorySha256": "e7d96efc8276c0dc5393ccdc40cfdad3bf53078a0874ad36a0ff018a1b83bb0c",
+  "families": {
+    "arithmetic": 246,
+    "cell": 199,
+    "dictionary": 143,
+    "continuation": 98,
+    "stack": 50,
+    "crypto": 50,
+    "config": 42,
+    "tuple": 34,
+    "exception": 17,
+    "debug": 8,
+    "message": 7,
+    "address": 6,
+    "basic_gas": 4,
+    "globals": 4,
+    "prng": 4,
+    "misc": 4,
+    "codepage": 3
+  },
+  "platform": "linux-x64",
+  "lean": {
+    "version": "4.24.0",
+    "archiveSha256": "b14f5e5159219dd1a1956c3b806813319f5e94ccd5bdfd56f54520609a5bb5ec",
+    "leanSha256": "8fadc3ed92cc9decb94c96ee9c0876e91e03a3a5e69138f32114f02789e2766c",
+    "lakeSha256": "5f3828d1d1977654cf5602c40ac4ee52b64f7dcf34d64c5877d7b7d2d3616344",
+    "host": "Linux native extension stub, no host operations in this profile"
+  },
+  "fift": {
+    "globalVersion": 19,
+    "mode": 60,
+    "referenceBuildSha256": "ca68f953713754b23374a1282e25342e009b51c6590ee82db1a623262f6cb6d5"
+  },
+  "counter": {
+    "acton": "1.2.1",
+    "testSha256": "e2a7edec82803952ff3d5034e011d929a722d70a422187901ce2a921d0c384d9",
+    "actonSha256": "9db28437c4228aafdac4238f1b4194fc4ea3c6369124c82bb682adade7c9876b",
+    "codeBocSha256": "f2460a4efeea5be18533cd663702fcddd99c95e65649e38e34e6101a3a3221f9",
+    "disassemblySha256": "c2a5e38cd1121dd409b54810f09406efb0ae8c67d9367d58324c020ba82803ec"
+  },
+  "evidence": {
+    "coverage.json": "7b5e1abacd3f84d7c51b3ed26a9b7685c0568ca35e31d8d6d612c17edba530da",
+    "deltas.json": "32809aec05b7979ee3ebbfad3c235b482679f595ef2331550f609365c1eca11b",
+    "fixtures/cp0-arith-v1/add42.json": "63e2e7ae150dec09f7e443f215f6b184f262ae57948cc7a2983b44e934daa672",
+    "fixtures/cp0-arith-v1/captures.json": "f8425297f9affd9ae61a857d6a5518486928a176fae04b0b099043717f235c21",
+    "fixtures/cp0-arith-v1/vectors.json": "72c27fb53859fbd7eb5607c5dca4117698f0dc801f4549e4b51e21f1e52fa621",
+    "licenses/tvm-lean.txt": "126e9ede06033e83dbacfd623dca69a76d0b5b1a4e5fd4975a12090504999f55",
+    "licenses/tvm-specification.txt": "f600c131414b70552efca80f8da027ad8d4a5e0cc76e6140e45181729820fbec",
+    "origins.json": "f4f7e4785226b8c85bbd7bb294910d5bb7934331ab26a007c71c419abd0cba5e",
+    "profiles/cp0-arith-v1.json": "8c3ade5153a78f60403487b5a94c41c70656254989ad588297bddd8465a649bb",
+    "reference/fift/read.ts": "9758e3b62afcc692e30cf136e865b78f23e4fc47154460000a88b4dd4485fb9f",
+    "reference/lean/Runner.lean": "74b6f1955238c01ba204b0016126fe8097f655d6fcf849cf41afddb09ce0044a",
+    "schemas/capture.schema.json": "81eb262068b60a2fb4e9521e5d0ecb177f77d0c325612e3bce0814c184b45212",
+    "schemas/observation.schema.json": "d1a8c2d1804390db9347004c347c3608f5da47b3f98b9c7e24e026a01036c796",
+    "schemas/reference-build.schema.json": "27a539f2ea9f20068ba8748ffa0022716070ae80787634d0516510f93f0acfe9",
+    "schemas/reference-index.schema.json": "9d4ecd55d11c71dda56e6a45ab3452645d8d8708647d33f651417b00212fb837",
+    "schemas/reference-report.schema.json": "45e20eb9fd5672ebb9dbe130283c22bac7b7d6116bca0cfc83f80044eff00c6d",
+    "schemas/request.schema.json": "6ff3b25ffab5e244bb6862d673d87c09655239b2ef4afee3ba7e974b8b96f305"
+  }
+}

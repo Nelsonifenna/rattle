@@ -1,0 +1,146 @@
+# Compare TVM arithmetic programs
+
+This is [T0 of the TVM plan](../spec/tvm.spec.md#9-delivery-and-tests)
+
+Use Node.js 24 and run the commands below from the repository root
+
+## Check the saved results
+
+```bash
+npm ci --prefix tools/tolk --ignore-scripts --no-audit --no-fund
+npm ci --prefix tools/tvm --ignore-scripts --no-audit --no-fund
+npm run typecheck --prefix tools/tvm
+npm test --prefix tools/tvm
+node tools/tvm/cli.ts inventory --check --json
+```
+
+The last command checks the [source lock](sources.lock.json), the CP0 fingerprint and the saved results of [24 programs](fixtures/cp0-arith-v1/vectors.json)
+
+It works offline with the TVM dependencies installed, without Lean, Fift or Acton
+
+The [coverage table](COVERAGE.md) explains why 12 comparisons by instruction ID give 11 IDs in successful programs and zero checked theorems
+
+## Follow a request
+
+```mermaid
+flowchart TD
+    catalogue[Two TVM catalogues] --> inventory
+    leanIndex[Lean index and test IDs] --> inventory
+    inventory --> table[CP0 inventory]
+    counter[Counter in Tolk] --> acton[Acton build, disassembly and test]
+    acton --> sites[Three sites in Counter]
+    sites --> table
+    request[Request with exact BoC bytes] --> profile[Check profile and decode the whole program]
+    profile --> lean[Lean adapter]
+    profile --> fift[Fift mode 60]
+    lean --> compare
+    fift --> compare
+    compare --> bundle[Request, build, lock, profile, captures and report]
+    bundle --> replay[Offline comparison with a pinned index]
+    replay --> table
+```
+
+[Counter](COVERAGE.md#follow-counter) uses the [Tolk driver](../tools/tolk/src/acton.ts) separately from the two arithmetic runners
+
+With the pinned Linux build of Acton 1.2.1 on `PATH`, run
+
+```bash
+node tools/tvm/cli.ts inventory --check --counter --json
+```
+
+## Rebuild the sources
+
+Use Linux x86-64, Bash, Git, curl, jq, tar, zstd, a C++ toolchain and the [donor build dependencies](https://github.com/Gusarich/tvm-lean/blob/e1f334f71a06eb507a5459f1376c5f35826ffc77/.github/workflows/ci.yml#L15-L18)
+
+Start with an empty directory outside this checkout and keep it for later runs
+
+```bash
+set -euo pipefail
+export TVM_SOURCES="$(mktemp -d)"
+lock=tvm-model/sources.lock.json
+for name in tvm-lean catalogue ton
+do
+    repo=$(jq -r --arg name "$name" '.repositories[$name].repository' "$lock")
+    commit=$(jq -r --arg name "$name" '.repositories[$name].revision' "$lock")
+    dir="$TVM_SOURCES/$name"
+    git init -q "$dir"
+    git -C "$dir" remote add origin "https://github.com/$repo.git"
+    git -C "$dir" fetch --depth 1 origin "$commit"
+    git -C "$dir" checkout --detach FETCH_HEAD
+done
+node tools/tvm/cli.ts inventory --check --sources "$TVM_SOURCES" --json
+node tools/tvm/rebuild.ts "$TVM_SOURCES" "$TVM_SOURCES/coverage.json"
+cmp tvm-model/coverage.json "$TVM_SOURCES/coverage.json"
+```
+
+The donor already carries the first catalogue, including its original blob and license
+
+Use the [notices](NOTICE.md) and [origins](origins.json) when reusing the table or adapters
+
+## Build the runners
+
+```bash
+git -C "$TVM_SOURCES/ton" submodule update --init --recursive --depth 1 --jobs 3
+cmake -S "$TVM_SOURCES/ton" -B "$TVM_SOURCES/build" -G Ninja \
+    -DCMAKE_BUILD_TYPE=Release -DTON_ARCH=x86-64
+cmake --build "$TVM_SOURCES/build" --target fift -j4
+
+archive="$TVM_SOURCES/lean-4.24.0-linux.tar.zst"
+curl -fL https://github.com/leanprover/lean4/releases/download/v4.24.0/lean-4.24.0-linux.tar.zst -o "$archive"
+printf '%s  %s\n' "$(jq -r .lean.archiveSha256 "$lock")" "$archive" | sha256sum --check
+tar --zstd -xf "$archive" -C "$TVM_SOURCES"
+export PATH="$TVM_SOURCES/lean-4.24.0-linux/bin:$PATH"
+export TON_FIFT_BIN="$TVM_SOURCES/build/crypto/fift"
+export TON_FIFT_LIB="$TVM_SOURCES/ton/crypto/fift/lib"
+(
+    cd "$TVM_SOURCES/tvm-lean"
+    lake build TvmLeanModel TvmLeanSemantics TvmLeanValidation
+    lake build tvm-lean-tests
+    lake exe tvm-lean-tests -- --filter ADD --unit-only
+    lake exe tvm-lean-tests -- --filter ADD --oracle-only
+)
+```
+
+By default the next commands require the exact Fift binary recorded for the saved runs
+
+A different local toolchain can produce different bytes from the same TON revision
+
+For a reviewed local build, pass `--fift-sha256 HEX` to `compare`, `replay` and `corpus.ts` using that build's digest from `sha256sum "$TON_FIFT_BIN"`
+
+Keep the digest with the run and leave the checked-in source lock unchanged
+
+## Compare and replay
+
+```bash
+tvm=(node tools/tvm/cli.ts)
+casefile=tvm-model/fixtures/cp0-arith-v1/add42.json
+result=$("${tvm[@]}" compare --request "$casefile" --references lean,fift --json)
+bundle=$(jq -r .bundle <<<"$result")
+pin=$(jq -r .indexSha256 <<<"$result")
+jq '{comparison, proof, lean, fift}' <<<"$result"
+"${tvm[@]}" replay --bundle "$bundle" --index-sha256 "$pin" --json
+node tools/tvm/corpus.ts --sources "$TVM_SOURCES" --output "$TVM_SOURCES/captures.json"
+```
+
+V01 runs `80148016a0` from the same serialized code cell in both runners
+
+Both return 42 on the stack, exit 0 and use 75 gas
+
+The last command writes a new file and checks every program against its expected result
+
+Fift includes timestamps in its raw diagnostic output, so compare the parsed observations across runs
+
+Keep the index digest separately from `.rattle-tvm/runs/`
+
+[Replay](../tools/tvm/lib/bundle.ts) checks the six regular files, their sizes and hashes, the profile, source lock, adapter, driver and tool pins, then computes the report again from the captured outputs
+
+It runs no code from the bundle
+
+| Exit | Meaning |
+|---|---|
+| 0 | All requested comparisons agree, including expected exceptional VM exits |
+| 2 | Invalid input, unsupported profile or command usage |
+| 4 | Comparable observations disagree |
+| 5 | Incomplete evidence, cutoff, tool failure or stale input |
+
+See [what this establishes](CLAIM.md) before relying on a saved result

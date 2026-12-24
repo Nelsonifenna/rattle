@@ -40,6 +40,7 @@ jobs:
       unit: ${{ steps.select.outputs.unit }}
       acceptance: ${{ steps.select.outputs.acceptance }}
       accounting: ${{ steps.select.outputs.accounting }}
+      tvm: ${{ steps.select.outputs.tvm }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -144,6 +145,27 @@ jobs:
       unit: ${{ needs.changes.outputs.unit == 'true' }}
       acceptance: ${{ needs.changes.outputs.acceptance == 'true' }}
       accounting: ${{ needs.changes.outputs.accounting == 'true' }}
+
+  tvm:
+    needs: changes
+    if: needs.changes.outputs.tvm == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24
+      - name: Check TVM tools
+        working-directory: tools/tvm
+        run: |
+          npm ci --prefix ../tolk --ignore-scripts --no-audit --no-fund
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm run typecheck
+          npm test
+      - name: Check TVM inventory
+        run: node tools/tvm/cli.ts inventory --check --json
 
   upload-coverage-python:
     needs: [changes, checks]

@@ -1,0 +1,49 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "decimal": { "type": "string", "pattern": "^(0|-?[1-9][0-9]{0,77})$" },
+    "empty": {
+      "type": "object", "additionalProperties": false, "required": ["bits", "refs"],
+      "properties": { "bits": { "const": "" }, "refs": { "const": [] } }
+    },
+    "commit": {
+      "type": "object", "additionalProperties": false, "required": ["c4", "c5"],
+      "properties": { "c4": { "$ref": "#/$defs/empty" }, "c5": { "$ref": "#/$defs/empty" } }
+    }
+  },
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "kind", "vmRaw", "exitCode", "gasConsumed", "gasRemaining", "stack", "committed", "liveC4", "liveC5", "committedState"],
+  "properties": {
+    "schema": { "const": "tvm.observation.v1" },
+    "kind": { "const": "halt" },
+    "vmRaw": { "type": "integer" },
+    "exitCode": { "type": "integer" },
+    "gasConsumed": { "type": "string", "pattern": "^(0|[1-9][0-9]*)$" },
+    "gasRemaining": { "$ref": "#/$defs/decimal" },
+    "stack": {
+      "type": "array",
+      "items": { "oneOf": [
+        {
+          "type": "object", "additionalProperties": false, "required": ["int"],
+          "properties": { "int": { "$ref": "#/$defs/decimal" } }
+        },
+        {
+          "type": "object", "additionalProperties": false, "required": ["null"],
+          "properties": { "null": { "const": true } }
+        },
+        {
+          "type": "object", "additionalProperties": false, "required": ["nan"],
+          "properties": { "nan": { "const": true } }
+        }
+      ] }
+    },
+    "committed": { "type": "boolean" },
+    "liveC4": { "$ref": "#/$defs/empty" },
+    "liveC5": { "$ref": "#/$defs/empty" },
+    "committedState": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/commit" }] }
+  },
+  "if": { "properties": { "committed": { "const": true } } },
+  "then": { "properties": { "committedState": { "$ref": "#/$defs/commit" } } },
+  "else": { "properties": { "committedState": { "type": "null" } } }
+}

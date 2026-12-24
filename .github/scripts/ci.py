@@ -24,6 +24,7 @@ ALL = {
     "unit": "Tolk unit tests and TypeScript coverage",
     "acceptance": "Tolk acceptance",
     "accounting": "Tolk settlement and replay",
+    "tvm": "TVM instruction inventory and reference captures",
     "wasm": "WASM hosts and browsers",
 }
 
@@ -46,6 +47,14 @@ def compiler_changed(base):
 
 
 def affected(path):
+    if path.startswith(("tools/tvm/", "tvm-model/")) or path in {"spec/tvm.spec.md", "spec/k.spec.md"}:
+        return {"tvm"}
+    if path in {
+        "tools/tolk/src/json.ts", "tools/tolk/src/acton.ts", "tools/tolk/src/trace.ts",
+        "tools/tolk/src/artifact.ts", "tools/tolk/src/types.ts",
+        "tools/tolk/package.json", "tools/tolk/package-lock.json",
+    } or path.startswith("tools/tolk/examples/single/"):
+        return TOLK | {"tvm"}
     if path in {
         "README.md", "CHANGELOG.md", "CONTRIBUTING.md", "SECURITY.md", "docs/.nojekyll",
         "docs/index.html", "docs/index.md", "docs/rattle.svg", "docs/llms.txt",
@@ -57,7 +66,7 @@ def affected(path):
     if path.startswith(COMPILER):
         checks = {"bootstrap", "acceptance", "accounting", "wasm"}
         if path.startswith("antt/"):
-            checks.add("antt")
+            checks.update({"antt", "tvm"})
         if path.startswith("rattle/tests/first_programs/"):
             checks.add("installer")
         return checks
