@@ -1,5 +1,5 @@
--- One step of the validated, single-threaded integer guest. The decision
--- at memory.grow belongs to the engine. A write suspends before its reply.
+-- The engine decides memory.grow. Each import suspends with its index,
+-- the caller continuation and the unchanged store.
 from Prim.Native.Nat use shift_left, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌
 from RattleWasmOutput.CounterCode use
     Code, access, block, branch, branch-if, call, choose, done, get, loop, plain, push, put,
@@ -35,7 +35,8 @@ pub data Step : Type 0 where
   next : State → Step
   grow : ℕ → State → State → Step
   write : ℕ → ℕ → ℕ → Bytes → State → Step
-  returned : ℕ → Step
+  request-host : ℕ → State → Step
+  returned : ℕ → Store → Step
   aborted : ℕ → Step
   trap : Step
   unsupported : Step
@@ -49,10 +50,10 @@ enter (some f) st =
 abbrev pub start : Program → Option State
 start program =
     enter (resolve program program.entry)
-      (record { stack = program.stack; heap = program.heap; ram = program.memory; pages = 131 })
+      (record { stack = program.stack; heap = program.heap; ram = program.memory; pages = program.pages })
 
 abbrev resume : ℕ → Bytes → List Frame → Store → Step
-resume (suc zero) (x ∷ _) [] _ = returned x
+resume (suc zero) (x ∷ _) [] st = returned x st
 resume r stack (frame k saved ls bound results labels ∷ cs) st =
     next (active (frame k (take r stack ++ saved) ls bound results labels) cs st)
 resume _ _ _ _ = unsupported
@@ -78,15 +79,9 @@ mod _ (p : Program) (ls bound results : ℕ) (labels : List Label) (cs : List Fr
       active (frame f.code [] args (f.parameters + f.locals) f.results [])
         (frame k rest ls bound results labels ∷ cs) st)
 
-  abbrev imported : ℕ → Code → Bytes → Step
-  imported zero _ (x ∷ _) = aborted x
-  imported (suc (suc (suc zero))) k (n ∷ ptr ∷ fd ∷ stack) =
-      cond ((eqb fd 1 || eqb fd 2) && fits st.pages ptr n)
-        (write fd ptr n (unpack n (load st.ram ptr n)) (continue k (n ∷ stack))) unsupported
-  imported _ _ _ = unsupported
-
   abbrev dispatch : ℕ → Code → Bytes → Step
-  dispatch i k stack = cond (ltb i 5) (imported i k stack) (defined (resolve p i))
+  dispatch i k stack =
+      cond (ltb i p.imports) (request-host i (continue k stack)) (defined (resolve p i))
     where
       defined : Option Function → Step
       defined none = unsupported
@@ -140,7 +135,7 @@ mod _ (p : Program) (ls bound results : ℕ) (labels : List Label) (cs : List Fr
   memory _ _ _ [] = unsupported
   memory op off k (x ∷ s) =
       let at = x + off in
-      cond (eqb op 40) (read-memory 4 at k s) (
+      cond (eqb op 40 || eqb op 53) (read-memory 4 at k s) (
         cond (eqb op 41) (read-memory 8 at k s) (
           cond (eqb op 45) (read-memory 1 at k s)
             (cond (eqb op 47) (read-memory 2 at k s) (write-memory op off x k s))))
@@ -203,6 +198,20 @@ mod _ (p : Program) (ls bound results : ℕ) (labels : List Label) (cs : List Fr
   execute (plain op k) s = simple op k s
   execute _ _ = unsupported
 
-abbrev pub step : Program → State → Step
-step p (active (frame code stack ls bound results labels) cs st) =
+abbrev pub tick : Program → State → Step
+tick p (active (frame code stack ls bound results labels) cs st) =
     execute p ls bound results labels cs st code stack
+
+-- Counter imports abort at slot zero and sys.write at slot three.
+-- Its host accepts the full payload or stops before returning.
+abbrev counter : Step → Step
+counter (request-host zero (active (frame _ (x ∷ _) _ _ _ _) _ _)) = aborted x
+counter (request-host (suc (suc (suc zero)))
+    (active (frame k (n ∷ ptr ∷ fd ∷ stack) ls bound results labels) cs st)) =
+    cond ((eqb fd 1 || eqb fd 2) && fits st.pages ptr n)
+      (write fd ptr n (unpack n (load st.ram ptr n))
+        (active (frame k (n ∷ stack) ls bound results labels) cs st)) unsupported
+counter other = other
+
+abbrev pub step : Program → State → Step
+step p s = counter (tick p s)

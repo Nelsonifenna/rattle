@@ -1,0 +1,163 @@
+-- Run the decoded guest up to the next choice made by the engine or host.
+-- A depleted budget and an unsupported instruction cannot justify a call.
+from Prim.Native.Nat use suc, zero, ℕ
+from RattleWasm.Numeric use Scalar, f32, f64, i32, i64
+from RattleWasm.Typing use octets
+from RattleWasmOutput.CounterMachine use
+    Frame, State, Step, Store, active, frame, grow, next, request-host, returned, tick, trap
+from RattleWasmOutput.CounterMemory use Bytes, fits, pack, store
+from RattleWasmOutput.FfiSimulation use sig-eq
+from RattleWasmOutput.Host use Import
+from RattleWasmOutput.HostImage use Guest
+from RattleWasmOutput.MirDecoder use bytes-eq
+from RattleWasmOutput.Sections use ◌>>=◌
+from native.Bool use ltb
+from native.List use drop, get_elem?, length, take
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], reverse, ◌++◌, ◌∷◌
+from std.Option use Option, none, none-ne-some, some, some-injective
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+abbrev pub matches : List Import → List Import → Bool
+matches [] [] = true
+matches (a ∷ xs) (b ∷ ys) =
+    bytes-eq a.space b.space && bytes-eq a.name b.name && sig-eq a.sig b.sig && matches xs ys
+matches _ _ = false
+
+pub record Request : Type 0 where
+  pub index : ℕ
+  pub target : Import
+  pub args : Bytes
+  pub caller : Frame
+  pub suspended : List Frame
+  pub memory : Store
+
+pub data Boundary : Type 0 where
+  call : Request → Boundary
+  allocate : ℕ → State → State → Boundary
+  finish : ℕ → Store → Boundary
+  trapped : Store → Boundary
+
+abbrev width : Scalar → ℕ
+width i32 = 4294967296
+width f32 = 4294967296
+width i64 = 18446744073709551616
+width f64 = 18446744073709551616
+
+abbrev pub accepts : List Scalar → Bytes → Bool
+accepts [] [] = true
+accepts (t ∷ ts) (x ∷ xs) = ltb x (width t) && accepts ts xs
+accepts _ _ = false
+
+abbrev request : Guest → ℕ → State → Option Boundary
+request g i (active (frame k stack ls bound results labels) cs st) =
+    get_elem? g.header.imports i >>= λ target.
+    let n = length target.sig.parameters in
+    let args = reverse (take n stack) in
+    cond (accepts target.sig.parameters args)
+      (some (call (record {
+        index = i;
+        target = target;
+        args = args;
+        caller = frame k (drop n stack) ls bound results labels;
+        suspended = cs;
+        memory = st;
+      })))
+      none
+
+abbrev resume : Frame → Bytes → Frame
+resume (frame k stack ls bound results labels) values =
+    frame k (reverse values ++ stack) ls bound results labels
+
+abbrev pub reply : Request → Bytes → Store → Option State
+reply r values st =
+    cond (accepts r.target.sig.results values)
+      (some (active (resume r.caller values) r.suspended st)) none
+
+-- Host writes must fit the current memory. No other byte, global or
+-- suspended frame can be supplied by a reply.
+abbrev pub patch : Store → ℕ → Bytes → Option Store
+patch st ptr bytes =
+    cond (octets bytes && fits st.pages ptr (length bytes))
+      (some (record st { ram = store st.ram ptr (length bytes) (pack bytes) })) none
+
+abbrev pub current : State → Store
+current (active _ _ st) = st
+
+pub data Turn : Type 0 where
+  internal : State → Turn
+  boundary : Option Boundary → Turn
+
+abbrev inspect : Guest → Store → Step → Turn
+inspect _ _ (next s) = internal s
+inspect _ _ (grow n ok no-room) = boundary (some (allocate n ok no-room))
+inspect _ _ (returned code st) = boundary (some (finish code st))
+inspect g _ (request-host i s) = boundary (request g i s)
+inspect _ st trap = boundary (some (trapped st))
+inspect _ _ _ = boundary none
+
+mod _ (g : Guest) where
+  abbrev pub turn : State → Turn
+  turn s = inspect g (current s) (tick g.program s)
+
+  abbrev advance : (State → Option Boundary) → Turn → Option Boundary
+  advance go (internal s) = go s
+  advance go (boundary result) = result
+
+  abbrev pub seek : ℕ → State → Option Boundary
+  seek zero s = none
+  seek (suc n) s = advance (seek n) (turn s)
+
+  pub data Reaches : State → Boundary → Type 0 where
+    stop : {s : State} {b : Boundary} → turn s ≡ boundary (some b) → Reaches s b
+    step : {s t : State} {b : Boundary} → turn s ≡ internal t → Reaches t b → Reaches s b
+
+  progress : (n : ℕ) (s : State) (b : Boundary) → seek n s ≡ some b → Reaches s b
+  progress zero s b h = absurd (none-ne-some _ h)
+  progress (suc n) s b h = pick (λ state. progress n state b) (turn s) refl h
+    where
+      pick :
+          ((state : State) → seek n state ≡ some b → Reaches state b)
+          → (t : Turn) → turn s ≡ t
+          → advance (seek n) t ≡ some b
+          → Reaches s b
+      pick follow (internal t) changed rest = step changed (follow t rest)
+      pick _ (boundary answer) changed found = stop (changed ∙ ap boundary found)
+
+  abbrev inspect-state : Turn → Option State
+  inspect-state (internal s) = some s
+  inspect-state _ = none
+
+  abbrev inspect-result : Turn → Option Boundary
+  inspect-result (boundary b) = b
+  inspect-result _ = none
+
+  distinct : {s : State} {b : Boundary} → boundary (some b) ≡ internal s → ⊥
+  distinct h = none-ne-some _ (ap inspect-state h)
+
+  pub unique : {s : State} {b c : Boundary} → Reaches s b → Reaches s c → b ≡ c
+  unique (stop h) (stop k) = some-injective _ _ (ap inspect-result (sym h ∙ k))
+  unique (stop h) (step k _) = absurd (distinct (sym h ∙ k))
+  unique (step h _) (stop k) = absurd (distinct (sym k ∙ h))
+  unique (step h path) (step k other) =
+      let equal = some-injective _ _ (ap inspect-state (sym h ∙ k)) in unique path (rw equal other)
+
+  pub finite : {s : State} {b : Boundary}
+      → Reaches s b
+      → (path : ℕ → State) → s ≡ path 0
+      → ((i : ℕ) → turn (path i) ≡ internal (path (suc i)))
+      → ⊥
+  finite (stop h) path start moves = distinct (sym h ∙ ap turn start ∙ moves 0)
+  finite (step h tail) path start moves =
+      finite tail (λ i. path (suc i))
+        (some-injective _ _ (ap inspect-state (sym h ∙ ap turn start ∙ moves 0))) λ i. moves (suc i)
+
+  abbrev pub Progress : State → Boundary → Type 0
+  Progress s b =
+      Reaches s b
+      × ((c : Boundary) → Reaches s c → b ≡ c)
+      × ((path : ℕ → State) → s ≡ path 0 → ((i : ℕ) → turn (path i) ≡ internal (path (suc i))) → ⊥)
+
+  pub certified : (n : ℕ) (s : State) (b : Boundary) → seek n s ≡ some b → Progress s b
+  certified n s b checked =
+      let run = progress n s b checked in (run, λ _ other. unique run other, finite run)

@@ -4,7 +4,7 @@ from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌-◌
 from RattleWasmOutput.CounterCode use Code, decode
 from RattleWasmOutput.CounterMemory use Bytes, Memory, initialize
 from RattleWasmOutput.Sections use
-    CounterHeader, counter-code, counter-header, counter-segments, counter-signature, tagged, u32,
+    counter-code, counter-header, counter-segments, counter-signature, tagged, u32,
     ◌>>=◌
 from native.Bool use eqb, ltb
 from native.List use get_elem?, length
@@ -26,6 +26,8 @@ pub record Function : Type 0 where
 
 pub record Program : Type 0 where
   pub entry : ℕ
+  pub imports : ℕ
+  pub pages : ℕ
   pub stack : ℕ
   pub heap : ℕ
   pub memory : Memory
@@ -38,15 +40,15 @@ framed bytes = check (u32 bytes)
     check (some (n, rest)) = eqb (length rest) n
     check none = false
 
-abbrev layout : List Bytes → Bool
+abbrev pub layout : List Bytes → Bool
 layout [] = true
 layout (part ∷ parts) = framed part && layout parts
 
-abbrev size : List Bytes → ℕ
+abbrev pub size : List Bytes → ℕ
 size [] = 0
 size (part ∷ parts) = length part + size parts
 
-abbrev custom : List Bytes → Bool
+abbrev pub custom : List Bytes → Bool
 custom [] = false
 custom (part ∷ parts) = check (tagged 0 u32 part)
   where
@@ -54,8 +56,8 @@ custom (part ∷ parts) = check (tagged 0 u32 part)
     check (some (n, rest)) = eqb (length rest + size parts) n
     check none = false
 
-abbrev function : CounterHeader → ℕ → Bytes → Option Function
-function h i bytes = counter-signature h i >>= λ t. counter-code bytes >>= λ f.
+abbrev function : (ℕ → Option (Bytes × Bytes)) → ℕ → Bytes → Option Function
+function sig i bytes = sig i >>= λ t. counter-code bytes >>= λ f.
     decode f.code >>= λ body. some (record {
       parameters = length t.0;
       results = length t.1;
@@ -63,12 +65,12 @@ function h i bytes = counter-signature h i >>= λ t. counter-code bytes >>= λ f
       code = body;
     })
 
-abbrev functions : CounterHeader → ℕ → List Bytes → List (Option Function)
+abbrev pub functions : (ℕ → Option (Bytes × Bytes)) → ℕ → List Bytes → List (Option Function)
 functions h i [] = []
 functions h i (b ∷ bs) = function h i b ∷ functions h (suc i) bs
 
 abbrev pub resolve : Program → ℕ → Option Function
-resolve p i = cond (ltb i 5) none (get_elem? p.functions (i - 5) >>= λ f. f)
+resolve p i = cond (ltb i p.imports) none (get_elem? p.functions (i - p.imports) >>= λ f. f)
 
 abbrev pub instantiate : Image → Option Program
 instantiate file = counter-header file.header >>= λ h.
@@ -81,9 +83,11 @@ instantiate file = counter-header file.header >>= λ h.
       (counter-segments file.data-section >>= λ segments. initialize 131 [] segments >>= λ memory.
         get_elem? h.cursors 0 >>= λ stack. get_elem? h.cursors 1 >>= λ heap. some (record {
           entry = h.entry;
+          imports = 5;
+          pages = 131;
           stack = stack;
           heap = heap;
           memory = memory;
-          functions = functions h 0 file.bodies;
+          functions = functions (counter-signature h) 0 file.bodies;
         }))
       none
