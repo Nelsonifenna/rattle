@@ -217,6 +217,27 @@ The [generator](../tools/wasm/vendor/src/main.rs) must read the foreign list and
 
 The front end, ID assignment, host transaction and engine remain trusted. The verifier compares the entire file with a fresh build. The proof leaves checksums, library linking, unused bodies and general MIR decoding open. The general trace and progress obligations remain open
 
+## Exact numeric casts
+
+The [byte example](../tools/wasm/tests/casts/loss.rt) prints `before` and stops when `256u32` cannot fit in a `u8`. The interpreter reports `LossyCast`. Node.js and both browsers report `lossy-cast` with code 1. The Preview 1 adapter calls `proc_exit(1)`. The [Rust dialect](../tools/wasm/tests/casts.test.mjs) keeps the low byte and returns 0
+
+The [generator](https://github.com/ever-guild/rattle/commit/f30a592eb13a91376a382badc7a399c9788ed728) checks both words of a 128-bit input. Rattle requires every integer up to the input’s magnitude to fit exactly in the float. That includes 2²⁴ for `f32` and 2⁵³ for `f64`. An integer two above either limit still fits, but its neighbor does not, so the cast fails. A float converted to an integer and back must keep its bits. Negative zero, NaN and fractional inputs fail that check
+
+The [proof](https://github.com/ever-guild/rattle/commit/9f0afa5c08dc86689cbdb816d4ad1b49e0e1a14b) checks the [source](../tools/wasm/tests/casts/main.rt), [manifest](../tools/wasm/tests/casts/ffi.json), MIR bodies, imports, export indices, signatures, locals and instructions. For every `u32` input, `byte` returns the input through 255 and `signed` through 2147483647. Larger inputs reach `rattle.abort(5)` and the MIR machine faults
+
+The [simulation](../tools/wasm/proofs/output/src/PureSimulation.antt) follows every prefix of a deterministic call without visible effects. It preserves any observation of the initial store, establishes the same outcome on the MIR machine and excludes infinite guest paths. The two exports need engine validation, a fresh frame and the [abort contract](../tools/wasm/proofs/output/src/MemorySimulation.antt). Separate tests check integer bounds and selected float conversions. Keep `proof: unchecked` on application reports
+
+On the signed alpha.2 compiler, Node.js 24.21.0 and the unpacked Linux archive, 428 boundary cases covered all 100 integer pairs. Chromium and Firefox kept the first line. Node.js and wazero did the same under Preview 1. The 41 application comparisons passed without skips or fallback traps
+
+| Input | SHA-256 |
+|---|---|
+| Generator | `460a6146f54b6aaf457a97512022e0a467e1de5919bed8c80c1dc99af228986b` |
+| Two-export MIR | `bfba3f46410eafb9d0a91f391dc5034f569c1bea7bf88c1190b22d626d5cc3df` |
+| Two-export WASM | `0ddb6bba760c077242276a3b1426ec7a69a7805f41b635273de249ed4a054f12` |
+| Counter WASM | `b6124b123a3fb1e182b20703958664342f4993c296eb2d21c224051754573d60` |
+
+The guards change the size of the linked Counter code. Read the size from the module, check all 587 body frames and reject a missing byte. The [earlier measurements](#counter-execution) retain the generator and module digests from that review
+
 ## Address conversion and integer memory operations
 
 Run [check-memory](../tools/wasm/README.md#check-address-conversions) on the installed Counter before WASI conversion. Reject a changed bundle, a missing trap in a selected sequence or an offset that disagrees with the instruction bytes
@@ -393,7 +414,7 @@ Narrow the profile if silent truncation cannot be excluded
 |---|---|---|
 | [Reference cases](https://github.com/ever-guild/rattle/issues/5) | Repeatable run from pinned inputs with [license](https://github.com/ever-guild/rattle/blob/eddf482896cb6552ec5566c951a60f856d181f8c/LICENSE) and [notices](https://github.com/ever-guild/rattle/blob/eddf482896cb6552ec5566c951a60f856d181f8c/NOTICE), all 26 expectations, 13 individual diagnostics and both Counter traces | Missing or duplicate case, altered result in one runner, wrong first write |
 | [Build](https://github.com/ever-guild/rattle/issues/6) | One generator and host revision, compiler and source matched by SHA, interfaces and MIR for `core`, `os`, `access`, `global`, `alloc`, `heap` and `std` | Mixed revisions or an undeclared build input |
-| [Execution](https://github.com/ever-guild/rattle/issues/7) | Report each return, user abort, overflow, trap, timeout and host error distinctly, require the exact expected reason for every negative test | Missing MIR, outcome, expected output or report, unsupported socket, fallback trap, changed signature or exceeded limit |
+| [Execution](https://github.com/ever-guild/rattle/issues/7) | Report each return, user abort, overflow, lossy cast, trap, timeout and host error distinctly, require the exact expected reason for every negative test | Missing MIR, outcome, expected output or report, unsupported socket, fallback trap, changed signature or exceeded limit |
 | [Installation](https://github.com/ever-guild/rattle/issues/8) | Install the untagged CI candidate into a clean prefix, run an external project offline, verify provenance and roll back to alpha.2 | Missing, mixed or modified files, native regression or a skipped [Tolk check](../.github/scripts/tolk-package.sh) |
 
 After merge run [Release](../.github/workflows/release.yml) in `build` mode on main. Repeat all five checks and compare the same module across runtimes within each scenario

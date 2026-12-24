@@ -69,6 +69,8 @@ For CLI runs read `reason` and `code` together in `.rattle-wasm/run.json` and co
 
 For example, `fn main() -> u8 { 20 + 22 }` returns 42 with empty stdout. The shell also sees exit code 42
 
+For `lossy-cast`, identify the conversion and report the input value when known. The [byte example](../../tools/wasm/tests/casts/loss.rt) prints `before` and stops on `256u32` because `u8` ends at 255. Keep the project dialect and ask how to handle out-of-range values if the contract leaves that open
+
 Use `rattle-wasm prove` followed by `rattle-wasm verify` for a supported `u8` entry or the exact credit example. Report the scope and [assumptions](../../tools/wasm/proofs/contracts.json) with the result
 
 The entry accepts a literal or a non-overflowing sum of two literals. Credit assumes a fixed limit per account and one host commit per returned balance

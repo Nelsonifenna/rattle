@@ -15,6 +15,7 @@
 - Documented how to [check a standalone AnTT library](docs/index.md#check-an-antt-library) with the checker included in the WASM archive
 - Allowed comments and quoted literals such as `"thread"` in the [standalone WASM profiles](tools/wasm/tests/source.test.mjs) and rejected external modules across comments
 - Selected both WASM and installer checks when the [report validator](tools/wasm/tests/validate-report.mjs) changes alone
+- Stopped WASM before [an exact cast](tools/wasm/tests/casts/loss.rt) can turn `256u32` into `0u8`. Checked [two exports](tools/wasm/proofs/output/src/CastExports.antt) for every `u32` input in AnTT
 - Derived the [three Counter writes](tools/wasm/proofs/output/src/CounterTrace.antt) from the installed module in AnTT and rejected a redirect to stderr and a trap before output
 - Reproduced [redirected writes and a trap in Counter](tools/wasm/tests/address.test.mjs) and [worker reuse before an earlier send](tools/wasm/tests/threads.test.mjs)
 - Recorded the [remaining proof obligations](spec/wasm.spec.md#candidate-evidence-and-next-decisions) and kept all tagged releases blocked, including Tolk

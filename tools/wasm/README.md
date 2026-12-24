@@ -194,7 +194,11 @@ Review the [trust boundaries](SECURITY.md) before running a project or granting 
 
 `run` checks the source, stage, module, host and limits, uses the installed host and writes raw `stdout` and `run.json`
 
-Read `reason` alongside `code` to distinguish a return, user abort, overflow, trap, timeout, output limit and host error
+Read `reason` alongside `code` to distinguish a return, user abort, overflow, lossy cast, trap, timeout, output limit and host error
+
+For example, the [byte conversion](tests/casts/loss.rt) prints `before` and tries to fit `256u32` in a `u8`. Node.js and the browser stop with `lossy-cast` and code 1. WASI exits with code 1. In the Rust dialect the same cast returns 0
+
+AnTT [checks two conversions](../../spec/wasm.spec.md#exact-numeric-casts) for every `u32` input in the test suite. The CLI still limits certificates to the entry and credit examples
 
 A build or bundle error exits with 2 before running the guest
 
