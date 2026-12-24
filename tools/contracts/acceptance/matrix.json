@@ -59,9 +59,10 @@
       "id": "C05",
       "requirement": "Unknown effects list exits 5, complete observed list missing required action exits 4",
       "gate_status": "verified",
-      "scope": "Synthetic unknown and empty effect lists",
+      "scope": "Missing and empty effect lists. A mismatch needs every field through the first differing step",
       "evidence": [
-        "tools/contracts/tests/offline.rs#c04_c05_c07"
+        "tools/contracts/tests/offline.rs#c04_c05_c07",
+        "tools/contracts/tests/offline.rs#contradiction_requires_complete_observation_through_first_mismatch"
       ]
     },
     {
@@ -87,7 +88,10 @@
         "tools/contracts/acceptance/schedules.py#--rattle",
         "tools/contracts/tests/offline.rs#c04_c05_c07",
         "tools/contracts/acceptance/avm_trace.py#first write",
-        "tools/contracts/acceptance/interleaved.py#stranger.near"
+        "tools/contracts/acceptance/interleaved.py#stranger.near",
+        "tools/contracts/acceptance/interleaved.py#consumed_peers",
+        "tools/contracts/templates/common/domain.rs#terminal_peer_is_retained_and_checked_before_idempotent_noop",
+        "tools/contracts/adapters/near/tests/sandbox.rs#domain refusal: WrongPeer"
       ]
     },
     {
@@ -159,7 +163,8 @@
         "tools/contracts/acceptance/avm-cross.sh#ACAB_SCHEMA_MISMATCH",
         "tools/contracts/acceptance/avm-cross.sh#ImportNotAllowed",
         "tools/contracts/acceptance/companions.py#Wrong actor",
-        "tools/contracts/tests/offline.rs#a02_preserves_inventory_and_refuses_conflicting_companions"
+        "tools/contracts/tests/offline.rs#a02_preserves_inventory_and_refuses_conflicting_companions",
+        "tools/contracts/acceptance/schema.py#check_inventory"
       ]
     },
     {
@@ -323,7 +328,9 @@
       "scope": "517 receiver entries over two pinned pages. Reject a mixed block, a missing page, a repeated key, a truncated prefix and an omitted child. Provider claims only",
       "evidence": [
         "tools/contracts/acceptance/bind.py#missing page",
-        "tools/contracts/tests/near.rs#missing_state_prefix_and_receipt"
+        "tools/contracts/tests/near.rs#missing_state_prefix_and_receipt",
+        "tools/contracts/src/near_runtime.rs#empty_complete_terminal_page_is_valid_after_full_page",
+        "tools/contracts/src/near_runtime.rs#empty_nonterminal_and_invalid_terminal_cursor_are_rejected"
       ]
     },
     {
