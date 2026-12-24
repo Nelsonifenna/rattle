@@ -148,3 +148,9 @@ Run `adapters/near/fixtures.sh near-fixtures` with the pinned sandbox and cached
 - Transfer 10, spend 7 before resolution and report 8 unused. The SDK refunds 3 to a registered sender or burns 3 after unregistration. Check supply, events and used amounts separately
 
 The token and receiver share one fixture account. Only the pinned SDK resolver is under test. The fixture controls the spend and registration timing
+
+## Check AVM upgrades
+
+Run `acceptance/avm-upgrade.sh upgrade-evidence` with the same SDK. The stand builds both versions of contract A. A publish and a default change leave the running account on v1. The explicit upgrade writes the migration marker, retains the owner key and keeps one forward without a successful callback. The v2 probe checks the new code. Replay checks both roots and cumulative fees
+
+The application counters record an unanswered request. The stand queue is empty. This test cannot establish callback delivery after upgrade

@@ -195,7 +195,12 @@
     {
       "id": "A09",
       "requirement": "Publish/default/upgrade with pending operation binds selected code and migration",
-      "gate_status": "blocked"
+      "gate_status": "partial",
+      "scope": "SDK 0.7.7 stand. Publish and change default without upgrading the old account. Explicit migration preserves one outstanding forward and the owner key. No queued callback delivery is inferred",
+      "evidence": [
+        "tools/contracts/acceptance/avm-upgrade.sh#inspect-before-upgrade",
+        "tools/contracts/acceptance/avm-upgrade.sh#inspect-after-upgrade"
+      ]
     },
     {
       "id": "A10",
