@@ -1,0 +1,144 @@
+from native.Int use ℤ, ◌-◌, ◌+◌, ◌≤◌, ◌<◌, of_nat, neg_succ, leb, leb-eq-true_iff, leb-eq-false_iff
+from Prim.Native.Nat use ℕ, zero, suc
+from std.Bool use Bool, true, false, cond, ◌&&◌, and-eq-true_iff, and-false
+from std.List use List, [], ◌∷◌
+from std.Path use ◌≡◌, refl
+from std.Logic use ◌↔◌
+
+unfoldable pub MAX : ℤ
+MAX = of_nat 115792089237316195423570985008687907853269984665640564039457584007913129639935
+
+unfoldable pub MIN : ℤ
+MIN = neg_succ 115792089237316195423570985008687907853269984665640564039457584007913129639935
+
+abbrev pub in-range : ℤ → Type 0
+in-range x = (MIN ≤ x) × (x ≤ MAX)
+
+abbrev pub fits : ℤ → Bool
+fits x = leb MIN x && leb x MAX
+
+pub fits-iff : (x : ℤ) → (fits x ≡ true) ↔ in-range x
+fits-iff x =
+    (λ h. let e = (and-eq-true_iff (leb MIN x) (leb x MAX)).0 h in
+        ((leb-eq-true_iff MIN x).0 e.0, (leb-eq-true_iff x MAX).0 e.1),
+     λ h. (and-eq-true_iff (leb MIN x) (leb x MAX)).1 ((leb-eq-true_iff MIN x).1 h.0, (leb-eq-true_iff x MAX).1 h.1))
+
+pub data Value : Type 0 where
+    integer : ℤ → Value
+    null : Value
+    nan : Value
+
+-- The top of the stack is at the head of the list
+abbrev pub Stack : Type 0
+Stack = List Value
+
+pub data Fault : Type 0 where
+    underflow : Fault
+    integer-overflow : Fault
+    type-error : Fault
+    out-of-gas : Fault
+
+unfoldable pub exception : Fault → ℕ
+exception underflow = 2
+exception integer-overflow = 4
+exception type-error = 7
+exception out-of-gas = 13
+
+pub data Result (A : Type 0) : Type 0 where
+    ok : A → Result A
+    err : Fault → Result A
+
+-- Only the initial stack has a depth bound. PUSHNAN can create NaN later
+unfoldable pub accept : ℕ → Stack → Bool
+accept _ [] = true
+accept zero (_ ∷ _) = false
+accept (suc n) (nan ∷ _) = false
+accept (suc n) (null ∷ rest) = accept n rest
+accept (suc n) (integer x ∷ rest) = fits x && accept n rest
+
+abbrev pub initial : Stack → Bool
+initial = accept 32
+
+pub data Arithmetic : Type 0 where
+    add : Arithmetic
+    qadd : Arithmetic
+
+unfoldable pub invalid : Arithmetic → Stack → Result Stack
+invalid add _ = err integer-overflow
+invalid qadd rest = ok (nan ∷ rest)
+
+abbrev pub deliver : Arithmetic → ℤ → Stack → Result Stack
+deliver op x rest = cond (fits x) (ok (integer x ∷ rest)) (invalid op rest)
+
+unfoldable pub add-stack : Arithmetic → Stack → Result Stack
+add-stack _ [] = err underflow
+add-stack _ (_ ∷ []) = err underflow
+add-stack _ (null ∷ _ ∷ _) = err type-error
+add-stack _ (_ ∷ null ∷ _) = err type-error
+add-stack op (integer y ∷ integer x ∷ rest) = deliver op (x + y) rest
+add-stack op (_ ∷ _ ∷ rest) = invalid op rest
+
+unfoldable pub charge : Arithmetic → ℤ
+charge add = of_nat 18
+charge qadd = of_nat 26
+
+abbrev pub execute-add : Arithmetic → ℤ → Stack → ℤ × Result Stack
+execute-add op gas xs = (gas - charge op,
+    cond (leb (charge op) gas) (add-stack op xs) (err out-of-gas))
+
+pub gas-first : (op : Arithmetic) (gas : ℤ) (xs : Stack) → gas < charge op →
+    execute-add op gas xs ≡ (gas - charge op, err out-of-gas)
+gas-first op gas xs h = rw ((leb-eq-false_iff _ _).1 h) refl
+
+pub gas-paid : (op : Arithmetic) (gas : ℤ) (xs : Stack) → charge op ≤ gas →
+    execute-add op gas xs ≡ (gas - charge op, add-stack op xs)
+gas-paid op gas xs h = rw ((leb-eq-true_iff _ _).1 h) refl
+
+pub too-small : (x : ℤ) → x < MIN → fits x ≡ false
+too-small x h = rw ((leb-eq-false_iff MIN x).1 h) refl
+
+pub too-large : (x : ℤ) → MAX < x → fits x ≡ false
+too-large x h = rw ((leb-eq-false_iff x MAX).1 h) (and-false _)
+
+mod _ where
+    unfolding add-stack invalid
+
+    pub sum-in-range : (op : Arithmetic) (x y : ℤ) (rest : Stack) → in-range (x + y) →
+        add-stack op (integer y ∷ integer x ∷ rest) ≡ ok (integer (x + y) ∷ rest)
+    sum-in-range op x y rest h = rw ((fits-iff (x + y)).1 h) refl
+
+    pub overflow : (x y : ℤ) (rest : Stack) → fits (x + y) ≡ false →
+        add-stack add (integer y ∷ integer x ∷ rest) ≡ err integer-overflow
+    overflow x y rest h = rw h refl
+
+    pub quiet-overflow : (x y : ℤ) (rest : Stack) → fits (x + y) ≡ false →
+        add-stack qadd (integer y ∷ integer x ∷ rest) ≡ ok (nan ∷ rest)
+    quiet-overflow x y rest h = rw h refl
+
+    pub empty : (op : Arithmetic) → add-stack op [] ≡ err underflow
+    empty op = refl
+
+    pub short : (op : Arithmetic) (v : Value) → add-stack op (v ∷ []) ≡ err underflow
+    short op v = refl
+
+    pub right-null : (op : Arithmetic) (x : Value) (rest : Stack) →
+        add-stack op (null ∷ x ∷ rest) ≡ err type-error
+    right-null op x rest = refl
+
+    pub left-null : (op : Arithmetic) (y : Value) (rest : Stack) →
+        add-stack op (y ∷ null ∷ rest) ≡ err type-error
+    left-null op (integer y) rest = refl
+    left-null op null rest = refl
+    left-null op nan rest = refl
+
+    pub left-nan : (op : Arithmetic) (y : ℤ) (rest : Stack) →
+        add-stack op (integer y ∷ nan ∷ rest) ≡ invalid op rest
+    left-nan op y rest = refl
+
+    pub right-nan : (op : Arithmetic) (x : ℤ) (rest : Stack) →
+        add-stack op (nan ∷ integer x ∷ rest) ≡ invalid op rest
+    right-nan op x rest = refl
+
+    pub both-nan : (op : Arithmetic) (rest : Stack) →
+        add-stack op (nan ∷ nan ∷ rest) ≡ invalid op rest
+    both-nan op rest = refl
