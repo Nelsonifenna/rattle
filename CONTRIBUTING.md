@@ -17,6 +17,12 @@ Run [Checks](https://github.com/ever-guild/rattle/actions/workflows/checks.yml) 
 
 [Release](https://github.com/ever-guild/rattle/actions/workflows/release.yml) runs on [main](https://github.com/ever-guild/rattle/tree/main) with a [SemVer](https://semver.org/) core such as `1.0.0`
 
+Only `build` is available while the [WASM requirements](spec/wasm.spec.md#required-for-alpha3) remain open
+
+The guard blocks every tag, including a release that changes only Tolk
+
+Preserve the [four upstream parents](spec/wasm.spec.md#evidence-from-the-fork-imports) by merging [PR #9](https://github.com/ever-guild/rattle/pull/9) with a merge commit or a fast-forward
+
 | Mode | Result |
 |---|---|
 | `build` | Downloadable compiler, Tolk and WASM archives with both verification reports and no tag |
@@ -28,7 +34,7 @@ Published releases carry the [Latest](https://github.com/ever-guild/rattle/relea
 
 Select a stable release by its exact tag, for example `--tag 1.0.0` once published
 
-Leave `expected` empty for an untagged `build` or set it to the exact tag for publication, for example `1.0.0-alpha.2`
+Leave `expected` empty for an untagged `build`. Once publication is enabled, set it to the exact tag for publication
 
 The [installed Tolk check](.github/scripts/tolk-package.sh) requires both archives from the selected commit and all twenty acceptance results before publication
 
@@ -36,9 +42,7 @@ The [release workflow](.github/workflows/release.yml) signs three archives, thei
 
 The [WASM check](.github/scripts/wasm-package.sh) builds and runs an external project from the installed archive and checks 41 cases, including three expected refusals, with `proof: unchecked`
 
-The extended checks exercise Chromium, Firefox, shared workers, WASI, JS bindings and the AnTT address lemma
-
-Use the untagged `build` channel while the [WASM requirements](spec/wasm.spec.md#required-for-alpha3) block all tagged releases
+The [extended checks](.github/scripts/wasm-check.sh) exercise the installed source profiles, Chromium, Firefox, shared workers, WASI, five library hosts and the AnTT checks
 
 Publication requires the same eight files that passed attestation verification
 

@@ -4,18 +4,53 @@ Build a trusted Rattle program on Linux x86-64 with AVX2 and run the same progra
 
 [Release plan](https://github.com/orgs/ever-guild/projects/4/views/1) · [Delivery board](https://github.com/orgs/ever-guild/projects/4/views/2) · [Proposal](https://github.com/ever-guild/rattle/issues/4)
 
-Release status on 22 December 2026 – BLOCKED until the installed candidate meets all five requirements and passes the existing regression suite
+**Release blocked** · [PR #9](https://github.com/ever-guild/rattle/pull/9) meets four of the [five requirements](#required-for-alpha3) on the experimental candidate
 
-## Proposed commands
+General translation correctness and the installed release check on a single main revision remain open
+
+## Candidate evidence and next decisions
+
+On 24 December 2026 the [reference run](https://github.com/ever-guild/rattle/actions/runs/51491304931/job/159127672920) for `4347b94ac` used merge ref `19ff53920` and the signed [alpha.2 compiler](https://github.com/ever-guild/rattle/tree/b49407d26f132d3c2dc5433d9f2c59a73d01c19c)
+
+All 26 reference cases, 13 diagnostics and two Counter cases met their expectations with no skips or fallback traps. The [separate checks](https://github.com/ever-guild/rattle/actions/runs/51491304961) passed the installer and skipped the standalone AnTT and Tolk jobs on that revision
+
+The [review changes](https://github.com/ever-guild/rattle/commit/7a33aa0bb6acde563f25bd61f72b78032e2a6d64) add [installed source checks](../tools/wasm/tests/source.test.mjs), [Counter observations](#open-counter-proof-obligations) and [worker reuse](../tools/wasm/tests/threads.test.mjs) while an earlier sender waits
+
+The local archive used Node.js 24.21.0, the same alpha.2 compiler and the [pinned generator](#evidence-from-the-fork-imports). All seven source checks, 39 runtime tests and 71 proof and execution tests passed without skips
+
+The [current PR checks](https://github.com/ever-guild/rattle/pull/9/checks) test the merge ref. Changing the [report validator](../tools/wasm/tests/validate-report.mjs) alone selects both WASM and installer checks
+
+The [certificates](../tools/wasm/proofs/certificate.mjs) cover a `u8` literal, a non-overflowing sum of two `u8` literals or the exact credit library under its [host contract](../tools/wasm/proofs/contracts.json)
+
+Keep `proof: unchecked` on application reports and reject unsupported or stale certificates
+
+First prove [Counter execution](#open-counter-proof-obligations) from the linked bodies, then cover the Echo host and the scheduler, the final WASI and FFI modules and the remaining accepted language features
+
+For each change record the tested revision, build inputs, positive run, negative controls, skipped checks and remaining assumptions here and in the PR checklist, [usage guide](../tools/wasm/README.md) and [changelog](../CHANGELOG.md)
+
+Preserve the [pilot measurements](#pilot-on-the-released-compiler) separately
+
+## Candidate commands
+
+Install the [prebuilt tools](../docs/index.md#install-the-release) and follow the [WASM skill](../skills/rattle-wasm/SKILL.md) for a standalone `main.rt`
 
 | Command | Result |
 |---|---|
 | `rattle-wasm build` | Read a local project and emit a module, its matched JS host and a build report |
+| `rattle-wasm build --threads` | Share guest memory across Node.js workers or isolated browser workers |
+| `rattle-wasm build --wasi` | Emit `program.wasi.wasm` for a Preview 1 runtime with the declared imports |
+| `rattle-wasm build --ffi` | Bind the declarations in `ffi.json` to reviewed functions in `ffi.mjs` |
 | `rattle-wasm build --library` | Export the functions named in `ffi.json` for direct calls from a host application |
-| `rattle-wasm run` | Check the bundle and its limits before instantiation, run the program and record stdout and the reason it stopped |
+| `rattle-wasm run` with the matching `--threads` or `--ffi` flag when needed | Check the bundle and its limits before instantiation, run the program and record stdout and the reason it stopped |
 | `rattle-wasm check-memory` | Rebuild a generator bundle and check the address fragments found in the emitted bytes |
 | `rattle-wasm prove` | Check a supported bundle with AnTT and save the scope and inputs in `.rattle-wasm/certificate.json` |
 | `rattle-wasm verify` | Rebuild, regenerate the obligation and compare the fresh evidence with the saved certificate |
+
+Check standalone restrictions against source tokens before compilation
+
+Ignore line comments, nested block comments, lifetimes and quoted contents while passing the original bytes to the compiler
+
+Accept `println!("thread")` and `// env` and reject both `mod x;` and `mod/**/x;`. Keep access to threads, foreign declarations and host calls specific to the selected profile
 
 Keep the adapter under `tools/wasm/` outside the [verified Linux compiler](../rattle/docs/THREAT_MODEL.md) dependency graph
 
@@ -23,21 +58,23 @@ Keep the default Node.js profile single threaded with bounded output and no acce
 
 Record source and tool revisions, flags, input and output digests, applied limits and per-case results separately from proof status
 
-The pilot used [unproved linking](https://github.com/mikamika06/rattle-wasm/blob/eddf482896cb6552ec5566c951a60f856d181f8c/scripts/build-with-rattle.sh) and checked no AnTT proofs
+The pilot used [unproved linking](https://github.com/ever-guild/rattle/blob/eddf482896cb6552ec5566c951a60f856d181f8c/scripts/build-with-rattle.sh) and checked no AnTT proofs
 
 Report `proof: unchecked` even when every execution agrees because the WASM translation has no correctness theorem
 
 ## Required for alpha.3
 
-Keep candidate builds available and block every tagged release in the release workflow until all five rows have reproducible evidence for the same revision
+The [release workflow](../.github/workflows/release.yml) accepts only the untagged `build` channel on main until all five rows have reproducible evidence for one installed revision
 
-| Requirement | Acceptance check |
-|---|---|
-| Browser | Load the installed bundle over HTTP in Chromium and Firefox, compare stdout and termination with the interpreter and interrupt a runaway guest |
-| Threads | Run the same shared memory program in Node.js and isolated browser workers, check atomics, joins, thread local storage, nested spawns, failure propagation and resource limits |
-| WASI | Run a standalone module in independent Preview 1 runtimes, check stdout, stderr, exit, short writes and denied capabilities without the Rattle JS host |
-| Arbitrary FFI | Link user defined foreign functions without changing the generator for each symbol, exercise scalar and aggregate arguments, pointers, callbacks and indirect calls, reject ABI mismatches and undeclared bindings |
-| Translation correctness | Check an AnTT theorem from the semantics of accepted Rattle programs through MIR and lowering to the emitted WASM bytes, including memory, traps, concurrency and host calls |
+This blocks every tagged release, including a Tolk-only change
+
+| Requirement | PR candidate | Acceptance check |
+|---|---|---|
+| Browser | Passed | Load the installed bundle over HTTP in Chromium and Firefox, compare stdout and termination with the interpreter and interrupt a runaway guest |
+| Threads | Passed | Run the same shared memory program in Node.js and isolated browser workers, check atomics, joins, thread local storage, nested spawns, failure propagation and resource limits |
+| WASI | Passed | Run a standalone module in independent Preview 1 runtimes, check stdout, stderr, exit, short writes and denied capabilities without the Rattle JS host |
+| Arbitrary FFI | Passed | Link user defined foreign functions without changing the generator for each symbol, exercise scalar and aggregate arguments, pointers, callbacks and indirect calls, reject ABI mismatches and undeclared bindings |
+| Translation correctness | Open | Check an AnTT theorem from the semantics of accepted Rattle programs through MIR and lowering to the emitted WASM bytes, including memory, traps, concurrency and host calls |
 
 State the assumptions on the engine, scheduler and each host implementation explicitly
 
@@ -87,6 +124,14 @@ The [host](../tools/wasm/host.mjs) probes each slot once. If a child finishes ju
 The [witnesses](../tools/wasm/tests/host-step.antt) separate reservation, send and delivery. A can reserve 14 and pause. B can then reserve 15, send its job and start before A sends. With 15 children, A reserves the last slot and B reaches the limit before A sends. The closed supervisor discards the delayed message
 
 The model holds a child that started out of order in its slot until earlier slots join the worker list. It does not model guest instructions in that interval. Child completions use current shared memory and project to worker steps. Arbitrary interleavings, competing claims on an idle slot, blocking waits, notification delivery, joins and fair scheduling remain open
+
+In the [host test](../tools/wasm/tests/threads.test.mjs) A reserves slot 14 and waits. Slot 15 runs B with entry 66, becomes idle and runs C with entry 67 before A sends. The guest stores each entry atomically at address 16 and writes its first byte to stdout
+
+Five repeated runs observed 16 reserved slots, an unpublished slot 14, an idle slot 15, memory word 4 equal to 67 and stdout `BC`. Reusing slot 15 caused no extra send or limit stop. A sent once for slot 14 after release
+
+The [worker model](../tools/wasm/proofs/output/src/ConcurrencySimulation.antt) still needs an executable state per started slot, independent of collection. Prove single execution, preserve memory and output on collection and reject duplicate dispatch, a lost or repeated byte, stale state and an unjustified limit stop
+
+Keep shutdown and late delivery separate and state the fairness assumptions for claims, waits, notifications and joins
 
 To certify these profiles and [WASI Preview 1](../tools/wasm/proofs/output/src/WasiSimulation.antt), supply the step, completion and progress proofs for the emitted instructions and host effects. The worker theorem also requires a scheduling argument. These obligations remain open
 
@@ -188,6 +233,17 @@ Run [vector access tests](../tools/wasm/tests/vector-access.mjs) on the installe
 
 ## Evidence from the fork imports
 
+Preserve each selected upstream revision as the second parent of its import. Use a merge commit or a fast-forward for [PR #9](https://github.com/ever-guild/rattle/pull/9) and check ancestry on main after the merge
+
+| Author and selected files | Import | Second parent |
+|---|---|---|
+| mikamika06, [MIR generator and diagnostics](../tools/wasm/vendor/) | [bdd7d02fa](https://github.com/ever-guild/rattle/commit/bdd7d02fa7ee17de8c3611a5136d5cec2940840e) | [eddf48289](https://github.com/ever-guild/rattle/tree/eddf482896cb6552ec5566c951a60f856d181f8c) |
+| Gordon Smith, [integer machine](../tools/wasm/proofs/model/) | [3405f6d78](https://github.com/ever-guild/rattle/commit/3405f6d78f0adf810e40801e660559f1fffe89d4) | [b91791ecc](https://github.com/ever-guild/rattle/tree/b91791ecce2331259048e992ff10a74d8941a5b3/wasm-model) |
+| David Sancho, [Core semantics](../tools/wasm/proofs/core/) and [constant export](../tools/wasm/proofs/output/) | [a6b0d34a4](https://github.com/ever-guild/rattle/commit/a6b0d34a49fef88187acba46f2ab31d98ccadb8a) | [3a544d0cd](https://github.com/ever-guild/rattle/tree/3a544d0cdfa5ec717de353bfa255fca41a83d4da/rattle/logic/wasm-output) |
+| Jerry Xiao, [Preview 1 signatures](../tools/wasm/wasi.mjs) | [bc2d6e66f](https://github.com/ever-guild/rattle/commit/bc2d6e66f9a77a1e33d34d571a1853a9f50c78a3) | [a36819b40](https://github.com/ever-guild/rattle/blob/a36819b40ee1fd2b7144deb1eeb7bb449dc793e8/rattle/compiler/backend/codegen/wasm64/src/wasi.rt) |
+
+Use these trees to inspect the original files and authors. The historical generator archive digest below applies only to the original archive
+
 The [worker pool](../tools/wasm/host.mjs) runs on Node.js and in both browsers, the [WASI example](../tools/wasm/tests/wasi/) checks permitted and denied file access, arguments, environment counts, clock resolution, time, random bytes, file metadata, seek and position
 
 The [two AnTT models](../tools/wasm/README.md#check-the-proofs) share one constant export fixture assembled with WABT
@@ -210,19 +266,19 @@ Keep the application verdict at `unchecked` until the proof covers the complete 
 
 ## Pilot on the released compiler
 
-Replayed the [alpha.1](https://github.com/ever-guild/rattle/releases/tag/1.0.0-alpha.1) experiment without network access using the [alpha.2 archive](https://github.com/ever-guild/rattle/releases/tag/1.0.0-alpha.2), its [matching source](https://github.com/ever-guild/rattle/tree/b49407d26f132d3c2dc5433d9f2c59a73d01c19c/rattle), [pinned generator and host](https://github.com/mikamika06/rattle-wasm/tree/eddf482896cb6552ec5566c951a60f856d181f8c) and Node.js 24.21.0
+Replayed the [alpha.1](https://github.com/ever-guild/rattle/releases/tag/1.0.0-alpha.1) experiment without network access using the [alpha.2 archive](https://github.com/ever-guild/rattle/releases/tag/1.0.0-alpha.2), its [matching source](https://github.com/ever-guild/rattle/tree/b49407d26f132d3c2dc5433d9f2c59a73d01c19c/rattle), [pinned generator and host](https://github.com/ever-guild/rattle/tree/eddf482896cb6552ec5566c951a60f856d181f8c) and Node.js 24.21.0
 
 The [planning base](https://github.com/ever-guild/rattle/commit/4fd21583478b38c0fb285a95fdeb75108c7c412f) has the same `rattle/` tree as both releases
 
 | Replay input | SHA-256 |
 |---|---|
 | [Compiler archive](https://github.com/ever-guild/rattle/releases/download/1.0.0-alpha.2/rattle-linux-x86_64.tar.gz) | `e84624f1c7c96c7ae5a88005d7ac1bafe347cfb222509585bbe29c629bef814c` |
-| [Generator source archive](https://codeload.github.com/mikamika06/rattle-wasm/tar.gz/eddf482896cb6552ec5566c951a60f856d181f8c) | `49585f8a9eee185d7fae0bd037323bae352ea5f245de1de8ee2097079ae0d920` |
+| Original `mikamika06/rattle-wasm` archive at [eddf48289](https://github.com/ever-guild/rattle/tree/eddf482896cb6552ec5566c951a60f856d181f8c) | `49585f8a9eee185d7fae0bd037323bae352ea5f245de1de8ee2097079ae0d920` |
 
 | Observation | Result | Limit |
 |---|---|---|
-| [26 reference cases](../rattle/tests/first_programs) | PASS – stdout matches each `expected.txt`, 20 returns of zero and six user aborts agree with the BUILD files | Check the actual reason for each abort, the [comparison script](https://github.com/mikamika06/rattle-wasm/blob/eddf482896cb6552ec5566c951a60f856d181f8c/scripts/differential.sh) maps several failures to exit code 132 |
-| [13 diagnostic cases](https://github.com/mikamika06/rattle-wasm/tree/eddf482896cb6552ec5566c951a60f856d181f8c/tests/rattle) | INCONCLUSIVE – all agree with the interpreter under that mapping | No independent stdout expectations, `generics` emits 1,925 fallback traps |
+| [26 reference cases](../rattle/tests/first_programs) | PASS – stdout matches each `expected.txt`, 20 returns of zero and six user aborts agree with the BUILD files | Check the actual reason for each abort, the [comparison script](https://github.com/ever-guild/rattle/blob/eddf482896cb6552ec5566c951a60f856d181f8c/scripts/differential.sh) maps several failures to exit code 132 |
+| [13 diagnostic cases](https://github.com/ever-guild/rattle/tree/eddf482896cb6552ec5566c951a60f856d181f8c/tests/rattle) | INCONCLUSIVE – all agree with the interpreter under that mapping | No independent stdout expectations, `generics` emits 1,925 fallback traps |
 | Missing MIR | FAIL – a type error produced no MIR and the comparison returned zero | Require an explicit result for every input |
 | Counter | PASS – the independent trace detects the first incorrect write | All three executions agree on the wrong answer after the mutation |
 
@@ -258,6 +314,33 @@ A separate check reads all seven active data segments, checks that they fit in m
 
 Proving reachability from the initialized store, the linked formatter and all target executions remains open. Keep `prove` and `verify` closed for Counter
 
+### Open Counter proof obligations
+
+The [default app build](../tools/wasm/tests/address.test.mjs) uses `--library-crates core,os,access,heap,global,alloc,std`, the [standalone compiler flags](../tools/wasm/driver.mjs) and the [Counter source](../tools/wasm/tests/counter/main.rt)
+
+| Review input | SHA-256 |
+|---|---|
+| Compiler executable | `f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0` |
+| Generator executable | `62958dd9cc5c958c309096cdf347fe645beb0903d0fe03a5b338ebd093a4aa3b` |
+| Stage inventory | `4de3dfe620710f35bd640ede192b2a99513eefad94b2d67fff8e0577ffb292cb` |
+| Application MIR | `fbf1cd8cc623cc25922e89ddb3a2a790818a0788974c17eb533eeaced0e86153` |
+| Module | `88f6d25496d6e1f23d38314316e6058c0844259024988628b23e25da25caffc1` |
+
+The original returns zero after three writes of 39, 40 and 39 bytes to descriptor 1. The [AnTT consumer](../tools/wasm/tests/address.test.mjs) checks the source, application MIR and [local evidence](../tools/wasm/proofs/output/src/CounterExecution.antt)
+
+Regenerating that evidence without the AnTT cache still admits the original 118-byte sample after either edit below. The installed `prove` and `verify` commands reject Counter
+
+| Valid edit to this module | Observed behavior | Obligation |
+|---|---|---|
+| At `0x213a` change `20 00` to `41 02` | All three writes go to descriptor 2, stdout is empty and exit is zero | Derive the descriptor, pointer, length and payload from the stack and memory at each call |
+| At `0x21de` in `as_ptr` change `20` to `00` | The guest traps before output | Resolve and execute all reachable helpers, including the linked suffix |
+
+The runtime test finds each instruction in its decoded body, checks the original bytes, validates the edited module and compares the recorded writes with the independent [host](../tools/wasm/host.mjs) result. The offsets identify only this build
+
+The next proof must check the original positively and reject both false claims in an independent AnTT consumer even with fresh digests. Keep the source, linked MIR and original output claim fixed
+
+Derive the initialized store, both branches, all ordered writes and the final outcome for every permitted execution. Keep the `q + 1` source variant as a separate oracle test. A faithful translation can preserve a source error
+
 ## Host boundary
 
 All 26 reference modules imported the same five functions in the replay, checked with `wasm-objdump -x` from WABT 1.0.34
@@ -274,7 +357,7 @@ Inspect the actual module and reject any unsupported import kind, name or signat
 
 Allow `rattle.trap` at function index 1. Read direct call targets from the module and reject any reference to the fallback in a function body, even on an unexecuted path. Keep imported functions out of exports and callback slots. Reserve slot zero for the null pointer
 
-The [generator](https://github.com/mikamika06/rattle-wasm/blob/eddf482896cb6552ec5566c951a60f856d181f8c/docs/DESIGN.md) wraps 64-bit pointers to 32-bit memory addresses
+The [generator](https://github.com/ever-guild/rattle/blob/eddf482896cb6552ec5566c951a60f856d181f8c/docs/DESIGN.md) wraps 64-bit pointers to 32-bit memory addresses
 
 Establish bounds for addresses, stack, memory, output and runtime before admitting a program
 
@@ -284,11 +367,15 @@ Narrow the profile if silent truncation cannot be excluded
 
 | Change | Required evidence | Reject |
 |---|---|---|
-| [Reference cases](https://github.com/ever-guild/rattle/issues/5) | Repeatable run from pinned inputs with [license](https://github.com/mikamika06/rattle-wasm/blob/eddf482896cb6552ec5566c951a60f856d181f8c/LICENSE) and [notices](https://github.com/mikamika06/rattle-wasm/blob/eddf482896cb6552ec5566c951a60f856d181f8c/NOTICE), all 26 expectations, 13 individual diagnostics and both Counter traces | Missing or duplicate case, altered result in one runner, wrong first write |
+| [Reference cases](https://github.com/ever-guild/rattle/issues/5) | Repeatable run from pinned inputs with [license](https://github.com/ever-guild/rattle/blob/eddf482896cb6552ec5566c951a60f856d181f8c/LICENSE) and [notices](https://github.com/ever-guild/rattle/blob/eddf482896cb6552ec5566c951a60f856d181f8c/NOTICE), all 26 expectations, 13 individual diagnostics and both Counter traces | Missing or duplicate case, altered result in one runner, wrong first write |
 | [Build](https://github.com/ever-guild/rattle/issues/6) | One generator and host revision, compiler and source matched by SHA, interfaces and MIR for `core`, `os`, `access`, `global`, `alloc`, `heap` and `std` | Mixed revisions or an undeclared build input |
 | [Execution](https://github.com/ever-guild/rattle/issues/7) | Report each return, user abort, overflow, trap, timeout and host error distinctly, require the exact expected reason for every negative test | Missing MIR, outcome, expected output or report, unsupported socket, fallback trap, changed signature or exceeded limit |
 | [Installation](https://github.com/ever-guild/rattle/issues/8) | Install the untagged CI candidate into a clean prefix, run an external project offline, verify provenance and roll back to alpha.2 | Missing, mixed or modified files, native regression or a skipped [Tolk check](../.github/scripts/tolk-package.sh) |
 
-Extend the [release workflow](../.github/workflows/release.yml) and [installer](../docs/install) together so both verify the same complete set of files before publication
+After merge run [Release](../.github/workflows/release.yml) in `build` mode on main. Repeat all five checks and compare the same module across runtimes within each scenario
+
+Use a clean prefix and an external project offline. Run the native regressions and all 20 Tolk checks without skips. Verify attestations for three archives, three checksum files and both reports from that revision
+
+Roll back to signed alpha.2 and check the compiler, Tolk driver and removal of the WASM launcher before any publication decision
 
 Keep WASM in CI until the installed candidate passes, retain the previous release for rollback and never replace files under an existing tag

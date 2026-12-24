@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Added a [WASM skill](skills/rattle-wasm/SKILL.md) and a [deposit example](docs/index.md#run-a-wasm-library) that shares one module between JavaScript and Go
+- Updated the [agent prompts](docs/llms.txt) to reuse the project pin, prebuilt tools and expected behavior for native programs, Tolk, WebAssembly and AnTT
+- Allowed comments and quoted literals such as `"thread"` in the [standalone WASM profiles](tools/wasm/tests/source.test.mjs) and rejected external modules across comments
+- Selected both WASM and installer checks when the [report validator](tools/wasm/tests/validate-report.mjs) changes alone
+- Reproduced [redirected writes and a trap in Counter](tools/wasm/tests/address.test.mjs) and [worker reuse before an earlier send](tools/wasm/tests/threads.test.mjs)
+- Recorded the [remaining proof obligations](spec/wasm.spec.md#candidate-evidence-and-next-decisions) and kept all tagged releases blocked, including Tolk
 - Checked [out-of-order worker startup](tools/wasm/tests/threads.test.mjs) and late messages after shutdown
 - Checked the [linked Counter write call](tools/wasm/proofs/output/src/CounterExecution.antt) against the `sys.write` import
 - Counted [reserved worker slots](tools/wasm/proofs/output/src/ConcurrencySimulation.antt) before startup and checked two callers racing for the last slot
