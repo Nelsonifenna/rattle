@@ -1,0 +1,4 @@
+{
+    "imports": [],
+    "exports": [{ "name": "unpaired", "params": ["i32"], "results": ["i32"] }]
+}
