@@ -195,6 +195,16 @@ The model assumes atomic handoff, stable input bytes and successful copies. It a
 
 The [case validator](../tools/wasm/tests/results.mjs) checks the source, outcomes and output against the pilot and independent expectations. Packaging, attestation and installation use the same validator and compare the reported tools and limits with the archive
 
+## Integer exports
+
+Run [Brendan Irvine-Broque’s functions](https://github.com/irvinebroque/rattle/blob/90a02dd1b1bdf1622ec9a140dea9759b6d3794d3/rattle/examples/cloudflare_workers/programs/math/src/lib.rt) with the [original arguments](https://github.com/irvinebroque/rattle/blob/90a02dd1b1bdf1622ec9a140dea9759b6d3794d3/rattle/examples/cloudflare_workers/scripts/exports.mjs#L7-L20). The [source port](https://github.com/ever-guild/rattle/commit/af80280e9df64b81a732e648f5ca8a7d597d6bbd) preserves the author and date. The upstream license and notice match the root files
+
+The [comparison](https://github.com/ever-guild/rattle/commit/8b0d99fe5ec6ecf6aa16455fae7fc4c9f0a5e8f6) used the installed generator, the alpha.2 compiler and Node.js 24.21.0. All 549 calls to `maximum`, `add`, `gcd`, `lesser`, `fib`, `offset` and `mul64` matched both the interpreter and Linux. No calls were skipped
+
+Check the export names and widths, unsigned wraparound, signed comparisons and the digest of all 549 decimal answers. Fail on any unexpected host call or extra export. The [ABI test](../tools/wasm/tests/library.test.mjs) changes a signature and requires rejection
+
+The installed driver selects exports from `ffi.json`. The upstream checks for other backends do not apply here. Keep this comparison separate from the 41 application cases and the translation theorem
+
 ## One module for five hosts
 
 Build [credit](../tools/wasm/examples/credit/) once, check its digest before each run and call it from JavaScript, Go, Rust, Swift and C++ on Linux x86-64

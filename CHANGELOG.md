@@ -13,6 +13,7 @@
 
 - Kept all three [Counter results](tools/wasm/tests/acceptance.mjs) and reported which runner first wrote a different line
 - Added a [WASM skill](skills/rattle-wasm/SKILL.md) and a [deposit example](docs/index.md#run-a-wasm-library) that shares one module between JavaScript and Go
+- Compared [549 calls to seven WASM exports](tools/wasm/tests/exports.test.mjs) with the MIR interpreter and native Linux code
 - Updated the [agent prompts](docs/llms.txt) to reuse the project pin, prebuilt tools and expected behavior for native programs, Tolk, WebAssembly and AnTT
 - Documented how to [check a standalone AnTT library](docs/index.md#check-an-antt-library) with the checker included in the WASM archive
 - Allowed comments and quoted literals such as `"thread"` in the [standalone WASM profiles](tools/wasm/tests/source.test.mjs) and rejected external modules across comments
