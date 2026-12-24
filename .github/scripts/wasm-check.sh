@@ -31,6 +31,21 @@ reject_translation() {
     "$cli" prove
     "$cli" verify
     cp .rattle-wasm/certificate.json "$work/entry.json"
+    (
+        mkdir cast
+        cd cast
+        cp "$root/tools/wasm/tests/casts/loss.rt" main.rt
+        "$cli" build
+        if "$cli" run > actual 2> reason; then
+            echo 'Lossy cast returned a byte' >&2
+            exit 1
+        else
+            test "$?" -eq 1
+        fi
+        printf 'before\n' | cmp - actual
+        printf 'lossy-cast\n' | cmp - reason
+        jq -e '.reason == "lossy-cast" and .code == 1' .rattle-wasm/run.json
+    )
     mkdir profiles
     cd profiles
     cp "$root/tools/wasm/tests/counter/main.rt" .
@@ -114,6 +129,6 @@ for project in . shared model core output; do
 done
 node tools/wasm/proofs/check.mjs
 node tools/wasm/proofs/check-entry.mjs "$work/external project"
-node --test tools/wasm/tests/{entry,proof,address,host-step}.test.mjs
+RATTLE_HOST_HOME="$work/prefix/wasm" node --test tools/wasm/tests/{entry,proof,address,host-step,casts}.test.mjs
 (cd "$work" && node "$root/tools/wasm/tests/acceptance.mjs")
 (cd "$work" && node --test "$root/tools/wasm/tests/results.test.mjs")

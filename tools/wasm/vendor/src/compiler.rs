@@ -22,6 +22,7 @@ pub const ABORT_STACK: i32 = 1;
 pub const ABORT_HEAP: i32 = 2;
 pub const ABORT_TYPE: i32 = 3;
 pub const ABORT_TABLE: i32 = 4;
+pub const ABORT_LOSSY_CAST: i32 = 5;
 
 pub const IMPORT_ABORT: u32 = 0;
 pub const IMPORT_TRAP: u32 = 1;

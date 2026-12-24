@@ -1,6 +1,6 @@
 -- The section reader resolves _start, main, add and the formatter. These local Core
 -- steps assume execution reaches each stated instruction boundary.
-from Prim.Native.Nat use ℕ, ◌+◌
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌
 from RattleWasm.Binary use terminal, terminal64
 from RattleWasm.Execution use zeros
 from RattleWasm.Machine use
@@ -11,7 +11,8 @@ from RattleWasmOutput.Entry use name
 from RattleWasm.Numeric use i32, i64, f64
 from RattleWasm.Typing use Signature, aligned
 from RattleWasmOutput.Counter use HasAdd, Observed, template
-from RattleWasmOutput.Sections use counter-bodies, counter-linked, host-imports, counter-template
+from RattleWasmOutput.Sections use
+    counter-bodies, counter-header, counter-linked, host-imports, counter-template, ◌>>=◌
 from RattleWasmOutput.Host use Import, Site, Calls, Fits, calling
 from native.List use length, drop, get_elem?
 from std.Bool use true
@@ -205,10 +206,15 @@ abbrev size : List Bytes → ℕ
 size [] = 0
 size (chunk ∷ rest) = length chunk + size rest
 
+-- Count the bytes after function 22 from the module's own section header.
+abbrev remaining : Bytes → Option ℕ
+remaining prefix = counter-header prefix >>= λ h. some (h.code-bytes - length h.rest)
+
 pub record LocalEvidence (source mir : Bytes) (image : Image) (output : Bytes) : Type 0 where
     pub method : HasAdd source mir
     pub observed : Observed source output
-    pub layout : (length image.prefix ≡ 4084) × (length image.printing ≡ 4440) × (size image.linked ≡ 90304)
+    pub layout : (length image.prefix ≡ 4084) × (length image.printing ≡ 4440)
+        × (remaining image.prefix ≡ some (length image.printing + size image.linked))
         × (length image.segments ≡ 1182) × (size image.names ≡ 20072)
     pub output-call : Linked (counter-linked image.printing)
     pub steps : Checked image.prefix

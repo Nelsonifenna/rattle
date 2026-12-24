@@ -96,6 +96,12 @@ try {
             ]
             cases.push([
                 'node',
+                readFileSync(new URL('./casts/loss.rt', import.meta.url)),
+                sha('before\n'),
+                'lossy-cast 1'
+            ])
+            cases.push([
+                'node',
                 Buffer.from('fn main() { for _ in 0..10000 { println!("hello"); } }'),
                 sha('hello\n'.repeat(10000))
             ])

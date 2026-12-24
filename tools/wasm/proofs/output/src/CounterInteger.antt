@@ -21,9 +21,10 @@ compare op width a b =
       cond (eqb op 1) (some (cond (eqb a b) 0 1)) (
         cond (eqb op 2) (some (flag (ltb (bit_xor sign a) (bit_xor sign b)))) (
           cond (eqb op 3) (some (flag (ltb a b))) (
-            cond (eqb op 5) (some (flag (ltb b a))) (
-              cond (eqb op 7) (some (flag (leb a b)))
-                (cond (eqb op 9) (some (flag (leb b a))) none))))))
+            cond (eqb op 4) (some (flag (ltb (bit_xor sign b) (bit_xor sign a)))) (
+              cond (eqb op 5) (some (flag (ltb b a))) (
+                cond (eqb op 7) (some (flag (leb a b)))
+                  (cond (eqb op 9) (some (flag (leb b a))) none)))))))
 
 -- The two widths use the same offsets from their add instructions.
 abbrev arithmetic : ℕ → ℕ → ℕ → ℕ → Option ℕ
@@ -68,3 +69,9 @@ no-truncation = refl
 
 less-than-zero : integer 83 [ 0, 18446744073709551615 ] ≡ some [ 1 ]
 less-than-zero = refl
+
+greater-than-negative : integer 74 [ 4294967295, 0 ] ≡ some [ 1 ]
+greater-than-negative = refl
+
+signed-upper-bound : integer 85 [ 65535, 18446744073709551615 ] ≡ some [ 0 ]
+signed-upper-bound = refl

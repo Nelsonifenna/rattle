@@ -330,7 +330,7 @@ counter-header file =
     let image : Image = record { types = ts.0; imports = imports.0; functions = funcs.0;
         memory = mem.0; globals = []; exports = exports.0; code = [] } in
     cond (equal (take 8 file) [ 0, 97, 115, 109, 1, 0, 0, 0 ]
-        && eqb size.0 97492 && equal tables.0 [ 3 ]
+        && ltb (length size.1) size.0 && equal tables.0 [ 3 ]
         && equal (memory-pages mem.0) [ 131, 4096 ]
         && eqb (length imports.0) 5 && eqb count.0 (length funcs.0)
         && eqb count.0 587 && equal (take 1 (drop 18 funcs.0)) [ 15 ]

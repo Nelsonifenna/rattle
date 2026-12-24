@@ -1,3 +1,4 @@
+// Modified by ever-guild/rattle to check both words of an exact cast
 use crate::casts::CastKind;
 use crate::classes::{Class, Scalar, is_signed, is_wide, scalar_class};
 use crate::compiler::{Addr, Compiler, Lower, Slot, no};
@@ -410,6 +411,16 @@ impl<'p> Compiler<'p> {
             if kind == CastKind::Saturating {
                 return no("a saturating 128-bit cast");
             }
+            if kind == CastKind::Exact && is_signed(origin) != is_signed(goal) {
+                let to = self.wide_target(slot)?;
+                let (low, high) = self.halves(source)?;
+                self.f.code.local_get(high);
+                self.f.code.i64_const(0);
+                self.f.code.op(op::I64_LT_S);
+                self.reject_loss();
+                self.store_halves(to, low, high);
+                return Ok(());
+            }
             return self.assign_operand(slot, target, source);
         }
         if is_wide(goal) {
@@ -435,6 +446,12 @@ impl<'p> Compiler<'p> {
                 _ => return no("a cast to 128 bits from this type"),
             }
             self.f.code.local_set(low);
+            if kind == CastKind::Exact && signed && !is_signed(goal) {
+                self.f.code.local_get(low);
+                self.f.code.i64_const(0);
+                self.f.code.op(op::I64_LT_S);
+                self.reject_loss();
+            }
             if signed {
                 self.f.code.local_get(low);
                 self.f.code.i64_const(63);
@@ -450,9 +467,28 @@ impl<'p> Compiler<'p> {
             return no("a saturating 128-bit cast");
         }
         let a = self.halves(source)?;
+        // A signed result can keep a negative input only if the upper word
+        // repeats the low word's sign. All other casts require a zero upper word.
+        let signed = is_signed(origin) && (is_signed(goal) || matches!(goal, Scalar::Float(_)));
+        let word = if signed { IntTy::I64 } else { IntTy::U64 };
+        if kind == CastKind::Exact {
+            self.f.code.local_get(a.1);
+            if signed {
+                self.f.code.local_get(a.0);
+                self.f.code.i64_const(63);
+                self.f.code.op(op::I64_SHR_S);
+            } else {
+                self.f.code.i64_const(0);
+            }
+            self.f.code.op(op::I64_NE);
+            self.reject_loss();
+        }
         match goal {
             Scalar::Int(int) => {
                 self.f.code.local_get(a.0);
+                if kind == CastKind::Exact {
+                    self.check_range(word, crate::numbers::int_bounds(int));
+                }
                 if int.width() < 64 {
                     self.f.code.op(op::I32_WRAP_I64);
                     self.canonical(goal);
@@ -460,6 +496,12 @@ impl<'p> Compiler<'p> {
                 self.finish(target, scalar_class(goal))
             }
             Scalar::Float(format) => {
+                if kind == CastKind::Exact {
+                    self.f.code.local_get(a.0);
+                    self.check_precision(word, format);
+                    self.int_to_float(word, format);
+                    return self.finish(target, scalar_class(goal));
+                }
                 if is_signed(origin) {
                     return no("a cast from a signed 128-bit integer to a float");
                 }
