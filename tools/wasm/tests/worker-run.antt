@@ -13,6 +13,8 @@ from RattleWasmOutput.ConcurrencySimulation use
     start-child, run-slot, claim-slot, collect, capacity, dispatched, Crossed, run-worker, SupervisorStop, worker-limit,
     take-slot, updating, publish-slot, published as ready, wake-slot
 from RattleWasmOutput.Host use Site, calling, returned-to
+from RattleWasmOutput.WorkerHistory use Extension, same, later, point, AtStop, queued
+from RattleWasmOutput.WorkerProgress use Pending, Inspect, stopped
 from RattleWasmOutput.WorkerWait use Notify, choose, parked, selected, empty as nobody, skip, other, none-left
 from RattleWasmOutput.WorkerJoin use storing, published, fail, collected-read
 from RattleWasmOutput.Output use start, snapshot, exchange
@@ -266,11 +268,34 @@ pub won-D : Pool won paused-C [ pending, active-D ]
 won-D = wake-slot won paused-C [ pending ] [] 3 15 (result 66) 68 12884901892 64 128 1 body posted-D
     here (callee refl refl refl)
 
+-- C stays pending while D publishes its arguments and wakes the child.
+pub paused-through-wake : Extension (point taken-D) (point won-D)
+unfolding posted-D won-D
+paused-through-wake = later (later {after = point posted-D} same refl [] refl) refl [] refl
+
+abbrev swept-C : Pool won [ ticket 2 external C 17 ] [ pending, active-D ]
+swept-C = finish-scan won [] [ pending, active-D ] 2 external C 16 won.workers tt won-D
+    (observe refl (unallocated won.workers 16 refl) (scanned won.workers refl))
+
+-- Both scans reach the same system and cursor by different derivations.
+abbrev single-C : Pool won [ ticket 2 external C 17 ] [ pending, active-D ]
+single-C = probe-slot won [] [ pending, active-D ] 2 external C 16 17 won.workers tt won-D
+    omega (unallocated won.workers 16 refl)
+
 pub lost-C : SupervisorStop guest [ stdout-import, spawn-import ] initial won
-lost-C = worker-limit won [] [ pending, active-D ] 2 external C 16 17
-    (finish-scan won [] [ pending, active-D ] 2 external C 16 won.workers tt won-D
-        (observe refl (unallocated won.workers 16 refl) (scanned won.workers refl)))
+lost-C = worker-limit won [] [ pending, active-D ] 2 external C 16 17 swept-C
     refl (fetch-add won.workers [ pending, active-D ] 16 refl) omega
+
+pub witnessed-stop : AtStop (point swept-C)
+unfolding lost-C
+witnessed-stop = queued lost-C refl
+
+abbrev caller-C : Pending guest [ stdout-import, spawn-import ] initial 2 external 67 0 64 128
+caller-C = record { sys = won; rest = []; queue = [ pending, active-D ]; cursor = 17;
+    bound = omega; enabled = refl; history = swept-C }
+
+pub stopped-C : Inspect guest [ stdout-import, spawn-import ] initial 2 external 67 0 64 128 caller-C
+stopped-C = stopped (point swept-C) same witnessed-stop
 
 -- Another slot can have changed memory since the last job retired.
 pub retain-globals : restart (shared second) (instance [ 11 ] (page 0 rest-of-page)) body C ≡

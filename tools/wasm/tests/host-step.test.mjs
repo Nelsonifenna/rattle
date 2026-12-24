@@ -121,7 +121,7 @@ for (const [name, before, after] of [
     ['before-send', 'fourth.shared-memory)) ≡ 67', 'fourth.shared-memory)) ≡ 66'],
     ['ran-C', 'execute 67 0 66', 'execute 67 0 0'],
     ['retain-globals', 'instance [ 11 ] (page 66 rest-of-page)', 'instance [ 12 ] (page 66 rest-of-page)'],
-    ['lost-C', 'active-D ] 2 external C 16 17', 'active-D ] 2 external C 15 16'],
+    ['lost-C', 'C 16 17 swept-C', 'C 15 16 swept-C'],
     ['won-D', '1 body posted-D', '1 body taken-D'],
     ['claimed-C', '1 15 B (result 66) 2 external', '1 15 B (result 67) 2 external'],
     ['dispatch-once', '[] [] 2 15 C (finished [] (result 67))', '[] [] 2 15 C again'],
@@ -152,6 +152,29 @@ for (const [name, before, after] of [
         const edited = worker.replace(before, after)
         assert.notEqual(edited, worker)
         assert.throws(() => verifyTerm(edited), new RegExp('TypeMismatch.*' + name))
+    })
+}
+
+for (const [why, attempt] of [
+    [
+        'a branch with the same pool, queue and cursor',
+        'pub substituted : Extension (point swept-C) (point single-C)\nsubstituted = same'
+    ],
+    [
+        'a stop from a different branch',
+        'pub substituted : AtStop (point single-C)\nunfolding lost-C\nsubstituted = queued lost-C refl'
+    ],
+    [
+        'a delay that advances the waiting caller',
+        'pub substituted : Extension (point won-D) (point single-C)\nsubstituted = later same refl [] refl'
+    ],
+    [
+        'a skipped publication between claim and wake',
+        'pub substituted : Extension (point taken-D) (point won-D)\nunfolding won-D\nsubstituted = later same refl [] refl'
+    ]
+]) {
+    test('Reject ' + why, () => {
+        assert.throws(() => verifyTerm(worker + '\n' + attempt + '\n'), /TypeMismatch.*substituted/)
     })
 }
 

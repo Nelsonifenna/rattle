@@ -8,6 +8,7 @@ from RattleWasmOutput.ConcurrencySimulation use
     WorkerSystem, claim-slot, complete-call, halves, probe-slot, reserve-job, restart, reuse-child,
     reused, send-job, sent, shared, spawn-import, started, ticket, unpack, worker-limit
 from RattleWasmOutput.Host use Import, Site
+from RattleWasmOutput.WorkerHistory use AtStop, Extension, Point, point
 from native.Decide use dec_lt
 from native.List use get_elem?
 from std.List use List, [], ◌++◌, ◌∷◌
@@ -55,7 +56,7 @@ mod _ (m : Module) (imports : List Import) (origin : WorkerSystem) (id : ℕ) (s
         → Inspect q
     counter :
         (old : ℕ) → q.cursor ≡ 17 → Reservation q.sys.workers q.queue old (suc old) → Inspect q
-    stopped : (last : WorkerSystem) → SupervisorStop m imports origin last → Inspect q
+    stopped : (at : Point m imports origin) → Extension (point q.history) at → AtStop at → Inspect q
 
   -- The answer contains a target history or the supervisor's actual stop.
   -- No outcome is supplied for a busy slot.
@@ -76,6 +77,8 @@ mod _ (m : Module) (imports : List Import) (origin : WorkerSystem) (id : ℕ) (s
             (q.queue ++ [ sent id slot args ])
         → Answer q code
     stop : (last : WorkerSystem) → SupervisorStop m imports origin last → Answer q code
+    interrupted :
+        (at : Point m imports origin) → Extension (point q.history) at → AtStop at → Answer q code
 
   mod _ (idx : ℕ) (code : Code)
       (exported : Exported m.exports
@@ -135,57 +138,63 @@ mod _ (m : Module) (imports : List Import) (origin : WorkerSystem) (id : ℕ) (s
                 worker-limit q.sys q.rest q.queue id s args old (suc old) at q.enabled reserved
                   omega))
         ]
-    decide q (stopped last failure) = inl (stop last failure)
+    decide q (stopped at delay failure) = inl (interrupted at delay failure)
 
     -- Weak fairness supplies one observation at the caller's unchanged
-    -- cursor after an arbitrary finite delay. It never promises a free slot.
+    -- cursor after a finite extension of this history. Other callers can
+    -- interrupt it. Each intervening step retains its ticket.
     abbrev pub Fair : Type 0
     Fair =
         (now : ℕ) (q : Pending)
-        → (later : ℕ) × (now ≤ later) × (at : Pending) × (at.cursor ≡ q.cursor) × Inspect at
+        → (later : ℕ) × (now ≤ later)
+          × (at : Pending) × (at.cursor ≡ q.cursor)
+          × Extension (point q.history) (point at.history)
+          × Inspect at
 
     abbrev Next : Pending → Type 0
     Next q = Answer q code ⊎ ((next : Pending) × (next.cursor ≡ suc q.cursor))
 
     -- Follow the choices of this schedule, including every losing probe.
     -- A response from a different branch cannot conclude the run.
-    pub data Follows (fair : Fair) : ℕ → Pending → ℕ → Pending → Type 0 where
+    pub data Follows (fair : Fair)
+        : ℕ → Pending → ℕ → (at : Pending) → Answer at code → Type 0 where
       answered : (now : ℕ) (q : Pending) (r : Answer (fair now q).2 code)
-          → decide (fair now q).2 (fair now q).4 ≡ inl r
-          → Follows fair now q (fair now q).0 (fair now q).2
+          → decide (fair now q).2 (fair now q).5 ≡ inl r
+          → Follows fair now q (fair now q).0 (fair now q).2 r
       missed :
-          (now : ℕ) (q : Pending) (last : ℕ) (at next : Pending)
+          (now : ℕ) (q : Pending) (last : ℕ) (at next : Pending) (r : Answer at code)
           (advance : next.cursor ≡ suc (fair now q).2.cursor)
-          → decide (fair now q).2 (fair now q).4 ≡ inr (next, advance)
-          → Follows fair (suc (fair now q).0) next last at
-          → Follows fair now q last at
+          → decide (fair now q).2 (fair now q).5 ≡ inr (next, advance)
+          → Follows fair (suc (fair now q).0) next last at r
+          → Follows fair now q last at r
 
     abbrev pub Settles : Fair → ℕ → Pending → Type 0
     Settles fair now q =
-        (later : ℕ) × (now ≤ later) × (at : Pending) × Answer at code × Follows fair now q later at
+        (later : ℕ) × (now ≤ later)
+        × (at : Pending) × (r : Answer at code) × Follows fair now q later at r
 
     advance : (fair : Fair) (now : ℕ) (q : Pending)
         → ((next : Pending)
             → next.cursor ≡ suc (fair now q).2.cursor
             → Settles fair (suc (fair now q).0) next)
-        → (r : Next (fair now q).2) → decide (fair now q).2 (fair now q).4 ≡ r
+        → (r : Next (fair now q).2) → decide (fair now q).2 (fair now q).5 ≡ r
         → Settles fair now q
     advance fair now q more (inl r) h =
         let tick = fair now q in (tick.0, tick.1, tick.2, r, answered now q r h)
     advance fair now q more (inr pair) eq =
         let h = more pair.0 pair.1 in
-        (h.0, omega ((fair now q).1, h.1), h.2, h.3, missed now q h.0 h.2 pair.0 pair.1 eq h.4)
+        (h.0, omega ((fair now q).1, h.1), h.2, h.3, missed now q h.0 h.2 pair.0 h.3 pair.1 eq h.4)
 
     pub progress :
         (fair : Fair) (left now : ℕ) (q : Pending) → 17 ≤ left + q.cursor → Settles fair now q
     progress fair zero now q bound =
         let tick = fair now q in
-        advance fair now q (λ next eq. absurd (omega (tick.3, next.bound))) (decide tick.2 tick.4)
+        advance fair now q (λ next eq. absurd (omega (tick.3, next.bound))) (decide tick.2 tick.5)
           refl
     progress fair (suc left) now q bound =
         let tick = fair now q in
         advance fair now q (λ next eq. progress fair left (suc tick.0) next (omega tick.3))
-          (decide tick.2 tick.4) refl
+          (decide tick.2 tick.5) refl
 
     pub settles : (fair : Fair) (now : ℕ) (q : Pending) → q.cursor ≡ 1 → Settles fair now q
     settles fair now q first = progress fair 16 now q omega
