@@ -346,6 +346,14 @@ counter-signature h i = get_elem? h.image.functions i >>= get_elem? h.image.type
 abbrev pub counter-code : Bytes → Option Code
 counter-code record-bytes = end (bytes record-bytes) >>= instructions
 
+abbrev pub counter-names : Bytes → Option (List (ℕ × Bytes))
+counter-names file = end (section 0 (bytes-then-names) file)
+  where
+    bytes-then-names : Reader (List (ℕ × Bytes))
+    bytes-then-names payload = bytes payload >>= λ label.
+        cond (equal label.0 [ 110, 97, 109, 101 ])
+            (section 1 (vector (pair u32 bytes)) label.1) none
+
 -- Read the Counter prefix through function 22 for the local Core steps.
 abbrev pub counter-bodies : Bytes → Option (Code × Code × Code × Code)
 counter-bodies file = counter-header file >>= λ h.

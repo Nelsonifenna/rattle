@@ -1,0 +1,171 @@
+-- Index the seven installed MIR units and the application separately from
+-- the WASM interpreter. Each physical row has a high marker bit, so a body
+-- that ends in zero still has its exact byte length.
+from Prim.Native.Nat use shift_left, shift_right, suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌
+from RattleWasmOutput.CounterImage use Image
+from RattleWasmOutput.CounterMemory use Bytes, low, pack, slice
+from RattleWasmOutput.MirDecoder use Record, bytes-eq, decode-le, decode-unit, little, read-count
+from RattleWasmOutput.Sections use
+    CounterHeader, counter-header, counter-names, counter-signature, ◌>>=◌
+from native.Bool use eqb, ltb
+from native.List use drop, length, take
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use refl, ◌≡◌
+
+pub record Library : Type 0 where
+  pub header : Bytes
+  pub function-count : Bytes
+  pub functions : List ℕ
+  pub declaration-count : Bytes
+  pub declarations : List ℕ
+  pub trailer : Bytes
+
+-- The registry rejects an ambiguous lookup even if one row is unused.
+pub data Index : Type 0 where
+  empty : Index
+  branch : ℕ → ℕ → Index → Index → Index
+
+abbrev add : ℕ → ℕ → Index → Option Index
+add key v empty = some (branch key v empty empty)
+add key v (branch k w l r) =
+    cond (ltb key k) (add key v l >>= λ left. some (branch k w left r))
+      (cond (ltb k key) (add key v r >>= λ right. some (branch k w l right)) none)
+
+abbrev lookup : ℕ → Index → Option ℕ
+lookup key empty = none
+lookup key (branch k w l r) =
+    cond (ltb key k) (lookup key l) (cond (ltb k key) (lookup key r) (some w))
+
+pub record Registry : Type 0 where
+  names : Index
+  functions : Index
+  declarations : Index
+
+abbrev marked : Bytes → ℕ
+marked bs = shift_left 1 (8 * length bs) + pack bs
+
+abbrev register : Bool → ℕ → ℕ → ℕ → Registry → Option Registry
+register true id name body index = add id body index.functions >>= λ functions.
+    add name id index.names >>= λ names.
+    some (record index { functions = functions; names = names })
+register false id _ body index = add id body index.declarations >>= λ declarations.
+    some (record index { declarations = declarations })
+
+-- The library profile uses compact names and a u32 payload length.
+-- Neither the producer's splitting nor the advertised length is trusted.
+abbrev row : Bool → ℕ → Registry → Option Registry
+row kind bits registry =
+    let id = low 64 bits in
+    let n = slice bits 64 8 in
+    let at = 72 + 8 * n in
+    let label = shift_left 1 (8 * n) + slice bits 72 (8 * n) in
+    let size = slice bits at 32 in
+    let body = shift_right bits (at + 32) in
+    cond (ltb n 255 && eqb (shift_right body (8 * size)) 1) (register kind id label body registry)
+      none
+
+abbrev rows : Bool → List ℕ → Registry → Option Registry
+rows _ [] registry = some registry
+rows kind (bits ∷ more) registry = row kind bits registry >>= rows kind more
+
+abbrev count : Bytes → ℕ → Bool
+count bs n = check (read-count bs)
+  where
+    check : Option (ℕ × Bytes) → Bool
+    check (some (v, [])) = eqb v n
+    check _ = false
+
+abbrev library : ℕ → Library → Registry → Option Registry
+library depth unit registry =
+    cond
+      (eqb (length unit.header) 58
+        && bytes-eq (take 7 unit.header) [ 114, 97, 116, 116, 108, 101, 32 ]
+        && bytes-eq (take 13 (drop 23 unit.header)) ([ 32, 109, 105, 114, 10 ] ++ little 8 10)
+        && eqb (decode-le (take 4 (drop 46 unit.header))) depth
+        && count unit.function-count (length unit.functions)
+        && count unit.declaration-count (length unit.declarations)
+        && eqb (length unit.trailer) 9
+        && bytes-eq (take 1 unit.trailer) [ 0 ])
+      (rows true unit.functions registry >>= rows false unit.declarations) none
+
+abbrev libraries : ℕ → List Library → Registry → Option Registry
+libraries _ [] index = some index
+libraries depth (file ∷ more) index = library depth file index >>= libraries depth more
+
+abbrev application : Bool → List Record → Registry → Option Registry
+application _ [] r = some r
+application kind (item ∷ rest) r =
+    register kind item.id (marked item.name) (marked item.body) r >>= application kind rest
+
+abbrev blank : Registry
+blank = record { names = empty; functions = empty; declarations = empty }
+
+abbrev registry : Bytes → List Library → Option Registry
+registry app inputs = decode-unit app >>= λ unit.
+    cond (eqb (length inputs) 7 && eqb (length unit.foreign) 0)
+      (libraries unit.max-type-depth inputs blank >>= λ tables.
+        application true unit.functions tables >>= application false unit.declarations)
+      none
+
+-- Different specializations may use the same MIR definition. Keep the
+-- exact bytes of each name, body and signature with their high marker bit.
+pub record Binding : Type 0 where
+  pub slot : ℕ
+  pub id : ℕ
+  pub name : ℕ
+  pub mir : ℕ
+  pub signature : ℕ × ℕ
+  pub code : ℕ
+
+abbrev match-bodies :
+    CounterHeader → Registry → ℕ → List (ℕ × Bytes) → List Bytes → Option (List Binding)
+match-bodies h index i [] [] = cond (eqb i 592) (some []) none
+match-bodies h index i ((slot, label) ∷ names) (body ∷ bodies) =
+    cond (eqb slot i)
+      (lookup (marked label) index.names >>= λ id. lookup id index.functions >>= λ mir.
+        counter-signature h (i - 5) >>= λ sig. match-bodies h index (suc i) names bodies >>= λ tail.
+        some (
+          record {
+            slot = i;
+            id = id;
+            name = marked label;
+            mir = mir;
+            signature = (marked sig.0, marked sig.1);
+            code = marked body;
+          }
+          ∷ tail))
+      none
+match-bodies _ _ _ _ _ = none
+
+abbrev concat : List Bytes → Bytes
+concat [] = []
+concat (bs ∷ more) = bs ++ concat more
+
+abbrev skip-runtime : ℕ → List (ℕ × Bytes) → Option (List (ℕ × Bytes))
+skip-runtime zero rest = some rest
+skip-runtime (suc _) [] = none
+skip-runtime (suc n) ((i, _) ∷ more) = cond (eqb (suc n + i) 16) (skip-runtime n more) none
+
+-- Slots 0 through 4 are imports, 5 through 14 are runtime helpers and
+-- 15 is the entry wrapper. All remaining slots come from the MIR inputs.
+abbrev pub bindings : Bytes → List Library → Image → Option (List Binding)
+bindings app inputs file = counter-header file.header >>= λ h.
+    counter-names (concat file.names) >>= λ names. skip-runtime 16 names >>= λ rest.
+    registry app inputs >>= λ index. match-bodies h index 16 rest (drop 11 file.bodies)
+
+duplicate-id : (register true 4 5 6 blank >>= register true 4 7 8) ≡ none
+duplicate-id = refl
+
+duplicate-name : (register true 4 5 6 blank >>= register true 7 5 8) ≡ none
+duplicate-name = refl
+
+bad-size : row true 0 blank ≡ none
+bad-size = refl
+
+duplicate-slot : skip-runtime 2 [ (14, []), (14, []) ] ≡ none
+duplicate-slot = refl
+
+ordered-slots : skip-runtime 2 [ (14, []), (15, []) ] ≡ some []
+ordered-slots = refl

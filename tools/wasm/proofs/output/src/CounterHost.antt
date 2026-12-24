@@ -6,6 +6,7 @@ from RattleIntegers.Integer use pos
 from RattleWasmOutput.Counter use HasAdd, Observed
 from RattleWasmOutput.CounterExecution use imports
 from RattleWasmOutput.CounterImage use Image
+from RattleWasmOutput.CounterLinks use Binding, Library, bindings as resolve
 from RattleWasmOutput.CounterMemory use Bytes
 from RattleWasmOutput.CounterTrace use
     Dialogue, Execution, abort, all-replies, execute, finish, prints, select, send, success,
@@ -20,11 +21,13 @@ from std.Logic use inl, inr, ◌⊎◌
 from std.Option use some
 from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
 
-pub record Evidence (source mir : Bytes) (file : Image) (out : Bytes) : Type 0 where
+pub record Evidence (source mir : Bytes) (libraries : List Library) (file : Image)
+    (table : List Binding) (out : Bytes) : Type 0 where
   pub method : HasAdd source mir
   pub expected : Observed source out
   pub size : length out ≡ 118
   pub bindings : host-imports file.header ≡ some imports
+  pub linked : resolve mir libraries file ≡ some table
   pub execution : Execution file out
 
 pub data Result : Type 0 where
