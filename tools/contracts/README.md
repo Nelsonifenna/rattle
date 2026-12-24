@@ -75,6 +75,12 @@ Static inspection never instantiates the guest, executes build hooks or contacts
 - AVM checks [SDK exports](https://github.com/gosh-sh/avm-sdk/blob/da280e8cb8c6ddebbba7b74f8bd3910403a9a6fc/crates/avm-contract-sdk/src/lib.rs) and [the optional precompile signature](https://github.com/gosh-sh/avm-sdk/blob/da280e8cb8c6ddebbba7b74f8bd3910403a9a6fc/crates/avm-contract-sdk/src/crypto.rs). The descriptor, ACAB, execution mode, extra exports and runtime profile remain unverified
 - Both profiles record hashes of the original bytes. Runtime admission, network identity, source correspondence and model proofs remain open. No result establishes implementation equivalence
 
+## Validate saved records
+
+The [WC/1 schema](schemas/wc.json) covers the project, lock, oracle protocol, complete observations, index and comparison report. Use [the inventory schema](schemas/inspect.json) for static inspection. The driver also checks canonical integers, confined paths, byte limits, order and hashes
+
+With Python `jsonschema` installed, run `python3 -B acceptance/schema.py target/debug near-check/bundle avm-check/bundle` after the host checks
+
 ## Reproduce the checks
 
 ```sh
@@ -263,9 +269,11 @@ export PATH="$HOME/.local/share/wc/current/bin:$PATH"
 python3 packaging/bundle.py rollback "$HOME/.local/share/wc" "$OLD_REVISION" "$OLD_SHA256"
 ```
 
-The installer stages both binaries and their model, templates and inventory schema. It checks every file before changing `current`. Run `packaging/smoke.sh` after a debug build to test missing files, rollback and old replay. Pass a previous source tree with its own debug binaries to exercise a previous driver
+The installer checks both binaries, the model, templates, collector sources and schemas before changing `current`. Run Bazel in a separate working copy of the exact model. Keep generated files and the `.rattle` link out of installed versions so their manifests stay valid
 
-**Release decision** Keep WC/1 in draft. The offline tools do not include an AVM stand, a NEAR sandbox or the proof toolchain. A distribution tag depends on the [remaining gates](acceptance/matrix.json)
+Run `packaging/smoke.sh` after a debug build to test missing files, rollback and old replay. Pass a previous source tree with its own debug binaries to exercise a previous driver
+
+**Release decision** Keep WC/1 in draft. The offline tools do not include an AVM stand, a NEAR sandbox or the proof toolchain. [A06](acceptance/matrix.json) still needs an observed reserve transfer after a same-DApp split
 
 ## Review host effects
 

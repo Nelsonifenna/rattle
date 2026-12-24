@@ -19,7 +19,7 @@ expect_exit() {
 }
 driver() { env -i PATH=/nonexistent HOME="$work" ./install/current/bin/rattle-contract "$@"; }
 
-first=$(bundle pack "$old" v1 fixture-1 --profile "${WC_PREVIOUS_PROFILE:-debug}")
+first=$(bundle pack "$old" v1 fixture-1 --legacy --profile "${WC_PREVIOUS_PROFILE:-debug}")
 bundle install install v1 "$first"
 driver init --target near-wasm-v1 --reference --out project >/dev/null
 driver lock --project project --update >/dev/null
@@ -42,6 +42,15 @@ second=$(bundle pack "$source_dir" v2 fixture-2 --profile "$profile")
 mv v2/model/specs/Lib.antt saved
 expect_exit 2 bundle install install v2 "$second"
 mv saved v2/model/specs/Lib.antt
+mv v2/templates/acki-worker/src/lib.rs saved
+expect_exit 2 bundle install install v2 "$second"
+mv saved v2/templates/acki-worker/src/lib.rs
+mv v2/adapters/near/tests/fork.rs saved
+expect_exit 2 bundle install install v2 "$second"
+mv saved v2/adapters/near/tests/fork.rs
+mv v2/schemas/wc.json saved
+expect_exit 2 bundle install install v2 "$second"
+mv saved v2/schemas/wc.json
 touch v2/extra
 expect_exit 2 bundle install install v2 "$second"
 mv v2/extra extra
@@ -49,6 +58,8 @@ expect_exit 2 bundle install install v2 "$(printf '%064d' 0)"
 test "$(readlink install/current)" = versions/fixture-1
 bundle install install v2 "$second"
 driver init --target acki-avm-v2 --out next >/dev/null
+cmp next/contracts/worker/src/lib.rs install/current/templates/acki-worker/src/lib.rs
+cmp next/contracts/worker/avm-contract.toml install/current/templates/acki-worker/avm-contract.toml
 expect_exit 3 driver check --project next
 driver lock --project next --update >/dev/null
 driver compare --project next --evidence install/current/templates/common/observations.json --bundle current-run > current.json

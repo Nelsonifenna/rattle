@@ -20,9 +20,22 @@ SUPPORT = (
       for name in ("Cargo.lock", "Cargo.toml", "src/lib.rs")),
 )
 MANIFEST = "MANIFEST.sha256"
-PAYLOAD = sorted((*TOOLS, *SUPPORT, "VERSION"))
-DIRECTORIES = {str(parent) for path in PAYLOAD for parent in Path(path).parents
-               if str(parent) != "."}
+LEGACY = sorted((*TOOLS, *SUPPORT, "VERSION"))
+PAYLOAD = sorted((*LEGACY, "schemas/wc.json", "templates/acki-worker/avm-contract.toml",
+                  "templates/acki-worker/Cargo.lock", "templates/acki-worker/Cargo.toml",
+                  "templates/acki-worker/src/lib.rs", "adapters/acki/run.sh",
+                  "adapters/near/Cargo.lock", "adapters/near/Cargo.toml",
+                  "adapters/near/tests/sandbox.rs", "adapters/near/tests/support/mod.rs",
+                  "adapters/near/tests/fork.rs"))
+
+
+def directories(payload):
+    return {str(parent) for path in payload for parent in Path(path).parents
+            if str(parent) != "."}
+
+
+def installed_mode(name):
+    return 0o555 if name in TOOLS or name == "adapters/acki/run.sh" else 0o444
 
 
 def require(condition, detail):
@@ -42,39 +55,46 @@ def file_hash(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def manifest(folder):
-    return "".join(f"{file_hash(folder / name)}  {name}\n" for name in PAYLOAD).encode()
+def manifest(folder, payload):
+    return "".join(f"{file_hash(folder / name)}  {name}\n" for name in payload).encode()
 
 
 def verify(folder, expected):
     require(not folder.is_symlink() and folder.is_dir(), "Expected an unpacked directory")
     require(file_hash(folder / MANIFEST) == expected, "Manifest digest mismatch")
+    data = (folder / MANIFEST).read_bytes()
+    names = [line.partition("  ")[2] for line in data.decode("ascii").splitlines()]
+    require(names == PAYLOAD or names == LEGACY, "Unknown package layout")
+    allowed = directories(names)
     for path in folder.rglob("*"):
         name = path.relative_to(folder).as_posix()
         require(not path.is_symlink() and
-                (name in DIRECTORIES if path.is_dir() else name in [MANIFEST, *PAYLOAD]),
+                (name in allowed if path.is_dir() else name in [MANIFEST, *names]),
                 f"Unexpected path {name}")
-    require((folder / MANIFEST).read_bytes() == manifest(folder), "Payload mismatch")
+    require(data == manifest(folder, names), "Payload mismatch")
     for tool in TOOLS:
         require(os.access(folder / tool, os.X_OK), f"Missing executable {tool}")
-    return version((folder / "VERSION").read_text().removesuffix("\n"))
+    return version((folder / "VERSION").read_text().removesuffix("\n")), names
 
 
 def pack(args):
     source, dest = args.source, args.output
     label = version(args.version)
+    payload = LEGACY if args.legacy else PAYLOAD
     dest.mkdir()
-    for name in sorted(DIRECTORIES):
+    for name in sorted(directories(payload)):
         (dest / name).mkdir()
-    for name in (*TOOLS, *SUPPORT):
+    for name in payload:
+        if name == "VERSION":
+            continue
         path = (source / "target" / args.profile / Path(name).name
                 if name in TOOLS else source / name)
         file_hash(path)
         require(path.resolve().is_relative_to(source.resolve()), f"Outside source {name}")
         shutil.copyfile(path, dest / name)
-        (dest / name).chmod(0o755 if name in TOOLS else 0o644)
+        (dest / name).chmod(installed_mode(name) | 0o200)
     (dest / "VERSION").write_text(label + "\n")
-    (dest / MANIFEST).write_bytes(manifest(dest))
+    (dest / MANIFEST).write_bytes(manifest(dest, payload))
     digest = file_hash(dest / MANIFEST)
     verify(dest, digest)
     print(digest)
@@ -89,22 +109,22 @@ def activate(args):
     with tempfile.TemporaryDirectory(dir=root) as work:
         staging = Path(work)
         if args.operation == "install":
-            label = verify(args.bundle, digest)
+            label, payload = verify(args.bundle, digest)
             dest = versions / label
             require(not dest.exists() and not dest.is_symlink(), "Version already installed")
             pending = staging / "payload"
             pending.mkdir()
-            for name in sorted(DIRECTORIES):
+            for name in sorted(directories(payload)):
                 (pending / name).mkdir()
-            for name in [MANIFEST, *PAYLOAD]:
+            for name in [MANIFEST, *payload]:
                 shutil.copyfile(args.bundle / name, pending / name, follow_symlinks=False)
                 require(not (pending / name).is_symlink(), "Source changed while copying")
-                (pending / name).chmod(0o555 if name in TOOLS else 0o444)
-            require(verify(pending, digest) == label, "Installed version differs")
+                (pending / name).chmod(installed_mode(name))
+            require(verify(pending, digest) == (label, payload), "Installed version differs")
             pending.rename(dest)
         else:
             label = version(args.version)
-            require(verify(versions / label, digest) == label, "Rollback version differs")
+            require(verify(versions / label, digest)[0] == label, "Rollback version differs")
         link = staging / "current"
         link.symlink_to(Path("versions") / label)
         link.replace(root / "current")
@@ -119,6 +139,7 @@ def main():
     stage.add_argument("output", type=Path)
     stage.add_argument("version")
     stage.add_argument("--profile", choices=["release", "debug"], default="release")
+    stage.add_argument("--legacy", action="store_true", help="Pack the earlier offline-only layout for rollback tests")
     for mode in ["install", "rollback"]:
         sub = modes.add_parser(mode)
         sub.add_argument("root", type=Path)
