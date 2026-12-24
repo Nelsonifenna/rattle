@@ -31,21 +31,27 @@ reject_translation() {
     "$cli" prove
     "$cli" verify
     cp .rattle-wasm/certificate.json "$work/entry.json"
-    (
-        mkdir cast
-        cd cast
-        cp "$root/tools/wasm/tests/casts/loss.rt" main.rt
-        "$cli" build
-        if "$cli" run > actual 2> reason; then
-            echo 'Lossy cast returned a byte' >&2
-            exit 1
-        else
-            test "$?" -eq 1
-        fi
-        printf 'before\n' | cmp - actual
-        printf 'lossy-cast\n' | cmp - reason
-        jq -e '.reason == "lossy-cast" and .code == 1' .rattle-wasm/run.json
-    )
+    for fault in lossy-cast overflow division-by-zero shift-out-of-range; do
+        (
+            mkdir "$fault"
+            cd "$fault"
+            if [[ "$fault" == lossy-cast ]]; then
+                cp "$root/tools/wasm/tests/casts/loss.rt" main.rt
+            else
+                cp "$root/tools/wasm/tests/arithmetic/$fault.rt" main.rt
+            fi
+            "$cli" build
+            if "$cli" run > actual 2> reason; then
+                echo "Expected the guest to stop on $fault" >&2
+                exit 1
+            else
+                test "$?" -eq 1
+            fi
+            printf 'before\n' | cmp - actual
+            printf '%s\n' "$fault" | cmp - reason
+            jq -e --arg fault "$fault" '.reason == $fault and .code == 1' .rattle-wasm/run.json
+        )
+    done
     mkdir profiles
     cd profiles
     cp "$root/tools/wasm/tests/counter/main.rt" .
@@ -92,7 +98,7 @@ reject_translation() {
             and (.initializer.writes | length) > 0 and .proof == "unchecked"'
     )
     cd "$work/external project"
-    RATTLE_HOST_HOME="$work/prefix/wasm" node --test "$root/tools/wasm/tests/pure.test.mjs"
+    RATTLE_HOST_HOME="$work/prefix/wasm" node --test "$root"/tools/wasm/tests/{arithmetic,pure}.test.mjs
     mkdir credit
     cd credit
     cp "$root"/tools/wasm/examples/credit/{main.rt,ffi.json} .

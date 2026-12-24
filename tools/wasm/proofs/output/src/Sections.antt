@@ -15,7 +15,7 @@ from RattleWasm.Module use Code, Module, Global, Export as Binding, function, me
 from RattleWasm.Typing use Signature
 from RattleWasm.Numeric use Scalar, i32, i64, f32, f64
 from wasm.Deposit use exported, wrapper, frame, body, adapter, forward, Code as Op, end as finish,
-    trap, greater, minus, plus, get, put, call, branch, block, choose
+    trap, greater, minus, plus, get, put, call, branch, block, choose, guard, maximum
 
 abbrev Bytes : Type 0
 Bytes = List ℕ
@@ -252,7 +252,7 @@ indexed b = cond (eqb b 32) (some get)
     (cond (eqb b 12) (some branch) none)))
 
 abbrev simple : ℕ → Reader (Op → Op)
-simple b bs = select (unary b)
+simple b bs = cond (eqb b 66) (tagged 127 (λ rest. some (maximum, rest)) bs) (select (unary b))
   where
     select : Option (Op → Op) → Option ((Op → Op) × Bytes)
     select (some f) = some (f, bs)
@@ -263,8 +263,11 @@ operator read b bs =
     cond (eqb b 2)
         (byte bs >>= λ ty. read 11 ty.1 >>= λ body. some (block ty.0 body.0, body.1))
         (cond (eqb b 4)
-            (tagged 64 (read 5) bs >>= λ yes-arm. read 11 yes-arm.1 >>= λ no-arm.
-                some (choose yes-arm.0 no-arm.0, no-arm.1))
+            -- The single-arm check must call abort(6) and end in unreachable.
+            (cond (equal (take 7 bs) [ 64, 65, 6, 16, 0, 0, 11 ])
+                (some (guard, drop 7 bs))
+                (tagged 64 (read 5) bs >>= λ yes-arm. read 11 yes-arm.1 >>= λ no-arm.
+                    some (choose yes-arm.0 no-arm.0, no-arm.1)))
             (simple b bs))
 
 abbrev sequence : ℕ → ℕ → Reader Op

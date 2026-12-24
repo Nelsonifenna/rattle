@@ -122,23 +122,30 @@ test('converts an inspected profile module for Node WASI preview1', () => {
     assert.deepEqual(readFileSync(out), readFileSync(new URL('./counter/expected.txt', import.meta.url)))
 })
 
-test('Stop both Preview 1 hosts at a lossy cast after writing the first line', () => {
-    build(readFileSync(new URL('./casts/loss.rt', import.meta.url)), dir, 'wasi')
-    const file = join(dir, 'program.wasi.wasm')
-    const out = join(dir, 'before')
-    const stdout = openSync(out, 'w')
-    try {
-        const wasi = new WASI({ stdout, returnOnExit: true, version: 'preview1', args: [], env: {} })
-        const instance = new WebAssembly.Instance(new WebAssembly.Module(readFileSync(file)), {
-            wasi_snapshot_preview1: wasi.wasiImport
-        })
-        assert.equal(wasi.start(instance), 1)
-    } finally {
-        closeSync(stdout)
-    }
-    assert.equal(readFileSync(out, 'utf8'), 'before\n')
-    compare(file, 'deny', 1, 'before\n', '')
-})
+for (const name of [
+    'casts/loss',
+    'arithmetic/overflow',
+    'arithmetic/division-by-zero',
+    'arithmetic/shift-out-of-range'
+]) {
+    test(`Keep the first line in both Preview 1 hosts when ${name} faults`, () => {
+        build(readFileSync(new URL(`./${name}.rt`, import.meta.url)), dir, 'wasi')
+        const file = join(dir, 'program.wasi.wasm')
+        const out = join(dir, 'before')
+        const stdout = openSync(out, 'w')
+        try {
+            const wasi = new WASI({ stdout, returnOnExit: true, version: 'preview1', args: [], env: {} })
+            const instance = new WebAssembly.Instance(new WebAssembly.Module(readFileSync(file)), {
+                wasi_snapshot_preview1: wasi.wasiImport
+            })
+            assert.equal(wasi.start(instance), 1)
+        } finally {
+            closeSync(stdout)
+        }
+        assert.equal(readFileSync(out, 'utf8'), 'before\n')
+        compare(file, 'deny', 1, 'before\n', '')
+    })
+}
 
 test('rejects a module with a live unsupported remainder call', () => {
     const wat = join(dir, 'live-remainder.wat')

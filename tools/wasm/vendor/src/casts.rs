@@ -79,9 +79,7 @@ impl<'p> Compiler<'p> {
     }
 
     pub fn reject_loss(&mut self) {
-        self.f.code.if_();
-        self.abort(ABORT_LOSSY_CAST);
-        self.f.code.end();
+        self.abort_if(ABORT_LOSSY_CAST);
     }
 
     // Keep the operand on the stack. Omit bounds already guaranteed by its type.

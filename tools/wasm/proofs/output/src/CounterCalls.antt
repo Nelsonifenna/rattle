@@ -71,15 +71,16 @@ source-calls bs = read-requests bs >>= λ requests.
     collect [ a, b, c ] tail = some (main-id ∷ (targets (lower-func (main a b c)).body ++ tail))
     collect _ _ = none
 
--- Only main has an extra stack guard. The two specializations of display
--- share an ID but have distinct slots for the integer and the boolean.
+-- Main checks the stack. The method calls the Rust panic handler first
+-- and has one more direct abort at the strict u64 addition.
 abbrev guest-calls : Program → List Binding → Option (List ℕ)
 guest-calls p rows = resolve p p.entry >>= λ entry. resolve p 16 >>= λ start.
     resolve p 20 >>= λ method. collect (calls entry.code) (calls start.code) (calls method.code)
   where
     collect : List ℕ → List ℕ → List ℕ → Option (List ℕ)
-    collect [ i ] (guard ∷ rest) tail =
-        cond (eqb i 16 && eqb guard 0) (ids rows (i ∷ (rest ++ tail))) none
+    collect [ i ] (guard ∷ rest) [ panic, overflow ] =
+        cond (eqb i 16 && eqb guard 0 && eqb overflow 0)
+          (ids rows (i ∷ (rest ++ [ panic ]))) none
     collect _ _ _ = none
 
 abbrev agree : Option (List ℕ) → Option (List ℕ) → Type 0
