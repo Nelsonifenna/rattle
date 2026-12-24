@@ -26,7 +26,7 @@ rustup run 1.99.1 cargo --version >/dev/null
 
 echo 'step=init'
 avm-local-stand init --state "$STATE" --wasmtime-profile "$PROFILE" > "$WORK/init.json"
-export AVM_EXAMPLE_PACKAGE_OWNER_PUBKEY="$(jq -er .identities.package_owner "$WORK/init.json")"
+AVM_EXAMPLE_PACKAGE_OWNER_PUBKEY="$(jq -er .identities.package_owner "$WORK/init.json")"
 
 EXAMPLE="$SDK/examples/contract-a-v1"
 echo 'step=build'

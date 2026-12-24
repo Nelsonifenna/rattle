@@ -107,19 +107,12 @@ fn take(files: &Files, name: &str) -> Result<Value> {
             .ok_or_else(|| incomplete(format!("Missing {name}")))?,
     )
 }
-fn missing_proofs(registry: &Value) -> Vec<Value> {
+pub fn missing_proofs(registry: &Value) -> Vec<Value> {
     PROPERTIES.iter().map(|name|{
         let declared=registry["properties"].as_array().is_some_and(|props|props.iter().any(|p|p["propertyId"]==*name));
         json!({"propertyId":name,"actor":"vault","version":"1","status":"missing","declared":declared,
             "code":if declared{"CHECKER_RECORD_REQUIRED"}else{"MISSING_OBLIGATION"}})
     }).collect()
-}
-pub fn prove(args: Project) -> Result<Value> {
-    let root = &args.project;
-    load(root)?;
-    let reg = wire::read(&input::confined(root, Path::new(REGISTRY))?)?;
-    Ok(json!({"operation":"prove","modelProof":"unproved","exit":3,
-        "obligations":missing_proofs(&reg),"coverage":"none","diagnostics":["REQUIRED_PROOFS_MISSING"]}))
 }
 fn evaluate(files: &mut Files, strict: bool, claim: &str) -> Result<Value> {
     let lock = take(files, "lock.json")?;
@@ -152,6 +145,23 @@ fn evaluate(files: &mut Files, strict: bool, claim: &str) -> Result<Value> {
     if observed.len() > steps.len() {
         return Err(invalid("Unbound observation after case"));
     }
+    let checked = if files.contains_key("proof/checker.json") {
+        Some(take(files, "proof/checker.json")?)
+    } else {
+        None
+    };
+    let native = if let Some(c) = &checked {
+        if reg != crate::proof::registry()
+            || files.get("proof/model.rt").map(Vec::as_slice) != Some(crate::proof::BODY)
+            || files.get("proof/reservation.antt").map(Vec::as_slice) != Some(crate::proof::SPECS)
+            || files.get("proof/Lib.antt").map(Vec::as_slice) != Some(crate::proof::PROOFS)
+        {
+            return Err(incomplete("Changed inputs for reviewed model"));
+        }
+        Some(crate::proof::reference(c, steps.len())?)
+    } else {
+        None
+    };
     let mut state = scenario["initial"].clone();
     let mut gaps = vec![];
     let mut expected = vec![];
@@ -171,6 +181,15 @@ fn evaluate(files: &mut Files, strict: bool, claim: &str) -> Result<Value> {
         let mut want = reply["projectedAfter"].clone();
         want["decision"] = reply["decision"].clone();
         want["effects"] = reply["orderedEffects"].clone();
+        if let Some(rows) = &native
+            && rows[i] != want
+        {
+            return Err(Problem(
+                5,
+                "ORACLE_DISAGREEMENT",
+                format!("Rattle and Rust disagree at step {i}"),
+            ));
+        }
         graph.push(json!({"index":i,"actor":"vault","target":profile,"prior":i.checked_sub(1),"input":c,"raw":format!("raw/observations.json#/steps/{i}")}));
         let got = observed.get(i).unwrap_or(&Value::Null);
         let mut entire = true;
@@ -203,10 +222,21 @@ fn evaluate(files: &mut Files, strict: bool, claim: &str) -> Result<Value> {
     } else {
         "matched"
     };
-    let proof = missing_proofs(&reg);
+    let proof = if checked.is_some() {
+        let mut props = reg["properties"].clone();
+        for p in props.as_array_mut().unwrap() {
+            p["proof"] = json!("checked")
+        }
+        props
+    } else {
+        json!(missing_proofs(&reg))
+    };
     let mut diagnostics = gaps;
     if strict {
-        diagnostics.push(json!({"code":"REQUIRED_PROOFS_MISSING"}));
+        if checked.is_none() {
+            diagnostics.push(json!({"code":"REQUIRED_PROOFS_MISSING"}));
+        }
+        diagnostics.push(json!({"code":"NATIVE_OBSERVATIONS_MISSING"}));
     }
     if claim != "local" {
         diagnostics.push(json!({"code":"MISSING_ANCHOR"}));
@@ -214,21 +244,21 @@ fn evaluate(files: &mut Files, strict: bool, claim: &str) -> Result<Value> {
     if !first.is_null() {
         diagnostics.push(json!({"code":"CONTRADICTION","first":first}));
     }
-    let exit = if strict {
+    let exit = if strict && checked.is_none() {
         3
     } else if claim != "local" {
         5
     } else {
         match trace {
             "mismatch" => 4,
-            "matched" => 0,
+            "matched" if !strict => 0,
             _ => 5,
         }
     };
     let report = json!({"schema":"wc/report/1","operation":if strict{"check"}else{"compare"},"exit":exit,
         "claim":claim,"target":profile,"actor":"vault","version":"1","origin":"synthetic",
         "sourceBinding":"not-requested","codeBinding":"unknown","interfaceBinding":"assumed","runtimeAdmission":"not-run",
-        "anchor":"local","modelProof":"unproved","traceCheck":trace,"coverage":"partial",
+        "anchor":"local","modelProof":if checked.is_some(){"proved"}else{"unproved"},"traceCheck":trace,"coverage":"partial",
         "implementationEquivalence":"not-proved","firstMismatch":first,"diagnostics":diagnostics,
         "completedSteps":completed,"requiredSteps":steps.len(),"observedSchedules":1,"requiredSchedules":15,
         "assumptions":scope["assumptions"],"trust":["wc-oracle (Rust reference)","WC JSON bridge","synthetic inputs"],
@@ -244,7 +274,7 @@ fn evaluate(files: &mut Files, strict: bool, claim: &str) -> Result<Value> {
     }
     Ok(report)
 }
-fn bundle_dir(root: &Path) -> Result<PathBuf> {
+pub fn bundle_dir(root: &Path) -> Result<PathBuf> {
     let mut base = root.to_path_buf();
     for dir in [".rattle-contract", "runs"] {
         base.push(dir);
@@ -270,13 +300,18 @@ pub fn run(args: Run, strict: bool) -> Result<Value> {
         if root.join(LOCK).exists() {
             verify(root)?;
         }
-        let mut r = prove(Project {
+        let mut r = crate::proof::prove(Project {
             project: args.project,
         })?;
         r["operation"] = json!("check");
         r["claim"] = json!(args.claim);
         r["traceCheck"] = json!("not-run");
-        r["diagnostics"] = json!(["REQUIRED_PROOFS_MISSING", "NATIVE_OBSERVATIONS_MISSING"]);
+        if r["exit"] == 0 {
+            r["exit"] = json!(5);
+            r["diagnostics"] = json!(["NATIVE_OBSERVATIONS_MISSING"]);
+        } else {
+            r["diagnostics"] = json!(["REQUIRED_PROOFS_MISSING", "NATIVE_OBSERVATIONS_MISSING"]);
+        }
         return Ok(r);
     }
     let lock = verify(root)?;
@@ -291,6 +326,13 @@ pub fn run(args: Run, strict: bool) -> Result<Value> {
         .evidence
         .ok_or_else(|| incomplete("Supply --evidence with observed steps"))?;
     let mut files = Files::new();
+    if m["model"] == "reservation-v1" && strict {
+        let proof = crate::proof::prove(Project {
+            project: args.project.clone(),
+        })?;
+        files.insert("proof/checker.json".into(), json_bytes(&proof["checker"]));
+        files.insert("proof/Lib.antt".into(), crate::proof::PROOFS.to_owned());
+    }
     for (key, name) in [
         ("scope.json", SCOPE),
         ("projection.json", PROJECTION),

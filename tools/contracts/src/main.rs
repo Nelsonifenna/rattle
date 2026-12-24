@@ -1,6 +1,8 @@
 //! WC/1 driver. Each command reports only the operation it completed.
 mod adapters;
 mod avm_runtime;
+mod binding;
+mod build;
 mod capture;
 mod compare;
 mod evidence;
@@ -8,6 +10,7 @@ mod input;
 mod near_runtime;
 mod patches;
 mod project;
+mod proof;
 mod receipts;
 mod resources;
 mod wasm;
@@ -29,6 +32,7 @@ struct Cli {
 #[derive(Subcommand)]
 enum Command {
     Init(project::Init),
+    Build(build::Build),
     Attach(project::Attach),
     Doctor(project::Project),
     Generate(project::Generate),
@@ -91,6 +95,14 @@ struct Inspect {
     /// Expected 32-byte account ID in lowercase hex
     #[arg(long, requires = "readback")]
     account_id: Option<String>,
+    /// Compare a saved ACAB and descriptor against their state schema
+    #[arg(long, requires = "wasm")]
+    acab: Option<PathBuf>,
+    #[arg(long, requires = "wasm")]
+    descriptor: Option<PathBuf>,
+    /// Bind all three digests to an independently retained build report
+    #[arg(long, requires_all=["acab","descriptor"])]
+    build_report: Option<PathBuf>,
 }
 
 #[derive(Debug)]
@@ -151,17 +163,50 @@ fn inspect(args: &Inspect, report: &mut Value) -> Result<u8> {
     report["codeBinding"] = json!("local-only");
     report["inventory"] = json!(inventory);
     report["profile"] = json!(findings);
+    if args.acab.is_some() || args.descriptor.is_some() {
+        if args.target != Target::Acki {
+            return Err(invalid("AVM companions require acki-avm-v2"));
+        }
+        let (Some(a), Some(d)) = (&args.acab, &args.descriptor) else {
+            return Err(Problem(
+                5,
+                "MISSING_COMPANION",
+                "Supply both ACAB and descriptor".into(),
+            ));
+        };
+        let acab = input::read(a, input::BYTE_LIMIT)?;
+        let descriptor = input::read(d, 1024)?;
+        let mut triple = binding::avm(&bytes, &acab, &descriptor)?;
+        triple["buildBinding"] = json!("unverified");
+        if let Some(record) = &args.build_report {
+            let record = wire::read(record)?;
+            for (file, data) in [
+                ("contract.wasm", bytes.as_slice()),
+                ("contract.acab", acab.as_slice()),
+                ("contract.descriptor", descriptor.as_slice()),
+            ] {
+                let compared = &record["actors"][0]["comparison"][file];
+                if compared["leftSha256"] != digest(data) || compared["rightSha256"] != digest(data)
+                {
+                    return Err(Problem(2, "ARTIFACT_MISMATCH", file.into()));
+                }
+            }
+            triple["buildBinding"] = json!("matching-supplied-digests");
+        }
+        report["triple"] = triple;
+    }
     Ok(if conflict { 2 } else { 0 })
 }
 
 fn dispatch(command: Command) -> Result<Value> {
     match command {
+        Command::Build(args) => build::run(args),
         Command::Init(args) => project::init(args),
         Command::Attach(args) => project::attach(args),
         Command::Doctor(args) => project::doctor(args),
         Command::Generate(args) => project::generate(args),
         Command::Lock(args) => project::lock(args),
-        Command::Prove(args) => compare::prove(args),
+        Command::Prove(args) => proof::prove(args),
         Command::Compare(args) => compare::run(args, false),
         Command::Check(args) => compare::run(args, true),
         Command::Replay(args) => compare::replay(args),

@@ -26,6 +26,23 @@
     "exit": { "enum": [0, 2, 5] },
     "sha256": { "$ref": "#/$defs/digest" },
     "size": { "type": "integer", "minimum": 0, "maximum": 16777216 },
+    "triple": {
+      "type": "object", "additionalProperties": false,
+      "required": ["wasmBlake3", "acabAvmAbiBlake3", "descriptorBlake3", "executionMode", "stateSchemaId", "buildBinding", "descriptorCodeBinding"],
+      "properties": {
+        "wasmBlake3": { "$ref": "#/$defs/digest" },
+        "acabAvmAbiBlake3": { "$ref": "#/$defs/digest" },
+        "descriptorBlake3": { "$ref": "#/$defs/digest" },
+        "stateSchemaId": { "$ref": "#/$defs/digest" },
+        "executionMode": { "enum": [0, 1, 2] },
+        "dappLocal": { "type": "boolean" },
+        "ownerKeyOffset": { "type": ["integer", "null"] },
+        "batchLimits": { "type": "object" },
+        "trustAssumptions": { "type": "array", "items": { "type": "string" } },
+        "buildBinding": { "enum": ["unverified", "matching-supplied-digests"] },
+        "descriptorCodeBinding": { "const": "none-in-descriptor" }
+      }
+    },
     "error": {
       "type": "object", "additionalProperties": false, "required": ["code", "message"],
       "properties": { "code": { "type": "string" }, "message": { "type": "string" } }

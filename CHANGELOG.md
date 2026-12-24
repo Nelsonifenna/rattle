@@ -2,8 +2,6 @@
 
 ## Unreleased
 
-- Added [reservation projects and offline replay](tools/contracts/README.md#replay-the-example), a [Rattle model](tools/contracts/model/) and a [local NEAR sandbox test](tools/contracts/adapters/near/)
-- Added [offline contract inspection](tools/contracts/) for NEAR and Acki Nacki Wasm modules and saved AVM account payloads
 - Proved [signed division, rounding and the ADD and QADD stack rules](tvm-model/CLAIM.md#signed-arithmetic) in AnTT and checked 36 Fift results
 - Indexed [919 TVM instructions](tvm-model/COVERAGE.md) and compared [24 arithmetic programs](tvm-model/README.md) in Lean and Fift
 - Reported the module, definition, goal and kind of a [rejected Tolk proof](tools/tolk/README.md#read-the-result) in JSON
@@ -17,6 +15,8 @@
 - Added a [WASM skill](skills/rattle-wasm/SKILL.md) and a [deposit example](docs/index.md#run-a-wasm-library) that shares one module between JavaScript and Go
 - Updated the [agent prompts](docs/llms.txt) to reuse the project pin, prebuilt tools and expected behavior for native programs, Tolk, WebAssembly and AnTT
 - Documented how to [check a standalone AnTT library](docs/index.md#check-an-antt-library) with the checker included in the WASM archive
+- Added [reservation projects and offline replay](tools/contracts/README.md#replay-the-example), a [Rattle model](tools/contracts/model/) and a [local NEAR sandbox test](tools/contracts/adapters/near/)
+- Added [offline contract inspection](tools/contracts/) for NEAR and Acki Nacki Wasm modules and saved AVM account payloads
 - Allowed comments and quoted literals such as `"thread"` in the [standalone WASM profiles](tools/wasm/tests/source.test.mjs) and rejected external modules across comments
 - Selected both WASM and installer checks when the [report validator](tools/wasm/tests/validate-report.mjs) changes alone
 - Derived the [three Counter writes](tools/wasm/proofs/output/src/CounterTrace.antt) from the installed module in AnTT and rejected a redirect to stderr and a trap before output

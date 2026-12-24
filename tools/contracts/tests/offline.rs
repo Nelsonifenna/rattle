@@ -189,3 +189,106 @@ fn c02_sidecar_never_writes_to_the_workspace() {
     assert_eq!(fs::read(out.join("artifacts/contract.wasm")).unwrap(), wasm);
     assert!(read(&out.join("original.json"))["vault.wasm"].is_string());
 }
+#[test]
+fn c10_first_changed_byte_blocks_source_binding() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("vault.wasm");
+    let other = dir.path().join("rebuild.wasm");
+    let mut guest = wat::parse_str("(module)").unwrap();
+    fs::write(&source, &guest).unwrap();
+    guest.extend([0, 2, 1, b'x']); // A valid trailing custom section
+    fs::write(&other, &guest).unwrap();
+    let p = dir.path().join("review");
+    let p = p.to_str().unwrap();
+    command(
+        &[
+            "attach",
+            "--target",
+            "near-wasm-v1",
+            "--wasm",
+            source.to_str().unwrap(),
+            "--out",
+            p,
+        ],
+        0,
+    );
+    command(&["lock", "--update", "--project", p], 0);
+    let result = command(
+        &[
+            "build",
+            "--project",
+            p,
+            "--rebuilt",
+            other.to_str().unwrap(),
+        ],
+        0,
+    );
+    assert_eq!(result["comparison"]["firstDifference"], 8);
+    assert_eq!(result["sourceBinding"], "different");
+    assert_eq!(result["runtimeAdmission"], "not-run");
+}
+#[test]
+fn a02_preserves_inventory_and_refuses_conflicting_companions() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("vault.wasm");
+    let abi = dir.path().join("vault.acab");
+    let descriptor = dir.path().join("vault.descriptor");
+    let v: Value = serde_json::from_str(include_str!("fixtures/avm/reservation.json")).unwrap();
+    let mut acab = hex::decode(v["acab"].as_str().unwrap()).unwrap();
+    fs::write(&abi, &acab).unwrap();
+    fs::write(
+        &descriptor,
+        hex::decode(v["descriptor"].as_str().unwrap()).unwrap(),
+    )
+    .unwrap();
+    fs::write(
+        &source,
+        wat::parse_str(include_str!("fixtures/acki.wat")).unwrap(),
+    )
+    .unwrap();
+    let args = [
+        "inspect",
+        "--target",
+        "acki-avm-v2",
+        "--wasm",
+        source.to_str().unwrap(),
+        "--acab",
+        abi.to_str().unwrap(),
+        "--descriptor",
+        descriptor.to_str().unwrap(),
+    ];
+    assert!(command(&args[..7], 5)["inventory"].is_object());
+    let partial = command(&args, 0);
+    assert_eq!(partial["triple"]["acabAvmAbiBlake3"], v["abiHash"]);
+    assert_eq!(partial["triple"]["buildBinding"], "unverified");
+    assert_eq!(partial["interfaceBinding"], "raw-only");
+    acab[8] ^= 1;
+    fs::write(&abi, &acab).unwrap();
+    let wrong = command(&args, 2);
+    assert!(wrong["inventory"].is_object());
+    assert_eq!(wrong["error"]["code"], "ACAB_SCHEMA_MISMATCH");
+}
+#[test]
+fn c09_relocking_a_changed_proof_does_not_authorize_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path().join("reserve");
+    let p = d.to_str().unwrap();
+    command(
+        &[
+            "init",
+            "--reference",
+            "--target",
+            "near-wasm-v1",
+            "--out",
+            p,
+        ],
+        0,
+    );
+    let model = d.join("verification/model/src/main.rt");
+    let mut code = fs::read_to_string(&model).unwrap();
+    code.push_str("\n// unreviewed mutation\n");
+    fs::write(&model, code).unwrap();
+    command(&["lock", "--project", p, "--update"], 0);
+    let r = command(&["prove", "--project", p], 3);
+    assert_eq!(r["error"]["code"], "UNREVIEWED_MODEL");
+}

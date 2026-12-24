@@ -12,10 +12,10 @@
       "id": "C01",
       "requirement": "Fresh template: unfilled model blocks check, completed template builds, proves and matches",
       "gate_status": "partial",
-      "scope": "Both starters compile. AnTT checks the arithmetic and history model. Native host comparison remains open",
+      "scope": "Trusted checker and two independent host lanes. Full projection and proof coverage remain open",
       "evidence": [
-        "tools/contracts/tests/offline.rs#c01_c06",
-        "tools/contracts/model/specs/Lib.antt#pub settlement",
+        "tools/contracts/src/proof.rs#run_checker",
+        "tools/contracts/adapters/acki/run.sh#vault.reserve",
         "tools/contracts/adapters/near/tests/sandbox.rs#reservation_receipts"
       ]
     },
@@ -90,15 +90,21 @@
       "id": "C09",
       "requirement": "Model/host/projection swap or saved mismatch detected before replay",
       "gate_status": "partial",
-      "scope": "Index and tool changes before offline replay. Runtime host binding remains open",
+      "scope": "Changed model rejected after an explicit lock update. Bundle mutations and installed tool identity checked",
       "evidence": [
+        "tools/contracts/tests/offline.rs#c09_relocking",
         "tools/contracts/tests/offline.rs#c09_c12"
       ]
     },
     {
       "id": "C10",
       "requirement": "Dirty rebuild, changed optimization or metadata records byte difference and withholds source claim",
-      "gate_status": "blocked"
+      "gate_status": "verified",
+      "scope": "Two isolated rebuilds on both targets and a changed Wasm custom section",
+      "evidence": [
+        "tools/contracts/tests/offline.rs#c10_first",
+        "tools/contracts/src/build.rs#first_difference_includes"
+      ]
     },
     {
       "id": "C11",
@@ -131,15 +137,22 @@
     {
       "id": "A02",
       "requirement": "Missing descriptor, foreign ACAB and unsupported import preserve partial inventory and block dependent claims",
-      "gate_status": "blocked"
+      "gate_status": "partial",
+      "scope": "Corrupt ACAB schema, missing descriptor, wrong import and supplied triple digests. Native admission for a substituted triple remains open",
+      "evidence": [
+        "tools/contracts/tests/offline.rs#a02_preserves",
+        "tools/contracts/tests/inspect.rs#wrong_host_signatures",
+        "tools/contracts/adapters/acki/run.sh#abi_hash"
+      ]
     },
     {
       "id": "A03",
       "requirement": "Wrong key, replayed nonce, external value and post-admission failure distinguish refusal, nonce consumption and charge",
       "gate_status": "partial",
-      "scope": "Real stand refuses a wrong identity and zero fee without changing state",
+      "scope": "Wrong key and external value refused before charge. Admitted duplicate charged while raw state is unchanged. Stand call does not accept a nonce override",
       "evidence": [
-        "tools/contracts/acceptance/avm-stand.sh#AccountKeyNotAllowed"
+        "tools/contracts/adapters/acki/run.sh#ExternalValueNotAllowed",
+        "tools/contracts/adapters/acki/run.sh#state_committed"
       ]
     },
     {

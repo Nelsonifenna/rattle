@@ -103,9 +103,38 @@ The columns are command, decision, free credit, completed credit, A, B and send.
 
 [AnTT](model/specs/Lib.antt) checks the debit and settlement rules, a conservation theorem by induction and a positive witness. The [Rattle contracts](model/src/main.rt) link the two arithmetic functions to those rules. The two-slot command decoder, beneficiary mapping, history construction and SDK wrappers remain trusted
 
-## Run the hosts
+## Prove the reference model
 
-- [NEAR](adapters/near/) builds both guests with Rust 1.99.1 and near-sdk 5.33.0. Set `NEAR_SANDBOX_BIN_PATH` to the Linux x86_64 sandbox 2.13.0 binary, protocol 86. With the locked Cargo dependencies cached, run `adapters/near/run.sh /tmp/near-evidence`. It saves the deployed Wasm, receipt outcomes and raw storage reads. Use a fresh directory
-- [AVM](acceptance/avm-stand.sh) checks the SDK manifest, builds the official contract A example, deploys to an isolated local stand and replays its journal. Set `SDK_SOURCE` to the extracted Linux x86_64 SDK 0.7.7. Run `acceptance/avm-stand.sh /tmp/avm-evidence` with Rust 1.99.1, the Wasm target and jq installed
+Set `WC_BAZEL_PATH` to the absolute path of the Linux x86_64 Bazel 9.3.1 binary. Build the trusted model once as above to populate the local cache. The checker refuses downloads, drift in its source graph and changes to the model after review
+
+```sh
+export WC_MODEL_HOME="$PWD/model"
+rattle-contract init --target near-wasm-v1 --reference --out example
+rattle-contract lock --project example --update
+rattle-contract prove --project example
+```
+
+The checker builds only the trusted model. It compares all project proof inputs as data. A checked model and synthetic observations still leave native coverage open
+
+## Build and run the hosts
+
+On Linux x86_64 install Bubblewrap, Rust 1.99.1 and its `wasm32-unknown-unknown` target. Cache the Cargo dependencies before disconnecting. For AVM set `SDK_SOURCE` to the extracted Linux x86_64 SDK 0.7.7
+
+```sh
+rattle-contract build --project example --out near-build
+adapters/near/run.sh near-build near-evidence
+rattle-contract init --target acki-avm-v2 --reference --out vault
+rattle-contract lock --project vault --update
+rattle-contract build --project vault --out avm-build
+adapters/acki/run.sh avm-build avm-evidence
+```
+
+Each guest builds twice in fresh network namespaces. Compare the original bytes with `build.json`. The two builds establish local repeatability under that recipe. A different toolchain, path or recipe can change the bytes
+
+For an attached binary, `build --project review --rebuilt other.wasm` reports the first changed byte. This mode never runs project hooks
+
+- [NEAR](adapters/near/) checks both guests built with near-sdk 5.33.0. Set `NEAR_SANDBOX_BIN_PATH` to the Linux x86_64 sandbox 2.13.0 binary, protocol 86. The test saves the deployed Wasm, receipt outcomes and raw storage reads. Use a fresh directory
+- [AVM](adapters/acki/run.sh) checks a committed reservation, two admission refusals and a charged duplicate. The destination has no contract. The reservation stays pending
+- [SDK smoke test](acceptance/avm-stand.sh) checks the SDK manifest, builds the official contract A example, deploys to an isolated local stand and replays its journal. Set `SDK_SOURCE` to the extracted Linux x86_64 SDK 0.7.7. Run `acceptance/avm-stand.sh /tmp/avm-evidence` with Rust 1.99.1, the Wasm target and jq installed
 
 The local sandbox and stand do not establish network identity, historical execution or delivery guarantees

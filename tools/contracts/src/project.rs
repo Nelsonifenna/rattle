@@ -42,6 +42,9 @@ pub struct Init {
     pub target: Target,
     #[arg(long,default_value="reservation",value_parser=["reservation"])]
     template: String,
+    /// Include the checked two-ticket example and its proof sources
+    #[arg(long)]
+    reference: bool,
     #[arg(long)]
     out: PathBuf,
 }
@@ -150,7 +153,7 @@ pub fn tree(root: &Path, src: bool) -> Result<Value> {
     scan(root, root, src, &mut files, &mut budget, 0)?;
     Ok(json!(files))
 }
-fn manifest(t: Target) -> Value {
+pub fn manifest(t: Target) -> Value {
     let (kind, package) = match t {
         Target::Near => ("near-sandbox", "wc-near-template"),
         Target::Acki => ("avm-local-stand", "rattle-acki-reservation"),
@@ -239,31 +242,50 @@ fn create(out: &Path, m: Value, attached: bool) -> Result<Value> {
     put(
         out,
         REGISTRY,
-        &json_bytes(&json!({"schema":"wc/obligations/1","properties":properties})),
+        &json_bytes(&if m["model"] == "reservation-v1" {
+            crate::proof::registry()
+        } else {
+            json!({"schema":"wc/obligations/1","properties":properties})
+        }),
     )?;
     put(out, PROJECTION, &json_bytes(&projection()))?;
     put(out, CASE, CASE_BYTES)?;
     put(out, CONTROLS, &json_bytes(&controls()))?;
-    put(
-        out,
-        MODEL,
-        b"// Define transition and prove the obligations before checking this project\n",
-    )?;
-    put(
-        out,
-        "verification/proofs/reservation.antt",
-        b"-- Supply the reviewed reservation theorems\n",
-    )?;
+    if m["model"] == "reservation-v1" {
+        put(out, MODEL, crate::proof::BODY)?;
+        put(out, crate::proof::THEOREMS, crate::proof::SPECS)?;
+        put(out, crate::proof::TACTIC, crate::proof::PROOFS)?;
+    } else {
+        put(
+            out,
+            MODEL,
+            b"// Define transition and prove the obligations before checking this project\n",
+        )?;
+        put(
+            out,
+            "verification/proofs/reservation.antt",
+            b"-- Supply the reviewed reservation theorems\n",
+        )?;
+    }
     generate_at(out, false)?;
     Ok(
         json!({"operation":if attached{"attach"}else{"init"},"project":out,"modelProof":"unproved","target":id(t),"obligations":PROPERTIES}),
     )
 }
 pub fn init(args: Init) -> Result<Value> {
-    create(&args.out, manifest(args.target), false)
+    let mut m = manifest(args.target);
+    if args.reference {
+        m["model"] = json!("reservation-v1");
+    }
+    create(&args.out, m, false)
 }
 pub fn attach(args: Attach) -> Result<Value> {
     let a = args.input;
+    if a.acab.is_some() || a.descriptor.is_some() {
+        return Err(invalid(
+            "Check AVM companions with inspect before attaching raw Wasm",
+        ));
+    }
     if a.readback.is_some() {
         return Err(invalid("Attach requires a source or Wasm"));
     }
@@ -335,7 +357,7 @@ pub fn snapshot(root: &Path) -> Result<Value> {
     Ok(
         json!({"schema":"wc/lock/1","files":files,"inputs":generated(root)?,
         "driver":digest(&input::read(&std::env::current_exe().map_err(io)?,128*1024*1024)?),
-        "oracle":crate::compare::oracle_hash()?,"oracleProtocol":"wc/step/1","sourceBinding":"missing"}),
+        "checkerGraph":crate::proof::graph(),"oracle":crate::compare::oracle_hash()?,"oracleProtocol":"wc/step/1","sourceBinding":"missing"}),
     )
 }
 pub fn verify(root: &Path) -> Result<Value> {
