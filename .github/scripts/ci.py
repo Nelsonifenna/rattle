@@ -21,7 +21,7 @@ ALL = {
     "bootstrap": "Bootstrap isolation and generated files",
     "antt": "Cargo check for AnTT",
     "installer": "Installer and rollback",
-    "contracts": "Contract inventory and AVM readback",
+    "contracts": "Contract evidence and offline replay",
     "unit": "Tolk unit tests and TypeScript coverage",
     "acceptance": "Tolk acceptance",
     "accounting": "Tolk settlement and replay",
@@ -62,7 +62,7 @@ def affected(path):
         "docs/social/preview.svg", "spec/wasm.spec.md",
     }:
         return set()
-    if path == "spec/wasm-contracts.spec.md" or path.startswith("tools/contracts/"):
+    if path == "spec/wasm-contracts.spec.md" or path.startswith(("tools/contracts/", "skills/rattle-contract/")):
         return {"contracts"}
     if auxiliary(path):
         return {"java"} if path == JAVA_DEMO else {"helpers"}

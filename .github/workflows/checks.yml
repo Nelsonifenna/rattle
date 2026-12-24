@@ -135,6 +135,8 @@ jobs:
           python3 acceptance/audit.py
           python3 acceptance/schedules.py
           python3 -B acceptance/interruption.py
+          cargo build --locked
+          packaging/smoke.sh
           status=0
           python3 acceptance/schedules.py --max-schedules 2 > partial.json || status=$?
           test "$status" = 5

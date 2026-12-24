@@ -171,3 +171,24 @@ For AVM use `--target acki-avm-v2 --network "$NETWORK" --genesis "$DISCRIMINATOR
 `bind` runs offline against a locked project. It checks every request, response and saved byte again. Use `--wasm` to select an independent module for a starter. A provider observation cannot authenticate inclusion or finality. Keep captures private and retain the index digest separately
 
 Run `python3 acceptance/bind.py near-fixtures` after the sandbox stops. It checks the code selected at each revision call and rejects changed pages, code and verdicts after reindexing
+
+## Install the offline tools
+
+Build a local candidate with Python 3.11 or later and Rust on Linux x86_64. Choose a new directory and a unique revision label
+
+```sh
+cargo build --release --locked
+python3 packaging/bundle.py pack . candidate "$(git rev-parse --short HEAD)"
+```
+
+Retain the printed digest separately. Verify it through a trusted channel before installation. Keep the installation root private
+
+```sh
+python3 packaging/bundle.py install "$HOME/.local/share/wc" candidate "$SHA256"
+export PATH="$HOME/.local/share/wc/current/bin:$PATH"
+python3 packaging/bundle.py rollback "$HOME/.local/share/wc" "$OLD_REVISION" "$OLD_SHA256"
+```
+
+The installer stages both binaries and their model, templates and inventory schema. It checks every file before changing `current`. Run `packaging/smoke.sh` after a debug build to test missing files, rollback and old replay. Pass a previous source tree with its own debug binaries to exercise a previous driver
+
+**Release decision** Keep WC/1 in draft. The offline tools do not include an AVM stand, a NEAR sandbox or the proof toolchain. A distribution tag depends on the [remaining gates](acceptance/matrix.json)

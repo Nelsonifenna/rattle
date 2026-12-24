@@ -25,6 +25,7 @@ Resolve conflicting pins or expectations before changing files
 |---|---|
 | `MODULE.bazel`, `BUILD.bazel` or a new native program | [Rattle](https://raw.githubusercontent.com/ever-guild/rattle/main/skills/rattle/SKILL.md) and [project setup](index.md) |
 | `antt-project.json` or proof obligations | [AnTT](https://raw.githubusercontent.com/ever-guild/rattle/main/skills/antt/SKILL.md) |
+| `rattle-contract.json`, Rust contracts for NEAR or Acki Nacki, WC/1 evidence | [Rattle Contract](https://raw.githubusercontent.com/ever-guild/rattle/main/skills/rattle-contract/SKILL.md) in development |
 | Standalone `main.rt` for WebAssembly, `ffi.json` or `wasi.json` | [Rattle WASM](https://raw.githubusercontent.com/ever-guild/rattle/main/skills/rattle-wasm/SKILL.md) |
 | `Acton.toml`, `rattle-tolk.json`, a saved TON account or trace | [Rattle Tolk](https://raw.githubusercontent.com/ever-guild/rattle/main/skills/rattle-tolk/SKILL.md) |
 
