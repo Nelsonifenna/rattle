@@ -255,7 +255,11 @@
     {
       "id": "N05",
       "requirement": "JSON U128 boundary, Borsh override, nondefault key and lazy write round-trip byte-exactly",
-      "gate_status": "blocked"
+      "gate_status": "verified",
+      "scope": "Protocol 86 sandbox. JSON decimal boundaries, raw Borsh arguments and returns, custom state key and exact lazy bytes after commit",
+      "evidence": [
+        "tools/contracts/adapters/near/tests/fixtures.rs#fn codecs"
+      ]
     },
     {
       "id": "N06",
@@ -288,20 +292,19 @@
     {
       "id": "N09",
       "requirement": "Yield success, timeout and late resume allow one terminal transition under pinned protocol",
-      "gate_status": "partial",
-      "scope": "Reject two terminal transitions in saved records",
+      "gate_status": "verified",
+      "scope": "Sandbox 2.13.0 with a host-generated token. One continuation on success or timeout, rejected duplicate and late resumes, unchanged terminal state",
       "evidence": [
-        "tools/contracts/src/receipts.rs#multiple_yield"
+        "tools/contracts/adapters/near/tests/fixtures.rs#fn yield_resume"
       ]
     },
     {
       "id": "N10",
       "requirement": "FT resolver 10/8/3 refunds or burns 3 as applicable, used amounts 7 and 10",
-      "gate_status": "partial",
-      "scope": "Synthetic refunds, burns and failed resolver. SDK execution remains open",
+      "gate_status": "verified",
+      "scope": "near-contract-standards 5.33.0 on protocol 86. Check recipient spend, sender registration, supply, refund, burn, used amount, receiver and resolver failures",
       "evidence": [
-        "tools/contracts/src/receipts.rs#unregistered_ft",
-        "tools/contracts/src/receipts.rs#ft_observed"
+        "tools/contracts/adapters/near/tests/fixtures.rs#fn ft_resolver"
       ]
     },
     {

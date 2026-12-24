@@ -138,3 +138,13 @@ For an attached binary, `build --project review --rebuilt other.wasm` reports th
 - [SDK smoke test](acceptance/avm-stand.sh) checks the SDK manifest, builds the official contract A example, deploys to an isolated local stand and replays its journal. Set `SDK_SOURCE` to the extracted Linux x86_64 SDK 0.7.7. Run `acceptance/avm-stand.sh /tmp/avm-evidence` with Rust 1.99.1, the Wasm target and jq installed
 
 The local sandbox and stand do not establish network identity, historical execution or delivery guarantees
+
+## Exercise NEAR callbacks
+
+Run `adapters/near/fixtures.sh near-fixtures` with the pinned sandbox and cached Cargo dependencies. The [sandbox tests](adapters/near/tests/fixtures.rs) retain receipt outcomes and state alongside each guest
+
+- Round-trip JSON and Borsh through the SDK wrappers. Read the custom state key and the lazy value after the write commits
+- Resume one yield. Let another time out. Check both tokens and reject a second completion
+- Transfer 10, spend 7 before resolution and report 8 unused. The SDK refunds 3 to a registered sender or burns 3 after unregistration. Check supply, events and used amounts separately
+
+The token and receiver share one fixture account. Only the pinned SDK resolver is under test. The fixture controls the spend and registration timing

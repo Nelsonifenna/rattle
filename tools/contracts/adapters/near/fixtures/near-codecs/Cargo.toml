@@ -1,0 +1,13 @@
+[package]
+name = "wc-near-codecs-fixture"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+near-sdk = { version = "=5.33.0", features = ["legacy"] }
+serde = { version = "1", features = ["derive"] }
+borsh = { version = "1", features = ["derive"] }

@@ -1,0 +1,12 @@
+[package]
+name = "wc-near-ft-sandbox"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+near-sdk = { version = "=5.33.0", features = ["legacy"] }
+near-contract-standards = "=5.33.0"
