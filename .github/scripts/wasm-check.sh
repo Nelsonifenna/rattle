@@ -103,6 +103,7 @@ export RATTLE_WASM_STAGE="$work/prefix/wasm/stage"
 mkdir -p "$work/vector-access"
 bash tools/wasm/tests/vector-access.sh "$work/stage" "$work/vector-access"
 node --test tools/wasm/tests/{counter/test,profile.test,threads.test,ffi.test,wasi.test,fma.test,library.test}.mjs
+RATTLE_HOST_HOME="$work/prefix/wasm" node --test tools/wasm/tests/exports.test.mjs
 (
     cd tools/wasm
     npm ci --ignore-scripts --no-audit --no-fund
