@@ -52,7 +52,7 @@ export const inputs: Input[] = [
         c4: 'original' as const
     }))
 ]
-export function code(input: Input) {
+export function code(input: Pick<Input, 'codeBocHex'>) {
     const bytes = Buffer.from(input.codeBocHex, 'hex')
     const body = bytes.subarray(13)
     requireEvidence(

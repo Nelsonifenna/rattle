@@ -1,0 +1,33 @@
+from Prim.Native.Nat use ℕ, ◌+◌, ◌*◌, ◌/◌, ◌%◌, ◌^◌, ◌<◌
+from native.Bits use two-pow-pos
+from native.Nat use add-zero, div-eq_of_lt, mod-eq_of_lt, mul-add-div_right, mul-add-mod_self_right,
+    pow-add, suc-mul, mul-le-mul_right, le_refl, add-lt-add_of_le_of_lt, lt_of_lt_of_le
+from std.Path use ap, refl, ◌≡◌, ◌∙◌
+
+-- The remaining width includes all leading zeros in the suffix
+abbrev pub pack : ℕ → ℕ → ℕ → ℕ
+pack rest field tail = field * 2 ^ rest + tail
+
+abbrev pub read-prefix : ℕ → ℕ → ℕ
+read-prefix rest bits = bits / 2 ^ rest
+
+abbrev pub read-tail : ℕ → ℕ → ℕ
+read-tail rest bits = bits % 2 ^ rest
+
+pub pack-prefix : (rest field tail : ℕ) → tail < 2 ^ rest → read-prefix rest (pack rest field tail) ≡ field
+pack-prefix rest field tail bound =
+    mul-add-div_right (two-pow-pos rest) field tail ∙
+    ap (λ x. field + x) (div-eq_of_lt bound) ∙ add-zero field
+
+pub pack-tail : (rest field tail : ℕ) → tail < 2 ^ rest → read-tail rest (pack rest field tail) ≡ tail
+pack-tail rest field tail bound =
+    mul-add-mod_self_right field (2 ^ rest) tail ∙ mod-eq_of_lt bound
+
+pub leading-zeros : (read-prefix 8 513 ≡ 2) × (read-tail 8 513 ≡ 1)
+leading-zeros = (refl, refl)
+
+pub pack-bound : (w x n bits : ℕ) → x < 2 ^ w → bits < 2 ^ n → pack n x bits < 2 ^ (w + n)
+pack-bound w x n bits h k =
+    rw (pow-add 2 w n)
+        (lt_of_lt_of_le (add-lt-add_of_le_of_lt (le_refl (x * 2 ^ n)) k)
+            (rw (suc-mul x (2 ^ n)) at (mul-le-mul_right (2 ^ n) h)))

@@ -1,0 +1,58 @@
+from native.Int use neg_succ
+from std.List use [], ◌∷◌
+from std.Path use ◌≡◌, refl
+from tvm.Cells use ordinary, exotic, view, Read, got, failed, short-bits, missing-ref,
+    unsupported-kind, invalid-cell, load, load-ref, first, load-var, payload, extend, integer
+
+unfoldable pub following : Read → Read
+following (got _ s) = load 8 s
+following (failed e) = failed e
+
+mod _ where
+    unfolding first load load-ref payload extend following
+
+    pub empty : first load-var (ordinary 4 0 []) ≡ got 0 (view 4 0 (ordinary 0 0 []))
+    empty = refl
+
+    pub zeros : first (load 8) (ordinary 16 513 []) ≡ got 2 (view 8 0 (ordinary 8 1 []))
+    zeros = refl
+
+    pub negative-one : extend 8 (first (load 8) (ordinary 8 255 [])) ≡
+        integer (neg_succ 0) (view 8 0 (ordinary 0 0 []))
+    negative-one = refl
+
+    pub last-byte : first load-var (ordinary 12 511 []) ≡ got 255 (view 12 0 (ordinary 0 0 []))
+    last-byte = refl
+
+    pub next-byte : first load-var (ordinary 20 131328 []) ≡ got 256 (view 20 0 (ordinary 0 0 []))
+    next-byte = refl
+
+    pub short-payload : first load-var (ordinary 12 512 []) ≡ failed short-bits
+    short-payload = refl
+
+    pub after-ref : first load-ref (ordinary 7 3 (8 ∷ 9 ∷ [])) ≡
+        got 8 (view 0 1 (ordinary 7 3 (9 ∷ [])))
+    after-ref = refl
+
+    pub no-ref : first load-ref (ordinary 8 255 []) ≡ failed missing-ref
+    no-ref = refl
+
+    pub special : first load-ref exotic ≡ failed unsupported-kind
+    special = refl
+
+    pub too-many-refs : first load-ref (ordinary 0 0 (1 ∷ 2 ∷ 3 ∷ 4 ∷ 5 ∷ [])) ≡ failed invalid-cell
+    too-many-refs = refl
+
+    pub too-wide : first (load 1) (ordinary 1024 0 []) ≡ failed invalid-cell
+    too-wide = refl
+
+    pub largest : first (load 1023) (ordinary 1023 1 []) ≡ got 1 (view 1023 0 (ordinary 0 0 []))
+    largest = refl
+
+    -- The same physical cell contains 0xa5 at bit 0 and 0x4a at bit 1
+    pub at-zero : first (load 8) (ordinary 16 42330 []) ≡ got 165 (view 8 0 (ordinary 8 90 []))
+    at-zero = refl
+
+    pub at-one : following (first (load 1) (ordinary 16 42330 [])) ≡
+        got 74 (view 9 0 (ordinary 7 90 []))
+    at-one = refl

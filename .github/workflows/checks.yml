@@ -174,6 +174,8 @@ jobs:
         run: |
           node tools/tvm/cli.ts steps --antt antt/target/debug/antt --json > "$RUNNER_TEMP/steps.json"
           RATTLE_TVM_ANTT=antt/target/debug/antt node --test tools/tvm/tests/steps.test.ts
+      - name: Check cell reads and both successors of the translated branch
+        run: RATTLE_TVM_ANTT=antt/target/debug/antt node --test tools/tvm/tests/fragment.test.ts
 
   upload-coverage-python:
     needs: [changes, checks]

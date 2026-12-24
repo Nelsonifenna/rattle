@@ -94,6 +94,41 @@ The command runs the original Fift binary too, checks its output and ordinary lo
 
 See [the limits of this comparison](CLAIM.md#individual-steps)
 
+## Check a fixed branch
+
+The [Fift program](reference/fift/branch.fif) loads eight bits, swaps the value above the remaining slice and compares it with 42
+
+`IFJMP` takes the one-byte continuation at bit 48 on equality or continues at bit 64 on inequality
+
+The [AnTT source model](antt/src/Branch.antt) executes seven steps and retains the stack below the slice
+
+The translated block uses a field, a stack slot and two successors
+
+```sh
+node tools/tvm/cli.ts fragment --antt antt/target/debug/antt --json
+node tools/tvm/cli.ts fragment --antt antt/target/debug/antt --boc b5ee9c7201010101000b000012d30701ff2a9171e070 --json
+RATTLE_TVM_ANTT=antt/target/debug/antt node --test tools/tvm/tests/fragment.test.ts
+```
+
+The first command checks the exact BoC, the field at the comparison and the whole branch in a fresh AnTT project, then checks the [recorded VM steps](fixtures/branch-v1.json)
+
+Add `--sources "$TVM_SOURCES"` to repeat both original and observed Fift runs with the [same build](#compare-individual-steps)
+
+The second command leaves the comparison and transition unchecked and exits with 5
+
+The report keeps the verified prefix up to the unsupported byte at bit 24
+
+The last command substitutes a different operand index and then a different jump target in private copies of the translator and requires the checker to reject both at `lift`
+
+| Input bits | Branch | Return at bit | Stack above the initial tail | Gas used |
+|---|---|---:|---|---:|
+| `00101010 101` | Taken | 56 | Three-bit slice and 1 | 129 |
+| `00101011 101` | Fallthrough | 72 | Three-bit slice and 0 | 129 |
+
+The 42 is a comparison constant until a separate declaration identifies the field as an operation tag
+
+See [the exact theorem and its assumptions](CLAIM.md#cell-reads-and-a-fixed-branch)
+
 ## Follow a request
 
 ```mermaid

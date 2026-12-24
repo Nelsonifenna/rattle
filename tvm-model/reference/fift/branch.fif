@@ -1,0 +1,7 @@
+"Asm.fif" include
+<{ 8 LDU SWAP 42 EQINT CONT:<{ 1 PUSHINT }> IFJMP 0 PUSHINT }>c
+dup 0 boc+>B Bx. cr
+constant code
+{ 77 swap <s code <s <b b> 10000 19 0x56c runvmx .s cr { drop } depth 1- times } : trial
+<b 42 8 u, 5 3 u, b> trial
+<b 43 8 u, 5 3 u, b> trial
