@@ -312,7 +312,9 @@ acceptance/avm-profiles.sh "$SDK_074" "$SDK_075" profile-evidence
 
 The NEAR audit follows the reservation fixture through all action receipts, dependencies and refunds. It expects one gas refund per call receipt. The fixture suite also runs both arrival orders, a gas-starved callback, deployment before a callback and a storage stake failure
 
-The AVM batch test uses two internal messages. The second pair traps in `process_batch` and runs individually. Inspect the saved invocation order, raw state and fee journal. The stand reports total batch charges
+The AVM batch test uses two internal messages. The second pair traps in `process_batch`. Both messages run individually with the original bytes and order. The stand records the committed state and fees
+
+Run `python3 acceptance/batch.py batch-evidence` to recheck the separate SDK payment previews. Each batch pays once for two ending pages. Of the 40 SHELL reserved, 39 go to the library collector on success or remain for fallback after the trap. The preview cannot establish a committed credit
 
 The wallet test rotates keys twice over five stand heights. The boundary test reads the mode from each guest input and compares the entire update with the committed data. Run `python3 acceptance/boundary.py boundary-evidence` to repeat the comparison offline
 

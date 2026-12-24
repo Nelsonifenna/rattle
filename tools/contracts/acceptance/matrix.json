@@ -220,11 +220,13 @@
       "id": "A08",
       "requirement": "Batch success/fallback accounts for exactly one committed effects set",
       "gate_status": "verified",
-      "scope": "Two internal inputs reach process_batch. A second pair triggers a trap followed by two process_message calls. Check raw counters, ordering, one committed effect set, replay roots and fees. Page charge decomposition stays open",
+      "scope": "Two inputs commit once. The next batch traps and runs the same two messages individually in order. Check raw state, replay roots and fees. Separate SDK previews price the ending pages once and route the remainder to the library or fallback",
       "evidence": [
         "tools/contracts/acceptance/avm-batch.sh#double-count",
         "tools/contracts/src/lifecycle.rs#BATCH_CONTRADICTION",
-        "tools/contracts/adapters/acki/batch/src/lib.rs#process_batch"
+        "tools/contracts/adapters/acki/batch/src/lib.rs#process_batch",
+        "tools/contracts/acceptance/batch.py#match_fallback",
+        "tools/contracts/acceptance/batch.py#Pay for the batch pages once"
       ]
     },
     {
