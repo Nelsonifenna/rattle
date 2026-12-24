@@ -10,6 +10,7 @@
 - Checked [required snapshot fields](tools/tolk/README.md#require-snapshot-fields) against the model, local execution and saved transactions
 
 - Kept all three [Counter results](tools/wasm/tests/acceptance.mjs) and reported which runner first wrote a different line
+- Added [`rattle-wasm build --wasi --component ADAPTER`](tools/wasm/README.md#wrap-a-preview-1-command). The Wasmtime adapter now uses the guest allocator, so [collections](tools/wasm/vendor/diagnostic/collections/main.rs) prints all 637 bytes
 - Ran a [Rattle argument check](tools/wasm/README.md#check-argument-pairs-with-wasi-03) as a WASI 0.3 command. Checked the same Preview 1 output and file grants with and without a [WASI 0.2 adapter](tools/wasm/README.md#wrap-a-preview-1-command)
 - Added a [WASM skill](skills/rattle-wasm/SKILL.md) and a [deposit example](docs/index.md#run-a-wasm-library) that shares one module between JavaScript and Go
 - Updated the [agent prompts](docs/llms.txt) to reuse the project pin, prebuilt tools and expected behavior for native programs, Tolk, WebAssembly and AnTT

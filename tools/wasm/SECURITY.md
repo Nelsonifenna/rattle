@@ -46,7 +46,9 @@ The [FFI adapter](tests/ffi/) runs with Node.js privileges. Inspect its source a
 
 In the library profile the application controls imports, memory and budgets. Apply the same rules in each embedding. A WASI preopen grants access to the selected directory. Use a fresh directory with only the files required by the guest
 
-For [WASI components](README.md#choose-the-wasi-version) inspect the final interfaces before granting access. The 0.2 adapter can import clocks and files even when the Core guest only prints. The 0.3 example reads the command arguments into a separate 1 MiB memory and passes only their count to the verified function. Its wrapper and the runtime lie outside the certificate
+For [WASI components](README.md#choose-the-wasi-version) inspect the final interfaces before granting access. The 0.2 adapter can import clocks and files even when the Core guest only prints. The [driver](driver.mjs) checks its digest and uses the guest page allocator for the adapter stack and state. A different adapter needs its own allocation and exit checks
+
+The 0.3 example reads the command arguments into a separate 1 MiB memory and passes only their count to the verified function. Its wrapper and the runtime lie outside the certificate
 
 ## Check the evidence
 

@@ -54,7 +54,7 @@ Review the [host boundary](../../tools/wasm/SECURITY.md) before running code. A 
 For [WASI](../../tools/wasm/README.md#choose-the-wasi-version) identify the runtime and the interface version. Ask for the host if the project leaves it open. Grant only the agreed arguments, environment and directories
 
 - For Preview 1 check `wasi.json` and run the module directly
-- For 0.2 wrap the module with the matching Wasmtime command adapter. Report the imports and exported interface from `wasm-tools component wit`
+- For 0.2 run `rattle-wasm build --wasi --component ADAPTER` with the [pinned Wasmtime adapter](../../tools/wasm/tests/component-tools.sh). Read `program.component.wit` and report the imported interfaces. The adapter maps nonzero exit codes to failure. If the code carries a value, check the runtime range and use Preview 1
 - For 0.3 the [pairs example](../../tools/wasm/examples/pairs/) uses its own wrapper. Run `bash build.sh`, check the command world with `wasm-tools component targets` and try one complete and one incomplete pair. Report the proof of `unpaired` separately from the component tests. Other commands need their own bindings
 
 ## Compare the same bytes across hosts

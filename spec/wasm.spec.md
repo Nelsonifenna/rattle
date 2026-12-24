@@ -41,6 +41,7 @@ Install the [prebuilt tools](../docs/index.md#install-the-release) and follow th
 | `rattle-wasm build` | Read a local project and emit a module, its matched JS host and a build report |
 | `rattle-wasm build --threads` | Share guest memory across Node.js workers or isolated browser workers |
 | `rattle-wasm build --wasi` | Emit `program.wasi.wasm` for a Preview 1 runtime with the declared imports |
+| `rattle-wasm build --wasi --component ADAPTER` | Keep Preview 1 and emit a [0.2.12 command and its WIT](#wasi-command-components) with the pinned Wasmtime adapter |
 | `rattle-wasm build --ffi` | Bind the declarations in `ffi.json` to reviewed functions in `ffi.mjs` |
 | `rattle-wasm build --library` | Export the functions named in `ffi.json` for direct calls from a host application |
 | `rattle-wasm run` with the matching `--threads` or `--ffi` flag when needed | Check the bundle and its limits before instantiation, run the program and record stdout and the reason it stopped |
@@ -429,11 +430,23 @@ Narrow the profile if silent truncation cannot be excluded
 
 Keep the [Preview 1 command](../tools/wasm/README.md#run-without-the-js-host) usable without an adapter. Report the format that the runtime actually receives. [WASI 0.3](https://wasi.dev/releases/wasi-p3) uses typed component interfaces and async calls. A Core module with `wasi_snapshot_preview1` imports still targets 0.1
 
-The [installed tests](../tools/wasm/tests/components.sh) use the [pinned tools](../tools/wasm/tests/component-tools.sh)
+The [driver](../tools/wasm/driver.mjs) accepts the Wasmtime 52.0.1 command adapter by digest. Keep the Preview 1 bytes unchanged. For the component, route the adapter's fresh 64 KiB stack and state allocations through [`rattle_map`](../tools/wasm/wasi.mjs). Independent growth can leave Rattle's heap cursor behind. With the default adapter fallback the [collections example](../tools/wasm/vendor/diagnostic/collections/main.rs) stopped after 122 of 637 bytes
+
+Record the component, adapter and WIT digests and the wasm-tools version. Clear earlier component outputs before the next build. The [installed tests](../tools/wasm/tests/components.sh) use the [pinned tools](../tools/wasm/tests/component-tools.sh)
 
 - Run the same command directly and through the Wasmtime adapter. Check the three Counter writes and the `wasi:cli/run@0.2.12` export. Check the argument count with no directory or environment grants, then supply one variable and a directory with a five-byte file
+- Check all 637 output bytes for collections against the [pilot digest](wasm/pilot.tsv). Reject a changed adapter before publishing a component. Rebuild without the adapter and require the original Preview 1 bytes
+- Check `fn main() -> u8 { 20 + 22 }` in Wasmtime. Preview 1 exits with 42. The [command adapter](https://github.com/bytecodealliance/wasmtime/blob/v52.0.1/crates/wasi-preview1-component-adapter/src/lib.rs#L2403-L2414) maps any nonzero code to failure and Wasmtime exits with 1
 - Build [the argument rule](../tools/wasm/examples/pairs/main.rt) as a pure library. Replay the certificate and require the first Core module in the component to match the verified bytes
 - Validate the component against the [released command world](https://github.com/WebAssembly/WASI/releases/tag/v0.3.0). Import only `wasi:cli/environment@0.3.0` for `get-arguments`. Export `wasi:cli/run@0.3.0` with an async result. Require exit 0 for pairs and 1 for an unmatched argument, with no trap or diagnostic output
+
+Run the [installed CLI on all 41 inputs](../tools/wasm/tests/commands.mjs) after checking the [interpreter report](../tools/wasm/tests/results.mjs). Both formats matched stdout on 39 inputs. wazero 1.9.0 preserved all 39 exit codes. The two formats on Wasmtime 52.0.1 preserved 37 codes with default settings
+
+| Input | Result |
+|---|---|
+| `coroutines` | wazero returns 197. Wasmtime rejects 197 in Preview 1. The 0.2 command reports failure |
+| `overflow` | The default Wasmtime stack fills first. With `-W max-wasm-stack=4194304 -W async-stack-size=8388608` both formats reach the Rattle limit and return 1 |
+| `floats`, `threads` | Reject the extra math imports and the request to start a worker. Neither produces a WASI command |
 
 The [installed check](https://github.com/ever-guild/rattle/commit/2234bcca9d8b79ebdbe6b1c2a92c01497b101bff) used the signed alpha.2 compiler, Node.js 24.21.0, Wasmtime 52.0.1 and wasm-tools 1.264.0. All six argument lists matched, including a space, Unicode and an empty value. A valid component with a different export version failed the 0.3 world check. The embedded module had SHA-256 `2846a5e3cc90e85f833362a9a4765cbb5004d0e05625ace43174f02f8d170865`
 

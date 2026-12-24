@@ -198,7 +198,7 @@ The adapter rejects live floating point remainder calls and uses the first 12 by
 | Host expects | What to give it |
 |---|---|
 | WASI 0.1, Preview 1 | The Core module from `rattle-wasm build --wasi` |
-| WASI 0.2 | A command component made with the Wasmtime adapter |
+| WASI 0.2 | The command component from `rattle-wasm build --wasi --component ADAPTER` |
 | WASI 0.3 | The [argument pair example](examples/pairs/) below. Other commands need their own wrapper |
 
 For both component examples, use the installed Rattle tools and the matching `release` directory from [the first example](#run-the-installed-example). On Linux x86-64 this command downloads [Wasmtime 52.0.1](https://github.com/bytecodealliance/wasmtime/releases/tag/v52.0.1), [wasm-tools 1.264.0](https://github.com/bytecodealliance/wasm-tools/releases/tag/v1.264.0), the command adapter and [WASI 0.3 interfaces](https://github.com/WebAssembly/WASI/releases/tag/v0.3.0). It checks each SHA-256 digest
@@ -214,15 +214,18 @@ export PATH="$tools:$PATH"
 In the [Counter project](#run-without-the-js-host) run
 
 ```bash
-rattle-wasm build --wasi
-wasm-tools component new .rattle-wasm/program.wasi.wasm \
-    --adapt "wasi_snapshot_preview1=$tools/wasi_snapshot_preview1.command.wasm" \
-    -o .rattle-wasm/counter.wasm
-wasm-tools component wit .rattle-wasm/counter.wasm
-wasmtime run .rattle-wasm/counter.wasm
+rattle-wasm build --wasi --component "$tools/wasi_snapshot_preview1.command.wasm"
+cat .rattle-wasm/program.component.wit
+wasmtime run .rattle-wasm/program.component.wasm
 ```
 
-The component exports `wasi:cli/run@0.2.12` and prints the same three lines. The adapter adds imports for clocks and files. Review the component imports before granting access to a directory
+Counter prints the same three lines. The component exports `wasi:cli/run@0.2.12`. Review the imports before granting access to a directory. The adapter adds imports for clocks and files
+
+Use `--component` so the [adapter and guest share one page allocator](wasi.mjs). The command keeps the original `program.wasi.wasm` and records both outputs, the adapter digest and the WIT digest in `build.json`
+
+If the exit code carries a value, run the Preview 1 module in a runtime that accepts that code. For example, `fn main() -> u8 { 20 + 22 }` returns 42 in Wasmtime. Its [0.2 adapter](https://github.com/bytecodealliance/wasmtime/blob/v52.0.1/crates/wasi-preview1-component-adapter/src/lib.rs#L2403-L2414) converts every nonzero code to failure. The shell sees 1
+
+[The coroutine example](vendor/diagnostic/coroutines/main.rs) returns 197 in wazero. Wasmtime 52 rejects that code in Preview 1. Use a [library export](#check-your-own-u32-exports) to return a number to another program
 
 ### Check argument pairs with WASI 0.3
 
