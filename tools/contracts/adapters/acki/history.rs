@@ -71,12 +71,81 @@ fn included(row: &Value, verified: &Verified) -> bool {
         == 1
 }
 
+// A base must match both halves of the address and the old image hash.
+// Indexed events can arrive out of order or skip a required predecessor.
+type ImageKey = ([u8; 32], [u8; 32], [u8; 32]);
+
+#[derive(Default)]
+struct Images {
+    known: std::collections::BTreeMap<ImageKey, Vec<u8>>,
+    pending: Vec<(ImageKey, ImageKey, u32, Vec<u8>)>,
+}
+
+impl Images {
+    fn insert(&mut self, key: ImageKey, bytes: Vec<u8>) {
+        avm_account_codec::verify_account_image(key.2, &bytes).unwrap();
+        let mut wrong = key.2;
+        wrong[0] ^= 1;
+        assert!(avm_account_codec::verify_account_image(wrong, &bytes).is_err());
+        self.known.insert(key, bytes);
+    }
+
+    fn resolve(&mut self, blocks: &mut [Value], config: &avm_config::AvmExecutionConfig) {
+        loop {
+            let count = self.pending.len();
+            for (base, next, len, ranges) in std::mem::take(&mut self.pending) {
+                if let Some(previous) = self.known.get(&base) {
+                    let mut image = Vec::new();
+                    avm_block::rebuild_image_ranges(previous, len, &ranges, true, &mut image)
+                        .unwrap();
+                    self.insert(next, image);
+                } else {
+                    self.pending.push((base, next, len, ranges));
+                }
+            }
+            if self.pending.len() == count {
+                break;
+            }
+        }
+        for block in blocks {
+            for update in block["accountUpdates"].as_array_mut().unwrap() {
+                let dapp = h32(update["dappId"].as_str().unwrap());
+                let account = h32(update["accountId"].as_str().unwrap());
+                let body = &mut update["body"];
+                if body.is_null() {
+                    continue;
+                }
+                for (field, output) in
+                    [("oldHash", "previousBalances"), ("newHash", "nextBalances")]
+                {
+                    let hash = h32(body[field].as_str().unwrap());
+                    let balances = self.known.get(&(dapp, account, hash)).map(|image| {
+                        let decoded = avm_account_codec::load_account(hash, image, config).unwrap();
+                        decoded.record.extra.into_iter().map(|(currency, amount)| {
+                            json!({"currencyId":currency,"amount":amount.to_string()})
+                        }).collect::<Vec<_>>()
+                    });
+                    body[output] = json!(balances);
+                }
+            }
+        }
+    }
+}
+
 #[test]
 fn wc_event_membership() {
     let source = json("review/events.json");
     let rows = source.as_array().unwrap();
     assert!(!rows.is_empty());
     let mut evidence = vec![];
+    // One entry per supplied block part, even when several indexed events
+    // reference that same block. Account images are checked separately.
+    let mut block_assertions = vec![];
+    let mut images = Images::default();
+    let mut config = network(
+        "../../../profiles/wasmtime-release-profile.v1",
+        "shellnet/system-minters.txt",
+    );
     let ids = rows
         .iter()
         .map(|row| row["block_id"].as_str().unwrap())
@@ -98,15 +167,76 @@ fn wc_event_membership() {
         let (carried, part) = avm_part(&bytes);
         let leaf = AvmBlockCommitment(leaves[9]);
         assert_eq!(carried, leaf);
-        let mut config = network(
-            "../../../profiles/wasmtime-release-profile.v1",
-            "shellnet/system-minters.txt",
-        );
         // Shellnet does not provide an independently derived config for these blocks.
         config.config_hash = part[8..40].try_into().unwrap();
         let verified = verify(part, leaf, &config);
         let parsed = avm_block::parse_avm_block_part(part, &config).unwrap();
         let delta = parsed.apply_segment.message_queue_delta();
+        let segment = &parsed.apply_segment;
+        let mut updates = Vec::new();
+        for update in segment.account_updates() {
+            let body = update.body_delta_index.map(|index| {
+                let body = segment.account_body_deltas()[index as usize];
+                let key = |hash| (update.address.dapp_id, update.address.account_id, hash);
+                match body.payload {
+                    avm_block::AccountBodyDeltaPayload::FullImage { canonical_bytes } => {
+                        images.insert(key(body.new_account_hash), canonical_bytes.to_vec());
+                    }
+                    avm_block::AccountBodyDeltaPayload::ImageRanges {
+                        new_image_len,
+                        ranges,
+                    } => {
+                        images.pending.push((
+                            key(body.old_account_hash),
+                            key(body.new_account_hash),
+                            new_image_len,
+                            ranges.to_vec(),
+                        ));
+                    }
+                    avm_block::AccountBodyDeltaPayload::ChunkDelta { .. } => {}
+                }
+                json!({
+                    "index":index, "encoding":format!("{:?}",body.representation),
+                    "oldHash":hex(&body.old_account_hash),"newHash":hex(&body.new_account_hash)
+                })
+            });
+            updates.push(json!({
+                "dappId":hex(&update.address.dapp_id),"accountId":hex(&update.address.account_id),
+                "operation":format!("{:?}",update.op),"lastLt":update.last_trans_lt.to_string(),
+                "body":body
+            }));
+        }
+        let mut economics = Vec::new();
+        for (ordinal, record) in segment.economics_delta().records.iter().enumerate() {
+            economics.push(json!({
+                "ordinal":ordinal, "currencyId":record.currency_id, "reason":record.reason,
+                "dappId":hex(&record.account_address.dapp_id),
+                "accountId":hex(&record.account_address.account_id),
+                "debitAmount":record.debit_amount.to_string(),
+                "creditAmount":record.credit_amount.to_string(),
+                "burnAmount":record.burn_amount.to_string()
+            }));
+        }
+        let header = parsed.header;
+        let before = header.previous_state_commitment;
+        let after = header.next_state_commitment;
+        let section = segment
+            .section_bytes(avm_block::SectionKind::EconomicsDelta)
+            .unwrap_or_default();
+        block_assertions.push(json!({
+            "blockId":id, "leaf9":hex(carried.as_ref()), "routingViewId":hex(&header.routing_view_id),
+            "previousStateRoots":{
+                "accountStateRoot":hex(&before.account_state_root),
+                "codeRegistryRoot":hex(&before.code_registry_root),
+                "internalEventRingRoot":hex(&before.internal_event_ring_root)
+            },
+            "nextStateRoots":{
+                "accountStateRoot":hex(&after.account_state_root),
+                "codeRegistryRoot":hex(&after.code_registry_root),
+                "internalEventRingRoot":hex(&after.internal_event_ring_root)
+            },
+            "accountUpdates":updates, "economicsRecords":economics, "economicsHex":hex(section)
+        }));
         for row in rows.iter().filter(|r| r["block_id"] == id) {
             assert!(included(row, &verified), "event missing from block {id}");
             let message = verified
@@ -150,12 +280,13 @@ fn wc_event_membership() {
             );
         }
     }
+    images.resolve(&mut block_assertions, &config.config);
     assert_eq!(evidence.len(), rows.len());
     let missing = evidence
         .iter()
         .filter(|item| item["messageMatched"] != true)
         .count();
-    let report = json!({"checked":evidence,"missingMessageLinks":missing,"inclusion":"relative-to-supplied-block-id",
+    let report = json!({"checked":evidence,"blockAssertions":block_assertions,"missingMessageLinks":missing,"inclusion":"relative-to-supplied-block-id",
         "networkConfig":"hash-from-block-part","chainOrder":"provider","state":"unknown",
         "anchor":"unverified","attestation":"unverified","finality":"unverified",
         "settlement":"unknown","historicalEligible":false});

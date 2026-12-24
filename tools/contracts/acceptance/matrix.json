@@ -188,25 +188,31 @@
       "id": "A05",
       "requirement": "Previous image sizes 65535/65536/65537 select full/full/patch, reject overlap and wrong mode",
       "gate_status": "verified",
-      "scope": "Previous image measured by journal deltas and decoded guest input. Full, full and patch verified byte for byte. SDK refused wrong mode and overlap with no guest output",
+      "scope": "Previous image measured by journal deltas and decoded guest input. Full, full and patch verified byte for byte. SDK refused wrong mode and overlap with no guest output. The SDK patch example also checks a 65,540-byte isolated state",
       "evidence": [
         "tools/contracts/acceptance/avm-boundary.sh#boundary.set",
         "tools/contracts/acceptance/boundary.py#sizes ==",
-        "tools/contracts/adapters/acki/boundary/src/lib.rs#StateUpdate::DataPatchList"
+        "tools/contracts/adapters/acki/boundary/src/lib.rs#StateUpdate::DataPatchList",
+        "tools/contracts/acceptance/avm-examples.sh#packaged_lifecycle.py",
+        "tools/contracts/acceptance/examples.py#contract-batch-patch"
       ]
     },
     {
       "id": "A06",
       "requirement": "Same-DApp split/unsplit and failures preserve payer, meter, reserve, value and terminal status",
       "gate_status": "partial",
-      "scope": "Nine stand deliveries cover unsplit same-DApp, paid cross-DApp, remote and callback failures, rent and frozen rejection. The SDK routing index separates the original accounts under a controlled split. A paid replay verifies cost. No committed post-split reserve transfer was observed. The split check exits 5",
+      "scope": "Nine stand deliveries cover unsplit same-DApp, paid cross-DApp, remote and callback failures, rent and frozen rejection. The SDK routing index separates the original accounts under a controlled split. A paid replay verifies cost. No committed post-split reserve transfer was observed. The split check exits 5. Four cross-DApp escrow runs check payment, refusal, full return and retry",
       "evidence": [
         "tools/contracts/acceptance/avm-routing.sh#route.deploy",
         "tools/contracts/acceptance/routing.py#paidReplay",
         "tools/contracts/adapters/acki/split.rs#resolve_thread",
         "tools/contracts/acceptance/split.py#observedSplitSettlement",
         "tools/contracts/src/resources.rs#charge_depends_on_route_and_success_not_callback_request",
-        "tools/contracts/src/resources.rs#eight_scenario_vectors"
+        "tools/contracts/src/resources.rs#eight_scenario_vectors",
+        "tools/contracts/adapters/acki/escrow/src/lib.rs#RETRY_SELLER",
+        "tools/contracts/acceptance/avm-escrow.sh#award-buyer",
+        "tools/contracts/acceptance/escrow.py#def pair",
+        "tools/contracts/acceptance/escrow_vectors.py#native_only"
       ]
     },
     {
@@ -237,24 +243,28 @@
       "id": "A09",
       "requirement": "Publish/default/upgrade with pending operation binds selected code and migration",
       "gate_status": "verified",
-      "scope": "Publish and switch the default while the original instance retains v1. Check both raw selections, package, code blobs, descriptor bytes, handler intent and the pending 1/0 counters through migration. No claim of callback delivery",
+      "scope": "Publish and switch the default while the original instance retains v1. Check both raw selections, package, code blobs, descriptor bytes, handler intent and the pending 1/0 counters through migration. No claim of callback delivery. The SDK examples check a separate authorized upgrade and two rejections",
       "evidence": [
         "tools/contracts/acceptance/avm-upgrade.sh#inspect-before-upgrade",
         "tools/contracts/acceptance/upgrade.py#default_id",
-        "tools/contracts/acceptance/upgrade.py#raw_executor_output"
+        "tools/contracts/acceptance/upgrade.py#raw_executor_output",
+        "tools/contracts/acceptance/examples.py#version-upgrade"
       ]
     },
     {
       "id": "A10",
       "requirement": "Two latest reads, event-only data and consumed status cannot claim common finalized snapshot or historical pass",
       "gate_status": "verified",
-      "scope": "Two latest reads, event-only input and consumed status cannot prove a common cut. Recheck both IDs, cursors and block links. The SDK verifies two of five indexed rows against leaf 9 and decodes three other stand blocks. Anchor and finality remain unchecked",
+      "scope": "Two latest reads, event-only input and consumed status cannot prove a common cut. Recheck both IDs, cursors and block links. The SDK verifies two of five indexed rows against leaf 9 and decodes three other stand blocks. Anchor and finality remain unchecked. Group records by block. Verify full images and available range bases by address and hash. Account images alone leave the active routing rules unknown",
       "evidence": [
         "tools/contracts/tests/offline.rs#a10_provider_observations_cannot_establish_a_finalized_cut",
         "tools/contracts/src/acquire.rs#avm_readback_is_latest_only_and_uses_both_ids",
         "tools/contracts/src/acquire/events.rs#replay_follows_both_ids_across_pages_and_rejects_bad_joins",
         "tools/contracts/acceptance/avm-history.sh#real_blocks",
-        "tools/contracts/adapters/acki/history.rs#wc_event_membership"
+        "tools/contracts/adapters/acki/history.rs#wc_event_membership",
+        "tools/contracts/adapters/acki/history.rs#rebuild_image_ranges",
+        "tools/contracts/acceptance/blocks.py#economicsHex",
+        "tools/contracts/acceptance/blocks.py#Events differ from the staged capture"
       ]
     },
     {

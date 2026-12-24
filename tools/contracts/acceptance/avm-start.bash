@@ -33,7 +33,7 @@ art="$work/examples/$fixture/target/avm"
 stand(){ local c=$1; shift; "$sdk/bin/avm-local-stand" "$c" --state "$PWD/state" --wasmtime-profile "$profile" "$@"; }
 stand init > init.json
 owner=$(jq -er ".identities.${identity:-developer}" init.json)
-args=(--wasm "$art/contract.wasm" --acab "$art/contract.acab" --descriptor "$art/contract.descriptor" --salt-hex "$(printf %s "$fixture" | od -An -tx1 | tr -d ' \n')" --init-json null --owner-id "$owner" --block-time 1800000000 --created-at 1800000000 --expire-at 1800003600 --fuel-fee-shells 1000)
+args=(--wasm "$art/contract.wasm" --acab "$art/contract.acab" --descriptor "$art/contract.descriptor" --salt-hex "$(printf %s "$fixture" | od -An -tx1 | tr -d ' \n')" --init-json "${init_json:-null}" --owner-id "$owner" --block-time 1800000000 --created-at 1800000000 --expire-at 1800003600 --fuel-fee-shells 1000)
 stand deploy --quote-address "${args[@]}" >quote.json
 addr=$(jq -er .address quote.json)
 stand fund-user --address "$addr" --shells "${funding:-100000}" > fund.json

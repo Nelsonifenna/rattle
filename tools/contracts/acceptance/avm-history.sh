@@ -32,9 +32,14 @@ cd "$work"
 printf '\n#[path = "wc/history.rs"]\nmod wc;\n' >> "$base/tests/real_blocks.rs"
 mkdir "$base/tests/wc"
 cp "$here/../adapters/acki/history.rs" "$base/tests/wc/"
+sed -i '/^\[dev-dependencies\]/a avm-account-codec = { path = "../node/libs/avm-account-codec" }' "$base/Cargo.toml"
+sed -i '/^name = "avm-host-verification-tests"$/,/^\]$/ { / "avm-block",/i\ "avm-account-codec",
+}' host/Cargo.lock
 sed -i '/^\[dev-dependencies\]/a avm-event-binary-codec = { path = "../node/libs/avm-event-binary-codec" }' "$base/Cargo.toml"
 sed -i '/^name = "avm-host-verification-tests"$/,/^\]$/ { / "avm-event-capnp-codec",/i\ "avm-event-binary-codec",
 }' host/Cargo.lock
+# SDK tests embed CARGO_MANIFEST_DIR. Never share that executable across captures.
+export CARGO_TARGET_DIR="$work/target"
 export WC_REPORT="$work/history.json"
 export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER="prlimit --as=2147483648 --cpu=90 --"
 if ! cargo +1.98.0 test --offline --locked --manifest-path host/Cargo.toml \
@@ -44,6 +49,7 @@ if ! cargo +1.98.0 test --offline --locked --manifest-path host/Cargo.toml \
   fi
   exit 1
 fi
+python3 -B "$here/blocks.py" "$work/history.json" "$base/fixtures/review/events.json" || exit 5
 cp "$work/history.json" host/PROVENANCE.md "$out/"
 cat "$out/history.json"
 if ! jq -e '.missingMessageLinks == 0' "$out/history.json" >/dev/null; then

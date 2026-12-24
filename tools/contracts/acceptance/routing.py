@@ -18,13 +18,13 @@ def currencies(data):
     return dict(pairs)
 
 
-def internal(row):
+def internal(row, state_size=48):
     # ACMI context and caller, then the balance vector, data and message
     data = bytes.fromhex(row["input"])
     assert data[:4] == b"ACMI"
     offset = 262 + 20 * number(data, 260, 2)
-    assert number(data, offset, 4) == 48
-    offset += 52
+    assert number(data, offset, 4) == state_size
+    offset += 4 + state_size
     length = number(data, offset, 4)
     wire = data[offset+4:offset+4+length]
     assert data[offset+4+length:] == struct.pack("<II", 4, 0)

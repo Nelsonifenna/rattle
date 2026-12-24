@@ -1,0 +1,38 @@
+[build]
+stack_bytes = 32768
+arena_bytes = 131072
+max_memory_bytes = 524288
+
+[descriptor]
+execution_mode = "message_isolated"
+state_schema_id = "e5c0e5c0e5c0e5c0e5c0e5c0e5c0e5c0e5c0e5c0e5c0e5c0e5c0e5c0e5c0e5c0"
+owner_key_offset = 0
+
+[abi]
+init_input_type_id = 3
+state_root_type_id = 1
+
+[[abi.types]]
+id = 1
+kind = "fixed_bytes"
+name = "escrow_state"
+len = 232
+
+[[abi.types]]
+id = 2
+kind = "fixed_bytes"
+name = "escrow_command"
+len = 65
+
+[[abi.methods]]
+name = "escrow.command"
+input_type_id = 2
+
+[[abi.types]]
+id = 3
+kind = "fixed_bytes"
+name = "parties"
+len = 192
+
+[bindings]
+enabled = true

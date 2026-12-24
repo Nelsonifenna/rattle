@@ -259,7 +259,9 @@ The audit reconstructs the read offline. Initial selection belongs to the deploy
 
 The history check needs the pinned SDK and cached host dependencies. It compares all event fields and message hashes against the AVM block part, then reports any missing links with exit 5. A deploy can start in an earlier block. Read `source.json` for coverage and `history.json` for the individual links
 
-The Merkle root binds leaf 9 of 16 to the supplied block ID. The config hash comes from the block part. The provider supplies the order. The check leaves the anchor, attestation, finality and account state open
+The Merkle root binds leaf 9 of 16 to the supplied block ID. The config hash comes from the block part. The provider supplies the order. The anchor, attestation and finality stay open
+
+Read `blockAssertions` once per block. The checker compares ordered debits, credits and burns with the raw economics section. It verifies full images and rebuilds ranges from the same address and old hash. Missing images have `null` balances. A block total cannot tell you which message paid a fee. A routing view ID alone cannot locate a partition
 
 ## Read one imported receiver
 
@@ -302,6 +304,23 @@ Run `packaging/smoke.sh` after a debug build to test missing files, rollback and
 `python3 acceptance/audit.py` checks the inventory and lists open gates. Add `--require-complete` to return 5 while any gate remains open. Run the host checks separately
 
 **Release decision** Keep WC/1 in draft. The offline tools do not include an AVM stand, a NEAR sandbox or the proof toolchain. [A06](acceptance/matrix.json) still needs an observed reserve transfer after a same-DApp split
+
+## Run the AVM examples
+
+Use the [official SDK](https://dev.ackinacki.com/avm-sdk-rust-webassembly/getting-started) pinned above. Set `SDK_SOURCE` to the verified bundle. The SDK test script also needs Python `blake3==1.0.8`
+
+```sh
+acceptance/avm-examples.sh sdk-examples
+python3 acceptance/examples.py sdk-examples
+acceptance/avm-escrow.sh escrow
+python3 acceptance/escrow.py escrow/award-seller
+```
+
+The [SDK scenarios](acceptance/avm-examples.sh) run A v1, B, A v2 and the isolated patch contract. Compare receipts and roots after public command replay. A separate stand checks declared event reads across three DApps, ring limits and rejected reads
+
+The [escrow](adapters/acki/escrow/src/lib.rs) is a local fixture. The buyer deposits 11 units of ECC 7 and can release them to the seller. The seller can refund the buyer. Either party can open a dispute. Only the arbiter can then choose the recipient
+
+Read each `trace.json` alongside the journal. A refused payout permits a retry by the same recipient after all 11 units return. An unresolved payout stays pending. The guest binds the recipient and attempt. It relies on the host to link a callback to its outbound index. The [checker](acceptance/escrow.py) compares the cause hash with the actual receipt, checks all five balances and rejects a second payout. The unrelated wallet shares the buyer's key. The [negative guest vectors](acceptance/escrow_vectors.py) run separately from the journal
 
 ## Review host effects
 
@@ -348,7 +367,7 @@ Use `rattle-contract audit resources --evidence fee.json` for one ordinary inter
 
 The split test saves `split.json` and exits 5 on SDK 0.7.7. Check `missing` for the evidence still needed. The `splitQuote` field has no committed balance changes
 
-The split test passes that same-DApp message to the SDK routing index. Both addresses start on one thread. A change to one account bit in the routing rule puts them on different threads. The paid guest replay costs one SHELL. The audit rejects stale routing, mixed epochs and a refund to the callback on success. Extract the unsplit example with `jq .localFeeInput split-evidence/split.json > fee.json`. The stand has no partition switch, so A06 still needs the actual post-split reserve transfer
+The split test passes that same-DApp message to the SDK routing index. Both addresses start on one thread. A change to one account bit in the routing rule puts them on different threads. The paid guest replay costs one SHELL. The audit rejects stale routing, mixed epochs and a refund to the callback on success. Extract the unsplit example with `jq .localFeeInput split-evidence/split.json > fee.json`. Each external deploy starts a new DApp. The stand has no partition switch. A06 still needs the active routing rules, delivery receipt and both balance changes for a [same-DApp split](https://github.com/gosh-sh/avm-sdk/blob/da280e8cb8c6ddebbba7b74f8bd3910403a9a6fc/docs/fuel-and-fees.md#reserves-and-dapp-splits)
 
 The cross-target test deploys the same bytes on both local hosts. AVM rejects the NEAR imports after charging. NEAR stores the AVM module and rejects its method signature on invocation
 
