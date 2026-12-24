@@ -2,52 +2,14 @@
 -- the scan. Each step retains the waiting ticket and the stack below it.
 from RattleWasm.Module use Module
 from RattleWasmOutput.ConcurrencySimulation use
-    History, Publication, SupervisorStop, Ticket, WorkerSystem, begin-scan, child-fault, collect,
-    finish-scan, interrupt, output-limit, probe-slot, publish-slot, reserve-job, reuse-child,
-    run-slot, send-job, slot-fault, slot-output-limit, start-child, take-slot, wake-slot,
-    worker-limit
+    Point, point, SupervisorStop, Ticket, WorkerSystem, child-fault, output-limit, previous,
+    slot-fault, slot-output-limit, worker-limit
 from RattleWasmOutput.Host use Import
 from std.List use List, ◌++◌
 from std.Option use Option, none, some
 from std.Path use ◌≡◌
 
-mod _ (m : Module) (imports : List Import) (origin : WorkerSystem) where
-  pub record Point : Type 0 where
-    pub sys : WorkerSystem
-    pub pending : List Ticket
-    pub queue : List Publication
-    pub history : History m imports origin sys pending queue
-
 mod _ {m : Module} {imports : List Import} {origin : WorkerSystem} where
-  abbrev pub point : {sys : WorkerSystem} {pending : List Ticket} {queue : List Publication}
-      → History m imports origin sys pending queue
-      → Point m imports origin
-  point {sys} {pending} {queue} h = record {
-    sys = sys;
-    pending = pending;
-    queue = queue;
-    history = h;
-  }
-
-  -- Extract the actual preceding derivation. Equality of the cursor or
-  -- even of the whole worker pool does not identify a branch.
-  abbrev pub previous : {sys : WorkerSystem} {pending : List Ticket} {queue : List Publication}
-      → History m imports origin sys pending queue
-      → Option (Point m imports origin)
-  previous (begin-scan _ _ _ _ _ _) = none
-  previous (interrupt _ _ _ _ _ _ h _ _ _ _) = some (point h)
-  previous (probe-slot _ _ _ _ _ _ _ _ _ _ h _ _) = some (point h)
-  previous (finish-scan _ _ _ _ _ _ _ _ _ h _) = some (point h)
-  previous (reserve-job _ _ _ _ _ _ _ _ _ _ h _ _ _) = some (point h)
-  previous (send-job _ _ _ _ _ _ _ _ h _) = some (point h)
-  previous (reuse-child _ _ _ _ _ _ _ _ _ _ _ _ _ h _ _ _ _ _) = some (point h)
-  previous (start-child _ _ _ _ _ _ _ _ _ h _ _ _ _) = some (point h)
-  previous (run-slot _ _ _ _ _ _ _ _ _ _ h _) = some (point h)
-  previous (take-slot _ _ _ _ _ _ _ _ _ _ _ h _ _) = some (point h)
-  previous (publish-slot _ _ _ _ _ _ _ _ _ _ _ _ h _) = some (point h)
-  previous (wake-slot _ _ _ _ _ _ _ _ _ _ _ _ _ h _ _) = some (point h)
-  previous (collect _ _ _ _ _ _ _ h) = some (point h)
-
   -- A queued stop carries its own history. A collected worker can also
   -- fail directly at the observed state, without a new dispatch.
   abbrev pub stopped-at :

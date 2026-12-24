@@ -1,28 +1,36 @@
 -- The external callers use spawn. The child imports only sys.write.
 -- Bind the entire worker.wat binary, including the shared memory limits.
 from Prim.Native.Nat use ℕ, suc, ◌<◌, ◌≤◌, ◌+◌
+from RattleDenotation.Operations use Invocation
+from RattleDenotation.Platform use Event
+from RattleDenotation.Program use Program
+from RattleLanguage.Value use Value
+from RattleMachine.Machine use State
+from RattleWasmOutput.Simulation use Path
 from RattleWasm.Binary use terminal, positive, positive64
 from RattleWasm.Execution use literal, get-local, discard
 from RattleWasm.Machine use
     Config, Store, active, finished, faulted, frame, here, callee, plain, constant64, out, by-end, bytes-of, little, blank
 from RattleWasm.Module use Module, Code, function
 from RattleWasmOutput.ConcurrencySimulation use
-    WorkerSystem, WorkerHost, stdout-import, spawn-import, shared, observed, new-child, restart,
+    WorkerSystem, WorkerHost, Dispatch, point, WorkerPath, dispatch-path, resting,
+    WorkerMove, dispatching, advance, collected-turn, changed as move-effect, Phase, Tick, events, memory, ends, live, running-pool, simulation-path,
+    stdout-import, spawn-import, shared, observed, new-child, restart,
     complete-call, History, Publication, Ticket, Probe, ticket, held, sent, started, begin-scan, interrupt,
     finish-scan, probe-slot, Sweep, miss, unallocated, observe, scanned, fetch-add, reserve-job, send-job,
     start-child, run-slot, claim-slot, collect, capacity, dispatched, Crossed, run-worker, SupervisorStop, worker-limit,
     take-slot, updating, publish-slot, published as ready, wake-slot
 from RattleWasmOutput.Host use Site, calling, returned-to
-from RattleWasmOutput.WorkerHistory use Extension, same, later, point, AtStop, queued
+from RattleWasmOutput.WorkerHistory use Extension, same, later, AtStop, queued
 from RattleWasmOutput.WorkerProgress use Pending, Inspect, stopped
 from RattleWasmOutput.WorkerWait use Notify, choose, parked, selected, empty as nobody, skip, other, none-left
 from RattleWasmOutput.WorkerJoin use storing, published, fail, collected-read
 from RattleWasmOutput.Output use start, snapshot, exchange
-from RattleWasmOutput.WorkerTurn use Shared, Turns, core, store, write, continue, pause, emit, payload,
+from RattleWasmOutput.WorkerTurn use Effect, silent, printed, Shared, Turns, core, store, write, continue, pause, emit, payload,
     waiting, reading, park, notify, receive, expire, mismatch
-from native.List use take, drop, length, get_elem?
+from native.List use set, take, drop, length, get_elem?
 from std.List use List, [], ◌∷◌, ◌++◌
-from std.Option use some
+from std.Option use Option, some
 from std.Path use ◌≡◌, refl
 
 abbrev Bytes : Type 0
@@ -162,6 +170,21 @@ held-A = reserve-job initial [] [] 0 external 7 9223372039002259457 32 64 14
         (search-pool 0 A refl))
     refl (fetch-add initial.workers [] 14 refl) omega
 
+-- A previously collected worker can finish without losing A's held slot.
+abbrev finished-four : WorkerSystem
+finished-four = record initial {
+    workers = set initial.workers 4 (finished [] (instance [] initial.shared-memory));
+}
+
+pub while-held : Pool finished-four [] [ pending ]
+while-held = collected-turn initial [] [ pending ] 4 held-A refl ((λ h. omega), refl)
+    refl (core (shared initial) (out by-end))
+
+pub held-move : WorkerMove guest [ stdout-import, spawn-import ]
+    (dispatching (point held-A)) (dispatching (point while-held))
+unfolding while-held
+held-move = advance while-held
+
 pub held-B : Pool initial [] [ pending, held 1 external 15 B ]
 held-B = reserve-job initial [] [ pending ] 1 external 66 8589934595 64 128 15
     (finish-scan initial [] [ pending ] 1 external B 1 initial.workers tt
@@ -192,7 +215,7 @@ abbrev finished-B : Publication
 finished-B = started 1 15 B (finished [] (result 66))
 
 pub ran-B : Pool second [] [ pending, finished-B ]
-ran-B = run-slot first [] [ pending ] [] 1 15 B child (finished [] (result 66))
+ran-B = run-slot 15 first [] [ pending ] [] 1 B child (finished [] (result 66))
     (effect (shared first) 66 rest-of-page) started-B (execute 66 8589934595 0 [] rest-of-page (shared first) omega refl refl omega)
 
 pub sees-B : (snapshot second.out ≡ [ 66 ]) × (little (take 4 (drop 16 second.shared-memory)) ≡ 66)
@@ -319,7 +342,7 @@ abbrev finished-C : Publication
 finished-C = started 2 15 C (finished [] (result 67))
 
 pub ran-C : Pool fourth [] [ pending, finished-C ]
-ran-C = run-slot third [] [ pending ] [] 2 15 C again (finished [] (result 67))
+ran-C = run-slot 15 third [] [ pending ] [] 2 C again (finished [] (result 67))
     (effect (shared third) 67 rest-of-page) claimed-C (execute 67 0 66 [] rest-of-page (shared third) omega refl refl omega)
 
 pub before-send : (snapshot fourth.out ≡ [ 66, 67 ])
@@ -345,10 +368,36 @@ delivered-A = start-child last [] [] [ finished-C ] 0 14 A 1 body sent-A refl om
 abbrev collected : WorkerSystem
 collected = record last { workers = (last.workers ++ [ sibling ]) ++ [ finished [] (result 67) ] }
 
-pub dispatch-once : WorkerHost guest [ stdout-import, spawn-import ] initial collected
+pub dispatch-once : Dispatch guest [ stdout-import, spawn-import ] initial collected
 dispatch-once = dispatched (
     collect (record last { workers = last.workers ++ [ sibling ] }) [] [] 2 15 C (finished [] (result 67))
     (collect last [] [ finished-C ] 0 14 A sibling delivered-A))
+
+pub dispatch-moves : WorkerPath guest [ stdout-import, spawn-import ] (resting initial) (resting collected)
+dispatch-moves = dispatch-path guest [ stdout-import, spawn-import ] dispatch-once
+
+-- A and its reservation stay in this path until both writes have completed.
+mod _ (p : Program) (main : Invocation) (decode : Bytes → Option Value)
+    (visible : State → Bytes → Type 0) (rel : Phase → State → Type 0) where
+  pub dispatch-ticks :
+      Path p main Phase (Tick guest [ stdout-import, spawn-import ]) events memory visible
+        (ends decode) live rel (running-pool (resting initial)) (running-pool (resting collected))
+  dispatch-ticks = simulation-path p main guest [ stdout-import, spawn-import ] decode visible rel dispatch-moves
+
+pub dispatch-output : (events (running-pool (resting initial)) ≡ [])
+    × (events (running-pool (resting collected)) ≡
+        exchange (record { thread = 16; bytes = [ 66 ] }) ++
+        exchange (record { thread = 16; bytes = [ 67 ] }))
+dispatch-output = (refl, refl)
+
+from-empty-bound : {es : List Event} → Effect [] es → length es ≤ 2
+from-empty-bound silent = omega
+from-empty-bound (printed w) = omega
+
+pub no-single-move : WorkerMove guest [ stdout-import, spawn-import ] (resting initial) (resting collected) → ⊥
+no-single-move step =
+    let four : length collected.trace ≡ 4 = refl in
+    omega (from-empty-bound (move-effect guest [ stdout-import, spawn-import ] step), four)
 
 pub after-collection : (shared collected ≡ shared fourth) × (get_elem? collected.workers 16 ≡ some (finished [] (result 67)))
     × (length collected.workers ≡ 17)

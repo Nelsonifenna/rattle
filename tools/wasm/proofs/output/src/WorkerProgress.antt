@@ -4,11 +4,11 @@ from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
 from RattleWasm.Machine use Callee, Config, Exported, Store, finished
 from RattleWasm.Module use Code, Module
 from RattleWasmOutput.ConcurrencySimulation use
-    Crossed, Enabled, History, Probe, Publication, Reservation, SupervisorStop, Ticket,
+    Point, point, Crossed, Enabled, History, Probe, Publication, Reservation, SupervisorStop, Ticket,
     WorkerSystem, claim-slot, complete-call, halves, probe-slot, reserve-job, restart, reuse-child,
     reused, send-job, sent, shared, spawn-import, started, ticket, unpack, worker-limit
 from RattleWasmOutput.Host use Import, Site
-from RattleWasmOutput.WorkerHistory use AtStop, Extension, Point, point
+from RattleWasmOutput.WorkerHistory use AtStop, Extension
 from native.Decide use dec_lt
 from native.List use get_elem?
 from std.List use List, [], ◌++◌, ◌∷◌

@@ -445,11 +445,18 @@ pub data History (m : Module) (imports : List Import) (origin : WorkerSystem)
           (before ++ (deliver false m sys c (sent id slot args) ∷ after))
   -- The slot number on the wire is zero based. Use the same worker id
   -- before and after collection. Other slots keep their exact state.
-  run-slot : (sys : WorkerSystem) (pending : List Ticket) (before after : List Publication)
+  slot-turn : (sys : WorkerSystem) (pending : List Ticket) (before after : List Publication)
       (owner slot : ℕ) (args : Words) (a b : Config) (sh : Shared)
       → History m imports origin sys pending (before ++ (started owner slot args a ∷ after))
-      → Turns m imports (suc slot) (shared sys) a sh b
+      → Turn m imports (suc slot) (shared sys) a sh b
       → History m imports origin (observed sys sh) pending (before ++ (started owner slot args b ∷ after))
+  -- A collected worker may run while someone else holds a reservation.
+  collected-turn : (sys : WorkerSystem) (pending : List Ticket) (queue : List Publication)
+      (id : ℕ) {a b : Config} {sh : Shared}
+      → History m imports origin sys pending queue
+      → Available id pending → Unblocked id queue
+      → get_elem? sys.workers id ≡ some a → Turn m imports id (shared sys) a sh b
+      → History m imports origin (record (observed sys sh) { workers = set sys.workers id b }) pending queue
   -- A successful claim consumes the idle state. It preserves the instance
   -- globals, reads the latest shared memory and never posts a second start.
   take-slot : (sys : WorkerSystem) (pending : List Ticket) (before after : List Publication)
@@ -480,6 +487,18 @@ pub data History (m : Module) (imports : List Import) (origin : WorkerSystem)
       (id slot : ℕ) (args : Words) (child : Config)
       → History m imports origin sys pending (started id slot args child ∷ queue)
       → History m imports origin (record sys { workers = sys.workers ++ [ child ] }) pending queue
+
+-- Expand a guest run into individual history entries, including every write.
+pub run-slot : {m : Module} {imports : List Import} {origin : WorkerSystem}
+    (slot : ℕ) (sys : WorkerSystem) (pending : List Ticket) (before after : List Publication)
+    (owner : ℕ) (args : Words) (a b : Config) (sh : Shared)
+    → History m imports origin sys pending (before ++ (started owner slot args a ∷ after))
+    → Turns m imports (suc slot) (shared sys) a sh b
+    → History m imports origin (observed sys sh) pending (before ++ (started owner slot args b ∷ after))
+run-slot slot sys pending before after owner args a b sh prev pause = prev
+run-slot slot sys pending before after owner args a b sh prev (continue {b = mid} {t = now} first rest) =
+    run-slot slot (observed sys now) pending before after owner args mid b sh
+        (slot-turn sys pending before after owner slot args a mid now prev first) rest
 
 -- An uninterrupted handoff is one possible schedule.
 pub claim-slot : {m : Module} {imports : List Import} {origin : WorkerSystem}
@@ -543,7 +562,9 @@ capacity (reuse-child sys _ _ id slot s old entry arg region size _ c prev _ _ _
 capacity {m = m} (start-child sys _ before after id slot args _ c prev _ _ _ _) =
     omega (capacity prev, length-append before (sent id slot args ∷ after),
         length-append before (started id slot args (new-child m sys args c) ∷ after))
-capacity (run-slot sys _ before after owner slot args a b sh prev _) =
+capacity (collected-turn sys _ _ id {b = b} prev _ _ _ _) =
+    omega (capacity prev, length-set sys.workers id b)
+capacity (slot-turn sys _ before after owner slot args a b sh prev _) =
     omega (capacity prev, length-append before (started owner slot args a ∷ after),
         length-append before (started owner slot args b ∷ after))
 capacity (take-slot sys _ before after owner slot args old id s job prev _ _) =
@@ -564,7 +585,10 @@ pub data WorkerHost (m : Module) (imports : List Import) : WorkerSystem → Work
   run-worker : (sys : WorkerSystem) (id : ℕ) {a b : Config} {sh : Shared}
       → get_elem? sys.workers id ≡ some a → Turn m imports id (shared sys) a sh b
       → WorkerHost m imports sys (record (observed sys sh) { workers = set sys.workers id b })
-  dispatched : {sys next : WorkerSystem} → History m imports sys next [] [] → WorkerHost m imports sys next
+
+-- A dispatch can contain many writes. Only individual turns are host moves.
+pub data Dispatch (m : Module) (imports : List Import) : WorkerSystem → WorkerSystem → Type 0 where
+  dispatched : {sys next : WorkerSystem} → History m imports sys next [] [] → Dispatch m imports sys next
 
 -- A supervisor stop has no guest successor or fabricated MIR return.
 pub data SupervisorStop (m : Module) (imports : List Import) : WorkerSystem → WorkerSystem → Type 0 where
@@ -638,26 +662,103 @@ projected {m} {imports} before after {s} {t} {a} {b} step =
         (record (project before after t b) { workers = ws })) (slot-set before after a b)
         (run-worker (project before after s a) (length before) (slot-at before after a) step)
 
+mod _ (m : Module) (imports : List Import) (origin : WorkerSystem) where
+  pub record Point : Type 0 where
+    pub sys : WorkerSystem
+    pub pending : List Ticket
+    pub queue : List Publication
+    pub history : History m imports origin sys pending queue
+
+mod _ {m : Module} {imports : List Import} {origin : WorkerSystem} where
+  abbrev pub point : {sys : WorkerSystem} {pending : List Ticket} {queue : List Publication}
+      → History m imports origin sys pending queue
+      → Point m imports origin
+  point {sys} {pending} {queue} h = record {
+    sys = sys;
+    pending = pending;
+    queue = queue;
+    history = h;
+  }
+
+  -- Extract the actual preceding derivation. Equality of the cursor or
+  -- even of the whole worker pool does not identify a branch.
+  abbrev pub previous : {sys : WorkerSystem} {pending : List Ticket} {queue : List Publication}
+      → History m imports origin sys pending queue
+      → Option (Point m imports origin)
+  previous (begin-scan _ _ _ _ _ _) = none
+  previous (interrupt _ _ _ _ _ _ h _ _ _ _) = some (point h)
+  previous (probe-slot _ _ _ _ _ _ _ _ _ _ h _ _) = some (point h)
+  previous (finish-scan _ _ _ _ _ _ _ _ _ h _) = some (point h)
+  previous (reserve-job _ _ _ _ _ _ _ _ _ _ h _ _ _) = some (point h)
+  previous (send-job _ _ _ _ _ _ _ _ h _) = some (point h)
+  previous (reuse-child _ _ _ _ _ _ _ _ _ _ _ _ _ h _ _ _ _ _) = some (point h)
+  previous (start-child _ _ _ _ _ _ _ _ _ h _ _ _ _) = some (point h)
+  previous (slot-turn _ _ _ _ _ _ _ _ _ _ h _) = some (point h)
+  previous (collected-turn _ _ _ _ h _ _ _ _) = some (point h)
+  previous (take-slot _ _ _ _ _ _ _ _ _ _ _ h _ _) = some (point h)
+  previous (publish-slot _ _ _ _ _ _ _ _ _ _ _ _ h _) = some (point h)
+  previous (wake-slot _ _ _ _ _ _ _ _ _ _ _ _ _ h _ _) = some (point h)
+  previous (collect _ _ _ _ _ _ _ h) = some (point h)
+
+-- Keep a paused dispatch in the target state. Resuming requires its exact
+-- history, including the pending calls and the uncollected publications.
+pub data PoolState : Type 0 where
+  resting : WorkerSystem → PoolState
+  dispatching : {m : Module} {imports : List Import} {origin : WorkerSystem}
+      → Point m imports origin → PoolState
+
+abbrev pub system : PoolState → WorkerSystem
+system (resting sys) = sys
+system (dispatching at) = at.sys
+
+abbrev preceding : {m : Module} {imports : List Import} {origin : WorkerSystem}
+    → Option (Point m imports origin) → PoolState
+preceding {origin = origin} none = resting origin
+preceding (some at) = dispatching at
+
+mod _ {m : Module} {imports : List Import} {origin : WorkerSystem} where
+  abbrev prior : {sys : WorkerSystem} {pending : List Ticket} {queue : List Publication} → History m imports origin sys pending queue → PoolState
+  prior h = preceding (previous h)
+
+  history-effect : {sys : WorkerSystem} {pending : List Ticket} {queue : List Publication} → (h : History m imports origin sys pending queue) →
+      Effect (system (prior h)).trace sys.trace
+  history-effect (begin-scan _ _ _ _ _ _) = silent
+  history-effect (interrupt _ _ _ _ _ _ _ _ _ _ _) = silent
+  history-effect (probe-slot _ _ _ _ _ _ _ _ _ _ _ _ _) = silent
+  history-effect (finish-scan _ _ _ _ _ _ _ _ _ _ _) = silent
+  history-effect (reserve-job _ _ _ _ _ _ _ _ _ _ _ _ _ _) = silent
+  history-effect (send-job _ _ _ _ _ _ _ _ _ _) = silent
+  history-effect (reuse-child _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _) = silent
+  history-effect (start-child _ _ _ _ _ _ _ _ _ _ _ _ _ _) = silent
+  history-effect (take-slot _ _ _ _ _ _ _ _ _ _ _ _ _ _) = silent
+  history-effect (publish-slot _ _ _ _ _ _ _ _ _ _ _ _ _ _) = silent
+  history-effect (wake-slot _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _) = silent
+  history-effect (collect _ _ _ _ _ _ _ _) = silent
+  history-effect (slot-turn _ _ _ _ _ _ _ _ _ _ _ step) = effect step
+  history-effect (collected-turn _ _ _ _ _ _ _ _ step) = effect step
+
 -- A MIR request and its reply are distinct. While the reply is pending,
 -- only that reply can advance the observable trace.
 pub data Phase : Type 0 where
-    running-pool : WorkerSystem → Phase
-    replying : WorkerSystem → WorkerSystem → Write → Phase
+    running-pool : PoolState → Phase
+    replying : PoolState → PoolState → Write → Phase
 
 abbrev pub events : Phase → List Event
-events (running-pool sys) = system-events sys
-events (replying sys _ w) = sys.trace ++ take 1 (exchange w)
+events (running-pool sys) = system-events (system sys)
+events (replying sys _ w) = (system sys).trace ++ take 1 (exchange w)
 
 abbrev pub memory : Phase → Words
-memory (running-pool sys) = system-foreign sys
-memory (replying sys _ _) = system-foreign sys
+memory (running-pool sys) = system-foreign (system sys)
+memory (replying sys _ _) = system-foreign (system sys)
 
 abbrev pub ends : (Words → Option Value) → Phase → Outcome → Type 0
-ends decode (running-pool sys) = WorkerEnds decode sys
+ends decode (running-pool (resting sys)) = WorkerEnds decode sys
+ends _ (running-pool (dispatching _)) = λ _. ⊥
 ends _ (replying _ _ _) = λ _. ⊥
 
 abbrev pub live : Phase → Type 0
-live (running-pool sys) = WorkerLive sys
+live (running-pool (resting sys)) = WorkerLive sys
+live (running-pool (dispatching _)) = Unit {0}
 live (replying _ _ _) = Unit {0}
 
 emission : {before after : List Event} → Effect before after →
@@ -665,64 +766,82 @@ emission : {before after : List Event} → Effect before after →
 emission silent = inl refl
 emission (wrote w) = inr (w, refl)
 
-mod _ (p : Program) (main : Invocation) (m : Module) (imports : List Import)
-    (decode-result : Words → Option Value)
-    (visible : State → Words → Type 0) (rel : Phase → State → Type 0) where
-
+mod _ (m : Module) (imports : List Import) where
   -- Multi-worker target transitions:
   -- 1. Any worker `id` executes a decoded Core WASM instruction step.
   -- 2. An enabled worker executes one of the modeled atomic or host operations.
-  pub data WorkerMove : WorkerSystem → WorkerSystem → Type 0 where
+  -- 3. A dispatch advances one turn at a time until every job is collected.
+  pub data WorkerMove : PoolState → PoolState → Type 0 where
     core-worker : {sys : WorkerSystem} {a b : Config} (id : ℕ)
         → get_elem? sys.workers id ≡ some a
         → CoreStep m (resume a sys.shared-memory) b
-        → WorkerMove sys (record sys {
+        → WorkerMove (resting sys) (resting (record sys {
             workers = set sys.workers id b;
             shared-memory = (RattleWasmOutput.Must.store-of b).memory;
-          })
+          }))
     host-worker : {sys next : WorkerSystem} → WorkerHost m imports sys next
-        → Effect sys.trace next.trace → WorkerMove sys next
+        → Effect sys.trace next.trace → WorkerMove (resting sys) (resting next)
+    advance : {origin sys : WorkerSystem} {pending : List Ticket} {queue : List Publication}
+        → (h : History m imports origin sys pending queue)
+        → WorkerMove (prior h) (dispatching (point h))
+    collected : {origin sys : WorkerSystem} → (h : History m imports origin sys [] [])
+        → WorkerMove (dispatching (point h)) (resting sys)
 
   pub data Tick : Phase → Phase → Type 0 where
-    internal : {a b : WorkerSystem} → WorkerMove a b → b.trace ≡ a.trace
+    internal : {a b : PoolState} → WorkerMove a b → (system b).trace ≡ (system a).trace
         → Tick (running-pool a) (running-pool b)
-    request : {a b : WorkerSystem} (w : Write) → WorkerMove a b → b.trace ≡ a.trace ++ exchange w
+    request : {a b : PoolState} (w : Write) → WorkerMove a b → (system b).trace ≡ (system a).trace ++ exchange w
         → Tick (running-pool a) (replying a b w)
-    reply : {a b : WorkerSystem} {w : Write} → Tick (replying a b w) (running-pool b)
+    reply : {a b : PoolState} {w : Write} → Tick (replying a b w) (running-pool b)
 
-  changed : {a b : WorkerSystem} → WorkerMove a b → Effect a.trace b.trace
+  pub changed : {a b : PoolState} → WorkerMove a b → Effect (system a).trace (system b).trace
   changed (core-worker _ _ _) = silent
   changed (host-worker _ h) = h
+  changed (advance h) = history-effect h
+  changed (collected _) = silent
 
   -- Misses observe the pool without executing a guest instruction.
   -- Each completion in the scan is a real WorkerMove with fresh memory.
-  pub data WorkerPath : WorkerSystem → WorkerSystem → Type 0 where
-    stationary : {sys : WorkerSystem} → WorkerPath sys sys
-    moving : {a b c : WorkerSystem} → WorkerMove a b → WorkerPath b c → WorkerPath a c
+  pub data WorkerPath : PoolState → PoolState → Type 0 where
+    stationary : {sys : PoolState} → WorkerPath sys sys
+    moving : {a b c : PoolState} → WorkerMove a b → WorkerPath b c → WorkerPath a c
 
   -- Interpret each turn as a separate target step. In particular a print
   -- and a return cannot be merged into a single step in a trace proof.
   pub slot-path : (before after : List Config) {s t : Shared} {a b : Config} →
       Turns m imports (length before) s a t b →
-      WorkerPath (project before after s a) (project before after t b)
+      WorkerPath (resting (project before after s a)) (resting (project before after t b))
   slot-path before after pause = stationary
   slot-path before after (continue first rest) =
       moving (host-worker (projected before after first) (effect first)) (slot-path before after rest)
 
-  pub simulation-path : {s t : WorkerSystem} → WorkerPath s t →
-      Path p main Phase Tick events memory visible
-          (ends decode-result) live rel (running-pool s) (running-pool t)
-  simulation-path stationary = stop
-  simulation-path (moving step rest) =
-      let path = simulation-path rest in
-      elim (emission (changed step)) [
-        | inl same ↦ more (internal step same) path
-        | inr pair ↦ more (request pair.0 step pair.1) (more reply path)
-      ]
+  -- Prepend each actual predecessor. A pending queue never disappears
+  -- between writes, and only an empty queue can leave the dispatch.
+  prior-path : {origin sys : WorkerSystem} {pending : List Ticket} {queue : List Publication}
+      {last : PoolState} → (h : History m imports origin sys pending queue)
+      → WorkerPath (prior h) last → WorkerPath (resting origin) last
+  prior-path (begin-scan _ _ _ _ _ _) rest = rest
+  prior-path (interrupt _ _ _ _ _ _ h _ _ _ _) rest = prior-path h (moving (advance h) rest)
+  prior-path (probe-slot _ _ _ _ _ _ _ _ _ _ h _ _) rest = prior-path h (moving (advance h) rest)
+  prior-path (finish-scan _ _ _ _ _ _ _ _ _ h _) rest = prior-path h (moving (advance h) rest)
+  prior-path (reserve-job _ _ _ _ _ _ _ _ _ _ h _ _ _) rest = prior-path h (moving (advance h) rest)
+  prior-path (send-job _ _ _ _ _ _ _ _ h _) rest = prior-path h (moving (advance h) rest)
+  prior-path (reuse-child _ _ _ _ _ _ _ _ _ _ _ _ _ h _ _ _ _ _) rest = prior-path h (moving (advance h) rest)
+  prior-path (start-child _ _ _ _ _ _ _ _ _ h _ _ _ _) rest = prior-path h (moving (advance h) rest)
+  prior-path (slot-turn _ _ _ _ _ _ _ _ _ _ h _) rest = prior-path h (moving (advance h) rest)
+  prior-path (collected-turn _ _ _ _ h _ _ _ _) rest = prior-path h (moving (advance h) rest)
+  prior-path (take-slot _ _ _ _ _ _ _ _ _ _ _ h _ _) rest = prior-path h (moving (advance h) rest)
+  prior-path (publish-slot _ _ _ _ _ _ _ _ _ _ _ _ h _) rest = prior-path h (moving (advance h) rest)
+  prior-path (wake-slot _ _ _ _ _ _ _ _ _ _ _ _ _ h _ _) rest = prior-path h (moving (advance h) rest)
+  prior-path (collect _ _ _ _ _ _ _ h) rest = prior-path h (moving (advance h) rest)
+
+  pub dispatch-path : {origin sys : WorkerSystem} → Dispatch m imports origin sys
+      → WorkerPath (resting origin) (resting sys)
+  dispatch-path (dispatched h) = prior-path h (moving (advance h) (moving (collected h) stationary))
 
   pub scan-path : (sys : WorkerSystem) {id : ℕ} {s : Site} {args : Words}
       {ws : List Config} {i : ℕ} {last : List Config} → Sweep m sys.shared-memory id s args ws i last →
-      WorkerPath (record sys { workers = ws }) (record sys { workers = last })
+      WorkerPath (resting (record sys { workers = ws })) (resting (record sys { workers = last }))
   scan-path sys (scanned _ _) = stationary
   scan-path sys (observe _ (unallocated _ _ _) rest) = scan-path sys rest
   scan-path sys (observe _ (miss _ _ _ _ _ _) rest) = scan-path sys rest
@@ -740,14 +859,14 @@ mod _ (p : Program) (main : Invocation) (m : Module) (imports : List Import)
 
   pub worker-lift : (sys : WorkerSystem) (id : ℕ) → id < length sys.workers
       → (a b : Config) → CoreStep m a b
-      → WorkerMove (embed-worker sys id a) (embed-worker sys id b)
+      → WorkerMove (resting (embed-worker sys id a)) (resting (embed-worker sys id b))
   worker-lift sys id inside a b step =
       let at : get_elem? (set sys.workers id a) id ≡ some a =
             set-same-poly sys.workers id a inside in
       let overw : set (set sys.workers id a) id b ≡ set sys.workers id b =
             set-overwrite sys.workers id a b in
-      subst (λ ws. WorkerMove (embed-worker sys id a)
-              (record sys { workers = ws; shared-memory = (RattleWasmOutput.Must.store-of b).memory }))
+      subst (λ ws. WorkerMove (resting (embed-worker sys id a))
+              (resting (record sys { workers = ws; shared-memory = (RattleWasmOutput.Must.store-of b).memory })))
         overw (core-worker {sys = embed-worker sys id a} id at
           (subst (λ cfg. CoreStep m cfg b) (sym (resume-self a)) step))
     where
@@ -763,46 +882,61 @@ mod _ (p : Program) (main : Invocation) (m : Module) (imports : List Import)
       set-overwrite (_ ∷ _) zero _ _ = refl
       set-overwrite (z ∷ zs) (suc i) x y = ap (λ rest. z ∷ rest) (set-overwrite zs i x y)
 
+mod _ (p : Program) (main : Invocation) (m : Module) (imports : List Import)
+    (decode-result : Words → Option Value)
+    (visible : State → Words → Type 0) (rel : Phase → State → Type 0) where
+
+  pub simulation-path : {s t : PoolState} → WorkerPath m imports s t →
+      Path p main Phase (Tick m imports) events memory visible
+          (ends decode-result) live rel (running-pool s) (running-pool t)
+  simulation-path stationary = stop
+  simulation-path (moving step rest) =
+      let path = simulation-path rest in
+      elim (emission (changed m imports step)) [
+        | inl same ↦ more (internal step same) path
+        | inr pair ↦ more (request pair.0 step pair.1) (more reply path)
+      ]
+
   abbrev pub WorkerMatch : Phase → Type 0
-  WorkerMatch = Match p main Phase Tick
+  WorkerMatch = Match p main Phase (Tick m imports)
       events memory visible (ends decode-result) live rel
 
   abbrev pub WorkerRules : Type 0
-  WorkerRules = Rules p main Phase Tick
+  WorkerRules = Rules p main Phase (Tick m imports)
       events memory visible (ends decode-result) live rel
 
   -- Under sequential consistency (every matched MIR step has `missed_writes ≡ []`)
   -- and weak scheduler fairness (`scheduled` + `moves`), every infinite multi-worker
   -- execution yields an `IsFair` MIR run, so terminating MIR programs cannot diverge.
   pub sc-fair-and-progress : (rules : WorkerRules) (target : ℕ → Phase)
-      (step : (n : ℕ) → Tick (target n) (target (suc n)))
+      (step : (n : ℕ) → Tick m imports (target n) (target (suc n)))
       (initial : WorkerMatch (target 0))
-      (sc : (n : ℕ) → IsSC ((mirror p main Phase Tick
+      (sc : (n : ℕ) → IsSC ((mirror p main Phase (Tick m imports)
               events memory visible (ends decode-result) live rel
               rules target step initial).step n))
       (hang : MayHang) (turn : (id time : ℕ) → Type 0)
       (scheduled : (id now : ℕ) → (later : ℕ) × now ≤ later × turn id later)
       (moves : (id n : ℕ) → turn id n
           → is_runnable hang
-              ((mirror p main Phase Tick
+              ((mirror p main Phase (Tick m imports)
                   events memory visible (ends decode-result) live rel
                   rules target step initial).state n) id ≡ true
           → (thread : Thread) × (mover
-              ((mirror p main Phase Tick
+              ((mirror p main Phase (Tick m imports)
                   events memory visible (ends decode-result) live rel
                   rules target step initial).step n) ≡ some (id, thread)))
-      → IsFair hang (mirror p main Phase Tick
+      → IsFair hang (mirror p main Phase (Tick m imports)
           events memory visible (ends decode-result) live rel
           rules target step initial)
         × (Starts p main initial.state → Terminates p main (IsFair hang)
             → ((n : ℕ) → live (target n)) → ⊥)
   sc-fair-and-progress rules target step initial sc hang turn scheduled moves =
-      let fresh = always-fresh p main Phase Tick
+      let fresh = always-fresh p main Phase (Tick m imports)
             events memory visible (ends decode-result) live rel
             rules target step initial sc in
-      (fair p main Phase Tick
+      (fair p main Phase (Tick m imports)
           events memory visible (ends decode-result) live rel
           rules target step initial hang turn scheduled moves fresh,
-       progress p main Phase Tick
+       progress p main Phase (Tick m imports)
           events memory visible (ends decode-result) live rel
           rules target step initial hang turn scheduled moves fresh)

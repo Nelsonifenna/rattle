@@ -119,6 +119,12 @@ for (const [name, before, after] of [
     ['before-send', 'snapshot fourth.out ≡ [ 66, 67 ]', 'snapshot fourth.out ≡ [ 67 ]'],
     ['before-send', 'snapshot fourth.out ≡ [ 66, 67 ]', 'snapshot fourth.out ≡ [ 66, 67, 67 ]'],
     ['before-send', 'fourth.shared-memory)) ≡ 67', 'fourth.shared-memory)) ≡ 66'],
+    [
+        'dispatch-output',
+        'events (running-pool (resting collected)) ≡',
+        'events (running-pool (resting initial)) ≡'
+    ],
+    ['held-move', '(dispatching (point held-A))', '(resting initial)'],
     ['ran-C', 'execute 67 0 66', 'execute 67 0 0'],
     ['retain-globals', 'instance [ 11 ] (page 66 rest-of-page)', 'instance [ 12 ] (page 66 rest-of-page)'],
     ['lost-C', 'C 16 17 swept-C', 'C 15 16 swept-C'],

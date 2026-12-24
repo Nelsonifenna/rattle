@@ -142,7 +142,9 @@ The [host](../tools/wasm/tests/threads.test.mjs) and [AnTT](../tools/wasm/tests/
 
 The [join proof](../tools/wasm/proofs/output/src/WorkerJoin.antt) starts with the child's store to [`is_done`](../rattle/library/std/src/thread.rt). An earlier wait receives one [notification](../tools/wasm/proofs/output/src/WorkerWait.antt). A later wait sees the changed word. In both cases the parent reloads the flag before reading the result. Assume a runnable worker gets another turn, selected notifications arrive and no one rewrites the flag before the parent observes it. A child fault stops the supervisor. There is no progress claim for a missing producer
 
-The projection into the target separates each stdout request from its reply. The [general proof](https://github.com/ever-guild/rattle/issues/62) still needs a source match for each instruction and a fair MIR execution for every supported program. The local scheduling proofs do not establish that match
+The [target path](../tools/wasm/proofs/output/src/ConcurrencySimulation.antt) keeps the scan history, pending calls and queue between turns. B and C each emit a stdout request and a reply. The [witness](../tools/wasm/tests/worker-run.antt) rules out a single move for both writes. A child already in the pool can finish while A holds slot 14
+
+The [general proof](https://github.com/ever-guild/rattle/issues/62) still needs a source match for each instruction and a fair MIR execution for every supported program. The local scheduling proofs do not establish that match
 
 At [2f08d7d07](https://github.com/ever-guild/rattle/commit/2f08d7d073ff38d5a2cf9e0d6c4b5eb17649c81a) the local archive used Node.js 24.21.0 and the compiler, generator and libraries from [the untagged build](https://github.com/ever-guild/rattle/actions/runs/51529849966). All 41 case records matched without skips. AnTT checked all 1,543 declarations in the output library without a cache and replayed the worker from the unpacked archive. The [controls](../tools/wasm/tests/host-step.test.mjs) change the store address, slot, argument, output, notification recipient or memory. Each changed claim must fail
 

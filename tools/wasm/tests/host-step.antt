@@ -16,7 +16,7 @@ from RattleWasmOutput.WasiSimulation use WasiHost, wasi-core, wasi-exited, exit-
     wasi-write-events, WriteSite, write-import, fd-write-step, fd-write-error
 from RattleWasmOutput.FfiSimulation use
     GuestCall, FfiDecl, CallbackTable, FfiHost, Contract, callback, answer, foreign-import, foreign-call, callback-invoke
-from RattleWasmOutput.ConcurrencySimulation use WorkerHost, WorkerSystem, stdout-import, printed, shared, run-worker,
+from RattleWasmOutput.ConcurrencySimulation use WorkerHost, Dispatch, WorkerSystem, stdout-import, printed, shared, run-worker,
     SupervisorStop, child-fault, worker-limit, spawn-import, reuse-child, idle, scan, Probe, miss, complete,
     Sweep, scanned, observe, fetch-add, unallocated, History, Ticket, begin-scan, interrupt, finish-scan,
     ticket, held, sent, started, new-child, collect, deliver, discarded, reserve-job, send-job, start-child, dispatched, probe-slot,
@@ -204,7 +204,7 @@ threaded = record m {
     functions = [ 0, 1 ]; codes = [ code, thread ];
 }
 
-pub restart : WorkerHost threaded [ spawn-import ] full (record full {
+pub restart : Dispatch threaded [ spawn-import ] full (record full {
     workers = [ returned-to site [ 1 ] [ 88 ],
         active (frame 0 [ 11 ] [] [ 7, 9223372039002259457, 32, 64 ] []) []
             (record st { memory = [ 88 ] }) ] ++ others;
@@ -284,7 +284,7 @@ late-limit = worker-limit full [] [] 0 site job 16 17
 abbrev small : Config → WorkerSystem
 small first = record full { workers = [ spawning, first ] ++ drop 1 others }
 
-pub early-reuse : WorkerHost threaded [ spawn-import ] (small (finished [] fresh))
+pub early-reuse : Dispatch threaded [ spawn-import ] (small (finished [] fresh))
     (record full { workers = [ returned-to site [ 1 ] [ 88 ],
         active (frame 0 [ 11 ] [] job []) [] fresh ] ++ drop 1 others })
 early-reuse = dispatched (reuse-child (small (finished [] fresh)) [] [] 0 1 site fresh 7 9223372039002259457 32 64 1 thread
@@ -333,7 +333,7 @@ late-send = send-job released [] [] [] 0 site 15 job
         (tail-scan (finished [] fresh) 0 job refl))
     refl (fetch-add released.workers [] 15 refl) omega) refl
 
-pub late-start : WorkerHost threaded [ spawn-import ] (small busy) (record replied {
+pub late-start : Dispatch threaded [ spawn-import ] (small busy) (record replied {
     workers = replied.workers ++ [ active (frame 0 [ 11 ] [] job []) []
         (record { globals = []; memory = [ 88 ] }) ];
 })
@@ -464,7 +464,7 @@ both-started = start-child both-replied [] [] [ started 1 15 second-job b-child 
     (send-job b-replied [] [] [ started 1 15 second-job b-child ] 0 site 14 job reverse-start refl)
     refl omega here (callee refl refl refl)
 
-pub reverse-dispatch : WorkerHost threaded [ spawn-import ] pair-pool
+pub reverse-dispatch : Dispatch threaded [ spawn-import ] pair-pool
     (record both-replied { workers = both-replied.workers ++ [ a-child, b-child ] })
 reverse-dispatch = dispatched (collect (record both-replied { workers = both-replied.workers ++ [ a-child ] })
     [] [] 1 15 second-job b-child
