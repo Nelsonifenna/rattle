@@ -160,9 +160,12 @@ pub fn manifest(t: Target) -> Value {
     };
     let mut actors =
         vec![json!({"id":"vault","source":"contracts/vault","package":package,"code":"local"})];
-    if t == Target::Near {
-        actors.push(json!({"id":"worker","source":"contracts/worker","package":"wc-worker-template","code":"local"}))
-    }
+    let worker = if t == Target::Near {
+        "wc-worker-template"
+    } else {
+        "rattle-acki-worker"
+    };
+    actors.push(json!({"id":"worker","source":"contracts/worker","package":worker,"code":"local"}));
     json!({"schema":"wc/project/1","target":id(t),"claim":"local","actors":actors,
         "runtime":{"kind":kind,"config":"runtime.json"},"scope":SCOPE,"obligations":REGISTRY,
         "projection":PROJECTION,"cases":["interleaved"],"bounds":{"maxSteps":64,"maxActors":4,"maxPending":8,"maxSchedules":16}})
@@ -191,6 +194,8 @@ fn sdk(root: &Path, t: Target) -> Result<()> {
         }
         Target::Acki => {
             guest!("acki", "vault");
+            guest!("acki-worker", "worker");
+            copy!("acki-worker", "worker", "avm-contract.toml");
             copy!("acki", "vault", "avm-contract.toml");
         }
     }

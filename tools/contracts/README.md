@@ -134,7 +134,7 @@ Each guest builds twice in fresh network namespaces. Compare the original bytes 
 For an attached binary, `build --project review --rebuilt other.wasm` reports the first changed byte. This mode never runs project hooks
 
 - [NEAR](adapters/near/) checks both guests built with near-sdk 5.33.0. Set `NEAR_SANDBOX_BIN_PATH` to the Linux x86_64 sandbox 2.13.0 binary, protocol 86. The test saves the deployed Wasm, receipt outcomes and raw storage reads. Use a fresh directory
-- [AVM](adapters/acki/run.sh) checks a committed reservation, two admission refusals and a charged duplicate. The destination has no contract. The reservation stays pending
+- [AVM](adapters/acki/run.sh) deploys the vault and two peers, rejects the wrong key and external value before admission, then charges a duplicate request after admission
 - [SDK smoke test](acceptance/avm-stand.sh) checks the SDK manifest, builds the official contract A example, deploys to an isolated local stand and replays its journal. Set `SDK_SOURCE` to the extracted Linux x86_64 SDK 0.7.7. Run `acceptance/avm-stand.sh /tmp/avm-evidence` with Rust 1.99.1, the Wasm target and jq installed
 
 The local sandbox and stand do not establish network identity, historical execution or delivery guarantees
@@ -151,6 +151,19 @@ rattle-contract replay --bundle near-run --index-sha256 "$(jq -er .indexSha256 n
 Two peers hold their replies. Q completes B first. The malformed response from P leaves A pending. P confirms its refusal twice. Only the first confirmation restores four credits
 
 The driver checks seven Borsh snapshots against the views, follows the yield tokens and checks the requests, callbacks, recoveries and refunds. The archive retains all six transaction responses. A supplied recording alone cannot establish host provenance
+
+## Replay interleaved AVM requests
+
+```sh
+python3 acceptance/avm_trace.py avm-evidence
+rattle-contract audit avm-trace --evidence avm-evidence
+rattle-contract compare --project vault --evidence avm-evidence --bundle avm-run > avm.json
+rattle-contract replay --bundle avm-run --index-sha256 "$(jq -er .indexSha256 avm.json)"
+```
+
+P defers A. Q confirms B. The vault rejects a stale notification from P and accepts its versioned refusal once. A second notification leaves all credits untouched
+
+The audit binds both Wasm triples to the local registry, checks all 19 receipts and follows 13 guest calls after setup. The vault emits two requests. Each callback preimage confirms the earlier write before the queue drained. The stand replays its journal before discarding private state. These checks cover one recorded order
 
 ## Exercise NEAR callbacks
 

@@ -71,6 +71,7 @@ enum Audit {
     Receipts,
     NearRpc,
     NearTrace,
+    AvmTrace,
     Capture,
 }
 
@@ -227,13 +228,18 @@ fn dispatch(command: Command) -> Result<Value> {
         Command::Inspect(args) => Ok(inventory_report(args)),
         Command::Near(command) => near_runtime::run(command),
         Command::Audit {
-            kind: Audit::NearTrace,
+            kind: kind @ (Audit::NearTrace | Audit::AvmTrace),
             evidence,
         } => {
             let mut files = project::Files::new();
-            native::collect(&evidence, "near-wasm-v1", &mut files)?;
+            let target = if matches!(kind, Audit::NearTrace) {
+                "near-wasm-v1"
+            } else {
+                "acki-avm-v2"
+            };
+            native::collect(&evidence, target, &mut files)?;
             Ok(
-                json!({"operation":"audit","findings":native::project(&files,"near-wasm-v1")?,"runtimeAdmission":"recorded"}),
+                json!({"operation":"audit","findings":native::project(&files,target)?,"runtimeAdmission":"recorded"}),
             )
         }
         Command::Audit { kind, evidence } => {
@@ -243,7 +249,7 @@ fn dispatch(command: Command) -> Result<Value> {
                 wire::read(&evidence)?
             };
             let findings = match kind {
-                Audit::NearTrace => unreachable!(),
+                Audit::NearTrace | Audit::AvmTrace => unreachable!(),
                 Audit::NearRpc => near_graph::audit(&doc),
                 Audit::Batch => lifecycle::audit(&doc),
                 Audit::Avm => avm_runtime::audit(&doc),

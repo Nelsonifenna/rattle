@@ -12,12 +12,15 @@
       "id": "C01",
       "requirement": "Fresh template: unfilled model blocks check, completed template builds, proves and matches",
       "gate_status": "partial",
-      "scope": "Both templates block without proof. The NEAR guest pair builds twice and matches the checked six-step model on real yield and recovery receipts. Supplied recordings do not establish host provenance. Strict execution and AVM closure remain open",
+      "scope": "Both templates block without proof. Both guest pairs build twice and match the six steps on local hosts. The proof covers arithmetic and history under assumptions. Strict execution and the link to the full transition remain open",
       "evidence": [
         "tools/contracts/tests/offline.rs#c01_c06_templates_require_proofs_and_positive_witnesses",
         "tools/contracts/adapters/near/tests/sandbox.rs#async fn interleaved",
         "tools/contracts/acceptance/interleaved.py#Verified six host steps",
-        "tools/contracts/src/native/near.rs#yield_id"
+        "tools/contracts/src/native/near.rs#yield_id",
+        "tools/contracts/adapters/acki/run.sh#call reserve-a",
+        "tools/contracts/acceptance/avm_trace.py#thirteen rejected changes",
+        "tools/contracts/src/native/avm.rs#fn history"
       ]
     },
     {
@@ -72,12 +75,14 @@
       "id": "C07",
       "requirement": "Reserve A/B, reverse completion, fail A handler, resolve twice, preserve accounting and ownership",
       "gate_status": "verified",
-      "scope": "Independent Rattle transition, AnTT arithmetic and all 15 synthetic orders. Host correspondence remains separate",
+      "scope": "All 15 model orders and the specified six-step order on both local hosts. Includes stale handling, duplicate recovery and a wrong-beneficiary control",
       "evidence": [
         "tools/contracts/model/src/main.rt#fn finish",
         "tools/contracts/model/specs/Lib.antt#pub sequence",
         "tools/contracts/acceptance/schedules.py#--rattle",
-        "tools/contracts/tests/offline.rs#c04_c05_c07"
+        "tools/contracts/tests/offline.rs#c04_c05_c07",
+        "tools/contracts/acceptance/avm_trace.py#first write",
+        "tools/contracts/acceptance/interleaved.py#stranger.near"
       ]
     },
     {

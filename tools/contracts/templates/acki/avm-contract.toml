@@ -1,6 +1,6 @@
 [descriptor]
 execution_mode = "message_isolated"
-state_schema_id = "d4419bc7a42dc0bdfc61d49afdeea054311fa321819f0bd45a8e7d91e9ee489c"
+state_schema_id = "c05a145aa2b8a4c9218022bf293f9bdc2f78c69a43851a19442fbde8d097c5de"
 owner_key_offset = 8
 
 [build]
@@ -17,8 +17,8 @@ init_input_type_id = 1
 [[abi.types]]
 id = 1
 kind = "fixed_bytes"
-name = "peer_address"
-len = 64
+name = "peer_addresses"
+len = 128
 
 [[abi.types]]
 id = 2

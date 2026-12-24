@@ -1,0 +1,37 @@
+[descriptor]
+execution_mode = "message_isolated"
+state_schema_id = "078a8e650124b38c5a4011dce9be00350c85f5fb39545b22a96967bca34098d2"
+owner_key_offset = 0
+
+[build]
+stack_bytes = 65536
+arena_bytes = 262144
+max_memory_bytes = 2097152
+
+[bindings]
+enabled = true
+
+[abi]
+init_input_type_id = 1
+
+[[abi.types]]
+id = 1
+kind = "fixed_bytes"
+name = "mode"
+len = 1
+
+[[abi.types]]
+id = 2
+kind = "fixed_bytes"
+name = "address"
+len = 64
+
+[[abi.methods]]
+name = "peer.bind"
+input_type_id = 2
+caller = "external"
+
+[[abi.methods]]
+name = "peer.confirm"
+input_type_id = 1
+caller = "external"

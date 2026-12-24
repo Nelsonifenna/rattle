@@ -2,11 +2,13 @@
 use crate::{Problem, Result, digest, incomplete, input, project::Files, wire};
 use serde_json::{Value, json};
 use std::path::Path;
+mod avm;
 mod near;
 
 pub fn collect(root: &Path, target: &str, files: &mut Files) -> Result<()> {
     let names = match target {
         "near-wasm-v1" => near::paths(),
+        "acki-avm-v2" => avm::paths(),
         _ => return Err(incomplete("No native trace for this profile")),
     };
     for name in names {
@@ -21,6 +23,7 @@ pub fn collect(root: &Path, target: &str, files: &mut Files) -> Result<()> {
 pub fn project(files: &Files, target: &str) -> Result<Value> {
     match target {
         "near-wasm-v1" => near::project(files),
+        "acki-avm-v2" => avm::project(files),
         _ => Err(incomplete("Unsupported execution profile")),
     }
 }
