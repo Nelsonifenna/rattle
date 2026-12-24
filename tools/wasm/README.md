@@ -108,11 +108,13 @@ The main worker and up to 16 child workers share one memory, a single output bud
 
 After `build --threads`, run `rattle-wasm check-memory`. The four entries in `allocatorLocks` locate the page and region helpers. AnTT checks their instruction bytes and proves [mutual exclusion](proofs/output/src/Mutex.antt) in a model of the lock. A worker that wakes up must win the next compare-exchange before it can enter. The proof assumes atomic operations and no other writes to the lock
 
-The `initializer` field shows the requested page count and the destination and length of each copy. With fresh memory and successful growth, [initialization](proofs/output/src/Initialize.antt) sets the heap cursor to the end of memory and leaves the lock free and the [region stack](proofs/output/src/Regions.antt) empty. Each completed operation keeps up to 32 entries and returns the last saved region first. The proof leaves starvation, worker failure and the page allocator calls open
+The `initializer` field shows the requested page count and the destination and length of each copy. With fresh memory and successful growth, [initialization](proofs/output/src/Initialize.antt) sets the heap cursor to the end of memory and leaves the lock free and the [region stack](proofs/output/src/Regions.antt) empty. Each completed operation keeps up to 32 entries and returns the last saved region first. The allocator proof leaves starvation and the page allocator calls open
 
 The [pool](proofs/output/src/ConcurrencySimulation.antt) counts a new worker as soon as the host reserves its slot. If two calls race for the last slot, the first reservation wins even if the worker has yet to start. The other call stops with `worker-limit`. With two slots left, the second sender can start its worker first. The supervisor ignores jobs that arrive after shutdown
 
-The [host test](tests/threads.test.mjs) holds sender A at slot 14. Slot 15 runs B and then C before A sends. The guest writes `BC` and stores 67 at address 16. The model still needs to cover that execution and reuse before collection
+The [host test](tests/threads.test.mjs) holds sender A at slot 14. Slot 15 runs B and then C before A sends. [AnTT](tests/worker-run.antt) checks the same worker bytes and derives `BC` on stdout and 67 at address 16. Collecting both slots preserves the result
+
+The [join proof](proofs/output/src/WorkerJoin.antt) assumes the child publishes its result, the parent gets another turn and notifications arrive. The parent reloads the flag after waking. A child fault stops the run. The [general translation proof](../../spec/wasm.spec.md#worker-execution-and-progress) remains open
 
 Workers take a ticket for each nonempty stdout write. They publish complete writes in ticket order. If a worker stops halfway through a copy, the reader still sees the previous [complete prefix](proofs/output/src/Output.antt)
 

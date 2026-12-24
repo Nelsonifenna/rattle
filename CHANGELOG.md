@@ -20,6 +20,7 @@
 - Derived the [three Counter writes](tools/wasm/proofs/output/src/CounterTrace.antt) from the installed module in AnTT and rejected a redirect to stderr and a trap before output
 - Reproduced [redirected writes and a trap in Counter](tools/wasm/tests/address.test.mjs) and [worker reuse before an earlier send](tools/wasm/tests/threads.test.mjs)
 - Recorded the [remaining proof obligations](spec/wasm.spec.md#candidate-evidence-and-next-decisions) and kept all tagged releases blocked, including Tolk
+- Proved [worker reuse before collection](tools/wasm/tests/worker-run.antt) and checked how [waiting parents](tools/wasm/proofs/output/src/WorkerJoin.antt) observe a child's completion flag
 - Checked [out-of-order worker startup](tools/wasm/tests/threads.test.mjs) and late messages after shutdown
 - Checked the [linked Counter write call](tools/wasm/proofs/output/src/CounterExecution.antt) against the `sys.write` import
 - Counted [reserved worker slots](tools/wasm/proofs/output/src/ConcurrencySimulation.antt) before startup and checked two callers racing for the last slot
