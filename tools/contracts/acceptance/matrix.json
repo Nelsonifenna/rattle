@@ -128,6 +128,7 @@
       "scope": "NEAR accepts the exact AVM batch bytes and refuses process_message at method resolution. AVM admits the operation and rejects the NEAR module at import validation",
       "evidence": [
         "tools/contracts/acceptance/avm-cross.sh#ImportNotAllowed",
+        "tools/contracts/acceptance/companions.py#Wrong actor",
         "tools/contracts/adapters/near/tests/cross.rs#MethodInvalidSignature"
       ]
     },

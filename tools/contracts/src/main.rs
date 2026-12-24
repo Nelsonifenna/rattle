@@ -183,36 +183,7 @@ fn inspect(args: &Inspect, report: &mut Value) -> Result<u8> {
     report["codeBinding"] = json!("local-only");
     report["inventory"] = json!(inventory);
     report["profile"] = json!(findings);
-    if args.acab.is_some() || args.descriptor.is_some() {
-        if args.target != Target::Acki {
-            return Err(invalid("AVM companions require acki-avm-v2"));
-        }
-        let (Some(a), Some(d)) = (&args.acab, &args.descriptor) else {
-            return Err(Problem(
-                5,
-                "MISSING_COMPANION",
-                "Supply both ACAB and descriptor".into(),
-            ));
-        };
-        let acab = input::read(a, input::BYTE_LIMIT)?;
-        let descriptor = input::read(d, 1024)?;
-        let mut triple = binding::avm(&bytes, &acab, &descriptor)?;
-        triple["buildBinding"] = json!("unverified");
-        if let Some(record) = &args.build_report {
-            let record = wire::read(record)?;
-            for (file, data) in [
-                ("contract.wasm", bytes.as_slice()),
-                ("contract.acab", acab.as_slice()),
-                ("contract.descriptor", descriptor.as_slice()),
-            ] {
-                let compared = &record["actors"][0]["comparison"][file];
-                if compared["leftSha256"] != digest(data) || compared["rightSha256"] != digest(data)
-                {
-                    return Err(Problem(2, "ARTIFACT_MISMATCH", file.into()));
-                }
-            }
-            triple["buildBinding"] = json!("matching-supplied-digests");
-        }
+    if let Some((triple, _)) = binding::companions(args, &bytes)? {
         report["triple"] = triple;
     }
     Ok(if conflict { 2 } else { 0 })

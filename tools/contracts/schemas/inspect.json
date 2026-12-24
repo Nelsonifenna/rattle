@@ -39,6 +39,8 @@
         "ownerKeyOffset": { "type": ["integer", "null"] },
         "batchLimits": { "type": "object" },
         "trustAssumptions": { "type": "array", "items": { "type": "string" } },
+        "buildActor": { "type": "string", "minLength": 1 },
+        "buildReportSha256": { "$ref": "#/$defs/digest" },
         "buildBinding": { "enum": ["unverified", "matching-supplied-digests"] },
         "descriptorCodeBinding": { "const": "none-in-descriptor" }
       }

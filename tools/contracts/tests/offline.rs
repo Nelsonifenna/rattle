@@ -262,6 +262,21 @@ fn a02_preserves_inventory_and_refuses_conflicting_companions() {
     assert_eq!(partial["triple"]["acabAvmAbiBlake3"], v["abiHash"]);
     assert_eq!(partial["triple"]["buildBinding"], "unverified");
     assert_eq!(partial["interfaceBinding"], "raw-only");
+    let mut attach = args.to_vec();
+    attach[0] = "attach";
+    let project = dir.path().join("attached");
+    let path = project.to_str().unwrap();
+    attach.extend(["--out", path]);
+    assert_eq!(command(&attach, 0)["triple"], partial["triple"]);
+    assert_eq!(
+        fs::read(project.join("artifacts/contract.acab")).unwrap(),
+        acab
+    );
+    command(&["lock", "--update", "--project", path], 0);
+    assert_eq!(
+        command(&["build", "--project", path], 0)["triple"],
+        partial["triple"]
+    );
     acab[8] ^= 1;
     fs::write(&abi, &acab).unwrap();
     let wrong = command(&args, 2);

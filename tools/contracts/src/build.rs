@@ -246,6 +246,12 @@ pub fn run(args: Build) -> Result<Value> {
         if digest(&raw) != expected {
             return Err(invalid("Attached binary changed"));
         }
+        if let Some(triple) = m["actors"][0].get("triple") {
+            if t != Target::Acki {
+                return Err(invalid("Unexpected AVM companions"));
+            }
+            report["triple"] = binding::attached(root, &raw, triple)?;
+        }
         report["mode"] = json!("prebuilt");
         report["inventory"] = json!(wasm::inventory(&raw)?);
         if let Some(path) = args.rebuilt {

@@ -72,7 +72,7 @@ Read the [JSON report](schemas/inspect.json) on stdout and the summary on stderr
 Static inspection never instantiates the guest, executes build hooks or contacts a node. Use an immutable input tree. Limits include 16 MiB per binary, 512 sections, 4096 interface entries, 64 memories, 128 values per signature, 64 workspace members and 4096 account balances
 
 - NEAR checks the [98 env signatures](src/adapters/near.tsv) from the [pinned nearcore interface](https://github.com/near/nearcore/blob/b93ea8499e8956462f72a60fa9ecdb68b2ef042a/runtime/near-vm-runner/src/imports.rs) under its [MIT license](src/adapters/near.LICENSE). The columns give the host name, Wasm signature and required feature. Keep gated imports conditional. An exported `() -> ()` function outside the `__` namespace is only a method candidate
-- AVM checks [SDK exports](https://github.com/gosh-sh/avm-sdk/blob/da280e8cb8c6ddebbba7b74f8bd3910403a9a6fc/crates/avm-contract-sdk/src/lib.rs) and [the optional precompile signature](https://github.com/gosh-sh/avm-sdk/blob/da280e8cb8c6ddebbba7b74f8bd3910403a9a6fc/crates/avm-contract-sdk/src/crypto.rs). The descriptor, ACAB, execution mode, extra exports and runtime profile remain unverified
+- AVM checks [SDK exports](https://github.com/gosh-sh/avm-sdk/blob/da280e8cb8c6ddebbba7b74f8bd3910403a9a6fc/crates/avm-contract-sdk/src/lib.rs) and [the optional precompile signature](https://github.com/gosh-sh/avm-sdk/blob/da280e8cb8c6ddebbba7b74f8bd3910403a9a6fc/crates/avm-contract-sdk/src/crypto.rs). Raw Wasm alone leaves the descriptor, ACAB, execution mode and runtime profile unverified
 - Both profiles record hashes of the original bytes. Runtime admission, network identity, source correspondence and model proofs remain open. No result establishes implementation equivalence
 
 ## Validate saved records
@@ -136,6 +136,8 @@ adapters/acki/run.sh avm-build avm-evidence
 ```
 
 Each guest builds twice in fresh network namespaces. Compare the original bytes with `build.json`. The two builds establish local repeatability under that recipe. A different toolchain, path or recipe can change the bytes
+
+For AVM, both `inspect` and `attach` accept `--acab` and `--descriptor` together. Add `--build-report avm-build/build.json` to match all three files to exactly one actor by size and SHA-256 in both builds. A supplied report does not prove deployment or source identity
 
 For an attached binary, `build --project review --rebuilt other.wasm` reports the first changed byte. This mode never runs project hooks
 

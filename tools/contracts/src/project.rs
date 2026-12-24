@@ -274,7 +274,9 @@ fn create(out: &Path, m: Value, attached: bool, approved: bool) -> Result<Value>
             b"-- Supply the reviewed reservation theorems\n",
         )?;
     }
-    generate_at(out, false)?;
+    if !attached {
+        generate_at(out, false)?;
+    }
     Ok(
         json!({"operation":if attached{"attach"}else{"init"},"project":out,"modelProof":"unproved","target":id(t),"obligations":PROPERTIES}),
     )
@@ -288,11 +290,6 @@ pub fn init(args: Init) -> Result<Value> {
 }
 pub fn attach(args: Attach) -> Result<Value> {
     let a = args.input;
-    if a.acab.is_some() || a.descriptor.is_some() {
-        return Err(invalid(
-            "Check AVM companions with inspect before attaching raw Wasm",
-        ));
-    }
     if a.readback.is_some() {
         return Err(invalid("Attach requires a source or Wasm"));
     }
@@ -302,6 +299,10 @@ pub fn attach(args: Attach) -> Result<Value> {
     crate::wasm::inventory(&bytes)?;
     let mut m = manifest(a.target);
     m["actors"] = json!([{"id":"vault","wasm":"artifacts/contract.wasm","code":"observed"}]);
+    let companions = crate::binding::companions(&a, &bytes)?;
+    if let Some((triple, _)) = &companions {
+        m["actors"][0]["triple"] = triple.clone();
+    }
     let original = if let Some(source) = &a.source {
         let root = source.canonicalize().map_err(io)?;
         let parent = args
@@ -320,9 +321,16 @@ pub fn attach(args: Attach) -> Result<Value> {
     };
     m["selection"] = selection["selection"].clone();
     m["wasmSha256"] = json!(digest(&bytes));
-    let report = create(&args.out, m, true, false)?;
+    let mut report = create(&args.out, m, true, false)?;
     put(&args.out, "original.json", &json_bytes(&original))?;
     put(&args.out, "artifacts/contract.wasm", &bytes)?;
+    if let Some((triple, files)) = companions {
+        for (name, data) in files {
+            put(&args.out, &format!("artifacts/{name}"), &data)?;
+        }
+        report["triple"] = triple;
+    }
+    generate_at(&args.out, false)?;
     Ok(report)
 }
 fn generated(root: &Path) -> Result<Value> {

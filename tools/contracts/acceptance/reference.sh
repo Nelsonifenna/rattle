@@ -17,3 +17,6 @@ index=$(jq -er .indexSha256 "$out/report.json")
 "$bin" reexecute --project "$out/project" --bundle "$out/bundle" --index-sha256 "$index" \
   --out "$out/again" >"$out/reexecution.json"
 python3 -B "$here/fresh.py" "$out"
+if [[ "$target" == acki-avm-v2 ]]; then
+  python3 -B "$here/companions.py" "$out/bundle"
+fi
