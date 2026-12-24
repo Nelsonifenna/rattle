@@ -51,6 +51,47 @@ These three instructions exercise rounding separately from the twelve IDs in `cp
 
 See [the limits of the proof](CLAIM.md#signed-arithmetic) before using the results
 
+## Compare individual steps
+
+Run these commands from the repository root with Node.js 24 and the dependencies from [the saved comparison](#check-the-saved-results)
+
+```sh
+(cd antt && cargo build --locked --package antt --bin antt)
+node tools/tvm/cli.ts steps --antt antt/target/debug/antt --json
+node tools/tvm/cli.ts steps --case Saved --antt antt/target/debug/antt --json
+RATTLE_TVM_ANTT=antt/target/debug/antt node --test tools/tvm/tests/steps.test.ts
+```
+
+The first command after the build checks the [recorded VM steps](fixtures/steps-v1.json) against the intermediate interpreter and the normal forms of a freshly checked AnTT module
+
+Use `--case V04` for the one-byte ADD with 17 and 25 on the stack, `--case Saved` or `--case Live` for [the nested calls](reference/fift/nested.fif)
+
+Each result includes its input, three separate traces, the AnTT normal form and the command to replay that case offline
+
+Offsets and widths count bits from the start of the code cell, step numbers start at zero and the top of the stack is on the right
+
+A row records the state just before its instruction, so the next row or the final state shows its effects
+
+For example, the return at bit 224 resumes at bit 232 with `c4` restored only in `Saved`
+
+A difference reports the instruction that produced it and the location where it became visible
+
+The command exits with 0 for agreement, 4 for a difference, 5 for incomplete evidence and 2 for invalid arguments
+
+To repeat the capture, use the [pinned Ninja build](#build-the-runners) with `CMAKE_EXPORT_COMPILE_COMMANDS=ON`
+
+```sh
+node tools/tvm/cli.ts steps --sources "$TVM_SOURCES" --antt antt/target/debug/antt --json
+```
+
+The [observer](reference/fift/observe.py) builds a temporary copy of the VM object and links it with the original Fift libraries
+
+It decodes a copy of the slice before dispatch and reads the location, remaining gas, `c4` and the saved value of `c4` in `c0`
+
+The command runs the original Fift binary too, checks its output and ordinary log against the observed run, then compares the full capture with the saved one
+
+See [the limits of this comparison](CLAIM.md#individual-steps)
+
 ## Follow a request
 
 ```mermaid

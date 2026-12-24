@@ -11,6 +11,7 @@ import { referenceTools, runReferences } from './lib/sources.ts'
 
 const operations = {
     inventory: ['check', 'sources', 'counter'],
+    steps: ['antt', 'case', 'sources'],
     compare: ['request', 'references', 'sources', 'fift-sha256'],
     replay: ['bundle', 'index-sha256', 'fift-sha256']
 }
@@ -18,7 +19,7 @@ function usage(): never {
     throw new Failure(
         2,
         'USAGE',
-        'Expected inventory --check, compare --request FILE --references lean,fift or replay --bundle DIR --index-sha256 HEX'
+        'Expected inventory --check, compare --request FILE --references lean,fift replay --bundle DIR --index-sha256 HEX or steps --antt FILE [--case ID] [--sources DIR]'
     )
 }
 function argumentsForCommand() {
@@ -32,6 +33,8 @@ function argumentsForCommand() {
                 counter: { type: 'boolean' },
                 sources: { type: 'string' },
                 request: { type: 'string' },
+                antt: { type: 'string' },
+                case: { type: 'string' },
                 references: { type: 'string' },
                 bundle: { type: 'string' },
                 'index-sha256': { type: 'string' },
@@ -61,6 +64,11 @@ async function main() {
         if (!values.check || values.sources === '') return usage()
         const inventory = checkInventory(values.sources === undefined ? undefined : resolve(values.sources))
         return { ...inventory, ...(values.counter ? { counter: await counterProbe() } : {}), status: 0 }
+    }
+    if (command === 'steps') {
+        if (!values.antt || values.sources === '' || values.case === '') return usage()
+        const { compareSteps } = await import('./lib/step-compare.ts')
+        return compareSteps(values.antt, values.case, values.sources)
     }
     if (command === 'replay') {
         const pin = values['index-sha256']

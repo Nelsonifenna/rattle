@@ -1,0 +1,193 @@
+from Prim.Native.Nat use ℕ, suc, zero, ◌+◌, ◌*◌, ◌%◌
+from native.Bool use eqb, leb, ltb
+from native.Int use ℤ, of_nat, neg, parts, ◌-◌ as ◌-ᵢ◌, ◌*◌ as ◌*ᵢ◌
+from std.List use List, [], ◌∷◌
+from std.Bool use Bool, cond, true, false, ◌&&◌
+from tvm.Values use Stack, integer, null, nan, Result, ok, err, exception,
+    underflow, integer-overflow, type-error, add-stack, add, qadd, deliver, initial
+from tvm.Rounding use divide, down, up
+
+pub data Op : Type 0 where
+    tiny : ℕ → Op
+    signed : ℕ → Op
+    push-nan : Op
+    sum : Op
+    quiet : Op
+    difference : Op
+    opposite : Op
+    product : Op
+    floor-product : Op
+    ceil-product : Op
+    duplicate : Op
+    exchange : Op
+    implicit-return : Op
+    unknown : Op
+
+abbrev pub Bytes : Type 0
+Bytes = List ℕ
+
+unfoldable pub length : Bytes → ℕ
+length [] = zero
+length (_ ∷ xs) = suc (length xs)
+
+unfoldable pub octets : Bytes → Bool
+octets [] = true
+octets (x ∷ xs) = ltb x 256 && octets xs
+
+-- A single ordinary root without an index, CRC, refs or top-up bits
+abbrev pub envelope : Bytes → Bytes
+envelope xs =
+    181 ∷ 238 ∷ 156 ∷ 114 ∷ 1 ∷ 1 ∷ 1 ∷ 1 ∷ 0 ∷ (length xs + 2) ∷ 0 ∷ 0 ∷ (length xs * 2) ∷ xs
+
+unfoldable pub same : Bytes → Bytes → Bool
+same [] [] = true
+same (x ∷ xs) (y ∷ ys) = eqb x y && same xs ys
+same _ _ = false
+
+unfoldable pub payload : Bytes → Bytes
+payload (_ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _ ∷ xs) = xs
+payload _ = []
+
+abbrev pub valid : Bytes → Bool
+valid bytes =
+    let code = payload bytes in
+    leb (length code) 127 && octets code && same bytes (envelope code)
+
+unfoldable pub pair : ℕ → Bytes → Op
+pair _ [] = unknown
+pair x (y ∷ _) =
+    cond (eqb x 128) (signed y)
+    (cond (eqb x 131 && eqb y 255) push-nan
+    (cond (eqb x 183 && eqb y 160) quiet
+    (cond (eqb x 169 && eqb y 132) floor-product
+    (cond (eqb x 169 && eqb y 134) ceil-product unknown))))
+
+unfoldable pub decode : Bytes → Op
+decode [] = implicit-return
+decode (x ∷ xs) =
+    cond (leb 112 x && ltb x 128) (tiny x)
+    (cond (eqb x 160) sum
+    (cond (eqb x 161) difference
+    (cond (eqb x 163) opposite
+    (cond (eqb x 168) product
+    (cond (eqb x 32) duplicate
+    (cond (eqb x 1) exchange (pair x xs)))))))
+
+unfoldable pub size : Op → ℕ
+size (signed _) = 2
+size push-nan = 2
+size quiet = 2
+size floor-product = 2
+size ceil-product = 2
+size implicit-return = 0
+size unknown = 0
+size _ = 1
+
+unfoldable pub drop : ℕ → Bytes → Bytes
+drop zero bs = bs
+drop (suc _) [] = []
+drop (suc n) (_ ∷ xs) = drop n xs
+
+abbrev pub small : ℕ → ℤ
+small x = of_nat ((x + 5) % 16) -ᵢ of_nat 5
+
+abbrev pub int8 : ℕ → ℤ
+int8 x = cond (ltb x 128) (of_nat x) (of_nat x -ᵢ of_nat 256)
+
+unfoldable pub binary : Bool → Stack → Result Stack
+binary _ [] = err underflow
+binary _ (_ ∷ []) = err underflow
+binary _ (null ∷ _ ∷ _) = err type-error
+binary _ (_ ∷ null ∷ _) = err type-error
+binary multiply (integer y ∷ integer x ∷ xs) =
+    deliver add (cond multiply (x *ᵢ y) (x -ᵢ y)) xs
+binary _ _ = err integer-overflow
+
+unfoldable pub scaled : Bool → Stack → Result Stack
+scaled _ [] = err underflow
+scaled _ (_ ∷ []) = err underflow
+scaled _ (_ ∷ _ ∷ []) = err underflow
+scaled _ (null ∷ _ ∷ _ ∷ _) = err type-error
+scaled _ (_ ∷ null ∷ _ ∷ _) = err type-error
+scaled _ (_ ∷ _ ∷ null ∷ _) = err type-error
+scaled ceil (integer d ∷ integer y ∷ integer x ∷ xs) =
+    divide (cond ceil up down) (x *ᵢ y) d xs
+scaled _ _ = err integer-overflow
+
+unfoldable pub apply-op : Op → Stack → Result Stack
+apply-op (tiny x) xs = ok (integer (small x) ∷ xs)
+apply-op (signed x) xs = ok (integer (int8 x) ∷ xs)
+apply-op push-nan xs = ok (nan ∷ xs)
+apply-op sum xs = add-stack add xs
+apply-op quiet xs = add-stack qadd xs
+apply-op difference xs = binary false xs
+apply-op product xs = binary true xs
+apply-op opposite (integer x ∷ xs) = deliver add (neg x) xs
+apply-op opposite (null ∷ _) = err type-error
+apply-op opposite (nan ∷ _) = err integer-overflow
+apply-op floor-product xs = scaled false xs
+apply-op ceil-product xs = scaled true xs
+apply-op duplicate (x ∷ xs) = ok (x ∷ x ∷ xs)
+apply-op exchange (x ∷ y ∷ xs) = ok (y ∷ x ∷ xs)
+apply-op _ _ = err underflow
+
+-- Observe the signed value by the two natural components of its normal form
+pub data Item : Type 0 where
+    number : ℕ → ℕ → Item
+    invalid-number : Item
+    absent : Item
+
+unfoldable pub view : Stack → List Item
+view [] = []
+view (integer x ∷ xs) = number (parts x).0 (parts x).1 ∷ view xs
+view (nan ∷ xs) = invalid-number ∷ view xs
+view (null ∷ xs) = absent ∷ view xs
+
+pub data Mark : Type 0 where
+    step : ℕ → ℕ → Op → List Item → Mark
+    halt : ℕ → ℕ → Bool → List Item → Mark
+    exhausted : ℕ → Mark
+    incomplete : ℕ → Mark
+
+pub data State : Type 0 where
+    running : ℕ → ℕ → Bytes → Stack → State
+    done : Mark → State
+
+abbrev pub fault : ℕ → ℕ → ℕ → State
+fault limit paid code = done (cond (leb paid limit)
+    (halt paid code false (number 0 0 ∷ [])) (exhausted paid))
+
+unfoldable pub apply-result : ℕ → ℕ → ℕ → Bytes → Result Stack → State
+apply-result _ pc paid bytes (ok xs) = running pc paid bytes xs
+apply-result limit _ paid _ (err why) = fault limit (paid + 50) (exception why)
+
+unfoldable pub next : ℕ → ℕ → ℕ → Bytes → Stack → Op → State
+next _ pc _ _ _ unknown = done (incomplete pc)
+next limit _ gas _ xs implicit-return =
+    let paid = gas + 5 in
+    done (cond (leb paid limit) (halt paid 0 true (view xs)) (exhausted paid))
+next limit pc gas bytes xs op =
+    let width = size op * 8 in
+    let paid = gas + (10 + width) in
+    cond (leb paid limit)
+        (apply-result limit (pc + width) paid (drop (size op) bytes) (apply-op op xs))
+        (done (exhausted paid))
+
+unfoldable pub run : ℕ → ℕ → State → List Mark
+run _ _ (done m) = m ∷ []
+run zero _ (running pc _ _ _) = incomplete pc ∷ []
+run (suc fuel) limit (running pc gas bytes xs) =
+    let op = decode bytes in
+    step pc gas op (view xs) ∷ run fuel limit (next limit pc gas bytes xs op)
+
+abbrev pub program : ℕ → ℕ → Bytes → Stack → List Mark
+program fuel limit bytes xs =
+    cond (valid bytes && initial xs && leb limit 9223372036854775807)
+        (run fuel limit (running 0 0 (payload bytes) xs))
+        (incomplete 0 ∷ [])
+
+pub example : List Mark
+example = program 4 1000000 (envelope (128 ∷ 20 ∷ 128 ∷ 22 ∷ 160 ∷ [])) []
+
+pub rounded : List Mark
+rounded = program 4 67 (envelope (117 ∷ 116 ∷ 169 ∷ 132 ∷ [])) (integer (of_nat 254) ∷ [])

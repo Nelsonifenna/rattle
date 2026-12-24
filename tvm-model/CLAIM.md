@@ -41,6 +41,30 @@ A new local Fift build needs its own pin
 
 The [Counter test](COVERAGE.md#follow-counter) exercises one Tolk fixture in Acton and provides no equivalence claim for a contract
 
+## Individual steps
+
+For the 24 arithmetic requests and two executions of the same nested call, compare the pinned Fift log with the [intermediate interpreter](../tools/tvm/lib/step-ir.ts) and two AnTT evaluators
+
+- [Program](antt/src/Program.antt) reads the arithmetic envelope, decodes the instructions and records normal returns, exceptions and exhaustion
+- [Continuation](antt/src/Continuation.antt) runs the ordinary code bytes after the adapter checks the envelope, with a known target, a stack of callers and an optional saved `c4` in each frame
+- `restores` and `persists` cover the two return rules for arbitrary values of the declared cell and stack types, and unknown targets or save lists stop at the current location
+- The observer distinguishes the original one-byte cell from the empty cell by hash and projects continuations on the stack to their kind
+- The [negative controls](../tools/tvm/tests/steps.test.ts) replace addition with subtraction and discard the saved register at return in a temporary AnTT project
+
+Both controls must identify the first changed state even though the mutated rules still type check
+
+The comparison covers instruction widths and operands, gas consumed, stack changes, block bounds, the saved register, the next location and the final exit, stack and commit status
+
+The nested runs use global version 19, the ordinary initial return continuation, no saved registers and a budget of 10000 gas, with 32 steps allowed
+
+Only the arithmetic runs exercise gas exhaustion
+
+Other register saves, stack transfer parameters, unlisted instruction costs, cell loading charges, messages and the action phase remain outside this check
+
+The Fift observer, the adapters that project the three traces and the input to the checker remain trusted
+
+Agreement on these runs is a finite comparison and gives no T2 or T3 acceptance receipt
+
 ## Signed arithmetic
 
 [Values](antt/src/Values.antt) checks the initial stack depth, signed 257-bit bounds and tags, then charges ADD or QADD before checking depth and operand types
