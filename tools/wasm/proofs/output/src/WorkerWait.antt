@@ -1,0 +1,151 @@
+-- A wait belongs to one worker and one aligned byte address. Selecting
+-- a waiter and returning to its guest are separate scheduling points.
+from Prim.Native.Nat use suc, zero, ℕ, ◌≤◌
+from native.Decide use ℕ_discrete
+from native.List use length
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use refl, subst, sym, ◌≡◌
+
+pub data Waiter : Type 0 where
+  parked : ℕ → ℕ → Waiter
+  selected : ℕ → ℕ → Waiter
+
+abbrev pub Awake : ℕ → List Waiter → Type 0
+Awake _ [] = Unit {0}
+Awake id (parked j _ ∷ rest) = (id ≡ j → ⊥) × Awake id rest
+Awake id (selected j _ ∷ rest) = (id ≡ j → ⊥) × Awake id rest
+
+-- A notification chooses up to count sleepers at this address. It may
+-- pass an eligible worker only if it uses the whole budget on others.
+pub data Notify (ptr : ℕ) : ℕ → List Waiter → List Waiter → ℕ → Type 0 where
+  none-left : (xs : List Waiter) → Notify ptr 0 xs xs 0
+  empty : (n : ℕ) → Notify ptr n [] [] 0
+  choose : {xs ys : List Waiter} {n k : ℕ} (id : ℕ)
+      → Notify ptr n xs ys k
+      → Notify ptr (suc n) (parked id ptr ∷ xs) (selected id ptr ∷ ys) (suc k)
+  other : {xs ys : List Waiter} {n k : ℕ} (id addr : ℕ)
+      → (addr ≡ ptr → ⊥)
+      → Notify ptr n xs ys k
+      → Notify ptr n (parked id addr ∷ xs) (parked id addr ∷ ys) k
+  skip : {xs ys : List Waiter} {n k : ℕ} (id addr : ℕ)
+      → Notify ptr n xs ys k
+      → Notify ptr n (selected id addr ∷ xs) (selected id addr ∷ ys) k
+  defer : {xs ys : List Waiter} {n : ℕ} (id : ℕ)
+      → Notify ptr n xs ys n
+      → Notify ptr n (parked id ptr ∷ xs) (parked id ptr ∷ ys) n
+
+-- One legal selection exists for every queue and every budget. The
+-- progress argument also accepts other orders through Notify.
+pub choose-waiters :
+    (ptr n : ℕ) (xs : List Waiter) → (k : ℕ) × (ys : List Waiter) × Notify ptr n xs ys k
+choose-waiters ptr zero xs = (0, xs, none-left xs)
+choose-waiters ptr (suc n) [] = (0, [], empty _)
+choose-waiters ptr (suc n) (selected id addr ∷ xs) =
+    let h = choose-waiters ptr (suc n) xs in (h.0, selected id addr ∷ h.1, skip id addr h.2)
+choose-waiters ptr (suc n) (parked id addr ∷ xs) = elim (ℕ_discrete ptr addr) [
+  | yes eq ↦
+      let h = choose-waiters ptr n xs in
+      (suc h.0, selected id ptr ∷ h.1,
+        subst (λ a. Notify ptr (suc n) (parked id a ∷ xs) (selected id ptr ∷ h.1) (suc h.0)) eq
+          (choose id h.2))
+  | no ne ↦
+      let h = choose-waiters ptr (suc n) xs in
+      (h.0, parked id addr ∷ h.1, other id addr (λ eq. ne (sym eq)) h.2)
+]
+
+pub bounded : {ptr n k : ℕ} {xs ys : List Waiter}
+    → Notify ptr n xs ys k
+    → (k ≤ n) × (k ≤ length xs) × (length ys ≡ length xs)
+bounded (none-left _) = (omega, omega, refl)
+bounded (empty _) = (omega, omega, refl)
+bounded (choose _ rest) = let h = bounded rest in (omega h.0, omega h.1, omega h.2)
+bounded (other _ _ _ rest) = let h = bounded rest in (h.0, omega h.1, omega h.2)
+bounded (skip _ _ rest) = let h = bounded rest in (h.0, omega h.1, omega h.2)
+bounded (defer _ rest) = let h = bounded rest in (h.0, omega h.1, omega h.2)
+
+abbrev pub Cleared : ℕ → List Waiter → Type 0
+Cleared _ [] = Unit {0}
+Cleared ptr (parked _ addr ∷ rest) = (addr ≡ ptr → ⊥) × Cleared ptr rest
+Cleared ptr (selected _ _ ∷ rest) = Cleared ptr rest
+
+pub wake-all :
+    {ptr n k : ℕ} {xs ys : List Waiter} → Notify ptr n xs ys k → length xs ≤ n → Cleared ptr ys
+wake-all (none-left []) enough = tt
+wake-all (none-left (_ ∷ _)) enough = absurd omega
+wake-all (empty _) enough = tt
+wake-all (choose _ rest) enough = wake-all rest omega
+wake-all (other _ _ away rest) enough = (away, wake-all rest omega)
+wake-all (skip _ _ rest) enough = wake-all rest omega
+wake-all (defer _ rest) enough = absurd (omega (bounded rest).1)
+
+pub no-sleeper :
+    (ptr id : ℕ) (before after : List Waiter) → Cleared ptr (before ++ (parked id ptr ∷ after)) → ⊥
+no-sleeper ptr id [] after h = h.0 refl
+no-sleeper ptr id (parked _ _ ∷ xs) after h = no-sleeper ptr id xs after h.1
+no-sleeper ptr id (selected _ _ ∷ xs) after h = no-sleeper ptr id xs after h
+
+pub no-second-wait :
+    (id ptr : ℕ) (before after : List Waiter) → Awake id (before ++ (parked id ptr ∷ after)) → ⊥
+no-second-wait id ptr [] after h = h.0 refl
+no-second-wait id ptr (parked _ _ ∷ xs) after h = no-second-wait id ptr xs after h.1
+no-second-wait id ptr (selected _ _ ∷ xs) after h = no-second-wait id ptr xs after h.1
+
+pub no-second-selection :
+    (id ptr : ℕ) (before after : List Waiter) → Awake id (before ++ (selected id ptr ∷ after)) → ⊥
+no-second-selection id ptr [] after h = h.0 refl
+no-second-selection id ptr (parked _ _ ∷ xs) after h = no-second-selection id ptr xs after h.1
+no-second-selection id ptr (selected _ _ ∷ xs) after h = no-second-selection id ptr xs after h.1
+
+-- Track one waiter across a wake. It can be absent, asleep or already
+-- selected. The same worker cannot be present elsewhere in the queue.
+pub data Tracked (id ptr : ℕ) : List Waiter → Type 0 where
+  absent : {xs : List Waiter} → Awake id xs → Tracked id ptr xs
+  sleeping : {xs : List Waiter} → Awake id xs → Tracked id ptr (parked id ptr ∷ xs)
+  marked : {xs : List Waiter} → Awake id xs → Tracked id ptr (selected id ptr ∷ xs)
+  behind : {xs : List Waiter} (peer addr : ℕ)
+      → (id ≡ peer → ⊥)
+      → Tracked id ptr xs
+      → Tracked id ptr (parked peer addr ∷ xs)
+  behind-selected : {xs : List Waiter} (peer addr : ℕ)
+      → (id ≡ peer → ⊥)
+      → Tracked id ptr xs
+      → Tracked id ptr (selected peer addr ∷ xs)
+
+pub stays-awake :
+    {ptr n k : ℕ} {xs ys : List Waiter} (id : ℕ) → Notify ptr n xs ys k → Awake id xs → Awake id ys
+stays-awake id (none-left _) awake = awake
+stays-awake id (empty _) awake = awake
+stays-awake id (choose _ rest) h = (h.0, stays-awake id rest h.1)
+stays-awake id (other _ _ _ rest) h = (h.0, stays-awake id rest h.1)
+stays-awake id (skip _ _ rest) h = (h.0, stays-awake id rest h.1)
+stays-awake id (defer _ rest) h = (h.0, stays-awake id rest h.1)
+
+pub retained : {ptr addr n k : ℕ} {xs ys : List Waiter} (id : ℕ)
+    → Notify ptr n xs ys k
+    → Tracked id addr xs
+    → Tracked id addr ys
+retained id (none-left _) valid = valid
+retained id (empty _) valid = valid
+retained id (choose _ rest) (absent awake) = absent (awake.0, stays-awake id rest awake.1)
+retained id (choose _ rest) (sleeping free) = marked (stays-awake id rest free)
+retained id (choose peer rest) (behind _ _ ne prev) =
+    behind-selected peer _ ne (retained id rest prev)
+retained id (other _ _ _ rest) (absent awake) = absent (awake.0, stays-awake id rest awake.1)
+retained id (other _ _ _ rest) (sleeping free) = sleeping (stays-awake id rest free)
+retained id (other peer addr _ rest) (behind _ _ ne prev) =
+    behind peer addr ne (retained id rest prev)
+retained id (skip _ _ rest) (absent awake) = absent (awake.0, stays-awake id rest awake.1)
+retained id (skip _ _ rest) (marked free) = marked (stays-awake id rest free)
+retained id (skip peer addr rest) (behind-selected _ _ ne prev) =
+    behind-selected peer addr ne (retained id rest prev)
+retained id (defer _ rest) (absent awake) = absent (awake.0, stays-awake id rest awake.1)
+retained id (defer _ rest) (sleeping free) = sleeping (stays-awake id rest free)
+retained id (defer peer rest) (behind _ _ ne prev) = behind peer _ ne (retained id rest prev)
+
+pub enrolled :
+    (id ptr : ℕ) (xs : List Waiter) → Awake id xs → Tracked id ptr (xs ++ [ parked id ptr ])
+enrolled id ptr [] awake = sleeping tt
+enrolled id ptr (parked peer addr ∷ rest) awake =
+    behind peer addr awake.0 (enrolled id ptr rest awake.1)
+enrolled id ptr (selected peer addr ∷ rest) awake =
+    behind-selected peer addr awake.0 (enrolled id ptr rest awake.1)

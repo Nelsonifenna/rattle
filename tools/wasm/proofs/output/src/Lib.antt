@@ -17,6 +17,11 @@ pub mod EntrySimulation
 pub mod CreditSimulation
 pub mod MemorySimulation
 pub mod ConcurrencySimulation
+pub mod WorkerTurn
+pub mod WorkerWait
+pub mod WorkerHistory
+pub mod WorkerProgress
+pub mod WorkerJoin
 pub mod WasiSimulation
 pub mod FfiSimulation
 pub mod Echo
