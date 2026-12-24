@@ -64,6 +64,7 @@ SELECTED="$(jq -er .selected_code_id "$WORK/inspect-v2.json")"
 [[ "$SELECTED" =~ ^[0-9a-f]{64}$ && "$SELECTED" != "$INITIAL_CODE" ]]
 stand inspect "${COMMON[@]}" --account "$ADDRESS" > "$WORK/after-publish.json"
 test "$(jq -er .selected_code_id "$WORK/after-publish.json")" = "$INITIAL_CODE"
+stand inspect "${COMMON[@]}" > "$WORK/published.json"
 
 # A forward intent with an unanswered callback leaves the application counters at 1/0.
 stand fund-user "${COMMON[@]}" --address "$ADDRESS" --shells 10000 --extra-currencies '0:370,7:110' > "$WORK/fund-forward.json"
@@ -101,4 +102,5 @@ if [[ $# == 1 ]]; then
     mkdir "$1/$version"
     cp "$SDK/examples/$version/target/avm"/contract.* "$1/$version/"
   done
+  python3 "$(dirname "$0")/upgrade.py" "$1"
 fi

@@ -203,6 +203,7 @@ rattle-contract audit near-rpc --evidence near-evidence/fail-rpc.json
 acceptance/avm-batch.sh batch-evidence
 acceptance/avm-rotation.sh rotation-evidence
 acceptance/avm-boundary.sh boundary-evidence
+acceptance/avm-ingress.sh boundary-evidence ingress-evidence
 acceptance/avm-memory.sh memory-evidence
 acceptance/avm-cross.sh near-evidence rotation-evidence cross-evidence
 acceptance/avm-profiles.sh "$SDK_074" "$SDK_075" profile-evidence
@@ -213,6 +214,12 @@ The NEAR audit follows the reservation fixture through all action receipts, depe
 The AVM batch test uses two internal messages. The second pair traps in `process_batch` and runs individually. Inspect the saved invocation order, raw state and fee journal. The stand reports total batch charges
 
 The wallet test rotates keys twice over five stand heights. The boundary test reads the mode from each guest input and compares the entire update with the committed data. Run `python3 acceptance/boundary.py boundary-evidence` to repeat the comparison offline
+
+The ingress test builds the SDK host crates with Rust 1.98.0. Cache the locked dependencies first with `cargo +1.98.0 fetch --locked --manifest-path "$SDK_SOURCE/host/Cargo.toml" --target x86_64-unknown-linux-gnu`
+
+The stand identifies runtime `7df503c0d9af`. The bundled host sources identify `3875e2abc74a` in `host/PROVENANCE.md`. This is a compatibility check. It verifies five recorded message IDs, signatures and nonce changes, including two charged failures. The library rejects each repeated input in the current batch and in the next block
+
+Run `python3 acceptance/upgrade.py upgrade-evidence` to recheck the published package, both selections and the pending forward across migration. The sender retains a forward count of one and a callback count of zero. Queue delivery remains unknown
 
 The memory test records a successful guest output that the stand discards with status 56. Check the compute meter, page price, reserve and total debit with `rattle-contract audit memory --evidence memory-evidence/memory.json`. Zero reserve fails external routing, so the preflight control uses the SDK payment preview on the captured input
 

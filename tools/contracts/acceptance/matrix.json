@@ -152,11 +152,13 @@
     {
       "id": "A03",
       "requirement": "Wrong key, replayed nonce, external value and post-admission failure distinguish refusal, nonce consumption and charge",
-      "gate_status": "partial",
-      "scope": "Wrong key and external value refused before charge. Admitted duplicate charged while raw state is unchanged. Stand call does not accept a nonce override",
+      "gate_status": "verified",
+      "scope": "SDK stand rejects wrong owner and attached value without effects. A committed failure charges and preserves raw data. Bundled host sources at 3875e2abc74a independently verify the five signed stand messages and reject duplicate nonces in the overlay and next block",
       "evidence": [
-        "tools/contracts/adapters/acki/run.sh#ExternalValueNotAllowed",
-        "tools/contracts/adapters/acki/run.sh#state_committed"
+        "tools/contracts/adapters/acki/run.sh#refuse key",
+        "tools/contracts/acceptance/avm-ingress.sh#message_id",
+        "tools/contracts/adapters/acki/ingress.rs#ExternalIngressError::NonceReplay",
+        "tools/contracts/acceptance/boundary.py#state_committed"
       ]
     },
     {
@@ -214,11 +216,12 @@
     {
       "id": "A09",
       "requirement": "Publish/default/upgrade with pending operation binds selected code and migration",
-      "gate_status": "partial",
-      "scope": "SDK 0.7.7 stand. Publish and change default without upgrading the old account. Explicit migration preserves one outstanding forward and the owner key. No queued callback delivery is inferred",
+      "gate_status": "verified",
+      "scope": "Publish and switch the default while the original instance retains v1. Check both raw selections, package, code blobs, descriptor bytes, handler intent and the pending 1/0 counters through migration. No claim of callback delivery",
       "evidence": [
         "tools/contracts/acceptance/avm-upgrade.sh#inspect-before-upgrade",
-        "tools/contracts/acceptance/avm-upgrade.sh#inspect-after-upgrade"
+        "tools/contracts/acceptance/upgrade.py#default_id",
+        "tools/contracts/acceptance/upgrade.py#raw_executor_output"
       ]
     },
     {
