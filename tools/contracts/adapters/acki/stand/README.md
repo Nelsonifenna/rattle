@@ -17,6 +17,10 @@ acceptance/avm-open.sh /tmp/a06-replay --wasm /tmp/a06/contract.wasm
 rattle-contract audit resources --evidence /tmp/a06-replay/split-fee.json
 ```
 
+`local-router-rules` means the driver reproduced both thread assignments. It hashes the little-endian epoch and each mask, value and thread in journal order. The first matching rule wins. Older fee records without rules report `supplied-view`
+
+Compare `split-fee.json` from the default case with the [saved run](../../../tests/fixtures/avm/router-fee.json). The [installed driver](../../../packaging/smoke.sh) rejects a forged local route even when the fee and refund add up
+
 For an independent control, collect a fresh SDK run or use an existing capture
 
 ```sh

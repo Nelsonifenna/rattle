@@ -134,7 +134,7 @@ def fee_input(case, report):
     """Export the first ordinary delivery for the separate WC arithmetic audit."""
     first = report["calls"][0]
     view, run, settlement = first["delivery"], first["guests"][1], first["settlement"]
-    route = {"message": "ordinary-internal", "mode": "MessageIsolated"}
+    route = {"message": "ordinary-internal", "mode": "MessageIsolated", "routerRules": view["rules"]}
     for role in ("sender", "receiver"):
         route[role] = {"view": view["view_id"], "epoch": str(view["epoch"]),
                        "address": settlement[role], "thread": view[role + "_thread"]}

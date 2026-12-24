@@ -216,6 +216,8 @@
         "tools/contracts/adapters/acki/stand/src/main.rs#route::resolve",
         "tools/contracts/adapters/acki/stand/check.py#compare_views",
         "tools/contracts/src/resources.rs#charge_depends_on_route_and_success_not_callback_request",
+        "tools/contracts/src/resources.rs#replay_router_rules_before_pricing_a_split",
+        "tools/contracts/tests/fixtures/avm/router-fee.json#routerRules",
         "tools/contracts/src/resources.rs#eight_scenario_vectors",
         "tools/contracts/adapters/acki/escrow/src/lib.rs#RETRY_SELLER",
         "tools/contracts/acceptance/avm-escrow.sh#award-buyer",

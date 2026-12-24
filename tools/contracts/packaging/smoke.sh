@@ -57,6 +57,13 @@ mv v2/extra extra
 expect_exit 2 bundle install install v2 "$(printf '%064d' 0)"
 test "$(readlink install/current)" = versions/fixture-1
 bundle install install v2 "$second"
+fee="$source_dir/tests/fixtures/avm/router-fee.json"
+expect_exit 0 driver audit resources --evidence "$fee"
+jq -e '.findings | .route == "local-router-rules" and .charged == "1" and .unusedShells == "7"
+  and .resource_execution == "not-established"' result.json >/dev/null
+jq '.routing.receiver.thread = .routing.sender.thread | .local_free = true | .charged = "0" | .receiver = "8"' "$fee" > forged.json
+expect_exit 4 driver audit resources --evidence forged.json
+jq -e '.error.code == "RESOURCE_CONTRADICTION"' result.json >/dev/null
 driver init --target acki-avm-v2 --out next >/dev/null
 cmp next/contracts/worker/src/lib.rs install/current/templates/acki-worker/src/lib.rs
 cmp next/contracts/worker/avm-contract.toml install/current/templates/acki-worker/avm-contract.toml

@@ -381,7 +381,7 @@ The routing test deploys the same receiver in two DApps. It checks every callbac
 
 Use `rattle-contract audit resources --evidence fee.json` for one ordinary internal delivery. [The schema](schemas/wc.json) names the inputs. Each endpoint carries the same view and epoch, its 34-byte thread and its DApp and account IDs concatenated as lowercase hex. Amounts and meter readings use decimal strings. The audit checks the supplied route, cap, charge and recipient. It cannot authenticate the view or prove a transfer
 
-[Replay the A06 router offline](adapters/acki/stand/README.md) with `acceptance/avm-open.sh /tmp/a06`. This independent host changes the partition between send and delivery. Its journal records the local result. Only the target runtime can confirm the production behavior
+[Replay the A06 router offline](adapters/acki/stand/README.md) with `acceptance/avm-open.sh /tmp/a06`. The router changes the partition between send and delivery. The audit checks the ordered rules in `routing.routerRules` against the local view ID and resolves both addresses before pricing the call. A network view ID alone leaves the partition rules unknown
 
 The split test saves `split.json` and exits 5 on SDK 0.7.7. Check `missing` for the evidence still needed. The `splitQuote` field has no committed balance changes
 

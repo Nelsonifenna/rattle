@@ -24,38 +24,101 @@ fn n(v: &Value, k: &str) -> Result<u128> {
         })
         .ok_or_else(|| need(k))
 }
-fn fixed<'a>(v: &'a Value, k: &str, width: usize) -> Result<&'a str> {
-    v[k].as_str()
-        .filter(|s| {
-            s.len() == 2 * width
-                && s.bytes()
-                    .all(|c| c.is_ascii_digit() || matches!(c, b'a'..=b'f'))
-        })
-        .ok_or_else(|| need(k))
+fn bytes<const N: usize>(v: &Value, key: &str) -> Result<[u8; N]> {
+    let encoded = v[key].as_str().ok_or_else(|| need(key))?;
+    if encoded.len() != 2 * N || encoded.bytes().any(|b| b.is_ascii_uppercase()) {
+        return Err(need(key));
+    }
+    let mut out = [0; N];
+    hex::decode_to_slice(encoded, &mut out).map_err(|_| need(key))?;
+    Ok(out)
 }
+
+struct Endpoint {
+    address: [u8; 64],
+    thread: [u8; 34],
+    view: [u8; 32],
+    epoch: u64,
+}
+
+fn endpoint(side: &Value) -> Result<Endpoint> {
+    if side.as_object().is_none_or(|o| o.len() != 4) {
+        return Err(need("routing endpoint"));
+    }
+    let address = bytes::<64>(side, "address")?;
+    if address[..32] == [0; 32] || address[32..] == [0; 32] {
+        return Err(need("nonzero DApp and account IDs"));
+    }
+    Ok(Endpoint {
+        address,
+        thread: bytes(side, "thread")?,
+        view: bytes(side, "view")?,
+        epoch: crate::wire::decimal(&side["epoch"])
+            .and_then(|n| u64::try_from(n).ok())
+            .ok_or_else(|| need("epoch"))?,
+    })
+}
+
+// Only the local router defines this digest. A network view ID is opaque.
+fn check_router_rules(rules: &Value, endpoints: [&Endpoint; 2]) -> Result<()> {
+    let rules = rules
+        .as_array()
+        .filter(|v| !v.is_empty())
+        .ok_or_else(|| need("routerRules"))?;
+    let mut digest = blake3::Hasher::new();
+    digest.update(&endpoints[0].epoch.to_le_bytes());
+    let mut threads = [None, None];
+    for rule in rules {
+        if rule.as_object().is_none_or(|o| o.len() != 3) {
+            return Err(need("router rule"));
+        }
+        let mask = bytes::<64>(rule, "mask")?;
+        let value = bytes::<64>(rule, "value")?;
+        let thread = bytes::<34>(rule, "thread")?;
+        digest.update(&mask).update(&value).update(&thread);
+        for (i, side) in endpoints.iter().enumerate() {
+            if threads[i].is_none()
+                && (0..64).all(|j| (side.address[j] & mask[j]) == (value[j] & mask[j]))
+            {
+                threads[i] = Some(thread);
+            }
+        }
+    }
+    if threads.contains(&None) {
+        return Err(need("router rule for each address"));
+    }
+    if digest.finalize().as_bytes() != &endpoints[0].view {
+        return Err(bad("local router rules or epoch differ from the view"));
+    }
+    for (endpoint, thread) in endpoints.into_iter().zip(threads) {
+        if Some(endpoint.thread) != thread {
+            return Err(bad("thread differs from first matching router rule"));
+        }
+    }
+    Ok(())
+}
+
 fn local_route(r: &Value) -> Result<bool> {
-    if r.as_object().is_none_or(|o| o.len() != 4)
-        || ["sender", "receiver"]
-            .iter()
-            .any(|key| r[*key].as_object().is_none_or(|o| o.len() != 4))
+    let rules = r.get("routerRules");
+    if r.as_object()
+        .is_none_or(|o| o.len() != 4 + usize::from(rules.is_some()))
         || r["mode"] != "MessageIsolated"
         || r["message"] != "ordinary-internal"
     {
         return Err(need("ordinary isolated delivery"));
     }
-    let from = &r["sender"];
-    let to = &r["receiver"];
-    let epoch = |side: &Value| {
-        crate::wire::decimal(&side["epoch"])
-            .and_then(|n| u64::try_from(n).ok())
-            .ok_or_else(|| need("epoch"))
-    };
-    if fixed(from, "view", 32)? != fixed(to, "view", 32)? || epoch(from)? != epoch(to)? {
+    let from = endpoint(&r["sender"])?;
+    let to = endpoint(&r["receiver"])?;
+    if from.view != to.view || from.epoch != to.epoch {
         return Err(need("one active routing view"));
     }
-    let same_dapp = fixed(from, "address", 64)?[..64] == fixed(to, "address", 64)?[..64];
-    let same_thread = fixed(from, "thread", 34)? == fixed(to, "thread", 34)?;
-    Ok(same_dapp && same_thread)
+    if from.address == to.address && from.thread != to.thread {
+        return Err(bad("one address has two threads in the same view"));
+    }
+    if let Some(rules) = rules {
+        check_router_rules(rules, [&from, &to])?;
+    }
+    Ok(from.address[..32] == to.address[..32] && from.thread == to.thread)
 }
 fn b(v: &Value, k: &str) -> Result<bool> {
     v.get(k).and_then(Value::as_bool).ok_or_else(|| need(k))
@@ -163,7 +226,8 @@ pub fn audit(input: &Value) -> Result<Value> {
     }
     Ok(
         json!({"audit":"consistent-observation","scope":"supplied-fee-fields",
-        "route":if routed{"supplied-view"}else{"assumed"},"localFree":local,
+        "route":if input["routing"].get("routerRules").is_some(){"local-router-rules"}
+                else if routed{"supplied-view"}else{"assumed"},"localFree":local,
         "budgetFuel":budget.map(|n|n.to_string()),"required_shells":required.to_string(),
         "charged":charged.to_string(),"unusedShells":unused.to_string(),
         "recipient":if success{"receiver"}else if callback{"callback"}else{"burn"},
@@ -210,6 +274,58 @@ mod tests {
         v["via_callback"] = json!(4);
         assert!(audit(&v).is_err());
     }
+    #[test]
+    fn replay_router_rules_before_pricing_a_split() {
+        // Generated from the signed calls in adapters/acki/stand/case.json.
+        let fee: serde_json::Value =
+            serde_json::from_str(include_str!("../tests/fixtures/avm/router-fee.json")).unwrap();
+        let result = audit(&fee).unwrap();
+        assert_eq!(result["route"], "local-router-rules");
+        assert_eq!(result["charged"], "1");
+        assert_eq!(result["unusedShells"], "7");
+        assert_eq!(result["resource_execution"], "not-established");
+
+        // The two labels still differ. Arithmetic alone cannot catch a swapped pair.
+        let mut swapped = fee.clone();
+        for (role, other) in [("sender", "receiver"), ("receiver", "sender")] {
+            swapped["routing"][role]["thread"] = fee["routing"][other]["thread"].clone();
+        }
+        assert_eq!(audit(&swapped).unwrap_err().0, 4);
+
+        let mut stale = fee.clone();
+        for role in ["sender", "receiver"] {
+            stale["routing"][role]["epoch"] = json!("3");
+        }
+        assert_eq!(audit(&stale).unwrap_err().0, 4);
+        let mut reordered = fee.clone();
+        reordered["routing"]["routerRules"]
+            .as_array_mut()
+            .unwrap()
+            .reverse();
+        assert_eq!(audit(&reordered).unwrap_err().0, 4);
+
+        let mut incomplete = fee.clone();
+        incomplete["routing"]["routerRules"]
+            .as_array_mut()
+            .unwrap()
+            .pop();
+        assert_eq!(audit(&incomplete).unwrap_err().0, 5);
+        for bad in [json!([]), json!(null), json!([{}])] {
+            incomplete["routing"]["routerRules"] = bad;
+            assert_eq!(audit(&incomplete).unwrap_err().0, 5);
+        }
+        let mut labels = fee.clone();
+        labels["routing"]
+            .as_object_mut()
+            .unwrap()
+            .remove("routerRules");
+        assert_eq!(audit(&labels).unwrap()["route"], "supplied-view");
+        labels["routing"]["receiver"]["address"] = fee["routing"]["sender"]["address"].clone();
+        assert_eq!(audit(&labels).unwrap_err().0, 4);
+        labels["routing"]["receiver"]["address"] = json!("00".repeat(64));
+        assert_eq!(audit(&labels).unwrap_err().0, 5);
+    }
+
     #[test]
     fn charge_depends_on_route_and_success_not_callback_request() {
         let sender = json!({"address":"13".repeat(64),"thread":"ab".repeat(34),"view":"12".repeat(32),"epoch":"5"});

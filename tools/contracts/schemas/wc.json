@@ -48,7 +48,19 @@
           "required": ["mode", "message", "sender", "receiver"],
           "properties": {
             "mode": {"const": "MessageIsolated"}, "message": {"const": "ordinary-internal"},
-            "sender": {"$ref": "#/$defs/endpoint"}, "receiver": {"$ref": "#/$defs/endpoint"}
+            "sender": {"$ref": "#/$defs/endpoint"}, "receiver": {"$ref": "#/$defs/endpoint"},
+            "routerRules": {
+              "description": "First-match rules in the local Rattle AVM router journal",
+              "type": "array", "minItems": 1,
+              "items": {
+                "type": "object", "additionalProperties": false, "required": ["mask", "value", "thread"],
+                "properties": {
+                  "mask": {"type": "string", "pattern": "^[0-9a-f]{128}$"},
+                  "value": {"type": "string", "pattern": "^[0-9a-f]{128}$"},
+                  "thread": {"type": "string", "pattern": "^[0-9a-f]{68}$"}
+                }
+              }
+            }
           }
         },
         "local_free": {"type": "boolean"}, "ordinary_success": {"type": "boolean"},

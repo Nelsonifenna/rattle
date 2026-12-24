@@ -93,6 +93,10 @@ def main(bin_dir, bundles):
     schema = read(ROOT / "schemas/wc.json")
     Draft202012Validator.check_schema(schema)
     validator = Draft202012Validator(schema)
+    split = read(ROOT / "tests/fixtures/avm/router-fee.json")
+    validator.validate(split)
+    for bad in ([], [{}], [dict(split["routing"]["routerRules"][0], mask="ff")]):
+        invalid(validator, {**split, "routing": {**split["routing"], "routerRules": bad}})
     inspect_schema = read(ROOT / "schemas/inspect.json")
     Draft202012Validator.check_schema(inspect_schema)
     inspect_validator = Draft202012Validator(inspect_schema)
