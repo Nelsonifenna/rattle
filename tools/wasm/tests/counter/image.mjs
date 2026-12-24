@@ -117,8 +117,10 @@ observed = refl
 from Prim.Native.Nat use ℕ
 from Application.Proof use image, digest, proposed
 from RattleWasmOutput.Counter use check-add
+from RattleWasmOutput.CounterCalls use Calls
 from RattleWasmOutput.CounterImage use Image
 from RattleWasmOutput.CounterLinks use Library, bindings
+from RattleWasmOutput.CounterMain use HasMain, check-main
 from RattleWasmOutput.CounterTrace use Execution
 from RattleWasmOutput.CounterHost use Evidence
 from std.List use List, [], ◌∷◌, ◌++◌
@@ -143,15 +145,21 @@ libraries = ${inputs}
 abbrev out : List ℕ
 out = ${list(output)}
 
+pub verify-main : HasMain input application
+verify-main = check-main input application (1, 7) (1, 7) (2, 1) refl refl refl
+
 pub verify-links : bindings application libraries file ≡ some proposed
 verify-links = refl
+
+pub verify-calls : Calls input file proposed
+verify-calls = (refl, refl)
 
 pub verify-execution : Execution file out
 verify-execution = refl
 
 pub checked : Evidence input application libraries file proposed out
-checked = record { method = check-add input application refl refl; expected = (refl, refl);
-    size = refl; bindings = refl; linked = verify-links; execution = verify-execution }
+checked = record { method = check-add input application refl refl; main = verify-main; expected = (refl, refl);
+    size = refl; bindings = refl; linked = verify-links; calls = verify-calls; execution = verify-execution }
 `
     // Cover both replies to every growth request without trusting cached declarations.
     verifyTerm(producer, consumer, { stepLimit: 500_000_000 })

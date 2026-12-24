@@ -24,6 +24,8 @@ pub mod Packed
 pub mod MirDecoder
 pub mod Counter
 pub mod CounterExecution
+pub mod CounterCalls
+pub mod CounterMain
 pub mod CounterLinks
 pub mod CounterHost
 pub mod CounterTrace

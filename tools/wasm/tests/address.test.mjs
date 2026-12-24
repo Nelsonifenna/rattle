@@ -142,6 +142,73 @@ test('Derive Counter writes from the module and reject both edited output claims
     await observe(original, 1n)
     await observe(edit(descriptor, [0x20, 0], [0x41, 2]), 2n)
     await observe(edit(helper[1], [0x20, 0], [0, 0]), null)
+
+    // Both names resolve to real MIR functions. Swapping them preserves
+    // the code and stdout but breaks the order of the calls in main.
+    const renamed = Buffer.from(original)
+    const enter = 'std::rt::enter_main'
+    const leave = 'std::rt::leave_main'
+    const a = renamed.lastIndexOf(enter)
+    const b = renamed.lastIndexOf(leave)
+    const [names] = WebAssembly.Module.customSections(new WebAssembly.Module(original), 'name')
+    assert.ok(a >= original.length - names.byteLength && b > a)
+    assert.equal(enter.length, leave.length)
+    renamed.write(leave, a)
+    renamed.write(enter, b)
+    const result = await execute(renamed, { timeoutMs: 10000, outputBytes: 1024 }, false)
+    assert.equal(result.code, 0)
+    assert.deepEqual(result.stdout, expected)
+    assert.throws(() => verifyCounter(source, mir, renamed, expected, 1n), /TypeMismatch.*verify-calls/)
+})
+
+test('Tie a rejected Counter request to its MIR even when stdout stays the same', async (t) => {
+    const source = read(new URL('./counter/main.rt', import.meta.url), 'utf8')
+    const changed = source.replace('(1, 7), (2, 1)', '(1, 8), (2, 1)')
+    const expected = read(new URL('./counter/expected.txt', import.meta.url))
+    async function compile(text) {
+        const dir = project(t)
+        const input = Buffer.from(text)
+        build(input, dir)
+        const { stdout, code } = await run(input, dir)
+        assert.equal(code, 0)
+        assert.deepEqual(stdout, expected)
+        return read(join(dir, 'program.rtm'))
+    }
+    const original = await compile(source)
+    const other = await compile(changed)
+    assert.notEqual(sha(original), sha(other))
+
+    function check(text, delta, mir) {
+        verifyTerm(`from Prim.Native.Nat use ℕ
+from RattleWasmOutput.Counter use Observed
+from RattleWasmOutput.CounterMain use Statics, HasMain, check-main
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Path use refl
+
+abbrev input : List ℕ
+input = ${list(Buffer.from(text))}
+
+abbrev file : List ℕ
+file = ${list(mir)}
+
+pub same-output : Observed input ${list(expected)}
+same-output = (refl, refl)
+
+pub format-strings : Statics file
+format-strings = refl
+
+pub check-requests : HasMain input file
+check-requests = check-main input file (1, 7) (1, ${delta}) (2, 1) refl format-strings refl
+`)
+    }
+    check(changed, 8, other)
+    assert.throws(() => check(source, 7, other), /TypeMismatch.*check-requests/)
+    assert.throws(() => check(changed, 8, original), /TypeMismatch.*check-requests/)
+    const edited = Buffer.from(original)
+    const at = edited.indexOf(' accepted=')
+    assert.ok(at >= 0)
+    edited[at + 1] = 'A'.charCodeAt(0)
+    assert.throws(() => check(source, 7, edited), /TypeMismatch.*format-strings/)
 })
 
 test('Stop before a Counter write that exceeds the remaining host budget', async (t) => {

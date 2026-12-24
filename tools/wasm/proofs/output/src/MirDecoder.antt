@@ -5,7 +5,8 @@
 from Prim.Native.Nat use ℕ, zero, suc, ◌%◌, ◌/◌, ◌+◌, ◌*◌
 from RattleIeee.Float use Format, binary32, binary64
 from RattleLanguage.Syntax use
-    Term, named_term, type_term, Place, deref, field_of, element_of, further, unaligned,
+    Term, named_term, type_term, const_term, array_term, impl_term,
+    Place, deref, field_of, element_of, further, unaligned,
     load, address_of, variant_at, static_pointer, store,
     Function, Body, Statement, Ty, IntTy, Operand, Rvalue, Mode, UnaryOp, BinaryOp,
     BulkOp, AbortKind, FunctionRef, GenericArg,
@@ -13,7 +14,7 @@ from RattleLanguage.Syntax use
     u8, u16, u32, u64, u128, i8, i16, i32, i64, i128,
     copy, constant,
     operand, unary, binary, cast, truncating_cast, saturating_cast, bit_cast,
-    construct, extract, variant_of, size_of, align_of,
+    construct, extract, variant_of, size_of, align_of, const_value,
     strict, wrapping, saturating, any_nan,
     neg, not as unot, leading_zeros, trailing_zeros, count_ones, swap_bytes, reverse_bits,
     add, sub, mul, div, rem, bit_and, bit_or, bit_xor, bit_nand, shl, shr,
@@ -21,7 +22,8 @@ from RattleLanguage.Syntax use
     copy_bytes, copy_nonoverlapping, fill_bytes, compare_bytes,
     user_abort, stack_overflow, heap_overflow, type_overflow, table_overflow,
     skip, seq, assign, bulk, call, with_storage, cond as mir-cond, block, loop, exit,
-    return, label, abort, unreachable, function, indirect, indirect_c, known
+    return, label, abort, unreachable, function, indirect, indirect_c, known,
+    switch, Arms, arm, otherwise
 from RattleWasmOutput.Entry use mir as entry-mir, literal-rhs, sum-rhs
 from RattleWasmOutput.Trace use main-id
 from RattleWasmOutput.Deposit use credit-id, limit-id, mir as credit-mir, wrapper as limit-wrapper
@@ -376,6 +378,9 @@ place-bytes (unaligned p) parts = place-bytes p ([ 3 ] ∷ parts)
 abbrev encode-term : Term → Bytes
 encode-term (named_term id args) = 4 ∷ (little 8 id ++ encode-vector encode-count args)
 encode-term (type_term t) = 0 ∷ encode-ty t
+encode-term (const_term n) = 5 ∷ little 8 n
+encode-term (array_term ty n) = 6 ∷ (encode-count ty ++ encode-count n)
+encode-term (impl_term id args) = 8 ∷ (little 8 id ++ encode-vector encode-count args)
 encode-term _ = [ 256 ]
 
 abbrev pub encode-rvalue : Rvalue → Bytes
@@ -392,6 +397,7 @@ encode-rvalue (variant_of x) = 12 ∷ encode-operand x
 encode-rvalue (load p) = 13 ∷ place-bytes p []
 encode-rvalue (address_of p) = 14 ∷ place-bytes p []
 encode-rvalue (variant_at p) = 15 ∷ place-bytes p []
+encode-rvalue (const_value i) = 20 ∷ encode-count i
 encode-rvalue (static_pointer id) = 25 ∷ little 8 id
 encode-rvalue (size_of t) = 16 ∷ encode-ty t
 encode-rvalue (align_of t) = 17 ∷ encode-ty t
@@ -400,6 +406,17 @@ encode-rvalue _ = [ 256 ]
 abbrev body-len : Body → ℕ
 body-len skip = 0
 body-len (seq _ more) = suc (body-len more)
+
+-- A switch key uses the shortest width allowed by Pack for u128.
+abbrev encode-key : ℕ → Bytes
+encode-key n =
+    cond (ltb n 4294967296) (0 ∷ encode-count n)
+    (cond (ltb n 18446744073709551616) (1 ∷ little 8 n)
+    (cond (ltb n 340282366920938463463374607431768211456) (2 ∷ little 16 n) [ 256 ]))
+
+abbrev arm-count : Arms → ℕ
+arm-count (arm _ _ rest) = suc (arm-count rest)
+arm-count (otherwise _) = 0
 
 abbrev mutual
   encode-stmts : Body → Bytes
@@ -413,6 +430,8 @@ abbrev mutual
   encode-stmt (call i ref xs) = 4 ∷ (encode-count i ++ encode-callee ref ++ encode-vector encode-operand xs)
   encode-stmt (with_storage i t b) = 6 ∷ (encode-count i ++ encode-ty t ++ encode-raw (body-len b) (encode-stmts b))
   encode-stmt (mir-cond x a b) = 8 ∷ (encode-operand x ++ encode-raw (body-len a) (encode-stmts a) ++ encode-raw (body-len b) (encode-stmts b))
+  encode-stmt (switch x cases) =
+      9 ∷ (encode-operand x ++ encode-raw (arm-count cases) (encode-arms cases) ++ encode-default cases)
   encode-stmt (block b) = 10 ∷ encode-raw (body-len b) (encode-stmts b)
   encode-stmt (loop b) = 11 ∷ encode-raw (body-len b) (encode-stmts b)
   encode-stmt (exit i) = 12 ∷ encode-count i
@@ -421,6 +440,15 @@ abbrev mutual
   encode-stmt (abort k) = [ 15, encode-abort k ]
   encode-stmt unreachable = [ 16 ]
   encode-stmt _ = [ 256 ]
+
+  encode-arms : Arms → Bytes
+  encode-arms (otherwise _) = []
+  encode-arms (arm keys b rest) =
+      encode-vector encode-key keys ++ encode-raw (body-len b) (encode-stmts b) ++ encode-arms rest
+
+  encode-default : Arms → Bytes
+  encode-default (arm _ _ rest) = encode-default rest
+  encode-default (otherwise b) = encode-raw (body-len b) (encode-stmts b)
 
 abbrev pub encode-function : Function → Bytes
 encode-function f =
@@ -468,7 +496,7 @@ found file id name f = prove (decode-unit file) refl
     prove none _ bad = absurd (none-ne-some _ bad)
     prove (some u) decoded row = (u, decoded, (decode-unit-unique file u decoded).0, row)
 
-abbrev main-name : Bytes
+abbrev pub main-name : Bytes
 main-name = [ 97, 112, 112, 58, 58, 109, 97, 105, 110 ]
 
 abbrev credit-name : Bytes

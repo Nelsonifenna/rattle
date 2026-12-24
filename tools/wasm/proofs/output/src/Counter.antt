@@ -68,7 +68,7 @@ parse-prefix bs =
     token ";" increment.1 >>= word "true" >>= token "}" >>= token "}" >>= token "fn main()" >>= λ rest.
     some (method next.0 increment.0, rest)
 
-abbrev parse-method : Bytes → Option SFunc
+abbrev pub parse-method : Bytes → Option SFunc
 parse-method bs = parse-prefix bs >>= λ pair. some pair.0
 
 abbrev name : Bytes
@@ -87,7 +87,7 @@ check-add bs file parsed row =
 
 -- Check one observed trace independently of the compiler and guest.
 -- The input grammar admits three requests with operands below 256.
-abbrev Request : Type 0
+abbrev pub Request : Type 0
 Request = ℕ × ℕ
 
 abbrev request : Bytes → Option (Request × Bytes)
@@ -106,19 +106,22 @@ requests bs =
     token "println!(\"request={q} accepted={accepted} last={} count={}\", counter.last, counter.count);" >>=
     token "}" >>= token "}" >>= finish [ a.0, b.0, c.0 ]
 
+abbrev pub read-requests : Bytes → Option (List Request)
+read-requests bs = parse-prefix bs >>= λ pair. requests pair.1
+
 -- Even three accepted deltas sum to at most 765.
 abbrev number : ℕ → Bytes
 number n = cond (ltb n 10) [ 48 + n ]
     (cond (ltb n 100) [ 48 + n / 10, 48 + n % 10 ]
         [ 48 + n / 100, 48 + (n / 10) % 10, 48 + n % 10 ])
 
-abbrev label-request : Bytes
+abbrev pub label-request : Bytes
 label-request = ascii "request="
-abbrev label-accepted : Bytes
+abbrev pub label-accepted : Bytes
 label-accepted = ascii " accepted="
-abbrev label-last : Bytes
+abbrev pub label-last : Bytes
 label-last = ascii " last="
-abbrev label-count : Bytes
+abbrev pub label-count : Bytes
 label-count = ascii " count="
 
 abbrev pub template : Bytes
@@ -140,4 +143,4 @@ trace ((q, delta) ∷ rest) last count =
 abbrev pub Observed : Bytes → Bytes → Type 0
 Observed bs output =
     (parse-method bs ≡ some (method 1 2)) ×
-    (parse-prefix bs >>= λ pair. requests pair.1 >>= λ xs. some (trace xs 0 0)) ≡ some output
+    (read-requests bs >>= λ xs. some (trace xs 0 0)) ≡ some output

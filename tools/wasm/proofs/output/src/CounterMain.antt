@@ -1,0 +1,227 @@
+-- Lower the three parsed requests to the iterator, match and print calls
+-- in app::main. The application stores each format fragment separately.
+from Prim.Native.Nat use ℕ, ◌+◌
+from RattleDenotation.Context use Context
+from RattleDenotation.Denotation use run_function
+from RattleLanguage.Syntax use
+    Place, Term, Ty, address_of, array_term, bool, const_term, const_value, constant, construct,
+    copy, deref, extract, field_of, generic, impl_term, int, known, load, named_term, non_null,
+    operand, raw_pointer, static_pointer, type_term, u32, u64, u8, unit, usize, variant_at
+from RattleLanguage.Value use Value
+from RattleWasmOutput.Counter use
+    Request, label-accepted, label-count, label-last, label-request, read-requests
+from RattleWasmOutput.MirDecoder use
+    Bytes, Found, Record, UnitHasFunction, decode-unit, found, little, lookup-id, main-name
+from RattleWasmOutput.Source use ascii, ◌>>=◌
+from RattleWasmOutput.StructuredSource use
+    SFunc, SStmt, eval-func, lower-func, lower-func-sound, sapply, sassign, sblock, scall, sexit,
+    sloop, smatch, sreturn, sseq, sstorage, sstore, sunreachable
+from RattleWasmOutput.Trace use main-id
+from native.List use length
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, some
+from std.Path use ◌≡◌
+
+infixr 12 ◌then◌
+abbrev ◌then◌ : SStmt → SStmt → SStmt
+◌then◌ = sseq
+
+abbrev terms : List Term
+terms = [ named_term 14900305037787725448 [], type_term (int u64),
+    named_term 6131031293254680128 [ 1, 1 ], const_term 3, named_term 16244485790740137073 [ 2, 3 ],
+    array_term 2 3, named_term 17723169604853152851 [ 2 ], type_term non_null,
+    named_term 8057822791792020444 [ 7, 7, 7, 7 ], named_term 17468360283090852634 [],
+    named_term 17723169604853152851 [ 9 ], named_term 17991486991580700496 [], type_term (int u8),
+    named_term 12759133523821173070 [ 12 ], impl_term 9048371417044102502 [ 2, 3 ],
+    impl_term 15369359926715310611 [ 2, 3 ], const_term (length label-request),
+    const_term (length label-accepted), impl_term 8748490949195558640 [],
+    const_term (length label-last), type_term bool, impl_term 6841698791767873796 [],
+    const_term (length label-count), const_term 1, impl_term 18050396965378622299 [],
+    impl_term 16478982417904768190 [ 9, 24 ], impl_term 3713296701635248778 [ 2 ],
+    impl_term 1587781380744789540 [ 2, 3, 26 ] ]
+
+abbrev variables : List Ty
+variables =
+    let fragment : List Ty = [ non_null, non_null, generic 11, non_null, generic 13 ] in
+    [ int u8, unit, int u8, non_null, generic 0, generic 4, generic 5, generic 2, generic 2,
+      generic 2, non_null, non_null, non_null, generic 6, non_null, int u64, int u64, non_null,
+      non_null, int u64, bool, generic 8, non_null, non_null, non_null, non_null, non_null,
+      non_null, non_null, non_null, non_null, non_null, non_null, non_null, non_null ]
+    ++ fragment
+    ++ fragment
+    ++ fragment
+    ++ fragment
+    ++ fragment
+    ++ [ non_null, unit, generic 10, non_null, non_null, usize, int u32, unit, raw_pointer,
+        non_null, non_null ]
+
+abbrev place : ℕ → ℕ → Place
+place i t = deref (copy i) (generic t)
+
+abbrev fragment : ℕ → ℕ → ℕ → SStmt
+fragment i id size =
+    sassign (i + 1) (static_pointer id)
+    then sassign 65 (const_value size)
+    then sassign (i + 2) (construct (generic 13) 0 [ copy (i + 1), copy 65 ])
+    then sassign i (construct (generic 11) 0 [ copy (i + 2) ])
+
+abbrev display : ℕ → ℕ → ℕ → ℕ → ℕ → SStmt
+display dst arg i ty witness =
+    sassign i (address_of (place (dst + 1) 9))
+    then sapply dst 14691891135743831907 [ known ty, known witness ]
+        [ copy i, copy arg, copy (i + 1) ]
+
+-- Format q, accepted, last and count in this order. The boolean has a
+-- different display implementation from the three unsigned integers.
+abbrev format : SStmt
+format = sstorage 36 (generic 10) (
+    sassign 62 (construct (generic 10) 0 [])
+    then sstore (place 36 10) (copy 62)
+    then sassign 35 (address_of (place 36 10))
+    then fragment 37 2209216464574925162 16
+    then scall 34 6398986158624374419 [ copy 35, copy 37 ]
+    then fragment 42 2208090564667826323 17
+    then display 33 28 41 1 18
+    then fragment 47 2206964664760727484 19
+    then display 32 29 46 20 21
+    then fragment 52 2205838764853628645 22
+    then display 31 26 51 1 18
+    then fragment 57 2212594164296032454 23
+    then display 30 27 56 1 18
+    then sassign 60 (address_of (place 30 9))
+    then scall 61 3148418081449362541 [ copy 60 ]
+    then sassign 63 (address_of (place 36 10))
+    then sapply 67 7988871752271903412 [ known 9, known 24 ] [ copy 63 ])
+
+abbrev print-line : SStmt
+print-line =
+    sassign 22 (address_of (field_of (place 3 0) 0 0))
+    then sassign 23 (address_of (field_of (place 3 0) 0 1))
+    then sassign 24 (address_of (deref (copy 14) (int u64)))
+    then sassign 25 (address_of (deref (copy 17) bool))
+    then sassign 21 (construct (generic 8) 0 [ copy 22, copy 23, copy 24, copy 25 ])
+    then sblock (sblock (
+        sassign 26 (extract (copy 21) 0 0)
+        then sassign 27 (extract (copy 21) 0 1)
+        then sassign 28 (extract (copy 21) 0 2)
+        then sassign 29 (extract (copy 21) 0 3)
+        then format
+        then sexit 1))
+
+abbrev handle : SStmt
+handle =
+    let pair = field_of (place 11 6) 1 0 in
+    sstorage 14 (int u64) (
+      sassign 16 (load (field_of pair 0 0))
+      then sstore (deref (copy 14) (int u64)) (copy 16)
+      then sassign 15 (load (field_of pair 0 1))
+      then sstorage 17 bool (
+          sassign 18 (address_of (place 3 0))
+          then sassign 19 (load (deref (copy 14) (int u64)))
+          then scall 20 18339417902888484103 [ copy 18, copy 19, copy 15 ]
+          then sstore (deref (copy 17) bool) (copy 20)
+          then print-line))
+
+abbrev iterate : SStmt
+iterate = sstorage 10 (generic 4) (
+    sstore (place 10 4) (copy 5)
+    then sblock (sloop (
+        sstorage 11 (generic 6) (
+          sassign 12 (address_of (place 10 4))
+          then sapply 13 3101176498261701519 [ known 2, known 3 ] [ copy 12 ]
+          then sstore (place 11 6) (copy 13)
+          then sassign 66 (variant_at (place 11 6))
+          then smatch (copy 66) [ 1 ] handle [ 0 ] (sexit 1) sunreachable)))
+    then sassign 63 (address_of (place 10 4))
+    then sapply 67 8449337010140951690 [ known 2, known 3, known 26 ] [ copy 63 ])
+
+abbrev request : ℕ → Request → SStmt
+request i pair =
+    sassign i (construct (generic 2) 0 [ constant (int u64) pair.0, constant (int u64) pair.1 ])
+
+abbrev pub main : Request → Request → Request → SFunc
+main a b c = record {
+  terms = terms;
+  parameters = [];
+  result = int u8;
+  variables = variables;
+  body =
+      scall 1 18098866507862808553 [ constant unit 0 ]
+      then sblock (
+          sstorage 3 (generic 0) (
+            sassign 4 (construct (generic 0) 0 [ constant (int u64) 0, constant (int u64) 0 ])
+            then sstore (place 3 0) (copy 4)
+            then request 7 a
+            then request 8 b
+            then request 9 c
+            then sassign 6 (construct (generic 5) 0 [ copy 7, copy 8, copy 9 ])
+            then sapply 5 13964988360723914664 [ known 2, known 3 ] [ copy 6 ]
+            then sblock (sblock (iterate then sexit 1))))
+      then sassign 2 (operand (constant (int u8) 0))
+      then scall 0 7110896757933255108 [ copy 2 ]
+      then sreturn (copy 0);
+}
+
+-- The static ID appears both in the enclosing table and in its payload.
+-- The array type and the initializer carry the fragment length separately.
+abbrev literal : ℕ → Bytes → Bytes → Record
+literal id name text = record {
+  id = id;
+  name = name;
+  body =
+      [ 3 ]
+      ++ little 8 id
+      ++ [ 2 ]
+      ++ little 4 11
+      ++ [ 1, 6, 0 ]
+      ++ little 8 (length text)
+      ++ [ 9, 0, 1, 9, 0, 0, 1 ]
+      ++ little 4 (length text)
+      ++ text
+      ++ [ 0 ];
+}
+
+abbrev expected : List Record
+expected =
+    [ record {
+      id = 14900305037787725448;
+      name = ascii "app::Counter";
+      body =
+          [ 0, 0, 0, 2 ]
+          ++ little 4 9
+          ++ [ 3 ]
+          ++ little 4 4
+          ++ [ 6, 3, 6, 3, 0, 0, 0, 1 ]
+          ++ little 8 0
+          ++ [ 0 ];
+    },
+      literal 2209216464574925162 (ascii "app::main::string-0") label-request,
+      literal 2208090564667826323 (ascii "app::main::string-1") label-accepted,
+      literal 2206964664760727484 (ascii "app::main::string-2") label-last,
+      literal 2205838764853628645 (ascii "app::main::string-3") label-count,
+      literal 2212594164296032454 (ascii "app::main::string-4") [ 10 ] ]
+
+abbrev resolve : List Record → List Record → Option (List Record)
+resolve [] _ = some []
+resolve (r ∷ rs) declarations =
+    lookup-id r.id declarations >>= λ row. resolve rs declarations >>= λ rest. some (row ∷ rest)
+
+abbrev pub Statics : Bytes → Type 0
+Statics file = (decode-unit file >>= λ u. resolve expected u.declarations) ≡ some expected
+
+abbrev pub HasMain : Bytes → Bytes → Type 0
+HasMain bs file =
+    (a : Request) × (b : Request) × (c : Request) × (read-requests bs ≡ some [ a, b, c ])
+    × Statics file
+    × UnitHasFunction file main-id main-name (lower-func (main a b c))
+    × ((ctx : Context) (args : List Value)
+        → eval-func ctx (main a b c) args ≡ run_function ctx (lower-func (main a b c)) args)
+
+pub check-main : (bs file : Bytes) (a b c : Request)
+    → read-requests bs ≡ some [ a, b, c ]
+    → Statics file
+    → Found file main-id main-name (lower-func (main a b c))
+    → HasMain bs file
+check-main bs file a b c parsed statics row = (a, b, c, parsed, statics,
+    found file main-id main-name (lower-func (main a b c)) row,
+    λ ctx. lower-func-sound ctx (main a b c))

@@ -3,16 +3,17 @@
 -- Covers expressions, assignments, sequencing, conditionals, blocks, loops,
 -- exits, returns, aborts, and direct/foreign function calls.
 from Prim.Native.Nat use ℕ
-from RattleDenotation.Context use Context, as_bool, concrete, have_types
+from RattleDenotation.Context use Context, as_bits, as_bool, concrete, have_types
 from RattleDenotation.Denotation use
     choose_nans, run_action, Flow, and_then, after_block, after_iteration, finish_with, normally, exiting, returning,
-    or_fault, aborting, reserving, returned_value, run_body, run_function, run_rvalue, run_statement
-from RattleDenotation.Expressions use Locals, evaluate, read, read_callee, store_action
+    or_fault, aborting, reserving, returned_value, run_body, run_function, run_rvalue, run_statement, write
+from RattleDenotation.Expressions use Locals, begin_storage, end_storage, evaluate, read, read_callee, store_action
 from RattleDenotation.Operations use Call, Op, for_tables, call as invoke-op
 from RattleDenotation.Tables use late_method
-from RattleLanguage.Options use bind, is_some, only_if, traverse
+from RattleLanguage.Options use bind, find, is_some, only_if, traverse
 from RattleLanguage.Syntax use
-    Place, store, Term, AbortKind, Body, Function, FunctionId, Local, Operand, Rvalue, Statement, Ty,
+    Place, store, Term, AbortKind, Body, Function, FunctionId, GenericArg, Local, Operand, Rvalue, Statement, Ty,
+    arm, otherwise, switch, with_storage,
     abort, assign, binary, block, bool, call, cond as mir-cond, constant, copy, exit,
     function, gt, int, loop, non_null, operand, raw_pointer, return, skip, strict,
     sub, add, u32, u64, u8, unit, usize, unreachable, ◌⨾◌
@@ -22,6 +23,7 @@ from RattleTrees.Tree use Tree, iterate, pure, trigger, ◌>>=◌
 from RattleWasmOutput.Entry use mir as entry-mir, source
 from RattleWasmOutput.Deposit use mir as credit-mir, wrapper as limit-wrapper, limit-id, foreign-id, inputs
 from native.List use get_elem?
+from native.Bool use eqb
 from std.Bool use Bool, cond, true, false
 from std.List use List, [], ◌∷◌, ◌++◌
 from std.Logic use inr
@@ -33,7 +35,9 @@ pub data SStmt : Type 0 where
   sskip : SStmt
   sstore : Place → Operand → SStmt
   sassign : Local → Rvalue → SStmt
-  scall : Local → FunctionId → List Operand → SStmt
+  sapply : Local → FunctionId → List GenericArg → List Operand → SStmt
+  sstorage : Local → Ty → SStmt → SStmt
+  smatch : Operand → List ℕ → SStmt → List ℕ → SStmt → SStmt → SStmt
   sif : Operand → SStmt → SStmt → SStmt
   sblock : SStmt → SStmt
   sloop : SStmt → SStmt
@@ -42,6 +46,9 @@ pub data SStmt : Type 0 where
   sabort : AbortKind → SStmt
   sunreachable : SStmt
   sseq : SStmt → SStmt → SStmt
+
+abbrev pub scall : Local → FunctionId → List Operand → SStmt
+scall dst id = sapply dst id []
 
 pub record SFunc : Type 0 where
   pub terms : List Term
@@ -59,7 +66,10 @@ abbrev pub lower-stmt : SStmt → Body
 lower-stmt sskip = skip
 lower-stmt (sstore p x) = store p x ⨾ skip
 lower-stmt (sassign dst rhs) = assign dst rhs ⨾ skip
-lower-stmt (scall dst id args) = call dst (function id []) args ⨾ skip
+lower-stmt (sapply dst id gs args) = call dst (function id gs) args ⨾ skip
+lower-stmt (sstorage dst ty b) = with_storage dst ty (lower-stmt b) ⨾ skip
+lower-stmt (smatch x ks a js b fallback) =
+    switch x (arm ks (lower-stmt a) (arm js (lower-stmt b) (otherwise (lower-stmt fallback)))) ⨾ skip
 lower-stmt (sif test yes-arm no-arm) = mir-cond test (lower-stmt yes-arm) (lower-stmt no-arm) ⨾ skip
 lower-stmt (sblock b) = block (lower-stmt b) ⨾ skip
 lower-stmt (sloop b) = loop (lower-stmt b) ⨾ skip
@@ -89,11 +99,20 @@ mod _ (ctx : Context) (types : List Ty) where
       reserving (is_some (late_method (assign dst rhs))) for_tables (
         run_rvalue ctx.declarations.target rhs (evaluate ctx locals rhs)
         >>= finish_with ctx types locals dst)
-  eval-stmt (scall dst id args) locals =
-      or_fault (read_callee ctx locals (function id [])) >>= λ callee.
+  eval-stmt (sapply dst id gs args) locals =
+      or_fault (read_callee ctx locals (function id gs)) >>= λ callee.
       or_fault (traverse (read ctx locals) args) >>= λ values.
       or_fault (bind (get_elem? types dst) (concrete ctx)) >>= λ ret-ty.
       trigger (inr (invoke-op callee values ret-ty)) >>= finish_with ctx types locals dst
+  eval-stmt (sstorage dst ty b) locals =
+      run_action (begin_storage ctx ty) >>= λ ptr.
+      or_fault (write ctx types locals dst ptr) >>= λ inner.
+      eval-stmt b inner >>= λ flow.
+      run_action (end_storage ctx ty ptr) >>= λ _. pure flow
+  eval-stmt (smatch x ks a js b fallback) locals =
+      or_fault (bind (read ctx locals x) as_bits) >>= λ bits.
+      cond (is_some (find (eqb bits) ks)) (eval-stmt a locals)
+        (cond (is_some (find (eqb bits) js)) (eval-stmt b locals) (eval-stmt fallback locals))
   eval-stmt (sif test yes-arm no-arm) locals =
       or_fault (bind (read ctx locals test) as_bool)
       >>= λ b. cond b (eval-stmt yes-arm locals) (eval-stmt no-arm locals)
@@ -146,7 +165,25 @@ mod _ (ctx : Context) (types : List Ty) where
   lower-stmt-sound sskip _ = refl
   lower-stmt-sound (sstore p x) locals = sym (single-body (store p x) locals)
   lower-stmt-sound (sassign dst rhs) locals = sym (single-body (assign dst rhs) locals)
-  lower-stmt-sound (scall dst id args) locals = sym (single-body (call dst (function id []) args) locals)
+  lower-stmt-sound (sapply dst id gs args) locals = sym (single-body (call dst (function id gs) args) locals)
+  lower-stmt-sound (sstorage dst ty b) locals =
+      ap (λ f. run_action (begin_storage ctx ty) >>= λ ptr.
+          or_fault (write ctx types locals dst ptr) >>= λ inner.
+          f inner >>= λ flow. run_action (end_storage ctx ty ptr) >>= λ _. pure flow)
+        (std.Path.fun_ext (lower-stmt-sound b)) ∙
+        sym (single-body (with_storage dst ty (lower-stmt b)) locals)
+  lower-stmt-sound (smatch x ks a js b fallback) locals =
+      let cases : Tree (Op ⊕ Call) Flow → Tree (Op ⊕ Call) Flow →
+          Tree (Op ⊕ Call) Flow → Tree (Op ⊕ Call) Flow =
+          λ p q r. or_fault (bind (read ctx locals x) as_bits) >>= λ bits.
+          cond (is_some (find (eqb bits) ks)) p (cond (is_some (find (eqb bits) js)) q r) in
+      ap (λ p. cases p (eval-stmt b locals) (eval-stmt fallback locals)) (lower-stmt-sound a locals) ∙
+      ap (λ q. cases (run_body ctx types (lower-stmt a) locals) q (eval-stmt fallback locals))
+          (lower-stmt-sound b locals) ∙
+      ap (λ r. cases (run_body ctx types (lower-stmt a) locals) (run_body ctx types (lower-stmt b) locals) r)
+          (lower-stmt-sound fallback locals) ∙
+      sym (single-body
+          (switch x (arm ks (lower-stmt a) (arm js (lower-stmt b) (otherwise (lower-stmt fallback))))) locals)
   lower-stmt-sound (sif test yes-arm no-arm) locals =
       let eq-yes = lower-stmt-sound yes-arm locals in
       let eq-no = lower-stmt-sound no-arm locals in

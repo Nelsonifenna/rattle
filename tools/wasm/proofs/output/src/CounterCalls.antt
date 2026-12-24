@@ -1,0 +1,93 @@
+-- Compare the call sites in both application functions in program order.
+-- A call in a branch counts even when Counter never takes that branch.
+from Prim.Native.Nat use ℕ, ◌-◌
+from RattleLanguage.Syntax use
+    Arms, Body, Statement, arm, block as mir-block, call as invoke, cond as mir-if, function,
+    loop as mir-loop, otherwise, seq, skip, switch, with_storage
+from RattleWasmOutput.Counter use parse-method, read-requests
+from RattleWasmOutput.CounterCode use
+    Code, access, block, branch, branch-if, call, choose, done, get, loop, plain, push, put,
+    read-global, table, tee, write-global
+from RattleWasmOutput.CounterImage use Image, Program, instantiate, resolve
+from RattleWasmOutput.CounterLinks use Binding
+from RattleWasmOutput.CounterMain use main
+from RattleWasmOutput.CounterMemory use Bytes
+from RattleWasmOutput.Sections use ◌>>=◌
+from RattleWasmOutput.StructuredSource use lower-func
+from RattleWasmOutput.Trace use main-id
+from native.Bool use eqb, leb
+from native.List use get_elem?
+from std.Bool use cond, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+abbrev mutual
+  targets : Body → List ℕ
+  targets skip = []
+  targets (seq s tail) = direct s ++ targets tail
+
+  direct : Statement → List ℕ
+  direct (invoke _ (function id _) _) = [ id ]
+  direct (with_storage _ _ body) = targets body
+  direct (mir-block body) = targets body
+  direct (mir-loop body) = targets body
+  direct (mir-if _ a b) = targets a ++ targets b
+  direct (switch _ arms) = cases arms
+  direct _ = []
+
+  cases : Arms → List ℕ
+  cases (arm _ body rest) = targets body ++ cases rest
+  cases (otherwise body) = targets body
+
+abbrev calls : Code → List ℕ
+calls done = []
+calls (block _ body k) = calls body ++ calls k
+calls (loop body k) = calls body ++ calls k
+calls (choose a b k) = calls a ++ calls b ++ calls k
+calls (call i k) = i ∷ calls k
+calls (branch _ k) = calls k
+calls (branch-if _ k) = calls k
+calls (table _ _ k) = calls k
+calls (get _ k) = calls k
+calls (put _ k) = calls k
+calls (tee _ k) = calls k
+calls (read-global _ k) = calls k
+calls (write-global _ k) = calls k
+calls (push _ k) = calls k
+calls (access _ _ k) = calls k
+calls (plain _ k) = calls k
+
+abbrev ids : List Binding → List ℕ → Option (List ℕ)
+ids _ [] = some []
+ids rows (i ∷ rest) = get_elem? rows (i - 16) >>= λ row.
+    cond (leb 16 i && eqb row.slot i) (ids rows rest >>= λ tail. some (row.id ∷ tail)) none
+
+abbrev source-calls : Bytes → Option (List ℕ)
+source-calls bs = read-requests bs >>= λ requests.
+    parse-method bs >>= λ method. collect requests (targets (lower-func method).body)
+  where
+    collect : List (ℕ × ℕ) → List ℕ → Option (List ℕ)
+    collect [ a, b, c ] tail = some (main-id ∷ (targets (lower-func (main a b c)).body ++ tail))
+    collect _ _ = none
+
+-- Only main has an extra stack guard. The two specializations of display
+-- share an ID but have distinct slots for the integer and the boolean.
+abbrev guest-calls : Program → List Binding → Option (List ℕ)
+guest-calls p rows = resolve p p.entry >>= λ entry. resolve p 16 >>= λ start.
+    resolve p 20 >>= λ method. collect (calls entry.code) (calls start.code) (calls method.code)
+  where
+    collect : List ℕ → List ℕ → List ℕ → Option (List ℕ)
+    collect [ i ] (guard ∷ rest) tail =
+        cond (eqb i 16 && eqb guard 0) (ids rows (i ∷ (rest ++ tail))) none
+    collect _ _ _ = none
+
+abbrev agree : Option (List ℕ) → Option (List ℕ) → Type 0
+agree none _ = ⊥
+agree (some expected) actual = actual ≡ some expected
+
+abbrev pub Calls : Bytes → Image → List Binding → Type 0
+Calls input file rows =
+    agree (source-calls input) (instantiate file >>= λ p. guest-calls p rows)
+    × ((instantiate file >>= λ p. resolve p 16 >>= λ f. some (calls f.code))
+        ≡ some [ 0, 17, 18, 19, 20, 21, 22, 23, 22, 22, 24, 25, 26, 27 ])
