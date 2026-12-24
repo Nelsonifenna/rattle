@@ -21,7 +21,13 @@ pub mod WasiSimulation
 pub mod FfiSimulation
 pub mod Echo
 pub mod Packed
+pub mod MirPayload
 pub mod MirDecoder
+pub mod MirExact
+pub mod MirRead
+pub mod MirDeclaration
+pub mod MirFile
+pub mod MirLink
 pub mod Counter
 pub mod CounterExecution
 pub mod CounterCalls

@@ -1,0 +1,208 @@
+-- Keep type and witness tables, thread locals and static initializers in
+-- the same order as the MIR file. A byte string and a list of u8 scalars
+-- have the same meaning but different encodings.
+from Prim.Native.Nat use ℕ, zero, suc, ◌-◌
+from RattleIntegers.Integer use ℤ, pos, negsuc
+from RattleLanguage.Syntax use
+    Generics, Ty, Term, Repr, TypeDefinition, Impl, ImplConstant, ThreadLocal, Static,
+    Constant, Constants, no_constants, next_constant, int, u8,
+    scalar_constant, aggregate_constant, repeat_constant, function_constant,
+    table_constant, static_constant, in_static, forwarded, const_parameter
+from RattleWasmOutput.MirDecoder use
+    Reader, read-count, read-packed, read-u64, ◌>>=◌
+from RattleWasmOutput.MirExact use canonical, exact
+from RattleWasmOutput.MirPayload use
+    Bytes, word, fixed-count, encode-count, encode-raw, encode-int, encode-vector,
+    encode-key, encode-ty, encode-term, octets
+from RattleWasmOutput.MirRead use
+    pure, ◌⋄◌, choice, end, items, many, bits, ty, int-ty, term
+from native.Bool use eqb, ltb
+from native.List use length
+from std.Bool use Bool, cond, true, false
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Option use Option, some, none
+from std.Path use ◌≡◌
+
+mutual
+  pub data Initial : Type 0 where
+    scalar : Ty → ℕ → Initial
+    aggregate : Ty → ℕ → Fields → Initial
+    address : ℕ → List ℕ → Initial
+    table : ℕ → Initial
+    pointer : ℕ → ℕ → Initial
+    repeated : Ty → ℕ → Initial → Initial
+
+  pub data Fields : Type 0 where
+    empty : Fields
+    field : Initial → Fields → Fields
+    raw : Bytes → Fields
+
+pub data Declaration : Type 0 where
+  type-def : TypeDefinition → Declaration
+  witness : Impl → Declaration
+  local : ThreadLocal → Declaration
+  static : ℕ → List Term → Ty → Initial → Bool → Declaration
+
+abbrev bytes-of : Bytes → Constants
+bytes-of [] = no_constants
+bytes-of (b ∷ bs) = next_constant (scalar_constant (int u8) b) (bytes-of bs)
+
+abbrev mutual
+  pub initial : Initial → Constant
+  initial (scalar t n) = scalar_constant t n
+  initial (aggregate t v fields) = aggregate_constant t v (values fields)
+  initial (address id args) = function_constant id args
+  initial (table i) = table_constant i
+  initial (pointer id off) = static_constant id off
+  initial (repeated t n elem) = repeat_constant t n (initial elem)
+
+  values : Fields → Constants
+  values empty = no_constants
+  values (field x xs) = next_constant (initial x) (values xs)
+  values (raw bs) = bytes-of bs
+
+abbrev pub as-static : Declaration → Option Static
+as-static (static id ts t x writable) = some (record {
+    id = id; terms = ts; type = t; initial = initial x; writable = writable
+})
+as-static _ = none
+
+abbrev flag : Bool → ℕ
+flag true = 1
+flag false = 0
+
+abbrev optional : {A : Type 0} → (A → Bytes) → Option A → Bytes
+optional _ none = [ 0 ]
+optional f (some x) = 1 ∷ f x
+
+-- The sign bit precedes the distance to 0 or -1.
+abbrev distance : ℕ → Bytes
+distance n = cond (ltb n 9223372036854775808) (word n) [ 256 ]
+
+abbrev discr : ℤ → Bytes
+discr (pos n) = 0 ∷ distance n
+discr (negsuc n) = 1 ∷ distance n
+
+abbrev layout : Repr → Bytes
+layout r =
+    encode-vector (encode-vector encode-count) r.orders ++ encode-vector discr r.discriminants ++
+    optional (λ k. [ encode-int k ]) r.tag ++ word r.align ++ optional (λ p. word p.0 ++ word p.1) r.valid
+
+abbrev generics : Generics → Bytes
+generics g = encode-count g.parameter_count ++ encode-vector encode-term g.terms
+
+abbrev encode-constant : ImplConstant → Bytes
+encode-constant (in_static id) = 0 ∷ word id
+encode-constant (forwarded i id j) = 1 ∷ (encode-count i ++ word id ++ encode-count j)
+encode-constant (const_parameter i) = 2 ∷ encode-count i
+
+abbrev field-count : Fields → ℕ
+field-count empty = 0
+field-count (field _ xs) = suc (field-count xs)
+field-count (raw _) = 0
+
+-- Tags 0 and 1 denote an empty list and an uncounted byte string.
+-- A counted list must have no trailing bytes.
+abbrev mutual
+  encode-initial : Initial → Bytes
+  encode-initial (scalar t n) = 0 ∷ (encode-ty t ++ encode-key n)
+  encode-initial (aggregate t v xs) = 1 ∷ (encode-ty t ++ encode-count v ++ fields xs)
+  encode-initial (address id args) = 2 ∷ (word id ++ encode-vector encode-count args)
+  encode-initial (table i) = 3 ∷ encode-count i
+  encode-initial (pointer id off) = 4 ∷ (word id ++ word off)
+  encode-initial (repeated t n elem) = 5 ∷ (encode-ty t ++ word n ++ encode-raw 1 (encode-initial elem))
+
+  fields : Fields → Bytes
+  fields empty = [ 0 ]
+  fields (raw []) = [ 256 ]
+  fields (raw (b ∷ bs)) = 1 ∷ (fixed-count (length (b ∷ bs)) ++ b ∷ bs)
+  fields (field x xs) = encode-raw (suc (field-count xs)) (encode-initial x ++ more xs)
+
+  more : Fields → Bytes
+  more empty = []
+  more (raw _) = [ 256 ]
+  more (field x xs) = encode-initial x ++ more xs
+
+abbrev encode : Declaration → Bytes
+encode (type-def t) = 0 ∷ (generics t.generics ++ encode-vector (encode-vector encode-ty) t.variants ++
+    layout t.repr ++ [ flag t.hides_niche ])
+encode (witness w) = 1 ∷ (word w.trait ++ generics w.generics ++ encode-vector encode-count w.parts ++
+    encode-vector encode-constant w.constants ++ encode-vector (λ m. word m.0 ++ encode-vector encode-count m.1) w.methods)
+encode (local l) = 2 ∷ (encode-vector encode-term l.terms ++ encode-ty l.type)
+encode (static id ts t x writable) = 3 ∷ (word id ++ encode-vector encode-term ts ++
+    encode-ty t ++ encode-initial x ++ [ flag writable ])
+
+abbrev pub pack-declaration : Declaration → Option Bytes
+pack-declaration d = let bytes = encode d in cond (octets bytes) (some bytes) none
+
+abbrev boolean : Reader Bool
+boolean = choice [ pure false, pure true ]
+
+abbrev read-option : {A : Type 0} → Reader A → Reader (Option A)
+read-option r = choice [ pure none, pure some ⋄ r ]
+
+abbrev read-discr : Reader ℤ
+read-discr = choice [ pure pos ⋄ read-u64, pure negsuc ⋄ read-u64 ]
+
+abbrev read-layout : Reader Repr
+read-layout =
+    pure (λ os ds k a v. record { orders = os; discriminants = ds; tag = k; align = a; valid = v })
+    ⋄ many (many read-count) ⋄ many read-discr ⋄ read-option int-ty ⋄ read-u64
+    ⋄ read-option (pure (λ a b. (a, b)) ⋄ read-u64 ⋄ read-u64)
+
+abbrev read-generics : Reader Generics
+read-generics = pure (λ n ts. record { parameter_count = n; terms = ts }) ⋄ read-count ⋄ many term
+
+abbrev read-constant : Reader ImplConstant
+read-constant = choice [
+    pure in_static ⋄ read-u64, pure forwarded ⋄ read-count ⋄ read-u64 ⋄ read-count,
+    pure const_parameter ⋄ read-count ]
+
+abbrev read-type : Reader TypeDefinition
+read-type = pure (λ g vs r hide. record { generics = g; variants = vs; repr = r; hides_niche = hide })
+    ⋄ read-generics ⋄ many (many ty) ⋄ read-layout ⋄ boolean
+
+abbrev read-impl : Reader Impl
+read-impl = pure (λ id g ps cs ms. record { trait = id; generics = g; parts = ps; constants = cs; methods = ms })
+    ⋄ read-u64 ⋄ read-generics ⋄ many read-count ⋄ many read-constant
+    ⋄ many (pure (λ id args. (id, args)) ⋄ read-u64 ⋄ many read-count)
+
+abbrev read-local : Reader ThreadLocal
+read-local = pure (λ ts t. record { terms = ts; type = t }) ⋄ many term ⋄ ty
+
+abbrev counted : List Initial → Fields
+counted [] = empty
+counted (x ∷ xs) = field x (counted xs)
+
+abbrev read-fields : Reader Initial → Reader Fields
+read-fields elem bs = read-count bs >>= λ n.
+    cond (eqb n.0 0) (some (empty, n.1))
+        (read-packed n.1 >>= λ chunk.
+         cond (eqb n.0 1) (some (raw chunk.0, chunk.1))
+             (end (items elem (n.0 - 1) chunk.0) >>= λ xs. some (counted xs, chunk.1)))
+
+abbrev one : List Initial → Option Initial
+one (x ∷ []) = some x
+one _ = none
+
+abbrev read-one : Reader Initial → Reader Initial
+read-one elem bs = many elem bs >>= λ xs. one xs.0 >>= λ x. some (x, xs.1)
+
+abbrev read-initial : ℕ → Reader Initial
+read-initial zero _ = none
+read-initial (suc n) bs = choice [
+    pure scalar ⋄ ty ⋄ bits, pure aggregate ⋄ ty ⋄ read-count ⋄ read-fields (read-initial n),
+    pure address ⋄ read-u64 ⋄ many read-count, pure table ⋄ read-count, pure pointer ⋄ read-u64 ⋄ read-u64,
+    pure repeated ⋄ ty ⋄ read-u64 ⋄ read-one (read-initial n) ] bs
+
+abbrev parse : Bytes → Option Declaration
+parse bs = end (choice [
+    pure type-def ⋄ read-type, pure witness ⋄ read-impl, pure local ⋄ read-local,
+    pure static ⋄ read-u64 ⋄ many term ⋄ ty ⋄ read-initial (length bs) ⋄ boolean ] bs)
+
+abbrev pub decode-declaration : Bytes → Option Declaration
+decode-declaration = canonical Declaration parse pack-declaration
+
+pub declaration-exact : (bs : Bytes) (d : Declaration) →
+    decode-declaration bs ≡ some d → pack-declaration d ≡ some bs
+declaration-exact = exact Declaration parse pack-declaration

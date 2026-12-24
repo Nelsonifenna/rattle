@@ -1,29 +1,8 @@
--- General binary MIR unit reader and payload encoder matching
--- rattle/compiler/mir and tools/wasm/vendor/src/main.rs.
--- Supports arbitrary function, declaration, and foreign symbol tables,
--- compact and extended lengths, and duplicate-ID rejection.
-from Prim.Native.Nat use ℕ, zero, suc, ◌%◌, ◌/◌, ◌+◌, ◌*◌
-from RattleIeee.Float use Format, binary32, binary64
-from RattleLanguage.Syntax use
-    Term, named_term, type_term, const_term, array_term, impl_term,
-    Place, deref, field_of, element_of, further, unaligned,
-    load, address_of, variant_at, static_pointer, store,
-    Function, Body, Statement, Ty, IntTy, Operand, Rvalue, Mode, UnaryOp, BinaryOp,
-    BulkOp, AbortKind, FunctionRef, GenericArg,
-    unit, bool, usize, isize, raw_pointer, non_null, int, float, maybe_nan, generic,
-    u8, u16, u32, u64, u128, i8, i16, i32, i64, i128,
-    copy, constant,
-    operand, unary, binary, cast, truncating_cast, saturating_cast, bit_cast,
-    construct, extract, variant_of, size_of, align_of, const_value,
-    strict, wrapping, saturating, any_nan,
-    neg, not as unot, leading_zeros, trailing_zeros, count_ones, swap_bytes, reverse_bits,
-    add, sub, mul, div, rem, bit_and, bit_or, bit_xor, bit_nand, shl, shr,
-    rotate_left, rotate_right, eq, ne, lt, le, gt, ge, three_way,
-    copy_bytes, copy_nonoverlapping, fill_bytes, compare_bytes,
-    user_abort, stack_overflow, heap_overflow, type_overflow, table_overflow,
-    skip, seq, assign, bulk, call, with_storage, cond as mir-cond, block, loop, exit,
-    return, label, abort, unreachable, function, indirect, indirect_c, known,
-    switch, Arms, arm, otherwise
+-- Parse the complete unit before matching functions by ID and payload.
+from Prim.Native.Nat use ℕ, zero, suc, ◌+◌, ◌*◌
+from RattleLanguage.Syntax use Function, Rvalue
+pub from RattleWasmOutput.MirPayload use
+    Bytes, little, encode-ty, encode-operand, encode-rvalue, encode-function
 from RattleWasmOutput.Entry use mir as entry-mir, literal-rhs, sum-rhs
 from RattleWasmOutput.Trace use main-id
 from RattleWasmOutput.Deposit use credit-id, limit-id, mir as credit-mir, wrapper as limit-wrapper
@@ -35,26 +14,19 @@ from std.List use List, [], ◌∷◌, ◌++◌
 from std.Option use Option, some, none, none-ne-some
 from std.Path use ◌≡◌, refl
 
-abbrev pub Bytes : Type 0
-Bytes = List ℕ
-
-abbrev Reader : Type 0 → Type 0
+abbrev pub Reader : Type 0 → Type 0
 Reader A = Bytes → Option (A × Bytes)
 
 infixr 15 ◌>>=◌
-abbrev ◌>>=◌ : {A B : Type 0} → Option A → (A → Option B) → Option B
+abbrev pub ◌>>=◌ : {A B : Type 0} → Option A → (A → Option B) → Option B
 none >>= f = none
 some a >>= f = f a
-
-abbrev pub little : ℕ → ℕ → Bytes
-little zero _ = []
-little (suc k) n = (n % 256) ∷ little k (n / 256)
 
 abbrev pub decode-le : Bytes → ℕ
 decode-le [] = 0
 decode-le (b ∷ bs) = b + 256 * decode-le bs
 
-abbrev take-exact : ℕ → Reader Bytes
+abbrev pub take-exact : ℕ → Reader Bytes
 take-exact n bs =
     let chunk = take n bs in
     cond (eqb (length chunk) n) (some (chunk, drop n bs)) none
@@ -62,7 +34,7 @@ take-exact n bs =
 abbrev read-u32 : Reader ℕ
 read-u32 bs = take-exact 4 bs >>= λ r. some (decode-le r.0, r.1)
 
-abbrev read-u64 : Reader ℕ
+abbrev pub read-u64 : Reader ℕ
 read-u64 bs = take-exact 8 bs >>= λ r. some (decode-le r.0, r.1)
 
 -- Compact count used by rattle/compiler/encoding: 0..254 is one byte,
@@ -125,7 +97,7 @@ read-names (suc n) bs =
     some (first.0 ∷ rest.0, rest.1)
 
 -- Decode a complete `.rtm` file of arbitrary size and table counts.
--- Checks `"rattle "` prefix, `" mir\n"` kind, format version 10,
+-- Check the `rattle ` prefix, ` mir\n` kind, ten bytes of version data,
 -- non-duplicate function and declaration IDs, complete foreign list,
 -- and exact 8-byte checksum trailer with no extra bytes.
 abbrev pub decode-unit : Bytes → Option Unit
@@ -255,207 +227,6 @@ decode-unit-unique bs u is-dec =
                                             let u-dl : u.declarations ≡ decls = cc eq' in
                                             (rw u-fn (read-records-unique fn-n [] bs1 fns bs2 refl h3),
                                              rw u-dl (read-records-unique dn [] bs3 decls bs4 refl h5))
-
--- General binary MIR payload encoder matching rattle/compiler/mir/src/.
-abbrev encode-count : ℕ → Bytes
-encode-count n = cond (ltb n 255) [ n ] (255 ∷ little 4 n)
-
-abbrev encode-raw : ℕ → Bytes → Bytes
-encode-raw zero _ = [ 0 ]
-encode-raw (suc n) xs = encode-count (suc (suc n)) ++ little 4 (length xs) ++ xs
-
-abbrev encode-int : IntTy → ℕ
-encode-int u8 = 0
-encode-int u16 = 1
-encode-int u32 = 2
-encode-int u64 = 3
-encode-int u128 = 4
-encode-int i8 = 5
-encode-int i16 = 6
-encode-int i32 = 7
-encode-int i64 = 8
-encode-int i128 = 9
-
-abbrev encode-format : Format → ℕ
-encode-format binary32 = 0
-encode-format binary64 = 1
-
-abbrev pub encode-ty : Ty → Bytes
-encode-ty unit = [ 0 ]
-encode-ty bool = [ 1 ]
-encode-ty usize = [ 2 ]
-encode-ty isize = [ 3 ]
-encode-ty raw_pointer = [ 4 ]
-encode-ty non_null = [ 5 ]
-encode-ty (int k) = [ 6, encode-int k ]
-encode-ty (float f) = [ 7, encode-format f ]
-encode-ty (maybe_nan f) = [ 8, encode-format f ]
-encode-ty (generic i) = 9 ∷ encode-count i
-encode-ty _ = [ 256 ]
-
-abbrev encode-list : {A : Type 0} → (A → Bytes) → List A → Bytes
-encode-list f [] = []
-encode-list f (x ∷ xs) = f x ++ encode-list f xs
-
-abbrev encode-vector : {A : Type 0} → (A → Bytes) → List A → Bytes
-encode-vector f xs = encode-raw (length xs) (encode-list f xs)
-
-abbrev pub encode-operand : Operand → Bytes
-encode-operand (copy i) = 0 ∷ encode-count i
-encode-operand (constant t n) = 1 ∷ (encode-ty t ++ little 8 n)
-
-abbrev encode-mode : Mode → ℕ
-encode-mode strict = 0
-encode-mode wrapping = 1
-encode-mode saturating = 2
-encode-mode any_nan = 3
-
-abbrev encode-unary : UnaryOp → Bytes
-encode-unary neg = [ 0 ]
-encode-unary unot = [ 1 ]
-encode-unary leading_zeros = [ 3 ]
-encode-unary trailing_zeros = [ 4 ]
-encode-unary count_ones = [ 5 ]
-encode-unary swap_bytes = [ 6 ]
-encode-unary reverse_bits = [ 7 ]
-encode-unary _ = [ 256 ]
-
-abbrev encode-binary : BinaryOp → Bytes
-encode-binary (add m) = [ 0, encode-mode m ]
-encode-binary (sub m) = [ 1, encode-mode m ]
-encode-binary (mul m) = [ 2, encode-mode m ]
-encode-binary (div m) = [ 3, encode-mode m ]
-encode-binary (rem m) = [ 4, encode-mode m ]
-encode-binary bit_and = [ 10 ]
-encode-binary bit_or = [ 11 ]
-encode-binary bit_xor = [ 12 ]
-encode-binary bit_nand = [ 13 ]
-encode-binary (shl m) = [ 14, encode-mode m ]
-encode-binary (shr m) = [ 15, encode-mode m ]
-encode-binary rotate_left = [ 16 ]
-encode-binary rotate_right = [ 17 ]
-encode-binary eq = [ 21 ]
-encode-binary ne = [ 22 ]
-encode-binary lt = [ 23 ]
-encode-binary le = [ 24 ]
-encode-binary gt = [ 25 ]
-encode-binary ge = [ 26 ]
-encode-binary three_way = [ 27 ]
-encode-binary _ = [ 256 ]
-
-abbrev encode-bulk : BulkOp → ℕ
-encode-bulk copy_bytes = 0
-encode-bulk copy_nonoverlapping = 1
-encode-bulk fill_bytes = 2
-encode-bulk compare_bytes = 3
-
-abbrev encode-abort : AbortKind → ℕ
-encode-abort user_abort = 0
-encode-abort stack_overflow = 1
-encode-abort heap_overflow = 2
-encode-abort type_overflow = 3
-encode-abort table_overflow = 4
-
-abbrev encode-generic : GenericArg → Bytes
-encode-generic (known i) = 0 ∷ encode-count i
-encode-generic _ = [ 256 ]
-
-abbrev encode-callee : FunctionRef → Bytes
-encode-callee (function id gs) = 0 ∷ (little 8 id ++ encode-vector encode-generic gs)
-encode-callee (indirect p) = 2 ∷ encode-operand p
-encode-callee (indirect_c p) = 3 ∷ encode-operand p
-encode-callee _ = [ 256 ]
-
--- Walk from the outer projection back to the base pointer. The file
--- stores the same projections in the order in which they are applied.
-abbrev place-bytes : Place → List Bytes → Bytes
-place-bytes (deref ptr t) parts = encode-operand ptr ++ encode-ty t ++ encode-vector (λ x. x) parts
-place-bytes (field_of p v i) parts = place-bytes p ((0 ∷ (encode-count v ++ encode-count i)) ∷ parts)
-place-bytes (element_of p x) parts = place-bytes p ((1 ∷ encode-operand x) ∷ parts)
-place-bytes (further p x) parts = place-bytes p ((2 ∷ encode-operand x) ∷ parts)
-place-bytes (unaligned p) parts = place-bytes p ([ 3 ] ∷ parts)
-
-abbrev encode-term : Term → Bytes
-encode-term (named_term id args) = 4 ∷ (little 8 id ++ encode-vector encode-count args)
-encode-term (type_term t) = 0 ∷ encode-ty t
-encode-term (const_term n) = 5 ∷ little 8 n
-encode-term (array_term ty n) = 6 ∷ (encode-count ty ++ encode-count n)
-encode-term (impl_term id args) = 8 ∷ (little 8 id ++ encode-vector encode-count args)
-encode-term _ = [ 256 ]
-
-abbrev pub encode-rvalue : Rvalue → Bytes
-encode-rvalue (operand x) = 0 ∷ encode-operand x
-encode-rvalue (unary op t x) = 1 ∷ (encode-unary op ++ encode-ty t ++ encode-operand x)
-encode-rvalue (binary op t x y) = 2 ∷ (encode-binary op ++ encode-ty t ++ encode-operand x ++ encode-operand y)
-encode-rvalue (cast a b x) = 4 ∷ (encode-ty a ++ encode-ty b ++ encode-operand x)
-encode-rvalue (truncating_cast a b x) = 5 ∷ (encode-ty a ++ encode-ty b ++ encode-operand x)
-encode-rvalue (saturating_cast a b x) = 6 ∷ (encode-ty a ++ encode-ty b ++ encode-operand x)
-encode-rvalue (bit_cast a b x) = 7 ∷ (encode-ty a ++ encode-ty b ++ encode-operand x)
-encode-rvalue (construct t v xs) = 10 ∷ (encode-ty t ++ encode-count v ++ encode-vector encode-operand xs)
-encode-rvalue (extract x v i) = 11 ∷ (encode-operand x ++ encode-count v ++ encode-count i)
-encode-rvalue (variant_of x) = 12 ∷ encode-operand x
-encode-rvalue (load p) = 13 ∷ place-bytes p []
-encode-rvalue (address_of p) = 14 ∷ place-bytes p []
-encode-rvalue (variant_at p) = 15 ∷ place-bytes p []
-encode-rvalue (const_value i) = 20 ∷ encode-count i
-encode-rvalue (static_pointer id) = 25 ∷ little 8 id
-encode-rvalue (size_of t) = 16 ∷ encode-ty t
-encode-rvalue (align_of t) = 17 ∷ encode-ty t
-encode-rvalue _ = [ 256 ]
-
-abbrev body-len : Body → ℕ
-body-len skip = 0
-body-len (seq _ more) = suc (body-len more)
-
--- A switch key uses the shortest width allowed by Pack for u128.
-abbrev encode-key : ℕ → Bytes
-encode-key n =
-    cond (ltb n 4294967296) (0 ∷ encode-count n)
-    (cond (ltb n 18446744073709551616) (1 ∷ little 8 n)
-    (cond (ltb n 340282366920938463463374607431768211456) (2 ∷ little 16 n) [ 256 ]))
-
-abbrev arm-count : Arms → ℕ
-arm-count (arm _ _ rest) = suc (arm-count rest)
-arm-count (otherwise _) = 0
-
-abbrev mutual
-  encode-stmts : Body → Bytes
-  encode-stmts skip = []
-  encode-stmts (seq s tail) = encode-stmt s ++ encode-stmts tail
-
-  encode-stmt : Statement → Bytes
-  encode-stmt (assign i rhs) = 0 ∷ (encode-count i ++ encode-rvalue rhs)
-  encode-stmt (store p x) = 1 ∷ (place-bytes p [] ++ encode-operand x)
-  encode-stmt (bulk i op xs) = 3 ∷ (encode-count i ++ (encode-bulk op ∷ encode-vector encode-operand xs))
-  encode-stmt (call i ref xs) = 4 ∷ (encode-count i ++ encode-callee ref ++ encode-vector encode-operand xs)
-  encode-stmt (with_storage i t b) = 6 ∷ (encode-count i ++ encode-ty t ++ encode-raw (body-len b) (encode-stmts b))
-  encode-stmt (mir-cond x a b) = 8 ∷ (encode-operand x ++ encode-raw (body-len a) (encode-stmts a) ++ encode-raw (body-len b) (encode-stmts b))
-  encode-stmt (switch x cases) =
-      9 ∷ (encode-operand x ++ encode-raw (arm-count cases) (encode-arms cases) ++ encode-default cases)
-  encode-stmt (block b) = 10 ∷ encode-raw (body-len b) (encode-stmts b)
-  encode-stmt (loop b) = 11 ∷ encode-raw (body-len b) (encode-stmts b)
-  encode-stmt (exit i) = 12 ∷ encode-count i
-  encode-stmt (return x) = 13 ∷ encode-operand x
-  encode-stmt (label i) = 14 ∷ encode-count i
-  encode-stmt (abort k) = [ 15, encode-abort k ]
-  encode-stmt unreachable = [ 16 ]
-  encode-stmt _ = [ 256 ]
-
-  encode-arms : Arms → Bytes
-  encode-arms (otherwise _) = []
-  encode-arms (arm keys b rest) =
-      encode-vector encode-key keys ++ encode-raw (body-len b) (encode-stmts b) ++ encode-arms rest
-
-  encode-default : Arms → Bytes
-  encode-default (arm _ _ rest) = encode-default rest
-  encode-default (otherwise b) = encode-raw (body-len b) (encode-stmts b)
-
-abbrev pub encode-function : Function → Bytes
-encode-function f =
-    encode-count f.generics.parameter_count ++ encode-vector encode-term f.generics.terms ++
-    encode-vector encode-ty f.parameters ++ encode-ty f.result ++
-    encode-vector encode-ty f.variables ++ [ 0 ] ++
-    encode-raw (body-len f.body) (encode-stmts f.body)
 
 -- The general encoder matches Packed.payload identically on the entry and credit functions.
 pub matches-entry-literal : (n : ℕ) → encode-function (entry-mir (literal-rhs n)) ≡ packed-payload (entry-mir (literal-rhs n))

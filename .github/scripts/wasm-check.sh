@@ -129,6 +129,8 @@ for project in . shared model core output; do
     (cd "tools/wasm/proofs/$project" && "$root/antt/target/debug/antt" check --no-cache src)
 done
 node tools/wasm/proofs/check.mjs
+RATTLE_HOST_HOME="$work/prefix/wasm" node --test tools/wasm/tests/mir.test.mjs
+RATTLE_HOST_HOME="$work/prefix/wasm" node tools/wasm/tests/mir-libraries.mjs
 node tools/wasm/proofs/check-entry.mjs "$work/external project"
 RATTLE_HOST_HOME="$work/prefix/wasm" node --test tools/wasm/tests/{entry,proof,address,host-step,casts}.test.mjs
 (cd "$work" && node "$root/tools/wasm/tests/acceptance.mjs")

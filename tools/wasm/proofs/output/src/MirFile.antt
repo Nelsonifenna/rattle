@@ -1,0 +1,87 @@
+-- The installed compiler writes a header, versions, type depth and the unit.
+-- Reconstruct each byte, including the three file checksums. These detect
+-- accidental damage. Artifact identity still comes from the signed release.
+from Prim.Native.Nat use ℕ, zero, suc, ◌+◌, ◌*◌, ◌/◌, ◌%◌, bit_xor
+from RattleWasmOutput.MirDecoder use
+    Bytes, Record, Unit, decode-le, decode-unit, little, ◌>>=◌
+from RattleWasmOutput.MirExact use canonical, exact
+from RattleWasmOutput.MirPayload use encode-count, word, fixed-count, octets
+from native.Bool use eqb, ltb
+from native.List use take, drop, length
+from std.Bool use Bool, cond, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Option use Option, some, none
+from std.Path use ◌≡◌
+
+-- The four lanes and final padded block follow compiler/encoding/src/checksum.rt.
+abbrev seed : ℕ
+seed = 0x8f3ad52c69e41b7d
+
+abbrev mix : ℕ → ℕ → ℕ
+mix state input =
+    let w : ℕ = 18446744073709551616 in
+    let x = bit_xor state ((input * 0xd6b14c937e25a8f7) % w) in
+    let rotated = (x * 536870912) % w + x / 34359738368 in
+    (rotated * seed) % w
+
+abbrev lane : ℕ → Bytes → ℕ → ℕ
+lane zero _ state = state
+lane (suc n) bs state = lane n (drop 32 bs) (mix state (decode-le (take 8 bs)))
+
+abbrev pub checksum : Bytes → Bytes
+checksum bs =
+    let n = length bs in
+    let at-offset : ℕ → ℕ = λ i. lane (suc (n / 32)) (drop i bs) seed in
+    little 8 (mix (mix (mix (mix n (at-offset 0)) (at-offset 8)) (at-offset 16)) (at-offset 24))
+
+abbrev framed : Bytes → Bytes
+framed bs = bs ++ checksum bs
+
+abbrev name : Bytes → Bytes
+name bs = encode-count (length bs) ++ bs
+
+abbrev names : List Bytes → Bytes
+names [] = []
+names (s ∷ rest) = name s ++ names rest
+
+-- The table reader accumulates rows in reverse order.
+abbrev rows : List Record → Bytes → Bytes
+rows [] tail = tail
+rows (r ∷ rs) tail =
+    rows rs (word r.id ++ name r.name ++ fixed-count (length r.body) ++ r.body ++ tail)
+
+abbrev table : List Record → Bytes
+table rs = encode-count (length rs) ++ rows rs []
+
+abbrev payload : Unit → Bytes
+payload u = table u.functions ++ table u.declarations ++ encode-count (length u.foreign) ++ names u.foreign
+
+pub record File : Type 0 where
+  pub compiler : Bytes
+  pub versions : Bytes
+  pub unit : Unit
+
+abbrev pub encode-file : File → Bytes
+encode-file f =
+    [ 114, 97, 116, 116, 108, 101, 32 ] ++ f.compiler ++ [ 32, 109, 105, 114, 10 ] ++
+    little 8 10 ++ framed f.versions ++ framed (fixed-count f.unit.max-type-depth) ++ framed (payload f.unit)
+
+abbrev hex : Bytes → Bool
+hex [] = true
+hex (c ∷ cs) = ((ltb 47 c && ltb c 58) || (ltb 96 c && ltb c 103)) && hex cs
+
+abbrev pub pack-file : File → Option Bytes
+pack-file f =
+    let bytes = encode-file f in
+    cond (eqb (length f.compiler) 16 && hex f.compiler && eqb (length f.versions) 2 && octets bytes)
+         (some bytes) none
+
+abbrev parse : Bytes → Option File
+parse bs = decode-unit bs >>= λ u.
+    some (record { compiler = take 16 (drop 7 bs); versions = take 2 (drop 36 bs); unit = u })
+
+abbrev pub decode-file : Bytes → Option File
+decode-file = canonical File parse pack-file
+
+pub file-exact : (bs : Bytes) (f : File) → decode-file bs ≡ some f → pack-file f ≡ some bs
+file-exact = exact File parse pack-file

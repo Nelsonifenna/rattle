@@ -1,0 +1,215 @@
+-- Build one MIR program from the supplied files. The target, the Any trait
+-- and the two kinds of host calls are explicit inputs to its semantics.
+from Prim.Native.Nat use ℕ
+from Prim.Native.String use String
+from RattleDenotation.Operations use Call, Op
+from RattleDenotation.Platform use SystemCall
+from RattleDenotation.Program use Program
+from RattleLanguage.Syntax use Function, Impl, Static, ThreadLocal, TypeDefinition
+from RattleLanguage.Target use Target
+from RattleLanguage.Types use Concrete
+from RattleLanguage.Value use Value
+from RattleTrees.Node use ◌⊕◌
+from RattleTrees.Tree use Tree
+from RattleWasmOutput.MirDeclaration use
+    Declaration, type-def, witness, local, as-static, decode-declaration, pack-declaration, declaration-exact
+from RattleWasmOutput.MirDecoder use Bytes, Record, bytes-eq, lookup-id, unique-ids, ◌>>=◌
+from RattleWasmOutput.MirFile use File, decode-file, pack-file, file-exact
+from RattleWasmOutput.MirPayload use Definition, meaning, pack
+from RattleWasmOutput.MirRead use decode-function, decode-exact
+from native.Bool use eqb
+from std.Bool use Bool, cond, true, false, ◌&&◌, and-eq-true_iff
+from std.List use List, [], ◌∷◌, ◌++◌, reverse
+from std.Option use Option, some, none
+from std.Path use refl, ◌≡◌
+
+abbrev traverse : {A B : Type 0} → (A → Option B) → List A → Option (List B)
+traverse f [] = some []
+traverse f (x ∷ xs) = f x >>= λ y. traverse f xs >>= λ ys. some (y ∷ ys)
+
+pub record Image : Type 0 where
+  pub first : File
+  pub rest : List File
+
+abbrev files-of : Image → List File
+files-of i = i.first ∷ i.rest
+
+abbrev collect : {A : Type 0} → (File → List A) → List File → List A
+collect _ [] = []
+collect f (x ∷ xs) = f x ++ collect f xs
+
+abbrev pub functions : Image → List Record
+functions i = collect (λ f. reverse f.unit.functions) (files-of i)
+
+abbrev pub declarations : Image → List Record
+declarations i = collect (λ f. reverse f.unit.declarations) (files-of i)
+
+abbrev pub foreign-names : Image → List Bytes
+foreign-names i = collect (λ f. f.unit.foreign) (files-of i)
+
+abbrev same-build : File → List File → Bool
+same-build _ [] = true
+same-build f (x ∷ xs) =
+    bytes-eq f.compiler x.compiler && bytes-eq f.versions x.versions &&
+    eqb f.unit.max-type-depth x.unit.max-type-depth && same-build f xs
+
+abbrev complete : {A : Type 0} → (Bytes → Option A) → List Record → Bool
+complete _ [] = true
+complete read (r ∷ rs) = elim (read r.body) [ | some _ ↦ complete read rs | none ↦ false ]
+
+abbrev valid : Image → Bool
+valid i =
+    same-build i.first i.rest && unique-ids (functions i) && unique-ids (declarations i) &&
+    complete decode-function (functions i) && complete decode-declaration (declarations i)
+
+abbrev assemble : List File → Option Image
+assemble [] = none
+assemble (f ∷ fs) = let i : Image = record { first = f; rest = fs } in cond (valid i) (some i) none
+
+abbrev pub link : List Bytes → Option Image
+link files = traverse decode-file files >>= assemble
+
+abbrev pub function-at : Image → ℕ → Option Function
+function-at i id = lookup-id id (functions i) >>= λ row. decode-function row.body >>= λ d. some (meaning d)
+
+abbrev pub declaration-at : Image → ℕ → Option Declaration
+declaration-at i id = lookup-id id (declarations i) >>= λ row. decode-declaration row.body
+
+abbrev as-type : Declaration → Option TypeDefinition
+as-type (type-def t) = some t
+as-type _ = none
+
+abbrev as-impl : Declaration → Option Impl
+as-impl (witness w) = some w
+as-impl _ = none
+
+abbrev as-local : Declaration → Option ThreadLocal
+as-local (local l) = some l
+as-local _ = none
+
+abbrev statics : List Record → List Static
+statics [] = []
+statics (r ∷ rs) = elim (decode-declaration r.body >>= as-static) [
+    | none ↦ statics rs
+    | some s ↦ s ∷ statics rs
+  ]
+
+pub record Environment : Type 0 where
+  pub target : Target
+  pub any-trait : ℕ
+  pub system-calls : String → Option SystemCall
+  pub foreign : ℕ → List Value → Concrete → Tree (Op ⊕ Call) Value
+
+abbrev pub program : Environment → Image → Program
+program env i = record {
+    declarations = record {
+        target = env.target;
+        limits = record { max_type_depth = i.first.unit.max-type-depth };
+        types = λ id. declaration-at i id >>= as-type;
+        impls = λ id. declaration-at i id >>= as-impl;
+        any_trait = env.any-trait;
+        thread_locals = λ id. declaration-at i id >>= as-local
+    };
+    functions = function-at i;
+    statics = statics (declarations i);
+    system_calls = env.system-calls;
+    foreign = env.foreign
+}
+
+-- Recover the ordered input files from any successful decode.
+pub files-exact : (bs : List Bytes) (fs : List File) →
+    traverse decode-file bs ≡ some fs → traverse pack-file fs ≡ some bs
+files-exact [] [] _ = refl
+files-exact [] (_ ∷ _) bad = absurd (cc bad)
+files-exact (b ∷ bs) fs ok = first (files-exact bs) (decode-file b) refl
+  where
+    first : ((xs : List File) → traverse decode-file bs ≡ some xs → traverse pack-file xs ≡ some bs) →
+        (f : Option File) → decode-file b ≡ f → traverse pack-file fs ≡ some (b ∷ bs)
+    first _ none h = absurd (cc (rw h at ok))
+    first ih (some f) h = rest (traverse decode-file bs) refl
+      where
+        rest : (ys : Option (List File)) → traverse decode-file bs ≡ ys → traverse pack-file fs ≡ some (b ∷ bs)
+        rest none e = absurd (cc (rw (h, e) at ok))
+        rest (some xs) e =
+            let same : (f ∷ xs) ≡ fs = cc (rw (h, e) at ok) in
+            rw (← same, file-exact b f h, ih xs e) refl
+
+pub record Linked (bs : List Bytes) (i : Image) : Type 0 where
+  pub input : traverse pack-file (files-of i) ≡ some bs
+  pub compatible : same-build i.first i.rest ≡ true
+  pub distinct-functions : unique-ids (functions i) ≡ true
+  pub distinct-declarations : unique-ids (declarations i) ≡ true
+  pub bodies : complete decode-function (functions i) ≡ true
+  pub items : complete decode-declaration (declarations i) ≡ true
+
+evidence : (bs : List Bytes) (i : Image) →
+    traverse decode-file bs ≡ some (files-of i) → valid i ≡ true → Linked bs i
+evidence bs i read ok =
+    let build = same-build i.first i.rest in
+    let ids = unique-ids (functions i) in
+    let decls = unique-ids (declarations i) in
+    let fns = complete decode-function (functions i) in
+    let ds = complete decode-declaration (declarations i) in
+    let a = (and-eq-true_iff (build && ids && decls && fns) ds).0 ok in
+    let b = (and-eq-true_iff (build && ids && decls) fns).0 a.0 in
+    let c = (and-eq-true_iff (build && ids) decls).0 b.0 in
+    let d = (and-eq-true_iff build ids).0 c.0 in
+    record {
+        input = files-exact bs (files-of i) read;
+        compatible = d.0; distinct-functions = d.1; distinct-declarations = c.1;
+        bodies = b.1; items = a.1
+    }
+
+pub linked : (bs : List Bytes) (i : Image) → link bs ≡ some i → Linked bs i
+linked bs i ok = go (traverse decode-file bs) refl
+  where
+    go : (parsed : Option (List File)) → traverse decode-file bs ≡ parsed → Linked bs i
+    go none h = absurd (cc (rw h at ok))
+    go (some []) h = absurd (cc (rw h at ok))
+    go (some (f ∷ fs)) h = step (valid (record { first = f; rest = fs })) refl
+      where
+        step : (is-valid : Bool) → valid (record { first = f; rest = fs }) ≡ is-valid → Linked bs i
+        step false e = absurd (cc (rw (h, e) at ok))
+        step true e =
+            let j : Image = record { first = f; rest = fs } in
+            let same : j ≡ i = cc (rw (h, e) at ok) in
+            rw (← same) (evidence bs j h e)
+
+-- An ID in either table denotes a decoded value. An unused row cannot
+-- be left as an unchecked byte string.
+read-row : {A : Type 0} (read : Bytes → Option A) (rows : List Record) (id : ℕ) (r : Record) →
+    complete read rows ≡ true → lookup-id id rows ≡ some r →
+    (x : A) × (read r.body ≡ some x)
+read-row read [] _ _ _ bad = absurd (cc bad)
+read-row {A} read (row ∷ rows) id r all found =
+    head (read-row read rows id r) (read row.body) refl
+  where
+    head : (complete read rows ≡ true → lookup-id id rows ≡ some r → (x : A) × (read r.body ≡ some x)) →
+        (v : Option A) → read row.body ≡ v → (x : A) × (read r.body ≡ some x)
+    head _ none e = absurd (cc (rw e at all))
+    head ih (some x) e = choose (eqb id row.id) refl
+      where
+        choose : (matches : Bool) → eqb id row.id ≡ matches → (a : A) × (read r.body ≡ some a)
+        choose false h = ih (rw e at all) (rw h at found)
+        choose true h =
+            let same : row ≡ r = cc (rw h at found) in
+            (x, rw (← same) e)
+
+pub linked-function : (env : Environment) (bs : List Bytes) (i : Image) (id : ℕ) (r : Record) →
+    Linked bs i → lookup-id id (functions i) ≡ some r →
+    (d : Definition) × (decode-function r.body ≡ some d) × (pack d ≡ some r.body)
+        × ((program env i).functions id ≡ some (meaning d))
+linked-function env bs i id r ok found =
+    let result = read-row decode-function (functions i) id r ok.bodies found in
+    (result.0, result.1, decode-exact r.body result.0 result.1, rw (found, result.1) refl)
+
+pub linked-declaration : (bs : List Bytes) (i : Image) (id : ℕ) (r : Record) →
+    Linked bs i → lookup-id id (declarations i) ≡ some r →
+    (d : Declaration) × (decode-declaration r.body ≡ some d) × (pack-declaration d ≡ some r.body)
+        × (declaration-at i id ≡ some d)
+linked-declaration bs i id r ok found =
+    let result = read-row decode-declaration (declarations i) id r ok.items found in
+    (result.0, result.1, declaration-exact r.body result.0 result.1, rw found result.1)
+
+abbrev pub resolve : List Bytes → ℕ → Option Function
+resolve files id = link files >>= λ i. function-at i id

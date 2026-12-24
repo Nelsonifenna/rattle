@@ -1,0 +1,259 @@
+-- Read each field of the Pack grammar. The final byte comparison rejects
+-- alternate spellings of a count, a constant or an empty list.
+from Prim.Native.Char use Char, char
+from Prim.Native.String use String, [] as empty, ◌∷◌ as cons
+from RattleIeee.Arithmetic use Rounding, toward_zero, toward_negative, toward_positive, ties_away, ties_even
+from Prim.Native.Nat use ℕ, zero, suc, ◌-◌, compare, lt as less
+from RattleIeee.Float use Format, binary32, binary64
+from RattleLanguage.Syntax use
+    Term, named_term, type_term, const_term, array_term, impl_term,
+    Place, deref, field_of, element_of, further, unaligned,
+    load, address_of, variant_at, static_pointer, store,
+    Body, Statement, Ty, IntTy, Operand, Rvalue, Mode, UnaryOp, BinaryOp,
+    BulkOp, AbortKind, FunctionRef, GenericArg,
+    unit, bool, usize, isize, raw_pointer, non_null, int, float, maybe_nan, generic,
+    u8, u16, u32, u64, u128, i8, i16, i32, i64, i128,
+    copy, constant,
+    operand, unary, binary, cast, truncating_cast, saturating_cast, bit_cast,
+    construct, extract, variant_of, size_of, align_of, const_value,
+    strict, wrapping, saturating, any_nan,
+    neg, not as unot, leading_zeros, trailing_zeros, count_ones, swap_bytes, reverse_bits,
+    add, sub, mul, div, rem, bit_and, bit_or, bit_xor, bit_nand, shl, shr,
+    rotate_left, rotate_right, eq, ne, lt, le, gt, ge, three_way,
+    copy_bytes, copy_nonoverlapping, fill_bytes, compare_bytes,
+    user_abort, stack_overflow, heap_overflow, type_overflow, table_overflow,
+    skip, seq, assign, bulk, call, with_storage, cond as mir-cond, block, loop, exit,
+    return, label, abort, unreachable, function, indirect, indirect_c, known,
+    switch, Arms, arm, otherwise,
+    array, simd, maybe_uninit, simd_term, part_term, apply_term,
+    from_table, table_part, method, abs, is_nan, canonical, sqrt, to_whole,
+    min, max, minimum, maximum, copy_sign, bit_deposit, bit_extract, carryless_mul,
+    WideOp, overflowing_add, overflowing_sub, overflowing_mul, widening_mul, widening_carryless_mul,
+    Ordering, acquire_release, seq_cst, Intrinsic, wide, funnel_shl, funnel_shr, select,
+    repeat, black_box, transmute, prefetch, spin_loop, offset, distance, addr, with_addr,
+    expose_provenance, with_exposed_provenance, map_pages, unmap_pages, remap_pages,
+    atomic_load, atomic_store, swap, compare_exchange, fetch, fence, spawn, wait, wake, system_call,
+    mul_add, rounding_cast, choose_bits, size_from, align_from, is_same, function_pointer,
+    c_function_pointer, table_pointer, thread_local_pointer, intrinsic,
+    Mask, true_lanes, top_bits, set_bits, first_lanes, VectorOp, each_lane, all_ones_if, lane_indices,
+    fold, get_lane, set_lane, shuffle, shuffle_by, swizzle, to_bools, to_bitmask, from_array,
+    to_array, reinterpret, masked_load, gather, masked_store, scatter, sha256_rounds, sha256_schedule,
+    vector, read_constant, with_witness
+from RattleWasmOutput.MirDecoder use
+    Bytes, Reader, decode-le, read-count, read-packed, read-u64, take-exact, ◌>>=◌
+from RattleWasmOutput.MirExact use canonical as validated, exact
+from RattleWasmOutput.MirPayload use Definition, Entry, pack, resume, start
+from native.Bool use eqb
+from native.List use get_elem?, length
+from std.Bool use cond
+from std.List use List, [], ◌∷◌
+from std.Option use Option, some, none
+from std.Path use refl, ◌≡◌
+
+abbrev pub pure : {A : Type 0} → A → Reader A
+pure a bs = some (a, bs)
+
+infixl 55 ◌⋄◌
+abbrev pub ◌⋄◌ : {A B : Type 0} → Reader (A → B) → Reader A → Reader B
+(f ⋄ x) bs = f bs >>= λ fn. x fn.1 >>= λ arg. some (fn.0 arg.0, arg.1)
+
+abbrev pub choice : {A : Type 0} → List (Reader A) → Reader A
+choice _ [] = none
+choice cases (tag ∷ bs) = get_elem? cases tag >>= λ read. read bs
+
+abbrev pub end : {A : Type 0} → Option (A × Bytes) → Option A
+end (some (x, [])) = some x
+end _ = none
+
+abbrev pub items : {A : Type 0} → Reader A → ℕ → Reader (List A)
+items _ zero = pure []
+items r (suc n) = pure (λ x xs. x ∷ xs) ⋄ r ⋄ items r n
+
+-- A nonempty list records its count plus one, then its byte length.
+abbrev pub many : {A : Type 0} → Reader A → Reader (List A)
+many r bs = read-count bs >>= λ n.
+    cond (eqb n.0 0) (some ([], n.1))
+      (read-packed n.1 >>= λ chunk.
+       end (items r (n.0 - 1) chunk.0) >>= λ xs. some (xs, chunk.1))
+
+abbrev pub int-ty : Reader IntTy
+int-ty = choice [ pure u8, pure u16, pure u32, pure u64, pure u128, pure i8, pure i16, pure i32, pure i64, pure i128 ]
+
+abbrev format : Reader Format
+format = choice [ pure binary32, pure binary64 ]
+
+abbrev pub ty : Reader Ty
+ty = choice [ pure unit, pure bool, pure usize, pure isize, pure raw_pointer, pure non_null,
+    pure int ⋄ int-ty, pure float ⋄ format, pure maybe_nan ⋄ format, pure generic ⋄ read-count ]
+
+abbrev pub term : Reader Term
+term = choice [
+    pure type_term ⋄ ty, pure (λ t n. type_term (array t n)) ⋄ ty ⋄ read-u64,
+    pure (λ t n. type_term (simd t n)) ⋄ ty ⋄ read-count,
+    pure (λ t. type_term (maybe_uninit t)) ⋄ ty,
+    pure named_term ⋄ read-u64 ⋄ many read-count, pure const_term ⋄ read-u64,
+    pure array_term ⋄ read-count ⋄ read-count, pure simd_term ⋄ read-count ⋄ read-count,
+    pure impl_term ⋄ read-u64 ⋄ many read-count, pure part_term ⋄ read-count ⋄ read-count,
+    pure apply_term ⋄ read-count ⋄ many read-count ]
+
+abbrev pub bits : Reader ℕ
+bits = choice [ read-count, read-u64, pure decode-le ⋄ take-exact 16 ]
+
+abbrev arg : Reader Operand
+arg = choice [ pure copy ⋄ read-count, pure constant ⋄ ty ⋄ read-u64, pure constant ⋄ ty ⋄ bits ]
+
+abbrev projection : Reader (Place → Place)
+projection = choice [
+    pure (λ v i p. field_of p v i) ⋄ read-count ⋄ read-count,
+    pure (λ x p. element_of p x) ⋄ arg, pure (λ x p. further p x) ⋄ arg, pure unaligned ]
+
+abbrev project : Place → List (Place → Place) → Place
+project p [] = p
+project p (f ∷ fs) = project (f p) fs
+
+abbrev place : Reader Place
+place = pure project ⋄ (pure deref ⋄ arg ⋄ ty) ⋄ many projection
+
+abbrev param : Reader GenericArg
+param = choice [ pure known ⋄ read-count, pure from_table ⋄ arg, pure table_part ⋄ arg ⋄ read-count ]
+
+abbrev callee : Reader FunctionRef
+callee = choice [
+    pure function ⋄ read-u64 ⋄ many param,
+    pure method ⋄ param ⋄ read-u64 ⋄ read-count ⋄ many param,
+    pure indirect ⋄ arg, pure indirect_c ⋄ arg ]
+
+abbrev mode : Reader Mode
+mode = choice [ pure strict, pure wrapping, pure saturating, pure any_nan ]
+
+abbrev rounding : Reader Rounding
+rounding = choice [ pure toward_zero, pure toward_negative, pure toward_positive, pure ties_away, pure ties_even ]
+
+abbrev unary-op : Reader UnaryOp
+unary-op = choice [
+    pure neg, pure unot, pure abs ⋄ mode, pure leading_zeros, pure trailing_zeros, pure count_ones,
+    pure swap_bytes, pure reverse_bits, pure is_nan, pure canonical, pure sqrt ⋄ mode,
+    pure to_whole ⋄ mode ⋄ rounding ]
+
+abbrev binary-op : Reader BinaryOp
+binary-op = choice [
+    pure add ⋄ mode, pure sub ⋄ mode, pure mul ⋄ mode, pure div ⋄ mode, pure rem ⋄ mode,
+    pure min ⋄ mode, pure max ⋄ mode, pure minimum ⋄ mode, pure maximum ⋄ mode, pure copy_sign,
+    pure bit_and, pure bit_or, pure bit_xor, pure bit_nand, pure shl ⋄ mode, pure shr ⋄ mode,
+    pure rotate_left, pure rotate_right, pure bit_deposit, pure bit_extract, pure carryless_mul,
+    pure eq, pure ne, pure lt, pure le, pure gt, pure ge, pure three_way ]
+
+abbrev wide-op : Reader WideOp
+wide-op = choice [ pure overflowing_add, pure overflowing_sub, pure overflowing_mul,
+    pure widening_mul, pure widening_carryless_mul ]
+
+abbrev ordering : Reader Ordering
+ordering = choice [ pure acquire_release, pure seq_cst ]
+
+-- MIR gives each byte of a system call name its own character.
+abbrev to-char : ℕ → Char
+to-char n =
+    (elim (compare n 0xd800) as (λ order. compare n 0xd800 ≡ order → Char) [
+      | less ↦ λ small. char n (rw small tt)
+      | _ ↦ λ _. "?"
+    ]) refl
+
+abbrev to-name : Bytes → String
+to-name [] = empty
+to-name (b ∷ bs) = cons (to-char b) (to-name bs)
+
+abbrev builtin : Reader Intrinsic
+builtin = choice [
+    pure wide ⋄ wide-op ⋄ ty, pure funnel_shl, pure funnel_shr, pure select ⋄ ty,
+    pure repeat ⋄ ty, pure black_box ⋄ ty, pure transmute ⋄ ty ⋄ ty, pure prefetch,
+    pure spin_loop, pure offset, pure distance, pure addr, pure with_addr,
+    pure expose_provenance, pure with_exposed_provenance, pure map_pages, pure unmap_pages,
+    pure atomic_load ⋄ ordering ⋄ ty, pure atomic_store ⋄ ordering ⋄ ty,
+    pure swap ⋄ ordering ⋄ ty, pure compare_exchange ⋄ ordering ⋄ ty,
+    pure fetch ⋄ binary-op ⋄ ordering ⋄ ty, pure fence, pure spawn, pure wait, pure wake,
+    pure (λ bs. system_call (to-name bs)) ⋄ read-packed, pure remap_pages ]
+
+abbrev pub rvalue : Reader Rvalue
+rvalue = choice [
+    pure operand ⋄ arg, pure unary ⋄ unary-op ⋄ ty ⋄ arg, pure binary ⋄ binary-op ⋄ ty ⋄ arg ⋄ arg,
+    pure mul_add ⋄ mode ⋄ ty ⋄ arg ⋄ arg ⋄ arg, pure cast ⋄ ty ⋄ ty ⋄ arg,
+    pure truncating_cast ⋄ ty ⋄ ty ⋄ arg, pure saturating_cast ⋄ ty ⋄ ty ⋄ arg,
+    pure bit_cast ⋄ ty ⋄ ty ⋄ arg, pure rounding_cast ⋄ mode ⋄ ty ⋄ ty ⋄ arg, pure choose_bits ⋄ format ⋄ arg,
+    pure construct ⋄ ty ⋄ read-count ⋄ many arg, pure extract ⋄ arg ⋄ read-count ⋄ read-count,
+    pure variant_of ⋄ arg, pure load ⋄ place, pure address_of ⋄ place, pure variant_at ⋄ place,
+    pure size_of ⋄ ty, pure align_of ⋄ ty, pure size_from ⋄ param, pure align_from ⋄ param,
+    pure const_value ⋄ read-count, pure is_same ⋄ param ⋄ param, pure function_pointer ⋄ callee,
+    pure c_function_pointer ⋄ read-u64, pure table_pointer ⋄ read-count, pure static_pointer ⋄ read-u64,
+    pure thread_local_pointer ⋄ read-u64, pure intrinsic ⋄ builtin ⋄ many arg ]
+
+abbrev mask : Reader Mask
+mask = choice [ pure true_lanes ⋄ arg, pure top_bits ⋄ arg, pure set_bits ⋄ arg, pure first_lanes ⋄ arg ]
+
+abbrev optional-count : Reader (Option ℕ)
+optional-count = choice [ pure none, pure some ⋄ read-count ]
+
+abbrev vector-op : Reader VectorOp
+vector-op = choice [
+    pure each_lane ⋄ rvalue, pure all_ones_if ⋄ rvalue, pure lane_indices, pure select ⋄ mask ⋄ arg ⋄ arg,
+    pure fold ⋄ binary-op ⋄ arg ⋄ arg, pure get_lane ⋄ arg ⋄ arg, pure set_lane ⋄ arg ⋄ arg ⋄ arg,
+    pure shuffle ⋄ arg ⋄ arg ⋄ many read-count, pure shuffle_by ⋄ arg ⋄ arg ⋄ arg,
+    pure swizzle ⋄ optional-count ⋄ arg ⋄ arg, pure to_bools ⋄ mask, pure to_bitmask ⋄ arg,
+    pure from_array ⋄ arg, pure to_array ⋄ arg, pure reinterpret ⋄ arg,
+    pure masked_load ⋄ mask ⋄ arg ⋄ arg, pure gather ⋄ mask ⋄ arg ⋄ arg,
+    pure masked_store ⋄ mask ⋄ arg ⋄ arg, pure scatter ⋄ mask ⋄ arg ⋄ arg,
+    pure sha256_rounds ⋄ arg ⋄ arg, pure sha256_schedule ⋄ arg ]
+
+abbrev bulk-op : Reader BulkOp
+bulk-op = choice [ pure copy_bytes, pure copy_nonoverlapping, pure fill_bytes, pure compare_bytes ]
+
+abbrev abort-kind : Reader AbortKind
+abort-kind = choice [ pure user_abort, pure stack_overflow, pure heap_overflow, pure type_overflow, pure table_overflow ]
+
+abbrev clauses : List (Bytes × Body) → Body → Arms
+clauses [] fallback = otherwise fallback
+clauses ((keys, b) ∷ rest) fallback = arm keys b (clauses rest fallback)
+
+abbrev code : List Statement → Body
+code [] = skip
+code (s ∷ rest) = seq s (code rest)
+
+abbrev stmt : Reader Body → Reader Statement
+stmt nested =
+    let branch = pure (λ keys b. (keys, b)) ⋄ many bits ⋄ nested in
+    choice [
+        pure assign ⋄ read-count ⋄ rvalue, pure store ⋄ place ⋄ arg, pure vector ⋄ read-count ⋄ vector-op,
+        pure bulk ⋄ read-count ⋄ bulk-op ⋄ many arg, pure call ⋄ read-count ⋄ callee ⋄ many arg,
+        pure read_constant ⋄ read-count ⋄ param ⋄ read-u64 ⋄ read-count,
+        pure with_storage ⋄ read-count ⋄ ty ⋄ nested,
+        pure with_witness ⋄ arg ⋄ read-u64 ⋄ many term ⋄ many ty ⋄ nested,
+        pure mir-cond ⋄ arg ⋄ nested ⋄ nested,
+        pure switch ⋄ arg ⋄ (pure clauses ⋄ many branch ⋄ nested),
+        pure block ⋄ nested, pure loop ⋄ nested, pure exit ⋄ read-count, pure return ⋄ arg,
+        pure label ⋄ read-count, pure abort ⋄ abort-kind, pure unreachable ]
+
+-- Each nested body consumes at least a count byte, even if empty.
+abbrev body : ℕ → Reader Body
+body zero _ = none
+body (suc n) bs = (pure code ⋄ many (stmt (body n))) bs
+
+abbrev entry : Reader Entry
+entry = choice [ pure start, pure resume ⋄ place ⋄ read-count ⋄ read-count ]
+
+abbrev assemble : ℕ → List Term → List Ty → Ty → List Ty → Entry → Body → Definition
+assemble n ts ps result vars e b = record {
+    entry = e;
+    written = record {
+        generics = record { parameter_count = n; terms = ts };
+        parameters = ps; result = result; variables = vars; body = b
+    }
+}
+
+abbrev parse : Bytes → Option Definition
+parse bs = end ((pure assemble ⋄ read-count ⋄ many term ⋄ many ty ⋄ ty ⋄ many ty ⋄ entry ⋄ body (length bs)) bs)
+
+abbrev pub decode-function : Bytes → Option Definition
+decode-function = validated Definition parse pack
+
+pub decode-exact : (bs : Bytes) (d : Definition) →
+    decode-function bs ≡ some d → pack d ≡ some bs
+decode-exact = exact Definition parse pack

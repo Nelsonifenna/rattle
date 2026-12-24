@@ -1,0 +1,145 @@
+import { mkdtempSync, readFileSync as read, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { test } from 'node:test'
+import { pathToFileURL } from 'node:url'
+
+const home = resolve(process.env.RATTLE_HOST_HOME || join(import.meta.dirname, '..'))
+const stage = resolve(process.env.RATTLE_WASM_STAGE || join(home, 'stage'))
+const { compile, identity } = await import(pathToFileURL(join(home, 'driver.mjs')))
+const { list } = await import(pathToFileURL(join(home, 'proofs/deposit.mjs')))
+const { verifyTerm } = await import(pathToFileURL(join(home, 'proofs/entry.mjs')))
+
+const source = Buffer.from(`pub fn low() -> u128 { 18446744073709551615 }
+pub fn high() -> u128 { 18446744073709551616 }
+pub fn last() -> u128 { 340282366920938463463374607431768211455 }
+pub fn fraction(x: f64, y: f64) -> f64 { x / y }
+pub fn relay(x: u32) -> u32 { x }
+pub fn take(x: fn(u32) -> u32, n: u32) -> u32 { x(n) }
+fn main() -> u8 { if high() > low() { 1 } else { 0 } }
+`)
+
+test('Decode the whole application and bind every lookup to the input files', (t) => {
+    const dir = mkdtempSync(join(tmpdir(), 'MIR files '))
+    t.after(() => rmSync(dir, { recursive: true, force: true }))
+    identity()
+    compile(source, 'app', dir)
+    const file = read(join(dir, 'app.rtm'))
+    const global = read(join(stage, 'global.rtm'))
+    const access = read(join(stage, 'access.rtm'))
+
+    verifyTerm(`
+from RattleDenotation.Program use no_foreign_code
+from RattleLanguage.Target use x86_64
+from RattleWasmOutput.MirDecoder use Bytes, lookup-id, ◌>>=◌
+from RattleWasmOutput.MirFile use File, decode-file, encode-file
+from RattleWasmOutput.MirLink use Environment, program, link, functions, declarations, resolve
+from RattleWasmOutput.MirPayload use Definition, start
+from RattleWasmOutput.MirRead use decode-function
+from RattleLanguage.Syntax use int, u128, non_null, usize, u32, unit, raw_pointer, assign, operand,
+    constant, return, copy, skip, ◌⨾◌
+from Prim.Native.Nat use ℕ
+from native.List use length
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Option use Option, some, none
+from std.Path use refl, ◌≡◌
+from std.Bool use Bool, true, false
+
+abbrev app : Bytes
+app = ${list(file)}
+
+abbrev global : Bytes
+global = ${list(global)}
+
+abbrev access : Bytes
+access = ${list(access)}
+
+abbrev inputs : List Bytes
+inputs = [ access, global, app ]
+
+abbrev load : ℕ → Option Definition
+load id = link inputs >>= λ i. lookup-id id (functions i) >>= λ row. decode-function row.body
+
+abbrev literal : ℕ → Definition
+literal n = record {
+    entry = start;
+    written = record {
+        generics = record { parameter_count = 0; terms = [] };
+        parameters = []; result = int u128;
+        variables = [ int u128, non_null, non_null, usize, int u32, unit, raw_pointer, non_null, non_null ];
+        body = assign 0 (operand (constant (int u128) n)) ⨾ return (copy 0) ⨾ skip
+    }
+}
+
+pub low : load 753378302613800942 ≡ some (literal 18446744073709551615)
+low = refl
+
+pub high : load 16488344746387232434 ≡ some (literal 18446744073709551616)
+high = refl
+
+pub last : load 12884730828121765814 ≡ some (literal 340282366920938463463374607431768211455)
+last = refl
+
+abbrev sizes : Option (ℕ × ℕ)
+sizes = link inputs >>= λ i. some (length (functions i), length (declarations i))
+
+-- The compiler also emits the application's default allocator.
+pub count : sizes ≡ some (11, 3)
+count = refl
+
+abbrev env : Environment
+env = record { target = x86_64; any-trait = 0; system-calls = λ _. none; foreign = no_foreign_code }
+
+pub heap : (link inputs >>= λ i. some (length (program env i).statics)) ≡ some 1
+heap = refl
+
+pub lease : (link inputs >>= λ i. (program env i).declarations.types 6690167598446699352
+    >>= λ t. some t.repr.align) ≡ some 1
+lease = refl
+
+pub missing : resolve inputs 0 ≡ none
+missing = refl
+
+pub duplicate-declaration : link [ global, global ] ≡ none
+duplicate-declaration = refl
+
+-- Recompute the file checksums so these failures exercise the linker.
+abbrev change : Bytes → (File → File) → Bytes
+change bs edit = elim (decode-file bs) [ | none ↦ [] | some f ↦ encode-file (edit f) ]
+
+abbrev no-globals : Bytes
+no-globals = change app (λ f. record f { unit = record f.unit { declarations = [] } })
+
+pub duplicate-function : link [ app, no-globals ] ≡ none
+duplicate-function = refl
+
+abbrev deeper : Bytes
+deeper = change access (λ f. record f { unit = record f.unit { max-type-depth = 129 } })
+
+abbrev accepted : List Bytes → Bool
+accepted files = elim (link files) [ | none ↦ false | some _ ↦ true ]
+
+pub standalone : accepted [ no-globals ] ≡ true
+standalone = refl
+
+pub separate : accepted [ deeper ] ≡ true
+separate = refl
+
+pub mixed-depth : link [ deeper, app ] ≡ none
+mixed-depth = refl
+
+abbrev damaged : Bytes
+damaged = change app (λ f. record f { unit = record f.unit {
+    functions = elim f.unit.functions [
+      | [] ↦ []
+      | r ∷ rs ↦ record r { body = [ 255 ] } ∷ rs
+    ]
+} })
+
+pub framed : (decode-file damaged >>= λ _. some true) ≡ some true
+framed = refl
+
+pub unused-body : resolve [ damaged ] 753378302613800942 ≡ none
+unused-body = refl
+`)
+})
