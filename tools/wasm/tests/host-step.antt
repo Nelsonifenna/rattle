@@ -19,7 +19,7 @@ from RattleWasmOutput.FfiSimulation use
 from RattleWasmOutput.ConcurrencySimulation use WorkerHost, WorkerSystem, stdout-import, printed, stdout, atomic-store, wait-mismatch,
     SupervisorStop, child-fault, worker-limit, spawn-import, reuse-child, idle, scan, Probe, miss, complete,
     Sweep, scanned, observe, fetch-add, unallocated, History, Ticket, begin-scan, interrupt, finish-scan,
-    ticket, sent, send-job, start-child, dispatched, probe-slot,
+    ticket, held, sent, started, new-child, collect, deliver, discarded, reserve-job, send-job, start-child, dispatched, probe-slot,
     free, claimed, ready, running-job, claim, publish-job, wake
 from RattleWasmOutput.Output use start
 from native.List use get_elem?, take, drop, length
@@ -325,17 +325,19 @@ past-first = probe-slot (small busy) [] [] 0 site job 2 2 released.workers
 abbrev replied : WorkerSystem
 replied = record released { workers = [ returned-to site [ 1 ] [ 88 ], finished [] fresh ] ++ drop 1 others }
 
-pub late-send : History threaded [ spawn-import ] (small busy) replied [] [ sent 15 job ]
-late-send = send-job released [] [] 0 site 7 9223372039002259457 32 64 15
+pub late-send : History threaded [ spawn-import ] (small busy) replied [] [ sent 0 15 job ]
+late-send = send-job released [] [] [] 0 site 15 job
+    (reserve-job released [] [] 0 site 7 9223372039002259457 32 64 15
     (finish-scan released [] [] 0 site job 2 released.workers past-first
         (tail-scan (finished [] fresh) 0 job refl))
-    refl (fetch-add released.workers [] 15 refl) omega
+    refl (fetch-add released.workers [] 15 refl) omega) refl
 
 pub late-start : WorkerHost threaded [ spawn-import ] (small busy) (record replied {
     workers = replied.workers ++ [ active (frame 0 [ 11 ] [] job []) []
         (record { globals = []; memory = [ 88 ] }) ];
 })
-late-start = dispatched (start-child replied [] [] 15 job 1 thread late-send refl omega here (callee refl refl refl))
+late-start = dispatched (collect replied [] [] 0 15 job (new-child threaded replied job thread)
+    (start-child replied [] [] [] 0 15 job 1 thread late-send refl omega here (callee refl refl refl)))
 
 abbrev second-job : List ℕ
 second-job = [ 22, 8589934595, 64, 128 ]
@@ -357,14 +359,112 @@ first-scanned = finish-scan race [] [] 0 site job 1 race.workers
 abbrev won : WorkerSystem
 won = small (returned-to site [ 1 ] [ 88 ])
 
-pub second-sent : History threaded [ spawn-import ] race won paused [ sent 15 second-job ]
-second-sent = send-job race paused [] 1 site 22 8589934595 64 128 15
+pub second-sent : History threaded [ spawn-import ] race won paused [ sent 1 15 second-job ]
+second-sent = send-job race paused [] [] 1 site 15 second-job
+    (reserve-job race paused [] 1 site 22 8589934595 64 128 15
     (finish-scan race paused [] 1 site second-job 1 race.workers
-        (interrupt race paused [] 1 site second-job first-scanned ((λ eq. omega), refl) refl
+        (interrupt race paused [] 1 site second-job first-scanned ((λ eq. omega), refl) refl refl
             (0, terminal omega omega (λ _. omega), refl, (omega, (omega, (omega, (omega, tt))))))
         (observe refl (miss race.workers 1 _ [] st refl) (tail-scan rival 1 second-job refl)))
-    refl (fetch-add race.workers [] 15 refl) omega
+    refl (fetch-add race.workers [] 15 refl) omega) refl
 
 pub last-slot : SupervisorStop threaded [ spawn-import ] race won
-last-slot = worker-limit won [] [ sent 15 second-job ] 0 site job 16 17 second-sent refl
-    (fetch-add won.workers [ sent 15 second-job ] 16 refl) omega
+last-slot = worker-limit won [] [ sent 1 15 second-job ] 0 site job 16 17 second-sent refl
+    (fetch-add won.workers [ sent 1 15 second-job ] 16 refl) omega
+
+-- With fifteen busy slots, the second caller reaches the limit before
+-- the first caller has returned from Atomics.add.
+pub held-last : History threaded [ spawn-import ] race race [] [ held 0 site 15 job ]
+held-last = reserve-job race [] [] 0 site 7 9223372039002259457 32 64 15 first-scanned refl
+    (fetch-add race.workers [] 15 refl) omega
+
+pub blocked : History threaded [ spawn-import ] race race [ ticket 1 site second-job 17 ] [ held 0 site 15 job ]
+blocked = finish-scan race [] [ held 0 site 15 job ] 1 site second-job 1 race.workers
+    (interrupt race [] [ held 0 site 15 job ] 1 site second-job held-last refl ((λ eq. omega), refl) refl
+        (0, terminal omega omega (λ _. omega), refl, (omega, (omega, (omega, (omega, tt))))))
+    (observe refl (miss race.workers 1 _ [] st refl) (tail-scan rival 1 second-job refl))
+
+pub delayed-limit : SupervisorStop threaded [ spawn-import ] race race
+delayed-limit = worker-limit race [] [ held 0 site 15 job ] 1 site second-job 16 17 blocked refl
+    (fetch-add race.workers [ held 0 site 15 job ] 16 refl) omega
+
+pub after-stop : SupervisorStop threaded [ spawn-import ] race race ×
+    ((c : Code) → deliver true threaded race c (sent 0 15 job) ≡ sent 0 15 job)
+after-stop = discarded {before = []} {after = []} 0 site 15 job blocked refl
+    (fetch-add race.workers [ held 0 site 15 job ] 16 refl) refl
+
+-- Two free slots. The second sender starts its child first.
+abbrev pair-pool : WorkerSystem
+pair-pool = record race { workers = [ spawning, rival ] ++ drop 2 others }
+
+pair-scan : (id : ℕ) (args : List ℕ) → get_elem? pair-pool.workers id ≡ some (calling site args) →
+    Sweep threaded [ 88 ] id site args pair-pool.workers 1 pair-pool.workers
+pair-scan id args at =
+    let ws = pair-pool.workers in
+    observe at (miss ws 1 _ [] st refl) (
+    observe at (miss ws 2 _ [] st refl) (
+    observe at (miss ws 3 _ [] st refl) (
+    observe at (miss ws 4 _ [] st refl) (
+    observe at (miss ws 5 _ [] st refl) (
+    observe at (miss ws 6 _ [] st refl) (
+    observe at (miss ws 7 _ [] st refl) (
+    observe at (miss ws 8 _ [] st refl) (
+    observe at (miss ws 9 _ [] st refl) (
+    observe at (miss ws 10 _ [] st refl) (
+    observe at (miss ws 11 _ [] st refl) (
+    observe at (miss ws 12 _ [] st refl) (
+    observe at (miss ws 13 _ [] st refl) (
+    observe at (miss ws 14 _ [] st refl) (
+    observe at (unallocated ws 15 refl) (
+    observe at (unallocated ws 16 refl) (scanned ws at))))))))))))))))
+
+pub held-first : History threaded [ spawn-import ] pair-pool pair-pool [] [ held 0 site 14 job ]
+held-first = reserve-job pair-pool [] [] 0 site 7 9223372039002259457 32 64 14
+    (finish-scan pair-pool [] [] 0 site job 1 pair-pool.workers
+        (begin-scan 0 site job refl (0, terminal omega omega (λ _. omega), refl, (omega, (omega, (omega, (omega, tt))))) omega)
+        (pair-scan 0 job refl))
+    refl (fetch-add pair-pool.workers [] 14 refl) omega
+
+pub both-held : History threaded [ spawn-import ] pair-pool pair-pool []
+    [ held 0 site 14 job, held 1 site 15 second-job ]
+both-held = reserve-job pair-pool [] [ held 0 site 14 job ] 1 site 22 8589934595 64 128 15
+    (finish-scan pair-pool [] [ held 0 site 14 job ] 1 site second-job 1 pair-pool.workers
+        (interrupt pair-pool [] [ held 0 site 14 job ] 1 site second-job held-first refl ((λ eq. omega), refl) refl
+            (0, terminal omega omega (λ _. omega), refl, (omega, (omega, (omega, (omega, tt))))))
+        (pair-scan 1 second-job refl))
+    refl (fetch-add pair-pool.workers [ held 0 site 14 job ] 15 refl) omega
+
+abbrev b-replied : WorkerSystem
+b-replied = record pair-pool { workers = [ spawning, returned-to site [ 1 ] [ 88 ] ] ++ drop 2 others }
+
+pub reverse-send : History threaded [ spawn-import ] pair-pool b-replied []
+    [ held 0 site 14 job, sent 1 15 second-job ]
+reverse-send = send-job pair-pool [] [ held 0 site 14 job ] [] 1 site 15 second-job both-held refl
+
+abbrev b-child : Config
+b-child = new-child threaded b-replied second-job thread
+
+pub reverse-start : History threaded [ spawn-import ] pair-pool b-replied []
+    [ held 0 site 14 job, started 1 15 second-job b-child ]
+reverse-start = start-child b-replied [] [ held 0 site 14 job ] [] 1 15 second-job 1 thread
+    reverse-send refl omega here (callee refl refl refl)
+
+abbrev both-replied : WorkerSystem
+both-replied = record pair-pool {
+    workers = [ returned-to site [ 1 ] [ 88 ], returned-to site [ 1 ] [ 88 ] ] ++ drop 2 others;
+}
+
+abbrev a-child : Config
+a-child = new-child threaded both-replied job thread
+
+pub both-started : History threaded [ spawn-import ] pair-pool both-replied []
+    [ started 0 14 job a-child, started 1 15 second-job b-child ]
+both-started = start-child both-replied [] [] [ started 1 15 second-job b-child ] 0 14 job 1 thread
+    (send-job b-replied [] [] [ started 1 15 second-job b-child ] 0 site 14 job reverse-start refl)
+    refl omega here (callee refl refl refl)
+
+pub reverse-dispatch : WorkerHost threaded [ spawn-import ] pair-pool
+    (record both-replied { workers = both-replied.workers ++ [ a-child, b-child ] })
+reverse-dispatch = dispatched (collect (record both-replied { workers = both-replied.workers ++ [ a-child ] })
+    [] [] 1 15 second-job b-child
+    (collect both-replied [] [ started 1 15 second-job b-child ] 0 14 job a-child both-started))

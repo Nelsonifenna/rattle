@@ -331,14 +331,33 @@ pub data Ticket : Type 0 where
   ticket : ℕ → Site → Words → ℕ → Ticket
 
 pub data Publication : Type 0 where
-  sent : ℕ → Words → Publication
+  held : ℕ → Site → ℕ → Words → Publication
+  sent : ℕ → ℕ → Words → Publication
+  started : ℕ → ℕ → Words → Config → Publication
+
+abbrev pub Unblocked : ℕ → List Publication → Type 0
+Unblocked id [] = id ≡ id
+Unblocked id (held j _ _ _ ∷ rest) = (id ≡ j → ⊥) × Unblocked id rest
+Unblocked id (sent _ _ _ ∷ rest) = Unblocked id rest
+Unblocked id (started _ _ _ _ ∷ rest) = Unblocked id rest
+
+abbrev pub new-child : Module → WorkerSystem → Words → Code → Config
+new-child m sys args c = active (frame 0 c.code [] (args ++ zeros c.locals) []) []
+    (record { globals = map (λ g. g.value) m.globals; memory = sys.shared-memory })
+
+-- The supervisor checks done before starting a child. Only a sent job
+-- can consume this delivery. Held and started slots do not change.
+abbrev pub deliver : Bool → Module → WorkerSystem → Code → Publication → Publication
+deliver false m sys c (sent id slot args) = started id slot args (new-child m sys args c)
+deliver false _ _ _ other = other
+deliver true _ _ _ message = message
 
 abbrev pub Available : ℕ → List Ticket → Type 0
 Available id [] = id ≡ id
 Available id (ticket j _ _ _ ∷ rest) = (id ≡ j → ⊥) × Available id rest
 
 -- Slot numbers on the wire start at zero. The parent occupies workers[0].
--- Sent jobs count against capacity even before the worker starts.
+-- Reservations count against capacity even before the worker starts.
 pub data Reservation : List Config → List Publication → ℕ → ℕ → Type 0 where
   fetch-add : (ws : List Config) (queue : List Publication) (count : ℕ)
       → length ws + length queue ≡ suc count
@@ -353,7 +372,7 @@ pub data History (m : Module) (imports : List Import) (origin : WorkerSystem)
   interrupt : (sys : WorkerSystem) (pending : List Ticket) (queue : List Publication)
       (id : ℕ) (s : Site) (args : Words)
       → History m imports origin sys pending queue
-      → Available id pending → Enabled sys id s args → Calls imports s spawn-import args
+      → Available id pending → Unblocked id queue → Enabled sys id s args → Calls imports s spawn-import args
       → History m imports origin sys (ticket id s args 1 ∷ pending) queue
   probe-slot : (sys : WorkerSystem) (pending : List Ticket) (queue : List Publication)
       (id : ℕ) (s : Site) (args : Words) (i j : ℕ) (ws : List Config)
@@ -365,14 +384,19 @@ pub data History (m : Module) (imports : List Import) (origin : WorkerSystem)
       → History m imports origin sys (ticket id s args i ∷ pending) queue
       → Sweep m sys.shared-memory id s args sys.workers i ws
       → History m imports origin (record sys { workers = ws }) (ticket id s args 17 ∷ pending) queue
-  send-job : (sys : WorkerSystem) (pending : List Ticket) (queue : List Publication)
+  reserve-job : (sys : WorkerSystem) (pending : List Ticket) (queue : List Publication)
       (id : ℕ) (s : Site) (entry arg region size slot : ℕ)
       → History m imports origin sys (ticket id s [ entry, arg, region, size ] 17 ∷ pending) queue
       → Enabled sys id s [ entry, arg, region, size ]
       → Reservation sys.workers queue slot (suc slot) → slot < 16
+      → History m imports origin sys pending (queue ++ [ held id s slot [ entry, arg, region, size ] ])
+  send-job : (sys : WorkerSystem) (pending : List Ticket) (before after : List Publication)
+      (id : ℕ) (s : Site) (slot : ℕ) (args : Words)
+      → History m imports origin sys pending (before ++ (held id s slot args ∷ after))
+      → Enabled sys id s args
       → History m imports origin (record sys {
           workers = set sys.workers id (returned-to s [ 1 ] sys.shared-memory);
-        }) pending (queue ++ [ sent slot [ entry, unpack (halves arg), region, size ] ])
+        }) pending (before ++ (sent id slot args ∷ after))
   reuse-child : (sys : WorkerSystem) (pending : List Ticket) (queue : List Publication) (id slot : ℕ) (s : Site) (old : Store)
       (entry arg region size idx : ℕ) (c : Code)
       → History m imports origin sys (ticket id s [ entry, arg, region, size ] slot ∷ pending) queue
@@ -381,16 +405,21 @@ pub data History (m : Module) (imports : List Import) (origin : WorkerSystem)
       → Exported m.exports [ 114, 97, 116, 116, 108, 101, 95, 116, 104, 114, 101, 97, 100 ] idx
       → Callee m idx (record { parameters = spawn-import.sig.parameters; results = [] }) c
       → History m imports origin (reused sys id slot s old c [ entry, unpack (halves arg), region, size ]) pending queue
-  start-child : (sys : WorkerSystem) (pending : List Ticket) (queue : List Publication) (slot : ℕ) (args : Words) (idx : ℕ) (c : Code)
-      → History m imports origin sys pending (sent slot args ∷ queue)
-      → length sys.workers ≡ suc slot → slot < 16
+  -- Delivery initializes exactly the slot named by the sender. A later slot
+  -- can start while an earlier sender is paused inside the host.
+  start-child : (sys : WorkerSystem) (pending : List Ticket) (before after : List Publication)
+      (id slot : ℕ) (args : Words) (idx : ℕ) (c : Code)
+      → History m imports origin sys pending (before ++ (sent id slot args ∷ after))
+      → length sys.workers + length before ≡ suc slot → slot < 16
       → Exported m.exports [ 114, 97, 116, 116, 108, 101, 95, 116, 104, 114, 101, 97, 100 ] idx
       → Callee m idx (record { parameters = spawn-import.sig.parameters; results = [] }) c
-      → History m imports origin (record sys {
-          workers = sys.workers ++
-            [ active (frame 0 c.code [] (args ++ zeros c.locals) []) []
-              (record { globals = map (λ g. g.value) m.globals; memory = sys.shared-memory }) ];
-        }) pending queue
+      → History m imports origin sys pending
+          (before ++ (deliver false m sys c (sent id slot args) ∷ after))
+  -- Move the contiguous part into the worker list without starting it again.
+  collect : (sys : WorkerSystem) (pending : List Ticket) (queue : List Publication)
+      (id slot : ℕ) (args : Words) (child : Config)
+      → History m imports origin sys pending (started id slot args child ∷ queue)
+      → History m imports origin (record sys { workers = sys.workers ++ [ child ] }) pending queue
 
 probe-size : {m : Module} {memory : Words} {ws next : List Config} {i j : ℕ} →
     Probe m memory ws i next j → length next ≡ length ws
@@ -408,34 +437,34 @@ reservation-size : {ws : List Config} {queue : List Publication} {old updated : 
     Reservation ws queue old updated → length ws + length queue ≡ suc old
 reservation-size (fetch-add _ _ _ eq) = eq
 
--- After publishing a job and replying to the caller, a second reservation
--- sees the next slot even if no worker has consumed the first message.
+-- A second reservation observes the first even before either sender replies.
 pub next-slot : {ws : List Config} {queue : List Publication} {old updated next after : ℕ}
-    (id : ℕ) (reply : Config) (args : Words) →
+    (id : ℕ) (s : Site) (args : Words) →
     Reservation ws queue old updated →
-    Reservation (set ws id reply) (queue ++ [ sent old args ]) next after →
+    Reservation ws (queue ++ [ held id s old args ]) next after →
     next ≡ suc old
-next-slot {ws = ws} {queue = queue} {old = old} id reply args first second =
-    omega (reservation-size first, reservation-size second, length-set ws id reply,
-        length-append queue [ sent old args ])
+next-slot {queue = queue} {old = old} id s args first second =
+    omega (reservation-size first, reservation-size second, length-append queue [ held id s old args ])
 
--- Count the parent, live workers and jobs awaiting startup exactly once.
+-- Count the parent, contiguous workers and every outstanding slot exactly once.
 pub capacity : {m : Module} {imports : List Import} {origin sys : WorkerSystem}
     {pending : List Ticket} {queue : List Publication} →
     History m imports origin sys pending queue → length sys.workers + length queue ≤ 17
 capacity (begin-scan _ _ _ _ _ bound) = omega bound
-capacity (interrupt _ _ _ _ _ _ prev _ _ _) = capacity prev
+capacity (interrupt _ _ _ _ _ _ prev _ _ _ _) = capacity prev
 capacity (probe-slot _ _ _ _ _ _ _ _ _ prev _ probe) = omega (capacity prev, probe-size probe)
 capacity (finish-scan _ _ _ _ _ _ _ _ prev sweep) = omega (capacity prev, sweep-size sweep)
-capacity (send-job sys _ queue id s entry arg region size slot _ _ reserved bound) =
-    omega (reservation-size reserved, bound, length-set sys.workers id (returned-to s [ 1 ] sys.shared-memory),
-        length-append queue [ sent slot [ entry, unpack (halves arg), region, size ] ])
+capacity (reserve-job sys _ queue id s entry arg region size slot _ _ reserved bound) =
+    omega (reservation-size reserved, bound, length-append queue [ held id s slot [ entry, arg, region, size ] ])
+capacity (send-job sys _ before after id s slot args prev _) =
+    omega (capacity prev, length-set sys.workers id (returned-to s [ 1 ] sys.shared-memory),
+        length-append before (held id s slot args ∷ after), length-append before (sent id slot args ∷ after))
 capacity (reuse-child sys _ _ id slot s old entry arg region size _ c prev _ _ _ _ _) =
     omega (capacity prev, pool-size sys id slot s old c [ entry, unpack (halves arg), region, size ])
-capacity {m = m} (start-child sys _ _ _ args _ c prev _ _ _ _) =
-    let child = active (frame 0 c.code [] (args ++ zeros c.locals) []) []
-        (record { globals = map (λ g. g.value) m.globals; memory = sys.shared-memory }) in
-    omega (capacity prev, length-append sys.workers [ child ])
+capacity {m = m} (start-child sys _ before after id slot args _ c prev _ _ _ _) =
+    omega (capacity prev, length-append before (sent id slot args ∷ after),
+        length-append before (started id slot args (new-child m sys args c) ∷ after))
+capacity (collect sys _ _ _ _ _ child prev) = omega (capacity prev, length-append sys.workers [ child ])
 
 pub data WorkerHost (m : Module) (imports : List Import) : WorkerSystem → WorkerSystem → Type 0 where
   stdout : (sys : WorkerSystem) (id : ℕ) (s : Site) (ptr n : ℕ)
@@ -479,6 +508,28 @@ pub data SupervisorStop (m : Module) (imports : List Import) : WorkerSystem → 
       → Enabled sys id s [ 1, ptr, n ] → Calls imports s stdout-import [ 1, ptr, n ]
       → ptr + n ≤ length sys.shared-memory → 1048576 < sys.out.published + n
       → SupervisorStop m imports sys sys
+
+-- Even a valid job delivered after shutdown cannot initialize a child.
+pub no-late-start : {m : Module} {imports : List Import} {origin sys : WorkerSystem}
+    → SupervisorStop m imports origin sys → (c : Code) (owner slot : ℕ) (args : Words)
+    (id index : ℕ) (payload : Words) (child : Config) →
+    deliver true m sys c (sent owner slot args) ≡ started id index payload child → ⊥
+no-late-start stopped c owner slot args id index payload child eq = cc eq
+
+-- The interrupted caller can still send. The supervisor has already stopped.
+pub discarded : {m : Module} {imports : List Import} {origin sys : WorkerSystem}
+      {pending : List Ticket} {before after : List Publication}
+      {id : ℕ} {s : Site} {args : Words} (owner : ℕ) (site : Site) (slot : ℕ) (job : Words)
+      → History m imports origin sys (ticket id s args 17 ∷ pending) (before ++ (held owner site slot job ∷ after))
+      → Enabled sys id s args
+      → Reservation sys.workers (before ++ (held owner site slot job ∷ after)) 16 17
+      → Enabled sys owner site job
+      → SupervisorStop m imports origin sys ×
+          ((c : Code) → deliver true m sys c (sent owner slot job) ≡ sent owner slot job)
+discarded {sys = sys} {pending = pending} {before = before} {after = after} {id = id} {s = s} {args = args}
+    owner site slot job history at reserved sender =
+    (worker-limit sys pending (before ++ (held owner site slot job ∷ after)) id s args 16 17
+        history at reserved omega, λ _. refl)
 
 mod _ (p : Program) (main : Invocation) (m : Module) (imports : List Import)
     (decode-result : Words → Option Value)

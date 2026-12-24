@@ -7,15 +7,30 @@ const source = readFileSync(new URL('./host-step.antt', import.meta.url), 'utf8'
 test('Check the host transitions and their exact successors', () => verifyTerm(source))
 
 const changes = [
+    ['after-stop', 'deliver true threaded race c', 'deliver false threaded race c'],
+    ['reverse-send', '1 site 15 second-job both-held', '0 site 15 second-job both-held'],
+    ['reverse-start', 'reverse-send refl omega here', 'both-held refl omega here'],
+    ['both-started', '0 site 14 job reverse-start', '0 site 15 job reverse-start'],
+    ['after-stop', '{after = []} 0 site 15 job', '{after = []} 0 site 15 second-job'],
+    ['delayed-limit', '16 17 blocked refl', '15 16 blocked refl'],
+    [
+        'both-held',
+        'fetch-add pair-pool.workers [ held 0 site 14 job ] 15 refl',
+        'fetch-add pair-pool.workers [ held 0 site 14 job ] 14 refl'
+    ],
     ['tail-scan', 'unallocated ws 16 refl', 'unallocated ws 15 refl'],
     ['late-send', 'fetch-add released.workers [] 15 refl', 'fetch-add released.workers [] 14 refl'],
     [
         'late-start',
-        'start-child replied [] [] 15 job',
-        'start-child replied [] [] 15 [ 22, 8589934595, 64, 128 ]'
+        'start-child replied [] [] [] 0 15 job',
+        'start-child replied [] [] [] 0 15 [ 22, 8589934595, 64, 128 ]'
     ],
-    ['second-sent', 'race won paused [ sent 15 second-job ]', 'race won paused [ sent 15 job ]'],
-    ['last-slot', 'fetch-add won.workers [ sent 15 second-job ] 16 refl', 'fetch-add won.workers [] 16 refl'],
+    ['second-sent', 'race won paused [ sent 1 15 second-job ]', 'race won paused [ sent 0 15 job ]'],
+    [
+        'last-slot',
+        'fetch-add won.workers [ sent 1 15 second-job ] 16 refl',
+        'fetch-add won.workers [] 16 refl'
+    ],
     ['limit', 'worker-limit initial-pool [] [] 0 site job', 'worker-limit full [] [] 0 site job'],
     [
         'late-limit',
@@ -85,11 +100,28 @@ test('Reject a second publication to a reserved slot before startup', () => {
                     `
 pub duplicate : History threaded [ spawn-import ] race
     (record won { workers = [ returned-to site [ 1 ] [ 88 ], returned-to site [ 1 ] [ 88 ] ] ++ drop 1 others })
-    [] [ sent 15 second-job, sent 15 job ]
-duplicate = send-job won [] [ sent 15 second-job ] 0 site 7 9223372039002259457 32 64 15
-    second-sent refl (fetch-add won.workers [ sent 15 second-job ] 15 refl) omega
+    [] [ sent 1 15 second-job, sent 0 15 job ]
+duplicate = send-job won [] [ sent 1 15 second-job ] [] 0 site 15 job
+    (reserve-job won [] [ sent 1 15 second-job ] 0 site 7 9223372039002259457 32 64 15
+    second-sent refl (fetch-add won.workers [ sent 1 15 second-job ] 15 refl) omega) refl
 `
             ),
         /TypeMismatch.*duplicate/
+    )
+})
+
+test('Reject a seventeenth reservation while the last sender is paused', () => {
+    assert.throws(
+        () =>
+            verifyTerm(
+                source +
+                    `
+pub overflow : History threaded [ spawn-import ] race race []
+    [ held 0 site 15 job, held 1 site 16 second-job ]
+overflow = reserve-job race [] [ held 0 site 15 job ] 1 site 22 8589934595 64 128 16
+    blocked refl (fetch-add race.workers [ held 0 site 15 job ] 16 refl) omega
+`
+            ),
+        /omega.*overflow|overflow.*omega/i
     )
 })

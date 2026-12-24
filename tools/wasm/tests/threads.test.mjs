@@ -1,6 +1,7 @@
 import { verifyTerm } from '../proofs/entry.mjs'
 import { list } from '../proofs/deposit.mjs'
 import { Worker } from 'node:worker_threads'
+import { once } from 'node:events'
 import { nested, exhausted } from './workers.mjs'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -47,6 +48,57 @@ for (const schedule of ['idle before scan', 'busy throughout', 'idle after first
         }
     })
 }
+
+// Pause A after the atomic increment. Let B finish before A can send.
+for (const allocated of [14, 15]) {
+    test('Pause a sender after reserving slot ' + allocated, { timeout: 15000 }, async (t) => {
+        const pool = new Int32Array(new SharedArrayBuffer(97 * 4))
+        pool[0] = allocated
+        for (let i = 0; i < allocated; i++) pool[1 + i * 6] = 3
+        const gate = new Int32Array(new SharedArrayBuffer(4))
+        const events = []
+        const start = (owner, args, gate) => {
+            const worker = new Worker(new URL('./spawn-worker.mjs', import.meta.url), {
+                workerData: { pool, args, gate }
+            })
+            t.after(() => worker.terminate())
+            worker.on('message', (message) => events.push([owner, ...message]))
+            return worker
+        }
+        const a = start('A', [7, 9223372039002259457n, 32, 64], gate)
+        await once(a, 'message')
+        assert.deepEqual(events, [['A', 'reserve', allocated]])
+        const b = start('B', [22, 8589934595n, 64, 128])
+        assert.deepEqual(await once(b, 'exit'), [0])
+        const done = once(a, 'exit')
+        Atomics.store(gate, 0, 1)
+        Atomics.notify(gate, 0)
+        assert.deepEqual(await done, [0])
+        assert.deepEqual(events, [
+            ['A', 'reserve', allocated],
+            ['B', 'reserve', allocated + 1],
+            allocated === 14
+                ? ['B', 'send', { slot: 15, spawn: [22, 3, 2, 64, 128] }]
+                : ['B', 'stop', 'worker-limit'],
+            ['A', 'send', { slot: allocated, spawn: [7, -2147483647, -2147483648, 32, 64] }]
+        ])
+        assert.equal(pool[0], allocated + 2)
+    })
+}
+
+test('Discard a delayed spawn after supervisor shutdown', async (t) => {
+    const starts = []
+    t.mock.method(Worker.prototype, 'postMessage', function ({ slot }) {
+        starts.push(slot)
+        if (slot !== undefined) return
+        this.emit('message', { reason: 'worker-limit' })
+        this.emit('message', { slot: 15, spawn: [7, -2147483647, -2147483648, 32, 64] })
+    })
+    const empty = Uint8Array.of(0, 97, 115, 109, 1, 0, 0, 0)
+    const result = await execute(empty, { timeoutMs: 5000, outputBytes: 16 }, true)
+    assert.equal(result.reason, 'worker-limit')
+    assert.deepEqual(starts, [undefined])
+})
 
 // Delay worker startup until both reservations have returned.
 for (const schedule of ['idle before scan', 'idle after first probe', 'compete for last slot']) {
