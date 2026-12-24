@@ -425,6 +425,20 @@ Establish bounds for addresses, stack, memory, output and runtime before admitti
 
 Narrow the profile if silent truncation cannot be excluded
 
+## WASI command components
+
+Keep the [Preview 1 command](../tools/wasm/README.md#run-without-the-js-host) usable without an adapter. Report the format that the runtime actually receives. [WASI 0.3](https://wasi.dev/releases/wasi-p3) uses typed component interfaces and async calls. A Core module with `wasi_snapshot_preview1` imports still targets 0.1
+
+The [installed tests](../tools/wasm/tests/components.sh) use the [pinned tools](../tools/wasm/tests/component-tools.sh)
+
+- Run the same command directly and through the Wasmtime adapter. Check the three Counter writes and the `wasi:cli/run@0.2.12` export. Check the argument count with no directory or environment grants, then supply one variable and a directory with a five-byte file
+- Build [the argument rule](../tools/wasm/examples/pairs/main.rt) as a pure library. Replay the certificate and require the first Core module in the component to match the verified bytes
+- Validate the component against the [released command world](https://github.com/WebAssembly/WASI/releases/tag/v0.3.0). Import only `wasi:cli/environment@0.3.0` for `get-arguments`. Export `wasi:cli/run@0.3.0` with an async result. Require exit 0 for pairs and 1 for an unmatched argument, with no trap or diagnostic output
+
+The [installed check](https://github.com/ever-guild/rattle/commit/2234bcca9d8b79ebdbe6b1c2a92c01497b101bff) used the signed alpha.2 compiler, Node.js 24.21.0, Wasmtime 52.0.1 and wasm-tools 1.264.0. All six argument lists matched, including a space, Unicode and an empty value. A valid component with a different export version failed the 0.3 world check. The embedded module had SHA-256 `2846a5e3cc90e85f833362a9a4765cbb5004d0e05625ace43174f02f8d170865`
+
+The [wrapper](../tools/wasm/examples/pairs/command.wat) runs once per instance. It assumes Wasmtime includes the command name first and bounds the encoded list by 1 MiB. The guest sees only its length after the name. The proof covers the Rattle function under the [pure library contract](#pure-u32-exports). The wrapper, the adapter, the runtime and general translation to WASI 0.3 remain outside that proof
+
 ## Delivery order
 
 | Change | Required evidence | Reject |

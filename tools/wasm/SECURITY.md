@@ -46,6 +46,8 @@ The [FFI adapter](tests/ffi/) runs with Node.js privileges. Inspect its source a
 
 In the library profile the application controls imports, memory and budgets. Apply the same rules in each embedding. A WASI preopen grants access to the selected directory. Use a fresh directory with only the files required by the guest
 
+For [WASI components](README.md#choose-the-wasi-version) inspect the final interfaces before granting access. The 0.2 adapter can import clocks and files even when the Core guest only prints. The 0.3 example reads the command arguments into a separate 1 MiB memory and passes only their count to the verified function. Its wrapper and the runtime lie outside the certificate
+
 ## Check the evidence
 
 A local build report detects drift. Anyone who can replace the bundle can replace the report. Use the signed release and run `rattle-wasm verify` with a trusted installation. The verifier regenerates the proof obligation from the rebuilt module and never executes a proof supplied by the project

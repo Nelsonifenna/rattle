@@ -1,6 +1,6 @@
 ---
 name: rattle-wasm
-description: Build and run a standalone Rattle program as WebAssembly with rattle-wasm. Use for Node.js, browsers, threads, WASI Preview 1, FFI callbacks, shared libraries for Go, Rust, Swift or C++, memory checks and AnTT certificates
+description: Build and run a standalone Rattle program as WebAssembly with rattle-wasm. Use for Node.js, browsers, threads, WASI commands and components, FFI callbacks, shared libraries for Go, Rust, Swift or C++, memory checks and AnTT certificates
 license: Apache-2.0
 ---
 
@@ -51,7 +51,11 @@ For browser threads set `Cross-Origin-Opener-Policy: same-origin` and `Cross-Ori
 
 Review the [host boundary](../../tools/wasm/SECURITY.md) before running code. A JS binding runs with Node.js privileges
 
-For WASI check requested calls in `wasi.json` and grant only the agreed arguments, environment and directories
+For [WASI](../../tools/wasm/README.md#choose-the-wasi-version) identify the runtime and the interface version. Ask for the host if the project leaves it open. Grant only the agreed arguments, environment and directories
+
+- For Preview 1 check `wasi.json` and run the module directly
+- For 0.2 wrap the module with the matching Wasmtime command adapter. Report the imports and exported interface from `wasm-tools component wit`
+- For 0.3 the [pairs example](../../tools/wasm/examples/pairs/) uses its own wrapper. Run `bash build.sh`, check the command world with `wasm-tools component targets` and try one complete and one incomplete pair. Report the proof of `unpaired` separately from the component tests. Other commands need their own bindings
 
 ## Compare the same bytes across hosts
 

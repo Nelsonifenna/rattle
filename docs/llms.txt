@@ -68,7 +68,9 @@ The installed checker lives at `$release/wasm/support/antt/target/debug/antt` un
 
 ## Run a WebAssembly guest
 
-Follow the [WASM skill](https://raw.githubusercontent.com/ever-guild/rattle/main/skills/rattle-wasm/SKILL.md) for a single-file guest, browser workers, WASI Preview 1, callbacks or a library
+Follow the [WASM skill](https://raw.githubusercontent.com/ever-guild/rattle/main/skills/rattle-wasm/SKILL.md) for a single-file guest, browser workers, WASI, callbacks or a library
+
+For [WASI](https://github.com/ever-guild/rattle/tree/main/tools/wasm#choose-the-wasi-version) identify the runtime and interface version. The driver emits a Preview 1 module. Use the Wasmtime adapter for 0.2 or the argument pair example for 0.3. Report component checks separately from the Rattle function proof
 
 For a [pure u32 library](https://github.com/ever-guild/rattle/tree/main/tools/wasm#check-your-own-u32-exports) run `rattle-wasm build --library`, `rattle-wasm prove` and `rattle-wasm verify`. Check that `pure-u32` lists all requested exports. The [seconds example](index.md#run-a-wasm-library) turns 125 seconds into two minutes and five seconds
 

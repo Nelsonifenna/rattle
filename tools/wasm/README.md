@@ -191,6 +191,60 @@ Use trusted programs even with a read-only mount
 
 The adapter rejects live floating point remainder calls and uses the first 12 bytes of the generator's reserved page for the write request
 
+## Choose the WASI version
+
+[WASI 0.3](https://wasi.dev/releases) is the current release. Choose a format the host can load
+
+| Host expects | What to give it |
+|---|---|
+| WASI 0.1, Preview 1 | The Core module from `rattle-wasm build --wasi` |
+| WASI 0.2 | A command component made with the Wasmtime adapter |
+| WASI 0.3 | The [argument pair example](examples/pairs/) below. Other commands need their own wrapper |
+
+For both component examples, use the installed Rattle tools and the matching `release` directory from [the first example](#run-the-installed-example). On Linux x86-64 this command downloads [Wasmtime 52.0.1](https://github.com/bytecodealliance/wasmtime/releases/tag/v52.0.1), [wasm-tools 1.264.0](https://github.com/bytecodealliance/wasm-tools/releases/tag/v1.264.0), the command adapter and [WASI 0.3 interfaces](https://github.com/WebAssembly/WASI/releases/tag/v0.3.0). It checks each SHA-256 digest
+
+```bash
+tools=$(mktemp -d)/wasi
+bash "$release/source/tools/wasm/tests/component-tools.sh" "$tools"
+export PATH="$tools:$PATH"
+```
+
+### Wrap a Preview 1 command
+
+In the [Counter project](#run-without-the-js-host) run
+
+```bash
+rattle-wasm build --wasi
+wasm-tools component new .rattle-wasm/program.wasi.wasm \
+    --adapt "wasi_snapshot_preview1=$tools/wasi_snapshot_preview1.command.wasm" \
+    -o .rattle-wasm/counter.wasm
+wasm-tools component wit .rattle-wasm/counter.wasm
+wasmtime run .rattle-wasm/counter.wasm
+```
+
+The component exports `wasi:cli/run@0.2.12` and prints the same three lines. The adapter adds imports for clocks and files. Review the component imports before granting access to a directory
+
+### Check argument pairs with WASI 0.3
+
+The [Rattle function](examples/pairs/main.rt) returns 1 for an odd number of arguments. The command accepts `port 8080` and rejects `port 8080 host` because `host` has no value
+
+```bash
+mkdir pairs && cd pairs
+cp -R "$release/source/tools/wasm/examples/pairs/." .
+bash build.sh
+wasm-tools component targets "$tools/cli" --world command .rattle-wasm/command.wasm
+wasmtime run .rattle-wasm/command.wasm port 8080
+wasmtime run .rattle-wasm/command.wasm port 8080 host || echo "exit $?"
+```
+
+The first run succeeds silently. The second prints `exit 1` from the shell
+
+The rule counts arguments. It accepts an empty value and leaves key names and types to the application
+
+The [wrapper](examples/pairs/command.wat) imports only `get-arguments`, skips the command name and passes the count to Rattle. It reserves 1 MiB for the argument list, including strings and their descriptors. The command finishes without suspending
+
+The [build](examples/pairs/build.sh) checks `unpaired` for every `u32` input and compares the embedded module with the verified bytes. The certificate covers the function. [Tests](tests/components.sh) check the wrapper, argument handling and exit codes
+
 ## Call a host function
 
 The [echo example](tests/echo/) passes 1.0 to JavaScript and returns zero. The [archive test](tests/echo.test.mjs) checks the source and both application MIR bodies in AnTT. It follows one execution under an identity contract. General FFI translation remains open
