@@ -67,6 +67,7 @@ def affected(path):
     # The installer fixture hashes real WASM cases and their expected results
     if path in {
         "spec/wasm/pilot.tsv", "tools/wasm/tests/archive.mjs", "tools/wasm/tests/results.mjs",
+        "tools/wasm/tests/validate-report.mjs",
     } or path.startswith(("tools/wasm/tests/counter/", "tools/wasm/vendor/diagnostic/")):
         return {"wasm", "installer"}
     if path.startswith(("tools/wasm/", "spec/wasm/")):
