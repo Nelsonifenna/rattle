@@ -50,6 +50,12 @@ class SelectionTest(unittest.TestCase):
                 self.assertEqual(self.checks(path), ci.TOLK | {"tvm"})
         self.assertIn("tvm", self.checks("antt/lib/native/src/Int.antt"))
 
+    def test_contract_inventory_uses_prebuilt_modules(self):
+        for path in ["spec/wasm-contracts.spec.md", "tools/contracts/src/wasm.rs", "tools/contracts/Cargo.lock"]:
+            with self.subTest(path=path):
+                self.assertEqual(self.checks(path), {"contracts"})
+        self.assertEqual(self.checks("tools/contracts/README.md", "docs/install"), {"contracts", "installer"})
+
     def test_tolk_dependencies(self):
         self.assertEqual(self.checks("tools/tolk/tests/driver.test.ts"), {"unit"})
         self.assertEqual(self.checks("tools/tolk/tests/acceptance.ts"), {"unit", "acceptance"})

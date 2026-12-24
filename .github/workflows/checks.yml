@@ -37,6 +37,7 @@ jobs:
       bootstrap: ${{ steps.select.outputs.bootstrap }}
       antt: ${{ steps.select.outputs.antt }}
       installer: ${{ steps.select.outputs.installer }}
+      contracts: ${{ steps.select.outputs.contracts }}
       unit: ${{ steps.select.outputs.unit }}
       acceptance: ${{ steps.select.outputs.acceptance }}
       accounting: ${{ steps.select.outputs.accounting }}
@@ -114,6 +115,22 @@ jobs:
       - name: Check AnTT
         working-directory: antt
         run: cargo check --locked --package antt
+
+  contracts:
+    needs: changes
+    if: needs.changes.outputs.contracts == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: tools/contracts
+      - name: Check static inventory and account readback
+        working-directory: tools/contracts
+        run: |
+          cargo fmt --check
+          cargo test --locked
 
   installer:
     needs: changes
