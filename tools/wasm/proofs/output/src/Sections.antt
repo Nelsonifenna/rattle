@@ -184,6 +184,9 @@ abbrev instructions : Bytes → Option Code
 instructions body = vector (pair u32 byte) body >>= λ parts.
     groups parts.0 >>= λ ls. some (record { locals = ls; code = parts.1 })
 
+abbrev pub export-table : Bytes → Option (List (Bytes × (ℕ × ℕ)))
+export-table file = decode file >>= λ image. some image.exports
+
 -- Resolve the export through both index spaces before decoding the body.
 abbrev pub read-export : Bytes → Bytes → Option (ℕ × Sig × Code)
 read-export file key = decode file >>= λ image.

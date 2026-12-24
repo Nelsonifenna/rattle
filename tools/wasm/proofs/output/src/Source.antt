@@ -1,6 +1,6 @@
 -- Read the source bytes independently of the compiler and the JS driver.
--- This grammar covers the two application checks. It has no comments,
--- type inference, macro expansion or implicit conversions.
+-- The library reader shares these tokens. All three grammars exclude
+-- comments, type inference, macro expansion and implicit conversions.
 from Prim.Native.Char use code
 from Prim.Native.String use String, [] as empty, ◌∷◌ as cons
 from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌
@@ -41,14 +41,14 @@ some a >>= f = f a
 abbrev space : ℕ → Bool
 space b = eqb b 32 || (leb 9 b && leb b 13)
 
-abbrev trim : Bytes → Bytes
+abbrev pub trim : Bytes → Bytes
 trim [] = []
 trim (x ∷ xs) = cond (space x) (trim xs) (x ∷ xs)
 
-abbrev digit : ℕ → Bool
+abbrev pub digit : ℕ → Bool
 digit b = leb 48 b && leb b 57
 
-abbrev letter : ℕ → Bool
+abbrev pub letter : ℕ → Bool
 letter b = (leb 97 b && leb b 122) || (leb 65 b && leb b 90) || eqb b 95
 
 abbrev boundary : Bytes → Option Bytes

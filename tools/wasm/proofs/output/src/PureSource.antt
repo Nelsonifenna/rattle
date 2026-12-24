@@ -1,0 +1,153 @@
+-- Read both inputs in AnTT. The proof producer supplies only their bytes
+-- and the number of exports. Names, operations and constants come from here.
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌
+from RattleWasmOutput.CounterMemory use Bytes
+from RattleWasmOutput.ExactCast use Goal, byte, signed
+from RattleWasmOutput.MirDecoder use bytes-eq
+from RattleWasmOutput.PureCall use Expr, calculate, convert
+from RattleWasmOutput.PureWord use Op, fixed, input, mask, quotient, remainder, toggle, union, using
+from RattleWasmOutput.Source use digit, finish, letter, token, trim, word, ◌>>=◌
+from native.Bool use eqb, ltb
+from std.Bool use Bool, cond, false, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some
+
+abbrev Reader : Type 0 → Type 0
+Reader A = Bytes → Option (A × Bytes)
+
+abbrev prefer : {A : Type 0} → Option A → Option A → Option A
+prefer (some a) _ = some a
+prefer none b = b
+
+abbrev suffix : Reader Bytes
+suffix [] = some ([], [])
+suffix (b ∷ rest) =
+    cond (letter b || digit b) (suffix rest >>= λ t. some (b ∷ t.0, t.1)) (some ([], b ∷ rest))
+
+abbrev identifier : Reader Bytes
+identifier [] = none
+identifier (b ∷ rest) = cond (letter b) (suffix rest >>= λ t. some (b ∷ t.0, t.1)) none
+
+abbrev name : Reader Bytes
+name bs = identifier bs >>= λ key. some (key.0, trim key.1)
+
+abbrev same : Bytes → Bytes → Option Bytes
+same expected bs = name bs >>= λ key. cond (bytes-eq key.0 expected) (some key.1) none
+
+abbrev digits : ℕ → Reader ℕ
+digits n [] = some (n, [])
+digits n (b ∷ rest) =
+    let k = 10 * n + (b - 48) in
+    cond (digit b) (cond (ltb k 4294967296) (digits k rest) none) (some (n, trim (b ∷ rest)))
+
+abbrev number : Reader ℕ
+number [] = none
+number (b ∷ rest) =
+    cond (digit b) (cond (eqb b 48) (some (0, trim rest)) (digits (b - 48) rest)) none
+
+abbrev operation : ℕ → Option Op
+operation x = cond (eqb x 38) (some mask) (
+    cond (eqb x 124) (some union) (
+      cond (eqb x 94) (some toggle)
+        (cond (eqb x 47) (some quotient) (cond (eqb x 37) (some remainder) none))))
+
+abbrev expression : Reader Expr
+expression [] = none
+expression (b ∷ rest) = cond (eqb b 125) (some (calculate input, trim rest)) (
+    operation b >>= λ op.
+    number (trim rest) >>= λ k. token "}" k.1 >>= λ after. some (calculate (using op k.0), after))
+
+abbrev regular : Bytes → Reader Expr
+regular arg bs = word "u32" bs >>= token "{" >>= λ start.
+    prefer (same arg start >>= expression)
+      (number start >>= λ k. token "}" k.1 >>= λ rest. some (calculate (fixed k.0), rest))
+
+abbrev cast-type : Goal → Bytes → Option Bytes
+cast-type byte = word "u8"
+cast-type signed = word "i32"
+
+abbrev narrow : Goal → Bytes → Reader Expr
+narrow d arg bs =
+    cast-type d bs
+    >>= token "{"
+    >>= same arg
+    >>= word "as"
+    >>= cast-type d
+    >>= token "}"
+    >>= λ rest. some (convert d, rest)
+
+pub record Function : Type 0 where
+  pub key : Bytes
+  pub expr : Expr
+
+abbrev header : Reader Function
+header bs = word "pub" bs >>= word "fn" >>= name >>= λ id. token "(" id.1 >>= name >>= λ arg.
+    token ":" arg.1 >>= word "u32" >>= token ")" >>= token "->" >>= λ rest.
+    prefer (regular arg.0 rest) (prefer (narrow byte arg.0 rest) (narrow signed arg.0 rest))
+    >>= λ rhs. some (record { key = id.0; expr = rhs.0 }, rhs.1)
+
+abbrev appears : Bytes → List Function → Bool
+appears _ [] = false
+appears key (f ∷ fs) = bytes-eq key f.key || appears key fs
+
+abbrev functions : ℕ → Bytes → Option (List Function)
+functions zero bs =
+    word "fn" bs
+    >>= word "main"
+    >>= token "("
+    >>= token ")"
+    >>= token "{"
+    >>= token "}"
+    >>= finish []
+functions (suc n) bs =
+    header bs >>= λ f. functions n f.1 >>= λ fs. cond (appears f.0.key fs) none (some (f.0 ∷ fs))
+
+abbrev pub parse : ℕ → Bytes → Option (List Function)
+parse zero _ = none
+parse (suc n) bs = functions (suc n) (trim bs)
+
+-- Do not trim whitespace inside a quoted export name.
+abbrev quoted : Bytes → Bytes → Option Bytes
+quoted _ [] = none
+quoted key (b ∷ rest) =
+    cond (eqb b 34)
+      (identifier rest >>= λ found. cond (bytes-eq key found.0) (token "\"" found.1) none) none
+
+abbrev signature : Bytes → Bytes → Option Bytes
+signature key bs =
+    token "{" bs
+    >>= token "\"name\""
+    >>= token ":"
+    >>= quoted key
+    >>= token ","
+    >>= token "\"params\""
+    >>= token ":"
+    >>= token "["
+    >>= token "\"i32\""
+    >>= token "]"
+    >>= token ","
+    >>= token "\"results\""
+    >>= token ":"
+    >>= token "["
+    >>= token "\"i32\""
+    >>= token "]"
+    >>= token "}"
+
+abbrev tail : List Function → Bytes → Option Bytes
+tail [] bs = token "]" bs >>= token "}" >>= finish []
+tail (f ∷ fs) bs = token "," bs >>= signature f.key >>= tail fs
+
+abbrev pub manifest : List Function → Bytes → Option Bytes
+manifest [] _ = none
+manifest (f ∷ fs) bs =
+    token "{" (trim bs)
+    >>= token "\"imports\""
+    >>= token ":"
+    >>= token "["
+    >>= token "]"
+    >>= token ","
+    >>= token "\"exports\""
+    >>= token ":"
+    >>= token "["
+    >>= signature f.key
+    >>= tail fs

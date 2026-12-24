@@ -75,7 +75,7 @@ large-source signed x h =
     simp
       (add-zero, (leb-eq-true_iff 0 (x + 2147483648)).1 omega, (leb-eq-false_iff x 2147483647).1 h)
 
-first : (x : ℕ) → x < 2 ^ 64 → slice x 0 64 ≡ x
+pub first : (x : ℕ) → x < 2 ^ 64 → slice x 0 64 ≡ x
 first x small =
     rw (shift_right-div x 0, div-one x) (bit_and-two-pow-sub-one 64 x ∙ mod-eq_of_lt small)
 
@@ -131,7 +131,7 @@ pub data Status : Type 0 where
 abbrev state-store : State → Store
 state-store (active _ _ st) = st
 
-abbrev snapshot : Status → Store
+abbrev pub snapshot : Status → Store
 snapshot (inside s) = state-store s
 snapshot (answer _ st) = st
 snapshot (refused st) = st
@@ -144,7 +144,7 @@ abbrev resume : Program → State → Step → Option Status
 resume _ _ (next b) = some (inside b)
 resume p s _ = terminal-result (state-store s) (run p 1 s)
 
-abbrev forward : Program → Status → Option Status
+abbrev pub forward : Program → Status → Option Status
 forward _ (inside (active (frame (call zero _) (k ∷ _) _ _ _ _) _ st)) =
     std.Bool.cond (native.Bool.eqb k 5) (some (refused st)) none
 forward p (inside s) = resume p s (step p s)
