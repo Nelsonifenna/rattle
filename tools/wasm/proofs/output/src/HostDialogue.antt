@@ -1,0 +1,214 @@
+-- A reply resumes one suspended guest. An error stops the exchange
+-- before a later call can hide it. All observations are in call order.
+from Prim.Native.Nat use suc, zero, ℕ
+from RattleWasmOutput.CounterImage use Image
+from RattleWasmOutput.CounterMachine use State
+from RattleWasmOutput.CounterMemory use Bytes
+from RattleWasmOutput.HostImage use Guest, decode, start
+from RattleWasmOutput.HostRun use Boundary, Progress, certified, seek
+from std.Bool use Bool, cond, false, true
+from std.List use List, ◌++◌
+from std.Option use Option, none, none-ne-some, some, some-injective
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub data Event : Type 0 where
+  enter : ℕ → Bytes → Event
+  leave : ℕ → Bytes → Event
+  callback : ℕ → ℕ → Bytes → Event
+  resume : ℕ → ℕ → Event
+  read : ℕ → Bytes → Event
+  write : ℕ → Bytes → Event
+  print : ℕ → Bytes → Event
+  resize : ℕ → ℕ → Event
+
+pub data Result : Type 0 where
+  returned : ℕ → Result
+  exited : ℕ → Result
+  fault bad-pointer bad-slot bad-signature host-failure : Result
+
+pub record Report : Type 0 where
+  pub events : List Event
+  pub result : Result
+
+pub data Answer (Q : Type 0) : Type 0 where
+  complete : Report → Answer Q
+  continue : List Event → Q → State → Answer Q
+
+abbrev pub Contract : Type 0 → Type 0
+Contract Q = Q → Boundary → Option (Answer Q)
+
+abbrev pub record-events : List Event → Report → Report
+record-events es r = record r { events = es ++ r.events }
+
+abbrev pub prepend : List Event → Option Report → Option Report
+prepend _ none = none
+prepend es (some r) = some (record-events es r)
+
+mod _ (Q : Type 0) (g : Guest) (service : Contract Q) (budget : ℕ) where
+  abbrev handle : (Q → State → Option Report) → Option (Answer Q) → Option Report
+  handle _ none = none
+  handle _ (some (complete r)) = some r
+  handle go (some (continue es q s)) = prepend es (go q s)
+
+  abbrev decide : Q → Option Boundary → Option (Answer Q)
+  decide _ none = none
+  decide q (some b) = service q b
+
+  abbrev pub run : ℕ → Q → State → Option Report
+  run zero q s = none
+  run (suc n) q s = handle (run n) (decide q (seek g budget s))
+
+  abbrev pub answer-run : ℕ → Option (Answer Q) → Option Report
+  answer-run n = handle (run n)
+
+  pub last-call : (n : ℕ) (es : List Event) (q : Q) (s : State) (b : Boundary) (r : Report)
+      → seek g budget s ≡ some b
+      → service q b ≡ some (complete r)
+      → answer-run (suc n) (some (continue es q s)) ≡ some (record-events es r)
+  last-call n es q s b r reached answer =
+      let end : run (suc n) q s ≡ some r =
+        ap (λ x. handle (run n) (decide q x)) reached ∙ ap (handle (run n)) answer in
+      ap (prepend es) end
+
+  -- Each phase includes a run, the uniqueness of its next boundary
+  -- and a proof that no infinite internal execution can avoid it.
+  pub data Journey : Q → State → Report → Type 0 where
+    stop : {q : Q} {s : State} {b : Boundary} {r : Report}
+        → Progress g s b
+        → service q b ≡ some (complete r)
+        → Journey q s r
+    next : {q t : Q} {s u : State} {b : Boundary} {es : List Event} {r : Report}
+        → Progress g s b
+        → service q b ≡ some (continue es t u)
+        → Journey t u r
+        → Journey q s (record-events es r)
+
+  pub prove : (n : ℕ) (q : Q) (s : State) (r : Report) → run n q s ≡ some r → Journey q s r
+  prove zero _ _ _ h = absurd (none-ne-some _ h)
+  prove (suc n) q s r h = phase (prove n) (seek g budget s) refl h
+    where
+      Induction : Type 0
+      Induction = (t : Q) (u : State) (v : Report) → run n t u ≡ some v → Journey t u v
+
+      tail :
+          Induction
+          → (b : Boundary) → Progress g s b
+          → (es : List Event) (t : Q) (u : State) → service q b ≡ some (continue es t u)
+          → (later : Option Report) → run n t u ≡ later
+          → prepend es later ≡ some r
+          → Journey q s r
+      tail _ _ _ _ _ _ _ none _ bad = absurd (none-ne-some _ bad)
+      tail ih b live es t u move (some v) found same =
+          subst (Journey q s) (some-injective _ _ same) (next live move (ih t u v found))
+
+      response :
+          Induction
+          → (b : Boundary) → Progress g s b
+          → (answer : Option (Answer Q)) → service q b ≡ answer
+          → handle (run n) answer ≡ some r
+          → Journey q s r
+      response _ _ _ none _ bad = absurd (none-ne-some _ bad)
+      response _ _ live (some (complete outcome)) move same =
+          subst (Journey q s) (some-injective _ _ same) (stop live move)
+      response ih b live (some (continue es t u)) move rest =
+          tail ih b live es t u move (run n t u) refl rest
+
+      phase :
+          Induction
+          → (found : Option Boundary) → seek g budget s ≡ found
+          → handle (run n) (decide q found) ≡ some r
+          → Journey q s r
+      phase _ none _ bad = absurd (none-ne-some _ bad)
+      phase ih (some b) reached proof =
+          response ih b (certified g budget s b reached) (service q b) refl proof
+
+  abbrev remainder : Report → Answer Q → Type 0
+  remainder r (complete x) = r ≡ x
+  remainder r (continue es t u) = (v : Report) × (r ≡ record-events es v) × Journey t u v
+
+  first : {q : Q} {s : State} {b : Boundary} {r : Report} {a : Answer Q}
+      → Progress g s b
+      → service q b ≡ some a
+      → Journey q s r
+      → remainder r a
+  first {q} live move (stop {b = c} {r} other answer) =
+      let equal =
+        some-injective _ _ (sym answer ∙ ap (service q) (sym (live.1 c other.0)) ∙ move) in
+      subst (remainder r) equal refl
+  first {q} live move (next {b = c} {es} {r} other answer tail) =
+      let equal =
+        some-injective _ _ (sym answer ∙ ap (service q) (sym (live.1 c other.0)) ∙ move) in
+      subst (remainder (record-events es r)) equal (r, refl, tail)
+
+  pub unique : {q : Q} {s : State} {r expected : Report}
+      → Journey q s r
+      → Journey q s expected
+      → r ≡ expected
+  unique (stop live move) other = sym (first live move other)
+  unique (next {es} live move tail) other =
+      let rest = first live move other in ap (record-events es) (unique tail rest.2) ∙ sym rest.1
+
+  abbrev pub Checked : Q → State → Report → Type 0
+  Checked q s r = Journey q s r × ((other : Report) → Journey q s other → r ≡ other)
+
+  pub check : (n : ℕ) (q : Q) (s : State) (r : Report) → run n q s ≡ some r → Checked q s r
+  check n q s r h = let path = prove n q s r h in (path, λ other. unique path)
+
+pub record Model (Q : Type 0) : Type 0 where
+  pub accepts : Guest → Bool
+  pub service : Guest → Contract Q
+  pub budget : ℕ
+  pub turns : ℕ
+
+mod _ {Q : Type 0} (model : Model Q) (q : Q) where
+  abbrev launch : Guest → Option State → Option Report
+  launch _ none = none
+  launch g (some s) =
+      cond (model.accepts g) (run Q g (model.service g) model.budget model.turns q s) none
+
+  abbrev execute : Option Guest → Option Report
+  execute none = none
+  execute (some g) = launch g (start g)
+
+  abbrev pub observe : Image → Option Report
+  observe image = execute (decode image)
+
+  pub record Evidence (image : Image) (expected : Report) : Type 0 where
+    pub guest : Guest
+    pub decoded : decode image ≡ some guest
+    pub valid : model.accepts guest ≡ true
+    pub entry : State
+    pub started : start guest ≡ some entry
+    pub trace : Checked Q guest (model.service guest) model.budget q entry expected
+
+  pub verify : (image : Image) (r : Report) → observe image ≡ some r → Evidence image r
+  verify image r h = select (decode image) refl h
+    where
+      validate : (g : Guest)
+          → decode image ≡ some g
+          → (s : State) → start g ≡ some s
+          → (valid : Bool) → model.accepts g ≡ valid
+          → cond valid (run Q g (model.service g) model.budget model.turns q s) none ≡ some r
+          → Evidence image r
+      validate _ _ _ _ false _ bad = absurd (none-ne-some _ bad)
+      validate g file s entry true valid proof = record {
+        guest = g;
+        decoded = file;
+        valid = valid;
+        entry = s;
+        started = entry;
+        trace = check Q g (model.service g) model.budget model.turns q s r proof;
+      }
+
+      placed : (g : Guest)
+          → decode image ≡ some g
+          → (state : Option State) → start g ≡ state
+          → launch g state ≡ some r
+          → Evidence image r
+      placed _ _ none _ bad = absurd (none-ne-some _ bad)
+      placed g file (some s) entry proof = validate g file s entry (model.accepts g) refl proof
+
+      select :
+          (guest : Option Guest) → decode image ≡ guest → execute guest ≡ some r → Evidence image r
+      select none _ bad = absurd (none-ne-some _ bad)
+      select (some g) file proof = placed g file (start g) refl proof

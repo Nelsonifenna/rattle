@@ -1,0 +1,160 @@
+-- The installed FFI examples use two host functions that can call back
+-- into the same instance. Each return resumes the most recent caller.
+from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌
+from RattleWasm.Numeric use Scalar, f64, i32, i64
+from RattleWasmOutput.CounterMachine use Store
+from RattleWasmOutput.CounterMemory use Bytes, fits, load, unpack
+from RattleWasmOutput.Host use Import
+from RattleWasmOutput.HostDialogue use
+    Answer, Event, Model, Result, bad-pointer, bad-signature, bad-slot, callback, complete,
+    continue, enter, fault, host-failure, leave, print, read, resume, returned, write
+from RattleWasmOutput.HostImage use Guest, callback as lookup, invoke, signature
+from RattleWasmOutput.HostRun use
+    Boundary, Request, allocate, call, finish, matches, patch, reply, trapped
+from RattleWasmOutput.Sections use same-exports, ◌>>=◌
+from RattleWasmOutput.Source use ascii
+from native.Bool use eqb
+from native.List use get_elem?, length
+from std.Bool use Bool, cond, false, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+
+pub data Profile : Type 0 where
+  nested pair pointer : Profile
+
+pub data Role : Type 0 where
+  abort stop remainder report send apply swap probe increment : Role
+
+abbrev roles : Profile → List Role
+roles nested = [ abort, stop, remainder, apply, increment ]
+roles pair = [ abort, stop, remainder, report, send, swap, apply ]
+roles pointer = [ abort, stop, remainder, report, send, probe ]
+
+abbrev decl : Bytes → Bytes → List Scalar → List Scalar → Import
+decl space name args results = record {
+  space = space;
+  name = name;
+  sig = record { parameters = args; results = results };
+}
+
+abbrev binding : Role → Import
+binding abort = decl (ascii "rattle") (ascii "abort") [ i32 ] []
+binding stop = decl (ascii "rattle") (ascii "trap") [ i32, i32 ] []
+binding remainder = decl (ascii "rattle") (ascii "remainder") [ f64, f64 ] [ f64 ]
+binding report = decl (ascii "sys") (ascii "report") [ i64, i64 ] [ i64 ]
+binding send = decl (ascii "sys") (ascii "write") [ i64, i64, i64 ] [ i64 ]
+binding apply = decl (ascii "ffi") (ascii "app::apply") [ i64, i64 ] [ i64 ]
+binding swap = decl (ascii "ffi") (ascii "app::swap") [ i64, i64 ] [ i64, i64 ]
+binding probe = decl (ascii "ffi") (ascii "app::probe") [ i64 ] [ i64 ]
+binding increment = decl (ascii "ffi") (ascii "app::increment") [ i64 ] [ i64 ]
+
+abbrev imports : List Role → List Import
+imports [] = []
+imports (role ∷ rest) = binding role ∷ imports rest
+
+abbrev entry : Option (Bytes × Bytes) → Bool
+entry (some ([], [ t ])) = eqb t 127
+entry _ = false
+
+abbrev valid : Profile → Guest → Bool
+valid profile g =
+    matches g.header.imports (imports (roles profile))
+    && entry (signature g g.header.entry)
+    && same-exports g.header.exports [
+      (ascii "callbacks", (1, 0)),
+      (ascii "memory", (2, 0)),
+      (ascii "_start", (0, g.header.entry)),
+      (ascii "rattle_map", (0, length g.header.imports)),
+    ]
+
+pub record Pending : Type 0 where
+  pub request : Request
+  pub function : ℕ
+
+abbrev Stack : Type 0
+Stack = List Pending
+
+abbrev Response : Type 0
+Response = Option (Answer Stack)
+
+abbrev end : List Event → Result → Response
+end es result = some (complete (record { events = es; result = result }))
+
+abbrev view : Store → ℕ → ℕ → Bytes
+view st ptr size = unpack size (load st.ram ptr size)
+
+abbrev watch : Profile → Bytes → Store → List Event
+watch nested [ _, ptr ] st = cond (fits st.pages ptr 8) [ read ptr (view st ptr 8) ] []
+watch _ _ _ = []
+
+abbrev answer : Stack → Request → List Event → Bytes → Store → Response
+answer waiting r events values st =
+    reply r values st >>= λ next. some (continue (events ++ [ leave r.index values ]) waiting next)
+
+abbrev callback-type : Option (Bytes × Bytes) → Bool
+callback-type (some ([ p ], [ r ])) = eqb p 126 && eqb r 126
+callback-type _ = false
+
+mod _ (profile : Profile) (g : Guest) (waiting : Stack) (r : Request) where
+  abbrev begin : List Event
+  begin = [ enter r.index r.args ]
+
+  abbrev dispatch : List Event → ℕ → ℕ → Option ℕ → Response
+  dispatch events slot value none = end events bad-slot
+  dispatch events slot value (some fn) =
+      cond (callback-type (signature g fn))
+        (invoke g fn [ value ] r.memory >>= λ next. some (
+          continue (events ++ watch profile r.args r.memory ++ [ callback slot fn [ value ] ])
+            (record { request = r; function = fn } ∷ waiting) next))
+        (end events bad-signature)
+
+  abbrev transfer : ℕ → ℕ → ℕ → Response
+  transfer fd ptr n =
+      cond ((eqb fd 1 || eqb fd 2) && fits r.memory.pages ptr n)
+        (answer waiting r (begin ++ [ print fd (view r.memory ptr n) ]) [ n ] r.memory)
+        (end begin bad-pointer)
+
+  abbrev service : Role → Bytes → Response
+  service apply [ ptr, value ] =
+      let slot = load r.memory.ram ptr 8 in
+      cond (fits r.memory.pages ptr 8)
+        (dispatch (begin ++ [ read ptr (unpack 8 slot) ]) slot value (lookup g slot))
+        (end begin bad-pointer)
+  service swap [ x, y ] = answer waiting r begin [ y, x ] r.memory
+  service probe [ ptr ] =
+      cond (fits r.memory.pages ptr 8)
+        (answer waiting r (begin ++ [ read ptr (view r.memory ptr 8) ]) [ load r.memory.ram ptr 8 ]
+          r.memory)
+        (end begin bad-pointer)
+  service increment [ ptr ] =
+      let old = load r.memory.ram ptr 8 in
+      let value = (old + 1) % 18446744073709551616 in
+      let bytes = unpack 8 value in
+      cond (fits r.memory.pages ptr 8)
+        (patch r.memory ptr bytes >>= λ changed.
+          answer waiting r (begin ++ [ read ptr (unpack 8 old), write ptr bytes ]) [ value ]
+            changed)
+        (end begin bad-pointer)
+  service send [ fd, ptr, n ] = transfer fd ptr n
+  service report [ ptr, n ] = transfer 2 ptr n
+  service abort _ = end begin host-failure
+  service stop _ = end begin fault
+  service _ _ = none
+
+abbrev route : Profile → Guest → Stack → Boundary → Response
+route profile g waiting (call r) =
+    get_elem? (roles profile) r.index >>= λ role. service profile g waiting r role r.args
+route _ _ [] (finish code _) = end [] (returned code)
+route profile _ (pending ∷ rest) (finish value st) =
+    let r = pending.request in
+    answer rest r (resume pending.function value ∷ watch profile r.args st) [ value ] st
+route _ _ _ (trapped _) = end [] fault
+route _ _ _ (allocate _ _ _) = none
+
+abbrev pub model : Profile → Model Stack
+model profile = record {
+  accepts = valid profile;
+  service = route profile;
+  budget = 100000;
+  turns = 16;
+}

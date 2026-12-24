@@ -1,0 +1,139 @@
+-- The stream guest expects two bytes on each stream. Derive the first
+-- failing instruction, or exit 23, for any pair of legal write replies.
+from Prim.Native.Nat use suc, ℕ, ◌<◌, ◌≤◌
+from RattleWasmOutput.CounterImage use Image
+from RattleWasmOutput.CounterMachine use Frame, State, active, frame
+from RattleWasmOutput.CounterMemory use Bytes, unpack
+from RattleWasmOutput.HostDialogue use
+    Answer, Event, Evidence, Report, answer-run, continue, enter, exited, fault, last-call, leave,
+    observe, print, read, record-events, verify, write
+from RattleWasmOutput.HostImage use Guest
+from RattleWasmOutput.HostRun use Boundary, Request, call, same-turn, seek, trapped, turn
+from RattleWasmOutput.Preview use Context, Write, denied, errno, initial, model, route, wrote
+from RattleWasmOutput.Sections use ◌>>=◌
+from RattleWasmOutput.WasiImage use Adapted, reply-code, streams
+from RattleWasmOutput.WasiReturn use Checked, check
+from native.Bool use eqb, eqb-eq-false_iff, ltb, ltb-eq-true_iff
+from native.List use take
+from std.Bool use cond, true, ◌&&◌
+from std.List use List, [], append-nil, ◌++◌, ◌∷◌
+from std.Option use IsSome, Option, none, some
+from std.Path use ap, refl, ◌∙◌, ◌≡◌
+
+abbrev pub get : {A : Type 0} (o : Option A) → IsSome o → A
+get none impossible = absurd impossible
+get (some x) _ = x
+
+abbrev pub at-write : Guest → State → Option Request
+at-write g s = seek g 100000 s >>= select
+  where
+    select : Boundary → Option Request
+    select (call r) = some r
+    select _ = none
+
+abbrev pub accepted : Guest → Request → Option State
+accepted g r = route streams g (initial denied [ wrote 2 ]) (call r) >>= state
+  where
+    state : Answer Context → Option State
+    state (continue _ _ s) = some s
+    state _ = none
+
+-- The iovec and the full payload precede any host reply. An error
+-- preserves the count at 8, even after an earlier successful write.
+abbrev pub submitted : ℕ → ℕ → Bytes → List Event
+submitted fd ptr payload =
+    [ enter 1 [ fd, 0, 1, 8 ], read 0 (unpack 4 ptr ++ unpack 4 3), read ptr payload ]
+
+abbrev pub err : List Event
+err = submitted 2 65536 [ 69, 82, 82 ]
+
+abbrev pub out : List Event
+out = submitted 1 65539 [ 111, 117, 116 ]
+
+abbrev pub commit : ℕ → Bytes → ℕ → List Event
+commit fd payload n = [ print fd (take n payload), write 8 (unpack 4 n), leave 1 [ 0 ] ]
+
+abbrev pub first : List Event
+first = err ++ commit 2 [ 69, 82, 82 ] 2
+
+abbrev pub stopped : List Event → Report
+stopped es = record { events = es; result = fault }
+
+-- A nonzero errno is consumed by the first conditional of the real
+-- adapter. Its exact value stays in the trace and has no later effect.
+abbrev returned : Frame → ℕ → Frame
+returned (frame _ _ ls bound results labels) e = frame reply-code [ e ] ls bound results labels
+
+abbrev resume : Request → ℕ → State
+resume r e = active (returned r.caller e) r.suspended r.memory
+
+error-turn : (g : Guest) (r : Request) (e : ℕ) → 0 < e → turn g (resume r e) ≡ turn g (resume r 1)
+error-turn g r e positive = same r.caller
+  where
+    after : Frame → ℕ → State
+    after f x = active (returned f x) r.suspended r.memory
+
+    same : (f : Frame) → turn g (after f e) ≡ turn g (after f 1)
+    same (frame _ _ ls bound results labels) =
+        simp ((eqb-eq-false_iff e 0).1 λ h. absurd omega) refl
+
+abbrev pub error-answer : Request → Context → List Event → ℕ → Option (Answer Context)
+error-answer r q es e =
+    cond (ltb 0 e && ltb e 65536)
+      (cond (ltb e 4294967296 && true) (some (resume r e)) none >>= λ next.
+        some (continue (es ++ [ leave 1 [ e ] ]) q next))
+      none
+
+pub error-stops : (g : Guest) (r : Request) (n : ℕ) (q : Context) (es : List Event) (e : ℕ)
+    → 0 < e
+    → e < 65536
+    → seek g 100000 (resume r 1) ≡ some (trapped r.memory)
+    → answer-run Context g (route streams g) 100000 (suc n) (error-answer r q es e)
+      ≡ some (stopped (es ++ [ leave 1 [ e ] ]))
+error-stops g r n q es e positive small reaches =
+    let chosen : seek g 100000 (resume r e) ≡ some (trapped r.memory) =
+      same-turn g 99999 {s = resume r e} {t = resume r 1} (error-turn g r e positive) ∙ reaches in
+    let valid : (ltb 0 e && ltb e 65536) ≡ true =
+      rw ((ltb-eq-true_iff 0 e).1 positive, (ltb-eq-true_iff e 65536).1 small) refl in
+    let width : (ltb e 4294967296 && true) ≡ true =
+      rw ((ltb-eq-true_iff e 4294967296).1 omega) refl in
+    let send : error-answer r q es e ≡ some (continue (es ++ [ leave 1 [ e ] ]) q (resume r e)) =
+      rw (valid, width) refl in
+    ap (answer-run Context g (route streams g) 100000 (suc n)) send
+    ∙ last-call Context g (route streams g) 100000 n (es ++ [ leave 1 [ e ] ]) q (resume r e)
+        (trapped r.memory) (stopped []) chosen refl
+    ∙ ap (λ events. some (stopped events)) (append-nil (es ++ [ leave 1 [ e ] ]))
+
+pub data Legal : Write → Type 0 where
+  count : (n : ℕ) → n ≤ 3 → Legal (wrote n)
+  refused : (e : ℕ) → 0 < e → e < 65536 → Legal (errno e)
+
+abbrev permitted : ℕ → Bytes → List Event → Write → Report → Report
+permitted fd payload prefix (wrote n) tail =
+    let es = prefix ++ commit fd payload n in cond (eqb n 2) (record-events es tail) (stopped es)
+permitted fd payload prefix (errno e) _ = stopped (prefix ++ [ leave 1 [ e ] ])
+permitted _ _ prefix _ _ = stopped prefix
+
+abbrev pub expected : Write → Write → Report
+expected a b = permitted 2 [ 69, 82, 82 ] err a (
+    permitted 1 [ 111, 117, 116 ] out b
+      (record { events = [ enter 0 [ 23 ] ]; result = exited 23 }))
+
+abbrev pub plan : Write → Write → Context
+plan x y = initial denied [ x, y ]
+
+abbrev pub Covered : Image → Type 0
+Covered file =
+    Checked streams file
+    × ((a b : Write) → Legal a → Legal b → Evidence (model streams) (plan a b) file (expected a b))
+
+pub cover : (file : Image)
+    → Adapted streams file
+    → ((a b : Write)
+        → Legal a
+        → Legal b
+        → observe (model streams) (plan a b) file ≡ some (expected a b))
+    → Covered file
+cover file abi cases = (check streams file abi,
+    λ a b first-ok second-ok.
+      verify (model streams) (plan a b) file (expected a b) (cases a b first-ok second-ok))

@@ -106,9 +106,30 @@ Both certificates require [MirDecoder](../tools/wasm/proofs/output/src/MirDecode
 
 The [host call model](../tools/wasm/proofs/output/src/Host.antt) reads the call index, checks the declaration and argument widths, and preserves the caller’s stack, locals, labels and continuation. The [section reader](../tools/wasm/proofs/output/src/Sections.antt) resolves function imports by index and reads i32, i64, f32 and f64 signatures. Counter checks all five imports in order. The [import-only fixture](../tools/wasm/tests/host-step.antt) checks f64 argument and result widths
 
-The [installed echo test](../tools/wasm/tests/echo.test.mjs) builds a guest that passes 1.0 to `app::echo`. [AnTT](../tools/wasm/proofs/output/src/Echo.antt) decodes the module, checks the empty callback table and allocator body, initializes the globals and 130 memory pages and derives a Core path from `_start` to the import and back to a zero return. The source, manifest and JavaScript binding must match the fixture byte for byte. The checker decodes the application MIR, looks up `app::main` and `app::echo` by ID and checks both bodies, including the call target and the bits of 1.0. The host contract requires the same result bits, unchanged memory and no events
+### Host calls in the final module
 
-The proof assumes the JavaScript host follows that contract. It establishes one execution of this module. The general correspondence with source and MIR, nested callbacks and permissions for other hosts remain open. The installed CLI keeps rejecting this example as a translation certificate
+The [Echo guest](../tools/wasm/tests/echo/) passes 1.0 to JavaScript. The binding returns the same 64 bits, leaves memory untouched and makes no other call. The [archive test](../tools/wasm/tests/echo.test.mjs) compares the source, manifest, binding, argument, reply and exit status
+
+[AnTT](../tools/wasm/proofs/output/src/EchoSource.antt) lowers the caller and adapter, follows both calls in MIR and derives the zero return. The [link check](../tools/wasm/proofs/output/src/CounterLinks.antt) reads the application and all seven library units. Both function bodies must match. A local definition of the foreign symbol fails the check
+
+The [Core proof](../tools/wasm/proofs/output/src/Echo.antt) starts at the exported entry with 130 zeroed pages. Under the identity contract every [execution prefix](../tools/wasm/proofs/output/src/GuestProgress.antt) can finish. Every terminal run makes the same call once, preserves the store and returns zero. An infinite sequence of guest steps is impossible
+
+For the other examples the [decoder](../tools/wasm/proofs/output/src/HostImage.antt) reads the final import and export sections, the table, globals, memory and function bodies. The [interpreter](../tools/wasm/proofs/output/src/HostRun.antt) runs the reachable integer instructions. Each [checked exchange](../tools/wasm/proofs/output/src/HostDialogue.antt) has one next boundary and cannot run forever before reaching it. An unsupported instruction or exhausted budget gives no proof
+
+| Guest | What AnTT checks |
+|---|---|
+| [Nested callbacks](../tools/wasm/tests/ffi-nested/) | The host calls `outer`, then `inner`, reads 41 and stores 42. Each return resumes the most recent caller with the current memory. Reversing the table entries changes the trace even when the result stays 42 |
+| [Pair](../tools/wasm/tests/ffi/) and [pointer](../tools/wasm/tests/ffi-pointer/) | Check the callback target, both results of the swap, the bytes read at the pointer and the output. A bad pointer or null slot stops the nested call |
+| [Two streams](../tools/wasm/tests/wasi-streams.antt) | For every pair of legal counts from 0 to 3 or errors from 1 to 65535, derive the exact calls, committed prefixes and result. Only two counts of 2 produce `ER` on stderr, `ou` on stdout and exit 23 |
+| [File access](../tools/wasm/tests/preview.test.mjs) | Read five bytes from `note.txt`, deny access without a preopen or exit 1 if the file is missing. Retry short writes one byte at a time. Stop on zero or an error, even if the diagnostic write also fails |
+
+The [Preview 1 proof](../tools/wasm/proofs/output/src/WasiImage.antt) reads `program.wasi.wasm` after adaptation. It checks the signatures, all five wrapper bodies and both sides of each guard. For every caller and post-call store with a readable count, the [write continuation](../tools/wasm/proofs/output/src/WasiReturn.antt) returns the reported count, traps if it exceeds the request and returns −1 for any nonzero 16-bit errno without reading the count
+
+The [file contract](../tools/wasm/proofs/output/src/Preview.antt) grants both growth requests and fixes the arguments, environment, clock, random bytes and file contents. The checked file runs cover specific reply sequences. The [Node.js and wazero checks](../tools/wasm/tests/wasi.test.mjs) run separately. The proofs assume a validating engine and the declared host behavior. They do not prove the host implementations or issue a CLI certificate
+
+At [a188031f8](https://github.com/ever-guild/rattle/commit/a188031f878cd1f3d1089b992a9369ad660f58dd) the local archive used Node.js 24.21.0 with the compiler, generator and libraries from the [untagged build](https://github.com/ever-guild/rattle/actions/runs/51529849966). AnTT checked 1,679 declarations in 57 output modules without a cache. All 41 case records matched with no skips. The [negative checks](../tools/wasm/tests/foreign.test.mjs) change a signature, slot, payload, memory write, reply or final file while keeping the module valid
+
+### Local transition rules
 
 | Modeled operation | What determines the successor |
 |---|---|

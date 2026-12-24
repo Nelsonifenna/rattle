@@ -1,0 +1,88 @@
+-- The host leaves an errno on the stack. On success it also leaves
+-- nwritten at offset 8. Follow the adapter back to its suspended caller.
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌, ◌≤◌
+from RattleWasmOutput.CounterCode use Code
+from RattleWasmOutput.CounterImage use Image
+from RattleWasmOutput.CounterMachine use Frame, State, Store, active, frame
+from RattleWasmOutput.CounterMemory use fits, load, slice
+from RattleWasmOutput.HostImage use Guest
+from RattleWasmOutput.HostRun use Turn, internal, seek, trapped, turn
+from RattleWasmOutput.WasiImage use Adapted, Profile, Shape, reply-code
+from native.Bool use eqb-eq-false_iff, ltb-eq-false_iff, ltb-eq-true_iff
+from std.Bool use true
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some
+from std.Path use refl, ◌≡◌
+
+abbrev advance : (State → Option State) → Turn → Option State
+advance go (internal s) = go s
+advance _ _ = none
+
+abbrev pub steps : Guest → ℕ → State → Option State
+steps g zero s = some s
+steps g (suc n) s = advance (steps g n) (turn g s)
+
+abbrev returns : Frame → ℕ → Frame
+returns (frame k stack ls bound results labels) n = frame k (n ∷ stack) ls bound results labels
+
+mod _ (g : Guest) (ls : ℕ) (cs : List Frame) (st : Store) where
+  abbrev enter : Frame → Code → ℕ → State
+  enter caller k e = active (frame k [ e ] ls 3 1 []) (caller ∷ cs) st
+
+  abbrev leave : Frame → ℕ → State
+  leave caller n = active (returns caller n) cs st
+
+  abbrev count : ℕ
+  count = load st.ram 8 4
+
+  abbrev length : ℕ
+  length = slice ls 128 64
+
+  pub success : (caller : Frame)
+      → fits st.pages 8 4 ≡ true
+      → count ≤ length
+      → steps g 11 (enter caller reply-code 0) ≡ some (leave caller count)
+  success (frame _ _ _ _ _ _) space enough =
+      simp (space, (ltb-eq-false_iff length count).1 enough) refl
+
+  pub excess : (caller : Frame)
+      → fits st.pages 8 4 ≡ true
+      → length < count
+      → seek g 8 (enter caller reply-code 0) ≡ some (trapped st)
+  excess caller space large = simp (space, (ltb-eq-true_iff length count).1 large) refl
+
+  pub error : (caller : Frame) (e : ℕ)
+      → 0 < e
+      → e < 65536
+      → steps g 3 (enter caller reply-code e) ≡ some (leave caller 18446744073709551615)
+  error (frame _ _ _ _ _ _) e positive small =
+      simp ((eqb-eq-false_iff e 0).1 λ h. absurd omega) refl
+
+  abbrev pub Law : Code → Type 0
+  Law k =
+      (caller : Frame)
+      → (fits st.pages 8 4 ≡ true
+          → count ≤ length
+          → steps g 11 (enter caller k 0) ≡ some (leave caller count))
+        × (fits st.pages 8 4 ≡ true
+            → length < count
+            → seek g 8 (enter caller k 0) ≡ some (trapped st))
+        × ((e : ℕ)
+            → 0 < e
+            → e < 65536
+            → steps g 3 (enter caller k e) ≡ some (leave caller 18446744073709551615))
+
+-- The same instructions have to occur at the decoded fd_write and
+-- implement the reply law for every caller and post-call store.
+pub record Checked (profile : Profile) (file : Image) : Type 0 where
+  pub continuation : Code
+  pub shape : Shape profile file continuation
+  pub replies : (g : Guest) (ls : ℕ) (cs : List Frame) (st : Store) → Law g ls cs st continuation
+
+pub check : (profile : Profile) (file : Image) → Adapted profile file → Checked profile file
+check profile file shape = record {
+  continuation = reply-code;
+  shape = shape;
+  replies = λ g ls cs st caller.
+      (success g ls cs st caller, excess g ls cs st caller, error g ls cs st caller);
+}

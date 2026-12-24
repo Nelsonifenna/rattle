@@ -11,6 +11,8 @@
 - Checked the nominal value and [offline replay](tools/tolk/tests/snapshot.test.ts) of internal messages sent with mode `1` in saved account traces
 - Checked [required snapshot fields](tools/tolk/README.md#require-snapshot-fields) against the model, local execution and saved transactions
 
+- Checked every [Echo call](tools/wasm/tests/echo.test.mjs) against the linked MIR and followed [nested callbacks](tools/wasm/tests/foreign.test.mjs) through guest memory
+- Checked the [final Preview 1 module](tools/wasm/tests/preview.test.mjs) and proved how its write adapter handles short counts, errors and excessive counts
 - Kept all three [Counter results](tools/wasm/tests/acceptance.mjs) and reported which runner first wrote a different line
 - Added a [WASM skill](skills/rattle-wasm/SKILL.md) and a [deposit example](docs/index.md#run-a-wasm-library) that shares one module between JavaScript and Go
 - Compared [549 calls to seven WASM exports](tools/wasm/tests/exports.test.mjs) with the MIR interpreter and native Linux code

@@ -58,6 +58,8 @@ The separate [Counter test](tests/address.test.mjs) checks the source, both appl
 
 The [execution proof](proofs/output/src/CounterTrace.antt) assumes a validated module, successful instantiation, enough engine stack and the single-worker [write contract](proofs/output/src/CounterHost.antt). It checks every growth reply and stops on an unsupported instruction. It leaves the general correspondence between the MIR libraries and their compiled code open
 
+The [Echo proof](proofs/output/src/Echo.antt) assumes a synchronous identity function. The [callback checks](tests/foreign.test.mjs) and [Preview 1 checks](tests/preview.test.mjs) use a validating engine, a fixed contract and transfers of up to 4 KiB. They compare the final bytes, call order, replies and memory effects. They leave the host implementations and general translation open
+
 The [release checks](../../.github/scripts/wasm-check.sh) run outside the signing job. The installer checks provenance against the tag revision and validates the cases with code from that revision before activation
 
 The [translation requirements](../../spec/wasm.spec.md#required-for-alpha3) remain open for general programs. Treat the results as scoped evidence

@@ -1,0 +1,18 @@
+unsafe extern "C" {
+    safe fn apply(callback: extern "C" fn(u64) -> u64, pointer: u64) -> u64;
+    safe fn increment(pointer: u64) -> u64;
+}
+
+extern "C" fn inner(pointer: u64) -> u64 {
+    increment(pointer)
+}
+
+extern "C" fn outer(pointer: u64) -> u64 {
+    apply(inner, pointer)
+}
+
+fn main() -> u8 {
+    let mut value = 41u64;
+    let reply = apply(outer, &mut value as *mut u64 as usize as u64);
+    if value == reply { value as u8 } else { 1 }
+}

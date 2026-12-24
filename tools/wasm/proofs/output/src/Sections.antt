@@ -413,7 +413,7 @@ echo-exports = [
     ([ 114, 97, 116, 116, 108, 101, 95, 109, 97, 112 ], (0, 4))
 ]
 
-abbrev same-exports : List Export → List Export → Bool
+abbrev pub same-exports : List Export → List Export → Bool
 same-exports [] [] = true
 same-exports ((a, (k, i)) ∷ more) ((b, (l, j)) ∷ bs) =
     equal a b && eqb k l && eqb i j && same-exports more bs
@@ -457,3 +457,75 @@ counter-segments file = end (section 11 (vector active-segment) file)
 
 abbrev pub counter-template : Bytes → Option Bytes
 counter-template file = counter-segments file >>= template
+
+-- Read through the count of physical function bodies. WASI adaptation
+-- renumbers the functions, removes the callback export and drops names.
+-- Only this module's own type, import and export sections determine slots.
+pub record HostHeader : Type 0 where
+    pub types : List Sig
+    pub imports : List HostImport
+    pub functions : Bytes
+    pub callbacks : Bytes
+    pub exports : List Export
+    pub pages : ℕ
+    pub stack : ℕ
+    pub heap : ℕ
+    pub entry : ℕ
+    pub code-bytes : ℕ
+
+abbrev optional-section : {A : Type 0} → ℕ → Reader A → A → Reader A
+optional-section tag reader missing [] = some (missing, [])
+optional-section tag reader missing (b ∷ bs) =
+    cond (eqb b tag) (section tag reader (b ∷ bs)) (some (missing, b ∷ bs))
+
+abbrev elements : Reader Bytes
+elements = tagged 1 (tagged 0 (tagged 65 (tagged 1 (tagged 11 (vector u32)))))
+
+abbrev table-fits : Bytes → Bytes → Bool
+table-fits [] [] = true
+table-fits [ count ] slots = eqb count (suc (length slots))
+table-fits _ _ = false
+
+abbrev locals-only : ℕ → ℕ → Bytes → Bool
+locals-only base count [] = true
+locals-only base count (i ∷ rest) =
+    ltb i (base + count) && ltb base (suc i) && locals-only base count rest
+
+abbrev globals-at : ℕ → Bytes → Option (ℕ × ℕ)
+globals-at pages [] = some (0, 0)
+globals-at pages [ stack, heap ] =
+    cond (eqb stack 8454144 && eqb heap (pages * 65536)) (some (stack, heap)) none
+globals-at _ _ = none
+
+abbrev pages-of : List (ℕ × ℕ) → Option ℕ
+pages-of [ (lo, hi) ] = cond (eqb hi 4096 && ltb 0 lo && ltb lo 4097) (some lo) none
+pages-of _ = none
+
+abbrev pub host-header : Bytes → Option HostHeader
+host-header file =
+    section 1 (vector (tagged 96 (pair bytes bytes))) (drop 8 file) >>= λ ts.
+    section 2 (vector (pair bytes (pair bytes (tagged 0 u32)))) ts.1 >>= λ imports.
+    import-table ts.0 imports.0 >>= λ decoded.
+    section 3 (vector u32) imports.1 >>= λ funcs.
+    optional-section 4 (vector (tagged 112 (tagged 0 u32))) [] funcs.1 >>= λ tables.
+    section 5 (vector (tagged 1 (pair u32 u32))) tables.1 >>= λ mem.
+    pages-of mem.0 >>= λ pages.
+    optional-section 6 (vector cursor) [] mem.1 >>= λ globals.
+    globals-at pages globals.0 >>= λ initial.
+    section 7 (vector (pair bytes (pair byte u32))) globals.1 >>= λ exports.
+    exported-index name exports.0 >>= λ entry.
+    optional-section 9 elements [] exports.1 >>= λ callbacks.
+    tagged 10 u32 callbacks.1 >>= λ size.
+    end (u32 size.1) >>= λ count.
+    cond (equal (take 8 file) [ 0, 97, 115, 109, 1, 0, 0, 0 ]
+        && eqb count (length funcs.0) && ltb (length size.1) size.0
+        && table-fits tables.0 callbacks.0
+        && locals-only (length decoded) count (entry ∷ callbacks.0))
+      (some (record {
+        types = ts.0; imports = decoded; functions = funcs.0; callbacks = callbacks.0;
+        exports = exports.0; pages = pages; stack = initial.0; heap = initial.1; entry = entry;
+        code-bytes = size.0 - length size.1;
+      })) none
+
+abbrev pub host-signature : HostHeader → ℕ → Option Sig
+host-signature h i = get_elem? h.functions i >>= get_elem? h.types

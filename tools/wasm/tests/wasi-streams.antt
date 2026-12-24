@@ -1,0 +1,52 @@
+-- The installed adapter supplies the final module. Each choice below
+-- replays it from _start, including the error branch at either call.
+pub mod Proof
+from Application.Proof use file
+from RattleWasmOutput.HostImage use Guest, decode, start
+from std.List use [], ◌∷◌
+from std.Option use some
+from std.Path use refl, ◌≡◌
+from Prim.Native.Nat use zero, suc
+from RattleWasmOutput.CounterMachine use State
+from RattleWasmOutput.HostRun use Request
+from RattleWasmOutput.WasiImage use streams
+from RattleWasmOutput.Preview use model, initial, denied, Write, wrote
+from RattleWasmOutput.HostDialogue use observe, prepend
+from RattleWasmOutput.WasiStreams use get, at-write, accepted, err, out, first, error-stops,
+    Covered, cover, Legal, count, refused, plan, expected
+from std.Path use ap
+
+abbrev guest : Guest
+guest = get (decode file) tt
+
+abbrev begin : State
+begin = get (start guest) tt
+
+abbrev stderr : Request
+stderr = get (at-write guest begin) tt
+
+abbrev stdout : Request
+stdout = get (at-write guest (get (accepted guest stderr) tt)) tt
+
+second : {b : Write} → Legal b →
+    observe (model streams) (plan (wrote 2) b) file ≡ some (expected (wrote 2) b)
+second (count zero _) = refl
+second (count (suc zero) _) = refl
+second (count (suc (suc zero)) _) = refl
+second (count (suc (suc (suc zero))) _) = refl
+second (count (suc (suc (suc (suc n)))) bound) = absurd omega
+second (refused e pos small) =
+    ap (prepend first) (error-stops guest stdout 0 (initial denied []) out e pos small refl)
+
+cases : {a b : Write} → Legal a → Legal b →
+    observe (model streams) (plan a b) file ≡ some (expected a b)
+cases (count zero _) _ = refl
+cases (count (suc zero) _) _ = refl
+cases (count (suc (suc zero)) _) next = second next
+cases (count (suc (suc (suc zero))) _) _ = refl
+cases (count (suc (suc (suc (suc n)))) bound) _ = absurd omega
+cases {b = b} (refused e pos small) _ =
+    error-stops guest stderr 1 (initial denied [ b ]) err e pos small refl
+
+pub checked : Covered file
+checked = cover file (refl, refl) λ a b. cases {a = a} {b = b}

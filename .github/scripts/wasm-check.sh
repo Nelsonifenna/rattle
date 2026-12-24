@@ -57,6 +57,18 @@ reject_translation() {
     "$work/prefix/wasm/bin/rattle-wasm" run --ffi > actual
     printf '42 7\n' | cmp - actual
     (
+        mkdir nested
+        cd nested
+        cp "$root"/tools/wasm/tests/ffi-nested/{main.rt,ffi.json,ffi.mjs} .
+        "$cli" build --ffi
+        reject_translation
+        code=0
+        "$cli" run --ffi > actual || code=$?
+        test "$code" -eq 42
+        test ! -s actual
+        jq -e '.code == 42 and .reason == "return" and .proof == "unchecked"' .rattle-wasm/run.json
+    )
+    (
         mkdir "$work/external project/echo"
         cd "$work/external project/echo"
         cp "$root"/tools/wasm/tests/echo/{main.rt,ffi.json,ffi.mjs} .
@@ -100,6 +112,7 @@ reject_translation() {
 )
 bash tools/wasm/tests/hosts.sh "$work/prefix/wasm/bin/rattle-wasm"
 export RATTLE_WASM_STAGE="$work/prefix/wasm/stage"
+RATTLE_HOST_HOME="$work/prefix/wasm" node --test tools/wasm/tests/{foreign,preview}.test.mjs
 mkdir -p "$work/vector-access"
 bash tools/wasm/tests/vector-access.sh "$work/stage" "$work/vector-access"
 node --test tools/wasm/tests/{counter/test,profile.test,threads.test,ffi.test,wasi.test,fma.test,library.test}.mjs
