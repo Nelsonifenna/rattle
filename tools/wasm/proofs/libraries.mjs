@@ -81,16 +81,26 @@ export function libraries(files = mirFiles()) {
     return `[ ${rows.join(',\n    ')} ]`
 }
 
-// Read the physical files again. The only variable text in the obligation
-// comes from the bytes and the choice of the credit host contract.
-export function libraryCheck(app, inputs, credit, definitions = '') {
-    const query = credit ? '(some foreign-id)' : 'none'
-    return `from RattleWasmOutput.Deposit use foreign-id
+// Use the same host ID in the library scan and in the call proof.
+function hostQuery(scope) {
+    if (scope === 'u8-entry' || scope === 'pure-u32')
+        return { imports: 'from std.Option use none', query: 'none', free: 'tt' }
+    assert.ok(scope === 'credit' || scope === 'echo', 'Unknown host contract')
+    const module = scope === 'echo' ? 'EchoSource' : 'Deposit'
+    return {
+        imports: `from std.Option use some\nfrom RattleWasmOutput.${module} use foreign-id`,
+        query: '(some foreign-id)',
+        free: 'refl'
+    }
+}
+
+export function libraryCheck(app, inputs, scope, definitions = '') {
+    const { imports, query, free } = hostQuery(scope)
+    return `${imports}
 from RattleWasmOutput.MirDecoder use Bytes
 from RattleWasmOutput.CounterLinks use Library
 from RattleWasmOutput.MirInstalled use Certified, certify
 from std.List use List, [], ◌∷◌, ◌++◌
-from std.Option use some, none
 from std.Path use refl
 
 abbrev application : Bytes
@@ -100,21 +110,20 @@ ${definitions}abbrev inputs : List Library
 inputs = ${inputs}
 
 pub installed : Certified application inputs ${query}
-installed = certify application inputs ${query} ((refl, refl), (refl, refl), ${credit ? 'refl' : 'tt'})
+installed = certify application inputs ${query} ((refl, refl), (refl, refl), ${free})
 `
 }
 
 // Require the public result at the verifier's own bytes. Neither a
 // successful scan nor a certificate for a different file will suffice.
-export function libraryClaim(app, inputs, credit) {
-    const query = credit ? '(some foreign-id)' : 'none'
+export function libraryClaim(app, inputs, scope) {
+    const { imports, query } = hostQuery(scope)
     return `pub mod Kit
 from Application.Kit use installed
 from RattleWasmOutput.CounterLinks use Library as Input
-from RattleWasmOutput.Deposit use foreign-id
+${imports}
 from RattleWasmOutput.MirInstalled use Certified
 from std.List use List, [], ◌∷◌, ◌++◌
-from std.Option use some, none
 
 abbrev files : List Input
 files = ${inputs}
@@ -152,13 +161,13 @@ member${i} = record { format = format${i}; checksum = checksum${i}; typed = type
 `
 }
 
-export function linkProof(app, files, credit) {
+export function linkProof(app, files, scope) {
     const names = files.map((_, i) => 'lib' + i)
     const inputs = '[ ' + names.join(', ') + ' ]'
     const checked = files.reduceRight((rest, _, i) => `(member${i}, ${rest})`, 'tt')
     return `from RattleWasmOutput.MirArchive use Format, Checked
 from RattleWasmOutput.MirPackage use header, unpack, Typed, Member, CheckedFiles, Link, check
-${libraryCheck(app, inputs, credit, files.map(member).join(''))}
+${libraryCheck(app, inputs, scope, files.map(member).join(''))}
 pub validated : CheckedFiles inputs
 validated = ${checked}
 
@@ -168,13 +177,13 @@ joined = check application inputs installed.bytes validated
 `
 }
 
-export function installedLibraries(app, credit) {
+export function installedLibraries(app, scope) {
     const files = mirFiles().map((file) => read(file))
     const proof = `from RattleWasmOutput.MirBoot use Ready
-${linkProof(app, files, credit)}
+${linkProof(app, files, scope)}
 pub booted : Ready application inputs
 booted = λ _. (refl, refl)
 `
-    const claim = libraryClaim(app, libraries(), credit)
+    const claim = libraryClaim(app, libraries(), scope)
     return { proof, claim, digest: sha(JSON.stringify([proof, claim])) }
 }

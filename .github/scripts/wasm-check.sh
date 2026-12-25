@@ -90,11 +90,11 @@ reject_translation() {
     (
         mkdir "$work/external project/echo"
         cd "$work/external project/echo"
-        cp "$root"/tools/wasm/tests/echo/{main.rt,ffi.json,ffi.mjs} .
+        cp "$work"/prefix/wasm/examples/echo/{main.rt,ffi.json,ffi.mjs} .
         "$cli" build --ffi
         "$cli" run --ffi
-        reject_translation
         RATTLE_ECHO_PROJECT="$PWD" node --test "$root/tools/wasm/tests/echo.test.mjs"
+        RATTLE_HOST_HOME="$work/prefix/wasm" node --test "$root/tools/wasm/tests/echo-proof.test.mjs"
     )
     (
         mkdir threads
@@ -111,7 +111,7 @@ reject_translation() {
     RATTLE_HOST_HOME="$work/prefix/wasm" node --test "$root/tools/wasm/tests/pure.test.mjs"
     mkdir credit
     cd credit
-    cp "$root"/tools/wasm/examples/credit/{main.rt,ffi.json} .
+    cp "$work"/prefix/wasm/examples/credit/{main.rt,ffi.json} .
     "$cli" build --library
     "$cli" prove
     "$cli" verify

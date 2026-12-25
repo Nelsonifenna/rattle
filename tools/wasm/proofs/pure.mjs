@@ -9,7 +9,7 @@ import { applicationClaim, strings, verifyTerm } from './entry.mjs'
 // AnTT reads the source and ABI, resolves each MIR symbol and decodes each export.
 function inputs({ source, abi, mir, wasm, terms }) {
     const { imports, exports } = JSON.parse(abi)
-    assert.deepEqual(imports, [], 'Only credit has a translation proof with host imports')
+    assert.deepEqual(imports, [], 'A pure-u32 library cannot import host functions')
     assert.ok(Array.isArray(exports) && exports.length, 'Expected a nonempty library')
     const data = [source, abi, mir, wasm].map((buffer) => {
         assert.ok(Buffer.isBuffer(buffer) && buffer.length, 'Missing library input')

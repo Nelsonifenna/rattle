@@ -225,11 +225,14 @@ function entryTerms() {
 // Ask one consumer to check the call and the installed libraries at the
 // verifier's own bytes. Unit tests can also check an isolated call.
 export function applicationClaim(type, args, kit) {
-    const module = type === 'Library' ? 'PureLink' : 'Source'
-    const result = { Library: 'Pure', CreditEvidence: 'Credit', EntryEvidence: 'Entry' }[type]
-    const apply = result.toLowerCase()
+    const [module, consumer, result, apply] = {
+        Library: ['PureLink', 'InstalledCalls', 'Pure', 'pure'],
+        CreditEvidence: ['Source', 'InstalledCalls', 'Credit', 'credit'],
+        EntryEvidence: ['Source', 'InstalledCalls', 'Entry', 'entry'],
+        EchoEvidence: ['EchoProof', 'EchoProof', 'Certificate', 'certify']
+    }[type]
     const imports = kit
-        ? `from RattleWasmOutput.InstalledCalls use ${result}, ${apply}\nfrom Application.Kit use joined, booted\n${kit.claim}`
+        ? `from RattleWasmOutput.${consumer} use ${result}, ${apply}\nfrom Application.Kit use joined, booted\n${kit.claim}`
         : 'from std.List use [], ◌∷◌, ◌++◌\n'
     const checked = `pub mod Proof
 from Application.Proof use certificate

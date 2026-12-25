@@ -9,6 +9,17 @@
             "The host commits the returned balance exactly once."
         ]
     },
+    "echo": {
+        "source": "9d31c176b17003082cd7438269d8aa61086cb7321767267fee14668608c5b154",
+        "declarations": "e91a308fae5cd9bc932dc5d894e2ed402bf9c92e0969d2263805c56a99108543",
+        "binding": "a4442a37ac408b3e56296015d016b4e86e7942b8f98ab55530450b26f34d2d6a",
+        "assumptions": [
+            "The compiler assigns the expected symbol IDs.",
+            "The engine validates the module and implements the Core instructions.",
+            "app::echo returns the same f64 bits synchronously and leaves the store unchanged.",
+            "The host supplies enough time and stack for the call."
+        ]
+    },
     "pure-u32": {
         "assumptions": [
             "The engine validates the module and implements the integer Core instructions.",

@@ -186,17 +186,17 @@ test('Read the allocator and the host ID from the same seven MIR files as the ge
         if (claim) verifyTerm(claim, undefined, { kit: term })
         else verifyTerm(term, undefined, { stepLimit: 500_000_000 })
     }
-    const original = libraryCheck(app, inputs, true)
-    const expected = libraryClaim(app, inputs, true)
+    const original = libraryCheck(app, inputs, 'credit')
+    const expected = libraryClaim(app, inputs, 'credit')
     check(original, expected)
 
     // Both orders build a registry. Only one matches what the caller supplied.
     const reversed = libraries(files.toReversed())
     assert.notEqual(inputs, reversed)
-    const reordered = libraryCheck(app, reversed, true)
+    const reordered = libraryCheck(app, reversed, 'credit')
     check(reordered)
     assert.throws(() => check(reordered, expected), /TypeMismatch.*verified/)
-    assert.throws(() => check(libraryCheck(app, inputs, false), expected), /TypeMismatch.*verified/)
+    assert.throws(() => check(libraryCheck(app, inputs, 'u8-entry'), expected), /TypeMismatch.*verified/)
 
     // Ask for a real function in os.rtm as the host ID. A lookup confined
     // to the application would incorrectly leave this ID available.
@@ -225,7 +225,7 @@ test('Read the allocator and the host ID from the same seven MIR files as the ge
         const changed = inputs.replace(row, unit(other))
         assert.notEqual(changed, inputs)
         const issue = byte === 7 ? /ExpectedRecord.*installed.*Ready/ : /TypeMismatch.*installed/
-        assert.throws(() => check(libraryCheck(app, changed, true)), issue)
+        assert.throws(() => check(libraryCheck(app, changed, 'credit')), issue)
     }
 })
 
@@ -248,7 +248,7 @@ test('Reject an overlap between unused library statics after a successful link',
     const single = (row) => Buffer.concat([empty.subarray(0, 58), Buffer.of(0, 1), row, Buffer.alloc(9)])
     const packageFor = (other) => {
         const files = [single(a), empty, empty, empty, empty, single(allocator), single(other)]
-        let proof = linkProof(app, files, false)
+        let proof = linkProof(app, files, 'u8-entry')
         for (const i of [0, 5, 6]) {
             const file = files[i]
             const raw = unit(file)
@@ -385,11 +385,11 @@ test('Reject a broken file or an empty body in a library the entry never calls',
     const empty = read(join(stage, 'access.rtm'))
     const files = mirFiles().map((file) => (/^(core|std)\.rtm$/.test(basename(file)) ? empty : read(file)))
     const check = (term) => verifyTerm(term, undefined, { stepLimit: 500_000_000 })
-    check(linkProof(app, files, false))
+    check(linkProof(app, files, 'u8-entry'))
 
     const os = Buffer.from(files[1])
     os[os.length - 1] ^= 1
-    assert.throws(() => check(linkProof(app, files.with(1, os), false)), /TypeMismatch.*checksum1/)
+    assert.throws(() => check(linkProof(app, files.with(1, os), 'u8-entry')), /TypeMismatch.*checksum1/)
 
     for (const [i, table] of [
         [1, 'functions'],
@@ -415,7 +415,7 @@ test('Reject a broken file or an empty body in a library the entry never calls',
             'trailer = 0 ∷ checksum ' + list(bad.subarray(58, -8))
         )
         assert.notEqual(fresh, physical)
-        const proof = linkProof(app, files.with(i, bad), false)
+        const proof = linkProof(app, files.with(i, bad), 'u8-entry')
         const updated = proof.replace(physical, fresh)
         assert.notEqual(updated, proof)
         assert.throws(

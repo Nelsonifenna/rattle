@@ -10,9 +10,18 @@ trap 'rm -rf -- "$work"' EXIT
 mkdir -p "$work/stage" "$work/notices"
 cp "$here"/{cli,driver,inspect,host,wasi}.mjs "$here/index.html" "$work/"
 cp -R "$here/bin" "$work/"
+# Include only the source and manifests needed to run each example.
+mkdir -p "$work/examples/echo"
+cp "$here"/tests/echo/{main.rt,ffi.json,ffi.mjs} "$work/examples/echo/"
+(
+    cd "$here/examples"
+    cp --parents {seconds,credit}/{main.rt,ffi.json,main.mjs} credit/{main.cpp,main.swift} \
+        credit/go/{go.mod,go.sum,main.go} credit/rust/{Cargo.toml,Cargo.lock,credit.h,src/lib.rs,src/main.rs} \
+        "$work/examples/"
+)
 repo=$(realpath "$here/../..")
 mkdir -p "$work/proofs" "$work/support/antt/target/debug"
-cp "$here"/proofs/{certificate,entry,deposit,address,pure,libraries}.mjs "$work/proofs/"
+cp "$here"/proofs/{certificate,entry,deposit,address,pure,libraries,echo}.mjs "$work/proofs/"
 cp "$repo/antt/target/debug/antt" "$work/support/antt/target/debug/"
 cp "$repo/antt/LICENSE" "$work/notices/AnTT"
 (
@@ -40,5 +49,5 @@ cp "$stage"/{compiler,generator,REVISION,SHA256SUMS,host.mjs} "$stage"/{core,os,
 cmp "$work/host.mjs" "$work/stage/host.mjs"
 cd "$out"
 asset=rattle-wasm-linux-x86_64.tar.gz
-tar --sort=name --mtime=@0 --owner=0 --group=0 -czf "$asset" -C "$work" REVISION NODE_VERSION bin stage notices proofs support cli.mjs driver.mjs inspect.mjs host.mjs wasi.mjs index.html
+tar --sort=name --mtime=@0 --owner=0 --group=0 -czf "$asset" -C "$work" REVISION NODE_VERSION bin examples stage notices proofs support cli.mjs driver.mjs inspect.mjs host.mjs wasi.mjs index.html
 sha256sum "$asset" > SHA256SUMS.wasm

@@ -3,7 +3,7 @@
 set -euo pipefail
 unset RATTLE_WASM_STAGE
 driver=$(realpath "${1:?Pass the path to rattle-wasm}")
-example=$(cd "$(dirname "$0")/../examples/credit" && pwd)
+example=$(realpath -e "$(dirname "$driver")/../examples/credit")
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$work/target}"

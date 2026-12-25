@@ -20,7 +20,7 @@ const { build, sha } = await load('driver.mjs')
 const { root, verifyTerm } = await load('proofs/entry.mjs')
 const { libraryTerm, libraryClaim } = await load('proofs/pure.mjs')
 const terms = JSON.parse(read(join(root, 'contracts.json')))['pure-u32'].assumptions
-const example = new URL('../examples/seconds/', import.meta.url)
+const example = join(home, 'examples/seconds')
 
 function project(t) {
     const dir = mkdtempSync(join(tmpdir(), 'rattle seconds '))

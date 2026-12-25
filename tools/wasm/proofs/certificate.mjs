@@ -7,6 +7,7 @@ import { checkMemory } from './address.mjs'
 import { checkEntry, checker, entryOperands, root, verifyApplication } from './entry.mjs'
 import { depositTerm, checkCalls } from './deposit.mjs'
 import { checkLibrary } from './pure.mjs'
+import { checkEcho } from './echo.mjs'
 import { installedLibraries } from './libraries.mjs'
 
 function inputs() {
@@ -23,6 +24,7 @@ function inputs() {
         'certificate.mjs',
         'address.mjs',
         'pure.mjs',
+        'echo.mjs',
         'libraries.mjs'
     ])
         files[file] = sha(read(join(import.meta.dirname, file)))
@@ -67,6 +69,13 @@ export function inspectMemory(project) {
         rmSync(scratch, { recursive: true, force: true })
     }
 }
+function select(profile, source, contracts) {
+    if (profile === 'node') return 'u8-entry'
+    if (profile === 'library') return sha(source) === contracts.credit.source ? 'credit' : 'pure-u32'
+    if (profile === 'ffi' && sha(source) === contracts.echo.source) return 'echo'
+    throw Error('No translation theorem for this profile')
+}
+
 export async function certify(project, verify) {
     const bundle = join(project, '.rattle-wasm')
     const file = join(bundle, 'certificate.json')
@@ -75,21 +84,23 @@ export async function certify(project, verify) {
     const source = read(join(project, 'main.rt'))
     const report = read(join(bundle, 'build.json'))
     const { profile } = JSON.parse(report)
-    assert.ok(['node', 'library'].includes(profile), 'No translation theorem for this profile')
     const contracts = JSON.parse(read(join(root, 'contracts.json')))
-    const scope =
-        profile === 'node' ? 'u8-entry' : sha(source) === contracts.credit.source ? 'credit' : 'pure-u32'
+    const scope = select(profile, source, contracts)
     // A stale certificate cannot make an unsupported program eligible.
     if (scope === 'u8-entry') entryOperands(source)
     const contract = contracts[scope]
     const scratch = mkdtempSync(join(tmpdir(), 'rattle-proof-'))
     try {
+        if (scope === 'echo') {
+            assert.equal(sha(read(join(project, 'ffi.json'))), contract.declarations, 'Changed echo ABI')
+            assert.equal(sha(read(join(project, 'ffi.mjs'))), contract.binding, 'Changed echo binding')
+        }
         if (scope === 'credit') {
             const abi = read(join(project, 'ffi.json'))
             assert.equal(sha(abi), contract.declarations, 'Changed credit ABI')
         }
         const { report: rebuilt } = rebuild(project, scratch, profile, source)
-        const kit = installedLibraries(read(join(bundle, 'program.rtm')), scope === 'credit')
+        const kit = installedLibraries(read(join(bundle, 'program.rtm')), scope)
         if (verify) {
             // Reject stale inputs early. A match still has to pass AnTT and
             // the byte comparison against the newly issued certificate.
@@ -102,7 +113,10 @@ export async function certify(project, verify) {
             )
         }
         let evidence
-        if (scope === 'credit') {
+        if (scope === 'echo') {
+            writeFileSync(join(scratch, 'main.rt'), source)
+            evidence = checkEcho(project, scratch, contract.assumptions, kit)
+        } else if (scope === 'credit') {
             assert.equal(rebuilt.declarations, contract.declarations, 'Changed credit ABI')
             const replay = compile(source, 'app', scratch, 'main.rt', 'credit', rebuilt.exports)
             const listing = read(join(root, 'credit.mir.txt'), 'utf8').trimEnd()

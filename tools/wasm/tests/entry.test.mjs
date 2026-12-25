@@ -251,7 +251,7 @@ test('Reject a library proof for another application with the same result', (t) 
     const wasm = readFileSync(join(bundle, 'program.wasm'))
     const other = readFileSync(join(project(t, '42').bundle, 'program.rtm'))
     assert.notDeepEqual(mir, other)
-    const kit = installedLibraries(other, false)
+    const kit = installedLibraries(other, 'u8-entry')
     const term = obligation([20, 22], wasm, mir, source)
     assert.throws(
         () => verifyApplication(term, source, mir, wasm, 42, undefined, undefined, kit),
