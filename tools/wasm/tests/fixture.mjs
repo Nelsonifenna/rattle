@@ -1,7 +1,7 @@
 import { readFileSync as read } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { archiveIdentity } from './archive.mjs'
-import { expectedCases, caseSource } from './results.mjs'
+import { expectedCases, caseSource, expectedExit } from './results.mjs'
 
 // A miniature archive stands in for the toolchain. Use the actual reference outputs.
 const digest = (value) => createHash('sha256').update(value).digest('hex')
@@ -14,11 +14,6 @@ const cases = expectedCases().map(([suite, name, outcome, expected]) => {
               : digest(
                     'request=1 accepted=true last=2 count=7\nrequest=1 accepted=false last=2 count=7\nrequest=2 accepted=false last=2 count=7\n'
                 )
-    const reason = outcome.startsWith('returned')
-        ? 'return'
-        : outcome.endsWith('UserAbort')
-          ? 'user-abort'
-          : 'overflow'
     const row = {
         suite,
         name,
@@ -28,10 +23,7 @@ const cases = expectedCases().map(([suite, name, outcome, expected]) => {
         module: digest(name + '.wasm'),
         traps: 0,
         interpreter: { outcome, stdout },
-        node:
-            name === 'threads'
-                ? { reason: 'unsupported-import' }
-                : { reason, code: reason === 'return' ? Number(outcome.split(' ')[1]) : 1, stdout }
+        node: name === 'threads' ? { reason: 'unsupported-import' } : { ...expectedExit(outcome), stdout }
     }
     if (suite === 'counter') {
         row.native = { code: 0, stdout }

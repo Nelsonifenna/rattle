@@ -4,7 +4,8 @@ from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌
 from RattleWasmOutput.CounterMemory use Bytes
 from RattleWasmOutput.ExactCast use Goal, byte, signed
 from RattleWasmOutput.MirDecoder use bytes-eq
-from RattleWasmOutput.PureCall use Expr, calculate, convert
+from RattleWasmOutput.PureCall use Expr, adjust, calculate, convert
+from RattleWasmOutput.StrictWord use increase, decrease
 from RattleWasmOutput.PureWord use Op, fixed, input, mask, quotient, remainder, toggle, union, using
 from RattleWasmOutput.Source use digit, finish, letter, token, trim, word, ◌>>=◌
 from native.Bool use eqb, ltb
@@ -54,8 +55,10 @@ operation x = cond (eqb x 38) (some mask) (
 abbrev expression : Reader Expr
 expression [] = none
 expression (b ∷ rest) = cond (eqb b 125) (some (calculate input, trim rest)) (
-    operation b >>= λ op.
-    number (trim rest) >>= λ k. token "}" k.1 >>= λ after. some (calculate (using op k.0), after))
+    number (trim rest) >>= λ k. token "}" k.1 >>= λ after.
+    cond (eqb b 43) (some (adjust increase k.0, after)) (
+      cond (eqb b 45) (some (adjust decrease k.0, after))
+        (operation b >>= λ op. some (calculate (using op k.0), after))))
 
 abbrev regular : Bytes → Reader Expr
 regular arg bs = word "u32" bs >>= token "{" >>= λ start.

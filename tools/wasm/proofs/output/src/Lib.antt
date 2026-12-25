@@ -50,6 +50,8 @@ pub mod ExactCast
 pub mod PureSimulation
 pub mod PureWord
 pub mod PureGuest
+pub mod StrictWord
+pub mod StrictGuest
 pub mod PureCall
 pub mod PureSource
 pub mod PureLink

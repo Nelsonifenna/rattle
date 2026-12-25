@@ -210,7 +210,7 @@ Assume a conforming engine, successful instantiation and enough resources for ea
 | Workers | All workers see one shared memory and follow WASM atomic ordering. Browser workers require cross-origin isolation | One depth-600 module in Node.js and both browsers, nested joins, child abort and the worker limit. Keep depth 6,000 in Node.js |
 | Preview 1 | Each runtime grants the declared descriptors, preopens, arguments and environment. Model short writes and errors as host responses | Node WASI and wazero read the same modules with and without a preopen. Both write two of three bytes to each stream and exit 23 |
 | JS FFI | The trusted adapter implements exactly the declared functions. Describe its allowed effects on guest memory, callbacks and host state for each program | [Scalar and aggregate calls](../tools/wasm/tests/ffi/), checked data pointers and indirect calls. No general native ABI or proof of arbitrary adapters |
-| Pure library | Start each call in a fresh frame and stop on a lossy cast | AnTT checks each [export](#pure-u32-exports). The host supplies the input bits and interprets the returned word |
+| Pure library | Start each call in a fresh frame and stop on a lossy cast or overflow | AnTT checks each [export](#pure-u32-exports). The host supplies the input bits and interprets the returned word |
 | Credit library | The host owns the balance and commits the return value once. The limit query terminates without re-entry or memory effects | The same credit module runs in five hosts. The theorem covers the guest under the [credit contract](../tools/wasm/proofs/contracts.json) |
 
 Before reserving a worker stack, check the full 64-bit entry index. Forward the checked i32 value and the original argument to the host. In the [MIR regression](../tools/wasm/tests/vector-access.mjs), forward index 7 once and trap on 4294967303 without a host call or a change to linear memory. The indirect call still checks the table slot and function type
@@ -271,13 +271,39 @@ Read all of [the source and ABI](../tools/wasm/proofs/output/src/PureSource.antt
 
 [Resolve](../tools/wasm/proofs/output/src/PureLink.antt) each qualified name once in the application MIR. Require unique IDs, resolve every invocation in the same MIR program and compare the lowered tree with the complete encoded function. Check all three runtime imports and the whole export table. Follow each function index through the type and code sections and require the decoded locals and instructions
 
-For all inputs, [enter the MIR function](../tools/wasm/proofs/output/src/PureCall.antt) and [follow the guest](../tools/wasm/proofs/output/src/PureGuest.antt) from a fresh call frame. Match every prefix, preserve the store and prove progress to the same return or cast failure. Exclude an infinite target execution. For a lossy cast, require the [host](../tools/wasm/proofs/contracts.json) to stop on `rattle.abort(5)` with no further effect
+For all inputs, [enter the MIR function](../tools/wasm/proofs/output/src/PureCall.antt) and [follow the guest](../tools/wasm/proofs/output/src/PureGuest.antt) from a fresh call frame. Match every prefix, preserve the store and prove progress to the same return or fault. Exclude an infinite target execution. Require the [host](../tools/wasm/proofs/contracts.json) to stop on `rattle.abort(5)` for a lossy cast or `rattle.abort(6)` for overflow with no further effect
 
 The [consumer](../tools/wasm/proofs/pure.mjs) indexes the theorem by the original source, raw manifest, MIR, WASM, ordered assumptions and export count. The producer uses the separate rebuild. [Reject](../tools/wasm/tests/pure.test.mjs) an unsupported function, a duplicate JSON key, a changed operand, a second name for the wrong slot, a different MIR record, a changed instruction or a weaker contract. Preserve `proof: unchecked` on the build
 
 This proof assumes engine validation and enough stack and time to finish. It covers the exported calls under the stated contract. Runtime helpers outside those calls, the host implementation and the compiler binaries remain outside the theorem
 
 The [installed check](https://github.com/ever-guild/rattle/commit/5feaf59bafee8b964b2715b93688210bdd108454) used the signed alpha.2 compiler, the [exact cast generator](https://github.com/ever-guild/rattle/commit/f30a592eb13a91376a382badc7a399c9788ed728) and Node.js 24.21.0. AnTT checked 1,649 declarations in 55 output modules without a cache. All four library tests and 41 application comparisons passed without skips. The separate `u8-entry` and `credit` certificates still replayed
+
+## Strict integer arithmetic
+
+[Core WASM](https://webassembly.github.io/spec/core/exec/numerics.html) wraps integer sums, differences and products. Shifts use the count modulo the word width. [Rattle](../rattle/docs/GUIDE.md#operators-need-proofs) requires a proof that a strict operation is defined. The standalone driver can build a program without that proof. Preserve the [MIR interpreter](../rattle/compiler/interpreter/src/language/operators.rt) result even on those inputs
+
+| Condition | MIR fault | Library call | Node.js and browser reason |
+|---|---|---|---|
+| A strict sum, difference, product, negation or quotient does not fit | `Overflow` | `rattle.abort(6)` | `overflow` |
+| The divisor of `/` or `%` is zero | `DivisionByZero` | `rattle.abort(7)` | `division-by-zero` |
+| The strict shift count is negative or at least the width of the left operand | `ShiftOutOfRange` | `rattle.abort(8)` | `shift-out-of-range` |
+
+Keep earlier output and stop before the next write. Node.js, both browsers and Preview 1 exit with code 1. A library host must stop the call. Check the quotient for a signed remainder too. Both `MIN / -1` and `MIN % -1` overflow. Check the full shift count before narrowing it. A legal left shift can still discard high bits
+
+Use the [word](../tools/wasm/vendor/src/numbers.rs) and [128-bit](../tools/wasm/vendor/src/wide.rs) checks only where the MIR calls for them. Preserve explicit wrapping, saturation, overflow flags and the Rust dialect's own aborts
+
+For `x + k` and `x - k` in a [pure export](#pure-u32-exports), prove the [MIR result](../tools/wasm/proofs/output/src/StrictWord.antt) and the [decoded steps](../tools/wasm/proofs/output/src/StrictGuest.antt) for all `u32` inputs and constants. Addition succeeds through `4294967295 - k`. Subtraction succeeds from `k` onward. Reject a changed comparison, bound, operation or abort code even when the edited module validates
+
+The [tests](../tools/wasm/tests/arithmetic.test.mjs) compare all 917,504 signed and unsigned 8-bit cases for `+`, `-`, `*`, `/`, `%`, `<<` and `>>` with exact arithmetic. Separate cases cover the ten signed and unsigned types through 128 bits. The all-input theorem covers the two adjustments above. Keep the general verdict `proof: unchecked`
+
+With the signed alpha.2 compiler and Node.js 24.21.0, the installed CLI kept the first line for all three faults. Chromium and Firefox did the same. The [credit](../tools/wasm/tests/proof.test.mjs) and [Counter](../tools/wasm/tests/address.test.mjs) checks now read the added guards. These digests refer to `rattle-wasm build` with the module name `app`
+
+| Artifact with strict checks | SHA-256 |
+|---|---|
+| Generator | `f0755273cf9e9aa344f3f8c7bfe111ddc00f885e7b0de753b4441b04a8399a7b` |
+| Counter WASM | `c7c6549d4ce765aebe7270a6b4991ebe2c64202fa2d5fdb787609bcd1c777fd5` |
+| Credit WASM | `bf06c8bff8f3500ddf10d5802c70ea678a1efa8bbc0c6919f858d140ea220ee0` |
 
 ## Exact numeric casts
 
@@ -289,7 +315,7 @@ The [proof](https://github.com/ever-guild/rattle/commit/9f0afa5c08dc86689cbdb816
 
 The [simulation](../tools/wasm/proofs/output/src/PureSimulation.antt) follows every prefix of a deterministic call without visible effects. It preserves any observation of the initial store, establishes the same outcome on the MIR machine and excludes infinite guest paths. The two exports need engine validation, a fresh frame and the [abort contract](../tools/wasm/proofs/output/src/MemorySimulation.antt). Separate tests check integer bounds and selected float conversions. Keep `proof: unchecked` on application reports
 
-On the signed alpha.2 compiler, Node.js 24.21.0 and the unpacked Linux archive, 428 boundary cases covered all 100 integer pairs. Chromium and Firefox kept the first line. Node.js and wazero did the same under Preview 1. The 41 application comparisons passed without skips or fallback traps
+Before the strict arithmetic changes, the signed alpha.2 compiler, Node.js 24.21.0 and the unpacked Linux archive passed 428 boundary cases across all 100 integer pairs. Chromium and Firefox kept the first line. Node.js and wazero did the same under Preview 1. The 41 application comparisons passed without skips or fallback traps
 
 | Input | SHA-256 |
 |---|---|

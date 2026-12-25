@@ -1,0 +1,5 @@
+fn main() {
+    let x = 4294967295u32;
+    println!("before");
+    println!("{}", x / 0);
+}
