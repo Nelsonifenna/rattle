@@ -118,3 +118,6 @@ pub mod StaticRun
 pub mod StaticSource
 pub mod ReadOnly
 pub mod StaticSimulation
+pub mod StaticDialogue
+pub mod StaticIndex
+pub mod StaticInstalled

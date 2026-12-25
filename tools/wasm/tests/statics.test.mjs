@@ -7,10 +7,11 @@ import { pathToFileURL } from 'node:url'
 import { executionHeader, execution } from './static-run.mjs'
 
 const home = resolve(process.env.RATTLE_HOST_HOME || join(import.meta.dirname, '..'))
-const { compile, identity } = await import(pathToFileURL(join(home, 'driver.mjs')))
+const { compile, identity, mirFiles } = await import(pathToFileURL(join(home, 'driver.mjs')))
 const { execute } = await import(pathToFileURL(join(home, 'host.mjs')))
 const { addressEvidence, guardTerm } = await import(pathToFileURL(join(home, 'proofs/address.mjs')))
 const { list } = await import(pathToFileURL(join(home, 'proofs/deposit.mjs')))
+const { linkProof } = await import(pathToFileURL(join(home, 'proofs/libraries.mjs')))
 const { verifyTerm } = await import(pathToFileURL(join(home, 'proofs/entry.mjs')))
 
 // These are placement proposals. Both loaders run again on the file bytes.
@@ -144,11 +145,13 @@ test('Follow the exported entry through every static read and back to the caller
     const { limits } = identity()
     const invalid = []
     let term = header
+    let pointer
     for (const { name, source, result, slots, reads, payload, edit = 0 } of cases) {
         const dir = mkdtempSync(join(tmpdir(), 'Static ' + name + ' '))
         t.after(() => rmSync(dir, { recursive: true, force: true }))
         const app = compile(Buffer.from(source + '\n'), 'app', dir)
         const mir = read(join(dir, 'app.rtm'))
+        if (name === 'pointer') pointer = mir
         assert.equal(app.traps, 0)
         assert.equal(app.interpret().outcome, 'returned ' + result)
         const guest = await execute(app.bytes, limits)
@@ -166,16 +169,16 @@ test('Follow the exported entry through every static read and back to the caller
         assert.notEqual(other.code, result)
 
         term += `
-abbrev app-${name} : Bytes
+abbrev pub app-${name} : Bytes
 app-${name} = ${list(mir)}
 
-abbrev file-${name} : Bytes
+abbrev pub file-${name} : Bytes
 file-${name} = ${list(app.bytes)}
 
 abbrev edit-${name} : Bytes
 edit-${name} = ${list(changed)}
 
-abbrev pos-${name} : Addresses
+abbrev pub pos-${name} : Addresses
 pos-${name} = ${addresses([...slots, heap])}
 
 pub checked-${name} : Linked app-${name} file-${name} pos-${name}
@@ -239,6 +242,11 @@ ${loads(variant, modified, label, slots, reads, result, invalid, true)}`
         }
     }
 
+    const files = mirFiles().map((file) => read(file))
+    const kit = `${linkProof(pointer, files, 'u8-entry')}
+abbrev pub files : List Library
+files = inputs
+`
     verifyTerm(
         term +
             `
@@ -248,7 +256,9 @@ moved = refl
 pub collision : accepts-file app-pair file-pair
     ${addresses(cases[1].slots.map(([id]) => [id, 8454152]).concat([heap]))} ≡ false
 collision = refl
-`
+`,
+        read(join(import.meta.dirname, 'static-pointer.antt'), 'utf8'),
+        { kit }
     )
     assert.equal(invalid.length, 7)
     assert.throws(

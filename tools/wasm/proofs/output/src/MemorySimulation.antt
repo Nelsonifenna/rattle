@@ -96,7 +96,7 @@ get-append-left [] _ _ small = absurd omega
 get-append-left (x ∷ xs) ys zero _ = refl
 get-append-left (x ∷ xs) ys (suc i) small = get-append-left xs ys i omega
 
-get-append-right : {A : Type 0} (xs ys : List A) (i : ℕ)
+pub get-append-right : {A : Type 0} (xs ys : List A) (i : ℕ)
     → get_elem? (xs ++ ys) (length xs + i) ≡ get_elem? ys i
 get-append-right [] ys i = ap (get_elem? ys) omega
 get-append-right (x ∷ xs) ys i =

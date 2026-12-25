@@ -1,0 +1,158 @@
+-- Separate reduction of the entry tree from lookup in the full memory.
+-- Both checks use the same pointers, including their block provenance.
+from Prim.Native.Nat use ℕ, ◌+◌, ◌^◌
+from RattleDenotation.Operations use on_world, plain, reserve, Room
+from RattleDenotation.Program use Program, enter, no_foreign_code
+from RattleIntegers.Integer use pos
+from RattleLanguage.Bytes use Bytes, read_digits, overwrite, range, from_offset, digits
+from RattleLanguage.MemoryOp use load, find_static
+from RattleLanguage.Syntax use u8, Function
+from RattleLanguage.Value use Pointer, Provenance, Value, uninit
+from RattleMachine.History use History, record_access
+from RattleMachine.World use World, perform, access_at
+from RattleMemory.Memory use Memory, Block, load_bytes, find_block, holds_static, pointer_into
+from RattleMemory.Result use Result, done, impossible, undefined, ◌>>=◌
+from RattleTrees.Node use ret, op
+from RattleTrees.Tree use root
+from RattleWasm.Typing use memory-exponent
+from RattleWasmOutput.CounterLinks use Library
+from RattleWasmOutput.MirBoot use code
+from RattleWasmOutput.MirExpanded use libraries
+from RattleWasmOutput.MirInitial use world, native, same
+from RattleWasmOutput.MirPackage use Link, image
+from RattleWasmOutput.MirSource use resolution
+from RattleWasmOutput.MirStartup use target
+from RattleWasmOutput.MirTogether use Standard, retains, limit
+from RattleWasmOutput.MirLink use resolve
+from RattleWasmOutput.StaticLoad use select
+from RattleWasmOutput.StaticSource use Event, space, address, access, Head, Quiet, continue, follows, returns
+from RattleWasmOutput.Trace use entry, main-id
+from std.Bool use false
+from std.List use List, [], ◌∷◌
+from std.Logic use inl
+from std.Option use Option, some, none
+from std.Path use ◌≡◌, ◌∙◌, refl
+
+pub data Reply : Type 0 where
+  room : Room → Reply
+  found : ℕ → Pointer → Reply
+  loaded : Pointer → ℕ → ℕ → Bytes → Reply
+
+abbrev pub payload : ℕ → ℕ → ℕ → Provenance → Bytes
+payload base size value provenance =
+    let block = overwrite (range base size) (digits value provenance) (λ _. uninit) in
+    overwrite (range 0 size) (from_offset base block) (λ _. uninit)
+
+abbrev pub consumes : ℕ → List Reply → Head → Type 0
+consumes v [] (ret x) = x ≡ Value.int u8 (pos v)
+consumes v (room r ∷ rs) (op (inl (reserve r')) next) =
+    (r' ≡ r) × consumes v rs (root (next tt))
+consumes v (found id ptr ∷ rs) (op (inl (on_world (plain (find_static key)))) next) =
+    (key ≡ id) × consumes v rs (root (next ptr))
+consumes v (loaded ptr n a bytes ∷ rs) (op (inl (on_world (plain (load q size align)))) next) =
+    (q ≡ ptr) × (size ≡ n) × (align ≡ a) × consumes v rs (root (next bytes))
+consumes _ _ _ = ⊥
+
+abbrev pub Entry : List ℕ → ℕ → List Reply → Type 0
+Entry b v rs = elim (resolve [ b ] main-id) [
+    | none ↦ ⊥
+    | some f ↦ (p : Program) → p.functions main-id ≡ some f →
+        consumes v rs (root (enter (native p) entry))
+]
+
+pub linked : (b : List ℕ) (xs : List Library) (joined : Link b xs)
+    (v : ℕ) (rs : List Reply) → Standard b → Entry b v rs →
+    consumes v rs (root (enter (code xs joined.application no_foreign_code) entry))
+linked b xs joined v rs depth = go (resolve [ b ] main-id) refl
+  where
+    p : Program
+    p = code xs joined.application no_foreign_code
+    go : (f : Option Function) → resolve [ b ] main-id ≡ f → Entry b v rs →
+        consumes v rs (root (enter p entry))
+    go none read bad = absurd (rw read at bad)
+    go (some f) read body =
+        let i = image xs joined.application in
+        let hit = retains b main-id f (resolution [ b ] main-id f read)
+                    (target no_foreign_code) (libraries xs) [] i joined.parsed in
+        let checked = (rw read at body) p hit in
+        rw (same p refl (limit b depth (libraries xs) [] i joined.parsed)) at checked
+
+deliver : {A : Type 0} (actual : Result (A × World)) (answer : A)
+    (ram : Memory) (P : World → Type 0) (Q : A → World → Type 0) →
+    continue actual (λ a w. (a ≡ answer) × Quiet ram w × P w) →
+    ((w : World) → Quiet ram w → P w → Q answer w) → continue actual Q
+deliver (done (a, w)) answer ram P Q good next = rw good.0 (next w good.1 good.2)
+deliver impossible _ _ _ _ bad _ = absurd bad
+deliver undefined _ _ _ _ bad _ = absurd bad
+
+mod _ (p : Program) (ram : Memory) where
+  found-at : (w : World) (id : ℕ) (ptr : Pointer) →
+      select w.memory id 0 ≡ some ptr →
+      perform p.declarations.target 0 (plain (find_static id)) tt w ≡ done (ptr, w)
+  found-at w id ptr = go (find_block (holds_static id) 0 w.memory) refl
+    where
+      go : (b : Option (ℕ × Block)) → find_block (holds_static id) 0 w.memory ≡ b →
+          select w.memory id 0 ≡ some ptr →
+          perform p.declarations.target 0 (plain (find_static id)) tt w ≡ done (ptr, w)
+      go none seen bad = absurd (cc (rw seen at bad))
+      go (some (i, b)) seen selected =
+          let zero : b.addresses.start + 0 ≡ b.addresses.start = omega in
+          let same : pointer_into i b.addresses.start ≡ ptr = cc (rw (seen, zero) at selected) in
+          rw (seen, same) refl
+
+  abbrev supplied : World → Pointer → ℕ → Bytes → Result (Bytes × World)
+  supplied w ptr n raw =
+      let history : Result History = elim (access_at ptr n false false) [
+          | some new ↦ record_access 0 new w.history
+          | none ↦ done w.history
+      ] in
+      history >>= λ h. done (raw, record w { history = h })
+
+  read-at : (w : World) (ptr : Pointer) (size align : ℕ) (raw : Bytes) →
+      load_bytes w.memory ptr size align ≡ done raw →
+      perform p.declarations.target 0 (plain (load ptr size align)) tt w ≡ supplied w ptr size raw
+  read-at w ptr size align raw hit = rw hit refl
+
+  abbrev pub answers : World → List Event → List Reply → Type 0
+  answers w [] [] = Unit {0}
+  answers w (_ ∷ _) [] = ⊥
+  answers w (space r ∷ es) (room s ∷ rs) =
+      (s ≡ r) × answers w es rs
+  answers w (address id base ∷ es) (found key ptr ∷ rs) =
+      (key ≡ id) × (ptr.address ≡ base)
+      × (select w.memory key 0 ≡ some ptr) × Quiet ram w × answers w es rs
+  answers w (access fn pc id delta base value opcode off ∷ es) (loaded ptr size align raw ∷ rs) =
+      (select ram id delta ≡ some ptr) × (base + off ≡ ptr.address)
+      × (size ≡ 2 ^ memory-exponent opcode) × (read_digits size raw ≡ some value)
+      × (load_bytes w.memory ptr size align ≡ done raw)
+      × continue (supplied w ptr size raw)
+          (λ bytes after. (bytes ≡ raw) × Quiet ram after × answers after es rs)
+  answers _ _ _ = ⊥
+
+  replay : (v : ℕ) (rs : List Reply) (h : Head) (w : World) (es : List Event) →
+      consumes v rs h → answers w es rs → follows p ram v es w h
+  replay v [] (ret x) w [] tree _ = tree
+  replay v [] (ret x) w (_ ∷ _) _ bad = absurd bad
+  replay v (room r ∷ rs) (op (inl (reserve r')) next) w (space s ∷ es) tree store =
+      (tree.0 ∙ store.0, replay v rs (root (next tt)) w es tree.1 store.1)
+  replay v (room _ ∷ _) (op (inl (reserve _)) _) _ _ _ bad = absurd bad
+  replay v (found id ptr ∷ rs) (op (inl (on_world (plain (find_static key)))) next)
+      w (address label base ∷ es) tree store =
+      (tree.0 ∙ store.0, rw (tree.0, found-at w id ptr store.2) (
+        store.1, store.3, replay v rs (root (next ptr)) w es tree.1 store.4))
+  replay v (found _ _ ∷ _) (op (inl (on_world (plain (find_static _)))) _) _ _ _ bad = absurd bad
+  replay v (loaded ptr n a raw ∷ rs) (op (inl (on_world (plain (load q size align)))) next)
+      w (access fn pc id delta base value opcode off ∷ es) tree store =
+      rw (tree.0, tree.1, tree.2, read-at w ptr n a raw store.4) (
+        store.0, store.1, store.2,
+        deliver (supplied w ptr n raw) raw
+          ram (λ after. answers after es rs)
+          (λ bytes after. (read_digits n bytes ≡ some value) × Quiet ram after
+            × follows p ram v es after (root (next bytes)))
+          store.5 λ after quiet remain. (store.3, quiet, replay v rs (root (next raw)) after es tree.3 remain))
+  replay v (loaded _ _ _ _ ∷ _) (op (inl (on_world (plain (load _ _ _)))) _) _ _ _ bad = absurd bad
+  replay _ _ _ _ _ bad _ = absurd bad
+
+  pub match : (v : ℕ) (es : List Event) (rs : List Reply) →
+      consumes v rs (root (enter p entry)) → answers (world ram) es rs → returns p ram v es
+  match v es rs = replay v rs (root (enter p entry)) (world ram) es

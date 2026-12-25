@@ -193,7 +193,7 @@ locals-${name} = [ ${ls.join(', ')} ]
 abbrev code-${name} : List ℕ
 code-${name} = ${list(code)}
 
-abbrev reads-${name} : List Event
+abbrev pub reads-${name} : List Event
 reads-${name} = [ ${events.join(', ')} ]
 
 decoded-entry-${name} : Decoded file-${name} locals-${name} code-${name}

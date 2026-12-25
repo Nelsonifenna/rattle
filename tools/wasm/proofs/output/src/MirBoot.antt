@@ -17,7 +17,6 @@ from RattleWasmOutput.MirInitial use Loaded
 from RattleWasmOutput.MirLink use Image, program, link, collect, statics
 from RattleWasmOutput.MirPackage use image, unpack, items, ordered, Link
 from RattleWasmOutput.MirStartup use Host, Startup, target, heap, place, memory
-from RattleWasmOutput.Trace use placement
 from std.Bool use Bool, true, false
 from std.List use List, [], ◌∷◌, ◌++◌, map, append_assoc
 from std.Option use Option, some, none
@@ -27,18 +26,19 @@ abbrev choose : ℕ → ℕ → ℕ
 choose id zero = 1048576 * suc (id % 16777216)
 choose _ (suc n) = suc n
 
+abbrev pub extend : Placement x86_64 → Placement x86_64
+extend pl = record pl { of_static = λ id. choose id (pl.of_static id) }
+
 abbrev pub positions : File → Placement x86_64
-positions app = record placement {
-    of_static = λ id. choose id ((place (image [] app)).of_static id)
-}
+positions app = extend (place (image [] app))
 
 abbrev pub code : List Library → File → Host → Program
 code xs f host = program (target host) (image xs f)
 
-abbrev public-data : File → List Static
+abbrev pub public-data : File → List Static
 public-data f = (code [] f no_foreign_code).statics
 
-abbrev library-data : List Library → List Static
+abbrev pub library-data : List Library → List Static
 library-data xs = statics (collect items (map unpack xs))
 
 file-rows : (xs ys : List File) → collect items (xs ++ ys) ≡ collect items xs ++ collect items ys
@@ -57,14 +57,14 @@ join (r ∷ xs) ys = go (join xs ys) (decode-declaration r.body >>= as-static) r
     go ih none h = rw h ih
     go ih (some s) h = rw h (ap (λ rest. s ∷ rest) ih)
 
-partition : (xs : List Library) (app : File) (host : Host) →
+pub partition : (xs : List Library) (app : File) (host : Host) →
     (code xs app host).statics ≡ library-data xs ++ public-data app
 partition xs app host =
     ap (λ fs. statics (collect items fs)) (ordered xs app) ∙
     ap statics (file-rows (map unpack xs) [ app ]) ∙
     join (collect items (map unpack xs)) (collect items [ app ])
 
-abbrev boot : Result Memory → Bool
+abbrev pub boot : Result Memory → Bool
 boot (done _) = true
 boot _ = false
 
@@ -81,11 +81,11 @@ abbrev pub Ready : Bytes → List Library → Type 0
 Ready b xs = (host : Host) → (accepted host xs (decode-file b) ≡ true) ×
     exact host xs (decode-file b) (link [ heap b, b ])
 
-abbrev value : Result Memory → Memory
+abbrev pub value : Result Memory → Memory
 value (done ram) = ram
 value _ = []
 
-success : (r : Result Memory) → boot r ≡ true → r ≡ done (value r)
+pub success : (r : Result Memory) → boot r ≡ true → r ≡ done (value r)
 success (done _) _ = refl
 success _ bad = absurd (cc bad)
 

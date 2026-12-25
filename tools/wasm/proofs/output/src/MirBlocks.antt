@@ -10,7 +10,7 @@ from RattleLanguage.Syntax use Static
 from RattleLanguage.Types use Environment, instantiate
 from RattleLanguage.Value use uninit, Pointer
 from RattleMachine.Statics use Placement, add_static, add_statics, initial_memory, value_of_constant
-from RattleMemory.Memory use Memory, new_block, static, allocate
+from RattleMemory.Memory use Memory, Block, new_block, static, allocate
 from RattleMemory.Proofs.Memory use IfDone, if_done-bind
 from RattleMemory.Result use Result, done, required, ◌>>=◌
 from RattleWasmOutput.MirInitial use Loaded
@@ -21,6 +21,11 @@ from std.Path use refl, ◌≡◌, ap, sym, ◌∙◌
 bind-done : {A B : Type 0} {x : Result A} {a : A} {k : A → Result B} {b : B} →
     x ≡ done a → k a ≡ done b → (x >>= k) ≡ done b
 bind-done h t = rw h t
+
+if_done-map : (r : Result Memory) (P Q : Memory → Type 0) →
+    ((out : Memory) → P out → Q out) → IfDone r P → IfDone r Q
+if_done-map (done out) _ _ f ok = f out ok
+if_done-map _ _ _ _ _ = tt
 
 abbrev bytes : Result Memory → Memory
 bytes (done ram) = ram
@@ -51,9 +56,16 @@ mod _ (p : Program) (pl : Placement p.declarations.target) where
   blocks [] = []
   blocks (s ∷ rest) = bytes (raw s) ++ blocks rest
 
-  one : (s : Static) (mem : Memory) → IfDone (add_static p pl init s mem) (λ out. out ≡ mem ++ bytes (raw s))
+  abbrev named : Static → Type 0
+  named s = (b : Block) × (bytes (raw s) ≡ [ b ]) × (b.kind ≡ static s.id)
+
+  abbrev pub prepared : List Static → Type 0
+  prepared [] = Unit {0}
+  prepared (s ∷ rest) = named s × prepared rest
+
+  one : (s : Static) (mem : Memory) → IfDone (add_static p pl init s mem) (λ out. (out ≡ mem ++ bytes (raw s)) × named s)
   one s mem =
-      let P : Memory → Type 0 = λ out. out ≡ mem ++ bytes (raw s) in
+      let P : Memory → Type 0 = λ out. (out ≡ mem ++ bytes (raw s)) × named s in
       if_done-bind P _ _ λ _ _.
       if_done-bind P (required (instantiate p.declarations
         (record { parameter_count = 0; terms = s.terms }) [])) _ λ args ha.
@@ -68,19 +80,25 @@ mod _ (p : Program) (pl : Placement p.declarations.target) where
         let same : out.1 ≡ mem ++ [ b ] = grind_qf only h in
         let single : raw s ≡ done [ b ] = bind-done {k = typed s} ha
               (bind-done {k = laid s ctx} hl (bind-done {k = placed s layout} hr refl)) in
-        rw single same
+        (rw single same, (b, rw single refl, refl))
 
   pass : (items : List Static) (mem : Memory) →
-      IfDone (add_statics p pl init items mem) (λ out. out ≡ mem ++ blocks items)
-  pass [] mem = sym (append-nil mem)
+      IfDone (add_statics p pl init items mem) (λ out. (out ≡ mem ++ blocks items) × prepared items)
+  pass [] mem = (sym (append-nil mem), tt)
   pass (s ∷ rest) mem =
-      if_done-bind (λ out. out ≡ mem ++ blocks (s ∷ rest)) (add_static p pl init s mem)
+      if_done-bind (λ out. (out ≡ mem ++ blocks (s ∷ rest)) × prepared (s ∷ rest)) (add_static p pl init s mem)
           (add_statics p pl init rest) λ next h.
-          let step : next ≡ mem ++ bytes (raw s) = rw h at (one s mem) in
-          rw (← append_assoc mem (bytes (raw s)) (blocks rest), ← step) (pass rest next)
+          let step = rw h at (one s mem) in
+          let proof = pass rest next in
+          if_done-map (add_statics p pl init rest next)
+            (λ out. (out ≡ next ++ blocks rest) × prepared rest)
+            (λ out. (out ≡ mem ++ blocks (s ∷ rest)) × prepared (s ∷ rest))
+            (λ out later.
+            (rw (← append_assoc mem (bytes (raw s)) (blocks rest), ← step.0) later.0,
+             (step.1, later.1))) proof
 
-  both : IfDone (initial_memory p pl) (λ out. out ≡ blocks p.statics)
-  both = if_done-bind (λ out. out ≡ blocks p.statics)
+  both : IfDone (initial_memory p pl) (λ out. (out ≡ blocks p.statics) × prepared p.statics)
+  both = if_done-bind (λ out. (out ≡ blocks p.statics) × prepared p.statics)
       (add_statics p pl (λ _ _ _. some λ _. uninit) p.statics []) _ λ _ _. pass p.statics []
 
   pub split : (xs ys : List Static) → blocks (xs ++ ys) ≡ blocks xs ++ blocks ys
@@ -91,4 +109,7 @@ mod _ (p : Program) (pl : Placement p.declarations.target) where
 
 pub contents : (p : Program) (loaded : Loaded p) →
     loaded.memory ≡ blocks p loaded.placement p.statics
-contents p loaded = rw loaded.ready at (both p loaded.placement)
+contents p loaded = (rw loaded.ready at (both p loaded.placement)).0
+
+pub initialized : (p : Program) (loaded : Loaded p) → prepared p loaded.placement p.statics
+initialized p loaded = (rw loaded.ready at (both p loaded.placement)).1
