@@ -233,6 +233,17 @@ test('Stop before a Counter write that exceeds the remaining host budget', async
     }
 })
 
+test('Read the same write buffer at different MIR and guest addresses', () => {
+    const term = read(new URL('./counter/buffer.antt', import.meta.url), 'utf8')
+    verifyTerm(term)
+    const changed = term.replace('store [] 4095 2 16961', 'store [] 4095 2 17217')
+    assert.notEqual(changed, term)
+    assert.throws(() => verifyTerm(changed), /TypeMismatch.*guest/)
+    const moved = term.replace('i + 48', 'i + 49')
+    assert.notEqual(moved, term)
+    assert.throws(() => verifyTerm(moved), /TypeMismatch.*read-both/)
+})
+
 test('Explore both answers to every Counter memory growth request', (t) => {
     const dir = project(t)
     const expected = read(new URL('./counter/expected.txt', import.meta.url))

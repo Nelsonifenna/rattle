@@ -61,6 +61,7 @@ from Application.Kit use installed, joined, booted
 from Application.Assembly use assemble
 ${imports.join('\n')}
 from RattleWasmOutput.CounterRefinement use Certificate, certify
+from RattleWasmOutput.CounterSteps use Checked, check
 from RattleWasmOutput.CounterSource use program
 from RattleWasmOutput.CounterPaths use Paths
 from RattleWasmOutput.CounterTrace use schedule, prints
@@ -70,6 +71,9 @@ all-paths = assemble (program libraries joined.application) out ${tree.witnesses
 
 pub checked-run : Certificate input application libraries file proposed out
 checked-run = certify checked installed joined booted all-paths
+
+pub checked-steps : Checked input application libraries file proposed out
+checked-steps = check checked-run
 `)
     return { module: report.module, mir: report.mir, paths: paths.length, traces: tree.witnesses.length }
 }

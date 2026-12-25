@@ -1,0 +1,99 @@
+-- A trace ending in write identifies a real state in the program.
+-- Its pointer must load the buffer sent to the host in that state.
+from Prim.Native.Nat use ℕ, ◌+◌
+from RattleDenotation.Operations use Invocation
+from RattleDenotation.Platform use Event, requested, replied
+from RattleDenotation.Program use Program
+from RattleLanguage.Bytes use Bytes
+from RattleLanguage.Value use Pointer, Value
+from RattleMachine.Machine use MayHaveTrace, State, Step, Steps, Starts, trace_of
+from RattleMachine.World use World, sent_numbers, start_call
+from RattleMachineTests.Linux use linux
+from RattleMemory.Memory use load_bytes
+from RattleMemory.Result use done
+from RattleWasmOutput.MemoryRead use Reflects
+from RattleWasmOutput.MirBuffers use Sent, check, reflect
+from RattleWasmOutput.MirEvents use Raised, at
+from RattleWasmOutput.MirOrigin use Called, called, locate, at-request
+from RattleWasmOutput.WasiSimulation use wasi-write-request, wasi-write-events
+from RattleWasmOutput.MirPrefixes use empty
+from RattleIntegers.Integer use pos
+from native.List use length, get_or
+from std.List use List, [], ◌∷◌, ◌++◌, append_assoc
+from std.Path use ap, subst, sym, ◌≡◌, ◌∙◌
+
+abbrev pub UsesWrite : Program → Type 0
+UsesWrite p = p.system_calls "write" ≡ linux "write"
+
+pub record Buffer (w : World) (payload : List ℕ) : Type 0 where
+  pub start : Pointer
+  pub bytes : Bytes
+  pub junk : ℕ → ℕ
+  pub loaded : load_bytes w.memory start (length payload) 1 ≡ done bytes
+  pub sent : sent_numbers (length payload) bytes junk ≡ payload
+  pub copies : Reflects bytes payload (length payload)
+
+transfer : (w : World) (fd : ℕ) (payload : List ℕ)
+    (args : List Value) (junk : ℕ → ℕ) →
+    Sent w args junk (wasi-write-request fd payload) → Buffer w payload
+transfer w fd payload args junk read =
+    let size : length payload ≡ read.size = ap (λ xs. get_or xs 1 0) read.arguments in
+    let fill : ℕ → ℕ = λ i. junk (read.start.address + i) in
+    let equal : sent_numbers (length payload) read.bytes fill ≡ payload =
+          ap (λ n. sent_numbers n read.bytes fill) size ∙ sym (ap (λ xs. get_or xs 0 []) read.sent) in
+    record {
+      start = read.start; bytes = read.bytes; junk = fill; loaded = rw size read.memory;
+      sent = equal; copies = subst (λ b. Reflects read.bytes b (length payload)) equal
+          (reflect (length payload) read.bytes fill)
+    }
+
+pub read : (p : Program) → UsesWrite p → (w : World) (id fd : ℕ) (payload : List ℕ) →
+    Raised p w (requested id (wasi-write-request fd payload)) → Buffer w payload
+read p uses w id fd payload (args, junk, it, after, ok, exact) =
+    let call : start_call p.declarations.target id (linux "write") "write" args junk w ≡
+          done (it, after) =
+        subst (λ row. start_call p.declarations.target id row "write" args junk w ≡ done (it, after))
+          uses ok in
+    let bytes = at (check p.declarations.target id w args junk) {a = (it, after)} call in
+    transfer w fd payload args junk (subst (Sent w args junk) exact bytes)
+
+abbrev pub Exposed : Program → Invocation → List Event → ℕ → ℕ → List ℕ → Type 0
+Exposed p inv tr id fd b = (call : Called p inv tr id (wasi-write-request fd b)) × Buffer call.world b
+
+pub exposed : (p : Program) → UsesWrite p → (inv : Invocation) (tr : List Event)
+    (id fd : ℕ) (b : List ℕ) →
+    MayHaveTrace p inv (tr ++ [ requested id (wasi-write-request fd b) ]) →
+    Exposed p inv tr id fd b
+exposed p uses inv tr id fd b seen =
+    let call = called p inv tr id (wasi-write-request fd b) seen in
+    (call, read p uses call.world id fd b call.issued)
+
+-- The reply belongs to the same execution. Other threads may run
+-- between the two steps as long as they add no intervening event.
+pub record Exchange (p : Program) (inv : Invocation) (tr : List Event)
+    (id fd n : ℕ) (b : List ℕ) (end : State) : Type 0 where
+  pub origin : Exposed p inv tr id fd b
+  pub waiting : State
+  pub after : State
+  pub intervening : Steps p origin.0.after waiting
+  pub before : trace_of waiting ≡ tr ++ [ requested id (wasi-write-request fd b) ]
+  pub answer : Step p waiting after
+  pub trace : trace_of after ≡ tr ++ wasi-write-events id fd b (pos n)
+  pub tail : Steps p after end
+
+pub exchange : (p : Program) → UsesWrite p → (inv : Invocation) (tr : List Event)
+    (id fd n : ℕ) (b : List ℕ) {s t : State} → Starts p inv s → Steps p s t →
+    trace_of t ≡ tr ++ wasi-write-events id fd b (pos n) → Exchange p inv tr id fd n b t
+exchange p uses inv tr id fd n b {s} (pl, start) steps end =
+    let req = wasi-write-request fd b in
+    let first = [ requested id req ] in
+    let last = replied id (record { request = req; received = []; result = pos n }) in
+    let join = append_assoc tr first [ last ] in
+    let (a, c, before, answer, tail, prior, after, _) =
+          locate (tr ++ first) last steps (empty inv _ s start) (end ∙ sym join) in
+    let (call, wait) = at-request p inv tr id req (pl, start) before prior in
+    record {
+      origin = (call, read p uses call.world id fd b call.issued);
+      waiting = a; after = c; intervening = wait; before = prior;
+      answer = answer; trace = after ∙ join; tail = tail
+    }

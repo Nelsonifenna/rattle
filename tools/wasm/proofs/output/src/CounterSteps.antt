@@ -1,0 +1,88 @@
+-- Apply the finite trace theorem to every instruction prefix starting
+-- at the decoded export. The source machine loads all seven libraries
+-- and supplies the same bytes at the write boundary.
+from Prim.Native.Nat use ℕ, ◌<◌
+from RattleDenotation.Program use Program
+from RattleIntegers.Integer use pos
+from RattleLanguage.Syntax use AbortKind, u8
+from RattleLanguage.Value use int
+from RattleMachine.Machine use MayHaveTrace, MayEnd, returned, aborted
+from RattleWasmOutput.CounterHost use Published, received, deliver
+from RattleWasmOutput.CounterImage use Image, Program as Guest
+from RattleWasmOutput.CounterLinks use Binding, Library
+from RattleWasmOutput.CounterMachine use State, Store, tick, step, write, request-host, trap, unsupported,
+    returned as leaves, aborted as stops
+from RattleWasmOutput.CounterOutput use Writes, trace, visible
+from RattleWasmOutput.CounterRefinement use Certificate
+from RattleWasmOutput.CounterSource use program
+from RattleWasmOutput.CounterTrace use Path, execute, select
+from RattleWasmOutput.GuestMemory use Shared, shared
+from RattleWasmOutput.GuestPaths use reached, effects, covered
+from RattleWasmOutput.GuestTraces use
+    Began, begin, Reachable, finite, can-continue, prefix, returns, aborts, no-trap, supported, handled
+from RattleWasmOutput.MemorySimulation use abort-kind-of
+from RattleWasmOutput.MirDecoder use Bytes
+from RattleWasmOutput.MirTransfer use UsesWrite
+from RattleWasmOutput.Trace use entry
+from std.Bool use Bool
+from std.List use List, []
+from std.Option use some
+from std.Path use refl, ◌≡◌
+
+pub record Prefix (p : Program) (g : Guest) (s : State) (n : ℕ) (path : Path g s n) : Type 0 where
+  pub bound : n < 150000
+  pub allowed : MayHaveTrace p entry (effects [] path)
+  pub continues : Reachable p (effects [] path)
+  pub success : (code : ℕ) (st : Store) → step g (reached path) ≡ leaves code st →
+      MayEnd p entry (returned (int u8 (pos code))) (effects [] path)
+  pub failure : (i : ℕ) → step g (reached path) ≡ stops i →
+      (k : AbortKind) × (abort-kind-of i ≡ some k) × MayEnd p entry (aborted k) (effects [] path)
+  pub buffer : (fd ptr size : ℕ) (b : Bytes) (t : State) →
+      step g (reached path) ≡ write fd ptr size b t →
+      Shared p (effects [] path) (tick g (reached path)) fd ptr size b t
+  pub safe : step g (reached path) ≡ trap → ⊥
+  pub decoded : step g (reached path) ≡ unsupported → ⊥
+  pub handled : (i : ℕ) (t : State) → step g (reached path) ≡ request-host i t → ⊥
+
+pub record Execution (p : Program) (file : Image) : Type 0 where
+  pub boot : Began p file
+  pub follows : (n : ℕ) (path : Path boot.guest boot.initial n) →
+      Prefix p boot.guest boot.initial n path
+
+pub follow : (p : Program) → UsesWrite p → (file : Image) → Began p file → Execution p file
+follow p write-ok file boot =
+    let g = boot.guest in
+    let s = boot.initial in
+    let runs = boot.runs in
+    record {
+      boot = boot;
+      follows = λ _ path. record {
+        bound = finite p g s 150000 runs path;
+        allowed = prefix p g s 150000 runs path;
+        continues = can-continue p g s 150000 runs path;
+        success = returns p g s 150000 runs path;
+        failure = aborts p g s 150000 runs path;
+        buffer = shared p write-ok g s 150000 runs path;
+        safe = no-trap p g s 150000 runs path;
+        decoded = supported p g s 150000 runs path;
+        handled = handled p g s 150000 runs path
+      }
+    }
+
+pub record Checked (source mir : Bytes) (xs : List Library) (file : Image)
+    (table : List Binding) (out : Bytes) : Type 0 where
+  pub certificate : Certificate source mir xs file table out
+  pub execution : Execution (program xs certificate.joined.application) file
+  pub timeout : (policy : ℕ → Bool) (cap k : ℕ) →
+      let events = trace certificate policy cap k in
+      let bytes = received (deliver cap (select policy 0 (execute file))) k in
+      MayHaveTrace (program xs certificate.joined.application) entry events ×
+      Writes events bytes × Published out bytes
+
+pub check : {source mir : Bytes} {xs : List Library} {file : Image}
+    {table : List Binding} {out : Bytes} →
+    Certificate source mir xs file table out → Checked source mir xs file table out
+check {xs = xs} {file = file} c =
+    let p = program xs c.joined.application in
+    let boot = begin p file (covered p [] (execute file) c.paths) in
+    record { certificate = c; execution = follow p refl file boot; timeout = visible c }

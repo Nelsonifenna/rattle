@@ -166,3 +166,12 @@ pub mod MirPrefixes
 pub mod CounterSource
 pub mod CounterPaths
 pub mod CounterRefinement
+pub mod MirOrigin
+pub mod MirBuffers
+pub mod MirTransfer
+pub mod GuestPaths
+pub mod GuestTraces
+pub mod GuestWrite
+pub mod GuestMemory
+pub mod CounterOutput
+pub mod CounterSteps

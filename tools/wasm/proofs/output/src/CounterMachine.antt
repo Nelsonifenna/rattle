@@ -10,7 +10,7 @@ from RattleWasmOutput.CounterMemory use
     Bytes, Memory, clear, fits, insert, load, slice, store, unpack
 from native.Bool use eqb, leb, ltb
 from native.List use take
-from std.Bool use cond, ◌&&◌, ◌||◌
+from std.Bool use Bool, cond, true, false, ◌&&◌, ◌||◌
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Option use Option, none, some
 
@@ -206,7 +206,7 @@ tick p (active (frame code stack ls bound results labels) cs st) =
 
 -- Counter imports abort at slot zero and sys.write at slot three.
 -- Its host accepts the full payload or stops before returning.
-abbrev counter : Step → Step
+abbrev pub counter : Step → Step
 counter (request-host zero (active (frame _ (x ∷ _) _ _ _ _) _ _)) = aborted x
 counter (request-host (suc (suc (suc zero)))
     (active (frame k (n ∷ ptr ∷ fd ∷ stack) ls bound results labels) cs st)) =
@@ -217,3 +217,122 @@ counter other = other
 
 abbrev pub step : Program → State → Step
 step p s = counter (tick p s)
+
+-- Only the host can report a write or an abort. A guest instruction
+-- can ask for either by calling an import with its operands intact.
+abbrev pub Raw : Step → Type 0
+Raw (write _ _ _ _ _) = ⊥
+Raw (aborted _) = ⊥
+Raw _ = Unit {0}
+
+either : (q : Bool) {a b : Step} → Raw a → Raw b → Raw (cond q a b)
+either true ok _ = ok
+either false _ ok = ok
+
+returned-raw : (n : ℕ) (s : Bytes) (cs : List Frame) (st : Store) → Raw (resume n s cs st)
+returned-raw (suc zero) (_ ∷ _) [] _ = tt
+returned-raw _ _ (frame _ _ _ _ _ _ ∷ _) _ = tt
+returned-raw _ _ _ _ = tt
+
+mod _ (p : Program) (ls bound results : ℕ) (labels : List Label) (cs : List Frame)
+    (st : Store) where
+  assigned : (i x : ℕ) (k : Code) (s : Bytes) → Raw (assign p ls bound results labels cs st i x k s)
+  assigned i _ _ _ = either (ltb i bound) tt tt
+
+  jump-raw : (n : ℕ) (ls' : List Label) (s : Bytes) →
+      Raw (jump p ls bound results labels cs st n ls' s)
+  jump-raw zero [] s = returned-raw results s cs st
+  jump-raw zero (target _ _ _ _ ∷ _) _ = tt
+  jump-raw (suc n) (_ ∷ rest) s = jump-raw n rest s
+  jump-raw _ _ _ = tt
+
+  leave-raw : (ls' : List Label) (s : Bytes) →
+      Raw (leave p ls bound results labels cs st ls' s)
+  leave-raw [] s = returned-raw results s cs st
+  leave-raw (target _ _ _ _ ∷ _) _ = tt
+
+  invoke-raw : (f : Function) (k : Code) (a : Option (ℕ × Bytes)) →
+      Raw (invoke p ls bound results labels cs st f k a)
+  invoke-raw _ _ none = tt
+  invoke-raw _ _ (some (_, _)) = tt
+
+  call-raw : (i : ℕ) (k : Code) (s : Bytes) → Raw (dispatch p ls bound results labels cs st i k s)
+  call-raw i k s = either (ltb i p.imports) tt (found (resolve p i))
+    where
+      found : (f : Option Function) → Raw (elim f [
+          none ↦ unsupported
+        | some a ↦ invoke p ls bound results labels cs st a k (parameters a.parameters s 0)
+      ])
+      found none = tt
+      found (some a) = invoke-raw a k (parameters a.parameters s 0)
+
+  saved : (n a x : ℕ) (k : Code) (s : Bytes) → Raw (save p ls bound results labels cs st n a x k s)
+  saved n a _ _ _ = either (fits st.pages a n) tt tt
+
+  stored : (op off x : ℕ) (k : Code) (s : Bytes) →
+      Raw (write-memory p ls bound results labels cs st op off x k s)
+  stored _ _ _ _ [] = tt
+  stored op off x k (a ∷ s) = either (eqb op 54) (saved 4 (a + off) x k s) (
+      either (eqb op 55) (saved 8 (a + off) x k s) (
+        either (eqb op 58) (saved 1 (a + off) x k s)
+          (either (eqb op 59) (saved 2 (a + off) x k s) tt)))
+
+  accessed : (op off : ℕ) (k : Code) (s : Bytes) →
+      Raw (memory p ls bound results labels cs st op off k s)
+  accessed _ _ _ [] = tt
+  accessed op off k (x ∷ s) =
+      let at = x + off in
+      either (eqb op 40 || eqb op 53) (either (fits st.pages at 4) tt tt) (
+        either (eqb op 41) (either (fits st.pages at 8) tt tt) (
+          either (eqb op 45) (either (fits st.pages at 1) tt tt)
+            (either (eqb op 47) (either (fits st.pages at 2) tt tt) (stored op off x k s))))
+
+  copied : (op : ℕ) (k : Code) (s : Bytes) → Raw (bulk p ls bound results labels cs st op k s)
+  copied op k (n ∷ source ∷ dest ∷ s) =
+      either (leb n 4096)
+        (either (eqb op 252)
+          (either (fits st.pages source n) (either (fits st.pages dest n) tt tt) tt)
+          (either (fits st.pages dest n) tt tt))
+        (either (eqb op 253 && eqb (source % 256) 0 && eqb (dest % 4096) 0 &&
+          eqb (n % 4096) 0 && leb (dest + n) (st.pages * 65536)) tt tt)
+  copied _ _ _ = tt
+
+  requested : (k : Code) (s : Bytes) → Raw (request p ls bound results labels cs st k s)
+  requested _ [] = tt
+  requested _ (n ∷ _) = either (leb (st.pages + n) 4096) tt tt
+
+  calculated : (k : Code) (s : Option Bytes) → Raw (calculate p ls bound results labels cs st k s)
+  calculated _ none = tt
+  calculated _ (some _) = tt
+
+  simple-raw : (op : ℕ) (k : Code) (s : Bytes) → Raw (simple p ls bound results labels cs st op k s)
+  simple-raw op k s = either (eqb op 0) tt (
+      either (eqb op 15) (returned-raw results s cs st) (
+        either (eqb op 63) tt (
+          either (eqb op 64) (requested k s)
+            (either (eqb op 252 || eqb op 253) (copied op k s) (calculated k (integer op s))))))
+
+  instruction : (k : Code) (s : Bytes) → Raw (execute p ls bound results labels cs st k s)
+  instruction done s = leave-raw labels s
+  instruction (push _ _) _ = tt
+  instruction (get i _) _ = either (ltb i bound) tt tt
+  instruction (put i k) (x ∷ s) = assigned i x k s
+  instruction (tee i k) (x ∷ s) = assigned i x k (x ∷ s)
+  instruction (read-global zero _) _ = tt
+  instruction (read-global (suc zero) _) _ = tt
+  instruction (write-global zero _) (_ ∷ _) = tt
+  instruction (write-global (suc zero) _) (_ ∷ _) = tt
+  instruction (block _ _ _) _ = tt
+  instruction (loop _ _) _ = tt
+  instruction (choose _ _ _) (_ ∷ _) = tt
+  instruction (branch i _) s = jump-raw i labels s
+  instruction (branch-if i _) (x ∷ s) = either (eqb x 0) tt (jump-raw i labels s)
+  instruction (table ids other _) (x ∷ s) = jump-raw (lookup x ids other) labels s
+  instruction (call i k) s = call-raw i k s
+  instruction (access op off k) s = accessed op off k s
+  instruction (plain op k) s = simple-raw op k s
+  instruction _ _ = tt
+
+pub before-host : (p : Program) (s : State) → Raw (tick p s)
+before-host p (active (frame k s ls bound results labels) cs st) =
+    instruction p ls bound results labels cs st k s

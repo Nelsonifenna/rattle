@@ -53,7 +53,7 @@ cut {p} (first_step {a} {b} {c} step tail) n lo = choose _ refl (cut tail n)
         let all = first_step step tail in
         (a, no_steps a, all, sym (take_of_length-le _ lo) ∙ sym (preserved all n omega))
 
-empty : (inv : Invocation) (r : Result Memory) (s : State) →
+pub empty : (inv : Invocation) (r : Result Memory) (s : State) →
     start inv r ≡ some s → trace_of s ≡ []
 empty inv (done m) s ok = ap trace_of (sym (some-injective _ _ ok))
 empty inv undefined s ok = ap trace_of (sym (some-injective _ _ ok))

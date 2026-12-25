@@ -20,7 +20,7 @@ pub data Dialogue : Type 0 where
   unknown : Dialogue
   exhausted : Dialogue
 
-abbrev observe : (State → Dialogue) → Step → Dialogue
+abbrev pub observe : (State → Dialogue) → Step → Dialogue
 observe go (next s) = go s
 observe go (grow n size granted refused) = allocate n size (go granted) (go refused)
 observe go (write fd ptr n bytes s) = send fd ptr n bytes (go s)
@@ -34,11 +34,11 @@ abbrev pub run : Program → ℕ → State → Dialogue
 run p zero _ = exhausted
 run p (suc n) s = observe (run p n) (step p s)
 
-abbrev enter : Program → Option State → Dialogue
+abbrev pub enter : Program → Option State → Dialogue
 enter _ none = unknown
 enter p (some s) = run p 150000 s
 
-abbrev launch : Option Program → Dialogue
+abbrev pub launch : Option Program → Dialogue
 launch none = unknown
 launch (some p) = enter p (start p)
 
