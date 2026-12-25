@@ -76,6 +76,8 @@ Copy the requested example from `$release/wasm/examples/` to a fresh directory. 
 
 For [a fare calculation](https://github.com/ever-guild/rattle/tree/main/tools/wasm#check-a-fare-from-mir) use `$release/wasm/examples/tickets/main.rt`. Build and run on Node.js. Expect `Fare 42` and exit 0. If the agreed check starts at the compiler’s MIR, run `rattle-wasm prove --from-mir` and `rattle-wasm verify --from-mir`. Report the `finite-mir` scope and the compiler assumption
 
+For [allocation failures](https://github.com/ever-guild/rattle/tree/main/tools/wasm#check-an-order-when-memory-runs-out) use `$release/wasm/examples/order/main.rt` with the same `--from-mir` commands. Expect `Order 17` on every path. Only a successful allocation lets the program print `Total 42`
+
 For [Counter](https://github.com/ever-guild/rattle/tree/main/tools/wasm#check-every-counter-path) copy `main.rt` from `$release/wasm/examples/counter`. Run `rattle-wasm build` and `rattle-wasm run`. The repeated request leaves the count at 7. The last request raises it to 8. Allow hours for the optional `counter` proof of 77 paths and 69 distinct traces
 
 When the project uses sequence numbers that wrap at 2³², start with [sequence](https://github.com/ever-guild/rattle/tree/main/tools/wasm#track-a-packet-sequence-across-zero). Run `rattle-wasm build --library`, `rattle-wasm prove`, `rattle-wasm verify` and `node main.mjs`. Expect `word-u32`, three exports and `4294967294 to 4, 6 packets`. Keep the project's arithmetic rules

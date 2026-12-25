@@ -84,9 +84,29 @@ Expect `scope: finite-mir`, `code: 0` and `outputBytes: 8` including the newline
 
 Change `Poll::Ready(1.5)` to `Poll::Ready(1.25)`. The old certificate fails. Build and run again to see `Fare 35`. Prove the new build and choose a new directory when exporting it
 
-You can use your own single-file program with the same commands. It must return within the [checked limits](../../spec/wasm.spec.md#finite-programs-from-mir) on one Node.js worker. It can write to stdout. Calls to other hosts, requests to grow memory and unsupported instructions leave the program without a certificate
+You can use your own single-file program with the same commands. It must return within the [checked limits](../../spec/wasm.spec.md#finite-programs-from-mir) on one Node.js worker. It can write to stdout and [initialize the heap](#check-an-order-when-memory-runs-out). Other host calls, different growth patterns and unsupported instructions leave the program without a certificate
 
 Use `--from-mir` only when the compiler’s MIR is the agreed starting point. The source digest identifies the input. This check assumes the compiler translated it correctly. Keep `proof: unchecked` on the build
+
+## Check an order when memory runs out
+
+An order has two fares. The program prints the order number before it puts the fares in a vector. It can only print the total once the vector has storage
+
+In a fresh directory, use the same installation as for the fare example
+
+```bash
+cp "$release/wasm/examples/order/main.rt" .
+rattle-wasm build
+rattle-wasm run
+rattle-wasm prove --from-mir
+rattle-wasm verify --from-mir
+```
+
+Expect `Order 17` and `Total 42` on separate lines. The [proof](proofs/output/src/HeapReport.antt) checks all 77 ways the allocator can retry or finish. Nine end in heap overflow. Those paths print only `Order 17`. The other 68 print both lines. The certificate reports 69 distinct MIR traces
+
+On two logical CPUs, `prove` took about 11 minutes for this example. `verify` repeats the check. If AnTT reaches a time or memory limit, the result stays unproved
+
+This check covers one heap initialization and up to 64 writes to stdout before or after it. Use [the Counter proof](#check-every-counter-path) for the source contract, timeouts and output limits
 
 ## Check address conversions
 

@@ -94,6 +94,8 @@ When the agreed starting point is the compiler’s MIR, use `rattle-wasm prove -
 
 Try the [fare calculation](../../tools/wasm/README.md#check-a-fare-from-mir) from `$release/wasm/examples/tickets/main.rt`. Expect `Fare 42`, a newline and exit 0. With a price of 1.25 expect `Fare 35`. Rebuild after the edit. The `finite-mir` certificate assumes the compiler produced the right MIR
 
+For an [allocation failure](../../tools/wasm/README.md#check-an-order-when-memory-runs-out) use `$release/wasm/examples/order/main.rt`. Check with `--from-mir`. All 77 paths print `Order 17`. Nine run out of memory before the total. Check the order of writes and refusals even if two runs print the same text. This proof covers one heap initialization
+
 For the [seconds example](../../tools/wasm/examples/seconds/), copy the directory from the matching release, build with `--library`, check both exports and run `node main.mjs`. Expect `125s = 2m 5s`
 
 For an independent check, use `rattle-wasm verify --emit-antt review` with a new private directory. For `finite-mir` put `--from-mir` before `--emit-antt`. [Check every module](../../tools/wasm/README.md#check-the-proof-with-antt) with the AnTT shipped with this adapter and no cache. Compare the module hashes with `modules` in the certificate. To check a changed program, start again with a fresh build
