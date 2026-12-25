@@ -12,7 +12,7 @@ With a balance of 60 and a limit of 100, a deposit of 50 leaves the balance at 6
 - [Replay a saved TON account](tools/tolk/README.md#compare-a-saved-ton-account), select a model by code hash and locate the first differing bit or reference
 - [Compare individual TVM steps](tvm-model/README.md#compare-individual-steps) in Fift, the interpreter and AnTT from the source checkout
 
-Use the [prebuilt tools](docs/index.md#install-the-release) from one tag and check [what each proof covers](tools/wasm/README.md#check-the-proofs)
+Use the [prebuilt tools](docs/index.md#install-the-release) from one tag and check [what the WASM proofs cover](tools/wasm/README.md#read-the-evidence)
 
 <details>
 <summary>Changes and verification details</summary>
