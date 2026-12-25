@@ -17,6 +17,8 @@ test('Call a library without a JS binding file and reject ABI drift', async (t) 
     writeFileSync(declarations, manifest)
     const report = build(source, bundle, 'library')
     assert.equal(report.declarations, sha(manifest))
+    assert.deepEqual(report.commands.generator.slice(0, 4), ['--export', 'credit', '--crate-name', 'app'])
+    assert.ok(!report.commands.generator.includes('--show'))
     const bytes = readFileSync(join(bundle, 'program.wasm'))
     assert.equal(report.module, sha(bytes))
     const calls = []

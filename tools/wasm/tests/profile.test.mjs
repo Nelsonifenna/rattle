@@ -78,7 +78,31 @@ test('Keep unknown abort kinds distinct from a lossy cast', async () => {
 test('Check source, module, host and report before execution', async () => {
     assert.throws(() => build(Buffer.from('fn main() { let n: u8 = false; }'), dir), /error/)
     assert.throws(() => build(Buffer.from('mod dependency;'), dir), /Unsupported/)
-    build(source, dir)
+    const report = build(source, dir)
+    const libs = ['core', 'os', 'access', 'global', 'alloc', 'heap', 'std']
+    const { compiler, generator } = report.commands
+    assert.deepEqual(compiler, [
+        'mir', '--library-crates', 'core,os,access,heap,global,alloc,std', '--crate-name', 'app',
+        ...libs.flatMap((name) => [
+            '--interface', 'stage/' + name + '.interface',
+            '--codegen-interface', 'stage/' + name + '.codegen-interface'
+        ]),
+        '--output', 'app.rtm', 'main.rt'
+    ])
+    assert.deepEqual(generator, [
+        '--crate-name', 'app', '--stack-size', '8388608', '--output', 'program.wasm',
+        ...libs.map((name) => 'stage/' + name + '.rtm'), 'app.rtm'
+    ])
+    const path = join(dir, 'build.json')
+    const original = readFileSync(path)
+    for (const commands of [
+        { compiler: compiler.slice(1), generator },
+        { compiler, generator: generator.toReversed() }
+    ]) {
+        writeFileSync(path, JSON.stringify({ ...report, commands }))
+        await assert.rejects(run(source, dir), /Bundle mismatch/)
+    }
+    writeFileSync(path, original)
     await assert.rejects(run(Buffer.from('different'), dir))
     for (const name of ['program.wasm', 'program.rtm', 'host.mjs', 'build.json']) {
         const path = join(dir, name)
