@@ -103,12 +103,12 @@ get-append-right (x ∷ xs) ys i =
     let eq : suc (length xs) + i ≡ suc (length xs + i) = omega in
     ap (get_elem? (x ∷ (xs ++ ys))) eq ∙ get-append-right xs ys i
 
-get-blank : (n i : ℕ) → i < n → get_elem? (blank n) i ≡ some 0
+pub get-blank : (n i : ℕ) → i < n → get_elem? (blank n) i ≡ some 0
 get-blank zero _ small = absurd omega
 get-blank (suc _) zero _ = refl
 get-blank (suc n) (suc i) small = get-blank n i omega
 
-length-blank : (n : ℕ) → length (blank n) ≡ n
+pub length-blank : (n : ℕ) → length (blank n) ≡ n
 length-blank zero = refl
 length-blank (suc n) = ap suc (length-blank n)
 

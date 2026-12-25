@@ -43,6 +43,7 @@ pub mod PureWord
 pub mod PureGuest
 pub mod PureCall
 pub mod PureLoaded
+pub mod PureLaunch
 pub mod PureSource
 pub mod PureLink
 pub mod CastExports
@@ -53,6 +54,9 @@ pub mod StructuredSource
 pub mod MirSource
 pub mod MirInitial
 pub mod MirStartup
+pub mod GuestStartup
+pub mod EntryLaunch
+pub mod CreditLaunch
 pub mod MirTogether
 pub mod Sections
 pub mod Source

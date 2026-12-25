@@ -123,7 +123,10 @@ from RattleWasmOutput.MirInitial use ${b ? 'sum' : 'literal'}
 from RattleWasmOutput.Sections use Entry as DecodedEntry, Projection
 from RattleWasmOutput.Packed use EntryRecords
 from RattleWasmOutput.MirStartup use startup
-from std.Option use none
+from RattleWasmOutput.GuestStartup use start as instantiate
+from RattleWasmOutput.EntryLaunch use launch
+from std.Bool use false
+from std.Option use none, some
 from RattleWasmOutput.MirDecoder use EntryUnit, entry-unit
 from RattleWasmOutput.Source use EntryLowering, lower-entry, Entry as SourceEntry, Translation, EntryEvidence, checked-entry, entry-terms
 from RattleWasmOutput.Trace use Agreement, agree
@@ -190,7 +193,10 @@ translation = (parsed, packed, linked, simulated, application)
 
 pub certificate : EntryEvidence entry-terms source-bytes mir-bytes module-bytes ${n}
 certificate = checked-entry (${rhs}) ${budget} ${imm} runtime names translation lowering
-    (startup mir-bytes none (tt, λ _. refl))
+    (launch mir-bytes module-bytes ${n} ${budget} ${imm}
+       (startup mir-bytes none (tt, λ _. refl))
+       (instantiate false (some ${imm}) module-bytes ((refl, refl, refl), refl))
+       application linked.2 linked.5)
 `
 }
 

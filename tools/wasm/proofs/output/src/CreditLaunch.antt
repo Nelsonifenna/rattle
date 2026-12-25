@@ -1,0 +1,44 @@
+-- Use the decoded Core frames and the MIR loader's state for the
+-- same invocation. The host chooses the limit for each account.
+from Prim.Native.Nat use ℕ
+from RattleWasmOutput.CounterMemory use Bytes
+from RattleWasmOutput.CreditSimulation use At, InFiles, Responds, instantiate
+from RattleWasmOutput.Deposit use foreign-id
+from RattleWasmOutput.GuestStartup use Started
+from RattleWasmOutput.MirStartup use Host, Startup, heap, target
+from RattleWasmOutput.MirTogether use limit as file-depth
+from RattleWasmOutput.Sections use read-credit, credit-frames
+from std.Bool use true
+from std.List use [], ◌∷◌
+from std.Option use some, none
+from std.Path use refl, ◌≡◌, subst
+
+abbrev pub Runs : (mir wasm : Bytes) → Startup mir (some foreign-id) →
+    Started true none wasm → InFiles mir wasm → Type 0
+Runs mir wasm source guest sim =
+    (limit : ℕ → ℕ) (host : Host) (answers : Responds (target host) limit) →
+    At limit (instantiate mir sim.0 sim.1 limit (target host) [ heap mir ] [] source.image
+        source.read refl (file-depth mir sim.3 [ heap mir ] [] source.image source.read)
+        source.free answers (source.loaded host)) (credit-frames guest.core)
+
+pub record Launch (mir wasm : Bytes) : Type 0 where
+  pub source : Startup mir (some foreign-id)
+  pub guest : Started true none wasm
+  pub frames : read-credit wasm ≡ credit-frames guest.core
+  pub linked : InFiles mir wasm
+  pub run : Runs mir wasm source guest linked
+
+pub launch : (mir wasm : Bytes) (source : Startup mir (some foreign-id))
+    (guest : Started true none wasm) →
+    read-credit wasm ≡ credit-frames guest.core → InFiles mir wasm → Launch mir wasm
+launch mir wasm source guest frames sim =
+    record {
+      source = source; guest = guest; frames = frames; linked = sim;
+      run = λ limit host answers.
+        let inst = instantiate mir sim.0 sim.1 limit (target host) [ heap mir ] [] source.image
+              source.read refl (file-depth mir sim.3 [ heap mir ] [] source.image source.read)
+              source.free answers (source.loaded host) in
+        let actual = sim.4 limit (target host) [ heap mir ] [] source.image
+              source.read refl source.free answers (source.loaded host) in
+        subst (At limit inst) frames actual
+    }

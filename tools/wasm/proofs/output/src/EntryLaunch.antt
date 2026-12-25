@@ -1,0 +1,83 @@
+-- Run the decoded Core module from the store created by instantiation.
+-- The corresponding MIR thread starts with the loader's actual blocks.
+from Prim.Native.Nat use ℕ, suc
+from RattleDenotation.Program use Program, no_foreign_code
+from RattleIntegers.Integer use pos
+from RattleLanguage.Syntax use u8
+from RattleLanguage.Target use x86_64
+from RattleLanguage.Value use Value
+from RattleMachine.Machine use MayHaveTrace, MayEnd, State, Steps, Starts, returned
+from RattleMachine.Thread use new_thread
+from RattleWasm.Machine use Config, Invocation, Run, halt, next
+from RattleWasm.Module use Module
+from RattleWasmOutput.CounterMemory use Bytes
+from RattleWasmOutput.Entry use name
+from RattleWasmOutput.EntrySimulation use
+    InFiles, Simulates, entry-prefix, entry-ending
+from RattleWasmOutput.GuestStartup use Started, fresh, signature, code
+from RattleWasmOutput.Layout use Executes, project
+from RattleWasmOutput.MirInitial use Keeps, Loaded, alone, starts
+from RattleWasmOutput.MirLink use Environment, Image, link, program
+from RattleWasmOutput.MirStartup use Startup, heap, target
+from RattleWasmOutput.Must use Forced, Safe, Safety, complete, initial, single, store-of
+from RattleWasmOutput.Trace use entry
+from std.Bool use false
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Option use some, none
+from std.Path use refl, ◌≡◌, subst
+
+run : (m : Module) {x z : Config} → Forced m x z → (k : ℕ) × Run m k x z
+run m complete = (0, halt)
+run m (single first _ _ rest) =
+    let tail = run m rest in (suc tail.0, next first tail.1)
+
+pub record Execution (p : Program) (l : Loaded p) (m : Module) (n budget : ℕ) : Type 0 where
+  pub begins : Starts p entry (alone l.memory (new_thread entry))
+  pub call : Invocation m name [] budget fresh [ n ] fresh
+  pub safety : Safe m (initial fresh) [ n ] fresh
+  pub prefixes : (k : ℕ) (x : Config) → Run m k (initial fresh) x →
+      MayHaveTrace p entry [] × ((s : State) × Steps p (alone l.memory (new_thread entry)) s
+        × Keeps l.memory s × (store-of x).memory ≡ fresh.memory)
+  pub returns : MayEnd p entry (returned (Value.int u8 (pos n))) []
+
+pub execute : (p : Program) (l : Loaded p) (n budget : ℕ) (imm file : Bytes) →
+    Simulates p l n imm → Executes n budget imm → Safety n imm →
+    (w : Started false (some imm) file) → Execution p l w.core n budget
+execute p l n budget imm file sim call safety w =
+    let m = w.core in
+    let t = signature m in
+    let c = code m in
+    let simulated = sim m t c fresh in
+    let path = run (project m t c imm) simulated.1 in
+    let proved : Execution p l (project m t c imm) n budget = record {
+          begins = starts p entry l;
+          call = call m t c fresh;
+          safety = safety m t c fresh;
+          prefixes = λ k x prefix.
+            let r = entry-prefix p l n imm m t c fresh simulated.0 simulated.1 simulated.2 k x prefix in
+            (r.0, (r.1.0, r.1.1, r.1.3.0, r.1.3.1));
+          returns = entry-ending p l n imm m t c fresh simulated.0 simulated.1 simulated.2 path.0 path.1
+        } in
+    subst (λ q. Execution p l q n budget) w.agrees proved
+
+pub record Launch (mir file : Bytes) (n budget : ℕ) (imm : Bytes) : Type 0 where
+  pub source : Startup mir none
+  pub guest : Started false (some imm) file
+  pub example : Execution (program (target no_foreign_code) source.image)
+      (source.loaded no_foreign_code) guest.core n budget
+  pub linked : (env : Environment) (before after : List Bytes) (i : Image) →
+      link (before ++ (mir ∷ after)) ≡ some i → env.target ≡ x86_64 →
+      (l : Loaded (program env i)) → Execution (program env i) l guest.core n budget
+
+pub launch : (mir file : Bytes) (n budget : ℕ) (imm : Bytes) →
+    Startup mir none → Started false (some imm) file → InFiles mir n imm →
+    Executes n budget imm → Safety n imm → Launch mir file n budget imm
+launch mir file n budget imm source guest sim call safety =
+    let first = sim (target no_foreign_code) [ heap mir ] [] source.image
+          source.read refl (source.loaded no_foreign_code) in
+    record {
+      source = source; guest = guest;
+      example = execute _ _ n budget imm file first call safety guest;
+      linked = λ env before after i ok arch l.
+        execute (program env i) l n budget imm file (sim env before after i ok arch l) call safety guest
+    }

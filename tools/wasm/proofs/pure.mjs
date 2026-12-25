@@ -24,11 +24,13 @@ export function libraryTerm(input) {
         (name, i) => `abbrev ${name} : Bytes\n${name} = ${data[i]}`
     )
     const plain = 'λ p id x found. simp (found, pure-bind)'
-    const row = '((refl, refl), refl, refl, refl, refl, refl, (' + plain + '), '
+    const row = '((refl, refl), refl, refl, refl, refl, refl, (' + plain + '), (λ st x. refl), '
     const rows = row.repeat(count) + 'tt' + ')'.repeat(count)
     return `from RattleTrees.Proofs.Tree use pure-bind
 from RattleWasmOutput.CounterMemory use Bytes
 from RattleWasmOutput.MirStartup use startup
+from RattleWasmOutput.GuestStartup use start as instantiate
+from std.Bool use false
 from std.Option use none
 from RattleWasmOutput.PureLink use Library, check
 from std.List use List, [], ◌∷◌, ◌++◌
@@ -41,7 +43,8 @@ assumptions = ${terms}
 
 pub certificate : Library src abi mir file assumptions ${count}
 certificate = check src abi mir file assumptions ${count} refl refl
-    (startup mir none (tt, λ _. refl)) refl refl refl refl
+    (startup mir none (tt, λ _. refl))
+    (instantiate false none file ((refl, refl, refl), tt)) refl refl refl refl
     ${rows}
 `
 }

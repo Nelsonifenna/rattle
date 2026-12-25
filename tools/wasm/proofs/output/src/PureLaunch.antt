@@ -1,0 +1,61 @@
+-- An exported u32 call starts at the selected slot. The argument is in
+-- local zero and the remaining locals come from the function body.
+from Prim.Native.Nat use ℕ, suc, ◌<◌, ◌^◌
+from RattleDenotation.Program use no_foreign_code
+from RattleWasm.Module use Module
+from RattleWasm.Numeric use Scalar, i32
+from RattleWasm.Typing use Signature
+from RattleWasmOutput.CounterCode use decode
+from RattleWasmOutput.CounterImage use Program as Guest
+from RattleWasmOutput.CounterMachine use Store, active, frame
+from RattleWasmOutput.CounterMemory use Bytes
+from RattleWasmOutput.ExactCast use Status, inside
+from RattleWasmOutput.GuestStartup use Started, Agrees, aligned, fresh, compact
+from RattleWasmOutput.MirLink use program
+from RattleWasmOutput.MirStartup use Startup, target, heap
+from RattleWasmOutput.PureCall use Expr, answer, guest, initial, invoke
+from RattleWasmOutput.PureLoaded use InFiles
+from RattleWasmOutput.PureSimulation use From
+from RattleWasmOutput.Sections use guest-module, ◌>>=◌
+from native.List use get_elem?, length
+from std.Bool use false
+from std.List use List, [], ◌∷◌
+from std.Option use Option, some, none
+from std.Path use refl, ◌≡◌
+
+abbrev enter : Module → ℕ → Store → ℕ → Signature → Option Status
+enter m slot st x sig = open-frame sig.parameters sig.results
+  where
+    open-frame : List Scalar → List Scalar → Option Status
+    open-frame [ i32 ] [ i32 ] = get_elem? m.codes slot >>= λ f.
+        decode f.code >>= λ body.
+        some (inside (active (frame body [] x (suc (length f.locals)) 1 []) [] st))
+    open-frame _ _ = none
+
+abbrev pub begin : Module → ℕ → Store → ℕ → Option Status
+begin m slot st x = get_elem? m.functions slot >>= λ index.
+    get_elem? m.types index >>= enter m slot st x
+
+abbrev pub Frame : Bytes → ℕ → Expr → Type 0
+Frame wasm slot e = (st : Store) (x : ℕ) →
+    (guest-module false wasm >>= λ m. begin m slot st x) ≡ some (initial e st x)
+
+pub record Call (mir wasm : Bytes) (id slot : ℕ) (e : Expr) : Type 0 where
+  pub source : Startup mir none
+  pub image : Started false none wasm
+  pub memory : Agrees fresh compact
+  pub frame : (st : Store) (x : ℕ) → begin image.core slot st x ≡ some (initial e st x)
+  pub first : (g : Guest) (view : Store → Bytes) (x : ℕ) → x < 2 ^ 32 →
+      From Status (guest e g view) (view compact) (source.loaded no_foreign_code).memory
+        (program (target no_foreign_code) source.image) (invoke id e x) (answer e x) (initial e compact x)
+
+pub launch : (mir wasm : Bytes) (id slot : ℕ) (e : Expr) → Startup mir none →
+    Started false none wasm → Frame wasm slot e → InFiles mir id e → Call mir wasm id slot e
+launch mir wasm id slot e source image exact sim =
+    let proof = sim (target no_foreign_code) [ heap mir ] [] source.image
+          source.read refl (source.loaded no_foreign_code) in
+    record {
+      source = source; image = image; memory = aligned;
+      frame = λ st x. rw image.decoded at (exact st x);
+      first = λ g. proof g compact
+    }

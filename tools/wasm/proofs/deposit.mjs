@@ -81,7 +81,10 @@ from RattleWasmOutput.CreditSimulation use CreditSimulated, simulate-credit, InF
 from RattleWasmOutput.History use Repeated, repeated
 from RattleWasmOutput.Packed use CreditRecords
 from RattleWasmOutput.MirStartup use startup
-from std.Option use some
+from RattleWasmOutput.CreditLaunch use launch
+from RattleWasmOutput.GuestStartup use start as instantiate
+from std.Bool use true
+from std.Option use some, none
 from RattleWasmOutput.MirDecoder use CreditUnit, credit-unit
 from RattleWasmOutput.Source use CreditLowering, lower-credit, Credit as SourceCredit, Deposit, CreditEvidence, credit-terms, queries, operations, checked-credit, corresponds, progress
 from RattleWasmOutput.Deposit use Trace, Agrees, agrees, Settlement, settle, foreign-id
@@ -142,7 +145,9 @@ history-proof = repeated module-bytes instructions
 
 pub certificate : CreditEvidence credit-terms queries operations source-bytes mir-bytes module-bytes
 certificate = checked-credit runtime names translation history-proof lowering
-    (startup mir-bytes (some foreign-id) (refl, λ _. refl))
+    (launch mir-bytes module-bytes
+       (startup mir-bytes (some foreign-id) (refl, λ _. refl))
+       (instantiate true none module-bytes ((refl, refl, refl), tt)) refl application)
 ${traces()}
 `
 }

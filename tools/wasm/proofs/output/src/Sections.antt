@@ -226,6 +226,7 @@ entry-module m t c image =
       (some (record m {
         memory = some (record { minimum = bounds.0; maximum = bounds.1 });
         globals = image.globals;
+        segments = [];
         types = slots t 0 11 ++ [ sig, t 12 ];
         functions = links image.imports ++ image.functions;
         exports = es;
@@ -287,6 +288,26 @@ read-credit file = decode file >>= λ m.
     definition m i >>= λ f. definition m 17 >>= λ g.
     function-body f.1 >>= λ entry. function-body g.1 >>= λ adapter.
     some (entry, adapter)
+
+-- Reconstruct the two credit frames from the Core index spaces. Check
+-- the parameter types and the expanded local declarations at each slot.
+abbrev same-scalars : List Scalar → List Scalar → Bool
+same-scalars [] [] = true
+same-scalars (i32 ∷ xs) (i32 ∷ ys) = same-scalars xs ys
+same-scalars (i64 ∷ xs) (i64 ∷ ys) = same-scalars xs ys
+same-scalars _ _ = false
+
+abbrev credit-slot : Module → ℕ → List Scalar → List (ℕ × ℕ) → Option Function
+credit-slot m slot args locals =
+    get_elem? m.functions slot >>= λ index. get_elem? m.types index >>= λ sig.
+    get_elem? m.codes slot >>= λ f. groups locals >>= λ expected.
+    end (sequence (length f.code) 11 f.code) >>= λ instructions.
+    cond (same-scalars sig.parameters args && same-scalars sig.results [ i64 ]
+          && same-scalars f.locals expected) (some (locals, instructions)) none
+
+abbrev pub credit-frames : Module → Option (Function × Function)
+credit-frames m = credit-slot m 16 [ i64, i64, i64 ] frame >>= λ entry.
+    credit-slot m 17 [ i64 ] adapter >>= λ caller. some (entry, caller)
 
 abbrev pub Instructions : Bytes → Type 0
 Instructions file = read-credit file ≡ some ((frame, body), (adapter, forward))
@@ -402,6 +423,38 @@ signatures ((ps, rs) ∷ ts) =
 abbrev bodies : List Bytes → Option (List Code)
 bodies [] = some []
 bodies (bs ∷ rest) = instructions bs >>= λ c. bodies rest >>= λ tail. some (c ∷ tail)
+
+-- The Core model has no imported function bodies. Reserve their slots
+-- with unreachable. Host transitions use the original import table.
+abbrev placeholders : List Import → List Code
+placeholders [] = []
+placeholders (_ ∷ rest) = record { locals = []; code = [ 0, 11 ] } ∷ placeholders rest
+
+abbrev memory-limits : List (ℕ × ℕ) → Option (ℕ × ℕ)
+memory-limits [ pair ] = some pair
+memory-limits _ = none
+
+-- Only the credit module exports the callback table. The other exports
+-- are functions or the sole linear memory. No element, start or data
+-- section can occur between the exports and the end of the module.
+abbrev function-exports : Bool → List Export → Option (List Binding)
+function-exports false xs = bindings xs
+function-exports true ((label, (kind, index)) ∷ xs) =
+    cond (equal label [ 99, 97, 108, 108, 98, 97, 99, 107, 115 ] &&
+          eqb kind 1 && eqb index 0) (bindings xs) none
+function-exports true [] = none
+
+abbrev pub guest-module : Bool → Bytes → Option Module
+guest-module callbacks file = decode file >>= λ image.
+    signatures image.types >>= λ ts. bodies image.code >>= λ code.
+    memory-limits image.memory >>= λ size.
+    function-exports callbacks image.exports >>= λ es.
+    some (record {
+      types = ts; functions = links image.imports ++ image.functions;
+      memory = some (record { minimum = size.0; maximum = size.1 });
+      globals = image.globals; exports = es;
+      codes = placeholders image.imports ++ code; segments = []
+    })
 
 -- Pin the complete rt.map_pages body, including its local declarations.
 abbrev allocator : Bytes

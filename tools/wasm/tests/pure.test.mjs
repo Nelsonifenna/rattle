@@ -165,6 +165,9 @@ test('Reject fresh proofs for changed source, duplicate ABI keys, MIR, exports, 
         { abi: Buffer.from(abi.toString().replace('"imports"', '"imports": [], "imports"')) },
         { mir: change(mir, 'app::seconds_left', 5, 65) },
         { mir: change(mir, mir.subarray(-8), 0, mir.at(-8) ^ 1) },
+        // Neither edit touches the function bodies. The engine accepts both.
+        { wasm: change(wasm, Buffer.from([5, 6, 1, 1, 130, 1, 128, 32]), 4, 129) },
+        { wasm: change(wasm, Buffer.from([5, 6, 1, 1, 130, 1, 128, 32]), 7, 31) },
         { wasm: change(wasm, Buffer.from([...Buffer.from('seconds_left'), 0, 16]), 13, 15) },
         { wasm: change(wasm, Buffer.from([32, 0, 65, 60, 112, 33, 3]), 4, 110) },
         { terms: terms.slice(0, -1) }
@@ -192,6 +195,9 @@ blocks = refl
     const isolated = proof.replace('(λ p id x found. simp (found, pure-bind))', 'refl')
     assert.notEqual(isolated, proof)
     assert.throws(() => verifyTerm(isolated), /TypeMismatch.*certificate/)
+    const noFrame = proof.replace('(λ st x. refl), ', '')
+    assert.notEqual(noFrame, proof)
+    assert.throws(() => verifyTerm(noFrame), /TypeMismatch.*certificate/)
 
     // Change the limit and recompute the file checksums in AnTT. The file
     // still decodes, but the certificate must use the installed type depth.

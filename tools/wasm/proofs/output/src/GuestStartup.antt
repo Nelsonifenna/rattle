@@ -1,0 +1,105 @@
+-- Instantiate the memory and globals from the guest's own sections.
+-- The decoder reserves each imported slot. Calls into the host still
+-- use the import table and the contract of the selected profile.
+from Prim.Native.Nat use ℕ, shift_right-div, shift_left-mul, ◌*◌, ◌<◌
+from RattleWasm.Machine use Instantiated, Store, blank, with-memory, placed-none
+from RattleWasm.Module use Code, Global, Module
+from RattleWasm.Numeric use i32
+from RattleWasm.Typing use Signature
+from RattleWasmOutput.CounterMachine use Store as Compact
+from RattleWasmOutput.CounterMemory use Bytes, load
+from RattleWasmOutput.MemorySimulation use get-blank, length-blank
+from native.Bits use zero-bit_and
+from native.Nat use zero-div, zero-mul
+from RattleWasmOutput.Layout use project
+from RattleWasmOutput.Sections use guest-module
+from native.List use get_elem?, length
+from std.Bool use Bool, true, false, cond
+from std.List use List, [], ◌∷◌, map
+from std.Option use Option, some, none
+from std.Path use refl, ◌≡◌, subst
+
+abbrev globals : List Global
+globals = [
+    record { mutable = true; scalar = i32; value = 8454144 },
+    record { mutable = true; scalar = i32; value = 8519680 }
+]
+
+abbrev pub fresh : Store
+fresh = record { globals = [ 8454144, 8519680 ]; memory = blank (130 * 65536) }
+
+abbrev pub compact : Compact
+compact = record { stack = 8454144; heap = 8519680; pages = 130; ram = [] }
+
+same-zero : (b : Bool) → ◌≡◌ {A = ℕ} (cond b 0 0) 0
+same-zero true = refl
+same-zero false = refl
+
+-- One machine stores a byte list. The other allocates blocks on the
+-- first write. Compare reads, including the last byte of each page.
+pub clear : (at n : ℕ) → load [] at n ≡ 0
+clear at n = simp (shift_right-div, zero-div, zero-bit_and, shift_left-mul, zero-mul, same-zero)
+
+abbrev pub Agrees : Store → Compact → Type 0
+Agrees a b = (a.globals ≡ [ b.stack, b.heap ]) × (length a.memory ≡ b.pages * 65536)
+    × ((i : ℕ) → i < b.pages * 65536 → get_elem? a.memory i ≡ some (load b.ram i 1))
+
+pub aligned : Agrees fresh compact
+aligned = (refl, length-blank (130 * 65536), λ i small.
+    rw (clear i 1) (get-blank (130 * 65536) i small))
+
+abbrev Bounds : Module → Type 0
+Bounds m = (m.memory ≡ some (record { minimum = 130; maximum = 4096 }))
+    × (m.segments ≡ []) × (m.globals ≡ globals)
+
+pub instantiate : (m : Module) → Bounds m → Instantiated m fresh
+instantiate m ok =
+    let good : Instantiated m (record { globals = map (λ g. g.value) m.globals; memory = fresh.memory }) =
+          with-memory {l = record { minimum = 130; maximum = 4096 }} {memory = fresh.memory}
+            ok.0 (rw ok.1 placed-none) in
+    subst (λ gs. Instantiated m (record { globals = map (λ g. g.value) gs; memory = fresh.memory }))
+      ok.2 good
+
+abbrev pub signature : Module → ℕ → Signature
+signature m i = elim (get_elem? m.types i) [
+    | none ↦ record { parameters = []; results = [] }
+    | some t ↦ t
+]
+
+abbrev pub code : Module → ℕ → Code
+code m i = elim (get_elem? m.codes i) [
+    | none ↦ record { locals = []; code = [ 0, 11 ] }
+    | some c ↦ c
+]
+
+-- Entry uses the two reachable slots of the module. Fill every other
+-- slot from this same decode and check the whole projection.
+abbrev pub Shape : Option Bytes → Module → Type 0
+Shape none m = Unit {0}
+Shape (some imm) m = project m (signature m) (code m) imm ≡ m
+
+abbrev accepts : Option Bytes → Option Module → Type 0
+accepts _ none = ⊥
+accepts entry (some m) = Bounds m × Shape entry m
+
+abbrev pub Ready : Bool → Option Bytes → Bytes → Type 0
+Ready callbacks entry file = accepts entry (guest-module callbacks file)
+
+pub record Started (callbacks : Bool) (entry : Option Bytes) (file : Bytes) : Type 0 where
+  pub core : Module
+  pub decoded : guest-module callbacks file ≡ some core
+  pub layout : Bounds core
+  pub loaded : Instantiated core fresh
+  pub agrees : Shape entry core
+
+abbrev pub start : (callbacks : Bool) (entry : Option Bytes) (file : Bytes) →
+    Ready callbacks entry file → Started callbacks entry file
+start callbacks entry file valid = go (guest-module callbacks file) refl
+  where
+    go : (parsed : Option Module) → guest-module callbacks file ≡ parsed → Started callbacks entry file
+    go none h = absurd (rw h at valid)
+    go (some m) h =
+        let input : accepts entry (some m) = rw h at valid in
+        record {
+          core = m; decoded = h; layout = input.0; loaded = instantiate m input.0; agrees = input.1
+        }

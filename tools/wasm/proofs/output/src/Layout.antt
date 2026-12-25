@@ -44,6 +44,7 @@ Layout bytes helpers names body =
 abbrev pub project : Module → (ℕ → Signature) → (ℕ → Code) → List ℕ → Module
 project m t c imm = record m {
   memory = some (record { minimum = 130; maximum = 4096 });
+  segments = [];
   globals = [
     record { mutable = true; scalar = i32; value = 8454144 },
     record { mutable = true; scalar = i32; value = 8519680 } ];

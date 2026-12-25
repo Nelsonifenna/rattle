@@ -15,7 +15,7 @@ from RattleLanguage.Value use Value
 from RattleDenotation.Denotation use run_function
 from RattleWasmOutput.StructuredSource use
     SFunc, lower-func, eval-func, lower-func-sound, entry-sfunc, credit-body, credit-sfunc, wrapper-sfunc
-from RattleWasmOutput.Deposit use mir as credit-mir, wrapper as limit-wrapper, credit-id, limit-id, foreign-id
+from RattleWasmOutput.Deposit use mir as credit-mir, wrapper as limit-wrapper, credit-id, limit-id
 from RattleWasmOutput.Entry use literal-rhs, sum-rhs, mir as entry-mir, source as context
 from RattleWasmOutput.EntrySimulation use EntrySimulated, InFiles
 from RattleWasmOutput.CreditSimulation use CreditSimulated, InFiles as CreditInFiles
@@ -23,7 +23,8 @@ from RattleWasmOutput.MirDecoder use EntryUnit, CreditUnit
 from RattleWasmOutput.Packed use EntryRecords, CreditRecords
 from RattleWasmOutput.Trace use Agreement, main-id
 from RattleWasmOutput.MirSource use Resolves, resolution
-from RattleWasmOutput.MirStartup use Startup
+from RattleWasmOutput.EntryLaunch use Launch
+from RattleWasmOutput.CreditLaunch use Launch as CreditLaunch
 from RattleWasmOutput.MirLink use resolve
 from RattleWasmOutput.Deposit use Bound, Agrees, Settlement, program, invoke, word as u64-value, settle
 from RattleWasmOutput.History use Repeated
@@ -329,10 +330,11 @@ pub data EntryEvidence : List Bytes → Bytes → Bytes → Bytes → ℕ → Ty
     checked-entry : {source mir wasm : Bytes} {n : ℕ}
         → (rhs : Rvalue) (budget : ℕ) (imm : Bytes) (runtime : List Bytes) (names : Bytes)
         → Translation source mir wasm rhs n budget imm runtime names
-        → EntryLowering source mir rhs → Startup mir none → EntryEvidence entry-terms source mir wasm n
+        → EntryLowering source mir rhs → Launch mir wasm n budget imm
+        → EntryEvidence entry-terms source mir wasm n
 
 pub data CreditEvidence : List Bytes → Signatures → Signatures → Bytes → Bytes → Bytes → Type 0 where
     checked-credit : {source mir wasm : Bytes} → (runtime : List Bytes) (names : Bytes)
         → Deposit source mir wasm runtime names → Repeated wasm
-        → CreditLowering source mir → Startup mir (some foreign-id)
+        → CreditLowering source mir → CreditLaunch mir wasm
         → CreditEvidence credit-terms queries operations source mir wasm
