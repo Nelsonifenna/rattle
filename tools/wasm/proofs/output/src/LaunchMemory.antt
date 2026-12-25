@@ -1,0 +1,92 @@
+-- Match the concrete MIR startup with every allowed instantiation of
+-- the decoded guest. The full MIR state still carries both C records.
+from RattleMachine.Machine use State, running, halted
+from RattleMemory.Memory use Block, Memory, static
+from RattleWasmOutput.MirInitial use Keeps
+from RattleWasm.Machine use Store, Instantiated
+from RattleWasm.Module use Limits
+from RattleWasmOutput.CounterMemory use Bytes
+from RattleWasmOutput.Crossings use Encodes, query, entry
+from RattleWasmOutput.GuestStartup use Started, fresh
+from RattleWasmOutput.InitialMemory use check, checked, accepts
+from RattleWasmOutput.MemorySimulation use BacksMemory
+from std.Bool use Bool, true
+from std.List use [], ◌∷◌
+from std.Option use Option
+from std.Path use refl, ◌≡◌
+
+-- Halting drops the source world. Every live prefix still has to
+-- account for all stored bytes and the original block identities.
+abbrev pub During : (Bytes → Memory → Type 0) → Bytes → State → Type 0
+During relation bs (running _ w) = relation bs w.memory
+During _ _ (halted _ _) = Unit {0}
+
+pub preserve : (relation : Bytes → Memory → Type 0) (bs : Bytes) (ram : Memory) →
+    relation bs ram → (xs : Bytes) (s : State) → Keeps ram s → xs ≡ bs → During relation xs s
+preserve _ _ _ valid _ (running _ _) kept fixed = rw (kept, fixed) valid
+preserve _ _ _ _ _ (halted _ _) _ _ = tt
+
+abbrev bounds : Limits
+bounds = record { minimum = 130; maximum = 4096 }
+
+abbrev pub Ready : Memory → Type 0
+Ready ram = check 8519680 (λ _. 0) ram ≡ true
+
+pub record Paired {cb : Bool} {arg : Option Bytes} {file : Bytes}
+    (guest : Started cb arg file) (ram : Memory) : Type 0 where
+  pub initial : BacksMemory fresh.memory ram
+  pub prefix : (xs : Bytes) (s : State) → Keeps ram s → xs ≡ fresh.memory → During BacksMemory xs s
+  pub every : (st : Store) → Instantiated guest.core st → BacksMemory st.memory ram
+
+pub pair : {cb : Bool} {arg : Option Bytes} {file : Bytes} →
+    (guest : Started cb arg file) (ram : Memory) → Ready ram → Paired guest ram
+pair guest ram ok =
+    let bound : accepts bounds guest.core.segments ram ≡ true = rw guest.layout.1 ok in
+    let proof = checked guest.core bounds ram guest.layout.0 bound in
+    let first = proof.every fresh guest.loaded in
+    record {
+      initial = first;
+      prefix = preserve BacksMemory fresh.memory ram first;
+      every = proof.every
+    }
+
+-- Each descriptor includes the function ID, path, role, external name,
+-- packed signature, slice flags and checksum. Both are private to the linker.
+abbrev Query : Block → Type 0
+Query b = Encodes b 8974722497456580439 query
+
+abbrev Entry : Block → Type 0
+Entry b = Encodes b 10754991086864930127 entry
+
+abbrev Heap : Block → Type 0
+Heap h = h.kind ≡ static 3852576217429683458
+
+abbrev pub Recorded : Memory → Type 0
+Recorded (q ∷ e ∷ h ∷ []) = Query q × Entry e × Heap h × Ready [ h ]
+Recorded _ = ⊥
+
+abbrev pub Split : Bytes → Memory → Type 0
+Split bs (q ∷ e ∷ h ∷ []) = Query q × Entry e × Heap h × BacksMemory bs [ h ]
+Split _ _ = ⊥
+
+pub record Credit {file : Bytes} {arg : Option Bytes}
+    (guest : Started true arg file) (ram : Memory) : Type 0 where
+  pub imported : Block
+  pub exported : Block
+  pub heap : Block
+  pub all : ram ≡ [ imported, exported, heap ]
+  pub limit-call : Encodes imported 8974722497456580439 query
+  pub credit-call : Encodes exported 10754991086864930127 entry
+  pub allocator : Heap heap
+  pub visible : Paired guest [ heap ]
+  pub initial : Split fresh.memory ram
+
+pub credit : {file : Bytes} {arg : Option Bytes} →
+    (guest : Started true arg file) (ram : Memory) → Recorded ram → Credit guest ram
+credit guest (q ∷ e ∷ h ∷ []) ok = record {
+    imported = q; exported = e; heap = h; all = refl;
+    limit-call = ok.0; credit-call = ok.1; allocator = ok.2;
+    visible = pair guest [ h ] ok.3;
+    initial = (ok.0, ok.1, ok.2, (pair guest [ h ] ok.3).initial)
+}
+credit _ _ bad = absurd bad

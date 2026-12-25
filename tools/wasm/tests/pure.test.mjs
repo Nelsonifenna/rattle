@@ -195,9 +195,12 @@ blocks = refl
     const isolated = proof.replace('(λ p id x found. simp (found, pure-bind))', 'refl')
     assert.notEqual(isolated, proof)
     assert.throws(() => verifyTerm(isolated), /TypeMismatch.*certificate/)
-    const noFrame = proof.replace('(λ st x. refl), ', '')
+    const noFrame = proof.replace('(λ st x. refl)', '(λ st x. tt)')
     assert.notEqual(noFrame, proof)
     assert.throws(() => verifyTerm(noFrame), /TypeMismatch.*certificate/)
+    const noView = proof.replace('λ g v w. (refl, refl)', 'λ g v w. (refl, tt)')
+    assert.notEqual(noView, proof)
+    assert.throws(() => verifyTerm(noView), /TypeMismatch.*certificate/)
 
     // Change the limit and recompute the file checksums in AnTT. The file
     // still decodes, but the certificate must use the installed type depth.

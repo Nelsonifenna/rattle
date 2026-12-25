@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { build, sha } from '../driver.mjs'
 import { certify } from '../proofs/certificate.mjs'
-import { depositTerm } from '../proofs/deposit.mjs'
+import { depositTerm, list, records } from '../proofs/deposit.mjs'
 import { verifyApplication, verifyTerm } from '../proofs/entry.mjs'
 
 test('Replay credit from source and reject independent changes', async (t) => {
@@ -79,6 +79,47 @@ test('Reject holes and unsupported source programs', async (t) => {
     build(source, bundle)
     await assert.rejects(certify(project, false), /Expected a u8 literal/)
     await assert.rejects(certify(project, true), /ENOENT.*certificate.json/)
+})
+
+test('Reject a different C symbol in the loaded MIR even with fresh checksums', (t) => {
+    const source = read(new URL('../examples/credit/main.rt', import.meta.url))
+    const project = mkdtempSync(join(tmpdir(), 'credit symbol '))
+    t.after(() => rmSync(project, { recursive: true, force: true }))
+    copyFileSync(new URL('../examples/credit/ffi.json', import.meta.url), join(project, 'ffi.json'))
+    const out = join(project, '.rattle-wasm')
+    mkdirSync(out)
+    build(source, out, 'library')
+    const mir = read(join(out, 'program.rtm'))
+    const module = read(join(out, 'program.wasm'))
+
+    // Keep the function ID, path, type and both executable bodies. Replace
+    // the external name in the import record and renew both checksums.
+    const marker = Buffer.from('app::limit\x00\x01\x05limit')
+    const at = mir.indexOf(marker)
+    assert.notEqual(at, -1)
+    assert.equal(mir.lastIndexOf(marker), at)
+    const start = at - 1
+    const end = start + 39
+    const rest = Buffer.from(mir.subarray(start, end))
+    assert.equal(rest[marker.length], 't'.charCodeAt(0))
+    rest[marker.length] = 's'.charCodeAt(0)
+    const term = depositTerm(module, mir, source)
+    const changed = `from RattleWasmOutput.MirFile use checksum
+` + term.replace(
+        'abbrev mir-bytes : List ℕ\nmir-bytes = ' + records(mir),
+        `abbrev edited : List ℕ
+edited = ${list(rest)}
+
+abbrev payload : List ℕ
+payload = ${list(mir.subarray(58, start))} ++ edited ++ checksum edited ++
+    ${list(mir.subarray(end + 8, -8))}
+
+abbrev mir-bytes : List ℕ
+mir-bytes = ${list(mir.subarray(0, 58))} ++ payload ++ checksum payload`
+    )
+    assert.match(changed, /abbrev edited/)
+    verifyTerm(changed.slice(0, changed.indexOf('pub certificate :')))
+    assert.throws(() => verifyTerm(changed), /TypeMismatch.*certificate/)
 })
 
 test('Reject a different MIR balance even when the module is unchanged', () => {

@@ -15,6 +15,8 @@ from RattleWasmOutput.Entry use name
 from RattleWasmOutput.EntrySimulation use
     InFiles, Simulates, entry-prefix, entry-ending
 from RattleWasmOutput.GuestStartup use Started, fresh, signature, code
+from RattleWasmOutput.LaunchMemory use Ready, Paired, pair, During
+from RattleWasmOutput.MemorySimulation use BacksMemory
 from RattleWasmOutput.Layout use Executes, project
 from RattleWasmOutput.MirInitial use Keeps, Loaded, alone, starts
 from RattleWasmOutput.MirLink use Environment, Image, link, program
@@ -63,6 +65,7 @@ execute p l n budget imm file sim call safety w =
 pub record Launch (mir file : Bytes) (n budget : ℕ) (imm : Bytes) : Type 0 where
   pub source : Startup mir none
   pub guest : Started false (some imm) file
+  pub memory : Paired guest (source.loaded no_foreign_code).memory
   pub example : Execution (program (target no_foreign_code) source.image)
       (source.loaded no_foreign_code) guest.core n budget
   pub linked : (env : Environment) (before after : List Bytes) (i : Image) →
@@ -70,14 +73,29 @@ pub record Launch (mir file : Bytes) (n budget : ℕ) (imm : Bytes) : Type 0 whe
       (l : Loaded (program env i)) → Execution (program env i) l guest.core n budget
 
 pub launch : (mir file : Bytes) (n budget : ℕ) (imm : Bytes) →
-    Startup mir none → Started false (some imm) file → InFiles mir n imm →
+    (source : Startup mir none) → (guest : Started false (some imm) file) →
+    Ready (source.loaded no_foreign_code).memory → InFiles mir n imm →
     Executes n budget imm → Safety n imm → Launch mir file n budget imm
-launch mir file n budget imm source guest sim call safety =
+launch mir file n budget imm source guest ready sim call safety =
     let first = sim (target no_foreign_code) [ heap mir ] [] source.image
           source.read refl (source.loaded no_foreign_code) in
     record {
       source = source; guest = guest;
+      memory = pair guest (source.loaded no_foreign_code).memory ready;
       example = execute _ _ n budget imm file first call safety guest;
       linked = λ env before after i ok arch l.
         execute (program env i) l n budget imm file (sim env before after i ok arch l) call safety guest
     }
+
+pub at-prefix : {mir file : Bytes} {n budget : ℕ} {imm : Bytes} →
+    (accepted : Launch mir file n budget imm) → (k : ℕ) (x : Config) →
+    Run accepted.guest.core k (initial fresh) x →
+    let p = program (target no_foreign_code) accepted.source.image in
+    let l = accepted.source.loaded no_foreign_code in
+    MayHaveTrace p entry [] × ((s : State) × Steps p (alone l.memory (new_thread entry)) s
+      × During BacksMemory (store-of x).memory s)
+at-prefix accepted k x run =
+    let trace = accepted.example.prefixes k x run in
+    let reached = trace.1 in
+    (trace.0, (reached.0, reached.1,
+        accepted.memory.prefix (store-of x).memory reached.0 reached.2 reached.3))

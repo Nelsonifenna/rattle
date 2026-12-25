@@ -2,26 +2,32 @@
 -- local zero and the remaining locals come from the function body.
 from Prim.Native.Nat use ℕ, suc, ◌<◌, ◌^◌
 from RattleDenotation.Program use no_foreign_code
+from RattleMachine.Machine use State, Steps, MayHaveTrace
+from RattleMachine.Thread use new_thread
 from RattleWasm.Module use Module
 from RattleWasm.Numeric use Scalar, i32
 from RattleWasm.Typing use Signature
 from RattleWasmOutput.CounterCode use decode
 from RattleWasmOutput.CounterImage use Program as Guest
 from RattleWasmOutput.CounterMachine use Store, active, frame
-from RattleWasmOutput.CounterMemory use Bytes
-from RattleWasmOutput.ExactCast use Status, inside
+from RattleWasmOutput.CounterMemory use Bytes, load
+from RattleWasmOutput.ExactCast use Status, inside, snapshot
 from RattleWasmOutput.GuestStartup use Started, Agrees, aligned, fresh, compact
+from RattleWasmOutput.LaunchMemory use Paired, During
+from RattleWasmOutput.MemorySimulation use BacksMemory
+from RattleWasmOutput.MirInitial use alone
 from RattleWasmOutput.MirLink use program
 from RattleWasmOutput.MirStartup use Startup, target, heap
 from RattleWasmOutput.PureCall use Expr, answer, guest, initial, invoke
 from RattleWasmOutput.PureLoaded use InFiles
-from RattleWasmOutput.PureSimulation use From
+from RattleWasmOutput.PureSimulation use From, Walk
+from RattleWasmOutput.Simulation use stop, more
 from RattleWasmOutput.Sections use guest-module, ◌>>=◌
 from native.List use get_elem?, length
 from std.Bool use false
 from std.List use List, [], ◌∷◌
 from std.Option use Option, some, none
-from std.Path use refl, ◌≡◌
+from std.Path use refl, ◌≡◌, ◌∙◌, ap, sym
 
 abbrev enter : Module → ℕ → Store → ℕ → Signature → Option Status
 enter m slot st x sig = open-frame sig.parameters sig.results
@@ -36,26 +42,79 @@ abbrev pub begin : Module → ℕ → Store → ℕ → Option Status
 begin m slot st x = get_elem? m.functions slot >>= λ index.
     get_elem? m.types index >>= enter m slot st x
 
+-- Changing the observed bytes preserves the instruction step, including
+-- the abort reason selected by each operation.
+abbrev pub Observes : Expr → Type 0
+Observes e = (g : Guest) (v w : Store → Bytes) →
+    ((guest e g v).next ≡ (guest e g w).next) × ((guest e g v).view ≡ (λ t. v (snapshot t)))
+
 abbrev pub Frame : Bytes → ℕ → Expr → Type 0
-Frame wasm slot e = (st : Store) (x : ℕ) →
-    (guest-module false wasm >>= λ m. begin m slot st x) ≡ some (initial e st x)
+Frame wasm slot e = ((st : Store) (x : ℕ) →
+    (guest-module false wasm >>= λ m. begin m slot st x) ≡ some (initial e st x)) × Observes e
 
 pub record Call (mir wasm : Bytes) (id slot : ℕ) (e : Expr) : Type 0 where
   pub source : Startup mir none
   pub image : Started false none wasm
   pub memory : Agrees fresh compact
+  pub shared : Paired image (source.loaded no_foreign_code).memory
+  pub observes : Observes e
   pub frame : (st : Store) (x : ℕ) → begin image.core slot st x ≡ some (initial e st x)
   pub first : (g : Guest) (view : Store → Bytes) (x : ℕ) → x < 2 ^ 32 →
       From Status (guest e g view) (view compact) (source.loaded no_foreign_code).memory
         (program (target no_foreign_code) source.image) (invoke id e x) (answer e x) (initial e compact x)
 
-pub launch : (mir wasm : Bytes) (id slot : ℕ) (e : Expr) → Startup mir none →
-    Started false none wasm → Frame wasm slot e → InFiles mir id e → Call mir wasm id slot e
-launch mir wasm id slot e source image exact sim =
+pub launch : (mir wasm : Bytes) (id slot : ℕ) (e : Expr) →
+    (source : Startup mir none) → (image : Started false none wasm) →
+    Paired image (source.loaded no_foreign_code).memory → Frame wasm slot e → InFiles mir id e → Call mir wasm id slot e
+launch mir wasm id slot e source image shared exact sim =
     let proof = sim (target no_foreign_code) [ heap mir ] [] source.image
           source.read refl (source.loaded no_foreign_code) in
     record {
-      source = source; image = image; memory = aligned;
-      frame = λ st x. rw image.decoded at (exact st x);
+      source = source; image = image; memory = aligned; shared = shared;
+      observes = exact.1;
+      frame = λ st x. rw image.decoded at (exact.0 st x);
       first = λ g. proof g compact
     }
+
+-- Looking at a value never changes a guest step. Replay the same prefix
+-- with one observation for each address, including bytes at page boundaries.
+mod _ {mir wasm : Bytes} {id slot : ℕ} {e : Expr}
+    (call : Call mir wasm id slot e) (g : Guest) (x : ℕ) where
+  abbrev pub Path : (Store → Bytes) → Status → Status → Type 0
+  Path v = Walk Status (guest e g v) (v compact) (call.source.loaded no_foreign_code).memory
+      (program (target no_foreign_code) call.source.image) (invoke id e x) (answer e x)
+
+  again : (v w : Store → Bytes) {t u : Status} → Path v t u → Path w t u
+  again _ _ stop = stop
+  again v w (more {t} {u} first rest) =
+      let same = (call.observes g w v).0 in
+      more (ap (λ step. step t) same ∙ first) (again v w rest)
+
+  mod _ (small : x < 2 ^ 32) (v : Store → Bytes) (t : Status) (path : Path v (initial e compact x) t) where
+    pub same : (observe : Store → Bytes) → observe (snapshot t) ≡ observe compact
+    same observe =
+        let run = call.first g observe x small in
+        let hit = run.prefixes t (again v observe path) in
+        sym (ap (λ f. f t) (call.observes g observe v).1) ∙ hit.1.3.1
+
+    pub agrees : Agrees fresh (snapshot t)
+    agrees =
+        let globals = same (λ s. [ s.stack, s.heap ]) in
+        let pages : (snapshot t).pages ≡ compact.pages = cc (same (λ s. [ s.pages ])) in
+        (rw globals aligned.0,
+         rw pages aligned.1,
+         λ i inside.
+           let equal : load (snapshot t).ram i 1 ≡ load compact.ram i 1 =
+                 cc (same (λ s. [ load s.ram i 1 ])) in
+           rw equal (aligned.2 i (rw pages at inside)))
+
+    pub at-prefix :
+        let p = program (target no_foreign_code) call.source.image in
+        let l = call.source.loaded no_foreign_code in
+        MayHaveTrace p (invoke id e x) [] × Agrees fresh (snapshot t) ×
+          ((s : State) × Steps p (alone l.memory (new_thread (invoke id e x))) s
+            × During BacksMemory fresh.memory s)
+    at-prefix =
+        let hit = (call.first g v x small).prefixes t path in
+        let r = hit.1 in
+        (hit.0, agrees, (r.0, r.1, call.shared.prefix fresh.memory r.0 r.3.0 refl))

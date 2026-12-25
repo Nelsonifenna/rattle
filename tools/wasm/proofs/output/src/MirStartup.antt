@@ -13,7 +13,7 @@ from RattleMemory.Result use Result, done
 from RattleTrees.Node use ◌⊕◌
 from RattleTrees.Tree use Tree
 from RattleWasmOutput.MirDecoder use Bytes, Record
-from RattleWasmOutput.MirFile use File, decode-file, encode-file
+from RattleWasmOutput.MirFile use decode-file, encode-file
 from RattleWasmOutput.MirInitial use Loaded
 from RattleWasmOutput.MirLink use Environment, Image, link, program, function-at
 from RattleWasmOutput.Trace use placement

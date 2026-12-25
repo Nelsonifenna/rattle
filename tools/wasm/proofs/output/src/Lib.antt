@@ -58,6 +58,8 @@ pub mod GuestStartup
 pub mod InitialData
 pub mod InitialMemory
 pub mod StaticImage
+pub mod Crossings
+pub mod LaunchMemory
 pub mod EntryLaunch
 pub mod CreditLaunch
 pub mod MirTogether

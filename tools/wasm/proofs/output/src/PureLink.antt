@@ -1,6 +1,7 @@
 -- Resolve the entire public interface. Neither symbol IDs, export slots nor
 -- source expressions come from the certificate producer.
 from Prim.Native.Nat use suc, ℕ
+from RattleDenotation.Program use no_foreign_code
 from RattleDenotation.Denotation use run_function
 from RattleLanguage.Value use Value
 from RattleWasm.Numeric use Scalar, i32, i64
@@ -18,6 +19,7 @@ from RattleWasmOutput.PureSource use Function, manifest, parse
 from RattleWasmOutput.MirTogether use Standard
 from RattleWasmOutput.MirStartup use Startup
 from RattleWasmOutput.GuestStartup use Started
+from RattleWasmOutput.LaunchMemory use Ready as SameBytes, Paired, pair
 from RattleWasmOutput.PureLoaded use Plain, InFiles, extend
 from RattleWasmOutput.PureLaunch use Frame, Call, launch
 from RattleWasmOutput.PureWord use fixed, input, mask, quotient, remainder, toggle, union, using
@@ -120,10 +122,11 @@ All _ _ _ _ [] = Unit {0}
 All mir file rows slot (f ∷ fs) = Linked mir file rows slot f × All mir file rows (suc slot) fs
 
 link : (mir file : Bytes) (rows : Functions) (slot : ℕ) (fs : List Function)
-    → Standard mir → Startup mir none → Started false none file → Ready mir file rows slot fs
+    → Standard mir → (boot : Startup mir none) → (guest : Started false none file)
+    → Paired guest (boot.loaded no_foreign_code).memory → Ready mir file rows slot fs
     → All mir file rows slot fs
-link _ _ _ _ [] _ _ _ _ = tt
-link mir file rows slot (f ∷ fs) standard boot guest
+link _ _ _ _ [] _ _ _ _ _ = tt
+link mir file rows slot (f ∷ fs) standard boot guest shared
     (ok, unique, row, actual, selected, physical, plain, frame, tail) =
     let decoded = resolution [ mir ] (symbol mir f) (lower-func (syntax f.expr)) actual in
     let result = computes f.expr (valid f.expr ok) in
@@ -139,9 +142,9 @@ link mir file rows slot (f ∷ fs) standard boot guest
       result = result;
       simulation = simulation;
       loaded = loaded;
-      call = launch mir file (symbol mir f) slot f.expr boot guest frame loaded;
+      call = launch mir file (symbol mir f) slot f.expr boot guest shared frame loaded;
     },
-      link mir file rows (suc slot) fs standard boot guest tail)
+      link mir file rows (suc slot) fs standard boot guest shared tail)
 
 abbrev table : ℕ → List Function → List (Bytes × (ℕ × ℕ))
 table _ [] = [ (ascii "memory", (2, 0)), (ascii "_start", (0, 13)), (ascii "rattle_map", (0, 3)) ]
@@ -168,20 +171,23 @@ pub record Library (src abi mir file : Bytes) (assumptions : List Bytes) (count 
   pub standard : Standard mir
   pub start : Startup mir none
   pub guest : Started false none file
+  pub memory : Paired guest (start.loaded no_foreign_code).memory
   pub evidence : All mir file (resolve mir exports) 15 exports
 
 pub check : (src abi mir file : Bytes) (assumptions : List Bytes) (count : ℕ)
     → assumptions ≡ terms
     → Standard mir
-    → Startup mir none → Started false none file
+    → (start : Startup mir none) → Started false none file
+    → SameBytes (start.loaded no_foreign_code).memory
     → parse count src ≡ some (functions (parse count src))
     → manifest (functions (parse count src)) abi ≡ some []
     → host-imports file ≡ some (take 3 imports)
     → export-table file ≡ some (table 15 (functions (parse count src)))
     → Ready mir file (resolve mir (functions (parse count src))) 15 (functions (parse count src))
     → Library src abi mir file assumptions count
-check src abi mir file assumptions count contract standard start guest parsed interface host layout ready =
+check src abi mir file assumptions count contract standard start guest bytes parsed interface host layout ready =
     let fs = functions (parse count src) in
+    let shared = pair guest (start.loaded no_foreign_code).memory bytes in
     record {
       contract = contract;
       exports = fs;
@@ -192,5 +198,6 @@ check src abi mir file assumptions count contract standard start guest parsed in
       standard = standard;
       start = start;
       guest = guest;
-      evidence = link mir file (resolve mir fs) 15 fs standard start guest ready;
+      memory = shared;
+      evidence = link mir file (resolve mir fs) 15 fs standard start guest shared ready;
     }

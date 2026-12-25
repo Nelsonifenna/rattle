@@ -147,7 +147,10 @@ pub certificate : CreditEvidence credit-terms queries operations source-bytes mi
 certificate = checked-credit runtime names translation history-proof lowering
     (launch mir-bytes module-bytes
        (startup mir-bytes (some foreign-id) (refl, λ _. refl))
-       (instantiate true none module-bytes ((refl, refl, refl), tt)) refl application)
+       (instantiate true none module-bytes ((refl, refl, refl), tt))
+       (λ _. ((refl, refl, refl, refl, refl, refl, refl),
+              (refl, refl, refl, refl, refl, refl, refl), refl, refl))
+       refl application)
 ${traces()}
 `
 }

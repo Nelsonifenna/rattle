@@ -28,6 +28,7 @@ from RattleWasmOutput.Progress use
     finite as inst-finite
 from RattleWasmOutput.Sections use read-credit, Instructions
 from RattleWasmOutput.Simulation use Match, Rules, Path, prefix, ending
+from RattleWasmOutput.LaunchMemory use Split, During, preserve
 from RattleWasmOutput.Trace use placement
 from RattleWasmOutput.MirInitial use Loaded, Keeps, alone, starts, native as on-target, same
 from RattleWasmOutput.MirLink use Environment, Image, program as combined, link, resolve
@@ -407,6 +408,22 @@ mod _ (limit : ℕ → ℕ) (q : Instance limit) (a b x v : ℕ) (mem0 : Words) 
       prefix q.code (invoke a b x) CreditConfig CreditMove
         CreditEvents CreditForeign CreditVisible CreditEnds CreditLive CreditRel
         (credit-rules stuck) start first begins t path
+
+  pub at-prefix : Split mem0 q.loaded.memory → CreditRules
+      → (start : CreditConfig) (first : CreditMatch start)
+      → Starts q.code (invoke a b x) first.state
+      → (t : CreditConfig)
+      → Path q.code (invoke a b x) CreditConfig CreditMove
+          CreditEvents CreditForeign CreditVisible CreditEnds CreditLive CreditRel start t
+      → MayHaveTrace q.code (invoke a b x) []
+        × ((s : State) × Steps q.code first.state s × CreditRel t s × During Split t.1 s)
+  at-prefix bytes rules start first begins t path =
+      let reached = prefix q.code (invoke a b x) CreditConfig CreditMove
+            CreditEvents CreditForeign CreditVisible CreditEnds CreditLive CreditRel
+            rules start first begins t path in
+      let hit = reached.1 in
+      (reached.0, (hit.0, hit.1, hit.2,
+        preserve Split mem0 q.loaded.memory bytes t.1 hit.0 hit.3.0 hit.3.1))
 
   pub credit-ending : (stuck : step-fn (inst-returned v [] [ a ]) ≡ none)
       → (start : CreditConfig) (first : CreditMatch start)

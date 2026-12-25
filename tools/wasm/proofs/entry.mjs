@@ -196,7 +196,7 @@ certificate = checked-entry (${rhs}) ${budget} ${imm} runtime names translation 
     (launch mir-bytes module-bytes ${n} ${budget} ${imm}
        (startup mir-bytes none (tt, λ _. refl))
        (instantiate false (some ${imm}) module-bytes ((refl, refl, refl), refl))
-       application linked.2 linked.5)
+       refl application linked.2 linked.5)
 `
 }
 
