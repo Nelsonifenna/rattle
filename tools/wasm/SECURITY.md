@@ -50,7 +50,11 @@ In the library profile the application controls imports, memory and budgets. App
 
 A local build report detects drift. Anyone who can replace the bundle can replace the report. Use the signed release and run `rattle-wasm verify` with a trusted installation. The verifier regenerates the proof obligation from the rebuilt module and never executes a proof supplied by the project
 
-A [second AnTT module](proofs/entry.mjs) imports the final theorem and requires evidence indexed by the exact source, MIR and WASM bytes. The entry check also fixes the return value. The [pure library consumer](proofs/pure.mjs) reads the original `ffi.json` bytes separately from the rebuilt copy. A missing theorem, a hole, an axiom or evidence for a different file fails the check. The certificate records a digest of both modules
+The [claim in Lib.antt](proofs/entry.mjs) imports the final theorem and requires evidence indexed by the exact source, MIR and WASM bytes. The entry check also fixes the return value. The [pure library consumer](proofs/pure.mjs) reads the original `ffi.json` bytes separately from the rebuilt copy. A missing theorem, a hole, an axiom or evidence for a different file fails the check. The certificate records separate digests for the libraries, proof and claim
+
+[Export the proof](README.md#check-the-proof-with-antt) only to a new private directory. The generated inputs may include source, library data and host code. Its project file points to the installed libraries. The [verifier](proofs/project.mjs) checks the selected projects without a cache and allows the native extensions for natural numbers, characters and strings. It rejects additional axioms
+
+The [build receipt](proofs/output/src/Artifact.antt) checks the argument order and requires the original digests to match the rebuild. The local driver supplies the bytes and computes SHA-256. A successful AnTT run on an exported project checks the claims in that project. Use `rattle-wasm verify` to compare them with the current files
 
 The [application check](proofs/output/src/MirLink.antt) reads each function and declaration, verifies the three file checksums and resolves the expected functions. For entry and credit the [foreign names](proofs/output/src/Packed.antt) must match. Checksums detect damaged files. The verifier still compares the inputs with a fresh build
 

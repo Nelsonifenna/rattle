@@ -85,6 +85,8 @@ After building, run `rattle-wasm prove` followed by `rattle-wasm verify` for one
 
 For the [seconds example](../../tools/wasm/examples/seconds/), copy the directory from the matching release, build with `--library`, check both exports and run `node main.mjs`. Expect `125s = 2m 5s`
 
+For an independent check, use `rattle-wasm verify --emit-antt review` with a new private directory. [Check all three modules](../../tools/wasm/README.md#check-the-proof-with-antt) with the AnTT shipped with this adapter and no cache. Compare the module hashes with `modules` in the certificate. To check a changed program, start again with a fresh build
+
 If a library has an unsupported function, keep it in the project and report the gap. A certificate for a reduced example would cover only that example
 
 Use `rattle-wasm check-memory` on a generator module before WASI conversion to inspect address checks. Report the covered instructions separately from whole-program behavior

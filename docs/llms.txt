@@ -84,6 +84,8 @@ For [Echo](https://github.com/ever-guild/rattle/tree/main/tools/wasm#check-a-cal
 
 For [callbacks and WASI](https://github.com/ever-guild/rattle/blob/main/spec/wasm.spec.md#host-calls-in-the-final-module) compare the order of calls, replies and changed bytes. Use the final module the host ran
 
+For an independent check run `rattle-wasm verify --emit-antt review` with a new directory, then [check the three modules](https://github.com/ever-guild/rattle/tree/main/tools/wasm#check-the-proof-with-antt) with the installed AnTT and no cache. The exported project contains source and uses the selected installation
+
 Report the module digest, host results and certificate scope and assumptions separately. Preserve the translation verdict from the report, including `proof: unchecked`
 
 ## Check a Tolk contract

@@ -10,6 +10,7 @@
 - Checked [required snapshot fields](tools/tolk/README.md#require-snapshot-fields) against the model, local execution and saved transactions
 
 - Shipped the [Echo](tools/wasm/README.md#check-a-call-to-javascript), [Seconds](tools/wasm/examples/seconds/) and [Credit](tools/wasm/examples/credit/) examples with the WASM adapter
+- Added [an independent check](tools/wasm/README.md#check-the-proof-with-antt) with `rattle-wasm verify --emit-antt DIR`. The certificate records the commands, input hashes and three AnTT modules
 - Checked [packet sequence numbers](tools/wasm/README.md#track-a-packet-sequence-across-zero) across zero. AnTT follows the call to `core` for every pair of `u32` inputs
 - Added `rattle-wasm prove` and `verify` for the installed [Echo guest](tools/wasm/tests/echo-proof.test.mjs). AnTT matches each step and the host reply to the linked MIR
 - Followed [nested callbacks](tools/wasm/tests/foreign.test.mjs) through guest memory

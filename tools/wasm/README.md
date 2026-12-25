@@ -151,6 +151,27 @@ The [source check](proofs/output/src/Source.antt) reads the operands in `main.rt
 
 AnTT follows the call from `credit` through `app::limit` to the host and back in the [MIR machine](proofs/output/src/Deposit.antt) for every unsigned 64-bit input. In the model, storing the result for account 7 leaves account 8 unchanged. The verifier runs seven calls in the engine, including a deposit that reaches the largest `u64` and one that would overflow it
 
+## Check the proof with AnTT
+
+After `rattle-wasm prove`, ask the verifier to save the exact project it checked. Pick a new directory and use the same [installed release](#run-the-installed-example)
+
+```bash
+rattle-wasm verify --emit-antt review
+(cd review && "$release/wasm/support/antt/target/debug/antt" check --no-cache -j 1 --step-limit 500000000 src)
+```
+
+The second command checks the three generated modules again without calling the compiler, generator or JavaScript driver. Expect three modules and zero rejections
+
+| File in `review/src` | What to check |
+|---|---|
+| `Kit.antt` | The seven linked libraries and the commands and file digests from the rebuild |
+| `Proof.antt` | The translation claim for the rebuilt program |
+| `Lib.antt` | The claim for the original inputs, the linked execution and the [build receipt](proofs/output/src/Artifact.antt) |
+
+Compare the file hashes with `modules` in `.rattle-wasm/certificate.json`. The [driver](proofs/artifact.mjs) reads files and computes SHA-256. AnTT checks the program bytes, the order of the compiler arguments, the exported names and agreement between the two sets of digests
+
+Keep this directory private. It contains project inputs and points to the installed proof libraries. To check a change, build and prove again. The verifier never reads a saved AnTT project or replaces one
+
 ## Run the same program in a browser
 
 Serve the generated `.rattle-wasm` directory on localhost or HTTPS and open `index.html`

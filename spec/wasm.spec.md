@@ -47,6 +47,7 @@ Install the [prebuilt tools](../docs/index.md#install-the-release) and follow th
 | `rattle-wasm check-memory` | Rebuild a generator bundle and check the address fragments found in the emitted bytes |
 | `rattle-wasm prove` | Check a supported bundle with AnTT and save the scope and inputs in `.rattle-wasm/certificate.json` |
 | `rattle-wasm verify` | Rebuild, regenerate the obligation and compare the fresh evidence with the saved certificate |
+| `rattle-wasm verify --emit-antt DIR` | After verification, save the checked AnTT project in a new directory |
 
 Check standalone restrictions against source tokens before compilation
 
@@ -328,6 +329,16 @@ For all four [static programs](../tools/wasm/tests/statics.test.mjs), call the e
 [Link the pointer example](../tools/wasm/tests/static-pointer.antt) with the seven installed MIR libraries. [Check both loader passes](../tools/wasm/proofs/output/src/StaticInstalled.antt). The pointer in block 1,811 names block 1,810. Both reads must agree with the WASM bytes at every valid instantiation. Reusing the standalone IDs 1 and 0 still computes 42. Prove that the first lookup in the linked program rules those IDs out
 
 These are execution tests. The store proof still starts at the guard. Reaching arbitrary loads and stores, including accesses to library data, and proving progress for every accepted program remain open
+
+## Check the certificate independently
+
+Use the [same receipt](../tools/wasm/proofs/output/src/Artifact.antt) for entry, credit, Echo and both arithmetic library profiles. Select the theorem from the program, its declarations and the host contract. Derive the generator export list from that theorem
+
+Read the original inputs and the rebuilt files separately. Compare the [argument vectors](../tools/wasm/proofs/output/src/BuildRecipe.antt), including the order of interfaces, the stack limit and all seven MIR inputs. Replace only the installation directory with `stage/` in recorded arguments. Include SHA-256 for the tools, support files, host contract, source, ABI, MIR, module, report and runtime files used by the profile. The driver reads and hashes files. AnTT checks the file list, the 32 bytes of each digest and their agreement
+
+Regenerate and check all three [application modules](../tools/wasm/proofs/project.mjs) without a cache. Refuse an axiom in a mounted project, a hole, a missing theorem or a change to any module. Save their digests in the certificate. Export the checked project only after the certificate matches byte for byte
+
+[Recheck the project](../tools/wasm/README.md#check-the-proof-with-antt) with the installed AnTT alone. [Change](../tools/wasm/tests/word-proof.test.mjs) one interface, the stack limit, the export order, a library path or a digest. Require each change to fail and keep an existing review directory intact. The proof covers the selected theorem under its host assumptions. It leaves the general translation verdict open
 
 ## Two u32 arguments
 
