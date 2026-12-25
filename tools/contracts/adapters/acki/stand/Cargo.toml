@@ -1,0 +1,26 @@
+[workspace]
+
+[package]
+name = "rattle-avm-stand"
+version = "0.1.0"
+edition = "2024"
+publish = false
+license = "Apache-2.0"
+
+[dependencies]
+anyhow = "1"
+avm-account-codec = { path = "../host/node/libs/avm-account-codec" }
+avm-config = { path = "../host/node/libs/avm-config" }
+avm-external-ingress = { path = "../host/node/libs/avm-external-ingress" }
+avm-message-codec = { path = "../host/node/libs/avm-message-codec" }
+avm-state-index = { path = "../host/node/libs/avm-state-index" }
+avm-types = { path = "../host/node/libs/avm-types" }
+blake3 = "1"
+hex = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+wasmtime = { version = "=48.0.8", default-features = false, features = ["anyhow", "runtime", "cranelift", "std"] }
+
+[profile.dev]
+debug = 0

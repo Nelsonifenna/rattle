@@ -1,0 +1,426 @@
+# Check Rust contract evidence
+
+[WC/1](../../spec/wasm-contracts.spec.md) is in development. See the [36 acceptance gates](acceptance/matrix.json) before relying on a result
+
+## Replay the example
+
+Run from `tools/contracts`. Keep both binaries together. The example uses a synthetic six-step trace and an independent Rust reference. It makes no claim about a deployed contract
+
+```sh
+cargo build --locked
+export PATH="$PWD/target/debug:$PATH"
+rattle-contract init --target near-wasm-v1 --template reservation --out reserve
+rattle-contract generate --project reserve --check
+rattle-contract lock --project reserve --update
+rattle-contract compare --project reserve --evidence templates/common/observations.json \
+  --bundle saved-run > result.json
+rattle-contract replay --bundle saved-run --index-sha256 "$(jq -r .indexSha256 result.json)"
+```
+
+Keep the digest outside the bundle. Replay verifies the files and recomputes each step with the installed oracle. It never runs code from the bundle
+
+Use `acki-avm-v2` for the other starter. Both start with open obligations. A fresh `check` exits 3. A matching comparison leaves these obligations open
+
+Use `attach` with the same selection as `inspect` and a fresh `--out` outside the source tree. The sidecar records the source inventory and a copy of the selected bytes. It excludes Git metadata and Cargo target directories. Run `generate` and review the diff before `lock --update`
+
+## Review a change
+
+Edit `verification/interface.json` with the wrapper. Keep the origin of each declaration explicit. A raw attachment starts with no declared methods. Exports remain separate
+
+`generate --check` returns 2 on drift without writing. Review `changes` for added, removed and changed methods, callers, codecs, state, effects, gas, dependencies, tests and proof coverage. The driver reads the AVM manifest, Cargo inputs and wrapper hashes without running build scripts. A changed Rust file still needs review
+
+`generate` writes only `verification/generated.json`. Then `lock --update` shows the file and tool changes and invalidates earlier evidence. Neither command approves the semantics. Execution requires the recorded worker programs. Offline replay checks the saved tool inventory without running those programs
+
+## Inspect a contract offline
+
+Run from `tools/contracts` with Rust and Cargo. The example uses WABT to assemble a fixture whose start function would trap if called
+
+```sh
+cargo build --locked
+wat2wasm tests/fixtures/near.wat -o target/near.wasm
+target/debug/rattle-contract inspect --target near-wasm-v1 --wasm target/near.wasm
+```
+
+Expect two imports, five exports, `reserve` as a candidate method and `sha3_host_fns` as a required host feature. Inspect the same bytes with `--target acki-avm-v2` to see the incompatible imports and missing exports
+
+## Select a workspace output
+
+```sh
+target/debug/rattle-contract inspect --target near-wasm-v1 \
+  --source ../workspace --package vault --features none --methods reserve,cancel \
+  --wasm target/near/vault.wasm
+```
+
+Use a root package or literal workspace members. Supply the package name, comma-separated features or `none`, method exports and exact workspace-relative output. The driver reads manifests and records the selection without invoking Cargo. It cannot establish which flags or sources produced the bytes
+
+## Read a saved account
+
+Supply the decoded bytes of the `boc` field and the expected 32-byte account ID as lowercase hex
+
+```sh
+target/debug/rattle-contract inspect --target acki-avm-v2 \
+  --readback account.boc --account-id "$ACCOUNT_ID"
+```
+
+The AVM reader checks field lengths, option tags, account ID, ascending ECC IDs, code state and the BLAKE3 data digest. A native BoC routes to `acki-tvm` for separate inspection. Only its envelope is checked, including the space for an optional checksum. Cell contents, checksum validity and account identity require a TVM codec
+
+## Read the evidence
+
+Read the [JSON report](schemas/inspect.json) on stdout and the summary on stderr. Invalid CLI syntax prints usage on stderr
+
+| Exit | Meaning |
+|---|---|
+| 0 | Requested operation finished |
+| 1 | Unexpected build or test failure |
+| 2 | Invalid selection or a profile conflict, with inventory when available |
+| 3 | Missing or rejected proof |
+| 4 | Comparable contradiction |
+| 5 | Incomplete input, malformed bytes, digest mismatch or an exceeded limit |
+
+`compare` and `replay` require exactly the [declared fields](src/project.rs) at each step. An undeclared field stays in `actual.json` with its JSON Pointer in the diagnostics. A gap through the disputed step returns 5
+
+A complete contradiction returns 4 even when a `fork`, `deployed` or `historical` claim lacks an anchor. A matching trace without the anchor returns 5. A missing required proof takes precedence in `check` and returns 3
+
+Static inspection never instantiates the guest, executes build hooks or contacts a node. Use an immutable input tree. Limits include 16 MiB per binary, 512 sections, 4096 interface entries, 64 memories, 128 values per signature, 64 workspace members and 4096 account balances
+
+- NEAR checks the [98 env signatures](src/adapters/near.tsv) from the [pinned nearcore interface](https://github.com/near/nearcore/blob/b93ea8499e8956462f72a60fa9ecdb68b2ef042a/runtime/near-vm-runner/src/imports.rs) under its [MIT license](src/adapters/near.LICENSE). The columns give the host name, Wasm signature and required feature. Keep gated imports conditional. An exported `() -> ()` function outside the `__` namespace is only a method candidate
+- AVM checks [SDK exports](https://github.com/gosh-sh/avm-sdk/blob/da280e8cb8c6ddebbba7b74f8bd3910403a9a6fc/crates/avm-contract-sdk/src/lib.rs) and [the optional precompile signature](https://github.com/gosh-sh/avm-sdk/blob/da280e8cb8c6ddebbba7b74f8bd3910403a9a6fc/crates/avm-contract-sdk/src/crypto.rs). Raw Wasm alone leaves the descriptor, ACAB, execution mode and runtime profile unverified
+- Both profiles record hashes of the original bytes. Runtime admission, network identity, source correspondence and model proofs remain open. No result establishes implementation equivalence
+
+## Validate saved records
+
+The [WC/1 schema](schemas/wc.json) covers the project, lock, oracle protocol, complete observations, index and comparison report. Use [the inventory schema](schemas/inspect.json) for static inspection. The driver also checks canonical integers, confined paths, byte limits, order and hashes
+
+With Python `jsonschema` installed, run `python3 -B acceptance/schema.py target/debug near-check/bundle avm-check/bundle` after the host checks. The check compares the inventory before and after each AVM companion error
+
+## Reproduce the checks
+
+```sh
+cargo test --locked
+python3 acceptance/schedules.py
+python3 acceptance/audit.py
+cargo clippy --locked --all-targets -- -D warnings
+```
+
+[Integration tests](tests/inspect.rs) cover C02, C03, the static part of C11 and A01. The [21 readback cases](tests/fixtures/avm/account-readback-vectors.json) come from the [pinned AVM SDK](https://github.com/gosh-sh/avm-sdk/blob/da280e8cb8c6ddebbba7b74f8bd3910403a9a6fc/examples/wallet/account-readback-vectors.json) under its [MIT license](tests/fixtures/avm/LICENSE.md)
+
+## Check the model
+
+Use the prebuilt Rattle 1.0.0-alpha.2 and its matching sources with Bazel 9.3.1
+
+```sh
+cd model
+ln -s "$HOME/.local/share/rattle/1.0.0-alpha.2/source" .rattle
+bazel build //:program
+bazel-bin/program 1 2 3 4 5 6
+cd ..
+python3 acceptance/schedules.py --rattle
+```
+
+The columns are command, decision, free credit, P balance, Q balance, A phase, B phase and send. Decision 2 leaves the handler uncommitted. Decision 3 leaves a terminal ticket unchanged
+
+[AnTT](model/specs/Lib.antt) proves that a valid send creates one request, success credits the bound slot and a refusal restores the reserve once. The history proof uses the balances returned by the [Rattle transition](model/src/main.rt). It preserves the sum by induction. The command codec, slot mapping, host authentication and SDK wrappers remain trusted
+
+## Prove the reference model
+
+Set `WC_BAZEL_PATH` to the absolute path of the Linux x86_64 Bazel 9.3.1 binary. Build the trusted model once as above to populate the local cache. For a separate copy use a clean directory and let Bazel create its own workspace link. The checker refuses downloads, drift in its source graph and changes to the model after review
+
+```sh
+export WC_MODEL_HOME="$PWD/model"
+rattle-contract init --target near-wasm-v1 --reference --out example
+rattle-contract lock --project example --update
+rattle-contract prove --project example
+```
+
+The checker builds only the trusted model. It compares project proof inputs as data and reads each declaration, its kernel digest and dependencies from the checked AnTT module. A checked run repeats all 15 causal orders with two independent models and exercises eight negative controls. A failed handler leaves the admitted ticket pending. A stale resolution fails admission. The host trace covers its own order
+
+## Build and run the hosts
+
+On Linux x86_64 install Bubblewrap, Rust 1.99.1 and its `wasm32-unknown-unknown` target. Cache the Cargo dependencies before disconnecting. For AVM set `SDK_SOURCE` to the extracted Linux x86_64 SDK 0.7.7
+
+```sh
+rattle-contract build --project example --out near-build
+adapters/near/run.sh near-build near-evidence
+rattle-contract init --target acki-avm-v2 --reference --out vault
+rattle-contract lock --project vault --update
+rattle-contract build --project vault --out avm-build
+adapters/acki/run.sh avm-build avm-evidence
+```
+
+Each guest builds twice in fresh network namespaces. Compare the original bytes with `build.json`. The two builds establish local repeatability under that recipe. A different toolchain, path or recipe can change the bytes
+
+For AVM, both `inspect` and `attach` accept `--acab` and `--descriptor` together. Add `--build-report avm-build/build.json` to match all three files to exactly one actor by size and SHA-256 in both builds. A supplied report does not prove deployment or source identity
+
+For an attached binary, `build --project review --rebuilt other.wasm` reports the first changed byte. This mode never runs project hooks
+
+- [NEAR](adapters/near/) checks both guests built with near-sdk 5.33.0. Set `NEAR_SANDBOX_BIN_PATH` to the Linux x86_64 sandbox 2.13.0 binary, protocol 86. The test saves the deployed Wasm, receipt outcomes and raw storage reads. Use a fresh directory
+- [AVM](adapters/acki/run.sh) deploys the vault and two peers, rejects the wrong key and external value before admission, then charges a duplicate request after admission
+- [SDK smoke test](acceptance/avm-stand.sh) checks the SDK manifest, builds the official contract A example, deploys to an isolated local stand and replays its journal. Set `SDK_SOURCE` to the extracted Linux x86_64 SDK 0.7.7. Run `acceptance/avm-stand.sh /tmp/avm-evidence` with Rust 1.99.1, the Wasm target and jq installed
+
+The local sandbox and stand do not establish network identity, historical execution or delivery guarantees
+
+## Check a fresh local project
+
+Use the trusted model, tool paths and cached inputs above. Prepare the NEAR collector once in the reviewed checkout. Keep its absolute path and digest outside the contract tree
+
+```sh
+export WC_NEAR_RUNNER=$(cargo test --manifest-path adapters/near/Cargo.toml \
+  --locked --offline --test sandbox --no-run --message-format json | \
+  jq -er 'select(.target.name=="sandbox" and .executable!=null) | .executable')
+export WC_NEAR_RUNNER_SHA256=$(sha256sum "$WC_NEAR_RUNNER" | cut -d' ' -f1)
+```
+
+Read [the local scope](src/project.rs) before using `--approve-scope`. The two tickets start with ten application credits. The operator trusts the local host, its meter, account authentication and the SDK codecs. The scope covers the six ordered host steps and 15 causal model orders. It excludes liveness, deployed identity and Rust equivalence
+
+```sh
+rattle-contract init --target near-wasm-v1 --reference --approve-scope --out local
+rattle-contract lock --project local --update
+rattle-contract check --project local --bundle run > check.json
+index=$(jq -er .indexSha256 check.json)
+rattle-contract replay --bundle run --index-sha256 "$index"
+rattle-contract reexecute --project local --bundle run --index-sha256 "$index" --out again
+```
+
+Only `check` can report a scoped pass. It runs the host in an isolated network namespace. A supplied recording leaves strict execution open. Replay does no build or network I/O. Reexecution rebuilds both guests, starts a new host and maps the new identities to the original roles and causal positions. Both fee journals remain available
+
+Run the complete acceptance check for each profile. Each invocation creates a new project, runs both executions and rejects seven reindexed substitutions
+
+```sh
+acceptance/reference.sh near-wasm-v1 near-check
+acceptance/reference.sh acki-avm-v2 avm-check
+```
+
+## Replay interleaved NEAR requests
+
+```sh
+python3 acceptance/interleaved.py near-evidence
+rattle-contract audit near-trace --evidence near-evidence
+rattle-contract compare --project example --evidence near-evidence --bundle near-run > near.json
+rattle-contract replay --bundle near-run --index-sha256 "$(jq -er .indexSha256 near.json)"
+```
+
+Two peers hold their replies. Q completes B first. The malformed response from P leaves A pending. P confirms its refusal twice. Only the first confirmation restores four credits
+
+The NEAR starter stores each settled ID with its peer. Only that peer can repeat a confirmation. The state view lists `consumed` and `consumed_peers` in the same order. Start a fresh sandbox or migrate the old Borsh state before upgrading. Keep the original driver for earlier recordings
+
+The driver checks seven Borsh snapshots against the views, follows the yield tokens and checks the requests, callbacks, recoveries and refunds. The archive retains all six transaction responses. A supplied recording alone cannot establish host provenance
+
+## Replay interleaved AVM requests
+
+```sh
+python3 acceptance/avm_trace.py avm-evidence
+rattle-contract audit avm-trace --evidence avm-evidence
+rattle-contract compare --project vault --evidence avm-evidence --bundle avm-run > avm.json
+rattle-contract replay --bundle avm-run --index-sha256 "$(jq -er .indexSha256 avm.json)"
+```
+
+P defers A. Q confirms B. The vault rejects a stale notification from P and accepts its versioned refusal once. A second notification leaves all credits untouched
+
+The audit binds both Wasm triples to the local registry, checks all 19 receipts and follows 13 guest calls after setup. The vault emits two requests. Each callback preimage confirms the earlier write before the queue drained. The stand replays its journal before discarding private state. These checks cover one recorded order
+
+## Exercise NEAR callbacks
+
+Run `adapters/near/fixtures.sh near-fixtures` with the pinned sandbox and cached Cargo dependencies. The [sandbox tests](adapters/near/tests/fixtures.rs) retain receipt outcomes and state alongside each guest
+
+- Round-trip JSON and Borsh through the SDK wrappers. Read the custom state key and the lazy value after the write commits
+- Resume one yield. Let another time out. Check both tokens and reject a second completion
+- Transfer 10, spend 7 before resolution and report 8 unused. The SDK refunds 3 to a registered sender or burns 3 after unregistration. Check supply, events and used amounts separately
+
+The token and receiver share one fixture account. Only the pinned SDK resolver is under test. The fixture controls the spend and registration timing
+
+## Check AVM upgrades
+
+Run `acceptance/avm-upgrade.sh upgrade-evidence` with the same SDK. The stand builds both versions of contract A. A publish and a default change leave the running account on v1. The explicit upgrade writes the migration marker, retains the owner key and keeps one forward without a successful callback. The v2 probe checks the new code. Replay checks both roots and cumulative fees
+
+The application counters record an unanswered request. The stand queue is empty. This test cannot establish callback delivery after upgrade
+
+## Bind code to a read
+
+Build both binaries first. Use an HTTPS origin without a path, query or credentials. The NEAR reader selects one block, resolves code on the receiver, checks any global reference and scans one prefix. Supply a base64 key prefix with `--prefix-base64` to limit the read
+
+```sh
+rattle-contract capture --target near-wasm-v1 --network "$CHAIN_ID" \
+  --account "$ACCOUNT" --block final --endpoint "$RPC_ORIGIN" --out snapshot > capture.json
+rattle-contract bind --project review --snapshot snapshot \
+  --index-sha256 "$(jq -r .indexSha256 capture.json)"
+```
+
+For AVM use `--target acki-avm-v2 --network "$NETWORK" --genesis "$DISCRIMINATOR" --account "$DAPP:$ACCOUNT_ID"` and omit `--block`. This reader returns a latest-only account. A code hash leaves the ACAB, descriptor and history open
+
+`bind` runs offline against a locked project. It checks every request, response and saved byte again. Use `--wasm` to select an independent module for a starter. A provider observation cannot authenticate inclusion or finality. Keep captures private and retain the index digest separately
+
+Run `python3 acceptance/bind.py near-fixtures` after the sandbox stops. It checks the code selected at each revision call and rejects changed pages, code and verdicts after reindexing
+
+## Check indexed AVM events
+
+Choose a Block Manager v2 origin that serves `/v2/account` and `/graphql`. Only `capture` contacts it. Run from `tools/contracts` with a locked AVM project and a fresh output directory
+
+```sh
+run=$(mktemp -d)
+rattle-contract capture --project review --network "$NETWORK" \
+  --endpoint "$BLOCK_MANAGER" --genesis "$DISCRIMINATOR" --account "$DAPP:$ACCOUNT_ID" \
+  --events --event-blocks --event-from "$FROM" --event-to "$TO" \
+  --out "$run/snapshot" > "$run/capture.json"
+index=$(jq -er .indexSha256 "$run/capture.json")
+rattle-contract audit avm-events --evidence "$run/snapshot" --index-sha256 "$index"
+acceptance/avm-history.sh "$run/history" "$run/snapshot" "$index"
+jq '.blockAssertions[].internalMessages[]' "$run/history/history.json"
+```
+
+The project selects the reader. `bind` checks the saved lock digest before comparing code. For a standalone read replace `--project review` with `--target acki-avm-v2`. You supply the network and discriminator
+
+Both times are inclusive Unix seconds. Omit both to follow all indexed pages. The window filters events only. Account state is still latest. The reader filters by both IDs and saves each distinct block once. The limit is 64 requests and 40 MiB. An account reader 404 with `account_not_found` leaves a replayable snapshot and exits 5
+
+The audit reconstructs the read offline. Initial selection belongs to the deploy event. Later selection requires upgrade evidence. An empty index cannot rule out delivery
+
+For offline block checks set `SDK_SOURCE` to SDK 0.7.7 and cache the Rust 1.98.0 host dependencies. Captures start with an empty system minter list. For a network with minters set `AVM_SYSTEM_MINTERS` to its sorted SDK file. Each line holds `DAPP:ACCOUNT SELECTED_CODE CURRENCY_ID` with lowercase hex IDs and a decimal currency ID. The report saves the list and its digest
+
+The checker compares event fields and message hashes against the AVM block part. Missing links exit 5. A deploy can start in an earlier block. Read `source.json` for coverage and `history.json` for the individual links
+
+`internalMessages` lists messages to or from the event sources in each block. Check the method, currencies, fuel reserve and callback cause. Read `position` by queue
+
+| Queue | Position |
+|---|---|
+| `consumed` | Sequence number in the destination account queue |
+| `same-block` | Producer execution, output and consumer execution in this block |
+| `produced` | Source thread, source block, destination slot and index in the bundle |
+
+A destination slot alone cannot identify the receiving thread or prove delivery. The provider reports the block thread
+
+The Merkle root binds leaf 9 of 16 to the supplied block ID. Compare each block’s `configHash` with `sdkConfigHash` derived from the SDK profile and chosen minters. If `matchesSdkConfig` is false, the parser still checks the wire data under the hash from the block. The provider supplies the order. Network configuration, anchor, attestation and finality stay open
+
+Read `blockAssertions` once per block. The checker compares ordered debits, credits and burns with the raw economics section. It verifies full images and rebuilds ranges from the same address and old hash. Missing images have `null` balances. A block total cannot tell you which message paid a fee. A routing view ID alone cannot locate a partition
+
+### Recover balances from an earlier read
+
+Before the next update, capture the account with `--events`. Choose a window that includes its `avm.account.init` event. Keep the snapshot and index digest. Then capture the blocks as above
+
+```sh
+acceptance/avm-history.sh "$run/balances" "$run/snapshot" "$index" \
+  --base "$earlier/snapshot" "$(jq -er .indexSha256 "$earlier/capture.json")"
+jq '.blockAssertions[].accountUpdates[] | select(.body) | .body' "$run/balances/history.json"
+```
+
+Repeat `--base` for each participant. Use the same network, discriminator and project lock. The SDK rebuilds the active account from its initial code selection, balances and data. A base needs zero rent debt and an exact match for the address, image size and old hash. A duplicate or unmatched base exits 5
+
+Read `previousBalances` and `nextBalances` per update. Each base stays latest-only. Matching bytes cannot establish a shared snapshot, settlement or finality
+
+## Read one imported receiver
+
+`fork` imports a complete protocol 86 receiver into a new isolated NEAR sandbox. It checks every key, balance and code byte before calling one view. It resolves a global reference at the source block and installs those bytes locally. The sandbox has a fresh block context and no imported keys or dependencies
+
+```sh
+export WC_FORK_RUNNER=$(cargo test --manifest-path adapters/near/Cargo.toml \
+  --locked --offline --test fork --no-run --message-format json | \
+  jq -er 'select(.target.name=="fork" and .executable!=null) | .executable')
+export WC_FORK_RUNNER_SHA256=$(sha256sum "$WC_FORK_RUNNER" | cut -d' ' -f1)
+rattle-contract fork --project review --snapshot snapshot --method revision \
+  --index-sha256 "$(jq -er .indexSha256 capture.json)" --out fork-run
+```
+
+The example calls `revision` with `{}`. Supply other arguments with `--args-base64`. A filtered prefix, stale module or absent code leaves the fork incomplete. The output preserves provider trust and the original snapshot. It cannot certify a past execution
+
+Run `python3 -B acceptance/fork.py near-fixtures fork-check` to read three imported receivers around a global code update
+
+## Install the offline tools
+
+Build a local candidate with Python 3.11 or later and Rust on Linux x86_64. Choose a new directory and a unique revision label
+
+```sh
+cargo build --release --locked
+python3 packaging/bundle.py pack . candidate "$(git rev-parse --short HEAD)"
+```
+
+Retain the printed digest separately. Verify it through a trusted channel before installation. Keep the installation root private
+
+```sh
+python3 packaging/bundle.py install "$HOME/.local/share/wc" candidate "$SHA256"
+export PATH="$HOME/.local/share/wc/current/bin:$PATH"
+python3 packaging/bundle.py rollback "$HOME/.local/share/wc" "$OLD_REVISION" "$OLD_SHA256"
+```
+
+The installer checks both binaries, the model, templates, collector sources and schemas before changing `current`. Run Bazel in a separate working copy of the exact model. Keep generated files and the `.rattle` link out of installed versions so their manifests stay valid
+
+Run `packaging/smoke.sh` after a debug build to test missing files, rollback and old replay. Pass a previous source tree with its own debug binaries to exercise a previous driver
+
+`python3 acceptance/audit.py` checks the inventory and lists open gates. Add `--require-complete` to return 5 while any gate remains open. Run the host checks separately
+
+**Release decision** Keep WC/1 in draft. The offline package excludes the AVM runtime, NEAR sandbox and proof toolchain. [A06](acceptance/matrix.json) still needs an observed reserve transfer after a same-DApp split
+
+## Run the AVM examples
+
+Use the [official SDK](https://dev.ackinacki.com/avm-sdk-rust-webassembly/getting-started) pinned above. Set `SDK_SOURCE` to the verified bundle. The SDK test script also needs Python `blake3==1.0.8`
+
+```sh
+acceptance/avm-examples.sh sdk-examples
+python3 acceptance/examples.py sdk-examples
+acceptance/avm-escrow.sh escrow
+python3 acceptance/escrow.py escrow/award-seller
+```
+
+The [SDK scenarios](acceptance/avm-examples.sh) run A v1, B, A v2 and the isolated patch contract. Compare receipts and roots after public command replay. A separate stand checks declared event reads across three DApps, ring limits and rejected reads
+
+The [escrow](adapters/acki/escrow/src/lib.rs) is a local fixture. The buyer deposits 11 units of ECC 7 and can release them to the seller. The seller can refund the buyer. Either party can open a dispute. Only the arbiter can then choose the recipient
+
+Read each `trace.json` alongside the journal. A refused payout permits a retry by the same recipient after all 11 units return. An unresolved payout stays pending. The guest binds the recipient and attempt. It relies on the host to link a callback to its outbound index. The [checker](acceptance/escrow.py) compares the cause hash with the actual receipt, checks all five balances and rejects a second payout. The unrelated wallet shares the buyer's key. The [negative guest vectors](acceptance/escrow_vectors.py) run separately from the journal
+
+## Review host effects
+
+Run from `tools/contracts` after the corresponding local builds
+
+```sh
+python3 acceptance/receipts.py near-evidence
+rattle-contract audit near-rpc --evidence near-evidence/fail-rpc.json
+acceptance/avm-batch.sh batch-evidence
+acceptance/avm-rotation.sh rotation-evidence
+acceptance/avm-boundary.sh boundary-evidence
+acceptance/avm-ingress.sh boundary-evidence ingress-evidence
+acceptance/avm-history.sh block-evidence
+acceptance/avm-memory.sh memory-evidence
+acceptance/avm-routing.sh routing-evidence
+acceptance/avm-cross.sh near-evidence rotation-evidence cross-evidence
+acceptance/avm-profiles.sh "$SDK_074" "$SDK_075" profile-evidence
+acceptance/avm-split.sh routing-evidence split-evidence
+```
+
+The NEAR audit follows the reservation fixture through all action receipts, dependencies and refunds. It expects one gas refund per call receipt. The fixture suite also runs both arrival orders, a gas-starved callback, deployment before a callback and a storage stake failure
+
+The codec test compares the full key set after collection writes, drop and deletion. It flushes one write, detects an alias through a second map and checks that the failed receipt rolls back the flushed key
+
+The AVM batch test uses two internal messages. The second pair traps in `process_batch`. Both messages run individually with the original bytes and order. The stand records the committed state and fees
+
+Run `python3 acceptance/batch.py batch-evidence` to recheck the separate SDK payment previews. Each batch pays once for two ending pages. Of the 40 SHELL reserved, 39 go to the library collector on success or remain for fallback after the trap. The preview cannot establish a committed credit
+
+The wallet test rotates keys twice over five stand heights. The boundary test reads the mode from each guest input and compares the entire update with the committed data. Run `python3 acceptance/boundary.py boundary-evidence` to repeat the comparison offline
+
+The history test reads five SDK blocks. Two Shellnet blocks cover two of five indexed rows. The other three blocks come from a separate node build and carry messages without events
+
+The ingress, history and split tests build the SDK host crates with Rust 1.98.0. Cache the locked dependencies first with `cargo +1.98.0 fetch --locked --manifest-path "$SDK_SOURCE/host/Cargo.toml" --target x86_64-unknown-linux-gnu`
+
+The stand identifies runtime `7df503c0d9af`. The bundled host sources identify `3875e2abc74a` in `host/PROVENANCE.md`. This is a compatibility check. It verifies five recorded message IDs, signatures and nonce changes, including two charged failures. The library rejects each repeated input in the current batch and in the next block
+
+Run `python3 acceptance/upgrade.py upgrade-evidence` to recheck the published package, both selections and the pending forward across migration. The sender retains a forward count of one and a callback count of zero. Queue delivery remains unknown
+
+The memory test records a successful guest output that the stand discards with status 56. Check the compute meter, page price, reserve and total debit with `rattle-contract audit memory --evidence memory-evidence/memory.json`. Zero reserve fails external routing, so the preflight control uses the SDK payment preview on the captured input
+
+The routing test deploys the same receiver in two DApps. It checks every callback against its cause, separates fees from transferred value and verifies the unpaid rent threshold. The ninth delivery reaches a frozen account. Review `routing-evidence/settlement.json` for the nine outcomes
+
+Use `rattle-contract audit resources --evidence fee.json` for one ordinary internal delivery. [The schema](schemas/wc.json) names the inputs. Each endpoint carries the same view and epoch, its 34-byte thread and its DApp and account IDs concatenated as lowercase hex. Amounts and meter readings use decimal strings. The audit checks the supplied route, cap, charge and recipient. It cannot authenticate the view or prove a transfer
+
+[Replay the A06 router offline](adapters/acki/stand/README.md) with `acceptance/avm-open.sh /tmp/a06`. The router changes the partition between send and delivery. The audit checks the ordered rules in `routing.routerRules` against the local view ID and resolves both addresses before pricing the call. A network view ID alone leaves the partition rules unknown
+
+The split test saves `split.json` and exits 5 on SDK 0.7.7. Check `missing` for the evidence still needed. The `splitQuote` field has no committed balance changes
+
+The split test passes that same-DApp message to the SDK routing index. Both addresses start on one thread. A change to one account bit in the routing rule puts them on different threads. The paid guest replay costs one SHELL. The audit rejects stale routing, mixed epochs and a refund to the callback on success. Extract the unsplit example with `jq .localFeeInput split-evidence/split.json > fee.json`. Each external deploy starts a new DApp. The stand has no partition switch. A06 still needs the active routing rules, delivery receipt and both balance changes for a [same-DApp split](https://github.com/gosh-sh/avm-sdk/blob/da280e8cb8c6ddebbba7b74f8bd3910403a9a6fc/docs/fuel-and-fees.md#reserves-and-dapp-splits)
+
+The cross-target test deploys the same bytes on both local hosts. AVM rejects the NEAR imports after charging. NEAR stores the AVM module and rejects its method signature on invocation
+
+Use separate Linux x86_64 SDK directories for [0.7.4](https://github.com/gosh-sh/avm-sdk/releases/tag/avm-dev-3875e2abc74a-sdk-54ec233286ad) and [0.7.5](https://github.com/gosh-sh/avm-sdk/releases/tag/avm-dev-7df503c0d9af-sdk-9e56dad96f38). The profile test checks the same contract source with fresh builds, state and replay journals. Both SDKs must refuse the other journal on inspect and replay without changing it
+
+## Review a saved run
+
+Keep the index digest outside the archive. Replay verifies the recorded inputs against the project lock and checks the installed driver, oracle and proof graph before prediction. Use the original tool version for an older run
+
+`audit capture --evidence archive.json` reports provider observations. Two latest account reads cannot establish a shared block. An event or a consumed message leaves settlement open
+
+Use `route: "tvm-runwasm"` for a recorded TVM `RUNWASM` response. The audit validates the nested component bytes and reports the missing WIT and instruction semantics. A bridge needs both legs, transfer correspondence, fees, scales and final credit. Leg names alone leave the check incomplete

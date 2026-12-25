@@ -1,0 +1,102 @@
+#![dialect(Rust)]
+#![total(derives)]
+#![targets("x86_64-linux")]
+
+#[total]
+pub fn reserve(owner: bool, fresh: bool, free: u64, amount: u64) -> (u8, u64, u8)
+    ensures { result ≡ specs.reserve owner fresh free amount }
+{
+    if !owner { (1, free, 0) }
+    else if !fresh { (2, free, 0) }
+    else if amount == 0 { (3, free, 0) }
+    else if amount <= free { (0, free - amount, 1) }
+    else { (4, free, 0) }
+}
+
+#[total]
+pub fn finish(authorized: bool, pending: bool, success: bool, f: u64, d: u64, n: u64) -> (u8, u64, u64)
+    ensures { result ≡ specs.finish authorized pending success f d n }
+{
+    if !authorized { (1, f, d) }
+    else if !pending { (3, f, d) }
+    else if success {
+        if n <= 18446744073709551615 - d { (0, f, d + n) } else { (4, f, d) }
+    } else if n <= 18446744073709551615 - f { (0, f + n, d) }
+    else { (4, f, d) }
+}
+
+
+#[total]
+pub fn admit(sender: u64, expected: u64, peer: u64, bound: u64, id: u64, ticket: u64, version: u64) -> bool
+    ensures { result ≡ specs.admit sender expected peer bound id ticket version }
+{
+    sender == expected && peer == bound && id == ticket && version == 1
+}
+
+// One slot and its counterparty. The other beneficiary cannot receive this credit.
+#[total]
+pub fn transition(sending: bool, authorized: bool, success: bool, phase: u8,
+    f: u64, own: u64, other: u64, n: u64) -> (u8, u64, u64, u64, u8, u8)
+    ensures { result ≡ specs.transition sending authorized success phase f own other n }
+{
+    if sending {
+        let (code, free, requests) = reserve(authorized, phase == 0, f, n);
+        (code, free, own, other, if code == 0 { 1 } else { phase }, requests)
+    } else {
+        let (code, free, completed) = finish(authorized, phase == 1, success, f, own, n);
+        let next = if code == 0 { if success { 2 } else { 3 } } else { phase };
+        (code, free, completed, other, next, 0)
+    }
+}
+
+// A failed handler leaves the admitted request pending. It cannot settle the ticket.
+#[total]
+pub fn failed_handler(authorized: bool, phase: u8, f: u64, own: u64, other: u64)
+    -> (u8, u64, u64, u64, u8, u8)
+    ensures { result ≡ specs.failed_handler authorized phase f own other }
+{
+    let status = if authorized && phase == 1 { 5 } else { 1 };
+    (status, f, own, other, phase, 0)
+}
+
+use std::io::{self, Write};
+
+// The checked machine has two fixed tickets. These codecs map the locked command
+// vocabulary to authenticated inputs without reading host outcomes.
+fn main() -> io::Result<std::process::ExitCode> {
+    let mut free = 10u64;
+    let mut p = 0u64;
+    let mut q = 0u64;
+    let mut a = 0u8;
+    let mut b = 0u8;
+    for arg in std::env::args().skip(1) {
+        let code: u8 = arg.parse().unwrap();
+        let second = matches!(code, 2 | 3 | 7);
+        let sending = matches!(code, 1 | 2 | 8 | 9 | 10);
+        let success = matches!(code, 3 | 7);
+        let (id, bound, amount, phase, own, other) =
+            if second { (2, 20, 3, b, q, p) } else { (1, 10, 4, a, p, q) };
+        let expected = if sending { 1 } else { bound };
+        let sender = match code { 7 => 10, 8 => 2, _ => expected };
+        let peer = if code == 9 { 20 } else { bound };
+        let ticket = if code == 10 { 2 } else { id };
+        let version = if code == 11 { 0 } else { 1 };
+        let valid = admit(sender, expected, peer, bound, id, ticket, version) && code >= 1 && code <= 11;
+        let (decision, remaining, completed, unchanged, next, count) =
+            if code == 4 {
+                failed_handler(valid, phase, free, own, other)
+            } else {
+                transition(sending, valid, success, phase, free, own, other, amount)
+            };
+        free = remaining;
+        if second { b = next; q = completed; p = unchanged; }
+        else { a = next; p = completed; q = unchanged; }
+        let status = if decision == 5 { 2 }
+            else if !sending && decision == 3 && phase >= 2 { 3 }
+            else if decision == 0 { 0 } else { 1 };
+        let effect = if count == 0 { 0 } else { id };
+        let line = format!("{} {} {} {} {} {} {} {}\n", code, status, free, p, q, a, b, effect);
+        io::stdout().write_all(line.as_bytes())?;
+    }
+    Ok(std::process::ExitCode::SUCCESS)
+}

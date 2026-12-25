@@ -68,6 +68,15 @@ class SelectionTest(unittest.TestCase):
     def test_wasm_report_validator_alone(self):
         self.assertEqual(self.checks("tools/wasm/tests/validate-report.mjs"), {"installer", "wasm"})
 
+    def test_contract_inventory_uses_prebuilt_modules(self):
+        for path in ["spec/wasm-contracts.spec.md", "skills/rattle-contract/SKILL.md",
+                     "tools/contracts/src/wasm.rs", "tools/contracts/Cargo.lock",
+                     "tools/contracts/acceptance/avm-examples.sh",
+                     "tools/contracts/adapters/acki/escrow/src/lib.rs"]:
+            with self.subTest(path=path):
+                self.assertEqual(self.checks(path), {"contracts"})
+        self.assertEqual(self.checks("tools/contracts/README.md", "docs/install"), {"contracts", "installer"})
+
     def test_manual_unknown_and_broken_diff(self):
         self.assertEqual(self.checks(event="workflow_dispatch"), set(ci.ALL))
         self.assertEqual(self.checks("README.md", "new/area"), set(ci.ALL))

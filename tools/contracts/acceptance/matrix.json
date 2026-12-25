@@ -1,0 +1,438 @@
+{
+  "schema": "wc/acceptance-matrix/1",
+  "spec": "spec/wasm-contracts.spec.md#8-acceptance-matrix",
+  "status_policy": "Verified covers the stated gate and evidence type only. Partial means at least one check remains open.",
+  "gate_status_values": [
+    "blocked",
+    "partial",
+    "verified"
+  ],
+  "rows": [
+    {
+      "id": "C01",
+      "requirement": "Fresh template: unfilled model blocks check, completed template builds, proves and matches",
+      "gate_status": "verified",
+      "scope": "Unfilled starters exit 3. Each approved reference builds both guests twice, proves the bounded transition and matches the six-step trace in a fresh isolated host. Offline replay, 15 model orders and a second independent host execution agree on both profiles",
+      "evidence": [
+        "tools/contracts/tests/offline.rs#c01_c06_templates_require_proofs_and_positive_witnesses",
+        "tools/contracts/acceptance/reference.sh#reexecute",
+        "tools/contracts/acceptance/fresh.py#seven rejected substitutions",
+        "tools/contracts/adapters/near/tests/sandbox.rs#async fn interleaved",
+        "tools/contracts/acceptance/interleaved.py#Verified six host steps",
+        "tools/contracts/src/native/near.rs#yield_id",
+        "tools/contracts/adapters/acki/run.sh#call reserve-a",
+        "tools/contracts/acceptance/avm_trace.py#thirteen rejected changes",
+        "tools/contracts/src/native/avm.rs#fn history",
+        "tools/contracts/src/host.rs#--unshare-all",
+        "tools/contracts/model/specs/Lib.antt#machine_trace"
+      ]
+    },
+    {
+      "id": "C02",
+      "requirement": "Existing workspace with multiple outputs requires explicit selection and preserves originals",
+      "gate_status": "verified",
+      "scope": "Explicit package and output selection, sidecar outside source",
+      "evidence": [
+        "tools/contracts/tests/offline.rs#c02_sidecar",
+        "tools/contracts/tests/inspect.rs#c02_requires"
+      ]
+    },
+    {
+      "id": "C03",
+      "requirement": "Binary without ABI/source/projection gets inventory only, without inferred typed interface",
+      "gate_status": "verified",
+      "scope": "Binary inventory only",
+      "evidence": [
+        "tools/contracts/tests/inspect.rs#c03_inventory"
+      ]
+    },
+    {
+      "id": "C04",
+      "requirement": "Correct receipt log with wrong first storage write exits 4 at first changed key even if final state agrees",
+      "gate_status": "verified",
+      "scope": "Compare each synthetic poststate. A complete contradiction takes precedence over a missing anchor. Required proofs still take precedence in strict checks",
+      "evidence": [
+        "tools/contracts/tests/offline.rs#c04_c05_c07",
+        "tools/contracts/tests/offline.rs#contradiction_precedes_a_missing_anchor_but_not_a_required_proof"
+      ]
+    },
+    {
+      "id": "C05",
+      "requirement": "Unknown effects list exits 5, complete observed list missing required action exits 4",
+      "gate_status": "verified",
+      "scope": "Distinguish missing and empty effect lists. A comparable prefix needs exactly the declared step fields. Keep undeclared observations in the bundle",
+      "evidence": [
+        "tools/contracts/tests/offline.rs#c04_c05_c07",
+        "tools/contracts/tests/offline.rs#exact_frame_preserves_undeclared_observations_and_blocks_a_match",
+        "tools/contracts/acceptance/schema.py#credited",
+        "tools/contracts/tests/offline.rs#contradiction_requires_complete_observation_through_first_mismatch"
+      ]
+    },
+    {
+      "id": "C06",
+      "requirement": "Removing positive case blocks pass and detects vacuous registry or missing coverage",
+      "gate_status": "verified",
+      "scope": "Both templates require the reviewed positive corpus and property links. Empty, dangling and refusal-only sets fail after regeneration and relocking. Prediction must witness send, credit, compensation and duplicate",
+      "evidence": [
+        "tools/contracts/tests/offline.rs#c06_rejection_only_and_empty_or_dangling_registry_never_pass",
+        "tools/contracts/src/compare.rs#MISSING_POSITIVE_WITNESS",
+        "tools/contracts/src/proof.rs#UNREVIEWED_MODEL"
+      ]
+    },
+    {
+      "id": "C07",
+      "requirement": "Reserve A/B, reverse completion, fail A handler, resolve twice, preserve accounting and ownership",
+      "gate_status": "verified",
+      "scope": "All 15 model orders and the specified six-step order on both local hosts. Distinguishes an admitted handler failure from stale resolution, duplicate recovery and a wrong beneficiary",
+      "evidence": [
+        "tools/contracts/model/src/main.rt#fn finish",
+        "tools/contracts/model/specs/Lib.antt#pub sequence",
+        "tools/contracts/acceptance/fresh.py#Handler dependency",
+        "tools/contracts/acceptance/schedules.py#--rattle",
+        "tools/contracts/tests/offline.rs#c04_c05_c07",
+        "tools/contracts/acceptance/avm_trace.py#first write",
+        "tools/contracts/acceptance/interleaved.py#stranger.near",
+        "tools/contracts/acceptance/interleaved.py#consumed_peers",
+        "tools/contracts/templates/common/domain.rs#terminal_peer_is_retained_and_checked_before_idempotent_noop",
+        "tools/contracts/adapters/near/tests/sandbox.rs#domain refusal: WrongPeer"
+      ]
+    },
+    {
+      "id": "C08",
+      "requirement": "Truncated scheduler or killed worker exits 5 and reports explored/omitted cases",
+      "gate_status": "verified",
+      "scope": "Bounded search runs 2 of 15 synthetic schedules. SIGKILL leaves the interrupted schedule and its successors open with exit 5",
+      "evidence": [
+        "tools/contracts/acceptance/interruption.py#SIGKILL",
+        "tools/contracts/acceptance/schedules.py#WORKER_FAILED"
+      ]
+    },
+    {
+      "id": "C09",
+      "requirement": "Model/host/projection swap or saved mismatch detected before replay",
+      "gate_status": "verified",
+      "scope": "Offline replay checks original lock, runtime file, projection, model, proof graph and installed tool identities. Reindexed substitutions and changed first mismatch fail",
+      "evidence": [
+        "tools/contracts/tests/offline.rs#c09_reindexed_inputs_and_forged_first_difference_are_refused",
+        "tools/contracts/tests/offline.rs#c09_relocking_a_changed_proof_does_not_authorize_it",
+        "tools/contracts/src/compare.rs#validate_inputs"
+      ]
+    },
+    {
+      "id": "C10",
+      "requirement": "Dirty rebuild, changed optimization or metadata records byte difference and withholds source claim",
+      "gate_status": "verified",
+      "scope": "Two isolated rebuilds on both targets and a changed Wasm custom section",
+      "evidence": [
+        "tools/contracts/tests/offline.rs#c10_first",
+        "tools/contracts/src/build.rs#first_difference_includes"
+      ]
+    },
+    {
+      "id": "C11",
+      "requirement": "Same file on wrong chain adapter has explicit admission result, target not selected by magic alone",
+      "gate_status": "verified",
+      "scope": "NEAR accepts the exact AVM batch bytes and refuses process_message at method resolution. AVM admits the operation and rejects the NEAR module at import validation",
+      "evidence": [
+        "tools/contracts/acceptance/avm-cross.sh#ImportNotAllowed",
+        "tools/contracts/adapters/near/tests/cross.rs#MethodInvalidSignature"
+      ]
+    },
+    {
+      "id": "C12",
+      "requirement": "Offline replay reproduces first mismatch, removing trusted oracle exits 5 without fetch or bundled execution",
+      "gate_status": "verified",
+      "scope": "Offline synthetic comparison with an installed Rust reference",
+      "evidence": [
+        "tools/contracts/tests/offline.rs#c09_c12",
+        "tools/contracts/tests/offline.rs#replay_verdict"
+      ]
+    },
+    {
+      "id": "A01",
+      "requirement": "Official 21 readback vectors plus malformed lengths produce exact labels, two native envelopes route to TVM inventory",
+      "gate_status": "verified",
+      "scope": "Frozen SDK vectors and malformed input",
+      "evidence": [
+        "tools/contracts/tests/inspect.rs#a01_all_sdk",
+        "tools/contracts/tests/inspect.rs#a01_rejects"
+      ]
+    },
+    {
+      "id": "A02",
+      "requirement": "Missing descriptor, foreign ACAB and unsupported import preserve partial inventory and block dependent claims",
+      "gate_status": "verified",
+      "scope": "SDK 0.7.7. Missing descriptor and wallet ACAB rejected before funding. NEAR imports rejected at deployment after charging. Static inventory remains available Both actor triples match unique build records. A swapped ACAB, ambiguous match or altered comparison fails",
+      "evidence": [
+        "tools/contracts/acceptance/avm-cross.sh#ACAB_SCHEMA_MISMATCH",
+        "tools/contracts/acceptance/avm-cross.sh#ImportNotAllowed",
+        "tools/contracts/acceptance/companions.py#Wrong actor",
+        "tools/contracts/tests/offline.rs#a02_preserves_inventory_and_refuses_conflicting_companions",
+        "tools/contracts/acceptance/schema.py#check_inventory"
+      ]
+    },
+    {
+      "id": "A03",
+      "requirement": "Wrong key, replayed nonce, external value and post-admission failure distinguish refusal, nonce consumption and charge",
+      "gate_status": "verified",
+      "scope": "SDK stand rejects wrong owner and attached value without effects. A committed failure charges and preserves raw data. Bundled host sources at 3875e2abc74a independently verify the five signed stand messages and reject duplicate nonces in the overlay and next block",
+      "evidence": [
+        "tools/contracts/adapters/acki/run.sh#refuse key",
+        "tools/contracts/acceptance/avm-ingress.sh#message_id",
+        "tools/contracts/adapters/acki/ingress.rs#ExternalIngressError::NonceReplay",
+        "tools/contracts/acceptance/boundary.py#state_committed"
+      ]
+    },
+    {
+      "id": "A04",
+      "requirement": "Owner-key rotation respects pre-block boundary and unrelated writes preserve key",
+      "gate_status": "verified",
+      "scope": "SDK wallet on five consecutive stand heights. Early, stale and superseded signers refused. Two rotations and unrelated calls preserve the expected key. Equal timestamps do not imply a shared height",
+      "evidence": [
+        "tools/contracts/acceptance/avm-rotation.sh#call premature",
+        "tools/contracts/src/avm_runtime.rs#pre_block_owner_key"
+      ]
+    },
+    {
+      "id": "A05",
+      "requirement": "Previous image sizes 65535/65536/65537 select full/full/patch, reject overlap and wrong mode",
+      "gate_status": "verified",
+      "scope": "Previous image measured by journal deltas and decoded guest input. Full, full and patch verified byte for byte. SDK refused wrong mode and overlap with no guest output. The SDK patch example also checks a 65,540-byte isolated state",
+      "evidence": [
+        "tools/contracts/acceptance/avm-boundary.sh#boundary.set",
+        "tools/contracts/acceptance/boundary.py#sizes ==",
+        "tools/contracts/adapters/acki/boundary/src/lib.rs#StateUpdate::DataPatchList",
+        "tools/contracts/acceptance/avm-examples.sh#packaged_lifecycle.py",
+        "tools/contracts/acceptance/examples.py#contract-batch-patch"
+      ]
+    },
+    {
+      "id": "A06",
+      "requirement": "Same-DApp split/unsplit and failures preserve payer, meter, reserve, value and terminal status",
+      "gate_status": "partial",
+      "scope": "Nine stand deliveries cover unsplit same-DApp, paid cross-DApp, remote and callback failures, rent and frozen rejection. The SDK routing index separates the original accounts under a controlled split. A paid replay verifies cost. The independent router host credits 13 SHELL locally and 12 after a split. The captured calls with both account balances ran in the same block. The target runtime has yet to confirm the split settlement. The split check exits 5. Four cross-DApp escrow runs check payment, refusal, full return and retry",
+      "evidence": [
+        "tools/contracts/acceptance/avm-routing.sh#route.deploy",
+        "tools/contracts/acceptance/routing.py#paidReplay",
+        "tools/contracts/adapters/acki/split.rs#resolve_thread",
+        "tools/contracts/acceptance/split.py#observedSplitSettlement",
+        "tools/contracts/adapters/acki/history.rs#fn add_base",
+        "tools/contracts/acceptance/blocks.py#check_bases",
+        "tools/contracts/acceptance/avm-open.sh#--reference",
+        "tools/contracts/adapters/acki/stand/src/main.rs#route::resolve",
+        "tools/contracts/adapters/acki/stand/check.py#compare_views",
+        "tools/contracts/src/resources.rs#charge_depends_on_route_and_success_not_callback_request",
+        "tools/contracts/src/resources.rs#replay_router_rules_before_pricing_a_split",
+        "tools/contracts/tests/fixtures/avm/router-fee.json#routerRules",
+        "tools/contracts/src/resources.rs#eight_scenario_vectors",
+        "tools/contracts/adapters/acki/escrow/src/lib.rs#RETRY_SELLER",
+        "tools/contracts/acceptance/avm-escrow.sh#award-buyer",
+        "tools/contracts/acceptance/escrow.py#def pair",
+        "tools/contracts/acceptance/escrow_vectors.py#native_only"
+      ]
+    },
+    {
+      "id": "A07",
+      "requirement": "Paid page charges distinguish preflight and end-call status 56 and correct charge",
+      "gate_status": "verified",
+      "scope": "Zero-reserve SDK payment preview rejects before guest execution. Paid stand call with reserve one succeeds at the guest boundary and rolls back with status 56. Audit separates charge from total debit",
+      "evidence": [
+        "tools/contracts/acceptance/avm-memory.sh#check-contract-tests",
+        "tools/contracts/src/memory.rs#preflight_passed",
+        "tools/contracts/adapters/acki/memory/src/lib.rs#with_capacity"
+      ]
+    },
+    {
+      "id": "A08",
+      "requirement": "Batch success/fallback accounts for exactly one committed effects set",
+      "gate_status": "verified",
+      "scope": "Two inputs commit once. The next batch traps and runs the same two messages individually in order. Check raw state, replay roots and fees. Separate SDK previews price the ending pages once and route the remainder to the library or fallback",
+      "evidence": [
+        "tools/contracts/acceptance/avm-batch.sh#double-count",
+        "tools/contracts/src/lifecycle.rs#BATCH_CONTRADICTION",
+        "tools/contracts/adapters/acki/batch/src/lib.rs#process_batch",
+        "tools/contracts/acceptance/batch.py#match_fallback",
+        "tools/contracts/acceptance/batch.py#Pay for the batch pages once"
+      ]
+    },
+    {
+      "id": "A09",
+      "requirement": "Publish/default/upgrade with pending operation binds selected code and migration",
+      "gate_status": "verified",
+      "scope": "Publish and switch the default while the original instance retains v1. Check both raw selections, package, code blobs, descriptor bytes, handler intent and the pending 1/0 counters through migration. No claim of callback delivery. The SDK examples check a separate authorized upgrade and two rejections",
+      "evidence": [
+        "tools/contracts/acceptance/avm-upgrade.sh#inspect-before-upgrade",
+        "tools/contracts/acceptance/upgrade.py#default_id",
+        "tools/contracts/acceptance/upgrade.py#raw_executor_output",
+        "tools/contracts/acceptance/examples.py#version-upgrade"
+      ]
+    },
+    {
+      "id": "A10",
+      "requirement": "Two latest reads, event-only data and consumed status cannot claim common finalized snapshot or historical pass",
+      "gate_status": "verified",
+      "scope": "Two latest reads, event-only input and consumed status cannot prove a common cut. Recheck both IDs, cursors and block links. The SDK verifies two of five indexed rows against leaf 9. Check local execution order and 60 consumed positions in three separate stand blocks. Compare the SDK and block config hashes. Rebuild range bases from audited reads and check the address, image size and old hash. The active routing rules, anchor and finality remain unchecked",
+      "evidence": [
+        "tools/contracts/tests/offline.rs#a10_provider_observations_cannot_establish_a_finalized_cut",
+        "tools/contracts/tests/offline.rs#capture_checks_the_project_and_event_window_before_reading",
+        "tools/contracts/src/acquire/events.rs#window_needs_ordered_unix_seconds",
+        "tools/contracts/src/acquire.rs#avm_readback_is_latest_only_and_uses_both_ids",
+        "tools/contracts/src/acquire/events.rs#replay_follows_both_ids_across_pages_and_rejects_bad_joins",
+        "tools/contracts/acceptance/avm-history.sh#real_blocks",
+        "tools/contracts/adapters/acki/history.rs#wc_event_membership",
+        "tools/contracts/adapters/acki/history.rs#rebuild_image_ranges",
+        "tools/contracts/acceptance/history.py#base_image",
+        "tools/contracts/adapters/acki/history.rs#check_wallet_base",
+        "tools/contracts/acceptance/blocks.py#base_controls",
+        "tools/contracts/adapters/acki/history.rs#related_messages",
+        "tools/contracts/adapters/acki/history.rs#wc_consumed_positions",
+        "tools/contracts/acceptance/blocks.py#sdk_controls",
+        "tools/contracts/acceptance/blocks.py#economicsHex",
+        "tools/contracts/acceptance/blocks.py#Events differ from the staged capture"
+      ]
+    },
+    {
+      "id": "A11",
+      "requirement": "TVM/nested component/one-leg bridge observation routes correctly and exposes cross-VM gap",
+      "gate_status": "verified",
+      "scope": "Two TVM envelopes routed to inventory. A valid nested component remains tied to TVM, with instruction and WIT gaps. One bridge leg cannot establish credit. No TVM execution claim",
+      "evidence": [
+        "tools/contracts/tests/inspect.rs#a01_all_sdk_vectors_including_both_native_envelopes",
+        "tools/contracts/tests/offline.rs#a11_component_stays_with_its_parent_and_bridge_credit_stays_open"
+      ]
+    },
+    {
+      "id": "A12",
+      "requirement": "0.7.4 and 0.7.5 profiles keep separate state and observations",
+      "gate_status": "verified",
+      "scope": "SDK 0.7.4 and 0.7.5 build identical source in separate states. Both inspect and replay refuse the other SDK's journal with a config hash mismatch. Each rejected journal stays byte-identical",
+      "evidence": [
+        "tools/contracts/acceptance/avm-profiles.sh#config_hash",
+        "tools/contracts/acceptance/avm-stand.sh#WC_STAND_COPY",
+        "tools/contracts/acceptance/avm-profiles.sh#differs from active"
+      ]
+    },
+    {
+      "id": "N01",
+      "requirement": "Local/global-by-hash/global-by-ID/no-code accounts bind executing bytes and receiver state separately",
+      "gate_status": "verified",
+      "scope": "Protocol 86 sandbox. Local, no code, global by hash and global by publisher. Check executing bytes and the receiver's own storage",
+      "evidence": [
+        "tools/contracts/adapters/near/tests/fixtures.rs#fn global_accounts",
+        "tools/contracts/acceptance/bind.py#unknown"
+      ]
+    },
+    {
+      "id": "N02",
+      "requirement": "Global-by-ID changes or shard disagreement require per-receipt resolution or exit 5",
+      "gate_status": "verified",
+      "scope": "Two sandbox revision calls straddle a global code switch. Read by receipt block. Import 517 receiver keys in a fresh sandbox and verify revisions 1, 2 and 1. Reject conflicting shard hashes and stale code",
+      "evidence": [
+        "tools/contracts/adapters/near/tests/fixtures.rs#fn probe",
+        "tools/contracts/tests/near.rs#execution_specific_code_and_replication",
+        "tools/contracts/adapters/near/tests/fork.rs#read_receiver",
+        "tools/contracts/acceptance/fork.py#Verified 517 keys"
+      ]
+    },
+    {
+      "id": "N03",
+      "requirement": "Mixed-block state pages, truncated prefix and omitted receipt reject with exact missing evidence",
+      "gate_status": "verified",
+      "scope": "517 receiver entries over two pinned pages. Reject a mixed block, a missing page, a repeated key, a truncated prefix and an omitted child. Provider claims only",
+      "evidence": [
+        "tools/contracts/acceptance/bind.py#missing page",
+        "tools/contracts/tests/near.rs#missing_state_prefix_and_receipt",
+        "tools/contracts/src/near_runtime.rs#empty_complete_terminal_page_is_valid_after_full_page",
+        "tools/contracts/src/near_runtime.rs#empty_nonterminal_and_invalid_terminal_cursor_are_rejected"
+      ]
+    },
+    {
+      "id": "N04",
+      "requirement": "Nonpayable deposit, unauthorized caller and repeated init reject without application-state change",
+      "gate_status": "verified",
+      "scope": "Protocol 86 sandbox, raw state after each denial, deposit, caller, repeated init and private callback",
+      "evidence": [
+        "tools/contracts/adapters/near/tests/sandbox.rs#repeat-init",
+        "tools/contracts/adapters/near/tests/sandbox.rs#attached-deposit",
+        "tools/contracts/adapters/near/tests/sandbox.rs#wrong-caller"
+      ]
+    },
+    {
+      "id": "N05",
+      "requirement": "JSON U128 boundary, Borsh override, nondefault key and lazy write round-trip byte-exactly",
+      "gate_status": "verified",
+      "scope": "Protocol 86 sandbox. Check JSON U128 limits, Borsh arguments and returns, the custom state key, lazy bytes, disjoint map prefixes, drop, deletion and atomic rejection of an aliased key",
+      "evidence": [
+        "tools/contracts/adapters/near/tests/fixtures.rs#fn codecs",
+        "tools/contracts/adapters/near/fixtures/near-codecs/src/lib.rs#collision_probe"
+      ]
+    },
+    {
+      "id": "N06",
+      "requirement": "Second action failure and later remote receipt failure have distinct rollback/refund outcomes",
+      "gate_status": "verified",
+      "scope": "Protocol 86 sandbox. Failed action at index 1 rolls back both calls. A later receipt failure preserves the reservation. Check every gas and balance refund in this fixture",
+      "evidence": [
+        "tools/contracts/adapters/near/tests/sandbox.rs#second-action-failed",
+        "tools/contracts/acceptance/receipts.py#second-action-failed",
+        "tools/contracts/src/near_graph.rs#Gas refund signer"
+      ]
+    },
+    {
+      "id": "N07",
+      "requirement": "Then failure, malformed success, over-limit result and callback OOG preserve prior commits and distinguish failure classes",
+      "gate_status": "verified",
+      "scope": "Protocol 86 sandbox. Separate child failure, malformed successful bytes, oversized response and callback gas exhaustion. Preserve prior writes and pending work",
+      "evidence": [
+        "tools/contracts/adapters/near/tests/sandbox.rs#peer result too large",
+        "tools/contracts/adapters/near/tests/fixtures.rs#fn flow_join"
+      ]
+    },
+    {
+      "id": "N08",
+      "requirement": "Parallel join both orders and detached/returned promises preserve dependency order, forwarding and effects",
+      "gate_status": "verified",
+      "scope": "Both arrival orders in a sandbox. Check the two leaf effects, dependency order, callback state, forwarded result and detached return",
+      "evidence": [
+        "tools/contracts/adapters/near/tests/fixtures.rs#fn flow_join"
+      ]
+    },
+    {
+      "id": "N09",
+      "requirement": "Yield success, timeout and late resume allow one terminal transition under pinned protocol",
+      "gate_status": "verified",
+      "scope": "Sandbox 2.13.0 with a host-generated token. One continuation on success or timeout, rejected duplicate and late resumes, unchanged terminal state",
+      "evidence": [
+        "tools/contracts/adapters/near/tests/fixtures.rs#fn yield_resume"
+      ]
+    },
+    {
+      "id": "N10",
+      "requirement": "FT resolver 10/8/3 refunds or burns 3 as applicable, used amounts 7 and 10",
+      "gate_status": "verified",
+      "scope": "near-contract-standards 5.33.0 on protocol 86. Check recipient spend, sender registration, supply, refund, burn, used amount, receiver and resolver failures",
+      "evidence": [
+        "tools/contracts/adapters/near/tests/fixtures.rs#fn ft_resolver"
+      ]
+    },
+    {
+      "id": "N11",
+      "requirement": "Upgrade between send/callback and storage stake shortfall preserve version and atomic state per receipt",
+      "gate_status": "verified",
+      "scope": "Deploy v2 between send and callback, check pending data under the new code. A storage stake shortfall rolls back both guest writes on a separate account",
+      "evidence": [
+        "tools/contracts/adapters/near/tests/fixtures.rs#fn flow_upgrade_and_storage"
+      ]
+    },
+    {
+      "id": "N12",
+      "requirement": "Final success with failed child or absent refund evidence inspects every branch and does not infer settlement",
+      "gate_status": "verified",
+      "scope": "A successful transaction can have two failed descendants. Require all child outcomes and refund receipts in this sandbox fixture. Missing evidence gives 5",
+      "evidence": [
+        "tools/contracts/acceptance/receipts.py#Missing outcome",
+        "tools/contracts/src/near_graph.rs#No balance refund"
+      ]
+    }
+  ]
+}

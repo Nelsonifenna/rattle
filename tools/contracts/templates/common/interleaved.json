@@ -1,0 +1,59 @@
+{
+  "id": "interleaved",
+  "initial": {
+    "free": "10",
+    "pending": {},
+    "done": {},
+    "consumed": []
+  },
+  "commands": [
+    {
+      "kind": "reserve",
+      "ticket": "A",
+      "amount": "4",
+      "peer": "P",
+      "sender": "owner",
+      "version": "1"
+    },
+    {
+      "kind": "reserve",
+      "ticket": "B",
+      "amount": "3",
+      "peer": "Q",
+      "sender": "owner",
+      "version": "1"
+    },
+    {
+      "kind": "commit",
+      "ticket": "B",
+      "amount": "3",
+      "peer": "Q",
+      "sender": "Q",
+      "version": "1"
+    },
+    {
+      "kind": "handler_failed",
+      "ticket": "A",
+      "amount": "4",
+      "peer": "P",
+      "sender": "P",
+      "version": "1"
+    },
+    {
+      "kind": "resolve_refusal",
+      "ticket": "A",
+      "amount": "4",
+      "peer": "P",
+      "sender": "P",
+      "version": "1"
+    },
+    {
+      "kind": "resolve_refusal",
+      "ticket": "A",
+      "amount": "4",
+      "peer": "P",
+      "sender": "P",
+      "version": "1"
+    }
+  ]
+}

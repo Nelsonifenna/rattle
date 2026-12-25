@@ -1,0 +1,20 @@
+---
+name: rattle-contract
+description: Inspect Rust contract Wasm for NEAR or Acki Nacki, attach a WC/1 sidecar, compare reservation traces and replay saved evidence
+license: Apache-2.0
+---
+
+# Check contract evidence
+
+Read the [driver guide](../../tools/contracts/README.md) and [acceptance matrix](../../tools/contracts/acceptance/matrix.json). WC/1 is in development. It has no published release bundle
+
+Start with the artifact and the intended claim
+
+- For a saved run use `replay` with its independent index digest and original installed oracle. Keep the network off
+- For a binary use `inspect` with the explicit target. Choose `near-wasm-v1` for NEAR or `acki-avm-v2` for AVM. Keep ACAB and descriptor with their exact Wasm. Route a native TVM envelope separately
+- For a source tree record package, features, method set and output path. Use `attach` outside the original tree. Review the projection and expectations before updating the lock
+- For a provider read use a credential-free endpoint. Retain the receiver, network discriminator and block. Compare code offline with `bind`. Resolve global code again at each receipt. Never join latest-only account reads into a historical snapshot
+- For [AVM events](../../tools/contracts/README.md#check-indexed-avm-events) use `capture --project` with the chosen Block Manager and both Unix time bounds. Replay the snapshot offline. Keep produced messages separate from confirmed delivery
+- For a new local example use `init --target TARGET --reference`. Review the two-ticket scope before accepting it with `--approve-scope`. Run `check` on a fresh isolated host and retain its index digest. Use `reexecute` with the original project for a second host run. Read [Rattle](../rattle/SKILL.md) and [AnTT](../antt/SKILL.md) before changing the model
+
+Report the first difference, missing evidence and scope. Keep arithmetic proofs, matching traces, runtime admission and source identity separate. A failed child can leave a pending obligation after a successful transaction. A matching replay cannot prove implementation equivalence

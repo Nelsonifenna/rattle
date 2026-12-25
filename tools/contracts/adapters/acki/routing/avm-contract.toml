@@ -1,0 +1,38 @@
+[build]
+stack_bytes = 32768
+arena_bytes = 131072
+max_memory_bytes = 524288
+
+[descriptor]
+execution_mode = "message_isolated"
+state_schema_id = "a606a606a606a606a606a606a606a606a606a606a606a606a606a606a606a606"
+owner_key_offset = 0
+
+[abi]
+state_root_type_id = 1
+
+[[abi.types]]
+id = 1
+kind = "fixed_bytes"
+name = "counters"
+len = 48
+
+[[abi.types]]
+id = 2
+kind = "fixed_bytes"
+name = "command"
+len = 65
+
+[[abi.methods]]
+name = "route.send"
+input_type_id = 2
+
+[[abi.types]]
+id = 3
+kind = "fixed_bytes"
+name = "deployment"
+len = 361
+
+[[abi.methods]]
+name = "route.deploy"
+input_type_id = 3

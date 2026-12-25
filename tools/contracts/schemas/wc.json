@@ -1,0 +1,246 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "WC/1 local projects, predictions and evidence",
+  "oneOf": [
+    {"$ref": "#/$defs/project"},
+    {"$ref": "#/$defs/lock"},
+    {"$ref": "#/$defs/interface"},
+    {"$ref": "#/$defs/ordinaryFee"},
+    {"$ref": "#/$defs/request"},
+    {"$ref": "#/$defs/reply"},
+    {"$ref": "#/$defs/observations"},
+    {"$ref": "#/$defs/index"},
+    {"$ref": "#/$defs/report"}
+  ],
+  "$defs": {
+    "digest": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "target": {"enum": ["near-wasm-v1", "acki-avm-v2"]},
+    "credits": {"type": "string", "pattern": "^(0|[1-9][0-9]{0,38})$"},
+    "interface": {
+      "type": "object", "additionalProperties": false,
+      "required": ["schema", "origin", "entrypoints", "callerClasses", "codecs", "state", "effects", "gas"],
+      "properties": {
+        "schema": {"const": "wc/interface/1"}, "origin": {"type": "string", "minLength": 1},
+        "entrypoints": {"type": "object"}, "callerClasses": {"type": "object"},
+        "codecs": {"type": "object"}, "state": {"type": "object"},
+        "effects": {"type": "object"}, "gas": {"type": "object"}
+      }
+    },
+    "endpoint": {
+      "type": "object", "additionalProperties": false,
+      "required": ["view", "epoch", "thread", "address"],
+      "properties": {
+        "view": {"$ref": "#/$defs/digest"},
+        "epoch": {"type": "string", "pattern": "^(0|[1-9][0-9]{0,19})$"},
+        "thread": {"type": "string", "pattern": "^[0-9a-f]{68}$"},
+        "address": {"type": "string", "pattern": "^[0-9a-f]{128}$"}
+      }
+    },
+    "ordinaryFee": {
+      "type": "object", "additionalProperties": false,
+      "required": ["schema", "routing", "local_free", "prepaid", "fuel_per_unit", "message_cap",
+                   "used", "pages", "page_price", "ordinary_success", "callback_requested",
+                   "charged", "receiver", "via_callback", "burned"],
+      "properties": {
+        "schema": {"const": "wc/ordinary-fee/1"},
+        "routing": {
+          "type": "object", "additionalProperties": false,
+          "required": ["mode", "message", "sender", "receiver"],
+          "properties": {
+            "mode": {"const": "MessageIsolated"}, "message": {"const": "ordinary-internal"},
+            "sender": {"$ref": "#/$defs/endpoint"}, "receiver": {"$ref": "#/$defs/endpoint"},
+            "routerRules": {
+              "description": "First-match rules in the local Rattle AVM router journal",
+              "type": "array", "minItems": 1,
+              "items": {
+                "type": "object", "additionalProperties": false, "required": ["mask", "value", "thread"],
+                "properties": {
+                  "mask": {"type": "string", "pattern": "^[0-9a-f]{128}$"},
+                  "value": {"type": "string", "pattern": "^[0-9a-f]{128}$"},
+                  "thread": {"type": "string", "pattern": "^[0-9a-f]{68}$"}
+                }
+              }
+            }
+          }
+        },
+        "local_free": {"type": "boolean"}, "ordinary_success": {"type": "boolean"},
+        "callback_requested": {"type": "boolean"}, "prepaid": {"$ref": "#/$defs/credits"},
+        "fuel_per_unit": {"$ref": "#/$defs/credits"}, "message_cap": {"$ref": "#/$defs/credits"},
+        "used": {"$ref": "#/$defs/credits"}, "pages": {"$ref": "#/$defs/credits"},
+        "page_price": {"$ref": "#/$defs/credits"}, "charged": {"$ref": "#/$defs/credits"},
+        "receiver": {"$ref": "#/$defs/credits"}, "via_callback": {"$ref": "#/$defs/credits"},
+        "burned": {"$ref": "#/$defs/credits"}
+      }
+    },
+    "actor": {
+      "type": "object",
+      "required": ["id", "code"],
+      "properties": {
+        "id": {"type": "string", "minLength": 1},
+        "code": {"enum": ["local", "observed", "assumed", "binary", "prebuilt"]},
+        "package": {"type": "string"},
+        "source": {"type": "string"}
+      }
+    },
+    "project": {
+      "type": "object",
+      "required": ["schema", "target", "claim", "actors", "runtime", "scope", "projection", "obligations", "cases", "bounds"],
+      "additionalProperties": false,
+      "properties": {
+        "schema": {"const": "wc/project/1"},
+        "target": {"$ref": "#/$defs/target"},
+        "claim": {"const": "local"},
+        "actors": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "#/$defs/actor"}},
+        "runtime": {
+          "type": "object", "required": ["kind", "config"], "additionalProperties": false,
+          "properties": {
+            "kind": {"enum": ["near-sandbox", "avm-local-stand"]},
+            "config": {"const": "runtime.json"}
+          }
+        },
+        "scope": {"const": "verification/scope.json"},
+        "projection": {"const": "verification/projection.json"},
+        "obligations": {"const": "verification/obligations.json"},
+        "cases": {"const": ["interleaved"]},
+        "bounds": {
+          "type": "object", "required": ["maxSteps", "maxActors", "maxPending", "maxSchedules"],
+          "additionalProperties": {"type": "integer", "minimum": 1, "maximum": 9007199254740991}
+        },
+        "model": {"const": "reservation-v1"},
+        "selection": {"type": ["object", "null"]},
+        "wasmSha256": {"$ref": "#/$defs/digest"}
+      }
+    },
+    "lock": {
+      "type": "object", "additionalProperties": false,
+      "required": ["schema", "files", "inputs", "driver", "helpers", "checkerGraph", "oracle", "oracleProtocol", "sourceBinding"],
+      "properties": {
+        "schema": {"const": "wc/lock/1"},
+        "files": {"type": "object", "minProperties": 1, "maxProperties": 4096, "additionalProperties": {"$ref": "#/$defs/digest"}},
+        "inputs": {
+          "type": "object",
+          "required": ["schema", "target", "actors", "bounds", "runtime.json", "verification/cases/interleaved.json",
+                       "review", "verification/interface.json", "verification/scope.json", "verification/negative/controls.json", "verification/projection.json", "verification/obligations.json"],
+          "properties": {"schema": {"const": "wc/inputs/1"}, "target": {"$ref": "#/$defs/target"}}
+        },
+        "helpers": {"type": "object", "minProperties": 6, "additionalProperties": {"oneOf": [{"$ref": "#/$defs/digest"}, {"type": "null"}]}},
+        "driver": {"$ref": "#/$defs/digest"},
+        "checkerGraph": {"type": "object", "required": ["compiler", "bazel", "inputs", "target", "targetIsa"]},
+        "oracle": {"$ref": "#/$defs/digest"},
+        "oracleProtocol": {"const": "wc/step/1"},
+        "sourceBinding": {"const": "missing"}
+      }
+    },
+    "command": {
+      "type": "object", "additionalProperties": false,
+      "required": ["kind", "ticket", "peer", "amount", "sender", "version"],
+      "properties": {
+        "kind": {"enum": ["reserve", "commit", "handler_failed", "resolve_refusal"]},
+        "ticket": {"enum": ["A", "B"]},
+        "peer": {"type": "string"},
+        "amount": {"$ref": "#/$defs/credits"},
+        "sender": {"type": "string"},
+        "version": {"type": "string"}
+      }
+    },
+    "state": {
+      "type": "object", "required": ["free", "pending", "done", "consumed"],
+      "properties": {
+        "free": {"$ref": "#/$defs/credits"},
+        "pending": {"type": "object", "propertyNames": {"enum": ["A", "B"]}, "additionalProperties": {"$ref": "#/$defs/credits"}},
+        "done": {"type": "object", "propertyNames": {"enum": ["P", "Q"]}, "additionalProperties": {"$ref": "#/$defs/credits"}},
+        "consumed": {"type": "array", "uniqueItems": true, "items": {"enum": ["A", "B"]}}
+      }
+    },
+    "decision": {"enum": ["accepted", "uncommitted", "duplicate", "refused"]},
+    "effects": {"type": "array", "items": {"type": "string"}},
+    "request": {
+      "type": "object", "additionalProperties": false,
+      "required": ["schema", "profile", "modelState", "command"],
+      "properties": {
+        "schema": {"const": "wc/step/1"},
+        "profile": {"$ref": "#/$defs/target"},
+        "modelState": {"$ref": "#/$defs/state", "unevaluatedProperties": false},
+        "command": {"$ref": "#/$defs/command"}
+      }
+    },
+    "reply": {
+      "type": "object", "additionalProperties": false,
+      "required": ["schema", "projectedAfter", "nextState", "decision", "orderedEffects", "commitments"],
+      "properties": {
+        "schema": {"const": "wc/step/1"},
+        "projectedAfter": {"$ref": "#/$defs/state"},
+        "nextState": {"$ref": "#/$defs/state"},
+        "decision": {"$ref": "#/$defs/decision"},
+        "orderedEffects": {"$ref": "#/$defs/effects"},
+        "commitments": {"type": "object"}
+      }
+    },
+    "observations": {
+      "type": "object", "required": ["schema", "origin", "case", "steps"],
+      "properties": {
+        "schema": {"const": "wc/observations/1"},
+        "origin": {"enum": ["synthetic", "near-sandbox", "avm-local-stand"]},
+        "case": {"const": "interleaved"},
+        "steps": {
+          "type": "array", "maxItems": 6,
+          "items": {
+            "$ref": "#/$defs/state",
+            "unevaluatedProperties": false,
+            "required": ["decision", "effects"],
+            "properties": {"decision": {"$ref": "#/$defs/decision"}, "effects": {"$ref": "#/$defs/effects"}}
+          }
+        }
+      }
+    },
+    "index": {
+      "type": "object", "additionalProperties": false, "required": ["schema", "files"],
+      "properties": {
+        "schema": {"const": "wc/bundle-index/1"},
+        "files": {
+          "type": "array", "minItems": 1, "maxItems": 1024, "uniqueItems": true,
+          "items": {
+            "type": "object", "additionalProperties": false, "required": ["path", "size", "sha256"],
+            "properties": {
+              "path": {"type": "string", "maxLength": 240, "pattern": "^(?!index\\.json$)(?!.*(?:^|/)\\.{1,2}(?:/|$))[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+){0,11}$"},
+              "size": {"type": "integer", "minimum": 0, "maximum": 67108864},
+              "sha256": {"$ref": "#/$defs/digest"}
+            }
+          }
+        }
+      }
+    },
+    "report": {
+      "type": "object",
+      "required": ["schema", "operation", "target", "claim", "codeBinding", "sourceBinding", "interfaceBinding", "anchor",
+                   "modelProof", "coverage", "traceCheck", "implementationEquivalence", "obligations", "exit"],
+      "properties": {
+        "schema": {"const": "wc/report/1"},
+        "operation": {"enum": ["compare", "check", "replay"]},
+        "target": {"$ref": "#/$defs/target"},
+        "claim": {"enum": ["local", "fork", "deployed", "historical"]},
+        "sourceBinding": {"enum": ["exact-bytes", "different", "missing", "not-requested"]},
+        "codeBinding": {"enum": ["exact-bytes", "hash-match", "different", "unknown", "local-only"]},
+        "interfaceBinding": {"enum": ["bound", "assumed", "raw-only", "conflict", "unknown"]},
+        "anchor": {"enum": ["local", "latest-only", "block-pinned", "verified", "conflict"]},
+        "modelProof": {"enum": ["proved", "unproved", "rejected", "not-run"]},
+        "traceCheck": {"enum": ["matched", "mismatch", "incomplete", "not-run"]},
+        "coverage": {"enum": ["complete", "partial", "none"]},
+        "implementationEquivalence": {"const": "not-proved"},
+        "obligations": {"type": "array", "minItems": 1},
+        "exit": {"type": "integer", "minimum": 0, "maximum": 5},
+        "pass": {"type": "boolean"}
+      },
+      "if": {"required": ["pass"], "properties": {"pass": {"const": true}}},
+      "then": {
+        "required": ["runtimeAdmission", "negativeControls", "diagnostics"],
+        "properties": {
+          "operation": {"const": "check"}, "claim": {"const": "local"}, "coverage": {"const": "complete"},
+          "runtimeAdmission": {"const": "executed"}, "sourceBinding": {"const": "exact-bytes"},
+          "traceCheck": {"const": "matched"}, "modelProof": {"const": "proved"}, "exit": {"const": 0},
+          "negativeControls": {"type": "object", "minProperties": 8, "required": ["first-write", "missing-request", "wrong-beneficiary", "second-credit", "wrong-peer", "wrong-sender", "stale-resolution", "handler-without-ticket"]}, "diagnostics": {"const": []}
+        }
+      }
+    }
+  }
+}

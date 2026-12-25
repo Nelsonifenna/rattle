@@ -29,6 +29,13 @@
 - Compared [549 calls to seven WASM exports](tools/wasm/tests/exports.test.mjs) with the MIR interpreter and native Linux code
 - Updated the [agent prompts](docs/llms.txt) to reuse the project pin, prebuilt tools and expected behavior for native programs, Tolk, WebAssembly and AnTT
 - Documented how to [check a standalone AnTT library](docs/index.md#check-an-antt-library) with the checker included in the WASM archive
+- Fixed [contract comparison and replay](tools/contracts/README.md#read-the-evidence) to report undeclared fields and preserve a complete contradiction when an anchor is missing
+- Added [AVM event reads](tools/contracts/README.md#check-indexed-avm-events) by project and time window. Inspect queue positions and callbacks offline. Compare each block’s config hash with the SDK and [recover balances from an earlier read](tools/contracts/README.md#recover-balances-from-an-earlier-read)
+- Added an [offline AVM router experiment](tools/contracts/adapters/acki/stand/) and checked both thread assignments before pricing a delivery across a partition split
+- Added [AVM SDK examples and escrow checks](tools/contracts/README.md#run-the-avm-examples) and traced account images and fees in saved blocks
+- Added [isolated contract checks and repeat runs](tools/contracts/README.md#check-a-fresh-local-project) for both SDKs and [NEAR receiver imports](tools/contracts/README.md#read-one-imported-receiver)
+- Added [reservation projects and offline replay](tools/contracts/README.md#replay-the-example), a [Rattle model](tools/contracts/model/) and a [local NEAR sandbox test](tools/contracts/adapters/near/). Each settled operation keeps its peer
+- Added [offline contract inspection](tools/contracts/) for NEAR and Acki Nacki Wasm modules and saved AVM account payloads
 - Allowed comments and quoted literals such as `"thread"` in the [standalone WASM profiles](tools/wasm/tests/source.test.mjs) and rejected external modules across comments
 - Selected both WASM and installer checks when the [report validator](tools/wasm/tests/validate-report.mjs) changes alone
 - Stopped WASM on [integer overflow, division by zero and invalid shifts](spec/wasm.spec.md#strict-integer-arithmetic). AnTT checks `x + k` and `x - k` for every `u32` input and constant in a pure export

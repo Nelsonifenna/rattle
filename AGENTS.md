@@ -9,6 +9,8 @@ Rattle is a Rust-like language whose contracts and proofs are written in AnTT, a
 
 For Tolk contracts and Acton traces, start with the [rattle-tolk skill](skills/rattle-tolk/SKILL.md) and use the compiler pinned by the driver
 
+For Rust contracts on NEAR or Acki Nacki, start with the [rattle-contract skill](skills/rattle-contract/SKILL.md) and check the evidence scope
+
 For WebAssembly, start with the [rattle-wasm skill](skills/rattle-wasm/SKILL.md) to choose the host, build profile and checks
 
 Follow the [project setup](docs/llms.txt) for the release pin and prebuilt tools

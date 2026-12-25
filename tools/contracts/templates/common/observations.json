@@ -1,0 +1,86 @@
+{
+  "schema": "wc/observations/1",
+  "origin": "synthetic",
+  "case": "interleaved",
+  "steps": [
+    {
+      "free": "6",
+      "pending": {
+        "A": "4"
+      },
+      "done": {},
+      "effects": [
+        "send:A:P:4"
+      ],
+      "consumed": [],
+      "decision": "accepted"
+    },
+    {
+      "free": "3",
+      "pending": {
+        "A": "4",
+        "B": "3"
+      },
+      "done": {},
+      "effects": [
+        "send:B:Q:3"
+      ],
+      "consumed": [],
+      "decision": "accepted"
+    },
+    {
+      "free": "3",
+      "pending": {
+        "A": "4"
+      },
+      "done": {
+        "Q": "3"
+      },
+      "effects": [],
+      "consumed": [
+        "B"
+      ],
+      "decision": "accepted"
+    },
+    {
+      "free": "3",
+      "pending": {
+        "A": "4"
+      },
+      "done": {
+        "Q": "3"
+      },
+      "effects": [],
+      "consumed": [
+        "B"
+      ],
+      "decision": "uncommitted"
+    },
+    {
+      "free": "7",
+      "pending": {},
+      "done": {
+        "Q": "3"
+      },
+      "effects": [],
+      "consumed": [
+        "A",
+        "B"
+      ],
+      "decision": "accepted"
+    },
+    {
+      "free": "7",
+      "pending": {},
+      "done": {
+        "Q": "3"
+      },
+      "effects": [],
+      "consumed": [
+        "A",
+        "B"
+      ],
+      "decision": "duplicate"
+    }
+  ]
+}

@@ -1,0 +1,14 @@
+[package]
+name = "wc-near-sandbox"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+near-workspaces = { version = "=0.21.0", default-features = false }
+tokio = { version = "=1.44.2", features = ["macros", "rt-multi-thread"] }
+
+[dev-dependencies]
+sha2 = "=0.10.8"
+base64 = "=0.22.1"
+serde_json = "=1.0.157"

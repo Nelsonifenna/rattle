@@ -1,0 +1,42 @@
+[descriptor]
+execution_mode = "message_isolated"
+state_schema_id = "c05a145aa2b8a4c9218022bf293f9bdc2f78c69a43851a19442fbde8d097c5de"
+owner_key_offset = 8
+
+[build]
+stack_bytes = 65536
+arena_bytes = 262144
+max_memory_bytes = 2097152
+
+[bindings]
+enabled = true
+
+[abi]
+init_input_type_id = 1
+
+[[abi.types]]
+id = 1
+kind = "fixed_bytes"
+name = "peer_addresses"
+len = 128
+
+[[abi.types]]
+id = 2
+kind = "fixed_bytes"
+name = "reservation"
+len = 45
+
+[[abi.methods]]
+name = "vault.reserve"
+input_type_id = 2
+caller = "external"
+
+[[abi.errors]]
+status_code = 1500
+name = "invalid_request"
+message = "invalid state or reservation"
+
+[[abi.errors]]
+status_code = 1501
+name = "wrong_caller"
+message = "owner required"
