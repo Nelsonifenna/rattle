@@ -1,5 +1,5 @@
 -- Model proc_exit and the single-iovec fd_write import in wasi.mjs.
--- The remaining Preview 1 calls need their own response rules.
+-- Preview checks the file guest and all its declared imports after adaptation.
 from Prim.Native.Nat use ℕ, zero, suc, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from Prim.Native.String use String
 from RattleDenotation.Operations use Invocation, system_call, on_world, await_reply
@@ -23,6 +23,7 @@ from RattleWasm.Typing use Signature
 from RattleWasm.Machine use bytes-of
 from RattleWasmOutput.Host use Site, Import, Calls, calling, returned-to
 from RattleWasmOutput.Must use store-of
+from RattleWasmOutput.GuestProgress use external
 from RattleWasmOutput.Simulation use Match, Rules
 from native.List use get_elem?, length, take, drop, set
 from std.Bool use Bool, cond, true, false
@@ -219,13 +220,13 @@ mod _ (p : Program) (main : Invocation) (m : Module)
 
   pub data WasiMove : WasiState → WasiState → Type 0 where
     core-wasi : {a b : Config} {es : List Event}
-        → CoreStep m a b → WasiMove (wasi-core a es) (wasi-core b es)
+        → external (length imports) a ≡ false → CoreStep m a b → WasiMove (wasi-core a es) (wasi-core b es)
     host-step : {a b : WasiState} → WasiHost imports granted a b → WasiMove a b
 
   -- Concrete Core WASM instruction lifting relation for WASI modules.
   pub wasi-lift : (es : List Event) (a b : Config)
-      → CoreStep m a b → WasiMove (wasi-core a es) (wasi-core b es)
-  wasi-lift _ _ _ step = core-wasi step
+      → external (length imports) a ≡ false → CoreStep m a b → WasiMove (wasi-core a es) (wasi-core b es)
+  wasi-lift _ _ _ local step = core-wasi local step
 
   abbrev pub WasiMatch : WasiState → Type 0
   WasiMatch = Match p main WasiState WasiMove wasi-events wasi-foreign visible WasiEnds WasiLive rel
@@ -234,7 +235,7 @@ mod _ (p : Program) (main : Invocation) (m : Module)
   WasiRules = Rules p main WasiState WasiMove wasi-events wasi-foreign visible WasiEnds WasiLive rel
 
   pub mk-wasi-rules :
-      ((a b : Config) (es : List Event) → CoreStep m a b → (before : WasiMatch (wasi-core a es))
+      ((a b : Config) (es : List Event) → external (length imports) a ≡ false → CoreStep m a b → (before : WasiMatch (wasi-core a es))
           → (after : WasiMatch (wasi-core b es)) × Step p before.state after.state)
       → ((a b : WasiState) → WasiHost imports granted a b
           → (before : WasiMatch a) → (after : WasiMatch b) × Step p before.state after.state)
@@ -251,5 +252,5 @@ mod _ (p : Program) (main : Invocation) (m : Module)
     where
       elim-move : {t u : WasiState} → WasiMove t u → (before : WasiMatch t)
           → (after : WasiMatch u) × Step p before.state after.state
-      elim-move (core-wasi {a} {b} {es} s) before = on-core a b es s before
+      elim-move (core-wasi {a} {b} {es} local s) before = on-core a b es local s before
       elim-move (host-step {a} {b} witness) before = on-host a b witness before

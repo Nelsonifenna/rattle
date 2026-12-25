@@ -1,0 +1,186 @@
+-- Replay the installed Preview 1 examples. Each successful call changes
+-- only its result buffers. The guest decides what to do with an error.
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌
+from RattleWasmOutput.CounterMachine use Store
+from RattleWasmOutput.CounterMemory use Bytes, fits, load, unpack
+from RattleWasmOutput.HostDialogue use
+    Answer, Event, Model, Result, complete, continue, enter, exited, fault, leave, print, read,
+    resize, write
+from RattleWasmOutput.HostImage use Guest
+from RattleWasmOutput.HostRun use Boundary, Request, allocate, call, current, patch, reply, trapped
+from RattleWasmOutput.MirDecoder use bytes-eq
+from RattleWasmOutput.Sections use ◌>>=◌
+from RattleWasmOutput.Source use ascii
+from RattleWasmOutput.WasiImage use
+    Profile, Role, args, close, env, exit, fdstat, files, filestat, open-file, prestat, random,
+    receive, resolution, roles, seek, send, streams, tell, time, valid
+from native.Bool use eqb, leb, ltb
+from native.List use get_elem?, length, take
+from std.Bool use cond, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+
+pub data Write : Type 0 where
+  wrote errno : ℕ → Write
+  overrun : Write
+
+-- The directory is either absent, empty, or contains note.txt with five bytes.
+pub data Access : Type 0 where
+  denied missing ready opened positioned consumed closed : Access
+
+pub record Context : Type 0 where
+  pub access : Access
+  pub replies : List Write
+
+abbrev pub initial : Access → List Write → Context
+initial access replies = record { access = access; replies = replies }
+
+abbrev Response : Type 0
+Response = Option (Answer Context)
+
+abbrev end : List Event → Result → Response
+end es result = some (complete (record { events = es; result = result }))
+
+abbrev view : Store → ℕ → ℕ → Bytes
+view st ptr n = unpack n (load st.ram ptr n)
+
+abbrev answer : Request → Context → List Event → ℕ → Store → Response
+answer r q events code st =
+    reply r [ code ] st >>= λ next. some (continue (events ++ [ leave r.index [ code ] ]) q next)
+
+abbrev put : Request → Context → List Event → ℕ → Bytes → Response
+put r q es at bytes = patch r.memory at bytes >>= λ st. answer r q (es ++ [ write at bytes ]) 0 st
+
+abbrev pair : Request → Context → List Event → ℕ → Bytes → ℕ → Bytes → Response
+pair r q es at bytes out result = patch r.memory at bytes >>= λ st.
+    patch st out result >>= λ after. answer r q (es ++ [ write at bytes, write out result ]) 0 after
+
+-- The script chooses the count or errno independently for each stream.
+-- An excessive count is a separate, deliberately broken host for the trap test.
+abbrev respond : Request → Context → List Event → ℕ → Bytes → Write → Response
+respond r q es fd bs (wrote n) =
+    cond (leb n (length bs)) (put r q (es ++ [ print fd (take n bs) ]) 8 (unpack 4 n)) none
+respond r q es fd bs (errno e) = cond (ltb 0 e && ltb e 65536) (answer r q es e r.memory) none
+respond r q es fd bs overrun = put r q es 8 (unpack 4 (length bs + 1))
+
+abbrev consume : Request → Access → List Event → ℕ → Bytes → List Write → Response
+consume r a es fd bs [] = respond r (initial a []) es fd bs (wrote (length bs))
+consume r a es fd bs (w ∷ rest) = respond r (initial a rest) es fd bs w
+
+abbrev descriptor : Request → Context → List Event → ℕ → ℕ → ℕ → ℕ → Response
+descriptor r q es fd vec count out =
+    let ptr = load r.memory.ram 0 4 in
+    let n = load r.memory.ram 4 4 in
+    let payload = view r.memory ptr n in
+    cond
+      ((eqb fd 1 || eqb fd 2)
+        && eqb vec 0
+        && eqb count 1
+        && eqb out 8
+        && fits r.memory.pages 0 12
+        && leb 65536 ptr
+        && fits r.memory.pages ptr n)
+      (consume r q.access (es ++ [ read 0 (view r.memory 0 8), read ptr payload ]) fd payload
+        q.replies)
+      none
+
+abbrev note : Bytes
+note = ascii "hello"
+
+mod _ (r : Request) (q : Context) where
+  abbrev begin : List Event
+  begin = [ enter r.index r.args ]
+
+  abbrev change : Access → Context
+  change a = record q { access = a }
+
+  abbrev directory : Access → ℕ → Response
+  directory denied _ = answer r q begin 8 r.memory
+  directory ready at = put r q begin at (unpack 4 0 ++ unpack 4 6)
+  directory missing at = put r q begin at (unpack 4 0 ++ unpack 4 6)
+  directory _ _ = none
+
+  abbrev grant : Access → List Event → ℕ → Response
+  grant denied es _ = answer r q es 8 r.memory
+  grant missing es _ = answer r q es 44 r.memory
+  grant ready es out = put r (change opened) es out (unpack 4 4)
+  grant _ _ _ = none
+
+  abbrev file : Access → Role → Bytes → Response
+  file opened fdstat [ fd, at ] =
+      cond (eqb fd 4) (put r q begin at (unpack 8 4 ++ unpack 8 2097190 ++ unpack 8 0)) none
+  file opened filestat [ fd, at ] =
+      cond (eqb fd 4)
+        (put r q begin at
+          (unpack 16 0 ++ unpack 8 4 ++ unpack 8 1 ++ unpack 8 (length note) ++ unpack 24 0))
+        none
+  file opened seek [ fd, offset, whence, out ] =
+      cond (eqb fd 4 && eqb offset 0 && eqb whence 0)
+        (put r (change positioned) begin out (unpack 8 0)) none
+  file positioned receive [ fd, vec, count, out ] =
+      let ptr = load r.memory.ram vec 4 in
+      let capacity = load r.memory.ram (vec + 4) 4 in
+      cond
+        (eqb fd 4
+          && eqb count 1
+          && fits r.memory.pages vec 8
+          && eqb capacity 8
+          && fits r.memory.pages ptr capacity)
+        (pair r (change consumed) (begin ++ [ read vec (view r.memory vec 8) ]) ptr note out
+          (unpack 4 (length note)))
+        none
+  file consumed tell [ fd, out ] = cond (eqb fd 4) (put r q begin out (unpack 8 (length note))) none
+  file consumed close [ fd ] = cond (eqb fd 4) (answer r (change closed) begin 0 r.memory) none
+  file _ _ _ = none
+
+  abbrev environment : Access → ℕ → ℕ → Response
+  environment denied n size = pair r q begin n (unpack 4 0) size (unpack 4 0)
+  environment _ n size = pair r q begin n (unpack 4 1) size (unpack 4 9)
+
+  abbrev service : Role → Bytes → Response
+  service exit [ code ] = end begin (exited code)
+  service send [ fd, vec, count, out ] = descriptor r q begin fd vec count out
+  -- Match the Node and wazero example arguments and its optional DEMO=yes.
+  service args [ n, size ] = pair r q begin n (unpack 4 2) size (unpack 4 13)
+  service env [ n, size ] = environment q.access n size
+  service resolution [ id, out ] = cond (eqb id 0) (put r q begin out (unpack 8 1)) none
+  service time [ id, precision, out ] =
+      cond (eqb id 0 && eqb precision 1) (put r q begin out (unpack 8 1)) none
+  service random [ ptr, n ] = cond (eqb n 8) (put r q begin ptr (unpack 8 42)) none
+  service prestat [ fd, ptr ] = cond (eqb fd 3) (directory q.access ptr) none
+  service open-file [ dir, flags, ptr, n, mode, rights, inherit, opts, out ] =
+      let path = view r.memory ptr n in
+      cond
+        (eqb dir 3
+          && eqb flags 0
+          && eqb n 8
+          && eqb mode 0
+          && eqb rights 2097190
+          && eqb inherit 0
+          && eqb opts 0
+          && fits r.memory.pages ptr n
+          && bytes-eq path (ascii "note.txt"))
+        (grant q.access (begin ++ [ read ptr path ]) out) none
+  service role values = file q.access role values
+
+abbrev pub route : Profile → Guest → Context → Boundary → Response
+route profile _ q (call r) = get_elem? (roles profile) r.index >>= λ role. service r q role r.args
+route files _ q (allocate n ok _) =
+    let pages = (current ok).pages in some (continue [ resize (pages - n) pages ] q ok)
+route _ _ _ (trapped _) = end [] fault
+route _ _ _ _ = none
+
+-- The stream guest issues at most two writes and proc_exit. The file
+-- guest can receive one byte per write, then fail on the last byte
+-- and report that failure to stderr. Include both allocator requests.
+abbrev turns : Profile → ℕ
+turns streams = 3
+turns files = 64
+
+abbrev pub model : Profile → Model Context
+model profile = record {
+  accepts = valid profile;
+  service = route profile;
+  budget = 100000;
+  turns = turns profile;
+}

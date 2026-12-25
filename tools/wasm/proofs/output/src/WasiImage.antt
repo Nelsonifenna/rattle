@@ -1,0 +1,149 @@
+-- Bind the Preview 1 wrappers after wat2wasm has renumbered every call.
+-- Each body below is a decoded instruction tree, including both arms of
+-- each guard. Execution starts at the exported wrapper.
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌
+from RattleWasm.Numeric use Scalar, i32, i64
+from RattleWasmOutput.CounterCode use Code, access, call, choose, done, get, plain, push
+from RattleWasmOutput.CounterImage use Image, resolve
+from RattleWasmOutput.CounterMemory use Bytes
+from RattleWasmOutput.Host use Import
+from RattleWasmOutput.HostImage use Guest, decode, signature
+from RattleWasmOutput.HostRun use matches
+from RattleWasmOutput.Sections use same-exports, ◌>>=◌
+from RattleWasmOutput.Source use ascii
+from RattleWasmOutput.WasiSimulation use exit-import, write-import
+from native.Bool use eqb
+from native.List use length
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+pub data Profile : Type 0 where
+  streams files : Profile
+
+abbrev api : Bytes → List Scalar → Import
+api label args = record {
+  space = exit-import.space;
+  name = label;
+  sig = record { parameters = args; results = [ i32 ] };
+}
+
+pub data Role : Type 0 where
+  exit send close tell receive seek filestat fdstat open-file prestat random time resolution env
+        args :
+      Role
+
+abbrev pub roles : Profile → List Role
+roles streams = [ exit, send ]
+roles files = [ exit, send, close, tell, receive, seek, filestat, fdstat, open-file, prestat,
+    random, time, resolution, env, args ]
+
+abbrev binding : Role → Import
+binding exit = exit-import
+binding send = write-import
+binding close = api (ascii "fd_close") [ i32 ]
+binding tell = api (ascii "fd_tell") [ i32, i32 ]
+binding receive = api (ascii "fd_read") [ i32, i32, i32, i32 ]
+binding seek = api (ascii "fd_seek") [ i32, i64, i32, i32 ]
+binding filestat = api (ascii "fd_filestat_get") [ i32, i32 ]
+binding fdstat = api (ascii "fd_fdstat_get") [ i32, i32 ]
+binding open-file = api (ascii "path_open") [ i32, i32, i32, i32, i32, i64, i64, i32, i32 ]
+binding prestat = api (ascii "fd_prestat_get") [ i32, i32 ]
+binding random = api (ascii "random_get") [ i32, i32 ]
+binding time = api (ascii "clock_time_get") [ i32, i64, i32 ]
+binding resolution = api (ascii "clock_res_get") [ i32, i32 ]
+binding env = api (ascii "environ_sizes_get") [ i32, i32 ]
+binding args = api (ascii "args_sizes_get") [ i32, i32 ]
+
+abbrev bindings : List Role → List Import
+bindings [] = []
+bindings (role ∷ rest) = binding role ∷ bindings rest
+
+abbrev exported : Profile → Guest → Bool
+exported streams g =
+    same-exports g.header.exports
+      [ (ascii "memory", (2, 0)), (ascii "_start", (0, g.header.entry)) ]
+exported files g = same-exports g.header.exports [
+  (ascii "memory", (2, 0)),
+  (ascii "rattle_map", (0, 15)),
+  (ascii "_start", (0, g.header.entry)),
+]
+
+abbrev unit : Option (Bytes × Bytes) → Bool
+unit (some ([], [])) = true
+unit _ = false
+
+abbrev pub valid : Profile → Guest → Bool
+valid profile g =
+    matches g.header.imports (bindings (roles profile))
+    && exported profile g
+    && unit (signature g g.header.entry)
+    && eqb (g.header.entry + 1) (length g.header.imports + length g.header.functions)
+
+abbrev fail : Code
+fail = plain 0 done
+
+abbrev guard : Code → Code
+guard = choose fail done
+
+abbrev size : Code → Code
+size rest = plain 63 (plain 173 (push 16 (plain 134 rest)))
+
+-- A nonzero errno bypasses the count at 8. A successful host cannot
+-- commit more than the length supplied by the caller.
+abbrev pub reply-code : Code
+reply-code =
+    choose (push 18446744073709551615 (plain 15 done)) done
+      (push 8 (access 53 0 (get 2 (plain 86 (guard (push 8 (access 53 0 done)))))))
+
+abbrev iovec : Code → Code
+iovec tail =
+    let invoke = get 0 (plain 167 (push 0 (push 1 (push 8 (call 1 tail))))) in
+    let count = push 4 (get 2 (plain 167 (access 54 0 invoke))) in
+    push 0 (get 1 (plain 167 (access 54 0 count)))
+
+abbrev writer : Code → Code
+writer tail =
+    let inside = get 1 (size (plain 86 (guard (iovec tail)))) in
+    let range = get 2 (size (get 1 (plain 125 (plain 86 (guard inside))))) in
+    let high = get 1 (push 268435456 (plain 86 (guard range))) in
+    let low = get 1 (push 65536 (plain 84 (guard high))) in
+    get 0 (push 1 (plain 125 (push 1 (plain 86 (guard low)))))
+
+abbrev Definition : Type 0
+Definition = (Bytes × Bytes) × Code
+
+abbrev at : Guest → ℕ → Option Definition
+at g i = signature g i >>= λ sig.
+    resolve g.program i >>= λ fn. cond (eqb fn.locals 0) (some (sig, fn.code)) none
+
+abbrev wrappers : Guest → Option (List Definition)
+wrappers g =
+    let entry = g.header.entry in
+    at g (entry - 4) >>= λ abort. at g (entry - 3) >>= λ trap. at g (entry - 2) >>= λ report.
+    at g (entry - 1) >>= λ write. at g entry >>= λ start. some [ abort, trap, report, write, start ]
+
+-- The original entry follows the import section and, for the compiled
+-- guest, the ten allocator and arithmetic helpers.
+abbrev original : Profile → ℕ
+original streams = 2
+original files = 25
+
+abbrev expected : Profile → ℕ → Code → List Definition
+expected profile entry tail = [
+  (([ 127 ], []), push 1 (call 0 fail)),
+  (([ 127, 127 ], []), fail),
+  (([ 126, 126 ], [ 126 ]), push 2 (get 0 (get 1 (call (entry - 1) done)))),
+  (([ 126, 126, 126 ], [ 126 ]), writer tail),
+  (([], []), call (original profile) (push 255 (plain 113 (call 0 fail)))),
+]
+
+abbrev pub Shape : Profile → Image → Code → Type 0
+Shape profile image tail =
+    (decode image >>= λ g. cond (valid profile g) (wrappers g) none)
+      ≡ (decode image >>= λ g. some (expected profile g.header.entry tail))
+    × ((decode image >>= λ g. some (valid profile g)) ≡ some true)
+
+abbrev pub Adapted : Profile → Image → Type 0
+Adapted profile image = Shape profile image reply-code

@@ -23,6 +23,7 @@ from RattleWasm.Execution use zeros
 from RattleWasmOutput.Host use caller
 from RattleWasmOutput.Host use Site, Import, Calls, calling, returned-to, Fits
 from RattleWasmOutput.Must use store-of
+from RattleWasmOutput.GuestProgress use external
 from RattleWasmOutput.Sections use host-imports
 from RattleWasmOutput.Simulation use Match, Rules
 from native.Bool use eqb
@@ -215,14 +216,14 @@ mod _ (p : Program) (main : Invocation) (m : Module) (import-count : ℕ)
 
   pub data FfiMove : FfiState → FfiState → Type 0 where
     core-ffi : {a b : Config} {es : List Event}
-        → CoreStep m a b → FfiMove (record { cfg = a; host-trace = es }) (record { cfg = b; host-trace = es })
+        → external import-count a ≡ false → CoreStep m a b → FfiMove (record { cfg = a; host-trace = es }) (record { cfg = b; host-trace = es })
     host-step : {a b : FfiState} → FfiHost m import-count tbl declared supplied imports permit a b → FfiMove a b
 
   -- Concrete Core WASM instruction lifting relation for arbitrary FFI modules.
   pub ffi-lift : (es : List Event) (a b : Config)
-      → CoreStep m a b
+      → external import-count a ≡ false → CoreStep m a b
       → FfiMove (record { cfg = a; host-trace = es }) (record { cfg = b; host-trace = es })
-  ffi-lift _ _ _ step = core-ffi step
+  ffi-lift _ _ _ local step = core-ffi local step
 
   abbrev pub FfiMatch : FfiState → Type 0
   FfiMatch = Match p main FfiState FfiMove ffi-events ffi-foreign visible (FfiEnds decode-result) FfiLive rel
@@ -231,7 +232,7 @@ mod _ (p : Program) (main : Invocation) (m : Module) (import-count : ℕ)
   FfiRules = Rules p main FfiState FfiMove ffi-events ffi-foreign visible (FfiEnds decode-result) FfiLive rel
 
   pub mk-ffi-rules :
-      ((a b : Config) (es : List Event) → CoreStep m a b
+      ((a b : Config) (es : List Event) → external import-count a ≡ false → CoreStep m a b
           → (before : FfiMatch (record { cfg = a; host-trace = es }))
           → (after : FfiMatch (record { cfg = b; host-trace = es })) × Step p before.state after.state)
       → ((a b : FfiState) → FfiHost m import-count tbl declared supplied imports permit a b
@@ -249,5 +250,5 @@ mod _ (p : Program) (main : Invocation) (m : Module) (import-count : ℕ)
     where
       elim-move : {t u : FfiState} → FfiMove t u → (before : FfiMatch t)
           → (after : FfiMatch u) × Step p before.state after.state
-      elim-move (core-ffi {a} {b} {es} s) before = on-core a b es s before
+      elim-move (core-ffi {a} {b} {es} local s) before = on-core a b es local s before
       elim-move (host-step {a} {b} witness) before = on-host a b witness before

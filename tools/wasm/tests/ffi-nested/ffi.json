@@ -1,0 +1,4 @@
+[
+    { "name": "app::apply", "params": ["i64", "i64"], "results": ["i64"] },
+    { "name": "app::increment", "params": ["i64"], "results": ["i64"] }
+]

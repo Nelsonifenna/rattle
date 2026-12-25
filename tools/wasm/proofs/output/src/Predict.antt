@@ -3,7 +3,7 @@
 use Prim.Native.Nat
 from Prim.Native.Nat use ℕ, zero, suc, ◌+◌, ◌-◌, ◌*◌, ◌%◌, ◌^◌
 from native.Bool use eqb, ltb, ltb-eq-true_iff, ltb-eq-false_iff
-from native.List use take, drop, set, length, get_elem?, get_elem?-eq-none
+from native.List use take, drop, set, length, get_elem?, get_elem?-eq-none, take_left, drop_left
 from std.Bool use cond
 from std.List use List, [], ◌∷◌, ◌++◌, reverse
 from std.Option use Option, some, none, some-injective, none-ne-some
@@ -27,7 +27,7 @@ from RattleWasm.Module use Module
 from RattleWasm.Execution use Transition, State, running, returned, zeros,
     literal as push, plus, unary-step, binary-step, zero-divisor, discard as pop, get-local, set-local,
     tee-local, finish, early, unreachable
-from RattleWasm.Machine use Config, Frame, Label, Store, Step, Run, halt, next as move-on, active, finished, faulted, frame,
+from RattleWasm.Machine use Config, Frame, Label, Store, Step, Run, halt, next as move-on, active, finished, faulted, frame, little, arity,
     exit, repeat, unwind, callee, plain, fault, block as enter, loop as looping, if-taken, if-skipped,
     then-taken, else-taken, else-end, end as leave-block, branch, again, branch-if, again-if, stay,
     back, out, back-if, out-if, call as invoke-step, constant64, float-literal, choose, global-get as read-global,
@@ -71,7 +71,7 @@ literal64 (more64 {byte = b} _ large _ tail) =
     rw ((ltb-eq-false_iff b 128).1 omega) (rw (literal64 tail) refl)
 
 pub data Op : Type 0 where
-    other dead begin stop alternate test jump invoke read write retain number long add mask above narrow : Op
+    other dead begin stop alternate test jump invoke read write retain number long double add mask above narrow : Op
     access : ℕ → Op
 
 abbrev tag : ℕ → Op
@@ -81,16 +81,28 @@ tag n = cond (is-memory n) (access n)
     (cond (eqb n 33) write (cond (eqb n 65) number (cond (eqb n 106) add
     (cond (eqb n 113) mask (cond (eqb n 34) retain (cond (eqb n 66) long
     (cond (eqb n 86) above (cond (eqb n 167) narrow (cond (eqb n 4) test
-    (cond (eqb n 5) alternate other))))))))))))))))
+    (cond (eqb n 5) alternate (cond (eqb n 68) double other)))))))))))))))))
 
 
--- Find the matching end of a flat block. A nested control construct
--- requires its own boundary proof, so stop predicting in that case.
+-- A nested block consumes its own delimiter. The outer scan resumes
+-- after it. A float can contain an end opcode in any of its eight bytes.
+abbrev continue-scan : (Words → Option Words) → Option Words → Option Words
+continue-scan f (some (delimiter ∷ tail)) = cond (eqb delimiter 11) (f tail) none
+continue-scan f _ = none
+
+nested-boundary : (f : Words → Option Words) (answer : Option Words) (tail rest : Words) →
+    Fits answer (11 ∷ tail) → Fits (f tail) rest → Fits (continue-scan f answer) rest
+nested-boundary f none tail rest _ _ = refl
+nested-boundary f (some xs) tail rest h k = rw h k
+
 abbrev skip : (Words → Option Words) → Op → Words → Option Words
 skip f stop bs = some (11 ∷ bs)
 skip f alternate bs = some (5 ∷ bs)
 skip f dead bs = f bs
 skip f number bs = f (signed bs).1
+skip f double bs = f (drop 8 bs)
+skip f invoke bs = f (index bs).1
+skip f begin (ty ∷ body) = continue-scan f (f body)
 skip f read bs = f (index bs).1
 skip f write bs = f (index bs).1
 skip f jump bs = f (index bs).1
@@ -183,7 +195,7 @@ advance trap n p = p
 advance leave n p = refl
 advance discard n p = refl
 advance select n p = refl
-advance (call _ _) n p = refl
+advance (call h _) n p = rw (unsigned h) p
 advance (get h _) n p = rw (unsigned h) p
 advance (assign h _) n p = rw (unsigned h) p
 advance (tee _ _) n p = refl
@@ -203,7 +215,7 @@ advance mul n p = refl
 advance wrap32 n p = refl
 advance signed64 n p = refl
 advance unsigned64 n p = refl
-advance (float64 _ _) n p = refl
+advance (float64 {bytes} {rest} h _) n p = rw (sym h) (rw (drop_left bytes rest) p)
 advance (const64 _) n p = refl
 advance (global-get _ _) n p = refl
 advance (global-set _ _ _) n p = refl
@@ -223,7 +235,9 @@ boundary {rest} end last (suc n) = rw (last n rest) refl
 boundary (next h tail) last (suc n) = advance h n (boundary tail last n)
 boundary (br h _ tail) last (suc n) = rw (unsigned h) (boundary tail last n)
 boundary (br-if _ _ _) last (suc n) = refl
-boundary (block _ _) last (suc n) = refl
+boundary {rest} {delim} (block {bytes} {tail} inside after) last (suc n) =
+    nested-boundary (scan n) (scan n bytes) tail (delim ∷ rest)
+        (boundary inside (λ _ _. refl) n) (boundary after last n)
 boundary (loop _ _) last (suc n) = refl
 boundary (if-then _ _) last (suc n) = refl
 boundary (if-else _ _ _) last (suc n) = refl
@@ -236,15 +250,15 @@ mod _ (m : Module) (r : ℕ) (labels : List Label) (cs : List Frame) (st : Store
   abbrev resume : Words → Words → Words → Config
   resume code stack ls = active (frame r code stack ls labels) cs st
 
-  abbrev close : Words → List Label → List Frame → Option Config
-  close stack [] [] = some (finished (take r stack) st)
-  close stack [] (frame n code s ls saved ∷ rest) =
+  abbrev close : Words → Words → Words → List Label → List Frame → Option Config
+  close rest stack ls [] [] = some (finished (take r stack) st)
+  close tail stack locals [] (frame n code s ls saved ∷ rest) =
       some (active (frame n code (take r stack ++ s) ls saved) rest st)
-  close _ _ _ = none
+  close rest stack ls (_ ∷ saved) frames = some (active (frame r rest stack ls saved) frames st)
 
-  abbrev open-block : Words → Words → Words → Words → Config
-  open-block code stack ls tail =
-      active (frame r code stack ls (exit 1 tail (length stack) ∷ labels)) cs st
+  abbrev open-block : ℕ → Words → Words → Words → Words → Config
+  open-block keep code stack ls tail =
+      active (frame r code stack ls (exit keep tail (length stack) ∷ labels)) cs st
 
   abbrev transfer : ℕ → Words → Words → Label → Option Config
   transfer depth stack ls (exit keep tail height) =
@@ -270,10 +284,10 @@ mod _ (m : Module) (r : ℕ) (labels : List Label) (cs : List Frame) (st : Store
   predict long bs stack ls = some (resume (wide bs).1 ((wide bs).0 ∷ stack) ls)
   predict above bs (y ∷ x ∷ stack) ls = some (resume bs (cond (ltb y x) 1 0 ∷ stack) ls)
   predict narrow bs (x ∷ stack) ls = some (resume bs ((x % 4294967296) ∷ stack) ls)
-  predict stop bs stack ls = close stack labels cs
+  predict stop bs stack ls = close bs stack ls labels cs
   predict begin (ty ∷ code) stack ls =
-      cond (eqb ty 127)
-        (pick (scan (length code) code) (λ tail. some (open-block code stack ls (drop 1 tail)))) none
+      pick (scan (length code) code)
+        (λ tail. some (open-block (cond (eqb ty 64) 0 1) code stack ls (drop 1 tail)))
   predict jump bs stack ls =
       let depth = (index bs).0 in pick (get_elem? labels depth) (transfer depth stack ls)
   predict invoke bs stack ls =
@@ -287,6 +301,7 @@ mod _ (m : Module) (r : ℕ) (labels : List Label) (cs : List Frame) (st : Store
   predict read bs stack ls = pick (get_elem? ls (index bs).0)
       (λ v. some (resume (index bs).1 (v ∷ stack) ls))
   predict write bs (v ∷ stack) ls = some (resume (index bs).1 stack (set ls (index bs).0 v))
+  predict double bs stack ls = some (resume (drop 8 bs) (little (take 8 bs) ∷ stack) ls)
   predict number bs stack ls = some (resume (signed bs).1 ((signed bs).0 ∷ stack) ls)
   predict add bs (y ∷ x ∷ stack) ls = some (resume bs (((x + y) % 2 ^ 32) ∷ stack) ls)
   predict mask bs (y ∷ x ∷ stack) ls = some (resume bs (Nat.bit_and x y ∷ stack) ls)
@@ -343,7 +358,7 @@ mod _ (m : Module) (r : ℕ) (labels : List Label) (cs : List Frame) (st : Store
   local unreachable = refl
 
 
--- A flat block can only end at the first delimiter. A typed branch
+-- A typed branch
 -- with an else arm cannot use a prediction for a one-arm conditional.
 via : (answer : Option Words) (tail : Words) (f : Words → Option Config) (result : Config) →
     Fits answer tail → Fits (f tail) result → Fits (pick answer f) result
@@ -355,19 +370,23 @@ predict-step m (active (frame r code stack ls labels) cs st) =
     local-step m r labels cs st code stack ls
 predict-step m _ = none
 
+block-arity : (ty : Option Scalar) → cond (eqb (block-type ty) 64) 0 1 ≡ arity ty
+block-arity none = refl
+block-arity (some i32) = refl
+block-arity (some i64) = refl
+block-arity (some f32) = refl
+block-arity (some f64) = refl
+
 -- Cover the whole Step relation. In particular load/store rules have a
 -- variable opcode, and a branch at function depth is also a return.
 pub agrees : {m : Module} {x y : Config} → Step m x y → Fits (predict-step m x) y
 agrees {m} (plain {r} {labels} {cs} {st} t) = local m r labels cs st t
 agrees {m} (fault {r} {labels} {cs} {st} t) = local m r labels cs st t
-agrees (enter {ty = none} _) = refl
-agrees (enter {ty = some i64} _) = refl
-agrees (enter {ty = some f32} _) = refl
-agrees (enter {ty = some f64} _) = refl
-agrees {m} (enter {r} {ty = some i32} {body} {tail} {stack} {ls} {labels} {cs} {st} expr) =
+agrees {m} (enter {r} {ty} {body} {tail} {stack} {ls} {labels} {cs} {st} expr) =
     via (scan (length body) body) (11 ∷ tail)
-        (λ xs. some (open-block m r labels cs st body stack ls (drop 1 xs))) _
-        (boundary expr (λ _ _. refl) (length body)) refl
+        (λ xs. some (open-block m r labels cs st (cond (eqb (block-type ty) 64) 0 1)
+            body stack ls (drop 1 xs))) _
+        (boundary expr (λ _ _. refl) (length body)) (rw (block-arity ty) refl)
 agrees (looping _) = refl
 agrees {m} (if-taken {r} {value} {body} {tail} {stack} {ls} {labels} {cs} {st} e h) =
     via (scan (length body) body) (11 ∷ tail) (conditional m r labels cs st 64 body value stack ls) _
@@ -397,7 +416,8 @@ agrees (out (by-branch {labels} h)) = rw (unsigned h) (rw (get_elem?-eq-none lab
 agrees (back-if _ _) = refl
 agrees (out-if _ _) = refl
 agrees (invoke-step h (callee t sig code) _) = rw (unsigned h) (rw t (rw sig (rw code refl)))
-agrees (float-literal _ _) = refl
+agrees (float-literal {bytes} {rest} h _) =
+    rw (sym h) (rw (drop_left bytes rest) (rw (take_left bytes rest) refl))
 agrees (constant64 h) = rw (literal64 h) refl
 agrees choose = refl
 agrees (read-global _ _) = refl

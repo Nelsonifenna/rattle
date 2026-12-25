@@ -53,6 +53,10 @@ Review the [host boundary](../../tools/wasm/SECURITY.md) before running code. A 
 
 For WASI check requested calls in `wasi.json` and grant only the agreed arguments, environment and directories
 
+When checking a host call, record the final module digest, call order, replies and changed bytes. For WASI use `program.wasi.wasm` after adaptation and keep stdout, stderr and the exit code separate
+
+In the [nested FFI example](../../tools/wasm/tests/ffi-nested/) the host calls `outer` before `inner` and changes 41 to 42. A different callback order can still return 42. Compare the [trace](../../tools/wasm/tests/foreign.test.mjs) before reporting agreement
+
 ## Compare the same bytes across hosts
 
 For the [deposit example](../../docs/index.md#run-a-wasm-library) copy the released credit example to a fresh directory, build once and keep the module digest

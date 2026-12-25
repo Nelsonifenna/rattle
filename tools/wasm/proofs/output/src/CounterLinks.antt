@@ -5,7 +5,7 @@ from Prim.Native.Nat use shift_left, shift_right, suc, zero, ℕ, ◌*◌, ◌+�
 from RattleWasmOutput.MirIndex use Index, empty, add, lookup
 from RattleWasmOutput.CounterImage use Image, instantiate
 from RattleWasmOutput.CounterMemory use Bytes, low, pack, slice
-from RattleWasmOutput.MirDecoder use Record, bytes-eq, decode-le, decode-unit, little, read-count
+from RattleWasmOutput.MirDecoder use Unit, Record, bytes-eq, decode-le, decode-unit, little, read-count
 from RattleWasmOutput.Sections use
     CounterHeader, counter-header, counter-names, counter-signature, ◌>>=◌
 from native.Bool use eqb, ltb
@@ -89,12 +89,40 @@ application kind (item ∷ rest) r =
 abbrev pub blank : Registry
 blank = record { names = empty; labels = empty; functions = empty; declarations = empty }
 
-abbrev registry : Bytes → List Library → Option Registry
-registry app inputs = decode-unit app >>= λ unit.
-    cond (eqb (length inputs) 7 && eqb (length unit.foreign) 0)
+abbrev link : Unit → List Library → Option Registry
+link unit inputs =
+    cond (eqb (length inputs) 7)
       (libraries unit.max-type-depth inputs blank >>= λ tables.
         application true unit.functions tables >>= application false unit.declarations)
       none
+
+abbrev registry : Bytes → List Library → Option Registry
+registry app inputs = decode-unit app >>= λ unit.
+    cond (eqb (length unit.foreign) 0) (link unit inputs) none
+
+-- Look up a reachable function by both name and ID. A host call is
+-- external only if no input unit defines that ID.
+abbrev matches : Option ℕ → ℕ → Bool
+matches none _ = false
+matches (some x) y = eqb x y
+
+abbrev definitions : Registry → List Record → Bool
+definitions r [] = true
+definitions r (fn ∷ rest) =
+    matches (lookup (marked fn.name) r.names) fn.id
+    && matches (lookup fn.id r.functions) (marked fn.body) && definitions r rest
+
+abbrev missing : Option ℕ → Bool
+missing none = true
+missing (some _) = false
+
+abbrev unresolved : Registry → List ℕ → Bool
+unresolved r [] = true
+unresolved r (id ∷ rest) = missing (lookup id r.functions) && unresolved r rest
+
+abbrev pub linked : Bytes → List Library → List Record → List ℕ → Option Bool
+linked app inputs functions imports = decode-unit app >>= λ unit. link unit inputs >>= λ r.
+    some (definitions r functions && unresolved r imports)
 
 -- Different specializations may use the same MIR definition. Keep the
 -- exact bytes of each name, body and signature with their high marker bit.

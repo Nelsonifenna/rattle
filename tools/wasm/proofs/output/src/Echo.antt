@@ -1,9 +1,9 @@
--- One installed guest, one f64 call, no callbacks or memory changes.
+-- Every run of the installed guest calls the f64 import exactly once.
 from Prim.Native.Nat use ℕ, suc, zero, ◌≤◌
 from RattleWasm.Binary use byte, positive
 from RattleWasm.Execution use zeros, get-local, set-local, literal
 from RattleWasm.Machine use
-    Store, Run, Instantiated, blank, Exported, Callee,
+    Config, Store, Run, Instantiated, blank, Exported, Callee,
     active, finished, frame, exit, next as step, halt, block, plain, call, float-literal,
     branch, by-end, back, out, end as leave-block
 from RattleWasm.Module use Module, Code
@@ -11,7 +11,13 @@ from RattleWasm.Numeric use i32, i64, f64
 from RattleWasm.Typing use
     Context, Expression, Signature, next, get, set, const, float64, trap, br, end,
     call as typed-call, block as nested
-from RattleWasmOutput.MirDecoder use Unit, decode-unit, lookup-id, little
+from RattleWasmOutput.MirDecoder use Unit, Record, decode-unit, lookup-id, encode-function, little
+from RattleWasmOutput.CounterLinks use Library, linked
+from RattleWasmOutput.GuestProgress use
+    Exchange as Event, Handler, coverage, prepend, reply as respond, done, Every, every
+from RattleWasmOutput.MemoryStep use index
+from RattleWasmOutput.EchoSource use
+    bits, echo-id, foreign-id, Agreement, agreement, caller as main-mir, wrapper as echo-mir
 from RattleWasmOutput.Trace use main-id
 from RattleWasmOutput.Source use ascii
 from RattleWasmOutput.Entry use signature, name
@@ -19,8 +25,9 @@ from RattleWasmOutput.Sections use echo-module, host-imports
 from RattleWasmOutput.Host use Site, Import, calling, returned-to
 from RattleWasmOutput.FfiSimulation use
     FfiDecl, Contract, answer, CallbackTable, GuestCall, foreign-import, foreign-call
-from native.List use get_elem?
-from std.Bool use true
+from native.Bool use eqb
+from native.List use get_elem?, length
+from std.Bool use true, cond, ◌&&◌
 from std.List use List, [], ◌∷◌, ◌++◌
 from std.Option use Option, some, none
 from std.Path use refl, ◌≡◌
@@ -30,9 +37,6 @@ Words = List ℕ
 
 abbrev one : Words
 one = [ 0, 0, 0, 0, 0, 0, 240, 63 ]
-
-abbrev bits : ℕ
-bits = 4607182418800017408
 
 abbrev double : Signature
 double = record { parameters = [ f64 ]; results = [ f64 ] }
@@ -157,7 +161,7 @@ binding = ascii "export default () => ({ 'app::echo': (value) => value })" ++ [ 
 
 abbrev identity : Contract
 identity d args _ _ ptr payload events reply =
-    (d ≡ decl) × (args ≡ [ bits ]) × (ptr ≡ 0) × (payload ≡ [])
+    (d ≡ decl) × (ptr ≡ 0) × (payload ≡ [])
     × (events ≡ []) × (reply ≡ answer args)
 
 abbrev Exchange : Words → Module → Store → Type 0
@@ -171,59 +175,95 @@ exchange file m st bound =
     (imports, bound, foreign-call (site st) [] decl 0 [ bits ] 0 [] st.memory [] [ bits ]
         refl (refl, refl, refl, refl, refl) refl
         (3, byte omega, refl, (omega, tt))
-        (refl, refl, refl, refl, refl, refl) (omega, refl) (omega, tt))
+        (refl, refl, refl, refl, refl) (omega, refl) (omega, tt))
 
 abbrev initial : Store
 initial = record { globals = [ 8454144, 8519680 ]; memory = blank 8519680 }
+
+-- Keep the suspended frames, the entire store and the original f64 bits.
+-- Any other import must use a different contract.
+abbrev event : Store → ℕ → Event
+event st value = record {
+    slot = 3; target = foreign-import decl; args = [ value ]; results = [ value ]; before = st; after = st;
+}
+
+abbrev handler : Handler
+handler (active (frame r (op ∷ bs) (value ∷ stack) ls labels) frames st) =
+    let immediate = index bs in
+    cond (eqb op 16 && eqb immediate.0 3)
+        (some (event st value, active (frame r immediate.1 (value ∷ stack) ls labels) frames st)) none
+handler _ = none
+
+abbrev start-config : Config
+start-config = active (frame 1 wrapper.code [] [] []) [] initial
+abbrev resumed : Config
+resumed = returned-to (site initial) [ bits ] initial.memory
 
 abbrev Input : Option Module → Type 0
 Input none = ⊥
 Input (some m) = Instantiated m initial × Exported m.exports name 14
     × Callee m 14 signature wrapper × Callee m 15 signature main × Callee m 16 double adapter
+    × coverage m 4 handler 7 start-config × coverage m 4 handler 12 resumed
 
 abbrev Execution : Words → Option Module → Type 0
 Execution file none = ⊥
 Execution file (some m) = Instantiated m initial × Exported m.exports name 14
-    × Callee m 14 signature wrapper × Before m initial × Exchange file m initial × After m initial
+    × Callee m 14 signature wrapper × Exchange file m initial
+    × Every m 4 handler start-config [ event initial bits ] (finished [ 0 ] initial)
 
 execute : (file : Words) (image : Option Module) →
     host-imports file ≡ some imports → Input image → Execution file image
 execute file none bound bad = absurd bad
-execute file (some m) bound (placed, entry, start, caller, target) =
-    (placed, entry, start, before m initial caller target, exchange file m initial bound, after m initial)
+execute file (some m) bound (placed, entry, start, caller, target, to-host, to-end) =
+    let suffix = prepend m 4 handler (after m initial) to-end done in
+    let invoke = respond m 4 handler {x = calling (site initial) [ bits ]} {e = event initial bits} refl refl suffix in
+    let path = prepend m 4 handler (before m initial caller target) to-host invoke in
+    (placed, entry, start, exchange file m initial bound, every m 4 handler path)
 
 abbrev source : Words
 source = ascii "unsafe extern \"C\" {" ++ [ 10 ] ++
     ascii "    safe fn echo(value: f64) -> f64;" ++ [ 10, 125, 10, 10 ] ++
     ascii "fn main() {" ++ [ 10 ] ++ ascii "    echo(1.0);" ++ [ 10, 125, 10 ]
 
-abbrev echo-id : ℕ
-echo-id = 7314518383618090901
+abbrev caller-row : Record
+caller-row = record { id = main-id; name = ascii "app::main"; body = encode-function main-mir }
 
--- Pin both application records. The call operand names the adapter and the
--- literal carries the same bits as the guest's f64 argument.
-abbrev adapter-body : Words
-adapter-body = [ 0, 0, 2, 2, 0, 0, 0, 7, 1, 7, 1, 2, 2, 0, 0, 0, 7, 1, 0, 3, 22, 0, 0, 0 ] ++
-    [ 4, 1, 0, 230, 238, 106, 249, 130, 43, 68, 11, 0, 2, 2, 0, 0, 0, 0, 0, 13, 0, 1 ]
+abbrev adapter-row : Record
+adapter-row = record { id = echo-id; name = ascii "app::echo"; body = encode-function echo-mir }
 
-abbrev main-body : Words
-main-body = [ 0, 0, 0, 6, 0, 11, 13, 0, 0, 0, 6, 0, 7, 1, 5, 5, 2, 6, 2, 0 ] ++
-    [ 4, 5, 5, 0, 4, 51, 0, 0, 0, 10, 2, 28, 0, 0, 0, 4, 1, 0 ] ++ little 8 echo-id ++
-    [ 0, 2, 11, 0, 0, 0, 1, 7, 1 ] ++ little 8 bits ++
-    [ 0, 0, 0, 1, 6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 13, 0, 0 ]
+-- The generated declaration carries the public spelling and the f64
+-- parameter and result. The four allocation shims are unreachable.
+abbrev declaration : Record
+declaration = record {
+    id = 14446109398715108359; name = ascii "generated_c87ae3f598d88c07";
+    body = [ 3 ] ++ little 8 14446109398715108359 ++ [ 2, 11, 0, 0, 0, 1, 6, 0 ] ++ little 8 53 ++
+        [ 9, 0, 1, 9, 0, 0, 1, 53, 0, 0, 0 ] ++ little 8 echo-id ++ [ 9 ] ++ ascii "app::echo" ++
+        [ 0, 1, 4 ] ++ ascii "echo" ++ [ 14, 0, 0, 0, 0, 0, 2, 2, 0, 0, 0, 7, 1, 7, 1, 0, 0, 0, 1, 0 ] ++
+        [ 67, 215, 175, 153, 2, 237, 121, 210, 0 ];
+}
 
 abbrev Application : Option Unit → Type 0
 Application none = ⊥
 Application (some u) =
-    (lookup-id echo-id u.functions ≡ some (record { id = echo-id; name = ascii "app::echo"; body = adapter-body })) ×
-    (lookup-id main-id u.functions ≡ some (record { id = main-id; name = ascii "app::main"; body = main-body }))
+    (lookup-id echo-id u.functions ≡ some adapter-row) × (lookup-id main-id u.functions ≡ some caller-row) ×
+    (lookup-id declaration.id u.declarations ≡ some declaration) ×
+    (length u.functions ≡ 6) × (length u.declarations ≡ 2) ×
+    (u.foreign ≡ [ ascii "echo", ascii "app::echo::adapter" ])
 
 abbrev pub Checked : Words → Words → Words → Words → Words → Type 0
 Checked file abi host src mir = (src ≡ source) × Application (decode-unit mir) ×
-    (abi ≡ manifest) × (host ≡ binding) × Execution file (echo-module file)
+    (abi ≡ manifest) × (host ≡ binding) × Agreement × Execution file (echo-module file)
 
 pub check : (file abi host src mir : Words) → src ≡ source → Application (decode-unit mir) →
     abi ≡ manifest → host ≡ binding → host-imports file ≡ some imports →
     Input (echo-module file) → Checked file abi host src mir
 check file abi host src mir exact app a b bound slots =
-    (exact, app, a, b, execute file (echo-module file) bound slots)
+    (exact, app, a, b, agreement, execute file (echo-module file) bound slots)
+
+-- Read all seven installed units. A definition for the foreign symbol
+-- would shadow the import and invalidate the execution proof.
+abbrev pub Installed : Words → Words → Words → Words → Words → List Library → Words → Type 0
+Installed file abi host src mir inputs values =
+    Checked file abi host src mir
+    × (linked mir inputs [ caller-row, adapter-row ] [ foreign-id ] ≡ some true)
+    × (values ≡ [ bits, bits, 0 ])

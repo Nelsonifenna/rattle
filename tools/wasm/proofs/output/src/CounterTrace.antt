@@ -3,7 +3,7 @@
 from Prim.Native.Nat use suc, zero, ℕ
 from RattleWasmOutput.CounterImage use Image, Program, instantiate
 from RattleWasmOutput.CounterMachine use
-    State, Step, aborted, grow, next, returned, start, step, trap, unsupported, write
+    State, Step, aborted, grow, next, request-host, returned, start, step, trap, unsupported, write
 from RattleWasmOutput.CounterMemory use Bytes
 from native.List use drop, take
 from std.Bool use Bool, cond, false, true
@@ -24,7 +24,8 @@ abbrev observe : (State → Dialogue) → Step → Dialogue
 observe go (next s) = go s
 observe go (grow n granted refused) = allocate n (go granted) (go refused)
 observe go (write fd ptr n bytes s) = send fd ptr n bytes (go s)
-observe go (returned code) = finish code
+observe go (returned code _) = finish code
+observe go (request-host _ _) = unknown
 observe go (aborted code) = abort code
 observe go trap = trapped
 observe go unsupported = unknown
