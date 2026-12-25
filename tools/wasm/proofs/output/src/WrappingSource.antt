@@ -18,7 +18,7 @@ from RattleWasmOutput.PureWord use word
 from RattleWasmOutput.StructuredSource use
     SFunc, SStmt, sblock, sloop, scall, sseq, sassign, lower-func, lower-func-sound, eval-stmt
 from RattleWasmOutput.Trace use entry, main-id
-from RattleWasmOutput.WrappingAdd use id, invoke
+from RattleWasmOutput.WordMethod use plus, id, invoke
 from package.native.List use get_elem?
 from package.native.Bool use leb-eq-true_iff
 from package.native.Nat use add-zero
@@ -32,7 +32,7 @@ abbrev assign : SStmt
 assign = sassign 1 (operand (copy 2))
 
 abbrev round : SStmt
-round = sseq (scall 2 id [ copy 1, constant (int u32) 1 ]) assign
+round = sseq (scall 2 (id plus) [ copy 1, constant (int u32) 1 ]) assign
 
 abbrev pub program : SFunc
 program = record {
@@ -82,7 +82,7 @@ resume ls v =
     (((assigned >>= advance) >>= again loop) >>= leave) >>= finish
 
 pub asks : (ls : Locals) (n : ℕ) → ls 1 ≡ some (word n) →
-    current ls ≡ node (op (inr (invoke n 1)) (resume ls))
+    current ls ≡ node (op (inr (invoke plus n 1)) (resume ls))
 asks ls n here =
     ap (λ t. (t >>= leave) >>= finish) (iterate_unfold loop ls) ∙
       simp (here, pure-bind, trigger-bind, node-bind)

@@ -102,7 +102,7 @@ For [the empty loop](../tools/wasm/tests/divergence.test.mjs), check the source,
 
 Change the branch depth from 0 to 1. The module still validates and now traps. Reject the old proof with the changed bytes. Also reject the source or MIR of a loop that breaks and returns 42
 
-For `let mut n: u32 = 0; loop { n = n.wrapping_add(1); }`, [resolve the method](../tools/wasm/proofs/output/src/MirSelected.antt) through the installed registry. Its symbol, ID and complete body must belong to one linked record. Check [its result](../tools/wasm/proofs/output/src/WrappingAdd.antt) and [the guest method](../tools/wasm/proofs/output/src/WrappingCore.antt) for all pairs of `u32` operands
+For `let mut n: u32 = 0; loop { n = n.wrapping_add(1); }`, [resolve the method](../tools/wasm/proofs/output/src/MirSelected.antt) through the installed registry. Its symbol, ID and complete body must belong to one linked record. Check [its result](../tools/wasm/proofs/output/src/WordMethod.antt) and [the guest method](../tools/wasm/proofs/output/src/WordCore.antt) for all pairs of `u32` operands
 
 [Follow](../tools/wasm/proofs/output/src/WrappingSchedule.antt) the call, both reservations, the return and the back edge on each iteration. After `6 + 15 × k` instructions, [prove](../tools/wasm/proofs/output/src/WrappingCount.antt) that WASM local 3 and MIR local 1 both hold `k mod 2³²`. Replace addition with subtraction or change the increment to two. All three guests time out without output. The proof must reject both changes
 

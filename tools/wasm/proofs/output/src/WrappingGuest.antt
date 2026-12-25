@@ -12,7 +12,8 @@ from RattleWasmOutput.Predict use Exact, exact
 from RattleWasmOutput.StaticRun use enter as first-call
 from RattleWasmOutput.WrappingCode use
     Frames, code, begin, outer, cycle, inside, accept as after, save as finish, main-loop, main-block, main
-use RattleWasmOutput.WrappingCore
+from RattleWasmOutput.WordMethod use plus
+use RattleWasmOutput.WordCore
 from RattleWasmOutput.WrappingSchedule use
     Round, result, Cursor, next, launch, open-main, literal, initialize, open-block, open-loop, read, one,
     invoke-add, open-add, left, right, add, store, load, leave, answer, accept, copy, save, restart
@@ -51,14 +52,14 @@ top open-loop = frame 1 cycle [] (locals 0 0) outside
 top (read r) = frame 1 inside [] (locals r.value r.value) labels
 top (one r) = frame 1 (65 ∷ 1 ∷ 16 ∷ 15 ∷ after) [ r.value ] (locals r.value r.value) labels
 top (invoke-add r) = frame 1 (16 ∷ 15 ∷ after) [ 1, r.value ] (locals r.value r.value) labels
-top (open-add r) = WrappingCore.top WrappingCore.begin-block r.value 1
-top (left r) = WrappingCore.top WrappingCore.first r.value 1
-top (right r) = WrappingCore.top WrappingCore.second r.value 1
-top (add r) = WrappingCore.top WrappingCore.plus r.value 1
-top (store r) = WrappingCore.top WrappingCore.set r.value 1
-top (load r) = WrappingCore.top WrappingCore.get r.value 1
-top (leave r) = WrappingCore.top WrappingCore.leave r.value 1
-top (answer r) = WrappingCore.top WrappingCore.return-word r.value 1
+top (open-add r) = WordCore.top plus WordCore.begin-block r.value 1
+top (left r) = WordCore.top plus WordCore.first r.value 1
+top (right r) = WordCore.top plus WordCore.second r.value 1
+top (add r) = WordCore.top plus WordCore.plus r.value 1
+top (store r) = WordCore.top plus WordCore.set r.value 1
+top (load r) = WordCore.top plus WordCore.get r.value 1
+top (leave r) = WordCore.top plus WordCore.leave r.value 1
+top (answer r) = WordCore.top plus WordCore.return-word r.value 1
 top (accept r) = frame 1 after [ result r ] (locals r.value r.value) labels
 top (copy r) = frame 1 (32 ∷ 4 ∷ finish) [] (locals r.value (result r)) labels
 top (save r) = frame 1 finish [ result r ] (locals r.value (result r)) labels
@@ -88,16 +89,16 @@ mod _ (m : Module) (facts : Frames m) (st : Store) where
   instruction (read r) = exact (plain (get-local (byte omega) refl)) refl
   instruction (one r) = exact (plain (constant (positive omega omega (λ _. omega)))) refl
   instruction (invoke-add r) =
-      WrappingCore.enter m st r.value 1 stack-main 1 after [] (locals r.value r.value) labels facts.1
-  instruction (open-add r) = WrappingCore.begin m st r.value 1 (returning r)
-  instruction (left r) = WrappingCore.left m st r.value 1 (returning r)
-  instruction (right r) = WrappingCore.right m st r.value 1 (returning r)
-  instruction (add r) = WrappingCore.compute m st r.value 1 (returning r)
-  instruction (store r) = WrappingCore.write m st r.value 1 (returning r)
-  instruction (load r) = WrappingCore.read m st r.value 1 (returning r)
-  instruction (leave r) = WrappingCore.exit-block m st r.value 1 (returning r)
+      WordCore.enter plus m st r.value 1 stack-main 1 after [] (locals r.value r.value) labels 15 omega facts.1
+  instruction (open-add r) = WordCore.begin plus m st r.value 1 (returning r)
+  instruction (left r) = WordCore.left plus m st r.value 1 (returning r)
+  instruction (right r) = WordCore.right plus m st r.value 1 (returning r)
+  instruction (add r) = WordCore.compute plus m st r.value 1 (returning r)
+  instruction (store r) = WordCore.write plus m st r.value 1 (returning r)
+  instruction (load r) = WordCore.read plus m st r.value 1 (returning r)
+  instruction (leave r) = WordCore.exit-block plus m st r.value 1 (returning r)
   instruction (answer r) =
-      WrappingCore.resume m st r.value 1 stack-main 1 after [] (locals r.value r.value) labels
+      WordCore.resume plus m st r.value 1 stack-main 1 after [] (locals r.value r.value) labels
   instruction (accept r) = exact (plain (set-local (byte omega) omega)) refl
   instruction (copy r) = exact (plain (get-local (byte omega) refl)) refl
   instruction (save r) = exact (plain (set-local (byte omega) omega)) refl

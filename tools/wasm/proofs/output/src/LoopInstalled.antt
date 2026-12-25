@@ -13,7 +13,7 @@ from RattleWasmOutput.MirPackage use image
 from RattleWasmOutput.Source use ascii
 from RattleWasmOutput.StaticRun use Slots
 from RattleWasmOutput.Trace use entry
-from RattleWasmOutput.WrappingAdd use Present, resolves, computes
+from RattleWasmOutput.WordMethod use plus, Present, resolves, computes
 from RattleWasmOutput.WrappingCode use Frames
 from RattleWasmOutput.WrappingGuest use target
 from RattleWasmOutput.WrappingSchedule use Cursor, launch, next, schedule, Calls
@@ -42,12 +42,12 @@ increment = record {
     main = WrappingSource.main;
     frames = Frames;
     entry = λ _ slots. (slots.0.0, slots.0.1);
-    methods = Present;
+    methods = Present plus;
     follow = λ _ xs kit joined method h found same m slots st.
         let p = code xs joined.application h in
         let hit : enter p entry ≡ reserving true for_frame WrappingSource.body =
               rw same at (WrappingSource.independent p found) in
-        let body = resolves kit (image xs joined.application) joined.parsed method in
-        let calls : Calls p = λ r. rw same at (computes p body r.value 1 r.fits omega) in
+        let body = resolves plus kit (image xs joined.application) joined.parsed method in
+        let calls : Calls p = λ r. rw same at (computes plus p body r.value 1 r.fits omega) in
         follow Cursor launch next p m st (schedule p hit calls) (target m slots st)
   }

@@ -14,7 +14,7 @@ from RattleWasmOutput.LoopControl use Source
 from RattleWasmOutput.LoopProgress use Turn, serve, wait
 from RattleWasmOutput.PureWord use word
 from RattleWasmOutput.Trace use entry
-from RattleWasmOutput.WrappingAdd use invoke, sum, bounded
+from RattleWasmOutput.WordMethod use plus, invoke, apply, bounded
 from RattleWasmOutput.WrappingSource use body, initial, begins, current, asks, resume, changed, receives
 from std.Bool use true
 from std.List use [], ◌∷◌
@@ -32,12 +32,12 @@ abbrev pub start : Round
 start = record { locals = initial; value = 0; fits = omega; reads = refl }
 
 abbrev pub result : Round → ℕ
-result r = sum r.value 1
+result r = apply plus r.value 1
 
 abbrev pub advance : Round → Round
 advance r = record {
     locals = changed r.locals (result r); value = result r;
-    fits = bounded r.value 1; reads = refl
+    fits = bounded plus r.value 1; reads = refl
   }
 
 pub data Cursor : Type 0 where
@@ -71,7 +71,7 @@ abbrev entered : Thread
 entered = at_node (root (reserving true for_frame body)) [ pure ]
 
 abbrev waiting : Round → Thread
-waiting r = at_node (op (inr (invoke r.value 1)) (resume r.locals)) [ pure ]
+waiting r = at_node (op (inr (invoke plus r.value 1)) (resume r.locals)) [ pure ]
 
 abbrev frame : Round → Computation
 frame r = reserving true for_tables (pure (word (result r)))
@@ -122,7 +122,7 @@ ready : (r : Round) → at_node (root (current r.locals)) [ pure ] ≡ waiting r
 ready r = ap (λ h. at_node h [ pure ]) (ap root (asks r.locals r.value r.reads) ∙ root-node _)
 
 abbrev pub Calls : Program → Type 0
-Calls p = (r : Round) → enter p (invoke r.value 1) ≡ reserving true for_frame (frame r)
+Calls p = (r : Round) → enter p (invoke plus r.value 1) ≡ reserving true for_frame (frame r)
 
 mod _ (p : Program) (main : enter p entry ≡ reserving true for_frame body) (method : Calls p) where
   enter-loop : ThreadStep p entered (waiting start)
@@ -134,7 +134,7 @@ mod _ (p : Program) (main : enter p entry ≡ reserving true for_frame body) (me
   reply r =
       let same : at_node (root (resume r.locals (word (result r)))) [ pure ] ≡ pending r =
           ap (λ h. at_node h [ pure ])
-            (ap root (receives r.locals (result r) (bounded r.value 1)) ∙ root-node _) in
+            (ap root (receives r.locals (result r) (bounded plus r.value 1)) ∙ root-node _) in
       subst (ThreadStep p (returning r)) same (returns (word (result r)) (resume r.locals) [ pure ])
 
   pub turns : (x : Cursor) → Turn p (thread x) (credit x) (thread (next x)) (credit (next x))
@@ -146,7 +146,7 @@ mod _ (p : Program) (main : enter p entry ≡ reserving true for_frame body) (me
   turns open-loop = serve enter-loop
   turns (read r) = wait omega
   turns (one r) = wait omega
-  turns (invoke-add r) = serve (rw (← method r) (calls (invoke r.value 1) (resume r.locals) [ pure ]))
+  turns (invoke-add r) = serve (rw (← method r) (calls (invoke plus r.value 1) (resume r.locals) [ pure ]))
   turns (open-add r) =
       serve (rw root-node (reserves for_frame (λ _. frame r) [ resume r.locals, pure ]))
   turns (left r) =
