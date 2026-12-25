@@ -67,6 +67,7 @@
 - Preserved stdout on timeout and checked 64-bit swizzle indices before narrowing them to memory offsets
 
 - Added [offline replay for saved TON accounts](tools/tolk/README.md#compare-a-saved-ton-account) to locate the first difference in state or outgoing messages
+- Added a [Tolk balance ledger](tools/tolk/src/ledger.ts) grouping confirmed, unconfirmed and outstanding amounts by asset, unit and owner, with per account and per receipt breakdowns, incomplete missing balances, open obligations settled in parts by named receipts, linked transaction conversion, native fees kept separate, position checked snapshots and grand totals kept apart by asset and unit
 
 ## 1.0.0-alpha.2
 
