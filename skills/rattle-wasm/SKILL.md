@@ -84,6 +84,7 @@ For `lossy-cast`, identify the conversion and report the input value when known.
 After building, run `rattle-wasm prove` followed by `rattle-wasm verify` for one of the following scopes. Report the scope and [assumptions](../../tools/wasm/proofs/contracts.json) with the result
 
 - `u8-entry` checks a literal or a non-overflowing sum of two literals
+- `counter` checks the [original Counter](../../tools/wasm/README.md#check-every-counter-path) from `$release/wasm/examples/counter` with the default Node.js host. For a quick run use `build` and `run`. Allow hours for a full proof. Expect 77 paths, 69 distinct traces and 73 AnTT modules. Report the single-worker assumption
 - `echo` checks the [installed call to JavaScript](../../tools/wasm/README.md#check-a-call-to-javascript). Build and run with `--ffi`. Expect one call with `1.0`, no stdout and exit 0. Check the exact source, manifest and binding. Report the assumption that the host returns the same bits synchronously and leaves the store unchanged
 - `word-u32` checks two `u32` arguments per export. Use the [sequence example](../../tools/wasm/README.md#track-a-packet-sequence-across-zero) only when the rule wraps at 2³². Keep the existing arithmetic unless the user asks for a change. Build with `--library` and check `advance`, `distance` and `stride`. Run `node main.mjs` and expect `4294967294 to 4, 6 packets`
 - `credit` checks the exact deposit example. It assumes a fixed limit per account and one host commit per returned balance
@@ -91,7 +92,7 @@ After building, run `rattle-wasm prove` followed by `rattle-wasm verify` for one
 
 For the [seconds example](../../tools/wasm/examples/seconds/), copy the directory from the matching release, build with `--library`, check both exports and run `node main.mjs`. Expect `125s = 2m 5s`
 
-For an independent check, use `rattle-wasm verify --emit-antt review` with a new private directory. [Check all three modules](../../tools/wasm/README.md#check-the-proof-with-antt) with the AnTT shipped with this adapter and no cache. Compare the module hashes with `modules` in the certificate. To check a changed program, start again with a fresh build
+For an independent check, use `rattle-wasm verify --emit-antt review` with a new private directory. [Check every module](../../tools/wasm/README.md#check-the-proof-with-antt) with the AnTT shipped with this adapter and no cache. Compare the module hashes with `modules` in the certificate. To check a changed program, start again with a fresh build
 
 If a library has an unsupported function, keep it in the project and report the gap. A certificate for a reduced example would cover only that example
 

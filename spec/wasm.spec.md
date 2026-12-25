@@ -360,7 +360,7 @@ Use the [same receipt](../tools/wasm/proofs/output/src/Artifact.antt) for entry,
 
 Read the original inputs and the rebuilt files separately. Compare the [argument vectors](../tools/wasm/proofs/output/src/BuildRecipe.antt), including the order of interfaces, the stack limit and all seven MIR inputs. Replace only the installation directory with `stage/` in recorded arguments. Include SHA-256 for the tools, support files, host contract, source, ABI, MIR, module, report and runtime files used by the profile. The driver reads and hashes files. AnTT checks the file list, the 32 bytes of each digest and their agreement
 
-Regenerate and check all three [application modules](../tools/wasm/proofs/project.mjs) without a cache. Refuse an axiom in a mounted project, a hole, a missing theorem or a change to any module. Save their digests in the certificate. Export the checked project only after the certificate matches byte for byte
+Regenerate and check all [application modules](../tools/wasm/proofs/project.mjs) without a cache. Refuse an axiom in a mounted project, a hole, a missing theorem or a change to any module. Save their digests in the certificate. Export the checked project only after the certificate matches byte for byte
 
 [Recheck the project](../tools/wasm/README.md#check-the-proof-with-antt) with the installed AnTT alone. [Change](../tools/wasm/tests/word-proof.test.mjs) one interface, the stack limit, the export order, a library path or a digest. Require each change to fail and keep an existing review directory intact. The proof covers the selected theorem under its host assumptions. It leaves the general translation verdict open
 
@@ -540,7 +540,7 @@ The [local checks](../tools/wasm/proofs/output/src/CounterExecution.antt) still 
 
 ### Counter execution
 
-The [execution check](../tools/wasm/tests/counter/image.mjs) starts at the exported `_start` in the installed module. It rebuilds the claim from the source, application MIR, seven library units and module bytes. The consumer checks it in a fresh AnTT project with the cache disabled
+The [execution check](../tools/wasm/proofs/counter.mjs) starts at the exported `_start` in the installed module. It rebuilds the claim from the source, application MIR, seven library units and module bytes. The consumer checks it in a fresh AnTT project with the cache disabled
 
 The [link check](../tools/wasm/proofs/output/src/CounterLinks.antt) rejects duplicate function IDs or names and checks 576 slots against 531 distinct MIR functions. It keeps the name, ID, MIR body, parameter and result types and framed code of each specialization. The [call check](../tools/wasm/proofs/output/src/CounterCalls.antt) follows the entry and compares the direct calls in `main` and `add` with the MIR, including the overflow branch. Swapping the names of `enter_main` and `leave_main` preserves stdout and fails this check
 
@@ -556,7 +556,9 @@ The [execution proof](../tools/wasm/proofs/output/src/CounterTrace.antt) follows
 
 The [host proof](../tools/wasm/proofs/output/src/CounterHost.antt) checks each payload against the lines derived from the source. The single worker posts a complete write or stops before it exceeds the budget. A timeout can leave zero, one, two or three complete lines visible
 
-A separate [engine test](../tools/wasm/tests/address.test.mjs) replaces only the growth instruction in a test copy to exercise both replies. AnTT checks the unmodified module
+An [engine test](../tools/wasm/tests/counter/growth.mjs) records the requested bytes on entry to `rt.map_pages` and controls each `memory.grow` in a test copy. AnTT checks the unmodified module. Requests for 2,097,136 and 2,097,152 bytes can both need 63 pages. A refusal must record the right byte count
+
+On eight paths the allocator reuses mapped pages without growing memory. For example, grant, refuse, grant, refuse, refuse leads to one more successful mapping. [Check](../tools/wasm/tests/address.test.mjs) all six source choices against these five growth replies
 
 The [default app build](../tools/wasm/tests/address.test.mjs) uses `--library-crates core,os,access,heap,global,alloc,std`, the [standalone compiler flags](../tools/wasm/driver.mjs) and the [Counter source](../tools/wasm/tests/counter/main.rt)
 
@@ -581,11 +583,23 @@ The [control test](../tools/wasm/tests/address.test.mjs) locates both instructio
 
 Keep the independent `q + 1` source test. All three runners can agree on a source error
 
-### Open Counter proof obligations
+### Counter trace refinement
+
+For the installed [Counter example](../tools/wasm/README.md#check-every-counter-path), require `scope: counter` in both `prove` and `verify`. Read the application and all seven libraries and run both passes of the MIR loader before entering `main`
+
+The [source interpreter](../tools/wasm/proofs/output/src/MirReplay.antt) constructs a machine step at each turn. The search stops after 100,000 turns. A live or stuck state cannot supply a [terminating witness](../tools/wasm/proofs/output/src/CounterSource.antt)
+
+The [tree](../tools/wasm/proofs/routes.mjs) needs a witness for every leaf. Two leaves can use the same witness when the ordered refusals and outcome coincide. Check 69 distinct MIR traces for all 77 leaves. Removing a leaf, swapping witnesses or changing the requested byte count must fail
+
+For [each instruction prefix](../tools/wasm/proofs/output/src/CounterSteps.antt), require an extendible source prefix with the same events. Match the return or the reason for abort. At a write, [recover the source request](../tools/wasm/proofs/output/src/MirTransfer.antt) and its reply from the same execution. Read the actual [guest buffer](../tools/wasm/proofs/output/src/GuestWrite.antt) and compare the bytes. A timeout or output limit can expose only a prefix of complete writes
+
+Bind the four host assumptions and the original and rebuilt commands and digests in [AnTT](../tools/wasm/proofs/output/src/CounterReceipt.antt). Check all 73 modules without a cache, including the 69 runs and their assembly. [Reject](../tools/wasm/tests/counter-proof.test.mjs) a missing run, changed assumptions or the wrong profile before exporting evidence
+
+### Counter assumptions
 
 The proof assumes engine validation, successful instantiation, enough engine stack and the single-worker [host contract](../tools/wasm/host.mjs). It uses the decoded integer instructions reached by this module. The compiler supplies symbol IDs and specialization names
 
-The [general theorem](https://github.com/ever-guild/rattle/issues/62) must still relate the linked library semantics and the full MIR execution to the target, including effects and progress. Keep `proof: unchecked` and reject Counter in `prove` and `verify` until the certificate covers that claim
+This proof covers the three requests in the installed example. Different programs, input streams and hosts still need the [general theorem](https://github.com/ever-guild/rattle/issues/62). Keep `proof: unchecked` and the publication guard
 
 ## Host boundary
 

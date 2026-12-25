@@ -11,8 +11,9 @@
 - Checked the nominal value and [offline replay](tools/tolk/tests/snapshot.test.ts) of internal messages sent with mode `1` in saved account traces
 - Checked [required snapshot fields](tools/tolk/README.md#require-snapshot-fields) against the model, local execution and saved transactions
 
+- Matched [all 77 Counter paths](tools/wasm/README.md#check-every-counter-path) with linked MIR runs. The installed verifier checks each write and records the reason when the heap runs out
 - Shipped the [Echo](tools/wasm/README.md#check-a-call-to-javascript), [Seconds](tools/wasm/examples/seconds/) and [Credit](tools/wasm/examples/credit/) examples with the WASM adapter
-- Added [an independent check](tools/wasm/README.md#check-the-proof-with-antt) with `rattle-wasm verify --emit-antt DIR`. The certificate records the commands, input hashes and three AnTT modules
+- Added [an independent check](tools/wasm/README.md#check-the-proof-with-antt) with `rattle-wasm verify --emit-antt DIR`. The certificate records the commands, input hashes and AnTT modules
 - Checked [packet sequence numbers](tools/wasm/README.md#track-a-packet-sequence-across-zero) across zero. AnTT follows the call to `core` for every pair of `u32` inputs
 - Added `rattle-wasm prove` and `verify` for the installed [Echo guest](tools/wasm/tests/echo-proof.test.mjs). AnTT matches each step and the host reply to the linked MIR
 - Followed [nested callbacks](tools/wasm/tests/foreign.test.mjs) through guest memory
