@@ -90,6 +90,20 @@ def messages(block, actors):
                     "Invalid callback account")
 
 
+def check_bases(source, previous):
+    seen = set()
+    for base in source.get("baseImages", []):
+        require(base["anchor"] == "latest-only", "Unsupported base anchor")
+        for field in ("indexSha256", "initBlock", "selectedCode"):
+            digest(base[field])
+        dapp, account = base["receiver"].split(":")
+        key = digest(dapp), digest(account), digest(base["accountHash"])
+        require(key not in seen, "Duplicate base image")
+        seen.add(key)
+        require(previous.get(key) is not None, "No update starts from this address and old account hash")
+        require(previous[key] == base["balances"], "Base balances differ")
+
+
 def check(report, source, staged):
     require(report["historicalEligible"] is False and report["settlement"] == "unknown"
             and report["finality"] == report["anchor"] == report["attestation"] == "unverified",
@@ -123,7 +137,7 @@ def check(report, source, staged):
                 and reply["callback"]["cause"] == request["messageId"]
                 and reply["method"] == request["handler"]
                 and reply["callback"]["status"] == 0, "SDK wallet callback differs")
-    images = {}
+    images, previous = {}, {}
     for block in blocks:
         for name in ("blockId", "leaf9", "routingViewId"):
             digest(block[name])
@@ -146,6 +160,8 @@ def check(report, source, staged):
                 key = digest(update["dappId"]), digest(update["accountId"]), digest(body[field])
                 entries = body[balances]
                 require(images.setdefault(key, entries) == entries, "Conflicting account images")
+                if field == "oldHash":
+                    previous[key] = entries
                 if entries is not None:
                     last = -1
                     for entry in entries:
@@ -154,14 +170,15 @@ def check(report, source, staged):
                         amount(entry["amount"])
             if body["encoding"] == "FullImage":
                 require(body["nextBalances"] is not None, "Missing full image")
+    check_bases(report["source"], previous)
 
 
-def sdk_controls(report, source, staged):
+def sdk_controls(report):
     """Mutate the SDK wallet block only after the unchanged corpus passes."""
     event, = (e for e in report["checked"] if e["event"] == "wallet.callback")
     block, = (b for b in report["blockAssertions"] if b["blockId"] == event["block"])
     request, reply = block["internalMessages"]
-    for obj, field, changed, expected in (
+    return (
         (report, "inclusion", "finalized", "Unsupported block trust"),
         (report, "networkConfig", "verified", "Unsupported block trust"),
         (event, "configHash", "00" * 32, "Block commitment, view or config differs"),
@@ -169,7 +186,22 @@ def sdk_controls(report, source, staged):
         (block, "providerThread", "ff" * 34, "Block differs from capture"),
         (request["position"], "producer", request["position"]["consumer"], "Invalid execution order"),
         (reply["position"], "producer", request["position"]["producer"], "SDK wallet callback differs"),
-    ):
+    )
+
+
+def base_controls(source):
+    bases = source["baseImages"]
+    first = bases[0]
+    return (
+        (first, "anchor", "finalized", "Unsupported base anchor"),
+        (source, "baseImages", bases + [first], "Duplicate base image"),
+        (first, "accountHash", "00" * 32, "No update starts from this address and old account hash"),
+        (first, "balances", None, "Base balances differ"),
+    )
+
+
+def reject_changes(report, source, staged, changes):
+    for obj, field, changed, expected in changes:
         original = obj[field]
         obj[field] = changed
         try:
@@ -189,4 +221,6 @@ if __name__ == "__main__":
     source = json.loads(events.read_bytes())
     check(report, source, events.parent)
     if report["source"]["source"] == "SDK Shellnet fixtures":
-        sdk_controls(report, source, events.parent)
+        reject_changes(report, source, events.parent, sdk_controls(report))
+    if report["source"].get("baseImages"):
+        reject_changes(report, source, events.parent, base_controls(report["source"]))

@@ -15,7 +15,7 @@
 - Added a [WASM skill](skills/rattle-wasm/SKILL.md) and a [deposit example](docs/index.md#run-a-wasm-library) that shares one module between JavaScript and Go
 - Updated the [agent prompts](docs/llms.txt) to reuse the project pin, prebuilt tools and expected behavior for native programs, Tolk, WebAssembly and AnTT
 - Documented how to [check a standalone AnTT library](docs/index.md#check-an-antt-library) with the checker included in the WASM archive
-- Added [AVM event reads](tools/contracts/README.md#check-indexed-avm-events) by project and time window. Inspect queue positions and callbacks offline. Compare each block’s config hash with the SDK
+- Added [AVM event reads](tools/contracts/README.md#check-indexed-avm-events) by project and time window. Inspect queue positions and callbacks offline. Compare each block’s config hash with the SDK and [recover balances from an earlier read](tools/contracts/README.md#recover-balances-from-an-earlier-read)
 - Added an [offline AVM router experiment](tools/contracts/adapters/acki/stand/) and checked both thread assignments before pricing a delivery across a partition split
 - Added [AVM SDK examples and escrow checks](tools/contracts/README.md#run-the-avm-examples) and traced account images and fees in saved blocks
 - Added [isolated contract checks and repeat runs](tools/contracts/README.md#check-a-fresh-local-project) for both SDKs and [NEAR receiver imports](tools/contracts/README.md#read-one-imported-receiver)

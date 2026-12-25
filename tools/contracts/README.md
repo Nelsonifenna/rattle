@@ -287,6 +287,20 @@ The Merkle root binds leaf 9 of 16 to the supplied block ID. Compare each blockâ
 
 Read `blockAssertions` once per block. The checker compares ordered debits, credits and burns with the raw economics section. It verifies full images and rebuilds ranges from the same address and old hash. Missing images have `null` balances. A block total cannot tell you which message paid a fee. A routing view ID alone cannot locate a partition
 
+### Recover balances from an earlier read
+
+Before the next update, capture the account with `--events`. Choose a window that includes its `avm.account.init` event. Keep the snapshot and index digest. Then capture the blocks as above
+
+```sh
+acceptance/avm-history.sh "$run/balances" "$run/snapshot" "$index" \
+  --base "$earlier/snapshot" "$(jq -er .indexSha256 "$earlier/capture.json")"
+jq '.blockAssertions[].accountUpdates[] | select(.body) | .body' "$run/balances/history.json"
+```
+
+Repeat `--base` for each participant. Use the same network, discriminator and project lock. The SDK rebuilds the active account from its initial code selection, balances and data. A base needs zero rent debt and an exact match for the address, image size and old hash. A duplicate or unmatched base exits 5
+
+Read `previousBalances` and `nextBalances` per update. Each base stays latest-only. Matching bytes cannot establish a shared snapshot, settlement or finality
+
 ## Read one imported receiver
 
 `fork` imports a complete protocol 86 receiver into a new isolated NEAR sandbox. It checks every key, balance and code byte before calling one view. It resolves a global reference at the source block and installs those bytes locally. The sandbox has a fresh block context and no imported keys or dependencies

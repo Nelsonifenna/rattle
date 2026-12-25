@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """Stage GraphQL records for the SDK parser. Preserve the source of each fact."""
+import argparse
+import base64
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
-import sys
+import subprocess
 
 
 def require(ok, message):
@@ -38,10 +40,53 @@ def registry(source, target, capture):
     return {"source": origin, "sha256": hashlib.sha256(raw).hexdigest()}
 
 
-def prepare(fixtures, out, capture=None, digest=None):
+def snapshot(capture, digest, bound):
+    require(bound["operation"] == "audit" and bound["indexSha256"] == digest, "Unbound snapshot")
+    snap = bound["findings"]
+    require(snap["target"] == "acki-avm-v2" and snap["anchor"] == "latest-only", "Expected AVM")
+    index = (capture / "index.json").read_bytes()
+    require(hashlib.sha256(index).hexdigest() == digest, "Changed index")
+    hashes = {e["path"]: e["sha256"] for e in json.loads(index)["files"]}
+
+    def read(path):
+        raw = (capture / path).read_bytes()
+        require(hashlib.sha256(raw).hexdigest() == hashes[path], "Changed response")
+        return raw
+
+    return snap, read
+
+
+def base_image(target, ordinal, scope, capture, digest):
+    """Supply candidate bytes only. The SDK must reproduce an old hash at this address."""
+    driver = os.environ.get("WC_DRIVER", "rattle-contract")
+    result = subprocess.check_output([driver, "audit", "avm-events", "--evidence", capture,
+                                      "--index-sha256", digest], timeout=60)
+    snap, read = snapshot(Path(capture), digest, json.loads(result))
+    for key in ("network", "genesis", "projectLockSha256"):
+        require(snap.get(key) == scope.get(key), f"Base snapshot differs in {key}")
+    account = snap["account"]
+    require(account and account["state"] == "active" and account["storageDue"] is None,
+            "Expected an active base account without rent debt")
+    initial = [r for r in snap["events"]["records"] if r["name"] == "avm.account.init"]
+    require(len(initial) == 1, "Base capture needs exactly one avm.account.init event")
+    selection = initial[0]
+    # The driver checked the complete account envelope, including its final data field.
+    blob = base64.b64decode(json.loads(read("rpc/000.response.json"))["boc"], validate=True)
+    size = int(account["dataBytes"])
+    require(0 <= size <= len(blob), "Incomplete base account data")
+    (target / f"base-{ordinal}.bin").write_bytes(blob[len(blob) - size:])
+    return {"indexSha256": digest, "receiver": snap["receiver"], "anchor": snap["anchor"],
+            "endpoint": snap["endpoint"], "observedAt": snap["observedAt"],
+            "initBlock": selection["block"], "selectedCode": selection["initialSelection"]["selectedCode"],
+            "accountHash": account["accountHash"], "storageBytes": account["storageBytes"],
+            "balances": [{"currencyId": int(b["ecc"]), "amount": b["amount"]} for b in account["balances"]]}
+
+
+def prepare(fixtures, out, capture=None, digest=None, bases=()):
     target = fixtures / "review"
     source = fixtures / "shellnet"
     if capture is None:
+        require(not bases, "Base images need a captured history")
         raw = (source / "events.json").read_bytes()
         edges = json.loads(raw)["data"]["blockchain"]["avm_events"]["edges"]
         blocks = {path.stem[6:]: path for path in source.glob("block-*.json")}
@@ -51,18 +96,7 @@ def prepare(fixtures, out, capture=None, digest=None):
                       "indexed": len(edges), "withoutBlock": len(edges) - len(rows)}
     else:
         bound = json.loads((out / "audit.json").read_bytes())
-        require(bound["operation"] == "audit" and bound["indexSha256"] == digest, "Unbound snapshot")
-        snap = bound["findings"]
-        index = (capture / "index.json").read_bytes()
-        require(hashlib.sha256(index).hexdigest() == digest, "Changed index")
-        hashes = {e["path"]: e["sha256"] for e in json.loads(index)["files"]}
-
-        def read(path):
-            raw = (capture / path).read_bytes()
-            require(hashlib.sha256(raw).hexdigest() == hashes[path], "Changed response")
-            return raw
-
-        require(snap["target"] == "acki-avm-v2" and snap["anchor"] == "latest-only", "Expected AVM")
+        snap, read = snapshot(capture, digest, bound)
         events = snap["events"]
         rows = []
         for i in range(1, events["pages"] + 1):
@@ -80,6 +114,9 @@ def prepare(fixtures, out, capture=None, digest=None):
                       "genesis": snap["genesis"], "genesisTrust": snap["genesisTrust"],
                       "endpoint": snap["endpoint"], "projectLockSha256": snap.get("projectLockSha256"),
                       "eventWindow": events.get("window")}
+        if bases:
+            provenance["baseImages"] = [base_image(target, i, snap, path, sha)
+                                        for i, (path, sha) in enumerate(bases)]
     provenance["systemMinters"] = registry(source, target, capture)
     (out / "system-minters.txt").write_bytes((target / "system-minters.txt").read_bytes())
     for block, file in blocks.items():
@@ -91,8 +128,14 @@ def prepare(fixtures, out, capture=None, digest=None):
 
 
 if __name__ == "__main__":
-    args = (Path(sys.argv[3]), sys.argv[4]) if len(sys.argv) > 3 else ()
+    parser = argparse.ArgumentParser(allow_abbrev=False)
+    parser.add_argument("fixtures", type=Path)
+    parser.add_argument("out", type=Path)
+    parser.add_argument("capture", type=Path, nargs="?")
+    parser.add_argument("digest", nargs="?")
+    parser.add_argument("--base", nargs=2, action="append", default=[])
+    args = parser.parse_args()
     try:
-        prepare(Path(sys.argv[1]), Path(sys.argv[2]), *args)
-    except (ValueError, KeyError, TypeError, OSError) as exc:
+        prepare(args.fixtures, args.out, args.capture, args.digest, args.base)
+    except (ValueError, KeyError, TypeError, OSError, subprocess.SubprocessError) as exc:
         raise SystemExit(f"Incomplete AVM history: {exc}") from exc

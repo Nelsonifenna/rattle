@@ -90,6 +90,73 @@ impl Images {
         self.known.insert(key, bytes);
     }
 
+    // A latest-only read supplies bytes, never a time or a common state cut.
+    // An upgrade can invalidate the selected code recorded at initialization.
+    fn add_base(&mut self, base: &Value, data: Vec<u8>, config: &avm_config::AvmExecutionConfig) {
+        use avm_account_codec::{AvmAccountData, AvmAccountRecord, encode_account};
+        let (dapp, account) = base["receiver"].as_str().unwrap().split_once(':').unwrap();
+        let hash = h32(base["accountHash"].as_str().unwrap());
+        let record = AvmAccountRecord {
+            flags: 0,
+            selected_code_id: h32(base["selectedCode"].as_str().unwrap()),
+            rent: Default::default(),
+            extra: base["balances"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|coin| {
+                    let id = u32::try_from(coin["currencyId"].as_u64().unwrap()).unwrap();
+                    let amount = coin["amount"].as_str().unwrap().parse::<u128>().unwrap();
+                    (id, amount)
+                })
+                .collect(),
+            data: AvmAccountData { data },
+        };
+        let mut bytes = vec![];
+        encode_account(&record, &mut bytes, config).unwrap();
+        assert_eq!(
+            bytes.len().to_string(),
+            base["storageBytes"],
+            "Base size differs"
+        );
+        self.insert((h32(dapp), h32(account), hash), bytes);
+    }
+
+    // Re-encode the SDK wallet from its init event and decoded fields, then
+    // compare the entire image with the one carried in the original block.
+    fn check_wallet_base(&self, rows: &[Value], config: &avm_config::AvmExecutionConfig) {
+        let init = rows
+            .iter()
+            .find(|row| row["event_name"] == "avm.account.init")
+            .unwrap();
+        let selected = init["fields"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|f| f["name"] == "selected_code")
+            .unwrap();
+        let address = format!(
+            "{}:{}",
+            init["src_dapp_id"].as_str().unwrap(),
+            init["src_account"].as_str().unwrap()
+        );
+        assert_eq!(self.known.len(), 1);
+        let (key, bytes) = self.known.first_key_value().unwrap();
+        let record = avm_account_codec::load_account(key.2, bytes, config)
+            .unwrap()
+            .record;
+        let extra = record
+            .extra
+            .into_iter()
+            .map(|(currency, amount)| json!({"currencyId":currency,"amount":amount.to_string()}))
+            .collect::<Vec<_>>();
+        let base = json!({"receiver":address, "accountHash":hex(&key.2), "selectedCode":selected["value"],
+                          "balances":extra, "storageBytes":bytes.len().to_string()});
+        let mut replay = Images::default();
+        replay.add_base(&base, record.data.to_vec(), config);
+        assert_eq!(replay.known.get(key), Some(bytes));
+    }
+
     fn resolve(&mut self, blocks: &mut [Value], config: &avm_config::AvmExecutionConfig) {
         loop {
             let count = self.pending.len();
@@ -421,13 +488,26 @@ fn wc_event_membership() {
             );
         }
     }
+    let source = json("review/source.json");
+    if source["source"] == "SDK Shellnet fixtures" {
+        images.check_wallet_base(rows, &config.config);
+    }
+    if let Some(bases) = source.get("baseImages") {
+        for (i, base) in bases.as_array().unwrap().iter().enumerate() {
+            images.add_base(
+                base,
+                fixture(&format!("review/base-{i}.bin")),
+                &config.config,
+            );
+        }
+    }
     images.resolve(&mut block_assertions, &config.config);
     assert_eq!(evidence.len(), rows.len());
     let missing = evidence
         .iter()
         .filter(|item| item["messageMatched"] != true)
         .count();
-    let report = json!({"source":json("review/source.json"),"checked":evidence,"blockAssertions":block_assertions,"missingMessageLinks":missing,"inclusion":"relative-to-supplied-block-id",
+    let report = json!({"source":source,"checked":evidence,"blockAssertions":block_assertions,"missingMessageLinks":missing,"inclusion":"relative-to-supplied-block-id",
         "networkConfig":"hash-from-block-part","sdkConfigHash":hex(&sdk_config_hash),
         "chainOrder":"provider","state":"unknown",
         "anchor":"unverified","attestation":"unverified","finality":"unverified",
