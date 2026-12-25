@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, mkdirSync, cpSync, readFileSync as read } from 'no
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { tmpdir } from 'node:os'
-import { split } from './host-image.mjs'
+import { split } from '../proofs/image.mjs'
 
 // Use the compiler, adapter and checker from the same unpacked archive.
 export const home = process.env.RATTLE_HOST_HOME || resolve(import.meta.dirname, '..')

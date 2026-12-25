@@ -63,8 +63,8 @@ export function readTables(bytes, registry, declaration) {
     return { header, functions, declarations, tail }
 }
 
-export function unit(bytes, declaration) {
-    const { header, functions, declarations, tail } = readTables(bytes, undefined, declaration)
+export function unit(bytes, declaration, registry) {
+    const { header, functions, declarations, tail } = readTables(bytes, registry, declaration)
     const fields = [
         ['header', list(header)],
         ['function-count', list(functions.prefix)],
@@ -76,9 +76,26 @@ export function unit(bytes, declaration) {
     return '(record { ' + fields.map(([key, value]) => key + ' = ' + value).join('; ') + ' })'
 }
 
-export function libraries(files = mirFiles()) {
-    const rows = files.map((file) => unit(read(file)))
+export function libraries(files = mirFiles(), registry) {
+    const rows = files.map((file) => unit(read(file), undefined, registry))
     return `[ ${rows.join(',\n    ')} ]`
+}
+
+// A producer proposes the exact table. The consumer reads the eight MIR
+// units and every WASM slot again in AnTT before accepting it.
+export function counterLinks(app, names, definitions) {
+    const registry = new Map()
+    const inputs = libraries(mirFiles(), registry)
+    readTables(app, registry)
+    const links = definitions.slice(11).map(({ body, params, results }, i) => {
+        const slot = i + 16
+        const name = names[slot]
+        const entry = registry.get(name.toString('hex'))
+        assert.ok(entry, 'No MIR function for ' + name)
+        return `(record { slot = ${slot}; id = ${entry.id}; name = ${packed(name)}; mir = ${packed(entry.body)};
+            signature = (${packed(params)}, ${packed(results)}); code = ${packed(body)} })`
+    })
+    return { inputs, table: vector(links) }
 }
 
 // Check the octets and both linked lookups, then require the same

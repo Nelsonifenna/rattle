@@ -11,7 +11,8 @@ mkdir -p "$work/stage" "$work/notices"
 cp "$here"/{cli,driver,inspect,host,wasi}.mjs "$here/index.html" "$work/"
 cp -R "$here/bin" "$work/"
 # Include only the source and manifests needed to run each example.
-mkdir -p "$work/examples/echo"
+mkdir -p "$work/examples/"{echo,counter}
+cp "$here"/tests/counter/{main.rt,expected.txt} "$work/examples/counter/"
 cp "$here"/tests/echo/{main.rt,ffi.json,ffi.mjs} "$work/examples/echo/"
 (
     cd "$here/examples"
@@ -21,7 +22,7 @@ cp "$here"/tests/echo/{main.rt,ffi.json,ffi.mjs} "$work/examples/echo/"
 )
 repo=$(realpath "$here/../..")
 mkdir -p "$work/proofs" "$work/support/antt/target/debug"
-cp "$here"/proofs/{certificate,entry,deposit,address,pure,libraries,echo,artifact,project}.mjs "$work/proofs/"
+cp "$here"/proofs/{certificate,entry,deposit,address,pure,libraries,echo,artifact,project,counter,image,routes}.mjs "$work/proofs/"
 cp "$repo/antt/target/debug/antt" "$work/support/antt/target/debug/"
 cp "$repo/antt/LICENSE" "$work/notices/AnTT"
 (

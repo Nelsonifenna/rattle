@@ -175,3 +175,5 @@ pub mod GuestWrite
 pub mod GuestMemory
 pub mod CounterOutput
 pub mod CounterSteps
+
+pub mod CounterReceipt

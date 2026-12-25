@@ -1,4 +1,13 @@
 {
+    "counter": {
+        "source": "955134784a3259614166eb4ddbc2de1083e5655e825ecb7f038c3d7bf65e77f6",
+        "assumptions": [
+            "The compiler assigns the expected symbol IDs and specialization names.",
+            "The engine validates and instantiates the module and implements the integer Core instructions.",
+            "One worker runs _start with enough stack. Each memory.grow can succeed or fail.",
+            "The host publishes whole writes in order and returns their lengths. It stops on abort, timeout or the output limit."
+        ]
+    },
     "credit": {
         "source": "a43a10c3f599bc62451ad72aa9bfd07fb076fea47f468e56edda26311e8f2140",
         "declarations": "ed9631274b2fbfcb9b38aed5a8e6f3eca5502984b2f1cb6fca88b36bf5bdd94b",

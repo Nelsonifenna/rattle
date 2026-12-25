@@ -18,10 +18,15 @@ import { checkListing, inspect } from '../inspect.mjs'
 import { addressEvidence, initialization, mutexEvidence } from '../proofs/address.mjs'
 import { list } from '../proofs/deposit.mjs'
 import { mutate } from './counter/check.mjs'
-import { verifyCounter } from './counter/image.mjs'
+import { counterTerms } from '../proofs/counter.mjs'
 import { growthPaths } from './counter/growth.mjs'
-import { assembly, routes } from './counter/routes.mjs'
+import { assembly, routes, schedules as proposedPaths } from '../proofs/routes.mjs'
 import { verifyTerm } from '../proofs/entry.mjs'
+
+function verifyCounter(source, mir, bytes, output, fd) {
+    const { producer, consumer } = counterTerms(source, mir, bytes, output, fd)
+    verifyTerm(producer, consumer, { stepLimit: 500_000_000 })
+}
 
 function project(t) {
     const dir = mkdtempSync(join(tmpdir(), 'address test '))
@@ -249,6 +254,7 @@ test('Explore both answers to every Counter memory growth request', (t) => {
     const expected = read(new URL('./counter/expected.txt', import.meta.url))
     build(read(new URL('./counter/main.rt', import.meta.url)), dir)
     const paths = growthPaths(dir, read(join(dir, 'program.wasm')), expected)
+    assert.deepEqual(proposedPaths(), paths)
     const schedules = paths.map(({ answers }) => answers.map(Number).join(''))
     assert.equal(new Set(schedules).size, 77)
     const outcomes = paths.map(({ refusals, returned }) => JSON.stringify([refusals, returned]))

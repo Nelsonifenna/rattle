@@ -1,5 +1,31 @@
 import assert from 'node:assert/strict'
-import { list } from '../../proofs/deposit.mjs'
+import { list } from './deposit.mjs'
+
+// Propose both answers to each growth request. The kernel checks the
+// tree against the original WASM bytes and each outcome against MIR.
+export function schedules() {
+    const ask = (size, yes, no) => ({ size, yes, no })
+    const round = (n, last, retry) =>
+        ask(n, true, ask(2097136,
+            ask(n, true, ask(n + 2097152, true, last)),
+            ask(n, true, ask(n + 2097152, true, retry))))
+    const short = (n) => round(n, true, round(n, false, false))
+    const long = round(2097136, true, round(2097136, true, short(2097152)))
+    const root = ask(2104, long, ask(2104, long, ask(2104, short(2097136), ask(2104, short(2097136), false))))
+    const paths = []
+    function visit(node, answers, refusals) {
+        if (typeof node === 'boolean') {
+            // A retry can reuse pages without another memory.grow.
+            const mappings = node && !answers.at(-1) ? [...answers, true] : answers
+            paths.push({ answers, mappings, refusals, returned: node })
+            return
+        }
+        visit(node.yes, [...answers, true], refusals)
+        visit(node.no, [...answers, false], [...refusals, node.size])
+    }
+    visit(root, [], [])
+    return paths
+}
 
 // Two guest paths may have the same refusals and outcome. They can
 // share one MIR witness. The tree still needs a term for every leaf.
@@ -53,23 +79,25 @@ path${i} = witness joined ${plan} ${outcome} trace${i} run${i}
 }
 
 export function scenario(output, row, i) {
-    return `from Application.Kit use mir, files, joined
-from RattleDenotation.Platform use Event, map_refused
-from RattleIntegers.Integer use pos
-from RattleLanguage.Syntax use u8, heap_overflow
+    const result = row.returned
+        ? `from RattleIntegers.Integer use pos
+from RattleLanguage.Syntax use u8
 from RattleLanguage.Value use int
-from RattleMachine.Machine use MayEnd, returned, aborted
+from RattleMachine.Machine use MayEnd, returned
 from RattleWasmOutput.CounterHost use events, full
+from RattleWasmOutput.MirDecoder use Bytes`
+        : `from RattleLanguage.Syntax use heap_overflow
+from RattleMachine.Machine use MayEnd, aborted`
+    const values = [...new Set(row.mappings)].join(', ')
+    return `from Application.Kit use mir, files, joined
+from RattleDenotation.Platform use Event${row.refusals.length ? ', map_refused' : ''}
+${result}
 from RattleWasmOutput.CounterSource use program, check, witness
-from RattleWasmOutput.MirDecoder use Bytes
 from RattleWasmOutput.Trace use entry
-from std.Bool use true, false
-from std.List use List, [], ◌∷◌, ◌++◌
+from std.Bool use ${values}
+from std.List use List, [], ◌∷◌${row.returned ? ', ◌++◌' : ''}
 from std.Path use refl
-
-abbrev output : Bytes
-output = ${list(output)}
-
+${row.returned ? '\nabbrev output : Bytes\noutput = ' + list(output) + '\n' : ''}
 ${evidence(row, i)}`
 }
 

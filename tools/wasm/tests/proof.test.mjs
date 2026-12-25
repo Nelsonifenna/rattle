@@ -75,7 +75,7 @@ test('Reject holes and unsupported source programs', async (t) => {
     t.after(() => rmSync(project, { recursive: true, force: true }))
     const bundle = join(project, '.rattle-wasm')
     mkdirSync(bundle)
-    const source = read(new URL('./counter/main.rt', import.meta.url))
+    const source = Buffer.from('fn main() -> u8 { 6 * 7 }\n')
     write(join(project, 'main.rt'), source)
     build(source, bundle)
     const file = join(bundle, 'certificate.json')

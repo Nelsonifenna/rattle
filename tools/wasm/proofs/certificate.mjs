@@ -8,11 +8,12 @@ import { checkEntry, checker, entryOperands, root, verifyApplication } from './e
 import { depositTerm, checkCalls } from './deposit.mjs'
 import { checkLibrary, libraryScope } from './pure.mjs'
 import { checkEcho } from './echo.mjs'
+import { checkCounter, expectedOutput } from './counter.mjs'
 import { attach, describe } from './artifact.mjs'
 import { emitProject } from './project.mjs'
 import { installedLibraries } from './libraries.mjs'
 
-function inputs() {
+export function inputs() {
     const files = {}
     for (const tree of ['antt/lib', 'rattle/logic/semantics', 'tools/wasm/proofs']) {
         const base = resolve(root, '../../..', tree)
@@ -29,10 +30,14 @@ function inputs() {
         'address.mjs',
         'pure.mjs',
         'echo.mjs',
-        'libraries.mjs'
+        'libraries.mjs',
+        'counter.mjs',
+        'image.mjs',
+        'routes.mjs'
     ])
         files[file] = sha(read(join(import.meta.dirname, file)))
     for (const file of ['contracts.json', 'credit.mir.txt']) files[file] = sha(read(join(root, file)))
+    files['counter/expected.txt'] = sha(expectedOutput())
     for (const file of ['bin/rattle-wasm', 'cli.mjs'])
         files[file] = sha(read(resolve(import.meta.dirname, '..', file)))
     return sha(JSON.stringify(files))
@@ -77,7 +82,7 @@ export function inspectMemory(project) {
     }
 }
 function select({ profile, exports }, source, contracts) {
-    if (profile === 'node') return 'u8-entry'
+    if (profile === 'node') return sha(source) === contracts.counter.source ? 'counter' : 'u8-entry'
     if (profile === 'library') return sha(source) === contracts.credit.source ? 'credit' : libraryScope(exports)
     if (profile === 'ffi' && sha(source) === contracts.echo.source) return 'echo'
     throw Error('No translation theorem for this profile')
@@ -134,7 +139,9 @@ export async function certify(project, verify, output) {
             kit.expected = previous.modules
         }
         let evidence
-        if (scope === 'echo') {
+        if (scope === 'counter') {
+            evidence = checkCounter(project, scratch, contract.assumptions, kit)
+        } else if (scope === 'echo') {
             evidence = checkEcho(project, scratch, contract.assumptions, kit)
         } else if (scope === 'credit') {
             assert.equal(rebuilt.declarations, contract.declarations, 'Changed credit ABI')
@@ -187,6 +194,7 @@ export async function certify(project, verify, output) {
         return {
             scope,
             ...(arithmetic ? { exports: rebuilt.exports.map(({ name }) => name) } : {}),
+            ...(scope === 'counter' ? { paths: checked.paths, traces: checked.traces } : {}),
             module: rebuilt.module,
             proof: rebuilt.proof,
             assumptions: contract.assumptions
