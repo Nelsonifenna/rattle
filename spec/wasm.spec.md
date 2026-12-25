@@ -222,7 +222,23 @@ The [file reader](../tools/wasm/proofs/output/src/MirFile.antt) checks the versi
 
 [Link](../tools/wasm/proofs/output/src/MirLink.antt) only files with the same compiler, versions and type depth. Construct the MIR program from those files and the supplied target, Any trait and host calls. [Test](../tools/wasm/tests/mir.test.mjs) duplicate IDs across files, a change in type depth and an invalid unused function with fresh checksums. Check every [library payload](../tools/wasm/tests/mir-libraries.mjs) in AnTT without cache
 
-The front end, ID assignment, host transaction and engine remain trusted. Entry, credit and `pure-u32` resolve the application file. The library tests check individual payloads. The proof must still relate the full linked program and its initial store to the emitted module and establish trace refinement and progress for every accepted program
+## Start a linked program
+
+For entry, credit and `pure-u32`, [prove](../tools/wasm/proofs/output/src/MirTogether.antt) that every successful link keeps the selected function and the application’s type depth. Allow libraries before and after the application. Check the installed depth of 128 in the application itself. For credit, keep the query ID free for the host
+
+Require a [concrete start](../tools/wasm/proofs/output/src/MirStartup.antt) in each certificate. Link the application with the allocator type from `heap.rtm`. Run both passes of the [MIR loader](../rattle/logic/semantics/machine/src/Statics.antt). The sum and the time conversions start with one block each. Credit starts with three. Reject an invalid address, an empty substitute for the loaded memory and evidence that omits the start
+
+For every successful link and placement on the installed target, [start the simulation](../tools/wasm/proofs/output/src/MirInitial.antt) in the world that the loader produced. Preserve the MIR memory at every live prefix. A halted state has no world. Check the guest’s visible bytes separately. Credit requires a synchronous reply for the declared limit query
+
+[Instantiate the guest](../tools/wasm/proofs/output/src/GuestStartup.antt) from the module bytes. Check both globals, 130 initial pages, a maximum of 4,096 pages and no data segments. Prove that the Core store and the sparse store agree on every initial byte
+
+- [Entry](../tools/wasm/proofs/output/src/EntryLaunch.antt) must run from that Core store. Require the projected module to equal the decoded module
+- For [each pure export](../tools/wasm/proofs/output/src/PureLaunch.antt), derive the first frame from the function index, signature, locals and body. Cover the first call and calls with existing memory
+- For [credit](../tools/wasm/proofs/output/src/CreditLaunch.antt), read slots 16 and 17 from the same module. Require both frames to match the execution proof
+
+Keep imported functions in their original slots. The host contracts describe what those functions do. Reject a change to either memory limit even if the engine accepts the module
+
+The front end, ID assignment, host transaction and engine remain trusted. The concrete start uses the required allocator declaration. The archive test checks all seven libraries in batches. The proof must still relate the full linked store to the emitted module and establish trace refinement and progress for every accepted program
 
 ## Pure u32 exports
 

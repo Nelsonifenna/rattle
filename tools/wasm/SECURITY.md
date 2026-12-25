@@ -54,7 +54,15 @@ A [second AnTT module](proofs/entry.mjs) imports the final theorem and requires 
 
 The [application check](proofs/output/src/MirLink.antt) reads each function and declaration, verifies the three file checksums and resolves the expected functions. For entry and credit the [foreign names](proofs/output/src/Packed.antt) must match. Checksums detect damaged files. The verifier still compares the inputs with a fresh build
 
-The [call proof](proofs/output/src/MirSource.antt) starts with a tree that lowers to the selected function. Outside the three source profiles, the parser and the compiler still supply that tree. The compiler assigns the IDs. Checking a call leaves the initial store and the translation of arbitrary library code open
+The [call proof](proofs/output/src/MirSource.antt) starts with a tree that lowers to the selected function. Outside the three source profiles, the parser and the compiler still supply that tree. The compiler assigns the IDs
+
+The [link proof](proofs/output/src/MirTogether.antt) keeps the selected function and the type depth for every successful link. Credit also requires that no linked function takes the host query ID. The [startup check](proofs/output/src/MirStartup.antt) uses the application and its allocator type. Both passes of the loader must succeed. The simulation also applies to other successful placements on the same target
+
+The [guest loader](proofs/output/src/GuestStartup.antt) checks both memory limits, both globals and the absence of data segments. The sparse store and the Core store agree on every initial byte. [Entry](proofs/output/src/EntryLaunch.antt) runs on the decoded Core module. [Pure calls](proofs/output/src/PureLaunch.antt) and [credit](proofs/output/src/CreditLaunch.antt) use their own instruction models with frames from that module
+
+The Core model reserves a slot for each import with an unreachable body. The host contract still supplies the behavior of imported functions
+
+The [library test](tests/mir-libraries.mjs) reads individual payloads. The full linked store, its representation in linear memory and the translation of arbitrary library functions still need a proof
 
 The separate [Counter test](tests/address.test.mjs) checks the source, both application bodies, format strings and [linked functions](proofs/output/src/CounterLinks.antt). It compares the direct calls with the MIR. A matching name alone cannot establish what a library function does
 

@@ -276,13 +276,17 @@ For entry, credit and `pure-u32`, AnTT [reads the entire application MIR](proofs
 
 The [call proof](proofs/output/src/MirSource.antt) covers every decoded body, including a switch with any number of arms, calls through a table and a resumed coroutine. A structured tree that lowers to that body gives the same result and effects as entering the function with the same arguments. Checking the source parser still requires a separate proof
 
-The [archive test](tests/mir-libraries.mjs) checks the function and declaration payloads of all seven libraries separately. A certificate still needs a proof that the linked program and its initialized memory agree with the emitted module
+Each certificate checks a [concrete start](proofs/output/src/MirStartup.antt). For example, `seconds` starts with one static block and `credit` starts with three. AnTT links the application with the allocator type from `heap.rtm` and runs the MIR loader
+
+AnTT also reads the [initial WASM memory](proofs/output/src/GuestStartup.antt) and both globals from the module. Change the minimum from 130 pages to 129 and the engine still accepts `seconds`. The [certificate check](tests/pure.test.mjs) rejects it before the first call
+
+The [simulation](proofs/output/src/MirInitial.antt) covers every successful link and placement on the same target. Adding a library on either side keeps the selected function. Each live state keeps the loaded MIR memory. The [archive test](tests/mir-libraries.mjs) checks all seven libraries in batches. Relating the full linked store to the emitted module remains open
 
 [StructuredSource](proofs/output/src/StructuredSource.antt) checks that the parsed entry and credit operations lower to the functions in those records. The [memory](proofs/output/src/MemorySimulation.antt), [worker](proofs/output/src/ConcurrencySimulation.antt), [WASI](proofs/output/src/WasiSimulation.antt) and [FFI](proofs/output/src/FfiSimulation.antt) models still need proofs that each generated step preserves the source behavior and that execution makes progress
 
 For `credit`, AnTT reads the local declarations and instructions of both functions from the module and starts the [progress proof](proofs/output/src/Progress.antt) from those frames, so redirecting the limit call to `rattle_map` breaks the proof even though the engine accepts both signatures
 
-The entry and credit certificates rely on the compiler front end, symbol IDs, library linking and engine validation. The [pure export proof](proofs/output/src/PureCall.antt) reads each symbol ID from the application MIR. Its functions never call a linked library. The separate [Counter test](tests/counter/image.mjs) also checks the names, signatures, linked bodies and calls for that example
+The entry and credit certificates rely on the compiler front end, symbol IDs and engine validation. The credit query must still reach the host after linking. The [pure export proof](proofs/output/src/PureCall.antt) reads each symbol ID from the application MIR. Its functions never call a linked library. The separate [Counter test](tests/counter/image.mjs) also checks the names, signatures, linked bodies and calls for that example
 
 See the [candidate evidence](../../spec/wasm.spec.md#candidate-evidence-and-next-decisions) for the boundary between the runtime checks and the [five release requirements](../../spec/wasm.spec.md#required-for-alpha3)
 
