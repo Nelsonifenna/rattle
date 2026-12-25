@@ -16,7 +16,7 @@ async fn avm_batch_wasm_is_refused_by_near_host() -> Result<()> {
     let result = contract
         .call("process_message")
         .args(Vec::new())
-        .max_gas()
+        .gas(CALL_GAS)
         .transact()
         .await?;
     record("foreign", &result)?;

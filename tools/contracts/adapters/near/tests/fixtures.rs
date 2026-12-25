@@ -128,7 +128,7 @@ async fn ft_resolver() -> Result<()> {
             .call(token.id(), "ft_transfer_call")
             .args_json(json!({"receiver_id":token.id(),"amount":"10","msg":case}))
             .deposit(NearToken::from_yoctonear(1))
-            .max_gas()
+            .gas(CALL_GAS)
             .transact()
             .await?;
         record(&format!("ft-{case}"), &result)?;
@@ -213,7 +213,7 @@ async fn yield_resume() -> Result<()> {
         let c = worker.dev_deploy(&wasm).await?;
         assert_eq!(c.view_code().await?, wasm);
         c.call("new").transact().await?.into_result()?;
-        let begin = c.call("begin").max_gas().transact_async().await?;
+        let begin = c.call("begin").gas(CALL_GAS).transact_async().await?;
         let mut pending = status(&c).await?;
         for _ in 0..50 {
             if pending["created"] != 0 {
@@ -226,7 +226,7 @@ async fn yield_resume() -> Result<()> {
         assert!(pending["terminal"].is_null());
         assert_ne!(pending["token"], json!(vec![0u8; 32]));
         if outcome == "approved" {
-            let reply = c.call("resume").max_gas().transact().await?;
+            let reply = c.call("resume").gas(CALL_GAS).transact().await?;
             record("yield-approved-resume", &reply)?;
             assert!(reply.json::<bool>()?);
         } else {
@@ -240,7 +240,7 @@ async fn yield_resume() -> Result<()> {
         assert_eq!(end["token"], pending["token"]);
         let blocks = end["completed"].as_u64().unwrap() - pending["created"].as_u64().unwrap();
         assert_eq!(blocks >= 200, outcome == "timeout");
-        let late = c.call("resume").max_gas().transact().await?;
+        let late = c.call("resume").gas(CALL_GAS).transact().await?;
         record(&format!("yield-{outcome}-late"), &late)?;
         assert!(!late.json::<bool>()?);
         assert_eq!(status(&c).await?, end);
@@ -341,7 +341,7 @@ async fn global_accounts() -> Result<()> {
         let r = publisher
             .call("publish")
             .args_json(json!({"module":STANDARD.encode(&code),"by_id":by_account}))
-            .max_gas()
+            .gas(CALL_GAS)
             .transact()
             .await?;
         record(&format!("publish-{by_account}"), &r)?;
@@ -357,7 +357,7 @@ async fn global_accounts() -> Result<()> {
         let r = target
             .call("select")
             .args_json(json!({"publisher":publisher.id(),"digest":digest,"label":label}))
-            .max_gas()
+            .gas(CALL_GAS)
             .transact()
             .await?;
         record(&format!("select-{label}"), &r)?;
@@ -374,7 +374,7 @@ async fn global_accounts() -> Result<()> {
     let r = publisher
         .call("publish")
         .args_json(json!({"module":STANDARD.encode(&next),"by_id":true}))
-        .max_gas()
+        .gas(CALL_GAS)
         .transact()
         .await?;
     record("republish", &r)?;
@@ -403,7 +403,7 @@ async fn global_accounts() -> Result<()> {
 }
 
 async fn probe(target: &Contract, name: &str, expected: u8) -> Result<String> {
-    let outcome = target.call("revision").max_gas().transact().await?;
+    let outcome = target.call("revision").gas(CALL_GAS).transact().await?;
     record(&format!("revision-{name}"), &outcome)?;
     let first = &outcome.receipt_outcomes()[0];
     assert_eq!(&first.executor_id, target.id());
@@ -430,7 +430,7 @@ async fn flow_join() -> Result<()> {
         let result = c
             .call("start")
             .args_json(json!({"slow":slow,"detached":detached,"starve":starve}))
-            .max_gas()
+            .gas(CALL_GAS)
             .transact()
             .await?;
         record(&case, &result)?;
@@ -479,7 +479,7 @@ async fn flow_upgrade_and_storage() -> Result<()> {
     let r = vault
         .call("send")
         .args_json(json!({"replacement":STANDARD.encode(&new)}))
-        .max_gas()
+        .gas(CALL_GAS)
         .transact()
         .await?;
     record("upgrade-callback", &r)?;
@@ -498,15 +498,28 @@ async fn flow_upgrade_and_storage() -> Result<()> {
         .into_result()?;
     let limited = small.deploy(&old).await?.into_result()?;
     let before = limited.view_state().await?;
-    let failed = limited.call("overdraw").max_gas().transact().await?;
+    let usage_before = limited.view_account().await?.storage_usage;
+    let failed = limited.call("overdraw").gas(CALL_GAS).transact().await?;
     record("stake-shortfall", &failed)?;
     assert!(failed.is_failure(), "{failed:?}");
-    let reason = format!("{:?}", failed.receipt_failures()[0].clone().into_result());
+    let failures = failed.receipt_failures();
+    assert_eq!(failures.len(), 1);
+    assert_eq!(&failures[0].executor_id, limited.id());
+    let reason = format!("{:?}", failures[0].clone().into_result());
     assert!(reason.contains("LackBalanceForState"), "{reason}");
-    assert!(failed.logs().contains(&"wrote both values"));
-    assert_eq!(limited.view_state().await?, before);
+    assert_eq!(failures[0].logs, ["wrote both values"]);
+    let after = limited.view_state().await?;
+    let usage_after = limited.view_account().await?.storage_usage;
+    assert_eq!(after, before);
+    assert_eq!(usage_after, usage_before);
     save(
         "upgrade-state",
-        json!({"before":sha(&old),"after":sha(&new),"arrival":state[b"arrival".as_slice()],"settled":state[b"settled".as_slice()],"rollback":true}),
+        json!({
+            "before":sha(&old), "after":sha(&new),
+            "arrival":state[b"arrival".as_slice()], "settled":state[b"settled".as_slice()],
+            "prepaidGas":CALL_GAS.as_gas().to_string(),
+            "storageUsageBefore":usage_before, "storageUsageAfter":usage_after,
+            "rollback":before == after && usage_before == usage_after
+        }),
     )
 }

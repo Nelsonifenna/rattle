@@ -165,6 +165,8 @@ The local sandbox and stand do not establish network identity, historical execut
 
 Use the trusted model, tool paths and cached inputs above. Prepare the NEAR collector once in the reviewed checkout. Keep its absolute path and digest outside the contract tree
 
+The collector uses `near-workspaces` 0.24.2 with automatic installation disabled. Calls that used the library maximum now request [300 Tgas](adapters/near/tests/support/mod.rs). After an upgrade, rebuild the collector and start a fresh project to record its digest. Keep the original driver and oracle for older bundles
+
 ```sh
 export WC_NEAR_RUNNER=$(cargo test --manifest-path adapters/near/Cargo.toml \
   --locked --offline --test sandbox --no-run --message-format json | \

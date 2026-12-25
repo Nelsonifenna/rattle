@@ -420,9 +420,10 @@
       "id": "N11",
       "requirement": "Upgrade between send/callback and storage stake shortfall preserve version and atomic state per receipt",
       "gate_status": "verified",
-      "scope": "Deploy v2 between send and callback, check pending data under the new code. A storage stake shortfall rolls back both guest writes on a separate account",
+      "scope": "Deploy v2 between send and callback, check pending data under the new code. Give a separate account 3 NEAR and call with 300 Tgas. Check that the receiver fails after both writes and restores the original state and storage usage",
       "evidence": [
-        "tools/contracts/adapters/near/tests/fixtures.rs#fn flow_upgrade_and_storage"
+        "tools/contracts/adapters/near/tests/fixtures.rs#fn flow_upgrade_and_storage",
+        "tools/contracts/adapters/near/tests/support/mod.rs#const CALL_GAS"
       ]
     },
     {
