@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
 import { readFileSync as read } from 'node:fs'
 import { join } from 'node:path'
-import { sha } from '../driver.mjs'
 import { list } from './deposit.mjs'
-import { applicationClaim, strings, verifyTerm } from './entry.mjs'
+import { applicationClaim, strings } from './entry.mjs'
+import { verifyLinked, verifyTerm } from './project.mjs'
 
 // The ABI chooses which theorem to try. The theorem reads the raw bytes
 // and checks every name, type and operation again.
@@ -88,7 +88,7 @@ export function checkLibrary(project, scratch, terms, kit) {
         // A bad export can fail before we decode all seven libraries.
         // The final check still reads the complete application and kit.
         if (kit) verifyTerm(producer)
-        verifyTerm(producer, consumer, { kit: kit?.proof })
+        return verifyLinked(producer, consumer, kit)
     } catch (error) {
         if (!/TypeMismatch.*certificate/.test(error.message)) throw error
         if (libraryScope(JSON.parse(input.abi).exports) === 'word-u32')
@@ -106,5 +106,4 @@ export function checkLibrary(project, scratch, terms, kit) {
             { cause: error }
         )
     }
-    return { obligation: sha(JSON.stringify([producer, consumer])) }
 }

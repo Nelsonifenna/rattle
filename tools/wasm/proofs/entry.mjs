@@ -1,17 +1,14 @@
-import { execFileSync } from 'node:child_process'
-import { existsSync, readFileSync as read, writeFileSync, mkdtempSync, mkdirSync, rmSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { readFileSync as read, mkdtempSync, rmSync } from 'node:fs'
+import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import assert from 'node:assert/strict'
 import { compile, identity, run, sha } from '../driver.mjs'
 import { list, records } from './deposit.mjs'
 import { coreMethod } from './libraries.mjs'
 import { receiptTerm } from './artifact.mjs'
+import { checker, root, verifyLinked } from './project.mjs'
 
-export const root = existsSync(join(import.meta.dirname, '../support'))
-    ? resolve(import.meta.dirname, '../support/tools/wasm/proofs')
-    : import.meta.dirname
-export const checker = resolve(root, '../../../antt/target/debug/antt')
+export { checker, root, verifyTerm } from './project.mjs'
 
 // The binary validator checks section bounds, types and indices first
 export function bodies(bytes) {
@@ -270,42 +267,7 @@ export function verifyApplication(term, source, mir, wasm, result, terms = entry
     ${records(mir)}
     ${list(wasm)}${entry ? ' ' + result : ''}`
     const claim = applicationClaim(type, args, kit)
-    verifyTerm(term, claim, { kit: kit?.proof })
-    return sha(JSON.stringify([term, claim]))
-}
-
-export function verifyTerm(text, claim, { kit, stepLimit = kit ? 500_000_000 : undefined } = {}) {
-    const dir = mkdtempSync(join(tmpdir(), 'rattle-entry-'))
-    try {
-        const mounts = JSON.parse(read(join(root, 'output/antt-project.json'))).mounts
-        for (const [name, path] of Object.entries(mounts)) mounts[name] = resolve(root, 'output', path)
-        mounts.RattleWasmOutput = join(root, 'output')
-        mkdirSync(join(dir, 'src'))
-        writeFileSync(
-            join(dir, 'antt-project.json'),
-            JSON.stringify({ name: 'Application', mounts, 'native-extensions': ['nat', 'char', 'string'] })
-        )
-        if (kit !== undefined) writeFileSync(join(dir, 'src/Kit.antt'), kit)
-        if (claim !== undefined) writeFileSync(join(dir, 'src/Proof.antt'), text)
-        writeFileSync(join(dir, 'src/Lib.antt'), claim ?? text)
-        const limits = stepLimit === undefined ? [] : ['--step-limit', String(stepLimit)]
-        // A linked proof checks the full core and standard library payloads.
-        // Keep only one such reduction in memory at a time.
-        const jobs = kit ? ['-j', '1'] : []
-        execFileSync(checker, ['check', '--no-cache', ...jobs, ...limits, 'src'], {
-            cwd: dir,
-            stdio: 'pipe',
-            timeout: kit ? 420000 : 120000
-        })
-    } catch (error) {
-        const diagnostic = [error.stdout, error.stderr]
-            .filter(Boolean)
-            .map((part) => part.toString())
-            .join('\n')
-        throw Error(diagnostic || error.message, { cause: error })
-    } finally {
-        rmSync(dir, { recursive: true, force: true })
-    }
+    return verifyLinked(term, claim, kit)
 }
 
 export function entryOperands(source) {
@@ -356,7 +318,7 @@ export async function checkEntry(project, terms = entryTerms(), kit) {
         assert.equal(sha(replay.bytes), report.module, 'Module differs from fresh translation')
         assert.deepEqual(replay.interpret(), { stdout: Buffer.alloc(0), outcome: 'returned ' + n })
         const text = obligation(values, bytes, read(join(dir, 'app.rtm')), source)
-        const obligationHash = verifyApplication(
+        const evidence = verifyApplication(
             text,
             source,
             read(join(bundle, 'program.rtm')),
@@ -384,7 +346,7 @@ export async function checkEntry(project, terms = entryTerms(), kit) {
             generator: id.generatorBinary,
             host: id.host,
             checker: sha(read(checker)),
-            obligation: obligationHash,
+            ...evidence,
             proof: report.proof
         }
     } finally {

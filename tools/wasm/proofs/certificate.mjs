@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, mkdirSync, readFileSync as read, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, mkdirSync, readFileSync as read, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { build, compile, sha } from '../driver.mjs'
@@ -9,6 +9,7 @@ import { depositTerm, checkCalls } from './deposit.mjs'
 import { checkLibrary, libraryScope } from './pure.mjs'
 import { checkEcho } from './echo.mjs'
 import { attach, describe } from './artifact.mjs'
+import { emitProject } from './project.mjs'
 import { installedLibraries } from './libraries.mjs'
 
 function inputs() {
@@ -24,6 +25,7 @@ function inputs() {
         'deposit.mjs',
         'certificate.mjs',
         'artifact.mjs',
+        'project.mjs',
         'address.mjs',
         'pure.mjs',
         'echo.mjs',
@@ -81,7 +83,11 @@ function select({ profile, exports }, source, contracts) {
     throw Error('No translation theorem for this profile')
 }
 
-export async function certify(project, verify) {
+export async function certify(project, verify, output) {
+    if (output !== undefined) {
+        assert.ok(verify && output.length, 'Use verify --emit-antt NEW_DIR')
+        assert.ok(!existsSync(output), 'Choose a new directory for the AnTT project')
+    }
     const bundle = join(project, '.rattle-wasm')
     const file = join(bundle, 'certificate.json')
     if (!verify) rmSync(file, { force: true })
@@ -119,11 +125,13 @@ export async function certify(project, verify) {
             const previous = JSON.parse(saved)
             assert.ok(
                 previous?.scope === scope &&
+                    previous.modules &&
                     JSON.stringify(previous.receipt) === JSON.stringify(original) &&
                     previous.libraries === kit.digest &&
                     JSON.stringify(previous.contract) === JSON.stringify(contract),
                 'Certificate differs from fresh evidence'
             )
+            kit.expected = previous.modules
         }
         let evidence
         if (scope === 'echo') {
@@ -136,7 +144,7 @@ export async function certify(project, verify) {
             assert.equal(replay.mir, rebuilt.mir)
             assert.equal(sha(replay.bytes), rebuilt.module)
             const term = depositTerm(replay.bytes, read(join(scratch, 'app.rtm')), source)
-            const obligation = verifyApplication(
+            const application = verifyApplication(
                 term,
                 source,
                 read(join(bundle, 'program.rtm')),
@@ -150,7 +158,7 @@ export async function certify(project, verify) {
                 calls: checkCalls(replay.bytes),
                 listing: sha(listing),
                 simulation: sha(read(join(root, 'output/src/CreditSimulation.antt'))),
-                obligation
+                ...application
             }
         } else {
             evidence =
@@ -158,8 +166,10 @@ export async function certify(project, verify) {
                     ? checkLibrary(project, scratch, contract.assumptions, kit)
                     : await checkEntry(scratch, contract.assumptions, kit)
         }
+        const { application, ...checked } = evidence
+        assert.ok(application, 'Missing the linked AnTT project')
         const result = {
-            ...evidence,
+            ...checked,
             libraries: kit.digest,
             scope,
             contract,
@@ -170,8 +180,10 @@ export async function certify(project, verify) {
             build: rebuilt
         }
         const encoded = JSON.stringify(result, null, 2) + '\n'
-        if (verify) assert.ok(saved === encoded, 'Certificate differs from fresh evidence')
-        else writeFileSync(file, encoded, { flag: 'wx' })
+        if (verify) {
+            assert.ok(saved === encoded, 'Certificate differs from fresh evidence')
+            if (output !== undefined) emitProject(output, application)
+        } else writeFileSync(file, encoded, { flag: 'wx' })
         return {
             scope,
             ...(arithmetic ? { exports: rebuilt.exports.map(({ name }) => name) } : {}),

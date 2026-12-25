@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
-import { execFileSync as exec } from 'node:child_process'
-import { cpSync, existsSync, mkdtempSync, readFileSync as read, rmSync, writeFileSync as write } from 'node:fs'
+import { execFileSync as exec, spawnSync } from 'node:child_process'
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync as read, rmSync, writeFileSync as write } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { test } from 'node:test'
@@ -9,6 +9,7 @@ import { pathToFileURL } from 'node:url'
 const home = resolve(process.env.RATTLE_HOST_HOME || join(import.meta.dirname, '..'))
 const load = (name) => import(pathToFileURL(join(home, name)))
 const { root, verifyTerm } = await load('proofs/entry.mjs')
+const { applicationProject, checker } = await load('proofs/project.mjs')
 const { mirFiles, sha } = await load('driver.mjs')
 const { buildTerm, describe } = await load('proofs/artifact.mjs')
 const { unit } = await load('proofs/libraries.mjs')
@@ -62,8 +63,29 @@ test('Check the packet sequence at wraparound and replay the installed proof', (
     assert.deepEqual(result.exports, ['advance', 'distance', 'stride'])
     assert.equal(result.proof, 'unchecked')
     assert.deepEqual(result.assumptions, terms)
-    assert.deepEqual(cli('verify'), result)
+    const output = 'independent check'
+    const projectDir = join(dir, output)
+    assert.deepEqual(cli('verify', '--emit-antt', output), result)
     const saved = JSON.parse(read(certificate))
+    assert.deepEqual(Object.keys(saved.modules), ['Kit.antt', 'Proof.antt', 'Lib.antt'])
+    for (const [file, hash] of Object.entries(saved.modules))
+        assert.equal(sha(read(join(projectDir, 'src', file))), hash)
+    assert.equal(JSON.stringify(saved).includes(dir), false)
+    const claim = read(join(projectDir, 'src/Lib.antt'), 'utf8')
+    assert.match(claim, /pub receipt : Artifact.Receipt requested files expected/)
+    const checked = spawnSync(checker, ['check', '--no-cache', '-j', '1', '--step-limit', '500000000', 'src'], {
+        cwd: projectDir,
+        encoding: 'utf8'
+    })
+    if (checked.error) throw checked.error
+    const report = checked.stdout + checked.stderr
+    assert.equal(checked.status, 0, report)
+    assert.match(report, /3 module\(s\), [0-9]+ declaration\(s\) admitted, 0 not/)
+    // Never read a project back into the verifier or overwrite the directory.
+    const empty = join(projectDir, 'src/Proof.antt')
+    write(empty, '')
+    assert.throws(() => cli('verify', '--emit-antt', output), /Choose a new directory/)
+    assert.equal(read(empty).length, 0)
     const receipt = saved.receipt
     assert.deepEqual(receipt.commands, saved.build.commands)
     assert.deepEqual(receipt.flags, saved.build.flags)
@@ -77,6 +99,10 @@ test('Check the packet sequence at wraparound and replay the installed proof', (
     for (const edit of [
         (c) => c.contract.assumptions.pop(),
         (c) => delete c.receipt,
+        (c) => delete c.modules,
+        (c) => delete c.modules['Proof.antt'],
+        (c) => (c.modules['Kit.antt'] = sha('changed libraries')),
+        (c) => (c.modules['Lib.antt'] = sha('changed claim')),
         (c) => c.receipt.commands.generator.reverse(),
         (c) => delete c.receipt.files.compiler,
         (c) => (c.receipt.files['program.wasm'] = sha(Buffer.concat([wasm, Buffer.of(0)]))),
@@ -85,13 +111,41 @@ test('Check the packet sequence at wraparound and replay the installed proof', (
         const changed = structuredClone(saved)
         edit(changed)
         write(certificate, JSON.stringify(changed, null, 2) + '\n')
-        assert.throws(() => cli('verify'), /Certificate differs/)
+        assert.throws(() => cli('verify', '--emit-antt', 'rejected'), /Certificate differs/)
+        assert.equal(existsSync(join(dir, 'rejected')), false)
     }
 
     write(join(dir, 'main.rt'), source.toString().replace('sequence.wrapping_add(count)', 'sequence ^ count'))
     build()
     assert.throws(() => cli('prove'), /No word-u32 certificate/)
     assert.equal(existsSync(certificate), false)
+})
+
+test('Reject partial export options and assumptions added to a mounted AnTT project', (t) => {
+    const { dir, cli } = project(t)
+    for (const args of [
+        ['prove', '--emit-antt', 'out'],
+        ['verify', '--emit-antt'],
+        ['verify', '--emit-antt', ''],
+        ['verify', '--emit-antt', 'out', 'extra'],
+        ['verify', '--library']
+    ])
+        assert.throws(() => cli(...args), /Usage/)
+    assert.equal(existsSync(join(dir, 'out')), false)
+
+    const imported = join(dir, 'imported')
+    mkdirSync(imported)
+    const config = (path, project) => write(join(path, 'antt-project.json'), JSON.stringify(project))
+    config(dir, { name: 'RattleWasmOutput', mounts: { SomeLibrary: 'imported' } })
+    const dependency = { name: 'SomeLibrary' }
+    config(imported, dependency)
+    assert.equal(applicationProject(dir).mounts.SomeLibrary, imported)
+    config(imported, { ...dependency, axioms: ['Prim.Axiom.lem'] })
+    assert.throws(() => applicationProject(dir), /Expected no axioms in SomeLibrary/)
+    config(imported, { ...dependency, mounts: { RattleWasmOutput: '.' } })
+    assert.throws(() => applicationProject(dir), /Conflicting AnTT mount/)
+    config(imported, { ...dependency, 'native-extensions': ['list'] })
+    assert.throws(() => applicationProject(dir), /Unexpected native extension/)
 })
 
 function rewrite(input, before, after) {

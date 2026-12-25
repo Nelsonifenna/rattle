@@ -1,8 +1,8 @@
 import { readFileSync as read } from 'node:fs'
 import { join } from 'node:path'
-import { sha } from '../driver.mjs'
 import { list } from './deposit.mjs'
-import { applicationClaim, strings, verifyTerm } from './entry.mjs'
+import { applicationClaim, strings } from './entry.mjs'
+import { verifyLinked } from './project.mjs'
 
 const names = ['wasm', 'abi', 'host', 'src', 'mir']
 
@@ -62,6 +62,5 @@ export function echoClaim(input, terms, kit) {
 export function checkEcho(project, scratch, terms, kit) {
     const term = echoTerm(load(scratch), terms)
     const claim = echoClaim(load(project), terms, kit)
-    verifyTerm(term, claim, { kit: kit.proof })
-    return { obligation: sha(JSON.stringify([term, claim])) }
+    return verifyLinked(term, claim, kit)
 }
