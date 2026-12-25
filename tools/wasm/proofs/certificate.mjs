@@ -34,6 +34,7 @@ export function inputs() {
         'libraries.mjs',
         'counter.mjs',
         'finite.mjs',
+        'heap.mjs',
         'image.mjs',
         'routes.mjs'
     ])
@@ -203,7 +204,7 @@ export async function certify(project, verify, output, fromMir = false) {
         return {
             scope,
             ...(arithmetic ? { exports: rebuilt.exports.map(({ name }) => name) } : {}),
-            ...(scope === 'counter' ? { paths: checked.paths, traces: checked.traces } : {}),
+            ...(checked.paths ? { paths: checked.paths, traces: checked.traces } : {}),
             ...(scope === 'finite-mir' ? { code: checked.code } : {}),
             ...(scope === 'finite-mir' && checked.stdout
                 ? { stdout: checked.stdout, outputBytes: checked.outputBytes }

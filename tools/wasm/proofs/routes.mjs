@@ -64,8 +64,7 @@ function expected({ refusals, returned }) {
     return { outcome, trace }
 }
 
-function evidence(row, i) {
-    const { outcome, trace } = expected(row)
+export function evidence(row, i, { outcome, trace } = expected(row)) {
     const plan = '[ ' + row.mappings.join(', ') + ' ]'
     return `abbrev trace${i} : List Event
 trace${i} = ${trace}

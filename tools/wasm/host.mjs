@@ -110,7 +110,11 @@ export function appendOutput(control, output, chunk) {
     }
 }
 
-async function invoke({ ffi, module, memory, pool, slot, job, outputBytes, control, output }, send) {
+async function invoke({ ffi, module, memory, pool, slot, job, outputBytes, control, output, observe }, send) {
+    // A proof can ask for candidate write boundaries. Keep this bounded
+    // even if the guest issues millions of zero-length calls.
+    const writes = observe ? [] : undefined
+    let initial, overflow = false
     let written = 0,
         reason = 'return',
         code = 1
@@ -131,6 +135,11 @@ async function invoke({ ffi, module, memory, pool, slot, job, outputBytes, contr
         const offset = control ? Atomics.add(control, 0, n) : written
         if (n > outputBytes - offset) stop('output-limit')
         written += n
+        if (writes) {
+            if (writes.length < 64 && fd === 1n)
+                writes.push([Number(ptr), n, memory.buffer.byteLength])
+            else overflow = true
+        }
         if (fd === 1n && n) {
             const chunk = new Uint8Array(memory.buffer, Number(ptr), n)
             if (!control) send({ chunk: chunk.slice() })
@@ -187,6 +196,7 @@ async function invoke({ ffi, module, memory, pool, slot, job, outputBytes, contr
             serve(pool, slot, job, exports.rattle_thread)
         } else {
             if (pool) exports.rattle_init()
+            if (observe) initial = memory.buffer.byteLength
             code = exports._start() & 255
         }
     } catch (error) {
@@ -198,7 +208,10 @@ async function invoke({ ffi, module, memory, pool, slot, job, outputBytes, contr
                       ? 'overflow'
                       : 'host-error'
     }
-    send({ reason, code })
+    const growth = observe && reason === 'return' && memory.buffer.byteLength > initial
+        ? { initial, final: memory.buffer.byteLength, writes, overflow }
+        : undefined
+    send({ reason, code, growth })
 }
 
 if (node ? threads.workerData === 'rattle-guest' : new URL(import.meta.url).search === '?guest') {
@@ -209,7 +222,8 @@ if (node ? threads.workerData === 'rattle-guest' : new URL(import.meta.url).sear
     else self.onmessage = (event) => invoke(event.data, (msg) => self.postMessage(msg))
 }
 
-export async function execute(bytes, { timeoutMs, outputBytes }, shared = false, ffi) {
+export async function execute(bytes, { timeoutMs, outputBytes, observe = false }, shared = false, ffi) {
+    if (observe && (shared || ffi)) throw Error('Expected a single worker without foreign calls')
     if (shared && typeof SharedArrayBuffer === 'undefined')
         throw Error('Shared memory requires cross-origin isolation')
     const module = await WebAssembly.compile(bytes)
@@ -226,7 +240,7 @@ export async function execute(bytes, { timeoutMs, outputBytes }, shared = false,
         const workers = new Set()
         let done = false
         const timer = setTimeout(() => finish({ reason: 'timeout' }), timeoutMs)
-        function finish({ reason, code = 1 }) {
+        function finish({ reason, code = 1, growth }) {
             if (done) return
             done = true
             clearTimeout(timer)
@@ -235,6 +249,7 @@ export async function execute(bytes, { timeoutMs, outputBytes }, shared = false,
             resolve({
                 reason,
                 code,
+                ...(observe && growth ? { growth } : {}),
                 ...(shared ? { workersStarted: Math.min(maxWorkers, Atomics.load(pool, 0)) } : {}),
                 stdout: node ? Buffer.from(stdout) : stdout
             })
@@ -270,7 +285,7 @@ export async function execute(bytes, { timeoutMs, outputBytes }, shared = false,
                     worker.onmessage = (e) => receive(e.data)
                     worker.onerror = fail
                 }
-                worker.postMessage({ ffi, module, memory, pool, slot, control, output, job, outputBytes })
+                worker.postMessage({ ffi, module, memory, pool, slot, control, output, job, outputBytes, observe })
             } catch {
                 fail()
             }

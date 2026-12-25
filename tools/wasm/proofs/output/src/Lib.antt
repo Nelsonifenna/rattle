@@ -192,4 +192,8 @@ pub mod PrintedEntry
 
 pub mod FiniteReport
 
+pub mod HeapOutput
+
+pub mod HeapReport
+
 pub mod MirSystem

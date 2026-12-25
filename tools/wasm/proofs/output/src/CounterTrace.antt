@@ -67,11 +67,16 @@ abbrev long : Dialogue → Dialogue
 long success = round 2097136 success success (
     round 2097136 success success (short 2097152 success))
 
+-- A larger data section can leave fewer pages to grow on the
+-- first request. The guest still has to make exactly these calls.
+abbrev pub schedule-from : ℕ → Dialogue → Dialogue
+schedule-from pages success = allocate pages 2104 (long success) (
+    allocate pages 2104 (long success)
+      (allocate pages 2104 (short 2097136 success)
+        (allocate pages 2104 (short 2097136 success) (abort 2))))
+
 abbrev pub schedule : Dialogue → Dialogue
-schedule success = allocate 30 2104 (long success) (
-    allocate 30 2104 (long success)
-      (allocate 30 2104 (short 2097136 success)
-        (allocate 30 2104 (short 2097136 success) (abort 2))))
+schedule = schedule-from 30
 
 abbrev pub granted : Dialogue → Dialogue
 granted (allocate _ _ grant _) = grant

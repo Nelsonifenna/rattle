@@ -43,7 +43,7 @@ mod _ (code : ℕ) where
         (n : ℕ) × (path : Path g s n) × (st : Store) ×
         (step g (reached path) ≡ returned code st) × (effects tr path ≡ expected)
 
-    prepend : (s : State) (tr expected : List Event) {a : Step} {t : State} →
+    pub prepend : (s : State) (tr expected : List Event) {a : Step} {t : State} →
         step g s ≡ a → (m : Move a t) → Ends t (history tr m) expected → Ends s tr expected
     prepend s tr expected {t = t} eq m tail =
         let (u, before, rest) = subst Hop (sym eq) (t, m, tail) in
