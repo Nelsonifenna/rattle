@@ -1,5 +1,6 @@
+// Modified by ever-guild/rattle to preserve exact MIR casts
 use crate::classes::{Scalar, is_wide, scalar_class};
-use crate::compiler::{Compiler, Lower, no};
+use crate::compiler::{ABORT_LOSSY_CAST, Compiler, Lower, no};
 use crate::numbers::int_bounds;
 use crate::wasm::code::{ValType, op};
 use mir::{Format, IntTy, Operand};
@@ -42,29 +43,145 @@ impl<'p> Compiler<'p> {
                 if kind == CastKind::Saturating {
                     self.clamp_cast(origin, target);
                 } else {
+                    if kind == CastKind::Exact {
+                        self.check_range(origin, int_bounds(target));
+                    }
                     self.int_cast(origin, target);
                 }
                 Ok(())
             }
             (Scalar::Int(origin), Scalar::Float(format)) => {
+                if kind == CastKind::Exact {
+                    self.check_precision(origin, format);
+                }
                 self.int_to_float(origin, format);
                 Ok(())
             }
             (Scalar::Float(format), Scalar::Int(target)) => {
-                self.float_to_int(format, target);
+                if kind == CastKind::Exact {
+                    self.whole_float(format, target);
+                } else {
+                    self.float_to_int(format, target);
+                }
                 Ok(())
             }
             (Scalar::Float(origin), Scalar::Float(target)) => {
-                match (origin, target) {
-                    (Format::Binary32, Format::Binary64) => self.f.code.op(op::F64_PROMOTE_F32),
-                    (Format::Binary64, Format::Binary32) => self.f.code.op(op::F32_DEMOTE_F64),
-                    _ => {}
+                if kind == CastKind::Exact {
+                    self.exact_float(origin, target);
+                } else {
+                    self.resize_float(origin, target);
                 }
                 Ok(())
             }
             (Scalar::Pointer, Scalar::Pointer) => Ok(()),
             _ => no("a cast between these types"),
         }
+    }
+
+    pub fn reject_loss(&mut self) {
+        self.abort_if(ABORT_LOSSY_CAST);
+    }
+
+    // Keep the operand on the stack. Omit bounds already guaranteed by its type.
+    // int_bounds represents u64::MAX as -1, so compare upper bounds as u64.
+    pub fn check_range(&mut self, origin: IntTy, bounds: (i64, i64)) {
+        let (least, most) = bounds;
+        let (low, high) = int_bounds(origin);
+        let lower = low < least;
+        let upper = (high as u64) > (most as u64);
+        if !lower && !upper {
+            return;
+        }
+        let long = origin.width() == 64;
+        let value = self.temp(if long { ValType::I64 } else { ValType::I32 });
+        self.f.code.local_tee(value);
+        if lower {
+            self.f.code.local_get(value);
+            if long {
+                self.f.code.i64_const(least);
+                self.f.code.op(op::I64_LT_S);
+            } else {
+                self.f.code.i32_const(least as i32);
+                self.f.code.op(op::I32_LT_S);
+            }
+        }
+        if upper {
+            self.f.code.local_get(value);
+            if long {
+                self.f.code.i64_const(most);
+                self.f.code.op(if origin.is_signed() { op::I64_GT_S } else { op::I64_GT_U });
+            } else {
+                self.f.code.i32_const(most as i32);
+                self.f.code.op(if origin.is_signed() { op::I32_GT_S } else { op::I32_GT_U });
+            }
+        }
+        if lower && upper {
+            self.f.code.op(op::I32_OR);
+        }
+        self.reject_loss();
+    }
+
+    // Rattle requires all integers up to the operand's magnitude to fit exactly.
+    pub fn check_precision(&mut self, origin: IntTy, format: Format) {
+        let limit = match format {
+            Format::Binary32 => 1i64 << 24,
+            Format::Binary64 => 1i64 << 53,
+        };
+        self.check_range(origin, (-limit, limit));
+    }
+
+    fn whole_float(&mut self, format: Format, target: IntTy) {
+        let single = matches!(format, Format::Binary32);
+        let input = self.temp(if single { ValType::F32 } else { ValType::F64 });
+        let result = self.temp(if target.width() == 64 { ValType::I64 } else { ValType::I32 });
+        self.f.code.local_tee(input);
+        self.float_to_int(format, target);
+        self.f.code.local_tee(result);
+        // A bitwise round trip also rejects negative zero and NaN.
+        self.f.code.local_get(result);
+        self.int_to_float(target, format);
+        let bits = if single { op::I32_REINTERPRET_F32 } else { op::I64_REINTERPRET_F64 };
+        self.f.code.op(bits);
+        self.f.code.local_get(input);
+        self.f.code.op(bits);
+        self.f.code.op(if single { op::I32_NE } else { op::I64_NE });
+        self.f.code.local_get(input);
+        if single {
+            self.f.code.op(op::F32_ABS);
+            self.f.code.f32_const_bits(0x4b80_0000); // 2^24
+            self.f.code.op(op::F32_GT);
+        } else {
+            self.f.code.op(op::F64_ABS);
+            self.f.code.f64_const_bits(0x4340_0000_0000_0000); // 2^53
+            self.f.code.op(op::F64_GT);
+        }
+        self.f.code.op(op::I32_OR);
+        self.reject_loss();
+    }
+
+    fn resize_float(&mut self, from: Format, to: Format) {
+        match (from, to) {
+            (Format::Binary32, Format::Binary64) => self.f.code.op(op::F64_PROMOTE_F32),
+            (Format::Binary64, Format::Binary32) => self.f.code.op(op::F32_DEMOTE_F64),
+            _ => {}
+        }
+    }
+
+    fn exact_float(&mut self, from: Format, to: Format) {
+        let single = matches!(from, Format::Binary32);
+        let input = self.temp(if single { ValType::F32 } else { ValType::F64 });
+        let result = self.temp(match to {
+            Format::Binary32 => ValType::F32,
+            Format::Binary64 => ValType::F64,
+        });
+        self.f.code.local_tee(input);
+        self.resize_float(from, to);
+        self.f.code.local_tee(result);
+        self.f.code.local_get(result);
+        self.resize_float(to, from);
+        self.f.code.local_get(input);
+        self.f.code.op(if single { op::F32_NE } else { op::F64_NE });
+        self.reject_loss();
     }
 
     fn reinterpret(&mut self, from: Scalar, to: Scalar) -> Lower<()> {
@@ -161,7 +278,7 @@ impl<'p> Compiler<'p> {
         }
     }
 
-    fn int_to_float(&mut self, origin: IntTy, format: Format) {
+    pub fn int_to_float(&mut self, origin: IntTy, format: Format) {
         let from_long = origin.width() == 64;
         let signed = origin.is_signed();
         let code = match (format, from_long, signed) {

@@ -96,6 +96,20 @@ try {
             ]
             cases.push([
                 'node',
+                readFileSync(new URL('./casts/loss.rt', import.meta.url)),
+                sha('before\n'),
+                'lossy-cast 1'
+            ])
+            for (const name of ['overflow', 'division-by-zero', 'shift-out-of-range']) {
+                cases.push([
+                    'node',
+                    readFileSync(new URL(`./arithmetic/${name}.rt`, import.meta.url)),
+                    sha('before\n'),
+                    `${name} 1`
+                ])
+            }
+            cases.push([
+                'node',
                 Buffer.from('fn main() { for _ in 0..10000 { println!("hello"); } }'),
                 sha('hello\n'.repeat(10000))
             ])

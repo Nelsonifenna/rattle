@@ -1,0 +1,94 @@
+-- The name and the constant come from the source. The instruction reader
+-- must find this body in the exported function, with ten declared locals.
+from Prim.Native.Nat use ℕ, ◌<◌, ◌^◌, ◌≤◌
+from RattleMachine.Machine use Outcome, faulted, returned
+from RattleWasmOutput.CounterCode use Code, block, branch, done, get, plain, push, put
+from RattleWasmOutput.CounterImage use Program
+from RattleWasmOutput.CounterMachine use Label, Store, active, frame, target
+from RattleWasmOutput.CounterMemory use Bytes, insert
+from RattleWasmOutput.ExactCast use
+    Status, answer, first, forward-for, inside, read-after-tee, refused, snapshot
+from RattleWasmOutput.PureSimulation use Chain, Guest, done as end, tick
+from RattleWasmOutput.PureWord use
+    Allowed, Op, Rule, Valid, absent, apply, fixed, input, mask, quotient, remainder, small, toggle,
+    union, using, value, word
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some
+from std.Path use refl
+
+abbrev opcode : Op → ℕ
+opcode mask = 113
+opcode union = 114
+opcode toggle = 115
+opcode quotient = 110
+opcode remainder = 112
+
+abbrev pub leave : Code
+leave = put 3 (get 3 (branch 0 (plain 0 done)))
+
+abbrev evaluate : Rule → Code
+evaluate input = get 0 leave
+evaluate (fixed k) = push k leave
+evaluate (using op k) = get 0 (push k (plain (opcode op) leave))
+
+abbrev pub body : Rule → Code
+body rule = block 1 (evaluate rule) done
+
+abbrev pub frame-at : Store → Code → Bytes → ℕ → List Label → Status
+frame-at st code stack bits labels = inside (active (frame code stack bits 11 1 labels) [] st)
+
+abbrev pub start : Rule → Store → ℕ → Status
+start rule st x = frame-at st (body rule) [] x []
+
+abbrev pub outer : List Label
+outer = [ target 1 done [] done ]
+
+abbrev finish : Status → Option Outcome
+finish (answer x _) = some (returned (word x))
+finish (refused _) = some faulted
+finish _ = none
+
+abbrev pub machine : Program → (Store → Bytes) → Guest Status
+machine p view = record { next = forward-for 6 p; finish = finish; view = λ t. view (snapshot t) }
+
+abbrev pub cost : Rule → ℕ
+cost input = 6
+cost (fixed _) = 6
+cost (using _ _) = 8
+
+pub enough : (r : Rule) → 4 ≤ cost r
+enough input = omega
+enough (fixed _) = omega
+enough (using _ _) = omega
+
+mod _ (p : Program) (st : Store) (view : Store → Bytes) where
+  abbrev Gives : Status → ℕ → ℕ → Type 0
+  Gives state x n = Chain Status (machine p view) (view st) (returned (word x)) state n
+
+  pub back : (x ls : ℕ) → x < 2 ^ 32 → Gives (frame-at st leave [ x ] ls outer) x 4
+  back x ls h = tick refl refl refl (
+      tick {u = frame-at st (branch 0 (plain 0 done)) [ x ] (insert ls 192 64 x) outer}
+        (rw (read-after-tee ls 192 x omega) refl) refl refl
+        (tick refl refl refl (tick refl refl refl (end refl refl refl))))
+
+  apply-op : (op : Op) (x k : ℕ)
+      → x < 2 ^ 32
+      → k < 2 ^ 32
+      → Allowed op k
+      → Gives (frame-at st (plain (opcode op) leave) [ k, x ] x outer) (apply op x k) 5
+  apply-op mask x k h l ok = tick refl refl refl (back _ x (small mask x k h l ok))
+  apply-op union x k h l ok = tick refl refl refl (back _ x (small union x k h l ok))
+  apply-op toggle x k h l ok = tick refl refl refl (back _ x (small toggle x k h l ok))
+  apply-op quotient x k h l ok =
+      tick (rw (absent k ok) refl) refl refl (back _ x (small quotient x k h l ok))
+  apply-op remainder x k h l ok =
+      tick (rw (absent k ok) refl) refl refl (back _ x (small remainder x k h l ok))
+
+  pub steps : (r : Rule) (x : ℕ) → x < 2 ^ 32 → Valid r → Gives (start r st x) (value r x) (cost r)
+  steps input x h _ =
+      tick refl refl refl (
+        tick {u = frame-at st leave [ x ] x outer} (rw (first x omega) refl) refl refl (back x x h))
+  steps (fixed k) x h l = tick refl refl refl (tick refl refl refl (back k x l))
+  steps (using op k) x h l = tick refl refl refl (
+      tick {u = frame-at st (push k (plain (opcode op) leave)) [ x ] x outer}
+        (rw (first x omega) refl) refl refl (tick refl refl refl (apply-op op x k h l.0 l.1)))

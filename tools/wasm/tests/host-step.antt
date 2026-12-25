@@ -11,7 +11,9 @@ from RattleWasm.Numeric use i32, i64, f32, f64
 from RattleWasmOutput.Sections use host-imports
 from RattleWasm.Typing use Signature
 from RattleWasmOutput.Host use Site, calling, returned-to, caller
-from RattleWasmOutput.MemorySimulation use MemHost, mem-core, mem-aborted, abort-import, abort-call, map-refuse-call
+from RattleWasmOutput.MemorySimulation use
+    MemHost, mem-core, mem-aborted, abort-import, abort-call, lossy-cast, strict-arithmetic-fault,
+    word-overflow, division-by-zero, shift-out-of-range, map-refuse-call
 from RattleWasmOutput.WasiSimulation use WasiHost, wasi-core, wasi-exited, exit-import, exit-event, proc-exit-step, committed,
     wasi-write-events, WriteSite, write-import, fd-write-step, fd-write-error
 from RattleWasmOutput.FfiSimulation use
@@ -46,6 +48,25 @@ m = record { types = [ record { parameters = [ i64 ]; results = [ i64 ] } ];
 pub abort-step : MemHost m [ abort-import ]
     (mem-core (calling site [ 0 ]) []) (mem-aborted user_abort st [])
 abort-step = abort-call site [] user_abort (0, terminal omega omega (λ _. omega), refl, (omega, tt))
+
+pub cast-step : MemHost m [ abort-import ]
+    (mem-core (calling site [ 5 ]) [ map_refused 9 ]) (mem-core (faulted st) [ map_refused 9 ])
+cast-step = lossy-cast site [ map_refused 9 ] (0, terminal omega omega (λ _. omega), refl, (omega, tt))
+
+pub arithmetic-overflow-step : MemHost m [ abort-import ]
+    (mem-core (calling site [ 6 ]) [ map_refused 9 ]) (mem-core (faulted st) [ map_refused 9 ])
+arithmetic-overflow-step = strict-arithmetic-fault site [ map_refused 9 ] 6 word-overflow
+    (0, terminal omega omega (λ _. omega), refl, (omega, tt))
+
+pub division-by-zero-step : MemHost m [ abort-import ]
+    (mem-core (calling site [ 7 ]) []) (mem-core (faulted st) [])
+division-by-zero-step = strict-arithmetic-fault site [] 7 division-by-zero
+    (0, terminal omega omega (λ _. omega), refl, (omega, tt))
+
+pub shift-out-of-range-step : MemHost m [ abort-import ]
+    (mem-core (calling site [ 8 ]) []) (mem-core (faulted st) [])
+shift-out-of-range-step = strict-arithmetic-fault site [] 8 shift-out-of-range
+    (0, terminal omega omega (λ _. omega), refl, (omega, tt))
 
 pub refuse-step : MemHost m []
     (mem-core (calling site [ 4096 ]) [])

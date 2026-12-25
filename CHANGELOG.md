@@ -16,12 +16,18 @@
 - Checked every [Echo call](tools/wasm/tests/echo.test.mjs) against the linked MIR and followed [nested callbacks](tools/wasm/tests/foreign.test.mjs) through guest memory
 - Checked the [final Preview 1 module](tools/wasm/tests/preview.test.mjs) and proved how its write adapter handles short counts, errors and excessive counts
 - Kept all three [Counter results](tools/wasm/tests/acceptance.mjs) and reported which runner first wrote a different line
+- Added [`rattle-wasm build --wasi --component ADAPTER`](tools/wasm/README.md#wrap-a-preview-1-command). The Wasmtime adapter now uses the guest allocator, so [collections](tools/wasm/vendor/diagnostic/collections/main.rs) prints all 637 bytes
+- Checked [both answers to each page request](spec/wasm.spec.md#check-the-command-allocator) in AnTT. The guest can allocate before, between or after the adapter calls
+- Ran a [Rattle argument check](tools/wasm/README.md#check-argument-pairs-with-wasi-03) as a WASI 0.3 command. Checked the same Preview 1 output and file grants with and without a [WASI 0.2 adapter](tools/wasm/README.md#wrap-a-preview-1-command)
 - Added a [WASM skill](skills/rattle-wasm/SKILL.md) and a [deposit example](docs/index.md#run-a-wasm-library) that shares one module between JavaScript and Go
 - Compared [549 calls to seven WASM exports](tools/wasm/tests/exports.test.mjs) with the MIR interpreter and native Linux code
 - Updated the [agent prompts](docs/llms.txt) to reuse the project pin, prebuilt tools and expected behavior for native programs, Tolk, WebAssembly and AnTT
 - Documented how to [check a standalone AnTT library](docs/index.md#check-an-antt-library) with the checker included in the WASM archive
 - Allowed comments and quoted literals such as `"thread"` in the [standalone WASM profiles](tools/wasm/tests/source.test.mjs) and rejected external modules across comments
 - Selected both WASM and installer checks when the [report validator](tools/wasm/tests/validate-report.mjs) changes alone
+- Stopped WASM on [integer overflow, division by zero and invalid shifts](spec/wasm.spec.md#strict-integer-arithmetic). AnTT checks `x + k` and `x - k` for every `u32` input and constant in a pure export
+- Checked [user-defined u32 exports](tools/wasm/README.md#check-your-own-u32-exports) for every input with `rattle-wasm prove` and `rattle-wasm verify`. The [seconds example](tools/wasm/examples/seconds/) splits 125 seconds into two minutes and five seconds
+- Stopped WASM before [an exact cast](tools/wasm/tests/casts/loss.rt) can turn `256u32` into `0u8`. Checked [two exports](tools/wasm/proofs/output/src/CastExports.antt) for every `u32` input in AnTT
 - Derived the [three Counter writes](tools/wasm/proofs/output/src/CounterTrace.antt) from the installed module in AnTT and rejected a redirect to stderr and a trap before output
 - Reproduced [redirected writes and a trap in Counter](tools/wasm/tests/address.test.mjs) and [worker reuse before an earlier send](tools/wasm/tests/threads.test.mjs)
 - Recorded the [remaining proof obligations](spec/wasm.spec.md#candidate-evidence-and-next-decisions) and kept all tagged releases blocked, including Tolk
@@ -37,8 +43,8 @@
 - Checked [worker reuse and f64 calls](tools/wasm/tests/host-step.antt) in AnTT
 - Required [host calls](tools/wasm/proofs/output/src/Host.antt) to match the active instruction and preserve the caller’s continuation in the WASM proof models
 - Checked the [Counter method](tools/wasm/proofs/output/src/Counter.antt) against the compiled MIR and compared the ordered guest output with the requests in `main.rt`
-- Required a [source lowering proof](tools/wasm/proofs/output/src/Source.antt) for both WASM certificates
-- Required [MIR function lookup](tools/wasm/proofs/output/src/MirDecoder.antt) in both WASM certificates and checked return values and shared memory in the simulation models
+- Required a [source lowering proof](tools/wasm/proofs/output/src/Source.antt) for the entry and credit certificates
+- Required [MIR function lookup](tools/wasm/proofs/output/src/MirDecoder.antt) in the entry and credit certificates and checked return values and shared memory in the simulation models
 - Rejected [worker entry indices](tools/wasm/vendor/src/intrinsic.rs) above the wasm32 range before allocating a stack or calling the host
 - Checked [shared memory initialization](tools/wasm/proofs/output/src/Initialize.antt) and proved that the worker region stack keeps at most 32 entries in last-in, first-out order
 - Checked the four threaded allocator helpers and proved [mutual exclusion](tools/wasm/proofs/output/src/Mutex.antt) under the shared lock protocol

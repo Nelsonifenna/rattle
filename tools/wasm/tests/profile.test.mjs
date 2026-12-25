@@ -60,6 +60,9 @@ for (const [reason, body] of Object.entries({
     trap: 'unreachable',
     'user-abort': 'i32.const 0 call 0',
     overflow: 'i32.const 1 call 0',
+    'lossy-cast': 'i32.const 5 call 0',
+    'division-by-zero': 'i32.const 7 call 0',
+    'shift-out-of-range': 'i32.const 8 call 0',
     timeout: 'loop br 0 end',
     'host-error': 'i64.const 1 i64.const 4294967296 i64.const 1 call 3 drop',
     'output-limit': 'i64.const 1 i64.const 0 i64.const 42 call 3 drop'
@@ -70,6 +73,13 @@ for (const [reason, body] of Object.entries({
         const result = await execute(bytes, { timeoutMs: 1000, outputBytes: 8 })
         assert.equal(result.reason, reason)
     })
+test('Report arithmetic overflow and reject an unknown fault code', async () => {
+    const overflow = await execute(moduleWith('i32.const 6 call 0'), { timeoutMs: 1000, outputBytes: 8 })
+    assert.equal(overflow.reason, 'overflow')
+    assert.equal(overflow.code, 1)
+    const result = await execute(moduleWith('i32.const 9 call 0'), { timeoutMs: 1000, outputBytes: 8 })
+    assert.equal(result.reason, 'host-error')
+})
 test('Check source, module, host and report before execution', async () => {
     assert.throws(() => build(Buffer.from('fn main() { let n: u8 = false; }'), dir), /error/)
     assert.throws(() => build(Buffer.from('mod dependency;'), dir), /Unsupported/)

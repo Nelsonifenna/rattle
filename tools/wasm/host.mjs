@@ -164,8 +164,15 @@ async function invoke({ ffi, module, memory, pool, slot, job, outputBytes, contr
             ffi: functions,
             env: { memory },
             rattle: {
-                abort: (kind) =>
-                    stop(kind === 0 ? 'user-abort' : kind >= 1 && kind <= 4 ? 'overflow' : 'host-error'),
+                abort(kind) {
+                    if (kind === 0) stop('user-abort')
+                    if (kind >= 1 && kind <= 4) stop('overflow')
+                    if (kind === 5) stop('lossy-cast')
+                    if (kind === 6) stop('overflow')
+                    if (kind === 7) stop('division-by-zero')
+                    if (kind === 8) stop('shift-out-of-range')
+                    stop('host-error')
+                },
                 trap: () => stop('trap'),
                 remainder: (a, b) => a % b,
                 fused,

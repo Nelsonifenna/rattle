@@ -339,30 +339,64 @@ counter-output = (refl, refl)
 `
     const module = read(join(dir, 'program.wasm'))
     const mir = read(join(dir, 'program.rtm'))
-    // Function 22 ends at 0xff4. Preserve every byte in file order.
+    // The last linked body moves when the compiler emits a cast guard.
+    // Read the data section from the validated file. AnTT checks its boundary.
+    const dataSection = (bytes) => {
+        let at = 8
+        while (at < bytes.length) {
+            const start = at
+            const id = bytes[at++]
+            let size = 0
+            for (let shift = 0; shift <= 28; shift += 7) {
+                const b = bytes[at++]
+                size += (b & 127) * 2 ** shift
+                if (b < 128) break
+            }
+            at += size
+            if (id === 11) return [start, at]
+        }
+        assert.fail('Missing data section')
+    }
+    const [data, names] = dataSection(module)
+    // WABT lists instruction offsets. Check each offset against the module
+    // and split after the 18 and 31 bodies that AnTT decodes independently.
+    const listing = execFileSync('wasm-objdump', ['-d', join(dir, 'program.wasm')], {
+        encoding: 'utf8',
+        maxBuffer: 8 * 1024 * 1024
+    })
+    const rows = checkListing(module, listing)
+    const start = (id) => rows.find((row) => row.body === id - 5).start
+    const endOf = (id) => {
+        const last = rows.findLast((row) => row.body === id - 5)
+        assert.equal(last.opcode, 11)
+        return last.start + 1
+    }
+    const printing = endOf(22)
+    const linked = endOf(53)
+    const display = start(22) + 1
     const chunks = (bytes) => {
         const parts = []
         for (let i = 0; i < bytes.length; i += 2048) parts.push(list(bytes.subarray(i, i + 2048)))
         return '[ ' + parts.join(', ') + ' ]'
     }
-    const check = (wasm) => {
+    const check = (wasm, end = data) => {
         assert.ok(WebAssembly.validate(wasm))
-        const prefix = list(wasm.subarray(0, 0xff4))
-        const segments = list(wasm.subarray(0x1820c, 0x186aa))
-        const image = `(record { prefix = ${prefix}; printing = ${list(wasm.subarray(0xff4, 0x214c))};
-    linked = ${chunks(wasm.subarray(0x214c, 0x1820c))};
-    segments = ${segments}; names = ${chunks(wasm.subarray(0x186aa))} })`
+        const prefix = list(wasm.subarray(0, printing))
+        const segments = list(wasm.subarray(data, names))
+        const image = `(record { prefix = ${prefix}; printing = ${list(wasm.subarray(printing, linked))};
+    linked = ${chunks(wasm.subarray(linked, end))};
+    segments = ${segments}; names = ${chunks(wasm.subarray(names))} })`
         const producer = `from RattleWasmOutput.CounterExecution use LocalEvidence, Checked, check, check-linked
 ${claim(dir)}
 abbrev prefix : List ℕ
 prefix = ${prefix}
 
 pub counter-steps : Checked prefix
-counter-steps = check prefix (refl, (refl, refl, refl, refl, refl, refl))
+counter-steps = check prefix (refl, (refl, refl, refl, refl, refl, refl, refl))
 
 pub evidence : LocalEvidence input file ${image} ${list(stdout)}
-evidence = record { method = counter-method; observed = counter-output; layout = (refl, refl, refl, refl, refl);
-    output-call = check-linked ${list(wasm.subarray(0xff4, 0x214c))} (refl, refl); steps = counter-steps; format-bytes = refl }
+evidence = record { method = counter-method; observed = counter-output; layout = (refl, refl, refl);
+    output-call = check-linked ${list(wasm.subarray(printing, linked))} (refl, refl); steps = counter-steps; format-bytes = refl }
 `
         const consumer = `pub mod Proof
 from Application.Proof use evidence
@@ -375,24 +409,28 @@ checked = evidence
         verifyTerm(producer, consumer)
     }
     check(module)
+    // A missing byte in the proof is an error even with the original module and output.
+    assert.throws(() => check(module, data - 1), /TypeMismatch.*evidence/)
     // Keep source, application MIR and output fixed. Redirect the call to
     // another (i64, i64, i64) -> i32 function or swap the two field offsets.
     for (const [pos, before, after] of [
-        [0xa4e, 20, 119],
-        [0xe26, 0, 8],
-        [0xe85, 8, 0],
+        [start(16) + 475, 20, 119],
+        [start(20) + 78, 0, 8],
+        [start(20) + 189, 8, 0],
+        // A lossy cast and an overflow use different abort codes.
+        [start(20) + 151, 6, 5],
         // Read the heap cursor in place of the stack cursor in Arguments::begin.
-        [0xe9c, 0, 1],
+        [start(21) + 1, 0, 1],
         // Read the wrong global in Printer::display after the old prefix.
-        [0xf21, 0, 1]
+        [display, 0, 1]
     ]) {
         const bytes = Buffer.from(module)
         assert.equal(bytes[pos], before)
         bytes[pos] = after
         assert.ok(WebAssembly.validate(bytes))
-        if (pos === 0xf21) {
-            assert.deepEqual(bytes.subarray(0, 0xf0f), module.subarray(0, 0xf0f))
-            assert.deepEqual(bytes.subarray(0x1820c), module.subarray(0x1820c))
+        if (pos === display) {
+            assert.deepEqual(bytes.subarray(0, endOf(21)), module.subarray(0, endOf(21)))
+            assert.deepEqual(bytes.subarray(data), module.subarray(data))
             const observed = await execute(bytes, { timeoutMs: 10000, outputBytes: 1024 }, false)
             assert.equal(observed.code, 0)
             assert.deepEqual(observed.stdout, stdout)
@@ -402,15 +440,15 @@ checked = evidence
     }
     // Redirect the linked write wrapper to a local function of the same type.
     for (const [pos, before, after] of [
-        [0x1006, 0, 1],
-        [0x2142, 3, 21]
+        [start(23) + 1, 0, 1],
+        [start(53) + 38, 3, 21]
     ]) {
         const bytes = Buffer.from(module)
         assert.equal(bytes[pos], before)
         bytes[pos] = after
         assert.ok(WebAssembly.validate(bytes))
-        assert.deepEqual(bytes.subarray(0, 0xff4), module.subarray(0, 0xff4))
-        assert.deepEqual(bytes.subarray(0x1820c), module.subarray(0x1820c))
+        assert.deepEqual(bytes.subarray(0, printing), module.subarray(0, printing))
+        assert.deepEqual(bytes.subarray(data), module.subarray(data))
         assert.notEqual(sha(bytes), sha(module))
         assert.throws(() => check(bytes), /TypeMismatch.*evidence/)
     }
@@ -426,9 +464,9 @@ checked = evidence
     assert.throws(() => check(swappedImports), /TypeMismatch.*counter-steps/)
     // The string literal is in active memory, well past the checked code.
     const changedLabel = Buffer.from(module)
-    assert.equal(changedLabel[0x18218], 114)
-    changedLabel[0x18218] = 82
-    assert.deepEqual(changedLabel.subarray(0, 0xf0f), module.subarray(0, 0xf0f))
+    assert.equal(changedLabel[data + 12], 114)
+    changedLabel[data + 12] = 82
+    assert.deepEqual(changedLabel.subarray(0, endOf(21)), module.subarray(0, endOf(21)))
     assert.notEqual(sha(changedLabel), sha(module))
     assert.throws(() => check(changedLabel), /TypeMismatch.*evidence/)
     const observed = await execute(changedLabel, { timeoutMs: 10000, outputBytes: 1024 }, false)

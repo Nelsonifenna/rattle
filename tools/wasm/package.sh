@@ -12,7 +12,7 @@ cp "$here"/{cli,driver,inspect,host,wasi}.mjs "$here/index.html" "$work/"
 cp -R "$here/bin" "$work/"
 repo=$(realpath "$here/../..")
 mkdir -p "$work/proofs" "$work/support/antt/target/debug"
-cp "$here"/proofs/{certificate,entry,deposit,address}.mjs "$work/proofs/"
+cp "$here"/proofs/{certificate,entry,deposit,address,pure}.mjs "$work/proofs/"
 cp "$repo/antt/target/debug/antt" "$work/support/antt/target/debug/"
 cp "$repo/antt/LICENSE" "$work/notices/AnTT"
 (

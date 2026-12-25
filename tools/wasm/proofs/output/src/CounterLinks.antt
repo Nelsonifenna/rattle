@@ -2,7 +2,7 @@
 -- the WASM interpreter. Each physical row has a high marker bit, so a body
 -- that ends in zero still has its exact byte length.
 from Prim.Native.Nat use shift_left, shift_right, suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌
-from RattleWasmOutput.CounterImage use Image
+from RattleWasmOutput.CounterImage use Image, instantiate
 from RattleWasmOutput.CounterMemory use Bytes, low, pack, slice
 from RattleWasmOutput.MirDecoder use Unit, Record, bytes-eq, decode-le, decode-unit, little, read-count
 from RattleWasmOutput.Sections use
@@ -179,7 +179,7 @@ skip-runtime (suc n) ((i, _) ∷ more) = cond (eqb (suc n + i) 16) (skip-runtime
 -- Slots 0 through 4 are imports, 5 through 14 are runtime helpers and
 -- 15 is the entry wrapper. All remaining slots come from the MIR inputs.
 abbrev pub bindings : Bytes → List Library → Image → Option (List Binding)
-bindings app inputs file = counter-header file.header >>= λ h.
+bindings app inputs file = instantiate file >>= λ _. counter-header file.header >>= λ h.
     counter-names (concat file.names) >>= λ names. skip-runtime 16 names >>= λ rest.
     registry app inputs >>= λ index. match-bodies h index 16 rest (drop 11 file.bodies)
 

@@ -185,7 +185,7 @@ certificate = checked-entry (${rhs}) ${budget} ${imm} runtime names translation 
 `
 }
 
-function strings(values) {
+export function strings(values) {
     assert.ok(Array.isArray(values), 'Expected a list of host terms')
     const encoded = values.map((value) => {
         assert.ok(typeof value === 'string' && value.length > 0, 'Expected a host term')

@@ -45,8 +45,8 @@ from std.Path use ◌≡◌, refl, sym, ap, subst, ◌∙◌
 abbrev Words : Type 0
 Words = List ℕ
 
--- Bijective mapping between the generator's rattle.abort codes (0..4)
--- in tools/wasm/vendor/src/compiler.rs and MIR AbortKind.
+-- Codes 0 through 4 name MIR aborts. A lossy cast (5) or an arithmetic
+-- fault (6 through 8) leaves the trace intact.
 abbrev pub abort-kind-of : ℕ → Option AbortKind
 abort-kind-of zero = some user_abort
 abort-kind-of (suc zero) = some stack_overflow
@@ -278,12 +278,24 @@ abbrev pub abort-import : Import
 abort-import = record { space = [ 114, 97, 116, 116, 108, 101 ]; name = [ 97, 98, 111, 114, 116 ];
     sig = record { parameters = [ i32 ]; results = [] } }
 
+pub data ArithmeticFault : ℕ → Type 0 where
+  word-overflow : ArithmeticFault 6
+  division-by-zero : ArithmeticFault 7
+  shift-out-of-range : ArithmeticFault 8
+
 -- map_pages is the first local helper. Refusal needs a real execution
 -- of its body returning zero with the caller's store intact.
 pub data MemHost (m : Module) (imports : List Import) : MemState → MemState → Type 0 where
   abort-call : (s : Site) (es : List Event) (k : AbortKind)
       → Calls imports s abort-import [ abort-code-of k ]
       → MemHost m imports (mem-core (calling s [ abort-code-of k ]) es) (mem-aborted k s.store es)
+  lossy-cast : (s : Site) (es : List Event)
+      → Calls imports s abort-import [ 5 ]
+      → MemHost m imports (mem-core (calling s [ 5 ]) es) (mem-core (faulted s.store) es)
+  strict-arithmetic-fault : (s : Site) (es : List Event) (code : ℕ)
+      → ArithmeticFault code
+      → Calls imports s abort-import [ code ]
+      → MemHost m imports (mem-core (calling s [ code ]) es) (mem-core (faulted s.store) es)
   map-refuse-call : (s : Site) (es : List Event) (size budget : ℕ) (c : Code)
       → Unsigned 5 s.bytes (length imports) s.tail
       → Callee m (length imports) (record { parameters = [ i64 ]; results = [ i64 ] }) c

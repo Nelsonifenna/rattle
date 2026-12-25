@@ -22,7 +22,7 @@ The local archive used Node.js 24.21.0, the same alpha.2 compiler and the [pinne
 
 The [PR #9 checks](https://github.com/ever-guild/rattle/pull/9/checks) test the merge ref. Changing the [report validator](../tools/wasm/tests/validate-report.mjs) alone selects both WASM and installer checks
 
-The [certificates](../tools/wasm/proofs/certificate.mjs) cover a `u8` literal, a non-overflowing sum of two `u8` literals or the exact credit library under its [host contract](../tools/wasm/proofs/contracts.json)
+The [certificates](../tools/wasm/proofs/certificate.mjs) cover a `u8` literal or a non-overflowing sum of two such literals, the exact credit library and [pure u32 exports](#pure-u32-exports) under their [host contracts](../tools/wasm/proofs/contracts.json)
 
 Keep `proof: unchecked` on application reports and reject unsupported or stale certificates
 
@@ -41,6 +41,7 @@ Install the [prebuilt tools](../docs/index.md#install-the-release) and follow th
 | `rattle-wasm build` | Read a local project and emit a module, its matched JS host and a build report |
 | `rattle-wasm build --threads` | Share guest memory across Node.js workers or isolated browser workers |
 | `rattle-wasm build --wasi` | Emit `program.wasi.wasm` for a Preview 1 runtime with the declared imports |
+| `rattle-wasm build --wasi --component ADAPTER` | Keep Preview 1 and emit a [0.2.12 command and its WIT](#wasi-command-components) with the pinned Wasmtime adapter |
 | `rattle-wasm build --ffi` | Bind the declarations in `ffi.json` to reviewed functions in `ffi.mjs` |
 | `rattle-wasm build --library` | Export the functions named in `ffi.json` for direct calls from a host application |
 | `rattle-wasm run` with the matching `--threads` or `--ffi` flag when needed | Check the bundle and its limits before instantiation, run the program and record stdout and the reason it stopped |
@@ -100,7 +101,7 @@ For progress, show that continuously runnable workers take turns and that atomic
 
 [EntrySimulation](../tools/wasm/proofs/output/src/EntrySimulation.antt) and [CreditSimulation](../tools/wasm/proofs/output/src/CreditSimulation.antt) concretely discharge `Match`, `Rules.advance`, `Rules.finish`, `Rules.active`, Core instruction lifting, finite prefix and ending refinement, non-divergence, and foreign-visible memory preservation for the certified `u8-entry` and `credit` scopes, and [Source](../tools/wasm/proofs/output/src/Source.antt) binds both obligations directly into `EntryEvidence` and `CreditEvidence`
 
-Both certificates require [MirDecoder](../tools/wasm/proofs/output/src/MirDecoder.antt) to read the function table, reject duplicate IDs and match the name and encoded body of each required function. Other bodies remain byte strings. [StructuredSource](../tools/wasm/proofs/output/src/StructuredSource.antt) checks the trees built from the parsed entry and credit operands. Each certificate requires the lowered functions to match those records and the tree evaluation to agree with `run_function` for every argument list
+All three certificate scopes require [MirDecoder](../tools/wasm/proofs/output/src/MirDecoder.antt) to read the function table, reject duplicate IDs and match the name and encoded body of each required function. Other bodies remain byte strings. [StructuredSource](../tools/wasm/proofs/output/src/StructuredSource.antt) checks the trees built from the parsed source operands. Each certificate requires the lowered functions to match those records and the tree evaluation to agree with `run_function` for every argument list
 
 [Memory](../tools/wasm/proofs/output/src/MemorySimulation.antt), [workers](../tools/wasm/proofs/output/src/ConcurrencySimulation.antt) and [FFI](../tools/wasm/proofs/output/src/FfiSimulation.antt) compare the decoded return words with the MIR result. Each worker reads the current shared memory before its next Core step
 
@@ -209,7 +210,8 @@ Assume a conforming engine, successful instantiation and enough resources for ea
 | Workers | All workers see one shared memory and follow WASM atomic ordering. Browser workers require cross-origin isolation | One depth-600 module in Node.js and both browsers, nested joins, child abort and the worker limit. Keep depth 6,000 in Node.js |
 | Preview 1 | Each runtime grants the declared descriptors, preopens, arguments and environment. Model short writes and errors as host responses | Node WASI and wazero read the same modules with and without a preopen. Both write two of three bytes to each stream and exit 23 |
 | JS FFI | The trusted adapter implements exactly the declared functions. Describe its allowed effects on guest memory, callbacks and host state for each program | [Scalar and aggregate calls](../tools/wasm/tests/ffi/), checked data pointers and indirect calls. No general native ABI or proof of arbitrary adapters |
-| Library | The host owns the balance and commits the return value once. The limit query terminates without re-entry or memory effects | The same credit module runs in five hosts. The theorem covers the guest under the [credit contract](../tools/wasm/proofs/contracts.json) |
+| Pure library | Start each call in a fresh frame and stop on a lossy cast or overflow | AnTT checks each [export](#pure-u32-exports). The host supplies the input bits and interprets the returned word |
+| Credit library | The host owns the balance and commits the return value once. The limit query terminates without re-entry or memory effects | The same credit module runs in five hosts. The theorem covers the guest under the [credit contract](../tools/wasm/proofs/contracts.json) |
 
 Before reserving a worker stack, check the full 64-bit entry index. Forward the checked i32 value and the original argument to the host. In the [MIR regression](../tools/wasm/tests/vector-access.mjs), forward index 7 once and trap on 4294967303 without a host call or a change to linear memory. The indirect call still checks the table slot and function type
 
@@ -260,6 +262,69 @@ The verifier pins the source, ABI and MIR listing. [AnTT](../tools/wasm/proofs/o
 The [generator](../tools/wasm/vendor/src/main.rs) must read the foreign list and consume the full payload. Reject a duplicate function or declaration ID across input files, inconsistent type depth, a truncated list or extra bytes. Exercise these checks with valid file checksums
 
 The front end, ID assignment, host transaction and engine remain trusted. The verifier compares the entire file with a fresh build. The proof leaves checksums, library linking, unused bodies and general MIR decoding open. The general trace and progress obligations remain open
+
+## Pure u32 exports
+
+The [seconds example](../tools/wasm/examples/seconds/) converts 125 seconds to two minutes and five seconds. The `pure-u32` certificate covers each export for every input in the unsigned 32-bit range
+
+Read all of [the source and ABI](../tools/wasm/proofs/output/src/PureSource.antt). Accept one or more public functions with distinct names, a single `u32` parameter and an expression from the [supported set](../tools/wasm/README.md#check-your-own-u32-exports), followed by an empty `fn main() {}`. Bind the operand to the declared parameter. Check integer literals in decimal and require positive divisors. Use the default dialect. Require an empty list of application imports and one `i32` parameter and result for each export in source order
+
+[Resolve](../tools/wasm/proofs/output/src/PureLink.antt) each qualified name once in the application MIR. Require unique IDs, resolve every invocation in the same MIR program and compare the lowered tree with the complete encoded function. Check all three runtime imports and the whole export table. Follow each function index through the type and code sections and require the decoded locals and instructions
+
+For all inputs, [enter the MIR function](../tools/wasm/proofs/output/src/PureCall.antt) and [follow the guest](../tools/wasm/proofs/output/src/PureGuest.antt) from a fresh call frame. Match every prefix, preserve the store and prove progress to the same return or fault. Exclude an infinite target execution. Require the [host](../tools/wasm/proofs/contracts.json) to stop on `rattle.abort(5)` for a lossy cast or `rattle.abort(6)` for overflow with no further effect
+
+The [consumer](../tools/wasm/proofs/pure.mjs) indexes the theorem by the original source, raw manifest, MIR, WASM, ordered assumptions and export count. The producer uses the separate rebuild. [Reject](../tools/wasm/tests/pure.test.mjs) an unsupported function, a duplicate JSON key, a changed operand, a second name for the wrong slot, a different MIR record, a changed instruction or a weaker contract. Preserve `proof: unchecked` on the build
+
+This proof assumes engine validation and enough stack and time to finish. It covers the exported calls under the stated contract. Runtime helpers outside those calls, the host implementation and the compiler binaries remain outside the theorem
+
+The [installed check](https://github.com/ever-guild/rattle/commit/5feaf59bafee8b964b2715b93688210bdd108454) used the signed alpha.2 compiler, the [exact cast generator](https://github.com/ever-guild/rattle/commit/f30a592eb13a91376a382badc7a399c9788ed728) and Node.js 24.21.0. AnTT checked 1,649 declarations in 55 output modules without a cache. All four library tests and 41 application comparisons passed without skips. The separate `u8-entry` and `credit` certificates still replayed
+
+## Strict integer arithmetic
+
+[Core WASM](https://webassembly.github.io/spec/core/exec/numerics.html) wraps integer sums, differences and products. Shifts use the count modulo the word width. [Rattle](../rattle/docs/GUIDE.md#operators-need-proofs) requires a proof that a strict operation is defined. The standalone driver can build a program without that proof. Preserve the [MIR interpreter](../rattle/compiler/interpreter/src/language/operators.rt) result even on those inputs
+
+| Condition | MIR fault | Library call | Node.js and browser reason |
+|---|---|---|---|
+| A strict sum, difference, product, negation or quotient does not fit | `Overflow` | `rattle.abort(6)` | `overflow` |
+| The divisor of `/` or `%` is zero | `DivisionByZero` | `rattle.abort(7)` | `division-by-zero` |
+| The strict shift count is negative or at least the width of the left operand | `ShiftOutOfRange` | `rattle.abort(8)` | `shift-out-of-range` |
+
+Keep earlier output and stop before the next write. Node.js, both browsers and Preview 1 exit with code 1. A library host must stop the call. Check the quotient for a signed remainder too. Both `MIN / -1` and `MIN % -1` overflow. Check the full shift count before narrowing it. A legal left shift can still discard high bits
+
+Use the [word](../tools/wasm/vendor/src/numbers.rs) and [128-bit](../tools/wasm/vendor/src/wide.rs) checks only where the MIR calls for them. Preserve explicit wrapping, saturation, overflow flags and the Rust dialect's own aborts
+
+For `x + k` and `x - k` in a [pure export](#pure-u32-exports), prove the [MIR result](../tools/wasm/proofs/output/src/StrictWord.antt) and the [decoded steps](../tools/wasm/proofs/output/src/StrictGuest.antt) for all `u32` inputs and constants. Addition succeeds through `4294967295 - k`. Subtraction succeeds from `k` onward. Reject a changed comparison, bound, operation or abort code even when the edited module validates
+
+The [tests](../tools/wasm/tests/arithmetic.test.mjs) compare all 917,504 signed and unsigned 8-bit cases for `+`, `-`, `*`, `/`, `%`, `<<` and `>>` with exact arithmetic. Separate cases cover the ten signed and unsigned types through 128 bits. The all-input theorem covers the two adjustments above. Keep the general verdict `proof: unchecked`
+
+With the signed alpha.2 compiler and Node.js 24.21.0, the installed CLI kept the first line for all three faults. Chromium and Firefox did the same. The [credit](../tools/wasm/tests/proof.test.mjs) and [Counter](../tools/wasm/tests/address.test.mjs) checks now read the added guards. These digests refer to `rattle-wasm build` with the module name `app`
+
+| Artifact with strict checks | SHA-256 |
+|---|---|
+| Generator | `f0755273cf9e9aa344f3f8c7bfe111ddc00f885e7b0de753b4441b04a8399a7b` |
+| Counter WASM | `c7c6549d4ce765aebe7270a6b4991ebe2c64202fa2d5fdb787609bcd1c777fd5` |
+| Credit WASM | `bf06c8bff8f3500ddf10d5802c70ea678a1efa8bbc0c6919f858d140ea220ee0` |
+
+## Exact numeric casts
+
+The [byte example](../tools/wasm/tests/casts/loss.rt) prints `before` and stops when `256u32` cannot fit in a `u8`. The interpreter reports `LossyCast`. Node.js and both browsers report `lossy-cast` with code 1. The Preview 1 adapter calls `proc_exit(1)`. The [Rust dialect](../tools/wasm/tests/casts.test.mjs) keeps the low byte and returns 0
+
+The [generator](https://github.com/ever-guild/rattle/commit/f30a592eb13a91376a382badc7a399c9788ed728) checks both words of a 128-bit input. Rattle requires every integer up to the input’s magnitude to fit exactly in the float. That includes 2²⁴ for `f32` and 2⁵³ for `f64`. An integer two above either limit still fits, but its neighbor does not, so the cast fails. A float converted to an integer and back must keep its bits. Negative zero, NaN and fractional inputs fail that check
+
+The [proof](https://github.com/ever-guild/rattle/commit/9f0afa5c08dc86689cbdb816d4ad1b49e0e1a14b) checks the [source](../tools/wasm/tests/casts/main.rt), [manifest](../tools/wasm/tests/casts/ffi.json), MIR bodies, imports, export indices, signatures, locals and instructions. For every `u32` input, `byte` returns the input through 255 and `signed` through 2147483647. Larger inputs reach `rattle.abort(5)` and the MIR machine faults
+
+The [simulation](../tools/wasm/proofs/output/src/PureSimulation.antt) follows every prefix of a deterministic call without visible effects. It preserves any observation of the initial store, establishes the same outcome on the MIR machine and excludes infinite guest paths. The two exports need engine validation, a fresh frame and the [abort contract](../tools/wasm/proofs/output/src/MemorySimulation.antt). Separate tests check integer bounds and selected float conversions. Keep `proof: unchecked` on application reports
+
+Before the strict arithmetic changes, the signed alpha.2 compiler, Node.js 24.21.0 and the unpacked Linux archive passed 428 boundary cases across all 100 integer pairs. Chromium and Firefox kept the first line. Node.js and wazero did the same under Preview 1. The 41 application comparisons passed without skips or fallback traps
+
+| Input | SHA-256 |
+|---|---|
+| Generator | `460a6146f54b6aaf457a97512022e0a467e1de5919bed8c80c1dc99af228986b` |
+| Two-export MIR | `bfba3f46410eafb9d0a91f391dc5034f569c1bea7bf88c1190b22d626d5cc3df` |
+| Two-export WASM | `0ddb6bba760c077242276a3b1426ec7a69a7805f41b635273de249ed4a054f12` |
+| Counter WASM | `b6124b123a3fb1e182b20703958664342f4993c296eb2d21c224051754573d60` |
+
+The guards change the size of the linked Counter code. Read the size from the module, check all 587 body frames and reject a missing byte. The [earlier measurements](#counter-execution) retain the generator and module digests from that review
 
 ## Address conversion and integer memory operations
 
@@ -431,13 +496,55 @@ Establish bounds for addresses, stack, memory, output and runtime before admitti
 
 Narrow the profile if silent truncation cannot be excluded
 
+## WASI command components
+
+Keep the [Preview 1 command](../tools/wasm/README.md#run-without-the-js-host) usable without an adapter. Report the format that the runtime actually receives. [WASI 0.3](https://wasi.dev/releases/wasi-p3) uses typed component interfaces and async calls. A Core module with `wasi_snapshot_preview1` imports still targets 0.1
+
+The [driver](../tools/wasm/driver.mjs) accepts the Wasmtime 52.0.1 command adapter by digest. Keep the Preview 1 bytes unchanged. For the component, route the adapter's fresh 64 KiB stack and state allocations through [`rattle_map`](../tools/wasm/wasi.mjs). Independent growth can leave Rattle's heap cursor behind. With the default adapter fallback the [collections example](../tools/wasm/vendor/diagnostic/collections/main.rs) stopped after 122 of 637 bytes
+
+Record the component, adapter and WIT digests and the wasm-tools version. Clear earlier component outputs before the next build. The [installed tests](../tools/wasm/tests/components.sh) use the [pinned tools](../tools/wasm/tests/component-tools.sh)
+
+- Run the same command directly and through the Wasmtime adapter. Check the three Counter writes and the `wasi:cli/run@0.2.12` export. Check the argument count with no directory or environment grants, then supply one variable and a directory with a five-byte file
+- Check all 637 output bytes for collections against the [pilot digest](wasm/pilot.tsv). Reject a changed adapter before publishing a component. Rebuild without the adapter and require the original Preview 1 bytes
+- Check `fn main() -> u8 { 20 + 22 }` in Wasmtime. Preview 1 exits with 42. The [command adapter](https://github.com/bytecodealliance/wasmtime/blob/v52.0.1/crates/wasi-preview1-component-adapter/src/lib.rs#L2403-L2414) maps any nonzero code to failure and Wasmtime exits with 1
+- Build [the argument rule](../tools/wasm/examples/pairs/main.rt) as a pure library. Replay the certificate and require the first Core module in the component to match the verified bytes
+- Validate the component against the [released command world](https://github.com/WebAssembly/WASI/releases/tag/v0.3.0). Import only `wasi:cli/environment@0.3.0` for `get-arguments`. Export `wasi:cli/run@0.3.0` with an async result. Require exit 0 for pairs and 1 for an unmatched argument, with no trap or diagnostic output
+
+### Check the command allocator
+
+[Extract the Core module](../tools/wasm/tests/component-pages.mjs) from the installed component for `fn main() -> u8 { 20 + 22 }`. [AnTT](../tools/wasm/proofs/output/src/ComponentPages.antt) reads the memory limits, both cursors, the exports, signatures, locals and instructions. It follows `cabi_realloc(0, 0, 8, 65536)` through its call to the decoded `rattle_map`. The two requests come from the pinned adapter. One more page comes from the guest
+
+For each position, either caller can request the page with any stack pointer and prior memory contents. A grant returns the indicated byte address and preserves the stack and old bytes. A refusal leaves the store unchanged. The guest sees zero and the adapter traps
+
+| Pages before | Growth | Byte address | Pages after |
+|---:|---:|---:|---:|
+| 130 | 31 | 10485760 | 161 |
+| 161 | 32 | 12582912 | 193 |
+| 193 | 32 | 14680064 | 225 |
+
+Run all three orders in the engine and check the first and last byte of each earlier page. A module that writes the new heap cursor into the stack global still validates. AnTT must reject it. These checks cover three one-page requests, with no other growth between them. Other allocation sizes, the adapter's control flow and the component linker remain outside this result
+
+### Compare installed commands
+
+Run the [installed CLI on all 41 inputs](../tools/wasm/tests/commands.mjs) after checking the [interpreter report](../tools/wasm/tests/results.mjs). Both formats matched stdout on 39 inputs. wazero 1.9.0 preserved all 39 exit codes. The two formats on Wasmtime 52.0.1 preserved 37 codes with default settings
+
+| Input | Result |
+|---|---|
+| `coroutines` | wazero returns 197. Wasmtime rejects 197 in Preview 1. The 0.2 command reports failure |
+| `overflow` | The default Wasmtime stack fills first. With `-W max-wasm-stack=4194304 -W async-stack-size=8388608` both formats reach the Rattle limit and return 1 |
+| `floats`, `threads` | Reject the extra math imports and the request to start a worker. Neither produces a WASI command |
+
+The [installed check](https://github.com/ever-guild/rattle/commit/2234bcca9d8b79ebdbe6b1c2a92c01497b101bff) used the signed alpha.2 compiler, Node.js 24.21.0, Wasmtime 52.0.1 and wasm-tools 1.264.0. All six argument lists matched, including a space, Unicode and an empty value. A valid component with a different export version failed the 0.3 world check. The embedded module had SHA-256 `2846a5e3cc90e85f833362a9a4765cbb5004d0e05625ace43174f02f8d170865`
+
+The [wrapper](../tools/wasm/examples/pairs/command.wat) runs once per instance. It assumes Wasmtime includes the command name first and bounds the encoded list by 1 MiB. The guest sees only its length after the name. The proof covers the Rattle function under the [pure library contract](#pure-u32-exports). The wrapper, the adapter, the runtime and general translation to WASI 0.3 remain outside that proof
+
 ## Delivery order
 
 | Change | Required evidence | Reject |
 |---|---|---|
 | [Reference cases](https://github.com/ever-guild/rattle/issues/5) | Repeatable run from pinned inputs with [license](https://github.com/ever-guild/rattle/blob/eddf482896cb6552ec5566c951a60f856d181f8c/LICENSE) and [notices](https://github.com/ever-guild/rattle/blob/eddf482896cb6552ec5566c951a60f856d181f8c/NOTICE), all 26 expectations, 13 individual diagnostics and both Counter traces | Missing or duplicate case, altered result in one runner, wrong first write |
 | [Build](https://github.com/ever-guild/rattle/issues/6) | One generator and host revision, compiler and source matched by SHA, interfaces and MIR for `core`, `os`, `access`, `global`, `alloc`, `heap` and `std` | Mixed revisions or an undeclared build input |
-| [Execution](https://github.com/ever-guild/rattle/issues/7) | Report each return, user abort, overflow, trap, timeout and host error distinctly, require the exact expected reason for every negative test | Missing MIR, outcome, expected output or report, unsupported socket, fallback trap, changed signature or exceeded limit |
+| [Execution](https://github.com/ever-guild/rattle/issues/7) | Report each return, user abort, overflow, lossy cast, trap, timeout and host error distinctly, require the exact expected reason for every negative test | Missing MIR, outcome, expected output or report, unsupported socket, fallback trap, changed signature or exceeded limit |
 | [Installation](https://github.com/ever-guild/rattle/issues/8) | Install the untagged CI candidate into a clean prefix, run an external project offline, verify provenance and roll back to alpha.2 | Missing, mixed or modified files, native regression or a skipped [Tolk check](../.github/scripts/tolk-package.sh) |
 
 After merge run [Release](../.github/workflows/release.yml) in `build` mode on main. Repeat all five checks and compare the same module across runtimes within each scenario

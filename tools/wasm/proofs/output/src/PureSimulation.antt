@@ -1,0 +1,246 @@
+-- Match a pure invocation to any deterministic guest which preserves the
+-- visible bytes. Both a return and a fault must reach the MIR machine.
+from Prim.Native.Nat use suc, zero, ℕ, ◌≤◌
+from RattleDenotation.Denotation use or_fault, reserving
+from RattleDenotation.Operations use Call, Invocation, Op, for_frame, reserve
+from RattleDenotation.Platform use Event
+from RattleDenotation.Program use Program, enter
+from RattleLanguage.Value use Value
+from RattleMachine.Machine use
+    MayEnd, MayHaveTrace, Outcome, Starts, State, Step, Steps, faulted, halted, halts, moves,
+    pauses, returned, running, schedules, trace_of
+from RattleMachine.Thread use Thread, at_node, calls, new_thread, reserves, returns
+from RattleMachine.World use World
+from RattleTrees.Node use fault, op, ret, ◌⊕◌
+from RattleTrees.Proofs.Tree use root-node
+from RattleTrees.Tree use pure, root
+from RattleWasmOutput.Simulation use Match, Path, Rules, ending, more, prefix, stop
+from RattleWasmOutput.Trace use single
+from std.Bool use true
+from std.List use List, [], ◌∷◌
+from std.Logic use inl
+from std.Option use Option, none, none-ne-some, some, some-injective
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+abbrev pub outcome : Option Value → Outcome
+outcome (some v) = returned v
+outcome none = faulted
+
+abbrev caller : Option Value → State
+caller (some v) = single (at_node (ret v) [])
+caller none = single (at_node fault [ pure ])
+
+-- The final four guest steps perform the call, reserve its frame, return
+-- to the caller and halt. A fault has no return so the third step pauses.
+mod _ (p : Program) (i : Invocation) (r : Option Value) where
+  abbrev position : ℕ → State
+  position zero = halted (outcome r) []
+  position (suc zero) = caller r
+  position (suc (suc zero)) = single (at_node (root (or_fault r)) [ pure ])
+  position (suc (suc (suc zero))) = single (at_node (root (enter p i)) [ pure ])
+  position (suc (suc (suc (suc _)))) = single (new_thread i)
+
+  begin : (n : ℕ) → 4 ≤ n → position n ≡ single (new_thread i)
+  begin zero h = absurd omega
+  begin (suc zero) h = absurd omega
+  begin (suc (suc zero)) h = absurd omega
+  begin (suc (suc (suc zero))) h = absurd omega
+  begin (suc (suc (suc (suc _)))) _ = refl
+
+  no-events : (n : ℕ) → trace_of (position n) ≡ []
+  no-events zero = refl
+  no-events (suc zero) = silent r
+    where
+      silent : (o : Option Value) → trace_of (caller o) ≡ []
+      silent (some _) = refl
+      silent none = refl
+  no-events (suc (suc zero)) = refl
+  no-events (suc (suc (suc zero))) = refl
+  no-events (suc (suc (suc (suc _)))) = refl
+
+abbrev Running : State → Type 0
+Running s = (ts : List Thread) × (w : World) × (s ≡ running ts w)
+
+active :
+    (p : Program) (i : Invocation) (r : Option Value) (n : ℕ) → Running (position p i r (suc n))
+active p i (some _) zero = (_, _, refl)
+active p i none zero = (_, _, refl)
+active p i r (suc zero) = (_, _, refl)
+active p i r (suc (suc zero)) = (_, _, refl)
+active p i r (suc (suc (suc _))) = (_, _, refl)
+
+abbrev pub Evaluates : Program → Invocation → Option Value → Type 0
+Evaluates p i r = enter p i ≡ reserving true for_frame (or_fault r)
+
+advance : (p : Program) (i : Invocation) (r : Option Value)
+    → Evaluates p i r
+    → (n : ℕ) → Step p (position p i r (suc n)) (position p i r n)
+advance p i (some v) _ zero = schedules _ _ 0 _ refl refl (halts _ (returned v) refl)
+advance p i none _ zero = schedules _ _ 0 _ refl refl (halts _ faulted refl)
+advance p i (some v) _ (suc zero) = rw root-node (
+    subst (λ x. Step p (single (at_node (ret v) [ pure ])) (single (at_node x [])))
+      (root-node {E = Op ⊕ Call} (ret v)) (schedules _ _ 0 _ refl refl (moves (returns v pure []))))
+advance p i none _ (suc zero) = rw root-node (pauses _)
+advance p i r body (suc (suc zero)) =
+    let f = or_fault r in
+    let before : Thread = at_node (op (inl (reserve for_frame)) λ _. f) [ pure ] in
+    rw body (
+      rw root-node
+        (schedules [ before ] _ 0 before refl refl (moves (reserves for_frame (λ _. f) [ pure ]))))
+advance p i r _ (suc (suc (suc zero))) = schedules _ _ 0 _ refl refl (moves (calls i pure []))
+advance p i r _ (suc (suc (suc (suc _)))) = pauses _
+
+abbrev Words : Type 0
+Words = List ℕ
+
+-- The guest supplies its own transition and observation functions. A
+-- missing successor without an outcome cannot close a chain.
+pub record Guest (T : Type 0) : Type 0 where
+  pub next : T → Option T
+  pub finish : T → Option Outcome
+  pub view : T → Words
+
+mod _ (T : Type 0) (g : Guest T) where
+  abbrev pub Move : T → T → Type 0
+  Move a b = g.next a ≡ some b
+
+  abbrev pub End : T → Outcome → Type 0
+  End t out = g.finish t ≡ some out
+
+  abbrev Live : T → Type 0
+  Live t = g.finish t ≡ none
+
+  pub data Chain (bytes : Words) (out : Outcome) : T → ℕ → Type 0 where
+    done : {t : T} → End t out → g.next t ≡ none → g.view t ≡ bytes → Chain bytes out t 0
+    tick : {t u : T} {n : ℕ}
+        → Move t u
+        → Live t
+        → g.view t ≡ bytes
+        → Chain bytes out u n
+        → Chain bytes out t (suc n)
+
+  abbrev bytes-at :
+      {bytes : Words} {out : Outcome} {t : T} {n : ℕ} → Chain bytes out t n → g.view t ≡ bytes
+  bytes-at (done _ _ same) = same
+  bytes-at (tick _ _ same _) = same
+
+  pub finite : {bytes : Words} {out : Outcome} {t : T} {n : ℕ}
+      → Chain bytes out t n
+      → (path : ℕ → T) → t ≡ path 0
+      → ((k : ℕ) → Move (path k) (path (suc k)))
+      → ⊥
+  finite (done _ ended _) path eq steps = none-ne-some _ (sym ended ∙ ap g.next eq ∙ steps 0)
+  finite (tick go _ _ rest) path eq steps =
+      finite rest (λ k. path (suc k)) (some-injective _ _ (sym go ∙ ap g.next eq ∙ steps 0))
+        λ k. steps (suc k)
+
+  abbrev events : T → List Event
+  events _ = []
+
+  mod _ (bytes : Words) (p : Program) (i : Invocation) (r : Option Value) where
+    abbrev visible : State → Words → Type 0
+    visible _ v = v ≡ bytes
+
+    abbrev pub Rel : T → State → Type 0
+    Rel t s = (n : ℕ) × Chain bytes (outcome r) t n × (s ≡ position p i r n)
+
+    abbrev Matched : T → Type 0
+    Matched = Match p i T Move events g.view visible End Live Rel
+
+    abbrev pub Walk : T → T → Type 0
+    Walk = Path p i T Move events g.view visible End Live Rel
+
+    follow : {t u : T} {n : ℕ}
+        → Evaluates p i r
+        → Move t u
+        → Chain bytes (outcome r) t n
+        → (s : State) → s ≡ position p i r n
+        → (after : Matched u) × Step p s after.state
+    follow _ go (done _ ended _) _ _ = absurd (none-ne-some _ (sym ended ∙ go))
+    follow body go (tick {u = v} {n} actual _ _ rest) s eq =
+        let next : (after : Matched v) × Step p s after.state =
+          (record {
+            state = position p i r n;
+            relates = (n, rest, refl);
+            history = no-events p i r n;
+            memory = bytes-at rest;
+          },
+            subst (λ q. Step p q (position p i r n)) (sym eq) (advance p i r body n)) in
+        subst (λ a. (after : Matched a) × Step p s after.state)
+          (some-injective _ _ (sym actual ∙ go)) next
+
+    finish : {t : T} {n : ℕ}
+        → Chain bytes (outcome r) t n
+        → (s : State) → s ≡ position p i r n
+        → (o : Outcome) → End t o
+        → s ≡ halted o []
+    finish (done found _ _) s eq o end =
+        eq ∙ ap (λ z. halted z []) (some-injective _ _ (sym found ∙ end))
+    finish (tick _ live _ _) _ _ _ end = absurd (none-ne-some _ (sym live ∙ end))
+
+    still : {t : T} {n : ℕ}
+        → Chain bytes (outcome r) t n
+        → (s : State) → s ≡ position p i r n
+        → Live t
+        → Running s
+    still (done end _ _) _ _ live = absurd (none-ne-some _ (sym live ∙ end))
+    still (tick {n = n} _ _ _ _) s eq _ = subst Running (sym eq) (active p i r n)
+
+    pub rules : Evaluates p i r → Rules p i T Move events g.view visible End Live Rel
+    rules body = record {
+      advance = λ _ _ step a. follow body step a.relates.1 a.state a.relates.2;
+      finish = λ _ a o end. finish a.relates.1 a.state a.relates.2 o end;
+      active = λ _ a live. still a.relates.1 a.state a.relates.2 live;
+    }
+
+    completion :
+        {t : T} {n : ℕ} → Chain bytes (outcome r) t n → (z : T) × Walk t z × End z (outcome r)
+    completion {t} (done answer _ _) = (t, stop, answer)
+    completion (tick step _ _ tail) =
+        let last = completion tail in (last.0, more step last.1, last.2)
+
+    unique : {t : T} {n : ℕ} → Chain bytes (outcome r) t n → (o : Outcome) → End t o → o ≡ outcome r
+    unique (done found _ _) o end = some-injective _ _ (sym end ∙ found)
+    unique (tick _ live _ _) _ end = absurd (none-ne-some _ (sym live ∙ end))
+
+    pub record Refines (start : T) : Type 0 where
+      pub initial : Starts p i (single (new_thread i))
+      pub prefixes : (t : T)
+          → Walk start t
+          → MayHaveTrace p i []
+            × ((s : State) × Steps p (single (new_thread i)) s × Rel t s × (g.view t ≡ bytes))
+      pub finishes :
+          (t : T) → Walk start t → (o : Outcome) → End t o → (o ≡ outcome r) × MayEnd p i o []
+      pub progress : (t : T) → Walk start t → (z : T) × Walk t z × End z (outcome r)
+      pub bounded : (path : ℕ → T) → start ≡ path 0 → ((k : ℕ) → Move (path k) (path (suc k))) → ⊥
+
+    pub check : (start : T)
+        → Starts p i (single (new_thread i))
+        → Evaluates p i r
+        → {n : ℕ} → Chain bytes (outcome r) start n
+        → 4 ≤ n
+        → Refines start
+    check start begins body {n} chain enough = record {
+      initial = begins;
+      prefixes = prefixes;
+      finishes = λ t path o end. (unique (prefixes t path).1.2.1 o end,
+          ending p i T Move events g.view visible End Live Rel (rules body) start first begins t
+            path o end);
+      progress = λ t path. completion (prefixes t path).1.2.1;
+      bounded = finite chain;
+    }
+      where
+        first : Matched start
+        first = record {
+          state = single (new_thread i);
+          relates = (n, chain, sym (begin p i r n enough));
+          history = refl;
+          memory = bytes-at chain;
+        }
+
+        prefixes : (t : T)
+            → Walk start t
+            → MayHaveTrace p i []
+              × ((s : State) × Steps p (single (new_thread i)) s × Rel t s × (g.view t ≡ bytes))
+        prefixes =
+            prefix p i T Move events g.view visible End Live Rel (rules body) start first begins

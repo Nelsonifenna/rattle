@@ -31,6 +31,27 @@ reject_translation() {
     "$cli" prove
     "$cli" verify
     cp .rattle-wasm/certificate.json "$work/entry.json"
+    for fault in lossy-cast overflow division-by-zero shift-out-of-range; do
+        (
+            mkdir "$fault"
+            cd "$fault"
+            if [[ "$fault" == lossy-cast ]]; then
+                cp "$root/tools/wasm/tests/casts/loss.rt" main.rt
+            else
+                cp "$root/tools/wasm/tests/arithmetic/$fault.rt" main.rt
+            fi
+            "$cli" build
+            if "$cli" run > actual 2> reason; then
+                echo "Expected the guest to stop on $fault" >&2
+                exit 1
+            else
+                test "$?" -eq 1
+            fi
+            printf 'before\n' | cmp - actual
+            printf '%s\n' "$fault" | cmp - reason
+            jq -e --arg fault "$fault" '.reason == $fault and .code == 1' .rattle-wasm/run.json
+        )
+    done
     mkdir profiles
     cd profiles
     cp "$root/tools/wasm/tests/counter/main.rt" .
@@ -89,6 +110,7 @@ reject_translation() {
             and (.initializer.writes | length) > 0 and .proof == "unchecked"'
     )
     cd "$work/external project"
+    RATTLE_HOST_HOME="$work/prefix/wasm" node --test "$root"/tools/wasm/tests/{arithmetic,pure}.test.mjs
     mkdir credit
     cd credit
     cp "$root"/tools/wasm/examples/credit/{main.rt,ffi.json} .
@@ -111,6 +133,10 @@ reject_translation() {
     test ! -e .rattle-wasm/certificate.json
 )
 bash tools/wasm/tests/hosts.sh "$work/prefix/wasm/bin/rattle-wasm"
+components="$work/component-tools"
+bash tools/wasm/tests/component-tools.sh "$components"
+PATH="$components:$PATH" bash tools/wasm/tests/components.sh "$work/prefix/wasm/bin/rattle-wasm" \
+    "$components/wasi_snapshot_preview1.command.wasm" "$components/cli"
 export RATTLE_WASM_STAGE="$work/prefix/wasm/stage"
 RATTLE_HOST_HOME="$work/prefix/wasm" node --test tools/wasm/tests/{foreign,preview}.test.mjs
 mkdir -p "$work/vector-access"
@@ -128,6 +154,8 @@ for project in . shared model core output; do
 done
 node tools/wasm/proofs/check.mjs
 node tools/wasm/proofs/check-entry.mjs "$work/external project"
-node --test tools/wasm/tests/{entry,proof,address,host-step}.test.mjs
+RATTLE_HOST_HOME="$work/prefix/wasm" node --test tools/wasm/tests/{entry,proof,address,host-step,casts}.test.mjs
 (cd "$work" && node "$root/tools/wasm/tests/acceptance.mjs")
 (cd "$work" && node --test "$root/tools/wasm/tests/results.test.mjs")
+PATH="$components:$PATH" node tools/wasm/tests/commands.mjs "$work/prefix/wasm/bin/rattle-wasm" \
+    "$components/wasi_snapshot_preview1.command.wasm" "$work/wasm-summary.json"

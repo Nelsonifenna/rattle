@@ -1,6 +1,6 @@
 -- The section reader resolves _start, main, add and the formatter. These local Core
 -- steps assume execution reaches each stated instruction boundary.
-from Prim.Native.Nat use ℕ, ◌+◌
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌
 from RattleWasm.Binary use terminal, terminal64
 from RattleWasm.Execution use zeros
 from RattleWasm.Machine use
@@ -11,9 +11,10 @@ from RattleWasmOutput.Entry use name
 from RattleWasm.Numeric use i32, i64, f64
 from RattleWasm.Typing use Signature, aligned
 from RattleWasmOutput.Counter use HasAdd, Observed, template
-from RattleWasmOutput.Sections use counter-bodies, counter-linked, host-imports, counter-template
+from RattleWasmOutput.Sections use
+    counter-bodies, counter-header, counter-linked, host-imports, counter-template, ◌>>=◌
 from RattleWasmOutput.Host use Import, Site, Calls, Fits, calling
-from native.List use length, drop, get_elem?
+from native.List use length, take, drop, get_elem?
 from std.Bool use true
 from std.List use List, [], ◌∷◌, ◌++◌
 from std.Option use Option, some, none
@@ -109,11 +110,17 @@ begin-format tail fmt m st r a b c stack ls labels cs body =
 read-cursor : (tail : Bytes) → Cursor (35 ∷ 0 ∷ tail)
 read-cursor tail m st value ls cs slot = global-get (terminal omega omega (λ h. omega)) slot
 
+-- After the Rust panic branch, the strict MIR addition independently checks
+-- count > u64::MAX - delta and calls rattle.abort(6) on overflow.
+abbrev Guarded : Code → Type 0
+Guarded method = take 16 (drop 140 method.code) ≡
+    [ 32, 9, 66, 127, 32, 2, 125, 86, 4, 64, 65, 6, 16, 0, 0, 11 ]
+
 abbrev Sites : Option (Code × Code × Code × Code) → Type 0
 Sites none = ⊥
 Sites (some (main, method, fmt, display)) =
     Resolution main method fmt × Start main × Invoke (drop 474 main.code) method
-    × Update (drop 76 method.code) 0 × Update (drop 171 method.code) 8
+    × Update (drop 76 method.code) 0 × Guarded method × Update (drop 187 method.code) 8
     × Format (drop 651 main.code) fmt × Cursor fmt.code × Cursor display.code
 
 abbrev pub Checked : Bytes → Type 0
@@ -141,18 +148,19 @@ Shape none = ⊥
 Shape (some (main, method, fmt, display)) =
     (drop 474 main.code ≡ 16 ∷ 20 ∷ drop 476 main.code)
     × (drop 76 method.code ≡ 55 ∷ 0 ∷ 0 ∷ drop 79 method.code)
-    × (drop 171 method.code ≡ 55 ∷ 0 ∷ 8 ∷ drop 174 method.code)
+    × Guarded method
+    × (drop 187 method.code ≡ 55 ∷ 0 ∷ 8 ∷ drop 190 method.code)
     × (drop 651 main.code ≡ 16 ∷ 21 ∷ drop 653 main.code)
     × (display.code ≡ 35 ∷ 0 ∷ drop 2 display.code)
     × (fmt.code ≡ 35 ∷ 0 ∷ drop 2 fmt.code)
 
 local-steps : (decoded : Option (Code × Code × Code × Code)) → Shape decoded → Sites decoded
 local-steps none bad = absurd bad
-local-steps (some (main, method, fmt, display)) (jump, last, count, begin, print, cursor) =
+local-steps (some (main, method, fmt, display)) (jump, last, guard, count, begin, print, cursor) =
     (resolve main method fmt, start-main main,
      subst (λ code. Invoke code method) (sym jump) (invoke-add (drop 476 main.code) method),
      subst (λ code. Update code 0) (sym last) (save-last (drop 79 method.code)),
-     subst (λ code. Update code 8) (sym count) (save-count (drop 174 method.code)),
+     guard, subst (λ code. Update code 8) (sym count) (save-count (drop 190 method.code)),
      subst (λ code. Format code fmt) (sym begin) (begin-format (drop 653 main.code) fmt),
      subst Cursor (sym cursor) (read-cursor (drop 2 fmt.code)),
      subst Cursor (sym print) (read-cursor (drop 2 display.code)))
@@ -205,10 +213,14 @@ abbrev size : List Bytes → ℕ
 size [] = 0
 size (chunk ∷ rest) = length chunk + size rest
 
+-- Count the bytes after function 22 from the module's own section header.
+abbrev remaining : Bytes → Option ℕ
+remaining prefix = counter-header prefix >>= λ h. some (h.code-bytes - length h.rest)
+
 pub record LocalEvidence (source mir : Bytes) (image : Image) (output : Bytes) : Type 0 where
     pub method : HasAdd source mir
     pub observed : Observed source output
-    pub layout : (length image.prefix ≡ 4084) × (length image.printing ≡ 4440) × (size image.linked ≡ 90304)
+    pub layout : (remaining image.prefix ≡ some (length image.printing + size image.linked))
         × (length image.segments ≡ 1182) × (size image.names ≡ 20072)
     pub output-call : Linked (counter-linked image.printing)
     pub steps : Checked image.prefix

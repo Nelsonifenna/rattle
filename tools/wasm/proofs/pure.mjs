@@ -1,0 +1,86 @@
+import assert from 'node:assert/strict'
+import { readFileSync as read } from 'node:fs'
+import { join } from 'node:path'
+import { sha } from '../driver.mjs'
+import { list } from './deposit.mjs'
+import { strings, verifyTerm } from './entry.mjs'
+
+// Only decimal bytes and the number of declarations enter the proof term.
+// AnTT reads the source and ABI, resolves each MIR symbol and decodes each export.
+function inputs({ source, abi, mir, wasm, terms }) {
+    const { imports, exports } = JSON.parse(abi)
+    assert.deepEqual(imports, [], 'Only credit has a translation proof with host imports')
+    assert.ok(Array.isArray(exports) && exports.length, 'Expected a nonempty library')
+    const data = [source, abi, mir, wasm].map((buffer) => {
+        assert.ok(Buffer.isBuffer(buffer) && buffer.length, 'Missing library input')
+        return list(buffer)
+    })
+    return { data, terms: strings(terms), count: exports.length }
+}
+
+export function libraryTerm(input) {
+    const { data, terms, count } = inputs(input)
+    const bindings = ['src', 'abi', 'mir', 'file'].map(
+        (name, i) => `abbrev ${name} : Bytes\n${name} = ${data[i]}`
+    )
+    const rows = '((refl, refl), refl, refl, refl, refl, '.repeat(count) + 'tt' + ')'.repeat(count)
+    return `from RattleWasmOutput.CounterMemory use Bytes
+from RattleWasmOutput.PureLink use Library, check
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Path use refl
+
+${bindings.join('\n\n')}
+
+abbrev assumptions : List Bytes
+assumptions = ${terms}
+
+pub certificate : Library src abi mir file assumptions ${count}
+certificate = check src abi mir file assumptions ${count} refl refl refl refl refl
+    ${rows}
+`
+}
+
+// Check the theorem against the user's files even when the producer supplies
+// a valid proof about a different build.
+export function libraryClaim(input) {
+    const { data, terms, count } = inputs(input)
+    return `pub mod Proof
+from Application.Proof use certificate
+from RattleWasmOutput.PureLink use Library
+from std.List use [], ◌∷◌, ◌++◌
+
+pub checked : Library
+    ${data.join('\n    ')}
+    ${terms} ${count}
+checked = certificate
+`
+}
+
+function load(project, terms) {
+    const bundle = join(project, '.rattle-wasm')
+    return {
+        source: read(join(project, 'main.rt')),
+        abi: read(join(project, 'ffi.json')),
+        mir: read(join(bundle, 'program.rtm')),
+        wasm: read(join(bundle, 'program.wasm')),
+        terms
+    }
+}
+
+export function checkLibrary(project, scratch, terms) {
+    const producer = libraryTerm(load(scratch, terms))
+    const consumer = libraryClaim(load(project, terms))
+    try {
+        verifyTerm(producer, consumer)
+    } catch (error) {
+        if (!/TypeMismatch.*certificate/.test(error.message)) throw error
+        throw Error(
+            'No pure-u32 certificate. Check the names, types and order of all exports in ffi.json. ' +
+                'Expected one u32 input and an identity, a literal, + - & | ^ / % with a constant, ' +
+                'or a cast to u8 or i32. Division and remainder need a nonzero divisor.\n' +
+                error.message,
+            { cause: error }
+        )
+    }
+    return { obligation: sha(JSON.stringify([producer, consumer])) }
+}

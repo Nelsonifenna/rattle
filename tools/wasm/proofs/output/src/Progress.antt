@@ -9,8 +9,8 @@ from std.List use List, [], ◌∷◌
 from std.Option use Option, some, none, some-injective, none-ne-some
 from std.Path use ◌≡◌, refl, ap, sym, ◌∙◌
 from wasm.Deposit use
-    Code, end, get, put, block, branch, choose, greater, minus, plus, call, forward, adapter-locals,
-    Run, finish, resume, enter, read, write, jump, yes-arm, no-arm, above, within, sub, add, ask, invoke,
+    Code, end, get, put, block, branch, choose, maximum, guard, greater, minus, plus, call, forward, adapter-locals,
+    Run, finish, resume, enter, read, write, jump, yes-arm, no-arm, push-max, pass, above, within, sub, add, ask, invoke,
     args, body, theorem, initial
 from RattleWasmOutput.Sections use read-credit, Instructions
 from wasm.Credit use policy
@@ -61,10 +61,14 @@ mod _ (limit : ℕ → ℕ) (callee : Code) (locals : Words) where
       lookup (get_elem? ks i) (λ dst. active dst (drop (1 + i) ks) ls s stack h)
   execute (active (choose a b k) ks ls [ v ] stack h) =
       some (active (cond (eqb v 0) b a) (k ∷ ks) ls [] stack h)
+  execute (active (maximum k) ks ls s stack h) =
+      some (active k ks ls (18446744073709551615 ∷ s) stack h)
+  execute (active (guard k) ks ls [ v ] stack h) =
+      cond (eqb v 0) (some (active k ks ls [] stack h)) none
   execute (active (greater k) ks ls [ y, x ] stack h) =
       some (active k ks ls [ cond (ltb y x) 1 0 ] stack h)
-  execute (active (minus k) ks ls [ y, x ] stack h) =
-      cond (ltb x y) none (some (active k ks ls [ x - y ] stack h))
+  execute (active (minus k) ks ls (y ∷ x ∷ s) stack h) =
+      cond (ltb x y) none (some (active k ks ls ((x - y) ∷ s) stack h))
   execute (active (plus k) ks ls [ y, x ] stack h) =
       some (active k ks ls [ (x + y) % 18446744073709551616 ] stack h)
   execute (active (call i k) ks ls [ a ] stack h) =
@@ -139,6 +143,10 @@ mod _ (limit : ℕ → ℕ) where
   follow (yes-arm p) stack h out n rest =
       next refl same (follow p stack h out n rest)
   follow (no-arm p) stack h out n rest =
+      next refl same (follow p stack h out n rest)
+  follow (push-max p) stack h out n rest =
+      next refl same (follow p stack h out n rest)
+  follow (pass p) stack h out n rest =
       next refl same (follow p stack h out n rest)
   follow (above {x} {y} g p) stack h out n rest =
       next (simp ((ltb-eq-true_iff y x).1 g)) same (follow p stack h out n rest)

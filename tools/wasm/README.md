@@ -53,6 +53,41 @@ AnTT checks all 2,618 integer loads and stores from their stack operands. For th
 
 The command leaves `proof: unchecked` and writes no program certificate
 
+## Check your own u32 exports
+
+The [seconds example](examples/seconds/) splits 125 seconds into two minutes and five seconds
+
+With the [prebuilt adapter](../../docs/index.md#install-the-release) and the matching `release` selected above, start in a directory where `seconds` does not exist
+
+```bash
+mkdir seconds && cd seconds
+cp -R "$release"/source/tools/wasm/examples/seconds/. .
+rattle-wasm build --library
+rattle-wasm prove
+rattle-wasm verify
+node main.mjs
+```
+
+The host prints `125s = 2m 5s`. The `pure-u32` certificate covers both [functions](examples/seconds/main.rt) for every input from 0 through 4294967295. The general translation verdict stays `proof: unchecked`
+
+Choose your own function and parameter names. Give each function one `u32` parameter and one expression. Write the constant `k` in decimal within the `u32` range
+
+| Expression for an input `x` | Return type | Result |
+|---|---|---|
+| `x` or `k` | `u32` | The input or the constant |
+| `x & k`, `x \| k`, `x ^ k` | `u32` | Bitwise AND, OR or XOR |
+| `x + k`, `x - k` | `u32` | The sum or difference if it fits. The host must stop on `rattle.abort(6)` otherwise |
+| `x / k`, `x % k` | `u32` | Unsigned quotient or remainder for `k > 0` |
+| `x as u8`, `x as i32` | `u8`, `i32` | The input if it fits. The host must stop on `rattle.abort(5)` otherwise |
+
+Keep the default dialect and end the file with `fn main() {}`. Use the [manifest](examples/seconds/ffi.json) with an empty import list, one `i32` parameter and one `i32` result per export. Keep the keys and functions in the order shown. Use plain identifiers and omit comments, attributes and helper functions
+
+The [checker](proofs/output/src/PureLink.antt) reads the names, types and expressions, finds each function once in MIR and follows its export to the instructions in the final module. One unsupported function prevents a certificate for the whole library. A build alone can still succeed
+
+The proof assumes a validating engine and enough stack and time to run each call in a fresh frame. It checks the result or fault and the unchanged store. Test the host separately
+
+For example, `pub fn next(id: u32) -> u32 { id + 1 }` returns 4294967295 for 4294967294. With 4294967295 the host must stop the call. [AnTT](../../spec/wasm.spec.md#strict-integer-arithmetic) checks both outcomes for every input
+
 ## Share a rule across applications
 
 Build the [credit example](examples/credit/) once and call the same `credit` export from Go, Rust, Swift, C++ or JavaScript
@@ -163,6 +198,63 @@ Use trusted programs even with a read-only mount
 
 The adapter rejects live floating point remainder calls and uses the first 12 bytes of the generator's reserved page for the write request
 
+## Choose the WASI version
+
+[WASI 0.3](https://wasi.dev/releases) is the current release. Choose a format the host can load
+
+| Host expects | What to give it |
+|---|---|
+| WASI 0.1, Preview 1 | The Core module from `rattle-wasm build --wasi` |
+| WASI 0.2 | The command component from `rattle-wasm build --wasi --component ADAPTER` |
+| WASI 0.3 | The [argument pair example](examples/pairs/) below. Other commands need their own wrapper |
+
+For both component examples, use the installed Rattle tools and the matching `release` directory from [the first example](#run-the-installed-example). On Linux x86-64 this command downloads [Wasmtime 52.0.1](https://github.com/bytecodealliance/wasmtime/releases/tag/v52.0.1), [wasm-tools 1.264.0](https://github.com/bytecodealliance/wasm-tools/releases/tag/v1.264.0), the command adapter and [WASI 0.3 interfaces](https://github.com/WebAssembly/WASI/releases/tag/v0.3.0). It checks each SHA-256 digest
+
+```bash
+tools=$(mktemp -d)/wasi
+bash "$release/source/tools/wasm/tests/component-tools.sh" "$tools"
+export PATH="$tools:$PATH"
+```
+
+### Wrap a Preview 1 command
+
+In the [Counter project](#run-without-the-js-host) run
+
+```bash
+rattle-wasm build --wasi --component "$tools/wasi_snapshot_preview1.command.wasm"
+cat .rattle-wasm/program.component.wit
+wasmtime run .rattle-wasm/program.component.wasm
+```
+
+Counter prints the same three lines. The component exports `wasi:cli/run@0.2.12`. Review the imports before granting access to a directory. The adapter adds imports for clocks and files
+
+Use `--component` so the [adapter and guest share one page allocator](wasi.mjs). [AnTT checks three one-page requests](../../spec/wasm.spec.md#check-the-command-allocator), including a guest allocation between the adapter's two calls. The command keeps the original `program.wasi.wasm` and records both outputs, the adapter digest and the WIT digest in `build.json`
+
+If the exit code carries a value, run the Preview 1 module in a runtime that accepts that code. For example, `fn main() -> u8 { 20 + 22 }` returns 42 in Wasmtime. Its [0.2 adapter](https://github.com/bytecodealliance/wasmtime/blob/v52.0.1/crates/wasi-preview1-component-adapter/src/lib.rs#L2403-L2414) converts every nonzero code to failure. The shell sees 1
+
+[The coroutine example](vendor/diagnostic/coroutines/main.rs) returns 197 in wazero. Wasmtime 52 rejects that code in Preview 1. Use a [library export](#check-your-own-u32-exports) to return a number to another program
+
+### Check argument pairs with WASI 0.3
+
+The [Rattle function](examples/pairs/main.rt) returns 1 for an odd number of arguments. The command accepts `port 8080` and rejects `port 8080 host` because `host` has no value
+
+```bash
+mkdir pairs && cd pairs
+cp -R "$release/source/tools/wasm/examples/pairs/." .
+bash build.sh
+wasm-tools component targets "$tools/cli" --world command .rattle-wasm/command.wasm
+wasmtime run .rattle-wasm/command.wasm port 8080
+wasmtime run .rattle-wasm/command.wasm port 8080 host || echo "exit $?"
+```
+
+The first run succeeds silently. The second prints `exit 1` from the shell
+
+The rule counts arguments. It accepts an empty value and leaves key names and types to the application
+
+The [wrapper](examples/pairs/command.wat) imports only `get-arguments`, skips the command name and passes the count to Rattle. It reserves 1 MiB for the argument list, including strings and their descriptors. The command finishes without suspending
+
+The [build](examples/pairs/build.sh) checks `unpaired` for every `u32` input and compares the embedded module with the verified bytes. The certificate covers the function. [Tests](tests/components.sh) check the wrapper, argument handling and exit codes
+
 ## Call a host function
 
 The [Echo example](tests/echo/) passes 1.0 to JavaScript and returns zero. The [archive test](tests/echo.test.mjs) checks the source, linked MIR and every guest execution under an identity contract. The host must return the same bits and leave memory unchanged
@@ -202,7 +294,21 @@ Review the [trust boundaries](SECURITY.md) before running a project or granting 
 
 `run` checks the source, stage, module, host and limits, uses the installed host and writes raw `stdout` and `run.json`
 
-Read `reason` alongside `code` to distinguish a return, user abort, overflow, trap, timeout, output limit and host error
+Read `reason` alongside `code`. A program can return 1 or stop with code 1 after a fault
+
+| Expression | Result in the default dialect |
+|---|---|
+| [`4294967295u32 + 1`](tests/arithmetic/overflow.rt) | `overflow` |
+| [`4294967295u32 / 0`](tests/arithmetic/division-by-zero.rt) | `division-by-zero` |
+| [`4294967295u32 << 32`](tests/arithmetic/shift-out-of-range.rt) | `shift-out-of-range` |
+| `4294967295u32.wrapping_add(1)` | 0 |
+| `4294967295u32.saturating_add(1)` | 4294967295 |
+
+The first three programs print `before` and stop with code 1. In the Rust dialect the operator checks report `user-abort`. [WASI Preview 1](#run-without-the-js-host) keeps earlier output and exits with code 1
+
+For example, the [byte conversion](tests/casts/loss.rt) prints `before` and tries to fit `256u32` in a `u8`. Node.js, Chromium and Firefox stop with `lossy-cast` and code 1. WASI exits with code 1. In the Rust dialect the same cast returns 0
+
+Build the [two exported casts](tests/casts/) as a [pure library](#check-your-own-u32-exports). Run `rattle-wasm prove` and `rattle-wasm verify`. Both list `byte` and `signed` under `pure-u32`. [AnTT](../../spec/wasm.spec.md#exact-numeric-casts) checks every `u32` input, including the first values that fail, 256 and 2147483648
 
 A build or bundle error exits with 2 before running the guest
 
@@ -244,13 +350,13 @@ The [section reader](proofs/output/src/Sections.antt) checks the callback table 
 
 [EntrySimulation](proofs/output/src/EntrySimulation.antt) and [CreditSimulation](proofs/output/src/CreditSimulation.antt) concretely discharge the [Simulation](proofs/output/src/Simulation.antt) obligations (`Match`, `Rules.advance`, `Rules.finish`, `Rules.active`, instruction lifting, prefix and ending refinement, non-divergence, and foreign-visible memory) and bind them into `EntryEvidence` and `CreditEvidence` in [Source](proofs/output/src/Source.antt)
 
-Both certificates require [MirDecoder](proofs/output/src/MirDecoder.antt) to find each function by ID and match its name and body. A second function with the same ID invalidates the certificate
+All three certificate scopes require [MirDecoder](proofs/output/src/MirDecoder.antt) to find each function by ID and match its name and body. A second function with the same ID invalidates the certificate
 
 [StructuredSource](proofs/output/src/StructuredSource.antt) checks that the parsed entry and credit operations lower to the functions in those records. The [host examples](../../spec/wasm.spec.md#host-calls-in-the-final-module) keep `proof: unchecked`. The [memory](proofs/output/src/MemorySimulation.antt), [worker](proofs/output/src/ConcurrencySimulation.antt), [WASI](proofs/output/src/WasiSimulation.antt) and [FFI](proofs/output/src/FfiSimulation.antt) models still need proofs that each generated step preserves the source behavior and that execution makes progress
 
 For `credit`, AnTT reads the local declarations and instructions of both functions from the module and starts the [progress proof](proofs/output/src/Progress.antt) from those frames, so redirecting the limit call to `rattle_map` breaks the proof even though the engine accepts both signatures
 
-The two certificates rely on the compiler front end, symbol IDs, library linking and engine validation. The separate [Counter test](tests/counter/image.mjs) also checks the names, signatures, linked bodies and calls for that example
+The entry and credit certificates rely on the compiler front end, symbol IDs, library linking and engine validation. The [pure export proof](proofs/output/src/PureCall.antt) reads each symbol ID from the application MIR. Its functions never call a linked library. The separate [Counter test](tests/counter/image.mjs) also checks the names, signatures, linked bodies and calls for that example
 
 See the [candidate evidence](../../spec/wasm.spec.md#candidate-evidence-and-next-decisions) for the boundary between the runtime checks and the [five release requirements](../../spec/wasm.spec.md#required-for-alpha3)
 

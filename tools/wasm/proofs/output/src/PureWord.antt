@@ -1,0 +1,127 @@
+-- Pure u32 functions have an ordinary Rattle body. Keep each literal as a
+-- number and prove the operation for every input, including both endpoints.
+from Prim.Native.Nat use bit_and, bit_or, bit_xor, ℕ, ◌%◌, ◌/◌, ◌<◌, ◌^◌
+from RattleDenotation.Denotation use run_function
+from RattleIntegers.Integer use pos
+from RattleLanguage.Syntax use
+    BinaryOp, Rvalue, binary, bit_and as band, bit_or as bor, bit_xor as bxor, constant, copy, div,
+    int, non_null, operand, raw_pointer, rem, strict, u32, unit, usize
+from RattleLanguage.Value use Value
+from RattleTrees.Proofs.Tree use pure-bind
+from RattleTrees.Tree use pure
+from RattleWasmOutput.Entry use source
+from RattleWasmOutput.StructuredSource use SFunc, lower-func, sassign, sreturn, sseq
+from native.Bits use bit_and-le_left, bit_or-lt-two-pow, bit_xor-lt-two-pow
+from native.Bool use eqb, eqb-eq-false_iff, leb, leb-eq-true_iff, ltb-eq-true_iff
+from native.Nat use add-zero, div-le_self, mod-eq_of_lt, mod-lt
+from std.Bool use false, true
+from std.List use [], ◌∷◌
+from std.Path use ◌≡◌
+
+pub data Op : Type 0 where
+  mask union toggle quotient remainder : Op
+
+abbrev pub operator : Op → BinaryOp
+operator mask = band
+operator union = bor
+operator toggle = bxor
+operator quotient = div strict
+operator remainder = rem strict
+
+abbrev pub apply : Op → ℕ → ℕ → ℕ
+apply mask x k = bit_and x k
+apply union x k = bit_or x k
+apply toggle x k = bit_xor x k
+apply quotient x k = x / k
+apply remainder x k = x % k
+
+abbrev pub Allowed : Op → ℕ → Type 0
+Allowed quotient k = 0 < k
+Allowed remainder k = 0 < k
+Allowed _ k = Unit {0}
+
+pub small : (op : Op) (x k : ℕ) → x < 2 ^ 32 → k < 2 ^ 32 → Allowed op k → apply op x k < 2 ^ 32
+small mask x k h _ _ = let ok : bit_and x k < 2 ^ 32 = omega (bit_and-le_left x k) in ok
+small union x k h l _ = bit_or-lt-two-pow 32 x k h l
+small toggle x k h l _ = bit_xor-lt-two-pow 32 x k h l
+small quotient x k h _ _ = let ok : x / k < 2 ^ 32 = omega (div-le_self x k) in ok
+small remainder x k _ l ok = let lt : x % k < 2 ^ 32 = omega (mod-lt x ok) in lt
+
+abbrev pub word : ℕ → Value
+word x = Value.int u32 (pos x)
+
+abbrev pub tree : Rvalue → SFunc
+tree rhs = record {
+  terms = [];
+  parameters = [ int u32 ];
+  result = int u32;
+  variables =
+      [ int u32, non_null, non_null, usize, int u32, unit, raw_pointer, non_null, non_null ];
+  body = sseq (sassign 1 rhs) (sreturn (copy 1));
+}
+
+abbrev pub expression : Op → ℕ → Rvalue
+expression op k = binary (operator op) (int u32) (copy 0) (constant (int u32) k)
+
+abbrev pub Gives : Rvalue → ℕ → ℕ → Type 0
+Gives rhs x y = run_function source (lower-func (tree rhs)) [ word x ] ≡ pure (word y)
+
+range : (x : ℕ) → x < 2 ^ 32 → leb x 4294967295 ≡ true
+range x small = (leb-eq-true_iff x 4294967295).1 omega
+
+pub absent : (x : ℕ) → 0 < x → eqb x 0 ≡ false
+absent x h = (eqb-eq-false_iff _ _).1 λ eq. omega
+
+pub identity : (x : ℕ) → x < 2 ^ 32 → Gives (operand (copy 0)) x x
+identity x h = simp (add-zero, pure-bind, (leb-eq-true_iff 0 x).1 omega, range x h)
+
+pub literal : (x k : ℕ) → x < 2 ^ 32 → k < 2 ^ 32 → Gives (operand (constant (int u32) k)) x k
+literal x k h l = simp (add-zero, pure-bind, (leb-eq-true_iff 0 x).1 omega, range x h,
+    (ltb-eq-true_iff k (2 ^ 32)).1 l, (leb-eq-true_iff 0 k).1 omega, range k l)
+
+pub compute : (op : Op) (x k : ℕ)
+    → x < 2 ^ 32
+    → k < 2 ^ 32
+    → Allowed op k
+    → Gives (expression op k) x (apply op x k)
+compute mask x k h l ok = simp (add-zero, pure-bind, (leb-eq-true_iff 0 x).1 omega, range x h,
+    (ltb-eq-true_iff k (2 ^ 32)).1 l, (leb-eq-true_iff 0 k).1 omega, range k l, mod-eq_of_lt h,
+    mod-eq_of_lt l, (leb-eq-true_iff 0 (bit_and x k)).1 omega, range _ (small mask x k h l ok))
+compute union x k h l ok = simp (add-zero, pure-bind, (leb-eq-true_iff 0 x).1 omega, range x h,
+    (ltb-eq-true_iff k (2 ^ 32)).1 l, (leb-eq-true_iff 0 k).1 omega, range k l, mod-eq_of_lt h,
+    mod-eq_of_lt l, (leb-eq-true_iff 0 (bit_or x k)).1 omega, range _ (small union x k h l ok))
+compute toggle x k h l ok = simp (add-zero, pure-bind, (leb-eq-true_iff 0 x).1 omega, range x h,
+    (ltb-eq-true_iff k (2 ^ 32)).1 l, (leb-eq-true_iff 0 k).1 omega, range k l, mod-eq_of_lt h,
+    mod-eq_of_lt l, (leb-eq-true_iff 0 (bit_xor x k)).1 omega, range _ (small toggle x k h l ok))
+compute quotient x k h l ok = simp (add-zero, pure-bind, (leb-eq-true_iff 0 x).1 omega, range x h,
+    (ltb-eq-true_iff k (2 ^ 32)).1 l, (leb-eq-true_iff 0 k).1 omega, range k l, absent k ok,
+    (leb-eq-true_iff 0 (x / k)).1 omega, range _ (small quotient x k h l ok))
+compute remainder x k h l ok = simp (add-zero, pure-bind, (leb-eq-true_iff 0 x).1 omega, range x h,
+    (ltb-eq-true_iff k (2 ^ 32)).1 l, (leb-eq-true_iff 0 k).1 omega, range k l, absent k ok,
+    (leb-eq-true_iff 0 (x / k)).1 omega, range _ (small quotient x k h l ok),
+    (leb-eq-true_iff 0 (x % k)).1 omega, range _ (small remainder x k h l ok))
+
+pub data Rule : Type 0 where
+  input : Rule
+  fixed : ℕ → Rule
+  using : Op → ℕ → Rule
+
+abbrev pub Valid : Rule → Type 0
+Valid input = Unit {0}
+Valid (fixed k) = k < 2 ^ 32
+Valid (using op k) = (k < 2 ^ 32) × Allowed op k
+
+abbrev pub value : Rule → ℕ → ℕ
+value input x = x
+value (fixed k) x = k
+value (using op k) x = apply op x k
+
+abbrev pub rhs : Rule → Rvalue
+rhs input = operand (copy 0)
+rhs (fixed k) = operand (constant (int u32) k)
+rhs (using op k) = expression op k
+
+pub sound : (r : Rule) (x : ℕ) → x < 2 ^ 32 → Valid r → Gives (rhs r) x (value r x)
+sound input x h _ = identity x h
+sound (fixed k) x h l = literal x k h l
+sound (using op k) x h l = compute op x k h l.0 l.1

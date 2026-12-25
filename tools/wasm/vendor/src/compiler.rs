@@ -22,6 +22,10 @@ pub const ABORT_STACK: i32 = 1;
 pub const ABORT_HEAP: i32 = 2;
 pub const ABORT_TYPE: i32 = 3;
 pub const ABORT_TABLE: i32 = 4;
+pub const ABORT_LOSSY_CAST: i32 = 5;
+pub const ABORT_OVERFLOW: i32 = 6;
+pub const ABORT_DIVISION_BY_ZERO: i32 = 7;
+pub const ABORT_SHIFT: i32 = 8;
 
 pub const IMPORT_ABORT: u32 = 0;
 pub const IMPORT_TRAP: u32 = 1;
@@ -575,6 +579,12 @@ impl<'p> Compiler<'p> {
             Some(store) => Ok(store),
             None => no("a scalar has no store"),
         }
+    }
+
+    pub fn abort_if(&mut self, kind: i32) {
+        self.f.code.if_();
+        self.abort(kind);
+        self.f.code.end();
     }
 
     pub fn abort(&mut self, kind: i32) {

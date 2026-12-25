@@ -1,0 +1,172 @@
+-- Resolve the entire public interface. Neither symbol IDs, export slots nor
+-- source expressions come from the certificate producer.
+from Prim.Native.Nat use suc, ℕ
+from RattleDenotation.Denotation use run_function
+from RattleLanguage.Value use Value
+from RattleWasm.Numeric use Scalar, i32, i64
+from RattleWasmOutput.CounterCode use Code, decode
+from RattleWasmOutput.CounterExecution use imports
+from RattleWasmOutput.CounterMemory use Bytes
+from RattleWasmOutput.Entry use source
+from RattleWasmOutput.MirDecoder use Found, Record, UnitHasFunction, bytes-eq, decode-unit, found
+from RattleWasmOutput.PureCall use
+    Computes, Expr, Functions, Selects, Simulates, ValidExpr, adjust, calculate, code, computes, convert,
+    simulate, syntax
+from RattleWasmOutput.PureSource use Function, manifest, parse
+from RattleWasmOutput.PureWord use fixed, input, mask, quotient, remainder, toggle, union, using
+from RattleWasmOutput.Sections use export-table, host-imports, read-export, ◌>>=◌
+from RattleWasmOutput.Source use ascii
+from RattleWasmOutput.StrictGuest use Stop, stop
+from RattleWasmOutput.StructuredSource use eval-func, lower-func, lower-func-sound
+from native.Bool use eqb, ltb, ltb-eq-true_iff
+from native.List use take
+from std.Bool use Bool, cond, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+abbrev bounds : Expr → Bool × Bool
+bounds (convert _) = (true, true)
+bounds (adjust _ k) = (ltb k 4294967296, true)
+bounds (calculate input) = (true, true)
+bounds (calculate (fixed k)) = (ltb k 4294967296, true)
+bounds (calculate (using quotient k)) = (ltb k 4294967296, ltb 0 k)
+bounds (calculate (using remainder k)) = (ltb k 4294967296, ltb 0 k)
+bounds (calculate (using _ k)) = (ltb k 4294967296, true)
+
+abbrev Legal : Expr → Type 0
+Legal e = (bounds e).0 ≡ true × (bounds e).1 ≡ true
+
+valid : (e : Expr) → Legal e → ValidExpr e
+valid (convert _) _ = tt
+valid (adjust _ k) h = (ltb-eq-true_iff _ _).0 h.0
+valid (calculate input) _ = tt
+valid (calculate (fixed k)) h = (ltb-eq-true_iff _ _).0 h.0
+valid (calculate (using mask k)) h = ((ltb-eq-true_iff _ _).0 h.0, tt)
+valid (calculate (using union k)) h = ((ltb-eq-true_iff _ _).0 h.0, tt)
+valid (calculate (using toggle k)) h = ((ltb-eq-true_iff _ _).0 h.0, tt)
+valid (calculate (using quotient k)) h = ((ltb-eq-true_iff _ _).0 h.0, (ltb-eq-true_iff _ _).0 h.1)
+valid (calculate (using remainder k)) h = ((ltb-eq-true_iff _ _).0 h.0, (ltb-eq-true_iff _ _).0 h.1)
+
+abbrev matches : Bytes → List Record → List ℕ
+matches _ [] = []
+matches key (r ∷ rs) = let tail = matches key rs in cond (bytes-eq key r.name) (r.id ∷ tail) tail
+
+abbrev name : Function → Bytes
+name f = ascii "app::" ++ f.key
+
+abbrev ids : Bytes → Function → Option (List ℕ)
+ids mir f = decode-unit mir >>= λ u. some (matches (name f) u.functions)
+
+abbrev first : Option (List ℕ) → ℕ
+first (some (x ∷ _)) = x
+first _ = 0
+
+abbrev symbol : Bytes → Function → ℕ
+symbol mir f = first (ids mir f)
+
+abbrev pub resolve : Bytes → List Function → Functions
+resolve _ [] _ = none
+resolve mir (f ∷ fs) i =
+    cond (eqb i (symbol mir f)) (some (lower-func (syntax f.expr))) (resolve mir fs i)
+
+abbrev locals : Expr → List Scalar
+locals (calculate _) = [ i32, i32, i32, i64, i64, i64, i32, i64, i64, i64 ]
+locals (adjust _ _) = [ i32, i32, i32, i64, i64, i64, i32, i64, i64, i64 ]
+locals (convert _) = [ i32, i32, i32, i64, i64, i64, i32, i64, i64, i64, i32 ]
+
+abbrev read : Bytes → Bytes → Option (ℕ × (Bytes × Bytes) × List Scalar × Code)
+read file key =
+    read-export file key >>= λ f. decode f.2.code >>= λ body. some (f.0, f.1, f.2.locals, body)
+
+abbrev Physical : Bytes → ℕ → Function → Type 0
+Physical file slot f = read file f.key ≡ some (slot, ([ 127 ], [ 127 ]), locals f.expr, code f.expr)
+
+abbrev Row : Bytes → Function → Type 0
+Row mir f = Found mir (symbol mir f) (name f) (lower-func (syntax f.expr))
+
+pub record Linked (mir file : Bytes) (rows : Functions) (slot : ℕ) (f : Function) : Type 0 where
+  pub unique : ids mir f ≡ some [ symbol mir f ]
+  pub row : UnitHasFunction mir (symbol mir f) (name f) (lower-func (syntax f.expr))
+  pub selected : Selects rows (symbol mir f) f.expr
+  pub decoded : Physical file slot f
+  pub lower : (args : List Value)
+      → eval-func source (syntax f.expr) args
+        ≡ run_function source (lower-func (syntax f.expr)) args
+  pub result : Computes f.expr
+  pub simulation : Simulates rows (symbol mir f) f.expr
+
+abbrev Ready : Bytes → Bytes → Functions → ℕ → List Function → Type 0
+Ready _ _ _ _ [] = Unit {0}
+Ready mir file rows slot (f ∷ fs) =
+    Legal f.expr
+    × (ids mir f ≡ some [ symbol mir f ])
+    × Row mir f
+    × Selects rows (symbol mir f) f.expr
+    × Physical file slot f
+    × Ready mir file rows (suc slot) fs
+
+abbrev pub All : Bytes → Bytes → Functions → ℕ → List Function → Type 0
+All _ _ _ _ [] = Unit {0}
+All mir file rows slot (f ∷ fs) = Linked mir file rows slot f × All mir file rows (suc slot) fs
+
+link : (mir file : Bytes) (rows : Functions) (slot : ℕ) (fs : List Function)
+    → Ready mir file rows slot fs
+    → All mir file rows slot fs
+link _ _ _ _ [] _ = tt
+link mir file rows slot (f ∷ fs) (ok, unique, row, selected, physical, tail) =
+    (record {
+      unique = unique;
+      row = found mir (symbol mir f) (name f) (lower-func (syntax f.expr)) row;
+      selected = selected;
+      decoded = physical;
+      lower = lower-func-sound source (syntax f.expr);
+      result = computes f.expr (valid f.expr ok);
+      simulation = simulate rows (symbol mir f) f.expr selected (valid f.expr ok);
+    },
+      link mir file rows (suc slot) fs tail)
+
+abbrev table : ℕ → List Function → List (Bytes × (ℕ × ℕ))
+table _ [] = [ (ascii "memory", (2, 0)), (ascii "_start", (0, 13)), (ascii "rattle_map", (0, 3)) ]
+table slot (f ∷ fs) = (f.key, (0, slot)) ∷ table (suc slot) fs
+
+abbrev functions : Option (List Function) → List Function
+functions (some fs) = fs
+functions none = []
+
+abbrev pub terms : List Bytes
+terms = [ ascii "The engine validates the module and implements the integer Core instructions.",
+    ascii
+      "Each call starts with a fresh frame, a u32 argument and enough stack and time to finish.",
+    ascii "The host stops on rattle.abort(5) or rattle.abort(6) without changing the store or emitting an event." ]
+
+pub record Library (src abi mir file : Bytes) (assumptions : List Bytes) (count : ℕ) : Type 0 where
+  pub contract : assumptions ≡ terms
+  pub overflow : Stop
+  pub exports : List Function
+  pub parsed : parse count src ≡ some exports
+  pub interface : manifest exports abi ≡ some []
+  pub host : host-imports file ≡ some (take 3 imports)
+  pub layout : export-table file ≡ some (table 15 exports)
+  pub evidence : All mir file (resolve mir exports) 15 exports
+
+pub check : (src abi mir file : Bytes) (assumptions : List Bytes) (count : ℕ)
+    → assumptions ≡ terms
+    → parse count src ≡ some (functions (parse count src))
+    → manifest (functions (parse count src)) abi ≡ some []
+    → host-imports file ≡ some (take 3 imports)
+    → export-table file ≡ some (table 15 (functions (parse count src)))
+    → Ready mir file (resolve mir (functions (parse count src))) 15 (functions (parse count src))
+    → Library src abi mir file assumptions count
+check src abi mir file assumptions count contract parsed interface host layout ready =
+    let fs = functions (parse count src) in
+    record {
+      contract = contract;
+      overflow = stop;
+      exports = fs;
+      parsed = parsed;
+      interface = interface;
+      host = host;
+      layout = layout;
+      evidence = link mir file (resolve mir fs) 15 fs ready;
+    }
