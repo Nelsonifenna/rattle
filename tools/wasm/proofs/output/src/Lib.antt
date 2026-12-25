@@ -55,6 +55,9 @@ pub mod MirSource
 pub mod MirInitial
 pub mod MirStartup
 pub mod GuestStartup
+pub mod InitialData
+pub mod InitialMemory
+pub mod StaticImage
 pub mod EntryLaunch
 pub mod CreditLaunch
 pub mod MirTogether

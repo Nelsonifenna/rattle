@@ -11,7 +11,7 @@ from std.Path use ◌≡◌
 from RattleWasmOutput.Host use Import as HostImport
 from RattleWasmOutput.Entry use entry-bytes, name
 from RattleWasmOutput.Layout use project
-from RattleWasm.Module use Code, Module, Global, Export as Binding, function, memory
+from RattleWasm.Module use Code, Module, Global, Segment, Export as Binding, function, memory
 from RattleWasm.Typing use Signature
 from RattleWasm.Numeric use Scalar, i32, i64, f32, f64
 from wasm.Deposit use exported, wrapper, frame, body, adapter, forward, Code as Op, end as finish,
@@ -500,10 +500,28 @@ echo-module file = decode file >>= λ image.
         codes = [ imported, imported, imported, imported ] ++ code; segments = [];
       })) none
 
--- Decode all active segments. Later segments cannot overwrite the template.
 abbrev active-segment : Reader (ℕ × Bytes)
 active-segment = tagged 0 (pair (tagged 65 (positive 4)) (tagged 11 bytes))
 
+abbrev segments : List (ℕ × Bytes) → List Segment
+segments [] = []
+segments ((a, bs) ∷ xs) = record { address = a; bytes = bs } ∷ segments xs
+
+-- Locate the data section on a section boundary. The guest decoder
+-- still checks the exact prefix through code and the final name section.
+abbrev after-sections : List ℕ → Bytes → Option Bytes
+after-sections [] bs = some bs
+after-sections (id ∷ ids) bs = tagged id bytes bs >>= λ part. after-sections ids part.1
+
+abbrev pub static-module : Bool → Bytes → Option Module
+static-module callbacks file =
+    after-sections [ 1, 2, 3, 4, 5, 6, 7, 10 ] (drop 8 file) >>= λ rest.
+    let prefix = take (length file - length rest) file in
+    section 11 (vector active-segment) rest >>= λ parsed.
+    guest-module callbacks (prefix ++ parsed.1) >>= λ m.
+    some (record m { segments = segments parsed.0 })
+
+-- Decode all active segments. Later segments cannot overwrite the template.
 abbrev in-memory : ℕ → List (ℕ × Bytes) → Bool
 in-memory low [] = ltb low 8585217
 in-memory low ((address, payload) ∷ rest) =

@@ -1,0 +1,152 @@
+-- Match the bytes of live MIR blocks with the guest after instantiation.
+-- Inspect only addresses that belong to a block. Padding has no MIR value.
+from Prim.Native.Nat use ℕ, zero, suc, ◌*◌, ◌+◌, ◌-◌, ◌≤◌, ◌<◌
+from RattleLanguage.Bytes use end_of
+from RattleLanguage.Value use Byte, byte, uninit
+from RattleMemory.Memory use Block, Memory, has_address
+from RattleWasm.Machine use Store, Instantiated, with-memory, without-memory
+from RattleWasm.Module use Limits, Module, Segment
+from RattleWasmOutput.InitialData use Reads, fits, image, initialize, lookup, memory, required, unique
+from RattleWasmOutput.MemorySimulation use BacksBlock, BacksMemory, length-blank
+from native.Bool use
+    all_below, all_below_of_forall, eqb, eqb-eq-true_iff, leb, ltb, of_all_below
+from std.Bool use Bool, cond, true, false, ◌&&◌, and-eq-true_iff
+from std.List use List, [], ◌∷◌, map
+from std.Option use some, some-injective
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+abbrev agrees : ℕ → Byte → Bool
+agrees _ uninit = true
+agrees value (byte expected _) = eqb value expected
+
+abbrev same : (ℕ → ℕ) → Block → ℕ → Bool
+same f b offset =
+    let i = b.addresses.start + offset in
+    cond (has_address b i) (agrees (f i) (b.contents i)) true
+
+abbrev bounds : ℕ → Block → Bool
+bounds n b = leb (end_of b.addresses) n && ltb (end_of b.addresses) 4294967296
+
+abbrev pub block : ℕ → (ℕ → ℕ) → Block → Bool
+block n f b = cond b.live (bounds n b && all_below b.addresses.size (same f b)) true
+
+abbrev pub check : ℕ → (ℕ → ℕ) → Memory → Bool
+check _ _ [] = true
+check n f (b ∷ rest) = block n f b && check n f rest
+
+when-live : (live ok : Bool) → live ≡ true → cond live ok true ≡ true → ok ≡ true
+when-live _ _ alive checked = rw alive at checked
+
+mod _ (n : ℕ) (bs : List ℕ) (f : ℕ → ℕ) (r : Reads n bs f) where
+  backs : (b : Block) → block n f b ≡ true → BacksBlock bs b
+  backs b ok =
+      (λ live. (omega (r.bound, range live), (range live).1),
+       λ addr v p has value.
+         let live : b.live ≡ true = grind_qf only has in
+         let first : b.addresses.start ≤ addr = grind_qf only has in
+         let before : addr < end_of b.addresses = grind_qf only has in
+         let i = addr - b.addresses.start in
+         let exact : b.addresses.start + i ≡ addr = omega in
+         let hit = of_all_below b.addresses.size (same f b) (both live).1 i omega in
+         let word : eqb (f addr) v ≡ true = rw (exact, has, value) at hit in
+         lookup n bs f r addr (omega (range live).0) ∙ ap some ((eqb-eq-true_iff _ _).0 word))
+    where
+      both : b.live ≡ true → bounds n b ≡ true × all_below b.addresses.size (same f b) ≡ true
+      both live =
+          (and-eq-true_iff (bounds n b) (all_below b.addresses.size (same f b))).0 (when-live b.live
+              (bounds n b && all_below b.addresses.size (same f b)) live ok)
+      range : b.live ≡ true → end_of b.addresses ≤ n × end_of b.addresses < 4294967296
+      range live = grind_qf only (both live).0
+
+  pub sound : (ram : Memory) → check n f ram ≡ true → BacksMemory bs ram
+  sound [] _ _ _ bad = absurd (cc bad)
+  sound (b ∷ rest) ok zero x found =
+      let equal : b ≡ x = cc found in
+      rw (← equal) (backs b ((and-eq-true_iff (block n f b) (check n f rest)).0 ok).0)
+  sound (b ∷ rest) ok (suc i) x found =
+      sound rest ((and-eq-true_iff (block n f b) (check n f rest)).0 ok).1 i x found
+
+  complete-block : (b : Block) → BacksBlock bs b → block n f b ≡ true
+  complete-block b visible = done b.live refl
+    where
+      inside : (addr : ℕ) → has_address b addr ≡ true →
+          (v : Byte) → b.contents addr ≡ v → agrees (f addr) v ≡ true
+      inside _ _ uninit _ = refl
+      inside addr has (byte v p) eq =
+          let alive : b.live ≡ true = grind_qf only has in
+          let small : addr < end_of b.addresses = grind_qf only has in
+          let read = lookup n bs f r addr (omega (r.bound, (visible.0 alive).0)) in
+          (eqb-eq-true_iff (f addr) v).1
+            (some-injective _ _ (sym read ∙ visible.1 addr v p has eq))
+
+      at-byte : (addr : ℕ) (has : Bool) → has_address b addr ≡ has →
+          cond has (agrees (f addr) (b.contents addr)) true ≡ true
+      at-byte _ false _ = refl
+      at-byte addr true has = inside addr has (b.contents addr) refl
+
+      done : (live : Bool) → b.live ≡ live →
+          cond live (bounds n b && all_below b.addresses.size (same f b)) true ≡ true
+      done false _ = refl
+      done true alive =
+          let fits : bounds n b ≡ true = grind_qf only (visible.0 alive, r.bound) in
+          (and-eq-true_iff (bounds n b) (all_below b.addresses.size (same f b))).1
+            (fits, all_below_of_forall b.addresses.size (same f b)
+                (λ i _. at-byte (b.addresses.start + i) (has_address b (b.addresses.start + i)) refl))
+
+  pub complete : (ram : Memory) → BacksMemory bs ram → check n f ram ≡ true
+  complete [] _ = refl
+  complete (b ∷ rest) whole =
+      (and-eq-true_iff (block n f b) (check n f rest)).1
+        (complete-block b (whole 0 b refl), complete rest (λ i. whole (suc i)))
+
+pub backed : (n : ℕ) (ss : List Segment) (ram : Memory) → fits n ss ≡ true →
+    check n (image ss) ram ≡ true → BacksMemory (memory n ss) ram
+backed n ss ram ok = sound n (memory n ss) (image ss) (initialize n ss ok).1 ram
+
+-- Check the module that the loader will use. The bounds and every initialized
+-- byte must agree for any store satisfying the Core instantiation rules.
+abbrev pub accepts : Limits → List Segment → Memory → Bool
+accepts l ss ram =
+    let n = l.minimum * 65536 in
+    fits n ss && check n (image ss) ram
+
+abbrev pub fresh : Module → Limits → Store
+fresh m l = record {
+    globals = map (λ g. g.value) m.globals;
+    memory = memory (l.minimum * 65536) m.segments
+}
+
+pub canonical : (m : Module) (l : Limits) → m.memory ≡ some l →
+    {st : Store} → Instantiated m st →
+    fits (l.minimum * 65536) m.segments ≡ true × st ≡ fresh m l
+canonical m l actual (without-memory absent _) = absurd (cc (actual, absent))
+canonical m l actual (with-memory {l = given} bound placed) =
+    let same : l ≡ given = cc (actual, bound) in
+    rw same (rw (length-blank (given.minimum * 65536)) at (required placed),
+        ap (λ bs. record { globals = map (λ g. g.value) m.globals; memory = bs }) (unique placed))
+
+pub record Corresponds (m : Module) (l : Limits) (ram : Memory) : Type 0 where
+  pub starts : Instantiated m (fresh m l)
+  pub bytes : BacksMemory (fresh m l).memory ram
+  pub every : (st : Store) → Instantiated m st → BacksMemory st.memory ram
+
+pub checked : (m : Module) (l : Limits) (ram : Memory) → m.memory ≡ some l →
+    accepts l m.segments ram ≡ true → Corresponds m l ram
+checked m l ram bound ok =
+    let n = l.minimum * 65536 in
+    let pair = (and-eq-true_iff (fits n m.segments) (check n (image m.segments) ram)).0 ok in
+    let together = backed n m.segments ram pair.0 pair.1 in
+    record {
+      starts = with-memory {l = l} bound (initialize n m.segments pair.0).0;
+      bytes = together;
+      every = λ st instance. rw (canonical m l bound instance).1 together
+    }
+
+pub necessary : (m : Module) (l : Limits) (ram : Memory) → m.memory ≡ some l →
+    (st : Store) → Instantiated m st → BacksMemory st.memory ram → accepts l m.segments ram ≡ true
+necessary m l ram bound st loaded bytes =
+    let n = l.minimum * 65536 in
+    let init = canonical m l bound loaded in
+    let r = (initialize n m.segments init.0).1 in
+    (and-eq-true_iff (fits n m.segments) (check n (image m.segments) ram)).1
+      (init.0, complete n (fresh m l).memory (image m.segments) r ram (rw init.1 at bytes))
