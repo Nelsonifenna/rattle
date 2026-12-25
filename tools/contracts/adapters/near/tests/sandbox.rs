@@ -53,14 +53,14 @@ async fn reservation_receipts() -> Result<()> {
                 .call(vault.id(), "reserve")
                 .args_json(args(1, "4"))
                 .deposit(NearToken::from_yoctonear(1))
-                .max_gas(),
+                .gas(CALL_GAS),
         ),
         (
             "wrong-caller",
             stranger
                 .call(vault.id(), "reserve")
                 .args_json(args(1, "4"))
-                .max_gas(),
+                .gas(CALL_GAS),
         ),
         (
             "private-callback",
@@ -73,14 +73,14 @@ async fn reservation_receipts() -> Result<()> {
             owner
                 .call(vault.id(), "reserve")
                 .args_json(args(1, "0"))
-                .max_gas(),
+                .gas(CALL_GAS),
         ),
         (
             "over-limit",
             owner
                 .call(vault.id(), "reserve")
                 .args_json(args(1, &u128::MAX.to_string()))
-                .max_gas(),
+                .gas(CALL_GAS),
         ),
     ];
     for (name, call) in cases.drain(..) {
@@ -133,7 +133,7 @@ async fn reservation_receipts() -> Result<()> {
         let tx = owner
             .call(vault.id(), "reserve")
             .args_json(args(id, amount))
-            .max_gas()
+            .gas(CALL_GAS)
             .transact()
             .await?;
         record(mode, &tx)?;
@@ -198,7 +198,7 @@ async fn reservation_receipts() -> Result<()> {
         let tx = owner
             .call(peer.id(), "confirm_refusal")
             .args_json(json!({"id":4}))
-            .max_gas()
+            .gas(CALL_GAS)
             .transact()
             .await?;
         record(&format!("resolution-{n}"), &tx)?;
@@ -216,7 +216,7 @@ async fn reservation_receipts() -> Result<()> {
     let wrong = owner
         .call(vault.id(), "recover_refusal")
         .args_json(json!({"id":4,"peer":owner.id(),"evidence_version":1}))
-        .max_gas()
+        .gas(CALL_GAS)
         .transact()
         .await?;
     assert!(
@@ -350,7 +350,7 @@ async fn interleaved() -> Result<()> {
         owner
             .call(vault.id(), "reserve")
             .args_json(json!({"id":id,"amount":amount,"peer":peer.id(),"beneficiary":peer.id()}))
-            .max_gas()
+            .gas(CALL_GAS)
     };
     let a = reserve(&p, 1, "4").transact_async().await?;
     held(&p, 1, "4").await?;
@@ -363,7 +363,7 @@ async fn interleaved() -> Result<()> {
     let release_b = owner
         .call(q.id(), "release")
         .args_json(json!({"id":2}))
-        .max_gas()
+        .gas(CALL_GAS)
         .transact()
         .await?;
     details(&worker.rpc_addr(), "release-b", &release_b)?;
@@ -376,7 +376,7 @@ async fn interleaved() -> Result<()> {
     let release_a = owner
         .call(p.id(), "release")
         .args_json(json!({"id":1}))
-        .max_gas()
+        .gas(CALL_GAS)
         .transact()
         .await?;
     details(&worker.rpc_addr(), "release-a", &release_a)?;
@@ -395,7 +395,7 @@ async fn interleaved() -> Result<()> {
         let resolution = owner
             .call(p.id(), "confirm_refusal")
             .args_json(json!({"id":1}))
-            .max_gas()
+            .gas(CALL_GAS)
             .transact()
             .await?;
         details(&worker.rpc_addr(), &format!("recovery-{step}"), &resolution)?;

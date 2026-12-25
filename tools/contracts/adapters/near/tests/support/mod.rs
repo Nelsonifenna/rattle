@@ -1,9 +1,11 @@
-use near_workspaces::result::ExecutionFinalResult;
+use near_workspaces::{result::ExecutionFinalResult, types::Gas};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::{env, fs, path::PathBuf};
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 pub const HOST: &str = "634bc8c5e14a53c2a622c787975201b1505ec07712b8159f38e97ede3607e114";
+// Keep the receipt budget stable when near-workspaces changes max_gas().
+pub const CALL_GAS: Gas = Gas::from_tgas(300);
 pub fn sha(b: &[u8]) -> String {
     format!("{:x}", Sha256::digest(b))
 }

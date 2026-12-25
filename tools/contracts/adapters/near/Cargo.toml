@@ -5,7 +5,7 @@ edition = "2021"
 publish = false
 
 [dependencies]
-near-workspaces = { version = "=0.21.0", default-features = false }
+near-workspaces = { version = "=0.24.2", default-features = false }
 tokio = { version = "=1.44.2", features = ["macros", "rt-multi-thread"] }
 
 [dev-dependencies]

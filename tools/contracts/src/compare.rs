@@ -464,8 +464,16 @@ fn evaluate(files: &mut Files, strict: bool, claim: &str) -> Result<Value> {
         report["uncoveredMethods"] = json!(["methods outside reserve and resolve"]);
         report["omittedFields"] = json!(["native fee ledger outside application credits"]);
     }
+    let saved = json_bytes(&report);
+    if saved.len() as u64 > input::BYTE_LIMIT {
+        return Err(Problem(
+            5,
+            "BYTE_LIMIT",
+            "Comparison report exceeds the replay limit".into(),
+        ));
+    }
+    files.insert("report.json".into(), saved);
     for (name, v) in [
-        ("report.json", report.clone()),
         ("expected.json", json!(expected)),
         ("actual.json", json!(actual)),
         ("graph.json", json!(graph)),

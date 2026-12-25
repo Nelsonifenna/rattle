@@ -111,8 +111,9 @@
       "id": "C09",
       "requirement": "Model/host/projection swap or saved mismatch detected before replay",
       "gate_status": "verified",
-      "scope": "Offline replay checks original lock, runtime file, projection, model, proof graph and installed tool identities. Reindexed substitutions and changed first mismatch fail",
+      "scope": "Offline replay checks original lock, runtime file, projection, model, proof graph and installed tool identities. Reindexed substitutions and changed first mismatch fail. A report above the replay limit stops the run before the bundle is written",
       "evidence": [
+        "tools/contracts/tests/offline.rs#report_must_fit_the_replay_limit_before_writing_a_bundle",
         "tools/contracts/tests/offline.rs#c09_reindexed_inputs_and_forged_first_difference_are_refused",
         "tools/contracts/tests/offline.rs#c09_relocking_a_changed_proof_does_not_authorize_it",
         "tools/contracts/src/compare.rs#validate_inputs"
@@ -419,9 +420,10 @@
       "id": "N11",
       "requirement": "Upgrade between send/callback and storage stake shortfall preserve version and atomic state per receipt",
       "gate_status": "verified",
-      "scope": "Deploy v2 between send and callback, check pending data under the new code. A storage stake shortfall rolls back both guest writes on a separate account",
+      "scope": "Deploy v2 between send and callback, check pending data under the new code. Give a separate account 3 NEAR and call with 300 Tgas. Check that the receiver fails after both writes and restores the original state and storage usage",
       "evidence": [
-        "tools/contracts/adapters/near/tests/fixtures.rs#fn flow_upgrade_and_storage"
+        "tools/contracts/adapters/near/tests/fixtures.rs#fn flow_upgrade_and_storage",
+        "tools/contracts/adapters/near/tests/support/mod.rs#const CALL_GAS"
       ]
     },
     {
