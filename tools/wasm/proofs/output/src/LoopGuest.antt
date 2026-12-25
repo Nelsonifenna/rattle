@@ -1,0 +1,80 @@
+-- The branch targets the innermost loop. A branch to either enclosing
+-- block would leave it, even with exactly the same immediate width.
+from Prim.Native.Nat use ℕ, zero, suc
+from RattleDenotation.Denotation use reserving
+from RattleDenotation.Operations use for_frame
+from RattleDenotation.Program use Program, enter
+from RattleWasm.Binary use byte
+from RattleWasm.Execution use zeros
+from RattleWasm.Machine use
+    Store, Frame, Label, frame, exit, repeat, active, block, loop, again, call
+from RattleWasm.Module use Module
+from RattleWasm.Numeric use i32
+from RattleWasm.Typing use
+    Expression, loop as typed-loop, block as typed-block, br, next, trap, end
+from RattleWasmOutput.Entry use locals, start
+from RattleWasmOutput.LoopSource use budget, body, thread, turns
+from RattleWasmOutput.LoopTrace use Route
+from RattleWasmOutput.Predict use Exact, exact
+from RattleWasmOutput.StaticRun use Slots, context, enter as first
+from RattleWasmOutput.Trace use entry
+from std.Bool use true
+from std.List use List, [], ◌∷◌
+from std.Option use some, none
+from std.Path use refl, ◌≡◌
+
+abbrev Words : Type 0
+Words = List ℕ
+
+abbrev branch : Words
+branch = [ 12, 0, 11, 11, 0, 11, 11 ]
+
+abbrev inside : Words
+inside = 3 ∷ 64 ∷ branch
+
+abbrev outer : Words
+outer = 2 ∷ 64 ∷ inside
+
+abbrev pub code : Words
+code = 2 ∷ 127 ∷ outer
+
+abbrev result : Label
+result = exit 1 [ 11 ] 0
+
+abbrev labels : List Label
+labels = [ exit 0 [ 0, 11, 11 ] 0, result ]
+
+target : Expression (context locals) [ [], [], [ i32 ], [ i32 ] ] 11 branch [] [] [ 11, 0, 11, 11 ]
+target = br {ty = []} {middle = []} (byte omega) refl end
+
+cycle : Expression (context locals) [ [], [ i32 ], [ i32 ] ] 11 inside [] [] [ 0, 11, 11 ]
+cycle = typed-loop {ty = none} target end
+
+block-body : Expression (context locals) [ [ i32 ], [ i32 ] ] 11 outer [] [ i32 ] [ 11 ]
+block-body = typed-block {ty = none} cycle (next trap end)
+
+abbrev pub top : ℕ → Frame
+top zero = frame 1 start.code [] [] []
+top (suc zero) = frame 1 code [] (zeros locals) []
+top (suc (suc zero)) = frame 1 outer [] (zeros locals) [ result ]
+top (suc (suc (suc zero))) = frame 1 inside [] (zeros locals) labels
+top (suc (suc (suc (suc n)))) = frame 1 branch [] (zeros locals) (repeat branch 0 ∷ labels)
+
+abbrev pub stack : ℕ → List Frame
+stack zero = []
+stack (suc _) = [ frame 1 [ 11 ] [] [] [] ]
+
+mod _ (m : Module) (facts : Slots m locals code) (st : Store) where
+  pub instruction : (n : ℕ) → Exact m (active (top n) (stack n) st)
+      (active (top (suc n)) (stack (suc n)) st)
+  instruction zero = exact (call (byte omega) facts.2 omega) (first m facts.2 st)
+  instruction (suc zero) = exact (block {ty = some i32} block-body) refl
+  instruction (suc (suc zero)) = exact (block {ty = none} cycle) refl
+  instruction (suc (suc (suc zero))) = exact (loop {ty = none} target) refl
+  instruction (suc (suc (suc (suc n)))) = exact (again (byte omega) refl) refl
+
+  pub follow : (p : Program) → enter p entry ≡ reserving true for_frame body → Route p m st
+  follow p hit = record {
+      top = top; stack = stack; thread = thread; credit = budget;
+      launch = refl; entry-point = refl; exact = instruction; turns = turns p hit
+    }

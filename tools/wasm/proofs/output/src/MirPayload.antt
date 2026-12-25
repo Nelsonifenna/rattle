@@ -1,0 +1,419 @@
+-- Encode the MIR syntax used by the machine in the compiler's Pack format.
+-- A byte above 255 marks a value with no representation in the file.
+from Prim.Native.Char use code
+from Prim.Native.String use String, [] as empty, ◌∷◌ as cons
+from RattleDenotation.Coroutine use resumed
+from RattleIeee.Arithmetic use Rounding, toward_zero, toward_negative, toward_positive, ties_away, ties_even
+from Prim.Native.Nat use ℕ, zero, suc, ◌%◌, ◌/◌
+from RattleIeee.Float use Format, binary32, binary64
+from RattleLanguage.Syntax use
+    Term, named_term, type_term, const_term, array_term, impl_term,
+    Place, deref, field_of, element_of, further, unaligned,
+    load, address_of, variant_at, static_pointer, store,
+    Function, Body, Statement, Ty, IntTy, Operand, Rvalue, Mode, UnaryOp, BinaryOp,
+    BulkOp, AbortKind, FunctionRef, GenericArg,
+    unit, bool, usize, isize, raw_pointer, non_null, int, float, maybe_nan, generic,
+    u8, u16, u32, u64, u128, i8, i16, i32, i64, i128,
+    copy, constant,
+    operand, unary, binary, cast, truncating_cast, saturating_cast, bit_cast,
+    construct, extract, variant_of, size_of, align_of, const_value,
+    strict, wrapping, saturating, any_nan,
+    neg, not as unot, leading_zeros, trailing_zeros, count_ones, swap_bytes, reverse_bits,
+    add, sub, mul, div, rem, bit_and, bit_or, bit_xor, bit_nand, shl, shr,
+    rotate_left, rotate_right, eq, ne, lt, le, gt, ge, three_way,
+    copy_bytes, copy_nonoverlapping, fill_bytes, compare_bytes,
+    user_abort, stack_overflow, heap_overflow, type_overflow, table_overflow,
+    skip, seq, assign, bulk, call, with_storage, cond as mir-cond, block, loop, exit,
+    return, label, abort, unreachable, function, indirect, indirect_c, known,
+    switch, Arms, arm, otherwise,
+    array, simd, maybe_uninit, simd_term, part_term, apply_term,
+    from_table, table_part, method, abs, is_nan, canonical, sqrt, to_whole,
+    min, max, minimum, maximum, copy_sign, bit_deposit, bit_extract, carryless_mul,
+    WideOp, overflowing_add, overflowing_sub, overflowing_mul, widening_mul, widening_carryless_mul,
+    Ordering, acquire_release, seq_cst, Intrinsic, wide, funnel_shl, funnel_shr, select,
+    repeat, black_box, transmute, prefetch, spin_loop, offset, distance, addr, with_addr,
+    expose_provenance, with_exposed_provenance, map_pages, unmap_pages, remap_pages,
+    atomic_load, atomic_store, swap, compare_exchange, fetch, fence, spawn, wait, wake, system_call,
+    mul_add, rounding_cast, choose_bits, size_from, align_from, is_same, function_pointer,
+    c_function_pointer, table_pointer, thread_local_pointer, intrinsic,
+    Mask, true_lanes, top_bits, set_bits, first_lanes, VectorOp, each_lane, all_ones_if, lane_indices,
+    fold, get_lane, set_lane, shuffle, shuffle_by, swizzle, to_bools, to_bitmask, from_array,
+    to_array, reinterpret, masked_load, gather, masked_store, scatter, sha256_rounds, sha256_schedule,
+    vector, read_constant, with_witness
+from native.Bool use ltb
+from native.List use length
+from std.Bool use Bool, cond, true, ◌&&◌
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Option use Option, some, none
+
+abbrev pub Bytes : Type 0
+Bytes = List ℕ
+
+abbrev pub little : ℕ → ℕ → Bytes
+little zero _ = []
+little (suc k) n = (n % 256) ∷ little k (n / 256)
+
+abbrev pub word : ℕ → Bytes
+word n = cond (ltb n 18446744073709551616) (little 8 n) [ 256 ]
+
+abbrev pub fixed-count : ℕ → Bytes
+fixed-count n = cond (ltb n 4294967296) (little 4 n) [ 256 ]
+
+abbrev pub encode-count : ℕ → Bytes
+encode-count n = cond (ltb n 255) [ n ] (255 ∷ fixed-count n)
+
+abbrev pub encode-raw : ℕ → Bytes → Bytes
+encode-raw zero _ = [ 0 ]
+encode-raw (suc n) xs = encode-count (suc (suc n)) ++ fixed-count (length xs) ++ xs
+
+abbrev pub encode-int : IntTy → ℕ
+encode-int u8 = 0
+encode-int u16 = 1
+encode-int u32 = 2
+encode-int u64 = 3
+encode-int u128 = 4
+encode-int i8 = 5
+encode-int i16 = 6
+encode-int i32 = 7
+encode-int i64 = 8
+encode-int i128 = 9
+
+abbrev encode-format : Format → ℕ
+encode-format binary32 = 0
+encode-format binary64 = 1
+
+abbrev pub encode-ty : Ty → Bytes
+encode-ty unit = [ 0 ]
+encode-ty bool = [ 1 ]
+encode-ty usize = [ 2 ]
+encode-ty isize = [ 3 ]
+encode-ty raw_pointer = [ 4 ]
+encode-ty non_null = [ 5 ]
+encode-ty (int k) = [ 6, encode-int k ]
+encode-ty (float f) = [ 7, encode-format f ]
+encode-ty (maybe_nan f) = [ 8, encode-format f ]
+encode-ty (generic i) = 9 ∷ encode-count i
+encode-ty _ = [ 256 ]
+
+abbrev encode-list : {A : Type 0} → (A → Bytes) → List A → Bytes
+encode-list f [] = []
+encode-list f (x ∷ xs) = f x ++ encode-list f xs
+
+abbrev pub encode-vector : {A : Type 0} → (A → Bytes) → List A → Bytes
+encode-vector f xs = encode-raw (length xs) (encode-list f xs)
+
+-- The compiler uses the shortest width for each switch key.
+abbrev pub encode-key : ℕ → Bytes
+encode-key n =
+    cond (ltb n 4294967296) (0 ∷ encode-count n)
+    (cond (ltb n 18446744073709551616) (1 ∷ little 8 n)
+    (cond (ltb n 340282366920938463463374607431768211456) (2 ∷ little 16 n) [ 256 ]))
+
+abbrev pub encode-operand : Operand → Bytes
+encode-operand (copy i) = 0 ∷ encode-count i
+encode-operand (constant t n) =
+    cond (ltb n 18446744073709551616) (1 ∷ (encode-ty t ++ little 8 n))
+      (cond (ltb n 340282366920938463463374607431768211456)
+        (2 ∷ (encode-ty t ++ (2 ∷ little 16 n))) [ 256 ])
+
+abbrev encode-mode : Mode → ℕ
+encode-mode strict = 0
+encode-mode wrapping = 1
+encode-mode saturating = 2
+encode-mode any_nan = 3
+
+abbrev rounding : Rounding → ℕ
+rounding toward_zero = 0
+rounding toward_negative = 1
+rounding toward_positive = 2
+rounding ties_away = 3
+rounding ties_even = 4
+
+abbrev encode-unary : UnaryOp → Bytes
+encode-unary neg = [ 0 ]
+encode-unary unot = [ 1 ]
+encode-unary (abs m) = [ 2, encode-mode m ]
+encode-unary leading_zeros = [ 3 ]
+encode-unary trailing_zeros = [ 4 ]
+encode-unary count_ones = [ 5 ]
+encode-unary swap_bytes = [ 6 ]
+encode-unary reverse_bits = [ 7 ]
+encode-unary is_nan = [ 8 ]
+encode-unary canonical = [ 9 ]
+encode-unary (sqrt m) = [ 10, encode-mode m ]
+encode-unary (to_whole m r) = [ 11, encode-mode m, rounding r ]
+
+abbrev encode-binary : BinaryOp → Bytes
+encode-binary (add m) = [ 0, encode-mode m ]
+encode-binary (sub m) = [ 1, encode-mode m ]
+encode-binary (mul m) = [ 2, encode-mode m ]
+encode-binary (div m) = [ 3, encode-mode m ]
+encode-binary (rem m) = [ 4, encode-mode m ]
+encode-binary (min m) = [ 5, encode-mode m ]
+encode-binary (max m) = [ 6, encode-mode m ]
+encode-binary (minimum m) = [ 7, encode-mode m ]
+encode-binary (maximum m) = [ 8, encode-mode m ]
+encode-binary copy_sign = [ 9 ]
+encode-binary bit_and = [ 10 ]
+encode-binary bit_or = [ 11 ]
+encode-binary bit_xor = [ 12 ]
+encode-binary bit_nand = [ 13 ]
+encode-binary (shl m) = [ 14, encode-mode m ]
+encode-binary (shr m) = [ 15, encode-mode m ]
+encode-binary rotate_left = [ 16 ]
+encode-binary rotate_right = [ 17 ]
+encode-binary bit_deposit = [ 18 ]
+encode-binary bit_extract = [ 19 ]
+encode-binary carryless_mul = [ 20 ]
+encode-binary eq = [ 21 ]
+encode-binary ne = [ 22 ]
+encode-binary lt = [ 23 ]
+encode-binary le = [ 24 ]
+encode-binary gt = [ 25 ]
+encode-binary ge = [ 26 ]
+encode-binary three_way = [ 27 ]
+
+abbrev encode-bulk : BulkOp → ℕ
+encode-bulk copy_bytes = 0
+encode-bulk copy_nonoverlapping = 1
+encode-bulk fill_bytes = 2
+encode-bulk compare_bytes = 3
+
+abbrev encode-abort : AbortKind → ℕ
+encode-abort user_abort = 0
+encode-abort stack_overflow = 1
+encode-abort heap_overflow = 2
+encode-abort type_overflow = 3
+encode-abort table_overflow = 4
+
+abbrev encode-generic : GenericArg → Bytes
+encode-generic (known i) = 0 ∷ encode-count i
+encode-generic (from_table x) = 1 ∷ encode-operand x
+encode-generic (table_part x i) = 2 ∷ (encode-operand x ++ encode-count i)
+
+abbrev encode-callee : FunctionRef → Bytes
+encode-callee (function id gs) = 0 ∷ (word id ++ encode-vector encode-generic gs)
+encode-callee (method witness id i gs) =
+    1 ∷ (encode-generic witness ++ word id ++ encode-count i ++ encode-vector encode-generic gs)
+encode-callee (indirect p) = 2 ∷ encode-operand p
+encode-callee (indirect_c p) = 3 ∷ encode-operand p
+
+-- Walk from the outer projection back to the base pointer. The file
+-- stores the same projections in the order in which they are applied.
+abbrev place-bytes : Place → List Bytes → Bytes
+place-bytes (deref ptr t) parts = encode-operand ptr ++ encode-ty t ++ encode-vector (λ x. x) parts
+place-bytes (field_of p v i) parts = place-bytes p ((0 ∷ (encode-count v ++ encode-count i)) ∷ parts)
+place-bytes (element_of p x) parts = place-bytes p ((1 ∷ encode-operand x) ∷ parts)
+place-bytes (further p x) parts = place-bytes p ((2 ∷ encode-operand x) ∷ parts)
+place-bytes (unaligned p) parts = place-bytes p ([ 3 ] ∷ parts)
+
+abbrev pub encode-term : Term → Bytes
+encode-term (named_term id args) = 4 ∷ (word id ++ encode-vector encode-count args)
+encode-term (type_term (array t n)) = 1 ∷ (encode-ty t ++ word n)
+encode-term (type_term (simd t n)) = 2 ∷ (encode-ty t ++ encode-count n)
+encode-term (type_term (maybe_uninit t)) = 3 ∷ encode-ty t
+encode-term (type_term t) = 0 ∷ encode-ty t
+encode-term (const_term n) = 5 ∷ word n
+encode-term (array_term ty n) = 6 ∷ (encode-count ty ++ encode-count n)
+encode-term (impl_term id args) = 8 ∷ (word id ++ encode-vector encode-count args)
+encode-term (simd_term ty n) = 7 ∷ (encode-count ty ++ encode-count n)
+encode-term (part_term i j) = 9 ∷ (encode-count i ++ encode-count j)
+encode-term (apply_term i args) = 10 ∷ (encode-count i ++ encode-vector encode-count args)
+
+abbrev atomic-order : Ordering → ℕ
+atomic-order acquire_release = 0
+atomic-order seq_cst = 1
+
+abbrev wide-op : WideOp → ℕ
+wide-op overflowing_add = 0
+wide-op overflowing_sub = 1
+wide-op overflowing_mul = 2
+wide-op widening_mul = 3
+wide-op widening_carryless_mul = 4
+
+-- A system call name uses a fixed u32 byte count. The MIR meaning
+-- maps each byte to a character with the same code.
+abbrev name : String → Bytes
+name empty = []
+name (cons c rest) = code c ∷ name rest
+
+abbrev encode-intrinsic : Intrinsic → Bytes
+encode-intrinsic (wide op t) = 0 ∷ wide-op op ∷ encode-ty t
+encode-intrinsic funnel_shl = [ 1 ]
+encode-intrinsic funnel_shr = [ 2 ]
+encode-intrinsic (select t) = 3 ∷ encode-ty t
+encode-intrinsic (repeat t) = 4 ∷ encode-ty t
+encode-intrinsic (black_box t) = 5 ∷ encode-ty t
+encode-intrinsic (transmute a b) = 6 ∷ (encode-ty a ++ encode-ty b)
+encode-intrinsic prefetch = [ 7 ]
+encode-intrinsic spin_loop = [ 8 ]
+encode-intrinsic offset = [ 9 ]
+encode-intrinsic distance = [ 10 ]
+encode-intrinsic addr = [ 11 ]
+encode-intrinsic with_addr = [ 12 ]
+encode-intrinsic expose_provenance = [ 13 ]
+encode-intrinsic with_exposed_provenance = [ 14 ]
+encode-intrinsic map_pages = [ 15 ]
+encode-intrinsic unmap_pages = [ 16 ]
+encode-intrinsic (atomic_load o t) = 17 ∷ atomic-order o ∷ encode-ty t
+encode-intrinsic (atomic_store o t) = 18 ∷ atomic-order o ∷ encode-ty t
+encode-intrinsic (swap o t) = 19 ∷ atomic-order o ∷ encode-ty t
+encode-intrinsic (compare_exchange o t) = 20 ∷ atomic-order o ∷ encode-ty t
+encode-intrinsic (fetch op o t) = 21 ∷ (encode-binary op ++ (atomic-order o ∷ encode-ty t))
+encode-intrinsic fence = [ 22 ]
+encode-intrinsic spawn = [ 23 ]
+encode-intrinsic wait = [ 24 ]
+encode-intrinsic wake = [ 25 ]
+encode-intrinsic (system_call s) = 26 ∷ (fixed-count (length (name s)) ++ name s)
+encode-intrinsic remap_pages = [ 27 ]
+
+abbrev pub encode-rvalue : Rvalue → Bytes
+encode-rvalue (operand x) = 0 ∷ encode-operand x
+encode-rvalue (unary op t x) = 1 ∷ (encode-unary op ++ encode-ty t ++ encode-operand x)
+encode-rvalue (binary op t x y) = 2 ∷ (encode-binary op ++ encode-ty t ++ encode-operand x ++ encode-operand y)
+encode-rvalue (mul_add m t a b c) =
+    3 ∷ encode-mode m ∷ (encode-ty t ++ encode-operand a ++ encode-operand b ++ encode-operand c)
+encode-rvalue (cast a b x) = 4 ∷ (encode-ty a ++ encode-ty b ++ encode-operand x)
+encode-rvalue (truncating_cast a b x) = 5 ∷ (encode-ty a ++ encode-ty b ++ encode-operand x)
+encode-rvalue (saturating_cast a b x) = 6 ∷ (encode-ty a ++ encode-ty b ++ encode-operand x)
+encode-rvalue (bit_cast a b x) = 7 ∷ (encode-ty a ++ encode-ty b ++ encode-operand x)
+encode-rvalue (rounding_cast m a b x) = 8 ∷ encode-mode m ∷ (encode-ty a ++ encode-ty b ++ encode-operand x)
+encode-rvalue (choose_bits f x) = 9 ∷ encode-format f ∷ encode-operand x
+encode-rvalue (construct t v xs) = 10 ∷ (encode-ty t ++ encode-count v ++ encode-vector encode-operand xs)
+encode-rvalue (extract x v i) = 11 ∷ (encode-operand x ++ encode-count v ++ encode-count i)
+encode-rvalue (variant_of x) = 12 ∷ encode-operand x
+encode-rvalue (load p) = 13 ∷ place-bytes p []
+encode-rvalue (address_of p) = 14 ∷ place-bytes p []
+encode-rvalue (variant_at p) = 15 ∷ place-bytes p []
+encode-rvalue (size_of t) = 16 ∷ encode-ty t
+encode-rvalue (align_of t) = 17 ∷ encode-ty t
+encode-rvalue (size_from a) = 18 ∷ encode-generic a
+encode-rvalue (align_from a) = 19 ∷ encode-generic a
+encode-rvalue (const_value i) = 20 ∷ encode-count i
+encode-rvalue (is_same x y) = 21 ∷ (encode-generic x ++ encode-generic y)
+encode-rvalue (function_pointer f) = 22 ∷ encode-callee f
+encode-rvalue (c_function_pointer id) = 23 ∷ word id
+encode-rvalue (table_pointer i) = 24 ∷ encode-count i
+encode-rvalue (static_pointer id) = 25 ∷ word id
+encode-rvalue (thread_local_pointer id) = 26 ∷ word id
+encode-rvalue (intrinsic op args) = 27 ∷ (encode-intrinsic op ++ encode-vector encode-operand args)
+
+abbrev encode-mask : Mask → Bytes
+encode-mask (true_lanes x) = 0 ∷ encode-operand x
+encode-mask (top_bits x) = 1 ∷ encode-operand x
+encode-mask (set_bits x) = 2 ∷ encode-operand x
+encode-mask (first_lanes x) = 3 ∷ encode-operand x
+
+abbrev optional-count : Option ℕ → Bytes
+optional-count none = [ 0 ]
+optional-count (some k) = 1 ∷ encode-count k
+
+abbrev vector-op : VectorOp → Bytes
+vector-op (each_lane e) = 0 ∷ encode-rvalue e
+vector-op (all_ones_if e) = 1 ∷ encode-rvalue e
+vector-op lane_indices = [ 2 ]
+vector-op (select m x y) = 3 ∷ (encode-mask m ++ encode-operand x ++ encode-operand y)
+vector-op (fold op x y) = 4 ∷ (encode-binary op ++ encode-operand x ++ encode-operand y)
+vector-op (get_lane x i) = 5 ∷ (encode-operand x ++ encode-operand i)
+vector-op (set_lane x i y) = 6 ∷ (encode-operand x ++ encode-operand i ++ encode-operand y)
+vector-op (shuffle x y is) = 7 ∷ (encode-operand x ++ encode-operand y ++ encode-vector encode-count is)
+vector-op (shuffle_by x y z) = 8 ∷ (encode-operand x ++ encode-operand y ++ encode-operand z)
+vector-op (swizzle k x y) = 9 ∷ (optional-count k ++ encode-operand x ++ encode-operand y)
+vector-op (to_bools m) = 10 ∷ encode-mask m
+vector-op (to_bitmask x) = 11 ∷ encode-operand x
+vector-op (from_array x) = 12 ∷ encode-operand x
+vector-op (to_array x) = 13 ∷ encode-operand x
+vector-op (reinterpret x) = 14 ∷ encode-operand x
+vector-op (masked_load m x y) = 15 ∷ (encode-mask m ++ encode-operand x ++ encode-operand y)
+vector-op (gather m x y) = 16 ∷ (encode-mask m ++ encode-operand x ++ encode-operand y)
+vector-op (masked_store m x y) = 17 ∷ (encode-mask m ++ encode-operand x ++ encode-operand y)
+vector-op (scatter m x y) = 18 ∷ (encode-mask m ++ encode-operand x ++ encode-operand y)
+vector-op (sha256_rounds x y) = 19 ∷ (encode-operand x ++ encode-operand y)
+vector-op (sha256_schedule x) = 20 ∷ encode-operand x
+
+abbrev body-len : Body → ℕ
+body-len skip = 0
+body-len (seq _ more) = suc (body-len more)
+
+abbrev arm-count : Arms → ℕ
+arm-count (arm _ _ rest) = suc (arm-count rest)
+arm-count (otherwise _) = 0
+
+abbrev mutual
+  encode-stmts : Body → Bytes
+  encode-stmts skip = []
+  encode-stmts (seq s tail) = encode-stmt s ++ encode-stmts tail
+
+  encode-stmt : Statement → Bytes
+  encode-stmt (assign i rhs) = 0 ∷ (encode-count i ++ encode-rvalue rhs)
+  encode-stmt (store p x) = 1 ∷ (place-bytes p [] ++ encode-operand x)
+  encode-stmt (vector i op) = 2 ∷ (encode-count i ++ vector-op op)
+  encode-stmt (bulk i op xs) = 3 ∷ (encode-count i ++ (encode-bulk op ∷ encode-vector encode-operand xs))
+  encode-stmt (call i ref xs) = 4 ∷ (encode-count i ++ encode-callee ref ++ encode-vector encode-operand xs)
+  encode-stmt (read_constant i witness id j) =
+      5 ∷ (encode-count i ++ encode-generic witness ++ word id ++ encode-count j)
+  encode-stmt (with_storage i t b) = 6 ∷ (encode-count i ++ encode-ty t ++ encode-raw (body-len b) (encode-stmts b))
+  encode-stmt (with_witness x id terms vars b) =
+      7 ∷ (encode-operand x ++ word id ++ encode-vector encode-term terms ++ encode-vector encode-ty vars ++
+        encode-raw (body-len b) (encode-stmts b))
+  encode-stmt (mir-cond x a b) = 8 ∷ (encode-operand x ++ encode-raw (body-len a) (encode-stmts a) ++ encode-raw (body-len b) (encode-stmts b))
+  encode-stmt (switch x cases) =
+      9 ∷ (encode-operand x ++ encode-raw (arm-count cases) (encode-arms cases) ++ encode-default cases)
+  encode-stmt (block b) = 10 ∷ encode-raw (body-len b) (encode-stmts b)
+  encode-stmt (loop b) = 11 ∷ encode-raw (body-len b) (encode-stmts b)
+  encode-stmt (exit i) = 12 ∷ encode-count i
+  encode-stmt (return x) = 13 ∷ encode-operand x
+  encode-stmt (label i) = 14 ∷ encode-count i
+  encode-stmt (abort k) = [ 15, encode-abort k ]
+  encode-stmt unreachable = [ 16 ]
+
+  encode-arms : Arms → Bytes
+  encode-arms (otherwise _) = []
+  encode-arms (arm keys b rest) =
+      encode-vector encode-key keys ++ encode-raw (body-len b) (encode-stmts b) ++ encode-arms rest
+
+  encode-default : Arms → Bytes
+  encode-default (arm _ _ rest) = encode-default rest
+  encode-default (otherwise b) = encode-raw (body-len b) (encode-stmts b)
+
+-- The file stores the written function and its entry mode separately.
+-- On resume, the MIR machine uses a switch on the saved tag.
+pub data Entry : Type 0 where
+  start : Entry
+  resume : Place → ℕ → ℕ → Entry
+
+pub record Definition : Type 0 where
+  pub entry : Entry
+  pub written : Function
+
+abbrev enter : Entry → Function → Function
+enter start f = f
+enter (resume tag local labels) f =
+    resumed (record { function = f; tag = tag; tag_local = local; label_count = labels })
+
+abbrev pub meaning : Definition → Function
+meaning d = enter d.entry d.written
+
+abbrev encode-entry : Entry → Bytes
+encode-entry start = [ 0 ]
+encode-entry (resume t i labels) = 1 ∷ (place-bytes t [] ++ encode-count i ++ encode-count labels)
+
+abbrev pub payload : Definition → Bytes
+payload d =
+    let f = d.written in
+    encode-count f.generics.parameter_count ++ encode-vector encode-term f.generics.terms ++
+    encode-vector encode-ty f.parameters ++ encode-ty f.result ++
+    encode-vector encode-ty f.variables ++ encode-entry d.entry ++
+    encode-raw (body-len f.body) (encode-stmts f.body)
+
+abbrev pub encode-function : Function → Bytes
+encode-function f = payload (record { entry = start; written = f })
+
+-- A semantic type without a wire form or a number outside its field
+-- width must never collide with bytes emitted by the compiler.
+abbrev pub octets : Bytes → Bool
+octets [] = true
+octets (b ∷ bs) = ltb b 256 && octets bs
+
+abbrev pub pack : Definition → Option Bytes
+pack d = let bytes = payload d in cond (octets bytes) (some bytes) none

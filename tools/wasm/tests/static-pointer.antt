@@ -1,0 +1,76 @@
+pub mod Kit
+pub mod Proof
+
+-- The installed libraries contribute 1,810 private statics. The program
+-- reads block 1,811, then dereferences the pointer it holds to block 1,810.
+from Application.Kit use installed, joined, files
+from Application.Proof use app-pointer, file-pointer, pos-pointer, checked-pointer, reads-pointer, matched-pointer
+from Prim.Native.Nat use ℕ
+from RattleDenotation.Operations use for_frame
+from RattleTrees.Proofs.Tree use root-node, pure-bind, node-bind
+from std.List use List, [], ◌∷◌
+from std.Option use some
+from RattleWasmOutput.StaticInstalled use
+    Inputs, Allocated, Answers, Visible, Execution as Installed, prove, at-index
+from RattleWasmOutput.StaticIndex use locate, read
+from RattleWasmOutput.StaticDialogue use Entry, Reply, room, found, loaded, payload
+from RattleWasmOutput.MirBoot use library-data
+from RattleMemory.Memory use pointer_into
+from RattleLanguage.Value use no_provenance, to_block
+from native.List use length
+from std.Path use refl, ◌≡◌, sym, ◌∙◌
+
+abbrev story : ℕ → ℕ → List Reply
+story target pointer = [
+    room for_frame, found 7938153492746559787 (pointer_into pointer 8454152),
+    loaded (pointer_into pointer 8454152) 8 8 (payload 8454152 8 8454160 (to_block target)),
+    loaded (pointer_into target 8454160) 1 1 (payload 8454160 1 42 no_provenance)
+]
+
+abbrev trace : List Reply
+trace = story 1810 1811
+
+pub body : Entry app-pointer 42 trace
+body p main = simp (main, pure-bind, node-bind, root-node)
+    (refl, (refl, (refl, refl, refl, (refl, refl, refl, refl))))
+
+pub offset : length (library-data files) ≡ 1810
+offset = refl
+
+pub allocated : Allocated app-pointer files pos-pointer
+allocated = refl
+
+pub visible : Visible app-pointer file-pointer files pos-pointer
+visible = refl
+
+pub memory-answers : Answers app-pointer files pos-pointer 1810 reads-pointer trace
+memory-answers lib seen =
+    let ptr = locate seen 7938153492746559787 0 (pointer_into 1811 8454152) refl refl in
+    let num = locate seen 4673725140420861454 0 (pointer_into 1810 8454160) refl refl in
+    let first = read seen 1 8454152 8 8 (payload 8454152 8 8454160 (to_block 1810)) refl in
+    let second = read seen 0 8454160 1 1 (payload 8454160 1 42 no_provenance) refl in
+    (refl, (refl, refl, ptr, (refl, refl, refl),
+    (ptr, refl, refl, refl, first, (refl, (refl, refl, refl),
+    (num, refl, refl, refl, second, (refl, (refl, refl, refl), tt))))))
+
+pub inputs-pointer : Inputs app-pointer file-pointer files pos-pointer 1810 42 reads-pointer trace
+inputs-pointer = record {
+    kit = installed; joined = joined; depth = refl; placed = allocated; shared = visible;
+    count = offset; body = body; memory = memory-answers
+}
+
+pub complete : Installed checked-pointer inputs-pointer
+complete = prove checked-pointer inputs-pointer matched-pointer
+
+-- With the two standalone block IDs the entry still computes 42. The first
+-- lookup in the installed memory must reject that same transcript.
+pub stale-body : Entry app-pointer 42 (story 0 1)
+stale-body p main = simp (main, pure-bind, node-bind, root-node)
+    (refl, (refl, (refl, refl, refl, (refl, refl, refl, refl))))
+
+pub reject-stale : Answers app-pointer files pos-pointer 1810 reads-pointer (story 0 1) → ⊥
+reject-stale wrong =
+    let different : some (pointer_into 1811 8454152) ≡ some (pointer_into 1 8454152) =
+          sym (at-index checked-pointer inputs-pointer {other = trace} memory-answers).1.2 ∙
+          (at-index checked-pointer inputs-pointer {other = story 0 1} wrong).1.2 in
+    absurd (cc different)

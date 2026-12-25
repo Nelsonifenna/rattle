@@ -1,0 +1,136 @@
+-- The installed core method is an ordinary MIR function. Resolve the name
+-- and body, then run that definition at arbitrary unsigned operands.
+from Prim.Native.Nat use ℕ, zero, suc, ◌%◌, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌^◌
+from RattleDenotation.Denotation use reserving
+from RattleDenotation.Operations use Invocation, call, for_frame, for_tables
+from RattleDenotation.Program use Program, enter
+from RattleLanguage.Syntax use
+    Function, type_term, binary, BinaryOp, add, sub, mul, wrapping, copy, int, u32, non_null, usize, unit, raw_pointer
+from RattleIntegers.Integer use pos, modulo, ◌-ℤ◌
+from RattleLanguage.Types use scalar
+from RattleTrees.Proofs.Tree use pure-bind
+from RattleTrees.Tree use pure
+from RattleWasmOutput.CounterLinks use Library
+from RattleWasmOutput.MirDecoder use Bytes, lookup-id
+from RattleWasmOutput.MirUnpack use row
+from RattleWasmOutput.MirExpanded use wire
+from RattleWasmOutput.MirInitial use native
+from RattleWasmOutput.MirInstalled use Certified
+from RattleWasmOutput.MirLink use Image, function-at, link
+from RattleWasmOutput.MirPayload use encode-function
+from RattleWasmOutput.MirSelected use Query, select, enters
+from RattleWasmOutput.PureWord use word
+from RattleWasmOutput.Source use ascii
+from RattleWasmOutput.StructuredSource use SFunc, lower-func, sseq, sassign, sreturn
+from package.native.Bool use leb, leb-eq-true_iff, leb-eq-false_iff
+from package.native.Nat use add-zero, sub-zero, mod-lt, mod-eq_of_lt, add-mod_left
+from std.Bool use Bool, true, false
+from std.List use List, [], ◌∷◌, ◌++◌, map
+from std.Option use Option, some
+from std.Path use refl, ◌≡◌
+
+pub data Op : Type 0 where
+  plus minus times : Op
+
+abbrev pub id : Op → ℕ
+id plus = 9782134879525959944
+id minus = 687487658527701411
+id times = 11887117572019382255
+
+abbrev pub suffix : Op → Bytes
+suffix plus = ascii "wrapping_add"
+suffix minus = ascii "wrapping_sub"
+suffix times = ascii "wrapping_mul"
+
+abbrev pub name : Op → Bytes
+name x = ascii "core::num::unsigned::arithmetic::impl-u32::" ++ suffix x
+
+abbrev pub operator : Op → BinaryOp
+operator plus = add wrapping
+operator minus = sub wrapping
+operator times = mul wrapping
+
+abbrev pub method : Op → SFunc
+method x = record {
+    terms = [ type_term (int u32) ];
+    parameters = [ int u32, int u32 ]; result = int u32;
+    variables = [ int u32, non_null, non_null, usize, int u32, unit, raw_pointer, non_null, non_null ];
+    body = sseq (sassign 2 (binary (operator x) (int u32) (copy 0) (copy 1))) (sreturn (copy 2))
+  }
+
+abbrev pub definition : Op → Function
+definition x = lower-func (method x)
+
+abbrev pub body : Op → Bytes
+body x = encode-function (definition x)
+
+-- The first file is core.rtm. Require this same record there so that
+-- adding a definition to the application cannot stand in for the library.
+abbrev pub InCore : Op → List Library → Type 0
+InCore _ [] = ⊥
+InCore x (lib ∷ _) = lookup-id (id x) (map row lib.functions) ≡
+    some (record { id = id x; name = name x; body = body x })
+
+abbrev pub Present : Op → Bytes → List Library → Type 0
+Present x app xs = Query app xs (name x) (id x) (body x) × InCore x xs
+
+pub resolves : {app : Bytes} {xs : List Library} {host : Option ℕ} (x : Op) (c : Certified app xs host) →
+    (i : Image) → link (wire xs app) ≡ some i → Present x app xs → function-at i (id x) ≡ some (definition x)
+resolves plus c i parsed h =
+    enters i _ _ _ (select c i parsed _ _ _ h.0) (definition plus) refl
+resolves minus c i parsed h =
+    enters i _ _ _ (select c i parsed _ _ _ h.0) (definition minus) refl
+resolves times c i parsed h =
+    enters i _ _ _ (select c i parsed _ _ _ h.0) (definition times) refl
+
+abbrev pub apply : Op → ℕ → ℕ → ℕ
+apply plus a b = (a + b) % 2 ^ 32
+apply minus a b = (2 ^ 32 + a - b) % 2 ^ 32
+apply times a b = (a * b) % 2 ^ 32
+
+pub bounded : (x : Op) (a b : ℕ) → apply x a b < 2 ^ 32
+bounded plus a b = mod-lt (a + b) omega
+bounded minus a b = mod-lt (2 ^ 32 + a - b) omega
+bounded times a b = mod-lt (a * b) omega
+
+abbrev pub invoke : Op → ℕ → ℕ → Invocation
+invoke x a b = call (record { id = id x; generic_args = [] }) [ word a, word b ] (scalar (int u32))
+
+range : (x : ℕ) → x < 2 ^ 32 → leb x 4294967295 ≡ true
+range x small = (leb-eq-true_iff x 4294967295).1 omega
+
+-- MIR subtracts in the integers and reinterprets the low 32 bits.
+-- WASM adds the modulus before subtracting in the naturals.
+pub difference : (a b : ℕ) → b < 2 ^ 32 →
+    modulo (pos a -ℤ pos b) (2 ^ 32) ≡ apply minus a b
+difference a zero small = rw (add-zero a, sub-zero (2 ^ 32 + a), add-mod_left (2 ^ 32) a) refl
+difference a (suc b) small = cases (leb (suc b) a) refl
+  where
+    cases : (test : Bool) → leb (suc b) a ≡ test →
+        modulo (pos a -ℤ pos (suc b)) (2 ^ 32) ≡ apply minus a (suc b)
+    cases true h =
+        let le = (leb-eq-true_iff (suc b) a).0 h in
+        let same : 2 ^ 32 + a - suc b ≡ 2 ^ 32 + (a - suc b) = omega in
+        rw (h, same, add-mod_left (2 ^ 32) (a - suc b)) refl
+    cases false h =
+        let lt = (leb-eq-false_iff (suc b) a).0 h in
+        let left : suc b - suc a < 2 ^ 32 = omega in
+        let right : 2 ^ 32 + a - suc b < 2 ^ 32 = omega in
+        rw h (rw (mod-eq_of_lt left, mod-eq_of_lt right) omega)
+
+pub computes : (x : Op) (p : Program) → p.functions (id x) ≡ some (definition x) →
+    (a b : ℕ) → a < 2 ^ 32 → b < 2 ^ 32 →
+    enter (native p) (invoke x a b) ≡
+      reserving true for_frame (reserving true for_tables (pure (word (apply x a b))))
+computes plus p found a b u v =
+    simp (found, add-zero, pure-bind, (leb-eq-true_iff 0 a).1 omega, range a u,
+          (leb-eq-true_iff 0 b).1 omega, range b v,
+          (leb-eq-true_iff 0 (apply plus a b)).1 omega, range _ (bounded plus a b))
+computes minus p found a b u v =
+    simp (found, add-zero, pure-bind, (leb-eq-true_iff 0 a).1 omega, range a u,
+          (leb-eq-true_iff 0 b).1 omega, range b v, difference a b v,
+          (leb-eq-true_iff 0 (apply minus a b)).1 omega, range _ (bounded minus a b))
+computes times p found a b u v =
+    simp (found, add-zero, pure-bind, (leb-eq-true_iff 0 a).1 omega, range a u,
+          (leb-eq-true_iff 0 b).1 omega, range b v,
+          (leb-eq-true_iff 0 (apply times a b)).1 omega, range _ (bounded times a b))

@@ -1,0 +1,8 @@
+{
+    "imports": [],
+    "exports": [
+        { "name": "advance", "params": ["i32", "i32"], "results": ["i32"] },
+        { "name": "distance", "params": ["i32", "i32"], "results": ["i32"] },
+        { "name": "stride", "params": ["i32", "i32"], "results": ["i32"] }
+    ]
+}

@@ -1,0 +1,69 @@
+-- Decode a Core u32 and recover the binary judgement used by the
+-- machine. Padded encodings are valid. Only four bits fit in byte five.
+from Prim.Native.Nat use ℕ, suc, zero, ◌<◌, ◌+◌, ◌-◌, ◌*◌
+from RattleWasm.Binary use Unsigned, terminal, continued
+from native.List use length
+from native.Bool use ltb, ltb-eq-true_iff, ltb-eq-false_iff
+from std.Bool use Bool, cond, true, false
+from std.List use List, [], ◌∷◌
+from std.Option use Option, some, none
+from std.Path use refl, ◌≡◌
+
+abbrev Words : Type 0
+Words = List ℕ
+
+abbrev Result : Type 0
+Result = Option (ℕ × Words)
+
+abbrev extend : ℕ → Result → Result
+extend _ none = none
+extend b (some r) = some (r.0 * 128 + (b - 128), r.1)
+
+abbrev read : ℕ → Words → Result
+read _ [] = none
+read zero (b ∷ bs) = cond (ltb b 16) (some (b, bs)) none
+read (suc n) (b ∷ bs) = cond (ltb b 128) (some (b, bs))
+    (cond (ltb b 256) (extend b (read n bs)) none)
+
+abbrev pub u32 : Words → Result
+u32 = read 4
+
+abbrev Sound : ℕ → Words → Result → Type 0
+Sound _ _ none = Unit {0}
+Sound n bs (some r) = Unsigned (suc n) bs r.0 r.1
+
+next : (n b : ℕ) (bs : Words) (r : Result) → Sound n bs r →
+    ltb b 128 ≡ false → ltb b 256 ≡ true → Sound (suc n) (b ∷ bs) (extend b r)
+next _ _ _ none _ _ _ = tt
+next n b bs (some r) high large fits =
+    let bound = (ltb-eq-false_iff b 128).0 large in
+    let tail : suc (suc n) - 1 ≡ suc n = omega in
+    let child : Unsigned (suc n) bs r.0 r.1 = high in
+    continued omega omega ((ltb-eq-true_iff b 256).0 fits) (rw tail child)
+
+sound : (n : ℕ) (bs : Words) → Sound n bs (read n bs)
+sound _ [] = tt
+sound zero (b ∷ bs) = last (ltb b 16) refl
+  where
+    last : (x : Bool) → ltb b 16 ≡ x →
+        Sound zero (b ∷ bs) (cond x (some (b, bs)) none)
+    last false _ = tt
+    last true ok =
+        let small = (ltb-eq-true_iff b 16).0 ok in
+        terminal omega omega (λ _. small)
+sound (suc n) (b ∷ bs) = choose (ltb b 128) (ltb b 256) refl refl (sound n bs)
+  where
+    choose : (x y : Bool) → ltb b 128 ≡ x → ltb b 256 ≡ y → Sound n bs (read n bs) →
+        Sound (suc n) (b ∷ bs) (cond x (some (b, bs)) (cond y (extend b (read n bs)) none))
+    choose true _ ok _ _ = terminal omega ((ltb-eq-true_iff b 128).0 ok) (λ bad. absurd (cc bad))
+    choose false false _ _ _ = tt
+    choose false true large fits high = next n b bs (read n bs) high large fits
+
+pub consumed : {n i : ℕ} {bs rest : Words} → Unsigned n bs i rest → length rest < length bs
+consumed (terminal _ _ _) = omega
+consumed (continued _ _ _ high) =
+    let fewer = consumed high in omega
+
+pub decoded : (bs : Words) (i : ℕ) (rest : Words) → u32 bs ≡ some (i, rest) →
+    Unsigned 5 bs i rest
+decoded bs i rest h = rw h at (sound 4 bs)

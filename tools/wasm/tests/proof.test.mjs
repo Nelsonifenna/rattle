@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { build, sha } from '../driver.mjs'
 import { certify } from '../proofs/certificate.mjs'
-import { depositTerm } from '../proofs/deposit.mjs'
+import { depositTerm, list, records } from '../proofs/deposit.mjs'
 import { verifyApplication, verifyTerm } from '../proofs/entry.mjs'
 
 test('Replay credit from source and reject independent changes', async (t) => {
@@ -33,6 +33,7 @@ test('Replay credit from source and reject independent changes', async (t) => {
     const original = read(certificate)
     const changed = JSON.parse(original)
     assert.equal(changed.calls, 7)
+    assert.match(changed.libraries, /^[0-9a-f]{64}$/)
     changed.contract.assumptions = []
     write(certificate, JSON.stringify(changed, null, 2) + '\n')
     await assert.rejects(certify(project, true), /Certificate differs/)
@@ -77,8 +78,54 @@ test('Reject holes and unsupported source programs', async (t) => {
     const source = read(new URL('./counter/main.rt', import.meta.url))
     write(join(project, 'main.rt'), source)
     build(source, bundle)
+    const file = join(bundle, 'certificate.json')
+    const stale = JSON.stringify({ scope: 'u8-entry', libraries: '0'.repeat(64) })
+    write(file, stale)
+    await assert.rejects(certify(project, true), /Expected a u8 literal/)
+    assert.equal(read(file, 'utf8'), stale)
     await assert.rejects(certify(project, false), /Expected a u8 literal/)
     await assert.rejects(certify(project, true), /ENOENT.*certificate.json/)
+})
+
+test('Reject a different C symbol in the loaded MIR even with fresh checksums', (t) => {
+    const source = read(new URL('../examples/credit/main.rt', import.meta.url))
+    const project = mkdtempSync(join(tmpdir(), 'credit symbol '))
+    t.after(() => rmSync(project, { recursive: true, force: true }))
+    copyFileSync(new URL('../examples/credit/ffi.json', import.meta.url), join(project, 'ffi.json'))
+    const out = join(project, '.rattle-wasm')
+    mkdirSync(out)
+    build(source, out, 'library')
+    const mir = read(join(out, 'program.rtm'))
+    const module = read(join(out, 'program.wasm'))
+
+    // Keep the function ID, path, type and both executable bodies. Replace
+    // the external name in the import record and renew both checksums.
+    const marker = Buffer.from('app::limit\x00\x01\x05limit')
+    const at = mir.indexOf(marker)
+    assert.notEqual(at, -1)
+    assert.equal(mir.lastIndexOf(marker), at)
+    const start = at - 1
+    const end = start + 39
+    const rest = Buffer.from(mir.subarray(start, end))
+    assert.equal(rest[marker.length], 't'.charCodeAt(0))
+    rest[marker.length] = 's'.charCodeAt(0)
+    const term = depositTerm(module, mir, source)
+    const changed = `from RattleWasmOutput.MirFile use checksum
+` + term.replace(
+        'abbrev mir-bytes : List ℕ\nmir-bytes = ' + records(mir),
+        `abbrev edited : List ℕ
+edited = ${list(rest)}
+
+abbrev payload : List ℕ
+payload = ${list(mir.subarray(58, start))} ++ edited ++ checksum edited ++
+    ${list(mir.subarray(end + 8, -8))}
+
+abbrev mir-bytes : List ℕ
+mir-bytes = ${list(mir.subarray(0, 58))} ++ payload ++ checksum payload`
+    )
+    assert.match(changed, /abbrev edited/)
+    verifyTerm(changed.slice(0, changed.indexOf('pub certificate :')))
+    assert.throws(() => verifyTerm(changed), /TypeMismatch.*certificate/)
 })
 
 test('Reject a different MIR balance even when the module is unchanged', () => {
@@ -98,6 +145,9 @@ test('Reject a different MIR balance even when the module is unchanged', () => {
         const missingLookup = term.replace('parsed decoded-unit', 'parsed')
         assert.notEqual(missingLookup, term)
         assert.throws(() => verifyTerm(missingLookup), /TypeMismatch.*lowering/)
+        const isolated = term.replace('instructions, simulated, application', 'instructions, simulated')
+        assert.notEqual(isolated, term)
+        assert.throws(() => verifyTerm(isolated), /TypeMismatch.*translation/)
         const otherSource = Buffer.concat([bytes, Buffer.from('\n')])
         const { credit } = JSON.parse(read(new URL('../proofs/contracts.json', import.meta.url)))
         const abi = JSON.parse(read(join(project, 'ffi.json')))
@@ -210,7 +260,12 @@ test('Extract concrete Simulation rules, match, termination and subsystem lemmas
     build(source, bundle, 'library')
     const term = depositTerm(read(join(bundle, 'program.wasm')), read(join(bundle, 'program.rtm')), source)
     const claim = (committed) => `
-from RattleWasmOutput.Deposit use commit, mir as credit-mir, wrapper as limit-wrapper, inputs as credit-inputs
+from RattleWasmOutput.Deposit use commit, mir as credit-mir, wrapper as limit-wrapper, inputs as credit-inputs, program
+from RattleWasmOutput.MirStartup use heap, target, Startup, Host
+from RattleWasmOutput.MirLink use resolve
+from RattleWasmOutput.MirFile use decode-file, encode-file
+from native.List use length
+from std.Option use none
 from RattleWasmOutput.Entry use mir as entry-mir, sum-rhs, source as entry-source
 from RattleWasmOutput.Packed use payload as packed-payload
 from RattleWasmOutput.MirDecoder use encode-function, matches-credit, matches-wrapper, matches-entry-sum
@@ -230,6 +285,35 @@ from RattleWasm.Typing use Signature
 from std.Option use some
 from std.Path use ◌≡◌
 ${term}
+abbrev first : Startup mir-bytes (some foreign-id)
+first = startup mir-bytes (some foreign-id) (refl, λ _. refl)
+
+abbrev host : Host
+host = (program (λ _. 100)).foreign
+
+pub statics : length (first.loaded host).memory ≡ 3
+statics = refl
+
+pub actual : commit (λ _. 60) 7 100 7 ≡ 100
+unfolding policy dec_lt dec_le
+actual = (translation.9.4 (λ _. 100) (target host) [ heap mir-bytes ] [] first.image
+          first.read refl first.free (λ _ _ _. refl) (first.loaded host)
+          (λ _. 60) 7 40 [ 1, 2, 3 ] omega omega omega omega).4
+
+-- A library can take the query ID without duplicating any Rattle function.
+-- Its body would then run instead of the host.
+abbrev shadow : List ℕ
+shadow = elim (decode-file mir-bytes) [
+  | none ↦ []
+  | some f ↦ encode-file (record f { unit = record f.unit {
+        functions = [ record { id = foreign-id; name = [ 120 ]; body = encode-function limit-wrapper } ];
+        declarations = []; foreign = []
+    } })
+]
+
+pub blocked : resolve [ shadow, mir-bytes ] foreign-id ≡ some limit-wrapper
+blocked = refl
+
 pub sim-commit : commit (λ _. 60) 7 ${committed} 7 ≡ ${committed}
 unfolding policy dec_lt dec_le
 sim-commit = (translation.8 (λ _. 100) (λ _. 60) 7 40 [ 1, 2, 3 ] omega omega omega omega).4
@@ -273,6 +357,12 @@ ffi-null-ok {m} {ic} {tbl} {sig} h = null-callback-rejected {m = m} {ic = ic} {t
 `
     verifyTerm(claim(100))
     assert.throws(() => verifyTerm(claim(60)), /TypeMismatch.*sim-commit/)
+    const shadowed = claim(100).replace('foreign-id ≡ some limit-wrapper', 'foreign-id ≡ none')
+    assert.notEqual(shadowed, claim(100))
+    assert.throws(() => verifyTerm(shadowed), /TypeMismatch.*blocked/)
+    const noFrames = claim(100).replace('refl application)', 'application)')
+    assert.notEqual(noFrames, claim(100))
+    assert.throws(() => verifyTerm(noFrames), /TypeMismatch.*certificate/)
     const wrongGuard = claim(100).replace('credit-body 0 1 4', 'credit-body 0 2 4')
     assert.throws(() => verifyTerm(wrongGuard), /TypeMismatch.*parsed-guard/)
 })

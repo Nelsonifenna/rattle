@@ -29,8 +29,14 @@ from RattleWasmOutput.Layout use project
 from RattleWasmOutput.Must use Forced, complete, single, store-of, unchanged, initial, finite, Progress
 from RattleWasmOutput.Predict use unique
 from RattleWasmOutput.Simulation use Match, Rules, prefix-core, ending-core
-from RattleWasmOutput.Trace use program, entry, placement, single as one-thread
-from std.List use List, [], ◌∷◌
+from RattleWasmOutput.Trace use program, entry, placement, main-id
+from RattleWasmOutput.MirInitial use Loaded, alone, starts, Returns, Keeps, Preserves, executes
+from RattleLanguage.Target use x86_64
+from std.Option use some
+from RattleWasmOutput.MirLink use Environment, Image, program as combined, link
+from RattleWasmOutput.MirSource use Resolves
+from RattleWasmOutput.MirTogether use retains, Standard, limit
+from std.List use List, [], ◌∷◌, ◌++◌
 from std.Logic use inl
 from std.Path use ◌≡◌, refl, sym, ap, subst, ◌∙◌
 
@@ -108,24 +114,21 @@ initial-ge4 {m} {t} {c} {imm} {st} {n} (single {y} move _ _ rest) =
     omega ge4
 
 -- Exact MIR machine states along the 4-step execution of a u8 entry program.
-mod _ (rhs : Rvalue) (n : ℕ) where
+mod _ (p : Program) (l : Loaded p) (n : ℕ) where
   abbrev val : Value
   val = Value.int u8 (pos n)
 
-  abbrev p : Program
-  p = program rhs
-
   abbrev s0 : State
-  s0 = one-thread (new_thread entry)
+  s0 = alone l.memory (new_thread entry)
 
   abbrev s1 : State
-  s1 = one-thread (at_node (root (enter p entry)) [ pure ])
+  s1 = alone l.memory (at_node (root (enter p entry)) [ pure ])
 
   abbrev s2 : State
-  s2 = one-thread (at_node (ret val) [ pure ])
+  s2 = alone l.memory (at_node (ret val) [ pure ])
 
   abbrev s3 : State
-  s3 = one-thread (at_node (ret val) [])
+  s3 = alone l.memory (at_node (ret val) [])
 
   abbrev s4 : State
   s4 = halted (returned val) []
@@ -138,6 +141,13 @@ mod _ (rhs : Rvalue) (n : ℕ) where
   mir-at (suc (suc zero)) = s2
   mir-at (suc (suc (suc zero))) = s1
   mir-at (suc (suc (suc (suc _)))) = s0
+
+  unchanged-ram : (k : ℕ) → Keeps l.memory (mir-at k)
+  unchanged-ram zero = tt
+  unchanged-ram (suc zero) = refl
+  unchanged-ram (suc (suc zero)) = refl
+  unchanged-ram (suc (suc (suc zero))) = refl
+  unchanged-ram (suc (suc (suc (suc _)))) = refl
 
   trace-empty : (k : ℕ) → trace_of (mir-at k) ≡ []
   trace-empty zero = refl
@@ -152,22 +162,17 @@ mod _ (rhs : Rvalue) (n : ℕ) where
   running-positive (suc (suc zero)) = (_, _, refl)
   running-positive (suc (suc (suc _))) = (_, _, refl)
 
-  prologue : enter p entry ≡ reserving true for_frame (run_function source (mir rhs) [])
-  prologue = simp pure-bind
-
-  step-at : run_function source (mir rhs) [] ≡ pure val
+  step-at : Returns p n
       → (k : ℕ) → Step p (mir-at (suc k)) (mir-at k)
   step-at _ zero =
       schedules _ _ 0 _ refl refl (halts _ (returned val) refl)
   step-at _ (suc zero) =
-      subst (λ x. Step p s2 (one-thread (at_node x []))) (root-node {E = Op ⊕ Call} (ret val))
+      subst (λ x. Step p s2 (alone l.memory (at_node x []))) (root-node {E = Op ⊕ Call} (ret val))
         (schedules _ _ 0 _ refl refl (moves (returns val pure [])))
-  step-at eval (suc (suc zero)) =
-      let body : enter p entry ≡ reserving true for_frame (pure val) =
-            prologue ∙ ap (reserving true for_frame) eval in
+  step-at body (suc (suc zero)) =
       let before : Thread = at_node (op (inl (reserve for_frame)) (λ _. pure val)) [ pure ] in
       rw body (rw root-node (
-        subst (λ x. Step p (one-thread before) (one-thread (at_node x [ pure ])))
+        subst (λ x. Step p (alone l.memory before) (alone l.memory (at_node x [ pure ])))
           (root-node {E = Op ⊕ Call} (ret val))
           (schedules [ before ] _ 0 before refl refl (moves (reserves for_frame (λ _. pure val) [ pure ])))))
   step-at _ (suc (suc (suc zero))) =
@@ -182,8 +187,8 @@ mod _ (rhs : Rvalue) (n : ℕ) where
   at-least-four (suc (suc (suc (suc _)))) _ = refl
 
 -- Concrete Simulation obligations for any projected u8 entry module.
-mod _ (rhs : Rvalue) (n : ℕ) (imm : Words) (m : Module) (t : ℕ → Signature) (c : ℕ → Code) (st : Store)
-    (eval : run_function source (mir rhs) [] ≡ pure (Value.int u8 (pos n))) where
+mod _ (p : Program) (l : Loaded p) (n : ℕ) (imm : Words) (m : Module) (t : ℕ → Signature) (c : ℕ → Code) (st : Store)
+    (eval : Returns p n) where
 
   abbrev file : Module
   file = project m t c imm
@@ -195,7 +200,7 @@ mod _ (rhs : Rvalue) (n : ℕ) (imm : Words) (m : Module) (t : ℕ → Signature
   EntryForeign cfg = (store-of cfg).memory
 
   abbrev pub EntryVisible : State → Words → Type 0
-  EntryVisible _ bytes = bytes ≡ st.memory
+  EntryVisible s bytes = Keeps l.memory s × bytes ≡ st.memory
 
   abbrev pub EntryEnds : Config → Outcome → Type 0
   EntryEnds cfg out = (cfg ≡ finished [ n ] st) × (out ≡ returned (Value.int u8 (pos n)))
@@ -204,14 +209,14 @@ mod _ (rhs : Rvalue) (n : ℕ) (imm : Words) (m : Module) (t : ℕ → Signature
   EntryLive cfg = (fr : Frame) × (cs : List Frame) × (s : Store) × (cfg ≡ active fr cs s)
 
   abbrev pub EntryRel : Config → State → Type 0
-  EntryRel cfg s = (f : Forced file cfg (finished [ n ] st)) × (s ≡ mir-at rhs n (steps-left f))
+  EntryRel cfg s = (f : Forced file cfg (finished [ n ] st)) × (s ≡ mir-at p l n (steps-left f))
 
   abbrev pub EntryMatch : Config → Type 0
-  EntryMatch = Match (program rhs) entry Config (CoreStep file)
+  EntryMatch = Match p entry Config (CoreStep file)
       EntryEvents EntryForeign EntryVisible EntryEnds EntryLive EntryRel
 
   abbrev pub EntryRules : Type 0
-  EntryRules = Rules (program rhs) entry Config (CoreStep file)
+  EntryRules = Rules p entry Config (CoreStep file)
       EntryEvents EntryForeign EntryVisible EntryEnds EntryLive EntryRel
 
   -- Identity lifting of decoded Core WASM instructions.
@@ -219,37 +224,37 @@ mod _ (rhs : Rvalue) (n : ℕ) (imm : Words) (m : Module) (t : ℕ → Signature
   entry-lift _ _ step = step
 
   advance-forced : {a b : Config} (f : Forced file a (finished [ n ] st)) (s : State)
-      → s ≡ mir-at rhs n (steps-left f) → CoreStep file a b
-      → (after : EntryMatch b) × Step (program rhs) s after.state
+      → s ≡ mir-at p l n (steps-left f) → CoreStep file a b
+      → (after : EntryMatch b) × Step p s after.state
   advance-forced complete _ _ step = elim step [ ]
   advance-forced {b = b} (single {y} _ _ uniq rest) s eq step =
-      let at-y : (after : EntryMatch y) × Step (program rhs) s after.state =
+      let at-y : (after : EntryMatch y) × Step p s after.state =
             (record {
-              state = mir-at rhs n (steps-left rest);
+              state = mir-at p l n (steps-left rest);
               relates = (rest, refl);
-              history = trace-empty rhs n (steps-left rest);
-              memory = ap (λ q. q.memory) (unchanged file rest);
-            }, subst (λ st0. Step (program rhs) st0 (mir-at rhs n (steps-left rest))) (sym eq)
-                 (step-at rhs n eval (steps-left rest))) in
-      subst (λ x. (after : EntryMatch x) × Step (program rhs) s after.state) (uniq b step) at-y
+              history = trace-empty p l n (steps-left rest);
+              memory = (unchanged-ram p l n (steps-left rest), ap (λ q. q.memory) (unchanged file rest));
+            }, subst (λ st0. Step p st0 (mir-at p l n (steps-left rest))) (sym eq)
+                 (step-at p l n eval (steps-left rest))) in
+      subst (λ x. (after : EntryMatch x) × Step p s after.state) (uniq b step) at-y
 
   finish-forced : {a : Config} (f : Forced file a (finished [ n ] st)) (s : State) (out : Outcome)
-      → s ≡ mir-at rhs n (steps-left f) → EntryEnds a out → s ≡ halted out []
+      → s ≡ mir-at p l n (steps-left f) → EntryEnds a out → s ≡ halted out []
   finish-forced f s out eq (done-cfg, done-out) =
       let z : steps-left f ≡ 0 =
             subst (λ x. (g : Forced file x (finished [ n ] st)) → steps-left g ≡ 0)
               (sym done-cfg) (λ g. finished-zero g) f in
-      eq ∙ ap (mir-at rhs n) z ∙ ap (λ o. halted o []) (sym done-out)
+      eq ∙ ap (mir-at p l n) z ∙ ap (λ o. halted o []) (sym done-out)
 
   active-forced : {a : Config} (f : Forced file a (finished [ n ] st)) (s : State)
-      → s ≡ mir-at rhs n (steps-left f) → EntryLive a
+      → s ≡ mir-at p l n (steps-left f) → EntryLive a
       → (ts : List Thread) × (w : World) × (s ≡ running ts w)
   active-forced f s eq (fr, cs, s', is-act) =
       let pos-k : (k : ℕ) × (steps-left f ≡ suc k) =
             subst (λ x. (g : Forced file x (finished [ n ] st)) → (k : ℕ) × (steps-left g ≡ suc k))
               (sym is-act) (λ g. active-positive g) f in
-      let run = running-positive rhs n pos-k.0 in
-      (run.0, run.1, eq ∙ ap (mir-at rhs n) pos-k.1 ∙ run.2)
+      let run = running-positive p l n pos-k.0 in
+      (run.0, run.1, eq ∙ ap (mir-at p l n) pos-k.1 ∙ run.2)
 
   -- Concrete proof of Rules.advance, Rules.finish and Rules.active.
   pub entry-rules : EntryRules
@@ -266,27 +271,27 @@ mod _ (rhs : Rvalue) (n : ℕ) (imm : Words) (m : Module) (t : ℕ → Signature
   abbrev pub entry-initial : (f : Forced file (initial st) (finished [ n ] st))
       → 4 ≤ steps-left f → EntryMatch (initial st)
   entry-initial f long = record {
-    state = s0 rhs n;
-    relates = (f, sym (at-least-four rhs n (steps-left f) long));
+    state = s0 p l n;
+    relates = (f, sym (at-least-four p l n (steps-left f) long));
     history = refl;
-    memory = refl;
+    memory = (refl, refl);
   }
 
   pub entry-starts : (f : Forced file (initial st) (finished [ n ] st))
       → (long : 4 ≤ steps-left f)
-      → Starts (program rhs) entry (entry-initial f long).state
-  entry-starts _ _ = (placement, refl)
+      → Starts p entry (entry-initial f long).state
+  entry-starts _ _ = starts p entry l
 
   -- Full trace prefix refinement and foreign-visible memory preservation
   -- derived directly from Simulation.prefix-core.
   pub entry-prefix : (f : Forced file (initial st) (finished [ n ] st))
       → (long : 4 ≤ steps-left f) → (k : ℕ) (x : Config)
       → CoreRun file k (initial st) x
-      → MayHaveTrace (program rhs) entry []
-        × ((s : State) × Steps (program rhs) (entry-initial f long).state s
-            × EntryRel x s × ((store-of x).memory ≡ st.memory))
+      → MayHaveTrace p entry []
+        × ((s : State) × Steps p (entry-initial f long).state s
+            × EntryRel x s × EntryVisible s (store-of x).memory)
   entry-prefix f long k x run =
-      prefix-core (program rhs) entry Config (CoreStep file)
+      prefix-core p entry Config (CoreStep file)
         EntryEvents EntryForeign EntryVisible EntryEnds EntryLive EntryRel
         file (λ q. q) entry-lift entry-rules (initial st) x k
         (entry-initial f long) (entry-starts f long) run
@@ -295,9 +300,9 @@ mod _ (rhs : Rvalue) (n : ℕ) (imm : Words) (m : Module) (t : ℕ → Signature
   pub entry-ending : (f : Forced file (initial st) (finished [ n ] st))
       → (long : 4 ≤ steps-left f) → (k : ℕ)
       → CoreRun file k (initial st) (finished [ n ] st)
-      → MayEnd (program rhs) entry (returned (Value.int u8 (pos n))) []
+      → MayEnd p entry (returned (Value.int u8 (pos n))) []
   entry-ending f long k run =
-      ending-core (program rhs) entry Config (CoreStep file)
+      ending-core p entry Config (CoreStep file)
         EntryEvents EntryForeign EntryVisible EntryEnds EntryLive EntryRel
         file (λ q. q) entry-lift entry-rules (initial st) (finished [ n ] st) k
         (entry-initial f long) (entry-starts f long) run
@@ -310,33 +315,63 @@ mod _ (rhs : Rvalue) (n : ℕ) (imm : Words) (m : Module) (t : ℕ → Signature
       → ((i : ℕ) → CoreStep file (path i) (path (suc i))) → ⊥
   entry-no-divergence f = finite file f
 
--- Every projected entry module has a discharged Simulation bundle for all stores.
-abbrev pub EntrySimulated : Rvalue → ℕ → Words → Type 0
-EntrySimulated rhs n imm =
+-- Every successful MIR placement and every Core store share the same
+-- result. All live MIR states keep the loader's original memory.
+abbrev pub Simulates : (p : Program) → Loaded p → ℕ → Words → Type 0
+Simulates p l n imm =
     (m : Module) (t : ℕ → Signature) (c : ℕ → Code) (st : Store) →
-    (eval : run_function source (mir rhs) [] ≡ pure (Value.int u8 (pos n))) ×
+    (eval : Returns p n) ×
     (f : Forced (project m t c imm) (initial st) (finished [ n ] st)) ×
     (long : 4 ≤ steps-left f) ×
-    EntryRules rhs n imm m t c st eval ×
-    EntryMatch rhs n imm m t c st eval (initial st) ×
-    Starts (program rhs) entry (s0 rhs n)
+    EntryRules p l n imm m t c st eval ×
+    (first : EntryMatch p l n imm m t c st eval (initial st)) ×
+    Starts p entry first.state
 
-pub simulate-entry : {rhs : Rvalue} {n : ℕ} {imm : Words}
-    → (eval : run_function source (mir rhs) [] ≡ pure (Value.int u8 (pos n)))
-    → ((m : Module) (t : ℕ → Signature) (c : ℕ → Code) (st : Store)
-        → (f : Forced (project m t c imm) (initial st) (finished [ n ] st)) × (4 ≤ steps-left f))
-    → EntrySimulated rhs n imm
-simulate-entry {rhs} {n} {imm} eval has m t c st =
-    let got = has m t c st in
-    (eval, got.0, got.1,
-     entry-rules rhs n imm m t c st eval,
-     entry-initial rhs n imm m t c st eval got.0 got.1,
-     (placement, refl))
+pub simulate : (p : Program) (l : Loaded p) (n : ℕ) (imm : Words) →
+    Returns p n → Progress n imm → Simulates p l n imm
+simulate p l n imm eval prog m t c st =
+    let f = prog m t c st in
+    let long = initial-ge4 {m = m} {t = t} {c = c} f in
+    (eval, f, long, entry-rules p l n imm m t c st eval,
+     entry-initial p l n imm m t c st eval f long, starts p entry l)
+
+abbrev pub empty : (rhs : Rvalue) → Loaded (program rhs)
+empty _ = record { placement = placement; memory = []; ready = refl }
+
+abbrev pub EntrySimulated : Rvalue → ℕ → Words → Type 0
+EntrySimulated rhs n imm = Simulates (program rhs) (empty rhs) n imm
 
 pub simulate-progress : {rhs : Rvalue} {n : ℕ} {imm : Words}
     → run_function source (mir rhs) [] ≡ pure (Value.int u8 (pos n))
     → Progress n imm
     → EntrySimulated rhs n imm
 simulate-progress {rhs} {n} {imm} eval prog =
-    simulate-entry {rhs = rhs} {n = n} {imm = imm} eval
-      (λ m t c st. let f = prog m t c st in (f, initial-ge4 {m = m} {t = t} {c = c} f))
+    let first : enter (program rhs) entry ≡ reserving true for_frame (run_function source (mir rhs) []) =
+          simp pure-bind in
+    simulate (program rhs) (empty rhs) n imm (first ∙ ap (reserving true for_frame) eval) prog
+
+-- The same entry can occur in a larger program. No restriction is
+-- placed on unrelated functions, static allocations or foreign calls.
+abbrev pub InProgram : Rvalue → ℕ → Words → Type 0
+InProgram rhs n imm = (p : Program) → p.declarations.target ≡ x86_64 →
+    p.declarations.limits.max_type_depth ≡ 128 → p.functions main-id ≡ some (mir rhs) →
+    (l : Loaded p) → Simulates p l n imm
+
+pub extend : (rhs : Rvalue) (n : ℕ) (imm : Words) →
+    Preserves rhs → run_function source (mir rhs) [] ≡ pure (Value.int u8 (pos n)) →
+    Progress n imm → InProgram rhs n imm
+extend rhs n imm keep eval prog p arch depth found l =
+    simulate p l n imm (executes rhs n keep eval p arch depth found) prog
+
+-- The application can appear anywhere in the link order.
+abbrev pub InFiles : Words → ℕ → Words → Type 0
+InFiles file n imm = (env : Environment) (before after : List Words) (i : Image) →
+    link (before ++ (file ∷ after)) ≡ some i →
+    env.target ≡ x86_64 →
+    (l : Loaded (combined env i)) → Simulates (combined env i) l n imm
+
+pub linked-entry : (file : Words) (rhs : Rvalue) (n : ℕ) (imm : Words) →
+    Resolves [ file ] main-id (mir rhs) → Standard file → InProgram rhs n imm → InFiles file n imm
+linked-entry file rhs n imm resolved standard proof env before after i ok arch l =
+    proof (combined env i) arch (limit file standard before after i ok)
+      (retains file main-id (mir rhs) resolved env before after i ok) l

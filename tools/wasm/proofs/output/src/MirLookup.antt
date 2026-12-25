@@ -1,0 +1,183 @@
+-- Observe one key while the registry grows. An insertion can leave
+-- the key alone or fill an empty slot. It can never shadow another row.
+from Prim.Native.Nat use ℕ
+from RattleWasmOutput.CounterLinks use
+    Registry, marked, register, row, rows, application
+from RattleWasmOutput.MirDecoder use Record
+from RattleWasmOutput.MirIndex use Index, add, lookup, Changed, insert
+from RattleWasmOutput.MirFraming use entry
+from RattleWasmOutput.MirUnpack use row as unpack
+from native.Bool use eqb, eqb-eq-true_iff
+from std.Bool use Bool, true, false, cond, not
+from std.List use List, [], ◌∷◌, ◌++◌, map, reverse, reverse-cons
+from std.Option use Option, some, none
+from std.Path use refl, ◌≡◌, ap, ◌∙◌
+
+abbrev Cell : Type 0
+Cell = Option ℕ
+
+pub data Join : Cell → Cell → Cell → Type 0 where
+  kept : {a : Cell} → Join a none a
+  fresh : {v : ℕ} → Join none (some v) (some v)
+
+abbrev pub pick : Cell → Cell → Cell
+pick none y = y
+pick (some x) _ = some x
+
+pub forward : {a b c d e : Cell} → Join a b c → Join c d e → Join a (pick b d) e
+forward kept h = h
+forward fresh kept = fresh
+
+pub backward : {a b c d e : Cell} → Join a b c → Join c d e → Join a (pick d b) e
+backward kept kept = kept
+backward kept fresh = fresh
+backward fresh kept = fresh
+
+pub data Column : Type 0 where
+  function symbol declaration label : Column
+
+abbrev pub index : Column → Registry → Index
+index function r = r.functions
+index symbol r = r.names
+index declaration r = r.declarations
+index label r = r.labels
+
+abbrev pub choose : {A : Type 0} → Column → A → A → A
+choose function f _ = f
+choose symbol f _ = f
+choose declaration _ d = d
+choose label _ d = d
+
+abbrev key : Column → Record → ℕ
+key symbol x = marked x.name
+key _ x = x.id
+
+abbrev value : Column → Record → ℕ
+value symbol x = x.id
+value label x = marked x.name
+value _ x = marked x.body
+
+abbrev pub one : Column → ℕ → Record → Cell
+one c q x = cond (eqb q (key c x)) (some (value c x)) none
+
+abbrev pub scan : Column → ℕ → List Record → Cell
+scan _ _ [] = none
+scan c q (x ∷ xs) = pick (one c q x) (scan c q xs)
+
+-- Only one of the two tables contributes to the requested column.
+abbrev keep : Column → Bool → Cell → Cell
+keep c kind v = cond (choose c kind (not kind)) v none
+
+abbrev entry-of : Column → ℕ → Bool → Record → Cell
+entry-of c q kind x = keep c kind (one c q x)
+
+added : (k v : ℕ) (old new : Index) → add k v old ≡ some new → (q : ℕ) →
+    Join (lookup q old) (cond (eqb q k) (some v) none) (lookup q new)
+added k v old new h q = go (eqb q k) refl
+  where
+    put : Changed k v old new
+    put = rw h at (insert k v old)
+
+    go : (b : Bool) → eqb q k ≡ b → Join (lookup q old) (cond b (some v) none) (lookup q new)
+    go false ne = rw (put.2 q ne) kept
+    go true eq = rw ((eqb-eq-true_iff q k).0 eq, put.0, put.1) fresh
+
+pub single : (kind : Bool) (x : Record) (r s : Registry) →
+    register kind x.id (marked x.name) (marked x.body) r ≡ some s →
+    (c : Column) (q : ℕ) → Join (lookup q (index c r)) (entry-of c q kind x) (lookup q (index c s))
+single true x r s h function q =
+    added x.id (marked x.body) r.functions s.functions (grind_qf only h) q
+single true x r s h symbol q =
+    added (marked x.name) x.id r.names s.names (grind_qf only h) q
+single true x r s h declaration q =
+    let same : r.declarations ≡ s.declarations = grind_qf only h in rw same kept
+single true x r s h label q =
+    let same : r.labels ≡ s.labels = grind_qf only h in rw same kept
+single false x r s h function q =
+    let same : r.functions ≡ s.functions = grind_qf only h in rw same kept
+single false x r s h symbol q =
+    let same : r.names ≡ s.names = grind_qf only h in rw same kept
+single false x r s h declaration q =
+    added x.id (marked x.body) r.declarations s.declarations (grind_qf only h) q
+single false x r s h label q =
+    added x.id (marked x.name) r.labels s.labels (grind_qf only h) q
+
+assoc : (x y z : Cell) → pick x (pick y z) ≡ pick (pick x y) z
+assoc none _ _ = refl
+assoc (some _) _ _ = refl
+
+pub append : (c : Column) (q : ℕ) (xs ys : List Record) →
+    scan c q (xs ++ ys) ≡ pick (scan c q xs) (scan c q ys)
+append _ _ [] _ = refl
+append c q (x ∷ xs) ys =
+    ap (pick (one c q x)) (append c q xs ys) ∙ assoc (one c q x) (scan c q xs) (scan c q ys)
+
+abbrev pub select : Column → ℕ → Bool → List Record → Cell
+select c q kind xs = keep c kind (scan c q xs)
+
+distribute : (b : Bool) (x y : Cell) →
+    cond b (pick x y) none ≡ pick (cond b x none) (cond b y none)
+distribute true _ _ = refl
+distribute false _ _ = refl
+
+front : (c : Column) (q : ℕ) (k : Bool) (x : Record) (xs : List Record) →
+    select c q k (x ∷ xs) ≡ pick (entry-of c q k x) (select c q k xs)
+front c q k x xs = distribute (choose c k (not k)) (one c q x) (scan c q xs)
+
+last : (c : Column) (q : ℕ) (x : Record) (xs : List Record) →
+    scan c q (reverse (x ∷ xs)) ≡ pick (scan c q (reverse xs)) (one c q x)
+last c q x xs =
+    let right : (v : Cell) → pick v none ≡ v =
+          λ v. elim v as (λ k. pick k none ≡ k) [ | some _ ↦ refl | none ↦ refl ] in
+    ap (scan c q) (reverse-cons x xs) ∙ append c q (reverse xs) [ x ] ∙
+      ap (pick (scan c q (reverse xs))) (right (one c q x))
+
+back : (c : Column) (q : ℕ) (k : Bool) (x : Record) (xs : List Record) →
+    select c q k (reverse (x ∷ xs)) ≡ pick (select c q k (reverse xs)) (entry-of c q k x)
+back c q k x xs =
+    ap (keep c k) (last c q x xs) ∙ distribute (choose c k (not k)) (scan c q (reverse xs)) (one c q x)
+
+empty : (c : Column) (q : ℕ) (k : Bool) → select c q k [] ≡ none
+empty c _ k = skip (choose c k (not k))
+  where
+    absent : Cell
+    absent = none
+
+    skip : (b : Bool) → cond b absent absent ≡ absent
+    skip true = refl
+    skip false = refl
+
+pub physical : (kind : Bool) (xs : List ℕ) (r s : Registry) →
+    rows kind xs r ≡ some s → (c : Column) (q : ℕ) →
+    Join (lookup q (index c r)) (select c q kind (map unpack xs)) (lookup q (index c s))
+physical kind [] r s h c q =
+    let same : r ≡ s = cc h in rw (same, empty c q kind) kept
+physical kind (w ∷ xs) r s h c q = step (physical kind xs) (row kind w r) refl
+  where
+    step : ((a b : Registry) → rows kind xs a ≡ some b → (col : Column) (k : ℕ) →
+              Join (lookup k (index col a)) (select col k kind (map unpack xs)) (lookup k (index col b))) →
+        (opt : Option Registry) → row kind w r ≡ opt →
+        Join (lookup q (index c r)) (select c q kind (map unpack (w ∷ xs))) (lookup q (index c s))
+    step _ none bad = absurd (cc (rw bad at h))
+    step ih (some t) ok =
+        rw (front c q kind (unpack w) (map unpack xs))
+          (forward (single kind (unpack w) r t (entry kind w r t ok) c q)
+                   (ih t s (rw ok at h) c q))
+
+-- The byte reader accumulates application records in reverse order.
+pub local-table : (kind : Bool) (xs : List Record) (r s : Registry) →
+    application kind xs r ≡ some s → (c : Column) (q : ℕ) →
+    Join (lookup q (index c r)) (select c q kind (reverse xs)) (lookup q (index c s))
+local-table kind [] r s h c q =
+    let same : r ≡ s = cc h in rw (same, empty c q kind) kept
+local-table kind (x ∷ xs) r s h c q =
+    step (local-table kind xs) (register kind x.id (marked x.name) (marked x.body) r) refl
+  where
+    step : ((a b : Registry) → application kind xs a ≡ some b → (col : Column) (k : ℕ) →
+              Join (lookup k (index col a)) (select col k kind (reverse xs)) (lookup k (index col b))) →
+        (opt : Option Registry) → register kind x.id (marked x.name) (marked x.body) r ≡ opt →
+        Join (lookup q (index c r)) (select c q kind (reverse (x ∷ xs))) (lookup q (index c s))
+    step _ none bad = absurd (cc (rw bad at h))
+    step ih (some t) ok =
+        rw (back c q kind x xs)
+          (backward (single kind x r t ok c q) (ih t s (rw ok at h) c q))

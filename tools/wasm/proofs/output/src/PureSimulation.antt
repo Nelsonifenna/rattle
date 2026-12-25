@@ -15,7 +15,8 @@ from RattleTrees.Node use fault, op, ret, ◌⊕◌
 from RattleTrees.Proofs.Tree use root-node
 from RattleTrees.Tree use pure, root
 from RattleWasmOutput.Simulation use Match, Path, Rules, ending, more, prefix, stop
-from RattleWasmOutput.Trace use single
+from RattleMemory.Memory use Memory
+from RattleWasmOutput.MirInitial use Keeps, Loaded, alone, starts
 from std.Bool use true
 from std.List use List, [], ◌∷◌
 from std.Logic use inl
@@ -26,21 +27,21 @@ abbrev pub outcome : Option Value → Outcome
 outcome (some v) = returned v
 outcome none = faulted
 
-abbrev caller : Option Value → State
-caller (some v) = single (at_node (ret v) [])
-caller none = single (at_node fault [ pure ])
+abbrev caller : Memory → Option Value → State
+caller ram (some v) = alone ram (at_node (ret v) [])
+caller ram none = alone ram (at_node fault [ pure ])
 
 -- The final four guest steps perform the call, reserve its frame, return
 -- to the caller and halt. A fault has no return so the third step pauses.
-mod _ (p : Program) (i : Invocation) (r : Option Value) where
+mod _ (ram : Memory) (p : Program) (i : Invocation) (r : Option Value) where
   abbrev position : ℕ → State
   position zero = halted (outcome r) []
-  position (suc zero) = caller r
-  position (suc (suc zero)) = single (at_node (root (or_fault r)) [ pure ])
-  position (suc (suc (suc zero))) = single (at_node (root (enter p i)) [ pure ])
-  position (suc (suc (suc (suc _)))) = single (new_thread i)
+  position (suc zero) = caller ram r
+  position (suc (suc zero)) = alone ram (at_node (root (or_fault r)) [ pure ])
+  position (suc (suc (suc zero))) = alone ram (at_node (root (enter p i)) [ pure ])
+  position (suc (suc (suc (suc _)))) = alone ram (new_thread i)
 
-  begin : (n : ℕ) → 4 ≤ n → position n ≡ single (new_thread i)
+  begin : (n : ℕ) → 4 ≤ n → position n ≡ alone ram (new_thread i)
   begin zero h = absurd omega
   begin (suc zero) h = absurd omega
   begin (suc (suc zero)) h = absurd omega
@@ -51,44 +52,55 @@ mod _ (p : Program) (i : Invocation) (r : Option Value) where
   no-events zero = refl
   no-events (suc zero) = silent r
     where
-      silent : (o : Option Value) → trace_of (caller o) ≡ []
+      silent : (o : Option Value) → trace_of (caller ram o) ≡ []
       silent (some _) = refl
       silent none = refl
   no-events (suc (suc zero)) = refl
   no-events (suc (suc (suc zero))) = refl
   no-events (suc (suc (suc (suc _)))) = refl
 
+  pinned : (n : ℕ) → Keeps ram (position n)
+  pinned zero = tt
+  pinned (suc zero) = base r
+    where
+      base : (z : Option Value) → Keeps ram (caller ram z)
+      base (some _) = refl
+      base none = refl
+  pinned (suc (suc zero)) = refl
+  pinned (suc (suc (suc zero))) = refl
+  pinned (suc (suc (suc (suc _)))) = refl
+
 abbrev Running : State → Type 0
 Running s = (ts : List Thread) × (w : World) × (s ≡ running ts w)
 
 active :
-    (p : Program) (i : Invocation) (r : Option Value) (n : ℕ) → Running (position p i r (suc n))
-active p i (some _) zero = (_, _, refl)
-active p i none zero = (_, _, refl)
-active p i r (suc zero) = (_, _, refl)
-active p i r (suc (suc zero)) = (_, _, refl)
-active p i r (suc (suc (suc _))) = (_, _, refl)
+    (ram : Memory) (p : Program) (i : Invocation) (r : Option Value) (n : ℕ) → Running (position ram p i r (suc n))
+active ram p i (some _) zero = (_, _, refl)
+active ram p i none zero = (_, _, refl)
+active ram p i r (suc zero) = (_, _, refl)
+active ram p i r (suc (suc zero)) = (_, _, refl)
+active ram p i r (suc (suc (suc _))) = (_, _, refl)
 
 abbrev pub Evaluates : Program → Invocation → Option Value → Type 0
 Evaluates p i r = enter p i ≡ reserving true for_frame (or_fault r)
 
-advance : (p : Program) (i : Invocation) (r : Option Value)
+advance : (ram : Memory) (p : Program) (i : Invocation) (r : Option Value)
     → Evaluates p i r
-    → (n : ℕ) → Step p (position p i r (suc n)) (position p i r n)
-advance p i (some v) _ zero = schedules _ _ 0 _ refl refl (halts _ (returned v) refl)
-advance p i none _ zero = schedules _ _ 0 _ refl refl (halts _ faulted refl)
-advance p i (some v) _ (suc zero) = rw root-node (
-    subst (λ x. Step p (single (at_node (ret v) [ pure ])) (single (at_node x [])))
+    → (n : ℕ) → Step p (position ram p i r (suc n)) (position ram p i r n)
+advance ram p i (some v) _ zero = schedules _ _ 0 _ refl refl (halts _ (returned v) refl)
+advance ram p i none _ zero = schedules _ _ 0 _ refl refl (halts _ faulted refl)
+advance ram p i (some v) _ (suc zero) = rw root-node (
+    subst (λ x. Step p (alone ram (at_node (ret v) [ pure ])) (alone ram (at_node x [])))
       (root-node {E = Op ⊕ Call} (ret v)) (schedules _ _ 0 _ refl refl (moves (returns v pure []))))
-advance p i none _ (suc zero) = rw root-node (pauses _)
-advance p i r body (suc (suc zero)) =
+advance ram p i none _ (suc zero) = rw root-node (pauses _)
+advance ram p i r body (suc (suc zero)) =
     let f = or_fault r in
     let before : Thread = at_node (op (inl (reserve for_frame)) λ _. f) [ pure ] in
     rw body (
       rw root-node
         (schedules [ before ] _ 0 before refl refl (moves (reserves for_frame (λ _. f) [ pure ]))))
-advance p i r _ (suc (suc (suc zero))) = schedules _ _ 0 _ refl refl (moves (calls i pure []))
-advance p i r _ (suc (suc (suc (suc _)))) = pauses _
+advance ram p i r _ (suc (suc (suc zero))) = schedules _ _ 0 _ refl refl (moves (calls i pure []))
+advance ram p i r _ (suc (suc (suc (suc _)))) = pauses _
 
 abbrev Words : Type 0
 Words = List ℕ
@@ -137,12 +149,12 @@ mod _ (T : Type 0) (g : Guest T) where
   abbrev events : T → List Event
   events _ = []
 
-  mod _ (bytes : Words) (p : Program) (i : Invocation) (r : Option Value) where
+  mod _ (bytes : Words) (ram : Memory) (p : Program) (i : Invocation) (r : Option Value) where
     abbrev visible : State → Words → Type 0
-    visible _ v = v ≡ bytes
+    visible s v = Keeps ram s × v ≡ bytes
 
     abbrev pub Rel : T → State → Type 0
-    Rel t s = (n : ℕ) × Chain bytes (outcome r) t n × (s ≡ position p i r n)
+    Rel t s = (n : ℕ) × Chain bytes (outcome r) t n × (s ≡ position ram p i r n)
 
     abbrev Matched : T → Type 0
     Matched = Match p i T Move events g.view visible End Live Rel
@@ -154,24 +166,24 @@ mod _ (T : Type 0) (g : Guest T) where
         → Evaluates p i r
         → Move t u
         → Chain bytes (outcome r) t n
-        → (s : State) → s ≡ position p i r n
+        → (s : State) → s ≡ position ram p i r n
         → (after : Matched u) × Step p s after.state
     follow _ go (done _ ended _) _ _ = absurd (none-ne-some _ (sym ended ∙ go))
     follow body go (tick {u = v} {n} actual _ _ rest) s eq =
         let next : (after : Matched v) × Step p s after.state =
           (record {
-            state = position p i r n;
+            state = position ram p i r n;
             relates = (n, rest, refl);
-            history = no-events p i r n;
-            memory = bytes-at rest;
+            history = no-events ram p i r n;
+            memory = (pinned ram p i r n, bytes-at rest);
           },
-            subst (λ q. Step p q (position p i r n)) (sym eq) (advance p i r body n)) in
+            subst (λ q. Step p q (position ram p i r n)) (sym eq) (advance ram p i r body n)) in
         subst (λ a. (after : Matched a) × Step p s after.state)
           (some-injective _ _ (sym actual ∙ go)) next
 
     finish : {t : T} {n : ℕ}
         → Chain bytes (outcome r) t n
-        → (s : State) → s ≡ position p i r n
+        → (s : State) → s ≡ position ram p i r n
         → (o : Outcome) → End t o
         → s ≡ halted o []
     finish (done found _ _) s eq o end =
@@ -180,11 +192,11 @@ mod _ (T : Type 0) (g : Guest T) where
 
     still : {t : T} {n : ℕ}
         → Chain bytes (outcome r) t n
-        → (s : State) → s ≡ position p i r n
+        → (s : State) → s ≡ position ram p i r n
         → Live t
         → Running s
     still (done end _ _) _ _ live = absurd (none-ne-some _ (sym live ∙ end))
-    still (tick {n = n} _ _ _ _) s eq _ = subst Running (sym eq) (active p i r n)
+    still (tick {n = n} _ _ _ _) s eq _ = subst Running (sym eq) (active ram p i r n)
 
     pub rules : Evaluates p i r → Rules p i T Move events g.view visible End Live Rel
     rules body = record {
@@ -203,24 +215,26 @@ mod _ (T : Type 0) (g : Guest T) where
     unique (done found _ _) o end = some-injective _ _ (sym end ∙ found)
     unique (tick _ live _ _) _ end = absurd (none-ne-some _ (sym live ∙ end))
 
-    pub record Refines (start : T) : Type 0 where
-      pub initial : Starts p i (single (new_thread i))
+    pub record From (start : T) : Type 0 where
+      pub run : (n : ℕ) × Chain bytes (outcome r) start n × (4 ≤ n)
+      pub initial : Starts p i (alone ram (new_thread i))
       pub prefixes : (t : T)
           → Walk start t
           → MayHaveTrace p i []
-            × ((s : State) × Steps p (single (new_thread i)) s × Rel t s × (g.view t ≡ bytes))
+            × ((s : State) × Steps p (alone ram (new_thread i)) s × Rel t s × visible s (g.view t))
       pub finishes :
           (t : T) → Walk start t → (o : Outcome) → End t o → (o ≡ outcome r) × MayEnd p i o []
       pub progress : (t : T) → Walk start t → (z : T) × Walk t z × End z (outcome r)
       pub bounded : (path : ℕ → T) → start ≡ path 0 → ((k : ℕ) → Move (path k) (path (suc k))) → ⊥
 
-    pub check : (start : T)
-        → Starts p i (single (new_thread i))
+    pub check-from : (start : T)
+        → Starts p i (alone ram (new_thread i))
         → Evaluates p i r
         → {n : ℕ} → Chain bytes (outcome r) start n
         → 4 ≤ n
-        → Refines start
-    check start begins body {n} chain enough = record {
+        → From start
+    check-from start begins body {n} chain enough = record {
+      run = (n, chain, enough);
       initial = begins;
       prefixes = prefixes;
       finishes = λ t path o end. (unique (prefixes t path).1.2.1 o end,
@@ -232,15 +246,33 @@ mod _ (T : Type 0) (g : Guest T) where
       where
         first : Matched start
         first = record {
-          state = single (new_thread i);
-          relates = (n, chain, sym (begin p i r n enough));
+          state = alone ram (new_thread i);
+          relates = (n, chain, sym (begin ram p i r n enough));
           history = refl;
-          memory = bytes-at chain;
+          memory = (refl, bytes-at chain);
         }
 
         prefixes : (t : T)
             → Walk start t
             → MayHaveTrace p i []
-              × ((s : State) × Steps p (single (new_thread i)) s × Rel t s × (g.view t ≡ bytes))
+              × ((s : State) × Steps p (alone ram (new_thread i)) s × Rel t s × visible s (g.view t))
         prefixes =
             prefix p i T Move events g.view visible End Live Rel (rules body) start first begins
+
+  -- The closed calculation is a special case with no statics. Its guest
+  -- execution can be reused for a different program once the actual call
+  -- and initial memory have been checked.
+  mod _ (bytes : Words) (p : Program) (i : Invocation) (r : Option Value) where
+    abbrev pub Refines : T → Type 0
+    Refines = From bytes [] p i r
+
+    pub check : (start : T) →
+        Starts p i (alone [] (new_thread i)) → Evaluates p i r →
+        {n : ℕ} → Chain bytes (outcome r) start n → 4 ≤ n → Refines start
+    check start begins body path long = check-from bytes [] p i r start begins body path long
+
+    pub transfer : (start : T) → Refines start →
+        (q : Program) (l : Loaded q) → Evaluates q i r →
+        From bytes l.memory q i r start
+    transfer start proof q l eval =
+        check-from bytes l.memory q i r start (starts q i l) eval proof.run.1 proof.run.2

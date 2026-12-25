@@ -1,6 +1,7 @@
 -- Resolve the entire public interface. Neither symbol IDs, export slots nor
 -- source expressions come from the certificate producer.
 from Prim.Native.Nat use suc, ℕ
+from RattleDenotation.Program use no_foreign_code
 from RattleDenotation.Denotation use run_function
 from RattleLanguage.Value use Value
 from RattleWasm.Numeric use Scalar, i32, i64
@@ -8,11 +9,21 @@ from RattleWasmOutput.CounterCode use Code, decode
 from RattleWasmOutput.CounterExecution use imports
 from RattleWasmOutput.CounterMemory use Bytes
 from RattleWasmOutput.Entry use source
-from RattleWasmOutput.MirDecoder use Found, Record, UnitHasFunction, bytes-eq, decode-unit, found
+from RattleWasmOutput.MirDecoder use Found, UnitHasFunction, found
+from RattleWasmOutput.MirSource use Resolves, resolution
+from RattleWasmOutput.MirLink use resolve as lookup-function
 from RattleWasmOutput.PureCall use
     Computes, Expr, Functions, Selects, Simulates, ValidExpr, adjust, calculate, code, computes, convert,
     simulate, syntax
 from RattleWasmOutput.PureSource use Function, manifest, parse
+use RattleWasmOutput.PublicNames
+from RattleWasmOutput.PublicNames use functions
+from RattleWasmOutput.MirTogether use Standard
+from RattleWasmOutput.MirStartup use Startup
+from RattleWasmOutput.GuestStartup use Started
+from RattleWasmOutput.LaunchMemory use Ready as SameBytes, Paired, pair
+from RattleWasmOutput.PureLoaded use Plain, InFiles, extend
+from RattleWasmOutput.PureLaunch use Frame, Call, launch
 from RattleWasmOutput.PureWord use fixed, input, mask, quotient, remainder, toggle, union, using
 from RattleWasmOutput.Sections use export-table, host-imports, read-export, ◌>>=◌
 from RattleWasmOutput.Source use ascii
@@ -20,8 +31,8 @@ from RattleWasmOutput.StrictGuest use Stop, stop
 from RattleWasmOutput.StructuredSource use eval-func, lower-func, lower-func-sound
 from native.Bool use eqb, ltb, ltb-eq-true_iff
 from native.List use take
-from std.Bool use Bool, cond, true
-from std.List use List, [], ◌++◌, ◌∷◌
+from std.Bool use Bool, cond, true, false
+from std.List use List, [], ◌∷◌, map
 from std.Option use Option, none, some
 from std.Path use ◌≡◌
 
@@ -48,22 +59,14 @@ valid (calculate (using toggle k)) h = ((ltb-eq-true_iff _ _).0 h.0, tt)
 valid (calculate (using quotient k)) h = ((ltb-eq-true_iff _ _).0 h.0, (ltb-eq-true_iff _ _).0 h.1)
 valid (calculate (using remainder k)) h = ((ltb-eq-true_iff _ _).0 h.0, (ltb-eq-true_iff _ _).0 h.1)
 
-abbrev matches : Bytes → List Record → List ℕ
-matches _ [] = []
-matches key (r ∷ rs) = let tail = matches key rs in cond (bytes-eq key r.name) (r.id ∷ tail) tail
-
 abbrev name : Function → Bytes
-name f = ascii "app::" ++ f.key
+name f = PublicNames.name f.key
 
 abbrev ids : Bytes → Function → Option (List ℕ)
-ids mir f = decode-unit mir >>= λ u. some (matches (name f) u.functions)
+ids mir f = PublicNames.ids mir f.key
 
-abbrev first : Option (List ℕ) → ℕ
-first (some (x ∷ _)) = x
-first _ = 0
-
-abbrev symbol : Bytes → Function → ℕ
-symbol mir f = first (ids mir f)
+abbrev pub symbol : Bytes → Function → ℕ
+symbol mir f = PublicNames.symbol mir f.key
 
 abbrev pub resolve : Bytes → List Function → Functions
 resolve _ [] _ = none
@@ -88,6 +91,7 @@ Row mir f = Found mir (symbol mir f) (name f) (lower-func (syntax f.expr))
 pub record Linked (mir file : Bytes) (rows : Functions) (slot : ℕ) (f : Function) : Type 0 where
   pub unique : ids mir f ≡ some [ symbol mir f ]
   pub row : UnitHasFunction mir (symbol mir f) (name f) (lower-func (syntax f.expr))
+  pub from-file : Resolves [ mir ] (symbol mir f) (lower-func (syntax f.expr))
   pub selected : Selects rows (symbol mir f) f.expr
   pub decoded : Physical file slot f
   pub lower : (args : List Value)
@@ -95,6 +99,8 @@ pub record Linked (mir file : Bytes) (rows : Functions) (slot : ℕ) (f : Functi
         ≡ run_function source (lower-func (syntax f.expr)) args
   pub result : Computes f.expr
   pub simulation : Simulates rows (symbol mir f) f.expr
+  pub loaded : InFiles mir (symbol mir f) f.expr
+  pub call : Call mir file (symbol mir f) slot f.expr
 
 abbrev Ready : Bytes → Bytes → Functions → ℕ → List Function → Type 0
 Ready _ _ _ _ [] = Unit {0}
@@ -102,8 +108,11 @@ Ready mir file rows slot (f ∷ fs) =
     Legal f.expr
     × (ids mir f ≡ some [ symbol mir f ])
     × Row mir f
+    × (lookup-function [ mir ] (symbol mir f) ≡ some (lower-func (syntax f.expr)))
     × Selects rows (symbol mir f) f.expr
     × Physical file slot f
+    × Plain f.expr
+    × Frame file slot f.expr
     × Ready mir file rows (suc slot) fs
 
 abbrev pub All : Bytes → Bytes → Functions → ℕ → List Function → Type 0
@@ -111,28 +120,32 @@ All _ _ _ _ [] = Unit {0}
 All mir file rows slot (f ∷ fs) = Linked mir file rows slot f × All mir file rows (suc slot) fs
 
 link : (mir file : Bytes) (rows : Functions) (slot : ℕ) (fs : List Function)
-    → Ready mir file rows slot fs
+    → Standard mir → (boot : Startup mir none) → (guest : Started false none file)
+    → Paired guest (boot.loaded no_foreign_code).memory → Ready mir file rows slot fs
     → All mir file rows slot fs
-link _ _ _ _ [] _ = tt
-link mir file rows slot (f ∷ fs) (ok, unique, row, selected, physical, tail) =
+link _ _ _ _ [] _ _ _ _ _ = tt
+link mir file rows slot (f ∷ fs) standard boot guest shared
+    (ok, unique, row, actual, selected, physical, plain, frame, tail) =
+    let decoded = resolution [ mir ] (symbol mir f) (lower-func (syntax f.expr)) actual in
+    let result = computes f.expr (valid f.expr ok) in
+    let simulation = simulate rows (symbol mir f) f.expr selected (valid f.expr ok) in
+    let loaded = extend mir (symbol mir f) f.expr rows decoded standard plain result simulation in
     (record {
       unique = unique;
       row = found mir (symbol mir f) (name f) (lower-func (syntax f.expr)) row;
+      from-file = decoded;
       selected = selected;
       decoded = physical;
       lower = lower-func-sound source (syntax f.expr);
-      result = computes f.expr (valid f.expr ok);
-      simulation = simulate rows (symbol mir f) f.expr selected (valid f.expr ok);
+      result = result;
+      simulation = simulation;
+      loaded = loaded;
+      call = launch mir file (symbol mir f) slot f.expr boot guest shared frame loaded;
     },
-      link mir file rows (suc slot) fs tail)
+      link mir file rows (suc slot) fs standard boot guest shared tail)
 
 abbrev table : ℕ → List Function → List (Bytes × (ℕ × ℕ))
-table _ [] = [ (ascii "memory", (2, 0)), (ascii "_start", (0, 13)), (ascii "rattle_map", (0, 3)) ]
-table slot (f ∷ fs) = (f.key, (0, slot)) ∷ table (suc slot) fs
-
-abbrev functions : Option (List Function) → List Function
-functions (some fs) = fs
-functions none = []
+table slot fs = PublicNames.table slot (map (λ f. f.key) fs)
 
 abbrev pub terms : List Bytes
 terms = [ ascii "The engine validates the module and implements the integer Core instructions.",
@@ -148,18 +161,26 @@ pub record Library (src abi mir file : Bytes) (assumptions : List Bytes) (count 
   pub interface : manifest exports abi ≡ some []
   pub host : host-imports file ≡ some (take 3 imports)
   pub layout : export-table file ≡ some (table 15 exports)
+  pub standard : Standard mir
+  pub start : Startup mir none
+  pub guest : Started false none file
+  pub memory : Paired guest (start.loaded no_foreign_code).memory
   pub evidence : All mir file (resolve mir exports) 15 exports
 
 pub check : (src abi mir file : Bytes) (assumptions : List Bytes) (count : ℕ)
     → assumptions ≡ terms
+    → Standard mir
+    → (start : Startup mir none) → Started false none file
+    → SameBytes (start.loaded no_foreign_code).memory
     → parse count src ≡ some (functions (parse count src))
     → manifest (functions (parse count src)) abi ≡ some []
     → host-imports file ≡ some (take 3 imports)
     → export-table file ≡ some (table 15 (functions (parse count src)))
     → Ready mir file (resolve mir (functions (parse count src))) 15 (functions (parse count src))
     → Library src abi mir file assumptions count
-check src abi mir file assumptions count contract parsed interface host layout ready =
+check src abi mir file assumptions count contract standard start guest bytes parsed interface host layout ready =
     let fs = functions (parse count src) in
+    let shared = pair guest (start.loaded no_foreign_code).memory bytes in
     record {
       contract = contract;
       overflow = stop;
@@ -168,5 +189,9 @@ check src abi mir file assumptions count contract parsed interface host layout r
       interface = interface;
       host = host;
       layout = layout;
-      evidence = link mir file (resolve mir fs) 15 fs ready;
+      standard = standard;
+      start = start;
+      guest = guest;
+      memory = shared;
+      evidence = link mir file (resolve mir fs) 15 fs standard start guest shared ready;
     }

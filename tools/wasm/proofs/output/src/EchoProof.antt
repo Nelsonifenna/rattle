@@ -1,0 +1,74 @@
+-- Start at the installed Echo export. Keep the module bytes, both
+-- foreign files and the entire linked program in the conclusion.
+from RattleWasmOutput.CounterLinks use Library
+from RattleWasmOutput.Echo use Checked
+from RattleWasmOutput.EchoExecution use Steps, At, execute, Follows, follows
+from RattleWasmOutput.EchoMemory use Recorded, Paired, paired
+from RattleWasmOutput.EchoSchedule use Direct, Identity, installed
+from RattleWasmOutput.EchoSource use foreign-id, respond
+from RattleWasmOutput.MirBoot use Ready, Initialized, initialize, code
+from RattleWasmOutput.MirDecoder use Bytes
+from RattleWasmOutput.MirInstalled use Certified
+from RattleWasmOutput.MirPackage use Link
+from RattleWasmOutput.MirStartup use Host, Startup
+from RattleWasmOutput.Sections use echo-module
+from RattleWasmOutput.Source use ascii
+from std.List use List, [], ◌∷◌
+from std.Option use some
+from std.Path use refl, ◌≡◌
+
+abbrev pub assumptions : List Bytes
+assumptions = [
+    ascii "The compiler assigns the expected symbol IDs.",
+    ascii "The engine validates the module and implements the Core instructions.",
+    ascii "app::echo returns the same f64 bits synchronously and leaves the store unchanged.",
+    ascii "The host supplies enough time and stack for the call."
+]
+
+pub record EchoEvidence (file abi host src mir : Bytes) (terms : List Bytes) : Type 0 where
+  pub contract : terms ≡ assumptions
+  pub checked : Checked file abi host src mir
+  pub direct : Direct mir
+  pub small : Startup mir (some foreign-id)
+  pub data-ok : (f : Host) → Recorded (small.loaded f).memory
+  pub instructions : Steps (echo-module file)
+
+pub record Certificate (file abi host src mir : Bytes) (terms : List Bytes) (xs : List Library) : Type 0 where
+  pub application : EchoEvidence file abi host src mir terms
+  pub kit : Certified mir xs (some foreign-id)
+  pub joined : Link mir xs
+  pub init : Initialized mir xs joined
+  pub visible : (f : Host) → Paired (init.libraries f) (init.loaded f).memory
+  pub run : (f : Host) → (reply : Identity f) →
+      At (code xs joined.application f) (installed mir xs joined init kit application.direct f reply)
+          (echo-module file)
+  pub at-prefix : (f : Host) → (reply : Identity f) →
+      Follows (code xs joined.application f) (installed mir xs joined init kit application.direct f reply)
+          (echo-module file) (init.libraries f)
+
+pub certify : {file abi host src mir : Bytes} {terms : List Bytes} {xs : List Library} →
+    EchoEvidence file abi host src mir terms → Certified mir xs (some foreign-id) →
+    Link mir xs → Ready mir xs → Certificate file abi host src mir terms xs
+certify {file} {mir = mir} {xs = xs} app kit joined ready =
+    let init = initialize mir xs joined ready in
+    let visible = λ (f : Host). paired init f app.small (app.data-ok f) in
+    let guest = echo-module file in
+    let steps = λ (f : Host) (reply : Identity f).
+        execute (code xs joined.application f) (installed mir xs joined init kit app.direct f reply)
+            guest app.instructions in
+    record {
+      application = app; kit = kit; joined = joined; init = init;
+      visible = visible; run = steps;
+      at-prefix = λ f reply.
+          follows (code xs joined.application f) (installed mir xs joined init kit app.direct f reply)
+              guest (init.libraries f) (steps f reply) (visible f)
+    }
+
+-- Supply a concrete implementation of the contract as well as the
+-- result for every conforming host.
+pub example : {file abi host src mir : Bytes} {terms : List Bytes} {xs : List Library} →
+    (proof : Certificate file abi host src mir terms xs) →
+    At (code xs proof.joined.application respond)
+      (installed mir xs proof.joined proof.init proof.kit proof.application.direct respond refl)
+      (echo-module file)
+example proof = proof.run respond refl

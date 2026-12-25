@@ -5,7 +5,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { build, sha } from '../driver.mjs'
 import { execute } from '../host.mjs'
+import { declarationIn } from './counter/links.mjs'
 import { list } from '../proofs/deposit.mjs'
+import { installedLibraries } from '../proofs/libraries.mjs'
 import { bodies, checkEntry, obligation, verifyApplication, verifyTerm } from '../proofs/entry.mjs'
 
 function project(t, expression) {
@@ -142,8 +144,14 @@ test('Resolve main by ID across the entire MIR table', (t) => {
     const allocator = mir.subarray(140, 308)
     assert.equal(main.readBigUInt64LE(), 12930405624297993497n)
     assert.equal(allocator.readBigUInt64LE(), 753638104249797872n)
-    // Moving a record leaves its ID intact. Reusing the ID makes lookup ambiguous.
-    check(Buffer.concat([mir.subarray(0, 59), allocator, main, mir.subarray(308)]))
+    // The lookup follows the ID when the table moves. The old checksum belongs to the old order.
+    const moved = Buffer.concat([mir.subarray(0, 59), allocator, main, mir.subarray(308)])
+    assert.throws(() => check(moved), /TypeMismatch.*lowering/)
+    const reordered = obligation([20, 22], wasm, moved, source).replace(
+        list(moved),
+        `(${list(moved.subarray(0, -8))} ++ checksum ${list(moved.subarray(58, -8))})`
+    )
+    verifyTerm('from RattleWasmOutput.MirFile use checksum\n' + reordered)
     const duplicate = Buffer.from(mir)
     main.copy(duplicate, 140, 0, 8)
     assert.throws(() => check(duplicate), /TypeMismatch.*packed/)
@@ -207,6 +215,15 @@ test('Require the final theorem for the exact source, MIR, module and result', (
     const missingLookup = term.replace('parsed decoded-unit', 'parsed')
     assert.notEqual(missingLookup, term)
     assert.throws(() => verifyTerm(missingLookup), /TypeMismatch.*lowering/)
+    const isolated = term.replace('linked, simulated, application', 'linked, simulated')
+    assert.notEqual(isolated, term)
+    assert.throws(() => verifyTerm(isolated), /TypeMismatch.*translation/)
+    const noStart = term.replace('(startup mir-bytes none (tt, λ _. refl))', '')
+    assert.notEqual(noStart, term)
+    assert.throws(() => verifyTerm(noStart), /TypeMismatch.*certificate/)
+    const noProjection = term.replace('((refl, refl, refl), refl)', '((refl, refl, refl), tt)')
+    assert.notEqual(noProjection, term)
+    assert.throws(() => verifyTerm(noProjection), /TypeMismatch.*certificate/)
     const incomplete = term.slice(0, term.indexOf('pub certificate :'))
     verifyTerm(incomplete)
     assert.throws(() => verifyApplication(incomplete, source, mir, wasm, 42), /certificate/)
@@ -226,6 +243,105 @@ test('Require the final theorem for the exact source, MIR, module and result', (
     ]) {
         assert.throws(() => verifyApplication(term, ...files), /TypeMismatch.*checked/)
     }
+})
+
+test('Reject a library proof for another application with the same result', (t) => {
+    const { source, bundle } = project(t, '20 + 22')
+    const mir = readFileSync(join(bundle, 'program.rtm'))
+    const wasm = readFileSync(join(bundle, 'program.wasm'))
+    const other = readFileSync(join(project(t, '42').bundle, 'program.rtm'))
+    assert.notDeepEqual(mir, other)
+    const kit = installedLibraries(other, 'u8-entry')
+    const term = obligation([20, 22], wasm, mir, source)
+    assert.throws(
+        () => verifyApplication(term, source, mir, wasm, 42, undefined, undefined, kit),
+        /TypeMismatch.*linked/
+    )
+})
+
+test('Start the sum with the declared heap object and keep it through the last live prefix', (t) => {
+    const { bundle, source } = project(t, '20 + 22')
+    const mir = readFileSync(join(bundle, 'program.rtm'))
+    const wasm = readFileSync(join(bundle, 'program.wasm'))
+    const term = obligation([20, 22], wasm, mir, source)
+    const stage = process.env.RATTLE_WASM_STAGE || join(import.meta.dirname, '../stage')
+    const heap = declarationIn(readFileSync(join(stage, 'heap.rtm')), 'heap::alloc::Heap')
+    const global = readFileSync(join(stage, 'global.rtm'))
+    // Only the heap type is needed to initialize this application's one static.
+    // Keep an unrelated unit after the application to exercise both sides of the lookup.
+    const check = `
+from RattleDenotation.Program use Program, no_foreign_code
+from RattleLanguage.Target use x86_64
+from RattleMachine.Statics use Placement, initial_memory
+from RattleMemory.Memory use Memory
+from RattleMemory.Result use Result, done, impossible
+from RattleWasmOutput.CounterLinks use declared
+from RattleWasmOutput.EntrySimulation use Simulates
+from RattleWasmOutput.MirDecoder use Bytes
+from RattleWasmOutput.MirInitial use Loaded
+from RattleWasmOutput.MirStartup use heap-type, heap
+from RattleWasmOutput.MirLink use Environment, Image, program, link
+from RattleWasmOutput.Trace use placement
+from native.List use length
+from std.Option use some, none
+from std.Path use ◌≡◌
+from std.Bool use true
+
+${term}
+
+pub original : declared 128 ${heap.library} heap-type.id heap-type.body ≡ true
+original = refl
+
+pub name : heap-type.name ≡ ${list(heap.label)}
+name = refl
+
+pub identifier : heap-type.id ≡ ${heap.id}
+identifier = refl
+
+abbrev global : Bytes
+global = ${list(global)}
+
+abbrev env : Environment
+env = record { target = x86_64; any-trait = 0; system-calls = λ _. none; foreign = no_foreign_code }
+
+abbrev image : Image
+image = elim (link [ heap mir-bytes, mir-bytes, global ]) [
+  | some i ↦ i
+  | none ↦ lowering.3.image
+]
+
+pub combined : link [ heap mir-bytes, mir-bytes, global ] ≡ some image
+combined = refl
+
+abbrev app : Program
+app = program env image
+
+abbrev location : Placement x86_64
+location = record placement { of_static = λ _. 4096 }
+
+abbrev contents : Result Memory → Memory
+contents (done ram) = ram
+contents _ = []
+
+abbrev memory : Memory
+memory = contents (initial_memory app location)
+
+pub count : length memory ≡ 1
+count = refl
+
+pub rejected : initial_memory app placement ≡ impossible
+rejected = refl
+
+abbrev loaded : Loaded app
+loaded = record { placement = location; memory = memory; ready = refl }
+
+pub transferred : Simulates app loaded 42 (addition [ 20 ] [ 22 ])
+transferred = translation.4 env [ heap mir-bytes ] [ global ] image combined refl loaded
+`
+    verifyTerm(check)
+    const empty = check.replace('memory = memory; ready', 'memory = []; ready')
+    assert.notEqual(empty, check)
+    assert.throws(() => verifyTerm(empty), /TypeMismatch.*loaded/)
 })
 
 test('Extract concrete Simulation rules, match, lifting and trace refinement from EntryEvidence', (t) => {
@@ -248,18 +364,18 @@ from RattleWasmOutput.Trace use program, entry as main-call
 from RattleWasmOutput.StructuredSource use entry-sfunc, lower-func
 from RattleWasmOutput.Entry use mir as entry-mir
 from RattleWasmOutput.EntrySimulation use
-    EntryRules, EntryMatch, entry-ending, entry-no-divergence
+    EntryRules, EntryMatch, entry-ending, entry-no-divergence, empty
 from std.Path use ◌≡◌
 ${term}
 pub lowered-entry : lower-func (entry-sfunc (sum-rhs 20 22)) ≡ entry-mir (sum-rhs 20 22)
 lowered-entry = lowering.2.0
 
 pub sim-rules : (m : Module) (t : ℕ → Signature) (c : ℕ → Code) (st : Store)
-    → EntryRules (sum-rhs 20 22) ${result} (addition [ 20 ] [ 22 ]) m t c st (translation.3 m t c st).0
+    → EntryRules (program (sum-rhs 20 22)) (empty (sum-rhs 20 22)) ${result} (addition [ 20 ] [ 22 ]) m t c st (translation.3 m t c st).0
 sim-rules m t c st = (translation.3 m t c st).3
 
 pub sim-match : (m : Module) (t : ℕ → Signature) (c : ℕ → Code) (st : Store)
-    → EntryMatch (sum-rhs 20 22) ${result} (addition [ 20 ] [ 22 ]) m t c st (translation.3 m t c st).0 (initial st)
+    → EntryMatch (program (sum-rhs 20 22)) (empty (sum-rhs 20 22)) ${result} (addition [ 20 ] [ 22 ]) m t c st (translation.3 m t c st).0 (initial st)
 sim-match m t c st = (translation.3 m t c st).4
 
 pub sim-ending : (m : Module) (t : ℕ → Signature) (c : ℕ → Code) (st : Store) (k : ℕ)
@@ -267,15 +383,53 @@ pub sim-ending : (m : Module) (t : ℕ → Signature) (c : ℕ → Code) (st : S
     → MayEnd (program (sum-rhs 20 22)) main-call (returned (Value.int u8 (pos ${result}))) []
 sim-ending m t c st k run =
     let s = translation.3 m t c st in
-    entry-ending (sum-rhs 20 22) ${result} (addition [ 20 ] [ 22 ]) m t c st s.0 s.1 s.2 k run
+    entry-ending (program (sum-rhs 20 22)) (empty (sum-rhs 20 22)) ${result} (addition [ 20 ] [ 22 ]) m t c st s.0 s.1 s.2 k run
 
 pub sim-finite : (m : Module) (t : ℕ → Signature) (c : ℕ → Code) (st : Store)
     → (path : ℕ → Config) → initial st ≡ path 0
     → ((i : ℕ) → CoreStep (project m t c (addition [ 20 ] [ 22 ])) (path i) (path (suc i))) → ⊥
 sim-finite m t c st path start moves =
     let s = translation.3 m t c st in
-    entry-no-divergence (sum-rhs 20 22) ${result} (addition [ 20 ] [ 22 ]) m t c st s.0 s.1 path start moves
+    entry-no-divergence (program (sum-rhs 20 22)) (empty (sum-rhs 20 22)) ${result} (addition [ 20 ] [ 22 ]) m t c st s.0 s.1 path start moves
 `
     verifyTerm(claim(42))
     assert.throws(() => verifyTerm(claim(43)), /TypeMismatch.*sim-rules/)
+})
+
+test('Read padded indices and stop at the first export with the requested name', () => {
+    verifyTerm(`from RattleWasm.Binary use Unsigned
+from RattleWasm.Module use function, memory
+from RattleWasm.Machine use Exported
+from RattleWasmOutput.CoreLookup use find, located
+from RattleWasmOutput.IndexBytes use u32, decoded
+from std.List use [], ◌∷◌
+from std.Option use some, none
+from std.Path use refl, ◌≡◌
+
+pub padded : Unsigned 5 [ 144, 128, 128, 128, 0, 11 ] 16 [ 11 ]
+padded = decoded _ _ _ refl
+
+pub maximum : Unsigned 5 [ 255, 255, 255, 255, 15, 33 ] 4294967295 [ 33 ]
+maximum = decoded _ _ _ refl
+
+pub overflow : u32 [ 128, 128, 128, 128, 16 ] ≡ none
+overflow = refl
+
+pub sixth : u32 [ 128, 128, 128, 128, 128, 0 ] ≡ none
+sixth = refl
+
+pub truncated : u32 [ 128 ] ≡ none
+truncated = refl
+
+pub invalid : u32 [ 256, 1 ] ≡ none
+invalid = refl
+
+pub clash : find [ record { name = [ 97 ]; target = memory },
+    record { name = [ 97 ]; target = function 128 } ] [ 97 ] ≡ none
+clash = refl
+
+pub visible : Exported [ record { name = [ 97 ]; target = memory },
+    record { name = [ 98 ]; target = function 128 } ] [ 98 ] 128
+visible = located _ _ _ refl
+`)
 })

@@ -1,0 +1,136 @@
+-- Check large libraries independently of the application. No function or
+-- declaration can be left out when the two tables are joined.
+from RattleWasmOutput.CounterLinks use Library
+from RattleWasmOutput.MirArchive use Format, Checked, file, accepted
+from RattleWasmOutput.MirDeclaration use decode-declaration
+from RattleWasmOutput.MirDecoder use Bytes, Record, decode-le
+from RattleWasmOutput.MirExpanded use wire
+from RattleWasmOutput.MirFile use File, decode-file
+from RattleWasmOutput.MirFraming use Framed
+from RattleWasmOutput.MirIndex use distinct
+from RattleWasmOutput.MirLink use
+    Image, functions, declarations, files-of, collect, traverse, complete, same-build, valid, link
+from RattleWasmOutput.MirRead use decode-function
+from native.List use take, drop
+from std.Bool use true
+from std.List use List, [], ◌∷◌, ◌++◌, reverse, map
+from std.Option use Option, some, none
+from std.Path use refl, ◌≡◌, ap, ◌∙◌
+
+abbrev pub header : Library → File
+header x = record {
+    compiler = take 16 (drop 7 x.header);
+    versions = take 2 (drop 36 x.header);
+    unit = record {
+        max-type-depth = decode-le (take 4 (drop 46 x.header));
+        functions = []; declarations = []; foreign = []; checksum = []
+    }
+}
+
+abbrev pub unpack : Library → File
+unpack x = file (header x) x
+
+abbrev bodies : File → List Record
+bodies f = reverse f.unit.functions
+
+abbrev pub items : File → List Record
+items f = reverse f.unit.declarations
+
+abbrev pub Typed : File → Type 0
+Typed f = (complete decode-function (bodies f) ≡ true) ×
+          (complete decode-declaration (items f) ≡ true)
+
+pub record Member (x : Library) : Type 0 where
+  pub format : Format (header x) x
+  pub checksum : Checked x
+  pub typed : Typed (unpack x)
+
+abbrev pub CheckedFiles : List Library → Type 0
+CheckedFiles [] = Unit {0}
+CheckedFiles (x ∷ xs) = Member x × CheckedFiles xs
+
+abbrev pub sequence : List Library → File → List File
+sequence xs app = map unpack xs ++ [ app ]
+
+abbrev pub image : List Library → File → Image
+image [] app = record { first = app; rest = [] }
+image (x ∷ xs) app = record { first = unpack x; rest = sequence xs app }
+
+pub ordered : (xs : List Library) (app : File) → files-of (image xs app) ≡ sequence xs app
+ordered [] _ = refl
+ordered (_ ∷ _) _ = refl
+
+read : (xs : List Library) (b : Bytes) (app : File) → Framed xs → CheckedFiles xs →
+    decode-file b ≡ some app → traverse decode-file (wire xs b) ≡ some (sequence xs app)
+read [] b app _ _ h = rw h refl
+read (x ∷ xs) b app framed checked h =
+    let parsed = accepted (header x) x framed.0 checked.0.format checked.0.checksum in
+    rw (parsed, read xs b app framed.1 checked.1 h) refl
+
+complete-both : {A : Type 0} (f : Bytes → Option A) (xs ys : List Record) →
+    complete f xs ≡ true → complete f ys ≡ true → complete f (xs ++ ys) ≡ true
+complete-both f [] ys _ h = h
+complete-both {A} f (x ∷ xs) ys first last = step (complete-both f xs ys) (f x.body) refl
+  where
+    step : (complete f xs ≡ true → complete f ys ≡ true → complete f (xs ++ ys) ≡ true) →
+        (value : Option A) → f x.body ≡ value → complete f ((x ∷ xs) ++ ys) ≡ true
+    step _ none bad = absurd (cc (rw bad at first))
+    step ih (some _) ok = rw ok (ih (rw ok at first) last)
+
+all : (xs : List Library) (app : File) → CheckedFiles xs → Typed app →
+    (complete decode-function (collect bodies (sequence xs app)) ≡ true) ×
+    (complete decode-declaration (collect items (sequence xs app)) ≡ true)
+all [] app _ h =
+    (complete-both decode-function (bodies app) [] h.0 refl,
+     complete-both decode-declaration (items app) [] h.1 refl)
+all (x ∷ xs) app checked h =
+    let rest = all xs app checked.1 h in
+    (complete-both decode-function (bodies (unpack x)) (collect bodies (sequence xs app))
+         checked.0.typed.0 rest.0,
+     complete-both decode-declaration (items (unpack x)) (collect items (sequence xs app))
+         checked.0.typed.1 rest.1)
+
+pub record Compatible (i : Image) : Type 0 where
+  pub build : same-build i.first i.rest ≡ true
+  pub functions : distinct (functions i) ≡ true
+  pub declarations : distinct (declarations i) ≡ true
+
+pub ready : (xs : List Library) (app : File) → CheckedFiles xs → Typed app →
+    Compatible (image xs app) → valid (image xs app) ≡ true
+ready xs app checked h ok =
+    let typed = all xs app checked h in
+    let bodies-ok : complete decode-function (functions (image xs app)) ≡ true =
+          ap (λ fs. complete decode-function (collect bodies fs)) (ordered xs app) ∙ typed.0 in
+    let items-ok : complete decode-declaration (declarations (image xs app)) ≡ true =
+          ap (λ fs. complete decode-declaration (collect items fs)) (ordered xs app) ∙ typed.1 in
+    rw (ok.build, ok.functions, ok.declarations, bodies-ok, items-ok) refl
+
+pub assemble : (b : Bytes) (xs : List Library) (app : File) → decode-file b ≡ some app →
+    Framed xs → CheckedFiles xs → Typed app → Compatible (image xs app) →
+    link (wire xs b) ≡ some (image xs app)
+assemble b xs app parsed frames checked typed ok =
+    let decoded = read xs b app frames checked parsed in
+    let pass = ready xs app checked typed ok in
+    rw (decoded, ← ordered xs app, pass) refl
+
+abbrev pub Fits : List Library → Option File → Type 0
+Fits _ none = ⊥
+Fits xs (some app) = Typed app × Compatible (image xs app)
+
+pub record Link (b : Bytes) (xs : List Library) : Type 0 where
+  pub application : File
+  pub source : decode-file b ≡ some application
+  pub parsed : link (wire xs b) ≡ some (image xs application)
+
+pub check : (b : Bytes) (xs : List Library) → Framed xs → CheckedFiles xs →
+    Fits xs (decode-file b) → Link b xs
+check b xs frames checked fits = step (decode-file b) refl
+  where
+    step : (a : Option File) → decode-file b ≡ a → Link b xs
+    step none h = absurd (rw h at fits)
+    step (some app) h =
+        let proof : Fits xs (some app) = rw h at fits in
+        record {
+          application = app; source = h;
+          parsed = assemble b xs app h frames checked proof.0 proof.1
+        }

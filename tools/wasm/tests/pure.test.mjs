@@ -20,7 +20,7 @@ const { build, sha } = await load('driver.mjs')
 const { root, verifyTerm } = await load('proofs/entry.mjs')
 const { libraryTerm, libraryClaim } = await load('proofs/pure.mjs')
 const terms = JSON.parse(read(join(root, 'contracts.json')))['pure-u32'].assumptions
-const example = new URL('../examples/seconds/', import.meta.url)
+const example = join(home, 'examples/seconds')
 
 function project(t) {
     const dir = mkdtempSync(join(tmpdir(), 'rattle seconds '))
@@ -52,6 +52,12 @@ test('Prove both time conversions, replay the installed certificate and reject s
     assert.equal(certificate.build.declarations, sha(read(join(dir, 'ffi.json'))))
     assert.equal(certificate.build.mir, sha(read(join(bundle, 'program.rtm'))))
     assert.match(certificate.obligation, /^[0-9a-f]{64}$/)
+    assert.match(certificate.libraries, /^[0-9a-f]{64}$/)
+    const digest = certificate.libraries
+    certificate.libraries = '0'.repeat(64)
+    write(path, JSON.stringify(certificate, null, 2) + '\n')
+    assert.throws(() => cli('verify'), /Certificate differs/)
+    certificate.libraries = digest
     certificate.contract.assumptions.pop()
     write(path, JSON.stringify(certificate, null, 2) + '\n')
     assert.throws(() => cli('verify'), /Certificate differs/)
@@ -201,6 +207,10 @@ test('Reject fresh proofs for changed source, duplicate ABI keys, MIR, exports, 
         { source: Buffer.from(source.toString().replace('seconds % 60', 'seconds % 61')) },
         { abi: Buffer.from(abi.toString().replace('"imports"', '"imports": [], "imports"')) },
         { mir: change(mir, 'app::seconds_left', 5, 65) },
+        { mir: change(mir, mir.subarray(-8), 0, mir.at(-8) ^ 1) },
+        // Neither edit touches the function bodies. The engine accepts both.
+        { wasm: change(wasm, Buffer.from([5, 6, 1, 1, 130, 1, 128, 32]), 4, 129) },
+        { wasm: change(wasm, Buffer.from([5, 6, 1, 1, 130, 1, 128, 32]), 7, 31) },
         { wasm: change(wasm, Buffer.from([...Buffer.from('seconds_left'), 0, 16]), 13, 15) },
         { wasm: change(wasm, Buffer.from([32, 0, 65, 60, 112, 33, 3]), 4, 110) },
         { terms: terms.slice(0, -1) }
@@ -210,6 +220,58 @@ test('Reject fresh proofs for changed source, duplicate ABI keys, MIR, exports, 
         assert.ok(WebAssembly.validate(input.wasm))
         assert.throws(() => verifyTerm(libraryTerm(input), libraryClaim(input)), /TypeMismatch.*certificate/)
     }
+
+    const proof = libraryTerm(original)
+    const startup = `from RattleDenotation.Program use no_foreign_code
+from RattleWasmOutput.MirStartup use Startup
+from native.List use length
+from std.Path use ◌≡◌
+${proof}
+
+abbrev started : Startup mir none
+started = startup mir none (tt, λ _. refl)
+
+pub blocks : length (started.loaded no_foreign_code).memory ≡ 1
+blocks = refl
+`
+    verifyTerm(startup)
+    const isolated = proof.replace('(λ p id x found. simp (found, pure-bind))', 'refl')
+    assert.notEqual(isolated, proof)
+    assert.throws(() => verifyTerm(isolated), /TypeMismatch.*certificate/)
+    const noFrame = proof.replace('(λ st x. refl)', '(λ st x. tt)')
+    assert.notEqual(noFrame, proof)
+    assert.throws(() => verifyTerm(noFrame), /TypeMismatch.*certificate/)
+    const noView = proof.replace('λ g v w. (refl, refl)', 'λ g v w. (refl, tt)')
+    assert.notEqual(noView, proof)
+    assert.throws(() => verifyTerm(noView), /TypeMismatch.*certificate/)
+
+    // Change the limit and recompute the file checksums in AnTT. The file
+    // still decodes, but the certificate must use the installed type depth.
+    const deeper =
+        `from RattleWasmOutput.MirFile use File, decode-file, encode-file
+from RattleWasmOutput.MirTogether use depth
+from std.Option use Option, some
+from std.Path use ◌≡◌
+` +
+        proof
+            .replace('abbrev mir : Bytes', 'abbrev input : Bytes')
+            .replace('mir = ', 'input = ')
+            .replace(
+                'abbrev file : Bytes',
+                `abbrev change : Option File → Bytes
+change none = []
+change (some f) = encode-file (record f { unit = record f.unit { max-type-depth = 129 } })
+
+abbrev mir : Bytes
+mir = change (decode-file input)
+
+pub valid : depth mir ≡ some 129
+valid = refl
+
+abbrev file : Bytes`
+            )
+    verifyTerm(deeper.slice(0, deeper.indexOf('pub certificate :')))
+    assert.throws(() => verifyTerm(deeper), /TypeMismatch.*certificate/)
 
     // Both byte strings express the same function. The consumer must still
     // require the source from this invocation, down to its last byte.

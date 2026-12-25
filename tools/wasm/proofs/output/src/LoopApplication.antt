@@ -1,0 +1,101 @@
+-- Each single-threaded loop supplies a local step proof and states which
+-- methods it needs. Recover the entry and visible memory from the files.
+from RattleLanguage.Syntax use Function
+from RattleWasm.Machine use Store, Instantiated, Exported, Callee
+from RattleWasm.Module use Module
+from RattleWasmOutput.CounterLinks use Library
+from RattleWasmOutput.Entry use name, signature, start
+from RattleWasmOutput.GuestStartup use Started, fresh
+from RattleWasmOutput.InstalledMemory use With, scalar
+from RattleWasmOutput.LaunchMemory use Ready as Backed, pair
+from RattleWasmOutput.LoopTrace use Divergence, prove, Route
+from RattleWasmOutput.MemorySimulation use BacksMemory
+from RattleWasmOutput.MirBoot use Ready, Initialized, initialize, code
+from RattleWasmOutput.MirDecoder use Bytes
+from RattleWasmOutput.MirExpanded use libraries
+from RattleWasmOutput.MirInitial use same, native
+from RattleWasmOutput.MirInstalled use Certified
+from RattleWasmOutput.MirLink use resolve
+from RattleWasmOutput.MirPackage use Link, image
+from RattleWasmOutput.MirSource use resolution
+from RattleWasmOutput.MirStartup use Host, Startup, target
+from RattleWasmOutput.MirTogether use Standard, retains, limit
+from RattleWasmOutput.Sections use guest-module
+from RattleWasmOutput.Trace use main-id
+from std.Bool use false
+from std.List use List, [], ◌∷◌
+from std.Option use some, none
+from std.Path use refl, ◌≡◌
+
+abbrev pub Entry : Module → Type 0
+Entry m = Exported m.exports name 13 × Callee m 13 signature start
+
+pub record Profile : Type 1 where
+  pub source : Bytes
+  pub main : Function
+  pub frames : Module → Type 0
+  pub entry : (m : Module) → frames m → Entry m
+  pub methods : Bytes → List Library → Type 0
+  pub follow : (b : Bytes) (xs : List Library) → Certified b xs none → (joined : Link b xs) →
+      methods b xs → (h : Host) →
+      let p = code xs joined.application h in
+      p.functions main-id ≡ some main → native p ≡ p →
+      (m : Module) → frames m → (st : Store) → Route p m st
+
+mod _ (profile : Profile) where
+  abbrev Frames : Bytes → Type 0
+  Frames file = elim (guest-module false file) [
+      | none ↦ ⊥
+      | some m ↦ profile.frames m
+  ]
+
+  pub record Checked (src b file : Bytes) : Type 0 where
+    pub exact : src ≡ profile.source
+    pub selected : resolve [ b ] main-id ≡ some profile.main
+    pub depth : Standard b
+    pub small : Startup b none
+    pub guest : Started false none file
+    pub bytes : (h : Host) → Backed (small.loaded h).memory
+    pub frames : Frames file
+
+  mod _ {src b file : Bytes} {xs : List Library} (app : Checked src b file)
+      (joined : Link b xs) (init : Initialized b xs joined) (h : Host) where
+    abbrev pub Run : Store → Type 0
+    Run st = Divergence (code xs joined.application h) (init.loaded h) app.guest.core st
+        (With (init.libraries h) BacksMemory)
+
+    pub execute : Certified b xs none → profile.methods b xs →
+        (st : Store) → Instantiated app.guest.core st → Run st
+    execute kit methods st loaded =
+        let p = code xs joined.application h in
+        let i = image xs joined.application in
+        let found = retains b main-id profile.main (resolution [ b ] main-id profile.main app.selected)
+              (target h) (libraries xs) [] i joined.parsed in
+        let agrees = same p refl (limit b app.depth (libraries xs) [] i joined.parsed) in
+        let slots : profile.frames app.guest.core = rw app.guest.decoded at app.frames in
+        let chosen = profile.follow b xs kit joined methods h found agrees app.guest.core slots st in
+        let entry = profile.entry app.guest.core slots in
+        let shared = pair app.guest (app.small.loaded h).memory (app.bytes h) in
+        let seen = scalar init h app.small app.guest shared in
+        prove p (init.loaded h) app.guest.core st (With (init.libraries h) BacksMemory)
+            entry.0 entry.1 chosen (seen.every st loaded)
+
+  pub record Certificate (src b file : Bytes) (xs : List Library) : Type 0 where
+    pub application : Checked src b file
+    pub kit : Certified b xs none
+    pub joined : Link b xs
+    pub methods : profile.methods b xs
+    pub init : Initialized b xs joined
+    pub initial : (h : Host) → Run application joined init h fresh
+    pub every : (h : Host) (st : Store) → Instantiated application.guest.core st →
+        Run application joined init h st
+
+  pub certify : {src b file : Bytes} {xs : List Library} → Checked src b file → Certified b xs none →
+      Link b xs → Ready b xs → profile.methods b xs → Certificate src b file xs
+  certify {b = b} {xs = xs} app kit joined ready methods =
+      let init = initialize b xs joined ready in
+      record {
+        application = app; kit = kit; joined = joined; init = init; methods = methods;
+        initial = λ h. execute app joined init h kit methods fresh app.guest.loaded;
+        every = λ h. execute app joined init h kit methods
+      }

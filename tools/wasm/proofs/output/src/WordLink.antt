@@ -1,0 +1,140 @@
+-- Match the public interface, each MIR definition and both Core bodies.
+-- The proof producer supplies the files and a count. AnTT finds the
+-- symbol ID, export slot and call target in those files.
+from Prim.Native.Nat use ℕ, suc
+from RattleDenotation.Denotation use run_function
+from RattleLanguage.Value use Value
+from RattleWasm.Module use Module
+from RattleWasmOutput.CoreLookup use find, located, Declared, resolve as callee
+from RattleWasmOutput.CounterExecution use imports
+from RattleDenotation.Context use Context
+from RattleWasmOutput.GuestStartup use Started, code
+from RattleWasmOutput.IndexBytes use u32, decoded
+from RattleWasmOutput.LaunchMemory use Ready as SameBytes
+from RattleWasmOutput.MirDecoder use Bytes, Found, found, UnitHasFunction
+from RattleWasmOutput.MirLink use resolve
+from RattleWasmOutput.MirSource use Resolves, resolution
+from RattleWasmOutput.MirStartup use Host, Startup
+from RattleWasmOutput.MirTogether use Standard
+from RattleWasmOutput.PublicNames use ids, name, symbol, table, functions
+from RattleWasmOutput.Sections use export-table, guest-module, host-imports
+from RattleWasmOutput.Source use ascii
+from RattleWasmOutput.StructuredSource use eval-func, lower-func-sound
+from RattleWasmOutput.WordMethod use method as core, definition as lowered
+from RattleWasmOutput.WordCall use syntax, wrapper, lowers
+from RattleWasmOutput.WordCode use binary, caller, method, done
+from RattleWasmOutput.WordSimulation use Frames
+from RattleWasmOutput.WordSource use Function, parse, manifest
+from native.List use drop, take
+from std.Bool use false
+from std.List use List, [], ◌∷◌, map
+from std.Option use some, none
+from std.Path use ◌≡◌
+
+-- Seven fixed bytes precede the index. The test for Declared compares
+-- the whole wrapper, including that prefix and the exact continuation.
+abbrev pub immediate : Module → ℕ → Bytes
+immediate m i = drop 7 (code m i).code
+
+abbrev pub target : Module → ℕ → ℕ
+target m i = elim (u32 (immediate m i)) [
+    | none ↦ 0
+    | some result ↦ result.0
+]
+
+abbrev Ready : Bytes → Module → ℕ → List Function → Type 0
+Ready _ _ _ [] = Unit {0}
+Ready b m slot (f ∷ fs) =
+    let id = symbol b f.key in
+    let x = f.operation in
+    let i = target m slot in
+    let bs = immediate m slot in
+    (ids b f.key ≡ some [ id ])
+    × Found b id (name f.key) (wrapper x)
+    × (resolve [ b ] id ≡ some (wrapper x))
+    × (u32 bs ≡ some (i, done))
+    × (find m.exports f.key ≡ some slot)
+    × Declared m slot binary (caller bs)
+    × Declared m i binary (method x)
+    × Ready b m (suc slot) fs
+
+pub record Row (b : Bytes) (m : Module) (slot : ℕ) (f : Function) : Type 0 where
+  pub unique : ids b f.key ≡ some [ symbol b f.key ]
+  pub definition : UnitHasFunction b (symbol b f.key) (name f.key) (wrapper f.operation)
+  pub resolved : Resolves [ b ] (symbol b f.key) (wrapper f.operation)
+  pub lower : (ctx : Context) (args : List Value) → eval-func ctx (syntax f.operation) args ≡
+      run_function ctx (wrapper f.operation) args
+  pub method : (ctx : Context) (args : List Value) → eval-func ctx (core f.operation) args ≡
+      run_function ctx (lowered f.operation) args
+  pub frames : Frames m f.key slot f.operation (target m slot) (immediate m slot)
+
+abbrev pub All : Bytes → Module → ℕ → List Function → Type 0
+All _ _ _ [] = Unit {0}
+All b m slot (f ∷ fs) = Row b m slot f × All b m (suc slot) fs
+
+rows : (b : Bytes) (m : Module) (slot : ℕ) (fs : List Function) → Ready b m slot fs → All b m slot fs
+rows _ _ _ [] _ = tt
+rows b m slot (f ∷ fs) (unique, body, selected, call, visible, outer, inner, more) =
+    let i = target m slot in
+    let bs = immediate m slot in
+    let x = f.operation in
+    let id = symbol b f.key in
+    (record {
+       unique = unique;
+       definition = found b id (name f.key) (wrapper x) body;
+       resolved = resolution [ b ] id (wrapper x) selected;
+       lower = lowers x;
+       method = λ ctx. lower-func-sound ctx (core x);
+       frames = record {
+         index = decoded bs i done call;
+         visible = located m.exports f.key slot visible;
+         public = callee m slot binary (caller bs) outer;
+         internal = callee m i binary (method x) inner
+       }
+     }, rows b m (suc slot) fs more)
+
+abbrev layout : List Function → List (Bytes × (ℕ × ℕ))
+layout fs = table 15 (map (λ f. f.key) fs)
+
+abbrev Physical : Bytes → Bytes → List Function → Type 0
+Physical b file fs = elim (guest-module false file) [
+    | none ↦ ⊥
+    | some m ↦ Ready b m 15 fs
+]
+
+abbrev pub terms : List Bytes
+terms = [ ascii "The engine validates the module and implements the integer Core instructions.",
+    ascii "Each call starts with a fresh frame, two u32 arguments and enough stack and time to finish." ]
+
+pub record WordEvidence (src abi b file : Bytes) (assumptions : List Bytes) (count : ℕ) : Type 0 where
+  pub contract : assumptions ≡ terms
+  pub exports : List Function
+  pub parsed : parse count src ≡ some exports
+  pub interface : manifest exports abi ≡ some []
+  pub host : host-imports file ≡ some (take 3 imports)
+  pub layout : export-table file ≡ some (layout exports)
+  pub depth : Standard b
+  pub small : Startup b none
+  pub guest : Started false none file
+  pub bytes : (h : Host) → SameBytes (small.loaded h).memory
+  pub calls : All b guest.core 15 exports
+
+pub check : (src abi b file : Bytes) (assumptions : List Bytes) (count : ℕ)
+    → assumptions ≡ terms
+    → Standard b
+    → (small : Startup b none) → Started false none file
+    → ((h : Host) → SameBytes (small.loaded h).memory)
+    → parse count src ≡ some (functions (parse count src))
+    → manifest (functions (parse count src)) abi ≡ some []
+    → host-imports file ≡ some (take 3 imports)
+    → export-table file ≡ some (layout (functions (parse count src)))
+    → Physical b file (functions (parse count src))
+    → WordEvidence src abi b file assumptions count
+check src abi b file assumptions count contract depth small guest bytes parsed interface host names ready =
+    let fs = functions (parse count src) in
+    let ok : Ready b guest.core 15 fs = rw guest.decoded at ready in
+    record {
+      contract = contract; exports = fs; parsed = parsed; interface = interface;
+      host = host; layout = names; depth = depth; small = small; guest = guest;
+      bytes = bytes; calls = rows b guest.core 15 fs ok
+    }

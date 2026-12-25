@@ -1,0 +1,110 @@
+-- Inspect the denotation of an actual MIR loop. An empty iteration
+-- takes a choice with one answer. A pending continuation cannot run.
+from Prim.Native.Nat use ℕ, zero, suc
+from RattleDenotation.Denotation use reserving, run_function, Flow, normally, after_block, after_iteration, or_fault, returned_value
+from RattleDenotation.Expressions use Locals
+from RattleDenotation.Operations use for_frame, Op, Call
+from RattleDenotation.Program use Program, enter
+from RattleLanguage.Syntax use Function, u8, int, non_null, usize, u32, unit, raw_pointer
+from RattleLanguage.Value use Value
+from RattleMachine.Thread use
+    Thread, ThreadStep, Computation, at_node, new_thread, calls, reserves, chooses
+from RattleTrees.Node use ◌⊕◌, choose, fin
+from RattleTrees.Proofs.Tree use iterate_unfold, pure-bind, node-bind, root-node, again
+from RattleTrees.Tree use Tree, pure, root, step, iterate, ◌>>=◌
+from RattleWasmOutput.Entry use source
+from RattleWasmOutput.LoopProgress use Turn, serve, wait
+from RattleWasmOutput.MirInitial use native
+from RattleWasmOutput.StructuredSource use SFunc, sblock, sloop, sskip, lower-func, lower-func-sound
+from RattleWasmOutput.Trace use entry, main-id
+from package.native.List use get_elem?
+from std.Bool use true
+from std.List use [], ◌∷◌
+from std.Logic use inl, ◌⊎◌
+from std.Option use some
+from std.Path use ◌≡◌, ap, sym, ◌∙◌, subst
+
+abbrev Phase : Type 0 → Type 0
+Phase A = Tree (Op ⊕ Call) A
+
+abbrev pub Repeats : {A : Type 0} → Phase A → Type 0
+Repeats x = x ≡ step x
+
+pub repeats : {A B : Type 0} (f : A → Phase (A ⊎ B)) (a : A) →
+    f a ≡ pure (inl a) → Repeats (iterate f a)
+repeats f a same =
+    iterate_unfold f a ∙ ap (λ t. t >>= again f) same ∙ pure-bind (inl a) (again f)
+
+pub pending : {A B : Type 0} (x : Phase A) (f : A → Phase B) →
+    Repeats x → Repeats (x >>= f)
+pending x f eq =
+    ap (λ t. t >>= f) eq ∙ node-bind (choose (fin 0) λ _. x) f
+
+abbrev pub program : SFunc
+program = record {
+    terms = []; parameters = []; result = int u8;
+    variables = [ int u8, non_null, non_null, usize, int u32, unit, raw_pointer, non_null, non_null ];
+    body = sblock (sloop sskip)
+  }
+
+abbrev pub main : Function
+main = lower-func program
+
+abbrev pub body : Computation
+body = run_function source main []
+
+pub independent : (p : Program) → p.functions main-id ≡ some main →
+    enter (native p) entry ≡ reserving true for_frame body
+independent p found = simp (found, pure-bind)
+
+abbrev round : Locals → Phase (Locals ⊎ Flow)
+round ls = pure (normally ls) >>= λ flow. pure (after_iteration flow)
+
+abbrev leave : Flow → Phase Flow
+leave flow = pure (after_block flow)
+
+abbrev finish : Flow → Phase Value
+finish flow = or_fault (returned_value source (int u8) flow)
+
+pub spins : Repeats body
+spins =
+    let locals : Locals = get_elem? [] in
+    let stays = repeats round locals (pure-bind (normally locals) (λ flow. pure (after_iteration flow))) in
+    let block = pending (iterate round locals) leave stays in
+    let same : body ≡ ((iterate round locals >>= leave) >>= finish) =
+        sym (lower-func-sound source program []) ∙
+        pure-bind locals (λ ls. (iterate round ls >>= leave) >>= finish) in
+    rw same (pending _ finish block)
+
+abbrev entered : Thread
+entered = at_node (root (reserving true for_frame body)) [ pure ]
+
+abbrev waiting : Thread
+waiting = at_node (root body) [ pure ]
+
+pub again-step : (p : Program) → ThreadStep p waiting waiting
+again-step p =
+    let same : at_node (choose (fin 0) λ _. body) [ pure ] ≡ waiting =
+          ap (λ h. at_node h [ pure ]) (sym (ap root spins ∙ root-node _)) in
+    subst (λ u. ThreadStep p u waiting) same (chooses (fin 0) (λ _. body) [ pure ] (0, omega))
+
+abbrev pub thread : ℕ → Thread
+thread zero = new_thread entry
+thread (suc zero) = entered
+thread (suc (suc zero)) = entered
+thread (suc (suc (suc zero))) = entered
+thread (suc (suc (suc (suc _)))) = waiting
+
+abbrev pub budget : ℕ → ℕ
+budget (suc zero) = 2
+budget (suc (suc zero)) = 1
+budget _ = 0
+
+pub turns : (p : Program) → enter p entry ≡ reserving true for_frame body → (n : ℕ) →
+    Turn p (thread n) (budget n) (thread (suc n)) (budget (suc n))
+turns p match zero = serve (rw (← match) (calls entry pure []))
+turns p match (suc zero) = wait omega
+turns p match (suc (suc zero)) = wait omega
+turns p match (suc (suc (suc zero))) =
+    serve (rw root-node (reserves for_frame (λ _. body) [ pure ]))
+turns p match (suc (suc (suc (suc n)))) = serve (again-step p)

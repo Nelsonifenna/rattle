@@ -1,0 +1,61 @@
+-- The loop calls slot 15 on every turn. Both the block type and the
+-- concrete call step use the method's two i32 parameters and one result.
+from Prim.Native.Nat use ℕ
+from RattleWasm.Binary use byte, positive
+from RattleWasm.Machine use Callee
+from RattleWasm.Module use Module
+from RattleWasm.Numeric use i32
+from RattleWasm.Typing use
+    Expression, next, br, const, end, get, set, trap, call, block, loop
+from RattleWasmOutput.WordMethod use plus
+from RattleWasmOutput.WordCode use binary, variables, context, method
+from RattleWasmOutput.StaticRun use Slots
+from std.List use List, [], ◌∷◌
+from std.Option use none
+from std.Path use refl
+
+abbrev Words : Type 0
+Words = List ℕ
+
+abbrev pub save : Words
+save = [ 33, 3, 12, 0, 11, 11, 0, 11, 11 ]
+
+abbrev pub accept : Words
+accept = 33 ∷ 4 ∷ 32 ∷ 4 ∷ save
+
+abbrev pub inside : Words
+inside = 32 ∷ 3 ∷ 65 ∷ 1 ∷ 16 ∷ 15 ∷ accept
+
+abbrev pub cycle : Words
+cycle = 3 ∷ 64 ∷ inside
+
+abbrev pub outer : Words
+outer = 2 ∷ 64 ∷ cycle
+
+abbrev pub begin : Words
+begin = 65 ∷ 0 ∷ 33 ∷ 3 ∷ outer
+
+abbrev pub code : Words
+code = 2 ∷ 127 ∷ begin
+
+abbrev pub Frames : Module → Type 0
+Frames m = Slots m variables code × Callee m 15 binary (method plus)
+
+pub main-loop : Expression (context 15) [ [], [], [ i32 ], [ i32 ] ] 11 inside [] [] [ 11, 0, 11, 11 ]
+main-loop =
+    next (get {ty = i32} (byte omega) refl) (
+    next (const (positive omega omega (λ _. omega))) (
+    next (call {f = binary} {s = []} (byte omega) refl) (
+    next (set {ty = i32} (byte omega) refl) (
+    next (get {ty = i32} (byte omega) refl) (
+    next (set {ty = i32} (byte omega) refl) (
+    br {ty = []} {middle = []} (byte omega) refl end))))))
+
+pub main-block : Expression (context 15) [ [], [ i32 ], [ i32 ] ] 11 cycle [] [] [ 0, 11, 11 ]
+main-block = loop {ty = none} main-loop end
+
+pub main : Expression (context 15) [ [ i32 ], [ i32 ] ] 11 begin [] [ i32 ] [ 11 ]
+main =
+    next (const (positive omega omega (λ _. omega))) (
+    next (set {ty = i32} (byte omega) refl) (
+    block {ty = none} main-block (next trap end)))

@@ -3,10 +3,21 @@
         "source": "a43a10c3f599bc62451ad72aa9bfd07fb076fea47f468e56edda26311e8f2140",
         "declarations": "ed9631274b2fbfcb9b38aed5a8e6f3eca5502984b2f1cb6fca88b36bf5bdd94b",
         "assumptions": [
-            "The compiler assigns the expected symbol IDs and the linked libraries preserve their meanings.",
+            "The compiler assigns the expected symbol IDs.",
             "The host passes the account, balance and amount as unsigned 64-bit values.",
             "app::limit returns a fixed unsigned 64-bit limit for the account without trapping, re-entering the guest or changing memory.",
             "The host commits the returned balance exactly once."
+        ]
+    },
+    "echo": {
+        "source": "9d31c176b17003082cd7438269d8aa61086cb7321767267fee14668608c5b154",
+        "declarations": "e91a308fae5cd9bc932dc5d894e2ed402bf9c92e0969d2263805c56a99108543",
+        "binding": "a4442a37ac408b3e56296015d016b4e86e7942b8f98ab55530450b26f34d2d6a",
+        "assumptions": [
+            "The compiler assigns the expected symbol IDs.",
+            "The engine validates the module and implements the Core instructions.",
+            "app::echo returns the same f64 bits synchronously and leaves the store unchanged.",
+            "The host supplies enough time and stack for the call."
         ]
     },
     "pure-u32": {
@@ -16,9 +27,15 @@
             "The host stops on rattle.abort(5) or rattle.abort(6) without changing the store or emitting an event."
         ]
     },
+    "word-u32": {
+        "assumptions": [
+            "The engine validates the module and implements the integer Core instructions.",
+            "Each call starts with a fresh frame, two u32 arguments and enough stack and time to finish."
+        ]
+    },
     "u8-entry": {
         "assumptions": [
-            "The compiler assigns the expected symbol IDs and the linked libraries preserve their meanings.",
+            "The compiler assigns the expected symbol IDs.",
             "The engine implements the integer Core rules for the two reachable functions.",
             "The engine runs _start with enough stack and time to return."
         ]

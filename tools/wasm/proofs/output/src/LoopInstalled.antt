@@ -1,0 +1,53 @@
+-- The first loop needs only the caller. The second calls the linked
+-- u32 method on every turn, including the turn that wraps to zero.
+from RattleDenotation.Denotation use reserving
+from RattleDenotation.Operations use for_frame
+from RattleDenotation.Program use enter
+from RattleWasmOutput.Entry use locals
+from RattleWasmOutput.LoopApplication use Profile
+from RattleWasmOutput.LoopControl use follow
+use RattleWasmOutput.LoopGuest
+use RattleWasmOutput.LoopSource
+from RattleWasmOutput.MirBoot use code
+from RattleWasmOutput.MirPackage use image
+from RattleWasmOutput.Source use ascii
+from RattleWasmOutput.StaticRun use Slots
+from RattleWasmOutput.Trace use entry
+from RattleWasmOutput.WordMethod use plus, Present, resolves, computes
+from RattleWasmOutput.WrappingCode use Frames
+from RattleWasmOutput.WrappingGuest use target
+from RattleWasmOutput.WrappingSchedule use Cursor, launch, next, schedule, Calls
+use RattleWasmOutput.WrappingSource
+from std.Bool use true
+from std.List use [], ◌∷◌, ◌++◌
+from std.Path use ◌≡◌
+
+abbrev pub empty : Profile
+empty = record {
+    source = ascii "fn main() -> u8 { loop {} }" ++ [ 10 ];
+    main = LoopSource.main;
+    frames = λ m. Slots m locals LoopGuest.code;
+    entry = λ _ slots. (slots.0, slots.1);
+    methods = λ _ _. Unit {0};
+    follow = λ _ xs _ joined _ h found same m slots st.
+        let p = code xs joined.application h in
+        let hit : enter p entry ≡ reserving true for_frame LoopSource.body =
+              rw same at (LoopSource.independent p found) in
+        LoopGuest.follow m slots st p hit
+  }
+
+abbrev pub increment : Profile
+increment = record {
+    source = ascii "fn main() -> u8 { let mut n: u32 = 0; loop { n = n.wrapping_add(1); } }" ++ [ 10 ];
+    main = WrappingSource.main;
+    frames = Frames;
+    entry = λ _ slots. (slots.0.0, slots.0.1);
+    methods = Present plus;
+    follow = λ _ xs kit joined method h found same m slots st.
+        let p = code xs joined.application h in
+        let hit : enter p entry ≡ reserving true for_frame WrappingSource.body =
+              rw same at (WrappingSource.independent p found) in
+        let body = resolves plus kit (image xs joined.application) joined.parsed method in
+        let calls : Calls p = λ r. rw same at (computes plus p body r.value 1 r.fits omega) in
+        follow Cursor launch next p m st (schedule p hit calls) (target m slots st)
+  }

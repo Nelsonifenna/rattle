@@ -1,0 +1,73 @@
+-- Run the decoded guest and the installed MIR program in lockstep.
+-- Only the import at slot three can cross the host boundary.
+from RattleDenotation.Program use Program
+from RattleMachine.Machine use State, Steps as SourceSteps, MayHaveTrace, returned
+from RattleMemory.Memory use Memory
+from RattleWasm.Machine use Config, Callee
+from RattleWasm.Module use Module
+from RattleWasmOutput.Echo use
+    initial, event, handler, start-config, resumed, main, double, adapter, site, before, after
+from RattleWasmOutput.EchoSchedule use Calls, start, asking, answered, first, last, call
+from RattleWasmOutput.EchoMemory use Paired, Split
+from RattleWasmOutput.EchoSource use bits, result
+from RattleWasmOutput.Entry use signature
+from RattleWasmOutput.GuestProgress use Exchange, Prefix
+from RattleWasmOutput.InstalledMemory use With
+from RattleWasmOutput.LaunchMemory use During
+from RattleWasmOutput.Must use store-of
+from RattleWasmOutput.Host use calling
+from RattleWasmOutput.MirInitial use starts
+from RattleWasmOutput.ScalarTrace use Contract, Refinement, Replay, refine, unchanged, prepend, exchange, finish
+from RattleWasmOutput.Trace use entry
+from std.Bool use true≢false
+from std.List use List, [], ◌∷◌
+from std.Option use Option, some, none
+from std.Path use refl, ◌≡◌
+
+abbrev pub Steps : Option Module → Type 0
+Steps none = ⊥
+Steps (some m) =
+    Callee m 15 signature main × Callee m 16 double adapter ×
+    unchanged m 4 initial 7 start-config × unchanged m 4 initial 12 resumed
+
+mod _ (p : Program) (c : Calls p) where
+  abbrev pub Accept : Contract
+  Accept e s u = (e ≡ event initial bits) × (s ≡ asking p c) × (u ≡ answered p c)
+
+  abbrev pub At : Option Module → Type 0
+  At none = ⊥
+  At (some m) = Refinement m 4 handler p c.initial.memory initial [ 0 ] (returned result)
+      Accept entry start-config [ event initial bits ] (start p c)
+
+  pub execute : (image : Option Module) → Steps image → At image
+  execute none bad = absurd bad
+  execute (some m) (caller, slot, before-ok, after-ok) =
+      let ram = c.initial.memory in
+      let code = returned result in
+      let suffix = prepend m 4 handler p ram initial [ 0 ] code Accept (after m initial)
+            after-ok (last p c) (λ _ h. absurd h.2) finish in
+      let host = exchange m 4 handler p ram initial [ 0 ] code Accept
+            {x = calling (site initial) [ bits ]} {e = event initial bits}
+            refl refl refl (call p c) (refl, refl, refl) suffix in
+      let whole = prepend m 4 handler p ram initial [ 0 ] code Accept (before m initial caller slot)
+            before-ok (first p c) (λ _ h. absurd (true≢false h.0)) host in
+      refine m 4 handler p ram initial [ 0 ] code Accept entry whole (starts p entry c.initial)
+
+  -- The target prefix determines which imports have already returned.
+  -- Keep the linked blocks and match each exchange to its MIR states.
+  abbrev pub Follows : Option Module → Memory → Type 0
+  Follows none _ = ⊥
+  Follows (some m) lib = (y : Config) (seen : List Exchange) →
+      Prefix m 4 handler start-config seen y →
+      MayHaveTrace p entry [] × ((s : State) × SourceSteps p (start p c) s
+        × Replay m 4 handler p c.initial.memory initial [ 0 ] (returned result) Accept (start p c) seen s
+        × During (With lib Split) (store-of y).memory s)
+
+  pub follows : (image : Option Module) (lib : Memory) →
+      At image → Paired lib c.initial.memory → Follows image lib
+  follows none _ bad _ = absurd bad
+  follows (some m) lib proof loaded = λ y seen moves.
+      let prefix = proof.each y seen moves in
+      let hit = prefix.1 in
+      (prefix.0, (hit.0, hit.1, hit.2,
+          loaded.prefix (store-of y).memory hit.0 hit.4.0 hit.4.1))

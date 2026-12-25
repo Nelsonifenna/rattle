@@ -1,0 +1,211 @@
+-- A successful MIR store writes one live block. The Core write changes
+-- the same bytes and leaves all other live block contents intact.
+from Prim.Native.Nat use ℕ, zero, suc, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌^◌, ◌<◌, ◌≤◌
+from RattleLanguage.Bytes use digits, overwrite, range, in_range
+from RattleLanguage.Value use Pointer, Provenance, byte
+from RattleMemory.Memory use Block, Memory, access, has_address, store_bytes
+from RattleMemory.Proofs.Memory use Disjoint, found_has
+from RattleMemory.Result use Result, done, undefined, impossible
+from RattleWasm.Module use Module, Segment
+from RattleWasm.Machine use Store, Frame, Label, Step, active, frame, bytes-of, store
+from RattleWasm.Typing use MemArg, is-memory, memory-exponent
+from RattleWasm.Memory use Store as Stored
+from RattleWasmOutput.InitialData use Reads, after-one, write, patch, lookup
+from RattleWasmOutput.MemoryAccess use Window, window
+from RattleWasmOutput.MemorySimulation use BacksBlock, BacksMemory
+from RattleWasmOutput.MemoryStep use size-write
+from native.Bits use two-pow-pos
+from native.Bool use eqb, ltb
+from native.List use get_elem?, get_elem?-eq-get_or, get_or, length, set
+from std.Bool use Bool, cond, true, false
+from std.List use List, [], ◌∷◌
+from std.Option use some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+abbrev Words : Type 0
+Words = List ℕ
+
+abbrev bytes : ℕ → ℕ → ℕ → Segment
+bytes at n v = record { address = at; bytes = bytes-of n v }
+
+abbrev pub update : Words → ℕ → ℕ → ℕ → Words
+update bs at n v = write bs (bytes at n v)
+
+digit : (n v : ℕ) (pr : Provenance) (i : ℕ) → i < n →
+    digits v pr i ≡ byte (get_or (bytes-of n v) i 0) pr
+digit zero _ _ _ small = absurd omega
+digit (suc _) _ _ zero _ = refl
+digit (suc n) v pr (suc i) small = digit n (v / 256) pr i omega
+
+-- Keep this fact independent of the WASM store. A valid block ID lets us
+-- account for every position in the updated list, including freed blocks.
+updated : (mem : Memory) (id j : ℕ) (b c : Block) → get_elem? mem id ≡ some b →
+    get_elem? (set mem id c) j ≡ cond (eqb j id) (some c) (get_elem? mem j)
+updated [] _ _ _ _ bad = absurd (cc bad)
+updated (_ ∷ _) zero zero _ _ _ = refl
+updated (_ ∷ rest) (suc id) (suc j) b c found =
+    grind_qf only (updated rest id j b c found)
+updated (_ ∷ _) _ _ _ _ _ = grind_qf
+
+mod _ (bs : Words) (at n v : ℕ) (ok : at + n ≤ length bs) where
+  abbrev old : ℕ → ℕ
+  old i = get_or bs i 0
+
+  abbrev after : Words
+  after = update bs at n v
+
+  placed : Reads (length bs) after (patch old (bytes at n v))
+  placed = after-one (length bs) bs old (bytes at n v)
+      (record { bound = refl; byte = λ _ _. refl }) (rw (size-write n v) ok)
+
+  pub stored : Stored bs at (bytes-of n v) true after
+  stored = (rw (size-write n v) ok, refl)
+
+  pub size : length after ≡ length bs
+  size = placed.bound
+
+  inside : (i : ℕ) → in_range (range at n) i ≡ true →
+      get_elem? after i ≡ some (get_or (bytes-of n v) (i - at) 0)
+  inside i within =
+      let low : ltb i at ≡ false = grind_qf only within in
+      let high : ltb i (at + length (bytes-of n v)) ≡ true =
+            grind_qf only (within, size-write n v) in
+      let small : i < length bs = grind_qf only (within, ok) in
+      rw (lookup (length bs) after _ placed i small, low, high) refl
+
+  outside : (i : ℕ) → i < length bs → in_range (range at n) i ≡ false →
+      get_elem? after i ≡ get_elem? bs i
+  outside i bound beyond =
+      let same : patch old (bytes at n v) i ≡ old i = grind_qf only (beyond, size-write n v) in
+      lookup (length bs) after _ placed i bound ∙ ap some same ∙ sym (get_elem?-eq-get_or bs 0 bound)
+
+mod _ (mem : Memory) (bs : Words) (p : Pointer) (n v : ℕ) (pr : Provenance)
+    (id : ℕ) (b : Block) (w : Window mem bs p n id b) where
+  abbrev changed : Block
+  changed = record b { contents = overwrite (range p.address n) (digits v pr) b.contents }
+
+  abbrev next : Words
+  next = update bs p.address n v
+
+  own : BacksBlock next changed
+  own = (λ live. rw (size bs p.address n v w.fits) (w.stored.0 live),
+     λ i a q has value. at i a q has value (in_range (range p.address n) i) refl)
+    where
+      at : (i a : ℕ) (q : Provenance) → has_address changed i ≡ true →
+          changed.contents i ≡ byte a q → (within : Bool) →
+          in_range (range p.address n) i ≡ within → get_elem? next i ≡ some a
+      at i a q has value true within =
+          let small : i - p.address < n = grind_qf only within in
+          let eq : get_or (bytes-of n v) (i - p.address) 0 ≡ a =
+                cc (rw (within, digit n v pr (i - p.address) small) at value) in
+          inside bs p.address n v w.fits i within ∙ ap some eq
+      at i a q has value false beyond =
+          let bound : i < length bs = grind_qf only (has, w.stored.0 w.region.live) in
+          outside bs p.address n v w.fits i bound beyond ∙ w.stored.1 i a q has (rw beyond at value)
+
+  mod _ (disjoint : Disjoint mem) (backs : BacksMemory bs mem) where
+    other : (j : ℕ) (c : Block) → eqb j id ≡ false → get_elem? mem j ≡ some c → BacksBlock next c
+    other j c ne found =
+        let old = backs j c found in
+        (λ live. rw (size bs p.address n v w.fits) (old.0 live),
+          λ i a q has value.
+            let live : c.live ≡ true = grind_qf only has in
+            let bound : i < length bs = grind_qf only (has, old.0 live) in
+            outside bs p.address n v w.fits i bound (beyond i has (in_range (range p.address n) i) refl)
+              ∙ old.1 i a q has value)
+      where
+        beyond : (i : ℕ) → has_address c i ≡ true → (within : Bool) →
+            in_range (range p.address n) i ≡ within → in_range (range p.address n) i ≡ false
+        beyond _ _ false h = h
+        beyond i has true h =
+            let small : i - p.address < n = grind_qf only h in
+            let offset : p.address + (i - p.address) ≡ i = grind_qf only h in
+            let here : has_address b i ≡ true = rw offset at (w.region.byte (i - p.address) small) in
+            let same = disjoint j id i (rw found has) (rw w.region.found here) in
+            absurd (grind_qf only (ne, same))
+
+    preserves : BacksMemory next (set mem id changed)
+    preserves j c found = pick (eqb j id) refl
+      where
+        entry : cond (eqb j id) (some changed) (get_elem? mem j) ≡ some c
+        entry = sym (updated mem id j b changed w.region.found) ∙ found
+
+        pick : (same : Bool) → eqb j id ≡ same → BacksBlock next c
+        pick true h =
+            let eq : changed ≡ c = cc (rw h at entry) in
+            rw (← eq) own
+        pick false h = other j c h (rw h at entry)
+
+    -- The store changes contents only. This keeps block ownership
+    -- available for the next operation without a new assumption.
+    ownership : Disjoint (set mem id changed)
+    ownership i j a hi hj =
+        disjoint i j a (rw (← same i a) hi) (rw (← same j a) hj)
+      where
+        same : (k a : ℕ) →
+            found_has (get_elem? (set mem id changed) k) a ≡ found_has (get_elem? mem k) a
+        same k a = go (eqb k id) refl
+          where
+            hit : get_elem? (set mem id changed) k ≡ cond (eqb k id) (some changed) (get_elem? mem k)
+            hit = updated mem id k b changed w.region.found
+
+            go : (equal : Bool) → eqb k id ≡ equal →
+                found_has (get_elem? (set mem id changed) k) a ≡ found_has (get_elem? mem k) a
+            go false h = rw (hit, h) refl
+            go true h =
+                let same-id : k ≡ id = grind_qf only h in
+                rw (hit, h, same-id, w.region.found) refl
+
+mod _ (before after : Memory) (bs : Words) (p : Pointer) (n align v : ℕ) (pr : Provenance) where
+  pub record Written : Type 0 where
+    pub fits : p.address + n ≤ length bs
+    pub narrow : p.address + n < 4294967296
+    pub changed : Stored bs p.address (bytes-of n v) true (update bs p.address n v)
+    pub backs : BacksMemory (update bs p.address n v) after
+    pub disjoint : Disjoint after
+
+  pub transfer : BacksMemory bs before → Disjoint before → 0 < n →
+      store_bytes before p n align (digits v pr) ≡ done after → Written
+  transfer relation separate positive ok = found (access before p n) refl
+    where
+      aligned : eqb (p.address % align) 0 ≡ true
+      aligned = grind_qf only ok
+
+      nz : eqb n 0 ≡ false
+      nz = grind_qf only positive
+
+      found : (r : Result (ℕ × Block)) → access before p n ≡ r → Written
+      found undefined bad = absurd (cc (rw (aligned, nz, bad) at ok))
+      found impossible bad = absurd (cc (rw (aligned, nz, bad) at ok))
+      found (done (id, b)) at-block =
+          let w = window before bs p n id b relation at-block in
+          let yes : b.writable ≡ true = grind_qf only (rw (aligned, nz, at-block) at ok) in
+          let same : set before id (changed before bs p n v pr id b w) ≡ after =
+                cc (rw (aligned, nz, at-block, yes) at ok) in
+          record {
+            fits = w.fits; narrow = w.narrow; changed = stored bs p.address n v w.fits;
+            backs = rw same at (preserves before bs p n v pr id b w separate relation);
+            disjoint = rw same at (ownership before bs p n v pr id b w separate relation)
+          }
+
+mod _ (m : Module) (before after : Memory) (st : Store) (p : Pointer)
+    (align op v : ℕ) (pr : Provenance) where
+  abbrev n : ℕ
+  n = 2 ^ memory-exponent op
+
+  abbrev next-store : Store
+  next-store = record st { memory = update st.memory p.address n v }
+
+  pub step : BacksMemory st.memory before → Disjoint before → is-memory op ≡ true → 53 < op →
+      store_bytes before p n align (digits v pr) ≡ done after →
+      (r base offset : ℕ) → base + offset ≡ p.address →
+      (bs rest stack ls : Words) (labels : List Label) (cs : List Frame) →
+      MemArg (memory-exponent op) bs offset rest →
+      Step m (active (frame r (op ∷ bs) (v ∷ base ∷ stack) ls labels) cs st)
+             (active (frame r rest stack ls labels) cs next-store) ×
+        BacksMemory next-store.memory after × Disjoint after
+  step relation separate kind write-op ok r base offset address bs rest stack ls labels cs arg =
+      let movement = transfer before after st.memory p n align v pr relation separate
+            (two-pow-pos (memory-exponent op)) ok in
+      (store {offset = offset} kind write-op arg (rw address movement.changed),
+       movement.backs, movement.disjoint)

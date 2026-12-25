@@ -1,0 +1,172 @@
+-- Match the two calls and the back edge of each iteration. A library
+-- call reserves a frame and a table, then supplies one word to its caller.
+from Prim.Native.Nat use ℕ, ◌<◌, ◌^◌
+from RattleDenotation.Denotation use reserving
+from RattleDenotation.Expressions use Locals
+from RattleDenotation.Operations use for_frame, for_tables, Op, Call
+from RattleDenotation.Program use Program, enter
+from RattleMachine.Thread use
+    Thread, ThreadStep, Computation, at_node, new_thread, calls, reserves, returns, chooses
+from RattleTrees.Node use choose, fin, ret, op, ◌⊕◌
+from RattleTrees.Proofs.Tree use root-node
+from RattleTrees.Tree use pure, root
+from RattleWasmOutput.LoopControl use Source
+from RattleWasmOutput.LoopProgress use Turn, serve, wait
+from RattleWasmOutput.PureWord use word
+from RattleWasmOutput.Trace use entry
+from RattleWasmOutput.WordMethod use plus, invoke, apply, bounded
+from RattleWasmOutput.WrappingSource use body, initial, begins, current, asks, resume, changed, receives
+from std.Bool use true
+from std.List use [], ◌∷◌
+from std.Logic use inr
+from std.Option use some
+from std.Path use refl, ◌≡◌, ap, ◌∙◌, subst
+
+pub record Round : Type 0 where
+  pub locals : Locals
+  pub value : ℕ
+  pub fits : value < 2 ^ 32
+  pub reads : locals 1 ≡ some (word value)
+
+abbrev pub start : Round
+start = record { locals = initial; value = 0; fits = omega; reads = refl }
+
+abbrev pub result : Round → ℕ
+result r = apply plus r.value 1
+
+abbrev pub advance : Round → Round
+advance r = record {
+    locals = changed r.locals (result r); value = result r;
+    fits = bounded plus r.value 1; reads = refl
+  }
+
+pub data Cursor : Type 0 where
+  launch open-main literal initialize open-block open-loop : Cursor
+  read one invoke-add open-add left right add store load leave answer accept copy save restart : Round → Cursor
+
+abbrev pub next : Cursor → Cursor
+next launch = open-main
+next open-main = literal
+next literal = initialize
+next initialize = open-block
+next open-block = open-loop
+next open-loop = read start
+next (read r) = one r
+next (one r) = invoke-add r
+next (invoke-add r) = open-add r
+next (open-add r) = left r
+next (left r) = right r
+next (right r) = add r
+next (add r) = store r
+next (store r) = load r
+next (load r) = leave r
+next (leave r) = answer r
+next (answer r) = accept r
+next (accept r) = copy r
+next (copy r) = save r
+next (save r) = restart r
+next (restart r) = read (advance r)
+
+abbrev entered : Thread
+entered = at_node (root (reserving true for_frame body)) [ pure ]
+
+abbrev waiting : Round → Thread
+waiting r = at_node (op (inr (invoke plus r.value 1)) (resume r.locals)) [ pure ]
+
+abbrev frame : Round → Computation
+frame r = reserving true for_tables (pure (word (result r)))
+
+abbrev returning : Round → Thread
+returning r = at_node (ret (word (result r))) [ resume r.locals, pure ]
+
+abbrev pending : Round → Thread
+pending r = at_node (choose (fin 0) (λ _. current (advance r).locals)) [ pure ]
+
+abbrev pub thread : Cursor → Thread
+thread launch = new_thread entry
+thread (read r) = waiting r
+thread (one r) = waiting r
+thread (invoke-add r) = waiting r
+thread (open-add r) = at_node (root (reserving true for_frame (frame r))) [ resume r.locals, pure ]
+thread (left r) = at_node (root (frame r)) [ resume r.locals, pure ]
+thread (right r) = returning r
+thread (add r) = returning r
+thread (store r) = returning r
+thread (load r) = returning r
+thread (leave r) = returning r
+thread (answer r) = returning r
+thread (accept r) = pending r
+thread (copy r) = pending r
+thread (save r) = pending r
+thread (restart r) = pending r
+thread _ = entered
+
+abbrev pub credit : Cursor → ℕ
+credit open-main = 4
+credit literal = 3
+credit initialize = 2
+credit open-block = 1
+credit (read _) = 2
+credit (one _) = 1
+credit (right _) = 5
+credit (add _) = 4
+credit (store _) = 3
+credit (load _) = 2
+credit (leave _) = 1
+credit (accept _) = 3
+credit (copy _) = 2
+credit (save _) = 1
+credit _ = 0
+
+ready : (r : Round) → at_node (root (current r.locals)) [ pure ] ≡ waiting r
+ready r = ap (λ h. at_node h [ pure ]) (ap root (asks r.locals r.value r.reads) ∙ root-node _)
+
+abbrev pub Calls : Program → Type 0
+Calls p = (r : Round) → enter p (invoke plus r.value 1) ≡ reserving true for_frame (frame r)
+
+mod _ (p : Program) (main : enter p entry ≡ reserving true for_frame body) (method : Calls p) where
+  enter-loop : ThreadStep p entered (waiting start)
+  enter-loop =
+      let equal = ap (λ t. at_node (root t) [ pure ]) begins ∙ ready start in
+      subst (ThreadStep p entered) equal (rw root-node (reserves for_frame (λ _. body) [ pure ]))
+
+  reply : (r : Round) → ThreadStep p (returning r) (pending r)
+  reply r =
+      let same : at_node (root (resume r.locals (word (result r)))) [ pure ] ≡ pending r =
+          ap (λ h. at_node h [ pure ])
+            (ap root (receives r.locals (result r) (bounded plus r.value 1)) ∙ root-node _) in
+      subst (ThreadStep p (returning r)) same (returns (word (result r)) (resume r.locals) [ pure ])
+
+  pub turns : (x : Cursor) → Turn p (thread x) (credit x) (thread (next x)) (credit (next x))
+  turns launch = serve (rw (← main) (calls entry pure []))
+  turns open-main = wait omega
+  turns literal = wait omega
+  turns initialize = wait omega
+  turns open-block = wait omega
+  turns open-loop = serve enter-loop
+  turns (read r) = wait omega
+  turns (one r) = wait omega
+  turns (invoke-add r) = serve (rw (← method r) (calls (invoke plus r.value 1) (resume r.locals) [ pure ]))
+  turns (open-add r) =
+      serve (rw root-node (reserves for_frame (λ _. frame r) [ resume r.locals, pure ]))
+  turns (left r) =
+      let k = resume r.locals in
+      let v = word (result r) in
+      let eq : at_node (root (pure v)) [ k, pure ] ≡ returning r =
+            ap (λ h. at_node h [ k, pure ]) (root-node {E = Op ⊕ Call} (ret v)) in
+      serve (subst (ThreadStep p (thread (left r))) eq
+          (rw root-node (reserves for_tables (λ _. pure v) [ k, pure ])))
+  turns (right r) = wait omega
+  turns (add r) = wait omega
+  turns (store r) = wait omega
+  turns (load r) = wait omega
+  turns (leave r) = wait omega
+  turns (answer r) = serve (reply r)
+  turns (accept r) = wait omega
+  turns (copy r) = wait omega
+  turns (save r) = wait omega
+  turns (restart r) = serve (subst (ThreadStep p (pending r)) (ready (advance r))
+      (chooses (fin 0) (λ _. current (advance r).locals) [ pure ] (0, omega)))
+
+  pub schedule : Source Cursor launch next p
+  schedule = record { thread = thread; credit = credit; entry-point = refl; turns = turns }

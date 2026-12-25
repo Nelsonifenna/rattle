@@ -38,10 +38,10 @@ Words = List ℕ
 abbrev one : Words
 one = [ 0, 0, 0, 0, 0, 0, 240, 63 ]
 
-abbrev double : Signature
+abbrev pub double : Signature
 double = record { parameters = [ f64 ]; results = [ f64 ] }
 
-abbrev wrapper : Code
+abbrev pub wrapper : Code
 wrapper = record { locals = []; code = [ 16, 15, 11 ] }
 
 abbrev finish : Words
@@ -50,7 +50,7 @@ finish = [ 65, 0, 33, 2, 32, 2, 12, 0, 0, 11, 11 ]
 abbrev inner : Words
 inner = [ 68 ] ++ one ++ [ 16, 16, 33, 3, 11 ] ++ finish
 
-abbrev main : Code
+abbrev pub main : Code
 main = record {
     locals = [ i32, i32, i32, f64, i64, i64, i64, i32, i64, i64, i64 ];
     code = [ 2, 127, 2, 64 ] ++ inner;
@@ -59,10 +59,10 @@ main = record {
 abbrev tail : Words
 tail = [ 33, 3, 32, 3, 12, 0, 0, 11, 11 ]
 
-abbrev adapter : Code
+abbrev pub adapter : Code
 adapter = record { locals = [ i32, i32, f64 ]; code = [ 2, 124, 32, 0, 16, 3 ] ++ tail }
 
-abbrev site : Store → Site
+abbrev pub site : Store → Site
 site st = record {
     arity = 1; bytes = 3 ∷ tail; tail = tail; stack = []; locals = [ bits, 0, 0, 0 ];
     labels = [ exit 1 [ 11 ] 0 ];
@@ -104,7 +104,7 @@ typed-adapter = next (get {ty = f64} (byte omega) refl) (
 abbrev Before : Module → Store → Type 0
 Before m st = Run m 7 (active (frame 1 wrapper.code [] [] []) [] st) (calling (site st) [ bits ])
 
-before : (m : Module) (st : Store) → Callee m 15 signature main → Callee m 16 double adapter → Before m st
+pub before : (m : Module) (st : Store) → Callee m 15 signature main → Callee m 16 double adapter → Before m st
 before m st caller callee-slot =
     step (call (byte omega) caller omega) (
     step (block {ty = some i32} typed-main) (
@@ -117,7 +117,7 @@ before m st caller callee-slot =
 abbrev After : Module → Store → Type 0
 After m st = Run m 12 (returned-to (site st) [ bits ] st.memory) (finished [ 0 ] st)
 
-after : (m : Module) (st : Store) → After m st
+pub after : (m : Module) (st : Store) → After m st
 after m st =
     step (plain (set-local (byte omega) omega)) (
     step (plain (get-local (byte omega) refl)) (
@@ -177,26 +177,26 @@ exchange file m st bound =
         (3, byte omega, refl, (omega, tt))
         (refl, refl, refl, refl, refl) (omega, refl) (omega, tt))
 
-abbrev initial : Store
+abbrev pub initial : Store
 initial = record { globals = [ 8454144, 8519680 ]; memory = blank 8519680 }
 
 -- Keep the suspended frames, the entire store and the original f64 bits.
 -- Any other import must use a different contract.
-abbrev event : Store → ℕ → Event
+abbrev pub event : Store → ℕ → Event
 event st value = record {
     slot = 3; target = foreign-import decl; args = [ value ]; results = [ value ]; before = st; after = st;
 }
 
-abbrev handler : Handler
+abbrev pub handler : Handler
 handler (active (frame r (op ∷ bs) (value ∷ stack) ls labels) frames st) =
     let immediate = index bs in
     cond (eqb op 16 && eqb immediate.0 3)
         (some (event st value, active (frame r immediate.1 (value ∷ stack) ls labels) frames st)) none
 handler _ = none
 
-abbrev start-config : Config
+abbrev pub start-config : Config
 start-config = active (frame 1 wrapper.code [] [] []) [] initial
-abbrev resumed : Config
+abbrev pub resumed : Config
 resumed = returned-to (site initial) [ bits ] initial.memory
 
 abbrev Input : Option Module → Type 0

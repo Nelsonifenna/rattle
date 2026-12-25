@@ -1,0 +1,81 @@
+-- Build the first thread and its world from the MIR loader. A failed
+-- placement cannot be used to justify a run with empty memory.
+from Prim.Native.Nat use ℕ
+from RattleDenotation.Denotation use reserving, run_function
+from RattleDenotation.Operations use Invocation, for_frame
+from RattleDenotation.Program use Program, enter
+from RattleIntegers.Integer use pos
+from RattleLanguage.Syntax use Rvalue, u8
+from RattleLanguage.Target use x86_64
+from RattleLanguage.Value use Value
+from RattleMachine.History use empty_history
+from RattleMachine.Machine use State, Starts, running, halted
+from RattleMachine.Statics use Placement, initial_memory
+from RattleMachine.Thread use Thread, new_thread
+from RattleMachine.World use World
+from RattleMemory.Memory use Memory
+from RattleMemory.Result use done
+from RattleTrees.Proofs.Tree use pure-bind
+from RattleTrees.Tree use pure
+from RattleWasmOutput.Entry use literal-rhs, sum-rhs, source, mir
+from RattleWasmOutput.Trace use entry, main-id
+from std.Bool use true
+from std.List use [], ◌∷◌
+from std.Option use some
+from std.Path use refl, ◌≡◌, ap, ◌∙◌
+
+abbrev pub world : Memory → World
+world ram = record { memory = ram; history = empty_history; sleepers = []; trace = [] }
+
+abbrev pub alone : Memory → Thread → State
+alone ram t = running [ t ] (world ram)
+
+-- Halting drops the machine world. Every live prefix still has the
+-- loader's blocks, including the contents and permissions of each one.
+abbrev pub Keeps : Memory → State → Type 0
+Keeps ram (running _ w) = w.memory ≡ ram
+Keeps _ (halted _ _) = Unit {0}
+
+pub record Loaded (p : Program) : Type 0 where
+  pub placement : Placement p.declarations.target
+  pub memory : Memory
+  pub ready : initial_memory p placement ≡ done memory
+
+pub starts : (p : Program) (i : Invocation) (l : Loaded p) →
+    Starts p i (alone l.memory (new_thread i))
+starts p i l = (l.placement, rw l.ready refl)
+
+-- Use the target and type depth of the installed compiler. Keep every
+-- table from the linked program, including unrelated declarations.
+abbrev pub native : Program → Program
+native p = record p {
+    declarations = record p.declarations {
+        target = x86_64; limits = record { max_type_depth = 128 }
+    }
+}
+
+pub same : (p : Program) → p.declarations.target ≡ x86_64 →
+    p.declarations.limits.max_type_depth ≡ 128 → native p ≡ p
+same p arch depth = rw (← arch, ← depth) refl
+
+abbrev pub Returns : Program → ℕ → Type 0
+Returns p n = enter p entry ≡ reserving true for_frame (pure (Value.int u8 (pos n)))
+
+abbrev pub Preserves : Rvalue → Type 0
+Preserves rhs = (p : Program) → p.functions main-id ≡ some (mir rhs) →
+    enter (native p) entry ≡ reserving true for_frame (run_function source (mir rhs) [])
+
+pub literal : (n : ℕ) → Preserves (literal-rhs n)
+literal n p found = simp (found, pure-bind)
+
+pub sum : (x y : ℕ) → Preserves (sum-rhs x y)
+sum x y p found = simp (found, pure-bind)
+
+pub executes : (rhs : Rvalue) (n : ℕ) → Preserves rhs →
+    run_function source (mir rhs) [] ≡ pure (Value.int u8 (pos n)) →
+    (p : Program) → p.declarations.target ≡ x86_64 →
+    p.declarations.limits.max_type_depth ≡ 128 → p.functions main-id ≡ some (mir rhs) →
+    Returns p n
+executes rhs n keep result p arch depth found =
+    let body : Returns (native p) n = keep p found ∙ ap (reserving true for_frame) result in
+    rw (same p arch depth) at body

@@ -22,7 +22,7 @@ The local archive used Node.js 24.21.0, the same alpha.2 compiler and the [pinne
 
 The [PR #9 checks](https://github.com/ever-guild/rattle/pull/9/checks) test the merge ref. Changing the [report validator](../tools/wasm/tests/validate-report.mjs) alone selects both WASM and installer checks
 
-The [certificates](../tools/wasm/proofs/certificate.mjs) cover a `u8` literal or a non-overflowing sum of two such literals, the exact credit library and [pure u32 exports](#pure-u32-exports) under their [host contracts](../tools/wasm/proofs/contracts.json)
+The [certificates](../tools/wasm/proofs/certificate.mjs) cover a `u8` literal or a non-overflowing sum of two such literals, the credit library, the [Echo call](#host-calls-in-the-final-module), [single-argument exports](#pure-u32-exports) and [two-argument exports](#two-u32-arguments) under their [host contracts](../tools/wasm/proofs/contracts.json)
 
 Keep `proof: unchecked` on application reports and reject unsupported or stale certificates
 
@@ -48,6 +48,7 @@ Install the [prebuilt tools](../docs/index.md#install-the-release) and follow th
 | `rattle-wasm check-memory` | Rebuild a generator bundle and check the address fragments found in the emitted bytes |
 | `rattle-wasm prove` | Check a supported bundle with AnTT and save the scope and inputs in `.rattle-wasm/certificate.json` |
 | `rattle-wasm verify` | Rebuild, regenerate the obligation and compare the fresh evidence with the saved certificate |
+| `rattle-wasm verify --emit-antt DIR` | After verification, save the checked AnTT project in a new directory |
 
 Check standalone restrictions against source tokens before compilation
 
@@ -99,9 +100,17 @@ The [simulation rules](../tools/wasm/proofs/output/src/Simulation.antt) lift loc
 
 For progress, show that continuously runnable workers take turns and that atomic reads eventually stop skipping old writes, so a nonterminating target yields a fair nonterminating source run that contradicts source termination
 
+For [the empty loop](../tools/wasm/tests/divergence.test.mjs), check the source, the application and all seven MIR libraries, then follow `_start` into `app::main`. Prove that [every prefix](../tools/wasm/proofs/output/src/LoopTrace.antt) admits another instruction with the same store and no output. Rule out both return and trap. Show that the matching MIR run [takes infinitely many turns](../tools/wasm/proofs/output/src/LoopProgress.antt). A pause must decrease a natural number that only a real MIR step can replenish
+
+Change the branch depth from 0 to 1. The module still validates and now traps. Reject the old proof with the changed bytes. Also reject the source or MIR of a loop that breaks and returns 42
+
+For `let mut n: u32 = 0; loop { n = n.wrapping_add(1); }`, [resolve the method](../tools/wasm/proofs/output/src/MirSelected.antt) through the installed registry. Its symbol, ID and complete body must belong to one linked record. Check [its result](../tools/wasm/proofs/output/src/WordMethod.antt) and [the guest method](../tools/wasm/proofs/output/src/WordCore.antt) for all pairs of `u32` operands
+
+[Follow](../tools/wasm/proofs/output/src/WrappingSchedule.antt) the call, both reservations, the return and the back edge on each iteration. After `6 + 15 × k` instructions, [prove](../tools/wasm/proofs/output/src/WrappingCount.antt) that WASM local 3 and MIR local 1 both hold `k mod 2³²`. Replace addition with subtraction or change the increment to two. All three guests time out without output. The proof must reject both changes
+
 [EntrySimulation](../tools/wasm/proofs/output/src/EntrySimulation.antt) and [CreditSimulation](../tools/wasm/proofs/output/src/CreditSimulation.antt) concretely discharge `Match`, `Rules.advance`, `Rules.finish`, `Rules.active`, Core instruction lifting, finite prefix and ending refinement, non-divergence, and foreign-visible memory preservation for the certified `u8-entry` and `credit` scopes, and [Source](../tools/wasm/proofs/output/src/Source.antt) binds both obligations directly into `EntryEvidence` and `CreditEvidence`
 
-All three certificate scopes require [MirDecoder](../tools/wasm/proofs/output/src/MirDecoder.antt) to read the function table, reject duplicate IDs and match the name and encoded body of each required function. Other bodies remain byte strings. [StructuredSource](../tools/wasm/proofs/output/src/StructuredSource.antt) checks the trees built from the parsed source operands. Each certificate requires the lowered functions to match those records and the tree evaluation to agree with `run_function` for every argument list
+All certificate scopes read the [complete application MIR](../tools/wasm/proofs/output/src/MirLink.antt) and resolve each required function by ID. Its name, written body and meaning at entry must agree with the source proof. [StructuredSource](../tools/wasm/proofs/output/src/StructuredSource.antt) checks the trees built from the parsed source operands. [Prove](../tools/wasm/proofs/output/src/MirSource.antt) that every decoded function lowers back to itself. For any tree that lowers to the selected function, require its evaluation to agree with `enter` for all type arguments, argument values and result types. Include the prologue, witness scopes and resume dispatch
 
 [Memory](../tools/wasm/proofs/output/src/MemorySimulation.antt), [workers](../tools/wasm/proofs/output/src/ConcurrencySimulation.antt) and [FFI](../tools/wasm/proofs/output/src/FfiSimulation.antt) compare the decoded return words with the MIR result. Each worker reads the current shared memory before its next Core step
 
@@ -114,6 +123,16 @@ The [Echo guest](../tools/wasm/tests/echo/) passes 1.0 to JavaScript. The bindin
 [AnTT](../tools/wasm/proofs/output/src/EchoSource.antt) lowers the caller and adapter, follows both calls in MIR and derives the zero return. The [link check](../tools/wasm/proofs/output/src/CounterLinks.antt) reads the application and all seven library units. Both function bodies must match. A local definition of the foreign symbol fails the check
 
 The [Core proof](../tools/wasm/proofs/output/src/Echo.antt) starts at the exported entry with 130 zeroed pages. Under the identity contract every [execution prefix](../tools/wasm/proofs/output/src/GuestProgress.antt) can finish. Every terminal run makes the same call once, preserves the store and returns zero. An infinite sequence of guest steps is impossible
+
+For `rattle-wasm prove` and `verify`, check the [Echo certificate](../tools/wasm/proofs/output/src/EchoProof.antt) on the installed `--ffi` build. Index the [consumer](../tools/wasm/proofs/echo.mjs) by the original `main.rt`, `ffi.json`, `ffi.mjs`, application MIR, final WASM, seven library files and ordered assumptions. AnTT must derive the link, both MIR loader passes and the guest instance
+
+[Resolve the caller and adapter](../tools/wasm/proofs/output/src/EchoSchedule.antt) in that program. For any synchronous host that returns the original bits without effects, [pair](../tools/wasm/proofs/output/src/EchoExecution.antt) the seven steps before the call, the exchange and the twelve steps after it with MIR transitions. A live source thread may pause to match a silent instruction. At import slot 3, require the exact suspended source frames and the resumption with the original argument
+
+After every [prefix](../tools/wasm/proofs/output/src/ScalarTrace.antt), require the same exchanges in order and a matching source state. Keep the [linker record](../tools/wasm/proofs/output/src/EchoMemory.antt) and the library blocks private. Match the allocator block to guest memory while the source is live. Both machines must return zero
+
+[Reject](../tools/wasm/tests/echo-proof.test.mjs) a different source, binding or declaration and a missing host assumption. Require AnTT to reject the wrong host ID, a changed descriptor or the wrong frame even when the file digests are fresh. This scope assumes the binding implements the identity contract. It covers the installed call with `1.0`. Other FFI programs keep their own proof obligations
+
+On 25 December 2026 the local archive at `b3ac824c0` used Node.js 24.21.0, the [alpha.2 compiler](https://github.com/ever-guild/rattle/tree/b49407d26f132d3c2dc5433d9f2c59a73d01c19c) and generator `460a6146f`. All 41 comparisons passed. `prove` and `verify` agreed on `20 + 22`, Seconds, Credit and Echo. AnTT checked 2,619 declarations in 114 output modules without a cache. The Echo module had SHA-256 `a443dcd34f617b93c5632779f5a4b84ed071a88e799ee7d23858e3c6b76576f6`
 
 For the other examples the [decoder](../tools/wasm/proofs/output/src/HostImage.antt) reads the final import and export sections, the table, globals, memory and function bodies. The [interpreter](../tools/wasm/proofs/output/src/HostRun.antt) runs the reachable integer instructions. Each [checked exchange](../tools/wasm/proofs/output/src/HostDialogue.antt) has one next boundary and cannot run forever before reaching it. An unsupported instruction or exhausted budget gives no proof
 
@@ -207,6 +226,7 @@ Assume a conforming engine, successful instantiation and enough resources for ea
 | Profile | Contract | Evidence on the alpha.2 compiler |
 |---|---|---|
 | Node.js and browser | The host supplies only inspected imports and enforces the declared memory, time and output limits | Counter, repeated writes and timeout in Chromium and Firefox |
+| Packet sequence | Each call starts in a fresh frame with two unsigned 32-bit values | [Follow both frames](#two-u32-arguments) and return the result modulo 2³² without changing the store |
 | Workers | All workers see one shared memory and follow WASM atomic ordering. Browser workers require cross-origin isolation | One depth-600 module in Node.js and both browsers, nested joins, child abort and the worker limit. Keep depth 6,000 in Node.js |
 | Preview 1 | Each runtime grants the declared descriptors, preopens, arguments and environment. Model short writes and errors as host responses | Node WASI and wazero read the same modules with and without a preopen. Both write two of three bytes to each stream and exit 23 |
 | JS FFI | The trusted adapter implements exactly the declared functions. Describe its allowed effects on guest memory, callbacks and host state for each program | [Scalar and aggregate calls](../tools/wasm/tests/ffi/), checked data pointers and indirect calls. No general native ABI or proof of arbitrary adapters |
@@ -243,7 +263,7 @@ The installed driver selects exports from `ffi.json`. The upstream checks for ot
 
 ## One module for five hosts
 
-Build [credit](../tools/wasm/examples/credit/) once, check its digest before each run and call it from JavaScript, Go, Rust, Swift and C++ on Linux x86-64
+Copy [credit](../tools/wasm/examples/credit/) from the installed `wasm/examples/` directory. Build it once, check its digest before each run and call it from JavaScript, Go, Rust, Swift and C++ on Linux x86-64
 
 Keep account limits and balances in the host, apply the deposit rule inside the module and check the balances `60, 60, 100, 0` in every host
 
@@ -261,7 +281,100 @@ The verifier pins the source, ABI and MIR listing. [AnTT](../tools/wasm/proofs/o
 
 The [generator](../tools/wasm/vendor/src/main.rs) must read the foreign list and consume the full payload. Reject a duplicate function or declaration ID across input files, inconsistent type depth, a truncated list or extra bytes. Exercise these checks with valid file checksums
 
-The front end, ID assignment, host transaction and engine remain trusted. The verifier compares the entire file with a fresh build. The proof leaves checksums, library linking, unused bodies and general MIR decoding open. The general trace and progress obligations remain open
+## MIR files and function calls
+
+The [file reader](../tools/wasm/proofs/output/src/MirFile.antt) checks the version block, compilation limits and unit against their checksums. Re-encoding must recover every byte. Decode the [functions](../tools/wasm/proofs/output/src/MirRead.antt) and [declarations](../tools/wasm/proofs/output/src/MirDeclaration.antt) before using any ID. Distinguish a coroutine’s written body from the function run on resume. Preserve the order of static initializers
+
+[Link](../tools/wasm/proofs/output/src/MirLink.antt) only files with the same compiler, versions and type depth. Construct the MIR program from those files and the supplied target, Any trait and host calls. [Test](../tools/wasm/tests/mir.test.mjs) duplicate IDs across files, a change in type depth and an invalid unused function with fresh checksums. Check every [library payload](../tools/wasm/tests/mir-libraries.mjs) in AnTT without cache
+
+## Check the installed libraries
+
+Read `core`, `os`, `access`, `global`, `alloc`, `heap` and `std` in the [same file order](../tools/wasm/driver.mjs) as the generator and interpreter. Use the same application MIR as the call proof. Check the stage inventory first
+
+For every certificate, [read the seven tables](../tools/wasm/proofs/output/src/MirLibraries.antt) in AnTT. Check each header against the application, the record counts and the length of every name and body. Preserve trailing zeroes. Reject duplicate IDs within each table. [Prove](../tools/wasm/proofs/output/src/MirIndex.antt) that an indexed lookup agrees with a linear scan
+
+[Recover the records](../tools/wasm/proofs/output/src/MirExpanded.antt) from the packed inputs in file order. [Check](../tools/wasm/proofs/output/src/MirArchive.antt) the header, payloads and checksum of each file. Require the complete [link](../tools/wasm/proofs/output/src/MirPackage.antt) to succeed. [Prove](../tools/wasm/proofs/output/src/MirColumns.antt) that both readers agree on function bodies by ID, function IDs by name and declaration names and bodies by ID
+
+Require the [allocator name and body](../tools/wasm/proofs/output/src/MirInstalled.antt) to match the startup witness before and after adding the application. For credit and Echo, derive from the tables that no function takes the selected host ID
+
+[Check each call](../tools/wasm/proofs/output/src/InstalledCalls.antt) against the same application and library bytes. Derive the linked program and its initial memory in AnTT. Run the decoded entry, both credit frames, the [Echo caller and adapter](../tools/wasm/proofs/output/src/EchoProof.antt) or every pure export. Record the digest of the [library check](../tools/wasm/proofs/libraries.mjs) in `certificate.json` and repeat it on replay
+
+[Reject](../tools/wasm/tests/mir.test.mjs) a different file order, compiler header, allocator name or body, a host query ID already used by `os` and a missing query check. Reject a [proof for another application](../tools/wasm/tests/entry.test.mjs) even when both return 42
+
+Give an unused library a bad checksum. Empty one function body and one declaration body separately and recompute each checksum. Require AnTT to reject all three changes
+
+## Start a linked program
+
+For entry, credit, Echo, `pure-u32` and `word-u32`, [prove](../tools/wasm/proofs/output/src/MirTogether.antt) that every successful link keeps the selected function and the application’s type depth. Allow libraries before and after the application. Check the installed depth of 128 in the application itself. For credit, check that the host owns the query ID
+
+Run both passes of the [MIR loader](../rattle/logic/semantics/machine/src/Statics.antt) on x86-64. [Load](../tools/wasm/proofs/output/src/MirBoot.antt) all seven libraries and the application. Start separately with the [application and allocator type](../tools/wasm/proofs/output/src/MirStartup.antt). [Prove](../tools/wasm/proofs/output/src/MirBlocks.antt) that the application gets the same blocks in the same order, including their contents and permissions
+
+The installed libraries contribute 1,810 blocks. The sum and the time conversions add one each. Echo adds two blocks and credit adds three. Give two library statics distinct IDs that select the same address. Require the link to succeed and the load to fail. Reject an empty substitute for the loaded memory and evidence that omits the start
+
+For every successful link and placement on the installed target, [start the simulation](../tools/wasm/proofs/output/src/MirInitial.antt) in the world that the loader produced. Preserve the MIR memory at every live prefix. A halted state has no world. Check the guest’s visible bytes separately. Credit requires a synchronous reply for the declared limit query. Echo requires the same bits on return
+
+[Instantiate the guest](../tools/wasm/proofs/output/src/GuestStartup.antt) from the module bytes. Check both globals, 130 initial pages, a maximum of 4,096 pages and no data segments. Prove that the Core store and the sparse store agree on every initial byte
+
+- [Entry](../tools/wasm/proofs/output/src/EntryLaunch.antt) must run from that Core store. Require the projected module to equal the decoded module
+- [Echo](../tools/wasm/proofs/output/src/EchoExecution.antt) must reach import slot 3 through the decoded caller and adapter. Reuse the original store after the call
+- For [each pure export](../tools/wasm/proofs/output/src/PureLaunch.antt), derive the first frame from the function index, signature, locals and body. Cover the first call and calls with existing memory
+- For [credit](../tools/wasm/proofs/output/src/CreditLaunch.antt), read slots 16 and 17 from the same module. Require both frames to match the execution proof
+
+Keep imported functions in their original slots. The host contracts describe what those functions do. Reject a change to either memory limit even if the engine accepts the module
+
+The front end, ID assignment, host transaction and engine remain trusted. The [archive test](../tools/wasm/tests/mir-libraries.mjs) also decodes every library payload in batches, independently of the certificate
+
+## Match the initial memory
+
+Run the [MIR loader and the Core loader](../tools/wasm/proofs/output/src/StaticImage.antt) on the proposed placement. Start with zeroed pages and apply active segments in order. A later write wins at the addresses it covers. Reject a segment past the end of memory
+
+Prove both directions of the [byte check](../tools/wasm/proofs/output/src/InitialMemory.antt). Both loaders must succeed. Every live MIR block must fit in the guest and in the wasm32 address range. Compare every initialized byte in the block with linear memory. Skip holes and uninitialized bytes. Prove the same relation for every valid instantiation of that module
+
+Keep the [library blocks](../tools/wasm/proofs/output/src/InstalledMemory.antt) in the MIR world. Check that the loader exposes none of their addresses. For every certificate, [match the allocator block](../tools/wasm/proofs/output/src/LaunchMemory.antt) at startup and at every live prefix. A pure call must take the same steps for any choice of bytes to observe. For credit, also check both [read-only linker records](../tools/wasm/proofs/output/src/Crossings.antt) against the import and export. For Echo, check the single import record. Change the C symbol, recompute both checksums and require the credit certificate to fail
+
+The [installed tests](../tools/wasm/tests/statics.test.mjs) load a word, two adjacent values, an array and a pointer to another static. Change one byte in each guest. Require the engine to accept the edit, the return value to change and AnTT to reject the proposed placement. Also reject an omitted, moved or overlapping block
+
+## Load and store integers
+
+[Derive disjointness](../tools/wasm/proofs/output/src/MemoryOwned.antt) from a successful MIR load of the program. Require every [memory access](../tools/wasm/proofs/output/src/MemoryAccess.antt) to stay inside the live part of the block named by its pointer. Keep the MIR alignment and write permission checks
+
+Given a successful MIR access and matching memory, [run the guard](../tools/wasm/proofs/output/src/MemoryOps.antt) with the original 64-bit address. Check the temporary locals and add the instruction offset. A [load](../tools/wasm/proofs/output/src/MemoryRead.antt) must return the same integer after sign or zero extension. A [store](../tools/wasm/proofs/output/src/MemoryWrite.antt) must write the same low bytes, preserve all other live blocks and keep the blocks disjoint
+
+For all six [reads of static data](../tools/wasm/proofs/output/src/StaticLoad.antt), check the function index and the complete suffix from the guard to the end of the body. Derive the value from the named MIR block. Reject a shifted instruction, a different result and the wrong block
+
+[Write](../tools/wasm/tests/guarded-store.antt) 65534 at offset one and read it back with `i64.load16_s`. Require −2 and the original byte in the neighboring block. Reject a write to a read-only block, an unaligned MIR access that requires two-byte alignment, a read across a hole and a pointer into the wrong block
+
+### Follow the reads from the entry point
+
+For all four [static programs](../tools/wasm/tests/statics.test.mjs), call the exported `_start` and follow each instruction through `app::main` and back. Check the function signatures, locals and body bytes. [Derive the stack](../tools/wasm/proofs/output/src/StaticRun.antt) at each guard from the preceding instructions. For every valid initial store, prove that all paths return the same byte and preserve the store
+
+[Pair each load](../tools/wasm/proofs/output/src/StaticSimulation.antt) with the corresponding MIR request. Check the block, address, width, value and order. The pair returns 42 even with the two source reads reversed. Require the original proof to fail on the reversed MIR. Change the array index before the guard or replace the result after it. In both cases the guard still passes and the execution proof must fail
+
+[Link the pointer example](../tools/wasm/tests/static-pointer.antt) with the seven installed MIR libraries. [Check both loader passes](../tools/wasm/proofs/output/src/StaticInstalled.antt). The pointer in block 1,811 names block 1,810. Both reads must agree with the WASM bytes at every valid instantiation. Reusing the standalone IDs 1 and 0 still computes 42. Prove that the first lookup in the linked program rules those IDs out
+
+These are execution tests. The store proof still starts at the guard. Reaching arbitrary loads and stores, including accesses to library data, and proving progress for every accepted program remain open
+
+## Check the certificate independently
+
+Use the [same receipt](../tools/wasm/proofs/output/src/Artifact.antt) for entry, credit, Echo and both arithmetic library profiles. Select the theorem from the program, its declarations and the host contract. Derive the generator export list from that theorem
+
+Read the original inputs and the rebuilt files separately. Compare the [argument vectors](../tools/wasm/proofs/output/src/BuildRecipe.antt), including the order of interfaces, the stack limit and all seven MIR inputs. Replace only the installation directory with `stage/` in recorded arguments. Include SHA-256 for the tools, support files, host contract, source, ABI, MIR, module, report and runtime files used by the profile. The driver reads and hashes files. AnTT checks the file list, the 32 bytes of each digest and their agreement
+
+Regenerate and check all three [application modules](../tools/wasm/proofs/project.mjs) without a cache. Refuse an axiom in a mounted project, a hole, a missing theorem or a change to any module. Save their digests in the certificate. Export the checked project only after the certificate matches byte for byte
+
+[Recheck the project](../tools/wasm/README.md#check-the-proof-with-antt) with the installed AnTT alone. [Change](../tools/wasm/tests/word-proof.test.mjs) one interface, the stack limit, the export order, a library path or a digest. Require each change to fail and keep an existing review directory intact. The proof covers the selected theorem under its host assumptions. It leaves the general translation verdict open
+
+## Two u32 arguments
+
+The [packet example](../tools/wasm/README.md#track-a-packet-sequence-across-zero) advances a sequence number by six, from 4294967294 to 4. Require the `word-u32` certificate to cover every pair of unsigned 32-bit values and every export in the same library
+
+[Read the source](../tools/wasm/proofs/output/src/WordSource.antt) through the empty `fn main() {}` and the [whole manifest](../tools/wasm/examples/sequence/ffi.json) in source order. Each public function takes two distinct `u32` parameters and returns `u32`. The first parameter calls `wrapping_add`, `wrapping_sub` or `wrapping_mul` with the second. Reject a second use of the first parameter or a swapped pair even for a commutative operation
+
+[Resolve the public name](../tools/wasm/proofs/output/src/WordLink.antt) once in the application and require the body that lowers from the source. Follow the first [matching export](../tools/wasm/proofs/output/src/CoreLookup.antt). Read the [call index](../tools/wasm/proofs/output/src/IndexBytes.antt) as an unsigned LEB128 value. Check both signatures, local declarations and instruction sequences. Find the method by name, ID and body in the [installed program](../tools/wasm/proofs/output/src/WordLaunch.antt). Require the [same record](../tools/wasm/proofs/output/src/WordMethod.antt) in `core.rtm`
+
+For each store that instantiates the module, [follow the caller and callee](../tools/wasm/proofs/output/src/WordSimulation.antt) from the exported call through both returns. Match every prefix, preserve memory and require progress to the same unsigned result modulo 2³² with no events. Assume engine validation, a fresh frame, enough stack and time. Keep `proof: unchecked` on the build
+
+[Move the methods](../tools/wasm/tests/word-proof.test.mjs) beyond index 127 and require the same result. Reject an old certificate for the new bytes. Reject a change to the arguments, method, contract, ABI, MIR or guest instruction even with a fresh proof
 
 ## Pure u32 exports
 

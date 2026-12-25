@@ -12,7 +12,7 @@ from RattleWasm.Numeric use gt64, wrap
 from RattleWasm.Typing use Context, Expression, next, trap, end
 from RattleWasmOutput.MemoryStep use
     size-write, unsigned as decode-index, read as read-memory, read-fault, commit as write-memory, write-fault
-from RattleWasmOutput.Predict use Exact, exact, Segment, here, then, join
+from RattleWasmOutput.Predict use Exact, exact, Segment, here, then, join, Fixed, keep, forget
 from RattleWasmOutput.Rules use set-same
 from native.Bool use ltb-eq-false_iff, ltb-eq-true_iff
 from native.List use length, length-drop, length-take_of_le, set, length-set, get_elem?, take, drop
@@ -71,16 +71,16 @@ mod _ (m : Module) (r : ℕ) (stack ls : List ℕ) (labels : List Label)
   abbrev pub after : ℕ → Config
   after x = active (frame r tail (x ∷ stack) (set ls i x) labels) cs st
 
-  pub in-range : (x : ℕ) → x < 4294967296 → Segment {m = m} (before x) (after x)
+  pub in-range : (x : ℕ) → x < 4294967296 → Fixed {m = m} (before x) (after x)
   in-range x small =
-      then (plain (tee-local guard.0 slot)) (rw (decode-index guard.0) refl) (
-        then (constant64 (encoded _)) refl (
-          then (plain (binary-step {z = 0} gt64 (simp ((ltb-eq-false_iff 4294967295 x).1 omega))))
+      keep (plain (tee-local guard.0 slot)) (rw (decode-index guard.0) refl) (
+        keep (constant64 (encoded _)) refl (
+          keep (plain (binary-step {z = 0} gt64 (simp ((ltb-eq-false_iff 4294967295 x).1 omega))))
             (rw ((ltb-eq-false_iff 4294967295 x).1 omega) refl) (
-            then (if-skipped (typed _)) refl (
-              then (plain (get-local guard.1 (set-same ls i x slot)))
+            keep (if-skipped (typed _)) refl (
+              keep (plain (get-local guard.1 (set-same ls i x slot)))
                 (rw (decode-index guard.1) (rw (set-same ls i x slot) refl)) (
-                then (plain (unary-step wrap)) refl (rw (mod-eq_of_lt small) here))))))
+                keep (plain (unary-step wrap)) refl (rw (mod-eq_of_lt small) here))))))
 
   pub too-wide : (x : ℕ) → 4294967296 ≤ x → Segment {m = m} (before x) (faulted st)
   too-wide x large =
@@ -110,13 +110,13 @@ mod _ (m : Module) (r : ℕ) (stack ls : List ℕ) (labels : List Label)
 
   pub prepare : (tail : List ℕ) → Place i j code read save fetch tail
       → (x : ℕ) → x < 4294967296
-      → Segment {m = m} (start x)
+      → Fixed {m = m} (start x)
           (active (frame r tail (x ∷ stack) (saved ls i j x) labels) cs st)
   prepare tail place x small =
       let inside : j < length (set ls i x) = rw (length-set ls i x) temp in
       join (in-range m r stack ls labels cs st i code read (33 ∷ save) place.0 slot x small)
-        (then (plain (set-local place.1 inside)) (rw (decode-index place.1) refl)
-          (then (plain (get-local place.2 (set-same (set ls i x) j x inside)))
+        (keep (plain (set-local place.1 inside)) (rw (decode-index place.1) refl)
+          (keep (plain (get-local place.2 (set-same (set ls i x) j x inside)))
             (rw (decode-index place.2) (rw (set-same (set ls i x) j x inside) refl)) here))
 
   mod _ (op offset : ℕ) (bytes tail : List ℕ) (valid : is-memory op ≡ true)
@@ -127,10 +127,10 @@ mod _ (m : Module) (r : ℕ) (stack ls : List ℕ) (labels : List Label)
 
     pub read-value : Place i j code read save fetch (op ∷ bytes) → op < 54
         → Access (length st.memory) (x + offset) width true
-        → Segment {m = m} (start x)
+        → Fixed {m = m} (start x)
             (active (frame r tail (loaded op (take width (drop (x + offset) st.memory)) ∷ stack)
               (saved ls i j x) labels) cs st)
-    read-value place kind fits = join (prepare _ place x small) (then (load valid kind arg fits)
+    read-value place kind fits = join (prepare _ place x small) (keep (load valid kind arg fits)
         (rw valid (read-memory r labels cs st op arg x stack (saved ls i j x) kind fits)) here)
 
     abbrev raw : List ℕ
@@ -139,7 +139,7 @@ mod _ (m : Module) (r : ℕ) (stack ls : List ℕ) (labels : List Label)
     pub read-unsigned : Place i j code read save fetch (op ∷ bytes) → op < 54
         → Access (length st.memory) (x + offset) width true
         → memory-signed op ≡ false
-        → Segment {m = m} (start x)
+        → Fixed {m = m} (start x)
             (active (frame r tail (loaded op raw ∷ stack) (saved ls i j x) labels) cs st)
           × (read_digits width (from_list (plain-bytes raw)) ≡ some (loaded op raw))
     read-unsigned place kind fits unsigned =
@@ -152,7 +152,7 @@ mod _ (m : Module) (r : ℕ) (stack ls : List ℕ) (labels : List Label)
     pub read-trap : Place i j code read save fetch (op ∷ bytes) → op < 54
         → Access (length st.memory) (x + offset) width false
         → Segment {m = m} (start x) (faulted st)
-    read-trap place kind beyond = join (prepare _ place x small)
+    read-trap place kind beyond = join (forget (prepare _ place x small))
         (then (load-fault valid kind arg beyond)
           (rw valid (read-fault r labels cs st op arg x stack (saved ls i j x) kind beyond)) here)
 
@@ -169,7 +169,7 @@ mod _ (m : Module) (r : ℕ) (stack ls : List ℕ) (labels : List Label)
             × (drop (x + offset + length (bytes-of width value)) result
                 ≡ drop (x + offset + length (bytes-of width value)) st.memory)
       write-value result wrote =
-          (join (prepare _ place x small) (then (plain (get-local index found))
+          (join (forget (prepare _ place x small)) (then (plain (get-local index found))
             (rw (decode-index index) (rw found refl))
             (then (store valid kind arg wrote)
               (rw valid (write-memory r labels cs st op arg x stack (saved ls i j x) value kind wrote)) here)), (outside wrote).0, (outside wrote).1)
@@ -187,7 +187,7 @@ mod _ (m : Module) (r : ℕ) (stack ls : List ℕ) (labels : List Label)
 
       pub write-trap : Access (length st.memory) (x + offset) width false
           → Segment {m = m} (start x) (faulted st)
-      write-trap beyond = join (prepare _ place x small)
+      write-trap beyond = join (forget (prepare _ place x small))
           (then (plain (get-local index found))
             (rw (decode-index index) (rw found refl)) (then (store-fault valid kind arg beyond)
               (rw valid (write-fault r labels cs st op arg x stack (saved ls i j x) value kind beyond)) here))
@@ -220,7 +220,7 @@ abbrev pub Protected : ℕ → List ℕ → List ℕ → Type 0
 Protected i bytes rest =
     (m : Module) (r : ℕ) (stack ls : List ℕ) (labels : List Label)
       (cs : List Frame) (st : Store) → i < length ls → (x : ℕ)
-      → (x < 4294967296 → Segment {m = m} (active (frame r bytes (x ∷ stack) ls labels) cs st)
+      → (x < 4294967296 → Fixed {m = m} (active (frame r bytes (x ∷ stack) ls labels) cs st)
           (active (frame r rest (x ∷ stack) (set ls i x) labels) cs st))
         × (4294967296 ≤ x → Segment {m = m} (active (frame r bytes (x ∷ stack) ls labels) cs st)
             (faulted st))
@@ -244,7 +244,7 @@ Effect i (load-at j op offset) bytes tail =
     let raw = take width (drop (x + offset) st.memory) in
     let initial = active (frame r bytes (x ∷ stack) ls labels) cs st in
     (Access (length st.memory) (x + offset) width true →
-        Segment {m = m} initial (active (frame r tail (loaded op raw ∷ stack) (saved ls i j x) labels) cs st)
+        Fixed {m = m} initial (active (frame r tail (loaded op raw ∷ stack) (saved ls i j x) labels) cs st)
         × (memory-signed op ≡ false →
           read_digits width (from_list (plain-bytes raw)) ≡ some (loaded op raw)))
     × (Access (length st.memory) (x + offset) width false → Segment {m = m} initial (faulted st))

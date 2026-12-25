@@ -1,0 +1,115 @@
+-- When a load succeeds, read the blocks in declaration order. Computing
+-- the application suffix can then skip the library allocations. Values
+-- still use the full program for type lookup and pointer provenance.
+from RattleDenotation.Context use Context, type_layout
+from RattleDenotation.Program use Program
+from RattleLanguage.Bytes use Bytes, overwrite, range
+from RattleLanguage.Layout use Layout
+from RattleLanguage.Options use bind
+from RattleLanguage.Syntax use Static
+from RattleLanguage.Types use Environment, instantiate
+from RattleLanguage.Value use uninit, Pointer
+from RattleMachine.Statics use Placement, add_static, add_statics, initial_memory, value_of_constant
+from RattleMemory.Memory use Memory, Block, new_block, static, allocate
+from RattleMemory.Proofs.Memory use IfDone, if_done-bind
+from RattleMemory.Result use Result, done, required, ◌>>=◌
+from RattleWasmOutput.MirInitial use Loaded
+from std.List use List, [], ◌∷◌, ◌++◌, append-nil, append_assoc
+from std.Option use Option, some
+from std.Path use refl, ◌≡◌, ap, sym, ◌∙◌
+
+bind-done : {A B : Type 0} {x : Result A} {a : A} {k : A → Result B} {b : B} →
+    x ≡ done a → k a ≡ done b → (x >>= k) ≡ done b
+bind-done h t = rw h t
+
+if_done-map : (r : Result Memory) (P Q : Memory → Type 0) →
+    ((out : Memory) → P out → Q out) → IfDone r P → IfDone r Q
+if_done-map (done out) _ _ f ok = f out ok
+if_done-map _ _ _ _ _ = tt
+
+abbrev bytes : Result Memory → Memory
+bytes (done ram) = ram
+bytes _ = []
+
+mod _ (p : Program) (pl : Placement p.declarations.target) where
+  abbrev init : Static → Context → Layout → Option Bytes
+  init s ctx layout = bind (value_of_constant p pl s.id ctx s.initial) (layout.encode (pl.of_nans s.id))
+
+  abbrev placed : Static → Layout → Bytes → Result Memory
+  placed s layout payload =
+      let span = range (pl.of_static s.id) layout.size in
+      let image = overwrite span payload (λ _. uninit) in
+      done [ record (new_block (static s.id) span image) { writable = s.writable } ]
+
+  abbrev laid : Static → Context → Layout → Result Memory
+  laid s ctx layout = required (init s ctx layout) >>= placed s layout
+
+  abbrev typed : Static → Environment → Result Memory
+  typed s args =
+      let ctx : Context = record { declarations = p.declarations; environment = args } in
+      required (type_layout ctx s.type) >>= laid s ctx
+
+  abbrev raw : Static → Result Memory
+  raw s = required (instantiate p.declarations (record { parameter_count = 0; terms = s.terms }) []) >>= typed s
+
+  abbrev pub blocks : List Static → Memory
+  blocks [] = []
+  blocks (s ∷ rest) = bytes (raw s) ++ blocks rest
+
+  abbrev named : Static → Type 0
+  named s = (b : Block) × (bytes (raw s) ≡ [ b ]) × (b.kind ≡ static s.id)
+
+  abbrev pub prepared : List Static → Type 0
+  prepared [] = Unit {0}
+  prepared (s ∷ rest) = named s × prepared rest
+
+  one : (s : Static) (mem : Memory) → IfDone (add_static p pl init s mem) (λ out. (out ≡ mem ++ bytes (raw s)) × named s)
+  one s mem =
+      let P : Memory → Type 0 = λ out. (out ≡ mem ++ bytes (raw s)) × named s in
+      if_done-bind P _ _ λ _ _.
+      if_done-bind P (required (instantiate p.declarations
+        (record { parameter_count = 0; terms = s.terms }) [])) _ λ args ha.
+      let ctx : Context = record { declarations = p.declarations; environment = args } in
+      if_done-bind P (required (type_layout ctx s.type)) _ λ layout hl.
+      if_done-bind P (required (init s ctx layout)) _ λ payload hr.
+      let span = range (pl.of_static s.id) layout.size in
+      let image = overwrite span payload (λ _. uninit) in
+      let b = record (new_block (static s.id) span image) { writable = s.writable } in
+      if_done-bind P (allocate p.declarations.target b layout.align mem)
+        (λ (a : Pointer × Memory). done a.1) λ out h.
+        let same : out.1 ≡ mem ++ [ b ] = grind_qf only h in
+        let single : raw s ≡ done [ b ] = bind-done {k = typed s} ha
+              (bind-done {k = laid s ctx} hl (bind-done {k = placed s layout} hr refl)) in
+        (rw single same, (b, rw single refl, refl))
+
+  pass : (items : List Static) (mem : Memory) →
+      IfDone (add_statics p pl init items mem) (λ out. (out ≡ mem ++ blocks items) × prepared items)
+  pass [] mem = (sym (append-nil mem), tt)
+  pass (s ∷ rest) mem =
+      if_done-bind (λ out. (out ≡ mem ++ blocks (s ∷ rest)) × prepared (s ∷ rest)) (add_static p pl init s mem)
+          (add_statics p pl init rest) λ next h.
+          let step = rw h at (one s mem) in
+          let proof = pass rest next in
+          if_done-map (add_statics p pl init rest next)
+            (λ out. (out ≡ next ++ blocks rest) × prepared rest)
+            (λ out. (out ≡ mem ++ blocks (s ∷ rest)) × prepared (s ∷ rest))
+            (λ out later.
+            (rw (← append_assoc mem (bytes (raw s)) (blocks rest), ← step.0) later.0,
+             (step.1, later.1))) proof
+
+  both : IfDone (initial_memory p pl) (λ out. (out ≡ blocks p.statics) × prepared p.statics)
+  both = if_done-bind (λ out. (out ≡ blocks p.statics) × prepared p.statics)
+      (add_statics p pl (λ _ _ _. some λ _. uninit) p.statics []) _ λ _ _. pass p.statics []
+
+  pub split : (xs ys : List Static) → blocks (xs ++ ys) ≡ blocks xs ++ blocks ys
+  split [] _ = refl
+  split (s ∷ xs) ys =
+      ap (λ rest. bytes (raw s) ++ rest) (split xs ys) ∙
+      sym (append_assoc (bytes (raw s)) (blocks xs) (blocks ys))
+
+pub contents : (p : Program) (loaded : Loaded p) →
+    loaded.memory ≡ blocks p loaded.placement p.statics
+contents p loaded = (rw loaded.ready at (both p loaded.placement)).0
+
+pub initialized : (p : Program) (loaded : Loaded p) → prepared p loaded.placement p.statics
+initialized p loaded = (rw loaded.ready at (both p loaded.placement)).1

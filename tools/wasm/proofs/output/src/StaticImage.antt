@@ -1,0 +1,102 @@
+-- Run both loaders with the proposed placement. Every live MIR block,
+-- including the target of an initializer that stores a pointer, must fit.
+from Prim.Native.Nat use ℕ
+from RattleDenotation.Program use Program, no_foreign_code
+from RattleLanguage.Target use x86_64
+from RattleMachine.Statics use Placement, initial_memory
+from RattleMemory.Memory use Memory
+from RattleMemory.Result use Result, done, undefined, impossible
+from RattleWasm.Module use Limits, Module, Segment
+from RattleWasmOutput.CounterMemory use Bytes
+from RattleWasmOutput.InitialMemory use Corresponds, accepts, checked, necessary, fresh
+from RattleWasmOutput.MirInitial use Loaded
+from RattleWasmOutput.MirLink use Image, link, program
+from RattleWasmOutput.MirStartup use heap, target
+from RattleWasmOutput.Sections use static-module
+from RattleWasmOutput.Trace use placement
+from native.Bool use eqb
+from std.Bool use Bool, cond, true, false
+from std.List use List, [], ◌∷◌
+from std.Option use Option, some, none
+from std.Path use refl, ◌≡◌
+
+abbrev ready : Option Limits → List Segment → Result Memory → Bool
+ready (some l) ss (done ram) = accepts l ss ram
+ready _ _ _ = false
+
+abbrev pub test : (p : Program) → Module → Placement p.declarations.target → Bool
+test p m pl = ready m.memory m.segments (initial_memory p pl)
+
+pub record Match (p : Program) (m : Module) (pl : Placement p.declarations.target) : Type 0 where
+  pub source : Loaded p
+  pub placed : source.placement ≡ pl
+  pub limits : Limits
+  pub bounds : m.memory ≡ some limits
+  pub shared : Corresponds m limits source.memory
+
+pub sound : (p : Program) (m : Module) (pl : Placement p.declarations.target) →
+    test p m pl ≡ true → Match p m pl
+sound p m pl ok = limits m.memory refl
+  where
+    limits : (mli : Option Limits) → m.memory ≡ mli → Match p m pl
+    limits none bad = absurd (cc (rw bad at ok))
+    limits (some l) bound = load (initial_memory p pl) refl
+      where
+        load : (r : Result Memory) → initial_memory p pl ≡ r → Match p m pl
+        load undefined bad = absurd (cc (rw (bound, bad) at ok))
+        load impossible bad = absurd (cc (rw (bound, bad) at ok))
+        load (done ram) good = record {
+            source = record { placement = pl; memory = ram; ready = good };
+            placed = refl;
+            limits = l;
+            bounds = bound;
+            shared = checked m l ram bound (rw (bound, good) at ok)
+        }
+
+pub complete : (p : Program) (m : Module) (pl : Placement p.declarations.target) →
+    Match p m pl → test p m pl ≡ true
+complete p m pl witness =
+    rw (witness.bounds, ← witness.placed, witness.source.ready)
+      (necessary m witness.limits witness.source.memory witness.bounds (fresh m witness.limits)
+          witness.shared.starts witness.shared.bytes)
+
+-- An omitted static gets the null address. The MIR loader rejects it.
+abbrev pub Addresses : Type 0
+Addresses = List (ℕ × ℕ)
+
+abbrev lookup : Addresses → ℕ → ℕ
+lookup [] _ = 0
+lookup ((id, base) ∷ rest) x = cond (eqb x id) base (lookup rest x)
+
+abbrev pub at-addresses : Addresses → Placement x86_64
+at-addresses xs = record placement { of_static = lookup xs }
+
+abbrev pair : Option Image → Option Module → Addresses → Bool
+pair (some i) (some m) xs = test (program (target no_foreign_code) i) m (at-addresses xs)
+pair _ _ _ = false
+
+abbrev pub accepts-file : Bytes → Bytes → Addresses → Bool
+accepts-file app wasm = pair (link [ heap app, app ]) (static-module false wasm)
+
+pub record Linked (app wasm : Bytes) (xs : Addresses) : Type 0 where
+  pub image : Image
+  pub decoded : link [ heap app, app ] ≡ some image
+  pub core : Module
+  pub guest : static-module false wasm ≡ some core
+  pub agrees : Match (program (target no_foreign_code) image) core (at-addresses xs)
+
+pub link-files : (app wasm : Bytes) (xs : Addresses) → accepts-file app wasm xs ≡ true →
+    Linked app wasm xs
+link-files app wasm xs ok = source (link [ heap app, app ]) refl
+  where
+    source : (i : Option Image) → link [ heap app, app ] ≡ i → Linked app wasm xs
+    source none bad = absurd (cc (rw bad at ok))
+    source (some i) parsed = guest (static-module false wasm) refl
+      where
+        guest : (m : Option Module) → static-module false wasm ≡ m → Linked app wasm xs
+        guest none bad = absurd (cc (rw (parsed, bad) at ok))
+        guest (some m) found = record {
+            image = i; decoded = parsed; core = m; guest = found;
+            agrees = sound (program (target no_foreign_code) i) m (at-addresses xs)
+              (rw (parsed, found) at ok)
+        }

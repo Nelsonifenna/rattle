@@ -1,0 +1,94 @@
+pub mod Proof
+from Application.Proof use site0, access0, access1
+from Prim.Native.Nat use ℕ
+from RattleLanguage.Bytes use Bytes, digits, from_offset, overwrite, range
+from RattleLanguage.Value use Pointer, byte, no_provenance, uninit
+from RattleMemory.Memory use Block, Memory, new_block, pages, pointer_into, store_bytes, load_bytes
+from RattleMemory.Result use undefined
+from RattleWasm.Binary use terminal, terminal64
+from RattleWasm.Machine use Store, active, frame
+from RattleWasm.Module use Module
+from RattleWasm.Typing use aligned
+from RattleWasmOutput.InitialMemory use sound
+from RattleWasmOutput.MemoryOps use Together, store
+from RattleWasmOutput.MemoryOwned use empty, append
+from RattleWasmOutput.MemoryRead use step as load-step
+from RattleWasmOutput.MemoryWrite use step as store-step
+from RattleWasmOutput.Predict use Segment, Exact
+from native.List use get_or
+from std.Bool use false
+from std.List use [], ◌∷◌
+from std.Path use refl, ◌≡◌
+
+abbrev start : Store
+start = record { globals = []; memory = [ 7, 8, 9, 10 ] }
+
+abbrev stop : Store
+stop = record start { memory = [ 7, 254, 255, 10 ] }
+
+abbrev target : Block
+target = new_block pages (range 1 2) (λ i. byte (get_or start.memory i 0) no_provenance)
+
+abbrev neighbor : Block
+neighbor = record (new_block pages (range 3 1) (λ _. byte 10 no_provenance)) { writable = false }
+
+abbrev addr : Pointer
+addr = pointer_into 0 1
+
+abbrev before : Memory
+before = [ target, neighbor ]
+
+abbrev changed : Block
+changed = record target {
+    contents = overwrite (range 1 2) (digits 65534 no_provenance) target.contents
+}
+
+abbrev after : Memory
+after = [ changed, neighbor ]
+
+abbrev result : Bytes
+result = overwrite (range 0 2) (from_offset 1 changed.contents) (λ _. uninit)
+
+same : Together before start
+same = (sound 4 start.memory (λ i. get_or start.memory i 0)
+          (record { bound = refl; byte = λ _ _. refl }) before refl,
+        append neighbor [ target ] (append target [] empty refl) refl)
+
+-- The guest address is zero. Its offset selects the two live bytes at
+-- addresses 1 and 2. The read-only block at address 3 stays live.
+pub guarded-store : (m : Module) →
+    Segment {m = m}
+      (active (frame 0 [ 34, 0, 66, 255, 255, 255, 255, 15, 86, 4, 64, 0, 11,
+        32, 0, 167, 33, 2, 32, 2, 32, 1, 61, 1, 1, 11 ] [ 0 ] [ 0, 65534, 0 ] []) [] start)
+      (active (frame 0 [ 11 ] [] [ 0, 65534, 0 ] []) [] stop)
+    × Together after stop
+guarded-store m =
+    store m before start same 0 [] [ 0, 65534, 0 ] [] [] 0 2 omega omega 61 1 _
+      [ 11 ] 0 addr refl 1 (site0 [ 11 ]) 1 65534 no_provenance after refl refl
+
+pub write : (m : Module) →
+    Exact m (active (frame 0 [ 61, 1, 1, 11 ] [ 65534, 0 ] [] []) [] start)
+           (active (frame 0 [ 11 ] [] [] []) [] stop) × Together after stop
+write m =
+    let w = store-step m before after start addr 1 61 65534 no_provenance same.0 same.1
+          refl omega refl 0 0 1 refl [ 1, 1, 11 ] [ 11 ] [] [] [] []
+          (aligned (terminal omega omega λ last. omega) omega omega (terminal64 omega omega λ last. omega) omega) in
+    ((w.0, (((access0 [ 11 ] m 0 [] [] [] [] start 0 65534).0 omega).0).1), (w.1, w.2))
+
+-- Derive the sign-extended value from the new MIR bytes. Check the same
+-- successor for every Core step with the instruction from the file.
+pub read : (m : Module) →
+    Exact m (active (frame 1 [ 50, 1, 1, 11 ] [ 0 ] [] []) [] stop)
+            (active (frame 1 [ 11 ] [ 18446744073709551614 ] [] []) [] stop)
+read m =
+    (load-step m after stop addr 1 50 result 65534 (guarded-store m).1.0 refl omega refl refl
+      1 0 1 refl [ 1, 1, 11 ] [ 11 ] [] [] [] []
+        (aligned (terminal omega omega λ last. omega) omega omega (terminal64 omega omega λ last. omega) omega),
+     (((access1 [ 11 ] m 1 [] [] [] [] stop 0).0 omega).0).1)
+
+pub refuses :
+    (store_bytes before (pointer_into 1 3) 1 1 (digits 11 no_provenance) ≡ undefined) ×
+    (store_bytes before addr 2 2 (digits 0 no_provenance) ≡ undefined) ×
+    (load_bytes [ record target { holes = [ range 2 1 ] } ] addr 2 1 ≡ undefined) ×
+    (load_bytes before (pointer_into 1 1) 2 1 ≡ undefined)
+refuses = (refl, refl, refl, refl)

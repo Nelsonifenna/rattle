@@ -1,0 +1,72 @@
+-- Start at a matched pair of stores. Follow the generator's guard, the
+-- temporary locals and the actual load or store, for any continuation.
+from Prim.Native.Nat use ℕ, ◌+◌, ◌^◌, ◌<◌
+from RattleLanguage.Bytes use Bytes, read_digits, digits
+from RattleLanguage.Value use Pointer, Provenance
+from RattleMemory.Memory use Memory, load_bytes, store_bytes
+from RattleMemory.Proofs.Memory use Disjoint
+from RattleMemory.Result use done
+from RattleWasm.Machine use Config, Frame, Label, Store, Instantiated, active, frame, loaded
+from RattleWasm.Module use Module
+from RattleWasm.Typing use memory-exponent
+from RattleWasmOutput.Address use Checked, load-at, store-at, saved
+from RattleWasmOutput.MemoryRead use read, loaded-word, extend, slice
+from RattleWasmOutput.MemoryStep use size-write
+from RattleWasmOutput.MemoryWrite use update, transfer
+from RattleWasmOutput.MemorySimulation use BacksMemory
+from RattleWasmOutput.MemoryOwned use owned
+from RattleWasmOutput.Predict use Segment, Fixed
+from RattleWasmOutput.StaticImage use Linked
+from native.Bits use two-pow-pos
+from native.List use get_elem?, length
+from std.List use List, ◌∷◌
+from std.Option use some
+from std.Path use ◌≡◌
+
+abbrev Words : Type 0
+Words = List ℕ
+
+abbrev pub Together : Memory → Store → Type 0
+Together mem st = BacksMemory st.memory mem × Disjoint mem
+
+pub first : {app file : Words} {xs : _} → (pair : Linked app file xs) →
+    (st : Store) → Instantiated pair.core st → Together pair.agrees.source.memory st
+first pair st ready = (pair.agrees.shared.every st ready, owned _ pair.agrees.source)
+
+mod _ (m : Module) (mem : Memory) (st : Store) (same : Together mem st)
+    (r : ℕ) (stack ls : Words) (labels : List Label) (cs : List Frame)
+    (i j : ℕ) (slot : i < length ls) (temp : j < length ls) (op off : ℕ)
+    (code tail : Words) (base : ℕ) (p : Pointer) (address : base + off ≡ p.address) where
+  abbrev n : ℕ
+  n = 2 ^ memory-exponent op
+
+  abbrev start : Config
+  start = active (frame r code (base ∷ stack) ls labels) cs st
+
+  pub load : Checked i (load-at j op off) code tail →
+      (align : ℕ) (out : Bytes) (v : ℕ) →
+      load_bytes mem p n align ≡ done out → read_digits n out ≡ some v →
+      Fixed {m = m} start
+        (active (frame r tail (extend op n v ∷ stack) (saved ls i j base) labels) cs st)
+  load checked align out v ok value =
+      let hits = read mem st.memory p n align out same.0 (two-pow-pos (memory-exponent op)) ok in
+      let small : base < 4294967296 = omega (address, hits.narrow) in
+      let path = (checked.2 m r stack ls labels cs st slot temp base small).0 (rw address hits.fits) in
+      let word : loaded op (slice st.memory (base + off) n) ≡ extend op n v =
+            rw address (loaded-word mem st.memory p n align op out v hits value) in
+      rw word at path.0
+
+  pub store : (local : ℕ) → Checked i (store-at j local op off) code tail →
+      (align v : ℕ) (pr : Provenance) (after : Memory) →
+      get_elem? (saved ls i j base) local ≡ some v →
+      store_bytes mem p n align (digits v pr) ≡ done after →
+      let next = record st { memory = update st.memory p.address n v } in
+      Segment {m = m} start (active (frame r tail stack (saved ls i j base) labels) cs next)
+        × Together after next
+  store local checked align v pr after source ok =
+      let hits = transfer mem after st.memory p n align v pr same.0 same.1
+            (two-pow-pos (memory-exponent op)) ok in
+      let small : base < 4294967296 = omega (address, hits.narrow) in
+      let path = (checked.2 m r stack ls labels cs st slot temp base small v source).0
+            (rw address hits.fits) in
+      (rw (size-write n v) (rw address at path.0), (hits.backs, hits.disjoint))

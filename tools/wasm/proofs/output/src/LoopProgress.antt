@@ -1,0 +1,74 @@
+-- A silent guest step can leave the MIR thread in place. Such a step
+-- must spend credit. Only an actual thread step can replenish it.
+from Prim.Native.Nat use ℕ, zero, suc, ◌<◌, ◌≤◌
+from RattleDenotation.Program use Program
+from RattleMachine.Fairness use
+    Run, IsFair, MayHang, NeverHalts, HasTurn, access_count, is_runnable, mover, missed_writes
+from RattleLanguage.Options use all
+from RattleMachine.History use Message
+from RattleMachine.Machine use Step, schedules, moves, pauses
+from RattleMachine.Thread use Thread, ThreadStep
+from RattleMemory.Memory use Memory
+from RattleWasmOutput.MirInitial use alone, world
+from native.Bool use leb
+from std.Bool use true
+from std.List use [], ◌∷◌
+from std.Logic use ◌⊎◌, inl, inr
+from std.Option use some
+from std.Path use refl, ◌≡◌, ap
+
+pub data Turn (p : Program) : Thread → ℕ → Thread → ℕ → Type 0 where
+  serve : {t u : Thread} {a b : ℕ} → ThreadStep p t u → Turn p t a u b
+  wait : {t : Thread} {a b : ℕ} → b < a → Turn p t a t b
+
+mod _ (p : Program) (ram : Memory) where
+  abbrev pub move : {t u : Thread} {a b : ℕ} → Turn p t a u b →
+      Step p (alone ram t) (alone ram u)
+  move (serve {t} hit) = schedules [ t ] (world ram) 0 t refl refl (moves hit)
+  move (wait _) = pauses _
+
+  fresh : {t u : Thread} {a b : ℕ} (fire : Turn p t a u b) →
+      missed_writes (move fire) ≡ []
+  fresh (serve _) = refl
+  fresh (wait _) = refl
+
+  opportunity : (hang : MayHang) (id : ℕ) {t u : Thread} {a b : ℕ} (fire : Turn p t a u b) →
+      (is_runnable hang (alone ram t) id ≡ true →
+        (thread : Thread) × (mover (move fire) ≡ some (id, thread))) ⊎ (b < a)
+  opportunity hang zero (serve {t} _) = inl (λ _. (t, refl))
+  opportunity hang (suc id) (serve {t} _) =
+      inl λ bad. absurd (cc bad)
+  opportunity hang id (wait smaller) = inr smaller
+
+  mod _ (at : ℕ → Thread) (credit : ℕ → ℕ)
+      (steps : (n : ℕ) → Turn p (at n) (credit n) (at (suc n)) (credit (suc n))) where
+    abbrev pub run : Run p
+    run = record { state = λ n. alone ram (at n); step = λ n. move (steps n) }
+
+    pub alive : NeverHalts run
+    alive n = ([ at n ], world ram, refl)
+
+    -- Any credit at time n bounds the wait from n. A different bound
+    -- can be used after each turn.
+    mod _ (hang : MayHang) (id : ℕ) where
+      abbrev Served : ℕ → Type 0
+      Served n = (k : ℕ) × (n ≤ k) × HasTurn hang run id k
+
+      first : (fuel n : ℕ) → credit n ≤ fuel → Served n
+      first zero n small = elim (opportunity hang id (steps n)) [
+          | inl turn ↦ (n, omega, turn)
+          | inr less ↦ absurd omega
+        ]
+      first (suc fuel) n small = elim (opportunity hang id (steps n)) [
+          | inl turn ↦ (n, omega, turn)
+          | inr less ↦
+              let later = first fuel (suc n) omega in
+              (later.0, omega (later.1), later.2)
+        ]
+
+    pub fair : (hang : MayHang) → IsFair hang run
+    fair hang = record {
+        to_threads = λ id now. first hang id (credit now) now omega;
+        to_writes = λ now. (now, λ n _.
+          ap (all (λ (w : Message). leb (access_count (run.state now)) w.access)) (fresh (steps n)))
+      }

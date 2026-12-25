@@ -1,0 +1,93 @@
+-- Give every certificate a concrete starting state. Link just the
+-- allocator type that the application needs to initialize its statics.
+-- The simulation also applies to every larger link that can start.
+from Prim.Native.Nat use ℕ, suc, ◌*◌
+from RattleDenotation.Operations use Call, Op
+from RattleDenotation.Program use no_foreign_code
+from RattleLanguage.Target use x86_64
+from RattleLanguage.Types use Concrete
+from RattleLanguage.Value use Value
+from RattleMachine.Statics use Placement, initial_memory, position_of
+from RattleMemory.Memory use Memory
+from RattleMemory.Result use Result, done
+from RattleTrees.Node use ◌⊕◌
+from RattleTrees.Tree use Tree
+from RattleWasmOutput.MirDecoder use Bytes, Record
+from RattleWasmOutput.MirFile use decode-file, encode-file
+from RattleWasmOutput.MirInitial use Loaded
+from RattleWasmOutput.MirLink use Environment, Image, link, program, function-at
+from RattleWasmOutput.Trace use placement
+from std.List use List, [], ◌∷◌
+from std.Option use Option, some, none
+from std.Path use refl, ◌≡◌
+
+-- Check this declaration against heap.rtm in the installed kit.
+abbrev pub heap-type : Record
+heap-type = record {
+    id = 835500057014249681;
+    name = [ 104, 101, 97, 112, 58, 58, 97, 108, 108, 111, 99, 58, 58, 72, 101, 97, 112 ];
+    body = [ 0, 0, 0, 2, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0 ]
+}
+
+abbrev pub heap : Bytes → Bytes
+heap b = elim (decode-file b) [
+  | none ↦ []
+  | some f ↦ encode-file (record f { unit = record f.unit {
+        functions = []; declarations = [ heap-type ]; foreign = []
+    } })
+]
+
+abbrev pub Host : Type 0
+Host = ℕ → List Value → Concrete → Tree (Op ⊕ Call) Value
+
+abbrev pub target : Host → Environment
+target host = record { target = x86_64; any-trait = 0; system-calls = λ _. none; foreign = host }
+
+abbrev address : Option ℕ → ℕ
+address none = 0
+address (some n) = 4096 * suc n
+
+abbrev pub place : Image → Placement x86_64
+place i = record placement {
+    of_static = λ id. address (position_of id (program (target no_foreign_code) i).statics)
+}
+
+abbrev bytes : Result Memory → Memory
+bytes (done ram) = ram
+bytes _ = []
+
+abbrev pub memory : Image → Host → Result Memory
+memory i host = initial_memory (program (target host) i) (place i)
+
+abbrev pub Free : Option ℕ → Image → Type 0
+Free none _ = Unit {0}
+Free (some id) i = function-at i id ≡ none
+
+-- The two passes check layout, disjoint placement and initial values.
+-- The empty fallback in bytes cannot discharge a failed load.
+abbrev accepts : Option ℕ → Option Image → Type 0
+accepts _ none = ⊥
+accepts query (some i) = Free query i × ((host : Host) → memory i host ≡ done (bytes (memory i host)))
+
+abbrev pub Ready : Bytes → Option ℕ → Type 0
+Ready b query = accepts query (link [ heap b, b ])
+
+pub record Startup (b : Bytes) (query : Option ℕ) : Type 0 where
+  pub image : Image
+  pub read : link [ heap b, b ] ≡ some image
+  pub free : Free query image
+  pub loaded : (host : Host) → Loaded (program (target host) image)
+  pub fixed : (host : Host) → memory image host ≡ done (loaded host).memory
+
+abbrev pub startup : (b : Bytes) (query : Option ℕ) → Ready b query → Startup b query
+startup b query ready = go (link [ heap b, b ]) refl
+  where
+    go : (parsed : Option Image) → link [ heap b, b ] ≡ parsed → Startup b query
+    go none h = absurd (rw h at ready)
+    go (some i) h =
+        let valid : accepts query (some i) = rw h at ready in
+        record {
+          image = i; read = h; free = valid.0;
+          loaded = λ host. record { placement = place i; memory = bytes (memory i host); ready = valid.1 host };
+          fixed = valid.1
+        }

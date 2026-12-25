@@ -1,0 +1,83 @@
+-- An exported function calls a core method with two u32 arguments.
+-- A call and a method use the same locals but different instructions.
+from Prim.Native.Nat use ℕ, zero, suc
+from RattleWasm.Binary use byte, Unsigned
+from RattleWasm.Module use Code
+from RattleWasm.Numeric use Scalar, i32, BinaryOp, add32, sub32, mul32
+from RattleWasm.Typing use
+    Context, Expression, Signature, next, binary-op, br, end, get, set, trap, call
+from RattleWasmOutput.Entry use signature, locals
+from RattleWasmOutput.WordMethod use Op, plus, minus, times, apply
+from native.List use get_elem?
+from std.Bool use true
+from std.List use List, [], ◌∷◌
+from std.Option use some
+from std.Path use refl, ◌≡◌
+
+abbrev Words : Type 0
+Words = List ℕ
+
+abbrev pub binary : Signature
+binary = record { parameters = [ i32, i32 ]; results = [ i32 ] }
+
+abbrev pub variables : List Scalar
+variables = i32 ∷ i32 ∷ locals
+
+abbrev pub opcode : Op → ℕ
+opcode plus = 106
+opcode minus = 107
+opcode times = 108
+
+pub arithmetic : (x : Op) → BinaryOp (opcode x) i32 i32 (λ a b. some (apply x a b))
+arithmetic plus = add32
+arithmetic minus = sub32
+arithmetic times = mul32
+
+abbrev pub done : Words
+done = [ 33, 4, 32, 4, 12, 0, 0, 11, 11 ]
+
+abbrev pub body : Op → Words
+body x = 32 ∷ 0 ∷ 32 ∷ 1 ∷ opcode x ∷ done
+
+abbrev pub method : Op → Code
+method x = record { locals = locals; code = 2 ∷ 127 ∷ body x }
+
+abbrev pub invoke : Words → Words
+invoke encoded = 32 ∷ 0 ∷ 32 ∷ 1 ∷ 16 ∷ encoded
+
+abbrev pub caller : Words → Code
+caller encoded = record { locals = locals; code = 2 ∷ 127 ∷ invoke encoded }
+
+-- The block rule looks up one callee. The actual call also has to
+-- resolve that slot against the decoded type and method body.
+abbrev functions : ℕ → List Signature
+functions zero = [ binary ]
+functions (suc n) = signature ∷ functions n
+
+abbrev pub context : ℕ → Context
+context i = record {
+    functions = functions i; locals = variables; results = [ i32 ]; globals = []; memory = true
+  }
+
+pub takes-two : (i : ℕ) → get_elem? (functions i) i ≡ some binary
+takes-two zero = refl
+takes-two (suc i) = takes-two i
+
+pub wrapper : (i : ℕ) (bs : Words) → Unsigned 5 bs i done →
+    Expression (context i) [ [ i32 ], [ i32 ] ] 11 (invoke bs) [] [ i32 ] [ 11 ]
+wrapper i bs label =
+    next (get {ty = i32} (byte omega) refl) (
+    next (get {ty = i32} (byte omega) refl) (
+    next (call {f = binary} {s = []} label (takes-two i)) (
+    next (set {ty = i32} (byte omega) refl) (
+    next (get {ty = i32} (byte omega) refl) (
+    br {ty = [ i32 ]} {middle = []} (byte omega) refl (next trap end))))))
+
+pub helper : (x : Op) → Expression (context 0) [ [ i32 ], [ i32 ] ] 11 (body x) [] [ i32 ] [ 11 ]
+helper x =
+    next (get {ty = i32} (byte omega) refl) (
+    next (get {ty = i32} (byte omega) refl) (
+    next (binary-op (arithmetic x)) (
+    next (set {ty = i32} (byte omega) refl) (
+    next (get {ty = i32} (byte omega) refl) (
+    br {ty = [ i32 ]} {middle = []} (byte omega) refl (next trap end))))))

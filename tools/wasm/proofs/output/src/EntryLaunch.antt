@@ -1,0 +1,96 @@
+-- Run the decoded Core module from the store created by instantiation.
+-- The corresponding MIR thread starts with the loader's actual blocks.
+from Prim.Native.Nat use ℕ
+from RattleDenotation.Program use Program, no_foreign_code
+from RattleIntegers.Integer use pos
+from RattleLanguage.Syntax use u8
+from RattleLanguage.Target use x86_64
+from RattleLanguage.Value use Value
+from RattleMachine.Machine use MayHaveTrace, MayEnd, State, Steps, Starts, returned
+from RattleMachine.Thread use new_thread
+from RattleWasm.Machine use Config, Invocation, Run
+from RattleWasm.Module use Module
+from RattleWasmOutput.CounterMemory use Bytes
+from RattleWasmOutput.Entry use name
+from RattleWasmOutput.EntrySimulation use
+    InFiles, Simulates, entry-prefix, entry-ending
+from RattleWasmOutput.GuestStartup use Started, fresh, signature, code
+from RattleWasmOutput.LaunchMemory use Ready, Paired, pair, During
+from RattleWasmOutput.MemorySimulation use BacksMemory
+from RattleWasmOutput.Layout use Executes, project
+from RattleWasmOutput.MirInitial use Keeps, Loaded, alone, starts
+from RattleWasmOutput.MirLink use Environment, Image, link, program
+from RattleWasmOutput.MirStartup use Startup, heap, target
+from RattleWasmOutput.Must use Safe, Safety, initial, run, store-of
+from RattleWasmOutput.Trace use entry
+from std.Bool use false
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Option use some, none
+from std.Path use refl, ◌≡◌, subst
+
+pub record Execution (p : Program) (l : Loaded p) (m : Module) (n budget : ℕ) : Type 0 where
+  pub begins : Starts p entry (alone l.memory (new_thread entry))
+  pub call : Invocation m name [] budget fresh [ n ] fresh
+  pub safety : Safe m (initial fresh) [ n ] fresh
+  pub prefixes : (k : ℕ) (x : Config) → Run m k (initial fresh) x →
+      MayHaveTrace p entry [] × ((s : State) × Steps p (alone l.memory (new_thread entry)) s
+        × Keeps l.memory s × (store-of x).memory ≡ fresh.memory)
+  pub returns : MayEnd p entry (returned (Value.int u8 (pos n))) []
+
+pub execute : (p : Program) (l : Loaded p) (n budget : ℕ) (imm file : Bytes) →
+    Simulates p l n imm → Executes n budget imm → Safety n imm →
+    (w : Started false (some imm) file) → Execution p l w.core n budget
+execute p l n budget imm file sim call safety w =
+    let m = w.core in
+    let t = signature m in
+    let c = code m in
+    let simulated = sim m t c fresh in
+    let path = run (project m t c imm) simulated.1 in
+    let proved : Execution p l (project m t c imm) n budget = record {
+          begins = starts p entry l;
+          call = call m t c fresh;
+          safety = safety m t c fresh;
+          prefixes = λ k x prefix.
+            let r = entry-prefix p l n imm m t c fresh simulated.0 simulated.1 simulated.2 k x prefix in
+            (r.0, (r.1.0, r.1.1, r.1.3.0, r.1.3.1));
+          returns = entry-ending p l n imm m t c fresh simulated.0 simulated.1 simulated.2 path.0 path.1
+        } in
+    subst (λ q. Execution p l q n budget) w.agrees proved
+
+pub record Launch (mir file : Bytes) (n budget : ℕ) (imm : Bytes) : Type 0 where
+  pub source : Startup mir none
+  pub guest : Started false (some imm) file
+  pub memory : Paired guest (source.loaded no_foreign_code).memory
+  pub example : Execution (program (target no_foreign_code) source.image)
+      (source.loaded no_foreign_code) guest.core n budget
+  pub linked : (env : Environment) (before after : List Bytes) (i : Image) →
+      link (before ++ (mir ∷ after)) ≡ some i → env.target ≡ x86_64 →
+      (l : Loaded (program env i)) → Execution (program env i) l guest.core n budget
+
+pub launch : (mir file : Bytes) (n budget : ℕ) (imm : Bytes) →
+    (source : Startup mir none) → (guest : Started false (some imm) file) →
+    Ready (source.loaded no_foreign_code).memory → InFiles mir n imm →
+    Executes n budget imm → Safety n imm → Launch mir file n budget imm
+launch mir file n budget imm source guest ready sim call safety =
+    let first = sim (target no_foreign_code) [ heap mir ] [] source.image
+          source.read refl (source.loaded no_foreign_code) in
+    record {
+      source = source; guest = guest;
+      memory = pair guest (source.loaded no_foreign_code).memory ready;
+      example = execute _ _ n budget imm file first call safety guest;
+      linked = λ env before after i ok arch l.
+        execute (program env i) l n budget imm file (sim env before after i ok arch l) call safety guest
+    }
+
+pub at-prefix : {mir file : Bytes} {n budget : ℕ} {imm : Bytes} →
+    (accepted : Launch mir file n budget imm) → (k : ℕ) (x : Config) →
+    Run accepted.guest.core k (initial fresh) x →
+    let p = program (target no_foreign_code) accepted.source.image in
+    let l = accepted.source.loaded no_foreign_code in
+    MayHaveTrace p entry [] × ((s : State) × Steps p (alone l.memory (new_thread entry)) s
+      × During BacksMemory (store-of x).memory s)
+at-prefix accepted k x run =
+    let trace = accepted.example.prefixes k x run in
+    let reached = trace.1 in
+    (trace.0, (reached.0, reached.1,
+        accepted.memory.prefix (store-of x).memory reached.0 reached.2 reached.3))

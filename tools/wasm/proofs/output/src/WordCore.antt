@@ -1,0 +1,95 @@
+-- Execute the selected core method for any two u32 words.
+-- The rest of the caller's stack and the store survive the call.
+from Prim.Native.Nat use ℕ
+from RattleWasm.Binary use byte, Unsigned
+from RattleWasm.Execution use binary-step, get-local, set-local
+from RattleWasm.Machine use
+    Store, Frame, Label, frame, exit, active, block, branch, plain, call, back, by-end, Callee, callee
+from RattleWasm.Module use Module
+from RattleWasm.Numeric use i32
+from RattleWasmOutput.Predict use Exact, exact, predict-step
+from RattleWasmOutput.WordMethod use Op, plus as addition, minus as subtraction, times, apply
+from RattleWasmOutput.MemoryStep use unsigned
+from RattleWasmOutput.WordCode use binary, method, body, done, helper, arithmetic, opcode
+from std.List use List, [], ◌∷◌
+from std.Option use some
+from std.Path use refl, ◌≡◌
+
+abbrev Words : Type 0
+Words = List ℕ
+
+abbrev pub locals : ℕ → ℕ → ℕ → Words
+locals a b z = [ a, b, 0, 0, z, 0, 0, 0, 0, 0, 0, 0 ]
+
+abbrev labels : List Label
+labels = [ exit 1 [ 11 ] 0 ]
+
+pub data Point : Type 0 where
+  begin-block first second plus set get leave return-word : Point
+
+abbrev pub top : Op → Point → ℕ → ℕ → Frame
+top op begin-block a b = frame 1 (method op).code [] (locals a b 0) []
+top op first a b = frame 1 (body op) [] (locals a b 0) labels
+top op second a b = frame 1 (32 ∷ 1 ∷ opcode op ∷ done) [ a ] (locals a b 0) labels
+top op plus a b = frame 1 (opcode op ∷ done) [ b, a ] (locals a b 0) labels
+top op set a b = frame 1 done [ apply op a b ] (locals a b 0) labels
+top op get a b = frame 1 [ 32, 4, 12, 0, 0, 11, 11 ] [] (locals a b (apply op a b)) labels
+top op leave a b = frame 1 [ 12, 0, 0, 11, 11 ] [ apply op a b ] (locals a b (apply op a b)) labels
+top op return-word a b = frame 1 [ 11 ] [ apply op a b ] (locals a b (apply op a b)) []
+
+-- An opcode changes how the block scanner finds the delimiter as well
+-- as how the instruction itself transforms the stack.
+predict : (op : Op) (m : Module) (st : Store) (a b : ℕ) (cs : List Frame) →
+    (predict-step m (active (top op begin-block a b) cs st) ≡ some (active (top op first a b) cs st)) ×
+    (predict-step m (active (top op plus a b) cs st) ≡ some (active (top op set a b) cs st))
+predict addition _ _ _ _ _ = (refl, refl)
+predict subtraction _ _ _ _ _ = (refl, refl)
+predict times _ _ _ _ _ = (refl, refl)
+
+mod _ (op : Op) (m : Module) (st : Store) (a b : ℕ) (cs : List Frame) where
+  abbrev Move : Point → Point → Type 0
+  Move x y = Exact m (active (top op x a b) cs st) (active (top op y a b) cs st)
+
+  pub begin : Move begin-block first
+  begin = exact (block {ty = some i32} (helper op)) (predict op m st a b cs).0
+
+  pub left : Move first second
+  left = exact (plain (get-local (byte omega) refl)) refl
+
+  pub right : Move second plus
+  right = exact (plain (get-local (byte omega) refl)) refl
+
+  pub compute : Move plus set
+  compute = exact (plain (binary-step (arithmetic op) refl)) (predict op m st a b cs).1
+
+  pub write : Move set get
+  write = exact (plain (set-local (byte omega) omega)) refl
+
+  pub read : Move get leave
+  read = exact (plain (get-local (byte omega) refl)) refl
+
+  pub exit-block : Move leave return-word
+  exit-block = exact (branch (byte omega) refl) refl
+
+  mod _ (r : ℕ) (code values ls : Words) (scopes : List Label) where
+    abbrev caller : Words → Words → Frame
+    caller rest stack = frame r rest stack ls scopes
+
+    abbrev initial : Words → Frame
+    initial bs = caller (16 ∷ bs) (b ∷ a ∷ values)
+
+    abbrev pushed : List Frame
+    pushed = caller code values ∷ cs
+
+    prediction : (i : ℕ) (bs : Words) → Unsigned 5 bs i code → Callee m i binary (method op) →
+        predict-step m (active (initial bs) cs st) ≡ some (active (top op begin-block a b) pushed st)
+    prediction i bs encoded (callee id ty fn) =
+        rw (unsigned encoded, id, ty, fn) refl
+
+    pub enter : (i : ℕ) (bs : Words) → Unsigned 5 bs i code → Callee m i binary (method op) →
+        Exact m (active (initial bs) cs st) (active (top op begin-block a b) pushed st)
+    enter i bs encoded slot = exact (call encoded slot omega) (prediction i bs encoded slot)
+
+    pub resume : Exact m (active (top op return-word a b) pushed st)
+        (active (caller code (apply op a b ∷ values)) cs st)
+    resume = exact (back by-end) refl

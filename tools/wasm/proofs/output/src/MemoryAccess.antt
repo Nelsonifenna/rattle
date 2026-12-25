@@ -1,0 +1,60 @@
+-- Recover the addressed block from a successful MIR memory access.
+-- Each requested byte lies in the live part of the block, outside its holes.
+from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌≤◌
+from RattleLanguage.Bytes use Range, range, end_of, in_range, is_inside, overlap
+from RattleLanguage.Options use any
+from RattleLanguage.Value use Pointer
+from RattleMemory.Memory use Memory, Block, access, has_address
+from RattleMemory.Result use done
+from RattleWasmOutput.MemorySimulation use BacksBlock, BacksMemory
+from native.List use get_elem?, length
+from std.Bool use true, not
+from std.List use List, [], ◌∷◌
+from std.Option use some
+from std.Path use refl, ◌≡◌
+
+clear : (r : Range) (a : ℕ) (holes : List Range) →
+    in_range r a ≡ true → not (any (overlap r) holes) ≡ true →
+    not (any (λ h. in_range h a) holes) ≡ true
+clear _ _ [] _ _ = refl
+clear r a (h ∷ rest) inside disjoint =
+    let tail : not (any (overlap r) rest) ≡ true = grind_qf only disjoint in
+    grind_qf only (clear r a rest inside tail, inside, disjoint)
+
+pub record Region (mem : Memory) (p : Pointer) (size id : ℕ) (b : Block) : Type 0 where
+  pub found : get_elem? mem id ≡ some b
+  pub live : b.live ≡ true
+  pub end : p.address + size ≤ end_of b.addresses
+  pub byte : (i : ℕ) → i < size → has_address b (p.address + i) ≡ true
+
+pub locate : (mem : Memory) (p : Pointer) (size id : ℕ) (b : Block) →
+    access mem p size ≡ done (id, b) → Region mem p size id b
+locate mem p size id b ok =
+    let r = range p.address size in
+    let alive : b.live ≡ true = grind_qf only ok in
+    let inside : is_inside r b.addresses ≡ true = grind_qf only ok in
+    let clear-of : not (any (overlap r) b.holes) ≡ true = grind_qf only ok in
+    record {
+      found = grind_qf only ok;
+      live = alive;
+      end = grind_qf only inside;
+      byte = λ i small.
+        let here : in_range r (p.address + i) ≡ true = grind_qf only small in
+        let uncut = clear r (p.address + i) b.holes here clear-of in
+        grind_qf only (alive, inside, here, uncut)
+    }
+
+pub record Window (mem : Memory) (bs : List ℕ) (p : Pointer) (size id : ℕ) (b : Block) : Type 0 where
+  pub region : Region mem p size id b
+  pub stored : BacksBlock bs b
+  pub fits : p.address + size ≤ length bs
+  pub narrow : p.address + size < 4294967296
+
+pub window : (mem : Memory) (bs : List ℕ) (p : Pointer) (size id : ℕ) (b : Block) →
+    BacksMemory bs mem → access mem p size ≡ done (id, b) → Window mem bs p size id b
+window mem bs p size id b backs ok =
+    let region = locate mem p size id b ok in
+    let stored = backs id b region.found in
+    let limits = stored.0 region.live in
+    record { region = region; stored = stored; fits = omega (region.end, limits);
+             narrow = omega (region.end, limits) }

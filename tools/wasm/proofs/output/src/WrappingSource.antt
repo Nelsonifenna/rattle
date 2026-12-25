@@ -1,0 +1,96 @@
+-- The method returns into the current iteration. Keep both MIR locals
+-- while the call is in flight and use its actual answer for the next turn.
+from Prim.Native.Nat use ℕ, ◌<◌, ◌^◌
+from RattleDenotation.Denotation use
+    reserving, run_function, Flow, after_block, after_iteration, or_fault, returned_value,
+    finish_with, and_then
+from RattleDenotation.Expressions use Locals, update
+from RattleDenotation.Operations use for_frame, Op, Call
+from RattleDenotation.Program use Program, enter
+from RattleLanguage.Syntax use Function, u8, int, non_null, usize, u32, unit, raw_pointer, operand, constant, copy
+from RattleMachine.Thread use Caller, Computation
+from RattleTrees.Node use ◌⊕◌, op
+from RattleTrees.Proofs.Tree use iterate_unfold, pure-bind, node-bind, trigger-bind, step-bind, again
+from RattleTrees.Tree use Tree, pure, node, step, iterate, ◌>>=◌
+from RattleWasmOutput.Entry use source
+from RattleWasmOutput.MirInitial use native
+from RattleWasmOutput.PureWord use word
+from RattleWasmOutput.StructuredSource use
+    SFunc, SStmt, sblock, sloop, scall, sseq, sassign, lower-func, lower-func-sound, eval-stmt
+from RattleWasmOutput.Trace use entry, main-id
+from RattleWasmOutput.WordMethod use plus, id, invoke
+from package.native.List use get_elem?
+from package.native.Bool use leb-eq-true_iff
+from package.native.Nat use add-zero
+from std.Bool use true
+from std.List use [], ◌∷◌
+from std.Logic use inr, ◌⊎◌
+from std.Option use some
+from std.Path use ◌≡◌, ap, sym, ◌∙◌
+
+abbrev assign : SStmt
+assign = sassign 1 (operand (copy 2))
+
+abbrev round : SStmt
+round = sseq (scall 2 (id plus) [ copy 1, constant (int u32) 1 ]) assign
+
+abbrev pub program : SFunc
+program = record {
+    terms = []; parameters = []; result = int u8;
+    variables = [ int u8, int u32, int u32, non_null, non_null, usize, int u32, unit, raw_pointer, non_null, non_null ];
+    body = sseq (sassign 1 (operand (constant (int u32) 0))) (sblock (sloop round))
+  }
+
+abbrev pub main : Function
+main = lower-func program
+
+abbrev pub body : Computation
+body = run_function source main []
+
+pub independent : (p : Program) → p.functions main-id ≡ some main →
+    enter (native p) entry ≡ reserving true for_frame body
+independent p found = simp (found, pure-bind)
+
+abbrev Phase : Type 0 → Type 0
+Phase A = Tree (Op ⊕ Call) A
+
+abbrev loop : Locals → Phase (Locals ⊎ Flow)
+loop ls = eval-stmt source program.variables round ls >>= λ flow. pure (after_iteration flow)
+
+abbrev leave : Flow → Phase Flow
+leave flow = pure (after_block flow)
+
+abbrev finish : Flow → Computation
+finish flow = or_fault (returned_value source (int u8) flow)
+
+abbrev pub current : Locals → Computation
+current ls = (iterate loop ls >>= leave) >>= finish
+
+abbrev pub initial : Locals
+initial = update (get_elem? []) 1 (word 0)
+
+pub begins : body ≡ current initial
+begins = sym (lower-func-sound source program []) ∙ simp (pure-bind)
+
+abbrev advance : Flow → Phase (Locals ⊎ Flow)
+advance flow = pure (after_iteration flow)
+
+abbrev pub resume : Locals → Caller
+resume ls v =
+    let assigned = finish_with source program.variables ls 2 v >>=
+          and_then (eval-stmt source program.variables assign) in
+    (((assigned >>= advance) >>= again loop) >>= leave) >>= finish
+
+pub asks : (ls : Locals) (n : ℕ) → ls 1 ≡ some (word n) →
+    current ls ≡ node (op (inr (invoke plus n 1)) (resume ls))
+asks ls n here =
+    ap (λ t. (t >>= leave) >>= finish) (iterate_unfold loop ls) ∙
+      simp (here, pure-bind, trigger-bind, node-bind)
+
+abbrev pub changed : Locals → ℕ → Locals
+changed ls n = update (update ls 2 (word n)) 1 (word n)
+
+pub receives : (ls : Locals) (n : ℕ) → n < 2 ^ 32 →
+    resume ls (word n) ≡ step (current (changed ls n))
+receives ls n ok = simp (pure-bind, step-bind, add-zero, (leb-eq-true_iff 0 n).1 omega,
+    (leb-eq-true_iff n 4294967295).1 omega)

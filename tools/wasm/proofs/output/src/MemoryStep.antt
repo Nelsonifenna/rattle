@@ -35,12 +35,12 @@ wide (terminal64 {byte = b} _ small _) = rw ((ltb-eq-true_iff b 128).1 small) re
 wide (continued64 {byte = b} _ large _ tail) =
     rw ((ltb-eq-false_iff b 128).1 omega) (rw (wide tail) refl)
 
-abbrev argument : Words → ℕ × Words
+abbrev pub argument : Words → ℕ × Words
 argument bs =
     let flags = index bs in
     index64 (cond (ltb flags.0 64) flags.1 (index flags.1).1)
 
-decoded : {e offset : ℕ} {bs tail : Words} → MemArg e bs offset tail → argument bs ≡ (offset, tail)
+pub decoded : {e offset : ℕ} {bs tail : Words} → MemArg e bs offset tail → argument bs ≡ (offset, tail)
 decoded (aligned {flags} h small _ off _) =
     rw (unsigned h) (rw ((ltb-eq-true_iff flags 64).1 small) (wide off))
 decoded (indexed {flags} h large _ id _ off _) =

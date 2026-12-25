@@ -1,0 +1,142 @@
+-- Read the initial memory without reducing an eight MiB list of zeroes.
+-- Segments act in file order. A later write wins at every shared address.
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from RattleWasm.Machine use Placed, blank, placed-none, placed-one
+from RattleWasm.Module use Segment
+from RattleWasmOutput.MemorySimulation use get-blank, length-blank
+from native.Bool use leb, ltb, ltb-eq-true_iff, ltb-eq-false_iff, leb-eq-true_iff
+from native.List use
+    drop, get_elem?, get_elem?-eq-get_or, get_or, get_or-append, get_or-append_right, get_or-drop,
+    get_or-take, length, length-append, length-drop, length-take_of_le, take
+from std.Bool use Bool, cond, true, false, ◌&&◌, and-eq-true_iff
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Option use some, some-injective
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+abbrev Bytes : Type 0
+Bytes = List ℕ
+
+abbrev end : Segment → ℕ
+end s = s.address + length s.bytes
+
+abbrev pub write : Bytes → Segment → Bytes
+write bs s = (take s.address bs ++ s.bytes) ++ drop (end s) bs
+
+abbrev pub patch : (ℕ → ℕ) → Segment → ℕ → ℕ
+patch old s i = cond (ltb i s.address) (old i)
+    (cond (ltb i (end s)) (get_or s.bytes (i - s.address) 0) (old i))
+
+abbrev pub fits : ℕ → List Segment → Bool
+fits n [] = true
+fits n (s ∷ ss) = leb (end s) n && fits n ss
+
+abbrev pub contents : (ℕ → ℕ) → List Segment → ℕ → ℕ
+contents f [] = f
+contents f (s ∷ ss) = contents (patch f s) ss
+
+abbrev pub install : Bytes → List Segment → Bytes
+install mem [] = mem
+install mem (s ∷ ss) = install (write mem s) ss
+
+size : (bs : Bytes) (s : Segment) → end s ≤ length bs → length (write bs s) ≡ length bs
+size bs s ok =
+    rw (length-append (take s.address bs ++ s.bytes) (drop (end s) bs),
+        length-append (take s.address bs) s.bytes,
+        length-take_of_le s.address bs omega, length-drop (end s) bs) omega
+
+read : (bs : Bytes) (s : Segment) → end s ≤ length bs → (i : ℕ) →
+    get_or (write bs s) i 0 ≡ patch (λ j. get_or bs j 0) s i
+read bs s ok i = left (ltb i s.address) refl
+  where
+    pre : Bytes
+    pre = take s.address bs
+    last : Bytes
+    last = pre ++ s.bytes
+    tail : Bytes
+    tail = drop (end s) bs
+    start : length pre ≡ s.address
+    start = length-take_of_le s.address bs omega
+    bound : length last ≡ end s
+    bound = rw (length-append pre s.bytes, start) refl
+
+    right : ltb i s.address ≡ false → (inside : Bool) → ltb i (end s) ≡ inside →
+        get_or (write bs s) i 0 ≡ patch (λ j. get_or bs j 0) s i
+    right h true here =
+        let low = (ltb-eq-false_iff i s.address).0 h in
+        let up = (ltb-eq-true_iff i (end s)).0 here in
+        rw (h, here) (get_or-append last tail 0 i (omega bound) ∙ get_or-append_right pre s.bytes 0 i (omega start)
+          ∙ ap (λ n. get_or s.bytes (i - n) 0) start)
+    right h false later =
+        let high = (ltb-eq-false_iff i (end s)).0 later in
+        rw (h, later) (get_or-append_right last tail 0 i (omega bound)
+          ∙ get_or-drop (end s) bs (i - length last) 0 ∙ ap (λ k. get_or bs k 0) (omega bound))
+
+    left : (before : Bool) → ltb i s.address ≡ before →
+        get_or (write bs s) i 0 ≡ patch (λ j. get_or bs j 0) s i
+    left false h = right h (ltb i (end s)) refl
+    left true h =
+        let small = (ltb-eq-true_iff i s.address).0 h in
+        rw h (get_or-append last tail 0 i (omega bound) ∙ get_or-append pre s.bytes 0 i (omega start)
+          ∙ get_or-take s.address bs i 0 small)
+
+pub record Reads (n : ℕ) (bs : Bytes) (f : ℕ → ℕ) : Type 0 where
+  pub bound : length bs ≡ n
+  pub byte : (i : ℕ) → i < n → get_or bs i 0 ≡ f i
+
+pub lookup : (n : ℕ) (bs : Bytes) (f : ℕ → ℕ) → Reads n bs f →
+    (i : ℕ) → i < n → get_elem? bs i ≡ some (f i)
+lookup n bs f r i small =
+    get_elem?-eq-get_or bs 0 (omega r.bound) ∙ ap some (r.byte i small)
+
+pub empty : (n : ℕ) → Reads n (blank n) (λ _. 0)
+empty n = record {
+    bound = length-blank n;
+    byte = λ i small. some-injective (get_or (blank n) i 0) 0
+      (sym (get_elem?-eq-get_or (blank n) 0 (omega (length-blank n))) ∙ get-blank n i small)
+}
+
+pub after-one : (n : ℕ) (bs : Bytes) (f : ℕ → ℕ) (s : Segment) → Reads n bs f →
+    end s ≤ length bs → Reads n (write bs s) (patch f s)
+after-one n bs f s r ok = record {
+    bound = size bs s ok ∙ r.bound;
+    byte = λ i small. read bs s ok i ∙
+      ap (λ b. cond (ltb i s.address) b (cond (ltb i (end s)) (get_or s.bytes (i - s.address) 0) b))
+         (r.byte i small)
+}
+
+pub place : (n : ℕ) (ss : List Segment) (bs : Bytes) (f : ℕ → ℕ) →
+    Reads n bs f → fits n ss ≡ true →
+    Placed bs ss (install bs ss) × Reads n (install bs ss) (contents f ss)
+place n [] bs f r _ = (placed-none, r)
+place n (s ∷ ss) bs f r ok =
+    let parts = (and-eq-true_iff (leb (end s) n) (fits n ss)).0 ok in
+    let small : end s ≤ length bs = rw r.bound ((leb-eq-true_iff (end s) n).0 parts.0) in
+    let next = after-one n bs f s r small in
+    let later = place n ss (write bs s) (patch f s) next parts.1 in
+    (placed-one {middle = write bs s} {s = s} (small, refl) later.0, later.1)
+
+abbrev pub image : List Segment → ℕ → ℕ
+image = contents (λ _. 0)
+
+abbrev pub memory : ℕ → List Segment → Bytes
+memory n ss = install (blank n) ss
+
+pub initialize : (n : ℕ) (ss : List Segment) → fits n ss ≡ true →
+    Placed (blank n) ss (memory n ss) × Reads n (memory n ss) (image ss)
+initialize n ss = place n ss (blank n) (λ _. 0) (empty n)
+
+-- Any permitted instantiation with these data segments has the same bytes.
+pub unique : {before after : Bytes} {ss : List Segment} →
+    Placed before ss after → after ≡ install before ss
+unique placed-none = refl
+unique (placed-one {rest = tail} write-ok later) =
+    unique later ∙ ap (λ middle. install middle tail) write-ok.1
+
+pub required : {before after : Bytes} {ss : List Segment} →
+    Placed before ss after → fits (length before) ss ≡ true
+required placed-none = refl
+required (placed-one {memory = bs} {s = s} {rest = tail} first later) =
+    let end-ok = (leb-eq-true_iff (end s) (length bs)).1 first.0 in
+    let keeps = ap length first.1 ∙ size bs s first.0 in
+    (and-eq-true_iff (leb (end s) (length bs)) (fits (length bs) tail)).1
+      (end-ok, rw keeps at (required later))

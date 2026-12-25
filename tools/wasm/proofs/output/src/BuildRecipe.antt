@@ -1,0 +1,72 @@
+-- Check the actual argument vectors. The driver replaces only the stage
+-- directory with "stage/". The order of --library-crates differs from
+-- the order in which the compiler and generator read their input files.
+from RattleWasmOutput.MirDecoder use Bytes
+from RattleWasmOutput.MirPayload use octets
+from RattleWasmOutput.Source use ascii
+from native.Bool use eqb
+from native.List use length
+from std.Bool use Bool, true, ◌&&◌
+from std.List use List, [], ◌∷◌, ◌++◌, map
+from std.Path use ◌≡◌
+
+abbrev Args : Type 0
+Args = List Bytes
+
+abbrev flags : Args
+flags = [ ascii "--library-crates", ascii "core,os,access,heap,global,alloc,std" ]
+
+abbrev crates : Args
+crates = [ ascii "core", ascii "os", ascii "access", ascii "global",
+    ascii "alloc", ascii "heap", ascii "std" ]
+
+abbrev interfaces : Args → Args
+interfaces [] = []
+interfaces (key ∷ keys) =
+    let path = ascii "stage/" ++ key in
+    ascii "--interface" ∷ (path ++ ascii ".interface") ∷
+    ascii "--codegen-interface" ∷ (path ++ ascii ".codegen-interface") ∷ interfaces keys
+
+abbrev pub compiler : Args
+compiler = [ ascii "mir" ] ++ flags ++ [ ascii "--crate-name", ascii "app" ] ++
+    interfaces crates ++ [ ascii "--output", ascii "app.rtm", ascii "main.rt" ]
+
+abbrev exports : Args → Args
+exports [] = []
+exports (key ∷ keys) = ascii "--export" ∷ key ∷ exports keys
+
+abbrev pub generator : Args → Args
+generator keys = exports keys ++
+    [ ascii "--crate-name", ascii "app", ascii "--stack-size", ascii "8388608",
+      ascii "--output", ascii "program.wasm" ] ++
+    map (λ key. ascii "stage/" ++ key ++ ascii ".rtm") crates ++ [ ascii "app.rtm" ]
+
+-- The file reader computes SHA-256. AnTT checks the complete ordered list,
+-- the byte widths and agreement between the rebuild and the original.
+abbrev Files : Type 0
+Files = List (Bytes × Bytes)
+
+abbrev digests : Files → Bool
+digests [] = true
+digests (f ∷ fs) = eqb (length f.1) 32 && octets f.1 && digests fs
+
+abbrev files : Args → Args
+files extra = [
+    ascii "compiler", ascii "generator", ascii "stage", ascii "driver", ascii "inspector",
+    ascii "checker", ascii "proofs", ascii "libraries", ascii "contract",
+    ascii "main.rt", ascii "program.rtm", ascii "program.wasm", ascii "build.json", ascii "host.mjs"
+  ] ++ extra
+
+pub record Build : Type 0 where
+  pub scope : Bytes
+  pub profile : Bytes
+  pub flags : Args
+  pub compiler : Args
+  pub generator : Args
+  pub files : Files
+
+abbrev pub Matches : Build → Bytes → Bytes → Args → Args → Type 0
+Matches b scope profile names extra =
+    (b.scope ≡ scope) × (b.profile ≡ profile) × (b.flags ≡ flags)
+    × (b.compiler ≡ compiler) × (b.generator ≡ generator names)
+    × (map (λ x. x.0) b.files ≡ files extra) × (digests b.files ≡ true)

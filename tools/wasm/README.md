@@ -53,6 +53,34 @@ AnTT checks all 2,618 integer loads and stores from their stack operands. For th
 
 The command leaves `proof: unchecked` and writes no program certificate
 
+## Track a packet sequence across zero
+
+Two batches of three packets advance a 32-bit sequence number from `4294967294` to `4`. The [sequence library](examples/sequence/main.rt) gives the distance between those numbers as `6`
+
+Start in a fresh directory with the [prebuilt adapter](../../docs/index.md#install-the-release) and the matching `release` selected above
+
+```bash
+cp -R "$release"/wasm/examples/sequence/. .
+rattle-wasm build --library
+rattle-wasm prove
+rattle-wasm verify
+node main.mjs
+```
+
+Expect `4294967294 to 4, 6 packets`. In JavaScript, use `>>> 0` to read the unsigned result
+
+The `word-u32` certificate covers every pair of `u32` inputs. Use it when your rule calls for arithmetic modulo 2³². A distance alone cannot tell you how many full turns the sequence made
+
+| Export | Expression | Result |
+|---|---|---|
+| `advance` | `sequence.wrapping_add(count)` | Next sequence number |
+| `distance` | `next.wrapping_sub(first)` | Distance from the first number |
+| `stride` | `batches.wrapping_mul(size)` | Number of packets in equal batches |
+
+Choose your own names. Each function must use the first argument as the receiver and the second as the operand. Return the result directly and end the file with `fn main() {}`
+
+Keep the [manifest](examples/sequence/ffi.json) in source order. Declare two `i32` parameters, one `i32` result and no application imports. Use the same signature for every export. AnTT checks both the exported function and the method it calls in the installed `core` library. The [assumptions](proofs/contracts.json) cover engine validation, a fresh frame, stack space and execution time
+
 ## Check your own u32 exports
 
 The [seconds example](examples/seconds/) splits 125 seconds into two minutes and five seconds
@@ -61,7 +89,7 @@ With the [prebuilt adapter](../../docs/index.md#install-the-release) and the mat
 
 ```bash
 mkdir seconds && cd seconds
-cp -R "$release"/source/tools/wasm/examples/seconds/. .
+cp -R "$release"/wasm/examples/seconds/. .
 rattle-wasm build --library
 rattle-wasm prove
 rattle-wasm verify
@@ -96,7 +124,7 @@ With the release selected above, [copy the example](../../docs/index.md#run-a-wa
 
 ```bash
 mkdir credit && cd credit
-cp -R "$release"/source/tools/wasm/examples/credit/. .
+cp -R "$release"/wasm/examples/credit/. .
 rattle-wasm build --library
 rattle-wasm prove
 rattle-wasm verify
@@ -125,6 +153,27 @@ The [credit theorem](proofs/src/Deposit.antt) covers one limit query and the ret
 The [source check](proofs/output/src/Source.antt) reads the operands in `main.rt`. If a balance of 60 and a deposit of 50 meet a limit of 100, the result stays 60. The [progress proof](proofs/output/src/Progress.antt) shows that the instruction model reaches this return after exactly one query for the requested account, assuming the host answers synchronously
 
 AnTT follows the call from `credit` through `app::limit` to the host and back in the [MIR machine](proofs/output/src/Deposit.antt) for every unsigned 64-bit input. In the model, storing the result for account 7 leaves account 8 unchanged. The verifier runs seven calls in the engine, including a deposit that reaches the largest `u64` and one that would overflow it
+
+## Check the proof with AnTT
+
+After `rattle-wasm prove`, ask the verifier to save the exact project it checked. Pick a new directory and use the same [installed release](#run-the-installed-example)
+
+```bash
+rattle-wasm verify --emit-antt review
+(cd review && "$release/wasm/support/antt/target/debug/antt" check --no-cache -j 1 --step-limit 500000000 src)
+```
+
+The second command checks the three generated modules again without calling the compiler, generator or JavaScript driver. Expect three modules and zero rejections
+
+| File in `review/src` | What to check |
+|---|---|
+| `Kit.antt` | The seven linked libraries and the commands and file digests from the rebuild |
+| `Proof.antt` | The translation claim for the rebuilt program |
+| `Lib.antt` | The claim for the original inputs, the linked execution and the [build receipt](proofs/output/src/Artifact.antt) |
+
+Compare the file hashes with `modules` in `.rattle-wasm/certificate.json`. The [driver](proofs/artifact.mjs) reads files and computes SHA-256. AnTT checks the program bytes, the order of the compiler arguments, the exported names and agreement between the two sets of digests
+
+Keep this directory private. It contains project inputs and points to the installed proof libraries. To check a change, build and prove again. The verifier never reads a saved AnTT project or replaces one
 
 ## Run the same program in a browser
 
@@ -257,7 +306,26 @@ The [build](examples/pairs/build.sh) checks `unpaired` for every `u32` input and
 
 ## Call a host function
 
-The [Echo example](tests/echo/) passes 1.0 to JavaScript and returns zero. The [archive test](tests/echo.test.mjs) checks the source, linked MIR and every guest execution under an identity contract. The host must return the same bits and leave memory unchanged
+### Check a call to JavaScript
+
+The [Echo guest](tests/echo/) sends `1.0` to `app::echo`. JavaScript returns the same 64 bits. The guest exits with code 0 and prints nothing
+
+Use the [installed adapter](../../docs/index.md#install-the-release) and the matching `release` selected above
+
+```bash
+mkdir echo && cd echo
+cp -R "$release"/wasm/examples/echo/. .
+rattle-wasm build --ffi
+rattle-wasm run --ffi
+rattle-wasm prove
+rattle-wasm verify
+```
+
+Both checks report `scope: echo` and the same module digest. [AnTT](proofs/output/src/EchoProof.antt) follows the guest and the linked MIR from the entry through the call and back. Every execution makes one call and leaves memory unchanged
+
+This [certificate](tests/echo-proof.test.mjs) covers the exact source, manifest and binding. It assumes a synchronous reply with the same bits and no other effects. It leaves the JavaScript implementation and other FFI programs outside the proof. The translation verdict stays `proof: unchecked`
+
+### Pass a callback to JavaScript
 
 Copy the three files from [the FFI example](tests/ffi/) to an empty directory
 
@@ -350,13 +418,35 @@ The [section reader](proofs/output/src/Sections.antt) checks the callback table 
 
 [EntrySimulation](proofs/output/src/EntrySimulation.antt) and [CreditSimulation](proofs/output/src/CreditSimulation.antt) concretely discharge the [Simulation](proofs/output/src/Simulation.antt) obligations (`Match`, `Rules.advance`, `Rules.finish`, `Rules.active`, instruction lifting, prefix and ending refinement, non-divergence, and foreign-visible memory) and bind them into `EntryEvidence` and `CreditEvidence` in [Source](proofs/output/src/Source.antt)
 
-All three certificate scopes require [MirDecoder](proofs/output/src/MirDecoder.antt) to find each function by ID and match its name and body. A second function with the same ID invalidates the certificate
+For each certificate, AnTT [reads the entire application MIR](proofs/output/src/MirLink.antt), including unused functions, type definitions, witnesses and static data. It checks all three file checksums and resolves the lowered functions by ID. Changing an unused body to an invalid instruction now stops verification even with a fresh checksum
+
+The [call proof](proofs/output/src/MirSource.antt) covers every decoded body, including a switch with any number of arms, calls through a table and a resumed coroutine. A structured tree that lowers to that body gives the same result and effects as entering the function with the same arguments. Checking the source parser still requires a separate proof
+
+On both `prove` and `verify`, AnTT checks [entry, credit and pure calls](proofs/output/src/InstalledCalls.antt) and [Echo](proofs/output/src/EchoProof.antt) against the application and the seven libraries in the order the generator reads them. Replacing `20 + 22` with `42` requires a new certificate. Changing the allocator declaration or defining either host function in a library breaks the proof
+
+AnTT [links the files](proofs/output/src/MirPackage.antt) and [loads the program](proofs/output/src/MirBoot.antt) on x86-64. The seven libraries contribute 1,810 blocks. `seconds` adds one block, `echo` adds two and `credit` adds three. If two library variables share an address, the check fails even when the program never reads them
+
+AnTT also reads the [initial WASM memory](proofs/output/src/GuestStartup.antt) and both globals from the module. Change the minimum from 130 pages to 129 and the engine still accepts `seconds`. The [certificate check](tests/pure.test.mjs) rejects it before the first call
+
+The [simulation](proofs/output/src/MirInitial.antt) starts with the memory the loader created. It also covers other successful placements on the same target. Adding a library on either side keeps the selected function. Each live state keeps all the loaded blocks
+
+All certificates [match the allocator block](proofs/output/src/LaunchMemory.antt) with guest memory. AnTT also reads the [Echo import](proofs/output/src/EchoMemory.antt) and both credit linker records. Changing the C name of `limit` breaks the proof even if both checksums are correct
+
+For [`loop {}`](tests/divergence.test.mjs), AnTT proves the guest can always take another step. The MIR run keeps taking turns, too. The host stops the guest at the deadline and reports `timeout`. Change one byte to leave the loop and the guest traps instead
+
+A timeout alone cannot tell addition from subtraction. In the [second loop](tests/divergence.test.mjs), AnTT resolves `wrapping_add` in the installed `core` library. [After any number of turns](proofs/output/src/WrappingCount.antt), the same counter value appears in MIR and WASM, including the wrap from 4294967295 to 0
+
+For a word, a pair, an array and a pointer, [AnTT follows the call](proofs/output/src/StaticRun.antt) from `_start` through each load and back. Change the array index from 2 to 1 and the result changes from 51 to 34. Reverse the two reads in the pair and the result stays 42. [Both edits](tests/statics.test.mjs) break the original proof
+
+In the [pointer test](tests/static-pointer.antt) the seven libraries occupy the first 1,810 MIR blocks. The entry reads a pointer from block 1,811 and gets 42 from block 1,810. Using blocks 1 and 0 gives the same answer in isolation. AnTT rejects those IDs after linking
+
+The [store test](tests/guarded-store.antt) writes 65534 at offset one. The signed 16-bit read returns −2. The next block keeps its original byte. This proof starts with the address on the stack. The path from the entry point to the store remains open
 
 [StructuredSource](proofs/output/src/StructuredSource.antt) checks that the parsed entry and credit operations lower to the functions in those records. The [host examples](../../spec/wasm.spec.md#host-calls-in-the-final-module) keep `proof: unchecked`. The [memory](proofs/output/src/MemorySimulation.antt), [worker](proofs/output/src/ConcurrencySimulation.antt), [WASI](proofs/output/src/WasiSimulation.antt) and [FFI](proofs/output/src/FfiSimulation.antt) models still need proofs that each generated step preserves the source behavior and that execution makes progress
 
 For `credit`, AnTT reads the local declarations and instructions of both functions from the module and starts the [progress proof](proofs/output/src/Progress.antt) from those frames, so redirecting the limit call to `rattle_map` breaks the proof even though the engine accepts both signatures
 
-The entry and credit certificates rely on the compiler front end, symbol IDs, library linking and engine validation. The [pure export proof](proofs/output/src/PureCall.antt) reads each symbol ID from the application MIR. Its functions never call a linked library. The separate [Counter test](tests/counter/image.mjs) also checks the names, signatures, linked bodies and calls for that example
+The entry, credit and Echo certificates rely on the compiler front end, symbol IDs and engine validation. AnTT checks that the IDs of `app::limit` and `app::echo` stay free in their respective programs. The host supplies the credit limit or echoes the argument. The [pure export proof](proofs/output/src/PureCall.antt) reads each symbol ID from the application MIR. Its functions never call a linked library. The separate [Counter test](tests/counter/image.mjs) also checks the names, signatures, linked bodies and calls for that example
 
 See the [candidate evidence](../../spec/wasm.spec.md#candidate-evidence-and-next-decisions) for the boundary between the runtime checks and the [five release requirements](../../spec/wasm.spec.md#required-for-alpha3)
 

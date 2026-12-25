@@ -1,0 +1,74 @@
+-- Each successful allocation adds one block with the declared static ID.
+-- Skip a private prefix only when none of its statics can answer the lookup.
+from Prim.Native.Nat use ℕ, suc, ◌+◌
+from RattleDenotation.Program use Program
+from RattleLanguage.Syntax use Static
+from RattleMachine.Statics use Placement
+from RattleMemory.Memory use Memory, holds_static, find_block, pointer_into, load_bytes
+from RattleMemory.Result use done
+from RattleLanguage.Bytes use Bytes
+from RattleLanguage.Value use Pointer
+from RattleWasmOutput.StaticLoad use select
+from RattleWasmOutput.MirDecoder use ◌>>=◌
+from RattleWasmOutput.MemorySimulation use get-append-right
+from RattleWasmOutput.MirBlocks use blocks, prepared
+from native.Bool use eqb
+from native.List use length, get_elem?
+from std.Bool use Bool, true, false, not, ◌&&◌
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Option use some
+from std.Path use refl, ◌≡◌, ◌∙◌, ap
+
+abbrev pub absent : ℕ → List Static → Bool
+absent _ [] = true
+absent id (s ∷ rest) = not (eqb s.id id) && absent id rest
+
+pub record View (xs : List Static) (n : ℕ) (before after : Memory) : Type 0 where
+  pub name : (id : ℕ) → absent id xs ≡ true →
+      find_block (holds_static id) 0 (before ++ after) ≡ find_block (holds_static id) n after
+  pub block : (i : ℕ) →
+      get_elem? (before ++ after) (n + i) ≡ get_elem? after i
+
+mod _ {xs : List Static} {n : ℕ} {before after : Memory}
+    (seen : View xs n before after) where
+  pub locate : (id delta : ℕ) (ptr : Pointer) →
+      absent id xs ≡ true →
+      (find_block (holds_static id) n after >>= λ at.
+         some (pointer_into at.0 (at.1.addresses.start + delta))) ≡ some ptr →
+      select (before ++ after) id delta ≡ some ptr
+  locate id delta ptr free suffix = rw (seen.name id free) suffix
+
+  pub read : (i a size align : ℕ) (raw : Bytes) →
+      load_bytes after (pointer_into i a) size align ≡ done raw →
+      load_bytes (before ++ after) (pointer_into (n + i) a) size align ≡ done raw
+  read i a size align raw hit = grind_qf only (seen.block i, hit)
+
+mod _ (p : Program) (pl : Placement p.declarations.target) where
+  pub prefix : (xs ys : List Static) → prepared p pl (xs ++ ys) → prepared p pl xs
+  prefix [] _ _ = tt
+  prefix (x ∷ xs) ys ok = (ok.0, prefix xs ys ok.1)
+
+  pub count : (xs : List Static) → prepared p pl xs → length (blocks p pl xs) ≡ length xs
+  count [] _ = refl
+  count (x ∷ xs) ok =
+      rw ok.0.1 (ap suc (count xs ok.1))
+
+  pub skip : (xs : List Static) → prepared p pl xs →
+      (ys : Memory) (id start : ℕ) → absent id xs ≡ true →
+      find_block (holds_static id) start (blocks p pl xs ++ ys) ≡
+      find_block (holds_static id) (start + length xs) ys
+  skip [] _ ys id start _ = ap (λ n. find_block (holds_static id) n ys) omega
+  skip (x ∷ xs) ok ys id start free =
+      let h : holds_static id ok.0.0 ≡ false =
+            rw ok.0.2 (grind_qf only free) in
+      rw (ok.0.1, h) (skip xs ok.1 ys id (start + 1) (grind_qf only free)
+        ∙ ap (λ n. find_block (holds_static id) n ys) omega)
+
+  pub view : (xs : List Static) (n : ℕ) (after : Memory) →
+      prepared p pl xs → length xs ≡ n → View xs n (blocks p pl xs) after
+  view xs n after ok offset =
+      record {
+        name = λ id free. skip xs ok after id 0 free ∙
+          ap (λ i. find_block (holds_static id) i after) (rw (← offset) omega);
+        block = λ i. rw (← count xs ok ∙ offset) (get-append-right (blocks p pl xs) after i)
+      }

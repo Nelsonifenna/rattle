@@ -1,15 +1,14 @@
-import { execFileSync } from 'node:child_process'
-import { existsSync, readFileSync as read, writeFileSync, mkdtempSync, mkdirSync, rmSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { readFileSync as read, mkdtempSync, rmSync } from 'node:fs'
+import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import assert from 'node:assert/strict'
 import { compile, identity, run, sha } from '../driver.mjs'
 import { list, records } from './deposit.mjs'
+import { coreMethod } from './libraries.mjs'
+import { receiptTerm } from './artifact.mjs'
+import { checker, root, verifyLinked } from './project.mjs'
 
-export const root = existsSync(join(import.meta.dirname, '../support'))
-    ? resolve(import.meta.dirname, '../support/tools/wasm/proofs')
-    : import.meta.dirname
-export const checker = resolve(root, '../../../antt/target/debug/antt')
+export { checker, root, verifyTerm } from './project.mjs'
 
 // The binary validator checks section bounds, types and indices first
 export function bodies(bytes) {
@@ -118,9 +117,15 @@ from Prim.Native.Nat use ℕ
 from RattleTrees.Proofs.Tree use pure-bind
 from RattleWasm.Binary use positive${n < 64 ? '' : ', more'}
 from RattleWasmOutput.Entry use Checked, ${b ? 'added, sum-rhs, addition' : 'checked, literal-rhs'}
-from RattleWasmOutput.EntrySimulation use EntrySimulated, simulate-progress
+from RattleWasmOutput.EntrySimulation use EntrySimulated, simulate-progress, InFiles, linked-entry, extend
+from RattleWasmOutput.MirInitial use ${b ? 'sum' : 'literal'}
 from RattleWasmOutput.Sections use Entry as DecodedEntry, Projection
 from RattleWasmOutput.Packed use EntryRecords
+from RattleWasmOutput.MirStartup use startup
+from RattleWasmOutput.GuestStartup use start as instantiate
+from RattleWasmOutput.EntryLaunch use launch
+from std.Bool use false
+from std.Option use none, some
 from RattleWasmOutput.MirDecoder use EntryUnit, entry-unit
 from RattleWasmOutput.Source use EntryLowering, lower-entry, Entry as SourceEntry, Translation, EntryEvidence, checked-entry, entry-terms
 from RattleWasmOutput.Trace use Agreement, agree
@@ -145,7 +150,7 @@ pub decoded-unit : EntryUnit mir-bytes (${rhs})
 decoded-unit = entry-unit mir-bytes (${rhs}) refl
 
 pub lowering : EntryLowering source-bytes mir-bytes (${rhs})
-lowering = lower-entry source-bytes mir-bytes (${rhs}) ${n} parsed decoded-unit
+lowering = lower-entry source-bytes mir-bytes (${rhs}) ${n} parsed decoded-unit refl
 
 pub entry : Checked (${rhs}) ${n} ${budget} ${imm} [ ${start.join(', ')} ] [ ${main.join(', ')} ]
 entry = ${term}
@@ -176,12 +181,21 @@ linked = agree {rhs = ${rhs}} {n = ${n}} {budget = ${budget}} {imm = ${imm}}
 pub simulated : EntrySimulated (${rhs}) ${n} ${imm}
 simulated = simulate-progress {rhs = ${rhs}} {n = ${n}} {imm = ${imm}} entry.0 (progress {imm = ${imm}} linked.2 covered)
 
+pub application : InFiles mir-bytes ${n} ${imm}
+application = linked-entry mir-bytes (${rhs}) ${n} ${imm} lowering.3 refl
+    (extend (${rhs}) ${n} ${imm} (${b ? 'sum ' + values.join(' ') : 'literal ' + n})
+        entry.0 (progress {imm = ${imm}} linked.2 covered))
+
 pub translation : Translation source-bytes mir-bytes module-bytes
     (${rhs}) ${n} ${budget} ${imm} runtime names
-translation = (parsed, packed, linked, simulated)
+translation = (parsed, packed, linked, simulated, application)
 
 pub certificate : EntryEvidence entry-terms source-bytes mir-bytes module-bytes ${n}
 certificate = checked-entry (${rhs}) ${budget} ${imm} runtime names translation lowering
+    (launch mir-bytes module-bytes ${n} ${budget} ${imm}
+       (startup mir-bytes none (tt, λ _. refl))
+       (instantiate false (some ${imm}) module-bytes ((refl, refl, refl), refl))
+       refl application linked.2 linked.5)
 `
 }
 
@@ -207,59 +221,71 @@ function entryTerms() {
     return JSON.parse(read(join(root, 'contracts.json')))['u8-entry'].assumptions
 }
 
-// Ask a separate module to check the exported theorem against the files
-// supplied by the verifier. A partial set of valid lemmas cannot satisfy it.
-export function verifyApplication(term, source, mir, wasm, result, terms = entryTerms(), abi) {
+// Ask one consumer to check the call and the installed libraries at the
+// verifier's own bytes. Unit tests can also check an isolated call.
+export function applicationClaim(type, args, kit) {
+    const [module, consumer, result, apply] = {
+        Library: ['PureLink', 'InstalledCalls', 'Pure', 'pure'],
+        WordEvidence: ['WordLink', 'WordLaunch', 'Certificate', 'certify'],
+        CreditEvidence: ['Source', 'InstalledCalls', 'Credit', 'credit'],
+        EntryEvidence: ['Source', 'InstalledCalls', 'Entry', 'entry'],
+        EchoEvidence: ['EchoProof', 'EchoProof', 'Certificate', 'certify']
+    }[type]
+    // The linked proof needs wrapping_add, wrapping_sub and wrapping_mul.
+    const methods = type === 'WordEvidence' ? `\n    (${coreMethod}, ${coreMethod}, ${coreMethod})` : ''
+    const receipt = kit?.receipt ? receiptTerm(type, args, kit.receipt) : ''
+    const binding = receipt
+        ? 'use RattleWasmOutput.Artifact\nfrom RattleWasmOutput.BuildRecipe use Build\nfrom Application.Kit use produced\n'
+        : ''
+    const imports = kit
+        ? `from RattleWasmOutput.${consumer} use ${result}, ${apply}
+from Application.Kit use joined, booted
+${methods || receipt ? 'from std.Path use refl\n' : ''}${binding}${kit.claim}`
+        : 'from std.List use [], ◌∷◌, ◌++◌\n'
+    const checked = `pub mod Proof
+from Application.Proof use certificate
+from RattleWasmOutput.${module} use ${type}
+${imports}
+pub checked : ${type}
+    ${args}
+checked = certificate
+`
+    if (!kit) return checked
+    return `${checked}
+pub linked : ${result}
+    ${args} files
+linked = ${apply} checked verified joined booted${methods}
+${receipt}`
+}
+
+export function verifyApplication(term, source, mir, wasm, result, terms = entryTerms(), abi, kit) {
     const entry = result !== undefined
     if (entry) assert.ok(Number.isInteger(result) && result >= 0 && result <= 255)
     const type = entry ? 'EntryEvidence' : 'CreditEvidence'
-    const claim = `pub mod Proof
-from Application.Proof use certificate
-from RattleWasmOutput.Source use ${type}
-from std.List use [], ◌∷◌, ◌++◌
-
-pub checked : ${type}
-    ${strings(terms)}${entry ? '' : ' ' + signatures(abi.imports) + ' ' + signatures(abi.exports)}
+    const args = `${strings(terms)}${entry ? '' : ' ' + signatures(abi.imports) + ' ' + signatures(abi.exports)}
     ${list(source)}
     ${records(mir)}
-    ${list(wasm)}${entry ? ' ' + result : ''}
-checked = certificate
-`
-    verifyTerm(term, claim)
-    return sha(JSON.stringify([term, claim]))
+    ${list(wasm)}${entry ? ' ' + result : ''}`
+    const claim = applicationClaim(type, args, kit)
+    return verifyLinked(term, claim, kit)
 }
 
-export function verifyTerm(text, claim, { stepLimit } = {}) {
-    const dir = mkdtempSync(join(tmpdir(), 'rattle-entry-'))
-    try {
-        const mounts = JSON.parse(read(join(root, 'output/antt-project.json'))).mounts
-        for (const [name, path] of Object.entries(mounts)) mounts[name] = resolve(root, 'output', path)
-        mounts.RattleWasmOutput = join(root, 'output')
-        mkdirSync(join(dir, 'src'))
-        writeFileSync(
-            join(dir, 'antt-project.json'),
-            JSON.stringify({ name: 'Application', mounts, 'native-extensions': ['nat', 'char', 'string'] })
+export function entryOperands(source) {
+    const match =
+        /^fn\s+main\s*\(\s*\)\s*->\s*u8\s*\{\s*(0|[1-9][0-9]{0,2})(?:\s*\+\s*(0|[1-9][0-9]{0,2}))?\s*\}\s*$/.exec(
+            source.toString()
         )
-        if (claim !== undefined) writeFileSync(join(dir, 'src/Proof.antt'), text)
-        writeFileSync(join(dir, 'src/Lib.antt'), claim ?? text)
-        const limits = stepLimit === undefined ? [] : ['--step-limit', String(stepLimit)]
-        execFileSync(checker, ['check', '--no-cache', ...limits, 'src'], {
-            cwd: dir,
-            stdio: 'pipe',
-            timeout: 120000
-        })
-    } catch (error) {
-        const diagnostic = [error.stdout, error.stderr]
-            .filter(Boolean)
-            .map((part) => part.toString())
-            .join('\n')
-        throw Error(diagnostic || error.message, { cause: error })
-    } finally {
-        rmSync(dir, { recursive: true, force: true })
-    }
+    assert.ok(match, 'Expected a u8 literal or a sum of two u8 literals')
+    const values = match
+        .slice(1)
+        .filter((x) => x !== undefined)
+        .map(Number)
+    const n = values.reduce((x, y) => x + y)
+    assert.ok(n <= 255, 'Result outside u8')
+    return { values, n }
 }
 
-export async function checkEntry(project, terms = entryTerms()) {
+export async function checkEntry(project, terms = entryTerms(), kit) {
     const bundle = join(project, '.rattle-wasm')
     const source = read(join(project, 'main.rt'))
     const bytes = read(join(bundle, 'program.wasm'))
@@ -270,17 +296,7 @@ export async function checkEntry(project, terms = entryTerms()) {
     assert.equal(report.source, sha(source))
     const dir = mkdtempSync(join(tmpdir(), 'rattle-emit-'))
     try {
-        const match =
-            /^fn\s+main\s*\(\s*\)\s*->\s*u8\s*\{\s*(0|[1-9][0-9]{0,2})(?:\s*\+\s*(0|[1-9][0-9]{0,2}))?\s*\}\s*$/.exec(
-                source.toString()
-            )
-        assert.ok(match, 'Expected a u8 literal or a sum of two u8 literals')
-        const values = match
-            .slice(1)
-            .filter((x) => x !== undefined)
-            .map(Number)
-        const n = values.reduce((x, y) => x + y)
-        assert.ok(n <= 255, 'Result outside u8')
+        const { values, n } = entryOperands(source)
         const replay = compile(source, 'app', dir, 'main.rt', true)
         const constants = values.map((v) => 'Constant(Int(U8), ' + v + ')')
         const rhs =
@@ -302,13 +318,15 @@ export async function checkEntry(project, terms = entryTerms()) {
         assert.equal(sha(replay.bytes), report.module, 'Module differs from fresh translation')
         assert.deepEqual(replay.interpret(), { stdout: Buffer.alloc(0), outcome: 'returned ' + n })
         const text = obligation(values, bytes, read(join(dir, 'app.rtm')), source)
-        const obligationHash = verifyApplication(
+        const evidence = verifyApplication(
             text,
             source,
             read(join(bundle, 'program.rtm')),
             bytes,
             n,
-            terms
+            terms,
+            undefined,
+            kit
         )
         const result = await run(source, bundle)
         assert.deepEqual(result, { stdout: Buffer.alloc(0), reason: 'return', code: n })
@@ -328,7 +346,7 @@ export async function checkEntry(project, terms = entryTerms()) {
             generator: id.generatorBinary,
             host: id.host,
             checker: sha(read(checker)),
-            obligation: obligationHash,
+            ...evidence,
             proof: report.proof
         }
     } finally {

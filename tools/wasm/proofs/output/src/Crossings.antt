@@ -1,0 +1,68 @@
+-- The compiler records each C boundary in a read-only MIR static.
+-- Check the encoded signature against the function whose call is proved.
+-- The WASM guest imports or exports that function by name.
+from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌
+from RattleLanguage.Syntax use Function, skip
+from RattleLanguage.Value use Byte, byte, no_provenance, uninit
+from RattleMemory.Memory use Block, static
+from RattleWasmOutput.Deposit use credit-id, limit-id, mir, wrapper
+from RattleWasmOutput.MirFile use checksum
+from RattleWasmOutput.MirPayload use Bytes, encode-count, encode-function, fixed-count, word
+from native.Bool use all_below, eqb, eqb-eq-true_iff, of_all_below
+from native.List use get_or, length
+from std.Bool use Bool, false, true
+from std.List use map, [], ◌++◌, ◌∷◌
+from std.Option use Option, some, none
+from std.Path use sym, ◌≡◌, ap
+
+abbrev name : Bytes → Bytes
+name xs = encode-count (length xs) ++ xs
+
+abbrev symbol : Option Bytes → Bytes
+symbol none = [ 0 ]
+symbol (some s) = 1 ∷ name s
+
+-- These signatures have only scalar arguments. Each gets a zero slice flag.
+abbrev pub crossing : ℕ → Bytes → ℕ → Option Bytes → Function → Bytes
+crossing id path role external f =
+    let header = encode-function (record f { variables = []; body = skip }) in
+    let n = length f.parameters in
+    let rest = name path ++ [ role ] ++ symbol external ++ fixed-count (length header) ++
+          header ++ encode-count n ++ map (λ _. 0) f.parameters in
+    word id ++ rest ++ checksum rest
+
+abbrev app : Bytes
+app = [ 97, 112, 112, 58, 58 ]
+
+abbrev limit : Bytes
+limit = [ 108, 105, 109, 105, 116 ]
+
+abbrev pub query : Bytes
+query = crossing limit-id (app ++ limit) 0 (some limit) wrapper
+
+abbrev pub entry : Bytes
+entry = crossing credit-id (app ++ [ 99, 114, 101, 100, 105, 116 ]) 3 none mir
+
+abbrev agrees : ℕ → Byte → Bool
+agrees value (byte expected no_provenance) = eqb value expected
+agrees _ _ = false
+
+abbrev test : Block → Bytes → ℕ → Bool
+test b xs i = agrees (get_or xs i 0) (b.contents (b.addresses.start + i))
+
+abbrev pub Encodes : Block → ℕ → Bytes → Type 0
+Encodes b key xs =
+    (b.kind ≡ static key) × (b.live ≡ true) × (b.writable ≡ false) ×
+    (b.exposed ≡ false) × (b.holes ≡ []) × (b.addresses.size ≡ length xs) ×
+    (all_below (length xs) (test b xs) ≡ true)
+
+exact : (v : ℕ) (x : Byte) → agrees v x ≡ true → x ≡ byte v no_provenance
+exact v (byte n no_provenance) ok = ap (λ k. byte k no_provenance) (sym ((eqb-eq-true_iff v n).0 ok))
+exact _ uninit bad = absurd (cc bad)
+exact _ (byte _ _) bad = absurd (cc bad)
+
+pub read : (b : Block) (key : ℕ) (xs : Bytes) → Encodes b key xs →
+    (i : ℕ) → i < length xs → b.contents (b.addresses.start + i) ≡ byte (get_or xs i 0) no_provenance
+read b key xs encoded i small =
+    exact (get_or xs i 0) (b.contents (b.addresses.start + i))
+      (of_all_below (length xs) (test b xs) encoded.6 i small)

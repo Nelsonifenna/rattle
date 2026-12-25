@@ -23,7 +23,7 @@ little zero n = []
 little (suc k) n = (n % 256) ∷ little k (n / 256)
 
 abbrev sized : Bytes → Bytes
-sized xs = little 4 (length xs) ++ xs
+sized xs = cond (ltb (length xs) 4294967296) (little 4 (length xs)) [ 256 ] ++ xs
 
 -- The two programs use only single-byte counts and local indices.
 abbrev raw : ℕ → Bytes → Bytes
@@ -50,7 +50,10 @@ vector f xs = raw (length xs) (pack f xs)
 
 abbrev arg : Operand → Bytes
 arg (copy i) = [ 0, i ]
-arg (constant t n) = 1 ∷ (ty t ++ little 8 n)
+arg (constant t n) =
+    cond (ltb n 18446744073709551616) (1 ∷ (ty t ++ little 8 n))
+      (cond (ltb n 340282366920938463463374607431768211456)
+        (2 ∷ (ty t ++ (2 ∷ little 16 n))) [ 256 ])
 
 abbrev operator : BinaryOp → Bytes
 operator (add strict) = [ 0, 0 ]

@@ -1,0 +1,146 @@
+-- The installed compiler writes a header, versions, type depth and the unit.
+-- Reconstruct each byte, including the three file checksums. These detect
+-- accidental damage. Artifact identity still comes from the signed release.
+from Prim.Native.Nat use ℕ, zero, suc, ◌+◌, ◌*◌, ◌/◌, ◌%◌, bit_xor
+from RattleWasmOutput.MirDecoder use
+    Bytes, Record, Unit, Tables, decoded-tables, decode-le, decode-unit, little, ◌>>=◌
+from RattleWasmOutput.MirExact use canonical, exact, parsed
+from RattleWasmOutput.MirPayload use encode-count, word, fixed-count, octets
+from native.Bool use eqb, ltb
+from native.List use take, drop, length
+from std.Bool use Bool, cond, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌, ◌++◌, reverse, reverse-cons
+from std.Option use Option, some, none
+from std.Path use ◌≡◌, refl
+
+-- The four lanes and final padded block follow compiler/encoding/src/checksum.rt.
+abbrev seed : ℕ
+seed = 0x8f3ad52c69e41b7d
+
+abbrev mix : ℕ → ℕ → ℕ
+mix state input =
+    let w : ℕ = 18446744073709551616 in
+    let x = bit_xor state ((input * 0xd6b14c937e25a8f7) % w) in
+    let rotated = (x * 536870912) % w + x / 34359738368 in
+    (rotated * seed) % w
+
+abbrev lane : ℕ → Bytes → ℕ → ℕ
+lane zero _ state = state
+lane (suc n) bs state = lane n (drop 32 bs) (mix state (decode-le (take 8 bs)))
+
+abbrev pub checksum : Bytes → Bytes
+checksum bs =
+    let n = length bs in
+    let at-offset : ℕ → ℕ = λ i. lane (suc (n / 32)) (drop i bs) seed in
+    little 8 (mix (mix (mix (mix n (at-offset 0)) (at-offset 8)) (at-offset 16)) (at-offset 24))
+
+abbrev pub framed : Bytes → Bytes
+framed bs = bs ++ checksum bs
+
+abbrev pub name : Bytes → Bytes
+name bs = encode-count (length bs) ++ bs
+
+abbrev names : List Bytes → Bytes
+names [] = []
+names (s ∷ rest) = name s ++ names rest
+
+-- The table reader accumulates rows in reverse order.
+abbrev pub rows : List Record → Bytes → Bytes
+rows [] tail = tail
+rows (r ∷ rs) tail =
+    rows rs (word r.id ++ name r.name ++ fixed-count (length r.body) ++ r.body ++ tail)
+
+abbrev pub table : List Record → Bytes
+table rs = encode-count (length rs) ++ rows rs []
+
+abbrev pub payload : Unit → Bytes
+payload u = table u.functions ++ table u.declarations ++ encode-count (length u.foreign) ++ names u.foreign
+
+pub record File : Type 0 where
+  pub compiler : Bytes
+  pub versions : Bytes
+  pub unit : Unit
+
+abbrev pub encode-file : File → Bytes
+encode-file f =
+    [ 114, 97, 116, 116, 108, 101, 32 ] ++ f.compiler ++ [ 32, 109, 105, 114, 10 ] ++
+    little 8 10 ++ framed f.versions ++ framed (fixed-count f.unit.max-type-depth) ++ framed (payload f.unit)
+
+abbrev pub hex : Bytes → Bool
+hex [] = true
+hex (c ∷ cs) = ((ltb 47 c && ltb c 58) || (ltb 96 c && ltb c 103)) && hex cs
+
+abbrev pub pack-file : File → Option Bytes
+pack-file f =
+    let bytes = encode-file f in
+    cond (eqb (length f.compiler) 16 && hex f.compiler && eqb (length f.versions) 2 && octets bytes)
+         (some bytes) none
+
+abbrev pub parse : Bytes → Option File
+parse bs = decode-unit bs >>= λ u.
+    some (record { compiler = take 16 (drop 7 bs); versions = take 2 (drop 36 bs); unit = u })
+
+abbrev pub decode-file : Bytes → Option File
+decode-file = canonical File parse pack-file
+
+pub file-exact : (bs : Bytes) (f : File) → decode-file bs ≡ some f → pack-file f ≡ some bs
+file-exact = exact File parse pack-file
+
+pub split : (bs : Bytes) (f : File) → decode-file bs ≡ some f → Tables bs f.unit
+split bs f ok = unit (decode-unit bs) refl
+  where
+    unit : (r : Option Unit) → decode-unit bs ≡ r → Tables bs f.unit
+    unit none h = absurd (cc (rw h at (parsed File parse pack-file bs f ok)))
+    unit (some u) h =
+        let same : u ≡ f.unit = cc (rw h at (parsed File parse pack-file bs f ok)) in
+        rw (← same) (decoded-tables bs u h)
+
+-- Byte bounds matter when a packed field is compared by its value.
+abbrev pub valid-rows : List Record → Bool
+valid-rows [] = true
+valid-rows (r ∷ rs) = octets r.name && octets r.body && valid-rows rs
+
+pub combine : (xs ys : List Record) → valid-rows xs ≡ true → valid-rows ys ≡ true →
+    valid-rows (xs ++ ys) ≡ true
+combine [] _ _ h = h
+combine (r ∷ xs) ys h k = grind_qf only (h, combine xs ys (grind_qf only h) k)
+
+split-bytes : (xs ys : Bytes) → octets (xs ++ ys) ≡ true → (octets xs ≡ true) × (octets ys ≡ true)
+split-bytes [] _ h = (refl, h)
+split-bytes (x ∷ xs) ys h =
+    let rest = split-bytes xs ys (grind_qf only h) in
+    (grind_qf only (h, rest.0), rest.1)
+
+record-bytes : (rs : List Record) (tail : Bytes) → octets (rows rs tail) ≡ true →
+    valid-rows (reverse rs) ≡ true × octets tail ≡ true
+record-bytes [] _ h = (refl, h)
+record-bytes (r ∷ rs) tail h =
+    let label = word r.id ++ name r.name in
+    let size = label ++ fixed-count (length r.body) in
+    let later = record-bytes rs (size ++ r.body ++ tail) h in
+    let parts = split-bytes (size ++ r.body) tail later.1 in
+    let fields = split-bytes size r.body parts.0 in
+    let prefix = split-bytes label (fixed-count (length r.body)) fields.0 in
+    let split-name = split-bytes (word r.id) (name r.name) prefix.0 in
+    let valid = (split-bytes (encode-count (length r.name)) r.name split-name.1).1 in
+    (rw (reverse-cons r rs) (combine (reverse rs) [ r ] later.0
+       (grind_qf only (valid, fields.1))), parts.1)
+
+table-bytes : (rs : List Record) → octets (table rs) ≡ true → valid-rows (reverse rs) ≡ true
+table-bytes rs check =
+    (record-bytes rs [] (split-bytes (encode-count (length rs)) (rows rs []) check).1).0
+
+pub valid-file : (f : File) (bs : Bytes) → pack-file f ≡ some bs →
+    (valid-rows (reverse f.unit.functions) ≡ true) × (valid-rows (reverse f.unit.declarations) ≡ true)
+valid-file f bs h =
+    let ok : octets (encode-file f) ≡ true = grind_qf only h in
+    let prefix = [ 114, 97, 116, 116, 108, 101, 32 ] ++ f.compiler ++ [ 32, 109, 105, 114, 10 ] ++
+          little 8 10 ++ framed f.versions ++ framed (fixed-count f.unit.max-type-depth) in
+    let last = (split-bytes prefix (framed (payload f.unit)) ok).1 in
+    let body = (split-bytes (payload f.unit) (checksum (payload f.unit)) last).0 in
+    let fs = table f.unit.functions in
+    let ds = table f.unit.declarations in
+    let count = encode-count (length f.unit.foreign) in
+    let both = (split-bytes (fs ++ ds ++ count) (names f.unit.foreign) body).0 in
+    let valid = split-bytes fs ds (split-bytes (fs ++ ds) count both).0 in
+    (table-bytes f.unit.functions valid.0, table-bytes f.unit.declarations valid.1)

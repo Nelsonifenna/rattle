@@ -19,7 +19,8 @@ export const sha = (bytes) => createHash('sha256').update(bytes).digest('hex')
 const home = import.meta.dirname
 const stage = resolve(process.env.RATTLE_WASM_STAGE || join(home, 'stage'))
 const path = (name) => join(stage, name)
-const libs = ['core', 'os', 'access', 'global', 'alloc', 'heap', 'std']
+export const mirLibraries = Object.freeze(['core', 'os', 'access', 'global', 'alloc', 'heap', 'std'])
+export const mirFiles = () => mirLibraries.map((name) => path(name + '.rtm'))
 const flags = ['--library-crates', 'core,os,access,heap,global,alloc,std']
 const limits = { stackBytes: 8388608, memoryBytes: 268435456, outputBytes: 1048576, timeoutMs: 10000 }
 const host = read(join(home, 'host.mjs'))
@@ -29,7 +30,7 @@ const expected = [
     'generator',
     'host.mjs',
     'REVISION',
-    ...libs.flatMap((n) => ['rtm', 'interface', 'codegen-interface', 'object'].map((ext) => n + '.' + ext))
+    ...mirLibraries.flatMap((n) => ['rtm', 'interface', 'codegen-interface', 'object'].map((ext) => n + '.' + ext))
 ]
 export function identity() {
     assert.match(process.version, /^v24\./)
@@ -65,20 +66,18 @@ function invoke(cwd, tool, args) {
     if (r.status !== 0) throw Error([tool, r.signal || r.status, r.stderr.toString().slice(0, 500)].join(' '))
     return r
 }
-export function compile(source, name, dir, file = 'main.rt', show = false, exports = []) {
+function translation(name, file, show, exports) {
     const options = [...flags, '--crate-name', name]
-    const deps = libs.flatMap((n) => [
+    const deps = mirLibraries.flatMap((n) => [
         '--interface',
         path(n + '.interface'),
         '--codegen-interface',
         path(n + '.codegen-interface')
     ])
-    write(join(dir, file), source)
-    const step = (kind, out, extra = []) =>
-        invoke(dir, path('compiler'), [kind, ...options, ...deps, ...extra, '--output', out, file])
-    step('mir', name + '.rtm')
-    const mir = [...libs.map((n) => path(n + '.rtm')), name + '.rtm']
-    const result = invoke(dir, path('generator'), [
+    const step = (kind, out, extra = []) => [kind, ...options, ...deps, ...extra, '--output', out, file]
+    const compiler = step('mir', name + '.rtm')
+    const mir = [...mirFiles(), name + '.rtm']
+    const generator = [
         ...exports.flatMap(({ name }) => ['--export', name]),
         ...(show ? ['--show', name + '::' + (show === true ? 'main' : show)] : []),
         '--crate-name',
@@ -88,10 +87,22 @@ export function compile(source, name, dir, file = 'main.rt', show = false, expor
         '--output',
         'program.wasm',
         ...mir
-    ])
+    ]
+    // Use the same argument vectors for the tools and the report. Only
+    // replace the installation directory, which differs on each machine.
+    const relative = (arg) => arg.startsWith(stage + '/') ? 'stage/' + arg.slice(stage.length + 1) : arg
+    const commands = { compiler: compiler.map(relative), generator: generator.map(relative) }
+    return { compiler, generator, commands, mir, options, step }
+}
+export function compile(source, name, dir, file = 'main.rt', show = false, exports = []) {
+    const { compiler, generator, commands, mir, options, step } = translation(name, file, show, exports)
+    write(join(dir, file), source)
+    invoke(dir, path('compiler'), compiler)
+    const result = invoke(dir, path('generator'), generator)
     const match = /^statements compiled to traps: (\d+)$/m.exec(result.stderr.toString())
     assert(match, 'Missing generator report')
     return {
+        commands,
         bytes: read(join(dir, 'program.wasm')),
         traps: Number(match[1]),
         ...(show ? { listing: result.stderr.toString().split('\nwasm bytes:')[0] } : {}),
@@ -101,14 +112,14 @@ export function compile(source, name, dir, file = 'main.rt', show = false, expor
             return { stdout: r.stdout, outcome: read(join(dir, 'outcome'), 'utf8').split('\n')[0] }
         },
         native() {
-            step('object', 'app.object', ['--baseline'])
+            invoke(dir, path('compiler'), step('object', 'app.object', ['--baseline']))
             invoke(dir, path('compiler'), [
                 'link',
                 '--unproved',
                 ...options,
                 '--output',
                 'native',
-                ...libs.map((n) => path(n + '.object')),
+                ...mirLibraries.map((n) => path(n + '.object')),
                 'app.object'
             ])
             const elf = join(dir, 'native')
@@ -237,7 +248,7 @@ export function build(source, out, profile = 'node', adapterPath = null) {
     const dir = mkdtempSync(join(tmpdir(), 'rattle-build-'))
     try {
         const ffi = foreign(profile, out)
-        const { bytes, traps, mir } = compile(source, 'app', dir, 'main.rt', false, ffi.exports)
+        const { bytes, traps, mir, commands } = compile(source, 'app', dir, 'main.rt', false, ffi.exports)
         if (traps) throw Error('Generator fallback traps: ' + traps)
         const inspection = inspect(
             bytes,
@@ -268,6 +279,7 @@ export function build(source, out, profile = 'node', adapterPath = null) {
                 : {}),
             ...(declarations ? { wasiManifest: sha(declarations) } : {}),
             ...id,
+            commands,
             source: sha(source),
             mir,
             module: sha(bytes),
@@ -303,6 +315,7 @@ export async function run(source, out, profile = 'node') {
         report,
         {
             ...id,
+            commands: translation('app', 'main.rt', false, []).commands,
             source: sha(source),
             profile,
             ...(profile === 'threads' ? { maxWorkers } : {}),

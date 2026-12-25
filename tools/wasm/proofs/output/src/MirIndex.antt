@@ -1,0 +1,165 @@
+-- A successful insertion binds a new key and preserves every other lookup.
+-- Both the compact library reader and the MIR linker use this index.
+from Prim.Native.Nat use ℕ
+from RattleWasmOutput.MirDecoder use Record, has-id, lookup-id, unique-ids, ◌>>=◌
+from std.List use List, [], ◌∷◌
+from native.Bool use eqb, eqb-eq-true_iff, ltb
+from std.Bool use Bool, cond, true, false
+from std.Option use Option, some, none
+from std.Path use refl, ◌≡◌, ap, sym, ◌∙◌
+
+pub data Index : Type 0 where
+  empty : Index
+  branch : ℕ → ℕ → Index → Index → Index
+
+pub data Side : Type 0 where
+  below : Side
+  here : Side
+  above : Side
+
+abbrev side : ℕ → ℕ → Side
+side key id = cond (eqb key id) here (cond (ltb key id) below above)
+
+abbrev pub add : ℕ → ℕ → Index → Option Index
+add key v empty = some (branch key v empty empty)
+add key v (branch id w l r) = elim (side key id) [
+  | below ↦ add key v l >>= λ left. some (branch id w left r)
+  | here ↦ none
+  | above ↦ add key v r >>= λ right. some (branch id w l right)
+]
+
+abbrev pub lookup : ℕ → Index → Option ℕ
+lookup _ empty = none
+lookup key (branch id w l r) = elim (side key id) [
+  | below ↦ lookup key l
+  | here ↦ some w
+  | above ↦ lookup key r
+]
+
+abbrev pub Changed : ℕ → ℕ → Index → Index → Type 0
+Changed k v old new =
+    (lookup k old ≡ none) × (lookup k new ≡ some v) ×
+    ((q : ℕ) → eqb q k ≡ false → lookup q new ≡ lookup q old)
+
+abbrev pub Result : ℕ → ℕ → Index → Option Index → Type 0
+Result k v old none = (w : ℕ) × (lookup k old ≡ some w)
+Result k v old (some new) = Changed k v old new
+
+mod _ (k v id w : ℕ) (l r : Index) where
+  left : side k id ≡ below → (new : Index) → Changed k v l new →
+      Changed k v (branch id w l r) (branch id w new r)
+  left h new change = (rw h change.0, rw h change.1, other)
+    where
+      other : (q : ℕ) → eqb q k ≡ false →
+          lookup q (branch id w new r) ≡ lookup q (branch id w l r)
+      other q ne = ap (λ a. elim (side q id) [ | below ↦ a | here ↦ some w | above ↦ lookup q r ])
+          (change.2 q ne)
+
+  right : side k id ≡ above → (new : Index) → Changed k v r new →
+      Changed k v (branch id w l r) (branch id w l new)
+  right h new change = (rw h change.0, rw h change.1, other)
+    where
+      other : (q : ℕ) → eqb q k ≡ false →
+          lookup q (branch id w l new) ≡ lookup q (branch id w l r)
+      other q ne = ap (λ a. elim (side q id) [ | below ↦ lookup q l | here ↦ some w | above ↦ a ])
+          (change.2 q ne)
+
+pub insert : (k v : ℕ) (old : Index) → Result k v old (add k v old)
+insert k v empty =
+    (refl, rw ((eqb-eq-true_iff k k).1 refl) refl, other)
+  where
+    other : (q : ℕ) → eqb q k ≡ false → lookup q (branch k v empty empty) ≡ none
+    other q ne = choose (ltb q k) refl
+      where
+        choose : (b : Bool) → ltb q k ≡ b → lookup q (branch k v empty empty) ≡ none
+        choose true h = rw (ne, h) refl
+        choose false h = rw (ne, h) refl
+insert k v (branch id w l r) = choose (insert k v l) (insert k v r) (side k id) refl
+  where
+    old : Index
+    old = branch id w l r
+
+    choose : Result k v l (add k v l) → Result k v r (add k v r) →
+        (s : Side) → side k id ≡ s → Result k v old (add k v old)
+    choose _ _ here h = rw h (w, rw h refl)
+    choose ih _ below h = rw h (next (add k v l) ih)
+      where
+        next : (a : Option Index) → Result k v l a →
+            Result k v old (a >>= λ t. some (branch id w t r))
+        next none found = (found.0, rw h found.1)
+        next (some t) change = left k v id w l r h t change
+    choose _ ih above h = rw h (next (add k v r) ih)
+      where
+        next : (a : Option Index) → Result k v r a →
+            Result k v old (a >>= λ t. some (branch id w l t))
+        next none found = (found.0, rw h found.1)
+        next (some t) change = right k v id w l r h t change
+
+-- Building the index from the tail lets us compare each insertion with
+-- the original linear check, including the first duplicate.
+abbrev pub build : (Record → ℕ) → List Record → Option Index
+build _ [] = some empty
+build value (x ∷ xs) = build value xs >>= add x.id (value x)
+
+abbrev member : Option ℕ → Bool
+member none = false
+member (some _) = true
+
+abbrev fetch : (Record → ℕ) → ℕ → List Record → Option ℕ
+fetch value q xs = lookup-id q xs >>= λ r. some (value r)
+
+seen : (value : Record → ℕ) (q : ℕ) (xs : List Record) →
+    has-id q xs ≡ member (fetch value q xs)
+seen _ _ [] = refl
+seen value q (x ∷ xs) = step (seen value q xs) (eqb q x.id) refl
+  where
+    step : has-id q xs ≡ member (fetch value q xs) → (b : Bool) → eqb q x.id ≡ b →
+        has-id q (x ∷ xs) ≡ member (fetch value q (x ∷ xs))
+    step _ true h = rw h refl
+    step ih false h = rw h ih
+
+abbrev pub Table : (Record → ℕ) → List Record → Option Index → Type 0
+Table value xs none = unique-ids xs ≡ false
+Table value xs (some t) =
+    (unique-ids xs ≡ true) × ((q : ℕ) → lookup q t ≡ fetch value q xs)
+
+mod _ (value : Record → ℕ) (x : Record) (xs : List Record) where
+  failed : unique-ids xs ≡ false → unique-ids (x ∷ xs) ≡ false
+  failed bad = go (has-id x.id xs) refl
+    where
+      go : (b : Bool) → has-id x.id xs ≡ b → unique-ids (x ∷ xs) ≡ false
+      go true e = rw e refl
+      go false e = rw e bad
+
+  extend : (t : Index) → Table value xs (some t) → (out : Option Index) →
+      Result x.id (value x) t out → Table value (x ∷ xs) out
+  extend t prior none conflict =
+      let found = seen value x.id xs ∙ ap member (sym (prior.1 x.id) ∙ conflict.1) in
+      rw found refl
+  extend t prior (some u) put =
+      let free = seen value x.id xs ∙ ap member (sym (prior.1 x.id) ∙ put.0) in
+      (rw free prior.0, λ q. go q (eqb q x.id) refl)
+    where
+      go : (q : ℕ) (b : Bool) → eqb q x.id ≡ b → lookup q u ≡ fetch value q (x ∷ xs)
+      go q true e = rw (e, (eqb-eq-true_iff q x.id).0 e) put.1
+      go q false e = rw e (put.2 q e ∙ prior.1 q)
+
+pub correct : (value : Record → ℕ) (xs : List Record) → Table value xs (build value xs)
+correct value [] = (refl, λ _. refl)
+correct value (x ∷ xs) = step (build value xs) (correct value xs)
+  where
+    step : (input : Option Index) → Table value xs input →
+        Table value (x ∷ xs) (input >>= add x.id (value x))
+    step none bad = failed value x xs bad
+    step (some t) prior = extend value x xs t prior (add x.id (value x) t) (insert x.id (value x) t)
+
+abbrev pub distinct : List Record → Bool
+distinct xs = elim (build (λ _. 0) xs) [ | none ↦ false | some _ ↦ true ]
+
+pub equivalent : (xs : List Record) → distinct xs ≡ unique-ids xs
+equivalent xs = step (build (λ _. 0) xs) (correct (λ _. 0) xs)
+  where
+    step : (out : Option Index) → Table (λ _. 0) xs out →
+        elim out [ | none ↦ false | some _ ↦ true ] ≡ unique-ids xs
+    step none bad = sym bad
+    step (some _) ok = sym ok.0

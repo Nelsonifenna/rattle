@@ -64,19 +64,19 @@ caller = lower-func main
 abbrev pub wrapper : Function
 wrapper = lower-func adapter
 
-abbrev one : Value
+abbrev pub one : Value
 one = Value.float binary64 bits
 
-abbrev result : Value
+abbrev pub result : Value
 result = Value.int u8 (pos 0)
 
-abbrev forward : Value → Tree (Op ⊕ Call) Value
+abbrev pub forward : Value → Tree (Op ⊕ Call) Value
 forward reply =
     (finish_with source (local_types wrapper) (get_elem? [ one ]) 1 reply
       >>= and_then (run_body source (local_types wrapper) (return (copy 1) ⨾ skip)))
     >>= λ flow. or_fault (returned_value source (float binary64) flow)
 
-abbrev after : Value → Tree (Op ⊕ Call) Value
+abbrev pub after : Value → Tree (Op ⊕ Call) Value
 after reply =
     let body = assign 0 (operand (constant (int u8) 0)) ⨾ return (copy 0) ⨾ skip in
     let types = local_types caller in
@@ -85,7 +85,7 @@ after reply =
       >>= and_then (run_body source types body))
     >>= λ flow. or_fault (returned_value source (int u8) flow)
 
-abbrev respond : ℕ → List Value → Concrete → Tree (Op ⊕ Call) Value
+abbrev pub respond : ℕ → List Value → Concrete → Tree (Op ⊕ Call) Value
 respond id [ Value.float binary64 n ] (scalar (float binary64)) =
     cond (eqb id foreign-id) (pure (Value.float binary64 n)) (node fault)
 respond _ _ _ = node fault
@@ -99,7 +99,7 @@ program = record {
   foreign = respond;
 }
 
-abbrev invoke : ℕ → Invocation
+abbrev pub invoke : ℕ → Invocation
 invoke id = query (record { id = id; generic_args = [] }) [ one ] (scalar (float binary64))
 
 abbrev pub Agreement : Type 0

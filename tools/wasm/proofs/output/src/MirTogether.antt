@@ -1,0 +1,171 @@
+-- Linking can put a library before or after the application. An earlier
+-- definition cannot shadow a function already resolved in that file.
+from Prim.Native.Nat use ℕ
+from RattleLanguage.Syntax use Function
+from RattleWasmOutput.MirDecoder use Bytes, Record, has-id, lookup-id, unique-ids, bytes-eq
+from RattleWasmOutput.MirFile use File, decode-file
+from RattleWasmOutput.MirLink use
+    Environment, Image, Linked, collect, files-of, functions, link, linked, program, same-build, traverse
+from RattleWasmOutput.MirSource use Resolves
+from native.Bool use eqb, eqb-eq-true_iff
+from std.Bool use Bool, true, false, ◌&&◌, and-eq-true_iff
+from std.List use List, [], ◌∷◌, ◌++◌, append-nil, append_assoc, reverse
+from std.Option use Option, some, none
+from std.Path use refl, ◌≡◌, ap, sym, ◌∙◌
+
+mod _ (id : ℕ) (r : Record) where
+  present : (rs : List Record) → lookup-id id rs ≡ some r → has-id id rs ≡ true
+  present [] bad = absurd (cc bad)
+  present (row ∷ rs) found = go (present rs) (eqb id row.id) refl
+    where
+      go : (lookup-id id rs ≡ some r → has-id id rs ≡ true) → (b : Bool) → eqb id row.id ≡ b → has-id id (row ∷ rs) ≡ true
+      go ih true e = rw e refl
+      go ih false e = rw e (ih (rw e at found))
+
+  later : (xs ys : List Record) → lookup-id id xs ≡ some r → lookup-id id (xs ++ ys) ≡ some r
+  later [] _ bad = absurd (cc bad)
+  later (x ∷ xs) ys found = go (later xs ys) (eqb id x.id) refl
+    where
+      go : (lookup-id id xs ≡ some r → lookup-id id (xs ++ ys) ≡ some r) → (b : Bool) → eqb id x.id ≡ b → lookup-id id ((x ∷ xs) ++ ys) ≡ some r
+      go ih true e = rw e (rw e at found)
+      go ih false e = rw e (ih (rw e at found))
+
+  pub earlier : (xs ys : List Record) → unique-ids (xs ++ ys) ≡ true →
+      lookup-id id ys ≡ some r → lookup-id id (xs ++ ys) ≡ some r
+  earlier [] _ _ found = found
+  earlier (x ∷ xs) ys unique found = go (earlier xs ys) (has-id x.id (xs ++ ys)) refl
+    where
+      go : (unique-ids (xs ++ ys) ≡ true → lookup-id id ys ≡ some r → lookup-id id (xs ++ ys) ≡ some r) → (b : Bool) → has-id x.id (xs ++ ys) ≡ b → lookup-id id ((x ∷ xs) ++ ys) ≡ some r
+      go ih true h = absurd (cc (rw h at unique))
+      go ih false h = choose (eqb id x.id) refl
+        where
+          tail : lookup-id id (xs ++ ys) ≡ some r
+          tail = ih (rw h at unique) found
+
+          choose : (b : Bool) → eqb id x.id ≡ b → lookup-id id ((x ∷ xs) ++ ys) ≡ some r
+          choose false e = rw e tail
+          choose true e =
+              let same = (eqb-eq-true_iff id x.id).0 e in
+              let seen : has-id x.id (xs ++ ys) ≡ true = rw (← same) (present (xs ++ ys) tail) in
+              absurd (cc (sym h ∙ seen))
+
+abbrev table : List File → List Record
+table = collect (λ f. reverse f.unit.functions)
+
+table-join : (fs gs : List File) → table (fs ++ gs) ≡ table fs ++ table gs
+table-join [] _ = refl
+table-join (f ∷ fs) gs =
+    let rows = reverse f.unit.functions in
+    ap (λ rest. rows ++ rest) (table-join fs gs) ∙ sym (append_assoc rows (table fs) (table gs))
+
+abbrev files : List Bytes → Option (List File)
+files = traverse decode-file
+
+pub peel : (bs : List Bytes) (b : Bytes) (fs : List File) → files (b ∷ bs) ≡ some fs →
+    (x : File) × (xs : List File) × (decode-file b ≡ some x) × (files bs ≡ some xs) × (fs ≡ x ∷ xs)
+peel bs b fs ok = first (decode-file b) refl
+  where
+    first : (f : Option File) → decode-file b ≡ f →
+        (x : File) × (xs : List File) × (decode-file b ≡ some x) × (files bs ≡ some xs) × (fs ≡ x ∷ xs)
+    first none e = absurd (cc (rw e at ok))
+    first (some x) e = rest (files bs) refl
+      where
+        rest : (ys : Option (List File)) → files bs ≡ ys →
+            (y : File) × (xs : List File) × (decode-file b ≡ some y) × (files bs ≡ some xs) × (fs ≡ y ∷ xs)
+        rest none h = absurd (cc (rw (e, h) at ok))
+        rest (some xs) h = (x, xs, e, h, sym (cc (rw (e, h) at ok)))
+
+-- Recover the file in the same position in both the standalone and
+-- linked decodes. File order matters for static placement.
+split : (left right : List Bytes) (b : Bytes) (f : File) (all : List File) →
+    decode-file b ≡ some f → files (left ++ (b ∷ right)) ≡ some all →
+    (fs : List File) × (gs : List File) × (all ≡ fs ++ (f ∷ gs))
+split [] right b f all read ok =
+    let row = peel right b all ok in
+    let same : row.0 ≡ f = cc (sym row.2 ∙ read) in
+    ([], row.1, row.4 ∙ ap (λ x. x ∷ row.1) same)
+split (x ∷ xs) right b f all read ok =
+    let row = peel (xs ++ (b ∷ right)) x all ok in
+    let part = split xs right b f row.1 read row.3 in
+    (row.0 ∷ part.0, part.1, row.4 ∙ ap (λ rest. row.0 ∷ rest) part.2)
+
+one : (b : Bytes) (i : Image) → Linked [ b ] i →
+    (decode-file b ≡ some i.first) × (functions i ≡ reverse i.first.unit.functions)
+one b i parsed =
+    let row = peel [] b (files-of i) parsed.parsed in
+    let first : i.first ≡ row.0 = cc row.4 in
+    let tail : i.rest ≡ row.1 = cc row.4 in
+    let empty : [] ≡ row.1 = cc row.3 in
+    let alone : i.rest ≡ [] = tail ∙ sym empty in
+    (rw first row.2, rw alone (append-nil (reverse i.first.unit.functions)))
+
+row : (b : Bytes) (i : Image) (left right : List Bytes) (j : Image) →
+    Linked [ b ] i → Linked (left ++ (b ∷ right)) j →
+    (id : ℕ) (r : Record) → lookup-id id (functions i) ≡ some r →
+    lookup-id id (functions j) ≡ some r
+row b i left right j file all id r found =
+    let root = one b i file in
+    let part = split left right b i.first (files-of j) root.0 all.parsed in
+    let r0 = reverse i.first.unit.functions in
+    let same : functions j ≡ table part.0 ++ (r0 ++ table part.1) =
+          ap table part.2 ∙ table-join part.0 (i.first ∷ part.1) in
+    let end = later id r r0 (table part.1) (rw root.1 at found) in
+    let unique = rw same at all.distinct-functions in
+    rw same (earlier id r (table part.0) (r0 ++ table part.1) unique end)
+
+-- Reuse the standalone source proof anywhere in any successful link.
+pub retains : (b : Bytes) (id : ℕ) (f : Function) → Resolves [ b ] id f →
+    (env : Environment) (left right : List Bytes) (j : Image) →
+    link (left ++ (b ∷ right)) ≡ some j → (program env j).functions id ≡ some f
+retains b id f resolved env left right j ok =
+    go (lookup-id id (functions resolved.image)) refl
+  where
+    go : (r : Option Record) → lookup-id id (functions resolved.image) ≡ r →
+        (program env j).functions id ≡ some f
+    go none h = absurd (cc (rw h at (resolved.selects env)))
+    go (some r) h =
+        let from-b = row b resolved.image left right j resolved.checked
+              (linked (left ++ (b ∷ right)) j ok) id r h in
+        rw from-b (rw h at (resolved.selects env))
+
+-- The input determines the type depth. The first file in the link order
+-- cannot change it, even when it supplies all of the type declarations.
+abbrev pub depth : Bytes → Option ℕ
+depth b = elim (decode-file b) [ | some f ↦ some f.unit.max-type-depth | none ↦ none ]
+
+abbrev pub Standard : Bytes → Type 0
+Standard b = depth b ≡ some 128
+
+compatible : (f g : File) (xs ys : List File) → same-build f (xs ++ (g ∷ ys)) ≡ true →
+    f.unit.max-type-depth ≡ g.unit.max-type-depth
+compatible f g [] ys ok =
+    let header = bytes-eq f.compiler g.compiler && bytes-eq f.versions g.versions in
+    let eq = eqb f.unit.max-type-depth g.unit.max-type-depth in
+    let pair = (and-eq-true_iff (header && eq) (same-build f ys)).0 ok in
+    (eqb-eq-true_iff _ _).0 ((and-eq-true_iff header eq).0 pair.0).1
+compatible f g (x ∷ xs) ys ok =
+    let first = bytes-eq f.compiler x.compiler && bytes-eq f.versions x.versions &&
+          eqb f.unit.max-type-depth x.unit.max-type-depth in
+    compatible f g xs ys ((and-eq-true_iff first (same-build f (xs ++ (g ∷ ys)))).0 ok).1
+
+at-position : (i : Image) (f : File) (xs ys : List File) →
+    files-of i ≡ xs ++ (f ∷ ys) → same-build i.first i.rest ≡ true →
+    i.first.unit.max-type-depth ≡ f.unit.max-type-depth
+at-position i f [] ys where-is _ =
+    let found : i.first ≡ f = cc where-is in
+    ap (λ (a : File). a.unit.max-type-depth) found
+at-position i f (x ∷ xs) ys where-is build =
+    let tail : i.rest ≡ xs ++ (f ∷ ys) = cc where-is in
+    compatible i.first f xs ys (rw tail at build)
+
+pub limit : (b : Bytes) → Standard b → (before after : List Bytes) (i : Image) →
+    link (before ++ (b ∷ after)) ≡ some i → i.first.unit.max-type-depth ≡ 128
+limit b standard before after i ok = go (decode-file b) refl
+  where
+    go : (parsed : Option File) → decode-file b ≡ parsed → i.first.unit.max-type-depth ≡ 128
+    go none h = absurd (cc (rw h at standard))
+    go (some f) h =
+        let all = linked (before ++ (b ∷ after)) i ok in
+        let part = split before after b f (files-of i) h all.parsed in
+        let size : f.unit.max-type-depth ≡ 128 = cc (rw h at standard) in
+        at-position i f part.0 part.1 part.2 all.compatible ∙ size

@@ -1,0 +1,62 @@
+-- The host enters the export with two arguments. Four guest instructions
+-- reach the core call, eight execute it, and four return its answer.
+from Prim.Native.Nat use ℕ
+from RattleDenotation.Denotation use reserving
+from RattleDenotation.Operations use for_tables, Op as Effect, Call, Invocation
+from RattleDenotation.Program use Program, enter
+from RattleMachine.Machine use Step, schedules, halted, halts, returned
+from RattleLanguage.Value use Value
+from RattleMachine.Thread use Computation, Caller, at_node, new_thread, calls, reserves
+from RattleMemory.Memory use Memory
+from RattleTrees.Node use op, ret, ◌⊕◌
+from RattleTrees.Proofs.Tree use root-node
+from RattleTrees.Tree use pure, root
+from RattleWasmOutput.MirInitial use alone
+from RattleWasmOutput.PureWord use word
+from RattleWasmOutput.ScalarFrames use go, reserve, resume
+from RattleWasmOutput.ScalarTrace use Local, empty, tick, pause
+from RattleWasmOutput.WordCall use Calls, request, query, reply
+from RattleWasmOutput.WordMethod use Op, invoke, apply
+from std.Bool use true
+from std.List use [], ◌∷◌
+from std.Logic use inr
+from std.Path use refl, subst
+
+mod _ (p : Program) (ram : Memory) (key : ℕ) (x : Op) (a b : ℕ) where
+  abbrev main : Invocation
+  main = request key a b
+  abbrev method : Invocation
+  method = invoke x a b
+  abbrev next : Caller
+  next = reply x a b
+  abbrev value : Value
+  value = word (apply x a b)
+  abbrev body : Computation
+  body = reserving true for_tables (pure value)
+
+  pub steps : Calls p key x a b →
+      Local p ram 16 (alone ram (new_thread main)) (halted (returned value) [])
+  steps c =
+      let call : Step p (alone ram (at_node (root (enter p main)) [ pure ]))
+            (alone ram (at_node (op (inr method) next) [ pure ])) =
+            subst (λ nd. Step p (alone ram (at_node (root (enter p main)) [ pure ]))
+                (alone ram (at_node nd [ pure ])))
+              (root-node {E = Effect ⊕ Call} (op (inr method) next))
+              (reserve p ram main (query x a b) [ pure ] c.first) in
+      let tables : Step p (alone ram (at_node (root body) [ next, pure ]))
+            (alone ram (at_node (ret value) [ next, pure ])) =
+            subst (λ nd. Step p (alone ram (at_node (root body) [ next, pure ]))
+                (alone ram (at_node nd [ next, pure ])))
+              (root-node {E = Effect ⊕ Call} (ret value))
+              (rw root-node (go p ram (reserves for_tables (λ _. pure value) [ next, pure ]))) in
+      tick (go p ram (calls main pure [])) (
+      tick call (
+      pause p ram 1 (
+      tick (go p ram (calls method next [ pure ])) (
+      tick (reserve p ram method body [ next, pure ] c.second) (
+      tick tables (
+      pause p ram 5 (
+      tick (resume p ram value next [ pure ] value c.back) (
+      pause p ram 2 (
+      tick (resume p ram value pure [] value refl) (
+      tick (schedules _ _ 0 _ refl refl (halts _ (returned value) refl)) empty))))))))))

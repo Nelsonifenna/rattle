@@ -9,14 +9,14 @@ from RattleWasmOutput.StrictWord use increase, decrease
 from RattleWasmOutput.PureWord use Op, fixed, input, mask, quotient, remainder, toggle, union, using
 from RattleWasmOutput.Source use digit, finish, letter, token, trim, word, ◌>>=◌
 from native.Bool use eqb, ltb
-from std.Bool use Bool, cond, false, ◌||◌
-from std.List use List, [], ◌∷◌
+from std.Bool use Bool, cond, false, true, ◌||◌
+from std.List use List, [], ◌∷◌, map
 from std.Option use Option, none, some
 
-abbrev Reader : Type 0 → Type 0
+abbrev pub Reader : Type 0 → Type 0
 Reader A = Bytes → Option (A × Bytes)
 
-abbrev prefer : {A : Type 0} → Option A → Option A → Option A
+abbrev pub prefer : {A : Type 0} → Option A → Option A → Option A
 prefer (some a) _ = some a
 prefer none b = b
 
@@ -29,10 +29,10 @@ abbrev identifier : Reader Bytes
 identifier [] = none
 identifier (b ∷ rest) = cond (letter b) (suffix rest >>= λ t. some (b ∷ t.0, t.1)) none
 
-abbrev name : Reader Bytes
+abbrev pub name : Reader Bytes
 name bs = identifier bs >>= λ key. some (key.0, trim key.1)
 
-abbrev same : Bytes → Bytes → Option Bytes
+abbrev pub same : Bytes → Bytes → Option Bytes
 same expected bs = name bs >>= λ key. cond (bytes-eq key.0 expected) (some key.1) none
 
 abbrev digits : ℕ → Reader ℕ
@@ -89,12 +89,14 @@ header bs = word "pub" bs >>= word "fn" >>= name >>= λ id. token "(" id.1 >>= n
     prefer (regular arg.0 rest) (prefer (narrow byte arg.0 rest) (narrow signed arg.0 rest))
     >>= λ rhs. some (record { key = id.0; expr = rhs.0 }, rhs.1)
 
-abbrev appears : Bytes → List Function → Bool
+abbrev appears : Bytes → List Bytes → Bool
 appears _ [] = false
-appears key (f ∷ fs) = bytes-eq key f.key || appears key fs
+appears key (f ∷ fs) = bytes-eq key f || appears key fs
 
-abbrev functions : ℕ → Bytes → Option (List Function)
-functions zero bs =
+-- Each profile reads its own parameter list and expression. Both require
+-- distinct export names and an empty main at the end of the file.
+abbrev functions : {A : Type 0} → Reader A → (A → Bytes) → ℕ → Bytes → Option (List A)
+functions _ _ zero bs =
     word "fn" bs
     >>= word "main"
     >>= token "("
@@ -102,12 +104,16 @@ functions zero bs =
     >>= token "{"
     >>= token "}"
     >>= finish []
-functions (suc n) bs =
-    header bs >>= λ f. functions n f.1 >>= λ fs. cond (appears f.0.key fs) none (some (f.0 ∷ fs))
+functions read key (suc n) bs =
+    read bs >>= λ f. functions read key n f.1 >>= λ fs.
+      cond (appears (key f.0) (map key fs)) none (some (f.0 ∷ fs))
+
+abbrev pub declarations : {A : Type 0} → Reader A → (A → Bytes) → ℕ → Bytes → Option (List A)
+declarations _ _ zero _ = none
+declarations read key (suc n) bs = functions read key (suc n) (trim bs)
 
 abbrev pub parse : ℕ → Bytes → Option (List Function)
-parse zero _ = none
-parse (suc n) bs = functions (suc n) (trim bs)
+parse = declarations header (λ f. f.key)
 
 -- Do not trim whitespace inside a quoted export name.
 abbrev quoted : Bytes → Bytes → Option Bytes
@@ -116,8 +122,12 @@ quoted key (b ∷ rest) =
     cond (eqb b 34)
       (identifier rest >>= λ found. cond (bytes-eq key found.0) (token "\"" found.1) none) none
 
-abbrev signature : Bytes → Bytes → Option Bytes
-signature key bs =
+abbrev second : Bool → Bytes → Option Bytes
+second false bs = some bs
+second true bs = token "," bs >>= token "\"i32\""
+
+abbrev signature : Bool → Bytes → Bytes → Option Bytes
+signature binary key bs =
     token "{" bs
     >>= token "\"name\""
     >>= token ":"
@@ -127,6 +137,7 @@ signature key bs =
     >>= token ":"
     >>= token "["
     >>= token "\"i32\""
+    >>= second binary
     >>= token "]"
     >>= token ","
     >>= token "\"results\""
@@ -136,13 +147,13 @@ signature key bs =
     >>= token "]"
     >>= token "}"
 
-abbrev tail : List Function → Bytes → Option Bytes
-tail [] bs = token "]" bs >>= token "}" >>= finish []
-tail (f ∷ fs) bs = token "," bs >>= signature f.key >>= tail fs
+abbrev tail : Bool → List Bytes → Bytes → Option Bytes
+tail _ [] bs = token "]" bs >>= token "}" >>= finish []
+tail binary (f ∷ fs) bs = token "," bs >>= signature binary f >>= tail binary fs
 
-abbrev pub manifest : List Function → Bytes → Option Bytes
-manifest [] _ = none
-manifest (f ∷ fs) bs =
+abbrev pub interface : Bool → List Bytes → Bytes → Option Bytes
+interface _ [] _ = none
+interface binary (f ∷ fs) bs =
     token "{" (trim bs)
     >>= token "\"imports\""
     >>= token ":"
@@ -152,5 +163,8 @@ manifest (f ∷ fs) bs =
     >>= token "\"exports\""
     >>= token ":"
     >>= token "["
-    >>= signature f.key
-    >>= tail fs
+    >>= signature binary f
+    >>= tail binary fs
+
+abbrev pub manifest : List Function → Bytes → Option Bytes
+manifest fs = interface false (map (λ f. f.key) fs)

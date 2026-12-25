@@ -1,0 +1,106 @@
+-- Record each guarded read in execution order. Merely finding the bytes
+-- at a given offset does not show that control can reach them.
+from Prim.Native.Nat use ℕ, suc, zero, ◌<◌, ◌^◌
+from RattleDenotation.Operations use Room
+from native.List use length, get_elem?
+from RattleWasm.Machine use
+    Config, Store, Instantiated, Frame, Label, Step, active, frame
+from RattleWasm.Typing use is-memory, memory-exponent
+from RattleWasmOutput.Address use saved
+from RattleWasmOutput.MemoryRead use extend
+from RattleWasmOutput.Predict use Fixed, predict-step, keep, join, here
+from RattleWasmOutput.StaticImage use Addresses, Linked
+from RattleWasmOutput.StaticLoad use Site
+from RattleWasmOutput.StaticSource use Event, space, address, access
+from std.Bool use false
+from std.List use List, [], ◌∷◌
+from std.Option use some, some-injective, none-ne-some
+from std.Path use ◌≡◌
+
+abbrev Words : Type 0
+Words = List ℕ
+
+abbrev pub IsRead : Event → Type 0
+IsRead (access _ _ _ _ _ _ _ _) = Unit {0}
+IsRead _ = ⊥
+
+-- The two machines may take different numbers of internal steps. Pair a
+-- static lookup with the local.set that records the same guest address.
+pub data Mark : ℕ → Words → List Event → List Event → Type 0 where
+  silent : {op : ℕ} {stack : Words} {es : List Event} → Mark op stack es es
+  reserve : {op : ℕ} {stack : Words} {es : List Event} (room : Room) →
+      Mark op stack es (space room ∷ es)
+  point : {id base : ℕ} {stack : Words} {es : List Event} →
+      Mark 33 (base ∷ stack) es (address id base ∷ es)
+
+mod _ {app file : Words} {xs : Addresses} (pair : Linked app file xs) (st : Store) where
+  pub data Path : Config → List Event → Config → Type 0 where
+    done : {r op : ℕ} {code stack ls : Words} {labels : List Label} {cs ds : List Frame}
+        {target : Frame} →
+        is-memory op ≡ false →
+        Step pair.core (active (frame r (op ∷ code) stack ls labels) cs st) (active target ds st) →
+        predict-step pair.core (active (frame r (op ∷ code) stack ls labels) cs st)
+          ≡ some (active target ds st) →
+        Path (active (frame r (op ∷ code) stack ls labels) cs st) [] (active target ds st)
+    step : {r op : ℕ} {code stack ls : Words} {labels : List Label} {cs ds : List Frame}
+        {target : Frame} {rest events : List Event} {z : Config} →
+        Mark op stack rest events →
+        is-memory op ≡ false →
+        Step pair.core (active (frame r (op ∷ code) stack ls labels) cs st) (active target ds st) →
+        predict-step pair.core (active (frame r (op ∷ code) stack ls labels) cs st)
+          ≡ some (active target ds st) →
+        Path (active target ds st) rest z →
+        Path (active (frame r (op ∷ code) stack ls labels) cs st) events z
+    through : {r fn pc id delta base value i j op off : ℕ}
+        {code tail stack ls : Words} {labels : List Label} {cs : List Frame}
+        {rest : List Event} {z : Config} →
+        Site pair fn pc id delta base value i j op off code tail →
+        i < length ls → j < length ls → length tail < length code →
+        Path (active (frame r tail (extend op (2 ^ memory-exponent op) value ∷ stack)
+          (saved ls i j base) labels) cs st) rest z →
+        Path (active (frame r code (base ∷ stack) ls labels) cs st)
+          (access fn pc id delta base value op off ∷ rest) z
+
+  pub fixed : {x z : Config} {reads : List Event} → Instantiated pair.core st →
+      Path x reads z → Fixed {m = pair.core} x z
+  fixed init (done _ move same) = keep move same here
+  fixed init (step _ _ move same tail) = keep move same (fixed init tail)
+  fixed init (through {r} {stack} {ls} {labels} {cs} site a b _ tail) =
+      join (site.run st init r stack ls labels cs a b) (fixed init tail)
+
+  -- Split at the chosen read. The prefix establishes its base address and
+  -- stack. The continuation consumes the value read from the MIR block.
+  pub data Reached (x z : Config) : Event → Type 0 where
+    hit : {r fn pc id delta base value i j op off : ℕ}
+        {code tail stack ls : Words} {labels : List Label} {cs : List Frame} →
+        Site pair fn pc id delta base value i j op off code tail →
+        i < length ls → j < length ls →
+        Fixed {m = pair.core} x (active (frame r code (base ∷ stack) ls labels) cs st) →
+        Fixed {m = pair.core}
+          (active (frame r tail (extend op (2 ^ memory-exponent op) value ∷ stack)
+            (saved ls i j base) labels) cs st) z →
+        Reached x z (access fn pc id delta base value op off)
+
+  pub earlier : {x y z : Config} {q : Event} → Fixed {m = pair.core} x y →
+      Reached y z q → Reached x z q
+  earlier prefix (hit site a b front rest) = hit site a b (join prefix front) rest
+
+  pub reach : {x z : Config} {reads : List Event} {q : Event} →
+      Instantiated pair.core st → Path x reads z → (k : ℕ) →
+      get_elem? reads k ≡ some q → IsRead q → Reached x z q
+  reach init (done _ _ _) zero absent _ = absurd (none-ne-some _ absent)
+  reach init (done _ _ _) (suc k) absent _ = absurd (none-ne-some _ absent)
+  reach init (step silent _ move same tail) k which kind =
+      earlier (keep move same here) (reach init tail k which kind)
+  reach init (step (reserve _) _ _ _ _) zero which kind =
+      absurd (rw (← some-injective _ _ which) at kind)
+  reach init (step point _ _ _ _) zero which kind =
+      absurd (rw (← some-injective _ _ which) at kind)
+  reach init (step (reserve _) _ move same tail) (suc k) which kind =
+      earlier (keep move same here) (reach init tail k which kind)
+  reach init (step point _ move same tail) (suc k) which kind =
+      earlier (keep move same here) (reach init tail k which kind)
+  reach init (through site a b _ tail) zero same kind =
+      rw (some-injective _ _ same) at (hit site a b here (fixed init tail))
+  reach init (through {r} {stack} {ls} {labels} {cs} site a b _ tail) (suc k) which kind =
+      earlier (site.run st init r stack ls labels cs a b) (reach init tail k which kind)

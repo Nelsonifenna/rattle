@@ -79,12 +79,17 @@ export function depositTerm(bytes, mir, source) {
     return `from wasm.Deposit use Checked, theorem, refines, Run, body, args
 from wasm.Credit use policy
 from RattleWasmOutput.Sections use Credit as DecodedCredit, Instructions
-from RattleWasmOutput.CreditSimulation use CreditSimulated, simulate-credit
+from RattleWasmOutput.CreditSimulation use CreditSimulated, simulate-credit, InFiles, linked-credit
 from RattleWasmOutput.History use Repeated, repeated
 from RattleWasmOutput.Packed use CreditRecords
+from RattleWasmOutput.MirStartup use startup
+from RattleWasmOutput.CreditLaunch use launch
+from RattleWasmOutput.GuestStartup use start as instantiate
+from std.Bool use true
+from std.Option use some, none
 from RattleWasmOutput.MirDecoder use CreditUnit, credit-unit
 from RattleWasmOutput.Source use CreditLowering, lower-credit, Credit as SourceCredit, Deposit, CreditEvidence, credit-terms, queries, operations, checked-credit, corresponds, progress
-from RattleWasmOutput.Deposit use Trace, Agrees, agrees, Settlement, settle
+from RattleWasmOutput.Deposit use Trace, Agrees, agrees, Settlement, settle, foreign-id
 from RattleTrees.Proofs.Tree use pure-bind, node-bind, trigger-bind
 from Prim.Native.Nat use ℕ
 from std.List use List, [], ◌∷◌, ◌++◌
@@ -107,7 +112,7 @@ pub decoded-unit : CreditUnit mir-bytes
 decoded-unit = credit-unit mir-bytes refl refl
 
 pub lowering : CreditLowering source-bytes mir-bytes
-lowering = lower-credit source-bytes mir-bytes parsed decoded-unit
+lowering = lower-credit source-bytes mir-bytes parsed decoded-unit refl refl
 
 abbrev module-bytes : List ℕ
 module-bytes = ${list(bytes)}
@@ -131,14 +136,23 @@ result = ((refl, refl, refl, theorem, refines), agrees, settle, decoded)
 pub simulated : CreditSimulated module-bytes
 simulated = simulate-credit module-bytes instructions
 
+pub application : InFiles mir-bytes module-bytes
+application = linked-credit mir-bytes module-bytes instructions lowering.4 lowering.5 refl refl
+
 pub translation : Deposit source-bytes mir-bytes module-bytes runtime names
-translation = (parsed, packed, result.0, decoded, result.1, result.2, corresponds source-bytes parsed, progress source-bytes module-bytes parsed instructions, simulated)
+translation = (parsed, packed, result.0, decoded, result.1, result.2, corresponds source-bytes parsed, progress source-bytes module-bytes parsed instructions, simulated, application)
 
 pub history-proof : Repeated module-bytes
 history-proof = repeated module-bytes instructions
 
 pub certificate : CreditEvidence credit-terms queries operations source-bytes mir-bytes module-bytes
 certificate = checked-credit runtime names translation history-proof lowering
+    (launch mir-bytes module-bytes
+       (startup mir-bytes (some foreign-id) (refl, λ _. refl))
+       (instantiate true none module-bytes ((refl, refl, refl), tt))
+       (λ _. ((refl, refl, refl, refl, refl, refl, refl),
+              (refl, refl, refl, refl, refl, refl, refl), refl, refl))
+       refl application)
 ${traces()}
 `
 }

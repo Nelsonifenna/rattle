@@ -1,0 +1,78 @@
+-- A synchronous call crosses two Rattle frames. The source machine
+-- keeps both continuations while the host produces its reply.
+from RattleDenotation.Denotation use reserving
+from RattleDenotation.Operations use Invocation, Call, Op, for_frame
+from RattleDenotation.Program use Program, enter
+from RattleLanguage.Value use Value
+from RattleMachine.Machine use State, Step, schedules, moves, halted, halts, returned
+from RattleMachine.Thread use
+    Caller, Thread, Computation, ThreadStep, at_node, new_thread, calls, reserves, returns
+from RattleMemory.Memory use Memory
+from RattleTrees.Node use ret, op, ◌⊕◌
+from RattleTrees.Proofs.Tree use root-node
+from RattleTrees.Tree use pure, root, node
+from RattleWasmOutput.MirInitial use alone
+from RattleWasmOutput.ScalarTrace use Local, tick, empty
+from std.Bool use true
+from std.List use List, [], ◌∷◌
+from std.Logic use inr
+from std.Path use refl, ◌≡◌, ap, ◌∙◌, subst
+
+mod _ (p : Program) (ram : Memory) where
+  pub go : {x y : Thread} → ThreadStep p x y → Step p (alone ram x) (alone ram y)
+  go move = schedules _ _ 0 _ refl refl (moves move)
+
+  pub reserve : (request : Invocation) (body : Computation) (xs : List Caller) →
+      enter p request ≡ reserving true for_frame body →
+      Step p (alone ram (at_node (root (enter p request)) xs)) (alone ram (at_node (root body) xs))
+  reserve request body xs eq = rw eq (rw root-node (go (reserves for_frame (λ _. body) xs)))
+
+  pub resume : (reply : Value) (next : Caller) (xs : List Caller) (answer : Value) →
+      next reply ≡ pure answer →
+      Step p (alone ram (at_node (ret reply) (next ∷ xs))) (alone ram (at_node (ret answer) xs))
+  resume reply next xs answer eq =
+      let fixed : root (next reply) ≡ ret answer =
+            ap root eq ∙ root-node {E = Op ⊕ Call} (ret answer) in
+      subst (λ nd. Step p (alone ram (at_node (ret reply) (next ∷ xs))) (alone ram (at_node nd xs)))
+          fixed (go (returns reply next xs))
+
+  mod _ (main adapter query : Invocation) (after forward : Caller) (reply result : Value) where
+    abbrev pub pending : State
+    pending = alone ram (at_node (root (enter p query)) [ forward, after, pure ])
+
+    abbrev pub replied : State
+    replied = alone ram (at_node (ret reply) [ forward, after, pure ])
+
+    pub before : enter p main ≡ reserving true for_frame (node (op (inr adapter) after)) →
+        enter p adapter ≡ reserving true for_frame (node (op (inr query) forward)) →
+        Local p ram 5 (alone ram (new_thread main)) pending
+    before main-body adapter-body =
+        let inner : Step p (alone ram (at_node (root (enter p adapter)) [ after, pure ]))
+              (alone ram (at_node (op (inr query) forward) [ after, pure ])) =
+              subst (λ nd. Step p (alone ram (at_node (root (enter p adapter)) [ after, pure ]))
+                       (alone ram (at_node nd [ after, pure ])))
+                    (root-node {E = Op ⊕ Call} (op (inr query) forward))
+                    (reserve adapter (node (op (inr query) forward)) [ after, pure ] adapter-body) in
+        let outer : Step p (alone ram (at_node (root (enter p main)) [ pure ]))
+              (alone ram (at_node (op (inr adapter) after) [ pure ])) =
+              subst (λ nd. Step p (alone ram (at_node (root (enter p main)) [ pure ]))
+                      (alone ram (at_node nd [ pure ])))
+                    (root-node {E = Op ⊕ Call} (op (inr adapter) after))
+                    (reserve main (node (op (inr adapter) after)) [ pure ] main-body) in
+        tick (go (calls main pure [])) (tick outer (
+        tick (go (calls adapter after [ pure ])) (tick inner (
+        tick (go (calls query forward [ after, pure ])) empty))))
+
+    pub exchange : enter p query ≡ reserving true for_frame (pure reply) → Step p pending replied
+    exchange body =
+        subst (λ nd. Step p pending (alone ram (at_node nd [ forward, after, pure ])))
+            (root-node {E = Op ⊕ Call} (ret reply))
+            (reserve query (pure reply) [ forward, after, pure ] body)
+
+    pub back : forward reply ≡ pure reply → after reply ≡ pure result →
+        Local p ram 4 replied (halted (returned result) [])
+    back pass finish =
+        tick (resume reply forward [ after, pure ] reply pass) (
+        tick (resume reply after [ pure ] result finish) (
+        tick (resume result pure [] result refl) (
+        tick (schedules _ _ 0 _ refl refl (halts _ (returned result) refl)) empty)))

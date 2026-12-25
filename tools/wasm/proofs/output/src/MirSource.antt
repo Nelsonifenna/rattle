@@ -1,0 +1,170 @@
+-- Recover a structured tree from any MIR function and evaluate its
+-- statements without first flattening them. This is a semantic view of
+-- MIR. A source parser must still produce a matching tree.
+from Prim.Native.Nat use ℕ
+from RattleDenotation.Context use Context
+from RattleDenotation.Denotation use
+    aborting, check_result, context_of, denotation, goes_on, or_fault, prologue, run_function
+from RattleDenotation.Operations use Call, Op, call as invoke
+from RattleDenotation.Program use enter
+from RattleLanguage.Syntax use
+    Arms, Body, Function, Statement, abort, arm, assign, block, bulk, call, cond as branch, exit, label,
+    loop, otherwise, read_constant, return, skip, store, switch, type_overflow, unreachable, vector,
+    with_storage, with_witness, ◌⨾◌
+from RattleLanguage.Types use Concrete, Declarations
+from RattleLanguage.Value use Value
+from RattleTrees.Node use ◌⊕◌
+from RattleTrees.Tree use Tree, ◌>>=◌
+from RattleWasmOutput.MirDecoder use Bytes, Record, lookup-id
+from RattleWasmOutput.MirLink use Environment, Image, Linked, functions, link, linked, linked-function, program, resolve
+from RattleWasmOutput.MirPayload use Definition, meaning, pack
+from RattleWasmOutput.MirRead use decode-function
+from RattleWasmOutput.StructuredSource use
+    SArms, SStmt, SFunc, eval-func, lower-arms, lower-func-sound, lower-generic, lower-stmt,
+    sabort, sassign, sblock, sbulk, scase, sconstant, sdefault, sexit, sif, sinvoke, slabel,
+    sloop, sreturn, sseq, sskip, sstorage, sstore, sswitch, sunreachable, svector, switness
+from std.Bool use cond
+from std.List use List
+from std.Option use Option, some, none
+from std.Path use refl, ◌≡◌, ap, ◌∙◌, fun_ext
+
+abbrev mutual
+  pub lift-body : Body → SStmt
+  lift-body skip = sskip
+  lift-body (s ⨾ more) = sseq (lift-one s) (lift-body more)
+
+  pub lift-one : Statement → SStmt
+  lift-one (assign dst e) = sassign dst e
+  lift-one (store p x) = sstore p x
+  lift-one (vector dst op) = svector dst op
+  lift-one (bulk dst op xs) = sbulk dst op xs
+  lift-one (call dst ref args) = sinvoke dst ref args
+  lift-one (read_constant dst g trait index) = sconstant dst g trait index
+  lift-one (with_storage dst ty b) = sstorage dst ty (lift-body b)
+  lift-one (with_witness x trait ts vars b) = switness x trait ts vars (lift-body b)
+  lift-one (branch x t f) = sif x (lift-body t) (lift-body f)
+  lift-one (switch x cases) = sswitch x (lift-cases cases)
+  lift-one (block b) = sblock (lift-body b)
+  lift-one (loop b) = sloop (lift-body b)
+  lift-one (exit n) = sexit n
+  lift-one (return x) = sreturn x
+  lift-one (label n) = slabel n
+  lift-one (abort k) = sabort k
+  lift-one unreachable = sunreachable
+
+  pub lift-cases : Arms → SArms
+  lift-cases (arm ks b rest) = scase ks (lift-body b) (lift-cases rest)
+  lift-cases (otherwise b) = sdefault (lift-body b)
+
+mutual
+  pub body-roundtrip : (b : Body) → lower-stmt (lift-body b) ≡ b
+  body-roundtrip skip = refl
+  body-roundtrip (s ⨾ more) = rw (statement-roundtrip s, body-roundtrip more) refl
+
+  pub statement-roundtrip : (s : Statement) → lower-stmt (lift-one s) ≡ (s ⨾ skip)
+  statement-roundtrip (assign _ _) = refl
+  statement-roundtrip (store _ _) = refl
+  statement-roundtrip (vector _ _) = refl
+  statement-roundtrip (bulk _ _ _) = refl
+  statement-roundtrip (call _ _ _) = refl
+  statement-roundtrip (read_constant _ _ _ _) = refl
+  statement-roundtrip (with_storage _ _ b) = rw (body-roundtrip b) refl
+  statement-roundtrip (with_witness _ _ _ _ b) = rw (body-roundtrip b) refl
+  statement-roundtrip (branch _ t f) = rw (body-roundtrip t, body-roundtrip f) refl
+  statement-roundtrip (switch _ cases) = rw (arms-roundtrip cases) refl
+  statement-roundtrip (block b) = rw (body-roundtrip b) refl
+  statement-roundtrip (loop b) = rw (body-roundtrip b) refl
+  statement-roundtrip (exit _) = refl
+  statement-roundtrip (return _) = refl
+  statement-roundtrip (label _) = refl
+  statement-roundtrip (abort _) = refl
+  statement-roundtrip unreachable = refl
+
+  pub arms-roundtrip : (cases : Arms) → lower-arms (lift-cases cases) ≡ cases
+  arms-roundtrip (arm _ b rest) = rw (body-roundtrip b, arms-roundtrip rest) refl
+  arms-roundtrip (otherwise b) = rw (body-roundtrip b) refl
+
+abbrev pub lift : Function → SFunc
+lift f = record {
+    terms = f.generics.terms;
+    parameters = f.parameters;
+    result = f.result;
+    variables = f.variables;
+    body = lift-body f.body
+}
+
+pub roundtrip : (f : Function) → lower-generic f.generics.parameter_count (lift f) ≡ f
+roundtrip f = rw (body-roundtrip f.body) refl
+
+pub run : (ctx : Context) (f : Function) (args : List Value) →
+    eval-func ctx (lift f) args ≡ run_function ctx f args
+run ctx f args =
+    let step : eval-func ctx (lift f) args ≡
+          run_function ctx (lower-generic f.generics.parameter_count (lift f)) args =
+            lower-func-sound ctx (lift f) args in
+    step ∙ ap (λ g. run_function ctx g args) (roundtrip f)
+
+-- The caller may use any source tree whose lowering matches this lookup.
+-- This also covers a different grouping of sequential statements.
+abbrev pub interpret : Declarations → Function → SFunc → List Concrete → List Value → Concrete →
+    Tree (Op ⊕ Call) Value
+interpret decls f tree gs args result =
+    prologue f (or_fault (context_of decls f gs) >>= λ ctx.
+      cond (goes_on ctx f args result)
+        (or_fault (check_result ctx f result) >>= λ _. eval-func ctx tree args)
+        (aborting type_overflow))
+
+pub interpret-sound : (decls : Declarations) (f : Function) (tree : SFunc) →
+    lower-generic f.generics.parameter_count tree ≡ f →
+    (gs : List Concrete) (args : List Value) (result : Concrete) →
+    interpret decls f tree gs args result ≡ denotation decls f gs args result
+interpret-sound decls f tree lowered gs args result =
+    let same : (ctx : Context) → eval-func ctx tree args ≡ run_function ctx f args =
+          λ ctx. lower-func-sound ctx tree args ∙ ap (λ g. run_function ctx g args) lowered in
+    ap (λ k. prologue f (or_fault (context_of decls f gs) >>= k))
+      (fun_ext (λ ctx.
+        ap (λ t. cond (goes_on ctx f args result)
+            (or_fault (check_result ctx f result) >>= λ _. t) (aborting type_overflow))
+          (same ctx)))
+
+abbrev pub Calls : Environment → Image → ℕ → Function → Type 0
+Calls env i id f = (tree : SFunc) → lower-generic f.generics.parameter_count tree ≡ f →
+    (gs : List Concrete) (args : List Value) (result : Concrete) →
+      interpret (program env i).declarations f tree gs args result ≡
+      enter (program env i) (invoke (record { id = id; generic_args = gs }) args result)
+
+calls : (env : Environment) (i : Image) (id : ℕ) (f : Function) →
+    (program env i).functions id ≡ some f → Calls env i id f
+calls env i id f lookup tree lowered gs args result =
+    rw lookup (interpret-sound (program env i).declarations f tree lowered gs args result)
+
+-- The written body and its execution come from the same file. On resume,
+-- use the switch on the saved tag before entering the function.
+pub from-file : (env : Environment) (bs : List Bytes) (i : Image) (id : ℕ) (r : Record) →
+    link bs ≡ some i → lookup-id id (functions i) ≡ some r →
+    (d : Definition) × (decode-function r.body ≡ some d) × (pack d ≡ some r.body)
+    × (lower-generic (meaning d).generics.parameter_count (lift (meaning d)) ≡ meaning d)
+    × Calls env i id (meaning d)
+from-file env bs i id r ok found =
+    let row = linked-function env bs i id r (linked bs i ok) found in
+    (row.0, row.1, row.2, roundtrip (meaning row.0), calls env i id (meaning row.0) row.3)
+
+pub record Resolves (bs : List Bytes) (id : ℕ) (f : Function) : Type 0 where
+  pub image : Image
+  pub read : link bs ≡ some image
+  pub checked : Linked bs image
+  pub selects : (env : Environment) → (program env image).functions id ≡ some f
+  pub executes : (env : Environment) → Calls env image id f
+
+pub resolution : (bs : List Bytes) (id : ℕ) (f : Function) →
+    resolve bs id ≡ some f → Resolves bs id f
+resolution bs id f ok = go (link bs) refl
+  where
+    go : (parsed : Option Image) → link bs ≡ parsed → Resolves bs id f
+    go none h = absurd (cc (rw h at ok))
+    go (some i) h =
+        let selected : (env : Environment) → (program env i).functions id ≡ some f = λ _. rw h at ok in
+        record {
+          image = i; read = h; checked = linked bs i h; selects = selected;
+          executes = λ env. calls env i id f (selected env)
+        }

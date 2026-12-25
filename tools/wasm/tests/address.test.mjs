@@ -633,6 +633,12 @@ beyond m n y run stuck =
     trap-result (((site0 [ 11 ]).2 m 0 [] [ 1, 42, 0 ] [] [] st omega omega 1 omega 42 refl).1 omega)
         run stuck
 `
+    const mirStore = read(new URL('./guarded-store.antt', import.meta.url), 'utf8')
+    verifyTerm(evidence.text, mirStore)
+    const overwritten = mirStore.replace('[ 7, 254, 255, 10 ]', '[ 7, 254, 255, 11 ]')
+    assert.notEqual(overwritten, mirStore)
+    assert.throws(() => verifyTerm(evidence.text, overwritten), /TypeMismatch.*guarded-store/)
+
     const signed = '18446744073709551614'
     verifyTerm(claim(254, signed, 'st'))
     assert.throws(() => verifyTerm(claim(255, signed, 'st')), /TypeMismatch.*writes/)

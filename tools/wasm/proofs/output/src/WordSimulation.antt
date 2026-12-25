@@ -1,0 +1,48 @@
+-- Match every prefix of any supported two-argument call with a legal MIR
+-- execution. The caller chooses the definition of visible memory.
+from Prim.Native.Nat use ℕ, ◌<◌, ◌^◌
+from RattleDenotation.Program use Program
+from RattleLanguage.Syntax use u32
+from RattleMemory.Memory use Memory
+from RattleWasm.Binary use Unsigned
+from RattleWasm.Machine use Store, Exported, Callee
+from RattleWasm.Module use Module
+from RattleWasmOutput.MirDecoder use Bytes
+from RattleWasmOutput.MirInitial use Loaded, native
+from RattleWasmOutput.ReadOnly use Returns, exported
+from RattleWasmOutput.ReadOnlyPath use align
+from RattleWasmOutput.WordCall use request, wrapper, match
+from RattleWasmOutput.WordCode use binary, caller, method, done
+from RattleWasmOutput.WordGuest use run
+from RattleWasmOutput.WordMethod use Op, id, definition, apply
+from RattleWasmOutput.WordSteps use steps
+from std.List use [], ◌∷◌
+from std.Option use some
+from std.Path use refl, ◌≡◌
+
+pub record Frames (m : Module) (name : Bytes) (slot : ℕ) (x : Op) (target : ℕ) (bs : Bytes) : Type 0 where
+  pub index : Unsigned 5 bs target done
+  pub visible : Exported m.exports name slot
+  pub public : Callee m slot binary (caller bs)
+  pub internal : Callee m target binary (method x)
+
+pub record Bodies (p : Program) (key : ℕ) (x : Op) : Type 0 where
+  pub agreed : native p ≡ p
+  pub caller : p.functions key ≡ some (wrapper x)
+  pub method : p.functions (id x) ≡ some (definition x)
+
+mod _ (p : Program) (l : Loaded p) (m : Module) (name : Bytes)
+    (key : ℕ) (x : Op) (target : ℕ) (bs : Bytes) (st : Store) (relation : Bytes → Memory → Type 0) where
+  abbrev pub ForAll : Type 0
+  ForAll = (a b : ℕ) → a < 2 ^ 32 → b < 2 ^ 32 →
+      Returns p l m st u32 (apply x a b) (request key a b) name [ a, b ] binary (caller bs) relation
+
+  pub prove : (slot : ℕ) → Frames m name slot x target bs → Bodies p key x →
+      relation st.memory l.memory → ForAll
+  prove slot frames bodies backed a b u v =
+      let calls = match p key x bodies.agreed bodies.caller bodies.method a b u v in
+      let guest = run m st a b x target bs frames.index frames.internal in
+      let source = steps p l.memory key x a b calls in
+      let aligned = align m st p l.memory u32 (apply x a b) guest source in
+      exported p l m st u32 (apply x a b) (request key a b) name [ a, b ] binary (caller bs)
+          relation backed frames.visible frames.public refl aligned

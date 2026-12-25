@@ -1,0 +1,57 @@
+-- Resolve the first matching export. A matching memory or global must
+-- stop the search, even if a later function has the same name.
+from Prim.Native.Nat use ℕ
+from RattleWasm.Machine use Exported, here, later, Callee, callee
+from RattleWasm.Module use Module, Extern, function, memory, global, Export, Code
+from RattleWasm.Typing use Signature
+from RattleWasmOutput.MirDecoder use Bytes, bytes-eq
+from RattleWasmOutput.MirExact use bytes-self, bytes-same
+from native.List use get_elem?
+from std.Bool use Bool, cond, true, false
+from std.List use List, [], ◌∷◌
+from std.Option use Option, some, none
+from std.Path use refl, ◌≡◌, sym
+
+abbrev slot : Extern → Option ℕ
+slot (function i) = some i
+slot memory = none
+slot (global _) = none
+
+abbrev pub find : List Export → Bytes → Option ℕ
+find [] _ = none
+find (e ∷ es) name = cond (bytes-eq e.name name) (slot e.target) (find es name)
+
+first : (key name : Bytes) (x : Extern) (es : List Export) (i : ℕ) →
+    key ≡ name → slot x ≡ some i →
+    Exported (record { name = key; target = x } ∷ es) name i
+first key name (function j) es i eq hit =
+    let same : j ≡ i = cc hit in rw (sym eq, sym same) here
+first _ _ memory _ _ _ bad = absurd (cc bad)
+first _ _ (global _) _ _ _ bad = absurd (cc bad)
+
+pub located : (es : List Export) (name : Bytes) (i : ℕ) →
+    find es name ≡ some i → Exported es name i
+located [] _ _ h = absurd (cc h)
+located (e ∷ es) name i h = choose (located es name i) (bytes-eq e.name name) refl
+  where
+    choose : (find es name ≡ some i → Exported es name i) →
+        (b : Bool) → bytes-eq e.name name ≡ b → Exported (e ∷ es) name i
+    choose _ true eq = first e.name name e.target es i (bytes-same e.name name eq) (rw eq at h)
+    choose next false eq = later (λ same. cc (rw same at eq, bytes-self name)) (next (rw eq at h))
+
+-- The type index is local to this module. Read it again for the callee
+-- instead of assuming that functions with the same type share an index.
+abbrev pub number : Option ℕ → ℕ
+number (some i) = i
+number none = 0
+
+mod _ (m : Module) (i : ℕ) (s : Signature) (c : Code) where
+  abbrev pub Declared : Type 0
+  Declared =
+      let t = number (get_elem? m.functions i) in
+      (get_elem? m.functions i ≡ some t)
+      × (get_elem? m.types t ≡ some s)
+      × (get_elem? m.codes i ≡ some c)
+
+  pub resolve : Declared → Callee m i s c
+  resolve (typed, signature, body) = callee typed signature body

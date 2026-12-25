@@ -1,0 +1,151 @@
+-- Use the addresses proposed for this module and assign the remaining
+-- statics to private MIR blocks. The two loader passes validate the choice.
+from Prim.Native.Nat use ℕ
+from RattleDenotation.Program use Program, no_foreign_code
+from RattleMachine.Statics use Placement, initial_memory
+from RattleLanguage.Target use x86_64
+from RattleMemory.Memory use Memory
+from RattleWasm.Machine use Store, Instantiated
+from RattleWasm.Numeric use Scalar
+from RattleWasmOutput.CounterLinks use Library
+from RattleWasmOutput.InitialMemory use accepts, checked, fresh
+from RattleWasmOutput.InstalledMemory use With
+from RattleWasmOutput.MemoryOwned use earlier, hidden
+from RattleWasmOutput.MemorySimulation use BacksMemory
+from RattleWasmOutput.MirBlocks use blocks, contents, initialized, prepared, split
+from RattleWasmOutput.MirBoot use
+    code, extend, boot, public-data, library-data, partition, value, success
+from RattleWasmOutput.MirDecoder use Bytes
+from RattleWasmOutput.MirFile use File, decode-file
+from RattleWasmOutput.MirInitial use Loaded, world
+from RattleWasmOutput.MirInstalled use Certified
+from RattleWasmOutput.MirPackage use Link
+from RattleWasmOutput.MirTogether use Standard
+from RattleWasmOutput.ReadOnly use Refinement
+from RattleWasmOutput.Sections use static-module
+from RattleWasmOutput.StaticDialogue use Reply, answers, match, Entry, linked
+from RattleWasmOutput.StaticImage use Addresses, at-addresses, Linked
+from RattleWasmOutput.StaticIndex use View, view, prefix
+from RattleWasmOutput.StaticSimulation use Checked, bind
+from RattleWasmOutput.StaticSource use Event, returns
+from native.List use length
+from std.Bool use true, false
+from std.List use List, ◌++◌
+from std.Option use some, none
+from std.Path use ◌≡◌, ◌∙◌, ap, subst
+
+abbrev pub Allocated : Bytes → List Library → Addresses → Type 0
+Allocated b xs positions = elim (decode-file b) [
+    | none ↦ ⊥
+    | some app ↦
+        let p = code xs app no_foreign_code in
+        boot (initial_memory p (extend (at-addresses positions))) ≡ true
+]
+
+abbrev pub Answers : Bytes → List Library → Addresses → ℕ → List Event → List Reply → Type 0
+Answers b xs positions n es rs = elim (decode-file b) [
+    | none ↦ ⊥
+    | some app ↦
+        let p = code xs app no_foreign_code in
+        let tail = blocks p (extend (at-addresses positions)) (public-data app) in
+        (lib : Memory) → View (library-data xs) n lib tail →
+            answers p (lib ++ tail) (world (lib ++ tail)) es rs
+]
+
+abbrev pub Visible : Bytes → Bytes → List Library → Addresses → Type 0
+Visible b file xs positions = elim (decode-file b) [
+    | none ↦ ⊥
+    | some app ↦ elim (static-module false file) [
+        | none ↦ ⊥
+        | some m ↦ elim m.memory [
+            | none ↦ ⊥
+            | some l ↦
+                let p = code xs app no_foreign_code in
+                let tail = blocks p (extend (at-addresses positions)) (public-data app) in
+                accepts l m.segments tail ≡ true
+          ]
+      ]
+]
+
+pub record Inputs (b file : Bytes) (xs : List Library) (positions : Addresses)
+    (n v : ℕ) (es : List Event) (rs : List Reply) : Type 0 where
+  pub kit : Certified b xs none
+  pub joined : Link b xs
+  pub depth : Standard b
+  pub placed : Allocated b xs positions
+  pub shared : Visible b file xs positions
+  pub count : length (library-data xs) ≡ n
+  pub body : Entry b v rs
+  pub memory : Answers b xs positions n es rs
+
+mod _ {b file : Bytes} {positions : Addresses} (pair : Linked b file positions)
+    {xs : List Library} {n v : ℕ} {es : List Event} {rs : List Reply}
+    (evidence : Inputs b file xs positions n v es rs) where
+  abbrev app : File
+  app = evidence.joined.application
+  abbrev pl : Placement x86_64
+  pl = extend (at-addresses positions)
+
+  abbrev pub source : Program
+  source = code xs app no_foreign_code
+
+  abbrev pub before : Memory
+  before = blocks source pl (library-data xs)
+
+  abbrev tail : Memory
+  tail = blocks source pl (public-data app)
+
+  abbrev pub start : Loaded source
+  start =
+      let ram = initial_memory source pl in
+      let ready : boot ram ≡ true = rw evidence.joined.source at evidence.placed in
+      record { placement = pl; memory = value ram; ready = success ram ready }
+
+  layout : start.memory ≡ before ++ tail
+  layout = contents source start ∙
+      ap (blocks source pl) (partition xs app no_foreign_code) ∙
+      split source pl (library-data xs) (public-data app)
+
+  pub index : View (library-data xs) n before tail
+  index =
+      let names = subst (prepared source pl) (partition xs app no_foreign_code) (initialized source start) in
+      let ok = prefix source pl (library-data xs) (public-data app) names in
+      view source pl (library-data xs) n tail ok evidence.count
+
+  pub at-index : {other : List Reply} → Answers b xs positions n es other →
+      answers source (before ++ tail) (world (before ++ tail)) es other
+  at-index proposed = (rw evidence.joined.source at proposed) before index
+
+  pub execute : returns source start.memory v es
+  execute =
+      let replies = at-index evidence.memory in
+      let body = linked b xs evidence.joined v rs evidence.depth evidence.body in
+      rw layout (match source (before ++ tail) v es rs body replies)
+
+  pub shared : (st : Store) → Instantiated pair.core st →
+      With before BacksMemory st.memory start.memory
+  shared st init =
+      let fits : accepts pair.agrees.limits pair.core.segments tail ≡ true =
+            rw (evidence.joined.source, pair.guest, pair.agrees.bounds) at evidence.shared in
+      let bytes = checked pair.core pair.agrees.limits tail pair.agrees.bounds fits in
+      record {
+        application = tail; full = layout;
+        sealed = earlier before tail (rw layout at (hidden source start));
+        shared = bytes.every st init
+      }
+
+  pub record Execution : Type 0 where
+    pub mir : returns source start.memory v es
+    pub actual : Refinement source start pair.core (fresh pair.core pair.agrees.limits) v
+        (With before BacksMemory)
+    pub every : (st : Store) → Instantiated pair.core st →
+        Refinement source start pair.core st v (With before BacksMemory)
+
+  pub prove : {ls : List Scalar} {code : Bytes} → Checked pair v ls code es → Execution
+  prove checked-call =
+      let run = bind pair v checked-call.guest source start (With before BacksMemory) execute in
+      record {
+        mir = execute;
+        actual = run _ pair.agrees.shared.starts (shared _ pair.agrees.shared.starts);
+        every = λ st ok. run st ok (shared st ok)
+      }

@@ -1,0 +1,159 @@
+-- Match the MIR side of a read-only call to the actual memory operations.
+-- A successful load also records the access in the machine's history.
+from Prim.Native.Nat use ℕ, ◌+◌, ◌^◌
+from RattleDenotation.Operations use
+    Call, Op, on_world, plain, reserve, Room
+from RattleDenotation.Program use Program, enter, no_foreign_code
+from RattleIntegers.Integer use pos
+from RattleLanguage.Bytes use read_digits
+from RattleLanguage.MemoryOp use load, find_static
+from RattleLanguage.Syntax use u8
+from RattleLanguage.Value use Value
+from RattleMachine.Statics use initial_memory
+from RattleMachine.Machine use State, running, Step, schedules, moves, performs, halts, halted, returned
+from RattleMachine.Thread use Computation, at_node, new_thread, calls, reserves, returns as returns-to
+from RattleMachine.World use World, perform
+from RattleMemory.Memory use Memory
+from RattleMemory.Result use Result, done, undefined, impossible
+from RattleTrees.Node use Node, ret, op, ◌⊕◌
+from RattleTrees.Proofs.Tree use root-node
+from RattleTrees.Tree use root, pure
+from RattleWasm.Typing use memory-exponent
+from RattleWasmOutput.MirInitial use world, alone
+from RattleWasmOutput.MirLink use link, program
+from RattleWasmOutput.MirStartup use heap, target
+from RattleWasmOutput.StaticImage use Addresses, at-addresses, Linked
+from RattleWasmOutput.StaticLoad use select
+from RattleWasmOutput.Trace use entry
+from std.List use List, [], ◌∷◌
+from std.Logic use inl
+from std.Option use some, none
+from std.Path use refl, ◌≡◌, subst
+
+abbrev Words : Type 0
+Words = List ℕ
+
+abbrev pub Head : Type 0
+Head = Node (Op ⊕ Call) Value Computation
+
+pub data Event : Type 0 where
+  space : Room → Event
+  address : (id base : ℕ) → Event
+  access : (fn pc id delta base value opcode offset : ℕ) → Event
+
+abbrev pub continue : {A : Type 0} → Result (A × World) → (A → World → Type 0) → Type 0
+continue (done (a, w)) then = then a w
+continue _ _ = ⊥
+
+abbrev pub Quiet : Memory → World → Type 0
+Quiet ram w = (w.memory ≡ ram) × (w.sleepers ≡ []) × (w.trace ≡ [])
+
+unpack : {A : Type 0} (answer : Result (A × World)) (f : A → World → Type 0) →
+    continue answer f → (a : A) × (w : World) × (answer ≡ done (a, w)) × f a w
+unpack (done (a, w)) f ok = (a, w, refl, ok)
+unpack undefined f bad = absurd bad
+unpack impossible f bad = absurd bad
+
+abbrev pub at : World → Head → State
+at w h = running [ at_node h [ pure ] ] w
+
+mod _ (p : Program) (ram : Memory) (v : ℕ) where
+  abbrev pub follows : List Event → World → Head → Type 0
+  follows [] w (ret value) = value ≡ Value.int u8 (pos v)
+  follows (space room ∷ rest) w (op (inl (reserve r)) next) =
+      (r ≡ room) × follows rest w (root (next tt))
+  follows (address id base ∷ rest) w (op (inl (on_world (plain (find_static key)))) next) =
+      (key ≡ id) × continue (perform p.declarations.target 0 (plain (find_static key)) tt w)
+        (λ ptr after. (ptr.address ≡ base) × Quiet ram after × follows rest after (root (next ptr)))
+  follows (access fn pc id delta base value opcode off ∷ rest) w
+      (op (inl (on_world (plain (load ptr size align)))) next) =
+      (select ram id delta ≡ some ptr) × (base + off ≡ ptr.address)
+      × (size ≡ 2 ^ memory-exponent opcode)
+      × continue (perform p.declarations.target 0 (plain (load ptr size align)) tt w)
+          (λ bytes after. (read_digits size bytes ≡ some value) × Quiet ram after
+            × follows rest after (root (next bytes)))
+  follows _ _ _ = ⊥
+
+  abbrev pub returns : List Event → Type 0
+  returns es = follows es (world ram) (root (enter p entry))
+
+  pub record Cursor (es : List Event) : Type 0 where
+    pub current : World
+    pub quiet : Quiet ram current
+    pub head : Head
+    pub checked : follows es current head
+
+  abbrev pub state : {es : List Event} → Cursor es → State
+  state c = at c.current c.head
+
+  pub first : {es : List Event} → returns es →
+      (s : Cursor es) × Step p (alone ram (new_thread entry)) (state s)
+  first ok =
+      (record { current = world ram; quiet = (refl, refl, refl); head = root (enter p entry); checked = ok },
+        schedules _ _ 0 _ refl refl (moves (calls entry pure [])))
+
+  mod _ (es : List Event) (w : World) (quiet : Quiet ram w) where
+    progress : (event : Event) (h : Head) → follows (event ∷ es) w h →
+        (s : Cursor es) × Step p (at w h) (state s)
+    progress (space room) (op (inl (reserve r)) next) ok =
+        (record { current = w; quiet = quiet; head = root (next tt); checked = ok.1 },
+         schedules _ _ 0 _ refl (rw quiet.1 refl) (moves (reserves r next [ pure ])))
+    progress (address id base) (op (inl (on_world (plain (find_static key)))) next) ok =
+        let request = plain (find_static key) in
+        let hit = unpack (perform p.declarations.target 0 request tt w)
+              (λ ptr after. (ptr.address ≡ base) × Quiet ram after × follows es after (root (next ptr))) ok.1 in
+        (record { current = hit.1; quiet = hit.3.1; head = root (next hit.0); checked = hit.3.2 },
+         schedules _ _ 0 _ refl (rw quiet.1 refl) (performs request next [ pure ] tt hit.0 hit.1 hit.2))
+    progress (access fn pc id delta base value opcode off)
+        (op (inl (on_world (plain (load ptr size align)))) next) ok =
+        let request = plain (load ptr size align) in
+        let hit = unpack (perform p.declarations.target 0 request tt w)
+              (λ bytes after. (read_digits size bytes ≡ some value) × Quiet ram after
+                × follows es after (root (next bytes))) ok.3 in
+        (record { current = hit.1; quiet = hit.3.1; head = root (next hit.0); checked = hit.3.2 },
+         schedules _ _ 0 _ refl (rw quiet.1 refl) (performs request next [ pure ] tt hit.0 hit.1 hit.2))
+    progress _ _ bad = absurd bad
+
+  pub advance : {es : List Event} {e : Event} → (c : Cursor (e ∷ es)) →
+      (s : Cursor es) × Step p (state c) (state s)
+  advance {es} {e} c = progress es c.current c.quiet e c.head c.checked
+
+  abbrev pub leaving : World → State
+  leaving w = running [ at_node (ret (Value.int u8 (pos v))) [] ] w
+
+  pub resume : (c : Cursor []) → Step p (state c) (leaving c.current)
+  resume c = ready c.head c.checked
+    where
+      ready : (h : Head) → follows [] c.current h → Step p (at c.current h) (leaving c.current)
+      ready (ret x) value = rw value (
+          subst (λ nd. Step p (at c.current (ret (Value.int u8 (pos v))))
+                   (running [ at_node nd [] ] c.current))
+            (root-node {E = Op ⊕ Call} (ret (Value.int u8 (pos v))))
+            (schedules _ _ 0 _ refl (rw c.quiet.1 refl) (moves (returns-to (Value.int u8 (pos v)) pure []))))
+      ready _ bad = absurd bad
+
+  pub finish : (w : World) → Quiet ram w →
+      Step p (leaving w) (halted (returned (Value.int u8 (pos v))) [])
+  finish w q =
+      subst (λ trace. Step p (leaving w) (halted (returned (Value.int u8 (pos v))) trace))
+        q.2 (schedules _ _ 0 _ refl (rw q.1 refl) (halts _ (returned _) refl))
+
+abbrev loaded : Program → ℕ → List Event → Result Memory → Type 0
+loaded p v es (done ram) = returns p ram v es
+loaded _ _ _ _ = ⊥
+
+abbrev pub from-file : Words → Addresses → ℕ → List Event → Type 0
+from-file app xs v es = elim (link [ heap app, app ]) [
+    | none ↦ ⊥
+    | some i ↦
+        let p = program (target no_foreign_code) i in
+        loaded p v es (initial_memory p (at-addresses xs))
+]
+
+pub linked : {app file : Words} {xs : Addresses} (pair : Linked app file xs) →
+    (v : ℕ) (es : List Event) → from-file app xs v es →
+    returns (program (target no_foreign_code) pair.image) pair.agrees.source.memory v es
+linked {xs} pair v es ok =
+    let p = program (target no_foreign_code) pair.image in
+    let read : loaded p v es (initial_memory p (at-addresses xs)) = rw pair.decoded at ok in
+    subst (loaded p v es) (rw pair.agrees.placed at pair.agrees.source.ready) read
