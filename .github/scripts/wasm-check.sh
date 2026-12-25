@@ -170,6 +170,9 @@ node tools/wasm/proofs/check.mjs
 # Each linked proof loads all seven MIR libraries. Run at most two at once.
 RATTLE_HOST_HOME="$work/prefix/wasm" node --test --test-concurrency=2 \
     tools/wasm/tests/{mir,statics,divergence,word-proof,counter-proof}.test.mjs
+# Check the installed ticket example, a second fare and altered guest calls.
+cmp tools/wasm/examples/tickets/main.rt "$work/prefix/wasm/examples/tickets/main.rt"
+env -u RATTLE_WASM_STAGE RATTLE_HOST_HOME="$work/prefix/wasm" node --test tools/wasm/tests/finite-proof.test.mjs
 RATTLE_HOST_HOME="$work/prefix/wasm" node tools/wasm/tests/mir-libraries.mjs
 node tools/wasm/proofs/check-entry.mjs "$work/external project"
 RATTLE_HOST_HOME="$work/prefix/wasm" node --test tools/wasm/tests/{entry,proof,address,host-step,casts}.test.mjs
