@@ -9,13 +9,15 @@ from RattleWasmOutput.CounterCode use Code, decode
 from RattleWasmOutput.CounterExecution use imports
 from RattleWasmOutput.CounterMemory use Bytes
 from RattleWasmOutput.Entry use source
-from RattleWasmOutput.MirDecoder use Found, Record, UnitHasFunction, bytes-eq, decode-unit, found
+from RattleWasmOutput.MirDecoder use Found, UnitHasFunction, found
 from RattleWasmOutput.MirSource use Resolves, resolution
 from RattleWasmOutput.MirLink use resolve as lookup-function
 from RattleWasmOutput.PureCall use
     Computes, Expr, Functions, Selects, Simulates, ValidExpr, calculate, code, computes, convert,
     simulate, syntax
 from RattleWasmOutput.PureSource use Function, manifest, parse
+use RattleWasmOutput.PublicNames
+from RattleWasmOutput.PublicNames use functions
 from RattleWasmOutput.MirTogether use Standard
 from RattleWasmOutput.MirStartup use Startup
 from RattleWasmOutput.GuestStartup use Started
@@ -29,7 +31,7 @@ from RattleWasmOutput.StructuredSource use eval-func, lower-func, lower-func-sou
 from native.Bool use eqb, ltb, ltb-eq-true_iff
 from native.List use take
 from std.Bool use Bool, cond, true, false
-from std.List use List, [], ◌++◌, ◌∷◌
+from std.List use List, [], ◌∷◌, map
 from std.Option use Option, none, some
 from std.Path use ◌≡◌
 
@@ -54,22 +56,14 @@ valid (calculate (using toggle k)) h = ((ltb-eq-true_iff _ _).0 h.0, tt)
 valid (calculate (using quotient k)) h = ((ltb-eq-true_iff _ _).0 h.0, (ltb-eq-true_iff _ _).0 h.1)
 valid (calculate (using remainder k)) h = ((ltb-eq-true_iff _ _).0 h.0, (ltb-eq-true_iff _ _).0 h.1)
 
-abbrev matches : Bytes → List Record → List ℕ
-matches _ [] = []
-matches key (r ∷ rs) = let tail = matches key rs in cond (bytes-eq key r.name) (r.id ∷ tail) tail
-
 abbrev name : Function → Bytes
-name f = ascii "app::" ++ f.key
+name f = PublicNames.name f.key
 
 abbrev ids : Bytes → Function → Option (List ℕ)
-ids mir f = decode-unit mir >>= λ u. some (matches (name f) u.functions)
-
-abbrev first : Option (List ℕ) → ℕ
-first (some (x ∷ _)) = x
-first _ = 0
+ids mir f = PublicNames.ids mir f.key
 
 abbrev pub symbol : Bytes → Function → ℕ
-symbol mir f = first (ids mir f)
+symbol mir f = PublicNames.symbol mir f.key
 
 abbrev pub resolve : Bytes → List Function → Functions
 resolve _ [] _ = none
@@ -147,12 +141,7 @@ link mir file rows slot (f ∷ fs) standard boot guest shared
       link mir file rows (suc slot) fs standard boot guest shared tail)
 
 abbrev table : ℕ → List Function → List (Bytes × (ℕ × ℕ))
-table _ [] = [ (ascii "memory", (2, 0)), (ascii "_start", (0, 13)), (ascii "rattle_map", (0, 3)) ]
-table slot (f ∷ fs) = (f.key, (0, slot)) ∷ table (suc slot) fs
-
-abbrev functions : Option (List Function) → List Function
-functions (some fs) = fs
-functions none = []
+table slot fs = PublicNames.table slot (map (λ f. f.key) fs)
 
 abbrev pub terms : List Bytes
 terms = [ ascii "The engine validates the module and implements the integer Core instructions.",

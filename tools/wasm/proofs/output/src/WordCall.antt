@@ -1,6 +1,7 @@
 -- Match the public function and its call to core for every argument pair.
 -- Both values flow through the MIR frame, including the method's return.
 from Prim.Native.Nat use ℕ, ◌<◌, ◌^◌
+from RattleDenotation.Context use Context
 from RattleDenotation.Denotation use
     and_then, finish_with, or_fault, reserving, returned_value, run_body, run_function
 from RattleDenotation.Operations use Invocation, for_frame, for_tables, call
@@ -37,9 +38,9 @@ syntax method = record {
 abbrev pub wrapper : Op → Function
 wrapper method = lower-func (syntax method)
 
-pub lowers : (method : Op) (args : List Value) →
-    eval-func source (syntax method) args ≡ run_function source (wrapper method) args
-lowers method args = lower-func-sound source (syntax method) args
+pub lowers : (method : Op) (ctx : Context) (args : List Value) →
+    eval-func ctx (syntax method) args ≡ run_function ctx (wrapper method) args
+lowers method ctx = lower-func-sound ctx (syntax method)
 
 abbrev pub request : ℕ → ℕ → ℕ → Invocation
 request key a b = call (record { id = key; generic_args = [] }) [ word a, word b ] (scalar (int u32))

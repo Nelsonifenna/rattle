@@ -1,0 +1,38 @@
+-- Check the binding of both arguments. Even for a commutative method a
+-- different receiver or a repeated argument changes the program we read.
+from Prim.Native.Nat use ℕ
+from RattleWasmOutput.MirDecoder use Bytes, bytes-eq
+from RattleWasmOutput.PureSource use Reader, declarations, interface, name, same, prefer
+from RattleWasmOutput.Source use word, token, ◌>>=◌
+from RattleWasmOutput.WordMethod use Op, plus, minus, times
+from std.Bool use cond, true
+from std.List use List, map
+from std.Option use Option, some, none
+
+pub record Function : Type 0 where
+  pub key : Bytes
+  pub operation : Op
+
+abbrev method : Reader Op
+method bs = prefer (word "wrapping_add" bs >>= λ rest. some (plus, rest)) (
+    prefer (word "wrapping_sub" bs >>= λ rest. some (minus, rest))
+      (word "wrapping_mul" bs >>= λ rest. some (times, rest)))
+
+abbrev argument : Reader Bytes
+argument bs = name bs >>= λ arg. token ":" arg.1 >>= word "u32" >>= λ rest. some (arg.0, rest)
+
+abbrev definition : Reader Function
+definition bs =
+    word "pub" bs >>= word "fn" >>= name >>= λ id.
+    token "(" id.1 >>= argument >>= λ a. token "," a.1 >>= argument >>= λ b.
+    cond (bytes-eq a.0 b.0) none (
+      token ")" b.1 >>= token "->" >>= word "u32" >>= token "{"
+      >>= same a.0 >>= token "." >>= method >>= λ f.
+      token "(" f.1 >>= same b.0 >>= token ")" >>= token "}" >>= λ rest.
+      some (record { key = id.0; operation = f.0 }, rest))
+
+abbrev pub parse : ℕ → Bytes → Option (List Function)
+parse = declarations definition (λ f. f.key)
+
+abbrev pub manifest : List Function → Bytes → Option Bytes
+manifest fs = interface true (map (λ f. f.key) fs)

@@ -1,0 +1,33 @@
+-- Look up a public name in the application first. The proof also checks
+-- that the same ID still selects this body after all libraries are linked.
+from Prim.Native.Nat use ℕ, suc
+from RattleWasmOutput.MirDecoder use Bytes, Record, bytes-eq, decode-unit, ◌>>=◌
+from RattleWasmOutput.Source use ascii
+from std.Bool use cond
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Option use Option, some, none
+
+abbrev matches : Bytes → List Record → List ℕ
+matches _ [] = []
+matches key (r ∷ rs) = let tail = matches key rs in cond (bytes-eq key r.name) (r.id ∷ tail) tail
+
+abbrev pub name : Bytes → Bytes
+name key = ascii "app::" ++ key
+
+abbrev pub ids : Bytes → Bytes → Option (List ℕ)
+ids mir key = decode-unit mir >>= λ u. some (matches (name key) u.functions)
+
+abbrev first : Option (List ℕ) → ℕ
+first (some (x ∷ _)) = x
+first _ = 0
+
+abbrev pub symbol : Bytes → Bytes → ℕ
+symbol mir key = first (ids mir key)
+
+abbrev pub table : ℕ → List Bytes → List (Bytes × (ℕ × ℕ))
+table _ [] = [ (ascii "memory", (2, 0)), (ascii "_start", (0, 13)), (ascii "rattle_map", (0, 3)) ]
+table slot (key ∷ keys) = (key, (0, slot)) ∷ table (suc slot) keys
+
+abbrev pub functions : {A : Type 0} → Option (List A) → List A
+functions (some fs) = fs
+functions none = []

@@ -1,0 +1,95 @@
+-- Every call starts at the selected export of the decoded module. Resolve
+-- the second frame in the installed core file and enter both functions in
+-- the same linked program, with the memory its loader actually produced.
+from Prim.Native.Nat use ℕ, suc
+from RattleWasm.Machine use Store, Instantiated
+from RattleWasm.Module use Module
+from RattleWasmOutput.CounterLinks use Library
+from RattleWasmOutput.GuestStartup use fresh
+from RattleWasmOutput.InstalledMemory use With, scalar
+from RattleWasmOutput.LaunchMemory use pair
+from RattleWasmOutput.MemorySimulation use BacksMemory
+from RattleWasmOutput.MirBoot use Ready, Initialized, initialize, code
+from RattleWasmOutput.MirDecoder use Bytes
+from RattleWasmOutput.MirExpanded use libraries
+from RattleWasmOutput.MirInitial use same
+from RattleWasmOutput.MirInstalled use Certified
+from RattleWasmOutput.MirPackage use Link, image
+from RattleWasmOutput.MirStartup use Host, target as environment
+from RattleWasmOutput.MirTogether use Standard, retains, limit
+from RattleWasmOutput.PublicNames use symbol
+from RattleWasmOutput.WordCall use wrapper
+from RattleWasmOutput.WordLink use All, WordEvidence, target, immediate
+from RattleWasmOutput.WordMethod use Op, plus, minus, times, Present, resolves
+from RattleWasmOutput.WordSimulation use ForAll, prove
+from RattleWasmOutput.WordSource use Function
+from std.List use List, [], ◌∷◌
+from std.Option use none
+from std.Path use refl
+
+abbrev pub Methods : Bytes → List Library → Type 0
+Methods b xs = Present plus b xs × Present minus b xs × Present times b xs
+
+present : {b : Bytes} {xs : List Library} → Methods b xs → (x : Op) → Present x b xs
+present h plus = h.0
+present h minus = h.1
+present h times = h.2
+
+mod _ {b : Bytes} {xs : List Library} (joined : Link b xs) (init : Initialized b xs joined)
+    (h : Host) (m : Module) (st : Store) where
+  abbrev pub Calls : ℕ → List Function → Type 0
+  Calls _ [] = Unit {0}
+  Calls slot (f ∷ fs) =
+      ForAll (code xs joined.application h) (init.loaded h) m f.key
+          (symbol b f.key) f.operation (target m slot) (immediate m slot) st
+          (With (init.libraries h) BacksMemory)
+      × Calls (suc slot) fs
+
+  mod _ (depth : Standard b) (kit : Certified b xs none) (core : Methods b xs)
+      (memory : With (init.libraries h) BacksMemory st.memory (init.loaded h).memory) where
+    run : (slot : ℕ) (fs : List Function) → All b m slot fs → Calls slot fs
+    run _ [] _ = tt
+    run slot (f ∷ fs) (row, more) =
+        let p = code xs joined.application h in
+        let key = symbol b f.key in
+        let x = f.operation in
+        let i = image xs joined.application in
+        let caller = retains b key (wrapper x) row.resolved (environment h) (libraries xs) [] i joined.parsed in
+        let method = resolves x kit i joined.parsed (present {b = b} {xs = xs} core x) in
+        let agreed = same p refl (limit b depth (libraries xs) [] i joined.parsed) in
+        (prove p (init.loaded h) m f.key key x (target m slot) (immediate m slot) st
+             (With (init.libraries h) BacksMemory) slot row.frames
+             (record { agreed = agreed; caller = caller; method = method }) memory,
+          run (suc slot) fs more)
+
+mod _ {src abi b file : Bytes} {terms : List Bytes} {count : ℕ} {xs : List Library}
+    (app : WordEvidence src abi b file terms count) (joined : Link b xs)
+    (init : Initialized b xs joined) (kit : Certified b xs none) (core : Methods b xs) (h : Host) where
+  execute : (st : Store) → Instantiated app.guest.core st →
+      Calls joined init h app.guest.core st 15 app.exports
+  execute st loaded =
+      let shared = pair app.guest (app.small.loaded h).memory (app.bytes h) in
+      let seen = scalar init h app.small app.guest shared in
+      run joined init h app.guest.core st app.depth kit core (seen.every st loaded) 15 app.exports app.calls
+
+pub record Certificate (src abi b file : Bytes) (terms : List Bytes) (count : ℕ)
+    (xs : List Library) : Type 0 where
+  pub application : WordEvidence src abi b file terms count
+  pub kit : Certified b xs none
+  pub joined : Link b xs
+  pub methods : Methods b xs
+  pub init : Initialized b xs joined
+  pub initial : (h : Host) → Calls joined init h application.guest.core fresh 15 application.exports
+  pub every : (h : Host) (st : Store) → Instantiated application.guest.core st →
+      Calls joined init h application.guest.core st 15 application.exports
+
+pub certify : {src abi b file : Bytes} {terms : List Bytes} {count : ℕ} {xs : List Library} →
+    WordEvidence src abi b file terms count → Certified b xs none →
+    Link b xs → Ready b xs → Methods b xs → Certificate src abi b file terms count xs
+certify {b = b} {xs = xs} app kit joined ready methods =
+    let init = initialize b xs joined ready in
+    record {
+      application = app; kit = kit; joined = joined; methods = methods; init = init;
+      initial = λ h. execute app joined init kit methods h fresh app.guest.loaded;
+      every = execute app joined init kit methods
+    }

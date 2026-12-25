@@ -144,3 +144,7 @@ pub mod WordGuest
 pub mod WordSimulation
 pub mod IndexBytes
 pub mod CoreLookup
+pub mod WordSource
+pub mod PublicNames
+pub mod WordLink
+pub mod WordLaunch
