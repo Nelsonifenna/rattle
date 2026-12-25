@@ -1,0 +1,56 @@
+-- The echo descriptor stays in the MIR store. Only the allocator
+-- block needs a guest address. The import receives a scalar.
+from RattleMachine.Machine use State
+from RattleMemory.Memory use Memory, static
+from RattleWasmOutput.CounterLinks use Library
+from RattleWasmOutput.Crossings use Encodes, crossing
+from RattleWasmOutput.Echo use initial
+from RattleWasmOutput.EchoSource use echo-id, foreign-id, wrapper
+from RattleWasmOutput.InitialMemory use backed
+from RattleWasmOutput.InstalledMemory use With
+from RattleWasmOutput.LaunchMemory use Ready, During, preserve
+from RattleWasmOutput.MemorySimulation use BacksMemory
+from RattleWasmOutput.MirBoot use Initialized
+from RattleWasmOutput.MirDecoder use Bytes
+from RattleWasmOutput.MirInitial use Keeps
+from RattleWasmOutput.MirPackage use Link
+from RattleWasmOutput.MirStartup use Host, Startup
+from RattleWasmOutput.Source use ascii
+from std.List use List, [], ◌∷◌
+from std.Option use some
+from std.Path use refl, ◌≡◌
+
+abbrev descriptor : Bytes
+descriptor = crossing echo-id (ascii "app::echo") 0 (some (ascii "echo")) wrapper
+
+abbrev pub Recorded : Memory → Type 0
+Recorded (d ∷ h ∷ []) = Encodes d 14446109398715108359 descriptor ×
+    (h.kind ≡ static 3852576217429683458) × Ready [ h ]
+Recorded _ = ⊥
+
+abbrev pub Split : Bytes → Memory → Type 0
+Split bs (d ∷ h ∷ []) = Encodes d 14446109398715108359 descriptor ×
+    (h.kind ≡ static 3852576217429683458) × BacksMemory bs [ h ]
+Split _ _ = ⊥
+
+visible : (ram : Memory) → Recorded ram → Split initial.memory ram
+visible (d ∷ h ∷ []) proof = (proof.0, proof.1, backed 8519680 [] [ h ] refl proof.2)
+visible _ bad = absurd bad
+
+pub record Paired (lib ram : Memory) : Type 0 where
+  pub first : With lib Split initial.memory ram
+  pub prefix : (xs : Bytes) (s : State) → Keeps ram s → xs ≡ initial.memory →
+      During (With lib Split) xs s
+
+pub paired : {b : Bytes} {xs : List Library} {joined : Link b xs} →
+    (init : Initialized b xs joined) (host : Host) (small : Startup b (some foreign-id)) →
+    Recorded (small.loaded host).memory → Paired (init.libraries host) (init.loaded host).memory
+paired init host small proof =
+    let app = (small.loaded host).memory in
+    let actual = (init.loaded host).memory in
+    let R = With (init.libraries host) Split in
+    let first : R initial.memory actual = record {
+        application = app; full = init.all host (some foreign-id) small;
+        sealed = init.sealed host; shared = visible app proof
+    } in
+    record { first = first; prefix = preserve R initial.memory actual first }

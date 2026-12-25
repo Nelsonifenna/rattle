@@ -23,7 +23,7 @@ symbol none = [ 0 ]
 symbol (some s) = 1 ∷ name s
 
 -- These signatures have only scalar arguments. Each gets a zero slice flag.
-abbrev crossing : ℕ → Bytes → ℕ → Option Bytes → Function → Bytes
+abbrev pub crossing : ℕ → Bytes → ℕ → Option Bytes → Function → Bytes
 crossing id path role external f =
     let header = encode-function (record f { variables = []; body = skip }) in
     let n = length f.parameters in

@@ -1,0 +1,94 @@
+-- Resolve both calls in the installed program before applying the
+-- synchronous echo contract. The host sees the original binary64 bits.
+from RattleDenotation.Denotation use reserving, run_function
+from RattleDenotation.Operations use for_frame
+from RattleDenotation.Program use Program, enter
+from RattleIeee.Float use binary64
+from RattleLanguage.Syntax use float
+from RattleLanguage.Types use scalar
+from RattleMachine.Machine use State, Step, halted, returned
+from RattleMachine.Thread use new_thread
+from RattleTrees.Node use op
+from RattleTrees.Proofs.Tree use pure-bind
+from RattleTrees.Tree use node, pure
+from RattleWasmOutput.CounterLinks use Library
+from RattleWasmOutput.EchoSource use
+    one, caller, wrapper, invoke, echo-id, foreign-id, after, forward, result, agreement
+from RattleWasmOutput.Entry use source
+from RattleWasmOutput.MirBoot use Initialized, code
+from RattleWasmOutput.MirDecoder use Bytes
+from RattleWasmOutput.MirExpanded use libraries
+from RattleWasmOutput.MirInitial use alone, Loaded, native, same
+from RattleWasmOutput.MirInstalled use Certified, outside
+from RattleWasmOutput.MirLink use resolve
+from RattleWasmOutput.MirPackage use Link, image
+from RattleWasmOutput.MirSource use resolution
+from RattleWasmOutput.MirStartup use Host, target
+from RattleWasmOutput.MirTogether use Standard, retains, limit
+from RattleWasmOutput.ScalarFrames use pending, replied, before, back, exchange
+from RattleWasmOutput.ScalarTrace use Local, pause
+from RattleWasmOutput.Trace use entry, main-id
+from std.Bool use true
+from std.List use List, [], ◌∷◌
+from std.Logic use inr
+from std.Option use some
+from std.Path use refl, ◌≡◌, ap, ◌∙◌
+
+abbrev pub Identity : Host → Type 0
+Identity f = f foreign-id [ one ] (scalar (float binary64)) ≡ pure one
+
+abbrev pub Direct : Bytes → Type 0
+Direct file = (resolve [ file ] main-id ≡ some caller) ×
+    (resolve [ file ] echo-id ≡ some wrapper) × Standard file
+
+pub record Calls (p : Program) : Type 0 where
+  pub initial : Loaded p
+  pub main : enter p entry ≡ reserving true for_frame (node (op (inr (invoke echo-id)) after))
+  pub bridge : enter p (invoke echo-id) ≡ reserving true for_frame (node (op (inr (invoke foreign-id)) forward))
+  pub reply : enter p (invoke foreign-id) ≡ reserving true for_frame (pure one)
+
+abbrev pub installed : (b : Bytes) (xs : List Library) (joined : Link b xs) →
+    Initialized b xs joined → Certified b xs (some foreign-id) → Direct b →
+    (f : Host) → Identity f → Calls (code xs joined.application f)
+installed b xs joined init kit direct f answer =
+    let p = code xs joined.application f in
+    let i = image xs joined.application in
+    let read = joined.parsed in
+    let same-target = same p refl (limit b direct.2 (libraries xs) [] i read) in
+    let first = retains b main-id caller (resolution [ b ] main-id caller direct.0)
+          (target f) (libraries xs) [] i read in
+    let second = retains b echo-id wrapper (resolution [ b ] echo-id wrapper direct.1)
+          (target f) (libraries xs) [] i read in
+    let free = outside b xs foreign-id kit.installed i read in
+    let a : enter (native p) entry ≡ reserving true for_frame (run_function source caller []) =
+          simp (first, pure-bind) in
+    let w : enter (native p) (invoke echo-id) ≡ reserving true for_frame (run_function source wrapper [ one ]) =
+          simp (second, pure-bind) in
+    record {
+      initial = init.loaded f;
+      main = (rw same-target at a) ∙ ap (reserving true for_frame) agreement.2;
+      bridge = (rw same-target at w) ∙ ap (reserving true for_frame) agreement.3;
+      reply = rw free (ap (reserving true for_frame) answer)
+    }
+
+mod _ (p : Program) (c : Calls p) where
+  abbrev pub start : State
+  start = alone c.initial.memory (new_thread entry)
+
+  abbrev pub asking : State
+  asking = pending p c.initial.memory entry (invoke echo-id) (invoke foreign-id) after forward one result
+
+  abbrev pub answered : State
+  answered = replied p c.initial.memory entry (invoke echo-id) (invoke foreign-id) after forward one result
+
+  pub first : Local p c.initial.memory 7 start asking
+  first = pause p c.initial.memory 2
+      (before p c.initial.memory entry (invoke echo-id) (invoke foreign-id) after forward one result c.main c.bridge)
+
+  pub call : Step p asking answered
+  call = exchange p c.initial.memory entry (invoke echo-id) (invoke foreign-id) after forward one result c.reply
+
+  pub last : Local p c.initial.memory 12 answered (halted (returned result) [])
+  last = pause p c.initial.memory 8
+      (back p c.initial.memory entry (invoke echo-id) (invoke foreign-id) after forward one result
+          agreement.5 agreement.6)

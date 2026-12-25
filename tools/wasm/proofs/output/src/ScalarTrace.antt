@@ -1,0 +1,230 @@
+-- Pair every instruction with a MIR step. A scalar host call also
+-- carries the import event and the source states before and after it.
+from Prim.Native.Nat use ℕ, zero, suc, ◌+◌
+from RattleDenotation.Operations use Invocation
+from RattleDenotation.Platform use Event
+from RattleDenotation.Program use Program
+from RattleMachine.Machine use
+    State, Step, Steps, Starts, Outcome, MayHaveTrace, MayEnd, trace_of, halted, running, first_step, no_steps, pauses
+from RattleMachine.Thread use Thread
+from RattleMachine.World use World
+from RattleMemory.Memory use Memory
+from RattleWasm.Machine use Config, Store, Run, finished, active, faulted, halt, next
+from RattleWasm.Module use Module
+from RattleWasmOutput.GuestProgress use
+    Move, Handler, Exchange, external, compute, invoke, Prefix, begin, extend, Path, done, advance, Every, every
+from RattleWasmOutput.MirInitial use alone, Keeps
+from RattleWasmOutput.Must use store-of
+from RattleWasmOutput.Predict use Fits, agrees, predict-step, unique
+from RattleWasmOutput.Simulation use Match, Rules, prefix, ending, Path as Walk, more, stop
+from native.Numerals use unary_clauses
+from std.Bool use true, false, false≢true, true≢false
+from std.List use List, [], ◌∷◌
+from std.Option use Option, some, none, some-injective
+from std.Path use refl, ◌≡◌, ◌∙◌, sym, subst, ap
+
+abbrev Words : Type 0
+Words = List ℕ
+
+abbrev pub Contract : Type 1
+Contract = Exchange → State → State → Type 0
+
+abbrev checked : Contract → Option Exchange → State → State → Type 0
+checked _ none _ _ = Unit {0}
+checked c (some e) s u = c e s u
+
+abbrev emit : Option Exchange → List Exchange → List Exchange
+emit none xs = xs
+emit (some e) xs = e ∷ xs
+
+-- The scheduler may pause a live thread to match a silent instruction.
+-- No pause after return is allowed.
+mod _ (p : Program) (ram : Memory) where
+  pub data Local : ℕ → State → State → Type 0 where
+    empty : {s : State} → Local zero s s
+    tick : {n : ℕ} {t : Thread} {s u : State} →
+        Step p (alone ram t) s → Local n s u → Local (suc n) (alone ram t) u
+
+  pub wait : {n : ℕ} {t : Thread} {u : State} →
+      Local n (alone ram t) u → Local (suc n) (alone ram t) u
+  wait tail = tick (pauses _) tail
+
+  pub pause : (k : ℕ) → {n : ℕ} → {t : Thread} → {u : State} →
+      Local n (alone ram t) u → Local (n + k) (alone ram t) u
+  pause zero run = simp unary_clauses run
+  pause (suc k) run = simp unary_clauses (wait (pause k run))
+
+abbrev demand : Option Config → (Config → Type 0) → Type 0
+demand none _ = ⊥
+demand (some y) f = f y
+
+checked-step : (p : Option Config) (y : Config) (f : Config → Type 0) →
+    Fits p y → demand p f → (p ≡ some y) × f y
+checked-step none _ _ _ bad = absurd bad
+checked-step (some x) y f h valid = (ap some h, rw (sym h) valid)
+
+mod _ (m : Module) (count : ℕ) (st : Store) where
+  abbrev pub unchanged : ℕ → Config → Type 0
+  unchanged zero _ = Unit {0}
+  unchanged (suc n) x = (external count x ≡ false) × (store-of x ≡ st)
+      × demand (predict-step m x) (unchanged n)
+
+mod _ (m : Module) (count : ℕ) (host : Handler) (p : Program) (ram : Memory)
+    (st : Store) (words : Words) (out : Outcome) (contract : Contract) where
+  pub data Paired : Config → List Exchange → State → Type 0 where
+    finish : Paired (finished words st) [] (halted out [])
+    pair : {x y : Config} {label : Option Exchange} {rest : List Exchange} {t : Thread} {u : State} →
+        store-of x ≡ st → Move m count host x label y →
+        ((e : Option Exchange) (v : Config) → Move m count host x e v → (label ≡ e) × (y ≡ v)) →
+        Step p (alone ram t) u → checked contract label (alone ram t) u →
+        Paired y rest u → Paired x (emit label rest) (alone ram t)
+
+  pub exchange : {x y : Config} {e : Exchange} {es : List Exchange} {t : Thread} {u : State} →
+      store-of x ≡ st → external count x ≡ true → host x ≡ some (e, y) →
+      Step p (alone ram t) u → contract e (alone ram t) u →
+      Paired y es u → Paired x (e ∷ es) (alone ram t)
+  exchange {x} {y} {e} memory foreign reply step check tail =
+      pair memory (invoke foreign reply) only step check tail
+    where
+      only : (label : Option Exchange) (z : Config) → Move m count host x label z →
+          (some e ≡ label) × (y ≡ z)
+      only _ _ (compute local _) = absurd (true≢false (sym foreign ∙ local))
+      only (some a) z (invoke _ other) =
+          let same = some-injective _ _ (sym reply ∙ other) in
+          (ap (λ pair. some pair.0) same, ap (λ pair. pair.1) same)
+
+  pub prepend : {x y : Config} {es : List Exchange} {n : ℕ} {s u : State} →
+      Run m n x y → unchanged m count st n x → Local p ram n s u →
+      ((k : ℕ) → unchanged m count st (suc k) y → ⊥) → Paired y es u → Paired x es s
+  prepend halt _ empty _ tail = tail
+  prepend halt ok (tick {n} _ _) last _ = absurd (last n ok)
+  prepend (next {budget} {a} {b} first run) (local, memory, ok) (tick move source) last tail =
+      let prediction = checked-step (predict-step m a) b (unchanged m count st budget) (agrees first) ok in
+      pair memory (compute local first) (only prediction.0) move tt (prepend run prediction.1 source last tail)
+    where
+      only : predict-step m a ≡ some b → (e : Option Exchange) (x : Config) → Move m count host a e x →
+          (none ≡ e) × (b ≡ x)
+      only pred _ x (compute _ step) = (refl, unique pred x step)
+      only _ _ _ (invoke imported _) = absurd (false≢true (sym local ∙ imported))
+
+  pub path : {x : Config} {es : List Exchange} {s : State} →
+      Paired x es s → Path m count host x es (finished words st)
+  path finish = done
+  path (pair _ move one _ _ rest) = advance move one (path rest)
+
+  abbrev pub Related : Config → State → Type 0
+  Related x s = (es : List Exchange) × Paired x es s
+
+  abbrev pub Instruction : Config → Config → Type 0
+  Instruction x y = (e : Option Exchange) × Move m count host x e y
+
+  abbrev pub Events : Config → List Event
+  Events _ = []
+
+  abbrev pub Foreign : Config → Words
+  Foreign x = (store-of x).memory
+
+  abbrev pub Visible : State → Words → Type 0
+  Visible s xs = Keeps ram s × (xs ≡ st.memory)
+
+  abbrev pub Ends : Config → Outcome → Type 0
+  Ends (finished vs store) result = (vs ≡ words) × (store ≡ st) × (result ≡ out)
+  Ends _ _ = ⊥
+
+  abbrev pub Live : Config → Type 0
+  Live (active _ _ _) = Unit {0}
+  Live _ = ⊥
+
+  -- A prefix carries the exact import sequence and requires a matching
+  -- MIR transition for every exchange, including the suspended callers.
+  pub data Replay : State → List Exchange → State → Type 0 where
+    start : {s : State} → Replay s [] s
+    follow : {s u v : State} {e : Option Exchange} {es : List Exchange} →
+        Step p s u → checked contract e s u → Replay u es v → Replay s (emit e es) v
+
+  pub forward : {x y : Config} {es : List Exchange} {s : State} →
+      Related x s → Prefix m count host x es y →
+      (u : State) × Steps p s u × Replay s es u × Related y u
+  forward {s = s} related begin = (s, no_steps s, start, related)
+  forward (_, finish) (extend (compute _ bad) _) = elim bad [ ]
+  forward (_, finish) (extend (invoke bad _) _) = absurd (false≢true bad)
+  forward (_, pair {y = actual} {label = emitted} {rest} _ _ one step effect tail)
+      (extend {y = observed} {z = last} {e = found} {es = seen} move suffix) =
+      let equal = one found observed move in
+      let smaller = forward (rest, tail)
+            (subst (λ z. Prefix m count host z seen last) (sym equal.1) suffix) in
+      (smaller.0, first_step step smaller.1,
+        rw (← equal.0) (follow {e = emitted} step effect smaller.2), smaller.3)
+
+  mod _ (main : Invocation) where
+    abbrev pub Pair : Config → Type 0
+    Pair = Match p main Config Instruction Events Foreign Visible Ends Live Related
+
+    abbrev pub Laws : Type 0
+    Laws = Rules p main Config Instruction Events Foreign Visible Ends Live Related
+
+    pub observe : {x : Config} {s : State} → Related x s → (trace_of s ≡ []) × Visible s (Foreign x)
+    observe (_, finish) = (refl, (tt, refl))
+    observe (_, pair fixed _ _ _ _ _) = (refl, (refl, ap (λ store. store.memory) fixed))
+
+    abbrev pub matches : {x : Config} {s : State} → Related x s → Pair x
+    matches {s = s} r =
+        record { state = s; relates = r; history = (observe r).0; memory = (observe r).1 }
+
+    go : (x y : Config) → Instruction x y → (s : State) → Related x s →
+        (after : Pair y) × Step p s after.state
+    go _ _ (_, compute _ bad) _ (_, finish) = elim bad [ ]
+    go _ _ (_, invoke bad _) _ (_, finish) = absurd (false≢true bad)
+    go x y (e, move) _ (_, pair {rest} _ _ one step _ tail) =
+        let equal = one e y move in
+        (matches (rest, rw (← equal.1) tail), step)
+
+    last : (x : Config) (s : State) → Related x s → (result : Outcome) →
+        Ends x result → s ≡ halted result []
+    last _ _ (_, finish) result h = rw h.2 refl
+    last (active _ _ _) _ _ _ bad = absurd bad
+    last (faulted _) _ _ _ bad = absurd bad
+    last (finished _ _) _ (_, pair _ (compute _ bad) _ _ _ _) _ _ = elim bad [ ]
+    last (finished _ _) _ (_, pair _ (invoke bad _) _ _ _ _) _ _ = absurd (false≢true bad)
+
+    running-now : (x : Config) (s : State) → Related x s → Live x →
+        (threads : List Thread) × (w : World) × (s ≡ running threads w)
+    running-now _ _ (_, finish) bad = absurd bad
+    running-now _ _ (_, pair _ _ _ _ _ _) _ = (_, _, refl)
+
+    pub laws : Laws
+    laws = record {
+        advance = λ x y move first. go x y move first.state first.relates;
+        finish = λ x first. last x first.state first.relates;
+        active = λ x first. running-now x first.state first.relates
+    }
+
+    pub lift : {x y : Config} {es : List Exchange} → Prefix m count host x es y →
+        Walk p main Config Instruction Events Foreign Visible Ends Live Related x y
+    lift begin = stop
+    lift (extend {e} step rest) = more (e, step) (lift rest)
+
+    pub record Refinement (x : Config) (es : List Exchange) (s : State) : Type 0 where
+      pub starts : Starts p main s
+      pub rules : Laws
+      pub runs : Every m count host x es (finished words st)
+      pub each : (y : Config) (seen : List Exchange) → Prefix m count host x seen y →
+          MayHaveTrace p main [] × ((u : State) × Steps p s u × Replay s seen u × Related y u
+            × Visible u (Foreign y))
+      pub returns : MayEnd p main out []
+
+    pub refine : {x : Config} {es : List Exchange} {s : State} →
+        Paired x es s → Starts p main s → Refinement x es s
+    refine {x} {es} {s} proof begins =
+        let first = matches (es, proof) in
+        let paths = every m count host (path proof) in
+        record {
+          starts = begins; rules = laws; runs = paths;
+          each = λ y seen moves.
+              let witness = forward first.relates moves in
+              let events = prefix p main Config Instruction Events Foreign Visible Ends Live Related
+                  laws x first begins y (lift moves) in
+              (events.0, (witness.0, witness.1, witness.2, witness.3, (observe witness.3).1));
+          returns = ending p main Config Instruction Events Foreign Visible Ends Live Related
+              laws x first begins (finished words st) (lift paths.0) out (refl, refl, refl)
+        }
