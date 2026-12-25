@@ -58,6 +58,8 @@ The [call proof](proofs/output/src/MirSource.antt) starts with a tree that lower
 
 The [link proof](proofs/output/src/MirTogether.antt) keeps the selected function and the type depth for every successful link. Credit also requires that no linked function takes the host query ID. The [startup check](proofs/output/src/MirStartup.antt) uses the application and its allocator type. Both passes of the loader must succeed. The simulation also applies to other successful placements on the same target
 
+The [installed library check](proofs/output/src/MirInstalled.antt) compares the allocator declaration before and after adding the application. It derives the availability of the credit query for links with the same ordered function IDs. The driver supplies the file order and verifies the stage inventory. The [archive test](tests/mir-libraries.mjs) decodes the individual library payloads in batches
+
 The [guest loader](proofs/output/src/GuestStartup.antt) checks both memory limits, both globals and the absence of data segments. The sparse store and the Core store agree on every initial byte. [Entry](proofs/output/src/EntryLaunch.antt) runs on the decoded Core module. [Pure calls](proofs/output/src/PureLaunch.antt) and [credit](proofs/output/src/CreditLaunch.antt) use their own instruction models with frames from that module
 
 The Core model reserves a slot for each import with an unreachable body. The host contract still supplies the behavior of imported functions
@@ -66,7 +68,7 @@ The [memory check](proofs/output/src/InitialMemory.antt) compares the initialize
 
 [Credit](proofs/output/src/LaunchMemory.antt) keeps two private linker records in MIR. AnTT checks their IDs, roles, names, function signatures, slice flags and checksums. Only the allocator block needs a guest address in this example
 
-The [library test](tests/mir-libraries.mjs) reads individual payloads. The full linked store, its representation in linear memory and the translation of arbitrary library functions still need a proof
+The [load and store proofs](proofs/output/src/MemoryOps.antt) require a successful MIR access, matching bytes, the correct base address and valid local indices. The MIR pointer must identify the live block. A store preserves disjointness and the bytes in the other blocks. The proof covers one guarded operation. The path to the guard, simultaneous access by other threads and the representation of the full linked store remain open
 
 The separate [Counter test](tests/address.test.mjs) checks the source, both application bodies, format strings and [linked functions](proofs/output/src/CounterLinks.antt). It compares the direct calls with the MIR. A matching name alone cannot establish what a library function does
 

@@ -222,6 +222,16 @@ The [file reader](../tools/wasm/proofs/output/src/MirFile.antt) checks the versi
 
 [Link](../tools/wasm/proofs/output/src/MirLink.antt) only files with the same compiler, versions and type depth. Construct the MIR program from those files and the supplied target, Any trait and host calls. [Test](../tools/wasm/tests/mir.test.mjs) duplicate IDs across files, a change in type depth and an invalid unused function with fresh checksums. Check every [library payload](../tools/wasm/tests/mir-libraries.mjs) in AnTT without cache
 
+## Check the installed libraries
+
+Read `core`, `os`, `access`, `global`, `alloc`, `heap` and `std` in the [same file order](../tools/wasm/driver.mjs) as the generator and interpreter. Use the same application MIR as the call proof. Check the stage inventory first
+
+For every certificate, [read the seven tables](../tools/wasm/proofs/output/src/MirLibraries.antt) in AnTT. Check each header against the application, the record counts and the length of every name and body. Preserve trailing zeroes. Reject duplicate IDs within each table. [Prove](../tools/wasm/proofs/output/src/MirIndex.antt) that an indexed lookup agrees with a linear scan
+
+Require the [allocator name and body](../tools/wasm/proofs/output/src/MirInstalled.antt) to match the startup witness before and after the application joins the libraries. For credit, also require the host query ID to be free in every input. Apply this result to a decoded link with the same ordered function IDs
+
+Record the digest of the [library check](../tools/wasm/proofs/libraries.mjs) in `certificate.json`. Repeat it on replay. [Change](../tools/wasm/tests/mir.test.mjs) the compiler header, allocator name and body separately. Try a host query ID already used by `os`. Require all four checks to fail
+
 ## Start a linked program
 
 For entry, credit and `pure-u32`, [prove](../tools/wasm/proofs/output/src/MirTogether.antt) that every successful link keeps the selected function and the application’s type depth. Allow libraries before and after the application. Check the installed depth of 128 in the application itself. For credit, keep the query ID free for the host
@@ -238,7 +248,7 @@ For every successful link and placement on the installed target, [start the simu
 
 Keep imported functions in their original slots. The host contracts describe what those functions do. Reject a change to either memory limit even if the engine accepts the module
 
-The front end, ID assignment, host transaction and engine remain trusted. The concrete start uses the required allocator declaration. The archive test checks all seven libraries in batches
+The front end, ID assignment, host transaction and engine remain trusted. The concrete start uses the required allocator declaration. The archive test decodes every library payload in batches. The certificate checks the tables and the dependencies it uses
 
 ## Match the initial memory
 
@@ -250,7 +260,17 @@ For entry and pure exports, [match the allocator block](../tools/wasm/proofs/out
 
 The [installed tests](../tools/wasm/tests/statics.test.mjs) load a word, two adjacent values, an array and a pointer to another static. Change one byte in each guest. Require the engine to accept the edit, the return value to change and AnTT to reject the proposed placement. Also reject an omitted, moved or overlapping block
 
-These four tests cover initialization. They do not add a certificate for program execution. The proof must still relate the reachable part of the full linked store to the generated code and establish trace refinement and progress for every accepted program
+## Load and store integers
+
+[Derive disjointness](../tools/wasm/proofs/output/src/MemoryOwned.antt) from a successful MIR load of the program. Require every [memory access](../tools/wasm/proofs/output/src/MemoryAccess.antt) to stay inside the live part of the block named by its pointer. Keep the MIR alignment and write permission checks
+
+Given a successful MIR access and matching memory, [run the guard](../tools/wasm/proofs/output/src/MemoryOps.antt) with the original 64-bit address. Check the temporary locals and add the instruction offset. A [load](../tools/wasm/proofs/output/src/MemoryRead.antt) must return the same integer after sign or zero extension. A [store](../tools/wasm/proofs/output/src/MemoryWrite.antt) must write the same low bytes, preserve all other live blocks and keep the blocks disjoint
+
+For all six [reads of static data](../tools/wasm/proofs/output/src/StaticLoad.antt), check the function index and the complete suffix from the guard to the end of the body. Derive the value from the named MIR block. Reject a shifted instruction, a different result and the wrong block
+
+[Write](../tools/wasm/tests/guarded-store.antt) 65534 at offset one and read it back with `i64.load16_s`. Require −2 and the original byte in the neighboring block. Reject a write to a read-only block, an unaligned MIR access that requires two-byte alignment, a read across a hole and a pointer into the wrong block
+
+These checks start at the guard with the address on the stack and the required locals available. Reaching it from the entry point, relating the full linked store to the generated code and proving trace refinement and progress for every accepted program remain open
 
 ## Pure u32 exports
 

@@ -276,6 +276,8 @@ For entry, credit and `pure-u32`, AnTT [reads the entire application MIR](proofs
 
 The [call proof](proofs/output/src/MirSource.antt) covers every decoded body, including a switch with any number of arms, calls through a table and a resumed coroutine. A structured tree that lowers to that body gives the same result and effects as entering the function with the same arguments. Checking the source parser still requires a separate proof
 
+On both `prove` and `verify`, AnTT [checks the seven installed libraries](proofs/output/src/MirInstalled.antt) in the order the generator reads them. Changing the allocator name or body breaks the proof. A function in any library that takes the ID of the credit query also breaks it
+
 Each certificate checks a [concrete start](proofs/output/src/MirStartup.antt). For example, `seconds` starts with one static block and `credit` starts with three. AnTT links the application with the allocator type from `heap.rtm` and runs the MIR loader
 
 AnTT also reads the [initial WASM memory](proofs/output/src/GuestStartup.antt) and both globals from the module. Change the minimum from 130 pages to 129 and the engine still accepts `seconds`. The [certificate check](tests/pure.test.mjs) rejects it before the first call
@@ -284,7 +286,9 @@ The [simulation](proofs/output/src/MirInitial.antt) covers every successful link
 
 All three certificates [match the allocator block](proofs/output/src/LaunchMemory.antt) with guest memory. For `credit`, AnTT also reads the two linker records. Changing the C name of `limit` breaks the proof even if both checksums are correct
 
-The [static data tests](tests/statics.test.mjs) load a word, a pair, an array and a pointer. Changing the pointer can still yield a valid module. AnTT checks where it points before the first instruction. These tests cover initialization only. The [archive test](tests/mir-libraries.mjs) checks all seven libraries in batches. Relating the full linked store to the emitted module remains open
+The [static data tests](tests/statics.test.mjs) load a word, a pair, an array and a pointer. For `[17, 34, 51, 68]` AnTT checks that the instruction reading the third byte returns 51. It rejects a different instruction position, result or block
+
+The [store test](tests/guarded-store.antt) writes 65534 at offset one. The signed 16-bit read returns −2. The next block keeps its original byte. These proofs start with the address on the stack. They leave the path from the entry point to the guard open
 
 [StructuredSource](proofs/output/src/StructuredSource.antt) checks that the parsed entry and credit operations lower to the functions in those records. The [memory](proofs/output/src/MemorySimulation.antt), [worker](proofs/output/src/ConcurrencySimulation.antt), [WASI](proofs/output/src/WasiSimulation.antt) and [FFI](proofs/output/src/FfiSimulation.antt) models still need proofs that each generated step preserves the source behavior and that execution makes progress
 
