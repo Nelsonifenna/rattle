@@ -143,11 +143,32 @@ fn trusted() -> Result<PathBuf> {
             return Err(invalid("Unexpected checker input"));
         }
     }
-    for entry in fs::read_dir(&model).map_err(io)? {
-        let name = entry.map_err(io)?.file_name();
+    check_model_entries(&model)?;
+    let compiler = model.join(".rattle/rattle/build/rattle");
+    if digest(&input::read(&compiler, 160 * 1024 * 1024)?) != RATTLE {
+        return Err(Problem(
+            3,
+            "COMPILER_DRIFT",
+            "Expected Rattle 1.0.0-alpha.2".into(),
+        ));
+    }
+    Ok(model)
+}
+
+fn check_model_entries(model: &Path) -> Result<()> {
+    for entry in fs::read_dir(model).map_err(io)? {
+        let entry = entry.map_err(io)?;
+        let name = entry.file_name();
         let name = name
             .to_str()
             .ok_or_else(|| invalid("Invalid checker path"))?;
+        // Bazel names the execroot link after the workspace directory.
+        if let Some(workspace) = name.strip_prefix("bazel-")
+            && model.file_name() == Some(std::ffi::OsStr::new(workspace))
+            && entry.file_type().map_err(io)?.is_symlink()
+        {
+            continue;
+        }
         if !matches!(
             name,
             "src"
@@ -160,7 +181,6 @@ fn trusted() -> Result<PathBuf> {
                 | ".rattle-version"
                 | ".gitignore"
                 | ".bazelversion"
-                | "bazel-model"
                 | "bazel-bin"
                 | "bazel-out"
                 | "bazel-testlogs"
@@ -168,15 +188,7 @@ fn trusted() -> Result<PathBuf> {
             return Err(invalid(format!("Unexpected checker file {name}")));
         }
     }
-    let compiler = model.join(".rattle/rattle/build/rattle");
-    if digest(&input::read(&compiler, 160 * 1024 * 1024)?) != RATTLE {
-        return Err(Problem(
-            3,
-            "COMPILER_DRIFT",
-            "Expected Rattle 1.0.0-alpha.2".into(),
-        ));
-    }
-    Ok(model)
+    Ok(())
 }
 fn run_checker() -> Result<Value> {
     let home = trusted()?;
@@ -398,4 +410,26 @@ pub fn reference(program: &Path, commands: &[u8]) -> Result<Vec<Value>> {
         return Err(incomplete("Missing Rattle result"));
     }
     Ok(rows)
+}
+
+#[cfg(unix)]
+#[test]
+fn bazel_workspace_link_follows_the_model_directory_name() {
+    use std::os::unix::fs::symlink;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("execroot");
+    fs::create_dir(&root).unwrap();
+    for name in ["model", "review-copy"] {
+        let model = tmp.path().join(name);
+        fs::create_dir(&model).unwrap();
+        let link = model.join(format!("bazel-{name}"));
+        fs::write(&link, b"unexpected file").unwrap();
+        assert!(check_model_entries(&model).is_err());
+        fs::remove_file(&link).unwrap();
+        symlink(&root, &link).unwrap();
+        assert!(check_model_entries(&model).is_ok());
+        symlink(&root, model.join("bazel-unrelated")).unwrap();
+        assert!(check_model_entries(&model).is_err());
+    }
 }

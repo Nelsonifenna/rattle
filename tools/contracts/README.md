@@ -123,7 +123,7 @@ The columns are command, decision, free credit, P balance, Q balance, A phase, B
 
 ## Prove the reference model
 
-Set `WC_BAZEL_PATH` to the absolute path of the Linux x86_64 Bazel 9.3.1 binary. Build the trusted model once as above to populate the local cache. The checker refuses downloads, drift in its source graph and changes to the model after review
+Set `WC_BAZEL_PATH` to the absolute path of the Linux x86_64 Bazel 9.3.1 binary. Build the trusted model once as above to populate the local cache. For a separate copy use a clean directory and let Bazel create its own workspace link. The checker refuses downloads, drift in its source graph and changes to the model after review
 
 ```sh
 export WC_MODEL_HOME="$PWD/model"
