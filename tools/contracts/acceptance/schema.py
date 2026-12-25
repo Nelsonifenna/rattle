@@ -101,7 +101,10 @@ def main(bin_dir, bundles):
     Draft202012Validator.check_schema(inspect_schema)
     inspect_validator = Draft202012Validator(inspect_schema)
     corpus = read(ROOT / "templates/common/interleaved.json")
-    validator.validate(read(ROOT / "templates/common/observations.json"))
+    observations = read(ROOT / "templates/common/observations.json")
+    validator.validate(observations)
+    observations["steps"][4]["credited"] = {"mallory": "4"}
+    invalid(validator, observations)
     with tempfile.TemporaryDirectory() as work:
         for target in ("near-wasm-v1", "acki-avm-v2"):
             root = Path(work) / target

@@ -77,6 +77,10 @@ Read the [JSON report](schemas/inspect.json) on stdout and the summary on stderr
 | 4 | Comparable contradiction |
 | 5 | Incomplete input, malformed bytes, digest mismatch or an exceeded limit |
 
+`compare` and `replay` require exactly the [declared fields](src/project.rs) at each step. An undeclared field stays in `actual.json` with its JSON Pointer in the diagnostics. A gap through the disputed step returns 5
+
+A complete contradiction returns 4 even when a `fork`, `deployed` or `historical` claim lacks an anchor. A matching trace without the anchor returns 5. A missing required proof takes precedence in `check` and returns 3
+
 Static inspection never instantiates the guest, executes build hooks or contacts a node. Use an immutable input tree. Limits include 16 MiB per binary, 512 sections, 4096 interface entries, 64 memories, 128 values per signature, 64 workspace members and 4096 account balances
 
 - NEAR checks the [98 env signatures](src/adapters/near.tsv) from the [pinned nearcore interface](https://github.com/near/nearcore/blob/b93ea8499e8956462f72a60fa9ecdb68b2ef042a/runtime/near-vm-runner/src/imports.rs) under its [MIT license](src/adapters/near.LICENSE). The columns give the host name, Wasm signature and required feature. Keep gated imports conditional. An exported `() -> ()` function outside the `__` namespace is only a method candidate

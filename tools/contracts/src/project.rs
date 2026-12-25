@@ -207,9 +207,12 @@ fn sdk(root: &Path, t: Target) -> Result<()> {
     }
     put(root, "contracts/vault/src/domain.rs", DOMAIN)
 }
+pub const PROJECTION_FIELDS: [&str; 6] =
+    ["free", "pending", "done", "consumed", "effects", "decision"];
+
 pub fn projection() -> Value {
     json!({"schema":"wc/projection/1","version":"reservation-v1","unit":"application-credit",
-    "amount":"canonical-decimal-u128","fields":["free","pending","done","consumed","effects","decision"],
+    "amount":"canonical-decimal-u128","fields":PROJECTION_FIELDS,
     "source":"poststate-and-committed-effects","required":true,"frame":"exact-keys","order":"causal"})
 }
 pub fn controls() -> Value {

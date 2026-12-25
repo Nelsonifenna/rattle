@@ -50,18 +50,21 @@
       "id": "C04",
       "requirement": "Correct receipt log with wrong first storage write exits 4 at first changed key even if final state agrees",
       "gate_status": "verified",
-      "scope": "Synthetic poststate at each step, including an early divergent key",
+      "scope": "Compare each synthetic poststate. A complete contradiction takes precedence over a missing anchor. Required proofs still take precedence in strict checks",
       "evidence": [
-        "tools/contracts/tests/offline.rs#c04_c05_c07"
+        "tools/contracts/tests/offline.rs#c04_c05_c07",
+        "tools/contracts/tests/offline.rs#contradiction_precedes_a_missing_anchor_but_not_a_required_proof"
       ]
     },
     {
       "id": "C05",
       "requirement": "Unknown effects list exits 5, complete observed list missing required action exits 4",
       "gate_status": "verified",
-      "scope": "Missing and empty effect lists. A mismatch needs every field through the first differing step",
+      "scope": "Distinguish missing and empty effect lists. A comparable prefix needs exactly the declared step fields. Keep undeclared observations in the bundle",
       "evidence": [
         "tools/contracts/tests/offline.rs#c04_c05_c07",
+        "tools/contracts/tests/offline.rs#exact_frame_preserves_undeclared_observations_and_blocks_a_match",
+        "tools/contracts/acceptance/schema.py#credited",
         "tools/contracts/tests/offline.rs#contradiction_requires_complete_observation_through_first_mismatch"
       ]
     },
@@ -141,7 +144,8 @@
       "gate_status": "verified",
       "scope": "Offline synthetic comparison with an installed Rust reference",
       "evidence": [
-        "tools/contracts/tests/offline.rs#c09_c12"
+        "tools/contracts/tests/offline.rs#c09_c12",
+        "tools/contracts/tests/offline.rs#replay_verdict"
       ]
     },
     {

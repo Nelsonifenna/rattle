@@ -87,14 +87,18 @@ fn predict(request: &Value) -> Result<Value> {
     Ok(reply)
 }
 
+fn child_pointer(path: &str, key: &str) -> String {
+    format!("{path}/{}", key.replace('~', "~0").replace('/', "~1"))
+}
+
 fn mismatch(path: &str, expected: &Value, actual: &Value) -> Option<Value> {
     if expected == actual {
         return None;
     }
     if let (Some(a), Some(b)) = (expected.as_object(), actual.as_object()) {
         for k in a.keys().chain(b.keys().filter(|k| !a.contains_key(*k))) {
-            let child = format!("{path}/{}", k.replace('~', "~0").replace('/', "~1"));
             if a.get(k) != b.get(k) {
+                let child = child_pointer(path, k);
                 return Some(
                     json!({"pointer":child,"expected":a.get(k),"actual":b.get(k),"expectedPresent":a.contains_key(k),"actualPresent":b.contains_key(k)}),
                 );
@@ -314,21 +318,30 @@ fn evaluate(files: &mut Files, strict: bool, claim: &str) -> Result<Value> {
         }
         graph.push(json!({"index":i,"actor":"vault","target":profile,"prior":i.checked_sub(1),"input":c,"raw":format!("raw/observations.json#/steps/{i}")}));
         let got = observed.get(i).unwrap_or(&Value::Null);
-        let fields = ["free", "pending", "done", "consumed", "effects", "decision"];
+        let step = format!("/steps/{i}");
         let before = gaps.len();
-        for key in fields {
+        for key in PROJECTION_FIELDS {
             if got[key].is_null() {
                 gaps.push(
-                    json!({"code":"MISSING_OBSERVATION","pointer":format!("/steps/{i}/{key}")}),
+                    json!({"code":"MISSING_OBSERVATION","pointer":child_pointer(&step, key)}),
                 );
+            }
+        }
+        if let Some(row) = got.as_object() {
+            for key in row.keys() {
+                if !PROJECTION_FIELDS.contains(&key.as_str()) {
+                    gaps.push(
+                        json!({"code":"UNDECLARED_OBSERVATION","pointer":child_pointer(&step, key)}),
+                    );
+                }
             }
         }
         let entire = gaps.len() == before;
         completed += usize::from(entire);
         prefix &= entire;
         if prefix && first.is_null() {
-            for key in fields {
-                let pointer = format!("/steps/{i}/{key}");
+            for key in PROJECTION_FIELDS {
+                let pointer = child_pointer(&step, key);
                 if let Some(mut changed) = mismatch(&pointer, &want[key], &got[key]) {
                     changed["prefixSteps"] = json!(i + 1);
                     changed["rawRef"] = json!(format!("raw/observations.json#/steps/{i}"));
@@ -392,16 +405,11 @@ fn evaluate(files: &mut Files, strict: bool, claim: &str) -> Result<Value> {
     if !first.is_null() {
         diagnostics.push(json!({"code":"CONTRADICTION","first":first}));
     }
-    let exit = if strict && checked.is_none() {
-        3
-    } else if claim != "local" {
-        5
-    } else {
-        match trace {
-            "mismatch" => 4,
-            "matched" if !strict || (executed && diagnostics.is_empty()) => 0,
-            _ => 5,
-        }
+    let exit = match trace {
+        _ if strict && checked.is_none() => 3,
+        "mismatch" => 4,
+        "matched" if diagnostics.is_empty() && (!strict || executed) => 0,
+        _ => 5,
     };
     let mut report = json!({"schema":"wc/report/1","operation":if strict{"check"}else{"compare"},"exit":exit,
         "claim":claim,"target":profile,"actor":"vault","version":"1","origin":"synthetic",

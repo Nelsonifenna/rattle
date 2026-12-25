@@ -34,18 +34,44 @@ fn observations() -> Value {
     serde_json::from_str(include_str!("../templates/common/observations.json")).unwrap()
 }
 fn compare(p: &str, steps: &Value, exit: i32) -> Value {
+    observe("compare", p, steps, "local", exit)
+}
+fn observe(operation: &str, p: &str, steps: &Value, claim: &str, exit: i32) -> Value {
     let path = Path::new(p).parent().unwrap().join("observations.json");
     write(&path, steps);
     command(
         &[
-            "compare",
+            operation,
             "--project",
             p,
+            "--claim",
+            claim,
             "--evidence",
             path.to_str().unwrap(),
         ],
         exit,
     )
+}
+fn replay_verdict(report: &Value) {
+    let replayed = command(
+        &[
+            "replay",
+            "--bundle",
+            report["bundle"].as_str().unwrap(),
+            "--index-sha256",
+            report["indexSha256"].as_str().unwrap(),
+        ],
+        report["exit"].as_i64().unwrap() as i32,
+    );
+    for key in [
+        "claim",
+        "traceCheck",
+        "firstMismatch",
+        "diagnostics",
+        "completedSteps",
+    ] {
+        assert_eq!(replayed[key], report[key], "{key}");
+    }
 }
 #[test]
 fn capture_checks_the_project_and_event_window_before_reading() {
@@ -169,6 +195,75 @@ fn contradiction_requires_complete_observation_through_first_mismatch() {
     let report = compare(&p, &obs, 4);
     assert_eq!(report["firstMismatch"]["pointer"], "/steps/0/free");
     assert_eq!(report["traceCheck"], "mismatch");
+}
+
+#[test]
+fn contradiction_precedes_a_missing_anchor_but_not_a_required_proof() {
+    let d = tempfile::tempdir().unwrap();
+    let p = create(d.path(), "near-wasm-v1");
+    let mut changed = observations();
+    changed["steps"][0]["free"] = json!("5");
+    for claim in ["fork", "deployed", "historical"] {
+        let report = observe("compare", &p, &changed, claim, 4);
+        assert_eq!(report["traceCheck"], "mismatch");
+        assert_eq!(report["firstMismatch"]["pointer"], "/steps/0/free");
+        let diagnostics = report["diagnostics"].as_array().unwrap();
+        assert!(diagnostics.contains(&json!({"code":"MISSING_ANCHOR"})));
+        assert!(
+            diagnostics.contains(&json!({"code":"CONTRADICTION","first":report["firstMismatch"]}))
+        );
+        let matched = observe("compare", &p, &observations(), claim, 5);
+        assert_eq!(matched["traceCheck"], "matched");
+        assert_eq!(matched["diagnostics"], json!([{"code":"MISSING_ANCHOR"}]));
+        if claim == "deployed" {
+            replay_verdict(&report);
+            replay_verdict(&matched);
+        }
+    }
+    let unproved = observe("check", &p, &changed, "deployed", 3);
+    assert_eq!(unproved["traceCheck"], "mismatch");
+    changed["steps"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("effects");
+    assert_eq!(
+        observe("compare", &p, &changed, "fork", 5)["traceCheck"],
+        "incomplete"
+    );
+}
+
+#[test]
+fn exact_frame_preserves_undeclared_observations_and_blocks_a_match() {
+    let d = tempfile::tempdir().unwrap();
+    let p = create(d.path(), "near-wasm-v1");
+    let mut obs = observations();
+    obs["steps"][4]["credited"] = json!({"mallory":"4"});
+    obs["steps"][4]["unknownEffects"] = json!(["mint:4"]);
+    obs["steps"][4]["a~/b"] = Value::Null;
+    let report = compare(&p, &obs, 5);
+    assert_eq!(report["traceCheck"], "incomplete");
+    assert!(report["firstMismatch"].is_null());
+    assert_eq!(report["completedSteps"], 5);
+    for key in ["credited", "unknownEffects", "a~0~1b"] {
+        assert!(report["diagnostics"].as_array().unwrap().contains(
+            &json!({"code":"UNDECLARED_OBSERVATION","pointer":format!("/steps/4/{key}")})
+        ));
+    }
+    let bundle = Path::new(report["bundle"].as_str().unwrap());
+    assert_eq!(read(&bundle.join("actual.json")), obs["steps"]);
+    replay_verdict(&report);
+
+    obs["steps"][0]["free"] = json!("5");
+    assert_eq!(
+        compare(&p, &obs, 4)["firstMismatch"]["pointer"],
+        "/steps/0/free"
+    );
+    let mut nested = observations();
+    nested["steps"][4]["done"]["mallory"] = json!("4");
+    assert_eq!(
+        compare(&p, &nested, 4)["firstMismatch"]["pointer"],
+        "/steps/4/done/mallory"
+    );
 }
 
 #[test]

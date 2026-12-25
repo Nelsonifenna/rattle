@@ -186,6 +186,7 @@
           "type": "array", "maxItems": 6,
           "items": {
             "$ref": "#/$defs/state",
+            "unevaluatedProperties": false,
             "required": ["decision", "effects"],
             "properties": {"decision": {"$ref": "#/$defs/decision"}, "effects": {"$ref": "#/$defs/effects"}}
           }
