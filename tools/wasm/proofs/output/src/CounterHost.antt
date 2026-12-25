@@ -72,8 +72,8 @@ fits cap out bound = rw ((leb-eq-true_iff 39 cap).1 omega) (
     rw ((leb-eq-true_iff 40 (cap - 39)).1 omega)
       (rw ((leb-eq-true_iff 39 (cap - 39 - 40)).1 omega) refl))
 
--- The single worker posts one message per accepted write. A timeout may
--- leave any number of these messages in the queue, including the last one.
+-- A worker publishes a complete buffer with an atomic length or sends
+-- a copy. A timeout may expose fewer writes than the worker accepted.
 abbrev pub received : Result → ℕ → Bytes
 received (accepted _ _ _ _ _) zero = []
 received (accepted fd _ _ payload next) (suc n) = cond (eqb fd 1) payload [] ++ received next n

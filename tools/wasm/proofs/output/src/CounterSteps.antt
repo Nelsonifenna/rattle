@@ -1,0 +1,51 @@
+-- Apply the finite trace theorem to every instruction prefix starting
+-- at the decoded export. The source machine loads all seven libraries
+-- and supplies the same bytes at the write boundary.
+from Prim.Native.Nat use ℕ
+from RattleDenotation.Program use Program
+from RattleMachine.Machine use MayHaveTrace
+from RattleWasmOutput.CounterHost use Published, received, deliver
+from RattleWasmOutput.CounterImage use Image
+from RattleWasmOutput.CounterLinks use Binding, Library
+from RattleWasmOutput.CounterOutput use Writes, trace, visible
+from RattleWasmOutput.CounterRefinement use Certificate
+from RattleWasmOutput.CounterSource use program
+from RattleWasmOutput.CounterTrace use Path, execute, select
+from RattleWasmOutput.FiniteExecution use Prefix, follow as finite
+from RattleWasmOutput.GuestPaths use covered
+from RattleWasmOutput.GuestTraces use Began, begin
+from RattleWasmOutput.MirDecoder use Bytes
+from RattleWasmOutput.MirTransfer use UsesWrite
+from RattleWasmOutput.Trace use entry
+from std.Bool use Bool
+from std.List use List, []
+from std.Path use refl
+
+pub record Execution (p : Program) (file : Image) : Type 0 where
+  pub boot : Began p file
+  pub follows : (n : ℕ) (path : Path boot.guest boot.initial n) →
+      Prefix p boot.guest boot.initial 150000 n path
+
+pub follow : (p : Program) → UsesWrite p → (file : Image) → Began p file → Execution p file
+follow p write-ok file boot = record {
+    boot = boot;
+    follows = finite p write-ok boot.guest boot.initial 150000 boot.runs
+  }
+
+pub record Checked (source mir : Bytes) (xs : List Library) (file : Image)
+    (table : List Binding) (out : Bytes) : Type 0 where
+  pub certificate : Certificate source mir xs file table out
+  pub execution : Execution (program xs certificate.joined.application) file
+  pub timeout : (policy : ℕ → Bool) (cap k : ℕ) →
+      let events = trace certificate policy cap k in
+      let bytes = received (deliver cap (select policy 0 (execute file))) k in
+      MayHaveTrace (program xs certificate.joined.application) entry events ×
+      Writes events bytes × Published out bytes
+
+pub check : {source mir : Bytes} {xs : List Library} {file : Image}
+    {table : List Binding} {out : Bytes} →
+    Certificate source mir xs file table out → Checked source mir xs file table out
+check {xs = xs} {file = file} c =
+    let p = program xs c.joined.application in
+    let boot = begin p file (covered p [] (execute file) c.paths) in
+    record { certificate = c; execution = follow p refl file boot; timeout = visible c }

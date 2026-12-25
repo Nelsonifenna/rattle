@@ -1,0 +1,28 @@
+-- The build has one entry and no extra exports. Every path uses the
+-- same module, ordered host assumptions and installed library files.
+from RattleWasmOutput.BuildRecipe use Build, Matches
+from RattleWasmOutput.CounterImage use Image
+from RattleWasmOutput.CounterLinks use Binding, Library
+from RattleWasmOutput.CounterSteps use Checked
+from RattleWasmOutput.MirDecoder use Bytes
+from RattleWasmOutput.Source use ascii
+from std.List use List, [], ◌∷◌
+from std.Path use ◌≡◌
+
+abbrev pub contract : List Bytes
+contract = [
+    ascii "The compiler assigns the expected symbol IDs and specialization names.",
+    ascii "The engine validates and instantiates the module and implements the integer Core instructions.",
+    ascii "One worker runs _start with enough stack. Each memory.grow can succeed or fail.",
+    ascii "The host publishes whole writes in order and returns their lengths. It stops on abort, timeout or the output limit."
+  ]
+
+abbrev pub Recipe : Build → Type 0
+Recipe b = Matches b (ascii "counter") (ascii "node") [] [ ascii "index.html" ]
+
+pub record Receipt (source mir : Bytes) (xs : List Library) (file : Image)
+    (table : List Binding) (out : Bytes) (terms : List Bytes) (original produced : Build) : Type 0 where
+  pub proof : Checked source mir xs file table out
+  pub host : terms ≡ contract
+  pub rebuilt : original ≡ produced
+  pub commands : Recipe original

@@ -85,7 +85,7 @@ abbrev fail : Code
 fail = plain 0 done
 
 abbrev guard : Code → Code
-guard = choose fail done
+guard = choose 0 fail done
 
 abbrev size : Code → Code
 size rest = plain 63 (plain 173 (push 16 (plain 134 rest)))
@@ -94,7 +94,7 @@ size rest = plain 63 (plain 173 (push 16 (plain 134 rest)))
 -- commit more than the length supplied by the caller.
 abbrev pub reply-code : Code
 reply-code =
-    choose (push 18446744073709551615 (plain 15 done)) done
+    choose 0 (push 18446744073709551615 (plain 15 done)) done
       (push 8 (access 53 0 (get 2 (plain 86 (guard (push 8 (access 53 0 done)))))))
 
 abbrev iovec : Code → Code

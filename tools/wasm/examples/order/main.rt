@@ -1,0 +1,9 @@
+#![dialect(Rust)]
+
+fn main() {
+    println!("Order 17");
+    let mut fares = Vec::new();
+    fares.push(20u32);
+    fares.push(22u32);
+    println!("Total {}", fares[0] + fares[1]);
+}

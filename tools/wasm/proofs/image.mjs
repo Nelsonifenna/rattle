@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { list } from '../proofs/deposit.mjs'
+import { list } from './deposit.mjs'
 
 // Preserve the length prefixes. AnTT reads the sections and checks the
 // physical extent of every body before resolving any call by index.

@@ -1,6 +1,6 @@
 -- Keep both legal replies to memory.grow. A timeout can cut any finite
 -- prefix. The host either accepts an entire write or stops before it.
-from Prim.Native.Nat use suc, zero, ℕ
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌
 from RattleWasmOutput.CounterImage use Image, Program, instantiate
 from RattleWasmOutput.CounterMachine use
     State, Step, aborted, grow, next, request-host, returned, start, step, trap, unsupported, write
@@ -12,7 +12,7 @@ from std.Option use Option, none, some
 from std.Path use ap, refl, subst, sym, ◌≡◌
 
 pub data Dialogue : Type 0 where
-  allocate : ℕ → Dialogue → Dialogue → Dialogue
+  allocate : ℕ → ℕ → Dialogue → Dialogue → Dialogue
   send : ℕ → ℕ → ℕ → Bytes → Dialogue → Dialogue
   finish : ℕ → Dialogue
   abort : ℕ → Dialogue
@@ -20,9 +20,9 @@ pub data Dialogue : Type 0 where
   unknown : Dialogue
   exhausted : Dialogue
 
-abbrev observe : (State → Dialogue) → Step → Dialogue
+abbrev pub observe : (State → Dialogue) → Step → Dialogue
 observe go (next s) = go s
-observe go (grow n granted refused) = allocate n (go granted) (go refused)
+observe go (grow n size granted refused) = allocate n size (go granted) (go refused)
 observe go (write fd ptr n bytes s) = send fd ptr n bytes (go s)
 observe go (returned code _) = finish code
 observe go (request-host _ _) = unknown
@@ -34,11 +34,11 @@ abbrev pub run : Program → ℕ → State → Dialogue
 run p zero _ = exhausted
 run p (suc n) s = observe (run p n) (step p s)
 
-abbrev enter : Program → Option State → Dialogue
+abbrev pub enter : Program → Option State → Dialogue
 enter _ none = unknown
 enter p (some s) = run p 150000 s
 
-abbrev launch : Option Program → Dialogue
+abbrev pub launch : Option Program → Dialogue
 launch none = unknown
 launch (some p) = enter p (start p)
 
@@ -55,28 +55,35 @@ prints fd output =
 
 -- Each branch is checked against the actual guest. The allocator can retry
 -- with smaller requests before it reports overflow without any writes.
-abbrev round : Dialogue → Dialogue → Dialogue → Dialogue
-round success last retry = allocate 63 success (
-    allocate 63 (allocate 32 success (allocate 32 success last))
-      (allocate 63 success (allocate 95 success retry)))
+abbrev round : ℕ → Dialogue → Dialogue → Dialogue → Dialogue
+round n success last retry = allocate 63 n success (
+    allocate 63 2097136 (allocate 32 n success (allocate 32 (n + 2097152) success last))
+      (allocate 63 n success (allocate 95 (n + 2097152) success retry)))
 
-abbrev short : Dialogue → Dialogue
-short success = round success success (round success (abort 2) (abort 2))
+abbrev short : ℕ → Dialogue → Dialogue
+short n success = round n success success (round n success (abort 2) (abort 2))
 
 abbrev long : Dialogue → Dialogue
-long success = round success success (round success success (short success))
+long success = round 2097136 success success (
+    round 2097136 success success (short 2097152 success))
+
+-- A larger data section can leave fewer pages to grow on the
+-- first request. The guest still has to make exactly these calls.
+abbrev pub schedule-from : ℕ → Dialogue → Dialogue
+schedule-from pages success = allocate pages 2104 (long success) (
+    allocate pages 2104 (long success)
+      (allocate pages 2104 (short 2097136 success)
+        (allocate pages 2104 (short 2097136 success) (abort 2))))
 
 abbrev pub schedule : Dialogue → Dialogue
-schedule success = allocate 30 (long success) (
-    allocate 30 (long success)
-      (allocate 30 (short success) (allocate 30 (short success) (abort 2))))
+schedule = schedule-from 30
 
 abbrev pub granted : Dialogue → Dialogue
-granted (allocate _ grant _) = grant
+granted (allocate _ _ grant _) = grant
 granted _ = unknown
 
 abbrev pub refused : Dialogue → Dialogue
-refused (allocate _ _ refuse) = refuse
+refused (allocate _ _ _ refuse) = refuse
 refused _ = unknown
 
 abbrev pub success : Image → Dialogue
@@ -86,8 +93,8 @@ success file = granted (granted (execute file))
 -- returns its length. A rejected write and a timeout take no further step.
 pub data Move : Step → State → Type 0 where
   silent : {s : State} → Move (next s) s
-  grant : {n : ℕ} {a b : State} → Move (grow n a b) a
-  refuse : {n : ℕ} {a b : State} → Move (grow n a b) b
+  grant : {n size : ℕ} {a b : State} → Move (grow n size a b) a
+  refuse : {n size : ℕ} {a b : State} → Move (grow n size a b) b
   reply : {fd ptr n : ℕ} {bytes : Bytes} {s : State} → Move (write fd ptr n bytes s) s
 
 pub data Path (p : Program) : State → ℕ → Type 0 where
@@ -95,7 +102,7 @@ pub data Path (p : Program) : State → ℕ → Type 0 where
   more : {s t : State} {n : ℕ} → Move (step p s) t → Path p t n → Path p s (suc n)
 
 abbrev Complete : Dialogue → Type 0
-Complete (allocate _ a b) = Complete a × Complete b
+Complete (allocate _ _ a b) = Complete a × Complete b
 Complete (send _ _ _ _ rest) = Complete rest
 Complete (finish _) = zero ≡ zero
 Complete (abort _) = zero ≡ zero
@@ -119,23 +126,23 @@ bounded p s (suc n) ok (more {t = t} move rest) = bounded p t n (after (run p n)
 pub data Covered (out : Bytes) : Dialogue → Type 0 where
   normal : Covered out (prints 1 out)
   overflow : Covered out (abort 2)
-  attempt : {n : ℕ} {a b : Dialogue} → Covered out a → Covered out b → Covered out (allocate n a b)
+  attempt : {n size : ℕ} {a b : Dialogue} → Covered out a → Covered out b → Covered out (allocate n size a b)
 
-one-round : {out : Bytes} {last retry : Dialogue}
+one-round : {out : Bytes} {n : ℕ} {last retry : Dialogue}
     → Covered out last
     → Covered out retry
-    → Covered out (round (prints 1 out) last retry)
+    → Covered out (round n (prints 1 out) last retry)
 one-round last retry =
     attempt normal
       (attempt (attempt normal (attempt normal last)) (attempt normal (attempt normal retry)))
 
 checked-schedule : (out : Bytes) → Covered out (schedule (prints 1 out))
 checked-schedule out =
-    let short-ok : Covered out (short (prints 1 out)) =
+    let short-ok : (n : ℕ) → Covered out (short n (prints 1 out)) = λ _.
       one-round normal (one-round overflow overflow) in
     let long-ok : Covered out (long (prints 1 out)) =
-      one-round normal (one-round normal short-ok) in
-    attempt long-ok (attempt long-ok (attempt short-ok (attempt short-ok overflow)))
+      one-round normal (one-round normal (short-ok 2097152)) in
+    attempt long-ok (attempt long-ok (attempt (short-ok 2097136) (attempt (short-ok 2097136) overflow)))
 
 complete : {out : Bytes} {tree : Dialogue} → Covered out tree → Complete tree
 complete normal = refl
@@ -157,7 +164,7 @@ progress file out proof p s loaded initial =
     bounded p s 150000 (subst (λ opt. Complete (enter p opt)) initial ready)
 
 abbrev pub select : (ℕ → Bool) → ℕ → Dialogue → Dialogue
-select policy i (allocate _ a b) =
+select policy i (allocate _ _ a b) =
     cond (policy i) (select policy (suc i) a) (select policy (suc i) b)
 select policy i t = t
 

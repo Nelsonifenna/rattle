@@ -11,17 +11,18 @@ mkdir -p "$work/stage" "$work/notices"
 cp "$here"/{cli,driver,inspect,host,wasi}.mjs "$here/index.html" "$work/"
 cp -R "$here/bin" "$work/"
 # Include only the source and manifests needed to run each example.
-mkdir -p "$work/examples/echo"
+mkdir -p "$work/examples/"{echo,counter}
+cp "$here"/tests/counter/{main.rt,expected.txt} "$work/examples/counter/"
 cp "$here"/tests/echo/{main.rt,ffi.json,ffi.mjs} "$work/examples/echo/"
 (
     cd "$here/examples"
-    cp --parents {seconds,sequence,credit}/{main.rt,ffi.json,main.mjs} credit/{main.cpp,main.swift} \
+    cp --parents tickets/main.rt order/main.rt {seconds,sequence,credit}/{main.rt,ffi.json,main.mjs} credit/{main.cpp,main.swift} \
         credit/go/{go.mod,go.sum,main.go} credit/rust/{Cargo.toml,Cargo.lock,credit.h,src/lib.rs,src/main.rs} \
         "$work/examples/"
 )
 repo=$(realpath "$here/../..")
 mkdir -p "$work/proofs" "$work/support/antt/target/debug"
-cp "$here"/proofs/{certificate,entry,deposit,address,pure,libraries,echo,artifact,project}.mjs "$work/proofs/"
+cp "$here"/proofs/{certificate,entry,deposit,address,pure,libraries,echo,artifact,project,counter,finite,heap,image,routes}.mjs "$work/proofs/"
 cp "$repo/antt/target/debug/antt" "$work/support/antt/target/debug/"
 cp "$repo/antt/LICENSE" "$work/notices/AnTT"
 (
@@ -39,7 +40,9 @@ cp "$repo/antt/LICENSE" "$work/notices/AnTT"
         -exec cp --parents '{}' "$work/support/" \;
 )
 # The source tree mounts AnTT through a symlink. Keep the archive link free.
-sed -i 's@"../../../antt/lib@"../../../../antt/lib@g' "$work"/support/rattle/logic/semantics/*/antt-project.json
+semantics="$work/support/rattle/logic/semantics"
+sed -i 's@"../../../antt/lib@"../../../../antt/lib@g' "$semantics"/*/antt-project.json
+sed -i 's@"../../../../antt/lib@"../../../../../antt/lib@g' "$semantics"/{machine,language}/tests/antt-project.json
 cp "$here"/vendor/{LICENSE,NOTICE} "$work/notices/"
 cp -R "$stage/notices" "$work/notices/rattle"
 cp "$stage/REVISION" "$work/"

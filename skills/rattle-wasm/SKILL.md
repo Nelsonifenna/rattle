@@ -84,14 +84,21 @@ For `lossy-cast`, identify the conversion and report the input value when known.
 After building, run `rattle-wasm prove` followed by `rattle-wasm verify` for one of the following scopes. Report the scope and [assumptions](../../tools/wasm/proofs/contracts.json) with the result
 
 - `u8-entry` checks a literal or a non-overflowing sum of two literals
+- `counter` checks the [original Counter](../../tools/wasm/README.md#check-every-counter-path) from `$release/wasm/examples/counter` with the default Node.js host. For a quick run use `build` and `run`. Allow hours for a full proof. Expect 77 paths, 69 distinct traces and 73 AnTT modules. Report the single-worker assumption
 - `echo` checks the [installed call to JavaScript](../../tools/wasm/README.md#check-a-call-to-javascript). Build and run with `--ffi`. Expect one call with `1.0`, no stdout and exit 0. Check the exact source, manifest and binding. Report the assumption that the host returns the same bits synchronously and leaves the store unchanged
 - `word-u32` checks two `u32` arguments per export. Use the [sequence example](../../tools/wasm/README.md#track-a-packet-sequence-across-zero) only when the rule wraps at 2³². Keep the existing arithmetic unless the user asks for a change. Build with `--library` and check `advance`, `distance` and `stride`. Run `node main.mjs` and expect `4294967294 to 4, 6 packets`
 - `credit` checks the exact deposit example. It assumes a fixed limit per account and one host commit per returned balance
 - `pure-u32` checks every declared function for all `u32` inputs. Use [the supported expressions](../../tools/wasm/README.md#check-your-own-u32-exports) and the [seconds manifest](../../tools/wasm/examples/seconds/ffi.json). Keep source order, key order and an empty import list. Report the export names and check the host stops on `rattle.abort(5)` for a lossy cast or `rattle.abort(6)` for overflow in `x + k` or `x - k`
 
+When the agreed starting point is the compiler’s MIR, use `rattle-wasm prove --from-mir` and `rattle-wasm verify --from-mir` on the default Node.js build. Keep the source checks when the user asks for a source claim. Report [the limits](../../spec/wasm.spec.md#finite-programs-from-mir), the return byte and any stdout digest
+
+Try the [fare calculation](../../tools/wasm/README.md#check-a-fare-from-mir) from `$release/wasm/examples/tickets/main.rt`. Expect `Fare 42`, a newline and exit 0. With a price of 1.25 expect `Fare 35`. Rebuild after the edit. The `finite-mir` certificate assumes the compiler produced the right MIR
+
+For an [allocation failure](../../tools/wasm/README.md#check-an-order-when-memory-runs-out) use `$release/wasm/examples/order/main.rt`. Check with `--from-mir`. All 77 paths print `Order 17`. Nine run out of memory before the total. Check the order of writes and refusals even if two runs print the same text. This proof covers one heap initialization
+
 For the [seconds example](../../tools/wasm/examples/seconds/), copy the directory from the matching release, build with `--library`, check both exports and run `node main.mjs`. Expect `125s = 2m 5s`
 
-For an independent check, use `rattle-wasm verify --emit-antt review` with a new private directory. [Check all three modules](../../tools/wasm/README.md#check-the-proof-with-antt) with the AnTT shipped with this adapter and no cache. Compare the module hashes with `modules` in the certificate. To check a changed program, start again with a fresh build
+For an independent check, use `rattle-wasm verify --emit-antt review` with a new private directory. For `finite-mir` put `--from-mir` before `--emit-antt`. [Check every module](../../tools/wasm/README.md#check-the-proof-with-antt) with the AnTT shipped with this adapter and no cache. Compare the module hashes with `modules` in the certificate. To check a changed program, start again with a fresh build
 
 If a library has an unsupported function, keep it in the project and report the gap. A certificate for a reduced example would cover only that example
 

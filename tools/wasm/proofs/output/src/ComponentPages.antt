@@ -59,7 +59,7 @@ finish _ _ = none
 mod _ (p : Program) (lib : Routines) (grant : Bool) where
   abbrev follow : (ℕ → State → Option Result) → ℕ → Store → Step → Option Result
   follow more need _ (next s) = more need s
-  follow more (suc need) _ (grow amount success failure) =
+  follow more (suc need) _ (grow amount _ success failure) =
       cond (eqb amount (suc need)) (more 0 (cond grant success failure)) none
   follow _ need st trap = finish need (stopped st)
   follow _ _ _ _ = none

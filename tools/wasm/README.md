@@ -16,7 +16,7 @@ Set `tag` to the project pin or use the current installation
 release=$(realpath -e "${RATTLE_PREFIX:-$HOME/.local}/share/rattle/${tag:-current}")
 export PATH="$release/bin:$PATH"
 unset RATTLE_WASM_STAGE
-cp "$release/source/tools/wasm/tests/counter/main.rt" .
+cp "$release/wasm/examples/counter/main.rt" .
 rattle-wasm build
 rattle-wasm run
 ```
@@ -29,7 +29,7 @@ request=1 accepted=false last=1 count=7
 request=2 accepted=true last=2 count=8
 ```
 
-Change `self.last = q;` to `self.last = q + 1;` and repeat both commands
+To try a source error, change `self.last = q;` to `self.last = q + 1;` and repeat both commands
 
 The interpreter, native executable and Node.js all exit successfully with the wrong first write, the [independent trace](tests/counter/expected.txt) expects `last=1` where each runner reports `last=2`
 
@@ -37,7 +37,76 @@ The [Counter check](tests/address.test.mjs) starts at `_start` in the installed 
 
 Changing the descriptor to 2 still returns zero and leaves stdout empty. A trap in `as_ptr` stops the guest before it writes anything. [AnTT](proofs/output/src/CounterTrace.antt) rejects the original output claim after either edit, even with fresh module digests
 
-This [proof](../../spec/wasm.spec.md#counter-execution) covers the single-threaded example under the Node.js write contract. It runs in the test suite. The installed `prove` and `verify` commands still reject Counter
+## Check every Counter path
+
+Use the original example in a fresh directory. The full check can take hours. To run the program once, use [build and run](#run-the-installed-example)
+
+```bash
+cp "$release/wasm/examples/counter/main.rt" .
+rattle-wasm build
+rattle-wasm prove
+rattle-wasm verify --emit-antt review
+```
+
+Expect `scope: counter`, `paths: 77` and `traces: 69`. The [host](proofs/output/src/CounterHost.antt) can accept or refuse a growth request. On 68 paths the guest writes all three lines if the budget permits. On nine it runs out of heap before the first write
+
+Some paths have the same refusals and outcome. AnTT checks all 69 distinct traces against the [linked MIR](proofs/output/src/CounterSource.antt). For each write it compares the [bytes read by both programs](proofs/output/src/GuestMemory.antt), even when their addresses differ
+
+To check the exported proof again, use the installed AnTT from the [same release](#run-the-installed-example)
+
+```bash
+(cd review && "$release/wasm/support/antt/target/debug/antt" check --no-cache -j 2 --process-memory 12GiB --step-limit 1200000000 src)
+```
+
+Expect 73 modules and zero rejections. [Counter](../../spec/wasm.spec.md#counter-execution) covers this source and the single-worker Node.js host. The general verdict stays `proof: unchecked`
+
+## Check a fare from MIR
+
+The [ticket office](examples/tickets/main.rt) sells seven rides across four zones. The price per zone arrives on the second poll. At 1.5 per zone, each ride costs 6
+
+Use a fresh directory with the [installed tools](#run-the-installed-example)
+
+```bash
+cp "$release/wasm/examples/tickets/main.rt" .
+rattle-wasm build
+rattle-wasm run
+```
+
+Expect `Fare 42` on stdout and exit code 0. Check the translation from the compiler’s intermediate representation (MIR) to the installed guest
+
+```bash
+rattle-wasm prove --from-mir
+rattle-wasm verify --from-mir --emit-antt review
+(cd review && "$release/wasm/support/antt/target/debug/antt" check --no-cache -j 1 --step-limit 1200000000 src)
+```
+
+Expect `scope: finite-mir`, `code: 0` and `outputBytes: 8` including the newline. Allow several minutes for each check. AnTT follows the suspended call, the float conversion, the sum of four ride counts and the method selected through `&dyn Fare`. It checks the bytes read at each write and the return value against a run of the linked MIR
+
+Change `Poll::Ready(1.5)` to `Poll::Ready(1.25)`. The old certificate fails. Build and run again to see `Fare 35`. Prove the new build and choose a new directory when exporting it
+
+You can use your own single-file program with the same commands. It must return within the [checked limits](../../spec/wasm.spec.md#finite-programs-from-mir) on one Node.js worker. It can write to stdout and [initialize the heap](#check-an-order-when-memory-runs-out). Other host calls, different growth patterns and unsupported instructions leave the program without a certificate
+
+Use `--from-mir` only when the compiler’s MIR is the agreed starting point. The source digest identifies the input. This check assumes the compiler translated it correctly. Keep `proof: unchecked` on the build
+
+## Check an order when memory runs out
+
+An order has two fares. The program prints the order number before it puts the fares in a vector. It can only print the total once the vector has storage
+
+In a fresh directory, use the same installation as for the fare example
+
+```bash
+cp "$release/wasm/examples/order/main.rt" .
+rattle-wasm build
+rattle-wasm run
+rattle-wasm prove --from-mir
+rattle-wasm verify --from-mir
+```
+
+Expect `Order 17` and `Total 42` on separate lines. The [proof](proofs/output/src/HeapReport.antt) checks all 77 ways the allocator can retry or finish. Nine end in heap overflow. Those paths print only `Order 17`. The other 68 print both lines. The certificate reports 69 distinct MIR traces
+
+On two logical CPUs, `prove` took about 11 minutes for this example. `verify` repeats the check. If AnTT reaches a time or memory limit, the result stays unproved
+
+This check covers one heap initialization and up to 64 writes to stdout before or after it. Use [the Counter proof](#check-every-counter-path) for the source contract, timeouts and output limits
 
 ## Check address conversions
 
@@ -156,14 +225,14 @@ AnTT follows the call from `credit` through `app::limit` to the host and back in
 
 ## Check the proof with AnTT
 
-After `rattle-wasm prove`, ask the verifier to save the exact project it checked. Pick a new directory and use the same [installed release](#run-the-installed-example)
+For entry, credit, Echo and the arithmetic libraries, save the project after `rattle-wasm prove`. Pick a new directory and use the same [installed release](#run-the-installed-example). Use the higher step limit for [Counter](#check-every-counter-path) and [programs checked from MIR](#check-a-fare-from-mir)
 
 ```bash
 rattle-wasm verify --emit-antt review
 (cd review && "$release/wasm/support/antt/target/debug/antt" check --no-cache -j 1 --step-limit 500000000 src)
 ```
 
-The second command checks the three generated modules again without calling the compiler, generator or JavaScript driver. Expect three modules and zero rejections
+The second command checks the three generated modules without calling the compiler, generator or JavaScript driver. Expect zero rejections
 
 | File in `review/src` | What to check |
 |---|---|
@@ -446,7 +515,7 @@ The [store test](tests/guarded-store.antt) writes 65534 at offset one. The signe
 
 For `credit`, AnTT reads the local declarations and instructions of both functions from the module and starts the [progress proof](proofs/output/src/Progress.antt) from those frames, so redirecting the limit call to `rattle_map` breaks the proof even though the engine accepts both signatures
 
-The entry, credit and Echo certificates rely on the compiler front end, symbol IDs and engine validation. AnTT checks that the IDs of `app::limit` and `app::echo` stay free in their respective programs. The host supplies the credit limit or echoes the argument. The [pure export proof](proofs/output/src/PureCall.antt) reads each symbol ID from the application MIR. Its functions never call a linked library. The separate [Counter test](tests/counter/image.mjs) also checks the names, signatures, linked bodies and calls for that example
+The entry, credit and Echo certificates rely on the compiler front end, symbol IDs and engine validation. AnTT checks that the IDs of `app::limit` and `app::echo` stay free in their respective programs. The host supplies the credit limit or echoes the argument. The [pure export proof](proofs/output/src/PureCall.antt) reads each symbol ID from the application MIR. Its functions never call a linked library. The [Counter certificate](proofs/counter.mjs) checks the names, signatures and linked bodies before matching each guest path with MIR
 
 See the [candidate evidence](../../spec/wasm.spec.md#candidate-evidence-and-next-decisions) for the boundary between the runtime checks and the [five release requirements](../../spec/wasm.spec.md#required-for-alpha3)
 

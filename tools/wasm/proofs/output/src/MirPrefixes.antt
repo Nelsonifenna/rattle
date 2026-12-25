@@ -1,0 +1,79 @@
+-- Each prefix occurs on the same run and can continue to the same outcome.
+from Prim.Native.Nat use ℕ, suc, ◌≤◌
+from RattleDenotation.Operations use Invocation
+from RattleDenotation.Platform use Event
+from RattleDenotation.Program use Program
+from RattleMachine.Machine use
+    State, Steps, Starts, Outcome, MayEnd, MayHaveTrace, trace_of, halted, first_step, no_steps, start
+from RattleMemory.Memory use Memory
+from RattleMemory.Result use Result, done, undefined, impossible
+from RattleWasmOutput.MirEvents use Adds, one
+from native.Bool use leb, leb-eq-true_iff, leb-eq-false_iff
+from native.List use length, length-append, take, take_of_length-le, take-append_of_le
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr
+from std.Option use some, some-injective
+from std.Path use refl, ◌≡◌, ap, sym, ◌∙◌
+
+pub growth : (xs ys : List Event) → Adds xs ys →
+    (length xs ≤ length ys) × (length ys ≤ suc (length xs))
+growth xs ys (inl same) = rw same (omega, omega)
+growth xs ys (inr (e, same)) = rw (same, length-append xs [ e ]) (omega, omega)
+
+keep : (xs ys : List Event) → Adds xs ys → (n : ℕ) → n ≤ length xs →
+    take n ys ≡ take n xs
+keep xs ys (inl same) n _ = ap (take n) same
+keep xs ys (inr (e, same)) n ok = ap (take n) same ∙ take-append_of_le n xs [ e ] ok
+
+pub preserved : {p : Program} {s t : State} → Steps p s t →
+    (n : ℕ) → n ≤ length (trace_of s) → take n (trace_of t) ≡ take n (trace_of s)
+preserved (no_steps _) _ _ = refl
+preserved (first_step {a} {b} step tail) n ok =
+    let grows = (growth (trace_of a) (trace_of b) (one step)).0 in
+    preserved tail n omega ∙ keep _ _ (one step) n ok
+
+abbrev Split : Program → State → State → ℕ → Type 0
+Split p s t n = (at : State) × Steps p s at × Steps p at t ×
+    (trace_of at ≡ take n (trace_of t))
+
+cut : {p : Program} {s t : State} → Steps p s t →
+    (n : ℕ) → length (trace_of s) ≤ n → Split p s t n
+cut (no_steps a) n lo = (a, no_steps a, no_steps a, sym (take_of_length-le _ lo))
+cut {p} (first_step {a} {b} {c} step tail) n lo = choose _ refl (cut tail n)
+  where
+    choose : (test : Bool) → leb (length (trace_of b)) n ≡ test →
+        (length (trace_of b) ≤ n → Split p b c n) → Split p a c n
+    choose true ok next =
+        let (s, first, last, eq) = next ((leb-eq-true_iff _ _).0 ok) in
+        (s, first_step step first, last, eq)
+    choose false ok _ =
+        let large = (leb-eq-false_iff _ _).0 ok in
+        let grows = (growth (trace_of a) (trace_of b) (one step)).1 in
+        let all = first_step step tail in
+        (a, no_steps a, all, sym (take_of_length-le _ lo) ∙ sym (preserved all n omega))
+
+pub empty : (inv : Invocation) (r : Result Memory) (s : State) →
+    start inv r ≡ some s → trace_of s ≡ []
+empty inv (done m) s ok = ap trace_of (sym (some-injective _ _ ok))
+empty inv undefined s ok = ap trace_of (sym (some-injective _ _ ok))
+empty inv impossible s bad = absurd (cc bad)
+
+abbrev pub Continues : Program → Invocation → Outcome → List Event → ℕ → Type 0
+Continues p inv out tr n =
+    (s t : State) × Starts p inv s × Steps p s t × Steps p t (halted out tr) ×
+    (trace_of t ≡ take n tr)
+
+pub continuations : {p : Program} {inv : Invocation} {out : Outcome} {tr : List Event} →
+    MayEnd p inv out tr → (n : ℕ) → Continues p inv out tr n
+continuations {inv = inv} (s, (place, began), steps) n =
+    let initial = empty inv _ s began in
+    let low : length (trace_of s) ≤ n = rw initial omega in
+    let (t, first, last, eq) = cut steps n low in
+    (s, t, (place, began), first, last, eq)
+
+pub prefix : {p : Program} {inv : Invocation} {out : Outcome} {tr : List Event} →
+    MayEnd p inv out tr → (n : ℕ) → MayHaveTrace p inv (take n tr)
+prefix end n =
+    let (s, t, start-proof, first, _, eq) = continuations end n in
+    (s, t, start-proof, first, eq)

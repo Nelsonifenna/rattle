@@ -1,0 +1,227 @@
+-- A MIR step may append one platform event. It cannot remove a request,
+-- replace an earlier reply or publish several writes at once.
+from Prim.Native.Nat use ℕ
+from Prim.Native.String use String
+from RattleDenotation.Operations use
+    AtomicOp, Request, atomic, await_reply, fence, find_thread_local, plain,
+    remap_pages, wake, wait
+from RattleDenotation.Platform use Event, OpenCall, SystemCall, Exchange, spawn_refused, map_refused, requested, replied
+from RattleDenotation.Program use Program
+from RattleLanguage.Bytes use read_number, overwrite, range
+from RattleLanguage.Options use is_some
+from RattleLanguage.MemoryOp use MemoryAnswer, MemoryOp, load, store, map_pages, unmap_pages
+from RattleLanguage.Syntax use acquire_release, seq_cst
+from RattleLanguage.Target use Target, signed_word
+from RattleLanguage.Value use Pointer, Value, fits, uninit
+from RattleMachine.History use Message, message_at_age, messages_at, insert_message, learn, record_access, join
+from RattleMachine.Machine use
+    State, Step, StepBy, running, halted, trace_of, moves, halts, performs, violates,
+    calls_platform, misuses_platform, exhausts, cleans_up, spawns, spawn_fails,
+    schedules, wakes_up, pauses
+from RattleMachine.Thread use Thread
+from RattleMachine.World use
+    World, RequestChoice, perform, perform_plain, perform_atomic, refusals, start_call,
+    written, before_seq_cst, skips_nothing_fenced, fill_buffers, send_buffers, access_at, may_write, reads, needs_a_number
+from RattleMemory.Memory use MemoryChoice, perform_memory, load_bytes, store_bytes
+from RattleMemory.Proofs.Memory use IfDone, if_done-bind
+from RattleMemory.ThreadLocals use own_copy
+from RattleMemory.Result use Result, done, required, require, assume, assumed, ◌>>=◌
+from std.Bool use Bool, true, false, cond, not, ◌||◌, ◌&&◌
+from native.Bool use eqb
+from native.List use length
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, some, none
+from std.Path use refl, ◌≡◌, subst, sym, ◌∙◌
+
+-- Keep the computation in the result type so the checker can infer
+-- each continuation when an operation contains several binds.
+pub record Ensures {A : Type 0} (r : Result A) (P : A → Type 0) : Type 0 where
+  pub proof : IfDone r P
+
+pub then : {A B : Type 0} {P : B → Type 0} (r : Result A) (k : A → Result B) →
+    ((x : A) → r ≡ done x → Ensures (k x) P) → Ensures (r >>= k) P
+then r k rest = record { proof = if_done-bind _ r k λ x ok. (rest x ok).proof }
+
+pub yes : {A : Type 0} {P : A → Type 0} {a : A} → P a → Ensures (done a) P
+yes ok = record { proof = ok }
+
+pub at : {A : Type 0} {P : A → Type 0} {r : Result A} → Ensures r P →
+    {a : A} → r ≡ done a → P a
+at {P = P} ok eq = subst (λ u. IfDone u P) eq ok.proof
+
+abbrev pub Adds : List Event → List Event → Type 0
+Adds before after = (after ≡ before) ⊎ ((e : Event) × (after ≡ before ++ [ e ]))
+
+-- A new request must have come from start_call in the preceding world.
+-- Neither an allocation failure nor a platform reply can invent one.
+abbrev pub Raised : Program → World → Event → Type 0
+Raised p w (requested me req) =
+    (args : List Value) × (junk : ℕ → ℕ) × (it : OpenCall) × (after : World) ×
+    (start_call p.declarations.target me (p.system_calls req.name) req.name args junk w ≡
+      done (it, after)) × (it.request ≡ req)
+Raised _ _ _ = Unit {0}
+
+abbrev pub Origin : Program → State → Event → Type 0
+Origin p (running _ w) e = Raised p w e
+Origin _ (halted _ _) _ = ⊥
+
+abbrev pub Recorded : (Event → Type 0) → List Event → List Event → Type 0
+Recorded P before after =
+    (after ≡ before) ⊎ ((e : Event) × (after ≡ before ++ [ e ]) × P e)
+
+abbrev Ordinary : Event → Type 0
+Ordinary (requested _ _) = ⊥
+Ordinary _ = Unit {0}
+
+ordinary : (p : Program) (w : World) (after : List Event) →
+    Recorded Ordinary w.trace after → Recorded (Raised p w) w.trace after
+ordinary _ _ _ (inl unchanged) = inl unchanged
+ordinary _ _ _ (inr (requested _ _, _, bad)) = absurd bad
+ordinary _ _ _ (inr (e, eq, _)) = inr (e, eq, tt)
+
+abbrev effects : {A : Type 0} → World → (A × World) → Type 0
+effects w pair = Recorded Ordinary w.trace pair.1.trace
+
+plain-effect : (o : MemoryOp) (a : MemoryAnswer o) (tr : List Event) →
+    Recorded Ordinary tr (refusals o a tr)
+plain-effect (map_pages size) none _ = inr (map_refused size, refl, tt)
+plain-effect (map_pages _) (some _) _ = inl refl
+plain-effect _ _ _ = inl refl
+
+branches : {A B : Type 0} {P : B → Type 0} (x : Option A) (base : Result B) (k : A → Result B) →
+    Ensures base P → ((a : A) → Ensures (k a) P) →
+    Ensures (elim x [ none ↦ base | some a ↦ k a ]) P
+branches none _ _ first _ = first
+branches (some y) _ _ _ other = other y
+
+mod _ (t : Target) (me : ℕ) where
+  plain-trace : (o : MemoryOp) (c : MemoryChoice o) (w : World) →
+      Ensures (perform_plain t me o c w) (λ x. x.1.trace ≡ refusals o x.0 w.trace)
+  plain-trace o c w = then (perform_memory t o c w.memory) _ λ a _. then _ _ λ _ _. yes refl
+
+  atomic-trace : (o : AtomicOp) (ptr : Pointer) (size age : ℕ) (w : World) →
+      Ensures (perform_atomic t me o ptr size age w) (λ x. x.1.trace ≡ w.trace)
+  atomic-trace o ptr size age w =
+      then (load_bytes w.memory ptr size size) _ λ current _.
+      then (required (access_at ptr size false true)) _ λ read _.
+      then (message_at_age (w.history.views me) age (messages_at read.location current w.history)) _
+        λ (found : Message) _.
+      then (require (not (needs_a_number o) || is_some (read_number t.endianness size found.bytes))) _ λ _ _.
+      let seen = cond (reads o) (learn me found.view w.history) w.history in
+      then (cond (may_write o) (store_bytes w.memory ptr size size current) (done w.memory)) _ λ _ _.
+      branches (written t.endianness o size found.bytes) _ _
+        (then (record_access me read seen) _ λ _ _. yes refl)
+        (λ bytes.
+          then (insert_message found age (messages_at read.location current w.history)) _ λ _ _.
+          then (record_access me (record read { writes = true }) seen) _ λ history _.
+          let new : Message = record {
+            access = length w.history.accesses; view = history.views me; is_update = reads o;
+            bytes = overwrite (range 0 size) bytes λ _. uninit
+          } in
+          then (insert_message new age (messages_at read.location current w.history)) _ λ _ _.
+          then (store_bytes w.memory ptr size size (cond (eqb age 0) bytes current)) _ λ _ _. yes refl)
+
+  -- A remap can succeed only when the new mapping exists. The three
+  -- other memory operations cannot report a refused mapping.
+  mapped : (answer : Option Pointer) (ptr : Pointer) (tr : List Event) (n : ℕ) →
+      assumed answer ≡ done ptr → refusals (map_pages n) answer tr ≡ tr
+  mapped (some _) _ _ _ _ = refl
+  mapped none _ _ _ bad = absurd (cc bad)
+
+  world-step : (r : Request) (c : RequestChoice r) (w : World) →
+      Ensures (perform t me r c w) (effects w)
+  world-step (plain o) c w =
+      record { proof = lift _ (plain-trace o c w).proof }
+    where
+      lift : (r : Result (MemoryAnswer o × World)) →
+          IfDone r (λ x. x.1.trace ≡ refusals o x.0 w.trace) → IfDone r (effects w)
+      lift (done (a, after)) e = rw e (plain-effect o a w.trace)
+      lift _ _ = tt
+  world-step (remap_pages _ _ _) none _ = yes (inl refl)
+  world-step (remap_pages ptr n m) (some addr) w =
+      then (perform_plain t me (load ptr n 1) tt w) _ λ a x.
+      then (perform_plain t me (unmap_pages ptr n) tt a.1) _ λ b y.
+      then (perform_plain t me (map_pages m) (some addr) b.1) _ λ c z.
+      then (assumed c.0) _ λ q ok.
+      then (perform_plain t me (store q m 1 a.0) tt c.1) _ λ d last.
+        yes (inl (at (plain-trace (store q m 1 a.0) tt c.1) last ∙
+          at (plain-trace (map_pages m) (some addr) b.1) z ∙ mapped c.0 q b.1.trace m ok ∙
+          at (plain-trace (unmap_pages ptr n) tt a.1) y ∙ at (plain-trace (load ptr n 1) tt w) x))
+  world-step (atomic acquire_release o ptr size) age w =
+      then (perform_atomic t me o ptr size age w) _ λ _ h.
+        yes (inl (at (atomic-trace o ptr size age w) h))
+  world-step (atomic seq_cst o ptr size) age w =
+      then (assume (skips_nothing_fenced w ptr size age)) _ λ _ _.
+      then (perform_atomic t me o ptr size age (before_seq_cst t me o w)) _ λ _ h.
+        yes (inl (at (atomic-trace o ptr size age (before_seq_cst t me o w)) h))
+  world-step (find_thread_local id size align) addr w =
+      then (own_copy t me id size align addr w.memory) _ λ _ _. yes (inl refl)
+  world-step fence _ _ = yes (inl refl)
+  world-step (wait ptr expected timeout) age w =
+      then (assume (skips_nothing_fenced w ptr 4 age)) _ λ _ _.
+      then (load_bytes w.memory ptr 4 4) _ λ current _.
+      then (required (access_at ptr 4 false true)) _ λ a _.
+      then (message_at_age (join (w.history.views me) (w.history.woken ptr.address)) age
+          (messages_at a.location current w.history)) _ λ found _.
+      then (required (read_number t.endianness 4 found.bytes)) _ λ _ _.
+      then (record_access me a w.history) _ λ _ _. yes (inl refl)
+  world-step (wake _ _) _ _ = yes (inl refl)
+  world-step (await_reply it) (received, value) w =
+      then (fill_buffers t me it.filled received w) _ λ _ _.
+      let reply : Exchange = record { request = it.request; received = received; result = value } in
+      then (assume (fits (signed_word t) value && it.row.allows w.trace reply)) _ λ _ _.
+        yes (inr (replied me reply, refl, tt))
+
+  call-step : (found : Option SystemCall) (name : String) (args : List Value)
+      (junk : ℕ → ℕ) (w : World) →
+      Ensures (start_call t me found name args junk w) λ pair.
+        (pair.0.request.name ≡ name) × (pair.1.trace ≡ w.trace ++ [ requested me pair.0.request ])
+  call-step found name args junk w =
+      then (required found) _ λ row _.
+      let h = row.header args in
+      then (perform_plain t me (load h.start h.size 1) tt w) _ λ header _.
+      let l = row.list header.0 args in
+      then (perform_plain t me (load l.start l.size 1) tt header.1) _ λ list _.
+      then (required (row.footprint header.0 list.0 args)) _ λ footprint _.
+      then (send_buffers t me junk footprint.sent list.1) _ λ sent _.
+      then (require (row.accepts sent.0)) _ λ _ _.
+        yes (refl, refl)
+
+same : {P : Event → Type 0} (b : Bool) (x y : State) (before : List Event) →
+    Recorded P before (trace_of x) → Recorded P before (trace_of y) → Recorded P before (trace_of (cond b x y))
+same true _ _ _ a _ = a
+same false _ _ _ _ b = b
+
+worker : {p : Program} {ts : List Thread} {w : World} {me : ℕ} {t : Thread} {s : State} →
+    StepBy p ts w me t s → Recorded (Raised p w) w.trace (trace_of s)
+worker (moves _) = inl refl
+worker (halts _ _ _) = inl refl
+worker {p} {ts} {w} {me} (performs r _ _ c a after ok) =
+    ordinary p w _ (at (world-step p.declarations.target me r c w) {a = (a, after)} ok)
+worker (violates _ _ _ _ _) = inl refl
+worker {p} {ts} {w} {me} (calls_platform name args _ _ junk it after ok) =
+    let (label, eq) = at (call-step p.declarations.target me (p.system_calls name) name args junk w)
+        {a = (it, after)} ok in
+    let called = subst (λ n. start_call p.declarations.target me (p.system_calls n)
+          n args junk w ≡ done (it, after)) (sym label) ok in
+    let src : Raised p w (requested me it.request) = (args, junk, it, after, called, refl) in
+    let event : Recorded (Raised p w) w.trace after.trace = inr (requested me it.request, eq, src) in
+    same it.row.exits _ _ w.trace event event
+worker (misuses_platform _ _ _ _ _ _) = inl refl
+worker (exhausts _ _) = inl refl
+worker (cleans_up _ _ _ _) = inl refl
+worker (spawns _ _ _) = inl refl
+worker (spawn_fails {stack_size = n} _ _ _) = inr (spawn_refused n, refl, tt)
+
+pub origin : {p : Program} {a b : State} → Step p a b →
+    Recorded (Origin p a) (trace_of a) (trace_of b)
+origin (schedules _ _ _ _ _ _ step) = worker step
+origin (wakes_up _ _ _ _) = inl refl
+origin (pauses _) = inl refl
+
+pub one : {p : Program} {a b : State} → Step p a b → Adds (trace_of a) (trace_of b)
+one step = elim (origin step) [
+    inl same-trace ↦ inl same-trace
+  | inr event ↦ inr (event.0, event.1)
+]

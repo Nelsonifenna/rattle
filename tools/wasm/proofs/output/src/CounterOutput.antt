@@ -1,0 +1,132 @@
+-- A timeout may expose fewer writes than the worker accepted. Count only
+-- fully published buffers, whether the host uses shared memory or messages.
+from Prim.Native.Nat use ℕ, suc, zero, ◌≤◌, ◌-◌
+from RattleDenotation.Platform use Event, map_refused
+from RattleDenotation.Program use Program
+from RattleIntegers.Integer use pos
+from RattleMachine.Machine use MayHaveTrace
+from RattleWasmOutput.CounterHost use
+    Result, accepted, exit, stopped, output-limit, deliver, events, received,
+    Published, timeout, host-results
+from RattleWasmOutput.CounterImage use Image
+from RattleWasmOutput.CounterLinks use Binding, Library
+from RattleWasmOutput.CounterPaths use Agrees, prefixes, refusals
+from RattleWasmOutput.CounterRefinement use Certificate, matches
+from RattleWasmOutput.CounterSource use program
+from RattleWasmOutput.CounterTrace use Dialogue, allocate, execute, select, prints
+from RattleWasmOutput.MirDecoder use Bytes
+from RattleWasmOutput.Trace use entry
+from RattleWasmOutput.WasiSimulation use wasi-write-events
+from native.Bool use leb
+from native.List use
+    drop, length, length-append, length-drop, length-take_of_le, take, take-append_of_le, take-length
+from std.Bool use Bool, cond, true, false
+from std.List use List, [], ◌∷◌, ◌++◌, append_assoc
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌≡◌, ◌∙◌
+
+-- A complete write names stdout and carries its entire buffer in the
+-- request. Its reply must be the byte count. A refusal prints nothing.
+pub data Writes : List Event → Bytes → Type 0 where
+  silent : Writes [] []
+  refused : (n : ℕ) {tr : List Event} {out : Bytes} → Writes tr out →
+      Writes (map_refused n ∷ tr) out
+  written : (b : Bytes) {tr : List Event} {out : Bytes} → Writes tr out →
+      Writes (wasi-write-events 0 1 b (pos (length b)) ++ tr) (b ++ out)
+
+abbrev pub published : Result → ℕ → List Event
+published (accepted fd _ n b next) (suc k) = wasi-write-events 0 fd b (pos n) ++ published next k
+published _ _ = []
+
+abbrev Valid : Result → Type 0
+Valid (accepted fd _ n b r) = (fd ≡ 1) × (n ≡ length b) × Valid r
+Valid _ = Unit {0}
+
+writes : (r : Result) → Valid r → (k : ℕ) → Writes (published r k) (received r k)
+writes (accepted _ _ _ _ _) ok zero = silent
+writes (accepted fd _ n b r) (first, count, ok) (suc k) =
+    rw (first, count) (written b (writes r ok k))
+writes _ _ _ = silent
+
+-- Check the return value against what the MIR platform actually read.
+-- The output limit can stop the run before any of the three buffers.
+valid-print : (out : Bytes) → length out ≡ 118 → (cap : ℕ) → Valid (deliver cap (prints 1 out))
+valid-print out size cap =
+    three (leb 39 cap) (leb 40 (cap - 39)) (leb 39 (cap - 39 - 40))
+  where
+    first : 39 ≡ length (take 39 out)
+    first = sym (length-take_of_le 39 out omega)
+    second : 40 ≡ length (take 40 (drop 39 out))
+    second = sym (length-take_of_le 40 (drop 39 out) (rw (length-drop 39 out) omega))
+    third : 39 ≡ length (drop 79 out)
+    third = rw (length-drop 79 out, size) refl
+
+    three : (a b c : Bool) → Valid
+        (cond a (accepted 1 8454208 39 (take 39 out)
+          (cond b (accepted 1 8454208 40 (take 40 (drop 39 out))
+            (cond c (accepted 1 8454208 39 (drop 79 out) (exit 0)) output-limit))
+            output-limit)) output-limit)
+    three false _ _ = tt
+    three true false _ = (refl, first, tt)
+    three true true false = (refl, first, (refl, second, tt))
+    three true true true = (refl, first, (refl, second, (refl, third, tt)))
+
+suffix : (r : Result) (k : ℕ) → (tail : List Event) × (events r ≡ published r k ++ tail)
+suffix (accepted fd ptr n b r) zero = (events (accepted fd ptr n b r), refl)
+suffix (accepted fd _ n b r) (suc k) =
+    let (tail, eq) = suffix r k in
+    (tail, ap (λ rest. wasi-write-events 0 fd b (pos n) ++ rest) eq)
+suffix _ _ = ([], refl)
+
+pub can-observe : (p : Program) (tr : List Event) (r : Result) → Agrees p tr r → (k : ℕ) →
+    MayHaveTrace p entry (tr ++ published r k)
+can-observe p tr r ok k =
+    let (tail, eq) = suffix r k in
+    let visible = tr ++ published r k in
+    let split = ap (λ rest. tr ++ rest) eq ∙ sym (append_assoc tr (published r k) tail) in
+    let bound : length visible ≤ length (tr ++ events r) =
+          rw (split, length-append visible tail) omega in
+    let reach = prefixes p tr r ok (length visible) bound in
+    let same = ap (take (length visible)) split ∙
+          take-append_of_le (length visible) visible tail omega ∙ take-length visible in
+    subst (MayHaveTrace p entry) same reach
+
+abbrev Quiet : List Event → Type 0
+Quiet xs = (tr : List Event) (bytes : Bytes) → Writes tr bytes → Writes (xs ++ tr) bytes
+
+skip : (xs : List Event) → Quiet xs → (n : ℕ) → Quiet (xs ++ [ map_refused n ])
+skip xs ok n tr b old = rw (append_assoc xs [ map_refused n ] tr) (ok _ b (refused n old))
+
+quiet : (policy : ℕ → Bool) (i : ℕ) (tr : List Event) → Quiet tr →
+    (d : Dialogue) → Quiet (refusals policy i tr d)
+quiet policy i tr ok (allocate _ n a b) =
+    choose (policy i) (quiet policy (suc i) tr ok a)
+        (quiet policy (suc i) (tr ++ [ map_refused n ]) (skip tr ok n) b)
+  where
+    choose : (q : Bool) {xs ys : List Event} → Quiet xs → Quiet ys → Quiet (cond q xs ys)
+    choose true left _ = left
+    choose false _ right = right
+quiet _ _ _ ok _ = ok
+
+mod _ {source mir : Bytes} {xs : List Library} {file : Image} {table : List Binding} {out : Bytes}
+    (c : Certificate source mir xs file table out) (policy : ℕ → Bool) (cap : ℕ) where
+  abbrev result : Result
+  result = deliver cap (select policy 0 (execute file))
+
+  valid : Valid result
+  valid = decide (host-results file out c.target.execution policy cap)
+    where
+      decide : {r : Result} → (r ≡ deliver cap (prints 1 out)) ⊎ (r ≡ stopped 2) → Valid r
+      decide (inl same) = subst Valid (sym same) (valid-print out c.target.size cap)
+      decide (inr same) = subst Valid (sym same) tt
+
+  abbrev pub trace : ℕ → List Event
+  trace k = refusals policy 0 [] (execute file) ++ published result k
+
+  pub visible : (k : ℕ) →
+      MayHaveTrace (program xs c.joined.application) entry (trace k) ×
+      Writes (trace k) (received result k) × Published out (received result k)
+  visible k =
+      (can-observe _ _ result (matches c policy cap) k,
+        quiet policy 0 [] (λ _ _ h. h) (execute file) _ _ (writes result valid k),
+        timeout file out c.target.execution policy cap k)

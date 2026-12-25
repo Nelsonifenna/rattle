@@ -90,7 +90,7 @@ abbrev refuse : Code
 refuse = push 5 (call 0 (plain 0 done))
 
 abbrev test : Goal → Code
-test d = choose refuse done (keep d)
+test d = choose 0 refuse done (keep d)
 
 abbrev before : Goal → Code
 before d = push (limit d) (plain 75 (test d))

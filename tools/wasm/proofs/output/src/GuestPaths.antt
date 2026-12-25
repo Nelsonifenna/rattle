@@ -1,0 +1,95 @@
+-- Match any finite dialogue of the single-threaded guest.
+-- Growth may recur between writes. Check both replies at the point
+-- where the guest asks, then use the events of the chosen branch.
+from Prim.Native.Nat use ℕ, suc, zero, ◌+◌
+from RattleDenotation.Platform use Event, map_refused
+from RattleDenotation.Program use Program
+from RattleIntegers.Integer use pos
+from RattleLanguage.Syntax use AbortKind, heap_overflow, u8
+from RattleLanguage.Value use int
+from RattleMachine.Machine use MayEnd, Outcome, stopped, faulted, returned, aborted
+from RattleWasmOutput.CounterImage use Program as Guest
+from RattleWasmOutput.CounterMachine use State, Step, step
+from RattleWasmOutput.CounterPaths use Emits, Extendible, Paths
+from RattleWasmOutput.CounterTrace use
+    Dialogue, Move, observe, run, allocate, send, finish, abort, silent, grant, refuse, reply,
+    Path, stop, more
+from RattleWasmOutput.MemorySimulation use abort-kind-of
+from RattleWasmOutput.Trace use entry
+from RattleWasmOutput.WasiSimulation use wasi-write-events
+from std.List use List, [], ◌∷◌, ◌++◌, append_assoc, append-nil
+from std.Option use some
+from std.Path use refl, subst, sym, ◌≡◌
+
+abbrev pub Allowed : Program → List Event → Dialogue → Type 0
+Allowed p tr (allocate _ size a b) = Allowed p tr a × Allowed p (tr ++ [ map_refused size ]) b
+Allowed p tr (send fd _ n bytes rest) = Allowed p (tr ++ wasi-write-events 0 fd bytes (pos n)) rest
+Allowed p tr (finish n) = MayEnd p entry (returned (int u8 (pos n))) tr
+Allowed p tr (abort code) =
+    (kind : AbortKind) × (abort-kind-of code ≡ some kind) × MayEnd p entry (aborted kind) tr
+Allowed _ _ _ = ⊥
+
+forced : (p : Program) (tr : List Event) (d : Dialogue) → Emits p tr d → Allowed p tr d
+forced p tr (send fd _ n b r) proof = forced p (tr ++ wasi-write-events 0 fd b (pos n)) r proof
+forced _ _ (finish _) proof = proof
+forced _ _ (abort (suc (suc zero))) proof = (heap_overflow, refl, proof)
+forced _ _ _ bad = absurd bad
+
+pub covered : (p : Program) (tr : List Event) (d : Dialogue) → Paths p tr d → Allowed p tr d
+covered p tr (allocate _ size a b) proof =
+    (covered p tr a proof.0, covered p (tr ++ [ map_refused size ]) b proof.1)
+covered p tr d proof = forced p tr d proof
+
+-- The same MIR execution can continue after a time or output limit.
+abbrev pub Continuation : Program → List Event → Type 0
+Continuation p tr = (out : Outcome) × (rest : List Event) ×
+    (out ≡ stopped → ⊥) × (out ≡ faulted → ⊥) × MayEnd p entry out (tr ++ rest)
+
+pub extend : (p : Program) (tr : List Event) (d : Dialogue) → Allowed p tr d → Continuation p tr
+extend p tr (allocate _ _ a _) ok = extend p tr a ok.0
+extend p tr (send fd _ n b r) ok =
+    let pair = wasi-write-events 0 fd b (pos n) in
+    let (out, rest, normal, safe, done) = extend p (tr ++ pair) r ok in
+    (out, pair ++ rest, normal, safe, subst (MayEnd p entry out) (append_assoc tr pair rest) done)
+extend p tr (finish n) ok =
+    (returned (int u8 (pos n)), [], (λ bad. cc bad), (λ bad. cc bad), subst (MayEnd p entry _) (sym (append-nil tr)) ok)
+extend p tr (abort _) (kind, _, done) =
+    (aborted kind, [], (λ bad. cc bad), (λ bad. cc bad), subst (MayEnd p entry _) (sym (append-nil tr)) done)
+extend _ _ _ bad = absurd bad
+
+pub continue : (p : Program) (tr : List Event) (d : Dialogue) → Allowed p tr d → Extendible p tr
+continue p tr d ok =
+    let (out, rest, _, _, result) = extend p tr d ok in (out, rest, result)
+
+abbrev pub history : List Event → {action : Step} {t : State} → Move action t → List Event
+history tr silent = tr
+history tr grant = tr
+history tr (refuse {size = size}) = tr ++ [ map_refused size ]
+history tr (reply {fd = fd} {n = n} {bytes = b}) = tr ++ wasi-write-events 0 fd b (pos n)
+
+pub advance : (p : Program) (tr : List Event) (go : State → Dialogue)
+    {action : Step} {t : State} → (m : Move action t) →
+    Allowed p tr (observe go action) → Allowed p (history tr m) (go t)
+advance _ _ _ silent proof = proof
+advance _ _ _ grant proof = proof.0
+advance _ _ _ refuse proof = proof.1
+advance _ _ _ reply proof = proof
+
+mod _ {g : Guest} where
+  abbrev pub reached : {s : State} {n : ℕ} → Path g s n → State
+  reached {s} stop = s
+  reached (more _ tail) = reached tail
+
+  abbrev pub effects : {s : State} {n : ℕ} → List Event → Path g s n → List Event
+  effects tr stop = tr
+  effects tr (more m tail) = effects (history tr m) tail
+
+  pub remaining : {s : State} {n : ℕ} → (p : Program) (tr : List Event) (fuel : ℕ) (path : Path g s n) →
+      Allowed p tr (run g fuel s) →
+      (left : ℕ) × (n + suc left ≡ fuel) ×
+        Allowed p (effects tr path) (observe (run g left) (step g (reached path)))
+  remaining _ _ zero _ bad = absurd bad
+  remaining _ _ (suc k) stop proof = (k, omega, proof)
+  remaining p tr (suc k) (more m tail) proof =
+      let (left, eq, ok) = remaining p (history tr m) k tail (advance p tr (run g k) m proof) in
+      (left, omega, ok)

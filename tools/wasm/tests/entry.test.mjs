@@ -5,10 +5,20 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { build, sha } from '../driver.mjs'
 import { execute } from '../host.mjs'
-import { declarationIn } from './counter/links.mjs'
 import { list } from '../proofs/deposit.mjs'
-import { installedLibraries } from '../proofs/libraries.mjs'
+import { installedLibraries, unit } from '../proofs/libraries.mjs'
 import { bodies, checkEntry, obligation, verifyApplication, verifyTerm } from '../proofs/entry.mjs'
+
+function declarationIn(bytes, name) {
+    let source
+    const library = unit(bytes, (id, label) => {
+        if (label.toString() !== name) return
+        assert.equal(source, undefined, 'Duplicate MIR declaration ' + name)
+        source = { id, label }
+    })
+    assert.ok(source, 'Missing MIR declaration ' + name)
+    return { library, ...source }
+}
 
 function project(t, expression) {
     const dir = mkdtempSync(join(tmpdir(), 'entry test '))

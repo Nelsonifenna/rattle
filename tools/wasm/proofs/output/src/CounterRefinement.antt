@@ -1,0 +1,63 @@
+-- The links, initial memory and guest tree refer to one application.
+-- For each choice of growth replies, the witness supplies a source
+-- execution with the same refusals, requests, replies and outcome.
+from Prim.Native.Nat use ℕ, ◌≤◌
+from RattleDenotation.Platform use Event
+from RattleDenotation.Program use Program as Source
+from RattleMachine.Machine use MayHaveTrace
+from RattleWasmOutput.CounterHost use Evidence, Result, deliver, events
+from RattleWasmOutput.CounterImage use Image, Program, instantiate
+from RattleWasmOutput.CounterLinks use Binding, Library
+from RattleWasmOutput.CounterMachine use State, start
+from RattleWasmOutput.CounterPaths use Paths, Agrees, outcome, prefixes, refusals
+from RattleWasmOutput.CounterSource use program
+from RattleWasmOutput.CounterTrace use Path, execute, prints, progress, schedule, select
+from RattleWasmOutput.MirBoot use Ready
+from RattleWasmOutput.MirDecoder use Bytes
+from RattleWasmOutput.MirInstalled use Certified
+from RattleWasmOutput.MirPackage use Link
+from RattleWasmOutput.Trace use entry
+from native.List use take, length
+from std.Bool use Bool
+from std.List use List, [], ◌++◌
+from std.Option use some, none
+from std.Path use subst, sym, ◌≡◌
+
+pub record Certificate (source mir : Bytes) (xs : List Library)
+    (file : Image) (table : List Binding) (out : Bytes) : Type 0 where
+  pub target : Evidence source mir xs file table out
+  pub installed : Certified mir xs none
+  pub joined : Link mir xs
+  pub loaded : Ready mir xs
+  pub paths : Paths (program xs joined.application) [] (execute file)
+
+pub certify : {source mir : Bytes} {xs : List Library} {file : Image} {table : List Binding} {out : Bytes} →
+    Evidence source mir xs file table out → Certified mir xs none → (joined : Link mir xs) →
+    Ready mir xs → Paths (program xs joined.application) [] (schedule (prints 1 out)) →
+    Certificate source mir xs file table out
+certify {xs = xs} target installed joined loaded paths = record {
+    target = target; installed = installed; joined = joined; loaded = loaded;
+    paths = subst (Paths (program xs joined.application) []) (sym target.execution) paths
+  }
+
+mod _ {source mir : Bytes} {xs : List Library} {file : Image} {table : List Binding} {out : Bytes}
+    (c : Certificate source mir xs file table out) where
+  abbrev p : Source
+  p = program xs c.joined.application
+
+  pub terminates : (guest : Program) (s : State) →
+      instantiate file ≡ some guest → start guest ≡ some s → Path guest s 150000 → ⊥
+  terminates = progress file out c.target.execution
+
+  mod _ (policy : ℕ → Bool) (cap : ℕ) where
+    abbrev before : List Event
+    before = refusals policy 0 [] (execute file)
+    abbrev result : Result
+    result = deliver cap (select policy 0 (execute file))
+
+    pub matches : Agrees p before result
+    matches = outcome p (execute file) c.paths policy cap
+
+    pub trace : (n : ℕ) → n ≤ length (before ++ events result) →
+        MayHaveTrace p entry (take n (before ++ events result))
+    trace = prefixes p before result matches

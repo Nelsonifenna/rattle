@@ -42,7 +42,7 @@ abbrev refuse : Code
 refuse = push 6 (call 0 (plain 0 done))
 
 abbrev test : Change → ℕ → Code
-test op k = choose refuse done (accept op k)
+test op k = choose 0 refuse done (accept op k)
 
 abbrev before : Change → ℕ → Code
 before op k = push (limit op k) (plain (compare op) (test op k))

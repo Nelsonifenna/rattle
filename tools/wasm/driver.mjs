@@ -301,7 +301,7 @@ export function build(source, out, profile = 'node', adapterPath = null) {
         rmSync(dir, { recursive: true, force: true })
     }
 }
-export async function run(source, out, profile = 'node') {
+export async function run(source, out, profile = 'node', observe = false) {
     if (!['node', 'threads', 'ffi'].includes(profile))
         throw Error('Run program.wasi.wasm with a WASI runtime')
     const ffi = foreign(profile, out)
@@ -327,11 +327,11 @@ export async function run(source, out, profile = 'node') {
         },
         'Bundle mismatch'
     )
-    const { stdout, reason, code } = await execute(bytes, limits, profile === 'threads', ffi.code)
+    const { stdout, reason, code, growth } = await execute(bytes, { ...limits, observe }, profile === 'threads', ffi.code)
     write(join(out, 'stdout'), stdout)
     write(
         join(out, 'run.json'),
         JSON.stringify({ ...report, stdout: sha(stdout), reason, code }, null, 2) + '\n'
     )
-    return { stdout, reason, code }
+    return { stdout, reason, code, ...(growth ? { growth } : {}) }
 }

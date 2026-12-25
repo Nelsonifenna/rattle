@@ -159,3 +159,41 @@ pub mod WordLaunch
 
 pub mod BuildRecipe
 pub mod Artifact
+
+pub mod MirReplay
+pub mod MirEvents
+pub mod MirPrefixes
+pub mod CounterSource
+pub mod CounterPaths
+pub mod CounterRefinement
+pub mod MirOrigin
+pub mod MirBuffers
+pub mod MirTransfer
+pub mod GuestPaths
+pub mod GuestTraces
+pub mod GuestWrite
+pub mod GuestMemory
+pub mod CounterOutput
+pub mod CounterSteps
+pub mod CounterReceipt
+pub mod MirTimeline
+
+pub mod FiniteSimulation
+
+pub mod FiniteExecution
+pub mod FiniteReplay
+pub mod FiniteImage
+pub mod FiniteTranslation
+pub mod FloatWord
+pub mod QuietEntry
+pub mod FiniteEntry
+
+pub mod PrintedEntry
+
+pub mod FiniteReport
+
+pub mod HeapOutput
+
+pub mod HeapReport
+
+pub mod MirSystem

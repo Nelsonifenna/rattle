@@ -1,7 +1,7 @@
 -- Physical records stay in file order. A skipped function must still
 -- occupy exactly one length-prefixed body in the code section.
 from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌-◌
-from RattleWasmOutput.CounterCode use Code, decode
+from RattleWasmOutput.CounterCode use Code, Table, decode-with
 from RattleWasmOutput.CounterMemory use Bytes, Memory, initialize
 from RattleWasmOutput.Sections use
     counter-code, counter-header, counter-segments, counter-signature, tagged, u32,
@@ -27,6 +27,7 @@ pub record Function : Type 0 where
 pub record Program : Type 0 where
   pub entry : ℕ
   pub imports : ℕ
+  pub write-slot : ℕ
   pub pages : ℕ
   pub stack : ℕ
   pub heap : ℕ
@@ -56,18 +57,18 @@ custom (part ∷ parts) = check (tagged 0 u32 part)
     check (some (n, rest)) = eqb (length rest + size parts) n
     check none = false
 
-abbrev function : (ℕ → Option (Bytes × Bytes)) → ℕ → Bytes → Option Function
-function sig i bytes = sig i >>= λ t. counter-code bytes >>= λ f.
-    decode f.code >>= λ body. some (record {
+abbrev function : Table → (ℕ → Option (Bytes × Bytes)) → ℕ → Bytes → Option Function
+function targets sig i bytes = sig i >>= λ t. counter-code bytes >>= λ f.
+    decode-with targets f.code >>= λ body. some (record {
       parameters = length t.0;
       results = length t.1;
       locals = length f.locals;
       code = body;
     })
 
-abbrev pub functions : (ℕ → Option (Bytes × Bytes)) → ℕ → List Bytes → List (Option Function)
-functions h i [] = []
-functions h i (b ∷ bs) = function h i b ∷ functions h (suc i) bs
+abbrev pub functions : Table → (ℕ → Option (Bytes × Bytes)) → ℕ → List Bytes → List (Option Function)
+functions _ h i [] = []
+functions targets h i (b ∷ bs) = function targets h i b ∷ functions targets h (suc i) bs
 
 abbrev pub resolve : Program → ℕ → Option Function
 resolve p i = cond (ltb i p.imports) none (get_elem? p.functions (i - p.imports) >>= λ f. f)
@@ -84,10 +85,11 @@ instantiate file = counter-header file.header >>= λ h.
         get_elem? h.cursors 0 >>= λ stack. get_elem? h.cursors 1 >>= λ heap. some (record {
           entry = h.entry;
           imports = 5;
+          write-slot = 3;
           pages = 131;
           stack = stack;
           heap = heap;
           memory = memory;
-          functions = functions (counter-signature h) 0 file.bodies;
+          functions = functions (λ _. none) (counter-signature h) 0 file.bodies;
         }))
       none

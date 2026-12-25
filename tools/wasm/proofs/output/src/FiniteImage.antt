@@ -1,0 +1,89 @@
+-- Inspect this module's own type, import, function, export and data
+-- sections. Neither the number of functions nor the size of the initial
+-- store needs to match any particular application.
+from Prim.Native.Nat use ℕ
+from RattleWasmOutput.CounterExecution use imports
+from RattleWasmOutput.CounterImage use Image
+from RattleWasmOutput.CounterMachine use State, start
+from RattleWasmOutput.CounterTrace use Dialogue, run
+from RattleWasmOutput.CounterLinks use Library
+from RattleWasmOutput.FiniteReplay use Plan, Check
+from RattleWasmOutput.HostImage use Guest, decode, signature
+from RattleWasmOutput.MirDecoder use Bytes
+from native.Bool use eqb
+from native.List use take, length, drop
+from std.Bool use cond
+from std.List use List, [], ◌∷◌, reverse, ◌++◌
+from std.Option use Option, some, none
+from std.Path use refl, ◌≡◌
+
+abbrev pub Imports : Guest → Type 0
+-- The generator omits the trailing system imports when a program
+-- makes no calls to the OS. Every occupied slot retains its type.
+Imports guest =
+    let swapped = take 3 imports ++ reverse (drop 3 imports) in
+    let order = cond (eqb guest.program.write-slot 4) swapped imports in
+    guest.header.imports ≡ take (length guest.header.imports) order
+
+abbrev pub Entry : Guest → Type 0
+Entry guest = signature guest guest.program.entry ≡ some ([], [ 127 ])
+
+pub record Instance (file : Image) : Type 0 where
+  pub guest : Guest
+  pub initial : State
+  pub parsed : decode file ≡ some guest
+  pub bound : Imports guest
+  pub exported : Entry guest
+  pub ready : start guest.program ≡ some initial
+
+mod _ (fuel : ℕ) (P : Dialogue → Type 0) where
+  abbrev Begun : Guest → Option State → Type 0
+  Begun g (some s) = P (run g.program fuel s)
+  Begun _ none = ⊥
+
+  abbrev Loaded : Option Guest → Type 0
+  Loaded (some g) = Imports g × Entry g × Begun g (start g.program)
+  Loaded none = ⊥
+
+  abbrev pub Checks : Image → Type 0
+  Checks file = Loaded (decode file)
+
+  pub examine : (file : Image) → Checks file →
+      (launch : Instance file) × P (run launch.guest.program fuel launch.initial)
+  examine file proof = parsed _ refl proof
+    where
+      began : (g : Guest) → decode file ≡ some g → Imports g → Entry g →
+          (state : Option State) → start g.program ≡ state → Begun g state →
+          (launch : Instance file) × P (run launch.guest.program fuel launch.initial)
+      began g ok host entry (some s) ready runs = (record {
+          guest = g; initial = s; parsed = ok; bound = host; exported = entry; ready = ready
+        }, runs)
+      began _ _ _ _ none _ bad = absurd bad
+
+      parsed : (g : Option Guest) → decode file ≡ g → Loaded g →
+          (launch : Instance file) × P (run launch.guest.program fuel launch.initial)
+      parsed (some g) ok steps = began g ok steps.0 steps.1 _ refl steps.2
+      parsed none _ bad = absurd bad
+
+mod _ (mir : Bytes) (xs : List Library) (fuel : ℕ) (plan : Plan) where
+  abbrev pub Accept : Image → Type 0
+  Accept = Checks fuel (λ d. Check mir xs [] d plan)
+
+  pub load : (file : Image) → Accept file →
+      (launch : Instance file) × Check mir xs [] (run launch.guest.program fuel launch.initial) plan
+  load = examine fuel (λ d. Check mir xs [] d plan)
+
+-- Combine observations of the same decoded bytes and initial state.
+pub pair : (fuel : ℕ) (P Q : Dialogue → Type 0) (file : Image) →
+    Checks fuel P file → Checks fuel Q file → Checks fuel (λ d. P d × Q d) file
+pair fuel P Q file = combine (decode file)
+  where
+    apply : (g : Guest) (s : Option State) →
+        Begun fuel P g s → Begun fuel Q g s → Begun fuel (λ d. P d × Q d) g s
+    apply _ none bad _ = absurd bad
+    apply _ (some _) a b = (a, b)
+
+    combine : (g : Option Guest) →
+        Loaded fuel P g → Loaded fuel Q g → Loaded fuel (λ d. P d × Q d) g
+    combine none bad _ = absurd bad
+    combine (some g) (bound, entry, a) (_, _, b) = (bound, entry, apply g (start g.program) a b)

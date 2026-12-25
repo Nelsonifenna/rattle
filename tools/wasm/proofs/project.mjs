@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync as read, realpathSync, writeFileSync, mkdtempSync, mkdirSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { availableParallelism, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { sha } from '../driver.mjs'
 
@@ -53,18 +53,28 @@ export function emitProject(dir, application) {
     writeProject(dir, application)
 }
 
-function check(application, stepLimit) {
+// Replaying a full MIR execution also checks the initial memory of
+// the application and its libraries. Allow for that work on one core.
+const replayLimit = 1_200_000_000
+
+function check(application, stepLimit, exhaustive = false) {
     const dir = mkdtempSync(join(tmpdir(), 'rattle-entry-'))
     try {
         writeProject(dir, application)
         const kit = application.files['Kit.antt'] !== undefined
         const limits = stepLimit === undefined ? [] : ['--step-limit', String(stepLimit)]
-        // Reduce the linked libraries one at a time.
-        const jobs = kit ? ['-j', '1'] : []
+        // One replay can hold the linked library tables and the live
+        // source heap. Leave room for the host when checking several.
+        let jobs = kit ? ['-j', '1'] : []
+        if (exhaustive) {
+            const free = process.availableMemory()
+            const count = Math.max(1, Math.min(availableParallelism(), 4, Math.floor(free / 2 ** 33)))
+            jobs = ['-j', String(count), '--process-memory', 8 * count + 'GiB']
+        }
         execFileSync(checker, ['check', '--no-cache', ...jobs, ...limits, 'src'], {
             cwd: dir,
             stdio: 'pipe',
-            timeout: kit ? 420000 : 120000
+            timeout: exhaustive ? 24 * 60 * 60 * 1000 : stepLimit === replayLimit ? 900000 : kit ? 420000 : 120000
         })
     } catch (error) {
         const diagnostic = [error.stdout, error.stderr]
@@ -81,14 +91,15 @@ export function verifyTerm(text, claim, { kit, stepLimit = kit ? 500_000_000 : u
     check(sources(text, claim, kit), stepLimit)
 }
 
-export function verifyLinked(text, claim, kit) {
-    const application = sources(text, claim, kit?.proof)
+export function verifyProject(application, kit, { exhaustive = false, replay = false } = {}) {
     const modules = Object.fromEntries(Object.entries(application.files).map(([name, body]) => [name, sha(body)]))
     if (kit?.expected !== undefined)
         assert.deepEqual(modules, kit.expected, 'Certificate differs from fresh evidence')
-    check(application, kit ? 500_000_000 : undefined)
-    return {
-        obligation: sha(JSON.stringify([text, claim])),
-        ...(kit?.receipt ? { modules, application } : {})
-    }
+    check(application, exhaustive || replay ? replayLimit : kit ? 500_000_000 : undefined, exhaustive)
+    return kit?.receipt ? { modules, application } : {}
+}
+
+export function verifyLinked(text, claim, kit, options) {
+    const application = sources(text, claim, kit?.proof)
+    return { obligation: sha(JSON.stringify([text, claim])), ...verifyProject(application, kit, options) }
 }

@@ -1,0 +1,95 @@
+-- Inspect the import before the host consumes its operands. The guest
+-- resumes with the reply on its stack and the same locals and store.
+from Prim.Native.Nat use ℕ, suc, zero, shift_right, ◌+◌, ◌*◌, ◌≤◌
+from RattleWasmOutput.CounterCode use Code
+from RattleWasmOutput.CounterImage use Program
+from RattleWasmOutput.CounterMachine use State, Step, Frame, Label, Store, active, frame, tick, step,
+    request-host, aborted, write, unsupported, Raw, counter, before-host
+from RattleWasmOutput.CounterMemory use Bytes, unpack, load, fits
+from native.Bool use eqb, leb-eq-true_iff, eqb-eq-true_iff
+from native.List use length
+from std.Bool use Bool, cond, true, false, ◌&&◌, ◌||◌, and-eq-true_iff
+from std.List use List, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, ◌≡◌
+
+pub record Buffer (slot : ℕ) (request : Step) (fd ptr n : ℕ) (b : Bytes) (after : State) : Type 0 where
+  pub code : Code
+  pub stack : Bytes
+  pub locals : ℕ
+  pub bound : ℕ
+  pub results : ℕ
+  pub labels : List Label
+  pub callers : List Frame
+  pub store : Store
+  pub asked : request ≡ request-host slot
+      (active (frame code (n ∷ ptr ∷ fd ∷ stack) locals bound results labels) callers store)
+  pub channel : (fd ≡ 1) ⊎ (fd ≡ 2)
+  pub small : n ≤ 4096
+  pub inside : ptr + n ≤ store.pages * 65536
+  pub payload : b ≡ unpack n (load store.ram ptr n)
+  pub size : length b ≡ n
+  pub resumed : after ≡ active (frame code (n ∷ stack) locals bound results labels) callers store
+
+count : (n x : ℕ) → length (unpack n x) ≡ n
+count zero _ = refl
+count (suc n) x = ap suc (count n (shift_right x 8))
+
+abbrev Response : ℕ → Step → Step → Type 0
+Response slot request (write fd ptr n b after) = Buffer slot request fd ptr n b after
+Response _ request (aborted kind) =
+    (s : State) × (request ≡ request-host 0 s) ×
+      ((k : Code) × (stack : Bytes) × (l m r : ℕ) × (labels : List Label) ×
+       (cs : List Frame) × (st : Store) × (s ≡ active (frame k (kind ∷ stack) l m r labels) cs st))
+Response _ _ _ = Unit {0}
+
+descriptor : (fd : ℕ) → (eqb fd 1 || eqb fd 2) ≡ true → (fd ≡ 1) ⊎ (fd ≡ 2)
+descriptor fd eq = decide _ refl eq
+  where
+    decide : (b : Bool) → eqb fd 1 ≡ b → (b || eqb fd 2) ≡ true → (fd ≡ 1) ⊎ (fd ≡ 2)
+    decide true ok _ = inl ((eqb-eq-true_iff fd 1).0 ok)
+    decide false _ ok = inr ((eqb-eq-true_iff fd 2).0 ok)
+
+reply : (slot : ℕ) (a : Step) → Raw a → Response slot a (counter slot a)
+reply _ (request-host zero (active (frame k (x ∷ stack) l m r labels) cs st)) _ =
+    (_, refl, (k, stack, l, m, r, labels, cs, st, refl))
+reply slot (request-host (suc i)
+    (active (frame k (n ∷ ptr ∷ fd ∷ stack) l m r labels) cs st)) _ =
+    choose _ refl
+  where
+    original : Step
+    original = request-host (suc i) (active (frame k (n ∷ ptr ∷ fd ∷ stack) l m r labels) cs st)
+
+    bytes : Bytes
+    bytes = unpack n (load st.ram ptr n)
+
+    after : State
+    after = active (frame k (n ∷ stack) l m r labels) cs st
+
+    choose : (test : Bool) →
+        (eqb (suc i) slot && ((eqb fd 1 || eqb fd 2) && fits st.pages ptr n)) ≡ test →
+        Response slot original (cond test (write fd ptr n bytes after) unsupported)
+    choose true ok =
+        let (found, valid) = (and-eq-true_iff _ _).0 ok in
+        let same = (eqb-eq-true_iff (suc i) slot).0 found in
+        let (fd-ok, in-bounds) = (and-eq-true_iff _ _).0 valid in
+        let (small, inside) = (and-eq-true_iff _ _).0 in-bounds in
+        record {
+          code = k; stack = stack; locals = l; bound = m; results = r; labels = labels;
+          callers = cs; store = st; channel = descriptor fd fd-ok;
+          asked = ap (λ j. request-host j (active (frame k (n ∷ ptr ∷ fd ∷ stack) l m r labels) cs st)) same;
+          small = (leb-eq-true_iff n 4096).0 small;
+          inside = (leb-eq-true_iff (ptr + n) (st.pages * 65536)).0 inside;
+          payload = refl; size = count n _; resumed = refl
+        }
+    choose false _ = tt
+reply _ (write _ _ _ _ _) bad = absurd bad
+reply _ (aborted _) bad = absurd bad
+reply _ _ _ = tt
+
+pub response : (g : Program) (s : State) → Response g.write-slot (tick g s) (step g s)
+response g s = reply g.write-slot (tick g s) (before-host g s)
+
+pub from-memory : (g : Program) (s : State) (fd ptr n : ℕ) (b : Bytes) (t : State) →
+    step g s ≡ write fd ptr n b t → Buffer g.write-slot (tick g s) fd ptr n b t
+from-memory g s _ _ _ _ _ ok = subst (Response g.write-slot (tick g s)) ok (response g s)

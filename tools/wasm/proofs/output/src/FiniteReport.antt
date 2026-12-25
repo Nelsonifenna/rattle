@@ -1,0 +1,82 @@
+-- Relate the bytes collected by the worker to a complete run of the
+-- linked MIR. The proof also covers partial runs at each guest step.
+from Prim.Native.Nat use ℕ
+from RattleIntegers.Integer use pos
+from RattleLanguage.Syntax use u8
+from RattleLanguage.Value use int
+from RattleMachine.Machine use MayEnd, returned
+from RattleWasmOutput.BuildRecipe use Build
+from RattleWasmOutput.CounterImage use Image
+from RattleWasmOutput.CounterLinks use Library
+from RattleWasmOutput.CounterSource use program
+from RattleWasmOutput.CounterTrace use Dialogue, Path, run
+from RattleWasmOutput.CounterMachine use step
+from RattleWasmOutput.GuestPaths use effects, reached
+from RattleWasmOutput.FiniteEntry use Recipe, budget, contract
+from RattleWasmOutput.FiniteImage use Checks, examine, pair, Accept
+from RattleWasmOutput.FiniteReplay use leaf, Check, sound
+from RattleWasmOutput.FiniteTranslation use Checked, refine
+from RattleWasmOutput.FiniteSimulation use Aligned
+from RattleWasmOutput.MirBoot use Ready
+from RattleWasmOutput.MirDecoder use Bytes
+from RattleWasmOutput.MirInstalled use Certified
+from RattleWasmOutput.MirPackage use Link
+from RattleWasmOutput.PrintedEntry use Prints, Ends, completes, events, writes, stdout, Prefix, prefix
+from RattleWasmOutput.Trace use entry
+from native.Bool use leb
+from std.Bool use true
+from std.List use List, []
+from std.Option use none
+from std.Path use refl, subst, ◌≡◌
+
+mod _ (code : ℕ) (out : Bytes) where
+  abbrev pub Target : Image → Type 0
+  Target = Checks budget (Prints code out)
+
+  pub record Agreement (mir : Bytes) (xs : List Library) (file : Image) : Type 0 where
+    pub byte : leb code 255 ≡ true
+    pub refinement : Checked mir xs file budget
+    pub chunks : List Bytes
+    pub actual : chunks ≡ writes (run refinement.boot.guest.program budget refinement.boot.initial)
+    pub published : stdout chunks ≡ out
+    pub prefixes : {n : ℕ} (path : Path refinement.boot.guest.program refinement.boot.initial n) →
+        Prefix code refinement.boot.guest.program []
+          (run refinement.boot.guest.program budget refinement.boot.initial) (effects [] path)
+          (step refinement.boot.guest.program (reached path))
+    pub alignment : Aligned (program xs refinement.joined.application) refinement.boot.guest.program
+        (returned (int u8 (pos code))) (events [] chunks) refinement.boot.initial budget
+    pub target : Ends code refinement.boot.guest.program refinement.boot.initial [] (events [] chunks)
+    pub source : MayEnd (program xs refinement.joined.application) entry
+        (returned (int u8 (pos code))) (events [] chunks)
+
+  pub agree : {mir : Bytes} {xs : List Library} {file : Image} →
+      Certified mir xs none → (joined : Link mir xs) → Ready mir xs →
+      leb code 255 ≡ true → Accept mir xs budget (leaf []) file → Target file → Agreement mir xs file
+  agree {mir} {xs} {file} installed joined booted fits source target =
+      let accepts : Dialogue → Type 0 = λ d. Check mir xs [] d (leaf []) in
+      let observes = Prints code out in
+      let both = pair budget observes accepts file target source in
+      let (boot, (observed, checked)) = examine budget (λ d. observes d × accepts d) file both in
+      let g = boot.guest.program in
+      let s = boot.initial in
+      let d = run g budget s in
+      let ok = sound mir xs joined [] d (leaf []) checked in
+      let proof = refine mir xs file budget installed joined booted boot ok in
+      let whole = completes code g budget s [] observed.0 in
+      let (n, path, st, result, trace) = whole in
+      let last = (proof.execution n path).success code st result in
+      record {
+        byte = fits; refinement = proof;
+        chunks = writes d; actual = refl; published = observed.1; target = whole;
+        prefixes = λ path. prefix code g budget [] path observed.0;
+        alignment = subst (λ tr. Aligned (program xs joined.application) g
+            (returned (int u8 (pos code))) tr s budget) trace last.aligned;
+        source = subst (MayEnd (program xs joined.application) entry (returned (int u8 (pos code)))) trace last.result
+      }
+
+  pub record Receipt (mir : Bytes) (xs : List Library) (file : Image)
+      (terms : List Bytes) (original produced : Build) : Type 0 where
+    pub proof : Agreement mir xs file
+    pub host : terms ≡ contract
+    pub rebuilt : original ≡ produced
+    pub commands : Recipe original

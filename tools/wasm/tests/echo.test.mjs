@@ -5,8 +5,8 @@ import { resolve, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { tmpdir } from 'node:os'
 import { list } from '../proofs/deposit.mjs'
-import { build, sha } from '../driver.mjs'
-import { libraryInputs } from './counter/links.mjs'
+import { build, mirLibraries, sha } from '../driver.mjs'
+import { libraries } from '../proofs/libraries.mjs'
 import binding from './echo/ffi.mjs'
 
 // Use the kernel and proofs from the same archive that compiled the guest.
@@ -51,7 +51,7 @@ function verify(bytes, manifest, binding, source, mir, observed) {
     const coverage = (steps) => '(refl, '.repeat(steps) + 'tt' + ')'.repeat(steps)
     const imports = `from RattleWasmOutput.Echo use Checked, check
 from std.List use [], ◌∷◌, ◌++◌`
-    const stage = installed ? resolve(installed, '../../prefix/wasm/stage') : undefined
+    const files = installed ? mirLibraries.map((key) => resolve(installed, '../../prefix/wasm/stage', key + '.rtm')) : undefined
     const receipt = observed
         ? `from RattleWasmOutput.CounterLinks use Library
 from RattleWasmOutput.Echo use Installed
@@ -59,7 +59,7 @@ from std.List use List
 from std.Path use refl
 
 abbrev libraries : List Library
-libraries = ${libraryInputs(stage).inputs}
+libraries = ${libraries(files)}
 
 pub receipt : Installed ${args} libraries [ ${observed.join(', ')} ]
 receipt = (echo-run, refl, refl)`

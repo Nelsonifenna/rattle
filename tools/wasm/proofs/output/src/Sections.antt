@@ -80,7 +80,7 @@ pub record Image : Type 0 where
     exports : List Export
     code : List Bytes
 
-abbrev equal : Bytes → Bytes → Bool
+abbrev pub equal : Bytes → Bytes → Bool
 equal [] [] = true
 equal (x ∷ xs) (y ∷ ys) = eqb x y && equal xs ys
 equal _ _ = false

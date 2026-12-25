@@ -1,0 +1,145 @@
+-- Scalar Core operations on the bit patterns held in guest locals.
+-- Keep the sign of zero and the payload of a copied NaN. Arithmetic
+-- can choose among several NaNs, so decline those reductions here.
+from Prim.Native.Nat use bit_and, bit_or, bit_xor, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌
+from RattleIeee.Arithmetic use
+    add, sub, mul, div, sqrt, to_whole, ties_even, toward_zero, toward_negative, toward_positive
+from RattleIeee.Bits use top, of_bits, to_bits
+from RattleIeee.Compare use eq, ne, lt, le
+from RattleIeee.Convert use of_int, rounded, to_signed
+from RattleIeee.Float use Float, Format, binary32, binary64, fin, is_nan, down, up
+from RattleIeee.Round use minus
+from RattleIntegers.Integer use positive_part, modulo
+from RattleWasmOutput.CounterMemory use Bytes
+from native.Bool use eqb, leb, ltb
+from std.Bool use Bool, cond, true, false, ◌&&◌, ◌||◌
+from std.List use [], ◌∷◌
+from std.Option use Option, some, none
+from std.Path use refl, ◌≡◌
+
+abbrev flag : Bool → ℕ
+flag x = cond x 1 0
+
+abbrev bits : Format → Float → Option ℕ
+bits f x = cond (is_nan x) none (some (to_bits f x))
+
+abbrev compare : ℕ → Float → Float → Bool
+compare op x y =
+    cond (eqb op 0) (eq x y) (cond (eqb op 1) (ne x y) (
+      cond (eqb op 2) (lt x y) (cond (eqb op 3) (lt y x) (
+        cond (eqb op 4) (le x y) (le y x)))))
+
+abbrev unary : Format → ℕ → ℕ → Option ℕ
+unary f op a =
+    let x = of_bits f a in
+    cond (eqb op 0) (some (a % top f)) (
+      cond (eqb op 1) (some (bit_xor (top f) a)) (
+        cond (eqb op 2) (bits f (to_whole toward_positive f x)) (
+          cond (eqb op 3) (bits f (to_whole toward_negative f x)) (
+            cond (eqb op 4) (bits f (to_whole toward_zero f x)) (
+              cond (eqb op 5) (bits f (to_whole ties_even f x)) (bits f (sqrt f x)))))))
+
+-- When the operands compare equal, the only possible difference is
+-- the sign bit of zero. min selects -0 and max selects +0.
+abbrev extremum : Bool → ℕ → ℕ → Float → Float → Option ℕ
+extremum minimum a b x y =
+    cond (is_nan x || is_nan y) none (
+      some (cond (eq x y) (cond minimum (bit_or a b) (bit_and a b))
+        (cond (cond minimum (lt x y) (lt y x)) a b)))
+
+abbrev binary : Format → ℕ → ℕ → ℕ → Option ℕ
+binary f op a b =
+    let x = of_bits f a in let y = of_bits f b in
+    cond (eqb op 0) (bits f (add f x y)) (
+      cond (eqb op 1) (bits f (sub f x y)) (
+        cond (eqb op 2) (bits f (mul f x y)) (
+          cond (eqb op 3) (bits f (div f x y)) (
+            cond (ltb op 6) (extremum (eqb op 4) a b x y)
+              (some (a % top f + b / top f * top f))))))
+
+abbrev fits : Bool → ℕ → Float → Bool
+fits signed width (fin negative m e) =
+    let n = m * up e / down e in
+    let mid = 2 ^ (width - 1) in
+    cond signed (cond negative (leb n mid) (ltb n mid))
+      (cond negative (eqb n 0) (ltb n (2 ^ width)))
+fits _ _ _ = false
+
+-- The low two bits select input format and signedness. The next bit
+-- selects the result width, as in the eight trunc_sat instructions.
+abbrev truncate : Bool → ℕ → ℕ → Option ℕ
+truncate sat op a =
+    let f = cond (ltb (op % 4) 2) binary32 binary64 in
+    let x = of_bits f a in
+    let w = cond (ltb op 4) 32 64 in
+    let signed = eqb (op % 2) 0 in
+    cond (sat || fits signed w x)
+      (some (cond signed (modulo (to_signed (w - 1) x) (2 ^ w))
+        (positive_part (to_signed w x)))) none
+
+abbrev convert : Format → ℕ → ℕ → ℕ
+convert f op a =
+    let w = cond (ltb op 2) 32 64 in
+    let signed = eqb (op % 2) 0 in
+    let n = minus a (cond (signed && leb (2 ^ (w - 1)) a) (2 ^ w) 0) in
+    to_bits f (of_int f n)
+
+abbrev push : Option ℕ → Bytes → Option Bytes
+push none _ = none
+push (some x) s = some (x ∷ s)
+
+abbrev compare-two : Format → ℕ → ℕ → Bytes → Option Bytes
+compare-two f op b (a ∷ s) = some (flag (compare op (of_bits f a) (of_bits f b)) ∷ s)
+compare-two _ _ _ [] = none
+
+abbrev two : Format → ℕ → ℕ → Bytes → Option Bytes
+two f op b (a ∷ s) = push (binary f op a b) s
+two _ _ _ [] = none
+
+abbrev operation : Format → ℕ → ℕ → Bytes → Option Bytes
+operation f op b s = cond (ltb op 7) (push (unary f op b) s) (two f (op - 7) b s)
+
+abbrev cast : ℕ → ℕ → Option ℕ
+cast op x =
+    cond (ltb op 172) (truncate false (op - 168) x) (
+      cond (ltb op 178) (truncate false (op - 170) x) (
+        cond (ltb op 182) (some (convert binary32 (op - 178) x)) (
+          cond (eqb op 182) (bits binary32 (rounded binary32 (of_bits binary64 x))) (
+            cond (ltb op 187) (some (convert binary64 (op - 183) x)) (
+              cond (eqb op 187) (bits binary64 (rounded binary64 (of_bits binary32 x)))
+                (some x))))))
+
+abbrev pub floating : ℕ → ℕ → Bytes → Option Bytes
+floating op x s =
+    cond (ltb op 97) (compare-two binary32 (op - 91) x s) (
+      cond (ltb op 103) (compare-two binary64 (op - 97) x s) (
+        cond (ltb op 153) (operation binary32 (op - 139) x s) (
+          cond (ltb op 167) (operation binary64 (op - 153) x s) (
+            cond (ltb op 192) (push (cast op x) s) (push (truncate true (op - 256) x) s)))))
+
+abbrev pub uses-float : ℕ → Bool
+uses-float op =
+    (leb 91 op && leb op 102) || (leb 139 op && leb op 166)
+    || (leb 168 op && leb op 171) || (leb 174 op && leb op 191)
+    || (leb 256 op && leb op 263)
+
+negative-zero : floating 150 0 [ 0x80000000 ] ≡ some [ 0x80000000 ]
+negative-zero = refl
+
+positive-zero : floating 165 0x8000000000000000 [ 0 ] ≡ some [ 0 ]
+positive-zero = refl
+
+nearest-even : floating 144 0x40200000 [] ≡ some [ 0x40000000 ]
+nearest-even = refl
+
+saturate : floating 259 0x7ff0000000000000 [] ≡ some [ 4294967295 ]
+saturate = refl
+
+truncates : floating 171 0x4045000000000000 [] ≡ some [ 42 ]
+truncates = refl
+
+no-payload-choice : floating 149 0 [ 0 ] ≡ none
+no-payload-choice = refl
+
+keep-payload : floating 152 0x80000000 [ 0x7fa54321 ] ≡ some [ 0xffa54321 ]
+keep-payload = refl

@@ -1,0 +1,119 @@
+-- Pick distinct aligned addresses for stack slots, thread locals and
+-- mappings. The machine still checks every choice and load. A write
+-- reads the buffer through the platform and replies with its length.
+from Prim.Native.Nat use ℕ, suc, ◌+◌, ◌*◌
+from RattleDenotation.Operations use
+    Request, atomic, await_reply, find_thread_local, plain, remap_pages, wake, wait
+from RattleDenotation.Platform use Event, map_refused
+from RattleDenotation.Program use Program, no_foreign_code
+from RattleIntegers.Integer use pos
+from RattleLanguage.MemoryOp use MemoryOp, allocate_stack, map_pages
+from RattleMachine.Machine use MayEnd, Outcome
+from RattleMachine.World use World, RequestChoice
+from RattleMachineTests.Linux use linux
+from RattleMachineTests.Run use over, first_state
+from RattleMachineTests.Script use no_scripts
+from RattleMemory.Memory use Memory, MemoryChoice, pages
+from RattleMachine.Statics use initial_memory
+from RattleMemory.Result use done
+from RattleWasmOutput.CounterLinks use Library
+from RattleWasmOutput.MirBlocks use blocks, contents
+from RattleWasmOutput.MirBoot use code, positions, Ready, boot, value, success
+from RattleWasmOutput.MirSystem use unchanged
+from RattleWasmOutput.MirInitial use Loaded
+from RattleWasmOutput.MirFile use File, decode-file
+from RattleWasmOutput.MirDecoder use Bytes
+from RattleWasmOutput.MirPackage use Link
+from RattleWasmOutput.MirReplay use Plan, run, finish
+from RattleWasmOutput.Trace use entry
+from native.List use get_or
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌
+from std.Option use Option, some, none
+from std.Path use ap, sym, ◌≡◌, ◌∙◌
+
+abbrev slot : ℕ → ℕ
+slot i = 35184372088832 + 67108864 * i
+
+abbrev choose : ℕ → (m : MemoryOp) → MemoryChoice m
+choose i (allocate_stack _ _) = slot i
+choose i (map_pages _) = some (slot i)
+choose _ _ = tt
+
+abbrev request : ℕ → World → (r : Request) → RequestChoice r
+request i _ (plain m) = choose i m
+request i _ (remap_pages _ _ _) = some (slot i)
+request i _ (find_thread_local _ _ _) = slot i
+request _ _ (atomic _ _ _ _) = 0
+request _ _ (wait _ _ _) = 0
+request _ _ (wake _ _) = λ _. 0
+request _ _ (await_reply it) = ([], pos (get_or it.request.arguments 1 0))
+request _ _ _ = tt
+
+-- A mapped block keeps its ID after unmapping. Each previous attempt
+-- has either left a block or recorded a refusal. Writes can come first.
+abbrev allocated : Memory → ℕ
+allocated [] = 0
+allocated (b ∷ bs) = elim b.kind [ pages ↦ suc (allocated bs) | _ ↦ allocated bs ]
+
+abbrev refusals : List Event → ℕ
+refusals [] = 0
+refusals (map_refused _ ∷ more) = suc (refusals more)
+refusals (_ ∷ more) = refusals more
+
+abbrev answer : List Bool → ℕ → World → (r : Request) → RequestChoice r
+answer replies i w (plain (map_pages _)) =
+    cond (get_or replies (allocated w.memory + refusals w.trace) false) (some (slot i)) none
+answer _ i w r = request i w r
+
+abbrev pub policy : List Bool → Plan
+policy replies = record { worker = λ _. 0; hint = λ _. 0; input = answer replies }
+
+abbrev pub program : List Library → File → Program
+program xs app = record (code xs app no_foreign_code) { system_calls = linux }
+
+-- Check the loader once in the application kit. The two-pass load
+-- produces exactly these blocks, in order, for every replay.
+abbrev Replay : Program → Plan → ℕ → Outcome → List Event → Memory → Type 0
+Replay p plan n result tr m =
+    let host = no_scripts p in
+    run p host plan n 0 (first_state p host entry [] m) ≡ over result tr
+
+abbrev From : List Library → Plan → ℕ → Outcome → List Event → Option File → Type 0
+From xs plan n result tr (some a) =
+    let p = program xs a in Replay p plan n result tr (blocks p (positions a) p.statics)
+From _ _ _ _ _ none = ⊥
+
+abbrev pub Execution : Bytes → List Library → Plan → ℕ → Outcome → List Event → Type 0
+Execution mir xs plan n result tr = Ready mir xs × From xs plan n result tr (decode-file mir)
+
+pub sound : {mir : Bytes} {xs : List Library} (joined : Link mir xs) →
+    (plan : Plan) (n : ℕ) (result : Outcome) (tr : List Event)
+    → Execution mir xs plan n result tr → MayEnd (program xs joined.application) entry result tr
+sound {mir} {xs} joined plan n result tr ok =
+    let app = joined.application in
+    let p = program xs app in
+    let base = code xs app no_foreign_code in
+    let initial = initial_memory base (positions app) in
+    let valid : boot initial ≡ true = rw joined.source at (ok.0 no_foreign_code).0 in
+    let loaded : Loaded p = record {
+        placement = positions app; memory = value initial;
+        ready = sym (unchanged base (positions app)) ∙ success initial valid
+      } in
+    let same = loaded.ready ∙ ap done (contents p loaded) in
+    finish p (no_scripts p) entry
+      (record { placement = positions app; memory = blocks p (positions app) p.statics; ready = same })
+      plan n result tr (rw joined.source at ok.1)
+
+-- Fuel bounds only the search for a witness. Stopping on a live
+-- state cannot establish the required outcome.
+abbrev budget : ℕ
+budget = 100000
+
+abbrev pub check : Bytes → List Library → List Bool → Outcome → List Event → Type 0
+check mir xs answers = Execution mir xs (policy answers) budget
+
+pub witness : {mir : Bytes} {xs : List Library} (joined : Link mir xs) →
+    (answers : List Bool) (out : Outcome) (tr : List Event) →
+    check mir xs answers out tr → MayEnd (program xs joined.application) entry out tr
+witness joined answers = sound joined (policy answers) budget

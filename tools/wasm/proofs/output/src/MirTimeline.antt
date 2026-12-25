@@ -1,0 +1,130 @@
+-- Record the trace after each MIR turn up to the first halt.
+-- A call that exits can halt on its request. For returns and aborts
+-- the last step has no platform effect.
+from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌
+from RattleDenotation.Operations use Invocation
+from RattleDenotation.Platform use Event
+from RattleDenotation.Program use Program
+from RattleMachine.Machine use
+    Outcome, State, Step, StepBy, Steps, Starts, MayEnd, running, halted, stopped, trace_of,
+    halts, violates, calls_platform, misuses_platform, exhausts, faulted,
+    schedules, pauses, first_step, no_steps, start
+from RattleMachine.Statics use initial_memory
+from RattleMachine.Thread use Thread
+from RattleMachine.World use World
+from RattleMemory.Memory use Memory
+from RattleMemory.Result use Result, done, undefined, impossible
+from RattleWasmOutput.MirEvents use one
+from RattleWasmOutput.MirPrefixes use preserved, growth
+from native.Bool use leb, leb-eq-true_iff, leb-eq-false_iff
+from native.List use take, length, take_of_length-le
+from std.Bool use Bool, cond, true, false
+from std.List use List, [], ◌∷◌
+from std.Option use some
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use refl, ◌≡◌, sym, ◌∙◌, ap, subst
+
+abbrev pub Trace : Type 0
+Trace = List Event
+
+abbrev pub Schedule : Type 0
+Schedule = List Trace
+
+abbrev pub Running : State → Type 0
+Running s = (ts : List Thread) × (w : World) × (s ≡ running ts w)
+
+mod _ (p : Program) (out : Outcome) (tr : Trace) where
+  pub data Live : State → Schedule → Type 0 where
+    last : {ts : List Thread} {w : World} →
+        Step p (running ts w) (halted out tr) → Live (running ts w) []
+    turn : {ts : List Thread} {w : World} {s : State} {plan : Schedule} →
+        Step p (running ts w) s → Live s plan → Live (running ts w) (trace_of s ∷ plan)
+
+  pub active : {s : State} {plan : Schedule} → Live s plan → Running s
+  active (last {ts} {w} _) = (ts, w, refl)
+  active (turn {ts} {w} _ _) = (ts, w, refl)
+
+  pub steps : {s : State} {plan : Schedule} → Live s plan → Steps p s (halted out tr)
+  steps (last go) = first_step go (no_steps _)
+  steps (turn go rest) = first_step go (steps rest)
+
+  mod _ (normal : out ≡ stopped → ⊥) where
+    exits : (b : Bool) (ts : List Thread) (w : World) →
+        cond b (halted stopped w.trace) (running ts w) ≡ halted out tr → ⊥
+    exits true _ _ eq = normal (cc eq)
+    exits false _ _ eq = cc eq
+
+    worker : {ts : List Thread} {w : World} {id : ℕ} {t : Thread} {s : State} →
+        StepBy p ts w id t s → s ≡ halted out tr → w.trace ≡ tr
+    worker (halts _ _ _) ok = cc ok
+    worker (violates _ _ _ _ _) ok = cc ok
+    worker (exhausts _ _) ok = cc ok
+    worker (misuses_platform _ _ _ _ _ _) ok = cc ok
+    worker (calls_platform _ _ _ _ _ it after _) ok = absurd (exits it.row.exits _ after ok)
+    worker _ bad = absurd (cc bad)
+
+    pub quiet : {ts : List Thread} {w : World} →
+        Step p (running ts w) (halted out tr) → w.trace ≡ tr
+    quiet (schedules _ _ _ _ _ _ move) = worker move refl
+
+  abbrev Chain : State → Type 0
+  Chain s = (s ≡ halted out tr) ⊎ ((plan : Schedule) × Live s plan)
+
+  chain : {s : State} → Steps p s (halted out tr) → Chain s
+  chain (no_steps _) = inl refl
+  chain (first_step {a = halted _ _} (pauses _) rest) = chain rest
+  chain (first_step {a = running ts w} {b} go rest) = prepend (chain rest)
+    where
+      prepend : Chain b → Chain (running ts w)
+      prepend (inl eq) = inr ([], last (subst (Step p (running ts w)) eq go))
+      prepend (inr (plan, path)) = inr (trace_of b ∷ plan, turn go path)
+
+  never : (out ≡ faulted → ⊥) → (i : Invocation) (ram : Result Memory) →
+      start i ram ≡ some (halted out tr) → ⊥
+  never _ _ (done _) bad = cc bad
+  never safe _ undefined bad = safe (cc bad)
+  never _ _ impossible bad = cc bad
+
+  pub first : (out ≡ faulted → ⊥) → (i : Invocation) → MayEnd p i out tr →
+      (s : State) × (plan : Schedule) × Starts p i s × Live s plan
+  first safe i (s, (place, began), path) = start-at (chain path)
+    where
+      start-at : Chain s → (a : State) × (plan : Schedule) × Starts p i a × Live a plan
+      start-at (inl bad) = absurd (never safe i (initial_memory p place) (began ∙ ap some bad))
+      start-at (inr (plan, live)) = (s, plan, (place, began), live)
+
+-- Stop at the first state with the requested trace. Each element of
+-- the consumed schedule accounts for a single MIR step.
+pub data Until (goal : Trace) : Trace → Schedule → Schedule → Type 0 where
+  reached : {plan : Schedule} → Until goal goal plan plan
+  advance : {tr next : Trace} {plan rest : Schedule} →
+      length tr < length goal → Until goal next plan rest → Until goal tr (next ∷ plan) rest
+
+mod _ (p : Program) (out : Outcome) (tr : Trace) (normal : out ≡ stopped → ⊥) (goal : Trace)
+    (bound : take (length goal) tr ≡ goal) where
+  abbrev Split : State → Schedule → Type 0
+  Split s plan = length (trace_of s) ≤ length goal →
+      (rest : Schedule) × Until goal (trace_of s) plan rest
+
+  same : {s : State} {plan : Schedule} → Live p out tr s plan →
+      length goal ≤ length (trace_of s) → length (trace_of s) ≤ length goal → trace_of s ≡ goal
+  same {s} path lo hi =
+      sym (take_of_length-le (trace_of s) hi)
+      ∙ sym (preserved (steps p out tr path) (length goal) lo) ∙ bound
+
+  pub cut : {s : State} {plan : Schedule} → Live p out tr s plan → Split s plan
+  cut (last {w = w} go) = λ hi.
+      let eq = quiet p out tr normal go in
+      let done = ap (take (length goal)) eq ∙ bound in
+      let whole = sym (take_of_length-le w.trace hi) ∙ done in
+      ([], subst (λ xs. Until goal xs [] []) (sym whole) reached)
+  cut {s} {plan} (turn {s = t} {plan = ps} go later) = decide _ refl (cut later)
+    where
+      decide : (b : Bool) → leb (length goal) (length (trace_of s)) ≡ b → Split t ps → Split s plan
+      decide true eq _ hi =
+          let whole = same (turn go later) ((leb-eq-true_iff _ _).0 eq) hi in
+          (plan, subst (λ xs. Until goal xs plan plan) (sym whole) reached)
+      decide false eq tail hi =
+          let short = (leb-eq-false_iff _ _).0 eq in
+          let small = (growth _ _ (one go)).1 in
+          let (rest, path) = tail omega in (rest, advance short path)

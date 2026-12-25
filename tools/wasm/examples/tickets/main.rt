@@ -1,0 +1,60 @@
+use core::future::Future;
+use core::simd::prelude::*;
+use core::task::{Context, Poll, Waker};
+
+trait Fare {
+    fn price(&self, count: u8) -> u8;
+}
+
+#[derive(Drop)]
+struct Standard {
+    unit: u8,
+}
+
+impl Fare for Standard {
+    fn price(&self, count: u8) -> u8 {
+        self.unit * count
+    }
+}
+
+fn total(fare: &dyn Fare, count: u8) -> u8 {
+    fare.price(count)
+}
+
+#[derive(Drop)]
+struct Quote {
+    ready: bool,
+}
+
+impl Future for Quote {
+    type Output = f32;
+
+    fn poll(&pin mut self, _cx: &mut Context<'_>) -> Poll<f32> {
+        if self.ready {
+            return Poll::Ready(1.5);
+        }
+        self.ready = true;
+        Poll::Pending
+    }
+
+    fn finish(pin self) {}
+}
+
+async fn bill() -> u8 {
+    let price = Quote { ready: false }.await;
+    let zones = 4.0;
+    let unit = (price as f64 * zones) as u8;
+    let trips = Simd::<u8, 4>::from_array([1, 2, 1, 3]);
+    total(&Standard { unit }, trips.reduce_sum())
+}
+
+fn main() {
+    let mut cx = Context::from_waker(Waker::noop());
+    let mut job = bill();
+    loop {
+        if let Poll::Ready(amount) = Future::poll(&pin mut job, &mut cx) {
+            println!("Fare {}", amount);
+            break;
+        }
+    }
+}

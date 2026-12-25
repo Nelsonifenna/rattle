@@ -1,0 +1,120 @@
+-- A finite replay of the linked MIR. Use the machine's proved scripts
+-- for calls and returns. Supply the actual platform replies, including
+-- writes larger than the one-byte replies in the machine examples.
+from Prim.Native.Nat use ℕ, zero, suc
+from RattleDenotation.Operations use Invocation, Request, RequestAnswer, on_world
+from RattleDenotation.Platform use Event
+from RattleDenotation.Program use Program
+from RattleLanguage.Value use Value
+from RattleMachine.Machine use
+    State, Outcome, Step, StepBy, Steps, Starts, MayEnd, MayHaveTrace, trace_of,
+    running, schedules, performs, no_steps, first_step, is_asleep, start
+from RattleMachine.World use World, RequestChoice, perform
+from RattleMachineTests.Run use
+    ScriptState, ScriptThread, ScriptCaller, at_root, callers_of, thread_of,
+    advance, by_cases, first_state, state_of, thread_present, live, over
+from RattleMachineTests.Script use Script, op_script, tree_of, ForeignScripts
+from RattleMemory.Result use Result, done
+from RattleTrees.Node use op
+from RattleTrees.Proofs.Tree use root-node
+from RattleWasmOutput.MirInitial use Loaded
+from native.List use set, get_elem?, map-set
+from std.List use List, [], map
+from std.Logic use inl
+from std.Option use Option, some, none
+from std.Path use refl, ◌≡◌, subst, ap, ◌∙◌
+
+pub record Plan : Type 0 where
+  pub worker : ℕ → ℕ
+  pub hint : ℕ → ℕ
+  pub input : ℕ → World → (r : Request) → RequestChoice r
+
+mod _ (p : Program) (host : ForeignScripts p) (ts : List ScriptThread) (w : World) (id : ℕ) where
+  abbrev Turn : ScriptThread → Type 0
+  Turn t = Option ((s : ScriptState p host) ×
+      (Unit {0} → StepBy p (map thread_of ts) w id (thread_of t) (state_of p host s)))
+
+  abbrev effect : (r : Request) (k : RequestAnswer r → Script Value)
+      (cs : List ScriptCaller) (choice : RequestChoice r)
+      → (result : Result (RequestAnswer r × World))
+      → (Unit {0} → perform p.declarations.target id r choice w ≡ result)
+      → Turn (op_script (inl (on_world r)) k, cs)
+  effect r k cs choice (done (a, after)) e =
+      let t : ScriptThread = (k a, cs) in
+      some (live (set ts id t) after,
+        λ _. at_root (λ before. StepBy p (map thread_of ts) w id before
+              (running (map thread_of (set ts id t)) after))
+          (op (inl (on_world r)) λ b. tree_of (k b)) (callers_of cs)
+          (rw (map-set thread_of ts id t)
+              (performs r (λ b. tree_of (k b)) _ choice a after (e tt))))
+  effect _ _ _ _ _ _ = none
+
+  abbrev turn : Plan → ℕ → (t : ScriptThread) → Turn t
+  turn plan i (op_script (inl (on_world r)) k, cs) =
+      effect r k cs (plan.input i w r) _ λ _. refl
+  turn plan i t = advance p host ts w id (plan.hint i) t.0 t.1
+
+mod _ (p : Program) (host : ForeignScripts p) where
+  abbrev Point : Type 0
+  Point = ScriptState p host
+
+  abbrev see : Point → State
+  see = state_of p host
+
+  abbrev Next : Point → Type 0
+  Next s = Option ((t : Point) × (Unit {0} → Step p (see s) (see t)))
+
+  abbrev take : Plan → ℕ → (ts : List ScriptThread) (w : World) (id : ℕ)
+      → (found : Option ScriptThread) → get_elem? ts id ≡ found → Next (live ts w)
+  take _ _ _ _ _ none _ = none
+  take plan i ts w id (some t) present =
+      by_cases (is_asleep w id) (λ _. none)
+        λ awake. elim (turn p host ts w id plan i t) [
+          | none ↦ none
+          | some (after, by-thread) ↦ some (after, λ _.
+              schedules _ w id (thread_of t) (thread_present ts id t present)
+                (awake tt) (by-thread tt))
+        ]
+
+  abbrev pub step : Plan → ℕ → (s : Point) → Next s
+  step plan i (live ts w) = take plan i ts w (plan.worker i) _ refl
+  step _ _ (over _ _) = none
+
+  -- Search with the current state only. The induction below recovers
+  -- the complete sequence of Steps when a witness is found.
+  abbrev resume : (Point → Point) → (s : Point) → Next s → Point
+  resume _ s none = s
+  resume go _ (some (t, _)) = go t
+
+  abbrev pub run : Plan → ℕ → ℕ → Point → Point
+  run _ zero _ s = s
+  run plan (suc n) i s = resume (run plan n (suc i)) s (step plan i s)
+
+  advance-run : (go : Point → Point) → ((t : Point) → Steps p (see t) (see (go t))) →
+      (s : Point) (next : Next s) → Steps p (see s) (see (resume go s next))
+  advance-run _ _ _ none = no_steps _
+  advance-run _ rest _ (some (t, first)) = first_step (first tt) (rest t)
+
+  pub sound : (plan : Plan) (n i : ℕ) (s : Point) → Steps p (see s) (see (run plan n i s))
+  sound _ zero _ _ = no_steps _
+  sound plan (suc n) i s =
+      advance-run (run plan n (suc i)) (sound plan n (suc i)) s (step plan i s)
+
+  abbrev pub begin : Invocation → Loaded p → Point
+  begin inv l = first_state p host inv [] l.memory
+
+  pub started : (inv : Invocation) (l : Loaded p) → Starts p inv (see (begin inv l))
+  started inv l = (l.placement, ap (start inv) l.ready ∙ rw root-node)
+
+  pub prefix : (inv : Invocation) (l : Loaded p) (plan : Plan) (n : ℕ) →
+      MayHaveTrace p inv (trace_of (see (run plan n 0 (begin inv l))))
+  prefix inv l plan n =
+      let s = begin inv l in
+      (see s, see (run plan n 0 s), started inv l, sound plan n 0 s, refl)
+
+  pub finish : (inv : Invocation) (l : Loaded p) (plan : Plan) (n : ℕ)
+      (out : Outcome) (events : List Event) →
+      run plan n 0 (begin inv l) ≡ over out events → MayEnd p inv out events
+  finish inv l plan n _ _ e =
+      let s = begin inv l in
+      (see s, started inv l, subst (λ u. Steps p (see s) (see u)) e (sound plan n 0 s))

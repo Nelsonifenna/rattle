@@ -1,0 +1,68 @@
+-- Recover the MIR load that supplied a write. Initialized bytes keep
+-- their values. As in the platform semantics, the machine chooses a
+-- number for each uninitialized byte sent outside the program.
+from Prim.Native.Nat use ℕ, suc, zero, ◌+◌
+from RattleDenotation.Platform use SystemRequest
+from RattleIntegers.Integer use pos
+from RattleLanguage.Bytes use Bytes
+from RattleLanguage.MemoryOp use load
+from RattleLanguage.Syntax use IntTy
+from RattleLanguage.Target use Target
+from RattleLanguage.Value use Pointer, Value, int, ptr
+from RattleMachine.World use World, perform_plain, sent_numbers, send_buffers, start_call
+from RattleMachineTests.Linux use linux
+from RattleMemory.Memory use load_bytes, perform_memory
+from RattleMemory.Result use done
+from RattleWasmOutput.MemoryRead use Reflects
+from RattleWasmOutput.MirEvents use Ensures, at, then, yes
+from std.List use List, [], ◌∷◌
+from std.Path use refl, ◌≡◌
+
+mod _ (t : Target) (me : ℕ) (w : World) (start : Pointer) (size : ℕ) where
+  loaded : Ensures (perform_memory t (load start size 1) tt w.memory) λ pair.
+      load_bytes w.memory start size 1 ≡ done pair.0
+  loaded = then (load_bytes w.memory start size 1) _ λ _ eq. yes eq
+
+  read : Ensures (perform_plain t me (load start size 1) tt w) λ pair.
+      load_bytes w.memory start size 1 ≡ done pair.0
+  read = then (perform_memory t (load start size 1) tt w.memory) _ λ pair eq.
+      then _ _ λ _ _. yes (at loaded {a = pair} eq)
+
+  buffer : (junk : ℕ → ℕ) →
+      Ensures (send_buffers t me junk [ record { start = start; size = size } ] w) λ pair.
+        (bytes : Bytes) × (load_bytes w.memory start size 1 ≡ done bytes) ×
+          (pair.0 ≡ [ sent_numbers size bytes (λ i. junk (start.address + i)) ])
+  buffer junk =
+      then (perform_plain t me (load start size 1) tt w) _ λ pair eq.
+        yes (pair.0, at read {a = pair} eq, refl)
+
+pub record Sent (w : World) (args : List Value) (junk : ℕ → ℕ) (req : SystemRequest) : Type 0 where
+  pub start : Pointer
+  pub size : ℕ
+  pub bytes : Bytes
+  pub fd : ℕ
+  pub file-type : IntTy
+  pub size-type : IntTy
+  pub values : args ≡ [ int file-type (pos fd), ptr start, int size-type (pos size) ]
+  pub memory : load_bytes w.memory start size 1 ≡ done bytes
+  pub arguments : req.arguments ≡ [ fd, size ]
+  pub sent : req.sent ≡ [ sent_numbers size bytes (λ i. junk (start.address + i)) ]
+
+pub check : (t : Target) (me : ℕ) (w : World) (args : List Value) (junk : ℕ → ℕ) →
+    Ensures (start_call t me (linux "write") "write" args junk w) λ pair.
+      Sent w args junk pair.0.request
+check t me w [ int a (pos fd), ptr p, int b (pos n) ] junk =
+    then (send_buffers t me junk [ record { start = p; size = n } ] w) _ λ got eq.
+      let (bytes, read-ok, sent) = at (buffer t me w p n junk) {a = got} eq in
+      yes (record {
+        start = p; size = n; bytes = bytes; fd = fd; file-type = a; size-type = b;
+        values = refl; memory = read-ok; arguments = refl; sent = sent
+      })
+check _ _ _ _ _ = record { proof = tt }
+
+pub reflect : (n : ℕ) (bytes : Bytes) (junk : ℕ → ℕ) →
+    Reflects bytes (sent_numbers n bytes junk) n
+reflect zero _ _ _ small _ _ _ = absurd omega
+reflect (suc _) _ _ zero _ _ _ eq = rw eq refl
+reflect (suc n) bytes junk (suc i) bound v pr ok =
+    reflect n (λ j. bytes (suc j)) (λ j. junk (suc j)) i omega v pr ok

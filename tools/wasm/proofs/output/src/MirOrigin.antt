@@ -1,0 +1,90 @@
+-- Locate the step that added the last event even if other threads
+-- took silent steps afterwards. Recover the pre-call world and the
+-- exact platform request from that same execution.
+from Prim.Native.Nat use ℕ
+from RattleDenotation.Operations use Invocation
+from RattleDenotation.Platform use Event, requested, SystemRequest
+from RattleDenotation.Program use Program
+from RattleMachine.Machine use
+    State, Step, Steps, Starts, MayHaveTrace, trace_of, running, halted, first_step, no_steps
+from RattleMachine.Thread use Thread
+from RattleMachine.World use World
+from RattleWasmOutput.MirPrefixes use empty
+from RattleWasmOutput.MirEvents use Origin, Raised, Recorded, origin
+from native.List use get_or, length, length-append
+from std.List use List, [], ◌∷◌, ◌++◌, reverse, reverse-append, append_cancel_right
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, subst, sym, ◌≡◌, ◌∙◌
+
+last : (xs ys : List Event) (a b : Event) →
+    xs ++ [ a ] ≡ ys ++ [ b ] → (xs ≡ ys) × (a ≡ b)
+last xs ys a b eq =
+    let backwards : a ∷ reverse xs ≡ b ∷ reverse ys =
+          sym (reverse-append xs [ a ]) ∙ ap reverse eq ∙ reverse-append ys [ b ] in
+    let event = ap (λ s. get_or s 0 a) backwards in
+    (append_cancel_right xs ys [ a ] (eq ∙ ap (λ x. ys ++ [ x ]) (sym event)), event)
+
+abbrev pub Occurred : Program → State → State → List Event → Event → Type 0
+Occurred p s t tr e =
+    (a b : State) × Steps p s a × Step p a b × Steps p b t ×
+    (trace_of a ≡ tr) × (trace_of b ≡ tr ++ [ e ]) × Origin p a e
+
+mod _ {p : Program} (tr : List Event) (e : Event) where
+  abbrev Split : State → State → Type 0
+  Split s t = (trace_of s ≡ tr ++ [ e ]) ⊎ Occurred p s t tr e
+
+  at-step : {s u t : State} → Step p s u → Steps p u t →
+      trace_of u ≡ tr ++ [ e ] → Recorded (Origin p s) (trace_of s) (trace_of u) → Split s t
+  at-step _ _ eq (inl unchanged) = inl (sym unchanged ∙ eq)
+  at-step {s} step tail eq (inr (x, grew, src)) =
+      let (earlier, same) = last (trace_of s) tr x e (sym grew ∙ eq) in
+      inr (s, _, no_steps s, step, tail, earlier, eq, subst (Origin p s) same src)
+
+  look : {s t : State} → Steps p s t → trace_of t ≡ tr ++ [ e ] → Split s t
+  look (no_steps _) eq = inl eq
+  look (first_step {a = s} {b = u} {c = t} step rest) eq = prepend (look rest eq)
+    where
+      prepend : Split u t → Split s t
+      prepend (inl earlier) = at-step step rest earlier (origin step)
+      prepend (inr (a, b, first, event, tail, begin, end, src)) =
+          inr (a, b, first_step step first, event, tail, begin, end, src)
+
+  pub locate : {s t : State} → Steps p s t → trace_of s ≡ [] →
+      trace_of t ≡ tr ++ [ e ] → Occurred p s t tr e
+  locate {s} {t} run empty end = witness (look run end)
+    where
+      witness : Split s t → Occurred p s t tr e
+      witness (inr found) = found
+      witness (inl bad) =
+          let impossible-size = ap length (sym empty ∙ bad) ∙ length-append tr [ e ] in
+          absurd omega
+
+pub record Called (p : Program) (inv : Invocation) (tr : List Event)
+    (id : ℕ) (req : SystemRequest) : Type 0 where
+  pub initial : State
+  pub threads : List Thread
+  pub world : World
+  pub after : State
+  pub started : Starts p inv initial
+  pub prior : Steps p initial (running threads world)
+  pub before : world.trace ≡ tr
+  pub step : Step p (running threads world) after
+  pub reached : trace_of after ≡ tr ++ [ requested id req ]
+  pub issued : Raised p world (requested id req)
+
+pub at-request : (p : Program) (inv : Invocation) (tr : List Event) (id : ℕ) (req : SystemRequest)
+    {s t : State} → Starts p inv s → Steps p s t → trace_of t ≡ tr ++ [ requested id req ] →
+    (call : Called p inv tr id req) × Steps p call.after t
+at-request p inv tr id req {s} {t} (pl, began) steps end =
+    found (locate tr (requested id req) steps (empty inv _ s began) end)
+  where
+    found : Occurred p s t tr (requested id req) → (call : Called p inv tr id req) × Steps p call.after t
+    found (halted _ _, _, _, _, _, _, _, bad) = absurd bad
+    found (running ts w, a, first, event, tail, before, after, src) = (record {
+        initial = s; threads = ts; world = w; after = a; started = (pl, began);
+        prior = first; before = before; step = event; reached = after; issued = src
+      }, tail)
+
+pub called : (p : Program) (inv : Invocation) (tr : List Event) (id : ℕ) (req : SystemRequest) →
+    MayHaveTrace p inv (tr ++ [ requested id req ]) → Called p inv tr id req
+called p inv tr id req (_, _, began, steps, end) = (at-request p inv tr id req began steps end).0

@@ -5,7 +5,7 @@ import { readFileSync as read } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { change, checkReport, fixture, home, verifyTerm } from './host-evidence.mjs'
-import { split } from './host-image.mjs'
+import { split } from '../proofs/image.mjs'
 
 const { toWasi } = await import(pathToFileURL(join(home, 'wasi.mjs')))
 const source = read(new URL('./short-write.wat', import.meta.url), 'utf8')

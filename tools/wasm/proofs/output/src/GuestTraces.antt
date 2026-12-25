@@ -1,0 +1,115 @@
+-- Relate every instruction prefix to a MIR execution. A path can end
+-- before a write, after its request or after its reply. The actual
+-- guest step selects the descriptor, byte count and buffer.
+from Prim.Native.Nat use ℕ, ◌<◌
+from RattleDenotation.Platform use Event, requested, replied
+from RattleDenotation.Program use Program
+from RattleIntegers.Integer use pos
+from RattleLanguage.Syntax use AbortKind, u8
+from RattleLanguage.Value use int
+from RattleMachine.Machine use
+    Outcome, MayEnd, returned, aborted, State as Source, Steps, Starts, halted, trace_of
+from RattleWasmOutput.CounterImage use Program as Guest, Image, instantiate
+from RattleWasmOutput.CounterMachine use State, Step, Store, start, step, write, trap, unsupported, request-host,
+    returned as leaves, aborted as stops
+from RattleWasmOutput.CounterPaths use Extendible
+from RattleWasmOutput.CounterTrace use Path, execute, observe, run, launch, enter
+from RattleWasmOutput.GuestPaths use Allowed, continue, remaining, reached, effects
+from RattleWasmOutput.MemorySimulation use abort-kind-of
+from RattleWasmOutput.MirDecoder use Bytes
+from RattleWasmOutput.MirPrefixes use continuations
+from RattleWasmOutput.Trace use entry
+from RattleWasmOutput.WasiSimulation use wasi-write-events, wasi-write-request
+from native.List use length, take-append_of_le, take-length
+from std.List use List, [], ◌∷◌, ◌++◌, append_assoc
+from std.Option use some, none, Option
+from std.Path use ap, subst, sym, refl, ◌≡◌, ◌∙◌
+
+-- Keep the continuation. A matching prefix alone could otherwise end
+-- in a state with no legal outcome.
+abbrev pub Reachable : Program → List Event → Type 0
+Reachable p tr = (s t : Source) × (out : Outcome) × (rest : List Event) ×
+    Starts p entry s × Steps p s t × (trace_of t ≡ tr) × Steps p t (halted out (tr ++ rest))
+
+pub reach : (p : Program) (tr : List Event) → Extendible p tr → Reachable p tr
+reach p tr (out, rest, done) =
+    let (s, t, began, first, last, eq) = continuations done (length tr) in
+    let visible = eq ∙ take-append_of_le (length tr) tr rest omega ∙ take-length tr in
+    (s, t, out, rest, began, first, visible, last)
+
+pub record Began (p : Program) (file : Image) : Type 0 where
+  pub guest : Guest
+  pub initial : State
+  pub loaded : instantiate file ≡ some guest
+  pub started : start guest ≡ some initial
+  pub runs : Allowed p [] (run guest 150000 initial)
+
+pub begin : (p : Program) (file : Image) → Allowed p [] (execute file) → Began p file
+begin p file proof = module-of _ refl proof
+  where
+    state-of : (g : Guest) → instantiate file ≡ some g →
+        (found : Option State) → start g ≡ found → Allowed p [] (enter g found) → Began p file
+    state-of g ok (some s) eq run-ok =
+        record { guest = g; initial = s; loaded = ok; started = eq; runs = run-ok }
+    state-of _ _ none _ bad = absurd bad
+
+    module-of : (found : Option Guest) → instantiate file ≡ found →
+        Allowed p [] (launch found) → Began p file
+    module-of (some g) ok ready = state-of g ok _ refl ready
+    module-of none _ bad = absurd bad
+
+mod _ (p : Program) (g : Guest) (s : State) (fuel : ℕ)
+    (ok : Allowed p [] (run g fuel s)) {n : ℕ} (path : Path g s n) where
+  abbrev here : List Event
+  here = effects [] path
+
+  abbrev action : Step
+  action = step g (reached path)
+
+  pub finite : n < fuel
+  finite = let (_, e, _) = remaining p [] fuel path ok in omega
+
+  pub can-continue : Reachable p here
+  can-continue =
+      let (left, _, checked) = remaining p [] fuel path ok in
+      reach p here (continue p here (observe (run g left) action) checked)
+
+  actual : (a : Step) → action ≡ a →
+      (left : ℕ) × Allowed p here (observe (run g left) a)
+  actual a eq =
+      let (left, _, checked) = remaining p [] fuel path ok in
+      (left, subst (λ u. Allowed p here (observe (run g left) u)) eq checked)
+
+  pub returns : (code : ℕ) (store : Store) → action ≡ leaves code store →
+      MayEnd p entry (returned (int u8 (pos code))) here
+  returns _ _ eq = (actual _ eq).1
+
+  pub aborts : (i : ℕ) → action ≡ stops i →
+      (kind : AbortKind) × (abort-kind-of i ≡ some kind) × MayEnd p entry (aborted kind) here
+  aborts _ eq = (actual _ eq).1
+
+  pub no-trap : action ≡ trap → ⊥
+  no-trap eq = (actual _ eq).1
+
+  pub supported : action ≡ unsupported → ⊥
+  supported eq = (actual _ eq).1
+
+  pub handled : (i : ℕ) (t : State) → action ≡ request-host i t → ⊥
+  handled _ _ eq = (actual _ eq).1
+
+  pub exchange : (fd ptr size : ℕ) (b : Bytes) (t : State) →
+      action ≡ write fd ptr size b t →
+      Reachable p (here ++ [ requested 0 (wasi-write-request fd b) ]) ×
+      Reachable p (here ++ wasi-write-events 0 fd b (pos size))
+  exchange fd ptr size b t eq =
+      let request = wasi-write-request fd b in
+      let first = [ requested 0 request ] in
+      let last = [ replied 0 (record { request = request; received = []; result = pos size }) ] in
+      let both = first ++ last in
+      let (left, checked) = actual _ eq in
+      let all = continue p (here ++ both) (run g left t) checked in
+      let (out, rest, done) = all in
+      let shape = ap (λ xs. xs ++ rest) (sym (append_assoc here first last)) ∙
+          append_assoc (here ++ first) last rest in
+      let shorter : Extendible p (here ++ first) = (out, last ++ rest, subst (MayEnd p entry out) shape done) in
+      (reach p (here ++ first) shorter, reach p (here ++ both) all)
