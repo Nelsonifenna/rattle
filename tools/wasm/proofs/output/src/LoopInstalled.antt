@@ -1,0 +1,97 @@
+-- Bind the infinite execution to the source spelling, the linked entry
+-- and the two decoded guest frames. The program never asks the host to run.
+from RattleDenotation.Denotation use reserving
+from RattleDenotation.Operations use for_frame
+from RattleDenotation.Program use enter
+from RattleWasm.Machine use Store, Instantiated
+from RattleWasmOutput.CounterLinks use Library
+from RattleWasmOutput.Entry use locals
+from RattleWasmOutput.GuestStartup use Started, fresh
+from RattleWasmOutput.InstalledMemory use With, scalar
+from RattleWasmOutput.LaunchMemory use Ready as Backed, pair
+from RattleWasmOutput.LoopGuest use code as instructions, follow
+from RattleWasmOutput.LoopSource use main, independent, body
+from RattleWasmOutput.LoopTrace use Divergence, prove
+from RattleWasmOutput.MemorySimulation use BacksMemory
+from RattleWasmOutput.MirBoot use Ready, Initialized, initialize, code
+from RattleWasmOutput.MirDecoder use Bytes
+from RattleWasmOutput.MirExpanded use libraries
+from RattleWasmOutput.MirInitial use same
+from RattleWasmOutput.MirInstalled use Certified
+from RattleWasmOutput.MirLink use resolve
+from RattleWasmOutput.MirPackage use Link, image
+from RattleWasmOutput.MirSource use resolution
+from RattleWasmOutput.MirStartup use Host, Startup, target
+from RattleWasmOutput.MirTogether use Standard, retains, limit
+from RattleWasmOutput.Sections use guest-module
+from RattleWasmOutput.Source use ascii
+from RattleWasmOutput.StaticRun use Slots
+from RattleWasmOutput.Trace use entry, main-id
+from std.Bool use true, false
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Option use some, none
+from std.Path use refl, ◌≡◌
+
+abbrev pub source : Bytes
+source = ascii "fn main() -> u8 { loop {} }" ++ [ 10 ]
+
+abbrev pub Frames : Bytes → Type 0
+Frames file = elim (guest-module false file) [
+    | none ↦ ⊥
+    | some m ↦ Slots m locals instructions
+]
+
+pub record Checked (src b file : Bytes) : Type 0 where
+  pub exact : src ≡ source
+  pub selected : resolve [ b ] main-id ≡ some main
+  pub depth : Standard b
+  pub small : Startup b none
+  pub guest : Started false none file
+  pub bytes : (h : Host) → Backed (small.loaded h).memory
+  pub frames : Frames file
+
+mod _ {src b file : Bytes} {xs : List Library} (app : Checked src b file)
+    (joined : Link b xs) (init : Initialized b xs joined) (h : Host) where
+  slots : Slots app.guest.core locals instructions
+  slots = rw app.guest.decoded at app.frames
+
+  enters : enter (code xs joined.application h) entry ≡ reserving true for_frame body
+  enters =
+      let p = code xs joined.application h in
+      let i = image xs joined.application in
+      let found = retains b main-id main (resolution [ b ] main-id main app.selected)
+            (target h) (libraries xs) [] i joined.parsed in
+      let target-ok = same p refl (limit b app.depth (libraries xs) [] i joined.parsed) in
+      rw target-ok at (independent p found)
+
+  abbrev pub Run : Store → Type 0
+  Run st = Divergence (code xs joined.application h) (init.loaded h) app.guest.core st
+      (With (init.libraries h) BacksMemory)
+
+  pub execute : (st : Store) → Instantiated app.guest.core st → Run st
+  execute st loaded =
+      let p = code xs joined.application h in
+      let chosen = follow app.guest.core slots st p enters in
+      let shared = pair app.guest (app.small.loaded h).memory (app.bytes h) in
+      let seen = scalar init h app.small app.guest shared in
+      prove p (init.loaded h) app.guest.core st (With (init.libraries h) BacksMemory)
+          slots.0 slots.1 chosen (seen.every st loaded)
+
+pub record Certificate (src b file : Bytes) (xs : List Library) : Type 0 where
+  pub application : Checked src b file
+  pub kit : Certified b xs none
+  pub joined : Link b xs
+  pub init : Initialized b xs joined
+  pub initial : (h : Host) → Run application joined init h fresh
+  pub every : (h : Host) (st : Store) → Instantiated application.guest.core st →
+      Run application joined init h st
+
+pub certify : {src b file : Bytes} {xs : List Library} → Checked src b file → Certified b xs none →
+    Link b xs → Ready b xs → Certificate src b file xs
+certify {b = b} {xs = xs} app kit joined ready =
+    let init = initialize b xs joined ready in
+    record {
+      application = app; kit = kit; joined = joined; init = init;
+      initial = λ h. execute app joined init h fresh app.guest.loaded;
+      every = execute app joined init
+    }

@@ -121,3 +121,8 @@ pub mod StaticSimulation
 pub mod StaticDialogue
 pub mod StaticIndex
 pub mod StaticInstalled
+pub mod LoopProgress
+pub mod LoopTrace
+pub mod LoopSource
+pub mod LoopGuest
+pub mod LoopInstalled

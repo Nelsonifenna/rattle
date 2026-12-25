@@ -1,0 +1,181 @@
+-- Match a silent guest execution with one fair execution of the MIR.
+-- The local proof supplies the next instruction at every index. A guest
+-- prefix may stop early, so its last index can be smaller than its budget.
+from Prim.Native.Nat use ℕ, zero, suc, ◌≤◌, ◌+◌
+from RattleDenotation.Platform use Event
+from RattleDenotation.Program use Program
+from RattleMachine.Fairness use Run as Execution, IsFair, MayHang, NeverHalts, Terminates
+from RattleMachine.Machine use
+    State, Step, Steps, Starts, MayHaveTrace, Outcome, trace_of
+from RattleMachine.Thread use Thread, new_thread
+from RattleMemory.Memory use Memory
+from RattleWasm.Machine use
+    Config, Store, Frame, active, finished, faulted, Step as Instruction, Run, halt, next, Invocation, Exported, Callee
+from RattleWasm.Module use Module
+from RattleWasmOutput.Entry use name, start, signature
+from RattleWasmOutput.LaunchMemory use During
+from RattleWasmOutput.LoopProgress use Turn, run, fair, alive
+from RattleWasmOutput.MirInitial use Loaded, world, starts
+from RattleWasmOutput.Must use initial, store-of, unpack
+from RattleWasmOutput.Predict use Exact
+from RattleWasmOutput.Simulation use Match, Rules, prefix-core
+from RattleWasmOutput.Trace use entry
+from std.List use List, [], ◌∷◌
+from std.Path use refl, ◌≡◌, ◌∙◌, sym
+
+abbrev Words : Type 0
+Words = List ℕ
+
+abbrev events : Config → List Event
+events _ = []
+
+abbrev bytes : Config → Words
+bytes x = (store-of x).memory
+
+abbrev live : Config → Type 0
+live (active _ _ _) = Unit {0}
+live _ = ⊥
+
+abbrev ends : Config → Outcome → Type 0
+ends (active _ _ _) _ = ⊥
+ends _ _ = Unit {0}
+
+pub record Route (p : Program) (m : Module) (st : Store) : Type 0 where
+  pub top : ℕ → Frame
+  pub stack : ℕ → List Frame
+  pub thread : ℕ → Thread
+  pub credit : ℕ → ℕ
+  pub launch : active (top 0) (stack 0) st ≡ initial st
+  pub entry-point : thread 0 ≡ new_thread entry
+  pub exact : (n : ℕ) → Exact m (active (top n) (stack n) st)
+      (active (top (suc n)) (stack (suc n)) st)
+  pub turns : (n : ℕ) → Turn p (thread n) (credit n) (thread (suc n)) (credit (suc n))
+
+mod _ (p : Program) (l : Loaded p) (m : Module) (st : Store) (r : Route p m st) where
+  abbrev pub guest : ℕ → Config
+  guest n = active (r.top n) (r.stack n) st
+
+  abbrev pub source : Execution p
+  source = run p l.memory r.thread r.credit r.turns
+
+  pub beginning : Starts p entry (source.state 0)
+  beginning = rw r.entry-point (starts p entry l)
+
+  pub endless : NeverHalts source
+  endless = alive p l.memory r.thread r.credit r.turns
+
+  pub served : (hang : MayHang) → IsFair hang source
+  served = fair p l.memory r.thread r.credit r.turns
+
+  pub diverges : (hang : MayHang) → Terminates p entry (IsFair hang) → ⊥
+  diverges hang total = total source beginning (served hang) endless
+
+  pub path : (n k : ℕ) → Run m k (guest n) (guest (k + n))
+  path n zero = let same : 0 + n ≡ n = omega in rw same halt
+  path n (suc k) =
+      let same : suc k + n ≡ k + suc n = omega in
+      next (r.exact n).0 (rw same (path (suc n) k))
+
+  pub runs : (n : ℕ) → Run m n (initial st) (guest n)
+  runs n = let same : n + 0 ≡ n = omega in rw (r.launch, same) at (path 0 n)
+
+  -- Any other choice of a valid next instruction gives the same state.
+  pub unique : (other : ℕ → Config) → initial st ≡ other 0 →
+      ((n : ℕ) → Instruction m (other n) (other (suc n))) →
+      (n : ℕ) → guest n ≡ other n
+  unique other eq step zero = r.launch ∙ eq
+  unique other eq step (suc n) = (r.exact n).1 _ (rw (unique other eq step n) (step n))
+
+  abbrev pub Related : Config → State → Type 0
+  Related x s = (n : ℕ) × (guest n ≡ x) × (source.state n ≡ s)
+
+  pub reaches : {x y : Config} {budget : ℕ} (n : ℕ) → guest n ≡ x →
+      Run m budget x y → (k : ℕ) × (n ≤ k) × (k ≤ n + budget) × (guest k ≡ y)
+  reaches n hit halt = (n, omega, omega, hit)
+  reaches n hit (next step rest) =
+      let taken = (r.exact n).1 _ (rw hit step) in
+      let tail = reaches (suc n) taken rest in
+      (tail.0, omega (tail.1), omega (tail.2), tail.3)
+
+  pub continues : (x : Config) (k : ℕ) → Run m k (initial st) x →
+      (y : Config) × Instruction m x y × (store-of x ≡ st) × live x
+  continues x k path =
+      let at = reaches 0 r.launch path in
+      rw (← at.3) (guest (suc at.0), (r.exact at.0).0, refl, tt)
+
+  pub no-return : (k : ℕ) (vs : Words) (last : Store) →
+      Run m k (initial st) (finished vs last) → ⊥
+  no-return k vs last path = (continues _ k path).3
+
+  pub no-trap : (k : ℕ) (last : Store) → Run m k (initial st) (faulted last) → ⊥
+  no-trap k last path = (continues _ k path).3
+
+  mod _ (relation : Words → Memory → Type 0) (backed : relation st.memory l.memory) where
+    abbrev At : Config → Type 0
+    At = Match p entry Config (Instruction m) events bytes
+        (λ state bs. During relation bs state) ends live Related
+
+    abbrev witness : (n : ℕ) (x : Config) → guest n ≡ x → At x
+    witness n x eq = record {
+        state = source.state n; relates = (n, eq, refl); history = refl; memory = rw (← eq) backed
+      }
+
+    advance : (x y : Config) → Instruction m x y → (before : At x) →
+        (after : At y) × Step p before.state after.state
+    advance x y step before =
+        let n = before.relates.0 in
+        let hit = (r.exact n).1 y (rw before.relates.1 step) in
+        (witness (suc n) y hit, rw (← before.relates.2) (source.step n))
+
+    pub rules : Rules p entry Config (Instruction m) events bytes
+        (λ state bs. During relation bs state) ends live Related
+    rules = record {
+        advance = advance;
+        finish = λ x at out ended. absurd (rw (← at.relates.1) at ended);
+        active = λ x at _. ([ r.thread at.relates.0 ], world l.memory, sym at.relates.2)
+      }
+
+    pub prefix : (k : ℕ) (x : Config) → Run m k (initial st) x →
+        MayHaveTrace p entry [] × ((s : State) × Steps p (source.state 0) s
+          × Related x s × During relation (bytes x) s)
+    prefix k x path = prefix-core p entry Config (Instruction m)
+        events bytes (λ s bs. During relation bs s) ends live Related
+        m (λ q. q) (λ _ _ step. step) rules (initial st) x k
+        (witness 0 _ r.launch) beginning path
+
+mod _ (p : Program) (l : Loaded p) (m : Module) (st : Store)
+    (relation : Words → Memory → Type 0) where
+  pub record Divergence : Type 0 where
+    pub route : Route p m st
+    pub begins : Starts p entry ((source p l m st route).state 0)
+    pub any-budget : (k : ℕ) → Run m k (initial st) (guest p l m st route k)
+    pub only : (other : ℕ → Config) → initial st ≡ other 0 →
+        ((n : ℕ) → Instruction m (other n) (other (suc n))) →
+        (n : ℕ) → guest p l m st route n ≡ other n
+    pub prefixes : (k : ℕ) (x : Config) → Run m k (initial st) x →
+        MayHaveTrace p entry [] × ((s : State) × Steps p ((source p l m st route).state 0) s
+          × Related p l m st route x s × During relation (bytes x) s)
+    pub next-step : (k : ℕ) (x : Config) → Run m k (initial st) x →
+        (y : Config) × Instruction m x y × (store-of x ≡ st) × live x
+    pub cannot-return : (k : ℕ) (vs : Words) (last : Store) →
+        Invocation m name [] k st vs last → ⊥
+    pub cannot-trap : (k : ℕ) (last : Store) → Run m k (initial st) (faulted last) → ⊥
+    pub observations : (n : ℕ) → (trace_of ((source p l m st route).state n) ≡ [])
+        × During relation (bytes (guest p l m st route n)) ((source p l m st route).state n)
+    pub never : NeverHalts (source p l m st route)
+    pub fair-run : (hang : MayHang) → IsFair hang (source p l m st route)
+    pub not-total : (hang : MayHang) → Terminates p entry (IsFair hang) → ⊥
+
+  pub prove : {i : ℕ} → Exported m.exports name i → Callee m i signature start →
+      Route p m st → relation st.memory l.memory → Divergence
+  prove exp called r backing = record {
+      route = r; begins = beginning p l m st r;
+      any-budget = runs p l m st r; only = unique p l m st r;
+      prefixes = prefix p l m st r relation backing;
+      next-step = λ k x. continues p l m st r x k;
+      cannot-return = λ k vs last run. no-return p l m st r k vs last (unpack exp called run);
+      cannot-trap = no-trap p l m st r;
+      observations = λ n. (refl, backing);
+      never = endless p l m st r; fair-run = served p l m st r;
+      not-total = diverges p l m st r
+    }

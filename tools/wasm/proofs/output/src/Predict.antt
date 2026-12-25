@@ -70,7 +70,7 @@ literal64 (more64 {byte = b} _ large _ tail) =
     rw ((ltb-eq-false_iff b 128).1 omega) (rw (literal64 tail) refl)
 
 pub data Op : Type 0 where
-    other dead begin stop alternate test jump invoke read write retain number long double : Op
+    other dead begin cycle stop alternate test jump jump-if invoke read write retain number long double : Op
     access : ℕ → Op
     unary-value : (ℕ → ℕ) → Op
     binary-value : (ℕ → ℕ → Option ℕ) → Op
@@ -84,8 +84,8 @@ two {op} {f} _ = (op, binary-value f)
 
 abbrev operations : List (ℕ × Op)
 operations = [
-    (0, dead), (2, begin), (4, test), (5, alternate), (11, stop),
-    (12, jump), (16, invoke), (32, read), (33, write), (34, retain),
+    (0, dead), (2, begin), (3, cycle), (4, test), (5, alternate), (11, stop),
+    (12, jump), (13, jump-if), (16, invoke), (32, read), (33, write), (34, retain),
     (65, number), (66, long), (68, double),
     one eqz32, one eqz64, one clz32, one ctz32, one clz64,
     one ctz64, one convert, one reinterpret, one extend8, one wrap,
@@ -126,10 +126,12 @@ skip f (access _) bs = f (argument bs).1
 skip f double bs = f (drop 8 bs)
 skip f invoke bs = f (index bs).1
 skip f begin (ty ∷ body) = continue-scan f (f body)
+skip f cycle (ty ∷ body) = continue-scan f (f body)
 skip f test (ty ∷ body) = continue-scan f (f body)
 skip f read bs = f (index bs).1
 skip f write bs = f (index bs).1
 skip f jump bs = f (index bs).1
+skip f jump-if bs = f (index bs).1
 skip f retain bs = f (index bs).1
 skip f (unary-value _) bs = f bs
 skip f (binary-value _) bs = f bs
@@ -241,11 +243,13 @@ boundary _ _ zero = refl
 boundary {rest} end last (suc n) = rw (last n rest) refl
 boundary (next h tail) last (suc n) = advance h n (boundary tail last n)
 boundary (br h _ tail) last (suc n) = rw (unsigned h) (boundary tail last n)
-boundary (br-if _ _ _) last (suc n) = refl
+boundary (br-if h _ tail) last (suc n) = rw (unsigned h) (boundary tail last n)
 boundary {rest} {delim} (block {bytes} {tail} inside after) last (suc n) =
     nested-boundary (scan n) (scan n bytes) tail (delim ∷ rest)
         (boundary inside (λ _ _. refl) n) (boundary after last n)
-boundary (loop _ _) last (suc n) = refl
+boundary {rest} {delim} (loop {bytes} {tail} inside after) last (suc n) =
+    nested-boundary (scan n) (scan n bytes) tail (delim ∷ rest)
+        (boundary inside (λ _ _. refl) n) (boundary after last n)
 boundary {rest} {delim} (if-then {bytes} {tail} inside after) last (suc n) =
     nested-boundary (scan n) (scan n bytes) tail (delim ∷ rest)
         (boundary inside (λ _ _. refl) n) (boundary after last n)
@@ -300,6 +304,12 @@ mod _ (m : Module) (r : ℕ) (labels : List Label) (cs : List Frame) (st : Store
   predict begin (ty ∷ code) stack ls =
       pick (scan (length code) code)
         (λ tail. some (open-block (cond (eqb ty 64) 0 1) code stack ls (drop 1 tail)))
+  predict cycle (_ ∷ body) stack ls =
+      some (active (frame r body stack ls (repeat body (length stack) ∷ labels)) cs st)
+  predict jump-if bs (v ∷ stack) ls =
+      let depth = (index bs).0 in
+      cond (ltb 0 v) (pick (get_elem? labels depth) (transfer depth stack ls))
+        (some (resume (index bs).1 stack ls))
   predict jump bs stack ls =
       let depth = (index bs).0 in pick (get_elem? labels depth) (transfer depth stack ls)
   predict invoke bs stack ls =
@@ -393,17 +403,21 @@ agrees else-end = refl
 agrees leave-block = refl
 agrees (branch h found) = rw (unsigned h) (rw found refl)
 agrees (again h found) = rw (unsigned h) (rw found refl)
-agrees (branch-if _ _ _) = refl
-agrees (again-if _ _ _) = refl
-agrees (stay _) = refl
+agrees (branch-if {value = v} h found taken) =
+    rw ((ltb-eq-true_iff 0 v).1 taken, unsigned h, found) refl
+agrees (again-if {value = v} h found taken) =
+    rw ((ltb-eq-true_iff 0 v).1 taken, unsigned h, found) refl
+agrees (stay h) = rw (unsigned h) refl
 agrees (back by-return) = refl
 agrees (back by-end) = refl
 agrees (back (by-branch {labels} h)) = rw (unsigned h) (rw (get_elem?-eq-none labels (le_refl _)) refl)
 agrees (out by-return) = refl
 agrees (out by-end) = refl
 agrees (out (by-branch {labels} h)) = rw (unsigned h) (rw (get_elem?-eq-none labels (le_refl _)) refl)
-agrees (back-if _ _) = refl
-agrees (out-if _ _) = refl
+agrees (back-if {value = v} {labels = labels} h taken) =
+    rw ((ltb-eq-true_iff 0 v).1 taken, unsigned h, get_elem?-eq-none labels (le_refl _)) refl
+agrees (out-if {value = v} {labels = labels} h taken) =
+    rw ((ltb-eq-true_iff 0 v).1 taken, unsigned h, get_elem?-eq-none labels (le_refl _)) refl
 agrees (invoke-step h (callee t sig code) _) = rw (unsigned h) (rw t (rw sig (rw code refl)))
 agrees (float-literal {bytes} {rest} h _) =
     rw (sym h) (rw (drop_left bytes rest) (rw (take_left bytes rest) refl))
