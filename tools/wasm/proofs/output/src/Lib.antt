@@ -66,6 +66,8 @@ pub mod CounterMemory
 pub mod StructuredSource
 pub mod MirSource
 pub mod MirInitial
+pub mod MirBlocks
+pub mod MirBoot
 pub mod MirStartup
 pub mod GuestStartup
 pub mod InitialData
@@ -78,6 +80,7 @@ pub mod CreditLaunch
 pub mod MirTogether
 pub mod Sections
 pub mod Source
+pub mod InstalledMemory
 pub mod InstalledCalls
 pub mod Progress
 pub mod Output

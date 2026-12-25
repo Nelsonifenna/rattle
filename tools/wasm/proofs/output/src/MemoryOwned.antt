@@ -54,35 +54,55 @@ mod _ (b : Block) where
       pick false false e f =
           separate i j a (rw (address mem i a, e) at hi) (rw (address mem j a, f) at hj)
 
+-- Initializing a static never exposes a pointer. The MIR world keeps
+-- the library blocks even when a scalar guest has no address for them.
+abbrev pub Hidden : Memory → Type 0
+Hidden [] = Unit {0}
+Hidden (b ∷ rest) = (b.exposed ≡ false) × Hidden rest
+
+pub earlier : (xs ys : Memory) → Hidden (xs ++ ys) → Hidden xs
+earlier [] _ _ = tt
+earlier (_ ∷ xs) ys h = (h.0, earlier xs ys h.1)
+
+private-append : (ram : Memory) (b : Block) → Hidden ram → b.exposed ≡ false → Hidden (ram ++ [ b ])
+private-append [] _ _ h = (h, tt)
+private-append (_ ∷ rest) b hidden h = (hidden.0, private-append rest b hidden.1 h)
+
+abbrev Fresh : Memory → Type 0
+Fresh ram = Disjoint ram × Hidden ram
+
 mod _ (p : Program) (pl : Placement p.declarations.target) where
   mod _ (init : Static → Context → Layout → Option Bytes) where
-    one : (s : Static) (mem : Memory) → Disjoint mem → IfDone (add_static p pl init s mem) Disjoint
+    one : (s : Static) (mem : Memory) → Fresh mem → IfDone (add_static p pl init s mem) Fresh
     one s mem separate =
-        if_done-bind Disjoint _ _ λ _ _.
-        if_done-bind Disjoint (required (instantiate p.declarations
+        if_done-bind Fresh _ _ λ _ _.
+        if_done-bind Fresh (required (instantiate p.declarations
           (record { parameter_count = 0; terms = s.terms }) [])) _ λ args _.
         let ctx : Context = record { declarations = p.declarations; environment = args } in
-        if_done-bind Disjoint (required (type_layout ctx s.type)) _ λ layout _.
-        if_done-bind Disjoint (required (init s ctx layout)) _ λ raw _.
+        if_done-bind Fresh (required (type_layout ctx s.type)) _ λ layout _.
+        if_done-bind Fresh (required (init s ctx layout)) _ λ raw _.
         let span = range (pl.of_static s.id) layout.size in
         let image = overwrite span raw (λ _. uninit) in
         let b = record (new_block (static s.id) span image) { writable = s.writable } in
-        if_done-bind Disjoint (allocate p.declarations.target b layout.align mem)
+        if_done-bind Fresh (allocate p.declarations.target b layout.align mem)
           (λ (a : Pointer × Memory). done a.1) λ out h.
           let same : out.1 ≡ mem ++ [ b ] = grind_qf only h in
-          rw same (append b mem separate (grind_qf only h))
+          rw same (append b mem separate.0 (grind_qf only h), private-append mem b separate.1 refl)
 
-    pass : (items : List Static) (mem : Memory) → Disjoint mem →
-        IfDone (add_statics p pl init items mem) Disjoint
+    pass : (items : List Static) (mem : Memory) → Fresh mem →
+        IfDone (add_statics p pl init items mem) Fresh
     pass [] mem separate = separate
     pass (s ∷ rest) mem separate =
-        if_done-bind Disjoint (add_static p pl init s mem) (add_statics p pl init rest)
+        if_done-bind Fresh (add_static p pl init s mem) (add_statics p pl init rest)
           λ next h. pass rest next (rw h at (one s mem separate))
 
-  both : IfDone (initial_memory p pl) Disjoint
-  both = if_done-bind Disjoint (add_statics p pl (λ _ _ _. some λ _. uninit) p.statics []) _
+  both : IfDone (initial_memory p pl) Fresh
+  both = if_done-bind Fresh (add_statics p pl (λ _ _ _. some λ _. uninit) p.statics []) _
     λ _ _. pass (λ s ctx layout. bind (value_of_constant p pl s.id ctx s.initial)
-                              (layout.encode (pl.of_nans s.id))) p.statics [] empty
+                              (layout.encode (pl.of_nans s.id))) p.statics [] (empty, tt)
 
 pub owned : (p : Program) (loaded : Loaded p) → Disjoint loaded.memory
-owned p loaded = rw loaded.ready at (both p loaded.placement)
+owned p loaded = (rw loaded.ready at (both p loaded.placement)).0
+
+pub hidden : (p : Program) (loaded : Loaded p) → Hidden loaded.memory
+hidden p loaded = (rw loaded.ready at (both p loaded.placement)).1

@@ -1,0 +1,68 @@
+-- Scalar calls keep the library blocks in the MIR world. Match the
+-- remaining blocks to the guest bytes at startup and at every live step.
+from Prim.Native.Nat use ℕ
+from RattleMachine.Machine use State
+from RattleMemory.Memory use Memory
+from RattleWasm.Machine use Instantiated, Store
+from RattleWasmOutput.CounterLinks use Library
+from RattleWasmOutput.GuestStartup use Started, fresh
+from RattleWasmOutput.LaunchMemory use Credit, During, Paired, Split, preserve
+from RattleWasmOutput.MemoryOwned use Hidden
+from RattleWasmOutput.MemorySimulation use BacksMemory
+from RattleWasmOutput.MirBoot use Initialized
+from RattleWasmOutput.MirDecoder use Bytes
+from RattleWasmOutput.MirInitial use Keeps
+from RattleWasmOutput.MirPackage use Link
+from RattleWasmOutput.MirStartup use Host, Startup
+from std.Bool use Bool, true
+from std.List use List, ◌++◌
+from std.Option use Option
+from std.Path use ◌≡◌
+
+abbrev Relation : Type 1
+Relation = Bytes → Memory → Type 0
+
+pub record With (before : Memory) (R : Relation) (bs : Bytes) (ram : Memory) : Type 0 where
+  pub application : Memory
+  pub full : ram ≡ before ++ application
+  pub sealed : Hidden before
+  pub shared : R bs application
+
+pub record Match {cb : Bool} {arg : Option Bytes} {file : Bytes}
+    (guest : Started cb arg file) (before ram : Memory) (R : Relation) : Type 0 where
+  pub first : With before R fresh.memory ram
+  pub every : (st : Store) → Instantiated guest.core st → With before R st.memory ram
+  pub prefix : (xs : Bytes) (s : State) → Keeps ram s → xs ≡ fresh.memory → During (With before R) xs s
+
+mod _ {b file : Bytes} {xs : List Library} {joined : Link b xs}
+    {q : Option ℕ} {arg : Option Bytes} (installed : Initialized b xs joined)
+    (host : Host) (start : Startup b q) where
+  abbrev ram : Memory
+  ram = (installed.loaded host).memory
+
+  abbrev library : Memory
+  library = installed.libraries host
+
+  abbrev data-blocks : Memory
+  data-blocks = (start.loaded host).memory
+
+  attach : {cb : Bool} (guest : Started cb arg file) (R : Relation) →
+      ((st : Store) → Instantiated guest.core st → R st.memory data-blocks) →
+      Match guest library ram R
+  attach guest R all =
+      let every : (st : Store) → Instantiated guest.core st → With library R st.memory ram =
+            λ st ok. record {
+              application = data-blocks; full = installed.all host q start;
+              sealed = installed.sealed host; shared = all st ok
+            } in
+      let first = every fresh guest.loaded in
+      record { first = first; every = every; prefix = preserve (With library R) fresh.memory ram first }
+
+  pub scalar : {cb : Bool} (guest : Started cb arg file) →
+      Paired guest data-blocks → Match guest library ram BacksMemory
+  scalar guest paired = attach guest BacksMemory paired.every
+
+  pub foreign : (guest : Started true arg file) →
+      Credit guest data-blocks → Match guest library ram Split
+  foreign guest proof = attach guest Split λ st ok.
+      rw proof.all (proof.limit-call, proof.credit-call, proof.allocator, proof.visible.every st ok)

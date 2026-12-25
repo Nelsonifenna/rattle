@@ -77,6 +77,7 @@ pub record Startup (b : Bytes) (query : Option ℕ) : Type 0 where
   pub read : link [ heap b, b ] ≡ some image
   pub free : Free query image
   pub loaded : (host : Host) → Loaded (program (target host) image)
+  pub fixed : (host : Host) → memory image host ≡ done (loaded host).memory
 
 abbrev pub startup : (b : Bytes) (query : Option ℕ) → Ready b query → Startup b query
 startup b query ready = go (link [ heap b, b ]) refl
@@ -87,5 +88,6 @@ startup b query ready = go (link [ heap b, b ]) refl
         let valid : accepts query (some i) = rw h at ready in
         record {
           image = i; read = h; free = valid.0;
-          loaded = λ host. record { placement = place i; memory = bytes (memory i host); ready = valid.1 host }
+          loaded = λ host. record { placement = place i; memory = bytes (memory i host); ready = valid.1 host };
+          fixed = valid.1
         }

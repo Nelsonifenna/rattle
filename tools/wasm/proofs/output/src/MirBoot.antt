@@ -1,0 +1,140 @@
+-- Give library statics their own addresses. The loader still checks
+-- alignment, overlaps, layout and every initializer in both passes.
+from Prim.Native.Nat use ℕ, zero, suc, ◌%◌, ◌*◌
+from RattleDenotation.Program use no_foreign_code, Program
+from RattleLanguage.Syntax use Static
+from RattleLanguage.Target use x86_64
+from RattleMachine.Statics use initial_memory, Placement
+from RattleMemory.Memory use Memory
+from RattleMemory.Result use Result, done
+from RattleWasmOutput.CounterLinks use Library
+from RattleWasmOutput.MemoryOwned use Hidden, earlier, hidden
+from RattleWasmOutput.MirBlocks use blocks, contents, split
+from RattleWasmOutput.MirDeclaration use decode-declaration, as-static
+from RattleWasmOutput.MirDecoder use Bytes, Record, ◌>>=◌
+from RattleWasmOutput.MirFile use File, decode-file
+from RattleWasmOutput.MirInitial use Loaded
+from RattleWasmOutput.MirLink use Image, program, link, collect, statics
+from RattleWasmOutput.MirPackage use image, unpack, items, ordered, Link
+from RattleWasmOutput.MirStartup use Host, Startup, target, heap, place, memory
+from RattleWasmOutput.Trace use placement
+from std.Bool use Bool, true, false
+from std.List use List, [], ◌∷◌, ◌++◌, map, append_assoc
+from std.Option use Option, some, none
+from std.Path use refl, ◌≡◌, ◌∙◌, ap, sym
+
+abbrev choose : ℕ → ℕ → ℕ
+choose id zero = 1048576 * suc (id % 16777216)
+choose _ (suc n) = suc n
+
+abbrev pub positions : File → Placement x86_64
+positions app = record placement {
+    of_static = λ id. choose id ((place (image [] app)).of_static id)
+}
+
+abbrev pub code : List Library → File → Host → Program
+code xs f host = program (target host) (image xs f)
+
+abbrev public-data : File → List Static
+public-data f = (code [] f no_foreign_code).statics
+
+abbrev library-data : List Library → List Static
+library-data xs = statics (collect items (map unpack xs))
+
+file-rows : (xs ys : List File) → collect items (xs ++ ys) ≡ collect items xs ++ collect items ys
+file-rows [] _ = refl
+file-rows (f ∷ xs) ys =
+    ap (λ rest. items f ++ rest) (file-rows xs ys) ∙
+    sym (append_assoc (items f) (collect items xs) (collect items ys))
+
+join : (xs ys : List Record) → statics (xs ++ ys) ≡ statics xs ++ statics ys
+join [] _ = refl
+join (r ∷ xs) ys = go (join xs ys) (decode-declaration r.body >>= as-static) refl
+  where
+    go : statics (xs ++ ys) ≡ statics xs ++ statics ys →
+        (s : Option Static) → (decode-declaration r.body >>= as-static) ≡ s →
+        statics ((r ∷ xs) ++ ys) ≡ statics (r ∷ xs) ++ statics ys
+    go ih none h = rw h ih
+    go ih (some s) h = rw h (ap (λ rest. s ∷ rest) ih)
+
+partition : (xs : List Library) (app : File) (host : Host) →
+    (code xs app host).statics ≡ library-data xs ++ public-data app
+partition xs app host =
+    ap (λ fs. statics (collect items fs)) (ordered xs app) ∙
+    ap statics (file-rows (map unpack xs) [ app ]) ∙
+    join (collect items (map unpack xs)) (collect items [ app ])
+
+abbrev boot : Result Memory → Bool
+boot (done _) = true
+boot _ = false
+
+abbrev accepted : Host → List Library → Option File → Bool
+accepted _ _ none = false
+accepted host xs (some f) = boot (initial_memory (code xs f host) (positions f))
+
+abbrev exact : Host → List Library → Option File → Option Image → Type 0
+exact host xs (some f) (some i) =
+    done (blocks (code xs f host) (positions f) (public-data f)) ≡ memory i host
+exact _ _ _ _ = ⊥
+
+abbrev pub Ready : Bytes → List Library → Type 0
+Ready b xs = (host : Host) → (accepted host xs (decode-file b) ≡ true) ×
+    exact host xs (decode-file b) (link [ heap b, b ])
+
+abbrev value : Result Memory → Memory
+value (done ram) = ram
+value _ = []
+
+success : (r : Result Memory) → boot r ≡ true → r ≡ done (value r)
+success (done _) _ = refl
+success _ bad = absurd (cc bad)
+
+-- Keep the full set of blocks, including the ones with no guest
+-- address. The caller can recover the same application memory from
+-- any execution that preserves the MIR world.
+pub record Initialized (b : Bytes) (xs : List Library) (joined : Link b xs) : Type 0 where
+  pub loaded : (host : Host) → Loaded (code xs joined.application host)
+  pub libraries : (host : Host) → Memory
+  pub sealed : (host : Host) → Hidden (libraries host)
+  pub all : (host : Host) → (q : Option ℕ) → (start : Startup b q) →
+      (loaded host).memory ≡ libraries host ++ (start.loaded host).memory
+
+pub initialize : (b : Bytes) (xs : List Library) (joined : Link b xs) → Ready b xs → Initialized b xs joined
+initialize b xs joined checked =
+    record { loaded = loaded; libraries = prefix; sealed = secure; all = same }
+  where
+    app : File
+    app = joined.application
+
+    p : Host → Program
+    p = code xs app
+
+    prefix : Host → Memory
+    prefix host = blocks (p host) (positions app) (library-data xs)
+
+    loaded : (host : Host) → Loaded (p host)
+    loaded host =
+        let r = initial_memory (p host) (positions app) in
+        let h : boot r ≡ true = rw joined.source at (checked host).0 in
+        record { placement = positions app; memory = value r; ready = success r h }
+
+    suffix : Host → Memory
+    suffix host = blocks (p host) (positions app) (public-data app)
+
+    layout : (host : Host) → (loaded host).memory ≡ prefix host ++ suffix host
+    layout host =
+        contents (p host) (loaded host) ∙
+        ap (blocks (p host) (positions app)) (partition xs app host) ∙
+        split (p host) (positions app) (library-data xs) (public-data app)
+
+    secure : (host : Host) → Hidden (prefix host)
+    secure host = earlier (prefix host) (suffix host)
+        (rw (layout host) at (hidden (p host) (loaded host)))
+
+    same : (host : Host) (q : Option ℕ) (start : Startup b q) →
+        (loaded host).memory ≡ prefix host ++ (start.loaded host).memory
+    same host q start =
+        let agree : done (suffix host) ≡ memory start.image host =
+              rw (start.read, joined.source) at (checked host).1 in
+        let result : suffix host ≡ (start.loaded host).memory = cc (agree, start.fixed host) in
+        layout host ∙ ap (λ rest. prefix host ++ rest) result
