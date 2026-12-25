@@ -1,6 +1,6 @@
 -- Run the decoded Core module from the store created by instantiation.
 -- The corresponding MIR thread starts with the loader's actual blocks.
-from Prim.Native.Nat use ℕ, suc
+from Prim.Native.Nat use ℕ
 from RattleDenotation.Program use Program, no_foreign_code
 from RattleIntegers.Integer use pos
 from RattleLanguage.Syntax use u8
@@ -8,7 +8,7 @@ from RattleLanguage.Target use x86_64
 from RattleLanguage.Value use Value
 from RattleMachine.Machine use MayHaveTrace, MayEnd, State, Steps, Starts, returned
 from RattleMachine.Thread use new_thread
-from RattleWasm.Machine use Config, Invocation, Run, halt, next
+from RattleWasm.Machine use Config, Invocation, Run
 from RattleWasm.Module use Module
 from RattleWasmOutput.CounterMemory use Bytes
 from RattleWasmOutput.Entry use name
@@ -21,17 +21,12 @@ from RattleWasmOutput.Layout use Executes, project
 from RattleWasmOutput.MirInitial use Keeps, Loaded, alone, starts
 from RattleWasmOutput.MirLink use Environment, Image, link, program
 from RattleWasmOutput.MirStartup use Startup, heap, target
-from RattleWasmOutput.Must use Forced, Safe, Safety, complete, initial, single, store-of
+from RattleWasmOutput.Must use Safe, Safety, initial, run, store-of
 from RattleWasmOutput.Trace use entry
 from std.Bool use false
 from std.List use List, [], ◌∷◌, ◌++◌
 from std.Option use some, none
 from std.Path use refl, ◌≡◌, subst
-
-run : (m : Module) {x z : Config} → Forced m x z → (k : ℕ) × Run m k x z
-run m complete = (0, halt)
-run m (single first _ _ rest) =
-    let tail = run m rest in (suc tail.0, next first tail.1)
 
 pub record Execution (p : Program) (l : Loaded p) (m : Module) (n budget : ℕ) : Type 0 where
   pub begins : Starts p entry (alone l.memory (new_thread entry))

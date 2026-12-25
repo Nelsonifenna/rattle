@@ -1,7 +1,6 @@
 -- Predict a successor only where all Core derivations must agree.
 -- A missing prediction says nothing about whether the engine can step.
-use Prim.Native.Nat
-from Prim.Native.Nat use ℕ, zero, suc, ◌+◌, ◌-◌, ◌*◌, ◌%◌, ◌^◌
+from Prim.Native.Nat use ℕ, zero, suc, ◌+◌, ◌-◌, ◌*◌, ◌%◌
 from native.Bool use eqb, ltb, ltb-eq-true_iff, ltb-eq-false_iff
 from native.List use take, drop, set, length, get_elem?, get_elem?-eq-none, take_left, drop_left
 from std.Bool use cond
@@ -9,7 +8,7 @@ from std.List use List, [], ◌∷◌, ◌++◌, reverse
 from std.Option use Option, some, none, some-injective, none-ne-some
 from std.Path use ◌≡◌, refl, sym, subst
 from RattleWasm.Binary use Signed64, positive64, negative64, more64, Signed32, positive, negative, more
-from RattleWasmOutput.MemoryStep use index, unsigned, execute, read as read-memory, read-fault, commit, write-fault
+from RattleWasmOutput.MemoryStep use index, unsigned, argument, decoded, execute, read as read-memory, read-fault, commit, write-fault
 from RattleWasm.Numeric use Scalar, i32, i64, f32, f64, UnaryOp, BinaryOp,
     eqz32, eqz64, clz32, ctz32, clz64, ctz64, convert, reinterpret,
     extend8, wrap, extend-s, extend-u, eq32, ne32, lts32, lt32, gtu32, leu32, ge32, eq64, ne64,
@@ -71,18 +70,40 @@ literal64 (more64 {byte = b} _ large _ tail) =
     rw ((ltb-eq-false_iff b 128).1 omega) (rw (literal64 tail) refl)
 
 pub data Op : Type 0 where
-    other dead begin stop alternate test jump invoke read write retain number long double add mask above narrow : Op
+    other dead begin stop alternate test jump invoke read write retain number long double : Op
     access : ℕ → Op
+    unary-value : (ℕ → ℕ) → Op
+    binary-value : (ℕ → ℕ → Option ℕ) → Op
+
+-- Take both the opcode and its meaning from the same Core rule.
+abbrev one : {op : ℕ} {a b : Scalar} {f : ℕ → ℕ} → UnaryOp op a b f → ℕ × Op
+one {op} {f} _ = (op, unary-value f)
+
+abbrev two : {op : ℕ} {a b : Scalar} {f : ℕ → ℕ → Option ℕ} → BinaryOp op a b f → ℕ × Op
+two {op} {f} _ = (op, binary-value f)
+
+abbrev operations : List (ℕ × Op)
+operations = [
+    (0, dead), (2, begin), (4, test), (5, alternate), (11, stop),
+    (12, jump), (16, invoke), (32, read), (33, write), (34, retain),
+    (65, number), (66, long), (68, double),
+    one eqz32, one eqz64, one clz32, one ctz32, one clz64,
+    one ctz64, one convert, one reinterpret, one extend8, one wrap,
+    one extend-s, one extend-u,
+    two eq32, two ne32, two lts32, two lt32, two gtu32,
+    two leu32, two ge32, two eq64, two ne64, two lt64,
+    two gt64, two le64, two ge64, two add32, two sub32,
+    two mul32, two div32, two rem32, two and32, two or32,
+    two xor32, two shl32, two shr32, two add64, two sub64,
+    two mul64, two div64, two rem64, two and64, two or64,
+    two xor64, two shl64, two shr64 ]
+
+abbrev lookup : ℕ → List (ℕ × Op) → Op
+lookup n [] = other
+lookup n (entry ∷ rest) = cond (eqb n entry.0) entry.1 (lookup n rest)
 
 abbrev tag : ℕ → Op
-tag n = cond (is-memory n) (access n)
-    (cond (eqb n 0) dead (cond (eqb n 2) begin (cond (eqb n 11) stop
-    (cond (eqb n 12) jump (cond (eqb n 16) invoke (cond (eqb n 32) read
-    (cond (eqb n 33) write (cond (eqb n 65) number (cond (eqb n 106) add
-    (cond (eqb n 113) mask (cond (eqb n 34) retain (cond (eqb n 66) long
-    (cond (eqb n 86) above (cond (eqb n 167) narrow (cond (eqb n 4) test
-    (cond (eqb n 5) alternate (cond (eqb n 68) double other)))))))))))))))))
-
+tag n = cond (is-memory n) (access n) (lookup n operations)
 
 -- A nested block consumes its own delimiter. The outer scan resumes
 -- after it. A float can contain an end opcode in any of its eight bytes.
@@ -100,14 +121,18 @@ skip f stop bs = some (11 ∷ bs)
 skip f alternate bs = some (5 ∷ bs)
 skip f dead bs = f bs
 skip f number bs = f (signed bs).1
+skip f long bs = f (wide bs).1
+skip f (access _) bs = f (argument bs).1
 skip f double bs = f (drop 8 bs)
 skip f invoke bs = f (index bs).1
 skip f begin (ty ∷ body) = continue-scan f (f body)
+skip f test (ty ∷ body) = continue-scan f (f body)
 skip f read bs = f (index bs).1
 skip f write bs = f (index bs).1
 skip f jump bs = f (index bs).1
-skip f add bs = f bs
-skip f mask bs = f bs
+skip f retain bs = f (index bs).1
+skip f (unary-value _) bs = f bs
+skip f (binary-value _) bs = f bs
 skip f _ bs = none
 
 abbrev scan : ℕ → Words → Option Words
@@ -115,78 +140,54 @@ scan zero _ = none
 scan (suc n) [] = none
 scan (suc n) (op ∷ bs) = skip (scan n) (tag op) bs
 
-data Conversion : Op → (ℕ → ℕ) → Type 0 where
-    skip-unary : {f : ℕ → ℕ} → Conversion other f
-    wrap-value : Conversion narrow (λ n. n % 2 ^ 32)
+unary : {op : ℕ} {a b : Scalar} {f : ℕ → ℕ} → UnaryOp op a b f → tag op ≡ unary-value f
+unary eqz32 = refl
+unary eqz64 = refl
+unary clz32 = refl
+unary ctz32 = refl
+unary clz64 = refl
+unary ctz64 = refl
+unary convert = refl
+unary reinterpret = refl
+unary extend8 = refl
+unary wrap = refl
+unary extend-s = refl
+unary extend-u = refl
 
-unary : {op : ℕ} {a b : Scalar} {f : ℕ → ℕ} → UnaryOp op a b f → Conversion (tag op) f
-unary eqz32 = skip-unary
-unary eqz64 = skip-unary
-unary clz32 = skip-unary
-unary ctz32 = skip-unary
-unary clz64 = skip-unary
-unary ctz64 = skip-unary
-unary convert = skip-unary
-unary reinterpret = skip-unary
-unary extend8 = skip-unary
-unary wrap = wrap-value
-unary extend-s = skip-unary
-unary extend-u = skip-unary
-
-skip-conversion : {op : Op} {f : ℕ → ℕ} → Conversion op f →
-    (bs : Words) (n : ℕ) → skip (scan n) op bs ≡ none
-skip-conversion skip-unary bs n = refl
-skip-conversion wrap-value bs n = refl
-
-data Arithmetic : Op → (ℕ → ℕ → Option ℕ) → Type 0 where
-    unsupported : {f : ℕ → ℕ → Option ℕ} → Arithmetic other f
-    compare : Arithmetic above (λ x y. some (cond (ltb y x) 1 0))
-    addition : Arithmetic add (λ x y. some ((x + y) % 2 ^ 32))
-    conjunction : Arithmetic mask (λ x y. some (Nat.bit_and x y))
-
-classify : {op : ℕ} {a b : Scalar} {f : ℕ → ℕ → Option ℕ} →
-    BinaryOp op a b f → Arithmetic (tag op) f
-classify eq32 = unsupported
-classify ne32 = unsupported
-classify lts32 = unsupported
-classify lt32 = unsupported
-classify gtu32 = unsupported
-classify leu32 = unsupported
-classify ge32 = unsupported
-classify eq64 = unsupported
-classify ne64 = unsupported
-classify lt64 = unsupported
-classify gt64 = compare
-classify le64 = unsupported
-classify ge64 = unsupported
-classify add32 = addition
-classify sub32 = unsupported
-classify mul32 = unsupported
-classify div32 = unsupported
-classify rem32 = unsupported
-classify and32 = conjunction
-classify or32 = unsupported
-classify xor32 = unsupported
-classify shl32 = unsupported
-classify shr32 = unsupported
-classify add64 = unsupported
-classify sub64 = unsupported
-classify mul64 = unsupported
-classify div64 = unsupported
-classify rem64 = unsupported
-classify and64 = unsupported
-classify or64 = unsupported
-classify xor64 = unsupported
-classify shl64 = unsupported
-classify shr64 = unsupported
-
-binary : {op : Op} {f : ℕ → ℕ → Option ℕ}
-    → Arithmetic op f → (bs rest : Words) (n : ℕ) →
-    Fits (scan n bs) rest → Fits (skip (scan n) op bs) rest
-binary unsupported bs rest n p = refl
-binary compare bs rest n p = refl
-binary addition bs rest n p = p
-binary conjunction bs rest n p = p
+binary : {op : ℕ} {a b : Scalar} {f : ℕ → ℕ → Option ℕ} → BinaryOp op a b f → tag op ≡ binary-value f
+binary eq32 = refl
+binary ne32 = refl
+binary lts32 = refl
+binary lt32 = refl
+binary gtu32 = refl
+binary leu32 = refl
+binary ge32 = refl
+binary eq64 = refl
+binary ne64 = refl
+binary lt64 = refl
+binary gt64 = refl
+binary le64 = refl
+binary ge64 = refl
+binary add32 = refl
+binary sub32 = refl
+binary mul32 = refl
+binary div32 = refl
+binary rem32 = refl
+binary and32 = refl
+binary or32 = refl
+binary xor32 = refl
+binary shl32 = refl
+binary shr32 = refl
+binary add64 = refl
+binary sub64 = refl
+binary mul64 = refl
+binary div64 = refl
+binary rem64 = refl
+binary and64 = refl
+binary or64 = refl
+binary xor64 = refl
+binary shl64 = refl
+binary shr64 = refl
 
 advance : {c : Context} {xs ys : List Scalar} {bs tail rest : Words}
     → Typed c bs xs ys tail → (n : ℕ) →
@@ -198,33 +199,39 @@ advance select n p = refl
 advance (call h _) n p = rw (unsigned h) p
 advance (get h _) n p = rw (unsigned h) p
 advance (assign h _) n p = rw (unsigned h) p
-advance (tee _ _) n p = refl
+advance (tee h _) n p = rw (unsigned h) p
 advance (const h) n p = rw (literal h) p
-advance (unary-op {rest} h) n p = rw (skip-conversion (unary h) rest n) refl
-advance (binary-op h) n p = binary (classify h) _ _ n p
-advance eq n p = refl
-advance lt-s n p = refl
-advance gt-u n p = refl
-advance le-u n p = refl
-advance ne n p = refl
+advance (unary-op h) n p = rw (unary h) p
+advance (binary-op h) n p = rw (binary h) p
+advance eq n p = p
+advance lt-s n p = p
+advance gt-u n p = p
+advance le-u n p = p
+advance ne n p = p
 advance sum32 n p = p
-advance either32 n p = refl
-advance sum64 n p = refl
-advance sub n p = refl
-advance mul n p = refl
-advance wrap32 n p = refl
-advance signed64 n p = refl
-advance unsigned64 n p = refl
+advance either32 n p = p
+advance sum64 n p = p
+advance sub n p = p
+advance mul n p = p
+advance wrap32 n p = p
+advance signed64 n p = p
+advance unsigned64 n p = p
 advance (float64 {bytes} {rest} h _) n p = rw (sym h) (rw (drop_left bytes rest) p)
-advance (const64 _) n p = refl
+advance (const64 h) n p = rw (literal64 h) p
 advance (global-get _ _) n p = refl
 advance (global-set _ _ _) n p = refl
-advance (load _ h _ _) n p = rw h refl
-advance (store _ h _ _) n p = rw h refl
+advance (load _ h _ a) n p = rw h (rw (decoded a) p)
+advance (store _ h _ a) n p = rw h (rw (decoded a) p)
 advance (memory-size _ _) n p = refl
 advance (memory-grow _ _) n p = refl
 advance (memory-copy _ _ _ _) n p = refl
 advance (memory-fill _ _ _) n p = refl
+
+-- A two-arm conditional stops the one-arm scan at the else delimiter.
+stop-at-else : (f : Words → Option Words) (answer : Option Words) (tail rest : Words) →
+    Fits answer (5 ∷ tail) → Fits (continue-scan f answer) rest
+stop-at-else f none tail rest _ = refl
+stop-at-else f (some xs) tail rest h = rw h refl
 
 boundary : {c : Context} {ls : Labels} {xs ys : List Scalar} {bs rest : Words}
     → {delim : ℕ} → Expression c ls delim bs xs ys rest →
@@ -239,8 +246,11 @@ boundary {rest} {delim} (block {bytes} {tail} inside after) last (suc n) =
     nested-boundary (scan n) (scan n bytes) tail (delim ∷ rest)
         (boundary inside (λ _ _. refl) n) (boundary after last n)
 boundary (loop _ _) last (suc n) = refl
-boundary (if-then _ _) last (suc n) = refl
-boundary (if-else _ _ _) last (suc n) = refl
+boundary {rest} {delim} (if-then {bytes} {tail} inside after) last (suc n) =
+    nested-boundary (scan n) (scan n bytes) tail (delim ∷ rest)
+        (boundary inside (λ _ _. refl) n) (boundary after last n)
+boundary {rest} {delim} (if-else {bytes} {other = tail} inside _ _) last (suc n) =
+    stop-at-else (scan n) (scan n bytes) tail (delim ∷ rest) (boundary inside (λ _ _. refl) n)
 
 abbrev pick : {A B : Type 0} → Option A → (A → Option B) → Option B
 pick none f = none
@@ -275,6 +285,10 @@ mod _ (m : Module) (r : ℕ) (labels : List Label) (cs : List Frame) (st : Store
             (active (frame r body stack ls (exit 0 tail (length stack) ∷ labels)) cs st)
             (resume tail stack ls))) none) none
 
+  abbrev result : Words → Words → Words → Option ℕ → Config
+  result bs stack ls none = faulted st
+  result bs stack ls (some z) = resume bs (z ∷ stack) ls
+
   abbrev predict : Op → Words → Words → Words → Option Config
   predict (access op) bs stack ls = execute r labels cs st op bs stack ls
   predict dead bs stack ls = some (faulted st)
@@ -282,8 +296,6 @@ mod _ (m : Module) (r : ℕ) (labels : List Label) (cs : List Frame) (st : Store
       pick (scan (length body) body) (conditional ty body v stack ls)
   predict retain bs (v ∷ stack) ls = some (resume (index bs).1 (v ∷ stack) (set ls (index bs).0 v))
   predict long bs stack ls = some (resume (wide bs).1 ((wide bs).0 ∷ stack) ls)
-  predict above bs (y ∷ x ∷ stack) ls = some (resume bs (cond (ltb y x) 1 0 ∷ stack) ls)
-  predict narrow bs (x ∷ stack) ls = some (resume bs ((x % 4294967296) ∷ stack) ls)
   predict stop bs stack ls = close bs stack ls labels cs
   predict begin (ty ∷ code) stack ls =
       pick (scan (length code) code)
@@ -303,8 +315,8 @@ mod _ (m : Module) (r : ℕ) (labels : List Label) (cs : List Frame) (st : Store
   predict write bs (v ∷ stack) ls = some (resume (index bs).1 stack (set ls (index bs).0 v))
   predict double bs stack ls = some (resume (drop 8 bs) (little (take 8 bs) ∷ stack) ls)
   predict number bs stack ls = some (resume (signed bs).1 ((signed bs).0 ∷ stack) ls)
-  predict add bs (y ∷ x ∷ stack) ls = some (resume bs (((x + y) % 2 ^ 32) ∷ stack) ls)
-  predict mask bs (y ∷ x ∷ stack) ls = some (resume bs (Nat.bit_and x y ∷ stack) ls)
+  predict (unary-value f) bs (x ∷ stack) ls = some (resume bs (f x ∷ stack) ls)
+  predict (binary-value f) bs (y ∷ x ∷ stack) ls = some (result bs stack ls (f x y))
   predict _ _ _ _ = none
 
   abbrev lift : State → Config
@@ -314,26 +326,6 @@ mod _ (m : Module) (r : ℕ) (labels : List Label) (cs : List Frame) (st : Store
   abbrev local-step : Words → Words → Words → Option Config
   local-step [] stack ls = none
   local-step (op ∷ bs) stack ls = predict (tag op) bs stack ls
-
-  compute : {op : Op} {x y z : ℕ} {f : ℕ → ℕ → Option ℕ}
-      → Arithmetic op f → (bs stack ls : Words) → f x y ≡ some z →
-        Fits (predict op bs (y ∷ x ∷ stack) ls) (resume bs (z ∷ stack) ls)
-  compute unsupported bs stack ls p = refl
-  compute compare bs stack ls p = rw (sym (some-injective _ _ p)) refl
-  compute addition bs stack ls p = rw (sym (some-injective _ _ p)) refl
-  compute conjunction bs stack ls p = rw (sym (some-injective _ _ p)) refl
-
-  no-fault : {op : Op} {x y : ℕ} {f : ℕ → ℕ → Option ℕ}
-      → Arithmetic op f → f x y ≡ none → op ≡ other
-  no-fault unsupported p = refl
-  no-fault compare p = absurd (none-ne-some _ (sym p))
-  no-fault addition p = absurd (none-ne-some _ (sym p))
-  no-fault conjunction p = absurd (none-ne-some _ (sym p))
-
-  convert-one : {op : Op} {f : ℕ → ℕ} → Conversion op f → (bs stack ls : Words) (x : ℕ) →
-      Fits (predict op bs (x ∷ stack) ls) (resume bs (f x ∷ stack) ls)
-  convert-one skip-unary bs stack ls x = refl
-  convert-one wrap-value bs stack ls x = refl
 
   abbrev Agrees : Option Config → State → Type 0
   Agrees p (returned _) = zero ≡ zero
@@ -345,10 +337,9 @@ mod _ (m : Module) (r : ℕ) (labels : List Label) (cs : List Frame) (st : Store
   local (plus {before = []} h) = absurd (none-ne-some _ h)
   local (plus {before = [ x ]} h) = absurd (none-ne-some _ h)
   local (plus {before = y ∷ x ∷ s} h) = rw (sym (some-injective _ _ h)) refl
-  local (unary-step {x} {rest} {s} {ls} h) = convert-one (unary h) rest s ls x
-  local (binary-step {x} {y} {rest} {s} {ls} h same) =
-      compute {x = x} {y = y} (classify h) rest s ls same
-  local (zero-divisor {x} {y} h same) = rw (no-fault {x = x} {y = y} (classify h) same) refl
+  local (unary-step h) = rw (unary h) refl
+  local (binary-step h same) = rw (binary h) (rw same refl)
+  local (zero-divisor h same) = rw (binary h) (rw same refl)
   local pop = refl
   local (get-local h value) = rw (unsigned h) (rw value refl)
   local (set-local h _) = rw (unsigned h) refl
@@ -358,8 +349,6 @@ mod _ (m : Module) (r : ℕ) (labels : List Label) (cs : List Frame) (st : Store
   local unreachable = refl
 
 
--- A typed branch
--- with an else arm cannot use a prediction for a one-arm conditional.
 via : (answer : Option Words) (tail : Words) (f : Words → Option Config) (result : Config) →
     Fits answer tail → Fits (f tail) result → Fits (pick answer f) result
 via none tail f result h agree = refl
@@ -450,25 +439,47 @@ unique h u move = subst (λ q. Fits q u) h (agrees move)
 pub exact : {m : Module} {x y : Config} → Step m x y → predict-step m x ≡ some y → Exact m x y
 exact move h = (move, unique h)
 
--- Stop at the fragment boundary. The caller supplies the continuation,
--- which may diverge or admit more than one outcome.
+abbrev pub store-of : Config → Store
+store-of (finished _ st) = st
+store-of (active _ _ st) = st
+store-of (faulted st) = st
+
+-- Carry an invariant across each instruction. In a read-only fragment this
+-- rules out changing a byte and restoring it before the end of the fragment.
 mod _ {m : Module} where
-  pub data Segment : Config → Config → Type 0 where
-    here : {x : Config} → Segment x x
-    next-step : {x y z : Config} → Exact m x y → Segment y z → Segment x z
+  pub data Walk (R : Config → Config → Type 0) : Config → Config → Type 0 where
+    here : {x : Config} → Walk R x x
+    next-step : {x y z : Config} → Exact m x y → R x y → Walk R y z → Walk R x z
+
+  abbrev pub Segment : Config → Config → Type 0
+  Segment = Walk (λ _ _. zero ≡ zero)
+
+  abbrev pub Fixed : Config → Config → Type 0
+  Fixed = Walk (λ x y. store-of x ≡ store-of y)
+
+  pub forget : {x y : Config} → Fixed x y → Segment x y
+  forget here = here
+  forget (next-step first _ rest) = next-step first refl (forget rest)
 
   pub then : {x y z : Config} → Step m x y → predict-step m x ≡ some y →
       Segment y z → Segment x z
-  then move h rest = next-step (exact move h) rest
+  then move h rest = next-step (exact move h) refl rest
 
-  pub join : {x y z : Config} → Segment x y → Segment y z → Segment x z
+  pub keep : {a b : Frame} {cs ds : List Frame} {st : Store} {z : Config} →
+      Step m (active a cs st) (active b ds st) →
+      predict-step m (active a cs st) ≡ some (active b ds st) →
+      Fixed (active b ds st) z → Fixed (active a cs st) z
+  keep move h rest = next-step (exact move h) refl rest
+
+  pub join : {R : Config → Config → Type 0} {x y z : Config} →
+      Walk R x y → Walk R y z → Walk R x z
   join here tail = tail
-  join (next-step first rest) tail = next-step first (join rest tail)
+  join (next-step first valid rest) tail = next-step first valid (join rest tail)
 
   pub crosses : {x z : Config} → Segment x z → (path : ℕ → Config) → x ≡ path 0 →
       ((i : ℕ) → Step m (path i) (path (suc i))) → (i : ℕ) × (z ≡ path i)
   crosses here path start moves = (0, start)
-  crosses (next-step {x} first rest) path start moves =
+  crosses (next-step {x} first _ rest) path start moves =
       let move : Step m x (path 1) = rw start (moves 0) in
       let hit = crosses rest (λ i. path (suc i)) (first.1 _ move) (λ i. moves (suc i)) in
       (suc hit.0, hit.1)
@@ -478,8 +489,8 @@ mod _ {m : Module} where
   pub suffix : {x y z : Config} {n : ℕ} → Segment x z → Run m n x y →
       ((u : Config) → Step m y u → ⊥) → (k : ℕ) × Run m k z y
   suffix {n} here run stuck = (n, run)
-  suffix (next-step first rest) halt stuck = absurd (stuck _ first.0)
-  suffix (next-step first rest) (move-on {budget} move run) stuck =
+  suffix (next-step first _ rest) halt stuck = absurd (stuck _ first.0)
+  suffix (next-step first _ rest) (move-on {budget} move run) stuck =
       suffix {n = budget} rest (rw (first.1 _ move) run) stuck
 
   pub trap-result : {x y : Config} {st : Store} {n : ℕ} →

@@ -16,7 +16,7 @@ from RattleWasmOutput.MemoryRead use extend
 from RattleWasmOutput.MirDecoder use ◌>>=◌
 from RattleWasmOutput.MirLink use link, program
 from RattleWasmOutput.MirStartup use heap, target
-from RattleWasmOutput.Predict use Segment
+from RattleWasmOutput.Predict use Fixed
 from RattleWasmOutput.Sections use static-module
 from RattleWasmOutput.StaticImage use Addresses, Linked, at-addresses
 from std.Bool use false
@@ -86,7 +86,7 @@ mod _ {app wasm : Words} {xs : Addresses} (pair : Linked app wasm xs)
     pub run : (st : Store) → Instantiated pair.core st →
         (r : ℕ) (stack ls : Words) (labels : List Label) (cs : List Frame) →
         i < length ls → j < length ls →
-        Segment {m = pair.core}
+        Fixed {m = pair.core}
           (active (frame r code (base ∷ stack) ls labels) cs st)
           (active (frame r tail (extend op (2 ^ memory-exponent op) v ∷ stack)
               (saved ls i j base) labels) cs st)

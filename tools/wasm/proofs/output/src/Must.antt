@@ -11,17 +11,13 @@ from RattleWasm.Machine use
     invocation, Exported, here, later, Callee, callee
 from RattleWasm.Module use Module, Export, Code
 from RattleWasm.Typing use Signature
-from RattleWasmOutput.Predict use predict-step, agrees, Fits, unique
+pub from RattleWasmOutput.Predict use store-of
+from RattleWasmOutput.Predict use predict-step, agrees, Fits, unique, Fixed, here as stay, next-step
 from RattleWasmOutput.Layout use project, Executes
 from RattleWasmOutput.Entry use start, name, signature
 
 abbrev Words : Type 0
 Words = List ℕ
-
-abbrev pub store-of : Config → Store
-store-of (finished _ st) = st
-store-of (active _ _ st) = st
-store-of (faulted st) = st
 
 abbrev require : Option Config → (Config → Type 0) → Type 0
 require none f = ⊥
@@ -49,6 +45,10 @@ mod _ (m : Module) where
       let checked = covered (predict-step m a) b
           (λ y. (store-of a ≡ store-of y) × forecast budget y) (agrees first) f in
       single first checked.1.0 (unique checked.0) (force tail checked.1.1)
+
+  pub prepend : {x y z : Config} → Fixed {m = m} x y → Forced y z → Forced x z
+  prepend stay rest = rest
+  prepend (next-step step same tail) rest = single step.0 same step.1 (prepend tail rest)
 
   pub unchanged : {x z : Config} → Forced x z → store-of x ≡ store-of z
   unchanged complete = refl
@@ -168,7 +168,7 @@ mod _ (m : Module) where
         × ((path : ℕ → Config) → x ≡ path 0 →
             ((i : ℕ) → Step m (path i) (path (suc i))) → ⊥)
 
-  safe : {x : Config} {values : Words} {st : Store} →
+  pub safe : {x : Config} {values : Words} {st : Store} →
       Forced m x (finished values st) → Safe x values st
   safe path k x prefix =
       let rest = after m path prefix in
@@ -179,6 +179,34 @@ mod _ (m : Module) where
       no-fault vs s forced other h =
           let bad : Forced m (faulted other) (finished vs s) = subst (λ q. Forced m q (finished vs s)) h forced in
           let impossible : 1 ≡ 0 = ap status (stops m bad (λ y move. elim move [ ])) in omega
+
+pub run : (m : Module) {x z : Config} → Forced m x z → (k : ℕ) × Run m k x z
+run m complete = (0, halt)
+run m (single first _ _ rest) =
+    let tail = run m rest in (suc tail.0, next first tail.1)
+
+-- One executed path, the only observable result and progress from any prefix.
+pub record Checked (m : Module) (st : Store) (values : Words) : Type 0 where
+  pub forced : Forced m (initial st) (finished values st)
+  pub call : (n : ℕ) × Invocation m name [] n st values st
+  pub safety : Safe m (initial st) values st
+  pub only : (n : ℕ) (vs : Words) (last : Store) → Invocation m name [] n st vs last →
+      (vs ≡ values) × (last ≡ st)
+
+pub certify : {m : Module} {st : Store} {values : Words} →
+    Exported m.exports name 13 → Callee m 13 signature start →
+    Forced m (initial st) (finished values st) → Checked m st values
+certify {m} found wrap path =
+    let actual = run m path in
+    record {
+      forced = path;
+      call = (actual.0, invocation found wrap refl actual.1);
+      safety = safe m path;
+      only = λ n vs last invocation.
+          let tail = after m path (unpack found wrap invocation) in
+          let eq = stops m tail (λ y move. elim move [ ]) in
+          (ap values-of eq, ap store-of eq)
+    }
 
 abbrev pub Safety : ℕ → Words → Type 0
 Safety n imm =

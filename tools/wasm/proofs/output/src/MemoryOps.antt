@@ -15,7 +15,7 @@ from RattleWasmOutput.MemoryStep use size-write
 from RattleWasmOutput.MemoryWrite use update, transfer
 from RattleWasmOutput.MemorySimulation use BacksMemory
 from RattleWasmOutput.MemoryOwned use owned
-from RattleWasmOutput.Predict use Segment
+from RattleWasmOutput.Predict use Segment, Fixed
 from RattleWasmOutput.StaticImage use Linked
 from native.Bits use two-pow-pos
 from native.List use get_elem?, length
@@ -46,7 +46,7 @@ mod _ (m : Module) (mem : Memory) (st : Store) (same : Together mem st)
   pub load : Checked i (load-at j op off) code tail →
       (align : ℕ) (out : Bytes) (v : ℕ) →
       load_bytes mem p n align ≡ done out → read_digits n out ≡ some v →
-      Segment {m = m} start
+      Fixed {m = m} start
         (active (frame r tail (extend op n v ∷ stack) (saved ls i j base) labels) cs st)
   load checked align out v ok value =
       let hits = read mem st.memory p n align out same.0 (two-pow-pos (memory-exponent op)) ok in
