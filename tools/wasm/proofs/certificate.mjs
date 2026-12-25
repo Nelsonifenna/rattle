@@ -8,6 +8,7 @@ import { checkEntry, checker, entryOperands, root, verifyApplication } from './e
 import { depositTerm, checkCalls } from './deposit.mjs'
 import { checkLibrary, libraryScope } from './pure.mjs'
 import { checkEcho } from './echo.mjs'
+import { attach, describe } from './artifact.mjs'
 import { installedLibraries } from './libraries.mjs'
 
 function inputs() {
@@ -22,13 +23,16 @@ function inputs() {
         'entry.mjs',
         'deposit.mjs',
         'certificate.mjs',
+        'artifact.mjs',
         'address.mjs',
         'pure.mjs',
         'echo.mjs',
         'libraries.mjs'
     ])
         files[file] = sha(read(join(import.meta.dirname, file)))
-    files['contracts.json'] = sha(read(join(root, 'contracts.json')))
+    for (const file of ['contracts.json', 'credit.mir.txt']) files[file] = sha(read(join(root, file)))
+    for (const file of ['bin/rattle-wasm', 'cli.mjs'])
+        files[file] = sha(read(resolve(import.meta.dirname, '..', file)))
     return sha(JSON.stringify(files))
 }
 
@@ -36,6 +40,7 @@ function rebuild(project, scratch, profile, source) {
     const bundle = join(project, '.rattle-wasm')
     const out = join(scratch, '.rattle-wasm')
     mkdirSync(out)
+    writeFileSync(join(scratch, 'main.rt'), source)
     if (profile === 'library' || profile === 'ffi')
         writeFileSync(join(scratch, 'ffi.json'), read(join(project, 'ffi.json')))
     if (profile === 'ffi') writeFileSync(join(scratch, 'ffi.mjs'), read(join(project, 'ffi.mjs')))
@@ -102,13 +107,19 @@ export async function certify(project, verify) {
             assert.equal(sha(abi), contract.declarations, 'Changed credit ABI')
         }
         const { report: rebuilt } = rebuild(project, scratch, profile, source)
-        const kit = installedLibraries(read(join(bundle, 'program.rtm')), scope)
+        const libraries = installedLibraries(read(join(bundle, 'program.rtm')), scope)
+        const kernel = sha(read(checker))
+        const proofs = inputs()
+        const original = describe(project, scope, contract, kernel, proofs, libraries.digest)
+        const fresh = describe(scratch, scope, contract, kernel, proofs, libraries.digest)
+        const kit = attach(libraries, original, fresh)
         if (verify) {
             // Reject stale inputs early. A match still has to pass AnTT and
             // the byte comparison against the newly issued certificate.
             const previous = JSON.parse(saved)
             assert.ok(
                 previous?.scope === scope &&
+                    JSON.stringify(previous.receipt) === JSON.stringify(original) &&
                     previous.libraries === kit.digest &&
                     JSON.stringify(previous.contract) === JSON.stringify(contract),
                 'Certificate differs from fresh evidence'
@@ -116,7 +127,6 @@ export async function certify(project, verify) {
         }
         let evidence
         if (scope === 'echo') {
-            writeFileSync(join(scratch, 'main.rt'), source)
             evidence = checkEcho(project, scratch, contract.assumptions, kit)
         } else if (scope === 'credit') {
             assert.equal(rebuilt.declarations, contract.declarations, 'Changed credit ABI')
@@ -143,7 +153,6 @@ export async function certify(project, verify) {
                 obligation
             }
         } else {
-            writeFileSync(join(scratch, 'main.rt'), source)
             evidence =
                 arithmetic
                     ? checkLibrary(project, scratch, contract.assumptions, kit)
@@ -154,8 +163,9 @@ export async function certify(project, verify) {
             libraries: kit.digest,
             scope,
             contract,
-            inputs: inputs(),
-            checker: sha(read(checker)),
+            receipt: original,
+            inputs: proofs,
+            checker: kernel,
             report: sha(report),
             build: rebuilt
         }

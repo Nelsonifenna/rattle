@@ -6,6 +6,7 @@ import assert from 'node:assert/strict'
 import { compile, identity, run, sha } from '../driver.mjs'
 import { list, records } from './deposit.mjs'
 import { coreMethod } from './libraries.mjs'
+import { receiptTerm } from './artifact.mjs'
 
 export const root = existsSync(join(import.meta.dirname, '../support'))
     ? resolve(import.meta.dirname, '../support/tools/wasm/proofs')
@@ -235,10 +236,14 @@ export function applicationClaim(type, args, kit) {
     }[type]
     // The linked proof needs wrapping_add, wrapping_sub and wrapping_mul.
     const methods = type === 'WordEvidence' ? `\n    (${coreMethod}, ${coreMethod}, ${coreMethod})` : ''
+    const receipt = kit?.receipt ? receiptTerm(type, args, kit.receipt) : ''
+    const binding = receipt
+        ? 'use RattleWasmOutput.Artifact\nfrom RattleWasmOutput.BuildRecipe use Build\nfrom Application.Kit use produced\n'
+        : ''
     const imports = kit
         ? `from RattleWasmOutput.${consumer} use ${result}, ${apply}
 from Application.Kit use joined, booted
-${methods ? 'from std.Path use refl\n' : ''}${kit.claim}`
+${methods || receipt ? 'from std.Path use refl\n' : ''}${binding}${kit.claim}`
         : 'from std.List use [], ◌∷◌, ◌++◌\n'
     const checked = `pub mod Proof
 from Application.Proof use certificate
@@ -253,7 +258,7 @@ checked = certificate
 pub linked : ${result}
     ${args} files
 linked = ${apply} checked verified joined booted${methods}
-`
+${receipt}`
 }
 
 export function verifyApplication(term, source, mir, wasm, result, terms = entryTerms(), abi, kit) {

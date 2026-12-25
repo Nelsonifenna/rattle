@@ -148,3 +148,6 @@ pub mod WordSource
 pub mod PublicNames
 pub mod WordLink
 pub mod WordLaunch
+
+pub mod BuildRecipe
+pub mod Artifact

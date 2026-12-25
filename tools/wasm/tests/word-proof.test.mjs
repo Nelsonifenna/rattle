@@ -9,7 +9,8 @@ import { pathToFileURL } from 'node:url'
 const home = resolve(process.env.RATTLE_HOST_HOME || join(import.meta.dirname, '..'))
 const load = (name) => import(pathToFileURL(join(home, name)))
 const { root, verifyTerm } = await load('proofs/entry.mjs')
-const { mirFiles } = await load('driver.mjs')
+const { mirFiles, sha } = await load('driver.mjs')
+const { buildTerm, describe } = await load('proofs/artifact.mjs')
 const { unit } = await load('proofs/libraries.mjs')
 const { libraryTerm, libraryClaim } = await load('proofs/pure.mjs')
 const terms = JSON.parse(read(join(root, 'contracts.json')))['word-u32'].assumptions
@@ -63,9 +64,29 @@ test('Check the packet sequence at wraparound and replay the installed proof', (
     assert.deepEqual(result.assumptions, terms)
     assert.deepEqual(cli('verify'), result)
     const saved = JSON.parse(read(certificate))
-    saved.contract.assumptions.pop()
-    write(certificate, JSON.stringify(saved, null, 2) + '\n')
-    assert.throws(() => cli('verify'), /Certificate differs/)
+    const receipt = saved.receipt
+    assert.deepEqual(receipt.commands, saved.build.commands)
+    assert.deepEqual(receipt.flags, saved.build.flags)
+    assert.equal(receipt.files.checker, saved.checker)
+    assert.equal(receipt.files.libraries, saved.libraries)
+    assert.equal(receipt.files.contract, sha(JSON.stringify(saved.contract)))
+    for (const name of ['main.rt', 'ffi.json'])
+        assert.equal(receipt.files[name], sha(read(join(dir, name))))
+    for (const name of ['program.rtm', 'program.wasm', 'host.mjs', 'build.json'])
+        assert.equal(receipt.files[name], sha(read(join(dir, '.rattle-wasm', name))))
+    for (const edit of [
+        (c) => c.contract.assumptions.pop(),
+        (c) => delete c.receipt,
+        (c) => c.receipt.commands.generator.reverse(),
+        (c) => delete c.receipt.files.compiler,
+        (c) => (c.receipt.files['program.wasm'] = sha(Buffer.concat([wasm, Buffer.of(0)]))),
+        (c) => (c.receipt.files.checker = sha('another checker'))
+    ]) {
+        const changed = structuredClone(saved)
+        edit(changed)
+        write(certificate, JSON.stringify(changed, null, 2) + '\n')
+        assert.throws(() => cli('verify'), /Certificate differs/)
+    }
 
     write(join(dir, 'main.rt'), source.toString().replace('sequence.wrapping_add(count)', 'sequence ^ count'))
     build()
@@ -165,6 +186,67 @@ moved = refl
     assert.throws(() => verifyTerm(term), (error) => {
         assert.match(error.message, /TypeMismatch.*moved/)
         assert.doesNotMatch(error.message, /TypeMismatch.*original/)
+        return true
+    })
+})
+
+test('Check the argument order and the full list of build inputs in AnTT', (t) => {
+    const { dir, build } = project(t)
+    build()
+    const receipt = describe(dir, 'word-u32', { assumptions: terms }, sha('kernel'), sha('proofs'), sha('MIR'))
+    const actual = buildTerm(receipt)
+    const type = `from RattleWasmOutput.BuildRecipe use Build, Matches
+from RattleWasmOutput.Source use ascii
+from std.List use [], ◌∷◌, ◌++◌
+from std.Path use refl, ◌≡◌
+
+abbrev original : Build
+original = ${actual}
+
+abbrev Valid : Build → Type 0
+Valid b = Matches b (ascii "word-u32") (ascii "library")
+    [ ascii "advance", ascii "distance", ascii "stride" ] [ ascii "ffi.json" ]
+
+pub correct : Valid original
+correct = (refl, refl, refl, refl, refl, refl, refl)
+`
+    verifyTerm(type)
+    const edits = {
+        scope: (b) => (b.scope = 'pure-u32'),
+        profile: (b) => (b.profile = 'ffi'),
+        flags: (b) => b.flags.reverse(),
+        interface: (b) => (b.commands.compiler[6] = 'stage/os.interface'),
+        order: (b) => b.commands.generator.splice(0, 4, '--export', 'distance', '--export', 'advance'),
+        stack: (b) => (b.commands.generator[b.commands.generator.indexOf('8388608')] = '4194304'),
+        libraries: (b) => (b.commands.generator[b.commands.generator.indexOf('stage/core.rtm')] = 'stage/os.rtm'),
+        omitted: (b) => delete b.files.proofs,
+        extra: (b) => (b.files['unused.rt'] = sha('unused'))
+    }
+    const cases = Object.entries(edits).map(([name, edit]) => {
+        const b = structuredClone(receipt)
+        edit(b)
+        return [name, buildTerm(b)]
+    })
+    // Bypass the JS length check and send short and out-of-range bytes to AnTT.
+    const digest = Buffer.from(receipt.files.compiler, 'hex')
+    const tail = digest.subarray(1).join(', ')
+    cases.push(
+        ['short', actual.replace(digest.join(', '), tail)],
+        ['wide', actual.replace(digest.join(', '), '256, ' + tail)]
+    )
+    const invalid = cases.map(([name, body]) => `
+pub wrong-${name} : Valid (${body})
+wrong-${name} = (refl, refl, refl, refl, refl, refl, refl)
+`).join('')
+    const changed = structuredClone(receipt)
+    changed.files.checker = sha('another kernel')
+    const mismatch = `
+pub wrong-agreement : original ≡ (${buildTerm(changed)})
+wrong-agreement = refl
+`
+    assert.throws(() => verifyTerm(type + invalid + mismatch), (error) => {
+        for (const [name] of cases) assert.match(error.message, new RegExp('TypeMismatch.*wrong-' + name))
+        assert.match(error.message, /TypeMismatch.*wrong-agreement/)
         return true
     })
 })

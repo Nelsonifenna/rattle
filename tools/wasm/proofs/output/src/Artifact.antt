@@ -1,0 +1,72 @@
+-- A receipt has to contain the linked theorem for this request. Derive
+-- the generator exports from the theorem, including their source order.
+from Prim.Native.Nat use ℕ
+from RattleWasmOutput.BuildRecipe use Build, Matches
+from RattleWasmOutput.CounterLinks use Library
+from RattleWasmOutput.EchoProof use Certificate as Echo
+from RattleWasmOutput.InstalledCalls use Credit, Entry, Pure
+from RattleWasmOutput.MirDecoder use Bytes
+from RattleWasmOutput.Source use Signatures, ascii
+from RattleWasmOutput.WordLaunch use Certificate as Words
+from RattleWasmOutput.PublicNames use functions
+use RattleWasmOutput.PureSource
+use RattleWasmOutput.WordSource
+from std.List use List, [], ◌∷◌, map
+from std.Path use refl, ◌≡◌
+
+pub data Request : Type 0 where
+  entry : List Bytes → Bytes → Bytes → Bytes → ℕ → Request
+  credit : List Bytes → Signatures → Signatures → Bytes → Bytes → Bytes → Request
+  echo : Bytes → Bytes → Bytes → Bytes → Bytes → List Bytes → Request
+  pure : Bytes → Bytes → Bytes → Bytes → List Bytes → ℕ → Request
+  words : Bytes → Bytes → Bytes → Bytes → List Bytes → ℕ → Request
+
+abbrev pub Theorem : Request → List Library → Type 0
+Theorem (entry terms src mir wasm n) files = Entry terms src mir wasm n files
+Theorem (credit terms imports exports src mir wasm) files = Credit terms imports exports src mir wasm files
+Theorem (echo wasm abi host src mir terms) files = Echo wasm abi host src mir terms files
+Theorem (pure src abi mir wasm terms n) files = Pure src abi mir wasm terms n files
+Theorem (words src abi mir wasm terms n) files = Words src abi mir wasm terms n files
+
+abbrev keys : Request → List Bytes
+keys (entry _ _ _ _ _) = []
+keys (echo _ _ _ _ _ _) = []
+keys (credit _ _ exports _ _ _) = map (λ x. x.0) exports
+keys (pure src _ _ _ _ n) = map (λ f. f.key) (functions (PureSource.parse n src))
+keys (words src _ _ _ _ n) = map (λ f. f.key) (functions (WordSource.parse n src))
+
+abbrev exports : (q : Request) (files : List Library) → Theorem q files → List Bytes
+exports (entry _ _ _ _ _) _ _ = []
+exports (echo _ _ _ _ _ _) _ _ = []
+exports (credit _ _ names _ _ _) _ _ = map (λ x. x.0) names
+exports (pure _ _ _ _ _ _) _ proof = map (λ f. f.key) proof.proof.exports
+exports (words _ _ _ _ _ _) _ proof = map (λ f. f.key) proof.application.exports
+
+selected : (q : Request) (files : List Library) (proof : Theorem q files)
+    → keys q ≡ exports q files proof
+selected (entry _ _ _ _ _) _ _ = refl
+selected (echo _ _ _ _ _ _) _ _ = refl
+selected (credit _ _ _ _ _ _) _ _ = refl
+selected (pure _ _ _ _ _ _) _ proof = rw proof.proof.parsed refl
+selected (words _ _ _ _ _ _) _ proof = rw proof.application.parsed refl
+
+abbrev pub Recipe : Request → List Bytes → Build → Type 0
+Recipe (entry _ _ _ _ _) names b =
+    Matches b (ascii "u8-entry") (ascii "node") names [ ascii "index.html" ]
+Recipe (credit _ _ _ _ _ _) names b =
+    Matches b (ascii "credit") (ascii "library") names [ ascii "ffi.json" ]
+Recipe (echo _ _ _ _ _ _) names b =
+    Matches b (ascii "echo") (ascii "ffi") names [ ascii "ffi.json", ascii "ffi.mjs" ]
+Recipe (pure _ _ _ _ _ _) names b =
+    Matches b (ascii "pure-u32") (ascii "library") names [ ascii "ffi.json" ]
+Recipe (words _ _ _ _ _ _) names b =
+    Matches b (ascii "word-u32") (ascii "library") names [ ascii "ffi.json" ]
+
+pub record Receipt (q : Request) (files : List Library) (b : Build) : Type 0 where
+  pub proof : Theorem q files
+  pub commands : Recipe q (exports q files proof) b
+
+pub bind : (q : Request) (files : List Library) (b : Build) (proof : Theorem q files)
+    → Recipe q (keys q) b → Receipt q files b
+bind q files b proof ok =
+    record { proof = proof; commands = rw (selected q files proof) at ok }
