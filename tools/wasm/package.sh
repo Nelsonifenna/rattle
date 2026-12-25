@@ -39,7 +39,9 @@ cp "$repo/antt/LICENSE" "$work/notices/AnTT"
         -exec cp --parents '{}' "$work/support/" \;
 )
 # The source tree mounts AnTT through a symlink. Keep the archive link free.
-sed -i 's@"../../../antt/lib@"../../../../antt/lib@g' "$work"/support/rattle/logic/semantics/*/antt-project.json
+semantics="$work/support/rattle/logic/semantics"
+sed -i 's@"../../../antt/lib@"../../../../antt/lib@g' "$semantics"/*/antt-project.json
+sed -i 's@"../../../../antt/lib@"../../../../../antt/lib@g' "$semantics"/{machine,language}/tests/antt-project.json
 cp "$here"/vendor/{LICENSE,NOTICE} "$work/notices/"
 cp -R "$stage/notices" "$work/notices/rattle"
 cp "$stage/REVISION" "$work/"

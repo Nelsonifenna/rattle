@@ -1,0 +1,123 @@
+-- Match the guest decision tree to real MIR runs. Refusing memory
+-- records the original byte count, even when two requests grow the
+-- guest by the same number of pages.
+from Prim.Native.Nat use ℕ, suc, zero, ◌-◌, ◌≤◌
+from RattleDenotation.Platform use Event, map_refused
+from RattleDenotation.Program use Program
+from RattleIntegers.Integer use pos
+from RattleLanguage.Syntax use u8, heap_overflow
+from RattleLanguage.Value use int
+from RattleMachine.Machine use MayEnd, MayHaveTrace, Outcome, returned, aborted
+from RattleWasmOutput.CounterHost use
+    Result, accepted, exit, stopped, output-limit, events, deliver
+from RattleWasmOutput.CounterTrace use Dialogue, allocate, send, finish, abort, select
+from RattleWasmOutput.MirPrefixes use prefix
+from RattleWasmOutput.Trace use entry
+from RattleWasmOutput.WasiSimulation use wasi-write-events
+from native.Bool use leb
+from native.List use take, length, take-append_of_le, take-length
+from std.Bool use Bool, cond, true, false
+from std.List use List, [], ◌∷◌, ◌++◌, append_assoc, append-nil
+from std.Path use subst, sym
+
+abbrev pub Emits : Program → List Event → Dialogue → Type 0
+Emits p tr (send fd _ n bytes rest) = Emits p (tr ++ wasi-write-events 0 fd bytes (pos n)) rest
+Emits p tr (finish n) = MayEnd p entry (returned (int u8 (pos n))) tr
+Emits p tr (abort (suc (suc zero))) = MayEnd p entry (aborted heap_overflow) tr
+Emits _ _ _ = ⊥
+
+abbrev pub Paths : Program → List Event → Dialogue → Type 0
+Paths p tr (allocate _ size a b) = Paths p tr a × Paths p (tr ++ [ map_refused size ]) b
+Paths p tr d = Emits p tr d
+
+abbrev pub refusals : (ℕ → Bool) → ℕ → List Event → Dialogue → List Event
+refusals policy i tr (allocate _ size a b) =
+    cond (policy i) (refusals policy (suc i) tr a)
+      (refusals policy (suc i) (tr ++ [ map_refused size ]) b)
+refusals _ _ tr _ = tr
+
+pub branch : (p : Program) (policy : ℕ → Bool) (i : ℕ) (tr : List Event) (d : Dialogue) →
+    Paths p tr d → Emits p (refusals policy i tr d) (select policy i d)
+branch p policy i tr (allocate _ n a b) proof =
+    choose (policy i)
+      (branch p policy (suc i) tr a proof.0)
+      (branch p policy (suc i) (tr ++ [ map_refused n ]) b proof.1)
+  where
+    choose : (q : Bool) {xs ys : List Event} {l r : Dialogue} →
+        Emits p xs l → Emits p ys r → Emits p (cond q xs ys) (cond q l r)
+    choose true left _ = left
+    choose false _ right = right
+branch _ _ _ _ _ proof = proof
+
+-- An output limit cuts the execution before the next request. The
+-- prefix must still have a continuation to a real MIR outcome.
+abbrev pub Extendible : Program → List Event → Type 0
+Extendible p tr = (out : Outcome) × (rest : List Event) × MayEnd p entry out (tr ++ rest)
+
+ended : {p : Program} {tr : List Event} {out : Outcome} →
+    MayEnd p entry out tr → Extendible p tr
+ended {p} {tr} {out} done = (out, [], subst (MayEnd p entry out) (sym (append-nil tr)) done)
+
+shorten : (p : Program) (xs ys : List Event) → Extendible p (xs ++ ys) → Extendible p xs
+shorten p xs ys (out, rest, complete) =
+    (out, ys ++ rest, subst (MayEnd p entry out) (append_assoc xs ys rest) complete)
+
+possible : (p : Program) (tr : List Event) (d : Dialogue) → Emits p tr d → Extendible p tr
+possible p tr (send fd _ n bytes rest) proof =
+    let pair = wasi-write-events 0 fd bytes (pos n) in
+    shorten p tr pair (possible p (tr ++ pair) rest proof)
+possible p tr (finish _) proof = ended proof
+possible p tr (abort (suc (suc zero))) proof = ended proof
+possible _ _ _ bad = absurd bad
+
+abbrev pub End : Program → List Event → Result → Type 0
+End p tr (accepted _ _ _ _ r) = End p tr r
+End p tr (exit n) = MayEnd p entry (returned (int u8 (pos n))) tr
+End p tr (stopped (suc (suc zero))) = MayEnd p entry (aborted heap_overflow) tr
+End p tr output-limit = Extendible p tr
+End _ _ _ = ⊥
+
+abbrev pub Agrees : Program → List Event → Result → Type 0
+Agrees p before r = End p (before ++ events r) r
+
+extend : (p : Program) (tr : List Event) (r : Result) → End p tr r → Extendible p tr
+extend p tr (accepted _ _ _ _ r) proof = extend p tr r proof
+extend p tr (exit _) proof = ended proof
+extend p tr (stopped (suc (suc zero))) proof = ended proof
+extend p tr output-limit proof = proof
+extend _ _ _ bad = absurd bad
+
+pub deliver-matches : (p : Program) (tr : List Event) (d : Dialogue) → Emits p tr d →
+    (cap : ℕ) → Agrees p tr (deliver cap d)
+deliver-matches p tr (send fd ptr n bytes rest) proof cap =
+    let pair = wasi-write-events 0 fd bytes (pos n) in
+    choose (leb n cap) (deliver-matches p (tr ++ pair) rest proof (cap - n))
+      (λ _. shorten p tr pair (possible p (tr ++ pair) rest proof))
+  where
+    choose : (q : Bool) {r : Result} →
+        Agrees p (tr ++ wasi-write-events 0 fd bytes (pos n)) r →
+        (Unit {0} → Extendible p tr) →
+        Agrees p tr (cond q (accepted fd ptr n bytes r) output-limit)
+    choose true {r} ok _ = subst (λ xs. End p xs r)
+        (append_assoc tr (wasi-write-events 0 fd bytes (pos n)) (events r)) ok
+    choose false _ ok = rw (append-nil tr) (ok tt)
+deliver-matches p tr (finish _) ok _ = rw (append-nil tr) ok
+deliver-matches p tr (abort (suc (suc zero))) ok _ = rw (append-nil tr) ok
+deliver-matches _ _ _ bad _ = absurd bad
+
+pub outcome : (p : Program) (d : Dialogue) → Paths p [] d →
+    (policy : ℕ → Bool) (cap : ℕ) →
+    Agrees p (refusals policy 0 [] d) (deliver cap (select policy 0 d))
+outcome p d all policy cap =
+    deliver-matches p _ _ (branch p policy 0 [] d all) cap
+
+pub prefixes : (p : Program) (tr : List Event) (r : Result) → Agrees p tr r →
+    (k : ℕ) → k ≤ length (tr ++ events r) → MayHaveTrace p entry (take k (tr ++ events r))
+prefixes p tr r ok k bound =
+    let (out, rest, done) = extend p _ r ok in
+    subst (MayHaveTrace p entry) (take-append_of_le k _ rest bound) (prefix done k)
+
+pub observed : (p : Program) (tr : List Event) (r : Result) → Agrees p tr r →
+    MayHaveTrace p entry (tr ++ events r)
+observed p tr r ok =
+    subst (MayHaveTrace p entry) (take-length _) (prefixes p tr r ok _ omega)

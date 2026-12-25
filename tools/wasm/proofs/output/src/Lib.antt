@@ -159,3 +159,10 @@ pub mod WordLaunch
 
 pub mod BuildRecipe
 pub mod Artifact
+
+pub mod MirReplay
+pub mod MirEvents
+pub mod MirPrefixes
+pub mod CounterSource
+pub mod CounterPaths
+pub mod CounterRefinement
