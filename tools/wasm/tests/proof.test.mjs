@@ -33,6 +33,7 @@ test('Replay credit from source and reject independent changes', async (t) => {
     const original = read(certificate)
     const changed = JSON.parse(original)
     assert.equal(changed.calls, 7)
+    assert.match(changed.libraries, /^[0-9a-f]{64}$/)
     changed.contract.assumptions = []
     write(certificate, JSON.stringify(changed, null, 2) + '\n')
     await assert.rejects(certify(project, true), /Certificate differs/)

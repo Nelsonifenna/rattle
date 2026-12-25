@@ -19,7 +19,8 @@ export const sha = (bytes) => createHash('sha256').update(bytes).digest('hex')
 const home = import.meta.dirname
 const stage = resolve(process.env.RATTLE_WASM_STAGE || join(home, 'stage'))
 const path = (name) => join(stage, name)
-const libs = ['core', 'os', 'access', 'global', 'alloc', 'heap', 'std']
+export const mirLibraries = Object.freeze(['core', 'os', 'access', 'global', 'alloc', 'heap', 'std'])
+export const mirFiles = () => mirLibraries.map((name) => path(name + '.rtm'))
 const flags = ['--library-crates', 'core,os,access,heap,global,alloc,std']
 const limits = { stackBytes: 8388608, memoryBytes: 268435456, outputBytes: 1048576, timeoutMs: 10000 }
 const host = read(join(home, 'host.mjs'))
@@ -29,7 +30,7 @@ const expected = [
     'generator',
     'host.mjs',
     'REVISION',
-    ...libs.flatMap((n) => ['rtm', 'interface', 'codegen-interface', 'object'].map((ext) => n + '.' + ext))
+    ...mirLibraries.flatMap((n) => ['rtm', 'interface', 'codegen-interface', 'object'].map((ext) => n + '.' + ext))
 ]
 export function identity() {
     assert.match(process.version, /^v24\./)
@@ -67,7 +68,7 @@ function invoke(cwd, tool, args) {
 }
 export function compile(source, name, dir, file = 'main.rt', show = false, exports = []) {
     const options = [...flags, '--crate-name', name]
-    const deps = libs.flatMap((n) => [
+    const deps = mirLibraries.flatMap((n) => [
         '--interface',
         path(n + '.interface'),
         '--codegen-interface',
@@ -77,7 +78,7 @@ export function compile(source, name, dir, file = 'main.rt', show = false, expor
     const step = (kind, out, extra = []) =>
         invoke(dir, path('compiler'), [kind, ...options, ...deps, ...extra, '--output', out, file])
     step('mir', name + '.rtm')
-    const mir = [...libs.map((n) => path(n + '.rtm')), name + '.rtm']
+    const mir = [...mirFiles(), name + '.rtm']
     const result = invoke(dir, path('generator'), [
         ...exports.flatMap(({ name }) => ['--export', name]),
         ...(show ? ['--show', name + '::' + (show === true ? 'main' : show)] : []),
@@ -108,7 +109,7 @@ export function compile(source, name, dir, file = 'main.rt', show = false, expor
                 ...options,
                 '--output',
                 'native',
-                ...libs.map((n) => path(n + '.object')),
+                ...mirLibraries.map((n) => path(n + '.object')),
                 'app.object'
             ])
             const elf = join(dir, 'native')

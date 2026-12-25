@@ -52,6 +52,7 @@ test('Prove both time conversions, replay the installed certificate and reject s
     assert.equal(certificate.build.declarations, sha(read(join(dir, 'ffi.json'))))
     assert.equal(certificate.build.mir, sha(read(join(bundle, 'program.rtm'))))
     assert.match(certificate.obligation, /^[0-9a-f]{64}$/)
+    assert.match(certificate.libraries, /^[0-9a-f]{64}$/)
     certificate.contract.assumptions.pop()
     write(path, JSON.stringify(certificate, null, 2) + '\n')
     assert.throws(() => cli('verify'), /Certificate differs/)

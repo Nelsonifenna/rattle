@@ -7,7 +7,7 @@ import { pathToFileURL } from 'node:url'
 
 const home = resolve(process.env.RATTLE_HOST_HOME || join(import.meta.dirname, '..'))
 const stage = resolve(process.env.RATTLE_WASM_STAGE || join(home, 'stage'))
-const { identity } = await import(pathToFileURL(join(home, 'driver.mjs')))
+const { identity, mirLibraries } = await import(pathToFileURL(join(home, 'driver.mjs')))
 const { list } = await import(pathToFileURL(join(home, 'proofs/deposit.mjs')))
 const { verifyTerm } = await import(pathToFileURL(join(home, 'proofs/entry.mjs')))
 identity()
@@ -18,6 +18,7 @@ const libraries = read(join(stage, 'SHA256SUMS'), 'utf8')
     .map((line) => line.split('  ')[1])
     .filter((name) => name.endsWith('.rtm'))
 assert.equal(libraries.length, 7)
+assert.deepEqual(libraries, mirLibraries.map((name) => name + '.rtm'))
 
 const header = `
 from RattleWasmOutput.MirDecoder use Bytes

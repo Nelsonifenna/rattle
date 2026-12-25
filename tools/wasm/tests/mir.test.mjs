@@ -1,12 +1,14 @@
+import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync as read, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { basename, join, resolve } from 'node:path'
 import { test } from 'node:test'
 import { pathToFileURL } from 'node:url'
 
 const home = resolve(process.env.RATTLE_HOST_HOME || join(import.meta.dirname, '..'))
 const stage = resolve(process.env.RATTLE_WASM_STAGE || join(home, 'stage'))
-const { compile, identity } = await import(pathToFileURL(join(home, 'driver.mjs')))
+const { compile, identity, mirFiles } = await import(pathToFileURL(join(home, 'driver.mjs')))
+const { libraries, libraryCheck, unit } = await import(pathToFileURL(join(home, 'proofs/libraries.mjs')))
 const { list } = await import(pathToFileURL(join(home, 'proofs/deposit.mjs')))
 const { verifyTerm } = await import(pathToFileURL(join(home, 'proofs/entry.mjs')))
 
@@ -159,4 +161,53 @@ framed = refl
 pub unused-body : resolve [ damaged ] 753378302613800942 ≡ none
 unused-body = refl
 `)
+})
+
+test('Read the allocator and the host ID from the same seven MIR files as the generator', (t) => {
+    const dir = mkdtempSync(join(tmpdir(), 'MIR libraries '))
+    t.after(() => rmSync(dir, { recursive: true, force: true }))
+    identity()
+    const files = mirFiles()
+    const order = read(join(stage, 'SHA256SUMS'), 'utf8')
+        .trimEnd()
+        .split('\n')
+        .map((line) => line.split('  ')[1])
+        .filter((name) => name.endsWith('.rtm'))
+    assert.deepEqual(files.map((file) => basename(file)), order)
+    compile(Buffer.from('fn main() -> u8 { 20 + 22 }\n'), 'app', dir)
+    const app = read(join(dir, 'app.rtm'))
+    const inputs = libraries()
+    const check = (term) => verifyTerm(term, undefined, { stepLimit: 500_000_000 })
+    const original = libraryCheck(app, inputs, true)
+    check(original)
+
+    // Ask for a real function in os.rtm as the host ID. A lookup confined
+    // to the application would incorrectly leave this ID available.
+    const os = read(join(stage, 'os.rtm'))
+    assert.ok(os[58] > 0)
+    const first = os.readBigUInt64LE(os[58] === 255 ? 63 : 59)
+    const occupied = original.replaceAll('(some foreign-id)', '(some ' + first + ')')
+    assert.notEqual(occupied, original)
+    assert.throws(() => check(occupied), /TypeMismatch.*installed/)
+
+    const heap = read(join(stage, 'heap.rtm'))
+    const label = Buffer.from('heap::alloc::Heap')
+    let at
+    const row = unit(heap, (id, name) => {
+        if (!name.equals(label)) return
+        assert.equal(at, undefined)
+        assert.equal(id, 835500057014249681n)
+        at = name.byteOffset - heap.byteOffset
+    })
+    assert.ok(at > 58)
+    const body = at + label.length + 4
+    assert.equal(heap.readUInt32LE(body - 4), 22)
+    for (const byte of [7, at, body + 2]) {
+        const other = Buffer.from(heap)
+        other[byte] ^= 1
+        const changed = inputs.replace(row, unit(other))
+        assert.notEqual(changed, inputs)
+        const issue = byte === 7 ? /ExpectedRecord.*installed.*Ready/ : /TypeMismatch.*installed/
+        assert.throws(() => check(libraryCheck(app, changed, true)), issue)
+    }
 })

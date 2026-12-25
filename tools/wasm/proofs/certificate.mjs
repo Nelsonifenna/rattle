@@ -7,6 +7,7 @@ import { checkMemory } from './address.mjs'
 import { checkEntry, checker, root, verifyApplication } from './entry.mjs'
 import { depositTerm, checkCalls } from './deposit.mjs'
 import { checkLibrary } from './pure.mjs'
+import { checkLibraries } from './libraries.mjs'
 
 function inputs() {
     const files = {}
@@ -16,7 +17,7 @@ function inputs() {
             if (file.endsWith('.antt') || file.endsWith('antt-project.json'))
                 files[tree + '/' + file] = sha(read(join(base, file)))
     }
-    for (const file of ['entry.mjs', 'deposit.mjs', 'certificate.mjs', 'address.mjs', 'pure.mjs'])
+    for (const file of ['entry.mjs', 'deposit.mjs', 'certificate.mjs', 'address.mjs', 'pure.mjs', 'libraries.mjs'])
         files[file] = sha(read(join(import.meta.dirname, file)))
     files['contracts.json'] = sha(read(join(root, 'contracts.json')))
     return sha(JSON.stringify(files))
@@ -112,6 +113,7 @@ export async function certify(project, verify) {
         }
         const result = {
             ...evidence,
+            libraries: checkLibraries(read(join(bundle, 'program.rtm')), scope === 'credit'),
             scope,
             contract,
             inputs: inputs(),
