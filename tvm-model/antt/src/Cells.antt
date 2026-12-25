@@ -1,0 +1,164 @@
+from Prim.Native.Nat use ℕ, zero, suc, ◌+◌, ◌-◌, ◌*◌, ◌^◌, ◌<◌, ◌≤◌
+from native.Nat use le-add_right, add-sub_cancel_left
+from native.Bool use leb, ltb, ltb-eq-true_iff, ltb-eq-false_iff, leb-eq-true_iff, leb-eq-false_iff
+from std.List use List, [], ◌∷◌
+from std.Bool use cond, ◌&&◌
+from native.Int use ℤ, of_nat, neg_succ
+from std.Path use ◌≡◌, refl, ap
+from tvm.CellBits use pack, read-prefix, read-tail, pack-prefix, pack-tail, pack-bound
+
+-- Each reference is an index in the caller's table of immutable cells
+pub data Cell : Type 0 where
+    ordinary : ℕ → ℕ → List ℕ → Cell
+    exotic : Cell
+
+-- The two cursors count the bits and references already consumed
+pub data Slice : Type 0 where
+    view : ℕ → ℕ → Cell → Slice
+
+pub data Error : Type 0 where
+    short-bits : Error
+    missing-ref : Error
+    unsupported-kind : Error
+    invalid-cell : Error
+
+pub data Read : Type 0 where
+    got : ℕ → Slice → Read
+    failed : Error → Read
+
+abbrev pub count : List ℕ → ℕ
+count [] = zero
+count (_ ∷ rest) = suc (count rest)
+
+abbrev pub admissible : ℕ → ℕ → List ℕ → Type 0
+admissible n bits refs = (n ≤ 1023) × (bits < 2 ^ n) × (count refs ≤ 4)
+
+abbrev pub take : ℕ → ℕ → ℕ → ℕ → ℕ → List ℕ → Read
+take width p i n bits refs =
+    let k = n - width in
+    cond (leb width n)
+        (got (read-prefix k bits) (view (p + width) i (ordinary k (read-tail k bits) refs)))
+        (failed short-bits)
+
+unfoldable pub load : ℕ → Slice → Read
+load w (view p i (ordinary n bits refs)) = take w p i n bits refs
+load _ (view _ _ exotic) = failed unsupported-kind
+
+unfoldable pub load-ref : Slice → Read
+load-ref (view p i (ordinary n bits (target ∷ refs))) =
+    got target (view p (suc i) (ordinary n bits refs))
+load-ref (view _ _ (ordinary _ _ [])) = failed missing-ref
+load-ref (view _ _ exotic) = failed unsupported-kind
+
+abbrev pub store : ℕ → ℕ → ℕ → ℕ → List ℕ → Cell
+store w x n bits refs = ordinary (w + n) (pack n x bits) refs
+
+pub fixed : (p i w x n bits : ℕ) (refs : List ℕ) → bits < 2 ^ n →
+    load w (view p i (store w x n bits refs)) ≡ got x (view (p + w) i (ordinary n bits refs))
+unfolding load
+fixed p i w x n bits refs h =
+    rw ((leb-eq-true_iff _ _).1 (le-add_right w n))
+    (rw (add-sub_cancel_left w n)
+    (rw (pack-prefix n x bits h)
+    (rw (pack-tail n x bits h) refl)))
+
+pub short : (p i w n bits : ℕ) (refs : List ℕ) → n < w →
+    load w (view p i (ordinary n bits refs)) ≡ failed short-bits
+unfolding load
+short p i w n bits refs h = rw ((leb-eq-false_iff w n).1 h) refl
+
+pub ref-preserves-bits : (p i n bits target : ℕ) (refs : List ℕ) →
+    load-ref (view p i (ordinary n bits (target ∷ refs))) ≡
+        got target (view p (suc i) (ordinary n bits refs))
+unfolding load-ref
+ref-preserves-bits p i n bits target refs = refl
+
+-- Check the root before exposing a slice to a field reader
+abbrev pub checked : ℕ → ℕ → List ℕ → Read → Read
+checked n bits refs result =
+    cond (leb n 1023 && ltb bits (2 ^ n) && leb (count refs) 4) result (failed invalid-cell)
+
+unfoldable pub first : (Slice → Read) → Cell → Read
+first f exotic = failed unsupported-kind
+first f (ordinary n bits refs) = checked n bits refs (f (view 0 0 (ordinary n bits refs)))
+
+pub checked-ok : (n bits : ℕ) (refs : List ℕ) (result : Read) → admissible n bits refs →
+    checked n bits refs result ≡ result
+checked-ok n bits refs result h =
+    rw ((leb-eq-true_iff _ _).1 h.0)
+    (rw ((ltb-eq-true_iff _ _).1 h.1)
+    (rw ((leb-eq-true_iff _ _).1 h.2) refl))
+
+pub round-trip : (w x n bits : ℕ) (refs : List ℕ) →
+    w + n ≤ 1023 → x < 2 ^ w → bits < 2 ^ n → count refs ≤ 4 →
+    first (load w) (store w x n bits refs) ≡ got x (view (0 + w) 0 (ordinary n bits refs))
+unfolding first
+round-trip w x n bits refs size value tail links =
+    rw (checked-ok (w + n) (pack n x bits) refs _ (size, pack-bound w x n bits value tail, links))
+        (fixed 0 0 w x n bits refs tail)
+
+abbrev pub signed : ℕ → ℕ → ℤ
+signed width x =
+    cond (ltb x (2 ^ (width - 1))) (of_nat x) (neg_succ (2 ^ width - x - 1))
+
+pub data SignedRead : Type 0 where
+    integer : ℤ → Slice → SignedRead
+    error : Error → SignedRead
+
+unfoldable pub extend : ℕ → Read → SignedRead
+extend w (got x s) = integer (signed w x) s
+extend w (failed e) = error e
+
+pub signed-round-trip : (p i w x n bits : ℕ) (refs : List ℕ) → bits < 2 ^ n →
+    extend (suc w) (load (suc w) (view p i (store (suc w) x n bits refs))) ≡
+        integer (signed (suc w) x) (view (p + suc w) i (ordinary n bits refs))
+unfolding extend
+signed-round-trip p i w x n bits refs h = rw (fixed p i (suc w) x n bits refs h) refl
+
+pub negative : (width magnitude : ℕ) → magnitude < 2 ^ width →
+    2 ^ (width - 1) ≤ 2 ^ width - suc magnitude →
+    signed width (2 ^ width - suc magnitude) ≡ neg_succ magnitude
+negative width magnitude fits sign =
+    rw ((ltb-eq-false_iff _ _).1 sign) (ap neg_succ (omega (fits)))
+
+pub positive : (width x : ℕ) → x < 2 ^ (width - 1) → signed width x ≡ of_nat x
+positive width x h = rw ((ltb-eq-true_iff _ _).1 h) refl
+
+-- A VarUInteger 16 uses four bits for its byte count, including zero
+unfoldable pub payload : Read → Read
+payload (got bytes s) = load (8 * bytes) s
+payload (failed e) = failed e
+
+abbrev pub load-var : Slice → Read
+load-var s = payload (load 4 s)
+
+abbrev pub store-var : ℕ → ℕ → ℕ → ℕ → List ℕ → Cell
+store-var bytes x n bits refs = store 4 bytes (8 * bytes + n) (pack n x bits) refs
+
+pub variable : (p i bytes x n bits : ℕ) (refs : List ℕ) →
+    bytes < 16 → x < 2 ^ (8 * bytes) → bits < 2 ^ n →
+    load-var (view p i (store-var bytes x n bits refs)) ≡
+        got x (view (p + 4 + 8 * bytes) i (ordinary n bits refs))
+unfolding payload
+variable p i bytes x n bits refs bound value tail =
+    rw (fixed p i 4 bytes (8 * bytes + n) (pack n x bits) refs (pack-bound (8 * bytes) x n bits value tail))
+        (fixed (p + 4) i (8 * bytes) x n bits refs tail)
+
+
+pub checked-variable : (bytes x n bits : ℕ) (refs : List ℕ) →
+    4 + (8 * bytes + n) ≤ 1023 → count refs ≤ 4 →
+    bytes < 16 → x < 2 ^ (8 * bytes) → bits < 2 ^ n →
+    first load-var (store-var bytes x n bits refs) ≡
+        got x (view (0 + 4 + 8 * bytes) 0 (ordinary n bits refs))
+unfolding first
+checked-variable bytes x n bits refs size links bound value tail =
+    let fits = pack-bound (8 * bytes) x n bits value tail in
+    rw (checked-ok (4 + (8 * bytes + n)) (pack (8 * bytes + n) bytes (pack n x bits)) refs _
+        (size, pack-bound 4 bytes (8 * bytes + n) (pack n x bits) bound fits, links))
+        (variable 0 0 bytes x n bits refs bound value tail)
+
+pub reference-round-trip : (n bits target : ℕ) (refs : List ℕ) → admissible n bits (target ∷ refs) →
+    first load-ref (ordinary n bits (target ∷ refs)) ≡ got target (view 0 1 (ordinary n bits refs))
+unfolding first
+reference-round-trip n bits target refs h =
+    rw (checked-ok n bits (target ∷ refs) _ h) (ref-preserves-bits 0 0 n bits target refs)

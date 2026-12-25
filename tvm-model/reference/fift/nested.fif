@@ -1,0 +1,12 @@
+"Asm.fif" include
+<{ c4 PUSH SWAP
+   CONT:<{ c4 PUSH SWAP
+           CONT:<{ c4 PUSH c0 PUSH c4 SETCONTCTR c0 PUSH CONDSEL c0 POP
+                   NEWC ENDC c4 POP c4 PUSH }> CALLX
+           c4 PUSH }> CALLX
+   c4 PUSH }>c
+dup 0 boc+>B Bx. cr
+constant body
+{ body <s <b 1 8 u, b> 10000 19 0x56c runvmx .s cr { drop } depth 1- times } : trial
+-1 trial
+0 trial

@@ -1,0 +1,189 @@
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌≤◌
+from std.List use List, [], ◌∷◌
+from std.Bool use Bool, cond, true, false, ◌&&◌
+from std.Path use ◌≡◌, refl
+from native.Bool use eqb, leb-eq-true_iff
+from tvm.Cells use Slice, Read, got, failed, load, view, ordinary, admissible
+from tvm.CellBits use read-prefix, read-tail
+from tvm.Program use valid, payload, length, octets, same
+from tvm.Continuation use byte
+
+-- TVM stack, top first, for the LDU / SWAP / EQINT / PUSHCONT / IFJMP fragment
+pub data Item : Type 0 where
+    number : ℕ → Item
+    slice : Slice → Item
+    test : Bool → Item
+    continuation : ℕ → ℕ → Item
+    other : ℕ → Item
+
+abbrev pub Stack : Type 0
+Stack = List Item
+
+pub data Result : Type 0 where
+    returned : ℕ → ℕ → Stack → Result
+    stopped : ℕ → Result
+
+pub data Machine : Type 0 where
+    active : ℕ → ℕ → ℕ → Stack → Machine
+    terminal : Result → Machine
+
+-- The reference steps follow the original byte offsets, including the end of the short continuation
+unfoldable pub loaded : Read → ℕ → Stack → Machine
+loaded (got value rest) gas xs = active 16 72 (gas + 26) (slice rest ∷ number value ∷ xs)
+loaded (failed _) gas xs = terminal (stopped 0)
+
+unfoldable pub step : Machine → Machine
+step (terminal result) = terminal result
+step (active pc end gas xs) =
+    cond (eqb pc end) (terminal (returned end (gas + 5) xs))
+        (dispatch pc end gas xs)
+
+    where
+    read : ℕ → Stack → Machine
+    read gas (slice s ∷ xs) = loaded (load 8 s) gas xs
+    read gas _ = terminal (stopped 0)
+
+    swap : ℕ → Stack → Machine
+    swap gas (x ∷ y ∷ xs) = active 24 72 (gas + 18) (y ∷ x ∷ xs)
+    swap gas _ = terminal (stopped 16)
+
+    compare : ℕ → Stack → Machine
+    compare gas (number x ∷ xs) = active 40 72 (gas + 26) (test (eqb x 42) ∷ xs)
+    compare gas _ = terminal (stopped 24)
+
+    jump : ℕ → Stack → Machine
+    jump gas (continuation addr limit ∷ test b ∷ xs) =
+        cond b (active addr limit (gas + 18) xs) (active 64 72 (gas + 18) xs)
+    jump gas _ = terminal (stopped 56)
+
+    dispatch : ℕ → ℕ → ℕ → Stack → Machine
+    dispatch pc end gas xs =
+        cond (eqb pc 0) (read gas xs)
+        (cond (eqb pc 16) (swap gas xs)
+        (cond (eqb pc 24) (compare gas xs)
+        (cond (eqb pc 40) (active 56 72 (gas + 18) (continuation 48 56 ∷ xs))
+        (cond (eqb pc 56) (jump gas xs)
+        (cond (eqb pc 48) (active 56 end (gas + 18) (number 1 ∷ xs))
+        (cond (eqb pc 64) (active 72 end (gas + 18) (number 0 ∷ xs))
+            (terminal (stopped pc))))))))
+
+abbrev pub execute : Stack → Machine
+execute xs = step (step (step (step (step (step (step (active 0 72 0 xs)))))))
+
+pub data Slot : Type 0 where
+    top : Slot
+    next : Slot
+
+pub data Target : Type 0 where
+    one : Target
+    zero : Target
+
+pub data Block : Type 0 where
+    branch : ℕ → Slot → ℕ → Target → Target → Block
+
+pub data Translation : Type 0 where
+    accepted : Block → Translation
+    gap : ℕ → Translation
+
+-- This form uses a read result and two typed successors, with no control stack
+unfoldable pub successor : Target → Slice → Stack → Machine
+successor one rest xs = terminal (returned 56 129 (number 1 ∷ slice rest ∷ xs))
+successor zero rest xs = terminal (returned 72 129 (number 0 ∷ slice rest ∷ xs))
+
+unfoldable pub compare-field : Read → Slot → ℕ → Target → Target → Stack → Machine
+compare-field (failed _) _ _ _ _ xs = terminal (stopped 0)
+compare-field (got v rest) top tag hit miss xs = successor (cond (eqb v tag) hit miss) rest xs
+compare-field (got v rest) next _ _ _ xs = terminal (stopped 24)
+
+unfoldable pub evaluate : Translation → Slice → Stack → Machine
+evaluate (accepted (branch width slot tag hit miss)) s xs = compare-field (load width s) slot tag hit miss xs
+evaluate (gap pc) _ _ = terminal (stopped pc)
+
+-- The accepted CP0 fragment starts at bit zero in this exact BoC
+abbrev pub body : List ℕ
+body = 211 ∷ 7 ∷ 1 ∷ 192 ∷ 42 ∷ 145 ∷ 113 ∷ 224 ∷ 112 ∷ []
+
+abbrev pub program : List ℕ
+program = 181 ∷ 238 ∷ 156 ∷ 114 ∷ 1 ∷ 1 ∷ 1 ∷ 1 ∷ 0 ∷ 11 ∷ 0 ∷ 0 ∷ 18 ∷ body
+
+abbrev pub translate : List ℕ → Translation
+translate code =
+    cond (eqb (byte 0 code) 211 && eqb (byte 1 code) 7)
+    (cond (eqb (byte 2 code) 1)
+    (cond (eqb (byte 3 code) 192 && eqb (byte 4 code) 42)
+    (cond (eqb (byte 5 code) 145)
+    (cond (eqb (byte 6 code) 113)
+    (cond (eqb (byte 7 code) 224)
+    (cond (eqb (byte 8 code) 112)
+    (cond (eqb (length code) 9)
+        (accepted (branch (byte 1 code + 1) top (byte 4 code) one zero))
+        (gap 72)) (gap 64)) (gap 56)) (gap 48)) (gap 40)) (gap 24)) (gap 16)) (gap 0)
+
+mod _ where
+    unfolding byte length octets same payload
+
+    pub encoding : (valid program ≡ true) × (payload program ≡ body)
+    encoding = (refl, refl)
+
+    pub lift : translate (payload program) ≡ accepted (branch 8 top 42 one zero)
+    lift = refl
+
+    pub unknown : translate (211 ∷ 7 ∷ 1 ∷ 255 ∷ []) ≡ gap 24
+    unknown = refl
+
+mod _ where
+    unfolding step loaded successor compare-field evaluate
+
+    pub source-field : (s rest : Slice) (xs : Stack) (v : ℕ) → load 8 s ≡ got v rest →
+        step (step (active 0 72 0 (slice s ∷ xs))) ≡ active 24 72 44 (number v ∷ slice rest ∷ xs)
+    source-field s rest xs v h = rw h refl
+
+    pub hit : (s rest : Slice) (xs : Stack) (v : ℕ) → load 8 s ≡ got v rest → eqb v 42 ≡ true →
+        execute (slice s ∷ xs) ≡ terminal (returned 56 129 (number 1 ∷ slice rest ∷ xs))
+    hit s rest xs v h tag = rw h (rw tag refl)
+
+    pub miss : (s rest : Slice) (xs : Stack) (v : ℕ) → load 8 s ≡ got v rest → eqb v 42 ≡ false →
+        execute (slice s ∷ xs) ≡ terminal (returned 72 129 (number 0 ∷ slice rest ∷ xs))
+    miss s rest xs v h tag = rw h (rw tag refl)
+
+    pub agree : (s rest : Slice) (xs : Stack) (v : ℕ) → load 8 s ≡ got v rest →
+        execute (slice s ∷ xs) ≡ evaluate (translate (payload program)) s xs
+    agree s rest xs v h = rw lift (rw h (both (eqb v 42) rest xs))
+        where
+        both : (b : Bool) (rest : Slice) (xs : Stack) →
+            step (step (step (active 56 72 88 (continuation 48 56 ∷ test b ∷ slice rest ∷ xs)))) ≡
+                successor (cond b one zero) rest xs
+        both true _ _ = refl
+        both false _ _ = refl
+
+
+-- Every ordinary slice with eight available bits, including arbitrary stack tails
+pub every-input : (p i n bits : ℕ) (refs : List ℕ) (xs : Stack) →
+    admissible n bits refs → 8 ≤ n →
+    execute (slice (view p i (ordinary n bits refs)) ∷ xs) ≡
+        evaluate (translate (payload program)) (view p i (ordinary n bits refs)) xs
+unfolding load
+every-input p i n bits refs xs h enough =
+    agree (view p i (ordinary n bits refs))
+        (view (p + 8) i (ordinary (n - 8) (read-tail (n - 8) bits) refs))
+        xs (read-prefix (n - 8) bits) (rw ((leb-eq-true_iff _ _).1 enough) refl)
+
+-- The two Fift inputs carry a three-bit suffix and one unrelated stack item
+abbrev pub trial : ℕ → Machine
+trial bits = execute (slice (view 0 0 (ordinary 11 bits [])) ∷ number 77 ∷ [])
+
+abbrev pub translated : ℕ → Machine
+translated bits = evaluate (translate (payload program)) (view 0 0 (ordinary 11 bits [])) (number 77 ∷ [])
+
+mod _ where
+    unfolding byte length payload step loaded successor compare-field evaluate load
+
+    pub taken : (trial 341 ≡ terminal (returned 56 129
+        (number 1 ∷ slice (view 8 0 (ordinary 3 5 [])) ∷ number 77 ∷ []))) ×
+        (translated 341 ≡ trial 341)
+    taken = (refl, refl)
+
+    pub fallthrough : (trial 349 ≡ terminal (returned 72 129
+        (number 0 ∷ slice (view 8 0 (ordinary 3 5 [])) ∷ number 77 ∷ []))) ×
+        (translated 349 ≡ trial 349)
+    fallthrough = (refl, refl)

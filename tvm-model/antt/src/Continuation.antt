@@ -1,0 +1,180 @@
+from Prim.Native.Nat use ℕ, zero, suc, ◌+◌, ◌*◌
+from std.List use List, [], ◌∷◌
+from std.Bool use Bool, cond, true, false, ◌&&◌
+from native.Bool use eqb, leb
+from std.Path use ◌≡◌, refl
+
+-- Ordinary continuations over one byte-aligned code cell
+-- pc and end count bytes, the observations below report bits
+pub data Cell : Type 0 where
+    original : Cell
+    empty : Cell
+
+pub data SaveList : Type 0 where
+    keep : SaveList
+    restore : Cell → SaveList
+    unknown-saves : SaveList
+
+pub data Control : Type 0 where
+    quit : Control
+    resume : ℕ → ℕ → SaveList → Control → Control
+    unknown-target : Control
+
+pub data Item : Type 0 where
+    flag : Bool → Item
+    data-cell : Cell → Item
+    builder : Item
+    block : ℕ → ℕ → Item
+    return-to : Control → Item
+
+abbrev pub Stack : Type 0
+Stack = List Item
+
+pub data Machine : Type 0 where
+    running : ℕ → ℕ → ℕ → Stack → Control → Cell → Machine
+    finished : ℕ → Stack → Cell → Machine
+    unchecked : ℕ → Machine
+
+-- EXECUTE consumes the target and records the caller's next byte and c0
+unfoldable pub call : ℕ → ℕ → ℕ → Stack → Control → Cell → Machine
+call pc end gas (block start limit ∷ xs) c0 c4 =
+    running start limit (gas + 18) xs (resume (pc + 1) end keep c0) c4
+call pc _ _ _ _ _ = unchecked pc
+
+unfoldable pub ret : ℕ → ℕ → Stack → Control → Cell → Machine
+ret _ gas xs quit c4 = finished (gas + 5) xs c4
+ret _ gas xs (resume pc end keep parent) c4 = running pc end (gas + 5) xs parent c4
+ret _ gas xs (resume pc end (restore old) parent) _ = running pc end (gas + 5) xs parent old
+ret pc _ _ (resume _ _ unknown-saves _) _ = unchecked pc
+ret pc _ _ unknown-target _ = unchecked pc
+
+pub restores : (here pc end gas : ℕ) (xs : Stack) (parent : Control) (old new : Cell) →
+    ret here gas xs (resume pc end (restore old) parent) new ≡ running pc end (gas + 5) xs parent old
+unfolding ret
+restores _ _ _ _ _ _ _ _ = refl
+
+pub persists : (here pc end gas : ℕ) (xs : Stack) (parent : Control) (new : Cell) →
+    ret here gas xs (resume pc end keep parent) new ≡ running pc end (gas + 5) xs parent new
+unfolding ret
+persists _ _ _ _ _ _ _ = refl
+
+pub returns-to-caller : (pc end start limit gas : ℕ) (xs : Stack) (parent : Control) (v : Cell) →
+    call pc end gas (block start limit ∷ xs) parent v ≡
+        running start limit (gas + 18) xs (resume (pc + 1) end keep parent) v
+unfolding call
+returns-to-caller _ _ _ _ _ _ _ _ = refl
+
+pub data Op : Type 0 where
+    push-data : Op
+    exchange : Op
+    push-code : ℕ → Op
+    execute : Op
+    push-control : Op
+    save-data : Op
+    select : Op
+    pop-control : Op
+    new-builder : Op
+    finish-cell : Op
+    pop-data : Op
+    implicit-return : Op
+    unsupported : Op
+
+unfoldable pub byte : ℕ → List ℕ → ℕ
+byte _ [] = 256
+byte zero (x ∷ _) = x
+byte (suc n) (_ ∷ xs) = byte n xs
+
+abbrev pub register : ℕ → Op
+register x =
+    cond (eqb x 68) push-data
+    (cond (eqb x 64) push-control
+    (cond (eqb x 100) save-data
+    (cond (eqb x 80) pop-control
+    (cond (eqb x 84) pop-data unsupported))))
+
+abbrev pub two : ℕ → ℕ → ℕ → ℕ → Op
+two x y pc end =
+    cond (eqb x 237) (register y)
+    (cond (eqb x 227 && eqb y 4) select
+    (cond (eqb x 142 && leb (pc + 2 + y) end) (push-code y) unsupported))
+
+abbrev pub decode : List ℕ → ℕ → ℕ → Op
+decode code pc end =
+    let x = byte pc code in
+    cond (eqb pc end) implicit-return
+    (cond (eqb x 1) exchange
+    (cond (eqb x 216) execute
+    (cond (eqb x 200) new-builder
+    (cond (eqb x 201) finish-cell
+    (cond (leb (pc + 2) end) (two x (byte (suc pc) code) pc end) unsupported)))))
+
+unfoldable pub move : Op → ℕ → ℕ → ℕ → Stack → Control → Cell → Machine
+move push-data pc end gas xs k v = running (pc + 2) end (gas + 26) (data-cell v ∷ xs) k v
+move exchange pc end gas (x ∷ y ∷ xs) k v = running (pc + 1) end (gas + 18) (y ∷ x ∷ xs) k v
+move (push-code n) pc end gas xs k v =
+    let start = pc + 2 in running (start + n) end (gas + 26) (block start (start + n) ∷ xs) k v
+move execute pc end gas xs k v = call pc end gas xs k v
+move push-control pc end gas xs k v = running (pc + 2) end (gas + 26) (return-to k ∷ xs) k v
+move save-data pc end gas (return-to (resume next stop keep parent) ∷ data-cell old ∷ xs) k v =
+    running (pc + 2) end (gas + 26) (return-to (resume next stop (restore old) parent) ∷ xs) k v
+move select pc end gas (other ∷ chosen ∷ flag pick ∷ xs) k v =
+    running (pc + 2) end (gas + 26) (cond pick chosen other ∷ xs) k v
+move pop-control pc end gas (return-to r ∷ xs) _ v = running (pc + 2) end (gas + 26) xs r v
+move new-builder pc end gas xs k v = running (pc + 1) end (gas + 18) (builder ∷ xs) k v
+move finish-cell pc end gas (builder ∷ xs) k v = running (pc + 1) end (gas + 518) (data-cell empty ∷ xs) k v
+move pop-data pc end gas (data-cell c ∷ xs) k _ = running (pc + 2) end (gas + 26) xs k c
+move implicit-return pc _ gas xs k v = ret pc gas xs k v
+move _ pc _ _ _ _ _ = unchecked pc
+
+-- The log projects a continuation to its tag, the current c0 to its saved c4
+unfoldable pub tag : Item → ℕ
+tag (flag false) = 0
+tag (flag true) = 1
+tag (data-cell original) = 2
+tag (data-cell empty) = 3
+tag builder = 4
+tag (block _ _) = 5
+tag (return-to _) = 5
+
+unfoldable pub tags : Stack → List ℕ
+tags [] = []
+tags (x ∷ xs) = tag x ∷ tags xs
+
+unfoldable pub saved : Control → ℕ
+saved (resume _ _ (restore v) _) = tag (data-cell v)
+saved _ = 0
+
+pub data Mark : Type 0 where
+    at-step : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → Op → List ℕ → Mark
+    halt : ℕ → Bool → ℕ → List ℕ → Mark
+    gap : ℕ → Mark
+
+unfoldable pub trace : ℕ → List ℕ → Machine → List Mark
+trace _ _ (finished gas xs v) = halt gas true (tag (data-cell v)) (tags xs) ∷ []
+trace _ _ (unchecked pc) = gap (pc * 8) ∷ []
+trace zero _ (running pc _ _ _ _ _) = gap (pc * 8) ∷ []
+trace (suc fuel) code (running pc end gas xs k v) =
+    let op = decode code pc end in
+    at-step (pc * 8) (end * 8) gas (tag (data-cell v)) (saved k) (byte pc code) op (tags xs) ∷
+        trace fuel code (move op pc end gas xs k v)
+
+-- The two runs start from the same 34-byte cell
+abbrev pub body : List ℕ
+body = 237 ∷ 68 ∷ 1 ∷ 142 ∷ 26 ∷ 237 ∷ 68 ∷ 1 ∷ 142 ∷ 18 ∷ 237 ∷ 68 ∷ 237 ∷ 64 ∷ 237 ∷ 100 ∷ 237 ∷ 64 ∷ 227 ∷ 4 ∷ 237 ∷ 80 ∷ 200 ∷ 201 ∷ 237 ∷ 84 ∷ 237 ∷ 68 ∷ 216 ∷ 237 ∷ 68 ∷ 216 ∷ 237 ∷ 68 ∷ []
+
+abbrev pub start : Bool → Machine
+start pick = running 0 34 0 (flag pick ∷ []) quit original
+
+pub nested : List Mark
+nested = trace 32 body (start true)
+
+pub nested-live : List Mark
+nested-live = trace 32 body (start false)
+
+pub open-target : ret 11 0 [] unknown-target original ≡ unchecked 11
+unfolding ret
+open-target = refl
+
+pub open-saves : ret 11 0 [] (resume 12 14 unknown-saves quit) original ≡ unchecked 11
+unfolding ret
+open-saves = refl

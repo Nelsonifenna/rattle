@@ -41,6 +41,67 @@ A new local Fift build needs its own pin
 
 The [Counter test](COVERAGE.md#follow-counter) exercises one Tolk fixture in Acton and provides no equivalence claim for a contract
 
+## Cell reads and a fixed branch
+
+[CellBits](antt/src/CellBits.antt) splits the natural number that carries the payload using the width of the suffix, including any leading zero bits
+
+[Cells](antt/src/Cells.antt) checks the length, payload and reference count of the root
+
+An ordinary cell has at most 1023 bits and four references, represented as indices in an external table
+
+The bit and reference cursors advance independently
+
+- `round-trip` recovers the written unsigned field and the exact suffix, including the remaining references
+- `signed-round-trip`, `positive` and `negative` describe the signed interpretation of a nonempty field
+- `reference-round-trip` leaves the bit cursor and payload unchanged
+- `checked-variable` reads a four-bit byte count followed by that many bytes, including zero bytes, for `VarUInteger 16`
+
+[Boundary cases](antt/src/CellExamples.antt) cover leading zeros, −1, 255 and 256, truncated input, a missing reference, excessive size, exotic cells and a one-bit change of offset
+
+The byte count is supplied to the writer, so the proof does not establish a shortest encoding
+
+[Branch](antt/src/Branch.antt) fixes the instruction positions and operands of a single [CP0 program](reference/fift/branch.fif)
+
+| Claim | What the checker establishes |
+|---|---|
+| `encoding` and `lift` | The single-root BoC carries the listed bytes and translates to the expected typed block |
+| `source-field` | The input byte from LDU is the top stack value at the comparison, with the remaining slice immediately below it |
+| `hit` and `miss` | The source steps return through different code locations with the expected stack and gas charge |
+| `every-input` | For every ordinary slice with at least eight available bits and every stack tail of the declared type, source execution equals evaluation of the translated block |
+| `FragmentEvidence.checked-transition` | The same theorem holds for the actual input bytes supplied to the command |
+
+The reference runs remain separate from this theorem
+
+The identification of an external BoC with the cell table, top-up and bit order, reference resolution and absence of cycles remain assumptions
+
+The theorem assumes CP0 at version 19, sufficient stack capacity and at least 129 gas
+
+It compares the two declared semantics for this fragment, leaving the connection to the C++ interpreter, other instructions and all contract-level claims open
+
+## Individual steps
+
+For the 24 arithmetic requests and two executions of the same nested call, compare the pinned Fift log with the [intermediate interpreter](../tools/tvm/lib/step-ir.ts) and two AnTT evaluators
+
+- [Program](antt/src/Program.antt) reads the arithmetic envelope, decodes the instructions and records normal returns, exceptions and exhaustion
+- [Continuation](antt/src/Continuation.antt) runs the ordinary code bytes after the adapter checks the envelope, with a known target, a stack of callers and an optional saved `c4` in each frame
+- `restores` and `persists` cover the two return rules for arbitrary values of the declared cell and stack types, and unknown targets or save lists stop at the current location
+- The observer distinguishes the original one-byte cell from the empty cell by hash and projects continuations on the stack to their kind
+- The [negative controls](../tools/tvm/tests/steps.test.ts) replace addition with subtraction and discard the saved register at return in a temporary AnTT project
+
+Both controls must identify the first changed state even though the mutated rules still type check
+
+The comparison covers instruction widths and operands, gas consumed, stack changes, block bounds, the saved register, the next location and the final exit, stack and commit status
+
+The nested runs use global version 19, the ordinary initial return continuation, no saved registers and a budget of 10000 gas, with 32 steps allowed
+
+Only the arithmetic runs exercise gas exhaustion
+
+Other register saves, stack transfer parameters, unlisted instruction costs, cell loading charges, messages and the action phase remain outside this check
+
+The Fift observer, the adapters that project the three traces and the input to the checker remain trusted
+
+Agreement on these runs is a finite comparison and gives no T2 or T3 acceptance receipt
+
 ## Signed arithmetic
 
 [Values](antt/src/Values.antt) checks the initial stack depth, signed 257-bit bounds and tags, then charges ADD or QADD before checking depth and operand types
