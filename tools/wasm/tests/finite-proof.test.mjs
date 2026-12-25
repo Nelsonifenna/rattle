@@ -6,11 +6,15 @@ import { join, resolve } from 'node:path'
 import { test } from 'node:test'
 import { pathToFileURL } from 'node:url'
 import { nested } from './workers.mjs'
+import { growthPaths } from './counter/growth.mjs'
 
 const home = resolve(process.env.RATTLE_HOST_HOME || join(import.meta.dirname, '..'))
 const load = (name) => import(pathToFileURL(join(home, name)))
 const { root, verifyTerm } = await load('proofs/project.mjs')
 const { targetTerm } = await load('proofs/finite.mjs')
+const { heapAssembly, heapTarget, proposal } = await load('proofs/heap.mjs')
+const { routes, schedules } = await load('proofs/routes.mjs')
+const { execute } = await load('host.mjs')
 const { sha } = await load('driver.mjs')
 const { list } = await load('proofs/deposit.mjs')
 const { libraries } = await load('proofs/libraries.mjs')
@@ -83,6 +87,103 @@ test('Resume a quote and charge seven rides at six each', (t) => {
         write(receipt, JSON.stringify(bad, null, 2) + '\n')
         assert.throws(() => call('verify', '--from-mir', '--emit-antt', rejected), /Certificate differs/)
         assert.ok(!existsSync(rejected))
+    }
+})
+
+test('Keep the order number when the heap cannot hold the fares', async (t) => {
+    const source = read(join(home, 'examples/order/main.rt'), 'utf8')
+    const { call, dir, receipt, report, wasm } = project(t, source)
+    const printed = exec(cli, ['run'], { cwd: dir, stdio: 'pipe' })
+    assert.deepEqual(printed, Buffer.from('Order 17\nTotal 42\n'))
+    const { growth, code, stdout } = await execute(wasm, { ...report.limits, observe: true })
+    assert.deepEqual(stdout, printed)
+    assert.equal(code, 0)
+    assert.deepEqual(growth.writes.map(([, n, size]) => [n, size]), [[9, growth.initial], [9, growth.final]])
+    const paths = growthPaths(dir, wasm, printed, {
+        pointer: null,
+        lengths: [9, 9],
+        before: [Buffer.from('Order 17\n')]
+    })
+    assert.deepEqual(paths, schedules())
+    const result = call('prove', '--from-mir')
+    assert.deepEqual(result, {
+        scope: 'finite-mir',
+        code: 0,
+        stdout: sha(printed),
+        outputBytes: printed.length,
+        paths: 77,
+        traces: 69,
+        module: report.module,
+        proof: 'unchecked',
+        assumptions: contract.assumptions
+    })
+    const saved = JSON.parse(read(receipt))
+    assert.equal(Object.keys(saved.modules).length, 73)
+    const review = join(dir, 'rejected')
+    for (const change of [
+        (c) => (c.paths = 76),
+        (c) => delete c.traces,
+        (c) => delete c.modules['Route68.antt'],
+        (c) => (c.modules['Assembly.antt'] = sha('missing refusal'))
+    ]) {
+        const bad = structuredClone(saved)
+        change(bad)
+        write(receipt, JSON.stringify(bad, null, 2) + '\n')
+        assert.throws(() => call('verify', '--from-mir', '--emit-antt', review), /Certificate differs/)
+        assert.ok(!existsSync(review))
+    }
+    // Same stdout and exit code, but the order number comes too late.
+    const shifted = structuredClone(growth)
+    shifted.writes[0][2] = growth.final
+    const term = heapTarget(wasm, code, proposal(printed, shifted))
+    assert.throws(() => verifyTerm(term, undefined, { stepLimit: 1_200_000_000 }), /TypeMismatch.*returns/)
+})
+
+test('Reject a missing write before an allocation refusal in the MIR trace', () => {
+    const term = heapAssembly(routes(schedules()))
+    const lost = term.replace('(events [] pre) ++ [ map_refused', '[] ++ [ map_refused')
+    assert.notEqual(lost, term)
+    assert.throws(() => verifyTerm(lost), /TypeMismatch.*assemble/)
+})
+
+test('Require the actual growth requests even if the final memory size matches', async () => {
+    const input = `(module
+        (import "rattle" "abort" (func (param i32)))
+        (memory (export "memory") 131 4096)
+        (func (export "_start") (result i32) i32.const 93 memory.grow drop i32.const 0))`
+    const bytes = exec('wat2wasm', ['-', '--output=-'], { input })
+    const limits = { timeoutMs: 10000, outputBytes: 64 }
+    const ordinary = await execute(bytes, limits)
+    assert.equal(ordinary.growth, undefined)
+    const { growth, stdout, code } = await execute(bytes, { ...limits, observe: true })
+    assert.deepEqual(ordinary, { stdout, code, reason: 'return' })
+    assert.equal(growth.final, 224 * 65536)
+    const guessed = proposal(stdout, growth)
+    assert.throws(() => verifyTerm(heapTarget(bytes, code, guessed)), /TypeMismatch.*returns/)
+    assert.throws(() => proposal(stdout, { ...growth, final: growth.final + 65536 }), /one heap/)
+    assert.throws(() => proposal(stdout, { ...growth, writes: [[0, 0, growth.initial + 65536]] }), /between/)
+    assert.throws(() => proposal(Buffer.from('x'), growth), /Incomplete/)
+    assert.throws(() => proposal(stdout, { ...growth, overflow: true }), /at most 64/)
+})
+
+test('Count empty writes even when they leave stdout unchanged', async () => {
+    const limits = { timeoutMs: 10000, outputBytes: 64, observe: true }
+    for (const [fd, count, accepted] of [[1, 64, true], [1, 65, false], [2, 1, false]]) {
+        const write = `i64.const ${fd} i64.const 0 i64.const 0 call $write drop\n`
+        const input = `(module
+            (import "sys" "write" (func $write (param i64 i64 i64) (result i64)))
+            (memory (export "memory") 131 4096)
+            (func (export "_start") (result i32)
+                ${write.repeat(count)}
+                i32.const 93 memory.grow drop i32.const 0))`
+        const bytes = exec('wat2wasm', ['-', '--output=-'], { input })
+        const { growth, stdout, reason } = await execute(bytes, limits)
+        assert.equal(reason, 'return')
+        assert.equal(stdout.length, 0)
+        assert.equal(growth.writes.length, fd === 1 ? 64 : 0)
+        assert.equal(growth.overflow, !accepted)
+        if (accepted) assert.equal(proposal(stdout, growth).post, '[]')
+        else assert.throws(() => proposal(stdout, growth), /at most 64/)
     }
 })
 

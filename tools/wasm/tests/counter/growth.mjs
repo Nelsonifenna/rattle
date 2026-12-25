@@ -5,7 +5,9 @@ import { join } from 'node:path'
 
 // Use the engine to propose source schedules. AnTT independently runs
 // the unmodified guest and the linked source for the claimed traces.
-export function growthPaths(dir, bytes, expected) {
+export function growthPaths(dir, bytes, expected, {
+    pointer = 8454208n, lengths = [39, 40, 39], before = []
+} = {}) {
     // Let the test host refuse an allocation even below the engine limit.
     const text = execFileSync('wasm2wat', ['-'], {
         input: bytes,
@@ -43,7 +45,7 @@ export function growthPaths(dir, bytes, expected) {
         const writes = []
         const refusals = []
         const mappings = []
-        let requested
+        let requested, returned = false
         let i = 0
         const { exports } = new WebAssembly.Instance(module, {
             rattle: {
@@ -76,7 +78,7 @@ export function growthPaths(dir, bytes, expected) {
             sys: {
                 write(fd, ptr, n) {
                     assert.equal(fd, 1n)
-                    assert.equal(ptr, 8454208n)
+                    if (pointer !== null) assert.equal(ptr, pointer)
                     writes.push(Buffer.from(new Uint8Array(exports.memory.buffer, Number(ptr), Number(n))))
                     return n
                 },
@@ -87,18 +89,19 @@ export function growthPaths(dir, bytes, expected) {
             assert.equal(exports._start(), 0)
             assert.deepEqual(
                 writes.map((bytes) => bytes.length),
-                [39, 40, 39]
+                lengths
             )
             assert.deepEqual(Buffer.concat(writes), expected)
+            returned = true
             printed++
         } catch (error) {
             if (error === fork) continue
             if (error !== abort) throw error
-            assert.deepEqual(writes, [])
+            assert.deepEqual(writes, before)
             refused++
         }
         assert.equal(i, answers.length)
-        paths.push({ answers, mappings, refusals, returned: writes.length > 0 })
+        paths.push({ answers, mappings, refusals, returned })
     }
     assert.deepEqual({ printed, refused }, { printed: 68, refused: 9 })
     return paths

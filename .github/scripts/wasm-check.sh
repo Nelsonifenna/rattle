@@ -163,6 +163,10 @@ RATTLE_HOST_HOME="$work/prefix/wasm" node --test tools/wasm/tests/exports.test.m
     node_modules/.bin/playwright-core install --with-deps chromium firefox
     node tests/browser.mjs
 )
+(
+    cd "$work/prefix/wasm/support/rattle/logic/semantics/machine/tests"
+    "$work/prefix/wasm/support/antt/target/debug/antt" check --no-cache -j 2 src
+)
 for project in . shared model core output; do
     (cd "tools/wasm/proofs/$project" && "$root/antt/target/debug/antt" check --no-cache src)
 done
@@ -170,8 +174,10 @@ node tools/wasm/proofs/check.mjs
 # Each linked proof loads all seven MIR libraries. Run at most two at once.
 RATTLE_HOST_HOME="$work/prefix/wasm" node --test --test-concurrency=2 \
     tools/wasm/tests/{mir,statics,divergence,word-proof,counter-proof}.test.mjs
-# Check the installed ticket example, a second fare and altered guest calls.
-cmp tools/wasm/examples/tickets/main.rt "$work/prefix/wasm/examples/tickets/main.rt"
+# Check writes before and after the first allocation, including a refused allocation.
+for example in tickets order; do
+    cmp "tools/wasm/examples/$example/main.rt" "$work/prefix/wasm/examples/$example/main.rt"
+done
 env -u RATTLE_WASM_STAGE RATTLE_HOST_HOME="$work/prefix/wasm" node --test tools/wasm/tests/finite-proof.test.mjs
 RATTLE_HOST_HOME="$work/prefix/wasm" node tools/wasm/tests/mir-libraries.mjs
 node tools/wasm/proofs/check-entry.mjs "$work/external project"
