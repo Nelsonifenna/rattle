@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { test } from 'node:test'
 import { pathToFileURL } from 'node:url'
+import { expectedExit } from './results.mjs'
 
 const home = resolve(process.env.RATTLE_HOST_HOME || join(import.meta.dirname, '..'))
 const load = (file) => import(pathToFileURL(join(home, file)))
@@ -63,6 +64,7 @@ fn main() {
         assert.equal(mir.outcome, fault ? expected[0] : 'returned 0', label)
         assert.equal(wasm.reason, fault ? expected[1] : 'return', label)
         assert.equal(wasm.code, fault ? 1 : 0, label)
+        assert.deepEqual(expectedExit(mir.outcome), { reason: wasm.reason, code: wasm.code }, label)
         assert.equal(mir.stdout.toString(), fault ? 'before\n' : `before\n${expected}\n`, label)
         assert.deepEqual(wasm.stdout, mir.stdout, label)
     }

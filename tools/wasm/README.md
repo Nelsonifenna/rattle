@@ -241,7 +241,7 @@ Read `reason` alongside `code`. A program can return 1 or stop with code 1 after
 
 The first three programs print `before` and stop with code 1. In the Rust dialect the operator checks report `user-abort`. [WASI Preview 1](#run-without-the-js-host) keeps earlier output and exits with code 1
 
-For example, the [byte conversion](tests/casts/loss.rt) prints `before` and tries to fit `256u32` in a `u8`. Node.js and the browser stop with `lossy-cast` and code 1. WASI exits with code 1. In the Rust dialect the same cast returns 0
+For example, the [byte conversion](tests/casts/loss.rt) prints `before` and tries to fit `256u32` in a `u8`. Node.js, Chromium and Firefox stop with `lossy-cast` and code 1. WASI exits with code 1. In the Rust dialect the same cast returns 0
 
 Build the [two exported casts](tests/casts/) as a [pure library](#check-your-own-u32-exports). Run `rattle-wasm prove` and `rattle-wasm verify`. Both list `byte` and `signed` under `pure-u32`. [AnTT](../../spec/wasm.spec.md#exact-numeric-casts) checks every `u32` input, including the first values that fail, 256 and 2147483648
 

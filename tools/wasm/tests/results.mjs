@@ -36,6 +36,25 @@ export const expectedCases = () => {
     return rows
 }
 
+const stops = new Map([
+    ['aborted: UserAbort', 'user-abort'],
+    ['aborted: StackOverflow', 'overflow'],
+    ['faulted: LossyCast', 'lossy-cast'],
+    ['faulted: Overflow', 'overflow'],
+    ['faulted: DivisionByZero', 'division-by-zero'],
+    ['faulted: ShiftOutOfRange', 'shift-out-of-range']
+])
+
+export function expectedExit(outcome) {
+    const reason = stops.get(outcome)
+    if (reason) return { reason, code: 1 }
+    if (typeof outcome === 'string' && /^returned (0|[1-9][0-9]*)$/.test(outcome)) {
+        const code = Number(outcome.slice('returned '.length))
+        if (Number.isSafeInteger(code)) return { reason: 'return', code }
+    }
+    throw Error('Unknown interpreter outcome ' + outcome)
+}
+
 function requireDigest(value, fail, label) {
     if (typeof value !== 'string' || !hex.test(value)) fail('missing ' + label + ' digest')
 }
@@ -65,22 +84,15 @@ export function verifyCases(cases) {
 
         const node = item.node
         if (!node || typeof node !== 'object') fail('missing Node result')
-        const reason =
-            name === 'threads'
-                ? 'unsupported-import'
-                : outcome === 'aborted: UserAbort'
-                  ? 'user-abort'
-                  : outcome === 'aborted: StackOverflow'
-                    ? 'overflow'
-                    : 'return'
-        if (node.reason !== reason) fail('unexpected Node result')
-        if (reason === 'unsupported-import') {
-            if (!isDeepStrictEqual(node, { reason })) fail('unexpected thread execution')
+        if (name === 'threads') {
+            if (!isDeepStrictEqual(node, { reason: 'unsupported-import' }))
+                fail('unexpected thread execution')
             continue
         }
+        const { reason, code } = expectedExit(outcome)
+        if (node.reason !== reason) fail('unexpected Node result')
         requireDigest(node.stdout, fail, 'Node stdout')
         if (node.stdout !== interpreter.stdout) fail('Node stdout mismatch')
-        const code = reason === 'return' ? Number(outcome.slice('returned '.length)) : 1
         if (node.code !== code) fail('unexpected Node exit code')
 
         if (suite === 'reference') {

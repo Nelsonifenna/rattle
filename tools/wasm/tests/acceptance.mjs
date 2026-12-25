@@ -1,4 +1,4 @@
-import { verifyCases, caseSource, expectedCases } from './results.mjs'
+import { verifyCases, caseSource, expectedCases, expectedExit } from './results.mjs'
 import { readFileSync as read, writeFileSync, mkdtempSync, rmSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -42,22 +42,22 @@ for (const [suite, name, outcome, stdoutHash] of expectedCases()) {
             inspect(app.bytes)
             const actual = await execute(app.bytes, limits)
             row.node = { reason: actual.reason, code: actual.code, stdout: sha(actual.stdout) }
-            const expected = outcome.startsWith('returned ')
-                ? 'return'
-                : outcome === 'aborted: UserAbort'
-                  ? 'user-abort'
-                  : 'overflow'
+            const expected = expectedExit(outcome)
             if (suite === 'counter') {
                 const native = app.native()
                 row.native = { code: 0, stdout: sha(native) }
-                row.firstDifference = checkCounter(name, { interpreter: r.stdout, native, node: actual.stdout })
+                row.firstDifference = checkCounter(name, {
+                    interpreter: r.stdout,
+                    native,
+                    node: actual.stdout
+                })
                 const diff = row.firstDifference
                 if (diff?.runner) throw Error(`${diff.runner} differs at Counter write ${diff.write}`)
                 assert.equal(diff?.request ?? null, name === 'mutant' ? 1 : null)
                 assert.equal(r.outcome, outcome)
             }
-            assert.equal(actual.reason, expected)
-            if (expected === 'return') assert.equal(actual.code, Number(outcome.split(' ')[1]))
+            assert.equal(actual.reason, expected.reason)
+            assert.equal(actual.code, expected.code)
             assert.equal(row.node.stdout, row.interpreter.stdout)
         }
         row.status = 'pass'
