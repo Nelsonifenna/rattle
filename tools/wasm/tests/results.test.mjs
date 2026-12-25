@@ -1,7 +1,28 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
-import { verifyCases } from './results.mjs'
+import { expectedExit, verifyCases } from './results.mjs'
+
+test('Keep the interpreter fault in the report and reject unknown outcomes', () => {
+    for (const [outcome, reason] of [
+        ['aborted: UserAbort', 'user-abort'],
+        ['aborted: StackOverflow', 'overflow'],
+        ['faulted: LossyCast', 'lossy-cast'],
+        ['faulted: Overflow', 'overflow'],
+        ['faulted: DivisionByZero', 'division-by-zero'],
+        ['faulted: ShiftOutOfRange', 'shift-out-of-range']
+    ])
+        assert.deepEqual(expectedExit(outcome), { reason, code: 1 })
+    assert.deepEqual(expectedExit('returned 197'), { reason: 'return', code: 197 })
+    for (const bad of [
+        'faulted: Unknown',
+        'aborted: Overflow',
+        'returned',
+        'returned 0 later',
+        'returned 1.5'
+    ])
+        assert.throws(() => expectedExit(bad), /Unknown interpreter outcome/)
+})
 
 test('Validate the report and reject independent case mutations', () => {
     const cases = JSON.parse(readFileSync('wasm-summary.json')).cases

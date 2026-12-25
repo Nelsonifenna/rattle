@@ -104,6 +104,7 @@ Choose your own function and parameter names. Give each function one `u32` param
 |---|---|---|
 | `x` or `k` | `u32` | The input or the constant |
 | `x & k`, `x \| k`, `x ^ k` | `u32` | Bitwise AND, OR or XOR |
+| `x + k`, `x - k` | `u32` | The sum or difference if it fits. The host must stop on `rattle.abort(6)` otherwise |
 | `x / k`, `x % k` | `u32` | Unsigned quotient or remainder for `k > 0` |
 | `x as u8`, `x as i32` | `u8`, `i32` | The input if it fits. The host must stop on `rattle.abort(5)` otherwise |
 
@@ -111,7 +112,9 @@ Keep the default dialect and end the file with `fn main() {}`. Use the [manifest
 
 The [checker](proofs/output/src/PureLink.antt) reads the names, types and expressions, finds each function once in MIR and follows its export to the instructions in the final module. One unsupported function prevents a certificate for the whole library. A build alone can still succeed
 
-The proof assumes a validating engine and enough stack and time to run each call in a fresh frame. It checks the result or cast failure and the unchanged store. Test the host separately
+The proof assumes a validating engine and enough stack and time to run each call in a fresh frame. It checks the result or fault and the unchanged store. Test the host separately
+
+For example, `pub fn next(id: u32) -> u32 { id + 1 }` returns 4294967295 for 4294967294. With 4294967295 the host must stop the call. [AnTT](../../spec/wasm.spec.md#strict-integer-arithmetic) checks both outcomes for every input
 
 ## Share a rule across applications
 
@@ -189,11 +192,13 @@ The main worker and up to 16 child workers share one memory, a single output bud
 
 After `build --threads`, run `rattle-wasm check-memory`. The four entries in `allocatorLocks` locate the page and region helpers. AnTT checks their instruction bytes and proves [mutual exclusion](proofs/output/src/Mutex.antt) in a model of the lock. A worker that wakes up must win the next compare-exchange before it can enter. The proof assumes atomic operations and no other writes to the lock
 
-The `initializer` field shows the requested page count and the destination and length of each copy. With fresh memory and successful growth, [initialization](proofs/output/src/Initialize.antt) sets the heap cursor to the end of memory and leaves the lock free and the [region stack](proofs/output/src/Regions.antt) empty. Each completed operation keeps up to 32 entries and returns the last saved region first. The proof leaves starvation, worker failure and the page allocator calls open
+The `initializer` field shows the requested page count and the destination and length of each copy. With fresh memory and successful growth, [initialization](proofs/output/src/Initialize.antt) sets the heap cursor to the end of memory and leaves the lock free and the [region stack](proofs/output/src/Regions.antt) empty. Each completed operation keeps up to 32 entries and returns the last saved region first. The allocator proof leaves starvation and the page allocator calls open
 
 The [pool](proofs/output/src/ConcurrencySimulation.antt) counts a new worker as soon as the host reserves its slot. If two calls race for the last slot, the first reservation wins even if the worker has yet to start. The other call stops with `worker-limit`. With two slots left, the second sender can start its worker first. The supervisor ignores jobs that arrive after shutdown
 
-The [host test](tests/threads.test.mjs) holds sender A at slot 14. Slot 15 runs B and then C before A sends. The guest writes `BC` and stores 67 at address 16. The model still needs to cover that execution and reuse before collection
+The [host test](tests/threads.test.mjs) holds sender A at slot 14. Slot 15 runs B and then C before A sends. [AnTT](tests/worker-run.antt) checks the same worker bytes and derives `BC` on stdout and 67 at address 16. Collecting both slots preserves the result
+
+The [join proof](proofs/output/src/WorkerJoin.antt) assumes the child publishes its result, the parent gets another turn and notifications arrive. The parent reloads the flag after waking. A child fault stops the run. The [general translation proof](../../spec/wasm.spec.md#worker-execution-and-progress) remains open
 
 Workers take a ticket for each nonempty stdout write. They publish complete writes in ticket order. If a worker stops halfway through a copy, the reader still sees the previous [complete prefix](proofs/output/src/Output.antt)
 
@@ -241,6 +246,63 @@ Keep pointer conversions checked and pass 32-bit addresses to Preview 1
 Use trusted programs even with a read-only mount
 
 The adapter rejects live floating point remainder calls and uses the first 12 bytes of the generator's reserved page for the write request
+
+## Choose the WASI version
+
+[WASI 0.3](https://wasi.dev/releases) is the current release. Choose a format the host can load
+
+| Host expects | What to give it |
+|---|---|
+| WASI 0.1, Preview 1 | The Core module from `rattle-wasm build --wasi` |
+| WASI 0.2 | The command component from `rattle-wasm build --wasi --component ADAPTER` |
+| WASI 0.3 | The [argument pair example](examples/pairs/) below. Other commands need their own wrapper |
+
+For both component examples, use the installed Rattle tools and the matching `release` directory from [the first example](#run-the-installed-example). On Linux x86-64 this command downloads [Wasmtime 52.0.1](https://github.com/bytecodealliance/wasmtime/releases/tag/v52.0.1), [wasm-tools 1.264.0](https://github.com/bytecodealliance/wasm-tools/releases/tag/v1.264.0), the command adapter and [WASI 0.3 interfaces](https://github.com/WebAssembly/WASI/releases/tag/v0.3.0). It checks each SHA-256 digest
+
+```bash
+tools=$(mktemp -d)/wasi
+bash "$release/source/tools/wasm/tests/component-tools.sh" "$tools"
+export PATH="$tools:$PATH"
+```
+
+### Wrap a Preview 1 command
+
+In the [Counter project](#run-without-the-js-host) run
+
+```bash
+rattle-wasm build --wasi --component "$tools/wasi_snapshot_preview1.command.wasm"
+cat .rattle-wasm/program.component.wit
+wasmtime run .rattle-wasm/program.component.wasm
+```
+
+Counter prints the same three lines. The component exports `wasi:cli/run@0.2.12`. Review the imports before granting access to a directory. The adapter adds imports for clocks and files
+
+Use `--component` so the [adapter and guest share one page allocator](wasi.mjs). [AnTT checks three one-page requests](../../spec/wasm.spec.md#check-the-command-allocator), including a guest allocation between the adapter's two calls. The command keeps the original `program.wasi.wasm` and records both outputs, the adapter digest and the WIT digest in `build.json`
+
+If the exit code carries a value, run the Preview 1 module in a runtime that accepts that code. For example, `fn main() -> u8 { 20 + 22 }` returns 42 in Wasmtime. Its [0.2 adapter](https://github.com/bytecodealliance/wasmtime/blob/v52.0.1/crates/wasi-preview1-component-adapter/src/lib.rs#L2403-L2414) converts every nonzero code to failure. The shell sees 1
+
+[The coroutine example](vendor/diagnostic/coroutines/main.rs) returns 197 in wazero. Wasmtime 52 rejects that code in Preview 1. Use a [library export](#check-your-own-u32-exports) to return a number to another program
+
+### Check argument pairs with WASI 0.3
+
+The [Rattle function](examples/pairs/main.rt) returns 1 for an odd number of arguments. The command accepts `port 8080` and rejects `port 8080 host` because `host` has no value
+
+```bash
+mkdir pairs && cd pairs
+cp -R "$release/source/tools/wasm/examples/pairs/." .
+bash build.sh
+wasm-tools component targets "$tools/cli" --world command .rattle-wasm/command.wasm
+wasmtime run .rattle-wasm/command.wasm port 8080
+wasmtime run .rattle-wasm/command.wasm port 8080 host || echo "exit $?"
+```
+
+The first run succeeds silently. The second prints `exit 1` from the shell
+
+The rule counts arguments. It accepts an empty value and leaves key names and types to the application
+
+The [wrapper](examples/pairs/command.wat) imports only `get-arguments`, skips the command name and passes the count to Rattle. It reserves 1 MiB for the argument list, including strings and their descriptors. The command finishes without suspending
+
+The [build](examples/pairs/build.sh) checks `unpaired` for every `u32` input and compares the embedded module with the verified bytes. The certificate covers the function. [Tests](tests/components.sh) check the wrapper, argument handling and exit codes
 
 ## Call a host function
 
@@ -300,9 +362,19 @@ Review the [trust boundaries](SECURITY.md) before running a project or granting 
 
 `run` checks the source, stage, module, host and limits, uses the installed host and writes raw `stdout` and `run.json`
 
-Read `reason` alongside `code` to distinguish a return, user abort, overflow, lossy cast, trap, timeout, output limit and host error
+Read `reason` alongside `code`. A program can return 1 or stop with code 1 after a fault
 
-For example, the [byte conversion](tests/casts/loss.rt) prints `before` and tries to fit `256u32` in a `u8`. Node.js and the browser stop with `lossy-cast` and code 1. WASI exits with code 1. In the Rust dialect the same cast returns 0
+| Expression | Result in the default dialect |
+|---|---|
+| [`4294967295u32 + 1`](tests/arithmetic/overflow.rt) | `overflow` |
+| [`4294967295u32 / 0`](tests/arithmetic/division-by-zero.rt) | `division-by-zero` |
+| [`4294967295u32 << 32`](tests/arithmetic/shift-out-of-range.rt) | `shift-out-of-range` |
+| `4294967295u32.wrapping_add(1)` | 0 |
+| `4294967295u32.saturating_add(1)` | 4294967295 |
+
+The first three programs print `before` and stop with code 1. In the Rust dialect the operator checks report `user-abort`. [WASI Preview 1](#run-without-the-js-host) keeps earlier output and exits with code 1
+
+For example, the [byte conversion](tests/casts/loss.rt) prints `before` and tries to fit `256u32` in a `u8`. Node.js, Chromium and Firefox stop with `lossy-cast` and code 1. WASI exits with code 1. In the Rust dialect the same cast returns 0
 
 Build the [two exported casts](tests/casts/) as a [pure library](#check-your-own-u32-exports). Run `rattle-wasm prove` and `rattle-wasm verify`. Both list `byte` and `signed` under `pure-u32`. [AnTT](../../spec/wasm.spec.md#exact-numeric-casts) checks every `u32` input, including the first values that fail, 256 and 2147483648
 
@@ -401,11 +473,14 @@ RATTLE_WASM_CLI="$work/installed/bin/rattle-wasm" node --test "$root/tools/wasm/
 export RATTLE_WASM_STAGE="$work/installed/stage"
 node --test --test-name-pattern='Derive Counter|Tie a rejected Counter|Stop before a Counter|Explore both answers' "$root/tools/wasm/tests/address.test.mjs"
 node --test "$root"/tools/wasm/tests/{counter/test,profile.test,threads.test,ffi.test,wasi.test,fma.test,library.test}.mjs
+RATTLE_HOST_HOME="$work/installed" node --test "$root/tools/wasm/tests/exports.test.mjs"
 node "$root/tools/wasm/tests/acceptance.mjs"
 node --test "$root/tools/wasm/tests/results.test.mjs"
 ```
 
 The [suite](tests/acceptance.mjs) checks the 26 reference outputs and declared stops, 13 diagnostics against [pilot observations](../../spec/wasm/pilot.tsv) and both Counter traces
+
+The [library test](tests/exports.test.mjs) calls seven exports 549 times. For example, `maximum()` returns the bits of `4294967295u32`. JavaScript sees `-1` until the caller reads the result as unsigned with `>>> 0`. The test compares each answer with the MIR interpreter and native Linux code
 
 If a Counter runner prints a different line, read `firstDifference` in `wasm-summary.json`. A change from `count=7` to `count=8` on the second line in Node.js gives `runner: "node"` and `write: 2`. Both lines still start with `request=1`
 
@@ -448,6 +523,7 @@ The [negative test](tests/entry.test.mjs) changes a literal from 42 to 43 and ru
 
 | Source | Selected change |
 |---|---|
+| [Brendan Irvine-Broque](https://github.com/irvinebroque/rattle/commit/90a02dd1b1bdf1622ec9a140dea9759b6d3794d3) | Compare the [math functions and arguments](tests/exports/) with the installed library build |
 | [mikamika06](https://github.com/ever-guild/rattle/blob/eddf482896cb6552ec5566c951a60f856d181f8c/host/threads.mjs) | Reuse worker slots with atomics in [Node.js and browsers](host.mjs), retain the local worker limit |
 | [Jerry Xiao](https://github.com/i098/rattle.wasm/blob/a36819b40ee1fd2b7144deb1eeb7bb449dc793e8/rattle/compiler/backend/codegen/wasm64/src/wasi.rt) | Adapt the [Preview 1 signatures](wasi.mjs) to the wasm32 import checker, leave the separate WASI threads extension out |
 | [Gordon Smith](https://github.com/GordonSmith/rattle/tree/b91791ecce2331259048e992ff10a74d8941a5b3/wasm-model) | Use the [integer decoder and machine](proofs/model/) with the [shared byte definitions](proofs/shared/) |

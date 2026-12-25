@@ -1,0 +1,277 @@
+-- std::thread::wait_for loads is_done and waits on zero. The child
+-- stores one and wakes every waiter. A notification alone never joins.
+from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌, ◌≤◌
+from RattleWasm.Machine use Config, Store, active, faulted, frame, little
+from RattleWasm.Module use Module
+from RattleWasmOutput.ConcurrencySimulation use
+    SupervisorStop, WorkerHost, WorkerSystem, child-fault, project, projected, shared
+from RattleWasmOutput.Host use Import, Site, returned-to
+from RattleWasmOutput.WorkerTurn use
+    Shared, Turn, Turns, failed, load, mismatch, notify, notifying, reading, receive, store,
+    waiting, word
+from RattleWasmOutput.WorkerWait use
+    Awake, Cleared, Notify, Tracked, Waiter, absent, behind, behind-selected, choose-waiters,
+    marked, parked, retained, selected, sleeping, wake-all
+from native.List use drop, drop_left, get_elem?, length, length-append, length-take_of_le, take
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+abbrev forever : ℕ
+forever = 18446744073709551615
+
+-- A join has at most one outstanding wait. The flag remains allocated
+-- until the parent reads it. Other addresses can still change.
+pub record Flag (ptr : ℕ) (s : Shared) : Type 0 where
+  pub aligned : ptr % 4 ≡ 0
+  pub inside : ptr + 4 ≤ length s.memory
+  pub visible : word s ptr ≡ 1
+
+abbrev pub released : ℕ → Shared → Shared
+released ptr sh = record sh {
+  memory = (take ptr sh.memory ++ [ 1, 0, 0, 0 ]) ++ drop (ptr + 4) sh.memory;
+}
+
+abbrev pub storing : Site → ℕ → Config
+storing s ptr =
+    active (frame s.arity (254 ∷ 23 ∷ 2 ∷ 0 ∷ s.tail) (1 ∷ ptr ∷ s.stack) s.locals s.labels)
+      s.callers s.store
+
+pub published :
+    (ptr : ℕ) (sh : Shared) → ptr % 4 ≡ 0 → ptr + 4 ≤ length sh.memory → Flag ptr (released ptr sh)
+published ptr sh aligned fits =
+    let prefix = take ptr sh.memory in
+    let suffix = drop (ptr + 4) sh.memory in
+    let bytes = [ 1, 0, 0, 0 ] in
+    let before = length-take_of_le ptr sh.memory omega in
+    let from-ptr =
+      ap (drop ptr) (append_assoc prefix bytes suffix)
+      ∙ ap (λ n. drop n (prefix ++ (bytes ++ suffix))) (sym before)
+      ∙ drop_left prefix (bytes ++ suffix) in
+    record {
+      aligned = aligned;
+      inside = omega (before, length-append prefix bytes, length-append (prefix ++ bytes) suffix);
+      visible = ap (λ xs. little (take 4 xs)) from-ptr;
+    }
+
+abbrev pub Receipt : ℕ → ℕ → List Waiter → Type 0
+Receipt id ptr xs =
+    (before : List Waiter) × (after : List Waiter) × (xs ≡ before ++ (selected id ptr ∷ after))
+    × Awake id (before ++ after)
+
+abbrev pub Ready : ℕ → ℕ → List Waiter → Type 0
+Ready id ptr xs = Awake id xs ⊎ Receipt id ptr xs
+
+ready-for : (id ptr : ℕ) {xs : List Waiter} → Tracked id ptr xs → Cleared ptr xs → Ready id ptr xs
+ready-for id ptr (absent awake) clear = inl awake
+ready-for id ptr (sleeping _) clear = absurd (clear.0 refl)
+ready-for id ptr (marked {xs} free) clear = inr ([], xs, refl, free)
+ready-for id ptr (behind peer addr ne rest) clear = elim (ready-for id ptr rest clear.1) [
+  | inl awake ↦ inl (ne, awake)
+  | inr r ↦ inr (parked peer addr ∷ r.0, r.1, ap (λ xs. parked peer addr ∷ xs) r.2, (ne, r.3))
+]
+ready-for id ptr (behind-selected peer addr ne rest) clear = elim (ready-for id ptr rest clear) [
+  | inl awake ↦ inl (ne, awake)
+  | inr r ↦ inr (selected peer addr ∷ r.0, r.1, ap (λ xs. selected peer addr ∷ xs) r.2, (ne, r.3))
+]
+
+pub after-notify : (id ptr : ℕ) {n k : ℕ} {xs ys : List Waiter}
+    → Notify ptr n xs ys k
+    → length xs ≤ n
+    → Tracked id ptr xs
+    → Ready id ptr ys
+after-notify id ptr wake enough valid =
+    ready-for id ptr (retained id wake valid) (wake-all wake enough)
+
+mod _ (m : Module) (imports : List Import) (ptr : ℕ) where
+  pub release : (child : ℕ) (s : Site) (sh : Shared)
+      → ptr % 4 ≡ 0
+      → ptr + 4 ≤ length sh.memory
+      → Turn m imports child sh
+          (storing s ptr)
+          (released ptr sh)
+          (returned-to s [] (released ptr sh).memory)
+        × Flag ptr (released ptr sh)
+  release child s sh aligned fits =
+      (store sh s ptr 1 (released ptr sh).memory aligned omega (fits, refl),
+        published ptr sh aligned fits)
+
+  -- The result is the actual load. The caller must take the result only
+  -- after this step, even when it received a notification earlier.
+  pub reload : (id : ℕ) (s : Site) (sh : Shared)
+      → Flag ptr sh
+      → Turn m imports id sh (reading s ptr) sh (returned-to s [ 1 ] sh.memory)
+  reload id s sh flag =
+      subst (λ n. Turn m imports id sh (reading s ptr) sh (returned-to s [ n ] sh.memory))
+        flag.visible (load sh s ptr flag.aligned flag.inside)
+
+  pub signal : (child : ℕ) (s : Site) (sh : Shared) (k : ℕ) (next : List Waiter)
+      → Flag ptr sh
+      → length sh.sleepers ≤ 4294967295
+      → Notify ptr 4294967295 sh.sleepers next k
+      → Turn m imports child sh
+          (notifying s ptr 4294967295)
+          (record sh { sleepers = next })
+          (returned-to s [ k ] sh.memory)
+        × Cleared ptr next
+  signal child s sh k next flag enough sent =
+      (notify sh s ptr 4294967295 k next flag.aligned flag.inside omega sent, wake-all sent enough)
+
+  mod _ (id : ℕ) where
+    -- Each intervening guest step names another worker. Visibility keeps
+    -- the four bytes of the published flag readable until the parent joins.
+    pub data Delay : Shared → Shared → Type 0 where
+      now : {sh : Shared} → Delay sh sh
+      later : {a b c : Shared} {x y : Config} (peer : ℕ)
+          → (peer ≡ id → ⊥)
+          → Turn m imports peer a x b y
+          → word b ptr ≡ word a ptr
+          → length a.memory ≤ length b.memory
+          → Delay b c
+          → Delay a c
+
+    pub preserved : {a b : Shared} → Delay a b → Flag ptr a → Flag ptr b
+    preserved now flag = flag
+    preserved (later peer away step same grew rest) flag = preserved rest (record {
+      aligned = flag.aligned;
+      inside = omega (flag.inside, grew);
+      visible = same ∙ flag.visible;
+    })
+
+    -- Weak fairness supplies a finite delay. Delivery keeps the receipt
+    -- until wait32 consumes it. Neither assumption supplies a return value.
+    pub record Service : Type 0 where
+      pub schedule : (sh : Shared)
+          → Awake id sh.sleepers
+          → (next : Shared) × Delay sh next × Awake id next.sleepers
+      pub deliver : (sh : Shared)
+          → Receipt id ptr sh.sleepers
+          → (next : Shared) × Delay sh next × Receipt id ptr next.sleepers
+
+    pub immediate : Service
+    immediate = record { schedule = λ sh free. (sh, now, free); deliver = λ sh r. (sh, now, r) }
+
+    pub data Return (s : Site) (sh : Shared) : Shared → Type 0 where
+      changed :
+          Turn m imports id sh (waiting s ptr 0 forever) sh (returned-to s [ 1 ] sh.memory)
+          → Return s sh sh
+      woken : (xs : List Waiter)
+          → Turn m imports id sh
+              (waiting s ptr 0 forever)
+              (record sh { sleepers = xs })
+              (returned-to s [ 0 ] sh.memory)
+          → Return s sh (record sh { sleepers = xs })
+
+    pub record Resumed (s : Site) (sh : Shared) : Type 0 where
+      pub before : Shared
+      pub after : Shared
+      pub delay : Delay sh before
+      pub result : Return s before after
+      pub awake : Awake id after.sleepers
+      pub flag : Flag ptr after
+
+    pub resume : (policy : Service) (s : Site) (sh : Shared)
+        → Flag ptr sh
+        → Ready id ptr sh.sleepers
+        → Resumed s sh
+    resume policy s sh published (inl awake) =
+        let t = policy.schedule sh awake in
+        let flag = preserved t.1 published in
+        record {
+          before = t.0;
+          after = t.0;
+          delay = t.1;
+          awake = t.2;
+          flag = flag;
+          result = changed (
+              mismatch t.0 s ptr 0 forever t.2 flag.aligned flag.inside omega omega
+                λ h. omega flag.visible);
+        }
+    resume policy s sh published (inr sent) =
+        let t = policy.deliver sh sent in
+        let receipt = t.2 in
+        let f = preserved t.1 published in
+        record {
+          before = t.0;
+          after = record t.0 { sleepers = receipt.0 ++ receipt.1 };
+          delay = t.1;
+          result =
+              woken (receipt.0 ++ receipt.1)
+                (receive t.0 s ptr 0 forever receipt.0 receipt.1 receipt.2);
+          awake = receipt.3;
+          flag = record { aligned = f.aligned; inside = f.inside; visible = f.visible };
+        }
+
+    -- The wait and the next evaluation of the loop guard are separate
+    -- turns. Scheduling other workers between them preserves the result.
+    pub join :
+        (policy : Service) (wait-site load-site : Site) (sh : Shared) {xs : List Waiter} {k : ℕ}
+        → Flag ptr sh
+        → Notify ptr 4294967295 xs sh.sleepers k
+        → length xs ≤ 4294967295
+        → Tracked id ptr xs
+        → (wake : Resumed wait-site sh) × (seen : Shared) × Delay wake.after seen
+          × Turn m imports id seen
+              (reading load-site ptr)
+              seen
+              (returned-to load-site [ 1 ] seen.memory)
+    join policy wait-site load-site sh published sent enough valid =
+        let a = resume policy wait-site sh published (after-notify id ptr sent enough valid) in
+        let b = policy.schedule a.after a.awake in
+        (a, b.0, b.1, reload id load-site b.0 (preserved b.1 a.flag))
+
+    -- Exhibit a complete release, notification and join. The caller
+    -- supplies the scheduling policy and the state before the store.
+    pub completes :
+        (policy : Service) (child : ℕ) (set-site signal-site wait-site load-site : Site)
+        (sh : Shared)
+        → (id ≡ child → ⊥)
+        → Awake child sh.sleepers
+        → ptr % 4 ≡ 0
+        → ptr + 4 ≤ length sh.memory
+        → length sh.sleepers ≤ 4294967295
+        → Tracked id ptr sh.sleepers
+        → let done = released ptr sh in
+          Turn m imports child sh (storing set-site ptr) done (returned-to set-site [] done.memory)
+          × (k : ℕ) × (xs : List Waiter) × Turn m imports child done
+              (notifying signal-site ptr 4294967295)
+              (record done { sleepers = xs })
+              (returned-to signal-site [ k ] done.memory)
+          × (wake : Resumed wait-site (record done { sleepers = xs })) × (seen : Shared) × Delay
+              wake.after seen
+          × Turn m imports id seen
+              (reading load-site ptr)
+              seen
+              (returned-to load-site [ 1 ] seen.memory)
+    completes policy child set-site signal-site wait-site load-site sh _ _ aligned inside enough
+          tracked =
+        let done = released ptr sh in
+        let publish = release child set-site sh aligned inside in
+        let pick = choose-waiters ptr 4294967295 sh.sleepers in
+        let message = signal child signal-site done pick.0 pick.1 publish.1 enough pick.2 in
+        let visible = record done { sleepers = pick.1 } in
+        let flag : Flag ptr visible = record {
+          aligned = aligned;
+          inside = publish.1.inside;
+          visible = publish.1.visible;
+        } in
+        let got = join policy wait-site load-site visible flag pick.2 enough tracked in
+        (publish.0, pick.0, pick.1, message.0, got.0, got.1, got.2, got.3)
+
+  pub collected-read : (before after : List Config) (s : Site) (sh : Shared)
+      → Flag ptr sh
+      → WorkerHost m imports
+          (project before after sh (reading s ptr))
+          (project before after sh (returned-to s [ 1 ] sh.memory))
+  collected-read before after s sh flag = projected before after (reload (length before) s sh flag)
+
+-- A failed child closes the supervisor even if its parent is parked.
+pub fail : {m : Module} {imports : List Import} (sys : WorkerSystem) (id : ℕ) (st : Store)
+    → 1 ≤ id
+    → get_elem? sys.workers id ≡ some (faulted st)
+    → SupervisorStop m imports sys sys
+      × ((sh : Shared) (c : Config)
+          → Turns m imports id (shared sys) (faulted st) sh c
+          → (shared sys ≡ sh) × (c ≡ faulted st))
+fail sys id st child found = (child-fault sys id st child found, λ _ _ steps. failed steps)

@@ -54,8 +54,8 @@ other-account = (result.2 (λ _. 100) (λ _. 60) 7 40 omega omega omega omega [ 
 `
     verifyTerm(settlement(60))
     assert.throws(() => verifyTerm(settlement(100)), /TypeMismatch.*other-account/)
-    assert.equal(bytes[0x4a3], 0x7c)
-    bytes[0x4a3] = 0x7d
+    assert.equal(bytes[0x4c0], 0x7c)
+    bytes[0x4c0] = 0x7d
     assert.ok(WebAssembly.validate(bytes))
     write(module, bytes)
     write(join(bundle, 'build.json'), JSON.stringify({ ...report, module: sha(bytes) }, null, 2) + '\n')
@@ -181,8 +181,10 @@ stops = ((translation.7 (λ _. 100) (λ _. 60) 7 50 omega omega omega omega).0 _
         for (const [offset, before, after] of [
             [0x451, 127, 126], // Declare two unused i64 locals in place of i32.
             [0x479, 1, 0], // Leave the if arm one label earlier.
-            [0x482, 125, 124], // Add the balance when computing the remaining room.
-            [0x4b8, 3, 4] // Call map_pages, which has the same signature as the limit import.
+            [0x486, 6, 5], // Report a lossy cast if the subtraction overflows.
+            [0x48f, 125, 124], // Add the balance when computing the remaining room.
+            [0x4af, 127, 126], // Use u64::MAX - 1 in the addition guard.
+            [0x4d5, 3, 4] // Call map_pages, which has the same signature as the limit import.
         ]) {
             const edited = Buffer.from(module)
             assert.equal(edited[offset], before)
@@ -395,7 +397,7 @@ pub foreign-result : FfiEnds decode (record { cfg = finished [ 42 ] st; host-tra
 foreign-result = ([ 42 ], st, refl, refl)
 
 pub worker-result : WorkerEnds decode
-    (record { workers = [ finished [ 42 ] st ]; shared-memory = [ 2 ]; out = start []; trace = [] })
+    (record { workers = [ finished [ 42 ] st ]; shared-memory = [ 2 ]; out = start []; trace = []; sleepers = [] })
     (returned (word ${worker}))
 worker-result = ([ 42 ], st, refl, refl, refl)
 

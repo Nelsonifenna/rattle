@@ -63,7 +63,9 @@ export function records(mir) {
 }
 
 export function depositTerm(bytes, mir, source) {
-    assert.equal(bytes.length, 1455, 'Unsupported credit module layout')
+    // The certificate fixes the last section and checks every preceding body.
+    const nameBytes = 234
+    assert.equal(bytes.length, 1484, 'Unsupported credit module layout')
     new WebAssembly.Module(bytes)
     const runtime = []
     let cursor = 268
@@ -125,7 +127,7 @@ abbrev runtime : List (List ℕ)
 runtime = [ ${runtime.join(',\n      ')} ]
 
 abbrev names : List ℕ
-names = ${list(bytes.subarray(1221))}
+names = ${list(bytes.subarray(-nameBytes))}
 
 pub result : Checked module-bytes runtime names × Agrees × Settlement × DecodedCredit module-bytes
 unfolding dec_lt dec_le

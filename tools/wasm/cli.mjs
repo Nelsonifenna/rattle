@@ -21,14 +21,21 @@ async function main() {
         return
     }
     const profile = process.argv[3]?.slice(2) ?? 'node'
+    const adapter =
+        command === 'build' &&
+        profile === 'wasi' &&
+        process.argv.length === 6 &&
+        process.argv[4] === '--component'
+            ? process.argv[5]
+            : null
     if (
-        process.argv.length > 4 ||
+        (process.argv.length > 4 && !adapter) ||
         (process.argv[3] && !['--threads', '--wasi', '--ffi', '--library'].includes(process.argv[3])) ||
         (command === 'run' && profile === 'library') ||
         (command === 'check-memory' ? process.argv.length !== 3 : !['build', 'run'].includes(command))
     )
         throw Error(
-            'Usage: rattle-wasm build [--threads | --wasi | --ffi | --library] | run [--threads | --ffi] | prove | verify | check-memory'
+            'Usage: rattle-wasm build [--threads | --wasi [--component ADAPTER] | --ffi | --library] | run [--threads | --ffi] | prove | verify | check-memory'
         )
     const out = outputDirectory()
     if (command === 'check-memory') console.log(JSON.stringify(inspectMemory(process.cwd())))
@@ -41,6 +48,8 @@ async function main() {
                       'certificate.json',
                       'index.html',
                       'program.wasi.wasm',
+                      'program.component.wasm',
+                      'program.component.wit',
                       'build.json',
                       'program.wasm',
                       'program.rtm',
@@ -50,7 +59,7 @@ async function main() {
         ])
             rmSync(out + '/' + file, { force: true })
         const source = readFileSync('main.rt')
-        if (command === 'build') console.log(JSON.stringify(build(source, out, profile)))
+        if (command === 'build') console.log(JSON.stringify(build(source, out, profile, adapter)))
         else {
             const result = await run(source, out, profile)
             process.stdout.write(result.stdout)

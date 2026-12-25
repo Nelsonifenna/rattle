@@ -19,6 +19,10 @@ from RattleWasmOutput.ExactCast use
 from RattleWasmOutput.PureGuest use body, enough, machine, start, steps
 from RattleWasmOutput.PureSimulation use Guest, Refines, check
 from RattleWasmOutput.PureWord use Rule, Valid, rhs, sound, tree, value, word
+from RattleWasmOutput.StrictGuest use body as check-body, start as begin-checked,
+    steps as checked, enough as long-enough
+from RattleWasmOutput.StrictWord use
+    Change, increase, decrease, answer as adjusted, syntax as change, compute, reject
 from RattleWasmOutput.StructuredSource use SFunc, lower-func
 from RattleWasmOutput.Trace use placement
 from std.Bool use true
@@ -29,26 +33,32 @@ from std.Path use ap, refl, ◌∙◌, ◌≡◌
 pub data Expr : Type 0 where
   calculate : Rule → Expr
   convert : Goal → Expr
+  adjust : Change → ℕ → Expr
 
 abbrev pub ValidExpr : Expr → Type 0
 ValidExpr (calculate r) = Valid r
 ValidExpr (convert _) = Unit {0}
+ValidExpr (adjust _ k) = k < 2 ^ 32
 
 abbrev result : Expr → IntTy
 result (calculate _) = u32
 result (convert d) = ty d
+result (adjust _ _) = u32
 
 abbrev pub syntax : Expr → SFunc
 syntax (calculate r) = tree (rhs r)
 syntax (convert d) = cast-tree d
+syntax (adjust op k) = change op k
 
 abbrev pub answer : Expr → ℕ → Option Value
 answer (calculate r) x = some (word (value r x))
 answer (convert d) x = source-result d x
+answer (adjust op k) x = adjusted op k x
 
 abbrev pub code : Expr → Code
 code (calculate r) = body r
 code (convert d) = cast-body d
+code (adjust op k) = check-body op k
 
 abbrev pub Functions : Type 0
 Functions = ℕ → Option Function
@@ -68,10 +78,12 @@ invoke id e x = call (record { id = id; generic_args = [] }) [ word x ] (scalar 
 abbrev pub initial : Expr → Store → ℕ → Status
 initial (calculate r) st x = start r st x
 initial (convert d) st x = inside (at st (cast-body d) [] x [])
+initial (adjust op k) st x = begin-checked op k st x
 
 abbrev pub guest : Expr → Image → (Store → Bytes) → Guest Status
 guest (calculate _) image view = machine image view
 guest (convert d) image view = cast-machine image d view
+guest (adjust _ _) image view = machine image view
 
 abbrev pub Computes : Expr → Type 0
 Computes e =
@@ -82,6 +94,7 @@ Computes e =
 pub computes : (e : Expr) → ValidExpr e → Computes e
 computes (calculate r) ok x h = sound r x h ok
 computes (convert d) _ x h = agree d x h
+computes (adjust op k) hk x h = compute op k x hk h
 
 abbrev pub Selects : Functions → ℕ → Expr → Type 0
 Selects rows id e = rows id ≡ some (lower-func (syntax e))
@@ -93,6 +106,8 @@ prologue : (rows : Functions) (id : ℕ) (e : Expr) (x : ℕ)
 prologue rows id (calculate r) x body = simp (body, pure-bind)
 prologue rows id (convert byte) x body = simp (body, pure-bind)
 prologue rows id (convert signed) x body = simp (body, pure-bind)
+prologue rows id (adjust increase _) x body = simp (body, pure-bind)
+prologue rows id (adjust decrease _) x body = simp (body, pure-bind)
 
 abbrev pub Simulates : Functions → ℕ → Expr → Type 0
 Simulates rows id e =
@@ -115,3 +130,9 @@ simulate rows id (convert d) body ok p st view x h =
       (placement, refl)
       (prologue rows id e x body ∙ ap (reserving true for_frame) (computes e ok x h))
       (chain view (execute p st d x h)) (cast-length p st d x h)
+simulate rows id (adjust op k) body ok p st view x h =
+    let e = adjust op k in
+    check Status (guest e p view) (view st) (program rows) (invoke id e x) (answer e x) _
+      (placement, refl)
+      (prologue rows id e x body ∙ ap (reserving true for_frame) (computes e ok x h))
+      (checked p st view op k x ok h) (long-enough (reject op k x))

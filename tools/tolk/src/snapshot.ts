@@ -2,26 +2,30 @@ import { spawnSync } from 'node:child_process'
 import { mkdirSync, readFileSync, realpathSync, rmSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
 import { canonical } from './abi.ts'
+import { compareCell } from './cell-diff.ts'
 import { parseUnique } from './json.ts'
 import { digest, save, sha } from './proof.ts'
 import { ToolError } from './types.ts'
 import { initialShard, runActon } from './snapshot-acton.ts'
 import { validateSteps } from './snapshot-trace.ts'
-import type { developmentModel } from './snapshot-model.ts'
-import { buildModel, ruleEvidence } from './snapshot-rules.ts'
+import { ruleEvidence } from './snapshot-rules.ts'
 import { evaluateProperties, ruleProperty } from './properties.ts'
+import {
+    bindPrograms,
+    reportVersions,
+    selectCases,
+    crossVersion,
+    type Provenance
+} from './snapshot-bindings.ts'
 import { loadCase, local, manifest } from './snapshot-input.ts'
 import { observeFields } from './snapshot-fields.ts'
 import type { Decoder, Fields, LoadedCase, BoundaryStep, RequiredField } from './snapshot-types.ts'
 
-type Bundle = {
+type Bundle = Provenance & {
     profile: 'ton-snapshot-v1'
     runId: string
     manifest: string
     manifestSha256: string
-    decoder: string
-    model: ReturnType<typeof developmentModel>
-    ruleReceipt?: string
     modelProof: 'unproved'
     cases: ReturnType<typeof runActon>[]
 }
@@ -95,11 +99,13 @@ function compare(
             mode: s.mode,
             scope: 'outside'
         }))
+        const cells: ReturnType<typeof compareCell>[] = []
         const evidence: unknown[] = []
         const external = saved[i]
         observations.push({
             ...location,
             requiredFields: evidence,
+            ...(prediction.cells ? { cells } : {}),
             savedTransaction: external?.hash,
             savedLt: external?.lt,
             request,
@@ -132,6 +138,29 @@ function compare(
         for (const [j, s] of sends.entries()) {
             compareFields(prediction.sends[j], s.fields, '/sends/' + j + '/')
             coverage.sendsChecked++
+        }
+        if (prediction.cells) {
+            const { post, bodies } = prediction.cells
+            if (post) cells.push(compareCell(post, t.post, '/post'))
+            if (bodies && bodies.length !== sends.length) damaged('message body count')
+            bodies?.forEach((body, j) => {
+                if (body) cells.push(compareCell(body, t.sends[j].body, '/sends/' + j + '/body'))
+            })
+            if (!cells.length) damaged('empty cell prediction')
+            for (const cell of cells) {
+                const diff = cell.representation.firstDifference
+                if (diff || cell.boc.status === 'different' || cell.fields.some((f) => !f.matched))
+                    throw new ToolError(
+                        4,
+                        diff
+                            ? 'CELL_MISMATCH'
+                            : cell.boc.status === 'different'
+                              ? 'BOC_MISMATCH'
+                              : 'CELL_FIELD_MISMATCH',
+                        cell.path,
+                        { ...location, path: cell.path, cell }
+                    )
+            }
         }
         state = prediction.state
         coverage.steps++
@@ -185,37 +214,40 @@ export async function snapshot(
             interrupted
         })
     if (spec.properties) report.properties = claims()
-    const cases = spec.cases.map((c) => loadCase(root, c, missing))
+    const { selected, omitted } = selectCases(spec, report)
+    const unavailable = () => new ToolError(5, 'VERSION_BINDING', omitted.join(', '))
+    if (!selected.length || (replay && omitted.includes(replay.id))) throw unavailable()
+    const cases = selected.map(({ spec: c }) => loadCase(root, c, missing))
     const external = cases.map((c) => {
         if (!c.saved) return []
         const messages = c.spec.messages.slice(0, c.saved.length)
         return validateSteps({ ...c, spec: { ...c.spec, messages } }, c.saved, spec.emulator)
     })
-    const decoderBytes = readFileSync(local(root, spec.decoder, missing))
-    if (saved && saved.decoder !== sha(decoderBytes)) damaged('decoder')
     const cache = join(project, '.rattle-tolk', 'snapshot-dev', saved?.runId ?? report.runId)
     if (!saved) {
         mkdirSync(dirname(cache), { recursive: true, mode: 0o700 })
         if (realpathSync(dirname(cache)) !== dirname(cache)) damaged('cache symlink')
         mkdirSync(cache, { mode: 0o700 })
     }
-    const executable = join(cache, 'oracle')
-    if (saved && (realpathSync(executable) !== executable || digest(executable) !== saved.model.executable))
-        damaged('executable')
+    let programs: ReturnType<typeof bindPrograms>['programs']
     let bundle: Bundle
     let all: BoundaryStep[][]
     try {
+        const active = replay ? selected.filter((c) => c.spec.id === replay.id) : selected
+        const built = bindPrograms(active, project, root, cache, saved)
+        programs = built.programs
         bundle = saved ?? {
             profile: 'ton-snapshot-v1',
             runId: report.runId,
             manifest: relative(project, manifestFile),
             manifestSha256: sha(source),
             modelProof: 'unproved',
-            decoder: sha(decoderBytes),
-            ...buildModel(project, root, cache, spec),
+            ...built.provenance,
             cases: cases.map((c) => runActon(c, spec.emulator))
         }
-        const rule = ruleEvidence(root, cache, spec, bundle.model, bundle.ruleReceipt)
+        if (spec.versions && (bundle.ruleReceipt || bundle.model || bundle.decoder))
+            damaged('Unexpected default model')
+        const rule = bundle.model && ruleEvidence(root, cache, spec, bundle.model, bundle.ruleReceipt)
         if (rule) {
             report.ruleEvidence = rule
             if (rule.connection === 'direct-adapter') report.checkedProperties.push('rule.' + rule.definition)
@@ -255,11 +287,19 @@ export async function snapshot(
         ...spec.emulator,
         cases: bundle.cases.map(({ configSha256, metadata }) => ({ configSha256, metadata }))
     }
-    const decoder: Decoder = await import('data:text/javascript;base64,' + decoderBytes.toString('base64'))
     function properties(interrupted?: string) {
         if (!spec.properties && !report.ruleEvidence) return
         report.properties = claims(interrupted)
         if (report.ruleEvidence) report.properties.push(ruleProperty(report.ruleEvidence))
+    }
+    if (spec.versions) {
+        report.bindings = bundle.bindings
+        reportVersions(
+            spec,
+            selected,
+            bundle.cases.map((c) => c.configSha256),
+            report
+        )
     }
     for (const [i, c] of cases.entries()) {
         if (replay && c.spec.id !== replay.id) continue
@@ -272,6 +312,10 @@ export async function snapshot(
             report.bundleSha256 +
             ' --json'
         report.replay = report.replays[c.spec.id]
+        const { decoderBytes, executable } = programs.get(selected[i].key)!
+        const decoder: Decoder = await import(
+            'data:text/javascript;base64,' + decoderBytes.toString('base64')
+        )
         try {
             compare(c, all[i], decoder, executable, report, spec.requiredFields ?? [], external[i])
         } catch (e) {
@@ -281,5 +325,7 @@ export async function snapshot(
     }
     properties()
     report.replay = report.replays[report.coverageOrder[0]]
+    if (spec.versions) report.crossVersion = crossVersion(selected, report)
+    if (omitted.length && !replay) throw unavailable()
     report.traceCheck = 'matched'
 }

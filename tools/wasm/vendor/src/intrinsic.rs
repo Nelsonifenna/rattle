@@ -1,3 +1,4 @@
+// Modified by ever-guild/rattle to share overflow checks with strict operators
 use crate::classes::{Class, Scalar, is_signed, is_wide, scalar_class};
 use crate::compiler::{Addr, Compiler, Lower, Slot, no};
 use crate::wasm::code::{ValType, op};
@@ -637,7 +638,65 @@ impl<'p> Compiler<'p> {
         }
     }
 
-    fn push_extended(&mut self, source: Operand, signed: bool) -> Lower<()> {
+    // The intrinsic returns this flag. Strict operations stop on the same flag
+    // before exposing a truncated result to the guest.
+    pub fn overflow_flag(&mut self, int: IntTy, operation: WideOp, a: u32, b: u32, r: u32) {
+        let signed = int.is_signed();
+        let is_add = operation == WideOp::OverflowingAdd;
+        let is_sub = operation == WideOp::OverflowingSub;
+        if int.width() < 64 {
+            self.f.code.local_get(r);
+            self.f.code.local_get(r);
+            self.f.code.op(op::I32_WRAP_I64);
+            self.canonical(Scalar::Int(int));
+            self.f.code.op(if signed { op::I64_EXTEND_I32_S } else { op::I64_EXTEND_I32_U });
+            self.f.code.op(op::I64_NE);
+        } else if is_add {
+            if signed {
+                self.f.code.local_get(a);
+                self.f.code.local_get(r);
+                self.f.code.op(op::I64_XOR);
+                self.f.code.local_get(b);
+                self.f.code.local_get(r);
+                self.f.code.op(op::I64_XOR);
+                self.f.code.op(op::I64_AND);
+                self.f.code.i64_const(0);
+                self.f.code.op(op::I64_LT_S);
+            } else {
+                self.f.code.local_get(r);
+                self.f.code.local_get(a);
+                self.f.code.op(op::I64_LT_U);
+            }
+        } else if is_sub {
+            if signed {
+                self.f.code.local_get(a);
+                self.f.code.local_get(b);
+                self.f.code.op(op::I64_XOR);
+                self.f.code.local_get(a);
+                self.f.code.local_get(r);
+                self.f.code.op(op::I64_XOR);
+                self.f.code.op(op::I64_AND);
+                self.f.code.i64_const(0);
+                self.f.code.op(op::I64_LT_S);
+            } else {
+                self.f.code.local_get(a);
+                self.f.code.local_get(b);
+                self.f.code.op(op::I64_LT_U);
+            }
+        } else {
+            self.push_high(a, b, signed);
+            if signed {
+                self.f.code.local_get(r);
+                self.f.code.i64_const(63);
+                self.f.code.op(op::I64_SHR_S);
+            } else {
+                self.f.code.i64_const(0);
+            }
+            self.f.code.op(op::I64_NE);
+        }
+    }
+
+    pub fn push_extended(&mut self, source: Operand, signed: bool) -> Lower<()> {
         let class = self.push(source)?;
         match class {
             Class::I32 => {
@@ -746,88 +805,36 @@ impl<'p> Compiler<'p> {
                     op::I64_MUL
                 });
                 self.f.code.local_set(r);
-                if width < 64 {
-                    if more == 1 {
-                        self.f.code.local_get(r);
-                        self.push_extended(sources[2], false)?;
-                        self.f.code.op(if is_add { op::I64_ADD } else { op::I64_SUB });
-                        self.f.code.local_set(r);
-                    }
+                if width < 64 && more == 1 {
                     self.f.code.local_get(r);
+                    self.push_extended(sources[2], false)?;
+                    self.f.code.op(if is_add { op::I64_ADD } else { op::I64_SUB });
+                    self.f.code.local_set(r);
+                }
+                self.overflow_flag(int, operation, a, b, r);
+                self.f.code.local_set(flag);
+                if width == 64 && more == 1 {
+                    let c = self.temp(ValType::I64);
+                    self.push_extended(sources[2], false)?;
+                    self.f.code.local_set(c);
                     self.f.code.local_get(r);
-                    self.f.code.op(op::I32_WRAP_I64);
-                    self.canonical(scalar);
-                    self.f.code.op(if signed { op::I64_EXTEND_I32_S } else { op::I64_EXTEND_I32_U });
-                    self.f.code.op(op::I64_NE);
+                    self.f.code.local_get(c);
+                    self.f.code.op(if is_add { op::I64_ADD } else { op::I64_SUB });
+                    self.f.code.local_get(r);
+                    let compare = match (is_add, signed) {
+                        (true, true) => op::I64_LT_S,
+                        (true, false) => op::I64_LT_U,
+                        (false, true) => op::I64_GT_S,
+                        (false, false) => op::I64_GT_U,
+                    };
+                    self.f.code.op(compare);
+                    self.f.code.local_get(flag);
+                    self.f.code.op(if signed { op::I32_XOR } else { op::I32_OR });
                     self.f.code.local_set(flag);
-                } else {
-                    if is_add {
-                        if signed {
-                            self.f.code.local_get(a);
-                            self.f.code.local_get(r);
-                            self.f.code.op(op::I64_XOR);
-                            self.f.code.local_get(b);
-                            self.f.code.local_get(r);
-                            self.f.code.op(op::I64_XOR);
-                            self.f.code.op(op::I64_AND);
-                            self.f.code.i64_const(0);
-                            self.f.code.op(op::I64_LT_S);
-                        } else {
-                            self.f.code.local_get(r);
-                            self.f.code.local_get(a);
-                            self.f.code.op(op::I64_LT_U);
-                        }
-                    } else if is_sub {
-                        if signed {
-                            self.f.code.local_get(a);
-                            self.f.code.local_get(b);
-                            self.f.code.op(op::I64_XOR);
-                            self.f.code.local_get(a);
-                            self.f.code.local_get(r);
-                            self.f.code.op(op::I64_XOR);
-                            self.f.code.op(op::I64_AND);
-                            self.f.code.i64_const(0);
-                            self.f.code.op(op::I64_LT_S);
-                        } else {
-                            self.f.code.local_get(a);
-                            self.f.code.local_get(b);
-                            self.f.code.op(op::I64_LT_U);
-                        }
-                    } else {
-                        self.push_high(a, b, signed);
-                        if signed {
-                            self.f.code.local_get(r);
-                            self.f.code.i64_const(63);
-                            self.f.code.op(op::I64_SHR_S);
-                        } else {
-                            self.f.code.i64_const(0);
-                        }
-                        self.f.code.op(op::I64_NE);
-                    }
-                    self.f.code.local_set(flag);
-                    if more == 1 {
-                        let c = self.temp(ValType::I64);
-                        self.push_extended(sources[2], false)?;
-                        self.f.code.local_set(c);
-                        self.f.code.local_get(r);
-                        self.f.code.local_get(c);
-                        self.f.code.op(if is_add { op::I64_ADD } else { op::I64_SUB });
-                        self.f.code.local_get(r);
-                        let compare = match (is_add, signed) {
-                            (true, true) => op::I64_LT_S,
-                            (true, false) => op::I64_LT_U,
-                            (false, true) => op::I64_GT_S,
-                            (false, false) => op::I64_GT_U,
-                        };
-                        self.f.code.op(compare);
-                        self.f.code.local_get(flag);
-                        self.f.code.op(if signed { op::I32_XOR } else { op::I32_OR });
-                        self.f.code.local_set(flag);
-                        self.f.code.local_get(r);
-                        self.f.code.local_get(c);
-                        self.f.code.op(if is_add { op::I64_ADD } else { op::I64_SUB });
-                        self.f.code.local_set(r);
-                    }
+                    self.f.code.local_get(r);
+                    self.f.code.local_get(c);
+                    self.f.code.op(if is_add { op::I64_ADD } else { op::I64_SUB });
+                    self.f.code.local_set(r);
                 }
                 self.store_field(to, first, r, true)?;
                 self.store_field(to, second, flag, false)

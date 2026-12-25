@@ -68,7 +68,7 @@ test('Prove both time conversions, replay the installed certificate and reject s
     assert.equal(existsSync(path), false)
 
     // One unsupported function must invalidate the whole library.
-    write(file, read(file, 'utf8').replace('seconds % 61', 'seconds + 1'))
+    write(file, read(file, 'utf8').replace('seconds % 61', 'seconds * 2'))
     cli('build', '--library')
     assert.throws(() => cli('prove'), /No pure-u32 certificate/)
     assert.equal(existsSync(path), false)
@@ -109,6 +109,10 @@ test('Resolve user names and unsigned literals through every export of one libra
         ['flip', 'u32', 'n ^ 4294967295'],
         ['minutes', 'u32', 'n / 60'],
         ['left', 'u32', 'n % 60'],
+        ['next', 'u32', 'n + 1'],
+        ['earlier', 'u32', 'n - 60'],
+        ['zero', 'u32', 'n - 0'],
+        ['last', 'u32', 'n + 4294967295'],
         ['byte', 'u8', 'n as u8'],
         ['signed', 'i32', 'n as i32']
     ]
@@ -126,6 +130,7 @@ test('Resolve user names and unsigned literals through every export of one libra
     const f = new WebAssembly.Instance(module, {
         rattle: {
             abort(kind) {
+                if (kind === 6) throw Error('Overflow')
                 assert.equal(kind, 5)
                 throw Error('LossyCast')
             },
@@ -141,6 +146,15 @@ test('Resolve user names and unsigned literals through every export of one libra
         assert.equal(f.flip(n) >>> 0, 4294967295 - n)
         assert.equal(f.minutes(n), Math.floor(n / 60))
         assert.equal(f.left(n), n % 60)
+        assert.equal(f.zero(n) >>> 0, n)
+        for (const [fn, expected] of [
+            [f.next, n + 1],
+            [f.earlier, n - 60],
+            [f.last, n + 4294967295]
+        ]) {
+            if (expected >= 0 && expected <= 4294967295) assert.equal(fn(n) >>> 0, expected)
+            else assert.throws(() => fn(n), /Overflow/)
+        }
         for (const [cast, limit] of [
             [f.byte, 255],
             [f.signed, 2147483647]
@@ -159,6 +173,29 @@ function change(bytes, pattern, offset, value) {
     assert.notDeepEqual(changed, bytes)
     return changed
 }
+
+test('Bind both arithmetic guards to their bounds, arithmetic and overflow import', (t) => {
+    const { dir, bundle } = project(t)
+    const source = Buffer.from(
+        'pub fn step(x: u32) -> u32 { x + 1 }\npub fn back(x: u32) -> u32 { x - 60 }\nfn main() {}\n'
+    )
+    const exports = ['step', 'back'].map((name) => ({ name, params: ['i32'], results: ['i32'] }))
+    const original = inputs(dir, bundle, source, Buffer.from(JSON.stringify({ imports: [], exports })))
+    verifyTerm(libraryTerm(original), libraryClaim(original))
+    const plus = [65, 126, 75, 4, 64, 65, 6, 16, 0, 0, 11]
+    const minus = [65, 60, 73, 4, 64, 65, 6, 16, 0, 0, 11]
+    for (const [pattern, at, replacement] of [
+        [plus, 1, 125],
+        [minus, 2, 75],
+        [plus, 6, 5],
+        [[32, 0, 65, 60, 107, 33, 3], 4, 106]
+    ]) {
+        const wasm = change(original.wasm, Buffer.from(pattern), at, replacement)
+        const input = { ...original, wasm }
+        assert.ok(WebAssembly.validate(wasm))
+        assert.throws(() => verifyTerm(libraryTerm(input), libraryClaim(input)), /TypeMismatch.*certificate/)
+    }
+})
 
 test('Reject fresh proofs for changed source, duplicate ABI keys, MIR, exports, code or host terms', (t) => {
     const { dir, bundle } = project(t)

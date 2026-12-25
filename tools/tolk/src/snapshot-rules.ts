@@ -166,7 +166,12 @@ pub fn ${name}(x: u32, y: u32) -> u64
     }
 }
 
-export function buildModel(project: string, root: string, cache: string, spec: Snapshot) {
+export function buildModel(
+    project: string,
+    root: string,
+    cache: string,
+    spec: { model: string; rule?: string; ruleCheck?: RuleCheck }
+) {
     const main = local(root, spec.model)
     const rule = spec.rule ? local(root, spec.rule) : undefined
     const executable = join(cache, 'oracle')
@@ -192,7 +197,7 @@ export function ruleEvidence(root: string, cache: string, spec: Snapshot, model:
     const stale = (): never => {
         throw new ToolError(5, 'RULE_INTEGRITY', 'Stale rule receipt')
     }
-    if (!spec.ruleCheck || !expected || !spec.rule) return stale()
+    if (!spec.ruleCheck || !expected || !spec.rule || !spec.model) return stale()
     const { definition, spec: specPath, proof } = spec.ruleCheck
     if (digest(local(root, spec.model, 5)) !== model.source) stale()
     const path = join(cache, 'rule.json')

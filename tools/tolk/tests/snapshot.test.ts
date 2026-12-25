@@ -35,7 +35,7 @@ import type { RawStep, RequiredField } from '../src/snapshot-types.ts'
 import { ToolError } from '../src/types.ts'
 
 const failure = (exit: number) => (e: unknown) => e instanceof ToolError && e.exit === exit
-function counter(t: test.TestContext, sends: boolean | 'seeded' = false, extraMode?: number) {
+function counter(t: test.TestContext, sends: boolean | 'seeded' = false, extraMode?: number, width = 32) {
     const cwd = mkdtempSync(join(tmpdir(), 'snapshot test '))
     t.after(() => rmSync(cwd, { recursive: true, force: true }))
     // Remove the contract sources after compilation so the runner has only the saved cells
@@ -43,6 +43,10 @@ function counter(t: test.TestContext, sends: boolean | 'seeded' = false, extraMo
     const fixture = join(cwd, 'fixture')
     cpSync('examples/single/contracts', join(fixture, 'contracts'), { recursive: true })
     cpSync('examples/single/Acton.toml', join(fixture, 'Acton.toml'))
+    if (width !== 32) {
+        const types = join(fixture, 'contracts/types.tolk')
+        writeFileSync(types, readFileSync(types, 'utf8').replace('n: uint32', 'n: uint' + width))
+    }
     if (sends) {
         const file = join(fixture, 'contracts/Counter.tolk')
         const source = readFileSync(file, 'utf8')
@@ -84,7 +88,13 @@ function counter(t: test.TestContext, sends: boolean | 'seeded' = false, extraMo
         address = new Address(0, Buffer.alloc(32, 2)).toRawString()
     const code = boc('counter.boc', Cell.fromBoc(readFileSync(join(fixture, 'build/boc/Counter.boc')))[0])
     rmSync(fixture, { recursive: true })
-    const data = boc('initial.boc', beginCell().storeAddress(sender).storeUint(0, 96).endCell())
+    const data = boc(
+        'initial.boc',
+        beginCell()
+            .storeAddress(sender)
+            .storeUint(0, 64 + width)
+            .endCell()
+    )
     const account = {
         type: 'active',
         network: 'local',
@@ -186,7 +196,11 @@ function project(t: test.TestContext, sends: boolean | 'seeded' = false, extraMo
 set -eu
 test "$1" = build && test "$2" = --unproved || exit 1
 while test "$1" != --output; do shift; done
-cp ../../main.rt "$2"
+for arg do
+    case "$arg" in
+        oracle=*) path=\${arg#oracle=}; cp "\${path%%,*}" "$2" ;;
+    esac
+done
 chmod +x "$2"
 `,
         { mode: 0o700 }
@@ -690,6 +704,114 @@ test('Snapshot rules distinguish finite checks, counterexamples and diagnostics 
     )
 })
 
+test('Use a separate model and decoder for 16-bit and 32-bit counters, including offline replay', (t) => {
+    const { cwd, input, file, run, cli, decoder } = project(t, true)
+    const other = counter(t, true, undefined, 16)
+    const first = input.cases[0],
+        second = other.input.cases[0]
+    second.id = 'short'
+    for (const artifact of [second.account.code, second.account.data]) {
+        cpSync(join(other.cwd, artifact.file), join(cwd, 'small-' + artifact.file))
+        artifact.file = 'small-' + artifact.file
+    }
+    const a = first.account.code.hash,
+        b = second.account.code.hash
+    assert.notEqual(a, b)
+    writeFileSync(join(cwd, 'small.rt'), '#!/bin/sh\necho "$(($2 + $1))"\n')
+    const narrow = readFileSync(decoder, 'utf8').replace('loadUint(32)', 'loadUint(16)')
+    writeFileSync(join(cwd, 'small.mjs'), narrow)
+    const before = {
+        source: 'counter v1',
+        interval: { through: input.emulator.clock },
+        configuration: { network: 'local' },
+        evidence: 'documented'
+    }
+    const after = {
+        ...before,
+        interval: { ...before.interval },
+        source: 'counter v2',
+        evidence: 'observed',
+        reason: 'local examples'
+    }
+    const large = {
+        codeHash: a,
+        model: input.model,
+        decoder: input.decoder,
+        layout: 'owner,64,32',
+        rules: [before]
+    }
+    const small = {
+        codeHash: b,
+        model: 'small.rt',
+        decoder: 'small.mjs',
+        layout: 'owner,64,16',
+        rules: [after]
+    }
+    const spec = {
+        ...input,
+        model: undefined,
+        decoder: undefined,
+        cases: [first, second],
+        versions: [large, small]
+    }
+    save(file, spec)
+    const report = run(0)
+    assert.equal(report.traceCheck, 'matched')
+    assert.deepEqual(report.versionSelection.short.assumptions, ['counter v2'])
+    assert.notEqual(report.bindings[a].model.executable, report.bindings[b].model.executable)
+    assert.notEqual(report.bindings[a].decoder, report.bindings[b].decoder)
+    for (const id of ['counter', 'short']) {
+        const observation = report.coverage[id].observations[1]
+        assert.equal(observation.state['/counter/n'], '14')
+        assert.equal(observation.cells, undefined)
+        const replay = cli(['replay', report.bundle, '--case', id, '--bundle-sha256', report.bundleSha256], 0)
+        assert.deepEqual(replay.coverage[id], report.coverage[id])
+        assert.deepEqual(replay.coverageOrder, [id])
+    }
+    assert.equal(report.crossVersion.compatible, 0)
+    assert.equal(validReport(report), true, JSON.stringify(validReport.errors))
+    assert.deepEqual(report.crossVersion.pairs[0].reasons, ['state layout differs', 'initial data differs'])
+    writeFileSync(join(cwd, 'small.mjs'), narrow + '\n')
+    assert.equal(
+        cli(['replay', report.bundle, '--case', 'short', '--bundle-sha256', report.bundleSha256], 5).error
+            .code,
+        'SNAPSHOT_INTEGRITY'
+    )
+    assert.equal(
+        cli(['replay', report.bundle, '--case', 'counter', '--bundle-sha256', report.bundleSha256], 0)
+            .traceCheck,
+        'matched'
+    )
+    writeFileSync(join(cwd, 'small.mjs'), narrow)
+    after.interval.through--
+    save(file, spec)
+    const expired = run(0)
+    assert.deepEqual(expired.versionSelection.short.applicableRules, [])
+    assert.equal(expired.versionSelection.short.excluded[0].reason, 'outside interval')
+    assert.equal(expired.versionSelection.counter.applicableRules.length, 1)
+    assert.ok(expired.crossVersion.pairs[0].reasons.includes('short rules out of scope'))
+    save(file, { ...spec, versions: [large] })
+    const unknown = run(5)
+    assert.equal(unknown.traceCheck, 'incomplete')
+    assert.equal(unknown.versionSelection.short.status, 'unknown')
+    assert.equal(unknown.versionSelection.short.diagnostics.length, 4)
+    assert.equal(unknown.coverage.counter.steps, 2)
+    assert.equal(unknown.coverage.short, undefined)
+    save(file, { ...spec, versions: [large, small, { ...small, layout: 'duplicate' }] })
+    assert.equal(run(5).versionSelection.short.status, 'ambiguous')
+    assert.throws(() => manifest(JSON.stringify({ ...input, versions: [large] })), failure(2))
+    assert.throws(
+        () =>
+            manifest(
+                JSON.stringify({
+                    ...spec,
+                    versions: [{ ...small, rules: [{ ...after, interval: { from: 5, through: 3 } }] }]
+                })
+            ),
+        failure(2)
+    )
+})
+
 // Acceptance runs after the pinned compiler is installed
 if (process.env.RATTLE_TOLK_RULE_TEST === '1')
     test('Checked snapshot rule follows the direct call and its exact specification', (t) => {
@@ -740,3 +862,65 @@ if (process.env.RATTLE_TOLK_RULE_TEST === '1')
         assert.equal(inline.model.rule, report.model.rule)
         assert.equal(inline.coverage.counter.observations[0].ruleCall, undefined)
     })
+
+test('Compare predicted storage and message bodies after the decoded fields', (t) => {
+    const { input, run, cli, decoder } = project(t, true)
+    const source = readFileSync(decoder, 'utf8')
+    const messages = input.cases[0].messages
+    const owner = Address.parse(messages[0].sender)
+    const predict = (wrong = false, bytes = false, extra = false) => {
+        const cells = messages.map((m, i) => {
+            const post = beginCell()
+                .storeAddress(owner)
+                .storeUint(i + 1, 64)
+                .storeUint(7 * (i + 1) + (wrong && i === 1 ? 1 : 0), 32)
+                .storeUint(0, extra ? 1 : 0)
+                .endCell()
+            const body = beginCell()
+                .storeUint(0x41444431, 32)
+                .storeUint(i + 1, 64)
+                .storeUint(7, 32)
+                .endCell()
+            assert.equal(body.hash().toString('hex'), m.body.hash)
+            return {
+                post: {
+                    boc: post.toBoc({ idx: true }).toString('base64'),
+                    compareCanonicalBytes: bytes,
+                    fields: [{ path: '/counter/n', expected: { bitOffset: 331, bitWidth: extra ? 33 : 32 } }]
+                },
+                bodies: [{ boc: body.toBoc().toString('base64') }]
+            }
+        })
+        writeFileSync(
+            decoder,
+            source.replace('state:{', 'cells:' + JSON.stringify(cells) + '[Number(q)-1],state:{')
+        )
+    }
+    predict()
+    const matched = run(0)
+    const { cells } = matched.coverage.counter.observations[1]
+    assert.equal(cells[0].fields[0].actual.unsigned, '14')
+    assert.equal(cells[0].representation.status, 'equal')
+    assert.equal(cells[1].path, '/sends/0/body')
+    predict(true)
+    const mismatch = run(4)
+    assert.equal(mismatch.error.code, 'CELL_MISMATCH')
+    const difference = mismatch.coverage.counter.observations[1].cells[0]
+    assert.equal(difference.representation.firstDifference.bitOffset, 362)
+    assert.equal(difference.fields[0].expected.unsigned, '15')
+    const replay = cli(
+        ['replay', mismatch.bundle, '--case', 'counter', '--bundle-sha256', mismatch.bundleSha256],
+        4
+    )
+    assert.deepEqual(replay.coverage.counter, mismatch.coverage.counter)
+    predict(false, false, true)
+    const shorter = run(4)
+    assert.equal(shorter.error.code, 'CELL_MISMATCH')
+    const cell = shorter.coverage.counter.observations[0].cells[0]
+    assert.equal(cell.representation.firstDifference.kind, 'width')
+    assert.equal(cell.fields[0].actual.missing, 'Field outside cell')
+    predict(false, true)
+    const changed = run(4)
+    assert.equal(changed.error.code, 'BOC_MISMATCH')
+    assert.equal(changed.coverage.counter.observations[0].cells[0].representation.status, 'equal')
+})

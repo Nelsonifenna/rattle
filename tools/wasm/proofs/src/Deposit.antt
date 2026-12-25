@@ -16,6 +16,8 @@ pub data Code : Type 0 where
   block : ℕ → Code → Code → Code
   branch : ℕ → Code → Code
   choose : Code → Code → Code → Code
+  maximum : Code → Code
+  guard : Code → Code
   greater : Code → Code
   minus : Code → Code
   plus : Code → Code
@@ -30,6 +32,8 @@ encode (call i k) = 16 ∷ i ∷ encode k
 encode (block ty b k) = 2 ∷ ty ∷ (encode b ++ (11 ∷ encode k))
 encode (branch n k) = 12 ∷ n ∷ encode k
 encode (choose t f k) = 4 ∷ 64 ∷ (encode t ++ (5 ∷ (encode f ++ (11 ∷ encode k))))
+encode (maximum k) = 66 ∷ 127 ∷ encode k
+encode (guard k) = [ 4, 64, 65, 6, 16, 0, 0, 11 ] ++ encode k
 encode (greater k) = 86 ∷ encode k
 encode (minus k) = 125 ∷ encode k
 encode (plus k) = 124 ∷ encode k
@@ -41,14 +45,15 @@ abbrev first : Code
 first = get 1 (get 6 (greater (put 7 (get 7 (choose end (branch 1 end) (branch 1 end))))))
 
 abbrev second : Code
-second = get 6 (get 1 (minus (put 9 (get 2 (get 9 (greater (put 8
-    (get 8 (choose end (branch 2 end) end)))))))))
+second = get 1 (get 6 (greater (guard (get 6 (get 1 (minus (put 9 (get 2 (get 9 (greater (put 8
+    (get 8 (choose end (branch 2 end) end)))))))))))))
 
 abbrev refuse : Code
 refuse = get 1 (put 10 (get 10 (branch 2 end)))
 
 abbrev accept : Code
-accept = get 1 (get 2 (plus (put 5 (get 5 (branch 0 (trap end))))))
+accept = get 1 (maximum (get 2 (minus (greater (guard
+    (get 1 (get 2 (plus (put 5 (get 5 (branch 0 (trap end))))))))))))
 
 abbrev pub body : Code
 body = block 126 (get 0 (call 17 (put 6
@@ -101,12 +106,17 @@ mod _ (limit : ℕ → ℕ) where
         → Run a (k ∷ ks) ls [] t n → Run (choose a b k) ks ls [ 1 ] t n
     no-arm : {a b k : Code} {ks : List Code} {ls t : List ℕ} {n : ℕ}
         → Run b (k ∷ ks) ls [] t n → Run (choose a b k) ks ls [ 0 ] t n
+    push-max : {k : Code} {ks : List Code} {ls s t : List ℕ} {n : ℕ}
+        → Run k ks ls (18446744073709551615 ∷ s) t n → Run (maximum k) ks ls s t n
+    -- A nonzero condition calls rattle.abort(6). It cannot produce a return.
+    pass : {k : Code} {ks : List Code} {ls t : List ℕ} {n : ℕ}
+        → Run k ks ls [] t n → Run (guard k) ks ls [ 0 ] t n
     above : {x y : ℕ} {k : Code} {ks : List Code} {ls t : List ℕ} {n : ℕ}
         → y < x → Run k ks ls [ 1 ] t n → Run (greater k) ks ls [ y, x ] t n
     within : {x y : ℕ} {k : Code} {ks : List Code} {ls t : List ℕ} {n : ℕ}
         → (y < x → ⊥) → Run k ks ls [ 0 ] t n → Run (greater k) ks ls [ y, x ] t n
-    sub : {x y : ℕ} {k : Code} {ks : List Code} {ls t : List ℕ} {n : ℕ}
-        → (x < y → ⊥) → Run k ks ls [ x - y ] t n → Run (minus k) ks ls [ y, x ] t n
+    sub : {x y : ℕ} {k : Code} {ks : List Code} {ls s t : List ℕ} {n : ℕ}
+        → (x < y → ⊥) → Run k ks ls ((x - y) ∷ s) t n → Run (minus k) ks ls (y ∷ x ∷ s) t n
     add : {x y : ℕ} {k : Code} {ks : List Code} {ls t : List ℕ} {n : ℕ}
         → Run k ks ls [ (x + y) % 18446744073709551616 ] t n → Run (plus k) ks ls [ y, x ] t n
     ask : {a : ℕ} {k : Code} {ks : List Code} {ls t : List ℕ} {n : ℕ}
@@ -126,6 +136,8 @@ mod _ (limit : ℕ → ℕ) where
   unique (jump h p) (jump g q) = unique p (rw (some-injective _ _ (sym h ∙ g)) q)
   unique (yes-arm p) (yes-arm q) = unique p q
   unique (no-arm p) (no-arm q) = unique p q
+  unique (push-max p) (push-max q) = unique p q
+  unique (pass p) (pass q) = unique p q
   unique (above h p) (within g q) = absurd (g h)
   unique (within h p) (above g q) = absurd (h g)
   unique (above h p) (above g q) = unique p q
@@ -142,30 +154,34 @@ mod _ (limit : ℕ → ℕ) where
   abbrev pub args : ℕ → ℕ → ℕ → List ℕ
   args a b x = a ∷ b ∷ x ∷ initial frame
 
-  execute : (a b x : ℕ)
+  execute : (a b x : ℕ) → limit a < 18446744073709551616
       → (over : Dec (limit a < b)) → (full : Dec (limit a - b < x))
       → Run body [] (args a b x) [] [ a ] (credit b x (limit a) over full)
   unfolding credit replicate
-  execute a b x (yes h) _ =
+  execute a b x bound (yes h) _ =
       enter (read refl (invoke via-host (write (enter (enter (enter (enter (read refl (read refl
       (above h (write (read refl (yes-arm (resume (jump refl (read refl (write (read refl (jump refl
       (finish))))))))))))))))))))
-  execute a b x (no ok) (yes h) =
+  execute a b x bound (no ok) (yes h) =
       enter (read refl (invoke via-host (write (enter (enter (enter (enter (read refl (read refl
-      (within ok (write (read refl (no-arm (jump refl (read refl (read refl (sub ok (write (read refl
+      (within ok (write (read refl (no-arm (jump refl (read refl (read refl (within ok (pass
+      (read refl (read refl (sub ok (write (read refl
       (read refl (above h (write (read refl (yes-arm (resume (resume (read refl (write (read refl
-      (jump refl (finish)))))))))))))))))))))))))))))))
-  execute a b x (no ok) (no room) =
+      (jump refl (finish)))))))))))))))))))))))))))))))))))
+
+  execute a b x bound (no ok) (no room) =
       enter (read refl (invoke via-host (write (enter (enter (enter (enter (read refl (read refl
-      (within ok (write (read refl (no-arm (jump refl (read refl (read refl (sub ok (write (read refl
-      (read refl (within room (write (read refl (no-arm (jump refl (resume (read refl (read refl (add
-      (write (read refl (jump refl (finish)))))))))))))))))))))))))))))))))
+      (within ok (write (read refl (no-arm (jump refl (read refl (read refl (within ok (pass
+      (read refl (read refl (sub ok (write (read refl
+      (read refl (within room (write (read refl (no-arm (jump refl (resume (read refl (push-max (read refl (sub {x = 18446744073709551615} {y = x} (λ h. omega)
+      (within {x = b} {y = 18446744073709551615 - x} (λ h. omega) (pass (read refl (read refl (add
+      (write (read refl (jump refl (finish)))))))))))))))))))))))))))))))))))))))))))
 
   pub theorem : (a b x : ℕ) → limit a < 18446744073709551616
       → Run body [] (args a b x) [] [ a ]
         (policy b x (limit a) (dec_lt (limit a) (b + x)))
   theorem a b x bound = rw (sym (checked-credit b x (limit a) bound))
-      (execute a b x (dec_lt (limit a) b) (dec_lt (limit a - b) x))
+      (execute a b x bound (dec_lt (limit a) b) (dec_lt (limit a - b) x))
 
 
 -- Fixed module profile. Type 3 takes one i64 and type 5 takes three.
@@ -186,7 +202,7 @@ header =
     [ 2, 127, 1, 65, 128, 128, 132, 4, 11, 127, 1, 65, 128, 128, 136, 4, 11 ] ++
     [ 7, 53, 5, 9, 99, 97, 108, 108, 98, 97, 99, 107, 115, 1, 0, 6 ] ++
     [ 99, 114, 101, 100, 105, 116, 0, 16, 6, 109, 101, 109, 111, 114, 121, 2, 0, 6, 95 ] ++
-    [ 115, 116, 97, 114, 116, 0, 14, 10, 114, 97, 116, 116, 108, 101, 95, 109, 97, 112, 0, 4, 10, 183, 7, 14 ]
+    [ 115, 116, 97, 114, 116, 0, 14, 10, 114, 97, 116, 116, 108, 101, 95, 109, 97, 112, 0, 4, 10, 212, 7, 14 ]
 
 -- Body lengths below 256 use one or two unsigned LEB bytes
 abbrev pub sizes : List (List ℕ) → List ℕ
@@ -208,8 +224,7 @@ abbrev pub Checked : List ℕ → List (List ℕ) → List ℕ → Type 0
 Checked bytes runtime names =
     (sizes runtime ≡ [ 123, 84, 72, 70, 90, 25, 45, 45, 48, 190, 4, 25 ])
     × (length names ≡ 234)
-    × (bytes ≡ header ++ (framed runtime ++ (94 ∷ (exported ++
-        (20 ∷ (wrapper ++ (0 ∷ 234 ∷ 1 ∷ names)))))))
+    × (bytes ≡ header ++ (framed runtime ++ (framed [ exported, wrapper ] ++ (0 ∷ 234 ∷ 1 ∷ names))))
     × ((limit : ℕ → ℕ) (a b x : ℕ) → limit a < 18446744073709551616
         → Run limit body [] (args limit a b x) [] [ a ]
             (policy b x (limit a) (dec_lt (limit a) (b + x))))

@@ -1,7 +1,10 @@
+// Modified by ever-guild/rattle to preserve strict MIR integer faults
 use crate::classes::{Class, Scalar, is_wide, scalar_class};
-use crate::compiler::{Compiler, IMPORT_REMAINDER, Lower, no};
+use crate::compiler::{
+    ABORT_DIVISION_BY_ZERO, ABORT_OVERFLOW, ABORT_SHIFT, Compiler, IMPORT_REMAINDER, Lower, no,
+};
 use crate::wasm::code::{ValType, op};
-use mir::{BinaryOp, Format, IntTy, Mode, Operand, Rounding, UnaryOp};
+use mir::{BinaryOp, Format, IntTy, Mode, Operand, Rounding, UnaryOp, WideOp};
 
 #[derive(Clone, Copy)]
 struct Ops {
@@ -261,6 +264,147 @@ impl<'p> Compiler<'p> {
         Ok(())
     }
 
+    // Check an unsigned sum or difference before the native operation. MIR
+    // scalar operands are locals or literals, so reading them has no effects.
+    fn guard_unsigned(
+        &mut self,
+        int: IntTy,
+        left: Operand,
+        right: Operand,
+        add: bool,
+    ) -> Lower<()> {
+        let long = int.width() == 64;
+        let class = scalar_class(Scalar::Int(int));
+        let o = ops(long);
+        let max = int_bounds(int).1 as u64;
+        if let Operand::Constant(_, b) = right {
+            let b = b & max;
+            let bound = if add { max - b } else { b };
+            if let Operand::Constant(_, a) = left {
+                let a = a & max;
+                if (add && a <= bound) || (!add && a >= bound) {
+                    return Ok(());
+                }
+            }
+            self.push_class(left, class)?;
+            self.constant(long, bound as i64);
+            self.f.code.op(if add { o.gt_u } else { o.lt_u });
+        } else if add {
+            self.push_class(left, class)?;
+            self.constant(long, max as i64);
+            self.push_class(right, class)?;
+            self.f.code.op(o.sub);
+            self.f.code.op(o.gt_u);
+        } else {
+            self.push_class(right, class)?;
+            self.push_class(left, class)?;
+            self.f.code.op(o.gt_u);
+        }
+        self.abort_if(ABORT_OVERFLOW);
+        Ok(())
+    }
+
+    fn strict_word(
+        &mut self,
+        operation: WideOp,
+        int: IntTy,
+        left: Operand,
+        right: Operand,
+    ) -> Lower<()> {
+        let a = self.temp(ValType::I64);
+        let b = self.temp(ValType::I64);
+        let r = self.temp(ValType::I64);
+        self.push_extended(left, int.is_signed())?;
+        self.f.code.local_set(a);
+        self.push_extended(right, int.is_signed())?;
+        self.f.code.local_set(b);
+        self.f.code.local_get(a);
+        self.f.code.local_get(b);
+        self.f.code.op(match operation {
+            WideOp::OverflowingAdd => op::I64_ADD,
+            WideOp::OverflowingSub => op::I64_SUB,
+            _ => op::I64_MUL,
+        });
+        self.f.code.local_set(r);
+        self.overflow_flag(int, operation, a, b, r);
+        self.abort_if(ABORT_OVERFLOW);
+        self.f.code.local_get(r);
+        if int.width() < 64 {
+            self.f.code.op(op::I32_WRAP_I64);
+        }
+        Ok(())
+    }
+
+    // Rattle checks the quotient even for a remainder. Core WASM rem_s
+    // would otherwise return zero for MIN % -1.
+    fn guard_divisor(
+        &mut self,
+        int: IntTy,
+        mode: Mode,
+        left: Operand,
+        right: Operand,
+    ) -> Lower<()> {
+        let long = int.width() == 64;
+        let class = scalar_class(Scalar::Int(int));
+        let o = ops(long);
+        let mask = u64::MAX >> (64 - int.width());
+        let constant = match right {
+            Operand::Constant(_, bits) => Some(bits & mask),
+            _ => None,
+        };
+        if constant == None || constant == Some(0) {
+            self.push_class(right, class)?;
+            self.constant(long, 0);
+            self.f.code.op(o.eq);
+            self.abort_if(ABORT_DIVISION_BY_ZERO);
+        }
+        if int.is_signed() && mode == Mode::Strict && (constant == None || constant == Some(mask)) {
+            self.push_class(left, class)?;
+            self.constant(long, int_bounds(int).0);
+            self.f.code.op(o.eq);
+            self.push_class(right, class)?;
+            self.constant(long, -1);
+            self.f.code.op(o.eq);
+            self.f.code.op(op::I32_AND);
+            self.abort_if(ABORT_OVERFLOW);
+        }
+        Ok(())
+    }
+
+    // Check the entire count before reducing it to the WASM operand width.
+    // In particular, 2^64 is not a shift by zero.
+    pub fn push_shift(&mut self, right: Operand, long: bool, width: u32, mode: Mode) -> Lower<()> {
+        if mode != Mode::Strict {
+            return self.push_amount(right, long, width);
+        }
+        match self.operand_class(right)? {
+            Class::I32 | Class::I64 => {
+                self.push_extended(right, false)?;
+                self.f.code.i64_const(width as i64);
+                self.f.code.op(op::I64_GE_U);
+                self.abort_if(ABORT_SHIFT);
+                self.push_extended(right, false)?;
+            }
+            Class::Memory => {
+                let (low, high) = self.halves(right)?;
+                self.f.code.local_get(high);
+                self.f.code.i64_const(0);
+                self.f.code.op(op::I64_NE);
+                self.f.code.local_get(low);
+                self.f.code.i64_const(width as i64);
+                self.f.code.op(op::I64_GE_U);
+                self.f.code.op(op::I32_OR);
+                self.abort_if(ABORT_SHIFT);
+                self.f.code.local_get(low);
+            }
+            _ => return no("a shift by a value that is not an integer"),
+        }
+        if !long {
+            self.f.code.op(op::I32_WRAP_I64);
+        }
+        Ok(())
+    }
+
     fn int_binary(
         &mut self,
         operator: BinaryOp,
@@ -279,6 +423,19 @@ impl<'p> Compiler<'p> {
             BinaryOp::Shl(_) | BinaryOp::Shr(_) | BinaryOp::RotateLeft | BinaryOp::RotateRight => {
                 return self.shift(operator, int, left, right);
             }
+            BinaryOp::Add(Mode::Strict) | BinaryOp::Sub(Mode::Strict) if !signed => {
+                self.guard_unsigned(int, left, right, matches!(operator, BinaryOp::Add(_)))?;
+            }
+            BinaryOp::Add(Mode::Strict) => {
+                return self.strict_word(WideOp::OverflowingAdd, int, left, right);
+            }
+            BinaryOp::Sub(Mode::Strict) => {
+                return self.strict_word(WideOp::OverflowingSub, int, left, right);
+            }
+            BinaryOp::Mul(Mode::Strict) => {
+                return self.strict_word(WideOp::OverflowingMul, int, left, right);
+            }
+            BinaryOp::Div(mode) | BinaryOp::Rem(mode) => self.guard_divisor(int, mode, left, right)?,
             _ => {}
         }
 
@@ -411,13 +568,13 @@ impl<'p> Compiler<'p> {
         let o = ops(is_long);
         self.push_class(left, class)?;
         match operator {
-            BinaryOp::Shl(_) => {
-                self.push_amount(right, is_long, width)?;
+            BinaryOp::Shl(mode) => {
+                self.push_shift(right, is_long, width, mode)?;
                 self.f.code.op(o.shl);
                 self.canonical(scalar);
             }
-            BinaryOp::Shr(_) => {
-                self.push_amount(right, is_long, width)?;
+            BinaryOp::Shr(mode) => {
+                self.push_shift(right, is_long, width, mode)?;
                 self.f.code.op(if int.is_signed() { o.shr_s } else { o.shr_u });
             }
             _ => {
@@ -702,6 +859,10 @@ impl<'p> Compiler<'p> {
         let o = ops(is_long);
         match operator {
             UnaryOp::Neg => {
+                self.push_class(source, class)?;
+                self.constant(is_long, int_bounds(int).0);
+                self.f.code.op(if int.is_signed() { o.eq } else { o.ne });
+                self.abort_if(ABORT_OVERFLOW);
                 self.constant(is_long, 0);
                 self.push_class(source, class)?;
                 self.f.code.op(o.sub);
@@ -718,6 +879,12 @@ impl<'p> Compiler<'p> {
                 let value = self.temp(val);
                 self.push_class(source, class)?;
                 self.f.code.local_set(value);
+                if mode == Mode::Strict && int.is_signed() {
+                    self.f.code.local_get(value);
+                    self.constant(is_long, int_bounds(int).0);
+                    self.f.code.op(o.eq);
+                    self.abort_if(ABORT_OVERFLOW);
+                }
                 self.constant(is_long, 0);
                 self.f.code.local_get(value);
                 self.f.code.op(o.sub);

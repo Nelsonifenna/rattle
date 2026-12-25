@@ -1,0 +1,104 @@
+-- The adapter asks twice for a fresh page. Decode both exports from the
+-- unbundled Core module. Reject any other call or second growth request.
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌
+from RattleWasm.Numeric use Scalar, i32, i64
+from RattleWasmOutput.CounterCode use Code, call, decode, done
+from RattleWasmOutput.CounterImage use Function, Program
+from RattleWasmOutput.CounterMachine use
+    Frame, State, Step, Store, active, frame, grow, invoke, next, parameters, step, trap,
+    unsupported
+from RattleWasmOutput.CounterMemory use Bytes, Memory, insert
+from RattleWasmOutput.Sections use command-export, ◌>>=◌
+from RattleWasmOutput.Source use ascii
+from native.Bool use eqb
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+record Routines : Type 0 where
+  slot : ℕ
+  map-code : Code
+  alloc-code : Code
+
+abbrev signatures : (Bytes × Bytes) → (Bytes × Bytes) → Bool
+signatures ([ a ], [ b ]) ([ c, d, e, f ], [ g ]) =
+    eqb a 126 && eqb b 126 && eqb c 127 && eqb d 127 && eqb e 127 && eqb f 127 && eqb g 127
+signatures _ _ = false
+
+abbrev read : Bytes → Option Routines
+read file = command-export file (ascii "rattle_map") >>= λ m.
+    command-export file (ascii "cabi_realloc") >>= λ a.
+    cond (signatures m.1 a.1 && locals m.2.locals a.2.locals)
+      (decode m.2.code >>= λ f.
+        decode a.2.code >>= λ g. some (record { slot = m.0; map-code = f; alloc-code = g }))
+      none
+  where
+    locals : List Scalar → List Scalar → Bool
+    locals [ i32, i32, i64 ] [ i32 ] = true
+    locals _ _ = false
+
+-- This command imports two functions. Resolve the map by its actual
+-- export index and push a continuation with the allocator's locals.
+abbrev advance : Program → Routines → State → Step
+advance p lib (active (frame (call i k) [ size ] ls bound results []) [ caller ] st) =
+    let f : Function = record { parameters = 1; locals = 3; results = 1; code = lib.map-code } in
+    cond (eqb i lib.slot) (invoke p ls bound results [] [ caller ] st f k (parameters 1 [ size ] 0))
+      unsupported
+advance _ _ (active (frame (call _ _) _ _ _ _ _) _ _) = unsupported
+advance p _ state = step p state
+
+pub data Result : Type 0 where
+  address : ℕ → Store → Result
+  stopped : Store → Result
+
+abbrev finish : ℕ → Result → Option Result
+finish zero result = some result
+finish _ _ = none
+
+mod _ (p : Program) (lib : Routines) (grant : Bool) where
+  abbrev follow : (ℕ → State → Option Result) → ℕ → Store → Step → Option Result
+  follow more need _ (next s) = more need s
+  follow more (suc need) _ (grow amount success failure) =
+      cond (eqb amount (suc need)) (more 0 (cond grant success failure)) none
+  follow _ need st trap = finish need (stopped st)
+  follow _ _ _ _ = none
+
+  abbrev run : ℕ → ℕ → State → Option Result
+  run zero _ _ = none
+  run (suc _) need (active (frame done [ value ] _ _ _ []) [] st) = finish need (address value st)
+  run (suc fuel) need (active f cs st) = follow (run fuel) need st (advance p lib (active f cs st))
+
+abbrev initial : ℕ → Memory → ℕ → Store
+initial sp ram pages = record { stack = sp; heap = pages * 65536; pages = pages; ram = ram }
+
+-- Stop when the result reaches the caller. Read the store from this
+-- continuation, after the callee has completed its last instruction.
+abbrev caller : Frame
+caller = frame done [] 0 0 1 []
+
+-- Both calls in the Wasmtime 52.0.1 command adapter use (0, 0, 8, 65536).
+mod _ (file : Bytes) (p : Program) (sp : ℕ) (ram : Memory) (pages need : ℕ) where
+  abbrev alloc : Bool → Option Result
+  alloc grant = read file >>= λ lib.
+      let args = insert (insert 0 128 64 8) 192 64 65536 in
+      run p lib grant 128 need
+        (active (frame lib.alloc-code [] args 5 1 []) [ caller ] (initial sp ram pages))
+
+  abbrev guest : Bool → Option Result
+  guest grant = read file >>= λ lib.
+      run p lib grant 128 need
+        (active (frame lib.map-code [] 65536 4 1 []) [ caller ] (initial sp ram pages))
+
+  pub record Request (ptr after : ℕ) : Type 0 where
+    pub adapter-granted : alloc true ≡ some (address ptr (initial sp ram after))
+    pub adapter-denied : alloc false ≡ some (stopped (initial sp ram pages))
+    pub guest-granted : guest true ≡ some (address ptr (initial sp ram after))
+    pub guest-denied : guest false ≡ some (address 0 (initial sp ram pages))
+
+-- The guest can request its page before, between or after the two adapter
+-- calls. At each boundary the caller may have changed the stack and RAM.
+pub record Pages (file : Bytes) : Type 0 where
+  pub first : (p : Program) (sp : ℕ) (ram : Memory) → Request file p sp ram 130 31 10485760 161
+  pub second : (p : Program) (sp : ℕ) (ram : Memory) → Request file p sp ram 161 32 12582912 193
+  pub third : (p : Program) (sp : ℕ) (ram : Memory) → Request file p sp ram 193 32 14680064 225

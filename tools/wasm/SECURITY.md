@@ -9,6 +9,7 @@ Build trusted projects with a verified compiler and a matching source tree. Run 
 | [MIR generator](vendor/src/) and worker pool | [prepare.sh](prepare.sh) checks the compiler and tree. The generator link uses `--unproved`. [inspect.mjs](inspect.mjs) reads call targets from the module, rejects imported functions in exports and callback slots and checks memory limits | Compare with the interpreter, reject fallback traps and run the [swizzle regression](tests/profile.test.mjs) |
 | [MIR reader](vendor/src/main.rs) | Read the foreign names after the two item tables. Require a common type depth and unique IDs within each table across all input files | [Recompute the checksum](tests/vector-access.rt) for malformed payloads and check that the generator writes no module |
 | [Vector lowering](vendor/src/vector.rs) | Check each active address before conversion and each index before computing a lane address. An inactive lane may carry an invalid pointer | Run the [MIR cases](tests/vector-access.rt) against the installed generator and check the [sentinel bytes](tests/vector-access.mjs) after each call |
+| [Integer arithmetic](../../spec/wasm.spec.md#strict-integer-arithmetic) | A library host must stop on `rattle.abort(6)`, `rattle.abort(7)` and `rattle.abort(8)`. The [proof](proofs/output/src/StrictGuest.antt) covers adding and subtracting a constant in a pure `u32` export | [Check](tests/arithmetic.test.mjs) all 8-bit operand pairs and the boundaries through 128 bits. [Change](tests/pure.test.mjs) the guard or its abort code and require fresh evidence to fail |
 | [Exact casts](vendor/src/casts.rs) | A library host must stop on `rattle.abort(5)`. The [two export proofs](proofs/output/src/CastExports.antt) assume engine validation and a fresh call frame. The host model preserves the store and earlier events | [Change](tests/casts.test.mjs) the source, ABI, MIR, import, upper bound or abort code. Keep prior output on Node.js, in both browsers and under Preview 1 |
 | [Pure exports](proofs/output/src/PureLink.antt) | Read the entire source and ABI, reject duplicate keys and names, resolve all functions in a shared MIR program and check every exported body in the validated module. A call needs a fresh frame and the abort contract. The proof excludes host code and unused helpers | [Change](tests/pure.test.mjs) one source operand, a MIR name, an export slot, a remainder instruction or a host assumption and ask for fresh evidence |
 | [Entry layout](proofs/output/src/Layout.antt) | The [section reader](proofs/output/src/Sections.antt) derives the integer Core projection for small entries. The engine validates all sections | Redirect `_start`, change memory limits or rename the credit import and require AnTT to reject each valid module |
@@ -38,13 +39,19 @@ git diff b91791ecc:wasm-model/src HEAD:tools/wasm/proofs/model/src
 
 The default guest has no FFI or WASI grants. Shared memory requires the worker profile. A deadline limits a test run and says nothing about whether an arbitrary program terminates
 
-The [spawn control](tests/threads.test.mjs) probes each slot once. A child can finish after its probe and leave a free slot when the host reports `worker-limit`. The [pool proof](proofs/output/src/ConcurrencySimulation.antt) counts held, sent and started slots once. A failed reservation can increase the atomic counter to 17 without creating a seventeenth child. Delivery can start slot 15 before slot 14. Shutdown discards late messages. Execution before the earlier slot starts and fair progress remain open
+The [spawn control](tests/threads.test.mjs) probes each slot once. A child can finish after its probe and leave a free slot when the host reports `worker-limit`. The [pool proof](proofs/output/src/ConcurrencySimulation.antt) counts held, sent and started slots once. A failed reservation can increase the atomic counter to 17 without creating a seventeenth child. Delivery can start slot 15 before slot 14. Shutdown discards late messages. The [worker test](tests/worker-run.antt) checks both guest jobs before the earlier slot starts
+
+The [scan](proofs/output/src/WorkerProgress.antt) requires a turn for each runnable caller. The [join](proofs/output/src/WorkerJoin.antt) assumes the child stores its completion flag, the flag stays visible and selected notifications arrive. A fault stops the supervisor even if the parent is asleep. A guest that never releases its flag can leave a join blocked
 
 The [worker pool](host.mjs) serializes writes to the shared output buffer. The supervising thread reads the published length without taking the lock, so it can stop a guest in the middle of a write
 
 The [FFI adapter](tests/ffi/) runs with Node.js privileges. Inspect its source and dependencies before use. A matching signature leaves the implementation, side effects, pointer checks and callback behavior in the host's hands
 
 In the library profile the application controls imports, memory and budgets. Apply the same rules in each embedding. A WASI preopen grants access to the selected directory. Use a fresh directory with only the files required by the guest
+
+For [WASI components](README.md#choose-the-wasi-version) inspect the final interfaces before granting access. The 0.2 adapter can import clocks and files even when the Core guest only prints. The [driver](driver.mjs) checks its digest and uses the guest page allocator for the adapter stack and state. A different adapter needs its own allocation and exit checks
+
+The 0.3 example reads the command arguments into a separate 1 MiB memory and passes only their count to the verified function. Its wrapper and the runtime lie outside the certificate
 
 ## Check the evidence
 

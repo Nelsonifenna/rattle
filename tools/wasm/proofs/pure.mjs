@@ -100,7 +100,7 @@ export function checkLibrary(project, scratch, terms, kit) {
             )
         throw Error(
             'No pure-u32 certificate. Check the names, types and order of all exports in ffi.json. ' +
-                'Expected one u32 input and an identity, a literal, & | ^ / % with a constant, ' +
+                'Expected one u32 input and an identity, a literal, + - & | ^ / % with a constant, ' +
                 'or a cast to u8 or i32. Division and remainder need a nonzero divisor.\n' +
                 error.message,
             { cause: error }

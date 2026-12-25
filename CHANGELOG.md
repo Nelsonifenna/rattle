@@ -2,10 +2,12 @@
 
 ## Unreleased
 
+- Proved [signed division, rounding and the ADD and QADD stack rules](tvm-model/CLAIM.md#signed-arithmetic) in AnTT and checked 36 Fift results
 - Indexed [919 TVM instructions](tvm-model/COVERAGE.md) and compared [24 arithmetic programs](tvm-model/README.md) in Lean and Fift
 - Reported the module, definition, goal and kind of a [rejected Tolk proof](tools/tolk/README.md#read-the-result) in JSON
 - Linked [checked Rattle rules](tools/tolk/README.md#check-a-rule-used-by-the-model) to their calls and reported snapshot properties separately from trace matches
 - Listed the selected [Tolk driver](tools/tolk/README.md#identify-the-installed-driver), supported commands and schema versions in `doctor --json` even when a tool is missing
+- Selected [snapshot models by code hash](tools/tolk/README.md#select-a-model-by-code-hash) and located the first differing bit or reference in predicted TON cells
 - Checked the nominal value and [offline replay](tools/tolk/tests/snapshot.test.ts) of internal messages sent with mode `1` in saved account traces
 - Checked [required snapshot fields](tools/tolk/README.md#require-snapshot-fields) against the model, local execution and saved transactions
 
@@ -16,16 +18,22 @@
 - Followed [nested callbacks](tools/wasm/tests/foreign.test.mjs) through guest memory
 - Checked the [final Preview 1 module](tools/wasm/tests/preview.test.mjs) and proved how its write adapter handles short counts, errors and excessive counts
 - Kept all three [Counter results](tools/wasm/tests/acceptance.mjs) and reported which runner first wrote a different line
+- Added [`rattle-wasm build --wasi --component ADAPTER`](tools/wasm/README.md#wrap-a-preview-1-command). The Wasmtime adapter now uses the guest allocator, so [collections](tools/wasm/vendor/diagnostic/collections/main.rs) prints all 637 bytes
+- Checked [both answers to each page request](spec/wasm.spec.md#check-the-command-allocator) in AnTT. The guest can allocate before, between or after the adapter calls
+- Ran a [Rattle argument check](tools/wasm/README.md#check-argument-pairs-with-wasi-03) as a WASI 0.3 command. Checked the same Preview 1 output and file grants with and without a [WASI 0.2 adapter](tools/wasm/README.md#wrap-a-preview-1-command)
 - Added a [WASM skill](skills/rattle-wasm/SKILL.md) and a [deposit example](docs/index.md#run-a-wasm-library) that shares one module between JavaScript and Go
+- Compared [549 calls to seven WASM exports](tools/wasm/tests/exports.test.mjs) with the MIR interpreter and native Linux code
 - Updated the [agent prompts](docs/llms.txt) to reuse the project pin, prebuilt tools and expected behavior for native programs, Tolk, WebAssembly and AnTT
 - Documented how to [check a standalone AnTT library](docs/index.md#check-an-antt-library) with the checker included in the WASM archive
 - Allowed comments and quoted literals such as `"thread"` in the [standalone WASM profiles](tools/wasm/tests/source.test.mjs) and rejected external modules across comments
 - Selected both WASM and installer checks when the [report validator](tools/wasm/tests/validate-report.mjs) changes alone
+- Stopped WASM on [integer overflow, division by zero and invalid shifts](spec/wasm.spec.md#strict-integer-arithmetic). AnTT checks `x + k` and `x - k` for every `u32` input and constant in a pure export
 - Checked [user-defined u32 exports](tools/wasm/README.md#check-your-own-u32-exports) for every input with `rattle-wasm prove` and `rattle-wasm verify`. The [seconds example](tools/wasm/examples/seconds/) splits 125 seconds into two minutes and five seconds
 - Stopped WASM before [an exact cast](tools/wasm/tests/casts/loss.rt) can turn `256u32` into `0u8`. Checked [two exports](tools/wasm/proofs/output/src/CastExports.antt) for every `u32` input in AnTT
 - Derived the [three Counter writes](tools/wasm/proofs/output/src/CounterTrace.antt) from the installed module in AnTT and rejected a redirect to stderr and a trap before output
 - Reproduced [redirected writes and a trap in Counter](tools/wasm/tests/address.test.mjs) and [worker reuse before an earlier send](tools/wasm/tests/threads.test.mjs)
 - Recorded the [remaining proof obligations](spec/wasm.spec.md#candidate-evidence-and-next-decisions) and kept all tagged releases blocked, including Tolk
+- Proved [worker reuse and two separate writes before collection](tools/wasm/tests/worker-run.antt) and checked how [waiting parents](tools/wasm/proofs/output/src/WorkerJoin.antt) observe a child's completion flag
 - Checked [out-of-order worker startup](tools/wasm/tests/threads.test.mjs) and late messages after shutdown
 - Checked the [linked Counter write call](tools/wasm/proofs/output/src/CounterExecution.antt) against the `sys.write` import
 - Counted [reserved worker slots](tools/wasm/proofs/output/src/ConcurrencySimulation.antt) before startup and checked two callers racing for the last slot

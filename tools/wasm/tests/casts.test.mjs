@@ -5,6 +5,7 @@ import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { test } from 'node:test'
 import { list } from '../proofs/deposit.mjs'
+import { expectedExit } from './results.mjs'
 
 const home = resolve(process.env.RATTLE_HOST_HOME || join(import.meta.dirname, '..'))
 const load = (file) => import(pathToFileURL(join(home, file)))
@@ -59,6 +60,7 @@ fn main() {
         assert.equal(mir.outcome, result === null ? 'faulted: LossyCast' : 'returned 0')
         assert.equal(wasm.reason, result === null ? 'lossy-cast' : 'return')
         assert.equal(wasm.code, result === null ? 1 : 0)
+        assert.deepEqual(expectedExit(mir.outcome), { reason: wasm.reason, code: wasm.code })
         assert.equal(mir.stdout.toString(), result === null ? 'before\n' : `before\n${result}\n`)
         assert.deepEqual(wasm.stdout, mir.stdout)
     }
@@ -191,6 +193,21 @@ test('Check exact floats before rounding, saturation or the loss of negative zer
         ['f64', 'i64', [[0, 0n], [-0], [NaN], [1.5], [2 ** 53, 1n << 53n], [2 ** 53 + 2]]],
         ['f64', 'u8', [[-1], [0, 0], [255, 255], [256]]],
         ['f64', 'i8', [[-129], [-128, -128], [127, 127], [128]]],
+        [
+            'i32',
+            'f32',
+            [
+                [-(2 ** 31)],
+                [-(2 ** 24) - 2],
+                [-(2 ** 24) - 1],
+                [-(2 ** 24), -(2 ** 24)],
+                [2 ** 24, 2 ** 24],
+                [2 ** 24 + 1],
+                [2 ** 24 + 2],
+                [2 ** 31 - 1]
+            ]
+        ],
+        ['u32', 'f32', [[0, 0], [2 ** 24, 2 ** 24], [2 ** 24 + 1], [2 ** 24 + 2], [2 ** 32 - 1]]],
         ['i64', 'f32', [[1n << 24n, 2 ** 24], [-(1n << 24n) - 1n], [(1n << 24n) + 2n]]],
         ['u64', 'f64', [[1n << 53n, 2 ** 53], [(1n << 53n) + 1n], [(1n << 64n) - 1n]]],
         ['f64', 'f32', [[1.5, 1.5], [-0, -0], [Infinity, Infinity], [1.1], [NaN]]],

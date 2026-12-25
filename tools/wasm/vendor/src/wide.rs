@@ -1,10 +1,10 @@
-// Modified by ever-guild/rattle to check both words of an exact cast
+// Modified by ever-guild/rattle to check both words of exact casts and arithmetic
 use crate::casts::CastKind;
 use crate::classes::{Class, Scalar, is_signed, is_wide, scalar_class};
-use crate::compiler::{Addr, Compiler, Lower, Slot, no};
+use crate::compiler::{ABORT_DIVISION_BY_ZERO, ABORT_OVERFLOW, Addr, Compiler, Lower, Slot, no};
 use crate::wasm::code::{ValType, op};
 use layout::Concrete;
-use mir::{BinaryOp, IntTy, Local, Operand, UnaryOp, WideOp};
+use mir::{BinaryOp, IntTy, Local, Mode, Operand, UnaryOp, WideOp};
 
 impl<'p> Compiler<'p> {
     pub fn halves(&mut self, source: Operand) -> Lower<(u32, u32)> {
@@ -78,11 +78,11 @@ impl<'p> Compiler<'p> {
         let signed = is_signed(scalar);
         let a = self.halves(left)?;
         match operator {
-            BinaryOp::Shl(_) | BinaryOp::Shr(_) => {
+            BinaryOp::Shl(mode) | BinaryOp::Shr(mode) => {
                 let to = self.wide_target(slot)?;
                 self.f.code.local_get(a.0);
                 self.f.code.local_get(a.1);
-                self.push_amount(right, true, 128)?;
+                self.push_shift(right, true, 128, mode)?;
                 let helper = match (operator, signed) {
                     (BinaryOp::Shl(_), _) => self.runtime.shl_wide,
                     (_, true) => self.runtime.sar_wide,
@@ -136,10 +136,57 @@ impl<'p> Compiler<'p> {
                 self.f.code.op(op::I32_SUB);
                 self.finish(target, Class::I32)
             }
-            BinaryOp::Add(mode) | BinaryOp::Sub(mode) => {
-                if mode == mir::Mode::Saturating {
-                    return no("a saturating 128-bit sum");
+            BinaryOp::Add(mode) | BinaryOp::Sub(mode) | BinaryOp::Mul(mode)
+                if mode == Mode::Strict || mode == Mode::Saturating => {
+                let to = self.wide_target(slot)?;
+                let operation = match operator {
+                    BinaryOp::Add(_) => WideOp::OverflowingAdd,
+                    BinaryOp::Sub(_) => WideOp::OverflowingSub,
+                    _ => WideOp::OverflowingMul,
+                };
+                let negative = self.temp(ValType::I32);
+                if signed && mode == Mode::Saturating {
+                    // A sum or difference overflows toward the sign of a.
+                    // A product is negative if the operands have opposite signs.
+                    self.f.code.local_get(a.1);
+                    if operation == WideOp::OverflowingMul {
+                        self.f.code.local_get(b.1);
+                        self.f.code.op(op::I64_XOR);
+                    }
+                    self.f.code.i64_const(0);
+                    self.f.code.op(op::I64_LT_S);
+                    self.f.code.local_set(negative);
                 }
+                let (low, high, flag) = self.wide_arithmetic(operation, signed, a, b)?;
+                self.f.code.local_get(flag);
+                if mode == Mode::Strict {
+                    self.abort_if(ABORT_OVERFLOW);
+                } else {
+                    self.f.code.if_();
+                    if signed {
+                        self.f.code.i64_const(0);
+                        self.f.code.i64_const(-1);
+                        self.f.code.local_get(negative);
+                        self.f.code.select();
+                        self.f.code.local_set(low);
+                        self.f.code.i64_const(i64::MIN);
+                        self.f.code.i64_const(i64::MAX);
+                        self.f.code.local_get(negative);
+                        self.f.code.select();
+                        self.f.code.local_set(high);
+                    } else {
+                        let limit = if operation == WideOp::OverflowingSub { 0 } else { -1 };
+                        self.f.code.i64_const(limit);
+                        self.f.code.local_set(low);
+                        self.f.code.i64_const(limit);
+                        self.f.code.local_set(high);
+                    }
+                    self.f.code.end();
+                }
+                self.store_halves(to, low, high);
+                Ok(())
+            }
+            BinaryOp::Add(_) | BinaryOp::Sub(_) => {
                 let to = self.wide_target(slot)?;
                 let is_add = matches!(operator, BinaryOp::Add(_));
                 let low = self.temp(ValType::I64);
@@ -164,10 +211,7 @@ impl<'p> Compiler<'p> {
                 self.store_halves(to, low, a.1);
                 Ok(())
             }
-            BinaryOp::Mul(mode) => {
-                if mode == mir::Mode::Saturating {
-                    return no("a saturating 128-bit product");
-                }
+            BinaryOp::Mul(_) => {
                 let to = self.wide_target(slot)?;
                 self.f.code.local_get(a.0);
                 self.f.code.local_get(a.1);
@@ -205,8 +249,13 @@ impl<'p> Compiler<'p> {
                 self.store_halves(to, a.0, a.1);
                 Ok(())
             }
-            BinaryOp::Div(_) | BinaryOp::Rem(_) => {
+            BinaryOp::Div(mode) | BinaryOp::Rem(mode) => {
                 let to = self.wide_target(slot)?;
+                self.f.code.local_get(b.0);
+                self.f.code.local_get(b.1);
+                self.f.code.op(op::I64_OR);
+                self.f.code.op(op::I64_EQZ);
+                self.abort_if(ABORT_DIVISION_BY_ZERO);
                 let a_negative = self.temp(ValType::I32);
                 let b_negative = self.temp(ValType::I32);
                 if signed {
@@ -237,19 +286,23 @@ impl<'p> Compiler<'p> {
                     self.f.code.local_get(b_negative);
                     self.f.code.op(op::I32_XOR);
                     self.f.code.local_set(b_negative);
-                    if operator == BinaryOp::Div(mir::Mode::Saturating) {
+                    if mode == Mode::Strict || operator == BinaryOp::Div(Mode::Saturating) {
                         self.f.code.local_get(a.1);
                         self.f.code.i64_const(0);
                         self.f.code.op(op::I64_LT_S);
                         self.f.code.local_get(b_negative);
                         self.f.code.op(op::I32_EQZ);
                         self.f.code.op(op::I32_AND);
-                        self.f.code.if_();
-                        self.f.code.i64_const(-1);
-                        self.f.code.local_set(a.0);
-                        self.f.code.i64_const(i64::MAX);
-                        self.f.code.local_set(a.1);
-                        self.f.code.end();
+                        if mode == Mode::Strict {
+                            self.abort_if(ABORT_OVERFLOW);
+                        } else {
+                            self.f.code.if_();
+                            self.f.code.i64_const(-1);
+                            self.f.code.local_set(a.0);
+                            self.f.code.i64_const(i64::MAX);
+                            self.f.code.local_set(a.1);
+                            self.f.code.end();
+                        }
                     }
                     self.negate_when(b_negative, a.0, a.1);
                     self.negate_when(a_negative, rest_low, rest_high);
@@ -268,7 +321,7 @@ impl<'p> Compiler<'p> {
     pub fn wide_unary(
         &mut self,
         operator: UnaryOp,
-        _scalar: Scalar,
+        scalar: Scalar,
         source: Operand,
         slot: Slot,
         _target: Local,
@@ -288,8 +341,46 @@ impl<'p> Compiler<'p> {
                 self.store_halves(to, a.0, a.1);
                 Ok(())
             }
+            UnaryOp::Abs(mode) if is_signed(scalar) => {
+                let to = self.wide_target(slot)?;
+                let negative = self.wide_sign(a.1);
+                self.negate_when(negative, a.0, a.1);
+                // Only MIN has a negative magnitude after two's complement negation.
+                if mode != Mode::Wrapping {
+                    self.f.code.local_get(a.1);
+                    self.f.code.i64_const(0);
+                    self.f.code.op(op::I64_LT_S);
+                    if mode == Mode::Strict {
+                        self.abort_if(ABORT_OVERFLOW);
+                    } else {
+                        self.f.code.if_();
+                        self.f.code.i64_const(-1);
+                        self.f.code.local_set(a.0);
+                        self.f.code.i64_const(i64::MAX);
+                        self.f.code.local_set(a.1);
+                        self.f.code.end();
+                    }
+                }
+                self.store_halves(to, a.0, a.1);
+                Ok(())
+            }
             UnaryOp::Neg => {
                 let to = self.wide_target(slot)?;
+                if is_signed(scalar) {
+                    self.f.code.local_get(a.1);
+                    self.f.code.i64_const(i64::MIN);
+                    self.f.code.op(op::I64_EQ);
+                    self.f.code.local_get(a.0);
+                    self.f.code.op(op::I64_EQZ);
+                    self.f.code.op(op::I32_AND);
+                } else {
+                    self.f.code.local_get(a.0);
+                    self.f.code.local_get(a.1);
+                    self.f.code.op(op::I64_OR);
+                    self.f.code.i64_const(0);
+                    self.f.code.op(op::I64_NE);
+                }
+                self.abort_if(ABORT_OVERFLOW);
                 let low = self.temp(ValType::I64);
                 self.f.code.i64_const(0);
                 self.f.code.local_get(a.0);
@@ -521,21 +612,22 @@ impl<'p> Compiler<'p> {
         }
     }
 
-    pub fn wide_op_long(
+    fn wide_sign(&mut self, high: u32) -> u32 {
+        let negative = self.temp(ValType::I32);
+        self.f.code.local_get(high);
+        self.f.code.i64_const(0);
+        self.f.code.op(op::I64_LT_S);
+        self.f.code.local_set(negative);
+        negative
+    }
+
+    fn wide_arithmetic(
         &mut self,
         operation: WideOp,
-        int: IntTy,
-        sources: &Vec<Operand>,
-        to: Addr,
-        first: (u64, Concrete),
-        second: (u64, Concrete),
-    ) -> Lower<()> {
-        if sources.len() != 2 {
-            return no("a 128-bit wide operation with extra operands");
-        }
-        let signed = int.is_signed();
-        let a = self.halves(sources[0])?;
-        let b = self.halves(sources[1])?;
+        signed: bool,
+        a: (u32, u32),
+        b: (u32, u32),
+    ) -> Lower<(u32, u32, u32)> {
         let low = self.temp(ValType::I64);
         let high = self.temp(ValType::I64);
         let middle = self.temp(ValType::I64);
@@ -607,8 +699,18 @@ impl<'p> Compiler<'p> {
                 self.f.code.local_set(flag);
             }
             WideOp::OverflowingMul => {
+                // Multiply magnitudes. Only a negative product can use all
+                // 128 bits and still fit, and then its magnitude must be 2^127.
+                let negative = self.temp(ValType::I32);
                 if signed {
-                    return no("a checked product of signed 128-bit integers");
+                    let left = self.wide_sign(a.1);
+                    let right = self.wide_sign(b.1);
+                    self.f.code.local_get(left);
+                    self.f.code.local_get(right);
+                    self.f.code.op(op::I32_XOR);
+                    self.f.code.local_set(negative);
+                    self.negate_when(left, a.0, a.1);
+                    self.negate_when(right, b.0, b.1);
                 }
                 self.f.code.local_get(a.0);
                 self.f.code.local_get(a.1);
@@ -655,10 +757,49 @@ impl<'p> Compiler<'p> {
                 self.f.code.local_get(middle);
                 self.f.code.op(op::I64_LT_U);
                 self.f.code.op(op::I32_OR);
+                if signed {
+                    self.f.code.local_get(high);
+                    self.f.code.i64_const(0);
+                    self.f.code.op(op::I64_LT_S);
+                    self.f.code.local_get(high);
+                    self.f.code.i64_const(i64::MIN);
+                    self.f.code.op(op::I64_NE);
+                    self.f.code.local_get(low);
+                    self.f.code.i64_const(0);
+                    self.f.code.op(op::I64_NE);
+                    self.f.code.op(op::I32_OR);
+                    self.f.code.local_get(negative);
+                    self.f.code.op(op::I32_EQZ);
+                    self.f.code.op(op::I32_OR);
+                    self.f.code.op(op::I32_AND);
+                    self.f.code.op(op::I32_OR);
+                }
                 self.f.code.local_set(flag);
+                if signed {
+                    self.negate_when(negative, low, high);
+                }
             }
             _ => return no("a 128-bit widening product"),
         }
+        Ok((low, high, flag))
+    }
+
+    pub fn wide_op_long(
+        &mut self,
+        operation: WideOp,
+        int: IntTy,
+        sources: &Vec<Operand>,
+        to: Addr,
+        first: (u64, Concrete),
+        second: (u64, Concrete),
+    ) -> Lower<()> {
+        if sources.len() != 2 {
+            return no("a 128-bit wide operation with extra operands");
+        }
+        let signed = int.is_signed();
+        let a = self.halves(sources[0])?;
+        let b = self.halves(sources[1])?;
+        let (low, high, flag) = self.wide_arithmetic(operation, signed, a, b)?;
         let at = self.offset(to, first.0 as u32);
         self.store_halves(at, low, high);
         let store = match self.scalar(second.1) {

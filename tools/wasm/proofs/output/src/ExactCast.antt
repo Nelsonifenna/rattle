@@ -144,11 +144,14 @@ abbrev resume : Program → State → Step → Option Status
 resume _ _ (next b) = some (inside b)
 resume p s _ = terminal-result (state-store s) (run p 1 s)
 
+abbrev pub forward-for : ℕ → Program → Status → Option Status
+forward-for code _ (inside (active (frame (call zero _) (k ∷ _) _ _ _ _) _ st)) =
+    std.Bool.cond (native.Bool.eqb k code) (some (refused st)) none
+forward-for _ p (inside s) = resume p s (step p s)
+forward-for _ _ _ = none
+
 abbrev pub forward : Program → Status → Option Status
-forward _ (inside (active (frame (call zero _) (k ∷ _) _ _ _ _) _ st)) =
-    std.Bool.cond (native.Bool.eqb k 5) (some (refused st)) none
-forward p (inside s) = resume p s (step p s)
-forward _ _ = none
+forward = forward-for 5
 
 abbrev observe : Goal → Status → Option Outcome
 observe _ (inside _) = none

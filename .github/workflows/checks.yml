@@ -166,6 +166,10 @@ jobs:
           npm test
       - name: Check TVM inventory
         run: node tools/tvm/cli.ts inventory --check --json
+      - name: Check signed arithmetic and the rounding controls
+        run: |
+          (cd antt && cargo build --locked --package antt --bin antt)
+          node tools/tvm/rounding.ts --antt antt/target/debug/antt
 
   upload-coverage-python:
     needs: [changes, checks]

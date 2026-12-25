@@ -1,6 +1,6 @@
 # Compare TVM arithmetic programs
 
-This is [T0 of the TVM plan](../spec/tvm.spec.md#9-delivery-and-tests)
+The [TVM plan](../spec/tvm.spec.md#9-delivery-and-tests) starts with reference comparisons in T0 and signed arithmetic in AnTT in T1
 
 Use Node.js 24 and run the commands below from the repository root
 
@@ -21,6 +21,35 @@ It works offline with the TVM dependencies installed, without Lean, Fift or Acto
 Omit `--sources` for the offline check. An empty `--sources` value gives exit `2`
 
 The [coverage table](COVERAGE.md) explains why 12 comparisons by instruction ID give 11 IDs in successful programs and zero checked theorems
+
+## Check signed arithmetic
+
+For `−5 / 2` TVM returns −3 for DIV and −2 for DIVR and DIVC
+
+Check the [addition rules](antt/src/Addition.antt), [rounding proofs](antt/src/Division.antt) and [boundary cases](antt/src/Boundaries.antt) with the checker from this checkout
+
+```bash
+(cd antt && cargo build --locked --package antt --bin antt)
+node tools/tvm/rounding.ts --antt antt/target/debug/antt
+```
+
+The [runner](../tools/tvm/rounding.ts) turns 36 [saved Fift results](fixtures/rounding-v1.json) into AnTT equations in a temporary project and checks the entire project with `--no-cache`
+
+It then changes just the tie direction in the temporary copy and requires the checker to refuse `negative-tie`
+
+To compare all 36 captures against the pinned Fift build again, use the directory prepared in [Rebuild the sources](#rebuild-the-sources)
+
+```bash
+node tools/tvm/rounding.ts --sources "$TVM_SOURCES" --antt antt/target/debug/antt
+```
+
+Each request puts the numerator below the divisor on the stack and runs one of `a904`, `a905` and `a906` with 1000000 gas
+
+The instruction uses 26 gas and the implicit return uses 5
+
+These three instructions exercise rounding separately from the twelve IDs in `cp0-arith-v1`
+
+See [the limits of the proof](CLAIM.md#signed-arithmetic) before using the results
 
 ## Follow a request
 
