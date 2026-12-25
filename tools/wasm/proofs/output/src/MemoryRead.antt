@@ -1,0 +1,143 @@
+-- A successful little-endian MIR read fixes the word that the Core load
+-- sees. The opcode still determines whether to sign-extend that word.
+from Prim.Native.Nat use ℕ, zero, suc, ◌+◌, ◌-◌, ◌*◌, ◌%◌, ◌^◌, ◌<◌, ◌≤◌
+from RattleLanguage.Bytes use Bytes, in_range, range, read_digits, overwrite, from_offset
+from RattleLanguage.Value use Byte, Pointer, byte, uninit
+from RattleMemory.Memory use Memory, Block, access, load_bytes
+from RattleMemory.Result use Result, done, undefined, impossible
+from RattleWasm.Machine use
+    Step, Frame, Label, Store, active, frame, little, loaded, load, memory-signed, scalar-bits
+from RattleWasm.Module use Module
+from RattleWasm.Typing use MemArg, is-memory, memory-exponent, memory-type
+from RattleWasmOutput.MemoryAccess use Window, window
+from RattleWasmOutput.MemorySimulation use BacksMemory
+from native.Bits use two-pow-pos
+from native.Bool use eqb, leb
+from native.List use
+    get_elem?, get_elem?-eq-get_or, get_or-drop, get_or-take, drop, length, length-drop,
+    length-take_of_le, take
+from std.Bool use cond, true, false, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Option use Option, some, none
+from std.Path use refl, ◌≡◌, ap, sym, ◌∙◌
+
+abbrev Words : Type 0
+Words = List ℕ
+
+abbrev pub Reflects : Bytes → Words → ℕ → Type 0
+Reflects result raw n = (i : ℕ) → i < n →
+    (v : ℕ) (pr : _) → result i ≡ byte v pr → get_elem? raw i ≡ some v
+
+-- Keep the byte sequence separate from the decoded word. The MIR value
+-- may have carried provenance, which a numeric read deliberately ignores.
+pub number : (n : ℕ) (result : Bytes) (raw : Words) (v : ℕ) →
+    Reflects result raw n → length raw ≡ n →
+    read_digits n result ≡ some v → little raw ≡ v
+number zero _ [] v _ _ ok = cc ok
+number zero _ (_ ∷ _) _ _ bad _ = absurd (cc bad)
+number (suc _) _ [] _ _ bad _ = absurd (cc bad)
+number (suc n) result (b ∷ raw) v bytes size ok =
+    let tail : Reflects (λ i. result (suc i)) raw n =
+          λ i lt. bytes (suc i) omega in
+    let smaller = number n (λ i. result (suc i)) raw in
+    head (result 0) refl smaller tail
+  where
+    rest : Bytes
+    rest i = result (suc i)
+
+    goal : Type 0
+    goal = little (b ∷ raw) ≡ v
+
+    prior : Type 0
+    prior = (w : ℕ) → Reflects rest raw n → length raw ≡ n →
+        read_digits n rest ≡ some w → little raw ≡ w
+
+    head : (x : Byte) → result 0 ≡ x → prior → Reflects rest raw n → goal
+    head uninit h _ _ = absurd (cc (rw h at ok))
+    head (byte d pr) h ih tail = high (read_digits n rest) refl
+      where
+        high : (q : Option ℕ) → read_digits n rest ≡ q → goal
+        high none e = absurd (cc (rw (h, e) at ok))
+        high (some w) e =
+            let low : b ≡ d = cc (bytes 0 omega d pr h) in
+            let upper = ih w tail (cc size) e in
+            rw (low, upper) (cc (rw (h, e) at ok))
+
+abbrev pub slice : Words → ℕ → ℕ → Words
+slice bs at n = take n (drop at bs)
+
+pub slice-size : (bs : Words) (at n : ℕ) → at + n ≤ length bs → length (slice bs at n) ≡ n
+slice-size bs at n ok = length-take_of_le n (drop at bs) (omega (length-drop at bs))
+
+pub slice-byte : (bs : Words) (at n : ℕ) → at + n ≤ length bs →
+    (i : ℕ) → i < n → get_elem? (slice bs at n) i ≡ get_elem? bs (at + i)
+slice-byte bs at n ok i lt =
+    get_elem?-eq-get_or (slice bs at n) 0 (omega (slice-size bs at n ok))
+      ∙ ap some (get_or-take n (drop at bs) i 0 lt ∙ get_or-drop at bs i 0)
+      ∙ sym (get_elem?-eq-get_or bs 0 omega)
+
+mod _ (mem : Memory) (bs : Words) (p : Pointer) (size align : ℕ) (result : Bytes) where
+  pub record Read : Type 0 where
+    pub fits : p.address + size ≤ length bs
+    pub narrow : p.address + size < 4294967296
+    pub bytes : Reflects result (slice bs p.address size) size
+
+  pub read : BacksMemory bs mem → 0 < size → load_bytes mem p size align ≡ done result → Read
+  read relation positive ok = found (access mem p size) refl
+    where
+      aligned : eqb (p.address % align) 0 ≡ true
+      aligned = grind_qf only ok
+
+      nz : eqb size 0 ≡ false
+      nz = grind_qf only positive
+
+      found : (r : Result (ℕ × Block)) → access mem p size ≡ r → Read
+      found undefined bad = absurd (cc (rw (aligned, nz, bad) at ok))
+      found impossible bad = absurd (cc (rw (aligned, nz, bad) at ok))
+      found (done (id, b)) at-block =
+          let w = window mem bs p size id b relation at-block in
+          record { fits = w.fits; narrow = w.narrow; bytes = matches w }
+        where
+          same : overwrite (range 0 size) (from_offset p.address b.contents) (λ _. uninit) ≡ result
+          same = cc (rw (aligned, nz, at-block) at ok)
+
+          matches : Window mem bs p size id b → Reflects result (slice bs p.address size) size
+          matches w i lt v pr value =
+              let here : in_range (range 0 size) i ≡ true = grind_qf only lt in
+              let shift : i - 0 ≡ i = omega in
+              let stored : b.contents (p.address + i) ≡ byte v pr =
+                    rw (← same, here, shift) at value in
+              slice-byte bs p.address size w.fits i lt ∙
+                w.stored.1 (p.address + i) v pr (w.region.byte i lt) stored
+
+-- Apply the specified sign extension to the source word. Reusing the
+-- loaded guest slice here would make the conclusion circular.
+abbrev pub extend : ℕ → ℕ → ℕ → ℕ
+extend op n v =
+    cond (memory-signed op && leb (2 ^ (8 * n - 1)) v)
+      (v + 2 ^ scalar-bits (memory-type op) - 2 ^ (8 * n)) v
+
+pub loaded-word : (mem : Memory) (bs : Words) (p : Pointer) (size align op : ℕ)
+    (out : Bytes) (v : ℕ) → Read mem bs p size align out → read_digits size out ≡ some v →
+    loaded op (slice bs p.address size) ≡ extend op size v
+loaded-word mem bs p size align op out v transfer value =
+    let len = slice-size bs p.address size transfer.fits in
+    let word = number size out (slice bs p.address size) v transfer.bytes len value in
+    rw (len, word) refl
+
+mod _ (m : Module) (mem : Memory) (st : Store) (p : Pointer) (align op : ℕ) (out : Bytes) (v : ℕ) where
+  abbrev n : ℕ
+  n = 2 ^ memory-exponent op
+
+  pub step : BacksMemory st.memory mem → is-memory op ≡ true → op < 54 →
+      load_bytes mem p n align ≡ done out → read_digits n out ≡ some v →
+      (r base offset : ℕ) → base + offset ≡ p.address →
+      (bs rest stack ls : Words) (labels : List Label) (cs : List Frame) →
+      MemArg (memory-exponent op) bs offset rest →
+      Step m (active (frame r (op ∷ bs) (base ∷ stack) ls labels) cs st)
+             (active (frame r rest (extend op n v ∷ stack) ls labels) cs st)
+  step relation kind load-op ok value r base offset address bs rest stack ls labels cs arg =
+      let transfer = read mem st.memory p n align out relation (two-pow-pos (memory-exponent op)) ok in
+      let hit = loaded-word mem st.memory p n align op out v transfer value in
+      let exact : loaded op (slice st.memory (base + offset) n) ≡ extend op n v = rw address hit in
+      rw (← exact) (load {offset = offset} kind load-op arg (rw address transfer.fits))

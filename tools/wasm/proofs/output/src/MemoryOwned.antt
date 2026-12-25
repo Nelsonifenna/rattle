@@ -1,0 +1,88 @@
+-- The two passes of the MIR loader never assign a live address to two
+-- different blocks. Store preservation can use this fact at the first step.
+from Prim.Native.Nat use ℕ, zero, suc
+from RattleDenotation.Context use Context, type_layout
+from RattleDenotation.Program use Program
+from RattleLanguage.Bytes use Bytes, overwrite, range
+from RattleLanguage.Layout use Layout
+from RattleLanguage.Options use all, bind
+from RattleLanguage.Syntax use Static
+from RattleLanguage.Types use instantiate
+from RattleLanguage.Value use uninit, Pointer
+from RattleMachine.Statics use Placement, add_static, add_statics, initial_memory, value_of_constant
+from RattleMemory.Memory use Block, Memory, has_address, is_clear_of, new_block, static, allocate
+from RattleMemory.Proofs.Memory use Disjoint, found_has, is_clear, IfDone, if_done-bind
+from RattleMemory.Result use done, required
+from RattleWasmOutput.MirInitial use Loaded
+from native.Bool use eqb
+from native.List use get_elem?, length
+from std.Bool use Bool, cond, true, false
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Option use Option, some
+from std.Path use refl, ◌≡◌
+
+pub empty : Disjoint []
+empty _ _ _ bad _ = absurd (cc bad)
+
+mod _ (b : Block) where
+  old : (xs : Memory) (i a : ℕ) → all (is_clear_of b.addresses) xs ≡ true →
+      has_address b a ≡ true → found_has (get_elem? xs i) a ≡ true → ⊥
+  old [] _ _ _ _ bad = absurd (cc bad)
+  old (x ∷ _) zero a ok inside bad =
+      let apart = is_clear b.addresses x a (grind_qf only ok) (grind_qf only inside) in
+      absurd (cc (apart, bad))
+  old (_ ∷ xs) (suc i) a ok inside bad = old xs i a (grind_qf only ok) inside bad
+
+  address : (mem : Memory) (i a : ℕ) → found_has (get_elem? (mem ++ [ b ]) i) a ≡
+      cond (eqb i (length mem)) (has_address b a) (found_has (get_elem? mem i) a)
+  address [] zero _ = refl
+  address [] (suc i) a = grind_qf
+  address (x ∷ xs) zero a = grind_qf
+  address (x ∷ xs) (suc i) a = grind_qf only (address xs i a)
+
+  pub append : (mem : Memory) → Disjoint mem →
+      all (is_clear_of b.addresses) mem ≡ true → Disjoint (mem ++ [ b ])
+  append mem separate clear i j a hi hj =
+      pick (eqb i (length mem)) (eqb j (length mem)) refl refl
+    where
+      pick : (x y : Bool) → eqb i (length mem) ≡ x → eqb j (length mem) ≡ y → i ≡ j
+      pick true true e f = grind_qf only (e, f)
+      pick true false e f =
+          absurd (old mem j a clear (rw (address mem i a, e) at hi) (rw (address mem j a, f) at hj))
+      pick false true e f =
+          absurd (old mem i a clear (rw (address mem j a, f) at hj) (rw (address mem i a, e) at hi))
+      pick false false e f =
+          separate i j a (rw (address mem i a, e) at hi) (rw (address mem j a, f) at hj)
+
+mod _ (p : Program) (pl : Placement p.declarations.target) where
+  mod _ (init : Static → Context → Layout → Option Bytes) where
+    one : (s : Static) (mem : Memory) → Disjoint mem → IfDone (add_static p pl init s mem) Disjoint
+    one s mem separate =
+        if_done-bind Disjoint _ _ λ _ _.
+        if_done-bind Disjoint (required (instantiate p.declarations
+          (record { parameter_count = 0; terms = s.terms }) [])) _ λ args _.
+        let ctx : Context = record { declarations = p.declarations; environment = args } in
+        if_done-bind Disjoint (required (type_layout ctx s.type)) _ λ layout _.
+        if_done-bind Disjoint (required (init s ctx layout)) _ λ raw _.
+        let span = range (pl.of_static s.id) layout.size in
+        let image = overwrite span raw (λ _. uninit) in
+        let b = record (new_block (static s.id) span image) { writable = s.writable } in
+        if_done-bind Disjoint (allocate p.declarations.target b layout.align mem)
+          (λ (a : Pointer × Memory). done a.1) λ out h.
+          let same : out.1 ≡ mem ++ [ b ] = grind_qf only h in
+          rw same (append b mem separate (grind_qf only h))
+
+    pass : (items : List Static) (mem : Memory) → Disjoint mem →
+        IfDone (add_statics p pl init items mem) Disjoint
+    pass [] mem separate = separate
+    pass (s ∷ rest) mem separate =
+        if_done-bind Disjoint (add_static p pl init s mem) (add_statics p pl init rest)
+          λ next h. pass rest next (rw h at (one s mem separate))
+
+  both : IfDone (initial_memory p pl) Disjoint
+  both = if_done-bind Disjoint (add_statics p pl (λ _ _ _. some λ _. uninit) p.statics []) _
+    λ _ _. pass (λ s ctx layout. bind (value_of_constant p pl s.id ctx s.initial)
+                              (layout.encode (pl.of_nans s.id))) p.statics [] empty
+
+pub owned : (p : Program) (loaded : Loaded p) → Disjoint loaded.memory
+owned p loaded = rw loaded.ready at (both p loaded.placement)

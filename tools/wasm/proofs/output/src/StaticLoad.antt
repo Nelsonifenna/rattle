@@ -1,0 +1,132 @@
+-- Match a guard and load in a decoded body with a read from a named
+-- static in the loaded MIR. The surrounding function supplies the stack.
+from Prim.Native.Nat use ℕ, ◌+◌, ◌^◌, ◌<◌
+from RattleDenotation.Program use no_foreign_code
+from RattleLanguage.Bytes use Bytes, read_digits
+from RattleMachine.Statics use initial_memory
+from RattleLanguage.Value use Pointer
+from RattleMemory.Memory use Memory, load_bytes, find_block, holds_static, pointer_into
+from RattleMemory.Result use Result, done, impossible, undefined
+from RattleWasm.Machine use Store, Frame, Label, Instantiated, active, frame
+from RattleWasm.Module use Module
+from RattleWasm.Typing use memory-exponent
+from RattleWasmOutput.Address use Checked, load-at, saved
+from RattleWasmOutput.MemoryOps use first, load
+from RattleWasmOutput.MemoryRead use extend
+from RattleWasmOutput.MirDecoder use ◌>>=◌
+from RattleWasmOutput.MirLink use link, program
+from RattleWasmOutput.MirStartup use heap, target
+from RattleWasmOutput.Predict use Segment
+from RattleWasmOutput.Sections use static-module
+from RattleWasmOutput.StaticImage use Addresses, Linked, at-addresses
+from std.Bool use false
+from native.List use drop, length, get_elem?
+from std.List use List, [], ◌∷◌
+from std.Option use Option, some, none
+from std.Path use refl, subst, ◌≡◌
+
+abbrev Words : Type 0
+Words = List ℕ
+
+abbrev pub fetch : Module → ℕ → ℕ → Option Words
+fetch m fn pc = get_elem? m.codes fn >>= λ b. some (drop pc b.code)
+
+abbrev pub select : Memory → ℕ → ℕ → Option Pointer
+select mem id delta = find_block (holds_static id) 0 mem >>= λ at.
+    some (pointer_into at.0 (at.1.addresses.start + delta))
+
+abbrev raw : Memory → ℕ → Option Pointer → Option Bytes
+raw _ _ none = none
+raw mem n (some p) = elim (load_bytes mem p n n) [
+  | done b ↦ some b
+  | impossible ↦ none
+  | undefined ↦ none
+]
+
+abbrev ready : Memory → ℕ → ℕ → ℕ → Option Pointer → Type 0
+ready _ _ _ _ none = ⊥
+ready mem n addr v (some p) =
+    (addr ≡ p.address) × ((raw mem n (some p) >>= read_digits n) ≡ some v)
+
+abbrev body : Words → ℕ → ℕ → Option Words
+body wasm fn pc = static-module false wasm >>= λ m. fetch m fn pc
+
+abbrev place : Result Memory → ℕ → ℕ → ℕ → ℕ → ℕ → Type 0
+place impossible _ _ _ _ _ = ⊥
+place undefined _ _ _ _ _ = ⊥
+place (done ram) id delta n addr v = ready ram n addr v (select ram id delta)
+
+abbrev matches : Words → Addresses → ℕ → ℕ → ℕ → ℕ → ℕ → Type 0
+matches app xs id delta n addr v = elim (link [ heap app, app ]) [
+  | none ↦ ⊥
+  | some i ↦ place (initial_memory (program (target no_foreign_code) i) (at-addresses xs))
+      id delta n addr v
+]
+
+mod _ {app wasm : Words} {xs : Addresses} (pair : Linked app wasm xs)
+    (fn pc id delta base v : ℕ) where
+  abbrev mem : Memory
+  mem = pair.agrees.source.memory
+
+  pub record Site : Type 0 where
+    pub i : ℕ
+    pub j : ℕ
+    pub op : ℕ
+    pub off : ℕ
+    pub code : Words
+    pub tail : Words
+    pub inside : fetch pair.core fn pc ≡ some code
+    pub fragment : Checked i (load-at j op off) code tail
+    pub pointer : Pointer
+    pub selected : select mem id delta ≡ some pointer
+    pub address : base + off ≡ pointer.address
+    pub bytes : Bytes
+    pub read : load_bytes mem pointer (2 ^ memory-exponent op) (2 ^ memory-exponent op) ≡ done bytes
+    pub value : read_digits (2 ^ memory-exponent op) bytes ≡ some v
+    pub run : (st : Store) → Instantiated pair.core st →
+        (r : ℕ) (stack ls : Words) (labels : List Label) (cs : List Frame) →
+        i < length ls → j < length ls →
+        Segment {m = pair.core}
+          (active (frame r code (base ∷ stack) ls labels) cs st)
+          (active (frame r tail (extend op (2 ^ memory-exponent op) v ∷ stack)
+              (saved ls i j base) labels) cs st)
+
+  pub check : {i j op off : ℕ} {code tail : Words} →
+      Checked i (load-at j op off) code tail → body wasm fn pc ≡ some code →
+      matches app xs id delta (2 ^ memory-exponent op) (base + off) v → Site
+  check {i} {j} {op} {off} {code} {tail} guard suffix source = picked (select mem id delta) refl
+    where
+      n : ℕ
+      n = 2 ^ memory-exponent op
+
+      inside : fetch pair.core fn pc ≡ some code
+      inside = rw pair.guest at suffix
+
+      ok : ready mem n (base + off) v (select mem id delta)
+      ok = let witness : place (initial_memory (program (target no_foreign_code) pair.image)
+                 (at-addresses xs)) id delta n (base + off) v = rw pair.decoded at source in
+           subst (λ q. place q id delta n (base + off) v)
+                (rw pair.agrees.placed at pair.agrees.source.ready) witness
+
+      picked : (ptr : Option Pointer) → select mem id delta ≡ ptr → Site
+      picked none bad = absurd (rw bad at ok)
+      picked (some p) selected =
+          found (load_bytes mem p n n) refl
+        where
+          good : ready mem n (base + off) v (some p)
+          good = rw selected at ok
+
+          found : (actual : Result Bytes) → load_bytes mem p n n ≡ actual → Site
+          found impossible bad = absurd (cc (rw bad at good.1))
+          found undefined bad = absurd (cc (rw bad at good.1))
+          found (done bytes) read =
+              let value : read_digits n bytes ≡ some v = rw read at good.1 in
+              record {
+                i = i; j = j; op = op; off = off; code = code; tail = tail;
+                inside = inside; fragment = guard; pointer = p;
+                selected = selected; address = good.0; bytes = bytes;
+                read = read; value = value;
+                run = λ st init r stack ls labels cs a b.
+                    load pair.core mem st (first pair st init) r stack ls labels cs i j a b
+                      op off code tail base p good.0 guard n bytes v read value
+              }

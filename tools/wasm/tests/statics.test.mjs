@@ -8,18 +8,21 @@ import { pathToFileURL } from 'node:url'
 const home = resolve(process.env.RATTLE_HOST_HOME || join(import.meta.dirname, '..'))
 const { compile, identity } = await import(pathToFileURL(join(home, 'driver.mjs')))
 const { execute } = await import(pathToFileURL(join(home, 'host.mjs')))
+const { addressEvidence, guardTerm } = await import(pathToFileURL(join(home, 'proofs/address.mjs')))
 const { list } = await import(pathToFileURL(join(home, 'proofs/deposit.mjs')))
 const { verifyTerm } = await import(pathToFileURL(join(home, 'proofs/entry.mjs')))
 
 // These are placement proposals. Both loaders run again on the file bytes.
 const heap = [3852576217429683458n, 4096]
 const item = 4673725140420861454n
+// Each read names the slot, the byte offset and the numeric result.
 const cases = [
     {
         name: 'word',
         source: 'static N: u32 = 305419896;\nfn main() -> u8 { (N % 251) as u8 }',
         result: 305419896 % 251,
         slots: [[item, 8454152]],
+        reads: [[0, 0, 305419896]],
         payload: [120, 86, 52, 18]
     },
     {
@@ -28,6 +31,7 @@ const cases = [
         source: 'static A: u8 = 5;\nstatic B: u32 = 37;\nfn main() -> u8 { A + (B as u8) }',
         result: 42,
         slots: [[4674288090374316261n, 8454149], [4677665790095612778n, 8454152]],
+        reads: [[0, 0, 5], [1, 0, 37]],
         payload: [5, 0, 0, 37]
     },
     {
@@ -35,6 +39,7 @@ const cases = [
         source: 'static N: [u8; 4] = [17, 34, 51, 68];\nfn main() -> u8 { N[2] }',
         result: 51,
         slots: [[item, 8454149]],
+        reads: [[0, 2, 51]],
         payload: [17, 34, 51, 68],
         edit: 2
     },
@@ -45,13 +50,52 @@ const cases = [
         source: 'static N: u8 = 42;\nstatic POINTER: &u8 = &N;\nfn main() -> u8 { *POINTER }',
         result: 42,
         slots: [[item, 8454160], [7938153492746559787n, 8454152]],
+        reads: [[1, 0, 8454160], [0, 0, 42]],
         payload: [16, 0, 129, 0, 0, 0, 0, 0, 42]
     }
 ]
 
 const addresses = (pairs) => '[ ' + pairs.map(([id, address]) => '(' + id + ', ' + address + ')').join(', ') + ' ]'
 
-const header = `from RattleWasmOutput.MirDecoder use Bytes
+// WABT and the independent decoder propose a position in the body.
+// AnTT reads that body again and checks the full suffix, including end.
+function loads(file, bytes, name, slots, expected, invalid) {
+    const { rows, sites, fragments } = addressEvidence(file)
+    const imports = WebAssembly.Module.imports(new WebAssembly.Module(bytes)).length
+    assert.deepEqual(sites.map((s) => s[2]), expected.map(() => 'load'))
+    return sites.map(([start, end, , pattern], index) => {
+        const [slot, delta, word] = expected[index]
+        const [id, base] = slots[slot]
+        const row = rows.find((r) => r.start === start)
+        const body = rows.filter((r) => r.body === row.body)
+        const pc = start - body[0].start
+        assert.equal(body.at(-1).opcode, 11)
+        const tail = list(bytes.subarray(end, body.at(-1).start + 1))
+        const key = name + '-' + index
+        const point = [imports + row.body, pc, id, delta, base + delta, word]
+        const claim = (label, fields) => {
+            const args = fields.join(' ')
+            return `
+pub ${label} : Site checked-${name} ${args}
+${label} = check checked-${name} ${args} (guard-${key} ${tail}) refl (refl, refl)
+`
+        }
+        if (name === 'array') {
+            invalid.push(claim('wrong-position', point.with(1, pc + 1)))
+            invalid.push(claim('wrong-result', point.with(5, word + 1)))
+        }
+        if (name === 'pointer' && index === 1)
+            invalid.push(claim('wrong-block', point.with(2, slots[1][0])))
+        return guardTerm(fragments[pattern], 'guard-' + key) + claim('read-' + key, point)
+    }).join('')
+}
+
+const header = `from Prim.Native.Nat use ℕ
+from RattleWasm.Binary use terminal, continued, terminal64, continued64
+from RattleWasm.Typing use aligned
+from RattleWasmOutput.Address use Checked, checked, load-at, reading
+from RattleWasmOutput.StaticLoad use Site, check
+from RattleWasmOutput.MirDecoder use Bytes
 from RattleWasmOutput.StaticImage use Addresses, Linked, accepts-file, link-files
 from RattleWasmOutput.Sections use static-module
 from RattleWasmOutput.InitialData use fits, image
@@ -69,10 +113,11 @@ pub ordered : (fits 4 overlap ≡ true) × (fits 3 overlap ≡ false)
 ordered = (refl, refl, refl, refl, refl, refl)
 `
 
-test('Match every initialized byte after loading scalars, arrays and a static pointer', async (t) => {
+test('Match the loaded statics and each guarded read in the emitted code', async (t) => {
     const { limits } = identity()
+    const invalid = []
     let term = header
-    for (const { name, source, result, slots, payload, edit = 0 } of cases) {
+    for (const { name, source, result, slots, reads, payload, edit = 0 } of cases) {
         const dir = mkdtempSync(join(tmpdir(), 'Static ' + name + ' '))
         t.after(() => rmSync(dir, { recursive: true, force: true }))
         const app = compile(Buffer.from(source + '\n'), 'app', dir)
@@ -117,7 +162,7 @@ changed-${name} = refl
 
 pub missing-${name} : accepts-file app-${name} file-${name} ${addresses([heap])} ≡ false
 missing-${name} = refl
-`
+${loads(join(dir, 'program.wasm'), app.bytes, name, slots, reads, invalid)}`
     }
 
     verifyTerm(term + `
@@ -128,4 +173,10 @@ pub collision : accepts-file app-pair file-pair
     ${addresses(cases[1].slots.map(([id]) => [id, 8454152]).concat([heap]))} ≡ false
 collision = refl
 `)
+    assert.equal(invalid.length, 3)
+    assert.throws(() => verifyTerm(term + invalid.join('')), (error) => {
+        for (const reason of ['position', 'result', 'block'])
+            assert.match(error.message, new RegExp('TypeMismatch.*wrong-' + reason))
+        return true
+    })
 })

@@ -189,6 +189,13 @@ initialized = initialize {body = ${body}} {lengths = ${lengths}} {pages = ${page
     return { text, site: { body: 17, start, stop, pages, writes, cursorOffset: first.start } }
 }
 
+export function guardTerm(f, name) {
+    return `
+pub ${name} : (tail : List ℕ) → Checked ${f.index} ${f.action} ${f.statement} tail
+${name} tail = checked (${f.term})
+`
+}
+
 export function addressEvidence(file, threaded = false) {
     const bytes = read(file)
     new WebAssembly.Module(bytes)
@@ -233,18 +240,14 @@ from RattleWasmOutput.Address use IntegerRead, IntegerWrite, integer-read, integ
 from std.List use List, ◌∷◌, [], ◌++◌
 from std.Path use refl
 ` +
-        Array.from(
-            patterns.values(),
-            (f) => `
-pub site${f.id} : (tail : List ℕ) → Checked ${f.index} ${f.action} ${f.statement} tail
-site${f.id} tail = checked (${f.term})
-`
-        ).join('') +
+        Array.from(patterns.values(), (f) => guardTerm(f, 'site' + f.id)).join('') +
         Array.from(accesses.values()).join('') +
         locks.text +
         init.text
     return {
         text,
+        rows,
+        fragments: Array.from(patterns.values()),
         sites,
         offsets,
         locks: locks.sites,

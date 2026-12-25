@@ -19,10 +19,10 @@ Bytes = List ℕ
 abbrev end : Segment → ℕ
 end s = s.address + length s.bytes
 
-abbrev write : Bytes → Segment → Bytes
+abbrev pub write : Bytes → Segment → Bytes
 write bs s = (take s.address bs ++ s.bytes) ++ drop (end s) bs
 
-abbrev patch : (ℕ → ℕ) → Segment → ℕ → ℕ
+abbrev pub patch : (ℕ → ℕ) → Segment → ℕ → ℕ
 patch old s i = cond (ltb i s.address) (old i)
     (cond (ltb i (end s)) (get_or s.bytes (i - s.address) 0) (old i))
 
@@ -95,7 +95,7 @@ empty n = record {
       (sym (get_elem?-eq-get_or (blank n) 0 (omega (length-blank n))) ∙ get-blank n i small)
 }
 
-after-one : (n : ℕ) (bs : Bytes) (f : ℕ → ℕ) (s : Segment) → Reads n bs f →
+pub after-one : (n : ℕ) (bs : Bytes) (f : ℕ → ℕ) (s : Segment) → Reads n bs f →
     end s ≤ length bs → Reads n (write bs s) (patch f s)
 after-one n bs f s r ok = record {
     bound = size bs s ok ∙ r.bound;

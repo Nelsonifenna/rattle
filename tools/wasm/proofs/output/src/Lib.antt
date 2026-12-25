@@ -73,6 +73,12 @@ pub mod Output
 pub mod Predict
 pub mod Must
 pub mod MemoryStep
+pub mod MemoryAccess
+pub mod MemoryOwned
+pub mod MemoryRead
+pub mod MemoryWrite
+pub mod MemoryOps
+pub mod StaticLoad
 pub mod History
 pub mod Mutex
 pub mod Initialize
