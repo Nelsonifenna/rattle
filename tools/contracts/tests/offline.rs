@@ -267,6 +267,33 @@ fn exact_frame_preserves_undeclared_observations_and_blocks_a_match() {
 }
 
 #[test]
+fn report_must_fit_the_replay_limit_before_writing_a_bundle() {
+    let dir = tempfile::tempdir().unwrap();
+    let project = create(dir.path(), "near-wasm-v1");
+    let mut obs = observations();
+    obs["steps"][0]["free"] = json!("5");
+    // Escaping '/' as '~1' doubles the key in the diagnostic pointer.
+    obs["steps"][4]["/".repeat(8 * 1024 * 1024)] = json!(true);
+    let input = dir.path().join("observations.json");
+    write(&input, &obs);
+    let bundle = dir.path().join("bundle");
+    let output = Command::new(CLI)
+        .args(["compare", "--project", &project, "--evidence"])
+        .arg(&input)
+        .arg("--bundle")
+        .arg(&bundle)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(5));
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["exit"], 5);
+    assert_eq!(report["error"]["code"], "BYTE_LIMIT");
+    assert!(report.get("bundle").is_none());
+    assert!(report.get("indexSha256").is_none());
+    assert!(!bundle.exists());
+}
+
+#[test]
 fn c09_c12_offline_replay_recomputes_before_reporting() {
     let d = tempfile::tempdir().unwrap();
     let p = create(d.path(), "acki-avm-v2");

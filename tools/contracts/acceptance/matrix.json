@@ -111,8 +111,9 @@
       "id": "C09",
       "requirement": "Model/host/projection swap or saved mismatch detected before replay",
       "gate_status": "verified",
-      "scope": "Offline replay checks original lock, runtime file, projection, model, proof graph and installed tool identities. Reindexed substitutions and changed first mismatch fail",
+      "scope": "Offline replay checks original lock, runtime file, projection, model, proof graph and installed tool identities. Reindexed substitutions and changed first mismatch fail. A report above the replay limit stops the run before the bundle is written",
       "evidence": [
+        "tools/contracts/tests/offline.rs#report_must_fit_the_replay_limit_before_writing_a_bundle",
         "tools/contracts/tests/offline.rs#c09_reindexed_inputs_and_forged_first_difference_are_refused",
         "tools/contracts/tests/offline.rs#c09_relocking_a_changed_proof_does_not_authorize_it",
         "tools/contracts/src/compare.rs#validate_inputs"
