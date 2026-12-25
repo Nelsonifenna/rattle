@@ -174,7 +174,7 @@ Account 7 starts at zero and accepts 60. Adding 50 would exceed its limit of 100
 
 The certificate covers this rule under its host assumptions. Report the scope and the translation verdict separately
 
-For your own functions, try [the seconds example](https://github.com/ever-guild/rattle/tree/main/tools/wasm#check-your-own-u32-exports). The host prints `125s = 2m 5s`. AnTT checks both exports for every `u32` input
+AnTT checks [time conversions](https://github.com/ever-guild/rattle/tree/main/tools/wasm#check-your-own-u32-exports) for every `u32` input and [packet sequence numbers](https://github.com/ever-guild/rattle/tree/main/tools/wasm#track-a-packet-sequence-across-zero) for every pair of inputs
 
 For a call in the other direction, [check Echo](https://github.com/ever-guild/rattle/tree/main/tools/wasm#check-a-call-to-javascript). Rattle passes `1.0` to JavaScript, gets the same bits back and returns zero
 

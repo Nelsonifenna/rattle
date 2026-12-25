@@ -72,6 +72,8 @@ Follow the [WASM skill](https://raw.githubusercontent.com/ever-guild/rattle/main
 
 Copy the requested example from `$release/wasm/examples/` to a fresh directory. Use the adapter from the same release
 
+When the project uses sequence numbers that wrap at 2³², start with [sequence](https://github.com/ever-guild/rattle/tree/main/tools/wasm#track-a-packet-sequence-across-zero). Run `rattle-wasm build --library`, `rattle-wasm prove`, `rattle-wasm verify` and `node main.mjs`. Expect `word-u32`, three exports and `4294967294 to 4, 6 packets`. Keep the project's arithmetic rules
+
 For a [pure u32 library](https://github.com/ever-guild/rattle/tree/main/tools/wasm#check-your-own-u32-exports) run `rattle-wasm build --library`, `rattle-wasm prove` and `rattle-wasm verify`. Check that `pure-u32` lists all requested exports. The [seconds example](index.md#run-a-wasm-library) turns 125 seconds into two minutes and five seconds
 
 For the [deposit example](index.md#run-a-wasm-library) build the library once and pass the same bytes to the chosen hosts

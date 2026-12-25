@@ -53,6 +53,34 @@ AnTT checks all 2,618 integer loads and stores from their stack operands. For th
 
 The command leaves `proof: unchecked` and writes no program certificate
 
+## Track a packet sequence across zero
+
+Two batches of three packets advance a 32-bit sequence number from `4294967294` to `4`. The [sequence library](examples/sequence/main.rt) gives the distance between those numbers as `6`
+
+Start in a fresh directory with the [prebuilt adapter](../../docs/index.md#install-the-release) and the matching `release` selected above
+
+```bash
+cp -R "$release"/wasm/examples/sequence/. .
+rattle-wasm build --library
+rattle-wasm prove
+rattle-wasm verify
+node main.mjs
+```
+
+Expect `4294967294 to 4, 6 packets`. In JavaScript, use `>>> 0` to read the unsigned result
+
+The `word-u32` certificate covers every pair of `u32` inputs. Use it when your rule calls for arithmetic modulo 2³². A distance alone cannot tell you how many full turns the sequence made
+
+| Export | Expression | Result |
+|---|---|---|
+| `advance` | `sequence.wrapping_add(count)` | Next sequence number |
+| `distance` | `next.wrapping_sub(first)` | Distance from the first number |
+| `stride` | `batches.wrapping_mul(size)` | Number of packets in equal batches |
+
+Choose your own names. Each function must use the first argument as the receiver and the second as the operand. Return the result directly and end the file with `fn main() {}`
+
+Keep the [manifest](examples/sequence/ffi.json) in source order. Declare two `i32` parameters, one `i32` result and no application imports. Use the same signature for every export. AnTT checks both the exported function and the method it calls in the installed `core` library. The [assumptions](proofs/contracts.json) cover engine validation, a fresh frame, stack space and execution time
+
 ## Check your own u32 exports
 
 The [seconds example](examples/seconds/) splits 125 seconds into two minutes and five seconds
@@ -309,7 +337,7 @@ AnTT also reads the [initial WASM memory](proofs/output/src/GuestStartup.antt) a
 
 The [simulation](proofs/output/src/MirInitial.antt) starts with the memory the loader created. It also covers other successful placements on the same target. Adding a library on either side keeps the selected function. Each live state keeps all the loaded blocks
 
-All four certificates [match the allocator block](proofs/output/src/LaunchMemory.antt) with guest memory. AnTT also reads the [Echo import](proofs/output/src/EchoMemory.antt) and both credit linker records. Changing the C name of `limit` breaks the proof even if both checksums are correct
+All certificates [match the allocator block](proofs/output/src/LaunchMemory.antt) with guest memory. AnTT also reads the [Echo import](proofs/output/src/EchoMemory.antt) and both credit linker records. Changing the C name of `limit` breaks the proof even if both checksums are correct
 
 For [`loop {}`](tests/divergence.test.mjs), AnTT proves the guest can always take another step. The MIR run keeps taking turns, too. The host stops the guest at the deadline and reports `timeout`. Change one byte to leave the loop and the guest traps instead
 

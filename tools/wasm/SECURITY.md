@@ -24,7 +24,7 @@ Build trusted projects with a verified compiler and a matching source tree. Run 
 | [Shared stdout](host.mjs) | Each ticket consumes at least one byte of the 1 MiB budget. Only the current owner writes past the published prefix. Progress assumes each owner eventually releases its ticket | Compare [1,024 writes](tests/threads.test.mjs) with their tickets. Interrupt a copy and check that the reader sees only complete writes |
 | [Preview 1 declarations](wasi.mjs) | Each signature describes the wasm32 boundary. The runtime controls access to files and environment variables | Compare all 46 signatures with wazero. Run [the same bytes](tests/wasi.test.mjs) with two hosts and with the preopen removed |
 | [Host transitions](proofs/output/src/Host.antt) | The [echo proof](proofs/output/src/Echo.antt) pins the source, two application MIR bodies, f64 caller, manifest and binding and assumes the JavaScript host returns its argument without other effects. General host steps still take a table and an effect contract as inputs. Bind both to the installed guest and host before certifying them | [Change](tests/host-step.test.mjs) a declaration, callback argument, exit code, write count or worker ID and require AnTT to reject the step |
-| [Simulation bindings](proofs/output/src/Source.antt) | The `u8-entry`, `credit`, `echo` and `pure-u32` certificates require a simulation and a [MIR lookup proof](proofs/output/src/MirDecoder.antt). The other profiles still depend on unproved step and progress assumptions | Remove the lookup proof from [entry](tests/entry.test.mjs) or [credit](tests/proof.test.mjs). Change a return word or resume a worker with stale memory. AnTT must reject each claim |
+| [Simulation bindings](proofs/output/src/Source.antt) | The `u8-entry`, `credit`, `echo`, `pure-u32` and `word-u32` certificates require a simulation and a [MIR lookup proof](proofs/output/src/MirDecoder.antt). The other profiles still depend on unproved step and progress assumptions | Remove the lookup proof from [entry](tests/entry.test.mjs) or [credit](tests/proof.test.mjs). Change a return word or resume a worker with stale memory. AnTT must reject each claim |
 
 The [import history](README.md#upstream-and-local-changes) preserves the donor commits. Compare the generator at import and the local edits separately
 
@@ -54,7 +54,9 @@ A [second AnTT module](proofs/entry.mjs) imports the final theorem and requires 
 
 The [application check](proofs/output/src/MirLink.antt) reads each function and declaration, verifies the three file checksums and resolves the expected functions. For entry and credit the [foreign names](proofs/output/src/Packed.antt) must match. Checksums detect damaged files. The verifier still compares the inputs with a fresh build
 
-The [call proof](proofs/output/src/MirSource.antt) starts with a tree that lowers to the selected function. Outside these four scopes, the parser and the compiler still supply that tree. The compiler assigns the IDs
+The [call proof](proofs/output/src/MirSource.antt) starts with a tree that lowers to the selected function. Outside these scopes, the parser and the compiler still supply that tree. The compiler assigns the IDs
+
+The [two-argument proof](proofs/output/src/WordLaunch.antt) resolves the method in the linked program. The [test](tests/word-proof.test.mjs) swaps the arguments to addition. The result agrees for every pair, but the changed call no longer matches the original MIR. The proof assumes enough time and stack for each call and a validating engine. The caller must interpret the unsigned result and decide whether wrapping fits the application
 
 The [link proof](proofs/output/src/MirTogether.antt) keeps the selected function and the type depth for every successful link. The [certificate](proofs/output/src/MirPackage.antt) checks all function and declaration payloads, the checksums and the complete link on each run
 

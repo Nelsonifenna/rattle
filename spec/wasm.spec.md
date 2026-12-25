@@ -22,7 +22,7 @@ The local archive used Node.js 24.21.0, the same alpha.2 compiler and the [pinne
 
 The [PR #9 checks](https://github.com/ever-guild/rattle/pull/9/checks) test the merge ref. Changing the [report validator](../tools/wasm/tests/validate-report.mjs) alone selects both WASM and installer checks
 
-The [certificates](../tools/wasm/proofs/certificate.mjs) cover a `u8` literal or a non-overflowing sum of two such literals, the credit library, the [Echo call](#host-calls-in-the-final-module) and [pure u32 exports](#pure-u32-exports) under their [host contracts](../tools/wasm/proofs/contracts.json)
+The [certificates](../tools/wasm/proofs/certificate.mjs) cover a `u8` literal or a non-overflowing sum of two such literals, the credit library, the [Echo call](#host-calls-in-the-final-module), [single-argument exports](#pure-u32-exports) and [two-argument exports](#two-u32-arguments) under their [host contracts](../tools/wasm/proofs/contracts.json)
 
 Keep `proof: unchecked` on application reports and reject unsupported or stale certificates
 
@@ -108,7 +108,7 @@ For `let mut n: u32 = 0; loop { n = n.wrapping_add(1); }`, [resolve the method](
 
 [EntrySimulation](../tools/wasm/proofs/output/src/EntrySimulation.antt) and [CreditSimulation](../tools/wasm/proofs/output/src/CreditSimulation.antt) concretely discharge `Match`, `Rules.advance`, `Rules.finish`, `Rules.active`, Core instruction lifting, finite prefix and ending refinement, non-divergence, and foreign-visible memory preservation for the certified `u8-entry` and `credit` scopes, and [Source](../tools/wasm/proofs/output/src/Source.antt) binds both obligations directly into `EntryEvidence` and `CreditEvidence`
 
-All four certificate scopes read the [complete application MIR](../tools/wasm/proofs/output/src/MirLink.antt) and resolve each required function by ID. Its name, written body and meaning at entry must agree with the source proof. [StructuredSource](../tools/wasm/proofs/output/src/StructuredSource.antt) checks the trees built from the parsed source operands. [Prove](../tools/wasm/proofs/output/src/MirSource.antt) that every decoded function lowers back to itself. For any tree that lowers to the selected function, require its evaluation to agree with `enter` for all type arguments, argument values and result types. Include the prologue, witness scopes and resume dispatch
+All certificate scopes read the [complete application MIR](../tools/wasm/proofs/output/src/MirLink.antt) and resolve each required function by ID. Its name, written body and meaning at entry must agree with the source proof. [StructuredSource](../tools/wasm/proofs/output/src/StructuredSource.antt) checks the trees built from the parsed source operands. [Prove](../tools/wasm/proofs/output/src/MirSource.antt) that every decoded function lowers back to itself. For any tree that lowers to the selected function, require its evaluation to agree with `enter` for all type arguments, argument values and result types. Include the prologue, witness scopes and resume dispatch
 
 [Memory](../tools/wasm/proofs/output/src/MemorySimulation.antt), [workers](../tools/wasm/proofs/output/src/ConcurrencySimulation.antt) and [FFI](../tools/wasm/proofs/output/src/FfiSimulation.antt) compare the decoded return words with the MIR result. Each worker reads the current shared memory before its next Core step
 
@@ -211,6 +211,7 @@ Assume a conforming engine, successful instantiation and enough resources for ea
 | Profile | Contract | Evidence on the alpha.2 compiler |
 |---|---|---|
 | Node.js and browser | The host supplies only inspected imports and enforces the declared memory, time and output limits | Counter, repeated writes and timeout in Chromium and Firefox |
+| Packet sequence | Each call starts in a fresh frame with two unsigned 32-bit values | [Follow both frames](#two-u32-arguments) and return the result modulo 2³² without changing the store |
 | Workers | All workers see one shared memory and follow WASM atomic ordering. Browser workers require cross-origin isolation | One depth-600 module in Node.js and both browsers, nested joins, child abort and the worker limit. Keep depth 6,000 in Node.js |
 | Preview 1 | Each runtime grants the declared descriptors, preopens, arguments and environment. Model short writes and errors as host responses | Node WASI and wazero read the same modules with and without a preopen. Both write two of three bytes to each stream and exit 23 |
 | JS FFI | The trusted adapter implements exactly the declared functions. Describe its allowed effects on guest memory, callbacks and host state for each program | [Scalar and aggregate calls](../tools/wasm/tests/ffi/), checked data pointers and indirect calls. No general native ABI or proof of arbitrary adapters |
@@ -279,7 +280,7 @@ Give an unused library a bad checksum. Empty one function body and one declarati
 
 ## Start a linked program
 
-For entry, credit and `pure-u32`, [prove](../tools/wasm/proofs/output/src/MirTogether.antt) that every successful link keeps the selected function and the application’s type depth. Allow libraries before and after the application. Check the installed depth of 128 in the application itself. For credit, check that the host owns the query ID
+For entry, credit, Echo, `pure-u32` and `word-u32`, [prove](../tools/wasm/proofs/output/src/MirTogether.antt) that every successful link keeps the selected function and the application’s type depth. Allow libraries before and after the application. Check the installed depth of 128 in the application itself. For credit, check that the host owns the query ID
 
 Run both passes of the [MIR loader](../rattle/logic/semantics/machine/src/Statics.antt) on x86-64. [Load](../tools/wasm/proofs/output/src/MirBoot.antt) all seven libraries and the application. Start separately with the [application and allocator type](../tools/wasm/proofs/output/src/MirStartup.antt). [Prove](../tools/wasm/proofs/output/src/MirBlocks.antt) that the application gets the same blocks in the same order, including their contents and permissions
 
@@ -327,6 +328,18 @@ For all four [static programs](../tools/wasm/tests/statics.test.mjs), call the e
 [Link the pointer example](../tools/wasm/tests/static-pointer.antt) with the seven installed MIR libraries. [Check both loader passes](../tools/wasm/proofs/output/src/StaticInstalled.antt). The pointer in block 1,811 names block 1,810. Both reads must agree with the WASM bytes at every valid instantiation. Reusing the standalone IDs 1 and 0 still computes 42. Prove that the first lookup in the linked program rules those IDs out
 
 These are execution tests. The store proof still starts at the guard. Reaching arbitrary loads and stores, including accesses to library data, and proving progress for every accepted program remain open
+
+## Two u32 arguments
+
+The [packet example](../tools/wasm/README.md#track-a-packet-sequence-across-zero) advances a sequence number by six, from 4294967294 to 4. Require the `word-u32` certificate to cover every pair of unsigned 32-bit values and every export in the same library
+
+[Read the source](../tools/wasm/proofs/output/src/WordSource.antt) through the empty `fn main() {}` and the [whole manifest](../tools/wasm/examples/sequence/ffi.json) in source order. Each public function takes two distinct `u32` parameters and returns `u32`. The first parameter calls `wrapping_add`, `wrapping_sub` or `wrapping_mul` with the second. Reject a second use of the first parameter or a swapped pair even for a commutative operation
+
+[Resolve the public name](../tools/wasm/proofs/output/src/WordLink.antt) once in the application and require the body that lowers from the source. Follow the first [matching export](../tools/wasm/proofs/output/src/CoreLookup.antt). Read the [call index](../tools/wasm/proofs/output/src/IndexBytes.antt) as an unsigned LEB128 value. Check both signatures, local declarations and instruction sequences. Find the method by name, ID and body in the [installed program](../tools/wasm/proofs/output/src/WordLaunch.antt). Require the [same record](../tools/wasm/proofs/output/src/WordMethod.antt) in `core.rtm`
+
+For each store that instantiates the module, [follow the caller and callee](../tools/wasm/proofs/output/src/WordSimulation.antt) from the exported call through both returns. Match every prefix, preserve memory and require progress to the same unsigned result modulo 2³² with no events. Assume engine validation, a fresh frame, enough stack and time. Keep `proof: unchecked` on the build
+
+[Move the methods](../tools/wasm/tests/word-proof.test.mjs) beyond index 127 and require the same result. Reject an old certificate for the new bytes. Reject a change to the arguments, method, contract, ABI, MIR or guest instruction even with a fresh proof
 
 ## Pure u32 exports
 
