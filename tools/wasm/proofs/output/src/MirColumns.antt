@@ -1,0 +1,135 @@
+-- Match all four registry columns with linear lookups in the linked
+-- files, including the application whose reader returns reversed rows.
+from Prim.Native.Nat use ℕ
+from RattleWasmOutput.CounterLinks use
+    Library, Registry, library, libraries, rows, blank, application
+from RattleWasmOutput.MirDecoder use Bytes, Record
+from RattleWasmOutput.MirExpanded use records, wire, recover-files
+from RattleWasmOutput.MirFile use File, decode-file
+from RattleWasmOutput.MirFraming use framed
+from RattleWasmOutput.MirIndex use lookup
+from RattleWasmOutput.MirLibraries use Tables, registry
+from RattleWasmOutput.MirLink use Image, functions, declarations, link
+from RattleWasmOutput.MirLookup use
+    Column, function, declaration, symbol, label, index, select, scan, choose,
+    Join, kept, fresh, forward, append, physical, local-table
+from RattleWasmOutput.MirUnpack use row
+from std.Bool use true, false
+from std.List use List, [], ◌∷◌, ◌++◌, map, reverse
+from std.Option use Option, some, none
+from std.Path use refl, ◌≡◌, ap, ◌∙◌
+
+abbrev Cell : Type 0
+Cell = Option ℕ
+
+both : (c : Column) (q : ℕ) (fs ds : List Record) {a b d : Cell} →
+    Join a (select c q true fs) b → Join b (select c q false ds) d →
+    Join a (scan c q (choose c fs ds)) d
+both function _ _ _ l kept = l
+both symbol _ _ _ l kept = l
+both declaration _ _ _ kept r = r
+both label _ _ _ kept r = r
+
+abbrev physical-rows : Column → Library → List Record
+physical-rows c file = choose c (map row file.functions) (map row file.declarations)
+
+one-file : (depth : ℕ) (file : Library) (r s : Registry) →
+    library depth file r ≡ some s → (c : Column) (q : ℕ) →
+    Join (lookup q (index c r)) (scan c q (physical-rows c file)) (lookup q (index c s))
+one-file depth file r s h c q = step (rows true file.functions r) refl
+  where
+    step : (a : Option Registry) → rows true file.functions r ≡ a →
+        Join (lookup q (index c r)) (scan c q (physical-rows c file)) (lookup q (index c s))
+    step none bad = absurd (grind_qf only (rw bad at h))
+    step (some t) ok =
+        both c q (map row file.functions) (map row file.declarations)
+            (physical true file.functions r t ok c q)
+            (physical false file.declarations t s (grind_qf only (rw ok at h)) c q)
+
+abbrev local-rows : Column → File → List Record
+local-rows c f = choose c (reverse f.unit.functions) (reverse f.unit.declarations)
+
+pub record Added (f : File) (r s : Registry) : Type 0 where
+  pub mid : Registry
+  pub body : application true f.unit.functions r ≡ some mid
+  pub items : application false f.unit.declarations mid ≡ some s
+
+last : (f : File) (r s : Registry) → Added f r s → (c : Column) (q : ℕ) →
+    Join (lookup q (index c r)) (scan c q (local-rows c f)) (lookup q (index c s))
+last f r s done c q =
+    both c q (reverse f.unit.functions) (reverse f.unit.declarations)
+        (local-table true f.unit.functions r done.mid done.body c q)
+        (local-table false f.unit.declarations done.mid s done.items c q)
+
+abbrev chain : Column → List Library → File → List Record
+chain c [] f = local-rows c f
+chain c (x ∷ xs) f = physical-rows c x ++ chain c xs f
+
+all-files : (depth : ℕ) (inputs : List Library) (f : File) (r t s : Registry) →
+    libraries depth inputs r ≡ some t → Added f t s → (c : Column) (q : ℕ) →
+    Join (lookup q (index c r)) (scan c q (chain c inputs f)) (lookup q (index c s))
+all-files _ [] f r t s h app c q =
+    let same : r ≡ t = cc h in rw same (last f t s app c q)
+all-files depth (x ∷ xs) f r t s h app c q =
+    step (all-files depth xs f) (library depth x r) refl
+  where
+    step : ((a b d : Registry) → libraries depth xs a ≡ some b → Added f b d →
+        (col : Column) (k : ℕ) →
+        Join (lookup k (index col a)) (scan col k (chain col xs f)) (lookup k (index col d))) →
+        (opt : Option Registry) → library depth x r ≡ opt →
+        Join (lookup q (index c r)) (scan c q (chain c (x ∷ xs) f)) (lookup q (index c s))
+    step _ none bad = absurd (cc (rw bad at h))
+    step ih (some u) ok =
+        rw (append c q (physical-rows c x) (chain c xs f))
+          (forward (one-file depth x r u ok c q) (ih u t s (rw ok at h) app c q))
+
+pub loaded : (app : Bytes) (inputs : List Library) (f : File) (t : Tables) →
+    decode-file app ≡ some f → registry app inputs ≡ some t →
+    (libraries f.unit.max-type-depth inputs blank ≡ some t.installed) × Added f t.installed t.linked
+loaded app inputs f t parsed ok =
+    step (application true f.unit.functions t.installed) refl
+  where
+    joined : libraries f.unit.max-type-depth inputs blank ≡ some t.installed
+    joined = grind_qf only (rw parsed at ok)
+
+    step : (mid : Option Registry) → application true f.unit.functions t.installed ≡ mid →
+        (libraries f.unit.max-type-depth inputs blank ≡ some t.installed) × Added f t.installed t.linked
+    step none bad = absurd (grind_qf only (rw (parsed, joined, bad) at ok))
+    step (some x) good = (joined, record {
+        mid = x; body = good;
+        items = grind_qf only (rw (parsed, joined, good) at ok)
+    })
+
+empty : (c : Column) (q : ℕ) → lookup q (index c blank) ≡ none
+empty function _ = refl
+empty symbol _ = refl
+empty declaration _ = refl
+empty label _ = refl
+
+collapse : {b d : Cell} → Join none b d → d ≡ b
+collapse kept = refl
+collapse fresh = refl
+
+abbrev pub expected : Column → Image → List Record
+expected c i = choose c (functions i) (declarations i)
+
+select-all : (c : Column) (xs : List Library) (f : File) →
+    chain c xs f ≡ choose c
+      (records (λ x. x.functions) xs (reverse f.unit.functions))
+      (records (λ x. x.declarations) xs (reverse f.unit.declarations))
+select-all _ [] _ = refl
+select-all function (x ∷ xs) f = ap (λ rest. map row x.functions ++ rest) (select-all function xs f)
+select-all symbol (x ∷ xs) f = ap (λ rest. map row x.functions ++ rest) (select-all symbol xs f)
+select-all declaration (x ∷ xs) f = ap (λ rest. map row x.declarations ++ rest) (select-all declaration xs f)
+select-all label (x ∷ xs) f = ap (λ rest. map row x.declarations ++ rest) (select-all label xs f)
+
+pub agrees : (app : Bytes) (inputs : List Library) (t : Tables) →
+    registry app inputs ≡ some t → (i : Image) → link (wire inputs app) ≡ some i →
+    (c : Column) (q : ℕ) → lookup q (index c t.linked) ≡ scan c q (expected c i)
+agrees app inputs t valid i ok c q =
+    let full = recover-files app inputs i (framed app inputs t valid) ok in
+    let f = full.application in
+    let steps = loaded app inputs f t full.decoded valid in
+    let result = all-files f.unit.max-type-depth inputs f blank t.installed t.linked steps.0 steps.1 c q in
+    let linear = collapse (rw (empty c q) at result) in
+    rw (full.bodies, full.items) (linear ∙ ap (scan c q) (select-all c inputs f))

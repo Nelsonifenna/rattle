@@ -1,86 +1,101 @@
--- Certify the dependency used by the small startup witness against the
--- full set of physical library rows and the exact application MIR.
+-- Match the compact library registry with every successful full link.
 from Prim.Native.Nat use ℕ
-from RattleWasmOutput.CounterMemory use low
-from RattleWasmOutput.MirDecoder use Bytes, Record, lookup-id
-from RattleWasmOutput.MirFile use decode-file
-from RattleWasmOutput.MirLink use Image, functions, function-at
-from RattleWasmOutput.MirIndex use lookup
 from RattleWasmOutput.CounterLinks use Library, Registry, marked
+from RattleWasmOutput.MirColumns use agrees, expected
+from RattleWasmOutput.MirDecoder use Bytes, lookup-id
+from RattleWasmOutput.MirExpanded use Ordered, wire, recover-files
+from RattleWasmOutput.MirFraming use Framed, framed
+from RattleWasmOutput.MirIdentity use identify, valid, missing
+from RattleWasmOutput.MirIndex use lookup
 from RattleWasmOutput.MirLibraries use Tables, registry
-from RattleWasmOutput.MirStartup use heap-type
-from native.Bool use eqb
-from std.Bool use Bool, cond, true, false
-from std.List use List, [], ◌∷◌, ◌++◌, map, reverse
+from RattleWasmOutput.MirLink use
+    Image, functions, declarations, declaration-at, files-of, link, linked, function-at
+from RattleWasmOutput.MirDeclaration use decode-declaration
+from RattleWasmOutput.MirLookup use Column, index, function, declaration, label, scan
+from RattleWasmOutput.MirStartup use heap-type, Free
+from std.List use List
 from std.Option use Option, some, none
-from std.Path use refl, ◌≡◌
-
--- The packed ID is the first eight bytes of a physical function record.
--- Preserve the order used by MirLink when it joins the files.
-abbrev id-list : List Record → List ℕ
-id-list = map (λ r. r.id)
-
-abbrev keys : List Library → List ℕ
-keys [] = []
-keys (x ∷ xs) = map (low 64) x.functions ++ keys xs
-
-abbrev ids : Bytes → List Library → List ℕ
-ids app inputs = elim (decode-file app) [
-  | none ↦ []
-  | some f ↦ keys inputs ++ id-list (reverse f.unit.functions)
-]
-
-abbrev lacks : ℕ → List ℕ → Bool
-lacks _ [] = true
-lacks k (v ∷ vs) = cond (eqb k v) false (lacks k vs)
-
-abbrev pub SameOrder : Bytes → List Library → Image → Type 0
-SameOrder app inputs i = id-list (functions i) ≡ ids app inputs
-
-absent : (k : ℕ) (rows : List Record) →
-    lacks k (id-list rows) ≡ true → lookup-id k rows ≡ none
-absent _ [] _ = refl
-absent k (r ∷ rows) ok = pick (absent k rows) (eqb k r.id) refl
-  where
-    pick : (lacks k (id-list rows) ≡ true → lookup-id k rows ≡ none) →
-        (b : Bool) → eqb k r.id ≡ b → lookup-id k (r ∷ rows) ≡ none
-    pick _ true h = absurd (cc (rw h at ok))
-    pick ih false h = rw h (ih (rw h at ok))
+from std.Path use refl, ◌≡◌, sym, ◌∙◌
 
 abbrev pub Allocator : Registry → Type 0
 Allocator r = (lookup heap-type.id r.labels ≡ some (marked heap-type.name)) ×
               (lookup heap-type.id r.declarations ≡ some (marked heap-type.body))
 
-abbrev pub Available : Bytes → List Library → Option ℕ → Registry → Type 0
-Available _ _ none _ = Unit {0}
-Available app inputs (some id) r =
-    (lookup id r.functions ≡ none) × (lacks id (ids app inputs) ≡ true)
+abbrev pub Available : Option ℕ → Registry → Type 0
+Available none _ = Unit {0}
+Available (some id) r = lookup id r.functions ≡ none
 
-abbrev pub Ready : Bytes → List Library → Option ℕ → Option Tables → Type 0
-Ready _ _ _ none = ⊥
-Ready app inputs host (some t) =
-    Allocator t.installed × Allocator t.linked × Available app inputs host t.linked
+abbrev pub Ready : Option ℕ → Option Tables → Type 0
+Ready _ none = ⊥
+Ready host (some t) = Allocator t.installed × Allocator t.linked × Available host t.linked
 
 pub record Installed (app : Bytes) (inputs : List Library) (host : Option ℕ) : Type 0 where
   pub tables : Tables
   pub read : registry app inputs ≡ some tables
   pub original : Allocator tables.installed
   pub retained : Allocator tables.linked
-  pub query : Available app inputs host tables.linked
+  pub query : Available host tables.linked
 
 pub check : (app : Bytes) (inputs : List Library) (host : Option ℕ) →
-    Ready app inputs host (registry app inputs) → Installed app inputs host
-check app inputs host valid = loaded (registry app inputs) refl
+    Ready host (registry app inputs) → Installed app inputs host
+check app inputs host ok = loaded (registry app inputs) refl
   where
     loaded : (out : Option Tables) → registry app inputs ≡ out → Installed app inputs host
-    loaded none h = absurd (rw h at valid)
+    loaded none h = absurd (rw h at ok)
     loaded (some t) h =
-        let proof : Ready app inputs host (some t) = rw h at valid in
+        let proof : Ready host (some t) = rw h at ok in
         record { tables = t; read = h; original = proof.0; retained = proof.1; query = proof.2 }
 
--- The caller only supplies the ordered IDs of the decoded link. The
--- absence of the query ID follows from the checks on the actual inputs.
+-- The registry is sufficient. There is no separate scan of function
+-- IDs and no order assumption about the input tables.
 pub outside : (app : Bytes) (inputs : List Library) (k : ℕ) → Installed app inputs (some k) →
-    (i : Image) → SameOrder app inputs i → function-at i k ≡ none
-outside app inputs k proof i order =
-    rw (absent k (functions i) (rw order proof.query.1)) refl
+    (i : Image) → link (wire inputs app) ≡ some i → function-at i k ≡ none
+outside app inputs k proof i ok =
+    let same = agrees app inputs proof.tables proof.read i ok function k in
+    rw (missing (functions i) k (sym same ∙ proof.query)) refl
+
+pub free : (app : Bytes) (inputs : List Library) (host : Option ℕ) → Installed app inputs host →
+    (i : Image) → link (wire inputs app) ≡ some i → Free host i
+free _ _ none _ _ _ = tt
+free app inputs (some k) proof i ok = outside app inputs k proof i ok
+
+pub record Bound (app : Bytes) (inputs : List Library) (host : Option ℕ)
+    (proof : Installed app inputs host) (i : Image) : Type 0 where
+  pub ordered : Ordered app inputs (files-of i)
+  pub queries : (c : Column) (q : ℕ) →
+      lookup q (index c proof.tables.linked) ≡ scan c q (expected c i)
+  pub allocator : lookup-id heap-type.id (declarations i) ≡ some heap-type
+  pub meaning : declaration-at i heap-type.id ≡ decode-declaration heap-type.body
+  pub available : Free host i
+
+pub bound : (app : Bytes) (inputs : List Library) (host : Option ℕ) →
+    (proof : Installed app inputs host) → (i : Image) → link (wire inputs app) ≡ some i →
+    Bound app inputs host proof i
+bound app inputs host proof i ok =
+    let bytes = valid (wire inputs app) (files-of i) (linked (wire inputs app) i ok).parsed in
+    let query = agrees app inputs proof.tables proof.read i ok in
+    let found = identify (declarations i) heap-type bytes.1 refl refl
+          (sym (query label heap-type.id) ∙ proof.retained.0)
+          (sym (query declaration heap-type.id) ∙ proof.retained.1) in
+    record {
+        ordered = recover-files app inputs i (framed app inputs proof.tables proof.read) ok;
+        queries = query;
+        allocator = found;
+        meaning = rw found refl;
+        available = free app inputs host proof i ok
+    }
+
+pub record Certified (app : Bytes) (inputs : List Library) (host : Option ℕ) : Type 0 where
+  pub installed : Installed app inputs host
+  pub bytes : Framed inputs
+  pub program : (i : Image) → link (wire inputs app) ≡ some i → Bound app inputs host installed i
+
+pub certify : (app : Bytes) (inputs : List Library) (host : Option ℕ) →
+    Ready host (registry app inputs) → Certified app inputs host
+certify app inputs host ok =
+    let proof = check app inputs host ok in
+    record {
+        installed = proof;
+        bytes = framed app inputs proof.tables proof.read;
+        program = bound app inputs host proof
+    }

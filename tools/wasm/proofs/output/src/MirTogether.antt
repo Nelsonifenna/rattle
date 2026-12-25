@@ -61,7 +61,7 @@ table-join (f ∷ fs) gs =
 abbrev files : List Bytes → Option (List File)
 files = traverse decode-file
 
-peel : (bs : List Bytes) (b : Bytes) (fs : List File) → files (b ∷ bs) ≡ some fs →
+pub peel : (bs : List Bytes) (b : Bytes) (fs : List File) → files (b ∷ bs) ≡ some fs →
     (x : File) × (xs : List File) × (decode-file b ≡ some x) × (files bs ≡ some xs) × (fs ≡ x ∷ xs)
 peel bs b fs ok = first (decode-file b) refl
   where

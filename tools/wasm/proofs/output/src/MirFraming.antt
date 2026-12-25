@@ -1,0 +1,100 @@
+-- Recover the two counts and compact row lengths from a successful
+-- registry build. The caller cannot supply separate table boundaries.
+from Prim.Native.Nat use ℕ
+from RattleWasmOutput.CounterLinks use
+    Library, Registry, row, rows, count, library, libraries, blank, marked, register
+from RattleWasmOutput.MirDecoder use Bytes, read-count
+from RattleWasmOutput.MirFile use File, decode-file
+from RattleWasmOutput.MirLibraries use registry, Tables
+from RattleWasmOutput.MirUnpack use compact, label-size, emit, row as unpack
+from RattleWasmOutput.MirPacked use End, intact, name, body
+from native.Bool use ltb
+from native.List use length
+from std.Bool use Bool, true, false
+from std.List use List, [], ◌∷◌, map
+from std.Option use Option, some, none
+from std.Path use refl, ◌≡◌, ◌∙◌
+
+small : (kind : Bool) (x : ℕ) (r s : Registry) →
+    row kind x r ≡ some s → ltb (label-size x) 255 ≡ true
+small kind x r s h = grind_qf only h
+
+pub entry : (kind : Bool) (x : ℕ) (r s : Registry) →
+    row kind x r ≡ some s →
+    register kind (unpack x).id (marked (unpack x).name) (marked (unpack x).body) r ≡ some s
+entry kind x r s h =
+    let end : End x = grind_qf only h in
+    rw (name x, body x end) (grind_qf only h)
+
+abbrev pub Exact : List ℕ → Type 0
+Exact xs = (compact xs ≡ true) × (map (λ x. marked (emit x [])) xs ≡ xs)
+
+widths : (kind : Bool) (xs : List ℕ) (r s : Registry) →
+    rows kind xs r ≡ some s → Exact xs
+widths _ [] _ _ _ = (refl, refl)
+widths kind (x ∷ xs) r s h = next (widths kind xs) (row kind x r) refl
+  where
+    next : ((a b : Registry) → rows kind xs a ≡ some b → Exact xs) →
+        (opt : Option Registry) → row kind x r ≡ opt → Exact (x ∷ xs)
+    next _ none bad = absurd (cc (rw bad at h))
+    next ih (some t) ok =
+        let later = ih t s (rw ok at h) in
+        let full = intact x (grind_qf only ok) in
+        (rw (small kind x r t ok) later.0, std.Path.ap (λ y. y ∷ map (λ a. marked (emit a [])) xs) full
+           ∙ std.Path.ap (λ ys. x ∷ ys) later.1)
+
+amount : (bs : Bytes) (n : ℕ) → count bs n ≡ true → read-count bs ≡ some (n, [])
+amount bs n h = go (read-count bs) refl
+  where
+    go : (t : Option (ℕ × Bytes)) → read-count bs ≡ t → read-count bs ≡ some (n, [])
+    go none bad = absurd (cc (rw bad at h))
+    go (some (v, _ ∷ _)) bad = absurd (cc (rw bad at h))
+    go (some (v, [])) ok = grind_qf only (ok, rw ok at h)
+
+pub record Frame (file : Library) : Type 0 where
+  pub header : length file.header ≡ 58
+  pub first : read-count file.function-count ≡ some (length file.functions, [])
+  pub functions : Exact file.functions
+  pub second : read-count file.declaration-count ≡ some (length file.declarations, [])
+  pub declarations : Exact file.declarations
+
+pub single : (depth : ℕ) (file : Library) (r s : Registry) →
+    library depth file r ≡ some s → Frame file
+single depth file r s h = inspect (rows true file.functions r) refl
+  where
+    inspect : (opt : Option Registry) → rows true file.functions r ≡ opt → Frame file
+    inspect none bad = absurd (grind_qf only (rw bad at h))
+    inspect (some t) ok = record {
+        header = grind_qf only h;
+        first = amount file.function-count (length file.functions) (grind_qf only h);
+        functions = widths true file.functions r t ok;
+        second = amount file.declaration-count (length file.declarations) (grind_qf only h);
+        declarations = widths false file.declarations t s (grind_qf only (rw ok at h))
+    }
+
+abbrev pub Framed : List Library → Type 0
+Framed [] = Unit {0}
+Framed (file ∷ files) = Frame file × Framed files
+
+all : (depth : ℕ) (files : List Library) (r s : Registry) →
+    libraries depth files r ≡ some s → Framed files
+all _ [] _ _ _ = tt
+all depth (file ∷ files) r s h = first (all depth files) (library depth file r) refl
+  where
+    first : ((a b : Registry) → libraries depth files a ≡ some b → Framed files) →
+        (opt : Option Registry) → library depth file r ≡ opt → Framed (file ∷ files)
+    first _ none bad = absurd (cc (rw bad at h))
+    first ih (some t) ok = (single depth file r t ok, ih t s (rw ok at h))
+
+pub framed : (app : Bytes) (inputs : List Library) (t : Tables) →
+    registry app inputs ≡ some t → Framed inputs
+framed app inputs t h = choose (decode-file app) refl
+  where
+    choose : (a : Option File) → decode-file app ≡ a → Framed inputs
+    choose none bad = absurd (cc (rw bad at h))
+    choose (some f) ok = parse (libraries f.unit.max-type-depth inputs blank) refl
+      where
+        parse : (opt : Option Registry) →
+            libraries f.unit.max-type-depth inputs blank ≡ opt → Framed inputs
+        parse none bad = absurd (grind_qf only (rw (ok, bad) at h))
+        parse (some r) good = all f.unit.max-type-depth inputs blank r good

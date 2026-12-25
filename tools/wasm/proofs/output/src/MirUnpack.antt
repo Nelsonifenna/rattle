@@ -1,0 +1,127 @@
+-- Reconstruct the physical row without losing trailing zeroes. A
+-- successful read must consume the row and leave the next one intact.
+from Prim.Native.Nat use ℕ, zero, suc, shift_right, ◌*◌, ◌+◌
+from RattleWasmOutput.CounterMemory use low, slice, unpack
+from RattleWasmOutput.MirDecoder use
+    Bytes, Record, read-u32, read-count, take-exact, little, decode-le, read-name,
+    read-packed, read-records, has-id
+from native.Bits use bit_and-two-pow-sub-one
+from native.Bool use eqb, ltb
+from native.List use length, take, drop
+from std.Bool use Bool, cond, true, false
+from std.List use List, [], ◌∷◌, ◌++◌, append_assoc, reverse, reverse-cons, map
+from std.Option use some, none
+from std.Path use refl, ◌≡◌, ap, sym, ◌∙◌
+
+abbrev pub label-size : ℕ → ℕ
+label-size w = slice w 64 8
+
+abbrev pub at-size : ℕ → ℕ
+at-size w = 72 + 8 * label-size w
+
+abbrev pub size : ℕ → ℕ
+size w = slice w (at-size w) 32
+
+abbrev pub row : ℕ → Record
+row w = record {
+    id = low 64 w;
+    name = unpack (label-size w) (shift_right w 72);
+    body = unpack (size w) (shift_right w (at-size w + 32))
+}
+
+abbrev pub emit : ℕ → Bytes → Bytes
+emit w rest = little 8 w ++ (label-size w ∷
+    ((row w).name ++ (little 4 (shift_right w (at-size w)) ++ ((row w).body ++ rest))))
+
+abbrev pub emit-all : List ℕ → Bytes → Bytes
+emit-all [] rest = rest
+emit-all (w ∷ ws) rest = emit w (emit-all ws rest)
+
+word : (v : ℕ) → decode-le (little 8 v) ≡ low 64 v
+word v = omega (bit_and-two-pow-sub-one 64 v)
+
+small : (v : ℕ) → decode-le (little 4 v) ≡ low 32 v
+small v = omega (bit_and-two-pow-sub-one 32 v)
+
+pub length-unpack : (n v : ℕ) → length (unpack n v) ≡ n
+length-unpack zero _ = refl
+length-unpack (suc n) v = ap suc (length-unpack n (shift_right v 8))
+
+pub cut : (xs ys : Bytes) (n : ℕ) → length xs ≡ n →
+    (take n (xs ++ ys) ≡ xs) × (drop n (xs ++ ys) ≡ ys)
+cut [] ys n len = rw (← len) (refl, refl)
+cut (x ∷ xs) ys n len = rw (← len)
+    (ap (λ t. x ∷ t) (cut xs ys (length xs) refl).0, (cut xs ys (length xs) refl).1)
+
+read : (xs ys : Bytes) (n : ℕ) → length xs ≡ n →
+    take-exact n (xs ++ ys) ≡ some (xs, ys)
+read xs ys n len =
+    let picked = cut xs ys n len in
+    let ok : eqb n n ≡ true = grind_qf in
+    rw (picked.0, picked.1, len, ok) refl
+
+abbrev tail : ℕ → Bytes → Bytes
+tail w rest = little 4 (shift_right w (at-size w)) ++ ((row w).body ++ rest)
+
+abbrev label : ℕ → Bytes → Bytes
+label w rest = label-size w ∷ ((row w).name ++ tail w rest)
+
+name : (w : ℕ) (rest : Bytes) → ltb (label-size w) 255 ≡ true →
+    read-name (label w rest) ≡ some ((row w).name, tail w rest)
+name w rest ok = rw ok
+    (read (row w).name (tail w rest) (label-size w)
+      (length-unpack (label-size w) (shift_right w 72)))
+
+body : (w : ℕ) (rest : Bytes) → read-packed (tail w rest) ≡ some ((row w).body, rest)
+body w rest =
+    rw (small (shift_right w (at-size w)))
+      (read (row w).body rest (size w)
+        (length-unpack (size w) (shift_right w (at-size w + 32))))
+
+consume : (w n : ℕ) (rs : List Record) (rest : Bytes) → ltb (label-size w) 255 ≡ true →
+    read-records (suc n) rs (emit w rest) ≡
+      cond (has-id (low 64 w) rs) none (read-records n (row w ∷ rs) rest)
+consume w n rs rest ok = rw (word w,
+    name w rest ok, body w rest) refl
+
+abbrev pub compact : List ℕ → Bool
+compact [] = true
+compact (w ∷ rest) = cond (ltb (label-size w) 255) (compact rest) false
+
+pub recover : (ws : List ℕ) (rs : List Record) (rest : Bytes) (out : List Record) (bs : Bytes) →
+    compact ws ≡ true → read-records (length ws) rs (emit-all ws rest) ≡ some (out, bs) →
+    (reverse out ≡ reverse rs ++ map row ws) × (rest ≡ bs)
+recover [] rs rest out bs _ h =
+    let same : rs ≡ out = cc h in
+    (rw (← same) (sym (std.List.append-nil (reverse rs))), cc h)
+recover (w ∷ ws) rs rest out bs ok h =
+    let width : ltb (label-size w) 255 ≡ true = grind_qf only ok in
+    let read = rw (consume w (length ws) rs (emit-all ws rest) width) at h in
+    let fresh : has-id (low 64 w) rs ≡ false = grind_qf only read in
+    let tail = recover ws (row w ∷ rs) rest out bs (rw width at ok) (rw fresh at read) in
+    (tail.0 ∙ ap (λ xs. xs ++ map row ws) (reverse-cons (row w) rs)
+        ∙ append_assoc (reverse rs) [ row w ] (map row ws), tail.1)
+
+long : (xs rest : Bytes) (n : ℕ) → read-u32 xs ≡ some (n, []) →
+    read-u32 (xs ++ rest) ≡ some (n, rest)
+long [] _ _ h = absurd (cc h)
+long (_ ∷ []) _ _ h = absurd (cc h)
+long (_ ∷ _ ∷ []) _ _ h = absurd (cc h)
+long (_ ∷ _ ∷ _ ∷ []) _ _ h = absurd (cc h)
+long (a ∷ b ∷ c ∷ d ∷ []) rest n h =
+    let same : decode-le [ a, b, c, d ] ≡ n = cc h in
+    ap (λ v. some (v, rest)) same
+long (_ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _) _ _ h = absurd (cc h)
+
+pub count : (xs rest : Bytes) (n : ℕ) → read-count xs ≡ some (n, []) →
+    read-count (xs ++ rest) ≡ some (n, rest)
+count [] _ _ bad = absurd (cc bad)
+count (a ∷ xs) rest n h = pick (ltb a 255) refl
+  where
+    pick : (short : Bool) → ltb a 255 ≡ short →
+        read-count ((a ∷ xs) ++ rest) ≡ some (n, rest)
+    pick true ok =
+        let head : a ≡ n = cc (rw ok at h) in
+        let ends : xs ≡ [] = cc (rw ok at h) in
+        rw (ok, ends) (ap (λ v. some (v, rest)) head)
+    pick false ok = rw ok (long xs rest n (rw ok at h))

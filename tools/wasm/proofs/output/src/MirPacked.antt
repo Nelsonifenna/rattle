@@ -1,0 +1,151 @@
+-- Counted fields reconstruct the original physical row, including the
+-- last byte when it is zero. The top marker sits outside the payload.
+from Prim.Native.Nat use
+    ℕ, zero, suc, shift_left, shift_left-mul, shift_right, shift_right-div,
+    bit_and, ◌*◌, ◌+◌, ◌^◌, ◌/◌, ◌%◌, ◌<◌, ◌-◌
+from RattleWasmOutput.CounterLinks use marked
+from RattleWasmOutput.CounterMemory use pack, unpack, low, slice
+from RattleWasmOutput.MirDecoder use Bytes, little
+from RattleWasmOutput.MirUnpack use size, at-size, label-size, emit, row, length-unpack
+from RattleWasmOutput.MirPayload use octets
+from native.Bits use bit_and-two-pow-sub-one
+from native.List use length
+from native.Nat use
+    div-div-eq-div-mul, div-one, pow-add, one-mul, mul_assoc, add-mul-mod_self_left, mod-eq_of_lt, zero-add, suc-add
+from std.Bool use true
+from std.List use [], ◌∷◌, ◌++◌, append-nil, append_assoc
+from std.Path use refl, ◌≡◌, ap, sym, ◌∙◌
+
+pub skip : (x a b : ℕ) → shift_right (shift_right x a) b ≡ shift_right x (a + b)
+skip x a b =
+    rw (shift_right-div x a, shift_right-div, shift_right-div x (a + b), pow-add)
+      (div-div-eq-div-mul x (2 ^ a) (2 ^ b))
+
+zero-shift : (x : ℕ) → shift_right x 0 ≡ x
+zero-shift x = shift_right-div x 0 ∙ div-one x
+
+step : (n : ℕ) → 8 * suc n ≡ 8 + 8 * n
+step n = omega
+
+pub split : (a b x : ℕ) →
+    unpack (a + b) x ≡ unpack a x ++ unpack b (shift_right x (8 * a))
+split zero b x = rw (zero-add b, zero-shift x) refl
+split (suc a) b x =
+    rw (suc-add a b, step a, ← skip x 8 (8 * a))
+      (ap (λ rest. bit_and x 255 ∷ rest) (split a b (shift_right x 8)))
+
+pub little-endian : (n v : ℕ) → unpack n v ≡ little n v
+little-endian zero _ = refl
+little-endian (suc n) v =
+    let low : bit_and v 255 ≡ v % 256 = bit_and-two-pow-sub-one 8 v in
+    let tail : shift_right v 8 ≡ v / 256 = shift_right-div v 8 in
+    rw (low, tail) (ap (λ t. v % 256 ∷ t) (little-endian n (v / 256)))
+
+marker : (n : ℕ) → shift_left 1 (8 * n) ≡ 2 ^ (8 * n)
+marker n = shift_left-mul 1 (8 * n) ∙ one-mul _
+
+cons : (byte : ℕ) (xs : Bytes) → marked (byte ∷ xs) ≡ byte + 256 * marked xs
+cons byte xs =
+    let more : shift_left 1 (8 * length (byte ∷ xs)) ≡ 256 * shift_left 1 (8 * length xs) =
+          marker (suc (length xs)) ∙ ap (λ k. 2 ^ k) (step (length xs))
+          ∙ pow-add 2 8 (8 * length xs) ∙ ap (λ k. 256 * k) (sym (marker (length xs))) in
+    omega (more, shift_left-mul (pack xs) 8)
+
+pub roundtrip : (n x : ℕ) → shift_right x (8 * n) ≡ 1 → marked (unpack n x) ≡ x
+roundtrip zero x end = sym (sym (zero-shift x) ∙ end)
+roundtrip (suc n) x end =
+    let small : shift_right (shift_right x 8) (8 * n) ≡ 1 =
+          skip x 8 (8 * n) ∙ rw (← step n) end in
+    let later = roundtrip n (shift_right x 8) small in
+    cons (bit_and x 255) (unpack n (shift_right x 8))
+        ∙ omega (later, bit_and-two-pow-sub-one 8 x, shift_right-div x 8)
+
+abbrev pub width : ℕ → ℕ
+width w = 8 + (1 + (label-size w + (4 + size w)))
+
+join : (a b x : ℕ) (rest : Bytes) →
+    unpack (a + b) x ++ rest ≡ unpack a x ++ (unpack b (shift_right x (8 * a)) ++ rest)
+join a b x rest =
+    ap (λ ys. ys ++ rest) (split a b x)
+      ∙ append_assoc (unpack a x) (unpack b (shift_right x (8 * a))) rest
+
+join-little : (a b x : ℕ) (rest : Bytes) →
+    unpack (a + b) x ++ rest ≡ little a x ++ (unpack b (shift_right x (8 * a)) ++ rest)
+join-little a b x rest = join a b x rest ∙
+    ap (λ xs. xs ++ (unpack b (shift_right x (8 * a)) ++ rest)) (little-endian a x)
+
+pub fields : (w : ℕ) (rest : Bytes) → emit w rest ≡ unpack (width w) w ++ rest
+fields w rest =
+    let n = label-size w in
+    let m = size w in
+    rw (join-little 8 (1 + (n + (4 + m))) w rest,
+        join 1 (n + (4 + m)) (shift_right w 64) rest, skip w 64 8,
+        join n (4 + m) (shift_right w 72) rest, skip w 72 (8 * n),
+        join-little 4 m (shift_right w (at-size w)) rest, skip w (at-size w) 32) refl
+
+abbrev pub End : ℕ → Type 0
+End w = shift_right (shift_right w (at-size w + 32)) (8 * size w) ≡ 1
+
+pub intact : (w : ℕ) → End w → marked (emit w []) ≡ w
+intact w h =
+    let total : at-size w + 32 + 8 * size w ≡ 8 * width w = omega in
+    let last : shift_right w (8 * width w) ≡ 1 =
+          rw (← total, ← skip w (at-size w + 32) (8 * size w)) h in
+    ap marked (fields w [] ∙ append-nil (unpack (width w) w)) ∙ roundtrip (width w) w last
+
+weight : (n : ℕ) → 2 ^ (8 * suc n) ≡ 256 * 2 ^ (8 * n)
+weight n = ap (λ k. 2 ^ k) (step n) ∙ pow-add 2 8 (8 * n)
+
+bound : (n x : ℕ) → pack (unpack n x) < 2 ^ (8 * n)
+bound zero x = omega
+bound (suc n) x =
+    omega (bound n (shift_right x 8), weight n, bit_and-two-pow-sub-one 8 x,
+        shift_left-mul (pack (unpack n (shift_right x 8))) 8)
+
+parts : (n x : ℕ) →
+    pack (unpack n x) + 2 ^ (8 * n) * shift_right x (8 * n) ≡ x
+parts zero x = omega (zero-shift x, one-mul (shift_right x 0))
+parts (suc n) x =
+    let rest = shift_right x 8 in
+    let high : 2 ^ (8 * suc n) * shift_right x (8 * suc n)
+        ≡ 256 * (2 ^ (8 * n) * shift_right rest (8 * n)) =
+        rw (weight n, step n, ← skip x 8 (8 * n))
+          (mul_assoc 256 (2 ^ (8 * n)) (shift_right rest (8 * n))) in
+    omega (parts n rest, high, shift_right-div x 8, bit_and-two-pow-sub-one 8 x,
+          shift_left-mul (pack (unpack n rest)) 8)
+
+pub prefix : (n x : ℕ) → pack (unpack n x) ≡ low (8 * n) x
+prefix n x =
+    sym (mod-eq_of_lt (bound n x)) ∙ sym (add-mul-mod_self_left
+        (pack (unpack n x)) (2 ^ (8 * n)) (shift_right x (8 * n)))
+      ∙ ap (λ v. v % 2 ^ (8 * n)) (parts n x)
+      ∙ sym (bit_and-two-pow-sub-one (8 * n) x) ∙
+        ap (λ v. bit_and x (v - 1)) (sym (marker n))
+
+pub name : (w : ℕ) → marked (row w).name ≡
+    shift_left 1 (8 * label-size w) + slice w 72 (8 * label-size w)
+name w =
+    let n = label-size w in
+    let v = shift_right w 72 in
+    ap (λ k. shift_left 1 (8 * k) + pack (unpack n v)) (length-unpack n v) ∙
+        ap (λ x. shift_left 1 (8 * n) + x) (prefix n v)
+
+pub body : (w : ℕ) → End w → marked (row w).body ≡ shift_right w (at-size w + 32)
+body w = roundtrip (size w) (shift_right w (at-size w + 32))
+
+positive : (xs : Bytes) → 0 < marked xs
+positive [] = omega
+positive (x ∷ xs) = omega (cons x xs, positive xs)
+
+pub injective : (xs ys : Bytes) → octets xs ≡ true → octets ys ≡ true →
+    marked xs ≡ marked ys → xs ≡ ys
+injective [] [] _ _ _ = refl
+injective [] (y ∷ ys) _ _ bad = absurd (omega (bad, positive ys, cons y ys))
+injective (x ∷ xs) [] _ _ bad = absurd (omega (bad, positive xs, cons x xs))
+injective (x ∷ xs) (y ∷ ys) a b h =
+    let left : x < 256 = grind_qf only a in
+    let right : y < 256 = grind_qf only b in
+    let equal : x + 256 * marked xs ≡ y + 256 * marked ys = sym (cons x xs) ∙ h ∙ cons y ys in
+    let head : x ≡ y = omega (equal, left, right) in
+    let tail : marked xs ≡ marked ys = omega (equal, head) in
+    λ i. head i ∷ injective xs ys (grind_qf only a) (grind_qf only b) tail i

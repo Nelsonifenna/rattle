@@ -43,3 +43,14 @@ mod _ (A : Type 0) (parse : Bytes → Option A) (pack : A → Option Bytes) wher
           canonical bs ≡ some d → pack d ≡ some bs
       go none h bad = absurd (cc (rw h at bad))
       go (some raw) h ok = checked bs raw d (pack raw) (rw h at ok) refl
+
+  pub parsed : (bs : Bytes) (d : A) → canonical bs ≡ some d → parse bs ≡ some d
+  parsed bs d ok = result (parse bs) refl
+    where
+      result : (r : Option A) → parse bs ≡ r → parse bs ≡ some d
+      result none h = absurd (cc (rw h at ok))
+      result (some x) h = raw (pack x) refl
+        where
+          raw : (v : Option Bytes) → pack x ≡ v → parse bs ≡ some d
+          raw none bad = absurd (cc (rw (h, bad) at ok))
+          raw (some bytes) eq = grind_qf only (h, rw (h, eq) at ok)

@@ -33,7 +33,8 @@ from RattleWasmOutput.Trace use placement
 from RattleWasmOutput.MirInitial use Loaded, Keeps, alone, starts, native as on-target, same
 from RattleWasmOutput.MirLink use Environment, Image, program as combined, link, resolve
 from RattleWasmOutput.MirSource use Resolves
-from RattleWasmOutput.MirInstalled use Installed, SameOrder, outside as available
+from RattleWasmOutput.MirInstalled use Installed, outside as available
+from RattleWasmOutput.MirExpanded use libraries, wire
 from RattleWasmOutput.CounterLinks use Library
 from RattleWasmOutput.MirTogether use retains, Standard, limit as file-depth
 from RattleLanguage.Target use x86_64
@@ -521,12 +522,11 @@ linked-credit file wasm decoded credit bridge absent standard =
 -- about the host query ID is needed. The compact check ruled it out.
 pub installed : (file wasm : Words) (proof : InFiles file wasm) →
     (files : List Library) → (index : Installed file files (some foreign-id)) →
-    (limit : ℕ → ℕ) (env : Environment) (before : List Words) (i : Image) →
-    (ok : link (before ++ [ file ]) ≡ some i) →
-    (order : SameOrder file files i) → (arch : env.target ≡ x86_64) →
+    (limit : ℕ → ℕ) (env : Environment) (i : Image) →
+    (ok : link (wire files file) ≡ some i) → (arch : env.target ≡ x86_64) →
     (reply : Responds env limit) → (boot : Loaded (combined env i)) →
-    At limit (instantiate file proof.0 proof.1 limit env before [] i ok arch
-      (file-depth file proof.3 before [] i ok) (available file files foreign-id index i order) reply boot)
-      (read-credit wasm)
-installed file wasm proof files index limit env before i ok order arch reply boot =
-    proof.4 limit env before [] i ok arch (available file files foreign-id index i order) reply boot
+    At limit (instantiate file proof.0 proof.1 limit env (libraries files) [] i ok arch
+      (file-depth file proof.3 (libraries files) [] i ok)
+      (available file files foreign-id index i ok) reply boot) (read-credit wasm)
+installed file wasm proof files index limit env i ok arch reply boot =
+    proof.4 limit env (libraries files) [] i ok arch (available file files foreign-id index i ok) reply boot

@@ -1,0 +1,59 @@
+-- Decide lookup facts about a linked program from the four compact
+-- columns. Compare the complete bytes, including every trailing zero.
+from Prim.Native.Nat use ℕ
+from RattleWasmOutput.CounterLinks use marked
+from RattleWasmOutput.MirDecoder use Bytes, Record, lookup-id
+from RattleWasmOutput.MirFile use
+    File, decode-file, valid-rows, combine, valid-file, file-exact
+from RattleWasmOutput.MirLink use collect, traverse
+from RattleWasmOutput.MirLookup use scan, function, declaration, label
+from RattleWasmOutput.MirPacked use injective
+from RattleWasmOutput.MirPayload use octets
+from RattleWasmOutput.MirTogether use peel
+from native.Bool use eqb, eqb-eq-true_iff
+from std.Bool use Bool, true, false
+from std.List use List, [], ◌∷◌, reverse
+from std.Option use some, none
+from std.Path use refl, ◌≡◌, sym
+
+pub valid : (bs : List Bytes) (fs : List File) → traverse decode-file bs ≡ some fs →
+    (valid-rows (collect (λ f. reverse f.unit.functions) fs) ≡ true) ×
+    (valid-rows (collect (λ f. reverse f.unit.declarations) fs) ≡ true)
+valid [] fs h = let empty : fs ≡ [] = cc h in rw empty (refl, refl)
+valid (b ∷ bs) fs h =
+    let first = peel bs b fs h in
+    let later = valid bs first.1 first.3 in
+    let ok = valid-file first.0 b (file-exact b first.0 first.2) in
+    rw first.4 (
+      combine (reverse first.0.unit.functions) (collect (λ f. reverse f.unit.functions) first.1)
+          ok.0 later.0,
+      combine (reverse first.0.unit.declarations) (collect (λ f. reverse f.unit.declarations) first.1)
+          ok.1 later.1)
+
+pub missing : (rs : List Record) (q : ℕ) → scan function q rs ≡ none → lookup-id q rs ≡ none
+missing [] _ _ = refl
+missing (r ∷ rs) q h = go (missing rs q) (eqb q r.id) refl
+  where
+    go : (scan function q rs ≡ none → lookup-id q rs ≡ none) →
+        (b : Bool) → eqb q r.id ≡ b → lookup-id q (r ∷ rs) ≡ none
+    go _ true ok = absurd (cc (rw ok at h))
+    go ih false ne = rw ne (ih (rw ne at h))
+
+pub identify : (rs : List Record) (q : Record) → valid-rows rs ≡ true →
+    octets q.name ≡ true → octets q.body ≡ true →
+    scan label q.id rs ≡ some (marked q.name) →
+    scan declaration q.id rs ≡ some (marked q.body) → lookup-id q.id rs ≡ some q
+identify [] _ _ _ _ bad _ = absurd (cc bad)
+identify (r ∷ rs) q bounds n b left right =
+    choose (identify rs q (grind_qf only bounds) n b) (eqb q.id r.id) refl
+  where
+    choose : (scan label q.id rs ≡ some (marked q.name) →
+        scan declaration q.id rs ≡ some (marked q.body) → lookup-id q.id rs ≡ some q) →
+        (same : Bool) → eqb q.id r.id ≡ same → lookup-id q.id (r ∷ rs) ≡ some q
+    choose ih false h = rw h (ih (rw h at left) (rw h at right))
+    choose _ true h =
+        let id = (eqb-eq-true_iff q.id r.id).0 h in
+        let nm = injective r.name q.name (grind_qf only bounds) n (cc (rw h at left)) in
+        let body = injective r.body q.body (grind_qf only bounds) b (cc (rw h at right)) in
+        let equal : r ≡ q = λ i. record { id = sym id i; name = nm i; body = body i } in
+        rw (h, equal) refl

@@ -1,0 +1,100 @@
+-- Unpack both physical tables and prove that the linked MIR has those
+-- records in file order. No independent list of IDs enters the proof.
+from Prim.Native.Nat use ℕ
+from RattleWasmOutput.CounterLinks use Library
+from RattleWasmOutput.MirDecoder use Bytes, Record, read-count, read-records
+from RattleWasmOutput.MirFile use File, decode-file, split
+from RattleWasmOutput.MirFraming use Frame, Framed
+from RattleWasmOutput.MirLink use Image, collect, files-of, link, linked, traverse
+from RattleWasmOutput.MirTogether use peel
+from RattleWasmOutput.MirUnpack use compact, row, count, cut, emit-all, recover
+from native.List use length, drop
+from std.Bool use true
+from std.List use List, [], ◌∷◌, ◌++◌, reverse, map, append-nil
+from std.Option use some
+from std.Path use refl, ◌≡◌, sym, ◌∙◌
+
+abbrev table : Bytes → List ℕ → Bytes → Bytes
+table prefix rows rest = prefix ++ emit-all rows rest
+
+abbrev second : Library → Bytes
+second f = table f.declaration-count f.declarations f.trailer
+
+abbrev first : Library → Bytes
+first f = table f.function-count f.functions (second f)
+
+abbrev pub expand : Library → Bytes
+expand f = f.header ++ first f
+
+read-table : (prefix : Bytes) (ws : List ℕ) (rest : Bytes) →
+    read-count prefix ≡ some (length ws, []) → compact ws ≡ true →
+    (k : ℕ) (bs : Bytes) (out : List Record) (more : Bytes) →
+    read-count (table prefix ws rest) ≡ some (k, bs) →
+    read-records k [] bs ≡ some (out, more) →
+    (reverse out ≡ map row ws) × (rest ≡ more)
+read-table prefix ws rest size ok k bs out more h offered =
+    let parsed = count prefix (emit-all ws rest) (length ws) size in
+    let n : length ws ≡ k = cc (sym parsed ∙ h) in
+    let contents : emit-all ws rest ≡ bs = cc (sym parsed ∙ h) in
+    recover ws [] rest out more ok (rw (n, contents) offered)
+
+pub tables : (input : Library) (f : File) → Frame input → decode-file (expand input) ≡ some f →
+    (reverse f.unit.functions ≡ map row input.functions) ×
+    (reverse f.unit.declarations ≡ map row input.declarations)
+tables input f valid ok =
+    let proof = split (expand input) f ok in
+    let head : drop 58 (expand input) ≡ first input = (cut input.header (first input) 58 valid.header).1 in
+    let functions = read-table input.function-count input.functions (second input)
+          valid.first valid.functions.0 proof.nf proof.fns f.unit.functions proof.next
+          (rw head at proof.first) proof.functions in
+    let decls = read-table input.declaration-count input.declarations input.trailer
+          valid.second valid.declarations.0 proof.nd proof.decls f.unit.declarations proof.rest
+          (rw functions.1 proof.second) proof.declarations in
+    (functions.0, decls.0)
+
+abbrev pub libraries : List Library → List Bytes
+libraries = map expand
+
+abbrev pub wire : List Library → Bytes → List Bytes
+wire files app = libraries files ++ [ app ]
+
+abbrev pub records : (Library → List ℕ) → List Library → List Record → List Record
+records _ [] tail = tail
+records get (x ∷ xs) tail = map row (get x) ++ records get xs tail
+
+abbrev fns : File → List Record
+fns f = reverse f.unit.functions
+
+abbrev entries : File → List Record
+entries f = reverse f.unit.declarations
+
+pub record Ordered (app : Bytes) (inputs : List Library) (fs : List File) : Type 0 where
+  pub application : File
+  pub decoded : decode-file app ≡ some application
+  pub bodies : collect fns fs ≡ records (λ r. r.functions) inputs (fns application)
+  pub items : collect entries fs ≡ records (λ r. r.declarations) inputs (entries application)
+
+ordered : (app : Bytes) (inputs : List Library) (fs : List File) →
+    Framed inputs → traverse decode-file (wire inputs app) ≡ some fs → Ordered app inputs fs
+ordered app [] fs _ parsed =
+    let app-read = peel [] app fs parsed in
+    let ends : app-read.1 ≡ [] = cc app-read.3 in
+    record {
+        application = app-read.0; decoded = app-read.2;
+        bodies = rw (app-read.4, ends) (append-nil (fns app-read.0));
+        items = rw (app-read.4, ends) (append-nil (entries app-read.0))
+    }
+ordered app (x ∷ xs) fs valid parsed =
+    let front = peel (wire xs app) (expand x) fs parsed in
+    let agrees = tables x front.0 valid.0 front.2 in
+    let later = ordered app xs front.1 valid.1 front.3 in
+    record {
+        application = later.application; decoded = later.decoded;
+        bodies = rw (front.4, agrees.0, later.bodies) refl;
+        items = rw (front.4, agrees.1, later.items) refl
+    }
+
+pub recover-files : (app : Bytes) (inputs : List Library) (i : Image) →
+    Framed inputs → link (wire inputs app) ≡ some i → Ordered app inputs (files-of i)
+recover-files app inputs i valid ok =
+    ordered app inputs (files-of i) valid (linked (wire inputs app) i ok).parsed

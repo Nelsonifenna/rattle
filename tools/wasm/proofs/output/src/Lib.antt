@@ -30,6 +30,13 @@ pub mod MirFile
 pub mod MirIndex
 pub mod MirLibraries
 pub mod MirInstalled
+pub mod MirUnpack
+pub mod MirPacked
+pub mod MirFraming
+pub mod MirExpanded
+pub mod MirLookup
+pub mod MirColumns
+pub mod MirIdentity
 pub mod MirLink
 pub mod Counter
 pub mod CounterExecution

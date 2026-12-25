@@ -32,7 +32,7 @@ pub record Registry : Type 0 where
 abbrev pub marked : Bytes → ℕ
 marked bs = shift_left 1 (8 * length bs) + pack bs
 
-abbrev register : Bool → ℕ → ℕ → ℕ → Registry → Option Registry
+abbrev pub register : Bool → ℕ → ℕ → ℕ → Registry → Option Registry
 register true id name body index = add id body index.functions >>= λ functions.
     add name id index.names >>= λ names.
     some (record index { functions = functions; names = names })
@@ -42,7 +42,7 @@ register false id name body index = add id body index.declarations >>= λ declar
 
 -- The library profile uses compact names and a u32 payload length.
 -- Neither the producer's splitting nor the advertised length is trusted.
-abbrev row : Bool → ℕ → Registry → Option Registry
+abbrev pub row : Bool → ℕ → Registry → Option Registry
 row kind bits registry =
     let id = low 64 bits in
     let n = slice bits 64 8 in
@@ -53,18 +53,18 @@ row kind bits registry =
     cond (ltb n 255 && eqb (shift_right body (8 * size)) 1) (register kind id label body registry)
       none
 
-abbrev rows : Bool → List ℕ → Registry → Option Registry
+abbrev pub rows : Bool → List ℕ → Registry → Option Registry
 rows _ [] registry = some registry
 rows kind (bits ∷ more) registry = row kind bits registry >>= rows kind more
 
-abbrev count : Bytes → ℕ → Bool
+abbrev pub count : Bytes → ℕ → Bool
 count bs n = check (read-count bs)
   where
     check : Option (ℕ × Bytes) → Bool
     check (some (v, [])) = eqb v n
     check _ = false
 
-abbrev library : ℕ → Library → Registry → Option Registry
+abbrev pub library : ℕ → Library → Registry → Option Registry
 library depth unit registry =
     cond
       (eqb (length unit.header) 58
