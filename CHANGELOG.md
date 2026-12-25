@@ -24,6 +24,7 @@
 - Checked the [linked Counter write call](tools/wasm/proofs/output/src/CounterExecution.antt) against the `sys.write` import
 - Counted [reserved worker slots](tools/wasm/proofs/output/src/ConcurrencySimulation.antt) before startup and checked two callers racing for the last slot
 - Checked the [echo source and both MIR bodies](tools/wasm/proofs/output/src/Echo.antt) against the installed example
+- Matched [static data](tools/wasm/tests/statics.test.mjs) with guest memory before execution and checked both [credit linker records](tools/wasm/proofs/output/src/Crossings.antt) in AnTT
 - Checked the first global read in [Counter’s display routine](tools/wasm/tests/address.test.mjs) with the full module as input
 - Checked [worker exhaustion](tools/wasm/tests/threads.test.mjs) when a child finishes during a scan
 - Derived [one installed f64 call](tools/wasm/proofs/output/src/Echo.antt) from the guest entry to a zero return under the echo contract

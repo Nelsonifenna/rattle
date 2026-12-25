@@ -238,7 +238,19 @@ For every successful link and placement on the installed target, [start the simu
 
 Keep imported functions in their original slots. The host contracts describe what those functions do. Reject a change to either memory limit even if the engine accepts the module
 
-The front end, ID assignment, host transaction and engine remain trusted. The concrete start uses the required allocator declaration. The archive test checks all seven libraries in batches. The proof must still relate the full linked store to the emitted module and establish trace refinement and progress for every accepted program
+The front end, ID assignment, host transaction and engine remain trusted. The concrete start uses the required allocator declaration. The archive test checks all seven libraries in batches
+
+## Match the initial memory
+
+Run the [MIR loader and the Core loader](../tools/wasm/proofs/output/src/StaticImage.antt) on the proposed placement. Start with zeroed pages and apply active segments in order. A later write wins at the addresses it covers. Reject a segment past the end of memory
+
+Prove both directions of the [byte check](../tools/wasm/proofs/output/src/InitialMemory.antt). Both loaders must succeed. Every live MIR block must fit in the guest and in the wasm32 address range. Compare every initialized byte in the block with linear memory. Skip holes and uninitialized bytes. Prove the same relation for every valid instantiation of that module
+
+For entry and pure exports, [match the allocator block](../tools/wasm/proofs/output/src/LaunchMemory.antt) at startup and at every live prefix. A pure call must take the same steps for any choice of bytes to observe. For credit, also check both [read-only linker records](../tools/wasm/proofs/output/src/Crossings.antt) against the import and export. Change the C symbol, recompute both checksums and require the certificate to fail
+
+The [installed tests](../tools/wasm/tests/statics.test.mjs) load a word, two adjacent values, an array and a pointer to another static. Change one byte in each guest. Require the engine to accept the edit, the return value to change and AnTT to reject the proposed placement. Also reject an omitted, moved or overlapping block
+
+These four tests cover initialization. They do not add a certificate for program execution. The proof must still relate the reachable part of the full linked store to the generated code and establish trace refinement and progress for every accepted program
 
 ## Pure u32 exports
 

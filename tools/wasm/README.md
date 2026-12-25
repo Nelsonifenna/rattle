@@ -280,7 +280,11 @@ Each certificate checks a [concrete start](proofs/output/src/MirStartup.antt). F
 
 AnTT also reads the [initial WASM memory](proofs/output/src/GuestStartup.antt) and both globals from the module. Change the minimum from 130 pages to 129 and the engine still accepts `seconds`. The [certificate check](tests/pure.test.mjs) rejects it before the first call
 
-The [simulation](proofs/output/src/MirInitial.antt) covers every successful link and placement on the same target. Adding a library on either side keeps the selected function. Each live state keeps the loaded MIR memory. The [archive test](tests/mir-libraries.mjs) checks all seven libraries in batches. Relating the full linked store to the emitted module remains open
+The [simulation](proofs/output/src/MirInitial.antt) covers every successful link and placement on the same target. Adding a library on either side keeps the selected function. Each live state keeps the loaded MIR memory
+
+All three certificates [match the allocator block](proofs/output/src/LaunchMemory.antt) with guest memory. For `credit`, AnTT also reads the two linker records. Changing the C name of `limit` breaks the proof even if both checksums are correct
+
+The [static data tests](tests/statics.test.mjs) load a word, a pair, an array and a pointer. Changing the pointer can still yield a valid module. AnTT checks where it points before the first instruction. These tests cover initialization only. The [archive test](tests/mir-libraries.mjs) checks all seven libraries in batches. Relating the full linked store to the emitted module remains open
 
 [StructuredSource](proofs/output/src/StructuredSource.antt) checks that the parsed entry and credit operations lower to the functions in those records. The [memory](proofs/output/src/MemorySimulation.antt), [worker](proofs/output/src/ConcurrencySimulation.antt), [WASI](proofs/output/src/WasiSimulation.antt) and [FFI](proofs/output/src/FfiSimulation.antt) models still need proofs that each generated step preserves the source behavior and that execution makes progress
 

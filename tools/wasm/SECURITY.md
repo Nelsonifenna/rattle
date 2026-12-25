@@ -62,6 +62,10 @@ The [guest loader](proofs/output/src/GuestStartup.antt) checks both memory limit
 
 The Core model reserves a slot for each import with an unreachable body. The host contract still supplies the behavior of imported functions
 
+The [memory check](proofs/output/src/InitialMemory.antt) compares the initialized bytes of live blocks after applying the data segments in order. It ignores holes, uninitialized bytes and pointer provenance. The MIR loader checks placement. Agreement on bytes alone cannot justify a later dereference
+
+[Credit](proofs/output/src/LaunchMemory.antt) keeps two private linker records in MIR. AnTT checks their IDs, roles, names, function signatures, slice flags and checksums. Only the allocator block needs a guest address in this example
+
 The [library test](tests/mir-libraries.mjs) reads individual payloads. The full linked store, its representation in linear memory and the translation of arbitrary library functions still need a proof
 
 The separate [Counter test](tests/address.test.mjs) checks the source, both application bodies, format strings and [linked functions](proofs/output/src/CounterLinks.antt). It compares the direct calls with the MIR. A matching name alone cannot establish what a library function does
