@@ -1,0 +1,138 @@
+-- Build a complete physical table and prove that the ordinary MIR
+-- reader and writer both accept those records.
+from Prim.Native.Nat use ℕ, zero, suc, ◌+◌, ◌%◌, ◌/◌, shift_right
+from RattleWasmOutput.CounterLinks use marked
+from RattleWasmOutput.CounterMemory use low, unpack, pack
+from RattleWasmOutput.MirDecoder use
+    Bytes, Record, little, has-id, unique-ids, read-records
+from RattleWasmOutput.MirFile use rows, table, name
+from RattleWasmOutput.MirIndex use distinct, equivalent
+from RattleWasmOutput.MirPacked use fields, width, little-endian, prefix, injective
+from RattleWasmOutput.MirPayload use octets, word, encode-count, fixed-count
+from RattleWasmOutput.MirUnpack use
+    row, emit, emit-all, compact, consume, at-size, label-size, size, length-unpack
+from native.Bits use bit_and-two-pow-sub-one
+from native.Bool use ltb, ltb-eq-true_iff
+from native.List use length, length-map, length-reverse
+from std.Bool use true, false
+from std.List use List, [], ◌∷◌, ◌++◌, map, reverse, reverse-cons, append_assoc, append-nil
+from std.Option use some
+from std.Path use refl, ◌≡◌, ap, sym, ◌∙◌
+
+pub join : (a b : Bytes) → octets a ≡ true → octets b ≡ true → octets (a ++ b) ≡ true
+join [] _ _ h = h
+join (x ∷ xs) b ok h = grind_qf only (ok, join xs b (grind_qf only ok) h)
+
+pub bytes : (n v : ℕ) → octets (little n v) ≡ true
+bytes zero _ = refl
+bytes (suc n) v =
+    let ok : ltb (v % 256) 256 ≡ true = (ltb-eq-true_iff _ _).1 omega in
+    rw ok (bytes n (v / 256))
+
+pub digits : (n v : ℕ) → octets (unpack n v) ≡ true
+digits n v = rw (little-endian n v) (bytes n v)
+
+same : (n x y : ℕ) → pack (unpack n x) ≡ pack (unpack n y) → little n x ≡ little n y
+same n x y h =
+    let eq : marked (unpack n x) ≡ marked (unpack n y) =
+          rw (length-unpack n x, length-unpack n y, h) refl in
+    sym (little-endian n x) ∙ injective _ _ (digits n x) (digits n y) eq ∙ little-endian n y
+
+pub id : (x : ℕ) → word (low 64 x) ≡ little 8 x
+id x =
+    let bound : ltb (low 64 x) 18446744073709551616 ≡ true =
+          (ltb-eq-true_iff _ _).1 (omega (bit_and-two-pow-sub-one 64 x)) in
+    let eq : low 64 (low 64 x) ≡ low 64 x = omega (bit_and-two-pow-sub-one 64 x,
+        bit_and-two-pow-sub-one 64 (low 64 x)) in
+    rw bound (same 8 (low 64 x) x (prefix 8 (low 64 x) ∙ eq ∙ sym (prefix 8 x)))
+
+pub count : (x : ℕ) → fixed-count (low 32 x) ≡ little 4 x
+count x =
+    let bound : ltb (low 32 x) 4294967296 ≡ true =
+          (ltb-eq-true_iff _ _).1 (omega (bit_and-two-pow-sub-one 32 x)) in
+    let eq : low 32 (low 32 x) ≡ low 32 x = omega (bit_and-two-pow-sub-one 32 x,
+        bit_and-two-pow-sub-one 32 (low 32 x)) in
+    rw bound (same 4 (low 32 x) x (prefix 4 (low 32 x) ∙ eq ∙ sym (prefix 4 x)))
+
+abbrev encoded : Record → Bytes
+encoded r = word r.id ++ name r.name ++ fixed-count (length r.body) ++ r.body
+
+label : (w : ℕ) → ltb (label-size w) 255 ≡ true →
+    name (row w).name ≡ label-size w ∷ (row w).name
+label w ok = rw (length-unpack (label-size w) (shift_right w 72), ok) refl
+
+one : (w : ℕ) (tail : Bytes) → ltb (label-size w) 255 ≡ true →
+    encoded (row w) ++ tail ≡ emit w tail
+one w tail ok =
+    let size-at = shift_right w (at-size w) in
+    let body = (row w).body in
+    let label-bytes = (row w).name in
+    let k = label-size w ∷ label-bytes in
+    let code = little 8 w in
+    let n = little 4 size-at in
+    rw (id w, label w ok, length-unpack (size w) (shift_right w (at-size w + 32)), count size-at,
+        append_assoc (code ++ k ++ n) body tail,
+        append_assoc (code ++ k) n (body ++ tail),
+        append_assoc code k (n ++ (body ++ tail))) refl
+
+push : (xs ys : List Record) (tail : Bytes) →
+    rows (xs ++ ys) tail ≡ rows ys (rows xs tail)
+push [] _ _ = refl
+push (x ∷ xs) ys tail = push xs ys (encoded x ++ tail)
+
+abbrev pub contents : List ℕ → List Record
+contents ws = reverse (map row ws)
+
+pub body : (ws : List ℕ) (tail : Bytes) → compact ws ≡ true →
+    rows (contents ws) tail ≡ emit-all ws tail
+body [] _ _ = refl
+body (w ∷ ws) tail ok =
+    let short : ltb (label-size w) 255 ≡ true = grind_qf only ok in
+    let prev = body ws tail (rw short at ok) in
+    rw (reverse-cons (row w) (map row ws), push (contents ws) [ row w ] tail,
+        prev) (one w (emit-all ws tail) short)
+
+pub emit-ok : (ws : List ℕ) (tail : Bytes) → octets tail ≡ true → octets (emit-all ws tail) ≡ true
+emit-ok [] _ h = h
+emit-ok (w ∷ ws) tail h = ap octets (fields w (emit-all ws tail))
+    ∙ join (unpack (width w) w) (emit-all ws tail) (digits (width w) w) (emit-ok ws tail h)
+
+pub more : (ws : List ℕ) (tail rest : Bytes) →
+    emit-all ws tail ++ rest ≡ emit-all ws (tail ++ rest)
+more [] _ _ = refl
+more (w ∷ ws) tail rest =
+    let prefix = unpack (width w) w in
+    ap (λ p. p ++ rest) (fields w (emit-all ws tail))
+      ∙ append_assoc prefix (emit-all ws tail) rest
+      ∙ ap (λ p. prefix ++ p) (more ws tail rest)
+      ∙ sym (fields w (emit-all ws (tail ++ rest)))
+
+pub encode : (ws : List ℕ) (prefix tail : Bytes) → compact ws ≡ true →
+    prefix ≡ encode-count (length ws) → table (contents ws) ++ tail ≡ prefix ++ emit-all ws tail
+encode ws prefix tail valid n =
+    rw (length-reverse (map row ws), length-map ws row, ← n, body ws [] valid,
+        append_assoc prefix (emit-all ws []) tail, more ws [] tail) refl
+
+suffix : (xs ys : List Record) → unique-ids (xs ++ ys) ≡ true → unique-ids ys ≡ true
+suffix [] ys h = h
+suffix (x ∷ xs) ys h = suffix xs ys (grind_qf only h)
+
+read : (ws : List ℕ) (acc : List Record) (tail : Bytes) →
+    compact ws ≡ true → unique-ids (contents ws ++ acc) ≡ true →
+    read-records (length ws) acc (emit-all ws tail) ≡ some (contents ws ++ acc, tail)
+read [] _ _ _ _ = refl
+read (w ∷ ws) acc tail small unique =
+    let short : ltb (label-size w) 255 ≡ true = grind_qf only small in
+    let out : contents (w ∷ ws) ++ acc ≡ contents ws ++ (row w ∷ acc) =
+        rw (reverse-cons (row w) (map row ws), append_assoc (contents ws) [ row w ] acc) refl in
+    let later = rw out at unique in
+    let fresh : has-id (low 64 w) acc ≡ false =
+        grind_qf only (suffix (contents ws) (row w ∷ acc) later) in
+    rw (consume w (length ws) acc (emit-all ws tail) short, fresh, out)
+      (read ws (row w ∷ acc) tail (rw short at small) later)
+
+pub decode : (ws : List ℕ) (tail : Bytes) → compact ws ≡ true → distinct (contents ws) ≡ true →
+    read-records (length ws) [] (emit-all ws tail) ≡ some (contents ws, tail)
+decode ws tail small valid =
+    let h = sym (equivalent (contents ws)) ∙ valid in
+    rw (append-nil (contents ws)) at (read ws [] tail small (rw (append-nil (contents ws)) h))

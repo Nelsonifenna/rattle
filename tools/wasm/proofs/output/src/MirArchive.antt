@@ -1,0 +1,177 @@
+-- Construct a decoded library from the same packed rows as the registry.
+-- The header and both counts use the compiler's canonical spelling.
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌≤◌
+from RattleWasmOutput.CounterLinks use Library
+from RattleWasmOutput.MirDecoder use
+    Bytes, bytes-eq, decode-le, little, decode-unit, read-u32, take-exact
+from RattleWasmOutput.MirExpanded use expand, first, second
+from RattleWasmOutput.MirFile use
+    File, framed, payload, encode-file, checksum, hex, pack-file, parse, decode-file, table
+from RattleWasmOutput.MirFraming use Frame
+from RattleWasmOutput.MirIndex use distinct
+from RattleWasmOutput.MirPayload use encode-count, octets, fixed-count
+from RattleWasmOutput.MirRecords use contents, decode, encode, emit-ok, more, join
+from RattleWasmOutput.MirUnpack use emit-all, cut, count
+from native.Bool use eqb
+from native.List use length, take, drop, take-take, drop-take
+from native.Nat use min-eq_left
+from std.Bool use true, cond, ◌&&◌
+from std.List use [], ◌∷◌, ◌++◌, append_assoc, append-nil
+from std.Option use some, none
+from std.Path use refl, ◌≡◌, ap, sym, ◌∙◌
+
+abbrev magic : Bytes
+magic = [ 114, 97, 116, 116, 108, 101, 32 ]
+
+abbrev kind : Bytes
+kind = [ 32, 109, 105, 114, 10 ] ++ little 8 10
+
+abbrev pub preamble : File → Bytes
+preamble f = magic ++ f.compiler ++ [ 32, 109, 105, 114, 10 ] ++ little 8 10 ++
+    framed f.versions ++ framed (fixed-count f.unit.max-type-depth)
+
+pub record Header (f : File) (bs : Bytes) : Type 0 where
+  pub start : bytes-eq (take 7 bs) magic ≡ true
+  pub format : bytes-eq (take 13 (drop 23 bs)) kind ≡ true
+  pub compiler : take 16 (drop 7 bs) ≡ f.compiler
+  pub versions : take 2 (drop 36 bs) ≡ f.versions
+  pub depth : decode-le (take 4 (drop 46 bs)) ≡ f.unit.max-type-depth
+  pub count : length (take 4 (drop 46 bs)) ≡ 4
+  pub emit : preamble f ≡ bs
+  pub size : length f.compiler ≡ 16
+  pub revision : hex f.compiler ≡ true
+  pub version-size : length f.versions ≡ 2
+  pub bytes : octets bs ≡ true
+
+abbrev pub raw : Library → Bytes
+raw f = f.function-count ++ emit-all f.functions
+          (f.declaration-count ++ emit-all f.declarations [ 0 ])
+
+abbrev pub file : File → Library → File
+file base f = record base { unit = record base.unit {
+    functions = contents f.functions;
+    declarations = contents f.declarations;
+    foreign = [];
+    checksum = drop 1 f.trailer
+} }
+
+pub record Format (base : File) (f : Library) : Type 0 where
+  pub header : Header base f.header
+  pub functions : f.function-count ≡ encode-count (length f.functions)
+  pub declarations : f.declaration-count ≡ encode-count (length f.declarations)
+  pub first-bytes : octets f.function-count ≡ true
+  pub second-bytes : octets f.declaration-count ≡ true
+  pub tail : f.trailer ≡ 0 ∷ drop 1 f.trailer
+  pub length : length (drop 1 f.trailer) ≡ 8
+  pub trailer : octets f.trailer ≡ true
+  pub unique : distinct (contents f.functions) ≡ true
+  pub types : distinct (contents f.declarations) ≡ true
+
+piece : (a b : ℕ) (bs tail : Bytes) → a + b ≤ 58 → length bs ≡ 58 →
+    take b (drop a (bs ++ tail)) ≡ take b (drop a bs)
+piece a b bs tail fits valid =
+    let part = cut bs tail 58 valid in
+    let small : b ≤ 58 - a = omega in
+    let eq : take b (drop a (take 58 (bs ++ tail))) ≡ take b (drop a (bs ++ tail)) =
+          rw (drop-take a 58 (bs ++ tail), take-take b (58 - a) (drop a (bs ++ tail)),
+              min-eq_left small) refl in
+    sym eq ∙ ap (λ t. take b (drop a t)) part.0
+
+depth : (base : File) (f : Library) → Frame f → Format base f →
+    read-u32 (drop 46 (expand f)) ≡ some (base.unit.max-type-depth, drop 4 (drop 46 (expand f)))
+depth base f splits ok =
+    let body = drop 46 (expand f) in
+    let field : take 4 body ≡ take 4 (drop 46 f.header) = piece 46 4 f.header (first f) omega splits.header in
+    rw (field, ok.header.count, ok.header.depth) refl
+
+end : (v : Bytes) → length v ≡ 8 → take-exact 8 v ≡ some (v, [])
+end v h =
+    let eq = cut v [] 8 h in
+    let first = rw (append-nil v) at eq.0 in
+    let empty = rw (append-nil v) at eq.1 in
+    rw (first, h, empty) refl
+
+pub read : (base : File) (f : Library) → Frame f → Format base f →
+    decode-unit (expand f) ≡ some (file base f).unit
+read base f splits ok =
+    let bs = expand f in
+    let preamble : take 7 bs ≡ take 7 f.header = piece 0 7 f.header (first f) omega splits.header in
+    let kind = piece 23 13 f.header (first f) omega splits.header in
+    let tables = (cut f.header (first f) 58 splits.header).1 in
+    let fn-count = count f.function-count (emit-all f.functions (second f)) (length f.functions) splits.first in
+    let fns = decode f.functions (second f) splits.functions.0 ok.unique in
+    let decl-count = count f.declaration-count (emit-all f.declarations f.trailer)
+          (length f.declarations) splits.second in
+    let decls = decode f.declarations f.trailer splits.declarations.0 ok.types in
+    rw (preamble, ok.header.start, kind, ok.header.format, depth base f splits ok,
+        tables, fn-count, fns, decl-count, decls, ok.tail, end (drop 1 f.trailer) ok.length) refl
+
+pub parsed : (base : File) (f : Library) → Frame f → Format base f →
+    parse (expand f) ≡ some (file base f)
+parsed base f splits ok =
+    rw (read base f splits ok,
+        piece 7 16 f.header (first f) omega splits.header, ok.header.compiler,
+        piece 36 2 f.header (first f) omega splits.header, ok.header.versions) refl
+
+pub source : (base : File) (f : Library) → Frame f → Format base f →
+    payload (file base f).unit ≡ raw f
+source base f splits ok =
+    let funcs = table (contents f.functions) in
+    let decls = table (contents f.declarations) in
+    let tail = f.declaration-count ++ emit-all f.declarations [ 0 ] in
+    rw (append-nil (funcs ++ decls ++ [ 0 ]), append_assoc funcs decls [ 0 ],
+        encode f.declarations f.declaration-count [ 0 ] splits.declarations.0 ok.declarations)
+       (encode f.functions f.function-count tail splits.functions.0 ok.functions)
+
+pub trailer : (base : File) (f : Library) → Format base f →
+    raw f ++ drop 1 f.trailer ≡ first f
+trailer base f ok =
+    let tail = drop 1 f.trailer in
+    let decls = f.declaration-count ++ emit-all f.declarations [ 0 ] in
+    rw (append_assoc f.function-count (emit-all f.functions decls) tail,
+        more f.functions decls tail,
+        append_assoc f.declaration-count (emit-all f.declarations [ 0 ]) tail,
+        more f.declarations [ 0 ] tail)
+      (ap (λ t. f.function-count ++ emit-all f.functions
+          (f.declaration-count ++ emit-all f.declarations t)) (sym ok.tail))
+
+pub well-formed : (base : File) (f : Library) → Format base f → octets (expand f) ≡ true
+well-formed base f ok =
+    let end = emit-ok f.declarations f.trailer ok.trailer in
+    let decls = join f.declaration-count (emit-all f.declarations f.trailer) ok.second-bytes end in
+    let funcs = join f.function-count (emit-all f.functions (second f)) ok.first-bytes
+          (emit-ok f.functions (second f) decls) in
+    join f.header (first f) ok.header.bytes funcs
+
+abbrev pub Checked : Library → Type 0
+Checked f = checksum (raw f) ≡ drop 1 f.trailer
+
+provide : (f : File) → length f.compiler ≡ 16 → hex f.compiler ≡ true →
+    length f.versions ≡ 2 → octets (encode-file f) ≡ true → pack-file f ≡ some (encode-file f)
+provide f size valid len bytes = ok (encode-file f) bytes
+  where
+    ok : (v : Bytes) → octets v ≡ true →
+        cond (eqb (length f.compiler) 16 && hex f.compiler && eqb (length f.versions) 2 && octets v)
+          (some v) none ≡ some v
+    ok v h = rw (size, valid, len, h) refl
+
+pub pack : (base : File) (f : Library) → Frame f → Format base f → Checked f →
+    pack-file (file base f) ≡ some (expand f)
+pack base f splits ok good =
+    let tail : framed (payload (file base f).unit) ≡ first f =
+          ap framed (source base f splits ok) ∙ ap (λ t. raw f ++ t) good ∙ trailer base f ok in
+    let emitted : encode-file (file base f) ≡ expand f =
+          ap (λ h. h ++ framed (payload (file base f).unit)) ok.header.emit
+          ∙ ap (λ xs. f.header ++ xs) tail in
+    let bytes = ap octets emitted ∙ well-formed base f ok in
+    provide (file base f) ok.header.size ok.header.revision ok.header.version-size bytes
+      ∙ ap (λ v. some v) emitted
+
+exact : (bs : Bytes) → bytes-eq bs bs ≡ true
+exact [] = refl
+exact (x ∷ xs) = grind_qf only (exact xs)
+
+pub accepted : (base : File) (f : Library) → Frame f → Format base f → Checked f →
+    decode-file (expand f) ≡ some (file base f)
+accepted base f splits ok good =
+    rw (parsed base f splits ok, pack base f splits ok good, exact (expand f)) refl

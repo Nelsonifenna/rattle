@@ -17,10 +17,10 @@ from std.Path use refl, ◌≡◌, sym, ◌∙◌
 abbrev table : Bytes → List ℕ → Bytes → Bytes
 table prefix rows rest = prefix ++ emit-all rows rest
 
-abbrev second : Library → Bytes
+abbrev pub second : Library → Bytes
 second f = table f.declaration-count f.declarations f.trailer
 
-abbrev first : Library → Bytes
+abbrev pub first : Library → Bytes
 first f = table f.function-count f.functions (second f)
 
 abbrev pub expand : Library → Bytes

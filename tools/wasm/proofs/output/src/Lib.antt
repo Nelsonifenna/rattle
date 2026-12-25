@@ -34,6 +34,9 @@ pub mod MirUnpack
 pub mod MirPacked
 pub mod MirFraming
 pub mod MirExpanded
+pub mod MirRecords
+pub mod MirArchive
+pub mod MirPackage
 pub mod MirLookup
 pub mod MirColumns
 pub mod MirIdentity

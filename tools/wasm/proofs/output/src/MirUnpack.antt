@@ -53,7 +53,7 @@ cut [] ys n len = rw (← len) (refl, refl)
 cut (x ∷ xs) ys n len = rw (← len)
     (ap (λ t. x ∷ t) (cut xs ys (length xs) refl).0, (cut xs ys (length xs) refl).1)
 
-read : (xs ys : Bytes) (n : ℕ) → length xs ≡ n →
+pub read : (xs ys : Bytes) (n : ℕ) → length xs ≡ n →
     take-exact n (xs ++ ys) ≡ some (xs, ys)
 read xs ys n len =
     let picked = cut xs ys n len in
@@ -78,7 +78,7 @@ body w rest =
       (read (row w).body rest (size w)
         (length-unpack (size w) (shift_right w (at-size w + 32))))
 
-consume : (w n : ℕ) (rs : List Record) (rest : Bytes) → ltb (label-size w) 255 ≡ true →
+pub consume : (w n : ℕ) (rs : List Record) (rest : Bytes) → ltb (label-size w) 255 ≡ true →
     read-records (suc n) rs (emit w rest) ≡
       cond (has-id (low 64 w) rs) none (read-records n (row w ∷ rs) rest)
 consume w n rs rest ok = rw (word w,

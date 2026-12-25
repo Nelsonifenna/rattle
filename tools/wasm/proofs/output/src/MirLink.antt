@@ -54,11 +54,11 @@ same-build f (x ∷ xs) =
     bytes-eq f.compiler x.compiler && bytes-eq f.versions x.versions &&
     eqb f.unit.max-type-depth x.unit.max-type-depth && same-build f xs
 
-abbrev complete : {A : Type 0} → (Bytes → Option A) → List Record → Bool
+abbrev pub complete : {A : Type 0} → (Bytes → Option A) → List Record → Bool
 complete _ [] = true
 complete read (r ∷ rs) = elim (read r.body) [ | some _ ↦ complete read rs | none ↦ false ]
 
-abbrev valid : Image → Bool
+abbrev pub valid : Image → Bool
 valid i =
     same-build i.first i.rest && distinct (functions i) && distinct (declarations i) &&
     complete decode-function (functions i) && complete decode-declaration (declarations i)
@@ -88,7 +88,7 @@ abbrev as-local : Declaration → Option ThreadLocal
 as-local (local l) = some l
 as-local _ = none
 
-abbrev statics : List Record → List Static
+abbrev pub statics : List Record → List Static
 statics [] = []
 statics (r ∷ rs) = elim (decode-declaration r.body >>= as-static) [
     | none ↦ statics rs
