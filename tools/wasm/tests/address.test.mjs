@@ -19,6 +19,7 @@ import { addressEvidence, initialization, mutexEvidence } from '../proofs/addres
 import { list } from '../proofs/deposit.mjs'
 import { mutate } from './counter/check.mjs'
 import { verifyCounter } from './counter/image.mjs'
+import { growthPaths } from './counter/growth.mjs'
 import { verifyTerm } from '../proofs/entry.mjs'
 
 function project(t) {
@@ -235,78 +236,13 @@ test('Explore both answers to every Counter memory growth request', (t) => {
     const dir = project(t)
     const expected = read(new URL('./counter/expected.txt', import.meta.url))
     build(read(new URL('./counter/main.rt', import.meta.url)), dir)
-    // Let the test host refuse an allocation even below the engine limit.
-    // The AnTT check above always reads the untouched module.
-    const text = execFileSync('wasm2wat', [join(dir, 'program.wasm')], {
-        encoding: 'utf8',
-        maxBuffer: 8 * 1024 * 1024
-    })
-    assert.equal(text.match(/\bmemory\.grow\b/g)?.length, 1)
-    const wat = join(dir, 'growth.wat')
-    const wasm = join(dir, 'growth.wasm')
-    write(
-        wat,
-        text
-            .replace(/^(  \(func )/m, '  (import "test" "grow" (func $grow (param i32) (result i32)))\n$1')
-            .replace('memory.grow', 'call $grow')
-    )
-    execFileSync('wat2wasm', [wat, '-o', wasm])
-    const module = new WebAssembly.Module(read(wasm))
-    const pending = [[]]
-    let printed = 0,
-        refused = 0
-    const fork = Symbol('grow')
-    const abort = Symbol('abort')
-    while (pending.length) {
-        const answers = pending.pop()
-        const writes = []
-        let i = 0
-        const { exports } = new WebAssembly.Instance(module, {
-            rattle: {
-                abort(kind) {
-                    assert.equal(kind, 2)
-                    throw abort
-                },
-                trap: assert.fail,
-                remainder: assert.fail
-            },
-            test: {
-                grow(pages) {
-                    if (i === answers.length) {
-                        assert.ok(i < 18)
-                        pending.push([...answers, false], [...answers, true])
-                        throw fork
-                    }
-                    return answers[i++] ? exports.memory.grow(pages) : -1
-                }
-            },
-            sys: {
-                write(fd, ptr, n) {
-                    assert.equal(fd, 1n)
-                    assert.equal(ptr, 8454208n)
-                    writes.push(Buffer.from(new Uint8Array(exports.memory.buffer, Number(ptr), Number(n))))
-                    return n
-                },
-                report: assert.fail
-            }
-        })
-        try {
-            assert.equal(exports._start(), 0)
-            assert.deepEqual(
-                writes.map((bytes) => bytes.length),
-                [39, 40, 39]
-            )
-            assert.deepEqual(Buffer.concat(writes), expected)
-            printed++
-        } catch (error) {
-            if (error === fork) continue
-            if (error !== abort) throw error
-            assert.deepEqual(writes, [])
-            refused++
-        }
-        assert.equal(i, answers.length)
-    }
-    assert.deepEqual({ printed, refused }, { printed: 68, refused: 9 })
+    const paths = growthPaths(dir, read(join(dir, 'program.wasm')), expected)
+    const schedules = paths.map(({ answers }) => answers.map(Number).join(''))
+    assert.equal(new Set(schedules).size, 77)
+    const outcomes = paths.map(({ refusals, returned }) => JSON.stringify([refusals, returned]))
+    assert.equal(new Set(outcomes).size, 69)
+    assert.deepEqual(paths.find((_, i) => schedules[i] === '0000').refusals, [2104, 2104, 2104, 2104])
+    assert.deepEqual(paths.find((_, i) => schedules[i] === '10100').refusals, [2097136, 2097136, 4194288])
 })
 
 test('Match Counter::add in the application MIR and check each line of guest output', async (t) => {

@@ -33,7 +33,7 @@ pub data State : Type 0 where
 
 pub data Step : Type 0 where
   next : State → Step
-  grow : ℕ → State → State → Step
+  grow : ℕ → ℕ → State → State → Step
   write : ℕ → ℕ → ℕ → Bytes → State → Step
   request-host : ℕ → State → Step
   returned : ℕ → Store → Step
@@ -163,7 +163,9 @@ mod _ (p : Program) (ls bound results : ℕ) (labels : List Label) (cs : List Fr
       let grant =
         active (frame k (st.pages ∷ stack) ls bound results labels) cs
           (record st { pages = st.pages + n }) in
-      cond (leb (st.pages + n) 4096) (grow n grant fail) (next fail)
+      -- The only grow in Counter is in rt.map_pages. Local 0 holds
+      -- the requested byte count before alignment to whole pages.
+      cond (leb (st.pages + n) 4096) (grow n (slice ls 0 64) grant fail) (next fail)
 
   abbrev calculate : Code → Option Bytes → Step
   calculate _ none = unsupported

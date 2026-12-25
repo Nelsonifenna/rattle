@@ -90,7 +90,7 @@ pub data Turn : Type 0 where
 
 abbrev inspect : Guest → Store → Step → Turn
 inspect _ _ (next s) = internal s
-inspect _ _ (grow n ok no-room) = boundary (some (allocate n ok no-room))
+inspect _ _ (grow n _ ok no-room) = boundary (some (allocate n ok no-room))
 inspect _ _ (returned code st) = boundary (some (finish code st))
 inspect g _ (request-host i s) = boundary (request g i s)
 inspect _ st trap = boundary (some (trapped st))
