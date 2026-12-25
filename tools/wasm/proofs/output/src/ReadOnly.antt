@@ -3,9 +3,10 @@
 from Prim.Native.Nat use ℕ, ◌<◌
 from native.List use length
 from RattleDenotation.Platform use Event
+from RattleDenotation.Operations use Invocation
 from RattleDenotation.Program use Program
 from RattleIntegers.Integer use pos
-from RattleLanguage.Syntax use u8
+from RattleLanguage.Syntax use IntTy, u8
 from RattleLanguage.Value use Value
 from RattleMachine.Machine use
     State, running, halted, Step, Steps, Starts, returned, trace_of, pauses, Outcome, MayEnd, MayHaveTrace
@@ -13,11 +14,14 @@ from RattleMachine.Thread use Thread, new_thread
 from RattleMachine.World use World
 from RattleMemory.Memory use Memory
 from RattleWasm.Machine use
-    Config, Store, active, finished, faulted, frame, Step as Instruction, Run
+    Config, Store, active, finished, faulted, frame, Step as Instruction, Run, Exported, Callee
 from RattleWasm.Module use Module
 from RattleWasmOutput.LaunchMemory use During
 from RattleWasmOutput.MirInitial use alone, Loaded, starts
-from RattleWasmOutput.Must use initial, store-of, Checked, run
+from RattleWasmOutput.Must use initial, store-of, Checked, Call, launch as invoke, run, Forced, complete, single, certify-call
+from RattleWasm.Module use Code
+from RattleWasm.Typing use Signature
+from RattleWasmOutput.Entry use name, start, signature
 from RattleWasmOutput.Predict use Exact, Fixed, here, next-step
 from RattleWasmOutput.Simulation use Match, Rules, prefix-core, ending-core
 from RattleWasmOutput.Trace use entry
@@ -31,8 +35,8 @@ abbrev distance : Config → ℕ
 distance (active (frame _ code _ _ _) _ _) = length code
 distance _ = 0
 
-abbrev result : ℕ → Outcome
-result n = returned (Value.int u8 (pos n))
+abbrev pub result : IntTy → ℕ → Outcome
+result ty n = returned (Value.int ty (pos n))
 
 abbrev events : Config → List Event
 events _ = []
@@ -44,18 +48,27 @@ abbrev live : Config → Type 0
 live (active _ _ _) = Unit {0}
 live _ = ⊥
 
-abbrev ends : Config → Outcome → Type 0
-ends (finished [ n ] _) out = result n ≡ out
-ends (active _ _ _) _ = ⊥
-ends _ _ = Unit {0}
+mod _ (p : Program) (ram : Memory) (m : Module) (st : Store) (ty : IntTy) (v : ℕ) where
+  abbrev ends : Config → Outcome → Type 0
+  ends (finished [ n ] _) out = result ty n ≡ out
+  ends (active _ _ _) _ = ⊥
+  ends _ _ = Unit {0}
 
-mod _ (p : Program) (ram : Memory) (m : Module) (st : Store) (v : ℕ) where
   pub data Aligned : Config → State → Type 0 where
-    final : Aligned (finished [ v ] st) (halted (result v) [])
+    final : Aligned (finished [ v ] st) (halted (result ty v) [])
     move : {x y : Config} {t : Thread} {w : World} {s : State} →
         store-of x ≡ st → w.memory ≡ ram → w.trace ≡ [] →
         Exact m x y → Step p (running [ t ] w) s → Aligned y s →
         Aligned x (running [ t ] w)
+
+  pub frozen : {x : Config} {s : State} → Aligned x s → store-of x ≡ st
+  frozen final = refl
+  frozen (move same _ _ _ _ _) = same
+
+  pub forced : {x : Config} {s : State} → Aligned x s → Forced m x (finished [ v ] st)
+  forced final = complete
+  forced (move same _ _ exact _ rest) =
+      single exact.0 (same ∙ sym (frozen rest)) exact.1 (forced rest)
 
   mod _ {t : Thread} {w : World} {s : State}
       (same : w.memory ≡ ram) (quiet : w.trace ≡ [])
@@ -84,9 +97,9 @@ mod _ (p : Program) (ram : Memory) (m : Module) (st : Store) (v : ℕ) where
   running-now final bad = absurd bad
   running-now (move {t} {w} _ _ _ _ _ _) _ = ([ t ], w, refl)
 
-  mod _ (relation : Words → Memory → Type 0) (backed : relation st.memory ram) where
+  mod _ (request : Invocation) (relation : Words → Memory → Type 0) (backed : relation st.memory ram) where
     abbrev Related : Config → Type 0
-    Related = Match p entry Config (Instruction m) events bytes (λ state bs. During relation bs state) ends live Aligned
+    Related = Match p request Config (Instruction m) events bytes (λ state bs. During relation bs state) ends live Aligned
 
     recorded : {x : Config} {s : State} → Aligned x s →
         (trace_of s ≡ []) × During relation (bytes x) s
@@ -105,48 +118,68 @@ mod _ (p : Program) (ram : Memory) (m : Module) (st : Store) (v : ℕ) where
         subst (λ u. (next : Related u) × Step p s next.state) (chosen.1 y step)
           (relate rest, source)
 
-    pub rules : Rules p entry Config (Instruction m) events bytes (λ state bs. During relation bs state) ends live Aligned
+    pub rules : Rules p request Config (Instruction m) events bytes (λ state bs. During relation bs state) ends live Aligned
     rules = record {
         advance = λ _ _ step before. advance-one before.relates step;
         finish = λ _ before. finish before.relates;
         active = λ _ before. running-now before.relates
       }
 
-    mod _ (begins : Starts p entry (alone ram (new_thread entry)))
-        (aligned : Aligned (initial st) (alone ram (new_thread entry))) where
+    mod _ (launch : Config) (begins : Starts p request (alone ram (new_thread request)))
+        (aligned : Aligned launch (alone ram (new_thread request))) where
 
-      pub prefix : (k : ℕ) (x : Config) → Run m k (initial st) x →
-          MayHaveTrace p entry [] × ((s : State) × Steps p (alone ram (new_thread entry)) s
+      pub prefix : (k : ℕ) (x : Config) → Run m k launch x →
+          MayHaveTrace p request [] × ((s : State) × Steps p (alone ram (new_thread request)) s
             × Aligned x s × During relation (bytes x) s)
-      prefix k x path = prefix-core p entry Config (Instruction m)
+      prefix k x path = prefix-core p request Config (Instruction m)
           events bytes (λ s bs. During relation bs s) ends live Aligned
-          m (λ q. q) (λ _ _ step. step) rules (initial st) x k
+          m (λ q. q) (λ _ _ step. step) rules launch x k
           (relate aligned) begins path
 
-      pub ending : (k : ℕ) → Run m k (initial st) (finished [ v ] st) → MayEnd p entry (result v) []
-      ending k path = ending-core p entry Config (Instruction m)
+      pub ending : (k : ℕ) → Run m k launch (finished [ v ] st) → MayEnd p request (result ty v) []
+      ending k path = ending-core p request Config (Instruction m)
           events bytes (λ s bs. During relation bs s) ends live Aligned
-          m (λ q. q) (λ _ _ step. step) rules (initial st) (finished [ v ] st) k
-          (relate aligned) begins path (result v) refl
+          m (λ q. q) (λ _ _ step. step) rules launch (finished [ v ] st) k
+          (relate aligned) begins path (result ty v) refl
 
-mod _ (p : Program) (l : Loaded p) (m : Module) (st : Store) (v : ℕ)
+mod _ (p : Program) (l : Loaded p) (m : Module) (st : Store) (ty : IntTy) (v : ℕ)
+    (request : Invocation) (key args : Words) (sig : Signature) (body : Code)
     (relation : Words → Memory → Type 0) where
-  pub record Refinement : Type 0 where
-    pub guest : Checked m st [ v ]
-    pub begins : Starts p entry (alone l.memory (new_thread entry))
-    pub initial-match : Aligned p l.memory m st v (initial st) (alone l.memory (new_thread entry))
-    pub prefixes : (k : ℕ) (x : Config) → Run m k (initial st) x →
-        MayHaveTrace p entry [] × ((s : State) × Steps p (alone l.memory (new_thread entry)) s
-          × Aligned p l.memory m st v x s × During relation (bytes x) s)
-    pub returns : MayEnd p entry (result v) []
+  abbrev first : Config
+  first = invoke st args sig body
 
-  pub refine : relation st.memory l.memory → Checked m st [ v ] →
-      Aligned p l.memory m st v (initial st) (alone l.memory (new_thread entry)) → Refinement
-  refine backed checked aligned =
-      let begins = starts p entry l in
+  pub record Returns : Type 0 where
+    pub guest : Call m key args sig body st [ v ]
+    pub begins : Starts p request (alone l.memory (new_thread request))
+    pub initial-match : Aligned p l.memory m st ty v first (alone l.memory (new_thread request))
+    pub prefixes : (k : ℕ) (x : Config) → Run m k first x →
+        MayHaveTrace p request [] × ((s : State) × Steps p (alone l.memory (new_thread request)) s
+          × Aligned p l.memory m st ty v x s × During relation (bytes x) s)
+    pub returns : MayEnd p request (result ty v) []
+
+  pub conclude : relation st.memory l.memory → Call m key args sig body st [ v ] →
+      Aligned p l.memory m st ty v first (alone l.memory (new_thread request)) → Returns
+  conclude backed checked aligned =
+      let begins = starts p request l in
       let actual = run m checked.forced in
       record {
         guest = checked; begins = begins; initial-match = aligned;
-        prefixes = prefix p l.memory m st v relation backed begins aligned;
-        returns = ending p l.memory m st v relation backed begins aligned actual.0 actual.1
+        prefixes = prefix p l.memory m st ty v request relation backed first begins aligned;
+        returns = ending p l.memory m st ty v request relation backed first begins aligned actual.0 actual.1
       }
+
+  pub exported : {i : ℕ} → relation st.memory l.memory → Exported m.exports key i →
+      Callee m i sig body → length args ≡ length sig.parameters →
+      Aligned p l.memory m st ty v first (alone l.memory (new_thread request)) → Returns
+  exported backing export slot arity aligned =
+      conclude backing (certify-call export slot arity (forced p l.memory m st ty v aligned)) aligned
+
+-- A byte-returning entry is one special case of a call with arguments.
+mod _ (p : Program) (l : Loaded p) (m : Module) (st : Store) (v : ℕ)
+    (relation : Words → Memory → Type 0) where
+  abbrev pub Refinement : Type 0
+  Refinement = Returns p l m st u8 v entry name [] signature start relation
+
+  pub refine : relation st.memory l.memory → Checked m st [ v ] →
+      Aligned p l.memory m st u8 v (initial st) (alone l.memory (new_thread entry)) → Refinement
+  refine = conclude p l m st u8 v entry name [] signature start relation

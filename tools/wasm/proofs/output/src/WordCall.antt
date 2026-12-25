@@ -1,0 +1,83 @@
+-- Match the public function and its call to core for every argument pair.
+-- Both values flow through the MIR frame, including the method's return.
+from Prim.Native.Nat use ℕ, ◌<◌, ◌^◌
+from RattleDenotation.Denotation use
+    and_then, finish_with, or_fault, reserving, returned_value, run_body, run_function
+from RattleDenotation.Operations use Invocation, for_frame, for_tables, call
+from RattleDenotation.Program use Program, enter
+from RattleLanguage.Syntax use
+    Function, copy, int, local_types, non_null, raw_pointer, return, skip, u32, unit, usize, ◌⨾◌
+from RattleLanguage.Types use scalar
+from RattleLanguage.Value use Value
+from RattleMachine.Thread use Caller, Computation
+from RattleTrees.Node use op
+from RattleTrees.Proofs.Tree use node-bind, pure-bind, trigger-bind
+from RattleTrees.Tree use node, pure, ◌>>=◌
+from RattleWasmOutput.Entry use source
+from RattleWasmOutput.MirInitial use native
+from RattleWasmOutput.PureWord use word
+from RattleWasmOutput.StructuredSource use SFunc, eval-func, lower-func, lower-func-sound, scall, sreturn, sseq
+from RattleWasmOutput.WordMethod use Op, id, definition, invoke, apply, computes, bounded
+from package.native.Bool use leb-eq-true_iff
+from package.native.List use get_elem?
+from package.native.Nat use add-zero
+from std.Bool use true
+from std.List use List, [], ◌∷◌
+from std.Logic use inr
+from std.Option use some
+from std.Path use ◌≡◌
+
+abbrev pub syntax : Op → SFunc
+syntax method = record {
+    terms = []; parameters = [ int u32, int u32 ]; result = int u32;
+    variables = [ int u32, non_null, non_null, usize, int u32, unit, raw_pointer, non_null, non_null ];
+    body = sseq (scall 2 (id method) [ copy 0, copy 1 ]) (sreturn (copy 2))
+  }
+
+abbrev pub wrapper : Op → Function
+wrapper method = lower-func (syntax method)
+
+pub lowers : (method : Op) (args : List Value) →
+    eval-func source (syntax method) args ≡ run_function source (wrapper method) args
+lowers method args = lower-func-sound source (syntax method) args
+
+abbrev pub request : ℕ → ℕ → ℕ → Invocation
+request key a b = call (record { id = key; generic_args = [] }) [ word a, word b ] (scalar (int u32))
+
+abbrev pub reply : Op → ℕ → ℕ → Caller
+reply method a b v =
+    let types = local_types (wrapper method) in
+    (finish_with source types (get_elem? [ word a, word b ]) 2 v
+        >>= and_then (run_body source types (return (copy 2) ⨾ skip)))
+    >>= λ flow. or_fault (returned_value source (int u32) flow)
+
+abbrev pub query : Op → ℕ → ℕ → Computation
+query method a b = node (op (inr (invoke method a b)) (reply method a b))
+
+pub asks : (p : Program) (key : ℕ) (x : Op) →
+    p.functions key ≡ some (wrapper x) → (a b : ℕ) → a < 2 ^ 32 → b < 2 ^ 32 →
+    enter (native p) (request key a b) ≡ reserving true for_frame (query x a b)
+asks p key x found a b u v =
+    simp (found, add-zero, pure-bind, trigger-bind, node-bind,
+          (leb-eq-true_iff 0 a).1 omega, (leb-eq-true_iff a 4294967295).1 omega,
+          (leb-eq-true_iff 0 b).1 omega, (leb-eq-true_iff b 4294967295).1 omega)
+
+pub receives : (x : Op) (a b n : ℕ) → n < 2 ^ 32 →
+    reply x a b (word n) ≡ pure (word n)
+receives x a b n h =
+    simp (add-zero, pure-bind, (leb-eq-true_iff 0 n).1 omega, (leb-eq-true_iff n 4294967295).1 omega)
+
+pub record Calls (p : Program) (key : ℕ) (x : Op) (a b : ℕ) : Type 0 where
+  pub first : enter p (request key a b) ≡ reserving true for_frame (query x a b)
+  pub second : enter p (invoke x a b) ≡
+      reserving true for_frame (reserving true for_tables (pure (word (apply x a b))))
+  pub back : reply x a b (word (apply x a b)) ≡ pure (word (apply x a b))
+
+pub match : (p : Program) (key : ℕ) (x : Op) →
+    native p ≡ p → p.functions key ≡ some (wrapper x) → p.functions (id x) ≡ some (definition x) →
+    (a b : ℕ) → a < 2 ^ 32 → b < 2 ^ 32 → Calls p key x a b
+match p key x same outer inner a b u v = record {
+    first = rw same at (asks p key x outer a b u v);
+    second = rw same at (computes x p inner a b u v);
+    back = receives x a b _ (bounded x a b)
+  }

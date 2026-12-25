@@ -1,5 +1,6 @@
 -- The MIR engine performs the reads in the same order as the emitted guest.
 -- The two histories advance together at each load, including the pointer read.
+from RattleLanguage.Syntax use u8
 from Prim.Native.Nat use ℕ
 from RattleDenotation.Program use Program, no_foreign_code
 from RattleMachine.Machine use pauses
@@ -32,7 +33,7 @@ Words = List ℕ
 mod _ {app file : Words} {xs : Addresses} (pair : Linked app file xs) (v : ℕ) where
   mod _ (st : Store) (init : Instantiated pair.core st) (p : Program) (ram : Memory) where
     follow : {x z : Config} {es : List Event} → Path pair st x es z → z ≡ returned v st →
-        (c : Cursor p ram v es) → Aligned p ram pair.core st v x (state p ram v c)
+        (c : Cursor p ram v es) → Aligned p ram pair.core st u8 v x (state p ram v c)
     follow (done _ exit predicted) end c =
         move refl c.quiet.0 c.quiet.2 (exact exit predicted) (resume p ram v c)
           (rw end (move refl c.quiet.0 c.quiet.2 (exact (out by-end) refl)
@@ -47,12 +48,12 @@ mod _ {app file : Words} {xs : Addresses} (pair : Linked app file xs) (v : ℕ) 
         move refl c.quiet.0 c.quiet.2 (exact guest predicted) next.1 (follow tail end next.0)
     follow (through {r} {stack} {ls} {labels} {cs} site a b shorter tail) end c =
         let next = advance p ram v c in
-        consume p ram pair.core st v c.quiet.0 c.quiet.2 next.1 refl shorter
+        consume p ram pair.core st u8 v c.quiet.0 c.quiet.2 next.1 refl shorter
           (site.run st init r stack ls labels cs a b) (follow tail end next.0)
 
     pub align : {ls : List Scalar} {code : Words} {es : List Event} →
         Execution pair ls code v es → returns p ram v es →
-        Aligned p ram pair.core st v (initial st) (alone ram (new_thread entry))
+        Aligned p ram pair.core st u8 v (initial st) (alone ram (new_thread entry))
     align exec mir =
         let begin = first p ram v mir in
         move refl refl refl

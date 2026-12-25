@@ -1,0 +1,29 @@
+-- Pair a finite sequence of forced instructions with an equal number
+-- of MIR steps. A source pause is explicit and can occur only before halt.
+from Prim.Native.Nat use ℕ, zero, suc
+from RattleDenotation.Program use Program
+from RattleLanguage.Syntax use IntTy
+from RattleMachine.Machine use State, halted
+from RattleMemory.Memory use Memory
+from RattleWasm.Machine use Config, Store, finished
+from RattleWasm.Module use Module
+from RattleWasmOutput.Must use store-of
+from RattleWasmOutput.Predict use Exact
+from RattleWasmOutput.ReadOnly use Aligned, final, move, result
+from RattleWasmOutput.ScalarTrace use Local, empty, tick
+from std.List use [], ◌∷◌
+from std.Path use refl, ◌≡◌
+
+mod _ (m : Module) (st : Store) where
+  pub data Path : ℕ → Config → Config → Type 0 where
+    done : {x : Config} → Path zero x x
+    step : {x y z : Config} {n : ℕ} → store-of x ≡ st → Exact m x y →
+        Path n y z → Path (suc n) x z
+
+  mod _ (p : Program) (ram : Memory) (ty : IntTy) (v : ℕ) where
+    pub align : {n : ℕ} {x : Config} {s : State} →
+        Path n x (finished [ v ] st) → Local p ram n s (halted (result ty v) []) →
+        Aligned p ram m st ty v x s
+    align done empty = final
+    align (step frozen exact rest) (tick move-on later) =
+        move frozen refl refl exact move-on (align rest later)

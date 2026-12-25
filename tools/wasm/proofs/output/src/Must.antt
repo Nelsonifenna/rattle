@@ -2,7 +2,7 @@
 -- relational semantics. The forecast rules out alternative successors.
 from Prim.Native.Nat use ℕ, zero, suc
 from native.List use length
-from std.List use List, [], ◌∷◌
+from std.List use List, [], ◌∷◌, ◌++◌
 from std.Option use Option, some, none, some-injective
 from std.Path use ◌≡◌, refl, sym, ap, ◌∙◌, subst
 from RattleWasm.Execution use zeros
@@ -89,21 +89,31 @@ same-slot (callee {t} one first left) (callee {t = other} two second right) =
     let same = some-injective _ _ (sym one ∙ two) in
     (some-injective _ _ (sym first ∙ (rw same second)), some-injective _ _ (sym left ∙ right))
 
+abbrev pub launch : Store → Words → Signature → Code → Config
+launch st args sig body =
+    active (frame (length sig.results) body.code [] (args ++ zeros body.locals) []) [] st
+
+pub unpack-call : {m : Module} {budget i : ℕ} {st final : Store} {values key args : Words}
+    {sig : Signature} {body : Code} →
+    Exported m.exports key i → Callee m i sig body →
+    Invocation m key args budget st values final →
+    Run m budget (launch st args sig body) (finished values final)
+unpack-call {m} {budget} {i} {st} {final} {values} {key} {args} {sig} {body} exp entry
+    (invocation {s} {c} found slot _ run) =
+    let typed : Callee m i s c = rw (same-export exp found refl) slot in
+    let same = same-slot entry typed in
+    let eq : launch st args sig body ≡ launch st args s c =
+        ap (λ f. launch st args f body) same.0 ∙ ap (launch st args s) same.1 in
+    subst (λ x. Run m budget x (finished values final)) (sym eq) run
+
 abbrev pub initial : Store → Config
-initial st = active (frame 1 start.code [] [] []) [] st
+initial st = launch st [] signature start
 
 pub unpack : {m : Module} {budget i : ℕ} {st final : Store} {values : Words} →
     Exported m.exports name i → Callee m i signature start →
     Invocation m name [] budget st values final →
     Run m budget (initial st) (finished values final)
-unpack {m} {budget} {i} {st} {final} {values} exp entry (invocation {s} {c} found slot _ run) =
-    let typed : Callee m i s c = rw (same-export exp found refl) slot in
-    let same = same-slot entry typed in
-    let launch = λ (sig : Signature) (body : Code).
-        active (frame (length sig.results) body.code [] (zeros body.locals) []) [] st in
-    let eq : initial st ≡ launch s c =
-        ap (λ sig. launch sig start) same.0 ∙ ap (launch s) same.1 in
-    subst (λ x. Run m budget x (finished values final)) (sym eq) run
+unpack exp entry path = unpack-call exp entry path
 
 abbrev pub Coverage : ℕ → Words → Type 0
 Coverage budget imm =
@@ -186,27 +196,36 @@ run m (single first _ _ rest) =
     let tail = run m rest in (suc tail.0, next first tail.1)
 
 -- One executed path, the only observable result and progress from any prefix.
-pub record Checked (m : Module) (st : Store) (values : Words) : Type 0 where
-  pub forced : Forced m (initial st) (finished values st)
-  pub call : (n : ℕ) × Invocation m name [] n st values st
-  pub safety : Safe m (initial st) values st
-  pub only : (n : ℕ) (vs : Words) (last : Store) → Invocation m name [] n st vs last →
+pub record Call (m : Module) (key args : Words) (sig : Signature) (body : Code) (st : Store) (values : Words) : Type 0 where
+  pub forced : Forced m (launch st args sig body) (finished values st)
+  pub call : (n : ℕ) × Invocation m key args n st values st
+  pub safety : Safe m (launch st args sig body) values st
+  pub only : (n : ℕ) (vs : Words) (last : Store) → Invocation m key args n st vs last →
       (vs ≡ values) × (last ≡ st)
+
+pub certify-call : {m : Module} {i : ℕ} {key args : Words} {sig : Signature} {body : Code}
+    {st : Store} {values : Words} → Exported m.exports key i → Callee m i sig body →
+    length args ≡ length sig.parameters →
+    Forced m (launch st args sig body) (finished values st) → Call m key args sig body st values
+certify-call {m} found wrap arity path =
+    let actual = run m path in
+    record {
+      forced = path;
+      call = (actual.0, invocation found wrap arity actual.1);
+      safety = safe m path;
+      only = λ n vs last invocation.
+          let tail = after m path (unpack-call found wrap invocation) in
+          let eq = stops m tail (λ y move. elim move [ ]) in
+          (ap values-of eq, ap store-of eq)
+    }
+
+abbrev pub Checked : Module → Store → Words → Type 0
+Checked m = Call m name [] signature start
 
 pub certify : {m : Module} {st : Store} {values : Words} →
     Exported m.exports name 13 → Callee m 13 signature start →
     Forced m (initial st) (finished values st) → Checked m st values
-certify {m} found wrap path =
-    let actual = run m path in
-    record {
-      forced = path;
-      call = (actual.0, invocation found wrap refl actual.1);
-      safety = safe m path;
-      only = λ n vs last invocation.
-          let tail = after m path (unpack found wrap invocation) in
-          let eq = stops m tail (λ y move. elim move [ ]) in
-          (ap values-of eq, ap store-of eq)
-    }
+certify found wrap path = certify-call found wrap refl path
 
 abbrev pub Safety : ℕ → Words → Type 0
 Safety n imm =

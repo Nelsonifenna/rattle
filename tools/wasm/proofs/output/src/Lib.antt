@@ -137,3 +137,8 @@ pub mod WordCore
 pub mod WrappingGuest
 pub mod LoopApplication
 pub mod WrappingCount
+pub mod ReadOnlyPath
+pub mod WordCall
+pub mod WordSteps
+pub mod WordGuest
+pub mod WordSimulation

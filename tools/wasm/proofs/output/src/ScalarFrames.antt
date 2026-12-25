@@ -19,15 +19,15 @@ from std.Logic use inr
 from std.Path use refl, ◌≡◌, ap, ◌∙◌, subst
 
 mod _ (p : Program) (ram : Memory) where
-  go : {x y : Thread} → ThreadStep p x y → Step p (alone ram x) (alone ram y)
+  pub go : {x y : Thread} → ThreadStep p x y → Step p (alone ram x) (alone ram y)
   go move = schedules _ _ 0 _ refl refl (moves move)
 
-  reserve : (request : Invocation) (body : Computation) (xs : List Caller) →
+  pub reserve : (request : Invocation) (body : Computation) (xs : List Caller) →
       enter p request ≡ reserving true for_frame body →
       Step p (alone ram (at_node (root (enter p request)) xs)) (alone ram (at_node (root body) xs))
   reserve request body xs eq = rw eq (rw root-node (go (reserves for_frame (λ _. body) xs)))
 
-  resume : (reply : Value) (next : Caller) (xs : List Caller) (answer : Value) →
+  pub resume : (reply : Value) (next : Caller) (xs : List Caller) (answer : Value) →
       next reply ≡ pure answer →
       Step p (alone ram (at_node (ret reply) (next ∷ xs))) (alone ram (at_node (ret answer) xs))
   resume reply next xs answer eq =
