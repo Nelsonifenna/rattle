@@ -267,6 +267,25 @@ fn exact_frame_preserves_undeclared_observations_and_blocks_a_match() {
 }
 
 #[test]
+fn nested_mismatch_must_fit_the_replay_decoder_before_writing_a_bundle() {
+    let dir = tempfile::tempdir().unwrap();
+    let project = create(dir.path(), "near-wasm-v1");
+    let mut obs = observations();
+    let mut value = json!("5");
+    for _ in 0..123 {
+        value = Value::Array(vec![value]);
+    }
+    obs["steps"][0]["free"] = value.clone();
+    let report = compare(&project, &obs, 4);
+    assert_eq!(report["firstMismatch"]["pointer"], "/steps/0/free");
+    replay_verdict(&report);
+
+    // The diagnostic wraps the mismatch one level deeper than the observation.
+    obs["steps"][0]["free"] = Value::Array(vec![value]);
+    rejected_report(dir.path(), &project, &obs, "INVALID_INPUT");
+}
+
+#[test]
 fn report_must_fit_the_replay_limit_before_writing_a_bundle() {
     let dir = tempfile::tempdir().unwrap();
     let project = create(dir.path(), "near-wasm-v1");
@@ -274,11 +293,15 @@ fn report_must_fit_the_replay_limit_before_writing_a_bundle() {
     obs["steps"][0]["free"] = json!("5");
     // Escaping '/' as '~1' doubles the key in the diagnostic pointer.
     obs["steps"][4]["/".repeat(8 * 1024 * 1024)] = json!(true);
-    let input = dir.path().join("observations.json");
-    write(&input, &obs);
-    let bundle = dir.path().join("bundle");
+    rejected_report(dir.path(), &project, &obs, "BYTE_LIMIT");
+}
+
+fn rejected_report(dir: &Path, project: &str, obs: &Value, error: &str) {
+    let input = dir.join("observations.json");
+    write(&input, obs);
+    let bundle = dir.join("bundle");
     let output = Command::new(CLI)
-        .args(["compare", "--project", &project, "--evidence"])
+        .args(["compare", "--project", project, "--evidence"])
         .arg(&input)
         .arg("--bundle")
         .arg(&bundle)
@@ -287,7 +310,7 @@ fn report_must_fit_the_replay_limit_before_writing_a_bundle() {
     assert_eq!(output.status.code(), Some(5));
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(report["exit"], 5);
-    assert_eq!(report["error"]["code"], "BYTE_LIMIT");
+    assert_eq!(report["error"]["code"], error);
     assert!(report.get("bundle").is_none());
     assert!(report.get("indexSha256").is_none());
     assert!(!bundle.exists());

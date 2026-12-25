@@ -19,7 +19,7 @@ rattle-contract replay --bundle saved-run --index-sha256 "$(jq -r .indexSha256 r
 
 Keep the digest outside the bundle. Replay verifies the files and recomputes each step with the installed oracle. It never runs code from the bundle
 
-The saved report must fit the 16 MiB replay limit. If a JSON Pointer or a mismatch makes it larger, the driver exits 5 with `BYTE_LIMIT` before writing the bundle
+The driver reads the serialized report with the replay decoder before writing the bundle. A report over 16 MiB returns `BYTE_LIMIT`. A mismatch nested too deeply returns `INVALID_INPUT`. Both exit 5 and leave no bundle
 
 Use `acki-avm-v2` for the other starter. Both start with open obligations. A fresh `check` exits 3. A matching comparison leaves these obligations open
 
