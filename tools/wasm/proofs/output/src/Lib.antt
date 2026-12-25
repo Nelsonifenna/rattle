@@ -27,6 +27,9 @@ pub mod MirExact
 pub mod MirRead
 pub mod MirDeclaration
 pub mod MirFile
+pub mod MirIndex
+pub mod MirLibraries
+pub mod MirInstalled
 pub mod MirLink
 pub mod Counter
 pub mod CounterExecution

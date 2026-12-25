@@ -14,6 +14,7 @@ from RattleTrees.Tree use Tree
 from RattleWasmOutput.MirDeclaration use
     Declaration, type-def, witness, local, as-static, decode-declaration, pack-declaration, declaration-exact
 from RattleWasmOutput.MirDecoder use Bytes, Record, bytes-eq, lookup-id, unique-ids, ◌>>=◌
+from RattleWasmOutput.MirIndex use distinct, equivalent
 from RattleWasmOutput.MirFile use File, decode-file, pack-file, file-exact
 from RattleWasmOutput.MirPayload use Definition, meaning, pack
 from RattleWasmOutput.MirRead use decode-function, decode-exact
@@ -59,7 +60,7 @@ complete read (r ∷ rs) = elim (read r.body) [ | some _ ↦ complete read rs | 
 
 abbrev valid : Image → Bool
 valid i =
-    same-build i.first i.rest && unique-ids (functions i) && unique-ids (declarations i) &&
+    same-build i.first i.rest && distinct (functions i) && distinct (declarations i) &&
     complete decode-function (functions i) && complete decode-declaration (declarations i)
 
 abbrev assemble : List File → Option Image
@@ -147,8 +148,8 @@ evidence : (bs : List Bytes) (i : Image) →
     traverse decode-file bs ≡ some (files-of i) → valid i ≡ true → Linked bs i
 evidence bs i read ok =
     let build = same-build i.first i.rest in
-    let ids = unique-ids (functions i) in
-    let decls = unique-ids (declarations i) in
+    let ids = distinct (functions i) in
+    let decls = distinct (declarations i) in
     let fns = complete decode-function (functions i) in
     let ds = complete decode-declaration (declarations i) in
     let a = (and-eq-true_iff (build && ids && decls && fns) ds).0 ok in
@@ -158,7 +159,9 @@ evidence bs i read ok =
     record {
         parsed = read;
         input = files-exact bs (files-of i) read;
-        compatible = d.0; distinct-functions = d.1; distinct-declarations = c.1;
+        compatible = d.0;
+        distinct-functions = rw (← equivalent (functions i)) d.1;
+        distinct-declarations = rw (← equivalent (declarations i)) c.1;
         bodies = b.1; items = a.1
     }
 

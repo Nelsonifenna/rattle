@@ -1,0 +1,23 @@
+from RattleWasmOutput.CounterLinks use Library, Registry, libraries, same-headers, application, blank
+from RattleWasmOutput.MirDecoder use Bytes, ◌>>=◌
+from RattleWasmOutput.MirFile use decode-file
+from native.Bool use eqb
+from native.List use take, length
+from std.Bool use cond, true, false, ◌&&◌
+from std.List use List
+from std.Option use Option, some, none
+
+-- The caller supplies the seven libraries in the order passed to the
+-- interpreter and generator. Read the application header independently.
+pub record Tables : Type 0 where
+  pub installed : Registry
+  pub linked : Registry
+
+abbrev pub registry : Bytes → List Library → Option Tables
+registry app inputs = decode-file app >>= λ f.
+    cond (eqb (length inputs) 7 && same-headers (take 58 app) inputs)
+      (libraries f.unit.max-type-depth inputs blank >>= λ tables.
+        application true f.unit.functions tables >>= λ functions.
+        application false f.unit.declarations functions >>= λ all.
+        some (record { installed = tables; linked = all }))
+      none

@@ -1,0 +1,86 @@
+-- Certify the dependency used by the small startup witness against the
+-- full set of physical library rows and the exact application MIR.
+from Prim.Native.Nat use ℕ
+from RattleWasmOutput.CounterMemory use low
+from RattleWasmOutput.MirDecoder use Bytes, Record, lookup-id
+from RattleWasmOutput.MirFile use decode-file
+from RattleWasmOutput.MirLink use Image, functions, function-at
+from RattleWasmOutput.MirIndex use lookup
+from RattleWasmOutput.CounterLinks use Library, Registry, marked
+from RattleWasmOutput.MirLibraries use Tables, registry
+from RattleWasmOutput.MirStartup use heap-type
+from native.Bool use eqb
+from std.Bool use Bool, cond, true, false
+from std.List use List, [], ◌∷◌, ◌++◌, map, reverse
+from std.Option use Option, some, none
+from std.Path use refl, ◌≡◌
+
+-- The packed ID is the first eight bytes of a physical function record.
+-- Preserve the order used by MirLink when it joins the files.
+abbrev id-list : List Record → List ℕ
+id-list = map (λ r. r.id)
+
+abbrev keys : List Library → List ℕ
+keys [] = []
+keys (x ∷ xs) = map (low 64) x.functions ++ keys xs
+
+abbrev ids : Bytes → List Library → List ℕ
+ids app inputs = elim (decode-file app) [
+  | none ↦ []
+  | some f ↦ keys inputs ++ id-list (reverse f.unit.functions)
+]
+
+abbrev lacks : ℕ → List ℕ → Bool
+lacks _ [] = true
+lacks k (v ∷ vs) = cond (eqb k v) false (lacks k vs)
+
+abbrev pub SameOrder : Bytes → List Library → Image → Type 0
+SameOrder app inputs i = id-list (functions i) ≡ ids app inputs
+
+absent : (k : ℕ) (rows : List Record) →
+    lacks k (id-list rows) ≡ true → lookup-id k rows ≡ none
+absent _ [] _ = refl
+absent k (r ∷ rows) ok = pick (absent k rows) (eqb k r.id) refl
+  where
+    pick : (lacks k (id-list rows) ≡ true → lookup-id k rows ≡ none) →
+        (b : Bool) → eqb k r.id ≡ b → lookup-id k (r ∷ rows) ≡ none
+    pick _ true h = absurd (cc (rw h at ok))
+    pick ih false h = rw h (ih (rw h at ok))
+
+abbrev pub Allocator : Registry → Type 0
+Allocator r = (lookup heap-type.id r.labels ≡ some (marked heap-type.name)) ×
+              (lookup heap-type.id r.declarations ≡ some (marked heap-type.body))
+
+abbrev pub Available : Bytes → List Library → Option ℕ → Registry → Type 0
+Available _ _ none _ = Unit {0}
+Available app inputs (some id) r =
+    (lookup id r.functions ≡ none) × (lacks id (ids app inputs) ≡ true)
+
+abbrev pub Ready : Bytes → List Library → Option ℕ → Option Tables → Type 0
+Ready _ _ _ none = ⊥
+Ready app inputs host (some t) =
+    Allocator t.installed × Allocator t.linked × Available app inputs host t.linked
+
+pub record Installed (app : Bytes) (inputs : List Library) (host : Option ℕ) : Type 0 where
+  pub tables : Tables
+  pub read : registry app inputs ≡ some tables
+  pub original : Allocator tables.installed
+  pub retained : Allocator tables.linked
+  pub query : Available app inputs host tables.linked
+
+pub check : (app : Bytes) (inputs : List Library) (host : Option ℕ) →
+    Ready app inputs host (registry app inputs) → Installed app inputs host
+check app inputs host valid = loaded (registry app inputs) refl
+  where
+    loaded : (out : Option Tables) → registry app inputs ≡ out → Installed app inputs host
+    loaded none h = absurd (rw h at valid)
+    loaded (some t) h =
+        let proof : Ready app inputs host (some t) = rw h at valid in
+        record { tables = t; read = h; original = proof.0; retained = proof.1; query = proof.2 }
+
+-- The caller only supplies the ordered IDs of the decoded link. The
+-- absence of the query ID follows from the checks on the actual inputs.
+pub outside : (app : Bytes) (inputs : List Library) (k : ℕ) → Installed app inputs (some k) →
+    (i : Image) → SameOrder app inputs i → function-at i k ≡ none
+outside app inputs k proof i order =
+    rw (absent k (functions i) (rw order proof.query.1)) refl

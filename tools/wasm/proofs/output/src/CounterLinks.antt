@@ -2,6 +2,7 @@
 -- the WASM interpreter. Each physical row has a high marker bit, so a body
 -- that ends in zero still has its exact byte length.
 from Prim.Native.Nat use shift_left, shift_right, suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌
+from RattleWasmOutput.MirIndex use Index, empty, add, lookup
 from RattleWasmOutput.CounterImage use Image, instantiate
 from RattleWasmOutput.CounterMemory use Bytes, low, pack, slice
 from RattleWasmOutput.MirDecoder use Record, bytes-eq, decode-le, decode-unit, little, read-count
@@ -22,36 +23,22 @@ pub record Library : Type 0 where
   pub declarations : List ℕ
   pub trailer : Bytes
 
--- The registry rejects an ambiguous lookup even if one row is unused.
-pub data Index : Type 0 where
-  empty : Index
-  branch : ℕ → ℕ → Index → Index → Index
-
-abbrev add : ℕ → ℕ → Index → Option Index
-add key v empty = some (branch key v empty empty)
-add key v (branch k w l r) =
-    cond (ltb key k) (add key v l >>= λ left. some (branch k w left r))
-      (cond (ltb k key) (add key v r >>= λ right. some (branch k w l right)) none)
-
-abbrev lookup : ℕ → Index → Option ℕ
-lookup key empty = none
-lookup key (branch k w l r) =
-    cond (ltb key k) (lookup key l) (cond (ltb k key) (lookup key r) (some w))
-
 pub record Registry : Type 0 where
-  names : Index
-  functions : Index
-  declarations : Index
+  pub names : Index
+  pub labels : Index
+  pub functions : Index
+  pub declarations : Index
 
-abbrev marked : Bytes → ℕ
+abbrev pub marked : Bytes → ℕ
 marked bs = shift_left 1 (8 * length bs) + pack bs
 
 abbrev register : Bool → ℕ → ℕ → ℕ → Registry → Option Registry
 register true id name body index = add id body index.functions >>= λ functions.
     add name id index.names >>= λ names.
     some (record index { functions = functions; names = names })
-register false id _ body index = add id body index.declarations >>= λ declarations.
-    some (record index { declarations = declarations })
+register false id name body index = add id body index.declarations >>= λ declarations.
+    add id name index.labels >>= λ labels.
+    some (record index { declarations = declarations; labels = labels })
 
 -- The library profile uses compact names and a u32 payload length.
 -- Neither the producer's splitting nor the advertised length is trusted.
@@ -90,17 +77,17 @@ library depth unit registry =
         && bytes-eq (take 1 unit.trailer) [ 0 ])
       (rows true unit.functions registry >>= rows false unit.declarations) none
 
-abbrev libraries : ℕ → List Library → Registry → Option Registry
+abbrev pub libraries : ℕ → List Library → Registry → Option Registry
 libraries _ [] index = some index
 libraries depth (file ∷ more) index = library depth file index >>= libraries depth more
 
-abbrev application : Bool → List Record → Registry → Option Registry
+abbrev pub application : Bool → List Record → Registry → Option Registry
 application _ [] r = some r
 application kind (item ∷ rest) r =
     register kind item.id (marked item.name) (marked item.body) r >>= application kind rest
 
-abbrev blank : Registry
-blank = record { names = empty; functions = empty; declarations = empty }
+abbrev pub blank : Registry
+blank = record { names = empty; labels = empty; functions = empty; declarations = empty }
 
 abbrev registry : Bytes → List Library → Option Registry
 registry app inputs = decode-unit app >>= λ unit.
@@ -150,10 +137,15 @@ skip-runtime (suc n) ((i, _) ∷ more) = cond (eqb (suc n + i) 16) (skip-runtime
 
 -- Slots 0 through 4 are imports, 5 through 14 are runtime helpers and
 -- 15 is the entry wrapper. All remaining slots come from the MIR inputs.
+abbrev pub same-headers : Bytes → List Library → Bool
+same-headers _ [] = true
+same-headers header (file ∷ rest) = bytes-eq file.header header && same-headers header rest
+
 abbrev pub bindings : Bytes → List Library → Image → Option (List Binding)
 bindings app inputs file = instantiate file >>= λ _. counter-header file.header >>= λ h.
     counter-names (concat file.names) >>= λ names. skip-runtime 16 names >>= λ rest.
-    registry app inputs >>= λ index. match-bodies h index 16 rest (drop 11 file.bodies)
+    cond (same-headers (take 58 app) inputs)
+      (registry app inputs >>= λ index. match-bodies h index 16 rest (drop 11 file.bodies)) none
 
 duplicate-id : (register true 4 5 6 blank >>= register true 4 7 8) ≡ none
 duplicate-id = refl
