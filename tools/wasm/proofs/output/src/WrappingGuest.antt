@@ -89,7 +89,7 @@ mod _ (m : Module) (facts : Frames m) (st : Store) where
   instruction (read r) = exact (plain (get-local (byte omega) refl)) refl
   instruction (one r) = exact (plain (constant (positive omega omega (λ _. omega)))) refl
   instruction (invoke-add r) =
-      WordCore.enter plus m st r.value 1 stack-main 1 after [] (locals r.value r.value) labels 15 omega facts.1
+      WordCore.enter plus m st r.value 1 stack-main 1 after [] (locals r.value r.value) labels 15 (15 ∷ after) (byte omega) facts.1
   instruction (open-add r) = WordCore.begin plus m st r.value 1 (returning r)
   instruction (left r) = WordCore.left plus m st r.value 1 (returning r)
   instruction (right r) = WordCore.right plus m st r.value 1 (returning r)

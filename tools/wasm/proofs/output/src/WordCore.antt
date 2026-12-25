@@ -1,6 +1,6 @@
 -- Execute the selected core method for any two u32 words.
 -- The rest of the caller's stack and the store survive the call.
-from Prim.Native.Nat use ℕ, ◌<◌
+from Prim.Native.Nat use ℕ
 from RattleWasm.Binary use byte, Unsigned
 from RattleWasm.Execution use binary-step, get-local, set-local
 from RattleWasm.Machine use
@@ -75,21 +75,20 @@ mod _ (op : Op) (m : Module) (st : Store) (a b : ℕ) (cs : List Frame) where
     abbrev caller : Words → Words → Frame
     caller rest stack = frame r rest stack ls scopes
 
-    abbrev initial : ℕ → Frame
-    initial i = caller (16 ∷ i ∷ code) (b ∷ a ∷ values)
+    abbrev initial : Words → Frame
+    initial bs = caller (16 ∷ bs) (b ∷ a ∷ values)
 
     abbrev pushed : List Frame
     pushed = caller code values ∷ cs
 
-    prediction : (i : ℕ) → i < 128 → Callee m i binary (method op) →
-        predict-step m (active (initial i) cs st) ≡ some (active (top op begin-block a b) pushed st)
-    prediction i short (callee id ty fn) =
-        let encoded : Unsigned 5 (i ∷ code) i code = byte short in
+    prediction : (i : ℕ) (bs : Words) → Unsigned 5 bs i code → Callee m i binary (method op) →
+        predict-step m (active (initial bs) cs st) ≡ some (active (top op begin-block a b) pushed st)
+    prediction i bs encoded (callee id ty fn) =
         rw (unsigned encoded, id, ty, fn) refl
 
-    pub enter : (i : ℕ) → i < 128 → Callee m i binary (method op) →
-        Exact m (active (initial i) cs st) (active (top op begin-block a b) pushed st)
-    enter i short slot = exact (call (byte short) slot omega) (prediction i short slot)
+    pub enter : (i : ℕ) (bs : Words) → Unsigned 5 bs i code → Callee m i binary (method op) →
+        Exact m (active (initial bs) cs st) (active (top op begin-block a b) pushed st)
+    enter i bs encoded slot = exact (call encoded slot omega) (prediction i bs encoded slot)
 
     pub resume : Exact m (active (top op return-word a b) pushed st)
         (active (caller code (apply op a b ∷ values)) cs st)

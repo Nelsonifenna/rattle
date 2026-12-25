@@ -1,6 +1,6 @@
 -- The module supplies both signatures, both sets of local declarations
 -- and every byte of the wrapper and method. The callee index is an input.
-from Prim.Native.Nat use ℕ, ◌<◌
+from Prim.Native.Nat use ℕ, suc, ◌-◌
 from RattleWasm.Binary use byte, Unsigned
 from RattleWasm.Execution use get-local, set-local
 from RattleWasm.Machine use
@@ -8,6 +8,8 @@ from RattleWasm.Machine use
 from RattleWasm.Module use Module
 from RattleWasm.Numeric use i32
 from RattleWasmOutput.MemoryStep use unsigned
+from RattleWasmOutput.IndexBytes use consumed
+from native.List use length
 from RattleWasmOutput.Must use launch
 from RattleWasmOutput.Predict use Exact, exact, predict-step
 from RattleWasmOutput.ReadOnlyPath use Path, done, step
@@ -31,24 +33,25 @@ mod _ (m : Module) (st : Store) (a b : ℕ) where
   abbrev saved : List Frame
   saved = [ frame 1 rest [] (locals a b 0) labels ]
 
-  abbrev pub initial : ℕ → Config
-  initial i = launch st [ a, b ] binary (caller i)
+  abbrev pub initial : Words → Config
+  initial bs = launch st [ a, b ] binary (caller bs)
 
-  mod _ (i : ℕ) (short : i < 128) where
-    prediction : predict-step m (initial i) ≡ some (frame-at (invoke i) [] 0)
+  mod _ (i : ℕ) (bs : Words) (encoded : Unsigned 5 bs i rest) where
+    prediction : predict-step m (initial bs) ≡ some (frame-at (invoke bs) [] 0)
     prediction =
-        let encoded : Unsigned 5 (i ∷ rest) i rest = byte short in
-        rw (unsigned encoded) refl
+        let enough = consumed encoded in
+        let fuel : length bs ≡ suc (suc (suc (suc (length bs - 4)))) = omega in
+        rw (unsigned encoded, fuel) refl
 
-    pub open-wrapper : Exact m (initial i) (frame-at (invoke i) [] 0)
-    open-wrapper = exact (block {ty = some i32} (wrapper i short)) prediction
+    pub open-wrapper : Exact m (initial bs) (frame-at (invoke bs) [] 0)
+    open-wrapper = exact (block {ty = some i32} (wrapper i bs encoded)) prediction
 
-    pub first : Exact m (frame-at (invoke i) [] 0)
-        (frame-at (32 ∷ 1 ∷ 16 ∷ i ∷ rest) [ a ] 0)
+    pub first : Exact m (frame-at (invoke bs) [] 0)
+        (frame-at (32 ∷ 1 ∷ 16 ∷ bs) [ a ] 0)
     first = exact (plain (get-local (byte omega) refl)) refl
 
-    pub second : Exact m (frame-at (32 ∷ 1 ∷ 16 ∷ i ∷ rest) [ a ] 0)
-        (frame-at (16 ∷ i ∷ rest) [ b, a ] 0)
+    pub second : Exact m (frame-at (32 ∷ 1 ∷ 16 ∷ bs) [ a ] 0)
+        (frame-at (16 ∷ bs) [ b, a ] 0)
     second = exact (plain (get-local (byte omega) refl)) refl
 
   pub finish : (v : ℕ) → Path m st 4 (frame-at rest [ v ] 0) (finished [ v ] st)
@@ -61,13 +64,13 @@ mod _ (m : Module) (st : Store) (a b : ℕ) where
       step {y = last} refl (exact (branch (byte omega) refl) refl) (
       step refl (exact (out by-end) refl) done)))
 
-  pub run : (x : Op) (i : ℕ) → i < 128 → Callee m i binary (method x) →
-      Path m st 16 (initial i) (finished [ apply x a b ] st)
-  run x i short slot =
-      step refl (open-wrapper i short) (
-      step refl (first i short) (
-      step refl (second i short) (
-      step refl (enter x m st a b [] 1 rest [] (locals a b 0) labels i short slot) (
+  pub run : (x : Op) (i : ℕ) (bs : Words) → Unsigned 5 bs i rest → Callee m i binary (method x) →
+      Path m st 16 (initial bs) (finished [ apply x a b ] st)
+  run x i bs encoded slot =
+      step refl (open-wrapper i bs encoded) (
+      step refl (first i bs encoded) (
+      step refl (second i bs encoded) (
+      step refl (enter x m st a b [] 1 rest [] (locals a b 0) labels i bs encoded slot) (
       step refl (begin x m st a b saved) (
       step refl (left x m st a b saved) (
       step refl (right x m st a b saved) (

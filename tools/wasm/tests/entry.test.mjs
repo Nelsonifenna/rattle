@@ -395,3 +395,41 @@ sim-finite m t c st path start moves =
     verifyTerm(claim(42))
     assert.throws(() => verifyTerm(claim(43)), /TypeMismatch.*sim-rules/)
 })
+
+test('Read padded indices and stop at the first export with the requested name', () => {
+    verifyTerm(`from RattleWasm.Binary use Unsigned
+from RattleWasm.Module use function, memory
+from RattleWasm.Machine use Exported
+from RattleWasmOutput.CoreLookup use find, located
+from RattleWasmOutput.IndexBytes use u32, decoded
+from std.List use [], ◌∷◌
+from std.Option use some, none
+from std.Path use refl, ◌≡◌
+
+pub padded : Unsigned 5 [ 144, 128, 128, 128, 0, 11 ] 16 [ 11 ]
+padded = decoded _ _ _ refl
+
+pub maximum : Unsigned 5 [ 255, 255, 255, 255, 15, 33 ] 4294967295 [ 33 ]
+maximum = decoded _ _ _ refl
+
+pub overflow : u32 [ 128, 128, 128, 128, 16 ] ≡ none
+overflow = refl
+
+pub sixth : u32 [ 128, 128, 128, 128, 128, 0 ] ≡ none
+sixth = refl
+
+pub truncated : u32 [ 128 ] ≡ none
+truncated = refl
+
+pub invalid : u32 [ 256, 1 ] ≡ none
+invalid = refl
+
+pub clash : find [ record { name = [ 97 ]; target = memory },
+    record { name = [ 97 ]; target = function 128 } ] [ 97 ] ≡ none
+clash = refl
+
+pub visible : Exported [ record { name = [ 97 ]; target = memory },
+    record { name = [ 98 ]; target = function 128 } ] [ 98 ] 128
+visible = located _ _ _ refl
+`)
+})

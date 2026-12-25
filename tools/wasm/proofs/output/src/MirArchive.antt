@@ -4,6 +4,7 @@ from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌≤◌
 from RattleWasmOutput.CounterLinks use Library
 from RattleWasmOutput.MirDecoder use
     Bytes, bytes-eq, decode-le, little, decode-unit, read-u32, take-exact
+from RattleWasmOutput.MirExact use bytes-self
 from RattleWasmOutput.MirExpanded use expand, first, second
 from RattleWasmOutput.MirFile use
     File, framed, payload, encode-file, checksum, hex, pack-file, parse, decode-file, table
@@ -167,11 +168,7 @@ pack base f splits ok good =
     provide (file base f) ok.header.size ok.header.revision ok.header.version-size bytes
       ∙ ap (λ v. some v) emitted
 
-exact : (bs : Bytes) → bytes-eq bs bs ≡ true
-exact [] = refl
-exact (x ∷ xs) = grind_qf only (exact xs)
-
 pub accepted : (base : File) (f : Library) → Frame f → Format base f → Checked f →
     decode-file (expand f) ≡ some (file base f)
 accepted base f splits ok good =
-    rw (parsed base f splits ok, pack base f splits ok good, exact (expand f)) refl
+    rw (parsed base f splits ok, pack base f splits ok good, bytes-self (expand f)) refl

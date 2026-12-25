@@ -6,6 +6,10 @@ from std.List use [], ◌∷◌
 from std.Option use Option, some, none, none-ne-some
 from std.Path use refl, ◌≡◌
 
+pub bytes-self : (bs : Bytes) → bytes-eq bs bs ≡ true
+bytes-self [] = refl
+bytes-self (x ∷ xs) = grind_qf only (bytes-self xs)
+
 pub bytes-same : (xs bs : Bytes) → bytes-eq xs bs ≡ true → xs ≡ bs
 bytes-same [] [] _ = refl
 bytes-same [] (_ ∷ _) bad = absurd (cc bad)

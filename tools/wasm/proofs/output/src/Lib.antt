@@ -142,3 +142,5 @@ pub mod WordCall
 pub mod WordSteps
 pub mod WordGuest
 pub mod WordSimulation
+pub mod IndexBytes
+pub mod CoreLookup

@@ -8,6 +8,7 @@ from std.Bool use Bool, cond, true, false, ◌&&◌
 from std.List use List, [], ◌∷◌, ◌++◌
 from std.Option use Option, some, none
 from std.Path use ◌≡◌
+use RattleWasmOutput.IndexBytes
 from RattleWasmOutput.Host use Import as HostImport
 from RattleWasmOutput.Entry use entry-bytes, name
 from RattleWasmOutput.Layout use project
@@ -32,15 +33,8 @@ abbrev byte : Reader ℕ
 byte [] = none
 byte (x ∷ xs) = some (x, xs)
 
--- Unsigned LEB128. At most four bits of the fifth byte belong to a u32.
-abbrev leb : ℕ → Reader ℕ
-leb _ [] = none
-leb zero (b ∷ bs) = cond (ltb b 16) (some (b, bs)) none
-leb (suc n) (b ∷ bs) = cond (ltb b 128) (some (b, bs))
-    (leb n bs >>= λ r. some (b % 128 + 128 * r.0, r.1))
-
 abbrev pub u32 : Reader ℕ
-u32 = leb 4
+u32 = IndexBytes.u32
 
 abbrev bytes : Reader Bytes
 bytes bs = u32 bs >>= λ r.
