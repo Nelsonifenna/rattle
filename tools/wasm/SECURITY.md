@@ -72,7 +72,9 @@ The [memory check](proofs/output/src/InitialMemory.antt) compares the initialize
 
 [Credit](proofs/output/src/LaunchMemory.antt) keeps two private linker records in MIR. AnTT checks their IDs, roles, names, function signatures, slice flags and checksums. Only the allocator block needs a guest address in this example
 
-The [load and store proofs](proofs/output/src/MemoryOps.antt) require a successful MIR access, matching bytes, the correct base address and valid local indices. The MIR pointer must identify the live block. A store preserves disjointness and the bytes in the other blocks. The proof covers one guarded operation. The path to the guard, simultaneous access by other threads and accesses to arbitrary library data remain open
+The [load and store proofs](proofs/output/src/MemoryOps.antt) require a successful MIR access, matching bytes, the correct base address and valid local indices. The MIR pointer must identify the live block. A store preserves disjointness and the bytes in the other blocks. The store proof starts at the guard
+
+For [four read-only programs](tests/statics.test.mjs), the [execution proof](proofs/output/src/StaticSimulation.antt) starts at the exported entry. It checks every read against the MIR in order and preserves the store at every prefix. The [pointer example](proofs/output/src/StaticInstalled.antt) also checks the seven installed libraries. The [lookup proof](proofs/output/src/StaticIndex.antt) skips a library block only when its ID cannot match the requested static. Other access paths, concurrent writes and arbitrary library data remain open
 
 The separate [Counter test](tests/address.test.mjs) checks the source, both application bodies, format strings and [linked functions](proofs/output/src/CounterLinks.antt). It compares the direct calls with the MIR. A matching name alone cannot establish what a library function does
 

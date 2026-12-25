@@ -310,7 +310,15 @@ For all six [reads of static data](../tools/wasm/proofs/output/src/StaticLoad.an
 
 [Write](../tools/wasm/tests/guarded-store.antt) 65534 at offset one and read it back with `i64.load16_s`. Require −2 and the original byte in the neighboring block. Reject a write to a read-only block, an unaligned MIR access that requires two-byte alignment, a read across a hole and a pointer into the wrong block
 
-These checks start at the guard with the address on the stack and the required locals available. Reaching it from the entry point, relating arbitrary library accesses to guest memory and proving trace refinement and progress for every accepted program remain open
+### Follow the reads from the entry point
+
+For all four [static programs](../tools/wasm/tests/statics.test.mjs), call the exported `_start` and follow each instruction through `app::main` and back. Check the function signatures, locals and body bytes. [Derive the stack](../tools/wasm/proofs/output/src/StaticRun.antt) at each guard from the preceding instructions. For every valid initial store, prove that all paths return the same byte and preserve the store
+
+[Pair each load](../tools/wasm/proofs/output/src/StaticSimulation.antt) with the corresponding MIR request. Check the block, address, width, value and order. The pair returns 42 even with the two source reads reversed. Require the original proof to fail on the reversed MIR. Change the array index before the guard or replace the result after it. In both cases the guard still passes and the execution proof must fail
+
+[Link the pointer example](../tools/wasm/tests/static-pointer.antt) with the seven installed MIR libraries. [Check both loader passes](../tools/wasm/proofs/output/src/StaticInstalled.antt). The pointer in block 1,811 names block 1,810. Both reads must agree with the WASM bytes at every valid instantiation. Reusing the standalone IDs 1 and 0 still computes 42. Prove that the first lookup in the linked program rules those IDs out
+
+These are execution tests. The store proof still starts at the guard. Reaching arbitrary loads and stores, including accesses to library data, and proving progress for every accepted program remain open
 
 ## Pure u32 exports
 

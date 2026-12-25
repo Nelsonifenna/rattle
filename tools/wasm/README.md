@@ -311,9 +311,11 @@ The [simulation](proofs/output/src/MirInitial.antt) starts with the memory the l
 
 All four certificates [match the allocator block](proofs/output/src/LaunchMemory.antt) with guest memory. AnTT also reads the [Echo import](proofs/output/src/EchoMemory.antt) and both credit linker records. Changing the C name of `limit` breaks the proof even if both checksums are correct
 
-The [static data tests](tests/statics.test.mjs) load a word, a pair, an array and a pointer. For `[17, 34, 51, 68]` AnTT checks that the instruction reading the third byte returns 51. It rejects a different instruction position, result or block
+For a word, a pair, an array and a pointer, [AnTT follows the call](proofs/output/src/StaticRun.antt) from `_start` through each load and back. Change the array index from 2 to 1 and the result changes from 51 to 34. Reverse the two reads in the pair and the result stays 42. [Both edits](tests/statics.test.mjs) break the original proof
 
-The [store test](tests/guarded-store.antt) writes 65534 at offset one. The signed 16-bit read returns −2. The next block keeps its original byte. These proofs start with the address on the stack. They leave the path from the entry point to the guard open
+In the [pointer test](tests/static-pointer.antt) the seven libraries occupy the first 1,810 MIR blocks. The entry reads a pointer from block 1,811 and gets 42 from block 1,810. Using blocks 1 and 0 gives the same answer in isolation. AnTT rejects those IDs after linking
+
+The [store test](tests/guarded-store.antt) writes 65534 at offset one. The signed 16-bit read returns −2. The next block keeps its original byte. This proof starts with the address on the stack. The path from the entry point to the store remains open
 
 [StructuredSource](proofs/output/src/StructuredSource.antt) checks that the parsed entry and credit operations lower to the functions in those records. The [host examples](../../spec/wasm.spec.md#host-calls-in-the-final-module) keep `proof: unchecked`. The [memory](proofs/output/src/MemorySimulation.antt), [worker](proofs/output/src/ConcurrencySimulation.antt), [WASI](proofs/output/src/WasiSimulation.antt) and [FFI](proofs/output/src/FfiSimulation.antt) models still need proofs that each generated step preserves the source behavior and that execution makes progress
 
