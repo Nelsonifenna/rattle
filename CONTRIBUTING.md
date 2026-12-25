@@ -21,7 +21,9 @@ Only `build` is available while the [WASM requirements](spec/wasm.spec.md#requir
 
 The guard blocks every tag, including a release that changes only Tolk
 
-Preserve the [four upstream parents](spec/wasm.spec.md#evidence-from-the-fork-imports) by merging [PR #9](https://github.com/ever-guild/rattle/pull/9) with a merge commit or a fast-forward
+For [alpha.3](https://github.com/ever-guild/rattle/milestone/1), check the [translation theorem](https://github.com/ever-guild/rattle/issues/62) on the installed build, [recheck each proof cited in the release with both AnTT kernels](https://github.com/ever-guild/rattle/issues/82) and [verify caller guarantees after a library update](https://github.com/ever-guild/rattle/issues/83)
+
+[PR #9](https://github.com/ever-guild/rattle/pull/9) preserved the [four upstream revisions](spec/wasm.spec.md#evidence-from-the-fork-imports) as second parents of the import commits
 
 | Mode | Result |
 |---|---|

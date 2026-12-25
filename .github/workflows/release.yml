@@ -354,7 +354,7 @@ jobs:
           overwrite: true
 
   attest:
-    name: Attest both archives, their checksums and the verification report
+    name: Attest three archives, three checksum files and both verification reports
     needs: [prepare, compiler, collect, tolk-verify]
     if: >-
       !cancelled() && needs.prepare.result == 'success' && needs.tolk-verify.result == 'success' &&
@@ -473,9 +473,11 @@ jobs:
           gh release create "$TAG" rattle-linux-x86_64.tar.gz SHA256SUMS \
             rattle-tolk-linux-x86_64.tar.gz SHA256SUMS.tolk verification-summary.json rattle-wasm-linux-x86_64.tar.gz SHA256SUMS.wasm wasm-summary.json \
             --verify-tag --title "Rattle $TAG" --latest --prerelease=false \
-            --notes "Research build for x86-64 Linux with AVX2
+            --notes "Research build for Linux x86-64 with AVX2
 
           [Release workflow]($GITHUB_SERVER_URL/$GH_REPO/actions/runs/$GITHUB_RUN_ID) · [Artifact attestation]($PROVENANCE)
 
-          [Install the compiler]($url/README.md#install-the-compiler) · [Check Tolk contracts]($url/tools/tolk/README.md) · [Changelog]($url/CHANGELOG.md) · [Security limits]($url/SECURITY.md)" \
+          [Install Rattle]($url/docs/index.md#install-the-release) · [Run WebAssembly]($url/tools/wasm/README.md) · [Check a proof with AnTT]($url/docs/index.md#check-an-antt-library) · [Check Tolk contracts]($url/tools/tolk/README.md)
+
+          [Changelog]($url/CHANGELOG.md) · [Security limits]($url/SECURITY.md)" \
             --generate-notes

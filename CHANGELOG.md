@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+Build the [deposit rule](tools/wasm/README.md#share-a-rule-across-applications) once and call the same WebAssembly module from JavaScript, Go, Rust, Swift or C++
+
+With a balance of 60 and a limit of 100, a deposit of 50 leaves the balance at 60 and a deposit of 40 brings it to 100
+
+- Run a trusted program in Node.js 24, [Chromium or Firefox](tools/wasm/README.md#run-the-same-program-in-a-browser) with optional workers and shared memory
+- Build a [WASI command](tools/wasm/README.md#choose-the-wasi-version) for a runtime that supplies the file and environment access the program needs
+- [Check a packet sequence across zero](tools/wasm/README.md#track-a-packet-sequence-across-zero) for every pair of `u32` inputs and [replay the proof](tools/wasm/README.md#check-the-proof-with-antt) with the bundled AnTT checker
+- [Replay a saved TON account](tools/tolk/README.md#compare-a-saved-ton-account), select a model by code hash and locate the first differing bit or reference
+- [Compare individual TVM steps](tvm-model/README.md#compare-individual-steps) in Fift, the interpreter and AnTT from the source checkout
+
+Use the [prebuilt tools](docs/index.md#install-the-release) from one tag and check [what each proof covers](tools/wasm/README.md#check-the-proofs)
+
+<details>
+<summary>Changes and verification details</summary>
+
 - Compared the [individual TVM steps](tvm-model/README.md#compare-individual-steps) in Fift, the intermediate interpreter and AnTT, including two nested calls with different saved registers
 - Proved [ordinary cell reads and both outcomes of a translated branch](tvm-model/CLAIM.md#cell-reads-and-a-fixed-branch) in AnTT and checked the two paths with Fift
 - Proved [signed division, rounding and the ADD and QADD stack rules](tvm-model/CLAIM.md#signed-arithmetic) in AnTT and checked 36 Fift results
@@ -84,6 +99,8 @@
 - Preserved stdout on timeout and checked 64-bit swizzle indices before narrowing them to memory offsets
 
 - Added [offline replay for saved TON accounts](tools/tolk/README.md#compare-a-saved-ton-account) to locate the first difference in state or outgoing messages
+
+</details>
 
 ## 1.0.0-alpha.2
 
