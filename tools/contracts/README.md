@@ -267,21 +267,62 @@ rattle-contract capture --project review --network "$NETWORK" \
   --out "$run/snapshot" > "$run/capture.json"
 index=$(jq -er .indexSha256 "$run/capture.json")
 rattle-contract audit avm-events --evidence "$run/snapshot" --index-sha256 "$index"
-acceptance/avm-history.sh "$run/history" "$run/snapshot" "$index"
-jq '.blockAssertions[].internalMessages[]' "$run/history/history.json"
 ```
 
 The project selects the reader. `bind` checks the saved lock digest before comparing code. For a standalone read replace `--project review` with `--target acki-avm-v2`. You supply the network and discriminator
 
 Both times are inclusive Unix seconds. Omit both to follow all indexed pages. The window filters events only. Account state is still latest. The reader filters by both IDs and saves each distinct block once. The limit is 64 requests and 40 MiB. An account reader 404 with `account_not_found` leaves a replayable snapshot and exits 5
 
-The audit reconstructs the read offline. Initial selection belongs to the deploy event. Later selection requires upgrade evidence. An empty index cannot rule out delivery
+The audit reconstructs the read offline. Initial selection belongs to the deploy event. Later selection requires upgrade evidence. An empty index cannot rule out delivery. Use `--include-block BLOCK_ID` with `--events --event-blocks` to capture a known queue entry outside the index. Repeat for more blocks
 
-For offline block checks set `SDK_SOURCE` to SDK 0.7.7 and cache the Rust 1.98.0 host dependencies. Captures start with an empty system minter list. For a network with minters set `AVM_SYSTEM_MINTERS` to its sorted SDK file. Each line holds `DAPP:ACCOUNT SELECTED_CODE CURRENCY_ID` with lowercase hex IDs and a decimal currency ID. The report saves the list and its digest
+### Replay AVM history offline
 
-The checker compares event fields and message hashes against the AVM block part. Missing links exit 5. A deploy can start in an earlier block. Read `source.json` for coverage and `history.json` for the individual links
+Build the optional reader once on Linux x86_64. Set `SDK_SOURCE` to the extracted [AVM SDK 0.7.7](https://github.com/gosh-sh/avm-sdk/releases/tag/avm-dev-7df503c0d9af-sdk-da280e8cb8c6). Install Rust 1.98.0, Cap’n Proto, Python 3, jq and Bubblewrap. Only the dependency fetch needs network access
 
-`internalMessages` lists messages to or from the event sources in each block. Check the method, currencies, fuel reserve and callback cause. Read `position` by queue
+```sh
+cargo +1.98.0 fetch --locked --manifest-path "$SDK_SOURCE/host/Cargo.toml"
+worker=$(mktemp -d)
+export WC_AVM_HISTORY_RUNNER="$worker/reader"
+adapters/acki/build-history.sh "$WC_AVM_HISTORY_RUNNER" > "$worker/reader.sha256"
+WC_AVM_HISTORY_RUNNER_SHA256=$(cut -d' ' -f1 "$worker/reader.sha256")
+export WC_AVM_HISTORY_RUNNER_SHA256
+```
+
+Keep the executable and its digest outside the evidence directory. Use the same build for review and replay
+
+```sh
+rattle-contract history --project review --snapshot "$run/snapshot" \
+  --index-sha256 "$index" --out "$run/history" > "$run/result.json"
+rattle-contract audit avm-history --evidence "$run/history" \
+  --index-sha256 "$(jq -er .indexSha256 "$run/result.json")"
+jq '.findings.links.calls[] | {messageId, delivery, callback}' "$run/result.json"
+```
+
+Add `--peer PATH INDEX_SHA256` for each participant. Use the same network, discriminator and lock. The limit is 16 captures including bases and 48 MiB of inputs. Use `--target acki-avm-v2` to read without a local project. Only `--project` checks the current lock
+
+The default minter list is empty. For a network with minters pass `--system-minters FILE`. Sort by address, selected code and numeric currency ID. Each line holds `DAPP:ACCOUNT SELECTED_CODE CURRENCY_ID` with lowercase hex IDs and a decimal currency ID
+
+Keep the outer index digest separately. The audit checks each nested capture, reconstructs the reads and runs the pinned reader without network access. It recomputes both the SDK output in `history.json` and the [report](schemas/avm-history.json) in `report.json`
+
+### Follow a call
+
+Use `--require-callback MESSAGE_ID` with the original request ID to require both deliveries. Repeat for more calls. The reader checks the cause, handler, both addresses and local execution order. `remoteStatus` belongs to the callee. The callback handler can still fail
+
+For an expected reply use `--expect-callback MESSAGE_ID STATUS BODY_SHA256` instead. Supply the decimal status and lowercase SHA-256 of the raw callback body from your application case. An empty body has the digest of zero bytes. The driver checks delivery, then status and body in the order you supply the requests. Use each request ID once
+
+Exit 0 covers the indexed events and requested checks. Check `findings.links.gaps` for other missing or ambiguous messages. Missing event links or requested callbacks leave the evidence and exit 5. A deploy can start in an earlier block
+
+A different status or body exits 4 even if other evidence is missing. `firstMismatch` gives the JSON Pointer and queue positions. `matchedCallbackPrefix` counts consecutive matching expectations from the start. Replay checks both fields
+
+To test a capture with known replies, set `WC_DRIVER` to the installed driver and run [the offline checks](acceptance/avm_history.py) with Python 3 and `jsonschema`. The test changes the last expected status and body digest separately, then checks the first difference after replay
+
+```sh
+python3 -B acceptance/avm_history.py --project review --snapshot "$run/snapshot" \
+  --index-sha256 "$index" --peer "$peer/snapshot" "$(jq -er .indexSha256 "$peer/capture.json")" \
+  --expect-callback "$REQUEST_ID" "$STATUS" "$BODY_SHA256" --out "$run/checks"
+```
+
+`blockAssertions[].queueInternal` lists each block’s internal messages. Read `position` by queue
 
 | Queue | Position |
 |---|---|
@@ -293,19 +334,20 @@ A destination slot alone cannot identify the receiving thread or prove delivery.
 
 The Merkle root binds leaf 9 of 16 to the supplied block ID. Compare each block’s `configHash` with `sdkConfigHash` derived from the SDK profile and chosen minters. If `matchesSdkConfig` is false, the parser still checks the wire data under the hash from the block. The provider supplies the order. Network configuration, anchor, attestation and finality stay open
 
-Read `blockAssertions` once per block. The checker compares ordered debits, credits and burns with the raw economics section. It verifies full images and rebuilds ranges from the same address and old hash. Missing images have `null` balances. A block total cannot tell you which message paid a fee. A routing view ID alone cannot locate a partition
+`findings.ledger` compares same-DApp reserves with receiver credits and checks SHELL balance changes against block totals. Missing images have `null` balances. A block total cannot tell you which message paid a fee. A routing view ID alone cannot locate a partition. Use `--require-settlement` to retain the gaps and exit 5. The supplied blocks lack a trusted partition map, per-call meter, terminal outcome and finality
 
 ### Recover balances from an earlier read
 
 Before the next update, capture the account with `--events`. Choose a window that includes its `avm.account.init` event. Keep the snapshot and index digest. Then capture the blocks as above
 
 ```sh
-acceptance/avm-history.sh "$run/balances" "$run/snapshot" "$index" \
-  --base "$earlier/snapshot" "$(jq -er .indexSha256 "$earlier/capture.json")"
+rattle-contract history --project review --snapshot "$run/snapshot" --index-sha256 "$index" \
+  --base "$earlier/snapshot" "$(jq -er .indexSha256 "$earlier/capture.json")" \
+  --out "$run/balances" > "$run/balances.json"
 jq '.blockAssertions[].accountUpdates[] | select(.body) | .body' "$run/balances/history.json"
 ```
 
-Repeat `--base` for each participant. Use the same network, discriminator and project lock. The SDK rebuilds the active account from its initial code selection, balances and data. A base needs zero rent debt and an exact match for the address, image size and old hash. A duplicate or unmatched base exits 5
+Repeat `--base` for each participant. The SDK rebuilds the active account from its initial code selection, balances and data. A base needs zero rent debt and an exact match for the address, image size and old hash. A duplicate index exits 2. An unmatched base exits 5
 
 Read `previousBalances` and `nextBalances` per update. Each base stays latest-only. Matching bytes cannot establish a shared snapshot, settlement or finality
 

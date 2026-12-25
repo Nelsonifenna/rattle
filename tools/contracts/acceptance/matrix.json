@@ -117,7 +117,9 @@
         "tools/contracts/tests/offline.rs#report_must_fit_the_replay_limit_before_writing_a_bundle",
         "tools/contracts/tests/offline.rs#c09_reindexed_inputs_and_forged_first_difference_are_refused",
         "tools/contracts/tests/offline.rs#c09_relocking_a_changed_proof_does_not_authorize_it",
-        "tools/contracts/src/compare.rs#validate_inputs"
+        "tools/contracts/src/compare.rs#validate_inputs",
+        "tools/contracts/src/avm_history/tests.rs#a_consistent_index_cannot_replace_the_nested_capture_digest",
+        "tools/contracts/acceptance/avm_history.py#HISTORY_REPLAY_MISMATCH"
       ]
     },
     {
@@ -144,10 +146,12 @@
       "id": "C12",
       "requirement": "Offline replay reproduces first mismatch, removing trusted oracle exits 5 without fetch or bundled execution",
       "gate_status": "verified",
-      "scope": "Offline synthetic comparison with an installed Rust reference",
+      "scope": "Offline synthetic comparison with an installed Rust reference. Offline history requires an independently pinned SDK reader",
       "evidence": [
         "tools/contracts/tests/offline.rs#c09_c12",
-        "tools/contracts/tests/offline.rs#replay_verdict"
+        "tools/contracts/tests/offline.rs#replay_verdict",
+        "tools/contracts/acceptance/avm_history.py#HISTORY_TOOL_MISSING",
+        "tools/contracts/acceptance/avm_history.py#HISTORY_TOOL_MISMATCH"
       ]
     },
     {
@@ -212,7 +216,7 @@
       "id": "A06",
       "requirement": "Same-DApp split/unsplit and failures preserve payer, meter, reserve, value and terminal status",
       "gate_status": "partial",
-      "scope": "Nine stand deliveries cover unsplit same-DApp, paid cross-DApp, remote and callback failures, rent and frozen rejection. The SDK routing index separates the original accounts under a controlled split. A paid replay verifies cost. The independent router host credits 13 SHELL locally and 12 after a split. The captured calls with both account balances ran in the same block. The target runtime has yet to confirm the split settlement. The split check exits 5. Four cross-DApp escrow runs check payment, refusal, full return and retry",
+      "scope": "Nine stand deliveries cover unsplit same-DApp, paid cross-DApp, remote and callback failures, rent and frozen rejection. The SDK routing index separates the original accounts under a controlled split. A paid replay verifies cost. The independent router host credits 13 SHELL locally and 12 after a split. The captured calls with both account balances ran in the same block. The target runtime has yet to confirm the split settlement. The split check exits 5. Four cross-DApp escrow runs check payment, refusal, full return and retry. Across 19 saved blocks, 19 receiver credits matched grouped reserves. Account images covered both ends of three same-block calls. Aggregate credits cannot establish a per-call charge",
       "evidence": [
         "tools/contracts/acceptance/avm-routing.sh#route.deploy",
         "tools/contracts/acceptance/routing.py#paidReplay",
@@ -230,7 +234,10 @@
         "tools/contracts/adapters/acki/escrow/src/lib.rs#RETRY_SELLER",
         "tools/contracts/acceptance/avm-escrow.sh#award-buyer",
         "tools/contracts/acceptance/escrow.py#def pair",
-        "tools/contracts/acceptance/escrow_vectors.py#native_only"
+        "tools/contracts/acceptance/escrow_vectors.py#native_only",
+        "tools/contracts/src/avm_history/tests.rs#balance_reconciliation_accounts_for_debits_without_double_charging_burn",
+        "tools/contracts/src/avm_history/tests.rs#sum_matching_receiver_groups_without_attributing_unrelated_credits",
+        "tools/contracts/acceptance/avm_history.py#PER_CALL_METER_UNAVAILABLE"
       ]
     },
     {
@@ -273,7 +280,7 @@
       "id": "A10",
       "requirement": "Two latest reads, event-only data and consumed status cannot claim common finalized snapshot or historical pass",
       "gate_status": "verified",
-      "scope": "Two latest reads, event-only input and consumed status cannot prove a common cut. Recheck both IDs, cursors and block links. The SDK verifies two of five indexed rows against leaf 9. Check local execution order and 60 consumed positions in three separate stand blocks. Compare the SDK and block config hashes. Rebuild range bases from audited reads and check the address, image size and old hash. The active routing rules, anchor and finality remain unchecked",
+      "scope": "Two latest reads, event-only input and consumed status cannot prove a common cut. Recheck both IDs, cursors and block links. The SDK verifies two of five indexed rows against leaf 9. Check local execution order and 60 consumed positions in three separate stand blocks. Compare the SDK and block config hashes. Rebuild range bases from audited reads and check the address, image size and old hash. The active routing rules, anchor and finality remain unchecked. Three callbacks link to delivered requests with remote statuses 0, 1006 and 1704. Handler outcomes remain unknown",
       "evidence": [
         "tools/contracts/tests/offline.rs#a10_provider_observations_cannot_establish_a_finalized_cut",
         "tools/contracts/tests/offline.rs#capture_checks_the_project_and_event_window_before_reading",
@@ -290,7 +297,14 @@
         "tools/contracts/adapters/acki/history.rs#wc_consumed_positions",
         "tools/contracts/acceptance/blocks.py#sdk_controls",
         "tools/contracts/acceptance/blocks.py#economicsHex",
-        "tools/contracts/acceptance/blocks.py#Events differ from the staged capture"
+        "tools/contracts/acceptance/blocks.py#Events differ from the staged capture",
+        "tools/contracts/src/avm_history/tests.rs#a_callback_can_report_failure_without_proving_handler_execution",
+        "tools/contracts/src/avm_history/tests.rs#a_produced_callback_cannot_satisfy_a_delivery_requirement",
+        "tools/contracts/src/avm_history/tests.rs#link_only_complementary_queues_and_keep_ambiguous_occurrences",
+        "tools/contracts/src/avm_history/tests.rs#check_status_then_body_in_request_order_and_keep_the_first_difference",
+        "tools/contracts/acceptance/avm_history.py#Lost callback difference",
+        "tools/contracts/acceptance/avm_history.py#HISTORY_WORKER_FAILED",
+        "tools/contracts/acceptance/avm_history.py#Schema accepted finality"
       ]
     },
     {
