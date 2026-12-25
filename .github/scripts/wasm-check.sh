@@ -7,7 +7,7 @@ mkdir -p "$work/external project"
 GOBIN="$work" go install github.com/tetratelabs/wazero/cmd/wazero@v1.9.0
 # A valid certificate from another build cannot supply a missing theorem.
 reject_translation() {
-    local reason=${1:-No translation theorem for this profile} action
+    local reason='No translation theorem for this profile' action
     cp "$work/entry.json" .rattle-wasm/certificate.json
     for action in verify prove; do
         if "$cli" "$action" 2> rejection; then
@@ -60,7 +60,17 @@ reject_translation() {
     cd profiles
     cp "$root/tools/wasm/tests/counter/main.rt" .
     "$work/prefix/wasm/bin/rattle-wasm" build
-    reject_translation 'Expected a u8 literal or a sum of two u8 literals'
+    cmp main.rt "$work/prefix/wasm/examples/counter/main.rt"
+    cmp "$root/tools/wasm/tests/counter/expected.txt" "$work/prefix/wasm/examples/counter/expected.txt"
+    cp "$work/entry.json" .rattle-wasm/certificate.json
+    if "$cli" verify --emit-antt early > rejection 2>&1; then
+        echo 'Counter accepted an entry certificate' >&2
+        exit 1
+    else
+        test "$?" -eq 2
+    fi
+    test ! -e early
+    grep -Fq 'Certificate differs from fresh evidence' rejection
     "$work/prefix/wasm/bin/rattle-wasm" check-memory | jq -e '.guards == 811 and .loads == 487 and .stores == 163 and .otherIntegerMemoryOperations == 1968 and .proof == "unchecked"'
     "$work/prefix/wasm/bin/rattle-wasm" run > actual
     cmp actual "$root/tools/wasm/tests/counter/expected.txt"
@@ -159,7 +169,7 @@ done
 node tools/wasm/proofs/check.mjs
 # Each linked proof loads all seven MIR libraries. Run at most two at once.
 RATTLE_HOST_HOME="$work/prefix/wasm" node --test --test-concurrency=2 \
-    tools/wasm/tests/{mir,statics,divergence,word-proof}.test.mjs
+    tools/wasm/tests/{mir,statics,divergence,word-proof,counter-proof}.test.mjs
 RATTLE_HOST_HOME="$work/prefix/wasm" node tools/wasm/tests/mir-libraries.mjs
 node tools/wasm/proofs/check-entry.mjs "$work/external project"
 RATTLE_HOST_HOME="$work/prefix/wasm" node --test tools/wasm/tests/{entry,proof,address,host-step,casts}.test.mjs
@@ -167,3 +177,14 @@ RATTLE_HOST_HOME="$work/prefix/wasm" node --test tools/wasm/tests/{entry,proof,a
 (cd "$work" && node --test "$root/tools/wasm/tests/results.test.mjs")
 PATH="$components:$PATH" node tools/wasm/tests/commands.mjs "$work/prefix/wasm/bin/rattle-wasm" \
     "$components/wasi_snapshot_preview1.command.wasm" "$work/wasm-summary.json"
+
+# Keep the expensive linked runs separate from the comparison report.
+# Use the checker and all proof inputs from this archive.
+(
+    unset RATTLE_WASM_STAGE
+    export RATTLE_HOST_HOME="$work/prefix/wasm"
+    node tools/wasm/tests/counter/refinement.mjs "$work/counter-proof"
+    cd "$work/counter-proof"
+    "$RATTLE_HOST_HOME/support/antt/target/debug/antt" check --no-cache -j 2 \
+        --process-memory 12GiB --step-limit 1200000000 src
+)
