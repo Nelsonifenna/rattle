@@ -309,7 +309,9 @@ abbrev mutual
       sequence (scripted_body context types body locals)
         λ flow. exactly (ret_script (after_block flow))
   scripted_statement context types (loop body) locals =
-      scripted_iterate _ 100
+      -- The heap can link 512 eight-byte blocks in a 4 KiB page
+      -- before it tests for the end of the list.
+      scripted_iterate _ 1024
         (λ current.
           sequence (scripted_body context types body current)
             λ flow. exactly (ret_script (after_iteration flow)))

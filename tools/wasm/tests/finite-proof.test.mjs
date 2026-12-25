@@ -179,6 +179,7 @@ test('Reject the old fare on both machines when the quote changes', (t) => {
     assert.throws(() => verifyTerm(targetTerm(wasm, 42)), /TypeMismatch.*returns/)
     const mir = read(join(bundle, 'program.rtm'))
     const term = `from RattleWasmOutput.FiniteEntry use Source
+from RattleWasmOutput.MirBoot use Ready
 from RattleWasmOutput.MirDecoder use Bytes
 from RattleWasmOutput.CounterLinks use Library
 from std.List use List, [], ◌∷◌, ◌++◌
@@ -190,11 +191,14 @@ app = ${list(mir)}
 abbrev inputs : List Library
 inputs = ${libraries()}
 
+pub loaded : Ready app inputs
+loaded = λ _. (refl, refl)
+
 pub new-fare : Source 35 app inputs
-new-fare = refl
+new-fare = (loaded, refl)
 
 pub old-fare : Source 42 app inputs
-old-fare = refl
+old-fare = (loaded, refl)
 `
     assert.throws(() => verifyTerm(term, undefined, { stepLimit: 1_200_000_000 }), (error) => {
         assert.match(error.message, /TypeMismatch.*old-fare/)

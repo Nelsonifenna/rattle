@@ -71,7 +71,7 @@ function evidence(row, i) {
 trace${i} = ${trace}
 
 pub run${i} : check mir files ${plan} ${outcome} trace${i}
-run${i} = refl
+run${i} = (booted, refl)
 
 pub path${i} : MayEnd (program files joined.application) entry ${outcome} trace${i}
 path${i} = witness joined ${plan} ${outcome} trace${i} run${i}
@@ -89,7 +89,7 @@ from RattleWasmOutput.MirDecoder use Bytes`
         : `from RattleLanguage.Syntax use heap_overflow
 from RattleMachine.Machine use MayEnd, aborted`
     const values = [...new Set(row.mappings)].join(', ')
-    return `from Application.Kit use mir, files, joined
+    return `from Application.Kit use mir, files, joined, booted
 from RattleDenotation.Platform use Event${row.refusals.length ? ', map_refused' : ''}
 ${result}
 from RattleWasmOutput.CounterSource use program, check, witness

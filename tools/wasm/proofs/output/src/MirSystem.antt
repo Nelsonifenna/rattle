@@ -1,0 +1,63 @@
+-- Registering the Linux calls changes later platform transitions.
+-- It leaves placement and initialization of every static unchanged.
+from RattleDenotation.Context use Context
+from RattleDenotation.Program use Program
+from RattleLanguage.Bytes use Bytes
+from RattleLanguage.Layout use Layout
+from RattleLanguage.Options use bind
+from RattleLanguage.Syntax use
+    Constant, Constants, Static, StaticId, aggregate_constant, function_constant, next_constant,
+    no_constants, repeat_constant, scalar_constant, static_constant, table_constant
+from RattleLanguage.Value use uninit
+from RattleMachine.Statics use
+    Placement, add_static, add_statics, initial_memory, value_of_constant, values_of_constants
+from RattleMachineTests.Linux use linux
+from RattleMemory.Memory use Memory
+from RattleMemory.Result use ◌>>=◌
+from std.List use List, [], ◌∷◌
+from std.Option use Option, some
+from std.Path use refl, ◌≡◌
+
+mod _ (p : Program) (pl : Placement p.declarations.target) where
+  abbrev system : Program
+  system = record p { system_calls = linux }
+
+  mod _ (owner : StaticId) (ctx : Context) where
+    mutual
+      value : (x : Constant) →
+          value_of_constant p pl owner ctx x ≡ value_of_constant system pl owner ctx x
+      value (scalar_constant _ _) = refl
+      value (aggregate_constant _ _ fields) = rw (values fields) refl
+      value (repeat_constant _ _ item) = rw (value item) refl
+      value (function_constant _ _) = refl
+      value (table_constant _) = refl
+      value (static_constant _ _) = refl
+
+      values : (xs : Constants) →
+          values_of_constants p pl owner ctx xs ≡ values_of_constants system pl owner ctx xs
+      values no_constants = refl
+      values (next_constant x xs) = rw (value x, values xs) refl
+
+  abbrev Payload : Type 0
+  Payload = Static → Context → Layout → Option Bytes
+
+  pass : (fill : Payload) (items : List Static) (m : Memory) →
+      add_statics p pl fill items m ≡ add_statics system pl fill items m
+  pass _ [] _ = refl
+  pass fill (x ∷ xs) m = λ i. add_static p pl fill x m >>= λ more. pass fill xs more i
+
+  abbrev original : Payload
+  original item ctx layout =
+      bind (value_of_constant p pl item.id ctx item.initial) (layout.encode (pl.of_nans item.id))
+
+  abbrev registered : Payload
+  registered item ctx layout =
+      bind (value_of_constant system pl item.id ctx item.initial) (layout.encode (pl.of_nans item.id))
+
+  initialized : original ≡ registered
+  initialized = λ i item ctx layout.
+      bind (value item.id ctx item.initial i) (layout.encode (pl.of_nans item.id))
+
+  pub unchanged : initial_memory p pl ≡ initial_memory system pl
+  unchanged = λ i. pass (λ _ _ _. some λ _. uninit) p.statics [] i >>= λ _.
+      pass (initialized i) p.statics [] i

@@ -80,23 +80,25 @@ mod _ (p : Program) (host : ForeignScripts p) where
   step plan i (live ts w) = take plan i ts w (plan.worker i) _ refl
   step _ _ (over _ _) = none
 
-  abbrev pub Path : Point → Type 0
-  Path s = (t : Point) × (Unit {0} → Steps p (see s) (see t))
-
-  abbrev extend : ((t : Point) → Path t) → (s : Point) → Next s → Path s
-  extend _ s none = (s, λ _. no_steps _)
-  extend go _ (some (t, first)) =
-      let rest = go t in (rest.0, λ _. first_step (first tt) (rest.1 tt))
-
-  abbrev pub follow : Plan → ℕ → ℕ → (s : Point) → Path s
-  follow _ zero _ s = (s, λ _. no_steps _)
-  follow plan (suc n) i s = extend (follow plan n (suc i)) s (step plan i s)
+  -- Search with the current state only. The induction below recovers
+  -- the complete sequence of Steps when a witness is found.
+  abbrev resume : (Point → Point) → (s : Point) → Next s → Point
+  resume _ s none = s
+  resume go _ (some (t, _)) = go t
 
   abbrev pub run : Plan → ℕ → ℕ → Point → Point
-  run plan n i s = (follow plan n i s).0
+  run _ zero _ s = s
+  run plan (suc n) i s = resume (run plan n (suc i)) s (step plan i s)
+
+  advance-run : (go : Point → Point) → ((t : Point) → Steps p (see t) (see (go t))) →
+      (s : Point) (next : Next s) → Steps p (see s) (see (resume go s next))
+  advance-run _ _ _ none = no_steps _
+  advance-run _ rest _ (some (t, first)) = first_step (first tt) (rest t)
 
   pub sound : (plan : Plan) (n i : ℕ) (s : Point) → Steps p (see s) (see (run plan n i s))
-  sound plan n i s = (follow plan n i s).1 tt
+  sound _ zero _ _ = no_steps _
+  sound plan (suc n) i s =
+      advance-run (run plan n (suc i)) (sound plan n (suc i)) s (step plan i s)
 
   abbrev pub begin : Invocation → Loaded p → Point
   begin inv l = first_state p host inv [] l.memory

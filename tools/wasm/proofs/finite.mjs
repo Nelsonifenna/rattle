@@ -72,7 +72,7 @@ pub target : Target ${args} file
 target = returns
 
 pub source : ${source}
-source = ${stdout.length ? '(refl, refl, refl)' : 'refl'}
+source = ${stdout.length ? '(refl, refl, (booted, refl))' : '(booted, refl)'}
 
 pub receipt : Receipt ${args} mir files file terms expected produced
 receipt = record {
