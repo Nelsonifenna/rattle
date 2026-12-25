@@ -108,8 +108,7 @@ reject_translation() {
             and (.initializer.writes | length) > 0 and .proof == "unchecked"'
     )
     cd "$work/external project"
-    RATTLE_HOST_HOME="$work/prefix/wasm" node --test --test-concurrency=2 \
-        "$root"/tools/wasm/tests/{pure,word-proof}.test.mjs
+    RATTLE_HOST_HOME="$work/prefix/wasm" node --test "$root/tools/wasm/tests/pure.test.mjs"
     mkdir credit
     cd credit
     cp "$work"/prefix/wasm/examples/credit/{main.rt,ffi.json} .
@@ -147,7 +146,9 @@ for project in . shared model core output; do
     (cd "tools/wasm/proofs/$project" && "$root/antt/target/debug/antt" check --no-cache src)
 done
 node tools/wasm/proofs/check.mjs
-RATTLE_HOST_HOME="$work/prefix/wasm" node --test --test-concurrency=2 tools/wasm/tests/{mir,statics,divergence}.test.mjs
+# Each linked proof loads all seven MIR libraries. Run at most two at once.
+RATTLE_HOST_HOME="$work/prefix/wasm" node --test --test-concurrency=2 \
+    tools/wasm/tests/{mir,statics,divergence,word-proof}.test.mjs
 RATTLE_HOST_HOME="$work/prefix/wasm" node tools/wasm/tests/mir-libraries.mjs
 node tools/wasm/proofs/check-entry.mjs "$work/external project"
 RATTLE_HOST_HOME="$work/prefix/wasm" node --test tools/wasm/tests/{entry,proof,address,host-step,casts}.test.mjs
