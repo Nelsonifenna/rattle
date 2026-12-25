@@ -22,7 +22,7 @@ The local archive used Node.js 24.21.0, the same alpha.2 compiler and the [pinne
 
 The [PR #9 checks](https://github.com/ever-guild/rattle/pull/9/checks) test the merge ref. Changing the [report validator](../tools/wasm/tests/validate-report.mjs) alone selects both WASM and installer checks
 
-The [certificates](../tools/wasm/proofs/certificate.mjs) cover a `u8` literal or a non-overflowing sum of two such literals, the credit library, the [Echo call](#host-calls-in-the-final-module), [single-argument exports](#pure-u32-exports) and [two-argument exports](#two-u32-arguments) under their [host contracts](../tools/wasm/proofs/contracts.json)
+The [certificates](../tools/wasm/proofs/certificate.mjs) cover a `u8` literal or a non-overflowing sum of two such literals, the credit library, the [Echo call](#host-calls-in-the-final-module), [single-argument exports](#pure-u32-exports), [two-argument exports](#two-u32-arguments), [Counter](#counter-trace-refinement) and [finite programs from MIR](#finite-programs-from-mir) under their [host contracts](../tools/wasm/proofs/contracts.json)
 
 Keep `proof: unchecked` on application reports and reject unsupported or stale certificates
 
@@ -363,6 +363,24 @@ Read the original inputs and the rebuilt files separately. Compare the [argument
 Regenerate and check all [application modules](../tools/wasm/proofs/project.mjs) without a cache. Refuse an axiom in a mounted project, a hole, a missing theorem or a change to any module. Save their digests in the certificate. Export the checked project only after the certificate matches byte for byte
 
 [Recheck the project](../tools/wasm/README.md#check-the-proof-with-antt) with the installed AnTT alone. [Change](../tools/wasm/tests/word-proof.test.mjs) one interface, the stack limit, the export order, a library path or a digest. Require each change to fail and keep an existing review directory intact. The proof covers the selected theorem under its host assumptions. It leaves the general translation verdict open
+
+## Finite programs from MIR
+
+For a standalone Node.js build, `rattle-wasm prove --from-mir` checks the emitted MIR and WASM. `rattle-wasm verify --from-mir` rebuilds and checks them again. Require the option on both commands. Keep source checks available through the existing scopes
+
+Run the [installed fare example](../tools/wasm/README.md#check-a-fare-from-mir). The quote is pending at the first poll. At the second poll convert the price from `f32` to `f64`, multiply by four zones and convert to a byte. Sum the four lanes `[1, 2, 1, 3]` and dispatch the fare through the function table. The compiler lowers these SIMD operations to scalar instructions. Expect `Fare 42` and a newline, then a zero return. A price of 1.25 gives `Fare 35`
+
+[Decode](../tools/wasm/proofs/output/src/FiniteImage.antt) the final module. Require the exported `_start` to take no arguments and return an `i32`. Check the import names and signatures in their physical order. The generator can place `sys.write` before or after `sys.report`. For [indirect calls](../tools/wasm/proofs/output/src/HostImage.antt) use the initialized table and compare the selected function’s parameter and result types with the requested type. A null, missing or incompatible entry traps
+
+For [each linked record](../tools/wasm/proofs/output/src/FiniteTranslation.antt), check the body, its encoding and the call the MIR machine uses. Start from the application and all seven installed libraries. The compiler supplies MIR, symbol IDs and specializations. Lifting a decoded MIR body and lowering it again checks that body. The source digest and rebuild identify the input to the compiler
+
+For each finite path, keep one [MIR execution](../tools/wasm/proofs/output/src/MirTimeline.antt) through its first halt. The [simulation](../tools/wasm/proofs/output/src/FiniteSimulation.antt) matches silent instructions with MIR pauses and splits each host call into individual steps through the request and reply. Returning or aborting consumes the remaining MIR steps. The number of guest turns and pending MIR steps decreases. Erase the extra steps and recover the original instructions in order, including each decision to grant or refuse memory. Apply the same rules to [Counter](#counter-trace-refinement)
+
+- For [a silent return](../tools/wasm/proofs/output/src/FiniteEntry.antt), find the final instruction and show that every earlier instruction leaves the trace empty
+- For [stdout](../tools/wasm/proofs/output/src/FiniteReport.antt), recover each request and reply in order. A [prefix](../tools/wasm/proofs/output/src/PrintedEntry.antt) ends between complete writes. Compare the bytes read from guest memory and MIR memory at the call. Require the complete trace and the same return byte
+- Use at most 150,000 guest steps and 100,000 MIR steps to find the runs. Bound each write at 4 KiB. Check the [host assumptions](../tools/wasm/proofs/contracts.json) and apply the installed worker’s time, memory and output limits. Reject a live state at the bound, a trap, an unsupported instruction on the path or a request for another host effect. Decline [arithmetic](../tools/wasm/proofs/output/src/FloatWord.antt) that could choose among several NaN payloads
+
+The [verifier](../tools/wasm/proofs/finite.mjs) checks the original and rebuilt bytes, ordered commands, inputs, host contract, module hashes and the worker’s observation. [Reject](../tools/wasm/tests/finite-proof.test.mjs) a changed price, result, write order, import, table slot or proof module. Check the exported project without a cache. Keep the general translation theorem and release check open
 
 ## Two u32 arguments
 

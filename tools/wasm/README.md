@@ -60,6 +60,34 @@ To check the exported proof again, use the installed AnTT from the [same release
 
 Expect 73 modules and zero rejections. [Counter](../../spec/wasm.spec.md#counter-execution) covers this source and the single-worker Node.js host. The general verdict stays `proof: unchecked`
 
+## Check a fare from MIR
+
+The [ticket office](examples/tickets/main.rt) sells seven rides across four zones. The price per zone arrives on the second poll. At 1.5 per zone, each ride costs 6
+
+Use a fresh directory with the [installed tools](#run-the-installed-example)
+
+```bash
+cp "$release/wasm/examples/tickets/main.rt" .
+rattle-wasm build
+rattle-wasm run
+```
+
+Expect `Fare 42` on stdout and exit code 0. Check the translation from the compiler’s intermediate representation (MIR) to the installed guest
+
+```bash
+rattle-wasm prove --from-mir
+rattle-wasm verify --from-mir --emit-antt review
+(cd review && "$release/wasm/support/antt/target/debug/antt" check --no-cache -j 1 --step-limit 1200000000 src)
+```
+
+Expect `scope: finite-mir`, `code: 0` and `outputBytes: 8` including the newline. Allow several minutes for each check. AnTT follows the suspended call, the float conversion, the sum of four ride counts and the method selected through `&dyn Fare`. It checks the bytes read at each write and the return value against a run of the linked MIR
+
+Change `Poll::Ready(1.5)` to `Poll::Ready(1.25)`. The old certificate fails. Build and run again to see `Fare 35`. Prove the new build and choose a new directory when exporting it
+
+You can use your own single-file program with the same commands. It must return within the [checked limits](../../spec/wasm.spec.md#finite-programs-from-mir) on one Node.js worker. It can write to stdout. Calls to other hosts, requests to grow memory and unsupported instructions leave the program without a certificate
+
+Use `--from-mir` only when the compiler’s MIR is the agreed starting point. The source digest identifies the input. This check assumes the compiler translated it correctly. Keep `proof: unchecked` on the build
+
 ## Check address conversions
 
 Run `rattle-wasm check-memory` after building the original Counter. Put WABT’s `wasm-objdump` on PATH
@@ -177,7 +205,7 @@ AnTT follows the call from `credit` through `app::limit` to the host and back in
 
 ## Check the proof with AnTT
 
-For entry, credit, Echo and the arithmetic libraries, save the project after `rattle-wasm prove`. Pick a new directory and use the same [installed release](#run-the-installed-example). For [Counter](#check-every-counter-path) allow a higher step limit
+For entry, credit, Echo and the arithmetic libraries, save the project after `rattle-wasm prove`. Pick a new directory and use the same [installed release](#run-the-installed-example). Use the higher step limit for [Counter](#check-every-counter-path) and [programs checked from MIR](#check-a-fare-from-mir)
 
 ```bash
 rattle-wasm verify --emit-antt review

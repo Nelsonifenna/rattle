@@ -90,9 +90,13 @@ After building, run `rattle-wasm prove` followed by `rattle-wasm verify` for one
 - `credit` checks the exact deposit example. It assumes a fixed limit per account and one host commit per returned balance
 - `pure-u32` checks every declared function for all `u32` inputs. Use [the supported expressions](../../tools/wasm/README.md#check-your-own-u32-exports) and the [seconds manifest](../../tools/wasm/examples/seconds/ffi.json). Keep source order, key order and an empty import list. Report the export names and check the host stops on `rattle.abort(5)` for a lossy cast or `rattle.abort(6)` for overflow in `x + k` or `x - k`
 
+When the agreed starting point is the compiler’s MIR, use `rattle-wasm prove --from-mir` and `rattle-wasm verify --from-mir` on the default Node.js build. Keep the source checks when the user asks for a source claim. Report [the limits](../../spec/wasm.spec.md#finite-programs-from-mir), the return byte and any stdout digest
+
+Try the [fare calculation](../../tools/wasm/README.md#check-a-fare-from-mir) from `$release/wasm/examples/tickets/main.rt`. Expect `Fare 42`, a newline and exit 0. With a price of 1.25 expect `Fare 35`. Rebuild after the edit. The `finite-mir` certificate assumes the compiler produced the right MIR
+
 For the [seconds example](../../tools/wasm/examples/seconds/), copy the directory from the matching release, build with `--library`, check both exports and run `node main.mjs`. Expect `125s = 2m 5s`
 
-For an independent check, use `rattle-wasm verify --emit-antt review` with a new private directory. [Check every module](../../tools/wasm/README.md#check-the-proof-with-antt) with the AnTT shipped with this adapter and no cache. Compare the module hashes with `modules` in the certificate. To check a changed program, start again with a fresh build
+For an independent check, use `rattle-wasm verify --emit-antt review` with a new private directory. For `finite-mir` put `--from-mir` before `--emit-antt`. [Check every module](../../tools/wasm/README.md#check-the-proof-with-antt) with the AnTT shipped with this adapter and no cache. Compare the module hashes with `modules` in the certificate. To check a changed program, start again with a fresh build
 
 If a library has an unsupported function, keep it in the project and report the gap. A certificate for a reduced example would cover only that example
 

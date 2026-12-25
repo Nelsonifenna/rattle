@@ -11,6 +11,7 @@
 - Checked the nominal value and [offline replay](tools/tolk/tests/snapshot.test.ts) of internal messages sent with mode `1` in saved account traces
 - Checked [required snapshot fields](tools/tolk/README.md#require-snapshot-fields) against the model, local execution and saved transactions
 
+- Added [`rattle-wasm prove --from-mir`](tools/wasm/README.md#check-a-fare-from-mir) for finite Node.js programs. Check the return byte and each write against the linked MIR
 - Matched [all 77 Counter paths](tools/wasm/README.md#check-every-counter-path) with linked MIR runs. The installed verifier checks each write and records the reason when the heap runs out
 - Shipped the [Echo](tools/wasm/README.md#check-a-call-to-javascript), [Seconds](tools/wasm/examples/seconds/) and [Credit](tools/wasm/examples/credit/) examples with the WASM adapter
 - Added [an independent check](tools/wasm/README.md#check-the-proof-with-antt) with `rattle-wasm verify --emit-antt DIR`. The certificate records the commands, input hashes and AnTT modules

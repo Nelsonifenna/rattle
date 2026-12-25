@@ -74,6 +74,8 @@ For [WASI](https://github.com/ever-guild/rattle/tree/main/tools/wasm#choose-the-
 
 Copy the requested example from `$release/wasm/examples/` to a fresh directory. Use the adapter from the same release
 
+For [a fare calculation](https://github.com/ever-guild/rattle/tree/main/tools/wasm#check-a-fare-from-mir) use `$release/wasm/examples/tickets/main.rt`. Build and run on Node.js. Expect `Fare 42` and exit 0. If the agreed check starts at the compiler’s MIR, run `rattle-wasm prove --from-mir` and `rattle-wasm verify --from-mir`. Report the `finite-mir` scope and the compiler assumption
+
 For [Counter](https://github.com/ever-guild/rattle/tree/main/tools/wasm#check-every-counter-path) copy `main.rt` from `$release/wasm/examples/counter`. Run `rattle-wasm build` and `rattle-wasm run`. The repeated request leaves the count at 7. The last request raises it to 8. Allow hours for the optional `counter` proof of 77 paths and 69 distinct traces
 
 When the project uses sequence numbers that wrap at 2³², start with [sequence](https://github.com/ever-guild/rattle/tree/main/tools/wasm#track-a-packet-sequence-across-zero). Run `rattle-wasm build --library`, `rattle-wasm prove`, `rattle-wasm verify` and `node main.mjs`. Expect `word-u32`, three exports and `4294967294 to 4, 6 packets`. Keep the project's arithmetic rules
@@ -90,7 +92,7 @@ For [Echo](https://github.com/ever-guild/rattle/tree/main/tools/wasm#check-a-cal
 
 For [callbacks and WASI](https://github.com/ever-guild/rattle/blob/main/spec/wasm.spec.md#host-calls-in-the-final-module) compare the order of calls, replies and changed bytes. Use the final module the host ran
 
-For an independent check run `rattle-wasm verify --emit-antt review` with a new directory, then [check every module](https://github.com/ever-guild/rattle/tree/main/tools/wasm#check-the-proof-with-antt) with the installed AnTT and no cache. The exported project contains source and uses the selected installation
+For an independent check run `rattle-wasm verify --emit-antt review` with a new directory. Keep `--from-mir` before `--emit-antt` for `finite-mir`. Then [check every module](https://github.com/ever-guild/rattle/tree/main/tools/wasm#check-the-proof-with-antt) with the installed AnTT and no cache. The exported project contains source and uses the selected installation
 
 Report the module digest, host results and certificate scope and assumptions separately. Preserve the translation verdict from the report, including `proof: unchecked`
 
