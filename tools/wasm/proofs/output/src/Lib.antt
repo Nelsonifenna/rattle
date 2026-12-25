@@ -128,3 +128,11 @@ pub mod LoopGuest
 pub mod LoopInstalled
 pub mod MirSelected
 pub mod WrappingAdd
+pub mod WrappingSource
+pub mod LoopControl
+pub mod WrappingSchedule
+pub mod WrappingCode
+pub mod WrappingCore
+pub mod WrappingGuest
+pub mod LoopApplication
+pub mod WrappingCount

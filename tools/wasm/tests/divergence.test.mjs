@@ -21,14 +21,14 @@ function build(t, text) {
     return { ...result, source, mir: read(join(dir, 'app.rtm')) }
 }
 
-function evidence({ source, mir, bytes }) {
-    return `from Prim.Native.Nat use ℕ
+const imports = `from Prim.Native.Nat use ℕ
 from RattleWasm.Machine use here, later, callee
 from RattleWasmOutput.Entry use name as entry-name
 from RattleWasmOutput.MirDecoder use Bytes
 from RattleWasmOutput.MirStartup use startup
 from RattleWasmOutput.GuestStartup use start
-from RattleWasmOutput.LoopInstalled use Checked
+from RattleWasmOutput.LoopApplication use Checked
+from RattleWasmOutput.LoopInstalled use empty, increment
 from std.List use List, [], ◌∷◌, ◌++◌
 from std.Bool use false
 from std.Option use none
@@ -39,25 +39,71 @@ abbrev head : List ℕ → ℕ
 head [] = 0
 head (x ∷ _) = x
 
-abbrev src : Bytes
-src = ${list(source)}
-abbrev mir : Bytes
-mir = ${list(mir)}
-abbrev file : Bytes
-file = ${list(bytes)}
+`
 
-pub application : Checked src mir file
-application = record {
-    exact = refl; selected = refl; depth = refl;
-    small = startup mir none (tt, λ _. refl);
-    guest = start false none file ((refl, refl, refl), tt);
-    bytes = λ _. refl;
-    frames = (
+function evidence({ source, mir, bytes }, profile, label = 'application') {
+    const slots = `(
        later {e = record { name = [ 109, 101, 109, 111, 114, 121 ]; target = memory }}
           {name = entry-name} (λ h. let wrong : 109 ≡ 95 = ap head h in omega) here,
-       callee {t = 11} refl refl refl, callee {t = 11} refl refl refl, refl, refl)
+       callee {t = 11} refl refl refl, callee {t = 11} refl refl refl, refl, refl)`
+    const frames = profile === 'empty' ? slots : `(${slots}, callee {t = 13} refl refl refl)`
+    return `
+pub ${label} : Checked ${profile} ${list(source)} ${list(mir)} ${list(bytes)}
+${label} = record {
+    exact = refl; selected = refl; depth = refl;
+    small = startup ${list(mir)} none (tt, λ _. refl);
+    guest = start false none ${list(bytes)} ((refl, refl, refl), tt);
+    bytes = λ _. refl; frames = ${frames}
   }
 `
+}
+
+function check(app, profile) {
+    const kit = installedLibraries(app.mir, 'u8-entry')
+    const methods = profile === 'empty' ? 'tt' : '(refl, refl, refl, refl)'
+    const claim = `pub mod Proof
+from Application.Proof use application
+from RattleWasmOutput.LoopApplication use Certificate, certify
+from RattleWasmOutput.LoopInstalled use ${profile}
+from Application.Kit use joined, booted
+from std.Path use refl
+${kit.claim}
+pub linked : Certificate ${profile} ${list(app.source)} ${list(app.mir)} ${list(app.bytes)} files
+linked = certify ${profile} application verified joined booted ${methods}
+`
+    verifyTerm(imports + evidence(app, profile), claim, { kit: kit.proof })
+}
+
+// Rebuild the evidence at each changed input. Merely applying the
+// original certificate at a different type would skip the decoder.
+function reject(app, profile, edits) {
+    let bad = imports
+    for (const [reason, patch] of Object.entries(edits))
+        bad += evidence({ ...app, ...patch }, profile, 'wrong-' + reason)
+    assert.throws(
+        () => verifyTerm(bad),
+        (error) => {
+            for (const reason of Object.keys(edits))
+                assert.match(error.message, new RegExp('TypeMismatch.*wrong-' + reason))
+            return true
+        }
+    )
+}
+
+async function timeout(bytes) {
+    const stopped = await execute(bytes, { ...identity().limits, timeoutMs: 1000 })
+    assert.deepEqual(stopped, { reason: 'timeout', code: 1, stdout: Buffer.alloc(0) })
+}
+
+function replaceByte(bytes, pattern, index, value) {
+    const changed = Buffer.from(bytes)
+    const sequence = Buffer.from(pattern)
+    const at = changed.indexOf(sequence)
+    assert.notEqual(at, -1)
+    assert.equal(changed.lastIndexOf(sequence), at)
+    changed[at + index] = value
+    assert.ok(WebAssembly.validate(changed))
+    return changed
 }
 
 test('Follow an infinite loop through every finite prefix of the linked program', async (t) => {
@@ -65,50 +111,37 @@ test('Follow an infinite loop through every finite prefix of the linked program'
     const exits = build(t, 'fn main() -> u8 { loop { break; } 42 }')
     assert.equal(exits.interpret().outcome, 'returned 42')
 
-    // Only the host has a deadline. AnTT checks progress without a time limit.
-    const { limits } = identity()
-    const stopped = await execute(app.bytes, { ...limits, timeoutMs: 1000 })
-    assert.deepEqual(stopped, { reason: 'timeout', code: 1, stdout: Buffer.alloc(0) })
+    // Only the host has a deadline. The proof covers every instruction budget.
+    await timeout(app.bytes)
 
     // Branch to the end of the enclosing block. The module still validates
     // and now reaches unreachable on the first iteration.
-    const changed = Buffer.from(app.bytes)
-    const loop = Buffer.from([3, 64, 12, 0, 11, 11, 0, 11, 11])
-    const at = changed.indexOf(loop)
-    assert.notEqual(at, -1)
-    assert.equal(changed.lastIndexOf(loop), at)
-    changed[at + 3] = 1
-    assert.ok(WebAssembly.validate(changed))
-    const trapped = await execute(changed, limits)
+    const changed = replaceByte(app.bytes, [3, 64, 12, 0, 11, 11, 0, 11, 11], 3, 1)
+    const trapped = await execute(changed, identity().limits)
     assert.deepEqual(trapped, { reason: 'trap', code: 1, stdout: Buffer.alloc(0) })
 
-    const proof = evidence(app)
-    const kit = installedLibraries(app.mir, 'u8-entry')
-    const claim = `pub mod Proof
-from Application.Proof use application
-from RattleWasmOutput.LoopInstalled use Certificate, certify
-from Application.Kit use joined, booted
-${kit.claim}
-pub linked : Certificate ${list(app.source)} ${list(app.mir)} ${list(app.bytes)} files
-linked = certify application verified joined booted
-`
-    verifyTerm(proof, claim, { kit: kit.proof })
-    const invalid = `
-pub wrong-source : Checked ${list(exits.source)} mir file
-wrong-source = application
+    check(app, 'empty')
+    reject(app, 'empty', {
+        source: { source: exits.source },
+        mir: { mir: exits.mir },
+        branch: { bytes: changed }
+    })
+})
 
-pub wrong-mir : Checked src ${list(exits.mir)} file
-wrong-mir = application
+test('Resolve wrapping_add in core and follow its return on every turn', async (t) => {
+    const text = 'fn main() -> u8 { let mut n: u32 = 0; loop { n = n.wrapping_add(1); } }'
+    const app = build(t, text)
+    const other = build(t, text.replace('add(1)', 'add(2)'))
 
-pub wrong-branch : Checked src mir ${list(changed)}
-wrong-branch = application
-`
-    assert.throws(
-        () => verifyTerm(proof + invalid),
-        (error) => {
-            for (const reason of ['source', 'mir', 'branch'])
-                assert.match(error.message, new RegExp('TypeMismatch.*wrong-' + reason))
-            return true
-        }
-    )
+    // Subtracting one instead of adding it still loops without output.
+    // The local values and the method body must agree with the MIR.
+    const changed = replaceByte(app.bytes, [32, 0, 32, 1, 106, 33, 4, 32, 4], 4, 107)
+    for (const bytes of [app.bytes, other.bytes, changed]) await timeout(bytes)
+
+    check(app, 'increment')
+    reject(app, 'increment', {
+        argument: { mir: other.mir },
+        call: { bytes: other.bytes },
+        method: { bytes: changed }
+    })
 })

@@ -1,0 +1,81 @@
+-- Count completed iterations without unrolling them. At each visit to
+-- local.get 3 the same word is in the caller's MIR local 1.
+from Prim.Native.Nat use ℕ, zero, suc, ◌%◌, ◌+◌, ◌*◌, ◌^◌
+from RattleWasm.Machine use Store, Config, Step, active, frame
+from RattleWasm.Module use Module
+from RattleWasmOutput.CounterLinks use Library
+from RattleWasmOutput.LoopApplication use Certificate
+from RattleWasmOutput.LoopControl use at
+from RattleWasmOutput.LoopInstalled use increment
+from RattleWasmOutput.MirDecoder use Bytes
+from RattleWasmOutput.Must use initial
+from RattleWasmOutput.PureWord use word
+from RattleWasmOutput.WrappingCode use Frames
+from RattleWasmOutput.WrappingGuest use top, stack, instruction
+from RattleWasmOutput.WrappingSchedule use Cursor, launch, next, read, Round, start, advance, result
+from native.Nat use mod-add-mod, add-suc, add-zero
+from native.List use get_elem?
+from std.List use List
+from std.Option use Option, some, none
+from std.Path use refl, ◌≡◌, ap
+
+abbrev pub state : ℕ → Cursor
+state = at Cursor launch next
+
+abbrev pub tick : ℕ → ℕ
+tick n = 6 + n * 15
+
+abbrev pub round : ℕ → Round
+round zero = start
+round (suc n) = advance (round n)
+
+pub value : (n : ℕ) → (round n).value ≡ n % 2 ^ 32
+value zero = refl
+value (suc n) =
+    let same : n + 1 ≡ suc n = omega in
+    rw (value n, mod-add-mod n (2 ^ 32) 1, same) refl
+
+abbrev take : ℕ → Cursor → Cursor
+take zero x = x
+take (suc n) x = next (take n x)
+
+later : (k n : ℕ) → state (k + n) ≡ take n (state k)
+later k zero = rw (add-zero k) refl
+later k (suc n) = rw (add-suc k n) (ap next (later k n))
+
+pub visit : (n : ℕ) → state (tick n) ≡ read (round n)
+visit zero = refl
+visit (suc n) =
+    let when : tick (suc n) ≡ tick n + 15 = omega in
+    rw (when, later (tick n) 15, visit n) refl
+
+pub operands : (n : ℕ) → ((round n).locals 1 ≡ some (word (n % 2 ^ 32))) ×
+    (result (round n) ≡ suc n % 2 ^ 32)
+operands n = (rw (← value n) (round n).reads, value (suc n))
+
+abbrev pub local : Config → Option ℕ
+local (active (frame _ _ _ ls _) _ _) = get_elem? ls 3
+local _ = none
+
+mod _ (m : Module) (facts : Frames m) (st : Store) (path : ℕ → Config)
+    (begins : initial st ≡ path 0) (steps : (n : ℕ) → Step m (path n) (path (suc n))) where
+  pub follows : (n : ℕ) → active (top (state n)) (stack (state n)) st ≡ path n
+  follows zero = begins
+  follows (suc n) = (instruction m facts st (state n)).1 _ (rw (follows n) (steps n))
+
+  pub returns-to-loop : (n : ℕ) →
+      active (top (read (round n))) (stack (read (round n))) st ≡ path (tick n)
+  returns-to-loop n = rw (visit n) at (follows (tick n))
+
+  pub same-value : (n : ℕ) → (local (path (tick n)) ≡ some (n % 2 ^ 32)) ×
+      ((round n).locals 1 ≡ some (word (n % 2 ^ 32)))
+  same-value n = (rw (← returns-to-loop n) (ap some (value n)), (operands n).0)
+
+pub observes : {src b file : Bytes} {xs : List Library} (c : Certificate increment src b file xs) →
+    (st : Store) (path : ℕ → Config) → initial st ≡ path 0 →
+    ((n : ℕ) → Step c.application.guest.core (path n) (path (suc n))) →
+    (n : ℕ) → (local (path (tick n)) ≡ some (n % 2 ^ 32)) ×
+      ((round n).locals 1 ≡ some (word (n % 2 ^ 32)))
+observes c st path begins steps =
+    let slots : Frames c.application.guest.core = rw c.application.guest.decoded at c.application.frames in
+    same-value c.application.guest.core slots st path begins steps

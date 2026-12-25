@@ -1,0 +1,107 @@
+-- Match the current MIR value with local 3 in main and pass it to the
+-- decoded core method. Local 4 holds the answer until main copies it back.
+from Prim.Native.Nat use ℕ
+from RattleWasm.Binary use byte, positive
+from RattleWasm.Execution use get-local, set-local, literal as constant
+from RattleWasm.Machine use Store, Frame, Label, frame, exit, repeat, active, block, loop, again, call, plain
+from RattleWasm.Module use Module
+from RattleWasm.Numeric use i32
+from RattleWasmOutput.Entry use start as entry
+from RattleWasmOutput.LoopControl use Target
+from RattleWasmOutput.Predict use Exact, exact
+from RattleWasmOutput.StaticRun use enter as first-call
+from RattleWasmOutput.WrappingCode use
+    Frames, code, begin, outer, cycle, inside, accept as after, save as finish, main-loop, main-block, main
+use RattleWasmOutput.WrappingCore
+from RattleWasmOutput.WrappingSchedule use
+    Round, result, Cursor, next, launch, open-main, literal, initialize, open-block, open-loop, read, one,
+    invoke-add, open-add, left, right, add, store, load, leave, answer, accept, copy, save, restart
+from std.List use List, [], ◌∷◌
+from std.Option use some, none
+from std.Path use refl
+
+abbrev Words : Type 0
+Words = List ℕ
+
+abbrev locals : ℕ → ℕ → Words
+locals n z = [ 0, 0, 0, n, z, 0, 0, 0, 0, 0, 0, 0 ]
+
+abbrev final : List Label
+final = [ exit 1 [ 11 ] 0 ]
+
+abbrev outside : List Label
+outside = exit 0 [ 0, 11, 11 ] 0 ∷ final
+
+abbrev labels : List Label
+labels = repeat inside 0 ∷ outside
+
+abbrev stack-main : List Frame
+stack-main = [ frame 1 [ 11 ] [] [] [] ]
+
+abbrev returning : Round → List Frame
+returning r = frame 1 after [] (locals r.value r.value) labels ∷ stack-main
+
+abbrev pub top : Cursor → Frame
+top launch = frame 1 entry.code [] [] []
+top open-main = frame 1 code [] (locals 0 0) []
+top literal = frame 1 begin [] (locals 0 0) final
+top initialize = frame 1 (33 ∷ 3 ∷ outer) [ 0 ] (locals 0 0) final
+top open-block = frame 1 outer [] (locals 0 0) final
+top open-loop = frame 1 cycle [] (locals 0 0) outside
+top (read r) = frame 1 inside [] (locals r.value r.value) labels
+top (one r) = frame 1 (65 ∷ 1 ∷ 16 ∷ 15 ∷ after) [ r.value ] (locals r.value r.value) labels
+top (invoke-add r) = frame 1 (16 ∷ 15 ∷ after) [ 1, r.value ] (locals r.value r.value) labels
+top (open-add r) = WrappingCore.top WrappingCore.begin-block r.value 1
+top (left r) = WrappingCore.top WrappingCore.first r.value 1
+top (right r) = WrappingCore.top WrappingCore.second r.value 1
+top (add r) = WrappingCore.top WrappingCore.plus r.value 1
+top (store r) = WrappingCore.top WrappingCore.set r.value 1
+top (load r) = WrappingCore.top WrappingCore.get r.value 1
+top (leave r) = WrappingCore.top WrappingCore.leave r.value 1
+top (answer r) = WrappingCore.top WrappingCore.return-word r.value 1
+top (accept r) = frame 1 after [ result r ] (locals r.value r.value) labels
+top (copy r) = frame 1 (32 ∷ 4 ∷ finish) [] (locals r.value (result r)) labels
+top (save r) = frame 1 finish [ result r ] (locals r.value (result r)) labels
+top (restart r) = frame 1 [ 12, 0, 11, 11, 0, 11, 11 ] [] (locals (result r) (result r)) labels
+
+abbrev pub stack : Cursor → List Frame
+stack launch = []
+stack (open-add r) = returning r
+stack (left r) = returning r
+stack (right r) = returning r
+stack (add r) = returning r
+stack (store r) = returning r
+stack (load r) = returning r
+stack (leave r) = returning r
+stack (answer r) = returning r
+stack _ = stack-main
+
+mod _ (m : Module) (facts : Frames m) (st : Store) where
+  pub instruction : (x : Cursor) → Exact m (active (top x) (stack x) st)
+      (active (top (next x)) (stack (next x)) st)
+  instruction launch = exact (call (byte omega) facts.0.2 omega) (first-call m facts.0.2 st)
+  instruction open-main = exact (block {ty = some i32} main) refl
+  instruction literal = exact (plain (constant (positive omega omega (λ _. omega)))) refl
+  instruction initialize = exact (plain (set-local (byte omega) omega)) refl
+  instruction open-block = exact (block {ty = none} main-block) refl
+  instruction open-loop = exact (loop {ty = none} main-loop) refl
+  instruction (read r) = exact (plain (get-local (byte omega) refl)) refl
+  instruction (one r) = exact (plain (constant (positive omega omega (λ _. omega)))) refl
+  instruction (invoke-add r) =
+      WrappingCore.enter m st r.value 1 stack-main 1 after [] (locals r.value r.value) labels facts.1
+  instruction (open-add r) = WrappingCore.begin m st r.value 1 (returning r)
+  instruction (left r) = WrappingCore.left m st r.value 1 (returning r)
+  instruction (right r) = WrappingCore.right m st r.value 1 (returning r)
+  instruction (add r) = WrappingCore.compute m st r.value 1 (returning r)
+  instruction (store r) = WrappingCore.write m st r.value 1 (returning r)
+  instruction (load r) = WrappingCore.read m st r.value 1 (returning r)
+  instruction (leave r) = WrappingCore.exit-block m st r.value 1 (returning r)
+  instruction (answer r) =
+      WrappingCore.resume m st r.value 1 stack-main 1 after [] (locals r.value r.value) labels
+  instruction (accept r) = exact (plain (set-local (byte omega) omega)) refl
+  instruction (copy r) = exact (plain (get-local (byte omega) refl)) refl
+  instruction (save r) = exact (plain (set-local (byte omega) omega)) refl
+  instruction (restart r) = exact (again (byte omega) refl) refl
+
+  pub target : Target Cursor launch next m st
+  target = record { top = top; stack = stack; launch = refl; exact = instruction }

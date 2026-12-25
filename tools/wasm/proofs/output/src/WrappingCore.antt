@@ -1,0 +1,84 @@
+-- Execute the whole wrapping_add method for any two u32 words.
+-- The rest of the caller's stack and the store survive the call.
+from Prim.Native.Nat use ℕ
+from RattleWasm.Binary use byte
+from RattleWasm.Execution use binary-step, get-local, set-local
+from RattleWasm.Machine use
+    Store, Frame, Label, frame, exit, active, block, branch, plain, call, back, by-end, Callee, callee
+from RattleWasm.Module use Module
+from RattleWasm.Numeric use i32, add32
+from RattleWasmOutput.Predict use Exact, exact, predict-step
+from RattleWasmOutput.WrappingAdd use sum
+from RattleWasmOutput.WrappingCode use binary, method, body, done, helper
+from std.List use List, [], ◌∷◌
+from std.Option use some
+from std.Path use refl, ◌≡◌
+
+abbrev Words : Type 0
+Words = List ℕ
+
+abbrev pub locals : ℕ → ℕ → ℕ → Words
+locals a b z = [ a, b, 0, 0, z, 0, 0, 0, 0, 0, 0, 0 ]
+
+abbrev labels : List Label
+labels = [ exit 1 [ 11 ] 0 ]
+
+pub data Point : Type 0 where
+  begin-block first second plus set get leave return-word : Point
+
+abbrev pub top : Point → ℕ → ℕ → Frame
+top begin-block a b = frame 1 method.code [] (locals a b 0) []
+top first a b = frame 1 body [] (locals a b 0) labels
+top second a b = frame 1 (32 ∷ 1 ∷ 106 ∷ done) [ a ] (locals a b 0) labels
+top plus a b = frame 1 (106 ∷ done) [ b, a ] (locals a b 0) labels
+top set a b = frame 1 done [ sum a b ] (locals a b 0) labels
+top get a b = frame 1 [ 32, 4, 12, 0, 0, 11, 11 ] [] (locals a b (sum a b)) labels
+top leave a b = frame 1 [ 12, 0, 0, 11, 11 ] [ sum a b ] (locals a b (sum a b)) labels
+top return-word a b = frame 1 [ 11 ] [ sum a b ] (locals a b (sum a b)) []
+
+mod _ (m : Module) (st : Store) (a b : ℕ) (cs : List Frame) where
+  abbrev Move : Point → Point → Type 0
+  Move x y = Exact m (active (top x a b) cs st) (active (top y a b) cs st)
+
+  pub begin : Move begin-block first
+  begin = exact (block {ty = some i32} helper) refl
+
+  pub left : Move first second
+  left = exact (plain (get-local (byte omega) refl)) refl
+
+  pub right : Move second plus
+  right = exact (plain (get-local (byte omega) refl)) refl
+
+  pub compute : Move plus set
+  compute = exact (plain (binary-step add32 refl)) refl
+
+  pub write : Move set get
+  write = exact (plain (set-local (byte omega) omega)) refl
+
+  pub read : Move get leave
+  read = exact (plain (get-local (byte omega) refl)) refl
+
+  pub exit-block : Move leave return-word
+  exit-block = exact (branch (byte omega) refl) refl
+
+  mod _ (r : ℕ) (code values ls : Words) (scopes : List Label) where
+    abbrev caller : Words → Words → Frame
+    caller rest stack = frame r rest stack ls scopes
+
+    abbrev initial : Frame
+    initial = caller (16 ∷ 15 ∷ code) (b ∷ a ∷ values)
+
+    abbrev pushed : List Frame
+    pushed = caller code values ∷ cs
+
+    prediction : Callee m 15 binary method →
+        predict-step m (active initial cs st) ≡ some (active (top begin-block a b) pushed st)
+    prediction (callee id ty fn) = rw (id, ty, fn) refl
+
+    pub enter : Callee m 15 binary method →
+        Exact m (active initial cs st) (active (top begin-block a b) pushed st)
+    enter slot = exact (call (byte omega) slot omega) (prediction slot)
+
+    pub resume : Exact m (active (top return-word a b) pushed st)
+        (active (caller code (sum a b ∷ values)) cs st)
+    resume = exact (back by-end) refl

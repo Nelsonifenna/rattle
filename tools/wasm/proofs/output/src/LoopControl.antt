@@ -1,0 +1,40 @@
+-- Build an infinite path by iterating a transition on a state that can
+-- carry data. The local proof need only inspect the current instruction.
+from Prim.Native.Nat use ℕ, zero, suc
+from RattleDenotation.Program use Program
+from RattleMachine.Thread use Thread, new_thread
+from RattleWasm.Machine use Store, Frame, active
+from RattleWasm.Module use Module
+from RattleWasmOutput.LoopProgress use Turn
+from RattleWasmOutput.LoopTrace use Route
+from RattleWasmOutput.Must use initial
+from RattleWasmOutput.Predict use Exact
+from RattleWasmOutput.Trace use entry
+from std.List use List
+from std.Path use ◌≡◌
+
+mod _ (A : Type 0) (first : A) (next : A → A) where
+  abbrev pub at : ℕ → A
+  at zero = first
+  at (suc n) = next (at n)
+
+  pub record Target (m : Module) (st : Store) : Type 0 where
+    pub top : A → Frame
+    pub stack : A → List Frame
+    pub launch : active (top first) (stack first) st ≡ initial st
+    pub exact : (x : A) → Exact m (active (top x) (stack x) st)
+        (active (top (next x)) (stack (next x)) st)
+
+  pub record Source (p : Program) : Type 0 where
+    pub thread : A → Thread
+    pub credit : A → ℕ
+    pub entry-point : thread first ≡ new_thread entry
+    pub turns : (x : A) → Turn p (thread x) (credit x) (thread (next x)) (credit (next x))
+
+  pub follow : (p : Program) (m : Module) (st : Store) → Source p → Target m st → Route p m st
+  follow p m st s t = record {
+      top = λ n. t.top (at n); stack = λ n. t.stack (at n);
+      thread = λ n. s.thread (at n); credit = λ n. s.credit (at n);
+      launch = t.launch; entry-point = s.entry-point;
+      exact = λ n. t.exact (at n); turns = λ n. s.turns (at n)
+    }
