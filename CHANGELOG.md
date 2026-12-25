@@ -29,6 +29,7 @@
 - Counted [reserved worker slots](tools/wasm/proofs/output/src/ConcurrencySimulation.antt) before startup and checked two callers racing for the last slot
 - Required the [MIR loader](tools/wasm/proofs/output/src/MirBoot.antt) to initialize all seven libraries on `prove` and `verify`. Rejected overlapping statics even in unused code
 - Bound each [WASM call proof](tools/wasm/proofs/output/src/InstalledCalls.antt) to the application and seven installed MIR libraries. Ruled out linked definitions of the credit query
+- Matched the [loop counter](tools/wasm/proofs/output/src/WrappingCount.antt) after any number of calls to the installed `u32::wrapping_add` method
 - Proved that [an empty loop](tools/wasm/tests/divergence.test.mjs) can always take another step in WASM and keeps taking turns in MIR
 - Followed [six static reads](tools/wasm/tests/statics.test.mjs) from the WASM entry to the return. Checked the [pointer example](tools/wasm/tests/static-pointer.antt) with the seven installed MIR libraries
 - Matched [guarded integer loads and stores](tools/wasm/proofs/output/src/MemoryOps.antt) with successful MIR accesses and checked that a store preserves neighboring blocks

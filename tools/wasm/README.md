@@ -313,6 +313,8 @@ All four certificates [match the allocator block](proofs/output/src/LaunchMemory
 
 For [`loop {}`](tests/divergence.test.mjs), AnTT proves the guest can always take another step. The MIR run keeps taking turns, too. The host stops the guest at the deadline and reports `timeout`. Change one byte to leave the loop and the guest traps instead
 
+A timeout alone cannot tell addition from subtraction. In the [second loop](tests/divergence.test.mjs), AnTT resolves `wrapping_add` in the installed `core` library. [After any number of turns](proofs/output/src/WrappingCount.antt), the same counter value appears in MIR and WASM, including the wrap from 4294967295 to 0
+
 For a word, a pair, an array and a pointer, [AnTT follows the call](proofs/output/src/StaticRun.antt) from `_start` through each load and back. Change the array index from 2 to 1 and the result changes from 51 to 34. Reverse the two reads in the pair and the result stays 42. [Both edits](tests/statics.test.mjs) break the original proof
 
 In the [pointer test](tests/static-pointer.antt) the seven libraries occupy the first 1,810 MIR blocks. The entry reads a pointer from block 1,811 and gets 42 from block 1,810. Using blocks 1 and 0 gives the same answer in isolation. AnTT rejects those IDs after linking
