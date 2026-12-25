@@ -6,7 +6,7 @@ import { split } from '../host-image.mjs'
 
 // Check what the edited guest actually does first. The consumer always
 // asks for the original three writes to stdout with the same source and MIR.
-export function verifyCounter(source, mir, bytes, output, fd) {
+export function counterTerms(source, mir, bytes, output, fd) {
     const { image, names, definitions } = split(bytes)
     const { inputs, table } = counterLinks(mir, names, definitions)
     const observed = fd === null ? 'trapped' : `prints ${fd} ${list(output)}`
@@ -77,6 +77,11 @@ pub checked : Evidence input application libraries file proposed out
 checked = record { method = check-add input application refl refl; main = verify-main; expected = (refl, refl);
     size = refl; bindings = refl; linked = verify-links; calls = verify-calls; execution = verify-execution }
 `
+    return { producer, consumer }
+}
+
+export function verifyCounter(source, mir, bytes, output, fd) {
+    const { producer, consumer } = counterTerms(source, mir, bytes, output, fd)
     // Cover both replies to every growth request without trusting cached declarations.
     verifyTerm(producer, consumer, { stepLimit: 500_000_000 })
 }

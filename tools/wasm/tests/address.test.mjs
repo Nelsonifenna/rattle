@@ -20,6 +20,7 @@ import { list } from '../proofs/deposit.mjs'
 import { mutate } from './counter/check.mjs'
 import { verifyCounter } from './counter/image.mjs'
 import { growthPaths } from './counter/growth.mjs'
+import { assembly, routes } from './counter/routes.mjs'
 import { verifyTerm } from '../proofs/entry.mjs'
 
 function project(t) {
@@ -242,7 +243,29 @@ test('Explore both answers to every Counter memory growth request', (t) => {
     const outcomes = paths.map(({ refusals, returned }) => JSON.stringify([refusals, returned]))
     assert.equal(new Set(outcomes).size, 69)
     assert.deepEqual(paths.find((_, i) => schedules[i] === '0000').refusals, [2104, 2104, 2104, 2104])
-    assert.deepEqual(paths.find((_, i) => schedules[i] === '10100').refusals, [2097136, 2097136, 4194288])
+    const reused = paths.filter(({ answers, mappings }) => answers.length < mappings.length)
+    assert.equal(reused.length, 8)
+    const retry = paths[schedules.indexOf('10100')]
+    assert.deepEqual(retry.refusals, [2097136, 2097136, 4194288])
+    assert.deepEqual(retry.mappings, [true, false, true, false, false, true])
+
+    assert.throws(() => routes(paths.slice(1)), /Missing growth path/)
+    assert.throws(() => routes([...paths, paths[0]]), /Duplicate growth path/)
+    assert.throws(() => routes([...paths, { ...paths[0], answers: [] }]), /terminal answer/)
+
+    const tree = routes(paths)
+    assert.equal(tree.witnesses.length, 69)
+    assert.equal(tree.proof.match(/\bpath\d+\b/g).length, 77)
+    const claim = assembly(tree)
+    verifyTerm(claim)
+    // Keep every witness and change the branch that uses it.
+    const swapped = tree.proof.replace(/\bpath0\b/, 'path68')
+    assert.notEqual(swapped, tree.proof)
+    assert.throws(() => verifyTerm(assembly({ ...tree, proof: swapped })), /TypeMismatch.*assemble/)
+    // These requests both need 63 pages. Only one byte count matches the MIR event.
+    const wrongSize = claim.replace('map_refused 2097136', 'map_refused 2097152')
+    assert.notEqual(wrongSize, claim)
+    assert.throws(() => verifyTerm(wrongSize), /TypeMismatch.*assemble/)
 })
 
 test('Match Counter::add in the application MIR and check each line of guest output', async (t) => {

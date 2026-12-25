@@ -94,5 +94,15 @@ sound {mir} {xs} joined plan n result tr ok =
         plan n result tr end
     check _ _ bad = absurd bad
 
+-- Fuel bounds only the search for a witness. Stopping on a live
+-- state cannot establish the required outcome.
+abbrev budget : ℕ
+budget = 100000
+
 abbrev pub check : Bytes → List Library → List Bool → Outcome → List Event → Type 0
-check mir xs answers = Execution mir xs (policy answers) 20000
+check mir xs answers = Execution mir xs (policy answers) budget
+
+pub witness : {mir : Bytes} {xs : List Library} (joined : Link mir xs)
+    (answers : List Bool) (out : Outcome) (tr : List Event) →
+    check mir xs answers out tr → MayEnd (program xs joined.application) entry out tr
+witness joined answers = sound joined (policy answers) budget

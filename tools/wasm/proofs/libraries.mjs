@@ -87,7 +87,7 @@ export const coreMethod = '((refl, refl, refl, refl), refl)'
 
 // Use the same host ID in the library scan and in the call proof.
 function hostQuery(scope) {
-    if (scope === 'u8-entry' || scope === 'pure-u32' || scope === 'word-u32')
+    if (['u8-entry', 'pure-u32', 'word-u32', 'counter'].includes(scope))
         return { imports: 'from std.Option use none', query: 'none', free: 'tt' }
     assert.ok(scope === 'credit' || scope === 'echo', 'Unknown host contract')
     const module = scope === 'echo' ? 'EchoSource' : 'Deposit'

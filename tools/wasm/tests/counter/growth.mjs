@@ -15,12 +15,19 @@ export function growthPaths(dir, bytes, expected) {
     assert.equal(text.match(/\bmemory\.grow\b/g)?.length, 1)
     const grow = text.indexOf('memory.grow')
     assert.match(text.slice(text.lastIndexOf('  (func ', grow), grow), /^  \(func \$rt\.map_pages /)
+    // A successful map can reuse pages released by unmap_pages.
+    // The guest makes no growth request for those pages.
     const wat = join(dir, 'growth.wat')
     const wasm = join(dir, 'growth.wasm')
     write(
         wat,
         text
-            .replace(/^(  \(func )/m, '  (import "test" "grow" (func $grow (param i32 i64) (result i32)))\n$1')
+            .replace(
+                /^(  \(func )/m,
+                '  (import "test" "map" (func $map (param i64)))\n' +
+                    '  (import "test" "grow" (func $grow (param i32 i64) (result i32)))\n$1'
+            )
+            .replace(/(  \(func \$rt\.map_pages .*\n    \(local .*\)\n)/, '$1    local.get 0 call $map\n')
             .replace('memory.grow', 'local.get 0 call $grow')
     )
     execFileSync('wat2wasm', [wat, '-o', wasm])
@@ -35,6 +42,8 @@ export function growthPaths(dir, bytes, expected) {
         const answers = pending.pop()
         const writes = []
         const refusals = []
+        const mappings = []
+        let requested
         let i = 0
         const { exports } = new WebAssembly.Instance(module, {
             rattle: {
@@ -46,7 +55,12 @@ export function growthPaths(dir, bytes, expected) {
                 remainder: assert.fail
             },
             test: {
+                map(size) {
+                    requested = size
+                    mappings.push(true)
+                },
                 grow(pages, size) {
+                    assert.equal(size, requested)
                     if (i === answers.length) {
                         assert.ok(i < 18)
                         pending.push([...answers, false], [...answers, true])
@@ -54,6 +68,7 @@ export function growthPaths(dir, bytes, expected) {
                     }
                     if (answers[i++]) return exports.memory.grow(pages)
                     assert.ok(size > 0n && size <= 0xffffffffn)
+                    mappings[mappings.length - 1] = false
                     refusals.push(Number(size))
                     return -1
                 }
@@ -83,7 +98,7 @@ export function growthPaths(dir, bytes, expected) {
             refused++
         }
         assert.equal(i, answers.length)
-        paths.push({ answers, refusals, returned: writes.length > 0 })
+        paths.push({ answers, mappings, refusals, returned: writes.length > 0 })
     }
     assert.deepEqual({ printed, refused }, { printed: 68, refused: 9 })
     return paths
