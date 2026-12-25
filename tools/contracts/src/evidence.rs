@@ -47,6 +47,21 @@ pub fn write_bundle(root: &Path, payloads: &BTreeMap<String, Vec<u8>>) -> Result
     if fs::symlink_metadata(root).is_ok() {
         return Err(bad("BUNDLE_ROOT_EXISTS", "Bundle root must be fresh"));
     }
+    let raw = index_bytes(payloads)?;
+    fs::create_dir(root).map_err(|e| bad("BUNDLE_IO", e.to_string()))?;
+    for (name, data) in payloads {
+        let p = root.join(name);
+        if let Some(parent) = p.parent() {
+            fs::create_dir_all(parent).map_err(|e| bad("BUNDLE_IO", e.to_string()))?;
+        }
+        fs::write(p, data).map_err(|e| bad("BUNDLE_IO", e.to_string()))?;
+    }
+    fs::write(root.join("index.json"), &raw).map_err(|e| bad("BUNDLE_IO", e.to_string()))?;
+    Ok(sha(&raw))
+}
+
+/// Recreate the same index for a snapshot nested in an offline bundle.
+pub(crate) fn index_bytes(payloads: &BTreeMap<String, Vec<u8>>) -> Result<Vec<u8>> {
     if payloads.is_empty() || payloads.len() > 1024 || payloads.contains_key("index.json") {
         return Err(bad(
             "INVALID_BUNDLE",
@@ -69,20 +84,10 @@ pub fn write_bundle(root: &Path, payloads: &BTreeMap<String, Vec<u8>>) -> Result
             sha256: sha(data),
         });
     }
-    fs::create_dir(root).map_err(|e| bad("BUNDLE_IO", e.to_string()))?;
-    for (name, data) in payloads {
-        let p = root.join(name);
-        if let Some(parent) = p.parent() {
-            fs::create_dir_all(parent).map_err(|e| bad("BUNDLE_IO", e.to_string()))?;
-        }
-        fs::write(p, data).map_err(|e| bad("BUNDLE_IO", e.to_string()))?;
-    }
-    let raw = canonical(&Index {
+    Ok(canonical(&Index {
         schema: "wc/bundle-index/1".into(),
         files,
-    });
-    fs::write(root.join("index.json"), &raw).map_err(|e| bad("BUNDLE_IO", e.to_string()))?;
-    Ok(sha(&raw))
+    }))
 }
 
 /// Validate the complete bundle against an independently supplied index digest.

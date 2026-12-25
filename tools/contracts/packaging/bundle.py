@@ -21,12 +21,14 @@ SUPPORT = (
 )
 MANIFEST = "MANIFEST.sha256"
 LEGACY = sorted((*TOOLS, *SUPPORT, "VERSION"))
-PAYLOAD = sorted((*LEGACY, "schemas/wc.json", "templates/acki-worker/avm-contract.toml",
+PRE_HISTORY = sorted((*LEGACY, "schemas/wc.json", "templates/acki-worker/avm-contract.toml",
                   "templates/acki-worker/Cargo.lock", "templates/acki-worker/Cargo.toml",
                   "templates/acki-worker/src/lib.rs", "adapters/acki/run.sh",
                   "adapters/near/Cargo.lock", "adapters/near/Cargo.toml",
                   "adapters/near/tests/sandbox.rs", "adapters/near/tests/support/mod.rs",
                   "adapters/near/tests/fork.rs"))
+HISTORY = ("adapters/acki/build-history.sh", "adapters/acki/history.rs", "schemas/avm-history.json")
+PAYLOAD = sorted((*PRE_HISTORY, *HISTORY))
 
 
 def directories(payload):
@@ -35,7 +37,7 @@ def directories(payload):
 
 
 def installed_mode(name):
-    return 0o555 if name in TOOLS or name == "adapters/acki/run.sh" else 0o444
+    return 0o555 if name in (*TOOLS, "adapters/acki/run.sh", "adapters/acki/build-history.sh") else 0o444
 
 
 def require(condition, detail):
@@ -64,7 +66,7 @@ def verify(folder, expected):
     require(file_hash(folder / MANIFEST) == expected, "Manifest digest mismatch")
     data = (folder / MANIFEST).read_bytes()
     names = [line.partition("  ")[2] for line in data.decode("ascii").splitlines()]
-    require(names == PAYLOAD or names == LEGACY, "Unknown package layout")
+    require(names in (PAYLOAD, PRE_HISTORY, LEGACY), "Unknown package layout")
     allowed = directories(names)
     for path in folder.rglob("*"):
         name = path.relative_to(folder).as_posix()

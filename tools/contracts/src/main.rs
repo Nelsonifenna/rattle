@@ -1,6 +1,7 @@
 //! WC/1 driver. Each command reports only the operation it completed.
 mod acquire;
 mod adapters;
+mod avm_history;
 mod avm_runtime;
 mod binding;
 mod build;
@@ -39,6 +40,8 @@ struct Cli {
 enum Command {
     Init(project::Init),
     Capture(acquire::Capture),
+    /// Check AVM event and message history from saved captures offline
+    History(avm_history::History),
     Bind(acquire::Bind),
     /// Import one captured NEAR receiver into a fresh sandbox and call a view
     Fork(acquire::Fork),
@@ -61,7 +64,7 @@ enum Command {
         kind: Audit,
         #[arg(long)]
         evidence: PathBuf,
-        /// External digest of the saved AVM events snapshot
+        /// External digest of the saved AVM events or history bundle
         #[arg(long)]
         index_sha256: Option<String>,
     },
@@ -80,6 +83,7 @@ enum Audit {
     NearTrace,
     AvmTrace,
     AvmEvents,
+    AvmHistory,
     Capture,
 }
 
@@ -192,6 +196,7 @@ fn inspect(args: &Inspect, report: &mut Value) -> Result<u8> {
 fn dispatch(command: Command) -> Result<Value> {
     match command {
         Command::Capture(args) => acquire::capture(args),
+        Command::History(args) => avm_history::run(args),
         Command::Bind(args) => acquire::bind(args),
         Command::Fork(args) => acquire::fork(args),
         Command::Build(args) => build::run(args),
@@ -217,9 +222,19 @@ fn dispatch(command: Command) -> Result<Value> {
             &index_sha256.ok_or_else(|| invalid("Supply --index-sha256 for avm-events"))?,
         ),
         Command::Audit {
+            kind: Audit::AvmHistory,
+            evidence,
+            index_sha256,
+        } => avm_history::audit(
+            &evidence,
+            &index_sha256.ok_or_else(|| invalid("Supply --index-sha256 for avm-history"))?,
+        ),
+        Command::Audit {
             index_sha256: Some(_),
             ..
-        } => Err(invalid("Only avm-events accepts --index-sha256")),
+        } => Err(invalid(
+            "Only avm-events and avm-history accept --index-sha256",
+        )),
         Command::Audit {
             index_sha256: None,
             kind: kind @ (Audit::NearTrace | Audit::AvmTrace),
@@ -247,7 +262,9 @@ fn dispatch(command: Command) -> Result<Value> {
                 wire::read(&evidence)?
             };
             let findings = match kind {
-                Audit::NearTrace | Audit::AvmTrace | Audit::AvmEvents => unreachable!(),
+                Audit::NearTrace | Audit::AvmTrace | Audit::AvmEvents | Audit::AvmHistory => {
+                    unreachable!()
+                }
                 Audit::NearRpc => near_graph::audit(&doc),
                 Audit::Batch => lifecycle::audit(&doc),
                 Audit::Avm => avm_runtime::audit(&doc),

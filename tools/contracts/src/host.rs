@@ -62,18 +62,44 @@ pub fn profile(t: Target, bounds: &Value, approved: bool) -> Result<Value> {
     Ok(config(t, bounds, &runner))
 }
 
-fn command(work: &Path, build: &Path, log: &tempfile::NamedTempFile) -> Result<Command> {
+pub(crate) enum Isolation {
+    Contract,
+    History,
+}
+
+pub(crate) fn isolated(
+    work: &Path,
+    build: &Path,
+    log: &tempfile::NamedTempFile,
+    profile: Isolation,
+) -> Result<Command> {
+    let (wall, memory, data, cpu, file) = match profile {
+        Isolation::Contract => (
+            "300",
+            "--as=549755813888",
+            "--data=8589934592",
+            "--cpu=300",
+            "--fsize=536870912",
+        ),
+        Isolation::History => (
+            "150",
+            "--as=2147483648",
+            "--data=2147483648",
+            "--cpu=90",
+            "--fsize=16777216",
+        ),
+    };
     let mut cmd = Command::new("/usr/bin/timeout");
     let stream = log.reopen().map_err(io)?;
     cmd.env_clear()
         .args([
             "--kill-after=5",
-            "300",
+            wall,
             "/usr/bin/prlimit",
-            "--as=549755813888",
-            "--data=8589934592",
-            "--cpu=300",
-            "--fsize=536870912",
+            memory,
+            data,
+            cpu,
+            file,
             "/usr/bin/bwrap",
             "--unshare-all",
             "--new-session",
@@ -114,7 +140,7 @@ fn command(work: &Path, build: &Path, log: &tempfile::NamedTempFile) -> Result<C
 fn worker(t: Target, root: &Path, build: &Path, runtime: &Value) -> Result<PathBuf> {
     let out = root.join("out");
     let log = tempfile::NamedTempFile::new().map_err(io)?;
-    let mut cmd = command(root, build, &log)?;
+    let mut cmd = isolated(root, build, &log, Isolation::Contract)?;
     let mut tools = vec![];
     match t {
         Target::Near => {
@@ -224,7 +250,7 @@ pub fn fork_view(data: &Value, wasm: &[u8]) -> Result<Value> {
     pin(&sandbox, NEAR)?;
     pin(&runner, &hash)?;
     let log = tempfile::NamedTempFile::new().map_err(io)?;
-    let mut cmd = command(&work, &dir, &log)?;
+    let mut cmd = isolated(&work, &dir, &log, Isolation::Contract)?;
     cmd.arg("--ro-bind")
         .arg(&runner)
         .arg("/runner")
