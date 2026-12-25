@@ -73,6 +73,9 @@ export function checkLibrary(project, scratch, terms, kit) {
     const producer = libraryTerm(load(scratch, terms))
     const consumer = libraryClaim(load(project, terms), kit)
     try {
+        // A bad export can fail before we decode all seven libraries.
+        // The final check still reads the complete application and kit.
+        if (kit) verifyTerm(producer)
         verifyTerm(producer, consumer, { kit: kit?.proof })
     } catch (error) {
         if (!/TypeMismatch.*certificate/.test(error.message)) throw error

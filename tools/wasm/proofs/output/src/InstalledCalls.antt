@@ -1,7 +1,7 @@
--- Specialize the call proofs to the actual library files. The caller
--- supplies a successful link and load. The tables decide whether a
--- credit call can reach the foreign query.
+-- Run each call in the program decoded from the installed library files.
+-- The loader constructs the state. Only credit needs an external reply.
 from Prim.Native.Nat use ℕ, suc, ◌<◌, ◌^◌
+from RattleDenotation.Program use no_foreign_code
 from RattleLanguage.Target use x86_64
 from RattleWasmOutput.CounterImage use Program as Guest
 from RattleWasmOutput.CounterLinks use Library
@@ -11,11 +11,17 @@ from RattleWasmOutput.CreditSimulation use At, Responds, instantiate, installed
 from RattleWasmOutput.Deposit use foreign-id
 from RattleWasmOutput.EntryLaunch use Execution, Launch
 from RattleWasmOutput.ExactCast use Status
+from RattleWasmOutput.InstalledMemory use Match, scalar, foreign
+from RattleWasmOutput.LaunchMemory use Split
+from RattleWasmOutput.MemorySimulation use BacksMemory
+from RattleWasmOutput.MirBoot use Ready, Initialized, initialize, code
 from RattleWasmOutput.MirDecoder use Bytes
 from RattleWasmOutput.MirExpanded use libraries, wire
 from RattleWasmOutput.MirInitial use Loaded
+from RattleWasmOutput.MirPackage use Link, image
 from RattleWasmOutput.MirInstalled use Certified, outside
 from RattleWasmOutput.MirLink use Environment, Image, program, link
+from RattleWasmOutput.MirStartup use Host, target
 from RattleWasmOutput.MirTogether use limit as file-depth
 from RattleWasmOutput.PureCall use Functions, guest, initial, invoke, answer
 from RattleWasmOutput.PureLink use Library as Exports, All, resolve, symbol
@@ -26,55 +32,73 @@ from RattleWasmOutput.Source use
     Signatures, EntryEvidence, CreditEvidence, checked-entry, checked-credit
 from std.List use List, [], ◌∷◌
 from std.Option use some, none
-from std.Path use ◌≡◌, subst
+from std.Path use ◌≡◌, refl, subst
 
 pub record Entry (terms : List Bytes) (src mir wasm : Bytes) (n : ℕ) (files : List Library) : Type 0 where
   pub proof : EntryEvidence terms src mir wasm n
   pub kit : Certified mir files none
+  pub joined : Link mir files
+  pub start : Initialized mir files joined
   pub budget : ℕ
   pub imm : Bytes
   pub launch : Launch mir wasm n budget imm
-  pub run : (env : Environment) (i : Image) → link (wire files mir) ≡ some i →
-      env.target ≡ x86_64 → (boot : Loaded (program env i)) →
-      Execution (program env i) boot launch.guest.core n budget
+  pub memory : Match launch.guest (start.libraries no_foreign_code)
+      (start.loaded no_foreign_code).memory BacksMemory
+  pub run : Execution (code files joined.application no_foreign_code)
+      (start.loaded no_foreign_code) launch.guest.core n budget
 
 pub entry : {terms : List Bytes} {src mir wasm : Bytes} {n : ℕ} {files : List Library} →
-    EntryEvidence terms src mir wasm n → Certified mir files none → Entry terms src mir wasm n files
-entry {files = files} (checked-entry rhs budget imm runtime names translation lower start) kit =
+    EntryEvidence terms src mir wasm n → Certified mir files none → Link mir files →
+    Ready mir files → Entry terms src mir wasm n files
+entry {mir = mir} {files = files} (checked-entry rhs budget imm runtime names translation lower start) kit joined ready =
+    let init = initialize mir files joined ready in
     record {
       proof = checked-entry rhs budget imm runtime names translation lower start;
-      kit = kit; budget = budget; imm = imm; launch = start;
-      run = λ env. start.linked env (libraries files) []
+      kit = kit; joined = joined; start = init; budget = budget; imm = imm; launch = start;
+      memory = scalar init no_foreign_code start.source start.guest start.memory;
+      run = start.linked (target no_foreign_code) (libraries files) [] (image files joined.application)
+            joined.parsed refl (init.loaded no_foreign_code)
     }
 
 pub record Credit (terms : List Bytes) (imports exports : Signatures)
     (src mir wasm : Bytes) (files : List Library) : Type 0 where
   pub proof : CreditEvidence terms imports exports src mir wasm
   pub kit : Certified mir files (some foreign-id)
+  pub joined : Link mir files
+  pub start : Initialized mir files joined
   pub launch : CreditLaunch mir wasm
-  pub run : (limit : ℕ → ℕ) (env : Environment) (i : Image) →
-      (ok : link (wire files mir) ≡ some i) → (arch : env.target ≡ x86_64) →
-      (reply : Responds env limit) → (boot : Loaded (program env i)) →
+  pub memory : (host : Host) → Match launch.guest (start.libraries host) (start.loaded host).memory Split
+  pub run : (limit : ℕ → ℕ) (host : Host) → (reply : Responds (target host) limit) →
+      let env = target host in
+      let i = image files joined.application in
+      let ok = joined.parsed in
+      let boot = start.loaded host in
       let sim = launch.linked in
-      At limit (instantiate mir sim.0 sim.1 limit env (libraries files) [] i ok arch
+      At limit (instantiate mir sim.0 sim.1 limit env (libraries files) [] i ok refl
           (file-depth mir sim.3 (libraries files) [] i ok)
           (outside mir files foreign-id kit.installed i ok) reply boot) (credit-frames launch.guest.core)
 
 pub credit : {terms : List Bytes} {imports exports : Signatures} {src mir wasm : Bytes} {files : List Library} →
     CreditEvidence terms imports exports src mir wasm → Certified mir files (some foreign-id) →
-    Credit terms imports exports src mir wasm files
+    Link mir files → Ready mir files → Credit terms imports exports src mir wasm files
 credit {mir = mir} {wasm = wasm} {files = files}
-    (checked-credit runtime names translation history lower start) kit =
+    (checked-credit runtime names translation history lower start) kit joined ready =
+    let init = initialize mir files joined ready in
     record {
       proof = checked-credit runtime names translation history lower start;
-      kit = kit; launch = start;
-      run = λ limit env i ok arch reply boot.
+      kit = kit; joined = joined; start = init; launch = start;
+      memory = λ host. foreign init host start.source start.guest (start.memory host);
+      run = λ limit host reply.
+        let env = target host in
+        let boot = init.loaded host in
+        let i = image files joined.application in
+        let ok = joined.parsed in
         let sim = start.linked in
-        let inst = instantiate mir sim.0 sim.1 limit env (libraries files) [] i ok arch
+        let inst = instantiate mir sim.0 sim.1 limit env (libraries files) [] i ok refl
               (file-depth mir sim.3 (libraries files) [] i ok)
               (outside mir files foreign-id kit.installed i ok) reply boot in
         subst (At limit inst) start.frames
-          (installed mir wasm sim files kit.installed limit env i ok arch reply boot)
+          (installed mir wasm sim files kit.installed limit env i ok refl reply boot)
     }
 
 abbrev pub Calls : Bytes → (env : Environment) (i : Image) →
@@ -99,15 +123,21 @@ pub record Pure (src abi mir wasm : Bytes) (terms : List Bytes)
     (count : ℕ) (files : List Library) : Type 0 where
   pub proof : Exports src abi mir wasm terms count
   pub kit : Certified mir files none
-  pub run : (env : Environment) (i : Image) →
-      link (wire files mir) ≡ some i → env.target ≡ x86_64 →
-      (boot : Loaded (program env i)) → Calls mir env i boot proof.exports
+  pub joined : Link mir files
+  pub start : Initialized mir files joined
+  pub memory : Match proof.guest (start.libraries no_foreign_code)
+      (start.loaded no_foreign_code).memory BacksMemory
+  pub run : Calls mir (target no_foreign_code) (image files joined.application)
+      (start.loaded no_foreign_code) proof.exports
 
 pub pure : {src abi mir wasm : Bytes} {terms : List Bytes} {count : ℕ} {files : List Library} →
     Exports src abi mir wasm terms count → Certified mir files none →
-    Pure src abi mir wasm terms count files
-pure {mir = mir} {wasm = wasm} {files = files} proof kit =
+    Link mir files → Ready mir files → Pure src abi mir wasm terms count files
+pure {mir = mir} {wasm = wasm} {files = files} proof kit joined ready =
+    let init = initialize mir files joined ready in
     record {
-      proof = proof; kit = kit;
+      proof = proof; kit = kit; joined = joined; start = init;
+      memory = scalar init no_foreign_code proof.start proof.guest proof.memory;
       run = calls mir wasm files (resolve mir proof.exports) 15 proof.exports proof.evidence
+            (target no_foreign_code) (image files joined.application) joined.parsed refl (init.loaded no_foreign_code)
     }

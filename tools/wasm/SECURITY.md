@@ -56,11 +56,13 @@ The [application check](proofs/output/src/MirLink.antt) reads each function and 
 
 The [call proof](proofs/output/src/MirSource.antt) starts with a tree that lowers to the selected function. Outside the three source profiles, the parser and the compiler still supply that tree. The compiler assigns the IDs
 
-The [link proof](proofs/output/src/MirTogether.antt) keeps the selected function and the type depth for every successful link. The [startup check](proofs/output/src/MirStartup.antt) uses the application and its allocator type. Both passes of the loader must succeed. The simulation also applies to other successful placements on the same target
+The [link proof](proofs/output/src/MirTogether.antt) keeps the selected function and the type depth for every successful link. The [certificate](proofs/output/src/MirPackage.antt) checks all function and declaration payloads, the checksums and the complete link on each run
 
 The driver supplies the file order and verifies the stage inventory. The [installed library check](proofs/output/src/MirInstalled.antt) reconstructs the records, compares the allocator declaration before and after adding the application and rules out a linked definition of the credit query. The [call proof](proofs/output/src/InstalledCalls.antt) uses the same application and library bytes
 
-The full link and load on x86-64 remain assumptions. The [archive test](tests/mir-libraries.mjs) decodes individual payloads in batches. A [small example](tests/mir.test.mjs) checks both readers on a complete link with seven inputs
+Both passes of the [MIR loader](proofs/output/src/MirBoot.antt) must succeed on x86-64. Each application static gets a 4 KiB slot. The low 24 bits of each library ID select a 1 MiB slot. These addresses are proposals. The loader rejects invalid alignment, overlaps and failed initializers. The [archive test](tests/mir-libraries.mjs) also decodes individual payloads in batches
+
+The [memory proof](proofs/output/src/InstalledMemory.antt) keeps all library blocks in the MIR world and checks that none have exposed addresses. The application gets the same blocks as in the separate start with the allocator declaration. These calls pass only scalars and leave the library blocks unchanged
 
 The [guest loader](proofs/output/src/GuestStartup.antt) checks both memory limits, both globals and the absence of data segments. The sparse store and the Core store agree on every initial byte. [Entry](proofs/output/src/EntryLaunch.antt) runs on the decoded Core module. [Pure calls](proofs/output/src/PureLaunch.antt) and [credit](proofs/output/src/CreditLaunch.antt) use their own instruction models with frames from that module
 
@@ -70,7 +72,7 @@ The [memory check](proofs/output/src/InitialMemory.antt) compares the initialize
 
 [Credit](proofs/output/src/LaunchMemory.antt) keeps two private linker records in MIR. AnTT checks their IDs, roles, names, function signatures, slice flags and checksums. Only the allocator block needs a guest address in this example
 
-The [load and store proofs](proofs/output/src/MemoryOps.antt) require a successful MIR access, matching bytes, the correct base address and valid local indices. The MIR pointer must identify the live block. A store preserves disjointness and the bytes in the other blocks. The proof covers one guarded operation. The path to the guard, simultaneous access by other threads and the representation of the full linked store remain open
+The [load and store proofs](proofs/output/src/MemoryOps.antt) require a successful MIR access, matching bytes, the correct base address and valid local indices. The MIR pointer must identify the live block. A store preserves disjointness and the bytes in the other blocks. The proof covers one guarded operation. The path to the guard, simultaneous access by other threads and accesses to arbitrary library data remain open
 
 The separate [Counter test](tests/address.test.mjs) checks the source, both application bodies, format strings and [linked functions](proofs/output/src/CounterLinks.antt). It compares the direct calls with the MIR. A matching name alone cannot establish what a library function does
 

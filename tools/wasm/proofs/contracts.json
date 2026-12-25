@@ -3,7 +3,7 @@
         "source": "a43a10c3f599bc62451ad72aa9bfd07fb076fea47f468e56edda26311e8f2140",
         "declarations": "ed9631274b2fbfcb9b38aed5a8e6f3eca5502984b2f1cb6fca88b36bf5bdd94b",
         "assumptions": [
-            "The compiler assigns the expected symbol IDs. The installed libraries link and load on x86-64.",
+            "The compiler assigns the expected symbol IDs.",
             "The host passes the account, balance and amount as unsigned 64-bit values.",
             "app::limit returns a fixed unsigned 64-bit limit for the account without trapping, re-entering the guest or changing memory.",
             "The host commits the returned balance exactly once."
@@ -11,7 +11,6 @@
     },
     "pure-u32": {
         "assumptions": [
-            "The installed libraries link and load on x86-64.",
             "The engine validates the module and implements the integer Core instructions.",
             "Each call starts with a fresh frame, a u32 argument and enough stack and time to finish.",
             "The host stops on rattle.abort(5) without changing the store or emitting an event."
@@ -19,7 +18,7 @@
     },
     "u8-entry": {
         "assumptions": [
-            "The compiler assigns the expected symbol IDs. The installed libraries link and load on x86-64.",
+            "The compiler assigns the expected symbol IDs.",
             "The engine implements the integer Core rules for the two reachable functions.",
             "The engine runs _start with enough stack and time to return."
         ]

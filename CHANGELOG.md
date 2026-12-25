@@ -24,6 +24,7 @@
 - Checked the [linked Counter write call](tools/wasm/proofs/output/src/CounterExecution.antt) against the `sys.write` import
 - Counted [reserved worker slots](tools/wasm/proofs/output/src/ConcurrencySimulation.antt) before startup and checked two callers racing for the last slot
 - Checked the [echo source and both MIR bodies](tools/wasm/proofs/output/src/Echo.antt) against the installed example
+- Required the [MIR loader](tools/wasm/proofs/output/src/MirBoot.antt) to initialize all seven libraries on `prove` and `verify`. Rejected overlapping statics even in unused code
 - Bound each [WASM call proof](tools/wasm/proofs/output/src/InstalledCalls.antt) to the application and seven installed MIR libraries. Ruled out linked definitions of the credit query
 - Matched [guarded integer loads and stores](tools/wasm/proofs/output/src/MemoryOps.antt) with successful MIR accesses and checked that a store preserves neighboring blocks
 - Matched [static data](tools/wasm/tests/statics.test.mjs) with guest memory before execution and checked both [credit linker records](tools/wasm/proofs/output/src/Crossings.antt) in AnTT

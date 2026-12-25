@@ -155,8 +155,7 @@ functions (some fs) = fs
 functions none = []
 
 abbrev pub terms : List Bytes
-terms = [ ascii "The installed libraries link and load on x86-64.",
-    ascii "The engine validates the module and implements the integer Core instructions.",
+terms = [ ascii "The engine validates the module and implements the integer Core instructions.",
     ascii
       "Each call starts with a fresh frame, a u32 argument and enough stack and time to finish.",
     ascii "The host stops on rattle.abort(5) without changing the store or emitting an event." ]

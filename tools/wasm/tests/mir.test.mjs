@@ -8,7 +8,7 @@ import { pathToFileURL } from 'node:url'
 const home = resolve(process.env.RATTLE_HOST_HOME || join(import.meta.dirname, '..'))
 const stage = resolve(process.env.RATTLE_WASM_STAGE || join(home, 'stage'))
 const { compile, identity, mirFiles } = await import(pathToFileURL(join(home, 'driver.mjs')))
-const { libraries, libraryCheck, libraryClaim, packed, readTables, unit } = await import(
+const { libraries, libraryCheck, libraryClaim, linkProof, packed, readTables, unit } = await import(
     pathToFileURL(join(home, 'proofs/libraries.mjs'))
 )
 const { list } = await import(pathToFileURL(join(home, 'proofs/deposit.mjs')))
@@ -229,6 +229,60 @@ test('Read the allocator and the host ID from the same seven MIR files as the ge
     }
 })
 
+test('Reject an overlap between unused library statics after a successful link', (t) => {
+    const dir = mkdtempSync(join(tmpdir(), 'MIR statics '))
+    t.after(() => rmSync(dir, { recursive: true, force: true }))
+    identity()
+    const source = 'static A: u8 = 5;\nstatic B: u32 = 37;\nfn main() -> u8 { A + (B as u8) }\n'
+    compile(Buffer.from(source), 'app', dir)
+    const statics = readTables(read(join(dir, 'app.rtm'))).declarations.rows
+    const a = statics.find((row) => row.readBigUInt64LE() === 4674288090374316261n)
+    const b = statics.find((row) => row.readBigUInt64LE() === 4677665790095612778n)
+    assert.ok(a && b)
+    const heap = readTables(read(join(stage, 'heap.rtm')))
+    const allocator = heap.declarations.rows.find((row) => row.readBigUInt64LE() === 835500057014249681n)
+    assert.ok(allocator)
+    compile(Buffer.from('fn main() -> u8 { 42 }\n'), 'app', dir)
+    const app = read(join(dir, 'app.rtm'))
+    const empty = read(join(stage, 'access.rtm'))
+    const single = (row) => Buffer.concat([empty.subarray(0, 58), Buffer.of(0, 1), row, Buffer.alloc(9)])
+    const packageFor = (other) => {
+        const files = [single(a), empty, empty, empty, empty, single(allocator), single(other)]
+        let proof = linkProof(app, files, false)
+        for (const i of [0, 5, 6]) {
+            const file = files[i]
+            const raw = unit(file)
+            const fresh = raw.replace(
+                'trailer = ' + list(file.subarray(-9)),
+                'trailer = 0 ∷ checksum ' + list(file.subarray(58, -8))
+            )
+            assert.notEqual(fresh, raw)
+            proof = proof.replace(raw, fresh)
+        }
+        return 'from RattleWasmOutput.MirFile use checksum\n' + proof
+    }
+    const start = (proof) =>
+        verifyTerm(`from RattleWasmOutput.MirBoot use Ready
+${proof}
+pub booted : Ready application inputs
+booted = λ _. (refl, refl)
+`)
+    start(packageFor(b))
+
+    // Two different IDs share a slot. Keep the table keys and the
+    // declaration bodies in agreement so the loader has to reject it.
+    const other = Buffer.from(b)
+    const id = a.readBigUInt64LE() + (1n << 24n)
+    const body = 13 + b[8]
+    assert.equal(b[body], 3)
+    assert.equal(b.readBigUInt64LE(body + 1), b.readBigUInt64LE())
+    other.writeBigUInt64LE(id)
+    other.writeBigUInt64LE(id, body + 1)
+    const overlap = packageFor(other)
+    verifyTerm(overlap)
+    assert.throws(() => start(overlap), /TypeMismatch.*booted/)
+})
+
 test('Apply the registry proof to a complete link with functions and declarations', (t) => {
     const dir = mkdtempSync(join(tmpdir(), 'MIR link '))
     t.after(() => rmSync(dir, { recursive: true, force: true }))
@@ -320,4 +374,57 @@ linked = combine (link (wire inputs app)) refl tt
     const moved = term.replace('empty, small, empty ]', 'small, empty, empty ]')
     assert.notEqual(moved, term)
     assert.throws(() => verifyTerm(moved), /TypeMismatch.*bytes/)
+})
+
+test('Reject a broken file or an empty body in a library the entry never calls', (t) => {
+    const dir = mkdtempSync(join(tmpdir(), 'MIR package '))
+    t.after(() => rmSync(dir, { recursive: true, force: true }))
+    identity()
+    compile(Buffer.from('fn main() -> u8 { 42 }\n'), 'app', dir)
+    const app = read(join(dir, 'app.rtm'))
+    const empty = read(join(stage, 'access.rtm'))
+    const files = mirFiles().map((file) => (/^(core|std)\.rtm$/.test(basename(file)) ? empty : read(file)))
+    const check = (term) => verifyTerm(term, undefined, { stepLimit: 500_000_000 })
+    check(linkProof(app, files, false))
+
+    const os = Buffer.from(files[1])
+    os[os.length - 1] ^= 1
+    assert.throws(() => check(linkProof(app, files.with(1, os), false)), /TypeMismatch.*checksum1/)
+
+    for (const [i, table] of [
+        [1, 'functions'],
+        [3, 'declarations']
+    ]) {
+        const original = files[i]
+        const row = readTables(original)[table].rows[0]
+        const start = row.byteOffset - original.byteOffset
+        assert.ok(row[8] < 255)
+        const size = start + 9 + row[8]
+        assert.ok(original.readUInt32LE(size) > 0)
+
+        // Remove the first body and have AnTT recompute the compiler's
+        // checksum. Only the payload reader can rule out this input.
+        const bad = Buffer.concat([
+            original.subarray(0, size),
+            Buffer.alloc(4),
+            original.subarray(start + row.length)
+        ])
+        const physical = unit(bad)
+        const fresh = physical.replace(
+            'trailer = ' + list(bad.subarray(-9)),
+            'trailer = 0 ∷ checksum ' + list(bad.subarray(58, -8))
+        )
+        assert.notEqual(fresh, physical)
+        const proof = linkProof(app, files.with(i, bad), false)
+        const updated = proof.replace(physical, fresh)
+        assert.notEqual(updated, proof)
+        assert.throws(
+            () => check('from RattleWasmOutput.MirFile use checksum\n' + updated),
+            (error) => {
+                assert.match(error.message, new RegExp('TypeMismatch.*typed' + i))
+                assert.doesNotMatch(error.message, /TypeMismatch.*(?:format|checksum)/)
+                return true
+            }
+        )
+    }
 })

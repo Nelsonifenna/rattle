@@ -264,7 +264,7 @@ ascii empty = []
 ascii (cons c rest) = code c ∷ ascii rest
 
 abbrev libraries : Bytes
-libraries = ascii "The compiler assigns the expected symbol IDs. The installed libraries link and load on x86-64."
+libraries = ascii "The compiler assigns the expected symbol IDs."
 
 abbrev pub entry-terms : List Bytes
 entry-terms = [ libraries,

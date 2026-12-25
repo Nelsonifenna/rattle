@@ -278,11 +278,11 @@ The [call proof](proofs/output/src/MirSource.antt) covers every decoded body, in
 
 On both `prove` and `verify`, AnTT [checks each call](proofs/output/src/InstalledCalls.antt) against the application and the seven libraries in the order the generator reads them. Replacing `20 + 22` with `42` requires a new certificate. Changing the allocator declaration or defining the credit query in a library breaks the proof
 
-Each certificate checks a [concrete start](proofs/output/src/MirStartup.antt). For example, `seconds` starts with one static block and `credit` starts with three. AnTT links the application with the allocator type from `heap.rtm` and runs the MIR loader
+AnTT [links the files](proofs/output/src/MirPackage.antt) and [loads the program](proofs/output/src/MirBoot.antt) on x86-64. The seven libraries contribute 1,810 blocks. `seconds` adds one, `credit` adds three. If two library variables share an address, the check fails even when the program never reads them
 
 AnTT also reads the [initial WASM memory](proofs/output/src/GuestStartup.antt) and both globals from the module. Change the minimum from 130 pages to 129 and the engine still accepts `seconds`. The [certificate check](tests/pure.test.mjs) rejects it before the first call
 
-The [simulation](proofs/output/src/MirInitial.antt) covers every successful link and placement on the same target. Adding a library on either side keeps the selected function. Each live state keeps the loaded MIR memory
+The [simulation](proofs/output/src/MirInitial.antt) starts with the memory the loader created. It also covers other successful placements on the same target. Adding a library on either side keeps the selected function. Each live state keeps all the loaded blocks
 
 All three certificates [match the allocator block](proofs/output/src/LaunchMemory.antt) with guest memory. For `credit`, AnTT also reads the two linker records. Changing the C name of `limit` breaks the proof even if both checksums are correct
 

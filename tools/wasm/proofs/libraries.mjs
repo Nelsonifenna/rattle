@@ -83,7 +83,7 @@ export function libraries(files = mirFiles()) {
 
 // Read the physical files again. The only variable text in the obligation
 // comes from the bytes and the choice of the credit host contract.
-export function libraryCheck(app, inputs, credit) {
+export function libraryCheck(app, inputs, credit, definitions = '') {
     const query = credit ? '(some foreign-id)' : 'none'
     return `from RattleWasmOutput.Deposit use foreign-id
 from RattleWasmOutput.MirDecoder use Bytes
@@ -96,7 +96,7 @@ from std.Path use refl
 abbrev application : Bytes
 application = ${list(app)}
 
-abbrev inputs : List Library
+${definitions}abbrev inputs : List Library
 inputs = ${inputs}
 
 pub installed : Certified application inputs ${query}
@@ -124,9 +124,57 @@ verified = installed
 `
 }
 
+// Check the large reductions separately. Each one can release its
+// working memory before the next library enters the kernel.
+function member(bytes, i) {
+    return `abbrev lib${i} : Library
+lib${i} = ${unit(bytes)}
+
+pub format${i} : Format (header lib${i}) lib${i}
+format${i} = record {
+    header = record {
+        start = refl; format = refl; compiler = refl; versions = refl; depth = refl; count = refl;
+        emit = refl; size = refl; revision = refl; version-size = refl; bytes = refl
+    };
+    functions = refl; declarations = refl; first-bytes = refl; second-bytes = refl;
+    tail = refl; length = refl; trailer = refl; unique = refl; types = refl
+}
+
+pub checksum${i} : Checked lib${i}
+checksum${i} = refl
+
+pub typed${i} : Typed (unpack lib${i})
+typed${i} = (refl, refl)
+
+pub member${i} : Member lib${i}
+member${i} = record { format = format${i}; checksum = checksum${i}; typed = typed${i} }
+
+`
+}
+
+export function linkProof(app, files, credit) {
+    const names = files.map((_, i) => 'lib' + i)
+    const inputs = '[ ' + names.join(', ') + ' ]'
+    const checked = files.reduceRight((rest, _, i) => `(member${i}, ${rest})`, 'tt')
+    return `from RattleWasmOutput.MirArchive use Format, Checked
+from RattleWasmOutput.MirPackage use header, unpack, Typed, Member, CheckedFiles, Link, check
+${libraryCheck(app, inputs, credit, files.map(member).join(''))}
+pub validated : CheckedFiles inputs
+validated = ${checked}
+
+pub joined : Link application inputs
+joined = check application inputs installed.bytes validated
+    ((refl, refl), record { build = refl; functions = refl; declarations = refl })
+`
+}
+
 export function installedLibraries(app, credit) {
-    const inputs = libraries()
-    const proof = libraryCheck(app, inputs, credit)
-    const claim = libraryClaim(app, inputs, credit)
+    const files = mirFiles().map((file) => read(file))
+    const proof = `from RattleWasmOutput.MirBoot use Ready
+${linkProof(app, files, credit)}
+pub booted : Ready application inputs
+booted = λ _. (refl, refl)
+`
+    const claim = libraryClaim(app, libraries(), credit)
     return { proof, claim, digest: sha(JSON.stringify([proof, claim])) }
 }

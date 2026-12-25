@@ -53,6 +53,11 @@ test('Prove both time conversions, replay the installed certificate and reject s
     assert.equal(certificate.build.mir, sha(read(join(bundle, 'program.rtm'))))
     assert.match(certificate.obligation, /^[0-9a-f]{64}$/)
     assert.match(certificate.libraries, /^[0-9a-f]{64}$/)
+    const digest = certificate.libraries
+    certificate.libraries = '0'.repeat(64)
+    write(path, JSON.stringify(certificate, null, 2) + '\n')
+    assert.throws(() => cli('verify'), /Certificate differs/)
+    certificate.libraries = digest
     certificate.contract.assumptions.pop()
     write(path, JSON.stringify(certificate, null, 2) + '\n')
     assert.throws(() => cli('verify'), /Certificate differs/)

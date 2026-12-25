@@ -88,6 +88,17 @@ export async function certify(project, verify) {
         }
         const { report: rebuilt } = rebuild(project, scratch, profile, source)
         const kit = installedLibraries(read(join(bundle, 'program.rtm')), scope === 'credit')
+        if (verify) {
+            // Reject stale inputs early. A match still has to pass AnTT and
+            // the byte comparison against the newly issued certificate.
+            const previous = JSON.parse(saved)
+            assert.ok(
+                previous?.scope === scope &&
+                    previous.libraries === kit.digest &&
+                    JSON.stringify(previous.contract) === JSON.stringify(contract),
+                'Certificate differs from fresh evidence'
+            )
+        }
         let evidence
         if (scope === 'credit') {
             assert.equal(rebuilt.declarations, contract.declarations, 'Changed credit ABI')

@@ -228,19 +228,23 @@ Read `core`, `os`, `access`, `global`, `alloc`, `heap` and `std` in the [same fi
 
 For every certificate, [read the seven tables](../tools/wasm/proofs/output/src/MirLibraries.antt) in AnTT. Check each header against the application, the record counts and the length of every name and body. Preserve trailing zeroes. Reject duplicate IDs within each table. [Prove](../tools/wasm/proofs/output/src/MirIndex.antt) that an indexed lookup agrees with a linear scan
 
-[Recover the records](../tools/wasm/proofs/output/src/MirExpanded.antt) from the packed inputs in file order. For every successful link of those bytes, [prove](../tools/wasm/proofs/output/src/MirColumns.antt) that both readers agree on each lookup. Check function bodies by ID, function IDs by name and declaration names and bodies by ID
+[Recover the records](../tools/wasm/proofs/output/src/MirExpanded.antt) from the packed inputs in file order. [Check](../tools/wasm/proofs/output/src/MirArchive.antt) the header, payloads and checksum of each file. Require the complete [link](../tools/wasm/proofs/output/src/MirPackage.antt) to succeed. [Prove](../tools/wasm/proofs/output/src/MirColumns.antt) that both readers agree on function bodies by ID, function IDs by name and declaration names and bodies by ID
 
 Require the [allocator name and body](../tools/wasm/proofs/output/src/MirInstalled.antt) to match the startup witness before and after adding the application. For credit, derive from the tables that no function takes the host query ID
 
-[Check each call](../tools/wasm/proofs/output/src/InstalledCalls.antt) against the same application and library bytes. Supply a successful link and load on x86-64. Apply the result to the decoded entry, both credit frames or every pure export. Record the digest of the [library check](../tools/wasm/proofs/libraries.mjs) in `certificate.json` and repeat it on replay
+[Check each call](../tools/wasm/proofs/output/src/InstalledCalls.antt) against the same application and library bytes. Derive the linked program and its initial memory in AnTT. Run the decoded entry, both credit frames or every pure export. Record the digest of the [library check](../tools/wasm/proofs/libraries.mjs) in `certificate.json` and repeat it on replay
 
 [Reject](../tools/wasm/tests/mir.test.mjs) a different file order, compiler header, allocator name or body, a host query ID already used by `os` and a missing query check. Reject a [proof for another application](../tools/wasm/tests/entry.test.mjs) even when both return 42
+
+Give an unused library a bad checksum. Empty one function body and one declaration body separately and recompute each checksum. Require AnTT to reject all three changes
 
 ## Start a linked program
 
 For entry, credit and `pure-u32`, [prove](../tools/wasm/proofs/output/src/MirTogether.antt) that every successful link keeps the selected function and the application’s type depth. Allow libraries before and after the application. Check the installed depth of 128 in the application itself. For credit, check that the host owns the query ID
 
-Require a [concrete start](../tools/wasm/proofs/output/src/MirStartup.antt) in each certificate. Link the application with the allocator type from `heap.rtm`. Run both passes of the [MIR loader](../rattle/logic/semantics/machine/src/Statics.antt). The sum and the time conversions start with one block each. Credit starts with three. Reject an invalid address, an empty substitute for the loaded memory and evidence that omits the start
+Run both passes of the [MIR loader](../rattle/logic/semantics/machine/src/Statics.antt) on x86-64. [Load](../tools/wasm/proofs/output/src/MirBoot.antt) all seven libraries and the application. Start separately with the [application and allocator type](../tools/wasm/proofs/output/src/MirStartup.antt). [Prove](../tools/wasm/proofs/output/src/MirBlocks.antt) that the application gets the same blocks in the same order, including their contents and permissions
+
+The installed libraries contribute 1,810 blocks. The sum and the time conversions add one each. Credit adds three. Give two library statics distinct IDs that select the same address. Require the link to succeed and the load to fail. Reject an empty substitute for the loaded memory and evidence that omits the start
 
 For every successful link and placement on the installed target, [start the simulation](../tools/wasm/proofs/output/src/MirInitial.antt) in the world that the loader produced. Preserve the MIR memory at every live prefix. A halted state has no world. Check the guest’s visible bytes separately. Credit requires a synchronous reply for the declared limit query
 
@@ -252,7 +256,7 @@ For every successful link and placement on the installed target, [start the simu
 
 Keep imported functions in their original slots. The host contracts describe what those functions do. Reject a change to either memory limit even if the engine accepts the module
 
-The front end, ID assignment, host transaction and engine remain trusted. The concrete start uses the required allocator declaration. The archive test decodes every library payload in batches. The certificate checks the tables and the dependencies it uses
+The front end, ID assignment, host transaction and engine remain trusted. The [archive test](../tools/wasm/tests/mir-libraries.mjs) also decodes every library payload in batches, independently of the certificate
 
 ## Match the initial memory
 
@@ -260,7 +264,7 @@ Run the [MIR loader and the Core loader](../tools/wasm/proofs/output/src/StaticI
 
 Prove both directions of the [byte check](../tools/wasm/proofs/output/src/InitialMemory.antt). Both loaders must succeed. Every live MIR block must fit in the guest and in the wasm32 address range. Compare every initialized byte in the block with linear memory. Skip holes and uninitialized bytes. Prove the same relation for every valid instantiation of that module
 
-For entry and pure exports, [match the allocator block](../tools/wasm/proofs/output/src/LaunchMemory.antt) at startup and at every live prefix. A pure call must take the same steps for any choice of bytes to observe. For credit, also check both [read-only linker records](../tools/wasm/proofs/output/src/Crossings.antt) against the import and export. Change the C symbol, recompute both checksums and require the certificate to fail
+Keep the [library blocks](../tools/wasm/proofs/output/src/InstalledMemory.antt) in the MIR world. Check that the loader exposes none of their addresses. For entry and pure exports, [match the allocator block](../tools/wasm/proofs/output/src/LaunchMemory.antt) at startup and at every live prefix. A pure call must take the same steps for any choice of bytes to observe. For credit, also check both [read-only linker records](../tools/wasm/proofs/output/src/Crossings.antt) against the import and export. Change the C symbol, recompute both checksums and require the certificate to fail
 
 The [installed tests](../tools/wasm/tests/statics.test.mjs) load a word, two adjacent values, an array and a pointer to another static. Change one byte in each guest. Require the engine to accept the edit, the return value to change and AnTT to reject the proposed placement. Also reject an omitted, moved or overlapping block
 
@@ -274,7 +278,7 @@ For all six [reads of static data](../tools/wasm/proofs/output/src/StaticLoad.an
 
 [Write](../tools/wasm/tests/guarded-store.antt) 65534 at offset one and read it back with `i64.load16_s`. Require −2 and the original byte in the neighboring block. Reject a write to a read-only block, an unaligned MIR access that requires two-byte alignment, a read across a hole and a pointer into the wrong block
 
-These checks start at the guard with the address on the stack and the required locals available. Reaching it from the entry point, relating the full linked store to the generated code and proving trace refinement and progress for every accepted program remain open
+These checks start at the guard with the address on the stack and the required locals available. Reaching it from the entry point, relating arbitrary library accesses to guest memory and proving trace refinement and progress for every accepted program remain open
 
 ## Pure u32 exports
 

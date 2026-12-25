@@ -229,7 +229,7 @@ export function applicationClaim(type, args, kit) {
     const result = { Library: 'Pure', CreditEvidence: 'Credit', EntryEvidence: 'Entry' }[type]
     const apply = result.toLowerCase()
     const imports = kit
-        ? `from RattleWasmOutput.InstalledCalls use ${result}, ${apply}\n${kit.claim}`
+        ? `from RattleWasmOutput.InstalledCalls use ${result}, ${apply}\nfrom Application.Kit use joined, booted\n${kit.claim}`
         : 'from std.List use [], ◌∷◌, ◌++◌\n'
     const checked = `pub mod Proof
 from Application.Proof use certificate
@@ -243,7 +243,7 @@ checked = certificate
     return `${checked}
 pub linked : ${result}
     ${args} files
-linked = ${apply} checked verified
+linked = ${apply} checked verified joined booted
 `
 }
 
@@ -275,10 +275,13 @@ export function verifyTerm(text, claim, { kit, stepLimit = kit ? 500_000_000 : u
         if (claim !== undefined) writeFileSync(join(dir, 'src/Proof.antt'), text)
         writeFileSync(join(dir, 'src/Lib.antt'), claim ?? text)
         const limits = stepLimit === undefined ? [] : ['--step-limit', String(stepLimit)]
-        execFileSync(checker, ['check', '--no-cache', ...limits, 'src'], {
+        // A linked proof checks the full core and standard library payloads.
+        // Keep only one such reduction in memory at a time.
+        const jobs = kit ? ['-j', '1'] : []
+        execFileSync(checker, ['check', '--no-cache', ...jobs, ...limits, 'src'], {
             cwd: dir,
             stdio: 'pipe',
-            timeout: 120000
+            timeout: kit ? 420000 : 120000
         })
     } catch (error) {
         const diagnostic = [error.stdout, error.stderr]
