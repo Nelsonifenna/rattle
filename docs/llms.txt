@@ -70,11 +70,15 @@ The installed checker lives at `$release/wasm/support/antt/target/debug/antt` un
 
 Follow the [WASM skill](https://raw.githubusercontent.com/ever-guild/rattle/main/skills/rattle-wasm/SKILL.md) for a single-file guest, browser workers, WASI Preview 1, callbacks or a library
 
+Copy the requested example from `$release/wasm/examples/` to a fresh directory. Use the adapter from the same release
+
 For a [pure u32 library](https://github.com/ever-guild/rattle/tree/main/tools/wasm#check-your-own-u32-exports) run `rattle-wasm build --library`, `rattle-wasm prove` and `rattle-wasm verify`. Check that `pure-u32` lists all requested exports. The [seconds example](index.md#run-a-wasm-library) turns 125 seconds into two minutes and five seconds
 
 For the [deposit example](index.md#run-a-wasm-library) build the library once and pass the same bytes to the chosen hosts
 
 Expect balances `60, 60, 100, 0`. Adding 50 to 60 exceeds the limit of 100, so the second balance stays 60
+
+For [Echo](https://github.com/ever-guild/rattle/tree/main/tools/wasm#check-a-call-to-javascript) run `rattle-wasm build --ffi`, `rattle-wasm run --ffi`, `rattle-wasm prove` and `rattle-wasm verify`. Expect one synchronous call with `1.0`, empty stdout, exit 0 and scope `echo`. Keep that claim specific to the shipped files
 
 For [callbacks and WASI](https://github.com/ever-guild/rattle/blob/main/spec/wasm.spec.md#host-calls-in-the-final-module) compare the order of calls, replies and changed bytes. Use the final module the host ran
 

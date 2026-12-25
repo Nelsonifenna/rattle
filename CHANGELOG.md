@@ -9,7 +9,9 @@
 - Checked the nominal value and [offline replay](tools/tolk/tests/snapshot.test.ts) of internal messages sent with mode `1` in saved account traces
 - Checked [required snapshot fields](tools/tolk/README.md#require-snapshot-fields) against the model, local execution and saved transactions
 
-- Checked every [Echo call](tools/wasm/tests/echo.test.mjs) against the linked MIR and followed [nested callbacks](tools/wasm/tests/foreign.test.mjs) through guest memory
+- Shipped the [Echo](tools/wasm/README.md#check-a-call-to-javascript), [Seconds](tools/wasm/examples/seconds/) and [Credit](tools/wasm/examples/credit/) examples with the WASM adapter
+- Added `rattle-wasm prove` and `verify` for the installed [Echo guest](tools/wasm/tests/echo-proof.test.mjs). AnTT matches each step and the host reply to the linked MIR
+- Followed [nested callbacks](tools/wasm/tests/foreign.test.mjs) through guest memory
 - Checked the [final Preview 1 module](tools/wasm/tests/preview.test.mjs) and proved how its write adapter handles short counts, errors and excessive counts
 - Kept all three [Counter results](tools/wasm/tests/acceptance.mjs) and reported which runner first wrote a different line
 - Added a [WASM skill](skills/rattle-wasm/SKILL.md) and a [deposit example](docs/index.md#run-a-wasm-library) that shares one module between JavaScript and Go
@@ -25,14 +27,12 @@
 - Checked [out-of-order worker startup](tools/wasm/tests/threads.test.mjs) and late messages after shutdown
 - Checked the [linked Counter write call](tools/wasm/proofs/output/src/CounterExecution.antt) against the `sys.write` import
 - Counted [reserved worker slots](tools/wasm/proofs/output/src/ConcurrencySimulation.antt) before startup and checked two callers racing for the last slot
-- Checked the [echo source and both MIR bodies](tools/wasm/proofs/output/src/Echo.antt) against the installed example
 - Required the [MIR loader](tools/wasm/proofs/output/src/MirBoot.antt) to initialize all seven libraries on `prove` and `verify`. Rejected overlapping statics even in unused code
 - Bound each [WASM call proof](tools/wasm/proofs/output/src/InstalledCalls.antt) to the application and seven installed MIR libraries. Ruled out linked definitions of the credit query
 - Matched [guarded integer loads and stores](tools/wasm/proofs/output/src/MemoryOps.antt) with successful MIR accesses and checked that a store preserves neighboring blocks
 - Matched [static data](tools/wasm/tests/statics.test.mjs) with guest memory before execution and checked both [credit linker records](tools/wasm/proofs/output/src/Crossings.antt) in AnTT
 - Checked the first global read in [Counter’s display routine](tools/wasm/tests/address.test.mjs) with the full module as input
 - Checked [worker exhaustion](tools/wasm/tests/threads.test.mjs) when a child finishes during a scan
-- Derived [one installed f64 call](tools/wasm/proofs/output/src/Echo.antt) from the guest entry to a zero return under the echo contract
 - Checked [Counter imports, field stores, formatter entry and data](tools/wasm/proofs/output/src/CounterExecution.antt) and rejected six engine-valid changes
 - Checked [worker reuse and f64 calls](tools/wasm/tests/host-step.antt) in AnTT
 - Required [host calls](tools/wasm/proofs/output/src/Host.antt) to match the active instruction and preserve the caller’s continuation in the WASM proof models

@@ -22,7 +22,7 @@ Read the [Rattle](../rattle/SKILL.md) and [AnTT](../antt/SKILL.md) skills before
 
 Follow [Install the release](../../docs/index.md#install-the-release) on Linux x86-64 with AVX2, Node.js 24 and WABT including `wasm-objdump`
 
-Use the prebuilt `rattle-wasm` from the same release as the compiler and examples
+Use the prebuilt `rattle-wasm` from the same release as the compiler. To try `seconds`, `credit` or `echo`, copy that directory from the installed `wasm/examples/` to a new project
 
 Put `"${RATTLE_PREFIX:-$HOME/.local}/share/rattle/$tag/bin"` first on PATH for a pinned project
 
@@ -78,6 +78,7 @@ For `lossy-cast`, identify the conversion and report the input value when known.
 After building, run `rattle-wasm prove` followed by `rattle-wasm verify` for one of the following scopes. Report the scope and [assumptions](../../tools/wasm/proofs/contracts.json) with the result
 
 - `u8-entry` checks a literal or a non-overflowing sum of two literals
+- `echo` checks the [installed call to JavaScript](../../tools/wasm/README.md#check-a-call-to-javascript). Build and run with `--ffi`. Expect one call with `1.0`, no stdout and exit 0. Check the exact source, manifest and binding. Report the assumption that the host returns the same bits synchronously and leaves the store unchanged
 - `credit` checks the exact deposit example. It assumes a fixed limit per account and one host commit per returned balance
 - `pure-u32` checks every declared function for all `u32` inputs. Use [the supported expressions](../../tools/wasm/README.md#check-your-own-u32-exports) and the [seconds manifest](../../tools/wasm/examples/seconds/ffi.json). Keep source order, key order and an empty import list. Report the export names and check the host stops on `rattle.abort(5)` for a lossy cast
 
