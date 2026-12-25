@@ -56,9 +56,11 @@ The [application check](proofs/output/src/MirLink.antt) reads each function and 
 
 The [call proof](proofs/output/src/MirSource.antt) starts with a tree that lowers to the selected function. Outside the three source profiles, the parser and the compiler still supply that tree. The compiler assigns the IDs
 
-The [link proof](proofs/output/src/MirTogether.antt) keeps the selected function and the type depth for every successful link. Credit also requires that no linked function takes the host query ID. The [startup check](proofs/output/src/MirStartup.antt) uses the application and its allocator type. Both passes of the loader must succeed. The simulation also applies to other successful placements on the same target
+The [link proof](proofs/output/src/MirTogether.antt) keeps the selected function and the type depth for every successful link. The [startup check](proofs/output/src/MirStartup.antt) uses the application and its allocator type. Both passes of the loader must succeed. The simulation also applies to other successful placements on the same target
 
-The [installed library check](proofs/output/src/MirInstalled.antt) compares the allocator declaration before and after adding the application. It derives the availability of the credit query for links with the same ordered function IDs. The driver supplies the file order and verifies the stage inventory. The [archive test](tests/mir-libraries.mjs) decodes the individual library payloads in batches
+The driver supplies the file order and verifies the stage inventory. The [installed library check](proofs/output/src/MirInstalled.antt) reconstructs the records, compares the allocator declaration before and after adding the application and rules out a linked definition of the credit query. The [call proof](proofs/output/src/InstalledCalls.antt) uses the same application and library bytes
+
+The full link and load on x86-64 remain assumptions. The [archive test](tests/mir-libraries.mjs) decodes individual payloads in batches. A [small example](tests/mir.test.mjs) checks both readers on a complete link with seven inputs
 
 The [guest loader](proofs/output/src/GuestStartup.antt) checks both memory limits, both globals and the absence of data segments. The sparse store and the Core store agree on every initial byte. [Entry](proofs/output/src/EntryLaunch.antt) runs on the decoded Core module. [Pure calls](proofs/output/src/PureLaunch.antt) and [credit](proofs/output/src/CreditLaunch.antt) use their own instruction models with frames from that module
 

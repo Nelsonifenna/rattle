@@ -1,0 +1,113 @@
+-- Specialize the call proofs to the actual library files. The caller
+-- supplies a successful link and load. The tables decide whether a
+-- credit call can reach the foreign query.
+from Prim.Native.Nat use ℕ, suc, ◌<◌, ◌^◌
+from RattleLanguage.Target use x86_64
+from RattleWasmOutput.CounterImage use Program as Guest
+from RattleWasmOutput.CounterLinks use Library
+from RattleWasmOutput.CounterMachine use Store
+from RattleWasmOutput.CreditLaunch use Launch as CreditLaunch
+from RattleWasmOutput.CreditSimulation use At, Responds, instantiate, installed
+from RattleWasmOutput.Deposit use foreign-id
+from RattleWasmOutput.EntryLaunch use Execution, Launch
+from RattleWasmOutput.ExactCast use Status
+from RattleWasmOutput.MirDecoder use Bytes
+from RattleWasmOutput.MirExpanded use libraries, wire
+from RattleWasmOutput.MirInitial use Loaded
+from RattleWasmOutput.MirInstalled use Certified, outside
+from RattleWasmOutput.MirLink use Environment, Image, program, link
+from RattleWasmOutput.MirTogether use limit as file-depth
+from RattleWasmOutput.PureCall use Functions, guest, initial, invoke, answer
+from RattleWasmOutput.PureLink use Library as Exports, All, resolve, symbol
+from RattleWasmOutput.PureSimulation use From
+from RattleWasmOutput.PureSource use Function
+from RattleWasmOutput.Sections use credit-frames
+from RattleWasmOutput.Source use
+    Signatures, EntryEvidence, CreditEvidence, checked-entry, checked-credit
+from std.List use List, [], ◌∷◌
+from std.Option use some, none
+from std.Path use ◌≡◌, subst
+
+pub record Entry (terms : List Bytes) (src mir wasm : Bytes) (n : ℕ) (files : List Library) : Type 0 where
+  pub proof : EntryEvidence terms src mir wasm n
+  pub kit : Certified mir files none
+  pub budget : ℕ
+  pub imm : Bytes
+  pub launch : Launch mir wasm n budget imm
+  pub run : (env : Environment) (i : Image) → link (wire files mir) ≡ some i →
+      env.target ≡ x86_64 → (boot : Loaded (program env i)) →
+      Execution (program env i) boot launch.guest.core n budget
+
+pub entry : {terms : List Bytes} {src mir wasm : Bytes} {n : ℕ} {files : List Library} →
+    EntryEvidence terms src mir wasm n → Certified mir files none → Entry terms src mir wasm n files
+entry {files = files} (checked-entry rhs budget imm runtime names translation lower start) kit =
+    record {
+      proof = checked-entry rhs budget imm runtime names translation lower start;
+      kit = kit; budget = budget; imm = imm; launch = start;
+      run = λ env. start.linked env (libraries files) []
+    }
+
+pub record Credit (terms : List Bytes) (imports exports : Signatures)
+    (src mir wasm : Bytes) (files : List Library) : Type 0 where
+  pub proof : CreditEvidence terms imports exports src mir wasm
+  pub kit : Certified mir files (some foreign-id)
+  pub launch : CreditLaunch mir wasm
+  pub run : (limit : ℕ → ℕ) (env : Environment) (i : Image) →
+      (ok : link (wire files mir) ≡ some i) → (arch : env.target ≡ x86_64) →
+      (reply : Responds env limit) → (boot : Loaded (program env i)) →
+      let sim = launch.linked in
+      At limit (instantiate mir sim.0 sim.1 limit env (libraries files) [] i ok arch
+          (file-depth mir sim.3 (libraries files) [] i ok)
+          (outside mir files foreign-id kit.installed i ok) reply boot) (credit-frames launch.guest.core)
+
+pub credit : {terms : List Bytes} {imports exports : Signatures} {src mir wasm : Bytes} {files : List Library} →
+    CreditEvidence terms imports exports src mir wasm → Certified mir files (some foreign-id) →
+    Credit terms imports exports src mir wasm files
+credit {mir = mir} {wasm = wasm} {files = files}
+    (checked-credit runtime names translation history lower start) kit =
+    record {
+      proof = checked-credit runtime names translation history lower start;
+      kit = kit; launch = start;
+      run = λ limit env i ok arch reply boot.
+        let sim = start.linked in
+        let inst = instantiate mir sim.0 sim.1 limit env (libraries files) [] i ok arch
+              (file-depth mir sim.3 (libraries files) [] i ok)
+              (outside mir files foreign-id kit.installed i ok) reply boot in
+        subst (At limit inst) start.frames
+          (installed mir wasm sim files kit.installed limit env i ok arch reply boot)
+    }
+
+abbrev pub Calls : Bytes → (env : Environment) (i : Image) →
+    Loaded (program env i) → List Function → Type 0
+Calls _ _ _ _ [] = Unit {0}
+Calls mir env i boot (f ∷ fs) =
+    ((g : Guest) (st : Store) (view : Store → Bytes) (x : ℕ) → x < 2 ^ 32 →
+     From Status (guest f.expr g view) (view st) boot.memory (program env i)
+       (invoke (symbol mir f) f.expr x) (answer f.expr x) (initial f.expr st x))
+    × Calls mir env i boot fs
+
+calls : (mir wasm : Bytes) (files : List Library) (rows : Functions) (slot : ℕ) (fs : List Function) →
+    All mir wasm rows slot fs → (env : Environment) (i : Image) →
+    link (wire files mir) ≡ some i → env.target ≡ x86_64 →
+    (boot : Loaded (program env i)) → Calls mir env i boot fs
+calls _ _ _ _ _ [] _ _ _ _ _ _ = tt
+calls mir wasm files rows slot (f ∷ fs) proof env i ok arch boot =
+    (proof.0.loaded env (libraries files) [] i ok arch boot,
+     calls mir wasm files rows (suc slot) fs proof.1 env i ok arch boot)
+
+pub record Pure (src abi mir wasm : Bytes) (terms : List Bytes)
+    (count : ℕ) (files : List Library) : Type 0 where
+  pub proof : Exports src abi mir wasm terms count
+  pub kit : Certified mir files none
+  pub run : (env : Environment) (i : Image) →
+      link (wire files mir) ≡ some i → env.target ≡ x86_64 →
+      (boot : Loaded (program env i)) → Calls mir env i boot proof.exports
+
+pub pure : {src abi mir wasm : Bytes} {terms : List Bytes} {count : ℕ} {files : List Library} →
+    Exports src abi mir wasm terms count → Certified mir files none →
+    Pure src abi mir wasm terms count files
+pure {mir = mir} {wasm = wasm} {files = files} proof kit =
+    record {
+      proof = proof; kit = kit;
+      run = calls mir wasm files (resolve mir proof.exports) 15 proof.exports proof.evidence
+    }

@@ -272,12 +272,12 @@ entry-terms = [ libraries,
     ascii "The engine runs _start with enough stack and time to return." ]
 
 abbrev pub credit-terms : List Bytes
-credit-terms = [ libraries, ascii "No linked function defines the host query ID.",
+credit-terms = [ libraries,
     ascii "The host passes the account, balance and amount as unsigned 64-bit values.",
     ascii "app::limit returns a fixed unsigned 64-bit limit for the account without trapping, re-entering the guest or changing memory.",
     ascii "The host commits the returned balance exactly once." ]
 
-abbrev Signatures : Type 0
+abbrev pub Signatures : Type 0
 Signatures = List (Bytes × List Bytes × List Bytes)
 
 abbrev pub queries : Signatures

@@ -75,6 +75,7 @@ pub mod CreditLaunch
 pub mod MirTogether
 pub mod Sections
 pub mod Source
+pub mod InstalledCalls
 pub mod Progress
 pub mod Output
 pub mod Predict

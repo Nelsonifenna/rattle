@@ -3,7 +3,7 @@ import { readFileSync as read } from 'node:fs'
 import { join } from 'node:path'
 import { sha } from '../driver.mjs'
 import { list } from './deposit.mjs'
-import { strings, verifyTerm } from './entry.mjs'
+import { applicationClaim, strings, verifyTerm } from './entry.mjs'
 
 // Only decimal bytes and the number of declarations enter the proof term.
 // AnTT reads the source and ABI, resolves each MIR symbol and decodes each export.
@@ -53,18 +53,9 @@ certificate = check src abi mir file assumptions ${count} refl refl
 
 // Check the theorem against the user's files even when the producer supplies
 // a valid proof about a different build.
-export function libraryClaim(input) {
+export function libraryClaim(input, kit) {
     const { data, terms, count } = inputs(input)
-    return `pub mod Proof
-from Application.Proof use certificate
-from RattleWasmOutput.PureLink use Library
-from std.List use [], ◌∷◌, ◌++◌
-
-pub checked : Library
-    ${data.join('\n    ')}
-    ${terms} ${count}
-checked = certificate
-`
+    return applicationClaim('Library', `${data.join('\n    ')}\n    ${terms} ${count}`, kit)
 }
 
 function load(project, terms) {
@@ -78,11 +69,11 @@ function load(project, terms) {
     }
 }
 
-export function checkLibrary(project, scratch, terms) {
+export function checkLibrary(project, scratch, terms, kit) {
     const producer = libraryTerm(load(scratch, terms))
-    const consumer = libraryClaim(load(project, terms))
+    const consumer = libraryClaim(load(project, terms), kit)
     try {
-        verifyTerm(producer, consumer)
+        verifyTerm(producer, consumer, { kit: kit?.proof })
     } catch (error) {
         if (!/TypeMismatch.*certificate/.test(error.message)) throw error
         throw Error(

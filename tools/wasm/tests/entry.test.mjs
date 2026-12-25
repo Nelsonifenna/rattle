@@ -7,6 +7,7 @@ import { build, sha } from '../driver.mjs'
 import { execute } from '../host.mjs'
 import { declarationIn } from './counter/links.mjs'
 import { list } from '../proofs/deposit.mjs'
+import { installedLibraries } from '../proofs/libraries.mjs'
 import { bodies, checkEntry, obligation, verifyApplication, verifyTerm } from '../proofs/entry.mjs'
 
 function project(t, expression) {
@@ -242,6 +243,20 @@ test('Require the final theorem for the exact source, MIR, module and result', (
     ]) {
         assert.throws(() => verifyApplication(term, ...files), /TypeMismatch.*checked/)
     }
+})
+
+test('Reject a library proof for another application with the same result', (t) => {
+    const { source, bundle } = project(t, '20 + 22')
+    const mir = readFileSync(join(bundle, 'program.rtm'))
+    const wasm = readFileSync(join(bundle, 'program.wasm'))
+    const other = readFileSync(join(project(t, '42').bundle, 'program.rtm'))
+    assert.notDeepEqual(mir, other)
+    const kit = installedLibraries(other, false)
+    const term = obligation([20, 22], wasm, mir, source)
+    assert.throws(
+        () => verifyApplication(term, source, mir, wasm, 42, undefined, undefined, kit),
+        /TypeMismatch.*linked/
+    )
 })
 
 test('Start the sum with the declared heap object and keep it through the last live prefix', (t) => {

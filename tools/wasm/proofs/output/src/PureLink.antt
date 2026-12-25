@@ -68,7 +68,7 @@ abbrev first : Option (List ℕ) → ℕ
 first (some (x ∷ _)) = x
 first _ = 0
 
-abbrev symbol : Bytes → Function → ℕ
+abbrev pub symbol : Bytes → Function → ℕ
 symbol mir f = first (ids mir f)
 
 abbrev pub resolve : Bytes → List Function → Functions

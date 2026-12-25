@@ -2,7 +2,6 @@ import assert from 'node:assert/strict'
 import { readFileSync as read } from 'node:fs'
 import { mirFiles, sha } from '../driver.mjs'
 import { list } from './deposit.mjs'
-import { verifyTerm } from './entry.mjs'
 
 // A high one bit keeps every trailing zero. Pack a whole physical record,
 // including its own ID, name length and payload length, in one numeral.
@@ -77,8 +76,9 @@ export function unit(bytes, declaration) {
     return '(record { ' + fields.map(([key, value]) => key + ' = ' + value).join('; ') + ' })'
 }
 
-export function libraries() {
-    return '[ ' + mirFiles().map((file) => unit(read(file))).join(',\n    ') + ' ]'
+export function libraries(files = mirFiles()) {
+    const rows = files.map((file) => unit(read(file)))
+    return `[ ${rows.join(',\n    ')} ]`
 }
 
 // Read the physical files again. The only variable text in the obligation
@@ -88,7 +88,7 @@ export function libraryCheck(app, inputs, credit) {
     return `from RattleWasmOutput.Deposit use foreign-id
 from RattleWasmOutput.MirDecoder use Bytes
 from RattleWasmOutput.CounterLinks use Library
-from RattleWasmOutput.MirInstalled use Installed, check
+from RattleWasmOutput.MirInstalled use Certified, certify
 from std.List use List, [], ◌∷◌, ◌++◌
 from std.Option use some, none
 from std.Path use refl
@@ -99,13 +99,34 @@ application = ${list(app)}
 abbrev inputs : List Library
 inputs = ${inputs}
 
-pub installed : Installed application inputs ${query}
-installed = check application inputs ${query} ((refl, refl), (refl, refl), ${credit ? '(refl, refl)' : 'tt'})
+pub installed : Certified application inputs ${query}
+installed = certify application inputs ${query} ((refl, refl), (refl, refl), ${credit ? 'refl' : 'tt'})
 `
 }
 
-export function checkLibraries(app, credit) {
-    const term = libraryCheck(app, libraries(), credit)
-    verifyTerm(term, undefined, { stepLimit: 500_000_000 })
-    return sha(term)
+// Require the public result at the verifier's own bytes. Neither a
+// successful scan nor a certificate for a different file will suffice.
+export function libraryClaim(app, inputs, credit) {
+    const query = credit ? '(some foreign-id)' : 'none'
+    return `pub mod Kit
+from Application.Kit use installed
+from RattleWasmOutput.CounterLinks use Library as Input
+from RattleWasmOutput.Deposit use foreign-id
+from RattleWasmOutput.MirInstalled use Certified
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Option use some, none
+
+abbrev files : List Input
+files = ${inputs}
+
+pub verified : Certified ${list(app)} files ${query}
+verified = installed
+`
+}
+
+export function installedLibraries(app, credit) {
+    const inputs = libraries()
+    const proof = libraryCheck(app, inputs, credit)
+    const claim = libraryClaim(app, inputs, credit)
+    return { proof, claim, digest: sha(JSON.stringify([proof, claim])) }
 }

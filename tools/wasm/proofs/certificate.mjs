@@ -7,7 +7,7 @@ import { checkMemory } from './address.mjs'
 import { checkEntry, checker, root, verifyApplication } from './entry.mjs'
 import { depositTerm, checkCalls } from './deposit.mjs'
 import { checkLibrary } from './pure.mjs'
-import { checkLibraries } from './libraries.mjs'
+import { installedLibraries } from './libraries.mjs'
 
 function inputs() {
     const files = {}
@@ -17,7 +17,14 @@ function inputs() {
             if (file.endsWith('.antt') || file.endsWith('antt-project.json'))
                 files[tree + '/' + file] = sha(read(join(base, file)))
     }
-    for (const file of ['entry.mjs', 'deposit.mjs', 'certificate.mjs', 'address.mjs', 'pure.mjs', 'libraries.mjs'])
+    for (const file of [
+        'entry.mjs',
+        'deposit.mjs',
+        'certificate.mjs',
+        'address.mjs',
+        'pure.mjs',
+        'libraries.mjs'
+    ])
         files[file] = sha(read(join(import.meta.dirname, file)))
     files['contracts.json'] = sha(read(join(root, 'contracts.json')))
     return sha(JSON.stringify(files))
@@ -80,6 +87,7 @@ export async function certify(project, verify) {
             assert.equal(sha(abi), contract.declarations, 'Changed credit ABI')
         }
         const { report: rebuilt } = rebuild(project, scratch, profile, source)
+        const kit = installedLibraries(read(join(bundle, 'program.rtm')), scope === 'credit')
         let evidence
         if (scope === 'credit') {
             assert.equal(rebuilt.declarations, contract.declarations, 'Changed credit ABI')
@@ -96,7 +104,8 @@ export async function certify(project, verify) {
                 read(join(bundle, 'program.wasm')),
                 undefined,
                 contract.assumptions,
-                JSON.parse(read(join(scratch, 'ffi.json')))
+                JSON.parse(read(join(scratch, 'ffi.json'))),
+                kit
             )
             evidence = {
                 calls: checkCalls(replay.bytes),
@@ -108,12 +117,12 @@ export async function certify(project, verify) {
             writeFileSync(join(scratch, 'main.rt'), source)
             evidence =
                 scope === 'pure-u32'
-                    ? checkLibrary(project, scratch, contract.assumptions)
-                    : await checkEntry(scratch, contract.assumptions)
+                    ? checkLibrary(project, scratch, contract.assumptions, kit)
+                    : await checkEntry(scratch, contract.assumptions, kit)
         }
         const result = {
             ...evidence,
-            libraries: checkLibraries(read(join(bundle, 'program.rtm')), scope === 'credit'),
+            libraries: kit.digest,
             scope,
             contract,
             inputs: inputs(),

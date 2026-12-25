@@ -222,29 +222,45 @@ function entryTerms() {
     return JSON.parse(read(join(root, 'contracts.json')))['u8-entry'].assumptions
 }
 
-// Ask a separate module to check the exported theorem against the files
-// supplied by the verifier. A partial set of valid lemmas cannot satisfy it.
-export function verifyApplication(term, source, mir, wasm, result, terms = entryTerms(), abi) {
+// Ask one consumer to check the call and the installed libraries at the
+// verifier's own bytes. Unit tests can also check an isolated call.
+export function applicationClaim(type, args, kit) {
+    const module = type === 'Library' ? 'PureLink' : 'Source'
+    const result = { Library: 'Pure', CreditEvidence: 'Credit', EntryEvidence: 'Entry' }[type]
+    const apply = result.toLowerCase()
+    const imports = kit
+        ? `from RattleWasmOutput.InstalledCalls use ${result}, ${apply}\n${kit.claim}`
+        : 'from std.List use [], ◌∷◌, ◌++◌\n'
+    const checked = `pub mod Proof
+from Application.Proof use certificate
+from RattleWasmOutput.${module} use ${type}
+${imports}
+pub checked : ${type}
+    ${args}
+checked = certificate
+`
+    if (!kit) return checked
+    return `${checked}
+pub linked : ${result}
+    ${args} files
+linked = ${apply} checked verified
+`
+}
+
+export function verifyApplication(term, source, mir, wasm, result, terms = entryTerms(), abi, kit) {
     const entry = result !== undefined
     if (entry) assert.ok(Number.isInteger(result) && result >= 0 && result <= 255)
     const type = entry ? 'EntryEvidence' : 'CreditEvidence'
-    const claim = `pub mod Proof
-from Application.Proof use certificate
-from RattleWasmOutput.Source use ${type}
-from std.List use [], ◌∷◌, ◌++◌
-
-pub checked : ${type}
-    ${strings(terms)}${entry ? '' : ' ' + signatures(abi.imports) + ' ' + signatures(abi.exports)}
+    const args = `${strings(terms)}${entry ? '' : ' ' + signatures(abi.imports) + ' ' + signatures(abi.exports)}
     ${list(source)}
     ${records(mir)}
-    ${list(wasm)}${entry ? ' ' + result : ''}
-checked = certificate
-`
-    verifyTerm(term, claim)
+    ${list(wasm)}${entry ? ' ' + result : ''}`
+    const claim = applicationClaim(type, args, kit)
+    verifyTerm(term, claim, { kit: kit?.proof })
     return sha(JSON.stringify([term, claim]))
 }
 
-export function verifyTerm(text, claim, { stepLimit } = {}) {
+export function verifyTerm(text, claim, { kit, stepLimit = kit ? 500_000_000 : undefined } = {}) {
     const dir = mkdtempSync(join(tmpdir(), 'rattle-entry-'))
     try {
         const mounts = JSON.parse(read(join(root, 'output/antt-project.json'))).mounts
@@ -255,6 +271,7 @@ export function verifyTerm(text, claim, { stepLimit } = {}) {
             join(dir, 'antt-project.json'),
             JSON.stringify({ name: 'Application', mounts, 'native-extensions': ['nat', 'char', 'string'] })
         )
+        if (kit !== undefined) writeFileSync(join(dir, 'src/Kit.antt'), kit)
         if (claim !== undefined) writeFileSync(join(dir, 'src/Proof.antt'), text)
         writeFileSync(join(dir, 'src/Lib.antt'), claim ?? text)
         const limits = stepLimit === undefined ? [] : ['--step-limit', String(stepLimit)]
@@ -274,7 +291,7 @@ export function verifyTerm(text, claim, { stepLimit } = {}) {
     }
 }
 
-export async function checkEntry(project, terms = entryTerms()) {
+export async function checkEntry(project, terms = entryTerms(), kit) {
     const bundle = join(project, '.rattle-wasm')
     const source = read(join(project, 'main.rt'))
     const bytes = read(join(bundle, 'program.wasm'))
@@ -323,7 +340,9 @@ export async function checkEntry(project, terms = entryTerms()) {
             read(join(bundle, 'program.rtm')),
             bytes,
             n,
-            terms
+            terms,
+            undefined,
+            kit
         )
         const result = await run(source, bundle)
         assert.deepEqual(result, { stdout: Buffer.alloc(0), reason: 'return', code: n })

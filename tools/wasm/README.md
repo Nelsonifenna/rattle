@@ -276,7 +276,7 @@ For entry, credit and `pure-u32`, AnTT [reads the entire application MIR](proofs
 
 The [call proof](proofs/output/src/MirSource.antt) covers every decoded body, including a switch with any number of arms, calls through a table and a resumed coroutine. A structured tree that lowers to that body gives the same result and effects as entering the function with the same arguments. Checking the source parser still requires a separate proof
 
-On both `prove` and `verify`, AnTT [checks the seven installed libraries](proofs/output/src/MirInstalled.antt) in the order the generator reads them. Changing the allocator name or body breaks the proof. A function in any library that takes the ID of the credit query also breaks it
+On both `prove` and `verify`, AnTT [checks each call](proofs/output/src/InstalledCalls.antt) against the application and the seven libraries in the order the generator reads them. Replacing `20 + 22` with `42` requires a new certificate. Changing the allocator declaration or defining the credit query in a library breaks the proof
 
 Each certificate checks a [concrete start](proofs/output/src/MirStartup.antt). For example, `seconds` starts with one static block and `credit` starts with three. AnTT links the application with the allocator type from `heap.rtm` and runs the MIR loader
 
@@ -294,7 +294,7 @@ The [store test](tests/guarded-store.antt) writes 65534 at offset one. The signe
 
 For `credit`, AnTT reads the local declarations and instructions of both functions from the module and starts the [progress proof](proofs/output/src/Progress.antt) from those frames, so redirecting the limit call to `rattle_map` breaks the proof even though the engine accepts both signatures
 
-The entry and credit certificates rely on the compiler front end, symbol IDs and engine validation. The credit query must still reach the host after linking. The [pure export proof](proofs/output/src/PureCall.antt) reads each symbol ID from the application MIR. Its functions never call a linked library. The separate [Counter test](tests/counter/image.mjs) also checks the names, signatures, linked bodies and calls for that example
+The entry and credit certificates rely on the compiler front end, symbol IDs and engine validation. AnTT checks that the credit query ID stays free for the host. The host supplies the limit. The [pure export proof](proofs/output/src/PureCall.antt) reads each symbol ID from the application MIR. Its functions never call a linked library. The separate [Counter test](tests/counter/image.mjs) also checks the names, signatures, linked bodies and calls for that example
 
 See the [candidate evidence](../../spec/wasm.spec.md#candidate-evidence-and-next-decisions) for the boundary between the runtime checks and the [five release requirements](../../spec/wasm.spec.md#required-for-alpha3)
 

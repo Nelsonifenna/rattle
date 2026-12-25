@@ -8,7 +8,9 @@ import { pathToFileURL } from 'node:url'
 const home = resolve(process.env.RATTLE_HOST_HOME || join(import.meta.dirname, '..'))
 const stage = resolve(process.env.RATTLE_WASM_STAGE || join(home, 'stage'))
 const { compile, identity, mirFiles } = await import(pathToFileURL(join(home, 'driver.mjs')))
-const { libraries, libraryCheck, unit } = await import(pathToFileURL(join(home, 'proofs/libraries.mjs')))
+const { libraries, libraryCheck, libraryClaim, packed, readTables, unit } = await import(
+    pathToFileURL(join(home, 'proofs/libraries.mjs'))
+)
 const { list } = await import(pathToFileURL(join(home, 'proofs/deposit.mjs')))
 const { verifyTerm } = await import(pathToFileURL(join(home, 'proofs/entry.mjs')))
 
@@ -173,13 +175,28 @@ test('Read the allocator and the host ID from the same seven MIR files as the ge
         .split('\n')
         .map((line) => line.split('  ')[1])
         .filter((name) => name.endsWith('.rtm'))
-    assert.deepEqual(files.map((file) => basename(file)), order)
+    assert.deepEqual(
+        files.map((file) => basename(file)),
+        order
+    )
     compile(Buffer.from('fn main() -> u8 { 20 + 22 }\n'), 'app', dir)
     const app = read(join(dir, 'app.rtm'))
     const inputs = libraries()
-    const check = (term) => verifyTerm(term, undefined, { stepLimit: 500_000_000 })
+    const check = (term, claim) => {
+        if (claim) verifyTerm(claim, undefined, { kit: term })
+        else verifyTerm(term, undefined, { stepLimit: 500_000_000 })
+    }
     const original = libraryCheck(app, inputs, true)
-    check(original)
+    const expected = libraryClaim(app, inputs, true)
+    check(original, expected)
+
+    // Both orders build a registry. Only one matches what the caller supplied.
+    const reversed = libraries(files.toReversed())
+    assert.notEqual(inputs, reversed)
+    const reordered = libraryCheck(app, reversed, true)
+    check(reordered)
+    assert.throws(() => check(reordered, expected), /TypeMismatch.*verified/)
+    assert.throws(() => check(libraryCheck(app, inputs, false), expected), /TypeMismatch.*verified/)
 
     // Ask for a real function in os.rtm as the host ID. A lookup confined
     // to the application would incorrectly leave this ID available.
@@ -210,4 +227,97 @@ test('Read the allocator and the host ID from the same seven MIR files as the ge
         const issue = byte === 7 ? /ExpectedRecord.*installed.*Ready/ : /TypeMismatch.*installed/
         assert.throws(() => check(libraryCheck(app, changed, true)), issue)
     }
+})
+
+test('Apply the registry proof to a complete link with functions and declarations', (t) => {
+    const dir = mkdtempSync(join(tmpdir(), 'MIR link '))
+    t.after(() => rmSync(dir, { recursive: true, force: true }))
+    identity()
+    compile(Buffer.from('fn main() -> u8 { 20 + 22 }\n'), 'app', dir)
+    const app = read(join(dir, 'app.rtm'))
+    const os = readTables(read(join(stage, 'os.rtm')))
+    const helper = os.functions.rows.reduce((a, b) => (a.length < b.length ? a : b))
+    const empty = read(join(stage, 'access.rtm'))
+    const global = read(join(stage, 'global.rtm'))
+    const heap = readTables(read(join(stage, 'heap.rtm')))
+    const allocator = heap.declarations.rows.find((row) => row.readBigUInt64LE() === 835500057014249681n)
+    assert.ok(allocator)
+
+    // Keep this instance small enough for the kernel to unfold both readers.
+    // The full archive exercises the registry in the preceding test.
+    const term = `
+from Prim.Native.Nat use ◌-◌
+from RattleWasmOutput.CounterLinks use Library
+from RattleWasmOutput.Deposit use foreign-id
+from RattleWasmOutput.MirDecoder use Bytes
+from RattleWasmOutput.MirExpanded use wire
+from RattleWasmOutput.MirFile use decode-file, encode-file
+from RattleWasmOutput.MirUnpack use row
+from RattleWasmOutput.MirInstalled use Certified, Bound, certify
+from RattleWasmOutput.MirLink use Image, link
+from RattleWasmOutput.MirStartup use heap
+from native.List use take, drop, length
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Option use Option, some, none
+from std.Path use refl, ◌≡◌
+
+abbrev app : Bytes
+app = ${list(app)}
+
+abbrev empty : Library
+empty = ${unit(empty)}
+
+abbrev helper : Bytes
+helper = elim (decode-file app) [
+  | none ↦ []
+  | some f ↦ encode-file (record f { unit = record f.unit {
+        functions = [ row ${packed(helper)} ]; declarations = []; foreign = []
+    } })
+]
+
+abbrev os : Library
+os = record {
+    header = take 58 app; function-count = [ 1 ]; functions = [ ${packed(helper)} ];
+    declaration-count = [ 0 ]; declarations = [];
+    trailer = drop (length helper - 9) helper
+}
+
+abbrev small : Library
+small = record {
+    header = take 58 app; function-count = [ 0 ]; functions = [];
+    declaration-count = [ 1 ]; declarations = [ ${packed(allocator)} ];
+    trailer = drop (length (heap app) - 9) (heap app)
+}
+
+abbrev inputs : List Library
+inputs = [ empty, os, empty, ${unit(global)}, empty, small, empty ]
+
+pub bytes : wire inputs app ≡
+    [ ${list(empty)}, helper, ${list(empty)}, ${list(global)},
+      ${list(empty)}, heap app, ${list(empty)}, app ]
+bytes = refl
+
+abbrev proof : Certified app inputs (some foreign-id)
+proof = certify app inputs (some foreign-id) ((refl, refl), (refl, refl), refl)
+
+abbrev Accepted : Option Image → Type 0
+Accepted none = ⊥
+Accepted (some _) = Unit {0}
+
+pub record Linked : Type 0 where
+  pub image : Image
+  pub read : link (wire inputs app) ≡ some image
+  pub result : Bound app inputs (some foreign-id) proof.installed image
+
+combine : (out : Option Image) → link (wire inputs app) ≡ out → Accepted out → Linked
+combine none _ bad = absurd bad
+combine (some i) h _ = record { image = i; read = h; result = proof.program i h }
+
+pub linked : Linked
+linked = combine (link (wire inputs app)) refl tt
+`
+    verifyTerm(term)
+    const moved = term.replace('empty, small, empty ]', 'small, empty, empty ]')
+    assert.notEqual(moved, term)
+    assert.throws(() => verifyTerm(moved), /TypeMismatch.*bytes/)
 })

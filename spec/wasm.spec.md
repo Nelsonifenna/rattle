@@ -228,13 +228,17 @@ Read `core`, `os`, `access`, `global`, `alloc`, `heap` and `std` in the [same fi
 
 For every certificate, [read the seven tables](../tools/wasm/proofs/output/src/MirLibraries.antt) in AnTT. Check each header against the application, the record counts and the length of every name and body. Preserve trailing zeroes. Reject duplicate IDs within each table. [Prove](../tools/wasm/proofs/output/src/MirIndex.antt) that an indexed lookup agrees with a linear scan
 
-Require the [allocator name and body](../tools/wasm/proofs/output/src/MirInstalled.antt) to match the startup witness before and after the application joins the libraries. For credit, also require the host query ID to be free in every input. Apply this result to a decoded link with the same ordered function IDs
+[Recover the records](../tools/wasm/proofs/output/src/MirExpanded.antt) from the packed inputs in file order. For every successful link of those bytes, [prove](../tools/wasm/proofs/output/src/MirColumns.antt) that both readers agree on each lookup. Check function bodies by ID, function IDs by name and declaration names and bodies by ID
 
-Record the digest of the [library check](../tools/wasm/proofs/libraries.mjs) in `certificate.json`. Repeat it on replay. [Change](../tools/wasm/tests/mir.test.mjs) the compiler header, allocator name and body separately. Try a host query ID already used by `os`. Require all four checks to fail
+Require the [allocator name and body](../tools/wasm/proofs/output/src/MirInstalled.antt) to match the startup witness before and after adding the application. For credit, derive from the tables that no function takes the host query ID
+
+[Check each call](../tools/wasm/proofs/output/src/InstalledCalls.antt) against the same application and library bytes. Supply a successful link and load on x86-64. Apply the result to the decoded entry, both credit frames or every pure export. Record the digest of the [library check](../tools/wasm/proofs/libraries.mjs) in `certificate.json` and repeat it on replay
+
+[Reject](../tools/wasm/tests/mir.test.mjs) a different file order, compiler header, allocator name or body, a host query ID already used by `os` and a missing query check. Reject a [proof for another application](../tools/wasm/tests/entry.test.mjs) even when both return 42
 
 ## Start a linked program
 
-For entry, credit and `pure-u32`, [prove](../tools/wasm/proofs/output/src/MirTogether.antt) that every successful link keeps the selected function and the application’s type depth. Allow libraries before and after the application. Check the installed depth of 128 in the application itself. For credit, keep the query ID free for the host
+For entry, credit and `pure-u32`, [prove](../tools/wasm/proofs/output/src/MirTogether.antt) that every successful link keeps the selected function and the application’s type depth. Allow libraries before and after the application. Check the installed depth of 128 in the application itself. For credit, check that the host owns the query ID
 
 Require a [concrete start](../tools/wasm/proofs/output/src/MirStartup.antt) in each certificate. Link the application with the allocator type from `heap.rtm`. Run both passes of the [MIR loader](../rattle/logic/semantics/machine/src/Statics.antt). The sum and the time conversions start with one block each. Credit starts with three. Reject an invalid address, an empty substitute for the loaded memory and evidence that omits the start
 
