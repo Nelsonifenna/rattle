@@ -30,7 +30,7 @@ mod _ (id : ℕ) (r : Record) where
       go ih true e = rw e (rw e at found)
       go ih false e = rw e (ih (rw e at found))
 
-  earlier : (xs ys : List Record) → unique-ids (xs ++ ys) ≡ true →
+  pub earlier : (xs ys : List Record) → unique-ids (xs ++ ys) ≡ true →
       lookup-id id ys ≡ some r → lookup-id id (xs ++ ys) ≡ some r
   earlier [] _ _ found = found
   earlier (x ∷ xs) ys unique found = go (earlier xs ys) (has-id x.id (xs ++ ys)) refl

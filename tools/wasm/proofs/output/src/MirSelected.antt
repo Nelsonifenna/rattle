@@ -1,0 +1,113 @@
+-- A library call uses the function body selected by the linked program.
+-- The compact name and ID queries must select the very same record.
+from Prim.Native.Nat use ℕ
+from RattleLanguage.Syntax use Function
+from RattleWasmOutput.CounterLinks use Library, marked
+from RattleWasmOutput.MirDecoder use Bytes, Record, lookup-id, has-id, unique-ids, ◌>>=◌
+from RattleWasmOutput.MirExpanded use wire
+from RattleWasmOutput.MirFile use valid-rows
+from RattleWasmOutput.MirIdentity use valid
+from RattleWasmOutput.MirIndex use lookup
+from RattleWasmOutput.MirInstalled use Certified
+from RattleWasmOutput.MirLibraries use registry, Tables
+from RattleWasmOutput.MirLink use
+    Environment, Image, functions, files-of, program, link, linked, function-at, read-row
+from RattleWasmOutput.MirLookup use function, symbol, scan
+from RattleWasmOutput.MirPacked use injective
+from RattleWasmOutput.MirPayload use octets, meaning, Definition, pack
+from RattleWasmOutput.MirRead use decode-function, decode-exact
+from RattleWasmOutput.MirTogether use earlier
+from native.Bool use eqb, eqb-eq-true_iff
+from std.Bool use Bool, true, false
+from std.List use List, [], ◌∷◌
+from std.Option use Option, some, none
+from std.Path use refl, ◌≡◌, sym, ◌∙◌
+
+abbrev Named : List Record → Bytes → ℕ → Type 0
+Named rs name id = (r : Record) × (lookup-id id rs ≡ some r) × (r.name ≡ name) × (r.id ≡ id)
+
+unique-tail : (r : Record) (rs : List Record) → unique-ids (r ∷ rs) ≡ true → unique-ids rs ≡ true
+unique-tail r rs ok = choose (has-id r.id rs) refl
+  where
+    choose : (b : Bool) → has-id r.id rs ≡ b → unique-ids rs ≡ true
+    choose true e = absurd (cc (rw e at ok))
+    choose false e = rw e at ok
+
+pub by-name : (rs : List Record) (name : Bytes) (id : ℕ) → valid-rows rs ≡ true →
+    unique-ids rs ≡ true → octets name ≡ true → scan symbol (marked name) rs ≡ some id →
+    Named rs name id
+by-name [] _ _ _ _ _ bad = absurd (cc bad)
+by-name (r ∷ rs) name id ok unique n hit =
+    choose (by-name rs name id (grind_qf only ok) (unique-tail r rs unique) n)
+        (eqb (marked name) (marked r.name)) refl
+  where
+    choose : (scan symbol (marked name) rs ≡ some id → Named rs name id) →
+        (b : Bool) → eqb (marked name) (marked r.name) ≡ b → Named (r ∷ rs) name id
+    choose ih false h =
+        let rest = ih (rw h at hit) in
+        (rest.0, earlier id rest.0 [ r ] rs unique rest.1, rest.2, rest.3)
+    choose _ true h =
+        let same : r.id ≡ id = cc (rw h at hit) in
+        let nm = injective name r.name n (grind_qf only ok)
+            ((eqb-eq-true_iff (marked name) (marked r.name)).0 h) in
+        (r, rw ((eqb-eq-true_iff id r.id).1 (sym same)) refl, sym nm, same)
+
+pub by-id : (rs : List Record) (id : ℕ) (r : Record) (bytes : Bytes) →
+    valid-rows rs ≡ true → octets bytes ≡ true → lookup-id id rs ≡ some r →
+    scan function id rs ≡ some (marked bytes) → r.body ≡ bytes
+by-id [] _ _ _ _ _ bad _ = absurd (cc bad)
+by-id (row ∷ rs) id r bytes ok b found hit =
+    choose (by-id rs id r bytes (grind_qf only ok) b) (eqb id row.id) refl
+  where
+    choose : (lookup-id id rs ≡ some r → scan function id rs ≡ some (marked bytes) → r.body ≡ bytes) →
+        (test : Bool) → eqb id row.id ≡ test → r.body ≡ bytes
+    choose ih false e = ih (rw e at found) (rw e at hit)
+    choose _ true e =
+        let same : row ≡ r = cc (rw e at found) in
+        rw (← same) (injective row.body bytes (grind_qf only ok) b (cc (rw e at hit)))
+
+pub record Matches (i : Image) (name : Bytes) (id : ℕ) (body : Bytes) : Type 0 where
+  pub found : lookup-id id (functions i) ≡ some (record { id = id; name = name; body = body })
+  pub definition : Definition
+  pub reads : decode-function body ≡ some definition
+  pub exact : pack definition ≡ some body
+  pub calls : (env : Environment) → (program env i).functions id ≡ some (meaning definition)
+
+abbrev Columns : Option Tables → Bytes → ℕ → Bytes → Type 0
+Columns none _ _ _ = ⊥
+Columns (some tables) name id body =
+    (octets name ≡ true) × (octets body ≡ true) ×
+    (lookup (marked name) tables.linked.names ≡ some id) ×
+    (lookup id tables.linked.functions ≡ some (marked body))
+
+abbrev pub Query : Bytes → List Library → Bytes → ℕ → Bytes → Type 0
+Query app xs = Columns (registry app xs)
+
+pub select : {app : Bytes} {xs : List Library} {host : Option ℕ} (c : Certified app xs host) →
+    (i : Image) → link (wire xs app) ≡ some i →
+    (name : Bytes) (id : ℕ) (body : Bytes) → Query app xs name id body → Matches i name id body
+select {app} {xs} c i read name id body q =
+    let query : Columns (some c.installed.tables) name id body = rw c.installed.read at q in
+    let bound = c.program i read in
+    let proof = linked (wire xs app) i read in
+    let rows = (valid (wire xs app) (files-of i) proof.parsed).0 in
+    let picked = by-name (functions i) name id rows proof.distinct-functions query.0
+          (sym (bound.queries symbol (marked name)) ∙ query.2) in
+    let contents = by-id (functions i) id picked.0 body rows query.1 picked.1
+          (sym (bound.queries function id) ∙ query.3) in
+    let row : Record = record { id = id; name = name; body = body } in
+    let same : picked.0 ≡ row = λ j. record {
+            id = picked.3 j; name = picked.2 j; body = contents j } in
+    let found : lookup-id id (functions i) ≡ some row = rw same at picked.1 in
+    let decoded = proof.bodies in
+    let answer = read-row decode-function (functions i) id row decoded found in
+    record {
+      found = found; definition = answer.0; reads = answer.1;
+      exact = decode-exact body answer.0 answer.1;
+      calls = λ env. rw (found, answer.1) refl
+    }
+
+pub enters : (i : Image) (name : Bytes) (id : ℕ) (body : Bytes) →
+    Matches i name id body → (f : Function) →
+    (decode-function body >>= λ d. some (meaning d)) ≡ some f → function-at i id ≡ some f
+enters i name id body picked f same = rw picked.found same

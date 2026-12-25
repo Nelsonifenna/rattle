@@ -182,7 +182,7 @@ linked bs i ok = go (traverse decode-file bs) refl
 
 -- An ID in either table denotes a decoded value. An unused row cannot
 -- be left as an unchecked byte string.
-read-row : {A : Type 0} (read : Bytes → Option A) (rows : List Record) (id : ℕ) (r : Record) →
+pub read-row : {A : Type 0} (read : Bytes → Option A) (rows : List Record) (id : ℕ) (r : Record) →
     complete read rows ≡ true → lookup-id id rows ≡ some r →
     (x : A) × (read r.body ≡ some x)
 read-row read [] _ _ _ bad = absurd (cc bad)

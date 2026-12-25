@@ -126,3 +126,5 @@ pub mod LoopTrace
 pub mod LoopSource
 pub mod LoopGuest
 pub mod LoopInstalled
+pub mod MirSelected
+pub mod WrappingAdd
