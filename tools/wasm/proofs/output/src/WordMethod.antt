@@ -11,7 +11,8 @@ from RattleLanguage.Types use scalar
 from RattleTrees.Proofs.Tree use pure-bind
 from RattleTrees.Tree use pure
 from RattleWasmOutput.CounterLinks use Library
-from RattleWasmOutput.MirDecoder use Bytes
+from RattleWasmOutput.MirDecoder use Bytes, lookup-id
+from RattleWasmOutput.MirUnpack use row
 from RattleWasmOutput.MirExpanded use wire
 from RattleWasmOutput.MirInitial use native
 from RattleWasmOutput.MirInstalled use Certified
@@ -24,7 +25,7 @@ from RattleWasmOutput.StructuredSource use SFunc, lower-func, sseq, sassign, sre
 from package.native.Bool use leb, leb-eq-true_iff, leb-eq-false_iff
 from package.native.Nat use add-zero, sub-zero, mod-lt, mod-eq_of_lt, add-mod_left
 from std.Bool use Bool, true, false
-from std.List use List, [], ◌∷◌, ◌++◌
+from std.List use List, [], ◌∷◌, ◌++◌, map
 from std.Option use Option, some
 from std.Path use refl, ◌≡◌
 
@@ -63,17 +64,24 @@ definition x = lower-func (method x)
 abbrev pub body : Op → Bytes
 body x = encode-function (definition x)
 
+-- The first file is core.rtm. Require this same record there so that
+-- adding a definition to the application cannot stand in for the library.
+abbrev pub InCore : Op → List Library → Type 0
+InCore _ [] = ⊥
+InCore x (lib ∷ _) = lookup-id (id x) (map row lib.functions) ≡
+    some (record { id = id x; name = name x; body = body x })
+
 abbrev pub Present : Op → Bytes → List Library → Type 0
-Present x app xs = Query app xs (name x) (id x) (body x)
+Present x app xs = Query app xs (name x) (id x) (body x) × InCore x xs
 
 pub resolves : {app : Bytes} {xs : List Library} {host : Option ℕ} (x : Op) (c : Certified app xs host) →
     (i : Image) → link (wire xs app) ≡ some i → Present x app xs → function-at i (id x) ≡ some (definition x)
 resolves plus c i parsed h =
-    enters i _ _ _ (select c i parsed _ _ _ h) (definition plus) refl
+    enters i _ _ _ (select c i parsed _ _ _ h.0) (definition plus) refl
 resolves minus c i parsed h =
-    enters i _ _ _ (select c i parsed _ _ _ h) (definition minus) refl
+    enters i _ _ _ (select c i parsed _ _ _ h.0) (definition minus) refl
 resolves times c i parsed h =
-    enters i _ _ _ (select c i parsed _ _ _ h) (definition times) refl
+    enters i _ _ _ (select c i parsed _ _ _ h.0) (definition times) refl
 
 abbrev pub apply : Op → ℕ → ℕ → ℕ
 apply plus a b = (a + b) % 2 ^ 32

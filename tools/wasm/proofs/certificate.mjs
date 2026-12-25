@@ -6,7 +6,7 @@ import { build, compile, sha } from '../driver.mjs'
 import { checkMemory } from './address.mjs'
 import { checkEntry, checker, entryOperands, root, verifyApplication } from './entry.mjs'
 import { depositTerm, checkCalls } from './deposit.mjs'
-import { checkLibrary } from './pure.mjs'
+import { checkLibrary, libraryScope } from './pure.mjs'
 import { checkEcho } from './echo.mjs'
 import { installedLibraries } from './libraries.mjs'
 
@@ -69,9 +69,9 @@ export function inspectMemory(project) {
         rmSync(scratch, { recursive: true, force: true })
     }
 }
-function select(profile, source, contracts) {
+function select({ profile, exports }, source, contracts) {
     if (profile === 'node') return 'u8-entry'
-    if (profile === 'library') return sha(source) === contracts.credit.source ? 'credit' : 'pure-u32'
+    if (profile === 'library') return sha(source) === contracts.credit.source ? 'credit' : libraryScope(exports)
     if (profile === 'ffi' && sha(source) === contracts.echo.source) return 'echo'
     throw Error('No translation theorem for this profile')
 }
@@ -83,9 +83,11 @@ export async function certify(project, verify) {
     const saved = verify ? read(file, 'utf8') : null
     const source = read(join(project, 'main.rt'))
     const report = read(join(bundle, 'build.json'))
-    const { profile } = JSON.parse(report)
+    const recorded = JSON.parse(report)
+    const { profile } = recorded
     const contracts = JSON.parse(read(join(root, 'contracts.json')))
-    const scope = select(profile, source, contracts)
+    const scope = select(recorded, source, contracts)
+    const arithmetic = scope === 'pure-u32' || scope === 'word-u32'
     // A stale certificate cannot make an unsupported program eligible.
     if (scope === 'u8-entry') entryOperands(source)
     const contract = contracts[scope]
@@ -143,7 +145,7 @@ export async function certify(project, verify) {
         } else {
             writeFileSync(join(scratch, 'main.rt'), source)
             evidence =
-                scope === 'pure-u32'
+                arithmetic
                     ? checkLibrary(project, scratch, contract.assumptions, kit)
                     : await checkEntry(scratch, contract.assumptions, kit)
         }
@@ -162,7 +164,7 @@ export async function certify(project, verify) {
         else writeFileSync(file, encoded, { flag: 'wx' })
         return {
             scope,
-            ...(scope === 'pure-u32' ? { exports: rebuilt.exports.map(({ name }) => name) } : {}),
+            ...(arithmetic ? { exports: rebuilt.exports.map(({ name }) => name) } : {}),
             module: rebuilt.module,
             proof: rebuilt.proof,
             assumptions: contract.assumptions

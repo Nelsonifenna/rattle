@@ -81,9 +81,13 @@ export function libraries(files = mirFiles()) {
     return `[ ${rows.join(',\n    ')} ]`
 }
 
+// Check the octets and both linked lookups, then require the same
+// physical record in the first library, core.rtm.
+export const coreMethod = '((refl, refl, refl, refl), refl)'
+
 // Use the same host ID in the library scan and in the call proof.
 function hostQuery(scope) {
-    if (scope === 'u8-entry' || scope === 'pure-u32')
+    if (scope === 'u8-entry' || scope === 'pure-u32' || scope === 'word-u32')
         return { imports: 'from std.Option use none', query: 'none', free: 'tt' }
     assert.ok(scope === 'credit' || scope === 'echo', 'Unknown host contract')
     const module = scope === 'echo' ? 'EchoSource' : 'Deposit'

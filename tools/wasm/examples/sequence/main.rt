@@ -1,0 +1,13 @@
+pub fn advance(sequence: u32, count: u32) -> u32 {
+    sequence.wrapping_add(count)
+}
+
+pub fn distance(next: u32, first: u32) -> u32 {
+    next.wrapping_sub(first)
+}
+
+pub fn stride(batches: u32, size: u32) -> u32 {
+    batches.wrapping_mul(size)
+}
+
+fn main() {}

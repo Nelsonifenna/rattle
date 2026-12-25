@@ -15,7 +15,7 @@ mkdir -p "$work/examples/echo"
 cp "$here"/tests/echo/{main.rt,ffi.json,ffi.mjs} "$work/examples/echo/"
 (
     cd "$here/examples"
-    cp --parents {seconds,credit}/{main.rt,ffi.json,main.mjs} credit/{main.cpp,main.swift} \
+    cp --parents {seconds,sequence,credit}/{main.rt,ffi.json,main.mjs} credit/{main.cpp,main.swift} \
         credit/go/{go.mod,go.sum,main.go} credit/rust/{Cargo.toml,Cargo.lock,credit.h,src/lib.rs,src/main.rs} \
         "$work/examples/"
 )

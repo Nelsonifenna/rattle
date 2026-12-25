@@ -9,7 +9,7 @@ const home = resolve(process.env.RATTLE_HOST_HOME || join(import.meta.dirname, '
 const { compile, identity } = await import(pathToFileURL(join(home, 'driver.mjs')))
 const { execute } = await import(pathToFileURL(join(home, 'host.mjs')))
 const { list } = await import(pathToFileURL(join(home, 'proofs/deposit.mjs')))
-const { installedLibraries } = await import(pathToFileURL(join(home, 'proofs/libraries.mjs')))
+const { coreMethod, installedLibraries } = await import(pathToFileURL(join(home, 'proofs/libraries.mjs')))
 const { verifyTerm } = await import(pathToFileURL(join(home, 'proofs/entry.mjs')))
 
 function build(t, text) {
@@ -60,7 +60,7 @@ ${label} = record {
 
 function check(app, profile) {
     const kit = installedLibraries(app.mir, 'u8-entry')
-    const methods = profile === 'empty' ? 'tt' : '(refl, refl, refl, refl)'
+    const methods = profile === 'empty' ? 'tt' : coreMethod
     const claim = `pub mod Proof
 from Application.Proof use application
 from RattleWasmOutput.LoopApplication use Certificate, certify
