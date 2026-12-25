@@ -6,7 +6,7 @@ from RattleLanguage.Syntax use
     loop as mir-loop, otherwise, seq, skip, switch, with_storage
 from RattleWasmOutput.Counter use parse-method, read-requests
 from RattleWasmOutput.CounterCode use
-    Code, access, block, branch, branch-if, call, choose, done, get, loop, plain, push, put,
+    Code, access, block, branch, branch-if, call, indirect, choose, done, get, loop, plain, push, put,
     read-global, table, tee, write-global
 from RattleWasmOutput.CounterImage use Image, Program, instantiate, resolve
 from RattleWasmOutput.CounterLinks use Binding
@@ -44,8 +44,10 @@ abbrev calls : Code → List ℕ
 calls done = []
 calls (block _ body k) = calls body ++ calls k
 calls (loop body k) = calls body ++ calls k
-calls (choose a b k) = calls a ++ calls b ++ calls k
+calls (choose _ a b k) = calls a ++ calls b ++ calls k
 calls (call i k) = i ∷ calls k
+-- Counter uses the direct decoder. It rejects a table call before this comparison.
+calls (indirect _ k) = calls k
 calls (branch _ k) = calls k
 calls (branch-if _ k) = calls k
 calls (table _ _ k) = calls k

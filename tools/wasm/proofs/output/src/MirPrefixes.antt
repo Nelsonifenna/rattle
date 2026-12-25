@@ -16,7 +16,7 @@ from std.Logic use inl, inr
 from std.Option use some, some-injective
 from std.Path use refl, ◌≡◌, ap, sym, ◌∙◌
 
-growth : (xs ys : List Event) → Adds xs ys →
+pub growth : (xs ys : List Event) → Adds xs ys →
     (length xs ≤ length ys) × (length ys ≤ suc (length xs))
 growth xs ys (inl same) = rw same (omega, omega)
 growth xs ys (inr (e, same)) = rw (same, length-append xs [ e ]) (omega, omega)

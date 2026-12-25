@@ -1,14 +1,15 @@
 -- The two bytes cross a 4 KiB boundary in the guest. The MIR pointer
 -- addresses a different block. Both machines send "AB" and return 2.
 from Prim.Native.Nat use ℕ, ◌+◌
-from RattleDenotation.Platform use OpenCall, requested
+from RattleDenotation.Platform use OpenCall, requested, Event
 from RattleDenotation.Program use Program
 from RattleIntegers.Integer use pos
 from RattleLanguage.Bytes use range
-from RattleLanguage.Syntax use u64
+from RattleLanguage.Syntax use u8, u64
 from RattleLanguage.Target use x86_64
 from RattleLanguage.Value use Value, ptr, int, byte, no_provenance
 from RattleMachine.History use empty_history
+from RattleMachine.Machine use returned, Outcome
 from RattleMachine.World use World, start_call
 from RattleMachineTests.Linux use linux
 from RattleMemory.Memory use new_block, pages, pointer_into
@@ -17,12 +18,16 @@ from RattleWasmOutput.CounterCode use call, done as end
 from RattleWasmOutput.CounterImage use Program as Guest
 from RattleWasmOutput.CounterMachine use State, Store, frame, active, tick, step, write, unsupported
 from RattleWasmOutput.CounterMemory use store
+from RattleWasmOutput.CounterTrace use Path, more as then, reply, stop as here
 from RattleWasmOutput.Entry use literal-rhs
+from RattleWasmOutput.FiniteSimulation use
+    Walk, Lifted, Phase, busy, guest as executing, instruction, publish, resume, erase
+from RattleWasmOutput.Simulation use more, stop
 from RattleWasmOutput.GuestWrite use Buffer, from-memory
 from RattleWasmOutput.MirEvents use Raised
 from RattleWasmOutput.MirTransfer use read, Buffer as Source
 from RattleWasmOutput.Trace use program
-from RattleWasmOutput.WasiSimulation use wasi-write-request
+from RattleWasmOutput.WasiSimulation use wasi-write-request, wasi-write-events
 from std.List use List, [], ◌∷◌
 from std.Path use refl, ◌≡◌
 
@@ -30,7 +35,7 @@ abbrev mem : Store
 mem = record { heap = 0; stack = 0; pages = 1; ram = store [] 4095 2 16961 }
 
 abbrev g : Guest
-g = record { entry = 5; imports = 5; pages = 1; stack = 0; heap = 0; memory = mem.ram; functions = [] }
+g = record { entry = 5; imports = 5; write-slot = 3; pages = 1; stack = 0; heap = 0; memory = mem.ram; functions = [] }
 
 abbrev before : ℕ → State
 before address = active (frame (call 3 end) [ 2, address, 1, 7 ] 0 0 1 []) [] mem
@@ -38,7 +43,7 @@ before address = active (frame (call 3 end) [ 2, address, 1, 7 ] 0 0 1 []) [] me
 abbrev after : State
 after = active (frame end [ 2, 7 ] 0 0 1 []) [] mem
 
-pub guest : Buffer (tick g (before 4095)) 1 4095 2 [ 65, 66 ] after
+pub guest : Buffer 3 (tick g (before 4095)) 1 4095 2 [ 65, 66 ] after
 guest = from-memory g (before 4095) 1 4095 2 [ 65, 66 ] after refl
 
 pub outside : step g (before 65535) ≡ unsupported
@@ -82,3 +87,33 @@ origin = evidence _ refl read-both
 
 pub source : Source world [ 65, 66 ]
 source = read p refl world 0 1 [ 65, 66 ] origin
+
+-- Split this instruction into a request and its reply. Forgetting the
+-- host turns must recover the same instruction with its original reply.
+abbrev out : Outcome
+out = returned (int u8 (pos 2))
+
+abbrev seen : List Event
+seen = wasi-write-events 0 1 [ 65, 66 ] (pos 2)
+
+abbrev at-call : List Event
+at-call = [ requested 0 (wasi-write-request 1 [ 65, 66 ]) ]
+
+abbrev path : Path g (before 4095) 1
+path = then reply here
+
+abbrev begin : Phase
+begin = busy (executing 2 (before 4095)) [] [ at-call, seen ]
+
+abbrev end-at : Phase
+end-at = busy (executing 1 after) seen []
+
+abbrev split : Walk p g out seen begin end-at
+split = more (instruction reply)
+    (more (publish omega) (more (publish omega) (more resume stop)))
+
+pub exact : Lifted p g out seen path begin end-at
+exact = record { walk = split; exact = refl }
+
+pub no-lost-write : erase p g out seen split ≡ [] → ⊥
+no-lost-write bad = cc bad

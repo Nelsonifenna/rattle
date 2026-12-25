@@ -2,11 +2,13 @@
 -- exported entry, callback slots and active data. The engine validates
 -- the binary first. AnTT checks each physical extent before executing it.
 from Prim.Native.Nat use shift_left, suc, zero, ℕ, ◌+◌, ◌-◌
+from RattleWasmOutput.CounterCode use Table
 from RattleWasmOutput.CounterImage use Image, Program, functions, layout, resolve, size
 from RattleWasmOutput.CounterMachine use State, Store, active, frame
 from RattleWasmOutput.CounterMemory use Bytes, initialize
+from RattleWasmOutput.Source use ascii
 from RattleWasmOutput.Sections use
-    HostHeader, counter-names, counter-segments, host-header, host-signature, ◌>>=◌
+    HostHeader, equal, counter-names, counter-segments, host-header, host-signature, ◌>>=◌
 from native.Bool use eqb, ltb
 from native.List use get_elem?, length
 from std.Bool use Bool, cond, ◌&&◌
@@ -30,6 +32,28 @@ abbrev segments : Bytes → Option (List (ℕ × Bytes))
 segments [] = some []
 segments bytes = counter-segments bytes
 
+-- The active element segment starts at one. Keep the null entry
+-- and all unmatched entries in place. A lookup can only dispatch to
+-- an initialized function with the requested parameter and result types.
+abbrev compatible : HostHeader → (Bytes × Bytes) → ℕ → Option ℕ
+compatible h sig i = host-signature h (i - length h.imports) >>= λ actual.
+    cond (equal sig.0 actual.0 && equal sig.1 actual.1) (some i) none
+
+abbrev slots : HostHeader → (Bytes × Bytes) → Bytes → List (Option ℕ)
+slots _ _ [] = []
+slots h sig (i ∷ rest) = compatible h sig i ∷ slots h sig rest
+
+abbrev pub table : HostHeader → Table
+table h ty = get_elem? h.types ty >>= λ sig. some (none ∷ slots h sig h.callbacks)
+
+-- The first system call emitted by the compiler can be report or
+-- write. The entry proof checks the name and type of every import.
+abbrev write-slot : HostHeader → ℕ
+write-slot h = elim (get_elem? h.imports 3) [
+    | some row ↦ cond (equal row.name (ascii "report")) 4 3
+    | none ↦ 3
+  ]
+
 abbrev pub decode : Image → Option Guest
 decode file = host-header file.header >>= λ h.
     cond
@@ -43,11 +67,12 @@ decode file = host-header file.header >>= λ h.
           program = record {
             entry = h.entry;
             imports = length h.imports;
+            write-slot = write-slot h;
             pages = h.pages;
             stack = h.stack;
             heap = h.heap;
             memory = memory;
-            functions = functions (host-signature h) 0 file.bodies;
+            functions = functions (table h) (host-signature h) 0 file.bodies;
           };
         }))
       none

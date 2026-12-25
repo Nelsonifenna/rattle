@@ -1,0 +1,58 @@
+-- Discharge a finite guest tree directly from the two executables.
+-- Plans choose memory placements and grant decisions on the source
+-- machine. They supply neither the trace nor the expected outcome.
+from Prim.Native.Nat use ℕ
+from RattleDenotation.Platform use Event, map_refused
+from RattleIntegers.Integer use pos
+from RattleLanguage.Syntax use AbortKind, u8
+from RattleLanguage.Value use int
+from RattleMachine.Machine use returned, aborted
+from RattleWasmOutput.CounterLinks use Library
+from RattleWasmOutput.CounterSource use program, check, witness
+from RattleWasmOutput.CounterTrace use Dialogue, allocate, send, finish, abort
+from RattleWasmOutput.GuestPaths use Allowed
+from RattleWasmOutput.MemorySimulation use abort-kind-of
+from RattleWasmOutput.MirDecoder use Bytes
+from RattleWasmOutput.MirPackage use Link
+from RattleWasmOutput.WasiSimulation use wasi-write-events
+from std.Bool use Bool
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Option use Option, some, none
+from std.Path use refl, ◌≡◌
+
+pub data Plan : Type 0 where
+  branch : Plan → Plan → Plan
+  leaf : List Bool → Plan
+
+mod _ (mir : Bytes) (xs : List Library) where
+  abbrev Result : List Event → List Bool → Option AbortKind → Type 0
+  Result tr answers (some kind) = check mir xs answers (aborted kind) tr
+  Result _ _ none = ⊥
+
+  abbrev pub Check : List Event → Dialogue → Plan → Type 0
+  Check tr (allocate _ size a b) (branch l r) =
+      Check tr a l × Check (tr ++ [ map_refused size ]) b r
+  Check tr (send fd _ n payload rest) plan =
+      Check (tr ++ wasi-write-events 0 fd payload (pos n)) rest plan
+  Check tr (finish n) (leaf answers) =
+      check mir xs answers (returned (int u8 (pos n))) tr
+  Check tr (abort reason) (leaf answers) = Result tr answers (abort-kind-of reason)
+  Check _ _ _ = ⊥
+
+  mod _ (joined : Link mir xs) where
+    aborted-run : (tr : List Event) (answers : List Bool) (reason : ℕ) (kind : Option AbortKind) →
+        abort-kind-of reason ≡ kind → Result tr answers kind →
+        Allowed (program xs joined.application) tr (abort reason)
+    aborted-run tr answers _ (some kind) same ok =
+        (kind, same, witness joined answers (aborted kind) tr ok)
+    aborted-run _ _ _ none _ bad = absurd bad
+
+    pub sound : (tr : List Event) (d : Dialogue) (plan : Plan) →
+        Check tr d plan → Allowed (program xs joined.application) tr d
+    sound tr (allocate _ size a b) (branch l r) ok =
+        (sound tr a l ok.0, sound (tr ++ [ map_refused size ]) b r ok.1)
+    sound tr (send fd _ n payload rest) plan ok =
+        sound (tr ++ wasi-write-events 0 fd payload (pos n)) rest plan ok
+    sound tr (finish n) (leaf answers) ok = witness joined answers (returned (int u8 (pos n))) tr ok
+    sound tr (abort reason) (leaf answers) ok = aborted-run tr answers reason _ refl ok
+    sound _ _ _ bad = absurd bad

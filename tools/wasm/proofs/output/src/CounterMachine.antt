@@ -1,15 +1,17 @@
 -- The engine decides memory.grow. Each import suspends with its index,
 -- the caller continuation and the unchanged store.
 from Prim.Native.Nat use shift_left, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌
+from RattleWasm.Typing use memory-exponent
+from RattleWasmOutput.MemoryRead use extend
 from RattleWasmOutput.CounterCode use
-    Code, access, block, branch, branch-if, call, choose, done, get, loop, plain, push, put,
+    Code, access, block, branch, branch-if, call, indirect, choose, done, get, loop, plain, push, put,
     read-global, table, tee, write-global
 from RattleWasmOutput.CounterImage use Function, Program, resolve
 from RattleWasmOutput.CounterInteger use integer
 from RattleWasmOutput.CounterMemory use
     Bytes, Memory, clear, fits, insert, load, slice, store, unpack
 from native.Bool use eqb, leb, ltb
-from native.List use take
+from native.List use get_elem?, take
 from std.Bool use Bool, cond, true, false, ◌&&◌, ◌||◌
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Option use Option, none, some
@@ -68,6 +70,12 @@ lookup _ [] other = other
 lookup zero (x ∷ _) _ = x
 lookup (suc n) (_ ∷ rest) other = lookup n rest other
 
+-- The Core integer model already gives the width and sign extension.
+-- Floating loads and stores keep the bit pattern of the entire lane.
+abbrev width : ℕ → ℕ
+width op = cond (eqb op 43 || eqb op 57) 8
+    (cond (eqb op 42 || eqb op 56) 4 (shift_left 1 (memory-exponent op)))
+
 mod _ (p : Program) (ls bound results : ℕ) (labels : List Label) (cs : List Frame)
     (st : Store) where
   abbrev continue : Code → Bytes → State
@@ -86,6 +94,10 @@ mod _ (p : Program) (ls bound results : ℕ) (labels : List Label) (cs : List Fr
       defined : Option Function → Step
       defined none = unsupported
       defined (some f) = invoke f k (parameters f.parameters stack 0)
+
+  abbrev dispatch-slot : Option (Option ℕ) → Code → Bytes → Step
+  dispatch-slot (some (some i)) k stack = dispatch i k stack
+  dispatch-slot _ _ _ = trap
 
   abbrev jump : ℕ → List Label → Bytes → Step
   jump zero [] stack = resume results stack cs st
@@ -113,9 +125,10 @@ mod _ (p : Program) (ls bound results : ℕ) (labels : List Label) (cs : List Fr
   commit k stack updated = next (active (frame k stack ls bound results labels) cs updated)
 
   abbrev read-memory : ℕ → ℕ → Code → Bytes → Step
-  read-memory width address k stack =
-      cond (fits st.pages address width) (next (continue k (load st.ram address width ∷ stack)))
-        trap
+  read-memory op address k stack =
+      let n = width op in
+      cond (fits st.pages address n)
+        (next (continue k (extend op n (load st.ram address n) ∷ stack))) trap
 
   abbrev save : ℕ → ℕ → ℕ → Code → Bytes → Step
   save width address value k stack =
@@ -124,21 +137,12 @@ mod _ (p : Program) (ls bound results : ℕ) (labels : List Label) (cs : List Fr
 
   abbrev write-memory : ℕ → ℕ → ℕ → Code → Bytes → Step
   write-memory _ _ _ _ [] = unsupported
-  write-memory op off value k (a ∷ s) =
-      let at = a + off in
-      cond (eqb op 54) (save 4 at value k s) (
-        cond (eqb op 55) (save 8 at value k s) (
-          cond (eqb op 58) (save 1 at value k s)
-            (cond (eqb op 59) (save 2 at value k s) unsupported)))
+  write-memory op off value k (a ∷ s) = save (width op) (a + off) value k s
 
   abbrev memory : ℕ → ℕ → Code → Bytes → Step
   memory _ _ _ [] = unsupported
   memory op off k (x ∷ s) =
-      let at = x + off in
-      cond (eqb op 40 || eqb op 53) (read-memory 4 at k s) (
-        cond (eqb op 41) (read-memory 8 at k s) (
-          cond (eqb op 45) (read-memory 1 at k s)
-            (cond (eqb op 47) (read-memory 2 at k s) (write-memory op off x k s))))
+      cond (ltb op 54) (read-memory op (x + off) k s) (write-memory op off x k s)
 
   abbrev bulk : ℕ → Code → Bytes → Step
   bulk op k (n ∷ source ∷ dest ∷ s) =
@@ -191,11 +195,12 @@ mod _ (p : Program) (ls bound results : ℕ) (labels : List Label) (cs : List Fr
   execute (write-global (suc zero) k) (x ∷ s) = commit k s (record st { heap = x })
   execute (block n body k) s = label n k body k s
   execute (loop body k) s = label 0 (loop body k) body k s
-  execute (choose t f k) (x ∷ s) = label 0 k (cond (eqb x 0) f t) k s
+  execute (choose n t f k) (x ∷ s) = label n k (cond (eqb x 0) f t) k s
   execute (branch n _) s = jump n labels s
   execute (branch-if n k) (x ∷ s) = cond (eqb x 0) (next (continue k s)) (jump n labels s)
   execute (table targets other _) (x ∷ s) = jump (lookup x targets other) labels s
   execute (call i k) s = dispatch i k s
+  execute (indirect slots k) (x ∷ s) = dispatch-slot (get_elem? slots x) k s
   execute (access op off k) s = memory op off k s
   execute (plain op k) s = simple op k s
   execute _ _ = unsupported
@@ -204,19 +209,19 @@ abbrev pub tick : Program → State → Step
 tick p (active (frame code stack ls bound results labels) cs st) =
     execute p ls bound results labels cs st code stack
 
--- Counter imports abort at slot zero and sys.write at slot three.
--- Its host accepts the full payload or stops before returning.
-abbrev pub counter : Step → Step
-counter (request-host zero (active (frame _ (x ∷ _) _ _ _ _) _ _)) = aborted x
-counter (request-host (suc (suc (suc zero)))
+-- Slot zero reports aborts. Resolve sys.write in this module before
+-- inspecting the three arguments of a request to the host.
+abbrev pub counter : ℕ → Step → Step
+counter _ (request-host zero (active (frame _ (x ∷ _) _ _ _ _) _ _)) = aborted x
+counter slot (request-host (suc i)
     (active (frame k (n ∷ ptr ∷ fd ∷ stack) ls bound results labels) cs st)) =
-    cond ((eqb fd 1 || eqb fd 2) && fits st.pages ptr n)
+    cond (eqb (suc i) slot && ((eqb fd 1 || eqb fd 2) && fits st.pages ptr n))
       (write fd ptr n (unpack n (load st.ram ptr n))
         (active (frame k (n ∷ stack) ls bound results labels) cs st)) unsupported
-counter other = other
+counter _ other = other
 
 abbrev pub step : Program → State → Step
-step p s = counter (tick p s)
+step p s = counter p.write-slot (tick p s)
 
 -- Only the host can report a write or an abort. A guest instruction
 -- can ask for either by calling an import with its operands intact.
@@ -266,26 +271,24 @@ mod _ (p : Program) (ls bound results : ℕ) (labels : List Label) (cs : List Fr
       found none = tt
       found (some a) = invoke-raw a k (parameters a.parameters s 0)
 
+  slot-raw : (target : Option (Option ℕ)) (k : Code) (s : Bytes) →
+      Raw (dispatch-slot p ls bound results labels cs st target k s)
+  slot-raw (some (some i)) k s = call-raw i k s
+  slot-raw _ _ _ = tt
+
   saved : (n a x : ℕ) (k : Code) (s : Bytes) → Raw (save p ls bound results labels cs st n a x k s)
   saved n a _ _ _ = either (fits st.pages a n) tt tt
 
   stored : (op off x : ℕ) (k : Code) (s : Bytes) →
       Raw (write-memory p ls bound results labels cs st op off x k s)
   stored _ _ _ _ [] = tt
-  stored op off x k (a ∷ s) = either (eqb op 54) (saved 4 (a + off) x k s) (
-      either (eqb op 55) (saved 8 (a + off) x k s) (
-        either (eqb op 58) (saved 1 (a + off) x k s)
-          (either (eqb op 59) (saved 2 (a + off) x k s) tt)))
+  stored op off x k (a ∷ s) = saved (width op) (a + off) x k s
 
   accessed : (op off : ℕ) (k : Code) (s : Bytes) →
       Raw (memory p ls bound results labels cs st op off k s)
   accessed _ _ _ [] = tt
-  accessed op off k (x ∷ s) =
-      let at = x + off in
-      either (eqb op 40 || eqb op 53) (either (fits st.pages at 4) tt tt) (
-        either (eqb op 41) (either (fits st.pages at 8) tt tt) (
-          either (eqb op 45) (either (fits st.pages at 1) tt tt)
-            (either (eqb op 47) (either (fits st.pages at 2) tt tt) (stored op off x k s))))
+  accessed op off k (x ∷ s) = either (ltb op 54)
+      (either (fits st.pages (x + off) (width op)) tt tt) (stored op off x k s)
 
   copied : (op : ℕ) (k : Code) (s : Bytes) → Raw (bulk p ls bound results labels cs st op k s)
   copied op k (n ∷ source ∷ dest ∷ s) =
@@ -324,11 +327,12 @@ mod _ (p : Program) (ls bound results : ℕ) (labels : List Label) (cs : List Fr
   instruction (write-global (suc zero) _) (_ ∷ _) = tt
   instruction (block _ _ _) _ = tt
   instruction (loop _ _) _ = tt
-  instruction (choose _ _ _) (_ ∷ _) = tt
+  instruction (choose _ _ _ _) (_ ∷ _) = tt
   instruction (branch i _) s = jump-raw i labels s
   instruction (branch-if i _) (x ∷ s) = either (eqb x 0) tt (jump-raw i labels s)
   instruction (table ids other _) (x ∷ s) = jump-raw (lookup x ids other) labels s
   instruction (call i k) s = call-raw i k s
+  instruction (indirect slots k) (x ∷ s) = slot-raw (get_elem? slots x) k s
   instruction (access op off k) s = accessed op off k s
   instruction (plain op k) s = simple-raw op k s
   instruction _ _ = tt

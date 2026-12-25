@@ -1,4 +1,4 @@
--- Match any finite dialogue of the single-threaded integer machine.
+-- Match any finite dialogue of the single-threaded guest.
 -- Growth may recur between writes. Check both replies at the point
 -- where the guest asks, then use the events of the chosen branch.
 from Prim.Native.Nat use ℕ, suc, zero, ◌+◌
@@ -7,7 +7,7 @@ from RattleDenotation.Program use Program
 from RattleIntegers.Integer use pos
 from RattleLanguage.Syntax use AbortKind, heap_overflow, u8
 from RattleLanguage.Value use int
-from RattleMachine.Machine use MayEnd, returned, aborted
+from RattleMachine.Machine use MayEnd, Outcome, stopped, faulted, returned, aborted
 from RattleWasmOutput.CounterImage use Program as Guest
 from RattleWasmOutput.CounterMachine use State, Step, step
 from RattleWasmOutput.CounterPaths use Emits, Extendible, Paths
@@ -41,17 +41,25 @@ covered p tr (allocate _ size a b) proof =
 covered p tr d proof = forced p tr d proof
 
 -- The same MIR execution can continue after a time or output limit.
-pub continue : (p : Program) (tr : List Event) (d : Dialogue) → Allowed p tr d → Extendible p tr
-continue p tr (allocate _ _ a _) ok = continue p tr a ok.0
-continue p tr (send fd _ n b r) ok =
+abbrev pub Continuation : Program → List Event → Type 0
+Continuation p tr = (out : Outcome) × (rest : List Event) ×
+    (out ≡ stopped → ⊥) × (out ≡ faulted → ⊥) × MayEnd p entry out (tr ++ rest)
+
+pub extend : (p : Program) (tr : List Event) (d : Dialogue) → Allowed p tr d → Continuation p tr
+extend p tr (allocate _ _ a _) ok = extend p tr a ok.0
+extend p tr (send fd _ n b r) ok =
     let pair = wasi-write-events 0 fd b (pos n) in
-    let (out, rest, done) = continue p (tr ++ pair) r ok in
-    (out, pair ++ rest, subst (MayEnd p entry out) (append_assoc tr pair rest) done)
-continue p tr (finish n) ok =
-    (returned (int u8 (pos n)), [], subst (MayEnd p entry _) (sym (append-nil tr)) ok)
-continue p tr (abort _) (kind, _, done) =
-    (aborted kind, [], subst (MayEnd p entry _) (sym (append-nil tr)) done)
-continue _ _ _ bad = absurd bad
+    let (out, rest, normal, safe, done) = extend p (tr ++ pair) r ok in
+    (out, pair ++ rest, normal, safe, subst (MayEnd p entry out) (append_assoc tr pair rest) done)
+extend p tr (finish n) ok =
+    (returned (int u8 (pos n)), [], (λ bad. cc bad), (λ bad. cc bad), subst (MayEnd p entry _) (sym (append-nil tr)) ok)
+extend p tr (abort _) (kind, _, done) =
+    (aborted kind, [], (λ bad. cc bad), (λ bad. cc bad), subst (MayEnd p entry _) (sym (append-nil tr)) done)
+extend _ _ _ bad = absurd bad
+
+pub continue : (p : Program) (tr : List Event) (d : Dialogue) → Allowed p tr d → Extendible p tr
+continue p tr d ok =
+    let (out, rest, _, _, result) = extend p tr d ok in (out, rest, result)
 
 abbrev pub history : List Event → {action : Step} {t : State} → Move action t → List Event
 history tr silent = tr

@@ -1,0 +1,80 @@
+-- Check the result independently on both machines. The guest must
+-- return a byte without calling out or asking for more memory.
+from Prim.Native.Nat use ℕ
+from RattleIntegers.Integer use pos
+from RattleLanguage.Syntax use u8
+from RattleLanguage.Value use int
+from RattleMachine.Machine use MayEnd, returned
+from RattleWasmOutput.BuildRecipe use Build, Matches
+from RattleWasmOutput.CounterImage use Image
+from RattleWasmOutput.CounterLinks use Library
+from RattleWasmOutput.CounterSource use check, program, witness
+from RattleWasmOutput.CounterTrace use finish
+from RattleWasmOutput.FiniteImage use Checks, examine
+from RattleWasmOutput.FiniteTranslation use Checked, refine
+from RattleWasmOutput.GuestPaths use Allowed
+from RattleWasmOutput.MirBoot use Ready
+from RattleWasmOutput.MirDecoder use Bytes
+from RattleWasmOutput.MirInstalled use Certified
+from RattleWasmOutput.MirPackage use Link
+from RattleWasmOutput.QuietEntry use Returns, returns
+from RattleWasmOutput.FiniteSimulation use Aligned, align
+from RattleWasmOutput.Source use ascii
+from RattleWasmOutput.Trace use entry
+from native.Bool use leb
+from std.Bool use true
+from std.List use List, [], ◌∷◌
+from std.Option use none
+from std.Path use subst, sym, ◌≡◌
+
+abbrev pub contract : List Bytes
+contract = [
+    ascii "The compiler supplies the application MIR, symbol IDs and specialization names.",
+    ascii "The engine validates and instantiates the module and implements the Core instructions.",
+    ascii "One worker calls _start with enough stack and time to finish.",
+    ascii "The host publishes complete writes to stdout in order and returns each byte count."
+  ]
+
+abbrev pub Recipe : Build → Type 0
+Recipe b = Matches b (ascii "finite-mir") (ascii "node") [] [ ascii "index.html" ]
+
+abbrev pub budget : ℕ
+budget = 150000
+
+mod _ (code : ℕ) where
+  abbrev pub Target : Image → Type 0
+  Target = Checks budget (λ d. d ≡ finish code)
+
+  abbrev pub Source : Bytes → List Library → Type 0
+  Source mir xs = check mir xs [] (returned (int u8 (pos code))) []
+
+  pub record Agreement (mir : Bytes) (xs : List Library) (file : Image) : Type 0 where
+    pub byte : leb code 255 ≡ true
+    pub refinement : Checked mir xs file budget
+    pub source : MayEnd (program xs refinement.joined.application) entry (returned (int u8 (pos code))) []
+    pub target : Returns code refinement.boot.guest.program refinement.boot.initial
+    pub alignment : Aligned (program xs refinement.joined.application)
+        refinement.boot.guest.program (returned (int u8 (pos code))) [] refinement.boot.initial budget
+
+  pub agree : {mir : Bytes} {xs : List Library} {file : Image} →
+      Certified mir xs none → (joined : Link mir xs) → Ready mir xs →
+      leb code 255 ≡ true → Source mir xs → Target file → Agreement mir xs file
+  agree {mir} {xs} {file} installed joined booted fits source target =
+      let end = witness joined [] (returned (int u8 (pos code))) [] source in
+      let (boot, done) = examine budget (λ d. d ≡ finish code) file target in
+      let ok = subst (Allowed (program xs joined.application) []) (sym done) end in
+      record {
+        byte = fits;
+        refinement = refine mir xs file budget installed joined booted boot ok;
+        source = end;
+        target = returns code boot.guest.program boot.initial budget done;
+        alignment = align (program xs joined.application) boot.guest.program
+            (returned (int u8 (pos code))) [] boot.initial budget (λ bad. cc bad) (λ bad. cc bad) end
+      }
+
+  pub record Receipt (mir : Bytes) (xs : List Library) (file : Image)
+      (terms : List Bytes) (original produced : Build) : Type 0 where
+    pub proof : Agreement mir xs file
+    pub host : terms ≡ contract
+    pub rebuilt : original ≡ produced
+    pub commands : Recipe original

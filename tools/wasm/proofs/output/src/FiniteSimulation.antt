@@ -1,0 +1,336 @@
+-- Match an instruction path with one MIR run. Between the call and
+-- the next guest instruction, take one turn for each internal step,
+-- request and reply. The schedule lists traces, never MIR states.
+from Prim.Native.Nat use ℕ, suc, zero, ◌+◌, ◌≤◌, ◌<◌
+from RattleDenotation.Program use Program
+from RattleIntegers.Integer use pos
+from RattleLanguage.Syntax use AbortKind, u8
+from RattleLanguage.Value use int
+from RattleMachine.Machine use
+    Outcome, State, Step, Starts, MayEnd, MayHaveTrace, returned, aborted, stopped, faulted,
+    halted, pauses, trace_of
+from RattleWasmOutput.CounterImage use Program as Guest
+from RattleWasmOutput.CounterMachine use State as Point, Step as Tick, Store, step,
+    returned as leaves, aborted as fails
+from RattleWasmOutput.CounterTrace use
+    Path as Instructions, Move as Action, stop as here, more as then, silent, reply, refuse, grant, observe, run
+from RattleWasmOutput.GuestPaths use history, effects, reached, Allowed, remaining, extend
+from RattleWasmOutput.MemorySimulation use abort-kind-of
+from RattleWasmOutput.MirPrefixes use empty
+from RattleWasmOutput.MirTimeline use
+    Trace, Schedule, Live, last, turn, active, Running, first, Until, advance, reached as ready, cut
+from RattleWasmOutput.Simulation use Match, Rules, Path, stop, more, follow, prefix, ending
+from RattleWasmOutput.Trace use entry
+from native.List use length, length-append, take, take-length, take-append_of_le
+from std.List use List, [], ◌∷◌, ◌++◌, append_assoc, append-nil
+from std.Option use some
+from std.Path use refl, ◌≡◌, sym, ◌∙◌, ap, subst
+
+pub data Exit : Tick → Outcome → Type 0 where
+  returns : {n : ℕ} {st : Store} → Exit (leaves n st) (returned (int u8 (pos n)))
+  aborts : {i : ℕ} {kind : AbortKind} →
+      abort-kind-of i ≡ some kind → Exit (fails i) (aborted kind)
+
+pub data Stage : Type 0 where
+  guest : ℕ → Point → Stage
+  sync : ℕ → Point → Trace → Stage
+  closing : Stage
+
+pub data Phase : Type 0 where
+  busy : Stage → Trace → Schedule → Phase
+  done : Phase
+
+pub data Move (g : Guest) (out : Outcome) (full : Trace) : Phase → Phase → Type 0 where
+  instruction : {s t : Point} {fuel : ℕ} {tr : Trace} {plan : Schedule} →
+      (m : Action (step g s) t) →
+      Move g out full (busy (guest (suc fuel) s) tr plan) (busy (sync fuel t (history tr m)) tr plan)
+  publish : {t : Point} {fuel : ℕ} {tr next goal : Trace} {plan : Schedule} →
+      length tr < length goal →
+      Move g out full (busy (sync fuel t goal) tr (next ∷ plan)) (busy (sync fuel t goal) next plan)
+  resume : {t : Point} {fuel : ℕ} {tr : Trace} {plan : Schedule} →
+      Move g out full (busy (sync fuel t tr) tr plan) (busy (guest fuel t) tr plan)
+  leave : {s : Point} {fuel : ℕ} {plan : Schedule} → Exit (step g s) out →
+      Move g out full (busy (guest (suc fuel) s) full plan) (busy closing full plan)
+  internal : {tr next : Trace} {plan : Schedule} →
+      Move g out full (busy closing tr (next ∷ plan)) (busy closing next plan)
+  halt : {tr : Trace} → Move g out full (busy closing tr []) done
+
+abbrev events : Trace → Phase → Trace
+events _ (busy _ tr _) = tr
+events full done = full
+
+-- These calls have no foreign memory. Guest and MIR buffers for
+-- writes are related separately at the exact request boundary.
+abbrev foreign : Phase → List ℕ
+foreign _ = []
+
+abbrev visible : State → List ℕ → Type 0
+visible _ bytes = bytes ≡ []
+
+abbrev Ends : Outcome → Phase → Outcome → Type 0
+Ends out done result = result ≡ out
+Ends _ _ _ = ⊥
+
+abbrev Active : Phase → Type 0
+Active done = ⊥
+Active _ = Unit
+
+mod _ (p : Program) (g : Guest) (out : Outcome) (full : Trace) where
+  abbrev Rel : Phase → State → Type 0
+  Rel (busy _ _ plan) a = Live p out full a plan
+  Rel done a = a ≡ halted out full
+
+  abbrev pub Matched : Phase → Type 0
+  Matched = Match p entry Phase (Move g out full) (events full) foreign visible (Ends out) Active Rel
+
+  abbrev pub Walk : Phase → Phase → Type 0
+  Walk = Path p entry Phase (Move g out full) (events full) foreign visible (Ends out) Active Rel
+
+  abbrev pub RulesFor : Type 0
+  RulesFor = Rules p entry Phase (Move g out full) (events full) foreign visible (Ends out) Active Rel
+
+  abbrev waiting : {a : State} {plan : Schedule} (stage : Stage) (tr : Trace) →
+      trace_of a ≡ tr → Live p out full a plan → Matched (busy stage tr plan)
+  waiting {a} _ _ eq live = record { state = a; relates = live; history = eq; memory = refl }
+
+  progress : {a : State} {next : Trace} {plan : Schedule} (stage : Stage) →
+      Live p out full a (next ∷ plan) →
+      (after : Matched (busy stage next plan)) × Step p a after.state
+  progress stage (turn go rest) = (waiting stage _ refl rest, go)
+
+  finish : {a : State} → Live p out full a [] → (after : Matched done) × Step p a after.state
+  finish (last go) = (record { state = halted out full; relates = refl; history = refl; memory = refl }, go)
+
+  next : (a b : Phase) → Move g out full a b → (before : Matched a) →
+      (after : Matched b) × Step p before.state after.state
+  next _ _ (instruction m) before = (waiting _ _ before.history before.relates, pauses _)
+  next _ _ (publish _) before = progress _ before.relates
+  next _ _ resume before = (waiting _ _ before.history before.relates, pauses _)
+  next _ _ (leave _) before = (waiting _ _ before.history before.relates, pauses _)
+  next _ _ internal before = progress _ before.relates
+  next _ _ halt before = finish before.relates
+
+  final : (t : Phase) (at : Matched t) (x : Outcome) → Ends out t x →
+      at.state ≡ halted x (events full t)
+  final done at x same = at.relates ∙ ap (λ o. halted o full) (sym same)
+  final _ _ _ bad = absurd bad
+
+  awake : (t : Phase) (at : Matched t) → Active t → Running at.state
+  awake (busy _ _ _) at _ = active p out full at.relates
+  awake done _ bad = absurd bad
+
+  pub rules : RulesFor
+  rules = record { advance = next; finish = final; active = awake }
+
+  abbrev append : {t u v : Phase} → Walk t u → Walk u v → Walk t v
+  append stop rest = rest
+  append (more go tail) rest = more go (append tail rest)
+
+  abbrev catch-up : {goal tr : Trace} {plan rest : Schedule} (fuel : ℕ) (s : Point) →
+      Until goal tr plan rest → Walk (busy (sync fuel s goal) tr plan) (busy (guest fuel s) goal rest)
+  catch-up _ _ ready = more resume stop
+  catch-up k t (advance small rest) = more (publish small) (catch-up k t rest)
+
+  abbrev close : (tr : Trace) (plan : Schedule) → Walk (busy closing tr plan) done
+  close _ [] = more halt stop
+  close _ (x ∷ xs) = more internal (close x xs)
+
+  -- Erasing the host and scheduling turns must recover the actual
+  -- instructions in order, including each answer to memory.grow.
+  pub data Instruction : Type 0 where
+    took : (s t : Point) → Action (step g s) t → Instruction
+
+  abbrev pub original : {s : Point} {n : ℕ} → Instructions g s n → List Instruction
+  original here = []
+  original (then {s} {t} m path) = took s t m ∷ original path
+
+  abbrev emit : {a b : Phase} → Move g out full a b → List Instruction → List Instruction
+  emit (instruction {s} {t} m) rest = took s t m ∷ rest
+  emit _ rest = rest
+
+  abbrev pub erase : {a b : Phase} → Walk a b → List Instruction
+  erase stop = []
+  erase (more move path) = emit move (erase path)
+
+  pub record Lifted {s : Point} {n : ℕ} (path : Instructions g s n) (a b : Phase) : Type 0 where
+    pub walk : Walk a b
+    pub exact : erase walk ≡ original path
+
+  resume-only : {goal tr : Trace} {plan rest : Schedule} (fuel : ℕ) (s : Point)
+      (syncs : Until goal tr plan rest) {b : Phase} (path : Walk (busy (guest fuel s) goal rest) b) →
+      erase (append (catch-up fuel s syncs) path) ≡ erase path
+  resume-only _ _ ready _ = refl
+  resume-only k t (advance small rest) path = resume-only k t rest path
+
+  closes : (tr : Trace) (plan : Schedule) → erase (close tr plan) ≡ []
+  closes _ [] = refl
+  closes _ (x ∷ xs) = closes x xs
+
+  unchanged : {a b c : Phase} (path : Walk a b) (rest : Walk b c) →
+      erase rest ≡ [] → erase (append path rest) ≡ erase path
+  unchanged stop _ quiet = quiet
+  unchanged (more move path) rest quiet = ap (emit move) (unchanged path rest quiet)
+
+  abbrev pub Included : Trace → Type 0
+  Included tr = (rest : Trace) × (tr ++ rest ≡ full)
+
+  take-prefix : (tr : Trace) → Included tr → take (length tr) full ≡ tr
+  take-prefix tr (rest, same) =
+      ap (take (length tr)) (sym same) ∙ take-append_of_le (length tr) tr rest omega ∙ take-length tr
+
+  shorter : (tr extra : Trace) → Included (tr ++ extra) → Included tr
+  shorter tr extra (rest, ok) = (extra ++ rest, sym (append_assoc tr extra rest) ∙ ok)
+
+  before : (tr : Trace) {a : Tick} {t : Point} (m : Action a t) → Included (history tr m) → Included tr
+  before _ silent ok = ok
+  before _ grant ok = ok
+  before tr refuse ok = shorter tr _ ok
+  before tr reply ok = shorter tr _ ok
+
+  earlier : {s : Point} {n : ℕ} (tr : Trace) (path : Instructions g s n) →
+      Included (effects tr path) → Included tr
+  earlier _ here ok = ok
+  earlier tr (then m rest) ok = before tr m (earlier (history tr m) rest ok)
+
+  smaller : (tr extra : Trace) → length tr ≤ length (tr ++ extra)
+  smaller tr extra = rw (length-append tr extra) omega
+
+  grows : (tr : Trace) {a : Tick} {t : Point} (m : Action a t) → length tr ≤ length (history tr m)
+  grows _ silent = omega
+  grows _ grant = omega
+  grows tr refuse = smaller tr _
+  grows tr reply = smaller tr _
+
+  mod _ (normal : out ≡ stopped → ⊥) where
+    lift : {s : Point} {n : ℕ} (fuel : ℕ) (tr : Trace) (plan : Schedule)
+        (path : Instructions g s n) → n < fuel → Matched (busy (guest fuel s) tr plan) →
+        Included (effects tr path) →
+        (left : ℕ) × (n + suc left ≡ fuel) × (rest : Schedule) × Lifted path (busy (guest fuel s) tr plan)
+            (busy (guest (suc left) (reached path)) (effects tr path) rest)
+    lift zero _ _ _ small _ _ = absurd (omega)
+    lift (suc k) _ plan here _ _ _ = (k, omega, plan, record { walk = stop; exact = refl })
+    lift {s} (suc k) tr plan (then {t = t} m tail) small at ok =
+        let goal = history tr m in
+        let bound = take-prefix goal (earlier goal tail ok) in
+        let size = grows tr m in
+        let (rest, mid) = cut p out full normal goal bound at.relates (rw at.history size) in
+        let part = subst (λ x. Until goal x plan rest) at.history mid in
+        let walk = more (instruction m) (catch-up k t part) in
+        let later = (follow p entry Phase (Move g out full) (events full)
+              foreign visible (Ends out) Active Rel rules walk at).0 in
+        let (left, eq, last-plan, path) = lift k goal rest tail omega later ok in
+        (left, omega, last-plan, record {
+          walk = append walk path.walk;
+          exact = ap (λ rest. took s t m ∷ rest) (resume-only k t part path.walk ∙ path.exact)
+        })
+
+  -- Each guest instruction uses two turns, one to start and one
+  -- to resume. Each intervening MIR turn shortens the schedule.
+  abbrev rank : Phase → ℕ
+  rank (busy (guest fuel _) _ plan) = fuel + fuel + length plan + 2
+  rank (busy (sync fuel _ _) _ plan) = fuel + fuel + length plan + 3
+  rank (busy closing _ plan) = length plan + 1
+  rank done = 0
+
+  decrease : {a b : Phase} → Move g out full a b → rank b < rank a
+  decrease (instruction _) = omega
+  decrease (publish _) = omega
+  decrease resume = omega
+  decrease (leave _) = omega
+  decrease internal = omega
+  decrease halt = omega
+
+  finite : (n : ℕ) (seq : ℕ → Phase) → ((i : ℕ) → Move g out full (seq i) (seq (suc i))) →
+      rank (seq 0) ≤ n → ⊥
+  finite zero seq step bound = let less = decrease (step 0) in omega
+  finite (suc n) seq step bound =
+      let less = decrease (step 0) in
+      finite n (λ i. seq (suc i)) (λ i. step (suc i)) omega
+
+  mod _ (s : Point) (fuel : ℕ) where
+    abbrev Start : Schedule → Phase
+    Start = busy (guest fuel s) []
+
+    pub record Aligned : Type 0 where
+      pub plan : Schedule
+      pub initial : Matched (Start plan)
+      pub starts : Starts p entry initial.state
+      pub simulation : RulesFor
+      pub finite : (seq : ℕ → Phase) → ((i : ℕ) → Move g out full (seq i) (seq (suc i))) → ⊥
+      pub instructions : {n : ℕ} (path : Instructions g s n) → n < fuel → Included (effects [] path) →
+          (left : ℕ) × (n + suc left ≡ fuel) × (rest : Schedule) ×
+          Lifted path (Start plan) (busy (guest (suc left) (reached path)) (effects [] path) rest)
+      pub prefixes : {n : ℕ} (path : Instructions g s n) → n < fuel → Included (effects [] path) →
+          MayHaveTrace p entry (effects [] path)
+      pub completes : {n : ℕ} (path : Instructions g s n) → n < fuel → effects [] path ≡ full →
+          Exit (step g (reached path)) out → Lifted path (Start plan) done × MayEnd p entry out full
+
+    pub align : (out ≡ stopped → ⊥) → (out ≡ faulted → ⊥) → MayEnd p entry out full → Aligned
+    align normal safe result =
+        let (a, plan, began, live) = first p out full safe entry result in
+        let initial = waiting (guest fuel s) [] (empty entry _ a began.1) live in
+        let see = prefix p entry Phase (Move g out full) (events full)
+              foreign visible (Ends out) Active Rel rules (Start plan) initial began in
+        let finish = ending p entry Phase (Move g out full) (events full)
+              foreign visible (Ends out) Active Rel rules (Start plan) initial began in
+        record {
+          plan = plan; initial = initial; starts = began; simulation = rules;
+          finite = λ seq next. finite (rank (seq 0)) seq next omega;
+          instructions = λ path small included. lift normal fuel [] plan path small initial included;
+          prefixes = λ path small included.
+              let (_, _, _, walk) = lift normal fuel [] plan path small initial included in
+              (see _ walk.walk).0;
+          completes = λ path small eq exits.
+              let whole : Included (effects [] path) = ([], append-nil (effects [] path) ∙ eq) in
+              let (k, _, rest, walk) = lift normal fuel [] plan path small initial whole in
+              let ready = subst (λ tr. Lifted path (Start plan) (busy (guest (suc k) (reached path)) tr rest)) eq walk in
+              let release = more (leave exits) (close full rest) in
+              let all = append ready.walk release in
+              (record { walk = all; exact = unchanged ready.walk release (closes full rest) ∙ ready.exact },
+               finish done all out refl)
+        }
+
+-- A prefix can have several continuations when growth may fail.
+-- Choose one continuation, then keep the same initial state and
+-- schedule for every earlier observation along this path.
+mod _ (p : Program) (g : Guest) (s : Point) (fuel : ℕ) {n : ℕ} (path : Instructions g s n) where
+  abbrev seen : Trace
+  seen = effects [] path
+
+  pub record Linked : Type 0 where
+    pub out : Outcome
+    pub tail : Trace
+    pub aligned : Aligned p g out (seen ++ tail) s fuel
+    pub walked : (left : ℕ) × (n + suc left ≡ fuel) × (rest : Schedule) ×
+        Lifted p g out (seen ++ tail) path (busy (guest fuel s) [] aligned.plan)
+          (busy (guest (suc left) (reached path)) seen rest)
+    pub prefix : MayHaveTrace p entry seen
+
+  pub link : Allowed p [] (run g fuel s) → Linked
+  link ok =
+      let (left, eq, checked) = remaining p [] fuel path ok in
+      let (out, rest, normal, safe, result) = extend p seen
+            (observe (run g left) (step g (reached path))) checked in
+      let a = align p g out (seen ++ rest) s fuel normal safe result in
+      record {
+        out = out; tail = rest; aligned = a;
+        walked = a.instructions path omega (rest, refl);
+        prefix = a.prefixes path omega (rest, refl)
+      }
+
+  pub record Complete (out : Outcome) : Type 0 where
+    pub aligned : Aligned p g out seen s fuel
+    pub walked : Lifted p g out seen path (busy (guest fuel s) [] aligned.plan) done
+    pub result : MayEnd p entry out seen
+
+  pub complete : (out : Outcome) → n < fuel → Exit (step g (reached path)) out →
+      MayEnd p entry out seen → Complete out
+  complete out bound exit end =
+      let (normal, safe) = kind exit in
+      let a = align p g out seen s fuel normal safe end in
+      let (walk, result) = a.completes path bound refl exit in
+      record { aligned = a; walked = walk; result = result }
+    where
+      kind : {a : Tick} {x : Outcome} → Exit a x → (x ≡ stopped → ⊥) × (x ≡ faulted → ⊥)
+      kind returns = ((λ bad. cc bad), (λ bad. cc bad))
+      kind (aborts _) = ((λ bad. cc bad), (λ bad. cc bad))

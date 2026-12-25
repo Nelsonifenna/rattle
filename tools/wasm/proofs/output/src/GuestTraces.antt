@@ -8,7 +8,7 @@ from RattleIntegers.Integer use pos
 from RattleLanguage.Syntax use AbortKind, u8
 from RattleLanguage.Value use int
 from RattleMachine.Machine use
-    Outcome, MayEnd, MayHaveTrace, returned, aborted, State as Source, Steps, Starts, halted, trace_of
+    Outcome, MayEnd, returned, aborted, State as Source, Steps, Starts, halted, trace_of
 from RattleWasmOutput.CounterImage use Program as Guest, Image, instantiate
 from RattleWasmOutput.CounterMachine use State, Step, Store, start, step, write, trap, unsupported, request-host,
     returned as leaves, aborted as stops
@@ -36,9 +36,6 @@ reach p tr (out, rest, done) =
     let (s, t, began, first, last, eq) = continuations done (length tr) in
     let visible = eq ∙ take-append_of_le (length tr) tr rest omega ∙ take-length tr in
     (s, t, out, rest, began, first, visible, last)
-
-pub seen : (p : Program) (tr : List Event) → Reachable p tr → MayHaveTrace p entry tr
-seen p tr (s, t, _, _, began, first, visible, _) = (s, t, began, first, visible)
 
 pub record Began (p : Program) (file : Image) : Type 0 where
   pub guest : Guest
@@ -76,9 +73,6 @@ mod _ (p : Program) (g : Guest) (s : State) (fuel : ℕ)
   can-continue =
       let (left, _, checked) = remaining p [] fuel path ok in
       reach p here (continue p here (observe (run g left) action) checked)
-
-  pub prefix : MayHaveTrace p entry here
-  prefix = seen p here can-continue
 
   actual : (a : Step) → action ≡ a →
       (left : ℕ) × Allowed p here (observe (run g left) a)

@@ -175,5 +175,19 @@ pub mod GuestWrite
 pub mod GuestMemory
 pub mod CounterOutput
 pub mod CounterSteps
-
 pub mod CounterReceipt
+pub mod MirTimeline
+
+pub mod FiniteSimulation
+
+pub mod FiniteExecution
+pub mod FiniteReplay
+pub mod FiniteImage
+pub mod FiniteTranslation
+pub mod FloatWord
+pub mod QuietEntry
+pub mod FiniteEntry
+
+pub mod PrintedEntry
+
+pub mod FiniteReport

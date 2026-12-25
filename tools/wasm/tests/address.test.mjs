@@ -247,6 +247,9 @@ test('Read the same write buffer at different MIR and guest addresses', () => {
     const moved = term.replace('i + 48', 'i + 49')
     assert.notEqual(moved, term)
     assert.throws(() => verifyTerm(moved), /TypeMismatch.*read-both/)
+    const skipped = term.replace('(more (publish omega) (more resume stop))', '(more resume stop)')
+    assert.notEqual(skipped, term)
+    assert.throws(() => verifyTerm(skipped), /TypeMismatch.*split/)
 })
 
 test('Explore both answers to every Counter memory growth request', (t) => {

@@ -1,0 +1,65 @@
+-- A completed call with no host effects has an actual last instruction.
+-- At every prefix the guest either takes one silent step or returns the
+-- same result. A stuck or live path cannot satisfy both obligations.
+from Prim.Native.Nat use ℕ, zero, suc
+from RattleWasmOutput.CounterImage use Program
+from RattleWasmOutput.CounterMachine use State, Step, Store, next, returned, step
+from RattleWasmOutput.CounterTrace use
+    Dialogue, Move, Path, finish, more, observe, run, silent, stop
+from RattleWasmOutput.GuestPaths use effects, history, reached
+from std.List use []
+from std.Path use refl, subst, sym, ◌≡◌
+
+mod _ (code : ℕ) where
+  abbrev Result : Dialogue → Type 0
+  Result (finish n) = n ≡ code
+  Result _ = ⊥
+
+  abbrev pub Progress : Step → Type 0
+  Progress (next _) = zero ≡ zero
+  Progress (returned n _) = n ≡ code
+  Progress _ = ⊥
+
+  inspect : (go : State → Dialogue) (a : Step) → Result (observe go a) → Progress a
+  inspect _ (next _) _ = refl
+  inspect _ (returned _ _) ok = ok
+  inspect _ _ bad = absurd bad
+
+  move : (go : State → Dialogue) {a : Step} {t : State} → (m : Move a t) →
+      Result (observe go a) → (history [] m ≡ []) × Result (go t)
+  move _ silent ok = (refl, ok)
+  move _ _ bad = absurd bad
+
+  mod _ (g : Program) where
+    abbrev pub Stops : State → Type 0
+    Stops s = (n : ℕ) × (path : Path g s n) × (st : Store) × step g (reached path) ≡ returned code st
+
+    reach : (fuel : ℕ) (s : State) → Result (run g fuel s) → Stops s
+    reach zero _ bad = absurd bad
+    reach (suc k) s ok = take-step (reach k) _ refl ok
+      where
+        take-step : ((t : State) → Result (run g k t) → Stops t) → (a : Step) → step g s ≡ a → Result (observe (run g k) a) → Stops s
+        take-step cont (next t) eq rest =
+            let (n, path, st, end) = cont t rest in
+            (suc n, more (subst (λ x. Move x t) (sym eq) silent) path, st, end)
+        take-step _ (returned n st) eq same = (0, stop, st, rw same at eq)
+        take-step _ _ _ bad = absurd bad
+
+    visit : {s : State} {n : ℕ} (fuel : ℕ) (path : Path g s n) → Result (run g fuel s) →
+        (effects [] path ≡ []) × Progress (step g (reached path))
+    visit zero _ bad = absurd bad
+    visit {s} (suc k) stop ok = (refl, inspect (run g k) (step g s) ok)
+    visit (suc k) (more m tail) ok =
+        let (empty, rest) = move (run g k) m ok in
+        let (quiet, result) = visit k tail rest in
+        (subst (λ tr. effects tr tail ≡ []) (sym empty) quiet, result)
+
+    pub record Returns (s : State) : Type 0 where
+      pub last : Stops s
+      pub every : (n : ℕ) (path : Path g s n) →
+          (effects [] path ≡ []) × Progress (step g (reached path))
+
+    pub returns : (s : State) (fuel : ℕ) → run g fuel s ≡ finish code → Returns s
+    returns s fuel eq =
+        let ok = subst Result (sym eq) refl in
+        record { last = reach fuel s ok; every = λ _ path. visit fuel path ok }
