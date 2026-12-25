@@ -53,6 +53,10 @@ export function emitProject(dir, application) {
     writeProject(dir, application)
 }
 
+// Replaying a full MIR execution also checks the initial memory of
+// the application and its libraries. Allow for that work on one core.
+const replayLimit = 1_200_000_000
+
 function check(application, stepLimit, exhaustive = false) {
     const dir = mkdtempSync(join(tmpdir(), 'rattle-entry-'))
     try {
@@ -70,7 +74,7 @@ function check(application, stepLimit, exhaustive = false) {
         execFileSync(checker, ['check', '--no-cache', ...jobs, ...limits, 'src'], {
             cwd: dir,
             stdio: 'pipe',
-            timeout: exhaustive ? 24 * 60 * 60 * 1000 : kit ? 420000 : 120000
+            timeout: exhaustive ? 24 * 60 * 60 * 1000 : stepLimit === replayLimit ? 900000 : kit ? 420000 : 120000
         })
     } catch (error) {
         const diagnostic = [error.stdout, error.stderr]
@@ -87,15 +91,15 @@ export function verifyTerm(text, claim, { kit, stepLimit = kit ? 500_000_000 : u
     check(sources(text, claim, kit), stepLimit)
 }
 
-export function verifyProject(application, kit, { exhaustive = false } = {}) {
+export function verifyProject(application, kit, { exhaustive = false, replay = false } = {}) {
     const modules = Object.fromEntries(Object.entries(application.files).map(([name, body]) => [name, sha(body)]))
     if (kit?.expected !== undefined)
         assert.deepEqual(modules, kit.expected, 'Certificate differs from fresh evidence')
-    check(application, exhaustive ? 1_200_000_000 : kit ? 500_000_000 : undefined, exhaustive)
+    check(application, exhaustive || replay ? replayLimit : kit ? 500_000_000 : undefined, exhaustive)
     return kit?.receipt ? { modules, application } : {}
 }
 
-export function verifyLinked(text, claim, kit) {
+export function verifyLinked(text, claim, kit, options) {
     const application = sources(text, claim, kit?.proof)
-    return { obligation: sha(JSON.stringify([text, claim])), ...verifyProject(application, kit) }
+    return { obligation: sha(JSON.stringify([text, claim])), ...verifyProject(application, kit, options) }
 }

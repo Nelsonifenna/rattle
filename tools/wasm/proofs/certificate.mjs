@@ -9,6 +9,7 @@ import { depositTerm, checkCalls } from './deposit.mjs'
 import { checkLibrary, libraryScope } from './pure.mjs'
 import { checkEcho } from './echo.mjs'
 import { checkCounter, expectedOutput } from './counter.mjs'
+import { checkFinite } from './finite.mjs'
 import { attach, describe } from './artifact.mjs'
 import { emitProject } from './project.mjs'
 import { installedLibraries } from './libraries.mjs'
@@ -32,6 +33,7 @@ export function inputs() {
         'echo.mjs',
         'libraries.mjs',
         'counter.mjs',
+        'finite.mjs',
         'image.mjs',
         'routes.mjs'
     ])
@@ -81,14 +83,18 @@ export function inspectMemory(project) {
         rmSync(scratch, { recursive: true, force: true })
     }
 }
-function select({ profile, exports }, source, contracts) {
+function select({ profile, exports }, source, contracts, fromMir) {
+    if (fromMir) {
+        assert.equal(profile, 'node', 'Use --from-mir with a default Node.js build')
+        return 'finite-mir'
+    }
     if (profile === 'node') return sha(source) === contracts.counter.source ? 'counter' : 'u8-entry'
     if (profile === 'library') return sha(source) === contracts.credit.source ? 'credit' : libraryScope(exports)
     if (profile === 'ffi' && sha(source) === contracts.echo.source) return 'echo'
     throw Error('No translation theorem for this profile')
 }
 
-export async function certify(project, verify, output) {
+export async function certify(project, verify, output, fromMir = false) {
     if (output !== undefined) {
         assert.ok(verify && output.length, 'Use verify --emit-antt NEW_DIR')
         assert.ok(!existsSync(output), 'Choose a new directory for the AnTT project')
@@ -102,7 +108,7 @@ export async function certify(project, verify, output) {
     const recorded = JSON.parse(report)
     const { profile } = recorded
     const contracts = JSON.parse(read(join(root, 'contracts.json')))
-    const scope = select(recorded, source, contracts)
+    const scope = select(recorded, source, contracts, fromMir)
     const arithmetic = scope === 'pure-u32' || scope === 'word-u32'
     // A stale certificate cannot make an unsupported program eligible.
     if (scope === 'u8-entry') entryOperands(source)
@@ -137,9 +143,12 @@ export async function certify(project, verify, output) {
                 'Certificate differs from fresh evidence'
             )
             kit.expected = previous.modules
+            if (scope === 'finite-mir') kit.returned = previous
         }
         let evidence
-        if (scope === 'counter') {
+        if (scope === 'finite-mir') {
+            evidence = await checkFinite(project, scratch, contract.assumptions, kit)
+        } else if (scope === 'counter') {
             evidence = checkCounter(project, scratch, contract.assumptions, kit)
         } else if (scope === 'echo') {
             evidence = checkEcho(project, scratch, contract.assumptions, kit)
@@ -195,6 +204,10 @@ export async function certify(project, verify, output) {
             scope,
             ...(arithmetic ? { exports: rebuilt.exports.map(({ name }) => name) } : {}),
             ...(scope === 'counter' ? { paths: checked.paths, traces: checked.traces } : {}),
+            ...(scope === 'finite-mir' ? { code: checked.code } : {}),
+            ...(scope === 'finite-mir' && checked.stdout
+                ? { stdout: checked.stdout, outputBytes: checked.outputBytes }
+                : {}),
             module: rebuilt.module,
             proof: rebuilt.proof,
             assumptions: contract.assumptions

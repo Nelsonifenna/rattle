@@ -16,13 +16,13 @@ cp "$here"/tests/counter/{main.rt,expected.txt} "$work/examples/counter/"
 cp "$here"/tests/echo/{main.rt,ffi.json,ffi.mjs} "$work/examples/echo/"
 (
     cd "$here/examples"
-    cp --parents {seconds,sequence,credit}/{main.rt,ffi.json,main.mjs} credit/{main.cpp,main.swift} \
+    cp --parents tickets/main.rt {seconds,sequence,credit}/{main.rt,ffi.json,main.mjs} credit/{main.cpp,main.swift} \
         credit/go/{go.mod,go.sum,main.go} credit/rust/{Cargo.toml,Cargo.lock,credit.h,src/lib.rs,src/main.rs} \
         "$work/examples/"
 )
 repo=$(realpath "$here/../..")
 mkdir -p "$work/proofs" "$work/support/antt/target/debug"
-cp "$here"/proofs/{certificate,entry,deposit,address,pure,libraries,echo,artifact,project,counter,image,routes}.mjs "$work/proofs/"
+cp "$here"/proofs/{certificate,entry,deposit,address,pure,libraries,echo,artifact,project,counter,finite,image,routes}.mjs "$work/proofs/"
 cp "$repo/antt/target/debug/antt" "$work/support/antt/target/debug/"
 cp "$repo/antt/LICENSE" "$work/notices/AnTT"
 (

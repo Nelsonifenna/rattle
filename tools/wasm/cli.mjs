@@ -13,11 +13,14 @@ async function main() {
     const command = process.argv[2]
     if (command === 'prove' || command === 'verify') {
         const verify = command === 'verify'
-        const [option, dir] = process.argv.slice(3)
-        if (process.argv.length !== 3 && !(verify && option === '--emit-antt' && process.argv.length === 5 && dir))
-            throw Error('Usage: rattle-wasm prove | verify [--emit-antt NEW_DIR]')
+        const options = process.argv.slice(3)
+        const fromMir = options[0] === '--from-mir'
+        if (fromMir) options.shift()
+        const [option, dir] = options
+        if (options.length && !(verify && option === '--emit-antt' && options.length === 2 && dir))
+            throw Error('Usage: rattle-wasm prove [--from-mir] | verify [--from-mir] [--emit-antt NEW_DIR]')
         outputDirectory()
-        console.log(JSON.stringify(await certify(process.cwd(), verify, dir)))
+        console.log(JSON.stringify(await certify(process.cwd(), verify, dir, fromMir)))
         return
     }
     const profile = process.argv[3]?.slice(2) ?? 'node'
@@ -35,7 +38,7 @@ async function main() {
         (command === 'check-memory' ? process.argv.length !== 3 : !['build', 'run'].includes(command))
     )
         throw Error(
-            'Usage: rattle-wasm build [--threads | --wasi [--component ADAPTER] | --ffi | --library] | run [--threads | --ffi] | prove | verify | check-memory'
+            'Usage: rattle-wasm build [--threads | --wasi [--component ADAPTER] | --ffi | --library] | run [--threads | --ffi] | prove [--from-mir] | verify [--from-mir] [--emit-antt NEW_DIR] | check-memory'
         )
     const out = outputDirectory()
     if (command === 'check-memory') console.log(JSON.stringify(inspectMemory(process.cwd())))

@@ -1,4 +1,12 @@
 {
+    "finite-mir": {
+        "assumptions": [
+            "The compiler supplies the application MIR, symbol IDs and specialization names.",
+            "The engine validates and instantiates the module and implements the Core instructions.",
+            "One worker calls _start with enough stack and time to finish.",
+            "The host publishes complete writes to stdout in order and returns each byte count."
+        ]
+    },
     "counter": {
         "source": "955134784a3259614166eb4ddbc2de1083e5655e825ecb7f038c3d7bf65e77f6",
         "assumptions": [
