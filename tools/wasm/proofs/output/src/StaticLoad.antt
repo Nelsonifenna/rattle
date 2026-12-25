@@ -10,7 +10,7 @@ from RattleMemory.Result use Result, done, impossible, undefined
 from RattleWasm.Machine use Store, Frame, Label, Instantiated, active, frame
 from RattleWasm.Module use Module
 from RattleWasm.Typing use memory-exponent
-from RattleWasmOutput.Address use Checked, load-at, saved
+from RattleWasmOutput.Address use Action, Checked, load-at, saved
 from RattleWasmOutput.MemoryOps use first, load
 from RattleWasmOutput.MemoryRead use extend
 from RattleWasmOutput.MirDecoder use ◌>>=◌
@@ -68,13 +68,7 @@ mod _ {app wasm : Words} {xs : Addresses} (pair : Linked app wasm xs)
   abbrev mem : Memory
   mem = pair.agrees.source.memory
 
-  pub record Site : Type 0 where
-    pub i : ℕ
-    pub j : ℕ
-    pub op : ℕ
-    pub off : ℕ
-    pub code : Words
-    pub tail : Words
+  pub record Site (i j op off : ℕ) (code tail : Words) : Type 0 where
     pub inside : fetch pair.core fn pc ≡ some code
     pub fragment : Checked i (load-at j op off) code tail
     pub pointer : Pointer
@@ -91,9 +85,13 @@ mod _ {app wasm : Words} {xs : Addresses} (pair : Linked app wasm xs)
           (active (frame r tail (extend op (2 ^ memory-exponent op) v ∷ stack)
               (saved ls i j base) labels) cs st)
 
+  abbrev pub Guarded : ℕ → Action → Words → Words → Type 0
+  Guarded i (load-at j op off) code tail = Site i j op off code tail
+  Guarded _ _ _ _ = ⊥
+
   pub check : {i j op off : ℕ} {code tail : Words} →
       Checked i (load-at j op off) code tail → body wasm fn pc ≡ some code →
-      matches app xs id delta (2 ^ memory-exponent op) (base + off) v → Site
+      matches app xs id delta (2 ^ memory-exponent op) (base + off) v → Site i j op off code tail
   check {i} {j} {op} {off} {code} {tail} guard suffix source = picked (select mem id delta) refl
     where
       n : ℕ
@@ -108,7 +106,7 @@ mod _ {app wasm : Words} {xs : Addresses} (pair : Linked app wasm xs)
            subst (λ q. place q id delta n (base + off) v)
                 (rw pair.agrees.placed at pair.agrees.source.ready) witness
 
-      picked : (ptr : Option Pointer) → select mem id delta ≡ ptr → Site
+      picked : (ptr : Option Pointer) → select mem id delta ≡ ptr → Site i j op off code tail
       picked none bad = absurd (rw bad at ok)
       picked (some p) selected =
           found (load_bytes mem p n n) refl
@@ -116,13 +114,12 @@ mod _ {app wasm : Words} {xs : Addresses} (pair : Linked app wasm xs)
           good : ready mem n (base + off) v (some p)
           good = rw selected at ok
 
-          found : (actual : Result Bytes) → load_bytes mem p n n ≡ actual → Site
+          found : (actual : Result Bytes) → load_bytes mem p n n ≡ actual → Site i j op off code tail
           found impossible bad = absurd (cc (rw bad at good.1))
           found undefined bad = absurd (cc (rw bad at good.1))
           found (done bytes) read =
               let value : read_digits n bytes ≡ some v = rw read at good.1 in
               record {
-                i = i; j = j; op = op; off = off; code = code; tail = tail;
                 inside = inside; fragment = guard; pointer = p;
                 selected = selected; address = good.0; bytes = bytes;
                 read = read; value = value;

@@ -113,3 +113,8 @@ pub mod History
 pub mod Mutex
 pub mod Initialize
 pub mod Regions
+pub mod StaticPath
+pub mod StaticRun
+pub mod StaticSource
+pub mod ReadOnly
+pub mod StaticSimulation

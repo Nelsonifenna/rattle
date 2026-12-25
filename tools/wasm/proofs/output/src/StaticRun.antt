@@ -1,0 +1,107 @@
+-- Follow a read-only body from the exported entry to the final return.
+-- Each guard uses the memory of the actual instance, including its data.
+from Prim.Native.Nat use ℕ
+from native.List use get_elem?
+from RattleWasm.Binary use byte
+from RattleWasm.Execution use zeros
+from RattleWasm.Machine use
+    Config, Store, Instantiated, Exported, Callee, callee,
+    active, frame, finished, call, out, by-end, Run
+from RattleWasm.Module use Module
+from RattleWasm.Numeric use Scalar, i32
+from RattleWasm.Typing use Context, Signature
+from RattleWasmOutput.Entry use signature, start, name
+from RattleWasmOutput.InitialMemory use fresh
+from RattleWasmOutput.MemorySimulation use BacksMemory
+from RattleWasmOutput.Must use
+    store-of, Forced, complete, single, initial, prepend, Checked, certify
+from RattleWasmOutput.Predict use Fixed, predict-step, unique, keep, here
+from RattleWasmOutput.Sections use static-module
+from RattleWasmOutput.StaticImage use Addresses, Linked
+from RattleWasmOutput.StaticPath use Path, IsRead, Reached, reach, earlier, fixed
+from RattleWasmOutput.StaticSource use Event
+from std.Bool use true, false
+from std.List use List, [], ◌∷◌
+from std.Option use some, none
+from std.Path use refl, ◌≡◌
+
+abbrev Words : Type 0
+Words = List ℕ
+
+abbrev pub abort : Signature
+abort = record { parameters = [ i32 ]; results = [] }
+
+abbrev pub context : List Scalar → Context
+context ls = record {
+    functions = [ abort ]; locals = ls; results = [ i32 ]; globals = []; memory = true
+}
+
+abbrev pub Slots : Module → List Scalar → Words → Type 0
+Slots m ls code =
+    Exported m.exports name 13 × Callee m 13 signature start
+    × Callee m 14 signature (record { locals = ls; code = code })
+    × (get_elem? m.functions 0 ≡ some 0) × (get_elem? m.types 0 ≡ some abort)
+
+abbrev pub Decoded : Words → List Scalar → Words → Type 0
+Decoded file ls code = elim (static-module false file) [
+    | none ↦ ⊥
+    | some m ↦ Slots m ls code
+]
+
+abbrev pub entered : List Scalar → Words → Store → Config
+entered ls code st = active (frame 1 code [] (zeros ls) []) [ frame 1 [ 11 ] [] [] [] ] st
+
+abbrev pub returned : ℕ → Store → Config
+returned v st = active (frame 1 [ 11 ] [ v ] [] []) [] st
+
+abbrev pub Body : Module → List Scalar → Words → ℕ → Store → Type 0
+Body m ls code v st = Fixed {m = m} (entered ls code st) (returned v st)
+
+mod _ (m : Module) where
+  pub enter : {ls : List Scalar} {code : Words} →
+      Callee m 14 signature (record { locals = ls; code = code }) →
+      (st : Store) → predict-step m (initial st) ≡ some (entered ls code st)
+  enter (callee id ty fn) st = rw (id, ty, fn) refl
+
+  pub force : {ls : List Scalar} {code : Words} {v : ℕ} {st : Store} →
+      Slots m ls code → Body m ls code v st → Forced m (initial st) (finished [ v ] st)
+  force {st} slots body =
+      single (call (byte omega) slots.2 omega) refl (unique (enter slots.2 st))
+        (prepend m body (single (out by-end) refl (unique refl) complete))
+
+mod _ {app file : Words} {xs : Addresses} (pair : Linked app file xs) where
+  abbrev core : Module
+  core = pair.core
+
+  abbrev pub Route : List Scalar → Words → ℕ → List Event → Store → Type 0
+  Route ls code v reads st = Path pair st (entered ls code st) reads (returned v st)
+
+  pub record Execution (ls : List Scalar) (code : Words) (v : ℕ) (reads : List Event) : Type 0 where
+    pub slots : Slots core ls code
+    pub actual : Checked core (fresh core pair.agrees.limits) [ v ]
+    pub every : (st : Store) → Instantiated core st → Checked core st [ v ]
+    pub route : (st : Store) → Instantiated core st → Route ls code v reads st
+    pub visits : (st : Store) → Instantiated core st → (k : ℕ) (q : Event) →
+        get_elem? reads k ≡ some q → IsRead q → Reached pair st (initial st) (returned v st) q
+    pub memory : (st : Store) → Instantiated core st → (n : ℕ) (at : Config) →
+        Run core n (initial st) at → BacksMemory (store-of at).memory pair.agrees.source.memory
+
+  pub execute : {ls : List Scalar} {code : Words} {v : ℕ} {reads : List Event} →
+      Decoded file ls code → ((st : Store) → Instantiated core st → Route ls code v reads st) →
+      Execution ls code v reads
+  execute {ls} {code} {v} bytes evidence =
+      record {
+        slots = slots; actual = all _ pair.agrees.shared.starts; every = all;
+        route = evidence;
+        visits = λ st ok k q index kind.
+          earlier pair st (keep (call (byte omega) slots.2 omega) (enter core slots.2 st) here)
+            (reach pair st ok (evidence st ok) k index kind);
+        memory = λ st ok k at prefix.
+          rw ((all st ok).safety k at prefix).1 (pair.agrees.shared.every st ok)
+      }
+    where
+      slots : Slots core ls code
+      slots = rw pair.guest at bytes
+
+      all : (st : Store) → Instantiated core st → Checked core st [ v ]
+      all st ok = certify slots.0 slots.1 (force core slots (fixed pair st ok (evidence st ok)))

@@ -1,0 +1,93 @@
+-- The MIR engine performs the reads in the same order as the emitted guest.
+-- The two histories advance together at each load, including the pointer read.
+from Prim.Native.Nat use ℕ
+from RattleDenotation.Program use Program, no_foreign_code
+from RattleMachine.Machine use pauses
+from RattleMachine.Thread use new_thread
+from RattleMemory.Memory use Memory
+from RattleWasm.Binary use byte
+from RattleWasm.Machine use
+    Config, Store, Instantiated, call, by-end, out
+from RattleWasm.Numeric use Scalar
+from RattleWasmOutput.InitialMemory use fresh
+from RattleWasmOutput.MemorySimulation use BacksMemory
+from RattleWasmOutput.MirInitial use alone, Loaded
+from RattleWasmOutput.MirLink use program
+from RattleWasmOutput.MirStartup use target
+from RattleWasmOutput.Must use initial
+from RattleWasmOutput.Predict use exact
+from RattleWasmOutput.ReadOnly use Aligned, final, move, consume, Refinement, refine
+from RattleWasmOutput.StaticImage use Addresses, Linked
+from RattleWasmOutput.StaticPath use Path, done, step, through, silent, point, reserve
+from RattleWasmOutput.StaticRun use Execution, returned, enter
+from RattleWasmOutput.StaticSource use
+    Cursor, Event, state, first, advance, resume, finish, returns, linked, from-file
+from RattleWasmOutput.Trace use entry
+from std.List use List
+from std.Path use refl, ◌≡◌
+
+abbrev Words : Type 0
+Words = List ℕ
+
+mod _ {app file : Words} {xs : Addresses} (pair : Linked app file xs) (v : ℕ) where
+  mod _ (st : Store) (init : Instantiated pair.core st) (p : Program) (ram : Memory) where
+    follow : {x z : Config} {es : List Event} → Path pair st x es z → z ≡ returned v st →
+        (c : Cursor p ram v es) → Aligned p ram pair.core st v x (state p ram v c)
+    follow (done _ exit predicted) end c =
+        move refl c.quiet.0 c.quiet.2 (exact exit predicted) (resume p ram v c)
+          (rw end (move refl c.quiet.0 c.quiet.2 (exact (out by-end) refl)
+            (finish p ram v c.current c.quiet) final))
+    follow (step silent _ guest predicted tail) end c =
+        move refl c.quiet.0 c.quiet.2 (exact guest predicted) (pauses _) (follow tail end c)
+    follow (step (reserve _) _ guest predicted tail) end c =
+        let next = advance p ram v c in
+        move refl c.quiet.0 c.quiet.2 (exact guest predicted) next.1 (follow tail end next.0)
+    follow (step point _ guest predicted tail) end c =
+        let next = advance p ram v c in
+        move refl c.quiet.0 c.quiet.2 (exact guest predicted) next.1 (follow tail end next.0)
+    follow (through {r} {stack} {ls} {labels} {cs} site a b shorter tail) end c =
+        let next = advance p ram v c in
+        consume p ram pair.core st v c.quiet.0 c.quiet.2 next.1 refl shorter
+          (site.run st init r stack ls labels cs a b) (follow tail end next.0)
+
+    pub align : {ls : List Scalar} {code : Words} {es : List Event} →
+        Execution pair ls code v es → returns p ram v es →
+        Aligned p ram pair.core st v (initial st) (alone ram (new_thread entry))
+    align exec mir =
+        let begin = first p ram v mir in
+        move refl refl refl
+          (exact (call (byte omega) exec.slots.2 omega) (enter pair.core exec.slots.2 st))
+          begin.1 (follow (exec.route st init) refl begin.0)
+
+  mod _ {ls : List Scalar} {code : Words} {es : List Event} where
+    pub bind : (exec : Execution pair ls code v es) →
+        (p : Program) (l : Loaded p) (relation : Words → Memory → Type 0) →
+        returns p l.memory v es → (st : Store) → Instantiated pair.core st →
+        relation st.memory l.memory → Refinement p l pair.core st v relation
+    bind exec p l relation source st init ok =
+        refine p l pair.core st v relation ok (exec.every st init)
+          (align st init p l.memory exec source)
+
+  abbrev source : Program
+  source = program (target no_foreign_code) pair.image
+
+  abbrev loaded : Loaded source
+  loaded = pair.agrees.source
+
+  pub record Checked (ls : List Scalar) (code : Words) (es : List Event) : Type 0 where
+    pub guest : Execution pair ls code v es
+    pub mir : returns source loaded.memory v es
+    pub actual : Refinement source loaded pair.core (fresh pair.core pair.agrees.limits) v BacksMemory
+    pub every : (st : Store) → Instantiated pair.core st →
+        Refinement source loaded pair.core st v BacksMemory
+
+  pub certify : {ls : List Scalar} {code : Words} {es : List Event} →
+      Execution pair ls code v es → from-file app xs v es → Checked ls code es
+  certify {es} guest ok =
+      let mir = linked pair v es ok in
+      let verify = bind guest source loaded BacksMemory mir in
+      record {
+        guest = guest; mir = mir;
+        actual = verify _ pair.agrees.shared.starts pair.agrees.shared.bytes;
+        every = λ st init. verify st init (pair.agrees.shared.every st init)
+      }
