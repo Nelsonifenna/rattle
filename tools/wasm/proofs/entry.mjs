@@ -294,6 +294,21 @@ export function verifyTerm(text, claim, { kit, stepLimit = kit ? 500_000_000 : u
     }
 }
 
+export function entryOperands(source) {
+    const match =
+        /^fn\s+main\s*\(\s*\)\s*->\s*u8\s*\{\s*(0|[1-9][0-9]{0,2})(?:\s*\+\s*(0|[1-9][0-9]{0,2}))?\s*\}\s*$/.exec(
+            source.toString()
+        )
+    assert.ok(match, 'Expected a u8 literal or a sum of two u8 literals')
+    const values = match
+        .slice(1)
+        .filter((x) => x !== undefined)
+        .map(Number)
+    const n = values.reduce((x, y) => x + y)
+    assert.ok(n <= 255, 'Result outside u8')
+    return { values, n }
+}
+
 export async function checkEntry(project, terms = entryTerms(), kit) {
     const bundle = join(project, '.rattle-wasm')
     const source = read(join(project, 'main.rt'))
@@ -305,17 +320,7 @@ export async function checkEntry(project, terms = entryTerms(), kit) {
     assert.equal(report.source, sha(source))
     const dir = mkdtempSync(join(tmpdir(), 'rattle-emit-'))
     try {
-        const match =
-            /^fn\s+main\s*\(\s*\)\s*->\s*u8\s*\{\s*(0|[1-9][0-9]{0,2})(?:\s*\+\s*(0|[1-9][0-9]{0,2}))?\s*\}\s*$/.exec(
-                source.toString()
-            )
-        assert.ok(match, 'Expected a u8 literal or a sum of two u8 literals')
-        const values = match
-            .slice(1)
-            .filter((x) => x !== undefined)
-            .map(Number)
-        const n = values.reduce((x, y) => x + y)
-        assert.ok(n <= 255, 'Result outside u8')
+        const { values, n } = entryOperands(source)
         const replay = compile(source, 'app', dir, 'main.rt', true)
         const constants = values.map((v) => 'Constant(Int(U8), ' + v + ')')
         const rhs =

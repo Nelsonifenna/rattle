@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { build, compile, sha } from '../driver.mjs'
 import { checkMemory } from './address.mjs'
-import { checkEntry, checker, root, verifyApplication } from './entry.mjs'
+import { checkEntry, checker, entryOperands, root, verifyApplication } from './entry.mjs'
 import { depositTerm, checkCalls } from './deposit.mjs'
 import { checkLibrary } from './pure.mjs'
 import { installedLibraries } from './libraries.mjs'
@@ -79,6 +79,8 @@ export async function certify(project, verify) {
     const contracts = JSON.parse(read(join(root, 'contracts.json')))
     const scope =
         profile === 'node' ? 'u8-entry' : sha(source) === contracts.credit.source ? 'credit' : 'pure-u32'
+    // A stale certificate cannot make an unsupported program eligible.
+    if (scope === 'u8-entry') entryOperands(source)
     const contract = contracts[scope]
     const scratch = mkdtempSync(join(tmpdir(), 'rattle-proof-'))
     try {

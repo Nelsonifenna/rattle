@@ -16,7 +16,11 @@ reject_translation() {
         else
             test "$?" -eq 2
         fi
-        grep -Fq "$reason" rejection
+        if ! grep -Fq "$reason" rejection; then
+            echo "Unexpected error from $action in $PWD" >&2
+            cat rejection >&2
+            exit 1
+        fi
     done
     test ! -e .rattle-wasm/certificate.json
 }
