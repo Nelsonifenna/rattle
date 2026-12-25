@@ -1,0 +1,133 @@
+-- The installed `main` calls a typed adapter. Only the adapter's callee
+-- is foreign. Its argument and result are the same binary64 value.
+from Prim.Native.Nat use ℕ
+from RattleDenotation.Denotation use
+    after_block, and_then, finish_with, or_fault, reserving, returned_value, run_body, run_function
+from RattleDenotation.Operations use Call, Invocation, Op, call as query, for_frame
+from RattleDenotation.Program use Program, enter
+from RattleIeee.Float use binary64
+from RattleIntegers.Integer use pos
+from RattleLanguage.Syntax use
+    Function, assign, constant, copy, float, int, local_types, non_null, operand, raw_pointer,
+    return, skip, u32, u8, unit, usize, ◌⨾◌
+from RattleLanguage.Types use Concrete, scalar
+from RattleLanguage.Value use Value
+from RattleMachine.Machine use MayEnd, returned
+from RattleTrees.Node use fault, op, ◌⊕◌
+from RattleTrees.Proofs.Tree use node-bind, pure-bind, trigger-bind
+from RattleTrees.Tree use Tree, node, pure, ◌>>=◌
+from RattleWasmOutput.Entry use source
+from RattleWasmOutput.StructuredSource use
+    SFunc, eval-func, lower-func, lower-func-sound, sassign, sblock, scall, sreturn, sseq
+from RattleWasmOutput.Trace use callback, entry, main-id, placement
+from native.Bool use eqb
+from native.List use get_elem?
+from std.Bool use cond, true
+from std.List use List, [], ◌∷◌
+from std.Logic use inr
+from std.Option use none, some
+from std.Path use ap, refl, ◌∙◌, ◌≡◌
+
+abbrev pub bits : ℕ
+bits = 4607182418800017408
+
+abbrev pub echo-id : ℕ
+echo-id = 7314518383618090901
+
+abbrev pub foreign-id : ℕ
+foreign-id = 811821674363809510
+
+abbrev main : SFunc
+main = record {
+  terms = [];
+  parameters = [];
+  result = int u8;
+  variables = [ int u8, float binary64, non_null, non_null, usize, int u32, unit, raw_pointer,
+      non_null, non_null ];
+  body =
+      sseq (sblock (scall 1 echo-id [ constant (float binary64) bits ]))
+        (sseq (sassign 0 (operand (constant (int u8) 0))) (sreturn (copy 0)));
+}
+
+abbrev adapter : SFunc
+adapter = record {
+  terms = [];
+  parameters = [ float binary64 ];
+  result = float binary64;
+  variables = [ float binary64 ];
+  body = sseq (scall 1 foreign-id [ copy 0 ]) (sreturn (copy 1));
+}
+
+abbrev pub caller : Function
+caller = lower-func main
+
+abbrev pub wrapper : Function
+wrapper = lower-func adapter
+
+abbrev one : Value
+one = Value.float binary64 bits
+
+abbrev result : Value
+result = Value.int u8 (pos 0)
+
+abbrev forward : Value → Tree (Op ⊕ Call) Value
+forward reply =
+    (finish_with source (local_types wrapper) (get_elem? [ one ]) 1 reply
+      >>= and_then (run_body source (local_types wrapper) (return (copy 1) ⨾ skip)))
+    >>= λ flow. or_fault (returned_value source (float binary64) flow)
+
+abbrev after : Value → Tree (Op ⊕ Call) Value
+after reply =
+    let body = assign 0 (operand (constant (int u8) 0)) ⨾ return (copy 0) ⨾ skip in
+    let types = local_types caller in
+    (((finish_with source types (get_elem? []) 1 reply >>= and_then (run_body source types skip))
+        >>= λ flow. pure (after_block flow))
+      >>= and_then (run_body source types body))
+    >>= λ flow. or_fault (returned_value source (int u8) flow)
+
+abbrev respond : ℕ → List Value → Concrete → Tree (Op ⊕ Call) Value
+respond id [ Value.float binary64 n ] (scalar (float binary64)) =
+    cond (eqb id foreign-id) (pure (Value.float binary64 n)) (node fault)
+respond _ _ _ = node fault
+
+abbrev program : Program
+program = record {
+  declarations = source.declarations;
+  functions = λ id. cond (eqb id main-id) (some caller) (cond (eqb id echo-id) (some wrapper) none);
+  statics = [];
+  system_calls = λ _. none;
+  foreign = respond;
+}
+
+abbrev invoke : ℕ → Invocation
+invoke id = query (record { id = id; generic_args = [] }) [ one ] (scalar (float binary64))
+
+abbrev pub Agreement : Type 0
+Agreement =
+    ((args : List Value) → eval-func source main args ≡ run_function source caller args)
+    × ((args : List Value) → eval-func source adapter args ≡ run_function source wrapper args)
+    × (run_function source caller [] ≡ node (op (inr (invoke echo-id)) after))
+    × (run_function source wrapper [ one ] ≡ node (op (inr (invoke foreign-id)) forward))
+    × (enter program (invoke foreign-id) ≡ reserving true for_frame (pure one))
+    × (forward one ≡ pure one)
+    × (after one ≡ pure result)
+    × MayEnd program entry (returned result) []
+
+pub agreement : Agreement
+agreement =
+    let outer : run_function source caller [] ≡ node (op (inr (invoke echo-id)) after) =
+      simp (pure-bind, trigger-bind, node-bind) in
+    let inner : run_function source wrapper [ one ] ≡ node (op (inr (invoke foreign-id)) forward) =
+      simp (pure-bind, trigger-bind, node-bind) in
+    let start : enter program entry ≡ reserving true for_frame (run_function source caller []) =
+      simp pure-bind in
+    let bridge : enter program (invoke echo-id)
+        ≡ reserving true for_frame (run_function source wrapper [ one ]) =
+      simp pure-bind in
+    let pass : forward one ≡ pure one = simp pure-bind in
+    let finish : after one ≡ pure result = simp pure-bind in
+    (lower-func-sound source main, lower-func-sound source adapter, outer, inner, refl, pass,
+      finish,
+      callback program entry (invoke echo-id) (invoke foreign-id) after forward one result
+        (placement, refl) (start ∙ ap (reserving true for_frame) outer)
+        (bridge ∙ ap (reserving true for_frame) inner) refl pass finish)

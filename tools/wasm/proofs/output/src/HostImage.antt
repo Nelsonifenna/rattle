@@ -1,0 +1,91 @@
+-- The host sees the final module, including the renumbered imports,
+-- exported entry, callback slots and active data. The engine validates
+-- the binary first. AnTT checks each physical extent before executing it.
+from Prim.Native.Nat use shift_left, suc, zero, ℕ, ◌+◌, ◌-◌
+from RattleWasmOutput.CounterImage use Image, Program, functions, layout, resolve, size
+from RattleWasmOutput.CounterMachine use State, Store, active, frame
+from RattleWasmOutput.CounterMemory use Bytes, initialize
+from RattleWasmOutput.Sections use
+    HostHeader, counter-names, counter-segments, host-header, host-signature, ◌>>=◌
+from native.Bool use eqb, ltb
+from native.List use get_elem?, length
+from std.Bool use Bool, cond, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+
+pub record Guest : Type 0 where
+  pub header : HostHeader
+  pub program : Program
+  pub names : List (ℕ × Bytes)
+
+abbrev concat : List Bytes → Bytes
+concat [] = []
+concat (bs ∷ more) = bs ++ concat more
+
+abbrev names : List Bytes → Option (List (ℕ × Bytes))
+names [] = some []
+names blocks = counter-names (concat blocks)
+
+abbrev segments : Bytes → Option (List (ℕ × Bytes))
+segments [] = some []
+segments bytes = counter-segments bytes
+
+abbrev pub decode : Image → Option Guest
+decode file = host-header file.header >>= λ h.
+    cond
+      (eqb (length file.bodies) (length h.functions)
+        && eqb (size file.bodies) h.code-bytes
+        && layout file.bodies)
+      (names file.names >>= λ labels. segments file.data-section >>= λ data-rows.
+        initialize h.pages [] data-rows >>= λ memory. some (record {
+          header = h;
+          names = labels;
+          program = record {
+            entry = h.entry;
+            imports = length h.imports;
+            pages = h.pages;
+            stack = h.stack;
+            heap = h.heap;
+            memory = memory;
+            functions = functions (host-signature h) 0 file.bodies;
+          };
+        }))
+      none
+
+abbrev pub initial : Guest → Store
+initial guest = record {
+  stack = guest.program.stack;
+  heap = guest.program.heap;
+  ram = guest.program.memory;
+  pages = guest.program.pages;
+}
+
+abbrev pub signature : Guest → ℕ → Option (Bytes × Bytes)
+signature guest i =
+    cond (ltb i guest.program.imports) none
+      (host-signature guest.header (i - guest.program.imports))
+
+-- Each local occupies its own 64-bit lane. Arguments are in declaration
+-- order. Only validated i32 and i64 calls enter the integer interpreter.
+abbrev fits : ℕ → ℕ → Bool
+fits ty value =
+    cond (eqb ty 127) (ltb value 4294967296) (eqb ty 126 && ltb value 18446744073709551616)
+
+abbrev locals : Bytes → Bytes → Option ℕ
+locals [] [] = some 0
+locals (ty ∷ types) (value ∷ args) =
+    cond (fits ty value) (locals types args >>= λ tail. some (value + shift_left tail 64)) none
+locals _ _ = none
+
+abbrev pub invoke : Guest → ℕ → Bytes → Store → Option State
+invoke guest i args st = signature guest i >>= λ sig. locals sig.0 args >>= λ ls.
+    resolve guest.program i >>= λ fn.
+    some (active (frame fn.code [] ls (fn.parameters + fn.locals) fn.results []) [] st)
+
+abbrev pub start : Guest → Option State
+start guest = invoke guest guest.header.entry [] (initial guest)
+
+-- Slot zero represents a null pointer. Active elements begin at one.
+abbrev pub callback : Guest → ℕ → Option ℕ
+callback guest zero = none
+callback guest (suc n) = get_elem? guest.header.callbacks n

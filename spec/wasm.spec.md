@@ -26,7 +26,7 @@ The [certificates](../tools/wasm/proofs/certificate.mjs) cover a `u8` literal or
 
 Keep `proof: unchecked` on application reports and reject unsupported or stale certificates
 
-The [Counter proof](#counter-execution) covers the installed example. Next bind [host effects](https://github.com/ever-guild/rattle/issues/60) to the final WASI and FFI modules, prove [worker progress](https://github.com/ever-guild/rattle/issues/61) and establish [trace refinement](https://github.com/ever-guild/rattle/issues/62) for every accepted program
+The [Counter proof](#counter-execution) covers the installed example. Track [host calls](https://github.com/ever-guild/rattle/issues/60) and [worker progress](https://github.com/ever-guild/rattle/issues/61) separately. The release still needs [trace refinement](https://github.com/ever-guild/rattle/issues/62) for every accepted program
 
 For each change record the tested revision, build inputs, positive run, negative controls, skipped checks and remaining assumptions here and in the PR checklist, [usage guide](../tools/wasm/README.md) and [changelog](../CHANGELOG.md)
 
@@ -107,16 +107,39 @@ All three certificate scopes require [MirDecoder](../tools/wasm/proofs/output/sr
 
 The [host call model](../tools/wasm/proofs/output/src/Host.antt) reads the call index, checks the declaration and argument widths, and preserves the caller’s stack, locals, labels and continuation. The [section reader](../tools/wasm/proofs/output/src/Sections.antt) resolves function imports by index and reads i32, i64, f32 and f64 signatures. Counter checks all five imports in order. The [import-only fixture](../tools/wasm/tests/host-step.antt) checks f64 argument and result widths
 
-The [installed echo test](../tools/wasm/tests/echo.test.mjs) builds a guest that passes 1.0 to `app::echo`. [AnTT](../tools/wasm/proofs/output/src/Echo.antt) decodes the module, checks the empty callback table and allocator body, initializes the globals and 130 memory pages and derives a Core path from `_start` to the import and back to a zero return. The source, manifest and JavaScript binding must match the fixture byte for byte. The checker decodes the application MIR, looks up `app::main` and `app::echo` by ID and checks both bodies, including the call target and the bits of 1.0. The host contract requires the same result bits, unchanged memory and no events
+### Host calls in the final module
 
-The proof assumes the JavaScript host follows that contract. It establishes one execution of this module. The general correspondence with source and MIR, nested callbacks and permissions for other hosts remain open. The installed CLI keeps rejecting this example as a translation certificate
+The [Echo guest](../tools/wasm/tests/echo/) passes 1.0 to JavaScript. The binding returns the same 64 bits, leaves memory untouched and makes no other call. The [archive test](../tools/wasm/tests/echo.test.mjs) compares the source, manifest, binding, argument, reply and exit status
+
+[AnTT](../tools/wasm/proofs/output/src/EchoSource.antt) lowers the caller and adapter, follows both calls in MIR and derives the zero return. The [link check](../tools/wasm/proofs/output/src/CounterLinks.antt) reads the application and all seven library units. Both function bodies must match. A local definition of the foreign symbol fails the check
+
+The [Core proof](../tools/wasm/proofs/output/src/Echo.antt) starts at the exported entry with 130 zeroed pages. Under the identity contract every [execution prefix](../tools/wasm/proofs/output/src/GuestProgress.antt) can finish. Every terminal run makes the same call once, preserves the store and returns zero. An infinite sequence of guest steps is impossible
+
+For the other examples the [decoder](../tools/wasm/proofs/output/src/HostImage.antt) reads the final import and export sections, the table, globals, memory and function bodies. The [interpreter](../tools/wasm/proofs/output/src/HostRun.antt) runs the reachable integer instructions. Each [checked exchange](../tools/wasm/proofs/output/src/HostDialogue.antt) has one next boundary and cannot run forever before reaching it. An unsupported instruction or exhausted budget gives no proof
+
+| Guest | What AnTT checks |
+|---|---|
+| [Nested callbacks](../tools/wasm/tests/ffi-nested/) | The host calls `outer`, then `inner`, reads 41 and stores 42. Each return resumes the most recent caller with the current memory. Reversing the table entries changes the trace even when the result stays 42 |
+| [Pair](../tools/wasm/tests/ffi/) and [pointer](../tools/wasm/tests/ffi-pointer/) | Check the callback target, both results of the swap, the bytes read at the pointer and the output. A bad pointer or null slot stops the nested call |
+| [Two streams](../tools/wasm/tests/wasi-streams.antt) | For every pair of legal counts from 0 to 3 or errors from 1 to 65535, derive the exact calls, committed prefixes and result. Only two counts of 2 produce `ER` on stderr, `ou` on stdout and exit 23 |
+| [File access](../tools/wasm/tests/preview.test.mjs) | Read five bytes from `note.txt`, deny access without a preopen or exit 1 if the file is missing. Retry short writes one byte at a time. Stop on zero or an error, even if the diagnostic write also fails |
+
+The [Preview 1 proof](../tools/wasm/proofs/output/src/WasiImage.antt) reads `program.wasi.wasm` after adaptation. It checks the signatures, all five wrapper bodies and both sides of each guard. For every caller and post-call store with a readable count, the [write continuation](../tools/wasm/proofs/output/src/WasiReturn.antt) returns the reported count, traps if it exceeds the request and returns −1 for any nonzero 16-bit errno without reading the count
+
+The [file contract](../tools/wasm/proofs/output/src/Preview.antt) grants both growth requests and fixes the arguments, environment, clock, random bytes and file contents. The checked file runs cover specific reply sequences. The [Node.js and wazero checks](../tools/wasm/tests/wasi.test.mjs) run separately. The proofs assume a validating engine and the declared host behavior. They do not prove the host implementations or issue a CLI certificate
+
+At [a188031f8](https://github.com/ever-guild/rattle/commit/a188031f878cd1f3d1089b992a9369ad660f58dd) the local archive used Node.js 24.21.0 with the compiler, generator and libraries from the [untagged build](https://github.com/ever-guild/rattle/actions/runs/51529849966). AnTT checked 1,679 declarations in 57 output modules without a cache. All 41 case records matched with no skips. The [negative checks](../tools/wasm/tests/foreign.test.mjs) change a signature, slot, payload, memory write, reply or final file while keeping the module valid
+
+### Local transition rules
 
 | Modeled operation | What determines the successor |
 |---|---|
 | Abort and refused allocation | The abort code selects the kind. The allocator must run and return zero with the same store |
 | Preview 1 exit and single-buffer write | The exit argument determines the terminal event. A successful write requires access and stores the reported count at offset 8 |
 | Foreign call and tail callback | The full declaration, host permission, checked memory patch, appended events and callback table slot determine the return or callback frame |
-| Shared execution | An enabled worker may print, spawn, release a lock with an aligned i32 store or return from a mismatched wait. Supervisor stops are separate from guest returns |
+| Shared execution | Each slot can run guest instructions, print, load or store an atomic word, wait and notify other workers. A supervisor stop has no guest return |
+
+### Worker execution and progress
 
 The [pool model](../tools/wasm/proofs/output/src/ConcurrencySimulation.antt) scans child slots in ascending order. In a stable pool a spawn reuses the first idle child before allocating another. The child keeps its globals, reads current shared memory and receives the argument reconstructed from two 32-bit words. Reuse preserves pool size
 
@@ -126,17 +149,28 @@ The [host](../tools/wasm/host.mjs) probes each slot once. If a child finishes ju
 
 The [witnesses](../tools/wasm/tests/host-step.antt) separate reservation, send and delivery. A can reserve 14 and pause. B can then reserve 15, send its job and start before A sends. With 15 children, A reserves the last slot and B reaches the limit before A sends. The closed supervisor discards the delayed message
 
-The model holds a child that started out of order in its slot until earlier slots join the worker list. It does not model guest instructions in that interval. Child completions use current shared memory and project to worker steps. Arbitrary interleavings, competing claims on an idle slot, blocking waits, notification delivery, joins and fair scheduling remain open
+A started slot owns its stack and globals. Each [turn](../tools/wasm/proofs/output/src/WorkerTurn.antt) reads the latest shared memory. An idle claim, publication of the new arguments and the worker's next turn can happen at different times. Collection moves the current state into the contiguous list. It never restarts the job
 
-In the [host test](../tools/wasm/tests/threads.test.mjs) A reserves slot 14 and waits. Slot 15 runs B with entry 66, becomes idle and runs C with entry 67 before A sends. The guest stores each entry atomically at address 16 and writes its first byte to stdout
+The [host](../tools/wasm/tests/threads.test.mjs) and [AnTT](../tools/wasm/tests/worker-run.antt) use the same [guest](../tools/wasm/tests/worker.wat). The test checks the full binary, including the shared page, the import and the worker body. The caller drives `spawn` outside the guest
 
-Five repeated runs observed 16 reserved slots, an unpublished slot 14, an idle slot 15, memory word 4 equal to 67 and stdout `BC`. Reusing slot 15 caused no extra send or limit stop. A sent once for slot 14 after release
+| Schedule | Observation |
+|---|---|
+| A reserves slot 14 and pauses. B runs in slot 15, exits and C reuses it | The guest stores 66 and then 67 at address 16. Stdout is `BC` and the counter is 16 before A sends once |
+| C probes the idle slot without a competitor | Skipping the slot to report `worker-limit` is invalid |
+| D claims the slot before C | C can reach the limit even before D publishes its arguments. The failed reservation takes the counter to 17 |
+| A sends and both slots join the list | The same bytes and events remain visible. Slot 15 stays idle |
 
-The [worker model](../tools/wasm/proofs/output/src/ConcurrencySimulation.antt) still needs an executable state per started slot, independent of collection. Prove single execution, preserve memory and output on collection and reject duplicate dispatch, a lost or repeated byte, stale state and an unjustified limit stop
+[Scan progress](../tools/wasm/proofs/output/src/WorkerProgress.antt) assumes each runnable caller gets a turn after a finite delay. Each delay must [extend that caller's history](../tools/wasm/proofs/output/src/WorkerHistory.antt) and preserve its pending call. A supervisor stop must belong to the same branch, even when two branches have the same pool, queue and cursor. Every losing probe advances the caller's cursor. After at most 16 probes it has either claimed a slot or reached the allocation counter. The claim does not guarantee that the host can create another child
 
-Keep shutdown and late delivery separate and state the fairness assumptions for claims, waits, notifications and joins
+The [join proof](../tools/wasm/proofs/output/src/WorkerJoin.antt) starts with the child's store to [`is_done`](../rattle/library/std/src/thread.rt). An earlier wait receives one [notification](../tools/wasm/proofs/output/src/WorkerWait.antt). A later wait sees the changed word. In both cases the parent reloads the flag before reading the result. Assume a runnable worker gets another turn, selected notifications arrive and no one rewrites the flag before the parent observes it. A child fault stops the supervisor. There is no progress claim for a missing producer
 
-To certify these profiles and [WASI Preview 1](../tools/wasm/proofs/output/src/WasiSimulation.antt), supply the step, completion and progress proofs for the emitted instructions and host effects. The worker theorem also requires a scheduling argument. These obligations remain open
+The [target path](../tools/wasm/proofs/output/src/ConcurrencySimulation.antt) keeps the scan history, pending calls and queue between turns. B and C each emit a stdout request and a reply. The [witness](../tools/wasm/tests/worker-run.antt) rules out a single move for both writes. A child already in the pool can finish while A holds slot 14
+
+The [general proof](https://github.com/ever-guild/rattle/issues/62) still needs a source match for each instruction and a fair MIR execution for every supported program. The local scheduling proofs do not establish that match
+
+At [2f08d7d07](https://github.com/ever-guild/rattle/commit/2f08d7d073ff38d5a2cf9e0d6c4b5eb17649c81a) the local archive used Node.js 24.21.0 and the compiler, generator and libraries from [the untagged build](https://github.com/ever-guild/rattle/actions/runs/51529849966). All 41 case records matched without skips. AnTT checked all 1,543 declarations in the output library without a cache and replayed the worker from the unpacked archive. The [controls](../tools/wasm/tests/host-step.test.mjs) change the store address, slot, argument, output, notification recipient or memory. Each changed claim must fail
+
+At [b136d14d5](https://github.com/ever-guild/rattle/commit/b136d14d5bfb917029e416bf648bf524148878da) AnTT checked all 1,549 declarations without a cache. The [delay tests](../tools/wasm/tests/host-step.test.mjs) reject a different sequence of probes or a stop from another history even when the pool, queue and cursor agree. All 41 archive cases still match
 
 Whole-program lowering across arbitrary Rattle crates, linked standard libraries, floating-point and SIMD instructions, coroutines, trait witness tables, and verification of the Rust compiler front end and generator binaries remain open, so keep `proof: unchecked` and publication blocked until those premises are discharged
 
@@ -185,7 +219,7 @@ Check the [allocator lock](../tools/wasm/proofs/output/src/Mutex.antt) in the in
 
 Require the worker and initializer exports to point to bodies 16 and 17 with their declared signatures. Reject active data segments. For one fresh page and successful growth, [decode the initializer](../tools/wasm/proofs/output/src/Initialize.antt) including its page counts, memory index, segment indices, source offsets, copy lengths and drops. Read the actual heap cursor bytes from the first passive segment. Prove that the little-endian word equals the end of grown memory. For any contents of the remaining segments, prove that the lock and count start at zero and the writes fit in the requested memory
 
-Start with a zeroed lock. Assume that only the protocol writes this word, compare-exchange and store are atomic and only a holder releases it. Prove that at most one worker holds the lock after every finite interleaving. Match each release to the worker that acquired the lock. For region indices below 32, keep the four-byte slot inside the reserved array. Prove that every completed [region operation](../tools/wasm/proofs/output/src/Regions.antt) preserves this bound and the last-in, first-out order in the serialized model. Test the actual wrappers on empty, full and drained stacks. The proof leaves the page allocator calls, general worker scheduling and worker failure open
+Start with a zeroed lock. Assume that only the protocol writes this word, compare-exchange and store are atomic and only a holder releases it. Prove that at most one worker holds the lock after every finite interleaving. Match each release to the worker that acquired the lock. For region indices below 32, keep the four-byte slot inside the reserved array. Prove that every completed [region operation](../tools/wasm/proofs/output/src/Regions.antt) preserves this bound and the last-in, first-out order in the serialized model. Test the actual wrappers on empty, full and drained stacks. The allocator proof leaves page allocation and starvation open. The [worker model](#worker-execution-and-progress) treats a child fault as a supervisor stop
 
 Check [concurrent stdout](../tools/wasm/tests/threads.test.mjs) with distinguishable writes from four workers. Preserve each worker’s order, keep every write intact and return only the completed prefix if the host stops during a copy
 
@@ -196,6 +230,16 @@ The [queue proof](../tools/wasm/proofs/output/src/Output.antt) relates each publ
 The model assumes atomic handoff, stable input bytes and successful copies. It allows a stop during a copy. It leaves the JS memory model, recovery after a failed copy, stderr and the full MIR thread schedule open
 
 The [case validator](../tools/wasm/tests/results.mjs) checks the source, outcomes and output against the pilot and independent expectations. Packaging, attestation and installation use the same validator and compare the reported tools and limits with the archive
+
+## Integer exports
+
+Run [Brendan Irvine-Broque’s functions](https://github.com/irvinebroque/rattle/blob/90a02dd1b1bdf1622ec9a140dea9759b6d3794d3/rattle/examples/cloudflare_workers/programs/math/src/lib.rt) with the [original arguments](https://github.com/irvinebroque/rattle/blob/90a02dd1b1bdf1622ec9a140dea9759b6d3794d3/rattle/examples/cloudflare_workers/scripts/exports.mjs#L7-L20). The [source port](https://github.com/ever-guild/rattle/commit/af80280e9df64b81a732e648f5ca8a7d597d6bbd) preserves the author and date. The upstream license and notice match the root files
+
+The [comparison](https://github.com/ever-guild/rattle/commit/8b0d99fe5ec6ecf6aa16455fae7fc4c9f0a5e8f6) used the installed generator, the alpha.2 compiler and Node.js 24.21.0. All 549 calls to `maximum`, `add`, `gcd`, `lesser`, `fib`, `offset` and `mul64` matched both the interpreter and Linux. No calls were skipped
+
+Check the export names and widths, unsigned wraparound, signed comparisons and the digest of all 549 decimal answers. Fail on any unexpected host call or extra export. The [ABI test](../tools/wasm/tests/library.test.mjs) changes a signature and requires rejection
+
+The installed driver selects exports from `ffi.json`. The upstream checks for other backends do not apply here. Keep this comparison separate from the 41 application cases and the translation theorem
 
 ## One module for five hosts
 

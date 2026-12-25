@@ -78,6 +78,8 @@ For the [deposit example](index.md#run-a-wasm-library) build the library once an
 
 Expect balances `60, 60, 100, 0`. Adding 50 to 60 exceeds the limit of 100, so the second balance stays 60
 
+For [callbacks and WASI](https://github.com/ever-guild/rattle/blob/main/spec/wasm.spec.md#host-calls-in-the-final-module) compare the order of calls, replies and changed bytes. Use the final module the host ran
+
 Report the module digest, host results and certificate scope and assumptions separately. Preserve the translation verdict from the report, including `proof: unchecked`
 
 ## Check a Tolk contract

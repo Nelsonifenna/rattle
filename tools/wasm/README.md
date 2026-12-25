@@ -140,11 +140,13 @@ The main worker and up to 16 child workers share one memory, a single output bud
 
 After `build --threads`, run `rattle-wasm check-memory`. The four entries in `allocatorLocks` locate the page and region helpers. AnTT checks their instruction bytes and proves [mutual exclusion](proofs/output/src/Mutex.antt) in a model of the lock. A worker that wakes up must win the next compare-exchange before it can enter. The proof assumes atomic operations and no other writes to the lock
 
-The `initializer` field shows the requested page count and the destination and length of each copy. With fresh memory and successful growth, [initialization](proofs/output/src/Initialize.antt) sets the heap cursor to the end of memory and leaves the lock free and the [region stack](proofs/output/src/Regions.antt) empty. Each completed operation keeps up to 32 entries and returns the last saved region first. The proof leaves starvation, worker failure and the page allocator calls open
+The `initializer` field shows the requested page count and the destination and length of each copy. With fresh memory and successful growth, [initialization](proofs/output/src/Initialize.antt) sets the heap cursor to the end of memory and leaves the lock free and the [region stack](proofs/output/src/Regions.antt) empty. Each completed operation keeps up to 32 entries and returns the last saved region first. The allocator proof leaves starvation and the page allocator calls open
 
 The [pool](proofs/output/src/ConcurrencySimulation.antt) counts a new worker as soon as the host reserves its slot. If two calls race for the last slot, the first reservation wins even if the worker has yet to start. The other call stops with `worker-limit`. With two slots left, the second sender can start its worker first. The supervisor ignores jobs that arrive after shutdown
 
-The [host test](tests/threads.test.mjs) holds sender A at slot 14. Slot 15 runs B and then C before A sends. The guest writes `BC` and stores 67 at address 16. The model still needs to cover that execution and reuse before collection
+The [host test](tests/threads.test.mjs) holds sender A at slot 14. Slot 15 runs B and then C before A sends. [AnTT](tests/worker-run.antt) checks the same worker bytes and derives `BC` on stdout and 67 at address 16. Collecting both slots preserves the result
+
+The [join proof](proofs/output/src/WorkerJoin.antt) assumes the child publishes its result, the parent gets another turn and notifications arrive. The parent reloads the flag after waking. A child fault stops the run. The [general translation proof](../../spec/wasm.spec.md#worker-execution-and-progress) remains open
 
 Workers take a ticket for each nonempty stdout write. They publish complete writes in ticket order. If a worker stops halfway through a copy, the reader still sees the previous [complete prefix](proofs/output/src/Output.antt)
 
@@ -183,7 +185,9 @@ Declare a call such as `wasi_fd_read` in the source and list `fd_read` in `wasi.
 
 The [adapter](wasi.mjs) checks the imported name and signature against the 46 Preview 1 entries and records the manifest digest and resulting imports in `build.json`
 
-The manifest selects imports, the runtime supplies permissions
+The manifest selects imports. The runtime supplies permissions
+
+The [Preview 1 checks](tests/preview.test.mjs) read the final module after adaptation. The stream guest submits three bytes per stream. If the host accepts two each time, it writes `ER` to stderr and `ou` to stdout and exits 23. The [proof](tests/wasi-streams.antt) covers every allowed count and error for this guest
 
 Keep pointer conversions checked and pass 32-bit addresses to Preview 1
 
@@ -250,7 +254,7 @@ The [build](examples/pairs/build.sh) checks `unpaired` for every `u32` input and
 
 ## Call a host function
 
-The [echo example](tests/echo/) passes 1.0 to JavaScript and returns zero. The [archive test](tests/echo.test.mjs) checks the source and both application MIR bodies in AnTT. It follows one execution under an identity contract. General FFI translation remains open
+The [Echo example](tests/echo/) passes 1.0 to JavaScript and returns zero. The [archive test](tests/echo.test.mjs) checks the source, linked MIR and every guest execution under an identity contract. The host must return the same bits and leave memory unchanged
 
 Copy the three files from [the FFI example](tests/ffi/) to an empty directory
 
@@ -262,6 +266,10 @@ rattle-wasm run --ffi
 Rattle passes 21 and a callback to JS, the callback doubles the value and a second JS function swaps the fields of a pair
 
 The program prints `42 7`
+
+To follow a callback inside another callback, run the same commands with the three files from [the nested example](tests/ffi-nested/)
+
+The host calls `outer`, then `inner`, and changes a word in guest memory from 41 to 42. The program returns 42 with empty stdout. The [trace check](tests/foreign.test.mjs) catches a change in callback order even if the return value stays 42
 
 Declare each symbol and its WASM parameter and result types in `ffi.json`
 
@@ -331,7 +339,7 @@ The [section reader](proofs/output/src/Sections.antt) checks the callback table 
 
 All three certificate scopes require [MirDecoder](proofs/output/src/MirDecoder.antt) to find each function by ID and match its name and body. A second function with the same ID invalidates the certificate
 
-[StructuredSource](proofs/output/src/StructuredSource.antt) checks that the parsed entry and credit operations lower to the functions in those records. The [memory](proofs/output/src/MemorySimulation.antt), [worker](proofs/output/src/ConcurrencySimulation.antt), [WASI](proofs/output/src/WasiSimulation.antt) and [FFI](proofs/output/src/FfiSimulation.antt) models still need proofs that each generated step preserves the source behavior and that execution makes progress
+[StructuredSource](proofs/output/src/StructuredSource.antt) checks that the parsed entry and credit operations lower to the functions in those records. The [host examples](../../spec/wasm.spec.md#host-calls-in-the-final-module) keep `proof: unchecked`. The [memory](proofs/output/src/MemorySimulation.antt), [worker](proofs/output/src/ConcurrencySimulation.antt), [WASI](proofs/output/src/WasiSimulation.antt) and [FFI](proofs/output/src/FfiSimulation.antt) models still need proofs that each generated step preserves the source behavior and that execution makes progress
 
 For `credit`, AnTT reads the local declarations and instructions of both functions from the module and starts the [progress proof](proofs/output/src/Progress.antt) from those frames, so redirecting the limit call to `rattle_map` breaks the proof even though the engine accepts both signatures
 
@@ -362,11 +370,14 @@ RATTLE_WASM_CLI="$work/installed/bin/rattle-wasm" node --test "$root/tools/wasm/
 export RATTLE_WASM_STAGE="$work/installed/stage"
 node --test --test-name-pattern='Derive Counter|Tie a rejected Counter|Stop before a Counter|Explore both answers' "$root/tools/wasm/tests/address.test.mjs"
 node --test "$root"/tools/wasm/tests/{counter/test,profile.test,threads.test,ffi.test,wasi.test,fma.test,library.test}.mjs
+RATTLE_HOST_HOME="$work/installed" node --test "$root/tools/wasm/tests/exports.test.mjs"
 node "$root/tools/wasm/tests/acceptance.mjs"
 node --test "$root/tools/wasm/tests/results.test.mjs"
 ```
 
 The [suite](tests/acceptance.mjs) checks the 26 reference outputs and declared stops, 13 diagnostics against [pilot observations](../../spec/wasm/pilot.tsv) and both Counter traces
+
+The [library test](tests/exports.test.mjs) calls seven exports 549 times. For example, `maximum()` returns the bits of `4294967295u32`. JavaScript sees `-1` until the caller reads the result as unsigned with `>>> 0`. The test compares each answer with the MIR interpreter and native Linux code
 
 If a Counter runner prints a different line, read `firstDifference` in `wasm-summary.json`. A change from `count=7` to `count=8` on the second line in Node.js gives `runner: "node"` and `write: 2`. Both lines still start with `request=1`
 
@@ -409,6 +420,7 @@ The [negative test](tests/entry.test.mjs) changes a literal from 42 to 43 and ru
 
 | Source | Selected change |
 |---|---|
+| [Brendan Irvine-Broque](https://github.com/irvinebroque/rattle/commit/90a02dd1b1bdf1622ec9a140dea9759b6d3794d3) | Compare the [math functions and arguments](tests/exports/) with the installed library build |
 | [mikamika06](https://github.com/ever-guild/rattle/blob/eddf482896cb6552ec5566c951a60f856d181f8c/host/threads.mjs) | Reuse worker slots with atomics in [Node.js and browsers](host.mjs), retain the local worker limit |
 | [Jerry Xiao](https://github.com/i098/rattle.wasm/blob/a36819b40ee1fd2b7144deb1eeb7bb449dc793e8/rattle/compiler/backend/codegen/wasm64/src/wasi.rt) | Adapt the [Preview 1 signatures](wasi.mjs) to the wasm32 import checker, leave the separate WASI threads extension out |
 | [Gordon Smith](https://github.com/GordonSmith/rattle/tree/b91791ecce2331259048e992ff10a74d8941a5b3/wasm-model) | Use the [integer decoder and machine](proofs/model/) with the [shared byte definitions](proofs/shared/) |

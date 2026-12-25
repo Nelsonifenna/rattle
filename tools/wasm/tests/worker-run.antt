@@ -1,0 +1,493 @@
+-- The external callers use spawn. The child imports only sys.write.
+-- Bind the entire worker.wat binary, including the shared memory limits.
+from Prim.Native.Nat use ℕ, suc, ◌<◌, ◌≤◌, ◌+◌
+from RattleDenotation.Operations use Invocation
+from RattleDenotation.Platform use Event
+from RattleDenotation.Program use Program
+from RattleLanguage.Value use Value
+from RattleMachine.Machine use State
+from RattleWasmOutput.Simulation use Path
+from RattleWasm.Binary use terminal, positive, positive64
+from RattleWasm.Execution use literal, get-local, discard
+from RattleWasm.Machine use
+    Config, Store, active, finished, faulted, frame, here, callee, plain, constant64, out, by-end, bytes-of, little, blank
+from RattleWasm.Module use Module, Code, function
+from RattleWasmOutput.ConcurrencySimulation use
+    WorkerSystem, WorkerHost, Dispatch, point, WorkerPath, dispatch-path, resting,
+    WorkerMove, dispatching, advance, collected-turn, changed as move-effect, Phase, Tick, events, memory, ends, live, running-pool, simulation-path,
+    stdout-import, spawn-import, shared, observed, new-child, restart,
+    complete-call, History, Publication, Ticket, Probe, ticket, held, sent, started, begin-scan, interrupt,
+    finish-scan, probe-slot, Sweep, miss, unallocated, observe, scanned, fetch-add, reserve-job, send-job,
+    start-child, run-slot, claim-slot, collect, capacity, dispatched, Crossed, run-worker, SupervisorStop, worker-limit,
+    take-slot, updating, publish-slot, published as ready, wake-slot
+from RattleWasmOutput.Host use Site, calling, returned-to
+from RattleWasmOutput.WorkerHistory use Extension, same, later, AtStop, queued
+from RattleWasmOutput.WorkerProgress use Pending, Inspect, stopped
+from RattleWasmOutput.WorkerWait use Notify, choose, parked, selected, empty as nobody, skip, other, none-left
+from RattleWasmOutput.WorkerJoin use storing, published, fail, collected-read
+from RattleWasmOutput.Output use start, snapshot, exchange
+from RattleWasmOutput.WorkerTurn use Effect, silent, printed, Shared, Turns, core, store, write, continue, pause, emit, payload,
+    waiting, reading, park, notify, receive, expire, mismatch
+from native.List use set, take, drop, length, get_elem?
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Option use Option, some
+from std.Path use ◌≡◌, refl
+
+abbrev Bytes : Type 0
+Bytes = List ℕ
+
+abbrev body : Code
+body = record { locals = []; code = [ 65, 16, 32, 0, 254, 23, 2, 0, 66, 1, 66, 16, 66, 1, 16, 0, 26, 11 ] }
+
+abbrev binary : Bytes
+binary = [ 0, 97, 115, 109, 1, 0, 0, 0, 1, 15, 2, 96, 3, 126, 126, 126, 1, 126,
+    96, 4, 127, 126, 127, 127, 0, 2, 28, 2, 3, 101, 110, 118, 6, 109, 101, 109, 111, 114, 121,
+    2, 3, 1, 1, 3, 115, 121, 115, 5, 119, 114, 105, 116, 101, 0, 0, 3, 2, 1, 1, 7, 26, 2,
+    6, 109, 101, 109, 111, 114, 121, 2, 0, 13, 114, 97, 116, 116, 108, 101, 95, 116, 104,
+    114, 101, 97, 100, 0, 1, 10, 21, 1, 19, 0 ] ++ body.code
+
+abbrev guest : Module
+guest = record {
+    types = [ stdout-import.sig, record { parameters = spawn-import.sig.parameters; results = [] } ];
+    functions = [ 0, 1 ]; memory = some (record { minimum = 1; maximum = 1 });
+    globals = []; segments = [];
+    exports = [ record { name = [ 114, 97, 116, 116, 108, 101, 95, 116, 104, 114, 101, 97, 100 ]; target = function 1 } ];
+    codes = [ record { code = []; locals = [] }, body ];
+}
+
+-- The worker touches only bytes 16 through 19. The rest of the page is arbitrary.
+abbrev page : ℕ → Bytes → Bytes
+page x tail = [ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 ] ++ bytes-of 4 x ++ tail
+
+abbrev instance : Bytes → Bytes → Store
+instance gs mem = record { globals = gs; memory = mem }
+
+abbrev at : Store → Bytes → Bytes → Site
+at st args tail = record { arity = 0; bytes = [ 0, 26, 11 ]; tail = tail; stack = [];
+    locals = args; labels = []; callers = []; store = st }
+
+abbrev job : ℕ → ℕ → Bytes
+job entry arg = [ entry, arg, 64, 128 ]
+
+abbrev changed : Shared → ℕ → Bytes → Shared
+changed pre n tail = record pre { memory = page n tail }
+
+abbrev effect : Shared → ℕ → Bytes → Shared
+effect pre n tail =
+    let sh = changed pre n tail in
+    emit sh (payload sh 16 16 1)
+
+pub execute : (n arg previous : ℕ) (gs tail : Bytes) (pre : Shared)
+    → n < 4294967296 → pre.memory ≡ page previous tail
+    → pre.out.waiting ≡ [] → pre.out.published + 1 ≤ 1048576
+    → Turns guest [ stdout-import, spawn-import ] 16 pre
+        (active (frame 0 body.code [] (job n arg) []) [] (instance gs pre.memory))
+        (effect pre n tail) (finished [] (instance gs (page n tail)))
+execute n arg previous gs tail pre small available vacant room =
+    let st = instance gs pre.memory in
+    let sh = changed pre n tail in
+    let modified = instance gs (page n tail) in
+    let args = job n arg in
+    let write-site = at modified args [ 26, 11 ] in
+    let store-site = at st args [ 66, 1, 66, 16, 66, 1, 16, 0, 26, 11 ] in
+    let posted = effect pre n tail in
+    continue (core pre (plain (literal (positive {left = 5} {byte = 16} omega omega (λ h. omega))))) (
+    continue (core pre (plain (get-local {index = 0} {value = n} (terminal omega omega (λ _. omega)) refl))) (
+    continue (store pre store-site 16 n (page n tail) refl small (rw available (omega, refl))) (
+    continue (core sh (constant64 (positive64 {left = 10} {byte = 1} omega omega (λ h. omega)))) (
+    continue (core sh (constant64 (positive64 {left = 10} {byte = 16} omega omega (λ h. omega)))) (
+    continue (core sh (constant64 (positive64 {left = 10} {byte = 1} omega omega (λ h. omega)))) (
+    continue (write sh write-site 16 1 (0, terminal omega omega (λ _. omega), refl, (omega, (omega, (omega, tt))))
+        omega omega vacant room) (
+    continue (core posted (plain discard)) (
+    continue (core posted (out by-end)) pause))))))))
+
+abbrev empty : Store
+empty = instance [] []
+
+abbrev external : Site
+external = record { arity = 1; bytes = [ 1, 11 ]; tail = [ 11 ]; stack = [];
+    locals = []; labels = []; callers = []; store = empty }
+
+abbrev A : Bytes
+A = [ 7, 9223372039002259457, 32, 64 ]
+
+abbrev B : Bytes
+B = job 66 8589934595
+
+abbrev C : Bytes
+C = job 67 0
+
+abbrev D : Bytes
+D = job 68 12884901892
+
+abbrev busy : Config
+busy = active (frame 0 [ 11 ] [] [] []) [] empty
+
+abbrev rest-of-page : Bytes
+rest-of-page = blank 65516
+
+abbrev initial : WorkerSystem
+initial = record {
+    workers = [ calling external A, calling external B, calling external C, calling external D,
+        busy, busy, busy, busy, busy, busy, busy, busy, busy, busy, busy ];
+    shared-memory = page 0 rest-of-page; trace = []; out = start []; sleepers = [];
+}
+
+abbrev pending : Publication
+pending = held 0 external 14 A
+
+abbrev Pool : WorkerSystem → List Ticket → List Publication → Type 0
+Pool = History guest [ stdout-import, spawn-import ] initial
+
+search-pool : (id : ℕ) (args : Bytes) →
+    get_elem? initial.workers id ≡ some (calling external args) →
+    Sweep guest initial.shared-memory id external args initial.workers 1 initial.workers
+search-pool id args here-now =
+    observe here-now (miss initial.workers 1 _ [] empty refl) (
+    observe here-now (miss initial.workers 2 _ [] empty refl) (
+    observe here-now (miss initial.workers 3 _ [] empty refl) (
+    observe here-now (miss initial.workers 4 _ [] empty refl) (
+    observe here-now (miss initial.workers 5 _ [] empty refl) (
+    observe here-now (miss initial.workers 6 _ [] empty refl) (
+    observe here-now (miss initial.workers 7 _ [] empty refl) (
+    observe here-now (miss initial.workers 8 _ [] empty refl) (
+    observe here-now (miss initial.workers 9 _ [] empty refl) (
+    observe here-now (miss initial.workers 10 _ [] empty refl) (
+    observe here-now (miss initial.workers 11 _ [] empty refl) (
+    observe here-now (miss initial.workers 12 _ [] empty refl) (
+    observe here-now (miss initial.workers 13 _ [] empty refl) (
+    observe here-now (miss initial.workers 14 _ [] empty refl) (
+    observe here-now (unallocated initial.workers 15 refl) (
+    observe here-now (unallocated initial.workers 16 refl) (
+    scanned initial.workers here-now))))))))))))))))
+
+pub held-A : Pool initial [] [ pending ]
+held-A = reserve-job initial [] [] 0 external 7 9223372039002259457 32 64 14
+    (finish-scan initial [] [] 0 external A 1 initial.workers tt
+        (begin-scan 0 external A refl
+            (1, terminal omega omega (λ _. omega), refl, (omega, (omega, (omega, (omega, tt))))) omega)
+        (search-pool 0 A refl))
+    refl (fetch-add initial.workers [] 14 refl) omega
+
+-- A previously collected worker can finish without losing A's held slot.
+abbrev finished-four : WorkerSystem
+finished-four = record initial {
+    workers = set initial.workers 4 (finished [] (instance [] initial.shared-memory));
+}
+
+pub while-held : Pool finished-four [] [ pending ]
+while-held = collected-turn initial [] [ pending ] 4 held-A refl ((λ h. omega), refl)
+    refl (core (shared initial) (out by-end))
+
+pub held-move : WorkerMove guest [ stdout-import, spawn-import ]
+    (dispatching (point held-A)) (dispatching (point while-held))
+unfolding while-held
+held-move = advance while-held
+
+pub held-B : Pool initial [] [ pending, held 1 external 15 B ]
+held-B = reserve-job initial [] [ pending ] 1 external 66 8589934595 64 128 15
+    (finish-scan initial [] [ pending ] 1 external B 1 initial.workers tt
+        (interrupt initial [] [ pending ] 1 external B held-A refl ((λ h. omega), refl) refl
+            (1, terminal omega omega (λ _. omega), refl, (omega, (omega, (omega, (omega, tt))))))
+        (search-pool 1 B refl))
+    refl (fetch-add initial.workers [ pending ] 15 refl) omega
+
+abbrev first : WorkerSystem
+first = complete-call initial 1 external
+
+abbrev child : Config
+child = new-child guest first B body
+
+pub sent-B : Pool first [] [ pending, sent 1 15 B ]
+sent-B = send-job initial [] [ pending ] [] 1 external 15 B held-B refl
+
+pub started-B : Pool first [] [ pending, started 1 15 B child ]
+started-B = start-child first [] [ pending ] [] 1 15 B 1 body sent-B refl omega here (callee refl refl refl)
+
+abbrev result : ℕ → Store
+result n = instance [] (page n rest-of-page)
+
+abbrev second : WorkerSystem
+second = observed first (effect (shared first) 66 rest-of-page)
+
+abbrev finished-B : Publication
+finished-B = started 1 15 B (finished [] (result 66))
+
+pub ran-B : Pool second [] [ pending, finished-B ]
+ran-B = run-slot 15 first [] [ pending ] [] 1 B child (finished [] (result 66))
+    (effect (shared first) 66 rest-of-page) started-B (execute 66 8589934595 0 [] rest-of-page (shared first) omega refl refl omega)
+
+pub sees-B : (snapshot second.out ≡ [ 66 ]) × (little (take 4 (drop 16 second.shared-memory)) ≡ 66)
+sees-B = (refl, refl)
+
+mod _ (id : ℕ) (args : Bytes) (rest : List Ticket) where
+  abbrev Looking : ℕ → Type 0
+  Looking i = Pool second (ticket id external args i ∷ rest) [ pending, finished-B ]
+
+  pass : (i : ℕ) → i < 16 →
+      Probe guest second.shared-memory second.workers i second.workers (suc i) →
+      Looking i → Looking (suc i)
+  pass i smaller proof prev = probe-slot second rest [ pending, finished-B ] id external args i (suc i)
+      second.workers ((λ _ h. omega), tt) prev omega proof
+
+  approach : Looking 1 → Looking 16
+  approach first-probe =
+    pass 15 omega (unallocated second.workers 15 refl) (
+    pass 14 omega (miss second.workers 14 _ [] _ refl) (
+    pass 13 omega (miss second.workers 13 _ [] _ refl) (
+    pass 12 omega (miss second.workers 12 _ [] _ refl) (
+    pass 11 omega (miss second.workers 11 _ [] _ refl) (
+    pass 10 omega (miss second.workers 10 _ [] _ refl) (
+    pass 9 omega (miss second.workers 9 _ [] _ refl) (
+    pass 8 omega (miss second.workers 8 _ [] _ refl) (
+    pass 7 omega (miss second.workers 7 _ [] _ refl) (
+    pass 6 omega (miss second.workers 6 _ [] _ refl) (
+    pass 5 omega (miss second.workers 5 _ [] _ refl) (
+    pass 4 omega (miss second.workers 4 _ [] _ refl) (
+    pass 3 omega (miss second.workers 3 _ [] _ refl) (
+    pass 2 omega (miss second.workers 2 _ [] _ refl) (
+    pass 1 omega (miss second.workers 1 _ [] _ refl) (
+    first-probe)))))))))))))))
+
+pub probe-C : Looking 2 C [] 16
+probe-C = approach 2 C [] (interrupt second [] [ pending, finished-B ] 2 external C ran-B
+    refl ((λ h. omega), refl) refl
+    (1, terminal omega omega (λ _. omega), refl, (omega, (omega, (omega, (omega, tt))))))
+
+-- Slot 15 is idle at this probe. A sweep that misses it cannot justify a limit stop.
+pub no-limit : Crossed 16 17 [ pending, finished-B ] → ⊥
+no-limit omitted = omitted.0 omega omega
+
+-- D can win the compare-exchange just before C reaches the same slot.
+-- C now finds a busy worker and has to check the allocation counter.
+abbrev paused-C : List Ticket
+paused-C = [ ticket 2 external C 16 ]
+
+pub probe-D : Looking 3 D paused-C 16
+probe-D = approach 3 D paused-C (interrupt second paused-C [ pending, finished-B ] 3 external D probe-C
+    ((λ h. omega), refl) ((λ h. omega), refl) refl
+    (1, terminal omega omega (λ _. omega), refl, (omega, (omega, (omega, (omega, tt))))))
+
+abbrev won : WorkerSystem
+won = complete-call second 3 external
+
+abbrev active-D : Publication
+active-D = started 3 15 D (restart (shared second) (result 66) body D)
+
+pub taken-D : Pool second paused-C [ pending, updating 3 external 15 D (result 66) ]
+taken-D = take-slot second paused-C [ pending ] [] 1 15 B (result 66) 3 external D probe-D refl omega
+
+pub early-limit : SupervisorStop guest [ stdout-import, spawn-import ] initial second
+early-limit = worker-limit second [] [ pending, updating 3 external 15 D (result 66) ] 2 external C 16 17
+    (finish-scan second [] [ pending, updating 3 external 15 D (result 66) ] 2 external C 16 second.workers tt taken-D
+        (observe refl (unallocated second.workers 16 refl) (scanned second.workers refl)))
+    refl (fetch-add second.workers [ pending, updating 3 external 15 D (result 66) ] 16 refl) omega
+
+pub posted-D : Pool won paused-C [ pending, ready 3 15 D (result 66) ]
+posted-D = publish-slot second paused-C [ pending ] [] 3 15 external (result 66) 68 12884901892 64 128 taken-D refl
+
+pub won-D : Pool won paused-C [ pending, active-D ]
+won-D = wake-slot won paused-C [ pending ] [] 3 15 (result 66) 68 12884901892 64 128 1 body posted-D
+    here (callee refl refl refl)
+
+-- C stays pending while D publishes its arguments and wakes the child.
+pub paused-through-wake : Extension (point taken-D) (point won-D)
+unfolding posted-D won-D
+paused-through-wake = later (later {after = point posted-D} same refl [] refl) refl [] refl
+
+abbrev swept-C : Pool won [ ticket 2 external C 17 ] [ pending, active-D ]
+swept-C = finish-scan won [] [ pending, active-D ] 2 external C 16 won.workers tt won-D
+    (observe refl (unallocated won.workers 16 refl) (scanned won.workers refl))
+
+-- Both scans reach the same system and cursor by different derivations.
+abbrev single-C : Pool won [ ticket 2 external C 17 ] [ pending, active-D ]
+single-C = probe-slot won [] [ pending, active-D ] 2 external C 16 17 won.workers tt won-D
+    omega (unallocated won.workers 16 refl)
+
+pub lost-C : SupervisorStop guest [ stdout-import, spawn-import ] initial won
+lost-C = worker-limit won [] [ pending, active-D ] 2 external C 16 17 swept-C
+    refl (fetch-add won.workers [ pending, active-D ] 16 refl) omega
+
+pub witnessed-stop : AtStop (point swept-C)
+unfolding lost-C
+witnessed-stop = queued lost-C refl
+
+abbrev caller-C : Pending guest [ stdout-import, spawn-import ] initial 2 external 67 0 64 128
+caller-C = record { sys = won; rest = []; queue = [ pending, active-D ]; cursor = 17;
+    bound = omega; enabled = refl; history = swept-C }
+
+pub stopped-C : Inspect guest [ stdout-import, spawn-import ] initial 2 external 67 0 64 128 caller-C
+stopped-C = stopped (point swept-C) same witnessed-stop
+
+-- Another slot can have changed memory since the last job retired.
+pub retain-globals : restart (shared second) (instance [ 11 ] (page 0 rest-of-page)) body C ≡
+    active (frame 0 body.code [] C []) [] (instance [ 11 ] (page 66 rest-of-page))
+retain-globals = refl
+
+abbrev third : WorkerSystem
+third = complete-call second 2 external
+
+abbrev again : Config
+again = restart (shared second) (result 66) body C
+
+pub claimed-C : Pool third [] [ pending, started 2 15 C again ]
+claimed-C = claim-slot second [] [ pending ] [] 1 15 B (result 66) 2 external 67 0 64 128 1 body
+    probe-C refl omega here (callee refl refl refl)
+
+abbrev fourth : WorkerSystem
+fourth = observed third (effect (shared third) 67 rest-of-page)
+
+abbrev finished-C : Publication
+finished-C = started 2 15 C (finished [] (result 67))
+
+pub ran-C : Pool fourth [] [ pending, finished-C ]
+ran-C = run-slot 15 third [] [ pending ] [] 2 C again (finished [] (result 67))
+    (effect (shared third) 67 rest-of-page) claimed-C (execute 67 0 66 [] rest-of-page (shared third) omega refl refl omega)
+
+pub before-send : (snapshot fourth.out ≡ [ 66, 67 ])
+    × (little (take 4 (drop 16 fourth.shared-memory)) ≡ 67)
+    × (fourth.trace ≡ exchange (record { thread = 16; bytes = [ 66 ] }) ++
+        exchange (record { thread = 16; bytes = [ 67 ] }))
+    × (length fourth.workers + length [ pending, finished-C ] ≡ suc 16)
+    × (length fourth.workers + length [ pending, finished-C ] ≤ 17)
+before-send = (refl, refl, refl, refl, capacity ran-C)
+
+abbrev last : WorkerSystem
+last = complete-call fourth 0 external
+
+pub sent-A : Pool last [] [ sent 0 14 A, finished-C ]
+sent-A = send-job fourth [] [] [ finished-C ] 0 external 14 A ran-C refl
+
+abbrev sibling : Config
+sibling = new-child guest last A body
+
+pub delivered-A : Pool last [] [ started 0 14 A sibling, finished-C ]
+delivered-A = start-child last [] [] [ finished-C ] 0 14 A 1 body sent-A refl omega here (callee refl refl refl)
+
+abbrev collected : WorkerSystem
+collected = record last { workers = (last.workers ++ [ sibling ]) ++ [ finished [] (result 67) ] }
+
+pub dispatch-once : Dispatch guest [ stdout-import, spawn-import ] initial collected
+dispatch-once = dispatched (
+    collect (record last { workers = last.workers ++ [ sibling ] }) [] [] 2 15 C (finished [] (result 67))
+    (collect last [] [ finished-C ] 0 14 A sibling delivered-A))
+
+pub dispatch-moves : WorkerPath guest [ stdout-import, spawn-import ] (resting initial) (resting collected)
+dispatch-moves = dispatch-path guest [ stdout-import, spawn-import ] dispatch-once
+
+-- A and its reservation stay in this path until both writes have completed.
+mod _ (p : Program) (main : Invocation) (decode : Bytes → Option Value)
+    (visible : State → Bytes → Type 0) (rel : Phase → State → Type 0) where
+  pub dispatch-ticks :
+      Path p main Phase (Tick guest [ stdout-import, spawn-import ]) events memory visible
+        (ends decode) live rel (running-pool (resting initial)) (running-pool (resting collected))
+  dispatch-ticks = simulation-path p main guest [ stdout-import, spawn-import ] decode visible rel dispatch-moves
+
+pub dispatch-output : (events (running-pool (resting initial)) ≡ [])
+    × (events (running-pool (resting collected)) ≡
+        exchange (record { thread = 16; bytes = [ 66 ] }) ++
+        exchange (record { thread = 16; bytes = [ 67 ] }))
+dispatch-output = (refl, refl)
+
+from-empty-bound : {es : List Event} → Effect [] es → length es ≤ 2
+from-empty-bound silent = omega
+from-empty-bound (printed w) = omega
+
+pub no-single-move : WorkerMove guest [ stdout-import, spawn-import ] (resting initial) (resting collected) → ⊥
+no-single-move step =
+    let four : length collected.trace ≡ 4 = refl in
+    omega (from-empty-bound (move-effect guest [ stdout-import, spawn-import ] step), four)
+
+pub after-collection : (shared collected ≡ shared fourth) × (get_elem? collected.workers 16 ≡ some (finished [] (result 67)))
+    × (length collected.workers ≡ 17)
+after-collection = (refl, refl, refl)
+
+-- Wait on the child's flag. Its old store still contains zero after the
+-- release. Both the return from wait32 and the reload must use fresh bytes.
+abbrev channel : Site
+channel = at (instance [ 11 ] [ 0, 0, 0, 0 ]) [] [ 26, 11 ]
+
+abbrev sleeper : Config
+sleeper = waiting channel 0 0 18446744073709551615
+
+abbrev sender : Site
+sender = at empty [] [ 254, 0, 2, 0, 26, 11 ]
+
+abbrev producer : Config
+producer = storing (record sender { stack = [ 4294967295, 0 ] }) 0
+
+abbrev join-start : WorkerSystem
+join-start = record {
+    workers = [ sleeper, producer ]; out = start []; trace = [];
+    shared-memory = [ 0, 0, 0, 0 ]; sleepers = [];
+}
+
+abbrev asleep : WorkerSystem
+asleep = record join-start { sleepers = [ parked 0 0 ] }
+
+pub enrol : WorkerHost guest [] join-start asleep
+enrol = run-worker join-start 0 refl (park (shared join-start) channel 0 0 18446744073709551615
+    tt refl omega omega omega refl)
+
+abbrev set-site : Site
+set-site = record sender { stack = [ 4294967295, 0 ] }
+
+abbrev done : WorkerSystem
+done = record asleep {
+    workers = [ sleeper, returned-to set-site [] [ 1, 0, 0, 0 ] ]; shared-memory = [ 1, 0, 0, 0 ];
+}
+
+pub set-flag : WorkerHost guest [] asleep done
+set-flag = run-worker asleep 1 refl (store (shared asleep) set-site 0 1 [ 1, 0, 0, 0 ] refl omega (omega, refl))
+
+abbrev wake-site : Site
+wake-site = at (instance [] done.shared-memory) [] [ 26, 11 ]
+
+abbrev signal-sent : WorkerSystem
+signal-sent = record done {
+    workers = [ sleeper, returned-to wake-site [ 1 ] done.shared-memory ]; sleepers = [ selected 0 0 ];
+}
+
+pub notify-parent : WorkerHost guest [] done signal-sent
+notify-parent = run-worker done 1 refl (notify (shared done) wake-site 0 4294967295 1 [ selected 0 0 ]
+    refl omega omega (choose 0 (nobody _)))
+
+abbrev resumed : WorkerSystem
+resumed = record signal-sent {
+    workers = [ returned-to channel [ 0 ] done.shared-memory, returned-to wake-site [ 1 ] done.shared-memory ];
+    sleepers = [];
+}
+
+pub receive-once : WorkerHost guest [] signal-sent resumed
+receive-once = run-worker signal-sent 0 refl (receive (shared signal-sent) channel 0 0 18446744073709551615 [] [] refl)
+
+pub reload-flag : WorkerHost guest []
+    (record resumed { workers = [ reading channel 0 ] })
+    (record resumed { workers = [ returned-to channel [ 1 ] done.shared-memory ] })
+reload-flag = collected-read guest [] 0 [] [] channel (shared resumed) (published 0 (shared join-start) refl omega)
+
+-- If the flag changes before the wait instruction, no receipt is needed.
+pub late-wait : WorkerHost guest []
+    (record done { sleepers = [] })
+    (record resumed { workers = [ returned-to channel [ 1 ] done.shared-memory,
+        returned-to set-site [] done.shared-memory ] })
+late-wait = run-worker (record done { sleepers = [] }) 0 refl
+    (mismatch (record (shared done) { sleepers = [] }) channel 0 0 18446744073709551615 tt refl omega omega omega
+        (λ h. omega))
+
+pub finite-timeout : WorkerHost guest []
+    (record asleep { workers = [ waiting channel 0 0 50 ] })
+    (record join-start { workers = [ returned-to channel [ 2 ] join-start.shared-memory ] })
+finite-timeout = run-worker (record asleep { workers = [ waiting channel 0 0 50 ] }) 0 refl
+    (expire (shared asleep) channel 0 0 50 [] [] omega refl)
+
+pub one-of-two : Notify 0 1 [ parked 1 4, selected 2 0, parked 3 0, parked 4 0 ]
+    [ parked 1 4, selected 2 0, selected 3 0, parked 4 0 ] 1
+one-of-two = other 1 4 (λ h. omega) (skip 2 0 (choose 3 (none-left _)))
+
+abbrev crashed : WorkerSystem
+crashed = record asleep { workers = [ sleeper, faulted empty ] }
+
+pub interrupted-join : SupervisorStop guest [] crashed crashed
+interrupted-join = (fail {m = guest} {imports = []} crashed 1 empty omega refl).0

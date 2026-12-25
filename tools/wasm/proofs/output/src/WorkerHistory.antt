@@ -1,0 +1,34 @@
+-- A delay follows the same history, even if another caller interrupts
+-- the scan. Each step retains the waiting ticket and the stack below it.
+from RattleWasm.Module use Module
+from RattleWasmOutput.ConcurrencySimulation use
+    Point, point, SupervisorStop, Ticket, WorkerSystem, child-fault, output-limit, previous,
+    slot-fault, slot-output-limit, worker-limit
+from RattleWasmOutput.Host use Import
+from std.List use List, ◌++◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+mod _ {m : Module} {imports : List Import} {origin : WorkerSystem} where
+  -- A queued stop carries its own history. A collected worker can also
+  -- fail directly at the observed state, without a new dispatch.
+  abbrev pub stopped-at :
+      {last : WorkerSystem} → SupervisorStop m imports origin last → Option (Point m imports origin)
+  stopped-at (child-fault _ _ _ _ _) = none
+  stopped-at (output-limit _ _ _ _ _ _ _ _ _) = none
+  stopped-at (slot-fault _ _ _ _ _ _ _ _ h) = some (point h)
+  stopped-at (worker-limit _ _ _ _ _ _ _ _ h _ _ _) = some (point h)
+  stopped-at (slot-output-limit _ _ _ _ _ _ _ _ _ _ h _ _ _) = some (point h)
+
+mod _ {m : Module} {imports : List Import} {origin : WorkerSystem} where
+  pub data AtStop (at : Point m imports origin) : Type 0 where
+    queued : (stop : SupervisorStop m imports origin at.sys) → stopped-at stop ≡ some at → AtStop at
+    local : (stop : SupervisorStop m imports at.sys at.sys) → stopped-at stop ≡ none → AtStop at
+
+  pub data Extension (first : Point m imports origin) : Point m imports origin → Type 0 where
+    same : Extension first first
+    later : {before after : Point m imports origin}
+        → Extension first before
+        → previous after.history ≡ some before
+        → (above : List Ticket) → after.pending ≡ above ++ first.pending
+        → Extension first after

@@ -41,16 +41,40 @@ A new local Fift build needs its own pin
 
 The [Counter test](COVERAGE.md#follow-counter) exercises one Tolk fixture in Acton and provides no equivalence claim for a contract
 
-## Work before a proof
+## Signed arithmetic
 
-T1 can reuse [native integers](../antt/lib/native/src/Int.antt), [bit operations](../antt/lib/native/src/Bits.antt) and [division](../antt/lib/native/src/DivMod.antt) from the [AnTT library](../antt/lib/README.md)
+[Values](antt/src/Values.antt) checks the initial stack depth, signed 257-bit bounds and tags, then charges ADD or QADD before checking depth and operand types
 
-It still needs the signed 257-bit range, NaN and null tags, typed exceptions, rounding rules and gas proofs
+The external request lists the bottom first, the AnTT stack keeps the top at the head
+
+[Addition](antt/src/Addition.antt) proves that the result satisfies the declared stack rule exactly when it agrees with the handler, for every stack and either opcode
+
+The rule preserves the rest of the stack on success, raises exception 4 on ordinary overflow and returns NaN on quiet overflow
+
+For any signed numerator `a`, positive divisor `b`, quotient `q` and remainder `r = a − bq`, [Division](antt/src/Division.antt) proves these bounds
+
+| Mode | Bound |
+|---|---|
+| Down | `0 ≤ r < b` |
+| Up | `−b < r ≤ 0` |
+| Nearest | `−b ≤ 2r < b` |
+
+`half-up` proves that an exact tie goes to the larger integer
+
+[Rounding](antt/src/Rounding.antt) normalizes a negative divisor, rejects zero and checks the delivered quotient after division
+
+For a two percent calculation on any signed 256-bit base it proves that the doubled base and the quotient fit in 257 bits and that the remainder belongs to `[0, 100)`
+
+The [36 Fift comparisons](README.md#check-signed-arithmetic) depend on the input table, Fift runner, result reader and equation generator
+
+The general proofs depend on AnTT and its native natural number extension
+
+They cover the mathematical operations and local handlers, with no claim about decoding or a complete VM run
 
 T2 and T3 add the checked decoder, transitions, trace consumer and acceptance tests specified in the [TVM plan](../spec/tvm.spec.md#9-delivery-and-tests)
 
 At T0 the reference report has `proof=not-run`, `coreRecheck=not-run`, `traceVerification=not-run`, no theorem roots and `acceptance=pending`
 
-There is no acceptance receipt or claim over arbitrary inputs
+There is no acceptance receipt or end-to-end theorem for an arbitrary program
 
 [Work on K](../spec/k.spec.md#1-decision-and-dependency-gate) starts after T3 and T5 have merged and both the arithmetic and getter profiles have been accepted

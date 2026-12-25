@@ -1,0 +1,58 @@
+from native.Int use ℤ, 𝟘, of_nat, neg_succ, neg, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌*◌, dec_lt, linear, computes
+from std.Path use ◌≡◌, refl
+from tvm.Division use div-down, div-up, div-nearest, down-rem, down-quotient
+from tvm.Values use MAX, MIN, in-range, Stack, Result, add, integer-overflow, err, deliver
+
+pub data Mode : Type 0 where
+    down : Mode
+    up : Mode
+    nearest : Mode
+
+unfoldable pub positive : Mode → (a b : ℤ) → 𝟘 < b → ℤ
+positive down = div-down
+positive up = div-up
+positive nearest = div-nearest
+
+-- Divide the wide intermediate and range-check only the delivered quotient
+unfoldable pub divide : Mode → ℤ → ℤ → Stack → Result Stack
+unfolding positive
+divide mode a b rest =
+    elim (dec_lt 𝟘 b) [
+      | yes h ↦ deliver add (positive mode a b h) rest
+      | no _ ↦ elim (dec_lt 𝟘 (neg b)) [
+          | yes h ↦ deliver add (positive mode (neg a) (neg b) h) rest
+          | no _ ↦ err integer-overflow
+        ]
+    ]
+
+pub by-zero : (mode : Mode) (a : ℤ) (rest : Stack) →
+    divide mode a 𝟘 rest ≡ err integer-overflow
+unfolding divide computes
+by-zero mode a rest = refl
+
+-- Two percent with scale 100, allowing a signed 256-bit base
+abbrev pub base-range : ℤ → Type 0
+base-range x = (neg_succ 57896044618658097711785492504343953926634992332820282019728792003956564819967 ≤ x)
+    × (x ≤ of_nat 57896044618658097711785492504343953926634992332820282019728792003956564819967)
+
+pub twice-fits : (x : ℤ) → base-range x → in-range (x + x)
+unfolding MIN MAX
+twice-fits x h = (omega (linear, h.0), omega (linear, h.1))
+
+pub scale-positive : 𝟘 < of_nat 100
+scale-positive = omega linear
+
+abbrev pub fee : ℤ → ℤ
+fee x = div-down (x + x) (of_nat 100) scale-positive
+
+pub fee-rem : (x : ℤ) → base-range x →
+    in-range (x + x) × in-range (fee x) × (𝟘 ≤ x + x - of_nat 100 * fee x) × (x + x - of_nat 100 * fee x < of_nat 100)
+unfolding MIN MAX
+fee-rem x h =
+    let limits = down-rem (x + x) scale-positive in
+    let range = twice-fits x h in
+    (range, bound _ _ range (down-quotient (x + x) scale-positive), limits.0, limits.1)
+  where
+    bound : (a q : ℤ) → in-range a → (of_nat 100 * q ≤ a) × (a < of_nat 100 * q + of_nat 100) →
+        in-range q
+    bound a q range h = (omega (linear, range.0, h.1), omega (linear, range.1, h.0))

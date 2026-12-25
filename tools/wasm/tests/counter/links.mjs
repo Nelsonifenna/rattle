@@ -66,13 +66,19 @@ function unit(bytes, registry) {
         trailer = ${list(tail)} })`
 }
 
+export function libraryInputs(
+    stage = process.env.RATTLE_WASM_STAGE || join(import.meta.dirname, '../../stage')
+) {
+    const libraries = ['core', 'os', 'access', 'global', 'alloc', 'heap', 'std']
+    const registry = new Map()
+    const units = libraries.map((name) => unit(read(resolve(stage, name + '.rtm')), registry))
+    return { inputs: '[ ' + units.join(',\n    ') + ' ]', registry }
+}
+
 // A producer proposes the exact table. The consumer reads the eight MIR
 // units and every WASM slot again in AnTT before accepting it.
 export function counterLinks(app, names, definitions) {
-    const stage = resolve(process.env.RATTLE_WASM_STAGE || join(import.meta.dirname, '../../stage'))
-    const libraries = ['core', 'os', 'access', 'heap', 'global', 'alloc', 'std']
-    const registry = new Map()
-    const units = libraries.map((name) => unit(read(join(stage, name + '.rtm')), registry))
+    const { inputs, registry } = libraryInputs()
     unit(app, registry)
     const links = definitions.slice(11).map(({ body, params, results }, i) => {
         const slot = i + 16
@@ -82,5 +88,5 @@ export function counterLinks(app, names, definitions) {
         return `(record { slot = ${slot}; id = ${entry.id}; name = ${packed(name)}; mir = ${packed(entry.body)};
             signature = (${packed(params)}, ${packed(results)}); code = ${packed(body)} })`
     })
-    return { inputs: '[ ' + units.join(',\n    ') + ' ]', table: vector(links) }
+    return { inputs, table: vector(links) }
 }

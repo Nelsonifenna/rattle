@@ -38,7 +38,9 @@ git diff b91791ecc:wasm-model/src HEAD:tools/wasm/proofs/model/src
 
 The default guest has no FFI or WASI grants. Shared memory requires the worker profile. A deadline limits a test run and says nothing about whether an arbitrary program terminates
 
-The [spawn control](tests/threads.test.mjs) probes each slot once. A child can finish after its probe and leave a free slot when the host reports `worker-limit`. The [pool proof](proofs/output/src/ConcurrencySimulation.antt) counts held, sent and started slots once. A failed reservation can increase the atomic counter to 17 without creating a seventeenth child. Delivery can start slot 15 before slot 14. Shutdown discards late messages. Execution before the earlier slot starts and fair progress remain open
+The [spawn control](tests/threads.test.mjs) probes each slot once. A child can finish after its probe and leave a free slot when the host reports `worker-limit`. The [pool proof](proofs/output/src/ConcurrencySimulation.antt) counts held, sent and started slots once. A failed reservation can increase the atomic counter to 17 without creating a seventeenth child. Delivery can start slot 15 before slot 14. Shutdown discards late messages. The [worker test](tests/worker-run.antt) checks both guest jobs before the earlier slot starts
+
+The [scan](proofs/output/src/WorkerProgress.antt) requires a turn for each runnable caller. The [join](proofs/output/src/WorkerJoin.antt) assumes the child stores its completion flag, the flag stays visible and selected notifications arrive. A fault stops the supervisor even if the parent is asleep. A guest that never releases its flag can leave a join blocked
 
 The [worker pool](host.mjs) serializes writes to the shared output buffer. The supervising thread reads the published length without taking the lock, so it can stop a guest in the middle of a write
 
@@ -61,6 +63,8 @@ For entry and credit, the [certificate check](proofs/output/src/Packed.antt) rea
 The separate [Counter test](tests/address.test.mjs) checks the source, both application bodies, format strings and [linked functions](proofs/output/src/CounterLinks.antt). It compares the direct calls with the MIR. A matching name alone cannot establish what a library function does
 
 The [execution proof](proofs/output/src/CounterTrace.antt) assumes a validated module, successful instantiation, enough engine stack and the single-worker [write contract](proofs/output/src/CounterHost.antt). It checks every growth reply and stops on an unsupported instruction. It leaves the general correspondence between the MIR libraries and their compiled code open
+
+The [Echo proof](proofs/output/src/Echo.antt) assumes a synchronous identity function. The [callback checks](tests/foreign.test.mjs) and [Preview 1 checks](tests/preview.test.mjs) use a validating engine, a fixed contract and transfers of up to 4 KiB. They compare the final bytes, call order, replies and memory effects. They leave the host implementations and general translation open
 
 The [release checks](../../.github/scripts/wasm-check.sh) run outside the signing job. The installer checks provenance against the tag revision and validates the cases with code from that revision before activation
 

@@ -1,5 +1,7 @@
 import type { Property } from './properties.ts'
 import type { RuleCheck } from './snapshot-rules.ts'
+import type { SnapshotVersion } from './snapshot-versions.ts'
+import type { CellPrediction } from './cell-diff.ts'
 import type { Cell } from '@ton/core'
 
 export const snapshotSchema = 1
@@ -30,11 +32,12 @@ export type Snapshot = {
     profile: 'ton-snapshot-v1'
     schema: typeof snapshotSchema
     emulator: Emulator
-    model: string
+    model?: string
     rule?: string
     ruleCheck?: RuleCheck
     properties?: Property[]
-    decoder: string
+    decoder?: string
+    versions?: SnapshotVersion[]
     assumptions: string[]
     requiredFields?: RequiredField[]
     cases: SnapshotCase[]
@@ -76,5 +79,14 @@ export type Decoder = {
     request(body: Cell, message: SnapshotCase['messages'][number]): Fields
     send(send: BoundarySend): Fields
     args(state: Fields, request: Fields): string[]
-    predict(stdout: string, state: Fields, request: Fields): { state: Fields; exit: number; sends: Fields[] }
+    predict(
+        stdout: string,
+        state: Fields,
+        request: Fields
+    ): {
+        state: Fields
+        exit: number
+        sends: Fields[]
+        cells?: { post?: CellPrediction; bodies?: (CellPrediction | null)[] }
+    }
 }

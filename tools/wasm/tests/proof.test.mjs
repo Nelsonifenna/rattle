@@ -305,7 +305,7 @@ pub foreign-result : FfiEnds decode (record { cfg = finished [ 42 ] st; host-tra
 foreign-result = ([ 42 ], st, refl, refl)
 
 pub worker-result : WorkerEnds decode
-    (record { workers = [ finished [ 42 ] st ]; shared-memory = [ 2 ]; out = start []; trace = [] })
+    (record { workers = [ finished [ 42 ] st ]; shared-memory = [ 2 ]; out = start []; trace = []; sleepers = [] })
     (returned (word ${worker}))
 worker-result = ([ 42 ], st, refl, refl, refl)
 

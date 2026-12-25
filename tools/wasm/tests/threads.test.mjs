@@ -53,15 +53,8 @@ for (const schedule of ['idle before scan', 'busy throughout', 'idle after first
 
 // Exercise the guest entry, output buffer and idle loop on the real worker.
 async function reuseBeforeDelivery(t, pool, { slot, spawn }) {
-    const bytes = execFileSync('wat2wasm', ['--enable-threads', '-', '--output=-'], {
-        input: `(module
-            (import "env" "memory" (memory 1 1 shared))
-            (import "sys" "write" (func $write (param i64 i64 i64) (result i64)))
-            (export "memory" (memory 0))
-            (func (export "rattle_thread") (param i32 i64 i32 i32)
-                i32.const 16 local.get 0 i32.atomic.store
-                i64.const 1 i64.const 16 i64.const 1 call $write drop))`
-    })
+    const wat = readFileSync(new URL('./worker.wat', import.meta.url), 'utf8')
+    const bytes = execFileSync('wat2wasm', ['--enable-threads', '-', '--output=-'], { input: wat })
     const module = new WebAssembly.Module(bytes)
     const memory = new WebAssembly.Memory({ initial: 1, maximum: 1, shared: true })
     const control = new Int32Array(new SharedArrayBuffer(16))
@@ -107,11 +100,18 @@ async function reuseBeforeDelivery(t, pool, { slot, spawn }) {
 }
 
 // Pause A after the atomic increment. Let B finish before A can send.
-for (const { allocated, reuse } of [{ allocated: 14 }, { allocated: 15 }, { allocated: 14, reuse: true }]) {
-    const name = reuse
-        ? 'Run and reuse slot 15 before slot 14 sends'
-        : 'Pause a sender after reserving slot ' + allocated
-    const entry = reuse ? 66 : 22
+for (const { allocated, reuse, contest } of [
+    { allocated: 14 },
+    { allocated: 15 },
+    { allocated: 14, reuse: true },
+    { allocated: 14, contest: true }
+]) {
+    const name = contest
+        ? 'Claim the last idle slot once while slot 14 waits to send'
+        : reuse
+          ? 'Run and reuse slot 15 before slot 14 sends'
+          : 'Pause a sender after reserving slot ' + allocated
+    const entry = reuse || contest ? 66 : 22
     test(name, { timeout: 15000 }, async (t) => {
         const pool = new Int32Array(new SharedArrayBuffer(97 * 4))
         pool[0] = allocated
@@ -136,6 +136,24 @@ for (const { allocated, reuse } of [{ allocated: 14 }, { allocated: 15 }, { allo
             await reuseBeforeDelivery(t, pool, events[2][2])
             assert.equal(Atomics.load(gate, 0), 0)
         }
+        const extra = []
+        if (contest) {
+            assert.deepEqual(events[2], ['B', 'send', { slot: 15, spawn: [66, 3, 2, 64, 128] }])
+            // Publish the idle state after B returns. Only the loser reaches the counter.
+            const slot = 1 + 15 * 6
+            Atomics.store(pool, slot, 1)
+            const c = start('C', [67, 0n, 64, 128])
+            const d = start('D', [68, 12884901892n, 64, 128])
+            assert.deepEqual(await Promise.all([once(c, 'exit'), once(d, 'exit')]), [[0], [0]])
+            const [loser] = events[3]
+            assert.ok(loser === 'C' || loser === 'D')
+            extra.push([loser, 'reserve', 16], [loser, 'stop', 'worker-limit'])
+            assert.deepEqual(
+                [...pool.slice(slot, slot + 6)],
+                loser === 'C' ? [3, 68, 4, 3, 64, 128] : [3, 67, 0, 0, 64, 128]
+            )
+            assert.equal(Atomics.load(pool, slot - 6), 0)
+        }
         const done = once(a, 'exit')
         Atomics.store(gate, 0, 1)
         Atomics.notify(gate, 0)
@@ -146,9 +164,10 @@ for (const { allocated, reuse } of [{ allocated: 14 }, { allocated: 15 }, { allo
             allocated === 14
                 ? ['B', 'send', { slot: 15, spawn: [entry, 3, 2, 64, 128] }]
                 : ['B', 'stop', 'worker-limit'],
+            ...extra,
             ['A', 'send', { slot: allocated, spawn: [7, -2147483647, -2147483648, 32, 64] }]
         ])
-        assert.equal(pool[0], allocated + 2)
+        assert.equal(pool[0], allocated + (contest ? 3 : 2))
     })
 }
 

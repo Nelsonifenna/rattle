@@ -57,6 +57,10 @@ For [WASI](../../tools/wasm/README.md#choose-the-wasi-version) identify the runt
 - For 0.2 run `rattle-wasm build --wasi --component ADAPTER` with the [pinned Wasmtime adapter](../../tools/wasm/tests/component-tools.sh). Read `program.component.wit` and report the imported interfaces. The adapter maps nonzero exit codes to failure. If the code carries a value, check the runtime range and use Preview 1
 - For 0.3 the [pairs example](../../tools/wasm/examples/pairs/) uses its own wrapper. Run `bash build.sh`, check the command world with `wasm-tools component targets` and try one complete and one incomplete pair. Report the proof of `unpaired` separately from the component tests. Other commands need their own bindings
 
+When checking a host call, record the final module digest, call order, replies and changed bytes. For WASI use `program.wasi.wasm` after adaptation and keep stdout, stderr and the exit code separate
+
+In the [nested FFI example](../../tools/wasm/tests/ffi-nested/) the host calls `outer` before `inner` and changes 41 to 42. A different callback order can still return 42. Compare the [trace](../../tools/wasm/tests/foreign.test.mjs) before reporting agreement
+
 ## Compare the same bytes across hosts
 
 For the [deposit example](../../docs/index.md#run-a-wasm-library) copy the released credit example to a fresh directory, build once and keep the module digest

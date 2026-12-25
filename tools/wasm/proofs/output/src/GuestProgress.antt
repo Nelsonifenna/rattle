@@ -1,0 +1,186 @@
+-- A call to an import cannot enter a placeholder body in the Core module.
+-- The host decides by the decoded index, even for a noncanonical LEB.
+from Prim.Native.Nat use suc, zero, ℕ
+from RattleWasm.Machine use Config, Run, Step, Store, active, finished, frame, halt, next
+from RattleWasm.Module use Module
+from RattleWasmOutput.Host use Import
+from RattleWasmOutput.MemoryStep use index
+from RattleWasmOutput.Predict use Fits, agrees, predict-step, unique
+from native.Bool use eqb, ltb
+from std.Bool use Bool, false, false≢true, true, true≢false, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some, some-injective
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+abbrev Words : Type 0
+Words = List ℕ
+
+abbrev pub external : ℕ → Config → Bool
+external count (active (frame _ (op ∷ bs) _ _ _) _ _) = eqb op 16 && ltb (index bs).0 count
+external count _ = false
+
+pub record Exchange : Type 0 where
+  pub slot : ℕ
+  pub target : Import
+  pub args : Words
+  pub results : Words
+  pub before : Store
+  pub after : Store
+
+abbrev pub Handler : Type 0
+Handler = Config → Option (Exchange × Config)
+
+abbrev emit : Option Exchange → List Exchange → List Exchange
+emit none rest = rest
+emit (some e) rest = e ∷ rest
+
+mod _ (m : Module) (count : ℕ) (host : Handler) where
+  pub data Move : Config → Option Exchange → Config → Type 0 where
+    compute : {x y : Config} → external count x ≡ false → Step m x y → Move x none y
+    invoke : {x y : Config} {e : Exchange}
+        → external count x ≡ true
+        → host x ≡ some (e, y)
+        → Move x (some e) y
+
+  pub data Prefix : Config → List Exchange → Config → Type 0 where
+    begin : {x : Config} → Prefix x [] x
+    extend : {x y z : Config} {e : Option Exchange} {es : List Exchange}
+        → Move x e y
+        → Prefix y es z
+        → Prefix x (emit e es) z
+
+  -- A prediction only rules out other successors. Every instruction must
+  -- also take a real Core step. Each import must receive a reply.
+  pub data Path : Config → List Exchange → Config → Type 0 where
+    done : {v : Words} {st : Store} → Path (finished v st) [] (finished v st)
+    advance : {x y z : Config} {e : Option Exchange} {es : List Exchange}
+        → Move x e y
+        → ((label : Option Exchange) (u : Config) → Move x label u → (e ≡ label) × (y ≡ u))
+        → Path y es z
+        → Path x (emit e es) z
+
+  pub reply : {x y z : Config} {e : Exchange} {es : List Exchange}
+      → external count x ≡ true
+      → host x ≡ some (e, y)
+      → Path y es z
+      → Path x (e ∷ es) z
+  reply {x} {y} {e} selected answer tail = advance (invoke selected answer) one tail
+    where
+      one : (label : Option Exchange) (u : Config) → Move x label u → (some e ≡ label) × (y ≡ u)
+      one _ _ (compute local _) = absurd (true≢false (sym selected ∙ local))
+      one (some a) u (invoke _ other) =
+          let same = some-injective _ _ (sym answer ∙ other) in
+          (ap (λ pair. some pair.0) same, ap (λ pair. pair.1) same)
+
+  abbrev require : Option Config → (Config → Type 0) → Type 0
+  require none cont = ⊥
+  require (some y) cont = cont y
+
+  abbrev pub coverage : ℕ → Config → Type 0
+  coverage zero x = Unit {0}
+  coverage (suc n) x = (external count x ≡ false) × require (predict-step m x) (coverage n)
+
+  covered : (guess : Option Config) (y : Config) (cont : Config → Type 0)
+      → Fits guess y
+      → require guess cont
+      → (guess ≡ some y) × cont y
+  covered none y cont _ bad = absurd bad
+  covered (some x) y cont eq proof = (ap some eq, rw (sym eq) proof)
+
+  pub prepend : {x y z : Config} {es : List Exchange} {n : ℕ}
+      → Run m n x y
+      → coverage n x
+      → Path y es z
+      → Path x es z
+  prepend halt _ path = path
+  prepend (next {budget} {a} {b} first tail) (local, good) path =
+      let checked = covered (predict-step m a) b (coverage budget) (agrees first) good in
+      advance (compute local first) (one checked.0) (prepend tail checked.1 path)
+    where
+      one :
+          predict-step m a ≡ some b
+          → (label : Option Exchange) (u : Config) → Move a label u
+          → (none ≡ label) × (b ≡ u)
+      one guess _ u (compute _ move) = (refl, unique guess u move)
+      one guess _ _ (invoke imported _) = absurd (false≢true (sym local ∙ imported))
+
+  pub follow : {x y z : Config} {es seen : List Exchange}
+      → Path x es z
+      → Prefix x seen y
+      → (rest : List Exchange) × (es ≡ seen ++ rest) × Path y rest z
+  follow {es} path begin = (es, refl, path)
+  follow done (extend (compute _ move) _) = elim move [ ]
+  follow done (extend (invoke selected _) _) = absurd (false≢true selected)
+  follow (advance {y} {e} {es} move one tail)
+        (extend {y = u} {z = last} {e = label} {es = seen} next-move rest) =
+      let same = one label u next-move in
+      let smaller = follow tail (subst (λ q. Prefix q seen last) (sym same.1) rest) in
+      (smaller.0, combine e label seen smaller.0 same.0 smaller.1, smaller.2)
+    where
+      combine : (a b : Option Exchange) (s r : List Exchange)
+          → a ≡ b
+          → es ≡ s ++ r
+          → emit a es ≡ emit b s ++ r
+      combine none b s r h k = rw (sym h) k
+      combine (some v) b s r h k = rw (sym h) (ap (λ t. v ∷ t) k)
+
+  abbrev pub Stuck : Config → Type 0
+  Stuck x = (label : Option Exchange) (y : Config) → Move x label y → ⊥
+
+  pub stops : {x z : Config} {es : List Exchange} → Path x es z → Stuck x → (x ≡ z) × (es ≡ [])
+  stops done _ = (refl, refl)
+  stops (advance first _ _) stuck = absurd (stuck _ _ first)
+
+  pub finite : {x z : Config} {es : List Exchange}
+      → Path x es z
+      → (path : ℕ → Config) → x ≡ path 0
+      → ((i : ℕ) → (label : Option Exchange) × Move (path i) label (path (suc i)))
+      → ⊥
+  finite done path start moves = let step = moves 0 in reject _ _ _ start step.1
+    where
+      reject : {v : Words} {st : Store} (a b : Config) (e : Option Exchange)
+          → finished v st ≡ a
+          → Move a e b
+          → ⊥
+      reject {v} {st} a b e h move = let bad : Move (finished v st) e b = rw h move in terminal bad
+        where
+          terminal : {label : Option Exchange} → Move (finished v st) label b → ⊥
+          terminal (compute _ step) = elim step [ ]
+          terminal (invoke h _) = false≢true h
+  finite (advance {x} _ one rest) path start moves =
+      let first : Move x (moves 0).0 (path 1) = rw start (moves 0).1 in
+      finite rest (λ i. path (suc i)) (one _ _ first).1 λ i. moves (suc i)
+
+  pub run : {x z : Config} {es : List Exchange} → Path x es z → Prefix x es z
+  run done = begin
+  run (advance step _ tail) = extend step (run tail)
+
+  pub result : {x y z : Config} {es seen : List Exchange}
+      → Path x es z
+      → Prefix x seen y
+      → Stuck y
+      → (y ≡ z) × (seen ≡ es)
+  result {seen} path prefix stop =
+      let suffix = follow path prefix in
+      let same = stops suffix.2 stop in
+      (same.0, sym (suffix.1 ∙ ap (λ t. seen ++ t) same.1 ∙ empty-tail seen))
+    where
+      empty-tail : (xs : List Exchange) → xs ++ [] ≡ xs
+      empty-tail [] = refl
+      empty-tail (x ∷ xs) = ap (λ t. x ∷ t) (empty-tail xs)
+
+  abbrev pub Every : Config → List Exchange → Config → Type 0
+  Every x es z =
+      Prefix x es z
+      × ((y : Config) (seen : List Exchange)
+          → Prefix x seen y
+          → (rest : List Exchange) × (es ≡ seen ++ rest) × Path y rest z)
+      × ((y : Config) (seen : List Exchange) → Prefix x seen y → Stuck y → (y ≡ z) × (seen ≡ es))
+      × ((path : ℕ → Config)
+          → x ≡ path 0
+          → ((i : ℕ) → (label : Option Exchange) × Move (path i) label (path (suc i)))
+          → ⊥)
+
+  pub every : {x z : Config} {es : List Exchange} → Path x es z → Every x es z
+  every path =
+      (run path, λ _ _ prefix. follow path prefix, λ _ _ prefix. result path prefix, finite path)
