@@ -528,6 +528,56 @@ fn the_link_holds_the_steps_to_one_tree() {
     room.links(&["c", "q"], 2, "`mod` line for q.X");
 }
 
+/// The text of `q.K` lies in a folder that can be listed and not searched. An interface of an older `q.K`, left beside it, stood for the
+/// text, so `q.K.T` had an element, and it is `⊥` (E291 of `docs/soundness-record.md`). So did the older `q.K` in the interface of `p`,
+/// which `over` mounts. (Root can look into every folder, so for root there is nothing to ask.)
+#[test]
+fn no_interface_stands_for_a_text_that_cannot_be_looked_at() {
+    use std::os::unix::fs::PermissionsExt;
+    let room = Room::new("unseen-text");
+    let over_q = |at: &str, more: &str, text: &str| {
+        room.library(at, at, &[], text);
+        let project = format!(r#"{{"name": "{at}", "mounts": {{"q": "../q"{more}}}}}"#);
+        room.write(&format!("{at}/antt-project.json"), project);
+    };
+    room.library("q", "q", &[], "pub mod K\n");
+    room.write("q/src/K/Lib.antt", UNIT);
+    over_q("top", "", "x : q.K.T\nx = q.K.mk\n");
+    over_q(
+        "p",
+        "",
+        "pub from q.K use T, mk\n\npub again : T\nagain = mk\n",
+    );
+    room.is(&["interface", "p", "p.iantt"], 0, "");
+    over_q("over", r#", "p": "../p.iantt""#, "x : p.T\nx = p.again\n");
+    let folder = room.0.join("q/src/K");
+    let unseen = |check: &[&str]| {
+        let set = |mode| {
+            let mode = std::fs::Permissions::from_mode(mode);
+            std::fs::set_permissions(&folder, mode).expect("set");
+        };
+        set(0o644);
+        let closed = folder.join("Lib.antt").symlink_metadata().is_err();
+        let (ended, said) = antt(&room.0, check);
+        set(0o755);
+        let refused = ended == Some(2) && said.contains("cannot inspect");
+        assert!(refused || !closed, "{check:?}: {ended:?}: {said}");
+    };
+    room.write("q/src/K/Lib.antt", EMPTY);
+    let mounting = ["check", "--interfaces", "over"];
+    room.is(&mounting, 1, "disagree");
+    unseen(&mounting);
+    room.write("q/src/K/Lib.antt", UNIT);
+    room.is(&["interface", "q/src/K", "q/src/K.iantt"], 0, "");
+    room.write("q/src/K/Lib.antt", EMPTY);
+    let trusting = ["check", "--interfaces", "top"];
+    room.is(&trusting, 1, "mk");
+    unseen(&trusting);
+    // Where nothing lies the interface stands, as before.
+    std::fs::remove_dir_all(&folder).expect("removed");
+    room.is(&trusting, 0, "not rechecked");
+}
+
 #[test]
 fn a_folder_with_a_left_over_interface_gets_none() {
     let room = Room::new("left-over");

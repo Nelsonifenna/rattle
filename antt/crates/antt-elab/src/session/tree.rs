@@ -1447,6 +1447,30 @@ pub(crate) struct Tree {
     reached: Map<String, usize>,
 }
 
+/// What a module passes on or declares, for a mount above whose place it stands ([`Tree::offered_by`]).
+struct Offered {
+    names: Vec<String>,
+    unparsed: Vec<Unparsed>,
+}
+
+/// A module whose text does not parse, or cannot be had (`src`: `None`), and why.
+struct Unparsed {
+    module: String,
+    src: Option<std::sync::Arc<str>>,
+    why: String,
+}
+
+/// Whether `name` stands in `src` anywhere as a whole name, in a comment or a string too. (A digit before it may end a number.)
+fn has_the_name(src: &str, name: &str) -> bool {
+    use crate::token::is_name_char;
+    src.match_indices(name).any(|(at, _)| {
+        let before = src[..at].chars().next_back();
+        let after = src[at + name.len()..].chars().next();
+        !before.is_some_and(|c| is_name_char(c) && !c.is_ascii_digit())
+            && !after.is_some_and(is_name_char)
+    })
+}
+
 impl Tree {
     pub(crate) fn new(stack: antt_terms::StackBudget) -> Tree {
         Tree {
@@ -2376,7 +2400,7 @@ impl Tree {
     fn meets_a_name(
         &mut self,
         (at, by): (&str, &str),
-        known: &mut Map<String, Vec<String>>,
+        known: &mut Map<String, Offered>,
         resolve: &mut Resolve<'_>,
     ) -> Option<String> {
         let mounts = resolve.mounts(by);
@@ -2390,25 +2414,42 @@ impl Tree {
             let no_child = matches!(self.child(&above, next, &above, resolve), Ok(None));
             let offered =
                 (known.entry(above)).or_insert_with_key(|above| self.offered_by(above, resolve));
-            (no_child && offered.iter().any(|it| it == next)).then(|| format!(
-                "and module `{}` has a type, a constructor, a rule set, a block or a `pub` import named `{next}`: move the mount, or rename that item",
-                &at[..dot]
+            if !no_child {
+                return None;
+            }
+            if offered.names.iter().any(|it| it == next) {
+                return Some(format!(
+                    "and module `{}` has a type, a constructor, a rule set, a block or a `pub` import named `{next}`: move the mount, or rename that item",
+                    &at[..dot]
+                ));
+            }
+            // (a text that nowhere has the word has nothing of that name)
+            let may_have =
+                |it: &&Unparsed| it.src.as_ref().is_none_or(|src| has_the_name(src, next));
+            let unparsed = offered.unparsed.iter().find(may_have)?;
+            let path = resolve.read(&unparsed.module).ok().and_then(|it| it.path);
+            let path = path.map_or_else(String::new, |it| format!(" ({})", it.display()));
+            Some(format!(
+                "where antt cannot see whether module `{}`{path} has a block, a type or another item named `{next}`: {}",
+                unparsed.module, unparsed.why
             ))
         };
         at.match_indices('.').find_map(meets)
     }
 
     /// The names that the text of `of` passes on, or declares `pub` as anything but a definition. (What a plug-in fills a module with is not known here, nor is a module of which there is only a part.)
-    fn offered_by(&mut self, of: &str, resolve: &mut Resolve<'_>) -> Vec<String> {
+    /// Of a module among them whose text does not parse, only the header's are known, and it is listed.
+    fn offered_by(&mut self, of: &str, resolve: &mut Resolve<'_>) -> Offered {
         use crate::exports::What;
         let (mut work, mut met) = (vec![of.to_string()], std::collections::BTreeSet::new());
-        let mut offered = Vec::new();
+        let (mut offered, mut unparsed) = (Vec::new(), Vec::new());
         while let Some(module) = work.pop() {
             let Ok(Some(header)) = self.header_of(&module, resolve) else {
                 continue;
             };
-            let parsed = header.of_a_text.then(|| self.parsed(&module, resolve));
-            if let Some((src, toks, cst)) = parsed.flatten() {
+            let parsed = header.of_a_text.then(|| self.parse_of(&module, resolve));
+            let parsed = parsed.and_then(|it| it.map_err(|it| unparsed.push(it)).ok());
+            if let Some((src, toks, cst)) = parsed {
                 let declared = crate::exports::list(&module, &src, &toks, &cst).into_iter();
                 let declared = declared
                     .filter(|it| module != of || !matches!(it.what, What::Def | What::Unfolding));
@@ -2443,7 +2484,10 @@ impl Tree {
                 offered.extend((path.public && !path.local.is_empty()).then(|| path.local.clone()));
             }
         }
-        offered
+        Offered {
+            names: offered,
+            unparsed,
+        }
     }
 
     /// Of a mount that is the child `whole` in its library's own tree: that something else lies there. (Not of a library that is not at hand. One that no line declares leads nowhere, and harms nothing.)
@@ -3169,10 +3213,30 @@ impl Tree {
         module: &str,
         resolve: &mut Resolve<'_>,
     ) -> Option<(std::sync::Arc<str>, Tokens, Cst)> {
-        let (src, plugins) = (text_of(module, resolve).ok()?.src, resolve.plugins());
+        self.parse_of(module, resolve).ok()
+    }
+
+    /// [`Tree::parsed`], or why not.
+    fn parse_of(
+        &self,
+        module: &str,
+        resolve: &mut Resolve<'_>,
+    ) -> Result<(std::sync::Arc<str>, Tokens, Cst), Unparsed> {
+        let unparsed = |src: Option<&std::sync::Arc<str>>, why: String| Unparsed {
+            module: module.to_string(),
+            src: src.cloned(),
+            why,
+        };
+        let text = text_of(module, resolve);
+        let src = text
+            .map_err(|_| unparsed(None, "its text cannot be read".into()))?
+            .src;
+        let plugins = resolve.plugins();
         let guests = crate::token::Guests::new(&plugins, self.stack);
-        let (toks, cst) = super::parse_module(&src, guests).ok()?;
-        Some((src, toks, cst))
+        match super::parse_module(&src, guests) {
+            Ok((toks, cst)) => Ok((src, toks, cst)),
+            Err(why) => Err(unparsed(Some(&src), why.words().into_owned())),
+        }
     }
 
     /// `why`, the resolver's refusal of a path of the module `from` that begins with `first`, as the loader tells it. Of a first name that is no library's
