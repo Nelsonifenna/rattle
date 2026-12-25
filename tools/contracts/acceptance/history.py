@@ -98,6 +98,7 @@ def prepare(fixtures, out, capture=None, digest=None, bases=()):
         bound = json.loads((out / "audit.json").read_bytes())
         snap, read = snapshot(capture, digest, bound)
         events = snap["events"]
+        require("includeBlocks" not in events, "Use rattle-contract history for --include-block")
         rows = []
         for i in range(1, events["pages"] + 1):
             page = json.loads(read(f"rpc/{i:03}.response.json"))
