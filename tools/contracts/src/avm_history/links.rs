@@ -7,6 +7,8 @@ use std::collections::{BTreeMap, BTreeSet};
 #[derive(Clone, Copy)]
 struct Occurrence<'a> {
     block: &'a Value,
+    block_index: usize,
+    participant: bool,
     index: usize,
     row: &'a Value,
 }
@@ -76,6 +78,29 @@ impl<'a> Message<'a> {
         self.observations[0].row
     }
 
+    fn edge(&self) -> Option<(usize, usize)> {
+        let from = self.sent?.block_index;
+        let to = self.received?.block_index;
+        (from != to).then_some((from, to))
+    }
+
+    fn check_delivery(&mut self, component: &[usize]) -> Option<&'static str> {
+        if let Some((from, to)) = self.edge()
+            && component[from] == component[to]
+        {
+            self.sent = None;
+            self.received = None;
+            self.scope = "ambiguous";
+            return Some("BLOCK_ORDER_CYCLE");
+        }
+        match self.scope {
+            "ambiguous" => Some("AMBIGUOUS_MESSAGE"),
+            "produced-only" => Some("DELIVERY_UNOBSERVED"),
+            "consumed-only" => Some("ORIGIN_UNOBSERVED"),
+            _ => None,
+        }
+    }
+
     fn accepts(&self, reply: &Self) -> bool {
         let call = self.row();
         let cb = reply.row();
@@ -142,38 +167,54 @@ pub(super) fn analyze(history: &Value) -> Result<Value> {
         })
         .collect::<Result<BTreeSet<_>>>()?;
     let mut by_id = BTreeMap::<_, Vec<_>>::new();
-    for block in array(history, "blockAssertions")? {
+    let blocks = array(history, "blockAssertions")?;
+    for (block_index, block) in blocks.iter().enumerate() {
         for (index, row) in array(block, "queueInternal")?.iter().enumerate() {
-            if actors.contains(text(row, "source")?) || actors.contains(text(row, "destination")?) {
-                by_id
-                    .entry(text(row, "messageId")?)
-                    .or_default()
-                    .push(Occurrence { block, index, row });
-            }
+            let participant =
+                actors.contains(text(row, "source")?) || actors.contains(text(row, "destination")?);
+            by_id
+                .entry(text(row, "messageId")?)
+                .or_default()
+                .push(Occurrence {
+                    block,
+                    block_index,
+                    participant,
+                    index,
+                    row,
+                });
         }
     }
-    let messages = by_id
+    // All queue pairs constrain the supplied blocks. Only report participant messages.
+    let mut participants = Vec::new();
+    let mut edges = Vec::new();
+    for (id, rows) in by_id {
+        let mut message = Message::group(rows);
+        edges.extend(message.edge());
+        message.observations.retain(|row| row.participant);
+        if !message.observations.is_empty() {
+            participants.push((id, message));
+        }
+    }
+    let component = super::order::components(blocks.len(), edges);
+    let messages = participants
         .into_iter()
-        .map(|(id, rows)| (id, Message::group(rows)))
+        .map(|(id, mut message)| {
+            let gap = message.check_delivery(&component);
+            (id, (message, gap))
+        })
         .collect::<BTreeMap<_, _>>();
     let mut replies: BTreeMap<&str, Vec<&Message>> = BTreeMap::new();
     let mut gaps = vec![];
-    for (id, m) in &messages {
-        let row = m.row();
-        let code = match m.scope {
-            "ambiguous" => Some("AMBIGUOUS_MESSAGE"),
-            "produced-only" => Some("DELIVERY_UNOBSERVED"),
-            "consumed-only" => Some("ORIGIN_UNOBSERVED"),
-            _ => None,
-        };
-        if let Some(code) = code {
+    for (id, (m, gap)) in &messages {
+        if let Some(code) = gap {
             gaps.push(json!({"code":code,"messageId":id,"evidence":m.evidence()}));
         }
+        let row = m.row();
         if !row["callback"].is_null() {
             let cause = text(&row["callback"], "cause")?;
             if !messages
                 .get(cause)
-                .is_some_and(|request| is_request(request.row()))
+                .is_some_and(|(request, _)| is_request(request.row()))
             {
                 gaps.push(json!({"code":"CALLBACK_CAUSE_UNOBSERVED","messageId":id,"cause":cause,"evidence":m.evidence()}));
             } else {
@@ -185,7 +226,7 @@ pub(super) fn analyze(history: &Value) -> Result<Value> {
     let mut linked = 0;
     let mut same_dapp = 0;
     let mut pairs = 0;
-    for (id, request) in &messages {
+    for (id, (request, _)) in &messages {
         let row = request.row();
         if !is_request(row) {
             continue;

@@ -310,6 +310,8 @@ Use `--require-callback MESSAGE_ID` with the original request ID to require both
 
 The reader checks the cause, handler and both addresses. The request can start outside the capture. The block that consumed it must show the reply being sent. For two local messages the execution ordinals must also match. `remoteStatus` belongs to the callee. The callback handler can still fail
 
+For a cross-block delivery, the sending block must precede the receiving block. The reader checks all unambiguous pairs in the supplied queues. If they form a cycle, `BLOCK_ORDER_CYCLE` lists both positions for each affected participant message. A requested reply on that cycle exits 5. You can still check independent calls. Chain order and finality remain unverified
+
 For an expected reply use `--expect-callback MESSAGE_ID STATUS BODY_SHA256` instead. Supply the decimal status and lowercase SHA-256 of the raw callback body from your application case. An empty body has the digest of zero bytes. The driver checks delivery, then status and body in the order you supply the requests. Use each request ID once
 
 Exit 0 covers the indexed events and requested checks. Check `findings.links.gaps` for other missing or ambiguous messages. Missing event links or requested callbacks leave the evidence and exit 5. An external message delivered to a participant counts for `--include-block` even if it produced no output

@@ -26,6 +26,142 @@ fn history(queue: Vec<Value>) -> Value {
     }]})
 }
 
+// Each pair gives a message and the blocks where it was sent and received.
+fn across_blocks(edges: &[(Value, u8, u8)]) -> Value {
+    let mut queues = std::collections::BTreeMap::<_, Vec<Value>>::new();
+    for (row, from, to) in edges {
+        let out = queues.entry(*from).or_default();
+        let mut sent = row.clone();
+        sent["location"] = json!("produced");
+        sent["position"] = json!({"sourceThread":"00".repeat(34),"sourceBlockId":hash(99),
+            "index":out.len(),"destinationSlot":4});
+        out.push(sent);
+        let input = queues.entry(*to).or_default();
+        let mut received = row.clone();
+        received["location"] = json!("consumed");
+        received["position"] = json!({"queueSeq":input.len().to_string()});
+        input.push(received);
+    }
+    let blocks = queues
+        .into_iter()
+        .map(|(id, rows)| json!({"blockId":hash(id),"queueInternal":rows}))
+        .collect::<Vec<_>>();
+    json!({"source":{"receivers":[who(2)]},"blockAssertions":blocks})
+}
+
+#[test]
+fn a_reply_cannot_return_to_the_block_that_sent_the_request() {
+    let mut h = across_blocks(&[(call(), 8, 9), (callback(), 9, 8)]);
+    for _ in 0..2 {
+        let links = links::analyze(&h).unwrap();
+        let expected = [ExpectedCallback::parse(&[hash(5), "56".into(), digest(b"")]).unwrap()];
+        let wrong = [ExpectedCallback::parse(&[hash(5), "0".into(), digest(b"")]).unwrap()];
+        for (required, checks) in [
+            (vec![hash(5)], &[][..]),
+            (vec![], &expected[..]),
+            (vec![], &wrong[..]),
+        ] {
+            let mut gaps = vec![];
+            assert_eq!(
+                callbacks(&links, &required, checks, &mut gaps).unwrap(),
+                (Value::Null, 0)
+            );
+            assert_eq!(
+                gaps,
+                vec![json!({"code":"REQUIRED_CALLBACK_UNOBSERVED","messageId":hash(5)})]
+            );
+        }
+        assert_eq!(links["counts"]["paired"], 0);
+        assert_eq!(links["counts"]["callbacks"], 0);
+        assert_eq!(links["calls"][0]["delivery"], "ambiguous");
+        assert!(links["calls"][0]["callback"].is_null());
+        let conflicts = array(&links, "gaps")
+            .unwrap()
+            .iter()
+            .filter(|g| g["code"] == "BLOCK_ORDER_CYCLE")
+            .collect::<Vec<_>>();
+        assert_eq!(conflicts.len(), 2);
+        for (gap, id) in conflicts.into_iter().zip([5, 6]) {
+            assert_eq!(gap["messageId"], hash(id));
+            assert_eq!(array(gap, "evidence").unwrap().len(), 2);
+        }
+        h["blockAssertions"].as_array_mut().unwrap().reverse();
+    }
+}
+
+#[test]
+fn only_unambiguous_pairs_constrain_the_blocks() {
+    let mut other = call();
+    other["messageId"] = json!(hash(7));
+    other["source"] = json!(who(3));
+    other["destination"] = json!(who(4));
+    other["handler"] = Value::Null;
+    // The third edge belongs to other accounts, but it closes the same cycle.
+    let mut h = across_blocks(&[(call(), 10, 8), (callback(), 8, 9), (other, 9, 10)]);
+    let links = links::analyze(&h).unwrap();
+    assert_eq!(links["counts"]["calls"], 1);
+    assert_eq!(links["counts"]["paired"], 0);
+    assert_eq!(links["counts"]["callbacks"], 0);
+    assert!(
+        array(&links, "gaps")
+            .unwrap()
+            .iter()
+            .all(|gap| gap["messageId"] != hash(7))
+    );
+
+    // Conflicting payloads or a second send leave no edge from block 9 to 10.
+    let mut mismatch = h.clone();
+    mismatch["blockAssertions"][1]["queueInternal"][1]["bodySha256"] = json!(hash(88));
+    let mut extra = h["blockAssertions"][1]["queueInternal"][1].clone();
+    extra["position"]["index"] = json!(2);
+    h["blockAssertions"][1]["queueInternal"]
+        .as_array_mut()
+        .unwrap()
+        .push(extra);
+    for history in [h, mismatch] {
+        let links = links::analyze(&history).unwrap();
+        assert_eq!(links["counts"]["paired"], 1);
+        assert_eq!(links["counts"]["gaps"], 0);
+        assert_eq!(links["calls"][0]["callback"]["bothDelivered"], true);
+    }
+}
+
+#[test]
+fn a_cycle_does_not_disqualify_deliveries_leaving_it() {
+    let edge = |n| {
+        let mut row = call();
+        row["messageId"] = json!(hash(n));
+        row["handler"] = Value::Null;
+        row
+    };
+    let h = across_blocks(&[
+        (edge(20), 8, 9),
+        (edge(21), 9, 8),
+        (edge(22), 8, 9),
+        (call(), 9, 10),
+        (callback(), 10, 11),
+        (edge(23), 12, 13),
+    ]);
+    let links = links::analyze(&h).unwrap();
+    assert_eq!(
+        links["counts"],
+        json!({"calls":5,"sameDapp":5,"paired":2,"callbacks":1,"gaps":3})
+    );
+    let conflicts = array(&links, "gaps")
+        .unwrap()
+        .iter()
+        .map(|gap| gap["messageId"].as_str().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(conflicts, [hash(20), hash(21), hash(22)]);
+    let expected = [ExpectedCallback::parse(&[hash(5), "56".into(), digest(b"")]).unwrap()];
+    let mut gaps = vec![];
+    assert_eq!(
+        callbacks(&links, &[], &expected, &mut gaps).unwrap(),
+        (Value::Null, 1)
+    );
+    assert!(gaps.is_empty());
+}
+
 #[test]
 fn callback_origin_must_match_the_block_that_consumed_the_request() {
     for (request_location, reply_location) in [

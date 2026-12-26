@@ -115,7 +115,23 @@
     "links": {
       "type": "object", "additionalProperties": false, "required": ["trust", "gaps", "calls", "counts"],
       "properties": {
-        "trust": {"const": "relative-to-supplied-blocks"}, "gaps": {"$ref": "#/$defs/gaps"},
+        "trust": {"const": "relative-to-supplied-blocks"},
+        "gaps": {"$ref": "#/$defs/gaps", "items": {
+          "if": {"properties": {"code": {"const": "BLOCK_ORDER_CYCLE"}}},
+          "then": {
+            "required": ["messageId", "evidence"],
+            "properties": {
+              "messageId": {"$ref": "#/$defs/hash"},
+              "evidence": {
+                "$ref": "#/$defs/evidence", "minItems": 2, "maxItems": 2,
+                "allOf": [
+                  {"contains": {"properties": {"location": {"const": "produced"}}}},
+                  {"contains": {"properties": {"location": {"const": "consumed"}}}}
+                ]
+              }
+            }
+          }
+        }},
         "counts": {"$ref": "#/$defs/counts", "required": ["calls", "sameDapp", "paired", "callbacks", "gaps"]},
         "calls": {
           "type": "array", "items": {

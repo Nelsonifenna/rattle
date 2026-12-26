@@ -47,6 +47,10 @@ def inspect(root, expected):
     require((root / "index.json").read_bytes() == index(root), "Index or payload differs")
 
 
+def payload(row):
+    return {k: v for k, v in row.items() if k not in ("location", "position")}
+
+
 def check_pair(report, history, message_id):
     """Find both ends of a known request directly in the SDK queues."""
     links = report["findings"]["links"]
@@ -60,15 +64,65 @@ def check_pair(report, history, message_id):
     require(len(rows) == 2 and rows[0][0] != rows[1][0]
             and {r["location"] for _, _, r in rows} == {"produced", "consumed"},
             "Expected one send and one delivery in different blocks")
-    payloads = [{k: v for k, v in row.items() if k not in ("location", "position")}
-                for _, _, row in rows]
-    require(payloads[0] == payloads[1], "Different messages at the two queue positions")
+    require(payload(rows[0][2]) == payload(rows[1][2]), "Different messages at the two queue positions")
     evidence = calls[0]["evidence"]
     require(len(evidence) == 2, "Missing queue evidence")
     for block, index, row in rows:
         require(any(e["block"] == block and e["queueIndex"] == index
                     and e["location"] == row["location"] and e["position"] == row["position"]
                     for e in evidence), "Wrong queue position")
+
+
+def check_block_order(report, history):
+    """Look for a path back to each sender using only the SDK queues."""
+    receivers = set(history["source"]["receivers"])
+    rows = {}
+    for block in history["blockAssertions"]:
+        for index, row in enumerate(block["queueInternal"]):
+            rows.setdefault(row["messageId"], []).append((block["blockId"], index, row))
+    graph, pairs = {}, {}
+    for mid, entries in rows.items():
+        ends = {row["location"]: (block, row) for block, _, row in entries}
+        if len(entries) != 2 or ends.keys() != {"produced", "consumed"}:
+            continue
+        start, sent = ends["produced"]
+        end, received = ends["consumed"]
+        if start != end and payload(sent) == payload(received):
+            graph.setdefault(start, set()).add(end)
+            if receivers.intersection((sent["source"], sent["destination"])):
+                pairs[mid] = (start, end)
+
+    def reachable(block):
+        seen, pending = set(), [block]
+        while pending:
+            node = pending.pop()
+            if node not in seen:
+                seen.add(node)
+                pending.extend(graph.get(node, ()))
+        return seen
+
+    back = {end: reachable(end) for end in {end for _, end in pairs.values()}}
+    cycles = {mid for mid, (start, end) in pairs.items() if start in back[end]}
+    links = report["findings"]["links"]
+    gaps = [g for g in links["gaps"] if g["code"] == "BLOCK_ORDER_CYCLE"]
+    require(len(gaps) == len(cycles) and {g["messageId"] for g in gaps} == cycles,
+            "Block order conflicts differ from the queues")
+    for gap in gaps:
+        expected = [(block, index, row["location"], row["position"])
+                    for block, index, row in rows[gap["messageId"]]]
+        observed = [(e["block"], e["queueIndex"], e["location"], e["position"]) for e in gap["evidence"]]
+        require(observed == expected, "Block order conflict points to the wrong queue entries")
+    require(links["counts"]["paired"] == sum(call["delivery"] == "produced-consumed" for call in links["calls"])
+            and links["counts"]["callbacks"] == sum(call["callback"] is not None for call in links["calls"]),
+            "Delivery totals differ from the reported links")
+    for call in links["calls"]:
+        if call["messageId"] in cycles:
+            require(call["delivery"] == "ambiguous" and call["callback"] is None,
+                    "Cyclic request counted as delivered")
+        elif call["messageId"] in pairs:
+            require(call["delivery"] == "produced-consumed", "Missing cross-block delivery")
+        if call["callback"]:
+            require(call["callback"]["messageId"] not in cycles, "Cyclic callback accepted")
 
 
 def check_reply_blocks(report, history):
@@ -159,6 +213,7 @@ def main():
 
     report = verify(baseline, 0)
     history = read(baseline / "history.json")
+    check_block_order(report, history)
     check_reply_blocks(report, history)
     for message_id in args.require_paired_call:
         check_pair(report, history, message_id)

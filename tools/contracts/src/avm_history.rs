@@ -1,6 +1,7 @@
 //! Verify membership and trace observations across saved AVM captures. No live reads.
 mod ledger;
 mod links;
+mod order;
 mod stage;
 #[cfg(test)]
 mod tests;

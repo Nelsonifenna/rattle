@@ -46,6 +46,7 @@ Use the [prebuilt tools](docs/index.md#install-the-release) from one tag and che
 - Documented how to [check a standalone AnTT library](docs/index.md#check-an-antt-library) with the checker included in the WASM archive
 - Kept the [NEAR storage test](tools/contracts/adapters/near/tests/fixtures.rs) at 300 Tgas so the contract writes both values before rollback. The updated collector no longer depends on `zip`
 - Matched [AVM sends and deliveries](tools/contracts/README.md#follow-a-call) across saved blocks. Replay calls and deploy callbacks offline and check SHELL balances against block totals
+- AVM replay now flags cycles between blocks and keeps both queue positions for each affected message
 - Stopped [contract checks](tools/contracts/README.md#replay-the-example) before writing a bundle if the report exceeds the 16 MiB replay limit or a diagnostic nests a value too deeply
 - Fixed [contract comparison and replay](tools/contracts/README.md#read-the-evidence) to report undeclared fields and preserve a complete contradiction when an anchor is missing
 - Added [AVM event reads](tools/contracts/README.md#check-indexed-avm-events) by project and time window. Inspect queue positions and callbacks offline. Compare each block’s config hash with the SDK and [recover balances from an earlier read](tools/contracts/README.md#recover-balances-from-an-earlier-read)
