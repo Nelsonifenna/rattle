@@ -75,7 +75,7 @@ const arity: Record<string, number> = {
     MULDIV: 3,
     MULDIVC: 3
 }
-function arithmetic(op: string, s: Item[]): number {
+export function arithmetic(op: string, s: Item[]): number {
     if (op.startsWith('PUSHINT ')) {
         s.push(op.slice(8))
         return 0

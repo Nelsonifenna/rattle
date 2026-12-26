@@ -22,6 +22,33 @@ Omit `--sources` for the offline check. An empty `--sources` value gives exit `2
 
 The [coverage table](COVERAGE.md) explains why 12 comparisons by instruction ID give 11 IDs in successful programs and zero checked theorems
 
+## Run an arithmetic program
+
+Use a [request](schemas/request.schema.json) with one ordinary code cell, a bottom-first stack, gas and fuel from the [arithmetic profile](../spec/tvm.spec.md#5-first-accepted-profile)
+
+Run the example from the repository root with Node.js 24 and the dependencies above
+
+```bash
+tvm=(node tools/tvm/cli.ts)
+casefile=tvm-model/fixtures/cp0-arith-v1/add42.json
+result=$("${tvm[@]}" run --request "$casefile" --json)
+bundle=$(jq -r .bundle <<<"$result")
+pin=$(jq -r .indexSha256 <<<"$result")
+jq '{steps, events, observation, proof}' <<<"$result"
+jq '.events[] | [.index, .kind, .instruction.bits, .gasAfter, .after.stack]' "$bundle/trace.json"
+"${tvm[@]}" replay --bundle "$bundle" --index-sha256 "$pin" --json
+```
+
+The two pushes and ADD leave 42 on the stack. The implicit return brings the total to 75 gas. The fifth step halts and commits the two empty cells, giving six events
+
+With `fuel` set to 4, both commands exit with 5 and retain the prefix through the return at bit 40 in `trace.json`. The bundle contains `stop.json` in place of `observation.json`
+
+With `gasLimit` set to `"74"` and the original fuel, the VM halts with visible exit −14, stack [75] and no commit. The command exits with 0 for this complete observation
+
+Keep the index digest outside the bundle. Replay uses the same local TypeScript interpreter to regenerate every event from the saved request and checks the [fixed environment](profiles/oracle60-v1.json), profile, lock, driver, outcome and report
+
+The interpreter shares arithmetic rules with the step comparison. It assumes the fixed registers and unused host state, including the donor's `c7`, and does not execute the donor or a proof checker. Both commands keep `proof`, `coreRecheck`, `traceVerification` and `comparison` at `not-run`
+
 ## Check signed arithmetic
 
 For `−5 / 2` TVM returns −3 for DIV and −2 for DIVR and DIVC

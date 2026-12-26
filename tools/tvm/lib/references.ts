@@ -6,7 +6,7 @@ import { fits, type Request, type StackItem } from './profile.ts'
 
 type Projected = { exitCode: number; gasConsumed: string; stack: StackItem[] }
 type Empty = { bits: ''; refs: [] }
-type Observation = Projected & {
+export type Observation = Projected & {
     schema: 'tvm.observation.v1'
     kind: 'halt'
     vmRaw: number

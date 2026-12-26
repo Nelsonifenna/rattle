@@ -117,6 +117,7 @@
     "licenses/tvm-specification.txt": "f600c131414b70552efca80f8da027ad8d4a5e0cc76e6140e45181729820fbec",
     "origins.json": "f4f7e4785226b8c85bbd7bb294910d5bb7934331ab26a007c71c419abd0cba5e",
     "profiles/cp0-arith-v1.json": "8c3ade5153a78f60403487b5a94c41c70656254989ad588297bddd8465a649bb",
+    "profiles/oracle60-v1.json": "18da2aed982945502a7d562c4e408afce3cba2695ece966315eabcbf66e55811",
     "reference/fift/branch.fif": "58d4b6d19fc4d8a265e805ff7c4e587ee6bb892c6236f79899c559db48b3e268",
     "reference/fift/nested.fif": "81ade81987cb9e7feb5fedfedab0216aeec03e82cf993846f3c2abf70313086e",
     "reference/fift/observe.py": "cdc28b71824fab0639550d22796329611354b0c43843dc2da3b7fc1f323188e7",
@@ -127,6 +128,10 @@
     "schemas/reference-build.schema.json": "27a539f2ea9f20068ba8748ffa0022716070ae80787634d0516510f93f0acfe9",
     "schemas/reference-index.schema.json": "9d4ecd55d11c71dda56e6a45ab3452645d8d8708647d33f651417b00212fb837",
     "schemas/reference-report.schema.json": "45e20eb9fd5672ebb9dbe130283c22bac7b7d6116bca0cfc83f80044eff00c6d",
-    "schemas/request.schema.json": "6ff3b25ffab5e244bb6862d673d87c09655239b2ef4afee3ba7e974b8b96f305"
+    "schemas/request.schema.json": "6ff3b25ffab5e244bb6862d673d87c09655239b2ef4afee3ba7e974b8b96f305",
+    "schemas/run-index.schema.json": "d00d7a1c54c4a58c09f9c48c19f04ad06ce7b1a64610600043716f40e0d16463",
+    "schemas/run-report.schema.json": "55ff0d6a7d07b15cc0ec93f57be1494e1123714302f5d15a43a6a1bb10b51096",
+    "schemas/stop.schema.json": "b594cb83fa21d8f3950f59545e3625b3d6632bab0b09ae80dd8e332a6b6b3f3d",
+    "schemas/trace.schema.json": "197faa26e585b27af2cab206821bffac0a607058759ab25ad901975255d002d0"
   }
 }

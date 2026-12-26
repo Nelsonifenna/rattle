@@ -1,0 +1,147 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "state": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["pc", "stack", "phase", "exitCode"],
+      "properties": {
+        "pc": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1016
+        },
+        "stack": {
+          "$ref": "observation.schema.json#/properties/stack"
+        },
+        "phase": {
+          "enum": [
+            "code",
+            "fault",
+            "exception",
+            "return",
+            "exhausted",
+            "halted",
+            "committed"
+          ]
+        },
+        "exitCode": {
+          "enum": [null, 0, 2, 4, 7, -14]
+        }
+      }
+    }
+  },
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "requestSha256", "events"],
+  "properties": {
+    "schema": {
+      "const": "tvm.trace.v1"
+    },
+    "requestSha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "events": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "index",
+          "step",
+          "kind",
+          "before",
+          "after",
+          "gasBefore",
+          "gasAfter",
+          "charge",
+          "instruction"
+        ],
+        "properties": {
+          "index": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 130
+          },
+          "step": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 129
+          },
+          "kind": {
+            "enum": [
+              "instruction",
+              "exception",
+              "implicit-ret",
+              "halt",
+              "commit"
+            ]
+          },
+          "before": {
+            "$ref": "#/$defs/state"
+          },
+          "after": {
+            "$ref": "#/$defs/state"
+          },
+          "gasBefore": {
+            "$ref": "observation.schema.json#/$defs/decimal"
+          },
+          "gasAfter": {
+            "$ref": "observation.schema.json#/$defs/decimal"
+          },
+          "charge": {
+            "enum": ["0", "5", "18", "26", "50"]
+          },
+          "instruction": {
+            "oneOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["cell", "ref", "bits", "id", "operand"],
+                "properties": {
+                  "cell": {
+                    "const": 0
+                  },
+                  "ref": {
+                    "const": 0
+                  },
+                  "bits": {
+                    "type": "string",
+                    "pattern": "^[a-f0-9]{2}([a-f0-9]{2})?$"
+                  },
+                  "id": {
+                    "enum": [
+                      "PUSHINT_4",
+                      "PUSHINT_8",
+                      "PUSHNAN",
+                      "ADD",
+                      "QADD",
+                      "SUB",
+                      "NEGATE",
+                      "MUL",
+                      "MULDIV",
+                      "MULDIVC",
+                      "DUP",
+                      "SWAP"
+                    ]
+                  },
+                  "operand": {
+                    "type": ["integer", "null"],
+                    "minimum": -128,
+                    "maximum": 127
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "minItems": 1,
+      "maxItems": 130
+    }
+  }
+}
