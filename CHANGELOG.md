@@ -16,6 +16,7 @@ Use the [prebuilt tools](docs/index.md#install-the-release) from one tag and che
 
 <details>
 <summary>Changes and verification details</summary>
+- Clarified [EVAA lab prerequisites and saved replay files](tools/tolk/research/evaa/README.md#run-the-check)
 
 - Compared the [individual TVM steps](tvm-model/README.md#compare-individual-steps) in Fift, the intermediate interpreter and AnTT, including two nested calls with different saved registers
 - Proved [ordinary cell reads and both outcomes of a translated branch](tvm-model/CLAIM.md#cell-reads-and-a-fixed-branch) in AnTT and checked the two paths with Fift
