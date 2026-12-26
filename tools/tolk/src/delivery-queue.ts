@@ -131,9 +131,10 @@ export function deliveryPlan<T>(
     let counterexample: { order: string[]; state: T } | undefined
     function complete(prefix: string[], mask: number, deps: number[]) {
         const order = [...prefix]
+        const preferred = (selected ?? ids).map((id) => ids.indexOf(id))
         while (mask !== all) {
-            const next = ids.findIndex((_, j) => ready(deps, mask, j))
-            if (next < 0) return
+            const next = preferred.find((j) => ready(deps, mask, j))
+            if (next === undefined) return
             order.push(ids[next])
             mask |= 1 << next
         }
