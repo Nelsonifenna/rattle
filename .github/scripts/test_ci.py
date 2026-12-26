@@ -38,6 +38,10 @@ class SelectionTest(unittest.TestCase):
                          {"bootstrap", "acceptance", "accounting"})
         self.assertIn("installer", self.checks("rattle/tests/first_programs/hello/src/main.rt"))
 
+    def test_caller_contract_fixture_inputs(self):
+        self.assertEqual(self.checks("tools/contract-upgrade/check.mjs"), {"callers"})
+        self.assertEqual(self.checks("tools/contract-upgrade/providers/base/src/lib.rt"), {"callers"})
+
     def test_tvm_inputs(self):
         for path in ["tools/tvm/cli.ts", "tools/tvm/lib/data.ts", "tvm-model/sources.lock.json",
                      "tvm-model/consumer/src/Lib.antt", "tvm-model/profiles/cp0-arith-v1.json",

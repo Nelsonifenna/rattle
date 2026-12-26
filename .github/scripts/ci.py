@@ -22,6 +22,7 @@ ALL = {
     "antt": "Cargo check for AnTT",
     "installer": "Installer and rollback",
     "contracts": "Contract evidence and offline replay",
+    "callers": "Rattle caller contract regressions",
     "unit": "Tolk unit tests and TypeScript coverage",
     "acceptance": "Tolk acceptance",
     "accounting": "Tolk settlement and replay",
@@ -48,6 +49,8 @@ def compiler_changed(base):
 
 
 def affected(path):
+    if path.startswith("tools/contract-upgrade/"):
+        return {"callers"}
     if path.startswith(("tools/tvm/", "tvm-model/")) or path in {"spec/tvm.spec.md", "spec/k.spec.md"}:
         return {"tvm"}
     if path in {
