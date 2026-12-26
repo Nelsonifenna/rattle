@@ -7,7 +7,7 @@ import subprocess
 import sys
 
 from capture import initial_case
-from check import check_execution, check_images, check_view_change, fee_input, read
+from check import check_execution, check_images, check_view_change, fee_input, read, require
 from reserves import CAP, cases, controls, previews
 from routing import address, internal
 from split import audit
@@ -25,7 +25,8 @@ def replay(binary, out, case):
     command = [binary, out / "contract.wasm", inputs, "reserves"]
     result = subprocess.check_output(command, timeout=120)
     journal.write_bytes(result)
-    assert subprocess.check_output([*command, journal], timeout=120) == result
+    replayed = subprocess.check_output([*command, journal], timeout=120)
+    require(replayed == result, "payment replay differs")
     report = read(journal)
     assert report["runtime"] == "rattle-avm-stand" and report["canonical"] is False
     assert report["mode"] == "reserves" and report["case_sha256"] == digest(inputs)
