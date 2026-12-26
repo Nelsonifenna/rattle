@@ -10,6 +10,7 @@ With a balance of 60 and a limit of 100, a deposit of 50 leaves the balance at 6
 - Build a [WASI command](tools/wasm/README.md#choose-the-wasi-version) for a runtime that supplies the file and environment access the program needs
 - [Check a packet sequence across zero](tools/wasm/README.md#track-a-packet-sequence-across-zero) for every pair of `u32` inputs and [replay the proof](tools/wasm/README.md#check-the-proof-with-antt) with the bundled AnTT checker
 - [Replay a saved TON account](tools/tolk/README.md#compare-a-saved-ton-account), select a model by code hash and locate the first differing bit or reference
+- [Run a TVM arithmetic program](tvm-model/README.md#run-an-arithmetic-program) from a saved code cell and replay the candidate trace offline
 - [Compare individual TVM steps](tvm-model/README.md#compare-individual-steps) in Fift, the interpreter and AnTT from the source checkout
 
 Use the [prebuilt tools](docs/index.md#install-the-release) from one tag and check [what the WASM proofs cover](tools/wasm/README.md#read-the-evidence)

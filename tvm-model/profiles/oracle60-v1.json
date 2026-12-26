@@ -1,0 +1,29 @@
+{
+  "id": "oracle60-v1",
+  "codepage": 0,
+  "globalVersion": 19,
+  "code": "request.codeBocHex",
+  "gasLimit": "request.gasLimit",
+  "gasMax": "request.gasLimit",
+  "gasCredit": "0",
+  "depthLimit": 512,
+  "savedStack": [],
+  "savedRegisters": {},
+  "c0": "quit(0)",
+  "c1": "quit(1)",
+  "c2": "excQuit",
+  "c3": "quit(11)",
+  "c4": { "bits": "", "refs": [] },
+  "c5": { "bits": "", "refs": [] },
+  "c7": {
+    "source": "tvm-lean",
+    "revision": "e1f334f71a06eb507a5459f1376c5f35826ffc77",
+    "constructor": "runLean code #[] 0",
+    "mode": 60
+  },
+  "committedState": null,
+  "libraries": [],
+  "loadedCells": [],
+  "frames": [],
+  "hostRequests": []
+}

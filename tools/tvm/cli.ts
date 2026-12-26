@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { parseArgs } from 'node:util'
-import { build, replay, saveBundle } from './lib/bundle.ts'
+import { build, replay, saveBundle, saveRun } from './lib/bundle.ts'
 import { counterProbe } from './lib/counter.ts'
 import { Failure } from './lib/data.ts'
 import { checkInventory } from './lib/inventory.ts'
@@ -10,6 +10,7 @@ import { request } from './lib/profile.ts'
 import { referenceTools, runReferences } from './lib/sources.ts'
 
 const operations = {
+    run: ['request'],
     inventory: ['check', 'sources', 'counter'],
     steps: ['antt', 'case', 'sources'],
     fragment: ['antt', 'boc', 'sources'],
@@ -20,7 +21,7 @@ function usage(): never {
     throw new Failure(
         2,
         'USAGE',
-        'Expected inventory --check, compare --request FILE --references lean,fift, replay --bundle DIR --index-sha256 HEX, steps --antt FILE [--case ID] [--sources DIR] or fragment --antt FILE [--boc HEX] [--sources DIR]'
+        'Expected run --request FILE, inventory --check, compare --request FILE --references lean,fift, replay --bundle DIR --index-sha256 HEX, steps --antt FILE [--case ID] [--sources DIR] or fragment --antt FILE [--boc HEX] [--sources DIR]'
     )
 }
 function argumentsForCommand() {
@@ -76,6 +77,10 @@ async function main() {
         if (!values.antt || values.sources === '' || values.case === '') return usage()
         const { compareSteps } = await import('./lib/step-compare.ts')
         return compareSteps(values.antt, values.case, values.sources)
+    }
+    if (command === 'run') {
+        if (!values.request) return usage()
+        return saveRun(resolve('.rattle-tvm/runs'), readFileSync(values.request))
     }
     if (command === 'replay') {
         const pin = values['index-sha256']
