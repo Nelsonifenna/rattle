@@ -103,3 +103,33 @@ test('Keep a missing compiler in the report and reject build options that skip c
     for (const arg of ['--nobuild', '--build=false', '--output_groups=code'])
         assert.match(run([arg]).stderr, /Unknown option/)
 })
+
+test('Keep the contract inputs and the limits of each caller proof', () => {
+    const report = evaluate(fixtures(), id => ({
+        ...pass, artifacts: { ...pass.artifacts, contracts: id + '-contracts' }
+    }))
+    for (const result of report.results) {
+        const scope = result.scope
+        assert.equal(scope.target, '//:' + result.id)
+        assert.equal(scope.assumes.core, '@rattle//library/core:core')
+        assert.equal(scope.assumes.provider.contracts, 'provider-' + result.version + '-contracts')
+        assert.equal(scope.assumes.provider.revision, result.after)
+        assert.deepEqual(scope.omitted, ['other callers', 'linking', 'runtime output', 'compiled proof reuse'])
+    }
+})
+
+test('Report unavailable output and invalid invocation as blocked without replacing a report', t => {
+    const dir = mkdtempSync(join(tmpdir(), 'rattle-status-'))
+    t.after(() => rmSync(dir, { recursive: true, force: true }))
+    const run = args => spawnSync(process.execPath, ['check.mjs', ...args], { cwd: root, encoding: 'utf8' })
+    const out = join(dir, 'report')
+    const report = join(out, 'results.json')
+    assert.equal(run(['--source', join(dir, 'absent'), '--out', out]).status, 2)
+    const previous = readFileSync(report)
+    for (const args of [['--out', out], ['--out', join(report, 'child')], ['--nobuild']]) {
+        const result = run(args)
+        assert.equal(result.status, 2, result.stderr)
+        assert.match(result.stderr, /^BLOCKED /)
+        assert.deepEqual(readFileSync(report), previous)
+    }
+})

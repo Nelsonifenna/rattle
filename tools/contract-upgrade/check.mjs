@@ -10,6 +10,7 @@ import { classify, decision, fixtures, read, root, sha, versions } from './claim
 const overrides = ['base', 'wider', 'narrower', 'maxWeak', 'sumWeak']
 const refusals = new Set(['narrower_keep75', 'narrower_under100', 'max_weak', 'weak_total_of'])
 const hash = file => sha(readFileSync(file))
+const core = '@rattle//library/core:core'
 
 function command(tool, args) {
     const run = spawnSync(tool, args, { cwd: root, encoding: 'utf8', timeout: 30000 })
@@ -89,7 +90,19 @@ export function evaluate(inputs, compile) {
             id, version, control, call: source.call, client: source.sha256, proof: client.proof,
             before: inputs.providers[base].revision, after: inputs.providers[version].revision,
             oldClauses: inputs.providers[base].clauses, newClauses: inputs.providers[version].clauses,
-            requirement: source.clauses
+            requirement: source.clauses,
+            scope: {
+                target: '//:' + id,
+                assumes: {
+                    core,
+                    provider: {
+                        target: '//' + versions[version] + ':provider',
+                        revision: inputs.providers[version].revision,
+                        contracts: providers[version].artifacts?.contracts ?? null
+                    }
+                },
+                omitted: ['other callers', 'linking', 'runtime output', 'compiled proof reuse']
+            }
         }
         let reason
         if (providers[base].status !== 'PASS' || providers[version].status !== 'PASS')
@@ -102,7 +115,7 @@ export function evaluate(inputs, compile) {
             results.push({ ...context, status: 'BLOCKED', reason })
             continue
         }
-        const compiled = compile(id, '//:' + id)
+        const compiled = compile(id, context.scope.target)
         const { output, ...artifact } = compiled
         results.push({ ...context, ...artifact, ...classify(compiled, client, inputs.providers) })
     }
@@ -124,7 +137,7 @@ export function evaluate(inputs, compile) {
     return { providers, results, decisions, regression }
 }
 
-export function check(options) {
+function writeReport(options) {
     const out = options.out ? resolve(options.out) : mkdtempSync(join(tmpdir(), 'caller-check-'))
     if (options.out) {
         mkdirSync(dirname(out), { recursive: true })
@@ -146,6 +159,12 @@ export function check(options) {
         deepStrictEqual(fixtures(), report.inputs, 'Fixture inputs changed during the check')
         deepStrictEqual(tools(options), report.tools, 'The tools changed during the check')
         Object.assign(report, run)
+        if (run.results.some(item => item.status === 'PASS' || item.status === 'FAIL')) {
+            const path = join(root, 'bazel-bin/external/rattle+/library/core/core.contracts')
+            const contracts = command('sha256sum', ['--', path]).split(' ')[0]
+            if (!/^[a-f0-9]{64}$/.test(contracts)) throw new Error('Missing core contracts')
+            report.core = { target: core, revision: report.tools.revision, contracts }
+        }
         report.status = options.candidate ? run.decisions[options.candidate] : run.regression
         for (const item of run.results) {
             const place = item.call.file + ':' + item.call.line
@@ -162,11 +181,25 @@ export function check(options) {
     return report.status
 }
 
+export function check(options) {
+    try {
+        return writeReport(options)
+    } catch (error) {
+        console.error('BLOCKED', error.message)
+        return 'BLOCKED'
+    }
+}
+
 if (import.meta.main) {
-    const { values } = parseArgs({ options: {
-        source: { type: 'string' }, bazel: { type: 'string' }, out: { type: 'string' },
-        'output-base': { type: 'string' }, offline: { type: 'boolean' }, candidate: { type: 'string' }
-    } })
-    const status = check({ ...values, outputBase: values['output-base'] })
-    process.exitCode = { PASS: 0, FAIL: 1, BLOCKED: 2, INCONCLUSIVE: 3 }[status] ?? 2
+    try {
+        const { values } = parseArgs({ options: {
+            source: { type: 'string' }, bazel: { type: 'string' }, out: { type: 'string' },
+            'output-base': { type: 'string' }, offline: { type: 'boolean' }, candidate: { type: 'string' }
+        } })
+        const status = check({ ...values, outputBase: values['output-base'] })
+        process.exitCode = { PASS: 0, FAIL: 1, BLOCKED: 2, INCONCLUSIVE: 3 }[status] ?? 2
+    } catch (error) {
+        console.error('BLOCKED', error.message)
+        process.exitCode = 2
+    }
 }
