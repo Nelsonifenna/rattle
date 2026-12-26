@@ -47,6 +47,30 @@ def inspect(root, expected):
     require((root / "index.json").read_bytes() == index(root), "Index or payload differs")
 
 
+def check_pair(report, history, message_id):
+    """Find both ends of a known request directly in the SDK queues."""
+    links = report["findings"]["links"]
+    calls = [c for c in links["calls"] if c["messageId"] == message_id]
+    require(len(calls) == 1 and calls[0]["delivery"] == "produced-consumed"
+            and links["counts"]["paired"] > 0, "Missing cross-block call")
+    rows = [(block["blockId"], index, row)
+            for block in history["blockAssertions"]
+            for index, row in enumerate(block["queueInternal"])
+            if row["messageId"] == message_id]
+    require(len(rows) == 2 and rows[0][0] != rows[1][0]
+            and {r["location"] for _, _, r in rows} == {"produced", "consumed"},
+            "Expected one send and one delivery in different blocks")
+    payloads = [{k: v for k, v in row.items() if k not in ("location", "position")}
+                for _, _, row in rows]
+    require(payloads[0] == payloads[1], "Different messages at the two queue positions")
+    evidence = calls[0]["evidence"]
+    require(len(evidence) == 2, "Missing queue evidence")
+    for block, index, row in rows:
+        require(any(e["block"] == block and e["queueIndex"] == index
+                    and e["location"] == row["location"] and e["position"] == row["position"]
+                    for e in evidence), "Wrong queue position")
+
+
 def invoke(status, *args, env=None, code=None):
     run = subprocess.run([DRIVER, *args], env=env, capture_output=True, timeout=180)
     report = json.loads(run.stdout)
@@ -64,6 +88,7 @@ def main():
     parser.add_argument("--peer", nargs=2, action="append", default=[])
     parser.add_argument("--base", nargs=2, action="append", default=[])
     parser.add_argument("--system-minters", type=Path)
+    parser.add_argument("--require-paired-call", action="append", default=[], metavar="MESSAGE_ID")
     parser.add_argument("--require-callback", action="append", default=[])
     parser.add_argument("--expect-callback", nargs=3, action="append", default=[],
                         metavar=("MESSAGE_ID", "STATUS", "BODY_SHA256"))
@@ -115,6 +140,10 @@ def main():
         return result
 
     report = verify(baseline, 0)
+    if args.require_paired_call:
+        history = read(baseline / "history.json")
+        for message_id in args.require_paired_call:
+            check_pair(report, history, message_id)
     require(report["matchedCallbackPrefix"] == len(args.expect_callback), "Unmatched expected callback")
     if args.expect_callback:
         # Compare against an independently supplied expectation. Change one field at a time.

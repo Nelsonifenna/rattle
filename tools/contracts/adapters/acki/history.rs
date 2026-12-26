@@ -202,10 +202,11 @@ impl Images {
 
 // An outbound bundle is evidence of production. It cannot establish delivery.
 fn queue_records(
-    queue: &avm_block::MessageQueueDelta<'_>,
+    block: &avm_block::VerifiedAvmBlockPart<'_>,
     config: &avm_config::AvmExecutionConfig,
 ) -> (Vec<Value>, Vec<Value>) {
     use avm_message_codec::{MessageView, extra_currency_at, message_hash, parse_message_view};
+    let queue = block.apply_segment.message_queue_delta();
     let address =
         |a: avm_types::AccountAddress| format!("{}:{}", hex(&a.dapp_id), hex(&a.account_id));
     let mut messages = vec![];
@@ -271,10 +272,30 @@ fn queue_records(
                    "consumer":item.consumer_execution_ordinal}),
         );
     }
-    for bundle in &queue.produced_internal_message_bundles {
-        for (index, span) in bundle.message_offsets.windows(2).enumerate() {
+    // The parsed delta has no owned bundles. The SDK keeps them in a separate
+    // verified directory indexed by destination slot. Occupied slots can be sparse.
+    let expected = block
+        .section_directory
+        .iter()
+        .find(|entry| entry.section_kind == avm_block::SectionKind::ProducedInternalMessageBundles)
+        .map_or(0, |entry| entry.item_count);
+    let mut found = 0;
+    for slot in 0..config.limits.max_produced_message_thread_slots {
+        let Some(bundle) = avm_block::lookup_produced_internal_message_bundle_by_slot(block, slot)
+            .expect("verified produced bundle")
+        else {
+            continue;
+        };
+        assert_eq!(bundle.dst_thread_slot, slot);
+        found += 1;
+        let (offsets, trailing) = bundle.message_offsets_bytes.as_chunks::<4>();
+        assert!(trailing.is_empty());
+        assert_eq!(offsets.len(), bundle.message_count as usize + 1);
+        for (index, span) in offsets.windows(2).enumerate() {
+            let start = u32::from_le_bytes(span[0]) as usize;
+            let end = u32::from_le_bytes(span[1]) as usize;
             record(
-                &bundle.message_bytes_blob[span[0] as usize..span[1] as usize],
+                &bundle.message_bytes_blob[start..end],
                 "produced",
                 json!({"sourceThread":hex(&bundle.source_thread_id),
                       "sourceBlockId":hex(&bundle.source_block_id),
@@ -282,6 +303,7 @@ fn queue_records(
             );
         }
     }
+    assert_eq!(found, expected, "produced bundle coverage");
     (messages, incoming)
 }
 
@@ -297,8 +319,8 @@ fn related_messages(messages: &[Value], actors: &std::collections::BTreeSet<Stri
         .collect()
 }
 
-// These SDK blocks have no events. Check the consumed positions against the
-// original ranges, including external records skipped by related_messages.
+// The three SDK blocks have no events. Check the consumed positions against the
+// original ranges and the two outbound bundles in sparse slot 11.
 #[test]
 fn wc_consumed_positions() {
     let c = network(
@@ -307,6 +329,7 @@ fn wc_consumed_positions() {
     );
     let ids = String::from_utf8(fixture("next-node-stand/blocks.txt")).unwrap();
     let mut total = 0;
+    let mut produced = 0;
     for id in ids.lines() {
         let bytes = stored_image(&fixture(&format!("next-node-stand/{id}")));
         let (commitment, part) = avm_part(&bytes);
@@ -330,9 +353,21 @@ fn wc_consumed_positions() {
                 }
             }
         }
-        let (messages, incoming) = queue_records(queue, &c.config);
+        let (messages, incoming) = queue_records(&parsed, &c.config);
         assert_eq!(incoming.len(), verified.message_hashes.len());
+        for (index, msg) in messages
+            .iter()
+            .filter(|m| m["location"] == "produced")
+            .enumerate()
+        {
+            assert_eq!(msg["position"]["destinationSlot"], 11);
+            assert_eq!(msg["position"]["index"], index);
+            produced += 1;
+        }
         for msg in related_messages(&messages, &actors) {
+            if msg["location"] == "produced" {
+                continue;
+            }
             assert_eq!(msg["location"], "consumed");
             let dst = msg["destination"].as_str().unwrap().to_owned();
             let seq = msg["position"]["queueSeq"]
@@ -346,6 +381,7 @@ fn wc_consumed_positions() {
         assert!(positions.is_empty());
     }
     assert_eq!(total, 60);
+    assert_eq!(produced, 24);
 }
 
 #[test]
@@ -409,7 +445,7 @@ fn wc_event_membership() {
                 )
             })
             .collect();
-        let (queue, incoming) = queue_records(delta, &config.config);
+        let (queue, incoming) = queue_records(&parsed, &config.config);
         assert_eq!(
             incoming
                 .iter()

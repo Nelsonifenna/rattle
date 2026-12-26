@@ -27,6 +27,92 @@ fn history(queue: Vec<Value>) -> Value {
 }
 
 #[test]
+fn callback_origin_must_match_the_block_that_consumed_the_request() {
+    for (request_location, reply_location) in [
+        ("same-block", "same-block"),
+        ("consumed", "same-block"),
+        ("same-block", "produced"),
+        ("consumed", "produced"),
+    ] {
+        let mut request = call();
+        request["location"] = json!(request_location);
+        if request_location == "consumed" {
+            request["position"] = json!({"queueSeq":"7"});
+        }
+        let mut reply = callback();
+        reply["location"] = json!(reply_location);
+        if reply_location == "produced" {
+            reply["position"] = json!({"sourceThread":"00".repeat(34),"sourceBlockId":hash(9),"index":0,"destinationSlot":4});
+        }
+        let mut h = history(vec![request]);
+        h["blockAssertions"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"blockId":hash(9),"queueInternal":[reply]}));
+        if reply_location == "produced" {
+            let mut delivered = callback();
+            delivered["location"] = json!("consumed");
+            delivered["position"] = json!({"queueSeq":"8"});
+            h["blockAssertions"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({"blockId":hash(10),"queueInternal":[delivered]}));
+        }
+        let links = links::analyze(&h).unwrap();
+        assert_eq!(
+            links["counts"]["callbacks"], 0,
+            "{request_location} {reply_location}"
+        );
+        let mut gaps = vec![];
+        callbacks(&links, &[hash(5)], &[], &mut gaps).unwrap();
+        assert_eq!(gaps[0]["code"], "REQUIRED_CALLBACK_UNOBSERVED");
+    }
+}
+
+#[test]
+fn follow_deploy_replies_without_charging_an_ordinary_delivery() {
+    let mut request = call();
+    request["deploy"] = json!(true);
+    for status in [0, 63] {
+        let mut reply = callback();
+        reply["callback"]["status"] = json!(status);
+        let h = history(vec![request.clone(), reply]);
+        let links = links::analyze(&h).unwrap();
+        assert_eq!(links["counts"]["callbacks"], 1);
+        assert_eq!(links["calls"][0]["deploy"], true);
+        assert_eq!(links["calls"][0]["callback"]["bothDelivered"], true);
+        assert_eq!(ledger::analyze(&h).unwrap()["counts"]["deliveries"], 0);
+        let mut gaps = vec![];
+        let mut expected =
+            [ExpectedCallback::parse(&[hash(5), status.to_string(), digest(b"")]).unwrap()];
+        assert_eq!(
+            callbacks(&links, &[], &expected, &mut gaps).unwrap(),
+            (Value::Null, 1)
+        );
+        expected[0].remote_status += 1;
+        let (first, prefix) = callbacks(&links, &[], &expected, &mut gaps).unwrap();
+        assert_eq!(prefix, 0);
+        assert_eq!(first["observed"], status);
+        assert!(gaps.is_empty());
+    }
+    request["handler"] = Value::Null;
+    assert_eq!(
+        links::analyze(&history(vec![request])).unwrap()["counts"]["calls"],
+        0
+    );
+}
+
+#[test]
+fn an_external_call_without_outputs_still_identifies_the_participant() {
+    let block = json!({"queueInternal":[],"incoming":[{
+        "kind":"external","messageId":hash(8),"destination":who(2),
+        "location":"consumed","position":{"queueSeq":"7"}
+    }]});
+    assert!(has_participant(&block, &[json!(who(2))]).unwrap());
+    assert!(!has_participant(&block, &[json!(who(3))]).unwrap());
+}
+
+#[test]
 fn a_callback_can_report_failure_without_proving_handler_execution() {
     let mut request = call();
     request["value"] =

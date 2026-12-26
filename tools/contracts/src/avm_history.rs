@@ -327,6 +327,15 @@ fn callbacks(
     Ok((first, prefix))
 }
 
+fn has_participant(block: &Value, receivers: &[Value]) -> Result<bool> {
+    Ok(array(block, "incoming")?
+        .iter()
+        .any(|m| receivers.contains(&m["destination"]))
+        || array(block, "queueInternal")?
+            .iter()
+            .any(|m| receivers.contains(&m["source"]) || receivers.contains(&m["destination"])))
+}
+
 fn check(files: &Files, req: &Request, parser: &worker::Parser) -> Result<(Value, Vec<u8>)> {
     req.check()?;
     if req.parser != parser.identity {
@@ -386,11 +395,7 @@ fn check(files: &Files, req: &Request, parser: &worker::Parser) -> Result<(Value
         .collect::<Result<_>>()?;
     let receivers = array(&history["source"], "receivers")?;
     for block in blocks {
-        if !indexed.contains(text(block, "blockId")?)
-            && !array(block, "queueInternal")?
-                .iter()
-                .any(|m| receivers.contains(&m["source"]) || receivers.contains(&m["destination"]))
-        {
+        if !indexed.contains(text(block, "blockId")?) && !has_participant(block, receivers)? {
             gaps.push(json!({"code":"BLOCK_WITHOUT_PARTICIPANT","block":block["blockId"]}));
         }
     }
@@ -409,7 +414,10 @@ fn check(files: &Files, req: &Request, parser: &worker::Parser) -> Result<(Value
     // The block part supplies a routing view identifier and aggregate economics.
     // Neither contains a trusted active partition map or per-call meter.
     if req.require_settlement {
-        if links["counts"]["calls"] == 0 {
+        if !array(&links, "calls")?
+            .iter()
+            .any(|call| call["deploy"] == false)
+        {
             gaps.push(json!({"code":"ORDINARY_CALL_UNOBSERVED"}));
         }
         if links["counts"]["gaps"] != 0 {

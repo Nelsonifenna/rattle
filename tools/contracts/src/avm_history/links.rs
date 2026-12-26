@@ -90,12 +90,13 @@ impl<'a> Message<'a> {
         {
             return false;
         }
-        if let (Some(call), Some(reply)) = (self.received, reply.sent)
-            && call.block["blockId"] == reply.block["blockId"]
-            && call.row["location"] == "same-block"
-            && reply.row["location"] == "same-block"
-        {
-            return call.row["position"]["consumer"] == reply.row["position"]["producer"];
+        if let (Some(call), Some(reply)) = (self.received, reply.sent) {
+            if call.block["blockId"] != reply.block["blockId"] {
+                return false;
+            }
+            if call.row["location"] == "same-block" && reply.row["location"] == "same-block" {
+                return call.row["position"]["consumer"] == reply.row["position"]["producer"];
+            }
         }
         true
     }
@@ -117,6 +118,15 @@ fn values(request: &Value, reply: &Value) -> Result<Vec<Value>> {
             "moreIn":if a>b{"request"}else if b>a{"callback"}else{"neither"},
             "difference":a.abs_diff(b).to_string()})
     }).collect())
+}
+
+// A deploy may request a reply. Its economics stay outside the ordinary call ledger.
+fn is_request(row: &Value) -> bool {
+    ordinary(row)
+        || (row["deploy"] == true
+            && row["vmCredit"] == false
+            && row["callback"].is_null()
+            && !row["handler"].is_null())
 }
 
 pub(super) fn analyze(history: &Value) -> Result<Value> {
@@ -159,7 +169,7 @@ pub(super) fn analyze(history: &Value) -> Result<Value> {
             let cause = text(&row["callback"], "cause")?;
             if !messages
                 .get(cause)
-                .is_some_and(|request| ordinary(request.row()))
+                .is_some_and(|request| is_request(request.row()))
             {
                 gaps.push(json!({"code":"CALLBACK_CAUSE_UNOBSERVED","messageId":id,"cause":cause,"evidence":m.evidence()}));
             } else {
@@ -173,7 +183,7 @@ pub(super) fn analyze(history: &Value) -> Result<Value> {
     let mut pairs = 0;
     for (id, request) in &messages {
         let row = request.row();
-        if !ordinary(row) {
+        if !is_request(row) {
             continue;
         }
         if row["sameDapp"] == true {
@@ -210,7 +220,7 @@ pub(super) fn analyze(history: &Value) -> Result<Value> {
         };
         calls.push(
             json!({"messageId":id,"source":row["source"],"destination":row["destination"],
-            "sameDapp":row["sameDapp"],"method":row["method"],"handler":row["handler"],
+            "sameDapp":row["sameDapp"],"deploy":row["deploy"],"method":row["method"],"handler":row["handler"],
             "reserveShells":row["reserveShells"],"value":row["value"],"delivery":request.scope,
             "bodyBytes":row["bodyBytes"],"bodySha256":row["bodySha256"],
             "callback":callback,"evidence":request.evidence(),"activePartition":"unknown",

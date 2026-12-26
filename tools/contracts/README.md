@@ -306,19 +306,22 @@ Keep the outer index digest separately. The audit checks each nested capture, re
 
 ### Follow a call
 
-Use `--require-callback MESSAGE_ID` with the original request ID to require both deliveries. Repeat for more calls. The reader checks the cause, handler, both addresses and local execution order. `remoteStatus` belongs to the callee. The callback handler can still fail
+Use `--require-callback MESSAGE_ID` with the original request ID to require both deliveries. Repeat for more calls. This includes internal deploys with a callback handler. They carry `deploy: true` and stay out of the ordinary call ledger
+
+The reader checks the cause, handler and both addresses. If the blocks are known, the block that consumed the request must have sent the reply. For two local messages the execution ordinals must also match. `remoteStatus` belongs to the callee. The callback handler can still fail
 
 For an expected reply use `--expect-callback MESSAGE_ID STATUS BODY_SHA256` instead. Supply the decimal status and lowercase SHA-256 of the raw callback body from your application case. An empty body has the digest of zero bytes. The driver checks delivery, then status and body in the order you supply the requests. Use each request ID once
 
-Exit 0 covers the indexed events and requested checks. Check `findings.links.gaps` for other missing or ambiguous messages. Missing event links or requested callbacks leave the evidence and exit 5. A deploy can start in an earlier block
+Exit 0 covers the indexed events and requested checks. Check `findings.links.gaps` for other missing or ambiguous messages. Missing event links or requested callbacks leave the evidence and exit 5. An external message delivered to a participant counts for `--include-block` even if it produced no output
 
 A different status or body exits 4 even if other evidence is missing. `firstMismatch` gives the JSON Pointer and queue positions. `matchedCallbackPrefix` counts consecutive matching expectations from the start. Replay checks both fields
 
-To test a capture with known replies, set `WC_DRIVER` to the installed driver and run [the offline checks](acceptance/avm_history.py) with Python 3 and `jsonschema`. The test changes the last expected status and body digest separately, then checks the first difference after replay
+To test a capture with known replies, set `WC_DRIVER` to the installed driver and run [the offline checks](acceptance/avm_history.py) with Python 3 and `jsonschema`. The test changes the last expected status and body digest separately, then checks the first difference after replay. For a known cross-block call, add `--require-paired-call` to compare both queue positions, decoded fields and body digests
 
 ```sh
 python3 -B acceptance/avm_history.py --project review --snapshot "$run/snapshot" \
   --index-sha256 "$index" --peer "$peer/snapshot" "$(jq -er .indexSha256 "$peer/capture.json")" \
+  --require-paired-call "$REQUEST_ID" \
   --expect-callback "$REQUEST_ID" "$STATUS" "$BODY_SHA256" --out "$run/checks"
 ```
 

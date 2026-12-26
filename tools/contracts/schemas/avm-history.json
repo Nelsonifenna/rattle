@@ -120,11 +120,11 @@
         "calls": {
           "type": "array", "items": {
             "type": "object", "additionalProperties": false,
-            "required": ["messageId", "source", "destination", "sameDapp", "method", "handler", "reserveShells",
+            "required": ["messageId", "source", "destination", "sameDapp", "deploy", "method", "handler", "reserveShells",
               "value", "bodyBytes", "bodySha256", "delivery", "callback", "evidence", "activePartition", "terminalStatus"],
             "properties": {
               "messageId": {"$ref": "#/$defs/hash"}, "activePartition": {"const": "unknown"},
-              "terminalStatus": {"const": "unknown"}, "sameDapp": {"type": "boolean"},
+              "terminalStatus": {"const": "unknown"}, "sameDapp": {"type": "boolean"}, "deploy": {"type": "boolean"},
               "source": {"$ref": "#/$defs/address"}, "destination": {"$ref": "#/$defs/address"},
               "method": {"$ref": "#/$defs/decimal"}, "handler": {"$ref": "#/$defs/optionalDecimal"},
               "reserveShells": {"$ref": "#/$defs/decimal"}, "value": {"$ref": "#/$defs/coins"},
