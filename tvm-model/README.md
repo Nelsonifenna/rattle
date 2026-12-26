@@ -83,7 +83,13 @@ It rebuilds the two literal lists, byte count and source identities, checks the 
 
 Use `check` again for a new proof verdict
 
-Exit 2 indicates invalid arguments or an inadmissible request, 3 a rejected proof and 5 missing tools or inconsistent evidence
+Exit 2 indicates invalid arguments or an inadmissible request
+
+Exit 3 indicates a missing or rejected theorem or an unapproved axiom
+
+Exit 5 indicates an inconclusive check, including a missing tool or a damaged proof object
+
+Neither a rejection nor an inconclusive check writes a witness
 
 The check covers the [BoC format](CLAIM.md#single-root-boc) only
 

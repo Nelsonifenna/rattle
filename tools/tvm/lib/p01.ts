@@ -245,6 +245,19 @@ export class CheckFailure extends Error {
     }
 }
 
+// antt-core uses exit 1 for both proof refusals and unusable input files.
+// Only a diagnostic about a theorem or a kernel judgment can reject the proof.
+function coreRejected(stderr: string) {
+    const reason = stderr.split('\n').find((line) => line.startsWith('antt-core: '))
+    if (!reason || reason.includes('the inputs are not whole') || reason.includes('the inputs hold no item'))
+        return false
+    return (
+        reason.startsWith('antt-core: the inputs have no definition named ') ||
+        reason.startsWith('antt-core: these have no proof,') ||
+        /: the kernel refuses this \([A-Za-z]+\)$/.test(reason)
+    )
+}
+
 function call(dir: string, file: string, args: string[], phase: 'consumer' | 'core') {
     const result = spawnSync(resolve(file), args, {
         cwd: join(dir, 'tvm-model/consumer'),
@@ -254,17 +267,15 @@ function call(dir: string, file: string, args: string[], phase: 'consumer' | 'co
         env: { ...process.env, ANTT_CACHE_DIR: join(dir, 'cache') }
     })
     if (result.error) throw new CheckFailure(phase, 5, result.error.message)
-    const output = result.stdout + result.stderr
-    if (
-        result.status === 1 &&
-        (phase === 'consumer'
-            ? /[1-9]\d* rejected|TypeMismatch|[1-9]\d* not,/.test(output)
-            : /antt-core:|refused/.test(output))
-    )
-        throw new CheckFailure(phase, 3, output.slice(0, 2000))
-    if (result.status !== 0)
-        throw new CheckFailure(phase, 5, 'Could not check P01 ' + phase + ': ' + output.slice(0, 300))
-    return output
+    if (result.status === 0) return result.stdout + result.stderr
+    // Keep stderr before the potentially long list of successfully checked roots.
+    const detail = result.stderr + result.stdout
+    const rejected =
+        phase === 'consumer'
+            ? /[1-9]\d* rejected|TypeMismatch|AxiomNotAccepted|[1-9]\d* not,/.test(detail)
+            : coreRejected(result.stderr)
+    if (result.status === 1 && rejected) throw new CheckFailure(phase, 3, detail.slice(0, 2000))
+    throw new CheckFailure(phase, 5, 'Could not check P01 ' + phase + ': ' + detail.slice(0, 300))
 }
 
 export function checkConsumer(dir: string, checker: string) {

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { test, type TestContext } from 'node:test'
@@ -185,6 +185,45 @@ const core = process.env.RATTLE_TVM_CORE
 if (core) {
     assert.ok(antt, 'Set RATTLE_TVM_ANTT with RATTLE_TVM_CORE')
     const checker = resolve(antt)
+    // Alter only the disposable project or its fresh cache, then run the real checker.
+    function beforeCheck(t: TestContext, binary: string, change: string) {
+        const file = join(scratch(t), 'checker')
+        symlinkSync(resolve(binary), file + '.real')
+        writeFileSync(file, `#!/bin/sh\nset -eu\n${change}\nexec "$0.real" "$@"\n`, { mode: 0o700 })
+        return file
+    }
+
+    test('P01 rejects an unapproved axiom even when no declaration was rejected', (t) => {
+        const file = join(scratch(t), 'witness.json')
+        const options = ['check', '--request', original, '--witness', file]
+        const inject = beforeCheck(t, checker, "printf '\\naxiom undeclared : ℕ\\n' >> src/Literal.antt")
+        const result = cli(3, ...options, '--antt', inject, '--core', resolve(core))
+        assert.equal(result.code, 'P01_REJECTED')
+        assert.equal(result.proof, 'rejected')
+        assert.equal(result.coreRecheck, 'not-run')
+        assert.match(result.message, /AxiomNotAccepted/)
+        assert.throws(() => readFileSync(file), { code: 'ENOENT' })
+    })
+
+    test('P01 reports a damaged object as inconclusive and a missing theorem as rejected', (t) => {
+        const file = join(scratch(t), 'witness.json')
+        const options = ['check', '--request', original, '--witness', file, '--antt', checker, '--core']
+        const damage = beforeCheck(t, core, `printf '\\n' >> "$ANTT_CACHE_DIR/TvmConsumer.Literal.oantt"`)
+        const broken = cli(5, ...options, damage)
+        assert.equal(broken.code, 'INCOMPLETE_EVIDENCE')
+        assert.equal(broken.proof, 'inconclusive')
+        assert.equal(broken.coreRecheck, 'inconclusive')
+        assert.match(broken.message, /Literal\.oantt.*is damaged/)
+        assert.throws(() => readFileSync(file), { code: 'ENOENT' })
+
+        const absent = beforeCheck(t, core, 'set -- --show TvmConsumer.P01.missing "$@"')
+        const missing = cli(3, ...options, absent)
+        assert.equal(missing.code, 'P01_REJECTED')
+        assert.equal(missing.coreRecheck, 'rejected')
+        assert.match(missing.message, /no definition named "TvmConsumer.P01.missing"/)
+        assert.throws(() => readFileSync(file), { code: 'ENOENT' })
+    })
+
     test('The P01 consumer checks the original BoC in both kernels and replays with an empty PATH', (t) => {
         const file = join(scratch(t), 'witness.json')
         const options = ['--request', original, '--witness', file]
