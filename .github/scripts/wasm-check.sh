@@ -3,7 +3,7 @@
 set -euo pipefail
 root=$PWD
 work=$(realpath "$1")
-node --test tools/wasm/tests/stage.test.mjs
+node --test tools/wasm/tests/stage.test.mjs .github/scripts/release.test.mjs
 diff -qr "$work/stage/notices" "$work/prefix/wasm/notices/rattle/notices"
 mkdir -p "$work/external project"
 GOBIN="$work" go install github.com/tetratelabs/wazero/cmd/wazero@v1.9.0

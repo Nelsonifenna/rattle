@@ -447,6 +447,10 @@ For example, the [byte conversion](tests/casts/loss.rt) prints `before` and trie
 
 Build the [two exported casts](tests/casts/) as a [pure library](#check-your-own-u32-exports). Run `rattle-wasm prove` and `rattle-wasm verify`. Both list `byte` and `signed` under `pure-u32`. [AnTT](../../spec/wasm.spec.md#exact-numeric-casts) checks every `u32` input, including the first values that fail, 256 and 2147483648
 
+A program can run and still get no `finite-mir` certificate. For example, `35 - 42` returns −7 in `i16`. The signed result falls outside the `i32` check
+
+When the [MIR loader](proofs/output/src/MirStartup.antt) needs a type from `core` to size a static, it reserves one 4 KiB block. Two `[&str; 200]` tables fit. With two `[&str; 300]` tables the proof stops at the overlap
+
 A build or bundle error exits with 2 before running the guest
 
 By default the guest has one thread, an 8 MiB linear stack, at most 256 MiB of linear memory, a combined 1 MiB output budget and 10 seconds of execution
