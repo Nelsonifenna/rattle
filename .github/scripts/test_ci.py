@@ -4,7 +4,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 import ci
 
@@ -22,6 +22,47 @@ class SelectionTest(unittest.TestCase):
         self.assertEqual(self.checks("README.md", "docs/index.html", "docs/social/preview.svg"), set())
         self.assertEqual(self.checks("docs/install", "docs/llms.txt"), {"installer"})
         self.assertEqual(self.checks("spec/tolk.spec.md"), {"unit"})
+
+    def test_tolk_guide_prose_keeps_mixed_changes_and_specs(self):
+        guide = "tools/tolk/research/evaa/README.md"
+        with patch.object(ci, "guide_examples", return_value=["rattle-tolk check"]):
+            for event in ("pull_request", "push"):
+                self.assertEqual(self.checks("CHANGELOG.md", guide, event=event), set())
+            self.assertEqual(self.checks(*ci.TOLK_GUIDES), set())
+            with patch.object(ci, "diff", return_value=[guide, "CHANGELOG.md"]):
+                plan = ci.plan("pull_request", "base", False)
+                self.assertEqual(plan["acceptance"], (False, "Guide examples unchanged"))
+            self.assertEqual(self.checks("tools/tolk/src/cli.ts", guide), ci.TOLK)
+            self.assertEqual(self.checks(guide, "unknown/file"), set(ci.ALL))
+            self.assertEqual(self.checks(guide, "tools/tolk/src/cli.ts"), ci.TOLK)
+            self.assertEqual(self.checks(guide, "tools/tolk/research/evaa/rattle-tolk.json"), ci.TOLK)
+            self.assertEqual(self.checks(guide, "spec/tolk.spec.md"), {"unit"})
+            self.assertEqual(self.checks(guide, "tools/tolk/tests/acceptance.ts"), {"unit", "acceptance"})
+            self.assertEqual(self.checks(guide, ".github/scripts/ci.py"), set(ci.ALL))
+            self.assertEqual(self.checks(guide, "tools/tolk/research/evaa/LICENSE.md"), ci.TOLK)
+            self.assertEqual(self.checks(guide, "tools/tolk/new/README.md"), ci.TOLK)
+
+    def test_tolk_guide_examples_and_fallback(self):
+        guide = "tools/tolk/research/evaa/README.md"
+        original = b'Intro\n```bash\nrattle-tolk check\n```\n\n```bash\ntest "$rc" = 4\n```\n'
+        for changed in (original.replace(b"4", b"5"), original.replace(b"check", b"test"),
+                        original.replace(b"bash", b"sh"), original.rstrip()[:-3],
+                        original.replace(b"\n```\n", b"\n````\n"),
+                        original + b"    command", original + b"> ```sh",
+                        original.replace(b"check\n", b"check\r\n"), original + b"\0",
+                        original + b"~~~sh\nexample\n~~~\n", b"", b"\xff",
+                        subprocess.CalledProcessError(1, "git")):
+            with self.subTest(changed=changed), patch.object(
+                    ci.subprocess, "check_output", side_effect=[original, changed]):
+                self.assertEqual(self.checks(guide), ci.TOLK)
+        with patch.object(ci.subprocess, "check_output", side_effect=[original, original + b"More prose"]) as read:
+            self.assertEqual(self.checks(guide), set())
+            self.assertEqual(read.call_args_list, [
+                call(["git", "cat-file", "blob", f"{ref}:{guide}"], stderr=subprocess.DEVNULL)
+                for ref in ("base", "HEAD")
+            ])
+        with patch.object(ci.subprocess, "check_output", side_effect=subprocess.CalledProcessError(1, "git")):
+            self.assertEqual(self.checks("tools/tolk/examples/single/README.md"), ci.TOLK | {"tvm"})
 
     def test_tooling_does_not_select_models(self):
         self.assertEqual(self.checks("antt/tools/call-twins/table.py", "antt/mathlib/tools/find.py",

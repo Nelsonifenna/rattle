@@ -9,7 +9,13 @@ Target [ever-guild/rattle main](https://github.com/ever-guild/rattle/tree/main) 
 
 [Checks](.github/workflows/checks.yml) select tests from the full pull request diff and explain each skip in the run summary
 
-README and site edits skip Checks, the [installer](docs/install) and [Tolk spec](spec/tolk.spec.md) have their own tests
+The root README and site edits skip Checks
+
+For the [listed Tolk guides](.github/scripts/ci.py), the selection job compares fenced examples in both Git revisions and skips the Tolk jobs for prose edits alone
+
+Changed examples, missing guides and unrecognised fences keep their usual checks, and other files in the same diff still select their own jobs
+
+The [installer](docs/install) and [Tolk spec](spec/tolk.spec.md) have their own tests
 
 Run [Checks](https://github.com/ever-guild/rattle/actions/workflows/checks.yml) manually for the full suite, a local bootstrap is optional
 
