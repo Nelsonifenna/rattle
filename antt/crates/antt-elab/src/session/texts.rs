@@ -547,12 +547,15 @@ impl Modules for ProjectModules {
         if let Some(why) = self.kept.missing(name, true) {
             return Err(why);
         }
-        let look = &mut |at: &std::path::Path| self.kept.what_is_at(name, at);
-        let path = self.project.path_by(&m, look);
-        let why = match (self.project.no_module_file(&m, look), path) {
-            (Some(why), _) => why,
-            (None, None) => no_plugin_for(lib),
-            (None, Some(path)) => match self.kept.read(&path) {
+        let look = &mut |at: &std::path::Path| self.kept.looked.at(name, at);
+        let why = match self.project.source_file(&m, look) {
+            Err(why) => why.message(),
+            Ok(None) => no_plugin_for(lib),
+            Ok(Some((path, present))) => match if present {
+                self.kept.read(&path)
+            } else {
+                Err(std::io::ErrorKind::NotFound.into())
+            } {
                 Ok(src) => {
                     let text = text(&path, &src);
                     self.kept.keep_text(name, &path, &src);
@@ -595,13 +598,13 @@ impl Modules for ProjectModules {
         if self.kept.text(name).is_some() {
             return None;
         }
-        let look = &mut |at: &std::path::Path| self.kept.what_is_at(name, at);
-        let Some(path) = self.project.path_by(&m, look) else {
-            return Some(no_plugin_for(&self.project.libraries[m.library].name));
+        let look = &mut |at: &std::path::Path| self.kept.looked.at(name, at);
+        let why = match self.project.source_file(&m, look) {
+            Err(why) => why.message(),
+            Ok(None) => no_plugin_for(&self.project.libraries[m.library].name),
+            Ok(Some((path, false))) => format!("it has no file ({})", path.display()),
+            Ok(Some((_, true))) => return None,
         };
-        let why = (self.project.no_module_file(&m, look)).or_else(|| {
-            (look(&path).is_none()).then(|| format!("it has no file ({})", path.display()))
-        })?;
         self.kept.keep_missing(name, false, &why);
         Some(why)
     }
@@ -1013,16 +1016,26 @@ pub(crate) fn resolver_under(
         }));
     };
     let (root, name) = (from.library, project.name_of(&from));
-    if let Some(why) = project.has_two_files(&from, &mut |at| looked.at(&name, at)) {
-        let (file, why) = (file(), found::said_by_the_loader(&why));
-        return Err(NoModule::of(No::ModuleHasTwoFiles { file, why }));
-    }
     if let Err(why) = project.usable_module(&from) {
         return Err(NoModule::of(No::UnusableModuleName {
             file: file(),
             library: found::library(&project.libraries[from.library].name),
             module: found::module_spelled(&name, &from.name),
             why: found::said_of_the_name_of_a_module(&why),
+        }));
+    }
+    if let Err(error) = project.source_file(&from, &mut |at| looked.at(&name, at)) {
+        use crate::project::SourceError;
+        let file = file();
+        return Err(NoModule::of(match error {
+            SourceError::TwoFiles(why) => No::ModuleHasTwoFiles {
+                file,
+                why: found::said_by_the_loader(&why),
+            },
+            SourceError::Unavailable(why) => No::ModuleSourceUnavailable {
+                file,
+                why: found::said_by_the_loader(&why),
+            },
         }));
     }
     let mut modules = ProjectModules::new(project, root);

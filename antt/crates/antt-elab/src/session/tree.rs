@@ -715,8 +715,6 @@ pub struct Kept {
     ahead: OfThisCheck,
     /// while texts are kept: why a module's file could not be read (`true`), or why it is no module, as that was first found
     missing: Map<(String, bool), String>,
-    /// while texts are kept: what stood at a path when it was first looked at
-    paths: Map<std::path::PathBuf, Option<std::fs::FileType>>,
     pub(super) looked: crate::project::Looked,
     /// by the library that a path is written in, then by the path: what it names
     /// ([`crate::session::ProjectModules`]'s `resolve`)
@@ -776,6 +774,7 @@ impl Kept {
     pub(crate) fn for_a_run() -> Kept {
         Kept {
             sources: Some(Map::default()),
+            looked: crate::project::Looked::for_a_run(),
             ..Kept::default()
         }
     }
@@ -784,6 +783,7 @@ impl Kept {
     pub(crate) fn lent(&self) -> Kept {
         Kept {
             sources: self.sources.clone(),
+            looked: self.looked.clone(),
             lent: true,
             ..Kept::default()
         }
@@ -796,7 +796,7 @@ impl Kept {
         self.sources = keeps.then(|| kept.unwrap_or_default());
         (self.children).retain(|_, (seen, from)| did == keeps || seen.is_ok() && from.is_none());
         self.missing.retain(|_, _| keeps);
-        self.paths.retain(|_, _| keeps);
+        self.looked.keep(keeps);
         if !keeps {
             self.forget_what_was_read_ahead();
         }
@@ -812,21 +812,6 @@ impl Kept {
         if self.sources.is_some() {
             (self.missing).insert((module.to_string(), to_read), why.to_string());
         }
-    }
-
-    pub(crate) fn what_is_at(
-        &mut self,
-        module: &str,
-        path: &std::path::Path,
-    ) -> Option<std::fs::FileType> {
-        if let Some(known) = self.paths.get(path) {
-            return *known;
-        }
-        let now = self.looked.at(module, path);
-        if self.sources.is_some() {
-            self.paths.insert(path.to_path_buf(), now);
-        }
-        now
     }
 
     pub fn forget(&mut self) {

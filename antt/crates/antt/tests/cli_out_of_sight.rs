@@ -157,3 +157,56 @@ fn a_second_file_that_may_lie_out_of_sight_is_told() {
     room.is(&check, 2, "it has two files");
     room.closed("w/src/M", || room.is(&check, 2, "w/src/M/Lib.antt:"));
 }
+
+/// A caller sees the same mounted type from the file, the nested folder and the project.
+#[test]
+fn the_same_mount_is_checked_at_every_entry_point() {
+    let room = Room::new("entry-points");
+    room.write("base/antt-project.json", r#"{"name":"base"}"#);
+    room.write("base/src/Lib.antt", "pub mod Bad\n");
+    room.write("dep/antt-project.json", r#"{"name":"dep"}"#);
+    room.write("dep/src/Lib.antt", "pub data U : Type 0 where\n  u : U\n");
+    room.write(
+        "app/antt-project.json",
+        r#"{"name":"app","mounts":{"base":"../base","base.Bad.Sub":"../dep"}}"#,
+    );
+    room.write("app/src/Lib.antt", "pub mod Client\n");
+    room.write(
+        "app/src/Client/Lib.antt",
+        "from base.Bad.Sub use U, u\n\npub y : U\ny = u\n",
+    );
+    let clear = "pub data Other : Type 0 where\n";
+    let collision = "pub mod Sub where\n  pub data U : Type 0 where\nz : (\n";
+    for target in ["app/src/Client/Lib.antt", "app/src/Client", "app"] {
+        for mode in ["empty", "populated", "disabled"] {
+            let cache = room.0.join(format!("cache-{}", common::unique()));
+            let check = |text, code| {
+                room.write("base/src/Bad.antt", text);
+                let mut cmd = Command::new(common::antt_program());
+                cmd.current_dir(&room.0)
+                    .env("ANTT_CACHE_DIR", &cache)
+                    .arg("check");
+                if mode == "disabled" {
+                    cmd.arg("--no-cache");
+                }
+                let out = cmd.arg(target).output().expect("check a caller");
+                let said = String::from_utf8_lossy(&[out.stdout, out.stderr].concat()).into_owned();
+                assert_eq!(out.status.code(), Some(code), "{mode} {target}: {said}");
+                if code == 1 {
+                    for words in ["base.Bad.Sub", "module `base.Bad`", "never closed"] {
+                        assert!(said.contains(words), "{mode} {target}: {said}");
+                    }
+                }
+            };
+            if mode == "populated" {
+                check(clear, 0);
+                assert!(std::fs::read_dir(&cache).expect("cache").next().is_some());
+            }
+            check(collision, 1);
+            check(clear, 0);
+            if mode == "disabled" {
+                assert!(!cache.exists());
+            }
+        }
+    }
+}

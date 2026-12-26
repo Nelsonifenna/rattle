@@ -130,8 +130,8 @@ fn closed_folder_refuses_second_file_mount_and_leftover_interface() {
     tmp.write("app/src/M/Lib.antt", "pub data U : Type 0 where\n  u : U\n");
     tmp.write("app/src/Ok/Lib.antt", "");
     let closed_m = tmp.close_dir("app/src/M");
-    // Skip if running with CAP_DAC_OVERRIDE / root where chmod 000 still allows lookup.
     if std::fs::symlink_metadata(closed_m.join("Lib.antt")).is_ok() {
+        eprintln!("INCONCLUSIVE: this user can read {}", closed_m.display());
         return;
     }
 
@@ -368,8 +368,17 @@ fn outside_dependencies_ignores_vanished_links() {
         "inside via symlink must not be outside: {out:?}"
     );
 
-    // Removing the symlink `../back` must not flip `inside` to outside.
+    let before = p.dependency_locations().expect("resolve the two libraries");
+    assert_eq!(before.checked(&p), Ok(out.clone()));
+    let before = p
+        .dependency_locations()
+        .expect("read before the link moves");
     std::fs::remove_file(&back).expect("remove back symlink");
+    let why = before.checked(&p).expect_err("the link disappeared");
+    assert!(
+        why.contains("back") && why.contains("changed during this check"),
+        "{why}"
+    );
     let out_after = p.outside_dependencies();
     assert!(
         out_after.contains(&low_idx),
@@ -380,11 +389,23 @@ fn outside_dependencies_ignores_vanished_links() {
         "vanished link must not mark inside as outside: {out_after:?}"
     );
 
-    // Removing the symlink to the project folder itself must not mark dependencies as outside.
+    // Both destinations are external. The library index alone cannot distinguish them.
+    tmp.write("other/src/Lib.antt", "");
+    symlink("low", &back).expect("external library");
+    let before = p.dependency_locations().expect("read before retargeting");
+    assert!(p.outside_dependencies().contains(&inside_idx));
+    std::fs::remove_file(&back).expect("remove external link");
+    symlink("other", &back).expect("different external library");
+    assert!(p.outside_dependencies().contains(&inside_idx));
+    assert!(before.checked(&p).is_err());
+    std::fs::remove_file(&back).expect("remove external link");
+
     symlink("app/in", &back).expect("restore back symlink");
     let p_alias = Project::read(&alias.join(PROJECT_FILE)).expect("read via alias");
     assert!(p_alias.outside_dependencies().contains(&low_idx));
+    let before = p_alias.dependency_locations().expect("resolve the project");
     std::fs::remove_file(&alias).expect("remove alias symlink");
+    assert!(before.checked(&p_alias).is_err());
     assert!(
         p_alias.outside_dependencies().is_empty(),
         "vanished project symlink must yield no outside dependencies"

@@ -1789,7 +1789,11 @@ fn run_project(
             return Err(ExitCode::from(2));
         }
     };
-    let outside_before = project.outside_dependencies();
+    let changed = |why: String| {
+        say(format_args!("antt: {why}"));
+        ExitCode::from(2)
+    };
+    let roots = project.dependency_locations().map_err(changed)?;
     say_unread_keys(&project);
     // (first remove temporaries left in the cache by interrupted checks)
     if let Some(cache) = &opts.cache {
@@ -1838,9 +1842,8 @@ fn run_project(
             });
             tell_where_names_are(|| Some(project.clone()), stack, modules);
             // (a library that is checked by its own folder is held in full, whoever wrote it)
-            let outside_after = project.outside_dependencies();
-            for lib in outside_before {
-                if only != Some(lib) && outside_after.contains(&lib) {
+            for lib in roots.checked(&project).map_err(changed)? {
+                if only != Some(lib) {
                     (checked.session).count_by_use(&project.libraries[lib].name);
                 }
             }
