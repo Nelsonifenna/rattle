@@ -2566,3 +2566,92 @@ fn a_read_ahead_that_fails_is_made_again() {
     }
     LIB_NOW.set(LIB.to_string());
 }
+
+/// A changed step must leave one complete generation for the reader above it (C125).
+#[cfg(unix)]
+#[test]
+fn remove_the_parts_refuses_a_locked_step_and_a_retry_matches_a_fresh_build() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let room = Room::new("locked-bb");
+    lower_steps(&room, AA_NAT);
+    let own = room.0.join("Bb");
+    let before = files(&own);
+    let edited = format!("{BB}\nabbrev pub four : N\nfour = three\n");
+    let bb = || ("Bb", vec![("Bb.Top", edited.clone())]);
+    let run = |room: &Room| {
+        let handed = vec![("Aa", aa(AA_NAT)), bb()];
+        step_if_it_opens(room, ("Bb", &["Bb.Top"]), handed, &["Aa"], true)
+    };
+
+    let mode = std::fs::metadata(&own).expect("Bb exists").permissions();
+    std::fs::set_permissions(&own, PermissionsExt::from_mode(0o555)).expect("lock Bb");
+    let probe = own.join("probe");
+    if std::fs::create_dir(&probe).is_ok() {
+        std::fs::set_permissions(&own, mode).expect("unlock Bb");
+        eprintln!("INCONCLUSIVE: this user can still write in a read-only directory");
+        return;
+    }
+    let stopped = run(&room);
+    std::fs::set_permissions(&own, mode).expect("unlock Bb");
+    let why = stopped.err().expect("refuse the step before writing");
+    assert!(
+        why.contains(&own.join("carried").display().to_string()),
+        "{why}"
+    );
+    assert!(why.contains("os error"), "{why}");
+    assert!(files(&own) == before, "the refused check changed a file");
+
+    let fresh = Room::new("fresh-bb");
+    let a = step(
+        &fresh,
+        "Aa",
+        &["Aa.Nat", "Aa.More"],
+        vec![("Aa", aa(AA_NAT))],
+        &[],
+    );
+    assert!(a.accepted(), "{}", brief(&a));
+    for dir in [&room, &fresh] {
+        let b = run(dir).expect("open Bb");
+        assert!(b.accepted(), "{}", brief(&b));
+        let top = CC.replace("three", "four");
+        let handed = vec![("Aa", Vec::new()), bb(), ("Cc", vec![("Cc.Top", top)])];
+        let c = step(dir, "Cc", &["Cc.Top"], handed, &["Bb"]);
+        assert!(c.accepted(), "{}", brief(&c));
+    }
+    let after = files(&own);
+    for name in ["carried/sum", "records/Bb.Top.decls.oantt"] {
+        let was = before
+            .iter()
+            .find(|(path, _)| path.ends_with(name))
+            .expect(name);
+        let now = after
+            .iter()
+            .find(|(path, _)| path.ends_with(name))
+            .expect(name);
+        assert!(was != now, "{name} still describes the old text");
+    }
+    // The retry writes generation 2 and a fresh check writes generation 1.
+    // Compare every record after checking the two generation counters.
+    let records = |dir: &Room, generation| {
+        let path = dir.0.join("Bb/records/Bb.Top.decls.oantt");
+        let (pack, why) = crate::records::Pack::read(&path, "Bb.Top", "Bb");
+        assert_eq!(why, None);
+        assert_eq!(pack.generation(), generation);
+        assert!(!pack.is_empty());
+        let mut rows = pack.records().to_vec();
+        for row in &mut rows {
+            assert_eq!(row.last_hit + 1, generation);
+            row.last_hit = 0;
+        }
+        rows
+    };
+    assert_eq!(records(&room, 2), records(&fresh, 1));
+    let published = |dir: &Room| {
+        let mut rows = files(&dir.0.join("Bb"));
+        rows.retain(|(file, _)| !file.ends_with("records/Bb.Top.decls.oantt"));
+        rows
+    };
+    assert!(published(&room) == published(&fresh));
+    assert!(files(&room.0.join("Cc")) == files(&fresh.0.join("Cc")));
+}

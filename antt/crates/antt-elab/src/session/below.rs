@@ -736,17 +736,19 @@ fn beside_the_parts(dir: &std::path::Path, which: &str) -> std::path::PathBuf {
 
 /// Takes the folder of parts out of `dir` by one rename, so that its sum never lies over only some of its files.
 pub(crate) fn remove_the_parts(dir: &std::path::Path) -> std::io::Result<()> {
+    retire_parts(&dir.join(CARRIED), &beside_the_parts(dir, "old"))
+}
+
+fn retire_parts(folder: &std::path::Path, old: &std::path::Path) -> std::io::Result<()> {
     use std::io::ErrorKind::{NotADirectory, NotFound};
-    let (folder, old) = (dir.join(CARRIED), beside_the_parts(dir, "old"));
-    let absent = || {
-        let missing = |e: std::io::Error| matches!(e.kind(), NotFound | NotADirectory);
-        std::fs::symlink_metadata(&folder).is_err_and(missing)
-    };
-    match std::fs::rename(&folder, &old) {
+    match std::fs::rename(folder, old) {
         Ok(()) => std::fs::remove_dir_all(old),
-        Err(e) if e.kind() == NotFound => Ok(()),
-        Err(e) if e.kind() == NotADirectory && absent() => Ok(()),
-        Err(e) => Err(e),
+        // A missing component can be on either side of the rename. Check the source
+        // itself. An optional cache under a regular file cannot hold old parts.
+        Err(err) => match std::fs::symlink_metadata(folder) {
+            Err(why) if matches!(why.kind(), NotFound | NotADirectory) => Ok(()),
+            _ => Err(err),
+        },
     }
 }
 
@@ -1251,6 +1253,12 @@ mod tests {
         let normal = root.join("normal");
         std::fs::create_dir_all(normal.join(super::CARRIED)).expect("a folder");
         std::fs::write(normal.join(super::CARRIED).join("sum"), "old").expect("written");
+        let parts = normal.join(super::CARRIED);
+        let missing = root.join("missing").join("old");
+        let failure =
+            super::retire_parts(&parts, &missing).expect_err("the destination is missing");
+        assert_eq!(failure.kind(), std::io::ErrorKind::NotFound);
+        assert!(parts.is_dir(), "the original parts still exist");
         assert!(super::remove_the_parts(&normal).is_ok());
         assert!(!normal.join(super::CARRIED).exists());
 
