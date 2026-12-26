@@ -8,4 +8,4 @@ publish = false
 crate-type = ["cdylib"]
 
 [dependencies]
-near-sdk = "=5.33.0"
+near-sdk = { version = "=5.33.0", default-features = false }

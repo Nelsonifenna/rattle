@@ -50,6 +50,7 @@ Use the [prebuilt tools](docs/index.md#install-the-release) from one tag and che
 - Compared [549 calls to seven WASM exports](tools/wasm/tests/exports.test.mjs) with the MIR interpreter and native Linux code
 - Updated the [agent prompts](docs/llms.txt) to reuse the project pin, prebuilt tools and expected behavior for native programs, Tolk, WebAssembly and AnTT
 - Documented how to [check a standalone AnTT library](docs/index.md#check-an-antt-library) with the checker included in the WASM archive
+- Switched [new NEAR contracts](tools/contracts/README.md#check-a-fresh-local-project) and sandbox fixtures to Rust's default allocator
 - Kept the [NEAR storage test](tools/contracts/adapters/near/tests/fixtures.rs) at 300 Tgas so the contract writes both values before rollback. The updated collector no longer depends on `zip`
 - Matched [AVM sends and deliveries](tools/contracts/README.md#follow-a-call) across saved blocks. Replay calls and deploy callbacks offline and check SHELL balances against block totals
 - AVM replay now flags cycles between blocks and keeps both queue positions for each affected message

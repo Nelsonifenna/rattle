@@ -74,6 +74,24 @@ fn replay_verdict(report: &Value) {
     }
 }
 #[test]
+fn near_projects_and_fixtures_exclude_wee_alloc() {
+    let dir = tempfile::tempdir().unwrap();
+    let project = create(dir.path(), "near-wasm-v1");
+    for lock in [
+        Path::new(&project).join("contracts/vault/Cargo.lock"),
+        Path::new(&project).join("contracts/worker/Cargo.lock"),
+        Path::new("adapters/near/fixtures/Cargo.lock").to_owned(),
+    ] {
+        let contents = fs::read_to_string(&lock).unwrap();
+        let doc: toml::Table = toml::from_str(&contents).unwrap();
+        let packages = doc["package"].as_array().unwrap();
+        let has = |name| packages.iter().any(|p| p["name"].as_str() == Some(name));
+        assert!(has("near-sdk"), "missing NEAR SDK in {}", lock.display());
+        assert!(!has("wee_alloc"), "wee_alloc in {}", lock.display());
+    }
+}
+
+#[test]
 fn capture_checks_the_project_and_event_window_before_reading() {
     let d = tempfile::tempdir().unwrap();
     let p = create(d.path(), "acki-avm-v2");
