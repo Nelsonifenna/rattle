@@ -1,22 +1,26 @@
 -- Give every certificate a concrete starting state. Link just the
 -- allocator type that the application needs to initialize its statics.
 -- The simulation also applies to every larger link that can start.
-from Prim.Native.Nat use ℕ, suc, ◌*◌
+from Prim.Native.Nat use ℕ, suc, ◌*◌, ◌+◌, ◌-◌, ◌/◌
 from RattleDenotation.Operations use Call, Op
-from RattleDenotation.Program use no_foreign_code
+from RattleDenotation.Program use Program, no_foreign_code
+from RattleLanguage.Syntax use Static
 from RattleLanguage.Target use x86_64
 from RattleLanguage.Types use Concrete
 from RattleLanguage.Value use Value
-from RattleMachine.Statics use Placement, initial_memory, position_of
+from RattleMachine.Statics use Placement, initial_memory
 from RattleMemory.Memory use Memory
 from RattleMemory.Result use Result, done
 from RattleTrees.Node use ◌⊕◌
 from RattleTrees.Tree use Tree
+from RattleWasmOutput.MirApplication use layout-of
 from RattleWasmOutput.MirDecoder use Bytes, Record
 from RattleWasmOutput.MirFile use decode-file, encode-file
 from RattleWasmOutput.MirInitial use Loaded
 from RattleWasmOutput.MirLink use Environment, Image, link, program, function-at
 from RattleWasmOutput.Trace use placement
+from native.Bool use eqb
+from std.Bool use cond
 from std.List use List, [], ◌∷◌
 from std.Option use Option, some, none
 from std.Path use refl, ◌≡◌
@@ -43,14 +47,24 @@ Host = ℕ → List Value → Concrete → Tree (Op ⊕ Call) Value
 abbrev pub target : Host → Environment
 target host = record { target = x86_64; any-trait = 0; system-calls = λ _. none; foreign = host }
 
-abbrev address : Option ℕ → ℕ
-address none = 0
-address (some n) = 4096 * suc n
+-- Leave room for the whole static before placing the next one.
+-- Even an empty static gets a distinct address. The loader still
+-- checks alignment, overlap and the contents of every block
+abbrev pages : Program → Static → ℕ
+pages p s = elim (layout-of p s) [
+  | none ↦ 1
+  | some layout ↦ suc ((layout.size - 1) / 4096)
+]
+
+abbrev address : Program → ℕ → ℕ → List Static → ℕ
+address _ _ _ [] = 0
+address p id page (s ∷ rest) =
+    cond (eqb s.id id) (4096 * page) (address p id (page + pages p s) rest)
 
 abbrev pub place : Image → Placement x86_64
-place i = record placement {
-    of_static = λ id. address (position_of id (program (target no_foreign_code) i).statics)
-}
+place i =
+    let p = program (target no_foreign_code) i in
+    record placement { of_static = λ id. address p id 1 p.statics }
 
 abbrev bytes : Result Memory → Memory
 bytes (done ram) = ram

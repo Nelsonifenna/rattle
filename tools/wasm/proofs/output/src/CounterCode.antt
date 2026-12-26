@@ -3,12 +3,12 @@
 from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌
 from RattleWasmOutput.CounterMemory use Bytes, low
 from RattleWasmOutput.Sections use tagged, u32, ◌>>=◌
-from native.Bool use eqb, leb, ltb
+from native.Bool use eqb, eqb-eq-true_iff, leb, ltb
 from native.List use length
-from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.Bool use Bool, and-eq-true_iff, cond, false, true, ◌&&◌, ◌||◌
 from std.List use List, [], ◌∷◌
 from std.Option use Option, none, some
-from std.Path use refl, ◌≡◌
+from std.Path use refl, subst, sym, ◌≡◌
 
 pub data Code : Type 0 where
   done : Code
@@ -28,6 +28,71 @@ pub data Code : Type 0 where
   push : ℕ → Code → Code
   access : ℕ → ℕ → Code → Code
   plain : ℕ → Code → Code
+  probe-word : Code → Code
+  signed-wrap : Code → Code
+
+-- A signed i32 result reads the same local twice for the overflow test
+-- and once more to store the word. Keep the branch and the abort
+abbrev raw : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → Code → Code
+raw j k first extend test kind last dest tail =
+    let fail = push kind (call 0 (plain 0 done)) in
+    get j (plain first (plain extend (plain test
+      (choose 0 fail done (get k (plain last (put dest tail)))))))
+
+abbrev pub reads : ℕ → ℕ → Code → Code
+reads i = raw i i 167 172 82 6 167
+
+abbrev pub signed-result : ℕ → ℕ → Code → Code
+signed-result i dest tail =
+    let fail = push 6 (call 0 (plain 0 done)) in
+    get i (get i (probe-word (plain 172 (plain 82
+      (choose 0 fail done (get i (signed-wrap (put dest tail))))))))
+
+pub data DecodedGet (i : ℕ) : Code → Code → Type 0 where
+  unchanged : (rest : Code) → DecodedGet i rest (get i rest)
+  guarded : (dest : ℕ) (tail : Code) → DecodedGet i (reads i dest tail) (signed-result i dest tail)
+
+mod _ (i j k first extend test kind last dest : ℕ) (tail : Code) where
+  abbrev matched : Bool
+  matched = (eqb j i && eqb k i) && (eqb first 167 && eqb last 167)
+      && (eqb extend 172 && eqb test 82 && eqb kind 6)
+
+  abbrev rest : Code
+  rest = raw j k first extend test kind last dest tail
+
+  abbrev annotate : Bool → Code
+  annotate ok = cond ok (signed-result i dest tail) (get i rest)
+
+  precise : (ok : Bool) → matched ≡ ok → DecodedGet i rest (annotate ok)
+  precise false _ = unchanged rest
+  precise true h =
+      let (a, b) = (and-eq-true_iff _ _).0 h in
+      let (locals, casts) = (and-eq-true_iff _ _).0 a in
+      let (r, s) = (and-eq-true_iff _ _).0 locals in
+      let (u, v) = (and-eq-true_iff _ _).0 casts in
+      let (ops, fault) = (and-eq-true_iff _ _).0 b in
+      let (x, y) = (and-eq-true_iff _ _).0 ops in
+      let path : rest ≡ reads i dest tail = λ t.
+            raw ((eqb-eq-true_iff j i).0 r t) ((eqb-eq-true_iff k i).0 s t)
+                ((eqb-eq-true_iff first 167).0 u t) ((eqb-eq-true_iff extend 172).0 x t)
+                ((eqb-eq-true_iff test 82).0 y t) ((eqb-eq-true_iff kind 6).0 fault t)
+                ((eqb-eq-true_iff last 167).0 v t) dest tail in
+      subst (λ code. DecodedGet i code (signed-result i dest tail)) (sym path) (guarded dest tail)
+
+  abbrev consider : Code
+  consider = annotate matched
+
+abbrev pub checked-get : ℕ → Code → Code
+checked-get i (get j (plain first (plain extend (plain test
+    (choose zero (push kind (call zero (plain zero done))) done (get k (plain last (put dest tail)))))))) =
+    consider i j k first extend test kind last dest tail
+checked-get i tail = get i tail
+
+pub preserved : (i : ℕ) (code : Code) → DecodedGet i code (checked-get i code)
+preserved i (get j (plain first (plain extend (plain test
+    (choose zero (push kind (call zero (plain zero done))) done (get k (plain last (put dest tail)))))))) =
+    precise i j k first extend test kind last dest tail _ refl
+preserved _ _ = unchanged _
 
 abbrev Reader : Type 0 → Type 0
 Reader A = Bytes → Option (A × Bytes)
@@ -47,7 +112,7 @@ abbrev Op : Type 0
 Op = Code → Code
 
 abbrev indexed : ℕ → Option (ℕ → Op)
-indexed op = cond (eqb op 32) (some get) (
+indexed op = cond (eqb op 32) (some checked-get) (
     cond (eqb op 33) (some put) (
       cond (eqb op 34) (some tee) (
         cond (eqb op 16) (some call) (

@@ -26,6 +26,7 @@ from RattleWasmOutput.Simulation use more, stop
 from RattleWasmOutput.GuestWrite use Buffer, from-memory
 from RattleWasmOutput.MirEvents use Raised
 from RattleWasmOutput.MirTransfer use read, Buffer as Source
+from RattleWasmOutput.OutputCall use by-fd, platform
 from RattleWasmOutput.Trace use program
 from RattleWasmOutput.WasiSimulation use wasi-write-request, wasi-write-events
 from std.List use List, [], ◌∷◌
@@ -43,17 +44,17 @@ before address = active (frame (call 3 end) [ 2, address, 1, 7 ] 0 0 1 []) [] me
 abbrev after : State
 after = active (frame end [ 2, 7 ] 0 0 1 []) [] mem
 
-pub guest : Buffer 3 (tick g (before 4095)) 1 4095 2 [ 65, 66 ] after
-guest = from-memory g (before 4095) 1 4095 2 [ 65, 66 ] after refl
+pub guest : Buffer 3 (tick g (before 4095)) (by-fd 1) 4095 2 [ 65, 66 ] after
+guest = from-memory g (before 4095) (by-fd 1) 4095 2 [ 65, 66 ] after refl
 
 pub outside : step g (before 65535) ≡ unsupported
 outside = refl
 
-pub reject : step g (before 4095) ≡ write 1 4095 2 [ 65, 67 ] after → ⊥
+pub reject : step g (before 4095) ≡ write (by-fd 1) 4095 2 [ 65, 67 ] after → ⊥
 reject bad = absurd (cc bad)
 
 abbrev p : Program
-p = record (program (literal-rhs 0)) { system_calls = linux }
+p = record (program (literal-rhs 0)) { system_calls = platform }
 
 abbrev world : World
 world = record {
@@ -86,7 +87,7 @@ origin = evidence _ refl read-both
     evidence _ _ bad = absurd bad
 
 pub source : Source world [ 65, 66 ]
-source = read p refl world 0 1 [ 65, 66 ] origin
+source = read p (refl, refl) world 0 (by-fd 1) [ 65, 66 ] origin
 
 -- Split this instruction into a request and its reply. Forgetting the
 -- host turns must recover the same instruction with its original reply.

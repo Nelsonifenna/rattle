@@ -1,0 +1,172 @@
+-- The parent can read fewer buffers than the worker has written
+-- Match that prefix with the same execution of the linked MIR
+from Prim.Native.Nat use ℕ, suc, ◌+◌, ◌≤◌, ◌<◌
+from RattleDenotation.Platform use Event, map_refused
+from RattleDenotation.Program use Program
+from RattleIntegers.Integer use pos
+from RattleLanguage.Syntax use AbortKind, u8
+from RattleLanguage.Value use int
+from RattleMachine.Machine use MayHaveTrace, Outcome, returned, aborted
+from RattleWasmOutput.CounterImage use Program as Guest
+from RattleWasmOutput.CounterMachine use
+    State, Step, tick, step, write
+from RattleWasmOutput.CounterTrace use Dialogue, Complete as Finished, Path, allocate, send, finish, abort, run, observe as ask
+from RattleWasmOutput.FiniteExecution use Prefix
+from RattleWasmOutput.FiniteSimulation use
+    Complete, Linked, link, Included, earlier as initial-events, Lifted, busy, guest
+from RattleWasmOutput.GuestMemory use Shared
+from RattleWasmOutput.GuestPaths use Allowed, effects, reached, history, remaining as progress, extend
+from RattleWasmOutput.GuestTraces use Reachable
+from RattleWasmOutput.MemorySimulation use abort-kind-of
+from RattleWasmOutput.MirTimeline use Schedule
+from RattleWasmOutput.WorkerWrites use stdout
+from RattleWasmOutput.Trace use entry
+from RattleWasmOutput.OutputCall use output-events
+from RattleWasmOutput.WorkerOutput use
+    Mark, Delivery, End, exit, failed, blocked, invalid, deliver, Selected, select,
+    record-of, recorded, messages, events, charged, remaining, account, partial, Last, Seen, Before, start, next-step, timeout
+from RattleWasmOutput.WorkerPublication use Read, visible
+from RattleWasmOutput.MirDecoder use Bytes
+from native.List use take, length
+from std.Bool use Bool
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌≡◌, ◌∙◌
+
+finished : (p : Program) (tr : List Event) (d : Dialogue) → Allowed p tr d → Finished d
+finished p tr (allocate _ size a b) ok =
+    (finished p tr a ok.0, finished p (tr ++ [ map_refused size ]) b ok.1)
+finished p tr (send via _ n b rest) ok =
+    finished p (tr ++ output-events 0 via b (pos n)) rest ok
+finished _ _ (finish _) _ = refl
+finished _ _ (abort _) _ = refl
+finished _ _ _ bad = absurd bad
+
+-- The chosen MIR execution ends at the same return or abort
+-- At the output limit its next exchange must be the rejected write
+abbrev pub Matches : End → Outcome → List Event → Type 0
+Matches (exit n) out rest = (out ≡ returned (int u8 (pos n))) × (rest ≡ [])
+Matches (failed i) out rest =
+    (kind : AbortKind) × (abort-kind-of i ≡ some kind) × (out ≡ aborted kind) × (rest ≡ [])
+Matches (blocked via _ n b) _ rest =
+    (tail : List Event) × rest ≡ output-events 0 via b (pos n) ++ tail
+Matches invalid _ _ = ⊥
+
+mod _ (p : Program) (g : Guest) (tr : List Event) (left : ℕ) where
+  abbrev Agrees : End → Step → Type 0
+  Agrees end op = (ok : Allowed p tr (ask (run g left) op)) →
+      let rest = extend p tr (ask (run g left) op) ok in
+      Matches end rest.0 rest.1
+
+  agrees : (end : End) (op : Step) (cap : ℕ) → Last cap end op → Agrees end op
+  unfolding extend
+  agrees (exit n) _ _ (st, eq) =
+      subst (Agrees (exit n)) (sym eq) (λ _. (refl, refl))
+  agrees (failed i) _ _ eq =
+      subst (Agrees (failed i)) (sym eq) (λ ok. (ok.0, ok.1, refl, refl))
+  agrees (blocked via ptr n b) _ _ (_, t, eq) =
+      subst (Agrees (blocked via ptr n b)) (sym eq)
+          (λ ok. ((extend p (tr ++ output-events 0 via b (pos n)) (run g left t) ok).1, refl))
+  agrees invalid _ _ bad = absurd bad
+
+mod _ (p : Program) (g : Guest) (s : State) (fuel : ℕ) where
+  matches : {n : ℕ} (path : Path g s n) (ok : Allowed p [] (run g fuel s)) →
+      (end : End) (cap : ℕ) → Last cap end (step g (reached path)) →
+      Matches end (link p g s fuel path ok).out (link p g s fuel path ok).tail
+  unfolding link
+  matches path ok end cap last =
+      let (left, _, checked) = progress p [] fuel path ok in
+      agrees p g (effects [] path) left end (step g (reached path)) cap last checked
+
+  abbrev pub Follows : Type 0
+  Follows = (n : ℕ) (path : Path g s n) → Prefix p g s fuel n path
+
+  -- Identify the pending write on both machines and show why it did not fit
+  abbrev pub Ending : {n : ℕ} → Path g s n → ℕ → End → Type 0
+  Ending path _ (exit x) = Complete p g s fuel path (returned (int u8 (pos x)))
+  Ending path _ (failed i) =
+      (k : AbortKind) × (abort-kind-of i ≡ some k) × Complete p g s fuel path (aborted k)
+  Ending path cap (blocked via ptr n b) =
+      (cap < n) × (t : State) × (step g (reached path) ≡ write via ptr n b t) ×
+      Shared p (effects [] path) g.write-slot (tick g (reached path)) via ptr n b t
+  Ending _ _ invalid = ⊥
+
+  final : {n : ℕ} (path : Path g s n) → Prefix p g s fuel n path →
+      (cap : ℕ) (result : End) → Last cap result (step g (reached path)) → Ending path cap result
+  final path proof _ (exit n) (st, eq) = proof.success n st eq
+  final path proof _ (failed i) eq = proof.failure i eq
+  final path proof _ (blocked via ptr n b) (short, t, eq) =
+      (short, t, eq, proof.buffer via ptr n b t eq)
+  final _ _ _ invalid bad = absurd bad
+
+  mod _ (out : Outcome) (tr : List Event) where
+    includes : {t : State} {n m : ℕ} {a : Path g t n} {b : Path g t m} → Before a b →
+        (past : List Event) → Included p g out tr (effects past b) → Included p g out tr (effects past a)
+    includes {b = full} start past ok = initial-events p g out tr past full ok
+    includes (next-step move part) past ok = includes part (history past move) ok
+
+  -- The timer can win before the next allocation decision
+  -- Keep the MIR schedule for the whole run
+  pub record Timed {n : ℕ} (full : Path g s n) (common : Linked p g s fuel full)
+      (xs : List Mark) (k : ℕ) : Type 0 where
+    pub prefix : Seen full k
+    pub output : messages (record-of prefix.path) ≡ take k (messages xs)
+    pub read : (bs : Bytes) → Read (messages xs) k bs → stdout (messages (record-of prefix.path)) ≡ bs
+    pub trace : MayHaveTrace p entry (events [] (record-of prefix.path))
+    pub walked : (left : ℕ) × (prefix.count + suc left ≡ fuel) × (rest : Schedule) ×
+        Lifted p g common.out (effects [] full ++ common.tail) prefix.path
+          (busy (guest fuel s) [] common.aligned.plan)
+          (busy (guest (suc left) (reached prefix.path)) (effects [] prefix.path) rest)
+
+  earlier : Follows → {n : ℕ} (full : Path g s n) (common : Linked p g s fuel full) →
+      (xs : List Mark) → record-of full ≡ xs → (k : ℕ) → Timed full common xs k
+  earlier follows full common xs same k =
+      let part = timeout full k in
+      let small = (follows part.count part.path).bound in
+      let included = includes common.out (effects [] full ++ common.tail) part.earlier-steps []
+            (common.tail, refl) in
+      let eq = recorded part.path [] in
+      let output = part.bytes ∙ ap (λ ys. take k (messages ys)) same in
+      record {
+        prefix = part;
+        output = output;
+        read = λ _ actual. ap stdout output ∙ sym (visible actual);
+        trace = subst (MayHaveTrace p entry) eq (common.aligned.prefixes part.path small included);
+        walked = common.aligned.instructions part.path small included
+      }
+
+  pub record Observation (cap : ℕ) (d : Delivery) : Type 0 where
+    pub selected : Selected g s cap d
+    pub exact : effects [] selected.path ≡ events [] d.marks
+    pub trace : MayHaveTrace p entry (events [] d.marks)
+    pub continues : Reachable p (events [] d.marks)
+    pub ending : Ending selected.path (remaining cap d.marks) d.last
+    pub budget : charged d.marks + remaining cap d.marks ≡ cap
+    pub length-bound : length (stdout (messages d.marks)) ≤ charged d.marks
+    pub common : Linked p g s fuel selected.path
+    pub matches : Matches d.last common.out common.tail
+    pub timed : (k : ℕ) → Timed selected.path common d.marks k
+    pub limit : (k : ℕ) → length (stdout (take k (messages d.marks))) ≤ cap
+
+  abbrev pub Observations : Type 0
+  Observations = (choose : ℕ → Bool) (cap : ℕ) →
+      Observation cap (deliver choose 0 cap (run g fuel s))
+
+  pub observe : Allowed p [] (run g fuel s) → Follows → Observations
+  observe ok follows choose cap =
+      let d = deliver choose 0 cap (run g fuel s) in
+      let selected = select g choose fuel s 0 cap (finished p [] (run g fuel s) ok) in
+      let prefix = follows selected.count selected.path in
+      let exact = recorded selected.path [] ∙ ap (events []) selected.exact in
+      let (spent, size) = account cap d.marks selected.fits in
+      record {
+        selected = selected; exact = exact;
+        trace = subst (MayHaveTrace p entry) exact prefix.simulation.prefix;
+        continues = subst (Reachable p) exact prefix.continues;
+        ending = final selected.path prefix (remaining cap d.marks) d.last selected.terminal;
+        budget = spent; length-bound = size;
+        common = link p g s fuel selected.path ok;
+        matches = matches selected.path ok d.last (remaining cap d.marks) selected.terminal;
+        timed = earlier follows selected.path (link p g s fuel selected.path ok) d.marks selected.exact;
+        limit = λ k. omega (partial k (messages d.marks))
+      }

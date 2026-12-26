@@ -14,7 +14,7 @@ from RattleWasmOutput.GuestPaths use Allowed
 from RattleWasmOutput.MemorySimulation use abort-kind-of
 from RattleWasmOutput.MirDecoder use Bytes
 from RattleWasmOutput.MirPackage use Link
-from RattleWasmOutput.WasiSimulation use wasi-write-events
+from RattleWasmOutput.OutputCall use output-events
 from std.Bool use Bool
 from std.List use List, [], ◌∷◌, ◌++◌
 from std.Option use Option, some, none
@@ -32,8 +32,8 @@ mod _ (mir : Bytes) (xs : List Library) where
   abbrev pub Check : List Event → Dialogue → Plan → Type 0
   Check tr (allocate _ size a b) (branch l r) =
       Check tr a l × Check (tr ++ [ map_refused size ]) b r
-  Check tr (send fd _ n payload rest) plan =
-      Check (tr ++ wasi-write-events 0 fd payload (pos n)) rest plan
+  Check tr (send via _ n payload rest) plan =
+      Check (tr ++ output-events 0 via payload (pos n)) rest plan
   Check tr (finish n) (leaf answers) =
       check mir xs answers (returned (int u8 (pos n))) tr
   Check tr (abort reason) (leaf answers) = Result tr answers (abort-kind-of reason)
@@ -51,8 +51,8 @@ mod _ (mir : Bytes) (xs : List Library) where
         Check tr d plan → Allowed (program xs joined.application) tr d
     sound tr (allocate _ size a b) (branch l r) ok =
         (sound tr a l ok.0, sound (tr ++ [ map_refused size ]) b r ok.1)
-    sound tr (send fd _ n payload rest) plan ok =
-        sound (tr ++ wasi-write-events 0 fd payload (pos n)) rest plan ok
+    sound tr (send via _ n payload rest) plan ok =
+        sound (tr ++ output-events 0 via payload (pos n)) rest plan ok
     sound tr (finish n) (leaf answers) ok = witness joined answers (returned (int u8 (pos n))) tr ok
     sound tr (abort reason) (leaf answers) ok = aborted-run tr answers reason _ refl ok
     sound _ _ _ bad = absurd bad

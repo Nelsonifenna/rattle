@@ -2,30 +2,29 @@
 -- the results of replaying every outcome against the installed MIR.
 from Prim.Native.Nat use ℕ
 from RattleDenotation.Program use Program
-from RattleIntegers.Integer use pos
-from RattleLanguage.Syntax use u8
-from RattleLanguage.Value use int
-from RattleMachine.Machine use MayEnd, returned
+from RattleMachine.Machine use MayEnd
 from RattleWasmOutput.BuildRecipe use Build
 from RattleWasmOutput.CounterImage use Image
 from RattleWasmOutput.CounterLinks use Library
-from RattleWasmOutput.CounterPaths use Paths
 from RattleWasmOutput.CounterSource use program
-from RattleWasmOutput.CounterTrace use Dialogue, run, finish, schedule-from
+from RattleWasmOutput.CounterTrace use Dialogue, run, schedule-from
 from RattleWasmOutput.FiniteEntry use Recipe, contract
 from RattleWasmOutput.FiniteImage use Checks, examine
 from RattleWasmOutput.FiniteTranslation use Checked, refine
 from RattleWasmOutput.FiniteSimulation use Aligned
-from RattleWasmOutput.GuestPaths use Allowed, covered
-from RattleWasmOutput.HeapOutput use Writes, emit, output, events, earlier, completes
+from RattleWasmOutput.FiniteReport use complete
+from RattleWasmOutput.GuestPaths use Allowed
+from RattleWasmOutput.HeapCalls use Records, observed, Replays, reproduce
+from RattleWasmOutput.HeapOutput use ChecksTree, located, earlier, completes, terminal
+from RattleWasmOutput.WorkerWrites use Writes, emit, output, events
 from RattleWasmOutput.MirBoot use Ready
 from RattleWasmOutput.MirDecoder use Bytes
 from RattleWasmOutput.MirInstalled use Certified
 from RattleWasmOutput.MirPackage use Link
-from RattleWasmOutput.PrintedEntry use Ends
+from RattleWasmOutput.PrintedEntry use Ends, Ending, status, outcome
 from RattleWasmOutput.Trace use entry
 from native.Bool use leb
-from std.Bool use true
+from std.Bool use Bool, true
 from std.List use List, [], ◌++◌
 from std.Option use none
 from std.Path use subst, sym, ◌≡◌
@@ -33,48 +32,57 @@ from std.Path use subst, sym, ◌≡◌
 abbrev pub budget : ℕ
 budget = 1200000
 
-mod _ (code pages : ℕ) (pre post : Writes) where
+mod _ (end : Ending) (code pages : ℕ) (pre post : Writes) where
   abbrev branches : Dialogue
-  branches = schedule-from pages (emit post (finish code))
+  branches = schedule-from pages (emit post (terminal end))
 
   abbrev pub Target : Image → Type 0
-  Target = Checks budget (λ d. d ≡ emit pre branches)
+  Target file = (status end ≡ code) × Checks budget (ChecksTree (emit pre branches)) file
 
   abbrev pub Source : Program → Type 0
-  Source p = Paths p (events [] pre) branches
+  Source p = Allowed p (events [] pre) branches
 
   mod _ (out : Bytes) (mir : Bytes) (xs : List Library) (file : Image) where
     pub record Agreement : Type 0 where
+      pub reported : status end ≡ code
       pub byte : leb code 255 ≡ true
       pub published : output pre ++ output post ≡ out
       pub refinement : Checked mir xs file budget
-      pub actual : run refinement.boot.guest.program budget refinement.boot.initial ≡ emit pre branches
+      pub actual : ChecksTree (emit pre branches) (run refinement.boot.guest.program budget refinement.boot.initial)
+      pub calls : (choose : ℕ → Bool) (cap : ℕ) →
+          Records choose refinement.boot.guest.program refinement.boot.initial budget cap
+            (emit pre branches) (refinement.worker choose cap).selected
+      pub replay : Replays refinement.boot.guest.program refinement.boot.initial (emit pre branches)
       pub paths : Source (program xs refinement.joined.application)
-      pub target : Ends code refinement.boot.guest.program refinement.boot.initial [] (events (events [] pre) post)
+      pub target : Ends end refinement.boot.guest.program refinement.boot.initial [] (events (events [] pre) post)
       pub alignment : Aligned (program xs refinement.joined.application) refinement.boot.guest.program
-          (returned (int u8 (pos code))) (events (events [] pre) post) refinement.boot.initial budget
+          (outcome end) (events (events [] pre) post) refinement.boot.initial budget
       pub source : MayEnd (program xs refinement.joined.application) entry
-          (returned (int u8 (pos code))) (events (events [] pre) post)
+          (outcome end) (events (events [] pre) post)
 
     pub agree : Certified mir xs none → (joined : Link mir xs) → Ready mir xs →
         leb code 255 ≡ true → output pre ++ output post ≡ out →
         Source (program xs joined.application) → Target file → Agreement
-    agree installed joined booted fits same source target =
-        let (boot, actual) = examine budget (λ d. d ≡ emit pre branches) file target in
+    agree installed joined booted fits same source (reported, target) =
+        let (boot, actual) = examine budget (ChecksTree (emit pre branches)) file target in
         let p = program xs joined.application in
         let g = boot.guest.program in
         let s = boot.initial in
-        let ready = earlier p [] pre branches (covered p (events [] pre) branches source) in
-        let ok = subst (Allowed p []) (sym actual) ready in
+        let ready = earlier p [] pre branches source in
+        let checked = located p [] true (run g budget s) (emit pre branches) ready in
+        let ok = subst (Allowed p []) (sym actual) checked in
         let proof = refine mir xs file budget installed joined booted boot ok in
-        let whole = completes code g budget s pages pre post actual in
-        let (n, path, st, result, trace) = whole in
-        let last = (proof.execution n path).success code st result in
+        let whole = completes end g budget s pages pre post actual in
+        let (n, path, result, trace) = whole in
+        let last = complete p g s path (proof.execution n path) end result in
         record {
-          byte = fits; published = same; refinement = proof;
+          reported = reported; byte = fits; published = same; refinement = proof;
           actual = actual; paths = source; target = whole;
-          alignment = subst (λ tr. Aligned p g (returned (int u8 (pos code))) tr s budget) trace last.aligned;
-          source = subst (MayEnd p entry (returned (int u8 (pos code)))) trace last.result
+          calls = λ choose cap. observed choose g s budget cap (emit pre branches) actual
+              (proof.worker choose cap).selected;
+          replay = reproduce g s budget (emit pre branches) actual (λ n path. (proof.execution n path).bound);
+          alignment = subst (λ tr. Aligned p g (outcome end) tr s budget) trace last.aligned;
+          source = subst (MayEnd p entry (outcome end)) trace last.result
         }
 
     pub record Receipt (terms : List Bytes) (original produced : Build) : Type 0 where

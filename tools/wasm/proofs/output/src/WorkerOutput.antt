@@ -1,0 +1,327 @@
+-- The worker can retry memory.grow between writes
+-- Only a nonempty write to stdout makes a buffer visible to the parent
+from Prim.Native.Nat use ℕ, zero, suc, ◌+◌, ◌-◌, ◌≤◌, ◌<◌
+from RattleDenotation.Platform use Event, map_refused
+from RattleIntegers.Integer use pos
+from RattleWasmOutput.CounterImage use Program
+from RattleWasmOutput.CounterMachine use State, Step, Store, next, grow, write, step, returned, aborted
+from RattleWasmOutput.CounterTrace use
+    Dialogue, Complete as Finished, allocate, send, finish, abort, run, observe, Path, Move, stop, more, silent, grant, refuse, reply
+from RattleWasmOutput.GuestPaths use effects, history, reached
+from RattleWasmOutput.GuestWrite use from-memory
+from RattleWasmOutput.MirDecoder use Bytes
+from RattleWasmOutput.WorkerWrites use stdout
+from RattleWasmOutput.OutputCall use OutputCall, by-fd, descriptor, output-events
+from native.Bool use leb, leb-eq-true_iff, leb-eq-false_iff
+from native.List use length, length-append, take, take-nil
+from std.Bool use Bool, cond, true, false
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Logic use ◌⊎◌
+from std.Option use Option, some, none
+from std.Path use refl, sym, subst, ap, ◌∙◌, ◌≡◌
+
+pub data Mark : Type 0 where
+  grew : ℕ → ℕ → Mark
+  refused : ℕ → ℕ → Mark
+  wrote : OutputCall → ℕ → ℕ → Bytes → Mark
+
+pub data End : Type 0 where
+  exit : ℕ → End
+  failed : ℕ → End
+  blocked : OutputCall → ℕ → ℕ → Bytes → End
+  invalid : End
+
+pub record Delivery : Type 0 where
+  pub marks : List Mark
+  pub last : End
+
+abbrev end : End → Delivery
+end x = record { marks = []; last = x }
+
+abbrev push : Mark → Delivery → Delivery
+push h d = record { marks = h ∷ d.marks; last = d.last }
+
+-- Ask choose about each memory.grow in order
+-- Reject the whole write if it exceeds the remaining budget
+abbrev pub deliver : (ℕ → Bool) → ℕ → ℕ → Dialogue → Delivery
+deliver choose i cap (allocate pages size a b) = cond (choose i)
+    (push (grew pages size) (deliver choose (suc i) cap a))
+    (push (refused pages size) (deliver choose (suc i) cap b))
+deliver choose i cap (send via ptr n b r) = cond (leb n cap)
+    (push (wrote via ptr n b) (deliver choose i (cap - n) r))
+    (end (blocked via ptr n b))
+deliver _ _ _ (finish n) = end (exit n)
+deliver _ _ _ (abort i) = end (failed i)
+deliver _ _ _ _ = end invalid
+
+abbrev pub events : List Event → List Mark → List Event
+events tr [] = tr
+events tr (grew _ _ ∷ rest) = events tr rest
+events tr (refused _ n ∷ rest) = events (tr ++ [ map_refused n ]) rest
+events tr (wrote via _ n b ∷ rest) = events (tr ++ output-events 0 via b (pos n)) rest
+
+abbrev posts : Mark → Option Bytes
+posts (wrote (by-fd (suc zero)) _ _ (x ∷ xs)) = some (x ∷ xs)
+posts _ = none
+
+abbrev push-message : Option Bytes → List Bytes → List Bytes
+push-message (some b) queue = b ∷ queue
+push-message none queue = queue
+
+abbrev pub messages : List Mark → List Bytes
+messages [] = []
+messages (x ∷ rest) = push-message (posts x) (messages rest)
+
+abbrev pub remaining : ℕ → List Mark → ℕ
+remaining cap [] = cap
+remaining cap (wrote _ _ n _ ∷ rest) = remaining (cap - n) rest
+remaining cap (_ ∷ rest) = remaining cap rest
+
+abbrev Channel : OutputCall → Type 0
+Channel via = (descriptor via ≡ 1) ⊎ (descriptor via ≡ 2)
+
+abbrev pub Fits : ℕ → List Mark → Type 0
+Fits _ [] = Unit {0}
+Fits cap (wrote via _ n b ∷ rest) =
+    Channel via × (length b ≡ n) × (n ≤ cap) × Fits (cap - n) rest
+Fits cap (_ ∷ rest) = Fits cap rest
+
+abbrev pub charged : List Mark → ℕ
+charged [] = 0
+charged (wrote _ _ n _ ∷ rest) = n + charged rest
+charged (_ ∷ rest) = charged rest
+
+-- Both streams use the same budget
+-- An empty write has a request and a reply but posts no bytes
+pub account : (cap : ℕ) (xs : List Mark) → Fits cap xs →
+    (charged xs + remaining cap xs ≡ cap) × (length (stdout (messages xs)) ≤ charged xs)
+account _ [] _ = (omega, omega)
+account cap (grew _ _ ∷ rest) ok = account cap rest ok
+account cap (refused _ _ ∷ rest) ok = account cap rest ok
+account cap (wrote via ptr n b ∷ rest) (_, size, fits, ok) =
+    let (budget, visible) = account (cap - n) rest ok in
+    (omega, bound via b size visible)
+  where
+    bound : (f : OutputCall) (bytes : Bytes) → length bytes ≡ n →
+        length (stdout (messages rest)) ≤ charged rest →
+        length (stdout (messages (wrote f ptr n bytes ∷ rest))) ≤ n + charged rest
+    bound (by-fd (suc zero)) (x ∷ xs) eq tail =
+        rw (length-append (x ∷ xs) (stdout (messages rest))) omega
+    bound _ _ _ tail = omega
+
+pub partial : (k : ℕ) (xs : List Bytes) → length (stdout (take k xs)) ≤ length (stdout xs)
+partial zero _ = omega
+partial (suc _) [] = omega
+partial (suc k) (b ∷ xs) = rw (length-append b (stdout (take k xs)), length-append b (stdout xs))
+    (omega (partial k xs))
+
+abbrev pub Last : ℕ → End → Step → Type 0
+Last _ (exit n) op = (st : Store) × op ≡ returned n st
+Last _ (failed i) op = op ≡ aborted i
+Last cap (blocked via ptr n b) op = (cap < n) × (t : State) × op ≡ write via ptr n b t
+Last _ invalid _ = ⊥
+
+abbrev mark : {a : Step} {s : State} → Move a s → List Mark → List Mark
+mark silent rest = rest
+mark (grant {n} {size}) rest = grew n size ∷ rest
+mark (refuse {n} {size}) rest = refused n size ∷ rest
+mark (reply {via} {ptr} {n} {bytes = b}) rest = wrote via ptr n b ∷ rest
+
+mod _ {g : Program} where
+  abbrev pub record-of : {s : State} {n : ℕ} → Path g s n → List Mark
+  record-of stop = []
+  record-of (more m tail) = mark m (record-of tail)
+
+  recorded-step : {a : Step} {t : State} → (m : Move a t) → (tr : List Event) (xs : List Mark) →
+      events (history tr m) xs ≡ events tr (mark m xs)
+  recorded-step silent _ _ = refl
+  recorded-step grant _ _ = refl
+  recorded-step refuse _ _ = refl
+  recorded-step reply _ _ = refl
+
+  pub recorded : {s : State} {n : ℕ} (path : Path g s n) (tr : List Event) →
+      effects tr path ≡ events tr (record-of path)
+  recorded stop _ = refl
+  recorded (more m tail) tr =
+      recorded tail (history tr m) ∙ recorded-step m tr (record-of tail)
+
+pub record Selected (g : Program) (s : State) (cap : ℕ) (d : Delivery) : Type 0 where
+  pub count : ℕ
+  pub path : Path g s count
+  pub exact : record-of path ≡ d.marks
+  pub fits : Fits cap d.marks
+  pub terminal : Last (remaining cap d.marks) d.last (step g (reached path))
+
+mod _ (g : Program) (s : State) where
+  prepend : {op : Step} {t : State} (cap : ℕ) → step g s ≡ op → (m : Move op t) →
+      {tail : Delivery} (k : ℕ) → Selected g t k tail →
+      Fits cap (mark m tail.marks) → remaining cap (mark m tail.marks) ≡ remaining k tail.marks →
+      Selected g s cap (record tail { marks = mark m tail.marks })
+  prepend {t = t} cap eq m {tail} k proof fits same =
+      let (action, identical) = subst
+            (λ op. (a : Move op t) × (mark a tail.marks ≡ mark m tail.marks))
+            (sym eq) (m, refl) in
+      let whole = more action proof.path in
+      let exact = ap (mark action) proof.exact ∙ identical in
+      record {
+        count = suc proof.count; path = whole; exact = exact; fits = fits;
+        terminal = subst (λ n. Last n tail.last (step g (reached proof.path))) (sym same) proof.terminal
+      }
+
+mod _ (g : Program) (choose : ℕ → Bool) where
+  pub select : (fuel : ℕ) (s : State) (i cap : ℕ) → Finished (run g fuel s) →
+      Selected g s cap (deliver choose i cap (run g fuel s))
+  select zero _ _ _ bad = absurd bad
+  select (suc k) s i cap valid = inspect (select k) _ refl valid
+    where
+      Tail : Type 0
+      Tail = (t : State) (j limit : ℕ) → Finished (run g k t) →
+          Selected g t limit (deliver choose j limit (run g k t))
+
+      inspect : Tail → (op : Step) → step g s ≡ op → Finished (observe (run g k) op) →
+          Selected g s cap (deliver choose i cap (observe (run g k) op))
+      inspect _ (returned code st) eq _ =
+          record { count = 0; path = stop; exact = refl; fits = tt; terminal = (st, eq) }
+      inspect _ (aborted kind) eq _ =
+          record { count = 0; path = stop; exact = refl; fits = tt; terminal = eq }
+      inspect cont (next t) eq ok =
+          let rest = cont t i cap ok in
+          prepend g s cap eq silent cap rest rest.fits refl
+      inspect cont (grow pages size a b) eq ok = fork (choose i)
+        where
+          fork : (choice : Bool) → Selected g s cap (cond choice
+              (push (grew pages size) (deliver choose (suc i) cap (run g k a)))
+              (push (refused pages size) (deliver choose (suc i) cap (run g k b))))
+          fork true =
+              let rest = cont a (suc i) cap ok.0 in
+              prepend g s cap eq grant cap rest rest.fits refl
+          fork false =
+              let rest = cont b (suc i) cap ok.1 in
+              prepend g s cap eq refuse cap rest rest.fits refl
+      inspect cont (write via ptr n bytes t) eq ok = accept (leb n cap) refl
+        where
+          accept : (enough : Bool) → leb n cap ≡ enough → Selected g s cap (cond enough
+              (push (wrote via ptr n bytes) (deliver choose i (cap - n) (run g k t)))
+              (end (blocked via ptr n bytes)))
+          accept true fits =
+              let buffer = from-memory g s via ptr n bytes t eq in
+              let rest = cont t i (cap - n) ok in
+              prepend g s cap eq reply (cap - n) rest
+                (buffer.channel, buffer.size, (leb-eq-true_iff n cap).0 fits, rest.fits) refl
+          accept false short =
+              record {
+                count = 0; path = stop; exact = refl; fits = tt;
+                terminal = ((leb-eq-false_iff n cap).0 short, t, eq)
+              }
+      inspect _ _ _ bad = absurd bad
+
+-- Stop at the last buffer the reader saw
+-- Keep every earlier instruction, including retries of memory.grow
+abbrev packet : {op : Step} {t : State} → Move op t → Option Bytes
+packet silent = none
+packet grant = none
+packet refuse = none
+packet (reply {via} {ptr} {n} {bytes = b}) = posts (wrote via ptr n b)
+
+queued : {op : Step} {t : State} → (m : Move op t) (xs : List Mark) →
+    messages (mark m xs) ≡ push-message (packet m) (messages xs)
+queued silent _ = refl
+queued grant _ = refl
+queued refuse _ = refl
+queued reply _ = refl
+
+abbrev left : ℕ → Option Bytes → ℕ
+left k none = suc k
+left k (some _) = k
+
+earlier : (k : ℕ) (b : Option Bytes) (xs : List Bytes) →
+    push-message b (take (left k b) xs) ≡ take (suc k) (push-message b xs)
+earlier _ none _ = refl
+earlier _ (some _) _ = refl
+
+mod _ {g : Program} where
+  pub data Before : {s : State} {n m : ℕ} → Path g s n → Path g s m → Type 0 where
+    start : {s : State} {m : ℕ} {path : Path g s m} → Before stop path
+    next-step : {s t : State} {n m : ℕ} {a : Path g t n} {b : Path g t m}
+        (move : Move (step g s) t) → Before a b → Before {s = s} (more move a) (more move b)
+
+  pub record Seen {s : State} {n : ℕ} (full : Path g s n) (k : ℕ) : Type 0 where
+    pub count : ℕ
+    pub path : Path g s count
+    pub earlier-steps : Before path full
+    pub bytes : messages (record-of path) ≡ take k (messages (record-of full))
+
+  pub timeout : {s : State} {n : ℕ} (full : Path g s n) (k : ℕ) → Seen full k
+  timeout stop k = record { count = 0; path = stop; earlier-steps = start; bytes = sym (take-nil k) }
+  timeout (more _ _) zero = record { count = 0; path = stop; earlier-steps = start; bytes = refl }
+  timeout (more m tail) (suc k) =
+      let part = timeout tail (left k (packet m)) in
+      record {
+        count = suc part.count;
+        path = more m part.path;
+        earlier-steps = next-step m part.earlier-steps;
+        bytes = queued m (record-of part.path) ∙ ap (push-message (packet m)) part.bytes ∙
+            earlier k (packet m) (messages (record-of tail)) ∙
+            ap (take (suc k)) (sym (queued m (record-of tail)))
+      }
+
+-- Read the replies from a path in the guest. The value after the last
+-- request is irrelevant. No write can consume a growth reply
+abbrev pub answers : List Mark → ℕ → Bool
+answers [] _ = false
+answers (wrote _ _ _ _ ∷ xs) i = answers xs i
+answers (grew _ _ ∷ _) zero = true
+answers (refused _ _ ∷ _) zero = false
+answers (_ ∷ rest) (suc i) = answers rest i
+
+abbrev pub Halt : Step → End → Type 0
+Halt (returned n _) result = exit n ≡ result
+Halt (aborted i) result = failed i ≡ result
+Halt _ _ = ⊥
+
+abbrev Plays : Dialogue → List Mark → End → Type 0
+Plays d xs result =
+    (choose : ℕ → Bool) (i cap : ℕ) → ((k : ℕ) → choose (i + k) ≡ answers xs k) → charged xs ≤ cap →
+    deliver choose i cap d ≡ record { marks = xs; last = result }
+
+shift-replies : (choose : ℕ → Bool) (i : ℕ) (f : ℕ → Bool) →
+    ((k : ℕ) → choose (i + k) ≡ f k) → (k : ℕ) → choose (suc i + k) ≡ f (suc k)
+shift-replies choose i f eq k = ap choose (omega) ∙ eq (suc k)
+
+play : (go : State → Dialogue) {op : Step} {t : State} (m : Move op t) →
+    (xs : List Mark) (result : End) → Plays (go t) xs result → Plays (observe go op) (mark m xs) result
+play _ silent _ _ tail choose i cap ok fits = tail choose i cap ok fits
+play _ (grant {n} {size}) xs result tail choose i cap ok fits =
+    let yes : choose i ≡ true = ap choose (omega) ∙ ok 0 in
+    let eq = tail choose (suc i) cap (shift-replies choose i (answers (grew n size ∷ xs)) ok) fits in
+    rw (yes, eq) refl
+play _ (refuse {n} {size}) xs result tail choose i cap ok fits =
+    let no : choose i ≡ false = ap choose (omega) ∙ ok 0 in
+    let eq = tail choose (suc i) cap (shift-replies choose i (answers (refused n size ∷ xs)) ok) fits in
+    rw (no, eq) refl
+play _ (reply {n = n}) xs result tail choose i cap ok fits =
+    let room = (leb-eq-true_iff n cap).1 (omega) in
+    rw (room, tail choose i (cap - n) ok (omega)) refl
+
+terminal : (go : State → Dialogue) (op : Step) (result : End) →
+    Halt op result → Plays (observe go op) [] result
+terminal _ (returned _ _) _ eq _ _ _ _ _ = rw eq refl
+terminal _ (aborted _) _ eq _ _ _ _ _ = rw eq refl
+terminal _ _ _ bad _ _ _ _ _ = absurd bad
+
+mod _ (g : Program) where
+  follow : (fuel : ℕ) {s : State} {n : ℕ} (path : Path g s n) (result : End) →
+      n < fuel → Halt (step g (reached path)) result → Plays (run g fuel s) (record-of path) result
+  follow zero _ _ bound _ = absurd (omega)
+  follow (suc k) stop result _ h = terminal (run g k) _ result h
+  follow (suc k) (more m tail) result bound h =
+      play (run g k) m (record-of tail) result (follow k tail result omega h)
+
+  -- With enough room for both streams the worker repeats all the calls,
+  -- including their addresses, in the same order and stops for the same reason
+  pub replay : (fuel cap : ℕ) {s : State} {n : ℕ} (path : Path g s n) (result : End) →
+      n < fuel → charged (record-of path) ≤ cap → Halt (step g (reached path)) result →
+      deliver (answers (record-of path)) 0 cap (run g fuel s) ≡ record { marks = record-of path; last = result }
+  replay fuel cap path result bound fits h =
+      follow fuel path result bound h (answers (record-of path)) 0 cap
+        (λ k. ap (answers (record-of path)) (omega)) fits

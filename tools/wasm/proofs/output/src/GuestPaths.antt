@@ -16,21 +16,21 @@ from RattleWasmOutput.CounterTrace use
     Path, stop, more
 from RattleWasmOutput.MemorySimulation use abort-kind-of
 from RattleWasmOutput.Trace use entry
-from RattleWasmOutput.WasiSimulation use wasi-write-events
+from RattleWasmOutput.OutputCall use output-events
 from std.List use List, [], ◌∷◌, ◌++◌, append_assoc, append-nil
 from std.Option use some
 from std.Path use refl, subst, sym, ◌≡◌
 
 abbrev pub Allowed : Program → List Event → Dialogue → Type 0
 Allowed p tr (allocate _ size a b) = Allowed p tr a × Allowed p (tr ++ [ map_refused size ]) b
-Allowed p tr (send fd _ n bytes rest) = Allowed p (tr ++ wasi-write-events 0 fd bytes (pos n)) rest
+Allowed p tr (send via _ n bytes rest) = Allowed p (tr ++ output-events 0 via bytes (pos n)) rest
 Allowed p tr (finish n) = MayEnd p entry (returned (int u8 (pos n))) tr
 Allowed p tr (abort code) =
     (kind : AbortKind) × (abort-kind-of code ≡ some kind) × MayEnd p entry (aborted kind) tr
 Allowed _ _ _ = ⊥
 
 forced : (p : Program) (tr : List Event) (d : Dialogue) → Emits p tr d → Allowed p tr d
-forced p tr (send fd _ n b r) proof = forced p (tr ++ wasi-write-events 0 fd b (pos n)) r proof
+forced p tr (send via _ n b r) proof = forced p (tr ++ output-events 0 via b (pos n)) r proof
 forced _ _ (finish _) proof = proof
 forced _ _ (abort (suc (suc zero))) proof = (heap_overflow, refl, proof)
 forced _ _ _ bad = absurd bad
@@ -45,10 +45,10 @@ abbrev pub Continuation : Program → List Event → Type 0
 Continuation p tr = (out : Outcome) × (rest : List Event) ×
     (out ≡ stopped → ⊥) × (out ≡ faulted → ⊥) × MayEnd p entry out (tr ++ rest)
 
-pub extend : (p : Program) (tr : List Event) (d : Dialogue) → Allowed p tr d → Continuation p tr
+unfoldable pub extend : (p : Program) (tr : List Event) (d : Dialogue) → Allowed p tr d → Continuation p tr
 extend p tr (allocate _ _ a _) ok = extend p tr a ok.0
-extend p tr (send fd _ n b r) ok =
-    let pair = wasi-write-events 0 fd b (pos n) in
+extend p tr (send via _ n b r) ok =
+    let pair = output-events 0 via b (pos n) in
     let (out, rest, normal, safe, done) = extend p (tr ++ pair) r ok in
     (out, pair ++ rest, normal, safe, subst (MayEnd p entry out) (append_assoc tr pair rest) done)
 extend p tr (finish n) ok =
@@ -65,7 +65,7 @@ abbrev pub history : List Event → {action : Step} {t : State} → Move action 
 history tr silent = tr
 history tr grant = tr
 history tr (refuse {size = size}) = tr ++ [ map_refused size ]
-history tr (reply {fd = fd} {n = n} {bytes = b}) = tr ++ wasi-write-events 0 fd b (pos n)
+history tr (reply {via = via} {n = n} {bytes = b}) = tr ++ output-events 0 via b (pos n)
 
 pub advance : (p : Program) (tr : List Event) (go : State → Dialogue)
     {action : Step} {t : State} → (m : Move action t) →

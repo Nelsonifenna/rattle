@@ -4,14 +4,16 @@ from Prim.Native.Nat use
     bit_and, bit_or, bit_xor, shift_left, shift_right, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌
 from RattleIeee.Round use size, count_trailing_zeros
 from RattleIntegers.Integer use ℤ, difference, modulo, floor_div, ◌/ℤ◌, ◌%ℤ◌
+from RattleWasm.Numeric use UnaryOp, extend-s, i32, i64, wrap
 from RattleWasmOutput.CounterMemory use Bytes, low
 from RattleWasmOutput.FloatWord use floating, uses-float
 from RattleWasmOutput.Sections use ◌>>=◌
-from native.Bool use eqb, leb, ltb
-from std.Bool use Bool, cond, ◌&&◌, ◌||◌
+from native.Bool use eqb, eqb-eq-true_iff, leb, ltb, ltb-eq-true_iff
+from native.Nat use mod-lt, zero-lt-suc
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
 from std.List use [], ◌∷◌
-from std.Option use Option, none, some
-from std.Path use refl, ◌≡◌
+from std.Option use Option, none, some, none-ne-some, some-injective
+from std.Path use ap, refl, sym, ◌≡◌
 
 abbrev flag : Bool → ℕ
 flag b = cond b 1 0
@@ -99,11 +101,26 @@ abbrev select : ℕ → Bytes → Option Bytes
 select c (b ∷ a ∷ stack) = some (cond (eqb c 0) b a ∷ stack)
 select _ _ = none
 
+abbrev pub word : ℕ → ℕ
+word x = x % 4294967296
+
+abbrev extend-word : ℕ → ℕ
+extend-word x = x + cond (ltb x 2147483648) 0 (18446744073709551616 - 4294967296)
+
+wrap-rule : UnaryOp 167 i64 i32 word
+wrap-rule = wrap
+
+sign-rule : UnaryOp 172 i32 i64 extend-word
+sign-rule = extend-s
+
+pub in-range : (x : ℕ) → ltb (word x) 4294967296 ≡ true
+in-range x = (ltb-eq-true_iff _ _).1 (mod-lt x (zero-lt-suc 4294967295))
+
 abbrev scalar : ℕ → ℕ → Bytes → Option Bytes
 scalar op x stack =
     cond (leb 103 op && leb op 105) (some (count (op - 103) 32 x ∷ stack)) (
       cond (leb 121 op && leb op 123) (some (count (op - 121) 64 x ∷ stack)) (
-        cond (eqb op 172) (some (widen 32 64 x ∷ stack)) (
+        cond (eqb op 172) (cond (ltb x 4294967296) (some (extend-word x ∷ stack)) none) (
           cond (leb 192 op && leb op 196) (some (narrow op x ∷ stack)) (
             cond (uses-float op) (floating op x stack) (binary op x stack)))))
 
@@ -113,6 +130,39 @@ integer op (x ∷ stack) = cond (eqb op 167) (cond (ltb x 4294967296) (some (x �
     cond (eqb op 173 || eqb op 1) (some (x ∷ stack)) (
       cond (eqb op 69 || eqb op 80) (some (flag (eqb x 0) ∷ stack))
         (cond (eqb op 27) (select x stack) (cond (eqb op 26) (some stack) (scalar op x stack)))))
+
+-- Only the comparison can inspect the low word on overflow
+abbrev pub probe : Bytes → Option Bytes
+probe [] = none
+probe (x ∷ xs) = some (word x ∷ xs)
+
+abbrev pub same : ℕ → Bool
+same x = eqb x (extend-word (word x))
+
+abbrev pub checked-word : Bytes → Option Bytes
+checked-word [] = none
+checked-word (x ∷ xs) = cond (same x) (probe (x ∷ xs)) none
+
+-- Both local.get instructions read x. Follow wrap, extend and ne
+-- with the rest of the operand stack untouched
+abbrev compare-word : Bytes → Option Bytes
+compare-word stack = probe stack >>= λ words. integer 172 words >>= integer 82
+
+pub comparison : (x : ℕ) (xs : Bytes) →
+    compare-word (x ∷ x ∷ xs) ≡ some (cond (same x) 0 1 ∷ xs)
+comparison x xs = rw (in-range x) refl
+
+accept : (b : Bool) (value ys : Bytes) →
+    cond b (some value) none ≡ some ys → (b ≡ true) × (ys ≡ value)
+accept true value ys e = (refl, sym (some-injective value ys e))
+accept false _ ys e = absurd (none-ne-some ys e)
+
+pub restored : (x : ℕ) (xs ys : Bytes) → checked-word (x ∷ xs) ≡ some ys →
+    (ys ≡ word x ∷ xs) × (integer 172 ys ≡ some (x ∷ xs))
+restored x xs ys proof =
+    let (ok, cast) = accept (same x) (word x ∷ xs) ys proof in
+    let exact = (eqb-eq-true_iff x (extend-word (word x))).0 ok in
+    (cast, rw (cast, in-range x) (ap (λ i. some (i ∷ xs)) (sym exact)))
 
 wrap-negative : integer 107 [ 1, 0 ] ≡ some [ 4294967295 ]
 wrap-negative = refl

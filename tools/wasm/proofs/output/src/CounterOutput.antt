@@ -16,7 +16,7 @@ from RattleWasmOutput.CounterSource use program
 from RattleWasmOutput.CounterTrace use Dialogue, allocate, execute, select, prints
 from RattleWasmOutput.MirDecoder use Bytes
 from RattleWasmOutput.Trace use entry
-from RattleWasmOutput.WasiSimulation use wasi-write-events
+from RattleWasmOutput.OutputCall use by-fd, output-events
 from native.Bool use leb
 from native.List use
     drop, length, length-append, length-drop, length-take_of_le, take, take-append_of_le, take-length
@@ -32,19 +32,19 @@ pub data Writes : List Event → Bytes → Type 0 where
   refused : (n : ℕ) {tr : List Event} {out : Bytes} → Writes tr out →
       Writes (map_refused n ∷ tr) out
   written : (b : Bytes) {tr : List Event} {out : Bytes} → Writes tr out →
-      Writes (wasi-write-events 0 1 b (pos (length b)) ++ tr) (b ++ out)
+      Writes (output-events 0 (by-fd 1) b (pos (length b)) ++ tr) (b ++ out)
 
 abbrev pub published : Result → ℕ → List Event
-published (accepted fd _ n b next) (suc k) = wasi-write-events 0 fd b (pos n) ++ published next k
+published (accepted via _ n b next) (suc k) = output-events 0 via b (pos n) ++ published next k
 published _ _ = []
 
 abbrev Valid : Result → Type 0
-Valid (accepted fd _ n b r) = (fd ≡ 1) × (n ≡ length b) × Valid r
+Valid (accepted via _ n b r) = (via ≡ by-fd 1) × (n ≡ length b) × Valid r
 Valid _ = Unit {0}
 
 writes : (r : Result) → Valid r → (k : ℕ) → Writes (published r k) (received r k)
 writes (accepted _ _ _ _ _) ok zero = silent
-writes (accepted fd _ n b r) (first, count, ok) (suc k) =
+writes (accepted via _ n b r) (first, count, ok) (suc k) =
     rw (first, count) (written b (writes r ok k))
 writes _ _ _ = silent
 
@@ -62,9 +62,9 @@ valid-print out size cap =
     third = rw (length-drop 79 out, size) refl
 
     three : (a b c : Bool) → Valid
-        (cond a (accepted 1 8454208 39 (take 39 out)
-          (cond b (accepted 1 8454208 40 (take 40 (drop 39 out))
-            (cond c (accepted 1 8454208 39 (drop 79 out) (exit 0)) output-limit))
+        (cond a (accepted (by-fd 1) 8454208 39 (take 39 out)
+          (cond b (accepted (by-fd 1) 8454208 40 (take 40 (drop 39 out))
+            (cond c (accepted (by-fd 1) 8454208 39 (drop 79 out) (exit 0)) output-limit))
             output-limit)) output-limit)
     three false _ _ = tt
     three true false _ = (refl, first, tt)
@@ -72,10 +72,10 @@ valid-print out size cap =
     three true true true = (refl, first, (refl, second, (refl, third, tt)))
 
 suffix : (r : Result) (k : ℕ) → (tail : List Event) × (events r ≡ published r k ++ tail)
-suffix (accepted fd ptr n b r) zero = (events (accepted fd ptr n b r), refl)
-suffix (accepted fd _ n b r) (suc k) =
+suffix (accepted via ptr n b r) zero = (events (accepted via ptr n b r), refl)
+suffix (accepted via _ n b r) (suc k) =
     let (tail, eq) = suffix r k in
-    (tail, ap (λ rest. wasi-write-events 0 fd b (pos n) ++ rest) eq)
+    (tail, ap (λ rest. output-events 0 via b (pos n) ++ rest) eq)
 suffix _ _ = ([], refl)
 
 pub can-observe : (p : Program) (tr : List Event) (r : Result) → Agrees p tr r → (k : ℕ) →

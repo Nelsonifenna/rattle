@@ -3,7 +3,7 @@
 from Prim.Native.Nat use
     bit_and, bit_or, min, shift_left, shift_right, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌
 from native.Bool use eqb, leb, ltb
-from native.List use length
+from native.List use length, take, drop
 from std.Bool use Bool, cond, ◌&&◌
 from std.List use List, [], ◌∷◌
 from std.Option use Option, none, some
@@ -68,11 +68,21 @@ store ram address size value =
       replace-block first (suc i)
         (insert (find-block ram (suc i)) 0 (8 * (size - a)) (shift_right value (8 * a))))
 
+-- A data segment can span many blocks. Check its full extent before
+-- placing the bytes, then reuse the same bounded store for each part
+abbrev place : ℕ → Memory → ℕ → Bytes → Memory
+place zero ram _ [] = ram
+place zero ram at bs = store ram at (length bs) (pack bs)
+place (suc blocks) ram at bs =
+    let written = store ram at 4096 (pack (take 4096 bs)) in
+    place blocks written (at + 4096) (drop 4096 bs)
+
 abbrev pub initialize : ℕ → Memory → List (ℕ × Bytes) → Option Memory
 initialize _ ram [] = some ram
 initialize pages ram ((at, bs) ∷ rest) =
     let n = length bs in
-    cond (fits pages at n) (initialize pages (store ram at n (pack bs)) rest) none
+    cond (leb (at + n) (pages * 65536))
+      (initialize pages (place (n / 4096) ram at bs) rest) none
 
 -- After a refused allocation the guest may clear a whole 2 MiB region.
 -- Removing its complete blocks restores their implicit zero values.

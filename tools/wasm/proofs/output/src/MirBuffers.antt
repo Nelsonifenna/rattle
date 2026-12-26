@@ -15,7 +15,9 @@ from RattleMemory.Memory use load_bytes, perform_memory
 from RattleMemory.Result use done
 from RattleWasmOutput.MemoryRead use Reflects
 from RattleWasmOutput.MirEvents use Ensures, at, then, yes
+from RattleWasmOutput.OutputCall use report-call
 from std.List use List, [], ◌∷◌
+from std.Option use some
 from std.Path use refl, ◌≡◌
 
 mod _ (t : Target) (me : ℕ) (w : World) (start : Pointer) (size : ℕ) where
@@ -59,6 +61,29 @@ check t me w [ int a (pos fd), ptr p, int b (pos n) ] junk =
         values = refl; memory = read-ok; arguments = refl; sent = sent
       })
 check _ _ _ _ _ = record { proof = tt }
+
+-- A report takes the same buffer as a write but supplies no descriptor
+pub record Reported (w : World) (args : List Value) (junk : ℕ → ℕ) (req : SystemRequest) : Type 0 where
+  pub start : Pointer
+  pub size : ℕ
+  pub bytes : Bytes
+  pub size-type : IntTy
+  pub values : args ≡ [ ptr start, int size-type (pos size) ]
+  pub memory : load_bytes w.memory start size 1 ≡ done bytes
+  pub arguments : req.arguments ≡ [ size ]
+  pub sent : req.sent ≡ [ sent_numbers size bytes (λ i. junk (start.address + i)) ]
+
+pub check-report : (t : Target) (me : ℕ) (w : World) (args : List Value) (junk : ℕ → ℕ) →
+    Ensures (start_call t me (some report-call) "report" args junk w) λ pair.
+      Reported w args junk pair.0.request
+check-report t me w [ ptr p, int b (pos n) ] junk =
+    then (send_buffers t me junk [ record { start = p; size = n } ] w) _ λ got eq.
+      let (bytes, read-ok, sent) = at (buffer t me w p n junk) {a = got} eq in
+      yes (record {
+        start = p; size = n; bytes = bytes; size-type = b;
+        values = refl; memory = read-ok; arguments = refl; sent = sent
+      })
+check-report _ _ _ _ _ = record { proof = tt }
 
 pub reflect : (n : ℕ) (bytes : Bytes) (junk : ℕ → ℕ) →
     Reflects bytes (sent_numbers n bytes junk) n

@@ -3,52 +3,80 @@
 from Prim.Native.Nat use ℕ, zero, suc
 from RattleDenotation.Platform use Event
 from RattleIntegers.Integer use pos
+from RattleLanguage.Syntax use u8, user_abort
+from RattleLanguage.Value use int
+from RattleMachine.Machine use Outcome, returned as result, aborted as failure
 from RattleWasmOutput.CounterImage use Program
-from RattleWasmOutput.CounterMachine use State, Store, Step, step, next, write, returned
+from RattleWasmOutput.CounterMachine use State, Store, Step, step, next, write, returned, aborted
 from RattleWasmOutput.CounterTrace use
-    Dialogue, Move, Path, stop, more, observe, run, finish, send, silent, reply
+    Dialogue, Move, Path, stop, more, observe, run, finish, abort, send, silent, reply
 from RattleWasmOutput.GuestPaths use effects, history, reached
 from RattleWasmOutput.MirDecoder use Bytes
-from RattleWasmOutput.WasiSimulation use wasi-write-events
+from RattleWasmOutput.OutputCall use descriptor, output-events
+from RattleWasmOutput.WorkerWrites use Writes, writes, output, events
 from native.Bool use eqb, eqb-eq-true_iff
 from native.List use length
-from std.Bool use Bool, true, false, ◌&&◌, and-eq-true_iff
+from std.Bool use Bool, true, false, ◌&&◌, ◌||◌, and-eq-true_iff
 from std.List use List, [], ◌∷◌, ◌++◌
 from std.Path use refl, ◌≡◌, ap, sym, subst, ◌∙◌
 
-abbrev pub writes : Dialogue → List Bytes
-writes (send _ _ _ b rest) = b ∷ writes rest
-writes _ = []
+-- A return of 1 and a call to rattle.abort(0) give the shell the same status
+-- Keep the last instruction and the MIR outcome distinct
+pub data Ending : Type 0 where
+  normal : ℕ → Ending
+  panicked : Ending
 
-abbrev pub stdout : List Bytes → Bytes
-stdout [] = []
-stdout (b ∷ rest) = b ++ stdout rest
+abbrev pub status : Ending → ℕ
+status (normal n) = n
+status panicked = 1
 
-abbrev pub events : List Event → List Bytes → List Event
-events tr [] = tr
-events tr (b ∷ rest) = events (tr ++ wasi-write-events 0 1 b (pos (length b))) rest
+abbrev pub outcome : Ending → Outcome
+outcome (normal n) = result (int u8 (pos n))
+outcome panicked = failure user_abort
 
-mod _ (code : ℕ) where
+abbrev pub Last : Ending → Step → Type 0
+Last (normal n) op = (st : Store) × op ≡ returned n st
+Last panicked op = op ≡ aborted 0
+
+abbrev accepts-return : Ending → ℕ → Bool
+accepts-return (normal code) n = eqb n code
+accepts-return panicked _ = false
+
+abbrev accepts-abort : Ending → ℕ → Bool
+accepts-abort (normal _) _ = false
+accepts-abort panicked i = eqb i 0
+
+return-step : (end : Ending) (n : ℕ) (st : Store) →
+    accepts-return end n ≡ true → Last end (returned n st)
+return-step (normal code) n st ok = (st, ap (λ x. returned x st) ((eqb-eq-true_iff n code).0 ok))
+return-step panicked _ _ bad = absurd (cc bad)
+
+abort-step : (end : Ending) (i : ℕ) → accepts-abort end i ≡ true → Last end (aborted i)
+abort-step (normal _) _ bad = absurd (cc bad)
+abort-step panicked i ok = ap aborted ((eqb-eq-true_iff i 0).0 ok)
+
+mod _ (end : Ending) where
   abbrev pub valid : Dialogue → Bool
-  valid (finish result) = eqb result code
-  valid (send (suc zero) _ n b rest) = eqb (length b) n && valid rest
+  valid (finish n) = accepts-return end n
+  valid (abort i) = accepts-abort end i
+  valid (send via _ n b rest) = (eqb (descriptor via) 1 || eqb (descriptor via) 2) && (eqb (length b) n && valid rest)
   valid _ = false
 
   abbrev pub Prints : Bytes → Dialogue → Type 0
-  Prints out d = (valid d ≡ true) × (stdout (writes d) ≡ out)
+  Prints out d = (valid d ≡ true) × (output (writes d) ≡ out)
 
   mod _ (g : Program) where
     abbrev pub Ends : State → List Event → List Event → Type 0
     Ends s tr expected =
-        (n : ℕ) × (path : Path g s n) × (st : Store) ×
-        (step g (reached path) ≡ returned code st) × (effects tr path ≡ expected)
+        (n : ℕ) × (path : Path g s n) ×
+        Last end (step g (reached path)) × (effects tr path ≡ expected)
 
     pub prepend : (s : State) (tr expected : List Event) {a : Step} {t : State} →
         step g s ≡ a → (m : Move a t) → Ends t (history tr m) expected → Ends s tr expected
     prepend s tr expected {t = t} eq m tail =
         let (u, before, rest) = subst Hop (sym eq) (t, m, tail) in
-        let (n, path, st, result, trace) = rest in
-        (suc n, more before path, st, result, trace)
+        let (n, path, last, trace) = rest in
+        (suc n, more before path, last, trace)
       where
         Hop : Step → Type 0
         Hop op = (u : State) × (move : Move op u) × Ends u (history tr move) expected
@@ -65,23 +93,24 @@ mod _ (code : ℕ) where
         advance : Tail → (op : Step) → step g s ≡ op → valid (observe (run g k) op) ≡ true →
             Ends s tr (events tr (writes (observe (run g k) op)))
         advance _ (returned x st) eq good =
-            let same = (eqb-eq-true_iff x code).0 good in
-            (0, stop, st, eq ∙ ap (λ n. returned n st) same, refl)
+            (0, stop, subst (Last end) (sym eq) (return-step end x st good), refl)
+        advance _ (aborted i) eq good =
+            (0, stop, subst (Last end) (sym eq) (abort-step end i good), refl)
         advance cont (next t) eq good = prepend s tr _ eq silent (cont t tr good)
-        advance cont (write (suc zero) ptr n b t) eq good =
-            let (size, rest) = (and-eq-true_iff _ _).0 good in
+        advance cont (write via ptr n b t) eq good =
+            let (size, rest) = (and-eq-true_iff _ _).0 (((and-eq-true_iff _ _).0 good).1) in
             let count = (eqb-eq-true_iff (length b) n).0 size in
-            let checked = cont t (tr ++ wasi-write-events 0 1 b (pos (length b))) rest in
+            let checked = cont t (tr ++ output-events 0 via b (pos (length b))) rest in
             prepend s tr _ eq reply (subst
-              (λ m. Ends t (tr ++ wasi-write-events 0 1 b (pos m))
-                (events tr (b ∷ writes (run g k t)))) count checked)
+              (λ m. Ends t (tr ++ output-events 0 via b (pos m))
+                (events tr ((via, ptr, b) ∷ writes (run g k t)))) count checked)
         advance _ _ _ bad = absurd (cc bad)
 
     -- Every observation before the last instruction ends between
     -- writes. Keep the pending instruction so a partial run can resume.
     pub record Prefix (tr : List Event) (all : Dialogue) (seen : List Event) (last : Step) : Type 0 where
       pub left : ℕ
-      pub chunks : List Bytes
+      pub chunks : Writes
       pub resumes : valid (observe (run g left) last) ≡ true
       pub trace : seen ≡ events tr chunks
       pub split : writes all ≡ chunks ++ writes (observe (run g left) last)
@@ -89,7 +118,7 @@ mod _ (code : ℕ) where
     resume : (go : State → Dialogue) {a : Step} {t : State} → Move a t →
         valid (observe go a) ≡ true → valid (go t) ≡ true
     resume _ silent ok = ok
-    resume _ (reply {fd = suc zero}) ok = ((and-eq-true_iff _ _).0 ok).1
+    resume _ reply ok = ((and-eq-true_iff _ _).0 (((and-eq-true_iff _ _).0 ok).1)).1
     resume _ _ bad = absurd (cc bad)
 
     carry : (tr : List Event) (go : State → Dialogue) {a : Step} {t : State} →
@@ -97,13 +126,14 @@ mod _ (code : ℕ) where
         {seen : List Event} {last : Step} →
         Prefix (history tr m) (go t) seen last → Prefix tr (observe go a) seen last
     carry _ _ silent _ past = past
-    carry tr go (reply {fd = suc zero} {n} {bytes = b}) ok past =
-        let count = (eqb-eq-true_iff (length b) n).0 (((and-eq-true_iff _ _).0 ok).0) in
+    carry tr go (reply {via} {ptr} {n} {bytes = b}) ok past =
+        let valid-write = ((and-eq-true_iff _ _).0 ok).1 in
+        let count = (eqb-eq-true_iff (length b) n).0 (((and-eq-true_iff _ _).0 valid-write).0) in
         record {
-          left = past.left; chunks = b ∷ past.chunks; resumes = past.resumes;
-          trace = past.trace ∙ ap (λ size. events (tr ++ wasi-write-events 0 1 b (pos size)) past.chunks)
+          left = past.left; chunks = (via, ptr, b) ∷ past.chunks; resumes = past.resumes;
+          trace = past.trace ∙ ap (λ size. events (tr ++ output-events 0 via b (pos size)) past.chunks)
               (sym count);
-          split = ap (λ rest. b ∷ rest) past.split
+          split = ap (λ rest. (via, ptr, b) ∷ rest) past.split
         }
     carry _ _ _ bad _ = absurd (cc bad)
 

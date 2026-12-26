@@ -19,7 +19,7 @@ from RattleWasmOutput.MemorySimulation use abort-kind-of
 from RattleWasmOutput.MirDecoder use Bytes
 from RattleWasmOutput.MirPrefixes use continuations
 from RattleWasmOutput.Trace use entry
-from RattleWasmOutput.WasiSimulation use wasi-write-events, wasi-write-request
+from RattleWasmOutput.OutputCall use OutputCall, output-events, output-request
 from native.List use length, take-append_of_le, take-length
 from std.List use List, [], ◌∷◌, ◌++◌, append_assoc
 from std.Option use some, none, Option
@@ -97,12 +97,12 @@ mod _ (p : Program) (g : Guest) (s : State) (fuel : ℕ)
   pub handled : (i : ℕ) (t : State) → action ≡ request-host i t → ⊥
   handled _ _ eq = (actual _ eq).1
 
-  pub exchange : (fd ptr size : ℕ) (b : Bytes) (t : State) →
-      action ≡ write fd ptr size b t →
-      Reachable p (here ++ [ requested 0 (wasi-write-request fd b) ]) ×
-      Reachable p (here ++ wasi-write-events 0 fd b (pos size))
-  exchange fd ptr size b t eq =
-      let request = wasi-write-request fd b in
+  pub exchange : (via : OutputCall) (ptr size : ℕ) (b : Bytes) (t : State) →
+      action ≡ write via ptr size b t →
+      Reachable p (here ++ [ requested 0 (output-request via b) ]) ×
+      Reachable p (here ++ output-events 0 via b (pos size))
+  exchange via ptr size b t eq =
+      let request = output-request via b in
       let first = [ requested 0 request ] in
       let last = [ replied 0 (record { request = request; received = []; result = pos size }) ] in
       let both = first ++ last in

@@ -1,0 +1,47 @@
+-- Follow the signed result check with an arbitrary caller, store and
+-- operand stack. A failed comparison must hit the overflow import before
+-- the destination local changes
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌
+from RattleWasmOutput.CounterCode use
+    Code, checked-get, reads, signed-result
+from RattleWasmOutput.CounterImage use Program
+from RattleWasmOutput.CounterInteger use in-range, same, word
+from RattleWasmOutput.CounterMachine use
+    Frame, Label, Step, Store, aborted, active, frame, next, step
+from RattleWasmOutput.CounterMemory use Bytes, insert, slice
+from native.Bool use eqb-eq-true_iff, ltb
+from std.Bool use Bool, cond, false, true
+from std.List use List
+from std.Path use refl, ◌≡◌
+
+abbrev follow : Program → ℕ → Step → Step
+follow _ zero s = s
+follow p (suc n) (next s) = follow p n (step p s)
+follow _ _ s = s
+
+mod _ (i dest : ℕ) (tail : Code) where
+  abbrev decoded : Code
+  decoded = checked-get i (reads i dest tail)
+
+  annotated : decoded ≡ signed-result i dest tail
+  annotated = rw ((eqb-eq-true_iff i i).1 refl) refl
+
+  mod _ (p : Program) (ls bound results : ℕ) (labels : List Label)
+      (cs : List Frame) (st : Store) (xs : Bytes) where
+    abbrev x : ℕ
+    x = slice ls (64 * i) 64
+
+    abbrev start : Code → Step
+    start code = next (active (frame code xs ls bound results labels) cs st)
+
+    abbrev finish : Step
+    finish = next (active (frame tail xs (insert ls (64 * dest) 64 (word x)) bound results labels) cs st)
+
+    pub checked : ltb i bound ≡ true → ltb dest bound ≡ true → ltb 0 p.imports ≡ true →
+        follow p 10 (start decoded) ≡ cond (same x) finish (aborted 6)
+    checked src dst imports = by-case (same x) refl
+      where
+        by-case : (ok : Bool) → same x ≡ ok →
+            follow p 10 (start decoded) ≡ cond (same x) finish (aborted 6)
+        by-case true ok = rw (annotated, src, src, in-range x, ok, src, ok, dst) refl
+        by-case false ok = rw (annotated, src, src, in-range x, ok, imports) refl

@@ -1,6 +1,17 @@
 import assert from 'node:assert/strict'
 import { list } from './deposit.mjs'
 
+// The shell reports 1 for both a user abort and a return of 1
+export function ending(code, reason) {
+    assert.ok(Number.isInteger(code) && code >= 0 && code <= 255, 'Expected one exit byte')
+    assert.ok(reason === 'return' || reason === 'user-abort', 'The worker stopped with ' + reason)
+    const variant = reason === 'return' ? 'normal' : 'panicked'
+    return {
+        term: variant === 'normal' ? '(normal ' + code + ')' : variant,
+        use: 'from RattleWasmOutput.PrintedEntry use ' + variant
+    }
+}
+
 // Preserve the length prefixes. AnTT reads the sections and checks the
 // physical extent of every body before resolving any call by index.
 export function split(bytes) {

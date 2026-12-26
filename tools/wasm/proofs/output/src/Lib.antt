@@ -69,7 +69,9 @@ pub mod CounterMain
 pub mod CounterLinks
 pub mod CounterHost
 pub mod CounterTrace
+pub mod OutputCall
 pub mod CounterMachine
+pub mod CheckedResult
 pub mod CounterInteger
 pub mod ExactCast
 pub mod PureSimulation
@@ -92,6 +94,7 @@ pub mod MirSource
 pub mod MirInitial
 pub mod MirBlocks
 pub mod MirBoot
+pub mod MirApplication
 pub mod MirStartup
 pub mod GuestStartup
 pub mod InitialData
@@ -181,6 +184,11 @@ pub mod MirTimeline
 pub mod FiniteSimulation
 
 pub mod FiniteExecution
+pub mod WorkerWrites
+pub mod PrintedEntry
+pub mod WorkerPublication
+pub mod WorkerOutput
+pub mod WorkerObservation
 pub mod FiniteReplay
 pub mod FiniteImage
 pub mod FiniteTranslation
@@ -188,12 +196,11 @@ pub mod FloatWord
 pub mod QuietEntry
 pub mod FiniteEntry
 
-pub mod PrintedEntry
-
 pub mod FiniteReport
 
 pub mod HeapOutput
-
+pub mod HeapCalls
 pub mod HeapReport
+pub mod HeapPartition
 
 pub mod MirSystem

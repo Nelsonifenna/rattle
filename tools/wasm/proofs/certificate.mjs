@@ -205,7 +205,7 @@ export async function certify(project, verify, output, fromMir = false) {
             scope,
             ...(arithmetic ? { exports: rebuilt.exports.map(({ name }) => name) } : {}),
             ...(checked.paths ? { paths: checked.paths, traces: checked.traces } : {}),
-            ...(scope === 'finite-mir' ? { code: checked.code } : {}),
+            ...(scope === 'finite-mir' ? { reason: checked.reason, code: checked.code } : {}),
             ...(scope === 'finite-mir' && checked.stdout
                 ? { stdout: checked.stdout, outputBytes: checked.outputBytes }
                 : {}),

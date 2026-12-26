@@ -1,5 +1,5 @@
--- Registering the Linux calls changes later platform transitions.
--- It leaves placement and initialization of every static unchanged.
+-- Register write and report before replaying the linked program.
+-- Both passes still place and initialize the same static blocks
 from RattleDenotation.Context use Context
 from RattleDenotation.Program use Program
 from RattleLanguage.Bytes use Bytes
@@ -11,16 +11,16 @@ from RattleLanguage.Syntax use
 from RattleLanguage.Value use uninit
 from RattleMachine.Statics use
     Placement, add_static, add_statics, initial_memory, value_of_constant, values_of_constants
-from RattleMachineTests.Linux use linux
 from RattleMemory.Memory use Memory
 from RattleMemory.Result use ◌>>=◌
+from RattleWasmOutput.OutputCall use platform
 from std.List use List, [], ◌∷◌
 from std.Option use Option, some
 from std.Path use refl, ◌≡◌
 
 mod _ (p : Program) (pl : Placement p.declarations.target) where
   abbrev system : Program
-  system = record p { system_calls = linux }
+  system = record p { system_calls = platform }
 
   mod _ (owner : StaticId) (ctx : Context) where
     mutual

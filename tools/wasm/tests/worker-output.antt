@@ -1,0 +1,164 @@
+-- The first growth fails after AB. A diagnostic costs one byte and
+-- the empty write costs none. Only AB and CD reach the parent
+from Prim.Native.Nat use ℕ, zero, suc
+from RattleWasmOutput.CounterTrace use Dialogue, allocate, send, finish, abort, schedule-from
+from RattleWasmOutput.HeapCalls use growth, rejected, predict, matched
+from RattleWasmOutput.HeapOutput use ChecksTree
+from RattleWasmOutput.HeapPartition use side, both as combine
+from RattleWasmOutput.MirDecoder use Bytes
+from RattleWasmOutput.Output use
+    Write, State, Run, start, enqueue, publish, copy, initial, reserve, commit, copying, same, store
+from RattleWasmOutput.OutputCall use OutputCall, by-fd, diagnostic, output-request
+from RattleWasmOutput.WorkerWrites use stdout
+from RattleWasmOutput.WorkerOutput use
+    Delivery, deliver, wrote, refused, grew, exit, failed, blocked, events, messages, charged, remaining, answers
+from RattleWasmOutput.WorkerPublication use Read, shared, received, copy as receive, wait, visible
+from native.List use take, get_or
+from std.Bool use Bool, true, false
+from std.List use List, [], ◌∷◌
+from std.Path use refl, ◌≡◌
+
+abbrev retry : Dialogue
+retry = send diagnostic 50 1 [ 33 ] (send (by-fd 1) 51 0 [] (allocate 1 65536
+    (send (by-fd 1) 52 2 [ 67, 68 ] (abort 0)) (abort 2)))
+
+abbrev order : Dialogue
+order = send (by-fd 1) 32 2 [ 65, 66 ] (allocate 2 131072 (finish 1) retry)
+
+abbrev replies : ℕ → Bool
+replies zero = false
+replies (suc _) = true
+
+abbrev run : ℕ → Delivery
+run cap = deliver replies 0 cap order
+
+pub full : run 5 ≡ record {
+    marks = [ wrote (by-fd 1) 32 2 [ 65, 66 ], refused 2 131072, wrote diagnostic 50 1 [ 33 ],
+        wrote (by-fd 1) 51 0 [], grew 1 65536, wrote (by-fd 1) 52 2 [ 67, 68 ] ];
+    last = failed 0
+  }
+full = refl
+
+pub play-again : deliver (answers (run 5).marks) 0 5 order ≡ run 5
+play-again = refl
+
+pub fits : (charged (run 5).marks ≡ 5) × (remaining 5 (run 5).marks ≡ 0)
+fits = (refl, refl)
+
+pub short : ((run 4).last ≡ blocked (by-fd 1) 52 2 [ 67, 68 ]) ×
+    (remaining 4 (run 4).marks ≡ 1) × (stdout (messages (run 4).marks) ≡ [ 65, 66 ])
+short = (refl, refl, refl)
+
+pub before-growth : run 1 ≡ record { marks = []; last = blocked (by-fd 1) 32 2 [ 65, 66 ] }
+before-growth = refl
+
+pub denied : (run 2).last ≡ blocked diagnostic 50 1 [ 33 ]
+denied = refl
+
+pub success : (deliver (λ _. true) 0 2 order).last ≡ exit 1
+success = refl
+
+pub exhausted : (deliver (λ _. false) 0 3 order).last ≡ failed 2
+exhausted = refl
+
+-- After a refusal the allocator can move the diagnostic
+-- Only the granted path takes its address from the worker
+abbrev report : ℕ → ℕ → OutputCall → Bytes → Dialogue
+report a b via bs = allocate 2 131072 (send diagnostic a 2 [ 65, 66 ] (abort 0))
+    (allocate 1 65536 (send via b 2 bs (abort 0)) (abort 2))
+
+abbrev claim : Dialogue
+claim = report 100 100 diagnostic [ 65, 66 ]
+
+pub moved : ChecksTree claim (report 100 200 diagnostic [ 65, 66 ])
+moved = refl
+
+-- On a retry the diagnostic can move. A budget of one byte stops
+-- the two-byte call before it writes either byte
+pub retry-calls : (cap : ℕ) →
+    predict replies 0 cap (report 100 200 diagnostic [ 65, 66 ]) ≡ predict replies 0 cap claim
+retry-calls cap = matched replies cap (report 100 200 diagnostic [ 65, 66 ]) claim moved
+
+pub blocked-report : predict replies 0 1 claim ≡
+    [ growth 2 131072 false, growth 1 65536 true, rejected diagnostic 2 [ 65, 66 ] ]
+blocked-report = refl
+
+-- Both schedules give MIR the same two refusals and return 0
+-- The five requests include a retry for 32 pages
+abbrev five : ℕ → Bool
+five i = get_or [ true, false, true, false, true ] i false
+
+abbrev four : ℕ → Bool
+four i = get_or [ true, false, false, true ] i false
+
+abbrev allocation : Dialogue
+allocation = schedule-from 30 (finish 0)
+
+pub same-trace : events [] (deliver five 0 0 allocation).marks ≡ events [] (deliver four 0 0 allocation).marks
+same-trace = refl
+
+pub same-result : (deliver five 0 0 allocation).last ≡ (deliver four 0 0 allocation).last
+same-result = refl
+
+pub distinct : predict five 0 0 allocation ≡ predict four 0 0 allocation → ⊥
+distinct bad = cc bad
+
+pub wrong-address : ChecksTree claim (report 101 200 diagnostic [ 65, 66 ]) → ⊥
+wrong-address bad = cc bad
+
+pub wrong-bytes : ChecksTree claim (report 100 200 diagnostic [ 66, 65 ]) → ⊥
+wrong-bytes bad = cc bad
+
+pub wrong-stream : ChecksTree claim (report 100 200 (by-fd 1) [ 65, 66 ]) → ⊥
+wrong-stream bad = cc bad
+
+-- A write to fd 2 has the same effect but uses a different MIR call
+pub wrong-call : ChecksTree claim (report 100 200 (by-fd 2) [ 65, 66 ]) → ⊥
+wrong-call bad = cc bad
+
+pub different-call : output-request diagnostic [ 65, 66 ] ≡ output-request (by-fd 2) [ 65, 66 ] → ⊥
+different-call bad = cc bad
+
+-- The first answer agrees. Only a retry changes the original call
+abbrev swapped : Dialogue
+swapped = report 100 100 (by-fd 2) [ 65, 66 ]
+
+pub same-grant : side 0 true claim ≡ side 0 true swapped
+same-grant = refl
+
+pub different-retry : side 0 false claim ≡ side 0 false swapped → ⊥
+different-retry bad =
+    let same-tree : claim ≡ swapped = combine 0 claim swapped same-grant bad in
+    cc same-tree
+
+abbrev chunks : List Bytes
+chunks = messages (run 5).marks
+
+pub complete : chunks ≡ [ [ 65, 66 ], [ 67, 68 ] ]
+complete = refl
+
+pub first : Read chunks 1 [ 65, 66 ]
+first = received (receive [ 65, 66 ] wait)
+
+pub both : Read chunks 2 [ 65, 66, 67, 68 ]
+both = received (receive [ 65, 66 ] (receive [ 67, 68 ] wait))
+
+abbrev a : Write
+a = record { thread = 0; bytes = [ 65, 66 ] }
+
+abbrev b : Write
+b = record { thread = 0; bytes = [ 67, 68 ] }
+
+abbrev dirty : State
+dirty = copy (enqueue (publish (enqueue (start []) a) a [] []) b) [ 67 ]
+
+pub during-copy : Run dirty [ a, b ] [ a ]
+during-copy = copying [ 67 ] (reserve b (commit a [] refl (reserve a (initial []))))
+
+-- The parent loads the length while C is in the buffer. The worker
+-- publishes CD before the parent copies any bytes
+pub racing : Read chunks 1 [ 65, 66 ]
+racing = shared [] during-copy refl (store b [] [] same)
+
+pub snapshot : [ 65, 66 ] ≡ stdout (take 1 chunks)
+snapshot = visible racing

@@ -200,10 +200,13 @@ joined = check application inputs installed.bytes validated
 
 export function installedLibraries(app, scope) {
     const files = mirFiles().map((file) => read(file))
-    const proof = `from RattleWasmOutput.MirBoot use Ready
+    const proof = `from RattleWasmOutput.MirBoot use Ready, Resolved, resolve
 ${linkProof(app, files, scope)}
+resolved : Resolved application inputs
+resolved = λ _. (refl, refl)
+
 pub booted : Ready application inputs
-booted = λ _. (refl, refl)
+booted = resolve application inputs resolved
 `
     const claim = libraryClaim(app, libraries(), scope)
     return { proof, claim, digest: sha(JSON.stringify([proof, claim])) }

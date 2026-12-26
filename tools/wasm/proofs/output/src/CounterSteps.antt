@@ -15,8 +15,9 @@ from RattleWasmOutput.FiniteExecution use Prefix, follow as finite
 from RattleWasmOutput.GuestPaths use covered
 from RattleWasmOutput.GuestTraces use Began, begin
 from RattleWasmOutput.MirDecoder use Bytes
-from RattleWasmOutput.MirTransfer use UsesWrite
+from RattleWasmOutput.MirTransfer use UsesOutput
 from RattleWasmOutput.Trace use entry
+from RattleWasmOutput.WorkerObservation use Observations, observe
 from std.Bool use Bool
 from std.List use List, []
 from std.Path use refl
@@ -25,12 +26,15 @@ pub record Execution (p : Program) (file : Image) : Type 0 where
   pub boot : Began p file
   pub follows : (n : ℕ) (path : Path boot.guest boot.initial n) →
       Prefix p boot.guest boot.initial 150000 n path
+  pub worker : Observations p boot.guest boot.initial 150000
 
-pub follow : (p : Program) → UsesWrite p → (file : Image) → Began p file → Execution p file
-follow p write-ok file boot = record {
-    boot = boot;
-    follows = finite p write-ok boot.guest boot.initial 150000 boot.runs
-  }
+pub follow : (p : Program) → UsesOutput p → (file : Image) → Began p file → Execution p file
+follow p write-ok file boot =
+    let paths = finite p write-ok boot.guest boot.initial 150000 boot.runs in
+    record {
+      boot = boot; follows = paths;
+      worker = observe p boot.guest boot.initial 150000 boot.runs paths
+    }
 
 pub record Checked (source mir : Bytes) (xs : List Library) (file : Image)
     (table : List Binding) (out : Bytes) : Type 0 where
@@ -48,4 +52,4 @@ pub check : {source mir : Bytes} {xs : List Library} {file : Image}
 check {xs = xs} {file = file} c =
     let p = program xs c.joined.application in
     let boot = begin p file (covered p [] (execute file) c.paths) in
-    record { certificate = c; execution = follow p refl file boot; timeout = visible c }
+    record { certificate = c; execution = follow p (refl, refl) file boot; timeout = visible c }

@@ -1,0 +1,97 @@
+-- A retry can move a buffer. Keep every growth request and reply, the
+-- bytes on both channels and the call that stopped the worker
+from Prim.Native.Nat use ℕ, suc, ◌-◌, ◌<◌, ◌≤◌
+from RattleWasmOutput.CounterImage use Program as Guest
+from RattleWasmOutput.CounterMachine use State, step
+from RattleWasmOutput.CounterTrace use Dialogue, Path, run, allocate, send
+from RattleWasmOutput.GuestPaths use reached
+from RattleWasmOutput.HeapOutput use locate, ChecksTree
+from RattleWasmOutput.MirDecoder use Bytes
+from RattleWasmOutput.OutputCall use OutputCall
+from RattleWasmOutput.WorkerOutput use
+    Mark, grew, refused, wrote, End, exit, failed, blocked, invalid, Delivery, deliver, record-of, Selected,
+    charged, answers, Halt, replay
+from native.Bool use leb
+from std.Bool use Bool, true, false
+from std.List use List, [], ◌∷◌
+from std.Path use ap, refl, sym, ◌≡◌, ◌∙◌
+
+pub data Call : Type 0 where
+  growth : ℕ → ℕ → Bool → Call
+  sent : OutputCall → ℕ → Bytes → Call
+  returned : ℕ → Call
+  aborted : ℕ → Call
+  rejected : OutputCall → ℕ → Bytes → Call
+  unknown : Call
+
+abbrev pub calls : List Mark → End → List Call
+calls (grew pages size ∷ rest) last = growth pages size true ∷ calls rest last
+calls (refused pages size ∷ rest) last = growth pages size false ∷ calls rest last
+calls (wrote via _ n b ∷ rest) last = sent via n b ∷ calls rest last
+calls [] (exit n) = [ returned n ]
+calls [] (failed i) = [ aborted i ]
+calls [] (blocked via _ n b) = [ rejected via n b ]
+calls [] invalid = [ unknown ]
+
+abbrev pub seen : Delivery → List Call
+seen d = calls d.marks d.last
+
+mod _ (choose : ℕ → Bool) where
+  abbrev pub predict : ℕ → ℕ → Dialogue → List Call
+  predict i cap d = seen (deliver choose i cap d)
+
+  same : (i cap : ℕ) (keep : Bool) (actual claim : Dialogue) →
+      predict i cap (locate keep actual claim) ≡ predict i cap claim
+  same i cap keep (allocate p n a b) (allocate pages size l r) =
+      branch (same (suc i) cap keep a l) (same (suc i) cap false b r) (choose i) refl
+    where
+      branch : predict (suc i) cap (locate keep a l) ≡ predict (suc i) cap l →
+          predict (suc i) cap (locate false b r) ≡ predict (suc i) cap r →
+          (yes : Bool) → choose i ≡ yes →
+          predict i cap (locate keep (allocate p n a b) (allocate pages size l r)) ≡
+          predict i cap (allocate pages size l r)
+      branch left _ true eq = rw eq (ap (λ rest. growth pages size true ∷ rest) left)
+      branch _ right false eq = rw eq (ap (λ rest. growth pages size false ∷ rest) right)
+  same i cap keep (send f ptr m bytes a) (send via base n b r) =
+      step (same i (cap - n) keep a r) (leb n cap) refl
+    where
+      step : predict i (cap - n) (locate keep a r) ≡ predict i (cap - n) r →
+          (yes : Bool) → leb n cap ≡ yes →
+          predict i cap (locate keep (send f ptr m bytes a) (send via base n b r)) ≡
+          predict i cap (send via base n b r)
+      step rest true eq = rw eq (ap (λ xs. sent via n b ∷ xs) rest)
+      step _ false eq = rw eq refl
+  same _ _ _ _ _ = refl
+
+  pub matched : (cap : ℕ) (actual claim : Dialogue) → ChecksTree claim actual →
+      predict 0 cap actual ≡ predict 0 cap claim
+  matched cap actual claim eq =
+      ap (predict 0 cap) eq ∙ same 0 cap true actual claim
+
+  -- Follow the instructions selected by the worker, including a write
+  -- that exceeds the budget before it can copy a single byte
+  abbrev pub Records : (g : Guest) (s : State) (fuel cap : ℕ) → Dialogue →
+      Selected g s cap (deliver choose 0 cap (run g fuel s)) → Type 0
+  Records g s fuel cap claim picked =
+      calls (record-of picked.path) (deliver choose 0 cap (run g fuel s)).last ≡ predict 0 cap claim
+
+  pub observed : (g : Guest) (s : State) (fuel cap : ℕ) (claim : Dialogue) →
+      ChecksTree claim (run g fuel s) →
+      (picked : Selected g s cap (deliver choose 0 cap (run g fuel s))) → Records g s fuel cap claim picked
+  observed g s fuel cap claim eq picked =
+      ap (λ xs. calls xs (deliver choose 0 cap (run g fuel s)).last) picked.exact ∙
+      matched cap (run g fuel s) claim eq
+
+-- Conversely, each return or abort identifies the choices to replay
+-- Give the worker enough space for every byte the guest wrote
+abbrev pub Replays : (g : Guest) → State → Dialogue → Type 0
+Replays g s claim =
+    (n : ℕ) (path : Path g s n) (result : End) (cap : ℕ) →
+    Halt (step g (reached path)) result → charged (record-of path) ≤ cap →
+    calls (record-of path) result ≡ predict (answers (record-of path)) 0 cap claim
+
+pub reproduce : (g : Guest) (s : State) (fuel : ℕ) (claim : Dialogue) →
+    ChecksTree claim (run g fuel s) → ((n : ℕ) → Path g s n → n < fuel) → Replays g s claim
+reproduce g s fuel claim eq bound n path result cap last fits =
+    let full = replay g fuel cap path result (bound n path) fits last in
+    sym (ap seen full) ∙ matched (answers (record-of path)) cap (run g fuel s) claim eq

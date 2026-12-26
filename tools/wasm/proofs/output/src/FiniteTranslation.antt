@@ -2,11 +2,9 @@
 -- guest, recover a source prefix, the exact I/O buffers and the outcome.
 -- This statement starts at the application MIR supplied to the generator.
 from Prim.Native.Nat use ℕ
-from RattleDenotation.Program use no_foreign_code
-from RattleMachineTests.Linux use linux
 from RattleWasmOutput.CounterImage use Image
 from RattleWasmOutput.CounterLinks use Library
-from RattleWasmOutput.CounterSource use program
+from RattleWasmOutput.CounterSource use environment, program
 from RattleWasmOutput.CounterTrace use Path, run
 from RattleWasmOutput.FiniteExecution use Prefix, follow
 from RattleWasmOutput.FiniteImage use Instance, Accept, load
@@ -16,19 +14,16 @@ from RattleWasmOutput.MirBoot use Ready, Initialized, initialize
 from RattleWasmOutput.MirDecoder use Bytes, Record, lookup-id
 from RattleWasmOutput.MirExpanded use wire
 from RattleWasmOutput.MirInstalled use Certified
-from RattleWasmOutput.MirLink use Environment, Linked, linked, functions
+from RattleWasmOutput.MirLink use Linked, linked, functions
 from RattleWasmOutput.MirPackage use Link, image
 from RattleWasmOutput.MirPayload use Definition, meaning, pack
 from RattleWasmOutput.MirRead use decode-function
 from RattleWasmOutput.MirSource use Calls, from-file, lift
-from RattleWasmOutput.MirStartup use target
 from RattleWasmOutput.StructuredSource use lower-generic
+from RattleWasmOutput.WorkerObservation use Observations, observe
 from std.List use List, []
 from std.Option use some, none
 from std.Path use refl, ◌≡◌
-
-abbrev platform : Environment
-platform = record (target no_foreign_code) { system-calls = linux }
 
 mod _ (mir : Bytes) (xs : List Library) (file : Image) (fuel : ℕ) where
   pub record Checked : Type 0 where
@@ -39,24 +34,28 @@ mod _ (mir : Bytes) (xs : List Library) (file : Image) (fuel : ℕ) where
         lookup-id id (functions (image xs joined.application)) ≡ some r →
         (d : Definition) × (decode-function r.body ≡ some d) × (pack d ≡ some r.body)
         × (lower-generic (meaning d).generics.parameter_count (lift (meaning d)) ≡ meaning d)
-        × Calls platform (image xs joined.application) id (meaning d)
+        × Calls environment (image xs joined.application) id (meaning d)
     pub start : Initialized mir xs joined
     pub boot : Instance file
     pub execution : (n : ℕ) (path : Path boot.guest.program boot.initial n) →
         Prefix (program xs joined.application) boot.guest.program boot.initial fuel n path
+    pub worker : Observations (program xs joined.application) boot.guest.program boot.initial fuel
 
   abbrev pub refine : Certified mir xs none → (joined : Link mir xs) → Ready mir xs →
       (boot : Instance file) →
       Allowed (program xs joined.application) [] (run boot.guest.program fuel boot.initial) → Checked
   refine installed joined ready boot runs =
+      let p = program xs joined.application in
       let g = boot.guest.program in
+      let execution = follow p (refl, refl) g boot.initial fuel runs in
       record {
         installed = installed; joined = joined;
         complete = linked (wire xs mir) (image xs joined.application) joined.parsed;
-        bodies = λ id r. from-file platform (wire xs mir) (image xs joined.application) id r joined.parsed;
+        bodies = λ id r. from-file environment (wire xs mir) (image xs joined.application) id r joined.parsed;
         start = initialize mir xs joined ready;
         boot = boot;
-        execution = follow (program xs joined.application) refl g boot.initial fuel runs
+        execution = execution;
+        worker = observe p g boot.initial fuel runs execution
       }
 
   pub validate : Certified mir xs none → (joined : Link mir xs) → Ready mir xs →

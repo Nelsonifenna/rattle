@@ -122,7 +122,7 @@ async function invoke({ ffi, module, memory, pool, slot, job, outputBytes, contr
         reason = why
         throw Error(why)
     }
-    function write(fd, ptr, size) {
+    function write(call, fd, ptr, size) {
         if (
             (fd !== 1n && fd !== 2n) ||
             ptr < 0n ||
@@ -136,9 +136,15 @@ async function invoke({ ffi, module, memory, pool, slot, job, outputBytes, contr
         if (n > outputBytes - offset) stop('output-limit')
         written += n
         if (writes) {
-            if (writes.length < 64 && fd === 1n)
-                writes.push([Number(ptr), n, memory.buffer.byteLength])
-            else overflow = true
+            if (writes.length < 64 && n <= 4096) {
+                writes.push({
+                    call,
+                    fd: Number(fd),
+                    ptr: Number(ptr),
+                    size: memory.buffer.byteLength,
+                    bytes: new Uint8Array(memory.buffer, Number(ptr), n).slice()
+                })
+            } else overflow = true
         }
         if (fd === 1n && n) {
             const chunk = new Uint8Array(memory.buffer, Number(ptr), n)
@@ -188,7 +194,10 @@ async function invoke({ ffi, module, memory, pool, slot, job, outputBytes, contr
                 fused_single: (a, b, c) => fused(a, b, c, true),
                 spawn: spawner(pool, send, stop)
             },
-            sys: { write, report: (p, n) => write(2n, p, n) }
+            sys: {
+                write: (fd, p, n) => write('write', fd, p, n),
+                report: (p, n) => write('report', 2n, p, n)
+            }
         })
         memory = exports.memory
         Object.assign(api, { memory, callbacks: exports.callbacks })
@@ -208,7 +217,8 @@ async function invoke({ ffi, module, memory, pool, slot, job, outputBytes, contr
                       ? 'overflow'
                       : 'host-error'
     }
-    const growth = observe && reason === 'return' && memory.buffer.byteLength > initial
+    const finished = reason === 'return' || reason === 'user-abort'
+    const growth = observe && finished && initial !== undefined && memory.buffer.byteLength > initial
         ? { initial, final: memory.buffer.byteLength, writes, overflow }
         : undefined
     send({ reason, code, growth })

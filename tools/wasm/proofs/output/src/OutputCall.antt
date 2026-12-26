@@ -1,0 +1,47 @@
+-- Both imports can write to stderr. Keep their names and arities
+-- through the guest step, the MIR request and the host reply
+from Prim.Native.Nat use ℕ
+from Prim.Native.String use String
+from RattleDenotation.Platform use Event, SystemCall, SystemRequest, Footprint, requested, replied
+from RattleIntegers.Integer use ℤ, pos
+from RattleLanguage.Value use Value, int, ptr
+from RattleMachineTests.Linux use linux, fallible, counts, same_name
+from RattleWasmOutput.WasiSimulation use wasi-write-request
+from native.List use length, get_or
+from std.Bool use cond
+from std.List use List, [], ◌∷◌
+from std.Option use Option, some, none
+
+pub data OutputCall : Type 0 where
+  by-fd : ℕ → OutputCall
+  diagnostic : OutputCall
+
+abbrev pub descriptor : OutputCall → ℕ
+descriptor (by-fd fd) = fd
+descriptor diagnostic = 2
+
+abbrev pub output-request : OutputCall → List ℕ → SystemRequest
+output-request (by-fd fd) bytes = wasi-write-request fd bytes
+output-request diagnostic bytes =
+    record { name = "report"; arguments = [ length bytes ]; sent = [ bytes ] }
+
+abbrev pub output-events : ℕ → OutputCall → List ℕ → ℤ → List Event
+output-events id call bytes result =
+    let req = output-request call bytes in
+    [ requested id req, replied id (record { request = req; received = []; result = result }) ]
+
+-- The report footprint has one buffer and no file descriptor.
+-- Like write, it can fail or return a count within the sent bytes
+abbrev footprint : List Value → Option Footprint
+footprint [ ptr p, int _ (pos n) ] =
+    some (record { arguments = [ n ]; sent = [ record { start = p; size = n } ]; filled = [] })
+footprint _ = none
+
+abbrev pub report-call : SystemCall
+report-call = fallible footprint (λ _ exchange. counts exchange.request.sent)
+
+abbrev pub platform : String → Option SystemCall
+platform name = cond (same_name name "report") (some report-call) (linux name)
+
+abbrev pub byte-count : SystemRequest → ℕ
+byte-count req = get_or req.arguments (cond (same_name req.name "report") 0 1) 0

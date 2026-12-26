@@ -34,7 +34,8 @@ Use the [prebuilt tools](docs/index.md#install-the-release) from one tag and che
 - Ran [snapshot acceptance](tools/tolk/ACCEPTANCE.md#snapshot-acceptance) with the packaged driver and checked the compiler used for each run and replay
 - Checked [required snapshot fields](tools/tolk/README.md#require-snapshot-fields) against the model, local execution and saved transactions
 
-- Added [`rattle-wasm prove --from-mir`](tools/wasm/README.md#check-a-fare-from-mir) for finite Node.js programs. Check the return byte and each write against the linked MIR. The [order example](tools/wasm/README.md#check-an-order-when-memory-runs-out) shows what gets printed when the heap runs out
+- Added [`rattle-wasm prove --from-mir`](tools/wasm/README.md#check-a-fare-from-mir) for finite Node.js programs. Check each write and the outcome against the linked MIR. The [order example](tools/wasm/README.md#check-an-order-when-memory-runs-out) shows what gets printed when the heap runs out
+- Distinguished a [declined order](tools/wasm/README.md#check-a-declined-order) from a return of 1. AnTT checks stderr separately and shows which complete writes reach stdout at a timeout or output limit
 - Matched [all 77 Counter paths](tools/wasm/README.md#check-every-counter-path) with linked MIR runs. The installed verifier checks each write and records the reason when the heap runs out
 - Shipped the [Echo](tools/wasm/README.md#check-a-call-to-javascript), [Seconds](tools/wasm/examples/seconds/) and [Credit](tools/wasm/examples/credit/) examples with the WASM adapter
 - Added [an independent check](tools/wasm/README.md#check-the-proof-with-antt) with `rattle-wasm verify --emit-antt DIR`. The certificate records the commands, input hashes and AnTT modules

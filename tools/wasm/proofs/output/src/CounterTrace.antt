@@ -5,6 +5,7 @@ from RattleWasmOutput.CounterImage use Image, Program, instantiate
 from RattleWasmOutput.CounterMachine use
     State, Step, aborted, grow, next, request-host, returned, start, step, trap, unsupported, write
 from RattleWasmOutput.CounterMemory use Bytes
+from RattleWasmOutput.OutputCall use OutputCall, by-fd
 from native.List use drop, take
 from std.Bool use Bool, cond, false, true
 from std.Logic use inl, inr, ◌⊎◌
@@ -13,7 +14,7 @@ from std.Path use ap, refl, subst, sym, ◌≡◌
 
 pub data Dialogue : Type 0 where
   allocate : ℕ → ℕ → Dialogue → Dialogue → Dialogue
-  send : ℕ → ℕ → ℕ → Bytes → Dialogue → Dialogue
+  send : OutputCall → ℕ → ℕ → Bytes → Dialogue → Dialogue
   finish : ℕ → Dialogue
   abort : ℕ → Dialogue
   trapped : Dialogue
@@ -23,7 +24,7 @@ pub data Dialogue : Type 0 where
 abbrev pub observe : (State → Dialogue) → Step → Dialogue
 observe go (next s) = go s
 observe go (grow n size granted refused) = allocate n size (go granted) (go refused)
-observe go (write fd ptr n bytes s) = send fd ptr n bytes (go s)
+observe go (write via ptr n bytes s) = send via ptr n bytes (go s)
 observe go (returned code _) = finish code
 observe go (request-host _ _) = unknown
 observe go (aborted code) = abort code
@@ -49,9 +50,9 @@ execute image = launch (instantiate image)
 -- The continuation after a successful call has its length on the stack.
 abbrev pub prints : ℕ → Bytes → Dialogue
 prints fd output =
-    send fd 8454208 39 (take 39 output) (
-      send fd 8454208 40 (take 40 (drop 39 output))
-        (send fd 8454208 39 (drop 79 output) (finish 0)))
+    send (by-fd fd) 8454208 39 (take 39 output) (
+      send (by-fd fd) 8454208 40 (take 40 (drop 39 output))
+        (send (by-fd fd) 8454208 39 (drop 79 output) (finish 0)))
 
 -- Each branch is checked against the actual guest. The allocator can retry
 -- with smaller requests before it reports overflow without any writes.
@@ -95,13 +96,13 @@ pub data Move : Step → State → Type 0 where
   silent : {s : State} → Move (next s) s
   grant : {n size : ℕ} {a b : State} → Move (grow n size a b) a
   refuse : {n size : ℕ} {a b : State} → Move (grow n size a b) b
-  reply : {fd ptr n : ℕ} {bytes : Bytes} {s : State} → Move (write fd ptr n bytes s) s
+  reply : {via : OutputCall} {ptr n : ℕ} {bytes : Bytes} {s : State} → Move (write via ptr n bytes s) s
 
 pub data Path (p : Program) : State → ℕ → Type 0 where
   stop : {s : State} → Path p s 0
   more : {s t : State} {n : ℕ} → Move (step p s) t → Path p t n → Path p s (suc n)
 
-abbrev Complete : Dialogue → Type 0
+abbrev pub Complete : Dialogue → Type 0
 Complete (allocate _ _ a b) = Complete a × Complete b
 Complete (send _ _ _ _ rest) = Complete rest
 Complete (finish _) = zero ≡ zero

@@ -187,7 +187,7 @@ mod _ (p : Program) (g : Guest) (out : Outcome) (full : Trace) where
   before tr refuse ok = shorter tr _ ok
   before tr reply ok = shorter tr _ ok
 
-  earlier : {s : Point} {n : ℕ} (tr : Trace) (path : Instructions g s n) →
+  pub earlier : {s : Point} {n : ℕ} (tr : Trace) (path : Instructions g s n) →
       Included (effects tr path) → Included tr
   earlier _ here ok = ok
   earlier tr (then m rest) ok = before tr m (earlier (history tr m) rest ok)
@@ -306,7 +306,7 @@ mod _ (p : Program) (g : Guest) (s : Point) (fuel : ℕ) {n : ℕ} (path : Instr
           (busy (guest (suc left) (reached path)) seen rest)
     pub prefix : MayHaveTrace p entry seen
 
-  pub link : Allowed p [] (run g fuel s) → Linked
+  unfoldable pub link : Allowed p [] (run g fuel s) → Linked
   link ok =
       let (left, eq, checked) = remaining p [] fuel path ok in
       let (out, rest, normal, safe, result) = extend p seen

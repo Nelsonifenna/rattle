@@ -9,6 +9,7 @@ from RattleMemory.Memory use Memory
 from RattleMemory.Result use Result, done
 from RattleWasmOutput.CounterLinks use Library
 from RattleWasmOutput.MemoryOwned use Hidden, earlier, hidden
+from RattleWasmOutput.MirApplication use application, fixed, Compared, explain
 from RattleWasmOutput.MirBlocks use blocks, contents, split
 from RattleWasmOutput.MirDeclaration use decode-declaration, as-static
 from RattleWasmOutput.MirDecoder use Bytes, Record, ◌>>=◌
@@ -20,7 +21,7 @@ from RattleWasmOutput.MirStartup use Host, Startup, target, heap, place, memory
 from std.Bool use Bool, true, false
 from std.List use List, [], ◌∷◌, ◌++◌, map, append_assoc
 from std.Option use Option, some, none
-from std.Path use refl, ◌≡◌, ◌∙◌, ap, sym
+from std.Path use subst, refl, ◌≡◌, ◌∙◌, ap, sym
 
 abbrev choose : ℕ → ℕ → ℕ
 choose id zero = 1048576 * suc (id % 16777216)
@@ -72,14 +73,53 @@ abbrev accepted : Host → List Library → Option File → Bool
 accepted _ _ none = false
 accepted host xs (some f) = boot (initial_memory (code xs f host) (positions f))
 
+abbrev separate : Host → List Library → File → Image → Result Memory
+separate host xs f i =
+    application (program (target host) i) (code xs f host) (positions f) (public-data f) (memory i host)
+
 abbrev exact : Host → List Library → Option File → Option Image → Type 0
 exact host xs (some f) (some i) =
-    done (blocks (code xs f host) (positions f) (public-data f)) ≡ memory i host
+    done (blocks (code xs f host) (positions f) (public-data f)) ≡ separate host xs f i
 exact _ _ _ _ = ⊥
+
+abbrev pub Comparison : Host → List Library → File → Option Image → Type 0
+Comparison host xs f (some i) =
+    let p = code xs f host in
+    let items = public-data f in
+    Compared (program (target host) i) p (positions f) items
+      (blocks p (positions f) items) (memory i host)
+Comparison _ _ _ none = ⊥
+
+audit : (host : Host) (xs : List Library) (f : File) (i : Option Image) →
+    exact host xs (some f) i → Comparison host xs f i
+audit _ _ _ none bad = absurd bad
+audit host xs f (some i) ok =
+    let p = code xs f host in
+    let items = public-data f in
+    explain (program (target host) i) p (positions f) items
+      (blocks p (positions f) items) (memory i host) ok
 
 abbrev pub Ready : Bytes → List Library → Type 0
 Ready b xs = (host : Host) → (accepted host xs (decode-file b) ≡ true) ×
     exact host xs (decode-file b) (link [ heap b, b ])
+
+-- Resolve the bytes before introducing the host. A host choice can
+-- affect execution but cannot change the image the loader reads
+abbrev resolved : List Library → Option File → Option Image → Type 0
+resolved xs (some f) (some i) = (host : Host) →
+    (accepted host xs (some f) ≡ true) × exact host xs (some f) (some i)
+resolved _ _ _ = ⊥
+
+abbrev pub Resolved : Bytes → List Library → Type 0
+Resolved b xs = resolved xs (decode-file b) (link [ heap b, b ])
+
+recover : (xs : List Library) (f : Option File) (i : Option Image) → resolved xs f i →
+    (host : Host) → (accepted host xs f ≡ true) × exact host xs f i
+recover _ (some _) (some _) ok = ok
+recover _ _ _ bad = absurd bad
+
+pub resolve : (b : Bytes) (xs : List Library) → Resolved b xs → Ready b xs
+resolve b xs = recover xs (decode-file b) (link [ heap b, b ])
 
 abbrev pub value : Result Memory → Memory
 value (done ram) = ram
@@ -93,6 +133,7 @@ success _ bad = absurd (cc bad)
 -- address. The caller can recover the same application memory from
 -- any execution that preserves the MIR world.
 pub record Initialized (b : Bytes) (xs : List Library) (joined : Link b xs) : Type 0 where
+  pub comparison : (host : Host) → Comparison host xs joined.application (link [ heap b, b ])
   pub loaded : (host : Host) → Loaded (code xs joined.application host)
   pub libraries : (host : Host) → Memory
   pub sealed : (host : Host) → Hidden (libraries host)
@@ -101,7 +142,11 @@ pub record Initialized (b : Bytes) (xs : List Library) (joined : Link b xs) : Ty
 
 pub initialize : (b : Bytes) (xs : List Library) (joined : Link b xs) → Ready b xs → Initialized b xs joined
 initialize b xs joined checked =
-    record { loaded = loaded; libraries = prefix; sealed = secure; all = same }
+    record {
+      comparison = λ host. audit host xs app (link [ heap b, b ])
+          (subst (λ parsed. exact host xs parsed (link [ heap b, b ])) joined.source (checked host).1);
+      loaded = loaded; libraries = prefix; sealed = secure; all = same
+    }
   where
     app : File
     app = joined.application
@@ -134,7 +179,9 @@ initialize b xs joined checked =
     same : (host : Host) (q : Option ℕ) (start : Startup b q) →
         (loaded host).memory ≡ prefix host ++ (start.loaded host).memory
     same host q start =
-        let agree : done (suffix host) ≡ memory start.image host =
+        let agree : done (suffix host) ≡ separate host xs app start.image =
               rw (start.read, joined.source) at (checked host).1 in
-        let result : suffix host ≡ (start.loaded host).memory = cc (agree, start.fixed host) in
+        let actual = fixed (program (target host) start.image) (p host) (positions app)
+              (public-data app) (memory start.image host) (start.loaded host).memory (start.fixed host) in
+        let result : suffix host ≡ (start.loaded host).memory = cc (agree, actual) in
         layout host ∙ ap (λ rest. prefix host ++ rest) result

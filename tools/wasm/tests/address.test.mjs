@@ -260,7 +260,7 @@ test('Explore both answers to every Counter memory growth request', (t) => {
     assert.deepEqual(proposedPaths(), paths)
     const schedules = paths.map(({ answers }) => answers.map(Number).join(''))
     assert.equal(new Set(schedules).size, 77)
-    const outcomes = paths.map(({ refusals, returned }) => JSON.stringify([refusals, returned]))
+    const outcomes = paths.map(({ refusals, allocated }) => JSON.stringify([refusals, allocated]))
     assert.equal(new Set(outcomes).size, 69)
     assert.deepEqual(paths.find((_, i) => schedules[i] === '0000').refusals, [2104, 2104, 2104, 2104])
     const reused = paths.filter(({ answers, mappings }) => answers.length < mappings.length)

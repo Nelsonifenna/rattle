@@ -15,30 +15,30 @@ from RattleWasmOutput.GuestTraces use exchange, Reachable
 from RattleWasmOutput.GuestWrite use Buffer, from-memory
 from RattleWasmOutput.MemoryRead use Reflects
 from RattleWasmOutput.MirDecoder use Bytes
-from RattleWasmOutput.MirTransfer use UsesWrite, Exchange, exchange as on-source
+from RattleWasmOutput.MirTransfer use UsesOutput, Exchange, exchange as on-source
 from RattleWasmOutput.Trace use entry
-from RattleWasmOutput.WasiSimulation use wasi-write-events
+from RattleWasmOutput.OutputCall use OutputCall, output-events
 from RattleIntegers.Integer use pos
 from std.List use List, [], ◌++◌
 from std.Path use subst, ◌≡◌
 
 pub record Shared (p : Program) (tr : List Event) (slot : ℕ) (call : Step)
-    (fd ptr size : ℕ) (b : Bytes) (t : State) : Type 0 where
-  pub target : Buffer slot call fd ptr size b t
-  pub replied : Reachable p (tr ++ wasi-write-events 0 fd b (pos size))
-  pub source : Exchange p entry tr 0 fd size b replied.1
+    (via : OutputCall) (ptr size : ℕ) (b : Bytes) (t : State) : Type 0 where
+  pub target : Buffer slot call via ptr size b t
+  pub replied : Reachable p (tr ++ output-events 0 via b (pos size))
+  pub source : Exchange p entry tr 0 via size b replied.1
   pub loaded : load_bytes source.origin.0.world.memory source.origin.1.start size 1 ≡ done source.origin.1.bytes
   pub visible : Reflects source.origin.1.bytes (unpack size (load target.store.ram ptr size)) size
 
-pub shared : (p : Program) → UsesWrite p → (g : Guest) (s : State) (fuel : ℕ) →
+pub shared : (p : Program) → UsesOutput p → (g : Guest) (s : State) (fuel : ℕ) →
     Allowed p [] (run g fuel s) → {k : ℕ} → (path : Path g s k) →
-    (fd ptr size : ℕ) (b : Bytes) (t : State) → step g (reached path) ≡ write fd ptr size b t →
-    Shared p (effects [] path) g.write-slot (tick g (reached path)) fd ptr size b t
-shared p uses g s fuel ok path fd ptr size b t op =
-    let guest = from-memory g (reached path) fd ptr size b t op in
-    let (_, answered) = exchange p g s fuel ok path fd ptr size b t op in
+    (via : OutputCall) (ptr size : ℕ) (b : Bytes) (t : State) → step g (reached path) ≡ write via ptr size b t →
+    Shared p (effects [] path) g.write-slot (tick g (reached path)) via ptr size b t
+shared p uses g s fuel ok path via ptr size b t op =
+    let guest = from-memory g (reached path) via ptr size b t op in
+    let (_, answered) = exchange p g s fuel ok path via ptr size b t op in
     let (_, _, _, _, started, before, same, _) = answered in
-    let source = on-source p uses entry (effects [] path) 0 fd size b started before same in
+    let source = on-source p uses entry (effects [] path) 0 via size b started before same in
     let read = source.origin.1 in
     record {
       target = guest; source = source;

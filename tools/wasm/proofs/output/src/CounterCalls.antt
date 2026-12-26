@@ -6,8 +6,8 @@ from RattleLanguage.Syntax use
     loop as mir-loop, otherwise, seq, skip, switch, with_storage
 from RattleWasmOutput.Counter use parse-method, read-requests
 from RattleWasmOutput.CounterCode use
-    Code, access, block, branch, branch-if, call, indirect, choose, done, get, loop, plain, push, put,
-    read-global, table, tee, write-global
+    Code, access, block, branch, branch-if, call, choose, done, get, indirect, loop, plain,
+    probe-word, push, put, read-global, signed-wrap, table, tee, write-global
 from RattleWasmOutput.CounterImage use Image, Program, instantiate, resolve
 from RattleWasmOutput.CounterLinks use Binding
 from RattleWasmOutput.CounterMain use main
@@ -59,6 +59,8 @@ calls (write-global _ k) = calls k
 calls (push _ k) = calls k
 calls (access _ _ k) = calls k
 calls (plain _ k) = calls k
+calls (probe-word k) = calls k
+calls (signed-wrap k) = calls k
 
 abbrev ids : List Binding → List ℕ → Option (List ℕ)
 ids _ [] = some []

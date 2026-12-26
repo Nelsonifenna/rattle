@@ -1,105 +1,121 @@
 -- Keep each write on its side of the allocation. A refusal can stop
 -- the program after it has already published part of its output.
 from Prim.Native.Nat use ℕ, suc, zero
-from RattleDenotation.Platform use Event
+from RattleDenotation.Platform use Event, map_refused
 from RattleDenotation.Program use Program
 from RattleIntegers.Integer use pos
-from RattleLanguage.Syntax use u8
-from RattleLanguage.Value use int
-from RattleMachine.Machine use MayEnd, returned
+from RattleLanguage.Syntax use user_abort
+from RattleMachine.Machine use MayEnd
 from RattleWasmOutput.CounterImage use Program as Guest
-from RattleWasmOutput.CounterMachine use State, Step, step, next, write, grow, returned as leaves
-from RattleWasmOutput.CounterPaths use Paths, Emits
+from RattleWasmOutput.CounterMachine use State, Step, step, next, write, grow, returned as leaves, aborted
 from RattleWasmOutput.CounterTrace use
-    Dialogue, allocate, send, finish, schedule-from, observe, run, stop, silent, grant, reply
+    Dialogue, allocate, send, finish, abort, schedule-from, observe, run, stop, silent, grant, reply
 from RattleWasmOutput.GuestPaths use Allowed
-from RattleWasmOutput.MirDecoder use Bytes
-from RattleWasmOutput.PrintedEntry use Ends, prepend
+from RattleWasmOutput.PrintedEntry use Ending, Last, Ends, prepend, normal, panicked, outcome
 from RattleWasmOutput.Trace use entry
-from RattleWasmOutput.WasiSimulation use wasi-write-events
-from native.List use length
+from RattleWasmOutput.OutputCall use output-events
+from RattleWasmOutput.WorkerWrites use Writes, emit, advance, events
+from std.Bool use Bool, cond, true, false
 from std.List use List, [], ◌∷◌, ◌++◌
-from std.Path use ap, refl, subst, sym, ◌≡◌, ◌∙◌
+from std.Path use refl, subst, sym, ◌≡◌
 
-abbrev pub Writes : Type 0
-Writes = List (ℕ × Bytes)
+-- A retry can place a buffer in another arena. The worker saw the
+-- addresses on the granted path. Read every other pointer from the
+-- guest while keeping the descriptor, byte count and data in the claim
+abbrev pub locate : Bool → Dialogue → Dialogue → Dialogue
+locate seen (allocate _ _ a b) (allocate pages size granted refused) =
+    allocate pages size (locate seen a granted) (locate false b refused)
+locate seen (send _ ptr _ _ r) (send via base n b rest) =
+    send via (cond seen base ptr) n b (locate seen r rest)
+locate _ _ claim = claim
 
-abbrev pub output : Writes → Bytes
-output [] = []
-output ((_, bytes) ∷ rest) = bytes ++ output rest
+abbrev pub ChecksTree : Dialogue → Dialogue → Type 0
+ChecksTree claim actual = actual ≡ locate true actual claim
 
-abbrev pub emit : Writes → Dialogue → Dialogue
-emit [] d = d
-emit ((ptr, bytes) ∷ rest) d = send 1 ptr (length bytes) bytes (emit rest d)
-
-abbrev advance : List Event → Bytes → List Event
-advance tr bytes = tr ++ wasi-write-events 0 1 bytes (pos (length bytes))
-
-abbrev pub events : List Event → Writes → List Event
-events tr [] = tr
-events tr ((_, bytes) ∷ rest) = events (advance tr bytes) rest
+pub located : (p : Program) (tr : List Event) (seen : Bool) (actual claim : Dialogue) →
+    Allowed p tr claim → Allowed p tr (locate seen actual claim)
+located p tr seen (allocate _ _ a b) (allocate _ size granted refused) ok =
+    (located p tr seen a granted ok.0, located p (tr ++ [ map_refused size ]) false b refused ok.1)
+located p tr seen (send _ _ _ _ r) (send via _ n b rest) ok =
+    located p (tr ++ output-events 0 via b (pos n)) seen r rest ok
+located _ _ _ _ _ ok = ok
 
 pub earlier : (p : Program) (tr : List Event) (pre : Writes) (d : Dialogue) →
     Allowed p (events tr pre) d → Allowed p tr (emit pre d)
 earlier _ _ [] _ ok = ok
-earlier p tr ((_, bytes) ∷ rest) d ok = earlier p (advance tr bytes) rest d ok
+earlier p tr ((via, _, bytes) ∷ rest) d ok = earlier p (advance tr via bytes) rest d ok
 
-mod _ (p : Program) (code : ℕ) where
-  sent : (tr : List Event) (post : Writes) →
-      MayEnd p entry (returned (int u8 (pos code))) (events tr post) →
-      Emits p tr (emit post (finish code))
-  sent _ [] ok = ok
-  sent tr ((_, bytes) ∷ rest) ok = sent (advance tr bytes) rest ok
+abbrev pub terminal : Ending → Dialogue
+terminal (normal n) = finish n
+terminal panicked = abort 0
 
-  pub later : (tr : List Event) (post : Writes) →
-      MayEnd p entry (returned (int u8 (pos code))) (events tr post) →
-      Paths p tr (emit post (finish code))
-  later _ [] ok = ok
-  later tr ((_, bytes) ∷ rest) ok = sent (advance tr bytes) rest ok
+pub later : (p : Program) (end : Ending) (tr : List Event) (post : Writes) →
+    MayEnd p entry (outcome end) (events tr post) →
+    Allowed p tr (emit post (terminal end))
+later p (normal n) tr post ok = earlier p tr post (finish n) ok
+later p panicked tr post ok = earlier p tr post (abort 0) (user_abort, refl, ok)
 
--- Pick the granted edge on each request. Recover a path of real guest
--- instructions ending in the observed return, including every reply.
-mod _ (code : ℕ) where
+-- Follow the granted edge on each request
+-- Check the last instruction even when the program stops after allocation
+mod _ (end : Ending) where
   abbrev Granted : List Event → List Event → Dialogue → Type 0
   Granted tr expected (allocate _ _ success _) = Granted tr expected success
-  Granted tr expected (send fd _ n b rest) =
-      Granted (tr ++ wasi-write-events 0 fd b (pos n)) expected rest
-  Granted tr expected (finish n) = (n ≡ code) × (tr ≡ expected)
+  Granted tr expected (send via _ n b rest) =
+      Granted (tr ++ output-events 0 via b (pos n)) expected rest
+  Granted tr expected (finish n) = (normal n ≡ end) × (tr ≡ expected)
+  Granted tr expected (abort zero) = (panicked ≡ end) × (tr ≡ expected)
   Granted _ _ _ = ⊥
+
+  grants : (tr expected : List Event) (actual claim : Dialogue) →
+      Granted tr expected claim → Granted tr expected (locate true actual claim)
+  grants tr expected (allocate _ _ a _) (allocate _ _ granted _) ok = grants tr expected a granted ok
+  grants tr expected (send _ _ _ _ r) (send via _ n b rest) ok =
+      grants (tr ++ output-events 0 via b (pos n)) expected r rest ok
+  grants _ _ _ _ ok = ok
 
   publishes : (tr expected : List Event) (chunks : Writes) (d : Dialogue) →
       Granted (events tr chunks) expected d → Granted tr expected (emit chunks d)
   publishes _ _ [] _ ok = ok
-  publishes tr expected ((_, bytes) ∷ rest) d ok =
-      publishes (advance tr bytes) expected rest d ok
+  publishes tr expected ((via, _, bytes) ∷ rest) d ok =
+      publishes (advance tr via bytes) expected rest d ok
+
+  done : (tr : List Event) → Granted tr tr (terminal end)
+  done tr = last end refl
+    where
+      last : (x : Ending) → x ≡ end → Granted tr tr (terminal x)
+      last (normal _) eq = (eq, refl)
+      last panicked eq = (eq, refl)
 
   mod _ (g : Guest) where
     follow : (fuel : ℕ) (s : State) (tr expected : List Event) →
-        Granted tr expected (run g fuel s) → Ends code g s tr expected
+        Granted tr expected (run g fuel s) → Ends end g s tr expected
     follow zero _ _ _ bad = absurd bad
     follow (suc k) s tr expected ok = take-step (follow k) _ refl ok
       where
         Tail : Type 0
         Tail = (t : State) (past future : List Event) →
-            Granted past future (run g k t) → Ends code g t past future
+            Granted past future (run g k t) → Ends end g t past future
 
         take-step : Tail → (op : Step) → step g s ≡ op → Granted tr expected (observe (run g k) op) →
-            Ends code g s tr expected
-        take-step _ (leaves _ st) eq good =
-            (0, stop, st, eq ∙ ap (λ n. leaves n st) good.0, good.1)
-        take-step cont (next t) eq good = prepend code g s tr expected eq silent (cont t tr expected good)
-        take-step cont (grow _ _ t _) eq good = prepend code g s tr expected eq grant (cont t tr expected good)
-        take-step cont (write fd _ n b t) eq good =
-            prepend code g s tr expected eq reply (cont t (tr ++ wasi-write-events 0 fd b (pos n)) expected good)
+            Ends end g s tr expected
+        take-step _ (leaves n st) eq good =
+            (0, stop, subst (λ result. Last result (step g s)) good.0 (st, eq), good.1)
+        take-step _ (aborted zero) eq good =
+            (0, stop, subst (λ result. Last result (step g s)) good.0 eq, good.1)
+        take-step cont (next t) eq good = prepend end g s tr expected eq silent (cont t tr expected good)
+        take-step cont (grow _ _ t _) eq good = prepend end g s tr expected eq grant (cont t tr expected good)
+        take-step cont (write via _ n b t) eq good =
+            prepend end g s tr expected eq reply (cont t (tr ++ output-events 0 via b (pos n)) expected good)
         take-step _ _ _ bad = absurd bad
 
     pub completes : (fuel : ℕ) (s : State) (pages : ℕ) (pre post : Writes) →
-        run g fuel s ≡ emit pre (schedule-from pages (emit post (finish code))) →
-        Ends code g s [] (events (events [] pre) post)
+        ChecksTree (emit pre (schedule-from pages (emit post (terminal end)))) (run g fuel s) →
+        Ends end g s [] (events (events [] pre) post)
     completes fuel s pages pre post actual =
         let before = events [] pre in
         let expected = events before post in
-        let success = emit post (finish code) in
-        let end = publishes before expected post (finish code) (refl, refl) in
-        let whole = publishes [] expected pre (schedule-from pages success) end in
-        follow fuel s [] expected (subst (Granted [] expected) (sym actual) whole)
+        let success = emit post (terminal end) in
+        let final = publishes before expected post (terminal end) (done expected) in
+        let whole = publishes [] expected pre (schedule-from pages success) final in
+        let placed = grants [] expected (run g fuel s) (emit pre (schedule-from pages success)) whole in
+        follow fuel s [] expected (subst (Granted [] expected) (sym actual) placed)

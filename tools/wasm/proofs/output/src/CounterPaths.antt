@@ -13,7 +13,7 @@ from RattleWasmOutput.CounterHost use
 from RattleWasmOutput.CounterTrace use Dialogue, allocate, send, finish, abort, select
 from RattleWasmOutput.MirPrefixes use prefix
 from RattleWasmOutput.Trace use entry
-from RattleWasmOutput.WasiSimulation use wasi-write-events
+from RattleWasmOutput.OutputCall use output-events
 from native.Bool use leb
 from native.List use take, length, take-append_of_le, take-length
 from std.Bool use Bool, cond, true, false
@@ -21,7 +21,7 @@ from std.List use List, [], ◌∷◌, ◌++◌, append_assoc, append-nil
 from std.Path use subst, sym
 
 abbrev pub Emits : Program → List Event → Dialogue → Type 0
-Emits p tr (send fd _ n bytes rest) = Emits p (tr ++ wasi-write-events 0 fd bytes (pos n)) rest
+Emits p tr (send via _ n bytes rest) = Emits p (tr ++ output-events 0 via bytes (pos n)) rest
 Emits p tr (finish n) = MayEnd p entry (returned (int u8 (pos n))) tr
 Emits p tr (abort (suc (suc zero))) = MayEnd p entry (aborted heap_overflow) tr
 Emits _ _ _ = ⊥
@@ -63,8 +63,8 @@ shorten p xs ys (out, rest, complete) =
     (out, ys ++ rest, subst (MayEnd p entry out) (append_assoc xs ys rest) complete)
 
 possible : (p : Program) (tr : List Event) (d : Dialogue) → Emits p tr d → Extendible p tr
-possible p tr (send fd _ n bytes rest) proof =
-    let pair = wasi-write-events 0 fd bytes (pos n) in
+possible p tr (send via _ n bytes rest) proof =
+    let pair = output-events 0 via bytes (pos n) in
     shorten p tr pair (possible p (tr ++ pair) rest proof)
 possible p tr (finish _) proof = ended proof
 possible p tr (abort (suc (suc zero))) proof = ended proof
@@ -89,17 +89,17 @@ extend _ _ _ bad = absurd bad
 
 pub deliver-matches : (p : Program) (tr : List Event) (d : Dialogue) → Emits p tr d →
     (cap : ℕ) → Agrees p tr (deliver cap d)
-deliver-matches p tr (send fd ptr n bytes rest) proof cap =
-    let pair = wasi-write-events 0 fd bytes (pos n) in
+deliver-matches p tr (send via ptr n bytes rest) proof cap =
+    let pair = output-events 0 via bytes (pos n) in
     choose (leb n cap) (deliver-matches p (tr ++ pair) rest proof (cap - n))
       (λ _. shorten p tr pair (possible p (tr ++ pair) rest proof))
   where
     choose : (q : Bool) {r : Result} →
-        Agrees p (tr ++ wasi-write-events 0 fd bytes (pos n)) r →
+        Agrees p (tr ++ output-events 0 via bytes (pos n)) r →
         (Unit {0} → Extendible p tr) →
-        Agrees p tr (cond q (accepted fd ptr n bytes r) output-limit)
+        Agrees p tr (cond q (accepted via ptr n bytes r) output-limit)
     choose true {r} ok _ = subst (λ xs. End p xs r)
-        (append_assoc tr (wasi-write-events 0 fd bytes (pos n)) (events r)) ok
+        (append_assoc tr (output-events 0 via bytes (pos n)) (events r)) ok
     choose false _ ok = rw (append-nil tr) (ok tt)
 deliver-matches p tr (finish _) ok _ = rw (append-nil tr) ok
 deliver-matches p tr (abort (suc (suc zero))) ok _ = rw (append-nil tr) ok

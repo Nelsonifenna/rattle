@@ -18,7 +18,8 @@ from RattleWasmOutput.GuestTraces use
     Reachable, finite, can-continue, returns, aborts, no-trap, supported, handled
 from RattleWasmOutput.MemorySimulation use abort-kind-of
 from RattleWasmOutput.MirDecoder use Bytes
-from RattleWasmOutput.MirTransfer use UsesWrite
+from RattleWasmOutput.MirTransfer use UsesOutput
+from RattleWasmOutput.OutputCall use OutputCall
 from std.List use []
 from std.Option use some
 from std.Path use ◌≡◌, subst, sym
@@ -31,14 +32,14 @@ pub record Prefix (p : Program) (g : Guest) (s : State) (fuel n : ℕ) (path : P
       Complete p g s fuel path (returned (int u8 (pos code)))
   pub failure : (i : ℕ) → step g (reached path) ≡ stops i →
       (k : AbortKind) × (abort-kind-of i ≡ some k) × Complete p g s fuel path (aborted k)
-  pub buffer : (fd ptr size : ℕ) (b : Bytes) (t : State) →
-      step g (reached path) ≡ write fd ptr size b t →
-      Shared p (effects [] path) g.write-slot (tick g (reached path)) fd ptr size b t
+  pub buffer : (via : OutputCall) (ptr size : ℕ) (b : Bytes) (t : State) →
+      step g (reached path) ≡ write via ptr size b t →
+      Shared p (effects [] path) g.write-slot (tick g (reached path)) via ptr size b t
   pub safe : step g (reached path) ≡ trap → ⊥
   pub decoded : step g (reached path) ≡ unsupported → ⊥
   pub handled : (i : ℕ) (t : State) → step g (reached path) ≡ request-host i t → ⊥
 
-pub follow : (p : Program) → UsesWrite p → (g : Guest) (s : State) (fuel : ℕ) →
+pub follow : (p : Program) → UsesOutput p → (g : Guest) (s : State) (fuel : ℕ) →
     Allowed p [] (run g fuel s) → (n : ℕ) (path : Path g s n) → Prefix p g s fuel n path
 follow p write-ok g s fuel runs _ path = record {
       bound = finite p g s fuel runs path;

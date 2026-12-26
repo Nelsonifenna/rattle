@@ -17,7 +17,7 @@ export function schedules() {
         if (typeof node === 'boolean') {
             // A retry can reuse pages without another memory.grow.
             const mappings = node && !answers.at(-1) ? [...answers, true] : answers
-            paths.push({ answers, mappings, refusals, returned: node })
+            paths.push({ answers, mappings, refusals, allocated: node })
             return
         }
         visit(node.yes, [...answers, true], refusals)
@@ -27,17 +27,17 @@ export function schedules() {
     return paths
 }
 
-// Two guest paths may have the same refusals and outcome. They can
-// share one MIR witness. The tree still needs a term for every leaf.
+// A successful allocation can still lead to a user abort
+// Share the MIR witness only for paths with the same refusals and allocation result
 export function routes(paths) {
     const witnesses = []
     const byTrace = new Map()
     const root = {}
-    for (const { answers, mappings, refusals, returned } of paths) {
-        const key = JSON.stringify([refusals, returned])
+    for (const { answers, mappings, refusals, allocated } of paths) {
+        const key = JSON.stringify([refusals, allocated])
         if (!byTrace.has(key)) {
             byTrace.set(key, witnesses.length)
-            witnesses.push({ mappings, refusals, returned })
+            witnesses.push({ mappings, refusals, allocated })
         }
         let node = root
         for (const grant of answers) {
@@ -57,10 +57,10 @@ export function routes(paths) {
     return { witnesses, proof: pair(root) }
 }
 
-function expected({ refusals, returned }) {
-    const outcome = returned ? '(returned (int u8 (pos 0)))' : '(aborted heap_overflow)'
+function expected({ refusals, allocated }) {
+    const outcome = allocated ? '(returned (int u8 (pos 0)))' : '(aborted heap_overflow)'
     const prefix = refusals.length ? '[ ' + refusals.map((n) => 'map_refused ' + n).join(', ') + ' ]' : '[]'
-    const trace = returned ? prefix + ' ++ events (full output)' : prefix
+    const trace = allocated ? prefix + ' ++ events (full output)' : prefix
     return { outcome, trace }
 }
 
@@ -78,7 +78,7 @@ path${i} = witness joined ${plan} ${outcome} trace${i} run${i}
 }
 
 export function scenario(output, row, i) {
-    const result = row.returned
+    const result = row.allocated
         ? `from RattleIntegers.Integer use pos
 from RattleLanguage.Syntax use u8
 from RattleLanguage.Value use int
@@ -94,9 +94,9 @@ ${result}
 from RattleWasmOutput.CounterSource use program, check, witness
 from RattleWasmOutput.Trace use entry
 from std.Bool use ${values}
-from std.List use List, [], ◌∷◌${row.returned ? ', ◌++◌' : ''}
+from std.List use List, [], ◌∷◌${row.allocated ? ', ◌++◌' : ''}
 from std.Path use refl
-${row.returned ? '\nabbrev output : Bytes\noutput = ' + list(output) + '\n' : ''}
+${row.allocated ? '\nabbrev output : Bytes\noutput = ' + list(output) + '\n' : ''}
 ${evidence(row, i)}`
 }
 

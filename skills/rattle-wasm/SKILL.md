@@ -90,11 +90,13 @@ After building, run `rattle-wasm prove` followed by `rattle-wasm verify` for one
 - `credit` checks the exact deposit example. It assumes a fixed limit per account and one host commit per returned balance
 - `pure-u32` checks every declared function for all `u32` inputs. Use [the supported expressions](../../tools/wasm/README.md#check-your-own-u32-exports) and the [seconds manifest](../../tools/wasm/examples/seconds/ffi.json). Keep source order, key order and an empty import list. Report the export names and check the host stops on `rattle.abort(5)` for a lossy cast or `rattle.abort(6)` for overflow in `x + k` or `x - k`
 
-When the agreed starting point is the compiler’s MIR, use `rattle-wasm prove --from-mir` and `rattle-wasm verify --from-mir` on the default Node.js build. Keep the source checks when the user asks for a source claim. Report [the limits](../../spec/wasm.spec.md#finite-programs-from-mir), the return byte and any stdout digest
+When the agreed starting point is the compiler’s MIR, use `rattle-wasm prove --from-mir` and `rattle-wasm verify --from-mir` on the default Node.js build. Keep the source checks when the user asks for a source claim. Report [the limits](../../spec/wasm.spec.md#finite-programs-from-mir), the exit reason, code and any stdout digest
 
 Try the [fare calculation](../../tools/wasm/README.md#check-a-fare-from-mir) from `$release/wasm/examples/tickets/main.rt`. Expect `Fare 42`, a newline and exit 0. With a price of 1.25 expect `Fare 35`. Rebuild after the edit. The `finite-mir` certificate assumes the compiler produced the right MIR
 
 For an [allocation failure](../../tools/wasm/README.md#check-an-order-when-memory-runs-out) use `$release/wasm/examples/order/main.rt`. Check with `--from-mir`. All 77 paths print `Order 17`. Nine run out of memory before the total. Check the order of writes and refusals even if two runs print the same text. This proof covers one heap initialization
+
+For a [declined order](../../tools/wasm/README.md#check-a-declined-order) change the balance from 50 to 35 and rebuild. Expect `Order 17`, `Short 7` and `reason: user-abort`. The shell also sees code 1 for an ordinary return of 1. Keep the two outcomes distinct. Both streams use the output budget. A timeout or output limit during certification leaves the claim unproved
 
 For the [seconds example](../../tools/wasm/examples/seconds/), copy the directory from the matching release, build with `--library`, check both exports and run `node main.mjs`. Expect `125s = 2m 5s`
 

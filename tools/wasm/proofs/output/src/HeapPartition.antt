@@ -1,0 +1,56 @@
+-- A single equality over all allocation choices can exhaust the kernel's
+-- memory. Split at a growth request and reconstruct the original equality
+-- from both answers. Each side keeps every write before the request
+from Prim.Native.Nat use ℕ, zero, suc
+from RattleWasmOutput.CounterImage use Image
+from RattleWasmOutput.CounterTrace use Dialogue, allocate, send, unknown, schedule-from
+from RattleWasmOutput.FiniteImage use actual as observation, Checks, confirm
+from RattleWasmOutput.HeapOutput use locate, terminal, ChecksTree
+from RattleWasmOutput.HeapReport use budget, Target
+from RattleWasmOutput.PrintedEntry use Ending, status
+from RattleWasmOutput.WorkerWrites use Writes, emit
+from std.Bool use Bool, true, false
+from std.Path use refl, ◌≡◌, sym, ◌∙◌
+
+abbrev pub side : ℕ → Bool → Dialogue → Dialogue
+side depth keep (send via ptr n b r) = send via ptr n b (side depth keep r)
+side zero true (allocate n size a _) = allocate n size a unknown
+side zero false (allocate n size _ b) = allocate n size unknown b
+side (suc depth) keep (allocate n size a b) =
+    allocate n size (side depth keep a) (side depth keep b)
+side _ _ d = d
+
+abbrev join : ℕ → Dialogue → Dialogue → Dialogue
+join depth (send via ptr n b a) (send _ _ _ _ c) = send via ptr n b (join depth a c)
+join zero (allocate n size a _) (allocate _ _ _ b) = allocate n size a b
+join (suc depth) (allocate n size a b) (allocate _ _ c d) =
+    allocate n size (join depth a c) (join depth b d)
+join _ d _ = d
+
+restore : (depth : ℕ) (d : Dialogue) → join depth (side depth true d) (side depth false d) ≡ d
+restore depth (send via ptr n b r) = λ i. send via ptr n b (restore depth r i)
+restore zero (allocate _ _ _ _) = refl
+restore (suc depth) (allocate n size a b) =
+    λ i. allocate n size (restore depth a i) (restore depth b i)
+restore _ _ = refl
+
+pub both : (depth : ℕ) (actual claim : Dialogue) →
+    side depth true actual ≡ side depth true claim →
+    side depth false actual ≡ side depth false claim →
+    actual ≡ claim
+both depth actual claim granted refused =
+    sym (restore depth actual) ∙ (λ i. join depth (granted i) (refused i)) ∙ restore depth claim
+
+abbrev pub actual : Image → Dialogue
+actual = observation budget
+
+abbrev pub expected : Ending → ℕ → Writes → Writes → Dialogue → Dialogue
+expected end pages pre post tree =
+    locate true tree (emit pre (schedule-from pages (emit post (terminal end))))
+
+pub checked : (end : Ending) (code pages : ℕ) (pre post : Writes) (file : Image) →
+    status end ≡ code → Checks budget (λ _. Unit {0}) file →
+    actual file ≡ expected end pages pre post (actual file) → Target end code pages pre post file
+checked end code pages pre post file ok ready proof =
+    let claim = emit pre (schedule-from pages (emit post (terminal end))) in
+    (ok, confirm budget (ChecksTree claim) file ready proof)

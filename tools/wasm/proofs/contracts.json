@@ -3,8 +3,8 @@
         "assumptions": [
             "The compiler supplies the application MIR, symbol IDs and specialization names.",
             "The engine validates and instantiates the module and implements the Core instructions.",
-            "One worker calls _start with enough stack and time to finish. Each memory.grow can succeed or fail.",
-            "The host publishes complete writes to stdout in order, returns each byte count and stops on abort."
+            "One worker calls _start with enough stack. Each memory.grow can succeed or fail.",
+            "The host returns each accepted byte count and delivers whole stdout messages in order. It stops on abort, timeout or the output limit."
         ]
     },
     "counter": {

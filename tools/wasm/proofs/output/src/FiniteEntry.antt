@@ -31,8 +31,8 @@ abbrev pub contract : List Bytes
 contract = [
     ascii "The compiler supplies the application MIR, symbol IDs and specialization names.",
     ascii "The engine validates and instantiates the module and implements the Core instructions.",
-    ascii "One worker calls _start with enough stack and time to finish. Each memory.grow can succeed or fail.",
-    ascii "The host publishes complete writes to stdout in order, returns each byte count and stops on abort."
+    ascii "One worker calls _start with enough stack. Each memory.grow can succeed or fail.",
+    ascii "The host returns each accepted byte count and delivers whole stdout messages in order. It stops on abort, timeout or the output limit."
   ]
 
 abbrev pub Recipe : Build → Type 0

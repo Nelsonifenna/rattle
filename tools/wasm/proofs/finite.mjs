@@ -4,41 +4,46 @@ import { join } from 'node:path'
 import { run, sha } from '../driver.mjs'
 import { buildTerm } from './artifact.mjs'
 import { list } from './deposit.mjs'
-import { split } from './image.mjs'
+import { ending, split } from './image.mjs'
 import { checkHeap } from './heap.mjs'
 import { verifyLinked } from './project.mjs'
 
-function observed(code, stdout) {
-    assert.ok(Number.isInteger(code) && code >= 0 && code <= 255, 'Expected one return byte')
-    return stdout.length
-        ? { name: 'FiniteReport', args: code + ' ' + list(stdout) }
-        : { name: 'FiniteEntry', args: String(code) }
+function observed(bytes, code, stdout, reason) {
+    const end = ending(code, reason)
+    if (reason === 'return' && !stdout.length) {
+        // An empty stdout can hide diagnostics or zero-length writes
+        const imports = WebAssembly.Module.imports(new WebAssembly.Module(bytes))
+        if (!imports.some((row) => row.module === 'sys' && (row.name === 'write' || row.name === 'report')))
+            return { name: 'FiniteEntry', args: String(code), use: '' }
+    }
+    return { name: 'FiniteReport', args: end.term + ' ' + code + ' ' + list(stdout), use: end.use + '\n' }
 }
 
-// A real worker proposes a byte and stdout. AnTT has to find the return
-// instruction and recover each write from the decoded guest memory.
-export function targetTerm(bytes, code, stdout = Buffer.alloc(0)) {
-    const { name, args } = observed(code, stdout)
+// The worker proposes a reason, status and stdout. AnTT must recover
+// the last instruction and every write from the decoded guest.
+export function targetTerm(bytes, code, stdout = Buffer.alloc(0), reason = 'return') {
+    const { name, args, use } = observed(bytes, code, stdout, reason)
     return `from RattleWasmOutput.CounterImage use Image
 from RattleWasmOutput.${name} use Target
-from std.List use [], ◌∷◌, ◌++◌
+${use}from std.List use [], ◌∷◌, ◌++◌
 from std.Path use refl
 
 abbrev pub image : Image
 image = ${split(bytes).image}
 
 pub returns : Target ${args} image
-returns = (refl, refl, ${stdout.length ? '(refl, refl)' : 'refl'})
+returns = ${name === 'FiniteReport' ? '(refl, (refl, refl, (refl, refl)))' : '(refl, refl, refl)'}
 `
 }
 
 // Ask about the original bytes. Use the same result for a separate
 // execution from the linked MIR store, including all installed libraries.
-function finiteClaim(mir, bytes, code, stdout, terms, receipt) {
-    const { name, args } = observed(code, stdout)
-    const source = stdout.length ? 'Accept mir files budget (leaf []) file' : 'Source ' + code + ' mir files'
-    const imports = stdout.length
-        ? `from RattleWasmOutput.FiniteImage use Accept
+function finiteClaim(mir, bytes, code, stdout, reason, terms, receipt) {
+    const { name, args, use } = observed(bytes, code, stdout, reason)
+    const report = name === 'FiniteReport'
+    const source = report ? 'Accept mir files budget (leaf []) file' : 'Source ' + code + ' mir files'
+    const imports = report
+        ? `${use}from RattleWasmOutput.FiniteImage use Accept
 from RattleWasmOutput.FiniteReplay use leaf
 from RattleWasmOutput.FiniteEntry use budget`
         : 'from RattleWasmOutput.FiniteEntry use Source'
@@ -73,7 +78,7 @@ pub target : Target ${args} file
 target = returns
 
 pub source : ${source}
-source = ${stdout.length ? '(refl, refl, (booted, refl))' : '(booted, refl)'}
+source = ${report ? '(refl, refl, (booted, refl))' : '(booted, refl)'}
 
 pub receipt : Receipt ${args} mir files file terms expected produced
 receipt = record {
@@ -86,12 +91,13 @@ receipt = record {
 export async function checkFinite(project, scratch, terms, kit) {
     const out = join(scratch, '.rattle-wasm')
     const { stdout, code, reason, growth } = await run(read(join(scratch, 'main.rt')), out, 'node', true)
-    assert.equal(reason, 'return', 'Expected _start to return a byte. The worker stopped with ' + reason)
-    const result = stdout.length ? { code, stdout: sha(stdout), outputBytes: stdout.length } : { code }
+    assert.ok(reason === 'return' || reason === 'user-abort', 'The worker stopped with ' + reason)
+    const result = { reason, code, ...(stdout.length ? { stdout: sha(stdout), outputBytes: stdout.length } : {}) }
     if (kit.returned) {
         const previous = kit.returned
         assert.ok(
-            previous.code === code &&
+            previous.reason === reason &&
+                previous.code === code &&
                 previous.stdout === result.stdout &&
                 previous.outputBytes === result.outputBytes &&
                 (growth || (previous.paths === undefined && previous.traces === undefined)),
@@ -112,16 +118,16 @@ rebuilt-mir = ${list(read(join(out, 'program.rtm')))}
     try {
         const linked = { ...kit, proof }
         if (growth)
-            return { ...result, ...checkHeap(bytes, mir, rebuilt, code, stdout, growth, terms, linked) }
-        const term = targetTerm(rebuilt, code, stdout)
-        const claim = finiteClaim(mir, bytes, code, stdout, terms, kit.receipt)
+            return { ...result, ...checkHeap(bytes, mir, rebuilt, code, stdout, growth, terms, linked, reason) }
+        const term = targetTerm(rebuilt, code, stdout, reason)
+        const claim = finiteClaim(mir, bytes, code, stdout, reason, terms, kit.receipt)
         return { ...result, ...verifyLinked(term, claim, linked, { replay: true }) }
     } catch (error) {
         const detail = error.message
         if (/ResourceLimit|ETIMEDOUT/.test(detail))
             throw Error('AnTT reached the check limit. The MIR translation remains unproved.\n' + detail, { cause: error })
-        if (/TypeMismatch: in `returns`/.test(detail))
-            throw Error('AnTT could not confirm this guest. Check the return byte, stdout, memory growth and host calls.\n' + detail, { cause: error })
+        if (/TypeMismatch: in `returns\d*`/.test(detail))
+            throw Error('AnTT could not confirm this guest. Check the exit reason, code, stdout, memory growth and host calls.\n' + detail, { cause: error })
         if (/TypeMismatch: in `(?:source|run\d+)`/.test(detail))
             throw Error('AnTT could not match the guest outcome and writes with a linked MIR run.\n' + detail, { cause: error })
         throw error

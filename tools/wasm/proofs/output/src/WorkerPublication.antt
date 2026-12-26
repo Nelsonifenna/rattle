@@ -1,0 +1,69 @@
+-- The parent takes a snapshot from shared memory or receives whole
+-- buffers in order. A copy can still be in progress when the timer fires
+from Prim.Native.Nat use ℕ, zero, suc
+from RattleDenotation.Platform use Event
+from RattleWasmOutput.MirDecoder use Bytes
+from RattleWasmOutput.Output use
+    Write, Log, empty, append, State, Run, Later, snapshot, stable, valid
+from RattleWasmOutput.WorkerWrites use stdout
+from native.List use take, length, take-length, take-append_of_le
+from native.Nat use le_refl
+from std.List use List, [], ◌∷◌, ◌++◌, append_assoc, append-nil
+from std.Path use ap, refl, sym, ◌≡◌, ◌∙◌
+
+abbrev pub requests : List Bytes → List Write
+requests [] = []
+requests (b ∷ xs) = record { thread = 0; bytes = b } ∷ requests xs
+
+abbrev contents : List Write → Bytes
+contents [] = []
+contents (x ∷ xs) = x.bytes ++ contents xs
+
+snoc : (xs : List Write) (w : Write) → contents (xs ++ [ w ]) ≡ contents xs ++ w.bytes
+snoc [] w = append-nil w.bytes
+snoc (x ∷ xs) w = ap (λ bs. x.bytes ++ bs) (snoc xs w) ∙ sym (append_assoc x.bytes (contents xs) w.bytes)
+
+logged : {ws : List Write} {bs : Bytes} {events : List Event} → Log ws bs events →
+    contents ws ≡ bs
+logged empty = refl
+logged (append {ws} w earlier) = snoc ws w ∙ ap (λ xs. xs ++ w.bytes) (logged earlier)
+
+first : (k : ℕ) (chunks : List Bytes) → contents (take k (requests chunks)) ≡ stdout (take k chunks)
+first zero _ = refl
+first (suc _) [] = refl
+first (suc k) (b ∷ xs) = ap (λ tail. b ++ tail) (first k xs)
+
+-- The writer can have reserved a ticket without publishing it
+-- Future writes need no ticket at the time of the snapshot
+shared-prefix : {s : State} {issued done : List Write} (xs : List Bytes) (rest : List Write) →
+    Run s issued done → issued ++ rest ≡ requests xs → snapshot s ≡ stdout (take s.serving xs)
+shared-prefix {s} {issued} {done} xs rest run order =
+    let ok = valid run in
+    let all = sym order ∙ ap (λ ys. ys ++ rest) ok.fifo ∙ append_assoc done s.waiting rest in
+    let complete : take s.serving (requests xs) ≡ done =
+        rw (ok.released, all) (take-append_of_le (length done) done (s.waiting ++ rest)
+            (le_refl (length done)) ∙ take-length done) in
+    sym (logged ok.logged) ∙ ap contents (sym complete) ∙ first s.serving xs
+
+-- The parent copies each received buffer after the previous one
+pub data Received : List Bytes → ℕ → Bytes → Bytes → Type 0 where
+  wait : {xs : List Bytes} {copied : Bytes} → Received xs 0 copied copied
+  copy : {xs : List Bytes} {k : ℕ} {copied out : Bytes} (b : Bytes) →
+      Received xs k (copied ++ b) out → Received (b ∷ xs) (suc k) copied out
+
+ordered : {xs : List Bytes} {k : ℕ} {copied out : Bytes} → Received xs k copied out →
+    out ≡ copied ++ stdout (take k xs)
+ordered {copied = bs} wait = sym (append-nil bs)
+ordered (copy {xs} {k} {copied} b more) = ordered more ∙ append_assoc copied b (stdout (take k xs))
+
+pub data Read : List Bytes → ℕ → Bytes → Type 0 where
+  received : {xs : List Bytes} {k : ℕ} {out : Bytes} → Received xs k [] out → Read xs k out
+  shared : {s t : State} {issued done : List Write} {xs : List Bytes} (rest : List Write) →
+      Run s issued done → issued ++ rest ≡ requests xs → Later s t →
+      Read xs s.serving (take s.published t.buffer)
+
+pub visible : {xs : List Bytes} {k : ℕ} {bs : Bytes} → Read xs k bs →
+    bs ≡ stdout (take k xs)
+visible (received copied) = ordered copied
+visible {xs} (shared rest run order later) =
+    (stable run later).read ∙ shared-prefix xs rest run order

@@ -1,0 +1,64 @@
+-- A promoted array of string references needs the library's slice
+-- and string layouts. The allocator type alone does not supply them
+from RattleDenotation.Context use type_layout
+from RattleDenotation.Program use Program
+from RattleLanguage.Layout use Layout
+from RattleLanguage.Options use bind
+from RattleLanguage.Syntax use Static
+from RattleLanguage.Types use instantiate
+from RattleLanguage.Value use uninit
+from RattleMachine.Statics use Placement, add_statics, value_of_constant
+from RattleMemory.Memory use Memory
+from RattleMemory.Result use Result, done, undefined, impossible, ◌>>=◌
+from std.Bool use Bool, true, false, cond
+from std.List use List, [], ◌∷◌
+from std.Option use Option, some, none
+from std.Path use refl, sym, ◌≡◌
+
+abbrev pub layout-of : Program → Static → Option Layout
+layout-of p s =
+    bind (instantiate p.declarations (record { parameter_count = 0; terms = s.terms }) []) λ args.
+      type_layout (record { declarations = p.declarations; environment = args }) s.type
+
+abbrev missing : Program → List Static → Bool
+missing _ [] = false
+missing p (s ∷ rest) = elim (layout-of p s) [
+  | none ↦ true
+  | some _ ↦ missing p rest
+]
+
+-- Run both passes from empty memory, with no imported blocks. Keep
+-- the type environment and the complete list of static IDs for pointers
+abbrev load : (p : Program) → Placement p.declarations.target → List Static → Result Memory
+load p pl items = do
+    _ ← add_statics p pl (λ _ _ _. some λ _. uninit) items []
+    add_statics p pl
+        (λ s ctx layout.
+          bind (value_of_constant p pl s.id ctx s.initial) (layout.encode (pl.of_nans s.id)))
+        items []
+
+mod _ (base p : Program) (pl : Placement p.declarations.target) (items : List Static) where
+  abbrev pub application : Result Memory → Result Memory
+  application (done m) = done m
+  application impossible = impossible
+  application undefined = cond (missing base items) (load p pl items) undefined
+
+  pub fixed : (r : Result Memory) (m : Memory) → r ≡ done m → application r ≡ done m
+  fixed _ _ ok = rw ok refl
+
+  -- A failed placement can never supply an image. If the allocator
+  -- alone lacked a layout, the separate load must succeed and produce
+  -- precisely the public suffix of the installed image
+  abbrev pub Compared : Memory → Result Memory → Type 0
+  Compared m (done old) = m ≡ old
+  Compared _ impossible = ⊥
+  Compared m undefined = (missing base items ≡ true) × (load p pl items ≡ done m)
+
+  pub explain : (m : Memory) (r : Result Memory) → done m ≡ application r → Compared m r
+  explain _ (done _) ok = cc ok
+  explain _ impossible bad = absurd (cc bad)
+  explain m undefined ok = inspect (missing base items) refl
+    where
+      inspect : (needed : Bool) → missing base items ≡ needed → Compared m undefined
+      inspect true eq = (eq, sym (rw eq at ok))
+      inspect false eq = absurd (cc (rw eq at ok))

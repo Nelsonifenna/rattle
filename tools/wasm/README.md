@@ -80,11 +80,13 @@ rattle-wasm verify --from-mir --emit-antt review
 (cd review && "$release/wasm/support/antt/target/debug/antt" check --no-cache -j 1 --step-limit 1200000000 src)
 ```
 
-Expect `scope: finite-mir`, `code: 0` and `outputBytes: 8` including the newline. Allow several minutes for each check. AnTT follows the suspended call, the float conversion, the sum of four ride counts and the method selected through `&dyn Fare`. It checks the bytes read at each write and the return value against a run of the linked MIR
+Expect `scope: finite-mir`, `reason: return`, `code: 0` and `outputBytes: 8` including the newline. Allow several minutes for each check. AnTT follows the suspended call, the float conversion, the sum of four ride counts and the method selected through `&dyn Fare`. It checks the bytes read at each write and the return value against a run of the linked MIR
 
 Change `Poll::Ready(1.5)` to `Poll::Ready(1.25)`. The old certificate fails. Build and run again to see `Fare 35`. Prove the new build and choose a new directory when exporting it
 
-You can use your own single-file program with the same commands. It must return within the [checked limits](../../spec/wasm.spec.md#finite-programs-from-mir) on one Node.js worker. It can write to stdout and [initialize the heap](#check-an-order-when-memory-runs-out). Other host calls, different growth patterns and unsupported instructions leave the program without a certificate
+You can use your own single-file program with the same commands. One Node.js worker must reach a return or a [user abort](#check-a-declined-order) within the [checked limits](../../spec/wasm.spec.md#finite-programs-from-mir). It can write to stdout and stderr and [initialize the heap](#check-an-order-when-memory-runs-out). Other host calls, different growth patterns and unsupported instructions leave the program without a certificate
+
+A [table of names](tests/finite-proof.test.mjs#L546) stores references to `Milk` and `Tea`. Reading the length of the second name returns 3. AnTT [loads the table](proofs/output/src/MirApplication.antt) with the string and slice types from `core` and checks the result in both programs
 
 Use `--from-mir` only when the compiler’s MIR is the agreed starting point. The source digest identifies the input. This check assumes the compiler translated it correctly. Keep `proof: unchecked` on the build
 
@@ -104,9 +106,40 @@ rattle-wasm verify --from-mir
 
 Expect `Order 17` and `Total 42` on separate lines. The [proof](proofs/output/src/HeapReport.antt) checks all 77 ways the allocator can retry or finish. Nine end in heap overflow. Those paths print only `Order 17`. The other 68 print both lines. The certificate reports 69 distinct MIR traces
 
+[Two runs](tests/worker-output.antt#L86) can share a trace. One asks for memory four times and the other five. Both get two refusals of 2,097,136 bytes and the same result. AnTT checks [each call](proofs/output/src/HeapCalls.antt), including the number of pages the host granted
+
 On two logical CPUs, `prove` took about 11 minutes for this example. `verify` repeats the check. If AnTT reaches a time or memory limit, the result stays unproved
 
-This check covers one heap initialization and up to 64 writes to stdout before or after it. Use [the Counter proof](#check-every-counter-path) for the source contract, timeouts and output limits
+This check covers one heap initialization and up to 64 writes across both streams. Each line in this example takes nine bytes. With an output limit of 17 bytes the worker stops after `Order 17`. It never prints part of the total
+
+## Check a declined order
+
+In the [order example](examples/order/main.rt) change `let balance = 50u32;` to `let balance = 35u32;`. The two fares still cost 42
+
+```bash
+rattle-wasm build
+rattle-wasm run
+```
+
+Expect two lines on stdout
+
+```text
+Order 17
+Short 7
+```
+
+The runner reports `user-abort` and exits with code 1. Now check why the guest stopped
+
+```bash
+rattle-wasm prove --from-mir
+rattle-wasm verify --from-mir --emit-antt review
+```
+
+Expect `reason: user-abort`, `code: 1` and `outputBytes: 17`. On the 68 paths that obtain memory, AnTT checks both lines, the diagnostic on stderr and the call to `rattle.abort(0)`. The diagnostic can move to another address after a retry. AnTT checks the bytes at the address the guest passes on each path. The other nine paths still run out of memory after the first line
+
+[Another order](tests/finite-proof.test.mjs#L952) prints `Order 17` and subtracts the price of 42 from a payment of 35. The signed balance is `-7`. The program returns 1 for a negative balance. Its certificate says `reason: return`, even when the output and exit code match a program that calls `panic!`
+
+The [worker proof](proofs/output/src/WorkerObservation.antt) counts both streams against one budget. At a timeout the reader sees a prefix of whole writes to stdout. If the run used to produce the certificate stops at a limit, `prove` leaves the claim unproved
 
 ## Check address conversions
 

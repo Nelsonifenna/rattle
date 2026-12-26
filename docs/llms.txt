@@ -77,7 +77,9 @@ Copy the requested example from `$release/wasm/examples/` to a fresh directory. 
 
 For [a fare calculation](https://github.com/ever-guild/rattle/tree/main/tools/wasm#check-a-fare-from-mir) use `$release/wasm/examples/tickets/main.rt`. Build and run on Node.js. Expect `Fare 42` and exit 0. If the agreed check starts at the compiler’s MIR, run `rattle-wasm prove --from-mir` and `rattle-wasm verify --from-mir`. Report the `finite-mir` scope and the compiler assumption
 
-For [allocation failures](https://github.com/ever-guild/rattle/tree/main/tools/wasm#check-an-order-when-memory-runs-out) use `$release/wasm/examples/order/main.rt` with the same `--from-mir` commands. Expect `Order 17` on every path. Only a successful allocation lets the program print `Total 42`
+For [allocation failures](https://github.com/ever-guild/rattle/tree/main/tools/wasm#check-an-order-when-memory-runs-out) use `$release/wasm/examples/order/main.rt` with the same `--from-mir` commands. Expect `Order 17` on every path. With enough memory the total is 42
+
+To [check a declined order](https://github.com/ever-guild/rattle/tree/main/tools/wasm#check-a-declined-order), lower the balance from 50 to 35 and rebuild. Expect `Short 7` after the order number. Check `reason: user-abort` with `--from-mir`. A program that returns 1 gives the shell the same code. Report the reason, code and stdout separately
 
 For [Counter](https://github.com/ever-guild/rattle/tree/main/tools/wasm#check-every-counter-path) copy `main.rt` from `$release/wasm/examples/counter`. Run `rattle-wasm build` and `rattle-wasm run`. The repeated request leaves the count at 7. The last request raises it to 8. Allow hours for the optional `counter` proof of 77 paths and 69 distinct traces
 

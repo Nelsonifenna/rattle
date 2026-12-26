@@ -5,7 +5,7 @@ from Prim.Native.Nat use ℕ
 from RattleWasmOutput.CounterExecution use imports
 from RattleWasmOutput.CounterImage use Image
 from RattleWasmOutput.CounterMachine use State, start
-from RattleWasmOutput.CounterTrace use Dialogue, run
+from RattleWasmOutput.CounterTrace use Dialogue, run, unknown
 from RattleWasmOutput.CounterLinks use Library
 from RattleWasmOutput.FiniteReplay use Plan, Check
 from RattleWasmOutput.HostImage use Guest, decode, signature
@@ -72,6 +72,34 @@ mod _ (mir : Bytes) (xs : List Library) (fuel : ℕ) (plan : Plan) where
   pub load : (file : Image) → Accept file →
       (launch : Instance file) × Check mir xs [] (run launch.guest.program fuel launch.initial) plan
   load = examine fuel (λ d. Check mir xs [] d plan)
+
+-- Keep the observation separate from the proof that this image can
+-- start. Combining the two must not evaluate the whole run a second time
+abbrev trace : ℕ → Guest → Option State → Dialogue
+trace fuel g (some s) = run g.program fuel s
+trace _ _ none = unknown
+
+abbrev observe : ℕ → Option Guest → Dialogue
+observe fuel (some g) = trace fuel g (start g.program)
+observe _ none = unknown
+
+abbrev pub actual : ℕ → Image → Dialogue
+actual fuel file = observe fuel (decode file)
+
+pub confirm : (fuel : ℕ) (P : Dialogue → Type 0) (file : Image) →
+    Checks fuel (λ _. Unit {0}) file → P (actual fuel file) → Checks fuel P file
+confirm fuel P file = recover (decode file)
+  where
+    apply : (g : Guest) (s : Option State) →
+        Begun fuel (λ _. Unit {0}) g s → P (trace fuel g s) → Begun fuel P g s
+    apply _ none bad _ = absurd bad
+    apply _ (some _) _ checked = checked
+
+    recover : (g : Option Guest) →
+        Loaded fuel (λ _. Unit {0}) g → P (observe fuel g) → Loaded fuel P g
+    recover none bad _ = absurd bad
+    recover (some g) (bound, entry, ready) checked =
+        (bound, entry, apply g (start g.program) ready checked)
 
 -- Combine observations of the same decoded bytes and initial state.
 pub pair : (fuel : ℕ) (P Q : Dialogue → Type 0) (file : Image) →

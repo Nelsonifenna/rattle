@@ -1,0 +1,37 @@
+-- Keep each call, address and buffer in order
+-- The parent returns only stdout, while the MIR records both streams
+from Prim.Native.Nat use ℕ, zero, suc
+from RattleDenotation.Platform use Event
+from RattleIntegers.Integer use pos
+from RattleWasmOutput.CounterTrace use Dialogue, send
+from RattleWasmOutput.MirDecoder use Bytes
+from RattleWasmOutput.OutputCall use OutputCall, by-fd, output-events
+from native.List use length
+from std.List use List, [], ◌∷◌, ◌++◌
+
+abbrev pub Writes : Type 0
+Writes = List (OutputCall × ℕ × Bytes)
+
+abbrev pub writes : Dialogue → Writes
+writes (send via ptr _ b rest) = (via, ptr, b) ∷ writes rest
+writes _ = []
+
+abbrev pub output : Writes → Bytes
+output [] = []
+output ((by-fd (suc zero), _, bytes) ∷ rest) = bytes ++ output rest
+output (_ ∷ rest) = output rest
+
+abbrev pub emit : Writes → Dialogue → Dialogue
+emit [] d = d
+emit ((via, ptr, bytes) ∷ rest) d = send via ptr (length bytes) bytes (emit rest d)
+
+abbrev pub advance : List Event → OutputCall → Bytes → List Event
+advance tr via bytes = tr ++ output-events 0 via bytes (pos (length bytes))
+
+abbrev pub events : List Event → Writes → List Event
+events tr [] = tr
+events tr ((via, _, bytes) ∷ rest) = events (advance tr via bytes) rest
+
+abbrev pub stdout : List Bytes → Bytes
+stdout [] = []
+stdout (b ∷ rest) = b ++ stdout rest

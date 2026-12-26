@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 
 // Split long lists to keep the surface syntax within the parser's nesting limit
 export function list(bytes) {
+    if (!bytes.length) return '[]'
     const parts = []
     for (let i = 0; i < bytes.length; i += 40) parts.push('[ ' + bytes.subarray(i, i + 40).join(', ') + ' ]')
     return '(' + parts.join(' ++ ') + ')'

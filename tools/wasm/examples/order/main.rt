@@ -5,5 +5,11 @@ fn main() {
     let mut fares = Vec::new();
     fares.push(20u32);
     fares.push(22u32);
-    println!("Total {}", fares[0] + fares[1]);
+    let total = fares[0] + fares[1];
+    let balance = 50u32;
+    if total > balance {
+        println!("Short {}", total - balance);
+        panic!("insufficient funds");
+    }
+    println!("Total {}", total);
 }

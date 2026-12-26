@@ -10,8 +10,7 @@ from RattleIntegers.Integer use pos
 from RattleLanguage.MemoryOp use MemoryOp, allocate_stack, map_pages
 from RattleMachine.Machine use MayEnd, Outcome
 from RattleMachine.World use World, RequestChoice
-from RattleMachineTests.Linux use linux
-from RattleMachineTests.Run use over, first_state
+from RattleMachineTests.Run use ScriptState, live, over, first_state
 from RattleMachineTests.Script use no_scripts
 from RattleMemory.Memory use Memory, MemoryChoice, pages
 from RattleMachine.Statics use initial_memory
@@ -23,13 +22,16 @@ from RattleWasmOutput.MirSystem use unchanged
 from RattleWasmOutput.MirInitial use Loaded
 from RattleWasmOutput.MirFile use File, decode-file
 from RattleWasmOutput.MirDecoder use Bytes
-from RattleWasmOutput.MirPackage use Link
+from RattleWasmOutput.MirLink use Environment, program as linked-program
+from RattleWasmOutput.MirPackage use Link, image
+from RattleWasmOutput.MirStartup use target
 from RattleWasmOutput.MirReplay use Plan, run, finish
 from RattleWasmOutput.Trace use entry
+from RattleWasmOutput.OutputCall use byte-count, platform
 from native.List use get_or
 from std.Bool use Bool, cond, false, true
 from std.List use List, [], ◌∷◌
-from std.Option use Option, some, none
+from std.Option use Option, some, none, none-ne-some, some-injective
 from std.Path use ap, sym, ◌≡◌, ◌∙◌
 
 abbrev slot : ℕ → ℕ
@@ -47,7 +49,7 @@ request i _ (find_thread_local _ _ _) = slot i
 request _ _ (atomic _ _ _ _) = 0
 request _ _ (wait _ _ _) = 0
 request _ _ (wake _ _) = λ _. 0
-request _ _ (await_reply it) = ([], pos (get_or it.request.arguments 1 0))
+request _ _ (await_reply it) = ([], pos (byte-count it.request))
 request _ _ _ = tt
 
 -- A mapped block keeps its ID after unmapping. Each previous attempt
@@ -69,23 +71,43 @@ answer _ i w r = request i w r
 abbrev pub policy : List Bool → Plan
 policy replies = record { worker = λ _. 0; hint = λ _. 0; input = answer replies }
 
+-- Resolve each function and replay it with the same system calls
+abbrev pub environment : Environment
+environment = record (target no_foreign_code) { system-calls = platform }
+
 abbrev pub program : List Library → File → Program
-program xs app = record (code xs app no_foreign_code) { system_calls = linux }
+program xs app = linked-program environment (image xs app)
 
--- Check the loader once in the application kit. The two-pass load
--- produces exactly these blocks, in order, for every replay.
-abbrev Replay : Program → Plan → ℕ → Outcome → List Event → Memory → Type 0
-Replay p plan n result tr m =
-    let host = no_scripts p in
-    run p host plan n 0 (first_state p host entry [] m) ≡ over result tr
+-- Compare the outcome and the ordered events at the same type for every
+-- program. A live state has no outcome. Recover the exact final state
+-- before using the machine's proof of execution
+abbrev End : Type 0
+End = Outcome × List Event
 
-abbrev From : List Library → Plan → ℕ → Outcome → List Event → Option File → Type 0
-From xs plan n result tr (some a) =
-    let p = program xs a in Replay p plan n result tr (blocks p (positions a) p.statics)
-From _ _ _ _ _ none = ⊥
+abbrev observed : (p : Program) → ScriptState p (no_scripts p) → Option End
+observed _ (live _ _) = none
+observed _ (over out tr) = some (out, tr)
+
+finished : (p : Program) (s : ScriptState p (no_scripts p)) (out : Outcome) (tr : List Event) →
+    observed p s ≡ some (out, tr) → s ≡ over out tr
+finished _ (live _ _) out tr e = absurd (none-ne-some (out, tr) e)
+finished p (over a es) out tr e =
+    let stop : End → ScriptState p (no_scripts p) = λ r. over r.0 r.1 in
+    ap stop (some-injective (a, es) (out, tr) e)
+
+-- Start from the blocks checked by both passes of the loader
+abbrev replay : Program → Plan → ℕ → Memory → Option End
+replay p plan n m =
+    let host = no_scripts p in observed p (run p host plan n 0 (first_state p host entry [] m))
+
+abbrev from-file : List Library → Plan → ℕ → Option File → Option End
+from-file xs plan n (some a) =
+    let p = program xs a in replay p plan n (blocks p (positions a) p.statics)
+from-file _ _ _ none = none
 
 abbrev pub Execution : Bytes → List Library → Plan → ℕ → Outcome → List Event → Type 0
-Execution mir xs plan n result tr = Ready mir xs × From xs plan n result tr (decode-file mir)
+Execution mir xs plan n result tr =
+    Ready mir xs × (from-file xs plan n (decode-file mir) ≡ some (result, tr))
 
 pub sound : {mir : Bytes} {xs : List Library} (joined : Link mir xs) →
     (plan : Plan) (n : ℕ) (result : Outcome) (tr : List Event)
@@ -103,7 +125,7 @@ sound {mir} {xs} joined plan n result tr ok =
     let same = loaded.ready ∙ ap done (contents p loaded) in
     finish p (no_scripts p) entry
       (record { placement = positions app; memory = blocks p (positions app) p.statics; ready = same })
-      plan n result tr (rw joined.source at ok.1)
+      plan n result tr (finished p _ result tr (rw joined.source at ok.1))
 
 -- Fuel bounds only the search for a witness. Stopping on a live
 -- state cannot establish the required outcome.

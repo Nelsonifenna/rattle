@@ -4,12 +4,13 @@ from Prim.Native.Nat use shift_left, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, 
 from RattleWasm.Typing use memory-exponent
 from RattleWasmOutput.MemoryRead use extend
 from RattleWasmOutput.CounterCode use
-    Code, access, block, branch, branch-if, call, indirect, choose, done, get, loop, plain, push, put,
-    read-global, table, tee, write-global
+    Code, access, block, branch, branch-if, call, choose, done, get, indirect, loop, plain,
+    probe-word, push, put, read-global, signed-wrap, table, tee, write-global
 from RattleWasmOutput.CounterImage use Function, Program, resolve
-from RattleWasmOutput.CounterInteger use integer
+from RattleWasmOutput.CounterInteger use checked-word, integer, probe
 from RattleWasmOutput.CounterMemory use
     Bytes, Memory, clear, fits, insert, load, slice, store, unpack
+from RattleWasmOutput.OutputCall use OutputCall, by-fd, diagnostic, descriptor
 from native.Bool use eqb, leb, ltb
 from native.List use get_elem?, take
 from std.Bool use Bool, cond, true, false, ◌&&◌, ◌||◌
@@ -36,7 +37,7 @@ pub data State : Type 0 where
 pub data Step : Type 0 where
   next : State → Step
   grow : ℕ → ℕ → State → State → Step
-  write : ℕ → ℕ → ℕ → Bytes → State → Step
+  write : OutputCall → ℕ → ℕ → Bytes → State → Step
   request-host : ℕ → State → Step
   returned : ℕ → Store → Step
   aborted : ℕ → Step
@@ -202,6 +203,8 @@ mod _ (p : Program) (ls bound results : ℕ) (labels : List Label) (cs : List Fr
   execute (call i k) s = dispatch i k s
   execute (indirect slots k) (x ∷ s) = dispatch-slot (get_elem? slots x) k s
   execute (access op off k) s = memory op off k s
+  execute (probe-word k) s = calculate k (probe s)
+  execute (signed-wrap k) s = calculate k (checked-word s)
   execute (plain op k) s = simple op k s
   execute _ _ = unsupported
 
@@ -209,15 +212,31 @@ abbrev pub tick : Program → State → Step
 tick p (active (frame code stack ls bound results labels) cs st) =
     execute p ls bound results labels cs st code stack
 
--- Slot zero reports aborts. Resolve sys.write in this module before
--- inspecting the three arguments of a request to the host.
+-- The checked import list ends with sys.write and sys.report in
+-- either order. The latter takes only the pointer and the count
+abbrev pub report-slot : ℕ → ℕ
+report-slot slot = cond (eqb slot 4) 3 4
+
+mod _ (n ptr : ℕ) (k : Code) (ls bound results : ℕ) (labels : List Label)
+    (cs : List Frame) (st : Store) where
+  abbrev pub deliver : OutputCall → Bytes → Step
+  deliver via stack =
+      let fd = descriptor via in
+      cond ((eqb fd 1 || eqb fd 2) && fits st.pages ptr n)
+        (write via ptr n (unpack n (load st.ram ptr n))
+          (active (frame k (n ∷ stack) ls bound results labels) cs st)) unsupported
+
+  abbrev pub explicit-fd : ℕ → ℕ → Bytes → Step
+  explicit-fd _ _ [] = unsupported
+  explicit-fd slot i (fd ∷ stack) = cond (eqb i slot) (deliver (by-fd fd) stack) unsupported
+
 abbrev pub counter : ℕ → Step → Step
 counter _ (request-host zero (active (frame _ (x ∷ _) _ _ _ _) _ _)) = aborted x
 counter slot (request-host (suc i)
-    (active (frame k (n ∷ ptr ∷ fd ∷ stack) ls bound results labels) cs st)) =
-    cond (eqb (suc i) slot && ((eqb fd 1 || eqb fd 2) && fits st.pages ptr n))
-      (write fd ptr n (unpack n (load st.ram ptr n))
-        (active (frame k (n ∷ stack) ls bound results labels) cs st)) unsupported
+    (active (frame k (n ∷ ptr ∷ args) ls bound results labels) cs st)) =
+    cond (eqb (suc i) (report-slot slot))
+      (deliver n ptr k ls bound results labels cs st diagnostic args)
+      (explicit-fd n ptr k ls bound results labels cs st slot (suc i) args)
 counter _ other = other
 
 abbrev pub step : Program → State → Step
@@ -334,6 +353,8 @@ mod _ (p : Program) (ls bound results : ℕ) (labels : List Label) (cs : List Fr
   instruction (call i k) s = call-raw i k s
   instruction (indirect slots k) (x ∷ s) = slot-raw (get_elem? slots x) k s
   instruction (access op off k) s = accessed op off k s
+  instruction (probe-word k) s = calculated k (probe s)
+  instruction (signed-wrap k) s = calculated k (checked-word s)
   instruction (plain op k) s = simple-raw op k s
   instruction _ _ = tt
 

@@ -14,7 +14,7 @@ from RattleWasmOutput.CounterTrace use
     Dialogue, Execution, abort, all-replies, execute, finish, prints, select, send, success,
     successful
 from RattleWasmOutput.Sections use host-imports
-from RattleWasmOutput.WasiSimulation use wasi-write-events
+from RattleWasmOutput.OutputCall use OutputCall, by-fd, descriptor, output-events
 from native.Bool use eqb, leb, leb-eq-false_iff, leb-eq-true_iff
 from native.List use drop, drop-drop, length, take, take-append-drop
 from std.Bool use Bool, cond, false, true
@@ -35,31 +35,31 @@ pub record Evidence (source mir : Bytes) (libraries : List Library) (file : Imag
   pub execution : Execution file out
 
 pub data Result : Type 0 where
-  accepted : ℕ → ℕ → ℕ → Bytes → Result → Result
+  accepted : OutputCall → ℕ → ℕ → Bytes → Result → Result
   exit : ℕ → Result
   stopped : ℕ → Result
   output-limit : Result
   invalid : Result
 
 abbrev pub deliver : ℕ → Dialogue → Result
-deliver cap (send fd ptr n payload rest) =
-    cond (leb n cap) (accepted fd ptr n payload (deliver (cap - n) rest)) output-limit
+deliver cap (send via ptr n payload rest) =
+    cond (leb n cap) (accepted via ptr n payload (deliver (cap - n) rest)) output-limit
 deliver _ (finish n) = exit n
 deliver _ (abort n) = stopped n
 deliver _ _ = invalid
 
 abbrev pub stdout : Result → Bytes
-stdout (accepted fd _ _ payload rest) = cond (eqb fd 1) payload [] ++ stdout rest
+stdout (accepted via _ _ payload rest) = cond (eqb (descriptor via) 1) payload [] ++ stdout rest
 stdout _ = []
 
 abbrev pub events : Result → List Event
-events (accepted fd _ n payload rest) = wasi-write-events 0 fd payload (pos n) ++ events rest
+events (accepted via _ n payload rest) = output-events 0 via payload (pos n) ++ events rest
 events _ = []
 
 abbrev pub full : Bytes → Result
 full out =
-    accepted 1 8454208 39 (take 39 out)
-      (accepted 1 8454208 40 (take 40 (drop 39 out)) (accepted 1 8454208 39 (drop 79 out) (exit 0)))
+    accepted (by-fd 1) 8454208 39 (take 39 out)
+      (accepted (by-fd 1) 8454208 40 (take 40 (drop 39 out)) (accepted (by-fd 1) 8454208 39 (drop 79 out) (exit 0)))
 
 pub all-bytes : (out : Bytes) → stdout (full out) ≡ out
 all-bytes out =
@@ -76,7 +76,7 @@ fits cap out bound = rw ((leb-eq-true_iff 39 cap).1 omega) (
 -- a copy. A timeout may expose fewer writes than the worker accepted.
 abbrev pub received : Result → ℕ → Bytes
 received (accepted _ _ _ _ _) zero = []
-received (accepted fd _ _ payload next) (suc n) = cond (eqb fd 1) payload [] ++ received next n
+received (accepted via _ _ payload next) (suc n) = cond (eqb (descriptor via) 1) payload [] ++ received next n
 received _ _ = []
 
 pub data Published (out : Bytes) : Bytes → Type 0 where
@@ -88,10 +88,10 @@ pub data Published (out : Bytes) : Bytes → Type 0 where
 abbrev limited : Bytes → Bool → Bool → Bool → Result
 limited out a b c =
     cond a
-      (accepted 1 8454208 39 (take 39 out) (
+      (accepted (by-fd 1) 8454208 39 (take 39 out) (
         cond b
-          (accepted 1 8454208 40 (take 40 (drop 39 out))
-            (cond c (accepted 1 8454208 39 (drop 79 out) (exit 0)) output-limit))
+          (accepted (by-fd 1) 8454208 40 (take 40 (drop 39 out))
+            (cond c (accepted (by-fd 1) 8454208 39 (drop 79 out) (exit 0)) output-limit))
           output-limit))
       output-limit
 
@@ -120,7 +120,7 @@ mod _ (out : Bytes) where
   pub one-write : (cap : ℕ)
       → 39 ≤ cap
       → cap < 79
-      → deliver cap (prints 1 out) ≡ accepted 1 8454208 39 (take 39 out) output-limit
+      → deliver cap (prints 1 out) ≡ accepted (by-fd 1) 8454208 39 (take 39 out) output-limit
   one-write cap lo hi =
       rw ((leb-eq-true_iff 39 cap).1 lo) (rw ((leb-eq-false_iff 40 (cap - 39)).1 omega) refl)
 
@@ -128,9 +128,9 @@ mod _ (out : Bytes) where
       → 79 ≤ cap
       → cap < 118
       → deliver cap (prints 1 out)
-        ≡ accepted 1 8454208 39
+        ≡ accepted (by-fd 1) 8454208 39
             (take 39 out)
-            (accepted 1 8454208 40 (take 40 (drop 39 out)) output-limit)
+            (accepted (by-fd 1) 8454208 40 (take 40 (drop 39 out)) output-limit)
   two-writes cap lo hi = rw ((leb-eq-true_iff 39 cap).1 omega) (
       rw ((leb-eq-true_iff 40 (cap - 39)).1 omega)
         (rw ((leb-eq-false_iff 39 (cap - 39 - 40)).1 omega) refl))
