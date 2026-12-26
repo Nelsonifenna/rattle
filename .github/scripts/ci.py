@@ -13,6 +13,13 @@ PYTHON_TOOLS = (
 )
 JAVA_DEMO = "x86-model/x86-examples/java/Demo.java"
 TOLK = {"unit", "acceptance", "accounting"}
+# Only these guides can skip their usual checks when the examples stay intact.
+TOLK_GUIDES = {
+    "tools/tolk/README.md", "tools/tolk/ACCEPTANCE.md",
+    "tools/tolk/examples/single/README.md", "tools/tolk/examples/pair/README.md",
+    "tools/tolk/research/accounting/README.md", "tools/tolk/research/evaa/README.md",
+    "tools/tolk/research/moon/README.md",
+}
 ALL = {
     "lint": "Workflow and shell lint",
     "python": "CI tests and Python coverage",
@@ -45,6 +52,39 @@ def auxiliary(path):
 
 def compiler_changed(base):
     return any(not auxiliary(path) for path in diff(base, *COMPILER))
+
+
+def guide_examples(revision, path):
+    # The selection job checks out only .github, so read both blobs from Git.
+    data = subprocess.check_output(["git", "cat-file", "blob", f"{revision}:{path}"],
+                                   stderr=subprocess.DEVNULL)
+    if b"\0" in data:
+        return None
+    examples = []
+    inside = False
+    for line in data.decode("utf-8").split("\n"):
+        # Restrict the shortcut to the simple fences used by these guides.
+        if "```" in line or "~~~" in line:
+            if inside and line != "```":
+                return None
+            if not inside and line not in {"```bash", "```sh", "```js", "```json", "```text"}:
+                return None
+            inside = not inside
+            examples.append(line)
+        elif inside:
+            examples.append(line)
+        elif line.startswith(("    ", "\t")):
+            return None
+    return examples if examples and not inside else None
+
+
+def prose_only(base, path):
+    try:
+        before = guide_examples(base, path)
+        return before is not None and before == guide_examples("HEAD", path)
+    except (UnicodeDecodeError, subprocess.CalledProcessError):
+        # Added, removed or unreadable guides keep the normal path selection.
+        return False
 
 
 def affected(path):
@@ -127,6 +167,7 @@ def affected(path):
 
 def plan(event, base, wasm):
     reasons = {}
+    guide_checks = set()
     if event not in {"pull_request", "push"}:
         reasons = dict.fromkeys(ALL, "Manual run")
     else:
@@ -138,12 +179,15 @@ def plan(event, base, wasm):
                 if checks is None:
                     reasons = dict.fromkeys(ALL, "Unclassified change")
                     break
+                if path in TOLK_GUIDES and prose_only(base, path):
+                    guide_checks.update(checks)
+                    continue
                 for check in checks:
                     reasons.setdefault(check, "Input changed")
         except (ValueError, subprocess.CalledProcessError):
             reasons = dict.fromkeys(ALL, "Diff unavailable")
     # Keep the existing push policy: model checks run on PRs and manual runs
-    skipped = {}
+    skipped = dict.fromkeys(guide_checks - reasons.keys(), "Guide examples unchanged")
     if event == "push":
         skipped.update(dict.fromkeys(("acceptance", "accounting", "wasm"), "PR or manual run only"))
     return {
