@@ -195,8 +195,13 @@ jobs:
         run: node tools/tvm/cli.ts inventory --check --json
       - name: Check signed arithmetic and the rounding controls
         run: |
-          (cd antt && cargo build --locked --package antt --bin antt)
+          (cd antt && cargo build --locked --package antt --package antt-core --bin antt --bin antt-core)
           node tools/tvm/rounding.ts --antt antt/target/debug/antt
+      - name: Check P01 against the independent consumer and both kernels
+        env:
+          RATTLE_TVM_ANTT: antt/target/debug/antt
+          RATTLE_TVM_CORE: antt/target/debug/antt-core
+        run: node --test tools/tvm/tests/p01.test.ts
       - name: Compare all steps and reject two changed rules
         run: |
           node tools/tvm/cli.ts steps --antt antt/target/debug/antt --json > "$RUNNER_TEMP/steps.json"

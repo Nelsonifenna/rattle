@@ -51,6 +51,42 @@ These three instructions exercise rounding separately from the twelve IDs in `cp
 
 See [the limits of the proof](CLAIM.md#signed-arithmetic) before using the results
 
+## Check the code cell
+
+Use the [P01 consumer](consumer/src/P01.antt) to check which bytes the model reads from a single-root BoC
+
+Use a matching `antt` and `antt-core` pair from one checker distribution and the Node.js dependencies above
+
+From the repository root, set `ANTT_BIN` and `ANTT_CORE_BIN` to those executables and run
+
+```bash
+work=$(mktemp -d)
+request=tvm-model/fixtures/cp0-arith-v1/add42.json
+node tools/tvm/p01.ts check --request "$request" --antt "$ANTT_BIN" --core "$ANTT_CORE_BIN" \
+    --witness "$work/p01.json" --json > "$work/report.json"
+pin=$(jq -er .witnessSha256 "$work/report.json")
+node tools/tvm/p01.ts replay --request "$request" --witness "$work/p01.json" \
+    --witness-sha256 "$pin" --json
+```
+
+For `add42`, the 18 input bytes contain root 0 and the five code bytes `80148016a0`
+
+The fresh check uses an isolated copy of the projects, first with `--no-cache` and then with a fresh object cache for both kernels
+
+It requires the [seven roots](CLAIM.md#single-root-boc) with no axioms and writes a new [witness file](schemas/p01-witness.schema.json) only on success
+
+Keep the pin separately and retain the original request file byte for byte
+
+Offline replay requires Node.js and the reviewed checkout with its dependencies
+
+It rebuilds the two literal lists, byte count and source identities, checks the external pin and returns `proof=not-run` and `coreRecheck=not-run`
+
+Use `check` again for a new proof verdict
+
+Exit 2 indicates invalid arguments or an inadmissible request, 3 a rejected proof and 5 missing tools or inconsistent evidence
+
+The check covers the [BoC format](CLAIM.md#single-root-boc) only
+
 ## Compare individual steps
 
 Run these commands from the repository root with Node.js 24 and the dependencies from [the saved comparison](#check-the-saved-results)

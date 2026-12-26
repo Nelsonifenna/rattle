@@ -41,6 +41,39 @@ A new local Fift build needs its own pin
 
 The [Counter test](COVERAGE.md#follow-counter) exercises one Tolk fixture in Acton and provides no equivalence claim for a contract
 
+## Single-root BoC
+
+[P01](../spec/tvm.spec.md#7-required-antt-statements) covers the input cell of `cp0-arith-v1` before instruction decoding
+
+The [proofs](antt/src/Envelope.antt) apply to the existing [program validator](antt/src/Program.antt) over lists of natural numbers
+
+The [consumer](consumer/src/P01.antt) states the expected 13-byte header independently, measures the payload with `native.List.length` and bounds each indexed element by 255
+
+| Consumer root under `TvmConsumer.P01` | Checked statement |
+|---|---|
+| `encoding` | The encoder writes the exact header followed by the supplied list |
+| `accepted` | Every accepted input has one ordinary root at index zero, no references, descriptors 0 and twice the payload length, and at most 127 octets |
+| `exact-length` | The input length is 13 plus the payload length, with no trailing bytes |
+| `round-trip` | Encoding any such byte list passes validation and recovers the same list |
+| `binding` | For two valid inputs, equality of payloads is equivalent to equality of serialized inputs |
+| `instantiate` | The claimed bytes and size follow from validation and equality to the extracted payload and its length |
+
+The [driver](../tools/tvm/lib/p01.ts) generates `TvmConsumer.Literal.checked` for one request and reads the decimal lists back against the original hex before invoking the checker
+
+A different pair of immediates can still add to 42, so the [controls](../tools/tvm/tests/p01.test.ts) replace 20 and 22 with 21 and 21 while retaining the original BoC
+
+The consumer must also refuse a wrong root index, an incorrect length, a missing proof and two weaker theorems
+
+One proves only reflexivity and the other assumes the very equality the caller needs
+
+[Boundary checks](consumer/src/Boundaries.antt) cover empty and 127-byte payloads, length 128, the non-octet 256, a short header, trailing data and two roots
+
+The trusted inputs are the reviewed definitions, the two AnTT kernels, the native natural number extension, library mounts, file reader, literal generator and checker invocation
+
+The driver checks request syntax and instruction membership separately
+
+P01 establishes no instruction result, cell hash theorem, gas or commit rule, contract equivalence or profile acceptance
+
 ## Cell reads and a fixed branch
 
 [CellBits](antt/src/CellBits.antt) splits the natural number that carries the payload using the width of the suffix, including any leading zero bits

@@ -225,7 +225,7 @@ Check and index each public proof by a stable obligation ID. The independent con
 
 | ID | Quantified obligation for every admitted input |
 |---|---|
-| P01 | The accepted BoC yields exactly the specified code bytes, length and root. Encoding then decoding a supported cell preserves it. A changed payload cannot reuse the original byte-indexed evidence |
+| [P01](../tvm-model/CLAIM.md#single-root-boc) | The accepted BoC yields exactly the specified code bytes, length and root. Encoding then decoding a supported cell preserves it. A changed payload cannot reuse the original byte-indexed evidence |
 | P02 | Each admitted CP0 instruction decodes uniquely, consumes precisely its width, preserves the suffix and cannot be confused with another encoding. Cover every legal immediate, including all 16 tiny and 256 int8 encodings |
 | P03 | Establish signed range, NaN and ordered stack laws, preservation of untouched prefixes and fault priority. Show finite addition agrees with mathematical addition in range, ordinary overflow raises 4, quiet overflow returns NaN |
 | P04 | Prove local semantics for all twelve IDs, including sign changes, zero divisor, wide intermediates and directed rounding. State quotient bounds for either sign of nonzero divisor and show the final fit check occurs after division |
@@ -234,6 +234,8 @@ Check and index each public proof by a stable obligation ID. The independent con
 | P07 | Trace validation implies a connected run from the given input to the declared outcome. Prefixes agree. Every well-formed arithmetic program terminates with sufficient analysis fuel. Exhibit an explicit bound consistent with the chosen granularity, including the empty program. Extra fuel preserves the result |
 | P08 | Under the initial conditions, successful return commits the two empty ordinary cells once. Unhandled faults in this profile have no committed snapshot. Establish trace-to-observation correspondence |
 | P09 | Instantiate the byte-indexed theorem on V01–V24. Publish the end-to-end conclusion for V01 and V21. Reject V01 claimed as 43, V21 claimed as 318 and a substituted envelope producing the same answer |
+
+The [P01 consumer](../tvm-model/consumer/src/P01.antt) checks the single-root format for every bounded byte list, including the empty list. For a concrete request, [check](../tvm-model/README.md#check-the-code-cell) binds the serialized input, payload and byte count to literal terms and requires both kernels. [Witness replay](../tvm-model/schemas/p01-witness.schema.json) compares those data with the original request and reviewed sources offline. It cannot issue a proof verdict. Instruction decoding starts at P02 and an execution claim requires the remaining obligations.
 
 A sufficient bound can be derived by decreasing the remaining number of instructions, followed by a finite suffix for return or exception handling. Distinguish dynamic machine transitions from auxiliary trace events. If 512 steps are insufficient for the chosen representation, document and prove the replacement bound and version the profile before acceptance. Longer programs in future profiles need a separate termination argument or clearly bounded claims.
 
