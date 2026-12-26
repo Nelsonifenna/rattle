@@ -1102,7 +1102,7 @@ impl Project {
             .unwrap_or_default()
     }
 
-    /// Take this snapshot before checking and call [`DependencyLocations::checked`] afterwards.
+    /// Take this snapshot before checking and call [`DependencyLocations::checked`] afterward.
     pub fn dependency_locations(&self) -> Result<DependencyLocations, String> {
         let file = normalize(&self.file);
         let folder = file.parent().unwrap_or(&file);

@@ -364,6 +364,37 @@ impl Drop for Room {
     }
 }
 
+#[test]
+fn the_single_file_resolver_keeps_its_choice_until_the_next_check() {
+    let room = Room::new("one-file");
+    let src = room.0.join("src");
+    let path = src.join("Entry.antt");
+    let second = src.join("Entry/Lib.antt");
+    std::fs::create_dir_all(src.join("Entry")).expect("module directory");
+    std::fs::write(room.0.join("antt-project.json"), r#"{"name":"Aa"}"#).expect("project");
+    std::fs::write(src.join("Lib.antt"), "pub mod Entry\n").expect("root");
+    std::fs::write(&path, "pub T : Type 1\nT = Type 0\n").expect("module");
+    let open = || crate::session::resolver_for(&path, antt_terms::StackBudget::UNLIMITED);
+    for keep in [false, true] {
+        let (name, mut resolver) = open().expect("one source");
+        // A check by need starts keeping texts after it has chosen the interfaces.
+        if keep {
+            resolver.kept().expect("project").keeps_texts(true);
+        }
+        std::fs::write(&second, "").expect("second spelling");
+        let text = resolver.read(&name).expect("the original choice");
+        assert_eq!(text.path.as_deref(), Some(path.as_path()));
+        assert!(open().is_err_and(|why| why.contains("two files")));
+        resolver.kept().expect("project").forget();
+        assert!(
+            resolver
+                .read(&name)
+                .is_err_and(|why| why.contains("two files"))
+        );
+        std::fs::remove_file(&second).expect("one spelling again");
+    }
+}
+
 const AA_NAT: &str = "pub data N : Type 0 where\n  z : N\n  s : N → N\n\nabbrev pub one : N\none = s z\n\nabbrev pub unread : N\nunread = z\n";
 const AA_MORE: &str = "from Aa.Nat use N, s, one\n\nabbrev pub two : N\ntwo = s one\n\nabbrev pub idle : N\nidle = one\n";
 const BB: &str = "from Aa.Nat use N\nfrom Aa.More use two\n\nabbrev pub three : N\nthree = two\n";

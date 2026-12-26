@@ -933,14 +933,16 @@ impl Modules for BuiltAsTexts<'_> {
 /// project's libraries; its place gives it a name that no `use` could write (`src/Prim.antt`, which every
 /// `use Prim.…` elsewhere would pass over for the prelude, in silence); or no chain of `mod` lines leads to it from its
 /// library's root module ([`tree`]). `stack`: the calling thread's budget.
+///
+/// Use the resolver for one check. It keeps the paths it inspected while choosing
+/// interfaces. Ask for a new resolver after changing a file or a mount.
 pub fn resolver_for(
     path: &std::path::Path,
     stack: antt_terms::StackBudget,
 ) -> Result<(String, Box<Resolve<'static>>), String> {
     let located = crate::project::Project::locate(path);
     let how = (stack, &crate::interface::Taken::Mounted);
-    resolver_under(path, located, how, Default::default())
-        .map_err(|no| no.refusal().message.to_string())
+    resolver_for_run(path, located, how).map_err(|no| no.refusal().message.to_string())
 }
 
 /// Why a file is no module of a library ([`resolver_for`]).
@@ -980,6 +982,16 @@ pub(crate) type Located = Result<Option<crate::project::Project>, String>;
 
 /// Which module a text is and how it finds its imports, or why it is no module of a library.
 pub(crate) type Found = Result<(String, Box<Resolve<'static>>), NoModule>;
+
+/// Start keeping path decisions before selecting the source and its interfaces.
+/// A check by need starts keeping texts later. It keeps the same path decisions.
+pub(super) fn resolver_for_run(
+    path: &std::path::Path,
+    located: Located,
+    how: (antt_terms::StackBudget, &crate::interface::Taken),
+) -> Found {
+    resolver_under(path, located, how, crate::project::Looked::for_a_run())
+}
 
 /// [`resolver_for`], given what the project file says of `path`: for a caller that keeps the answer, to see later
 /// whether it still stands. `looked` is told of what it and the resolver look at.

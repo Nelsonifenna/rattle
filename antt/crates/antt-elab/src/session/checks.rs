@@ -36,7 +36,7 @@ fn check_path_for(
         return try_check_path_on(path, located, src, opts, Road::Alone);
     }
     let how = (opts.limits.stack, &opts.interfaces);
-    match resolver_under(path, located, how, Default::default()) {
+    match resolver_for_run(path, located, how) {
         Ok((module, mut it)) => {
             let asked = (opts, (wanted, false), Gather::Nothing);
             check_by_need((path, src), &module, &mut *it, asked)
@@ -404,7 +404,7 @@ fn try_check_path_on(
     road: Road<'_>,
 ) -> Result<Checked, SessionRefused> {
     let how = (opts.limits.stack, &opts.interfaces);
-    let found = resolver_under(path, located, how, Default::default());
+    let found = resolver_for_run(path, located, how);
     try_check_found_on(src, found, opts, road)
 }
 
