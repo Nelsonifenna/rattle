@@ -129,6 +129,12 @@ def check(report, source, staged):
         require(event["leaf9"] == block["leaf9"] and event["routingView"] == block["routingViewId"]
                 and event["configHash"] == block["configHash"], "Block commitment, view or config differs")
     if report["source"]["source"] == "SDK Shellnet fixtures":
+        init, = (e for e in events if e["event"] == "avm.account.init")
+        block = by_id[init["block"]]
+        require(block["queueInternal"] == [] and block["incoming"] == [{
+            "kind": "external", "location": "consumed", "position": {"queueSeq": "1"},
+            "messageId": init["eventTxHash"], "destination": ":".join(init["source"]),
+        }], "SDK external delivery differs")
         wallet, = (e for e in events if e["event"] == "wallet.callback")
         request, reply = by_id[wallet["block"]]["internalMessages"]
         require(request["location"] == reply["location"] == "same-block"
@@ -174,11 +180,15 @@ def check(report, source, staged):
 
 
 def sdk_controls(report):
-    """Mutate the SDK wallet block only after the unchanged corpus passes."""
+    """Mutate the SDK blocks only after the unchanged corpus passes."""
+    init, = (e for e in report["checked"] if e["event"] == "avm.account.init")
+    external, = (b for b in report["blockAssertions"] if b["blockId"] == init["block"])
     event, = (e for e in report["checked"] if e["event"] == "wallet.callback")
     block, = (b for b in report["blockAssertions"] if b["blockId"] == event["block"])
     request, reply = block["internalMessages"]
     return (
+        (external, "incoming", [], "SDK external delivery differs"),
+        (external["incoming"][0], "destination", ":".join(["00" * 32] * 2), "SDK external delivery differs"),
         (report, "inclusion", "finalized", "Unsupported block trust"),
         (report, "networkConfig", "verified", "Unsupported block trust"),
         (event, "configHash", "00" * 32, "Block commitment, view or config differs"),

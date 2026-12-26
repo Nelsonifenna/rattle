@@ -472,6 +472,8 @@ fn evaluate(files: &mut Files, strict: bool, claim: &str) -> Result<Value> {
             "Comparison report exceeds the replay limit".into(),
         ));
     }
+    // A diagnostic can nest an observed value deeper than the input did.
+    wire::parse(&saved)?;
     files.insert("report.json".into(), saved);
     for (name, v) in [
         ("expected.json", json!(expected)),

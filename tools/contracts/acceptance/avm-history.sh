@@ -38,6 +38,9 @@ sed -i '/^name = "avm-host-verification-tests"$/,/^\]$/ { / "avm-block",/i\ "avm
 sed -i '/^\[dev-dependencies\]/a avm-event-binary-codec = { path = "../node/libs/avm-event-binary-codec" }' "$base/Cargo.toml"
 sed -i '/^name = "avm-host-verification-tests"$/,/^\]$/ { / "avm-event-capnp-codec",/i\ "avm-event-binary-codec",
 }' host/Cargo.lock
+sed -i '/^\[dev-dependencies\]/a sha2 = "=0.10.9"' "$base/Cargo.toml"
+sed -i '/^name = "avm-host-verification-tests"$/,/^\]$/ { / "serde_json",/a\ "sha2",
+}' host/Cargo.lock
 # SDK tests embed CARGO_MANIFEST_DIR. Never share that executable across captures.
 export CARGO_TARGET_DIR="$work/target"
 export WC_REPORT="$work/history.json"

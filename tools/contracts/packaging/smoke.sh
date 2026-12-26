@@ -51,12 +51,24 @@ mv saved v2/adapters/near/tests/fork.rs
 mv v2/schemas/wc.json saved
 expect_exit 2 bundle install install v2 "$second"
 mv saved v2/schemas/wc.json
+for part in adapters/acki/build-history.sh adapters/acki/history.rs schemas/avm-history.json; do
+  mv "v2/$part" saved
+  expect_exit 2 bundle install install v2 "$second"
+  mv saved "v2/$part"
+done
 touch v2/extra
 expect_exit 2 bundle install install v2 "$second"
 mv v2/extra extra
 expect_exit 2 bundle install install v2 "$(printf '%064d' 0)"
 test "$(readlink install/current)" = versions/fixture-1
 bundle install install v2 "$second"
+test -x install/current/adapters/acki/build-history.sh
+driver history --help > history-help.txt
+grep -q 'require-settlement' history-help.txt
+grep -q 'expect-callback' history-help.txt
+expect_exit 2 driver history --target near-wasm-v1 --snapshot run --index-sha256 "$index" --out attempt
+test ! -e attempt
+expect_exit 5 driver audit avm-history --evidence run --index-sha256 "$index"
 fee="$source_dir/tests/fixtures/avm/router-fee.json"
 expect_exit 0 driver audit resources --evidence "$fee"
 jq -e '.findings | .route == "local-router-rules" and .charged == "1" and .unusedShells == "7"

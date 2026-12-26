@@ -13,6 +13,26 @@ pub(super) fn hash(s: &str) -> bool {
     hex_bytes(s, 32)
 }
 
+pub(super) fn requested(meta: &Value) -> Result<BTreeSet<String>> {
+    let Some(value) = meta.get("includeBlocks") else {
+        return Ok(BTreeSet::new());
+    };
+    let bad = || crate::invalid("Expected 1 to 62 distinct AVM block IDs");
+    // At least the account read and one event page use two of the 64 requests.
+    let ids = value
+        .as_array()
+        .filter(|v| (1..=62).contains(&v.len()))
+        .ok_or_else(bad)?;
+    let mut result = BTreeSet::new();
+    for id in ids {
+        let id = id.as_str().filter(|s| hash(s)).ok_or_else(bad)?;
+        if !result.insert(id.to_owned()) {
+            return Err(bad());
+        }
+    }
+    Ok(result)
+}
+
 pub(super) fn window(meta: &Value) -> Result<Option<(u32, u32)>> {
     let Some(value) = meta.get("eventWindow") else {
         return Ok(None);
@@ -110,6 +130,7 @@ impl Reader<'_> {
         account: &str,
         blocks: bool,
         window: Option<(u32, u32)>,
+        included: &BTreeSet<String>,
     ) -> Result<Value> {
         let url = format!("{}/graphql", self.endpoint.trim_end_matches('/'));
         let query = query(window);
@@ -172,6 +193,10 @@ impl Reader<'_> {
         }
         let mut captured = Vec::new();
         if blocks {
+            ids.extend(included.iter().cloned());
+            if self.calls + ids.len() > 64 {
+                return Err(incomplete("Provider call limit"));
+            }
             for id in ids {
                 let query = format!(
                     r#"{{ blockchain {{ block(hash: "{id}") {{ block_id seq_no thread_id data block_merkle_tree_leaves }} }} }}"#
@@ -201,6 +226,9 @@ impl Reader<'_> {
         if let Some((from, to)) = window {
             history["window"] = json!({"from":from,"to":to});
         }
+        if !included.is_empty() {
+            history["includeBlocks"] = json!(included);
+        }
         Ok(history)
     }
 }
@@ -223,7 +251,33 @@ mod tests {
             total: 0,
             endpoint: ORIGIN.into(),
         };
-        reader.events(&"ab".repeat(32), &"cd".repeat(32), true, bounds)
+        reader.events(
+            &"ab".repeat(32),
+            &"cd".repeat(32),
+            true,
+            bounds,
+            &BTreeSet::new(),
+        )
+    }
+
+    #[test]
+    fn select_only_distinct_block_ids_within_the_read_budget() {
+        let valid = "ab".repeat(32);
+        for value in [
+            json!([]),
+            json!(false),
+            json!([valid, valid]),
+            json!([valid.to_uppercase()]),
+            json!(["../block"]),
+            json!((0..63).map(|id| format!("{id:064x}")).collect::<Vec<_>>()),
+        ] {
+            assert!(requested(&json!({"includeBlocks":value})).is_err());
+        }
+        assert!(requested(&json!({})).unwrap().is_empty());
+        assert_eq!(
+            requested(&json!({"includeBlocks":[valid]})).unwrap(),
+            BTreeSet::from([valid])
+        );
     }
 
     #[test]

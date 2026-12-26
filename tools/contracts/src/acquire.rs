@@ -42,6 +42,9 @@ pub struct Capture {
     /// Preserve GraphQL block data and all 16 leaves for each indexed block
     #[arg(long, requires = "events")]
     event_blocks: bool,
+    /// Also capture this AVM block ID when the participant has no indexed event there
+    #[arg(long, requires = "event_blocks", value_name = "BLOCK_ID")]
+    include_block: Vec<String>,
     /// First included AVM event time in Unix seconds
     #[arg(long, requires_all = ["events", "event_to"])]
     event_from: Option<u32>,
@@ -312,6 +315,7 @@ impl Reader<'_> {
             return Err(invalid("Expected an AVM network discriminator"));
         }
         let window = events::window(meta)?;
+        let included = events::requested(meta)?;
         let url = format!(
             "{}/v2/account?account_id={account}&dapp_id={dapp}",
             self.endpoint.trim_end_matches('/')
@@ -331,7 +335,13 @@ impl Reader<'_> {
             "codeHash":readback["codeHash"],"algorithm":"BLAKE3","route":readback["route"],"shard":null,"state":"account-readback"})
         };
         if meta["events"] == true {
-            snapshot["events"] = self.events(dapp, account, meta["eventBlocks"] == true, window)?;
+            snapshot["events"] = self.events(
+                dapp,
+                account,
+                meta["eventBlocks"] == true,
+                window,
+                &included,
+            )?;
         }
         Ok(snapshot)
     }
@@ -511,6 +521,7 @@ fn collect(meta: &Value, saved: Option<&Files>) -> Result<(Value, Files)> {
         .any(|key| meta.get(key).is_some_and(|v| !v.is_boolean()))
         || meta["eventBlocks"] == true && meta["events"] != true
         || meta["events"] == true && meta["target"] != "acki-avm-v2"
+        || meta.get("includeBlocks").is_some() && meta["eventBlocks"] != true
         || meta.get("eventWindow").is_some() && meta["events"] != true
     {
         return Err(invalid("Event reads require an AVM account and --events"));
@@ -600,6 +611,9 @@ pub fn capture(a: Capture) -> Result<Value> {
         meta["events"] = json!(true);
         meta["eventBlocks"] = json!(a.event_blocks);
     }
+    if !a.include_block.is_empty() {
+        meta["includeBlocks"] = json!(a.include_block);
+    }
     let (result, files) = collect(&meta, None)?;
     let index = evidence::write_bundle(&a.out, &files)?;
     let exit = if result["state"] == "no-observation" {
@@ -615,15 +629,20 @@ pub fn bind(args: Bind) -> Result<Value> {
 }
 fn restore(path: &std::path::Path, index: &str) -> Result<(Value, Files)> {
     let raw = evidence::verify_bundle(path, index)?;
+    Ok((reconstruct(&raw)?, raw))
+}
+
+/// Reissue every read against saved bytes only, including the original query and status.
+pub(crate) fn reconstruct(raw: &Files) -> Result<Value> {
     let meta = wire::parse(
         raw.get("request.json")
             .ok_or_else(|| incomplete("Capture request missing"))?,
     )?;
-    let (result, files) = collect(&meta, Some(&raw))?;
-    if files != raw {
+    let (result, files) = collect(&meta, Some(raw))?;
+    if &files != raw {
         return Err(incomplete("Saved files differ from reconstructed capture"));
     }
-    Ok((result, raw))
+    Ok(result)
 }
 
 pub fn events_report(path: &std::path::Path, index: &str) -> Result<Value> {

@@ -1,0 +1,238 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "WC/1 offline AVM history request and result",
+  "oneOf": [{"$ref": "#/$defs/request"}, {"$ref": "#/$defs/report"}],
+  "$defs": {
+    "hash": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "hashes": {"type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/hash"}},
+    "lock": {"oneOf": [{"$ref": "#/$defs/hash"}, {"type": "null"}]},
+    "count": {"type": "integer", "minimum": 0},
+    "u32": {"$ref": "#/$defs/count", "maximum": 4294967295},
+    "decimal": {"type": "string", "pattern": "^(0|[1-9][0-9]{0,38})$"},
+    "optionalDecimal": {"oneOf": [{"$ref": "#/$defs/decimal"}, {"type": "null"}]},
+    "address": {"type": "string", "pattern": "^[0-9a-f]{64}:[0-9a-f]{64}$"},
+    "delivery": {"enum": ["produced-only", "consumed-only", "produced-consumed", "same-block", "ambiguous"]},
+    "coins": {
+      "type": "array", "items": {
+        "type": "object", "additionalProperties": false, "required": ["currencyId", "amount"],
+        "properties": {"currencyId": {"$ref": "#/$defs/u32"}, "amount": {"$ref": "#/$defs/decimal"}}
+      }
+    },
+    "expectations": {
+      "type": "array", "maxItems": 256, "uniqueItems": true,
+      "items": {
+        "type": "object", "additionalProperties": false, "required": ["messageId", "remoteStatus", "bodySha256"],
+        "properties": {
+          "messageId": {"$ref": "#/$defs/hash"}, "remoteStatus": {"$ref": "#/$defs/u32"},
+          "bodySha256": {"$ref": "#/$defs/hash"}
+        }
+      }
+    },
+    "difference": {
+      "type": "object", "additionalProperties": false,
+      "required": ["expectation", "messageId", "callbackId", "path", "expected", "observed", "evidence"],
+      "properties": {
+        "expectation": {"$ref": "#/$defs/count", "maximum": 255}, "messageId": {"$ref": "#/$defs/hash"},
+        "callbackId": {"$ref": "#/$defs/hash"}, "evidence": {"$ref": "#/$defs/evidence", "minItems": 1},
+        "path": {"type": "string", "pattern": "^/findings/links/calls/(0|[1-9][0-9]*)/callback/(remoteStatus|bodySha256)$"},
+        "expected": {}, "observed": {}
+      },
+      "if": {"properties": {"path": {"pattern": "/remoteStatus$"}}},
+      "then": {"properties": {"expected": {"$ref": "#/$defs/u32"}, "observed": {"$ref": "#/$defs/u32"}}},
+      "else": {"properties": {"expected": {"$ref": "#/$defs/hash"}, "observed": {"$ref": "#/$defs/hash"}}}
+    },
+    "parser": {
+      "type": "object", "additionalProperties": false,
+      "required": ["sdk", "rust", "sdkChecksums", "sourceSha256", "builderSha256", "runnerSha256", "network"],
+      "properties": {
+        "sdk": {"const": "0.7.7"}, "rust": {"const": "1.98.0"}, "network": {"const": false},
+        "sdkChecksums": {"const": "c890867186550d75204867397b347033a115086970f6d960035c6e4883e252ff"},
+        "sourceSha256": {"$ref": "#/$defs/hash"}, "builderSha256": {"$ref": "#/$defs/hash"},
+        "runnerSha256": {"$ref": "#/$defs/hash"}
+      }
+    },
+    "request": {
+      "type": "object", "additionalProperties": false,
+      "required": ["schema", "captures", "bases", "projectLockSha256", "systemMintersSha256",
+        "parser", "requireCallback", "expectCallback", "requireSettlement"],
+      "properties": {
+        "schema": {"const": "wc/avm-history-request/1"},
+        "captures": {"$ref": "#/$defs/hashes", "minItems": 1, "maxItems": 16},
+        "bases": {"$ref": "#/$defs/hashes", "maxItems": 15},
+        "projectLockSha256": {"$ref": "#/$defs/lock"}, "systemMintersSha256": {"$ref": "#/$defs/hash"},
+        "parser": {"$ref": "#/$defs/parser"}, "requireSettlement": {"type": "boolean"},
+        "requireCallback": {"$ref": "#/$defs/hashes", "maxItems": 256},
+        "expectCallback": {"$ref": "#/$defs/expectations"}
+      }
+    },
+    "coverage": {
+      "type": "object", "additionalProperties": false,
+      "required": ["captures", "bases", "blocks", "additionalBlocks", "events", "missingMessageLinks", "sdkConfigMatches"],
+      "properties": {
+        "captures": {"type": "integer", "minimum": 1, "maximum": 16},
+        "bases": {"$ref": "#/$defs/count", "maximum": 15}, "blocks": {"$ref": "#/$defs/count", "minimum": 1},
+        "events": {"$ref": "#/$defs/count"}, "additionalBlocks": {"$ref": "#/$defs/count"},
+        "missingMessageLinks": {"$ref": "#/$defs/count"}, "sdkConfigMatches": {"$ref": "#/$defs/count"}
+      }
+    },
+    "gaps": {
+      "type": "array",
+      "items": {"type": "object", "required": ["code"], "properties": {"code": {"type": "string", "minLength": 1}}}
+    },
+    "counts": {"type": "object", "additionalProperties": {"$ref": "#/$defs/count"}},
+    "local": {
+      "type": "object", "additionalProperties": false, "required": ["producer", "output", "consumer"],
+      "properties": {
+        "producer": {"$ref": "#/$defs/u32"}, "output": {"$ref": "#/$defs/u32"}, "consumer": {"$ref": "#/$defs/u32"}
+      }
+    },
+    "evidence": {
+      "type": "array", "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["block", "queueIndex", "location", "position", "routingView", "configHash", "providerThread"],
+        "properties": {
+          "block": {"$ref": "#/$defs/hash"}, "queueIndex": {"$ref": "#/$defs/count"},
+          "routingView": {"$ref": "#/$defs/hash"}, "configHash": {"$ref": "#/$defs/hash"},
+          "providerThread": {"type": "string", "pattern": "^[0-9a-f]{68}$"},
+          "location": {"enum": ["same-block", "consumed", "produced"]}, "position": {"type": "object"}
+        },
+        "oneOf": [
+          {"properties": {"location": {"const": "same-block"}, "position": {"$ref": "#/$defs/local"}}},
+          {"properties": {"location": {"const": "consumed"}, "position": {
+            "additionalProperties": false, "required": ["queueSeq"],
+            "properties": {"queueSeq": {"$ref": "#/$defs/decimal"}}
+          }}},
+          {"properties": {"location": {"const": "produced"}, "position": {
+            "additionalProperties": false, "required": ["sourceThread", "sourceBlockId", "destinationSlot", "index"],
+            "properties": {
+              "sourceThread": {"type": "string", "pattern": "^[0-9a-f]{68}$"}, "sourceBlockId": {"$ref": "#/$defs/hash"},
+              "destinationSlot": {"$ref": "#/$defs/count", "maximum": 65535}, "index": {"$ref": "#/$defs/u32"}
+            }
+          }}}
+        ]
+      }
+    },
+    "links": {
+      "type": "object", "additionalProperties": false, "required": ["trust", "gaps", "calls", "counts"],
+      "properties": {
+        "trust": {"const": "relative-to-supplied-blocks"}, "gaps": {"$ref": "#/$defs/gaps"},
+        "counts": {"$ref": "#/$defs/counts", "required": ["calls", "sameDapp", "paired", "callbacks", "gaps"]},
+        "calls": {
+          "type": "array", "items": {
+            "type": "object", "additionalProperties": false,
+            "required": ["messageId", "source", "destination", "sameDapp", "deploy", "method", "handler", "reserveShells",
+              "value", "bodyBytes", "bodySha256", "delivery", "callback", "evidence", "activePartition", "terminalStatus"],
+            "properties": {
+              "messageId": {"$ref": "#/$defs/hash"}, "activePartition": {"const": "unknown"},
+              "terminalStatus": {"const": "unknown"}, "sameDapp": {"type": "boolean"}, "deploy": {"type": "boolean"},
+              "source": {"$ref": "#/$defs/address"}, "destination": {"$ref": "#/$defs/address"},
+              "method": {"$ref": "#/$defs/decimal"}, "handler": {"$ref": "#/$defs/optionalDecimal"},
+              "reserveShells": {"$ref": "#/$defs/decimal"}, "value": {"$ref": "#/$defs/coins"},
+              "bodyBytes": {"$ref": "#/$defs/u32"}, "bodySha256": {"$ref": "#/$defs/hash"},
+              "delivery": {"$ref": "#/$defs/delivery"},
+              "evidence": {"$ref": "#/$defs/evidence", "minItems": 1},
+              "callback": {
+                "type": ["object", "null"], "additionalProperties": false,
+                "required": ["messageId", "delivery", "remoteStatus", "method", "value", "reserveShells",
+                  "bodyBytes", "bodySha256", "bothDelivered", "values", "handlerOutcome", "evidence"],
+                "properties": {
+                  "messageId": {"$ref": "#/$defs/hash"}, "bothDelivered": {"type": "boolean"},
+                  "remoteStatus": {"$ref": "#/$defs/u32"}, "method": {"$ref": "#/$defs/decimal"},
+                  "bodyBytes": {"$ref": "#/$defs/u32"}, "bodySha256": {"$ref": "#/$defs/hash"},
+                  "delivery": {"$ref": "#/$defs/delivery"}, "reserveShells": {"$ref": "#/$defs/decimal"},
+                  "value": {"$ref": "#/$defs/coins"},
+                  "values": {"type": "array", "items": {
+                    "type": "object", "additionalProperties": false,
+                    "required": ["currencyId", "request", "callback", "moreIn", "difference"],
+                    "properties": {
+                      "currencyId": {"$ref": "#/$defs/u32"}, "request": {"$ref": "#/$defs/optionalDecimal"},
+                      "callback": {"$ref": "#/$defs/optionalDecimal"}, "moreIn": {"enum": ["request", "callback", "neither"]},
+                      "difference": {"$ref": "#/$defs/decimal"}
+                    }
+                  }},
+                  "handlerOutcome": {"const": "unknown"}, "evidence": {"$ref": "#/$defs/evidence", "minItems": 1}
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "ledger": {
+      "type": "object", "additionalProperties": false,
+      "required": ["scope", "currencyId", "settlement", "counts", "groups", "balances", "paired", "gaps"],
+      "properties": {
+        "scope": {"const": "block-totals"}, "currencyId": {"const": 2}, "settlement": {"const": "unknown"},
+        "counts": {"$ref": "#/$defs/counts", "required": ["deliveries", "receivers", "paired", "equalCredits", "checkedBalances", "gaps"]},
+        "groups": {"type": "array", "items": {
+          "type": "object", "additionalProperties": false,
+          "required": ["block", "receiver", "messages", "otherInputs", "reserveShells", "attachedShells", "reason1Credit", "reason1Burn", "comparison"],
+          "properties": {
+            "block": {"$ref": "#/$defs/hash"}, "receiver": {"$ref": "#/$defs/address"},
+            "messages": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/hash"}},
+            "otherInputs": {"$ref": "#/$defs/count"}, "reserveShells": {"$ref": "#/$defs/decimal"},
+            "attachedShells": {"$ref": "#/$defs/decimal"}, "reason1Credit": {"$ref": "#/$defs/optionalDecimal"},
+            "reason1Burn": {"$ref": "#/$defs/optionalDecimal"}, "comparison": {"enum": ["mixed-inputs", "unobserved", "equal", "different"]}
+          }
+        }},
+        "balances": {"type": "array", "items": {
+          "type": "object", "additionalProperties": false,
+          "required": ["account", "block", "before", "after", "debit", "credit", "burn", "netChecked", "records"],
+          "properties": {
+            "account": {"$ref": "#/$defs/address"}, "block": {"$ref": "#/$defs/hash"},
+            "before": {"$ref": "#/$defs/optionalDecimal"}, "after": {"$ref": "#/$defs/optionalDecimal"},
+            "debit": {"$ref": "#/$defs/decimal"}, "credit": {"$ref": "#/$defs/decimal"},
+            "burn": {"$ref": "#/$defs/decimal"}, "netChecked": {"type": "boolean"},
+            "records": {"type": "array", "items": {"$ref": "#/$defs/count"}}
+          }
+        }},
+        "paired": {"type": "array", "items": {
+          "type": "object", "additionalProperties": false, "required": ["block", "messageId", "position"],
+          "properties": {"block": {"$ref": "#/$defs/hash"}, "messageId": {"$ref": "#/$defs/hash"}, "position": {"$ref": "#/$defs/local"}}
+        }},
+        "gaps": {"$ref": "#/$defs/gaps"}
+      }
+    },
+    "report": {
+      "type": "object", "additionalProperties": false,
+      "required": ["schema", "operation", "target", "projectLockSha256", "projectBinding", "historySha256", "parser",
+        "network", "genesis", "genesisTrust", "anchor", "attestation", "inclusion", "finality", "settlement",
+        "historicalEligible", "runtimeAdmission", "implementationEquivalence", "coverage", "findings", "gaps",
+        "requireCallback", "expectCallback", "matchedCallbackPrefix", "firstMismatch", "requireSettlement", "exit"],
+      "properties": {
+        "schema": {"const": "wc/avm-history/1"}, "operation": {"enum": ["history", "audit"]},
+        "target": {"const": "acki-avm-v2"}, "projectLockSha256": {"$ref": "#/$defs/lock"},
+        "projectBinding": {"enum": ["unbound", "recorded-only", "lock-digest"]},
+        "historySha256": {"$ref": "#/$defs/hash"}, "indexSha256": {"$ref": "#/$defs/hash"},
+        "parser": {"$ref": "#/$defs/parser"}, "network": {"type": "string", "minLength": 1},
+        "genesis": {"type": "string", "minLength": 1}, "genesisTrust": {"const": "configured"},
+        "anchor": {"const": "unverified"}, "attestation": {"const": "unverified"},
+        "inclusion": {"const": "relative-to-supplied-block-id"}, "finality": {"const": "unverified"},
+        "settlement": {"const": "unknown"}, "historicalEligible": {"const": false},
+        "runtimeAdmission": {"const": "not-run"}, "implementationEquivalence": {"const": "not-proved"},
+        "coverage": {"$ref": "#/$defs/coverage"}, "gaps": {"$ref": "#/$defs/gaps"},
+        "findings": {
+          "type": "object", "additionalProperties": false, "required": ["links", "ledger"],
+          "properties": {"links": {"$ref": "#/$defs/links"}, "ledger": {"$ref": "#/$defs/ledger"}}
+        },
+        "requireCallback": {"$ref": "#/$defs/hashes", "maxItems": 256},
+        "expectCallback": {"$ref": "#/$defs/expectations"}, "matchedCallbackPrefix": {"$ref": "#/$defs/count", "maximum": 256},
+        "firstMismatch": {"oneOf": [{"$ref": "#/$defs/difference"}, {"type": "null"}]},
+        "requireSettlement": {"type": "boolean"}, "exit": {"enum": [0, 4, 5]}
+      },
+      "allOf": [
+        {"if": {"properties": {"exit": {"const": 0}}},
+         "then": {"properties": {"gaps": {"maxItems": 0}, "requireSettlement": {"const": false},
+           "coverage": {"properties": {"events": {"minimum": 1}, "missingMessageLinks": {"const": 0}}}}},
+         "else": {"if": {"properties": {"exit": {"const": 5}}}, "then": {"properties": {"gaps": {"minItems": 1}}}}},
+        {"if": {"properties": {"exit": {"const": 4}}},
+         "then": {"properties": {"firstMismatch": {"type": "object"}, "expectCallback": {"minItems": 1}}},
+         "else": {"properties": {"firstMismatch": {"type": "null"}}}},
+        {"if": {"properties": {"projectBinding": {"const": "unbound"}}},
+         "then": {"properties": {"projectLockSha256": {"type": "null"}}},
+         "else": {"properties": {"projectLockSha256": {"$ref": "#/$defs/hash"}}}},
+        {"if": {"properties": {"operation": {"const": "audit"}}}, "then": {"required": ["indexSha256"]}}
+      ]
+    }
+  }
+}

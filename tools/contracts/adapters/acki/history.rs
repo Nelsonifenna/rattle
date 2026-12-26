@@ -2,6 +2,7 @@
 use super::*;
 use avm_event_binary_codec::{EventKind, OwnedEventValue as Field};
 use serde_json::json;
+use sha2::{Digest, Sha256};
 use std::io::Read;
 
 fn image(data: &str) -> Vec<u8> {
@@ -200,26 +201,35 @@ impl Images {
 }
 
 // An outbound bundle is evidence of production. It cannot establish delivery.
-fn related_messages(
-    queue: &avm_block::MessageQueueDelta<'_>,
+fn queue_records(
+    block: &avm_block::VerifiedAvmBlockPart<'_>,
     config: &avm_config::AvmExecutionConfig,
-    actors: &std::collections::BTreeSet<String>,
-) -> Vec<Value> {
+) -> (Vec<Value>, Vec<Value>) {
     use avm_message_codec::{MessageView, extra_currency_at, message_hash, parse_message_view};
+    let queue = block.apply_segment.message_queue_delta();
     let address =
         |a: avm_types::AccountAddress| format!("{}:{}", hex(&a.dapp_id), hex(&a.account_id));
     let mut messages = vec![];
+    let mut incoming = vec![];
     let mut record = |bytes: &[u8], location: &str, position: Value| {
         let view = parse_message_view(bytes, config).expect("canonical message");
+        let id = hex(&message_hash(&view));
+        if location != "produced" {
+            let (kind, dst) = match &view {
+                MessageView::External(m) => ("external", m.dst_account_address()),
+                MessageView::Internal(m) => ("internal", m.dst_account_address()),
+            };
+            incoming.push(
+                json!({"messageId":id, "kind":kind, "destination":address(dst),
+                "location":location, "position":position}),
+            );
+        }
         let MessageView::Internal(m) = view else {
             return;
         };
         let from = m.source_account_address();
         let to = m.dst_account_address();
         let (source, destination) = (address(from), address(to));
-        if !actors.contains(&source) && !actors.contains(&destination) {
-            return;
-        }
         let amounts = m.extra_currencies();
         let value = (0..usize::from(amounts.count))
             .map(|i| {
@@ -232,10 +242,11 @@ fn related_messages(
             "status":h.header.status_code
         }));
         messages.push(json!({
-            "messageId":hex(&message_hash(&view)), "location":location, "position":position,
+            "messageId":id, "location":location, "position":position,
             "source":source, "destination":destination, "sameDapp":from.dapp_id==to.dapp_id,
             "method":m.method_id().to_string(), "deploy":m.is_deploy(), "vmCredit":m.is_vm_credit(),
             "reserveShells":m.fuel_fee_shells().to_string(), "value":value,
+            "bodyBytes":m.body().len(), "bodySha256":hex(&Sha256::digest(m.body())),
             "handler":m.callback_request().map(|r| r.request.handler_method_id.to_string()),
             "callback":callback
         }));
@@ -261,10 +272,30 @@ fn related_messages(
                    "consumer":item.consumer_execution_ordinal}),
         );
     }
-    for bundle in &queue.produced_internal_message_bundles {
-        for (index, span) in bundle.message_offsets.windows(2).enumerate() {
+    // The parsed delta has no owned bundles. The SDK keeps them in a separate
+    // verified directory indexed by destination slot. Occupied slots can be sparse.
+    let expected = block
+        .section_directory
+        .iter()
+        .find(|entry| entry.section_kind == avm_block::SectionKind::ProducedInternalMessageBundles)
+        .map_or(0, |entry| entry.item_count);
+    let mut found = 0;
+    for slot in 0..config.limits.max_produced_message_thread_slots {
+        let Some(bundle) = avm_block::lookup_produced_internal_message_bundle_by_slot(block, slot)
+            .expect("verified produced bundle")
+        else {
+            continue;
+        };
+        assert_eq!(bundle.dst_thread_slot, slot);
+        found += 1;
+        let (offsets, trailing) = bundle.message_offsets_bytes.as_chunks::<4>();
+        assert!(trailing.is_empty());
+        assert_eq!(offsets.len(), bundle.message_count as usize + 1);
+        for (index, span) in offsets.windows(2).enumerate() {
+            let start = u32::from_le_bytes(span[0]) as usize;
+            let end = u32::from_le_bytes(span[1]) as usize;
             record(
-                &bundle.message_bytes_blob[span[0] as usize..span[1] as usize],
+                &bundle.message_bytes_blob[start..end],
                 "produced",
                 json!({"sourceThread":hex(&bundle.source_thread_id),
                       "sourceBlockId":hex(&bundle.source_block_id),
@@ -272,11 +303,24 @@ fn related_messages(
             );
         }
     }
-    messages
+    assert_eq!(found, expected, "produced bundle coverage");
+    (messages, incoming)
 }
 
-// These SDK blocks have no events. Check the consumed positions against the
-// original ranges, including external records skipped by related_messages.
+fn related_messages(messages: &[Value], actors: &std::collections::BTreeSet<String>) -> Vec<Value> {
+    messages
+        .iter()
+        .filter(|m| {
+            ["source", "destination"]
+                .iter()
+                .any(|key| actors.contains(m[key].as_str().unwrap()))
+        })
+        .cloned()
+        .collect()
+}
+
+// The three SDK blocks have no events. Check the consumed positions against the
+// original ranges and the two outbound bundles in sparse slot 11.
 #[test]
 fn wc_consumed_positions() {
     let c = network(
@@ -285,6 +329,7 @@ fn wc_consumed_positions() {
     );
     let ids = String::from_utf8(fixture("next-node-stand/blocks.txt")).unwrap();
     let mut total = 0;
+    let mut produced = 0;
     for id in ids.lines() {
         let bytes = stored_image(&fixture(&format!("next-node-stand/{id}")));
         let (commitment, part) = avm_part(&bytes);
@@ -308,7 +353,21 @@ fn wc_consumed_positions() {
                 }
             }
         }
-        for msg in related_messages(queue, &c.config, &actors) {
+        let (messages, incoming) = queue_records(&parsed, &c.config);
+        assert_eq!(incoming.len(), verified.message_hashes.len());
+        for (index, msg) in messages
+            .iter()
+            .filter(|m| m["location"] == "produced")
+            .enumerate()
+        {
+            assert_eq!(msg["position"]["destinationSlot"], 11);
+            assert_eq!(msg["position"]["index"], index);
+            produced += 1;
+        }
+        for msg in related_messages(&messages, &actors) {
+            if msg["location"] == "produced" {
+                continue;
+            }
             assert_eq!(msg["location"], "consumed");
             let dst = msg["destination"].as_str().unwrap().to_owned();
             let seq = msg["position"]["queueSeq"]
@@ -322,13 +381,14 @@ fn wc_consumed_positions() {
         assert!(positions.is_empty());
     }
     assert_eq!(total, 60);
+    assert_eq!(produced, 24);
 }
 
 #[test]
 fn wc_event_membership() {
-    let source = json("review/events.json");
-    let rows = source.as_array().unwrap();
-    assert!(!rows.is_empty());
+    let source = json("review/source.json");
+    let events = json("review/events.json");
+    let rows = events.as_array().unwrap();
     let mut evidence = vec![];
     // One entry per supplied block part, even when several indexed events
     // reference that same block. Account images are checked separately.
@@ -342,7 +402,15 @@ fn wc_event_membership() {
     let ids = rows
         .iter()
         .map(|row| row["block_id"].as_str().unwrap())
+        .chain(
+            source["includeBlocks"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|id| id.as_str().unwrap()),
+        )
         .collect::<std::collections::BTreeSet<_>>();
+    assert!(!ids.is_empty());
     for id in ids {
         let block_id = h32(id);
         let document = json(&format!("review/block-{id}.json"));
@@ -377,7 +445,15 @@ fn wc_event_membership() {
                 )
             })
             .collect();
-        let messages = related_messages(delta, &config.config, &actors);
+        let (queue, incoming) = queue_records(&parsed, &config.config);
+        assert_eq!(
+            incoming
+                .iter()
+                .map(|m| h32(m["messageId"].as_str().unwrap()))
+                .collect::<Vec<_>>(),
+            verified.message_hashes
+        );
+        let messages = related_messages(&queue, &actors);
         let segment = &parsed.apply_segment;
         let mut updates = Vec::new();
         for update in segment.account_updates() {
@@ -433,6 +509,7 @@ fn wc_event_membership() {
             "blockId":id, "leaf9":hex(carried.as_ref()), "routingViewId":hex(&header.routing_view_id),
             "configHash":hex(&config.config_hash), "matchesSdkConfig":config.config_hash == sdk_config_hash,
             "providerThread":block["thread_id"], "internalMessages":messages,
+            "queueInternal":queue, "incoming":incoming,
             "previousStateRoots":{
                 "accountStateRoot":hex(&before.account_state_root),
                 "codeRegistryRoot":hex(&before.code_registry_root),
@@ -447,9 +524,16 @@ fn wc_event_membership() {
         }));
         for row in rows.iter().filter(|r| r["block_id"] == id) {
             assert!(included(row, &verified), "event missing from block {id}");
-            let message = verified
-                .message_hashes
-                .contains(&h32(row["tx_hash"].as_str().unwrap()));
+            let actor = format!(
+                "{}:{}",
+                row["src_dapp_id"].as_str().unwrap(),
+                row["src_account"].as_str().unwrap()
+            );
+            let message = incoming
+                .iter()
+                .filter(|m| m["messageId"] == row["tx_hash"] && m["destination"] == actor)
+                .count()
+                == 1;
             let deployments = parsed
                 .code_deploy_records
                 .iter()
@@ -488,7 +572,6 @@ fn wc_event_membership() {
             );
         }
     }
-    let source = json("review/source.json");
     if source["source"] == "SDK Shellnet fixtures" {
         images.check_wallet_base(rows, &config.config);
     }
@@ -507,11 +590,15 @@ fn wc_event_membership() {
         .iter()
         .filter(|item| item["messageMatched"] != true)
         .count();
-    let report = json!({"source":source,"checked":evidence,"blockAssertions":block_assertions,"missingMessageLinks":missing,"inclusion":"relative-to-supplied-block-id",
+    let mut report = json!({"source":source,"checked":evidence,"blockAssertions":block_assertions,"missingMessageLinks":missing,"inclusion":"relative-to-supplied-block-id",
         "networkConfig":"hash-from-block-part","sdkConfigHash":hex(&sdk_config_hash),
         "chainOrder":"provider","state":"unknown",
         "anchor":"unverified","attestation":"unverified","finality":"unverified",
         "settlement":"unknown","historicalEligible":false});
+    if let Some(hash) = option_env!("WC_HISTORY_SOURCE_SHA256") {
+        report["reader"] = json!({"sourceSha256": hash,
+            "builderSha256":option_env!("WC_HISTORY_BUILDER_SHA256")});
+    }
     std::fs::write(
         std::env::var_os("WC_REPORT").unwrap(),
         serde_json::to_vec_pretty(&report).unwrap(),
