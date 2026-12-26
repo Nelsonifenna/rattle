@@ -70,6 +70,57 @@ fn callback_origin_must_match_the_block_that_consumed_the_request() {
 }
 
 #[test]
+fn a_consumed_reply_needs_a_send_in_the_request_block() {
+    for location in ["same-block", "consumed"] {
+        let mut request = call();
+        request["location"] = json!(location);
+        if location == "consumed" {
+            request["position"] = json!({"queueSeq":"7"});
+        }
+        let mut received = callback();
+        received["location"] = json!("consumed");
+        received["position"] = json!({"queueSeq":"8"});
+        let mut h = history(vec![request]);
+        h["blockAssertions"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"blockId":hash(10),"queueInternal":[received]}));
+        let links = links::analyze(&h).unwrap();
+        assert_eq!(links["counts"]["callbacks"], 0, "{location}");
+        assert!(links["calls"][0]["callback"].is_null());
+        let expected = [ExpectedCallback::parse(&[hash(5), "56".into(), digest(b"")]).unwrap()];
+        for (required, checks) in [(vec![hash(5)], &[][..]), (vec![], &expected[..])] {
+            let mut gaps = vec![];
+            assert_eq!(
+                callbacks(&links, &required, checks, &mut gaps).unwrap(),
+                (Value::Null, 0)
+            );
+            assert_eq!(
+                gaps,
+                vec![json!({"code":"REQUIRED_CALLBACK_UNOBSERVED","messageId":hash(5)})]
+            );
+        }
+
+        // The request's own send may be outside the capture.
+        let mut sent = callback();
+        sent["location"] = json!("produced");
+        sent["position"] = json!({"sourceThread":"00".repeat(34),"sourceBlockId":hash(7),"index":0,"destinationSlot":4});
+        h["blockAssertions"][0]["queueInternal"]
+            .as_array_mut()
+            .unwrap()
+            .push(sent);
+        let links = links::analyze(&h).unwrap();
+        assert_eq!(links["calls"][0]["callback"]["bothDelivered"], true);
+        let mut gaps = vec![];
+        assert_eq!(
+            callbacks(&links, &[], &expected, &mut gaps).unwrap(),
+            (Value::Null, 1)
+        );
+        assert!(gaps.is_empty());
+    }
+}
+
+#[test]
 fn follow_deploy_replies_without_charging_an_ordinary_delivery() {
     let mut request = call();
     request["deploy"] = json!(true);

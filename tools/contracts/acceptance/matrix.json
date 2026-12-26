@@ -280,7 +280,7 @@
       "id": "A10",
       "requirement": "Two latest reads, event-only data and consumed status cannot claim common finalized snapshot or historical pass",
       "gate_status": "verified",
-      "scope": "Two latest reads, event-only input and consumed status cannot prove a common cut. Recheck both IDs, cursors and block links. The SDK verifies two of five indexed rows against leaf 9. Check 60 consumed positions and 24 sends in sparse slot 11 across three stand blocks. Compare the SDK and block config hashes. Rebuild range bases from audited reads and check the address, image size and old hash. Three saved calls match across blocks. Three delivered requests have replies with remote statuses 0, 1006 and 1704. Check the reply block and local execution order when known. Handler outcomes, active routing rules, anchor and finality remain unknown",
+      "scope": "Two latest reads, event-only input and consumed status cannot prove a common cut. Recheck both IDs, cursors and block links. The SDK verifies two of five indexed rows against leaf 9. Check 60 consumed positions and 24 sends in sparse slot 11 across three stand blocks. Compare the SDK and block config hashes. Rebuild range bases from audited reads and check the address, image size and old hash. Three saved calls match across blocks. Three delivered requests have replies with remote statuses 0, 1006 and 1704. The block that consumed the request must show the reply being sent. Check local execution order for same-block pairs. Handler outcomes, active routing rules, anchor and finality remain unknown",
       "evidence": [
         "tools/contracts/tests/offline.rs#a10_provider_observations_cannot_establish_a_finalized_cut",
         "tools/contracts/tests/offline.rs#capture_checks_the_project_and_event_window_before_reading",
@@ -301,6 +301,7 @@
         "tools/contracts/acceptance/blocks.py#Events differ from the staged capture",
         "tools/contracts/src/avm_history/tests.rs#a_callback_can_report_failure_without_proving_handler_execution",
         "tools/contracts/src/avm_history/tests.rs#callback_origin_must_match_the_block_that_consumed_the_request",
+        "tools/contracts/src/avm_history/tests.rs#a_consumed_reply_needs_a_send_in_the_request_block",
         "tools/contracts/src/avm_history/tests.rs#follow_deploy_replies_without_charging_an_ordinary_delivery",
         "tools/contracts/src/avm_history/tests.rs#an_external_call_without_outputs_still_identifies_the_participant",
         "tools/contracts/src/avm_history/tests.rs#a_produced_callback_cannot_satisfy_a_delivery_requirement",
@@ -308,6 +309,7 @@
         "tools/contracts/src/avm_history/tests.rs#check_status_then_body_in_request_order_and_keep_the_first_difference",
         "tools/contracts/acceptance/avm_history.py#Lost callback difference",
         "tools/contracts/acceptance/avm_history.py#check_pair",
+        "tools/contracts/acceptance/avm_history.py#check_reply_blocks",
         "tools/contracts/acceptance/avm_history.py#HISTORY_WORKER_FAILED",
         "tools/contracts/acceptance/avm_history.py#Schema accepted finality"
       ]

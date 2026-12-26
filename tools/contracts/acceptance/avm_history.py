@@ -71,6 +71,24 @@ def check_pair(report, history, message_id):
                     for e in evidence), "Wrong queue position")
 
 
+def check_reply_blocks(report, history):
+    """Verify delivered callbacks against the SDK queues, including requests with no recorded send."""
+    deliveries, replies = {}, {}
+    for block in history["blockAssertions"]:
+        for row in block["queueInternal"]:
+            if row["location"] in ("consumed", "same-block"):
+                deliveries.setdefault(row["messageId"], []).append(block["blockId"])
+            if row["location"] in ("produced", "same-block") and row["callback"]:
+                key = (row["callback"]["cause"], row["messageId"])
+                replies.setdefault(key, []).append(block["blockId"])
+    for call in report["findings"]["links"]["calls"]:
+        reply = call["callback"]
+        if reply and reply["bothDelivered"]:
+            received = deliveries.get(call["messageId"], [])
+            require(len(received) == 1 and replies.get((call["messageId"], reply["messageId"])) == received,
+                    "No matching reply sent by the block that consumed the request")
+
+
 def invoke(status, *args, env=None, code=None):
     run = subprocess.run([DRIVER, *args], env=env, capture_output=True, timeout=180)
     report = json.loads(run.stdout)
@@ -140,10 +158,10 @@ def main():
         return result
 
     report = verify(baseline, 0)
-    if args.require_paired_call:
-        history = read(baseline / "history.json")
-        for message_id in args.require_paired_call:
-            check_pair(report, history, message_id)
+    history = read(baseline / "history.json")
+    check_reply_blocks(report, history)
+    for message_id in args.require_paired_call:
+        check_pair(report, history, message_id)
     require(report["matchedCallbackPrefix"] == len(args.expect_callback), "Unmatched expected callback")
     if args.expect_callback:
         # Compare against an independently supplied expectation. Change one field at a time.

@@ -308,7 +308,7 @@ Keep the outer index digest separately. The audit checks each nested capture, re
 
 Use `--require-callback MESSAGE_ID` with the original request ID to require both deliveries. Repeat for more calls. This includes internal deploys with a callback handler. They carry `deploy: true` and stay out of the ordinary call ledger
 
-The reader checks the cause, handler and both addresses. If the blocks are known, the block that consumed the request must have sent the reply. For two local messages the execution ordinals must also match. `remoteStatus` belongs to the callee. The callback handler can still fail
+The reader checks the cause, handler and both addresses. The request can start outside the capture. The block that consumed it must show the reply being sent. For two local messages the execution ordinals must also match. `remoteStatus` belongs to the callee. The callback handler can still fail
 
 For an expected reply use `--expect-callback MESSAGE_ID STATUS BODY_SHA256` instead. Supply the decimal status and lowercase SHA-256 of the raw callback body from your application case. An empty body has the digest of zero bytes. The driver checks delivery, then status and body in the order you supply the requests. Use each request ID once
 

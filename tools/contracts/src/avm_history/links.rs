@@ -90,7 +90,11 @@ impl<'a> Message<'a> {
         {
             return false;
         }
-        if let (Some(call), Some(reply)) = (self.received, reply.sent) {
+        if let Some(call) = self.received {
+            // The consuming block lists every local and outbound message.
+            let Some(reply) = reply.sent else {
+                return false;
+            };
             if call.block["blockId"] != reply.block["blockId"] {
                 return false;
             }
