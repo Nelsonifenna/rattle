@@ -5,15 +5,22 @@ use std::process::Command;
 
 const CLI: &str = env!("CARGO_BIN_EXE_rattle-contract");
 const ORACLE: &str = env!("CARGO_BIN_EXE_wc-oracle");
+#[track_caller]
 fn invoke(bin: &str, args: &[&str], expected: i32) -> Value {
     let output = Command::new(bin).args(args).output().unwrap();
-    let data: Value = serde_json::from_slice(&output.stdout)
-        .unwrap_or_else(|_| panic!("{args:?}: {}", String::from_utf8_lossy(&output.stderr)));
-    assert_eq!(output.status.code(), Some(expected), "{args:?} {data}");
-    assert_eq!(data["exit"], expected);
-    assert_eq!(data["implementationEquivalence"], "not-proved");
+    assert_eq!(output.status.code(), Some(expected));
+    let data: Value = serde_json::from_slice(&output.stdout).unwrap_or_else(|error| {
+        panic!(
+            "invalid CLI JSON at line {}, column {}",
+            error.line(),
+            error.column()
+        )
+    });
+    assert_eq!(data["exit"].as_i64(), Some(i64::from(expected)));
+    assert!(data["implementationEquivalence"] == "not-proved");
     data
 }
+#[track_caller]
 fn command(args: &[&str], code: i32) -> Value {
     invoke(CLI, args, code)
 }
@@ -73,6 +80,29 @@ fn replay_verdict(report: &Value) {
         assert_eq!(replayed[key], report[key], "{key}");
     }
 }
+#[test]
+fn cli_failures_omit_arguments_and_child_output() {
+    fn failure_message(args: &[&str], expected: i32) -> String {
+        let Err(failure) = std::panic::catch_unwind(|| command(args, expected)) else {
+            panic!("expected the test helper to reject the result");
+        };
+        *failure.downcast::<String>().unwrap()
+    }
+
+    // Clap exits 2 without JSON. A successful init returns JSON and exits 0.
+    let dir = tempfile::tempdir().unwrap();
+    let project = dir.path().join("diagnostic-marker");
+    let out = project.to_str().unwrap();
+    let invalid = failure_message(&["diagnostic-marker"], 2);
+    let mismatch = failure_message(&["init", "--target", "near-wasm-v1", "--out", out], 1);
+    assert!(project.join("rattle-contract.json").is_file());
+    for message in [invalid, mismatch] {
+        for marker in ["diagnostic-marker", "Usage:", "wc/result/1"] {
+            assert!(!message.contains(marker));
+        }
+    }
+}
+
 #[test]
 fn near_projects_and_fixtures_exclude_wee_alloc() {
     let dir = tempfile::tempdir().unwrap();
