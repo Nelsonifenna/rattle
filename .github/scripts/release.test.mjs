@@ -18,7 +18,9 @@ function render(input) {
 
 test('List each open AnTT row once in the release notes', () => {
     const source = readFileSync(resolve(repo, 'antt/docs/soundness-record.md'), 'utf8')
-    const expected = [...source.matchAll(/^\| (\S+) \| .* \| [FSNQ] \| open\b/gm)].map(match => match[1])
+    const expected = source.split('\n')
+        .filter(row => /^\| [A-Z]\d[0-9a-z-]* \| /.test(row) && /^open\b/.test(row.split(' | ').at(-1)))
+        .map(row => row.split(' ')[1])
     const result = render(source)
     assert.equal(result.status, 0, result.stderr)
     const actual = result.stdout.match(/\b[A-Z]\d[0-9a-z-]*\b/g) ?? []
@@ -28,19 +30,31 @@ test('List each open AnTT row once in the release notes', () => {
 test('Keep the issue history and prose out of the list', () => {
     const record = [
         '- C1, what still fails',
+        '| where | reports | causes | open |',
         '| C1 | Dec 1 | a step | F | open (listed) |',
         '| C2 | Dec 2 | another step | F | Dec 3 |',
         '| N3 | Dec 3 | an extension | F | open (listed) |',
         '| E4 | Dec 3 | a name | S | open |',
         '| E5 | Dec 3 | an import | N | open |',
+        '| C28 | Oct 4 on | the class with no known instance | - | open (fix) |',
         '| A6 | Dec 3 | a query | Q | open |'
     ].join('\n')
     const result = render(record)
     assert.equal(result.status, 0, result.stderr)
     assert.match(result.stdout, /C1, N3/)
-    assert.doesNotMatch(result.stdout, /C2|a step|what still fails/)
-    for (const bad of ['', record + '\n' + record, record.replace('| E5 |', '| ? |')]) {
-        assert.equal(render(bad).status, 1)
+    assert.match(result.stdout, /\*\*-\*\* \(1\) [^\n]+\n\n  C28\n/)
+    assert.doesNotMatch(result.stdout, /\bC2\b|a step|what still fails/)
+    for (const bad of [
+        '',
+        record + '\n' + record,
+        record.replace('| E5 |', '| ? |'),
+        record.replace('| F | open (listed)', '| X | open (listed)'),
+        record.replace('| - | open (fix)', '| open (fix)'),
+        record.replace('| - | open (fix)', '|  | open (fix)')
+    ]) {
+        const failed = render(bad)
+        assert.equal(failed.status, 1)
+        assert.equal(failed.stdout, '')
     }
 })
 

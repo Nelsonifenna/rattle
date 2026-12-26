@@ -104,7 +104,7 @@ rattle-wasm verify --from-mir
 
 Expect `Order 17` and `Total 42` on separate lines. The [proof](proofs/output/src/HeapReport.antt) checks all 77 ways the allocator can retry or finish. Nine end in heap overflow. Those paths print only `Order 17`. The other 68 print both lines. The certificate reports 69 distinct MIR traces
 
-On two logical CPUs, `prove` took about 11 minutes for this example. `verify` repeats the check. If AnTT reaches a time or memory limit, the result stays unproved
+On two logical CPUs of a Ryzen 7 3700X with Node.js 24.21.0, `prove --from-mir` took 9 min 41 s. Running `verify --from-mir --emit-antt review` took 10 min 14 s. Each run started with an empty cache. If AnTT reaches a time or memory limit, the result stays unproved
 
 This check covers one heap initialization and up to 64 writes to stdout before or after it. Use [the Counter proof](#check-every-counter-path) for the source contract, timeouts and output limits
 
