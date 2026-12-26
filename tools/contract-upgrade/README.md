@@ -50,11 +50,13 @@ The first command exits with 0. The second exits with 1. Use `base`, `maxWeak` o
 
 | Exit | Result | What the check found |
 |---|---|---|
-| 0 | PASS | All required client proofs passed |
-| 1 | FAIL | A client lost a guarantee at a specific call with a checked witness |
+| 0 | PASS | All required callers passed or the regression suite matched every expected result |
+| 1 | FAIL | A caller lost a guarantee at a specific call, or the regression suite found an unexpected result |
 | 2 | BLOCKED | The check could not read its inputs, run a required build or save its report |
 | 3 | INCONCLUSIVE | A goal stayed open without a matching witness, or the proof ran out of budget |
 
-Use `--out DIR` to keep the report and build logs in a new directory. If the directory exists, the check leaves it untouched and exits with 2. Each result names the caller, proof, old and new clauses and the exact Bazel command to run from this directory. The two provider IDs cover the source, proof and BUILD file of each fixture. The report also records the checkout, local changes, checker files, release compiler and Bazel version
+A failed build blocks the decision even when another caller already lost a guarantee. An open goal needs a proof diagnostic for that caller. Bazel can report it on the library target, its `.tests` target or both
+
+Use `--out DIR` to keep the report and build logs in a new directory outside the caller project. If the directory exists, the check leaves it untouched and exits with 2. Each result names the caller, proof, old and new clauses and the exact Bazel command to run from this directory. The two provider IDs cover the source, proof and BUILD file of each fixture. The report also records the checkout, local changes, checker files, release compiler and Bazel version
 
 Each result lists the client target, the provider contract it assumes and the checks left out. The provider and core contract digests identify the files Bazel built. Look up the core digest under `core` in `results.json`

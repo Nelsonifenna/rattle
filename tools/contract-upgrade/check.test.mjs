@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -27,7 +27,7 @@ test('Tie a refusal to the actual condition and the client that calls the librar
     assert.equal(result.witness.runtimeObserved, false)
     for (const [before, after] of [
         ['< 50', '< 75'], ['= 75', '= 74'], ['line 5', 'line 6'], ['f-requires', 'returns'],
-        ['narrower_keep75', 'base_keep75'], ['keep75.rt', 'other.rt']
+        ['keep75.rt', 'other.rt']
     ]) {
         const output = failure.output.replace(before, after)
         assert.equal(classify({ exit: 1, output }, fixed, providers).status, 'INCONCLUSIVE', output)
@@ -37,16 +37,73 @@ test('Tie a refusal to the actual condition and the client that calls the librar
     assert.equal(classify(failure, fixed, changed).status, 'INCONCLUSIVE')
 })
 
-test('An open goal or exhausted proof budget cannot establish a lost guarantee', () => {
+test('Accept either theorem of the caller and keep one witness when both fail', () => {
     const { clients, providers } = fixtures()
     const fixed = clients.find(c => c.id === 'narrower_keep75')
+    const library = failure.output
+    const tests = library.replace('keep75 failed', 'keep75.tests failed')
+    for (const output of [tests, library + '\n' + tests, tests + '\n' + library]) {
+        const result = classify({ exit: 1, output }, fixed, providers)
+        assert.equal(result.status, 'FAIL', output)
+        assert.equal(result.witness.input, 75)
+    }
+    const different = tests.replace('input = 75', 'input = 73')
+    assert.equal(classify({ exit: 1, output: library + '\n' + different }, fixed, providers).status, 'INCONCLUSIVE')
+})
+
+test('Keep open goals and proof budgets separate from build failures', () => {
+    const { clients, providers } = fixtures()
+    const fixed = clients.find(c => c.id === 'narrower_keep75')
+    const header = failure.output.split('\n')[0]
+    for (const output of [
+        failure.output + '\nproof budget exhausted',
+        failure.output.replace('input = 75', 'input = 52'),
+        header + '\nerror: proof budget exhausted'
+    ]) assert.equal(classify({ exit: 1, output }, fixed, providers).status, 'INCONCLUSIVE', output)
     for (const result of [
+        { blocked: 'missing tool' },
+        { exit: 37, output: 'FATAL: bazel crashed due to an internal error' },
         { exit: 3, output: failure.output },
-        { exit: 1, output: failure.output + '\nproof budget exhausted' },
         { exit: 1, output: 'open goal returns' },
+        { exit: 1, output: 'ERROR: No space left on device' },
+        { exit: 1, output: header + '\nerror: compiler failed' },
+        { exit: 1, output: failure.output.replace('narrower_keep75', 'base_keep75') },
+        { exit: 1, output: failure.output.replace('keep75 failed', 'keep75.tests.extra failed') },
+        { exit: 1, output: failure.output + '\n' + failure.output.replace('narrower_keep75', 'base_keep75') },
         { exit: 0, output: 'Analysis succeeded' }
-    ]) assert.equal(classify(result, fixed, providers).status, 'INCONCLUSIVE')
-    assert.equal(classify({ blocked: 'missing tool' }, fixed, providers).status, 'BLOCKED')
+    ]) assert.equal(classify(result, fixed, providers).status, 'BLOCKED', result.output)
+})
+
+test('One crashed caller blocks the upgrade even if another caller lost a guarantee', () => {
+    const crash = { exit: 37, output: 'FATAL: bazel crashed due to an internal error' }
+    for (const id of ['wider_under50', 'narrower_under50']) {
+        const report = evaluate(fixtures(), target => {
+            if (target === id) return crash
+            return target === 'narrower_keep75' ? failure : pass
+        })
+        assert.equal(report.results.find(r => r.id === id).status, 'BLOCKED')
+        assert.equal(report.results.find(r => r.id === 'narrower_keep75').status, 'FAIL')
+        assert.equal(report.decisions[id.split('_')[0]], 'BLOCKED')
+        assert.equal(report.regression, 'BLOCKED')
+    }
+})
+
+test('Reject reports inside the caller project before creating the first directory', t => {
+    const temp = mkdtempSync(join(tmpdir(), 'caller-out-'))
+    t.after(() => rmSync(temp, { recursive: true, force: true }))
+    const link = join(temp, 'project')
+    symlinkSync(root, link, 'dir')
+    const folder = 'test-report-' + process.pid
+    const child = join(root, folder)
+    assert.equal(existsSync(child), false)
+    t.after(() => rmSync(child, { recursive: true, force: true }))
+    for (const parent of [root, link]) {
+        const args = ['check.mjs', '--source', join(temp, 'absent'), '--out', join(parent, folder, 'nested')]
+        const result = spawnSync(process.execPath, args, { cwd: root, encoding: 'utf8' })
+        assert.equal(result.status, 2)
+        assert.match(result.stderr, /outside the caller project/)
+        assert.equal(existsSync(child), false)
+    }
 })
 
 test('A provider, baseline or input problem blocks the affected clients', () => {

@@ -112,23 +112,47 @@ export function witness(client, providers) {
     }
 }
 
+// Bazel can finish the library theorem, the test theorem or both first.
+function clientProofs(output, id) {
+    const proofs = []
+    const labels = new Set(['//:' + id, '//:' + id + '.tests'])
+    for (const line of output.split('\n')) {
+        const match = line.match(/^ERROR: (?:.*: )?Checking the theorem of (\S+) failed:/)
+        if (match) {
+            if (!labels.has(match[1])) return []
+            proofs.push([])
+        } else if (proofs.length) {
+            proofs.at(-1).push(line)
+        }
+    }
+    return proofs
+}
+
 export function classify(result, client, providers) {
     if (result.blocked) return { status: 'BLOCKED', reason: result.blocked }
     if (result.exit === 0 && result.artifacts) return { status: 'PASS', reason: 'The client proof passed.' }
+    const blocked = { status: 'BLOCKED', reason: 'Bazel did not report a proof result for ' + client.id + '.' }
+    if (result.exit !== 1) return blocked
+    const proofs = clientProofs(result.output, client.id)
+    if (!proofs.length) return blocked
     const expected = witness(client, providers)
     const call = client.source.call
-    const lines = result.output.split('\n')
-    const goals = lines.filter(line => /^ +goal /.test(line))
-    const errors = lines.filter(line => line.startsWith('error: '))
-    const budget = /exhausted|timed out|memory limit|proof budget|out of fuel/i.test(result.output)
-    if (!budget && expected && result.exit === 1 && errors.length === 1 && goals.length === 1 &&
-        errors[0] === "error: `keep` has goals that its tactic doesn't prove" &&
-        lines.some(line => line.includes('Checking the theorem of //:' + client.id + ' failed:')) &&
-        lines.some(line => line.startsWith(' --> ' + call.file + ':')) &&
-        goals[0].trim() === 'goal ' + expected.goal + ', line ' + call.line + ' : ⟦' + expected.condition + '⟧ where ' + expected.binding) {
-        return { status: 'FAIL', reason: expected.reason, witness: { ...expected, runtimeObserved: false }, goal: goals[0].trim() }
+    const goals = new Set()
+    let matched = Boolean(expected)
+    for (const lines of proofs) {
+        const errors = lines.filter(line => line.startsWith('error: '))
+        const open = lines.filter(line => /^ +goal /.test(line)).map(line => line.trim())
+        const budget = lines.some(line => /proof budget|out of fuel|(?:step|memory|time)[ -]limit/i.test(line))
+        const unproved = errors.includes("error: `keep` has goals that its tactic doesn't prove") && open.length
+        if (!budget && !unproved) return blocked
+        for (const goal of open) goals.add(goal)
+        matched &&= !budget && errors.length === 1 && open.length === 1 &&
+            lines.some(line => line.startsWith(' --> ' + call.file + ':')) &&
+            open[0] === 'goal ' + expected.goal + ', line ' + call.line + ' : ⟦' + expected.condition + '⟧ where ' + expected.binding
     }
-    return { status: 'INCONCLUSIVE', reason: 'The proof stopped without a matching witness.', goals: goals.map(s => s.trim()) }
+    if (matched)
+        return { status: 'FAIL', reason: expected.reason, witness: { ...expected, runtimeObserved: false }, goal: [...goals][0] }
+    return { status: 'INCONCLUSIVE', reason: 'The proof stopped without a matching witness.', goals: [...goals] }
 }
 
 export function decision(results) {

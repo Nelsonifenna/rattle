@@ -3,7 +3,7 @@ import { deepStrictEqual } from 'node:assert'
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, join, resolve, sep } from 'node:path'
 import { parseArgs } from 'node:util'
 import { classify, decision, fixtures, read, root, sha, versions } from './claims.mjs'
 
@@ -137,7 +137,17 @@ export function evaluate(inputs, compile) {
     return { providers, results, decisions, regression }
 }
 
+function outsideProject(path) {
+    let dir = resolve(path)
+    while (!existsSync(dir)) dir = dirname(dir)
+    const parent = realpathSync(dir)
+    if (parent === root || parent.startsWith(root + sep))
+        throw new Error('Choose an output directory outside the caller project.')
+}
+
 function writeReport(options) {
+    outsideProject(options.out ?? tmpdir())
+    if (options.outputBase) outsideProject(options.outputBase)
     const out = options.out ? resolve(options.out) : mkdtempSync(join(tmpdir(), 'caller-check-'))
     if (options.out) {
         mkdirSync(dirname(out), { recursive: true })

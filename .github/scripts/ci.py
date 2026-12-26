@@ -76,8 +76,10 @@ def affected(path):
         if path.startswith("rattle/tests/first_programs/"):
             checks.add("installer")
         return checks
-    if path in {"docs/install", "tools/tolk/tests/compat/installer.sh",
-                "tools/wasm/tests/installer.sh", "tools/wasm/tests/fixture.mjs"}:
+    if path == "docs/install":
+        return {"installer", "callers"}
+    if path in {"tools/tolk/tests/compat/installer.sh", "tools/wasm/tests/installer.sh",
+                "tools/wasm/tests/fixture.mjs"}:
         return {"installer"}
     # The installer fixture hashes real WASM cases and their expected results
     if path in {
