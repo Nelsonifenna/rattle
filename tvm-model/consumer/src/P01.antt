@@ -1,0 +1,73 @@
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌<◌, ◌≤◌
+from native.List use get_or, length
+from std.Bool use true
+from std.List use List, ◌∷◌
+from std.Logic use ◌↔◌
+from std.Path use ◌≡◌
+use tvm.Envelope as E
+from tvm.Program use envelope, payload, valid
+
+-- Do not import the producer's wire predicate or its notion of a byte
+abbrev pub Code : List ℕ → Type 0
+Code xs = (i : ℕ) → i < length xs → get_or xs i 0 < 256
+
+abbrev pub SingleRoot : List ℕ → List ℕ → Type 0
+SingleRoot input xs =
+    input ≡ 181
+      ∷ 238
+      ∷ 156
+      ∷ 114
+      ∷ 1
+      ∷ 1
+      ∷ 1
+      ∷ 1
+      ∷ 0
+      ∷ (length xs + 2)
+      ∷ 0
+      ∷ 0
+      ∷ (length xs * 2)
+      ∷ xs
+
+pub encoding : (xs : List ℕ) → SingleRoot (envelope xs) xs
+encoding = E.encoding
+
+pub accepted : (input : List ℕ)
+    → valid input ≡ true
+    → (length (payload input) ≤ 127) × Code (payload input) × SingleRoot input (payload input)
+accepted = E.accepted
+
+pub exact-length :
+    (input : List ℕ) → valid input ≡ true → length input ≡ 13 + length (payload input)
+exact-length = E.exact-length
+
+pub round-trip : (xs : List ℕ)
+    → length xs ≤ 127
+    → Code xs
+    → (valid (envelope xs) ≡ true) × (payload (envelope xs) ≡ xs)
+round-trip = E.round-trip
+
+pub binding : (left right : List ℕ)
+    → valid left ≡ true
+    → valid right ≡ true
+    → (payload left ≡ payload right) ↔ (left ≡ right)
+binding = E.binding
+
+-- A witness names both literal lists and the measured byte count
+abbrev pub Claim : List ℕ → List ℕ → ℕ → Type 0
+Claim input xs n =
+    (valid input ≡ true)
+    × (payload input ≡ xs)
+    × (length xs ≡ n)
+    × SingleRoot input xs
+    × (length input ≡ 13 + n)
+    × (n ≤ 127)
+    × Code xs
+
+pub instantiate : (input xs : List ℕ) (n : ℕ)
+    → valid input ≡ true
+    → payload input ≡ xs
+    → length xs ≡ n
+    → Claim input xs n
+instantiate input xs n h p k =
+    let a = accepted input h in
+    (h, p, k, rw (← p) a.2, rw (← k, ← p) (exact-length input h), rw (← k, ← p) a.0, rw (← p) a.1)

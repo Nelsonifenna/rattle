@@ -1,0 +1,9 @@
+{
+    "name": "TvmConsumer",
+    "mounts": {
+        "std": "../../antt/lib",
+        "native": "../../antt/lib/native",
+        "tvm": "../antt"
+    },
+    "native-extensions": ["nat"]
+}
