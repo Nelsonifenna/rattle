@@ -102,9 +102,13 @@ pub fn message(
         created_at: now,
         callback_header: callback,
     };
-    let request = callback.is_none().then_some(CallbackRequest {
-        handler_method_id: send.handler,
-    });
+    ensure!(
+        callback.is_none() || send.handler.is_none(),
+        "nested callback"
+    );
+    let request = send
+        .handler
+        .map(|handler_method_id| CallbackRequest { handler_method_id });
     build_internal_message(&intent, &context, request, config)
         .map_err(|e| anyhow::anyhow!("message: {e:?}"))
 }

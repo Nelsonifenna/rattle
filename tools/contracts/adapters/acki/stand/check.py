@@ -17,6 +17,33 @@ def read(path):
     return json.loads(path.read_bytes())
 
 
+def check_execution(rows, memory, guests, receipts, label):
+    for raw, actual, receipt, mem in zip(rows, guests, receipts, memory, strict=True):
+        for key in ("input", "output", "fuel_used", "fuel_budget"):
+            require(str(actual[key]) == raw[key], f"{key} in call {label}")
+        require(actual["message_id"] == receipt["message_id"], f"message ID {label}")
+        require(actual["pages"] * 65536 == mem["peak_bytes"], f"memory {label}")
+
+
+def check_images(call, journal, actors, label):
+    addresses = {a["address"].replace(":", "") for a in journal["accounts"]}
+    require(len(addresses) == len(journal["accounts"]) == 3 and
+            addresses == call["accounts"].keys() == call["images"].keys(), f"account set {label}")
+    for meta in journal["accounts"]:
+        actor = meta["address"].replace(":", "")
+        image, account = call["images"][actor], call["accounts"][actor]
+        require(image["account_hash"] == meta["account_hash"] and
+                image["bytes"] == meta["canonical_byte_length"], f"account image {label}")
+        for name, key in [("debt", "storage_due_payment"), ("last_paid", "storage_last_paid"),
+                          ("unpaid", "storage_unpaid_tx_count"), ("transaction_lt", "transaction_lt")]:
+            require(account[name] == int(meta[key]), f"{name} in call {label}")
+    for expected in actors:
+        account = call["accounts"][expected["address"].replace(":", "")]
+        require(account["state"] == expected["raw_state"] and
+                account["balances"] == {k: int(v) for k, v in expected["balances"].items()},
+                f"state in call {label}")
+
+
 def check_control(ref, report):
     executions = images = 0
     for i, call in enumerate(report["calls"], 1):
@@ -31,28 +58,12 @@ def check_control(ref, report):
         require(call["enqueue"]["message_id"] == receipts[1]["message_id"], f"request {i}")
         if len(trace) == 2:
             del receipts[1]
-        for line, actual, receipt, mem in zip(trace, call["guests"], receipts, memory, strict=True):
-            raw = dict(field.split("=", 1) for field in line.split("\t"))
-            for key in ("input", "output", "fuel_used", "fuel_budget"):
-                require(str(actual[key]) == raw[key], f"{key} in call {i}")
-            require(actual["message_id"] == receipt["message_id"], f"message ID {i}")
-            require(actual["pages"] * 65536 == mem["peak_bytes"], f"memory {i}")
-            executions += 1
-        for meta in journal["accounts"]:
-            actor = meta["address"].replace(":", "")
-            image, account = call["images"][actor], call["accounts"][actor]
-            require(image["account_hash"] == meta["account_hash"] and
-                    image["bytes"] == meta["canonical_byte_length"], f"account image {i}")
-            for name, key in [("debt", "storage_due_payment"), ("last_paid", "storage_last_paid"),
-                              ("unpaid", "storage_unpaid_tx_count"), ("transaction_lt", "transaction_lt")]:
-                require(account[name] == int(meta[key]), f"{name} in call {i}")
-            images += 1
-        for name in ("sender", "local", "receiver"):
-            expected = read(ref / f"{name}-{i}.json")
-            account = call["accounts"][expected["address"].replace(":", "")]
-            require(account["state"] == expected["raw_state"] and
-                    account["balances"] == {k: int(v) for k, v in expected["balances"].items()},
-                    f"{name} state {i}")
+        rows = [dict(field.split("=", 1) for field in line.split("\t")) for line in trace]
+        check_execution(rows, memory, call["guests"], receipts, i)
+        actors = [read(ref / f"{name}-{i}.json") for name in ("sender", "local", "receiver")]
+        check_images(call, journal, actors, i)
+        executions += len(rows)
+        images += len(journal["accounts"])
     require((executions, images) == (23, 27), "incomplete control")
     return {"guestExecutions": executions, "accountSnapshots": images}
 
@@ -106,19 +117,26 @@ def check_path(report, case, split):
         previous = accounts
 
 
-def compare_views(local, split, case):
-    left, right = local["calls"][0], split["calls"][0]
+def check_view_change(left, right):
     require(left["enqueue"] == right["enqueue"], "changed request")
     require(left["enqueue"]["view"] == left["delivery"], "changed local view")
     first, active = left["delivery"], right["delivery"]
     require(first["epoch"] == 1 and first["sender_thread"] == first["receiver_thread"]
             and active["epoch"] == 2 and active["sender_thread"] != active["receiver_thread"]
             and first["view_id"] != active["view_id"], "wrong partition")
-    sender, receiver = (right["settlement"][field] for field in ("sender", "receiver"))
+    sender, receiver = (left["settlement"][field] for field in ("sender", "receiver"))
     require(sender[:64] == receiver[:64] and sender != receiver, "different DApp")
     for actor, key in [(sender, "sender_thread"), (receiver, "receiver_thread")]:
         rule = next(r for r in active["rules"] if int(actor, 16) & int(r["mask"], 16) == int(r["value"], 16))
         require(rule["thread"] == active[key], "ordered mask mismatch")
+    return sender, receiver
+
+
+def compare_views(local, split, case):
+    left, right = local["calls"][0], split["calls"][0]
+    sender, receiver = check_view_change(left, right)
+    require((sender, receiver) == (right["settlement"]["sender"], right["settlement"]["receiver"]),
+            "changed endpoints")
     for a, b in zip(left["guests"], right["guests"], strict=True):
         for key in ("input", "output", "fuel_used", "pages", "message_id"):
             require(a[key] == b[key], f"changed guest {key}")
@@ -130,9 +148,8 @@ def compare_views(local, split, case):
             "localCredit": deltas[0], "splitCredit": deltas[1], "splitCharge": right["settlement"]["charged"]}
 
 
-def fee_input(case, report):
-    """Export the first ordinary delivery for the separate WC arithmetic audit."""
-    first = report["calls"][0]
+def fee_input(case, first, transferred):
+    """Export one successful ordinary delivery for the separate WC arithmetic audit."""
     view, run, settlement = first["delivery"], first["guests"][1], first["settlement"]
     route = {"message": "ordinary-internal", "mode": "MessageIsolated", "routerRules": view["rules"]}
     for role in ("sender", "receiver"):
@@ -143,8 +160,9 @@ def fee_input(case, report):
     return {"schema": "wc/ordinary-fee/1", "routing": route, "local_free": settlement["free"],
             "prepaid": str(settlement["reserve"]), "used": str(run["fuel_used"]), "pages": str(run["pages"]),
             "page_price": "1753", "fuel_per_unit": "1000000", "message_cap": "1031871955",
-            "ordinary_success": True, "callback_requested": True, "charged": str(settlement["charged"]),
-            "receiver": str(change - 5), "via_callback": "0", "burned": "0"}
+            "ordinary_success": True, "callback_requested": first["callback"] is not None,
+            "charged": str(settlement["charged"]),
+            "receiver": str(change - transferred), "via_callback": "0", "burned": "0"}
 
 
 def main():
@@ -163,7 +181,7 @@ def main():
         require(report["mode"] == mode and report["case_sha256"] ==
                 hashlib.sha256(case_file.read_bytes()).hexdigest(), "wrong input")
         check_path(report, case, mode == "split")
-        (out / f"{mode}-fee.json").write_text(json.dumps(fee_input(case, report), indent=2) + "\n")
+        (out / f"{mode}-fee.json").write_text(json.dumps(fee_input(case, report["calls"][0], 5), indent=2) + "\n")
         results.append(report)
     local, split = results
     result = compare_views(local, split, case)

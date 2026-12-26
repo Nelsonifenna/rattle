@@ -4,7 +4,7 @@ from pathlib import Path
 import sys
 
 
-def capture(root):
+def initial_case(root):
     def read(name):
         return json.loads((root / (name + ".json")).read_bytes())
 
@@ -19,6 +19,11 @@ def capture(root):
         case["accounts"][a["address"].replace(":", "")] = dict(
             balances={k: int(v) for k, v in a["balances"].items()}, state=a["raw_state"],
             transaction_lt=m["transaction_lt"], last_paid=m["storage_last_paid"])
+    return case
+
+
+def capture(root):
+    case = initial_case(root)
     for i in range(1, 10):
         with (root / f"call-{i}.tsv").open() as stream:
             first = dict(field.split("=", 1) for field in stream.readline().split("\t"))

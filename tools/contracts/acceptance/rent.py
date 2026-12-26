@@ -41,31 +41,41 @@ def variants(stage, base):
                 yield f"case-{stage}-{reserve}-{value}-{int(handler)}", timestamp, value, reserve, handler
 
 
-def collect(root, stand, profile):
-    sender = read(root / "sender-0.json")["address"]
-    peer = read(root / "local-0.json")
+def payment_collector(root, base, stand, profile):
+    sender = read(base / "sender-0.json")["address"]
+    local = read(base / "local-0.json")
 
-    def call(state, label, timestamp, value, reserve, handler):
+    def call(state, label, timestamp, value, reserve, handler, *, peer=local, rejected=False):
         dest = root / label
         dest.mkdir()
 
-        def run(name, command, *args, **kwargs):
+        def run(name, command, *args, expected=0, **kwargs):
             with (dest / name).open("wb") as stream:
-                subprocess.run([stand, command, "--state", state, "--wasmtime-profile", profile, *args],
-                               check=True, stdout=stream, timeout=30, **kwargs)
+                result = subprocess.run([stand, command, "--state", state, "--wasmtime-profile", profile, *args],
+                                        stdout=stream, timeout=30, **kwargs)
+            if result.returncode != expected:
+                raise ValueError(f"{label} {command} exited {result.returncode}, expected {expected}")
+            return result.returncode
 
         payload = payment(address(peer), value, reserve, handler)
-        run("call.json", "call", "--address", sender, "--method", "route.pay",
-            "--args-json", json.dumps("0x" + payload.hex()), "--identity", "developer",
-            "--extra-currencies", "", "--fuel-fee-shells", "1000", "--block-time", str(timestamp),
-            "--created-at", str(timestamp), "--expire-at", "1800003600",
-            env=dict(os.environ, AVM_COMBINED_EXECUTION_PATH=str(dest / "messages.tsv"),
-                     AVM_MEMORY_REPORT=str(dest / "memory.jsonl")))
+        code = run("call.json", "call", "--address", sender, "--method", "route.pay",
+                   "--args-json", json.dumps("0x" + payload.hex()), "--identity", "developer",
+                   "--extra-currencies", "", "--fuel-fee-shells", "1000", "--block-time", str(timestamp),
+                   "--created-at", str(timestamp), "--expire-at", "1800003600",
+                   expected=2 if rejected else 0, stderr=subprocess.PIPE,
+                   env=dict(os.environ, AVM_COMBINED_EXECUTION_PATH=str(dest / "messages.tsv"),
+                            AVM_MEMORY_REPORT=str(dest / "memory.jsonl")))
         run("receiver.json", "inspect", "--account", peer["address"])
         run("sender.json", "inspect", "--account", sender)
         run("journal.json", "inspect")
         run("replay.json", "replay")
+        return code
 
+    return call
+
+
+def collect(root, stand, profile):
+    call = payment_collector(root, root, stand, profile)
     state = Path.cwd() / "state"
     for stage in range(4):
         label = f"base-{stage}"
@@ -111,7 +121,7 @@ def traces(case, code):
     return rows
 
 
-def receipt_chain(case, prior, now):
+def receipt_chain(case, prior, now, *, rejected=False):
     replay = read(case / "replay.json")
     assert replay["status"] == "ok" and replay["receipt_count"] == len(now["receipts"])
     for key in ("account_state_root", "registry_root", "cumulative_fee_shells", "accepted_input_count"):
@@ -122,7 +132,8 @@ def receipt_chain(case, prior, now):
     first = len(prior["receipts"])
     assert now["receipts"][:first] == prior["receipts"]
     receipts = now["receipts"][first:]
-    assert len(receipts) in (2, 3) and receipts[0] == read(case / "call.json")["receipt"]
+    assert len(receipts) in ((1,) if rejected else (2, 3))
+    assert receipts[0] == read(case / "call.json")["receipt"]
     assert len({r["message_id"] for r in now["receipts"]}) == now["height"] == now["accepted_input_count"]
     total = int(prior["cumulative_fee_shells"])
     for height, receipt in enumerate(receipts, first + 1):
@@ -293,7 +304,7 @@ def compare(obs, result):
         assert returned + int(result["burnedReserve"]) == reserve
 
 
-def check(root, fresh):
+def check_guest(root):
     driver = os.environ.get("WC_DRIVER", Path(__file__).resolve().parents[1] / "target/debug/rattle-contract")
     previous = [read(root / name) for name in ("journal-0.json", "sender-0.json", "local-0.json")]
     config = previous[0]["local_config"]
@@ -309,6 +320,11 @@ def check(root, fresh):
     assert triple["wasmBlake3"] == journal["code_blobs"][0]["hash"]
     selection, = [r["value"] for r in journal["registry_entries"] if r["key"] == "02" + sender["selected_code_id"]]
     assert selection[128:256] == triple["wasmBlake3"] + triple["descriptorBlake3"]
+    return driver, previous
+
+
+def check(root, fresh):
+    driver, previous = check_guest(root)
 
     def audit(case, obs):
         if fresh:

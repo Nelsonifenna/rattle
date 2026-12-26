@@ -37,8 +37,42 @@ acceptance/avm-open.sh /tmp/comparison --reference /tmp/control
 
 Both routes transfer 11 units of ECC 7. The sender prepays the reserve once. See `local.json` and `split.json` for the rules, guest bytes, fuel, callbacks and account hashes
 
+## Check payment reserves
+
+The [payment guest](../rent/src/lib.rs) sends 1, 5 or 1,000 SHELL to each DApp with and without a callback
+
+Both commands use `target/debug/rattle-contract` unless `WC_DRIVER` points to another build
+
+```sh
+acceptance/avm-routing.sh /tmp/payments --reserves
+acceptance/avm-open.sh /tmp/replay --reserves /tmp/payments
+cat /tmp/replay/summary.json
+```
+
+The [collector](../../../acceptance/reserves.py) runs 72 payments on the SDK stand from copies of one funded state
+
+The [replay](payments.py) needs the capture and the same SDK files as `--wasm`
+
+| Reserve in SHELL | Same DApp, one thread | Other DApp | Same DApp after a split, model only |
+| ---: | --- | --- | --- |
+| 0 | Receiver runs free | Sender stops with status 58 | Payment check stops before Wasm with status 56 |
+| 1, 3 or 8 | Receiver gets the whole reserve | Receiver gets the reserve less 1 | Receiver gets the reserve less 1 |
+| 1,031 or 1,032 | Free cap | Paid budget reaches the cap at 1,032 | Same paid budget |
+
+For 36 local sends, `payments.json` pairs the original route with a split after enqueue, preserving the message bytes and sender debit
+
+The [SDK previews](https://github.com/gosh-sh/avm-sdk/blob/da280e8cb8c6ddebbba7b74f8bd3910403a9a6fc/docs/cli-reference.md#L30-L44) run 30 paid calls and reject six before Wasm without committing effects
+
+With zero reserve the model leaves `settlement` null until a delivery receipt establishes the fate of the transfer
+
 ## Scope
 
-This host accepts the pinned router only. It starts after deployment and uses the signed message time as local block time. It covers isolated delivery, failed handlers, unpaid rent and frozen rejection. The fixture takes the frozen rejection fee from transferred SHELL. The final callback alone cannot distinguish that allocation from a reserve deduction
+This host accepts two pinned Wasm modules and their matching code selections, starts after deployment and uses the signed message time as local block time
+
+The router covers isolated delivery, failed handlers, unpaid rent and frozen rejection
+
+The fixture takes the frozen rejection fee from transferred SHELL
+
+The final callback alone cannot distinguish that allocation from a reserve deduction
 
 The SDK ships host crates from runtime revision `3875e2abc74a`. Wasmtime 48.0.8 uses the release price table. Routing changes and settlement run here. The official stand has no split control. Keep A06 open until the target runtime confirms the split settlement
