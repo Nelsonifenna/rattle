@@ -55,7 +55,7 @@ The first command exits with 0. The second exits with 1. Use `base`, `maxWeak` o
 | 2 | BLOCKED | The check could not read its inputs, run a required build or save its report |
 | 3 | INCONCLUSIVE | A goal stayed open without a matching witness, or the proof ran out of budget |
 
-A failed build blocks the decision even when another caller already lost a guarantee. An open goal needs a proof diagnostic for that caller. Bazel can report it on the library target, its `.tests` target or both
+A failed build blocks the decision even when another caller already lost a guarantee. If Bazel reports a failed compile and an open goal together, fix the build and run the check again. An open goal needs a proof diagnostic for that caller. Bazel can report it on the library target, its `.tests` target or both
 
 Use `--out DIR` to keep the report and build logs in a new directory outside the caller project. If the directory exists, the check leaves it untouched and exits with 2. Each result names the caller, proof, old and new clauses and the exact Bazel command to run from this directory. The two provider IDs cover the source, proof and BUILD file of each fixture. The report also records the checkout, local changes, checker files, release compiler and Bazel version
 

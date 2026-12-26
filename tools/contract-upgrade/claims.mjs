@@ -112,18 +112,27 @@ export function witness(client, providers) {
     }
 }
 
+const openGoal = "error: `keep` has goals that its tactic doesn't prove"
+const proofLimit = /proof budget|out of fuel|(?:step|memory|time)[ -]limit/i
+
 // Bazel can finish the library theorem, the test theorem or both first.
+// Only a theorem failure belongs to the proof. Other actions can fail in the same build.
 function clientProofs(output, id) {
     const proofs = []
     const labels = new Set(['//:' + id, '//:' + id + '.tests'])
-    for (const line of output.split('\n')) {
-        const match = line.match(/^ERROR: (?:.*: )?Checking the theorem of (\S+) failed:/)
+    for (const line of output.split(/\r?\n/)) {
+        const match = line.match(/^ERROR: (?:.*:\d+:\d+: )?Checking the theorem of (\S+) failed: \(Exit 1\)(?::.*)?$/)
         if (match) {
-            if (!labels.has(match[1])) return []
+            if (!labels.has(match[1])) return undefined
             proofs.push([])
-        } else if (proofs.length) {
-            proofs.at(-1).push(line)
+            continue
         }
+        if (line === 'ERROR: Build did NOT complete successfully') continue
+        if (/^\s*(?:\S+ )?(?:ERROR|FATAL):/.test(line)) return undefined
+        const target = line.match(/^Target (\S+) failed to build$/)
+        if (target && !labels.has(target[1])) return undefined
+        if (line.startsWith('error:') && (!proofs.length || (line !== openGoal && !proofLimit.test(line)))) return undefined
+        if (proofs.length) proofs.at(-1).push(line)
     }
     return proofs
 }
@@ -134,6 +143,7 @@ export function classify(result, client, providers) {
     const blocked = { status: 'BLOCKED', reason: 'Bazel did not report a proof result for ' + client.id + '.' }
     if (result.exit !== 1) return blocked
     const proofs = clientProofs(result.output, client.id)
+    if (!proofs) return { status: 'BLOCKED', reason: 'A build failure prevents a verdict for ' + client.id + '. See ' + client.id + '.log.' }
     if (!proofs.length) return blocked
     const expected = witness(client, providers)
     const call = client.source.call
@@ -142,8 +152,8 @@ export function classify(result, client, providers) {
     for (const lines of proofs) {
         const errors = lines.filter(line => line.startsWith('error: '))
         const open = lines.filter(line => /^ +goal /.test(line)).map(line => line.trim())
-        const budget = lines.some(line => /proof budget|out of fuel|(?:step|memory|time)[ -]limit/i.test(line))
-        const unproved = errors.includes("error: `keep` has goals that its tactic doesn't prove") && open.length
+        const budget = lines.some(line => proofLimit.test(line))
+        const unproved = errors.includes(openGoal) && open.length
         if (!budget && !unproved) return blocked
         for (const goal of open) goals.add(goal)
         matched &&= !budget && errors.length === 1 && open.length === 1 &&

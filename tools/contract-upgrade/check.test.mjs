@@ -74,6 +74,38 @@ test('Keep open goals and proof budgets separate from build failures', () => {
     ]) assert.equal(classify(result, fixed, providers).status, 'BLOCKED', result.output)
 })
 
+test('Block the decision when another build action fails beside a rejected proof', () => {
+    const { clients, providers } = fixtures()
+    const fixed = clients.find(c => c.id === 'narrower_keep75')
+    const library = failure.output
+    const tests = library.replace('keep75 failed', 'keep75.tests failed')
+    const footer = 'Target //:narrower_keep75 failed to build\nERROR: Build did NOT complete successfully'
+    for (const other of [
+        'ERROR: BUILD.bazel:3:14: Compiling the object of //:narrower_keep75 failed: (Exit 1)',
+        'LLVM ERROR: IO failure on output stream: No space left on device',
+        'ERROR: /work/BUILD:3:14: Linking //:narrower_keep75.tests failed: (Exit 1)',
+        'ERROR: Build failed to start',
+        'FATAL: bazel crashed due to an internal error',
+        'error: compiler failed',
+        'Target //:base_keep75 failed to build',
+        tests.replace('Exit 1', 'Exit 37')
+    ]) {
+        for (const parts of [[other, library], [library, other], [library, other, tests]]) {
+            const output = [...parts, footer].join('\n')
+            const mixed = { exit: 1, output }
+            const result = classify(mixed, fixed, providers)
+            assert.equal(result.status, 'BLOCKED', output)
+            assert.equal(result.witness, undefined)
+            assert.match(result.reason, /narrower_keep75\.log/)
+            const report = evaluate(fixtures(), id => id === fixed.id ? mixed : pass)
+            assert.equal(report.regression, 'BLOCKED')
+            assert.equal(report.decisions.narrower, 'BLOCKED')
+        }
+    }
+    const output = [tests, 'Target //:narrower_keep75.tests failed to build', library, footer].join('\n')
+    assert.equal(classify({ exit: 1, output }, fixed, providers).status, 'FAIL')
+})
+
 test('One crashed caller blocks the upgrade even if another caller lost a guarantee', () => {
     const crash = { exit: 37, output: 'FATAL: bazel crashed due to an internal error' }
     for (const id of ['wider_under50', 'narrower_under50']) {
