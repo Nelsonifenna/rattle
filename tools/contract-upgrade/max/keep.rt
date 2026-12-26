@@ -1,0 +1,6 @@
+#[total]
+pub fn keep() -> u32
+    ensures { result ≡ 3 }
+{
+    provider::f(2, 3)
+}
