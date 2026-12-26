@@ -13,7 +13,11 @@ With a balance of 60 and a limit of 100, a deposit of 50 leaves the balance at 6
 - [Run a TVM arithmetic program](tvm-model/README.md#run-an-arithmetic-program) from a saved code cell and replay the candidate trace offline
 - [Compare individual TVM steps](tvm-model/README.md#compare-individual-steps) in Fift, the interpreter and AnTT from the source checkout
 
-Use the [prebuilt tools](docs/index.md#install-the-release) from one tag and check [what the WASM proofs cover](tools/wasm/README.md#read-the-evidence)
+Use the [prebuilt tools](docs/index.md#install-the-release) from one tag. A WASM build reports `proof: unchecked`. Each [certificate](tools/wasm/README.md#read-the-evidence) names the property and assumptions you can check
+
+The [order example](tools/wasm/README.md#check-an-order-when-memory-runs-out) prints `Order 17` and `Total 42`. If the allocator runs out of memory, only the first line reaches stdout. On two logical CPUs of a Ryzen 7 3700X with Node.js 24.21.0, checking all 77 paths took 9 min 41 s. Checking the certificate again and saving the AnTT files took 10 min 14 s. Each run started with an empty cache
+
+Read the [open AnTT findings](antt/docs/soundness-record.md) and the [limits of a verified executable](rattle/docs/THREAT_MODEL.md) before relying on a result
 
 <details>
 <summary>Changes and verification details</summary>

@@ -108,7 +108,7 @@ Expect `Order 17` and `Total 42` on separate lines. The [proof](proofs/output/sr
 
 [Two runs](tests/worker-output.antt#L86) can share a trace. One asks for memory four times and the other five. Both get two refusals of 2,097,136 bytes and the same result. AnTT checks [each call](proofs/output/src/HeapCalls.antt), including the number of pages the host granted
 
-On two logical CPUs, `prove` took about 11 minutes for this example. `verify` repeats the check. If AnTT reaches a time or memory limit, the result stays unproved
+On two logical CPUs of a Ryzen 7 3700X with Node.js 24.21.0, `prove --from-mir` took 9 min 41 s. Running `verify --from-mir --emit-antt review` took 10 min 14 s. Each run started with an empty cache. If AnTT reaches a time or memory limit, the result stays unproved
 
 This check covers one heap initialization and up to 64 writes across both streams. Each line in this example takes nine bytes. With an output limit of 17 bytes the worker stops after `Order 17`. It never prints part of the total
 
@@ -479,6 +479,10 @@ The first three programs print `before` and stop with code 1. In the Rust dialec
 For example, the [byte conversion](tests/casts/loss.rt) prints `before` and tries to fit `256u32` in a `u8`. Node.js, Chromium and Firefox stop with `lossy-cast` and code 1. WASI exits with code 1. In the Rust dialect the same cast returns 0
 
 Build the [two exported casts](tests/casts/) as a [pure library](#check-your-own-u32-exports). Run `rattle-wasm prove` and `rattle-wasm verify`. Both list `byte` and `signed` under `pure-u32`. [AnTT](../../spec/wasm.spec.md#exact-numeric-casts) checks every `u32` input, including the first values that fail, 256 and 2147483648
+
+A program can run and still get no `finite-mir` certificate. For example, `35 - 42` returns −7 in `i16`. The signed result falls outside the `i32` check
+
+When the [MIR loader](proofs/output/src/MirStartup.antt) needs a type from `core` to size a static, it reserves one 4 KiB block. Two `[&str; 200]` tables fit. With two `[&str; 300]` tables the proof stops at the overlap
 
 A build or bundle error exits with 2 before running the guest
 

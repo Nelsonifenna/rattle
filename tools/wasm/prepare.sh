@@ -5,17 +5,9 @@ usage='usage: prepare.sh SOURCE OUTPUT'
 source_tree=$(realpath "${1:?$usage}")
 out=$(realpath -m "${2:?$usage}")
 repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+source "$repo/tools/wasm/stage.sh"
+check_source "$source_tree"
 compiler="$source_tree/rattle/build/rattle"
-[[ -x "$compiler" ]] || { echo "missing executable compiler: $compiler" >&2; exit 1; }
-test "$(cat "$source_tree/rattle/build/REVISION")" = "$(git -C "$source_tree" rev-parse HEAD)"
-git -C "$source_tree" diff --quiet HEAD -- rattle
-if [[ $(cat "$source_tree/rattle/build/REVISION") == b49407d26f132d3c2dc5433d9f2c59a73d01c19c ]]; then
-    echo "f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0  $compiler" | sha256sum --check
-else
-    test "$(git -C "$source_tree" rev-parse HEAD)" = "${GITHUB_SHA:?Expected a verified CI compiler}"
-    tar -xOzf "$source_tree/incoming/rattle-linux-x86_64.tar.gz" rattle | cmp - "$compiler"
-fi
-test "$(git -C "$source_tree" rev-parse HEAD:rattle)" = 2d295ef1b13ca03a0868d0ac61e4f2f8fe92d9a5
 [[ ! -e $out ]] || { echo "Use a fresh output directory" >&2; exit 1; }
 mkdir -p "$out"
 TREE="$source_tree/rattle"

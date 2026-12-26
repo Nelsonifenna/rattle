@@ -3,11 +3,13 @@
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 stage=$(realpath "$1")
+source "$here/stage.sh"
+check_notices "$stage/notices"
 mkdir -p "$2"
 out=$(realpath "$2")
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
-mkdir -p "$work/stage" "$work/notices"
+mkdir -p "$work/stage" "$work/notices/rattle"
 cp "$here"/{cli,driver,inspect,host,wasi}.mjs "$here/index.html" "$work/"
 cp -R "$here/bin" "$work/"
 # Include only the source and manifests needed to run each example.
@@ -44,7 +46,7 @@ semantics="$work/support/rattle/logic/semantics"
 sed -i 's@"../../../antt/lib@"../../../../antt/lib@g' "$semantics"/*/antt-project.json
 sed -i 's@"../../../../antt/lib@"../../../../../antt/lib@g' "$semantics"/{machine,language}/tests/antt-project.json
 cp "$here"/vendor/{LICENSE,NOTICE} "$work/notices/"
-cp -R "$stage/notices" "$work/notices/rattle"
+cp -R "$stage/notices" "$work/notices/rattle/notices"
 cp "$stage/REVISION" "$work/"
 node --version > "$work/NODE_VERSION"
 (cd "$stage" && sha256sum --check --quiet SHA256SUMS)

@@ -455,6 +455,7 @@ jobs:
           sha256sum rattle-linux-x86_64.tar.gz SHA256SUMS rattle-tolk-linux-x86_64.tar.gz \
             SHA256SUMS.tolk verification-summary.json rattle-wasm-linux-x86_64.tar.gz SHA256SUMS.wasm wasm-summary.json | sha256sum | cut -d' ' -f1 | cmp - <(echo "$SIGNED_DIGEST")
           (cd source && python3 .github/scripts/version.py "$CHANNEL" "$CORE" "$TAG" "$READY")
+          open_rows=$(awk -f source/.github/scripts/open-antt.awk source/antt/docs/soundness-record.md)
           if [[ $TAG == 1.0.0-alpha.2 ]]; then
             gh release view 1.0.0-alpha.1 --json isDraft --jq '.isDraft' | grep -Fx false
           fi
@@ -474,6 +475,16 @@ jobs:
             rattle-tolk-linux-x86_64.tar.gz SHA256SUMS.tolk verification-summary.json rattle-wasm-linux-x86_64.tar.gz SHA256SUMS.wasm wasm-summary.json \
             --verify-tag --title "Rattle $TAG" --latest --prerelease=false \
             --notes "Research build for Linux x86-64 with AVX2
+
+          A WASM build reports \`proof: unchecked\`. Run \`rattle-wasm prove\` and \`verify\` for the [property named in the certificate]($url/tools/wasm/README.md#read-the-evidence)
+
+          The [order example]($url/tools/wasm/README.md#check-an-order-when-memory-runs-out) covers 77 allocator paths and 69 distinct MIR traces. On two logical CPUs of a Ryzen 7 3700X with Node.js 24.21.0, \`prove --from-mir\` took 9 min 41 s and \`verify --from-mir --emit-antt review\` took 10 min 14 s. Each run started with an empty cache
+
+          Check the [threat model]($url/rattle/docs/THREAT_MODEL.md) before relying on a result. The front end can select the wrong method. A stale cache, an inferred axiom or an edit during the build can change what a check means. Read the contract and check the linked program
+
+          The [AnTT record]($url/antt/docs/soundness-record.md) groups related failures by cause. The list below includes every row marked open in this revision
+
+          $open_rows
 
           [Release workflow]($GITHUB_SERVER_URL/$GH_REPO/actions/runs/$GITHUB_RUN_ID) · [Artifact attestation]($PROVENANCE)
 
