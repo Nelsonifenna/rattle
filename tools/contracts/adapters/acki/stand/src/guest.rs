@@ -119,7 +119,7 @@ pub struct Intent {
     pub extra: Coins,
     pub method: u64,
     pub body: Vec<u8>,
-    pub handler: u64,
+    pub handler: Option<u64>,
 }
 
 fn take<const N: usize>(data: &mut &[u8]) -> Result<[u8; N]> {
@@ -135,7 +135,7 @@ pub struct Effects {
     pub required: u128,
 }
 
-// Accept just the router's ACMO subset. Unknown effects invalidate the whole run.
+// Both pinned guests send one message and request at most one callback.
 fn output(mut data: &[u8], account: &mut Account, external: bool) -> Result<(u32, Option<Intent>)> {
     ensure!(&take::<4>(&mut data)? == b"ACMO", "invalid output magic");
     let status = u32::from_le_bytes(take(&mut data)?);
@@ -181,11 +181,14 @@ fn output(mut data: &[u8], account: &mut Account, external: bool) -> Result<(u32
             "unexpected body length"
         );
         let body = take::<1>(&mut data)?.to_vec();
-        ensure!(
-            u32::from_le_bytes(take(&mut data)?) == 1 && take::<4>(&mut data)? == [0; 4],
-            "expected one callback"
-        );
-        let handler = u64::from_le_bytes(take(&mut data)?);
+        let handler = match u32::from_le_bytes(take(&mut data)?) {
+            0 => None,
+            1 => {
+                ensure!(take::<4>(&mut data)? == [0; 4], "wrong outbound index");
+                Some(u64::from_le_bytes(take(&mut data)?))
+            }
+            _ => anyhow::bail!("unexpected callback count"),
+        };
         Some(Intent {
             to,
             reserve,

@@ -478,6 +478,8 @@ Use `rattle-contract audit resources --evidence fee.json` for one ordinary inter
 
 [Replay the A06 router offline](adapters/acki/stand/README.md) with `acceptance/avm-open.sh /tmp/a06`. The router changes the partition between send and delivery. The audit checks the ordered rules in `routing.routerRules` against the local view ID and resolves both addresses before pricing the call. A network view ID alone leaves the partition rules unknown
 
+[Check payment reserves](adapters/acki/stand/README.md#check-payment-reserves) on 72 local and cross-DApp sends, then replay each local send with a split after enqueue
+
 The split test saves `split.json` and exits 5 on SDK 0.7.7. Check `missing` for the evidence still needed. The `splitQuote` field has no committed balance changes
 
 The split test passes that same-DApp message to the SDK routing index. Both addresses start on one thread. A change to one account bit in the routing rule puts them on different threads. The paid guest replay costs one SHELL. The audit rejects stale routing, mixed epochs and a refund to the callback on success. Extract the unsplit example with `jq .localFeeInput split-evidence/split.json > fee.json`. Each external deploy starts a new DApp. The stand has no partition switch. A06 still needs the active routing rules, delivery receipt and both balance changes for a [same-DApp split](https://github.com/gosh-sh/avm-sdk/blob/da280e8cb8c6ddebbba7b74f8bd3910403a9a6fc/docs/fuel-and-fees.md#reserves-and-dapp-splits)

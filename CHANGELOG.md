@@ -56,6 +56,7 @@ Use the [prebuilt tools](docs/index.md#install-the-release) from one tag and che
 - AVM replay now flags cycles between blocks and keeps both queue positions for each affected message
 - Fixed a false balance mismatch when an [AVM call transfers SHELL](tools/contracts/README.md#check-shell-transfers) alongside its FUEL reserve
 - Checked [AVM storage rent](tools/contracts/README.md#check-storage-rent), rejection fees and returns before and after a receiver freezes
+- Compared [72 payments](tools/contracts/adapters/acki/stand/README.md#check-payment-reserves) with the AVM stand and replayed 36 local sends under a different routing view
 - Stopped [contract checks](tools/contracts/README.md#replay-the-example) before writing a bundle if the report exceeds the 16 MiB replay limit or a diagnostic nests a value too deeply
 - Fixed [contract comparison and replay](tools/contracts/README.md#read-the-evidence) to report undeclared fields and preserve a complete contradiction when an anchor is missing
 - Added [AVM event reads](tools/contracts/README.md#check-indexed-avm-events) by project and time window. Inspect queue positions and callbacks offline. Compare each block’s config hash with the SDK and [recover balances from an earlier read](tools/contracts/README.md#recover-balances-from-an-earlier-read)

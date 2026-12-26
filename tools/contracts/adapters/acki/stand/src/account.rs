@@ -58,12 +58,13 @@ impl Account {
             .context("rent overflow")
     }
 
-    // Only the pinned router's fixed SHELL transfer can cover storage here.
+    // Both guests transfer SHELL. Only the router exercises rent shortfalls.
     pub fn storage(
         &mut self,
         c: &AvmExecutionConfig,
         case: &super::Case,
         extra: &mut Coins,
+        handler: bool,
     ) -> Result<Storage> {
         let due = self.due(c, &case.selection, case.time)?;
         let limit = c.economics.storage_unpaid_tx_freeze_threshold;
@@ -88,7 +89,7 @@ impl Account {
                 status: 12,
             });
         }
-        self.transaction_lt = case.lt + 4;
+        self.transaction_lt = case.lt + 3 + u64::from(handler);
         self.last_paid = case.time;
         if available < due {
             self.balances.insert(SHELL, 0);
