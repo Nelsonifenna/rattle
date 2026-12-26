@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
@@ -247,13 +247,23 @@ test('replay rejects freshly indexed false outcomes, trace edits, proof flags an
     assert.throws(() => replay(bundle, indexSha256, '0'.repeat(64)), /no Fift binary/)
     const badRequest = repin(bundle, { 'request.json': { ...add, fuel: 0 } })
     assert.throws(() => replay(bundle, badRequest), /Invalid saved request/)
-    const text = readFileSync(join(bundle, 'trace.json'), 'utf8')
-    const trace = JSON.parse(text)
-    trace.events[0].after.extra = false
+    const trace = run(bytes).trace
+    Object.assign(trace.events[0].after, { extra: false })
     const unknown = repin(bundle, { 'request.json': add, 'trace.json': trace })
     assert.throws(() => replay(bundle, unknown), /Invalid trace schema/)
-    const pin = repin(bundle, { 'request.json': add, 'trace.json': text.replace('{', '{"events":[],') })
-    assert.throws(() => replay(bundle, pin), DuplicateKey)
+})
+
+test('replay rejects literal and escaped duplicate event keys even when the last value is correct', (t) => {
+    const bytes = JSON.stringify(add)
+    const { bundle } = saveRun(scratch(t), bytes)
+    const { trace } = run(bytes)
+    const fields = JSON.stringify(trace).slice(1)
+    for (const key of ['events', 'ev\\u0065nts']) {
+        const duplicate = '{"' + key + '":[],' + fields
+        assert.deepEqual(JSON.parse(duplicate), trace)
+        const pin = repin(bundle, { 'trace.json': duplicate })
+        assert.throws(() => replay(bundle, pin), DuplicateKey)
+    }
 })
 
 test('changing bytes and refreshing all request identities cannot reuse an old trace even at equal output', (t) => {
