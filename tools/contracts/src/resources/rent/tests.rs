@@ -9,8 +9,7 @@ fn refuses(record: &Value, exit: u8) {
     assert_eq!(audit(record).unwrap_err().0, exit, "{record}");
 }
 
-#[test]
-fn a_failed_guest_has_no_success_balance_to_compare() {
+fn exact_payment() -> Value {
     let mut v = frozen();
     v["value"] = json!("87430");
     v["storage"]["debtAfter"] = json!("0");
@@ -18,6 +17,12 @@ fn a_failed_guest_has_no_success_balance_to_compare() {
     v["sender"]["after"] = json!("1778022");
     v["receiver"]["charged"] = json!("87430");
     v["guest"] = json!({"status":0,"fuel":"20867"});
+    v
+}
+
+#[test]
+fn a_failed_guest_has_no_success_balance_to_compare() {
+    let mut v = exact_payment();
     assert_eq!(audit(&v).unwrap()["expectedStatus"], 0);
 
     // At exact payment the balances alone cannot distinguish failure from success.
@@ -28,6 +33,34 @@ fn a_failed_guest_has_no_success_balance_to_compare() {
     v["sender"]["charged"] = json!("1129");
     v["sender"]["after"] = json!("1778021");
     v["guest"] = json!({"status":30,"fuel":"15736"});
+    refuses(&v, 5);
+}
+
+#[test]
+fn a_refused_output_can_have_zero_vm_and_contract_status() {
+    let mut v = exact_payment();
+    v["sender"]["charged"] = json!("1129");
+    v["sender"]["after"] = json!("1778021");
+    v["callbackRequested"] = json!(true);
+    v["guest"] = json!({"status":0,"fuel":"28537"});
+    v["callback"] = json!({"status":0,"shells":null});
+    assert_eq!(audit(&v).unwrap()["callbackStatus"], 0);
+    v["callback"]["status"] = json!(56);
+    refuses(&v, 5);
+    v["callback"]["shells"] = json!("0");
+    refuses(&v, 5);
+
+    // The stand returned the reserve to the sender.
+    v["prepaid"] = json!("8");
+    v["sender"]["charged"] = json!("1137");
+    v["callback"]["shells"] = json!("8");
+    refuses(&v, 5);
+}
+
+#[test]
+fn exact_payment_without_a_handler_still_needs_a_delivery_result() {
+    let mut v = exact_payment();
+    v["guest"] = json!({"status":null,"fuel":"28518"});
     refuses(&v, 5);
 }
 

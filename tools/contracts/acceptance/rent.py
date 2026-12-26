@@ -77,7 +77,7 @@ def collect(root, stand, profile):
                 call(copy, *case)
 
 
-def guest_status(row):
+def execution_status(row):
     """A trap sets vm_status. A contract can return failure with vm_status zero."""
     status = int(row["vm_status"])
     assert str(status) == row["vm_status"] and 0 <= status < 2**32
@@ -86,6 +86,16 @@ def guest_status(row):
     output = bytes.fromhex(row["output"])
     assert output[:4] == b"ACMO"
     return number(output, 4, 4)
+
+
+def guest_status(row, callback, *, applied):
+    """Only a committed result establishes success. A rollback alone gives no error code."""
+    status = execution_status(row)
+    if status:
+        return status
+    if callback is not None and callback["status"] != 0:
+        return callback["status"]
+    return 0 if applied else None
 
 
 def traces(case, code):
@@ -98,8 +108,6 @@ def traces(case, code):
         assert row["entrypoint"] == run["entrypoint"] == "process_message"
         assert row["result"] == "ok" and run["rejected_growths"] == 0
         assert 0 < int(row["fuel_used"]) <= int(row["fuel_budget"])
-        row["status"] = guest_status(row)
-        assert row["status"] == 0, (case, row["status"])
     return rows
 
 
@@ -170,6 +178,8 @@ def observation(case, previous, timestamp, value, reserve, handler):
     assert int(receipts[0]["charged_shells"]) == sender_rent + 1001 + reserve + int(handler)
     rows = traces(case, now["code_blobs"][0]["hash"])
     assert now["counters"]["message_executor_calls"] - prior["counters"]["message_executor_calls"] == len(rows)
+    assert len(rows) in (1 + handler, 2 + handler)
+    assert execution_status(rows[0]) == 0
     sent = bytearray.fromhex(sender["raw_state"])
     external = envelope(rows[0], timestamp, sender, sent)
     assert external[:8] == struct.pack("<BBHI", 1, 1, 0, 97)
@@ -183,8 +193,8 @@ def observation(case, previous, timestamp, value, reserve, handler):
     assert bytes.fromhex(rows[0]["output"]) == intent(sent, dest, value, reserve, handler)
     received = bytearray.fromhex(peer["raw_state"])
     guest = callback = None
-    assert len(rows) in (1 + handler, 2 + handler)
-    if len(rows) == 2 + handler:
+    ran = len(rows) == 2 + handler
+    if ran:
         row = rows[1]
         request = internal(row)
         assert request == envelope(row, timestamp, peer, received)
@@ -197,10 +207,9 @@ def observation(case, previous, timestamp, value, reserve, handler):
         assert currencies(request[184 if handler else 176:-1]) == {2: value}
         assert int(row["fuel_budget"]) == 1_031_871_955
         received[34] += 1
-        assert bytes.fromhex(row["output"]) == replacement(received) + bytes(16)
-        guest = {"status": row["status"], "fuel": row["fuel_used"]}
     if handler:
         assert len(receipts) == 3 and int(rows[-1]["fuel_budget"]) == 1_000_000
+        assert execution_status(rows[-1]) == 0
         reply = internal(rows[-1])
         assert reply == envelope(rows[-1], timestamp, sender, sent) and number(reply, 16, 16) == 1
         assert reply[1] == 1 and number(reply, 8, 8) == 2
@@ -214,7 +223,15 @@ def observation(case, previous, timestamp, value, reserve, handler):
         sent[36:40] = reply[272:276]
         assert bytes.fromhex(rows[-1]["output"]) == replacement(sent) + bytes(16)
     assert sent == bytes.fromhex(new_sender["raw_state"])
-    assert received == bytes.fromhex(new_peer["raw_state"])
+    committed = bytes.fromhex(new_peer["raw_state"])
+    if ran:
+        # This receiver increments its counter on every successful delivery.
+        status = guest_status(rows[1], callback, applied=committed == received)
+        assert status == 0, (case, status)
+        assert bytes.fromhex(rows[1]["output"]) == replacement(received) + bytes(16)
+        guest = {"status": status, "fuel": rows[1]["fuel_used"]}
+    else:
+        assert committed == received
     if before["storage_unpaid_tx_count"] == 3 and guest is None:
         assert before == after and peer == new_peer
         returned = balance(new_sender) - balance(sender) + int(receipts[0]["charged_shells"]) + value

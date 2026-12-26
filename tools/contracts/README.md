@@ -515,7 +515,9 @@ python3 -B acceptance/rent.py rent-evidence
 
 The 288 calls vary the unpaid count, transfer, reserve and handler. Each `rent.json` records one isolated same-DApp delivery from a sender with no prior debt. The audit checks both balances, the sender’s receipt and the receiver’s debt. Network settlement remains unknown
 
-Set `guest` to `null` if the receiver never started. For `guest.status`, use `vm_status` when nonzero. When it is zero, read the contract status from bytes 4–7 of `ACMO` as a little-endian `u32`. A trap or contract failure after rent payment exits 5 before the audit compares balances
+Set `guest` to `null` if the receiver never started. Otherwise `guest.status` records the final delivery result. Check `vm_status`, then the contract status in bytes 4–7 of `ACMO` as a little-endian `u32`. Both can be zero when the stand rejects a transfer above the receiver’s balance
+
+Record zero only when the stand applied the output. Check the callback when requested. Without a handler, exact rent payment can leave the same balances on success and failure. This [receiver](adapters/acki/rent/src/lib.rs) increments its counter on success. An unchanged counter shows a rollback but gives no error code. Leave `guest.status` null in that case. The audit exits 5 for failed or unknown deliveries after rent payment
 
 ## Review a saved run
 

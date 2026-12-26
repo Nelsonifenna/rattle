@@ -100,15 +100,21 @@ def main(bin_dir, bundles):
     for changed in ({"prepaid": 0}, {"value": "03"}, {"callbackRequested": True}, {"senderFees": {}},
                     {"callback": {"status": 12, "shells": "0"}}, {"guest": {"fuel": "0", "status": 0}}):
         invalid(validator, {**rent, **changed})
-    # SDK 0.7.7. A trap has no output. MessageOutput::failure(1700) completes in the VM.
-    for vm, output, expected in (
-        ("30", "", 30),
-        ("0", "41434d4fa40600000000000000000000000000000000000000", 1700),
+    # SDK 0.7.7. A successful ACMO header can precede a refusal by the stand.
+    success = "41434d4f00000000"
+    refused = {"status": 56, "shells": "0"}
+    for vm, output, callback, expected in (
+        ("30", "", None, 30),
+        ("0", "41434d4fa40600000000000000000000000000000000000000", None, 1700),
+        ("0", success, refused, 56),
+        ("0", success, None, None),
     ):
-        status = guest_status({"vm_status": vm, "output": output})
+        status = guest_status({"vm_status": vm, "output": output}, callback, applied=False)
         if status != expected:
             raise ValueError(f"Expected guest status {expected}, got {status}")
         invalid(validator, {**rent, "guest": {"fuel": "1", "status": status}})
+    invalid(validator, {**rent, "guest": {"fuel": "1", "status": 0},
+                        "callbackRequested": True, "callback": refused})
     split = read(ROOT / "tests/fixtures/avm/router-fee.json")
     validator.validate(split)
     for bad in ([], [{}], [dict(split["routing"]["routerRules"][0], mask="ff")]):

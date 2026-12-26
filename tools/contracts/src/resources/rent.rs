@@ -208,7 +208,11 @@ pub(super) fn audit(v: &Value) -> Result<Value> {
     let storage = &v["storage"];
     let rent = rent(storage)?;
     let expected = rent.apply(receiver.before, value, reserve, handler)?;
-    // Paying rent admits the guest. Only success credits the reserve to the receiver.
+    // The stand can reject the output even when the VM and contract both succeeded.
+    let callback = &v["callback"];
+    if expected.status == 0 && handler && callback["status"] != 0 {
+        return Err(need("successful delivery confirmed by the callback"));
+    }
     let fuel = guest_fuel(&v["guest"], expected.status == 0)?;
     if amount(storage, "debtAfter")? != expected.debt
         || storage["unpaidAfter"]
@@ -242,7 +246,6 @@ pub(super) fn audit(v: &Value) -> Result<Value> {
     if sum(remaining, expected.returned)? != sender.after {
         return Err(bad("sender balance differs after the return"));
     }
-    let callback = &v["callback"];
     if handler {
         fields(callback, &["status", "shells"])?;
         // A successful delivery has no SHELL entry. A failed one can carry
