@@ -3,8 +3,64 @@
 set -euo pipefail
 root=$PWD
 work=$(realpath "$1")
+check_notices() {
+    diff -qr "$work/stage/notices" "$work/prefix/wasm/notices/rattle/notices"
+}
+
+check_vectors() {
+    mkdir -p "$work/vector-access"
+    bash tools/wasm/tests/vector-access.sh "$work/stage" "$work/vector-access"
+}
+
+check_linked() {
+    # Each linked proof loads all seven MIR libraries. Run at most two at once.
+    RATTLE_HOST_HOME="$work/prefix/wasm" node --test --test-concurrency=2 \
+        tools/wasm/tests/{mir,statics,divergence,word-proof,counter-proof}.test.mjs
+}
+
+check_finite() {
+    # Check writes before and after the first allocation, including a refused allocation.
+    for example in tickets order; do
+        cmp "tools/wasm/examples/$example/main.rt" "$work/prefix/wasm/examples/$example/main.rt"
+    done
+    env -u RATTLE_WASM_STAGE RATTLE_HOST_HOME="$work/prefix/wasm" node --test tools/wasm/tests/finite-proof.test.mjs
+}
+
+check_execution() {
+    RATTLE_HOST_HOME="$work/prefix/wasm" node --test tools/wasm/tests/{entry,proof,address,host-step,casts}.test.mjs
+}
+
+check_counter() {
+    # Keep the expensive linked runs separate from the comparison report.
+    # Use the checker and all proof inputs from this archive.
+    (
+        unset RATTLE_WASM_STAGE
+        export RATTLE_HOST_HOME="$work/prefix/wasm"
+        node tools/wasm/tests/counter/refinement.mjs "$work/counter-proof"
+        cd "$work/counter-proof"
+        "$RATTLE_HOST_HOME/support/antt/target/debug/antt" check --no-cache -j 2 \
+            --process-memory 12GiB --step-limit 1200000000 src
+    )
+}
+
+# The release job omits the suite and runs every check locally.
+suite=${2:-all}
+case "$suite" in
+    stage)
+        export RATTLE_WASM_STAGE="$work/prefix/wasm/stage"
+        check_notices
+        check_vectors
+        exit ;;
+    linked|finite|execution|counter)
+        export RATTLE_WASM_STAGE="$work/prefix/wasm/stage"
+        "check_$suite"
+        exit ;;
+    all|integration) ;;
+    *) echo "Unknown WASM suite $suite" >&2; exit 2 ;;
+esac
+
 node --test tools/wasm/tests/stage.test.mjs .github/scripts/release.test.mjs
-diff -qr "$work/stage/notices" "$work/prefix/wasm/notices/rattle/notices"
+if [[ $suite == all ]]; then check_notices; fi
 mkdir -p "$work/external project"
 GOBIN="$work" go install github.com/tetratelabs/wazero/cmd/wazero@v1.9.0
 # A valid certificate from another build cannot supply a missing theorem.
@@ -155,8 +211,7 @@ PATH="$components:$PATH" bash tools/wasm/tests/components.sh "$work/prefix/wasm/
     "$components/wasi_snapshot_preview1.command.wasm" "$components/cli"
 export RATTLE_WASM_STAGE="$work/prefix/wasm/stage"
 RATTLE_HOST_HOME="$work/prefix/wasm" node --test tools/wasm/tests/{foreign,preview}.test.mjs
-mkdir -p "$work/vector-access"
-bash tools/wasm/tests/vector-access.sh "$work/stage" "$work/vector-access"
+if [[ $suite == all ]]; then check_vectors; fi
 node --test tools/wasm/tests/{counter/test,profile.test,threads.test,ffi.test,wasi.test,fma.test,library.test}.mjs
 RATTLE_HOST_HOME="$work/prefix/wasm" node --test tools/wasm/tests/exports.test.mjs
 (
@@ -173,29 +228,14 @@ for project in . shared model core output; do
     (cd "tools/wasm/proofs/$project" && "$root/antt/target/debug/antt" check --no-cache src)
 done
 node tools/wasm/proofs/check.mjs
-# Each linked proof loads all seven MIR libraries. Run at most two at once.
-RATTLE_HOST_HOME="$work/prefix/wasm" node --test --test-concurrency=2 \
-    tools/wasm/tests/{mir,statics,divergence,word-proof,counter-proof}.test.mjs
-# Check writes before and after the first allocation, including a refused allocation.
-for example in tickets order; do
-    cmp "tools/wasm/examples/$example/main.rt" "$work/prefix/wasm/examples/$example/main.rt"
-done
-env -u RATTLE_WASM_STAGE RATTLE_HOST_HOME="$work/prefix/wasm" node --test tools/wasm/tests/finite-proof.test.mjs
+if [[ $suite == all ]]; then check_linked; fi
+if [[ $suite == all ]]; then check_finite; fi
 RATTLE_HOST_HOME="$work/prefix/wasm" node tools/wasm/tests/mir-libraries.mjs
 node tools/wasm/proofs/check-entry.mjs "$work/external project"
-RATTLE_HOST_HOME="$work/prefix/wasm" node --test tools/wasm/tests/{entry,proof,address,host-step,casts}.test.mjs
+if [[ $suite == all ]]; then check_execution; fi
 (cd "$work" && node "$root/tools/wasm/tests/acceptance.mjs")
 (cd "$work" && node --test "$root/tools/wasm/tests/results.test.mjs")
 PATH="$components:$PATH" node tools/wasm/tests/commands.mjs "$work/prefix/wasm/bin/rattle-wasm" \
     "$components/wasi_snapshot_preview1.command.wasm" "$work/wasm-summary.json"
 
-# Keep the expensive linked runs separate from the comparison report.
-# Use the checker and all proof inputs from this archive.
-(
-    unset RATTLE_WASM_STAGE
-    export RATTLE_HOST_HOME="$work/prefix/wasm"
-    node tools/wasm/tests/counter/refinement.mjs "$work/counter-proof"
-    cd "$work/counter-proof"
-    "$RATTLE_HOST_HOME/support/antt/target/debug/antt" check --no-cache -j 2 \
-        --process-memory 12GiB --step-limit 1200000000 src
-)
+if [[ $suite == all ]]; then check_counter; fi

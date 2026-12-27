@@ -44,7 +44,10 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: python3 .github/scripts/ci.py --wasm
 
-  verify:
+  prepare:
+    outputs:
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+      digest: ${{ steps.package.outputs.digest }}
     needs: changes
     if: needs.changes.outputs.wasm == 'true'
     runs-on: ubuntu-24.04
@@ -67,7 +70,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash docs/install --tag 1.0.0-alpha.2 --prefix "$RUNNER_TEMP/reference"
-      - name: Check five hosts, both browsers and all Counter paths
+      - name: Build and verify the shared candidate
+        id: package
         run: |
           work="$RUNNER_TEMP/wasm"
           mkdir -p "$work/prefix/wasm"
@@ -75,9 +79,65 @@ jobs:
           (cd antt && cargo build --locked -p antt)
           bash tools/wasm/package.sh "$work/stage" "$work"
           tar -xzf "$work/rattle-wasm-linux-x86_64.tar.gz" -C "$work/prefix/wasm"
-          bash .github/scripts/wasm-check.sh "$work"
+          bash .github/scripts/wasm-check.sh "$work" stage
+          sha256sum "$work/rattle-wasm-linux-x86_64.tar.gz" | cut -d' ' -f1 | sed 's/^/digest=/' >> "$GITHUB_OUTPUT"
+      - id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: wasm-candidate-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/wasm/rattle-wasm-linux-x86_64.tar.gz
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7
+
+  test:
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 330
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [integration, linked, finite, execution, counter]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24
+      - run: .github/scripts/runner.sh
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y wabt
+          swiftc --version
+          go version
+          rustc --version
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          artifact-ids: ${{ needs.prepare.outputs.artifact }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/wasm
+      - name: Verify and test the shared candidate
+        env:
+          DIGEST: ${{ needs.prepare.outputs.digest }}
+          SUITE: ${{ matrix.suite }}
+        run: |
+          work="$RUNNER_TEMP/wasm"
+          archive="$work/rattle-wasm-linux-x86_64.tar.gz"
+          echo "$DIGEST  $archive" | sha256sum --check
+          mkdir -p "$work/prefix/wasm" antt/target/debug
+          tar -xzf "$archive" -C "$work/prefix/wasm"
+          cp "$work/prefix/wasm/support/antt/target/debug/antt" antt/target/debug/
+          bash .github/scripts/wasm-check.sh "$work" "$SUITE"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: always()
+        if: always() && matrix.suite == 'integration'
         with:
           name: wasm-verification
           path: ${{ runner.temp }}/wasm/wasm-summary.json
+
+  verify:
+    needs: [changes, prepare, test]
+    if: ${{ !cancelled() && needs.changes.outputs.wasm == 'true' }}
+    runs-on: ubuntu-24.04
+    steps:
+      - run: test "${{ needs.prepare.result }}" = success && test "${{ needs.test.result }}" = success
