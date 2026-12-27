@@ -87,7 +87,9 @@ Exit 2 indicates invalid arguments or an inadmissible request
 
 Exit 3 indicates a missing or rejected theorem or an unapproved axiom
 
-Exit 5 indicates an inconclusive check, including a missing tool or a damaged proof object
+Exit 5 indicates an inconclusive check, for example when a tool is unavailable or a proof object is missing or damaged
+
+If `antt` exits successfully but the fresh cache lacks `TvmConsumer.P01.oantt` or `TvmConsumer.Literal.oantt`, the driver names the missing object and reports `coreRecheck=not-run`
 
 Neither a rejection nor an inconclusive check writes a witness
 

@@ -224,6 +224,52 @@ if (core) {
         assert.throws(() => readFileSync(file), { code: 'ENOENT' })
     })
 
+    for (const name of ['P01', 'Literal']) {
+        test(`P01 reports an incomplete cache when antt succeeds without the ${name} object`, (t) => {
+            const file = join(scratch(t), 'witness.json')
+            const options = ['check', '--request', original, '--witness', file]
+            const object = 'TvmConsumer.' + name + '.oantt'
+            // Model a failed cache write without exhausting the host filesystem.
+            const omit = beforeCheck(
+                t,
+                checker,
+                `if [ "$2" = src ]; then
+    "$0.real" "$@"
+    /bin/rm "$ANTT_CACHE_DIR/${object}"
+    exit 0
+fi`
+            )
+            const result = cli(5, ...options, '--antt', omit, '--core', resolve(core))
+            assert.equal(result.code, 'INCOMPLETE_EVIDENCE')
+            assert.equal(result.proof, 'inconclusive')
+            assert.equal(result.coreRecheck, 'not-run')
+            assert.ok(result.message.includes(object), result.message)
+            assert.throws(() => readFileSync(file), { code: 'ENOENT' })
+        })
+    }
+
+    test('P01 distinguishes unproved and ill-typed core items from unreadable inputs', (t) => {
+        const file = join(scratch(t), 'witness.json')
+        const options = ['check', '--request', original, '--witness', file, '--antt', checker, '--core']
+        for (const [source, reason] of [
+            ['axiom unproved : Type 0', /these have no proof,.*unproved/],
+            ['wrong : Type 0\nwrong = Type 0', /the kernel refuses this \(TypeMismatch\)/]
+        ] as const) {
+            const extra = beforeCheck(
+                t,
+                core,
+                `printf '%s\\n' '${source}' > extra.core.antt
+set -- "$@" extra.core.antt`
+            )
+            const result = cli(3, ...options, extra)
+            assert.equal(result.code, 'P01_REJECTED')
+            assert.equal(result.proof, 'inconclusive')
+            assert.equal(result.coreRecheck, 'rejected')
+            assert.match(result.message, reason)
+            assert.throws(() => readFileSync(file), { code: 'ENOENT' })
+        }
+    })
+
     test('The P01 consumer checks the original BoC in both kernels and replays with an empty PATH', (t) => {
         const file = join(scratch(t), 'witness.json')
         const options = ['--request', original, '--witness', file]

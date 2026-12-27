@@ -2,6 +2,7 @@ import { Ajv2020 } from 'ajv/dist/2020.js'
 import { spawnSync } from 'node:child_process'
 import {
     appendFileSync,
+    lstatSync,
     mkdirSync,
     mkdtempSync,
     readFileSync,
@@ -17,6 +18,7 @@ import { request } from './profile.ts'
 
 const schema = 'tvm-model/schemas/p01-witness.schema.json'
 const validate = new Ajv2020().compile(read<object>(join(root, schema)))
+const consumerModules = ['P01', 'Literal']
 const roots = [
     'TvmConsumer.P01.encoding',
     'TvmConsumer.P01.accepted',
@@ -280,7 +282,7 @@ function call(dir: string, file: string, args: string[], phase: 'consumer' | 'co
 
 export function checkConsumer(dir: string, checker: string) {
     const report = call(dir, checker, ['check', '--no-cache', 'src'], 'consumer')
-    for (const name of ['P01', 'Literal']) {
+    for (const name of consumerModules) {
         const row = report.split('\n').find((line) => line.startsWith('src/' + name + '.antt: '))
         if (!row || !/: [1-9]\d* declaration\(s\) admitted, 0 rejected, 0 with holes\b/.test(row))
             throw new CheckFailure('consumer', 5, 'Missing admission for ' + name)
@@ -314,6 +316,13 @@ export function checkP01(raw: Buffer, checker: string, core: string, output: str
             coreCheckerSha256 = digest(core)
         checkConsumer(dir, checker)
         call(dir, checker, ['check', 'src'], 'consumer')
+        // A successful check can still leave a partial cache if an object write failed.
+        // Without its module, --show cannot distinguish a lost file from a missing theorem.
+        for (const name of consumerModules) {
+            const object = 'TvmConsumer.' + name + '.oantt'
+            if (!lstatSync(join(dir, 'cache', object), { throwIfNoEntry: false })?.isFile())
+                throw new CheckFailure('consumer', 5, 'Missing consumer object ' + object)
+        }
         checkRoots(
             call(
                 dir,
