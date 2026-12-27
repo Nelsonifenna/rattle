@@ -37,6 +37,16 @@ export function identify(receipt: Receipt) {
     return { event: receipt.event, lt: String(tx.lt), hash: receipt.transaction.hash().toString('hex') }
 }
 
+export function deliveryInput(record: Receipt) {
+    const cell = record.transaction.refs[0].beginParse().loadMaybeRef()
+    if (!cell) throw new ToolError(5, 'DELIVERY_EVIDENCE', 'Missing original input')
+    const message = header(cell)
+    const tx = loadTransaction(record.transaction.beginParse())
+    if (tx.address !== BigInt('0x' + message.dest.slice(2)))
+        throw new ToolError(5, 'DELIVERY_ADDRESS', message.dest)
+    return message
+}
+
 export function linkDeliveries(records: Receipt[]) {
     const unique = new Map<string, Receipt>()
     for (const record of records) {
@@ -45,11 +55,7 @@ export function linkDeliveries(records: Receipt[]) {
     }
     const incoming = new Map<string, Receipt>()
     for (const record of unique.values()) {
-        const cell = record.transaction.refs[0].beginParse().loadMaybeRef()
-        if (!cell) throw new ToolError(5, 'DELIVERY_EVIDENCE', 'Missing original input')
-        const { hash, dest } = header(cell)
-        const tx = loadTransaction(record.transaction.beginParse())
-        if (tx.address !== BigInt('0x' + dest.slice(2))) throw new ToolError(5, 'DELIVERY_ADDRESS', dest)
+        const { hash } = deliveryInput(record)
         if (incoming.has(hash)) throw new ToolError(5, 'DELIVERY_AMBIGUOUS', hash)
         incoming.set(hash, record)
     }

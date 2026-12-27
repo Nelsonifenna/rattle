@@ -195,6 +195,7 @@ export interface LedgerTotal {
 
 export interface Ledger {
     window: LedgerWindow
+    entries: LedgerEntry[]
     groups: LedgerGroup[]
     grandTotals: LedgerTotal[]
 }
@@ -240,9 +241,18 @@ export interface LedgerDifference {
 }
 
 export interface LedgerComparison {
+    entryDifferences: LedgerEntryDifference[]
     differences: LedgerDifference[]
     grandTotalsBefore: LedgerTotal[]
     grandTotalsAfter: LedgerTotal[]
+}
+
+export interface LedgerEntryDifference {
+    id: string
+    position: number
+    fields: (keyof LedgerEntry)[]
+    expected?: LedgerEntry
+    actual?: LedgerEntry
 }
 
 const keyOf = (...parts: string[]) => JSON.stringify(parts)
@@ -720,6 +730,9 @@ export function reconcileLedger(
     }
     return {
         window: { ...window },
+        entries: mergedEntries
+            .map((entry) => ({ ...entry, evidence: [...entry.evidence].sort() }))
+            .sort(entryOrder),
         groups: sortedGroups,
         grandTotals: [...totals.values()].sort(
             (a, b) => a.asset.localeCompare(b.asset) || a.unit.localeCompare(b.unit)
@@ -745,9 +758,65 @@ const comparedFields = [
     'difference'
 ] as const
 
-// Differences are the second ledger minus the first, per asset, unit and
-// owner. A group is reported when any compared amount differs, so a change
-// of owner is visible even when the overall totals do not move.
+type EntryKey = Pick<LedgerEntry, 'position' | 'id'>
+
+function entryOrder(a: EntryKey, b: EntryKey): number {
+    return a.position - b.position || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+}
+
+const comparedEntryFields = [
+    'kind',
+    'account',
+    'asset',
+    'unit',
+    'owner',
+    'amount',
+    'evidence',
+    'receipt',
+    'settles',
+    'transfer',
+    'sender',
+    'recipient',
+    'beneficiary',
+    'openingSender',
+    'openingRecipient',
+    'openingMessageHash',
+    'messageHash',
+    'senderTransaction',
+    'outputIndex',
+    'recipientTransaction',
+    'position'
+] as const satisfies readonly (keyof LedgerEntry)[]
+
+function compareEntries(left: LedgerEntry[], right: LedgerEntry[]) {
+    const before = new Map(left.map((entry) => [entry.id, entry]))
+    const after = new Map(right.map((entry) => [entry.id, entry]))
+    const changes: LedgerEntryDifference[] = []
+    const groups = new Set<string>()
+    for (const id of new Set([...before.keys(), ...after.keys()])) {
+        const expected = before.get(id)
+        const actual = after.get(id)
+        const fields: (keyof LedgerEntry)[] =
+            expected && actual
+                ? comparedEntryFields.filter((field) =>
+                      field === 'evidence'
+                          ? expected.evidence.length !== actual.evidence.length ||
+                            expected.evidence.some((item, index) => item !== actual.evidence[index])
+                          : expected[field] !== actual[field]
+                  )
+                : ['id']
+        if (fields.length === 0) continue
+        const position = Math.min(expected?.position ?? Infinity, actual?.position ?? Infinity)
+        changes.push({ id, position, fields, expected, actual })
+        for (const entry of [expected, actual]) {
+            if (entry) groups.add(keyOf(entry.asset, entry.unit, entry.owner))
+        }
+    }
+    changes.sort(entryOrder)
+    return { changes, groups }
+}
+
+// Amounts are the second ledger minus the first, per asset, unit and owner.
 export function compareLedgers(before: Ledger, after: Ledger): LedgerComparison {
     const beforeGroups = new Map(
         before.groups.map((group) => [keyOf(group.asset, group.unit, group.owner), group])
@@ -756,6 +825,7 @@ export function compareLedgers(before: Ledger, after: Ledger): LedgerComparison 
         after.groups.map((group) => [keyOf(group.asset, group.unit, group.owner), group])
     )
     const ids = new Set([...beforeGroups.keys(), ...afterGroups.keys()])
+    const entries = compareEntries(before.entries, after.entries)
     const differences: LedgerDifference[] = []
     for (const id of ids) {
         const left = beforeGroups.get(id)
@@ -767,7 +837,7 @@ export function compareLedgers(before: Ledger, after: Ledger): LedgerComparison 
             unit: sample.unit,
             owner: sample.owner
         } as LedgerDifference
-        let changed = false
+        let changed = entries.groups.has(id)
         for (const field of comparedFields) {
             const leftValue = left?.[field]
             const rightValue = right?.[field]
@@ -793,6 +863,7 @@ export function compareLedgers(before: Ledger, after: Ledger): LedgerComparison 
             a.asset.localeCompare(b.asset) || a.unit.localeCompare(b.unit) || a.owner.localeCompare(b.owner)
     )
     return {
+        entryDifferences: entries.changes,
         differences,
         grandTotalsBefore: before.grandTotals,
         grandTotalsAfter: after.grandTotals

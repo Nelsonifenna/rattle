@@ -9,8 +9,16 @@ import {
     type LedgerEntry,
     type LedgerSnapshot
 } from '../src/ledger.ts'
-import { linkDeliveries } from '../src/delivery-links.ts'
-import { Address, beginCell, Dictionary, loadMessage, storeMessage, storeTransaction } from '@ton/core'
+import { deliveryInput, identify, linkDeliveries } from '../src/delivery-links.ts'
+import {
+    Address,
+    beginCell,
+    Dictionary,
+    loadMessage,
+    loadTransaction,
+    storeMessage,
+    storeTransaction
+} from '@ton/core'
 
 const window = { from: 10, to: 20 }
 
@@ -1268,6 +1276,7 @@ test('saved transaction delivery links bind the A B C settlement chain', () => {
         openingRecipient: bAddr,
         openingMessageHash: transfer,
         position: 14,
+        receipt: undefined,
         transfer,
         evidence: ['call']
     })
@@ -1281,11 +1290,15 @@ test('saved transaction delivery links bind the A B C settlement chain', () => {
         owner: 'alice',
         amount: -1n,
         asset: 'native',
+        position: 14,
         receipt: 'fee-receipt'
     })
     const snapshots = [cSnap, aSnap, feeSnap]
     const derive = (records: Parameters<typeof linkDeliveries>[0], creditSnapshot = cSnap) => {
-        const links = linkDeliveries(records as Parameters<typeof linkDeliveries>[0])
+        const opening = deliveryInput(records[0])
+        if (opening.hash !== transfer) throw new Error('opening message does not match the request')
+        assert.deepEqual([opening.src, opening.dest, opening.value], [aAddr, bAddr, '100'])
+        const links = linkDeliveries(records)
         const deliverLink = links[0]
         const returnLink = links[links.length - 1]
         return {
@@ -1299,9 +1312,9 @@ test('saved transaction delivery links bind the A B C settlement chain', () => {
                 asset: 'TON',
                 unit: 'nanotons',
                 beneficiary: cAddr,
-                openingSender: aAddr,
-                openingRecipient: bAddr,
-                openingMessageHash: transfer,
+                openingSender: opening.src,
+                openingRecipient: opening.dest,
+                openingMessageHash: opening.hash,
                 position: 15,
                 link: deliverLink,
                 snapshot: creditSnapshot
@@ -1315,9 +1328,9 @@ test('saved transaction delivery links bind the A B C settlement chain', () => {
                 asset: 'TON',
                 unit: 'nanotons',
                 beneficiary: cAddr,
-                openingSender: aAddr,
-                openingRecipient: bAddr,
-                openingMessageHash: transfer,
+                openingSender: opening.src,
+                openingRecipient: opening.dest,
+                openingMessageHash: opening.hash,
                 position: 16,
                 link: returnLink,
                 snapshot: aSnap
@@ -1432,34 +1445,48 @@ test('saved transaction delivery links bind the A B C settlement chain', () => {
     const oneLedger = reconcileLedger(window, [oneSnap, aSnap, feeSnap], [due, oneCredit, oneReturn, fee])
     assert.equal(oneLedger.groups.find((g) => g.owner === 'carol')?.confirmed, 1n)
     assert.equal(oneLedger.groups.find((g) => g.owner === 'carol')?.outstanding, 59n)
-    const linked = [
-        {
-            id: credit.senderTransaction!,
-            position: 14,
-            aborted: false,
-            input: { sender: aAddr, recipient: bAddr, messageHash: transfer },
-            entries: [due, fee]
-        },
-        {
-            id: credit.recipientTransaction!,
-            parentId: credit.senderTransaction,
-            position: 15,
-            aborted: false,
-            input: { sender: bAddr, recipient: cAddr, messageHash: credit.messageHash },
-            entries: [credit]
-        },
-        {
-            id: ret.recipientTransaction!,
-            parentId: ret.senderTransaction,
-            position: 16,
-            aborted: false,
-            input: { sender: cAddr, recipient: aAddr, messageHash: ret.messageHash },
-            entries: [ret]
+    const linked = records.map((record, i) => {
+        const input = deliveryInput(record)
+        const description = loadTransaction(record.transaction.beginParse()).description
+        assert.equal(description.type, 'generic')
+        return {
+            id: identify(record).hash,
+            parentId: i === 0 ? undefined : identify(records[i - 1]).hash,
+            position: 14 + i,
+            aborted: description.aborted,
+            input: { sender: input.src, recipient: input.dest, messageHash: input.hash },
+            entries: [[due, fee], [credit], [ret]][i]
         }
-    ]
-    const linkedLedger = reconcileLedger(window, snapshots, entriesFromLinkedTransactions(linked, snapshots))
-    assert.equal(linkedLedger.grandTotals[0].outstanding, 0n)
-    assert.ok(linkedLedger.groups.every((g) => g.difference === 0n))
+    })
+    for (const [i, outstanding] of [100n, 40n, 0n].entries()) {
+        const hops = linked.slice(0, i + 1)
+        const direct = reconcileLedger(
+            window,
+            snapshots,
+            hops.flatMap((tx) => tx.entries)
+        )
+        const observed = reconcileLedger(window, snapshots, entriesFromLinkedTransactions(hops, snapshots))
+        assert.deepEqual(observed, direct)
+        assert.equal(group(observed, 'carol').outstanding, outstanding)
+    }
+    const changedOpening = makeRows(deliver, returned, a, 'a')
+    changedOpening[0].transaction = tx(b, 1, msg(d, b, 100n, 1), [deliver])
+    assert.throws(() => derive(changedOpening), /opening message/)
+    const other = deliveryInput(changedOpening[0])
+    assert.throws(
+        () =>
+            entriesFromLinkedTransactions(
+                [
+                    {
+                        ...linked[0],
+                        input: { sender: other.src, recipient: other.dest, messageHash: other.hash }
+                    },
+                    ...linked.slice(1)
+                ],
+                snapshots
+            ),
+        /input cell/
+    )
     for (const bad of [{ sender: 'd' }, { recipient: cAddr }, { messageHash: 'wrong' }])
         assert.throws(
             () =>
@@ -2147,7 +2174,7 @@ test('a delivered settlement is native TON in nanotons only', () => {
     assert.throws(() => settlementFromDelivery({ ...base, asset: ' TON ', unit: ' nanotons ' }))
 })
 
-test('exact review variants stay closed across entry paths', () => {
+test('only a return from the beneficiary closes the remaining obligation', () => {
     const snaps = [
         snapshot({ account: 'a', owner: 'a', before: 0n, after: 40n }),
         snapshot({ account: 'c', owner: 'c', before: 0n, after: 60n })
@@ -2236,4 +2263,123 @@ test('exact review variants stay closed across entry paths', () => {
     )
     assert.equal(converted[0]?.receipt, undefined)
     assert.equal(converted.find((x) => x.id === 'credit-x')?.receipt, undefined)
+})
+
+test('compareLedgers reports changed entry fields and their first position with equal totals', () => {
+    const first = entry({
+        id: 'payment-a',
+        amount: 60n,
+        position: 13,
+        evidence: ['receipt', 'snapshot'],
+        receipt: 'receipt-a',
+        transfer: 'transfer-a',
+        sender: 'sender-a',
+        recipient: 'recipient-a',
+        messageHash: 'message-a',
+        senderTransaction: 'sender-tx-a',
+        outputIndex: 0,
+        recipientTransaction: 'recipient-tx-a'
+    })
+    const second = entry({
+        id: 'payment-b',
+        amount: 40n,
+        position: 17,
+        evidence: ['receipt', 'snapshot'],
+        receipt: 'receipt-b',
+        transfer: 'transfer-b',
+        sender: 'sender-b',
+        recipient: 'recipient-b',
+        messageHash: 'message-b',
+        senderTransaction: 'sender-tx-b',
+        outputIndex: 1,
+        recipientTransaction: 'recipient-tx-b'
+    })
+    const base = reconcileLedger(window, [snapshot({ after: 100n })], [first, second])
+    const values: Array<[keyof LedgerEntry, unknown]> = [
+        ['kind', 'return'],
+        ['account', 'b'],
+        ['asset', 'JET'],
+        ['unit', 'atoms'],
+        ['owner', 'bob'],
+        ['amount', 61n],
+        ['evidence', ['call']],
+        ['receipt', undefined],
+        ['settles', 'due-a'],
+        ['transfer', undefined],
+        ['sender', undefined],
+        ['recipient', undefined],
+        ['beneficiary', 'changed-beneficiary'],
+        ['openingSender', 'changed-sender'],
+        ['openingRecipient', 'changed-recipient'],
+        ['openingMessageHash', 'changed-input'],
+        ['messageHash', undefined],
+        ['senderTransaction', undefined],
+        ['outputIndex', undefined],
+        ['recipientTransaction', undefined],
+        ['position', 14]
+    ]
+    for (const [field, value] of values) {
+        const changedFirst = { ...first, [field]: value } as LedgerEntry
+        const changed = { ...base, entries: [changedFirst, second] }
+        const comparison = compareLedgers(base, changed)
+        assert.deepEqual(changed.grandTotals, base.grandTotals)
+        assert.deepEqual(
+            comparison.entryDifferences.map((difference) => [
+                difference.id,
+                difference.position,
+                difference.fields
+            ]),
+            [['payment-a', 13, [field]]]
+        )
+        assert.ok(comparison.differences.length > 0)
+    }
+
+    const swapped = {
+        ...base,
+        entries: [
+            { ...first, transfer: second.transfer },
+            { ...second, transfer: first.transfer }
+        ]
+    }
+    const changedAt = compareLedgers(base, swapped)
+    assert.deepEqual(swapped.grandTotals, base.grandTotals)
+    assert.deepEqual(
+        changedAt.entryDifferences.map((difference) => [
+            difference.id,
+            difference.position,
+            difference.fields
+        ]),
+        [
+            ['payment-a', 13, ['transfer']],
+            ['payment-b', 17, ['transfer']]
+        ]
+    )
+})
+
+test('entry comparison reports missing IDs and keeps equal-position ordering deterministic', () => {
+    const first = entry({ id: 'e\u0301', amount: 10n, position: 15, receipt: 'one' })
+    const second = entry({ id: '\u00e9', amount: 20n, position: 15, receipt: 'two' })
+    const balances = [snapshot({ after: 30n })]
+    const before = reconcileLedger(window, balances, [second, first])
+    const reordered = reconcileLedger(window, balances, [first, second])
+    assert.deepEqual(
+        reordered.entries.map((row) => row.id),
+        [first.id, second.id]
+    )
+    assert.deepEqual(compareLedgers(before, reordered).entryDifferences, [])
+
+    const renamed = {
+        ...before,
+        entries: before.entries.map((row) => (row.id === first.id ? { ...row, id: 'renamed' } : row))
+    }
+    const changes = compareLedgers(before, renamed).entryDifferences
+    assert.deepEqual(
+        changes.map((change) => [change.id, change.position, change.fields]),
+        [
+            [first.id, 15, ['id']],
+            ['renamed', 15, ['id']]
+        ]
+    )
+    assert.equal(changes[0].actual, undefined)
+    assert.equal(changes[1].expected, undefined)
 })
