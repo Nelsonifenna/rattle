@@ -1,0 +1,142 @@
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌<◌, ◌≤◌
+from native.Bool use leb
+from native.List use length
+from std.Bool use and-eq-true_iff, false≢true, true, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌↔◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, ◌≡◌
+from tvm.Decode use Admitted, bits, consumes, put, unique
+from tvm.Operands use Ordinary, Typed, admitted, external-iff
+from tvm.Operations use preserve
+from tvm.Program use
+    Bytes, Destination, Event, Move, Op, State, advance, complete, depleted, failed, handling,
+    payload, ready, resume, returning, running, stream, succeeded, unsupported, valid
+use tvm.Step as S
+from tvm.Step use
+    Step, commit, perform, progress, raise, return, short-instruction, short-return, short-transfer,
+    sound, unhandled
+from tvm.Stream use Legal, assemble, serialized
+from tvm.Values use Stack, err, initial, ok
+
+-- The PC plus the exact remaining suffix spans the original code cell.
+-- Never reapply the initial depth bound to a running stack.
+abbrev pub Code : ℕ → ℕ → Bytes → Type 0
+Code end pc bytes =
+    (ops : List Op) × Legal ops × (bytes ≡ assemble ops) × (pc + length bytes * 8 ≡ end)
+
+abbrev pub Live : ℕ → ℕ → State → Type 0
+Live end limit (running pc gas bytes xs) = (gas ≤ limit) × Typed xs × Code end pc bytes
+Live end limit (returning pc gas xs) = (gas ≤ limit) × Typed xs × (pc ≡ end)
+Live end limit (handling pc gas why) = (gas ≤ limit) × Ordinary why × (pc ≤ end)
+
+abbrev pub Preserves : ℕ → ℕ → Destination → Type 0
+Preserves end limit (resume s) = Live end limit s
+Preserves end limit (succeeded pc gas xs) = (gas ≤ limit) × Typed xs × (pc ≡ end)
+Preserves end limit (failed pc gas why) = (gas ≤ limit) × Ordinary why × (pc ≤ end)
+Preserves end limit (depleted pc gas) = (limit < gas) × (pc ≤ end)
+Preserves _ _ (unsupported _) = ⊥
+
+tail : (end pc : ℕ) (op : Op) (rest : Bytes)
+    → Admitted op
+    → Code end pc (put op rest)
+    → Code end (pc + bits op) rest
+tail end pc op rest h ([], _, e, _) =
+    let c = consumes op rest h in
+    absurd (elim c.1 as (λ _. ⊥) [
+      | inl a ↦ omega (ap length e, c.0, c.3, a)
+      | inr b ↦ omega (ap length e, c.0, c.3, b)
+    ])
+tail end pc op rest h (other ∷ ops, legal, e, span) =
+    let same = unique op other rest (assemble ops) h legal.0 e in
+    let c = consumes op rest h in (ops, legal.1, same.1, omega (span, c.0, c.3))
+
+within : (end pc : ℕ) (bytes : Bytes) → Code end pc bytes → pc ≤ end
+within end pc bytes h = omega h.3
+
+pub preserved : (end limit : ℕ) (s : State) (m : Move)
+    → Live end limit s
+    → Step limit s m
+    → Preserves end limit m.1
+preserved end limit _ _ live (perform {pc} {gas} {op} {rest} {xs} {ys} h budget effect) =
+    (budget, preserve op xs (ok ys) h live.1 effect, tail end pc op rest h live.2)
+preserved end limit _ _ live (raise {pc} {gas} {op} {rest} {xs} {why} h budget effect fee) = (fee,
+    preserve op xs (err why) h live.1 effect,
+    within end (pc + bits op) rest (tail end pc op rest h live.2))
+preserved end limit _ _ live (short-transfer {pc} {gas} {op} {rest} h _ _ fee) =
+    (fee, within end (pc + bits op) rest (tail end pc op rest h live.2))
+preserved end limit _ _ live (short-instruction {pc} {gas} {op} {rest} h low) =
+    (low, within end (pc + bits op) rest (tail end pc op rest h live.2))
+preserved end limit _ _ live (return enough) = (enough, live.1, omega live.2.3)
+preserved end limit _ _ live (short-return low) = (low, omega live.2.3)
+preserved end limit _ _ live commit = live
+preserved end limit _ _ live unhandled = live
+
+pub allowed : (end limit : ℕ) (s : State) → Live end limit s → Step limit s (advance limit s)
+unfolding advance
+allowed end limit (running pc gas bytes xs) live =
+    let code = live.2 in rw code.2 (sound limit _ (progress limit pc gas code.0 xs code.1))
+allowed _ _ (returning _ _ _) _ = commit
+allowed _ _ (handling _ _ _) _ = unhandled
+
+pub correspondence : (end limit : ℕ) (s : State) (m : Move)
+    → Live end limit s
+    → Step limit s m ↔ (advance limit s ≡ m)
+correspondence end limit s m h = (S.complete limit s m, λ e. rw (← e) (allowed end limit s h))
+
+abbrev pub start-state : Bytes → Stack → State
+start-state input xs = running 0 0 (payload input) xs
+
+parsed : (a : Option (List Op)) → complete a ≡ true → (ops : List Op) × (a ≡ some ops)
+parsed none bad = absurd (false≢true bad)
+parsed (some ops) _ = (ops, refl)
+
+pub entry : (limit : ℕ) (input : Bytes) (xs : Stack)
+    → ready limit input xs ≡ true
+    → Live (length (payload input) * 8) limit (start-state input xs)
+unfolding payload
+entry limit input xs h =
+    let bs = payload input in
+    let listed = complete (stream bs) in
+    let checked = valid input && listed in
+    let a = (and-eq-true_iff (checked && initial xs) (leb limit 9223372036854775807)).0 h in
+    let b = (and-eq-true_iff checked (initial xs)).0 a.0 in
+    let c = (and-eq-true_iff (valid input) listed).0 b.0 in
+    let ops = parsed (stream bs) c.1 in
+    let wire = (serialized input ops.0 c.0).0 ops.1 in
+    (omega, admitted 32 xs ((external-iff 32 xs).0 b.1), (ops.0, wire.0, ap payload wire.1, omega))
+
+-- Reach is defined by the executor, without requiring the caller to
+-- supply any Step or Live witness for the target state.
+pub data Reach (limit : ℕ) (origin : State) : State → Type 0 where
+  start : Reach limit origin origin
+  follow : {s t : State} {event : Event}
+      → Reach limit origin s
+      → advance limit s ≡ (event, resume t)
+      → Reach limit origin t
+
+pub reachable : (end limit : ℕ) (origin s : State)
+    → Live end limit origin
+    → Reach limit origin s
+    → Live end limit s
+reachable _ _ _ _ initial-state start = initial-state
+reachable end limit origin _ h (follow {s} {t} {event} path move) =
+    let live = reachable end limit origin s h path in
+    let rule = (correspondence end limit s (event, resume t) live).1 move in
+    preserved end limit s (event, resume t) live rule
+
+pub theorem : (limit : ℕ) (input : Bytes) (xs : Stack) (s : State)
+    → ready limit input xs ≡ true
+    → Reach limit (start-state input xs) s
+    → let end = length (payload input) * 8 in
+      Live end limit s
+      × Step limit s (advance limit s)
+      × Preserves end limit (advance limit s).1
+      × ((m : Move) → Step limit s m ↔ (advance limit s ≡ m))
+      × ((a b : Move) → Step limit s a → Step limit s b → a ≡ b)
+theorem limit input xs s h path =
+    let end = length (payload input) * 8 in
+    let live = reachable end limit (start-state input xs) s (entry limit input xs h) path in
+    let rule = allowed end limit s live in
+    (live, rule, preserved end limit s _ live rule, λ m. correspondence end limit s m live,
+      S.unique limit s)

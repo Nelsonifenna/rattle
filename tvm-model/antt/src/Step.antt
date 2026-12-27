@@ -1,0 +1,159 @@
+from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌≤◌
+from native.Bool use leb, leb-eq-false_iff, leb-eq-true_iff
+from native.Decide use dec_le
+from std.Bool use cond
+from std.List use List, [], ◌∷◌
+from std.Path use refl, sym, ◌∙◌, ◌≡◌
+from tvm.Decode use Admitted, bits, consumes, put, reads
+from tvm.Operations use Effect, handler
+from tvm.Program use
+    Bytes, Move, Op, State, advance, apply-op, apply-result, ceil-product, decode, depleted,
+    difference, duplicate, exc-quit, exchange, execute, failed, floor-product, handling,
+    implicit-return, instruction, next, opposite, product, push-nan, quiet, quit, resume, ret,
+    returning, running, signed, succeeded, sum, tiny, transfer, unknown
+from tvm.Stream use Legal, assemble
+from tvm.Values use Fault, Result, Stack, err, ok
+
+-- The relation starts from the actual byte prefix. Charging precedes
+-- the handler. A failed handler may exhaust gas during the c2 transfer.
+-- Only a live state is a source, so a terminal result cannot step again.
+abbrev pub debit : ℕ → Op → ℕ
+debit paid op = paid + (10 + bits op)
+
+pub data Step (limit : ℕ) : State → Move → Type 0 where
+  perform : {pc gas : ℕ} {op : Op} {rest : Bytes} {xs ys : Stack}
+      → Admitted op
+      → debit gas op ≤ limit
+      → Effect op xs (ok ys)
+      → Step limit
+          (running pc gas (put op rest) xs)
+          (execute op, resume (running (pc + bits op) (debit gas op) rest ys))
+  raise : {pc gas : ℕ} {op : Op} {rest : Bytes} {xs : Stack} {why : Fault}
+      → Admitted op
+      → debit gas op ≤ limit
+      → Effect op xs (err why)
+      → debit gas op + 50 ≤ limit
+      → Step limit
+          (running pc gas (put op rest) xs)
+          (transfer op why, resume (handling (pc + bits op) (debit gas op + 50) why))
+  short-transfer : {pc gas : ℕ} {op : Op} {rest : Bytes} {xs : Stack} {why : Fault}
+      → Admitted op
+      → debit gas op ≤ limit
+      → Effect op xs (err why)
+      → limit < debit gas op + 50
+      → Step limit
+          (running pc gas (put op rest) xs)
+          (transfer op why, depleted (pc + bits op) (debit gas op + 50))
+  short-instruction : {pc gas : ℕ} {op : Op} {rest : Bytes} {xs : Stack}
+      → Admitted op
+      → limit < debit gas op
+      → Step limit
+          (running pc gas (put op rest) xs)
+          (execute op, depleted (pc + bits op) (debit gas op))
+  return : {pc gas : ℕ} {xs : Stack}
+      → gas + 5 ≤ limit
+      → Step limit (running pc gas [] xs) (ret, resume (returning pc (gas + 5) xs))
+  short-return : {pc gas : ℕ} {xs : Stack}
+      → limit < gas + 5
+      → Step limit (running pc gas [] xs) (ret, depleted pc (gas + 5))
+  commit : {pc gas : ℕ} {xs : Stack} → Step limit (returning pc gas xs) (quit, succeeded pc gas xs)
+  unhandled : {pc gas : ℕ} {why : Fault}
+      → Step limit (handling pc gas why) (exc-quit why, failed pc gas why)
+
+dispatch : (limit pc gas : ℕ) (bs : Bytes) (xs : Stack) (op : Op)
+    → Admitted op
+    → next limit pc gas bs xs op ≡ instruction limit pc gas bs xs op
+unfolding next
+dispatch _ _ _ _ _ (tiny _) _ = refl
+dispatch _ _ _ _ _ (signed _) _ = refl
+dispatch _ _ _ _ _ push-nan _ = refl
+dispatch _ _ _ _ _ sum _ = refl
+dispatch _ _ _ _ _ quiet _ = refl
+dispatch _ _ _ _ _ difference _ = refl
+dispatch _ _ _ _ _ opposite _ = refl
+dispatch _ _ _ _ _ product _ = refl
+dispatch _ _ _ _ _ floor-product _ = refl
+dispatch _ _ _ _ _ ceil-product _ = refl
+dispatch _ _ _ _ _ duplicate _ = refl
+dispatch _ _ _ _ _ exchange _ = refl
+dispatch _ _ _ _ _ implicit-return h = absurd h
+dispatch _ _ _ _ _ unknown h = absurd h
+
+decoded : (limit pc gas : ℕ) (op : Op) (rest : Bytes) (xs : Stack)
+    → Admitted op
+    → advance limit (running pc gas (put op rest) xs)
+      ≡ cond
+          (leb (debit gas op) limit)
+          (apply-result limit (pc + bits op) (debit gas op) rest op (apply-op op xs))
+          (execute op, depleted (pc + bits op) (debit gas op))
+unfolding advance
+decoded limit pc gas op rest xs h =
+    let c = consumes op rest h in
+    rw (reads op rest h, dispatch limit pc gas (put op rest) xs op h, c.0, c.2) refl
+
+paid : (limit pc gas : ℕ) (op : Op) (rest : Bytes) (xs : Stack) (out : Result Stack)
+    → Admitted op
+    → debit gas op ≤ limit
+    → Effect op xs out
+    → advance limit (running pc gas (put op rest) xs)
+      ≡ apply-result limit (pc + bits op) (debit gas op) rest op out
+paid limit pc gas op rest xs out h enough effect =
+    decoded limit pc gas op rest xs h
+    ∙ rw ((leb-eq-true_iff _ _).1 enough, (handler op xs out h).0 effect) refl
+
+pub complete : (limit : ℕ) (s : State) (m : Move) → Step limit s m → advance limit s ≡ m
+unfolding advance next apply-result decode
+complete limit _ _ (perform {pc} {gas} {op} {rest} {xs} {ys} h budget effect) =
+    paid limit pc gas op rest xs (ok ys) h budget effect
+complete limit _ _ (raise {pc} {gas} {op} {rest} {xs} {why} h budget effect fee) =
+    paid limit pc gas op rest xs (err why) h budget effect ∙ rw ((leb-eq-true_iff _ _).1 fee) refl
+complete limit _ _ (short-transfer {pc} {gas} {op} {rest} {xs} {why} h budget effect fee) =
+    paid limit pc gas op rest xs (err why) h budget effect ∙ rw ((leb-eq-false_iff _ _).1 fee) refl
+complete limit _ _ (short-instruction {pc} {gas} {op} {rest} {xs} h low) =
+    decoded limit pc gas op rest xs h ∙ rw ((leb-eq-false_iff _ _).1 low) refl
+complete limit _ _ (return h) = rw ((leb-eq-true_iff _ _).1 h) refl
+complete limit _ _ (short-return h) = rw ((leb-eq-false_iff _ _).1 h) refl
+complete _ _ _ commit = refl
+complete _ _ _ unhandled = refl
+
+pub unique : (limit : ℕ) (s : State) (a b : Move) → Step limit s a → Step limit s b → a ≡ b
+unique limit s a b l r = sym (complete limit s a l) ∙ complete limit s b r
+
+-- Progress constructs a rule witness, including the branch where the
+-- initial debit fails without evaluating the handler.
+abbrev pub Progress : ℕ → State → Type 0
+Progress limit s = (m : Move) × Step limit s m
+
+available : (limit pc gas : ℕ) (op : Op) (rest : Bytes) (xs : Stack) (out : Result Stack)
+    → Admitted op
+    → debit gas op ≤ limit
+    → Effect op xs out
+    → Progress limit (running pc gas (put op rest) xs)
+available limit pc gas op rest xs (ok ys) h budget e =
+    (_, perform {pc = pc} {gas = gas} {op = op} {rest = rest} {xs = xs} {ys = ys} h budget e)
+available limit pc gas op rest xs (err why) h budget e = elim (dec_le (debit gas op + 50) limit) [
+  | yes fee ↦
+      (_, raise {pc = pc} {gas = gas} {op = op} {rest = rest} {xs = xs} {why = why} h budget e fee)
+  | no low ↦ (_,
+      short-transfer {pc = pc} {gas = gas} {op = op} {rest = rest} {xs = xs} {why = why} h budget e
+        (omega low))
+]
+
+pub progress : (limit pc gas : ℕ) (ops : List Op) (xs : Stack)
+    → Legal ops
+    → Progress limit (running pc gas (assemble ops) xs)
+progress limit pc gas [] xs _ = elim (dec_le (gas + 5) limit) [
+  | yes enough ↦ (_, return {pc = pc} {gas = gas} {xs = xs} enough)
+  | no low ↦ (_, short-return {pc = pc} {gas = gas} {xs = xs} (omega low))
+]
+progress limit pc gas (op ∷ ops) xs h = elim (dec_le (debit gas op) limit) [
+  | yes enough ↦
+      available limit pc gas op (assemble ops) xs (apply-op op xs) h.0 enough
+        ((handler op xs _ h.0).1 refl)
+  | no low ↦ (_,
+      short-instruction {pc = pc} {gas = gas} {op = op} {rest = assemble ops} {xs = xs} h.0
+        (omega low))
+]
+
+pub sound : (limit : ℕ) (s : State) → Progress limit s → Step limit s (advance limit s)
+sound limit s p = rw (complete limit s p.0 p.1) p.1

@@ -410,14 +410,14 @@ jobs:
         run: |
           test -x antt/target/debug/antt-core
           node tools/tvm/rounding.ts --antt antt/target/debug/antt
-      - name: Check P01, P02 and all 280 concrete programs with both kernels
+      - name: Check P01 through P05 and all 280 concrete programs with both kernels
         if: needs.changes.outputs.warm_only != 'true'
         env:
           RATTLE_TVM_ANTT: antt/target/debug/antt
           RATTLE_TVM_CORE: antt/target/debug/antt-core
         run: |
           node --test --test-concurrency=1 tools/tvm/tests/p01.test.ts \
-            tools/tvm/tests/p02.test.ts tools/tvm/tests/mixed.test.ts
+            tools/tvm/tests/p02.test.ts tools/tvm/tests/rules.test.ts tools/tvm/tests/mixed.test.ts
       - name: Compare all steps and reject two changed rules
         if: needs.changes.outputs.warm_only != 'true'
         run: |

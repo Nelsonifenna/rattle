@@ -1,0 +1,174 @@
+from Prim.Native.Nat use ℕ, ◌<◌
+from native.Int use linear, neg, ◌*◌, ◌+◌, ◌-◌
+from std.Bool use Bool, cond, false, true
+from std.List use [], ◌∷◌
+from std.Logic use inl, inr, ◌↔◌
+from std.Path use refl, ◌≡◌
+from tvm.Addition use Pair, Push, add-iff, push-iff
+from tvm.Decode use Admitted
+from tvm.Operands use Leaves, Preserved, Typed, leaves-safe, pair-keeps, pop, pop-safe, push-keeps
+from tvm.Program use
+    Op, apply-op, binary, ceil-product, difference, duplicate, exchange, floor-product,
+    implicit-return, int8, opposite, product, push-nan, quiet, scaled, signed, small, sum, tiny,
+    unknown
+from tvm.Quotient use Divide, divide-iff
+from tvm.Values use
+    MAX, MIN, Result, Stack, add, err, in-range, integer, integer-overflow, invalid, nan, null, ok,
+    qadd, type-error, underflow
+
+abbrev pub Triple : Bool → Stack → Result Stack → Type 0
+Triple _ [] out = out ≡ err underflow
+Triple _ [ _ ] out = out ≡ err underflow
+Triple _ [ _, _ ] out = out ≡ err underflow
+Triple _ (null ∷ _ ∷ _ ∷ _) out = out ≡ err type-error
+Triple _ (_ ∷ null ∷ _ ∷ _) out = out ≡ err type-error
+Triple _ (_ ∷ _ ∷ null ∷ _) out = out ≡ err type-error
+Triple ceil (integer d ∷ integer y ∷ integer x ∷ xs) out = Divide ceil (x * y) d xs out
+Triple _ _ out = out ≡ err integer-overflow
+
+-- This table uses mathematical operations and quotient intervals.
+-- No entry calls apply-op, the charging code or an executable handler.
+abbrev pub Effect : Op → Stack → Result Stack → Type 0
+Effect (tiny x) xs out = out ≡ ok (integer (small x) ∷ xs)
+Effect (signed x) xs out = out ≡ ok (integer (int8 x) ∷ xs)
+Effect push-nan xs out = out ≡ ok (nan ∷ xs)
+Effect sum xs out = Pair add (λ x y. x + y) xs out
+Effect quiet xs out = Pair qadd (λ x y. x + y) xs out
+Effect difference xs out = Pair add (λ x y. x - y) xs out
+Effect product xs out = Pair add (λ x y. x * y) xs out
+Effect opposite [] out = out ≡ err underflow
+Effect opposite (null ∷ _) out = out ≡ err type-error
+Effect opposite (nan ∷ _) out = out ≡ err integer-overflow
+Effect opposite (integer x ∷ xs) out = Push add (neg x) xs out
+Effect floor-product xs out = Triple false xs out
+Effect ceil-product xs out = Triple true xs out
+Effect duplicate [] out = out ≡ err underflow
+Effect duplicate (v ∷ xs) out = out ≡ ok (v ∷ v ∷ xs)
+Effect exchange [] out = out ≡ err underflow
+Effect exchange [ _ ] out = out ≡ err underflow
+Effect exchange (y ∷ x ∷ xs) out = out ≡ ok (x ∷ y ∷ xs)
+Effect implicit-return _ _ = ⊥
+Effect unknown _ _ = ⊥
+
+abbrev pub pops : Op → ℕ
+pops (tiny _) = 0
+pops (signed _) = 0
+pops push-nan = 0
+pops opposite = 1
+pops duplicate = 1
+pops floor-product = 3
+pops ceil-product = 3
+pops _ = 2
+
+abbrev pub pushes : Op → ℕ
+pushes duplicate = 2
+pushes exchange = 2
+pushes _ = 1
+
+same : {A : Type 0} → A ↔ A
+same = (λ h. h, λ h. h)
+
+binary-iff : (mul : Bool) (xs : Stack) (out : Result Stack)
+    → Pair add (λ x y. cond mul (x * y) (x - y)) xs out ↔ (out ≡ binary mul xs)
+unfolding binary invalid
+binary-iff _ [] _ = same
+binary-iff _ [ _ ] _ = same
+binary-iff _ (null ∷ _ ∷ _) _ = same
+binary-iff _ (integer _ ∷ null ∷ _) _ = same
+binary-iff _ (nan ∷ null ∷ _) _ = same
+binary-iff mul (integer y ∷ integer x ∷ xs) out = push-iff add (cond mul (x * y) (x - y)) xs out
+binary-iff _ (integer _ ∷ nan ∷ _) _ = same
+binary-iff _ (nan ∷ integer _ ∷ _) _ = same
+binary-iff _ (nan ∷ nan ∷ _) _ = same
+
+-- Carry one proof of the case split for both the handler and the suffix.
+triple : (ceil : Bool) (xs : Stack) (out : Result Stack)
+    → (Triple ceil xs out ↔ (out ≡ scaled ceil xs)) × (Triple ceil xs out → Leaves 1 (pop 3 xs) out)
+unfolding scaled
+triple _ [] out = (same, λ e. rw e tt)
+triple _ [ _ ] out = (same, λ e. rw e tt)
+triple _ [ _, _ ] out = (same, λ e. rw e tt)
+triple _ (null ∷ _ ∷ _ ∷ _) out = (same, λ e. rw e tt)
+triple _ (integer _ ∷ null ∷ _ ∷ _) out = (same, λ e. rw e tt)
+triple _ (nan ∷ null ∷ _ ∷ _) out = (same, λ e. rw e tt)
+triple _ (integer _ ∷ integer _ ∷ null ∷ _) out = (same, λ e. rw e tt)
+triple _ (nan ∷ integer _ ∷ null ∷ _) out = (same, λ e. rw e tt)
+triple _ (integer _ ∷ nan ∷ null ∷ _) out = (same, λ e. rw e tt)
+triple _ (nan ∷ nan ∷ null ∷ _) out = (same, λ e. rw e tt)
+triple ceil (integer d ∷ integer y ∷ integer x ∷ xs) out = (divide-iff ceil (x * y) d xs out,
+    elim [ inl z ↦ rw z.1 tt | inr q ↦ push-keeps add q.0 xs out q.2 ])
+triple _ (integer _ ∷ integer _ ∷ nan ∷ _) out = (same, λ e. rw e tt)
+triple _ (integer _ ∷ nan ∷ integer _ ∷ _) out = (same, λ e. rw e tt)
+triple _ (nan ∷ integer _ ∷ integer _ ∷ _) out = (same, λ e. rw e tt)
+triple _ (integer _ ∷ nan ∷ nan ∷ _) out = (same, λ e. rw e tt)
+triple _ (nan ∷ integer _ ∷ nan ∷ _) out = (same, λ e. rw e tt)
+triple _ (nan ∷ nan ∷ integer _ ∷ _) out = (same, λ e. rw e tt)
+triple _ (nan ∷ nan ∷ nan ∷ _) out = (same, λ e. rw e tt)
+
+pub handler : (op : Op) (xs : Stack) (out : Result Stack)
+    → Admitted op
+    → Effect op xs out ↔ (out ≡ apply-op op xs)
+unfolding apply-op
+handler (tiny _) _ _ _ = same
+handler (signed _) _ _ _ = same
+handler push-nan _ _ _ = same
+handler sum xs out _ = add-iff add xs out
+handler quiet xs out _ = add-iff qadd xs out
+handler difference xs out _ = binary-iff false xs out
+handler product xs out _ = binary-iff true xs out
+handler opposite [] _ _ = same
+handler opposite (null ∷ _) _ _ = same
+handler opposite (nan ∷ _) _ _ = same
+handler opposite (integer x ∷ xs) out _ = push-iff add (neg x) xs out
+handler floor-product xs out _ = (triple false xs out).0
+handler ceil-product xs out _ = (triple true xs out).0
+handler duplicate [] _ _ = same
+handler duplicate (_ ∷ _) _ _ = same
+handler exchange [] _ _ = same
+handler exchange [ _ ] _ _ = same
+handler exchange (_ ∷ _ ∷ _) _ _ = same
+handler implicit-return _ _ h = absurd h
+handler unknown _ _ h = absurd h
+
+tiny-range : (x : ℕ) → Admitted (tiny x) → in-range (small x)
+unfolding MIN MAX
+tiny-range x h = (grind (linear, h.0, h.1), grind (linear, h.0, h.1))
+
+signed-range : (x : ℕ) → x < 256 → in-range (int8 x)
+unfolding MIN MAX
+signed-range x h = (grind linear, grind linear)
+
+pub prefix : (op : Op) (xs : Stack) (out : Result Stack)
+    → Admitted op
+    → Typed xs
+    → Effect op xs out
+    → Leaves (pushes op) (pop (pops op) xs) out
+prefix (tiny x) xs out h _ e = rw e (tiny-range x h, refl)
+prefix (signed x) xs out h _ e = rw e (signed-range x h, refl)
+prefix push-nan xs out _ _ e = rw e (tt, refl)
+prefix sum xs out _ _ e = pair-keeps add (λ x y. x + y) xs out e
+prefix quiet xs out _ _ e = pair-keeps qadd (λ x y. x + y) xs out e
+prefix difference xs out _ _ e = pair-keeps add (λ x y. x - y) xs out e
+prefix product xs out _ _ e = pair-keeps add (λ x y. x * y) xs out e
+prefix opposite [] out _ _ e = rw e tt
+prefix opposite (null ∷ _) out _ _ e = rw e tt
+prefix opposite (nan ∷ _) out _ _ e = rw e tt
+prefix opposite (integer x ∷ xs) out _ _ e = push-keeps add (neg x) xs out e
+prefix floor-product xs out _ _ e = (triple false xs out).1 e
+prefix ceil-product xs out _ _ e = (triple true xs out).1 e
+prefix duplicate [] out _ _ e = rw e tt
+prefix duplicate (_ ∷ _) out _ h e = rw e (h.0, (h.0, refl))
+prefix exchange [] out _ _ e = rw e tt
+prefix exchange [ _ ] out _ _ e = rw e tt
+prefix exchange (_ ∷ _ ∷ _) out _ h e = rw e (h.1.0, (h.0, refl))
+prefix implicit-return _ _ h _ _ = absurd h
+prefix unknown _ _ h _ _ = absurd h
+
+pub preserve : (op : Op) (xs : Stack) (out : Result Stack)
+    → Admitted op
+    → Typed xs
+    → Effect op xs out
+    → Preserved out
+preserve op xs out h t e =
+    leaves-safe (pushes op) (pop (pops op) xs) out (pop-safe (pops op) xs t)
+      (prefix op xs out h t e)

@@ -1,28 +1,29 @@
-from Prim.Native.Nat use ℕ, suc, zero, ◌+◌, ◌*◌, ◌%◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌
 from native.Bool use eqb, leb, ltb
-from native.Int use ℤ, of_nat, neg, parts, ◌-◌ as ◌-ᵢ◌, ◌*◌ as ◌*ᵢ◌
+from native.Int use neg, of_nat, parts, ℤ, ◌*◌ as ◌*ᵢ◌, ◌-◌ as ◌-ᵢ◌
+from std.Bool use Bool, cond, false, true, ◌&&◌
 from std.List use List, [], ◌∷◌
-from std.Bool use Bool, cond, true, false, ◌&&◌
-from std.Option use Option, some, none, map
-from tvm.Values use Stack, integer, null, nan, Result, ok, err, exception,
-    underflow, integer-overflow, type-error, add-stack, add, qadd, deliver, initial
+from std.Option use Option, map, none, some
 from tvm.Rounding use divide, down, up
+from tvm.Values use
+    Fault, Result, Stack, add, add-stack, deliver, err, exception, initial, integer,
+    integer-overflow, nan, null, ok, qadd, type-error, underflow
 
 pub data Op : Type 0 where
-    tiny : ℕ → Op
-    signed : ℕ → Op
-    push-nan : Op
-    sum : Op
-    quiet : Op
-    difference : Op
-    opposite : Op
-    product : Op
-    floor-product : Op
-    ceil-product : Op
-    duplicate : Op
-    exchange : Op
-    implicit-return : Op
-    unknown : Op
+  tiny : ℕ → Op
+  signed : ℕ → Op
+  push-nan : Op
+  sum : Op
+  quiet : Op
+  difference : Op
+  opposite : Op
+  product : Op
+  floor-product : Op
+  ceil-product : Op
+  duplicate : Op
+  exchange : Op
+  implicit-return : Op
+  unknown : Op
 
 abbrev pub Bytes : Type 0
 Bytes = List ℕ
@@ -51,28 +52,24 @@ payload _ = []
 
 abbrev pub valid : Bytes → Bool
 valid bytes =
-    let code = payload bytes in
-    leb (length code) 127 && octets code && same bytes (envelope code)
+    let code = payload bytes in leb (length code) 127 && octets code && same bytes (envelope code)
 
 unfoldable pub pair : ℕ → Bytes → Op
 pair _ [] = unknown
-pair x (y ∷ _) =
-    cond (eqb x 128) (signed y)
-    (cond (eqb x 131 && eqb y 255) push-nan
-    (cond (eqb x 183 && eqb y 160) quiet
-    (cond (eqb x 169 && eqb y 132) floor-product
-    (cond (eqb x 169 && eqb y 134) ceil-product unknown))))
+pair x (y ∷ _) = cond (eqb x 128) (signed y) (
+    cond (eqb x 131 && eqb y 255) push-nan (
+      cond (eqb x 183 && eqb y 160) quiet (
+        cond (eqb x 169 && eqb y 132) floor-product
+          (cond (eqb x 169 && eqb y 134) ceil-product unknown))))
 
 unfoldable pub decode : Bytes → Op
 decode [] = implicit-return
-decode (x ∷ xs) =
-    cond (leb 112 x && ltb x 128) (tiny x)
-    (cond (eqb x 160) sum
-    (cond (eqb x 161) difference
-    (cond (eqb x 163) opposite
-    (cond (eqb x 168) product
-    (cond (eqb x 32) duplicate
-    (cond (eqb x 1) exchange (pair x xs)))))))
+decode (x ∷ xs) = cond (leb 112 x && ltb x 128) (tiny x) (
+    cond (eqb x 160) sum (
+      cond (eqb x 161) difference (
+        cond (eqb x 163) opposite (
+          cond (eqb x 168) product
+            (cond (eqb x 32) duplicate (cond (eqb x 1) exchange (pair x xs)))))))
 
 unfoldable pub size : Op → ℕ
 size (signed _) = 2
@@ -113,22 +110,20 @@ int8 x = cond (ltb x 128) (of_nat x) (of_nat x -ᵢ of_nat 256)
 
 unfoldable pub binary : Bool → Stack → Result Stack
 binary _ [] = err underflow
-binary _ (_ ∷ []) = err underflow
+binary _ [ _ ] = err underflow
 binary _ (null ∷ _ ∷ _) = err type-error
 binary _ (_ ∷ null ∷ _) = err type-error
-binary multiply (integer y ∷ integer x ∷ xs) =
-    deliver add (cond multiply (x *ᵢ y) (x -ᵢ y)) xs
+binary multiply (integer y ∷ integer x ∷ xs) = deliver add (cond multiply (x *ᵢ y) (x -ᵢ y)) xs
 binary _ _ = err integer-overflow
 
 unfoldable pub scaled : Bool → Stack → Result Stack
 scaled _ [] = err underflow
-scaled _ (_ ∷ []) = err underflow
-scaled _ (_ ∷ _ ∷ []) = err underflow
+scaled _ [ _ ] = err underflow
+scaled _ [ _, _ ] = err underflow
 scaled _ (null ∷ _ ∷ _ ∷ _) = err type-error
 scaled _ (_ ∷ null ∷ _ ∷ _) = err type-error
 scaled _ (_ ∷ _ ∷ null ∷ _) = err type-error
-scaled ceil (integer d ∷ integer y ∷ integer x ∷ xs) =
-    divide (cond ceil up down) (x *ᵢ y) d xs
+scaled ceil (integer d ∷ integer y ∷ integer x ∷ xs) = divide (cond ceil up down) (x *ᵢ y) d xs
 scaled _ _ = err integer-overflow
 
 unfoldable pub apply-op : Op → Stack → Result Stack
@@ -150,9 +145,9 @@ apply-op _ _ = err underflow
 
 -- Observe the signed value by the two natural components of its normal form
 pub data Item : Type 0 where
-    number : ℕ → ℕ → Item
-    invalid-number : Item
-    absent : Item
+  number : ℕ → ℕ → Item
+  invalid-number : Item
+  absent : Item
 
 unfoldable pub view : Stack → List Item
 view [] = []
@@ -161,53 +156,91 @@ view (nan ∷ xs) = invalid-number ∷ view xs
 view (null ∷ xs) = absent ∷ view xs
 
 pub data Mark : Type 0 where
-    step : ℕ → ℕ → Op → List Item → Mark
-    halt : ℕ → ℕ → Bool → List Item → Mark
-    exhausted : ℕ → Mark
-    incomplete : ℕ → Mark
+  step : ℕ → ℕ → Op → List Item → Mark
+  halt : ℕ → ℕ → Bool → List Item → Mark
+  exhausted : ℕ → Mark
+  incomplete : ℕ → Mark
 
+-- Only the fields that vary under oracle60-v1 occur here. The PC counts
+-- bits. A running continuation also carries its unconsumed code bytes.
+-- The other two constructors are c0 = quit(0) with the returned stack
+-- and c2 = excQuit with exactly [0, exception why] (bottom first).
 pub data State : Type 0 where
-    running : ℕ → ℕ → Bytes → Stack → State
-    done : Mark → State
+  running : ℕ → ℕ → Bytes → Stack → State
+  returning : ℕ → ℕ → Stack → State
+  handling : ℕ → ℕ → Fault → State
 
-abbrev pub fault : ℕ → ℕ → ℕ → State
-fault limit paid code = done (cond (leb paid limit)
-    (halt paid code false (number 0 0 ∷ [])) (exhausted paid))
+-- A terminal result has no further transition. Retain the PC and the
+-- full charge even when the last debit exceeded the budget.
+pub data Destination : Type 0 where
+  resume : State → Destination
+  succeeded : ℕ → ℕ → Stack → Destination
+  failed : ℕ → ℕ → Fault → Destination
+  depleted : ℕ → ℕ → Destination
+  unsupported : ℕ → Destination
 
-unfoldable pub apply-result : ℕ → ℕ → ℕ → Bytes → Result Stack → State
-apply-result _ pc paid bytes (ok xs) = running pc paid bytes xs
-apply-result limit _ paid _ (err why) = fault limit (paid + 50) (exception why)
+pub data Event : Type 0 where
+  execute : Op → Event
+  transfer : Op → Fault → Event
+  ret : Event
+  quit : Event
+  exc-quit : Fault → Event
 
-unfoldable pub next : ℕ → ℕ → ℕ → Bytes → Stack → Op → State
-next _ pc _ _ _ unknown = done (incomplete pc)
-next limit _ gas _ xs implicit-return =
-    let paid = gas + 5 in
-    done (cond (leb paid limit) (halt paid 0 true (view xs)) (exhausted paid))
-next limit pc gas bytes xs op =
+abbrev pub Move : Type 0
+Move = Event × Destination
+
+unfoldable pub apply-result : ℕ → ℕ → ℕ → Bytes → Op → Result Stack → Move
+apply-result _ pc paid bytes op (ok xs) = (execute op, resume (running pc paid bytes xs))
+apply-result limit pc paid _ op (err why) =
+    let cost = paid + 50 in
+    (transfer op why, cond (leb cost limit) (resume (handling pc cost why)) (depleted pc cost))
+
+abbrev pub instruction : ℕ → ℕ → ℕ → Bytes → Stack → Op → Move
+instruction limit pc gas bytes xs op =
     let width = size op * 8 in
     let paid = gas + (10 + width) in
     cond (leb paid limit)
-        (apply-result limit (pc + width) paid (drop (size op) bytes) (apply-op op xs))
-        (done (exhausted paid))
+      (apply-result limit (pc + width) paid (drop (size op) bytes) op (apply-op op xs))
+      (execute op, depleted (pc + width) paid)
 
-unfoldable pub run : ℕ → ℕ → State → List Mark
-run _ _ (done m) = m ∷ []
-run zero _ (running pc _ _ _) = incomplete pc ∷ []
-run (suc fuel) limit (running pc gas bytes xs) =
-    let op = decode bytes in
-    step pc gas op (view xs) ∷ run fuel limit (next limit pc gas bytes xs op)
+unfoldable pub next : ℕ → ℕ → ℕ → Bytes → Stack → Op → Move
+next _ pc _ _ _ unknown = (execute unknown, unsupported pc)
+next limit pc gas _ xs implicit-return =
+    let paid = gas + 5 in
+    (ret, cond (leb paid limit) (resume (returning pc paid xs)) (depleted pc paid))
+next limit pc gas bytes xs op = instruction limit pc gas bytes xs op
+
+unfoldable pub advance : ℕ → State → Move
+advance limit (running pc gas bytes xs) = next limit pc gas bytes xs (decode bytes)
+advance _ (returning pc gas xs) = (quit, succeeded pc gas xs)
+advance _ (handling pc gas why) = (exc-quit why, failed pc gas why)
+
+-- Preserve the batch mark projection. RET and the following quit cost
+-- separate fuel units. A cutoff between them must not manufacture a halt.
+unfoldable pub run : ℕ → ℕ → Destination → List Mark
+run _ _ (succeeded _ gas xs) = [ halt gas 0 true (view xs) ]
+run _ _ (failed _ gas why) = [ halt gas (exception why) false [ number 0 0 ] ]
+run _ _ (depleted _ gas) = [ exhausted gas ]
+run _ _ (unsupported pc) = [ incomplete pc ]
+run zero _ (resume (running pc _ _ _)) = [ incomplete pc ]
+run zero _ (resume (returning pc _ _)) = [ incomplete pc ]
+run zero _ (resume (handling pc _ _)) = [ incomplete pc ]
+run (suc fuel) limit (resume (running pc gas bytes xs)) =
+    step pc gas (decode bytes) (view xs)
+    ∷ run fuel limit (advance limit (running pc gas bytes xs)).1
+run (suc fuel) limit (resume s) = run fuel limit (advance limit s).1
+
+abbrev pub ready : ℕ → Bytes → Stack → Bool
+ready limit bytes xs =
+    valid bytes && complete (stream (payload bytes)) && initial xs && leb limit 9223372036854775807
 
 abbrev pub program : ℕ → ℕ → Bytes → Stack → List Mark
 program fuel limit bytes xs =
-    cond
-      (valid bytes
-        && complete (stream (payload bytes))
-        && initial xs
-        && leb limit 9223372036854775807)
-      (run fuel limit (running 0 0 (payload bytes) xs)) [ incomplete 0 ]
+    cond (ready limit bytes xs) (run fuel limit (resume (running 0 0 (payload bytes) xs)))
+      [ incomplete 0 ]
 
 pub example : List Mark
-example = program 4 1000000 (envelope (128 ∷ 20 ∷ 128 ∷ 22 ∷ 160 ∷ [])) []
+example = program 5 1000000 (envelope [ 128, 20, 128, 22, 160 ]) []
 
 pub rounded : List Mark
-rounded = program 4 67 (envelope (117 ∷ 116 ∷ 169 ∷ 132 ∷ [])) (integer (of_nat 254) ∷ [])
+rounded = program 5 67 (envelope [ 117, 116, 169, 132 ]) [ integer (of_nat 254) ]

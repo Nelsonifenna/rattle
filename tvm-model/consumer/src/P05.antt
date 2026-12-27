@@ -1,0 +1,151 @@
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌<◌, ◌≤◌
+from TvmConsumer.P02 use All, Allowed, encode, prefix, width
+from TvmConsumer.P03 use Raised, StackOK
+from TvmConsumer.P04 use Rule
+from native.Bool use leb
+from native.List use length
+from std.Bool use true, ◌&&◌
+from std.List use List, []
+from std.Logic use ◌↔◌
+from std.Path use sym, ◌∙◌, ◌≡◌
+use tvm.Invariant as I
+from tvm.Program use
+    Bytes, Destination, Event, Move, Op, State, advance, complete, depleted, exc-quit, execute,
+    failed, handling, payload, quit, resume, ret, returning, running, stream, succeeded, transfer,
+    unsupported, valid
+use tvm.Step as S
+use tvm.Values as V
+from tvm.Values use Fault, Stack, err, initial, ok
+
+-- State every permitted transition in terms of the consumer's opcode
+-- table and arithmetic rules. A transfer is part of the instruction.
+abbrev pub cost : ℕ → Op → ℕ
+cost gas op = gas + (10 + width op)
+
+pub data Transition (limit : ℕ) : State → Move → Type 0 where
+  normal : {pc gas : ℕ} {op : Op} {rest : Bytes} {xs ys : Stack}
+      → Allowed op
+      → cost gas op ≤ limit
+      → Rule op xs (ok ys)
+      → Transition limit
+          (running pc gas (prefix op rest) xs)
+          (execute op, resume (running (pc + width op) (cost gas op) rest ys))
+  fault : {pc gas : ℕ} {op : Op} {rest : Bytes} {xs : Stack} {why : Fault}
+      → Allowed op
+      → cost gas op ≤ limit
+      → Rule op xs (err why)
+      → cost gas op + 50 ≤ limit
+      → Transition limit
+          (running pc gas (prefix op rest) xs)
+          (transfer op why, resume (handling (pc + width op) (cost gas op + 50) why))
+  no-transfer : {pc gas : ℕ} {op : Op} {rest : Bytes} {xs : Stack} {why : Fault}
+      → Allowed op
+      → cost gas op ≤ limit
+      → Rule op xs (err why)
+      → limit < cost gas op + 50
+      → Transition limit
+          (running pc gas (prefix op rest) xs)
+          (transfer op why, depleted (pc + width op) (cost gas op + 50))
+  no-op : {pc gas : ℕ} {op : Op} {rest : Bytes} {xs : Stack}
+      → Allowed op
+      → limit < cost gas op
+      → Transition limit
+          (running pc gas (prefix op rest) xs)
+          (execute op, depleted (pc + width op) (cost gas op))
+  enter-quit : {pc gas : ℕ} {xs : Stack}
+      → gas + 5 ≤ limit
+      → Transition limit (running pc gas [] xs) (ret, resume (returning pc (gas + 5) xs))
+  no-ret : {pc gas : ℕ} {xs : Stack}
+      → limit < gas + 5
+      → Transition limit (running pc gas [] xs) (ret, depleted pc (gas + 5))
+  success :
+      {pc gas : ℕ} {xs : Stack} → Transition limit (returning pc gas xs) (quit, succeeded pc gas xs)
+  exception : {pc gas : ℕ} {why : Fault}
+      → Transition limit (handling pc gas why) (exc-quit why, failed pc gas why)
+
+mod _ where
+  unfolding V.MIN V.MAX V.invalid
+
+  pub from-model : (limit : ℕ) (s : State) (m : Move) → S.Step limit s m → Transition limit s m
+  from-model _ _ _ (S.perform a b c) = normal a b c
+  from-model _ _ _ (S.raise a b c d) = fault a b c d
+  from-model _ _ _ (S.short-transfer a b c d) = no-transfer a b c d
+  from-model _ _ _ (S.short-instruction a b) = no-op a b
+  from-model _ _ _ (S.return a) = enter-quit a
+  from-model _ _ _ (S.short-return a) = no-ret a
+  from-model _ _ _ S.commit = success
+  from-model _ _ _ S.unhandled = exception
+
+  pub to-model : (limit : ℕ) (s : State) (m : Move) → Transition limit s m → S.Step limit s m
+  to-model _ _ _ (normal a b c) = S.perform a b c
+  to-model _ _ _ (fault a b c d) = S.raise a b c d
+  to-model _ _ _ (no-transfer a b c d) = S.short-transfer a b c d
+  to-model _ _ _ (no-op a b) = S.short-instruction a b
+  to-model _ _ _ (enter-quit a) = S.return a
+  to-model _ _ _ (no-ret a) = S.short-return a
+  to-model _ _ _ success = S.commit
+  to-model _ _ _ exception = S.unhandled
+
+abbrev pub Code : ℕ → ℕ → Bytes → Type 0
+Code end pc bytes = (ops : List Op) × All ops × (bytes ≡ encode ops) × (pc + length bytes * 8 ≡ end)
+
+abbrev pub Live : ℕ → ℕ → State → Type 0
+Live end limit (running pc gas bytes xs) = (gas ≤ limit) × StackOK xs × Code end pc bytes
+Live end limit (returning pc gas xs) = (gas ≤ limit) × StackOK xs × (pc ≡ end)
+Live end limit (handling pc gas why) = (gas ≤ limit) × Raised why × (pc ≤ end)
+
+abbrev pub After : ℕ → ℕ → Destination → Type 0
+After end limit (resume s) = Live end limit s
+After end limit (succeeded pc gas xs) = (gas ≤ limit) × StackOK xs × (pc ≡ end)
+After end limit (failed pc gas why) = (gas ≤ limit) × Raised why × (pc ≤ end)
+After end limit (depleted pc gas) = (limit < gas) × (pc ≤ end)
+After _ _ (unsupported _) = ⊥
+
+pub data Reached (limit : ℕ) (origin : State) : State → Type 0 where
+  first : Reached limit origin origin
+  next : {s t : State} {event : Event}
+      → Reached limit origin s
+      → advance limit s ≡ (event, resume t)
+      → Reached limit origin t
+
+path : (limit : ℕ) (origin s : State) → Reached limit origin s → I.Reach limit origin s
+path _ _ _ first = I.start
+path limit origin _ (next {s} prior move) = I.follow (path limit origin s prior) move
+
+pub complete-step : (limit : ℕ) (s : State) (m : Move) → Transition limit s m → advance limit s ≡ m
+complete-step limit s m h = S.complete limit s m (to-model limit s m h)
+
+pub deterministic :
+    (limit : ℕ) (s : State) (a b : Move) → Transition limit s a → Transition limit s b → a ≡ b
+deterministic limit s a b l r = sym (complete-step limit s a l) ∙ complete-step limit s b r
+
+mod _ where
+  unfolding V.MIN V.MAX
+
+  pub sound : (end limit : ℕ) (s : State) → Live end limit s → Transition limit s (advance limit s)
+  sound end limit s h = from-model limit s _ (I.allowed end limit s h)
+
+  pub preservation : (end limit : ℕ) (s : State) (m : Move)
+      → Live end limit s
+      → Transition limit s m
+      → After end limit m.1
+  preservation end limit s m h e = I.preserved end limit s m h (to-model limit s m e)
+
+  pub checked : (limit : ℕ) (input : Bytes) (xs : Stack) (s : State)
+      → valid input
+          && complete (stream (payload input))
+          && initial xs
+          && leb limit 9223372036854775807
+        ≡ true
+      → Reached limit (running 0 0 (payload input) xs) s
+      → let end = length (payload input) * 8 in
+        Live end limit s
+        × Transition limit s (advance limit s)
+        × After end limit (advance limit s).1
+        × ((m : Move) → Transition limit s m ↔ (advance limit s ≡ m))
+        × ((a b : Move) → Transition limit s a → Transition limit s b → a ≡ b)
+  checked limit input xs s ready prefix-path =
+      let p = I.theorem limit input xs s ready (path limit _ s prefix-path) in
+      (p.0, from-model limit s _ p.1, p.2,
+        λ m. (complete-step limit s m, λ e. from-model limit s m ((p.3 m).1 e)),
+        deterministic limit s)
