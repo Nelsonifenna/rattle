@@ -4,11 +4,14 @@ import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'n
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { test, type TestContext } from 'node:test'
+import { checkProject, sources, stage } from '../lib/consumer.ts'
 import { fixtures, hash, root } from '../lib/data.ts'
 import {
     checkConsumer,
     checkLiterals,
     checkRoots,
+    envelope,
+    envelopeRoots,
     literal,
     CheckFailure,
     replayP01,
@@ -193,15 +196,30 @@ if (core) {
         return file
     }
 
-    test('P01 rejects an unapproved axiom even when no declaration was rejected', (t) => {
+    test('P01 rejects an unapproved axiom already present when the project is staged', () => {
+        const { generated } = envelope(raw)
+        generated.Literal += '\naxiom undeclared : ℕ\n'
+        stage(sources([]).files, generated, (dir, audit) => {
+            assert.throws(
+                () => checkProject(dir, audit, checker, resolve(core), ['P01', 'Literal'], envelopeRoots),
+                (e: unknown) =>
+                    e instanceof CheckFailure &&
+                    e.status === 3 &&
+                    e.phase === 'consumer' &&
+                    e.message.includes('AxiomNotAccepted')
+            )
+        })
+    })
+
+    test('P01 cannot attribute an axiom added by the checker to the original input', (t) => {
         const file = join(scratch(t), 'witness.json')
         const options = ['check', '--request', original, '--witness', file]
         const inject = beforeCheck(t, checker, "printf '\\naxiom undeclared : ℕ\\n' >> src/Literal.antt")
-        const result = cli(3, ...options, '--antt', inject, '--core', resolve(core))
-        assert.equal(result.code, 'P01_REJECTED')
-        assert.equal(result.proof, 'rejected')
+        const result = cli(5, ...options, '--antt', inject, '--core', resolve(core))
+        assert.equal(result.code, 'INCOMPLETE_EVIDENCE')
+        assert.equal(result.proof, 'inconclusive')
         assert.equal(result.coreRecheck, 'not-run')
-        assert.match(result.message, /AxiomNotAccepted/)
+        assert.match(result.message, /Changed proof input .*Literal\.antt/)
         assert.throws(() => readFileSync(file), { code: 'ENOENT' })
     })
 

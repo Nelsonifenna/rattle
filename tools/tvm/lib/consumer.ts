@@ -132,8 +132,8 @@ export function stage<T>(files: Files, generated: Generated, work: (dir: string,
             mkdirSync(dirname(dest), { recursive: true })
             writeFileSync(dest, bytes, { flag: 'wx' })
         }
-        // A successful kernel check is relevant only to this exact set of
-        // terms. A tool can rewrite both a literal and its matching claim.
+        // A verdict only applies to this exact set of terms. A tool can
+        // rewrite both a literal and its matching claim.
         const audit: Audit = (phase) => {
             for (const [path, bytes] of inputs) {
                 const file = join(dir, path)
@@ -241,10 +241,16 @@ export function checkProject(
 ) {
     const checkerSha256 = digest(checker),
         coreCheckerSha256 = digest(core)
-    checkConsumer(dir, checker, consumerModules)
-    audit('consumer')
-    call(dir, checker, ['check', 'src'], 'consumer')
-    audit('consumer')
+    function audited<T>(phase: Phase, run: () => T): T {
+        try {
+            return run()
+        } finally {
+            // A rejection on substituted terms says nothing about the request.
+            audit(phase)
+        }
+    }
+    audited('consumer', () => checkConsumer(dir, checker, consumerModules))
+    audited('consumer', () => call(dir, checker, ['check', 'src'], 'consumer'))
     // A successful check can still leave a partial cache if an object write failed.
     // Without its module, --show cannot distinguish a lost file from a missing theorem.
     for (const name of consumerModules) {
@@ -252,7 +258,7 @@ export function checkProject(
         if (!lstatSync(join(dir, 'cache', object), { throwIfNoEntry: false })?.isFile())
             throw new CheckFailure('consumer', 5, 'Missing consumer object ' + object)
     }
-    const types = checkRoots(
+    const output = audited('core', () =>
         call(
             dir,
             core,
@@ -265,10 +271,9 @@ export function checkProject(
                 join(dir, 'cache')
             ],
             'core'
-        ),
-        roots
+        )
     )
-    audit('core')
+    const types = checkRoots(output, roots)
     inspect?.(types)
     requireEvidence(
         digest(checker) === checkerSha256 && digest(core) === coreCheckerSha256,

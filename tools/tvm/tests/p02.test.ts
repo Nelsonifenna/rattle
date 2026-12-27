@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSy
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { test, type TestContext } from 'node:test'
-import { checkConsumer, CheckFailure } from '../lib/consumer.ts'
+import { checkConsumer, CheckFailure, checkProject, sources, stage } from '../lib/consumer.ts'
 import { fixtures, hash, root } from '../lib/data.ts'
 import { checkListing, instance, modules, p02 } from '../lib/p02.ts'
 import { decode, type Instruction } from '../lib/profile.ts'
@@ -307,6 +307,61 @@ if [ "$2" = src ]; then /bin/rm "$ANTT_CACHE_DIR/TvmConsumer.Listing.oantt"; fi
         assert.equal(r.coreRecheck, 'not-run')
         assert.match(r.message, /Listing\.oantt/)
         assert.ok(!existsSync(file))
+    })
+
+    test('The same mismatched listing is a proof rejection when staged from the start', () => {
+        const { generated, witness } = instance(raw)
+        generated.Listing = instance(input('80158015a0')).generated.Listing
+        stage(sources([]).files, generated, (dir, audit) => {
+            assert.throws(
+                () => checkProject(dir, audit, checker, resolve(core), modules, witness.roots),
+                (e: unknown) =>
+                    e instanceof CheckFailure &&
+                    e.status === 3 &&
+                    e.phase === 'consumer' &&
+                    e.message.includes('TypeMismatch: in `decoded`')
+            )
+        })
+    })
+
+    test('Rejection of a rewritten listing is inconclusive at each checker invocation', (t) => {
+        const dir = scratch(t)
+        const replacement = instance(input('80158015a0')).generated.Listing
+        writeFileSync(join(dir, 'Listing.antt'), replacement)
+        // Keep the 20 + 22 literal. Both invocations of antt would reject
+        // this 21 + 21 listing. Ask the core checker for a missing theorem
+        // to exercise a real rejection after the cache is complete.
+        const copy = '/bin/cp "${0%/*}"/Listing.antt src/Listing.antt'
+        const missing = 'set -- --show TvmConsumer.P02.missing "$@"'
+        const kernel = resolve(core)
+        for (const [phase, action] of [
+            ['no-cache', copy],
+            ['cache', `if [ "$2" = src ]; then ${copy}; fi`],
+            ['core', copy + '\n' + missing],
+            ['unchanged', missing]
+        ]) {
+            const file = join(dir, phase + '.json')
+            const wrapper = join(dir, phase)
+            const isCore = phase === 'core' || phase === 'unchanged'
+            symlinkSync(isCore ? kernel : checker, wrapper + '.real')
+            writeFileSync(wrapper, `#!/bin/sh\nset -eu\n${action}\nexec "$0.real" "$@"\n`, {
+                mode: 0o700
+            })
+            const options = ['check', '--request', original, '--witness', file]
+            const tools = ['--antt', isCore ? checker : wrapper, '--core', isCore ? wrapper : kernel]
+            const result = cli(phase === 'unchanged' ? 3 : 5, ...options, ...tools)
+            assert.ok(!existsSync(file))
+            assert.equal(result.proof, 'inconclusive')
+            if (phase === 'unchanged') {
+                assert.equal(result.code, 'P02_REJECTED')
+                assert.equal(result.coreRecheck, 'rejected')
+                assert.match(result.message, /no definition named "TvmConsumer\.P02\.missing"/)
+            } else {
+                assert.equal(result.code, 'INCOMPLETE_EVIDENCE')
+                assert.equal(result.coreRecheck, isCore ? 'inconclusive' : 'not-run')
+                assert.match(result.message, /Changed proof input .*Listing\.antt/)
+            }
+        }
     })
 
     test('The witness cannot outlive a consistent rewrite of the staged source', (t) => {

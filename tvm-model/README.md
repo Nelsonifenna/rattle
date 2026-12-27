@@ -151,7 +151,11 @@ The checker requires all [22 roots](CLAIM.md#instruction-decoding), including th
 
 An unknown or truncated suffix fails before execution, even if an earlier instruction would throw or exhaust the gas budget
 
-P01 and P02 use the same [checker driver](../tools/tvm/lib/consumer.ts). It checks the staged files after each tool invocation. A missing object or a change to the proof inputs gives exit 5 and leaves the witness unwritten
+P01 and P02 use the same [checker driver](../tools/tvm/lib/consumer.ts) to check staged files after every invocation, including a failed check, cache build or core recheck
+
+A rejection on unchanged inputs gives exit 3
+
+A change to the staged inputs takes precedence even if the checker rejects the proof. The driver returns exit 5 and leaves the witness unwritten, as it does when a successful check leaves an incomplete cache
 
 Keep the original request and the external digest. Replay checks every field against the request, the reviewed source trees and regenerated literals offline. A successful replay reports `proof=not-run` and `coreRecheck=not-run`
 
