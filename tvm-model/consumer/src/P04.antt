@@ -1,0 +1,116 @@
+from Prim.Native.Nat use suc, zero, ℕ
+from TvmConsumer.P02 use Allowed
+from TvmConsumer.P03 use Pair, Push, Raised, StackOK, ValueOK
+from native.Int use neg, ℤ, 𝟘, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from std.Bool use Bool, cond, false, true
+from std.List use [], ◌∷◌
+from std.Logic use ◌↔◌, ◌⊎◌
+from std.Path use ◌≡◌
+use tvm.Operations as O
+from tvm.Program use
+    Op, apply-op, ceil-product, difference, duplicate, exchange, floor-product, implicit-return,
+    int8, opposite, product, push-nan, quiet, signed, small, sum, tiny, unknown
+use tvm.Quotient as Q
+from tvm.Rounding use divide, down, up
+use tvm.Values as V
+from tvm.Values use
+    Result, Stack, add, err, integer, integer-overflow, nan, null, ok, qadd, type-error, underflow
+
+-- Read the rounding interval without using either division helper.
+abbrev pub Interval : Bool → ℤ → ℤ → ℤ → Type 0
+Interval false a d q = (d * q ≤ a) × (a < d * q + d)
+Interval true a d q = (d * q - d < a) × (a ≤ d * q)
+
+abbrev pub Rounded : Bool → ℤ → ℤ → ℤ → Type 0
+Rounded ceil a d q = ((𝟘 < d) × Interval ceil a d q) ⊎ ((d < 𝟘) × Interval ceil (neg a) (neg d) q)
+
+abbrev pub Division : Bool → ℤ → ℤ → Stack → Result Stack → Type 0
+Division ceil a d rest out =
+    ((d ≡ 𝟘) × (out ≡ err integer-overflow)) ⊎ ((q : ℤ) × Rounded ceil a d q × Push add q rest out)
+
+abbrev pub Three : Bool → Stack → Result Stack → Type 0
+Three _ [] out = out ≡ err underflow
+Three _ [ _ ] out = out ≡ err underflow
+Three _ [ _, _ ] out = out ≡ err underflow
+Three _ (null ∷ _ ∷ _ ∷ _) out = out ≡ err type-error
+Three _ (_ ∷ null ∷ _ ∷ _) out = out ≡ err type-error
+Three _ (_ ∷ _ ∷ null ∷ _) out = out ≡ err type-error
+Three ceil (integer d ∷ integer y ∷ integer x ∷ xs) out = Division ceil (x * y) d xs out
+Three _ _ out = out ≡ err integer-overflow
+
+-- Exact outputs of every operation, with P02's immediate interpretation.
+abbrev pub Rule : Op → Stack → Result Stack → Type 0
+Rule (tiny x) xs out = out ≡ ok (integer (small x) ∷ xs)
+Rule (signed x) xs out = out ≡ ok (integer (int8 x) ∷ xs)
+Rule push-nan xs out = out ≡ ok (nan ∷ xs)
+Rule sum xs out = Pair add (λ x y. x + y) xs out
+Rule quiet xs out = Pair qadd (λ x y. x + y) xs out
+Rule difference xs out = Pair add (λ x y. x - y) xs out
+Rule product xs out = Pair add (λ x y. x * y) xs out
+Rule opposite [] out = out ≡ err underflow
+Rule opposite (null ∷ _) out = out ≡ err type-error
+Rule opposite (nan ∷ _) out = out ≡ err integer-overflow
+Rule opposite (integer x ∷ xs) out = Push add (neg x) xs out
+Rule floor-product xs out = Three false xs out
+Rule ceil-product xs out = Three true xs out
+Rule duplicate [] out = out ≡ err underflow
+Rule duplicate (v ∷ xs) out = out ≡ ok (v ∷ v ∷ xs)
+Rule exchange [] out = out ≡ err underflow
+Rule exchange [ _ ] out = out ≡ err underflow
+Rule exchange (y ∷ x ∷ xs) out = out ≡ ok (x ∷ y ∷ xs)
+Rule implicit-return _ _ = ⊥
+Rule unknown _ _ = ⊥
+
+abbrev pub read-count : Op → ℕ
+read-count (tiny _) = 0
+read-count (signed _) = 0
+read-count push-nan = 0
+read-count opposite = 1
+read-count duplicate = 1
+read-count floor-product = 3
+read-count ceil-product = 3
+read-count _ = 2
+
+abbrev pub write-count : Op → ℕ
+write-count duplicate = 2
+write-count exchange = 2
+write-count _ = 1
+
+abbrev pub rest : ℕ → Stack → Stack
+rest zero xs = xs
+rest (suc _) [] = []
+rest (suc n) (_ ∷ xs) = rest n xs
+
+abbrev pub Above : ℕ → Stack → Stack → Type 0
+Above zero ys xs = xs ≡ ys
+Above (suc _) _ [] = ⊥
+Above (suc n) ys (v ∷ xs) = ValueOK v × Above n ys xs
+
+abbrev pub Suffix : ℕ → Stack → Result Stack → Type 0
+Suffix n ys (ok xs) = Above n ys xs
+Suffix _ _ (err why) = Raised why
+
+pub exists : (ceil : Bool) (a d : ℤ) → ¬ (d ≡ 𝟘) → (q : ℤ) × Rounded ceil a d q
+exists = Q.exists
+
+pub unique : (ceil : Bool) (a d p q : ℤ) → Rounded ceil a d p → Rounded ceil a d q → p ≡ q
+unique = Q.unique
+
+mod _ where
+  unfolding V.MIN V.MAX V.invalid
+
+  pub divide-iff : (ceil : Bool) (a d : ℤ) (xs : Stack) (out : Result Stack)
+      → Division ceil a d xs out ↔ (out ≡ divide (cond ceil up down) a d xs)
+  divide-iff = Q.divide-iff
+
+  pub handler : (op : Op) (xs : Stack) (out : Result Stack)
+      → Allowed op
+      → Rule op xs out ↔ (out ≡ apply-op op xs)
+  handler = O.handler
+
+  pub prefix : (op : Op) (xs : Stack) (out : Result Stack)
+      → Allowed op
+      → StackOK xs
+      → Rule op xs out
+      → Suffix (write-count op) (rest (read-count op) xs) out
+  prefix = O.prefix

@@ -76,7 +76,7 @@ abbrev pub Trace : Type 0
 Trace = P.program ${input.fuel} ${input.gasLimit} L.input ${list(initial)} ≡ ${list(terms)}
 
 pub checked : Trace
-unfolding P.payload P.length P.octets P.same P.run P.next P.view P.scan P.decode P.pair P.size P.drop
+unfolding P.payload P.length P.octets P.same P.run P.advance P.next P.view P.scan P.decode P.pair P.size P.drop
     P.apply-result P.apply-op P.binary P.scaled V.accept V.MAX V.MIN V.invalid V.add-stack V.exception
     R.divide R.positive D.div-down D.div-up I.computes
 checked = refl

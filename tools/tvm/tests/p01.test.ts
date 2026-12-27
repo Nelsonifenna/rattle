@@ -199,7 +199,11 @@ if (core) {
     test('P01 rejects an unapproved axiom already present when the project is staged', () => {
         const { generated } = envelope(raw)
         generated.Literal += '\naxiom undeclared : ℕ\n'
-        stage(sources([]).files, generated, (dir, audit) => {
+        // Put the project-level refusal beyond the 2000-character report limit.
+        const other = Object.fromEntries(
+            Array.from({ length: 45 }, (_, i) => ['Other' + i, 'pub example : Unit {0}\nexample = tt\n'])
+        )
+        stage(sources([]).files, { ...generated, ...other }, (dir, audit) => {
             assert.throws(
                 () => checkProject(dir, audit, checker, resolve(core), ['P01', 'Literal'], envelopeRoots),
                 (e: unknown) =>

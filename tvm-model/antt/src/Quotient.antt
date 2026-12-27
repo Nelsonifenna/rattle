@@ -1,0 +1,108 @@
+from native.Int use
+    abs_of_nonneg, dec_lt, div-mod_unique, linear, mul-neg, neg, neg-neg, ℤ, ≤_of_<, ≤_of_not-<, 𝟘,
+    ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from std.Bool use Bool, cond, false, true
+from std.Logic use inl, inr, ◌↔◌, ◌⊎◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+from tvm.Addition use Push, push-iff
+from tvm.Division use div-down, div-up, down-quotient, up-quotient
+from tvm.Rounding use Mode, divide, down, positive, up
+from tvm.Values use Result, Stack, add, deliver, err, integer-overflow
+
+-- For a positive denominator the open endpoint determines rounding.
+-- Negating both arguments leaves the rational number unchanged.
+abbrev pub Bounds : Bool → ℤ → ℤ → ℤ → Type 0
+Bounds false a b q = (b * q ≤ a) × (a < b * q + b)
+Bounds true a b q = (b * q - b < a) × (a ≤ b * q)
+
+abbrev pub Quotient : Bool → ℤ → ℤ → ℤ → Type 0
+Quotient ceil a b q = ((𝟘 < b) × Bounds ceil a b q) ⊎ ((b < 𝟘) × Bounds ceil (neg a) (neg b) q)
+
+-- In particular, the product a has no fit premise. The check is on q.
+abbrev pub Divide : Bool → ℤ → ℤ → Stack → Result Stack → Type 0
+Divide ceil a b xs out =
+    ((b ≡ 𝟘) × (out ≡ err integer-overflow)) ⊎ ((q : ℤ) × Quotient ceil a b q × Push add q xs out)
+
+floor-unique : (a b q : ℤ) → 𝟘 < b → Bounds false a b q → a / b ≡ q
+floor-unique a b q pos h =
+    let r = a - b * q in
+    let eq : b * q + r ≡ a = omega linear in
+    let lo : 𝟘 ≤ r = omega (linear, h.0) in
+    let hi : r < b = omega (linear, h.1) in
+    (div-mod_unique {a = a} {b = b} {q = q} {r = r} eq lo (rw (abs_of_nonneg (≤_of_< pos)) hi)).0
+
+pub exact : (ceil : Bool) (a b q : ℤ) (pos : 𝟘 < b)
+    → Bounds ceil a b q ↔ (positive (cond ceil up down) a b pos ≡ q)
+unfolding positive div-down div-up
+exact false a b q pos = (floor-unique a b q pos, λ e. rw (← e) (down-quotient a pos))
+exact true a b q pos =
+    (λ h.
+        let k : Bounds false (neg a) b (neg q) =
+          rw mul-neg (omega (linear, h.1), omega (linear, h.0)) in
+        ap neg (floor-unique (neg a) b (neg q) pos k) ∙ neg-neg q,
+      λ e. rw (← e) (up-quotient a pos))
+
+-- A witness supplies the unique integer even if the final push overflows.
+pub unique : (ceil : Bool) (a b p q : ℤ) → Quotient ceil a b p → Quotient ceil a b q → p ≡ q
+unique ceil a b p q (inl l) (inl r) =
+    sym ((exact ceil a b p l.0).0 l.1) ∙ (exact ceil a b q l.0).0 r.1
+unique ceil a b p q (inr l) (inr r) =
+    let pos : 𝟘 < neg b = omega (linear, l.0) in
+    sym ((exact ceil (neg a) (neg b) p pos).0 l.1) ∙ (exact ceil (neg a) (neg b) q pos).0 r.1
+unique _ _ _ _ _ (inl l) (inr r) = absurd (omega (linear, l.0, r.0))
+unique _ _ _ _ _ (inr l) (inl r) = absurd (omega (linear, l.0, r.0))
+
+pushed : (ceil : Bool) (a b q : ℤ) (xs : Stack) (out : Result Stack)
+    → Quotient ceil a b q
+    → Divide ceil a b xs out ↔ (out ≡ deliver add q xs)
+pushed ceil a b q xs out h =
+    (elim [
+      | inl z ↦ absurd (nonzero h z.0)
+      | inr k ↦ (push-iff add q xs out).0 (rw (unique ceil a b k.0 q k.1 h) at k.2)
+    ],
+      λ e. inr (q, h, (push-iff add q xs out).1 e))
+  where
+    nonzero : Quotient ceil a b q → b ≡ 𝟘 → ⊥
+    nonzero (inl k) e = omega (linear, k.0)
+    nonzero (inr k) e = omega (linear, k.0)
+
+pub divide-iff : (ceil : Bool) (a b : ℤ) (xs : Stack) (out : Result Stack)
+    → Divide ceil a b xs out ↔ (out ≡ divide (cond ceil up down) a b xs)
+unfolding divide
+divide-iff ceil a b xs out = go (dec_lt 𝟘 b) (dec_lt 𝟘 (neg b))
+  where
+    mode : Mode
+    mode = cond ceil up down
+
+    go : (p : Dec (𝟘 < b)) (n : Dec (𝟘 < neg b))
+        → Divide ceil a b xs out ↔ (
+            out ≡ elim p [
+              | yes h ↦ deliver add (positive mode a b h) xs
+              | no _ ↦ elim n [
+                | yes h ↦ deliver add (positive mode (neg a) (neg b) h) xs
+                | no _ ↦ err integer-overflow
+              ]
+            ])
+    go (yes h) _ = pushed ceil a b _ xs out (inl (h, (exact ceil a b _ h).1 refl))
+    go (no _) (yes h) =
+        pushed ceil a b _ xs out (inr (omega linear, (exact ceil (neg a) (neg b) _ h).1 refl))
+    go (no p) (no n) =
+        let z : b ≡ 𝟘 = omega (linear, ≤_of_not-< p, ≤_of_not-< n) in
+        (elim [
+          | inl k ↦ k.1
+          | inr k ↦ elim k.1 [
+            | inl pos ↦ absurd (p pos.0)
+            | inr negb ↦ absurd (n (omega (linear, negb.0)))
+          ]
+        ],
+          λ e. inl (z, e))
+
+pub exists : (ceil : Bool) (a b : ℤ) → ¬ (b ≡ 𝟘) → (q : ℤ) × Quotient ceil a b q
+exists ceil a b nz = elim (dec_lt 𝟘 b) [
+  | yes pos ↦ (positive (cond ceil up down) a b pos, inl (pos, (exact ceil a b _ pos).1 refl))
+  | no h ↦
+      let negb : b < 𝟘 = omega (linear, ≤_of_not-< h, nz) in
+      let pos : 𝟘 < neg b = omega linear in
+      (positive (cond ceil up down) (neg a) (neg b) pos,
+        inr (negb, (exact ceil (neg a) (neg b) _ pos).1 refl))
+]

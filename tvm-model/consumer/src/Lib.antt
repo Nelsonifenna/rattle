@@ -2,3 +2,7 @@ pub mod P01
 pub mod Boundaries
 pub mod P02
 pub mod DecodeBoundaries
+pub mod P03
+pub mod P04
+pub mod P05
+pub mod Moves

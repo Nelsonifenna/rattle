@@ -244,6 +244,33 @@ test('Closed replay reproduces the 280 inputs and traces offline and never repor
     assert.deepEqual(failure.prefix, run(encode(inputs[0])).trace.events)
 })
 
+test('A batch refusal identifies the failed claim after a long admission log', () => {
+    stage(sources([]).files, {}, (dir) => {
+        const tool = join(dir, 'reject')
+        const summary = 'src/Trial.antt: 2 declaration(s) admitted, 0 rejected, 0 with holes\n'
+        const mismatch = 'src/Batch.antt:17:13: TypeMismatch: in `checked`'
+        const missing = '../antt/src/Decode.antt: has 1 hole'
+        const skipped = 'src/P02.antt:97:5: DependsOnUnadmitted: signed-value'
+        for (const [cause, diagnostic] of [
+            ['', mismatch],
+            ['', 'antt-project.json: AxiomNotAccepted: undeclared'],
+            [missing + '\n', skipped]
+        ]) {
+            const report =
+                cause +
+                summary.repeat(300) +
+                'antt-project.json: library summary, 1 not,\nsrc/Trial.antt:1:1: warning: unused import\n' +
+                diagnostic
+            writeFileSync(tool, "#!/bin/sh\n/bin/cat <<'EOF'\n" + report + '\nEOF\nexit 1\n', { mode: 0o700 })
+            assert.throws(() => checkConsumer(dir, tool, ['Batch']), {
+                status: 3,
+                phase: 'consumer',
+                message: cause + diagnostic + '\n'
+            })
+        }
+    })
+})
+
 const antt = process.env.RATTLE_TVM_ANTT
 const core = process.env.RATTLE_TVM_CORE
 if (core) {

@@ -191,7 +191,21 @@ function call(dir: string, file: string, args: string[], phase: Phase) {
         phase === 'consumer'
             ? /[1-9]\d* rejected|TypeMismatch|AxiomNotAccepted|[1-9]\d* not,/.test(detail)
             : coreRejected(result.stderr)
-    if (result.status === 1 && rejected) throw new CheckFailure(phase, 3, detail.slice(0, 2000))
+    if (result.status === 1 && rejected) {
+        // Several hundred successful module summaries can precede the
+        // first useful location in a batch. Keep that diagnostic in view.
+        if (phase === 'core' || detail.length <= 2000) throw new CheckFailure(phase, 3, detail.slice(0, 2000))
+        // Keep project diagnostics such as AxiomNotAccepted as well as
+        // source diagnostics and holes in a dependency.
+        const admitted = /^src\/[^:]+\.antt: \d+ declaration\(s\) admitted, 0 rejected, 0 with holes$/
+        const warning = /^src\/[^:]+\.antt:\d+:\d+: warning:/
+        const summary = /^antt-project\.json: (?:library |\d+ librar(?:y|ies) checked together\b)/
+        const relevant = detail
+            .split('\n')
+            .filter((line) => !admitted.test(line) && !warning.test(line) && !summary.test(line))
+            .join('\n')
+        throw new CheckFailure(phase, 3, (relevant.trim() ? relevant : detail).slice(0, 2000))
+    }
     throw new CheckFailure(phase, 5, 'Could not check ' + phase + ': ' + detail.slice(0, 300))
 }
 

@@ -1,0 +1,89 @@
+from Prim.Native.Nat use suc, zero, ℕ
+from native.Int use neg_succ, of_nat, ℤ, ◌+◌, ◌≤◌
+from std.Bool use true
+from std.List use [], ◌∷◌
+from std.Logic use inr, ◌↔◌, ◌⊎◌
+from std.Path use refl, sym, ◌≡◌
+use tvm.Addition as A
+use tvm.Operands as O
+use tvm.Values as V
+from tvm.Values use
+    Arithmetic, Result, Stack, Value, add, err, integer, integer-overflow, nan, null, ok,
+    out-of-gas, qadd, type-error, underflow
+
+-- Independently fix both endpoints and the external tags. Running
+-- stacks may acquire NaN, and only the input is capped at 32 items.
+abbrev pub Range : ℤ → Type 0
+Range x =
+    (neg_succ 115792089237316195423570985008687907853269984665640564039457584007913129639935 ≤ x)
+    × (x ≤ of_nat 115792089237316195423570985008687907853269984665640564039457584007913129639935)
+
+abbrev pub Input : ℕ → Stack → Type 0
+Input _ [] = Unit {0}
+Input zero (_ ∷ _) = ⊥
+Input (suc _) (nan ∷ _) = ⊥
+Input (suc n) (null ∷ rest) = Input n rest
+Input (suc n) (integer x ∷ rest) = Range x × Input n rest
+
+abbrev pub ValueOK : Value → Type 0
+ValueOK (integer x) = Range x
+ValueOK null = Unit {0}
+ValueOK nan = Unit {0}
+
+abbrev pub StackOK : Stack → Type 0
+StackOK [] = Unit {0}
+StackOK (v ∷ rest) = ValueOK v × StackOK rest
+
+abbrev pub Raised : V.Fault → Type 0
+Raised out-of-gas = ⊥
+Raised _ = Unit {0}
+
+abbrev pub Bad : Arithmetic → Stack → Result Stack
+Bad add _ = err integer-overflow
+Bad qadd rest = ok (nan ∷ rest)
+
+abbrev pub Push : Arithmetic → ℤ → Stack → Result Stack → Type 0
+Push mode n rest out =
+    (Range n × (out ≡ ok (integer n ∷ rest))) ⊎ (¬ (Range n) × (out ≡ Bad mode rest))
+
+abbrev pub Pair : Arithmetic → (ℤ → ℤ → ℤ) → Stack → Result Stack → Type 0
+Pair _ _ [] out = out ≡ err underflow
+Pair _ _ [ _ ] out = out ≡ err underflow
+Pair _ _ (null ∷ _ ∷ _) out = out ≡ err type-error
+Pair _ _ (_ ∷ null ∷ _) out = out ≡ err type-error
+Pair mode f (integer y ∷ integer x ∷ rest) out = Push mode (f x y) rest out
+Pair mode _ (_ ∷ _ ∷ rest) out = out ≡ Bad mode rest
+
+mod _ where
+  unfolding V.MIN V.MAX V.invalid
+
+  pub range : (x : ℤ) → (V.fits x ≡ true) ↔ Range x
+  range = V.fits-iff
+
+  pub input : (xs : Stack) → (V.initial xs ≡ true) ↔ Input 32 xs
+  input = O.external-iff 32
+
+  pub admitted : (xs : Stack) → Input 32 xs → StackOK xs
+  admitted = O.admitted 32
+
+  pub addition : (mode : Arithmetic) (xs : Stack) (out : Result Stack)
+      → Pair mode (λ x y. x + y) xs out ↔ (out ≡ V.add-stack mode xs)
+  addition = A.add-iff
+
+  pub finite : (mode : Arithmetic) (x y : ℤ) (rest : Stack)
+      → Range (x + y)
+      → V.add-stack mode (integer y ∷ integer x ∷ rest) ≡ ok (integer (x + y) ∷ rest)
+  finite = V.sum-in-range
+
+  pub overflow : (x y : ℤ) (rest : Stack)
+      → ¬ (Range (x + y))
+      → (V.add-stack add (integer y ∷ integer x ∷ rest) ≡ err integer-overflow)
+        × (V.add-stack qadd (integer y ∷ integer x ∷ rest) ≡ ok (nan ∷ rest))
+  overflow x y rest h =
+      let xs = integer y ∷ integer x ∷ rest in
+      (sym ((addition add xs _).0 (inr (h, refl))), sym ((addition qadd xs _).0 (inr (h, refl))))
+
+pub exceptions :
+    (V.exception underflow ≡ 2) × (V.exception integer-overflow ≡ 4) × (V.exception type-error ≡ 7)
+unfolding V.exception
+exceptions = (refl, refl, refl)
