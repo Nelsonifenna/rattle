@@ -22,6 +22,7 @@ Read the [open AnTT findings](antt/docs/soundness-record.md) and the [limits of 
 <details>
 <summary>Changes and verification details</summary>
 
+- Clarified [EVAA lab prerequisites and saved replay files](tools/tolk/research/evaa/README.md#run-the-check)
 - Compared the [individual TVM steps](tvm-model/README.md#compare-individual-steps) in Fift, the intermediate interpreter and AnTT, including two nested calls with different saved registers
 - Proved [ordinary cell reads and both outcomes of a translated branch](tvm-model/CLAIM.md#cell-reads-and-a-fixed-branch) in AnTT and checked the two paths with Fift
 - Proved [signed division, rounding and the ADD and QADD stack rules](tvm-model/CLAIM.md#signed-arithmetic) in AnTT and checked 36 Fift results
