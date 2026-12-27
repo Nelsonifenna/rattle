@@ -13,6 +13,7 @@ Aliases in the Fift assembler do not add rows
 | Listed | 919 | 12 |
 | Covered by the P02 decoder | 12 | 12 |
 | Modelled by the executable handler | 12 | 12 |
+| Covered by P03–P05 on reachable states | 12 | 12 |
 | Compared in Lean and Fift | 12 | 12 |
 | Reached in at least one successful program | 12 | 12 |
 | Reached in at least one exceptional program | 12 | 12 |
@@ -42,8 +43,9 @@ The [inventory test](../tools/tvm/tests/inventory.test.ts) adds an instruction w
 - `handler` and `variant` link the selected instructions to [origins.json](origins.json) by ID, including the Lean source digest, register effects, control flow, gas scope and C++ symbol checked in the [runner revision](https://github.com/ton-blockchain/ton/tree/0488cdb7cd63d23a7b06df1d0ff009195c5f335d)
 - `positive` and `controls` name reached examples in the [original](fixtures/cp0-arith-v1/captures.json) and [generated](fixtures/cp0-arith-v1/mixed-captures.json) runner outputs
 - `decoder` lists the exact encodings, operation constructor, P02 roots and joint root for the [concrete programs](CLAIM.md#concrete-programs)
+- `step` records the [local rule](CLAIM.md#local-instruction-rules), [transition relation](CLAIM.md#reachable-steps), executable step, operation constructor and 19 quantified consumer roots. `stepRules` counts IDs with these links
 - `references` lists the runners, `antt` names the handler and `assumptions` gives the profile, environment and native extension
-- `proofRoots` remains empty until general execution proofs are available for the ID. `limitation` distinguishes decoding and examples from wider support
+- `proofRoots` remains empty until end-to-end proofs are available for the ID. `limitation` records `through-P05` for the arithmetic profile
 
 The older [ton-org catalogue](https://github.com/ton-org/tvm-spec/tree/a9d4fb91bca3a9e53a572912c5d6648ad756f28a) is retained as a historical reference
 

@@ -21,6 +21,7 @@ test('counts successful programs, exception controls and proof roots separately'
     assert.deepEqual(report.profile, {
         ids: 12,
         decoded: 12,
+        stepRules: 12,
         encodings: 282,
         modelled: 12,
         compared: 12,
@@ -76,7 +77,19 @@ test('The ledger separates decoding from reached examples and general instructio
     assert.ok(!dup.controls.includes('m013') && !dup.controls.includes('m015'))
     assert.equal(tiny.decoder?.encodings.length, 16)
     assert.equal(signed.decoder?.encodings.length, 256)
+    assert.equal(dup.step?.constructor, 'tvm.Program.duplicate')
+    assert.ok(dup.step?.roots.includes('TvmConsumer.P03.input'))
+    assert.ok(dup.step?.roots.includes('TvmConsumer.P04.handler'))
+    assert.ok(dup.step?.roots.includes('TvmConsumer.P05.checked'))
+    const outside = rows.find((row) => row.limitation === 'outside-profile')!
     for (const forged of [
+        { ...outside, step: dup.step },
+        { ...tiny, step: signed.step },
+        { ...tiny, step: undefined },
+        { ...tiny, step: { ...tiny.step!, target: 'tvm.Program.next' } },
+        { ...dup, step: { ...dup.step!, roots: dup.step!.roots.slice(0, -1) } },
+        { ...dup, step: { ...dup.step!, roots: ['TvmConsumer.Batch.checked'] } },
+        { ...dup, proofRoots: dup.step!.roots },
         { ...tiny, decoder: signed.decoder },
         { ...tiny, decoder: { ...tiny.decoder!, roots: tiny.decoder!.roots.slice(1) } },
         { ...tiny, decoder: { ...tiny.decoder!, encodings: tiny.decoder!.encodings.slice(1) } },

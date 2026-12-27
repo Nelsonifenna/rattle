@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { canonical, digest, hash, model, read, requireEvidence } from './data.ts'
 import { sites } from './counter.ts'
 import { mixedFile, replayMixed } from './mixed.ts'
+import { instructionRoots } from './obligations.ts'
 import { decoderRoots, instance, operation } from './p02.ts'
 import { profile } from './profile.ts'
 import { checkEvidence, checkSources, lock } from './sources.ts'
@@ -28,6 +29,7 @@ type Origin = {
     variant: string
     target: string | null
     proofRoots: string[]
+    stepRoot?: string
     ton: { path: string; symbol: string }
 }
 type Decoder = {
@@ -38,8 +40,16 @@ type Decoder = {
     roots: string[]
     examples: string
 }
+type Step = {
+    target: string
+    rule: string
+    relation: string
+    constructor: string
+    roots: string[]
+}
 type Coverage = {
     decoder?: Decoder
+    step?: Step
     id: string
     family: string
     cp: 0
@@ -149,22 +159,30 @@ export function instructionEvidence() {
             cases.push(input.case)
         }
     }
-    const result = new Map<string, { positive: string[]; controls: string[]; decoder: Decoder }>()
+    const result = new Map<string, { positive: string[]; controls: string[]; decoder: Decoder; step: Step }>()
     for (const [id, cases] of covered) {
         const bits = encodings.get(id)
         requireEvidence(
             bits?.size === (id === 'PUSHINT_4' ? 16 : id === 'PUSHINT_8' ? 256 : 1),
             'Missing encoding for ' + id
         )
+        const constructor = 'tvm.Program.' + constructors.get(id)
         result.set(id, {
             ...cases,
             decoder: {
                 obligation: 'P02',
                 target: 'tvm.Program.decode',
-                constructor: 'tvm.Program.' + constructors.get(id),
+                constructor,
                 encodings: [...bits].sort(),
                 roots: decoderRoots,
                 examples: 'TvmConsumer.Batch.checked'
+            },
+            step: {
+                target: 'tvm.Program.advance',
+                rule: 'TvmConsumer.P04.Rule',
+                relation: 'TvmConsumer.P05.Transition',
+                constructor,
+                roots: instructionRoots
             }
         })
     }
@@ -266,14 +284,14 @@ export function buildCoverage(dir: string): Coverage[] {
             handler: origin?.symbol ?? null,
             variant: origin?.variant ?? null,
             antt: origin?.target ?? null,
-            ...(vectors ? { decoder: vectors.decoder } : {}),
+            ...(vectors ? { decoder: vectors.decoder, step: vectors.step } : {}),
             positive: vectors?.positive ?? [],
             controls: vectors?.controls ?? [],
             references: vectors ? ['lean', 'fift'] : [],
             proofRoots: origin?.proofRoots ?? [],
             assumptions: vectors ? assumptions : [],
             limitation: vectors
-                ? 'decoder-and-examples'
+                ? 'through-P05'
                 : sites.some((s) => s.id === id)
                   ? 'disassembly-only'
                   : 'outside-profile'
@@ -295,6 +313,7 @@ export function summary(rows: Coverage[]) {
     const counts = (set: Coverage[]) => ({
         ids: set.length,
         decoded: set.filter((row) => row.decoder).length,
+        stepRules: set.filter((row) => row.step).length,
         encodings: set.reduce((n, row) => n + (row.decoder?.encodings.length ?? 0), 0),
         modelled: set.filter((row) => row.antt !== null).length,
         compared: set.filter((row) => row.references.includes('lean') && row.references.includes('fift'))
@@ -321,7 +340,7 @@ export function checkRow(r: Coverage, covered: ReturnType<typeof instructionEvid
             r.variant === (origins[r.id]?.variant ?? null) &&
             r.limitation ===
                 (evidence
-                    ? 'decoder-and-examples'
+                    ? 'through-P05'
                     : sites.some((s) => s.id === r.id)
                       ? 'disassembly-only'
                       : 'outside-profile') &&
@@ -329,6 +348,9 @@ export function checkRow(r: Coverage, covered: ReturnType<typeof instructionEvid
             canonical(r.controls) === canonical(evidence?.controls ?? []) &&
             canonical(r.references) === canonical(evidence ? ['lean', 'fift'] : []) &&
             canonical(r.decoder) === canonical(evidence?.decoder) &&
+            canonical(r.step) === canonical(evidence?.step) &&
+            origins[r.id]?.stepRoot === (evidence ? 'TvmConsumer.P05.checked' : undefined) &&
+            canonical(origins[r.id]?.proofRoots ?? []) === canonical(r.proofRoots) &&
             canonical(r.assumptions) === canonical(evidence ? assumptions : []) &&
             r.antt === (evidence ? 'tvm.Program.apply-op' : null) &&
             r.antt === (origins[r.id]?.target ?? null) &&

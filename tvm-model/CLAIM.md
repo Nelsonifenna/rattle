@@ -98,17 +98,76 @@ The [seven P01 roots](#single-root-boc), these fourteen roots and `TvmConsumer.L
 
 The default return after the last byte contributes no encoded operation. The [boundary cases](consumer/src/DecodeBoundaries.antt) include the empty stream, sign changes, neighboring opcodes, truncation and bad suffixes behind faults
 
+## Stack and fault rules
+
+[P03](consumer/src/P03.antt) fixes the signed endpoints −2²⁵⁶ and 2²⁵⁶−1, the three value tags and the error codes independently of the [value implementation](antt/src/Values.antt)
+
+| Consumer roots under `TvmConsumer.P03` | Checked statement |
+|---|---|
+| `range`, `input`, `admitted` | The range check agrees with the endpoints. Initial stacks contain at most 32 integers or nulls in total. Every admitted input satisfies the running stack invariant |
+| `addition`, `finite`, `overflow` | ADD and QADD implement the ordered pair rule. A sum in range yields the mathematical sum. Overflow raises integer overflow in ADD and delivers NaN in QADD |
+| `exceptions` | Underflow maps to 2, integer overflow to 4 and type error to 7 |
+
+[Operands](antt/src/Operands.antt) allows a running stack to contain NaN and grow beyond the initial depth bound. [Addition](antt/src/Addition.antt) checks depth before tags, then handles NaN and range errors. For example, ADD on `[null]` raises 2, ADD on `[null, NaN]` raises 7 and QADD on `[1, NaN]` returns NaN
+
+## Local instruction rules
+
+[P04](consumer/src/P04.antt) gives a relation between the operation, top-first stack and exact result for all 12 IDs. The input file and saved moves use bottom-first order. In `x y SUB` the handler pops `y` first and returns `x − y`
+
+| Consumer roots under `TvmConsumer.P04` | Checked statement |
+|---|---|
+| `exists`, `unique` | Exactly one quotient satisfies the requested interval for every integer numerator and nonzero divisor |
+| `divide-iff` | Division satisfies that interval and applies the range check to the quotient. A zero divisor raises integer overflow |
+| `handler` | For every P02 operation and stack, the local rule holds exactly for the result of `tvm.Program.apply-op` |
+| `prefix` | A successful operation changes only the declared operands and pushes the declared number of well-typed results. A handler can raise only an ordinary fault |
+
+[Quotient](antt/src/Quotient.antt) uses the full mathematical product `a = x × y`. For `d > 0`, floor requires `d × q ≤ a < d × q + d` and ceiling requires `d × q − d < a ≤ d × q`. For `d < 0` both inequalities use `−a` and `−d`
+
+[Operations](antt/src/Operations.antt) proves the rules for arbitrary stacks, including insufficient depth and nulls at every operand position. With `L = −2²⁵⁶`, both instructions deliver `L` on `[L, L, L]` even though the intermediate product exceeds the signed range
+
+## Reachable steps
+
+In [Program](antt/src/Program.antt), `advance limit s` computes one event and destination. [Step](antt/src/Step.antt) defines a relation by eight cases. [P05](consumer/src/P05.antt) states its own relation using the P02 encodings and widths, P03 stack and fault predicates, and P04 rules
+
+| Starting point | Permitted move |
+|---|---|
+| Instruction | Debit 10 plus the encoded bit width. An unaffordable debit exhausts gas before looking at the stack. A successful handler resumes on the exact suffix |
+| Handler fault | Add 50 to the debit and either enter the fixed exception continuation with `[0, code]` or exhaust gas with the full charge |
+| Empty suffix | Debit 5 and either enter the return continuation or exhaust gas |
+| Return or exception continuation | Take one more fuel step to quit successfully or consume the exception number and fail |
+
+Only the fields that vary in `oracle60-v1` occur in the state. The continuation constructors determine the pending action. The fault determines the exceptional stack. The depleted destination carries the total charge, which is the only item on its stack
+
+| Consumer roots under `TvmConsumer.P05` | Checked statement |
+|---|---|
+| `from-model`, `to-model` | The two relations admit exactly the same events and destinations |
+| `complete-step`, `deterministic` | Every allowed move equals the executable result. Two allowed moves from the same state are equal |
+| `sound`, `preservation` | Every live state takes an allowed move. The result satisfies the invariant for its continuation or terminal case |
+| `checked` | For every admitted BoC, initial stack, gas limit and state reached by executable moves, the state is live, the computed move is allowed and preserves the invariant, and the relation holds exactly for that unique move |
+
+[Reachability](antt/src/Invariant.antt) starts with bit cursor and paid gas zero. Its inductive case uses only an equation for the executable result with a continuing destination. This avoids assuming that an observed step was already allowed. The invariant keeps the paid gas within budget for live states, bounds the cursor, preserves stack types and requires the remaining encoded instructions to span the rest of the code cell. Unsupported code cannot arise on these paths
+
+## A concrete chain
+
+[Moves](consumer/src/Moves.antt) derives a chain of consumer transitions from the initial conditions and one executable equation per proposed move. `TvmConsumer.Moves.instantiate` allows a live last state only when fuel has run out. A terminal result ends the chain even when fuel remains
+
+The [driver](../tools/tvm/lib/rules.ts) binds the P01 literal, P02 listing, top-first initial stack, fuel, gas limit and proposed moves to `TvmConsumer.Execution.checked`. It reads the initial literal back, checks the printed concrete type and checks the [expected quantified types](../tools/tvm/lib/obligations.ts) from `antt-core --show`. Both kernels must pass and the roots must have no axioms
+
+The [negative tests](../tools/tvm/tests/rules.test.ts) change the implementation and its own rules together. Each changed producer checks alone. The consumer refuses reversed subtraction, ceiling in place of floor, a tag error before underflow and a transfer charge of 49. It also refuses a weaker theorem with the expected name and false concrete moves. [Replay](README.md#check-reachable-steps) recomputes all witness fields from the original request, including the code, initial stack, intermediate states and charges
+
+The reviewed consumer definitions, native natural number extension, library mounts, kernels, checker invocation and adapter from JSON to closed terms remain trusted. The type digests identify the reviewed statements for the matching checker. Changes to trusted definitions require review even when the printed type stays the same
+
 ## Concrete programs
 
-[Batch generation](../tools/tvm/lib/batch.ts) produces a separate literal, listing and equality for each fixed and generated request
+[Batch generation](../tools/tvm/lib/batch.ts) produces a separate literal, listing, mark equality and chain of moves for each fixed and generated request
 
-`TvmConsumer.Batch.checked` pairs each P02 claim with an equality between `tvm.Program.program` on the original code cell, fuel, gas and initial stack and the expected list of marks
+`TvmConsumer.Batch.checked` conjoins each P02 claim with a [concrete chain](#a-concrete-chain) and an equality between `tvm.Program.program` on the original code cell, fuel, gas and initial stack and the expected list of marks
 
 Each mark records the bit cursor, cumulative gas, raw operation and top-first stack before a step. The last mark carries the halt result and commit flag or the gas charge on exhaustion
 
 The [candidate trace](../tools/tvm/lib/run.ts) supplies the expected marks. The two kernels check these closed equations by reduction, including all 280 inputs in one conjunction
 
-The driver reads the type of the checked root back from `antt-core --show`. For every position it requires the matching literal, byte and instruction counts, listing and trace exactly once
+The driver reads the type of the checked root back from `antt-core --show`. For every position it requires the matching literal, byte and instruction counts, listing, trace, initial stack, budgets and move list exactly once
 
 [Comparison](../tools/tvm/lib/mixed.ts) checks final exit, stack and gas against both runners, the empty-cell projection against Fift, and the step count, raw exit, remaining gas, live cells and commit information against Lean
 
@@ -116,7 +175,7 @@ The case names and hashes stay outside the terms. The adapter that reads the req
 
 [Controls](../tools/tvm/tests/mixed.test.ts) replace 42 with 43 and 317 with 318, drop a step, swap stack values, change the gas charge and claim a commit after exhaustion
 
-The equations cover the listed inputs and mark projection. They leave the general transition relation, exception and commit expansion, sufficient fuel, end-to-end equivalence and acceptance receipt open
+P06–P09 still require the complete gas ledger, progress with sufficient fuel, agreement between traces and final observations including commits, and the end-to-end byte-indexed conclusions
 
 ## Cell reads and a fixed branch
 
@@ -207,9 +266,9 @@ The [36 Fift comparisons](README.md#check-signed-arithmetic) depend on the input
 
 The general proofs depend on AnTT and its native natural number extension
 
-They cover the mathematical operations and local handlers, with no claim about decoding or a complete VM run
+These arithmetic lemmas support the [local rules](#local-instruction-rules) for the arithmetic profile
 
-T2 and T3 still require the general transitions, trace consumer and acceptance tests in the [TVM plan](../spec/tvm.spec.md#9-delivery-and-tests)
+T2 and T3 still require P06–P09 and the acceptance tests in the [TVM plan](../spec/tvm.spec.md#9-delivery-and-tests)
 
 At T0 the reference report has `proof=not-run`, `coreRecheck=not-run`, `traceVerification=not-run`, no theorem roots and `acceptance=pending`
 

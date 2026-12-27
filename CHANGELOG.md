@@ -25,6 +25,7 @@ Read the [open AnTT findings](antt/docs/soundness-record.md) and the [limits of 
 - Clarified [EVAA lab prerequisites and saved replay files](tools/tolk/research/evaa/README.md#run-the-check)
 - Compared the [individual TVM steps](tvm-model/README.md#compare-individual-steps) in Fift, the intermediate interpreter and AnTT, including two nested calls with different saved registers
 - Proved [ordinary cell reads and both outcomes of a translated branch](tvm-model/CLAIM.md#cell-reads-and-a-fixed-branch) in AnTT and checked the two paths with Fift
+- Proved [which step the TVM interpreter takes](tvm-model/CLAIM.md#reachable-steps) for every reachable state in the 12-instruction arithmetic profile, including faults and gas exhaustion. [Check and replay the steps](tvm-model/README.md#check-reachable-steps) for a saved program
 - Proved [unique decoding of arithmetic programs](tvm-model/CLAIM.md#instruction-decoding) and added [checks for 280 concrete TVM runs](tvm-model/README.md#check-the-regression-corpus) against Lean, Fift and both AnTT kernels
 - Proved the [single-root BoC format](tvm-model/CLAIM.md#single-root-boc) for arithmetic programs and added [offline replay of the exact input bytes](tvm-model/README.md#check-the-code-cell)
 - Proved [signed division, rounding and the ADD and QADD stack rules](tvm-model/CLAIM.md#signed-arithmetic) in AnTT and checked 36 Fift results
