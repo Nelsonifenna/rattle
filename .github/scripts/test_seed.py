@@ -68,3 +68,54 @@ class SeedTest(unittest.TestCase):
                     self.assertTrue(call.kwargs["check"])
                 verify.assert_not_called()
                 self.assertFalse((folder / "rattle").exists())
+
+
+class PriorBuildTest(unittest.TestCase):
+    def setUp(self):
+        self.run_info = dict(id=11, head_sha="a" * 40, path=".github/workflows/release.yml",
+                             event="workflow_dispatch", head_branch="main", conclusion="success",
+                             head_repository={"full_name": "owner/repo"})
+
+    def choose(self, runs, artifacts, match=True, ancestor=True):
+        from seed import previous
+        def api(repo, path):
+            if path.startswith("workflows/"):
+                return {"workflow_runs": runs}
+            return {"artifacts": artifacts[int(path.split("/")[1])]}
+        with patch("seed.api", side_effect=api), patch("seed.inputs", return_value="key" if match else "other"), \
+                patch("seed.subprocess.run") as git:
+            git.return_value.returncode = 0 if ancestor else 1
+            return previous("owner/repo", "99", "key", "stage1-match")
+
+    def test_require_trusted_run_and_same_inputs(self):
+        for change in (dict(id=99), dict(head_branch="dev"), dict(conclusion="failure"),
+                       dict(event="pull_request"), dict(path="other.yml"), dict(head_repository=None),
+                       dict(head_repository={"full_name": "fork/repo"})):
+            self.assertIsNone(self.choose([self.run_info | change], {}))
+        self.assertIsNone(self.choose([self.run_info], {}, match=False))
+        self.assertIsNone(self.choose([self.run_info], {}, ancestor=False))
+        self.assertIsNone(self.choose([self.run_info], {11: [dict(name="compiler", expired=True)]}))
+
+    def test_resume_only_matching_checkpoint_and_prefer_finished_compiler(self):
+        interrupted = self.run_info | dict(id=12, conclusion="cancelled")
+        compiler = dict(name="compiler", expired=False)
+        files = {12: [compiler, dict(name="stage1-wrong", expired=False)]}
+        self.assertIsNone(self.choose([interrupted], files))
+        files[12].append(dict(name="stage1-match", expired=False))
+        self.assertEqual(self.choose([interrupted], files), ("stage1", 12, "a" * 40))
+        files[11] = [compiler]
+        self.assertEqual(self.choose([interrupted, self.run_info], files), ("compiler", 11, "a" * 40))
+
+    @patch("seed.verify")
+    @patch("seed.subprocess.run")
+    def test_run_download_requires_attestation(self, run, verify):
+        run.side_effect = [None, None, subprocess.CalledProcessError(1, "gh")]
+        with tempfile.TemporaryDirectory() as work:
+            folder = Path(work) / "seed"
+            with self.assertRaises(subprocess.CalledProcessError):
+                fetch("owner/repo", "", "a" * 40, folder, "11")
+            self.assertEqual(run.call_args_list[0].args[0][:4], ["gh", "run", "download", "11"])
+            self.assertEqual([call.args[0][3].split("/")[-1] for call in run.call_args_list[1:]],
+                             ["rattle-linux-x86_64.tar.gz", "SHA256SUMS"])
+            verify.assert_not_called()
+            self.assertFalse((folder / "rattle").exists())

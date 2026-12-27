@@ -52,6 +52,12 @@ jobs:
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: cargo run -q --locked --offline --manifest-path tools/ci/Cargo.toml -- affected
 
+      - name: Check the reviewed Rattle tree before building the WASM candidate
+        if: steps.select.outputs.wasm == 'true' && contains(fromJSON(steps.select.outputs.suites), 'integration')
+        run: |
+          source tools/wasm/stage.sh
+          check_rattle_tree "$(git rev-parse HEAD:rattle)"
+
   prepare:
     outputs:
       artifact: ${{ steps.upload.outputs.artifact-id }}
