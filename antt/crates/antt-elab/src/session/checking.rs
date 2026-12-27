@@ -858,7 +858,7 @@ impl<'a> Checking<'a, '_> {
         }
         let natives = self.opts.natives.names();
         let plugins = self.resolve.plugins();
-        let plugin_roots: Vec<&str> = plugins.iter().map(|p| p.root()).collect();
+        let plugin_roots = plugins.axiom_roots();
         let stack = self.opts.limits.stack;
         let globals = &self.globals;
         graph.complete(
@@ -4623,7 +4623,7 @@ impl<'a> Checking<'a, '_> {
         }
         let natives = self.opts.natives.names();
         let plugins = self.resolve.plugins();
-        let plugin_roots: Vec<&str> = plugins.iter().map(|p| p.root()).collect();
+        let plugin_roots = plugins.axiom_roots();
         let stack = self.opts.limits.stack;
         let globals = &self.globals;
         graph.complete(

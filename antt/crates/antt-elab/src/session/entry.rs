@@ -4607,7 +4607,7 @@ impl<'t> Entry<'t> {
             built_in_from_cache: table.built_in_from_cache.clone(),
             own_axioms,
         };
-        let plugin_roots: Vec<&str> = plugins.iter().map(|p| p.root()).collect();
+        let plugin_roots = plugins.axiom_roots();
         finished.report.not_accepted = accepted.lacks_with(finished.axioms_rested_on(), |axiom| {
             super::axiom_digest(
                 &finished.globals,

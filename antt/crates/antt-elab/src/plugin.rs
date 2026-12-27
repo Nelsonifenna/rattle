@@ -2180,6 +2180,11 @@ impl std::fmt::Debug for Plugins {
 }
 
 impl Plugins {
+    /// Pins bind all registered roots, including plugins not imported by the text.
+    pub(crate) fn axiom_roots(&self) -> Vec<&str> {
+        self.iter().map(|p| p.root()).collect()
+    }
+
     /// # Errors
     /// If a plug-in's root is no one segment of a module name (`Prim`, the root of antt's built-in
     /// modules, is none: [`crate::project::check_module_name`]) or two have one root: the host's

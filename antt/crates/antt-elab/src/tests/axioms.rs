@@ -1685,3 +1685,31 @@ fn direct_hosts_and_progress_agree_on_public_children() {
         }
     });
 }
+
+#[test]
+fn pins_include_registered_plugins_even_when_unused() {
+    antt_terms::with_large_stack(|stack| {
+        let src = "axiom pub a : Type 1\n";
+        let resolver = || {
+            let plugins = crate::plugin::Plugins::new(vec![std::sync::Arc::new(Assumes)]).unwrap();
+            let inner = MemoryModules(Map::from_iter([("User".to_string(), src.to_string())]));
+            crate::plugin::WithPlugins::new(Box::new(inner), plugins).unwrap()
+        };
+        let base = check_with(src, "User", &mut resolver(), CheckOptions::on(stack));
+        for (roots, expected) in [
+            (&[][..], Verdict::RejectedUser),
+            (&["G"][..], Verdict::AcceptedWithAxioms),
+        ] {
+            let digest =
+                crate::session::axiom_digest(&base.globals, "User.a", &[], roots, stack).unwrap();
+            let opts = CheckOptions {
+                axioms: AcceptedAxioms::Only(vec![format!("User.a={digest}")]),
+                ..CheckOptions::on(stack)
+            };
+            let direct = check_with(src, "User", &mut resolver(), opts.clone());
+            assert_eq!(direct.verdict(), expected);
+            let graph = check_modules(&["User".into()], &mut resolver(), opts).unwrap();
+            assert_eq!(graph.module("User").unwrap().verdict(), expected);
+        }
+    });
+}

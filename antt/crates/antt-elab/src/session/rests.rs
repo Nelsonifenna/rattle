@@ -61,11 +61,11 @@ fn hex_digest(bytes: &[u8; 32]) -> String {
 
 /// Cryptographic SHA-256 digest (64 lowercase hex characters) of an axiom's fully elaborated kernel
 /// proposition, all kernel declarations it transitively mentions, and its session trust context
-/// (enabled native extensions and active plugins).
+/// (enabled native extensions and all registered plugin roots, even if unused).
 ///
 /// Any change to the elaborated kernel type (including inferred instances, implicit arguments,
 /// operator visibility, or referenced definitions / unfold targets / data types / records), enabled
-/// native extensions, or active plugins produces a different digest. Returns `None` if `whole_name`
+/// native extensions, or registered plugin roots produces a different digest. Returns `None` if `whole_name`
 /// is not an assumed definition in `globals` or if any referenced item cannot be printed within `stack`.
 #[expect(
     clippy::disallowed_methods,

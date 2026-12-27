@@ -3961,7 +3961,7 @@ fn file_digests(
     axioms: &[antt_elab::session::RestedOn],
     digest_opts: &CheckOptions,
 ) -> std::collections::BTreeMap<String, String> {
-    let mut digests = axiom_digests(&checked.globals, &checked.plugins(), axioms);
+    let mut digests = axiom_digests(&checked.globals, axioms);
     // Keep the original by-need report, including its import and reuse data.
     if digests.len() < axioms.len() && digest_opts.cache.is_some() {
         let full = CheckOptions {
@@ -3970,7 +3970,7 @@ fn file_digests(
             ..digest_opts.clone()
         };
         if let Ok(loaded) = antt_elab::session::try_check_path(file.as_ref(), src, full) {
-            digests.extend(axiom_digests(&loaded.globals, &loaded.plugins(), axioms));
+            digests.extend(axiom_digests(&loaded.globals, axioms));
         }
     }
     digests
@@ -3984,7 +3984,7 @@ fn project_digests(
     digest_opts: &CheckOptions,
     jobs: &Jobs,
 ) -> std::collections::BTreeMap<String, String> {
-    let mut digests = axiom_digests(&session.globals, &session.plugins(), rested_on);
+    let mut digests = axiom_digests(&session.globals, rested_on);
     if digests.len() < rested_on.len() && digest_opts.cache.is_some() {
         let full = CheckOptions {
             for_a_report: true,
@@ -3992,7 +3992,7 @@ fn project_digests(
         };
         if let Ok(loaded) = run_project(pf, selected, full, jobs, &Here::now()) {
             let loaded = &loaded.checked.session;
-            digests.extend(axiom_digests(&loaded.globals, &loaded.plugins(), rested_on));
+            digests.extend(axiom_digests(&loaded.globals, rested_on));
         }
     }
     digests
@@ -4000,10 +4000,10 @@ fn project_digests(
 
 fn axiom_digests(
     globals: &antt_terms::Globals,
-    plugins: &[antt_elab::plugin::Behind],
     axioms: &[antt_elab::session::RestedOn],
 ) -> std::collections::BTreeMap<String, String> {
-    let roots: Vec<_> = plugins.iter().map(|p| p.root.as_str()).collect();
+    // The CLI uses ProjectModules without host plugins. A plugin named by
+    // an imported interface is not a registration in this session.
     let mut pins = std::collections::BTreeMap::new();
     if axioms.is_empty() {
         return pins;
@@ -4015,7 +4015,7 @@ fn axiom_digests(
             globals,
             &name,
             &trust.native_extensions,
-            &roots,
+            &[],
             globals.limits().stack,
         ) {
             pins.insert(name, format!("sha256:{hex}"));
