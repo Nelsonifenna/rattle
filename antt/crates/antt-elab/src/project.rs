@@ -71,6 +71,38 @@ impl Library {
     }
 }
 
+/// The project file and each library reached through a declared dependency.
+/// Two different paths can both be outside the project.
+#[derive(Debug, PartialEq, Eq)]
+pub struct DependencyLocations {
+    directory: PathBuf,
+    file: PathBuf,
+    libraries: Vec<(usize, Option<PathBuf>)>,
+    outside: Vec<usize>,
+}
+
+impl DependencyLocations {
+    /// Count a dependency by use only if both observations refer to the same roots.
+    pub fn checked(self, project: &Project) -> Result<Vec<usize>, String> {
+        let after = project.dependency_locations()?;
+        if self != after {
+            let at = self
+                .libraries
+                .iter()
+                .zip(&after.libraries)
+                .find(|(before, now)| before != now)
+                .and_then(|((k, _), _)| project.libraries.get(*k))
+                .and_then(Library::src)
+                .unwrap_or(&project.file);
+            return Err(format!(
+                "{} changed during this check. Check the project again",
+                at.display()
+            ));
+        }
+        Ok(self.outside)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Project {
     /// where it was read from
@@ -232,55 +264,129 @@ pub fn unreadable_name(name: &std::ffi::OsStr) -> Option<String> {
         .then(|| format!("the name \"{shown}\" begins or ends with a space"))
 }
 
-/// Says what stands at a path, as [`what_is_at`] does, or did earlier in the run.
-pub(crate) type Look<'a> = dyn FnMut(&Path) -> Option<std::fs::FileType> + 'a;
+/// All decisions about a module use the same result, including a failed lookup.
+pub(crate) type Look<'a> = dyn FnMut(&Path) -> Inspection + 'a;
+pub(crate) type Inspection = Result<Option<Place>, String>;
 
-/// What stands at `p`; a link there is not followed.
-pub(crate) fn what_is_at(p: &Path) -> Option<std::fs::FileType> {
-    p.symlink_metadata().ok().map(|it| it.file_type())
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum SourceError {
+    TwoFiles(String),
+    Unavailable(String),
 }
 
-/// What a check goes by at a path: what stands there, of a folder only whether it is a link; and whether a link leads to a file.
-type Stood = (Option<std::fs::FileType>, bool);
-
-fn stood(path: &Path, it: Option<std::fs::FileType>) -> Stood {
-    let a_link = it.is_some_and(|it| it.is_symlink());
-    let counts = a_link || path.extension().is_some();
-    (it.filter(|_| counts), a_link && path.is_file())
+impl From<String> for SourceError {
+    fn from(why: String) -> Self {
+        Self::Unavailable(why)
+    }
 }
 
-/// For an editor ([`Looked::noted`]): each path that was looked at for a module's file, with the module and what stood there. `None`: not the same at each look. Copies share it.
+impl SourceError {
+    pub(crate) fn message(self) -> String {
+        match self {
+            Self::TwoFiles(why) | Self::Unavailable(why) => why,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Place {
+    kind: std::fs::FileType,
+    regular: bool,
+}
+
+fn inspect(p: &Path) -> Inspection {
+    let failed = |e| format!("cannot inspect {}: {e}", p.display());
+    let kind = match p.symlink_metadata() {
+        Ok(meta) => meta.file_type(),
+        Err(e) if nothing_is_there(&e) => return Ok(None),
+        Err(e) => return Err(failed(e)),
+    };
+    let regular = if kind.is_symlink() {
+        match p.metadata() {
+            Ok(meta) => meta.is_file(),
+            Err(e) if nothing_is_there(&e) => false,
+            Err(e) => return Err(failed(e)),
+        }
+    } else {
+        kind.is_file()
+    };
+    Ok(Some(Place { kind, regular }))
+}
+
+/// Only links matter on the way down to a file. The editor also watches the
+/// kind of each file and whether a link still leads to a regular file.
+fn watched(path: &Path, seen: Inspection) -> Option<Option<Place>> {
+    seen.ok()
+        .map(|what| what.filter(|p| p.kind.is_symlink() || path.extension().is_some()))
+}
+
+type Watch = (String, Option<Option<Place>>);
+type Watches = BTreeMap<PathBuf, Watch>;
+type Snapshot = BTreeMap<PathBuf, Inspection>;
+
 #[derive(Clone, Default)]
-#[allow(clippy::type_complexity)]
-pub(crate) struct Looked(Option<Arc<Mutex<BTreeMap<PathBuf, (String, Option<Stood>)>>>>);
+pub(crate) struct Looked {
+    notes: Option<Arc<Mutex<Watches>>>,
+    paths: Option<Arc<Mutex<Snapshot>>>,
+}
 
 impl Looked {
-    pub(crate) fn noted() -> Looked {
-        Looked(Some(Default::default()))
+    pub(crate) fn for_a_run() -> Looked {
+        Looked {
+            notes: None,
+            paths: Some(Default::default()),
+        }
     }
 
-    /// [`what_is_at`] `path`, looked at for `module`.
-    pub(crate) fn at(&self, module: &str, path: &Path) -> Option<std::fs::FileType> {
-        let it = what_is_at(path);
-        if let Some(all) = &self.0 {
-            let now = Some(stood(path, it));
+    pub(crate) fn noted() -> Looked {
+        Looked {
+            notes: Some(Default::default()),
+            paths: Some(Default::default()),
+        }
+    }
+
+    pub(crate) fn keep(&mut self, keeps: bool) {
+        if keeps {
+            self.paths.get_or_insert_with(Default::default);
+        } else {
+            self.paths = None;
+        }
+    }
+
+    pub(crate) fn at(&self, module: &str, path: &Path) -> Inspection {
+        let seen = match &self.paths {
+            None => inspect(path),
+            Some(paths) => {
+                let mut paths = paths.lock().unwrap_or_else(PoisonError::into_inner);
+                paths
+                    .entry(path.into())
+                    .or_insert_with(|| inspect(path))
+                    .clone()
+            }
+        };
+        if let Some(all) = &self.notes {
+            let now = watched(path, seen.clone());
             let mut all = all.lock().unwrap_or_else(PoisonError::into_inner);
             let first = (all.entry(path.into())).or_insert_with(|| (module.into(), now));
             first.1.take_if(|it| Some(*it) != now);
         }
-        it
+        seen
     }
 
-    /// Whether anything stands at the place of the file of the module `name`. `None`: it has no such place.
-    pub(crate) fn a_file_of(&self, name: &str, project: &Project) -> Option<bool> {
-        let look = &mut |at: &Path| self.at(name, at);
-        let path = project.path_by(&project.module_named(name)?, look)?;
-        Some(look(&path).is_some())
+    /// A mount or interface can supply a module only after both source paths are clear.
+    pub(crate) fn a_file_of(&self, name: &str, project: &Project) -> Option<Result<bool, String>> {
+        let m = project.module_named(name)?;
+        project.libraries[m.library].src()?;
+        Some(
+            project
+                .source_file(&m, &mut |p| self.at(name, p))
+                .map(|file| file.is_some_and(|(_, present)| present))
+                .map_err(SourceError::message),
+        )
     }
 
-    /// Notes what `other` has noted.
     pub(crate) fn absorb(&self, other: &Looked) {
-        if let (Some(all), Some(more)) = (&self.0, &other.0) {
+        if let (Some(all), Some(more)) = (&self.notes, &other.notes) {
             let more = (more.lock().unwrap_or_else(PoisonError::into_inner)).clone();
             let mut all = all.lock().unwrap_or_else(PoisonError::into_inner);
             for (path, (module, was)) in more {
@@ -292,9 +398,10 @@ impl Looked {
 
     /// The paths at which something else stands now, each with its module.
     pub(crate) fn changed(&self) -> Vec<(PathBuf, String)> {
-        let all = (self.0.iter()).map(|it| it.lock().unwrap_or_else(PoisonError::into_inner));
-        let moved = |(path, (module, was)): (&PathBuf, &(String, _))| {
-            (*was != Some(stood(path, what_is_at(path)))).then(|| (path.clone(), module.clone()))
+        let all = (self.notes.iter()).map(|it| it.lock().unwrap_or_else(PoisonError::into_inner));
+        let moved = |(path, (module, was)): (&PathBuf, &Watch)| {
+            (was.is_none() || *was != watched(path, inspect(path)))
+                .then(|| (path.clone(), module.clone()))
         };
         all.flat_map(|all| Vec::from_iter(all.iter().filter_map(moved)))
             .collect()
@@ -366,7 +473,7 @@ impl Roots {
         while !self.folders.contains_key(top)
             && let Some(above) = top.parent().filter(|it| !it.as_os_str().is_empty())
             && let Some(name) = top.file_name()
-            && what_is_at(top).is_some_and(|it| it.is_dir())
+            && top.symlink_metadata().is_ok_and(|it| it.is_dir())
         {
             below.push((top, name));
             top = above;
@@ -734,11 +841,6 @@ impl Project {
     /// # Panics
     /// If `m.name` fails [`check_module_name`] ([`Project::resolve`] never gives such a name).
     pub fn path_of(&self, m: &ModuleRef) -> Option<PathBuf> {
-        self.path_by(m, &mut what_is_at)
-    }
-
-    /// [`Project::path_of`], by what `look` says.
-    pub(crate) fn path_by(&self, m: &ModuleRef, look: &mut Look<'_>) -> Option<PathBuf> {
         let src = self.libraries[m.library].src()?;
         if m.name.is_empty() {
             return Some(src.join(format!("{ROOT_FILE}.antt")));
@@ -749,10 +851,12 @@ impl Project {
             );
         }
         let [beside, inside] = Self::places_below(src, &m.name);
-        Some(match look(&beside).is_none() && look(&inside).is_some() {
-            true => inside,
-            false => beside,
-        })
+        Some(
+            match matches!(inspect(&beside), Ok(None)) && matches!(inspect(&inside), Ok(Some(_))) {
+                true => inside,
+                false => beside,
+            },
+        )
     }
 
     /// The two places for the file of the module `name`: beside the folder of its children, `A/B.antt`, and in it, `A/B/Lib.antt`.
@@ -769,64 +873,76 @@ impl Project {
         [folder.with_extension("antt"), inside]
     }
 
-    /// That both places have a file for `m`, if they do. (One behind a link to a folder is none.)
-    pub(crate) fn has_two_files(&self, m: &ModuleRef, look: &mut Look<'_>) -> Option<String> {
-        let src = self.libraries[m.library]
-            .src()
-            .filter(|_| !m.name.is_empty())?;
-        let [beside, inside] = Self::places_below(src, &m.name);
-        let both = look(&beside).is_some() && look(&inside).is_some();
-        (both && !look(inside.parent()?).is_some_and(|it| it.is_symlink())).then(|| {
-            let (beside, inside) = (beside.display(), inside.display());
-            format!(
-                "it has two files, {beside} and {inside}: remove one, or rename the second if it is a module of its own (none is called `{ROOT_FILE}`)"
-            )
-        })
-    }
-
-    /// Why module `m` cannot be read, where the reason is what stands on the way to its file or in its
-    /// place: a folder between the source root and the file is a symbolic link, or what stands at its
-    /// path is no file (a link that leads to none, a FIFO, a socket, a device, a folder). `None`
-    /// otherwise: the file is there, or reading it will say what is wrong ("not found", "permission
-    /// denied").
-    ///
-    /// The walk that lists a library's modules ([`crate::session::module_files`]) descends no link to
-    /// a folder, so what an import read through one would be part of no library's check; through a
-    /// link that leads back up it would have any number of names. Reading a FIFO would wait for ever.
-    /// A link to a regular file is a file.
-    pub(crate) fn no_module_file(&self, m: &ModuleRef, look: &mut Look<'_>) -> Option<String> {
-        let src = self.libraries[m.library].src()?;
-        let file = self.path_by(m, look)?;
-        let [_, inside] = Self::places_below(src, &m.name);
-        let mut folder = src.to_path_buf();
-        let folders = match file == inside {
-            true => &m.name,
-            false => m.name.rsplit_once('.').map_or("", |(folders, _)| folders),
+    /// Resolve a source once for the loader, mounts, interfaces and carried parts.
+    /// Keep the path on absence so the caller can name it in a diagnostic.
+    pub(crate) fn source_file(
+        &self,
+        m: &ModuleRef,
+        look: &mut Look<'_>,
+    ) -> Result<Option<(PathBuf, bool)>, SourceError> {
+        let Some(src) = self.libraries[m.library].src() else {
+            return Ok(None);
         };
-        for seg in folders.split('.').filter(|s| !s.is_empty()) {
-            folder.push(seg);
-            if look(&folder).is_some_and(|it| it.is_symlink()) {
-                return Some(format!(
-                    "its file would be reached through {}, a symbolic link: no folder of modules is a link (a module's file stands at its real place under the source root)",
-                    folder.display()
-                ));
+        let (file, found) = if m.name.is_empty() {
+            let path = src.join(format!("{ROOT_FILE}.antt"));
+            let found = look(&path)?;
+            (path, found)
+        } else {
+            check_module_name(&m.name)?;
+            let [beside, inside] = Self::places_below(src, &m.name);
+            let mut folder = src.to_path_buf();
+            let mut link = None;
+            for part in m.name.split('.') {
+                folder.push(part);
+                if look(&folder)?.is_some_and(|p| p.kind.is_symlink()) {
+                    link = Some(folder);
+                    break;
+                }
             }
+            if let Some(link) = link {
+                // A directory link is outside the module walk. A sibling file
+                // still has its ordinary name and can be used on its own.
+                if inside.parent() == Some(&link)
+                    && let Some(place) = look(&beside)?
+                {
+                    (beside, Some(place))
+                } else {
+                    return Err(SourceError::Unavailable(format!(
+                        "its file would be reached through {}, a symbolic link: no folder of modules is a link (a module's file stands at its real place under the source root)",
+                        link.display()
+                    )));
+                }
+            } else {
+                match (look(&beside)?, look(&inside)?) {
+                    (Some(_), Some(_)) => {
+                        return Err(SourceError::TwoFiles(format!(
+                            "it has two files, {} and {}: remove one, or rename the second if it is a module of its own (none is called `{ROOT_FILE}`)",
+                            beside.display(),
+                            inside.display()
+                        )));
+                    }
+                    (None, Some(it)) => (inside, Some(it)),
+                    (it, None) => (beside, it),
+                }
+            }
+        };
+        let Some(place) = found else {
+            return Ok(Some((file, false)));
+        };
+        if place.regular {
+            return Ok(Some((file, true)));
         }
-        if let Some(why) = self.has_two_files(m, look) {
-            return Some(why);
-        }
-        match look(&file)? {
-            it if it.is_file() || it.is_symlink() && file.is_file() => None,
-            it if it.is_symlink() => Some(format!(
-                "{} is a symbolic link that leads to no file",
-                file.display()
-            )),
-            it if it.is_dir() => Some(format!("{} is a folder, not a file", file.display())),
-            _ => Some(format!(
-                "{} is no regular file (a FIFO, a socket or a device)",
-                file.display()
-            )),
-        }
+        let problem = if place.kind.is_symlink() {
+            "is a symbolic link that leads to no file"
+        } else if place.kind.is_dir() {
+            "is a folder, not a file"
+        } else {
+            "is no regular file (a FIFO, a socket or a device)"
+        };
+        Err(SourceError::Unavailable(format!(
+            "{} {problem}",
+            file.display()
+        )))
     }
 
     /// The module that the path `import` names for a module of the library `from`: a path from a library's
@@ -981,27 +1097,52 @@ impl Project {
     /// The libraries that lie outside the project file's folder and on which another library depends. Outside: both as the
     /// path is written and where it leads on disk. So a link can bring a library in, and cannot take one out.
     pub fn outside_dependencies(&self) -> Vec<usize> {
+        self.dependency_locations()
+            .map(|paths| paths.outside)
+            .unwrap_or_default()
+    }
+
+    /// Take this snapshot before checking and call [`DependencyLocations::checked`] afterward.
+    pub fn dependency_locations(&self) -> Result<DependencyLocations, String> {
         let file = normalize(&self.file);
         let folder = file.parent().unwrap_or(&file);
-        // (the folder in which the file was named, and the one that holds it if that name is a link)
-        let on_disk = [
-            resolved(&self.file.with_file_name(".")),
-            resolved(&self.file).with_file_name(""),
-        ];
-        let outside = |l: &Library| {
-            l.src().is_some_and(|src| {
-                let leads_to = resolved(src);
-                !normalize(src).starts_with(folder)
-                    && !on_disk.iter().any(|folder| leads_to.starts_with(folder))
-            })
+        let canonical = |p: &Path| {
+            std::fs::canonicalize(p).map_err(|why| format!("cannot inspect {}: {why}", p.display()))
         };
-        let mut listed = vec![false; self.libraries.len()];
-        for &dependency in self.libraries.iter().flat_map(|l| &l.deps) {
-            listed[dependency] = true;
+        let directory = canonical(&self.file.with_file_name("."))?;
+        let file = canonical(&self.file)?;
+        let mut libraries = Vec::new();
+        let mut outside = Vec::new();
+        let listed = self
+            .libraries
+            .iter()
+            .flat_map(|l| &l.deps)
+            .copied()
+            .collect::<BTreeSet<_>>();
+        for k in listed {
+            let Some(src) = self.libraries[k].src() else {
+                continue;
+            };
+            let target = match std::fs::canonicalize(src) {
+                Ok(path) => Some(path),
+                Err(why) if nothing_is_there(&why) => None,
+                Err(why) => return Err(format!("cannot inspect {}: {why}", src.display())),
+            };
+            if let Some(path) = &target
+                && !normalize(src).starts_with(folder)
+                && !path.starts_with(&directory)
+                && !path.starts_with(file.parent().unwrap_or(&file))
+            {
+                outside.push(k);
+            }
+            libraries.push((k, target));
         }
-        (0..self.libraries.len())
-            .filter(|&k| listed[k] && outside(&self.libraries[k]))
-            .collect()
+        Ok(DependencyLocations {
+            directory,
+            file,
+            libraries,
+            outside,
+        })
     }
 
     /// The libraries reachable from `lib` through declared dependencies, itself first — the
@@ -1669,5 +1810,131 @@ mod tests {
         // a common prefix is not nesting
         let apart = of(&[("a", "s", &[]), ("b", "s2", &[])]);
         apart.held_together().expect("disjoint roots");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn source_file_follows_the_look_snapshot() {
+        use std::sync::atomic::{AtomicU64, Ordering};
+
+        struct Temp(PathBuf);
+        impl Drop for Temp {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let root = std::env::temp_dir().join(format!(
+            "antt-e291-look-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let temp = Temp(root.clone());
+        let src = temp.0.join("src");
+        let sub = src.join("sub");
+        std::fs::create_dir_all(&sub).expect("create src/sub");
+        std::fs::write(sub.join("M.antt"), "").expect("write M.antt");
+        std::fs::write(sub.join("Lib.antt"), "").expect("write Lib.antt");
+        let beside = src.join("sub.antt");
+        std::fs::write(&beside, "").expect("write sub.antt");
+        let link = temp.0.join("a_link");
+        std::os::unix::fs::symlink(&sub, &link).expect("create symlink");
+        let symlink_ft = std::fs::symlink_metadata(&link)
+            .expect("stat symlink")
+            .file_type();
+
+        let project = Project {
+            file: temp.0.join(PROJECT_FILE),
+            libraries: vec![Library::of_files("a", src.clone(), vec![])],
+            native_extensions: Vec::new(),
+            axioms: Vec::new(),
+            mounts: Vec::new(),
+            unread: Vec::new(),
+        };
+
+        let looked = Looked::noted();
+        let hidden = src.join("Hidden.antt");
+        std::os::unix::fs::symlink(&hidden, &hidden).expect("cyclic link");
+        let probe = || {
+            looked
+                .a_file_of("a.Hidden", &project)
+                .expect("source library")
+        };
+        let why = probe().expect_err("cannot resolve a cyclic link");
+        assert!(
+            why.contains("cannot inspect") && why.contains("Hidden.antt"),
+            "{why}"
+        );
+        std::fs::remove_file(&hidden).expect("move the link away");
+        assert_eq!(
+            probe(),
+            Err(why),
+            "the first observation stands for this run"
+        );
+        assert!(looked.changed().iter().any(|(path, _)| path == &hidden));
+        let next = Looked::for_a_run();
+        assert_eq!(next.a_file_of("a.Hidden", &project), Some(Ok(false)));
+        std::fs::write(&hidden, "").expect("add a module after the first lookup");
+        assert_eq!(next.a_file_of("a.Hidden", &project), Some(Ok(false)));
+        assert_eq!(
+            Looked::for_a_run().a_file_of("a.Hidden", &project),
+            Some(Ok(true))
+        );
+
+        // Case 1: look reports src/sub as a symlink even though disk has a real folder.
+        let mut look_link = |p: &Path| {
+            if p == sub {
+                Ok(Some(Place {
+                    kind: symlink_ft,
+                    regular: false,
+                }))
+            } else {
+                inspect(p)
+            }
+        };
+        let why = project
+            .source_file(
+                &ModuleRef {
+                    library: 0,
+                    name: "sub.M".into(),
+                },
+                &mut look_link,
+            )
+            .expect_err("snapshot symlink should refuse")
+            .message();
+        assert!(why.contains("symbolic link"), "{why}");
+
+        // Case 2: The sibling file remains visible when the directory is a link.
+        assert_eq!(
+            project
+                .source_file(
+                    &ModuleRef {
+                        library: 0,
+                        name: "sub".into(),
+                    },
+                    &mut look_link,
+                )
+                .err(),
+            None
+        );
+
+        // Case 3: look reports src/sub.antt absent even though it exists on disk.
+        let mut look_absent = |p: &Path| {
+            if p == beside { Ok(None) } else { inspect(p) }
+        };
+        assert_eq!(
+            project
+                .source_file(
+                    &ModuleRef {
+                        library: 0,
+                        name: "sub".into(),
+                    },
+                    &mut look_absent,
+                )
+                .err(),
+            None
+        );
     }
 }

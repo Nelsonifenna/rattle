@@ -261,7 +261,7 @@ fn a_root_that_cannot_be_loaded_has_its_data() {
     );
 }
 
-/// Why a file is no module of a library: each of the six, drawn by a file on the disk. (Their words, whole: `matter/tests.rs`; from the command line: `crates/antt/tests/cli_no_module.rs`.)
+/// Compare the diagnostic code and the message for each file the resolver refuses.
 #[test]
 fn each_reason_why_a_file_is_no_module_has_its_data() {
     let room = std::env::temp_dir().join(format!("antt-matter-no-module-{}", std::process::id()));
@@ -274,12 +274,13 @@ fn each_reason_why_a_file_is_no_module_has_its_data() {
     };
     let project = put("p/antt-project.json", r#"{"name":"l"}"#);
     put("p/src/Lib.antt", "");
+    put("p/src/Twice/Lib.antt", "");
     put("ill/antt-project.json", "{");
     let text = |path: &std::path::Path| serde_json::json!(path.display().to_string());
     let l = r#"{"spelled":"l"}"#;
     /// where the file lies in the room, and its matter, given its path
     type Row<'a> = (&'a str, &'a dyn Fn(&std::path::Path) -> String);
-    let rows: [Row<'_>; 6] = [
+    let rows: [Row<'_>; 8] = [
         ("p/elsewhere/A.antt", &|file| {
             format!(
                 r#"{{"code":"file-in-no-library-of-its-project","file":{},"libraries":[{l}],"project_file":{}}}"#,
@@ -308,6 +309,18 @@ fn each_reason_why_a_file_is_no_module_has_its_data() {
                 text(file)
             )
         }),
+        ("p/src/Twice.antt", &|file| {
+            format!(
+                r#"{{"code":"module-has-two-files","file":{},"why":{{"not_yet_data":"why-of-the-loader"}}}}"#,
+                text(file)
+            )
+        }),
+        ("p/src/Folder.antt", &|file| {
+            format!(
+                r#"{{"code":"module-source-unavailable","file":{},"why":{{"not_yet_data":"why-of-the-loader"}}}}"#,
+                text(file)
+            )
+        }),
         ("p/src/Prim.antt", &|file| {
             format!(
                 r#"{{"code":"unusable-module-name","file":{},"library":{l},"module":{{"spelled":"Prim","whole":"l.Prim"}},"why":{{"not_yet_data":"why-a-module-name-is-not-usable"}}}}"#,
@@ -316,7 +329,13 @@ fn each_reason_why_a_file_is_no_module_has_its_data() {
         }),
     ];
     for (at, data) in rows {
-        let file = put(at, "");
+        let file = if at == "p/src/Folder.antt" {
+            let path = room.join(at);
+            std::fs::create_dir(&path).expect("a directory in place of a file");
+            path
+        } else {
+            put(at, "")
+        };
         let stopped = antt_terms::with_large_stack({
             let file = file.clone();
             move |stack| {
@@ -348,7 +367,7 @@ fn each_reason_why_a_file_is_no_module_has_its_data() {
     let _ = std::fs::remove_dir_all(&room);
 }
 
-/// The seventh reason: what a host's own resolver says of a text ([`crate::ide::Surface::with_resolver`]; that the words reach an editor's session: `tests/ide.rs`).
+/// A host can also supply its own reason through its resolver.
 #[test]
 fn what_the_resolver_of_a_host_says_has_its_data() {
     let path = std::path::Path::new("generated/Z.antt");

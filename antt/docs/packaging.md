@@ -318,6 +318,8 @@ A module comes from a file, from a folder's `Lib.antt`, from a mount or, under `
   Where it is mounted at another path, a text can't write that name, and AnTT prints the path.
   So one path can mean two modules in two libraries, and a goal that is pasted into another library may read otherwise.
   Where a mount meets a child that another library declares, or, in a module on its way, a `pub` name other than a definition which that module declares, the session is refused as it opens.
+  AnTT checks both source paths before accepting a mount or an interface. If it cannot inspect either path, the check stops.
+  When the parent module fails to parse, the name of the mounted child can block the mount even in a comment. Fix the parent and check again.
   A mount below the library's own path is a child in its tree, for every reader: it is there by its `mod` line, private unless that is `pub`, and with no line it leads nowhere.
   A host may also state mounts as data (`Project::mounts`).
 - **A library whose modules come from code**.

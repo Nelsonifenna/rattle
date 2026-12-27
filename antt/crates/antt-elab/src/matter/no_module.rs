@@ -25,6 +25,8 @@ pub enum Finding in NoModule {
     },
     /// The module that the file's place makes it has a file in both of its places.
     ModuleHasTwoFiles = "module-has-two-files" { file: Box<FilePath>, why: Box<NotYet> },
+    /// AnTT cannot tell which file supplies this module.
+    ModuleSourceUnavailable = "module-source-unavailable" { file: Box<FilePath>, why: Box<NotYet> },
     /// The file's place makes it a module of a library, and no chain of `mod` lines leads to it from the library's root module.
     NoModLinesLeadToTheFile = "no-mod-lines-lead-to-the-file" {
         file: Box<FilePath>,
@@ -91,6 +93,7 @@ impl Worded for Finding {
                     .words("`'s `src/`, but its path there is no module name: each folder's name, and the file's before `.antt`, is one segment of the name, and a segment is not empty and holds no `.`; rename it");
             }
             Finding::ModuleHasTwoFiles { file, why }
+            | Finding::ModuleSourceUnavailable { file, why }
             | Finding::ProjectFileCannotBeUsed { file, why } => {
                 to.path(file).words(" was not checked: ").not_yet(why);
             }
