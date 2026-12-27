@@ -15,6 +15,18 @@ pub struct Route {
     pub record: Value,
 }
 
+pub fn paid_budget(config: &AvmExecutionConfig, reserve: u128) -> Result<u64> {
+    let cap = config.limits.max_message_execution_fuel;
+    let scale = config.economics.fuel_per_shell;
+    ensure!(scale > 0, "missing fuel scale");
+    // Apply the cap before multiplying a full-width reserve.
+    Ok(if reserve > u128::from(cap / scale) {
+        cap
+    } else {
+        u64::try_from(reserve)? * scale
+    })
+}
+
 // Ordered rules, including the default, are part of the journal.
 pub fn resolve(
     sender: AccountAddress,

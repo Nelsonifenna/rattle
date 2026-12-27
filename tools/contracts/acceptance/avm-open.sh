@@ -5,8 +5,9 @@ umask 077
 here=$(cd "$(dirname "$0")" && pwd)
 adapter="$here/../adapters/acki"
 sdk=$(realpath -e "${SDK_SOURCE:?Set SDK_SOURCE to the extracted Linux x86_64 SDK 0.7.7}")
-if [[ $# != 1 && ( $# != 3 || ( $2 != --wasm && $2 != --reference && $2 != --reserves ) ) ]]; then
-  echo "usage: $0 --fetch | OUT [--wasm WASM | --reference ROUTING_DIR | --reserves PAYMENT_DIR]" >&2
+if [[ $# != 1 && ! ( $# == 3 && ( $2 == --wasm || $2 == --reference || $2 == --reserves ) ) &&
+      ! ( $# == 4 && $2 == --routes ) ]]; then
+  echo "usage: $0 --fetch | OUT [--wasm WASM | --reference ROUTING_DIR | --reserves PAYMENT_DIR | --routes HISTORY INDEX_SHA256]" >&2
   exit 2
 fi
 work=$(mktemp -d)
@@ -52,6 +53,10 @@ mkdir -- "$1"
 out=$(realpath -e "$1")
 control=()
 case ${2:-} in
+  --routes)
+    audit=("${WC_DRIVER:-$here/../target/debug/rattle-contract}" audit avm-history --evidence "$3" --index-sha256 "$4")
+    "${audit[@]}" > "$out/source.json"
+    ;;
   --reserves)
     ref=$(realpath -e "$3")
     cp "$ref/base/contract.wasm" "$out/"
@@ -80,7 +85,13 @@ case ${2:-} in
 esac
 target="${AVM_OPEN_TARGET_DIR:-$here/../target/avm-open}"
 host_cargo build --locked --offline --manifest-path "$manifest" --target-dir "$target"
-if [[ ${2:-} == --reserves ]]; then
+if [[ ${2:-} == --routes ]]; then
+  "$target/debug/rattle-avm-stand" routes < "$out/source.json" > "$out/routes.json"
+  "$target/debug/rattle-avm-stand" routes < "$out/source.json" > "$work/repeated.json"
+  cmp "$out/routes.json" "$work/repeated.json"
+  "${audit[@]}" --route-journal "$out/routes.json" > "$out/audit.json"
+  cat "$out/audit.json"
+elif [[ ${2:-} == --reserves ]]; then
   PYTHONPATH="$here" python3 -B "$work/stand/payments.py" "$target/debug/rattle-avm-stand" "$out" "$ref"
 else
   if [[ ! -e $out/case.json ]]; then cp "$work/stand/case.json" "$out/"; fi

@@ -314,6 +314,24 @@ pub(super) fn validate(staged: &Files, h: &Value) -> Result<()> {
                 && block["matchesSdkConfig"] == (id(block, "configHash")? == sdk),
             "Block commitment or configuration differs",
         )?;
+        if source["exportRoutes"] == true {
+            let parent = id(block, "parentId")?;
+            require(
+                raw["seq_no"] == block["providerSeqNo"]
+                    && (source["source"] != "block-window"
+                        || (raw["proof_block_refs"][0] == parent
+                            && raw["chain_order"] == text(block, "chainOrder")?)),
+                "Parent or block cursor differs",
+            )?;
+            for row in array(block, "queueInternal")? {
+                let bytes = hex::decode(text(row, "wireHex")?)
+                    .map_err(|_| incomplete("Invalid internal message bytes"))?;
+                require(
+                    blake3::hash(&bytes).to_hex().as_str() == id(row, "messageId")?,
+                    "Internal message ID differs from canonical bytes",
+                )?;
+            }
+        }
         id(block, "routingViewId")?;
         for roots in ["previousStateRoots", "nextStateRoots"] {
             for field in [

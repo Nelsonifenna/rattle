@@ -50,6 +50,7 @@ impl<'a> Message<'a> {
                     "reserveShells",
                     "bodyBytes",
                     "bodySha256",
+                    "wireHex",
                     "deploy",
                     "vmCredit",
                 ];
@@ -170,8 +171,9 @@ pub(super) fn analyze(history: &Value) -> Result<Value> {
     let blocks = array(history, "blockAssertions")?;
     for (block_index, block) in blocks.iter().enumerate() {
         for (index, row) in array(block, "queueInternal")?.iter().enumerate() {
-            let participant =
-                actors.contains(text(row, "source")?) || actors.contains(text(row, "destination")?);
+            let participant = history["source"]["source"] == "block-window"
+                || actors.contains(text(row, "source")?)
+                || actors.contains(text(row, "destination")?);
             by_id
                 .entry(text(row, "messageId")?)
                 .or_default()
@@ -187,6 +189,18 @@ pub(super) fn analyze(history: &Value) -> Result<Value> {
     // All queue pairs constrain the supplied blocks. Only report participant messages.
     let mut participants = Vec::new();
     let mut edges = Vec::new();
+    if history["source"]["exportRoutes"] == true {
+        let ids = blocks
+            .iter()
+            .enumerate()
+            .map(|(i, b)| Ok((text(b, "blockId")?, i)))
+            .collect::<Result<BTreeMap<_, _>>>()?;
+        for (child, block) in blocks.iter().enumerate() {
+            if let Some(&parent) = ids.get(text(block, "parentId")?) {
+                edges.push((parent, child));
+            }
+        }
+    }
     for (id, rows) in by_id {
         let mut message = Message::group(rows);
         edges.extend(message.edge());

@@ -37,6 +37,19 @@ acceptance/avm-open.sh /tmp/comparison --reference /tmp/control
 
 Both routes transfer 11 units of ECC 7. The sender prepays the reserve once. See `local.json` and `split.json` for the rules, guest bytes, fuel, callbacks and account hashes
 
+## Replay captured calls
+
+Use [saved block windows or account events](../../../README.md#replay-avm-routes). The command checks the input digest, repeats both routes and compares the journals byte for byte
+
+```sh
+acceptance/avm-open.sh "$run/stand" --routes "$run/history" "$index"
+python3 -B acceptance/avm_routes.py "$run/history" "$index" "$run/stand/routes.json"
+```
+
+The [independent checks](../../../acceptance/avm_routes.py) need Python 3 and `jsonschema`. They recompute the SHELL totals, compare both routes with the SDK queues and reject changed evidence
+
+For a reserve of 106 SHELL the local budget is 1,031,871,955 FUEL. The split budget is 106,000,000. At 1,032 SHELL both reach the cap. The journal keeps the rules and budgets. Actual usage, charges and the outcome stay unknown
+
 ## Check payment reserves
 
 The [payment guest](../rent/src/lib.rs) sends 1, 5 or 1,000 SHELL to each DApp with and without a callback

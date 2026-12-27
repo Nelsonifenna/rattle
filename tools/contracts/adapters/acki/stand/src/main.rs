@@ -3,6 +3,7 @@
 mod account;
 use account::Account;
 mod guest;
+mod replay;
 mod route;
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
@@ -89,10 +90,7 @@ impl Stand {
     }
 
     fn budget(&self, reserve: u128) -> Result<u64> {
-        let fuel = reserve
-            .checked_mul(u128::from(self.config.economics.fuel_per_shell))
-            .context("fuel overflow")?;
-        Ok(fuel.min(u128::from(self.config.limits.max_message_execution_fuel)) as u64)
+        route::paid_budget(&self.config, reserve)
     }
 
     fn call(&mut self, wire: &[u8], activate: bool) -> Result<Value> {
@@ -375,6 +373,9 @@ impl Stand {
 
 fn main() -> Result<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
+    if args == ["routes"] {
+        return replay::run();
+    }
     ensure!(
         (3..=4).contains(&args.len()),
         "usage: rattle-avm-stand WASM CASE local|split|reserves [JOURNAL]"

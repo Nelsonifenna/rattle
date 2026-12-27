@@ -79,22 +79,67 @@ fn base(out: &mut Files, i: usize, s: &Snapshot) -> Result<Value> {
     )
 }
 
-pub(super) fn stage(captures: &[Snapshot], bases: &[Snapshot], minters: &[u8]) -> Result<Files> {
+// The capture reader has already replayed the exact requests, checked every
+// cursor and counted the rows. Keep a single SDK input for overlapping windows.
+fn window_blocks(s: &Snapshot, out: &mut Files, included: &mut BTreeSet<String>) -> Result<()> {
+    let pages = s.facts["pages"]
+        .as_u64()
+        .ok_or_else(|| incomplete("Missing window pages"))?;
+    for i in 0..pages {
+        let response = read(s, &format!("rpc/{i:03}.response.json"))?;
+        for edge in array(&response["data"]["blockchain"]["blocks"], "edges")? {
+            let block = &edge["node"];
+            let id = text(block, "block_id")?;
+            if !hex_id(id) {
+                return Err(incomplete("Invalid window block ID"));
+            }
+            let key = format!("review/block-{id}.json");
+            let bytes = serde_json::to_vec(&json!({"data":{"blockchain":{"block":block}}}))
+                .map_err(|_| incomplete("Invalid block JSON"))?;
+            if out.get(&key).is_some_and(|prior| prior != &bytes) {
+                return Err(incomplete("Conflicting observations of the same block"));
+            }
+            included.insert(id.to_owned());
+            out.insert(key, bytes);
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn stage(
+    captures: &[Snapshot],
+    bases: &[Snapshot],
+    minters: &[u8],
+    export: bool,
+) -> Result<Files> {
     registry(minters)?;
     let first = &captures
         .first()
         .ok_or_else(|| invalid("Missing primary capture"))?
         .facts;
-    for s in captures.iter().chain(bases) {
+    let window = first["anchor"] == "block-window";
+    if window && !export {
+        return Err(invalid("Use history --routes for block windows"));
+    }
+    let anchor = if window {
+        "block-window"
+    } else {
+        "latest-only"
+    };
+    for (s, expected) in captures
+        .iter()
+        .map(|s| (s, anchor))
+        .chain(bases.iter().map(|s| (s, "latest-only")))
+    {
         let f = &s.facts;
         if f["target"] != "acki-avm-v2"
-            || f["anchor"] != "latest-only"
+            || f["anchor"] != expected
             || ["network", "genesis", "projectLockSha256"]
                 .iter()
                 .any(|k| f[k] != first[k])
         {
             return Err(invalid(
-                "Expected AVM snapshots with the same network, genesis and project lock",
+                "Expected matching AVM capture kind, network, genesis and project lock",
             ));
         }
     }
@@ -106,6 +151,12 @@ pub(super) fn stage(captures: &[Snapshot], bases: &[Snapshot], minters: &[u8]) -
     let mut included = BTreeSet::new();
     for s in captures {
         let f = &s.facts;
+        if window {
+            window_blocks(s, &mut out, &mut included)?;
+            inputs.push(json!({"indexSha256":s.digest,"endpoint":f["endpoint"],
+                "observedAt":f["observedAt"],"window":f["window"],"blocks":f["blocks"]}));
+            continue;
+        }
         let ev = &f["events"];
         let receiver = text(f, "receiver")?;
         receivers.insert(receiver);
@@ -142,7 +193,7 @@ pub(super) fn stage(captures: &[Snapshot], bases: &[Snapshot], minters: &[u8]) -
                     .as_str()
                     .filter(|s| hex_id(s))
                     .ok_or_else(|| incomplete("Invalid requested block"))?;
-                included.insert(id);
+                included.insert(id.to_owned());
                 ids.insert(id.to_owned());
             }
         }
@@ -175,11 +226,14 @@ pub(super) fn stage(captures: &[Snapshot], bases: &[Snapshot], minters: &[u8]) -
             "includeBlocks":ev["includeBlocks"]}),
         );
     }
-    let mut source = json!({"source":"capture","indexSha256":captures[0].digest,
+    let mut source = json!({"source":if window {"block-window"} else {"capture"},"indexSha256":captures[0].digest,
         "captures":inputs,"receivers":receivers,"receiver":first["receiver"],"includeBlocks":included,
         "network":first["network"],"genesis":first["genesis"],"genesisTrust":"configured",
         "projectLockSha256":first["projectLockSha256"],"indexed":rows.len(),"withoutBlock":0,
         "systemMinters":{"sha256":digest(minters),"source":if minters.is_empty(){"SDK default (empty)"}else{"supplied"}}});
+    if export {
+        source["exportRoutes"] = json!(true);
+    }
     if !bases.is_empty() {
         let images = bases
             .iter()

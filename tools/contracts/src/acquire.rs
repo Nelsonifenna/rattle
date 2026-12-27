@@ -13,6 +13,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+mod blocks;
 mod events;
 
 #[derive(clap::Args)]
@@ -25,8 +26,12 @@ pub struct Capture {
     project: Option<PathBuf>,
     #[arg(long)]
     network: String,
-    #[arg(long)]
-    account: String,
+    #[arg(
+        long,
+        required_unless_present = "block_count",
+        conflicts_with = "block_count"
+    )]
+    account: Option<String>,
     #[arg(long)]
     endpoint: String,
     #[arg(long)]
@@ -51,6 +56,13 @@ pub struct Capture {
     /// Last included AVM event time in Unix seconds
     #[arg(long, requires_all = ["events", "event_from"])]
     event_to: Option<u32>,
+    /// Read 1–256 AVM blocks across all threads without an account lookup
+    #[arg(long, requires_all = ["before", "genesis"],
+        conflicts_with_all = ["block", "events", "prefix_base64"])]
+    block_count: Option<u32>,
+    /// Exclusive upper time bound for the AVM block window, in Unix seconds
+    #[arg(long, requires = "block_count")]
+    before: Option<u32>,
     #[arg(long)]
     out: PathBuf,
 }
@@ -306,14 +318,7 @@ impl Reader<'_> {
         }) {
             return Err(invalid("Expected two lowercase 32-byte IDs"));
         }
-        let genesis = text(meta, "genesis")?;
-        if genesis.len() > 128
-            || !genesis
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"._-:".contains(&b))
-        {
-            return Err(invalid("Expected an AVM network discriminator"));
-        }
+        let genesis = avm_genesis(meta)?;
         let window = events::window(meta)?;
         let included = events::requested(meta)?;
         let url = format!(
@@ -510,6 +515,18 @@ impl Reader<'_> {
     }
 }
 
+fn avm_genesis(meta: &Value) -> Result<&str> {
+    let genesis = text(meta, "genesis")?;
+    if genesis.len() > 128
+        || !genesis
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._-:".contains(&b))
+    {
+        return Err(invalid("Expected an AVM network discriminator"));
+    }
+    Ok(genesis)
+}
+
 fn collect(meta: &Value, saved: Option<&Files>) -> Result<(Value, Files)> {
     if meta["schema"] != "wc/snapshot-request/1"
         || text(meta, "observedAt")?.parse::<u64>().is_err()
@@ -548,6 +565,12 @@ fn collect(meta: &Value, saved: Option<&Files>) -> Result<(Value, Files)> {
         total: 0,
         endpoint: base.to_owned(),
     };
+    if meta.get("blockWindow").is_some() {
+        let result = r.window(meta)?;
+        r.files.insert("request.json".into(), json_bytes(meta));
+        r.files.insert("snapshot.json".into(), json_bytes(&result));
+        return Ok((result, r.files));
+    }
     let mut result = match text(meta, "target")? {
         "near-wasm-v1" => r.near(meta)?,
         "acki-avm-v2" => {
@@ -592,6 +615,9 @@ pub fn capture(a: Capture) -> Result<Value> {
         .duration_since(UNIX_EPOCH)
         .map_err(|_| incomplete("Clock unavailable"))?;
     let block = a.block.unwrap_or_else(|| {
+        if a.block_count.is_some() {
+            return "window".into();
+        }
         if reader == Target::Near {
             "final".into()
         } else {
@@ -603,6 +629,9 @@ pub fn capture(a: Capture) -> Result<Value> {
         "prefix":a.prefix_base64,"observedAt":clock.as_secs().to_string()});
     if let Some(lock) = lock {
         meta["projectLockSha256"] = json!(lock);
+    }
+    if let (Some(count), Some(before)) = (a.block_count, a.before) {
+        meta["blockWindow"] = json!({"count":count,"before":before});
     }
     if let (Some(from), Some(to)) = (a.event_from, a.event_to) {
         meta["eventWindow"] = json!({"from":from,"to":to});
@@ -657,6 +686,9 @@ pub fn events_report(path: &std::path::Path, index: &str) -> Result<Value> {
 
 fn binding(args: &Bind) -> Result<(Value, Files)> {
     let (result, raw) = restore(&args.snapshot, &args.index_sha256)?;
+    if result["anchor"] == "block-window" {
+        return Err(invalid("Binding requires an account snapshot"));
+    }
     let project = load(&args.project)?;
     let lock = verify(&args.project)?;
     if result

@@ -304,6 +304,39 @@ The default minter list is empty. For a network with minters pass `--system-mint
 
 Keep the outer index digest separately. The audit checks each nested capture, reconstructs the reads and runs the pinned reader without network access. It recomputes both the SDK output in `history.json` and the [report](schemas/avm-history.json) in `report.json`
 
+### Replay AVM routes
+
+Choose a Block Manager and an exclusive upper bound in Unix seconds. Read 1–256 blocks across all threads. No account lookup or transaction is needed
+
+```sh
+run=$(mktemp -d)
+rattle-contract capture --project review --network "$NETWORK" \
+  --endpoint "$BLOCK_MANAGER" --genesis "$DISCRIMINATOR" \
+  --block-count 50 --before "$BEFORE" --out "$run/blocks" > "$run/capture.json"
+rattle-contract history --project review --routes --snapshot "$run/blocks" \
+  --index-sha256 "$(jq -er .indexSha256 "$run/capture.json")" \
+  --out "$run/history" > "$run/result.json"
+index=$(jq -er .indexSha256 "$run/result.json")
+jq '.findings.routes | {counts, reserveShells, providerThreads}' "$run/result.json"
+```
+
+Use the [pinned reader](#replay-avm-history-offline) and the network’s minter list. For Shellnet one example uses `BLOCK_MANAGER=https://shellnet.ackinacki.org`, `BEFORE=1797787728` and `--system-minters "$SDK_SOURCE/host/verification-tests/fixtures/shellnet/system-minters.txt"`. The provider may prune old blocks
+
+Add windows with `--peer`. Overlaps count once. For an account’s calls, use `history --routes` on [event snapshots](#check-indexed-avm-events) instead. Keep the two selections separate. Supply [earlier account images](#recover-balances-from-an-earlier-read) with `--base`
+
+Each case keeps the exact bytes of an ordinary internal call between distinct accounts of one DApp. A same-block delivery or a unique send and receipt must agree on the bytes. Unpaired calls stay in the report. An empty case set exits 5
+
+Run the [open stand](adapters/acki/stand/README.md#replay-captured-calls) twice and check the journal against the saved blocks
+
+```sh
+export WC_DRIVER="$(command -v rattle-contract)"
+acceptance/avm-open.sh "$run/stand" --routes "$run/history" "$index"
+rattle-contract audit avm-history --evidence "$run/history" \
+  --index-sha256 "$index" --route-journal "$run/stand/routes.json"
+```
+
+The stand changes the local routing rules and computes each FUEL budget under `MessageIsolated`. It runs no guest. Provider thread labels cannot prove the active partition. `--require-settlement` still exits 5. Keep the captures and journals private
+
 ### Follow a call
 
 Use `--require-callback MESSAGE_ID` with the original request ID to require both deliveries. Repeat for more calls. This includes internal deploys with a callback handler. They carry `deploy: true` and stay out of the ordinary call ledger

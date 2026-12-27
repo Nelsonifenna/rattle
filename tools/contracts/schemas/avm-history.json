@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "WC/1 offline AVM history request and result",
-  "oneOf": [{"$ref": "#/$defs/request"}, {"$ref": "#/$defs/report"}],
+  "oneOf": [{"$ref": "#/$defs/request"}, {"$ref": "#/$defs/report"}, {"$ref": "#/$defs/routeAudit"}],
   "$defs": {
     "hash": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
     "hashes": {"type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/hash"}},
@@ -56,7 +56,7 @@
       "required": ["schema", "captures", "bases", "projectLockSha256", "systemMintersSha256",
         "parser", "requireCallback", "expectCallback", "requireSettlement"],
       "properties": {
-        "schema": {"const": "wc/avm-history-request/1"},
+        "schema": {"enum": ["wc/avm-history-request/1", "wc/avm-routes-request/1"]},
         "captures": {"$ref": "#/$defs/hashes", "minItems": 1, "maxItems": 16},
         "bases": {"$ref": "#/$defs/hashes", "maxItems": 15},
         "projectLockSha256": {"$ref": "#/$defs/lock"}, "systemMintersSha256": {"$ref": "#/$defs/hash"},
@@ -231,6 +231,62 @@
         "gaps": {"$ref": "#/$defs/gaps"}
       }
     },
+    "routeCounts": {
+      "$ref": "#/$defs/counts",
+      "required": ["blocks", "parentLinks", "matchingStateRoots", "queueRecords", "replayable",
+        "sameBlock", "paired", "differentProviderThreads", "unpaired"],
+      "maxProperties": 9
+    },
+    "routeInputs": {
+      "type": "object", "additionalProperties": false,
+      "required": ["schema", "scope", "selection", "counts", "providerThreads", "routingViewIds", "configHashes",
+        "reserveShells", "cases", "unpaired", "activePartitions", "perCallMeter", "settlement", "completeHistory"],
+      "properties": {
+        "schema": {"const": "wc/avm-route-inputs/1"}, "scope": {"const": "ordinary-distinct-same-dapp"},
+        "selection": {"enum": ["block-window", "account-events"]},
+        "counts": {"$ref": "#/$defs/routeCounts"},
+        "providerThreads": {"type": "array", "uniqueItems": true, "minItems": 1,
+          "items": {"type": "string", "pattern": "^[0-9a-f]{68}$"}},
+        "routingViewIds": {"$ref": "#/$defs/hashes", "minItems": 1},
+        "configHashes": {"$ref": "#/$defs/hashes", "minItems": 1},
+        "reserveShells": {"$ref": "#/$defs/decimal"},
+        "activePartitions": {"const": "unverified"}, "perCallMeter": {"const": "unavailable"},
+        "settlement": {"const": "unknown"}, "completeHistory": {"const": false},
+        "unpaired": {"type": "array", "items": {
+          "type": "object", "additionalProperties": false, "required": ["messageId", "delivery"],
+          "properties": {"messageId": {"$ref": "#/$defs/hash"},
+            "delivery": {"enum": ["produced-only", "consumed-only", "ambiguous"]}}
+        }},
+        "cases": {"type": "array", "items": {
+          "type": "object", "additionalProperties": false,
+          "required": ["messageId", "wireHex", "wireSha256", "originBlock", "deliveryBlock", "differentProviderThreads"],
+          "properties": {
+            "messageId": {"$ref": "#/$defs/hash"}, "wireHex": {"type": "string", "pattern": "^([0-9a-f]{2})+$"},
+            "wireSha256": {"$ref": "#/$defs/hash"}, "differentProviderThreads": {"type": "boolean"},
+            "originBlock": {"$ref": "#/$defs/hash"}, "deliveryBlock": {"$ref": "#/$defs/hash"}
+          }
+        }}
+      }
+    },
+    "routeAudit": {
+      "type": "object", "additionalProperties": false,
+      "required": ["schema", "operation", "exit", "indexSha256", "historySha256", "journalSha256",
+        "profileSha256", "counts", "network", "projectLockSha256", "assumption", "scope", "canonical",
+        "guestExecution", "activePartitions", "perCallMeter", "settlement", "finality", "historicalEligible",
+        "implementationEquivalence"],
+      "properties": {
+        "schema": {"const": "wc/avm-route-audit/1"}, "operation": {"const": "audit"}, "exit": {"const": 0},
+        "indexSha256": {"$ref": "#/$defs/hash"}, "historySha256": {"$ref": "#/$defs/hash"},
+        "journalSha256": {"$ref": "#/$defs/hash"}, "profileSha256": {"$ref": "#/$defs/hash"},
+        "counts": {"$ref": "#/$defs/routeCounts", "properties": {"replayable": {"minimum": 1}}},
+        "network": {"type": "string", "minLength": 1}, "projectLockSha256": {"$ref": "#/$defs/lock"},
+        "assumption": {"const": "MessageIsolated"}, "scope": {"const": "local-and-split-routing"},
+        "canonical": {"const": false}, "guestExecution": {"const": "not-run"},
+        "activePartitions": {"const": "unverified"}, "perCallMeter": {"const": "unavailable"},
+        "settlement": {"const": "unknown"}, "finality": {"const": "unverified"},
+        "historicalEligible": {"const": false}, "implementationEquivalence": {"const": "not-proved"}
+      }
+    },
     "report": {
       "type": "object", "additionalProperties": false,
       "required": ["schema", "operation", "target", "projectLockSha256", "projectBinding", "historySha256", "parser",
@@ -238,7 +294,7 @@
         "historicalEligible", "runtimeAdmission", "implementationEquivalence", "coverage", "findings", "gaps",
         "requireCallback", "expectCallback", "matchedCallbackPrefix", "firstMismatch", "requireSettlement", "exit"],
       "properties": {
-        "schema": {"const": "wc/avm-history/1"}, "operation": {"enum": ["history", "audit"]},
+        "schema": {"enum": ["wc/avm-history/1", "wc/avm-routes/1"]}, "operation": {"enum": ["history", "audit"]},
         "target": {"const": "acki-avm-v2"}, "projectLockSha256": {"$ref": "#/$defs/lock"},
         "projectBinding": {"enum": ["unbound", "recorded-only", "lock-digest"]},
         "historySha256": {"$ref": "#/$defs/hash"}, "indexSha256": {"$ref": "#/$defs/hash"},
@@ -251,7 +307,8 @@
         "coverage": {"$ref": "#/$defs/coverage"}, "gaps": {"$ref": "#/$defs/gaps"},
         "findings": {
           "type": "object", "additionalProperties": false, "required": ["links", "ledger"],
-          "properties": {"links": {"$ref": "#/$defs/links"}, "ledger": {"$ref": "#/$defs/ledger"}}
+          "properties": {"links": {"$ref": "#/$defs/links"}, "ledger": {"$ref": "#/$defs/ledger"},
+            "routes": {"$ref": "#/$defs/routeInputs"}}
         },
         "requireCallback": {"$ref": "#/$defs/hashes", "maxItems": 256},
         "expectCallback": {"$ref": "#/$defs/expectations"}, "matchedCallbackPrefix": {"$ref": "#/$defs/count", "maximum": 256},
@@ -259,9 +316,23 @@
         "requireSettlement": {"type": "boolean"}, "exit": {"enum": [0, 4, 5]}
       },
       "allOf": [
+        {"if": {"properties": {"schema": {"const": "wc/avm-routes/1"}}},
+         "then": {"properties": {"findings": {"required": ["routes"]}},
+           "if": {"properties": {"findings": {"properties": {"routes": {"properties": {
+             "selection": {"const": "block-window"}
+           }}}}}},
+           "then": {"properties": {"coverage": {"properties": {"events": {"const": 0}, "missingMessageLinks": {"const": 0}}}}},
+           "else": {"if": {"properties": {"exit": {"const": 0}}},
+                    "then": {"properties": {"coverage": {"properties": {"events": {"minimum": 1}}}}}}},
+         "else": {"properties": {"findings": {"not": {"required": ["routes"]}}}}},
         {"if": {"properties": {"exit": {"const": 0}}},
          "then": {"properties": {"gaps": {"maxItems": 0}, "requireSettlement": {"const": false},
-           "coverage": {"properties": {"events": {"minimum": 1}, "missingMessageLinks": {"const": 0}}}}},
+           "coverage": {"properties": {"missingMessageLinks": {"const": 0}}}},
+           "if": {"properties": {"schema": {"const": "wc/avm-history/1"}}},
+           "then": {"properties": {"coverage": {"properties": {"events": {"minimum": 1}}}}},
+           "else": {"properties": {"findings": {"properties": {"routes": {"properties": {
+             "cases": {"minItems": 1}, "counts": {"properties": {"replayable": {"minimum": 1}}}
+           }}}}}}},
          "else": {"if": {"properties": {"exit": {"const": 5}}}, "then": {"properties": {"gaps": {"minItems": 1}}}}},
         {"if": {"properties": {"exit": {"const": 4}}},
          "then": {"properties": {"firstMismatch": {"type": "object"}, "expectCallback": {"minItems": 1}}},
