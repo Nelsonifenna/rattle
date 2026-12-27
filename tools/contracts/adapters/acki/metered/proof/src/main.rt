@@ -1,0 +1,36 @@
+#![dialect(Rust)]
+#![total(derives)]
+#![targets("x86_64-linux")]
+
+#[total]
+pub fn charge(units: u32, rate: u32, deposit: u32) -> u32
+    ensures { result ≡ specs.price units rate deposit }
+    ensures capped { result ≤ deposit }
+{
+    let raw = (units as u64) * (rate as u64) / 1000;
+    if raw < deposit as u64 { raw as u32 } else { deposit }
+}
+
+#[total]
+pub fn divide(units: u32, rate: u32, deposit: u32) -> (u32, u32)
+    ensures { result.0 ≡ specs.price units rate deposit }
+    ensures total { result.0 + result.1 ≡ deposit }
+{
+    let paid = charge(units, rate, deposit);
+    (paid, deposit - paid)
+}
+
+use std::io::{self, Write};
+
+// Read one triple per argument and print the service charge and customer change.
+fn main() -> io::Result<std::process::ExitCode> {
+    for arg in std::env::args().skip(1) {
+        let mut fields = arg.split(',');
+        let units: u32 = fields.next().unwrap().parse().unwrap();
+        let rate: u32 = fields.next().unwrap().parse().unwrap();
+        let deposit: u32 = fields.next().unwrap().parse().unwrap();
+        let (paid, change) = divide(units, rate, deposit);
+        io::stdout().write_all(format!("{} {}\n", paid, change).as_bytes())?;
+    }
+    Ok(std::process::ExitCode::SUCCESS)
+}

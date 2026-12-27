@@ -62,6 +62,7 @@ Read the [open AnTT findings](antt/docs/soundness-record.md) and the [limits of 
 - Matched [AVM sends and deliveries](tools/contracts/README.md#follow-a-call) across saved blocks. Replay calls and deploy callbacks offline and check SHELL balances against block totals
 - AVM replay now flags cycles between blocks and keeps both queue positions for each affected message
 - Fixed a false balance mismatch when an [AVM call transfers SHELL](tools/contracts/README.md#check-shell-transfers) alongside its FUEL reserve
+- Checked [four prepaid jobs](tools/contracts/README.md#check-metered-jobs) in every completion order on two AVM stands. AnTT checks the price against the Wasm function for every `u32` input
 - Checked [AVM storage rent](tools/contracts/README.md#check-storage-rent), rejection fees and returns before and after a receiver freezes
 - Compared [72 payments](tools/contracts/adapters/acki/stand/README.md#check-payment-reserves) with the AVM stand and replayed 36 local sends under a different routing view
 - [Replay saved AVM calls](tools/contracts/README.md#replay-avm-routes) under two routing rules and check the FUEL budgets offline

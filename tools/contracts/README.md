@@ -466,6 +466,41 @@ The [escrow](adapters/acki/escrow/src/lib.rs) is a local fixture. The buyer depo
 
 Read each `trace.json` alongside the journal. A refused payout permits a retry by the same recipient after all 11 units return. An unresolved payout stays pending. The guest binds the recipient and attempt. It relies on the host to link a callback to its outbound index. The [checker](acceptance/escrow.py) compares the cause hash with the actual receipt, checks all five balances and rejects a second payout. The unrelated wallet shares the buyer's key. The [negative guest vectors](acceptance/escrow_vectors.py) run separately from the journal
 
+## Check metered jobs
+
+A buyer prepays 82 units of ECC 7 for four jobs. The service can report usage or decline a job. The contract trusts the reported quantity and caps each charge at that job’s deposit. At 375 per thousand, 37 units cost 13
+
+The buyer closes the ledger to new jobs. Once all four have a decision, the service can claim 30 and the buyer can reclaim 52. Each can retry only after an explicit refusal returns the full amount. A missing or ambiguous reply leaves that claim pending
+
+Use the Linux x86_64 bundles for [0.7.7](https://github.com/gosh-sh/avm-sdk/releases/tag/avm-dev-7df503c0d9af-sdk-da280e8cb8c6) in `SDK_SOURCE` and [0.7.4](https://github.com/gosh-sh/avm-sdk/releases/tag/avm-dev-3875e2abc74a-sdk-54ec233286ad) in `SDK_074`. Use Rust 1.99.1 with `wasm32-unknown-unknown`, Python 3.11+ and `blake3==1.0.8`. Run from `tools/contracts`
+
+```sh
+cargo build --locked
+out=$(mktemp -d)
+acceptance/avm-metered.sh "$out/stand"
+jq '.hosts["0.7.7"].results.retry, .shellDelta' "$out/stand/settlement.json"
+python3 -B acceptance/meter_check.py "$out/stand" | cmp - "$out/stand/settlement.json"
+```
+
+The [runner](acceptance/avm-metered.sh) builds the [guest](adapters/acki/metered/src/lib.rs) twice with 0.7.7 and compares the Wasm, ACAB and descriptor. Both stands run the same bytes in separate states. They cover all 24 completion orders with either claimant first, two refusals and retries, a full refund and a payout above `u32`
+
+The [checker](acceptance/meter_check.py) follows each message to its receipt and checks balances and replayed FUEL use. On success, 0.7.4 returns the unused seven SHELL to the sender and 0.7.7 credits the recipient. Both return them on refusal
+
+The [overlap checks](acceptance/meter_vectors.py) put two claims in flight using constructed guest inputs. The stands drain the queue after each command. These runs use separate DApps and leave A06 open
+
+### Check the price proof
+
+Use [the pinned Rattle and Bazel tools](#prove-the-reference-model) and Node.js 24. Set `WC_BAZEL_PATH` to the Bazel binary and use a new workspace. The check runs offline
+
+```sh
+target/debug/rattle-contract audit metered-price --evidence "$out/stand/contract.wasm"
+python3 -B acceptance/meter_proof.py "$out/stand" "$out/model" > "$out/price-proof.json"
+```
+
+The audit finds the exact 29-byte body, its signature and a direct call path from `process_message`. The [proof](adapters/acki/metered/proof/specs/Lib.antt) decodes this instruction subset and checks the capped price for every triple of `u32` inputs. Changing the divisor from 1000 to 1001 fails both checks
+
+The [runner](acceptance/meter_proof.py) compares a standalone copy of the body with [Rattle](adapters/acki/metered/proof/src/main.rt) and Python on 8,192 inputs. The job and retry proofs cover abstract transitions. The stand supplies message authentication, routing and metering. The call path alone cannot prove which arguments the dispatcher passes or establish equivalence of the whole guest
+
 ## Review host effects
 
 Run from `tools/contracts` after the corresponding local builds
