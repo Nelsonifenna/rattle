@@ -222,11 +222,13 @@ impl Reading {
                 it.root
             ));
         }
+        let real_file = std::fs::canonicalize(file)
+            .map_err(|e| format!("{}: has no real path: {e}", file.display()))?;
         let library = self.project.libraries.len();
         self.comes_from(&it.root, file);
         let carried = it.libraries().into_iter();
         (self.carried).extend(carried.map(|name| (name.to_string(), file.to_path_buf())));
-        self.met.insert(resolved(file), library);
+        self.met.insert(real_file, library);
         Ok(library)
     }
 

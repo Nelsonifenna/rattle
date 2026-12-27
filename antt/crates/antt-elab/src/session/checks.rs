@@ -896,12 +896,12 @@ fn library_roots(
 ) -> Result<(Vec<crate::project::ModuleRef>, Unusable), String> {
     let lib = &project.libraries[library];
     let src = lib.src().ok_or_else(|| no_plugin_for(&lib.name))?;
+    let real = std::fs::canonicalize(src).map_err(|e| format!("{}: {e}", src.display()))?;
     let mut files = module_files(src).map_err(|e| format!("{}: {e}", src.display()))?;
     if let Some(folder) = folder {
         let within = |real: std::path::PathBuf| {
             real.starts_with(folder) || real.with_extension("") == folder
         };
-        let real = std::fs::canonicalize(src).map_err(|e| format!("{}: {e}", src.display()))?;
         files.retain(|file| (file.strip_prefix(src)).is_ok_and(|it| within(real.join(it))));
     }
     files.sort();
