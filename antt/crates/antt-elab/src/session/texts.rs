@@ -786,8 +786,41 @@ impl Modules for InHand<'_, '_> {
         self.inner.mounts(from)
     }
     fn read(&mut self, name: &str) -> Result<ModuleText, String> {
-        let mut text = self.inner.read(name)?;
-        if name == self.module && text.src != *self.src.borrow() {
+        if name != self.module {
+            return self.inner.read(name);
+        }
+        let mut text = match self.inner.read(name) {
+            Ok(text) => text,
+            Err(why) => {
+                // The caller supplies the entry text, even before its first save
+                // or when the file is not UTF-8. Validate its location independently
+                // of its contents. Dependencies still go through the resolver.
+                let Some((project, root)) = self.inner.project() else {
+                    return Err(why);
+                };
+                let Some(m) = project.module_named(name) else {
+                    return Err(why);
+                };
+                if !self.inner.plugins().leave_to_a_file(name) || project.usable_module(&m).is_err()
+                {
+                    return Err(why);
+                }
+                let looked = crate::project::Looked::for_a_run();
+                let Ok(Some((path, _))) = project.source_file(&m, &mut |at| looked.at(name, at))
+                else {
+                    return Err(why);
+                };
+                return Ok(ModuleText {
+                    name: name.into(),
+                    path: Some(path),
+                    library: (root != Some(m.library))
+                        .then(|| project.libraries[m.library].name.clone()),
+                    src: self.src.borrow().clone(),
+                    plugin: None,
+                });
+            }
+        };
+        if text.src != *self.src.borrow() {
             text.src = self.src.borrow().clone();
         }
         Ok(text)
@@ -799,7 +832,11 @@ impl Modules for InHand<'_, '_> {
         self.inner.children_given(name)
     }
     fn no_module(&mut self, name: &str) -> Option<String> {
-        self.inner.no_module(name)
+        if name == self.module {
+            self.read(name).err()
+        } else {
+            self.inner.no_module(name)
+        }
     }
     fn named_whole(&mut self, name: &str) -> Result<String, String> {
         self.inner.named_whole(name)

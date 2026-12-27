@@ -39,7 +39,7 @@ fn check_path_for(
     match resolver_for_run(path, located, how) {
         Ok((module, mut it)) => {
             let asked = (opts, (wanted, false), Gather::Nothing);
-            check_by_need((path, src), &module, &mut *it, asked)
+            check_by_need((Some(path), src), &module, &mut *it, asked)
         }
         Err(no) => not_checked(src, no, &opts),
     }
@@ -197,7 +197,7 @@ fn naming(
 /// [`try_check_path`] for a caller that wants the reports alone, and [`try_check_with`]: the file is the one root of a check of modules, so what it imports is opened by need. A file gets fuller messages than a module where it
 /// does not parse, and where imports go round in a cycle. Then it is checked as for any other caller: in the second case, a second time. So is a text under a name for which the resolver has none, and an editor's text that the loop did not come to read. One of which something is `wanted`, and which was walked on another thread, is checked by need again, on this one, if its imports have their files.
 fn check_by_need(
-    text: (&std::path::Path, &str),
+    text: (Option<&std::path::Path>, &str),
     module: &str,
     resolve: &mut Resolve<'_>,
     asked: (CheckOptions, (Option<Wanted>, bool), Gather),
@@ -207,7 +207,7 @@ fn check_by_need(
 
 /// [`check_by_need`]. `None`: the answer went to `more`.
 pub(super) fn check_and_hold(
-    (path, src): (&std::path::Path, &str),
+    (path, src): (Option<&std::path::Path>, &str),
     module: &str,
     resolve: &mut Resolve<'_>,
     (opts, (wanted, kept), gather): (CheckOptions, (Option<Wanted>, bool), Gather),
@@ -221,9 +221,31 @@ pub(super) fn check_and_hold(
         check_faulted(src, module, resolve, opts, TestFault::default(), road)
     };
     let plugins = resolve.plugins();
-    if parse_module(src, token::Guests::new(&plugins, opts.limits.stack)).is_err() {
+    let Ok((tokens, cst)) = parse_module(src, token::Guests::new(&plugins, opts.limits.stack))
+    else {
         return whole(resolve, opts).map(Some);
+    };
+    let forwards =
+        resolve.project().is_some() && tree::Header::of_cst(src, &tokens, &cst).forwards_modules();
+    // A project graph reports the canonical module name. A host may also
+    // supply a scratch name, but a standalone check cannot verify its re-exports.
+    if let Some((project, _)) = resolve.project() {
+        let placed = project
+            .module_named(module)
+            .ok_or_else(|| {
+                format!("expected a fully qualified project module name, got `{module}`")
+            })
+            .and_then(|m| project.usable_module(&m));
+        if let Err(why) = placed {
+            if forwards {
+                let no =
+                    NoModule::by_a_host(path.unwrap_or_else(|| std::path::Path::new(module)), why);
+                return not_checked(src, no, &opts).map(Some);
+            }
+            return whole(resolve, opts).map(Some);
+        }
     }
+    drop((tokens, cst));
     let told = OfTheNamed {
         wanted,
         kept: kept.into(),
@@ -236,25 +258,60 @@ pub(super) fn check_and_hold(
     if let Some(kept) = in_hand.kept() {
         kept.keeps_texts(true);
         kept.forget_the_text(module);
-        kept.keep_text(module, path, &told.text.borrow());
     }
-    if !in_hand.read(module).is_ok_and(|it| !it.is_built()) {
-        drop(in_hand);
-        return whole(resolve, opts).map(Some);
+    // Read before keeping the buffer. Otherwise it can hide an ambiguous
+    // project source, and the single-file fallback would lose public children.
+    match in_hand.read(module) {
+        Ok(text) if !text.is_built() => {
+            if let (Some(path), Some(kept)) = (path, in_hand.kept()) {
+                kept.keep_text(module, path, &told.text.borrow());
+            }
+        }
+        other => {
+            if let Err(why) = other
+                && let Some((project, _)) = in_hand.project()
+                && let Some(m) = project.module_named(module)
+                && project.usable_module(&m).is_ok()
+                && let Some(file) = project.path_of(&m)
+            {
+                return not_checked(src, NoModule::by_a_host(path.unwrap_or(&file), why), &opts)
+                    .map(Some);
+            }
+            drop(in_hand);
+            return whole(resolve, opts).map(Some);
+        }
     }
     let road = Road::Named(module, &told);
-    let of_its_imports = opts.telling_nothing_of(module);
+    let mut of_its_imports = opts.telling_nothing_of(module);
+    // Named walks return gathered fillings through ForTheEditor, even for
+    // callers that did not request type information.
+    of_its_imports.record_info |= !matches!(gather, Gather::Nothing);
     let mut all = check_modules_on(&[module.to_string()], &mut in_hand, of_its_imports, road)?;
     drop(in_hand);
     if told.has_handed_over() {
         return Ok(None);
     }
+    let Some(root) = all.module(module) else {
+        let why = format!("the resolver did not report the requested module `{module}`");
+        let no = NoModule::by_a_host(path.unwrap_or_else(|| std::path::Path::new(module)), why);
+        return not_checked(src, no, &opts).map(Some);
+    };
+    // A stopped facade has no editor data. A standalone retry would lose
+    // both the project refusal and the assumptions of its public children.
+    let stopped_facade = root.stopped.is_some() && forwards;
     let first = all.first_attempt.take().map(|it| it.modules);
     let mut given_up = first.unwrap_or_default();
     let seen = told.for_the_editor.into_inner();
     let listed = told.listed.into_inner();
     let unseen = opts.record_info && seen.is_none() || wanted.is_some() && listed.is_none();
-    let again = told.a_cycle.get() || unseen;
+    // A public child is an additional root and may itself import this
+    // module. Keep the graph's verdict (including any real cycle errors)
+    // instead of retrying the facade alone and dropping those roots.
+    let again = if told.a_cycle.get() {
+        !forwards
+    } else {
+        unseen && !stopped_facade
+    };
     let mut checked = match (again, seen) {
         (true, _) => {
             given_up.append(&mut { all }.modules);
@@ -393,10 +450,14 @@ pub(crate) fn try_check_gathering_by_need(
     (opts, what, kept): (CheckOptions, Gather, bool),
 ) -> Result<Checked, SessionRefused> {
     if opts.cache.is_none() {
-        let (fault, road) = (TestFault::default(), Road::Gathering(what));
-        return check_faulted(text.1, module, resolve, opts, fault, road);
+        return check_direct(Some(text.0), text.1, module, resolve, (opts, what, kept));
     }
-    check_by_need(text, module, resolve, (opts, (None, kept), what))
+    check_by_need(
+        (Some(text.0), text.1),
+        module,
+        resolve,
+        (opts, (None, kept), what),
+    )
 }
 
 fn try_check_path_on(
@@ -409,8 +470,18 @@ fn try_check_path_on(
     let how = (opts.limits.stack, &opts.interfaces);
     let found = resolver_for_run(path, located, how);
     match found {
-        Ok((module, mut resolver)) if matches!(road, Road::Alone) => {
-            check_direct(Some(path), src, &module, &mut *resolver, opts, false)
+        Ok((module, mut resolver)) if matches!(road, Road::Alone | Road::Gathering(_)) => {
+            let what = match road {
+                Road::Gathering(what) => what,
+                _ => Gather::Nothing,
+            };
+            check_direct(
+                Some(path),
+                src,
+                &module,
+                &mut *resolver,
+                (opts, what, false),
+            )
         }
         other => try_check_found_on(src, other, opts, road),
     }
@@ -423,27 +494,16 @@ fn check_direct(
     src: &str,
     module: &str,
     resolve: &mut Resolve<'_>,
-    opts: CheckOptions,
-    kept: bool,
+    (opts, what, kept): (CheckOptions, Gather, bool),
 ) -> Result<Checked, SessionRefused> {
-    if opts.carry.is_none() && resolve.project().is_some() {
-        let buffer = std::cell::RefCell::new(std::sync::Arc::<str>::from(src));
-        let aliases = tree::Tree::new(opts.limits.stack)
-            .public_aliases(module, &mut texts::InHand::new(resolve, module, &buffer));
-        if !aliases.is_empty() {
-            let file = path
-                .is_none()
-                .then(|| resolve.read(module).ok()?.path)
-                .flatten();
-            if let Some(path) = path.or(file.as_deref()) {
-                return check_by_need(
-                    (path, src),
-                    module,
-                    resolve,
-                    (opts, (None, kept), Gather::Nothing),
-                );
-            }
-        }
+    // Decide from the supplied header. A failed resolver read must never
+    // masquerade as an empty set of public aliases.
+    if opts.carry.is_none()
+        && resolve.project().is_some()
+        && tree::Header::scanned(src, opts.limits.stack)
+            .map_or(true, |header| header.forwards_modules())
+    {
+        return check_by_need((path, src), module, resolve, (opts, (None, kept), what));
     }
     check_faulted(
         src,
@@ -451,7 +511,10 @@ fn check_direct(
         resolve,
         opts,
         TestFault::default(),
-        Road::Alone,
+        match what {
+            Gather::Nothing => Road::Alone,
+            _ => Road::Gathering(what),
+        },
     )
 }
 
@@ -2353,7 +2416,8 @@ pub fn check_with(
     resolve: &mut Resolve<'_>,
     opts: CheckOptions,
 ) -> Checked {
-    check_direct(None, src, module, resolve, opts, false).unwrap_or_else(|r| r.panic())
+    check_direct(None, src, module, resolve, (opts, Gather::Nothing, false))
+        .unwrap_or_else(|r| r.panic())
 }
 
 /// [`check_with`] for an editor, handing back a refused session instead of panicking. Over a cache, what the text at `path` imports is opened by need, unless the session is wanted. `kept`: the session is asked later about each item that the text names.
@@ -2365,13 +2429,19 @@ pub(crate) fn try_check_with(
 ) -> Result<Checked, SessionRefused> {
     if opts.cache.is_some() && !opts.session_wanted {
         return check_by_need(
-            (path, src),
+            (Some(path), src),
             module,
             resolve,
             (opts, (None, kept), Gather::Nothing),
         );
     }
-    check_direct(Some(path), src, module, resolve, opts, kept)
+    check_direct(
+        Some(path),
+        src,
+        module,
+        resolve,
+        (opts, Gather::Nothing, kept),
+    )
 }
 
 /// [`check_file_with`] with `fault` put into the file's own declarations' elaboration.

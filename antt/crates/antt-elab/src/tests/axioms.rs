@@ -1615,7 +1615,7 @@ fn direct_hosts_and_progress_agree_on_public_children() {
             r#"{"name":"app","mounts":{"dep":"../dep"}}"#,
         );
         write("app/src/Lib.antt", "pub mod Fac\n");
-        write("app/src/Fac.antt", src);
+
         write("dep/antt-project.json", r#"{"name":"dep"}"#);
         write("dep/src/Ax.antt", "axiom pub b : Type 0\n");
         let file = room.0.join("app/src/Fac.antt");
@@ -1641,6 +1641,132 @@ fn direct_hosts_and_progress_agree_on_public_children() {
                 }),
                 ..CheckOptions::on(stack)
             };
+            // The same declared module before its first save, supplied by a
+            // host without a path, and finally present on disk.
+            assert!(!file.exists());
+            let unsaved = check_with(src, "app.Fac", &mut resolver(), opts.clone());
+            let path = crate::session::try_check_path(&file, src, opts.clone()).unwrap();
+            let mut held = crate::session::HeldTexts::new(Box::new(resolver()));
+            held.hold("app.Fac", "", None);
+            let pathless = check_with(src, "app.Fac", &mut held, opts.clone());
+            assert!(!file.exists());
+            std::fs::write(&file, [0xff]).unwrap();
+            let undecodable = check_with(src, "app.Fac", &mut resolver(), opts.clone());
+            let from_path = crate::session::try_check_path(&file, src, opts.clone()).unwrap();
+            for checked in [&unsaved, &path, &pathless, &undecodable, &from_path] {
+                assert_eq!(checked.verdict(), expected);
+                let missing: Vec<_> = checked
+                    .not_accepted
+                    .iter()
+                    .map(|a| a.whole_name())
+                    .collect();
+                if expected == Verdict::RejectedUser {
+                    assert_eq!(missing, ["dep.Ax.b"]);
+                } else {
+                    assert!(missing.is_empty());
+                }
+            }
+            assert_eq!(std::fs::read(&file).unwrap(), [0xff]);
+            if allow {
+                // Only the entry has a replacement buffer. A broken dependency
+                // must still fail even when its axiom is explicitly accepted.
+                std::fs::write(room.0.join("dep/src/Lib.antt"), [0xff]).unwrap();
+                let broken = crate::session::try_check_path(&file, src, opts.clone());
+                assert!(!broken.is_ok_and(|checked| checked.accepted()));
+                write("dep/src/Lib.antt", root);
+            }
+            write("app/src/Fac.antt", src);
+            // The same module in both permitted locations has no unique
+            // source, even if the caller supplies the identical text.
+            let duplicate = room.0.join("app/src/Fac/Lib.antt");
+            write("app/src/Fac/Lib.antt", src);
+            let ambiguous = check_with(src, "app.Fac", &mut resolver(), opts.clone());
+            assert_eq!(ambiguous.verdict(), Verdict::NoModule);
+            assert!(
+                ambiguous
+                    .stopped
+                    .as_ref()
+                    .unwrap()
+                    .message
+                    .to_string()
+                    .contains("two files")
+            );
+            let at_path = crate::session::try_check_path(&file, src, opts.clone()).unwrap();
+            assert_eq!(at_path.verdict(), Verdict::NoModule);
+            let cached = over(room.0.join("cache"), false)(opts.clone());
+            let editor =
+                try_check_with((&file, src), "app.Fac", &mut resolver(), (cached, false)).unwrap();
+            assert_eq!(editor.verdict(), Verdict::NoModule);
+            std::fs::remove_file(duplicate).unwrap();
+            if expected == Verdict::RejectedUser {
+                for record_info in [false, true] {
+                    let result = check_with(
+                        src,
+                        "app.Scratch",
+                        &mut resolver(),
+                        CheckOptions {
+                            record_info,
+                            ..opts.clone()
+                        },
+                    );
+                    assert_eq!(result.verdict(), Verdict::RejectedUser);
+                    assert!(
+                        result
+                            .not_accepted
+                            .iter()
+                            .any(|a| a.whole_name() == "dep.Ax.b")
+                    );
+                    let declared = check_with(
+                        src,
+                        "app.Fac",
+                        &mut resolver(),
+                        CheckOptions {
+                            record_info,
+                            ..opts.clone()
+                        },
+                    );
+                    assert_eq!(declared.verdict(), expected);
+                }
+                write("dep/src/Lib.antt", "pub mod Ax\npub mod Loop\n");
+                write("dep/src/Loop.antt", "use dep.Loop\n");
+                let cyclic =
+                    crate::project::Project::read(&room.0.join("app/antt-project.json")).unwrap();
+                for record_info in [false, true] {
+                    let result = check_with(
+                        src,
+                        "app.Scratch",
+                        &mut ProjectModules::new(cyclic.clone(), app),
+                        CheckOptions {
+                            record_info,
+                            ..opts.clone()
+                        },
+                    );
+                    assert_eq!(result.verdict(), Verdict::RejectedUser);
+                    assert!(
+                        result
+                            .not_accepted
+                            .iter()
+                            .any(|a| a.whole_name() == "dep.Ax.b")
+                    );
+                }
+                write("dep/src/Lib.antt", root);
+                std::fs::remove_file(room.0.join("dep/src/Loop.antt")).unwrap();
+                for name in ["Scratch", "app.Lib", "app.app", "Fac"] {
+                    for (text, verdict) in [
+                        (src, Verdict::NoModule),
+                        ("use dep\n", Verdict::Accepted),
+                        ("pub use dep.Ax.{b}\n", Verdict::RejectedUser),
+                    ] {
+                        let host = check_with(text, name, &mut resolver(), opts.clone());
+                        assert_eq!(host.verdict(), verdict, "{name}: {text}");
+                        let cached = over(room.0.join("cache"), false)(opts.clone());
+                        let editor =
+                            try_check_with((&file, text), name, &mut resolver(), (cached, false))
+                                .unwrap();
+                        assert_eq!(editor.verdict(), verdict, "cached {name}: {text}");
+                    }
+                }
+            }
             let direct = check_with(src, "app.Fac", &mut resolver(), opts.clone());
             assert_eq!(direct.verdict(), expected);
             let editor = try_check_with(
@@ -1682,6 +1808,7 @@ fn direct_hosts_and_progress_agree_on_public_children() {
                 .map(|m| (m.name.clone(), m.verdict()))
                 .collect();
             assert_eq!(*events.lock().unwrap(), reports);
+            std::fs::remove_file(&file).unwrap();
         }
     });
 }
@@ -1710,6 +1837,61 @@ fn pins_include_registered_plugins_even_when_unused() {
             assert_eq!(direct.verdict(), expected);
             let graph = check_modules(&["User".into()], &mut resolver(), opts).unwrap();
             assert_eq!(graph.module("User").unwrap().verdict(), expected);
+        }
+    });
+}
+
+#[test]
+fn live_edits_refresh_public_child_diagnostics() {
+    use antt_ide::FrontEnd as _;
+    let room = Room::new("live-facade");
+    for (name, text) in [
+        (
+            "app/antt-project.json",
+            r#"{"name":"app","mounts":{"dep":"../dep"}}"#,
+        ),
+        ("app/src/Lib.antt", "pub mod Fac\n"),
+        ("app/src/Fac.antt", "use dep\n"),
+        ("dep/antt-project.json", r#"{"name":"dep"}"#),
+        ("dep/src/Lib.antt", "pub mod Ax\n"),
+        ("dep/src/Ax.antt", "axiom pub b : Type 0\n"),
+    ] {
+        let file = room.0.join(name);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, text).unwrap();
+    }
+    antt_terms::with_large_stack(move |stack| {
+        let file = room.0.join("app/src/Fac.antt").display().to_string();
+        let surface = || {
+            crate::ide::Surface::on_stack(stack).with_cache(Some(Cache {
+                dir: room.0.join("cache"),
+                threads: 1,
+            }))
+        };
+        let live = surface().holding(std::rc::Rc::new(crate::session::Held::new(true)));
+        for text in [
+            "use dep\n",
+            "pub use dep\n",
+            "use dep\n",
+            "pub use dep as D\n",
+            "use dep as D\n",
+        ] {
+            let diagnostics = |s: &crate::ide::Surface| {
+                let analysis = s.analyze(&file, text);
+                analysis
+                    .diagnostics()
+                    .into_iter()
+                    .filter(|d| d.kind == crate::report::AXIOM_NOT_ACCEPTED)
+                    .map(|d| d.message.to_string())
+                    .collect::<Vec<_>>()
+            };
+            let actual = diagnostics(&live);
+            assert_eq!(actual, diagnostics(&surface()), "{text}");
+            assert_eq!(
+                actual.iter().any(|m| m.contains("dep.Ax.b")),
+                text.starts_with("pub "),
+                "{text}"
+            );
         }
     });
 }

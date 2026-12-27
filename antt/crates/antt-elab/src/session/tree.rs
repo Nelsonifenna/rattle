@@ -275,6 +275,12 @@ pub(crate) struct Header {
 }
 
 impl Header {
+    pub(super) fn forwards_modules(&self) -> bool {
+        self.paths
+            .iter()
+            .any(|p| p.public && p.form != Some(LeafForm::Item))
+    }
+
     /// The header of a module that is filled: its `use` lines, and then the leaves that are stated for its terms.
     fn of_what_is_stated(stated: &crate::plugin::Stated) -> Header {
         use super::entry::GuestBrings;

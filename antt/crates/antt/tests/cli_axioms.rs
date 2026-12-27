@@ -1004,3 +1004,134 @@ fn public_children_pass_on_axioms_in_applied_arguments() {
     let private = work.antt(&["check", "app"]);
     assert_eq!(private.status.code(), Some(0), "{private:?}");
 }
+
+#[test]
+fn position_queries_report_the_same_public_children_without_a_cache() {
+    let work = Work::new("info-child");
+    work.write(&[
+        (
+            "app/antt-project.json",
+            r#"{"name":"app","mounts":{"dep":"../dep"}}"#,
+        ),
+        ("app/src/Lib.antt", "pub mod Fac\n"),
+        ("app/src/Fac.antt", "pub use dep\n"),
+        ("dep/antt-project.json", r#"{"name":"dep"}"#),
+        ("dep/src/Ax.antt", "axiom pub b : Type 0\n"),
+    ]);
+    let at = "app/src/Fac.antt:1:9";
+    let query = |args: &[&str]| {
+        let out = work.antt(args);
+        let doc: serde_json::Value = serde_json::from_slice(&out.stdout).expect("info JSON");
+        assert_eq!(doc["token"]["text"], "dep", "{out:?}");
+        assert!(!doc["definitions"].as_array().unwrap().is_empty());
+        doc["diagnostics"].clone()
+    };
+    for (root, public) in [("pub mod Ax\n", true), ("mod Ax\n", false)] {
+        work.write(&[("dep/src/Lib.antt", root)]);
+        let fresh = query(&["info", "--no-cache", "--json", at]);
+        assert_eq!(fresh.as_array().unwrap().len(), usize::from(public));
+        if public {
+            assert_eq!(fresh[0]["kind"], "AxiomNotAccepted");
+            assert!(fresh[0]["message"].as_str().unwrap().contains("dep.Ax.b"));
+        }
+        for _ in 0..2 {
+            assert_eq!(query(&["info", "--json", at]), fresh);
+        }
+    }
+}
+
+#[test]
+fn facade_keeps_children_that_import_it() {
+    let work = Work::new("child-back-edge");
+    let path = "app/src/Fac.antt";
+    work.write(&[
+        ("app/antt-project.json", r#"{"name":"app"}"#),
+        ("app/src/Lib.antt", "pub mod Fac\npub mod Dep\n"),
+        (path, "pub use app.Dep\n"),
+        ("app/src/Dep/Lib.antt", "pub mod Ax\n"),
+        ("app/src/Dep/Ax.antt", "use app.Fac\naxiom pub b : Type 0\n"),
+    ]);
+    for args in [
+        vec!["check", "--no-cache", path],
+        vec!["check", path],
+        vec!["check", path],
+    ] {
+        let out = work.antt(&args);
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        assert!(
+            refusals(&out).iter().any(|r| r.contains("app.Dep.Ax.b")),
+            "{out:?}"
+        );
+    }
+    let wrong = format!("app.Dep.Ax.b=sha256:{}", "0".repeat(64));
+    let refused = work.antt(&["check", "--allow-axioms", &wrong, path]);
+    assert_eq!(refused.status.code(), Some(1), "{refused:?}");
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("pin mismatch"));
+    let report = work.antt(&["report", path]);
+    let doc: serde_json::Value = serde_json::from_slice(&report.stdout).unwrap();
+    assert!(doc["axiom_digests"]["app.Dep.Ax.b"].is_string());
+    let allowed = work.antt(&["check", "--allow-axioms", "app.Dep.Ax.b", path]);
+    assert_eq!(allowed.status.code(), Some(0), "{allowed:?}");
+    work.write(&[("app/src/Dep/Lib.antt", "use app.Fac\npub mod Ax\n")]);
+    let cycle = work.antt(&["check", "--allow-axioms", "app.Dep.Ax.b", path]);
+    assert_eq!(cycle.status.code(), Some(1), "{cycle:?}");
+    assert!(
+        String::from_utf8_lossy(&cycle.stdout)
+            .contains("import cycle: app.Fac → app.Dep → app.Fac"),
+        "{cycle:?}"
+    );
+}
+
+fn child_project(tag: &str) -> Work {
+    let work = Work::new(tag);
+    work.write(&[
+        (
+            "app/antt-project.json",
+            r#"{"name":"app","mounts":{"dep":"../dep"}}"#,
+        ),
+        ("app/src/Lib.antt", "pub mod Fac\n"),
+        ("app/src/Fac.antt", "pub use dep\n"),
+        ("dep/antt-project.json", r#"{"name":"dep"}"#),
+        ("dep/src/Lib.antt", "pub mod Ax\n"),
+        ("dep/src/Ax.antt", "axiom pub b : Type 0\n"),
+    ]);
+    work
+}
+
+#[test]
+fn facade_visibility_changes_invalidate_cached_views() {
+    for (target, block) in [("dep.Inner", true), ("dep", false)] {
+        let work = child_project(if block { "block" } else { "root" });
+        std::fs::remove_file(work.0.join("project/dep/src/Ax.antt")).unwrap();
+        work.write(&[("app/src/Fac.antt", &format!("pub use {target}\n"))]);
+        for public in [false, true, false] {
+            let visibility = if public { "pub " } else { "" };
+            let ax = format!("axiom {visibility}y : Type 0\n");
+            let src = if block {
+                format!("pub mod Inner where\n  {ax}")
+            } else {
+                ax
+            };
+            work.write(&[("dep/src/Lib.antt", &src)]);
+            for args in [
+                vec!["check", "app"],
+                vec!["check", "app"],
+                vec!["check", "--no-cache", "app"],
+                vec!["check", "app/src/Fac.antt"],
+            ] {
+                let out = work.antt(&args);
+                assert_eq!(
+                    out.status.code(),
+                    Some(i32::from(public)),
+                    "{src} {args:?}: {out:?}"
+                );
+                if public {
+                    assert!(
+                        String::from_utf8_lossy(&out.stderr).contains(&format!("{target}.y")),
+                        "{out:?}"
+                    );
+                }
+            }
+        }
+    }
+}
