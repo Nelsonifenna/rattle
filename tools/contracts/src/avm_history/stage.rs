@@ -106,11 +106,18 @@ fn window_blocks(s: &Snapshot, out: &mut Files, included: &mut BTreeSet<String>)
     Ok(())
 }
 
+#[derive(PartialEq)]
+pub(super) enum Mode {
+    History,
+    Routes,
+    WindowEvents,
+}
+
 pub(super) fn stage(
     captures: &[Snapshot],
     bases: &[Snapshot],
     minters: &[u8],
-    export: bool,
+    mode: Mode,
 ) -> Result<Files> {
     registry(minters)?;
     let first = &captures
@@ -118,7 +125,7 @@ pub(super) fn stage(
         .ok_or_else(|| invalid("Missing primary capture"))?
         .facts;
     let window = first["anchor"] == "block-window";
-    if window && !export {
+    if window && mode != Mode::Routes {
         return Err(invalid("Use history --routes for block windows"));
     }
     let anchor = if window {
@@ -162,10 +169,10 @@ pub(super) fn stage(
         receivers.insert(receiver);
         let mut ids = BTreeSet::new();
         let mut count = 0;
-        for i in 1..=ev["pages"]
+        let pages = ev["pages"]
             .as_u64()
-            .ok_or_else(|| incomplete("Missing event pages"))?
-        {
+            .ok_or_else(|| incomplete("Missing event pages"))?;
+        for i in 1..=pages {
             let page = read(s, &format!("rpc/{i:03}.response.json"))?;
             for edge in array(&page["data"]["blockchain"]["avm_events"], "edges")? {
                 let row = &edge["node"];
@@ -197,7 +204,9 @@ pub(super) fn stage(
                 ids.insert(id.to_owned());
             }
         }
-        if ids.is_empty() || count != array(ev, "records")?.len() {
+        // Only a window supplies its own blocks when an account's first page is empty.
+        let empty_page = mode == Mode::WindowEvents && pages == 1 && count == 0;
+        if (ids.is_empty() && !empty_page) || count != array(ev, "records")?.len() {
             return Err(incomplete(
                 "Capture indexed events or supply --include-block",
             ));
@@ -231,7 +240,7 @@ pub(super) fn stage(
         "network":first["network"],"genesis":first["genesis"],"genesisTrust":"configured",
         "projectLockSha256":first["projectLockSha256"],"indexed":rows.len(),"withoutBlock":0,
         "systemMinters":{"sha256":digest(minters),"source":if minters.is_empty(){"SDK default (empty)"}else{"supplied"}}});
-    if export {
+    if mode == Mode::Routes {
         source["exportRoutes"] = json!(true);
     }
     if !bases.is_empty() {
@@ -268,7 +277,7 @@ pub(super) fn include_events(out: &mut Files, captures: &[Snapshot], minters: &[
             "Use --event-source with a block window and account event captures",
         ));
     }
-    let mut indexed = stage(captures, &[], minters, true)?;
+    let mut indexed = stage(captures, &[], minters, Mode::WindowEvents)?;
     let context = wire::parse(&indexed["review/source.json"])?;
     if ["network", "genesis", "projectLockSha256"]
         .iter()

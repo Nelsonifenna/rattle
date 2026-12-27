@@ -242,6 +242,8 @@
         "tools/contracts/acceptance/avm_event_links.py#check_links",
         "tools/contracts/acceptance/avm_event_links.py#challenge_links",
         "tools/contracts/src/avm_history/tests/indexed_events.rs#identical_payments_use_distinct_input_ids_and_share_block_balances",
+        "tools/contracts/src/avm_history/tests/indexed_events.rs#empty_event_sources_preserve_order_and_indexed_rows",
+        "tools/contracts/src/avm_history/tests/indexed_events.rs#an_empty_event_page_keeps_the_callback_mismatch_and_the_gap",
         "tools/contracts/acceptance/avm_routes.py#challenge",
         "tools/contracts/adapters/acki/stand/src/replay.rs#fn replay",
         "tools/contracts/src/acquire/blocks.rs#replay_pages_across_seconds_and_height_widths",

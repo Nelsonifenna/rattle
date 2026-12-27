@@ -428,14 +428,28 @@ fn check(files: &Files, req: &Request, parser: &worker::Parser) -> Result<(Value
         return Err(incomplete("Unexpected history inputs"));
     }
 
-    let export = req.schema == ROUTES;
-    let window = captures[0].facts["anchor"] == "block-window";
-    let mut staged = stage::stage(&captures, &bases, minters, export)?;
+    let mode = if req.schema == ROUTES {
+        stage::Mode::Routes
+    } else {
+        stage::Mode::History
+    };
+    let mut staged = stage::stage(&captures, &bases, minters, mode)?;
     if !events.is_empty() {
         stage::include_events(&mut staged, &events, minters)?;
     }
     let history = parser.check(&staged)?;
     validate::validate(&staged, &history)?;
+    build_report(req, &captures[0].facts, binding, history)
+}
+
+fn build_report(
+    req: &Request,
+    primary: &Value,
+    binding: &str,
+    history: Value,
+) -> Result<(Value, Vec<u8>)> {
+    let export = req.schema == ROUTES;
+    let window = primary["anchor"] == "block-window";
     let links = links::analyze(&history)?;
     let ledger = ledger::analyze(&history)?;
     let blocks = history["blockAssertions"]
@@ -499,7 +513,7 @@ fn check(files: &Files, req: &Request, parser: &worker::Parser) -> Result<(Value
     let mut findings = json!({"links":links, "ledger":ledger});
     if export {
         let mut routes = routes::export(blocks, &links)?;
-        routes["selection"] = json!(if !events.is_empty() {
+        routes["selection"] = json!(if !req.event_sources.is_empty() {
             "block-window-with-events"
         } else if window {
             "block-window"
@@ -509,7 +523,7 @@ fn check(files: &Files, req: &Request, parser: &worker::Parser) -> Result<(Value
         if array(&routes, "cases")?.is_empty() {
             gaps.push(json!({"code":"NO_REPLAYABLE_ROUTE"}));
         }
-        if !events.is_empty() {
+        if !req.event_sources.is_empty() {
             findings["eventLinks"] = event_links::analyze(
                 &history,
                 &findings,
@@ -531,13 +545,13 @@ fn check(files: &Files, req: &Request, parser: &worker::Parser) -> Result<(Value
     let report = json!({
         "schema":if export {"wc/avm-routes/1"} else {"wc/avm-history/1"},
         "operation":"history","target":"acki-avm-v2",
-        "projectLockSha256":lock,"projectBinding":binding,
-        "historySha256":digest(&history_bytes),"parser":parser.identity,
-        "network":captures[0].facts["network"],"genesis":captures[0].facts["genesis"],
+        "projectLockSha256":primary["projectLockSha256"],"projectBinding":binding,
+        "historySha256":digest(&history_bytes),"parser":req.parser,
+        "network":primary["network"],"genesis":primary["genesis"],
         "genesisTrust":"configured","anchor":"unverified","attestation":"unverified",
         "inclusion":"relative-to-supplied-block-id","finality":"unverified","settlement":"unknown",
         "historicalEligible":false,"runtimeAdmission":"not-run","implementationEquivalence":"not-proved",
-        "coverage":{"captures":captures.len()+events.len(),"bases":bases.len(),"blocks":blocks.len(),
+        "coverage":{"captures":req.captures.len()+req.event_sources.len(),"bases":req.bases.len(),"blocks":blocks.len(),
             "events":history["source"]["indexed"], "missingMessageLinks":missing,
             "additionalBlocks":blocks.len()-indexed.len(),
             "sdkConfigMatches":blocks.iter().filter(|b|b["matchesSdkConfig"]==true).count()},

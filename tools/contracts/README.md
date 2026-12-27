@@ -354,7 +354,9 @@ Repeat `--event-source` for each account and `--require-event-link` for each req
 
 In `findings.eventLinks.calls`, `producer`, `receiver` and `callback` index `eventLinks.inputs`. Each `checkedEvents` entry indexes `checked` in `history.json`. A batch can run several inputs together. A producer needs one input with a matching local execution ordinal and account. Several outputs can share that input. A bundle slot alone leaves the producer unknown
 
-One observed role satisfies a link. `coverage.events` counts all checked events. `eventLinks.counts.linkedEvents` counts those linked to calls once each. A missing required link or an empty result exits 5
+One observed role satisfies a link. `coverage.events` counts all checked events. `eventLinks.counts.linkedEvents` counts those linked to calls once each
+
+In a block window an empty page needs no `--include-block`. Events from other accounts still count. With no links or a missing required link, the driver saves the report and exits 5. A callback mismatch still exits 4
 
 Use [callback checks](#follow-a-call) to require a reply. `senderBalance` and `receiverBalance` index `findings.ledger.balances` for the whole block. Check `netChecked`. A null index means no matching observation. Settlement stays unknown
 

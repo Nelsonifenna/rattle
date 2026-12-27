@@ -185,19 +185,15 @@ fn event_inputs_share_the_capture_limit_and_keep_old_requests_canonical() {
     assert_eq!(r.check().unwrap_err().0, 2);
 }
 
-// Staging consumes reconstructed snapshots. These tests cover the join before the SDK runs.
-#[test]
-fn an_event_source_can_neither_extend_a_window_nor_change_its_fields() {
+// Staging consumes reconstructed snapshots. The SDK runs separately in acceptance.
+fn scope() -> Value {
+    json!({"target":"acki-avm-v2","network":"dev","genesis":"local","projectLockSha256":hash(50)})
+}
+
+fn staged_window() -> (Files, Value) {
     let block = json!({"block_id":hash(8),"thread_id":"00".repeat(34),"seq_no":17,
                       "block_merkle_tree_leaves":vec![hash(2);16],"data":"AA=="});
-    let source = json!({"target":"acki-avm-v2","network":"dev","genesis":"local",
-                        "projectLockSha256":hash(50)});
-    let mut account = source.clone();
-    account["anchor"] = json!("latest-only");
-    account["receiver"] = json!(who(3));
-    account["events"] = json!({"pages":0,"records":[],"includeBlocks":[hash(8)],
-                                "blocks":[{"id":hash(8),"response":"entry"}]});
-    let mut window = source;
+    let mut window = scope();
     window["anchor"] = json!("block-window");
     window["pages"] = json!(1);
     let primary = Snapshot {
@@ -208,16 +204,131 @@ fn an_event_source_can_neither_extend_a_window_nor_change_its_fields() {
             json_bytes(&json!({"data":{"blockchain":{"blocks":{"edges":[{"node":block}]}}}})),
         )]),
     };
-    let original = stage::stage(&[primary], &[], &[], true).unwrap();
+    let staged = stage::stage(&[primary], &[], &[], stage::Mode::Routes).unwrap();
+    (staged, block)
+}
+
+fn event_page(id: u8, block: Option<&Value>) -> Snapshot {
+    let mut facts = scope();
+    facts["anchor"] = json!("latest-only");
+    facts["receiver"] = json!(who(id));
+    let mut files = Files::new();
+    let mut edges = vec![];
+    let mut records = vec![];
+    let mut blocks = vec![];
+    if let Some(b) = block {
+        edges.push(json!({"node":{"block_id":b["block_id"],"tx_hash":hash(5),"seq":0}}));
+        records.push(event(8, id, 5));
+        blocks.push(json!({"id":b["block_id"],"response":"entry"}));
+        files.insert(
+            "entry".into(),
+            json_bytes(&json!({"data":{"blockchain":{"block":b}}})),
+        );
+    }
+    facts["events"] = json!({"pages":1,"records":records,"blocks":blocks});
+    files.insert(
+        "rpc/001.response.json".into(),
+        json_bytes(&json!({"data":{"blockchain":{"avm_events":{"edges":edges}}}})),
+    );
+    Snapshot {
+        digest: hash(id),
+        facts,
+        files,
+    }
+}
+
+#[test]
+fn empty_event_sources_preserve_order_and_indexed_rows() {
+    let (mut original, block) = staged_window();
+    let mut pair = [event_page(2, None), event_page(3, Some(&block))];
+    for empty in [0, 1] {
+        let mut staged = original.clone();
+        stage::include_events(&mut staged, &pair, &[]).unwrap();
+        let source = wire::parse(&staged["review/source.json"]).unwrap();
+        assert_eq!(source["receivers"], json!([who(2), who(3)]));
+        assert_eq!(source["eventSources"][empty]["indexSha256"], hash(2));
+        assert_eq!(source["eventSources"][empty]["indexed"], 0);
+        assert_eq!(source["eventSources"][1 - empty]["indexed"], 1);
+        assert_eq!(source["indexed"], 1);
+        let rows = wire::parse(&staged["review/events.json"]).unwrap();
+        assert_eq!(
+            rows,
+            json!([{"block_id":hash(8),"tx_hash":hash(5),"seq":0}])
+        );
+        pair.reverse();
+    }
+    pair[1].facts["events"]["blocks"] = json!([]);
+    let err = stage::include_events(&mut original, &pair, &[]).unwrap_err();
+    assert_eq!(err.0, 5);
+    assert!(err.2.contains("--event-blocks"));
+}
+
+#[test]
+fn only_a_verified_empty_page_can_omit_blocks_in_a_window() {
+    let (mut staged, _) = staged_window();
+    for mode in [stage::Mode::History, stage::Mode::Routes] {
+        let err = stage::stage(&[event_page(2, None)], &[], &[], mode).unwrap_err();
+        assert!(err.2.contains("--include-block"));
+    }
+    let mut missing = event_page(2, None);
+    missing.files.clear();
+    let mut no_pages = event_page(2, None);
+    no_pages.facts["events"]["pages"] = json!(0);
+    let mut wrong_count = event_page(2, None);
+    wrong_count.facts["events"]["records"] = json!([event(8, 2, 5)]);
+    for bad in [missing, no_pages, wrong_count] {
+        let err = stage::include_events(&mut staged, &[bad], &[]).unwrap_err();
+        assert_eq!(err.0, 5);
+    }
+}
+
+#[test]
+fn an_empty_event_page_keeps_the_callback_mismatch_and_the_gap() {
+    let (mut staged, _) = staged_window();
+    stage::include_events(&mut staged, &[event_page(2, None)], &[]).unwrap();
+    let mut h = indexed(window(history(vec![call(), callback()])), vec![]);
+    h["source"] = wire::parse(&staged["review/source.json"]).unwrap();
+    h["missingMessageLinks"] = json!(0);
+    let mut primary = scope();
+    primary["anchor"] = json!("block-window");
+    let mut req: Request = serde_json::from_value(json!({
+        "schema":ROUTES,"captures":[hash(1)],"eventSources":[hash(2)],"bases":[],
+        "projectLockSha256":null,"systemMintersSha256":digest(b""),"requireCallback":[],
+        "expectCallback":[{"messageId":hash(5),"remoteStatus":56,"bodySha256":digest(b"")}],
+        "requireSettlement":false,"parser":{}
+    }))
+    .unwrap();
+    let (gap, _) = build_report(&req, &primary, "recorded-only", h.clone()).unwrap();
+    assert_eq!(gap["exit"], 5);
+    assert_eq!(gap["gaps"], json!([{"code":"NO_EVENT_LINK"}]));
+    assert_eq!(gap["coverage"]["events"], 0);
+    assert_eq!(gap["matchedCallbackPrefix"], 1);
+    req.expect_callback[0].remote_status = 1;
+    let (report, _) = build_report(&req, &primary, "recorded-only", h).unwrap();
+    assert_eq!(report["exit"], 4);
+    assert_eq!(report["gaps"], gap["gaps"]);
+    assert_eq!(report["firstMismatch"]["expected"], 1);
+    assert_eq!(report["firstMismatch"]["observed"], 56);
+    assert_eq!(report["firstMismatch"]["messageId"], hash(5));
+    assert_eq!(
+        report["firstMismatch"]["path"],
+        "/findings/links/calls/0/callback/remoteStatus"
+    );
+}
+
+#[test]
+fn an_event_source_can_neither_extend_a_window_nor_change_its_fields() {
+    let (original, block) = staged_window();
+    let mut account = event_page(3, None).facts;
+    account["events"]["includeBlocks"] = json!([hash(8)]);
+    account["events"]["blocks"] = json!([{"id":hash(8),"response":"entry"}]);
     let join = |staged: &mut Files, facts: Value, value: &Value| {
-        let extra = Snapshot {
-            digest: hash(2),
-            facts,
-            files: Files::from([(
-                "entry".into(),
-                json_bytes(&json!({"data":{"blockchain":{"block":value}}})),
-            )]),
-        };
+        let mut extra = event_page(3, None);
+        extra.facts = facts;
+        extra.files.insert(
+            "entry".into(),
+            json_bytes(&json!({"data":{"blockchain":{"block":value}}})),
+        );
         stage::include_events(staged, &[extra], &[])
     };
     let mut merged = original.clone();
