@@ -187,8 +187,12 @@ pub fn affected(args: &[String]) -> Result<()> {
         [a, b] => Ok((rev(a)?, rev(b)?)),
         _ => return Err("expected BASE [HEAD]".into()),
     };
+    let mut native = false;
+    let mut fixtures = false;
     let result = pair.and_then(|(a, b)| {
         let changed = paths(&a, &b)?;
+        native = changed.iter().any(|p| inputs::native(p));
+        fixtures = !changed.is_empty() && changed.iter().all(|p| inputs::fixture(p));
         changes(&a, &b, &changed)
     });
     let nodes = match result {
@@ -216,7 +220,15 @@ pub fn affected(args: &[String]) -> Result<()> {
         .split_whitespace()
         .filter(|s| active.contains(&"wasm") && selected(&format!("suite_{s}")))
         .collect();
-    report("GITHUB_OUTPUT", &format!("suites={suites:?}"))?;
+    let pr = matches!(event.as_str(), "pull_request" | "") || !args.is_empty();
+    report(
+        "GITHUB_OUTPUT",
+        &format!(
+            "bazel={}\nfixtures={}\nsuites={suites:?}",
+            native && pr,
+            fixtures && pr && nodes.is_some()
+        ),
+    )?;
     report(
         "GITHUB_STEP_SUMMARY",
         &format!(

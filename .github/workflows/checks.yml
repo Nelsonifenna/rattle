@@ -28,6 +28,8 @@ jobs:
   changes:
     runs-on: ubuntu-24.04
     outputs:
+      bazel: ${{ steps.select.outputs.bazel }}
+      fixtures: ${{ steps.select.outputs.fixtures }}
       lint: ${{ steps.select.outputs.lint }}
       python: ${{ steps.select.outputs.python }}
       helpers: ${{ steps.select.outputs.helpers }}
@@ -217,11 +219,81 @@ jobs:
           bash -n docs/install
           bash tools/tolk/tests/compat/installer.sh
 
+  bazel:
+    needs: changes
+    if: needs.changes.outputs.bazel == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 330
+    permissions:
+      contents: read
+      attestations: read
+    outputs:
+      isolated: ${{ steps.impact.outputs.isolated }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - run: .github/scripts/runner.sh
+      - name: Install reference compiler
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash docs/install --tag 1.0.0-alpha.2 --prefix "$RUNNER_TEMP/reference"
+      - name: Restore Bazel actions for this PR
+        id: actions-cache
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          path: ${{ runner.temp }}/bazel-actions
+          key: bazel-9.3.1-alpha2-ubuntu24-x64-pr-${{ github.event.pull_request.number }}
+      - name: Select and run affected Bazel tests
+        id: impact
+        env:
+          RUN_BAZEL_TESTS: '1'
+          BAZEL_DISK_CACHE: ${{ runner.temp }}/bazel-actions
+        run: |
+          cargo run -q --locked --offline --manifest-path tools/ci/Cargo.toml -- impact HEAD^1 HEAD \
+            "$RUNNER_TEMP/reference/share/rattle/1.0.0-alpha.2/source/rattle/build/rattle" \
+            "$RUNNER_TEMP/bazel-impact"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: bazel-impact-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/bazel-impact/result.json
+            ${{ runner.temp }}/bazel-impact/targets.txt
+            ${{ runner.temp }}/bazel-impact/tests.txt
+
+      - name: Save first successful test cache for this PR
+        if: steps.actions-cache.outputs.cache-hit != 'true' && steps.impact.outputs.executed == 'true'
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          path: ${{ runner.temp }}/bazel-actions
+          key: ${{ steps.actions-cache.outputs.cache-primary-key }}
+
   tolk:
     needs: changes
     if: >-
-      needs.changes.outputs.unit == 'true' || needs.changes.outputs.acceptance == 'true' ||
-      needs.changes.outputs.accounting == 'true'
+      needs.changes.outputs.fixtures != 'true' &&
+      (needs.changes.outputs.unit == 'true' || needs.changes.outputs.acceptance == 'true' ||
+      needs.changes.outputs.accounting == 'true')
+    permissions:
+      contents: read
+      attestations: read
+      code-quality: write
+    uses: ./.github/workflows/tolk.yml
+    with:
+      unit: ${{ needs.changes.outputs.unit == 'true' }}
+      acceptance: ${{ needs.changes.outputs.acceptance == 'true' }}
+      accounting: ${{ needs.changes.outputs.accounting == 'true' }}
+
+  tolk-fallback:
+    needs: [changes, bazel]
+    if: >-
+      !cancelled() && needs.changes.result == 'success' &&
+      needs.changes.outputs.fixtures == 'true' &&
+      (needs.bazel.result != 'success' || needs.bazel.outputs.isolated != 'true') &&
+      (needs.changes.outputs.unit == 'true' || needs.changes.outputs.acceptance == 'true' ||
+      needs.changes.outputs.accounting == 'true')
     permissions:
       contents: read
       attestations: read

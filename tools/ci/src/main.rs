@@ -1,4 +1,5 @@
 mod documentation;
+mod impact;
 mod inputs;
 mod plan;
 use std::{
@@ -106,6 +107,7 @@ fn main() -> Result<()> {
             Ok(())
         }
         Some("tvm-inputs") => plan::tvm(io::stdin().lines().collect::<io::Result<_>>()?),
+        Some("impact") if rest.len() == 4 => impact::compare(rest),
         Some("package") if rest.is_empty() => package(),
         Some("documentation") => documentation::validate(),
         Some("helpers") => {
@@ -117,7 +119,7 @@ fn main() -> Result<()> {
             Ok(())
         }
         Some("release") => release(rest),
-        _ => Err("expected affected, verify, compiler, documentation, helpers, tvm-inputs, package or release".into()),
+        _ => Err("expected affected, verify, compiler, documentation, helpers, tvm-inputs, impact, package or release".into()),
     }
 }
 

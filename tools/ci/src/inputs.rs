@@ -20,6 +20,13 @@ pub fn native(p: &str) -> bool {
         .any(|d| p.starts_with(d))
         && !auxiliary(p)
 }
+pub fn fixture(p: &str) -> bool {
+    p.starts_with("rattle/tests/programs/")
+        && !p.starts_with("rattle/tests/programs/cat/")
+        && [".rt", ".antt", "/output"]
+            .iter()
+            .any(|end| p.ends_with(end))
+}
 pub fn skill(p: &str) -> bool {
     p.starts_with("skills/") && p.ends_with("/SKILL.md") && p.matches('/').count() == 2
 }
