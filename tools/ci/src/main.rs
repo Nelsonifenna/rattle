@@ -1,4 +1,3 @@
-mod codeql;
 mod documentation;
 mod impact;
 mod inputs;
@@ -101,7 +100,6 @@ fn main() -> Result<()> {
     let args: Vec<_> = env::args().skip(1).collect();
     let rest = args.get(1..).unwrap_or_default();
     match args.first().map(String::as_str) {
-        Some("codeql") => codeql::select(rest),
         Some("affected") => plan::affected(rest),
         Some("verify") => plan::verify(),
         Some("compiler") if rest.len() == 1 => {
@@ -121,7 +119,7 @@ fn main() -> Result<()> {
             Ok(())
         }
         Some("release") => release(rest),
-        _ => Err("expected codeql, affected, verify, compiler, documentation, helpers, tvm-inputs, impact, package or release".into()),
+        _ => Err("expected affected, verify, compiler, documentation, helpers, tvm-inputs, impact, package or release".into()),
     }
 }
 
