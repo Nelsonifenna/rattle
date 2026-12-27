@@ -16,3 +16,9 @@ For WebAssembly, start with the [rattle-wasm skill](skills/rattle-wasm/SKILL.md)
 Follow the [project setup](docs/llms.txt) for the release pin and prebuilt tools
 
 Only [build the toolchain from source](rattle/README.md#building-from-source) on request and check for `rattle/build/rattle` first as a full bootstrap takes hours
+
+## Working while CI runs
+
+Check the current PR head and the failing jobs with a single `gh pr checks <number>` snapshot. Keep working on independent changes and tests while CodeQL Rust runs. A longer runtime than a previous scan alone does not establish a failure or a stalled runner. Check the current step, logs and timeout before diagnosing a stall
+
+Report pending checks explicitly with a link to the run. Wait when the user requests monitoring or the next operation requires the result. Respect required checks and approvals. Do not retry, cancel or bypass a scan solely because it is slow
