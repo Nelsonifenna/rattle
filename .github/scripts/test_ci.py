@@ -20,7 +20,7 @@ class SelectionTest(unittest.TestCase):
 
     def test_docs_and_executable_inputs(self):
         self.assertEqual(self.checks("README.md", "docs/index.html", "docs/social/preview.svg"), set())
-        self.assertEqual(self.checks("docs/install", "docs/llms.txt"), {"installer"})
+        self.assertEqual(self.checks("docs/install", "docs/llms.txt"), {"installer", "callers"})
         self.assertEqual(self.checks("spec/tolk.spec.md"), {"unit"})
 
     def test_tolk_guide_prose_keeps_mixed_changes_and_specs(self):
@@ -79,6 +79,10 @@ class SelectionTest(unittest.TestCase):
                          {"bootstrap", "acceptance", "accounting"})
         self.assertIn("installer", self.checks("rattle/tests/first_programs/hello/src/main.rt"))
 
+    def test_caller_contract_fixture_inputs(self):
+        self.assertEqual(self.checks("tools/contract-upgrade/check.mjs"), {"callers"})
+        self.assertEqual(self.checks("tools/contract-upgrade/providers/base/src/lib.rt"), {"callers"})
+
     def test_tvm_inputs(self):
         for path in ["tools/tvm/cli.ts", "tools/tvm/lib/data.ts", "tvm-model/sources.lock.json",
                      "tvm-model/consumer/src/Lib.antt", "tvm-model/profiles/cp0-arith-v1.json",
@@ -97,7 +101,7 @@ class SelectionTest(unittest.TestCase):
         self.assertEqual(self.checks("tools/tolk/research/accounting/model.rt"), {"unit", "accounting"})
         self.assertEqual(self.checks("tools/tolk/examples/pair/Acton.toml"), ci.TOLK)
         self.assertEqual(self.checks("tools/tolk/package-lock.json", "docs/install"),
-                         ci.TOLK | {"installer", "tvm"})
+                         ci.TOLK | {"installer", "tvm", "callers"})
 
     def test_wasm_installer_fixture(self):
         self.assertEqual(self.checks("tools/wasm/proofs/check.mjs"), {"wasm"})
@@ -116,7 +120,7 @@ class SelectionTest(unittest.TestCase):
                      "tools/contracts/adapters/acki/escrow/src/lib.rs"]:
             with self.subTest(path=path):
                 self.assertEqual(self.checks(path), {"contracts"})
-        self.assertEqual(self.checks("tools/contracts/README.md", "docs/install"), {"contracts", "installer"})
+        self.assertEqual(self.checks("tools/contracts/README.md", "docs/install"), {"contracts", "installer", "callers"})
 
     def test_manual_unknown_and_broken_diff(self):
         self.assertEqual(self.checks(event="workflow_dispatch"), set(ci.ALL))
@@ -169,4 +173,4 @@ class SelectionTest(unittest.TestCase):
             snapshot()
             self.assertTrue(ci.compiler_changed(base))
             self.assertEqual(selected(ci.plan("pull_request", base, False)),
-                             {"helpers", "antt", "bootstrap", "acceptance", "accounting", "installer", "tvm"})
+                             {"helpers", "antt", "bootstrap", "acceptance", "accounting", "installer", "tvm", "callers"})

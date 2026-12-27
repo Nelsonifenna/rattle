@@ -1,0 +1,6 @@
+#[total]
+pub fn f(x: u32, y: u32) -> u32
+    ensures { (x ≤ result) × (y ≤ result) }
+{
+    if x < y { y } else { x }
+}

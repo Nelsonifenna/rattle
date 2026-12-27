@@ -1,0 +1,7 @@
+#[total]
+pub fn keep(input: u32) -> u32
+    requires { input < 50 }
+    ensures { input ≤ result }
+{
+    provider::f(input)
+}

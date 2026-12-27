@@ -1,0 +1,6 @@
+#[total]
+pub fn keep() -> u32
+    ensures { 75 ≤ result }
+{
+    provider::f(75)
+}

@@ -1,0 +1,6 @@
+#[total]
+pub fn keep() -> u16
+    ensures { result ≡ 10 }
+{
+    provider::f(10, 0, 0, 0, 0, 0, 0, 0)
+}

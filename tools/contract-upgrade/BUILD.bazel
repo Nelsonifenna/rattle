@@ -1,0 +1,3 @@
+load(":callers.bzl", "check_callers")
+
+check_callers()
