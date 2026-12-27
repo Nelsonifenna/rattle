@@ -78,6 +78,37 @@ def check_cases(report, history, journal):
             "Wrong route totals")
 
 
+def block_copies(root):
+    """Prefer a shared block even when the overlap starts on a later page."""
+    copies = defaultdict(list)
+    for page in sorted((root / "captures").glob("*/rpc/*.response.json")):
+        edges = read(page)["data"]["blockchain"]["blocks"]["edges"]
+        for pos, edge in enumerate(edges):
+            copies[edge["node"]["block_id"]].append((page.relative_to(root), pos))
+    return max(copies.values(), key=len)
+
+
+def change_block(root, copies, name):
+    request = read(root / "request.json")
+    for page, pos in copies:
+        response = root / page
+        cap = response.parents[1]
+        doc = read(response)
+        edge = doc["data"]["blockchain"]["blocks"]["edges"][pos]
+        if name == "cursor":
+            cursor = edge["cursor"]
+            edge["cursor"] = cursor[:-1] + f"{int(cursor[-1], 16) ^ 1:x}"
+        else:
+            field, offset = ("block_merkle_tree_leaves", 9) if name == "leaf" else ("proof_block_refs", 0)
+            words = edge["node"][field]
+            words[offset] = f"{int(words[offset], 16) ^ 1:064x}"
+        # Keep the page compact so the mutation fits the original input budget.
+        response.write_text(json.dumps(doc, separators=(",", ":"), ensure_ascii=False))
+        (cap / "index.json").write_bytes(index(cap))
+        request["captures"][int(cap.name)] = digest(cap / "index.json")
+    write(root / "request.json", request)
+
+
 def challenge(root, expected, journal, window, tmp):
     def audit(path, status, code):
         invoke(status, "audit", "avm-history", "--evidence", root, "--index-sha256", expected,
@@ -103,7 +134,14 @@ def challenge(root, expected, journal, window, tmp):
         else:
             audit(path, 4, "ROUTE_MISMATCH")
 
-    for name in (["wire", "cursor", "parent", "leaf"] if window else ["wire"]):
+    changes = {"wire": []}
+    if window:
+        copies = block_copies(root)
+        # Staging compares copies before the SDK checks the parent and leaf.
+        changes.update(cursor=copies[:1], parent=copies, leaf=copies)
+        if len(copies) > 1:
+            changes["conflict"] = copies[:1]
+    for name, locations in changes.items():
         changed = tmp / f"changed-{name}"
         shutil.copytree(root, changed)
         code = "HISTORY_REPLAY_MISMATCH"
@@ -112,26 +150,14 @@ def challenge(root, expected, journal, window, tmp):
             report["findings"]["routes"]["cases"][0]["wireHex"] += "00"
             write(changed / "report.json", report)
         else:
-            cap = changed / "captures/000"
-            response = cap / "rpc/000.response.json"
-            doc = read(response)
-            edge = doc["data"]["blockchain"]["blocks"]["edges"][0]
-            code = "HISTORY_WORKER_FAILED"
-            if name == "cursor":
-                edge["cursor"] += "0"
-                code = "INVALID_INPUT"
-            else:
-                refs, pos = ("proof_block_refs", 0) if name == "parent" else ("block_merkle_tree_leaves", 9)
-                word = edge["node"][refs][pos]
-                edge["node"][refs][pos] = f"{int(word, 16) ^ 1:064x}"
-            write(response, doc)
-            (cap / "index.json").write_bytes(index(cap))
-            req = read(changed / "request.json")
-            req["captures"][0] = digest(cap / "index.json")
-            write(changed / "request.json", req)
+            change_block(changed, locations, name)
+            code = "HISTORY_WORKER_FAILED" if name in {"parent", "leaf"} else "INVALID_INPUT"
         (changed / "index.json").write_bytes(index(changed))
-        invoke(5, "audit", "avm-history", "--evidence", changed, "--index-sha256",
-               digest(changed / "index.json"), code=code)
+        result = invoke(5, "audit", "avm-history", "--evidence", changed, "--index-sha256",
+                        digest(changed / "index.json"), code=code)
+        if name == "conflict":
+            require(result["error"]["message"] == "Conflicting observations of the same block",
+                    "Expected the two observations to disagree at staging")
 
 
 def main():

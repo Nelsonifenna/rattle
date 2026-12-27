@@ -48,6 +48,8 @@ python3 -B acceptance/avm_routes.py "$run/history" "$index" "$run/stand/routes.j
 
 The [independent checks](../../../acceptance/avm_routes.py) need Python 3 and `jsonschema`. They recompute the SHELL totals, compare both routes with the SDK queues and reject changed evidence
 
+Try `--block-count 1` and `--block-count 2` on Shellnet with `--before 1797789633`. Pass the second window to `history --routes` with `--peer`. Expect two blocks and one call. The driver rejects conflicting copies. The SDK rejects a changed parent or Merkle leaf 9 across all copies
+
 For a reserve of 106 SHELL the local budget is 1,031,871,955 FUEL. The split budget is 106,000,000. At 1,032 SHELL both reach the cap. The journal keeps the rules and budgets. Actual usage, charges and the outcome stay unknown
 
 ## Check payment reserves
