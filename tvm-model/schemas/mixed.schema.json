@@ -1,0 +1,25 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["schema", "generator", "seed", "programs"],
+    "properties": {
+        "schema": {
+            "const": "tvm.mixed.v1"
+        },
+        "generator": {
+            "const": "cp0-mixed-v1"
+        },
+        "seed": {
+            "const": 3235774483
+        },
+        "programs": {
+            "type": "array",
+            "minItems": 256,
+            "maxItems": 256,
+            "items": {
+                "$ref": "request.schema.json"
+            }
+        }
+    }
+}

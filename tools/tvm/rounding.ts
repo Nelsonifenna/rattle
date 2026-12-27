@@ -31,7 +31,9 @@ const requests = inputs.flatMap(([a, b]) =>
     }))
 )
 const gas = '1000000'
-const header = { schema: 'tvm.rounding.v1', fift: lock.fift, gas }
+// rounding.v1 came from the original build. The mixed corpus has its own pin.
+const { globalVersion, mode, referenceBuildSha256 } = lock.fift
+const header = { schema: 'tvm.rounding.v1', fift: { globalVersion, mode, referenceBuildSha256 }, gas }
 export type Capture = typeof header & { rows: Array<(typeof requests)[number] & { stdout: string }> }
 
 function capture(sources: string): Capture {

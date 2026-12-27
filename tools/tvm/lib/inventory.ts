@@ -3,6 +3,8 @@ import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { canonical, digest, hash, model, read, requireEvidence } from './data.ts'
 import { sites } from './counter.ts'
+import { mixedFile, replayMixed } from './mixed.ts'
+import { decoderRoots, instance, operation } from './p02.ts'
 import { profile } from './profile.ts'
 import { checkEvidence, checkSources, lock } from './sources.ts'
 import { checkVectors, captureFile, type Corpus } from './vectors.ts'
@@ -28,7 +30,16 @@ type Origin = {
     proofRoots: string[]
     ton: { path: string; symbol: string }
 }
+type Decoder = {
+    obligation: 'P02'
+    target: string
+    constructor: string
+    encodings: string[]
+    roots: string[]
+    examples: string
+}
 type Coverage = {
+    decoder?: Decoder
     id: string
     family: string
     cp: 0
@@ -110,6 +121,58 @@ export function leanRows(text: string) {
     return rows
 }
 
+// A decoded suffix may never execute. Keep all encodings for P02 and
+// count only reached instructions in the mixed run and control columns.
+export function instructionEvidence() {
+    const covered = checkVectors(read<Corpus>(captureFile))
+    const { inputs, results } = replayMixed(
+        readFileSync(mixedFile),
+        lock.evidence['fixtures/cp0-arith-v1/mixed-captures.json'],
+        lock.fift.mixedBuildSha256
+    )
+    const encodings = new Map<string, Set<string>>()
+    const constructors = new Map<string, string>()
+    for (const [i, input] of inputs.entries()) {
+        const { instructions } = instance(Buffer.from(JSON.stringify(input))).witness
+        for (const row of instructions) {
+            const set = encodings.get(row.id) ?? new Set<string>()
+            set.add(row.bits)
+            encodings.set(row.id, set)
+            constructors.set(row.id, operation(row).split(' ')[0])
+        }
+        const { trace, outcome } = results[i]
+        const reached = new Set(trace.events.flatMap((e) => (e.instruction ? [e.instruction.id] : [])))
+        for (const id of reached) {
+            const record = covered.get(id)
+            requireEvidence(record, 'Unexpected mixed instruction ' + id)
+            const cases = outcome.exitCode === 0 ? record.positive : record.controls
+            cases.push(input.case)
+        }
+    }
+    const result = new Map<string, { positive: string[]; controls: string[]; decoder: Decoder }>()
+    for (const [id, cases] of covered) {
+        const bits = encodings.get(id)
+        requireEvidence(
+            bits?.size === (id === 'PUSHINT_4' ? 16 : id === 'PUSHINT_8' ? 256 : 1),
+            'Missing encoding for ' + id
+        )
+        result.set(id, {
+            ...cases,
+            decoder: {
+                obligation: 'P02',
+                target: 'tvm.Program.decode',
+                constructor: 'tvm.Program.' + constructors.get(id),
+                encodings: [...bits].sort(),
+                roots: decoderRoots,
+                examples: 'TvmConsumer.Batch.checked'
+            }
+        })
+    }
+    return result
+}
+
+const assumptions = ['cp0-arith-v1', 'oracle60-v1', 'native.nat']
+
 export function buildCoverage(dir: string): Coverage[] {
     checkSources(dir)
     const lean = join(dir, 'tvm-lean')
@@ -131,7 +194,7 @@ export function buildCoverage(dir: string): Coverage[] {
         catalogue(join(dir, 'catalogue/gen/tvm-specification.json')).map((row) => [row.name, row])
     )
     const changes: string[] = []
-    const evidence = checkVectors(read<Corpus>(captureFile))
+    const evidence = instructionEvidence()
     const result = original.map((base): Coverage => {
         const id = base.name
         const row = reviewed.get(id),
@@ -203,13 +266,14 @@ export function buildCoverage(dir: string): Coverage[] {
             handler: origin?.symbol ?? null,
             variant: origin?.variant ?? null,
             antt: origin?.target ?? null,
+            ...(vectors ? { decoder: vectors.decoder } : {}),
             positive: vectors?.positive ?? [],
             controls: vectors?.controls ?? [],
             references: vectors ? ['lean', 'fift'] : [],
             proofRoots: origin?.proofRoots ?? [],
-            assumptions: [],
+            assumptions: vectors ? assumptions : [],
             limitation: vectors
-                ? 'reference-only'
+                ? 'decoder-and-examples'
                 : sites.some((s) => s.id === id)
                   ? 'disassembly-only'
                   : 'outside-profile'
@@ -230,7 +294,8 @@ export function summary(rows: Coverage[]) {
     const members = rows.filter((row) => Object.hasOwn(profile.instructions, row.id))
     const counts = (set: Coverage[]) => ({
         ids: set.length,
-        decoded: set.filter((row) => row.limitation === 'reference-only').length,
+        decoded: set.filter((row) => row.decoder).length,
+        encodings: set.reduce((n, row) => n + (row.decoder?.encodings.length ?? 0), 0),
         modelled: set.filter((row) => row.antt !== null).length,
         compared: set.filter((row) => row.references.includes('lean') && row.references.includes('fift'))
             .length,
@@ -245,6 +310,33 @@ export function summary(rows: Coverage[]) {
         withoutPositive: members.filter((r) => !r.positive.length).map((r) => r.id)
     }
 }
+export function checkRow(r: Coverage, covered: ReturnType<typeof instructionEvidence>) {
+    const evidence = covered.get(r.id)
+    const variant = profile.instructions[r.id]
+    requireEvidence(
+        r.cp === 0 &&
+            Boolean(evidence) === Boolean(variant) &&
+            (!variant || variant === origins[r.id]?.variant) &&
+            r.handler === (origins[r.id]?.symbol ?? null) &&
+            r.variant === (origins[r.id]?.variant ?? null) &&
+            r.limitation ===
+                (evidence
+                    ? 'decoder-and-examples'
+                    : sites.some((s) => s.id === r.id)
+                      ? 'disassembly-only'
+                      : 'outside-profile') &&
+            canonical(r.positive) === canonical(evidence?.positive ?? []) &&
+            canonical(r.controls) === canonical(evidence?.controls ?? []) &&
+            canonical(r.references) === canonical(evidence ? ['lean', 'fift'] : []) &&
+            canonical(r.decoder) === canonical(evidence?.decoder) &&
+            canonical(r.assumptions) === canonical(evidence ? assumptions : []) &&
+            r.antt === (evidence ? 'tvm.Program.apply-op' : null) &&
+            r.antt === (origins[r.id]?.target ?? null) &&
+            r.proofRoots.length === 0,
+        'Unsupported evidence for ' + r.id
+    )
+}
+
 export function checkInventory(sources?: string) {
     checkEvidence()
     const rows = read<Coverage[]>(coverageFile)
@@ -254,7 +346,7 @@ export function checkInventory(sources?: string) {
         'CP0 instruction count'
     )
     requireEvidence(fingerprint(rows) === lock.inventorySha256, 'CP0 fingerprint')
-    const covered = checkVectors(read<Corpus>(captureFile))
+    const covered = instructionEvidence()
     requireEvidence(
         canonical(Object.keys(origins).sort()) ===
             canonical([...Object.keys(profile.instructions), ...sites.map((s) => s.id)].sort()),
@@ -262,27 +354,7 @@ export function checkInventory(sources?: string) {
     )
     for (const r of rows) {
         counts[r.family] = (counts[r.family] ?? 0) + 1
-        const evidence = covered.get(r.id)
-        const variant = profile.instructions[r.id]
-        requireEvidence(
-            r.cp === 0 &&
-                Boolean(evidence) === Boolean(variant) &&
-                (!variant || variant === origins[r.id]?.variant) &&
-                r.handler === (origins[r.id]?.symbol ?? null) &&
-                r.variant === (origins[r.id]?.variant ?? null) &&
-                r.limitation ===
-                    (evidence
-                        ? 'reference-only'
-                        : sites.some((s) => s.id === r.id)
-                          ? 'disassembly-only'
-                          : 'outside-profile') &&
-                canonical(r.positive) === canonical(evidence?.positive ?? []) &&
-                canonical(r.controls) === canonical(evidence?.controls ?? []) &&
-                canonical(r.references) === canonical(evidence ? ['lean', 'fift'] : []) &&
-                r.antt === null &&
-                r.proofRoots.length === 0,
-            'Unsupported evidence for ' + r.id
-        )
+        checkRow(r, covered)
     }
     requireEvidence(canonical(counts) === canonical(lock.families), 'CP0 family counts')
     if (sources)

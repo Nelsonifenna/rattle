@@ -1,0 +1,47 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["schema", "binaries", "adapterSha256", "captures"],
+    "$defs": {
+        "sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+        }
+    },
+    "properties": {
+        "schema": {
+            "const": "tvm.captures.v1"
+        },
+        "binaries": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["lean", "lake", "fift"],
+            "properties": {
+                "lean": {
+                    "$ref": "#/$defs/sha256"
+                },
+                "lake": {
+                    "$ref": "#/$defs/sha256"
+                },
+                "fift": {
+                    "$ref": "#/$defs/sha256"
+                }
+            }
+        },
+        "adapterSha256": {
+            "$ref": "#/$defs/sha256"
+        },
+        "captures": {
+            "type": "object",
+            "minProperties": 256,
+            "maxProperties": 256,
+            "additionalProperties": false,
+            "patternProperties": {
+                "^m(?:[01][0-9]{2}|2[0-4][0-9]|25[0-5])$": {
+                    "$ref": "capture.schema.json"
+                }
+            }
+        }
+    }
+}

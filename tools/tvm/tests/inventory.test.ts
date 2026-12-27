@@ -1,7 +1,15 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { read } from '../lib/data.ts'
-import { checkInventory, coverageFile, fingerprint, summary, leanRows } from '../lib/inventory.ts'
+import {
+    checkInventory,
+    checkRow,
+    instructionEvidence,
+    coverageFile,
+    fingerprint,
+    summary,
+    leanRows
+} from '../lib/inventory.ts'
 import { lock } from '../lib/sources.ts'
 import { captureFile, checkVectors, type Corpus } from '../lib/vectors.ts'
 
@@ -13,14 +21,15 @@ test('counts successful programs, exception controls and proof roots separately'
     assert.deepEqual(report.profile, {
         ids: 12,
         decoded: 12,
-        modelled: 0,
+        encodings: 282,
+        modelled: 12,
         compared: 12,
         checked: 0,
-        positive: 11,
-        controls: 5,
+        positive: 12,
+        controls: 12,
         untested: 0
     })
-    assert.deepEqual(report.withoutPositive, ['PUSHNAN'])
+    assert.deepEqual(report.withoutPositive, [])
     assert.deepEqual(report.all, { ...report.profile, ids: 919, untested: 907 })
     assert.equal(report.proof, 'not-run')
     assert.equal(report.acceptance, 'pending')
@@ -54,4 +63,26 @@ test('missing or altered runs cannot supply instruction coverage', () => {
     assert.throws(() => checkVectors(altered), /Vector count/)
     corpus.binaries.lean = '0'.repeat(64)
     assert.throws(() => checkVectors(corpus), /binary mismatch/)
+})
+
+test('The ledger separates decoding from reached examples and general instruction proofs', () => {
+    const evidence = instructionEvidence()
+    const tiny = rows.find((row) => row.id === 'PUSHINT_4')!
+    const signed = rows.find((row) => row.id === 'PUSHINT_8')!
+    const dup = rows.find((row) => row.id === 'DUP')!
+    // m007 reaches DUP before SUB fails. Underflow in m013 and a
+    // one-short budget in m015 both prevent the later DUP.
+    assert.ok(dup.controls.includes('m007'))
+    assert.ok(!dup.controls.includes('m013') && !dup.controls.includes('m015'))
+    assert.equal(tiny.decoder?.encodings.length, 16)
+    assert.equal(signed.decoder?.encodings.length, 256)
+    for (const forged of [
+        { ...tiny, decoder: signed.decoder },
+        { ...tiny, decoder: { ...tiny.decoder!, roots: tiny.decoder!.roots.slice(1) } },
+        { ...tiny, decoder: { ...tiny.decoder!, encodings: tiny.decoder!.encodings.slice(1) } },
+        { ...dup, controls: [...dup.controls, 'm013'] },
+        { ...dup, proofRoots: ['TvmConsumer.Batch.checked'] },
+        { ...dup, antt: null }
+    ])
+        assert.throws(() => checkRow(forged, evidence), /Unsupported evidence/)
 })

@@ -16,7 +16,7 @@ type Sources = {
     families: Record<string, number>
     platform: string
     lean: { version: string; leanSha256: string; lakeSha256: string }
-    fift: { mode: number; globalVersion: number; referenceBuildSha256: string }
+    fift: { mode: number; globalVersion: number; referenceBuildSha256: string; mixedBuildSha256: string }
     counter: {
         acton: string
         actonSha256: string

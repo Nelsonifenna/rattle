@@ -5,9 +5,9 @@
     "sha256": "ba23097184bcb27e8ae772319011d4ea680ce774ee9a41e1e63917ca25715873",
     "symbol": "execInstrStackPushInt",
     "status": "external",
-    "target": null,
+    "target": "tvm.Program.apply-op",
     "proofRoots": [],
-    "reason": "Reference handler, AnTT port pending",
+    "reason": "External Lean reference for the corresponding AnTT handler. Decoding and finite examples have separate roots in coverage.json",
     "ton": {
       "path": "crypto/vm/arithops.cpp",
       "symbol": "exec_push_tinyint4"
@@ -15,7 +15,7 @@
     "registers": "No direct control register write on success",
     "controlFlow": "Continue on success, transfer exceptions to c2",
     "versionScope": "TON global version 19, the Lean reference has no version switch",
-    "gasScope": "Whole program observations on the listed vectors"
+    "gasScope": "Whole-program observations on the fixed and generated requests"
   },
   "PUSHINT_8": {
     "variant": "80xx",
@@ -23,9 +23,9 @@
     "sha256": "ba23097184bcb27e8ae772319011d4ea680ce774ee9a41e1e63917ca25715873",
     "symbol": "execInstrStackPushInt",
     "status": "external",
-    "target": null,
+    "target": "tvm.Program.apply-op",
     "proofRoots": [],
-    "reason": "Reference handler, AnTT port pending",
+    "reason": "External Lean reference for the corresponding AnTT handler. Decoding and finite examples have separate roots in coverage.json",
     "ton": {
       "path": "crypto/vm/arithops.cpp",
       "symbol": "exec_push_tinyint8"
@@ -33,7 +33,7 @@
     "registers": "No direct control register write on success",
     "controlFlow": "Continue on success, transfer exceptions to c2",
     "versionScope": "TON global version 19, the Lean reference has no version switch",
-    "gasScope": "Whole program observations on the listed vectors"
+    "gasScope": "Whole-program observations on the fixed and generated requests"
   },
   "PUSHNAN": {
     "variant": "83ff",
@@ -41,9 +41,9 @@
     "sha256": "ba23097184bcb27e8ae772319011d4ea680ce774ee9a41e1e63917ca25715873",
     "symbol": "execInstrStackPushInt",
     "status": "external",
-    "target": null,
+    "target": "tvm.Program.apply-op",
     "proofRoots": [],
-    "reason": "Reference handler, AnTT port pending",
+    "reason": "External Lean reference for the corresponding AnTT handler. Decoding and finite examples have separate roots in coverage.json",
     "ton": {
       "path": "crypto/vm/arithops.cpp",
       "symbol": "exec_push_nan"
@@ -51,7 +51,7 @@
     "registers": "No direct control register write on success",
     "controlFlow": "Continue on success, transfer exceptions to c2",
     "versionScope": "TON global version 19, the Lean reference has no version switch",
-    "gasScope": "Whole program observations on the listed vectors"
+    "gasScope": "Whole-program observations on the fixed and generated requests"
   },
   "ADD": {
     "variant": "a0",
@@ -59,9 +59,9 @@
     "sha256": "070f0d3ec881574dea2340d24d7402a0fa221bc8044aa4ec41d77dce930faff3",
     "symbol": "execInstrArithAdd",
     "status": "external",
-    "target": null,
+    "target": "tvm.Program.apply-op",
     "proofRoots": [],
-    "reason": "Reference handler, AnTT port pending",
+    "reason": "External Lean reference for the corresponding AnTT handler. Decoding and finite examples have separate roots in coverage.json",
     "ton": {
       "path": "crypto/vm/arithops.cpp",
       "symbol": "exec_add"
@@ -69,7 +69,7 @@
     "registers": "No direct control register write on success",
     "controlFlow": "Continue on success, transfer exceptions to c2",
     "versionScope": "TON global version 19, the Lean reference has no version switch",
-    "gasScope": "Whole program observations on the listed vectors"
+    "gasScope": "Whole-program observations on the fixed and generated requests"
   },
   "QADD": {
     "variant": "b7a0",
@@ -77,9 +77,9 @@
     "sha256": "3b462691fafba042f14ae1376d5998880ef2274dd4ce7662be8e2b5a96e08756",
     "symbol": "execInstrArithQadd",
     "status": "external",
-    "target": null,
+    "target": "tvm.Program.apply-op",
     "proofRoots": [],
-    "reason": "Reference handler, AnTT port pending",
+    "reason": "External Lean reference for the corresponding AnTT handler. Decoding and finite examples have separate roots in coverage.json",
     "ton": {
       "path": "crypto/vm/arithops.cpp",
       "symbol": "exec_add"
@@ -87,7 +87,7 @@
     "registers": "No direct control register write on success",
     "controlFlow": "Continue on success, transfer exceptions to c2",
     "versionScope": "TON global version 19, the Lean reference has no version switch",
-    "gasScope": "Whole program observations on the listed vectors"
+    "gasScope": "Whole-program observations on the fixed and generated requests"
   },
   "SUB": {
     "variant": "a1",
@@ -95,9 +95,9 @@
     "sha256": "1b964a35efe3d67881dbffaa3d4a6ff8e971848489685ac078a39db8116a82f4",
     "symbol": "execInstrArithSub",
     "status": "external",
-    "target": null,
+    "target": "tvm.Program.apply-op",
     "proofRoots": [],
-    "reason": "Reference handler, AnTT port pending",
+    "reason": "External Lean reference for the corresponding AnTT handler. Decoding and finite examples have separate roots in coverage.json",
     "ton": {
       "path": "crypto/vm/arithops.cpp",
       "symbol": "exec_sub"
@@ -105,7 +105,7 @@
     "registers": "No direct control register write on success",
     "controlFlow": "Continue on success, transfer exceptions to c2",
     "versionScope": "TON global version 19, the Lean reference has no version switch",
-    "gasScope": "Whole program observations on the listed vectors"
+    "gasScope": "Whole-program observations on the fixed and generated requests"
   },
   "NEGATE": {
     "variant": "a3",
@@ -113,9 +113,9 @@
     "sha256": "60e89ff66012965d8eefbaa52e34f3fd3e277a750c8c8832df44e3faee3117f4",
     "symbol": "execInstrArithNegate",
     "status": "external",
-    "target": null,
+    "target": "tvm.Program.apply-op",
     "proofRoots": [],
-    "reason": "Reference handler, AnTT port pending",
+    "reason": "External Lean reference for the corresponding AnTT handler. Decoding and finite examples have separate roots in coverage.json",
     "ton": {
       "path": "crypto/vm/arithops.cpp",
       "symbol": "exec_negate"
@@ -123,7 +123,7 @@
     "registers": "No direct control register write on success",
     "controlFlow": "Continue on success, transfer exceptions to c2",
     "versionScope": "TON global version 19, the Lean reference has no version switch",
-    "gasScope": "Whole program observations on the listed vectors"
+    "gasScope": "Whole-program observations on the fixed and generated requests"
   },
   "MUL": {
     "variant": "a8",
@@ -131,9 +131,9 @@
     "sha256": "0e0932960319a2a3af55e036b050299a365ff4c29ed07b37c83340f8a53cdb11",
     "symbol": "execInstrArithMul",
     "status": "external",
-    "target": null,
+    "target": "tvm.Program.apply-op",
     "proofRoots": [],
-    "reason": "Reference handler, AnTT port pending",
+    "reason": "External Lean reference for the corresponding AnTT handler. Decoding and finite examples have separate roots in coverage.json",
     "ton": {
       "path": "crypto/vm/arithops.cpp",
       "symbol": "exec_mul"
@@ -141,7 +141,7 @@
     "registers": "No direct control register write on success",
     "controlFlow": "Continue on success, transfer exceptions to c2",
     "versionScope": "TON global version 19, the Lean reference has no version switch",
-    "gasScope": "Whole program observations on the listed vectors"
+    "gasScope": "Whole-program observations on the fixed and generated requests"
   },
   "MULDIV": {
     "variant": "a984",
@@ -149,9 +149,9 @@
     "sha256": "c278b98044f85236b6a9b30870673a3a8d7da2d1167343304a897b4fca9763b9",
     "symbol": "execInstrArithMulDivMod",
     "status": "external",
-    "target": null,
+    "target": "tvm.Program.apply-op",
     "proofRoots": [],
-    "reason": "Reference handler, AnTT port pending",
+    "reason": "External Lean reference for the corresponding AnTT handler. Decoding and finite examples have separate roots in coverage.json",
     "ton": {
       "path": "crypto/vm/arithops.cpp",
       "symbol": "exec_muldivmod"
@@ -159,7 +159,7 @@
     "registers": "No direct control register write on success",
     "controlFlow": "Continue on success, transfer exceptions to c2",
     "versionScope": "TON global version 19, the Lean reference has no version switch",
-    "gasScope": "Whole program observations on the listed vectors"
+    "gasScope": "Whole-program observations on the fixed and generated requests"
   },
   "MULDIVC": {
     "variant": "a986",
@@ -167,9 +167,9 @@
     "sha256": "c278b98044f85236b6a9b30870673a3a8d7da2d1167343304a897b4fca9763b9",
     "symbol": "execInstrArithMulDivMod",
     "status": "external",
-    "target": null,
+    "target": "tvm.Program.apply-op",
     "proofRoots": [],
-    "reason": "Reference handler, AnTT port pending",
+    "reason": "External Lean reference for the corresponding AnTT handler. Decoding and finite examples have separate roots in coverage.json",
     "ton": {
       "path": "crypto/vm/arithops.cpp",
       "symbol": "exec_muldivmod"
@@ -177,7 +177,7 @@
     "registers": "No direct control register write on success",
     "controlFlow": "Continue on success, transfer exceptions to c2",
     "versionScope": "TON global version 19, the Lean reference has no version switch",
-    "gasScope": "Whole program observations on the listed vectors"
+    "gasScope": "Whole-program observations on the fixed and generated requests"
   },
   "DUP": {
     "variant": "20",
@@ -185,9 +185,9 @@
     "sha256": "960a7e0a5f691063db65bfe5fc1742f8f5db011bd5a9bb489eca090378197b5c",
     "symbol": "execInstrStackPush",
     "status": "external",
-    "target": null,
+    "target": "tvm.Program.apply-op",
     "proofRoots": [],
-    "reason": "Reference handler, AnTT port pending",
+    "reason": "External Lean reference for the corresponding AnTT handler. Decoding and finite examples have separate roots in coverage.json",
     "ton": {
       "path": "crypto/vm/stackops.cpp",
       "symbol": "exec_dup"
@@ -195,7 +195,7 @@
     "registers": "No direct control register write on success",
     "controlFlow": "Continue on success, transfer exceptions to c2",
     "versionScope": "TON global version 19, the Lean reference has no version switch",
-    "gasScope": "Whole program observations on the listed vectors"
+    "gasScope": "Whole-program observations on the fixed and generated requests"
   },
   "SWAP": {
     "variant": "01",
@@ -203,9 +203,9 @@
     "sha256": "cb082416416f5c247b1e50a85616518bd232457e753f460884f999f655c7c1b8",
     "symbol": "execInstrStackXchg0",
     "status": "external",
-    "target": null,
+    "target": "tvm.Program.apply-op",
     "proofRoots": [],
-    "reason": "Reference handler, AnTT port pending",
+    "reason": "External Lean reference for the corresponding AnTT handler. Decoding and finite examples have separate roots in coverage.json",
     "ton": {
       "path": "crypto/vm/stackops.cpp",
       "symbol": "exec_swap"
@@ -213,7 +213,7 @@
     "registers": "No direct control register write on success",
     "controlFlow": "Continue on success, transfer exceptions to c2",
     "versionScope": "TON global version 19, the Lean reference has no version switch",
-    "gasScope": "Whole program observations on the listed vectors"
+    "gasScope": "Whole-program observations on the fixed and generated requests"
   },
   "LDU": {
     "variant": "width 64",
