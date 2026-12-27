@@ -40,16 +40,60 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash .github/scripts/tolk-compiler.sh
-      - name: Build the changed toolchain and verify the installed pair
+      - name: Identify compiler inputs within this PR
+        id: inputs
+        if: github.event_name == 'pull_request' && steps.compiler.outputs.matching == 'false'
+        env:
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          set -o pipefail
+          manifest="$RUNNER_TEMP/compiler-inputs"
+          git ls-tree HEAD -- antt rattle x86-model docs/install .github/workflows/tolk.yml \
+            .github/scripts/{runner.sh,tolk-compiler.sh,tolk-tools.sh,package.sh,verify_build.py,tolk-package.sh} \
+            > "$manifest"
+          sha256sum "$RATTLE_SOURCE/rattle/build/rattle" >> "$manifest"
+          (cd antt && rustc -Vv) >> "$manifest"
+          digest=$(sha256sum "$manifest" | cut -d' ' -f1)
+          echo "key=tolk-ubuntu24-x64-pr-$PR-$digest" >> "$GITHUB_OUTPUT"
+      - name: Restore only the compiler from the same PR
+        id: restore
+        if: steps.inputs.outputs.key != ''
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          key: ${{ steps.inputs.outputs.key }}
+          path: ${{ runner.temp }}/tolk-compiler
+      - name: Prepare the changed toolchain and verify the installed pair
         if: steps.compiler.outputs.matching == 'false'
+        env:
+          HIT: ${{ steps.restore.outputs.cache-hit }}
+          KEY: ${{ steps.inputs.outputs.key }}
         run: |
           rattle/bootstrap/notices.sh
-          rattle/bootstrap.sh "$RATTLE_SOURCE/rattle/build/rattle"
+          cache="$RUNNER_TEMP/tolk-compiler"
+          if [[ $HIT == true ]]; then
+            test -f "$cache/rattle" && test ! -L "$cache/rattle" || exit 1
+            (cd "$cache" && echo "$KEY" | cmp - inputs && sha256sum --check SHA256SUMS)
+            install "$cache/rattle" rattle/build/rattle
+          else
+            rattle/bootstrap.sh "$RATTLE_SOURCE/rattle/build/rattle"
+            if [[ -n $KEY ]]; then
+              mkdir -p "$cache"
+              install rattle/build/rattle "$cache/rattle"
+              echo "$KEY" > "$cache/inputs"
+              (cd "$cache" && sha256sum rattle > SHA256SUMS)
+            fi
+          fi
           .github/scripts/package.sh
           mkdir incoming
           cp rattle/build/{rattle-linux-x86_64.tar.gz,SHA256SUMS} incoming/
           python3 .github/scripts/verify_build.py
           .github/scripts/tolk-package.sh
+      - name: Save compiler after package and acceptance checks
+        if: steps.inputs.outputs.key != '' && steps.restore.outputs.cache-hit != 'true'
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          key: ${{ steps.inputs.outputs.key }}
+          path: ${{ runner.temp }}/tolk-compiler
       - name: Check the models, actual deliveries and negative controls
         if: steps.compiler.outputs.matching == 'true' && (inputs.acceptance || github.event_name == 'workflow_dispatch')
         working-directory: tools/tolk
