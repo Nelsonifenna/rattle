@@ -70,7 +70,9 @@ Report `proof: unchecked` even when every execution agrees because the WASM tran
 
 The [release workflow](../.github/workflows/release.yml) accepts only the untagged `build` channel on main until all five rows have reproducible evidence for one installed revision
 
-This blocks every tagged release, including a Tolk-only change
+The one exception is `1.0.0-alpha.3.preview.0` for feedback. Publish the eight attested files from one `build` run on main and mark the preview as Latest. Keep `proof: unchecked` on general WASM builds
+
+All other tags, including a Tolk-only release, still require all five checks
 
 | Requirement | PR candidate | Acceptance check |
 |---|---|---|

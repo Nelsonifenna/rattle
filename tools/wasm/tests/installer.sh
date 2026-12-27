@@ -22,6 +22,25 @@ tar -czf "$wasm" -C wasm REVISION NODE_VERSION bin stage driver.mjs inspect.mjs 
 sha256sum "$wasm" > "$wasm_sums"
 node "$fixture_tree/tools/wasm/tests/fixture.mjs" > "$wasm_report"
 jq --args '.assets += [$ARGS.positional[]|{state:"uploaded",name:.}]' < original "$wasm" "$wasm_sums" "$wasm_report" > release
+preview=1.0.0-alpha.3.preview.0
+for tag in 1.0.0-alpha.3.preview.1 1.0.0-alpha.3-rc.0 1.0.0-alpha.2.preview.0 1.0.0-alpha.3.preview.00 1.0.0-alpha.3Xpreview.0; do
+    reject --tag "$tag"
+    grep -Fq 'Invalid release tag' log
+done
+cp release normal
+jq --arg tag "$preview" '.tag_name=$tag' normal > release
+: > signatures
+REJECT=$wasm reject
+grep -Fxq "$wasm" signatures
+: > signatures
+bash < "$installer"
+cmp signatures <(jq -r '.assets[].name' release)
+test "$(readlink "$RATTLE_PREFIX/share/rattle/current")" = "$preview"
+test "$("$RATTLE_PREFIX/bin/rattle-wasm")" = installed
+cp normal release
+bash -s -- --tag "$preview" < "$installer"
+test "$(readlink "$RATTLE_PREFIX/share/rattle/current")" = "$preview"
+
 future=1.0.0-alpha.3
 for file in "$wasm" "$wasm_sums" "$wasm_report"; do
     REJECT=$file reject --tag "$future"
