@@ -69,6 +69,9 @@ grep -q 'expect-callback' history-help.txt
 expect_exit 2 driver history --target near-wasm-v1 --snapshot run --index-sha256 "$index" --out attempt
 test ! -e attempt
 expect_exit 5 driver audit avm-history --evidence run --index-sha256 "$index"
+printf '\x00asm\x01\x00\x00\x00' > empty.wasm
+expect_exit 4 driver audit metered-price --evidence empty.wasm
+jq -e '.error.code == "METERED_PRICE_MISMATCH" and .implementationEquivalence == "not-proved"' result.json >/dev/null
 fee="$source_dir/tests/fixtures/avm/router-fee.json"
 expect_exit 0 driver audit resources --evidence "$fee"
 jq -e '.findings | .route == "local-router-rules" and .charged == "1" and .unusedShells == "7"

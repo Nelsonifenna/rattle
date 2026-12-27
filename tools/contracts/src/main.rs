@@ -12,6 +12,7 @@ mod host;
 mod input;
 mod lifecycle;
 mod memory;
+mod metered;
 mod native;
 mod near_graph;
 mod near_runtime;
@@ -80,6 +81,8 @@ enum Audit {
     Avm,
     Batch,
     Resources,
+    /// Match the metered example’s pure pricing body in a Wasm binary
+    MeteredPrice,
     Memory,
     Receipts,
     NearRpc,
@@ -247,6 +250,12 @@ fn dispatch(command: Command) -> Result<Value> {
         )),
         Command::Audit {
             index_sha256: None,
+            kind: Audit::MeteredPrice,
+            evidence,
+            route_journal: None,
+        } => metered::audit(&input::read(&evidence, input::BYTE_LIMIT)?),
+        Command::Audit {
+            index_sha256: None,
             kind: kind @ (Audit::NearTrace | Audit::AvmTrace),
             evidence,
             route_journal: None,
@@ -274,7 +283,11 @@ fn dispatch(command: Command) -> Result<Value> {
                 wire::read(&evidence)?
             };
             let findings = match kind {
-                Audit::NearTrace | Audit::AvmTrace | Audit::AvmEvents | Audit::AvmHistory => {
+                Audit::NearTrace
+                | Audit::AvmTrace
+                | Audit::AvmEvents
+                | Audit::AvmHistory
+                | Audit::MeteredPrice => {
                     unreachable!()
                 }
                 Audit::NearRpc => near_graph::audit(&doc),
