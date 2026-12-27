@@ -318,6 +318,9 @@ jobs:
         with:
           node-version: 24
           package-manager-cache: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: '1.4.5'
       - name: Check TVM tools
         working-directory: tools/tvm
         run: |
@@ -326,7 +329,21 @@ jobs:
           npm run typecheck
           set -o pipefail
           node_modules/.bin/tsc --listFilesOnly | (cd ../.. && cargo run -q --locked --offline --manifest-path tools/ci/Cargo.toml -- tvm-inputs)
-          npm test
+      - name: Run TVM unit tests
+        working-directory: tools/tvm
+        run: |
+          # New files stay on Node until their Bun results match.
+          bun_tests=()
+          node_tests=()
+          for file in tests/*.test.ts; do
+            case "$file" in
+              tests/fragment.test.ts|tests/inventory.test.ts|tests/profile.test.ts|tests/references.test.ts|tests/rounding.test.ts|tests/steps.test.ts)
+                bun_tests+=("./$file") ;;
+              *) node_tests+=("./$file") ;;
+            esac
+          done
+          if (( ${#bun_tests[@]} )); then bun test "${bun_tests[@]}"; fi
+          if (( ${#node_tests[@]} )); then node --test "${node_tests[@]}"; fi
       - name: Check TVM inventory
         run: node tools/tvm/cli.ts inventory --check --json
       - name: Check signed arithmetic and the rounding controls
