@@ -5,9 +5,9 @@ on:
   workflow_dispatch:
     inputs:
       channel:
-        description: Build or publish the expected release
+        description: Build without a tag or publish 1.0.0-alpha.3
         type: choice
-        options: [build, alpha, beta, stable]
+        options: [build, alpha]
         default: build
         required: true
       version:
@@ -17,7 +17,7 @@ on:
         type: string
 
       expected:
-        description: Exact release tag, leave empty for build
+        description: Enter 1.0.0-alpha.3 for alpha or leave empty for build
         type: string
       beta_ready:
         description: Approve 1.0.0 after beta review
@@ -67,12 +67,16 @@ jobs:
       - name: Validate build inputs
         env:
           CHANNEL: ${{ inputs.channel }}
+          CORE: ${{ inputs.version }}
+          EXPECTED: ${{ inputs.expected }}
           SOURCE: ${{ inputs.source }}
           RUN: ${{ inputs.private_run }}
           STAGE1: ${{ inputs.stage1_run }}
         run: |
-          if [[ $CHANNEL != build ]]; then
-            echo "::error::Publication blocked until all five checks in spec/wasm.spec.md pass, including the AnTT translation theorem"
+          if [[ $CHANNEL == build ]]; then
+            [[ -z $EXPECTED ]] || { echo "::error::Leave the tag empty for a build"; exit 1; }
+          elif [[ $CHANNEL != alpha || $CORE != 1.0.0 || $EXPECTED != 1.0.0-alpha.3 ]]; then
+            echo "::error::Only 1.0.0-alpha.3 can be published from this revision"
             exit 1
           fi
           [[ $SOURCE =~ ^(auto|github|private)$ ]]
@@ -426,7 +430,8 @@ jobs:
       !cancelled() && needs.attest.result == 'success' &&
       needs.tolk-verify.result == 'success' &&
       (needs.compiler.result == 'success' || needs.collect.result == 'success') &&
-      inputs.channel != 'build' && github.ref == 'refs/heads/main'
+      inputs.channel == 'alpha' && needs.prepare.outputs.tag == '1.0.0-alpha.3' &&
+      github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -477,11 +482,21 @@ jobs:
             --verify-tag --title "Rattle $TAG" --latest --prerelease=false \
             --notes "Research build for Linux x86-64 with AVX2
 
+          Build the [deposit rule]($url/tools/wasm/README.md#share-a-rule-across-applications) once and call the same WASM module from JavaScript, Go, Rust, Swift or C++
+
+          Run a trusted program in Node.js 24, Chromium or Firefox with optional workers and shared memory, or build a [WASI command]($url/tools/wasm/README.md#choose-the-wasi-version)
+
+          [Replay a TON account]($url/tools/tolk/README.md#compare-a-saved-ton-account) and locate the first storage difference. From the source checkout, [compare TVM steps]($url/tvm-model/README.md#compare-individual-steps) in Fift, the interpreter and AnTT
+
+          [Report a result](https://github.com/$GH_REPO/issues/new) with the tag, host, command, expected result and the smallest example you can share
+
           A WASM build reports \`proof: unchecked\`. Run \`rattle-wasm prove\` and \`verify\` for the [property named in the certificate]($url/tools/wasm/README.md#read-the-evidence)
 
           The [order example]($url/tools/wasm/README.md#check-an-order-when-memory-runs-out) covers 77 allocator paths and 69 distinct MIR traces. On two logical CPUs of a Ryzen 7 3700X with Node.js 24.21.0, \`prove --from-mir\` took 9 min 41 s and \`verify --from-mir --emit-antt review\` took 10 min 14 s. Each run started with an empty cache
 
-          Check the [threat model]($url/rattle/docs/THREAT_MODEL.md) before relying on a result. The front end can select the wrong method. A stale cache, an inferred axiom or an edit during the build can change what a check means. Read the contract and check the linked program
+          The [translation theorem](https://github.com/$GH_REPO/issues/62), [independent proof checks](https://github.com/$GH_REPO/issues/82) and [cross-account reconciliation](https://github.com/$GH_REPO/issues/47) remain open for [alpha.4](https://github.com/$GH_REPO/milestone/2)
+
+          AnTT can still accept a false statement or miss an assumption. Check the [threat model]($url/rattle/docs/THREAT_MODEL.md) before relying on a result. The front end can select the wrong method. A stale cache, an inferred axiom or an edit during the build can change what a check means. Read the contract and check the linked program
 
           The [AnTT record]($url/antt/docs/soundness-record.md) groups related failures by cause. The list below includes every row marked open in this revision
 

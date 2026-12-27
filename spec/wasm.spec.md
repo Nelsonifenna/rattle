@@ -4,13 +4,13 @@ Build a trusted Rattle program on Linux x86-64 with AVX2 and run the same progra
 
 [Release plan](https://github.com/orgs/ever-guild/projects/4/views/1) · [Delivery board](https://github.com/orgs/ever-guild/projects/4/views/2) · [Proposal](https://github.com/ever-guild/rattle/issues/4)
 
-**Release blocked** · [PR #9](https://github.com/ever-guild/rattle/pull/9) meets four of the [five requirements](#required-for-alpha3) on the experimental candidate
+[Alpha.3](https://github.com/ever-guild/rattle/milestone/1) ships the [WASM runtime and host support](#required-for-alpha3) for feedback. Run the installed checks on one main revision before tagging it
 
-General translation correctness and the final check of all five requirements on one main revision remain open
+A certificate covers the named property under its stated assumptions. [Alpha.4](https://github.com/ever-guild/rattle/milestone/2) tracks the [translation theorem](#translation-correctness-for-alpha4) for all accepted programs
 
 ## Candidate evidence and next decisions
 
-The [untagged build](https://github.com/ever-guild/rattle/actions/runs/51529849966) of [e52c48c01](https://github.com/ever-guild/rattle/commit/e52c48c0110de3ad80f8c31c007236b722026b1d) passed the installed compiler, Tolk and WASM checks. All 41 case records match the [reference run for PR #9](https://github.com/ever-guild/rattle/actions/runs/51523062559/job/159231439166). Repeat the installed checks when the [translation proof](https://github.com/ever-guild/rattle/issues/62) is ready
+The [untagged build](https://github.com/ever-guild/rattle/actions/runs/51529849966) of [e52c48c01](https://github.com/ever-guild/rattle/commit/e52c48c0110de3ad80f8c31c007236b722026b1d) passed the installed compiler, Tolk and WASM checks. All 41 case records match the [reference run for PR #9](https://github.com/ever-guild/rattle/actions/runs/51523062559/job/159231439166)
 
 On 24 December 2026 the [reference run](https://github.com/ever-guild/rattle/actions/runs/51491304931/job/159127672920) for `4347b94ac` used merge ref `19ff53920` and the signed [alpha.2 compiler](https://github.com/ever-guild/rattle/tree/b49407d26f132d3c2dc5433d9f2c59a73d01c19c)
 
@@ -26,7 +26,7 @@ The [certificates](../tools/wasm/proofs/certificate.mjs) cover a `u8` literal or
 
 Keep `proof: unchecked` on application reports and reject unsupported or stale certificates
 
-The [Counter proof](#counter-execution) covers the installed example. Track [host calls](https://github.com/ever-guild/rattle/issues/60) and [worker progress](https://github.com/ever-guild/rattle/issues/61) separately. The release still needs [trace refinement](https://github.com/ever-guild/rattle/issues/62) for every accepted program
+The [Counter proof](#counter-execution) covers the installed example. Track [host calls](https://github.com/ever-guild/rattle/issues/60) and [worker progress](https://github.com/ever-guild/rattle/issues/61) separately. [Trace refinement](https://github.com/ever-guild/rattle/issues/62) for every accepted program remains open
 
 For each change record the tested revision, build inputs, positive run, negative controls, skipped checks and remaining assumptions here and in the PR checklist, [usage guide](../tools/wasm/README.md) and [changelog](../CHANGELOG.md)
 
@@ -68,11 +68,7 @@ Report `proof: unchecked` even when every execution agrees because the WASM tran
 
 ## Required for alpha.3
 
-The [release workflow](../.github/workflows/release.yml) accepts only the untagged `build` channel on main until all five rows have reproducible evidence for one installed revision
-
-The one exception is `1.0.0-alpha.3.preview.0` for feedback. Publish the eight attested files from one `build` run on main and mark the preview as Latest. Keep `proof: unchecked` on general WASM builds
-
-All other tags, including a Tolk-only release, still require all five checks
+The [release workflow](../.github/workflows/release.yml) accepts an untagged `build` or the exact tag `1.0.0-alpha.3` on main. Check all four rows against the installed archive and keep the [release evidence](#delivery-order) for that revision
 
 | Requirement | PR candidate | Acceptance check |
 |---|---|---|
@@ -80,7 +76,14 @@ All other tags, including a Tolk-only release, still require all five checks
 | Threads | Passed | Run the same shared memory program in Node.js and isolated browser workers, check atomics, joins, thread local storage, nested spawns, failure propagation and resource limits |
 | WASI | Passed | Run a standalone module in independent Preview 1 runtimes, check stdout, stderr, exit, short writes and denied capabilities without the Rattle JS host |
 | Arbitrary FFI | Passed | Link user defined foreign functions without changing the generator for each symbol, exercise scalar and aggregate arguments, pointers, callbacks and indirect calls, reject ABI mismatches and undeclared bindings |
-| Translation correctness | Open | Check an AnTT theorem from the semantics of accepted Rattle programs through MIR and lowering to the emitted WASM bytes, including memory, traps, concurrency and host calls |
+
+Keep the [41 baseline cases](../tools/wasm/tests/results.mjs) for the default profile and exercise the other hosts separately
+
+## Translation correctness for alpha.4
+
+[Issue #62](https://github.com/ever-guild/rattle/issues/62) requires an AnTT theorem from the semantics of accepted Rattle programs through MIR and lowering to the emitted WASM bytes, including memory, traps, concurrency and host calls
+
+[Issue #82](https://github.com/ever-guild/rattle/issues/82) requires both AnTT kernels to check each named release claim twice with clean caches against a separately approved reference
 
 State the assumptions on the engine, scheduler and each host implementation explicitly
 
@@ -90,9 +93,7 @@ Include divergence, return values, output, failure reasons and memory visible to
 
 Tie the checked result to the actual compiler, generator, inputs, host contracts and module digest, reject changed artifacts, admitted obligations and missing proofs
 
-The [41 baseline cases](../tools/wasm/tests/results.mjs) cover the default profile only
-
-A passing comparison, a proof of one lowering rule or a proof of the guest program alone leaves the release blocked
+Keep `proof: unchecked` until the theorem covers the full profile. An execution comparison, a single lowering rule or a proof of the guest alone cannot establish translation correctness
 
 ## Trace refinement
 
@@ -193,7 +194,7 @@ At [2f08d7d07](https://github.com/ever-guild/rattle/commit/2f08d7d073ff38d5a2cf9
 
 At [b136d14d5](https://github.com/ever-guild/rattle/commit/b136d14d5bfb917029e416bf648bf524148878da) AnTT checked all 1,549 declarations without a cache. The [delay tests](../tools/wasm/tests/host-step.test.mjs) reject a different sequence of probes or a stop from another history even when the pool, queue and cursor agree. All 41 archive cases still match
 
-Whole-program lowering across arbitrary Rattle crates, linked standard libraries, floating-point and SIMD instructions, coroutines, trait witness tables, and verification of the Rust compiler front end and generator binaries remain open, so keep `proof: unchecked` and publication blocked until those premises are discharged
+Whole-program lowering across arbitrary Rattle crates, linked standard libraries, floating-point and SIMD instructions, coroutines, trait witness tables, and verification of the Rust compiler front end and generator binaries remain open. Keep `proof: unchecked` until those premises are discharged
 
 ## Source and progress checks
 
@@ -650,7 +651,7 @@ Bind the four host assumptions and the original and rebuilt commands and digests
 
 The proof assumes engine validation, successful instantiation, enough engine stack and the single-worker [host contract](../tools/wasm/host.mjs). It uses the decoded integer instructions reached by this module. The compiler supplies symbol IDs and specialization names
 
-This proof covers the three requests in the installed example. Different programs, input streams and hosts still need the [general theorem](https://github.com/ever-guild/rattle/issues/62). Keep `proof: unchecked` and the publication guard
+This proof covers the three requests in the installed example. Different programs, input streams and hosts still need the [general theorem](https://github.com/ever-guild/rattle/issues/62). Keep `proof: unchecked` for general builds
 
 ## Host boundary
 
@@ -725,10 +726,10 @@ The [wrapper](../tools/wasm/examples/pairs/command.wat) runs once per instance. 
 | [Execution](https://github.com/ever-guild/rattle/issues/7) | Report each return, user abort, overflow, lossy cast, trap, timeout and host error distinctly, require the exact expected reason for every negative test | Missing MIR, outcome, expected output or report, unsupported socket, fallback trap, changed signature or exceeded limit |
 | [Installation](https://github.com/ever-guild/rattle/issues/8) | Install the untagged CI candidate into a clean prefix, run an external project offline, verify provenance and roll back to alpha.2 | Missing, mixed or modified files, native regression or a skipped [Tolk check](../.github/scripts/tolk-package.sh) |
 
-After merge run [Release](../.github/workflows/release.yml) in `build` mode on main. Repeat all five checks and compare the same module across runtimes within each scenario
+Run [Release](../.github/workflows/release.yml) in `build` mode on main. Repeat the [four runtime checks](#required-for-alpha3) and compare the same module across runtimes within each scenario
 
 Use a clean prefix and an external project offline. Run the native regressions and all 20 Tolk checks without skips. Verify attestations for three archives, three checksum files and both reports from that revision
 
 Roll back to signed alpha.2 and check the compiler, Tolk driver and removal of the WASM launcher before any publication decision
 
-Keep WASM in CI until the installed candidate passes, retain the previous release for rollback and never replace files under an existing tag
+After the installed candidate passes, publish the same revision through the `alpha` channel with `expected` set to `1.0.0-alpha.3`. Retain the previous release for rollback and never replace files under an existing tag

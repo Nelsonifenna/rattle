@@ -22,26 +22,25 @@ tar -czf "$wasm" -C wasm REVISION NODE_VERSION bin stage driver.mjs inspect.mjs 
 sha256sum "$wasm" > "$wasm_sums"
 node "$fixture_tree/tools/wasm/tests/fixture.mjs" > "$wasm_report"
 jq --args '.assets += [$ARGS.positional[]|{state:"uploaded",name:.}]' < original "$wasm" "$wasm_sums" "$wasm_report" > release
-preview=1.0.0-alpha.3.preview.0
-for tag in 1.0.0-alpha.3.preview.1 1.0.0-alpha.3-rc.0 1.0.0-alpha.2.preview.0 1.0.0-alpha.3.preview.00 1.0.0-alpha.3Xpreview.0; do
+future=1.0.0-alpha.3
+for tag in 1.0.0-alpha.3.preview.0 1.0.0-alpha.3-rc.0 1.0.0-alpha.03; do
     reject --tag "$tag"
     grep -Fq 'Invalid release tag' log
 done
-cp release normal
-jq --arg tag "$preview" '.tag_name=$tag' normal > release
+
+# Latest and an exact pin must verify the same eight files.
+cp release pinned
+jq --arg tag "$future" '.tag_name=$tag' pinned > release
 : > signatures
 REJECT=$wasm reject
 grep -Fxq "$wasm" signatures
 : > signatures
 bash < "$installer"
 cmp signatures <(jq -r '.assets[].name' release)
-test "$(readlink "$RATTLE_PREFIX/share/rattle/current")" = "$preview"
+test "$(readlink "$RATTLE_PREFIX/share/rattle/current")" = "$future"
 test "$("$RATTLE_PREFIX/bin/rattle-wasm")" = installed
-cp normal release
-bash -s -- --tag "$preview" < "$installer"
-test "$(readlink "$RATTLE_PREFIX/share/rattle/current")" = "$preview"
+cp pinned release
 
-future=1.0.0-alpha.3
 for file in "$wasm" "$wasm_sums" "$wasm_report"; do
     REJECT=$file reject --tag "$future"
 done
@@ -51,7 +50,9 @@ for filter in '.revision="wrong"' '.proof="proved"' '.cases|=.[1:]' '.archives.w
     reject --tag "$future"
 done
 cp good "$wasm_report"
+: > signatures
 bash -s -- --tag "$future" < "$installer"
+cmp signatures <(jq -r '.assets[].name' release)
 for filter in '.cases[0].name="unknown"' 'del(.cases[0].mir)' '.cases[0].node.reason="trap"' \
     '.cases[-1].firstDifference.request=3' 'del(.cases[0].interpreter)' 'del(.cases[0].node)' \
     'del(.cases[0].interpreter.stdout)' 'del(.cases[0].traps)' '.cases[1]=.cases[0]' \
