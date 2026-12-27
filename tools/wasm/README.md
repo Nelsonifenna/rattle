@@ -554,7 +554,7 @@ For `credit`, AnTT reads the local declarations and instructions of both functio
 
 The entry, credit and Echo certificates rely on the compiler front end, symbol IDs and engine validation. AnTT checks that the IDs of `app::limit` and `app::echo` stay free in their respective programs. The host supplies the credit limit or echoes the argument. The [pure export proof](proofs/output/src/PureCall.antt) reads each symbol ID from the application MIR. Its functions never call a linked library. The [Counter certificate](proofs/counter.mjs) checks the names, signatures and linked bodies before matching each guest path with MIR
 
-See the [candidate evidence](../../spec/wasm.spec.md#candidate-evidence-and-next-decisions) for the boundary between the runtime checks and the [five release requirements](../../spec/wasm.spec.md#required-for-alpha3)
+See the [four runtime checks in alpha.3](../../spec/wasm.spec.md#required-for-alpha3) and the [translation proof planned for alpha.4](../../spec/wasm.spec.md#translation-correctness-for-alpha4)
 
 ## Reproduce the comparison
 

@@ -9,18 +9,38 @@ from version import select, select_for_checkout
 
 
 class VersionTest(unittest.TestCase):
-    def test_only_untagged_builds_can_pass_the_wasm_gate(self):
-        workflow = Path(__file__).parents[1] / "workflows" / "release.yml"
-        validation = workflow.read_text().split("- name: Validate build inputs", 1)[1]
-        script = dedent(validation.split("run: |\n", 1)[1].split("\n      - ", 1)[0])
-        for channel in ("build", "alpha", "beta", "stable"):
-            with self.subTest(channel=channel):
+    def test_allow_untagged_builds_and_the_exact_alpha_release(self):
+        workflow = (Path(__file__).parents[1] / "workflows" / "release.yml").read_text()
+        validation = workflow.split("- name: Validate build inputs", 1)[1]
+        inputs, lines = validation.split("run: |\n", 1)
+        self.assertIn("CHANNEL: ${{ inputs.channel }}", inputs)
+        self.assertIn("CORE: ${{ inputs.version }}", inputs)
+        self.assertIn("EXPECTED: ${{ inputs.expected }}", inputs)
+        script = dedent(lines.split("\n      - ", 1)[0])
+        alpha = "1.0.0-alpha.3"
+        for channel, core, tag, allowed in (
+            ("build", "1.0.0", "", True),
+            ("build", "1.0.0", alpha, False),
+            ("alpha", "1.0.0", alpha, True),
+            ("alpha", "1.0.0", "", False),
+            ("alpha", "1.0.0", "1.0.0-alpha.3.preview.0", False),
+            ("alpha", "1.0.0", "1.0.0-alpha.4", False),
+            ("alpha", "1.0.1", alpha, False),
+            ("beta", "1.0.0", "1.0.0-beta.0", False),
+            ("stable", "1.0.0", "1.0.0", False),
+        ):
+            with self.subTest(channel=channel, core=core, tag=tag):
                 result = subprocess.run(
-                    ["bash", "-ec", script], capture_output=True, text=True,
-                    env={"CHANNEL": channel, "SOURCE": "github", "RUN": "", "STAGE1": ""})
-                self.assertEqual(result.returncode, 0 if channel == "build" else 1)
-                if channel != "build":
-                    self.assertIn("Publication blocked", result.stdout)
+                    ["bash", "-euc", script], capture_output=True, text=True,
+                    env={"CHANNEL": channel, "CORE": core, "EXPECTED": tag,
+                         "SOURCE": "github", "RUN": "", "STAGE1": ""})
+                self.assertEqual(result.returncode, 0 if allowed else 1, result.stderr)
+                if not allowed:
+                    self.assertIn("::error::", result.stdout)
+
+        publish = workflow.split("\n  publish:\n", 1)[1].split("    runs-on:", 1)[0]
+        self.assertIn("inputs.channel == 'alpha' && needs.prepare.outputs.tag == '1.0.0-alpha.3'", publish)
+        self.assertIn("github.ref == 'refs/heads/main'", publish)
 
     def test_alpha(self):
         tags = ["1.0.1-alpha.9", "1.0.0-alpha.01", "1.0.0-rc.3"]

@@ -23,26 +23,26 @@ Run [Checks](https://github.com/ever-guild/rattle/actions/workflows/checks.yml) 
 
 [Release](https://github.com/ever-guild/rattle/actions/workflows/release.yml) runs on [main](https://github.com/ever-guild/rattle/tree/main) with a [SemVer](https://semver.org/) core such as `1.0.0`
 
-Only `build` is available while the [WASM requirements](spec/wasm.spec.md#required-for-alpha3) remain open
+Use `build` to check the installed compiler, Tolk and WASM on one main revision. After it passes, select `alpha` with `version` set to `1.0.0` and `expected` set to `1.0.0-alpha.3` on that revision
 
-The guard blocks every tag, including a release that changes only Tolk
+[Alpha.3](https://github.com/ever-guild/rattle/milestone/1) covers [browser execution, threads, WASI and declared host calls](spec/wasm.spec.md#required-for-alpha3). The workflow rejects every other tag
 
-For [alpha.3](https://github.com/ever-guild/rattle/milestone/1), check the [translation theorem](https://github.com/ever-guild/rattle/issues/62) on the installed build, [recheck each proof cited in the release with both AnTT kernels](https://github.com/ever-guild/rattle/issues/82) and [verify caller guarantees after a library update](https://github.com/ever-guild/rattle/issues/83)
+[Alpha.4](https://github.com/ever-guild/rattle/milestone/2) tracks [translation correctness](https://github.com/ever-guild/rattle/issues/62), [independent proof checks](https://github.com/ever-guild/rattle/issues/82) and [cross-account reconciliation](https://github.com/ever-guild/rattle/issues/47)
 
 [PR #9](https://github.com/ever-guild/rattle/pull/9) preserved the [four upstream revisions](spec/wasm.spec.md#evidence-from-the-fork-imports) as second parents of the import commits
 
 | Mode | Result |
 |---|---|
 | `build` | Downloadable compiler, Tolk and WASM archives with both verification reports and no tag |
-| `alpha` | Next alpha for this core, starting at `1.0.0-alpha.0` |
-| `beta` | Next beta for this core, starting at `1.0.0-beta.0`, closes the alpha channel |
-| `stable` | The exact core, `1.0.0` requires a prior beta and explicit readiness approval |
+| `alpha` | Next alpha for this core, currently limited to `1.0.0-alpha.3` |
+| `beta` | Planned after alpha review. The first beta closes the alpha channel |
+| `stable` | Planned after a beta and explicit approval for `1.0.0` |
 
 Published releases carry the [Latest](https://github.com/ever-guild/rattle/releases/latest) badge, including experimental builds
 
 Select a stable release by its exact tag, for example `--tag 1.0.0` once published
 
-Leave `expected` empty for an untagged `build`. Once publication is enabled, set it to the exact tag for publication
+Leave `expected` empty for an untagged `build`
 
 The [installed Tolk check](.github/scripts/tolk-package.sh) requires both archives from the selected commit and all twenty acceptance results before publication
 

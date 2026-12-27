@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Proved [which step the TVM interpreter takes](tvm-model/CLAIM.md#reachable-steps) for every reachable state in the 12-instruction arithmetic profile, including faults and gas exhaustion. [Check and replay the steps](tvm-model/README.md#check-reachable-steps) for a saved program
+
+## 1.0.0-alpha.3
+
 Build the [deposit rule](tools/wasm/README.md#share-a-rule-across-applications) once and call the same WebAssembly module from JavaScript, Go, Rust, Swift or C++
 
 With a balance of 60 and a limit of 100, a deposit of 50 leaves the balance at 60 and a deposit of 40 brings it to 100
@@ -17,7 +21,9 @@ Use the [prebuilt tools](docs/index.md#install-the-release) from one tag. A WASM
 
 The [order example](tools/wasm/README.md#check-an-order-when-memory-runs-out) prints `Order 17` and `Total 42`. If the allocator runs out of memory, only the first line reaches stdout. On two logical CPUs of a Ryzen 7 3700X with Node.js 24.21.0, checking all 77 paths took 9 min 41 s. Checking the certificate again and saving the AnTT files took 10 min 14 s. Each run started with an empty cache
 
-Read the [open AnTT findings](antt/docs/soundness-record.md) and the [limits of a verified executable](rattle/docs/THREAT_MODEL.md) before relying on a result
+AnTT can still accept a false statement or miss an assumption. Read the [open findings](antt/docs/soundness-record.md) and the [limits of a verified executable](rattle/docs/THREAT_MODEL.md) before relying on a result
+
+[Alpha.4](https://github.com/ever-guild/rattle/milestone/2) tracks the [translation theorem](https://github.com/ever-guild/rattle/issues/62), [proof checks with both kernels](https://github.com/ever-guild/rattle/issues/82) and [reconciliation across accounts](https://github.com/ever-guild/rattle/issues/47)
 
 <details>
 <summary>Changes and verification details</summary>
@@ -25,7 +31,6 @@ Read the [open AnTT findings](antt/docs/soundness-record.md) and the [limits of 
 - Clarified [EVAA lab prerequisites and saved replay files](tools/tolk/research/evaa/README.md#run-the-check)
 - Compared the [individual TVM steps](tvm-model/README.md#compare-individual-steps) in Fift, the intermediate interpreter and AnTT, including two nested calls with different saved registers
 - Proved [ordinary cell reads and both outcomes of a translated branch](tvm-model/CLAIM.md#cell-reads-and-a-fixed-branch) in AnTT and checked the two paths with Fift
-- Proved [which step the TVM interpreter takes](tvm-model/CLAIM.md#reachable-steps) for every reachable state in the 12-instruction arithmetic profile, including faults and gas exhaustion. [Check and replay the steps](tvm-model/README.md#check-reachable-steps) for a saved program
 - Proved [unique decoding of arithmetic programs](tvm-model/CLAIM.md#instruction-decoding) and added [checks for 280 concrete TVM runs](tvm-model/README.md#check-the-regression-corpus) against Lean, Fift and both AnTT kernels
 - Proved the [single-root BoC format](tvm-model/CLAIM.md#single-root-boc) for arithmetic programs and added [offline replay of the exact input bytes](tvm-model/README.md#check-the-code-cell)
 - Proved [signed division, rounding and the ADD and QADD stack rules](tvm-model/CLAIM.md#signed-arithmetic) in AnTT and checked 36 Fift results
@@ -82,7 +87,7 @@ Read the [open AnTT findings](antt/docs/soundness-record.md) and the [limits of 
 - Stopped WASM before [an exact cast](tools/wasm/tests/casts/loss.rt) can turn `256u32` into `0u8`. Checked [two exports](tools/wasm/proofs/output/src/CastExports.antt) for every `u32` input in AnTT
 - Derived the [three Counter writes](tools/wasm/proofs/output/src/CounterTrace.antt) from the installed module in AnTT and rejected a redirect to stderr and a trap before output
 - Reproduced [redirected writes and a trap in Counter](tools/wasm/tests/address.test.mjs) and [worker reuse before an earlier send](tools/wasm/tests/threads.test.mjs)
-- Recorded the [remaining proof obligations](spec/wasm.spec.md#candidate-evidence-and-next-decisions) and kept all tagged releases blocked, including Tolk
+- Separated the [installed WASM checks](spec/wasm.spec.md#required-for-alpha3) from the [open translation proof](spec/wasm.spec.md#translation-correctness-for-alpha4)
 - Proved [worker reuse and two separate writes before collection](tools/wasm/tests/worker-run.antt) and checked how [waiting parents](tools/wasm/proofs/output/src/WorkerJoin.antt) observe a child's completion flag
 - Checked [out-of-order worker startup](tools/wasm/tests/threads.test.mjs) and late messages after shutdown
 - Checked the [linked Counter write call](tools/wasm/proofs/output/src/CounterExecution.antt) against the `sys.write` import

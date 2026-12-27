@@ -11,10 +11,6 @@ wasm_report="wasm-summary.json"
 number='(0|[1-9][0-9]*)'
 version="^$number\\.$number\\.$number(-((alpha|beta)\\.$number))?$"
 
-valid_rattle_tag() {
-    [[ $1 =~ $version || $1 == 1.0.0-alpha.3.preview.0 ]]
-}
-
 fail_install() {
     printf 'rattle: %s\n' "$*" >&2
     exit 1
@@ -96,7 +92,7 @@ install_rattle() {
         esac
     done
     if [[ -n $requested ]]; then
-        valid_rattle_tag "$requested" || fail_install "Invalid release tag $requested"
+        [[ $requested =~ $version ]] || fail_install "Invalid release tag $requested"
         endpoint=tags/$requested
     fi
     [[ $(uname -sm) == 'Linux x86_64' ]] && grep -qw avx2 /proc/cpuinfo ||
@@ -117,9 +113,8 @@ install_rattle() {
         download_release_file "https://api.github.com/repos/$repo/releases/$endpoint" "$stage/release.json"
     fi
     tag=$(jq -er 'select(.draft == false) | .tag_name | strings' "$stage/release.json")
-    if ! valid_rattle_tag "$tag" || [[ -n $requested && $tag != "$requested" ]]; then
+    [[ $tag =~ $version && ( -z $requested || $tag == "$requested" ) ]] ||
         fail_install 'Unexpected release tag'
-    fi
     local assets=("$compiler" SHA256SUMS)
     case "$tag" in
         1.0.0-alpha.0|1.0.0-alpha.1) tool=no ;;
