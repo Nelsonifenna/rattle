@@ -3,10 +3,8 @@ on:
   pull_request:
     branches: [main]
     paths-ignore:
-      - README.md
-      - CHANGELOG.md
-      - CONTRIBUTING.md
-      - SECURITY.md
+      - '*.md'
+      - 'skills/*/SKILL.md'
       - docs/.nojekyll
       - docs/index.html
       - docs/index.md
@@ -32,17 +30,21 @@ jobs:
       contents: read
     outputs:
       wasm: ${{ steps.select.outputs.wasm }}
+      suites: ${{ steps.select.outputs.suites }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
           fetch-depth: 2
-          sparse-checkout: .github
+          sparse-checkout: |
+            .github
+            tools/ci
+            tools/wasm/tests
       - id: select
         name: Select WASM checks
         env:
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: python3 .github/scripts/ci.py --wasm
+        run: cargo run -q --locked --offline --manifest-path tools/ci/Cargo.toml -- affected
 
   prepare:
     outputs:
@@ -91,13 +93,14 @@ jobs:
           retention-days: 7
 
   test:
-    needs: prepare
+    needs: [changes, prepare]
+    if: needs.prepare.result == 'success' && needs.changes.outputs.suites != '[]' && needs.changes.outputs.suites != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 330
     strategy:
       fail-fast: false
       matrix:
-        suite: [integration, linked, finite, execution, counter]
+        suite: ${{ fromJSON(needs.changes.outputs.suites) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:

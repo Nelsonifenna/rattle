@@ -1,0 +1,13 @@
+load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_test")
+
+rust_binary(
+    name = "ci",
+    srcs = glob(["src/*.rs"]),
+    crate_root = "src/main.rs",
+    edition = "2024",
+)
+
+rust_test(
+    name = "ci_test",
+    crate = ":ci",
+)

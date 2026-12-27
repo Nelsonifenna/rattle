@@ -4,10 +4,8 @@ on:
   push:
     branches: [main]
     paths-ignore: &docs
-      - README.md
-      - CHANGELOG.md
-      - CONTRIBUTING.md
-      - SECURITY.md
+      - '*.md'
+      - 'skills/*/SKILL.md'
       - docs/.nojekyll
       - docs/index.html
       - docs/index.md
@@ -49,13 +47,16 @@ jobs:
           persist-credentials: false
           # Fetch both parents of the tested PR merge
           fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 0 }}
-          sparse-checkout: .github
+          sparse-checkout: |
+            .github
+            tools/ci
+            tools/wasm/tests
       - id: select
         name: Select checks
         env:
           BASE_SHA: ${{ github.event.before }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: python3 .github/scripts/ci.py
+        run: cargo run -q --locked --offline --manifest-path tools/ci/Cargo.toml -- affected
 
   checks:
     needs: changes
@@ -81,6 +82,9 @@ jobs:
       - name: Check CI scripts and compiler selection
         if: needs.changes.outputs.python == 'true'
         run: |
+          cargo fmt --manifest-path tools/ci/Cargo.toml --check
+          bazel test //tools/ci:ci_test
+          bazel run //tools/ci -- verify
           bash tools/tolk/tests/compat/compiler.sh
           python3 -m pip install --quiet coverage==7.18.0
           python3 -m coverage run -m unittest discover .github/scripts
@@ -93,7 +97,7 @@ jobs:
           path: coverage-python.xml
       - name: Check Python tools
         if: needs.changes.outputs.helpers == 'true'
-        run: python3 .github/scripts/ci.py helpers
+        run: cargo run -q --locked --offline --manifest-path tools/ci/Cargo.toml -- helpers
       - name: Compile the Java demo
         if: needs.changes.outputs.java == 'true' && hashFiles('x86-model/x86-examples/java/Demo.java') != ''
         run: javac -proc:none -d "$RUNNER_TEMP" x86-model/x86-examples/java/Demo.java
@@ -245,6 +249,8 @@ jobs:
           npm ci --prefix ../tolk --ignore-scripts --no-audit --no-fund
           npm ci --ignore-scripts --no-audit --no-fund
           npm run typecheck
+          set -o pipefail
+          node_modules/.bin/tsc --listFilesOnly | (cd ../.. && cargo run -q --locked --offline --manifest-path tools/ci/Cargo.toml -- tvm-inputs)
           npm test
       - name: Check TVM inventory
         run: node tools/tvm/cli.ts inventory --check --json

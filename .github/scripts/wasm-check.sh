@@ -23,7 +23,7 @@ check_finite() {
     for example in tickets order; do
         cmp "tools/wasm/examples/$example/main.rt" "$work/prefix/wasm/examples/$example/main.rt"
     done
-    env -u RATTLE_WASM_STAGE RATTLE_HOST_HOME="$work/prefix/wasm" node --test tools/wasm/tests/finite-proof.test.mjs
+    env -u RATTLE_WASM_STAGE RATTLE_HOST_HOME="$work/prefix/wasm" node --test "$@" tools/wasm/tests/finite-proof.test.mjs
 }
 
 check_execution() {
@@ -51,7 +51,16 @@ case "$suite" in
         check_notices
         check_vectors
         exit ;;
-    linked|finite|execution|counter)
+    finite|orders)
+        # Complementary filters keep new tests in the default partition.
+        orders='^Keep the (order number when|diagnostic separate from stdout when)'
+        if [[ $suite == orders ]]; then
+            check_finite --test-name-pattern="$orders"
+        else
+            check_finite --test-skip-pattern="$orders"
+        fi
+        exit ;;
+    linked|execution|counter)
         export RATTLE_WASM_STAGE="$work/prefix/wasm/stage"
         "check_$suite"
         exit ;;

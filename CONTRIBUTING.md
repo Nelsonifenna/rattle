@@ -7,11 +7,11 @@ Target [ever-guild/rattle main](https://github.com/ever-guild/rattle/tree/main) 
 3. Run the relevant [Rattle tests](rattle/README.md#testing) or [AnTT checks](antt/README.md), share the commands and results and list any checks you skipped
 4. Record user-visible changes under [Unreleased](CHANGELOG.md#unreleased) and explain any change to the [trusted base](rattle/docs/THREAT_MODEL.md)
 
-[Checks](.github/workflows/checks.yml) select tests from the full pull request diff and explain each skip in the run summary
+[Checks](.github/workflows/checks.yml) select tests from the full pull request diff using the [Bazel job graph](ci.bzl). Preview with `bazel run //tools/ci -- affected origin/main HEAD` or check the graph with `bazel run //tools/ci -- verify`
 
 The root README and site edits skip Checks
 
-For the [listed Tolk guides](.github/scripts/ci.py), the selection job compares fenced examples in both Git revisions and skips the Tolk jobs for prose edits alone
+For the [listed Tolk guides](tools/ci/src/inputs.rs), the selection job compares fenced examples in both Git revisions and skips the Tolk jobs for prose edits alone
 
 Changed examples, missing guides and unrecognised fences keep their usual checks, and other files in the same diff still select their own jobs
 

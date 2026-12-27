@@ -1,0 +1,308 @@
+use super::*;
+use std::collections::BTreeSet as Set;
+
+const JOBS: &str = "lint python helpers java bootstrap antt installer contracts callers unit acceptance accounting tvm wasm";
+const SUITES: &str = "integration linked finite orders execution counter";
+
+fn examples_match(base: &str, head: &str, p: &str) -> bool {
+    let blob = |rev: &str| -> Option<String> {
+        if p.starts_with("docs/")
+            && git(&["--literal-pathspecs", "ls-tree", "-z", rev, "--", p])
+                .ok()?
+                .is_empty()
+        {
+            return Some(String::new());
+        }
+        git(&["cat-file", "blob", &format!("{rev}:{p}")]).ok()
+    };
+    let (Some(a), Some(b)) = (blob(base), blob(head)) else {
+        return false;
+    };
+    inputs::examples(p, &a).is_some_and(|x| Some(x) == inputs::examples(p, &b))
+}
+fn query(labels: &Set<&str>) -> Result<Set<String>> {
+    if labels.is_empty() {
+        return Ok(Set::new());
+    }
+    let names = labels
+        .iter()
+        .map(|x| format!("//:{x}"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let expr = format!("rdeps(//:checks, set({names}))");
+    let raw = text(bazel().args([
+        "query",
+        "--noshow_progress",
+        "--output=label",
+        "--lockfile_mode=error",
+        &expr,
+    ]))?;
+    let nodes: Set<_> = raw
+        .lines()
+        .filter_map(|s| s.strip_prefix("//:").map(String::from))
+        .collect();
+    if !nodes.contains("checks") || labels.iter().any(|k| !nodes.contains(*k)) {
+        return Err("untracked Bazel input".into());
+    }
+    Ok(nodes)
+}
+// Reserve literal file labels for sources that Bazel actually declared.
+// Module boundaries and deleted files use the broader ownership rules.
+fn sources(expr: &str) -> Result<Set<String>> {
+    let all = text(bazel().args(["query", "--noshow_progress", "--lockfile_mode=error", expr]))?;
+    Ok(all
+        .lines()
+        .filter_map(|s| s.strip_prefix("//:"))
+        .map(String::from)
+        .collect())
+}
+fn input_labels<'a>(p: &'a str, declared: &Set<String>) -> Result<Vec<&'a str>> {
+    if (p.contains('/') || p == ".coveragerc")
+        && declared.contains(p)
+        && p.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"/._-".contains(&b))
+    {
+        return Ok(vec![p]);
+    }
+    Ok(inputs::labels(p).ok_or("unclassified input")?.to_vec())
+}
+fn graph<'a>(files: impl IntoIterator<Item = &'a str>) -> Result<Set<String>> {
+    let files: Vec<_> = files
+        .into_iter()
+        .filter(|p| inputs::labels(p) != Some(&[]))
+        .collect();
+    if files.is_empty() {
+        return Ok(Set::new());
+    }
+    let declared = sources("deps(//:checks)")?;
+    let mut labels = Set::new();
+    for p in files {
+        labels.extend(input_labels(p, &declared)?);
+    }
+    query(&labels)
+}
+// Narrow edits only inside the indented steps of one independent job.
+// A changed trigger, permission, condition or anchor keeps the full plan.
+fn step_change(old: &str, new: &str) -> Option<&'static str> {
+    fn split<'a>(s: &'a str, job: &str) -> Option<(&'a str, &'a str)> {
+        let key = format!("\n  {job}:\n");
+        let (start, rest) = s.split_once(&key)?;
+        if rest.contains(&key) {
+            return None;
+        }
+        let mut offset = start.len() + key.len();
+        let mut steps = false;
+        for line in rest.split_inclusive('\n') {
+            if steps {
+                if !line.starts_with("      ") {
+                    break;
+                }
+                if line.trim_start().starts_with('&') || line.contains(": &") {
+                    return None;
+                }
+            } else if line == "    steps:\n" {
+                steps = true;
+            } else if !line.starts_with("    ") {
+                return None;
+            }
+            offset += line.len();
+        }
+        let prefix = s[..offset].rfind("\n    steps:\n")?;
+        steps.then_some((&s[..prefix], &s[offset..]))
+    }
+    if old == new {
+        return None;
+    }
+    for (job, input) in [
+        ("tvm", "machine"),
+        ("installer", "archive"),
+        ("contracts", "contract"),
+        ("caller-contracts", "caller"),
+        ("antt", "check_antt"),
+    ] {
+        if let Some(parts) = split(old, job)
+            && Some(parts) == split(new, job)
+        {
+            return Some(input);
+        }
+    }
+    None
+}
+fn changes(a: &str, b: &str, changed: &[String]) -> Result<Set<String>> {
+    let mut files = Vec::new();
+    let mut step = None;
+    for path in changed {
+        if path == ".github/workflows/checks.yml" {
+            let blob = |rev: &str| git(&["cat-file", "blob", &format!("{rev}:{path}")]);
+            step = Some(step_change(&blob(a)?, &blob(b)?).ok_or("shared workflow edit")?);
+        } else if !inputs::guide(path) || !examples_match(a, b, path) {
+            files.push(path.as_str());
+        }
+    }
+    let mut nodes = graph(files)?;
+    if let Some(input) = step {
+        nodes.extend(query(&Set::from(["workflow", input]))?);
+    }
+    Ok(nodes)
+}
+
+#[test]
+fn workflow_steps() {
+    let before = "jobs:\n  tvm:\n    if: true\n    steps:\n      - run: test\n  next:\n";
+    let after = before.replace("run: test", "run: other");
+    assert_eq!(step_change(before, &after), Some("machine"));
+    for new in [
+        after.replace("true", "false"),
+        after.replace("next", "another"),
+        after.replace("run: other", "run: &shared cmd"),
+    ] {
+        assert_eq!(step_change(before, &new), None)
+    }
+}
+
+fn event_pair(event: &str) -> Result<(String, String)> {
+    let head = rev("HEAD")?;
+    let base = match event {
+        "pull_request" => {
+            let parents = git(&["show", "-s", "--format=%P", &head])?;
+            let ids: Vec<_> = parents.split_whitespace().collect();
+            if ids.len() != 2 || ids[1] != env::var("PR_HEAD_SHA")? {
+                return Err("unexpected merge parents".into());
+            }
+            ids[0].to_owned()
+        }
+        "push" => rev(&env::var("BASE_SHA")?)?,
+        "" => git(&["merge-base", "origin/main", &head])?
+            .trim()
+            .to_owned(),
+        _ => return Err("manual run".into()),
+    };
+    Ok((base, head))
+}
+pub fn affected(args: &[String]) -> Result<()> {
+    let event = env::var("GITHUB_EVENT_NAME").unwrap_or_default();
+    let pair = match args {
+        [] => event_pair(&event),
+        [a] => Ok((rev(a)?, rev("HEAD")?)),
+        [a, b] => Ok((rev(a)?, rev(b)?)),
+        _ => return Err("expected BASE [HEAD]".into()),
+    };
+    let result = pair.and_then(|(a, b)| {
+        let changed = paths(&a, &b)?;
+        changes(&a, &b, &changed)
+    });
+    let nodes = match result {
+        Ok(n) => Some(n),
+        Err(e) => {
+            eprintln!("Keeping all project checks ({e})");
+            report(
+                "GITHUB_STEP_SUMMARY",
+                "Full selection for a manual run, shared change or unavailable comparison.",
+            )?;
+            None
+        }
+    };
+    let selected = |name: &str| nodes.as_ref().is_none_or(|n| n.contains(name));
+    let mut active = Vec::new();
+    for job in JOBS.split_whitespace() {
+        let enabled = selected(&format!("check_{job}"))
+            && !(event == "push" && matches!(job, "wasm" | "acceptance" | "accounting"));
+        if enabled {
+            active.push(job)
+        }
+        report("GITHUB_OUTPUT", &format!("{job}={enabled}"))?;
+    }
+    let suites: Vec<_> = SUITES
+        .split_whitespace()
+        .filter(|s| active.contains(&"wasm") && selected(&format!("suite_{s}")))
+        .collect();
+    report("GITHUB_OUTPUT", &format!("suites={suites:?}"))?;
+    report(
+        "GITHUB_STEP_SUMMARY",
+        &format!(
+            "Selected checks: {}\n\nWASM suites: {}",
+            active.join(", "),
+            suites.join(", ")
+        ),
+    )
+}
+pub fn tvm(files: Vec<String>) -> Result<()> {
+    let root = env::current_dir()?;
+    let declared = sources("deps(//:checks)")?;
+    let allowed = sources("deps(//:check_tvm)")?;
+    let mut found = false;
+    for file in files {
+        let Ok(rel) = Path::new(&file).strip_prefix(&root) else {
+            continue;
+        };
+        if rel.iter().any(|s| s == "node_modules") {
+            continue;
+        }
+        let path = rel.to_str().ok_or("invalid path")?;
+        let labels = input_labels(path, &declared)?;
+        if labels.is_empty() || labels.iter().any(|x| !allowed.contains(*x)) {
+            return Err(format!("missing TVM dependency: {path}").into());
+        }
+        found = true;
+    }
+    if !found {
+        return Err("no TVM sources".into());
+    }
+    Ok(())
+}
+
+pub fn verify() -> Result<()> {
+    for (file, want) in [
+        ("tools/tolk/src/json.ts", "acceptance accounting tvm unit"),
+        ("tools/tolk/tests/driver.test.ts", "unit"),
+        ("tools/tolk/research/accounting/file", "accounting unit"),
+        ("tools/tolk/tests/acceptance.ts", "acceptance unit"),
+        ("tools/contract-upgrade/entry", "callers"),
+        ("tools/contracts/Cargo.toml", "contracts"),
+        ("spec/tolk.spec.md", "unit"),
+        ("docs/install", "callers installer"),
+        ("tools/wasm/tests/results.mjs", "installer wasm"),
+        (
+            "antt/Cargo.lock",
+            "acceptance accounting antt bootstrap tvm wasm",
+        ),
+        (
+            "rattle/tests/programs/hello/output",
+            "acceptance accounting bootstrap wasm",
+        ),
+        ("antt/tools/abc.py", "helpers"),
+        ("README.md", ""),
+    ] {
+        let nodes = graph([file])?;
+        let actual = nodes
+            .iter()
+            .filter_map(|s| s.strip_prefix("check_"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        if actual != want {
+            return Err(format!("{file}: {actual} != {want}").into());
+        }
+    }
+    let nodes = graph([
+        "tools/wasm/tests/finite-proof.test.mjs",
+        "tools/wasm/tests/entry.test.mjs",
+    ])?;
+    let suites = nodes
+        .iter()
+        .filter_map(|s| s.strip_prefix("suite_"))
+        .collect::<Vec<_>>();
+    if suites != ["execution", "finite", "orders"] {
+        return Err(format!("unexpected suites: {suites:?}").into());
+    }
+    let all = text(bazel().args(["query", "--noshow_progress", "deps(//:checks)"]))?;
+    for k in JOBS
+        .split_whitespace()
+        .map(|n| format!("//:check_{n}"))
+        .chain(SUITES.split_whitespace().map(|n| format!("//:suite_{n}")))
+    {
+        if !all.lines().any(|l| l == k) {
+            return Err(format!("missing {k}").into());
+        }
+    }
+    Ok(())
+}

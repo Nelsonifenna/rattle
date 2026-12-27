@@ -332,7 +332,7 @@ Beyond V01–V24, require all immediate encodings, representative minimum-depth 
 
 Negative controls must independently exercise a wrong result, wrong gas, swapped stack order, a claimed commit on failure, a mutated opcode under an old claim, a changed immediate with unchanged output, a missing event, a disconnected successor, duplicate JSON keys, mismatched profile, cutoff and stale digests. Include a truncated `80`, supported header with excess bytes, a valid out-of-profile instruction, a second root and a missing library. Check a fresh false claim after recomputing hashes. A digest-only rejection does not test the proof consumer.
 
-Extend [CI selection](../.github/scripts/ci.py) and its tests. Recheck TVM when its sources, profiles, consumers, checker inputs or lock change. Keep expensive independent builds cached by immutable source digest. Run the complete cold qualification on the merged revision. Preserve Tolk and WASM regression checks and [release conditions](../CONTRIBUTING.md#releases). No new tag, installer payload or public command is implied by these research changes.
+Extend [CI selection](../tools/ci/src/inputs.rs) and its tests. Recheck TVM when its sources, profiles, consumers, checker inputs or lock change. Keep expensive independent builds cached by immutable source digest. Run the complete cold qualification on the merged revision. Preserve Tolk and WASM regression checks and [release conditions](../CONTRIBUTING.md#releases). No new tag, installer payload or public command is implied by these research changes.
 
 ## 10. Formal model acceptance
 

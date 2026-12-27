@@ -1,0 +1,11 @@
+rattle
+tools/contracts/model
+tools/contract-upgrade
+tools/tolk/examples/pair/verification
+tools/tolk/examples/single/verification
+tools/tolk/fixtures
+tools/tolk/research/accounting/pair/verification
+tools/tolk/research/accounting/register/verification
+tools/tolk/research/evaa/verification
+tools/tolk/research/moon/rule
+tools/tolk/tests/compat/toggle/verification

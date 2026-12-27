@@ -48,8 +48,8 @@ jobs:
         run: |
           set -o pipefail
           manifest="$RUNNER_TEMP/compiler-inputs"
-          git ls-tree HEAD -- antt rattle x86-model docs/install .github/workflows/tolk.yml \
-            .github/scripts/{runner.sh,tolk-compiler.sh,tolk-tools.sh,package.sh,verify_build.py,tolk-package.sh} \
+          git ls-tree HEAD -- antt rattle x86-model tools/ci docs/install .github/workflows/tolk.yml \
+            .github/scripts/{runner.sh,tolk-compiler.sh,tolk-tools.sh,verify_build.py,tolk-package.sh} \
             > "$manifest"
           sha256sum "$RATTLE_SOURCE/rattle/build/rattle" >> "$manifest"
           (cd antt && rustc -Vv) >> "$manifest"
@@ -83,7 +83,7 @@ jobs:
               (cd "$cache" && sha256sum rattle > SHA256SUMS)
             fi
           fi
-          .github/scripts/package.sh
+          cargo run -q --locked --offline --manifest-path tools/ci/Cargo.toml -- package
           mkdir incoming
           cp rattle/build/{rattle-linux-x86_64.tar.gz,SHA256SUMS} incoming/
           python3 .github/scripts/verify_build.py

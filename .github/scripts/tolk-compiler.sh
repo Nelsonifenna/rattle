@@ -2,9 +2,9 @@
 # A comparison error must stop the job before either toolchain is selected
 set -euo pipefail
 
-ci_script=$(realpath "$(dirname "${BASH_SOURCE[0]}")/ci.py")
+ci_manifest=$(realpath "$(dirname "${BASH_SOURCE[0]}")/../../tools/ci/Cargo.toml")
 compiler_matches() {
-    python3 "$ci_script" compiler "$1"
+    cargo run -q --locked --offline --manifest-path "$ci_manifest" -- compiler "$1"
 }
 
 if [[ ${BASH_SOURCE[0]} == "$0" ]]; then

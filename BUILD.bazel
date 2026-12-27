@@ -1,0 +1,3 @@
+load(":ci.bzl", "ci_graph")
+
+ci_graph()

@@ -1,0 +1,3 @@
+module(name = "rattle_ci")
+
+bazel_dep(name = "rules_rust", version = "0.74.0")

@@ -1,3 +1,5 @@
 /.coverage
 /coverage-python.xml
 /.rattle-tvm/
+/bazel-*
+/tools/ci/target/
