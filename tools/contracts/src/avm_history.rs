@@ -1,7 +1,9 @@
 //! Verify membership and trace observations across saved AVM captures. No live reads.
+mod journal;
 mod ledger;
 mod links;
 mod order;
+mod routes;
 mod stage;
 #[cfg(test)]
 mod tests;
@@ -24,6 +26,7 @@ const MAX_SNAPSHOTS: usize = 16;
 const MAX_INPUT: usize = 48 * 1024 * 1024;
 const MAX_REGISTRY: u64 = 1024 * 1024;
 const REQUEST: &str = "wc/avm-history-request/1";
+const ROUTES: &str = "wc/avm-routes-request/1";
 
 fn array<'a>(v: &'a Value, k: &str) -> Result<&'a [Value]> {
     v[k].as_array()
@@ -75,12 +78,15 @@ pub struct History {
     /// Inspect captures without consulting a local project
     #[arg(long, value_enum)]
     target: Option<Target>,
-    /// Snapshot from capture --events --event-blocks
+    /// Account event capture, or a block window with --routes
     #[arg(long)]
     snapshot: PathBuf,
+    /// Export same-DApp calls from block windows or the selected event participants
+    #[arg(long)]
+    routes: bool,
     #[arg(long)]
     index_sha256: String,
-    /// Another event capture in the same network and project scope
+    /// Another capture of the same kind in this network and project scope
     #[arg(long, num_args=2, value_names=["PATH","INDEX_SHA256"],action=clap::ArgAction::Append)]
     peer: Vec<String>,
     /// Account bytes to check against an old image hash in the supplied blocks
@@ -163,7 +169,10 @@ impl Request {
             ));
         }
         let n = self.captures.len() + self.bases.len();
-        if self.schema != REQUEST || self.captures.is_empty() || n > MAX_SNAPSHOTS {
+        if !matches!(self.schema.as_str(), REQUEST | ROUTES)
+            || self.captures.is_empty()
+            || n > MAX_SNAPSHOTS
+        {
             return Err(incomplete(
                 "Expected 1 to 16 history inputs including bases",
             ));
@@ -213,7 +222,7 @@ pub fn run(args: History) -> Result<Value> {
         None => Vec::new(),
     };
     let mut req = Request {
-        schema: REQUEST.into(),
+        schema: if args.routes { ROUTES } else { REQUEST }.into(),
         captures: std::iter::once(args.index_sha256)
             .chain(args.peer.iter().skip(1).step_by(2).cloned())
             .collect(),
@@ -378,7 +387,9 @@ fn check(files: &Files, req: &Request, parser: &worker::Parser) -> Result<(Value
         return Err(incomplete("Unexpected history inputs"));
     }
 
-    let staged = stage::stage(&captures, &bases, minters)?;
+    let export = req.schema == ROUTES;
+    let window = captures[0].facts["anchor"] == "block-window";
+    let staged = stage::stage(&captures, &bases, minters, export)?;
     let history = parser.check(&staged)?;
     validate::validate(&staged, &history)?;
     let links = links::analyze(&history)?;
@@ -396,11 +407,14 @@ fn check(files: &Files, req: &Request, parser: &worker::Parser) -> Result<(Value
         .collect::<Result<_>>()?;
     let receivers = array(&history["source"], "receivers")?;
     for block in blocks {
-        if !indexed.contains(text(block, "blockId")?) && !has_participant(block, receivers)? {
+        if !window
+            && !indexed.contains(text(block, "blockId")?)
+            && !has_participant(block, receivers)?
+        {
             gaps.push(json!({"code":"BLOCK_WITHOUT_PARTICIPANT","block":block["blockId"]}));
         }
     }
-    if indexed.is_empty() {
+    if !window && indexed.is_empty() {
         gaps.push(json!({"code":"NO_INDEXED_EVENT"}));
     }
     if missing > 0 {
@@ -438,6 +452,19 @@ fn check(files: &Files, req: &Request, parser: &worker::Parser) -> Result<(Value
             gaps.push(json!({"code":code}));
         }
     }
+    let mut findings = json!({"links":links, "ledger":ledger});
+    if export {
+        let mut routes = routes::export(blocks, &links)?;
+        routes["selection"] = json!(if window {
+            "block-window"
+        } else {
+            "account-events"
+        });
+        if array(&routes, "cases")?.is_empty() {
+            gaps.push(json!({"code":"NO_REPLAYABLE_ROUTE"}));
+        }
+        findings["routes"] = routes;
+    }
     let history_bytes = json_bytes(&history);
     let exit = if !difference.is_null() {
         4
@@ -447,7 +474,8 @@ fn check(files: &Files, req: &Request, parser: &worker::Parser) -> Result<(Value
         5
     };
     let report = json!({
-        "schema":"wc/avm-history/1","operation":"history","target":"acki-avm-v2",
+        "schema":if export {"wc/avm-routes/1"} else {"wc/avm-history/1"},
+        "operation":"history","target":"acki-avm-v2",
         "projectLockSha256":lock,"projectBinding":binding,
         "historySha256":digest(&history_bytes),"parser":parser.identity,
         "network":captures[0].facts["network"],"genesis":captures[0].facts["genesis"],
@@ -458,7 +486,7 @@ fn check(files: &Files, req: &Request, parser: &worker::Parser) -> Result<(Value
             "events":history["source"]["indexed"], "missingMessageLinks":missing,
             "additionalBlocks":blocks.len()-indexed.len(),
             "sdkConfigMatches":blocks.iter().filter(|b|b["matchesSdkConfig"]==true).count()},
-        "findings":{"links":links, "ledger":ledger}, "gaps":gaps,
+        "findings":findings, "gaps":gaps,
         "requireCallback":req.require_callback, "expectCallback":req.expect_callback,
         "matchedCallbackPrefix":prefix,"firstMismatch":difference,
         "requireSettlement":req.require_settlement, "exit":exit
@@ -469,7 +497,7 @@ fn check(files: &Files, req: &Request, parser: &worker::Parser) -> Result<(Value
     Ok((report, history_bytes))
 }
 
-pub fn audit(root: &Path, expected: &str) -> Result<Value> {
+pub fn audit(root: &Path, expected: &str, journal: Option<&Path>) -> Result<Value> {
     let mut files = evidence::verify_bundle(root, expected)?;
     let saved = files
         .remove("report.json")
@@ -495,5 +523,8 @@ pub fn audit(root: &Path, expected: &str) -> Result<Value> {
     }
     report["operation"] = json!("audit");
     report["indexSha256"] = json!(expected);
+    if let Some(path) = journal {
+        return journal::audit(&report, &input::read(path, input::BYTE_LIMIT)?);
+    }
     Ok(report)
 }

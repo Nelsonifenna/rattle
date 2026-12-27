@@ -87,6 +87,7 @@ def check_transfers(report, history, required):
 
     ledger = report["findings"]["ledger"]
     participants = set(history["source"]["receivers"])
+    window = history["source"]["source"] == "block-window"
     balances = defaultdict(dict)
     for row in ledger["balances"]:
         group = balances[row["block"]]
@@ -104,7 +105,7 @@ def check_transfers(report, history, required):
         for index, m in enumerate(block["queueInternal"]):
             if (m["location"] != "produced" and m["sameDapp"] and m["source"] != m["destination"]
                     and not (m["deploy"] or m["vmCredit"] or m["callback"])
-                    and participants.intersection((m["source"], m["destination"]))):
+                    and (window or participants.intersection((m["source"], m["destination"])))):
                 actors.add(m["destination"])
                 if m["location"] == "same-block":
                     actors.add(m["source"])
@@ -152,13 +153,17 @@ def check_transfers(report, history, required):
 
 
 def check_block_order(report, history):
-    """Look for a path back to each sender using only the SDK queues."""
+    """Look for a path back to each sender using queue edges and checked parents."""
     receivers = set(history["source"]["receivers"])
+    window = history["source"]["source"] == "block-window"
     rows = {}
     for block in history["blockAssertions"]:
         for index, row in enumerate(block["queueInternal"]):
             rows.setdefault(row["messageId"], []).append((block["blockId"], index, row))
     graph, pairs = {}, {}
+    if history["source"].get("exportRoutes"):
+        for block in history["blockAssertions"]:
+            graph.setdefault(block["parentId"], set()).add(block["blockId"])
     for mid, entries in rows.items():
         ends = {row["location"]: (block, row) for block, _, row in entries}
         if len(entries) != 2 or ends.keys() != {"produced", "consumed"}:
@@ -167,7 +172,7 @@ def check_block_order(report, history):
         end, received = ends["consumed"]
         if start != end and payload(sent) == payload(received):
             graph.setdefault(start, set()).add(end)
-            if receivers.intersection((sent["source"], sent["destination"])):
+            if window or receivers.intersection((sent["source"], sent["destination"])):
                 pairs[mid] = (start, end)
 
     def reachable(block):

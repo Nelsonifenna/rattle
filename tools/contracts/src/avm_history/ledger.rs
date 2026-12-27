@@ -228,7 +228,9 @@ pub(super) fn analyze(history: &Value) -> Result<Value> {
             if ordinary(m)
                 && m["sameDapp"] == true
                 && src != dst
-                && (participants.contains(&m["source"]) || participants.contains(&m["destination"]))
+                && (history["source"]["source"] == "block-window"
+                    || participants.contains(&m["source"])
+                    || participants.contains(&m["destination"]))
             {
                 deliveries += 1;
                 account.deliveries.push(m);

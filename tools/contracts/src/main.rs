@@ -67,6 +67,9 @@ enum Command {
         /// External digest of the saved AVM events or history bundle
         #[arg(long)]
         index_sha256: Option<String>,
+        /// Compare the open stand's routing journal with a replayed AVM history
+        #[arg(long)]
+        route_journal: Option<PathBuf>,
     },
     #[command(subcommand)]
     Near(near_runtime::NearCommand),
@@ -217,6 +220,7 @@ fn dispatch(command: Command) -> Result<Value> {
             kind: Audit::AvmEvents,
             evidence,
             index_sha256,
+            route_journal: None,
         } => acquire::events_report(
             &evidence,
             &index_sha256.ok_or_else(|| invalid("Supply --index-sha256 for avm-events"))?,
@@ -225,10 +229,16 @@ fn dispatch(command: Command) -> Result<Value> {
             kind: Audit::AvmHistory,
             evidence,
             index_sha256,
+            route_journal,
         } => avm_history::audit(
             &evidence,
             &index_sha256.ok_or_else(|| invalid("Supply --index-sha256 for avm-history"))?,
+            route_journal.as_deref(),
         ),
+        Command::Audit {
+            route_journal: Some(_),
+            ..
+        } => Err(invalid("Only avm-history accepts --route-journal")),
         Command::Audit {
             index_sha256: Some(_),
             ..
@@ -239,6 +249,7 @@ fn dispatch(command: Command) -> Result<Value> {
             index_sha256: None,
             kind: kind @ (Audit::NearTrace | Audit::AvmTrace),
             evidence,
+            route_journal: None,
         } => {
             let mut files = project::Files::new();
             let target = if matches!(kind, Audit::NearTrace) {
@@ -255,6 +266,7 @@ fn dispatch(command: Command) -> Result<Value> {
             kind,
             evidence,
             index_sha256: None,
+            route_journal: None,
         } => {
             let doc = if matches!(kind, Audit::NearRpc | Audit::Batch | Audit::Memory) {
                 wire::provider(&input::read(&evidence, input::BYTE_LIMIT)?)?

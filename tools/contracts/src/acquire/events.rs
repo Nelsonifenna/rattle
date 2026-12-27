@@ -60,7 +60,7 @@ fn query(window: Option<(u32, u32)>) -> String {
     }
 }
 
-fn hex_bytes(s: &str, n: usize) -> bool {
+pub(super) fn hex_bytes(s: &str, n: usize) -> bool {
     s.len() == n * 2
         && s.bytes()
             .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())

@@ -49,6 +49,112 @@ fn across_blocks(edges: &[(Value, u8, u8)]) -> Value {
     json!({"source":{"receivers":[who(2)]},"blockAssertions":blocks})
 }
 
+fn window(mut h: Value) -> Value {
+    h["source"] = json!({"source":"block-window","exportRoutes":true,"receivers":[]});
+    for (i, b) in h["blockAssertions"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .enumerate()
+    {
+        b["parentId"] = hash(7 + i as u8).into();
+        b["providerThread"] = format!("{i:068x}").into();
+        b["providerSeqNo"] = i.into();
+        b["chainOrder"] = i.to_string().into();
+        b["routingViewId"] = hash(21).into();
+        b["configHash"] = hash(22).into();
+        b["previousStateRoots"] = json!({"accountStateRoot":hash(40+i as u8)});
+        b["nextStateRoots"] = json!({"accountStateRoot":hash(41+i as u8)});
+        for row in b["queueInternal"].as_array_mut().unwrap() {
+            row["wireHex"] = json!(hex::encode(b"projection"));
+        }
+    }
+    h
+}
+
+fn routes(h: &Value) -> Result<Value> {
+    routes::export(array(h, "blockAssertions")?, &links::analyze(h)?)
+}
+
+#[test]
+fn a_provider_thread_change_is_only_a_hint() {
+    let mut h = window(across_blocks(&[(call(), 8, 9)]));
+    for _ in 0..2 {
+        let r = routes(&h).unwrap();
+        assert_eq!(r["counts"]["paired"], 1);
+        assert_eq!(r["counts"]["parentLinks"], 1);
+        assert_eq!(r["counts"]["matchingStateRoots"], 1);
+        assert_eq!(r["counts"]["differentProviderThreads"], 1);
+        assert_eq!(r["cases"][0]["originBlock"], hash(8));
+        assert_eq!(r["cases"][0]["deliveryBlock"], hash(9));
+        assert_eq!(r["cases"][0]["wireSha256"], digest(b"projection"));
+        assert_eq!(r["activePartitions"], "unverified");
+        assert_eq!(r["settlement"], "unknown");
+        h["blockAssertions"].as_array_mut().unwrap().reverse();
+    }
+    let mut same = h.clone();
+    same["blockAssertions"][1]["providerThread"] = json!("00".repeat(34));
+    assert_eq!(
+        routes(&same).unwrap()["counts"]["differentProviderThreads"],
+        0
+    );
+    same["blockAssertions"][1]["providerSeqNo"] = json!(0);
+    assert!(routes(&same).is_err());
+    h["blockAssertions"][1]["chainOrder"] = json!("0");
+    assert!(routes(&h).is_err());
+}
+
+#[test]
+fn a_wire_mismatch_or_a_reverse_parent_prevents_delivery() {
+    let h = window(across_blocks(&[(call(), 8, 9)]));
+    let mut changed = h.clone();
+    changed["blockAssertions"][1]["queueInternal"][0]["wireHex"] = json!("aa");
+    assert_eq!(
+        routes(&changed).unwrap()["unpaired"][0]["delivery"],
+        "ambiguous"
+    );
+    let reversed = window(across_blocks(&[(call(), 9, 8)]));
+    assert_eq!(routes(&reversed).unwrap()["counts"]["replayable"], 0);
+    assert!(
+        array(&links::analyze(&reversed).unwrap(), "gaps")
+            .unwrap()
+            .iter()
+            .any(|g| g["code"] == "BLOCK_ORDER_CYCLE")
+    );
+    for (i, reason) in [(0, "consumed-only"), (1, "produced-only")] {
+        let mut partial = h.clone();
+        partial["blockAssertions"].as_array_mut().unwrap().remove(i);
+        let r = routes(&partial).unwrap();
+        assert_eq!(r["counts"]["replayable"], 0);
+        assert_eq!(r["unpaired"][0]["delivery"], reason);
+    }
+}
+
+#[test]
+fn exporting_an_ordinary_call_keeps_its_handler_but_excludes_the_reply() {
+    let mut self_call = call();
+    self_call["destination"] = who(2).into();
+    let mut cross = call();
+    cross["destination"] = format!("{}:{}", hash(4), hash(3)).into();
+    cross["sameDapp"] = json!(false);
+    let mut deploy = call();
+    deploy["deploy"] = true.into();
+    let mut credit = call();
+    credit["vmCredit"] = true.into();
+    let mut others = vec![self_call, cross, deploy, credit];
+    for (i, row) in others.iter_mut().enumerate() {
+        row["messageId"] = hash(11 + i as u8).into();
+    }
+    others.extend([call(), callback()]);
+    let h = window(history(others));
+    let r = routes(&h).unwrap();
+    assert_eq!(r["counts"]["replayable"], 1);
+    assert_eq!(r["counts"]["sameBlock"], 1);
+    assert_eq!(r["reserveShells"], "8");
+    assert_eq!(r["cases"][0]["messageId"], hash(5));
+    assert_eq!(ledger::analyze(&h).unwrap()["counts"]["deliveries"], 1);
+}
+
 #[test]
 fn a_reply_cannot_return_to_the_block_that_sent_the_request() {
     let mut h = across_blocks(&[(call(), 8, 9), (callback(), 9, 8)]);

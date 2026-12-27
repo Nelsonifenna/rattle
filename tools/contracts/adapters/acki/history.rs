@@ -200,10 +200,23 @@ impl Images {
     }
 }
 
+// Leaf 1 commits to the common section. Only its first reference is checked.
+// A provider thread label and the remaining references stay unauthenticated.
+fn parent_id(image: &[u8], leaf: [u8; 32]) -> String {
+    let mut rest = image;
+    let size = take_u64_be(&mut rest) as usize;
+    let common = take(&mut rest, size);
+    assert_eq!(<[u8; 32]>::from(Sha256::digest(common)), leaf);
+    let mut fields = common;
+    assert_eq!(take_u64_le(&mut fields), 32);
+    hex(take(&mut fields, 32))
+}
+
 // An outbound bundle is evidence of production. It cannot establish delivery.
 fn queue_records(
     block: &avm_block::VerifiedAvmBlockPart<'_>,
     config: &avm_config::AvmExecutionConfig,
+    keep_wire: bool,
 ) -> (Vec<Value>, Vec<Value>) {
     use avm_message_codec::{MessageView, extra_currency_at, message_hash, parse_message_view};
     let queue = block.apply_segment.message_queue_delta();
@@ -241,7 +254,7 @@ fn queue_records(
             "cause":hex(&h.header.cause_msg_hash), "account":address(h.header.cause_account_address),
             "status":h.header.status_code
         }));
-        messages.push(json!({
+        let mut row = json!({
             "messageId":id, "location":location, "position":position,
             "source":source, "destination":destination, "sameDapp":from.dapp_id==to.dapp_id,
             "method":m.method_id().to_string(), "deploy":m.is_deploy(), "vmCredit":m.is_vm_credit(),
@@ -249,7 +262,11 @@ fn queue_records(
             "bodyBytes":m.body().len(), "bodySha256":hex(&Sha256::digest(m.body())),
             "handler":m.callback_request().map(|r| r.request.handler_method_id.to_string()),
             "callback":callback
-        }));
+        });
+        if keep_wire {
+            row["wireHex"] = json!(hex(bytes));
+        }
+        messages.push(row);
     };
     for range in &queue.consumed_ranges {
         for (index, item) in range.payload.records.iter().enumerate() {
@@ -353,7 +370,7 @@ fn wc_consumed_positions() {
                 }
             }
         }
-        let (messages, incoming) = queue_records(&parsed, &c.config);
+        let (messages, incoming) = queue_records(&parsed, &c.config, false);
         assert_eq!(incoming.len(), verified.message_hashes.len());
         for (index, msg) in messages
             .iter()
@@ -387,6 +404,7 @@ fn wc_consumed_positions() {
 #[test]
 fn wc_event_membership() {
     let source = json("review/source.json");
+    let export = source["exportRoutes"] == true;
     let events = json("review/events.json");
     let rows = events.as_array().unwrap();
     let mut evidence = vec![];
@@ -445,7 +463,7 @@ fn wc_event_membership() {
                 )
             })
             .collect();
-        let (queue, incoming) = queue_records(&parsed, &config.config);
+        let (queue, incoming) = queue_records(&parsed, &config.config, export);
         assert_eq!(
             incoming
                 .iter()
@@ -505,7 +523,7 @@ fn wc_event_membership() {
         let section = segment
             .section_bytes(avm_block::SectionKind::EconomicsDelta)
             .unwrap_or_default();
-        block_assertions.push(json!({
+        let mut assertion = json!({
             "blockId":id, "leaf9":hex(carried.as_ref()), "routingViewId":hex(&header.routing_view_id),
             "configHash":hex(&config.config_hash), "matchesSdkConfig":config.config_hash == sdk_config_hash,
             "providerThread":block["thread_id"], "internalMessages":messages,
@@ -521,7 +539,17 @@ fn wc_event_membership() {
                 "internalEventRingRoot":hex(&after.internal_event_ring_root)
             },
             "accountUpdates":updates, "economicsRecords":economics, "economicsHex":hex(section)
-        }));
+        });
+        if export {
+            let parent = parent_id(&bytes, leaves[1]);
+            if source["source"] == "block-window" {
+                assert_eq!(block["proof_block_refs"][0], parent);
+                assertion["chainOrder"] = block["chain_order"].clone();
+            }
+            assertion["parentId"] = json!(parent);
+            assertion["providerSeqNo"] = block["seq_no"].clone();
+        }
+        block_assertions.push(assertion);
         for row in rows.iter().filter(|r| r["block_id"] == id) {
             assert!(included(row, &verified), "event missing from block {id}");
             let actor = format!(
