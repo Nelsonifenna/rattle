@@ -797,3 +797,10 @@ Use flat internal workchain 0 messages, ordinary storage cells and the [supporte
 See the [acceptance checks](ACCEPTANCE.md), [JSON schemas](schemas/) and [model protocol](../../spec/tolk.spec.md#model) for the exact inputs and limits
 
 For driver development, [run from a checkout](ACCEPTANCE.md#run-the-driver-from-a-checkout) with the reference compiler
+
+Prepared ledger rows are caller-verified facts. The caller must establish
+execution, asset and unit, and the input cell (sender, recipient and message
+hash) for each row, or supply them on the linked transaction so the ledger
+checks them; an aborted linked transaction confirms nothing. A settlement
+derived from a delivery link is native TON in nanotons only — other assets
+need independent evidence.
