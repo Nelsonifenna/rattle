@@ -65,12 +65,12 @@ test('Equal outcomes cannot conceal a different fuel, gas, code reference or ini
     assert.throws(() => checkTraceInput(Trial1.replace('V.integer (I.of_nat 1), ', ''), prefix, 1), /depth/)
 })
 
-test('The checked type must include exactly one matching claim and trace per request', () => {
+test('The checked type must include exactly one listing, trace and chain of steps per request', () => {
     const programs = [vectors[0].request, vectors[19].request]
     const first =
-        '("TvmConsumer.P02.Claim" "TvmConsumer.Literal0.input" "TvmConsumer.Literal0.code" (\\nat 5) (\\nat 3) "TvmConsumer.Listing0.expected" "TvmConsumer.Listing0.listing" × "TvmConsumer.Trial0.Trace")'
+        '("TvmConsumer.P02.Claim" "TvmConsumer.Literal0.input" "TvmConsumer.Literal0.code" (\\nat 5) (\\nat 3) "TvmConsumer.Listing0.expected" "TvmConsumer.Listing0.listing" × "TvmConsumer.Trial0.Trace" × "TvmConsumer.Moves.Claim" (\\nat 512) (\\nat 1000000) "TvmConsumer.Literal0.input" "TvmConsumer.Execution0.initial" "TvmConsumer.Execution0.moves")'
     const second =
-        '("TvmConsumer.P02.Claim" "TvmConsumer.Literal1.input" "TvmConsumer.Literal1.code" (\\nat 0) (\\nat 0) "TvmConsumer.Listing1.expected" "TvmConsumer.Listing1.listing" × "TvmConsumer.Trial1.Trace")'
+        '("TvmConsumer.P02.Claim" "TvmConsumer.Literal1.input" "TvmConsumer.Literal1.code" (\\nat 0) (\\nat 0) "TvmConsumer.Listing1.expected" "TvmConsumer.Listing1.listing" × "TvmConsumer.Trial1.Trace" × "TvmConsumer.Moves.Claim" (\\nat 512) (\\nat 5) "TvmConsumer.Literal1.input" "TvmConsumer.Execution1.initial" "TvmConsumer.Execution1.moves")'
     const pair = '(' + first + ' × ' + second + ')'
     checkBatchType(pair, programs)
     for (const wrong of [
@@ -81,7 +81,11 @@ test('The checked type must include exactly one matching claim and trace per req
         pair.replace('Literal1.code', 'Literal0.code'),
         pair.replace('nat 3', 'nat 4'),
         pair.replace('Listing0.listing', 'Listing1.listing'),
-        pair.replace('Trial1.Trace', 'Trial0.Trace')
+        pair.replace('Trial1.Trace', 'Trial0.Trace'),
+        pair.replace('Execution1.moves', 'Execution0.moves'),
+        pair.replace('Execution0.initial', 'Execution1.initial'),
+        pair.replace('nat 512', 'nat 511'),
+        pair.replace('nat 1000000', 'nat 999999')
     ])
         assert.throws(() => checkBatchType(wrong, programs), { phase: 'core', status: 3 })
 })
@@ -276,7 +280,7 @@ const core = process.env.RATTLE_TVM_CORE
 if (core) {
     assert.ok(antt, 'Set RATTLE_TVM_ANTT with RATTLE_TVM_CORE')
     const checker = resolve(antt)
-    test('The joint root includes every concrete P01, P02 and program equality', () => {
+    test('The joint root includes each literal, listing, mark projection and step derivation', () => {
         const result = cli(0, 'check', '--antt', checker, '--core', resolve(core))
         assert.deepEqual(result.roots, batchRoots)
         assert.equal(result.proof, 'checked')
@@ -298,6 +302,8 @@ if (core) {
         stage(sources([]).files, terms, (dir) => {
             for (const [module, before, after] of [
                 ['Batch', 'R0.checked', 'R1.checked'],
+                ['Batch', 'E0.checked', 'E1.checked'],
+                ['Execution0', 'P.running 32 52', 'P.running 32 51'],
                 ['Trial0', 'P.step 0 0 (P.signed 20) [], ', ''],
                 ['Trial0', 'P.number 22 0, P.number 20 0', 'P.number 20 0, P.number 22 0'],
                 ['Trial0', 'P.halt 75 0', 'P.halt 74 0'],
@@ -308,7 +314,10 @@ if (core) {
                 const path = join(dir, 'tvm-model/consumer/src', module + '.antt')
                 const changed = terms[module].replace(before, after)
                 assert.notEqual(changed, terms[module])
-                writeFileSync(path, changed)
+                // An exhaustion has no commit flag. Supply the import for
+                // the forged halt so a scope error cannot pass this test.
+                const header = before === 'P.exhausted 23' ? 'use std.Bool as B\n' : ''
+                writeFileSync(path, header + changed)
                 assert.throws(
                     () => checkConsumer(dir, checker, modules),
                     (e: unknown) =>

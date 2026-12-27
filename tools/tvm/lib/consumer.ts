@@ -102,12 +102,13 @@ export function sources(adapterPaths: string[]) {
 type Generated = Record<string, string>
 type Witness = { roots: string[] }
 type Spec<T extends Witness> = {
-    obligation: 'P01' | 'P02'
+    obligation: 'P01' | 'P02' | 'P03-P05'
     scope: string
     adapter: string[]
     schema: string
     modules: string[]
     build: (raw: Buffer) => { generated: Generated; witness: T }
+    inspect?: (types: Map<string, string>, record: T) => void
 }
 
 type Phase = 'consumer' | 'core'
@@ -179,8 +180,9 @@ function call(dir: string, file: string, args: string[], phase: Phase) {
         cwd: join(dir, 'tvm-model/consumer'),
         encoding: 'utf8',
         timeout: 240000,
-        // --show prints the dependency closure. The 280-program report exceeds 4 MiB.
-        maxBuffer: phase === 'core' ? 8 << 20 : 4 << 20,
+        // --show repeats each root's dependency closure. The quantified
+        // P03–P05 roots alone print 18 MiB before the concrete claim.
+        maxBuffer: phase === 'core' ? 32 << 20 : 4 << 20,
         env: { ...process.env, ANTT_CACHE_DIR: join(dir, 'cache') }
     })
     if (result.error) throw new CheckFailure(phase, 5, result.error.message)
@@ -296,7 +298,15 @@ export function checkProject(
     return { checkerSha256, coreCheckerSha256 }
 }
 
-export function consumer<T extends Witness>({ obligation, scope, adapter, schema, modules, build }: Spec<T>) {
+export function consumer<T extends Witness>({
+    obligation,
+    scope,
+    adapter,
+    schema,
+    modules,
+    build,
+    inspect
+}: Spec<T>) {
     const validate = new Ajv2020().compile(read<object>(join(root, schema)))
     function prepare(raw: Buffer) {
         const { generated, witness } = build(raw)
@@ -342,7 +352,9 @@ export function consumer<T extends Witness>({ obligation, scope, adapter, schema
     function check(raw: Buffer, checker: string, core: string, output: string) {
         const { record, digests } = withConsumer(raw, (dir, record, audit) => ({
             record,
-            digests: checkProject(dir, audit, checker, core, modules, record.roots)
+            digests: checkProject(dir, audit, checker, core, modules, record.roots, (types) =>
+                inspect?.(types, record)
+            )
         }))
         const saved = Buffer.from(JSON.stringify(record, null, 2) + '\n')
         const witnessSha256 = hash(saved)

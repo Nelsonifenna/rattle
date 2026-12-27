@@ -1,0 +1,230 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+        "schema",
+        "obligation",
+        "profile",
+        "environment",
+        "requestSha256",
+        "codeBocHex",
+        "gasLimit",
+        "fuel",
+        "stack",
+        "literalSha256",
+        "listingSha256",
+        "executionSha256",
+        "moves",
+        "roots",
+        "modelSha256",
+        "consumerSha256",
+        "mountsSha256",
+        "adapterSha256"
+    ],
+    "properties": {
+        "schema": {
+            "const": "tvm.p03-p05-witness.v1"
+        },
+        "obligation": {
+            "const": "P03-P05"
+        },
+        "profile": {
+            "const": "cp0-arith-v1"
+        },
+        "environment": {
+            "const": "oracle60-v1"
+        },
+        "requestSha256": {
+            "$ref": "#/$defs/sha256"
+        },
+        "codeBocHex": {
+            "type": "string",
+            "pattern": "^(?:[0-9a-f]{2}){13,140}$"
+        },
+        "gasLimit": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,18})$"
+        },
+        "fuel": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000000
+        },
+        "stack": {
+            "type": "array",
+            "maxItems": 32,
+            "items": {
+                "$ref": "#/$defs/initial"
+            }
+        },
+        "literalSha256": {
+            "$ref": "#/$defs/sha256"
+        },
+        "listingSha256": {
+            "$ref": "#/$defs/sha256"
+        },
+        "executionSha256": {
+            "$ref": "#/$defs/sha256"
+        },
+        "moves": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 129,
+            "items": {
+                "$ref": "#/$defs/move"
+            }
+        },
+        "roots": {
+            "const": [
+                "TvmConsumer.P01.encoding",
+                "TvmConsumer.P01.accepted",
+                "TvmConsumer.P01.exact-length",
+                "TvmConsumer.P01.round-trip",
+                "TvmConsumer.P01.binding",
+                "TvmConsumer.P01.instantiate",
+                "TvmConsumer.Literal.checked",
+                "TvmConsumer.P02.reads",
+                "TvmConsumer.P02.consumes",
+                "TvmConsumer.P02.classify",
+                "TvmConsumer.P02.unique",
+                "TvmConsumer.P02.tiny-value",
+                "TvmConsumer.P02.signed-value",
+                "TvmConsumer.P02.exact",
+                "TvmConsumer.P02.serialized",
+                "TvmConsumer.P02.measure",
+                "TvmConsumer.P02.unique-stream",
+                "TvmConsumer.P02.unsupported",
+                "TvmConsumer.P02.reject-suffix",
+                "TvmConsumer.P02.preflight",
+                "TvmConsumer.P02.instantiate",
+                "TvmConsumer.Listing.checked",
+                "TvmConsumer.P03.range",
+                "TvmConsumer.P03.input",
+                "TvmConsumer.P03.admitted",
+                "TvmConsumer.P03.addition",
+                "TvmConsumer.P03.finite",
+                "TvmConsumer.P03.overflow",
+                "TvmConsumer.P03.exceptions",
+                "TvmConsumer.P04.exists",
+                "TvmConsumer.P04.unique",
+                "TvmConsumer.P04.divide-iff",
+                "TvmConsumer.P04.handler",
+                "TvmConsumer.P04.prefix",
+                "TvmConsumer.P05.from-model",
+                "TvmConsumer.P05.to-model",
+                "TvmConsumer.P05.complete-step",
+                "TvmConsumer.P05.deterministic",
+                "TvmConsumer.P05.sound",
+                "TvmConsumer.P05.preservation",
+                "TvmConsumer.P05.checked",
+                "TvmConsumer.Moves.instantiate",
+                "TvmConsumer.Execution.checked"
+            ]
+        },
+        "modelSha256": {
+            "$ref": "#/$defs/sha256"
+        },
+        "consumerSha256": {
+            "$ref": "#/$defs/sha256"
+        },
+        "mountsSha256": {
+            "$ref": "#/$defs/sha256"
+        },
+        "adapterSha256": {
+            "$ref": "#/$defs/sha256"
+        }
+    },
+    "$defs": {
+        "sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+        },
+        "initial": {
+            "oneOf": [
+                {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["int"],
+                    "properties": {
+                        "int": {
+                            "type": "string",
+                            "pattern": "^(0|-?[1-9][0-9]{0,77})$"
+                        }
+                    }
+                },
+                {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["null"],
+                    "properties": {
+                        "null": {
+                            "const": true
+                        }
+                    }
+                }
+            ]
+        },
+        "value": {
+            "oneOf": [
+                {
+                    "$ref": "#/$defs/initial"
+                },
+                {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["nan"],
+                    "properties": {
+                        "nan": {
+                            "const": true
+                        }
+                    }
+                }
+            ]
+        },
+        "move": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["event", "bits", "fault", "destination", "pc", "paid", "stack"],
+            "properties": {
+                "event": {
+                    "enum": ["execute", "transfer", "ret", "quit", "exc-quit"]
+                },
+                "bits": {
+                    "oneOf": [
+                        {
+                            "type": "null"
+                        },
+                        {
+                            "type": "string",
+                            "pattern": "^(?:[0-9a-f]{2}){1,2}$"
+                        }
+                    ]
+                },
+                "fault": {
+                    "enum": [2, 4, 7, null]
+                },
+                "destination": {
+                    "enum": ["running", "returning", "handling", "succeeded", "failed", "depleted"]
+                },
+                "pc": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 1016,
+                    "multipleOf": 8
+                },
+                "paid": {
+                    "type": "string",
+                    "pattern": "^(0|[1-9][0-9]{0,3})$"
+                },
+                "stack": {
+                    "type": "array",
+                    "maxItems": 159,
+                    "items": {
+                        "$ref": "#/$defs/value"
+                    }
+                }
+            }
+        }
+    }
+}
