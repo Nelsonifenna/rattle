@@ -20,7 +20,15 @@ fn languages(paths: &[String]) -> BTreeSet<&'static str> {
             "yml" | "yaml" if path.starts_with(".github/workflows/") && name != "codeql.yml" => {
                 "actions"
             }
-            "antt" => continue,
+            "antt" | "rt" => continue,
+            "sh" if path == ".github/scripts/cargo-workspaces.sh"
+                || path == ".github/scripts/avm-sdk.sh" =>
+            {
+                "rust"
+            }
+            "sh" if path.starts_with("tools/contracts/") => continue,
+            "json" if path == "tools/contracts/acceptance/matrix.json" => continue,
+            "toml" if name == "avm-contract.toml" => "rust",
             "json" if path.starts_with("tvm-model/") => continue,
             "json" if path.starts_with("antt/fixtures/") && name.ends_with(".report.json") => {
                 continue;
@@ -46,6 +54,14 @@ fn languages(paths: &[String]) -> BTreeSet<&'static str> {
     }
 }
 
+// Code scanning compares each category with main. Order the affected languages
+// first, but always report every category so the PR comparison stays complete.
+fn matrix(selected: &BTreeSet<&str>) -> [&'static str; 7] {
+    let mut languages = ALL;
+    languages.sort_by_key(|language| !selected.contains(language));
+    languages
+}
+
 pub fn select(args: &[String]) -> super::Result<()> {
     let selected = match args {
         [] => ALL.into(),
@@ -58,42 +74,69 @@ pub fn select(args: &[String]) -> super::Result<()> {
         },
         _ => return Err("codeql [BASE HEAD]".into()),
     };
-    let values = selected.into_iter().collect::<Vec<_>>().join("\",\"");
+    let values = matrix(&selected).join("\",\"");
     super::report("GITHUB_OUTPUT", &format!("languages=[\"{values}\"]"))
 }
 
 #[test]
-fn language_selection() {
-    assert_eq!(
-        languages(&[
-            ".github/workflows/checks.yml".into(),
-            "tools/tvm/a.ts".into(),
-            "tvm-model/a.json".into(),
-            "a.antt".into()
-        ]),
-        ["actions", "javascript-typescript"].into()
-    );
-    let select =
-        |paths: &[&str]| languages(&paths.iter().map(|p| p.to_string()).collect::<Vec<_>>());
-    assert_eq!(
-        select(&[
-            "antt/a.rs",
-            "antt/clippy.toml",
-            "antt/docs/a.md",
-            "antt/fixtures/a.report.json"
-        ]),
-        ["rust"].into()
-    );
-    assert_eq!(
-        select(&["old.py", "new.ts", "also.ts"]),
-        ["python", "javascript-typescript"].into()
-    );
+fn pr_matrices_keep_every_baseline_category() {
+    for (paths, expected) in [
+        // #112
+        (
+            &[
+                "antt/crates/antt-elab/clippy.toml",
+                "antt/crates/antt-elab/src/lib.rs",
+                "antt/docs/tooling.md",
+                "antt/fixtures/surface/accept/axioms/AnAxiomOnAnUnfoldingLineIsIdle.report.json",
+            ][..],
+            &["rust"][..],
+        ),
+        // #121
+        (
+            &[
+                ".github/workflows/checks.yml",
+                "tools/tvm/lib/consumer.ts",
+                "tvm-model/coverage.json",
+                "tvm-model/consumer/src/P02.antt",
+            ],
+            &["actions", "javascript-typescript"],
+        ),
+        // #122
+        (
+            &[
+                ".github/scripts/cargo-workspaces.sh",
+                "tools/contracts/acceptance/avm-metered.sh",
+                "tools/contracts/acceptance/matrix.json",
+                "tools/contracts/acceptance/meter_check.py",
+                "tools/contracts/acceptance/meter_guest.mjs",
+                "tools/contracts/adapters/acki/metered/avm-contract.toml",
+                "tools/contracts/adapters/acki/metered/proof/src/main.rt",
+                "tools/contracts/src/metered.rs",
+            ],
+            &["javascript-typescript", "python", "rust"],
+        ),
+    ] {
+        let selected = languages(&paths.iter().map(|p| p.to_string()).collect::<Vec<_>>());
+        assert_eq!(selected, expected.iter().copied().collect());
+        let ordered = matrix(&selected);
+        assert_eq!(&ordered[..expected.len()], expected);
+        assert_eq!(BTreeSet::from(ordered), ALL.into());
+    }
+}
+
+#[test]
+fn unclassified_changes_keep_default_order() {
     for inputs in [
         &[][..],
         &[".github/workflows/codeql.yml"],
         &["a.rs", "BUILD.bazel"],
         &["a.rs", "unknown"],
     ] {
-        assert_eq!(select(inputs), ALL.into());
+        assert_eq!(
+            matrix(&languages(
+                &inputs.iter().map(|p| p.to_string()).collect::<Vec<_>>()
+            )),
+            ALL
+        );
     }
 }
