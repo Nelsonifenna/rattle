@@ -147,7 +147,10 @@ pub fn axiom_digest(
 /// all that these modules prove holds relative to. An axiom of a module that they import and make no use of is not among them.
 pub fn axioms_rested_on<'m>(modules: impl IntoIterator<Item = &'m ModuleReport>) -> Vec<RestedOn> {
     let all: std::collections::BTreeSet<RestedOn> = (modules.into_iter())
-        .flat_map(|m| declared_or_rested_on(&m.name, &m.decls, &m.rests_on))
+        .flat_map(|m| {
+            declared_or_rested_on(&m.name, &m.decls, &m.rests_on)
+                .chain(m.forwarded_children.iter().cloned())
+        })
         .collect();
     all.into_iter().collect()
 }

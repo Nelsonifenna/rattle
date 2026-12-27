@@ -1580,6 +1580,20 @@ impl Tree {
             .collect()
     }
 
+    /// Whole modules reached through public aliases. A child declaration
+    /// alone does not make its parent a facade.
+    pub(super) fn public_aliases(
+        &mut self,
+        module: &str,
+        resolve: &mut Resolve<'_>,
+    ) -> Vec<String> {
+        let rows = self.rows_of(module, resolve).ok().flatten();
+        rows.iter()
+            .flat_map(|rows| rows.sorted())
+            .filter_map(|(_, (target, public))| target.clone().filter(|_| *public))
+            .collect()
+    }
+
     /// The modules that the `pub` rows of the module `module` denote, or whose named blocks they may.
     pub(super) fn passed_on_by(&mut self, module: &str, resolve: &mut Resolve<'_>) -> Vec<String> {
         let rows = self.rows_of(module, resolve).ok().flatten();

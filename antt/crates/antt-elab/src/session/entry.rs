@@ -4596,6 +4596,7 @@ impl<'t> Entry<'t> {
                 handles: names.toks().tokens().handles.clone(),
                 rests_on,
                 asked_for: true,
+                forwarded_children: Vec::new(),
                 not_accepted: Vec::new(),
             },
             imported,

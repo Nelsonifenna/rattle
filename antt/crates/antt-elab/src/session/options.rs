@@ -533,6 +533,50 @@ impl CheckOptions {
         }
     }
 
+    /// Keep the order of Done events from the first facade onward. Its verdict
+    /// depends on child files whose turns may still be ahead of it.
+    pub(super) fn defer_done(
+        &mut self,
+        facades: std::collections::BTreeSet<String>,
+    ) -> Option<impl FnOnce(&[ModuleReport], &[ModuleReport]) + use<>> {
+        let Progress(hear) = self.progress.take()?;
+        let pending = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let queue = pending.clone();
+        let forward = hear.clone();
+        self.progress = Some(Progress::to(move |event| {
+            if let Event::Done {
+                module, to_come, ..
+            } = &event
+            {
+                let mut queue = queue.lock().expect("only pushes under lock");
+                if !queue.is_empty() || facades.contains(*module) {
+                    queue.push((module.to_string(), *to_come));
+                    return;
+                }
+            }
+            forward(event);
+        }));
+        Some(move |reports: &[ModuleReport], idle: &[ModuleReport]| {
+            let pending = std::mem::take(&mut *pending.lock().expect("only pushes under lock"));
+            if pending.is_empty() {
+                return;
+            }
+            let by_name = std::collections::BTreeMap::from_iter(
+                reports.iter().chain(idle).map(|m| (m.name.as_str(), m)),
+            );
+            for (name, to_come) in pending {
+                let m = by_name[name.as_str()];
+                hear(Event::Done {
+                    module: &m.name,
+                    library: m.library.as_deref(),
+                    origin: &m.origin,
+                    verdict: m.verdict(),
+                    to_come,
+                });
+            }
+        })
+    }
+
     /// Tells whoever listens that the turns of these modules are over, in their order ([`Event::Done`]). `more`: how many are expected after them.
     pub(super) fn tell_of(&self, reports: &[ModuleReport], more: usize) {
         let to_come = (more..more + reports.len()).rev();

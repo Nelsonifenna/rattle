@@ -849,3 +849,158 @@ fn what_is_no_outside_dependency() {
     std::fs::rename(work.0.join("project/low"), work.0.join("low")).expect("moved");
     assert_eq!((bare("../low"), bare("app/in")), (Some(0), Some(1)));
 }
+
+#[test]
+fn a_facade_requires_the_same_pin_on_every_run() {
+    let work = Work::new("facade-pin");
+    work.write(&[
+        (
+            "app/antt-project.json",
+            r#"{"name":"app","mounts":{"dep":"../dep"}}"#,
+        ),
+        ("app/src/Lib.antt", "pub mod Fac\n"),
+        ("app/src/Fac.antt", "pub use dep.Ax\n"),
+        ("dep/antt-project.json", r#"{"name":"dep"}"#),
+        ("dep/src/Lib.antt", "pub mod Ax\n"),
+        (
+            "dep/src/Ax.antt",
+            "pub T : Type 1\nT = Type 0\n\naxiom pub a : T\n",
+        ),
+    ]);
+    let out = work.antt(&["report", "--no-cache", "app"]);
+    let doc: serde_json::Value = serde_json::from_slice(&out.stdout).expect("JSON");
+    let digest = doc["axiom_digests"]["dep.Ax.a"].as_str().expect("digest");
+    let pin = format!("dep.Ax.a={digest}");
+    for _ in 0..2 {
+        let out = work.antt(&["check", "app"]);
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        assert!(String::from_utf8_lossy(&out.stderr).contains("dep.Ax.a"));
+        assert!(String::from_utf8_lossy(&out.stderr).contains(&pin));
+    }
+    for path in ["app", "app", "app/src/Fac.antt"] {
+        let out = work.antt(&["check", "--allow-axioms", &pin, path]);
+        assert_eq!(out.status.code(), Some(0), "{out:?}");
+    }
+    for path in ["app", "app/src/Fac.antt"] {
+        let warm = work.antt(&["report", path]);
+        let report: serde_json::Value = serde_json::from_slice(&warm.stdout).expect("warm JSON");
+        assert_eq!(report["axiom_digests"]["dep.Ax.a"], digest, "{path}");
+    }
+    let wrong = format!("dep.Ax.a=sha256:{}", "0".repeat(64));
+    let out = work.antt(&["check", "--allow-axioms", &wrong, "app"]);
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("pin mismatch") && stderr.contains(&pin),
+        "{stderr}"
+    );
+    work.write(&[("app/src/Fac.antt", "pub use dep\n")]);
+    for args in [
+        &["check", "--no-cache", "app"][..],
+        &["check", "app"],
+        &["check", "app"],
+    ] {
+        let out = work.antt(args);
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        assert!(String::from_utf8_lossy(&out.stderr).contains("dep.Ax.a"));
+    }
+    for path in ["app/src/Fac.antt", "app/src", "app"] {
+        for _ in 0..2 {
+            let out = work.antt(&["check", "--allow-axioms", &pin, path]);
+            assert_eq!(out.status.code(), Some(0), "{path}: {out:?}");
+        }
+    }
+    let paths = ["app/src/Fac.antt", "app/src", "app"];
+    let check = |expected: Option<&str>| {
+        for path in paths {
+            for more in [&[][..], &[], &["--no-cache"]] {
+                let out = work.antt(&[&["check"], more, &[path]].concat());
+                assert_eq!(
+                    out.status.code(),
+                    Some(i32::from(expected.is_some())),
+                    "{path}: {out:?}"
+                );
+                if let Some(name) = expected {
+                    assert!(
+                        refusals(&out).iter().any(|r| r.contains(name)),
+                        "{path}: {out:?}"
+                    );
+                }
+            }
+        }
+    };
+    check(Some("dep.Ax.a"));
+    work.write(&[("dep/src/Ax.antt", "axiom hidden : Type 0\n")]);
+    check(None);
+    work.write(&[("dep/src/Ax.antt", "from Prim.Axiom use lem\n\nabbrev pub decided : (P : Type 0) → IsProp P → Dec P\ndecided P h = lem P h\n")]);
+    check(Some("Prim.Axiom.lem"));
+    work.write(&[
+        ("app/src/Fac.antt", "pub use dep.Ax\n"),
+        ("dep/src/Ax.antt", "pub T : Type 1\nT = Type 0\n"),
+    ]);
+    check(None);
+    work.write(&[(
+        "dep/src/Ax.antt",
+        "pub T : Type 1\nT = Type 0\n\naxiom pub b : ⊥\n",
+    )]);
+    let immediate = work.antt(&["check", "app"]);
+    assert!(refusals(&immediate).iter().any(|r| r.contains("dep.Ax.b")));
+    check(Some("dep.Ax.b"));
+    for (outer, expected) in [("", None), ("pub ", Some("dep.Ax.b"))] {
+        let src = format!("{outer}mod X where\n  pub mod Y where\n    pub from dep.Ax use b\n");
+        work.write(&[("app/src/Fac.antt", &src)]);
+        check(expected);
+    }
+    // Whole-module aliases are legal only in the file header.
+    work.write(&[("app/src/Fac.antt", "pub mod X where\n  pub use dep\n")]);
+    let invalid = work.antt(&["check", "--no-cache", "app/src/Fac.antt"]);
+    assert!(
+        String::from_utf8_lossy(&invalid.stdout)
+            .contains("a module is passed on by the header alone")
+    );
+
+    work.write(&[("app/src/Fac.antt", "")]);
+    let file = work.0.join("project/app/src/Fac.antt");
+    let opts = antt_elab::session::CheckOptions::on(antt_terms::StackBudget::UNLIMITED);
+    let checked = antt_elab::session::try_check_path(&file, "pub use dep\n", opts).unwrap();
+    assert_eq!(checked.not_accepted.len(), 1);
+    assert_eq!(checked.not_accepted[0].whole_name(), "dep.Ax.b");
+}
+
+#[test]
+fn public_children_pass_on_axioms_in_applied_arguments() {
+    let work = Work::new("applied-child");
+    work.write(&[
+        ("app/antt-project.json", r#"{"name":"app","mounts":{"dep":"../dep"}}"#),
+        ("app/src/Lib.antt", "pub mod Fac\n"),
+        ("app/src/Fac.antt", "pub use dep\n"),
+        ("dep/antt-project.json", r#"{"name":"dep"}"#),
+        ("dep/src/Lib.antt", "mod Base\npub mod First\nmod Ax\nmod OnAx\npub mod Child\n"),
+        ("dep/src/Base.antt", "pub data ℕ : Type 0 where\n  zero : ℕ\n"),
+        ("dep/src/First.antt", "from dep.Base use ℕ\nmod First (a b : ℕ) where\n\nabbrev pub first : ℕ\nfirst = a\n"),
+        ("dep/src/Ax.antt", "from dep.Base use ℕ\n\naxiom pub ax : ℕ\n"),
+        ("dep/src/OnAx.antt", "pub from dep.First dep.Ax.ax dep.Ax.ax use first\npub use dep.First dep.Ax.ax dep.Ax.ax as F\n"),
+    ]);
+    for line in ["pub from dep.OnAx use first\n", "pub use dep.OnAx.F\n"] {
+        work.write(&[("dep/src/Child.antt", line)]);
+        for path in ["app", "app/src/Fac.antt"] {
+            for args in [
+                vec!["check", "--no-cache", path],
+                vec!["check", path],
+                vec!["check", path],
+            ] {
+                let out = work.antt(&args);
+                assert_eq!(out.status.code(), Some(1), "{line} {args:?}: {out:?}");
+                assert!(
+                    refusals(&out).iter().any(|r| r.contains("dep.Ax.ax")),
+                    "{out:?}"
+                );
+            }
+            let allowed = work.antt(&["check", "--allow-axioms", "dep.Ax.ax", path]);
+            assert_eq!(allowed.status.code(), Some(0), "{allowed:?}");
+        }
+    }
+    work.write(&[("dep/src/Child.antt", "use dep.OnAx.F\n")]);
+    let private = work.antt(&["check", "app"]);
+    assert_eq!(private.status.code(), Some(0), "{private:?}");
+}

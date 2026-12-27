@@ -1458,6 +1458,110 @@ fn pinned_axiom_digest_accepts_exact_proposition_and_rejects_substitution() {
     );
 }
 
+/// Publicly re-exporting a dependency module through a facade (one or more hops, fresh or cached)
+/// propagates its axioms into the facade's `rests_on` and rejects them unless explicitly accepted (C104).
+/// A `pub use` inside a private named block does not publicly forward the dependency.
+#[test]
+fn reexported_module_axiom_is_not_accepted_through_facade() {
+    let dep = "axiom pub a : Type 0\n";
+    let facade = "pub use Dep\n";
+    let facade2 = "pub use Facade\n";
+    let private_block = "use Dep\n\nmod Hidden where\n  pub mod Inner where\n    pub x : Type 0 → Type 0\n    x y = y\n\npub ok : Type 0 → Type 0\nok x = x\n";
+    let texts = [
+        ("Dep", dep),
+        ("Facade", facade),
+        ("Facade2", facade2),
+        ("PrivateBlock", private_block),
+    ];
+
+    let room = Room::new("facade_axioms");
+    let cache_dir = room.0.join("cache");
+    std::fs::create_dir_all(&cache_dir).expect("cache dir");
+
+    for run in 0..2 {
+        let cache1 = cache_dir.clone();
+        let unapproved = run_over(&texts, &["Facade2"], move |opts| CheckOptions {
+            axioms: AcceptedAxioms::Only(Vec::new()),
+            cache: Some(Cache {
+                dir: cache1,
+                threads: 0,
+            }),
+            ..opts
+        });
+        let f2 = unapproved.module("Facade2").expect("reported");
+        assert_eq!(
+            f2.verdict(),
+            Verdict::RejectedUser,
+            "run {run}: unaccepted re-exported axiom must fail"
+        );
+        assert_eq!(
+            f2.not_accepted
+                .iter()
+                .map(|a| a.whole_name())
+                .collect::<Vec<_>>(),
+            vec!["Dep.a"],
+            "run {run}"
+        );
+        assert_eq!(
+            unapproved
+                .axioms_rested_on()
+                .iter()
+                .map(|a| a.whole_name())
+                .collect::<Vec<_>>(),
+            vec!["Dep.a"],
+            "run {run}"
+        );
+
+        let cache2 = cache_dir.clone();
+        let approved = run_over(&texts, &["Facade2"], move |opts| CheckOptions {
+            axioms: AcceptedAxioms::Only(vec!["Dep.a".to_string()]),
+            cache: Some(Cache {
+                dir: cache2,
+                threads: 0,
+            }),
+            ..opts
+        });
+        let f2 = approved.module("Facade2").expect("reported");
+        assert_eq!(f2.verdict(), Verdict::AcceptedWithAxioms, "run {run}");
+        assert!(f2.not_accepted.is_empty(), "run {run}");
+
+        // Private named block forwarding `Dep` must not taint the enclosing module.
+        let cache3 = cache_dir.clone();
+        let private_ok = run_over(&texts, &["PrivateBlock"], move |opts| CheckOptions {
+            axioms: AcceptedAxioms::Only(Vec::new()),
+            cache: Some(Cache {
+                dir: cache3,
+                threads: 0,
+            }),
+            ..opts
+        });
+        let pb = private_ok.module("PrivateBlock").expect("reported");
+        assert_eq!(pb.verdict(), Verdict::Accepted, "run {run}");
+        assert!(pb.not_accepted.is_empty(), "run {run}");
+    }
+
+    // A selected block exports neither its parent's axiom nor a sibling's.
+    let blocks =
+        "axiom pub a : Type 0\n\npub mod Inner where\n  pub x : Type 0 → Type 0\n  x y = y\n";
+    for _ in 0..2 {
+        let cached = over(room.0.join("blocks"), false);
+        let checked = run_over(
+            &[("Dep", blocks), ("Facade", "pub use Dep.Inner\n")],
+            &["Facade"],
+            move |opts| {
+                cached(CheckOptions {
+                    axioms: AcceptedAxioms::Only(Vec::new()),
+                    ..opts
+                })
+            },
+        );
+        assert_eq!(
+            checked.module("Facade").unwrap().verdict(),
+            Verdict::Accepted
+        );
+    }
+}
+
 #[test]
 fn pinned_axiom_loads_opaque_dependencies_on_warm_runs() {
     let low = "pub T : Type 1\nT = Type 0\n\naxiom pub a : T\n";
@@ -1492,4 +1596,92 @@ fn pinned_axiom_loads_opaque_dependencies_on_warm_runs() {
             );
         }
     }
+}
+
+#[test]
+fn direct_hosts_and_progress_agree_on_public_children() {
+    use crate::session::{Event, Progress, ProjectModules, check_project, try_check_with};
+    use std::sync::{Arc, Mutex};
+    antt_terms::with_large_stack(|stack| {
+        let room = Room::new("host-child");
+        let write = |path: &str, text: &str| {
+            let file = room.0.join(path);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, text).unwrap();
+        };
+        let src = "pub use dep\n";
+        write(
+            "app/antt-project.json",
+            r#"{"name":"app","mounts":{"dep":"../dep"}}"#,
+        );
+        write("app/src/Lib.antt", "pub mod Fac\n");
+        write("app/src/Fac.antt", src);
+        write("dep/antt-project.json", r#"{"name":"dep"}"#);
+        write("dep/src/Ax.antt", "axiom pub b : Type 0\n");
+        let file = room.0.join("app/src/Fac.antt");
+        for (root, allow, expected) in [
+            ("pub mod Ax\n", false, Verdict::RejectedUser),
+            ("pub mod Ax\n", true, Verdict::AcceptedWithAxioms),
+            ("mod Ax\n", false, Verdict::Accepted),
+        ] {
+            write("dep/src/Lib.antt", root);
+            let project =
+                crate::project::Project::read(&room.0.join("app/antt-project.json")).unwrap();
+            let app = project
+                .libraries
+                .iter()
+                .position(|lib| lib.name == "app")
+                .unwrap();
+            let resolver = || ProjectModules::new(project.clone(), app);
+            let opts = CheckOptions {
+                axioms: AcceptedAxioms::Only(if allow {
+                    vec!["dep.Ax.b".into()]
+                } else {
+                    vec![]
+                }),
+                ..CheckOptions::on(stack)
+            };
+            let direct = check_with(src, "app.Fac", &mut resolver(), opts.clone());
+            assert_eq!(direct.verdict(), expected);
+            let editor = try_check_with(
+                (&file, src),
+                "app.Fac",
+                &mut resolver(),
+                (opts.clone(), false),
+            )
+            .unwrap();
+            assert_eq!(editor.verdict(), expected);
+
+            let events = Arc::new(Mutex::new(Vec::new()));
+            let sink = events.clone();
+            let progress = Progress::to(move |event| {
+                if let Event::Done {
+                    module, verdict, ..
+                } = event
+                {
+                    sink.lock().unwrap().push((module.to_string(), verdict));
+                }
+            });
+            let checked = check_project(
+                &project,
+                &[app],
+                CheckOptions {
+                    progress: Some(progress),
+                    ..opts
+                },
+            )
+            .unwrap();
+            assert_eq!(
+                checked.session.module("app.Fac").unwrap().verdict(),
+                expected
+            );
+            let reports: Vec<_> = checked
+                .session
+                .modules
+                .iter()
+                .map(|m| (m.name.clone(), m.verdict()))
+                .collect();
+            assert_eq!(*events.lock().unwrap(), reports);
+        }
+    });
 }

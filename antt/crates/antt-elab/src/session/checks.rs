@@ -323,7 +323,10 @@ impl Checked {
 /// What `all` says, as of a check of the file of its root `module`.
 pub(super) fn of_the_root(mut all: LibraryChecked, module: &str) -> Checked {
     let at = all.modules.iter().position(|m| m.name == module);
-    let own = (all.modules).remove(at.expect("a root has its report"));
+    let mut own = (all.modules).remove(at.expect("a root has its report"));
+    own.rests_on.append(&mut own.forwarded_children);
+    own.rests_on.sort();
+    own.rests_on.dedup();
     Checked {
         info: Vec::new(),
         filled: Vec::new(),
@@ -405,7 +408,51 @@ fn try_check_path_on(
 ) -> Result<Checked, SessionRefused> {
     let how = (opts.limits.stack, &opts.interfaces);
     let found = resolver_for_run(path, located, how);
-    try_check_found_on(src, found, opts, road)
+    match found {
+        Ok((module, mut resolver)) if matches!(road, Road::Alone) => {
+            check_direct(Some(path), src, &module, &mut *resolver, opts, false)
+        }
+        other => try_check_found_on(src, other, opts, road),
+    }
+}
+
+// A facade needs the multi-module path even without a cache, so its public
+// child files enter the same kernel session as the supplied text.
+fn check_direct(
+    path: Option<&std::path::Path>,
+    src: &str,
+    module: &str,
+    resolve: &mut Resolve<'_>,
+    opts: CheckOptions,
+    kept: bool,
+) -> Result<Checked, SessionRefused> {
+    if opts.carry.is_none() && resolve.project().is_some() {
+        let buffer = std::cell::RefCell::new(std::sync::Arc::<str>::from(src));
+        let aliases = tree::Tree::new(opts.limits.stack)
+            .public_aliases(module, &mut texts::InHand::new(resolve, module, &buffer));
+        if !aliases.is_empty() {
+            let file = path
+                .is_none()
+                .then(|| resolve.read(module).ok()?.path)
+                .flatten();
+            if let Some(path) = path.or(file.as_deref()) {
+                return check_by_need(
+                    (path, src),
+                    module,
+                    resolve,
+                    (opts, (None, kept), Gather::Nothing),
+                );
+            }
+        }
+    }
+    check_faulted(
+        src,
+        module,
+        resolve,
+        opts,
+        TestFault::default(),
+        Road::Alone,
+    )
 }
 
 fn try_check_found_on(
@@ -1684,13 +1731,76 @@ fn check_modules_once(
         axiom: axiom_exports,
         natives: native_exports,
     };
+    let mut opts = opts;
+    let mut as_written = !matches!(resolve.project(), Some((_, None)));
+    let mut reached = std::collections::BTreeMap::new();
+    let mut expanded = Vec::new();
+    let mut extra = std::collections::BTreeSet::new();
+    if resolve.project().is_some() && opts.carry.is_none() {
+        let mut tree = tree::Tree::new(opts.limits.stack);
+        for root in roots {
+            let name = if as_written {
+                resolve.resolve(None, root).unwrap_or_else(|_| root.clone())
+            } else {
+                root.clone()
+            };
+            expanded.push(name.clone());
+            let mut pending = tree.public_aliases(&name, resolve);
+            let mut files = std::collections::BTreeSet::new();
+            let mut has_children = false;
+            while let Some(target) = pending.pop() {
+                if target == name || is_builtin_module(&target) || !files.insert(target.clone()) {
+                    continue;
+                }
+                resolve
+                    .named_whole(&target)
+                    .map_err(SessionRefused::NotApart)?;
+                pending.extend(tree.public_aliases(&target, resolve));
+                if let Some(children) = tree.children_of(&target, resolve) {
+                    has_children |= children.iter().any(|c| c.public);
+                    pending.extend(
+                        children
+                            .iter()
+                            .filter(|c| c.public)
+                            .map(|child| format!("{target}.{}", child.name)),
+                    );
+                }
+            }
+            // The named file is filled on each run. Its public rows already
+            // contribute through items_passed_on, unlike separate child files.
+            if !files.is_empty() && (road.named().is_none() || has_children) {
+                extra.extend(files.iter().cloned());
+                reached.insert(name, files);
+            }
+        }
+    }
+    let roots = if reached.is_empty() {
+        roots
+    } else {
+        for name in &expanded {
+            extra.remove(name);
+        }
+        expanded.extend(extra.iter().cloned());
+        // Judged records describe previously seen items. Open current export
+        // tables to include names first added since the last check.
+        opts.session_wanted |=
+            !extra.is_empty() || road.named().is_some() || first_attempt.is_some();
+        if opts.session_wanted {
+            opts.by_statement = false;
+        }
+        as_written = false;
+        &expanded[..]
+    };
+    let deferred = if reached.is_empty() {
+        None
+    } else {
+        opts.defer_done(reached.keys().cloned().collect())
+    };
     let leave_unopened = !road.opens_all(&opts);
     let mut lower = Lower::of_a_check(&opts, &table);
     have_stayed(&table, &lower)?;
     // (no more than an address-space limit leaves room for)
     lower.helpers = antt_text::Pool::new(road.helpers(&opts)).helpers();
-    // (a session for a whole project is given its roots by their names)
-    let as_written = !matches!(resolve.project(), Some((_, None)));
     // (a row that was missed says nothing against the record)
     let afresh = (first_attempt.as_ref()).is_none_or(|it| it.why == a_row_was_missed());
     // The roots that stand as judged, or wait, are not asked for (`crate::judged`).
@@ -1762,9 +1872,10 @@ fn check_modules_once(
             (graph.below).could_not_read(&format_args!("a part of module {module}"));
         }
     }
-    graph.session_wanted = wanted;
+    graph.session_wanted = wanted || (!reached.is_empty() && opts.session_wanted);
     // (where tables are asked by texts alone, and by no one after the check)
-    graph.looks_up_late = first_attempt.is_none()
+    graph.looks_up_late = reached.is_empty()
+        && first_attempt.is_none()
         && (opts.carry.is_none() && !opts.record_info && resolve.plugins().leave_all_to_files())
         && match road {
             Road::Named(_, told) => told.wanted.is_none(),
@@ -1787,6 +1898,7 @@ fn check_modules_once(
     let not_loaded = refused.iter().map(|(name, _)| name.clone());
     graph.asked_for = (entered.iter().map(|&k| graph.mods[k].text.name.clone()))
         .chain(not_loaded.chain(stand))
+        .filter(|name| !extra.contains(name))
         .collect();
     let more = match road {
         Road::Named(_, told) => told.more.as_ref(),
@@ -1828,6 +1940,9 @@ fn check_modules_once(
     }
     left_behind.map_or(Ok(()), |it| Err(SessionRefused::NotApart(it)))?;
     if let Some((module, why)) = start_over {
+        if let Some(done) = deferred {
+            done(&modules, &[]);
+        }
         #[expect(
             clippy::disallowed_methods,
             reason = "read when the attempt is over, for an answer that is shown: nothing that is saved goes by it"
@@ -1919,6 +2034,84 @@ fn check_modules_once(
         (Some(front), Some(cache)) => front.close(&mut graph, &mut modules, cache, &opts, resolve),
         _ => Default::default(),
     };
+    // A judged record knows the module's assumptions even when its table
+    // stayed unopened. Only reopen when public visibility can affect a verdict.
+    let relevant = reached
+        .values()
+        .flatten()
+        .collect::<std::collections::BTreeSet<_>>();
+    let needed = modules.iter().find(|m| {
+        relevant.contains(&m.name)
+            && (!m.rests_on.is_empty() || m.decls.iter().any(|d| d.status == Status::Axiom))
+    });
+    if let Some(target) = needed {
+        if leave_unopened && opts.cache.is_some() {
+            if let Some(done) = deferred {
+                done(&modules, &opened_for_nothing);
+            }
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "report of the attempt before opening exports"
+            )]
+            let trust = globals.trust_report();
+            let first = FirstAttempt {
+                module: target.name.clone(),
+                modules,
+                trust,
+                why: crate::artifact::Refused::NothingAdmitted(
+                    "public exports need their assumption lists".into(),
+                ),
+                came_upon,
+            };
+            return Ok(Err((Box::new(first), graph.passed_over)));
+        }
+        let natives = opts.natives.names();
+        let plugins = resolve.plugins();
+        let roots: Vec<_> = plugins.iter().map(|p| p.root()).collect();
+        let resting = RestsOn::default();
+        for m in &mut modules {
+            let Some(files) = reached.get(&m.name) else {
+                continue;
+            };
+            let mut axioms = std::collections::BTreeSet::new();
+            for name in files {
+                let Some(exports) = graph
+                    .index
+                    .get(name)
+                    .and_then(|&k| graph.done.get(k)?.as_ref()?.as_ref().ok())
+                else {
+                    if m.stopped.is_none()
+                        && m.decls
+                            .iter()
+                            .all(|d| d.status == Status::Admitted || d.status == Status::Axiom)
+                    {
+                        return Err(SessionRefused::NotApart(format!(
+                            "cannot verify public exports of {name} forwarded by {}",
+                            m.name
+                        )));
+                    }
+                    continue;
+                };
+                axioms.extend(public_assumptions(exports, &resting, &globals, &table));
+            }
+            m.forwarded_children = axioms
+                .into_iter()
+                .filter(|a| !m.rests_on.contains(a))
+                .collect();
+            m.hold_to(&opts.axioms, &|a| {
+                axiom_digest(
+                    &globals,
+                    &a.whole_name(),
+                    &natives,
+                    &roots,
+                    opts.limits.stack,
+                )
+            });
+        }
+    }
+    if let Some(done) = deferred {
+        done(&modules, &opened_for_nothing);
+    }
     let cached_with_natives = graph.cached_with_natives(&modules, &stood.with_natives);
     let mut handed_back = HandedBack::default();
     graph.the_loop_is_over();
@@ -1990,6 +2183,33 @@ fn check_modules_once(
         packs_unwritten,
         imports: graph.with_its_imports(stood.imports),
     }))
+}
+
+/// Recompute the public surface of an opened module, without charging its
+/// private declarations to a client that forwards it.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "read only for the current verdict after the checked files were written"
+)]
+fn public_assumptions(
+    exports: &crate::scope::ModuleExports,
+    resting: &RestsOn,
+    globals: &Globals,
+    table: &Table,
+) -> Vec<RestedOn> {
+    use crate::elab::KernelRef;
+    use antt_terms::globals::ItemRef;
+    let tables = exports.public_tables();
+    let items = admit::public_rows(&tables).filter_map(|id| {
+        match table.whether_it_waits_or_not(id).kernel {
+            KernelRef::Def(d) | KernelRef::Field(d) | KernelRef::Sealed(d) => Some(ItemRef::Def(d)),
+            KernelRef::Sort(s) => Some(ItemRef::Data(s.data)),
+            KernelRef::Con(c) => Some(ItemRef::Data(c.data)),
+            KernelRef::Record(r) => Some(ItemRef::Record(r)),
+            _ => None,
+        }
+    });
+    resting.axioms((globals, table), items, true)
 }
 
 /// Every `.antt` file below `dir`, recursively, directories in sorted order: THE listing of a
@@ -2133,15 +2353,7 @@ pub fn check_with(
     resolve: &mut Resolve<'_>,
     opts: CheckOptions,
 ) -> Checked {
-    check_faulted(
-        src,
-        module,
-        resolve,
-        opts,
-        TestFault::default(),
-        Road::Alone,
-    )
-    .unwrap_or_else(|r| r.panic())
+    check_direct(None, src, module, resolve, opts, false).unwrap_or_else(|r| r.panic())
 }
 
 /// [`check_with`] for an editor, handing back a refused session instead of panicking. Over a cache, what the text at `path` imports is opened by need, unless the session is wanted. `kept`: the session is asked later about each item that the text names.
@@ -2159,14 +2371,7 @@ pub(crate) fn try_check_with(
             (opts, (None, kept), Gather::Nothing),
         );
     }
-    check_faulted(
-        src,
-        module,
-        resolve,
-        opts,
-        TestFault::default(),
-        Road::Alone,
-    )
+    check_direct(Some(path), src, module, resolve, opts, kept)
 }
 
 /// [`check_file_with`] with `fault` put into the file's own declarations' elaboration.

@@ -4356,6 +4356,9 @@ fn module_json(
         "declaration_reports": declaration_reports,
     });
     // said only where there is one: the axioms that its declarations rest on
+    if !m.forwarded_children.is_empty() {
+        doc["forwarded_children"] = whole_names(&m.forwarded_children);
+    }
     if !m.rests_on.is_empty() {
         doc["rests_on"] = whole_names(&m.rests_on);
     }
