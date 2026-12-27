@@ -1,0 +1,171 @@
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+use TvmConsumer.P01 as E
+from native.Bool use ltb
+from native.Int use neg_of_nat, of_nat, ℤ
+from native.List use length
+from std.Bool use cond, true
+from std.List use List, [], ◌∷◌
+from std.Logic use ◌↔◌, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, sym, ◌∙◌, ◌≡◌
+use tvm.Decode as D
+from tvm.Program use
+    Op, ceil-product, decode, difference, drop, duplicate, exchange, floor-product, implicit-return,
+    incomplete, int8, octets, opposite, payload, product, program, push-nan, quiet, signed, size,
+    small, stream, sum, tiny, unknown, valid
+use tvm.Stream as S
+from tvm.Values use Stack
+
+-- Restate the profile here. Only the proof terms refer to the producer's
+-- decoder theorems. Neither the admissibility test nor the table is imported.
+abbrev pub Allowed : Op → Type 0
+Allowed (tiny byte) = (112 ≤ byte) × (byte < 128)
+Allowed (signed byte) = byte < 256
+Allowed implicit-return = ⊥
+Allowed unknown = ⊥
+Allowed _ = Unit {0}
+
+abbrev pub prefix : Op → List ℕ → List ℕ
+prefix (tiny byte) xs = byte ∷ xs
+prefix (signed byte) xs = 128 ∷ byte ∷ xs
+prefix push-nan xs = 131 ∷ 255 ∷ xs
+prefix sum xs = 160 ∷ xs
+prefix quiet xs = 183 ∷ 160 ∷ xs
+prefix difference xs = 161 ∷ xs
+prefix opposite xs = 163 ∷ xs
+prefix product xs = 168 ∷ xs
+prefix floor-product xs = 169 ∷ 132 ∷ xs
+prefix ceil-product xs = 169 ∷ 134 ∷ xs
+prefix duplicate xs = 32 ∷ xs
+prefix exchange xs = 1 ∷ xs
+prefix _ xs = xs
+
+abbrev pub width : Op → ℕ
+width (signed _) = 16
+width push-nan = 16
+width quiet = 16
+width floor-product = 16
+width ceil-product = 16
+width implicit-return = 0
+width unknown = 0
+width _ = 8
+
+abbrev pub All : List Op → Type 0
+All [] = Unit {0}
+All (op ∷ ops) = Allowed op × All ops
+
+abbrev pub encode : List Op → List ℕ
+encode [] = []
+encode (op ∷ ops) = prefix op (encode ops)
+
+abbrev pub total : List Op → ℕ
+total [] = 0
+total (op ∷ ops) = width op + total ops
+
+abbrev pub prepend : List Op → List ℕ → List ℕ
+prepend [] rest = rest
+prepend (op ∷ ops) rest = prefix op (prepend ops rest)
+
+pub reads : (op : Op) (xs : List ℕ) → Allowed op → decode (prefix op xs) ≡ op
+reads = D.reads
+
+pub consumes : (op : Op) (xs : List ℕ)
+    → Allowed op
+    → (size op * 8 ≡ width op)
+      × ((width op ≡ 8) ⊎ (width op ≡ 16))
+      × (drop (size op) (prefix op xs) ≡ xs)
+      × (length (prefix op xs) ≡ size op + length xs)
+consumes = D.consumes
+
+pub unique : (a b : Op) (xs ys : List ℕ)
+    → Allowed a
+    → Allowed b
+    → prefix a xs ≡ prefix b ys
+    → (a ≡ b) × (xs ≡ ys)
+unique = D.unique
+
+pub classify : (x : ℕ) (xs : List ℕ)
+    → octets (x ∷ xs) ≡ true
+    → let bs = x ∷ xs in
+      let op = decode bs in (Allowed op × (bs ≡ prefix op (drop (size op) bs))) ⊎ (op ≡ unknown)
+classify = D.classify
+
+pub tiny-value :
+    (i : ℕ) → i < 16 → small (112 + i) ≡ cond (ltb i 11) (of_nat i) (neg_of_nat (16 - i))
+tiny-value = D.tiny-value
+
+pub signed-value : (x : ℕ) → x < 256 → int8 x ≡ cond (ltb x 128) (of_nat x) (neg_of_nat (256 - x))
+signed-value = D.signed-value
+
+pub exact : (bs : List ℕ) (ops : List Op)
+    → octets bs ≡ true
+    → (stream bs ≡ some ops) ↔ (All ops × (bs ≡ encode ops))
+exact = S.stream-iff
+
+pub serialized : (input : List ℕ) (ops : List Op)
+    → valid input ≡ true
+    → (stream (payload input) ≡ some ops) ↔ (All ops × E.SingleRoot input (encode ops))
+serialized = S.serialized
+
+pub measure : (ops : List Op)
+    → All ops
+    → (length ops ≤ length (encode ops)) × (total ops ≡ length (encode ops) * 8)
+measure = S.measure
+
+pub unique-stream :
+    (left right : List Op) → All left → All right → encode left ≡ encode right → left ≡ right
+unique-stream = S.unique
+
+pub unsupported : (x : ℕ) (xs : List ℕ) → decode (x ∷ xs) ≡ unknown → stream (x ∷ xs) ≡ none
+unsupported = S.unsupported
+
+pub reject-suffix : (ops : List Op) (bs : List ℕ)
+    → All ops
+    → octets bs ≡ true
+    → stream bs ≡ none
+    → stream (prepend ops bs) ≡ none
+reject-suffix = S.reject-suffix
+
+pub preflight : (fuel gas : ℕ) (input : List ℕ) (xs : Stack)
+    → stream (payload input) ≡ none
+    → program fuel gas input xs ≡ incomplete 0 ∷ []
+preflight = S.preflight
+
+-- The ground claim includes the whole decoded listing. The program counter
+-- is a bit offset, while the opcode bytes retain their original encoding.
+pub data Row : Type 0 where
+  row : ℕ → ℕ → Op → List ℕ → Option ℤ → Row
+
+abbrev pub operand : Op → Option ℤ
+operand (tiny x) = some (small x)
+operand (signed x) = some (int8 x)
+operand _ = none
+
+abbrev pub rows : ℕ → List Op → List Row
+rows _ [] = []
+rows pc (op ∷ ops) = row pc (width op) op (prefix op []) (operand op) ∷ rows (pc + width op) ops
+
+abbrev pub Claim : List ℕ → List ℕ → ℕ → ℕ → List Op → List Row → Type 0
+Claim input code n count ops listing =
+    E.Claim input code n
+    × (stream code ≡ some ops)
+    × All ops
+    × (code ≡ encode ops)
+    × (length ops ≡ count)
+    × (count ≤ n)
+    × (total ops ≡ n * 8)
+    × (rows 0 ops ≡ listing)
+
+pub instantiate : (input code : List ℕ) (n count : ℕ) (ops : List Op) (listing : List Row)
+    → E.Claim input code n
+    → stream code ≡ some ops
+    → length ops ≡ count
+    → rows 0 ops ≡ listing
+    → Claim input code n count ops listing
+unfolding payload
+instantiate input code n count ops listing wire parsed amount fields =
+    let full = (serialized input ops wire.0).0 (rw wire.1 parsed) in
+    let bytes = sym wire.1 ∙ ap payload full.1 in
+    let limits = measure ops full.0 in
+    (wire, parsed, full.0, bytes, amount, rw (← amount, ← wire.2, bytes) limits.0,
+      rw (← wire.2, bytes) limits.1, fields)

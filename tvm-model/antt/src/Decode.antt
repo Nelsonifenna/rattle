@@ -1,0 +1,152 @@
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from native.Bool use eqb, eqb-eq-true_iff, leb, leb-eq-true_iff, ltb, ltb-eq-true_iff
+from native.Int use linear, neg_of_nat, of_nat
+from native.List use length
+from std.Bool use Bool, and-eq-true_iff, cond, false, true, ◌&&◌
+from std.List use [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+from tvm.Program use
+    Bytes, Op, ceil-product, decode, difference, drop, duplicate, exchange, floor-product,
+    implicit-return, int8, octets, opposite, pair, product, push-nan, quiet, signed, size, small,
+    sum, tiny, unknown
+
+-- The two immediate constructors preserve the original wire bytes.
+-- implicit-return and unknown are decoder outcomes, never instructions.
+abbrev pub Admitted : Op → Type 0
+Admitted (tiny x) = (112 ≤ x) × (x < 128)
+Admitted (signed x) = x < 256
+Admitted implicit-return = ⊥
+Admitted unknown = ⊥
+Admitted _ = Unit {0}
+
+abbrev pub put : Op → Bytes → Bytes
+put (tiny x) rest = x ∷ rest
+put (signed x) rest = 128 ∷ x ∷ rest
+put push-nan rest = 131 ∷ 255 ∷ rest
+put sum rest = 160 ∷ rest
+put quiet rest = 183 ∷ 160 ∷ rest
+put difference rest = 161 ∷ rest
+put opposite rest = 163 ∷ rest
+put product rest = 168 ∷ rest
+put floor-product rest = 169 ∷ 132 ∷ rest
+put ceil-product rest = 169 ∷ 134 ∷ rest
+put duplicate rest = 32 ∷ rest
+put exchange rest = 1 ∷ rest
+put _ rest = rest
+
+abbrev pub bits : Op → ℕ
+bits (signed _) = 16
+bits push-nan = 16
+bits quiet = 16
+bits floor-product = 16
+bits ceil-product = 16
+bits implicit-return = 0
+bits unknown = 0
+bits _ = 8
+
+pub reads : (op : Op) (rest : Bytes) → Admitted op → decode (put op rest) ≡ op
+unfolding decode pair
+reads (tiny x) rest h =
+    rw
+      ((and-eq-true_iff (leb 112 x) (ltb x 128)).1
+        ((leb-eq-true_iff 112 x).1 h.0, (ltb-eq-true_iff x 128).1 h.1))
+      refl
+reads (signed _) _ _ = refl
+reads push-nan _ _ = refl
+reads sum _ _ = refl
+reads quiet _ _ = refl
+reads difference _ _ = refl
+reads opposite _ _ = refl
+reads product _ _ = refl
+reads floor-product _ _ = refl
+reads ceil-product _ _ = refl
+reads duplicate _ _ = refl
+reads exchange _ _ = refl
+reads implicit-return _ h = absurd h
+reads unknown _ h = absurd h
+
+pub consumes : (op : Op) (rest : Bytes)
+    → Admitted op
+    → (size op * 8 ≡ bits op)
+      × ((bits op ≡ 8) ⊎ (bits op ≡ 16))
+      × (drop (size op) (put op rest) ≡ rest)
+      × (length (put op rest) ≡ size op + length rest)
+unfolding size drop
+consumes (tiny _) _ _ = (refl, inl refl, refl, omega)
+consumes (signed _) _ _ = (refl, inr refl, refl, omega)
+consumes push-nan _ _ = (refl, inr refl, refl, omega)
+consumes sum _ _ = (refl, inl refl, refl, omega)
+consumes quiet _ _ = (refl, inr refl, refl, omega)
+consumes difference _ _ = (refl, inl refl, refl, omega)
+consumes opposite _ _ = (refl, inl refl, refl, omega)
+consumes product _ _ = (refl, inl refl, refl, omega)
+consumes floor-product _ _ = (refl, inr refl, refl, omega)
+consumes ceil-product _ _ = (refl, inr refl, refl, omega)
+consumes duplicate _ _ = (refl, inl refl, refl, omega)
+consumes exchange _ _ = (refl, inl refl, refl, omega)
+consumes implicit-return _ h = absurd h
+consumes unknown _ h = absurd h
+
+pub unique :
+    (a b : Op) (xs ys : Bytes) → Admitted a → Admitted b → put a xs ≡ put b ys → (a ≡ b) × (xs ≡ ys)
+unique a b xs ys ha hb e =
+    let same = sym (reads a xs ha) ∙ ap decode e ∙ reads b ys hb in
+    (same,
+      sym (consumes a xs ha).2
+        ∙ ap (drop (size a)) e
+        ∙ ap (λ op. drop (size op) (put b ys)) same
+        ∙ (consumes b ys hb).2)
+
+-- Every nonempty byte stream either starts with exactly that encoding
+-- or has no instruction at its head.
+abbrev pub Head : Bytes → Op → Type 0
+Head input op = (Admitted op × (input ≡ put op (drop (size op) input))) ⊎ (op ≡ unknown)
+
+branch : {input : Bytes} {test : Bool} {a b : Op}
+    → (test ≡ true → Head input a)
+    → Head input b
+    → Head input (cond test a b)
+branch {input} {test = true} hit _ = hit refl
+branch {input} {test = false} _ rest = rest
+
+matches : (x p y q : ℕ) → eqb x p && eqb y q ≡ true → (x ≡ p) × (y ≡ q)
+matches x p y q h =
+    let k = (and-eq-true_iff (eqb x p) (eqb y q)).0 h in
+    ((eqb-eq-true_iff x p).0 k.0, (eqb-eq-true_iff y q).0 k.1)
+
+second : (x : ℕ) (xs : Bytes) → octets xs ≡ true → Head (x ∷ xs) (pair x xs)
+unfolding octets pair size drop
+second x [] h = inr refl
+second x (y ∷ rest) h =
+    let bound = (ltb-eq-true_iff y 256).0 ((and-eq-true_iff (ltb y 256) (octets rest)).0 h).0 in
+    branch (λ e. inl (bound, rw ((eqb-eq-true_iff x 128).0 e) refl))
+      (branch (λ e. let k = matches x 131 y 255 e in inl (tt, rw (k.0, k.1) refl))
+        (branch (λ e. let k = matches x 183 y 160 e in inl (tt, rw (k.0, k.1) refl))
+          (branch (λ e. let k = matches x 169 y 132 e in inl (tt, rw (k.0, k.1) refl))
+            (branch (λ e. let k = matches x 169 y 134 e in inl (tt, rw (k.0, k.1) refl))
+              (inr refl)))))
+
+pub classify : (x : ℕ) (xs : Bytes) → octets (x ∷ xs) ≡ true → Head (x ∷ xs) (decode (x ∷ xs))
+unfolding octets decode size drop
+classify x xs h =
+    branch
+      (λ e.
+        let k = (and-eq-true_iff (leb 112 x) (ltb x 128)).0 e in
+        inl (((leb-eq-true_iff 112 x).0 k.0, (ltb-eq-true_iff x 128).0 k.1), refl))
+      (branch (λ e. inl (tt, rw ((eqb-eq-true_iff x 160).0 e) refl))
+        (branch (λ e. inl (tt, rw ((eqb-eq-true_iff x 161).0 e) refl))
+          (branch (λ e. inl (tt, rw ((eqb-eq-true_iff x 163).0 e) refl))
+            (branch (λ e. inl (tt, rw ((eqb-eq-true_iff x 168).0 e) refl))
+              (branch (λ e. inl (tt, rw ((eqb-eq-true_iff x 32).0 e) refl))
+                (branch (λ e. inl (tt, rw ((eqb-eq-true_iff x 1).0 e) refl))
+                  (second x xs ((and-eq-true_iff (ltb x 256) (octets xs)).0 h).1)))))))
+
+-- Mathematical immediates at both wrap points. The decoder carries the
+-- original byte so that re-encoding preserves the short form too.
+pub tiny-value :
+    (i : ℕ) → i < 16 → small (112 + i) ≡ cond (ltb i 11) (of_nat i) (neg_of_nat (16 - i))
+tiny-value i h = grind linear
+
+pub signed-value : (x : ℕ) → x < 256 → int8 x ≡ cond (ltb x 128) (of_nat x) (neg_of_nat (256 - x))
+signed-value x h = grind linear

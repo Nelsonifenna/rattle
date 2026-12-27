@@ -1,0 +1,171 @@
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌<◌, ◌≤◌
+from native.Bool use leb, ltb, ltb-eq-true_iff
+from native.List use length
+from std.Bool use and-eq-true_iff, and-false, true, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌↔◌
+from std.Option use Option, map, map-eq-some_iff, none, none-ne-some, some, some-injective
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+from tvm.Decode use Admitted, bits, classify, consumes, put, reads
+from tvm.Envelope use Wire, accepted
+use tvm.Program as P
+from tvm.Program use Bytes, Op, decode, drop, octets, scan, size, stream, unknown
+from tvm.Values use Stack
+
+abbrev pub Legal : List Op → Type 0
+Legal [] = Unit {0}
+Legal (op ∷ ops) = Admitted op × Legal ops
+
+abbrev pub assemble : List Op → Bytes
+assemble [] = []
+assemble (op ∷ ops) = put op (assemble ops)
+
+abbrev pub bit-count : List Op → ℕ
+bit-count [] = 0
+bit-count (op ∷ ops) = bits op + bit-count ops
+
+positive : (op : Op) → Admitted op → 0 < size op
+positive op h =
+    let c = consumes op [] h in elim c.1 [ inl a ↦ omega (c.0, a) | inr b ↦ omega (c.0, b) ]
+
+advance : (n : ℕ) (bs : Bytes) (op : Op)
+    → decode bs ≡ op
+    → 0 < size op
+    → scan (suc n) bs ≡ map (λ rest. op ∷ rest) (scan n (drop (size op) bs))
+unfolding scan decode size
+advance n [] op e pos = absurd (omega (ap size e))
+advance n (x ∷ xs) op e pos = rw (e, (ltb-eq-true_iff 0 (size op)).1 pos) refl
+
+pub scan-head : (op : Op) (rest : Bytes) (n : ℕ)
+    → Admitted op
+    → scan (suc n) (put op rest) ≡ map (λ ops. op ∷ ops) (scan n rest)
+scan-head op rest n h =
+    advance n (put op rest) op (reads op rest h) (positive op h)
+    ∙ ap (λ tail. map (λ ops. op ∷ ops) (scan n tail)) (consumes op rest h).2
+
+pub measure : (ops : List Op)
+    → Legal ops
+    → (length ops ≤ length (assemble ops)) × (bit-count ops ≡ length (assemble ops) * 8)
+measure [] _ = (omega, refl)
+measure (op ∷ ops) h =
+    let c = consumes op (assemble ops) h.0 in
+    let rec = measure ops h.1 in (omega (positive op h.0, c.3, rec.0), omega (c.0, c.3, rec.1))
+
+accept : (ops : List Op) (n : ℕ) → Legal ops → length ops ≤ n → scan n (assemble ops) ≡ some ops
+unfolding scan
+accept [] zero _ _ = refl
+accept [] (suc _) _ _ = refl
+accept (_ ∷ _) zero _ h = absurd omega
+accept (op ∷ ops) (suc n) h bound =
+    scan-head op (assemble ops) n h.0 ∙ ap (map λ rest. op ∷ rest) (accept ops n h.1 omega)
+
+pub complete : (ops : List Op) → Legal ops → stream (assemble ops) ≡ some ops
+unfolding P.length
+complete ops h = accept ops (length (assemble ops)) h (measure ops h).0
+
+remaining : (n : ℕ) (bs : Bytes) → octets bs ≡ true → octets (drop n bs) ≡ true
+unfolding octets drop
+remaining zero bs h = h
+remaining (suc _) [] _ = refl
+remaining (suc n) (x ∷ xs) h = remaining n xs ((and-eq-true_iff (ltb x 256) (octets xs)).0 h).1
+
+stops : (n x : ℕ) (xs : Bytes) → decode (x ∷ xs) ≡ unknown → scan (suc n) (x ∷ xs) ≡ none
+unfolding scan size
+stops n x xs h = rw h refl
+
+sound : (n : ℕ) (bs : Bytes) (ops : List Op)
+    → octets bs ≡ true
+    → scan n bs ≡ some ops
+    → Legal ops × (bs ≡ assemble ops)
+unfolding scan
+sound zero [] ops _ e = rw (← some-injective [] ops e) (tt, refl)
+sound (suc _) [] ops _ e = rw (← some-injective [] ops e) (tt, refl)
+sound zero (_ ∷ _) ops _ e = absurd (none-ne-some ops e)
+sound (suc n) (x ∷ xs) ops h e = elim (classify x xs h) [
+  | inr bad ↦ absurd (none-ne-some ops (sym (stops n x xs bad) ∙ e))
+  | inl first ↦
+      let bs = x ∷ xs in
+      let op = decode bs in
+      let tail = drop (size op) bs in
+      let step = advance n bs op refl (positive op first.0) in
+      let split = (map-eq-some_iff (λ os. op ∷ os) (scan n tail) {b = ops}).0 (sym step ∙ e) in
+      let rest = sound n tail split.0 (remaining (size op) bs h) split.1 in
+      rw (← split.2) ((first.0, rest.0), first.1 ∙ ap (put op) rest.1)
+]
+
+pub stream-iff : (bs : Bytes) (ops : List Op)
+    → octets bs ≡ true
+    → (stream bs ≡ some ops) ↔ (Legal ops × (bs ≡ assemble ops))
+stream-iff bs ops h = (sound (P.length bs) bs ops h, λ p. rw p.1 (complete ops p.0))
+
+pub unique : (left right : List Op)
+    → Legal left
+    → Legal right
+    → assemble left ≡ assemble right
+    → left ≡ right
+unique left right l r e =
+    some-injective left right (sym (complete left l) ∙ ap stream e ∙ complete right r)
+
+-- Once a suffix is outside this profile, more decoding fuel cannot admit it.
+reject-any-budget : (n : ℕ) (bs : Bytes) → octets bs ≡ true → stream bs ≡ none → scan n bs ≡ none
+reject-any-budget n bs h bad = finish (scan n bs) refl
+  where
+    finish : (result : Option (List Op)) → scan n bs ≡ result → result ≡ none
+    finish none _ = refl
+    finish (some ops) e =
+        let proof = sound n bs ops h e in
+        absurd (none-ne-some ops (sym bad ∙ (stream-iff bs ops h).1 proof))
+
+-- Prefix a byte string by a complete list of instructions. No assumption
+-- about the success or cost of any handler is needed to reject a bad tail.
+abbrev pub before : List Op → Bytes → Bytes
+before [] bs = bs
+before (op ∷ ops) bs = put op (before ops bs)
+
+no-fuel : (xs : Bytes) → 0 < length xs → scan 0 xs ≡ none
+unfolding scan
+no-fuel [] h = absurd omega
+no-fuel (_ ∷ _) _ = refl
+
+reject : (ops : List Op) (bs : Bytes) (n : ℕ)
+    → Legal ops
+    → octets bs ≡ true
+    → stream bs ≡ none
+    → scan n (before ops bs) ≡ none
+reject [] bs n _ h bad = reject-any-budget n bs h bad
+reject (op ∷ ops) bs zero legal h bad =
+    no-fuel (put op (before ops bs))
+      (omega ((consumes op (before ops bs) legal.0).3, positive op legal.0))
+reject (op ∷ ops) bs (suc n) legal h bad =
+    scan-head op (before ops bs) n legal.0 ∙ ap (map λ os. op ∷ os) (reject ops bs n legal.1 h bad)
+
+pub reject-suffix : (ops : List Op) (bs : Bytes)
+    → Legal ops
+    → octets bs ≡ true
+    → stream bs ≡ none
+    → stream (before ops bs) ≡ none
+reject-suffix ops bs = reject ops bs (P.length (before ops bs))
+
+pub preflight : (fuel gas : ℕ) (input : Bytes) (xs : Stack)
+    → stream (P.payload input) ≡ none
+    → P.program fuel gas input xs ≡ P.incomplete 0 ∷ []
+preflight fuel gas input xs bad = rw (bad, and-false (P.valid input)) refl
+
+pub unsupported : (x : ℕ) (xs : Bytes) → decode (x ∷ xs) ≡ unknown → stream (x ∷ xs) ≡ none
+unfolding P.length
+unsupported x xs = stops (P.length xs) x xs
+
+-- Relate the decoded operations directly to the serialized input.
+pub serialized : (input : Bytes) (ops : List Op)
+    → P.valid input ≡ true
+    → (stream (P.payload input) ≡ some ops) ↔ (Legal ops × Wire input (assemble ops))
+unfolding P.payload
+serialized input ops valid =
+    let bs = P.payload input in
+    let tests =
+      (and-eq-true_iff (leb (P.length bs) 127 && octets bs) (P.same input (P.envelope bs))).0
+        valid in
+    let checked = (and-eq-true_iff (leb (P.length bs) 127) (octets bs)).0 tests.0 in
+    let both = stream-iff bs ops checked.1 in
+    (λ parsed. let p = both.0 parsed in (p.0, rw (← p.1) (accepted input valid).2),
+      λ packed. both.1 (packed.0, ap P.payload packed.1))

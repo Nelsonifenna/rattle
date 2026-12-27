@@ -6,6 +6,8 @@ pub mod Addition
 pub mod Continuation
 pub mod Program
 pub mod Envelope
+pub mod Decode
+pub mod Stream
 pub mod CellBits
 pub mod Cells
 pub mod CellExamples

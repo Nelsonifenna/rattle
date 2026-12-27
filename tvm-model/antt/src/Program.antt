@@ -3,6 +3,7 @@ from native.Bool use eqb, leb, ltb
 from native.Int use ℤ, of_nat, neg, parts, ◌-◌ as ◌-ᵢ◌, ◌*◌ as ◌*ᵢ◌
 from std.List use List, [], ◌∷◌
 from std.Bool use Bool, cond, true, false, ◌&&◌
+from std.Option use Option, some, none, map
 from tvm.Values use Stack, integer, null, nan, Result, ok, err, exception,
     underflow, integer-overflow, type-error, add-stack, add, qadd, deliver, initial
 from tvm.Rounding use divide, down, up
@@ -87,6 +88,22 @@ unfoldable pub drop : ℕ → Bytes → Bytes
 drop zero bs = bs
 drop (suc _) [] = []
 drop (suc n) (_ ∷ xs) = drop n xs
+
+-- Membership inspects the whole payload before execution, even after a
+-- prefix that would exhaust gas or transfer to the exception handler.
+unfoldable pub scan : ℕ → Bytes → Option (List Op)
+scan _ [] = some []
+scan zero (_ ∷ _) = none
+scan (suc fuel) (x ∷ xs) =
+    let op = decode (x ∷ xs) in
+    cond (ltb 0 (size op)) (map (λ rest. op ∷ rest) (scan fuel (drop (size op) (x ∷ xs)))) none
+
+abbrev pub stream : Bytes → Option (List Op)
+stream xs = scan (length xs) xs
+
+abbrev pub complete : Option (List Op) → Bool
+complete none = false
+complete (some _) = true
 
 abbrev pub small : ℕ → ℤ
 small x = of_nat ((x + 5) % 16) -ᵢ of_nat 5
@@ -182,9 +199,12 @@ run (suc fuel) limit (running pc gas bytes xs) =
 
 abbrev pub program : ℕ → ℕ → Bytes → Stack → List Mark
 program fuel limit bytes xs =
-    cond (valid bytes && initial xs && leb limit 9223372036854775807)
-        (run fuel limit (running 0 0 (payload bytes) xs))
-        (incomplete 0 ∷ [])
+    cond
+      (valid bytes
+        && complete (stream (payload bytes))
+        && initial xs
+        && leb limit 9223372036854775807)
+      (run fuel limit (running 0 0 (payload bytes) xs)) [ incomplete 0 ]
 
 pub example : List Mark
 example = program 4 1000000 (envelope (128 ∷ 20 ∷ 128 ∷ 22 ∷ 160 ∷ [])) []

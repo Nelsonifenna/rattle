@@ -1,0 +1,55 @@
+from native.Int use computes, neg_succ, of_nat
+from std.List use [], ◌∷◌
+from std.Option use none, some
+from std.Path use refl, ◌≡◌
+from tvm.Program use
+    ceil-product, decode, drop, envelope, floor-product, incomplete, int8, length, octets, pair,
+    payload, program, push-nan, quiet, same, scan, signed, size, small, stream, sum, tiny
+
+mod _ where
+  unfolding scan length decode pair size drop
+
+  pub empty : stream [] ≡ some []
+  empty = refl
+
+  pub limits :
+      stream [ 122, 123, 127, 128, 127, 128, 128, 128, 255 ]
+      ≡ some [ tiny 122, tiny 123, tiny 127, signed 127, signed 128, signed 255 ]
+  limits = refl
+
+  pub similar :
+      stream [ 160, 183, 160, 131, 255, 169, 132, 169, 134 ]
+      ≡ some [ sum, quiet, push-nan, floor-product, ceil-product ]
+  similar = refl
+
+  pub truncated :
+      (stream [ 128 ] ≡ none)
+      × (stream [ 131 ] ≡ none)
+      × (stream [ 169 ] ≡ none)
+      × (stream [ 183 ] ≡ none)
+  truncated = (refl, refl, refl, refl)
+
+  pub adjacent :
+      (stream [ 131, 254 ] ≡ none)
+      × (stream [ 169, 133 ] ≡ none)
+      × (stream [ 183, 161 ] ≡ none)
+      × (stream [ 128, 0, 0 ] ≡ none)
+  adjacent = (refl, refl, refl, refl)
+
+  -- On an empty stack ADD would raise underflow. With no gas the first
+  -- PUSHINT would stop immediately. Both malformed tails still take priority.
+  pub bad-tail :
+      (program 2 100 (envelope [ 160, 128 ]) [] ≡ [ incomplete 0 ])
+      × (program 1 0 (envelope [ 112, 169, 133 ]) [] ≡ [ incomplete 0 ])
+  unfolding payload octets same
+  bad-tail = (refl, refl)
+
+pub values :
+    (small 122 ≡ of_nat 10)
+    × (small 123 ≡ neg_succ 4)
+    × (small 127 ≡ neg_succ 0)
+    × (int8 127 ≡ of_nat 127)
+    × (int8 128 ≡ neg_succ 127)
+    × (int8 255 ≡ neg_succ 0)
+unfolding computes
+values = (refl, refl, refl, refl, refl, refl)
