@@ -47,7 +47,10 @@ permissions:
   contents: read
   actions: read
 
-concurrency: release
+# Keep publication serialized. Independent dry builds can run beside it.
+concurrency:
+  group: ${{ inputs.channel == 'build' && format('build-{0}', github.sha) || 'release' }}
+  cancel-in-progress: false
 
 jobs:
   prepare:
@@ -58,6 +61,8 @@ jobs:
       seed_tag: ${{ steps.seed.outputs.tag }}
       seed_sha: ${{ steps.seed.outputs.sha }}
       seed_run: ${{ steps.seed.outputs.run }}
+      evidence_run: ${{ steps.seed.outputs.evidence_run }}
+      evidence_sha: ${{ steps.seed.outputs.evidence_sha }}
       resume: ${{ steps.seed.outputs.resume }}
       checkpoint: ${{ steps.seed.outputs.checkpoint }}
       seed_mode: ${{ steps.seed.outputs.mode }}
@@ -363,7 +368,16 @@ jobs:
       - run: npm ci --ignore-scripts --no-audit --no-fund && npm run typecheck && npm test
         working-directory: tools/tolk
       - run: python3 .github/scripts/verify_build.py
+      - name: Verify the previous build reports for optional reuse
+        if: inputs.channel == 'build' && inputs.source == 'auto' && needs.prepare.outputs.evidence_run != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PRIOR_RUN: ${{ needs.prepare.outputs.evidence_run }}
+          PRIOR_SHA: ${{ needs.prepare.outputs.evidence_sha }}
+        run: python3 .github/scripts/release_evidence.py fetch
       - run: .github/scripts/tolk-package.sh
+        env:
+          RECORD_RELEASE_CHECKS: 'true'
       - name: Check the installed WASM candidate
         env:
           GH_TOKEN: ${{ github.token }}

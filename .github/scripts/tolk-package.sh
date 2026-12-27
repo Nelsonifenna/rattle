@@ -17,9 +17,22 @@ unset RATTLE_SOURCE
 export RATTLE_TOLK_HOME="$work/install"
 export RATTLE_ARCHIVE="$compiler" TOLK_ARCHIVE="$PWD/candidate/$asset"
 bash tools/tolk/tests/compat/installer.sh
-npm --prefix tools/tolk run acceptance
+snapshot=run
+if [[ ${RECORD_RELEASE_CHECKS:-} == true ]]; then
+    snapshot=$(python3 .github/scripts/release_evidence.py tolk "$work/install" "$work/source/rattle/build/rattle")
+fi
+if [[ $snapshot == reuse ]]; then
+    (cd tools/tolk && node tests/acceptance.ts)
+else
+    npm --prefix tools/tolk run acceptance
+fi
 (cd tools/tolk && node tests/compat/settlement.ts)
-cp tools/tolk/verification-summary.json candidate/
+if [[ ${RECORD_RELEASE_CHECKS:-} == true ]]; then
+    jq --slurpfile evidence "$RUNNER_TEMP/extended-checks/tolk.json" '.extendedChecks=$evidence[0]' \
+        tools/tolk/verification-summary.json > candidate/verification-summary.json
+else
+    cp tools/tolk/verification-summary.json candidate/
+fi
 cp incoming/{SHA256SUMS,rattle-linux-x86_64.tar.gz} "$work/"
 cp candidate/{SHA256SUMS.tolk,rattle-tolk-linux-x86_64.tar.gz,verification-summary.json} "$work/"
 bash tools/tolk/tests/compat/installer.sh "$work" "$revision"

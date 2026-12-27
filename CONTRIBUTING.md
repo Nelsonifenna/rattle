@@ -50,6 +50,10 @@ The [release workflow](.github/workflows/release.yml) signs three archives, thei
 
 The [WASM check](.github/scripts/wasm-package.sh) builds and runs an external project from the installed archive and checks 41 cases, including three expected refusals, with `proof: unchecked`
 
+Untagged builds on different revisions have separate queues. Publishing stays serialized. An automatic build can reuse the Tolk snapshot tests and the WASM linked, finite, execution and counter checks from a successful main run. Each tool has its own key. The [evidence check](.github/scripts/release_evidence.py) verifies the previous report attestation and compares the sources, installed payload, compiler and runner environment. Each new signed report records the input key and the revision that ran those checks in `extendedChecks`. Older reports without a key require a full run
+
+New archives still go through installation, Tolk acceptance and settlement, WASM integration, comparison and rollback. Publishing runs the full suites
+
 The [extended checks](.github/scripts/wasm-check.sh) exercise the installed source profiles, Chromium, Firefox, shared workers, WASI, five library hosts and the AnTT checks
 
 Publication requires the same eight files that passed attestation verification

@@ -43,8 +43,9 @@ check_counter() {
     )
 }
 
-# The release job omits the suite and runs every check locally.
+# PR matrix suites always run. Only the combined build can reuse prior proof runs.
 suite=${2:-all}
+extended=${3:-run}
 case "$suite" in
     stage)
         export RATTLE_WASM_STAGE="$work/prefix/wasm/stage"
@@ -237,14 +238,14 @@ for project in . shared model core output; do
     (cd "tools/wasm/proofs/$project" && "$root/antt/target/debug/antt" check --no-cache src)
 done
 node tools/wasm/proofs/check.mjs
-if [[ $suite == all ]]; then check_linked; fi
-if [[ $suite == all ]]; then check_finite; fi
+if [[ $suite == all && $extended != reuse ]]; then check_linked; fi
+if [[ $suite == all && $extended != reuse ]]; then check_finite; fi
 RATTLE_HOST_HOME="$work/prefix/wasm" node tools/wasm/tests/mir-libraries.mjs
 node tools/wasm/proofs/check-entry.mjs "$work/external project"
-if [[ $suite == all ]]; then check_execution; fi
+if [[ $suite == all && $extended != reuse ]]; then check_execution; fi
 (cd "$work" && node "$root/tools/wasm/tests/acceptance.mjs")
 (cd "$work" && node --test "$root/tools/wasm/tests/results.test.mjs")
 PATH="$components:$PATH" node tools/wasm/tests/commands.mjs "$work/prefix/wasm/bin/rattle-wasm" \
     "$components/wasi_snapshot_preview1.command.wasm" "$work/wasm-summary.json"
 
-if [[ $suite == all ]]; then check_counter; fi
+if [[ $suite == all && $extended != reuse ]]; then check_counter; fi

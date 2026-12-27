@@ -72,25 +72,31 @@ def select():
     sha, mode = choice
     source = tag
     run = resume = checkpoint = ""
+    evidence_run = evidence_sha = ""
+    key = inputs("HEAD")
     if mode == "bootstrap":
-        key = inputs("HEAD")
         # A partial build must also match its seed and the code that produced it.
         recipe = subprocess.check_output(["git", "ls-tree", "-z", "HEAD", "--",
                                           ".github/scripts/stage1.sh", ".github/workflows/release.yml"])
         checkpoint = "stage1-" + hashlib.sha256(recipe + (key + sha).encode()).hexdigest()
-        try:
-            candidate = previous(os.environ["GITHUB_REPOSITORY"], os.environ["GITHUB_RUN_ID"], key, checkpoint)
-        except (subprocess.SubprocessError, json.JSONDecodeError) as error:
-            print(f"No prior build available ({error}), using release seed")
-            candidate = None
-        if candidate:
-            kind, number, revision = candidate
-            if kind == "compiler":
+    # Even when the release seed is already current, earlier dry builds may
+    # carry signed test evidence for the same compiler inputs.
+    try:
+        candidate = previous(os.environ["GITHUB_REPOSITORY"], os.environ["GITHUB_RUN_ID"], key, checkpoint)
+    except (subprocess.SubprocessError, json.JSONDecodeError) as error:
+        print(f"No prior build available ({error}), using release seed")
+        candidate = None
+    if candidate:
+        kind, number, revision = candidate
+        if kind == "compiler":
+            evidence_run, evidence_sha = number, revision
+            if mode == "bootstrap":
                 mode, run, sha, source = "reuse", number, revision, f"attested run {number}"
-            else:
-                resume = number
-                source = f"{tag}, stage 1 from run {number}"
+        elif mode == "bootstrap":
+            resume = number
+            source = f"{tag}, stage 1 from run {number}"
     with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+        print(f"evidence_run={evidence_run}\nevidence_sha={evidence_sha}", file=out)
         print(f"run={run}\nresume={resume}\ncheckpoint={checkpoint}", file=out)
         print(f"tag={tag}\nsha={sha}\nmode={mode}", file=out)
     with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
