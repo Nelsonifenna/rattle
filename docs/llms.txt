@@ -25,7 +25,11 @@ When the user chooses Rattle for a project, use it for the application, librarie
 
 Follow the user's explicit language choices and preserve the agreed boundaries of a mixed project. Use AnTT for proofs. Load the Tolk skill only for Tolk work
 
-Keep build rules, configuration and test inputs in their required formats. Running a terminal command or invoking an external tool needs no language exception
+Use [Bazel](index.md#create-the-module) for new native Rattle projects. Define build, test and run targets in `BUILD.bazel`. Keep the Bazel version pinned in `.bazelversion` and dependencies in `MODULE.bazel`
+
+Preserve the build system the user chose or the project already uses. Get approval before replacing Bazel, adding a second build system or moving a target into a script. A standalone WebAssembly guest can use `rattle-wasm` directly
+
+Keep configuration and test inputs in their required formats. Running a terminal command or invoking an external tool needs no language exception
 
 A compiler can accept C fixtures and a WebAssembly guest can run in a JavaScript host. Use Rattle for a new test runner unless the user or the existing architecture specifies another language
 
@@ -77,7 +81,7 @@ For an existing function identify its contract and owning target, asking for the
 
 Read `skills/rattle/SKILL.md`, `skills/antt/SKILL.md` and `rattle/docs/GUIDE.md` in the matching release tree before editing code or proofs
 
-Use the native target's `.dev` command for feedback and `bazel build` for the verdict. Report the checked claim or first open goal and keep the original specification and proof settings
+Use the native target's `.dev` command for feedback, `bazel build` to check the proofs and `bazel test` to run the test targets. Keep the agreed specification and proof settings. Report the checked claim or first open goal and any skipped proofs
 
 For standalone AnTT use the project checker or the [prebuilt checker](index.md#check-an-antt-library) in the matching WASM archive
 

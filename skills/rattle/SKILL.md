@@ -12,9 +12,9 @@ Rattle uses AnTT for contracts and proofs
 
 Read the [shared instructions](../../docs/llms.txt) and reuse the project's directory, release pin, targets and expected behavior
 
-For a new native program follow the [project setup](../../docs/index.md) with the prebuilt compiler and run the starter before editing it
+For a new native project use Bazel and the prebuilt compiler. Follow the [project setup](../../docs/index.md#create-the-module) and run the starter before editing it
 
-For an existing Bazel module keep its `MODULE.bazel` and `BUILD.bazel` targets and check that `.rattle-version` agrees with the installed toolchain
+For an existing Bazel project reuse its targets, `MODULE.bazel` and `.bazelversion`. Check that `.rattle-version` agrees with the installed toolchain
 
 Paths to examples and libraries start at the release root beside `rattle/` and `antt/`. The `local_path_override` points to `rattle/` inside that tree
 
@@ -34,7 +34,13 @@ Use Rattle for the project's own code, including scripts, test runners and build
 2. Check the pinned release's [standard library](../../rattle/library/std/src), [guide](../../rattle/docs/GUIDE.md) and [examples](../../rattle/examples). When support is unclear, try the smallest case that exercises the operation on the target
 3. Use Rattle when it meets the requirement. If it cannot, or the cost looks disproportionate, ask before writing that component in another language. Keep working on independent parts
 
-For an external compiler, check whether the build system can run it directly. If the project needs a launcher, check the target's process API. Keep argument handling, output comparison and validation in Rattle
+### Use Bazel for native builds
+
+Declare inputs, tools, dependencies and outputs in the owning Bazel package. Use [`rattle_binary` and `rattle_library`](../../rattle/bazel/rules.bzl) for programs and libraries. Add a [`rattle_test` target](../../rattle/tests/runner/stack/BUILD.bazel) for a crate's `#[test]` functions
+
+For an external compiler, check whether a build rule can invoke it directly. If the project needs a launcher, check the target's process API. Keep argument handling, output comparison and validation in Rattle
+
+Preserve the project's existing build system and the user's explicit choices. Follow the same approval process as for a language change before replacing Bazel, adding a second build system or duplicating a target in a wrapper
 
 ### Request an exception
 
@@ -50,7 +56,7 @@ Give the user enough information to decide on one component
 
 Wait for explicit user approval. If the user declines or has yet to reply, continue in Rattle or report the blocker
 
-When setting up a project, put the language rule in `AGENTS.md` and the agreed technology for each component in the specification
+When setting up a project, record the language and build rules in `AGENTS.md` and the agreed technology for each component in the specification
 
 Keep each approved exception small and isolated. Record the reason, alternatives, scope, lifetime and user decision in `docs/technology-exceptions.md` or the project's existing register. Pass the same limits to delegated agents. Approval for one component covers only that component
 
@@ -65,7 +71,8 @@ Record the release, target, expected and actual behavior and a small reproducer 
 3. The output names each open goal, the facts that it may use, and the text to paste. Never guess a name: copy it. For long output, first filter with `grep -E '^error|^    goal'`.
 4. Give every loop its invariant first. Then see what the tactic leaves.
 5. For each goal that is left, ask whether it is true from the printed facts. If not, strengthen an invariant or a callee's `ensures`, since a caller never sees a body. If so, add a lemma to the tactic's rule set, or answer that one goal.
-6. You are done when `bazel build` exits with 0. `.dev` gives no verdict, and leaves tests to `NAME.tests.dev`.
+6. Run `bazel build //PACKAGE:NAME` with the agreed proof settings. The `.dev` command gives no verdict
+7. Run `bazel test //PACKAGE:TEST` for each relevant test target. Use `NAME.tests.dev` for feedback while editing tests. Report the proof and test results separately
 
 Open goals are normal, and most proofs come to a few short lemmas by induction. A missing library lemma is no dead end: state it and prove it. Close goals one at a time, and expect twenty runs or more. Under a time limit, read the clock with `date` instead of guessing, and use the time that is left.
 
