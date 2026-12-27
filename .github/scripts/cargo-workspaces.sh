@@ -3,11 +3,18 @@
 set -euo pipefail
 
 tmp=$(mktemp -d "${RUNNER_TEMP:-/tmp}/cargo-workspaces.XXXXXXXX")
-trap 'rm -rf -- "$tmp"' EXIT
-mkdir "$tmp/source"
-git archive HEAD antt rattle/bootstrap/image rattle/compiler/antt-facade \
-    tools/contracts/adapters/acki tools/contracts/templates | tar -x -C "$tmp/source"
-cd "$tmp/source"
+if [[ ${1:-} == --codeql ]]; then
+    # CodeQL reads the manifests after this step. Keep the SDK in RUNNER_TEMP
+    # and edit only the disposable checkout of this job.
+    [[ ${GITHUB_ACTIONS:-} == true && ${RUNNER_ENVIRONMENT:-} == github-hosted ]]
+    [[ $PWD == "${GITHUB_WORKSPACE:?}" ]]
+else
+    trap 'rm -rf -- "$tmp"' EXIT
+    mkdir "$tmp/source"
+    git archive HEAD antt rattle/bootstrap/image rattle/compiler/antt-facade \
+        tools/contracts/adapters/acki tools/contracts/templates | tar -x -C "$tmp/source"
+    cd "$tmp/source"
+fi
 
 archive=avm-sdk-linux-x86_64.tar.gz
 release=avm-dev-7df503c0d9af-sdk-da280e8cb8c6
