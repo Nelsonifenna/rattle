@@ -1,0 +1,237 @@
+from Prim.Native.Nat use zero, suc, ℕ, ◌<◌
+from std.List use List, [], ◌∷◌, ◌++◌
+from native.Bool use ltb, eqb, eqb-eq-true_iff
+from native.Nat use mod-eq_of_lt, mul-le-mul, mul_comm
+from std.Bool use Bool, cond, true, false
+from std.Path use ap, refl, sym, ◌∙◌
+from RattleGenerated.Prelude use ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌≤◌, ◌≡◌
+
+abbrev pub price : ℕ → ℕ → ℕ → ℕ
+price units rate deposit =
+    let raw = (units * rate) / 1000 in cond (ltb raw deposit) raw deposit
+
+pub capped : (u r d : ℕ) → price u r d ≤ d
+capped u r d = grind
+
+pub conservation : (u r d : ℕ) → price u r d + (d - price u r d) ≡ d
+conservation u r d = omega (capped u r d)
+
+pub fits : (u r : ℕ) → u < 4294967296 → r < 4294967296 → u * r < 18446744073709551616
+fits u r hu hr =
+    let a : u ≤ 4294967295 = omega in
+    let b : r ≤ 4294967295 = omega in
+    omega (mul-le-mul a b)
+
+-- A closed fragment for a single Wasm function, with three i32 arguments,
+-- two i64 locals and no memory, globals, calls, branches or other effects.
+
+pub data Op : Type 0 where
+    invalid arg0 arg1 arg2 get3 get4 tee3 tee4 : Op
+    extend mul thousand divU less selectVal wrap : Op
+
+abbrev pub body : List Op
+body = [ arg1, extend, arg0, extend, mul, thousand, divU, tee3, arg2, extend, tee4, get3, get4, less, selectVal, wrap ]
+
+abbrev pub encode : List Op → List ℕ
+encode [] = [ 11 ]
+encode (invalid ∷ _) = []
+encode (arg0 ∷ tail) = 32 ∷ 0 ∷ encode tail
+encode (arg1 ∷ tail) = 32 ∷ 1 ∷ encode tail
+encode (arg2 ∷ tail) = 32 ∷ 2 ∷ encode tail
+encode (get3 ∷ tail) = 32 ∷ 3 ∷ encode tail
+encode (get4 ∷ tail) = 32 ∷ 4 ∷ encode tail
+encode (tee3 ∷ tail) = 34 ∷ 3 ∷ encode tail
+encode (tee4 ∷ tail) = 34 ∷ 4 ∷ encode tail
+encode (extend ∷ tail) = 173 ∷ encode tail
+encode (mul ∷ tail) = 126 ∷ encode tail
+encode (thousand ∷ tail) = 66 ∷ 232 ∷ 7 ∷ encode tail
+encode (divU ∷ tail) = 128 ∷ encode tail
+encode (less ∷ tail) = 84 ∷ encode tail
+encode (selectVal ∷ tail) = 27 ∷ encode tail
+encode (wrap ∷ tail) = 167 ∷ encode tail
+
+abbrev pub image : List ℕ
+image = 1 ∷ 2 ∷ 126 ∷ encode body
+
+-- Standalone witness with one (i32,i32,i32) -> i32 function at index zero.
+-- It exports charge. There are no imports, globals, data or memory.
+abbrev pub witness : List ℕ
+witness = [ 0, 97, 115, 109, 1, 0, 0, 0 ]
+    ++ [ 1, 8, 1, 96, 3, 127, 127, 127, 1, 127 ]
+    ++ [ 3, 2, 1, 0 ]
+    ++ [ 7, 10, 1, 6, 99, 104, 97, 114, 103, 101, 0, 0 ]
+    ++ [ 10, 31, 1, 29 ] ++ image
+
+-- Only the immediate values, local indices and encodings used here.
+-- Unknown or trailing bytes leave an invalid operation and trap.
+abbrev pub getLocal : ℕ → Op
+getLocal n = cond (eqb n 0) arg0 (cond (eqb n 1) arg1 (cond (eqb n 2) arg2
+    (cond (eqb n 3) get3 (cond (eqb n 4) get4 invalid))))
+
+abbrev pub single : ℕ → Op
+single n = cond (eqb n 173) extend (cond (eqb n 126) mul (cond (eqb n 128) divU
+    (cond (eqb n 84) less (cond (eqb n 27) selectVal (cond (eqb n 167) wrap invalid)))))
+
+abbrev pub ops : List ℕ → List Op
+ops [] = [ invalid ]
+ops (a ∷ []) = cond (eqb a 11) [] [ invalid ]
+ops (a ∷ b ∷ []) = single a ∷ cond (eqb b 11) [] [ invalid ]
+ops (a ∷ b ∷ c ∷ rest) =
+    cond (eqb a 32) (getLocal b ∷ ops (c ∷ rest))
+    (cond (eqb a 34) (cond (eqb b 3) tee3 (cond (eqb b 4) tee4 invalid) ∷ ops (c ∷ rest))
+    (cond (eqb a 66) (cond (eqb b 232) (cond (eqb c 7) thousand invalid) invalid ∷ ops rest)
+        (single a ∷ ops (b ∷ c ∷ rest))))
+
+abbrev pub decode : List ℕ → List Op
+decode (a ∷ b ∷ c ∷ rest) =
+    cond (eqb a 1) (cond (eqb b 2) (cond (eqb c 126) (ops rest) [ invalid ]) [ invalid ]) [ invalid ]
+decode _ = [ invalid ]
+
+pub decoded : decode image ≡ body
+decoded = refl
+
+pub data Value : Type 0 where
+    short long : ℕ → Value
+    bit : Bool → Value
+
+pub data Outcome : Type 0 where
+    returned : ℕ → Outcome
+    trap : Outcome
+
+abbrev pub run : ℕ → ℕ → ℕ → ℕ → ℕ → List Value → List Op → Outcome
+run u r d x y (short a ∷ []) [] = returned a
+run u r d x y stack (arg0 ∷ more) = run u r d x y (short u ∷ stack) more
+run u r d x y stack (arg1 ∷ more) = run u r d x y (short r ∷ stack) more
+run u r d x y stack (arg2 ∷ more) = run u r d x y (short d ∷ stack) more
+run u r d x y stack (get3 ∷ more) = run u r d x y (long x ∷ stack) more
+run u r d x y stack (get4 ∷ more) = run u r d x y (long y ∷ stack) more
+run u r d x y (long a ∷ rest) (tee3 ∷ more) = run u r d a y (long a ∷ rest) more
+run u r d x y (long a ∷ rest) (tee4 ∷ more) = run u r d x a (long a ∷ rest) more
+run u r d x y (short a ∷ rest) (extend ∷ more) = run u r d x y (long a ∷ rest) more
+run u r d x y (long b ∷ long a ∷ rest) (mul ∷ more) =
+    run u r d x y (long ((a * b) % 18446744073709551616) ∷ rest) more
+run u r d x y stack (thousand ∷ more) = run u r d x y (long 1000 ∷ stack) more
+run u r d x y (long (suc b) ∷ long a ∷ rest) (divU ∷ more) =
+    run u r d x y (long (a / suc b) ∷ rest) more
+run u r d x y (long b ∷ long a ∷ rest) (less ∷ more) =
+    run u r d x y (bit (ltb a b) ∷ rest) more
+run u r d x y (bit keep ∷ long b ∷ long a ∷ rest) (selectVal ∷ more) =
+    run u r d x y (long (cond keep a b) ∷ rest) more
+run u r d x y (long a ∷ rest) (wrap ∷ more) =
+    run u r d x y (short (a % 4294967296) ∷ rest) more
+run _ _ _ _ _ _ _ = trap
+
+pub wasm_price : (u r d : ℕ) → u < 4294967296 → r < 4294967296 → d < 4294967296
+    → run u r d 0 0 [] body ≡ returned (price u r d)
+wasm_price u r d hu hr hd =
+    let bound : price u r d < 4294967296 = omega (capped u r d) in
+    let exact : (r * u) % 18446744073709551616 ≡ u * r =
+            mod-eq_of_lt (fits r u hr hu) ∙ mul_comm r u in
+    let result : ℕ → Outcome = λ n. returned (cond (ltb (n / 1000) d) (n / 1000) d % 4294967296) in
+    ap result exact ∙ ap returned (mod-eq_of_lt bound)
+
+pub checked_price : (bytes : List ℕ) → image ≡ bytes
+    → (u r d : ℕ) → u < 4294967296 → r < 4294967296 → d < 4294967296
+    → run u r d 0 0 [] (decode bytes) ≡ returned (price u r d)
+checked_price bytes exact u r d hu hr hd =
+    ap (run u r d 0 0 []) (ap decode (sym exact) ∙ decoded) ∙ wasm_price u r d hu hr hd
+
+-- One decision per prepaid job. Compare schedules at an arbitrary slot k.
+pub data Decision : Type 0 where
+    bill : ℕ → Decision
+    decline : Decision
+
+pub data Job : Type 0 where
+    openJob settled : ℕ → ℕ → Job
+
+abbrev pub finish : Decision → Job → Job
+finish (bill u) (openJob rate deposit) =
+    let cost = price u rate deposit in settled cost (deposit - cost)
+finish decline (openJob rate deposit) = settled 0 deposit
+finish _ (settled paid change) = settled paid change
+
+pub once : (a b : Decision) (job : Job) → finish b (finish a job) ≡ finish a job
+once (bill u) b (openJob rate deposit) = refl
+once decline b (openJob rate deposit) = refl
+once a b (settled paid change) = refl
+
+abbrev pub update : ℕ → Decision → (ℕ → Job) → ℕ → Job
+update i a jobs k = cond (eqb i k) (finish a (jobs k)) (jobs k)
+
+pub independent : (i j k : ℕ) (a b : Decision) (jobs : ℕ → Job) → eqb i j ≡ false
+    → update i a (update j b jobs) k ≡ update j b (update i a jobs) k
+independent i j k a b jobs distinct = go (eqb i k) (eqb j k) refl refl
+  where
+    step : Bool → Decision → Job → Job
+    step flag x z = cond flag (finish x z) z
+    go : (x y : Bool) → eqb i k ≡ x → eqb j k ≡ y
+        → step x a (step y b (jobs k)) ≡ step y b (step x a (jobs k))
+    go false false _ _ = refl
+    go false true _ _ = refl
+    go true false _ _ = refl
+    go true true h g = grind (distinct, h, g)
+
+-- Each slot contributes cost and change. A declined or absent job has zero cost.
+pub totals : (a b c d x y z w : ℕ)
+    → a < 4294967296 → b < 4294967296 → c < 4294967296 → d < 4294967296
+    → x ≤ a → y ≤ b → z ≤ c → w ≤ d
+    → (x + y + z + w + ((a - x) + (b - y) + (c - z) + (d - w)) ≡ a + b + c + d)
+        × (a + b + c + d < 18446744073709551616)
+totals a b c d x y z w ha hb hc hd hx hy hz hw =
+    (omega (hx, hy, hz, hw), omega (ha, hb, hc, hd))
+
+-- One beneficiary, after the ledger has sealed and every job is terminal.
+-- A trusted host identifies the sender, binds the callback to its request
+-- and distinguishes a delivery receipt from a full return of the credit.
+pub data Phase : Type 0 where
+    available waiting sent : ℕ → Phase
+
+pub data Reply : Type 0 where
+    delivered returnedCredit : ℕ → Reply
+    unknown : Reply
+
+abbrev pub request : Phase → ℕ → Phase × ℕ
+request (available n) amount =
+    cond (ltb n 4294967295) (cond (eqb amount 0) (available n, 0) (waiting (suc n), amount)) (available n, 0)
+request (waiting n) amount = (waiting n, 0)
+request (sent n) amount = (sent n, 0)
+
+abbrev pub resolve : ℕ → ℕ → Reply → Phase
+resolve n due (delivered v) = cond (eqb v due) (sent n) (waiting n)
+resolve n due (returnedCredit v) = cond (eqb v due) (available n) (waiting n)
+resolve n due unknown = waiting n
+
+abbrev pub ack : Phase → ℕ → ℕ → Reply → Phase
+ack (waiting n) id due reply = cond (eqb n id) (resolve n due reply) (waiting n)
+ack (available n) id due reply = available n
+ack (sent n) id due reply = sent n
+
+pub blocked : (n due : ℕ) → (request (waiting n) due ≡ (waiting n, 0))
+    × (request (sent n) due ≡ (sent n, 0))
+blocked n due = (refl, refl)
+
+pub terminal : (n id due : ℕ) (r : Reply) → ack (sent n) id due r ≡ sent n
+terminal n id due r = refl
+
+pub stale : (n id due : ℕ) (r : Reply) → eqb n id ≡ false
+    → ack (waiting n) id due r ≡ waiting n
+stale n id due r wrong = rw wrong
+
+pub partial_return : (n due v : ℕ) → eqb v due ≡ false
+    → ack (waiting n) n due (returnedCredit v) ≡ waiting n
+partial_return n due v wrong = grind (wrong)
+
+pub retry : (n due : ℕ) → ltb n 4294967295 ≡ true → eqb due 0 ≡ false
+    → request (ack (waiting n) n due (returnedCredit due)) due ≡ (waiting (suc n), due)
+retry n due room positive = grind (room, positive)
+
+pub paid_once : (n due : ℕ)
+    → request (ack (waiting n) n due (delivered due)) due ≡ (sent n, 0)
+paid_once n due = grind
+
+pub exhausted : (due : ℕ) → request (available 4294967295) due ≡ (available 4294967295, 0)
+exhausted due = refl
+
+pub never_reopen : (n id due : ℕ) (r : Reply)
+    → request (ack (ack (waiting n) n due (delivered due)) id due r) due ≡ (sent n, 0)
+never_reopen n id due r = grind

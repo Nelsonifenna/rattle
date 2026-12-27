@@ -33,7 +33,7 @@ for manifest in "$image"/{,for-antt/}Cargo.toml; do
 done
 
 # Resolve the guest and stand dependencies against the verified SDK.
-for manifest in tools/contracts/{adapters/acki/{batch,boundary,escrow,memory,rent,routing,stand},templates/{acki,acki-worker}}/Cargo.toml; do
+for manifest in tools/contracts/adapters/acki/*/Cargo.toml tools/contracts/templates/acki*/Cargo.toml; do
     sed -i -e "s|\.\./\.\./crates/avm-contract-sdk|$sdk/crates/avm-contract-sdk|" \
         -e "s|\.\./host/node/libs/|$sdk/host/node/libs/|" "$manifest"
     echo "Checking $manifest"

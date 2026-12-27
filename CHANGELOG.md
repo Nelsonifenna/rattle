@@ -1,5 +1,9 @@
 # Rattle fork changelog
 
+## Unreleased
+
+- Checked [four prepaid jobs](tools/contracts/README.md#check-metered-jobs) in every completion order on two AVM stands. AnTT checks the price against the Wasm function for every `u32` input
+
 ## 1.0.0-alpha.3
 
 Build the [deposit rule](tools/wasm/README.md#share-a-rule-across-applications) once and call the same WebAssembly module from JavaScript, Go, Rust, Swift or C++
