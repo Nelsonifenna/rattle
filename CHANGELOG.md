@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- [Trace an AVM call](tools/contracts/README.md#link-events-to-a-block-window) from indexed events to the delivery, callback and both accounts’ block totals
 - Checked [four prepaid jobs](tools/contracts/README.md#check-metered-jobs) in every completion order on two AVM stands. AnTT checks the price against the Wasm function for every `u32` input
 
 ## 1.0.0-alpha.3

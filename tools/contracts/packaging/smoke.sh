@@ -66,6 +66,8 @@ test -x install/current/adapters/acki/build-history.sh
 driver history --help > history-help.txt
 grep -q 'require-settlement' history-help.txt
 grep -q 'expect-callback' history-help.txt
+grep -q 'event-source' history-help.txt
+grep -q 'require-event-link' history-help.txt
 expect_exit 2 driver history --target near-wasm-v1 --snapshot run --index-sha256 "$index" --out attempt
 test ! -e attempt
 expect_exit 5 driver audit avm-history --evidence run --index-sha256 "$index"

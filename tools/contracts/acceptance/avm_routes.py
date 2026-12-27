@@ -11,6 +11,7 @@ import tempfile
 
 from jsonschema import Draft202012Validator
 
+from avm_event_links import challenge_links, check_links, event_blocks, reindex_events
 from avm_history import (ROOT, check_block_order, check_reply_blocks, check_transfers,
                          digest, index, inspect, invoke, read, require, write)
 
@@ -90,6 +91,7 @@ def block_copies(root):
 
 def change_block(root, copies, name):
     request = read(root / "request.json")
+    leaves = {}
     for page, pos in copies:
         response = root / page
         cap = response.parents[1]
@@ -102,10 +104,20 @@ def change_block(root, copies, name):
             field, offset = ("block_merkle_tree_leaves", 9) if name == "leaf" else ("proof_block_refs", 0)
             words = edge["node"][field]
             words[offset] = f"{int(words[offset], 16) ^ 1:064x}"
+            if name == "leaf":
+                leaves[edge["node"]["block_id"]] = words[offset]
         # Keep the page compact so the mutation fits the original input budget.
         response.write_text(json.dumps(doc, separators=(",", ":"), ensure_ascii=False))
         (cap / "index.json").write_bytes(index(cap))
         request["captures"][int(cap.name)] = digest(cap / "index.json")
+    if leaves and "eventSources" in request:
+        # All copies must agree before the SDK gets to check the commitment.
+        for path, block_id in event_blocks(root):
+            if block_id in leaves:
+                data = read(path)
+                data["data"]["blockchain"]["block"]["block_merkle_tree_leaves"][9] = leaves[block_id]
+                path.write_text(json.dumps(data, separators=(",", ":")))
+        reindex_events(root, request)
     write(root / "request.json", request)
 
 
@@ -183,10 +195,17 @@ def main():
     check_transfers(report, history, [])
     check_cases(report, history, journal)
     with tempfile.TemporaryDirectory() as tmp:
+        if "eventSources" in read(root / "request.json"):
+            check_links(root, report, history)
+            challenge_links(root, Path(tmp))
         challenge(root, args.index_sha256, journal, history["source"]["source"] == "block-window", Path(tmp))
     inspect(root, args.index_sha256)
-    print(json.dumps({"indexSha256": args.index_sha256, "counts": checked["counts"],
-                      "ledger": report["findings"]["ledger"]["counts"]}))
+    summary = {"indexSha256": args.index_sha256, "counts": checked["counts"],
+               "ledger": report["findings"]["ledger"]["counts"]}
+    if "eventLinks" in report["findings"]:
+        summary["events"] = report["coverage"]["events"]
+        summary["eventLinks"] = report["findings"]["eventLinks"]["counts"]
+    print(json.dumps(summary))
 
 
 if __name__ == "__main__":

@@ -58,12 +58,16 @@
       "properties": {
         "schema": {"enum": ["wc/avm-history-request/1", "wc/avm-routes-request/1"]},
         "captures": {"$ref": "#/$defs/hashes", "minItems": 1, "maxItems": 16},
+        "eventSources": {"$ref": "#/$defs/hashes", "minItems": 1, "maxItems": 15},
+        "requireEventLink": {"$ref": "#/$defs/hashes", "minItems": 1, "maxItems": 256},
         "bases": {"$ref": "#/$defs/hashes", "maxItems": 15},
         "projectLockSha256": {"$ref": "#/$defs/lock"}, "systemMintersSha256": {"$ref": "#/$defs/hash"},
         "parser": {"$ref": "#/$defs/parser"}, "requireSettlement": {"type": "boolean"},
         "requireCallback": {"$ref": "#/$defs/hashes", "maxItems": 256},
         "expectCallback": {"$ref": "#/$defs/expectations"}
-      }
+      },
+      "dependentRequired": {"requireEventLink": ["eventSources"]},
+      "dependentSchemas": {"eventSources": {"properties": {"schema": {"const": "wc/avm-routes-request/1"}}}}
     },
     "coverage": {
       "type": "object", "additionalProperties": false,
@@ -231,6 +235,41 @@
         "gaps": {"$ref": "#/$defs/gaps"}
       }
     },
+    "optionalIndex": {"oneOf": [{"$ref": "#/$defs/count"}, {"type": "null"}]},
+    "eventLinks": {
+      "type": "object", "additionalProperties": false,
+      "required": ["scope", "balanceScope", "settlement", "sources", "required", "counts", "inputs", "calls"],
+      "properties": {
+        "scope": {"const": "incoming-messages"}, "balanceScope": {"const": "whole-block"},
+        "settlement": {"const": "unknown"},
+        "sources": {"$ref": "#/$defs/hashes", "minItems": 1, "maxItems": 15},
+        "required": {"$ref": "#/$defs/hashes", "maxItems": 256},
+        "counts": {"$ref": "#/$defs/counts", "required": ["linkedCalls", "linkedEvents", "linkedInputs"], "maxProperties": 3},
+        "inputs": {"type": "array", "items": {
+          "type": "object", "additionalProperties": false,
+          "required": ["block", "account", "inputId", "checkedEvents"],
+          "properties": {
+            "block": {"$ref": "#/$defs/hash"}, "account": {"$ref": "#/$defs/address"},
+            "inputId": {"$ref": "#/$defs/hash"},
+            "checkedEvents": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "#/$defs/count"}}
+          }
+        }},
+        "calls": {"type": "array", "items": {
+          "type": "object", "additionalProperties": false,
+          "required": ["messageId", "producer", "receiver", "callback", "senderBalance", "receiverBalance"],
+          "properties": {
+            "messageId": {"$ref": "#/$defs/hash"}, "producer": {"$ref": "#/$defs/optionalIndex"},
+            "receiver": {"$ref": "#/$defs/optionalIndex"}, "callback": {"$ref": "#/$defs/optionalIndex"},
+            "senderBalance": {"$ref": "#/$defs/optionalIndex"}, "receiverBalance": {"$ref": "#/$defs/optionalIndex"}
+          },
+          "anyOf": [
+            {"properties": {"producer": {"type": "integer"}}},
+            {"properties": {"receiver": {"type": "integer"}}},
+            {"properties": {"callback": {"type": "integer"}}}
+          ]
+        }}
+      }
+    },
     "routeCounts": {
       "$ref": "#/$defs/counts",
       "required": ["blocks", "parentLinks", "matchingStateRoots", "queueRecords", "replayable",
@@ -243,7 +282,7 @@
         "reserveShells", "cases", "unpaired", "activePartitions", "perCallMeter", "settlement", "completeHistory"],
       "properties": {
         "schema": {"const": "wc/avm-route-inputs/1"}, "scope": {"const": "ordinary-distinct-same-dapp"},
-        "selection": {"enum": ["block-window", "account-events"]},
+        "selection": {"enum": ["block-window", "block-window-with-events", "account-events"]},
         "counts": {"$ref": "#/$defs/routeCounts"},
         "providerThreads": {"type": "array", "uniqueItems": true, "minItems": 1,
           "items": {"type": "string", "pattern": "^[0-9a-f]{68}$"}},
@@ -308,7 +347,7 @@
         "findings": {
           "type": "object", "additionalProperties": false, "required": ["links", "ledger"],
           "properties": {"links": {"$ref": "#/$defs/links"}, "ledger": {"$ref": "#/$defs/ledger"},
-            "routes": {"$ref": "#/$defs/routeInputs"}}
+            "routes": {"$ref": "#/$defs/routeInputs"}, "eventLinks": {"$ref": "#/$defs/eventLinks"}}
         },
         "requireCallback": {"$ref": "#/$defs/hashes", "maxItems": 256},
         "expectCallback": {"$ref": "#/$defs/expectations"}, "matchedCallbackPrefix": {"$ref": "#/$defs/count", "maximum": 256},
@@ -316,6 +355,16 @@
         "requireSettlement": {"type": "boolean"}, "exit": {"enum": [0, 4, 5]}
       },
       "allOf": [
+        {"if": {"properties": {"findings": {"required": ["routes"], "properties": {
+           "routes": {"properties": {"selection": {"const": "block-window-with-events"}}}
+         }}}},
+         "then": {"properties": {"findings": {"required": ["eventLinks"]},
+           "coverage": {"properties": {"captures": {"minimum": 2}}}},
+           "if": {"properties": {"exit": {"const": 0}}},
+           "then": {"properties": {"findings": {"properties": {"eventLinks": {"properties": {
+             "inputs": {"minItems": 1}, "calls": {"minItems": 1}
+           }}}}}}},
+         "else": {"properties": {"findings": {"not": {"required": ["eventLinks"]}}}}},
         {"if": {"properties": {"schema": {"const": "wc/avm-routes/1"}}},
          "then": {"properties": {"findings": {"required": ["routes"]}},
            "if": {"properties": {"findings": {"properties": {"routes": {"properties": {

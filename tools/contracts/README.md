@@ -322,7 +322,7 @@ jq '.findings.routes | {counts, reserveShells, providerThreads}' "$run/result.js
 
 Use the [pinned reader](#replay-avm-history-offline) and the network’s minter list. For Shellnet one example uses `BLOCK_MANAGER=https://shellnet.ackinacki.org`, `BEFORE=1797787728` and `--system-minters "$SDK_SOURCE/host/verification-tests/fixtures/shellnet/system-minters.txt"`. The provider may prune old blocks
 
-Add windows with `--peer`. Overlaps count once. For an account’s calls, use `history --routes` on [event snapshots](#check-indexed-avm-events) instead. Keep the two selections separate. Supply [earlier account images](#recover-balances-from-an-earlier-read) with `--base`
+Add windows with `--peer`. Overlaps count once. For an account’s calls, use `history --routes` on [event snapshots](#check-indexed-avm-events). To keep the window and check its events, [add an event source](#link-events-to-a-block-window). Supply [earlier account images](#recover-balances-from-an-earlier-read) with `--base`
 
 Each case keeps the exact bytes of an ordinary internal call between distinct accounts of one DApp. A same-block delivery or a unique send and receipt must agree on the bytes. Unpaired calls stay in the report. An empty case set exits 5
 
@@ -336,6 +336,27 @@ rattle-contract audit avm-history --evidence "$run/history" \
 ```
 
 The stand changes the local routing rules and computes each FUEL budget under `MessageIsolated`. It runs no guest. Provider thread labels cannot prove the active partition. `--require-settlement` still exits 5. Keep the captures and journals private
+
+### Link events to a block window
+
+Two payments can have the same sender, recipient and amount. Follow the request ID. Set `run` to the [block window](#replay-avm-routes) directory and `events` to a separate [event capture](#check-indexed-avm-events) directory. Include both accounts’ earlier images and every event block in the window
+
+```sh
+rattle-contract history --project review --routes --snapshot "$run/blocks" \
+  --index-sha256 "$(jq -er .indexSha256 "$run/capture.json")" \
+  --event-source "$events/snapshot" "$(jq -er .indexSha256 "$events/capture.json")" \
+  --require-event-link "$REQUEST_ID" --out "$run/linked" > "$run/linked.json"
+rattle-contract audit avm-history --evidence "$run/linked" \
+  --index-sha256 "$(jq -er .indexSha256 "$run/linked.json")"
+```
+
+Repeat `--event-source` for each account and `--require-event-link` for each request. Use the same minter list as for the window. The network, discriminator, project lock and shared block fields must match. Event sources add no blocks. The SDK checks each event against the AVM part. Account reads stay latest-only
+
+In `findings.eventLinks.calls`, `producer`, `receiver` and `callback` index `eventLinks.inputs`. Each `checkedEvents` entry indexes `checked` in `history.json`. A batch can run several inputs together. A producer needs one input with a matching local execution ordinal and account. Several outputs can share that input. A bundle slot alone leaves the producer unknown
+
+One observed role satisfies a link. `coverage.events` counts all checked events. `eventLinks.counts.linkedEvents` counts those linked to calls once each. A missing required link or an empty result exits 5
+
+Use [callback checks](#follow-a-call) to require a reply. `senderBalance` and `receiverBalance` index `findings.ledger.balances` for the whole block. Check `netChecked`. A null index means no matching observation. Settlement stays unknown
 
 ### Follow a call
 

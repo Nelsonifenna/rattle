@@ -255,6 +255,70 @@ pub(super) fn stage(
     Ok(out)
 }
 
+// Keep the window authoritative for block membership and parent checks. An event
+// read can supply indexed rows, never another block or a latest account image.
+pub(super) fn include_events(out: &mut Files, captures: &[Snapshot], minters: &[u8]) -> Result<()> {
+    let mut source = wire::parse(&out["review/source.json"])?;
+    if source["source"] != "block-window"
+        || captures
+            .first()
+            .is_none_or(|s| s.facts["anchor"] != "latest-only")
+    {
+        return Err(invalid(
+            "Use --event-source with a block window and account event captures",
+        ));
+    }
+    let mut indexed = stage(captures, &[], minters, true)?;
+    let context = wire::parse(&indexed["review/source.json"])?;
+    if ["network", "genesis", "projectLockSha256"]
+        .iter()
+        .any(|k| context[k] != source[k])
+    {
+        return Err(invalid(
+            "Event sources must match the window network, genesis and project lock",
+        ));
+    }
+    for (name, bytes) in &indexed {
+        if !name.starts_with("review/block-") {
+            continue;
+        }
+        let window = out
+            .get(name)
+            .ok_or_else(|| incomplete("Event block outside the supplied window"))?;
+        let a = wire::parse(window)?;
+        let b = wire::parse(bytes)?;
+        let observed = &a["data"]["blockchain"]["block"];
+        let supplied = &b["data"]["blockchain"]["block"];
+        for field in [
+            "block_id",
+            "seq_no",
+            "thread_id",
+            "block_merkle_tree_leaves",
+            "data",
+        ] {
+            if supplied[field].is_null() || supplied[field] != observed[field] {
+                return Err(incomplete(format!(
+                    "Event block differs from the window at {field}"
+                )));
+            }
+        }
+    }
+    source["eventSources"] = context["captures"].clone();
+    source["receivers"] = context["receivers"].clone();
+    source["indexed"] = context["indexed"].clone();
+    out.insert(
+        "review/source.json".into(),
+        serde_json::to_vec(&source).map_err(|_| incomplete("Invalid SDK event selection"))?,
+    );
+    out.insert(
+        "review/events.json".into(),
+        indexed
+            .remove("review/events.json")
+            .ok_or_else(|| incomplete("Missing indexed rows"))?,
+    );
+    Ok(())
+}
+
 #[test]
 fn minters_are_strict_and_sorted_numerically() {
     let key = "ab".repeat(32);

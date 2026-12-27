@@ -1,4 +1,5 @@
 //! Verify membership and trace observations across saved AVM captures. No live reads.
+mod event_links;
 mod journal;
 mod ledger;
 mod links;
@@ -89,6 +90,12 @@ pub struct History {
     /// Another capture of the same kind in this network and project scope
     #[arg(long, num_args=2, value_names=["PATH","INDEX_SHA256"],action=clap::ArgAction::Append)]
     peer: Vec<String>,
+    /// Check indexed AVM events against an existing block window. Repeat for more accounts
+    #[arg(long, requires="routes", num_args=2, value_names=["PATH","INDEX_SHA256"],action=clap::ArgAction::Append)]
+    event_source: Vec<String>,
+    /// Require an indexed event on the producer, receiver or callback execution of this call
+    #[arg(long, requires = "event_source", value_name = "MESSAGE_ID")]
+    require_event_link: Vec<String>,
     /// Account bytes to check against an old image hash in the supplied blocks
     #[arg(long, num_args=2, value_names=["PATH","INDEX_SHA256"],action=clap::ArgAction::Append)]
     base: Vec<String>,
@@ -142,6 +149,10 @@ impl ExpectedCallback {
 struct Request {
     schema: String,
     captures: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    event_sources: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    require_event_link: Vec<String>,
     bases: Vec<String>,
     project_lock_sha256: Option<String>,
     system_minters_sha256: String,
@@ -168,7 +179,20 @@ impl Request {
                 "Expected the lowercase SHA-256 of the callback body",
             ));
         }
-        let n = self.captures.len() + self.bases.len();
+        let mut linked = BTreeSet::new();
+        if (!self.event_sources.is_empty() && self.schema != ROUTES)
+            || (!self.require_event_link.is_empty() && self.event_sources.is_empty())
+            || self.require_event_link.len() > 256
+            || self
+                .require_event_link
+                .iter()
+                .any(|id| !hex_id(id) || !linked.insert(id))
+        {
+            return Err(invalid(
+                "Expected event sources with --routes and at most 256 distinct event link IDs",
+            ));
+        }
+        let n = self.captures.len() + self.bases.len() + self.event_sources.len();
         if !matches!(self.schema.as_str(), REQUEST | ROUTES)
             || self.captures.is_empty()
             || n > MAX_SNAPSHOTS
@@ -177,7 +201,12 @@ impl Request {
                 "Expected 1 to 16 history inputs including bases",
             ));
         }
-        let unique: BTreeSet<_> = self.captures.iter().chain(&self.bases).collect();
+        let unique: BTreeSet<_> = self
+            .captures
+            .iter()
+            .chain(&self.bases)
+            .chain(&self.event_sources)
+            .collect();
         if unique.len() != n {
             return Err(invalid("Duplicate capture or base index"));
         }
@@ -226,6 +255,14 @@ pub fn run(args: History) -> Result<Value> {
         captures: std::iter::once(args.index_sha256)
             .chain(args.peer.iter().skip(1).step_by(2).cloned())
             .collect(),
+        event_sources: args
+            .event_source
+            .iter()
+            .skip(1)
+            .step_by(2)
+            .cloned()
+            .collect(),
+        require_event_link: args.require_event_link,
         bases: args.base.iter().skip(1).step_by(2).cloned().collect(),
         project_lock_sha256: lock,
         system_minters_sha256: digest(&minters),
@@ -245,6 +282,9 @@ pub fn run(args: History) -> Result<Value> {
     save(&mut files, "captures", 0, &args.snapshot, &req.captures[0])?;
     for (i, [path, index]) in args.peer.as_chunks::<2>().0.iter().enumerate() {
         save(&mut files, "captures", i + 1, Path::new(path), index)?;
+    }
+    for (i, [path, index]) in args.event_source.as_chunks::<2>().0.iter().enumerate() {
+        save(&mut files, "events", i, Path::new(path), index)?;
     }
     for (i, [path, index]) in args.base.as_chunks::<2>().0.iter().enumerate() {
         save(&mut files, "bases", i, Path::new(path), index)?;
@@ -357,6 +397,7 @@ fn check(files: &Files, req: &Request, parser: &worker::Parser) -> Result<(Value
     }
     let mut remaining = files.len();
     let captures = restore(files, "captures", &req.captures, &mut remaining)?;
+    let events = restore(files, "events", &req.event_sources, &mut remaining)?;
     let bases = restore(files, "bases", &req.bases, &mut remaining)?;
     let minters = files
         .get("system-minters.txt")
@@ -389,7 +430,10 @@ fn check(files: &Files, req: &Request, parser: &worker::Parser) -> Result<(Value
 
     let export = req.schema == ROUTES;
     let window = captures[0].facts["anchor"] == "block-window";
-    let staged = stage::stage(&captures, &bases, minters, export)?;
+    let mut staged = stage::stage(&captures, &bases, minters, export)?;
+    if !events.is_empty() {
+        stage::include_events(&mut staged, &events, minters)?;
+    }
     let history = parser.check(&staged)?;
     validate::validate(&staged, &history)?;
     let links = links::analyze(&history)?;
@@ -455,13 +499,24 @@ fn check(files: &Files, req: &Request, parser: &worker::Parser) -> Result<(Value
     let mut findings = json!({"links":links, "ledger":ledger});
     if export {
         let mut routes = routes::export(blocks, &links)?;
-        routes["selection"] = json!(if window {
+        routes["selection"] = json!(if !events.is_empty() {
+            "block-window-with-events"
+        } else if window {
             "block-window"
         } else {
             "account-events"
         });
         if array(&routes, "cases")?.is_empty() {
             gaps.push(json!({"code":"NO_REPLAYABLE_ROUTE"}));
+        }
+        if !events.is_empty() {
+            findings["eventLinks"] = event_links::analyze(
+                &history,
+                &findings,
+                &routes,
+                &req.require_event_link,
+                &mut gaps,
+            )?;
         }
         findings["routes"] = routes;
     }
@@ -482,7 +537,7 @@ fn check(files: &Files, req: &Request, parser: &worker::Parser) -> Result<(Value
         "genesisTrust":"configured","anchor":"unverified","attestation":"unverified",
         "inclusion":"relative-to-supplied-block-id","finality":"unverified","settlement":"unknown",
         "historicalEligible":false,"runtimeAdmission":"not-run","implementationEquivalence":"not-proved",
-        "coverage":{"captures":captures.len(),"bases":bases.len(),"blocks":blocks.len(),
+        "coverage":{"captures":captures.len()+events.len(),"bases":bases.len(),"blocks":blocks.len(),
             "events":history["source"]["indexed"], "missingMessageLinks":missing,
             "additionalBlocks":blocks.len()-indexed.len(),
             "sdkConfigMatches":blocks.iter().filter(|b|b["matchesSdkConfig"]==true).count()},
