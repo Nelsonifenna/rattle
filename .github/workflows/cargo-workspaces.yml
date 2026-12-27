@@ -5,6 +5,7 @@ on:
     paths: &inputs
       - .github/workflows/cargo-workspaces.yml
       - .github/scripts/cargo-workspaces.sh
+      - .github/scripts/avm-sdk.sh
       - antt/**/Cargo.toml
       - antt/Cargo.lock
       - rattle/bootstrap/image/**/Cargo.toml

@@ -3,6 +3,8 @@
 set -euo pipefail
 
 tmp=$(mktemp -d "${RUNNER_TEMP:-/tmp}/cargo-workspaces.XXXXXXXX")
+sdk="$tmp/sdk"
+fetch_sdk="$(dirname "$(realpath "$0")")/avm-sdk.sh"
 if [[ ${1:-} == --codeql ]]; then
     # CodeQL reads the manifests after this step. Keep the SDK in RUNNER_TEMP
     # and edit only the disposable checkout of this job.
@@ -16,12 +18,7 @@ else
     cd "$tmp/source"
 fi
 
-archive=avm-sdk-linux-x86_64.tar.gz
-release=avm-dev-7df503c0d9af-sdk-da280e8cb8c6
-curl -fsSL --retry 3 "https://github.com/gosh-sh/avm-sdk/releases/download/$release/$archive" -o "$tmp/$archive"
-echo "3f82897bcf56c8c97090d4897e97eb14724dd800f81890ac3a907173a4409d37  $tmp/$archive" | sha256sum --check
-tar -xzf "$tmp/$archive" -C "$tmp" avm-sdk-linux-x86_64/{Cargo.toml,Cargo.lock,LICENSE.md,crates,host}
-sdk="$tmp/avm-sdk-linux-x86_64"
+bash "$fetch_sdk" 0.7.7 "$sdk"
 
 # Resolve the same sources as lay_out_image without building the compiler.
 # Stable Cargo cannot parse the nightly release-only trim-paths setting.

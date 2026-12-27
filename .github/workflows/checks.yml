@@ -126,12 +126,14 @@ jobs:
     needs: changes
     if: needs.changes.outputs.contracts == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          sparse-checkout: tools/contracts
+          sparse-checkout: |
+            tools/contracts
+            .github/scripts
       - name: Check contract evidence and replay
         working-directory: tools/contracts
         run: |
@@ -147,6 +149,21 @@ jobs:
           python3 acceptance/schedules.py --max-schedules 2 > partial.json || status=$?
           test "$status" = 5
           jq -e '(.explored | length) == 2 and (.omitted | length) == 13' partial.json
+
+      - name: Replay metered settlement on both AVM hosts
+        if: hashFiles('tools/contracts/adapters/acki/metered/**', 'tools/contracts/acceptance/avm-metered.sh', 'tools/contracts/src/metered.rs') != ''
+        working-directory: tools/contracts
+        run: |
+          export SDK_SOURCE="$RUNNER_TEMP/sdk-077" SDK_074="$RUNNER_TEMP/sdk-074"
+          bash ../../.github/scripts/avm-sdk.sh 0.7.7 "$SDK_SOURCE"
+          bash ../../.github/scripts/avm-sdk.sh 0.7.4 "$SDK_074"
+          rustup toolchain install 1.99.1 --profile minimal --target wasm32-unknown-unknown
+          python3 -m venv "$RUNNER_TEMP/meter-env"
+          export PATH="$RUNNER_TEMP/meter-env/bin:$PATH"
+          python3 -m pip install blake3==1.0.8
+          stand="$RUNNER_TEMP/meter-stand"
+          acceptance/avm-metered.sh "$stand"
+          python3 -B acceptance/meter_check.py "$stand" | cmp - "$stand/settlement.json"
 
   caller-contracts:
     needs: changes
@@ -317,6 +334,24 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: '1.4.5'
+      - name: Identify the AnTT sources and compiler
+        id: antt
+        working-directory: antt
+        run: |
+          echo "tree=$(git rev-parse HEAD:antt)" >> "$GITHUB_OUTPUT"
+          rustc -vV | sha256sum | awk '{print "compiler=" $1}' >> "$GITHUB_OUTPUT"
+      - name: Restore both AnTT kernels for TVM
+        id: kernels
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          key: tvm-antt-v1-ubuntu24-${{ runner.arch }}-${{ steps.antt.outputs.compiler }}-${{ steps.antt.outputs.tree }}
+          path: |
+            antt/target/debug/antt
+            antt/target/debug/antt-core
+      - name: Build both AnTT kernels for TVM
+        if: steps.kernels.outputs.cache-hit != 'true'
+        working-directory: antt
+        run: cargo build --locked --package antt --package antt-core --bin antt --bin antt-core
       - name: Check TVM tools
         working-directory: tools/tvm
         run: |
@@ -348,7 +383,7 @@ jobs:
         run: node tools/tvm/cli.ts inventory --check --json
       - name: Check signed arithmetic and the rounding controls
         run: |
-          (cd antt && cargo build --locked --package antt --package antt-core --bin antt --bin antt-core)
+          test -x antt/target/debug/antt-core
           node tools/tvm/rounding.ts --antt antt/target/debug/antt
       - name: Check P01, P02 and all 280 concrete programs with both kernels
         env:
