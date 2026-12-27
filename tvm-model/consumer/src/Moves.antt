@@ -1,0 +1,56 @@
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌
+from TvmConsumer.P05 use After, Transition, preservation, sound
+from native.List use length
+from std.Bool use true
+from std.List use List, [], ◌∷◌
+from std.Path use ◌≡◌
+use tvm.Invariant as I
+from tvm.Program use
+    Bytes, Destination, Move, State, advance, depleted, failed, payload, ready, resume, running,
+    succeeded, unsupported
+use tvm.Values as V
+
+-- Check one proposed move at a time. A live end is legal only at zero
+-- fuel. No event can follow a terminal result, even a free quit.
+abbrev pub Stop : ℕ → Destination → Type 0
+Stop fuel (resume _) = fuel ≡ 0
+Stop _ (unsupported _) = ⊥
+Stop _ _ = Unit {0}
+
+abbrev pub Chain : (State → Move → Type 0) → ℕ → Destination → List Move → Type 0
+Chain _ fuel d [] = Stop fuel d
+Chain rule (suc fuel) (resume s) (m ∷ ms) = rule s m × Chain rule fuel m.1 ms
+Chain _ _ _ (_ ∷ _) = ⊥
+
+abbrev pub Equation : ℕ → State → Move → Type 0
+Equation limit s m = advance limit s ≡ m
+
+derive : (end limit fuel : ℕ) (d : Destination) (ms : List Move)
+    → After end limit d
+    → Chain (Equation limit) fuel d ms
+    → Chain (Transition limit) fuel d ms
+derive _ _ _ _ [] _ h = h
+derive _ _ zero _ (_ ∷ _) _ h = absurd h
+derive end limit (suc fuel) (resume s) (m ∷ ms) live h =
+    let step : Transition limit s m = rw (← h.0) (sound end limit s live) in
+    (step, derive end limit fuel m.1 ms (preservation end limit s m live step) h.1)
+derive _ _ (suc _) (succeeded _ _ _) (_ ∷ _) _ h = absurd h
+derive _ _ (suc _) (failed _ _ _) (_ ∷ _) _ h = absurd h
+derive _ _ (suc _) (depleted _ _) (_ ∷ _) _ h = absurd h
+derive _ _ (suc _) (unsupported _) (_ ∷ _) _ h = absurd h
+
+abbrev pub start : Bytes → V.Stack → Destination
+start input xs = resume (running 0 0 (payload input) xs)
+
+abbrev pub Claim : ℕ → ℕ → Bytes → V.Stack → List Move → Type 0
+Claim fuel limit input xs ms =
+    (ready limit input xs ≡ true) × Chain (Transition limit) fuel (start input xs) ms
+
+pub instantiate : (fuel limit : ℕ) (input : Bytes) (xs : V.Stack) (ms : List Move)
+    → ready limit input xs ≡ true
+    → Chain (Equation limit) fuel (start input xs) ms
+    → Claim fuel limit input xs ms
+unfolding V.MIN V.MAX
+instantiate fuel limit input xs ms h trace = (h,
+    derive (length (payload input) * 8) limit fuel (start input xs) ms (I.entry limit input xs h)
+      trace)

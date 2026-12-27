@@ -7,7 +7,8 @@
     "status": "external",
     "target": "tvm.Program.apply-op",
     "proofRoots": [],
-    "reason": "External Lean reference for the corresponding AnTT handler. Decoding and finite examples have separate roots in coverage.json",
+    "stepRoot": "TvmConsumer.P05.checked",
+    "reason": "The Lean handler is an external reference. The separate AnTT consumer checks the stack, this operation and its reachable transitions in cp0-arith-v1",
     "ton": {
       "path": "crypto/vm/arithops.cpp",
       "symbol": "exec_push_tinyint4"
@@ -25,7 +26,8 @@
     "status": "external",
     "target": "tvm.Program.apply-op",
     "proofRoots": [],
-    "reason": "External Lean reference for the corresponding AnTT handler. Decoding and finite examples have separate roots in coverage.json",
+    "stepRoot": "TvmConsumer.P05.checked",
+    "reason": "The Lean handler is an external reference. The separate AnTT consumer checks the stack, this operation and its reachable transitions in cp0-arith-v1",
     "ton": {
       "path": "crypto/vm/arithops.cpp",
       "symbol": "exec_push_tinyint8"
@@ -43,7 +45,8 @@
     "status": "external",
     "target": "tvm.Program.apply-op",
     "proofRoots": [],
-    "reason": "External Lean reference for the corresponding AnTT handler. Decoding and finite examples have separate roots in coverage.json",
+    "stepRoot": "TvmConsumer.P05.checked",
+    "reason": "The Lean handler is an external reference. The separate AnTT consumer checks the stack, this operation and its reachable transitions in cp0-arith-v1",
     "ton": {
       "path": "crypto/vm/arithops.cpp",
       "symbol": "exec_push_nan"
@@ -61,7 +64,8 @@
     "status": "external",
     "target": "tvm.Program.apply-op",
     "proofRoots": [],
-    "reason": "External Lean reference for the corresponding AnTT handler. Decoding and finite examples have separate roots in coverage.json",
+    "stepRoot": "TvmConsumer.P05.checked",
+    "reason": "The Lean handler is an external reference. The separate AnTT consumer checks the stack, this operation and its reachable transitions in cp0-arith-v1",
     "ton": {
       "path": "crypto/vm/arithops.cpp",
       "symbol": "exec_add"
@@ -79,7 +83,8 @@
     "status": "external",
     "target": "tvm.Program.apply-op",
     "proofRoots": [],
-    "reason": "External Lean reference for the corresponding AnTT handler. Decoding and finite examples have separate roots in coverage.json",
+    "stepRoot": "TvmConsumer.P05.checked",
+    "reason": "The Lean handler is an external reference. The separate AnTT consumer checks the stack, this operation and its reachable transitions in cp0-arith-v1",
     "ton": {
       "path": "crypto/vm/arithops.cpp",
       "symbol": "exec_add"
@@ -97,7 +102,8 @@
     "status": "external",
     "target": "tvm.Program.apply-op",
     "proofRoots": [],
-    "reason": "External Lean reference for the corresponding AnTT handler. Decoding and finite examples have separate roots in coverage.json",
+    "stepRoot": "TvmConsumer.P05.checked",
+    "reason": "The Lean handler is an external reference. The separate AnTT consumer checks the stack, this operation and its reachable transitions in cp0-arith-v1",
     "ton": {
       "path": "crypto/vm/arithops.cpp",
       "symbol": "exec_sub"
@@ -115,7 +121,8 @@
     "status": "external",
     "target": "tvm.Program.apply-op",
     "proofRoots": [],
-    "reason": "External Lean reference for the corresponding AnTT handler. Decoding and finite examples have separate roots in coverage.json",
+    "stepRoot": "TvmConsumer.P05.checked",
+    "reason": "The Lean handler is an external reference. The separate AnTT consumer checks the stack, this operation and its reachable transitions in cp0-arith-v1",
     "ton": {
       "path": "crypto/vm/arithops.cpp",
       "symbol": "exec_negate"
@@ -133,7 +140,8 @@
     "status": "external",
     "target": "tvm.Program.apply-op",
     "proofRoots": [],
-    "reason": "External Lean reference for the corresponding AnTT handler. Decoding and finite examples have separate roots in coverage.json",
+    "stepRoot": "TvmConsumer.P05.checked",
+    "reason": "The Lean handler is an external reference. The separate AnTT consumer checks the stack, this operation and its reachable transitions in cp0-arith-v1",
     "ton": {
       "path": "crypto/vm/arithops.cpp",
       "symbol": "exec_mul"
@@ -151,7 +159,8 @@
     "status": "external",
     "target": "tvm.Program.apply-op",
     "proofRoots": [],
-    "reason": "External Lean reference for the corresponding AnTT handler. Decoding and finite examples have separate roots in coverage.json",
+    "stepRoot": "TvmConsumer.P05.checked",
+    "reason": "The Lean handler is an external reference. The separate AnTT consumer checks the stack, this operation and its reachable transitions in cp0-arith-v1",
     "ton": {
       "path": "crypto/vm/arithops.cpp",
       "symbol": "exec_muldivmod"
@@ -169,7 +178,8 @@
     "status": "external",
     "target": "tvm.Program.apply-op",
     "proofRoots": [],
-    "reason": "External Lean reference for the corresponding AnTT handler. Decoding and finite examples have separate roots in coverage.json",
+    "stepRoot": "TvmConsumer.P05.checked",
+    "reason": "The Lean handler is an external reference. The separate AnTT consumer checks the stack, this operation and its reachable transitions in cp0-arith-v1",
     "ton": {
       "path": "crypto/vm/arithops.cpp",
       "symbol": "exec_muldivmod"
@@ -187,7 +197,8 @@
     "status": "external",
     "target": "tvm.Program.apply-op",
     "proofRoots": [],
-    "reason": "External Lean reference for the corresponding AnTT handler. Decoding and finite examples have separate roots in coverage.json",
+    "stepRoot": "TvmConsumer.P05.checked",
+    "reason": "The Lean handler is an external reference. The separate AnTT consumer checks the stack, this operation and its reachable transitions in cp0-arith-v1",
     "ton": {
       "path": "crypto/vm/stackops.cpp",
       "symbol": "exec_dup"
@@ -205,7 +216,8 @@
     "status": "external",
     "target": "tvm.Program.apply-op",
     "proofRoots": [],
-    "reason": "External Lean reference for the corresponding AnTT handler. Decoding and finite examples have separate roots in coverage.json",
+    "stepRoot": "TvmConsumer.P05.checked",
+    "reason": "The Lean handler is an external reference. The separate AnTT consumer checks the stack, this operation and its reachable transitions in cp0-arith-v1",
     "ton": {
       "path": "crypto/vm/stackops.cpp",
       "symbol": "exec_swap"

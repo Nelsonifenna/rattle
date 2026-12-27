@@ -20,7 +20,7 @@ It works offline with the TVM dependencies installed, without Lean, Fift or Acto
 
 Omit `--sources` for the offline check. An empty `--sources` value gives exit `2`
 
-The [coverage table](COVERAGE.md) separates the [decoder proof](#check-the-instruction-stream), [concrete program checks](#check-the-regression-corpus) and general instruction semantics
+The [coverage table](COVERAGE.md) tracks [decoding](#check-the-instruction-stream), [reachable steps](#check-reachable-steps), [concrete programs](#check-the-regression-corpus) and end-to-end proofs separately
 
 ## Run an arithmetic program
 
@@ -151,13 +151,42 @@ The checker requires all [22 roots](CLAIM.md#instruction-decoding), including th
 
 An unknown or truncated suffix fails before execution, even if an earlier instruction would throw or exhaust the gas budget
 
-P01 and P02 use the same [checker driver](../tools/tvm/lib/consumer.ts) to check staged files after every invocation, including a failed check, cache build or core recheck
+P01 through P05 use the same [checker driver](../tools/tvm/lib/consumer.ts) to check staged files after every invocation, including a failed check, cache build or core recheck
 
 A rejection on unchanged inputs gives exit 3
 
 A change to the staged inputs takes precedence even if the checker rejects the proof. The driver returns exit 5 and leaves the witness unwritten, as it does when a successful check leaves an incomplete cache
 
 Keep the original request and the external digest. Replay checks every field against the request, the reviewed source trees and regenerated literals offline. A successful replay reports `proof=not-run` and `coreRecheck=not-run`
+
+## Check reachable steps
+
+[Check the rules](CLAIM.md#reachable-steps) for all 12 operations and a particular chain of moves with the same Node.js 24 setup and AnTT pair as [P01](#check-the-code-cell)
+
+```bash
+work=$(mktemp -d)
+request=tvm-model/fixtures/cp0-arith-v1/add42.json
+node tools/tvm/rules.ts check --request "$request" --antt "$ANTT_BIN" --core "$ANTT_CORE_BIN" \
+    --witness "$work/moves.json" --json > "$work/report.json"
+jq -r '.moves[] | [.event, .pc, .paid, .destination] | @tsv' "$work/moves.json"
+pin=$(jq -er .witnessSha256 "$work/report.json")
+node tools/tvm/rules.ts replay --request "$request" --witness "$work/moves.json" \
+    --witness-sha256 "$pin" --json
+```
+
+| Event | Next bit | Gas paid so far | Destination |
+|---|---:|---:|---|
+| `execute` | 16 | 26 | `running` |
+| `execute` | 32 | 52 | `running` |
+| `execute` | 40 | 70 | `running` |
+| `ret` | 40 | 75 | `returning` |
+| `quit` | 40 | 75 | `succeeded` |
+
+The [witness](schemas/p03-p05-witness.schema.json) includes the original bytes, budgets, initial stack, exact instruction bits, faults and bottom-first stack after each step
+
+With fuel 4, the last move above is `ret`. The checked chain stops at `returning` and makes no claim of a successful halt. An instruction fault and its transfer share one step, followed by `exc-quit` if the transfer fits the budget
+
+A fresh check requires all 43 [roots](CLAIM.md#a-concrete-chain) including the P01 and P02 claims, P03–P05, the chain theorem and this concrete instance. Offline replay regenerates the proposed moves, checks every field and reports `proof=not-run` and `coreRecheck=not-run`
 
 ## Check the regression corpus
 
@@ -168,7 +197,7 @@ node tools/tvm/mixed.ts replay --json
 node tools/tvm/mixed.ts check --antt "$ANTT_BIN" --core "$ANTT_CORE_BIN" --json
 ```
 
-The second command also checks the [joint theorem](CLAIM.md#concrete-programs) for all 280 cases in one isolated project and rechecks it in both kernels
+The second command also checks the [joint theorem](CLAIM.md#concrete-programs) for all 280 cases in one isolated project and rechecks it in both kernels. Each case contributes its listing, mark projection and chain of moves
 
 Compare `generatedSha256` for the generated terms and `resultsSha256` for the candidate traces and observations across runs
 

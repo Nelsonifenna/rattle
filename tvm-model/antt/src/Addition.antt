@@ -1,43 +1,54 @@
 from native.Int use ℤ, ◌+◌
-from std.Bool use Bool, false, true, cond, false≢true
+from std.Bool use Bool, cond, false, false≢true, true
 from std.List use [], ◌∷◌
-from std.Logic use ◌↔◌, ◌⊎◌, inl, inr
-from std.Path use ◌≡◌, refl
-from tvm.Values use Arithmetic, integer, null, nan, Stack, Result, ok, err, underflow,
-    type-error, add-stack, in-range, fits-iff, invalid
+from std.Logic use inl, inr, ◌↔◌, ◌⊎◌
+from std.Path use refl, ◌≡◌
+from tvm.Values use
+    Arithmetic, Result, Stack, add-stack, deliver, err, fits-iff, in-range, integer, invalid, nan,
+    null, ok, type-error, underflow
 
--- State the two possible conclusions using the mathematical bounds on the sum
+-- State both conclusions using the mathematical bounds on the pushed value.
+abbrev pub Push : Arithmetic → ℤ → Stack → Result Stack → Type 0
+Push op n rest out =
+    (in-range n × (out ≡ ok (integer n ∷ rest))) ⊎ (¬ (in-range n) × (out ≡ invalid op rest))
+
 abbrev pub Sum : Arithmetic → ℤ → Stack → Result Stack → Type 0
-Sum op n rest out =
-    (in-range n × (out ≡ ok (integer n ∷ rest))) ⊎
-    (¬ (in-range n) × (out ≡ invalid op rest))
+Sum = Push
+
+-- The first value in a pattern is the top. Check arity before testing
+-- either tag. NaN is an integer for the tag check, null is not.
+abbrev pub Pair : Arithmetic → (ℤ → ℤ → ℤ) → Stack → Result Stack → Type 0
+Pair _ _ [] out = out ≡ err underflow
+Pair _ _ [ _ ] out = out ≡ err underflow
+Pair _ _ (null ∷ _ ∷ _) out = out ≡ err type-error
+Pair _ _ (_ ∷ null ∷ _) out = out ≡ err type-error
+Pair mode f (integer y ∷ integer x ∷ rest) out = Push mode (f x y) rest out
+Pair mode _ (_ ∷ _ ∷ rest) out = out ≡ invalid mode rest
 
 abbrev pub Add : Arithmetic → Stack → Result Stack → Type 0
-Add _ [] out = out ≡ err underflow
-Add _ (_ ∷ []) out = out ≡ err underflow
-Add _ (null ∷ _ ∷ _) out = out ≡ err type-error
-Add _ (_ ∷ null ∷ _) out = out ≡ err type-error
-Add op (integer y ∷ integer x ∷ rest) out = Sum op (x + y) rest out
-Add op (_ ∷ _ ∷ rest) out = out ≡ invalid op rest
+Add mode = Pair mode λ x y. x + y
 
-choose : (P : Type 0) (b : Bool) (x y out : Result Stack) → (b ≡ true ↔ P) →
-    ((P × (out ≡ x)) ⊎ (¬ P × (out ≡ y))) ↔ (out ≡ cond b x y)
+choose : (P : Type 0) (b : Bool) (x y out : Result Stack)
+    → (b ≡ true ↔ P)
+    → ((P × (out ≡ x)) ⊎ (¬ P × (out ≡ y))) ↔ (out ≡ cond b x y)
 choose P true x y out k =
     (elim [ inl p ↦ p.1 | inr p ↦ absurd (p.0 (k.0 refl)) ], λ e. inl (k.0 refl, e))
-choose P false x y out k =
-    (elim [ inl p ↦ absurd (false≢true (k.1 p.0)) | inr p ↦ p.1 ],
-     λ e. inr ((λ p. false≢true (k.1 p)), e))
+choose P false x y out k = (elim [ inl p ↦ absurd (false≢true (k.1 p.0)) | inr p ↦ p.1 ],
+    λ e. inr (λ p. false≢true (k.1 p), e))
 
-pub add-iff : (op : Arithmetic) (s : Stack) (out : Result Stack) →
-    Add op s out ↔ (out ≡ add-stack op s)
+pub push-iff : (mode : Arithmetic) (x : ℤ) (xs : Stack) (out : Result Stack)
+    → Push mode x xs out ↔ (out ≡ deliver mode x xs)
+push-iff mode x xs out = choose _ _ _ _ out (fits-iff x)
+
+pub add-iff :
+    (op : Arithmetic) (s : Stack) (out : Result Stack) → Add op s out ↔ (out ≡ add-stack op s)
 unfolding add-stack
 add-iff op [] out = (λ h. h, λ h. h)
-add-iff op (_ ∷ []) out = (λ h. h, λ h. h)
+add-iff op [ _ ] out = (λ h. h, λ h. h)
 add-iff op (null ∷ _ ∷ _) out = (λ h. h, λ h. h)
 add-iff op (integer _ ∷ null ∷ _) out = (λ h. h, λ h. h)
 add-iff op (nan ∷ null ∷ _) out = (λ h. h, λ h. h)
-add-iff op (integer y ∷ integer x ∷ rest) out =
-    choose _ _ _ _ out (fits-iff (x + y))
+add-iff op (integer y ∷ integer x ∷ rest) out = push-iff op (x + y) rest out
 add-iff op (integer _ ∷ nan ∷ _) out = (λ h. h, λ h. h)
 add-iff op (nan ∷ integer _ ∷ _) out = (λ h. h, λ h. h)
 add-iff op (nan ∷ nan ∷ _) out = (λ h. h, λ h. h)

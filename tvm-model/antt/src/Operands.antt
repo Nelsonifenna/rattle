@@ -1,0 +1,110 @@
+from Prim.Native.Nat use suc, zero, ℕ
+from native.Int use ℤ
+from std.Bool use and-eq-true_iff, false≢true, true
+from std.List use [], ◌∷◌
+from std.Logic use inl, inr, ◌↔◌
+from std.Path use refl, ◌≡◌
+from tvm.Addition use Pair, Push
+from tvm.Values use
+    Arithmetic, Fault, Result, Stack, Value, accept, add, err, fits, fits-iff, in-range, integer,
+    invalid, nan, null, ok, out-of-gas, qadd
+
+-- External stacks are bounded and cannot introduce NaN. The running
+-- invariant has no height cap and permits the integer tag with NaN.
+abbrev pub External : ℕ → Stack → Type 0
+External _ [] = Unit {0}
+External zero (_ ∷ _) = ⊥
+External (suc _) (nan ∷ _) = ⊥
+External (suc n) (null ∷ rest) = External n rest
+External (suc n) (integer x ∷ rest) = in-range x × External n rest
+
+abbrev pub Safe : Value → Type 0
+Safe (integer x) = in-range x
+Safe null = Unit {0}
+Safe nan = Unit {0}
+
+abbrev pub Typed : Stack → Type 0
+Typed [] = Unit {0}
+Typed (v ∷ rest) = Safe v × Typed rest
+
+pub external-iff : (n : ℕ) (xs : Stack) → (accept n xs ≡ true) ↔ External n xs
+unfolding accept
+external-iff _ [] = (λ _. tt, λ _. refl)
+external-iff zero (_ ∷ _) = (false≢true, λ h. absurd h)
+external-iff (suc _) (nan ∷ _) = (false≢true, λ h. absurd h)
+external-iff (suc n) (null ∷ xs) = external-iff n xs
+external-iff (suc n) (integer x ∷ xs) =
+    let split = and-eq-true_iff (fits x) (accept n xs) in
+    let tail = external-iff n xs in
+    (λ h. let e = split.0 h in ((fits-iff x).0 e.0, tail.0 e.1),
+      λ h. split.1 ((fits-iff x).1 h.0, tail.1 h.1))
+
+pub admitted : (n : ℕ) (xs : Stack) → External n xs → Typed xs
+admitted _ [] _ = tt
+admitted zero (_ ∷ _) h = absurd h
+admitted (suc _) (nan ∷ _) h = absurd h
+admitted (suc n) (null ∷ xs) h = (tt, admitted n xs h)
+admitted (suc n) (integer _ ∷ xs) h = (h.0, admitted n xs h.1)
+
+-- Exhaustion is a charging outcome, never an exception raised by a handler.
+abbrev pub Ordinary : Fault → Type 0
+Ordinary out-of-gas = ⊥
+Ordinary _ = Unit {0}
+
+abbrev pub Preserved : Result Stack → Type 0
+Preserved (ok xs) = Typed xs
+Preserved (err reason) = Ordinary reason
+
+-- The external bottom-to-top prefix is the tail of this top-first list.
+abbrev pub pop : ℕ → Stack → Stack
+pop zero xs = xs
+pop (suc _) [] = []
+pop (suc n) (_ ∷ xs) = pop n xs
+
+abbrev pub Above : ℕ → Stack → Stack → Type 0
+Above zero rest xs = xs ≡ rest
+Above (suc _) _ [] = ⊥
+Above (suc n) rest (v ∷ xs) = Safe v × Above n rest xs
+
+abbrev pub Leaves : ℕ → Stack → Result Stack → Type 0
+Leaves n rest (ok xs) = Above n rest xs
+Leaves _ _ (err reason) = Ordinary reason
+
+pub pop-safe : (n : ℕ) (xs : Stack) → Typed xs → Typed (pop n xs)
+pop-safe zero _ h = h
+pop-safe (suc _) [] _ = tt
+pop-safe (suc n) (_ ∷ xs) h = pop-safe n xs h.1
+
+above-safe : (n : ℕ) (rest xs : Stack) → Typed rest → Above n rest xs → Typed xs
+above-safe zero rest xs h e = rw e h
+above-safe (suc _) _ [] _ h = absurd h
+above-safe (suc n) rest (_ ∷ xs) h e = (e.0, above-safe n rest xs h e.1)
+
+pub leaves-safe :
+    (n : ℕ) (rest : Stack) (out : Result Stack) → Typed rest → Leaves n rest out → Preserved out
+leaves-safe n rest (ok xs) h e = above-safe n rest xs h e
+leaves-safe _ _ (err _) _ e = e
+
+invalid-keeps : (mode : Arithmetic) (xs : Stack) → Leaves 1 xs (invalid mode xs)
+unfolding invalid
+invalid-keeps add _ = tt
+invalid-keeps qadd _ = (tt, refl)
+
+pub push-keeps : (mode : Arithmetic) (x : ℤ) (xs : Stack) (out : Result Stack)
+    → Push mode x xs out
+    → Leaves 1 xs out
+push-keeps mode x xs out (inl yes-range) = rw yes-range.1 (yes-range.0, refl)
+push-keeps mode x xs out (inr no-range) = rw no-range.1 (invalid-keeps mode xs)
+
+pub pair-keeps : (mode : Arithmetic) (f : ℤ → ℤ → ℤ) (xs : Stack) (out : Result Stack)
+    → Pair mode f xs out
+    → Leaves 1 (pop 2 xs) out
+pair-keeps _ _ [] out e = rw e tt
+pair-keeps _ _ [ _ ] out e = rw e tt
+pair-keeps _ _ (null ∷ _ ∷ _) out e = rw e tt
+pair-keeps _ _ (integer _ ∷ null ∷ _) out e = rw e tt
+pair-keeps _ _ (nan ∷ null ∷ _) out e = rw e tt
+pair-keeps mode f (integer y ∷ integer x ∷ xs) out e = push-keeps mode (f x y) xs out e
+pair-keeps mode _ (nan ∷ integer _ ∷ xs) out e = rw e (invalid-keeps mode xs)
+pair-keeps mode _ (integer _ ∷ nan ∷ xs) out e = rw e (invalid-keeps mode xs)
+pair-keeps mode _ (nan ∷ nan ∷ xs) out e = rw e (invalid-keeps mode xs)
