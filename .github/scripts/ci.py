@@ -20,6 +20,10 @@ TOLK_GUIDES = {
     "tools/tolk/research/accounting/README.md", "tools/tolk/research/evaa/README.md",
     "tools/tolk/research/moon/README.md",
 }
+SKILL_GUIDES = {
+    "skills/rattle/SKILL.md", "skills/antt/SKILL.md", "skills/rattle-contract/SKILL.md",
+    "skills/rattle-wasm/SKILL.md", "skills/rattle-tolk/SKILL.md",
+}
 GUIDES = TOLK_GUIDES | {
     "tools/contracts/README.md", "tools/contracts/adapters/acki/stand/README.md",
     "tools/contract-upgrade/README.md", "tools/wasm/README.md",
@@ -72,6 +76,9 @@ def guide_examples(revision, path):
                                    stderr=subprocess.DEVNULL)
     if b"\0" in data:
         return None
+    fences = {"```bash", "```sh", "```js", "```json", "```text", "```http"}
+    if path in SKILL_GUIDES:
+        fences.update({"```", "```antt", "```rattle"})
     examples = []
     inside = False
     for line in data.decode("utf-8").split("\n"):
@@ -79,7 +86,7 @@ def guide_examples(revision, path):
         if "```" in line or "~~~" in line:
             if inside and line != "```":
                 return None
-            if not inside and line not in {"```bash", "```sh", "```js", "```json", "```text", "```http"}:
+            if not inside and line not in fences:
                 return None
             inside = not inside
             examples.append(line)
@@ -207,7 +214,8 @@ def plan(event, base, wasm, *, pr_head=None):
                 raise ValueError("No previous commit")
             for path in diff(base):
                 # Keep the full fallback for unfamiliar examples and non-Markdown inputs.
-                if path.startswith("docs/") and path.endswith(".md") and prose_only(base, path):
+                guide = path in SKILL_GUIDES or (path.startswith("docs/") and path.endswith(".md"))
+                if guide and prose_only(base, path):
                     continue
                 checks = affected(path)
                 if checks is None:

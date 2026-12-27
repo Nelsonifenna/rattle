@@ -34,6 +34,17 @@ class SelectionTest(unittest.TestCase):
         self.assertEqual(self.checks(*files, ".github/scripts/ci.py"), set(ci.ALL))
         self.assertEqual(self.checks(*files, ".github/workflows/unknown.yml"), set(ci.ALL))
 
+    def test_skill_instructions_preserve_examples(self):
+        skill = "skills/rattle/SKILL.md"
+        example = b"```\nlayout\n```\n```rattle\nfn main() {}\n```\n```antt\nexample\n```\n"
+        for other, expected in [(["docs/llms.txt"], set()), (["tools/wasm/host.mjs"], {"wasm"})]:
+            with patch.object(ci.subprocess, "check_output", side_effect=[example, b"Guide\n" + example]):
+                self.assertEqual(self.checks(skill, *other), expected)
+        for changed in [example + example, example + b"```", example + b"    command"]:
+            with patch.object(ci.subprocess, "check_output", side_effect=[example, changed]):
+                self.assertEqual(self.checks(skill), set(ci.ALL))
+        self.assertEqual(self.checks("skills/rattle/tool.sh"), set(ci.ALL))
+
     def test_docs_prose_and_examples(self):
         page = "docs/new page.md"
         text = b"Overview"
