@@ -92,6 +92,7 @@
         "tools/contracts/adapters/acki/metered/proof/specs/Lib.antt#pub independent",
         "tools/contracts/acceptance/meter_proof.py#def extract",
         "tools/contracts/acceptance/meter.py#def schedule",
+        "tools/contracts/acceptance/meter_guest.mjs#function generated",
         "tools/contracts/tests/offline.rs#c04_c05_c07",
         "tools/contracts/acceptance/avm_trace.py#first write",
         "tools/contracts/acceptance/interleaved.py#stranger.near",

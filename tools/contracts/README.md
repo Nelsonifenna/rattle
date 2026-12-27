@@ -488,6 +488,16 @@ The [checker](acceptance/meter_check.py) follows each message to its receipt and
 
 The [overlap checks](acceptance/meter_vectors.py) put two claims in flight using constructed guest inputs. The stands drain the queue after each command. These runs use separate DApps and leave A06 open
 
+### Replay the whole guest in Node.js
+
+With Node.js 24 and the saved stand directory, run the [pinned guest](acceptance/meter_guest.mjs) without the SDK
+
+```sh
+node acceptance/meter_guest.mjs "$out/stand" > "$out/guest.json"
+```
+
+V8 calls `process_message` in a fresh instance for each recorded input and compares the output bytes. It also checks the same 8,192 generated ledgers with each stand’s addresses. The largest request draws 17,179,869,180 units across four jobs. These cases stop at the request. They check the recipient and amount before the host delivers anything
+
 ### Check the price proof
 
 Use [the pinned Rattle and Bazel tools](#prove-the-reference-model) and Node.js 24. Set `WC_BAZEL_PATH` to the Bazel binary and use a new workspace. The check runs offline
