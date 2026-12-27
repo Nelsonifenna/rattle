@@ -125,6 +125,7 @@
     "reference/lean/Runner.lean": "74b6f1955238c01ba204b0016126fe8097f655d6fcf849cf41afddb09ce0044a",
     "schemas/capture.schema.json": "81eb262068b60a2fb4e9521e5d0ecb177f77d0c325612e3bce0814c184b45212",
     "schemas/observation.schema.json": "d1a8c2d1804390db9347004c347c3608f5da47b3f98b9c7e24e026a01036c796",
+    "schemas/p01-witness.schema.json": "f1868b41b03d59d5460079813c6d600e829570c7e5c86320a574bc2cd49f728b",
     "schemas/reference-build.schema.json": "27a539f2ea9f20068ba8748ffa0022716070ae80787634d0516510f93f0acfe9",
     "schemas/reference-index.schema.json": "9d4ecd55d11c71dda56e6a45ab3452645d8d8708647d33f651417b00212fb837",
     "schemas/reference-report.schema.json": "45e20eb9fd5672ebb9dbe130283c22bac7b7d6116bca0cfc83f80044eff00c6d",

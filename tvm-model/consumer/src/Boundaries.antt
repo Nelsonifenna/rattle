@@ -1,0 +1,30 @@
+from native.List use replicate
+from std.Bool use false, true
+from std.List use [], ◌∷◌
+from std.Path use refl, ◌≡◌
+from tvm.Program use envelope, length, octets, payload, same, valid
+
+-- These cases exercise the envelope before CP0 instruction membership
+mod _ where
+  unfolding payload length octets same replicate
+
+  pub empty : valid [ 181, 238, 156, 114, 1, 1, 1, 1, 0, 2, 0, 0, 0 ] ≡ true
+  empty = refl
+
+  pub maximum : valid (envelope (replicate 127 255)) ≡ true
+  maximum = refl
+
+  pub too-long : valid (envelope (replicate 128 0)) ≡ false
+  too-long = refl
+
+  pub not-an-octet : valid (envelope [ 256 ]) ≡ false
+  not-an-octet = refl
+
+  pub short : valid [ 181, 238, 156, 114, 1, 1, 1, 1, 0, 2, 0, 0 ] ≡ false
+  short = refl
+
+  pub trailer : valid [ 181, 238, 156, 114, 1, 1, 1, 1, 0, 2, 0, 0, 0, 0 ] ≡ false
+  trailer = refl
+
+  pub two-roots : valid [ 181, 238, 156, 114, 1, 1, 1, 2, 0, 2, 0, 0, 0, 0 ] ≡ false
+  two-roots = refl

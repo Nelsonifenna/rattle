@@ -21,6 +21,8 @@ Aliases in the Fift assembler do not add rows
 
 An instruction can occur in both successful and exceptional programs
 
+[P01](CLAIM.md#single-root-boc) checks the input cell before decoding, so its proof leaves the per-instruction counts unchanged
+
 `PUSHNAN` occurs only in V10, where the following `ADD` raises exception 4
 
 The 24 programs cover 14 successful and 10 exceptional exits

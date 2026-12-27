@@ -1,0 +1,108 @@
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌<◌, ◌≤◌
+from native.Bool use eqb, eqb-eq-true_iff, leb, leb-eq-true_iff, ltb, ltb-eq-true_iff
+from native.List use get_or, length
+from std.Bool use and-eq-true_iff, false≢true, true, ◌&&◌
+from std.List use [], ◌∷◌
+from std.Logic use ◌↔◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+use tvm.Program as P
+from tvm.Program use Bytes, envelope, octets, payload, same, valid
+
+-- State the wire format independently of the executable length and byte tests
+abbrev pub Bounded : Bytes → Type 0
+Bounded xs = (i : ℕ) → i < length xs → get_or xs i 0 < 256
+
+abbrev pub Wire : Bytes → Bytes → Type 0
+Wire input xs =
+    input ≡ 181
+      ∷ 238
+      ∷ 156
+      ∷ 114
+      ∷ 1
+      ∷ 1
+      ∷ 1
+      ∷ 1
+      ∷ 0
+      ∷ (length xs + 2)
+      ∷ 0
+      ∷ 0
+      ∷ (length xs * 2)
+      ∷ xs
+
+count : (xs : Bytes) → P.length xs ≡ length xs
+unfolding P.length
+count [] = refl
+count (x ∷ xs) = ap suc (count xs)
+
+same-refl : (xs : Bytes) → same xs xs ≡ true
+unfolding same
+same-refl [] = refl
+same-refl (x ∷ xs) =
+    (and-eq-true_iff (eqb x x) (same xs xs)).1 ((eqb-eq-true_iff x x).1 refl, same-refl xs)
+
+same-sound : (xs ys : Bytes) → same xs ys ≡ true → xs ≡ ys
+unfolding same
+same-sound [] [] h = refl
+same-sound [] (y ∷ ys) h = absurd (false≢true h)
+same-sound (x ∷ xs) [] h = absurd (false≢true h)
+same-sound (x ∷ xs) (y ∷ ys) h =
+    let k = (and-eq-true_iff (eqb x y) (same xs ys)).0 h in
+    rw ((eqb-eq-true_iff x y).0 k.0, same-sound xs ys k.1) refl
+
+bounded : (xs : Bytes) → octets xs ≡ true → Bounded xs
+unfolding octets
+bounded [] h i hi = absurd omega
+bounded (x ∷ xs) h zero hi =
+    (ltb-eq-true_iff x 256).0 ((and-eq-true_iff (ltb x 256) (octets xs)).0 h).0
+bounded (x ∷ xs) h (suc i) hi = bounded xs ((and-eq-true_iff (ltb x 256) (octets xs)).0 h).1 i omega
+
+bytes-ok : (xs : Bytes) → Bounded xs → octets xs ≡ true
+unfolding octets
+bytes-ok [] h = refl
+bytes-ok (x ∷ xs) h =
+    (and-eq-true_iff (ltb x 256) (octets xs)).1
+      ((ltb-eq-true_iff x 256).1 (h zero omega), bytes-ok xs λ i hi. h (suc i) omega)
+
+pub encoding : (xs : Bytes) → Wire (envelope xs) xs
+encoding xs = rw (count xs) refl
+
+pub accepted : (input : Bytes)
+    → valid input ≡ true
+    → (length (payload input) ≤ 127) × Bounded (payload input) × Wire input (payload input)
+accepted input h =
+    let xs = payload input in
+    let tests =
+      (and-eq-true_iff (leb (P.length xs) 127 && octets xs) (same input (envelope xs))).0 h in
+    let limits = (and-eq-true_iff (leb (P.length xs) 127) (octets xs)).0 tests.0 in
+    (rw (← count xs) ((leb-eq-true_iff _ _).0 limits.0), bounded xs limits.1,
+      same-sound input (envelope xs) tests.1 ∙ encoding xs)
+
+pub exact-length : (input : Bytes) → valid input ≡ true → length input ≡ 13 + length (payload input)
+exact-length input h = let e = ap length (accepted input h).2 in omega e
+
+pub round-trip : (xs : Bytes)
+    → length xs ≤ 127
+    → Bounded xs
+    → (valid (envelope xs) ≡ true) × (payload (envelope xs) ≡ xs)
+unfolding payload
+round-trip xs n b =
+    ((and-eq-true_iff (leb (P.length xs) 127 && octets xs) (same (envelope xs) (envelope xs))).1
+        ((and-eq-true_iff (leb (P.length xs) 127) (octets xs)).1
+            ((leb-eq-true_iff (P.length xs) 127).1 (rw (count xs) n), bytes-ok xs b),
+          same-refl (envelope xs)),
+      refl)
+
+pub binding : (left right : Bytes)
+    → valid left ≡ true
+    → valid right ≡ true
+    → (payload left ≡ payload right) ↔ (left ≡ right)
+binding left right l r =
+    let le = (accepted left l).2 in
+    let re = (accepted right r).2 in
+    (λ same-code.
+        le
+        ∙ sym (encoding (payload left))
+        ∙ ap envelope same-code
+        ∙ encoding (payload right)
+        ∙ sym re,
+      ap payload)

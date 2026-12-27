@@ -1,0 +1,48 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+        "schema",
+        "obligation",
+        "profile",
+        "requestSha256",
+        "codeBocHex",
+        "rootIndex",
+        "payloadHex",
+        "byteLength",
+        "roots",
+        "literalSha256",
+        "modelSha256",
+        "consumerSha256",
+        "mountsSha256",
+        "adapterSha256"
+    ],
+    "$defs": { "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" } },
+    "properties": {
+        "schema": { "const": "tvm.p01-witness.v1" },
+        "obligation": { "const": "P01" },
+        "profile": { "const": "cp0-arith-v1" },
+        "requestSha256": { "$ref": "#/$defs/sha256" },
+        "codeBocHex": { "type": "string", "pattern": "^(?:[0-9a-f]{2}){13,140}$" },
+        "rootIndex": { "const": 0 },
+        "payloadHex": { "type": "string", "pattern": "^(?:[0-9a-f]{2}){0,127}$" },
+        "byteLength": { "type": "integer", "minimum": 0, "maximum": 127 },
+        "roots": {
+            "const": [
+                "TvmConsumer.P01.encoding",
+                "TvmConsumer.P01.accepted",
+                "TvmConsumer.P01.exact-length",
+                "TvmConsumer.P01.round-trip",
+                "TvmConsumer.P01.binding",
+                "TvmConsumer.P01.instantiate",
+                "TvmConsumer.Literal.checked"
+            ]
+        },
+        "literalSha256": { "$ref": "#/$defs/sha256" },
+        "modelSha256": { "$ref": "#/$defs/sha256" },
+        "consumerSha256": { "$ref": "#/$defs/sha256" },
+        "mountsSha256": { "$ref": "#/$defs/sha256" },
+        "adapterSha256": { "$ref": "#/$defs/sha256" }
+    }
+}
