@@ -281,7 +281,6 @@ jobs:
     permissions:
       contents: read
       attestations: read
-      code-quality: write
     uses: ./.github/workflows/tolk.yml
     with:
       unit: ${{ needs.changes.outputs.unit == 'true' }}
@@ -299,7 +298,6 @@ jobs:
     permissions:
       contents: read
       attestations: read
-      code-quality: write
     uses: ./.github/workflows/tolk.yml
     with:
       unit: ${{ needs.changes.outputs.unit == 'true' }}
@@ -361,23 +359,3 @@ jobs:
           RATTLE_TVM_ANTT=antt/target/debug/antt node --test tools/tvm/tests/steps.test.ts
       - name: Check cell reads and both successors of the translated branch
         run: RATTLE_TVM_ANTT=antt/target/debug/antt node --test tools/tvm/tests/fragment.test.ts
-
-  upload-coverage-python:
-    needs: [changes, checks]
-    if: >-
-      needs.checks.result == 'success' && needs.changes.outputs.python == 'true' &&
-      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: read
-      code-quality: write
-    steps:
-      - name: Download coverage artifact
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: coverage-report-python
-      - uses: actions/upload-code-coverage@2b21a77928be8d5168c2b9581a67f2adbebacc52 # v1.4.4
-        with:
-          file: coverage-python.xml
-          language: Python
-          label: code-coverage-agent

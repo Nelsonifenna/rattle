@@ -82,7 +82,6 @@ _FILES = {
         ".github/workflows/documentation.yml",
         ".github/workflows/sync.yml",
         ".github/workflows/pages.yml",
-        ".github/actionlint.yaml",
         ".github/scripts/stage1.sh",
     ],
 }
