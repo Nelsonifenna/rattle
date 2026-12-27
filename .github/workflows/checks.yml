@@ -26,6 +26,9 @@ permissions:
 
 jobs:
   changes:
+    permissions:
+      contents: read
+      actions: read
     runs-on: ubuntu-24.04
     outputs:
       bazel: ${{ steps.select.outputs.bazel }}
@@ -43,6 +46,7 @@ jobs:
       acceptance: ${{ steps.select.outputs.acceptance }}
       accounting: ${{ steps.select.outputs.accounting }}
       tvm: ${{ steps.select.outputs.tvm }}
+      warm_only: ${{ steps.select.outputs.warm_only }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         id: checkout
@@ -59,9 +63,23 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: steps.checkout.outcome == 'failure'
         with: *selection_checkout
+      - name: PR base ${{ github.event.pull_request.base.sha }}
+        if: github.event_name == 'pull_request'
+        run: test "$(git rev-parse HEAD^1)" = "$BASE_SHA" && test "$(git rev-parse HEAD^2)" = "$PR_HEAD_SHA"
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      - name: Find successful PR jobs for this fast-forward
+        id: pr
+        if: github.event_name == 'push' && !github.event.forced
+        env:
+          BASE_SHA: ${{ github.event.before }}
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/pr-results.sh checks.yml
       - id: select
         name: Select checks
         env:
+          PR_PASSED: ${{ steps.pr.outputs.passed }}
           BASE_SHA: ${{ github.event.before }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: cargo run -q --locked --offline --manifest-path tools/ci/Cargo.toml -- affected
@@ -87,6 +105,7 @@ jobs:
           cd "$GITHUB_WORKSPACE"
           "$RUNNER_TEMP/actionlint" .github/workflows/*.yml .github/runner/build.yml
           shellcheck -x -S warning .github/scripts/*.sh .github/runner/*.sh .github/runner/accept-job
+          bash .github/scripts/test-pr-results.sh
       - name: Check CI scripts and compiler selection
         if: needs.changes.outputs.python == 'true'
         run: |
@@ -328,10 +347,12 @@ jobs:
         with:
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: needs.changes.outputs.warm_only != 'true'
         with:
           node-version: 24
           package-manager-cache: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        if: needs.changes.outputs.warm_only != 'true'
         with:
           bun-version: '1.4.5'
       - name: Identify the AnTT sources and compiler
@@ -353,6 +374,7 @@ jobs:
         working-directory: antt
         run: cargo build --locked --package antt --package antt-core --bin antt --bin antt-core
       - name: Check TVM tools
+        if: needs.changes.outputs.warm_only != 'true'
         working-directory: tools/tvm
         run: |
           npm ci --prefix ../tolk --ignore-scripts --no-audit --no-fund
@@ -365,6 +387,7 @@ jobs:
           git ls-files --format="$PWD/%(path)" -- tools/tvm tvm-model spec/tvm.spec.md spec/k.spec.md >> "$inputs"
           cargo run -q --locked --offline --manifest-path tools/ci/Cargo.toml -- tvm-inputs < "$inputs"
       - name: Run TVM unit tests
+        if: needs.changes.outputs.warm_only != 'true'
         working-directory: tools/tvm
         run: |
           # New files stay on Node until their Bun results match.
@@ -380,12 +403,15 @@ jobs:
           if (( ${#bun_tests[@]} )); then bun test "${bun_tests[@]}"; fi
           if (( ${#node_tests[@]} )); then node --test "${node_tests[@]}"; fi
       - name: Check TVM inventory
+        if: needs.changes.outputs.warm_only != 'true'
         run: node tools/tvm/cli.ts inventory --check --json
       - name: Check signed arithmetic and the rounding controls
+        if: needs.changes.outputs.warm_only != 'true'
         run: |
           test -x antt/target/debug/antt-core
           node tools/tvm/rounding.ts --antt antt/target/debug/antt
       - name: Check P01, P02 and all 280 concrete programs with both kernels
+        if: needs.changes.outputs.warm_only != 'true'
         env:
           RATTLE_TVM_ANTT: antt/target/debug/antt
           RATTLE_TVM_CORE: antt/target/debug/antt-core
@@ -393,8 +419,10 @@ jobs:
           node --test --test-concurrency=1 tools/tvm/tests/p01.test.ts \
             tools/tvm/tests/p02.test.ts tools/tvm/tests/mixed.test.ts
       - name: Compare all steps and reject two changed rules
+        if: needs.changes.outputs.warm_only != 'true'
         run: |
           node tools/tvm/cli.ts steps --antt antt/target/debug/antt --json > "$RUNNER_TEMP/steps.json"
           RATTLE_TVM_ANTT=antt/target/debug/antt node --test tools/tvm/tests/steps.test.ts
       - name: Check cell reads and both successors of the translated branch
+        if: needs.changes.outputs.warm_only != 'true'
         run: RATTLE_TVM_ANTT=antt/target/debug/antt node --test tools/tvm/tests/fragment.test.ts

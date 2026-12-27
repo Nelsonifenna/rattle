@@ -179,6 +179,28 @@ fn event_pair(event: &str) -> Result<(String, String)> {
     };
     Ok((base, head))
 }
+fn passed_on_pr(event: &str, passed: &str, job: &str) -> bool {
+    let name = match job {
+        "lint" | "python" | "helpers" | "java" | "bootstrap" => "checks",
+        "callers" => "caller-contracts",
+        _ => job,
+    };
+    event == "push" && passed.split_whitespace().any(|entry| entry == name)
+}
+
+#[test]
+fn reuse_only_matching_push_jobs() {
+    let passed = "checks caller-contracts unit";
+    assert!(passed_on_pr("push", passed, "bootstrap"));
+    assert!(passed_on_pr("push", passed, "callers"));
+    assert!(passed_on_pr("push", passed, "unit"));
+    assert!(!passed_on_pr("push", passed, "contracts"));
+    assert!(!passed_on_pr("push", "", "tvm"));
+    for event in ["pull_request", "workflow_dispatch", ""] {
+        assert!(!passed_on_pr(event, passed, "lint"));
+    }
+}
+
 pub fn affected(args: &[String]) -> Result<()> {
     let event = env::var("GITHUB_EVENT_NAME").unwrap_or_default();
     let pair = match args {
@@ -207,9 +229,14 @@ pub fn affected(args: &[String]) -> Result<()> {
         }
     };
     let selected = |name: &str| nodes.as_ref().is_none_or(|n| n.contains(name));
+    let passed = env::var("PR_PASSED").unwrap_or_default();
+    // PR caches are scoped to the merge ref. Main still needs its own AnTT binaries.
+    let warm_only = selected("check_tvm") && passed_on_pr(&event, &passed, "tvm");
+    report("GITHUB_OUTPUT", &format!("warm_only={warm_only}"))?;
     let mut active = Vec::new();
     for job in JOBS.split_whitespace() {
         let enabled = selected(&format!("check_{job}"))
+            && (job == "tvm" || !passed_on_pr(&event, &passed, job))
             && !(event == "push" && matches!(job, "wasm" | "acceptance" | "accounting"));
         if enabled {
             active.push(job)
