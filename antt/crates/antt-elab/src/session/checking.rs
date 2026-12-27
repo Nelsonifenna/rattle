@@ -856,10 +856,17 @@ impl<'a> Checking<'a, '_> {
         for m in self.modules[self.told..].iter_mut().filter(read) {
             (m.walked.iter_mut()).for_each(|it| self.texts.share(&mut it.module));
         }
+        let natives = self.opts.natives.names();
+        let plugins = self.resolve.plugins();
+        let plugin_roots: Vec<&str> = plugins.iter().map(|p| p.root()).collect();
+        let stack = self.opts.limits.stack;
+        let globals = &self.globals;
         graph.complete(
-            &mut self.modules[self.told..],
+            &mut self.modules,
+            self.told,
             &mut self.table.refused_bodies_mut(),
             self.opts,
+            &|axiom| axiom_digest(globals, &axiom.whole_name(), &natives, &plugin_roots, stack),
         );
         self.tells_of_the_new_reports(graph);
         for (i, hash) in self.out_of_sight.drain(..) {
@@ -4607,10 +4614,17 @@ impl<'a> Checking<'a, '_> {
             #[cfg(test)]
             self.each_item_is_at_home(graph);
         }
+        let natives = self.opts.natives.names();
+        let plugins = self.resolve.plugins();
+        let plugin_roots: Vec<&str> = plugins.iter().map(|p| p.root()).collect();
+        let stack = self.opts.limits.stack;
+        let globals = &self.globals;
         graph.complete(
-            &mut self.modules[self.told..],
+            &mut self.modules,
+            self.told,
             &mut self.table.refused_bodies_mut(),
             self.opts,
+            &|axiom| axiom_digest(globals, &axiom.whole_name(), &natives, &plugin_roots, stack),
         );
         self.tells_of_the_new_reports(graph);
         if let Some(last) = self.in_hand {

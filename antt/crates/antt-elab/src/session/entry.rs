@@ -4551,7 +4551,9 @@ impl<'t> Entry<'t> {
             imported,
             opened_for_nothing,
             cache_unwritten,
+            stack,
             accepted,
+            plugins,
             #[cfg(test)]
             recording,
             ..
@@ -4604,7 +4606,16 @@ impl<'t> Entry<'t> {
             built_in_from_cache: table.built_in_from_cache.clone(),
             own_axioms,
         };
-        finished.report.not_accepted = accepted.lacks(finished.axioms_rested_on());
+        let plugin_roots: Vec<&str> = plugins.iter().map(|p| p.root()).collect();
+        finished.report.not_accepted = accepted.lacks_with(finished.axioms_rested_on(), |axiom| {
+            super::axiom_digest(
+                &finished.globals,
+                &axiom.whole_name(),
+                &[],
+                &plugin_roots,
+                stack,
+            )
+        });
         finished
     }
 }

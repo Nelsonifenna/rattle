@@ -657,6 +657,36 @@ fn a_built_in_axiom_is_read_by_the_path_that_a_goal_shows() {
     }
 }
 
+#[test]
+fn a_pin_survives_warm_directory_checks_and_an_edit_to_the_importer() {
+    let work = Work::new("warm-opaque-pin");
+    work.write(&[
+        ("p/antt-project.json", r#"{"name":"p"}"#),
+        ("p/src/Lib.antt", "pub mod Low\npub mod Top\n"),
+        (
+            "p/src/Low.antt",
+            "pub T : Type 1\nT = Type 0\n\naxiom pub a : T\n",
+        ),
+        ("p/src/Top.antt", "use p.Low\n\npub x : Low.T\nx = Low.a\n"),
+    ]);
+    let out = work.antt(&["report", "--no-cache", "p"]);
+    let doc: serde_json::Value = serde_json::from_slice(&out.stdout).expect("JSON");
+    let digest = doc["axiom_digests"]["p.Low.a"].as_str().expect("digest");
+    let pin = format!("p.Low.a={digest}");
+    let check = |path| {
+        let out = work.antt(&["check", "--allow-axioms", &pin, path]);
+        assert_eq!(out.status.code(), Some(0), "{path}: {out:?}");
+    };
+    check("p");
+    check("p");
+    for (name, path) in [("y", "p"), ("z", "p/src/Top.antt"), ("w", "p/src")] {
+        let src = format!("use p.Low\n\npub {name} : Low.T\n{name} = Low.a\n");
+        work.write(&[("p/src/Top.antt", &src)]);
+        check(path);
+        check(path);
+    }
+}
+
 /// A core file: `antt check` lists its axioms, and passes if the flag names them all. `antt print` writes a text that checks and prints the same.
 #[test]
 fn a_core_file_lists_its_axioms_and_its_print_reads_back() {
@@ -676,6 +706,17 @@ fn a_core_file_lists_its_axioms_and_its_print_reads_back() {
             "a.core.antt: axiom: pick",
         ]
     );
+    let bad = format!("A,pick,A={}", "0".repeat(64));
+    let refused = work.antt(&["check", "--allow-axioms", &bad, "a.core.antt"]);
+    assert_eq!(refused.status.code(), Some(1), "{refused:?}");
+    let err = String::from_utf8_lossy(&refused.stderr);
+    let pin = err
+        .lines()
+        .find_map(|line| line.strip_prefix("Current axiom pin: "))
+        .expect("pin");
+    let good = format!("pick,{pin}");
+    let pinned = work.antt(&["check", "--allow-axioms", &good, "a.core.antt"]);
+    assert_eq!(pinned.status.code(), Some(0), "{pinned:?}");
     let printed = work.antt(&["print", "a.core.antt"]).stdout;
     let printed = String::from_utf8(printed).expect("a text");
     assert!(

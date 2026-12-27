@@ -2899,7 +2899,18 @@ pub(crate) fn check_entry_file(
         meant: None,
         sealed_as,
     };
-    checked.not_accepted = opts.axioms.lacks(checked.axioms_rested_on());
+    let natives = opts.natives.names();
+    let plugin_roots: Vec<String> = checked.plugins().into_iter().map(|p| p.root).collect();
+    let plugin_refs: Vec<&str> = plugin_roots.iter().map(String::as_str).collect();
+    checked.not_accepted = opts.axioms.lacks_with(checked.axioms_rested_on(), |axiom| {
+        axiom_digest(
+            &checked.globals,
+            &axiom.whole_name(),
+            &natives,
+            &plugin_refs,
+            opts.limits.stack,
+        )
+    });
     (checked, asked)
 }
 

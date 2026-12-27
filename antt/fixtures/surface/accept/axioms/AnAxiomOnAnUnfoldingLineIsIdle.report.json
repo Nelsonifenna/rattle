@@ -2,6 +2,9 @@
   "antt": {
     "version": "0.0.0"
   },
+  "axiom_digests": {
+    "accept.axioms.AnAxiomOnAnUnfoldingLineIsIdle.f": "sha256:cff23877fdc30f839734ea4744a7dbcbd00215d6d45ed174cbf10281468bf216"
+  },
   "axioms": [
     "accept.axioms.AnAxiomOnAnUnfoldingLineIsIdle.f"
   ],

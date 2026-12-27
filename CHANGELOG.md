@@ -5,6 +5,7 @@
 - [Compare AVM payment traces](tools/contracts/README.md#compare-the-sdk-router-and-shellnet) and [replay FUEL exhaustion and frozen delivery](tools/contracts/README.md#check-fuel-exhaustion-and-frozen-delivery) from Shellnet blocks
 - [Check an AVM payment](tools/contracts/README.md#check-avm-payments) from the sender’s reserve to the receiver or callback. [Replay eight Shellnet calls](tools/contracts/README.md#repeat-the-shellnet-experiment) from public blocks
 - [Trace an AVM call](tools/contracts/README.md#link-events-to-a-block-window) from indexed events to the delivery, callback and both accounts’ block totals
+- [Pin an AnTT axiom](antt/docs/tooling.md#--allow-axioms-and-the-key-axioms-as-built) to its proposition and dependencies, and check assumptions passed on by public module exports
 - Checked [four prepaid jobs](tools/contracts/README.md#check-metered-jobs) in every completion order on two AVM stands. AnTT checks the price against the Wasm function for every `u32` input
 - Proved [which step the TVM interpreter takes](tvm-model/CLAIM.md#reachable-steps) for every reachable state in the 12-instruction arithmetic profile, including faults and gas exhaustion. [Check and replay the steps](tvm-model/README.md#check-reachable-steps) for a saved program
 - Use the [agent prompts](docs/llms.txt) to compare builds of the [same Telegram game](docs/sample.spec.md) or [find a lending pool discrepancy](tools/tolk/README.md#reconcile-a-lending-pool) that leaves the net balance unchanged

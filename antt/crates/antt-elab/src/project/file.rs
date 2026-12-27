@@ -151,13 +151,18 @@ impl Declared {
             .map(|(_, key)| key)
             .collect();
         unread.sort();
+        let axioms = names_under(AXIOMS, "whole names of axioms", "lib.M.f")?;
+        for entry in &axioms {
+            crate::session::parse_axiom_spec(entry)
+                .map_err(|why| bad(format!("in \"{AXIOMS}\", {why}")))?;
+        }
         Ok(Declared {
             file: file.to_path_buf(),
             name: name.to_string(),
             src: folder(SRC, v.get(SRC).unwrap_or(&Value::from(SRC)))?,
             mounts,
             native_extensions: names_under(NATIVE_EXTENSIONS, "extension names", "nat")?,
-            axioms: names_under(AXIOMS, "whole names of axioms", "lib.M.f")?,
+            axioms,
             unread,
         })
     }

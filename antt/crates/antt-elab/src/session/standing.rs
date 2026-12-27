@@ -1339,7 +1339,7 @@ impl Front {
             }
             report.file = FileId(next_file);
             next_file += 1;
-            report.hold_to(&opts.axioms);
+            report.hold_to(&opts.axioms, &|_| None);
             if cache_debug {
                 let why = match s == 0 && self.above.held.contains_key(&k) {
                     true => "nothing that it read has changed",

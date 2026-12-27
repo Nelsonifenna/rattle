@@ -156,7 +156,7 @@ fn usage_text(registry: NativeRegistry) -> String {
          whole under a temporary name and then renamed into place, and carries checksums, against which whatever a process uses of the file is checked first, so a process never uses a half-written or damaged file (it redoes the work that file would have saved). So parallel checks, agents working side by side, and several containers that mount the one directory can all use it, and nothing needs setting to allow it. They save each other work only if they run the same antt executable or copies of it (antt goes by the build id the linker wrote into the file). Different executables sharing a directory get right results but save nothing: each ignores what the other wrote and replaces it with its own, so each redoes its work after the other has run; give each its own directory with $ANTT_CACHE_DIR. Do not copy the directory to give each process of one executable its own: a copy gains nothing and takes that much more disk. A file in the directory is named after its\n\
          module, <library>.<module>.oantt (a module whose name has over 128 bytes: long/<sha256 of its name>.oantt), wherever the module's source lies, so a copy of a project at another path finds what was cached for the first. The directory holds one file a module (and a second, in the folder without-holes, if runs with and without --allow-holes make different files): two trees whose texts of a module differ each redo that module, and what rests on it, after the other has run; give each its own directory. Whoever can write to the directory is taken at their word about what each\n\
          source file elaborates to (the kernel items antt builds from its text) and about whether that is well typed (with --no-cache nothing is taken from the directory). So share a directory only among users (or agents) whose results you would accept without checking them yourself.\n\
-         verdicts: `antt report`'s \"verdict\" is accepted | accepted:with-axioms | accepted:with-holes | rejected:user | rejected:elaborator-bug | out-of-memory | out-of-stack | memory-limit | step-limit | body-not-handed | no-module. accepted:with-axioms means that nothing is refused or has a hole, and that what was checked declares an axiom (`axiom f : T`, a name with a type and no definition, which nothing proves) or rests on one: `antt check` ends with a line for each such axiom, and the report lists them under \"axioms\". Each must be named in the project file's list \"axioms\" or by --allow-axioms, or the verdict is rejected:user. An imported module's axiom that nothing checked rests on does not count; the report has it under \"axioms_reached\". In a check of a whole project, the axioms of a dependency outside the project's folder count only where the project's own libraries rest on them. rejected:elaborator-bug means that, apart from refusals at a limit (below), the only errors were internal errors in antt (error kind Internal) and no other declaration has an error, hole or undetermined implicit of its own: that is a bug in antt, not a mistake in the file, so nothing in the file needs correcting because of it (an edit may still work around the bug until it is fixed); report it to REPORT_BUGS_TO. `antt check` prints a line saying the same. out-of-memory, out-of-stack, memory-limit and step-limit mean that nothing was found wrong, and that some declaration could not be checked within a limit, or needs a module that has no checked file because its check nearly met one: this run's memory (the term arena's or the machine's), the checking thread's stack, what one task may hold (--memory-limit), the steps that one task may take (--step-limit); where several were met, the first of these. They say nothing about the text but that checking it takes more. body-not-handed means that nothing was found wrong, and that a declaration has to unfold a definition whose body an interface file leaves out (--interfaces, --recheck-links). To check that declaration, give antt the library's sources in place of that file. no-module means that the file is no module of a library, so nothing of it was checked; of a project, that a library (exit status 2) or a file (1) was not checked and nothing else is refused. exit status: 0 accepted (also with axioms; with holes, under --allow-holes); 1 refused: rejected:user; 2 called incorrectly: usage, a file that cannot be read, no-module; 3 could not tell: the four limits' verdicts, body-not-handed and rejected:elaborator-bug. About no-module: antt checks a file only under an antt-project.json, in its folder or above, that reaches a library whose src holds it. For a scratch file, put one beside it that holds {\"name\": \"scratch\", \"src\": \".\"}\n\
+         verdicts: `antt report`'s \"verdict\" is accepted | accepted:with-axioms | accepted:with-holes | rejected:user | rejected:elaborator-bug | out-of-memory | out-of-stack | memory-limit | step-limit | body-not-handed | no-module. accepted:with-axioms means that nothing is refused or has a hole, and that what was checked declares an axiom (`axiom f : T`, a name with a type and no definition, which nothing proves) or rests on one: `antt check` ends with a line for each such axiom, and the report lists them under \"axioms\". Each must be named in the project file's list \"axioms\" or by --allow-axioms, or the verdict is rejected:user. Use NAME for acceptance by name or NAME=sha256:HEX to require a matching digest (64 hexadecimal digits). An imported module's axiom that nothing checked rests on does not count; the report has it under \"axioms_reached\". In a check of a whole project, the axioms of a dependency outside the project's folder count only where the project's own libraries rest on them. rejected:elaborator-bug means that, apart from refusals at a limit (below), the only errors were internal errors in antt (error kind Internal) and no other declaration has an error, hole or undetermined implicit of its own: that is a bug in antt, not a mistake in the file, so nothing in the file needs correcting because of it (an edit may still work around the bug until it is fixed); report it to REPORT_BUGS_TO. `antt check` prints a line saying the same. out-of-memory, out-of-stack, memory-limit and step-limit mean that nothing was found wrong, and that some declaration could not be checked within a limit, or needs a module that has no checked file because its check nearly met one: this run's memory (the term arena's or the machine's), the checking thread's stack, what one task may hold (--memory-limit), the steps that one task may take (--step-limit); where several were met, the first of these. They say nothing about the text but that checking it takes more. body-not-handed means that nothing was found wrong, and that a declaration has to unfold a definition whose body an interface file leaves out (--interfaces, --recheck-links). To check that declaration, give antt the library's sources in place of that file. no-module means that the file is no module of a library, so nothing of it was checked; of a project, that a library (exit status 2) or a file (1) was not checked and nothing else is refused. exit status: 0 accepted (also with axioms; with holes, under --allow-holes); 1 refused: rejected:user; 2 called incorrectly: usage, a file that cannot be read, no-module; 3 could not tell: the four limits' verdicts, body-not-handed and rejected:elaborator-bug. About no-module: antt checks a file only under an antt-project.json, in its folder or above, that reaches a library whose src holds it. For a scratch file, put one beside it that holds {\"name\": \"scratch\", \"src\": \".\"}\n\
          --type-limit BYTES: the most bytes of one hover type that antt tokens gives (4096 or more; without it a type is given whole, up to 16 MiB); it shapes the size of the answer and nothing else.\n\
          --step-limit N, --memory-limit SIZE: the most kernel steps one task may take (default 50000000; a number over 10^16 counts as 10^16) and the most memory its values may take (default 8GiB); a task is one item's check, one declaration's elaboration, the check of its written clauses, one call of a tactic, or one normal form (a call runs while the elaboration's values are still held),\n\
          a step is a term node evaluated, a definition unfolded, a rule applied, a comparison taken up, a value node read back, or a node or binder that the elaborator takes up or its substitution visits,\n\
@@ -644,6 +644,7 @@ fn check_surface(
     out: &mut Out,
 ) -> ExitCode {
     let (flagged, allow_holes, stack) = (opts.natives, opts.allow_holes, opts.limits.stack);
+    let digest_opts = opts.clone();
     let advice = !opts.no_advice;
     let opts = CheckOptions {
         session_wanted: false,
@@ -655,7 +656,7 @@ fn check_surface(
                 tell_where_its_names_are(file, src, &mut checked, stack);
             }
             let checked = kept_till_exit(checked);
-            print_surface(file, src, &checked, flagged, allow_holes, out)
+            print_surface(file, src, &checked, flagged, allow_holes, &digest_opts, out)
         }
         Err(exit) => exit,
     }
@@ -857,6 +858,7 @@ fn print_surface(
     checked: &antt_elab::session::Checked,
     flagged: NativeSet,
     allow_holes: bool,
+    digest_opts: &CheckOptions,
     out: &mut Out,
 ) -> ExitCode {
     let Counts {
@@ -1134,6 +1136,16 @@ fn print_surface(
     for (at, said) in antt_elab::report::axioms_not_accepted_in(checked) {
         let (l, c) = lines.line_col(src, at.start);
         say(format_args!("{file}:{l}:{c}: {AXIOM_NOT_ACCEPTED}: {said}"));
+    }
+    if !checked.not_accepted.is_empty() {
+        let project = antt_elab::project::Project::locate(file.as_ref())
+            .ok()
+            .flatten();
+        show_refused_digests(
+            file_digests(file, src, checked, &checked.not_accepted, digest_opts),
+            &digest_opts.axioms,
+            project.as_ref().map_or(&[], |p| p.axioms.as_slice()),
+        );
     }
     exit_status(verdict)
 }
@@ -1814,9 +1826,10 @@ fn run_project(
         .collect();
     let mut is_present = vec![false; project.libraries.len()];
     present.iter().for_each(|&lib| is_present[lib] = true);
-    // (what is said afterward is made of the modules' reports; of the session it asks only its limits and what came in on trust)
+    // JSON reports hash axiom propositions, including opaque dependencies.
     let opts = CheckOptions {
-        session_wanted: false,
+        session_wanted: opts.for_a_report,
+        by_statement: opts.by_statement && !opts.for_a_report,
         ..opts
     };
     // all the libraries in one session: a module is looked at once, however many of them reach it
@@ -2291,6 +2304,8 @@ fn check_project(
     jobs: &Jobs,
     out: &mut Out,
 ) -> ExitCode {
+    let digest_opts = opts.clone();
+    let selected = only.clone();
     let (flagged, allow_holes, shown) = (opts.natives, opts.allow_holes, opts.shows_goals);
     let goals = |m: &antt_elab::session::ModuleReport| match shown(&m.name, m.asked_for) {
         true => Goals::Blocks,
@@ -2649,10 +2664,30 @@ fn check_project(
     for said in antt_elab::report::axioms_not_accepted_among(&session.modules) {
         say(format_args!("{}: {AXIOM_NOT_ACCEPTED}: {said}", rel(pf)));
     }
+    let refused: std::collections::BTreeSet<_> = session
+        .modules
+        .iter()
+        .flat_map(|m| m.not_accepted.iter().cloned())
+        .collect();
+    show_refused_digests(
+        project_digests(
+            pf,
+            &selected,
+            session,
+            &Vec::from_iter(refused),
+            &digest_opts,
+            jobs,
+        ),
+        &digest_opts.axioms,
+        &project.axioms,
+    );
     // (only a check of the whole project can tell, and only one in which nothing is missing from the list: a body with a hole may name the axiom)
     let holes = tally.verdict == antt_elab::session::Verdict::AcceptedWithHoles;
     if only.is_none() && tally.status == 0 && !holes {
-        let idle = |name: &&String| !rested_on.iter().any(|a| a.whole_name() == **name);
+        let idle = |entry: &&String| {
+            antt_elab::session::parse_axiom_spec(entry)
+                .is_ok_and(|(name, _)| !rested_on.iter().any(|a| a.whole_name() == name))
+        };
         for name in project.axioms.iter().filter(idle) {
             say(format_args!(
                 "{}: warning: \"{}\" lists {name:?}, and none of this project's own libraries declares or rests on an axiom of that name: take it off the list",
@@ -3634,6 +3669,7 @@ fn report(file: &str, opts: CheckOptions) -> ExitCode {
         session_wanted: false,
         ..opts
     };
+    let digest_opts = opts.clone();
     // (`antt report FILE` takes no `-j`)
     let mut checked = match checked_or_refused(file, &src, opts, &Jobs(1)) {
         Ok(c) => c,
@@ -3878,6 +3914,11 @@ fn report(file: &str, opts: CheckOptions) -> ExitCode {
         doc["trust"]["cached_with_natives"] = checked.cached_with_natives.clone().into();
     }
     then_the_axioms(&mut doc, &checked.axioms_rested_on(), &checked.axioms());
+    let axioms = checked.axioms_rested_on();
+    let digests = file_digests(file, &src, &checked, &axioms, &digest_opts);
+    if !digests.is_empty() {
+        doc["axiom_digests"] = json!(digests);
+    }
     if !checked.not_accepted.is_empty() {
         doc["axioms_not_accepted"] = whole_names(&checked.not_accepted);
     }
@@ -3911,6 +3952,99 @@ fn all_caught_json(caught: &[(&str, &antt_elab::report::Caught)]) -> Vec<serde_j
             caught
         })
         .collect()
+}
+
+fn file_digests(
+    file: &str,
+    src: &str,
+    checked: &antt_elab::session::Checked,
+    axioms: &[antt_elab::session::RestedOn],
+    digest_opts: &CheckOptions,
+) -> std::collections::BTreeMap<String, String> {
+    let mut digests = axiom_digests(&checked.globals, &checked.plugins(), axioms);
+    // Keep the original by-need report, including its import and reuse data.
+    if digests.len() < axioms.len() && digest_opts.cache.is_some() {
+        let full = CheckOptions {
+            session_wanted: true,
+            by_statement: false,
+            ..digest_opts.clone()
+        };
+        if let Ok(loaded) = antt_elab::session::try_check_path(file.as_ref(), src, full) {
+            digests.extend(axiom_digests(&loaded.globals, &loaded.plugins(), axioms));
+        }
+    }
+    digests
+}
+
+fn project_digests(
+    pf: &std::path::Path,
+    selected: &Option<Only>,
+    session: &antt_elab::session::LibraryChecked,
+    rested_on: &[antt_elab::session::RestedOn],
+    digest_opts: &CheckOptions,
+    jobs: &Jobs,
+) -> std::collections::BTreeMap<String, String> {
+    let mut digests = axiom_digests(&session.globals, &session.plugins(), rested_on);
+    if digests.len() < rested_on.len() && digest_opts.cache.is_some() {
+        let full = CheckOptions {
+            for_a_report: true,
+            ..digest_opts.clone()
+        };
+        if let Ok(loaded) = run_project(pf, selected, full, jobs, &Here::now()) {
+            let loaded = &loaded.checked.session;
+            digests.extend(axiom_digests(&loaded.globals, &loaded.plugins(), rested_on));
+        }
+    }
+    digests
+}
+
+fn axiom_digests(
+    globals: &antt_terms::Globals,
+    plugins: &[antt_elab::plugin::Behind],
+    axioms: &[antt_elab::session::RestedOn],
+) -> std::collections::BTreeMap<String, String> {
+    let roots: Vec<_> = plugins.iter().map(|p| p.root.as_str()).collect();
+    let mut pins = std::collections::BTreeMap::new();
+    if axioms.is_empty() {
+        return pins;
+    }
+    let trust = globals.trust_report();
+    for axiom in axioms {
+        let name = axiom.whole_name();
+        if let Some(hex) = antt_elab::session::axiom_digest(
+            globals,
+            &name,
+            &trust.native_extensions,
+            &roots,
+            globals.limits().stack,
+        ) {
+            pins.insert(name, format!("sha256:{hex}"));
+        }
+    }
+    pins
+}
+
+fn show_refused_digests(
+    digests: std::collections::BTreeMap<String, String>,
+    accepted: &AcceptedAxioms,
+    project: &[String],
+) {
+    let entries = match accepted {
+        AcceptedAxioms::Only(entries) => entries.iter().chain([].iter()),
+        AcceptedAxioms::TheProjectsAnd(entries) => entries.iter().chain(project),
+    };
+    for (name, digest) in digests {
+        let pinned = entries.clone().any(|entry| {
+            matches!(antt_elab::session::parse_axiom_spec(entry), Ok((n, Some(_))) if n == name)
+        });
+        if pinned {
+            say(format_args!(
+                "Axiom pin mismatch for {name}. Current pin: {name}={digest}"
+            ));
+        } else {
+            say(format_args!("Current axiom pin: {name}={digest}"));
+        }
+    }
 }
 
 /// Gives `doc`, a report, its two lists of axioms, each by its whole name, and each list said only where it has one. `"axioms"`: those that what was checked
@@ -4323,6 +4457,8 @@ fn report_project(
     use serde_json::{Value, json};
     // (the limits are those that the run was given: a run that finds no module opens no session that has them)
     let (flagged, limits, allow_holes) = (opts.natives, opts.limits, opts.allow_holes);
+    let digest_opts = opts.clone();
+    let selected = only.clone();
     let run = match run_project(pf, &only, opts, jobs, &Here::now()) {
         Ok(run) => kept_till_exit(run),
         Err(code) => return code,
@@ -4527,6 +4663,10 @@ fn report_project(
         "trust": on_what,
     });
     then_the_axioms(&mut doc, &rested_on, &session.axioms());
+    let digests = project_digests(pf, &selected, session, &rested_on, &digest_opts, jobs);
+    if !digests.is_empty() {
+        doc["axiom_digests"] = json!(digests);
+    }
     if let Some(folder) = folder.flatten() {
         doc["folder"] = path(&folder).into();
     }
@@ -5604,7 +5744,14 @@ fn take_axioms(args: &mut Vec<String>) -> Result<Vec<String>, ExitCode> {
         ));
         return Err(ExitCode::from(2));
     }
-    Ok(list.split(',').map(String::from).collect())
+    let entries: Vec<String> = list.split(',').map(String::from).collect();
+    for entry in &entries {
+        if let Err(why) = antt_elab::session::parse_axiom_spec(entry) {
+            say(format_args!("antt: {FLAG}: {why}"));
+            return Err(ExitCode::from(2));
+        }
+    }
+    Ok(entries)
 }
 
 /// The native extensions of a command on `path`, a file or a folder: those of the flag (`flagged`) and
@@ -6859,9 +7006,24 @@ fn print_held(
 
 /// The axioms of a core file, as it writes their names, that are not among `accepted`. It belongs to no project, so the flag alone accepts them.
 fn not_accepted(globals: &antt_terms::Globals, accepted: &[String]) -> Vec<String> {
-    (globals.trust_report().assumed.iter())
-        .map(|axiom| antt_text::names::stated(axiom).to_string())
-        .filter(|axiom| !accepted.contains(axiom))
+    let policy = AcceptedAxioms::Only(accepted.to_vec());
+    let trust = globals.trust_report();
+    trust
+        .assumed
+        .iter()
+        .filter_map(|kernel| {
+            let name = antt_text::names::stated(kernel);
+            let accepted = policy.accepts(&name, || {
+                antt_elab::session::axiom_digest(
+                    globals,
+                    kernel,
+                    &trust.native_extensions,
+                    &[],
+                    globals.limits().stack,
+                )
+            });
+            (!accepted).then(|| name.to_string())
+        })
         .collect()
 }
 
@@ -6885,6 +7047,21 @@ fn a_core_files_axioms(file: &str, globals: &antt_terms::Globals, accepted: &[St
         ));
     }
     let refused = not_accepted(globals, accepted);
+    let trust = globals.trust_report();
+    for kernel in &axioms {
+        let name = antt_text::names::stated(kernel);
+        if refused.iter().any(|a| a == &*name)
+            && let Some(hex) = antt_elab::session::axiom_digest(
+                globals,
+                kernel,
+                &trust.native_extensions,
+                &[],
+                globals.limits().stack,
+            )
+        {
+            say(format_args!("Current axiom pin: {name}=sha256:{hex}"));
+        }
+    }
     for axiom in &refused {
         say(format_args!(
             "{file}: {AXIOM_NOT_ACCEPTED}: this check does not accept the axiom `{axiom}`. To accept it, pass `--allow-axioms {axiom}`"

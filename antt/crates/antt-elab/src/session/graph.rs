@@ -1470,18 +1470,20 @@ impl DepGraph {
         Reached::new(std::sync::Arc::clone(&self.heads), numbers)
     }
 
-    /// Gives `reports`, which the checking loop has just made, what goes by the call and not by the module: whether each was asked for, and
+    /// Gives `reports[from..]`, which the checking loop has just made, what goes by the call and not by the module: whether each was asked for, and
     /// which of its axioms are not accepted. And [`name_the_refused`].
     pub(super) fn complete(
         &self,
         reports: &mut [ModuleReport],
+        from: usize,
         refused: &mut crate::hash::TextSet<String>,
         opts: &CheckOptions,
+        digest_of: &dyn Fn(&RestedOn) -> Option<String>,
     ) {
-        for m in reports {
+        for m in &mut reports[from..] {
             name_the_refused(refused, &format!("{}.", m.name), &mut m.decls);
             m.asked_for = self.asked_for.contains(&m.name);
-            m.hold_to(&opts.axioms);
+            m.hold_to(&opts.axioms, digest_of);
         }
     }
 

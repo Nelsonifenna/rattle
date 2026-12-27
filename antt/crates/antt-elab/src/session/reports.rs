@@ -892,9 +892,13 @@ impl ModuleReport {
     }
 
     /// Sets [`ModuleReport::not_accepted`], once the rest of the report is made.
-    pub(super) fn hold_to(&mut self, accepted: &AcceptedAxioms) {
+    pub(super) fn hold_to(
+        &mut self,
+        accepted: &AcceptedAxioms,
+        digest_of: &dyn Fn(&RestedOn) -> Option<String>,
+    ) {
         self.not_accepted = match self.asked_for {
-            true => accepted.lacks(axioms_rested_on([&*self])),
+            true => accepted.lacks_with(axioms_rested_on([&*self]), digest_of),
             false => Vec::new(),
         };
     }

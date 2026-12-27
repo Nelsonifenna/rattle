@@ -1271,3 +1271,225 @@ fn a_list_is_named_for_each_module() {
     assert_eq!([on("Low", "p"), on("Top", "b")], [["a", ""], ["Low.a", ""]]);
     assert_eq!([on("Low", "q"), on("Low", "r")], [["", "hole"]; 2]);
 }
+
+/// Pinning a custom axiom by its elaborated kernel proposition digest accepts the reviewed
+/// proposition, rejects any other proposition under the same name (including operator/context
+/// substitution), rejects malformed specs, and invalidates authorization when trust context changes.
+#[test]
+fn pinned_axiom_digest_accepts_exact_proposition_and_rejects_substitution() {
+    use crate::session::{axiom_digest, parse_axiom_spec};
+
+    assert_eq!(parse_axiom_spec("Low.a"), Ok(("Low.a", None)));
+    assert_eq!(parse_axiom_spec("Low.◌>>=◌"), Ok(("Low.◌>>=◌", None)));
+    assert!(parse_axiom_spec("").is_err());
+    assert!(parse_axiom_spec("=sha256:deadbeef").is_err());
+    assert!(parse_axiom_spec("Low.a=sha256:not-hex").is_err());
+    assert!(parse_axiom_spec("Low.a=sha256:1234").is_err());
+    assert!(parse_axiom_spec("Low.◌>>=◌=sha256:1234").is_err());
+
+    let benign = "axiom pub a : Type 0\n";
+    let benign_top = "pub t : Type 0\nt = Low.a\n";
+    let base = run_over(
+        &[("Low", benign), ("Top", benign_top)],
+        &["Low", "Top"],
+        |o| o,
+    );
+    let digest = axiom_digest(
+        &base.globals,
+        "Low.a",
+        &[],
+        &[],
+        antt_terms::StackBudget::UNLIMITED,
+    )
+    .expect("benign axiom has a digest");
+    assert_eq!(digest.len(), 64);
+
+    // Exact digest (bare or sha256:-prefixed) authorizes the benign proposition.
+    for spec in [format!("Low.a={digest}"), format!("Low.a=sha256:{digest}")] {
+        let ok = run_over(
+            &[("Low", benign), ("Top", benign_top)],
+            &["Low", "Top"],
+            move |opts| CheckOptions {
+                axioms: AcceptedAxioms::Only(vec![spec]),
+                ..opts
+            },
+        );
+        assert_eq!(
+            ok.module("Top").expect("reported").verdict(),
+            Verdict::AcceptedWithAxioms
+        );
+        assert!(ok.module("Top").expect("reported").not_accepted.is_empty());
+    }
+
+    // Same axiom name, different elaborated kernel proposition (⊥) is rejected under the pinned digest.
+    let forged = "axiom pub a : ⊥\n";
+    let forged_top = "pub boom : ⊥\nboom = Low.a\n";
+    let pinned_for_forged = format!("Low.a={digest}");
+    let rejected = run_over(
+        &[("Low", forged), ("Top", forged_top)],
+        &["Low", "Top"],
+        move |opts| CheckOptions {
+            axioms: AcceptedAxioms::Only(vec![pinned_for_forged]),
+            ..opts
+        },
+    );
+    let top = rejected.module("Top").expect("reported");
+    assert_eq!(top.verdict(), Verdict::RejectedUser);
+    assert_eq!(
+        top.not_accepted
+            .iter()
+            .map(|a| a.whole_name())
+            .collect::<Vec<_>>(),
+        vec!["Low.a"]
+    );
+
+    // Operator names containing `=` can be pinned unambiguously with `=sha256:<hex>` or `=<64-hex>`.
+    assert_eq!(
+        parse_axiom_spec(&format!("Low.◌>>=◌=sha256:{digest}")),
+        Ok(("Low.◌>>=◌", Some(digest.as_str())))
+    );
+    assert_eq!(
+        parse_axiom_spec(&format!("Low.◌>>=◌={digest}")),
+        Ok(("Low.◌>>=◌", Some(digest.as_str())))
+    );
+
+    // Malformed digest spec fails closed even when the name matches.
+    let bad_spec = run_over(
+        &[("Low", benign), ("Top", benign_top)],
+        &["Low", "Top"],
+        |opts| CheckOptions {
+            axioms: AcceptedAxioms::Only(vec!["Low.a=sha256:bad".to_string()]),
+            ..opts
+        },
+    );
+    assert_eq!(
+        bad_spec.module("Top").expect("reported").verdict(),
+        Verdict::RejectedUser
+    );
+
+    // Changing enabled native extensions or active plugins invalidates the pinned digest.
+    let digest_with_native = axiom_digest(
+        &base.globals,
+        "Low.a",
+        &["nat"],
+        &[],
+        antt_terms::StackBudget::UNLIMITED,
+    )
+    .expect("digest with native extension");
+    assert_ne!(digest_with_native, digest);
+    let digest_with_plugin = axiom_digest(
+        &base.globals,
+        "Low.a",
+        &[],
+        &["HostPlugin"],
+        antt_terms::StackBudget::UNLIMITED,
+    )
+    .expect("digest with plugin");
+    assert_ne!(digest_with_plugin, digest);
+    let pinned_native = format!("Low.a={digest_with_native}");
+    let native_mismatch = run_over(
+        &[("Low", benign), ("Top", benign_top)],
+        &["Low", "Top"],
+        move |opts| CheckOptions {
+            axioms: AcceptedAxioms::Only(vec![pinned_native]),
+            ..opts
+        },
+    );
+    assert_eq!(
+        native_mismatch.module("Top").expect("reported").verdict(),
+        Verdict::RejectedUser
+    );
+
+    // Changing a referenced definition (unfold target) while keeping the axiom's surface text
+    // identical MUST change the pinned digest and reject the substituted proposition.
+    let target_ok = "pub Target : Type 0\nTarget = Unit {0}\n\naxiom pub a : Target\n";
+    let target_bot = "pub Target : Type 0\nTarget = ⊥\n\naxiom pub a : Target\n";
+    let use_target = "pub u : Low.Target\nu = Low.a\n";
+    let base_ref = run_over(
+        &[("Low", target_ok), ("Top", use_target)],
+        &["Low", "Top"],
+        |o| o,
+    );
+    let ref_digest = axiom_digest(
+        &base_ref.globals,
+        "Low.a",
+        &[],
+        &[],
+        antt_terms::StackBudget::UNLIMITED,
+    )
+    .expect("digest with referenced definition");
+    let pinned_ok = format!("Low.a={ref_digest}");
+    let accepted_ref = run_over(
+        &[("Low", target_ok), ("Top", use_target)],
+        &["Low", "Top"],
+        move |opts| CheckOptions {
+            axioms: AcceptedAxioms::Only(vec![pinned_ok]),
+            ..opts
+        },
+    );
+    assert_eq!(
+        accepted_ref.module("Top").expect("reported").verdict(),
+        Verdict::AcceptedWithAxioms
+    );
+    let substituted = |entry| {
+        run_over(
+            &[("Low", target_bot), ("Top", use_target)],
+            &["Low", "Top"],
+            move |opts| CheckOptions {
+                axioms: AcceptedAxioms::Only(vec![entry]),
+                ..opts
+            },
+        )
+    };
+    let bare = substituted("Low.a".to_owned());
+    assert_eq!(
+        bare.module("Top").expect("reported").verdict(),
+        Verdict::AcceptedWithAxioms
+    );
+    let rejected_ref = substituted(format!("Low.a={ref_digest}"));
+    let top = rejected_ref.module("Top").expect("reported");
+    assert_eq!(top.verdict(), Verdict::RejectedUser);
+    assert_eq!(
+        top.not_accepted
+            .iter()
+            .map(|a| a.whole_name())
+            .collect::<Vec<_>>(),
+        ["Low.a"]
+    );
+}
+
+#[test]
+fn pinned_axiom_loads_opaque_dependencies_on_warm_runs() {
+    let low = "pub T : Type 1\nT = Type 0\n\naxiom pub a : T\n";
+    let base = run_over(&[("Low", low)], &["Low"], |o| o);
+    let digest = crate::session::axiom_digest(
+        &base.globals,
+        "Low.a",
+        &[],
+        &[],
+        antt_terms::StackBudget::UNLIMITED,
+    )
+    .expect("digest of Low.a");
+    let room = Room::new("warm-pin");
+    for name in ["x", "x", "y"] {
+        let top = format!("pub {name} : Low.T\n{name} = Low.a\n");
+        let cached = over(room.0.join("c"), false);
+        let pin = format!("Low.a={digest}");
+        let checked = run_over(
+            &[("Low", low), ("Top", &top)],
+            &["Low", "Top"],
+            move |opts| {
+                cached(CheckOptions {
+                    axioms: AcceptedAxioms::Only(vec![pin]),
+                    ..opts
+                })
+            },
+        );
+        for module in ["Low", "Top"] {
+            assert_eq!(
+                checked.module(module).unwrap().verdict(),
+                Verdict::AcceptedWithAxioms
+            );
+        }
+    }
+}
