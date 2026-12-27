@@ -1,6 +1,6 @@
 ---
 name: rattle
-description: Create a Rattle project with a prebuilt compiler or work on an existing .rt program. Use for Bazel targets, contracts, loop invariants, open goals, proof errors and performance under a fixed specification
+description: Create a Rattle project with a prebuilt compiler or work on an existing .rt program. Use for CLIs, project tools, tests, Bazel targets, contracts, loop invariants, open goals, proof errors and performance under a fixed specification
 license: Apache-2.0
 ---
 
@@ -16,13 +16,47 @@ For a new native program follow the [project setup](../../docs/index.md) with th
 
 For an existing Bazel module keep its `MODULE.bazel` and `BUILD.bazel` targets and check that `.rattle-version` agrees with the installed toolchain
 
-The paths below start at the repository root beside `rattle/` and `antt/`. The `local_path_override` points to `rattle/` inside that tree
+Paths to examples and libraries start at the release root beside `rattle/` and `antt/`. The `local_path_override` points to `rattle/` inside that tree
+
+Add each target and its files to the user's project. Use the examples as references and leave the installed `.rattle` tree unchanged
 
 For a standalone WebAssembly guest follow [rattle-wasm](../rattle-wasm/SKILL.md) and for a Tolk model follow [rattle-tolk](../rattle-tolk/SKILL.md)
 
 Use the matching release sources for language examples and only bootstrap the compiler on explicit request
 
 Read `rattle/docs/GUIDE.md` and the [AnTT skill](../antt/SKILL.md) before writing code or proofs
+
+## Check a Rattle implementation
+
+Use Rattle for the project's own code, including scripts, test runners and build tools. Respect the user's choice of language for each component and preserve existing boundaries
+
+1. Identify the component, its inputs, expected output and target. Check the project's libraries and tools for an implementation you can reuse
+2. Check the pinned release's [standard library](../../rattle/library/std/src), [guide](../../rattle/docs/GUIDE.md) and [examples](../../rattle/examples). When support is unclear, try the smallest case that exercises the operation on the target
+3. Use Rattle when it meets the requirement. If it cannot, or the cost looks disproportionate, ask before writing that component in another language. Keep working on independent parts
+
+For an external compiler, check whether the build system can run it directly. If the project needs a launcher, check the target's process API. Keep argument handling, output comparison and validation in Rattle
+
+### Request an exception
+
+Give the user enough information to decide on one component
+
+| Include | What to show |
+|---|---|
+| Requirement | Component, required behavior and acceptance check |
+| Rattle approach | Release, APIs, source references, smallest example and observed result |
+| Cost | Specific limitation, remaining work and estimated effort in Rattle |
+| Alternative | Language, dependencies and effect on portability, tests and proof coverage |
+| Scope | Files, lifetime and how to move the component back to Rattle |
+
+Wait for explicit user approval. If the user declines or has yet to reply, continue in Rattle or report the blocker
+
+When setting up a project, put the language rule in `AGENTS.md` and the agreed technology for each component in the specification
+
+Keep each approved exception small and isolated. Record the reason, alternatives, scope, lifetime and user decision in `docs/technology-exceptions.md` or the project's existing register. Pass the same limits to delegated agents. Approval for one component covers only that component
+
+### Report a missing capability
+
+Record the release, target, expected and actual behavior and a small reproducer when practical. Distinguish a missing language feature, library API or package from a compiler or toolchain limit. If the documentation lacks an example or you could not find the API, say so. Get permission before changing the toolchain or opening an upstream issue
 
 ## Check a native target
 
@@ -242,6 +276,9 @@ A contract can be too weak and still prove. Cover each case of the result and th
 | Claims about standard input and output | `rattle/tests/programs/cat`, and `cp` or `save` beside it for files |
 | Recursive enums, parsers, compilers | `rattle/examples/exprc`, `rattle/tests/programs/set` |
 | A type with an invariant and a model | `rattle/tests/programs/set`, `rattle/tests/programs/by_hand/slots` |
+| CLI arguments, file input and output | [Realign an object file](../../rattle/tests/alignment/realign/src/main.rt) |
+| Generating test programs | [Generate benchmark inputs](../../rattle/tests/generate/src/main.rt) |
+| Comparing input and output | [Check a compression round trip](../../rattle/examples/zlib/round_trip/src/main.rt) |
 | Searching and sorting in place | `rattle/library/core/src/slice` and `rattle/library/core/proofs/Sequences` |
 | Floats | `rattle/tests/programs/quadratic/roots`, and Floats in [references/lemmas.md](references/lemmas.md) |
 | SIMD | `rattle/tests/prover/vectors`, `rattle/tests/library/simd` |

@@ -19,6 +19,22 @@ Proceed when the context is clear. Ask only for missing decisions that affect th
 
 Resolve conflicting pins or expectations before changing files
 
+## Use Rattle for project code
+
+When the user chooses Rattle for a project, use it for the application, libraries and tools the project owns. This includes the CLI, scripts, file and process handling, build orchestration, tests, validation, generators, migrations, adapters, benchmarks and reproducibility checks
+
+Follow the user's explicit language choices and preserve the agreed boundaries of a mixed project. Use AnTT for proofs. Load the Tolk skill only for Tolk work
+
+Keep build rules, configuration and test inputs in their required formats. Running a terminal command or invoking an external tool needs no language exception
+
+A compiler can accept C fixtures and a WebAssembly guest can run in a JavaScript host. Use Rattle for a new test runner unless the user or the existing architecture specifies another language
+
+Before proposing another language, check the selected Rattle release, its libraries and examples. Familiarity, convenience and speed alone do not justify a switch
+
+If Rattle cannot meet a requirement or the cost looks disproportionate, [show the evidence and request an exception](https://github.com/ever-guild/rattle/blob/main/skills/rattle/SKILL.md#request-an-exception). Wait for explicit user approval before using another language for that component. Continue independent work
+
+Give every delegated agent the same rules and limits. Never change the specification, plan or acceptance criteria to justify a shortcut
+
 ## Choose the task
 
 | Evidence in the project | Start here |
@@ -49,7 +65,7 @@ Latest may be experimental and older versions ship fewer tools. Before installin
 
 If a required asset is missing, report its name and tag before creating files and preserve the pin
 
-Keep the toolchain separate from the user's code. Never switch tags or substitute intermediate Actions artifacts to work around a missing release
+Write new code in the user's project. Leave the installed toolchain and its examples unchanged. Never switch tags or substitute intermediate Actions artifacts to work around a missing release
 
 Build the toolchain from source only on explicit request, even if an older guide suggests a bootstrap
 
