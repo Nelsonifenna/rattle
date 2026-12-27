@@ -1,0 +1,39 @@
+name: Cargo workspaces
+on:
+  pull_request:
+    branches: [main]
+    paths: &inputs
+      - .github/workflows/cargo-workspaces.yml
+      - .github/scripts/cargo-workspaces.sh
+      - antt/**/Cargo.toml
+      - antt/Cargo.lock
+      - rattle/bootstrap/image/**/Cargo.toml
+      - rattle/bootstrap/image/**/*.rs
+      - rattle/compiler/antt-facade/src/**/*.rs
+      - tools/contracts/adapters/acki/*/Cargo.toml
+      - tools/contracts/adapters/acki/*/Cargo.lock
+      - tools/contracts/adapters/acki/*/src/**/*.rs
+      - tools/contracts/templates/acki*/Cargo.toml
+      - tools/contracts/templates/acki*/Cargo.lock
+      - tools/contracts/templates/acki*/src/**/*.rs
+  push:
+    branches: [main]
+    paths: *inputs
+  workflow_dispatch:
+
+concurrency:
+  group: cargo-workspaces-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  metadata:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: bash .github/scripts/cargo-workspaces.sh
