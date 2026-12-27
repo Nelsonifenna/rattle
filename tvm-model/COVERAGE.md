@@ -11,21 +11,25 @@ Aliases in the Fift assembler do not add rows
 | Evidence | All CP0 IDs | In `cp0-arith-v1` |
 |---|---:|---:|
 | Listed | 919 | 12 |
-| Decoded from a request | 12 | 12 |
-| Modelled in AnTT | 0 | 0 |
+| Covered by the P02 decoder | 12 | 12 |
+| Modelled by the executable handler | 12 | 12 |
 | Compared in Lean and Fift | 12 | 12 |
-| In at least one successful program | 11 | 11 |
-| In at least one exceptional program | 5 | 5 |
-| Checked in AnTT | 0 | 0 |
+| Reached in at least one successful program | 12 | 12 |
+| Reached in at least one exceptional program | 12 | 12 |
+| Checked end to end for all inputs | 0 | 0 |
 | Without a local reference vector | 907 | 0 |
 
-An instruction can occur in both successful and exceptional programs
+[P01](CLAIM.md#single-root-boc) checks the input cell and [P02](CLAIM.md#instruction-decoding) covers all 282 legal encodings of the 12 IDs
 
-[P01](CLAIM.md#single-root-boc) checks the input cell before decoding, so its proof leaves the per-instruction counts unchanged
+An ID can occur in programs with different outcomes. A program ending in an exception need not fault at every instruction it reaches
 
-`PUSHNAN` occurs only in V10, where the following `ADD` raises exception 4
+The 24 [fixed requests](fixtures/cp0-arith-v1/vectors.json) cover 14 successful and 10 exceptional exits. The 256 [generated requests](fixtures/cp0-arith-v1/mixed.json) add 144 successes and 112 exceptional exits
 
-The 24 programs cover 14 successful and 10 exceptional exits
+For example, V10 pushes NaN and fails at `ADD`. Program `m006` pushes NaN and completes with two quiet additions
+
+Program `m013` decodes `DUP` after a failing `MULDIVC`. It supplies no execution evidence for `DUP`
+
+The [inventory command](README.md#check-the-saved-results) validates the links and runner results offline. A fresh [batch check](README.md#check-the-regression-corpus) is required for a proof verdict
 
 The [inventory test](../tools/tvm/tests/inventory.test.ts) adds an instruction without a vector to an in-memory copy, then checks that the missing count rises to 908 and the profile totals stay the same
 
@@ -36,8 +40,10 @@ The [inventory test](../tools/tvm/tests/inventory.test.ts) adds an instruction w
 - `index` is a line in [Index.lean](https://github.com/Gusarich/tvm-lean/blob/e1f334f71a06eb507a5459f1376c5f35826ffc77/TvmLean/Spec/Index.lean) and `suite` locates the donor tests
 - `catalogueHandler` names a C++ symbol at the [catalogue implementation revision](https://github.com/ton-blockchain/ton/tree/f58297f1b668c7b49e8b30b65062951ca7c18acc), which the catalogue omits for `EXTCALL`
 - `handler` and `variant` link the selected instructions to [origins.json](origins.json) by ID, including the Lean source digest, register effects, control flow, gas scope and C++ symbol checked in the [runner revision](https://github.com/ton-blockchain/ton/tree/0488cdb7cd63d23a7b06df1d0ff009195c5f335d)
-- `positive` and `controls` link to [requests and expected values](fixtures/cp0-arith-v1/vectors.json) and [raw runner results](fixtures/cp0-arith-v1/captures.json) by vector ID
-- `references` counts runners used for the whole program, while `antt`, `proofRoots`, `assumptions` and `limitation` describe the current scope of verification
+- `positive` and `controls` name reached examples in the [original](fixtures/cp0-arith-v1/captures.json) and [generated](fixtures/cp0-arith-v1/mixed-captures.json) runner outputs
+- `decoder` lists the exact encodings, operation constructor, P02 roots and joint root for the [concrete programs](CLAIM.md#concrete-programs)
+- `references` lists the runners, `antt` names the handler and `assumptions` gives the profile, environment and native extension
+- `proofRoots` remains empty until general execution proofs are available for the ID. `limitation` distinguishes decoding and examples from wider support
 
 The older [ton-org catalogue](https://github.com/ton-org/tvm-spec/tree/a9d4fb91bca3a9e53a572912c5d6648ad756f28a) is retained as a historical reference
 

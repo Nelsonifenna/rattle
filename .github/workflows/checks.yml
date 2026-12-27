@@ -323,8 +323,12 @@ jobs:
           npm ci --prefix ../tolk --ignore-scripts --no-audit --no-fund
           npm ci --ignore-scripts --no-audit --no-fund
           npm run typecheck
-          set -o pipefail
-          node_modules/.bin/tsc --listFilesOnly | (cd ../.. && cargo run -q --locked --offline --manifest-path tools/ci/Cargo.toml -- tvm-inputs)
+          # Check proof sources, schemas and recorded runs outside the TypeScript import graph too.
+          inputs="$RUNNER_TEMP/tvm-inputs"
+          node_modules/.bin/tsc --listFilesOnly > "$inputs"
+          cd ../..
+          git ls-files --format="$PWD/%(path)" -- tools/tvm tvm-model spec/tvm.spec.md spec/k.spec.md >> "$inputs"
+          cargo run -q --locked --offline --manifest-path tools/ci/Cargo.toml -- tvm-inputs < "$inputs"
       - name: Run TVM unit tests
         working-directory: tools/tvm
         run: |
@@ -346,11 +350,13 @@ jobs:
         run: |
           (cd antt && cargo build --locked --package antt --package antt-core --bin antt --bin antt-core)
           node tools/tvm/rounding.ts --antt antt/target/debug/antt
-      - name: Check P01 against the independent consumer and both kernels
+      - name: Check P01, P02 and all 280 concrete programs with both kernels
         env:
           RATTLE_TVM_ANTT: antt/target/debug/antt
           RATTLE_TVM_CORE: antt/target/debug/antt-core
-        run: node --test tools/tvm/tests/p01.test.ts
+        run: |
+          node --test --test-concurrency=1 tools/tvm/tests/p01.test.ts \
+            tools/tvm/tests/p02.test.ts tools/tvm/tests/mixed.test.ts
       - name: Compare all steps and reject two changed rules
         run: |
           node tools/tvm/cli.ts steps --antt antt/target/debug/antt --json > "$RUNNER_TEMP/steps.json"

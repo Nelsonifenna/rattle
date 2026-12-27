@@ -25,7 +25,7 @@ A timeout, cutoff, invalid capture or failed runner leaves the comparison incomp
 
 ## Limits
 
-Only one ordinary, byte-aligned code cell without references, the [12 encodings](profiles/cp0-arith-v1.json) and the [specified initial stack and environment](../spec/tvm.spec.md#input-domain) are in scope
+Only one ordinary, byte-aligned code cell without references, the [12 instruction IDs](profiles/cp0-arith-v1.json) and the [specified initial stack and environment](../spec/tvm.spec.md#input-domain) are in scope
 
 The TON build uses global version 19 in mode 60
 
@@ -73,6 +73,50 @@ The trusted inputs are the reviewed definitions, the two AnTT kernels, the nativ
 The driver checks request syntax and instruction membership separately
 
 P01 establishes no instruction result, cell hash theorem, gas or commit rule, contract equivalence or profile acceptance
+
+## Instruction decoding
+
+[P02](../spec/tvm.spec.md#7-required-antt-statements) covers the 12 IDs in [cp0-arith-v1](profiles/cp0-arith-v1.json), with 16 tiny encodings, 256 signed bytes and 10 fixed encodings
+
+[Decode](antt/src/Decode.antt) proves one-instruction properties. [Stream](antt/src/Stream.antt) lifts them to lists of instructions
+
+The [consumer](consumer/src/P02.antt) states its own encoding table, admitted operands, widths and list equations. It imports the executable decoder and checks the producer's proofs at those types
+
+| Consumer roots under `TvmConsumer.P02` | Checked statement |
+|---|---|
+| `reads`, `consumes` | Every admitted encoding decodes to its operation with any suffix, consumes 8 or 16 bits and leaves that exact suffix |
+| `unique`, `classify` | Equal prefixed byte strings force equal operations and suffixes. A nonempty octet stream starts with an admitted encoding or decodes to `unknown` |
+| `tiny-value`, `signed-value` | The low nibble wraps at 11 and the signed byte wraps at 128 |
+| `exact`, `serialized` | Complete decoding of octets is equivalent to re-encoding an admitted list. A validated BoC contains exactly that encoding |
+| `measure`, `unique-stream` | The instruction count is bounded by the payload length, widths sum to its bit size and the operation list is unique |
+| `unsupported`, `reject-suffix`, `preflight` | An unknown head fails. No admitted prefix rescues a bad suffix. Execution on such a payload yields `incomplete 0` for all fuel, gas and stacks |
+| `instantiate` | The concrete bytes, instruction count, operations, bit offsets, widths, wire bytes and signed operands agree with the listing |
+
+The [driver](../tools/tvm/lib/p02.ts) reads back the two generated lists and checks them against the payload before invoking AnTT
+
+The [seven P01 roots](#single-root-boc), these fourteen roots and `TvmConsumer.Listing.checked` bind the [witness](schemas/p02-witness.schema.json) to a concrete request
+
+The default return after the last byte contributes no encoded operation. The [boundary cases](consumer/src/DecodeBoundaries.antt) include the empty stream, sign changes, neighboring opcodes, truncation and bad suffixes behind faults
+
+## Concrete programs
+
+[Batch generation](../tools/tvm/lib/batch.ts) produces a separate literal, listing and equality for each fixed and generated request
+
+`TvmConsumer.Batch.checked` pairs each P02 claim with an equality between `tvm.Program.program` on the original code cell, fuel, gas and initial stack and the expected list of marks
+
+Each mark records the bit cursor, cumulative gas, raw operation and top-first stack before a step. The last mark carries the halt result and commit flag or the gas charge on exhaustion
+
+The [candidate trace](../tools/tvm/lib/run.ts) supplies the expected marks. The two kernels check these closed equations by reduction, including all 280 inputs in one conjunction
+
+The driver reads the type of the checked root back from `antt-core --show`. For every position it requires the matching literal, byte and instruction counts, listing and trace exactly once
+
+[Comparison](../tools/tvm/lib/mixed.ts) checks final exit, stack and gas against both runners, the empty-cell projection against Fift, and the step count, raw exit, remaining gas, live cells and commit information against Lean
+
+The case names and hashes stay outside the terms. The adapter that reads the requests, emits the terms, projects the trace and reads the runner outputs remains trusted, as do the [P01 dependencies](#single-root-boc)
+
+[Controls](../tools/tvm/tests/mixed.test.ts) replace 42 with 43 and 317 with 318, drop a step, swap stack values, change the gas charge and claim a commit after exhaustion
+
+The equations cover the listed inputs and mark projection. They leave the general transition relation, exception and commit expansion, sufficient fuel, end-to-end equivalence and acceptance receipt open
 
 ## Cell reads and a fixed branch
 
@@ -165,7 +209,7 @@ The general proofs depend on AnTT and its native natural number extension
 
 They cover the mathematical operations and local handlers, with no claim about decoding or a complete VM run
 
-T2 and T3 add the checked decoder, transitions, trace consumer and acceptance tests specified in the [TVM plan](../spec/tvm.spec.md#9-delivery-and-tests)
+T2 and T3 still require the general transitions, trace consumer and acceptance tests in the [TVM plan](../spec/tvm.spec.md#9-delivery-and-tests)
 
 At T0 the reference report has `proof=not-run`, `coreRecheck=not-run`, `traceVerification=not-run`, no theorem roots and `acceptance=pending`
 

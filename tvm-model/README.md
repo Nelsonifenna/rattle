@@ -14,13 +14,13 @@ npm test --prefix tools/tvm
 node tools/tvm/cli.ts inventory --check --json
 ```
 
-The last command checks the [source lock](sources.lock.json), the CP0 fingerprint and the saved results of [24 programs](fixtures/cp0-arith-v1/vectors.json)
+The last command checks the [source lock](sources.lock.json), the CP0 fingerprint and saved results for [24 fixed programs](fixtures/cp0-arith-v1/vectors.json) and [256 mixed programs](fixtures/cp0-arith-v1/mixed.json)
 
 It works offline with the TVM dependencies installed, without Lean, Fift or Acton
 
 Omit `--sources` for the offline check. An empty `--sources` value gives exit `2`
 
-The [coverage table](COVERAGE.md) explains why 12 comparisons by instruction ID give 11 IDs in successful programs and zero checked theorems
+The [coverage table](COVERAGE.md) separates the [decoder proof](#check-the-instruction-stream), [concrete program checks](#check-the-regression-corpus) and general instruction semantics
 
 ## Run an arithmetic program
 
@@ -121,6 +121,76 @@ If `antt` exits successfully but the fresh cache lacks `TvmConsumer.P01.oantt` o
 Neither a rejection nor an inconclusive check writes a witness
 
 The check covers the [BoC format](CLAIM.md#single-root-boc) only
+
+## Check the instruction stream
+
+Use the [P02 consumer](consumer/src/P02.antt) with the same matching checker pair and dependencies as [P01](#check-the-code-cell)
+
+```bash
+work=$(mktemp -d)
+request=tvm-model/fixtures/cp0-arith-v1/add42.json
+node tools/tvm/p02.ts check --request "$request" --antt "$ANTT_BIN" --core "$ANTT_CORE_BIN" \
+    --witness "$work/p02.json" --json > "$work/report.json"
+jq '.instructions' "$work/p02.json"
+pin=$(jq -er .witnessSha256 "$work/report.json")
+node tools/tvm/p02.ts replay --request "$request" --witness "$work/p02.json" \
+    --witness-sha256 "$pin" --json
+```
+
+| Bit offset | Width | Bytes | ID | Operand |
+|---:|---:|---|---|---:|
+| 0 | 16 | `8014` | `PUSHINT_8` | 20 |
+| 16 | 16 | `8016` | `PUSHINT_8` | 22 |
+| 32 | 8 | `a0` | `ADD` | `null` |
+
+The [witness](schemas/p02-witness.schema.json) contains the original BoC, payload, three instructions and total width of 40 bits
+
+A replacement such as `80158015a0` leaves the same integer 42 on the stack, but changes the first two instructions
+
+The checker requires all [22 roots](CLAIM.md#instruction-decoding), including the exact byte and instruction lists, with no axioms
+
+An unknown or truncated suffix fails before execution, even if an earlier instruction would throw or exhaust the gas budget
+
+P01 and P02 use the same [checker driver](../tools/tvm/lib/consumer.ts). It checks the staged files after each tool invocation. A missing object or a change to the proof inputs gives exit 5 and leaves the witness unwritten
+
+Keep the original request and the external digest. Replay checks every field against the request, the reviewed source trees and regenerated literals offline. A successful replay reports `proof=not-run` and `coreRecheck=not-run`
+
+## Check the regression corpus
+
+[Replay](../tools/tvm/mixed.ts) compares the 24 fixed requests and [256 generated programs](fixtures/cp0-arith-v1/mixed.json) with their saved Lean and Fift outputs. It requires Node.js and the installed dependencies
+
+```bash
+node tools/tvm/mixed.ts replay --json
+node tools/tvm/mixed.ts check --antt "$ANTT_BIN" --core "$ANTT_CORE_BIN" --json
+```
+
+The second command also checks the [joint theorem](CLAIM.md#concrete-programs) for all 280 cases in one isolated project and rechecks it in both kernels
+
+Compare `generatedSha256` for the generated terms and `resultsSha256` for the candidate traces and observations across runs
+
+The [generator](../tools/tvm/lib/generator.ts) uses seed `0xc0de0013`. It permutes all 256 signed bytes and pairs each tiny byte with 16 instruction sequences
+
+The [manifest](schemas/mixed.schema.json) fixes the order from `m000` through `m255`, full code cells, stacks, gas and fuel. The [capture schema](schemas/mixed-captures.schema.json) requires both runner records for every input
+
+To repeat the generated programs with [local builds](#build-the-runners), record the exact Fift binary digest separately and use a new output file
+
+```bash
+work=$(mktemp -d)
+fift=$(sha256sum < "$TON_FIFT_BIN" | cut -d' ' -f1)
+node tools/tvm/mixed.ts capture --sources "$TVM_SOURCES" --output "$work/runs.json" \
+    --fift-sha256 "$fift" --json > "$work/report.json"
+pin=$(jq -er .capturesSha256 "$work/report.json")
+node tools/tvm/mixed.ts replay --captures "$work/runs.json" --captures-sha256 "$pin" \
+    --fift-sha256 "$fift" --json
+```
+
+The 24 original cases still use their [pinned records](fixtures/cp0-arith-v1/captures.json). Use [corpus.ts](#compare-and-replay) to regenerate those separately
+
+The [new captures](fixtures/cp0-arith-v1/mixed-captures.json) use the same TON revision and the local build identified by `fift.mixedBuildSha256` in the [source lock](sources.lock.json)
+
+The capture command saves the raw runner outputs before comparing them. Exit 4 gives the first differing input, the local trace prefix and the differing final field. Neither runner exposes intermediate states in this mode
+
+Exit 5 covers incomplete evidence, including stale digests, missing cases, cutoffs and runner failures
 
 ## Compare individual steps
 
