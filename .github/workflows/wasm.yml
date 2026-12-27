@@ -33,13 +33,19 @@ jobs:
       suites: ${{ steps.select.outputs.suites }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
+        id: checkout
+        timeout-minutes: 1
+        continue-on-error: true
+        with: &selection_checkout
           persist-credentials: false
           fetch-depth: 2
           sparse-checkout: |
             .github
             tools/ci
             tools/wasm/tests
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        if: steps.checkout.outcome == 'failure'
+        with: *selection_checkout
       - id: select
         name: Select WASM checks
         env:

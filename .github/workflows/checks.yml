@@ -45,7 +45,10 @@ jobs:
       tvm: ${{ steps.select.outputs.tvm }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
+        id: checkout
+        timeout-minutes: 1
+        continue-on-error: true
+        with: &selection_checkout
           persist-credentials: false
           # Fetch both parents of the tested PR merge
           fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 0 }}
@@ -53,6 +56,9 @@ jobs:
             .github
             tools/ci
             tools/wasm/tests
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.checkout.outcome == 'failure'
+        with: *selection_checkout
       - id: select
         name: Select checks
         env:

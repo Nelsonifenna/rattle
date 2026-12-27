@@ -24,7 +24,33 @@ permissions:
   contents: read
 
 jobs:
+  changes:
+    name: Select CodeQL languages
+    runs-on: ubuntu-24.04
+    outputs:
+      languages: ${{ steps.select.outputs.languages }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        id: checkout
+        timeout-minutes: 1
+        continue-on-error: true
+        with: &selection_checkout
+          persist-credentials: false
+          fetch-depth: 2
+          sparse-checkout: tools/ci
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        if: steps.checkout.outcome == 'failure'
+        with: *selection_checkout
+      - id: select
+        run: |
+          args=()
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            args=(HEAD^1 HEAD)
+          fi
+          cargo run -q --locked --offline --manifest-path tools/ci/Cargo.toml -- codeql "${args[@]}"
+
   analyze:
+    needs: changes
     name: Analyze (${{ matrix.language }})
     runs-on: ubuntu-24.04
     timeout-minutes: 90
@@ -36,7 +62,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        language: [actions, c-cpp, go, java-kotlin, javascript-typescript, python, rust]
+        language: ${{ fromJSON(needs.changes.outputs.languages) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
