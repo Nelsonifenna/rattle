@@ -111,7 +111,7 @@ jobs:
             tools/tolk/verification-summary.json
             tools/tolk/accounting-summary.json
 
-  coverage-typescript:
+  unit:
     if: inputs.unit || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -129,23 +129,9 @@ jobs:
         run: |
           bash tools/tolk/tests/compat/installer.sh
           bash tools/tolk/tests/compat/compiler.sh
-      - name: Check contracts and codecs with coverage
+      - name: Check contracts and codecs
         working-directory: tools/tolk
         run: |
           npm ci --ignore-scripts --no-audit --no-fund
           npm run typecheck
-          bash tests/check.sh
-          bash tests/compat/accounting.sh
-          npm run test:coverage
-      - name: Convert the lcov report to Cobertura
-        working-directory: tools/tolk
-        run: |
-          python3 -m pip install --quiet lcov_cobertura==2.1.1
-          sed -i 's|^SF:src/|SF:tools/tolk/src/|' coverage/lcov.info
-          python3 -m lcov_cobertura coverage/lcov.info --output coverage/cobertura.xml
-      - name: Upload coverage artifact
-        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: coverage-report-typescript
-          path: tools/tolk/coverage/cobertura.xml
+          npm test

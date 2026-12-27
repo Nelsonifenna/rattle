@@ -36,7 +36,6 @@ _FILES = {
     ],
     "scripts": [
         "tools/tolk/tests/compat/compiler.sh",
-        ".coveragerc",
     ],
     "settlement": [
         "tools/tolk/tests/compat/settlement.ts",

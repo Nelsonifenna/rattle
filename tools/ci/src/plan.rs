@@ -57,7 +57,7 @@ fn sources(expr: &str) -> Result<Set<String>> {
         .collect())
 }
 fn input_labels<'a>(p: &'a str, declared: &Set<String>) -> Result<Vec<&'a str>> {
-    if (p.contains('/') || p == ".coveragerc")
+    if p.contains('/')
         && declared.contains(p)
         && p.bytes()
             .all(|b| b.is_ascii_alphanumeric() || b"/._-".contains(&b))
