@@ -20,6 +20,11 @@ TOLK_GUIDES = {
     "tools/tolk/research/accounting/README.md", "tools/tolk/research/evaa/README.md",
     "tools/tolk/research/moon/README.md",
 }
+GUIDES = TOLK_GUIDES | {
+    "tools/contracts/README.md", "tools/contracts/adapters/acki/stand/README.md",
+    "tools/contract-upgrade/README.md", "tools/wasm/README.md",
+    "tools/wasm/examples/credit/README.md", "tools/wasm/tests/ffi/README.md",
+}
 ALL = {
     "lint": "Workflow and shell lint",
     "python": "CI tests and Python coverage",
@@ -57,6 +62,12 @@ def compiler_changed(base):
 
 def guide_examples(revision, path):
     # The selection job checks out only .github, so read both blobs from Git.
+    if path.startswith("docs/"):
+        # A new or deleted Markdown page has no examples on the missing side.
+        # Distinguish an absent path from a failed object lookup.
+        if not subprocess.check_output(["git", "--literal-pathspecs", "ls-tree", "-z",
+                                        revision, "--", path]):
+            return []
     data = subprocess.check_output(["git", "cat-file", "blob", f"{revision}:{path}"],
                                    stderr=subprocess.DEVNULL)
     if b"\0" in data:
@@ -68,7 +79,7 @@ def guide_examples(revision, path):
         if "```" in line or "~~~" in line:
             if inside and line != "```":
                 return None
-            if not inside and line not in {"```bash", "```sh", "```js", "```json", "```text"}:
+            if not inside and line not in {"```bash", "```sh", "```js", "```json", "```text", "```http"}:
                 return None
             inside = not inside
             examples.append(line)
@@ -76,7 +87,7 @@ def guide_examples(revision, path):
             examples.append(line)
         elif line.startswith(("    ", "\t")):
             return None
-    return examples if examples and not inside else None
+    return None if inside or (not examples and path in TOLK_GUIDES) else examples
 
 
 def prose_only(base, path):
@@ -89,6 +100,9 @@ def prose_only(base, path):
 
 
 def affected(path):
+    if path in {".github/workflows/cargo-workspaces.yml", ".github/scripts/cargo-workspaces.sh"}:
+        # The dedicated Cargo workflow checks the manifests independently.
+        return {"lint"}
     if path.startswith("tools/contract-upgrade/"):
         return {"callers"}
     if path.startswith(("tools/tvm/", "tvm-model/")) or path in {"spec/tvm.spec.md", "spec/k.spec.md"}:
@@ -170,21 +184,36 @@ def affected(path):
     return None
 
 
-def plan(event, base, wasm):
+def merge_base_for_pr(head):
+    # The event base can lag behind the main revision GitHub actually merged.
+    # Only use the first parent if the second matches the submitted PR head.
+    parents = subprocess.check_output(["git", "show", "-s", "--format=%P", "HEAD"],
+                                      text=True).split()
+    if len(parents) != 2 or parents[1] != head:
+        raise ValueError("Unexpected PR merge parents")
+    return parents[0]
+
+
+def plan(event, base, wasm, *, pr_head=None):
     reasons = {}
     guide_checks = set()
     if event not in {"pull_request", "push"}:
         reasons = dict.fromkeys(ALL, "Manual run")
     else:
         try:
+            if event == "pull_request" and pr_head is not None:
+                base = merge_base_for_pr(pr_head)
             if not base or not base.strip("0"):
                 raise ValueError("No previous commit")
             for path in diff(base):
+                # Keep the full fallback for unfamiliar examples and non-Markdown inputs.
+                if path.startswith("docs/") and path.endswith(".md") and prose_only(base, path):
+                    continue
                 checks = affected(path)
                 if checks is None:
                     reasons = dict.fromkeys(ALL, "Unclassified change")
                     break
-                if path in TOLK_GUIDES and prose_only(base, path):
+                if path in GUIDES and prose_only(base, path):
                     guide_checks.update(checks)
                     continue
                 for check in checks:
@@ -221,7 +250,8 @@ if __name__ == "__main__":
     elif sys.argv[1:] == ["helpers"]:
         check_helpers()
     else:
-        decisions = plan(os.environ["GITHUB_EVENT_NAME"], os.environ.get("BASE_SHA"), "--wasm" in sys.argv)
+        decisions = plan(os.environ["GITHUB_EVENT_NAME"], os.environ.get("BASE_SHA"), "--wasm" in sys.argv,
+                         pr_head=os.environ.get("PR_HEAD_SHA", ""))
         with (open(os.environ["GITHUB_OUTPUT"], "a") as out,
               open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary):
             report(decisions, out, summary)

@@ -23,6 +23,43 @@ class SelectionTest(unittest.TestCase):
         self.assertEqual(self.checks("docs/install", "docs/llms.txt"), {"installer", "callers"})
         self.assertEqual(self.checks("spec/tolk.spec.md"), {"unit"})
 
+    def test_cargo_has_its_own_workflow(self):
+        files = [".github/workflows/cargo-workspaces.yml", ".github/scripts/cargo-workspaces.sh"]
+        for event in ("pull_request", "push"):
+            for path in files:
+                self.assertEqual(self.checks(path, event=event), {"lint"})
+        self.assertEqual(self.checks(*files, wasm=False), {"lint"})
+        self.assertEqual(self.checks(*files, "tools/tvm/cli.ts"), {"lint", "tvm"})
+        self.assertEqual(self.checks(*files, "tools/wasm/host.mjs"), {"lint", "wasm"})
+        self.assertEqual(self.checks(*files, ".github/scripts/ci.py"), set(ci.ALL))
+        self.assertEqual(self.checks(*files, ".github/workflows/unknown.yml"), set(ci.ALL))
+
+    def test_docs_prose_and_examples(self):
+        page = "docs/new page.md"
+        text = b"Overview"
+        example = b"```sh\nrun-example\n```\n"
+        for blobs in ([b"", b"path", text], [b"path", text, b""],
+                      [b"path", example, b"path", example + text]):
+            with patch.object(ci.subprocess, "check_output", side_effect=blobs):
+                self.assertEqual(self.checks(page, "tools/tvm/cli.ts"), {"tvm"})
+        for blobs in ([b"", b"path", example], [b"path", example, b""],
+                      [b"path", text, b"path", b"    command"],
+                      [subprocess.CalledProcessError(1, "git")]):
+            with patch.object(ci.subprocess, "check_output", side_effect=blobs):
+                self.assertEqual(self.checks(page), set(ci.ALL))
+        self.assertEqual(self.checks("docs/new.sh"), set(ci.ALL))
+
+    def test_other_guides_keep_example_checks(self):
+        for guide in ci.GUIDES - ci.TOLK_GUIDES:
+            example = b"```sh\nrun-example\n```\n"
+            with patch.object(ci.subprocess, "check_output", side_effect=[example, example + b"More"]):
+                self.assertEqual(self.checks(guide, "docs/install"), {"installer", "callers"})
+            with patch.object(ci.subprocess, "check_output", side_effect=[example, example + b"More"]):
+                self.assertEqual(self.checks(guide), set())
+            with patch.object(ci.subprocess, "check_output", side_effect=[example, example + example]):
+                self.assertEqual(self.checks(guide), ci.affected(guide))
+        self.assertEqual(self.checks("tools/contracts/tests/fixtures/avm/LICENSE.md"), {"contracts"})
+
     def test_tolk_guide_prose_keeps_mixed_changes_and_specs(self):
         guide = "tools/tolk/research/evaa/README.md"
         with patch.object(ci, "guide_examples", return_value=["rattle-tolk check"]):
@@ -131,6 +168,20 @@ class SelectionTest(unittest.TestCase):
             self.assertEqual(selected(ci.plan("pull_request", "missing", True)), set(ci.ALL))
             with self.assertRaises(subprocess.CalledProcessError):
                 ci.compiler_changed("missing")
+
+    def test_pr_uses_the_tested_merge_parent(self):
+        for wasm in (True, False):
+            with patch.object(ci.subprocess, "check_output", return_value="current topic\n"), \
+                    patch.object(ci, "diff", return_value=["tools/contracts/src/main.rs"]) as diff:
+                decisions = ci.plan("pull_request", "stale", wasm, pr_head="topic")
+                diff.assert_called_once_with("current")
+                self.assertEqual(selected(decisions), {"contracts"})
+
+    def test_unexpected_pr_checkout_keeps_full_checks(self):
+        for parents in ("", "single", "main other", "main topic extra"):
+            with patch.object(ci.subprocess, "check_output", return_value=parents):
+                self.assertEqual(selected(ci.plan("pull_request", "stale", True, pr_head="topic")),
+                                 set(ci.ALL))
 
     def test_push_respects_existing_event_policy(self):
         self.assertEqual(self.checks("tools/tolk/src/cli.ts", event="push"), {"unit"})
