@@ -73,14 +73,16 @@ fn bazel() -> Command {
     }
     cmd
 }
-fn package() -> Result<()> {
+fn native_smoke() -> Result<()> {
     run(bazel().current_dir("rattle").args([
         "test",
         "--jobs=2",
         "--define",
         "checked=off",
         "//tests/programs/cat:cat_test",
-    ]))?;
+    ]))
+}
+fn archive() -> Result<()> {
     let dir = Path::new("rattle/build");
     fs::write(dir.join("REVISION"), rev("HEAD")? + "\n")?;
     let archive = "rattle-linux-x86_64.tar.gz";
@@ -108,7 +110,12 @@ fn main() -> Result<()> {
         }
         Some("tvm-inputs") => plan::tvm(io::stdin().lines().collect::<io::Result<_>>()?),
         Some("impact") if rest.len() == 4 => impact::compare(rest),
-        Some("package") if rest.is_empty() => package(),
+        Some("native-smoke") if rest.is_empty() => native_smoke(),
+        Some("archive") if rest.is_empty() => archive(),
+        Some("package") if rest.is_empty() => {
+            native_smoke()?;
+            archive()
+        }
         Some("documentation") => documentation::validate(),
         Some("helpers") => {
             for dir in inputs::AUX {
@@ -119,7 +126,7 @@ fn main() -> Result<()> {
             Ok(())
         }
         Some("release") => release(rest),
-        _ => Err("expected affected, verify, compiler, documentation, helpers, tvm-inputs, impact, package or release".into()),
+        _ => Err("expected affected, verify, compiler, documentation, helpers, tvm-inputs, impact, native-smoke, archive, package or release".into()),
     }
 }
 

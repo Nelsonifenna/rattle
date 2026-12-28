@@ -333,6 +333,12 @@ pub fn verify() -> Result<()> {
             "rattle/tests/programs/hello/output",
             "acceptance accounting bootstrap wasm",
         ),
+        ("antt/docs/tooling.md", ""),
+        ("antt/docs/soundness-record.md", "installer wasm"),
+        (
+            "antt/crates/antt-elab/src/session/graph.rs",
+            "acceptance accounting antt bootstrap tvm wasm",
+        ),
         ("antt/tools/abc.py", "helpers"),
         ("README.md", ""),
     ] {

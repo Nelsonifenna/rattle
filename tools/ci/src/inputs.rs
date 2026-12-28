@@ -14,11 +14,15 @@ pub fn auxiliary(p: &str) -> bool {
             && AUX.iter().any(|d| p.starts_with(d))
             && !p.starts_with("antt/tools/agda2antt/"))
 }
+fn antt_docs(p: &str) -> bool {
+    p.starts_with("antt/docs/") && p.ends_with(".md")
+}
 pub fn native(p: &str) -> bool {
     ["antt/", "rattle/", "x86-model/"]
         .iter()
         .any(|d| p.starts_with(d))
         && !auxiliary(p)
+        && !antt_docs(p)
 }
 pub fn fixture(p: &str) -> bool {
     p.starts_with("rattle/tests/programs/")
@@ -85,7 +89,8 @@ pub fn labels(p: &str) -> Option<&'static [&'static str]> {
     Some(match p {
         DEMO => &["demo"],
         _ if auxiliary(p) => &["auxiliary"],
-        "antt/docs/soundness-record.md" => &["antt_source", "notes"],
+        "antt/docs/soundness-record.md" => &["notes"],
+        _ if antt_docs(p) => &[],
         _ if under("antt/") => &["antt_source"],
         _ if under("rattle/tests/first_programs/") => &["native", "archive"],
         _ if native(p) => &["native"],
@@ -128,6 +133,16 @@ mod tests {
         assert_ne!(examples(p, src), examples(p, "```sh\nrun\n```"));
         assert_eq!(examples(p, "text"), None);
         assert!(examples("skills/rattle/SKILL.md", "```rattle\ncode\n```").is_some());
+    }
+    #[test]
+    fn antt_docs_do_not_rebuild_the_compiler() {
+        for p in ["antt/docs/tooling.md", "antt/docs/guide/intro.md"] {
+            assert!(!native(p));
+            assert_eq!(labels(p), Some([].as_slice()));
+        }
+        assert!(!native("antt/docs/soundness-record.md"));
+        assert!(native("antt/docs/primer/src/Cubes.antt"));
+        assert!(native("antt/crates/antt-elab/src/session/graph.rs"));
     }
     #[test]
     fn native_inputs() {

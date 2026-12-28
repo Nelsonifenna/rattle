@@ -10,6 +10,10 @@ compiler_matches() {
 if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
     revision=669308c93895f194ade562d7de490e4549706eea
     matching=$(compiler_matches "$revision")
+    if [[ ${1:-} == --bootstrap-only && $matching == true ]]; then
+        echo "matching=true" >> "$GITHUB_OUTPUT"
+        exit 0
+    fi
     prefix="$RUNNER_TEMP/rattle-reference"
     bash docs/install --tag 1.0.0-alpha.1 --prefix "$prefix"
     src="$prefix/share/rattle/1.0.0-alpha.1/source"

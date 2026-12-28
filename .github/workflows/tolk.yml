@@ -18,8 +18,120 @@ permissions:
   attestations: read
 
 jobs:
-  verify:
+  compiler:
+    outputs:
+      matching: ${{ steps.compiler.outputs.matching }}
+      archive: ${{ steps.upload.outputs.artifact-id }}
+      digest: ${{ steps.pack.outputs.digest }}
+      key: ${{ steps.inputs.outputs.key }}
+      hit: ${{ steps.restore.outputs.cache-hit }}
     if: inputs.acceptance || inputs.accounting || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - run: .github/scripts/runner.sh
+      - name: Prepare the pinned compiler and compare its inputs
+        id: compiler
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/tolk-compiler.sh --bootstrap-only
+      - name: Identify compiler inputs within this PR
+        id: inputs
+        if: github.event_name == 'pull_request' && steps.compiler.outputs.matching == 'false'
+        env:
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          set -o pipefail
+          manifest="$RUNNER_TEMP/compiler-inputs"
+          {
+            git ls-files --stage -z -- antt ':(exclude,glob)antt/docs/**/*.md'
+            git ls-tree HEAD -- rattle x86-model tools/ci docs/install .github/workflows/tolk.yml \
+              .github/scripts/{runner.sh,tolk-compiler.sh,tolk-tools.sh,verify_build.py,tolk-package.sh}
+            sha256sum < "$RATTLE_SOURCE/rattle/build/rattle"
+            (cd antt && rustc -Vv)
+          } > "$manifest"
+          digest=$(sha256sum "$manifest" | cut -d' ' -f1)
+          echo "key=tolk-ubuntu24-x64-pr-$PR-$digest" >> "$GITHUB_OUTPUT"
+      - name: Restore only the compiler from the same PR
+        id: restore
+        if: steps.inputs.outputs.key != ''
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          key: ${{ steps.inputs.outputs.key }}
+          path: ${{ runner.temp }}/tolk-compiler
+      - name: Build or restore the changed compiler
+        if: steps.compiler.outputs.matching == 'false'
+        env:
+          HIT: ${{ steps.restore.outputs.cache-hit }}
+          KEY: ${{ steps.inputs.outputs.key }}
+        run: |
+          rattle/bootstrap/notices.sh
+          cache="$RUNNER_TEMP/tolk-compiler"
+          if [[ $HIT == true ]]; then
+            test -f "$cache/rattle" && test ! -L "$cache/rattle" || exit 1
+            (cd "$cache" && echo "$KEY" | cmp - inputs && sha256sum --check SHA256SUMS)
+            install "$cache/rattle" rattle/build/rattle
+          else
+            rattle/bootstrap.sh "$RATTLE_SOURCE/rattle/build/rattle"
+          fi
+      - name: Package the compiler for both checks
+        id: pack
+        if: steps.compiler.outputs.matching == 'false'
+        run: |
+          cargo run -q --locked --offline --manifest-path tools/ci/Cargo.toml -- archive
+          mkdir incoming
+          cp rattle/build/{rattle-linux-x86_64.tar.gz,SHA256SUMS} incoming/
+          python3 .github/scripts/verify_build.py
+          echo "digest=$(cut -d' ' -f1 incoming/SHA256SUMS)" >> "$GITHUB_OUTPUT"
+      - id: upload
+        if: steps.compiler.outputs.matching == 'false'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: tolk-compiler-${{ github.run_attempt }}
+          path: incoming/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  native:
+    needs: compiler
+    if: needs.compiler.outputs.matching == 'false'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: .github/scripts/runner.sh
+      - run: .github/scripts/tolk-tools.sh bazel
+      - &download
+        if: needs.compiler.outputs.matching == 'false'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          artifact-ids: ${{ needs.compiler.outputs.archive }}
+          merge-multiple: true
+          path: incoming
+          digest-mismatch: error
+      - &check
+        name: Verify the exact compiler archive
+        if: needs.compiler.outputs.matching == 'false'
+        env:
+          DIGEST: ${{ needs.compiler.outputs.digest }}
+        run: |
+          echo "$DIGEST  incoming/rattle-linux-x86_64.tar.gz" | sha256sum --check
+          python3 .github/scripts/verify_build.py
+      - name: Test cat with the packaged compiler
+        run: |
+          mkdir -p rattle/build
+          tar -xzf incoming/rattle-linux-x86_64.tar.gz -C rattle/build
+          cargo run -q --locked --offline --manifest-path tools/ci/Cargo.toml -- native-smoke
+
+  models:
+    needs: compiler
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     steps:
@@ -36,71 +148,22 @@ jobs:
         working-directory: tools/tolk
         run: npm ci --ignore-scripts --no-audit --no-fund
       - run: .github/scripts/runner.sh
-      - name: Prepare the pinned compiler and compare its inputs
-        id: compiler
+      - *download
+      - *check
+      - name: Verify the installed compiler and Tolk pair
+        if: needs.compiler.outputs.matching == 'false'
+        run: .github/scripts/tolk-package.sh
+      - name: Install the matching pinned compiler
+        if: needs.compiler.outputs.matching == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash .github/scripts/tolk-compiler.sh
-      - name: Identify compiler inputs within this PR
-        id: inputs
-        if: github.event_name == 'pull_request' && steps.compiler.outputs.matching == 'false'
-        env:
-          PR: ${{ github.event.pull_request.number }}
-        run: |
-          set -o pipefail
-          manifest="$RUNNER_TEMP/compiler-inputs"
-          git ls-tree HEAD -- antt rattle x86-model tools/ci docs/install .github/workflows/tolk.yml \
-            .github/scripts/{runner.sh,tolk-compiler.sh,tolk-tools.sh,verify_build.py,tolk-package.sh} \
-            > "$manifest"
-          sha256sum "$RATTLE_SOURCE/rattle/build/rattle" >> "$manifest"
-          (cd antt && rustc -Vv) >> "$manifest"
-          digest=$(sha256sum "$manifest" | cut -d' ' -f1)
-          echo "key=tolk-ubuntu24-x64-pr-$PR-$digest" >> "$GITHUB_OUTPUT"
-      - name: Restore only the compiler from the same PR
-        id: restore
-        if: steps.inputs.outputs.key != ''
-        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
-        with:
-          key: ${{ steps.inputs.outputs.key }}
-          path: ${{ runner.temp }}/tolk-compiler
-      - name: Prepare the changed toolchain and verify the installed pair
-        if: steps.compiler.outputs.matching == 'false'
-        env:
-          HIT: ${{ steps.restore.outputs.cache-hit }}
-          KEY: ${{ steps.inputs.outputs.key }}
-        run: |
-          rattle/bootstrap/notices.sh
-          cache="$RUNNER_TEMP/tolk-compiler"
-          if [[ $HIT == true ]]; then
-            test -f "$cache/rattle" && test ! -L "$cache/rattle" || exit 1
-            (cd "$cache" && echo "$KEY" | cmp - inputs && sha256sum --check SHA256SUMS)
-            install "$cache/rattle" rattle/build/rattle
-          else
-            rattle/bootstrap.sh "$RATTLE_SOURCE/rattle/build/rattle"
-            if [[ -n $KEY ]]; then
-              mkdir -p "$cache"
-              install rattle/build/rattle "$cache/rattle"
-              echo "$KEY" > "$cache/inputs"
-              (cd "$cache" && sha256sum rattle > SHA256SUMS)
-            fi
-          fi
-          cargo run -q --locked --offline --manifest-path tools/ci/Cargo.toml -- package
-          mkdir incoming
-          cp rattle/build/{rattle-linux-x86_64.tar.gz,SHA256SUMS} incoming/
-          python3 .github/scripts/verify_build.py
-          .github/scripts/tolk-package.sh
-      - name: Save compiler after package and acceptance checks
-        if: steps.inputs.outputs.key != '' && steps.restore.outputs.cache-hit != 'true'
-        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25
-        with:
-          key: ${{ steps.inputs.outputs.key }}
-          path: ${{ runner.temp }}/tolk-compiler
       - name: Check the models, actual deliveries and negative controls
-        if: steps.compiler.outputs.matching == 'true' && (inputs.acceptance || github.event_name == 'workflow_dispatch')
+        if: needs.compiler.outputs.matching == 'true' && (inputs.acceptance || github.event_name == 'workflow_dispatch')
         working-directory: tools/tolk
         run: npm run acceptance
       - name: Check the public accounting models and replay the controls
-        if: steps.compiler.outputs.matching == 'true' && (inputs.accounting || github.event_name == 'workflow_dispatch')
+        if: needs.compiler.outputs.matching == 'true' && (inputs.accounting || github.event_name == 'workflow_dispatch')
         working-directory: tools/tolk
         run: node tests/compat/settlement.ts
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
@@ -110,6 +173,46 @@ jobs:
           path: |
             tools/tolk/verification-summary.json
             tools/tolk/accounting-summary.json
+
+  verify:
+    needs: [compiler, native, models]
+    if: "!cancelled() && needs.compiler.result != 'skipped'"
+    runs-on: ubuntu-24.04
+    env:
+      SAVE: ${{ needs.compiler.outputs.key != '' && needs.compiler.outputs.hit != 'true' }}
+    steps:
+      - name: Require every selected check before caching the compiler
+        env:
+          COMPILER: ${{ needs.compiler.result }}
+          MODELS: ${{ needs.models.result }}
+          NATIVE: ${{ needs.native.result }}
+          MATCHING: ${{ needs.compiler.outputs.matching }}
+        run: |
+          [[ $COMPILER == success && $MODELS == success ]]
+          [[ ( $MATCHING == true && $NATIVE == skipped ) || ( $MATCHING == false && $NATIVE == success ) ]]
+      - if: env.SAVE == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          artifact-ids: ${{ needs.compiler.outputs.archive }}
+          merge-multiple: true
+          path: incoming
+          digest-mismatch: error
+      - if: env.SAVE == 'true'
+        env:
+          KEY: ${{ needs.compiler.outputs.key }}
+          DIGEST: ${{ needs.compiler.outputs.digest }}
+        run: |
+          cache="$RUNNER_TEMP/tolk-compiler"
+          mkdir -p "$cache"
+          echo "$DIGEST  incoming/rattle-linux-x86_64.tar.gz" | sha256sum --check
+          tar -xzf incoming/rattle-linux-x86_64.tar.gz -C "$cache" rattle
+          echo "$KEY" > "$cache/inputs"
+          (cd "$cache" && sha256sum rattle > SHA256SUMS)
+      - if: env.SAVE == 'true'
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          key: ${{ needs.compiler.outputs.key }}
+          path: ${{ runner.temp }}/tolk-compiler
 
   unit:
     if: inputs.unit || github.event_name == 'workflow_dispatch'
