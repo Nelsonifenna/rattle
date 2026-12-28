@@ -1,0 +1,243 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "verdict": {
+      "enum": ["not-run", "checked", "rejected", "inconclusive"]
+    }
+  },
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "profile",
+    "scope",
+    "assumptions",
+    "requestSha256",
+    "profileSha256",
+    "environmentSha256",
+    "sourcesLockSha256",
+    "proofSha256",
+    "terminal",
+    "steps",
+    "events",
+    "instructions",
+    "proof",
+    "coreRecheck",
+    "traceVerification",
+    "proofRoots",
+    "comparison",
+    "runners",
+    "firstDifference",
+    "replay",
+    "status"
+  ],
+  "dependentSchemas": {
+    "referenceFailure": {
+      "properties": {
+        "terminal": { "const": "halt" },
+        "comparison": { "const": "incomplete" },
+        "runners": { "const": null },
+        "firstDifference": { "const": null },
+        "status": { "enum": [3, 5] }
+      }
+    }
+  },
+  "properties": {
+    "schema": {
+      "const": "tvm.report.v1"
+    },
+    "profile": {
+      "const": "cp0-arith-v1"
+    },
+    "scope": {
+      "enum": ["complete arithmetic run", "arithmetic prefix"]
+    },
+    "assumptions": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 200,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "requestSha256": {
+      "$ref": "#/$defs/sha256"
+    },
+    "profileSha256": {
+      "$ref": "#/$defs/sha256"
+    },
+    "environmentSha256": {
+      "$ref": "#/$defs/sha256"
+    },
+    "sourcesLockSha256": {
+      "$ref": "#/$defs/sha256"
+    },
+    "proofSha256": {
+      "$ref": "#/$defs/sha256"
+    },
+    "terminal": {
+      "enum": ["halt", "cutoff"]
+    },
+    "steps": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 129
+    },
+    "events": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 130
+    },
+    "instructions": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 127
+    },
+    "proof": {
+      "$ref": "#/$defs/verdict"
+    },
+    "coreRecheck": {
+      "$ref": "#/$defs/verdict"
+    },
+    "traceVerification": {
+      "$ref": "#/$defs/verdict"
+    },
+    "proofRoots": {
+      "type": "array",
+      "minItems": 0,
+      "maxItems": 200,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^TvmConsumer\\.[A-Za-z0-9]+\\.[A-Za-z0-9-]+$"
+      }
+    },
+    "comparison": {
+      "enum": ["not-run", "matched", "mismatch", "incomplete"]
+    },
+    "referenceFailure": {
+      "const": "FRESH_CAPTURE_FAILED"
+    },
+    "runners": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["lean", "fift"],
+          "properties": {
+            "lean": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["version", "fields"],
+              "properties": {
+                "version": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "fields": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 200,
+                  "uniqueItems": true,
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
+              }
+            },
+            "fift": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["version", "mode", "fields", "unobserved"],
+              "properties": {
+                "version": {
+                  "const": 19
+                },
+                "mode": {
+                  "const": 60
+                },
+                "fields": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 200,
+                  "uniqueItems": true,
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "unobserved": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 200,
+                  "uniqueItems": true,
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "const": null
+        }
+      ]
+    },
+    "firstDifference": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["path", "source", "expected", "actual"],
+          "properties": {
+            "path": {
+              "type": "string",
+              "minLength": 1
+            },
+            "source": {
+              "enum": ["lean", "candidate", "fift", "fixture"]
+            },
+            "expected": {
+              "type": "string",
+              "minLength": 1
+            },
+            "actual": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        {
+          "const": null
+        }
+      ]
+    },
+    "replay": {
+      "enum": [
+        ["replay", "--bundle", "<bundle>", "--index-sha256", "<external-sha256>", "--json"],
+        [
+          "replay",
+          "--bundle",
+          "<bundle>",
+          "--index-sha256",
+          "<external-sha256>",
+          "--fift-sha256",
+          "<external-fift-sha256>",
+          "--json"
+        ]
+      ]
+    },
+    "status": {
+      "enum": [0, 3, 4, 5]
+    }
+  }
+}

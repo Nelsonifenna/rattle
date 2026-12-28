@@ -1,19 +1,11 @@
 import { Ajv2020 } from 'ajv/dist/2020.js'
-import { randomUUID } from 'node:crypto'
+import { openBundle, publish } from './files.ts'
+import { replayProof } from './proof.ts'
 import { execFileSync } from 'node:child_process'
-import {
-    lstatSync,
-    mkdtempSync,
-    mkdirSync,
-    readdirSync,
-    readFileSync,
-    renameSync,
-    rmSync,
-    writeFileSync
-} from 'node:fs'
+import { readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
-import { Failure, digest, hash, identity, model, parse, read, requireEvidence, root } from './data.ts'
+import { Failure, digest, identity, model, parse, read, requireEvidence, root } from './data.ts'
 import { request, profile, type Request } from './profile.ts'
 import { compare, type Capture } from './references.ts'
 import { run } from './run.ts'
@@ -29,21 +21,17 @@ type Build = {
     adapter: string
     driver: string
 }
-type Index = { schema: string; files: { path: string; bytes: number; sha256: string }[] }
 const ajv = new Ajv2020()
 const schema = (name: string) => read<object>(join(model, 'schemas', name + '.schema.json'))
-const validIndex = ajv.compile<Index>(schema('reference-index'))
 const validBuild = ajv.compile<Build>(schema('reference-build'))
 const validCapture = ajv.compile<Capture>(schema('capture'))
 ajv.addSchema(schema('observation'), 'observation.schema.json')
 const validReport = ajv.compile(schema('reference-report'))
 const environment = read<object>(join(model, 'profiles/oracle60-v1.json'))
-const validRunIndex = ajv.compile<Index>(schema('run-index'))
 const validRunReport = ajv.compile(schema('run-report'))
 const validTrace = ajv.compile<ReturnType<typeof run>['trace']>(schema('trace'))
 const validStop = ajv.compile(schema('stop'))
 const validObservation = ajv.getSchema('observation.schema.json')!
-const names = ['build.json', 'capture.json', 'lock.json', 'profile.json', 'report.json', 'request.json']
 
 function driver() {
     const paths = [
@@ -108,32 +96,6 @@ export function saveBundle(parent: string, input: Request, capture: Capture, inf
     return { ...result, ...publish(parent, 'tvm.reference-index.v1', files) }
 }
 
-function publish(parent: string, schema: string, files: Record<string, unknown>) {
-    mkdirSync(parent, { recursive: true })
-    const temp = mkdtempSync(join(parent, '.pending-'))
-    const bundle = join(parent, randomUUID())
-    try {
-        const index = {
-            schema,
-            files: Object.keys(files)
-                .sort()
-                .map((path) => {
-                    const bytes = Buffer.from(JSON.stringify(files[path], null, 2) + '\n')
-                    writeFileSync(join(temp, path), bytes)
-                    return { path, bytes: bytes.length, sha256: hash(bytes) }
-                })
-        }
-        requireEvidence(validIndex(index) || validRunIndex(index), 'Bundle index schema')
-        writeFileSync(join(temp, 'index.json'), JSON.stringify(index, null, 2) + '\n')
-        const indexSha256 = digest(join(temp, 'index.json'))
-        renameSync(temp, bundle)
-        return { bundle, indexSha256 }
-    } catch (error) {
-        rmSync(temp, { recursive: true, force: true })
-        throw error
-    }
-}
-
 function candidate(bytes: Buffer | string) {
     const { input, trace, steps, outcome } = run(bytes)
     const halted = outcome.kind === 'halt'
@@ -188,39 +150,9 @@ function replayRun(bytes: Buffer) {
 }
 
 export function replay(bundle: string, pin: string, fiftPin?: string) {
-    checkEvidence()
-    requireEvidence(lstatSync(bundle).isDirectory(), 'Expected a bundle directory')
-    const file = (path: string) => {
-        const name = join(bundle, path)
-        requireEvidence(lstatSync(name).isFile(), 'Invalid bundle file ' + path)
-        return readFileSync(name)
-    }
-    const raw = file('index.json')
-    requireEvidence(hash(raw) === pin, 'Bundle index digest')
-    const index = parse(raw)
-    const isRun = validRunIndex(index)
-    requireEvidence(isRun || validIndex(index), 'Bundle index schema')
-    const expected = isRun
-        ? [
-              'environment.json',
-              'lock.json',
-              'profile.json',
-              'report.json',
-              'request.json',
-              'trace.json',
-              index.files.some((e) => e.path === 'stop.json') ? 'stop.json' : 'observation.json'
-          ].sort()
-        : names
-    requireEvidence(
-        identity(readdirSync(bundle).sort()) === identity([...expected, 'index.json'].sort()),
-        'Bundle membership'
-    )
-    const records = index.files.map((entry, i) => {
-        requireEvidence(entry.path === expected[i], 'Unexpected bundle path or order')
-        const bytes = file(entry.path)
-        requireEvidence(bytes.length === entry.bytes && hash(bytes) === entry.sha256, entry.path)
-        return bytes
-    })
+    const { index, expected, records } = openBundle(bundle, pin)
+    if (index.schema === 'tvm.index.v1') return replayProof(bundle, pin, expected, records, fiftPin)
+    const isRun = index.schema === 'tvm.run-index.v1'
     if (isRun) {
         requireEvidence(fiftPin === undefined, 'Candidate runs have no Fift binary')
         const { files, trace, result } = replayRun(records[expected.indexOf('request.json')])

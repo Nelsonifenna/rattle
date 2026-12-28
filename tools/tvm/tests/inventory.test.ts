@@ -25,7 +25,7 @@ test('counts successful programs, exception controls and proof roots separately'
         encodings: 282,
         modelled: 12,
         compared: 12,
-        checked: 0,
+        checked: 12,
         positive: 12,
         controls: 12,
         untested: 0
@@ -90,6 +90,8 @@ test('The ledger separates decoding from reached examples and general instructio
         { ...dup, step: { ...dup.step!, roots: dup.step!.roots.slice(0, -1) } },
         { ...dup, step: { ...dup.step!, roots: ['TvmConsumer.Batch.checked'] } },
         { ...dup, proofRoots: dup.step!.roots },
+        { ...dup, proofRoots: dup.proofRoots.slice(1) },
+        { ...outside, proofRoots: dup.proofRoots },
         { ...tiny, decoder: signed.decoder },
         { ...tiny, decoder: { ...tiny.decoder!, roots: tiny.decoder!.roots.slice(1) } },
         { ...tiny, decoder: { ...tiny.decoder!, encodings: tiny.decoder!.encodings.slice(1) } },

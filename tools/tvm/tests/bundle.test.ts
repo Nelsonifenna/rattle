@@ -153,7 +153,19 @@ test('CLI validates a full request before trying either runner', (t) => {
     writeFileSync(file, JSON.stringify(input))
     assert.equal(cli(dir, 5, ...args).code, 'MISSING_SOURCES')
     assert.equal(cli(dir, 2, ...args, '--request', file).code, 'USAGE')
-    assert.equal(cli(dir, 2, 'accept', '--profile', input.profile).code, 'USAGE')
+})
+
+test('Qualification rejects unsupported profiles and malformed options before opening a receipt', (t) => {
+    const dir = scratch(t)
+    assert.equal(cli(dir, 2, 'accept', '--profile', 'cp0-getter-v1').code, 'UNSUPPORTED_PROFILE')
+    for (const args of [
+        ['accept'],
+        ['accept', '--profile', input.profile, '--sources='],
+        ['accept', '--profile', input.profile, '--check-only', '--check-only'],
+        ['verify-receipt', '--receipt', 'receipt.json', '--receipt-sha256', 'short'],
+        ['verify-receipt', '--receipt', 'receipt.json', '--receipt-sha256', '0'.repeat(64), '--check-only']
+    ])
+        assert.equal(cli(dir, 2, ...args).code, 'USAGE')
 })
 
 test('inventory distinguishes an omitted source directory from an empty one', (t) => {
