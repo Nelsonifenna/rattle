@@ -19,6 +19,35 @@ The [installer](docs/install) and [Tolk spec](spec/tolk.spec.md) have their own 
 
 Run [Checks](https://github.com/ever-guild/rattle/actions/workflows/checks.yml) manually for the full suite, a local bootstrap is optional
 
+## Check the landing page
+
+[Lighthouse CI](.github/workflows/lighthouse.yml) serves [the proposed page](docs/index.html) from each pull request to `main` and runs three mobile audits in Chrome
+
+Chrome applies [Slow 4G and a 4× CPU slowdown](https://github.com/GoogleChrome/lighthouse/blob/main/docs/throttling.md) during each page load
+
+Each run must score 100 for Performance, Accessibility, Best Practices and SEO
+
+Run the same checks from the repository root with Node.js 24 and Chrome
+
+```bash
+npm exec --yes --ignore-scripts --no-audit --no-fund --package=@lhci/cli@0.18.0 -- lhci autorun
+node lighthouserc.js
+```
+
+The [checks](lighthouserc.js) compare the inline script and style with their hashes in the Content Security Policy
+
+After editing either block, review the change and copy the new directive from the error into `docs/index.html`
+
+Lighthouse treats the CSP audit as informational, so the second command checks the findings in all three reports
+
+The check accepts only the suggestions to move the policy to an HTTP header and to allow inline scripts in older browsers
+
+Local reports stay in `.lighthouseci/`
+
+The job summary shows all four scores for each run and links to a temporary public report
+
+GitHub keeps all three HTML and JSON reports for seven days, including failed checks
+
 ## Releases
 
 [Release](https://github.com/ever-guild/rattle/actions/workflows/release.yml) runs on [main](https://github.com/ever-guild/rattle/tree/main) with a [SemVer](https://semver.org/) core such as `1.0.0`

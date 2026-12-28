@@ -86,6 +86,7 @@ _FILES = {
         ".github/workflows/codeql.yml",
         ".github/scripts/cargo-workspaces.sh",
         ".github/workflows/documentation.yml",
+        ".github/workflows/lighthouse.yml",
         ".github/workflows/sync.yml",
         ".github/workflows/pages.yml",
         ".github/scripts/stage1.sh",

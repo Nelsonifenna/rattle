@@ -1,0 +1,67 @@
+name: Lighthouse CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+    paths:
+      - docs/index.html
+      - docs/rattle.svg
+      - lighthouserc.js
+      - .github/workflows/lighthouse.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lighthouse-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  lighthouse:
+    name: Audit the landing page
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /docs/
+            /lighthouserc.js
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Run Lighthouse three times
+        run: npm exec --yes --ignore-scripts --no-audit --no-fund --package=@lhci/cli@0.18.0 -- lhci autorun
+      - name: Check the CSP findings in each report
+        if: ${{ !cancelled() && hashFiles('.lighthouseci/lhr-*.json') != '' }}
+        run: node lighthouserc.js
+      - name: Show the scores for each run
+        if: ${{ !cancelled() && hashFiles('.lighthouseci/lhr-*.json') != '' }}
+        run: |
+          {
+            echo '| Run | Performance | Accessibility | Best Practices | SEO |'
+            echo '| --- | ---: | ---: | ---: | ---: |'
+            jq -rs '
+              def score: if (.score | type) == "number" then (.score * 100 | round) else "No score" end;
+              to_entries[] |
+              [.key + 1, (.value.categories | .performance, .accessibility, .["best-practices"], .seo | score)] |
+              "| " + (map(tostring) | join(" | ")) + " |"' .lighthouseci/lhr-*.json
+            if [[ -s .lighthouseci/links.json ]]; then
+              jq -r '.[] | "\n[Open the temporary public report](\(.))"' .lighthouseci/links.json
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Save the reports even if a check fails
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: lighthouse
+          path: .lighthouseci/
+          include-hidden-files: true
+          retention-days: 7
+          if-no-files-found: error

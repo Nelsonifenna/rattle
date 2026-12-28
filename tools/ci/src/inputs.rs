@@ -94,6 +94,7 @@ pub fn labels(p: &str) -> Option<&'static [&'static str]> {
         _ if under("antt/") => &["antt_source"],
         _ if under("rattle/tests/first_programs/") => &["native", "archive"],
         _ if native(p) => &["native"],
+        "lighthouserc.js" => &["workflow"],
         "docs/.nojekyll"
         | "docs/index.html"
         | "docs/preview/index.html"
@@ -162,6 +163,8 @@ mod tests {
     #[test]
     fn unclassified_paths_are_not_silently_excluded() {
         assert_eq!(labels("new/area"), None);
+        assert_eq!(labels("other.js"), None);
+        assert_eq!(labels("lighthouserc.js"), Some(["workflow"].as_slice()));
         assert_eq!(labels("README.md"), Some([].as_slice()));
         assert_eq!(labels("tools/tolk/cli.ts"), Some(["runtime"].as_slice()));
     }
