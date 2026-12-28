@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Rattle landing preview</title>
+<style>
+  body { margin: 0; height: 100dvh; display: flex; flex-direction: column; font: 14px system-ui; }
+  header { padding: .6rem 1rem; background: #ffe9ae; color: #271d07; }
+  iframe { border: 0; width: 100%; flex: 1; }
+</style>
+<header>Loading preview…</header>
+<iframe title="Unreviewed landing page" sandbox="allow-scripts allow-downloads"></iframe>
+<script type="module">
+  const id = new URLSearchParams(location.search).get('pr')
+  const status = document.querySelector('header')
+  const repo = 'ever-guild/rattle'
+  async function load(url) {
+    const response = await fetch(url, { credentials: 'omit' })
+    if (!response.ok) throw new Error('GitHub returned ' + response.status)
+    return response
+  }
+  try {
+    if (!/^[1-9]\d{0,8}$/.test(id)) throw new Error('Use ?pr= followed by a pull request number')
+    const pr = await (await load(`https://api.github.com/repos/${repo}/pulls/${id}`)).json()
+    const sha = pr.head.sha
+    if (!/^[a-f0-9]{40}$/.test(sha)) throw new Error('Invalid revision')
+    const base = `https://raw.githubusercontent.com/${repo}/${sha}/docs/`
+    const html = await (await load(base + 'index.html')).text()
+    const link = document.createElement('a')
+    link.href = `https://github.com/${repo}/pull/${id}`
+    link.textContent = `PR #${id} · ${sha.slice(0, 9)}`
+    status.replaceChildren('Unreviewed preview · ', link)
+    // Keep PR scripts in an opaque origin, separate from the published site.
+    document.querySelector('iframe').srcdoc = '<!doctype html><base href="' + base + '">' + html
+  } catch (error) {
+    status.textContent = 'Preview unavailable. ' + error.message
+  }
+</script>
+</html>
