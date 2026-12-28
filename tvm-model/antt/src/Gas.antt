@@ -1,0 +1,130 @@
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌
+from native.Int use
+    computes, linear, neg_succ, of_nat, sub-add_cancel, ℤ, 𝟘, ◌+◌ as ◌+ᵢ◌, ◌-◌ as ◌-ᵢ◌, ◌<◌ as ◌<ᵢ◌,
+    ◌≤◌ as ◌≤ᵢ◌
+from std.List use []
+from std.Path use refl, ◌≡◌
+from tvm.Decode use Admitted, bits, put
+from tvm.Invariant use Live, Preserves, preserved
+from tvm.Operations use Effect
+from tvm.Program use
+    Bytes, Destination, Event, Move, Op, State, advance, depleted, exc-quit, execute, failed,
+    handling, quit, resume, ret, returning, running, succeeded, transfer, unsupported
+from tvm.Step use
+    Step, commit, complete, debit, perform, raise, return, short-instruction, short-return,
+    short-transfer, unhandled
+from tvm.Values use Fault, Stack, err, ok
+
+-- State stores the full cumulative debit. Subtract in the integers even
+-- when the last instruction failed before calling its handler.
+abbrev pub paid : State → ℕ
+paid (running _ g _ _) = g
+paid (returning _ g _) = g
+paid (handling _ g _) = g
+
+abbrev pub spent : Destination → ℕ
+spent (resume s) = paid s
+spent (succeeded _ g _) = g
+spent (failed _ g _) = g
+spent (depleted _ g) = g
+spent (unsupported _) = 0
+
+abbrev pub fee : Event → ℕ
+fee (execute op) = 10 + bits op
+fee (transfer op _) = 10 + bits op + 50
+fee ret = 5
+fee quit = 0
+fee (exc-quit _) = 0
+
+abbrev pub left : ℕ → ℕ → ℤ
+left limit gas = of_nat limit -ᵢ of_nat gas
+
+pub balance : (limit gas : ℕ) → left limit gas +ᵢ of_nat gas ≡ of_nat limit
+balance limit gas = sub-add_cancel (of_nat limit) (of_nat gas)
+
+pub debit-step : (limit : ℕ) (s : State) (m : Move) → Step limit s m → spent m.1 ≡ paid s + fee m.0
+debit-step _ _ _ (perform _ _ _) = refl
+debit-step _ _ _ (raise _ _ _ _) = omega
+debit-step _ _ _ (short-transfer _ _ _ _) = omega
+debit-step _ _ _ (short-instruction _ _) = refl
+debit-step _ _ _ (return _) = refl
+debit-step _ _ _ (short-return _) = refl
+debit-step _ _ _ commit = omega
+debit-step _ _ _ unhandled = omega
+
+abbrev pub Budget : ℕ → Destination → Type 0
+Budget limit (depleted _ g) = left limit g <ᵢ 𝟘
+Budget _ (unsupported _) = ⊥
+Budget limit d = 𝟘 ≤ᵢ left limit (spent d)
+
+pub reconcile : (end limit : ℕ) (s : State) (m : Move)
+    → Live end limit s
+    → Step limit s m
+    → (spent m.1 ≡ paid s + fee m.0)
+      × (left limit (spent m.1) +ᵢ of_nat (spent m.1) ≡ of_nat limit)
+      × (left limit (paid s) -ᵢ of_nat (fee m.0) ≡ left limit (spent m.1))
+      × Budget limit m.1
+reconcile end limit s m live h =
+    let bill = debit-step limit s m h in
+    (bill, balance limit (spent m.1), omega (linear, bill),
+      sign m.1 (preserved end limit s m live h))
+  where
+    sign : (d : Destination) → Preserves end limit d → Budget limit d
+    sign (resume (running _ _ _ _)) a = omega (linear, a.0)
+    sign (resume (returning _ _ _)) a = omega (linear, a.0)
+    sign (resume (handling _ _ _)) a = omega (linear, a.0)
+    sign (succeeded _ _ _) a = omega (linear, a.0)
+    sign (failed _ _ _) a = omega (linear, a.0)
+    sign (depleted _ _) a = omega (linear, a.0)
+    sign (unsupported _) a = absurd a
+
+-- Exercise the exact and one-short thresholds on the actual dispatcher.
+-- The short instruction needs no premise about the handler at all.
+pub short : (pc g : ℕ) (op : Op) (rest : Bytes) (xs : Stack)
+    → Admitted op
+    → advance (debit g op - 1) (running pc g (put op rest) xs)
+      ≡ (execute op, depleted (pc + bits op) (debit g op))
+short pc g op rest xs h =
+    complete _ _ _ (short-instruction {pc = pc} {gas = g} {op = op} {rest = rest} {xs = xs} h omega)
+
+pub exact : (pc g : ℕ) (op : Op) (rest : Bytes) (xs ys : Stack)
+    → Admitted op
+    → Effect op xs (ok ys)
+    → advance (debit g op) (running pc g (put op rest) xs)
+      ≡ (execute op, resume (running (pc + bits op) (debit g op) rest ys))
+exact pc g op rest xs ys h e =
+    complete _ _ _
+      (perform {pc = pc} {gas = g} {op = op} {rest = rest} {xs = xs} {ys = ys} h omega e)
+
+pub transfer-boundary : (pc g : ℕ) (op : Op) (rest : Bytes) (xs : Stack) (why : Fault)
+    → Admitted op
+    → Effect op xs (err why)
+    → let bill = debit g op + 50 in
+      let code = running pc g (put op rest) xs in
+      (advance bill code ≡ (transfer op why, resume (handling (pc + bits op) bill why)))
+      × (advance (bill - 1) code ≡ (transfer op why, depleted (pc + bits op) bill))
+transfer-boundary pc g op rest xs why h e =
+    (complete _ _ _
+        (raise {pc = pc} {gas = g} {op = op} {rest = rest} {xs = xs} {why = why} h omega e omega),
+      complete _ _ _ (
+        short-transfer {pc = pc} {gas = g} {op = op} {rest = rest} {xs = xs} {why = why} h omega e
+          omega))
+
+pub return-boundary : (pc g : ℕ) (xs : Stack)
+    → (advance (g + 5) (running pc g [] xs) ≡ (ret, resume (returning pc (g + 5) xs)))
+      × (advance (g + 4) (running pc g [] xs) ≡ (ret, depleted pc (g + 5)))
+return-boundary pc g xs = (complete _ _ _ (return {pc = pc} {gas = g} {xs = xs} omega),
+    complete _ _ _ (short-return {pc = pc} {gas = g} {xs = xs} omega))
+
+abbrev pub complement : ℤ → ℤ
+complement raw = neg_succ 0 -ᵢ raw
+
+pub conversion : (code : ℤ) → complement (complement code) ≡ code
+conversion code = omega linear
+
+pub exits :
+    (complement (neg_succ 0) ≡ of_nat 0)
+    × (complement (neg_succ 1) ≡ of_nat 1)
+    × (complement (of_nat 13) ≡ neg_succ 13)
+unfolding computes
+exits = (refl, refl, refl)

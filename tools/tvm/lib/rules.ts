@@ -8,7 +8,7 @@ import {
     operation,
     schema as listingSchema
 } from './p02.ts'
-import { checkStatements, ruleRoots } from './obligations.ts'
+import { checkDefinitions, checkStatements, ruleRoots } from './obligations.ts'
 import { run } from './run.ts'
 
 type Rows = ReturnType<typeof instance>['witness']['instructions']
@@ -205,12 +205,13 @@ export function checkInput(source: string, input: Request, suffix = '') {
     )
 }
 
-export function checkStack(literal: string | undefined, input: Request) {
+export function checkStack(literal: string | undefined, input: { stack: StackItem[] }) {
     const items = literal?.split(', ') ?? []
     requireEvidence(items.length === input.stack.length, 'Wrong initial stack depth')
     for (const [i, token] of items.entries()) {
         const original = input.stack.at(-i - 1)!
         if ('null' in original) requireEvidence(token === 'V.null', 'Wrong initial null')
+        else if ('nan' in original) requireEvidence(token === 'V.nan', 'Wrong output NaN')
         else {
             const number = /^V\.integer \(I\.(of_nat|neg_succ) (0|[1-9][0-9]*)\)$/.exec(token)
             requireEvidence(number, 'Invalid initial integer')
@@ -296,5 +297,8 @@ export const rules = consumer({
     schema: ruleSchema,
     modules,
     build: derivation,
-    inspect
+    inspect: (types, record, output) => {
+        inspect(types, record)
+        checkDefinitions(output, 'rules')
+    }
 })

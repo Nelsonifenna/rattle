@@ -6,3 +6,8 @@ pub mod P03
 pub mod P04
 pub mod P05
 pub mod Moves
+pub mod P06
+pub mod P07
+pub mod P08
+pub mod P09
+pub mod Published

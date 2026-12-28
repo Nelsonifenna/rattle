@@ -65,12 +65,12 @@ test('Equal outcomes cannot conceal a different fuel, gas, code reference or ini
     assert.throws(() => checkTraceInput(Trial1.replace('V.integer (I.of_nat 1), ', ''), prefix, 1), /depth/)
 })
 
-test('The checked type must include exactly one listing, trace and chain of steps per request', () => {
+test('The checked type must include exactly one listing, trace and P09 conclusion per request', () => {
     const programs = [vectors[0].request, vectors[19].request]
     const first =
-        '("TvmConsumer.P02.Claim" "TvmConsumer.Literal0.input" "TvmConsumer.Literal0.code" (\\nat 5) (\\nat 3) "TvmConsumer.Listing0.expected" "TvmConsumer.Listing0.listing" × "TvmConsumer.Trial0.Trace" × "TvmConsumer.Moves.Claim" (\\nat 512) (\\nat 1000000) "TvmConsumer.Literal0.input" "TvmConsumer.Execution0.initial" "TvmConsumer.Execution0.moves")'
+        '("TvmConsumer.P02.Claim" "TvmConsumer.Literal0.input" "TvmConsumer.Literal0.code" (\\nat 5) (\\nat 3) "TvmConsumer.Listing0.expected" "TvmConsumer.Listing0.listing" × "TvmConsumer.Trial0.Trace" × "TvmConsumer.Moves.Claim" (\\nat 512) (\\nat 1000000) "TvmConsumer.Literal0.input" "TvmConsumer.Execution0.initial" "TvmConsumer.Execution0.moves" × "TvmConsumer.P09.Claim" "TvmConsumer.P09.cp0-arith-v1" (\\nat 19) "TvmConsumer.P09.oracle60-v1" (\\nat 512) (\\nat 1000000) "TvmConsumer.Literal0.input" "TvmConsumer.Execution0.initial" "TvmConsumer.Execution0.moves" "TvmConsumer.Outcome0.expected")'
     const second =
-        '("TvmConsumer.P02.Claim" "TvmConsumer.Literal1.input" "TvmConsumer.Literal1.code" (\\nat 0) (\\nat 0) "TvmConsumer.Listing1.expected" "TvmConsumer.Listing1.listing" × "TvmConsumer.Trial1.Trace" × "TvmConsumer.Moves.Claim" (\\nat 512) (\\nat 5) "TvmConsumer.Literal1.input" "TvmConsumer.Execution1.initial" "TvmConsumer.Execution1.moves")'
+        '("TvmConsumer.P02.Claim" "TvmConsumer.Literal1.input" "TvmConsumer.Literal1.code" (\\nat 0) (\\nat 0) "TvmConsumer.Listing1.expected" "TvmConsumer.Listing1.listing" × "TvmConsumer.Trial1.Trace" × "TvmConsumer.Moves.Claim" (\\nat 512) (\\nat 5) "TvmConsumer.Literal1.input" "TvmConsumer.Execution1.initial" "TvmConsumer.Execution1.moves" × "TvmConsumer.P09.Claim" "TvmConsumer.P09.cp0-arith-v1" (\\nat 19) "TvmConsumer.P09.oracle60-v1" (\\nat 512) (\\nat 5) "TvmConsumer.Literal1.input" "TvmConsumer.Execution1.initial" "TvmConsumer.Execution1.moves" "TvmConsumer.Outcome1.expected")'
     const pair = '(' + first + ' × ' + second + ')'
     checkBatchType(pair, programs)
     for (const wrong of [
@@ -80,6 +80,8 @@ test('The checked type must include exactly one listing, trace and chain of step
         second + ' × ' + first,
         pair.replace('Literal1.code', 'Literal0.code'),
         pair.replace('nat 3', 'nat 4'),
+        pair.replace('Outcome1.expected', 'Outcome0.expected'),
+        pair.replace('nat 19', 'nat 18'),
         pair.replace('Listing0.listing', 'Listing1.listing'),
         pair.replace('Trial1.Trace', 'Trial0.Trace'),
         pair.replace('Execution1.moves', 'Execution0.moves'),

@@ -1,0 +1,68 @@
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌≤◌
+use TvmConsumer.Moves as M
+from TvmConsumer.P05 use Transition, to-model
+from TvmConsumer.P06 use spent, total
+from native.List use length, take
+from std.Bool use true
+from std.List use List, [], ◌∷◌
+from std.Path use ap, ◌∙◌, ◌≡◌
+from tvm.Program use
+    Bytes, Destination, Move, depleted, failed, payload, ready, resume, succeeded, unsupported
+use tvm.Run as R
+from tvm.Values use Stack
+
+-- Fold the checked P05 premises, retaining each intermediate state.
+-- An empty tail must have a reason to stop at that exact destination.
+pub connect : (limit fuel : ℕ) (d : Destination) (ms : List Move)
+    → M.Chain (Transition limit) fuel d ms
+    → R.Runs limit fuel d ms (R.last d ms)
+connect _ _ _ [] h = R.stop h
+connect _ zero _ (_ ∷ _) h = absurd h
+connect limit (suc fuel) (resume s) (m ∷ ms) h =
+    R.more (to-model limit s m h.0) (connect limit fuel m.1 ms h.1)
+connect _ (suc _) (succeeded _ _ _) (_ ∷ _) h = absurd h
+connect _ (suc _) (failed _ _ _) (_ ∷ _) h = absurd h
+connect _ (suc _) (depleted _ _) (_ ∷ _) h = absurd h
+connect _ (suc _) (unsupported _) (_ ∷ _) h = absurd h
+
+pub validated : (fuel limit : ℕ) (input : Bytes) (xs : Stack) (ms : List Move)
+    → M.Claim fuel limit input xs ms
+    → let d = M.start input xs in
+      R.Runs limit fuel d ms (R.last d ms)
+      × (R.drive fuel limit d ≡ ms)
+      × (R.result fuel limit d ≡ R.last d ms)
+      × (spent (R.last d ms) ≡ total ms)
+validated fuel limit input xs ms h =
+    let d = M.start input xs in
+    let run = connect limit fuel d ms h.1 in
+    let trace = (R.unique limit fuel d ms _ run).0 in
+    let ledger = R.ledger limit fuel d ms _ run in (run, trace, ap (R.last d) trace, omega ledger)
+
+pub prefixes :
+    (a b limit : ℕ) (d : Destination) → a ≤ b → take a (R.drive b limit d) ≡ R.drive a limit d
+prefixes = R.prefix
+
+abbrev pub Halt : Destination → Type 0
+Halt (resume _) = ⊥
+Halt (unsupported _) = ⊥
+Halt _ = Unit {0}
+
+pub stable : (limit fuel larger : ℕ) (d : Destination) (ms : List Move) (out : Destination)
+    → R.Runs limit fuel d ms out
+    → Halt out
+    → fuel ≤ larger
+    → (R.drive larger limit d ≡ ms) × (R.result larger limit d ≡ out)
+stable limit fuel larger d ms out run done enough =
+    let e = R.stable limit fuel larger d ms out run done enough in
+    (e, ap (R.last d) e ∙ (R.unique limit fuel d ms out run).1)
+
+pub bound : (limit : ℕ) (input : Bytes) (xs : Stack)
+    → ready limit input xs ≡ true
+    → length (payload input) + 2 ≤ 129
+bound = R.bound
+
+pub terminates : (limit fuel : ℕ) (input : Bytes) (xs : Stack)
+    → ready limit input xs ≡ true
+    → 129 ≤ fuel
+    → Halt (R.result fuel limit (M.start input xs))
+terminates = R.terminates

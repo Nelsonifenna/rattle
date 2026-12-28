@@ -1,0 +1,99 @@
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌
+from TvmConsumer.P02 use Allowed, prefix, width
+from TvmConsumer.P04 use Rule
+from TvmConsumer.P05 use Live, Transition, cost, to-model
+from native.Int use neg_succ, of_nat, ℤ, 𝟘, ◌+◌ as ◌+ᵢ◌, ◌-◌ as ◌-ᵢ◌, ◌<◌, ◌≤◌
+from std.List use List, [], ◌∷◌
+from std.Path use refl, ◌≡◌
+use tvm.Gas as G
+from tvm.Program use
+    Bytes, Destination, Event, Move, Op, State, advance, depleted, exc-quit, execute, failed,
+    handling, quit, resume, ret, returning, running, succeeded, transfer, unsupported
+use tvm.Run as R
+use tvm.Values as V
+from tvm.Values use Fault, Stack, err, ok
+
+-- State the ledger from the consumer's independently specified widths.
+abbrev pub paid : State → ℕ
+paid (running _ g _ _) = g
+paid (returning _ g _) = g
+paid (handling _ g _) = g
+
+abbrev pub spent : Destination → ℕ
+spent (resume s) = paid s
+spent (succeeded _ g _) = g
+spent (failed _ g _) = g
+spent (depleted _ g) = g
+spent (unsupported _) = 0
+
+abbrev pub cost-of : Event → ℕ
+cost-of (execute op) = 10 + width op
+cost-of (transfer op _) = 10 + width op + 50
+cost-of ret = 5
+cost-of quit = 0
+cost-of (exc-quit _) = 0
+
+abbrev pub total : List Move → ℕ
+total [] = 0
+total (m ∷ ms) = cost-of m.0 + total ms
+
+abbrev pub remaining : ℕ → ℕ → ℤ
+remaining limit bill = of_nat limit -ᵢ of_nat bill
+
+abbrev pub Sign : ℕ → Destination → Type 0
+Sign limit (depleted _ g) = remaining limit g < 𝟘
+Sign _ (unsupported _) = ⊥
+Sign limit d = 𝟘 ≤ remaining limit (spent d)
+
+pub reconcile : (end limit : ℕ) (s : State) (m : Move)
+    → Live end limit s
+    → Transition limit s m
+    → (spent m.1 ≡ paid s + cost-of m.0)
+      × (remaining limit (spent m.1) +ᵢ of_nat (spent m.1) ≡ of_nat limit)
+      × (remaining limit (paid s) -ᵢ of_nat (cost-of m.0) ≡ remaining limit (spent m.1))
+      × Sign limit m.1
+unfolding V.MIN V.MAX
+reconcile end limit s m live h = G.reconcile end limit s m live (to-model limit s m h)
+
+pub short : (pc g : ℕ) (op : Op) (rest : Bytes) (xs : Stack)
+    → Allowed op
+    → advance (cost g op - 1) (running pc g (prefix op rest) xs)
+      ≡ (execute op, depleted (pc + width op) (cost g op))
+short = G.short
+
+pub exact : (pc g : ℕ) (op : Op) (rest : Bytes) (xs ys : Stack)
+    → Allowed op
+    → Rule op xs (ok ys)
+    → advance (cost g op) (running pc g (prefix op rest) xs)
+      ≡ (execute op, resume (running (pc + width op) (cost g op) rest ys))
+unfolding V.MIN V.MAX V.invalid
+exact = G.exact
+
+pub transfer-boundary : (pc g : ℕ) (op : Op) (rest : Bytes) (xs : Stack) (why : Fault)
+    → Allowed op
+    → Rule op xs (err why)
+    → let bill = cost g op + 50 in
+      let code = running pc g (prefix op rest) xs in
+      (advance bill code ≡ (transfer op why, resume (handling (pc + width op) bill why)))
+      × (advance (bill - 1) code ≡ (transfer op why, depleted (pc + width op) bill))
+unfolding V.MIN V.MAX V.invalid
+transfer-boundary = G.transfer-boundary
+
+pub return-boundary : (pc g : ℕ) (xs : Stack)
+    → (advance (g + 5) (running pc g [] xs) ≡ (ret, resume (returning pc (g + 5) xs)))
+      × (advance (g + 4) (running pc g [] xs) ≡ (ret, depleted pc (g + 5)))
+return-boundary = G.return-boundary
+
+pub conversion : (code : ℤ)
+    → (G.complement code ≡ neg_succ 0 -ᵢ code) × (G.complement (G.complement code) ≡ code)
+conversion code = (refl, G.conversion code)
+
+pub exits :
+    (G.complement (neg_succ 0) ≡ of_nat 0)
+    × (G.complement (neg_succ 1) ≡ of_nat 1)
+    × (G.complement (of_nat 13) ≡ neg_succ 13)
+exits = G.exits
+
+pub independent {ℓ} : {H : Type ℓ} (fuel limit : ℕ) (d : Destination) (c7 : H)
+    → R.hosted fuel limit d c7 ≡ (R.drive fuel limit d, c7)
+independent = R.independent

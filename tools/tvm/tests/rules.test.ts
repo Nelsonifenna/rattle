@@ -394,8 +394,11 @@ if (core) {
                 ]
             ],
             [
+                // Keep the producer's ledger and exact transfer boundary
+                // consistent with its dispatcher and relational rules.
                 ['Program', 'paid + 50', 'paid + 49'],
-                ['Step', '+ 50', '+ 49']
+                ['Step', '+ 50', '+ 49'],
+                ['Gas', '+ 50', '+ 49']
             ]
         ]
         for (const edits of changes) {
@@ -420,7 +423,8 @@ if (core) {
                         assert.ok(e instanceof CheckFailure)
                         assert.equal(e.status, 3, e.message)
                         assert.match(e.message, /TypeMismatch/, e.message)
-                        assert.match(e.message, /P0[45]\.antt/, e.message)
+                        const gas = edits.some(([name]) => name === 'Gas')
+                        assert.match(e.message, gas ? /P05\.antt/ : /P04\.antt/, e.message)
                         return true
                     }
                 )

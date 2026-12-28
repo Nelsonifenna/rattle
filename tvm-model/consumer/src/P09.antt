@@ -1,0 +1,61 @@
+from Prim.Native.Nat use ℕ, ◌≤◌
+use TvmConsumer.Moves as M
+from TvmConsumer.P01 use SingleRoot, accepted
+from TvmConsumer.P06 use spent, total
+from TvmConsumer.P07 use validated
+from TvmConsumer.P08 use Expected, count, observation
+from native.Bool use leb, leb-eq-true_iff
+from std.Bool use and-eq-true_iff, true, ◌&&◌
+from std.List use List
+from std.Path use refl, ◌≡◌
+from tvm.Observation use Observation, observe
+from tvm.Program use Bytes, Move, complete, payload, ready, stream, valid
+use tvm.Run as R
+from tvm.Values use Stack, initial
+
+pub data Profile : Type 0 where
+  cp0-arith-v1 : Profile
+
+pub data Environment : Type 0 where
+  oracle60-v1 : Environment
+
+-- A closed claim names the actual envelope, stack, fuel, limit, proposed
+-- moves and the entire observation. The executable result and the
+-- relational derivation start at the very same byte-indexed state.
+abbrev pub Claim :
+    Profile → ℕ → Environment → ℕ → ℕ → Bytes → Stack → List Move → Observation → Type 0
+Claim profile version env fuel limit input xs ms obs =
+    let d = M.start input xs in
+    let out = R.last d ms in
+    (profile ≡ cp0-arith-v1)
+    × (version ≡ 19)
+    × (env ≡ oracle60-v1)
+    × (1 ≤ fuel)
+    × (fuel ≤ 1000000)
+    × SingleRoot input (payload input)
+    × (ready limit input xs ≡ true)
+    × R.Runs limit fuel d ms out
+    × (R.drive fuel limit d ≡ ms)
+    × (R.result fuel limit d ≡ out)
+    × (spent out ≡ total ms)
+    × (observe limit (R.result fuel limit d) ≡ obs)
+    × Expected limit out obs (count ms)
+
+pub instantiate : (fuel limit : ℕ) (input : Bytes) (xs : Stack) (ms : List Move) (obs : Observation)
+    → leb 1 fuel && leb fuel 1000000 ≡ true
+    → M.Claim fuel limit input xs ms
+    → observe limit (R.last (M.start input xs) ms) ≡ obs
+    → Claim cp0-arith-v1 19 oracle60-v1 fuel limit input xs ms obs
+instantiate fuel limit input xs ms obs budget trace actual =
+    let bounds = (and-eq-true_iff (leb 1 fuel) (leb fuel 1000000)).0 budget in
+    let checked = validated fuel limit input xs ms trace in
+    let result = observation fuel limit input xs ms obs trace actual in
+    let listed = complete (stream (payload input)) in
+    let a =
+      (and-eq-true_iff (valid input && listed && initial xs) (leb limit 9223372036854775807)).0
+        trace.0 in
+    let b = (and-eq-true_iff (valid input && listed) (initial xs)).0 a.0 in
+    let c = (and-eq-true_iff (valid input) listed).0 b.0 in
+    (refl, refl, refl, (leb-eq-true_iff _ _).0 bounds.0, (leb-eq-true_iff _ _).0 bounds.1,
+      (accepted input c.0).2, trace.0, checked.0, checked.1, checked.2, checked.3, result.0,
+      result.1)
