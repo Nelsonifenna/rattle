@@ -111,10 +111,12 @@ def submit(sdk, guest, out, private, plan):
         call("mint-" + role, "shellnet.mint", {"destination": address, "amount": amount,
              "fuel_fee_shells": 1, "method_id": 6078889363790058313}, 100_000)
         wait(role, lambda r: r["state"] == "no_code" and r["balances"] == {"2": str(amount)})
+    deployed = {}
     for role in keys:
         require(deploy(role, False)["address"] == addresses[role], "Deploy and quote differ")
-        wait(role, active)
-    remote = wait("remote", active)
+        deployed[role] = wait(role, active)
+    sender_lt = deployed["sender"]["last_trans_lt"]
+    remote = deployed["remote"]
     selection = bytes.fromhex(plan["selectedCodeId"] + quotes["remote"]["package_id"] + plan["codeHash"])
     selection += blake3((guest / "contract.descriptor").read_bytes()).digest()
     call("deploy-local", "route.deploy", peer_payload(addresses["local"], remote["data"][:64], selection))
@@ -122,7 +124,11 @@ def submit(sdk, guest, out, private, plan):
     plan.update(actors={}, calls=[])
     observed = {}
     for role, address in addresses.items():
-        row = wait(role, active)
+        # route.deploy charges the sender before the first payment.
+        if role == "sender":
+            row = wait(role, lambda r: active(r) and r["last_trans_lt"] > sender_lt)
+        else:
+            row = wait(role, active)
         require(len(row["data"]) == 96 and row["data"][64:] == "00" * 16 and row["storage_bytes"] == 107,
                 f"Unexpected {role} initial state")
         plan["actors"][role] = {"address": address, "ownerId": row["data"][:64],

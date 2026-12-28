@@ -188,6 +188,7 @@ jobs:
         working-directory: tools/contracts
         run: |
           export SDK_SOURCE="$RUNNER_TEMP/sdk-077" PATH="$RUNNER_TEMP/meter-env/bin:$PATH"
+          python3 -B acceptance/shellnet_opening_test.py
           route="$RUNNER_TEMP/sdk-deliveries"
           probe="$RUNNER_TEMP/sdk-probe"
           acceptance/avm-routing.sh "$route"

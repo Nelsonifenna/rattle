@@ -464,6 +464,8 @@ python3 -B acceptance/avm_payments.py --expect "$run/payments.json" \
 
 The [public inputs](acceptance/shellnet-probe.json) fix the opening states, message IDs and block times. The probe predicts 20 account changes for eight calls. The reader checks queues, hashes and balances. None of the 256 blocks matched the local SDK configuration hash. The observations leave active partitions, per-call FUEL, handler status and finality open
 
+A window with only cross-DApp payments exits 5 even if every payment matches. The route replay needs at least one same-DApp case
+
 Use `history --routes --expect-payments FILE` with your own [ordered payments](schemas/avm-history.json). Keep the reply status and values independent of the captured reply. An optional `changes` entry checks the external origin and isolated account updates. For one block, use the sender’s combined change and `changes.callback = null`. A busy account or missing image leaves a gap. Read `findings.payments.checked` in input order. Exit 4 gives the first difference. Missing evidence alone gives 5. `--require-settlement` still gives 5 on matching provider data
 
 Keep the digest from the `match` case. Replay offline with `rattle-contract audit avm-history --evidence "$run/observed/match/bundle" --index-sha256 HASH`. Providers may prune old blocks
