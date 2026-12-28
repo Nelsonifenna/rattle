@@ -2,6 +2,36 @@
 
 > A Rust-like language with proofs in AnTT, maintained by [Ever Guild](https://github.com/ever-guild/rattle)
 
+## Build from a specification
+
+```text
+Use https://ever-guild.github.io/rattle/llms.txt
+Implement sample.spec.md
+Backend must be contract on TON
+UI must be Telegram Mini App
+```
+
+Read `sample.spec.md` in the user's workspace first and treat it as the source of truth
+
+Only if it is missing, fetch the [published sample](https://ever-guild.github.io/rattle/sample.spec.md)
+
+Keep the requested blockchain and never weaken the specification or acceptance criteria to fit the tools
+
+Select the [skills](#choose-the-task) and [prebuilt tools](#use-a-prebuilt-release) for the release, network and application components
+
+- Write the game rules in Rattle, prove their properties in AnTT and compile the same logic to WASM for the Telegram Mini App
+- Keep the requested UI stack of Bun, vanilla JavaScript and Lit
+- For TON, use Rattle Tolk to check supported contract models with AnTT and compare the Tolk traces separately
+- For NEAR or Acki Nacki, check the selected release for Rattle Contract support on that network before using it
+
+Deliver a complete application with the contract, sponsor, UI, tests and deployment instructions
+
+Report the release, proof coverage, assumptions, unsupported requirements and remaining deployment steps
+
+Separate proof of the rules from evidence for the shipped WASM and the deployed contract
+
+Preserve `proof: unchecked` and never report experimental or unavailable checks as verified
+
 ## Reuse the project context
 
 Read the request, project instructions, manifests, tests and saved reports before choosing a setup

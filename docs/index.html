@@ -71,14 +71,24 @@
     h2 { font-size: 19px; line-height: 1.3; font-weight: 500; letter-spacing: -.03em }
     .row a { font: 14px ui-monospace, monospace; color: var(--muted) }
     [hidden] { display: none !important }
-    .tabs { display: flex; gap: clamp(18px, 4vw, 46px); border-bottom: 1px solid var(--rule) }
+    .tabs { display: flex; flex-wrap: wrap; gap: 0 clamp(16px, 2.7vw, 36px); border-bottom: 1px solid var(--rule) }
     button { color: inherit; background: none; font: inherit; cursor: pointer; border: 0 }
     .tabs button { padding: 12px 0; color: var(--muted); border-bottom: 3px solid transparent }
     .tabs button:hover, .tabs button[aria-selected="true"] { color: var(--ink); border-color: var(--clay) }
     .case { padding-top: 24px }
+    #app h3 { text-wrap: balance }
     h3 { margin: 0; font: 400 clamp(24px, 2.4vw, 32px)/1.2 Lora, Georgia, serif; letter-spacing: -.025em }
     .case p, .install p { margin: 9px 0 18px; font: inherit; letter-spacing: normal; color: var(--muted) }
     main p a { display: inline; color: #924225; text-decoration: underline; text-underline-offset: .2em }
+    .sample { display: flex; gap: 14px 22px; align-items: end; flex-wrap: wrap; margin-bottom: 16px }
+    .choices { display: flex; gap: 14px }
+    .choices label { display: grid; gap: 4px; font-size: 14px; color: var(--muted) }
+    .choices select {
+      background: var(--paper); color: var(--ink); font: 16px Poppins, Arial, sans-serif;
+      border: 1px solid var(--rule); border-radius: 9px; padding: 0 10px; height: 44px;
+    }
+    .sample a { min-height: 44px; color: #924225; text-decoration: underline; text-underline-offset: .2em }
+    .case .compare { font-size: 14px; margin: 12px 0 0 }
     .prompt { background: #efede5; border-radius: 13px; padding: 18px 20px; gap: 24px }
     code { font: 15px/1.6 ui-monospace, 'Liberation Mono', monospace; overflow-wrap: anywhere }
     .prompt code { white-space: pre-line }
@@ -91,6 +101,9 @@
     }
     .copy:hover { background: #3a3832 }
     .copy:active { transform: translateY(1px) }
+    @media (min-width: 761px) and (max-width: 940px) {
+      .tabs { gap: 0 10px; justify-content: space-between; font-size: 14px }
+    }
     @media (max-width: 760px) {
       body { width: 89% }
       header, footer { font-size: 14px; padding: 22px 0 }
@@ -104,7 +117,12 @@
       code { font-size: 14px }
       .tabs { display: grid; grid-template-columns: repeat(2, 1fr); gap: 0 16px; border: 0 }
       .tabs button { border-color: var(--rule); font-size: 15px; text-align: left }
+      .tabs button:first-child { grid-column: 1 / -1 }
       .case p, .install p { font-size: 15px }
+      .sample { gap: 4px; margin-bottom: 10px }
+      .choices { width: 100%; gap: 10px }
+      .choices label { flex: 1 1 auto; min-width: 0 }
+      .choices select { width: 100%; min-width: 0; padding: 0 5px }
       .install .row { gap: 8px; flex-wrap: wrap }
       main { padding: 28px 0; gap: 26px }
       .case { padding-top: 18px }
@@ -139,6 +157,7 @@
       </div>
       <div class="tabs" role="tablist" aria-label="Choose a task" hidden>
         <button role="tab" id="new-tab" aria-controls="new">New project</button>
+        <button role="tab" id="app-tab" aria-controls="app">Build a DApp</button>
         <button role="tab" id="proof-tab" aria-controls="proof">Check a proof</button>
         <button role="tab" id="wasm-tab" aria-controls="wasm">WASM</button>
         <button role="tab" id="tolk-tab" aria-controls="tolk">Tolk · EVAA</button>
@@ -152,15 +171,46 @@
 Create and run a Rattle project with the prebuilt compiler
 Show its path and run command</code></div>
       </section>
+      <section id="app" class="case">
+        <h3>Build a game with formally verified logic</h3>
+        <p>Create a multiplayer game inspired by <a href="https://ncase.me/trust/">The Evolution of Trust</a></p>
+        <p>Run the verified rules as WebAssembly in a Telegram Mini App and let a gasless smart contract settle each round</p>
+        <p>Before you deploy, check which properties your tools can prove for the selected network</p>
+        <div class="sample">
+          <div class="choices" hidden>
+            <label>Blockchain
+              <select id="blockchain">
+                <option data-guide="https://docs.ton.org/llms.txt">TON</option>
+                <option data-guide="https://docs.near.org/llms.txt">NEAR</option>
+                <option data-guide="https://docs.ackinacki.com/llms.txt">Acki Nacki</option>
+              </select>
+            </label>
+            <label>Mode
+              <select id="mode">
+                <option value="rattle">With Rattle</option>
+                <option value="baseline">Without Rattle</option>
+              </select>
+            </label>
+          </div>
+          <a href="sample.spec.md" download="sample.spec.md" data-mode="baseline" aria-live="polite" hidden>Download sample.spec.md</a>
+        </div>
+        <div class="prompt"><code>Use <span id="guide">https://ever-guild.github.io/rattle/llms.txt</span>
+Implement sample.spec.md
+Backend must be contract on <span id="network">TON</span>
+UI must be Telegram Mini App</code></div>
+        <p class="compare" data-mode="rattle">Your agent reads <code>sample.spec.md</code> from the workspace or fetches the published copy</p>
+        <p class="compare" data-mode="baseline" hidden>Download the specification, give it to your agent and run the prompt</p>
+        <p class="compare">Compare both builds with the same model, agent harness, specification and acceptance criteria</p>
+      </section>
       <section id="proof" class="case">
         <h3>Check a function against its contract</h3>
-        <p>See what <a href="https://github.com/ever-guild/rattle/blob/main/skills/antt/SKILL.md">AnTT</a> verified or which claim still needs a proof</p>
+        <p>See which claims <a href="https://github.com/ever-guild/rattle/blob/main/skills/antt/SKILL.md">AnTT</a> verifies and which still need proof</p>
         <div class="prompt"><code>Use https://ever-guild.github.io/rattle/llms.txt
 Check a function in my Rattle project with its pinned compiler
 Keep the contract unchanged and explain the result</code></div>
       </section>
       <section id="wasm" class="case">
-        <h3>Run one deposit rule in JavaScript and Go</h3>
+        <h3>Run the same credit rule in JavaScript and Go</h3>
         <p>Both hosts call the same <a href="https://github.com/ever-guild/rattle/blob/main/docs/index.md#run-a-wasm-library">WASM library</a> and keep the balance at 60 when adding 50 would exceed 100</p>
         <div class="prompt"><code>Use https://ever-guild.github.io/rattle/llms.txt
 Use prebuilt rattle-wasm to run one credit module in JavaScript and Go
@@ -175,14 +225,14 @@ Replay the discrepancy a net check misses</code></div>
       </section>
       <section id="contract" class="case">
         <h3>Check what your contract saves after a message</h3>
-        <p>See which <a href="https://github.com/ever-guild/rattle/tree/main/tools/tolk#change-an-existing-project">Acton cases</a> match your model or the first field where expected and stored values differ</p>
+        <p>Check each <a href="https://github.com/ever-guild/rattle/tree/main/tools/tolk#change-an-existing-project">Acton case</a> against your model and find the first storage field that differs</p>
         <div class="prompt"><code>Use https://ever-guild.github.io/rattle/llms.txt
 Inspect my Acton project and clarify the expected storage update
 Check it against a Rattle model and report the proof and trace results</code></div>
       </section>
       <section id="replay" class="case">
         <h3>Reproduce a recorded result offline</h3>
-        <p>Replay a <a href="https://github.com/ever-guild/rattle/tree/main/tools/tolk#replay-a-saved-run">saved trace</a> or <a href="https://github.com/ever-guild/rattle/tree/main/tools/tolk#replay-a-snapshot-offline">account snapshot</a> locally without rerunning Acton</p>
+        <p>Replay a <a href="https://github.com/ever-guild/rattle/tree/main/tools/tolk#replay-a-saved-run">saved trace</a> or <a href="https://github.com/ever-guild/rattle/tree/main/tools/tolk#replay-a-snapshot-offline">account snapshot</a> without rerunning Acton</p>
         <div class="prompt"><code>Use https://ever-guild.github.io/rattle/llms.txt
 Replay my saved Tolk case offline with its local model
 Show the first difference or confirm a match</code></div>
@@ -193,7 +243,7 @@ Show the first difference or confirm a match</code></div>
         <h2 id="install">Install on Linux x86-64</h2>
         <a class="external" href="https://github.com/ever-guild/rattle/blob/main/docs/index.md#install-the-release">Setup guide</a>
       </div>
-      <p>Install the prebuilt compiler, Tolk and WASM tools from <a href="https://github.com/ever-guild/rattle/releases/latest">one release</a> in <code>~/.local/bin</code></p>
+      <p>Install the prebuilt compiler and toolchain from <a href="https://github.com/ever-guild/rattle/releases/latest">one release</a> in <code>~/.local/bin</code></p>
       <div class="prompt"><code>curl -fsSL https://ever-guild.github.io/rattle/install | bash</code></div>
     </section>
     <template id="copy-control">
@@ -240,6 +290,45 @@ Show the first difference or confirm a match</code></div>
     window.addEventListener('hashchange', showLinkedCase)
     showLinkedCase()
     document.querySelector('.tabs').hidden = false
+    const choices = document.querySelector('#app .choices')
+    const blockchain = document.getElementById('blockchain')
+    const mode = document.getElementById('mode')
+    const modeHints = document.querySelectorAll('#app [data-mode]')
+    const guide = document.getElementById('guide')
+    const network = document.getElementById('network')
+    const rattle = guide.textContent
+
+    function updatePrompt() {
+      guide.textContent = mode.value === 'rattle' ? rattle : blockchain.selectedOptions[0].dataset.guide
+      network.textContent = blockchain.value
+      modeHints.forEach(element => { element.hidden = element.dataset.mode !== mode.value })
+    }
+    choices.addEventListener('change', updatePrompt)
+    window.addEventListener('pageshow', updatePrompt)
+    updatePrompt()
+    choices.hidden = false
+
+    // In the PR preview the browser ignores download on a link to another origin
+    const sample = document.querySelector('#app a[download]')
+    if (sample.origin !== location.origin) {
+      const label = sample.textContent
+      sample.addEventListener('click', async event => {
+        event.preventDefault()
+        try {
+          const response = await fetch(sample.href, { credentials: 'omit' })
+          if (!response.ok) throw new Error(response.statusText)
+          const link = document.createElement('a')
+          link.download = sample.download
+          link.href = URL.createObjectURL(await response.blob())
+          link.click()
+          setTimeout(() => URL.revokeObjectURL(link.href), 1000)
+          sample.textContent = label
+        } catch {
+          sample.textContent = 'Retry download of sample.spec.md'
+        }
+      })
+    }
+
     const control = document.getElementById('copy-control')
     document.querySelectorAll('.prompt').forEach(box => {
       const code = box.querySelector('code')
@@ -249,14 +338,20 @@ Show the first difference or confirm a match</code></div>
       label.textContent = action
       box.append(button)
       let reset
-      button.addEventListener('click', async () => {
+      function resetLabel() {
         clearTimeout(reset)
         label.textContent = action
+      }
+      if (box.closest('#app')) choices.addEventListener('change', resetLabel)
+      button.addEventListener('click', async () => {
+        resetLabel()
+        const text = code.textContent
         try {
-          await navigator.clipboard.writeText(code.textContent)
+          await navigator.clipboard.writeText(text)
+          if (text !== code.textContent) return
           label.textContent = 'Copied'
         } catch {
-          if (box.closest('[hidden]')) return
+          if (text !== code.textContent || box.closest('[hidden]')) return
           window.getSelection().selectAllChildren(code)
           label.textContent = 'Copy selection'
         }
