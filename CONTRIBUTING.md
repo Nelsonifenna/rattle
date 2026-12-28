@@ -23,7 +23,9 @@ Run [Checks](https://github.com/ever-guild/rattle/actions/workflows/checks.yml) 
 
 [Release](https://github.com/ever-guild/rattle/actions/workflows/release.yml) runs on [main](https://github.com/ever-guild/rattle/tree/main) with a [SemVer](https://semver.org/) core such as `1.0.0`
 
-Use `build` to check the installed compiler, Tolk and WASM on one main revision. After it passes, select `alpha` with `version` set to `1.0.0` and `expected` set to `1.0.0-alpha.3` on that revision
+Fetch main and run `bazel run //tools/ci -- release --inspect` to find an active or successful build with matching compiler, Tolk and WASM sources. The default `release` command avoids another dispatch when it finds one. Matching sources on a different revision do not authorize publication
+
+For a new release candidate run `bazel run //tools/ci -- release --full` or select `build` with `full_checks`. After the installed checks and rollback pass, select `alpha` with `source=auto`, `version=1.0.0`, `expected=1.0.0-alpha.3` and the successful `candidate_run` ID on that same main revision
 
 [Alpha.3](https://github.com/ever-guild/rattle/milestone/1) covers [browser execution, threads, WASI and declared host calls](spec/wasm.spec.md#required-for-alpha3). The workflow rejects every other tag
 
@@ -52,7 +54,7 @@ The [WASM check](.github/scripts/wasm-package.sh) builds and runs an external pr
 
 Untagged builds on different revisions have separate queues. Publishing stays serialized. An automatic build can reuse the Tolk snapshot tests and the WASM linked, finite, execution and counter checks from a successful main run. Each tool has its own key. The [evidence check](.github/scripts/release_evidence.py) verifies the previous report attestation and compares the sources, installed payload, compiler and runner environment. Each new signed report records the input key and the revision that ran those checks in `extendedChecks`. Older reports without a key require a full run
 
-New archives still go through installation, Tolk acceptance and settlement, WASM integration, comparison and rollback. Publishing runs the full suites
+New archives still go through installation, Tolk acceptance and settlement, WASM integration, comparison and rollback. Publication without a candidate ID runs the full suites again
 
 The [extended checks](.github/scripts/wasm-check.sh) exercise the installed source profiles, Chromium, Firefox, shared workers, WASI, five library hosts and the AnTT checks
 

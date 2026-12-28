@@ -128,10 +128,14 @@ fn release(args: &[String]) -> Result<()> {
     let mut cmd = Command::new("gh");
     cmd.args(["workflow", "run", "release.yml", "--ref", "main"]);
     match args {
-        [] => {
-            cmd.args(["-f", "channel=build"]);
+        [] | [_] if args.is_empty() || args[0] == "--inspect" => {
+            let mode = if args.is_empty() { "build" } else { "inspect" };
+            return run(Command::new("python3").args([".github/scripts/seed.py", mode]));
         }
-        [channel, version, tag]
+        [full] if full == "--full" => {
+            cmd.args(["-f", "channel=build", "-f", "full_checks=true"]);
+        }
+        [channel, version, tag] | [channel, version, tag, _]
             if matches!(channel.as_str(), "alpha" | "beta" | "stable")
                 && !version.is_empty()
                 && !tag.is_empty() =>
@@ -144,8 +148,18 @@ fn release(args: &[String]) -> Result<()> {
                 "-f",
                 &format!("expected={tag}"),
             ]);
+            if let Some(id) = args.get(3) {
+                if channel != "alpha" || !id.parse::<u64>().is_ok_and(|n| n > 0) {
+                    return Err("Expected a positive build run ID for alpha".into());
+                }
+                cmd.args(["-f", &format!("candidate_run={id}")]);
+            }
         }
-        _ => return Err("release [CHANNEL VERSION EXPECTED_TAG]".into()),
+        _ => {
+            return Err(
+                "release [--inspect | --full | CHANNEL VERSION EXPECTED_TAG [RUN_ID]]".into(),
+            );
+        }
     }
     run(&mut cmd)
 }

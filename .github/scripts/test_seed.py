@@ -119,3 +119,27 @@ class PriorBuildTest(unittest.TestCase):
                              ["rattle-linux-x86_64.tar.gz", "SHA256SUMS"])
             verify.assert_not_called()
             self.assertFalse((folder / "rattle").exists())
+
+
+class DispatchTest(unittest.TestCase):
+    def test_compare_inputs_without_promoting_an_older_revision(self):
+        from seed import matching_build
+        head = "b" * 40
+        run = dict(id=14, path=".github/workflows/release.yml", event="workflow_dispatch",
+                   head_branch="main", display_title="Build", head_sha="a" * 40,
+                   head_repository={"full_name": "owner/repo"}, status="completed", conclusion="success")
+        files = [dict(name=name, expired=False) for name in ("compiler", "tolk")]
+        with patch("seed.api", return_value={"artifacts": files}), patch("seed.subprocess.run") as git, \
+                patch("seed.release_inputs", return_value=b"same") as inputs:
+            git.return_value.returncode = 0
+            def find(**changes):
+                return matching_build("owner/repo", head, [run | changes])
+            self.assertEqual(find(), run)
+            self.assertIsNone(find(conclusion="cancelled"))
+            self.assertIsNone(find(head_branch="other"))
+            self.assertIsNone(find(head_repository=None))
+            files[0]["expired"] = True
+            self.assertIsNone(find())
+            self.assertIsNotNone(find(status="in_progress", conclusion=None))
+            inputs.side_effect = [b"new", b"old"]
+            self.assertIsNone(find(status="in_progress", conclusion=None))

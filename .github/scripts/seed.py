@@ -37,6 +37,52 @@ def api(repo, path):
     return json.loads(subprocess.check_output(["gh", "api", f"repos/{repo}/actions/{path}"], timeout=20))
 
 
+def release_inputs(revision):
+    # This comparison is for dispatch advice only. It never authorizes publication.
+    paths = ["antt", "rattle", "x86-model", "tools/tolk", "tools/wasm", "docs/install",
+             "spec/wasm", "spec/wasm.spec.md", "spec/tolk.spec.md", "spec/tolk.accounting.spec.md",
+             "MODULE.bazel", ".bazelversion", ".bazelrc"]
+    return subprocess.check_output(["git", "ls-tree", "-z", revision, "--", *paths])
+
+
+def matching_build(repo, head, runs):
+    key = release_inputs(head)
+    for run in runs:
+        sha = run["head_sha"]
+        if (run["path"] != ".github/workflows/release.yml" or run["head_branch"] != "main"
+                or run["event"] != "workflow_dispatch" or run["display_title"] != "Build"
+                or (run.get("head_repository") or {}).get("full_name") != repo
+                or not re.fullmatch("[0-9a-f]{40}", sha)
+                or (run["status"] not in ("queued", "in_progress", "waiting", "pending")
+                    and run["conclusion"] != "success")):
+            continue
+        if sha != head and (subprocess.run(["git", "merge-base", "--is-ancestor", sha, head]).returncode
+                            or release_inputs(sha) != key):
+            continue
+        if run["conclusion"] == "success":
+            files = api(repo, f"runs/{run['id']}/artifacts")["artifacts"]
+            if not {"compiler", "tolk"} <= {f["name"] for f in files if not f["expired"]}:
+                continue
+        return run
+    return None
+
+
+def preflight(repo):
+    head = subprocess.check_output(["gh", "api", f"repos/{repo}/commits/main", "--jq", ".sha"],
+                                   text=True).strip()
+    if not re.fullmatch("[0-9a-f]{40}", head):
+        raise ValueError("Cannot identify main")
+    runs = api(repo, "workflows/release.yml/runs?branch=main&event=workflow_dispatch&per_page=20")
+    match = matching_build(repo, head, runs["workflow_runs"])
+    print(f"Release inputs on main at {head}")
+    if match:
+        print(f"Matching sources in {match['html_url']} ({match['conclusion'] or match['status']})")
+        if match["head_sha"] != head:
+            print("Different revision. Compare the workflow and installed files before choosing a candidate.")
+        print("No dispatch. Use release --full to test a new publication candidate explicitly.")
+    return match
+
+
 def previous(repo, current, key, checkpoint):
     runs = api(repo, "workflows/release.yml/runs?branch=main&event=workflow_dispatch&per_page=10")
     resume = None
@@ -125,10 +171,16 @@ def fetch(repo, tag, sha, folder, run=""):
 
 
 if __name__ == "__main__":
-    if sys.argv[1] == "select":
+    if sys.argv[1] in ("inspect", "build"):
+        repo = subprocess.check_output(["gh", "repo", "view", "--json", "nameWithOwner",
+                                        "--jq", ".nameWithOwner"], text=True).strip()
+        if not preflight(repo) and sys.argv[1] == "build":
+            subprocess.run(["gh", "workflow", "run", "release.yml", "-R", repo,
+                            "--ref", "main", "-f", "channel=build"], check=True)
+    elif sys.argv[1] == "select":
         select()
     elif sys.argv[1] == "fetch":
         fetch(os.environ["GITHUB_REPOSITORY"], os.environ["SEED_TAG"], os.environ["SEED_SHA"],
               Path(os.environ["RUNNER_TEMP"]) / "seed", os.environ.get("SEED_RUN", ""))
     else:
-        sys.exit("Expected select or fetch")
+        sys.exit("Expected inspect, build, select or fetch")

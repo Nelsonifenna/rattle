@@ -25,6 +25,6 @@ Report pending checks explicitly with a link to the run. Wait when the user requ
 
 ## Preparing a release
 
-Check the release owner's pinned main SHA and active Release runs before dispatching. Reuse an existing full run for that SHA. Never move main during a release freeze. Work on independent checks while the runs finish and report the active suite, elapsed time and run link at handoff
+Fetch main and run `bazel run //tools/ci -- release --inspect` before dispatching. Check the release owner's pinned main SHA. Reuse an existing full run for that SHA. Never move main during a release freeze. Work on independent checks while the runs finish and report the active suite, elapsed time and run link at handoff
 
 For a publishable candidate select Build with `full_checks` enabled. Keep the successful run ID and verify the installed archives, offline use and rollback before publication. With release approval, select alpha, auto, the expected tag and that `candidate_run` on the same main SHA. A missing bundle, a different revision or a failed verification stops publication. Confirm Latest and repeat the public install after publication
