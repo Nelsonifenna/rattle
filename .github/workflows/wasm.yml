@@ -1,84 +1,32 @@
 name: WASM verification
 on:
-  pull_request:
-    branches: [main]
-    paths-ignore:
-      - '*.md'
-      - 'skills/*/SKILL.md'
-      - docs/.nojekyll
-      - docs/index.html
-      - docs/preview/index.html
-      - 'docs/**/*.md'
-      - docs/rattle.svg
-      - docs/llms.txt
-      - docs/social/preview.svg
-      - tools/tolk/**
-      - spec/tolk.spec.md
+  workflow_call:
+    inputs:
+      suites:
+        type: string
+        required: true
   workflow_dispatch:
-
-concurrency:
-  group: wasm-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
   attestations: read
 
 jobs:
-  changes:
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: read
-    outputs:
-      tvm: ${{ steps.select.outputs.tvm }}
-      wasm: ${{ steps.select.outputs.wasm }}
-      suites: ${{ steps.select.outputs.suites }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        id: checkout
-        timeout-minutes: 1
-        continue-on-error: true
-        with: &selection_checkout
-          persist-credentials: false
-          fetch-depth: 2
-          sparse-checkout: |
-            .github
-            tools/ci
-            tools/wasm/tests
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        if: steps.checkout.outcome == 'failure'
-        with: *selection_checkout
-      - id: select
-        name: Select WASM checks
-        env:
-          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: cargo run -q --locked --offline --manifest-path tools/ci/Cargo.toml -- affected
-
-      - name: Check the reviewed Rattle tree before building the WASM candidate
-        if: steps.select.outputs.wasm == 'true' && contains(fromJSON(steps.select.outputs.suites), 'integration')
-        run: |
-          source tools/wasm/stage.sh
-          check_rattle_tree "$(git rev-parse HEAD:rattle)"
-
-  kernels:
-    needs: changes
-    if: github.event_name == 'pull_request' && needs.changes.outputs.tvm == 'true' && needs.changes.outputs.wasm == 'true'
-    uses: ./.github/workflows/antt.yml
-
   prepare:
     outputs:
       artifact: ${{ steps.upload.outputs.artifact-id }}
       digest: ${{ steps.package.outputs.digest }}
-    needs: [changes, kernels]
-    if: >-
-      !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.wasm == 'true' &&
-      (needs.kernels.result == 'success' || needs.kernels.result == 'skipped')
     runs-on: ubuntu-24.04
     timeout-minutes: 330
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - name: Check the reviewed Rattle tree before building the WASM candidate
+        if: github.event_name == 'workflow_dispatch' || contains(fromJSON(inputs.suites), 'integration')
+        run: |
+          source tools/wasm/stage.sh
+          check_rattle_tree "$(git rev-parse HEAD:rattle)"
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
@@ -115,14 +63,13 @@ jobs:
           retention-days: 7
 
   test:
-    needs: [changes, prepare]
-    if: needs.prepare.result == 'success' && needs.changes.outputs.suites != '[]' && needs.changes.outputs.suites != ''
+    needs: prepare
     runs-on: ubuntu-24.04
     timeout-minutes: 330
     strategy:
       fail-fast: false
       matrix:
-        suite: ${{ fromJSON(needs.changes.outputs.suites) }}
+        suite: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["integration","linked","finite","orders","execution","counter"]' || inputs.suites) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -155,8 +102,8 @@ jobs:
           path: ${{ runner.temp }}/wasm/wasm-summary.json
 
   verify:
-    needs: [changes, prepare, test]
-    if: ${{ !cancelled() && needs.changes.outputs.wasm == 'true' }}
+    needs: [prepare, test]
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     steps:
       - run: test "${{ needs.prepare.result }}" = success && test "${{ needs.test.result }}" = success

@@ -64,7 +64,9 @@ fn input_labels<'a>(p: &'a str, declared: &Set<String>) -> Result<Vec<&'a str>> 
     {
         return Ok(vec![p]);
     }
-    Ok(inputs::labels(p).ok_or("unclassified input")?.to_vec())
+    Ok(inputs::labels(p)
+        .ok_or_else(|| format!("unclassified input {p:?}"))?
+        .to_vec())
 }
 fn graph<'a>(files: impl IntoIterator<Item = &'a str>) -> Result<Set<String>> {
     let files: Vec<_> = files
@@ -144,6 +146,12 @@ fn changes(a: &str, b: &str, changed: &[String]) -> Result<Set<String>> {
         nodes.extend(query(&Set::from(["workflow", input]))?);
     }
     Ok(nodes)
+}
+
+#[test]
+fn unknown_inputs_report_the_path_without_injecting_log_lines() {
+    let err = input_labels("unknown/a\nb", &Set::new()).unwrap_err();
+    assert_eq!(err.to_string(), r#"unclassified input "unknown/a\nb""#);
 }
 
 #[test]
@@ -344,6 +352,10 @@ pub fn verify() -> Result<()> {
         ),
         ("antt/tools/abc.py", "helpers"),
         ("README.md", ""),
+        (".gitignore", ""),
+        ("ci.bzl", "lint python"),
+        ("tools/ci/src/plan.rs", "lint python"),
+        (".github/scripts/pr-base.sh", "lint python"),
     ] {
         let nodes = graph([file])?;
         let actual = nodes

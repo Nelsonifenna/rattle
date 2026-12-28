@@ -46,3 +46,13 @@ check cargo 'passed=metadata' cargo-workspaces.yml
 for scenario in stale wrong_head fork unavailable divergent; do check "$scenario" ''; done
 GITHUB_RUN_ATTEMPT=2 check rerun ''
 GITHUB_EVENT_NAME=workflow_dispatch check manual ''
+
+# A moving base must change the reuse marker, never the expected PR head.
+export PR_HEAD_SHA=$GITHUB_SHA
+git() { echo "$PARENTS"; }
+export -f git
+PARENTS="$BASE_SHA $PR_HEAD_SHA" bash .github/scripts/pr-base.sh
+grep -qx "sha=$BASE_SHA" "$GITHUB_OUTPUT"
+for parents in "$BASE_SHA" "$BASE_SHA $BASE_SHA" "$BASE_SHA $PR_HEAD_SHA $BASE_SHA"; do
+    if PARENTS="$parents" bash .github/scripts/pr-base.sh 2>/dev/null; then exit 1; fi
+done

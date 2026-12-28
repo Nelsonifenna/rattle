@@ -7,6 +7,7 @@ on:
       - .github/scripts/cargo-workspaces.sh
       - .github/scripts/avm-sdk.sh
       - .github/scripts/pr-results.sh
+      - .github/scripts/pr-base.sh
       - antt/**/Cargo.toml
       - antt/Cargo.lock
       - rattle/bootstrap/image/**/Cargo.toml
@@ -42,12 +43,17 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: ${{ github.event_name == 'push' && '0' || '2' }}
-      - name: PR base ${{ github.event.pull_request.base.sha }}
+      - id: merge
         if: github.event_name == 'pull_request'
-        run: test "$(git rev-parse HEAD^1)" = "$BASE_SHA" && test "$(git rev-parse HEAD^2)" = "$PR_HEAD_SHA"
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: bash .github/scripts/pr-base.sh
+      # pr-results.sh matches this exact step name before reusing a successful job.
+      - name: PR base ${{ steps.merge.outputs.sha }}
+        if: github.event_name == 'pull_request'
+        env:
+          CHECKED_BASE: ${{ steps.merge.outputs.sha }}
+        run: test "$(git rev-parse HEAD^1)" = "$CHECKED_BASE"
       - name: Find successful PR jobs for this fast-forward
         id: pr
         if: github.event_name == 'push' && !github.event.forced

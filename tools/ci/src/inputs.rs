@@ -116,6 +116,12 @@ pub fn labels(p: &str) -> Option<&'static [&'static str]> {
         _ if under("tools/tolk/research/accounting/") => &["settlement"],
         _ if under("tools/tolk/tests/limits/") => &["limits"],
         _ if under("tools/tolk/") || under("spec/tolk") => &["runtime"],
+        ".gitignore" => &[],
+        "ci.bzl"
+        | ".github/scripts/pr-base.sh"
+        | ".github/scripts/pr-results.sh"
+        | ".github/scripts/test-pr-results.sh" => &["ci"],
+        _ if under("tools/ci/src/") && p.ends_with(".rs") => &["ci"],
         _ if under(".github/runner/") => &["ci"],
         _ => return None,
     })

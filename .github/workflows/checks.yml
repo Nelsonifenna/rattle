@@ -47,6 +47,7 @@ jobs:
       acceptance: ${{ steps.select.outputs.acceptance }}
       accounting: ${{ steps.select.outputs.accounting }}
       wasm: ${{ steps.select.outputs.wasm }}
+      suites: ${{ steps.select.outputs.suites }}
       tvm: ${{ steps.select.outputs.tvm }}
       warm_only: ${{ steps.select.outputs.warm_only }}
     steps:
@@ -65,12 +66,17 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: steps.checkout.outcome == 'failure'
         with: *selection_checkout
-      - name: PR base ${{ github.event.pull_request.base.sha }}
+      - id: merge
         if: github.event_name == 'pull_request'
-        run: test "$(git rev-parse HEAD^1)" = "$BASE_SHA" && test "$(git rev-parse HEAD^2)" = "$PR_HEAD_SHA"
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: bash .github/scripts/pr-base.sh
+      # pr-results.sh matches this exact step name before reusing a successful job.
+      - name: PR base ${{ steps.merge.outputs.sha }}
+        if: github.event_name == 'pull_request'
+        env:
+          CHECKED_BASE: ${{ steps.merge.outputs.sha }}
+        run: test "$(git rev-parse HEAD^1)" = "$CHECKED_BASE"
       - name: Find successful PR jobs for this fast-forward
         id: pr
         if: github.event_name == 'push' && !github.event.forced
@@ -370,6 +376,19 @@ jobs:
     needs: changes
     if: github.event_name == 'pull_request' && needs.changes.outputs.tvm == 'true' && needs.changes.outputs.wasm == 'true'
     uses: ./.github/workflows/antt.yml
+
+  wasm:
+    needs: [changes, kernels]
+    if: >-
+      !cancelled() && github.event_name == 'pull_request' && needs.changes.result == 'success' &&
+      needs.changes.outputs.wasm == 'true' &&
+      (needs.kernels.result == 'success' || needs.kernels.result == 'skipped')
+    permissions:
+      contents: read
+      attestations: read
+    uses: ./.github/workflows/wasm.yml
+    with:
+      suites: ${{ needs.changes.outputs.suites }}
 
   tvm:
     needs: [changes, kernels]
