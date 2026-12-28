@@ -190,9 +190,7 @@ impl Held {
         let (tokens, cst) = parse_module(src, token::Guests::new(&plugins, limits.stack)).ok()?;
         // A held session hands back the entry before graph-wide child
         // assumptions are settled. Rebuild the graph for public re-exports.
-        if resolve.project().is_some()
-            && tree::Header::of_cst(src, &tokens, &cst).forwards_modules()
-        {
+        if tree::Header::of_cst(src, &tokens, &cst).forwards_modules() {
             self.open.take();
             return None;
         }

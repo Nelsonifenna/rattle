@@ -1895,3 +1895,115 @@ fn live_edits_refresh_public_child_diagnostics() {
         }
     });
 }
+
+#[test]
+fn memory_facades_follow_public_children() {
+    antt_terms::with_large_stack(|stack| {
+        let opts = CheckOptions {
+            axioms: AcceptedAxioms::Only(vec![]),
+            ..CheckOptions::on(stack)
+        };
+        for (src, dep, expected) in [
+            ("pub use Dep\n", "pub mod Ax\n", Verdict::RejectedUser),
+            ("use Dep\n", "pub mod Ax\n", Verdict::Accepted),
+            ("pub use Dep\n", "mod Ax\n", Verdict::Accepted),
+        ] {
+            let mut resolver = MemoryModules(Map::from_iter([
+                ("Dep".into(), dep.into()),
+                ("Dep.Ax".into(), "axiom pub b : Type 0\n".into()),
+            ]));
+            for stored in [false, true] {
+                if stored {
+                    resolver.0.insert("Fac".into(), src.into());
+                }
+                let direct = check_with(src, "Fac", &mut resolver, opts.clone());
+                assert_eq!(direct.verdict(), expected, "{src} {dep}");
+                assert_eq!(
+                    direct
+                        .not_accepted
+                        .iter()
+                        .any(|a| a.whole_name() == "Dep.Ax.b"),
+                    expected == Verdict::RejectedUser
+                );
+            }
+            let room = Room::new("memory-children");
+            let cached = over(room.0.join("cache"), false)(opts.clone());
+            for options in [opts.clone(), cached.clone(), cached] {
+                let checked = check_modules(&["Fac".into()], &mut resolver, options).unwrap();
+                let root = checked.module("Fac").unwrap();
+                assert_eq!(root.verdict(), expected);
+            }
+        }
+    });
+}
+
+#[test]
+fn unsaved_facade_keeps_host_children() {
+    antt_terms::with_large_stack(|stack| {
+        for line in ["pub use D\nfrom F.S use T\n", "pub use F.S\n"] {
+            for header in ["", "pub mod S\n"] {
+                for stored in [false, true] {
+                    let src = format!("{header}{line}");
+                    let mut resolver = MemoryModules(Map::from_iter([
+                        ("D".into(), String::new()),
+                        ("F.S".into(), "pub T : Type 1\nT = Type 0\n".into()),
+                    ]));
+                    if stored {
+                        resolver.0.insert("F".into(), src.clone());
+                    }
+                    let result = check_with(&src, "F", &mut resolver, CheckOptions::on(stack));
+                    assert_eq!(
+                        result.verdict().builds(),
+                        !stored || !header.is_empty(),
+                        "{src} {stored}: {:?}",
+                        result.stopped
+                    );
+                }
+            }
+        }
+    });
+}
+
+#[test]
+fn dotted_host_entry_needs_no_parent_line_but_its_imports_do() {
+    antt_terms::with_large_stack(|stack| {
+        let room = Room::new("dotted-entry");
+        let opts = CheckOptions::on(stack);
+        let cached = over(room.0.join("cache"), false)(opts.clone());
+        for parent in [None, Some("pub mod M\n"), Some("pub mod M\npub mod App\n")] {
+            let mut resolver = MemoryModules(Map::from_iter([
+                ("c.M".into(), "pub T : Type 1\nT = Type 0\n".into()),
+                ("c.M.Ax".into(), "axiom pub b : Type 0\n".into()),
+            ]));
+            if let Some(src) = parent {
+                resolver.0.insert("c".into(), src.into());
+            }
+            let check = |resolver: &mut MemoryModules, opts| {
+                check_with("pub use c.M\n", "c.App", resolver, opts)
+            };
+            for options in [opts.clone(), cached.clone()] {
+                let plain = check(&mut resolver, options);
+                assert_eq!(
+                    plain.verdict(),
+                    Verdict::Accepted,
+                    "{parent:?}: {:?}",
+                    plain.stopped
+                );
+            }
+            resolver.0.insert("c.M".into(), "pub mod Ax\n".into());
+            for options in [opts.clone(), cached.clone(), cached.clone()] {
+                let result = check(&mut resolver, options);
+                assert_eq!(result.verdict(), Verdict::RejectedUser);
+                assert!(
+                    result
+                        .not_accepted
+                        .iter()
+                        .any(|a| a.whole_name() == "c.M.Ax.b")
+                );
+            }
+            resolver.0.insert("c".into(), "pub mod App\n".into());
+            let missing = check(&mut resolver, opts.clone());
+            assert!(missing.stopped.is_some());
+        }
+    });
+}

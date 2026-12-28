@@ -1135,3 +1135,161 @@ fn facade_visibility_changes_invalidate_cached_views() {
         }
     }
 }
+
+#[test]
+fn facade_checks_source_and_interface_children_alike() {
+    let work = child_project("interface-child");
+    let wrong = format!("dep.Ax.b=sha256:{}", "0".repeat(64));
+    let refused = work.antt(&["interface", "app", "app.iantt"]);
+    assert_eq!(refused.status.code(), Some(1), "{refused:?}");
+    assert!(!work.0.join("project/app.iantt").exists());
+    for name in ["app", "dep"] {
+        let out = work.antt(&[
+            "interface",
+            "--allow-axioms",
+            "dep.Ax.b",
+            name,
+            &format!("{name}.iantt"),
+        ]);
+        assert_eq!(out.status.code(), Some(0), "{out:?}");
+    }
+    work.write(&[(
+        "app/antt-project.json",
+        r#"{"name":"app","mounts":{"dep":"../dep.iantt"}}"#,
+    )]);
+    let project = work.0.join("project");
+    std::fs::create_dir(project.join("records")).unwrap();
+    std::fs::copy(
+        project.join("dep.iantt.record"),
+        project.join("records/dep"),
+    )
+    .unwrap();
+    let linked = work.antt(&["check", "--recheck-links", "records", "app"]);
+    assert_eq!(linked.status.code(), Some(1), "{linked:?}");
+    assert!(
+        String::from_utf8_lossy(&linked.stderr).contains("dep.Ax.b"),
+        "{linked:?}"
+    );
+    for path in ["app", "app/src/Fac.antt"] {
+        for args in [
+            vec!["check", "--interfaces", path],
+            vec!["check", "--interfaces", "--allow-axioms", &wrong, path],
+        ] {
+            let out = work.antt(&args);
+            assert_eq!(out.status.code(), Some(1), "{args:?} {out:?}");
+            assert!(
+                String::from_utf8_lossy(&out.stderr).contains("dep.Ax.b"),
+                "{out:?}"
+            );
+        }
+        let allowed = work.antt(&["check", "--interfaces", "--allow-axioms", "dep.Ax.b", path]);
+        assert_eq!(allowed.status.code(), Some(0), "{allowed:?}");
+        let report = work.antt(&["report", "--interfaces", path]);
+        let doc: serde_json::Value = serde_json::from_slice(&report.stdout).expect("report");
+        assert!(doc["axiom_digests"]["dep.Ax.b"].is_string(), "{report:?}");
+    }
+}
+
+#[test]
+fn facade_child_mounted_as_another_library() {
+    let work = child_project("child-mount");
+    std::fs::remove_file(work.0.join("project/dep/src/Ax.antt")).unwrap();
+    work.write(&[
+        (
+            "dep/antt-project.json",
+            r#"{"name":"dep","mounts":{"dep.Ax":"../child"}}"#,
+        ),
+        ("child/antt-project.json", r#"{"name":"child"}"#),
+    ]);
+    for (src, status) in [("", 0), ("axiom pub b : Type 0\n", 1)] {
+        work.write(&[("child/src/Lib.antt", src)]);
+        for path in ["app", "app/src/Fac.antt"] {
+            let out = work.antt(&["check", "--no-cache", path]);
+            assert_eq!(out.status.code(), Some(status), "{out:?}");
+            if status == 1 {
+                assert!(
+                    String::from_utf8_lossy(&out.stderr).contains("child.b"),
+                    "{out:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn facade_reports_the_failing_child() {
+    let work = child_project("bad-child");
+    work.write(&[("dep/src/Lib.antt", "pub mod Ax\npub mod Bad\n")]);
+    for src in [
+        "pub a : Type 0\na = Type 0\n",
+        "pub a : (\n",
+        "use dep.Bad\n",
+    ] {
+        work.write(&[("dep/src/Bad.antt", src)]);
+        for path in ["app/src", "app", "app/src/Fac.antt"] {
+            let out = work.antt(&["check", "--no-cache", "--allow-axioms", "dep.Ax.b", path]);
+            assert_eq!(out.status.code(), Some(1), "{src} {path}: {out:?}");
+            assert!(
+                String::from_utf8_lossy(&out.stdout).contains("Bad.antt:"),
+                "{out:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn facade_print_owns_only_its_definitions() {
+    let work = child_project("child-print");
+    work.write(&[
+        ("dep/src/Ax.antt", "pub Other : Type 1\nOther = Type 0\n"),
+        (
+            "app/src/Fac.antt",
+            "pub use dep\npub T : Type 1\nT = Type 0\n",
+        ),
+    ]);
+    let path = "app/src/Fac.antt";
+    let named = work.antt(&["print", path, "T"]);
+    assert!(!named.stdout.is_empty(), "{named:?}");
+    for args in [vec!["print", path], vec!["print", "--no-cache", path]] {
+        let out = work.antt(&args);
+        assert_eq!(out.status.code(), Some(0), "{out:?}");
+        assert_eq!(out.stdout, named.stdout, "{out:?}");
+    }
+}
+
+#[test]
+fn interface_child_remounted_by_reader() {
+    let work = Work::new("remounted-child");
+    work.write(&[
+        (
+            "g/antt-project.json",
+            r#"{"name":"g","mounts":{"g.seen":"../c"}}"#,
+        ),
+        ("g/src/Lib.antt", "pub mod seen\n"),
+        ("c/antt-project.json", r#"{"name":"c"}"#),
+        ("c/src/Lib.antt", ""),
+        (
+            "r/antt-project.json",
+            r#"{"name":"r","mounts":{"g":"../g.iantt","g.seen":"../c"}}"#,
+        ),
+        ("r/src/Lib.antt", "pub mod F\n"),
+        ("r/src/F.antt", "pub use g\n"),
+    ]);
+    let made = work.antt(&["interface", "g", "g.iantt"]);
+    assert_eq!(made.status.code(), Some(0), "{made:?}");
+    for (src, status) in [("", 0), ("axiom pub b : Type 0\n", 1)] {
+        work.write(&[("c/src/Lib.antt", src)]);
+        for path in ["r", "r/src/F.antt"] {
+            let out = work.antt(&["check", "--interfaces", path]);
+            assert_eq!(out.status.code(), Some(status), "{path}: {out:?}");
+            if status == 1 {
+                assert!(
+                    String::from_utf8_lossy(&out.stderr).contains("c.b"),
+                    "{out:?}"
+                );
+                let allowed = work.antt(&["check", "--interfaces", "--allow-axioms", "c.b", path]);
+                assert_eq!(allowed.status.code(), Some(0), "{allowed:?}");
+            }
+        }
+    }
+}

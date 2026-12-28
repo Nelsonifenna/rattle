@@ -282,7 +282,7 @@ impl Header {
     }
 
     /// The header of a module that is filled: its `use` lines, and then the leaves that are stated for its terms.
-    fn of_what_is_stated(stated: &crate::plugin::Stated) -> Header {
+    pub(super) fn of_what_is_stated(stated: &crate::plugin::Stated) -> Header {
         use super::entry::GuestBrings;
         let for_a_term = |whole: String, module: usize, syntax: bool, rooted: bool| UsePath {
             may_pass: false,

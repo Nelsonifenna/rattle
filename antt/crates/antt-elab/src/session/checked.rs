@@ -189,8 +189,16 @@ impl Checked {
 
     /// The kernel's items that the FILE's own declarations made, and not those of the prelude or of the modules that its imports reach.
     pub fn own_items(&self) -> Vec<antt_terms::globals::ItemRef> {
-        let own = crate::artifact::Own::from_up(&self.globals, self.own_from);
-        own.refs(&self.globals).collect()
+        // Graph sessions can interleave the root with its imports.
+        let first = if self.file.0 == 0 {
+            self.own_from
+        } else {
+            [0; 3]
+        };
+        let own = crate::artifact::Own::from_up(&self.globals, first);
+        own.refs(&self.globals)
+            .filter(|&item| self.made(item))
+            .collect()
     }
 
     /// Whether the item is the file's own, also where the imports were opened by need.

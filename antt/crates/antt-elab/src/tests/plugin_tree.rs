@@ -42,6 +42,7 @@ type Says = (&'static str, Option<&'static [(&'static str, bool)]>, Made);
 
 /// A plug-in that says what it is given to say, and notes the modules that it is asked for.
 struct Stated {
+    marked: bool,
     root: &'static str,
     says: &'static [Says],
     asked: crate::tests::cells::RefCell<Vec<String>>,
@@ -50,11 +51,19 @@ struct Stated {
 impl Stated {
     fn new(root: &'static str, says: &'static [Says]) -> Arc<Stated> {
         let asked = Default::default();
-        Arc::new(Stated { root, says, asked })
+        Arc::new(Stated {
+            marked: false,
+            root,
+            says,
+            asked,
+        })
     }
 }
 
 impl Plugin for Stated {
+    fn mark(&self, name: &str) -> Option<String> {
+        (self.marked && name == "G.F").then(String::new)
+    }
     fn root(&self) -> &str {
         self.root
     }
@@ -2331,4 +2340,41 @@ fn a_child_given_in_marks_takes_the_name_of_its_characters() {
         checked(&[("package", A_PATH_IN_PACKAGE)], L, &["package"]).join(""),
         "`a_b.t`: the module `«package».a_b` cannot be had here"
     );
+}
+
+#[test]
+fn marked_facade_still_checks_public_children() {
+    const SAYS: &[Says] = &[
+        ("G", Some(&[("F", true)]), Nothing),
+        ("G.F", Some(&[]), Passes(&[("Dep", "D")])),
+    ];
+    antt_terms::with_large_stack(|stack| {
+        for marked in [false, true] {
+            let room = super::axioms::Room::new("marked-facade");
+            for cached in [false, true, true] {
+                let mut plugin = Stated::new("G", SAYS);
+                Arc::get_mut(&mut plugin).unwrap().marked = marked;
+                let inner = MemoryModules(Map::from_iter([
+                    ("Dep".into(), "pub mod Ax\n".into()),
+                    ("Dep.Ax".into(), "axiom pub b : Type 0\n".into()),
+                ]));
+                let mut resolver =
+                    WithPlugins::new(Box::new(inner), Plugins::new(vec![plugin]).unwrap()).unwrap();
+                let mut opts = CheckOptions::on(stack);
+                opts.cache = cached.then(|| Cache {
+                    dir: room.0.clone(),
+                    threads: 0,
+                });
+                let result = check_modules(&["G.F".into()], &mut resolver, opts).unwrap();
+                let root = result.module("G.F").unwrap();
+                assert!(
+                    root.not_accepted
+                        .iter()
+                        .any(|a| a.whole_name() == "Dep.Ax.b"),
+                    "{marked} {cached}: {:?}",
+                    root.stopped
+                );
+            }
+        }
+    });
 }

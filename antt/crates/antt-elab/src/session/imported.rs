@@ -8,6 +8,8 @@ use crate::hash::Map;
 /// By module, the modules that it imports. There are far more imports than modules, so each import is a number.
 #[derive(Clone, Default)]
 pub struct Imports {
+    /// Report reachability only. A forwarded child may import its facade.
+    pub(super) forwarded: std::collections::BTreeMap<String, std::collections::BTreeSet<String>>,
     names: Vec<String>,
     numbers: Map<String, u32>,
     /// by number; `None`: the module is imported, and its own imports are not stated

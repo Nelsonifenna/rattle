@@ -796,7 +796,13 @@ impl Modules for InHand<'_, '_> {
                 // or when the file is not UTF-8. Validate its location independently
                 // of its contents. Dependencies still go through the resolver.
                 let Some((project, root)) = self.inner.project() else {
-                    return Err(why);
+                    return Ok(ModuleText {
+                        name: name.into(),
+                        path: None,
+                        library: None,
+                        src: self.src.borrow().clone(),
+                        plugin: None,
+                    });
                 };
                 let Some(m) = project.module_named(name) else {
                     return Err(why);

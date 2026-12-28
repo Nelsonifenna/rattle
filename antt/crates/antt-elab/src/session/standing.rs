@@ -45,6 +45,30 @@ fn kept_as(summed: bool, mark: &str) -> Digest {
     h.finish()
 }
 
+// A distinct tag excludes records written before public module rows
+// were checked. A matching line proves the plugin forwards no modules.
+fn plain_mark(mark: &str) -> Digest {
+    let mut h = antt_text::hash::Sha256::new();
+    h.u64(2);
+    h.bytes(mark.as_bytes());
+    h.finish()
+}
+
+pub(super) fn plain_plugins(opts: &CheckOptions) -> impl FnMut(&str, &str) -> bool + use<> {
+    let dir = opts.cache.as_ref().map(|cache| cache.dir.clone());
+    let of = if opts.allow_holes {
+        Of::WithHoles
+    } else {
+        Of::Plain
+    };
+    let mut previous = None;
+    move |name, mark| {
+        let Some(dir) = &dir else { return false };
+        let record = previous.get_or_insert_with(|| Record::read_of(dir, of));
+        record.number(name).and_then(|k| record.mark(k)) == Some(plain_mark(mark))
+    }
+}
+
 /// A content hash as a line keeps it.
 pub(super) fn content_as_kept(content: &str) -> Digest {
     kept_as(true, content)
@@ -92,7 +116,7 @@ fn mark_now(name: &str, resolve: &mut Resolve<'_>) -> Option<(Digest, Option<Mod
     }
     match resolve.mark(name) {
         // (a plug-in that states a mark vouches that the module can be had; antt does not ask)
-        Some(mark) => Some((kept_as(false, &mark), None)),
+        Some(mark) => Some((plain_mark(&mark), None)),
         // (A module may be refused though its file can be read: a folder on the way to it may be a link.)
         None if resolve.no_module(name).is_some() => None,
         None => {
@@ -132,8 +156,12 @@ fn mark_of(text: &ModuleText, resolve: &mut Resolve<'_>) -> Option<Digest> {
     let Some(mark) = resolve.mark(&text.name) else {
         return Some(kept_as(true, &tree::hash_of(text, resolve)));
     };
-    let said = text.plugin.as_ref().filter(|said| said.built.is_some())?;
-    (mark == format!("{}\0{}", said.by.as_ref()?, said.identity)).then(|| kept_as(false, &mark))
+    let said = text.plugin.as_ref()?;
+    // The mark covers this header, but not children of forwarded modules.
+    if tree::Header::of_what_is_stated(said.built.as_ref()?).forwards_modules() {
+        return None;
+    }
+    (mark == format!("{}\0{}", said.by.as_ref()?, said.identity)).then(|| plain_mark(&mark))
 }
 
 /// A module's shape ([`crate::judged::shape`]), of its children in any order. `given`: they are given for it, and not declared by its `mod` lines.
@@ -1339,6 +1367,9 @@ impl Front {
             }
             report.file = FileId(next_file);
             next_file += 1;
+            // The visit also starts from forwarded children. Only the
+            // caller's roots count as asked for, just as in DepGraph::complete.
+            report.asked_for = graph.asked_for.contains(&name);
             report.hold_to(&opts.axioms, &|_| None);
             if cache_debug {
                 let why = match s == 0 && self.above.held.contains_key(&k) {

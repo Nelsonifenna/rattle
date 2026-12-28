@@ -225,8 +225,7 @@ pub(super) fn check_and_hold(
     else {
         return whole(resolve, opts).map(Some);
     };
-    let forwards =
-        resolve.project().is_some() && tree::Header::of_cst(src, &tokens, &cst).forwards_modules();
+    let forwards = tree::Header::of_cst(src, &tokens, &cst).forwards_modules();
     // A project graph reports the canonical module name. A host may also
     // supply a scratch name, but a standalone check cannot verify its re-exports.
     if let Some((project, _)) = resolve.project() {
@@ -499,7 +498,6 @@ fn check_direct(
     // Decide from the supplied header. A failed resolver read must never
     // masquerade as an empty set of public aliases.
     if opts.carry.is_none()
-        && resolve.project().is_some()
         && tree::Header::scanned(src, opts.limits.stack)
             .map_or(true, |header| header.forwards_modules())
     {
@@ -917,7 +915,19 @@ pub fn check_project_below(
         while let Some(at) = todo.pop() {
             if std::mem::replace(&mut reached_at[at], turn) != turn {
                 reached.push(at);
-                let imports = session.imports.get(&session.modules[at].name);
+                let module = &session.modules[at].name;
+                // Child reports belong to this library even when the child
+                // imports the facade. They are not elaboration edges.
+                todo.extend(
+                    session
+                        .imports
+                        .forwarded
+                        .get(module)
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|i| place.get(&i[..])),
+                );
+                let imports = session.imports.get(module);
                 todo.extend(
                     imports
                         .into_iter()
@@ -1799,8 +1809,17 @@ fn check_modules_once(
     let mut reached = std::collections::BTreeMap::new();
     let mut expanded = Vec::new();
     let mut extra = std::collections::BTreeSet::new();
-    if resolve.project().is_some() && opts.carry.is_none() {
+    let mut lower = Lower::of_a_check(&opts, &table);
+    have_stayed(&table, &lower)?;
+    // Internal build steps carry selected parts, possibly without the
+    // source library. Their visibility is handled by take_what_is_shown.
+    if opts.carry.as_ref().is_none_or(|own| own.interface) {
         let mut tree = tree::Tree::new(opts.limits.stack);
+        if opts.cache.is_some() {
+            tree.below = lower.clone();
+        }
+        tree.lines_above_the_mounted(resolve);
+        let mut previously_plain = standing::plain_plugins(&opts);
         for root in roots {
             let name = if as_written {
                 resolve.resolve(None, root).unwrap_or_else(|_| root.clone())
@@ -1808,6 +1827,26 @@ fn check_modules_once(
                 root.clone()
             };
             expanded.push(name.clone());
+            // The standing record can cover a marked plugin module without
+            // asking the plugin to supply its body again.
+            if resolve.project().is_none()
+                && resolve.plugins().of_module(&name).is_some()
+                && let Some(mark) = resolve.mark(&name)
+                && previously_plain(&name, &mark)
+            {
+                continue;
+            }
+            // Do not probe interface parts for ordinary imports. Such reads
+            // belong to the graph, which can retry failed prefetches.
+            if !tree
+                .header_of(&name, resolve)
+                .ok()
+                .flatten()
+                .is_some_and(|h| h.forwards_modules())
+            {
+                continue;
+            }
+            let reader = resolve.mounts(&name);
             let mut pending = tree.public_aliases(&name, resolve);
             let mut files = std::collections::BTreeSet::new();
             let mut has_children = false;
@@ -1821,17 +1860,28 @@ fn check_modules_once(
                 pending.extend(tree.public_aliases(&target, resolve));
                 if let Some(children) = tree.children_of(&target, resolve) {
                     has_children |= children.iter().any(|c| c.public);
+                    let mounts = resolve.mounts(&target);
                     pending.extend(
                         children
                             .iter()
                             .filter(|c| c.public)
-                            .map(|child| format!("{target}.{}", child.name)),
+                            .map(|child| format!("{target}.{}", child.name))
+                            .map(|path| {
+                                // An interface may leave this child for the
+                                // importing project to mount at the same path.
+                                mounts
+                                    .child(&path)
+                                    .map(|it| it.1.clone())
+                                    .or_else(|| reader.whole_below(&path).map(|it| it.0))
+                                    .unwrap_or(path)
+                            }),
                     );
                 }
             }
-            // The named file is filled on each run. Its public rows already
-            // contribute through items_passed_on, unlike separate child files.
-            if !files.is_empty() && (road.named().is_none() || has_children) {
+            // In-memory and named checks already record the selected table
+            // in items_passed_on. Only separate children need extra roots.
+            let project_roots = resolve.project().is_some() && road.named().is_none();
+            if !files.is_empty() && (project_roots || has_children) {
                 extra.extend(files.iter().cloned());
                 reached.insert(name, files);
             }
@@ -1846,8 +1896,9 @@ fn check_modules_once(
         expanded.extend(extra.iter().cloned());
         // Judged records describe previously seen items. Open current export
         // tables to include names first added since the last check.
-        opts.session_wanted |=
-            !extra.is_empty() || road.named().is_some() || first_attempt.is_some();
+        opts.session_wanted |= (!extra.is_empty() && resolve.project().is_some())
+            || road.named().is_some()
+            || first_attempt.is_some();
         if opts.session_wanted {
             opts.by_statement = false;
         }
@@ -1860,8 +1911,6 @@ fn check_modules_once(
         opts.defer_done(reached.keys().cloned().collect())
     };
     let leave_unopened = !road.opens_all(&opts);
-    let mut lower = Lower::of_a_check(&opts, &table);
-    have_stayed(&table, &lower)?;
     // (no more than an address-space limit leaves room for)
     lower.helpers = antt_text::Pool::new(road.helpers(&opts)).helpers();
     // (a row that was missed says nothing against the record)
@@ -1922,7 +1971,12 @@ fn check_modules_once(
         .flat_map(|(front, _)| front.roots_not_asked())
         .collect();
     if let Some(own) = &opts.carry {
-        let roots = loaded.iter().flatten().copied().collect();
+        let roots = asked
+            .iter()
+            .zip(&loaded)
+            .filter(|(name, _)| !extra.contains(*name))
+            .filter_map(|(_, loaded)| loaded.as_ref().ok().copied())
+            .collect();
         graph.take_what_is_shown((own, roots), resolve, opts.cache.as_ref());
     }
     graph.goes_by_the_record = goes_by_the_record;
@@ -2132,6 +2186,13 @@ fn check_modules_once(
         let plugins = resolve.plugins();
         let roots = plugins.axiom_roots();
         let resting = RestsOn::default();
+        // Keep the original child diagnostics. A missing export table
+        // without a corresponding failure is still a session error.
+        let failed: std::collections::BTreeSet<_> = modules
+            .iter()
+            .filter(|m| !whole(m))
+            .map(|m| m.name.clone())
+            .collect();
         for m in &mut modules {
             let Some(files) = reached.get(&m.name) else {
                 continue;
@@ -2143,7 +2204,8 @@ fn check_modules_once(
                     .get(name)
                     .and_then(|&k| graph.done.get(k)?.as_ref()?.as_ref().ok())
                 else {
-                    if m.stopped.is_none()
+                    if !failed.contains(name)
+                        && m.stopped.is_none()
                         && m.decls
                             .iter()
                             .all(|d| d.status == Status::Admitted || d.status == Status::Axiom)
@@ -2219,6 +2281,8 @@ fn check_modules_once(
     side_by_side(if done.len() < 4096 { 0 } else { helpers() }, done, drop);
     graph.nodes = Default::default();
     drop(scope_globals);
+    let mut imports = graph.with_its_imports(stood.imports);
+    imports.forwarded = reached;
     Ok(Ok(LibraryChecked {
         #[cfg(test)]
         loader: graph.loader.take(),
@@ -2244,7 +2308,7 @@ fn check_modules_once(
         prim: Some(prim),
         sources_parsed: graph.mods.iter().filter(|m| m.was_parsed).count(),
         packs_unwritten,
-        imports: graph.with_its_imports(stood.imports),
+        imports,
     }))
 }
 
