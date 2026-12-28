@@ -157,17 +157,52 @@ The [negative tests](../tools/tvm/tests/rules.test.ts) change the implementation
 
 The reviewed consumer definitions, native natural number extension, library mounts, kernels, checker invocation and adapter from JSON to closed terms remain trusted. The type digests identify the reviewed statements for the matching checker. Changes to trusted definitions require review even when the printed type stays the same
 
+## Gas and exits
+
+[P06](consumer/src/P06.antt) restates the debit using the consumer's instruction width. For every live state and legal transition, `reconcile` proves that the new cumulative charge is the old charge plus the event cost. The signed balance decreases by that cost. It is negative exactly on exhaustion
+
+The [model](antt/src/Gas.antt) charges 10 plus the instruction width in bits, a further 50 for exception transfer, 5 for implicit return and zero for either quit. `short`, `exact`, `transfer-boundary` and `return-boundary` cover an exact budget and a budget one unit short. An instruction that cannot pay its own charge never reaches exception transfer
+
+`conversion` proves that the map from raw to visible exit is its own inverse. `exits` gives the cases −1, −2 and 13. `independent` proves that threading an arbitrary unused environment through the same steps preserves that environment and produces the same moves, including at a cutoff. This result is limited to the arithmetic subset with no host calls
+
+## Connected runs
+
+[P07](consumer/src/P07.antt) converts each checked chain into [Runs](antt/src/Run.antt), indexed by limit, fuel, start, moves and destination. Each successor is the next premise. The last state is live only at zero fuel. `validated` identifies the move list and endpoint with the executable run and equates the last cumulative charge with the sum of the event costs
+
+`prefixes` proves agreement at any smaller fuel. `stable` preserves every move and the endpoint once the program has halted. The decreasing measure is the remaining byte count plus two in code, one at either pending quit and zero after halt. A successful instruction consumes at least one byte. `bound` and `terminates` therefore cover every admitted program at 129 steps, including the empty cell. An empty program with 5 gas uses two steps. A sequence of 127 tiny pushes with 2291 gas uses all 129
+
+## Commit and observation
+
+[P08](consumer/src/P08.antt) states each field independently of the [observer](antt/src/Observation.antt). `observation` relates the last destination of a validated chain to the executable result and counts actual commit events. A successful quit commits the two empty ordinary cells exactly once. An unhandled fault leaves the stack `[0]`. Exhaustion leaves the full cumulative debit as its sole integer and exposes exit −14. Both failures have zero commits and no snapshot
+
+A cutoff retains its exact code suffix, stack, cursor and cumulative debit or the pending return or exception. It carries no terminal observation. The JSON adapter expands a transfer, exhausted halt or commit within its fuel step and checks the move projection. Correct file reading and this projection remain assumptions
+
+## Byte-indexed results
+
+[P09](consumer/src/P09.antt) requires the arithmetic profile, version 19, `oracle60-v1`, both fuel bounds, the actual serialized cell, initial stack, gas limit, transition evidence, total debit and complete observation. The [literal generator](../tools/tvm/lib/conclusion.ts) reads the signed literals, stack tags, cells and snapshot back before checking
+
+[Published](consumer/src/Published.antt) gives two direct statements with literal input bytes independent of the generated terms
+
+| Root | Initial stack | Limit | Spent | Remaining | Final stack | Raw and visible exit | Commits |
+|---|---|---:|---:|---:|---|---|---:|
+| `TvmConsumer.Published.v01` | `[]` | 1000000 | 75 | 999925 | `[42]` | −1 and 0 | 1 |
+| `TvmConsumer.Published.v21` | `[254]` | 67 | 67 | 0 | `[317]` | −1 and 0 | 1 |
+
+Both use fuel 512 and commit the two empty ordinary cells. The [separate consumer](../tools/tvm/lib/obligations.ts) checks the printed types of all 58 static roots. In their dependency closures it checks the definitions in P01–P09 and Moves, including each `data` header and its ordered constructor types. Repeated declarations must agree
+
+The [refusal tests](../tools/tvm/tests/acceptance.test.ts) preserve all public theorem types while restricting P05 reachability to the initial state or replacing the P09 commit condition with a unit type
+
 ## Concrete programs
 
-[Batch generation](../tools/tvm/lib/batch.ts) produces a separate literal, listing, mark equality and chain of moves for each fixed and generated request
+[Batch generation](../tools/tvm/lib/batch.ts) produces a separate literal, listing, mark equality, chain of moves and P09 observation for each fixed and generated request
 
-`TvmConsumer.Batch.checked` conjoins each P02 claim with a [concrete chain](#a-concrete-chain) and an equality between `tvm.Program.program` on the original code cell, fuel, gas and initial stack and the expected list of marks
+`TvmConsumer.Batch.checked` conjoins each P02 claim with an equality between `tvm.Program.program` and the expected list of marks, a [concrete chain](#a-concrete-chain) and the [byte-indexed result](#byte-indexed-results) on the same inputs
 
 Each mark records the bit cursor, cumulative gas, raw operation and top-first stack before a step. The last mark carries the halt result and commit flag or the gas charge on exhaustion
 
 The [candidate trace](../tools/tvm/lib/run.ts) supplies the expected marks. The two kernels check these closed equations by reduction, including all 280 inputs in one conjunction
 
-The driver reads the type of the checked root back from `antt-core --show`. For every position it requires the matching literal, byte and instruction counts, listing, trace, initial stack, budgets and move list exactly once
+The driver reads the type of the checked root back from `antt-core --show`. For every position it requires the matching literal, byte and instruction counts, listing, trace, initial stack, budgets, move list and final observation exactly once
 
 [Comparison](../tools/tvm/lib/mixed.ts) checks final exit, stack and gas against both runners, the empty-cell projection against Fift, and the step count, raw exit, remaining gas, live cells and commit information against Lean
 
@@ -175,7 +210,7 @@ The case names and hashes stay outside the terms. The adapter that reads the req
 
 [Controls](../tools/tvm/tests/mixed.test.ts) replace 42 with 43 and 317 with 318, drop a step, swap stack values, change the gas charge and claim a commit after exhaustion
 
-P06–P09 still require the complete gas ledger, progress with sufficient fuel, agreement between traces and final observations including commits, and the end-to-end byte-indexed conclusions
+The [qualification controls](../tools/tvm/lib/controls.ts) also replace 20 + 22 by 21 + 21 under the original derivation. A separate control changes the observation to 43 and recomputes the proof, report and transport hashes. Only a checker refusal at the false conclusion satisfies that control
 
 ## Cell reads and a fixed branch
 
@@ -268,10 +303,12 @@ The general proofs depend on AnTT and its native natural number extension
 
 These arithmetic lemmas support the [local rules](#local-instruction-rules) for the arithmetic profile
 
-T2 and T3 still require P06–P09 and the acceptance tests in the [TVM plan](../spec/tvm.spec.md#9-delivery-and-tests)
+## Acceptance boundary
 
 At T0 the reference report has `proof=not-run`, `coreRecheck=not-run`, `traceVerification=not-run`, no theorem roots and `acceptance=pending`
 
-There is no acceptance receipt or end-to-end theorem for an arbitrary program
+Only a cold [qualification](README.md#qualify-the-arithmetic-profile) at a clean merged revision issues a receipt. It covers 12 of 919 CP0 IDs. The 280 concrete comparisons make no claim of general equivalence to the two external runners or a Tolk compilation
+
+The caller supplies a trusted receipt digest and a reviewed checkout with its own `origin/main` history and matching AnTT binaries. The verifier regenerates the closure, exact roots, concrete observations and control evidence offline. Raw reference records retain the provenance assumptions above. Timing and maximum resident memory describe the issuing run
 
 [Work on K](../spec/k.spec.md#1-decision-and-dependency-gate) starts after T3 and T5 have merged and both the arithmetic and getter profiles have been accepted

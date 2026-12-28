@@ -1,6 +1,6 @@
-# Compare TVM arithmetic programs
+# Prove and compare TVM arithmetic programs
 
-The [TVM plan](../spec/tvm.spec.md#9-delivery-and-tests) starts with reference comparisons in T0 and signed arithmetic in AnTT in T1
+The [arithmetic profile](profiles/cp0-arith-v1.json) covers 12 of 919 CP0 instructions. Start with a [single proof](#prove-and-verify-one-run) or [qualify the complete profile](#qualify-the-arithmetic-profile) against both reference implementations
 
 Use Node.js 24 and run the commands below from the repository root
 
@@ -151,7 +151,7 @@ The checker requires all [22 roots](CLAIM.md#instruction-decoding), including th
 
 An unknown or truncated suffix fails before execution, even if an earlier instruction would throw or exhaust the gas budget
 
-P01 through P05 use the same [checker driver](../tools/tvm/lib/consumer.ts) to check staged files after every invocation, including a failed check, cache build or core recheck
+P01 through P09 use the same [checker driver](../tools/tvm/lib/consumer.ts) to check staged files after every invocation, including a failed check, cache build or core recheck
 
 A rejection on unchanged inputs gives exit 3
 
@@ -188,6 +188,32 @@ With fuel 4, the last move above is `ret`. The checked chain stops at `returning
 
 A fresh check requires all 43 [roots](CLAIM.md#a-concrete-chain) including the P01 and P02 claims, P03–P05, the chain theorem and this concrete instance. Offline replay regenerates the proposed moves, checks every field and reports `proof=not-run` and `coreRecheck=not-run`
 
+## Prove and verify one run
+
+Use the [matching checkers](#check-the-code-cell) from the reviewed checkout. Set `ANTT_BIN` and `ANTT_CORE_BIN` or pass `--antt FILE --core FILE`. The defaults are `antt/target/debug/antt` and `antt/target/debug/antt-core`
+
+```bash
+tvm=(node tools/tvm/cli.ts)
+casefile=tvm-model/fixtures/cp0-arith-v1/add42.json
+result=$(env -u TVM_SOURCES "${tvm[@]}" prove --request "$casefile" --json)
+bundle=$(jq -er .bundle <<<"$result")
+pin=$(jq -er .indexSha256 <<<"$result")
+"${tvm[@]}" replay --bundle "$bundle" --index-sha256 "$pin" --json
+"${tvm[@]}" verify --bundle "$bundle" --index-sha256 "$pin" --json
+```
+
+`prove` checks the [byte-indexed observation](CLAIM.md#byte-indexed-results) and writes an [indexed bundle](schemas/index.schema.json) under `.rattle-tvm/runs`. It includes the request, environment, profile, lock, trace, observation or stop, [proof](schemas/proof.schema.json), [report](schemas/report.schema.json) and any [raw references](schemas/references.schema.json)
+
+For an exact corpus request the default comparison uses both locked captures. Other requests without local runners have `comparison=not-run`. Set `TVM_SOURCES` or pass `--sources DIR` to capture both references afresh. With a local Fift build, supply its independently recorded `--fift-sha256 HEX` to all three commands. The report's `replay` arguments include `<external-fift-sha256>` when that extra pin is required
+
+If fresh capture fails, `prove` still publishes the bundle. The CLI separates the checker diagnostic in `message` from the local capture error in `referenceMessage`. The saved report records `referenceFailure=FRESH_CAPTURE_FAILED` and `comparison=incomplete`. A proof rejection returns 3 and a successful proof with this capture failure returns 5
+
+Replaying or rechecking this bundle preserves the incomplete comparison. Any archived pair must match the locked captures in full, including the original Fift digest. You can repeat the local `--fift-sha256` argument. It applies only to a successful fresh capture
+
+`verify` reconstructs the terms from the saved data and runs the local consumer and both kernels afresh. It never imports code from the bundle. Offline `replay` checks membership, all evidence fields and comparison results without the checkers, Lean or Fift. It always reports `proof=not-run`, `coreRecheck=not-run` and no proof roots
+
+A checked prefix at a fuel cutoff can have `traceVerification=checked` but the terminal claim remains `inconclusive` with process status 5. A VM exception with complete evidence is a valid outcome. See the [status codes](../spec/tvm.spec.md#8-reference-execution-and-developer-interface)
+
 ## Check the regression corpus
 
 [Replay](../tools/tvm/mixed.ts) compares the 24 fixed requests and [256 generated programs](fixtures/cp0-arith-v1/mixed.json) with their saved Lean and Fift outputs. It requires Node.js and the installed dependencies
@@ -197,7 +223,7 @@ node tools/tvm/mixed.ts replay --json
 node tools/tvm/mixed.ts check --antt "$ANTT_BIN" --core "$ANTT_CORE_BIN" --json
 ```
 
-The second command also checks the [joint theorem](CLAIM.md#concrete-programs) for all 280 cases in one isolated project and rechecks it in both kernels. Each case contributes its listing, mark projection and chain of moves
+The second command checks 59 [roots](CLAIM.md#concrete-programs) including the joint theorem for all 280 cases in one isolated project and rechecks them in both kernels. Each case contributes its listing, mark projection, chain of moves and complete P09 observation
 
 Compare `generatedSha256` for the generated terms and `resultsSha256` for the candidate traces and observations across runs
 
@@ -391,6 +417,46 @@ A different local toolchain can produce different bytes from the same TON revisi
 For a reviewed local build, pass `--fift-sha256 HEX` to `compare`, `replay` and `corpus.ts` using that build's digest from `sha256sum "$TON_FIFT_BIN"`
 
 Keep the digest with the run and leave the checked-in source lock unchanged
+
+## Qualify the arithmetic profile
+
+Use Linux x86-64, GNU time at `/usr/bin/time`, util-linux `/usr/bin/flock`, Node.js 24, Git, the matching AnTT pair and the [runner dependencies](#rebuild-the-sources). The [build script](../tools/tvm/reference-build.sh) automates source retrieval and both builds in a dedicated directory. It also runs the donor's ADD unit and oracle tests
+
+```bash
+export TVM_SOURCES="$(mktemp -d)"
+bash tools/tvm/reference-build.sh
+fift=$(sha256sum < "$TVM_SOURCES/build/crypto/fift" | cut -d' ' -f1)
+tvm=(node tools/tvm/cli.ts)
+git fetch origin main
+"${tvm[@]}" accept --profile cp0-arith-v1 --check-only --fift-sha256 "$fift" --json
+```
+
+Run `--check-only` on a clean branch to exercise the qualification before merge. It reports `acceptance=pending` and writes no receipt. For issuance the clean revision must also be on the history of the checkout's `origin/main`
+
+```bash
+result=$("${tvm[@]}" accept --profile cp0-arith-v1 --fift-sha256 "$fift" --json)
+receipt=$(jq -er .receipt <<<"$result")
+receipt_sha=$(jq -er .receiptSha256 <<<"$result")
+env -u TVM_SOURCES "${tvm[@]}" verify-receipt --receipt "$receipt" \
+    --receipt-sha256 "$receipt_sha" --json
+```
+
+Only one `accept` or `accept --check-only` can run per checkout. A concurrent attempt returns status 5 with `QUALIFICATION_BUSY` and leaves the active run alone. After an interruption, repeat the command. The new owner clears only recognised staging files and refuses unexpected files or links
+
+The [issuer](../tools/tvm/lib/acceptance.ts) invalidates the previous receipt in the profile's own slot before starting. It rebuilds the 919-entry ledger, checks all 282 executable encodings across 280 programs against fresh Lean and Fift, checks P01–P09 with both kernels, exercises [22 controls](../tools/tvm/lib/controls.ts) and replays the captures offline. A successful issuance atomically publishes four files under `.rattle-tvm/acceptance/cp0-arith-v1/`
+
+| File | Contents |
+|---|---|
+| [receipt.json](schemas/acceptance.schema.json) | Merged revision, tree and tool identities, obligations, counts, limits, command lines, wall time and peak resident size |
+| [proof.json](schemas/qualification.schema.json) | Joint roots, generated terms digest and the request, trace and observation identities for each case |
+| [references.json](schemas/references.schema.json) | Raw Lean and Fift outputs in manifest order, with tool and input identities |
+| [controls.json](schemas/controls.schema.json) | Each deliberate change, its input digest, expected refusal stage, status and reason |
+
+Keep the SHA-256 of `receipt.json` outside that directory. The [main workflow](../.github/workflows/checks.yml) publishes the pin in its summary and archives the four files and a separate matching checker pair. Use trusted executable paths and compare their hashes with the trusted receipt before running them
+
+`verify-receipt` needs the reviewed local sources, matching checkers, installed Node.js dependencies and Git history. It verifies the external pin, revision and complete input closure, compares the saved reference data offline and reruns the proofs and all refusals. It reads the Fift identity from the pinned receipt. An optional `--fift-sha256 HEX` further constrains that identity
+
+A later unrelated descendant may verify the same receipt. Changes to the covered sources, assumptions, checker, fixtures or library mounts require requalification. The receipt is limited to `cp0-arith-v1`. The getter and message profiles and the [K gate](../spec/tvm.spec.md#10-formal-model-acceptance) remain separate
 
 ## Compare and replay
 
