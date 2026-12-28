@@ -3,6 +3,7 @@
 use super::*;
 use std::collections::BTreeSet;
 mod frame;
+pub(crate) mod settlement;
 use frame::{Action, Cursor, Frame};
 
 const CALLS: [&str; 6] = [

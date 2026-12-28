@@ -28,7 +28,8 @@ PRE_HISTORY = sorted((*LEGACY, "schemas/wc.json", "templates/acki-worker/avm-con
                   "adapters/near/tests/sandbox.rs", "adapters/near/tests/support/mod.rs",
                   "adapters/near/tests/fork.rs"))
 HISTORY = ("adapters/acki/build-history.sh", "adapters/acki/history.rs", "schemas/avm-history.json")
-PAYLOAD = sorted((*PRE_HISTORY, *HISTORY))
+PRE_SETTLEMENT = sorted((*PRE_HISTORY, *HISTORY))
+PAYLOAD = sorted((*PRE_SETTLEMENT, "schemas/avm-settlement.json"))
 
 
 def directories(payload):
@@ -66,7 +67,7 @@ def verify(folder, expected):
     require(file_hash(folder / MANIFEST) == expected, "Manifest digest mismatch")
     data = (folder / MANIFEST).read_bytes()
     names = [line.partition("  ")[2] for line in data.decode("ascii").splitlines()]
-    require(names in (PAYLOAD, PRE_HISTORY, LEGACY), "Unknown package layout")
+    require(names in (PAYLOAD, PRE_SETTLEMENT, PRE_HISTORY, LEGACY), "Unknown package layout")
     allowed = directories(names)
     for path in folder.rglob("*"):
         name = path.relative_to(folder).as_posix()

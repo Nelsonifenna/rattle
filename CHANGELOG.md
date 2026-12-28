@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- [Check an AVM payment](tools/contracts/README.md#check-avm-payments) from the sender’s reserve to the receiver or callback. [Replay eight Shellnet calls](tools/contracts/README.md#repeat-the-shellnet-experiment) from public blocks
 - [Trace an AVM call](tools/contracts/README.md#link-events-to-a-block-window) from indexed events to the delivery, callback and both accounts’ block totals
 - Checked [four prepaid jobs](tools/contracts/README.md#check-metered-jobs) in every completion order on two AVM stands. AnTT checks the price against the Wasm function for every `u32` input
 - Proved [which step the TVM interpreter takes](tvm-model/CLAIM.md#reachable-steps) for every reachable state in the 12-instruction arithmetic profile, including faults and gas exhaustion. [Check and replay the steps](tvm-model/README.md#check-reachable-steps) for a saved program

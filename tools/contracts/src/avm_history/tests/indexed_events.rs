@@ -298,13 +298,13 @@ fn an_empty_event_page_keeps_the_callback_mismatch_and_the_gap() {
         "requireSettlement":false,"parser":{}
     }))
     .unwrap();
-    let (gap, _) = build_report(&req, &primary, "recorded-only", h.clone()).unwrap();
+    let (gap, _) = build_report(&req, &primary, "recorded-only", h.clone(), None).unwrap();
     assert_eq!(gap["exit"], 5);
     assert_eq!(gap["gaps"], json!([{"code":"NO_EVENT_LINK"}]));
     assert_eq!(gap["coverage"]["events"], 0);
     assert_eq!(gap["matchedCallbackPrefix"], 1);
     req.expect_callback[0].remote_status = 1;
-    let (report, _) = build_report(&req, &primary, "recorded-only", h).unwrap();
+    let (report, _) = build_report(&req, &primary, "recorded-only", h, None).unwrap();
     assert_eq!(report["exit"], 4);
     assert_eq!(report["gaps"], gap["gaps"]);
     assert_eq!(report["firstMismatch"]["expected"], 1);

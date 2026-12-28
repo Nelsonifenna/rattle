@@ -1,6 +1,7 @@
 //! Synthetic projection controls. They do not execute or qualify a host.
 use super::*;
 mod indexed_events;
+mod payments;
 
 fn hash(n: u8) -> String {
     format!("{n:02x}").repeat(32)

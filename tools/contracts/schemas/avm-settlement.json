@@ -1,0 +1,128 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "WC/1 native AVM settlement report",
+  "$ref": "#/$defs/report",
+  "$defs": {
+    "hash": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "decimal": {"type": "string", "pattern": "^(0|[1-9][0-9]{0,38})$"},
+    "optionalDecimal": {"oneOf": [{"$ref": "#/$defs/decimal"}, {"type": "null"}]},
+    "coinMap": {"type": "object", "patternProperties": {"^(0|[1-9][0-9]*)$": {"$ref": "#/$defs/decimal"}}, "additionalProperties": false},
+    "scope": {
+      "type": "object", "additionalProperties": false,
+      "required": ["schema", "sdk", "configHash", "profileSha256", "wasmSha256", "selectedCodeId", "projection",
+        "routerComparison", "guestReplays", "sdkChecksums", "trust", "network", "historicalEligible", "implementationEquivalence"],
+      "properties": {
+        "schema": {"const": "wc/avm-settlement-scope/1"}, "sdk": {"type": "string", "minLength": 1},
+        "configHash": {"$ref": "#/$defs/hash"}, "profileSha256": {"$ref": "#/$defs/hash"},
+        "wasmSha256": {"$ref": "#/$defs/hash"}, "selectedCodeId": {"$ref": "#/$defs/hash"},
+        "projection": {"type": "string", "minLength": 1}, "routerComparison": {"type": "boolean"},
+        "guestReplays": {"type": "integer", "minimum": 0}, "sdkChecksums": {"$ref": "#/$defs/hash"},
+        "trust": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}},
+        "network": {"const": false}, "historicalEligible": {"const": false},
+        "implementationEquivalence": {"const": "not-proved"}
+      }
+    },
+    "meter": {
+      "type": "object", "additionalProperties": false,
+      "required": ["budget", "used", "pages", "pageFuel", "paidShells"],
+      "properties": {
+        "budget": {"type": "integer", "minimum": 0}, "used": {"type": "integer", "minimum": 0},
+        "pages": {"type": "integer", "minimum": 0}, "pageFuel": {"type": "integer", "minimum": 0},
+        "paidShells": {"$ref": "#/$defs/decimal"}
+      }
+    },
+    "callback": {
+      "type": "object", "additionalProperties": false,
+      "required": ["messageId", "handlerStatus", "returned", "fuelUsed", "pages", "budget"],
+      "properties": {
+        "messageId": {"$ref": "#/$defs/hash"}, "handlerStatus": {"type": "integer", "minimum": 0, "maximum": 4294967295},
+        "returned": {"$ref": "#/$defs/coinMap"}, "fuelUsed": {"type": "integer", "minimum": 0},
+        "pages": {"type": "integer", "minimum": 0}, "budget": {"type": "integer", "minimum": 0}
+      }
+    },
+    "sender": {
+      "type": "object", "additionalProperties": false,
+      "required": ["before", "after", "externalReserve", "ingress", "callback", "delivery", "rent", "fuelUsed", "pages"],
+      "properties": {
+        "before": {"$ref": "#/$defs/decimal"}, "after": {"$ref": "#/$defs/decimal"},
+        "externalReserve": {"$ref": "#/$defs/decimal"}, "ingress": {"$ref": "#/$defs/decimal"},
+        "callback": {"$ref": "#/$defs/decimal"}, "delivery": {"$ref": "#/$defs/decimal"},
+        "rent": {"$ref": "#/$defs/decimal"}, "fuelUsed": {"type": "integer", "minimum": 0},
+        "pages": {"type": "integer", "minimum": 0}
+      }
+    },
+    "recipient": {
+      "type": "object", "additionalProperties": false,
+      "required": ["before", "after", "rent", "rejection", "rejectionSource", "frozen"],
+      "properties": {
+        "before": {"$ref": "#/$defs/decimal"}, "after": {"$ref": "#/$defs/decimal"},
+        "rent": {"$ref": "#/$defs/decimal"}, "rejection": {"$ref": "#/$defs/decimal"},
+        "rejectionSource": {"oneOf": [{"type": "null"}, {"const": "unknown"}]}, "frozen": {"type": "boolean"}
+      }
+    },
+    "splitModel": {
+      "type": "object", "additionalProperties": false,
+      "required": ["chargedShells", "receiverCredit", "beforeView", "deliveryView", "committedByTarget"],
+      "properties": {
+        "chargedShells": {"$ref": "#/$defs/decimal"}, "receiverCredit": {"$ref": "#/$defs/decimal"},
+        "beforeView": {"$ref": "#/$defs/hash"}, "deliveryView": {"$ref": "#/$defs/hash"},
+        "committedByTarget": {"type": "boolean"}
+      }
+    },
+    "call": {
+      "type": "object", "additionalProperties": false,
+      "required": ["case", "origin", "messageId", "wireSha256", "route", "payer", "receiver", "value",
+        "prepaidShells", "computeShells", "unusedShells", "reserveRecipient", "meter", "remoteStatus", "callback",
+        "sender", "recipient", "journal", "firstReceipt"],
+      "properties": {
+        "case": {"type": "integer", "minimum": 1, "maximum": 9}, "origin": {"$ref": "#/$defs/hash"},
+        "messageId": {"$ref": "#/$defs/hash"}, "wireSha256": {"$ref": "#/$defs/hash"},
+        "route": {"enum": ["same-dapp-local", "cross-dapp-paid"]},
+        "payer": {"type": "string", "pattern": "^[0-9a-f]{64}:[0-9a-f]{64}$"},
+        "receiver": {"type": "string", "pattern": "^[0-9a-f]{64}:[0-9a-f]{64}$"},
+        "value": {"$ref": "#/$defs/coinMap"}, "prepaidShells": {"$ref": "#/$defs/decimal"},
+        "computeShells": {"$ref": "#/$defs/decimal"}, "unusedShells": {"$ref": "#/$defs/optionalDecimal"},
+        "reserveRecipient": {"type": "string", "pattern": "^[0-9a-f]{64}:[0-9a-f]{64}$"},
+        "meter": {"oneOf": [{"$ref": "#/$defs/meter"}, {"type": "null"}]},
+        "remoteStatus": {"type": "integer", "minimum": 0, "maximum": 4294967295},
+        "callback": {"$ref": "#/$defs/callback"}, "sender": {"$ref": "#/$defs/sender"},
+        "recipient": {"$ref": "#/$defs/recipient"}, "journal": {"type": "string", "minLength": 1},
+        "firstReceipt": {"type": "integer", "minimum": 0}, "splitModel": {"$ref": "#/$defs/splitModel"}
+      }
+    },
+    "leafMismatch": {
+      "type": "object", "additionalProperties": false,
+      "required": ["case", "file", "path", "expected", "observed"],
+      "properties": {
+        "case": {"type": "integer", "minimum": 0, "maximum": 10}, "file": {"type": "string", "minLength": 1},
+        "path": {"type": "string"}, "expectedPresent": {"type": "boolean"},
+        "observedPresent": {"type": "boolean"}, "expected": {}, "observed": {}
+      }
+    },
+    "errorMismatch": {
+      "type": "object", "additionalProperties": false, "required": ["case", "code", "reason"],
+      "properties": {"case": {"type": "integer", "minimum": 0, "maximum": 10}, "code": {"type": "string", "minLength": 1}, "reason": {"type": "string", "minLength": 1}}
+    },
+    "report": {
+      "type": "object", "additionalProperties": false,
+      "required": ["schema", "operation", "target", "scope", "canonical", "runtimeAdmission", "implementationEquivalence",
+        "targetSplit", "matchedPrefix", "calls", "firstMismatch", "exit"],
+      "properties": {
+        "schema": {"const": "wc/avm-settlement/1"}, "operation": {"enum": ["settlement", "audit"]},
+        "target": {"const": "acki-avm-v2"}, "scope": {"$ref": "#/$defs/scope"},
+        "canonical": {"const": false}, "runtimeAdmission": {"const": "recorded"},
+        "implementationEquivalence": {"const": "not-proved"}, "targetSplit": {"const": "unobserved"},
+        "matchedPrefix": {"type": "integer", "minimum": 0, "maximum": 9},
+        "calls": {"type": "array", "maxItems": 9, "items": {"$ref": "#/$defs/call"}},
+        "firstMismatch": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/leafMismatch"}, {"$ref": "#/$defs/errorMismatch"}]},
+        "exit": {"enum": [0, 4]}, "indexSha256": {"$ref": "#/$defs/hash"}
+      },
+      "allOf": [
+        {"if": {"properties": {"operation": {"const": "audit"}}}, "then": {"required": ["indexSha256"]}},
+        {"if": {"properties": {"exit": {"const": 0}}},
+         "then": {"properties": {"firstMismatch": {"type": "null"}, "matchedPrefix": {"const": 9}, "calls": {"minItems": 9}}},
+         "else": {"properties": {"firstMismatch": {"type": "object"}}}}
+      ]
+    }
+  }
+}

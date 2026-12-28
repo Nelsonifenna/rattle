@@ -3,6 +3,7 @@ use crate::{Problem, Result, digest, incomplete, input, project::Files, wire};
 use serde_json::{Value, json};
 use std::path::Path;
 mod avm;
+pub(crate) use avm::settlement;
 mod near;
 
 pub fn collect(root: &Path, target: &str, files: &mut Files) -> Result<()> {
