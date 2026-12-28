@@ -22,3 +22,9 @@ Only [build the toolchain from source](rattle/README.md#building-from-source) on
 Check the current PR head and the failing jobs with a single `gh pr checks <number>` snapshot. Keep working on independent changes and tests while CodeQL Rust runs. A longer runtime than a previous scan alone does not establish a failure or a stalled runner. Check the current step, logs and timeout before diagnosing a stall
 
 Report pending checks explicitly with a link to the run. Wait when the user requests monitoring or the next operation requires the result. Respect required checks and approvals. Do not retry, cancel or bypass a scan solely because it is slow
+
+## Preparing a release
+
+Check the release owner's pinned main SHA and active Release runs before dispatching. Reuse an existing full run for that SHA. Never move main during a release freeze. Work on independent checks while the runs finish and report the active suite, elapsed time and run link at handoff
+
+For a publishable candidate select Build with `full_checks` enabled. Keep the successful run ID and verify the installed archives, offline use and rollback before publication. With release approval, select alpha, auto, the expected tag and that `candidate_run` on the same main SHA. A missing bundle, a different revision or a failed verification stops publication. Confirm Latest and repeat the public install after publication

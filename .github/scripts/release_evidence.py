@@ -16,8 +16,11 @@ COMMON = ["antt", "rattle", "x86-model", "docs/install", ".github/workflows/rele
 
 def source_key(kind):
     paths = COMMON + [f"tools/{kind}", f"spec/{kind}.spec.md", f".github/scripts/{kind}-package.sh"]
-    paths += ([".github/scripts/tolk-tools.sh", "spec/tolk.accounting.spec.md", "MODULE.bazel",
-               ".bazelversion", ".bazelrc"] if kind == "tolk" else [".github/scripts/wasm-check.sh"])
+    if kind == "tolk":
+        paths += [".github/scripts/tolk-tools.sh", "spec/tolk.accounting.spec.md", "MODULE.bazel",
+                  ".bazelversion", ".bazelrc"]
+    else:
+        paths += [".github/scripts/wasm-check.sh", ".github/scripts/wasm-suite.sh"]
     return subprocess.check_output(["git", "ls-tree", "-z", "HEAD", "--", *paths])
 
 
@@ -82,6 +85,15 @@ def decision(kind, fingerprint, revision, prior):
     return "run", dict(key=fingerprint, suites=SUITES[kind], executedAt=revision)
 
 
+def wasm_suites(action):
+    if action == "reuse":
+        return ["integration"]
+    if action != "run":
+        raise ValueError("Unknown WASM check mode")
+    # The finite tests have complementary filters on two separate runners.
+    return ["integration", *SUITES["wasm"], "orders"]
+
+
 def main():
     directory = Path(os.environ["RUNNER_TEMP"]) / "extended-checks"
     directory.mkdir(exist_ok=True)
@@ -103,7 +115,12 @@ def main():
     (directory / f"{kind}.json").write_text(json.dumps(record))
     origin = record["executedAt"]
     with open(env["GITHUB_STEP_SUMMARY"], "a") as summary:
-        print(f"{kind} extended checks — {action} ({origin})", file=summary)
+        reason = "matched signed inputs" if action == "reuse" else (
+            "inputs changed" if prior else "no matching signed report supplied")
+        print(f"{kind} extended checks — {action} ({origin}), {reason}", file=summary)
+    if kind == "wasm":
+        with open(env["GITHUB_OUTPUT"], "a") as out:
+            print("suites=" + json.dumps(wasm_suites(action)), file=out)
     print(action)
 
 

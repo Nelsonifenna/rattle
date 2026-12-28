@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from release_evidence import REPORTS, decision, digest, fetch, key
+from release_evidence import REPORTS, decision, digest, fetch, key, wasm_suites
 
 
 class EvidenceTest(unittest.TestCase):
@@ -20,6 +20,13 @@ class EvidenceTest(unittest.TestCase):
         (self.root / "stage/REVISION").write_text(self.rev + "\n")
         (self.root / "stage/compiler").write_bytes(b"compiler")
         self.compiler = digest(self.root / "stage/compiler")
+
+    def test_matrix(self):
+        self.assertCountEqual(wasm_suites("run"),
+                              ["integration", "linked", "finite", "orders", "execution", "counter"])
+        self.assertEqual(wasm_suites("reuse"), ["integration"])
+        with self.assertRaises(ValueError):
+            wasm_suites("unknown")
 
     def test_wasm_changes(self):
         def fingerprint(rev, sources=b"source", runtime="node24"):

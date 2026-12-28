@@ -38,6 +38,13 @@ on:
         description: Optional completed run ID from the private builder for this exact commit
         type: string
         required: false
+      full_checks:
+        description: Run every suite on an untagged build to prepare a publishable candidate
+        type: boolean
+        default: false
+      candidate_run:
+        description: Publish the eight attested files of a full build on this exact main commit
+        type: string
       stage1_run:
         description: Optional Release run ID to reuse stage 1 with unchanged compiler inputs
         type: string
@@ -84,7 +91,14 @@ jobs:
           SOURCE: ${{ inputs.source }}
           RUN: ${{ inputs.private_run }}
           STAGE1: ${{ inputs.stage1_run }}
+          CANDIDATE_RUN: ${{ inputs.candidate_run }}
+          FULL: ${{ inputs.full_checks }}
         run: |
+          if [[ -n ${CANDIDATE_RUN:-} ]]; then
+            [[ $CANDIDATE_RUN =~ ^[1-9][0-9]*$ && $CHANNEL == alpha && $SOURCE == auto &&
+               -z $RUN && -z $STAGE1 && ${FULL:-false} == false ]] ||
+              { echo "::error::Use a full build ID with alpha and auto only"; exit 1; }
+          fi
           if [[ $CHANNEL == build ]]; then
             [[ -z $EXPECTED ]] || { echo "::error::Leave the tag empty for a build"; exit 1; }
           elif [[ $CHANNEL != alpha || $CORE != 1.0.0 || $EXPECTED != 1.0.0-alpha.3 ]]; then
@@ -96,7 +110,7 @@ jobs:
           [[ -z $STAGE1 || $SOURCE != private ]]
       - name: Select a previous compiler for automatic builds
         id: seed
-        if: inputs.source == 'auto' && inputs.channel != 'stable' && inputs.private_run == '' && inputs.stage1_run == ''
+        if: inputs.candidate_run == '' && inputs.source == 'auto' && inputs.channel != 'stable' && inputs.private_run == '' && inputs.stage1_run == ''
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 .github/scripts/seed.py select
@@ -133,7 +147,7 @@ jobs:
 
   import:
     needs: prepare
-    if: inputs.source != 'github' && inputs.stage1_run == ''
+    if: inputs.candidate_run == '' && inputs.source != 'github' && inputs.stage1_run == ''
     name: Compiler source · ${{ inputs.workers }} workers
     timeout-minutes: 360
     outputs:
@@ -225,7 +239,7 @@ jobs:
   mir:
     needs: [prepare, import]
     if: >-
-      !cancelled() && needs.prepare.result == 'success' && inputs.stage1_run == '' &&
+      !cancelled() && needs.prepare.result == 'success' && inputs.candidate_run == '' && inputs.stage1_run == '' &&
       (inputs.source == 'github' ||
        (inputs.source == 'auto' && inputs.private_run == '' && needs.prepare.outputs.seed_mode == '' &&
         needs.import.result == 'success' && needs.import.outputs.run_id == ''))
@@ -344,7 +358,7 @@ jobs:
       contents: read
       actions: read
       attestations: read
-    name: Verify the installed compiler, Tolk and WASM archives
+    name: Verify the installed compiler and Tolk archives
     needs: [prepare, compiler, collect]
     if: >-
       !cancelled() && needs.prepare.result == 'success' &&
@@ -369,7 +383,7 @@ jobs:
         working-directory: tools/tolk
       - run: python3 .github/scripts/verify_build.py
       - name: Verify the previous build reports for optional reuse
-        if: inputs.channel == 'build' && inputs.source == 'auto' && needs.prepare.outputs.evidence_run != ''
+        if: inputs.channel == 'build' && !inputs.full_checks && inputs.source == 'auto' && needs.prepare.outputs.evidence_run != ''
         env:
           GH_TOKEN: ${{ github.token }}
           PRIOR_RUN: ${{ needs.prepare.outputs.evidence_run }}
@@ -378,18 +392,172 @@ jobs:
       - run: .github/scripts/tolk-package.sh
         env:
           RECORD_RELEASE_CHECKS: 'true'
-      - name: Check the installed WASM candidate
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: public-accounting
+          path: tools/tolk/accounting-summary.json
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: tolk-candidate
+          path: candidate/
+          if-no-files-found: error
+          overwrite: true
+
+  wasm-package:
+    permissions:
+      contents: read
+      actions: read
+      attestations: read
+    name: Prepare the installed WASM candidate
+    needs: [prepare, compiler, collect]
+    if: >-
+      !cancelled() && needs.prepare.result == 'success' &&
+      (needs.compiler.result == 'success' || needs.collect.result == 'success')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    outputs:
+      suites: ${{ steps.package.outputs.suites }}
+      digest: ${{ steps.package.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: compiler
+          path: incoming
+      - run: .github/scripts/runner.sh
+      - name: Verify the previous build reports for optional reuse
+        if: inputs.channel == 'build' && !inputs.full_checks && inputs.source == 'auto' && needs.prepare.outputs.evidence_run != ''
         env:
           GH_TOKEN: ${{ github.token }}
+          PRIOR_RUN: ${{ needs.prepare.outputs.evidence_run }}
+          PRIOR_SHA: ${{ needs.prepare.outputs.evidence_sha }}
+        run: python3 .github/scripts/release_evidence.py fetch
+      - id: package
         run: |
           sudo apt-get update
           sudo apt-get install -y wabt
           .github/scripts/wasm-package.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: public-accounting
-          path: tools/tolk/accounting-summary.json
+          name: wasm-candidate
+          path: candidate/
+          overwrite: true
           if-no-files-found: error
+
+  wasm-test:
+    needs: wasm-package
+    if: "!cancelled() && needs.wasm-package.result == 'success'"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 330
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: ${{ fromJSON(needs.wasm-package.outputs.suites) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: .github/scripts/runner.sh
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y wabt
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: wasm-candidate
+          path: candidate
+      - name: Test the packaged WASM driver
+        env:
+          ARCHIVE_DIR: candidate
+          SUITE: ${{ matrix.suite }}
+          DIGEST: ${{ needs.wasm-package.outputs.digest }}
+        run: bash .github/scripts/wasm-suite.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: matrix.suite == 'integration'
+        with:
+          name: wasm-integration
+          path: ${{ runner.temp }}/wasm/wasm-summary.json
+          overwrite: true
+          if-no-files-found: error
+
+  verified:
+    needs: [tolk-verify, wasm-package, wasm-test]
+    if: >-
+      !cancelled() && needs.tolk-verify.result == 'success' &&
+      needs.wasm-package.result == 'success' && needs.wasm-test.result == 'success'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: compiler
+          path: incoming
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: tolk-candidate
+          path: candidate
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: wasm-candidate
+          path: candidate
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: wasm-integration
+          path: candidate
+      - name: Bind both reports to the tested archives and check rollback
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DIGEST: ${{ needs.wasm-package.outputs.digest }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y wabt
+          bash .github/scripts/wasm-report.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: tolk
+          path: candidate/
+          overwrite: true
+          if-no-files-found: error
+
+  promote:
+    needs: prepare
+    if: inputs.candidate_run != '' && inputs.channel == 'alpha'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+      attestations: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Verify the full build and its original attestation
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATE_RUN: ${{ inputs.candidate_run }}
+        run: bash .github/scripts/promote.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: compiler
+          path: incoming/
+          if-no-files-found: error
+          overwrite: true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: tolk
@@ -399,10 +567,11 @@ jobs:
 
   attest:
     name: Attest three archives, three checksum files and both verification reports
-    needs: [prepare, compiler, collect, tolk-verify]
+    needs: [prepare, verified, promote]
     if: >-
-      !cancelled() && needs.prepare.result == 'success' && needs.tolk-verify.result == 'success' &&
-      (needs.compiler.result == 'success' || needs.collect.result == 'success')
+      !cancelled() && needs.prepare.result == 'success' &&
+      ((inputs.candidate_run == '' && needs.verified.result == 'success') ||
+       (inputs.candidate_run != '' && needs.promote.result == 'success'))
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -427,16 +596,8 @@ jobs:
         shell: bash
         run: |
           source source/docs/install
+          verify_pair . "$GITHUB_SHA"
           verify_wasm . "$GITHUB_SHA"
-          sha256sum rattle-linux-x86_64.tar.gz | cmp - SHA256SUMS
-          tar -xOzf rattle-linux-x86_64.tar.gz REVISION | cmp - <(echo "$GITHUB_SHA")
-          sha256sum rattle-tolk-linux-x86_64.tar.gz | cmp - SHA256SUMS.tolk
-          tar -xOzf rattle-tolk-linux-x86_64.tar.gz ./REVISION | cmp - <(echo "$GITHUB_SHA")
-          jq -e --arg rev "$GITHUB_SHA" --arg compiler "$(cut -d' ' -f1 SHA256SUMS)" \
-            --arg tool "$(cut -d' ' -f1 SHA256SUMS.tolk)" \
-            '.revision==$rev and .archives.compiler==$compiler and .archives.tool==$tool
-             and .status=="pass" and .skipped==[] and (.tests | length)==20
-             and all(.tests[]; .status=="pass")' verification-summary.json
           sha256sum rattle-linux-x86_64.tar.gz SHA256SUMS rattle-tolk-linux-x86_64.tar.gz \
             SHA256SUMS.tolk verification-summary.json rattle-wasm-linux-x86_64.tar.gz SHA256SUMS.wasm wasm-summary.json | sha256sum | awk '{print "digest=" $1}' >> "$GITHUB_OUTPUT"
       - name: Sign release provenance
@@ -463,12 +624,23 @@ jobs:
               --source-digest "$GITHUB_SHA" --source-ref refs/heads/main --deny-self-hosted-runners
           done
 
+      - name: Keep the signed bundle for this full build
+        if: inputs.channel == 'build' && inputs.full_checks
+        env:
+          BUNDLE: ${{ steps.sign.outputs.bundle-path }}
+        run: cp "$BUNDLE" "$RUNNER_TEMP/provenance.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: inputs.channel == 'build' && inputs.full_checks
+        with:
+          name: full-provenance
+          path: ${{ runner.temp }}/provenance.json
+          if-no-files-found: error
+          overwrite: true
+
   publish:
-    needs: [prepare, compiler, collect, attest, tolk-verify]
+    needs: [prepare, attest]
     if: >-
       !cancelled() && needs.attest.result == 'success' &&
-      needs.tolk-verify.result == 'success' &&
-      (needs.compiler.result == 'success' || needs.collect.result == 'success') &&
       inputs.channel == 'alpha' && needs.prepare.outputs.tag == '1.0.0-alpha.3' &&
       github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04

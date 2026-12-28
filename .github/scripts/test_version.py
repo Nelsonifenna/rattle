@@ -38,6 +38,20 @@ class VersionTest(unittest.TestCase):
                 if not allowed:
                     self.assertIn("::error::", result.stdout)
 
+        for run, channel, source, full, allowed in (
+            ("42", "alpha", "auto", "false", True),
+            ("42", "build", "auto", "false", False),
+            ("42", "alpha", "auto", "true", False),
+            ("42", "alpha", "github", "false", False),
+            ("../42", "alpha", "auto", "false", False),
+        ):
+            with self.subTest(candidate=run, channel=channel, source=source, full=full):
+                result = subprocess.run(
+                    ["bash", "-euc", script], capture_output=True, text=True,
+                    env={"CHANNEL": channel, "CORE": "1.0.0", "EXPECTED": alpha if channel == "alpha" else "",
+                         "SOURCE": source, "RUN": "", "STAGE1": "", "CANDIDATE_RUN": run, "FULL": full})
+                self.assertEqual(result.returncode == 0, allowed, result.stderr)
+
         publish = workflow.split("\n  publish:\n", 1)[1].split("    runs-on:", 1)[0]
         self.assertIn("inputs.channel == 'alpha' && needs.prepare.outputs.tag == '1.0.0-alpha.3'", publish)
         self.assertIn("github.ref == 'refs/heads/main'", publish)

@@ -34,6 +34,8 @@ _FILES = {
     ],
     "release_ci": [
         ".github/workflows/release.yml",
+        ".github/scripts/promote.sh",
+        ".github/scripts/wasm-report.sh",
     ],
     "runner": [
         ".github/scripts/runner.sh",
@@ -70,6 +72,7 @@ _FILES = {
     "wasm_ci": [
         ".github/workflows/wasm.yml",
         ".github/scripts/wasm-check.sh",
+        ".github/scripts/wasm-suite.sh",
         ".github/scripts/wasm-package.sh",
     ],
     "wasm_fixture": [
