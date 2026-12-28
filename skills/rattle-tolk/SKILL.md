@@ -1,6 +1,6 @@
 ---
 name: rattle-tolk
-description: Check Tolk contracts in Acton against a Rattle model, reconcile EVAA positions, compare saved TON accounts and replay traces offline with rattle-tolk
+description: Check Tolk contracts in Acton against a Rattle model, reconcile a lending pool, compare saved TON accounts and replay traces offline with rattle-tolk
 license: Apache-2.0
 ---
 
@@ -28,7 +28,7 @@ Run one proof at a time per revision
 
 Ask for the contract, message, initial state and expected change only where the project and tests leave a choice open
 
-- For a demonstration, follow the [EVAA demo](../../tools/tolk/README.md#check-evaa-positions) in a fresh directory to check, change, restore and replay the example
+- For the [lending pool example](../../tools/tolk/README.md#reconcile-a-lending-pool), create a fresh `pool-audit` project and compare supply and borrowing separately
 - For a saved TON account, follow the [snapshot profile](../../tools/tolk/README.md#compare-a-saved-ton-account). Check `rattle-tolk help` for `snapshot run` on older pins
 - For a project with [a manifest](../../tools/tolk/examples/pair/rattle-tolk.json), work beside `rattle-tolk.json` and check for drift with `rattle-tolk generate --check`
 - For an existing Acton project without a manifest, check the [supported ABI](../../spec/tolk.spec.md#project) before running `rattle-tolk init .` beside `Acton.toml`
@@ -71,7 +71,7 @@ Run the full check again if the model or interface changes
 
 Use the `replay` command from the report with the original checked executable and the recorded run ID because a later run can move `latest`
 
-In the [EVAA exercise](../../tools/tolk/research/evaa/README.md#replay-a-missed-discrepancy), compare the two components and replay `positions` after restoring the source
+In the lending pool example, [compare only the net balance](../../tools/tolk/research/evaa/README.md#replay-a-missed-discrepancy) in a disposable copy and replay `positions` by run ID after restoring the source
 
 Both snapshots net to 253, so the net-only comparison reports `true` at `/audit/consistent` where the model expects `false`
 

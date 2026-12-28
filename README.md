@@ -91,12 +91,12 @@ See the [project setup](docs/index.md) for prerequisites and the first build
 - [Install the compiler](#install-the-compiler) and read [the guide](rattle/docs/GUIDE.md)
 - To learn AnTT, read [the primer](antt/docs/primer.md).
 - [Start with an agent](#start-with-an-agent) or use the [Rattle](skills/rattle/SKILL.md) and [AnTT](skills/antt/SKILL.md) skills directly
-- [Check a Tolk contract](docs/index.md#check-a-tolk-contract) and [reconcile EVAA positions](tools/tolk/README.md#check-evaa-positions) with the [rattle-tolk skill](skills/rattle-tolk/SKILL.md)
+- [Check a Tolk contract](docs/index.md#check-a-tolk-contract) and [reconcile a lending pool](tools/tolk/README.md#reconcile-a-lending-pool) with the [rattle-tolk skill](skills/rattle-tolk/SKILL.md)
 - [Run one WASM library in JavaScript and Go](docs/index.md#run-a-wasm-library) with the [rattle-wasm skill](skills/rattle-wasm/SKILL.md)
 - For work on the toolchain itself, see [building from source](rattle/README.md#building-from-source)
 - To run binaries on the x86 processor model, follow [its build instructions](x86-model/README.md#building) and look at [the demo applications](x86-model/x86-examples/README.md).
 
-The [EVAA research port](tools/tolk/research/evaa/) retains its [Business Source License 1.1](tools/tolk/research/evaa/LICENSE.md)
+The [ported lending contracts](tools/tolk/research/evaa/) retain their [Business Source License 1.1](tools/tolk/research/evaa/LICENSE.md)
 
 ## Security considerations
 

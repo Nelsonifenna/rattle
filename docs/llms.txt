@@ -157,21 +157,23 @@ For a saved TON account, compare one transaction with `rattle-tolk snapshot run 
 
 Report outgoing messages and keep the development model marked `unproved`. Check the driver's help for `snapshot run` on older pins
 
-For the [EVAA demo](https://github.com/ever-guild/rattle/tree/main/tools/tolk/research/evaa), create a disposable project with `rattle-tolk new evaa-lab --template evaa` and run `rattle-tolk check --json` inside it
+For the [Tolk lending pool example](https://github.com/ever-guild/rattle/tree/main/tools/tolk#reconcile-a-lending-pool), follow the setup commands in a fresh directory and run `rattle-tolk check --json` inside `pool-audit`
 
-Read the local User and Master getter results for asset 42
+Compare the two account positions for asset 42 with each pool snapshot in the local TVM
 
-Compare 254 supplied and 1 borrowed with both pool snapshots, first 254 and 1, then 255 and 2
+The accounts and the first snapshot show 254 supplied and 1 borrowed
 
-Both net to 253
+The second snapshot reports 255 and 2, so the net balance stays at 253
 
-Follow [the negative control](https://github.com/ever-guild/rattle/tree/main/tools/tolk/research/evaa#replay-a-missed-discrepancy) and change only Reconciliation to compare net amounts, run `rattle-tolk test --json` and save the run ID
+Follow `Replay a missed discrepancy` in the generated `README.md`
+
+Change only the reconciliation rule to compare net amounts, run `rattle-tolk test --json` and save the run ID
 
 Restore the source and verify the match
 
 Replay the saved `positions` case by ID and show `/audit/consistent`, expected `false` and actual `true`, exit `4`
 
-Use synthetic state in a local TVM and keep the ports with their [license](https://github.com/ever-guild/rattle/blob/main/tools/tolk/research/evaa/LICENSE.md)
+Keep the synthetic inputs local and retain the included `LICENSE.md`
 
 The proof covers only the reconciliation rule and leaves the original protocol, getter implementation and rollback unverified
 

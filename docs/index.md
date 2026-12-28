@@ -188,20 +188,27 @@ Follow the [installation guide](https://github.com/ever-guild/rattle/tree/main/t
 
 For a pinned project put `"${RATTLE_PREFIX:-$HOME/.local}/share/rattle/$tag/bin"` first on PATH
 
-## Reconcile EVAA positions
+## Reconcile a lending pool
+
+One account supplied 254 units and another borrowed 1
+
+| Pool snapshot | Supplied | Borrowed | Net |
+|---|---:|---:|---:|
+| Matches both accounts | 254 | 1 | 253 |
+| Overstates both amounts | 255 | 2 | 253 |
+
+[Create the local Tolk example](https://github.com/ever-guild/rattle/tree/main/tools/tolk#reconcile-a-lending-pool) and run the checks inside `pool-audit`
 
 ```bash
-rattle-tolk new evaa-lab --template evaa
-cd evaa-lab
 rattle-tolk check --json
 rattle-tolk replay .rattle-tolk/runs/latest/bundle.json --case positions --json
 ```
 
-The [demo](https://github.com/ever-guild/rattle/tree/main/tools/tolk/research/evaa) reads the User and Master getters in a local TVM
+The reconciliation contract accepts the first snapshot and flags the second
 
-Both snapshots show 253 net, yet the second overstates supply and borrowing by one each
+Follow `Replay a missed discrepancy` in the generated `README.md` to see why comparing only the net balance accepts both
 
-[Check the net alone](https://github.com/ever-guild/rattle/tree/main/tools/tolk/research/evaa#replay-a-missed-discrepancy) in the demo copy and replay the missed discrepancy after restoring the rule
+The example uses synthetic balances and the proof covers only the reconciliation rule
 
 For an existing project, follow the [Tolk skill](https://github.com/ever-guild/rattle/blob/main/skills/rattle-tolk/SKILL.md) and ask for the expected state change if the tests leave it unclear
 

@@ -160,7 +160,7 @@
         <button role="tab" id="app-tab" aria-controls="app">Build a DApp</button>
         <button role="tab" id="proof-tab" aria-controls="proof">Check a proof</button>
         <button role="tab" id="wasm-tab" aria-controls="wasm">WASM</button>
-        <button role="tab" id="tolk-tab" aria-controls="tolk">Tolk · EVAA</button>
+        <button role="tab" id="tolk-tab" aria-controls="tolk">Tolk · Lending</button>
         <button role="tab" id="contract-tab" aria-controls="contract">My contract</button>
         <button role="tab" id="replay-tab" aria-controls="replay">Replay a trace</button>
       </div>
@@ -217,11 +217,11 @@ Use prebuilt rattle-wasm to run one credit module in JavaScript and Go
 Compare the balances and explain what the certificate covers</code></div>
       </section>
       <section id="tolk" class="case">
-        <h3>Catch a discrepancy the net balance hides</h3>
-        <p>See how <a href="https://github.com/ever-guild/rattle/tree/main/tools/tolk/research/evaa">two EVAA snapshots</a> can both show 253 net while one overstates supply and borrowing</p>
+        <h3>Find two errors that cancel out</h3>
+        <p>The <a href="https://github.com/ever-guild/rattle/tree/main/tools/tolk#reconcile-a-lending-pool">lending pool</a> reports the right net balance of 253 even though it overstates both supply and borrowing by one unit</p>
         <div class="prompt"><code>Use https://ever-guild.github.io/rattle/llms.txt
-Run the local EVAA demo and compare supply and borrowing
-Replay the discrepancy a net check misses</code></div>
+Run the local Tolk lending pool example and compare supply and borrowing
+Replay the mismatch that a net balance check misses</code></div>
       </section>
       <section id="contract" class="case">
         <h3>Check what your contract saves after a message</h3>

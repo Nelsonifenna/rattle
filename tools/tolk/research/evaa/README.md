@@ -1,4 +1,4 @@
-# Reconcile two EVAA positions
+# Reconcile a lending pool
 
 One account supplied 254 units of asset 42 and another borrowed 1
 
@@ -93,6 +93,6 @@ The driver checks two messages to Reconciliation and the proof covers the compar
 
 The test harness supplies the snapshots, calls the getters and converts signed values
 
-Full EVAA storage uses dictionaries and references outside the flat profile
+The full storage layout uses dictionaries and references outside the flat profile
 
 The exercise leaves lending transitions, upgrades, address compatibility, rollback and equivalence of the ports unverified

@@ -4,7 +4,7 @@
 
 ## Two books show the same net amount
 
-The [EVAA User contracts](research/evaa/contracts/user.tolk) report 254 units supplied and 1 borrowed
+The [account balances](research/evaa/contracts/user.tolk) show 254 units supplied and 1 borrowed
 
 The [pool](research/evaa/contracts/master.tolk) reports 255 supplied and 2 borrowed in a deliberately inconsistent snapshot
 
@@ -15,7 +15,7 @@ The [pool](research/evaa/contracts/master.tolk) reports 255 supplied and 2 borro
 
 A net check accepts both, but the [reconciliation rule](research/evaa/verification/model/specs/Lib.antt) requires each component to agree
 
-[Run the example](#check-evaa-positions) or [check your own contract](#change-an-existing-project)
+[Run the example](#reconcile-a-lending-pool) or [check your own contract](#change-an-existing-project)
 
 ## Compare a saved TON account
 
@@ -612,13 +612,15 @@ Check `commands` for `snapshot run` before preparing a saved account
 
 The list comes from `help` and stays in the report alongside the profiles and schema versions if a missing tool makes `doctor` exit with `5`
 
-## Check EVAA positions
+<a id="check-evaa-positions"></a>
 
-From a directory where `evaa-lab` does not exist
+## Reconcile a lending pool
+
+Start in a directory where `pool-audit` does not exist
 
 ```bash
-rattle-tolk new evaa-lab --template evaa
-cd evaa-lab
+rattle-tolk new pool-audit --template evaa
+cd pool-audit
 rattle-tolk check --json
 rattle-tolk replay .rattle-tolk/runs/latest/bundle.json --case positions --json
 ```
@@ -633,7 +635,9 @@ Expect `modelProof=proved` and `traceCheck=matched` when the reconciliation cont
 
 Both sends still succeed, but test and replay exit with `4` at `/audit/consistent`, expected `false` and actual `true`
 
-The [EVAA ports](research/evaa/) use the [upstream license](research/evaa/LICENSE.md) and synthetic storage
+The [ported contracts](research/evaa/) retain the [upstream license](research/evaa/LICENSE.md)
+
+The example uses synthetic storage and makes no claim about a live pool
 
 The Rattle proof covers only the reconciliation rule
 

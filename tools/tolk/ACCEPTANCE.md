@@ -53,7 +53,7 @@ RATTLE_TOLK_HOME="$release/tool" RATTLE_TOLK_RULE_TEST=1 \
 
 These checks use synthetic accounts and leave the [four captured pools](research/moon/README.md#run-offline) to a separate run
 
-## EVAA positions
+## Lending pool balances
 
 The [reference check](research/evaa/reference/check.sh) compiles the original FunC sources and the ports of Master, User and Blank
 
@@ -130,7 +130,7 @@ Publishing requires a separate release dispatch
 
 Use this setup to test changes to the driver
 
-For the EVAA demo use the [release installer](README.md#install-the-release)
+For the lending pool example use the [release installer](README.md#install-the-release)
 
 Use the [demo prerequisites](README.md#install-the-release) plus npm, curl and GNU tar
 
@@ -147,7 +147,7 @@ ln -s "$PWD/src/cli.ts" "$prefix/bin/rattle-tolk"
 export PATH="$prefix/bin:$PATH"
 ```
 
-Continue with [Check EVAA positions](README.md#check-evaa-positions) in the same shell
+Continue with [Reconcile a lending pool](README.md#reconcile-a-lending-pool) in the same shell
 
 Run one proof at a time per compiler revision
 
