@@ -45,6 +45,7 @@ jobs:
       unit: ${{ steps.select.outputs.unit }}
       acceptance: ${{ steps.select.outputs.acceptance }}
       accounting: ${{ steps.select.outputs.accounting }}
+      wasm: ${{ steps.select.outputs.wasm }}
       tvm: ${{ steps.select.outputs.tvm }}
       warm_only: ${{ steps.select.outputs.warm_only }}
     steps:
@@ -338,9 +339,16 @@ jobs:
       acceptance: ${{ needs.changes.outputs.acceptance == 'true' }}
       accounting: ${{ needs.changes.outputs.accounting == 'true' }}
 
-  tvm:
+  kernels:
     needs: changes
-    if: needs.changes.outputs.tvm == 'true'
+    if: github.event_name == 'pull_request' && needs.changes.outputs.tvm == 'true' && needs.changes.outputs.wasm == 'true'
+    uses: ./.github/workflows/antt.yml
+
+  tvm:
+    needs: [changes, kernels]
+    if: >-
+      !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.tvm == 'true' &&
+      (needs.kernels.result == 'success' || needs.kernels.result == 'skipped')
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -355,24 +363,7 @@ jobs:
         if: needs.changes.outputs.warm_only != 'true'
         with:
           bun-version: '1.4.5'
-      - name: Identify the AnTT sources and compiler
-        id: antt
-        working-directory: antt
-        run: |
-          echo "tree=$(git rev-parse HEAD:antt)" >> "$GITHUB_OUTPUT"
-          rustc -vV | sha256sum | awk '{print "compiler=" $1}' >> "$GITHUB_OUTPUT"
-      - name: Restore both AnTT kernels for TVM
-        id: kernels
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25
-        with:
-          key: tvm-antt-v1-ubuntu24-${{ runner.arch }}-${{ steps.antt.outputs.compiler }}-${{ steps.antt.outputs.tree }}
-          path: |
-            antt/target/debug/antt
-            antt/target/debug/antt-core
-      - name: Build both AnTT kernels for TVM
-        if: steps.kernels.outputs.cache-hit != 'true'
-        working-directory: antt
-        run: cargo build --locked --package antt --package antt-core --bin antt --bin antt-core
+      - uses: ./.github/actions/antt
       - name: Check TVM tools
         if: needs.changes.outputs.warm_only != 'true'
         working-directory: tools/tvm

@@ -3,6 +3,10 @@
 # Nested workspaces own their build targets. These labels describe their public
 # inputs, including those that no longer exist on the tested side of a diff.
 _FILES = {
+    "kernels": [
+        ".github/actions/antt/action.yml",
+        ".github/workflows/antt.yml",
+    ],
     "archive": [
         "tools/tolk/tests/compat/installer.sh",
         "tools/wasm/tests/installer.sh",
@@ -90,11 +94,11 @@ _COMPONENTS = {
     "models": ["compiler", "tolk", "runner", "package"],
     "tolk": ["shared", "runtime", "tolk_ci"],
     "release": ["release_ci", "tolk_ci", "package"],
-    "wasm_runtime": ["compiler", "notes", "runner", "wasm_ci", "wasm_fixture", "host"],
+    "wasm_runtime": ["kernels", "compiler", "notes", "runner", "wasm_ci", "wasm_fixture", "host"],
 }
 
 _CHECKS = {
-    "lint": ["workflow", "release", "runner", "wasm_ci", "ci"],
+    "lint": ["kernels", "workflow", "release", "runner", "wasm_ci", "ci"],
     "python": ["scripts", "release", "ci"],
     "helpers": ["auxiliary"],
     "java": ["demo"],
@@ -106,7 +110,7 @@ _CHECKS = {
     "unit": ["tolk", "unit_test", "settlement", "limits"],
     "acceptance": ["models", "limits"],
     "accounting": ["models", "settlement"],
-    "tvm": ["shared", "machine", "antt_source"],
+    "tvm": ["kernels", "shared", "machine", "antt_source"],
 }
 
 _SUITES = {

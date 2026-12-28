@@ -1,0 +1,29 @@
+name: AnTT debug binaries
+description: Share the locked Linux build between TVM and WASM
+inputs:
+  lookup:
+    description: Only check availability on a warm cache
+    default: 'false'
+runs:
+  using: composite
+  steps:
+    - id: inputs
+      shell: bash
+      run: |
+        {
+          git ls-files --stage -z -- antt .cargo .github/actions/antt ':(exclude)antt/docs/**' ':(exclude)antt/README.md' ':(exclude)antt/NOTICE.md'
+          (cd antt && rustc -vV && cargo -V)
+        } > "$RUNNER_TEMP/antt-inputs"
+        echo "digest=$(sha256sum "$RUNNER_TEMP/antt-inputs" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+    - id: cache
+      uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25
+      with:
+        key: antt-debug-ubuntu24-${{ runner.arch }}-${{ steps.inputs.outputs.digest }}
+        lookup-only: ${{ inputs.lookup }}
+        path: |
+          antt/target/debug/antt
+          antt/target/debug/antt-core
+    - if: steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      working-directory: antt
+      run: cargo build --locked --package antt --package antt-core --bin antt --bin antt-core

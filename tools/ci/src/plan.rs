@@ -301,6 +301,8 @@ pub fn verify() -> Result<()> {
         ("spec/tolk.spec.md", "unit"),
         ("docs/install", "callers installer"),
         ("tools/wasm/tests/results.mjs", "installer wasm"),
+        (".github/actions/antt/action.yml", "lint tvm wasm"),
+        (".github/workflows/antt.yml", "lint tvm wasm"),
         (
             "antt/Cargo.lock",
             "acceptance accounting antt bootstrap tvm wasm",
