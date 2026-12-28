@@ -26,8 +26,31 @@ permissions:
   contents: read
 
 jobs:
+  scope:
+    if: github.event_name == 'pull_request' && github.event.action != 'closed'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    outputs:
+      landing: ${{ steps.diff.outputs.landing }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+          sparse-checkout: .github
+      - id: diff
+        run: |
+          # Compare the prospective merge to its first parent, including both sides of renames.
+          if git diff --quiet --no-renames HEAD^1 HEAD -- . \
+            ':(exclude)docs/index.html' ':(exclude)docs/preview/index.html' \
+            ':(exclude)docs/*.md' ':(exclude)docs/llms.txt' ':(exclude)docs/.nojekyll' \
+            ':(exclude)docs/rattle.svg' ':(exclude)docs/social/preview.svg'; then
+            echo 'landing=true' >> "$GITHUB_OUTPUT"
+          fi
+
   analyze:
-    if: github.event.action != 'closed'
+    needs: scope
+    if: ${{ !cancelled() && github.event.action != 'closed' }}
     name: Analyze (${{ matrix.language }})
     runs-on: ubuntu-24.04
     timeout-minutes: 90
@@ -39,7 +62,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        language: [rust, actions, c-cpp, go, java-kotlin, javascript-typescript, python]
+        language: ${{ fromJSON(needs.scope.outputs.landing == 'true' && '["javascript-typescript"]' || '["rust","actions","c-cpp","go","java-kotlin","javascript-typescript","python"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:

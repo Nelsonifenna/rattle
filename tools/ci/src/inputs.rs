@@ -96,6 +96,7 @@ pub fn labels(p: &str) -> Option<&'static [&'static str]> {
         _ if native(p) => &["native"],
         "docs/.nojekyll"
         | "docs/index.html"
+        | "docs/preview/index.html"
         | "docs/index.md"
         | "docs/rattle.svg"
         | "docs/llms.txt"
