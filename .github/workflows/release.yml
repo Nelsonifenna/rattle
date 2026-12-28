@@ -481,7 +481,15 @@ jobs:
           ARCHIVE_DIR: candidate
           SUITE: ${{ matrix.suite }}
           DIGEST: ${{ needs.wasm-package.outputs.digest }}
-        run: bash .github/scripts/wasm-suite.sh
+        run: |
+          bash .github/scripts/wasm-suite.sh
+          printf '%s %s\n' "$GITHUB_RUN_ID" "$DIGEST" > "$RUNNER_TEMP/$SUITE.ok"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: passed-wasm-${{ matrix.suite }}
+          path: ${{ runner.temp }}/${{ matrix.suite }}.ok
+          overwrite: true
+          if-no-files-found: error
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: matrix.suite == 'integration'
         with:
@@ -520,11 +528,18 @@ jobs:
         with:
           name: wasm-integration
           path: candidate
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: passed-wasm-*
+          path: passed
+          merge-multiple: true
       - name: Bind both reports to the tested archives and check rollback
         env:
           GH_TOKEN: ${{ github.token }}
+          REQUIRE_FULL: ${{ inputs.full_checks || inputs.channel == 'alpha' }}
           DIGEST: ${{ needs.wasm-package.outputs.digest }}
         run: |
+          python3 .github/scripts/release_evidence.py join
           sudo apt-get update
           sudo apt-get install -y wabt
           bash .github/scripts/wasm-report.sh

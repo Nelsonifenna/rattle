@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from release_evidence import REPORTS, decision, digest, fetch, key, wasm_suites
+from release_evidence import REPORTS, decision, digest, fetch, key, wasm_suites, join
 
 
 class EvidenceTest(unittest.TestCase):
@@ -20,6 +20,21 @@ class EvidenceTest(unittest.TestCase):
         (self.root / "stage/REVISION").write_text(self.rev + "\n")
         (self.root / "stage/compiler").write_bytes(b"compiler")
         self.compiler = digest(self.root / "stage/compiler")
+
+    def test_join_requires_every_suite_on_one_archive_and_run(self):
+        record = {"run": "42"}
+        for suite in wasm_suites("run"):
+            with self.assertRaises(FileNotFoundError):
+                join(record, self.root, "42", "digest", True)
+            (self.root / f"{suite}.ok").write_text("42 digest\n")
+        for run, digest in [("41", "digest"), ("42", "other")]:
+            with self.assertRaises(ValueError):
+                join(record, self.root, run, digest, True)
+        join(record, self.root, "42", "digest", True)
+        self.assertEqual(record["passed"], wasm_suites("run"))
+        replay = {}
+        join(replay, self.root, "42", "digest", False)
+        self.assertEqual(replay["passed"], ["integration"])
 
     def test_matrix(self):
         self.assertCountEqual(wasm_suites("run"),

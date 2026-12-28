@@ -94,7 +94,25 @@ def wasm_suites(action):
     return ["integration", *SUITES["wasm"], "orders"]
 
 
+def join(record, folder, run, archive, require_full):
+    fresh = record.get("run") == run
+    if require_full and not fresh:
+        raise ValueError("Full verification needs fresh WASM proofs")
+    expected = wasm_suites("run" if fresh else "reuse")
+    for suite in expected:
+        if (folder / f"{suite}.ok").read_text() != f"{run} {archive}\n":
+            raise ValueError(f"Wrong run or archive for {suite}")
+    record["passed"] = expected
+
+
 def main():
+    if sys.argv[1] == "join":
+        path = Path("candidate/wasm.json")
+        record = json.loads(path.read_bytes())
+        join(record, Path("passed"), os.environ["GITHUB_RUN_ID"], os.environ["DIGEST"],
+             os.environ["REQUIRE_FULL"] == "true")
+        path.write_text(json.dumps(record))
+        return
     directory = Path(os.environ["RUNNER_TEMP"]) / "extended-checks"
     directory.mkdir(exist_ok=True)
     env = os.environ
@@ -112,6 +130,8 @@ def main():
     path = directory / REPORTS[kind]
     prior = json.loads(path.read_bytes()).get("extendedChecks") if path.exists() else None
     action, record = decision(kind, fingerprint, revision, prior)
+    if action == "run":
+        record["run"] = env["GITHUB_RUN_ID"]
     (directory / f"{kind}.json").write_text(json.dumps(record))
     origin = record["executedAt"]
     with open(env["GITHUB_STEP_SUMMARY"], "a") as summary:

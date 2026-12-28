@@ -8,7 +8,7 @@ import unittest
 
 
 class PromoteTest(unittest.TestCase):
-    def promote(self, *, reject="", missing="", origin=None, **changes):
+    def promote(self, *, reject="", missing="", origin=None, evidence_run="42", **changes):
         root = Path(__file__).resolve().parents[2]
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp)
@@ -44,7 +44,9 @@ esac
             env = dict(os.environ, PATH=tmp + os.pathsep + os.environ["PATH"], CANDIDATE_RUN="42",
                        RUN=json.dumps(run | changes), GITHUB_SHA=sha, GITHUB_REPOSITORY="owner/repo",
                        GITHUB_SERVER_URL="https://github.com", GITHUB_STEP_SUMMARY=str(work / "summary"),
-                       REJECT=reject, MISSING=missing, SUMMARY=json.dumps({"extendedChecks": {"executedAt": origin or sha}}))
+                       REJECT=reject, MISSING=missing, SUMMARY=json.dumps({"extendedChecks": {
+                           "executedAt": origin or sha, "run": evidence_run, "suites": ["snapshot"],
+                           "passed": ["integration", "linked", "finite", "orders", "execution", "counter"]}}))
             proc = subprocess.run(["bash", root / ".github/scripts/promote.sh"], cwd=tmp,
                                   env=env, text=True, capture_output=True)
             if proc.returncode == 0:
@@ -56,7 +58,7 @@ esac
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_reject_incomplete_or_unrelated_builds(self):
-        for change in (dict(id=41), dict(head_sha="b" * 40), dict(head_branch="topic"),
+        for change in (dict(evidence_run="41"), dict(id=41), dict(head_sha="b" * 40), dict(head_branch="topic"),
                        dict(conclusion="cancelled"), dict(display_title="alpha"), dict(missing="yes"),
                        dict(origin="b" * 40), dict(reject="wasm-summary.json"), dict(path="other.yml")):
             with self.subTest(change=change):

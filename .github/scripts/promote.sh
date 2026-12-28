@@ -28,6 +28,9 @@ for file in "$compiler" SHA256SUMS "$driver" SHA256SUMS.tolk "$report" "$wasm" "
     cp "$work/$src/$file" "$dest/"
 done
 for summary in "$report" "$wasm_report"; do
-    jq -e --arg sha "$GITHUB_SHA" '.extendedChecks.executedAt == $sha' "candidate/$summary"
+    jq -e --arg sha "$GITHUB_SHA" --arg run "$CANDIDATE_RUN" '
+        .extendedChecks | .executedAt == $sha and .run == $run' "candidate/$summary"
 done
+jq -e '.extendedChecks.passed | sort == ["counter","execution","finite","integration","linked","orders"]' "candidate/$wasm_report"
+jq -e '.extendedChecks.suites == ["snapshot"]' "candidate/$report"
 echo "Verified full build [$CANDIDATE_RUN]($GITHUB_SERVER_URL/$repo/actions/runs/$CANDIDATE_RUN) at $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
