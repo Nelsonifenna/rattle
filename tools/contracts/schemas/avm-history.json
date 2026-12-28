@@ -1,7 +1,10 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "WC/1 offline AVM history request and result",
-  "oneOf": [{"$ref": "#/$defs/request"}, {"$ref": "#/$defs/report"}, {"$ref": "#/$defs/routeAudit"}],
+  "oneOf": [
+    {"$ref": "#/$defs/request"}, {"$ref": "#/$defs/report"},
+    {"$ref": "#/$defs/routeAudit"}, {"$ref": "#/$defs/payments"}
+  ],
   "$defs": {
     "hash": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
     "hashes": {"type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/hash"}},
@@ -16,6 +19,91 @@
       "type": "array", "items": {
         "type": "object", "additionalProperties": false, "required": ["currencyId", "amount"],
         "properties": {"currencyId": {"$ref": "#/$defs/u32"}, "amount": {"$ref": "#/$defs/decimal"}}
+      }
+    },
+    "paymentFields": {
+      "type": "object", "required": ["method", "bodySha256", "value", "reserveShells"],
+      "properties": {
+        "method": {"$ref": "#/$defs/decimal", "maxLength": 20}, "bodySha256": {"$ref": "#/$defs/hash"},
+        "value": {"$ref": "#/$defs/coins"}, "reserveShells": {"$ref": "#/$defs/decimal"}
+      }
+    },
+    "observedAccount": {
+      "type": "object", "additionalProperties": false,
+      "required": ["oldHash", "newHash", "previousBalances", "nextBalances"],
+      "properties": {
+        "oldHash": {"$ref": "#/$defs/hash"}, "newHash": {"$ref": "#/$defs/hash"},
+        "previousBalances": {"oneOf": [{"$ref": "#/$defs/coins"}, {"type": "null"}]},
+        "nextBalances": {"oneOf": [{"$ref": "#/$defs/coins"}, {"type": "null"}]}
+      }
+    },
+    "observedChanges": {
+      "type": "object", "additionalProperties": false,
+      "required": ["originId", "sender", "receiver", "callback"],
+      "properties": {
+        "originId": {"$ref": "#/$defs/hash"},
+        "sender": {"$ref": "#/$defs/observedAccount"},
+        "receiver": {"$ref": "#/$defs/observedAccount"},
+        "callback": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/observedAccount"}]}
+      }
+    },
+    "paymentChanges": {
+      "$ref": "#/$defs/observedChanges",
+      "patternProperties": {
+        "^(sender|receiver|callback)$": {"properties": {
+          "previousBalances": {"type": "array"}, "nextBalances": {"type": "array"}
+        }}
+      }
+    },
+    "payments": {
+      "type": "object", "additionalProperties": false, "required": ["schema", "network", "genesis", "calls"],
+      "properties": {
+        "schema": {"const": "wc/avm-payments/1"}, "network": {"type": "string", "minLength": 1},
+        "genesis": {"type": "string", "minLength": 1},
+        "calls": {
+          "type": "array", "uniqueItems": true, "minItems": 1, "maxItems": 256,
+          "items": {
+            "$ref": "#/$defs/paymentFields", "unevaluatedProperties": false,
+            "required": ["messageId", "source", "destination", "callback"],
+            "properties": {
+              "messageId": {"$ref": "#/$defs/hash"}, "source": {"$ref": "#/$defs/address"},
+              "destination": {"$ref": "#/$defs/address"}, "changes": {"$ref": "#/$defs/paymentChanges"},
+              "callback": {"oneOf": [{"type": "null"}, {
+                "$ref": "#/$defs/paymentFields", "unevaluatedProperties": false,
+                "required": ["remoteStatus"], "properties": {"remoteStatus": {"$ref": "#/$defs/u32"}}
+              }]}
+            },
+            "allOf": [{"if": {"required": ["changes"]},
+              "then": {"properties": {"callback": {"type": "object"}}}}]
+          }
+        }
+      }
+    },
+    "paymentDifference": {
+      "type": "object", "additionalProperties": false,
+      "required": ["kind", "expectation", "messageId", "path", "expected", "observed", "evidence"],
+      "properties": {
+        "kind": {"const": "payment"}, "expectation": {"$ref": "#/$defs/count", "maximum": 255},
+        "messageId": {"$ref": "#/$defs/hash"}, "evidence": {"$ref": "#/$defs/evidence", "minItems": 1},
+        "path": {"type": "string", "pattern": "^/findings/(links/calls/(0|[1-9][0-9]*)/(source|destination|handler|callback/remoteStatus|(callback/)?(method|bodySha256|value|reserveShells))|payments/checked/(0|[1-9][0-9]*)/changes/(originId|sender|receiver|callback|(sender|receiver|callback)/(oldHash|newHash|previousBalances|nextBalances)))$"},
+        "expected": {}, "observed": {}
+      }
+    },
+    "paymentChecks": {
+      "type": "object", "additionalProperties": false, "required": ["scope", "matchedPrefix", "expectationsSha256", "checked"],
+      "properties": {
+        "scope": {"enum": ["queue-observations", "queue-and-account-observations"]},
+        "expectationsSha256": {"$ref": "#/$defs/hash"},
+        "matchedPrefix": {"$ref": "#/$defs/count", "maximum": 256},
+        "checked": {"type": "array", "minItems": 1, "maxItems": 256, "items": {
+          "type": "object", "additionalProperties": false, "required": ["messageId", "result", "call", "balances"],
+          "properties": {
+            "messageId": {"$ref": "#/$defs/hash"}, "result": {"enum": ["matched", "different", "incomplete"]},
+            "call": {"oneOf": [{"$ref": "#/$defs/count"}, {"type": "null"}]},
+            "balances": {"type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/count"}},
+            "changes": {"$ref": "#/$defs/observedChanges"}
+          }
+        }}
       }
     },
     "expectations": {
@@ -63,6 +151,7 @@
         "bases": {"$ref": "#/$defs/hashes", "maxItems": 15},
         "projectLockSha256": {"$ref": "#/$defs/lock"}, "systemMintersSha256": {"$ref": "#/$defs/hash"},
         "parser": {"$ref": "#/$defs/parser"}, "requireSettlement": {"type": "boolean"},
+        "paymentsSha256": {"$ref": "#/$defs/hash"},
         "requireCallback": {"$ref": "#/$defs/hashes", "maxItems": 256},
         "expectCallback": {"$ref": "#/$defs/expectations"}
       },
@@ -347,11 +436,12 @@
         "findings": {
           "type": "object", "additionalProperties": false, "required": ["links", "ledger"],
           "properties": {"links": {"$ref": "#/$defs/links"}, "ledger": {"$ref": "#/$defs/ledger"},
+            "payments": {"$ref": "#/$defs/paymentChecks"},
             "routes": {"$ref": "#/$defs/routeInputs"}, "eventLinks": {"$ref": "#/$defs/eventLinks"}}
         },
         "requireCallback": {"$ref": "#/$defs/hashes", "maxItems": 256},
         "expectCallback": {"$ref": "#/$defs/expectations"}, "matchedCallbackPrefix": {"$ref": "#/$defs/count", "maximum": 256},
-        "firstMismatch": {"oneOf": [{"$ref": "#/$defs/difference"}, {"type": "null"}]},
+        "firstMismatch": {"oneOf": [{"$ref": "#/$defs/difference"}, {"$ref": "#/$defs/paymentDifference"}, {"type": "null"}]},
         "requireSettlement": {"type": "boolean"}, "exit": {"enum": [0, 4, 5]}
       },
       "allOf": [
@@ -384,7 +474,12 @@
            }}}}}}},
          "else": {"if": {"properties": {"exit": {"const": 5}}}, "then": {"properties": {"gaps": {"minItems": 1}}}}},
         {"if": {"properties": {"exit": {"const": 4}}},
-         "then": {"properties": {"firstMismatch": {"type": "object"}, "expectCallback": {"minItems": 1}}},
+         "then": {
+           "properties": {"firstMismatch": {"type": "object"}},
+           "if": {"properties": {"firstMismatch": {"required": ["kind"]}}},
+           "then": {"properties": {"findings": {"required": ["payments"]}}},
+           "else": {"properties": {"expectCallback": {"minItems": 1}}}
+         },
          "else": {"properties": {"firstMismatch": {"type": "null"}}}},
         {"if": {"properties": {"projectBinding": {"const": "unbound"}}},
          "then": {"properties": {"projectLockSha256": {"type": "null"}}},

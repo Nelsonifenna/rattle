@@ -4,6 +4,7 @@ mod journal;
 mod ledger;
 mod links;
 mod order;
+mod payments;
 mod routes;
 mod stage;
 #[cfg(test)]
@@ -108,6 +109,9 @@ pub struct History {
     /// Require both deliveries and compare the remote status and raw callback body digest
     #[arg(long, num_args=3, value_names=["MESSAGE_ID","STATUS","BODY_SHA256"],action=clap::ArgAction::Append)]
     expect_callback: Vec<String>,
+    /// Compare ordered payments and their replies against a wc/avm-payments/1 file
+    #[arg(long, value_name = "PATH")]
+    expect_payments: Option<PathBuf>,
     /// Preserve the evidence and exit 5 if settlement remains unknown
     #[arg(long)]
     require_settlement: bool,
@@ -158,6 +162,8 @@ struct Request {
     system_minters_sha256: String,
     require_callback: Vec<String>,
     expect_callback: Vec<ExpectedCallback>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    payments_sha256: Option<String>,
     require_settlement: bool,
     parser: Value,
 }
@@ -250,6 +256,14 @@ pub fn run(args: History) -> Result<Value> {
         Some(path) => input::read(&path, MAX_REGISTRY)?,
         None => Vec::new(),
     };
+    let payments_sha256 = if let Some(path) = args.expect_payments {
+        let bytes = input::read(&path, payments::LIMIT)?;
+        let sha = digest(&bytes);
+        files.insert("payments.json".into(), bytes);
+        Some(sha)
+    } else {
+        None
+    };
     let mut req = Request {
         schema: if args.routes { ROUTES } else { REQUEST }.into(),
         captures: std::iter::once(args.index_sha256)
@@ -274,6 +288,7 @@ pub fn run(args: History) -> Result<Value> {
             .iter()
             .map(ExpectedCallback::parse)
             .collect::<Result<_>>()?,
+        payments_sha256,
         require_settlement: args.require_settlement,
         parser: Value::Null,
     };
@@ -422,7 +437,17 @@ fn check(files: &Files, req: &Request, parser: &worker::Parser) -> Result<(Value
     } else {
         "recorded-only"
     };
-    if remaining != 2 + usize::from(req.project_lock_sha256.is_some())
+    let payments = match (&req.payments_sha256, files.get("payments.json")) {
+        (None, None) => None,
+        (Some(sha), Some(bytes))
+            if bytes.len() as u64 <= payments::LIMIT && digest(bytes) == *sha =>
+        {
+            Some(payments::parse(bytes, &captures[0].facts)?)
+        }
+        _ => return Err(incomplete("Payment expectations differ")),
+    };
+    if remaining
+        != 2 + usize::from(req.project_lock_sha256.is_some()) + usize::from(payments.is_some())
         || files.get("request.json") != Some(&json_bytes(&json!(req)))
     {
         return Err(incomplete("Unexpected history inputs"));
@@ -439,7 +464,7 @@ fn check(files: &Files, req: &Request, parser: &worker::Parser) -> Result<(Value
     }
     let history = parser.check(&staged)?;
     validate::validate(&staged, &history)?;
-    build_report(req, &captures[0].facts, binding, history)
+    build_report(req, &captures[0].facts, binding, history, payments.as_ref())
 }
 
 fn build_report(
@@ -447,6 +472,7 @@ fn build_report(
     primary: &Value,
     binding: &str,
     history: Value,
+    payments: Option<&Value>,
 ) -> Result<(Value, Vec<u8>)> {
     let export = req.schema == ROUTES;
     let window = primary["anchor"] == "block-window";
@@ -478,7 +504,7 @@ fn build_report(
     if missing > 0 {
         gaps.push(json!({"code":"EVENT_MESSAGE_NOT_FOUND","count":missing}));
     }
-    let (difference, prefix) = callbacks(
+    let (mut difference, prefix) = callbacks(
         &links,
         &req.require_callback,
         &req.expect_callback,
@@ -511,6 +537,14 @@ fn build_report(
         }
     }
     let mut findings = json!({"links":links, "ledger":ledger});
+    if let Some(expected) = payments {
+        let (result, mismatch) = payments::compare(expected, &findings, blocks, &mut gaps)?;
+        if difference.is_null() && !mismatch.is_null() {
+            difference = mismatch;
+        }
+        findings["payments"] = result;
+        findings["payments"]["expectationsSha256"] = json!(req.payments_sha256);
+    }
     if export {
         let mut routes = routes::export(blocks, &links)?;
         routes["selection"] = json!(if !req.event_sources.is_empty() {

@@ -4,6 +4,8 @@ set -euo pipefail
 umask 077
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 fixture=${2:?missing fixture}
+# Keep SDK outputs under the temporary guest, even with a shared driver target.
+unset CARGO_TARGET_DIR
 sdk=$(realpath -e "${SDK_SOURCE:?Set SDK_SOURCE to AVM SDK 0.7.7}")
 (
   cd "$sdk"

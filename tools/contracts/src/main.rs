@@ -43,6 +43,8 @@ enum Command {
     Capture(acquire::Capture),
     /// Check AVM event and message history from saved captures offline
     History(avm_history::History),
+    /// Reconcile the A06 SDK run and optional router journals offline
+    Settlement(native::settlement::Args),
     Bind(acquire::Bind),
     /// Import one captured NEAR receiver into a fresh sandbox and call a view
     Fork(acquire::Fork),
@@ -65,7 +67,7 @@ enum Command {
         kind: Audit,
         #[arg(long)]
         evidence: PathBuf,
-        /// External digest of the saved AVM events or history bundle
+        /// External digest of the saved AVM events, history or settlement bundle
         #[arg(long)]
         index_sha256: Option<String>,
         /// Compare the open stand's routing journal with a replayed AVM history
@@ -90,6 +92,7 @@ enum Audit {
     AvmTrace,
     AvmEvents,
     AvmHistory,
+    AvmSettlement,
     Capture,
 }
 
@@ -203,6 +206,7 @@ fn dispatch(command: Command) -> Result<Value> {
     match command {
         Command::Capture(args) => acquire::capture(args),
         Command::History(args) => avm_history::run(args),
+        Command::Settlement(args) => native::settlement::run(args),
         Command::Bind(args) => acquire::bind(args),
         Command::Fork(args) => acquire::fork(args),
         Command::Build(args) => build::run(args),
@@ -229,6 +233,15 @@ fn dispatch(command: Command) -> Result<Value> {
             &index_sha256.ok_or_else(|| invalid("Supply --index-sha256 for avm-events"))?,
         ),
         Command::Audit {
+            kind: Audit::AvmSettlement,
+            evidence,
+            index_sha256,
+            route_journal: None,
+        } => native::settlement::audit(
+            &evidence,
+            &index_sha256.ok_or_else(|| invalid("Supply --index-sha256 for avm-settlement"))?,
+        ),
+        Command::Audit {
             kind: Audit::AvmHistory,
             evidence,
             index_sha256,
@@ -246,7 +259,7 @@ fn dispatch(command: Command) -> Result<Value> {
             index_sha256: Some(_),
             ..
         } => Err(invalid(
-            "Only avm-events and avm-history accept --index-sha256",
+            "Only avm-events, avm-history and avm-settlement accept --index-sha256",
         )),
         Command::Audit {
             index_sha256: None,
@@ -287,6 +300,7 @@ fn dispatch(command: Command) -> Result<Value> {
                 | Audit::AvmTrace
                 | Audit::AvmEvents
                 | Audit::AvmHistory
+                | Audit::AvmSettlement
                 | Audit::MeteredPrice => {
                     unreachable!()
                 }

@@ -129,9 +129,9 @@ impl Action<'_> {
 
 pub(super) struct Frame {
     pub output: Vec<u8>,
-    input: Vec<u8>,
-    hash: String,
-    budget: u64,
+    pub(super) input: Vec<u8>,
+    pub(super) hash: String,
+    pub(super) budget: u64,
     pub used: u64,
 }
 impl Frame {

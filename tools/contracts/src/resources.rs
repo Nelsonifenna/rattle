@@ -99,7 +99,7 @@ fn check_router_rules(rules: &Value, endpoints: [&Endpoint; 2]) -> Result<()> {
     Ok(())
 }
 
-fn local_route(r: &Value) -> Result<bool> {
+pub(crate) fn local_route(r: &Value) -> Result<bool> {
     let rules = r.get("routerRules");
     if r.as_object()
         .is_none_or(|o| o.len() != 4 + usize::from(rules.is_some()))
@@ -129,6 +129,21 @@ fn ceil(a: u128, b: u128) -> Option<u128> {
         return None;
     }
     Some(a / b + u128::from(!a.is_multiple_of(b)))
+}
+pub(crate) fn required_shells(
+    used: u128,
+    pages: u128,
+    page_price: u128,
+    fuel_per_unit: u128,
+) -> Result<u128> {
+    if fuel_per_unit == 0 {
+        return Err(need("fuel_per_unit nonzero"));
+    }
+    let units = pages
+        .checked_mul(page_price)
+        .and_then(|fee| used.checked_add(fee))
+        .ok_or_else(|| need("fee within arithmetic range"))?;
+    ceil(units, fuel_per_unit).ok_or_else(|| need("fuel_per_unit"))
 }
 /// Check the arithmetic of one delivery or one local stand rent record.
 pub fn audit(input: &Value) -> Result<Value> {
@@ -199,11 +214,7 @@ pub fn audit(input: &Value) -> Result<Value> {
     let required = if local {
         0
     } else {
-        let units = pages
-            .checked_mul(price)
-            .and_then(|fee| used.checked_add(fee))
-            .ok_or_else(|| need("fee within arithmetic range"))?;
-        ceil(units, f).ok_or_else(|| need("fuel_per_unit"))?
+        required_shells(used, pages, price, f)?
     };
     if success && required > reserve {
         return Err(bad("payment shortfall cannot commit guest success"));
@@ -240,7 +251,7 @@ pub fn audit(input: &Value) -> Result<Value> {
 }
 #[cfg(test)]
 mod tests {
-    use super::audit;
+    use super::{audit, required_shells};
     use serde_json::json;
     #[test]
     fn eight_scenario_vectors() {
@@ -384,5 +395,20 @@ mod tests {
         assert_eq!(audit(&v).unwrap()["required_shells"], "0");
         v["routing"]["message"] = json!("callback");
         assert_eq!(audit(&v).unwrap_err().0, 5);
+    }
+
+    #[test]
+    fn required_shells_rounds_up_at_integer_edges() {
+        assert_eq!(required_shells(0, 0, 1, 1).unwrap(), 0);
+        assert_eq!(required_shells(u128::MAX, 0, 0, u128::MAX).unwrap(), 1);
+        assert_eq!(required_shells(u128::MAX, 0, 0, 2).unwrap(), 1 << 127);
+        assert_eq!(required_shells(1, 0, 0, 2).unwrap(), 1);
+    }
+
+    #[test]
+    fn required_shells_rejects_zero_scale_and_overflow() {
+        assert!(required_shells(0, 0, 0, 0).is_err());
+        assert!(required_shells(0, u128::MAX, 2, 1).is_err());
+        assert!(required_shells(u128::MAX, 1, 1, 2).is_err());
     }
 }

@@ -51,7 +51,7 @@ mv saved v2/adapters/near/tests/fork.rs
 mv v2/schemas/wc.json saved
 expect_exit 2 bundle install install v2 "$second"
 mv saved v2/schemas/wc.json
-for part in adapters/acki/build-history.sh adapters/acki/history.rs schemas/avm-history.json; do
+for part in adapters/acki/build-history.sh adapters/acki/history.rs schemas/avm-history.json schemas/avm-settlement.json; do
   mv "v2/$part" saved
   expect_exit 2 bundle install install v2 "$second"
   mv saved "v2/$part"
@@ -65,6 +65,11 @@ bundle install install v2 "$second"
 test -x install/current/adapters/acki/build-history.sh
 driver history --help > history-help.txt
 grep -q 'require-settlement' history-help.txt
+grep -q 'expect-payments' history-help.txt
+driver settlement --help > settlement-help.txt
+grep -q 'sdk-run' settlement-help.txt
+grep -q 'router-run' settlement-help.txt
+expect_exit 5 driver audit avm-settlement --evidence run --index-sha256 "$index"
 grep -q 'expect-callback' history-help.txt
 grep -q 'event-source' history-help.txt
 grep -q 'require-event-link' history-help.txt

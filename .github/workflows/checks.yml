@@ -184,6 +184,18 @@ jobs:
           acceptance/avm-metered.sh "$stand"
           python3 -B acceptance/meter_check.py "$stand" | cmp - "$stand/settlement.json"
 
+      - name: Check AVM deliveries, refunds and the Shellnet probe offline
+        working-directory: tools/contracts
+        run: |
+          export SDK_SOURCE="$RUNNER_TEMP/sdk-077" PATH="$RUNNER_TEMP/meter-env/bin:$PATH"
+          route="$RUNNER_TEMP/sdk-deliveries"
+          probe="$RUNNER_TEMP/sdk-probe"
+          acceptance/avm-routing.sh "$route"
+          python3 -B acceptance/avm_settlement.py --sdk-run "$route" --out "$RUNNER_TEMP/settlement"
+          acceptance/avm-probe.sh "$probe"
+          python3 -B acceptance/avm_probe.py --wasm "$probe/contract.wasm" > "$probe/payments.json"
+          echo "8faa94ba9f435049b6fa5f55c1335b5878a66e3aeaf63aec72e3b9fc338ad3d4  $probe/payments.json" | sha256sum --check
+
   caller-contracts:
     needs: changes
     if: needs.changes.outputs.callers == 'true'

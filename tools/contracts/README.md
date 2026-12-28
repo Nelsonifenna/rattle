@@ -430,6 +430,52 @@ Check `netChecked` before using a balance change, as missing images, unsupported
 
 Use `--require-shell-transfer MESSAGE_ID` in [the offline checks](acceptance/avm_history.py) to require a nonzero same-block transfer with both account totals checked
 
+### Check AVM payments
+
+A call sends 5 SHELL and reserves 8. Excluding storage rent, a successful delivery credits the receiver with 13 locally and 12 across DApps. On refusal the callback carries that amount back. A failed handler leaves the credit in place
+
+Start with the [local SDK setup](#run-the-avm-examples), Rust 1.99.1 and `wasm32-unknown-unknown`. From `tools/contracts` run
+
+```sh
+run=$(mktemp -d)
+export WC_DRIVER="$PWD/target/debug/rattle-contract"
+acceptance/avm-routing.sh "$run/sdk"
+python3 -B acceptance/avm_settlement.py --sdk-run "$run/sdk" --out "$run/settlement"
+```
+
+The [checker](src/native/avm/settlement.rs) follows nine `route.send` calls through 27 receipts. It checks sender fees, 5 SHELL and 11 units of ECC 7, guest inputs, outputs, callbacks and account images. The SDK repeats all 23 guest executions with their original budgets. The last four deliveries stop before receiver Wasm. On frozen rejection 3 SHELL pay the fee and 10 return. The receipt leaves the fee source unknown
+
+For a single [report](schemas/avm-settlement.json) run `rattle-contract settlement --sdk-run DIR --out NEW`. Keep `indexSha256` separately. Replay with `rattle-contract audit avm-settlement --evidence NEW --index-sha256 HASH`. The audit trusts SDK admission, recorded meters and replay roots. It executes no guest code. In `firstMismatch.case`, 0 covers setup, 1–9 identify the call and 10 checks the final replay
+
+To compare the [local router](adapters/acki/stand/README.md), run `acceptance/avm-open.sh "$run/router" --reference "$run/sdk"` and add `--router-run "$run/router"` on a fresh output. Only the model moves a same-DApp peer between enqueue and delivery. A06 still needs the target runtime’s split receipt
+
+### Repeat the Shellnet experiment
+
+The [probe](adapters/acki/probe/src/lib.rs) uses SHELL only. It tests success, refusal, handler failure and both failures in each DApp. Start with the [pinned reader](#replay-avm-history-offline) and the local setup above. These commands read public blocks and send no messages
+
+```sh
+acceptance/avm-probe.sh "$run/probe"
+python3 -B acceptance/avm_probe.py --wasm "$run/probe/contract.wasm" > "$run/payments.json"
+python3 -B acceptance/avm_payments.py --expect "$run/payments.json" \
+  --system-minters "$SDK_SOURCE/host/verification-tests/fixtures/shellnet/system-minters.txt" \
+  --endpoint https://shellnet.ackinacki.org --before 1798420675 --block-count 256 \
+  --out "$run/observed"
+```
+
+The [public inputs](acceptance/shellnet-probe.json) fix the opening states, message IDs and block times. The probe predicts 20 account changes for eight calls. The reader checks queues, hashes and balances. None of the 256 blocks matched the local SDK configuration hash. The observations leave active partitions, per-call FUEL, handler status and finality open
+
+Use `history --routes --expect-payments FILE` with your own [ordered payments](schemas/avm-history.json). Keep the reply status and values independent of the captured reply. An optional `changes` entry checks the external origin and isolated account updates. For one block, use the sender’s combined change and `changes.callback = null`. A busy account or missing image leaves a gap. Read `findings.payments.checked` in input order. Exit 4 gives the first difference. Missing evidence alone gives 5. `--require-settlement` still gives 5 on matching provider data
+
+Keep the digest from the `match` case. Replay offline with `rattle-contract audit avm-history --evidence "$run/observed/match/bundle" --index-sha256 HASH`. Providers may prune old blocks
+
+**New trial** The first command submits three test mints, three deploys and eight payments to public Shellnet. It uses the [SDK minter](https://github.com/gosh-sh/avm-sdk/blob/da280e8cb8c6ddebbba7b74f8bd3910403a9a6fc/docs/network.md#get-test-shell), the committed probe code and disposable keys. The keys are deleted on exit. The second command reads the blocks and checks the trial. Retry it with a fresh output directory without sending again
+
+```sh
+python3 -B acceptance/shellnet_probe.py --submit-shellnet --sdk-run "$run/probe" --out "$run/trial"
+python3 -B acceptance/probe_window.py --trial "$run/trial" --wasm "$run/probe/contract.wasm" \
+  --out "$run/checked"
+```
+
 ## Read one imported receiver
 
 `fork` imports a complete protocol 86 receiver into a new isolated NEAR sandbox. It checks every key, balance and code byte before calling one view. It resolves a global reference at the source block and installs those bytes locally. The sandbox has a fresh block context and no imported keys or dependencies
