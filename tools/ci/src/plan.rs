@@ -94,7 +94,7 @@ fn step_change(old: &str, new: &str) -> Option<&'static str> {
         let mut steps = false;
         for line in rest.split_inclusive('\n') {
             if steps {
-                if !line.starts_with("      ") {
+                if !line.trim().is_empty() && !line.starts_with("      ") {
                     break;
                 }
                 if line.trim_start().starts_with('&') || line.contains(": &") {
@@ -144,6 +144,28 @@ fn changes(a: &str, b: &str, changed: &[String]) -> Result<Set<String>> {
         nodes.extend(query(&Set::from(["workflow", input]))?);
     }
     Ok(nodes)
+}
+
+#[test]
+fn contracts_step_after_blank_lines() {
+    let old = "jobs:\n  contracts:\n    steps:\n      - run: build\n\n      - run: test\n\n  next:\n    if: true\n";
+    let new = old.replace("  next:", "      - run: probe\n\n  next:");
+    assert_eq!(step_change(old, &new), Some("contract"));
+    for shared in ["on: push", "permissions: write-all", "concurrency: shared"] {
+        assert_eq!(step_change(old, &format!("{shared}\n{new}")), None);
+    }
+    assert_eq!(step_change(old, &new.replace("true", "false")), None);
+    assert_eq!(
+        step_change(old, &new.replace("probe", "&shared probe")),
+        None
+    );
+    assert_eq!(
+        step_change(
+            old,
+            &new.replace("  next:", "    timeout-minutes: 10\n  next:")
+        ),
+        None
+    );
 }
 
 #[test]
