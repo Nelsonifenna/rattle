@@ -191,13 +191,26 @@ jobs:
         run: |
           export SDK_SOURCE="$RUNNER_TEMP/sdk-077" PATH="$RUNNER_TEMP/meter-env/bin:$PATH"
           python3 -B acceptance/shellnet_opening_test.py
+          python3 -B acceptance/avm_probe_test.py
+          rustup toolchain install 1.98.0 --profile minimal --no-self-update
+          acceptance/avm-open.sh --fetch
           route="$RUNNER_TEMP/sdk-deliveries"
+          router="$RUNNER_TEMP/avm-router"
+          stand="$PWD/target/avm-open/debug/rattle-avm-stand"
           probe="$RUNNER_TEMP/sdk-probe"
           acceptance/avm-routing.sh "$route"
-          python3 -B acceptance/avm_settlement.py --sdk-run "$route" --out "$RUNNER_TEMP/settlement"
+          acceptance/avm-open.sh "$router" --reference "$route"
+          python3 -B acceptance/avm_settlement.py --sdk-run "$route" --router-run "$router" --out "$RUNNER_TEMP/settlement"
           acceptance/avm-probe.sh "$probe"
           python3 -B acceptance/avm_probe.py --wasm "$probe/contract.wasm" > "$probe/payments.json"
           echo "8faa94ba9f435049b6fa5f55c1335b5878a66e3aeaf63aec72e3b9fc338ad3d4  $probe/payments.json" | sha256sum --check
+          python3 -B acceptance/probe_compare.py --sdk-run "$probe" --stand "$stand" --plan acceptance/shellnet-probe.json
+          boundary="$RUNNER_TEMP/sdk-boundaries"
+          acceptance/avm-probe.sh "$boundary" --boundaries
+          python3 -B acceptance/avm_probe.py --wasm "$boundary/contract.wasm" --plan acceptance/shellnet-boundaries.json > "$boundary/payments.json"
+          echo "3c592028c8550f94ecee5e69eb5894932bd6afdee33e328d99782212b9a694fc  $boundary/payments.json" | sha256sum --check
+          python3 -B acceptance/probe_compare.py --sdk-run "$boundary" --stand "$stand" --plan acceptance/shellnet-boundaries.json
+          acceptance/avm-limits.sh "$RUNNER_TEMP/sdk-limits"
 
   caller-contracts:
     needs: changes

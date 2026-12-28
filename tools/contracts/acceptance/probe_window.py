@@ -66,6 +66,10 @@ def collect(trial, out, plan):
     # Overlap the last second of each page. Several blocks can share it.
     start = read(trial / "mint-sender.json")["nonce"] // 1000 - 5
     before = max(r["storage_last_paid"] for r in read(trial / "pay-remote-4-reads.json")) + 1
+    return collect_blocks(out, plan, start, before)
+
+
+def collect_blocks(out, plan, start, before):
     inputs = []
     for i in range(16):
         path = out / f"capture-{i}"
@@ -107,7 +111,7 @@ def main():
     os.umask(0o077)
     minters = Path(os.environ["SDK_SOURCE"]) / "host/verification-tests/fixtures/shellnet/system-minters.txt"
     trial = read(args.trial / "trial.json")
-    require(trial["schema"] == "wc/avm-probe/1" and trial["network"] == "shellnet"
+    require(trial["schema"] in ("wc/avm-probe/1", "wc/avm-probe/2") and trial["network"] == "shellnet"
             and len(trial["calls"]) == 8, "Expected a complete Shellnet trial")
     out = args.out
     out.mkdir(parents=True)

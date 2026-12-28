@@ -59,7 +59,7 @@ class OpeningTest(unittest.TestCase):
                             raise FirstPayment
                     return subprocess.CompletedProcess(cmd, 0, json.dumps(row).encode())
 
-                plan = dict(codeHash=code, selectedCodeId=code)
+                plan = dict(schema="wc/avm-probe/1", codeHash=code, selectedCodeId=code)
                 with patch("shellnet_probe.subprocess.run", run), patch("shellnet_probe.time.sleep"), \
                         patch("builtins.print"), self.assertRaises(FirstPayment):
                     submit(root, root, root, root, plan)

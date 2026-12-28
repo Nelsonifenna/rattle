@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- [Compare AVM payment traces](tools/contracts/README.md#compare-the-sdk-router-and-shellnet) and [replay FUEL exhaustion and frozen delivery](tools/contracts/README.md#check-fuel-exhaustion-and-frozen-delivery) from Shellnet blocks
 - [Check an AVM payment](tools/contracts/README.md#check-avm-payments) from the sender’s reserve to the receiver or callback. [Replay eight Shellnet calls](tools/contracts/README.md#repeat-the-shellnet-experiment) from public blocks
 - [Trace an AVM call](tools/contracts/README.md#link-events-to-a-block-window) from indexed events to the delivery, callback and both accounts’ block totals
 - Checked [four prepaid jobs](tools/contracts/README.md#check-metered-jobs) in every completion order on two AVM stands. AnTT checks the price against the Wasm function for every `u32` input

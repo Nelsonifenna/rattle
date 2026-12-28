@@ -25,6 +25,16 @@ def shells(n):
     return [{"currencyId": 2, "amount": str(n)}]
 
 
+def schedule(schema):
+    reserves = {
+        "wc/avm-probe/1": {"local": (8, 8, 8, 8), "remote": (8, 8, 8, 8)},
+        "wc/avm-probe/2": {"local": (0, 1, 1031, 1032), "remote": (1, 1, 1031, 1032)},
+    }
+    require(schema in reserves, "Expected a supported Shellnet probe schema")
+    return [(peer, mode, reserve) for peer in ("local", "remote")
+            for mode, reserve in enumerate(reserves[schema][peer], 1)]
+
+
 class Account:
     def __init__(self, actor, selection):
         self.address = actor["address"]
@@ -54,7 +64,7 @@ def change(before, after):
             "previousBalances": before[1], "nextBalances": after[1]}
 
 
-def predict(call, sender, peer):
+def predict(call, sender, peer, reserve=8):
     send, delivery, reply = call["times"]
     require(all(type(t) is int for t in (send, delivery, reply)) and send <= delivery <= reply,
             "Expected send, delivery and callback times in order")
@@ -63,7 +73,7 @@ def predict(call, sender, peer):
     mode = call["mode"]
     status = 1601 if mode in (2, 4) else 0
     # Hypothesis for this guest and these two routes. The reader measures no FUEL.
-    amount, reserve, required = 5, 8, int(cross)
+    amount, required = 5, int(cross)
     credit = amount + reserve - required
     start, target = sender.image(), peer.image()
     # External reserve, flat fee, callback fee, cross-DApp fee and outgoing funds.
@@ -93,7 +103,8 @@ def predict(call, sender, peer):
 
 
 def payments(plan, wasm):
-    require(plan["schema"] == "wc/avm-probe/1" and plan["network"] == "shellnet"
+    schema = plan["schema"]
+    require(schema in ("wc/avm-probe/1", "wc/avm-probe/2") and plan["network"] == "shellnet"
             and plan["genesis"] == "shellnet-avm-" + "22" * 32, "Expected the Shellnet probe")
     require(blake3(wasm).hexdigest() == plan["codeHash"], "Probe Wasm differs from the deployment")
     code = digest(plan["selectedCodeId"])
@@ -103,15 +114,14 @@ def payments(plan, wasm):
             "Expected one peer account ID in two DApps")
     expected = []
     ids = set()
-    order = [(peer, mode) for peer in ("local", "remote") for mode in range(1, 5)]
-    for call, (peer, mode) in zip(plan["calls"], order, strict=True):
+    for call, (peer, mode, reserve) in zip(plan["calls"], schedule(schema), strict=True):
         require(call["peer"] == peer and type(call["mode"]) is int and call["mode"] == mode,
                 "Expected modes 1 through 4 in each DApp")
         for key in ("originId", "messageId"):
             value = digest(call[key])
             require(value not in ids, "Repeated message ID")
             ids.add(value)
-        expected.append(predict(call, a, actors[peer]))
+        expected.append(predict(call, a, actors[peer], reserve))
     return {"schema": "wc/avm-payments/1", "network": plan["network"],
             "genesis": plan["genesis"], "calls": expected}
 

@@ -25,9 +25,13 @@ def digest(path):
 def run(command, path, expected=0):
     result = subprocess.run([DRIVER, *map(str, command)], capture_output=True, timeout=300)
     path.write_bytes(result.stdout)
-    require(result.returncode == expected,
+    allowed = expected if isinstance(expected, tuple) else (expected,)
+    require(result.returncode in allowed,
             f"{path} returned {result.returncode}, expected {expected}. {result.stderr[-300:].decode(errors='replace')}")
-    return json.loads(result.stdout)
+    report = json.loads(result.stdout)
+    if isinstance(expected, tuple):
+        require(report["exit"] == result.returncode, "Driver exit differs from report")
+    return report
 
 
 def capture(path, plan, endpoint, before, count):

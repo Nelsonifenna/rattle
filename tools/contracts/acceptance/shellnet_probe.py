@@ -13,7 +13,7 @@ import tempfile
 import time
 
 from blake3 import blake3
-from avm_probe import require
+from avm_probe import require, schedule
 from probe_stand import check
 
 NODE = "https://shellnet-1.testbk.ackinacki.org"
@@ -23,7 +23,7 @@ SALT = b"wc-remote"
 SDK = "c890867186550d75204867397b347033a115086970f6d960035c6e4883e252ff"
 
 
-def verify(sdk, guest):
+def verify(sdk, guest, boundaries=False, limits=False):
     sums = (sdk / "SHA256SUMS").read_bytes()
     require(hashlib.sha256(sums).hexdigest() == SDK, "Expected AVM SDK 0.7.7 for Linux x86_64")
     hashes = {path: h for h, path in (line.split("  ", 1) for line in sums.decode().splitlines())}
@@ -31,7 +31,12 @@ def verify(sdk, guest):
                  "examples/wallet/shellnet-shell-minter.acab", "examples/wallet/shellnet_read.py"):
         require(hashlib.sha256((sdk / path).read_bytes()).hexdigest() == hashes[path],
                 f"Wrong SDK file {path}")
-    require(check(guest)["verified"] == 8, "Run all eight probe cases locally first")
+    if limits:
+        from probe_limits import CODE, SELECTION, check_limits
+        check_limits(guest)
+        return {"schema": "wc/avm-limits/1", "network": "shellnet", "genesis": "shellnet-avm-" + "22" * 32,
+                "codeHash": CODE, "selectedCodeId": SELECTION}
+    require(check(guest, boundaries=boundaries)["verified"] == 8, "Run all eight probe cases locally first")
     published = json.loads(Path(__file__).with_name("shellnet-probe.json").read_bytes())
     code = blake3((guest / "contract.wasm").read_bytes()).hexdigest()
     require(code == published["codeHash"], "Expected the published probe Wasm")
@@ -52,6 +57,7 @@ def submit(sdk, guest, out, private, plan):
     profile = sdk / "profiles/wasmtime-release-profile.v1"
     wallet = sdk / "examples/wallet"
     cli = sdk / "bin/avm-local-stand"
+    limits = plan.get("schema") == "wc/avm-limits/1"
     keys = {}
     for role in ("sender", "remote"):
         keys[role] = private / role
@@ -104,6 +110,10 @@ def submit(sdk, guest, out, private, plan):
     for q in quotes.values():
         require(q["code_hash"] == plan["codeHash"] and q["selected_code_id"] == plan["selectedCodeId"],
                 "Unexpected SDK deployment quote")
+    if limits:
+        from probe_limits import send_limits
+        send_limits(plan, out, addresses, call, deploy, wait, active)
+        return
     addresses["local"] = addresses["sender"].split(":")[0] + ":" + addresses["remote"].split(":")[1]
     require(len(set(addresses.values())) == 3, "Expected three distinct probe addresses")
     for role, address in addresses.items():
@@ -135,32 +145,36 @@ def submit(sdk, guest, out, private, plan):
                                 "balance": row["balances"]["2"], "lastPaid": row["storage_last_paid"]}
         observed[role] = row
     (out / "initial.json").write_text(json.dumps(observed, indent=2) + "\n")
-    for peer in ("local", "remote"):
-        for mode in range(1, 5):
-            name = f"pay-{peer}-{mode}"
-            data = bytes([mode]) + bytes.fromhex(addresses[peer].replace(":", ""))
-            data += (5).to_bytes(16, "little") + (8).to_bytes(16, "little")
-            origin = call(name, "route.pay", "0x" + data.hex())
-            # Pace the next send on fresh observations. Only the later block
-            # replay can check both queue deliveries and the account changes.
-            target = wait(peer, lambda r: active(r) and r["last_trans_lt"] > observed[peer]["last_trans_lt"])
-            sender = wait("sender", lambda r: active(r) and r["last_trans_lt"] > target["last_trans_lt"])
-            observed[peer], observed["sender"] = target, sender
-            (out / f"{name}-reads.json").write_text(json.dumps([sender, target], indent=2) + "\n")
-            plan["calls"].append({"peer": peer, "mode": mode, "originId": origin})
+    for peer, mode, reserve in schedule(plan["schema"]):
+        name = f"pay-{peer}-{mode}"
+        data = bytes([mode]) + bytes.fromhex(addresses[peer].replace(":", ""))
+        data += (5).to_bytes(16, "little") + reserve.to_bytes(16, "little")
+        origin = call(name, "route.pay", "0x" + data.hex())
+        # Pace the next send on fresh observations. Only the later block
+        # replay can check both queue deliveries and the account changes.
+        target = wait(peer, lambda r: active(r) and r["last_trans_lt"] > observed[peer]["last_trans_lt"])
+        sender = wait("sender", lambda r: active(r) and r["last_trans_lt"] > target["last_trans_lt"])
+        observed[peer], observed["sender"] = target, sender
+        (out / f"{name}-reads.json").write_text(json.dumps([sender, target], indent=2) + "\n")
+        plan["calls"].append({"peer": peer, "mode": mode, "originId": origin})
     (out / "trial.json").write_text(json.dumps(plan, indent=2) + "\n")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--submit-shellnet", action="store_true", required=True,
-                        help="Send three test mints, three deploys and eight payments on public Shellnet")
-    parser.add_argument("--sdk-run", type=Path, required=True, help="Local output of avm-probe.sh")
+                        help="Send test transactions on public Shellnet")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--limits", action="store_true", help="Send two mints, two deploys and six limit tests")
+    modes.add_argument("--boundaries", action="store_true", help="Use reserves around zero and the FUEL cap")
+    parser.add_argument("--sdk-run", type=Path, required=True, help="Local output of avm-probe.sh or avm-limits.sh")
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
     os.umask(0o077)
     sdk = Path(os.environ["SDK_SOURCE"]).resolve(strict=True)
-    plan = verify(sdk, args.sdk_run)
+    plan = verify(sdk, args.sdk_run, args.boundaries, args.limits)
+    if args.boundaries:
+        plan["schema"] = "wc/avm-probe/2"
     args.out.mkdir(parents=True)
     with tempfile.TemporaryDirectory(prefix="wc-probe-") as private:
         submit(sdk, args.sdk_run, args.out, Path(private), plan)

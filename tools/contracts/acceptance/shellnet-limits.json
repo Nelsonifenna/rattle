@@ -1,0 +1,81 @@
+{
+  "schema": "wc/avm-limits/1",
+  "network": "shellnet",
+  "genesis": "shellnet-avm-2222222222222222222222222222222222222222222222222222222222222222",
+  "codeHash": "d22bea3f15cca423bdeb7b7f7104572d08d4cb3aeb034256ffad0655ca4fbd05",
+  "selectedCodeId": "1acecafdd73705e132bdce571b617e6a4220ac855f1c7be5cd2dc46b6bb5c3f7",
+  "addresses": {
+    "sender": "76c295ddc060997c33bfb1d2e35ca46083dfb0b1b307c3dba4dbfe3f41215be1:76c295ddc060997c33bfb1d2e35ca46083dfb0b1b307c3dba4dbfe3f41215be1",
+    "remote": "7acb6ca29c87d8187fff29bd1ea83b017a3f96960423b92aa1fcde4aa2b376fb:7acb6ca29c87d8187fff29bd1ea83b017a3f96960423b92aa1fcde4aa2b376fb"
+  },
+  "calls": [
+    {
+      "originId": "0522a39118d4beb7e40d3db3b4c433ff7a551d2d51eba12b1fa5fb458a181127",
+      "peer": "remote",
+      "reserve": 1,
+      "messageId": "f682a1cfb8bfb135a99e9cff2063a963f53ead793f4167c7e27bfe64524ebc5b",
+      "times": [
+        1798445726,
+        1798445726,
+        1798445727
+      ]
+    },
+    {
+      "originId": "76d1be8a2cd1e7ce193622557bbda406625a888a2e2007054d01799ad201ef60",
+      "peer": "remote",
+      "reserve": 8,
+      "messageId": "8933da2d2910bd3f05dfd08fe64c0b7b93ba8721164b90740c90e50db4688cfe",
+      "times": [
+        1798445730,
+        1798445730,
+        1798445730
+      ]
+    },
+    {
+      "originId": "5a20699878d6a3d007043618e9480cccb3da4d5eb583f0a1d36c1539a9d260d9",
+      "peer": "remote",
+      "reserve": 8,
+      "messageId": "0be3990214b83b619a815088c43cc32f299989ae98df62db893e2d8a32db1c47",
+      "times": [
+        1798445858,
+        1798445858,
+        1798445859
+      ]
+    },
+    {
+      "originId": "42daeb8dbc145a129e7cb5fac9fdd7477cb1053652b7d7debf033428a5f561b4",
+      "peer": "remote",
+      "reserve": 8,
+      "messageId": "d28b48f05e34018360b708c52f03485884ebf06449c4f5391900a31f18c921a6",
+      "times": [
+        1798445861,
+        1798445862,
+        1798445862
+      ]
+    },
+    {
+      "originId": "ca6fec4101ae7f58bc368df517c13b4c24fbc0b895b9f5ebe81679742f7b1169",
+      "peer": "remote",
+      "reserve": 8,
+      "messageId": "4b091c4fa9d5316cce9a16d4bb4cd6b0f52a9481739be840e2b7fa51a0c2bf28",
+      "times": [
+        1798445865,
+        1798445865,
+        1798445865
+      ]
+    },
+    {
+      "originId": "3a01b34b537d876e7ad1878a3c71465eef40dba5d7628c4c533b77729b36b716",
+      "peer": "remote",
+      "reserve": 8,
+      "messageId": "cc3f657b2fb268846dab5f1f16a008966ce868d5369d59c580db83309c1e0ce7",
+      "times": [
+        1798445868,
+        1798445868,
+        1798445868
+      ]
+    }
+  ],
+  "start": 1798445721,
+  "before": 1798445869
+}

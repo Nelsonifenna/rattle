@@ -27,8 +27,10 @@ use wasmtime::Module;
 const PROFILE: &[u8] = include_bytes!("../../profile");
 const ROUTER: &str = "ca68e29d49230a05c6dc4ac3b3b51ed2fc879f2f3960295b0434da8ce17bfce7";
 const PAYMENT: &str = "1af7879445556cd8687c71112061f3fbce704ef162ebdc51dd2305dadb5a34f8";
+const PROBE: &str = "96e5a638d07ce692a909ae2af30a86ac1c8a5cefcd453609258c43336715ac8e";
 const ROUTER_SELECTION: &str = "469bc54e7d5f5abd1f2d90208d5d616a1224078dfbe0b43d473f92b07fea9117";
 const PAYMENT_SELECTION: &str = "5ac9166c4d6ddf68858e893450dc62c8c3fe7e8afb1c51767fd3a8a6c1d6e429";
+const PROBE_SELECTION: &str = "40efa2dd494893868f2835e95587b2dbc473a3377601a2562b80250b5dd6af3b";
 const SHELL: u32 = 2;
 type Coins = BTreeMap<u32, u128>;
 
@@ -107,15 +109,20 @@ impl Stand {
         };
         ensure!(!ext.is_deploy(), "deploy unsupported");
         let payment = self.case.selection == PAYMENT_SELECTION;
-        if payment {
+        let probe = self.case.selection == PROBE_SELECTION;
+        if payment || probe {
             ensure!(
                 ext.method_id() == 0x03b5a44a0796f22f
                     && ext.body().len() == 97
-                    && ext.body()[0] <= 1
                     && ext.created_at() == self.case.time
                     && ext.fuel_fee_shells() == 1000,
                 "expected funded route.pay"
             );
+            if payment {
+                ensure!(ext.body()[0] <= 1, "unexpected payment mode");
+            } else {
+                ensure!((1..=4).contains(&ext.body()[0]), "unexpected probe mode");
+            }
         } else {
             ensure!(
                 ext.method_id() == 0x72a5d456281e371e && ext.body().len() == 65,
@@ -182,6 +189,7 @@ impl Stand {
             .clone();
         let before = route::resolve(from, send.to, self.split)?;
         let requested = send.handler.is_some();
+        ensure!(!probe || requested, "probe payment requires a callback");
         ensure!(payment || requested, "router needs a callback");
         let callback_fee = if requested {
             c.economics.callback_fuel_fee_shells
@@ -378,7 +386,7 @@ fn main() -> Result<()> {
     }
     ensure!(
         (3..=4).contains(&args.len()),
-        "usage: rattle-avm-stand WASM CASE local|split|reserves [JOURNAL]"
+        "usage: rattle-avm-stand WASM CASE local|split|reserves|probe [JOURNAL]"
     );
     let wasm = std::fs::read(&args[0])?;
     let wasm_sha256 = hex::encode(Sha256::digest(&wasm));
@@ -387,12 +395,16 @@ fn main() -> Result<()> {
     let case: Case = serde_json::from_slice(&case_bytes)?;
     let mode = args[2].as_str();
     ensure!(
-        matches!(mode, "local" | "split" | "reserves"),
+        matches!(mode, "local" | "split" | "reserves" | "probe"),
         "unexpected mode"
     );
     ensure!(
         case.lt <= u64::MAX - 320 && case.height <= u32::MAX - 192,
         "invalid fixture bounds"
+    );
+    ensure!(
+        (mode == "probe") == (case.selection == PROBE_SELECTION),
+        "unexpected probe selection"
     );
     match case.selection.as_str() {
         ROUTER_SELECTION => {
@@ -411,6 +423,16 @@ fn main() -> Result<()> {
                         .values()
                         .all(|actor| actor.last_paid == case.time),
                 "expected independent payments without accrued rent"
+            );
+        }
+        PROBE_SELECTION => {
+            ensure!(
+                wasm_sha256 == PROBE,
+                "expected SDK 0.7.7 payment probe guest"
+            );
+            ensure!(
+                mode == "probe" && case.external.len() == 8,
+                "probe needs eight ordered signed payments"
             );
         }
         _ => bail!("unexpected selection"),

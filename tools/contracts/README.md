@@ -478,6 +478,60 @@ python3 -B acceptance/probe_window.py --trial "$run/trial" --wasm "$run/probe/co
   --out "$run/checked"
 ```
 
+### Compare the SDK, router and Shellnet
+
+The [boundary trial](acceptance/shellnet-boundaries.json) sends 5 SHELL. Local reserves are 0, 1, 1031 and 1032. Across DApps the first reserve is 1. The last two budgets straddle the SDK cap of 1,031,871,955 FUEL. On the last refusal the callback returned 1037 locally and 1036 across DApps
+
+Start with the [local SDK setup](#check-avm-payments) and Rust 1.98.0. Use a fresh output directory for each command. Only the dependency fetch needs network access
+
+```sh
+acceptance/avm-open.sh --fetch
+acceptance/avm-open.sh "$run/router" --reference "$run/sdk"
+acceptance/avm-probe.sh "$run/boundary" --boundaries
+python3 -B acceptance/probe_compare.py --sdk-run "$run/boundary" \
+  --stand target/avm-open/debug/rattle-avm-stand --plan acceptance/shellnet-boundaries.json
+```
+
+The router replays the SDK’s signed inputs. The checker compares 24 guest executions and 24 account images. To include Shellnet, repeat the [public read](#repeat-the-shellnet-experiment) with `--plan acceptance/shellnet-boundaries.json` on `avm_probe.py`, `--before 1798445368` and 256 blocks. Pass the saved `match` bundle and its digest to both commands
+
+```sh
+python3 -B acceptance/probe_compare.py --sdk-run "$run/boundary" \
+  --stand target/avm-open/debug/rattle-avm-stand --plan acceptance/shellnet-boundaries.json \
+  --evidence "$run/observed/match/bundle" --index-sha256 "$index"
+python3 -B acceptance/partition_candidates.py \
+  --evidence "$run/observed/match/bundle" --index-sha256 "$index"
+```
+
+A candidate pairs an ordinary same-DApp send and receipt on different provider threads. Keep the bundle, index digest and candidate together. A thread change alone leaves the active partition rules and settlement unknown. To start another boundary trial, add `--boundaries` to `shellnet_probe.py` and use the matching local run
+
+### Check FUEL exhaustion and frozen delivery
+
+[Six payments](acceptance/shellnet-limits.json) to a fresh receiver exercised the same [fixed workload](adapters/acki/limits/src/lib.rs) on the SDK and Shellnet. The SDK measured 2,945,945 FUEL on success. Shellnet exposed the replies and receiver updates
+
+| Call | Reserve | Status | SHELL returned |
+| --- | ---: | ---: | ---: |
+| Budget exhausted | 1 | 31 | 5 |
+| Completed | 8 | 0 | 0 |
+| First two unpaid attempts | 8 | 56 | 8 each |
+| Third unpaid attempt | 8 | 12 | 8 |
+| Already frozen | 8 | 12 | 10 |
+
+Run the SDK first. The second command uses the [pinned reader](#replay-avm-history-offline) to read public blocks. It checks the six replies, the `Freeze` update and the absence of a receiver update on the last delivery
+
+```sh
+acceptance/avm-limits.sh "$run/limits"
+python3 -B acceptance/limits_window.py --plan acceptance/shellnet-limits.json --out "$run/limit-read"
+```
+
+The recorded window spans 511 blocks. All six replies matched. History returned 5 with `NO_REPLAYABLE_ROUTE` because the window had no same-DApp case. Keep the printed index digest for `audit avm-history` on `$run/limit-read/checked`
+
+To repeat on fresh accounts, run the following separately. The first command sends two test mints, two deploys and six payments on Shellnet. It waits 125 seconds after the second payment to accrue rent. The second command also compares the saved account reads
+
+```sh
+python3 -B acceptance/shellnet_probe.py --submit-shellnet --limits --sdk-run "$run/limits" --out "$run/limit-trial"
+python3 -B acceptance/limits_window.py --trial "$run/limit-trial" --out "$run/limit-check"
+```
+
 ## Read one imported receiver
 
 `fork` imports a complete protocol 86 receiver into a new isolated NEAR sandbox. It checks every key, balance and code byte before calling one view. It resolves a global reference at the source block and installs those bytes locally. The sandbox has a fresh block context and no imported keys or dependencies

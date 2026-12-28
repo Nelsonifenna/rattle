@@ -67,9 +67,9 @@ def replacement(state):
 def failed(code):
     return b"ACMO" + struct.pack("<I", code) + bytes(17)
 
-def intent(state, destination, mode):
+def intent(state, destination, mode, reserve):
     raw = replacement(state)
-    raw += struct.pack("<III", 0, 1, 0) + destination + (8).to_bytes(16, "little")
+    raw += struct.pack("<III", 0, 1, 0) + destination + reserve.to_bytes(16, "little")
     raw += struct.pack("<HI", 1, 2) + (5).to_bytes(16, "little")
     return raw + struct.pack("<QIBI", 1, 1, mode, 1) + struct.pack("<IQ", 0, 2) + bytes(4)
 
@@ -92,7 +92,7 @@ def check_account(model, snapshot, selection, abi_hash, label):
     require(snapshot["balances"] == {"2": image_balances[0]["amount"]},
             f"{label}: projected SHELL balance differs")
 
-def check(root: Path) -> dict:
+def check(root: Path, boundaries: bool = False) -> dict:
     root = Path(root)
     initial = read(root, "initial-journal")
     require(initial["status"] == "ok" and initial["queue"] == {"byte_count": 0, "message_count": 0},
@@ -123,10 +123,17 @@ def check(root: Path) -> dict:
         sender = models["sender"]
         for mode in range(1, 5):
             name = f"{route}-{mode}"
+            reserve = 8
+            if boundaries:
+                reserve = (0, 1, 1031, 1032)[mode - 1]
+                if route == "cross" and mode == 1:
+                    reserve = 1
             rows = trace(root, name)
             require(len(rows) == 3 and all(row["code_hash"] == code for row in rows),
                     f"{name}: expected three executions of the same probe")
-            budgets = [1_000_000_000, 1_031_871_955 if route == "same" else 8_000_000, 1_000_000]
+            remote_budget = (1_031_871_955 if route == "same"
+                             else min(reserve * 1_000_000, 1_031_871_955))
+            budgets = [1_000_000_000, remote_budget, 1_000_000]
             require([int(row["fuel_budget"]) for row in rows] == budgets, f"{name}: fuel budgets differ")
             raw, before_state, ext = frame(rows[0])
             require(raw[156:220] == sender_id and raw[220:252].hex() == selection
@@ -139,7 +146,7 @@ def check(root: Path) -> dict:
             payment = ext[192:-64]
             require(len(payment) == 97 and payment[0] == mode and payment[1:65] == dest
                     and int.from_bytes(payment[65:81], "little") == 5
-                    and int.from_bytes(payment[81:97], "little") == 8,
+                    and int.from_bytes(payment[81:97], "little") == reserve,
                     f"{name}: route.pay argument differs")
             call = read(root, f"{name}-call")
             journal = read(root, f"{name}-journal")
@@ -166,9 +173,10 @@ def check(root: Path) -> dict:
             status = 1601 if mode in (2, 4) else 0
             handler = 1602 if mode in (3, 4) else 0
             require(request[:8] == struct.pack("<BBHI", 0, 4, 1, 1) and u(request, 8, 8) == 1
-                    and u(request, 16, 16) == 8 and request[48:112] == sender_id
+                    and request[48:112] == sender_id
                     and request[112:176] == dest and u(request, 176, 8) == 2
-                    and currencies(request[184:-1]) == {2: 5} and request[-1] == mode,
+                    and currencies(request[184:-1]) == {2: 5} and u(request, 16, 16) == reserve
+                    and request[-1] == mode,
                     f"{name}: payment/callback intent wire differs")
             require(request_state == bytes(peer.state), f"{name}: peer input state differs")
             require(u(bytes.fromhex(rows[1]["output"]), 4, 4) == status,
@@ -181,15 +189,16 @@ def check(root: Path) -> dict:
                     f"{name}: callback wire/status differs")
             refund = currencies(callback[276:])
             remote_charge = int(route == "cross")
-            require(refund == ({2: 13 - remote_charge} if status else {})
+            require(refund == ({2: 5 + reserve - remote_charge} if status else {})
                     and u(callback, 2, 2) * 20 == len(callback) - 276,
                     f"{name}: returned reserve/SHELL differs")
             require([int(receipt["charged_shells"]) for receipt in added] ==
-                    ([1010, 0, 0] if route == "same" else [1011, 0, 0]),
+                    [1002 + remote_charge + reserve, 0, 0],
                     f"{name}: exact receipt charges differ")
 
             projected = predict({"times": [1_800_000_000] * 3, "mode": mode,
-                                 "messageId": ids[1], "originId": ids[0]}, sender, peer)
+                                 "messageId": ids[1], "originId": ids[0]}, sender, peer,
+                                reserve=reserve)
             sender_after = read(root, f"{name}-sender")
             peer_after = read(root, f"{name}-peer")
             check_account(sender, sender_after, selection, abi_hash, f"{name} sender")
@@ -198,7 +207,7 @@ def check(root: Path) -> dict:
             middle[32] = mode
             middle[33] += 1
             require(callback_state == bytes(middle), f"{name}: callback frame state differs")
-            require(bytes.fromhex(rows[0]["output"]) == intent(bytes(middle), dest, mode),
+            require(bytes.fromhex(rows[0]["output"]) == intent(bytes(middle), dest, mode, reserve),
                     f"{name}: external intent/callback output differs")
             expected_request = failed(status) if status else replacement(bytes(peer.state)) + bytes(16)
             require(bytes.fromhex(rows[1]["output"]) == expected_request,
@@ -219,9 +228,14 @@ def check(root: Path) -> dict:
                              "predictedPeerBalance": str(peer.balance),
                              "projection": projected["changes"]})
             previous_journal = journal
-    return {"verified": len(outcomes), "finalReceipts": previous_journal["height"], "cases": outcomes}
+    result = {"verified": len(outcomes), "finalReceipts": previous_journal["height"], "cases": outcomes}
+    if boundaries:
+        result["boundaryReserves"] = {"same": [0, 1, 1031, 1032],
+                                      "cross": [1, 1, 1031, 1032]}
+    return result
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
-        raise SystemExit("Usage: probe_stand.py OUT")
-    print(json.dumps(check(Path(sys.argv[1])), sort_keys=True))
+    if len(sys.argv) not in (2, 3) or (len(sys.argv) == 3 and sys.argv[2] != "--boundaries"):
+        raise SystemExit("Usage: probe_stand.py OUT [--boundaries]")
+    result = check(Path(sys.argv[1]), boundaries=len(sys.argv) == 3)
+    print(json.dumps(result, sort_keys=True))
