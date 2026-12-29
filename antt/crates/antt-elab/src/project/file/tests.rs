@@ -198,7 +198,7 @@ fn a_folder_with_no_real_path_is_refused() {
     let file = at.join("X.antt");
     std::fs::write(&file, "").unwrap();
     assert!(Project::locate(&file).is_err());
-    // (a host that names such a root itself has its modules checked)
+    // (a host that names such an uncanonicalizable root fails closed instead of using a lexical path)
     std::fs::remove_file(&file).unwrap();
     std::fs::create_dir(at.join("r")).unwrap();
     std::fs::write(at.join("r/Lib.antt"), "x : ⊥\nx = tt\n").unwrap();
@@ -207,7 +207,7 @@ fn a_folder_with_no_real_path_is_refused() {
     antt_terms::with_large_stack(move |stack| {
         let opts = crate::session::CheckOptions::on(stack);
         let checked = crate::session::check_project(&by_hand, &[0], opts);
-        assert!(checked.is_ok_and(|it| !it.session.accepted()));
+        assert!(checked.is_ok_and(|it| it.unlisted.is_some()));
     });
     let itself = r#"{"name": "a", "mounts": {"b.a": "."}}"#;
     assert!(Project::parse(&laid.0.join("none").join(PROJECT_FILE), itself).is_ok());
@@ -338,5 +338,56 @@ fn what_is_refused() {
         let files: Vec<_> = others.into_iter().chain([("a", &*text)]).collect();
         let said = Laid::new("refused", &files).read("a").unwrap_err();
         assert!(said.contains(words), "{text}: {said}");
+    }
+}
+
+#[test]
+fn unresolved_and_unreadable_paths_fail_closed() {
+    let laid = Laid::new("closed_paths", &[("app", r#"{"name": "app"}"#)]);
+    // Missing intermediate `..` traversal must fail closed rather than lexically normalizing.
+    let via_missing = laid.0.join("missing/../app/src/X.antt");
+    assert!(
+        Project::locate(&via_missing).is_err(),
+        "missing/../app must not lexically normalize to app"
+    );
+
+    // An unreadable ancestor directory must fail closed on locate and parse (E291).
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        struct Restore(PathBuf);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o700));
+            }
+        }
+        let closed = laid.0.join("closed");
+        std::fs::create_dir_all(closed.join("inner")).unwrap();
+        std::fs::write(closed.join("inner/X.antt"), "").unwrap();
+        std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let _guard = Restore(closed.clone());
+        // Skip permission-based assertions if running as root (CAP_DAC_OVERRIDE bypasses mode 000).
+        if std::fs::canonicalize(closed.join("inner/X.antt")).is_err() {
+            assert!(
+                Project::locate(&closed.join("inner/X.antt")).is_err(),
+                "locate behind unreadable ancestor must fail closed"
+            );
+            assert!(
+                Project::parse(
+                    &closed.join("inner").join(PROJECT_FILE),
+                    r#"{"name": "hidden"}"#,
+                )
+                .is_err(),
+                "parse behind unreadable ancestor must fail closed"
+            );
+            assert!(
+                Project::parse(
+                    &laid.0.join("app").join(PROJECT_FILE),
+                    r#"{"name": "app", "src": "../closed/inner"}"#,
+                )
+                .is_err(),
+                "src behind unreadable ancestor must fail closed"
+            );
+        }
     }
 }

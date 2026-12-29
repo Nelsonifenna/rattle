@@ -1407,3 +1407,38 @@ fn a_renamed_name_in_a_solution_is_written_as_the_file_has_it() {
     assert!(words.contains("{a} of `id` is `Middle"), "{words}");
     std::fs::remove_dir_all(&dir).ok();
 }
+
+#[test]
+fn facade_keeps_inferred_arguments_without_a_cache() {
+    let dir = fresh("facade");
+    let src = format!("pub use dep\n{TEXT}");
+    for (path, text) in [
+        (
+            "app/antt-project.json",
+            r#"{"name":"app","mounts":{"dep":"../dep"}}"#,
+        ),
+        ("app/src/Lib.antt", "pub mod Fac\n"),
+        ("app/src/Fac.antt", &src),
+        ("dep/antt-project.json", r#"{"name":"dep"}"#),
+        ("dep/src/Lib.antt", ""),
+    ] {
+        let file = dir.join(path);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, text).unwrap();
+    }
+    for (path, expected) in [
+        ("app/src/Fac.antt", format!("pub use dep\n{WRITTEN}")),
+        ("app/src/Fac.antt:10:14", src.replace('_', "ℕ")),
+    ] {
+        for args in [
+            vec!["info", "--no-cache", "--json", path],
+            vec!["info", "--json", path],
+        ] {
+            let out = antt(&dir, &args);
+            assert_eq!(out.status.code(), Some(0), "{out:?}");
+            let j: serde_json::Value = serde_json::from_str(&said(&out)).unwrap();
+            assert_eq!(changed(&src, &j["fillings"]), expected, "{args:?}");
+        }
+    }
+    std::fs::remove_dir_all(dir).ok();
+}

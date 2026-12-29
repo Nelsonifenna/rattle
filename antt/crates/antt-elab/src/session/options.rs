@@ -192,7 +192,62 @@ pub struct CheckOptions {
     pub kernel: Option<kernel::Given>,
 }
 
-/// Which axioms a check accepts, by their whole names ([`RestedOn::whole_name`]).
+fn is_sha256_hex(s: &str) -> bool {
+    s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// Extract the axiom whole name from an authorization entry, preserving `=` inside operator names
+/// (such as `M.◌>>=◌`).
+fn axiom_spec_name(spec: &str) -> &str {
+    if let Some((name, _)) = spec.rsplit_once("=sha256:") {
+        return name;
+    }
+    if let Some((name, rhs)) = spec.rsplit_once('=')
+        && is_sha256_hex(rhs)
+    {
+        return name;
+    }
+    spec
+}
+
+/// Parse an axiom authorization entry: `NAME`, `NAME=sha256:<64-hex>`, or `NAME=<64-hex>`.
+///
+/// Legal axiom names containing `=` (e.g. operator names like `M.◌>>=◌`) are preserved intact:
+/// `=sha256:` is always unambiguous (colons cannot appear in AnTT identifiers/operators), and a
+/// trailing `=<64-hex>` suffix is also recognized as a SHA-256 pin. Fails closed on empty names or
+/// malformed `=sha256:` digests.
+pub fn parse_axiom_spec(spec: &str) -> Result<(&str, Option<&str>), String> {
+    if spec.is_empty() {
+        return Err("axiom authorization entry is empty".to_string());
+    }
+    if let Some((name, hex)) = spec.rsplit_once("=sha256:") {
+        if name.is_empty() {
+            return Err(format!(
+                "axiom authorization entry `{spec}` has no name before `=sha256:`"
+            ));
+        }
+        if !is_sha256_hex(hex) {
+            return Err(format!(
+                "axiom authorization `{spec}` has an invalid SHA-256 digest (expected 64 hex characters after `=sha256:`)"
+            ));
+        }
+        return Ok((name, Some(hex)));
+    }
+    if let Some((name, rhs)) = spec.rsplit_once('=')
+        && is_sha256_hex(rhs)
+    {
+        if name.is_empty() {
+            return Err(format!(
+                "axiom authorization entry `{spec}` has no name before `=`"
+            ));
+        }
+        return Ok((name, Some(rhs)));
+    }
+    Ok((spec, None))
+}
+
+/// Which axioms a check accepts, by their whole names ([`RestedOn::whole_name`]), optionally pinned
+/// to a SHA-256 digest of their elaborated kernel proposition and trust context (`NAME=[sha256:]<hex>`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AcceptedAxioms {
     /// Those that the project file names ([`crate::project::Project::axioms`]), and these. The default, with none of these.
@@ -229,8 +284,12 @@ impl AcceptedAxioms {
         plugins: &crate::plugin::Plugins,
     ) -> Vec<(String, crate::interface::Reached)> {
         use antt_text::show::first_name;
-        let (AcceptedAxioms::TheProjectsAnd(mut names) | AcceptedAxioms::Only(mut names)) =
+        let (AcceptedAxioms::TheProjectsAnd(names) | AcceptedAxioms::Only(names)) =
             self.over(project.map(|it| it.0));
+        let mut names: Vec<String> = names
+            .into_iter()
+            .map(|it| axiom_spec_name(&it).to_string())
+            .collect();
         let below = crate::scope::ModuleExports::seen_whole_from;
         let in_hand = |name: &str| entry.is_some_and(|it| below(it, name));
         let is_built_in = |it: (&str, &str)| is_builtin_module(it.0);
@@ -255,11 +314,35 @@ impl AcceptedAxioms {
         Vec::from_iter(names.iter().map(|it| (it.clone(), reached(it))))
     }
 
-    /// Those of `axioms` that are not named. (Asked of what [`AcceptedAxioms::over`] gave.)
-    pub(super) fn lacks(&self, mut axioms: Vec<RestedOn>) -> Vec<RestedOn> {
-        let (AcceptedAxioms::TheProjectsAnd(names) | AcceptedAxioms::Only(names)) = self;
-        axioms.retain(|axiom| !names.contains(&axiom.whole_name()));
+    /// Those of `axioms` that are not accepted. (Asked of what [`AcceptedAxioms::over`] gave.)
+    ///
+    /// If an entry pins a proposition digest (`NAME=[sha256:]<hex>`), `digest_of` must produce a
+    /// matching SHA-256 digest; any mismatch, missing digest, or malformed spec fails closed.
+    pub(super) fn lacks_with(
+        &self,
+        mut axioms: Vec<RestedOn>,
+        digest_of: impl Fn(&RestedOn) -> Option<String>,
+    ) -> Vec<RestedOn> {
+        axioms.retain(|axiom| !self.accepts(&axiom.whole_name(), || digest_of(axiom)));
         axioms
+    }
+
+    /// Check one name. A pin takes precedence over a bare entry even in a core file.
+    pub fn accepts(&self, whole: &str, digest_of: impl FnOnce() -> Option<String>) -> bool {
+        let (Self::TheProjectsAnd(specs) | Self::Only(specs)) = self;
+        let mut bare = false;
+        let mut pins = Vec::new();
+        for spec in specs.iter().filter(|s| axiom_spec_name(s) == whole) {
+            match parse_axiom_spec(spec) {
+                Ok((_, Some(hex))) => pins.push(hex),
+                Ok((_, None)) => bare = true,
+                Err(_) => return false,
+            }
+        }
+        if pins.is_empty() {
+            return bare;
+        }
+        digest_of().is_some_and(|actual| pins.iter().any(|pin| actual.eq_ignore_ascii_case(pin)))
     }
 }
 
@@ -374,11 +457,23 @@ impl CheckOptions {
         project: Option<&crate::project::Project>,
     ) -> Result<CheckOptions, ElabError> {
         match natives_of(self.natives, project) {
-            Ok(natives) => Ok(CheckOptions {
-                natives,
-                axioms: self.axioms.over(project),
-                ..self.clone()
-            }),
+            Ok(natives) => {
+                let axioms = self.axioms.over(project);
+                let (AcceptedAxioms::Only(entries) | AcceptedAxioms::TheProjectsAnd(entries)) =
+                    &axioms;
+                // Standing reports lack the kernel terms needed to compare pins. Load
+                // cached modules with their bodies, including opaque dependencies.
+                let pinned = entries
+                    .iter()
+                    .any(|entry| matches!(parse_axiom_spec(entry), Ok((_, Some(_)))));
+                Ok(CheckOptions {
+                    natives,
+                    axioms,
+                    session_wanted: self.session_wanted || pinned,
+                    by_statement: self.by_statement && !pinned,
+                    ..self.clone()
+                })
+            }
             Err(why) => Err(ElabError::of(
                 Span { start: 0, end: 0 },
                 crate::matter::scope::Finding::NativeExtensionsOfTheProjectRefused {
@@ -436,6 +531,50 @@ impl CheckOptions {
         if let Some(Progress(hears)) = &self.progress {
             hears(event);
         }
+    }
+
+    /// Keep the order of Done events from the first facade onward. Its verdict
+    /// depends on child files whose turns may still be ahead of it.
+    pub(super) fn defer_done(
+        &mut self,
+        facades: std::collections::BTreeSet<String>,
+    ) -> Option<impl FnOnce(&[ModuleReport], &[ModuleReport]) + use<>> {
+        let Progress(hear) = self.progress.take()?;
+        let pending = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let queue = pending.clone();
+        let forward = hear.clone();
+        self.progress = Some(Progress::to(move |event| {
+            if let Event::Done {
+                module, to_come, ..
+            } = &event
+            {
+                let mut queue = queue.lock().expect("only pushes under lock");
+                if !queue.is_empty() || facades.contains(*module) {
+                    queue.push((module.to_string(), *to_come));
+                    return;
+                }
+            }
+            forward(event);
+        }));
+        Some(move |reports: &[ModuleReport], idle: &[ModuleReport]| {
+            let pending = std::mem::take(&mut *pending.lock().expect("only pushes under lock"));
+            if pending.is_empty() {
+                return;
+            }
+            let by_name = std::collections::BTreeMap::from_iter(
+                reports.iter().chain(idle).map(|m| (m.name.as_str(), m)),
+            );
+            for (name, to_come) in pending {
+                let m = by_name[name.as_str()];
+                hear(Event::Done {
+                    module: &m.name,
+                    library: m.library.as_deref(),
+                    origin: &m.origin,
+                    verdict: m.verdict(),
+                    to_come,
+                });
+            }
+        })
     }
 
     /// Tells whoever listens that the turns of these modules are over, in their order ([`Event::Done`]). `more`: how many are expected after them.

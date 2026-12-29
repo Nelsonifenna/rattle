@@ -420,35 +420,62 @@ fn nothing_is_there(e: &std::io::Error) -> bool {
     matches!(e.kind(), NotFound | NotADirectory)
 }
 
-/// Whether `e` says that a folder on the way may not be searched. Either nothing beneath it opens, or it lies above the working directory, where no author of a project has put it.
-fn is_closed(e: &std::io::Error) -> bool {
-    e.kind() == std::io::ErrorKind::PermissionDenied
-}
-
-/// `Err` if the system cannot say where `place` is, as with a real path that is too long, unless nothing lies there or the way [`is_closed`]. It would be compared as it is written, and could pass for another.
+/// `Err` if the system cannot say where `place` is (for example `PermissionDenied`, symlink loop,
+/// or a path that is too long), or if a missing path has unresolved `..` or lies behind an unreadable or
+/// uncanonicalizable ancestor. It would otherwise be compared as written and could pass for another.
 fn has_a_real_path(place: &Path) -> Result<(), String> {
     match std::fs::canonicalize(place) {
-        Err(e) if !(nothing_is_there(&e) || is_closed(&e)) => {
-            Err(format!("{} has no real path: {e}", place.display()))
+        Ok(_) => Ok(()),
+        Err(e) if nothing_is_there(&e) => {
+            if place
+                .components()
+                .any(|c| matches!(c, Component::ParentDir))
+            {
+                // A mount such as ../dep may have no src yet. Only accept
+                // the missing leaf if the OS resolved the entire parent
+                // and lexical normalization would name that same directory.
+                if let Some(parent) = place.parent()
+                    && place.file_name().is_some()
+                    && parent.is_dir()
+                    && std::fs::canonicalize(parent).is_ok_and(|real| real == normalize(parent))
+                {
+                    return Ok(());
+                }
+                return Err(format!("{} has no real path: {e}", place.display()));
+            }
+            for ancestor in place.ancestors().skip(1) {
+                if ancestor.as_os_str().is_empty() {
+                    break;
+                }
+                match std::fs::canonicalize(ancestor) {
+                    Ok(_) => return Ok(()),
+                    Err(ae) if nothing_is_there(&ae) => continue,
+                    Err(ae) => {
+                        return Err(format!("{} has no real path: {ae}", place.display()));
+                    }
+                }
+            }
+            Ok(())
         }
-        _ => Ok(()),
+        Err(e) => Err(format!("{} has no real path: {e}", place.display())),
     }
 }
 
 /// The source roots of a project's libraries, in the libraries' order, and the folders asked about so far, each as the
 /// file system resolved it when it was first wanted ([`Project::modules_of`]).
 struct Roots {
-    /// (`None`: the library's modules are no files)
+    /// (`None`: the library's modules are no files, or its root could not be canonicalized)
     roots: Vec<Option<PathBuf>>,
-    /// for each root the first library that has it
+    /// for each canonical root the first library that has it
     first_at: crate::hash::Map<PathBuf, usize>,
-    folders: crate::hash::Map<PathBuf, PathBuf>,
+    folders: crate::hash::Map<PathBuf, Option<PathBuf>>,
 }
 
 impl Roots {
     fn of(project: &Project) -> Roots {
-        let roots: Vec<Option<PathBuf>> =
-            (project.libraries.iter().map(|l| l.src().map(Self::real))).collect();
+        let roots: Vec<Option<PathBuf>> = (project.libraries.iter())
+            .map(|l| l.src().and_then(Self::real))
+            .collect();
         let mut first_at = crate::hash::Map::default();
         for (k, root) in roots.iter().enumerate() {
             if let Some(root) = root {
@@ -462,13 +489,19 @@ impl Roots {
         }
     }
 
-    /// `p` with its symbolic links followed, or as it is if that cannot be done.
-    fn real(p: &Path) -> PathBuf {
-        std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf())
+    /// `p` with its symbolic links followed; for a non-existent path with no `..` and readable
+    /// ancestors, its normalized form; `None` if canonicalization fails closed (`PermissionDenied`,
+    /// symlink loop, overlong path, or `..` over a missing component).
+    fn real(p: &Path) -> Option<PathBuf> {
+        match std::fs::canonicalize(p) {
+            Ok(real) => Some(real),
+            Err(e) if nothing_is_there(&e) && has_a_real_path(p).is_ok() => Some(p.to_path_buf()),
+            Err(_) => None,
+        }
     }
 
     /// [`Self::real`], once for each folder. One that is no link lies under its own name in the folder above it.
-    fn real_folder(&mut self, folder: &Path) -> PathBuf {
+    fn real_folder(&mut self, folder: &Path) -> Option<PathBuf> {
         let (mut top, mut below) = (folder, Vec::new());
         while !self.folders.contains_key(top)
             && let Some(above) = top.parent().filter(|it| !it.as_os_str().is_empty())
@@ -479,12 +512,18 @@ impl Roots {
             top = above;
         }
         let known = self.folders.entry(top.to_path_buf());
-        let mut real = known.or_insert_with(|| Self::real(top)).clone();
+        let Some(mut real) = known.or_insert_with(|| Self::real(top)).clone() else {
+            for (folder, _) in below {
+                self.folders.insert(folder.to_path_buf(), None);
+            }
+            return None;
+        };
         for (folder, name) in below.into_iter().rev() {
             real.push(name);
-            self.folders.insert(folder.to_path_buf(), real.clone());
+            self.folders
+                .insert(folder.to_path_buf(), Some(real.clone()));
         }
-        real
+        Some(real)
     }
 
     /// The first library whose `src/` holds `path`, and `path` below that root ([`Project::module_of`] says how the
@@ -492,10 +531,10 @@ impl Roots {
     fn holding(&mut self, path: &Path) -> Option<(usize, PathBuf)> {
         let path = match (path.parent(), path.file_name()) {
             (Some(within), Some(name)) if !within.as_os_str().is_empty() => {
-                self.real_folder(within).join(name)
+                self.real_folder(within)?.join(name)
             }
-            (_, Some(name)) => self.real_folder(Path::new(".")).join(name),
-            _ => Self::real(path),
+            (_, Some(name)) => self.real_folder(Path::new("."))?.join(name),
+            _ => Self::real(path)?,
         };
         // (a root holds `path` if it is `path` or a folder above it, so those are looked up; the empty root holds every path)
         let above = path.ancestors().chain([Path::new("")]);
@@ -524,8 +563,8 @@ fn normalize(p: &Path) -> PathBuf {
     out
 }
 
-/// The nearest `antt-project.json` in `folder` or above it. Whatever bears the name is the project file: a folder or
-/// a dangling link of that name cannot be read, and is not passed over for a project file further up; nor is a place at which a look fails, unless the way [`is_closed`]. A folder that
+/// The nearest `antt-project.json` in `folder` or above it. Whatever bears the name is the project file: a folder,
+/// a dangling link, or an unreadable path of that name cannot be read, and is not passed over for a project file further up. A folder that
 /// the rest of the path leaves again by a `..` does not stand above it: `/work`, in `/work/../lone`.
 fn project_file_above(folder: &Path) -> Option<PathBuf> {
     let stays_below = |above: &&Path| {
@@ -542,9 +581,7 @@ fn project_file_above(folder: &Path) -> Option<PathBuf> {
     };
     (folder.ancestors().filter(stays_below))
         .map(|above| above.join(PROJECT_FILE))
-        .find(|candidate| {
-            !(candidate.symlink_metadata()).is_err_and(|e| nothing_is_there(&e) || is_closed(&e))
-        })
+        .find(|candidate| !(candidate.symlink_metadata()).is_err_and(|e| nothing_is_there(&e)))
 }
 
 /// The text of the project file at `file`. Only a regular file, or a link to one, is opened: to read a pipe of that

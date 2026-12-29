@@ -1470,18 +1470,20 @@ impl DepGraph {
         Reached::new(std::sync::Arc::clone(&self.heads), numbers)
     }
 
-    /// Gives `reports`, which the checking loop has just made, what goes by the call and not by the module: whether each was asked for, and
+    /// Gives `reports[from..]`, which the checking loop has just made, what goes by the call and not by the module: whether each was asked for, and
     /// which of its axioms are not accepted. And [`name_the_refused`].
     pub(super) fn complete(
         &self,
         reports: &mut [ModuleReport],
+        from: usize,
         refused: &mut crate::hash::TextSet<String>,
         opts: &CheckOptions,
+        digest_of: &dyn Fn(&RestedOn) -> Option<String>,
     ) {
-        for m in reports {
+        for m in &mut reports[from..] {
             name_the_refused(refused, &format!("{}.", m.name), &mut m.decls);
             m.asked_for = self.asked_for.contains(&m.name);
-            m.hold_to(&opts.axioms);
+            m.hold_to(&opts.axioms, digest_of);
         }
     }
 
@@ -3238,6 +3240,15 @@ impl DepGraph {
         }
     }
 
+    /// A host without a project supplies the entry under a name of its
+    /// choosing. Its parents need not list it. Imports and entries owned
+    /// by projects or plugins still need their declarations.
+    fn host_entry(&self, name: &str, resolve: &Resolve<'_>) -> bool {
+        self.named.as_deref() == Some(name)
+            && resolve.project().is_none()
+            && resolve.plugins().leave_to_a_file(name)
+    }
+
     /// `Err` if the root `name` ([`DepGraph::load_roots`]) is no module because no chain of `mod` lines leads to it: a module
     /// that is asked for by name is held to that as a file is ([`resolver_for`]). (A root that names nothing, or a module
     /// that has no text, is told so when it is loaded.)
@@ -3254,6 +3265,9 @@ impl DepGraph {
         let Some(named) = named else {
             return Ok(());
         };
+        if self.host_entry(&named, resolve) {
+            return Ok(());
+        }
         // (the report of such a root has no path, so the words give it)
         match self.tree.unlisted(&named, true, resolve) {
             Some(why) if resolve.no_module(&named).is_none() => Err(why),
@@ -3382,7 +3396,11 @@ impl DepGraph {
                 budget.bytes() >> 20
             )
         };
-        let no_place = self.tree.has_no_place(name, resolve);
+        let no_place = if self.host_entry(name, resolve) {
+            None
+        } else {
+            self.tree.has_no_place(name, resolve)
+        };
         if let (Some((front, true)), Some(c), None) = (&mut self.front, cache, &no_place)
             && let Some((unread, led_to, text)) = front.unread(name, resolve)
         {

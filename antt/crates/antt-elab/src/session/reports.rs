@@ -614,6 +614,9 @@ pub struct ModuleReport {
     /// abstract definitions too. An axiom that the module declares is here only if one of its items mentions it. The list
     /// is the same whether the module was elaborated, loaded, left unopened or stands as judged. [`axioms_rested_on`] reads it.
     pub rests_on: Vec<RestedOn>,
+    /// Assumptions of public child files reached through a whole-module re-export
+    /// in this project. Separate from the checked file's own identity.
+    pub forwarded_children: Vec<RestedOn>,
     /// Whether the check was asked for this module. `false`: it is here because something that was asked for imports it, or
     /// [`LibraryChecked::count_by_use`] said so. Then its axioms count for the check's verdict only where what was asked for rests on them.
     pub asked_for: bool,
@@ -887,14 +890,19 @@ impl ModuleReport {
             handles: Vec::new(),
             rests_on: Vec::new(),
             asked_for: true,
+            forwarded_children: Vec::new(),
             not_accepted: Vec::new(),
         }
     }
 
     /// Sets [`ModuleReport::not_accepted`], once the rest of the report is made.
-    pub(super) fn hold_to(&mut self, accepted: &AcceptedAxioms) {
+    pub(super) fn hold_to(
+        &mut self,
+        accepted: &AcceptedAxioms,
+        digest_of: &dyn Fn(&RestedOn) -> Option<String>,
+    ) {
         self.not_accepted = match self.asked_for {
-            true => accepted.lacks(axioms_rested_on([&*self])),
+            true => accepted.lacks_with(axioms_rested_on([&*self]), digest_of),
             false => Vec::new(),
         };
     }
@@ -938,7 +946,7 @@ impl ModuleReport {
     /// True exactly where [`ModuleReport::verdict`] is [`Verdict::Accepted`]: nothing stopped the module, every declaration is
     /// [`Status::Admitted`], so it has no axiom and no hole, and it rests on no axiom. For "does it build", ask `verdict().builds()`.
     pub fn accepted(&self) -> bool {
-        self.all_admitted() && self.rests_on.is_empty()
+        self.all_admitted() && self.rests_on.is_empty() && self.forwarded_children.is_empty()
     }
 
     /// Whether nothing stopped the module and every declaration is [`Status::Admitted`].
@@ -963,7 +971,9 @@ impl ModuleReport {
 
     /// [`ModuleReport::verdict`], had the check accepted every axiom.
     pub fn verdict_were_its_axioms_accepted(&self) -> Verdict {
-        Verdict::of(&self.decls, self.stopped.as_ref()).resting_on(&self.rests_on)
+        Verdict::of(&self.decls, self.stopped.as_ref())
+            .resting_on(&self.rests_on)
+            .resting_on(&self.forwarded_children)
     }
 
     /// Why the module does not build, as far as it has a reason of its own.

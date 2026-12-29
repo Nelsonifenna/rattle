@@ -875,6 +875,32 @@ impl ModuleExports {
         std::iter::once(self).chain(in_view.map(|it| &**it.0))
     }
 
+    /// Follow public rows from this view, keeping a selected block separate
+    /// from the containing file. A diamond can reach the same table twice.
+    #[expect(
+        clippy::disallowed_fields,
+        reason = "enumerates the public rows for the checked file's assumption list"
+    )]
+    pub(crate) fn public_tables(&self) -> Vec<&Self> {
+        let mut seen = std::collections::BTreeSet::new();
+        let mut pending = vec![self];
+        let mut tables = Vec::new();
+        while let Some(table) = pending.pop() {
+            if !seen.insert(std::ptr::from_ref(table)) {
+                continue;
+            }
+            tables.push(table);
+            pending.extend(
+                table
+                    .modules
+                    .iter()
+                    .filter(|row| row.public)
+                    .map(|row| &*row.table),
+            );
+        }
+        tables
+    }
+
     /// The table of the block at `path`, from outside or whole.
     pub(crate) fn block(&self, path: &str, whole: bool) -> Option<&Arc<ModuleExports>> {
         let found = (self.modules.3.iter()).find(|it| it.0[0].block_path() == Some(path));

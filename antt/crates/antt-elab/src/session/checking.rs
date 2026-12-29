@@ -856,10 +856,17 @@ impl<'a> Checking<'a, '_> {
         for m in self.modules[self.told..].iter_mut().filter(read) {
             (m.walked.iter_mut()).for_each(|it| self.texts.share(&mut it.module));
         }
+        let natives = self.opts.natives.names();
+        let plugins = self.resolve.plugins();
+        let plugin_roots = plugins.axiom_roots();
+        let stack = self.opts.limits.stack;
+        let globals = &self.globals;
         graph.complete(
-            &mut self.modules[self.told..],
+            &mut self.modules,
+            self.told,
             &mut self.table.refused_bodies_mut(),
             self.opts,
+            &|axiom| axiom_digest(globals, &axiom.whole_name(), &natives, &plugin_roots, stack),
         );
         self.tells_of_the_new_reports(graph);
         for (i, hash) in self.out_of_sight.drain(..) {
@@ -2396,6 +2403,7 @@ impl<'a> Checking<'a, '_> {
             handles: header.handles().to_vec(),
             rests_on: header.rests_on().to_vec(),
             asked_for: false,
+            forwarded_children: Vec::new(),
             not_accepted: Vec::new(),
         });
         // (what it shows is kept for its readers' reads, and the rest of the file let go: a graph holds thousands)
@@ -2660,6 +2668,7 @@ impl<'a> Checking<'a, '_> {
                         .map_or_else(Vec::new, |file| file.head().handles().to_vec()),
                     rests_on,
                     asked_for: false,
+                    forwarded_children: Vec::new(),
                     not_accepted: Vec::new(),
                 });
                 // (not where a line was just written anew: the file no longer begins with the head that is held, so
@@ -2765,6 +2774,7 @@ impl<'a> Checking<'a, '_> {
                     handles: Vec::new(),
                     rests_on: Vec::new(),
                     asked_for: false,
+                    forwarded_children: Vec::new(),
                     not_accepted: Vec::new(),
                 });
                 return Err(Stop::TheTurn);
@@ -3080,6 +3090,7 @@ impl<'a> Checking<'a, '_> {
                 handles: Vec::new(),
                 rests_on: Vec::new(),
                 asked_for: false,
+                forwarded_children: Vec::new(),
                 not_accepted: Vec::new(),
             });
             return Err(Stop::TheTurn);
@@ -3115,6 +3126,7 @@ impl<'a> Checking<'a, '_> {
                 handles: Vec::new(),
                 rests_on: Vec::new(),
                 asked_for: false,
+                forwarded_children: Vec::new(),
                 not_accepted: Vec::new(),
             });
             return Err(Stop::TheTurn);
@@ -3146,6 +3158,7 @@ impl<'a> Checking<'a, '_> {
                 handles: Vec::new(),
                 rests_on: Vec::new(),
                 asked_for: false,
+                forwarded_children: Vec::new(),
                 not_accepted: Vec::new(),
             });
             return Err(Stop::TheTurn);
@@ -4432,6 +4445,7 @@ impl<'a> Checking<'a, '_> {
             handles,
             rests_on,
             asked_for: false,
+            forwarded_children: Vec::new(),
             not_accepted: Vec::new(),
         });
         // (its file was read whole to be judged, and nothing more is asked of it here)
@@ -4607,10 +4621,17 @@ impl<'a> Checking<'a, '_> {
             #[cfg(test)]
             self.each_item_is_at_home(graph);
         }
+        let natives = self.opts.natives.names();
+        let plugins = self.resolve.plugins();
+        let plugin_roots = plugins.axiom_roots();
+        let stack = self.opts.limits.stack;
+        let globals = &self.globals;
         graph.complete(
-            &mut self.modules[self.told..],
+            &mut self.modules,
+            self.told,
             &mut self.table.refused_bodies_mut(),
             self.opts,
+            &|axiom| axiom_digest(globals, &axiom.whole_name(), &natives, &plugin_roots, stack),
         );
         self.tells_of_the_new_reports(graph);
         if let Some(last) = self.in_hand {

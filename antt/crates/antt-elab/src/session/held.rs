@@ -187,7 +187,14 @@ impl Held {
         let (limits, plugins) = (asked.0.limits, resolve.plugins());
         let (found, under) = (found_by(module, resolve), loads_by(&asked.0)?);
         let of = (path.to_path_buf(), said.clone(), found, under);
-        parse_module(src, token::Guests::new(&plugins, limits.stack)).ok()?;
+        let (tokens, cst) = parse_module(src, token::Guests::new(&plugins, limits.stack)).ok()?;
+        // A held session hands back the entry before graph-wide child
+        // assumptions are settled. Rebuild the graph for public re-exports.
+        if tree::Header::of_cst(src, &tokens, &cst).forwards_modules() {
+            self.open.take();
+            return None;
+        }
+        drop((tokens, cst));
         let ask = || (Arc::<str>::from(src), asked.clone());
         let mut open = self.open.borrow_mut();
         let again = open.as_ref().filter(|it| it.of == of).and_then(|it| {
@@ -241,7 +248,14 @@ impl Held {
                 (found_by(&module, &*resolve) == found).then_some(())?;
                 let opts = CheckOptions { limits, ..opts };
                 let asked = (opts, (None, kept), gather);
-                check_and_hold((&path, &src), &module, &mut *resolve, asked, Some(more)).transpose()
+                check_and_hold(
+                    (Some(&path), &src),
+                    &module,
+                    &mut *resolve,
+                    asked,
+                    Some(more),
+                )
+                .transpose()
             };
             let over = std::panic::catch_unwind(std::panic::AssertUnwindSafe(check));
             _ = answers.send(Made::Over(over));

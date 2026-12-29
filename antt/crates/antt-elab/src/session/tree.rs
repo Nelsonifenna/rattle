@@ -275,8 +275,14 @@ pub(crate) struct Header {
 }
 
 impl Header {
+    pub(super) fn forwards_modules(&self) -> bool {
+        self.paths
+            .iter()
+            .any(|p| p.public && p.form != Some(LeafForm::Item))
+    }
+
     /// The header of a module that is filled: its `use` lines, and then the leaves that are stated for its terms.
-    fn of_what_is_stated(stated: &crate::plugin::Stated) -> Header {
+    pub(super) fn of_what_is_stated(stated: &crate::plugin::Stated) -> Header {
         use super::entry::GuestBrings;
         let for_a_term = |whole: String, module: usize, syntax: bool, rooted: bool| UsePath {
             may_pass: false,
@@ -1577,6 +1583,20 @@ impl Tree {
         (children.iter())
             .filter(|child| declared.iter().flatten().any(|item| takes(item, child)))
             .map(|child| (child.name.clone(), child.public))
+            .collect()
+    }
+
+    /// Whole modules reached through public aliases. A child declaration
+    /// alone does not make its parent a facade.
+    pub(super) fn public_aliases(
+        &mut self,
+        module: &str,
+        resolve: &mut Resolve<'_>,
+    ) -> Vec<String> {
+        let rows = self.rows_of(module, resolve).ok().flatten();
+        rows.iter()
+            .flat_map(|rows| rows.sorted())
+            .filter_map(|(_, (target, public))| target.clone().filter(|_| *public))
             .collect()
     }
 

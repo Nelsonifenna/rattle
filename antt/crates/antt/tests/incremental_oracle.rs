@@ -1094,6 +1094,7 @@ impl Ws {
             handles: Vec::new(),
             rests_on: checked.rests_on,
             asked_for: true,
+            forwarded_children: Vec::new(),
             not_accepted: checked.not_accepted,
         });
         let mut snap = RunSnap::new();

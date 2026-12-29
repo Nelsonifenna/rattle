@@ -48,11 +48,109 @@ impl ListedAxiom {
     }
 }
 
+/// Format a 32-byte SHA-256 digest as 64 lowercase hexadecimal characters.
+fn hex_digest(bytes: &[u8; 32]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(64);
+    for &b in bytes {
+        out.push(HEX[(b >> 4) as usize] as char);
+        out.push(HEX[(b & 0x0f) as usize] as char);
+    }
+    out
+}
+
+/// Cryptographic SHA-256 digest (64 lowercase hex characters) of an axiom's fully elaborated kernel
+/// proposition, all kernel declarations it transitively mentions, and its session trust context
+/// (enabled native extensions and all registered plugin roots, even if unused).
+///
+/// Any change to the elaborated kernel type (including inferred instances, implicit arguments,
+/// operator visibility, or referenced definitions / unfold targets / data types / records), enabled
+/// native extensions, or registered plugin roots produces a different digest. Returns `None` if `whole_name`
+/// is not an assumed definition in `globals` or if any referenced item cannot be printed within `stack`.
+#[expect(
+    clippy::disallowed_methods,
+    clippy::disallowed_fields,
+    reason = "asked when settling axiom authorization against the kernel's elaborated proposition"
+)]
+pub fn axiom_digest(
+    globals: &Globals,
+    whole_name: &str,
+    native_extensions: &[&str],
+    plugins: &[&str],
+    stack: antt_terms::StackBudget,
+) -> Option<String> {
+    use antt_terms::globals::ItemRef;
+    let is_axiom =
+        |id: &antt_terms::syntax::DefId| globals.def(*id).is_some_and(|it| it.body.is_assumed());
+    let def_id = globals.lookup(whole_name).filter(is_axiom)?;
+    let root = ItemRef::Def(def_id);
+    let mut seen = Set::new();
+    let mut work = vec![root];
+    let mut closure: Vec<(String, ItemRef)> = Vec::new();
+    while let Some(item) = work.pop() {
+        if !seen.insert(item) {
+            continue;
+        }
+        closure.push((crate::artifact::item_name(globals, item).to_string(), item));
+        for &dep in globals.mentions_of(item) {
+            if !seen.contains(&dep) {
+                work.push(dep);
+            }
+        }
+    }
+    closure.sort_by(|a, b| a.0.cmp(&b.0));
+    let mut sum = Sha256::new();
+    sum.str("antt-axiom-v2\0");
+    sum.str(whole_name);
+    sum.bytes(&[0]);
+    for (name, item) in closure {
+        if let ItemRef::Def(d) = item
+            && globals
+                .def(d)
+                .is_some_and(|def| def.body == antt_terms::globals::DefBody::Withheld)
+        {
+            return None;
+        }
+        let printed = antt_text::session::print_items(globals, &[item], stack).ok()?;
+        sum.str(&name);
+        sum.bytes(&[0]);
+        sum.str(&printed);
+        sum.bytes(&[0]);
+    }
+    sum.bytes(&[1]);
+    let mut natives: Vec<String> = native_extensions.iter().map(|s| (*s).to_string()).collect();
+    natives.extend(
+        globals
+            .trust_report()
+            .native_extensions
+            .into_iter()
+            .map(String::from),
+    );
+    natives.sort();
+    natives.dedup();
+    for ext in &natives {
+        sum.str(ext);
+        sum.bytes(&[0]);
+    }
+    sum.bytes(&[1]);
+    let mut sorted_plugins: Vec<&str> = plugins.to_vec();
+    sorted_plugins.sort_unstable();
+    sorted_plugins.dedup();
+    for plugin in sorted_plugins {
+        sum.str(plugin);
+        sum.bytes(&[0]);
+    }
+    Some(hex_digest(&sum.finish().0))
+}
+
 /// The axioms that `modules` declare and those that they rest on ([`ModuleReport::rests_on`]), sorted, each once: what
 /// all that these modules prove holds relative to. An axiom of a module that they import and make no use of is not among them.
 pub fn axioms_rested_on<'m>(modules: impl IntoIterator<Item = &'m ModuleReport>) -> Vec<RestedOn> {
     let all: std::collections::BTreeSet<RestedOn> = (modules.into_iter())
-        .flat_map(|m| declared_or_rested_on(&m.name, &m.decls, &m.rests_on))
+        .flat_map(|m| {
+            declared_or_rested_on(&m.name, &m.decls, &m.rests_on)
+                .chain(m.forwarded_children.iter().cloned())
+        })
         .collect();
     all.into_iter().collect()
 }

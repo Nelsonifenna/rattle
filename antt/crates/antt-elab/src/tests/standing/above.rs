@@ -121,19 +121,19 @@ fn a_module_that_is_no_root_is_not_fetched_for_a_root_that_waits() {
     }
 }
 
-/// Two rows change places, and no import comes or goes. `M` goes through one of them, by a leaf that it does not use, to a child that is broken behind the other.
+/// Two rows change places, and no import comes or goes. `M` goes through one of them, by a leaf that it does not use, to a child that lacks the requested name behind the other. Both children must check independently because the facade exposes both.
 #[test]
 fn a_row_that_comes_to_denote_another_module_unseats_what_goes_through_it() {
     let face = |a: &str, b: &str| format!("pub use l.P as {a}\npub use l.Q as {b}\n");
-    let (x, broken) = (
+    let (x, y) = (
         "pub x : Type 1\nx = Type 0\n",
-        "pub x : Type 0\nx = Type 0\n",
+        "pub y : Type 1\ny = Type 0\n",
     );
     let texts = [
         ("l.P", "pub mod C\n"),
         ("l.P.C", x),
         ("l.Q", "pub mod C\n"),
-        ("l.Q.C", broken),
+        ("l.Q.C", y),
         ("l.Face", &face("R", "S")),
         ("l.M", "from l.Face.R.C use x\n"),
     ];

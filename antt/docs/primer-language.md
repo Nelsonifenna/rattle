@@ -763,7 +763,7 @@ It has the axioms `lem` and `ac` (`from Prim.Axiom use lem`), their types `Lem` 
 A name with a type and no definition is `axiom f : A`. It is not proved: a check of the file that declares it, or of anything that rests on it, lists it.
 The check is refused unless `antt-project.json` has the whole name in its list `"axioms"`, or `--allow-axioms` names it.
 The verdict is then `accepted:with-axioms`. The whole name begins with the library's own name, wherever it is mounted.
-The list goes by names: an accepted axiom whose type changes stays accepted. `antt type FILE NAME`, at the file that declares it, prints what it states.
+A bare name accepts the axiom even if its type changes. To require a particular proposition, use `NAME=sha256:HEX` with its 64-digit hexadecimal digest. The digest also covers referenced declarations, enabled native extensions and active plugins. `antt type FILE NAME`, at the file that declares it, prints what it states.
 `Ac` implies `Lem` at every level (HoTT Book Theorem 10.1.14). So `ac` alone proves excluded middle, and such a proof lists `ac` alone.
 
 ### 4.11 "does not unfold here": `unfolding`, `unfold … in`, `abbrev`, `unfoldable` (opaque, abstract, sealed)

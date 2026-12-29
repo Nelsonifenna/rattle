@@ -13,6 +13,32 @@ pub(super) type PassedOn = (
     Vec<usize>,
 );
 
+/// A public item may still denote a generic definition. Its applied arguments
+/// are separate definitions, carried by the item or the module that forwards it.
+#[expect(
+    clippy::disallowed_fields,
+    reason = "callers obtain the tables through the audited public_tables traversal"
+)]
+pub(super) fn public_rows<'a>(
+    tables: &'a [&'a crate::scope::ModuleExports],
+) -> impl Iterator<Item = GlobalId> + 'a {
+    let names = tables
+        .iter()
+        .flat_map(|it| it.names.iter())
+        .filter(|row| row.public);
+    let modules = tables
+        .iter()
+        .flat_map(|it| it.modules.iter())
+        .filter(|row| row.public);
+    let passes = names
+        .clone()
+        .map(|row| &row.passes)
+        .chain(modules.map(|row| &row.table.taken_at));
+    names
+        .map(|row| row.global)
+        .chain(passes.flat_map(|args| args.rows().map(GlobalId)))
+}
+
 impl Elaborating {
     /// What stands for a line on an auxiliary definition until it is printed ([`AuxReport`]).
     pub(super) fn unprinted(&self) -> Words {
@@ -150,22 +176,18 @@ impl Elaborating {
 
     /// The items of other modules that the `pub` rows of `own`, the module's own table, pass on, and those that list the arguments which such rows pass. They have entered.
     /// With a `scope`, those of [`Self::waiting_on_no_axiom`] have not, and are given apart, by their names. Last, for each item the index of the sort that its row names, or 0.
-    #[expect(
-        clippy::disallowed_fields,
-        reason = "the table is the module's own, and its file has a read of what each of these items rests on"
-    )]
     pub(super) fn items_passed_on(
         &mut self,
         own: &crate::scope::ModuleExports,
         scope: Option<&mut GlobalTable>,
     ) -> PassedOn {
         use antt_terms::globals::ItemRef;
-        let names = || (own.and_its_blocks().flat_map(|it| it.names.iter())).filter(|i| i.public);
-        let modules =
-            (own.and_its_blocks().flat_map(|it| it.modules.iter())).filter(|row| row.public);
-        let passes = (names().map(|i| &i.passes)).chain(modules.map(|row| &row.table.taken_at));
-        let lines = passes.flat_map(|it| it.rows().map(GlobalId));
-        let mut rows: Vec<GlobalId> = (names().map(|i| i.global).chain(lines))
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "what_it_read records the passed items and the axioms beneath them"
+        )]
+        let tables = own.public_tables();
+        let mut rows: Vec<GlobalId> = public_rows(&tables)
             .filter(|g| self.table.whether_it_waits_or_not(*g).site.file != self.file)
             .collect();
         let left = match scope {
