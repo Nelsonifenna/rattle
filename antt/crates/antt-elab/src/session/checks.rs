@@ -32,7 +32,11 @@ fn check_path_for(
     wanted: Option<Wanted>,
 ) -> Result<Checked, SessionRefused> {
     let located = crate::project::Project::locate(path);
-    if opts.session_wanted || opts.record_info || opts.carry.is_some() || opts.cache.is_none() {
+    let direct =
+        opts.session_wanted || opts.record_info || opts.carry.is_some() || opts.cache.is_none();
+    // A facade already needs the graph. Keep the name request on that
+    // path so a parallel walk can retry the root with its own scope.
+    if direct && !(wanted.is_some() && needs_graph(src, &opts)) {
         return try_check_path_on(path, located, src, opts, Road::Alone);
     }
     let how = (opts.limits.stack, &opts.interfaces);
@@ -175,7 +179,8 @@ fn naming(
 ) -> Result<(Checked, Option<ElabError>), SessionRefused> {
     use crate::ast::Head;
     let text = format!("{src}\nruleset «the-name-asked-for» = {written}\n");
-    let mut checked = check_path_for(path, &text, opts, wanted)?;
+    // Even a full session needs the scoped head of the appended ruleset.
+    let mut checked = check_path_for(path, &text, opts, Some(wanted.unwrap_or(Wanted::Type)))?;
     (checked.group_records).pop_if(|it| it.name == "the-name-asked-for");
     let its = (checked.decls).extract_if(.., |d| d.span.start as usize > src.len());
     let at = (text.len() - written.len() - 1) as u32;
@@ -306,8 +311,11 @@ pub(super) fn check_and_hold(
     // A public child is an additional root and may itself import this
     // module. Keep the graph's verdict (including any real cycle errors)
     // instead of retrying the facade alone and dropping those roots.
+    // A worker may have checked the facade without returning the listed
+    // name. Retry the entire graph once, even if a child imports the root.
+    let retry_graph = forwards && wanted.is_some() && listed.is_none() && opts.places.is_some();
     let again = if told.a_cycle.get() {
-        !forwards
+        !forwards || retry_graph
     } else {
         unseen && !stopped_facade
     };
@@ -318,7 +326,9 @@ pub(super) fn check_and_hold(
             use ModuleOrigin::{SourceOnly, SourceUnwritten};
             let mut below = given_up.iter().filter(|m| m.name != module);
             let no_file = below.any(|m| matches!(m.origin, SourceOnly(_) | SourceUnwritten(_)));
-            match wanted.is_some() && opts.places.is_some() && !told.a_cycle.get() && !no_file {
+            match retry_graph
+                || wanted.is_some() && opts.places.is_some() && !told.a_cycle.get() && !no_file
+            {
                 true => {
                     let places = None;
                     let asked = (CheckOptions { places, ..opts }, (wanted, kept), gather);
@@ -488,6 +498,14 @@ fn try_check_path_on(
 
 // A facade needs the multi-module path even without a cache, so its public
 // child files enter the same kernel session as the supplied text.
+fn needs_graph(src: &str, opts: &CheckOptions) -> bool {
+    // Decide from the supplied header. A failed resolver read must never
+    // masquerade as an empty set of public aliases.
+    opts.carry.is_none()
+        && tree::Header::scanned(src, opts.limits.stack)
+            .map_or(true, |header| header.forwards_modules())
+}
+
 fn check_direct(
     path: Option<&std::path::Path>,
     src: &str,
@@ -495,12 +513,7 @@ fn check_direct(
     resolve: &mut Resolve<'_>,
     (opts, what, kept): (CheckOptions, Gather, bool),
 ) -> Result<Checked, SessionRefused> {
-    // Decide from the supplied header. A failed resolver read must never
-    // masquerade as an empty set of public aliases.
-    if opts.carry.is_none()
-        && tree::Header::scanned(src, opts.limits.stack)
-            .map_or(true, |header| header.forwards_modules())
-    {
+    if needs_graph(src, &opts) {
         return check_by_need((path, src), module, resolve, (opts, (None, kept), what));
     }
     check_faulted(

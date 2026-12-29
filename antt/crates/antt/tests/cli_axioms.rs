@@ -1238,6 +1238,78 @@ fn facade_reports_the_failing_child() {
 }
 
 #[test]
+fn facade_queries_resolve_imported_names_without_a_cache() {
+    let work = Work::new("facade-queries");
+    let path = "p/src/F.antt";
+    work.write(&[
+        ("p/antt-project.json", r#"{"name":"p"}"#),
+        ("p/src/Lib.antt", "pub mod M\npub mod N\npub mod F\n"),
+        ("p/src/M.antt", "pub T : Type 1\nT = Type 0\n"),
+        ("p/src/N.antt", ""),
+    ]);
+    for (src, name) in [
+        ("from p.M use T\npub use p.N\n", "T"),
+        ("pub use p.M\n", "M.T"),
+    ] {
+        work.write(&[(path, src)]);
+        for cmd in ["type", "nf", "print"] {
+            let expected = work.antt(&[cmd, path, "p.M.T"]);
+            assert!(
+                expected.status.success() && !expected.stdout.is_empty(),
+                "{expected:?}"
+            );
+            for args in [vec![cmd, "--no-cache", path, name], vec![cmd, path, name]] {
+                let out = work.antt(&args);
+                assert!(out.status.success(), "{args:?} {out:?}");
+                assert_eq!(out.stdout, expected.stdout, "{args:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn parallel_facade_queries_keep_names_and_child_cycle_errors() {
+    let path = "p/src/F.antt";
+    for child in ["use p.F\n", "use p.N.C\n"] {
+        for cmd in ["type", "nf", "print"] {
+            let work = Work::new("parallel-facade");
+            work.write(&[
+                ("p/antt-project.json", r#"{"name":"p"}"#),
+                ("p/src/Lib.antt", "pub mod M\npub mod N\npub mod F\n"),
+                ("p/src/M.antt", "pub T : Type 1\nT = Type 0\n"),
+                ("p/src/N.antt", "pub mod C\n"),
+                ("p/src/N/C.antt", child),
+                (path, "from p.M use T\npub use p.N\n"),
+            ]);
+            let expected = work.antt(&[cmd, "--no-cache", "-j", "1", path, "T"]);
+            assert!(
+                expected.status.success() && !expected.stdout.is_empty(),
+                "{expected:?}"
+            );
+            for args in [
+                vec![cmd, "-j", "4", path, "T"],
+                vec![cmd, "-j", "4", path, "T"],
+                vec![cmd, "--no-cache", "-j", "4", path, "T"],
+            ] {
+                let out = work.antt(&args);
+                assert!(out.status.success(), "{child} {args:?} {out:?}");
+                assert_eq!(out.stdout, expected.stdout, "{child} {args:?}");
+            }
+            let check = work.antt(&["check", "-j", "4", path]);
+            if child == "use p.F\n" {
+                assert!(check.status.success(), "{check:?}");
+            } else {
+                assert_eq!(check.status.code(), Some(1), "{check:?}");
+                assert!(
+                    String::from_utf8_lossy(&check.stdout).contains("import cycle: p.N.C → p.N.C"),
+                    "{check:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn facade_print_owns_only_its_definitions() {
     let work = child_project("child-print");
     work.write(&[
