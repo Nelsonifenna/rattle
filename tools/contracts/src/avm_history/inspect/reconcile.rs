@@ -11,6 +11,7 @@ struct Terms {
     debit: u128,
     burn: u128,
     incoming: u128,
+    unresolved: bool,
     outgoing: u128,
     records: Vec<Value>,
     transfers: Vec<Value>,
@@ -89,7 +90,7 @@ impl Account {
         Ok(())
     }
 
-    fn transfer(&mut self, m: &Value, index: usize, incoming: bool) -> Result<()> {
+    fn transfer(&mut self, m: &Value, index: usize, incoming: bool, failed: bool) -> Result<()> {
         for coin in array(m, "value")? {
             let t = self.currencies.entry(currency(coin)?).or_default();
             let bucket = if incoming {
@@ -97,7 +98,9 @@ impl Account {
             } else {
                 &mut t.outgoing
             };
-            add(bucket, amount(coin, "amount")?)?;
+            let value = amount(coin, "amount")?;
+            add(bucket, value)?;
+            t.unresolved |= incoming && failed && value != 0;
             t.transfers
                 .push(json!({"messageId":m["messageId"],"queueIndex":index,
                 "direction":if incoming{"in"}else{"out"},"amount":coin["amount"]}));
@@ -113,6 +116,7 @@ pub(super) fn project(history: &Value, graph: &Value, gaps: &mut Vec<Value>) -> 
     let mut differences = 0;
     let mut missing = 0;
     let mut overlaps = 0;
+    let mut unresolved = 0;
     for block in array(history, "blockAssertions")? {
         let id = text(block, "blockId")?;
         let Some(actors) = scope.get(id) else {
@@ -131,7 +135,9 @@ pub(super) fn project(history: &Value, graph: &Value, gaps: &mut Vec<Value>) -> 
             }
         }
         // Every transfer affecting an image counts, including unrelated calls.
-        for (index, m) in array(block, "queueInternal")?.iter().enumerate() {
+        let queue = array(block, "queueInternal")?;
+        let failed = ledger::failed_deliveries(queue)?;
+        for (index, m) in queue.iter().enumerate() {
             for (key, exclude, incoming) in [
                 ("source", "consumed", false),
                 ("destination", "produced", true),
@@ -139,7 +145,7 @@ pub(super) fn project(history: &Value, graph: &Value, gaps: &mut Vec<Value>) -> 
                 if m["location"] != exclude
                     && let Some(a) = accounts.get_mut(text(m, key)?)
                 {
-                    a.transfer(m, index, incoming)?;
+                    a.transfer(m, index, incoming, failed.contains(&index))?;
                 }
             }
         }
@@ -164,7 +170,12 @@ pub(super) fn project(history: &Value, graph: &Value, gaps: &mut Vec<Value>) -> 
                         [new, t.debit, t.outgoing],
                     )
                 };
-                let delta = if !complete {
+                let delta = if t.unresolved {
+                    unresolved += 1;
+                    gaps.push(json!({"code":"UNRESOLVED_INCOMING_VALUE","block":id,
+                        "account":account,"currencyId":currency}));
+                    None
+                } else if !complete {
                     None
                 } else if overlap > 0 {
                     overlaps += 1;
@@ -194,7 +205,7 @@ pub(super) fn project(history: &Value, graph: &Value, gaps: &mut Vec<Value>) -> 
     }
     Ok(
         json!({"scope":"whole-account-block","matched":matched,"differences":differences,
-        "possibleOverlaps":overlaps,"missingAccountImages":missing,"rows":rows}),
+        "unresolvedTransfers":unresolved,"possibleOverlaps":overlaps,"missingAccountImages":missing,"rows":rows}),
     )
 }
 

@@ -969,3 +969,73 @@ fn inspect_window_selects_deliveries_but_never_certifies_a_partition() {
         );
     }
 }
+
+fn inspect_totals(h: Value, reconcile: bool) -> Result<Value> {
+    let mut h = window(h);
+    h["sdkConfigHash"] = json!(hash(22));
+    let edges = json!([{"node":{"block_id":hash(8),"gen_utime":10}}]);
+    let captures = [Snapshot {
+        digest: hash(1),
+        facts: json!({"anchor":"block-window","window":{"before":13}}),
+        files: Files::from([(
+            "rpc/000.response.json".into(),
+            json_bytes(&json!({"data":{"blockchain":{"blocks":{"edges":edges}}}})),
+        )]),
+    }];
+    let sel = serde_json::from_value(json!({"kind":"dapp","id":hash(1),"from":null,"to":13,
+        "findSplits":false,"reconcile":reconcile}))
+    .unwrap();
+    Ok(inspect::report(&sel, &captures, h, &Value::Null)?.0)
+}
+
+#[test]
+fn reconcile_keeps_shell_difference_only_when_requested() {
+    let mut h = totals();
+    h["blockAssertions"][0]["accountUpdates"][0] = account(2, 100, 90);
+    assert_eq!(inspect_totals(h.clone(), false).unwrap_err().0, 4);
+    let r = inspect_totals(h, true).unwrap();
+    assert_eq!(r["exit"], 5);
+    assert_eq!(r["economics"]["balances"][0]["netChecked"], false);
+    assert_eq!(r["economics"]["reconciliation"]["differences"], 1);
+    assert_eq!(r["economics"]["reconciliation"]["rows"][0]["residual"], "1");
+    assert!(
+        array(&r, "gaps")
+            .unwrap()
+            .iter()
+            .any(|g| g["code"] == "UNEXPLAINED_BALANCE" && g["currencyId"] == 2)
+    );
+}
+
+#[test]
+fn reconcile_keeps_refused_value_out_of_receiver_totals() {
+    let mut h = totals();
+    let mut request = call();
+    request["value"] = json!([{"currencyId":2,"amount":"5"},{"currencyId":7,"amount":"3"},{"currencyId":8,"amount":"0"}]);
+    let mut reply = callback();
+    reply["value"] = json!([]);
+    h["blockAssertions"][0]["queueInternal"] = json!([request, reply]);
+    h["blockAssertions"][0]["accountUpdates"][0] = account(2, 100, 86);
+    let r = inspect_totals(h, true).unwrap();
+    let report = &r["economics"]["reconciliation"];
+    assert_eq!(report["unresolvedTransfers"], 2);
+    assert_eq!(r["exit"], 5);
+    let rows = array(report, "rows").unwrap();
+    let receiver = |currency: u32| {
+        rows.iter()
+            .find(|row| row["account"] == who(3) && row["currencyId"] == currency)
+            .unwrap()
+    };
+    assert_eq!(receiver(2)["incoming"], "5");
+    assert!(receiver(2)["residual"].is_null());
+    assert!(receiver(7)["residual"].is_null());
+    assert_eq!(receiver(8)["residual"], "0");
+    assert_eq!(rows[0]["residual"], "0");
+    assert_eq!(
+        array(&r, "gaps")
+            .unwrap()
+            .iter()
+            .filter(|g| g["code"] == "UNRESOLVED_INCOMING_VALUE")
+            .count(),
+        2
+    );
+}

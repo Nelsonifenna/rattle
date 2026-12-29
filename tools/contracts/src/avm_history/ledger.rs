@@ -60,7 +60,13 @@ impl Account<'_> {
         }
     }
 
-    fn reconcile(&self, block: &str, who: &str, gaps: &mut Vec<Value>) -> Result<Value> {
+    fn reconcile(
+        &self,
+        block: &str,
+        who: &str,
+        gaps: &mut Vec<Value>,
+        keep_differences: bool,
+    ) -> Result<Value> {
         let before = self.balance("previousBalances")?;
         let after = self.balance("nextBalances")?;
         let (mut debits, mut credits, mut burns) = (0, 0, 0);
@@ -83,17 +89,16 @@ impl Account<'_> {
             _ if self.records.is_empty() => Some("SHELL_RECORDS_UNAVAILABLE"),
             _ if !supported => Some("OTHER_ECONOMICS_REASONS"),
             _ if self.unresolved_value => Some("UNRESOLVED_SHELL_TRANSFER"),
+            (Some(old), Some(new)) if sum(old, credits, received) == sum(new, debits, sent) => None,
+            _ if keep_differences => Some("UNEXPLAINED_BALANCE"),
             (Some(old), Some(new)) => {
-                if sum(old, credits, received) != sum(new, debits, sent) {
-                    return Err(Problem(
-                        4,
-                        "OBSERVATION_CONTRADICTION",
-                        format!(
-                            "Block {block} account {who} changed from {old} to {new} SHELL with {credits} credited, {debits} debited, {received} incoming and {sent} outgoing"
-                        ),
-                    ));
-                }
-                None
+                return Err(Problem(
+                    4,
+                    "OBSERVATION_CONTRADICTION",
+                    format!(
+                        "Block {block} account {who} changed from {old} to {new} SHELL with {credits} credited, {debits} debited, {received} incoming and {sent} outgoing"
+                    ),
+                ));
             }
         };
         if let Some(code) = gap {
@@ -145,16 +150,9 @@ impl Account<'_> {
     }
 }
 
-// Each image covers a whole block, including calls to peers outside the selection.
-// A produced message changes the sender here. A consumed one arrived from elsewhere.
-fn transfers(
-    queue: &[Value],
-    actors: &BTreeSet<&str>,
-    accounts: &mut BTreeMap<String, Account<'_>>,
-) -> Result<()> {
-    if actors.is_empty() {
-        return Ok(());
-    }
+// A refusal is produced in the delivery block. A callback consumed here
+// may refer to another block and cannot establish a local failure.
+pub(super) fn failed_deliveries(queue: &[Value]) -> Result<BTreeSet<usize>> {
     let mut refused = BTreeSet::new();
     for m in queue {
         if m["location"] != "consumed" && !m["callback"].is_null() && m["callback"]["status"] != 0 {
@@ -166,6 +164,34 @@ fn transfers(
             ));
         }
     }
+    let mut failed = BTreeSet::new();
+    for (index, m) in queue.iter().enumerate() {
+        if m["location"] != "produced"
+            && let Some(handler) = m["handler"].as_str()
+            && refused.contains(&(
+                text(m, "messageId")?,
+                text(m, "source")?,
+                text(m, "destination")?,
+                handler,
+            ))
+        {
+            failed.insert(index);
+        }
+    }
+    Ok(failed)
+}
+
+// Each image covers a whole block, including calls to peers outside the selection.
+// A produced message changes the sender here. A consumed one arrived from elsewhere.
+fn transfers(
+    queue: &[Value],
+    actors: &BTreeSet<&str>,
+    accounts: &mut BTreeMap<String, Account<'_>>,
+) -> Result<()> {
+    if actors.is_empty() {
+        return Ok(());
+    }
+    let failures = failed_deliveries(queue)?;
     for (index, m) in queue.iter().enumerate() {
         let Some(value) = shells(array(m, "value")?)? else {
             continue;
@@ -181,18 +207,14 @@ fn transfers(
             let a = accounts.entry(dst.to_owned()).or_default();
             a.incoming.include(index, value)?;
             // A failed call can return value without crediting its receiver.
-            let id = text(m, "messageId")?;
-            let failed = m["handler"]
-                .as_str()
-                .is_some_and(|handler| refused.contains(&(id, src, dst, handler)));
-            a.unresolved_value |= value != 0 && (!ordinary(m) || failed);
+            a.unresolved_value |= value != 0 && (!ordinary(m) || failures.contains(&index));
         }
     }
     Ok(())
 }
 
 pub(super) fn analyze(history: &Value) -> Result<Value> {
-    scoped(history, None)
+    scoped(history, None, false)
 }
 
 // Inspection selects the accounts that actually executed in each block.
@@ -200,6 +222,7 @@ pub(super) fn analyze(history: &Value) -> Result<Value> {
 pub(super) fn scoped(
     history: &Value,
     scope: Option<&BTreeMap<&str, BTreeSet<&str>>>,
+    keep_differences: bool,
 ) -> Result<Value> {
     let participants = array(&history["source"], "receivers")?;
     let (mut groups, mut balances, mut gaps) = (vec![], vec![], vec![]);
@@ -262,7 +285,7 @@ pub(super) fn scoped(
         let mut checked = BTreeSet::new();
         for who in actors {
             let a = accounts.entry(who.to_owned()).or_default();
-            let balance = a.reconcile(id, who, &mut gaps)?;
+            let balance = a.reconcile(id, who, &mut gaps, keep_differences)?;
             if balance["netChecked"] == true {
                 checked.insert(who);
             }

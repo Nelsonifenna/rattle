@@ -379,11 +379,13 @@ For each selected account and block, the report includes SHELL and every currenc
 
 Count outgoing value at production and incoming value at delivery, including callback transfers. The reserve is a budget and burn is already recorded alongside the debit
 
+A failure callback can return value without crediting the receiver. `UNRESOLVED_INCOMING_VALUE` keeps the incoming amount visible, leaves the receiver’s residual null and excludes that currency row from both counts. Four of the 20 rows in the eight-call trial have this gap
+
 When a reason 11 credit and incoming value share an account, block and currency, the records do not show how much they overlap. With both images available, `POSSIBLE_CREDIT_OVERLAP` gives the residual range from maximum overlap to none. The row stays out of both match and difference counts, with a null residual and exit 5
 
 A missing currency in a known image counts as zero with `beforePresent` or `afterPresent` set to false. A missing image leaves the amount, presence and residual null
 
-Exit 5 keeps the report with `UNEXPLAINED_BALANCE` for each nonzero residual or `ACCOUNT_IMAGE_UNAVAILABLE` once per incomplete account block
+Exit 5 keeps the report for any gap, including `UNEXPLAINED_BALANCE` for each nonzero residual and `ACCOUNT_IMAGE_UNAVAILABLE` once per incomplete account block. Without `--reconcile`, a contradiction in checked SHELL totals still exits 4
 
 A zero residual establishes arithmetic agreement only. Fee attribution, settlement and the active partition remain open
 

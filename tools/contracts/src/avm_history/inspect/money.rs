@@ -17,9 +17,9 @@ pub(super) fn scope(graph: &Value) -> Result<BTreeMap<&str, BTreeSet<&str>>> {
     Ok(scope)
 }
 
-pub(super) fn project(history: &Value, graph: &Value) -> Result<Value> {
+pub(super) fn project(history: &Value, graph: &Value, reconcile: bool) -> Result<Value> {
     let scope = scope(graph)?;
-    let ledger = ledger::scoped(history, Some(&scope))?;
+    let ledger = ledger::scoped(history, Some(&scope), reconcile)?;
     let balances = array(&ledger, "balances")?;
     let unresolved = array(&ledger, "gaps")?;
     let mut calls = vec![];
@@ -46,7 +46,12 @@ mod tests {
         let row =
             json!({"block":"one","message":{"location":"produced","source":"a","destination":"b"}});
         let history = json!({"source":{"receivers":[]},"blockAssertions":[{"blockId":"one","accountUpdates":[],"economicsRecords":[],"incoming":[],"queueInternal":[]}]});
-        let report = project(&history, &json!({"calls":[call],"observations":[row,row]})).unwrap();
+        let report = project(
+            &history,
+            &json!({"calls":[call],"observations":[row,row]}),
+            false,
+        )
+        .unwrap();
         assert_eq!(report["balances"][0]["account"], "a");
         assert_eq!(report["calls"][0]["request"]["value"][1]["amount"], "9");
         assert_eq!(report["calls"][0]["callback"]["value"][0]["amount"], "3");
@@ -81,7 +86,12 @@ mod tests {
         let history =
             json!({"source":{"source":"block-window","receivers":[]},"blockAssertions":blocks});
         assert_eq!(ledger::analyze(&history).unwrap()["balances"], json!([]));
-        let result = project(&history, &json!({"calls":[],"observations":observations})).unwrap();
+        let result = project(
+            &history,
+            &json!({"calls":[],"observations":observations}),
+            false,
+        )
+        .unwrap();
         let balances = array(&result, "balances").unwrap();
         assert_eq!(balances.len(), 3);
         for (row, n) in balances.iter().zip([1, 2, 2]) {

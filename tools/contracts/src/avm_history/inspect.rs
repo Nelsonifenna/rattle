@@ -328,7 +328,7 @@ pub(super) fn report(
     let mut graph = graph::project(blocks, &links, &sel.kind, &sel.id)?;
     gaps.extend_from_slice(array(&graph, "gaps")?);
     graph.as_object_mut().unwrap().remove("gaps");
-    let mut money = money::project(&history, &graph)?;
+    let mut money = money::project(&history, &graph, sel.reconcile)?;
     if sel.reconcile {
         money["reconciliation"] = reconcile::project(&history, &graph, &mut gaps)?;
     }

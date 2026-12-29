@@ -31,13 +31,18 @@ jq -e --slurpfile plan "$plan" '
 audit account 0
 
 snapshot=("$run/account/captures/000" --index-sha256 "$(jq -er '.captures[0]' "$run/account/request.json")")
+status=0
 inspect --snapshot "${snapshot[@]}" --from 1798445344 --account "$sender" --reconcile \
-  --out "$run/balances" > "$run/balances.json"
+  --out "$run/balances" > "$run/balances.json" || status=$?
+test "$status" = 5
 jq -e --slurpfile saved "$run/account.json" '
   .graph == $saved[0].graph and (.economics | del(.reconciliation)) == $saved[0].economics
-  and .economics.reconciliation.matched == 20' "$run/balances.json"
+  and .economics.reconciliation.matched == 16
+  and .economics.reconciliation.unresolvedTransfers == 4
+  and .economics.reconciliation.differences == 0
+  and (.gaps | length == 4 and all(.[]; .code == "UNRESOLVED_INCOMING_VALUE"))' "$run/balances.json"
 python3 -B "$(dirname "$0")/inspect_balances.py" "$run/balances" "$driver"
-audit balances 0
+audit balances 5
 
 inspect --snapshot "${snapshot[@]}" --from 1798445344 --dapp "${sender%:*}" --find-splits > "$run/routes.json"
 jq -e '.routing.sameThread == 4 and .routing.candidates == [] and .routing.split == "unverified"

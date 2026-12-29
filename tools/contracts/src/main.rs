@@ -353,10 +353,11 @@ fn main() -> ExitCode {
         let balances = &report["economics"]["reconciliation"];
         if balances.is_object() {
             eprintln!(
-                "{} currency rows matched · {} differences · {} possible overlaps · {} account blocks missing images",
+                "{} currency rows matched · {} differences · {} possible overlaps · {} unresolved transfer rows · {} account blocks missing images",
                 balances["matched"],
                 balances["differences"],
                 balances["possibleOverlaps"],
+                balances["unresolvedTransfers"],
                 balances["missingAccountImages"]
             );
         }

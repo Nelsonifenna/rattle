@@ -41,7 +41,8 @@ def main(folder):
 
     rows = []
     overlaps = []
-    matched = differences = missing = 0
+    unresolved_gaps = []
+    matched = differences = missing = unresolved_transfers = 0
     for block in history["blockAssertions"]:
         block_id = block["blockId"]
         if block_id not in scope:
@@ -53,7 +54,7 @@ def main(folder):
             return account["currencies"].setdefault(currency_id, {
                 "before": None, "after": None, "credit": 0, "debit": 0,
                 "burn": 0, "incoming": 0, "outgoing": 0,
-                "records": [], "transfers": []})
+                "records": [], "transfers": [], "unresolvedIncoming": False})
 
         for update in block["accountUpdates"]:
             account_id = address(update)
@@ -87,7 +88,17 @@ def main(folder):
                                    "debit": record["debitAmount"],
                                    "burn": record["burnAmount"]})
 
+        refused = set()
+        for callback_message in block["queueInternal"]:
+            callback = callback_message["callback"]
+            if (callback_message["location"] != "consumed" and callback is not None
+                    and callback["status"] != 0):
+                refused.add((callback["cause"], callback_message["destination"],
+                             callback_message["source"], callback_message["method"]))
+
         for index, message in enumerate(block["queueInternal"]):
+            failed = (message["messageId"], message["source"], message["destination"],
+                      message["handler"]) in refused
             for key, excluded, direction, bucket in (
                     ("source", "consumed", "out", "outgoing"),
                     ("destination", "produced", "in", "incoming")):
@@ -97,6 +108,8 @@ def main(folder):
                     value = integer(coin["amount"], "queueInternal.value.amount")
                     row = currency(accounts[message[key]], coin["currencyId"])
                     row[bucket] += value
+                    if direction == "in" and value > 0 and failed:
+                        row["unresolvedIncoming"] = True
                     row["transfers"].append({"messageId": message["messageId"],
                                              "queueIndex": index, "direction": direction,
                                              "amount": coin["amount"]})
@@ -111,7 +124,12 @@ def main(folder):
                 values = account["currencies"][currency_id]
                 before, after = values["before"] or 0, values["after"] or 0
                 residual = None
-                if complete:
+                if values["unresolvedIncoming"]:
+                    unresolved_transfers += 1
+                    unresolved_gaps.append({"code": "UNRESOLVED_INCOMING_VALUE",
+                                            "block": block_id, "account": account_id,
+                                            "currencyId": currency_id})
+                elif complete:
                     high = (before + values["credit"] + values["incoming"]
                             - after - values["debit"] - values["outgoing"])
                     shared = min(values["incoming"], sum(int(r["credit"]) for r in values["records"]
@@ -138,18 +156,24 @@ def main(folder):
 
     if overlaps != [g for g in report["gaps"] if g["code"] == "POSSIBLE_CREDIT_OVERLAP"]:
         fail("credit overlap bounds differ from independent calculation")
+    actual_unresolved = [g for g in report["gaps"]
+                         if g["code"] == "UNRESOLVED_INCOMING_VALUE"]
+    if unresolved_gaps != actual_unresolved:
+        fail("failed incoming transfer gaps differ from independent calculation")
     actual = report["economics"]["reconciliation"]
     expected = {"scope": "whole-account-block", "matched": matched,
                 "differences": differences, "possibleOverlaps": len(overlaps),
+                "unresolvedTransfers": unresolved_transfers,
                 "missingAccountImages": missing, "rows": rows}
     if actual != expected:
         for key in expected:
             if actual.get(key) != expected[key]:
                 fail(f"{key} differs from independent calculation")
-    if (overlaps or differences or missing) and report["exit"] != 5:
+    if (overlaps or differences or missing or unresolved_transfers) and report["exit"] != 5:
         fail("exit code does not reflect balance differences or missing images")
     print(f"verified {len(rows)} currency rows, {matched} matched, "
-          f"{differences} differences, {len(overlaps)} possible overlaps, {missing} incomplete account images")
+          f"{differences} differences, {len(overlaps)} possible overlaps, "
+          f"{unresolved_transfers} unresolved incoming transfers, {missing} incomplete account images")
 
 
 def challenge(folder, driver):
