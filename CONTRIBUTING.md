@@ -21,7 +21,7 @@ Run [Checks](https://github.com/ever-guild/rattle/actions/workflows/checks.yml) 
 
 ## Check the landing page
 
-[Lighthouse CI](.github/workflows/lighthouse.yml) serves [the proposed page](docs/index.html) from each pull request to `main` and runs three mobile audits in Chrome
+[Lighthouse CI](.github/workflows/lighthouse.yml) runs three mobile audits in Chrome when a pull request or push to `main` changes [the landing page](docs/index.html), [its icon](docs/rattle.svg), [the audit configuration](lighthouserc.js) or the workflow itself
 
 Chrome applies [Slow 4G and a 4× CPU slowdown](https://github.com/GoogleChrome/lighthouse/blob/main/docs/throttling.md) during each page load
 

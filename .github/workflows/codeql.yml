@@ -60,6 +60,8 @@ jobs:
       actions: read
       packages: read
     strategy:
+      # Limit each scan to four runners when several PRs build at once.
+      max-parallel: 4
       fail-fast: false
       matrix:
         language: ${{ fromJSON(needs.scope.outputs.landing == 'true' && '["javascript-typescript"]' || '["rust","actions","c-cpp","go","java-kotlin","javascript-typescript","python"]') }}

@@ -3,13 +3,14 @@ name: Lighthouse CI
 on:
   pull_request:
     branches: [main]
-  push:
-    branches: [main]
-    paths:
+    paths: &landing
       - docs/index.html
       - docs/rattle.svg
       - lighthouserc.js
       - .github/workflows/lighthouse.yml
+  push:
+    branches: [main]
+    paths: *landing
   workflow_dispatch:
 
 permissions:
