@@ -801,6 +801,6 @@ For driver development, [run from a checkout](ACCEPTANCE.md#run-the-driver-from-
 Prepared ledger rows are caller-verified facts. The caller must establish
 execution, asset and unit, and the input cell (sender, recipient and message
 hash) for each row, or supply them on the linked transaction so the ledger
-checks them; an aborted linked transaction confirms nothing. A settlement
+checks them; an aborted linked transaction returns no settlement unless the caller explicitly overrides it. A sent but undelivered message produces no confirmed settlement, and the obligation stays open until a delivery link exists. A settlement
 derived from a delivery link is native TON in nanotons only — other assets
 need independent evidence.

@@ -7,6 +7,7 @@ import {
     settlementFromDelivery,
     type Ledger,
     type LedgerEntry,
+    type LedgerLinkedTransaction,
     type LedgerSnapshot
 } from '../src/ledger.ts'
 import { deliveryInput, identify, linkDeliveries } from '../src/delivery-links.ts'
@@ -464,7 +465,7 @@ test('builds entries from a linked chain and settles by receipt', () => {
         snapshot({ account: 'c', asset: 'JET', owner: 'carol', before: 0n, after: 60n }),
         snapshot({ account: 'a', asset: 'TON', before: 10n, after: 9n })
     ]
-    const transactions = [
+    const transactions: LedgerLinkedTransaction[] = [
         {
             id: 'tx0',
             position: 11,
@@ -520,7 +521,18 @@ test('builds entries from a linked chain and settles by receipt', () => {
                     unit: 'nanotons',
                     owner: 'bob',
                     kind: 'instruction' as const,
-                    amount: -100n
+                    amount: -60n
+                },
+                {
+                    id: 'b-return-debit',
+                    account: 'b',
+                    owner: 'bob',
+                    asset: 'JET',
+                    unit: 'nanotons',
+                    kind: 'instruction',
+                    amount: -40n,
+                    senderTransaction: 'tx2',
+                    recipientTransaction: 'tx3'
                 }
             ]
         },
@@ -570,6 +582,7 @@ test('builds entries from a linked chain and settles by receipt', () => {
     assert.equal(group(ledger, 'alice', 'JET').difference, 0n)
     assert.equal(group(ledger, 'carol', 'JET').outstanding, 0n)
     assert.equal(group(ledger, 'carol', 'JET').difference, 0n)
+    assert.equal(group(ledger, 'bob', 'JET').difference, 0n)
     assert.equal(group(ledger, 'alice', 'TON').fee, -1n)
     assert.equal(group(ledger, 'alice', 'TON').credit, 0n)
     const withoutClosing = snapshots.filter((row) => row.account !== 'c')
@@ -586,7 +599,42 @@ test('builds entries from a linked chain and settles by receipt', () => {
         entriesFromLinkedTransactions([...transactions, transactions[3]], snapshots)
     )
     assert.equal(group(repeated, 'carol', 'JET').confirmed, 60n)
+    assert.throws(
+        () =>
+            entriesFromLinkedTransactions(
+                transactions.map((t) =>
+                    t.id === 'tx2'
+                        ? {
+                              ...t,
+                              entries: t.entries.map((e) =>
+                                  e.id === 'b-in' ? ({ ...e, recipientTransaction: 'tx1' } as any) : e
+                              )
+                          }
+                        : t
+                ),
+                snapshots
+            ),
+        /recipient transaction/
+    )
+    assert.throws(
+        () =>
+            entriesFromLinkedTransactions(
+                transactions.map((t) =>
+                    t.id === 'tx1'
+                        ? {
+                              ...t,
+                              entries: t.entries.map((e) =>
+                                  e.id === 'send' ? ({ ...e, senderTransaction: 'tx2' } as any) : e
+                              )
+                          }
+                        : t
+                ),
+                snapshots
+            ),
+        /sender transaction/
+    )
 })
+
 test('detects credits on the wrong account, owner or asset', () => {
     const snapshots = [
         snapshot({ account: 'a1', before: 0n, after: 0n }),
@@ -1318,7 +1366,7 @@ test('saved transaction delivery links bind the A B C settlement chain', () => {
                 position: 15,
                 link: deliverLink,
                 snapshot: creditSnapshot
-            }),
+            })!,
             returned: settlementFromDelivery({
                 id: 'return',
                 kind: 'return',
@@ -1334,7 +1382,7 @@ test('saved transaction delivery links bind the A B C settlement chain', () => {
                 position: 16,
                 link: returnLink,
                 snapshot: aSnap
-            })
+            })!
         }
     }
     const records = makeRows(deliver, returned, a, 'a')
@@ -1419,7 +1467,7 @@ test('saved transaction delivery links bind the A B C settlement chain', () => {
         position: 15,
         link: oneLinks[0],
         snapshot: oneSnap
-    })
+    })!
     assert.equal(oneCredit.amount, 1n)
     const oneReturn = settlementFromDelivery({
         id: 'back',
@@ -1436,7 +1484,7 @@ test('saved transaction delivery links bind the A B C settlement chain', () => {
         position: 16,
         snapshot: aSnap,
         link: oneLinks[1]
-    })
+    })!
     assert.equal(oneCredit.recipientTransaction, oneReturn.senderTransaction)
     assert.throws(
         () => reconcileLedger(window, [oneSnap, aSnap, feeSnap], [due, oneCredit, ret, fee]),
@@ -2169,9 +2217,9 @@ test('a delivered settlement is native TON in nanotons only', () => {
         position: 15,
         link: {} as never
     }
-    assert.throws(() => settlementFromDelivery({ ...base, asset: 'jetton', unit: 'nanotons' }), /native TON/)
-    assert.throws(() => settlementFromDelivery({ ...base, asset: 'TON', unit: 'coins' }), /native TON/)
-    assert.throws(() => settlementFromDelivery({ ...base, asset: ' TON ', unit: ' nanotons ' }))
+    assert.throws(() => settlementFromDelivery({ ...base, asset: 'jetton', unit: 'nanotons' })!, /native TON/)
+    assert.throws(() => settlementFromDelivery({ ...base, asset: 'TON', unit: 'coins' })!, /native TON/)
+    assert.throws(() => settlementFromDelivery({ ...base, asset: ' TON ', unit: ' nanotons ' })!)
 })
 
 test('only a return from the beneficiary closes the remaining obligation', () => {
@@ -2382,4 +2430,329 @@ test('entry comparison reports missing IDs and keeps equal-position ordering det
     )
     assert.equal(changes[0].actual, undefined)
     assert.equal(changes[1].expected, undefined)
+})
+
+test('the same delivered credit cited again without settles is refused', () => {
+    const delivery = {
+        sender: 'B',
+        recipient: 'C',
+        messageHash: 'hash-bc-60',
+        senderTransaction: 'tx-b',
+        recipientTransaction: 'tx-c',
+        outputIndex: 0
+    }
+    const obligation = entry({
+        id: 'obl-bc',
+        kind: 'obligation',
+        account: 'C',
+        owner: 'C',
+        amount: 60n,
+        sender: 'B',
+        recipient: 'C',
+        messageHash: 'hash-bc-60'
+    })
+    const settling = entry({
+        id: 'credit-bc-1',
+        kind: 'credit',
+        account: 'C',
+        owner: 'C',
+        amount: 60n,
+        settles: 'obl-bc',
+        ...delivery
+    })
+    const again = entry({
+        id: 'credit-bc-2',
+        kind: 'credit',
+        account: 'C',
+        owner: 'C',
+        amount: 60n,
+        ...delivery
+    })
+    assert.throws(
+        () =>
+            reconcileLedger(
+                window,
+                [snapshot({ account: 'C', owner: 'C', before: 0n, after: 60n })],
+                [obligation, settling, again]
+            ),
+        /claim the same delivered message/
+    )
+})
+
+test('the same delivered credit cited before its settlement is refused', () => {
+    const delivery = {
+        sender: 'B',
+        recipient: 'C',
+        messageHash: 'hash-bc-60',
+        senderTransaction: 'tx-b',
+        recipientTransaction: 'tx-c',
+        outputIndex: 0
+    }
+    const obligation = entry({
+        id: 'obl-bc',
+        kind: 'obligation',
+        account: 'C',
+        owner: 'C',
+        amount: 60n,
+        sender: 'B',
+        recipient: 'C',
+        messageHash: 'hash-bc-60'
+    })
+    const first = entry({
+        id: 'credit-bc-1',
+        kind: 'credit',
+        account: 'C',
+        owner: 'C',
+        amount: 60n,
+        ...delivery
+    })
+    const settling = entry({
+        id: 'credit-bc-2',
+        kind: 'credit',
+        account: 'C',
+        owner: 'C',
+        amount: 60n,
+        settles: 'obl-bc',
+        ...delivery
+    })
+    assert.throws(
+        () =>
+            reconcileLedger(
+                window,
+                [snapshot({ account: 'C', owner: 'C', before: 0n, after: 60n })],
+                [obligation, first, settling]
+            ),
+        /claim the same delivered message/
+    )
+})
+
+test('the same delivered credit cited twice without settles is refused', () => {
+    const delivery = {
+        sender: 'B',
+        recipient: 'C',
+        messageHash: 'hash-bc-60',
+        senderTransaction: 'tx-b',
+        recipientTransaction: 'tx-c',
+        outputIndex: 0
+    }
+    const first = entry({
+        id: 'credit-bc-1',
+        kind: 'credit',
+        account: 'C',
+        owner: 'C',
+        amount: 60n,
+        ...delivery
+    })
+    const again = entry({
+        id: 'credit-bc-2',
+        kind: 'credit',
+        account: 'C',
+        owner: 'C',
+        amount: 60n,
+        ...delivery
+    })
+    assert.throws(
+        () =>
+            reconcileLedger(
+                window,
+                [snapshot({ account: 'C', owner: 'C', before: 0n, after: 60n })],
+                [first, again]
+            ),
+        /claim the same delivered message/
+    )
+})
+
+test('two different delivered credits both confirm', () => {
+    const first = entry({
+        id: 'credit-bc-1',
+        kind: 'credit',
+        account: 'C',
+        owner: 'C',
+        amount: 60n,
+        sender: 'B',
+        recipient: 'C',
+        messageHash: 'hash-bc-60',
+        senderTransaction: 'tx-b',
+        recipientTransaction: 'tx-c',
+        outputIndex: 0
+    })
+    const second = entry({
+        id: 'credit-bc-2',
+        kind: 'credit',
+        account: 'C',
+        owner: 'C',
+        amount: 40n,
+        sender: 'B',
+        recipient: 'C',
+        messageHash: 'hash-bc-40',
+        senderTransaction: 'tx-b2',
+        recipientTransaction: 'tx-c2',
+        outputIndex: 0
+    })
+    const result = reconcileLedger(
+        window,
+        [snapshot({ account: 'C', owner: 'C', before: 0n, after: 100n })],
+        [first, second]
+    )
+    assert.equal(result.groups.find((g) => g.owner === 'C')?.confirmed, 100n)
+})
+
+test('a delivery from another sender does not close an obligation', () => {
+    assert.throws(
+        () =>
+            reconcileLedger(
+                window,
+                [snapshot({ account: 'B', owner: 'B', before: 0n, after: 100n })],
+                [
+                    entry({
+                        id: 'obl-ab',
+                        kind: 'obligation',
+                        evidence: ['delivery'],
+                        account: 'B',
+                        owner: 'B',
+                        amount: 100n,
+                        sender: 'A',
+                        recipient: 'B',
+                        messageHash: 'hash-ab',
+                        senderTransaction: 'tx-a',
+                        transfer: 'transfer-ab'
+                    }),
+                    entry({
+                        id: 'credit-db',
+                        kind: 'credit',
+                        account: 'B',
+                        owner: 'B',
+                        amount: 100n,
+                        settles: 'obl-ab',
+                        sender: 'D',
+                        recipient: 'B',
+                        messageHash: 'hash-db',
+                        senderTransaction: 'tx-d',
+                        outputIndex: 0,
+                        recipientTransaction: 'tx-b',
+                        transfer: 'transfer-ab'
+                    })
+                ]
+            ),
+        /does not match the sender or message/
+    )
+})
+
+test('a delivery from another sender does not close an obligation without a message hash', () => {
+    assert.throws(
+        () =>
+            reconcileLedger(
+                window,
+                [snapshot({ account: 'B', owner: 'B', before: 0n, after: 100n })],
+                [
+                    entry({
+                        id: 'obl-ab',
+                        kind: 'obligation',
+                        evidence: ['delivery'],
+                        account: 'B',
+                        owner: 'B',
+                        amount: 100n,
+                        sender: 'A',
+                        recipient: 'B',
+                        transfer: 'transfer-ab'
+                    }),
+                    entry({
+                        id: 'credit-db',
+                        kind: 'credit',
+                        account: 'B',
+                        owner: 'B',
+                        amount: 100n,
+                        settles: 'obl-ab',
+                        sender: 'D',
+                        recipient: 'B',
+                        messageHash: 'hash-db',
+                        senderTransaction: 'tx-d',
+                        outputIndex: 0,
+                        recipientTransaction: 'tx-b',
+                        transfer: 'transfer-ab'
+                    })
+                ]
+            ),
+        /does not match the sender or message/
+    )
+})
+
+test('a settlement naming a different message hash is refused', () => {
+    assert.throws(
+        () =>
+            reconcileLedger(
+                window,
+                [snapshot({ account: 'B', owner: 'B', before: 0n, after: 100n })],
+                [
+                    entry({
+                        id: 'obl-ab',
+                        kind: 'obligation',
+                        evidence: ['delivery'],
+                        account: 'B',
+                        owner: 'B',
+                        amount: 100n,
+                        sender: 'A',
+                        recipient: 'B',
+                        messageHash: 'hash-ab',
+                        senderTransaction: 'tx-a',
+                        transfer: 'transfer-ab'
+                    }),
+                    entry({
+                        id: 'credit-ab',
+                        kind: 'credit',
+                        account: 'B',
+                        owner: 'B',
+                        amount: 100n,
+                        settles: 'obl-ab',
+                        sender: 'A',
+                        recipient: 'B',
+                        messageHash: 'hash-other',
+                        senderTransaction: 'tx-a',
+                        outputIndex: 0,
+                        recipientTransaction: 'tx-b',
+                        transfer: 'transfer-ab'
+                    })
+                ]
+            ),
+        /incomplete delivery evidence|does not match the sender or message/
+    )
+})
+
+test('a delivery from the named sender and message still closes an obligation', () => {
+    const result = reconcileLedger(
+        window,
+        [snapshot({ account: 'B', owner: 'B', before: 0n, after: 100n })],
+        [
+            entry({
+                id: 'obl-ab',
+                kind: 'obligation',
+                evidence: ['delivery'],
+                account: 'B',
+                owner: 'B',
+                amount: 100n,
+                sender: 'A',
+                recipient: 'B',
+                messageHash: 'hash-ab',
+                senderTransaction: 'tx-a',
+                transfer: 'transfer-ab'
+            }),
+            entry({
+                id: 'credit-ab',
+                kind: 'credit',
+                account: 'B',
+                owner: 'B',
+                amount: 100n,
+                settles: 'obl-ab',
+                sender: 'A',
+                recipient: 'B',
+                messageHash: 'hash-ab',
+                senderTransaction: 'tx-a',
+                outputIndex: 0,
+                recipientTransaction: 'tx-b',
+                transfer: 'transfer-ab'
+            })
+        ]
+    )
+    assert.equal(result.groups.find((g) => g.owner === 'B')?.confirmed, 100n)
+    assert.equal(result.groups.find((g) => g.owner === 'B')?.outstanding, 0n)
 })

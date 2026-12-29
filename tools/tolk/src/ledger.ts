@@ -880,7 +880,7 @@ function openObligationAmounts(
     // as the return to A), never two movements.
     const deliveries = new Map<string, string>()
     for (const entry of entries) {
-        if (entry.settles === undefined) continue
+        if (entry.kind !== 'credit' && entry.kind !== 'return') continue
         const identities = [
             entry.messageHash === undefined ? undefined : 'message:' + entry.messageHash,
             entry.senderTransaction === undefined || entry.outputIndex === undefined
@@ -1023,18 +1023,56 @@ function openObligationAmounts(
             throw new Error(
                 `ledger entry ${entry.id} settlement direction does not match obligation ${target.id}`
             )
+        const directSender =
+            target.sender !== undefined && target.sender !== target.account ? target.sender : undefined
+        const expectedSender = directSender
+        const expectedMessage = directSender !== undefined ? target.messageHash : undefined
+        const carriesDelivery =
+            entry.messageHash !== undefined ||
+            entry.senderTransaction !== undefined ||
+            entry.recipientTransaction !== undefined ||
+            entry.outputIndex !== undefined
+        if (
+            entry.kind === 'credit' &&
+            entry.account === target.account &&
+            target.recipient === target.account &&
+            target.evidence.includes('delivery') &&
+            carriesDelivery &&
+            ((expectedSender !== undefined &&
+                entry.sender !== expectedSender &&
+                entry.openingSender !== expectedSender) ||
+                (expectedMessage !== undefined &&
+                    entry.messageHash !== expectedMessage &&
+                    entry.openingMessageHash !== expectedMessage) ||
+                (directSender !== undefined &&
+                    target.senderTransaction !== undefined &&
+                    entry.sender === directSender &&
+                    entry.senderTransaction !== target.senderTransaction &&
+                    entry.openingSender !== directSender))
+        ) {
+            throw new Error(
+                `ledger entry ${entry.id} does not match the sender or message of obligation ${target.id} (opening binding)`
+            )
+        }
         if (!confirmedIds.has(entry.id)) continue
         const remaining = (open.get(target.id) as bigint) - entry.amount
         if ((target.amount > 0n && remaining < 0n) || (target.amount < 0n && remaining > 0n))
             throw new Error(`ledger entry ${entry.id} over-settles obligation ${target.id}`)
         open.set(target.id, remaining)
     }
+    const settlementsByObligation = new Map<string, LedgerEntry[]>()
+    for (const entry of entries) {
+        if (entry.settles === undefined) continue
+        const group = settlementsByObligation.get(entry.settles) ?? []
+        group.push(entry)
+        settlementsByObligation.set(entry.settles, group)
+    }
     for (const target of entries.filter((e) => e.kind === 'obligation')) {
-        const credits = entries.filter(
-            (e) => e.settles === target.id && e.kind === 'credit' && e.recipientTransaction
+        const credits = (settlementsByObligation.get(target.id) ?? []).filter(
+            (e) => e.kind === 'credit' && e.recipientTransaction
         )
-        for (const e of entries.filter(
-            (x) => x.settles === target.id && x.kind === 'return' && x.senderTransaction
+        for (const e of (settlementsByObligation.get(target.id) ?? []).filter(
+            (x) => x.kind === 'return' && x.senderTransaction
         ))
             if (credits.length && !credits.some((c) => c.recipientTransaction === e.senderTransaction))
                 throw new Error(
@@ -1316,18 +1354,23 @@ export function entriesFromLinkedTransactions(
             }
             if (
                 entry.recipientTransaction !== undefined &&
+                entry.kind !== 'instruction' &&
                 entry.recipientTransaction.trim() !== transaction.id
             )
                 throw new Error(
                     `ledger entry ${entry.id} recipient transaction does not match its transaction`
                 )
             if (entry.senderTransaction !== undefined) {
-                const parent =
-                    transaction.parentId === undefined ? undefined : byId.get(transaction.parentId.trim())
-                if (parent === undefined || entry.senderTransaction.trim() !== parent.id)
+                const parent = byId.get(transaction.parentId ?? '')
+                const expectedSenderTransaction = entry.kind === 'instruction' ? transaction.id : parent?.id
+                if (
+                    expectedSenderTransaction === undefined ||
+                    entry.senderTransaction.trim() !== expectedSenderTransaction
+                ) {
                     throw new Error(
-                        `ledger entry ${entry.id} sender transaction is not its parent transaction`
+                        'ledger entry ' + entry.id + ' sender transaction is not its parent transaction'
                     )
+                }
             }
         }
     }
@@ -1362,6 +1405,7 @@ export function entriesFromLinkedTransactions(
 }
 
 export interface DeliveredSettlement {
+    aborted?: boolean
     id: string
     kind: 'credit' | 'return'
     settles: string
@@ -1387,7 +1431,10 @@ export interface DeliveredSettlement {
 // balance evidence stay distinct: 'delivery' for the linked message,
 // 'execution' and 'receipt' only when a recipient transaction executed
 // it, and 'snapshot' only with a matching after snapshot.
-export function settlementFromDelivery(input: DeliveredSettlement): LedgerEntry {
+export function settlementFromDelivery(input: DeliveredSettlement): LedgerEntry | undefined {
+    if (input.aborted ?? input.link.aborted) {
+        return undefined
+    }
     const { link } = input
     if (input.asset.trim() !== 'TON' || input.unit.trim() !== 'nanotons')
         throw new Error(
