@@ -17,13 +17,18 @@
   const status = document.querySelector('header')
   const repo = 'ever-guild/rattle'
   async function load(url) {
-    const response = await fetch(url, { credentials: 'omit' })
+    const response = await fetch(url, { credentials: 'omit', cache: 'no-store' })
     if (!response.ok) throw new Error('GitHub returned ' + response.status)
     return response
   }
-  try {
+  async function preview() {
     if (!/^[1-9]\d{0,8}$/.test(id)) throw new Error('Use ?pr= followed by a pull request number')
     const pr = await (await load(`https://api.github.com/repos/${repo}/pulls/${id}`)).json()
+    if (pr.merged) return location.replace('../')
+    if (pr.state !== 'open') {
+      status.textContent = 'Preview unavailable. This pull request is closed.'
+      return
+    }
     const sha = pr.head.sha
     if (!/^[a-f0-9]{40}$/.test(sha)) throw new Error('Invalid revision')
     const base = `https://raw.githubusercontent.com/${repo}/${sha}/docs/`
@@ -34,8 +39,9 @@
     status.replaceChildren('Unreviewed preview · ', link)
     // Keep PR scripts in an opaque origin, separate from the published site.
     document.querySelector('iframe').srcdoc = '<!doctype html><base href="' + base + '">' + html
-  } catch (error) {
-    status.textContent = 'Preview unavailable. ' + error.message
   }
+  preview().catch(error => {
+    status.textContent = 'Preview unavailable. ' + error.message
+  })
 </script>
 </html>
