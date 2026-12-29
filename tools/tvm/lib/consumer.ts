@@ -30,6 +30,12 @@ const projects = {
 function library(dir: keyof typeof projects): Files {
     const source = join(root, dir, 'src')
     const project = dir + '/antt-project.json'
+    requireEvidence(
+        lstatSync(join(root, dir)).isDirectory() &&
+            lstatSync(source).isDirectory() &&
+            lstatSync(join(root, project)).isFile(),
+        'Invalid library root ' + dir
+    )
     const files: Files = new Map([[project, readFileSync(join(root, project))]])
     requireEvidence(
         canonical(parse(files.get(project)!)) === canonical(projects[dir]),
@@ -38,23 +44,31 @@ function library(dir: keyof typeof projects): Files {
     for (const entry of readdirSync(source, { recursive: true, withFileTypes: true })) {
         if (entry.isDirectory()) continue
         const path = join(entry.parentPath, entry.name)
-        if (entry.isSymbolicLink())
+        if (entry.isSymbolicLink()) {
+            const resolved = relative(join(root, 'antt/third_party'), realpathSync(path))
+            const [donor, ...suffix] = resolved.split('/')
             requireEvidence(
-                dir.startsWith('antt/lib') && realpathSync(path).startsWith(join(root, 'antt/third_party/')),
+                dir.startsWith('antt/lib') &&
+                    ['batteries', 'cubical', 'lean4', 'mathlib', 'redtt'].includes(donor) &&
+                    suffix.join('/') === relative(join(root, 'antt'), path),
                 'Unexpected source link'
             )
-        else requireEvidence(entry.isFile(), 'Unexpected AnTT source')
-        if (entry.name.endsWith('.antt')) files.set(relative(root, path), readFileSync(path))
+        } else requireEvidence(entry.isFile(), 'Unexpected AnTT source')
+        requireEvidence(!files.has(relative(root, path)), 'Duplicate AnTT source')
+        files.set(relative(root, path), readFileSync(path))
     }
     return files
 }
 
-function tree(files: Files) {
+export function tree(files: Files) {
     return hash(
         [...files.keys()]
             .sort((a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b)))
             .map((path) => {
-                requireEvidence(!/[\t\r\n]/.test(path), 'Invalid source path')
+                requireEvidence(
+                    !/[\t\r\n\\]/.test(path) && !path.split('/').some((p) => !p || p === '.' || p === '..'),
+                    'Invalid source path'
+                )
                 const bytes = files.get(path)!
                 return path + '\t' + bytes.length + '\t' + hash(bytes) + '\n'
             })
@@ -108,7 +122,7 @@ type Spec<T extends Witness> = {
     schema: string
     modules: string[]
     build: (raw: Buffer) => { generated: Generated; witness: T }
-    inspect?: (types: Map<string, string>, record: T) => void
+    inspect?: (types: Map<string, string>, record: T, output: string) => void
 }
 
 type Phase = 'consumer' | 'core'
@@ -175,17 +189,59 @@ function coreRejected(stderr: string) {
     )
 }
 
-function call(dir: string, file: string, args: string[], phase: Phase) {
+export const checkerTimeoutMs = 240000
+function invoke(dir: string, file: string, args: string[], phase: Phase) {
     const result = spawnSync(resolve(file), args, {
         cwd: join(dir, 'tvm-model/consumer'),
         encoding: 'utf8',
-        timeout: 240000,
+        timeout: checkerTimeoutMs,
         // --show repeats each root's dependency closure. The quantified
-        // P03–P05 roots alone print 18 MiB before the concrete claim.
-        maxBuffer: phase === 'core' ? 32 << 20 : 4 << 20,
+        // P01–P09 roots print about 35 MiB before the concrete claims.
+        maxBuffer: phase === 'core' ? 96 << 20 : 4 << 20,
         env: { ...process.env, ANTT_CACHE_DIR: join(dir, 'cache') }
     })
     if (result.error) throw new CheckFailure(phase, 5, result.error.message)
+    return result
+}
+
+// Each deliberately false statement lives in a separate module. A
+// failure elsewhere, an unresolved premise or an interrupted checker
+// cannot stand in for the expected kernel judgment at that statement.
+export function refusals(dir: string, checker: string, names: string[]) {
+    const result = invoke(dir, checker, ['check', '--no-cache', 'src'], 'consumer')
+    const lines = (result.stdout + result.stderr).split('\n')
+    requireEvidence(result.status === 1, 'False statements were not rejected')
+    for (const name of names) {
+        const diagnostic = lines.find(
+            (line) => line.startsWith('src/' + name + '.antt:') && line.includes('TypeMismatch:')
+        )
+        requireEvidence(
+            diagnostic,
+            'Missing TypeMismatch in ' +
+                name +
+                ': ' +
+                lines
+                    .filter((l) => l.includes(name + '.antt'))
+                    .join(' ')
+                    .slice(0, 400)
+        )
+    }
+}
+
+export function missingMount(dir: string, checker: string) {
+    const result = invoke(dir, checker, ['check', '--no-cache', 'src'], 'consumer')
+    const log = result.stdout + result.stderr
+    requireEvidence(
+        result.status === 2 &&
+            /cannot mount .*\/antt\/lib\/native at "native": cannot read its antt-project\.json: No such file or directory/.test(
+                log
+            ),
+        'Expected a missing native mount: ' + log.slice(0, 500)
+    )
+}
+
+function call(dir: string, file: string, args: string[], phase: Phase) {
+    const result = invoke(dir, file, args, phase)
     if (result.status === 0) return result.stdout + result.stderr
     // Keep stderr before the potentially long list of successfully checked roots.
     const detail = result.stderr + result.stdout
@@ -237,7 +293,7 @@ export function checkRoots(output: string, roots: string[]) {
     if (!lines.includes('passed')) throw new CheckFailure('core', 5, 'Missing kernel verdict')
     const types = new Map<string, string>()
     for (const name of roots) {
-        const header = '"' + name + '" : '
+        const header = '"' + name + (name === 'TvmConsumer.P06.independent' ? '" {ℓ} : ' : '" : ')
         const pos = lines.findIndex((line) => line.startsWith(header))
         if (pos < 0 || !lines[pos + 1]?.endsWith('axioms: none'))
             throw new CheckFailure('core', 3, 'Missing or conditional root ' + name)
@@ -253,7 +309,7 @@ export function checkProject(
     core: string,
     consumerModules: string[],
     roots: string[],
-    inspect?: (types: Map<string, string>) => void
+    inspect?: (types: Map<string, string>, output: string) => void
 ) {
     const checkerSha256 = digest(checker),
         coreCheckerSha256 = digest(core)
@@ -290,7 +346,7 @@ export function checkProject(
         )
     )
     const types = checkRoots(output, roots)
-    inspect?.(types)
+    inspect?.(types, output)
     requireEvidence(
         digest(checker) === checkerSha256 && digest(core) === coreCheckerSha256,
         'Checker changed during verification'
@@ -352,8 +408,8 @@ export function consumer<T extends Witness>({
     function check(raw: Buffer, checker: string, core: string, output: string) {
         const { record, digests } = withConsumer(raw, (dir, record, audit) => ({
             record,
-            digests: checkProject(dir, audit, checker, core, modules, record.roots, (types) =>
-                inspect?.(types, record)
+            digests: checkProject(dir, audit, checker, core, modules, record.roots, (types, output) =>
+                inspect?.(types, record, output)
             )
         }))
         const saved = Buffer.from(JSON.stringify(record, null, 2) + '\n')

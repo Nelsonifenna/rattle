@@ -6,7 +6,7 @@ import { Failure, hash } from './lib/data.ts'
 import { capture, corpus, Divergence, mixedFile } from './lib/mixed.ts'
 import { lock } from './lib/sources.ts'
 
-const scope = 'cp0-arith-v1 P01 through P05 and 280 concrete program traces'
+const scope = 'cp0-arith-v1 P01 through P09 and 280 byte-indexed program results'
 function usage(): never {
     throw new Failure(
         2,

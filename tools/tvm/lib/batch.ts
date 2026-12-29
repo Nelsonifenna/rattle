@@ -2,7 +2,8 @@ import { identity, requireEvidence } from './data.ts'
 import { checkProject, CheckFailure, sources, stage } from './consumer.ts'
 import { envelopeRoots } from './p01.ts'
 import { decoderRoots, instance, operation } from './p02.ts'
-import { checkStatements, ruleRoots } from './obligations.ts'
+import { conclusion, conclusionType } from './conclusion.ts'
+import { checkRunStatements, ruleRoots, runRoots } from './obligations.ts'
 import { checkStack, claimType, execution, ruleAdapter, ruleSchema, stackTerm } from './rules.ts'
 import { decode, type Request, type StackItem } from './profile.ts'
 import { run } from './run.ts'
@@ -114,7 +115,11 @@ function product(terms: string[], separator: string): string {
 export function batch(programs: Request[]) {
     requireEvidence(programs.length > 0 && programs.length <= 280, 'Invalid batch size')
     const generated: Record<string, string> = {}
-    const imports = ['from TvmConsumer.P02 use Claim', 'use TvmConsumer.Moves as M'],
+    const imports = [
+            'from TvmConsumer.P02 use Claim',
+            'use TvmConsumer.Moves as M',
+            'use TvmConsumer.P09 as Q'
+        ],
         claims: string[] = [],
         terms: string[] = []
     for (const [i, input] of programs.entries()) {
@@ -130,18 +135,20 @@ export function batch(programs: Request[]) {
         )
         const candidate = run(raw)
         generated['Execution' + i] = execution(candidate, witness.instructions, String(i)).source
+        generated['Outcome' + i] = conclusion(candidate, String(i))
         generated['Trial' + i] = ground(candidate, witness.instructions, i)
         checkTraceInput(generated['Trial' + i], input, i)
         imports.push(
             `use TvmConsumer.Literal${i} as L${i}`,
             `use TvmConsumer.Listing${i} as R${i}`,
             `use TvmConsumer.Trial${i} as T${i}`,
-            `use TvmConsumer.Execution${i} as E${i}`
+            `use TvmConsumer.Execution${i} as E${i}`,
+            `use TvmConsumer.Outcome${i} as O${i}`
         )
         claims.push(
-            `(Claim L${i}.input L${i}.code ${witness.byteLength} ${witness.instructionCount} R${i}.expected R${i}.listing × T${i}.Trace × M.Claim ${input.fuel} ${input.gasLimit} L${i}.input E${i}.initial E${i}.moves)`
+            `(Claim L${i}.input L${i}.code ${witness.byteLength} ${witness.instructionCount} R${i}.expected R${i}.listing × T${i}.Trace × M.Claim ${input.fuel} ${input.gasLimit} L${i}.input E${i}.initial E${i}.moves × Q.Claim Q.cp0-arith-v1 19 Q.oracle60-v1 ${input.fuel} ${input.gasLimit} L${i}.input E${i}.initial E${i}.moves O${i}.expected)`
         )
-        terms.push(`(R${i}.checked, T${i}.checked, E${i}.checked)`)
+        terms.push(`(R${i}.checked, T${i}.checked, E${i}.checked, O${i}.checked)`)
     }
     generated.Batch =
         imports.join('\n') +
@@ -154,10 +161,10 @@ export function batch(programs: Request[]) {
 }
 
 // Read the actual product printed by --show. Repeating one well-typed
-// triple in place of another could otherwise pass both kernels.
+// claim in place of another could otherwise pass both kernels.
 export function checkBatchType(type: string, inputs: Request[]) {
     const atoms = type.replace(/[()]/g, '').split(' × ')
-    if (atoms.length !== inputs.length * 3)
+    if (atoms.length !== inputs.length * 4)
         throw new CheckFailure('core', 3, 'Missing or extra program in batch')
     for (const [i, input] of inputs.entries()) {
         const size = input.codeBocHex.length / 2 - 13
@@ -172,9 +179,10 @@ export function checkBatchType(type: string, inputs: Request[]) {
             '"TvmConsumer.Listing' + i + '.listing"'
         ].join(' ')
         if (
-            atoms[3 * i] !== expected ||
-            atoms[3 * i + 1] !== '"TvmConsumer.Trial' + i + '.Trace"' ||
-            atoms[3 * i + 2] !== claimType(input, String(i)).replace(/[()]/g, '')
+            atoms[4 * i] !== expected ||
+            atoms[4 * i + 1] !== '"TvmConsumer.Trial' + i + '.Trace"' ||
+            atoms[4 * i + 2] !== claimType(input, String(i)).replace(/[()]/g, '') ||
+            atoms[4 * i + 3] !== conclusionType(input, String(i)).replace(/[()]/g, '')
         )
             throw new CheckFailure('core', 3, 'Wrong batch claim for ' + input.case)
     }
@@ -185,6 +193,7 @@ export const batchRoots = [
     ...envelopeRoots.filter((name) => name !== 'TvmConsumer.Literal.checked'),
     ...decoderRoots,
     ...ruleRoots,
+    ...runRoots,
     batchRoot
 ]
 export function batchReport(programs: Request[], tools?: { checker: string; core: string }) {
@@ -198,6 +207,7 @@ export function batchReport(programs: Request[], tools?: { checker: string; core
         'tvm-model/schemas/mixed-captures.schema.json',
         'tvm-model/schemas/capture.schema.json',
         'tools/tvm/lib/batch.ts',
+        'tools/tvm/lib/conclusion.ts',
         'tools/tvm/lib/generator.ts'
     ])
     const generatedSha256 = identity(generated)
@@ -211,11 +221,16 @@ export function batchReport(programs: Request[], tools?: { checker: string; core
         'P04',
         'P05',
         'Moves',
+        'P06',
+        'P07',
+        'P08',
+        'P09',
+        'Published',
         ...Object.keys(generated)
     ]
     const digests = stage(files, generated, (dir, audit) =>
-        checkProject(dir, audit, checker, core, modules, batchRoots, (types) => {
-            checkStatements(types)
+        checkProject(dir, audit, checker, core, modules, batchRoots, (types, output) => {
+            checkRunStatements(types, output)
             checkBatchType(types.get(batchRoot)!, programs)
         })
     )

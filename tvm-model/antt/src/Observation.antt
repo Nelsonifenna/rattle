@@ -1,0 +1,115 @@
+from Prim.Native.Nat use ℕ, ◌+◌
+from native.Int use computes, linear, neg_succ, of_nat, ℤ
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, ◌∙◌, ◌≡◌
+from tvm.Cells use Cell, ordinary
+from tvm.Gas use complement, left
+from tvm.Program use
+    Destination, Event, Move, State, depleted, failed, quit, resume, succeeded, unsupported
+from tvm.Run use Runs, Stop, last, more, result, stop, unique
+use tvm.Step as S
+from tvm.Values use Stack, exception, integer
+
+-- Only a VM halt has codes or output cells. Both cell values and the
+-- presence of the snapshot are explicit in the type of the observation.
+pub data Observation : Type 0 where
+  halted : ℤ → ℤ → ℕ → ℤ → Stack → Cell → Cell → Bool → Option (Cell × Cell) → Observation
+  cutoff : State → Observation
+  outside : ℕ → Observation
+
+abbrev pub empty : Cell
+empty = ordinary 0 0 []
+
+abbrev pub finish : ℕ → ℕ → ℤ → Stack → Bool → Observation
+finish limit paid raw xs commit =
+    halted raw (complement raw) paid (left limit paid) xs empty empty commit
+      (cond commit (some (empty, empty)) none)
+
+unfoldable pub observe : ℕ → Destination → Observation
+observe _ (resume s) = cutoff s
+observe limit (succeeded _ g xs) = finish limit g (neg_succ 0) xs true
+observe limit (failed _ g why) =
+    finish limit g (neg_succ (exception why)) [ integer (of_nat 0) ] false
+observe limit (depleted _ g) = finish limit g (of_nat 13) [ integer (of_nat g) ] false
+observe _ (unsupported pc) = outside pc
+
+-- Count the actual commit transitions. A pending RET and an exhausted
+-- instruction never contribute one, even if they are the last event.
+abbrev pub writes : Event → ℕ
+writes quit = 1
+writes _ = 0
+
+abbrev pub commits : List Move → ℕ
+commits [] = 0
+commits (m ∷ ms) = writes m.0 + commits ms
+
+abbrev pub snapshot : Destination → ℕ
+snapshot (succeeded _ _ _) = 1
+snapshot _ = 0
+
+write-step : (limit : ℕ) (s : State) (m : Move) → S.Step limit s m → writes m.0 ≡ snapshot m.1
+write-step _ _ _ (S.perform _ _ _) = refl
+write-step _ _ _ (S.raise _ _ _ _) = refl
+write-step _ _ _ (S.short-transfer _ _ _ _) = refl
+write-step _ _ _ (S.short-instruction _ _) = refl
+write-step _ _ _ (S.return _) = refl
+write-step _ _ _ (S.short-return _) = refl
+write-step _ _ _ S.commit = refl
+write-step _ _ _ S.unhandled = refl
+
+pub counted : (limit fuel : ℕ) (d : Destination) (ms : List Move) (out : Destination)
+    → Runs limit fuel d ms out
+    → snapshot d + commits ms ≡ snapshot out
+counted _ _ _ _ _ (stop _) = omega
+counted limit _ _ _ out (more {fuel} {s} {m} {ms} step rest) =
+    omega (write-step limit s m step, counted limit fuel m.1 ms out rest)
+
+-- Specify the visible code independently from the raw code. In
+-- particular an ordinary exception has a negative raw code, whereas
+-- gas exhaustion has raw 13 and exposes the full debit on the stack.
+abbrev pub Matches : ℕ → Destination → Observation → ℕ → Type 0
+Matches _ (resume s) obs n = (obs ≡ cutoff s) × (n ≡ 0)
+Matches limit (succeeded _ g xs) obs n =
+    (obs ≡ halted (neg_succ 0) (of_nat 0) g (left limit g) xs empty empty true
+        (some (empty, empty)))
+    × (n ≡ 1)
+Matches limit (failed _ g why) obs n =
+    (obs ≡ halted (neg_succ (exception why)) (of_nat (exception why)) g (left limit g)
+        [ integer (of_nat 0) ] empty empty false none)
+    × (n ≡ 0)
+Matches limit (depleted _ g) obs n =
+    (obs ≡ halted (of_nat 13) (neg_succ 13) g (left limit g) [ integer (of_nat g) ] empty empty
+        false none)
+    × (n ≡ 0)
+Matches _ (unsupported _) _ _ = ⊥
+
+visible : (n : ℕ) → complement (neg_succ n) ≡ of_nat n
+visible n = omega linear
+
+observed : (limit fuel : ℕ) (d : Destination)
+    → Stop fuel d
+    → Matches limit d (observe limit d) (snapshot d)
+unfolding observe computes
+observed _ _ (resume _) _ = (refl, refl)
+observed _ _ (succeeded _ _ _) _ = (refl, refl)
+observed _ _ (failed _ _ why) _ = (rw (visible (exception why)) refl, refl)
+observed _ _ (depleted _ _) _ = (refl, refl)
+observed _ _ (unsupported _) h = absurd h
+
+terminal : (limit fuel : ℕ) (d : Destination) (ms : List Move) (out : Destination)
+    → Runs limit fuel d ms out
+    → Matches limit out (observe limit out) (snapshot out)
+terminal limit fuel d _ _ (stop h) = observed limit fuel d h
+terminal limit _ _ _ out (more {fuel} {m} {ms} _ rest) = terminal limit fuel m.1 ms out rest
+
+pub correspondence : (limit fuel : ℕ) (s : State) (ms : List Move) (out : Destination)
+    → Runs limit fuel (resume s) ms out
+    → (observe limit (result fuel limit (resume s)) ≡ observe limit out)
+      × Matches limit out (observe limit out) (commits ms)
+correspondence limit fuel s ms out h =
+    let path = unique limit fuel (resume s) ms out h in
+    let finish-path = ap (last (resume s)) path.0 ∙ path.1 in
+    let once : commits ms ≡ snapshot out = omega (counted limit fuel (resume s) ms out h) in
+    (ap (observe limit) finish-path, rw once (terminal limit fuel (resume s) ms out h))

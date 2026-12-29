@@ -1,0 +1,197 @@
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌<◌, ◌≤◌
+from native.Bool use leb
+from native.List use length, take
+from std.Bool use and-eq-true_iff, true, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ap, refl, ◌≡◌
+from tvm.Decode use consumes
+from tvm.Envelope use accepted
+from tvm.Gas use debit-step, fee, spent
+from tvm.Invariant use Preserves, allowed, entry, preserved
+from tvm.Program use
+    Bytes, Destination, Move, State, advance, complete, depleted, failed, handling, payload, ready,
+    resume, returning, running, stream, succeeded, unsupported, valid
+use tvm.Step as S
+from tvm.Values use Stack, initial
+
+abbrev pub start : Bytes → Stack → Destination
+start input xs = resume (running 0 0 (payload input) xs)
+
+-- Terminal destinations need no fuel. A cutoff retains the exact live
+-- state, including the continuation waiting for its free quit.
+abbrev pub Stop : ℕ → Destination → Type 0
+Stop fuel (resume _) = fuel ≡ 0
+Stop _ (unsupported _) = ⊥
+Stop _ _ = Unit {0}
+
+abbrev pub Finished : Destination → Type 0
+Finished (resume _) = ⊥
+Finished (unsupported _) = ⊥
+Finished _ = Unit {0}
+
+pub data Runs (limit : ℕ) : ℕ → Destination → List Move → Destination → Type 0 where
+  stop : {fuel : ℕ} {d : Destination} → Stop fuel d → Runs limit fuel d [] d
+  more : {fuel : ℕ} {s : State} {m : Move} {ms : List Move} {d : Destination}
+      → S.Step limit s m
+      → Runs limit fuel m.1 ms d
+      → Runs limit (suc fuel) (resume s) (m ∷ ms) d
+
+unfoldable pub drive : ℕ → ℕ → Destination → List Move
+drive zero _ _ = []
+drive (suc fuel) limit (resume s) = let m = advance limit s in m ∷ drive fuel limit m.1
+drive (suc _) _ _ = []
+
+abbrev pub last : Destination → List Move → Destination
+last d [] = d
+last _ (m ∷ ms) = last m.1 ms
+
+abbrev pub result : ℕ → ℕ → Destination → Destination
+result fuel limit d = last d (drive fuel limit d)
+
+pub produces : (end limit fuel : ℕ) (d : Destination)
+    → Preserves end limit d
+    → Runs limit fuel d (drive fuel limit d) (result fuel limit d)
+unfolding drive
+produces _ _ zero (resume _) _ = stop refl
+produces end limit (suc fuel) (resume s) h =
+    let action = allowed end limit s h in
+    more action (produces end limit fuel (advance limit s).1 (preserved end limit s _ h action))
+produces _ _ zero (succeeded _ _ _) _ = stop tt
+produces _ _ zero (failed _ _ _) _ = stop tt
+produces _ _ zero (depleted _ _) _ = stop tt
+produces _ _ (suc _) (succeeded _ _ _) _ = stop tt
+produces _ _ (suc _) (failed _ _ _) _ = stop tt
+produces _ _ (suc _) (depleted _ _) _ = stop tt
+produces _ _ _ (unsupported _) h = absurd h
+
+empty-trace : (limit fuel : ℕ) (d : Destination) → Stop fuel d → drive fuel limit d ≡ []
+unfolding drive
+empty-trace _ zero _ _ = refl
+empty-trace _ (suc _) (resume _) h = absurd omega
+empty-trace _ (suc _) (succeeded _ _ _) _ = refl
+empty-trace _ (suc _) (failed _ _ _) _ = refl
+empty-trace _ (suc _) (depleted _ _) _ = refl
+empty-trace _ (suc _) (unsupported _) h = absurd h
+
+-- The inductive derivation forces every intermediate destination and
+-- the exact final state. A chain cannot skip even a zero-cost transition.
+pub unique : (limit fuel : ℕ) (d : Destination) (ms : List Move) (out : Destination)
+    → Runs limit fuel d ms out
+    → (drive fuel limit d ≡ ms) × (last d ms ≡ out)
+unfolding drive
+unique limit fuel d _ _ (stop h) = (empty-trace limit fuel d h, refl)
+unique limit _ _ _ out (more {fuel} {s} {m} {ms} step rest) =
+    let p = unique limit fuel m.1 ms out rest in (rw (S.complete limit s m step, p.0) refl, p.1)
+
+pub prefix : (a b limit : ℕ) (d : Destination) → a ≤ b → take a (drive b limit d) ≡ drive a limit d
+unfolding drive
+prefix zero _ _ _ _ = refl
+prefix (suc _) zero _ _ h = absurd omega
+prefix (suc a) (suc b) limit (resume s) h =
+    ap (advance limit s ∷◌) (prefix a b limit (advance limit s).1 omega)
+prefix (suc _) (suc _) _ (succeeded _ _ _) _ = refl
+prefix (suc _) (suc _) _ (failed _ _ _) _ = refl
+prefix (suc _) (suc _) _ (depleted _ _) _ = refl
+prefix (suc _) (suc _) _ (unsupported _) _ = refl
+
+-- Extra fuel preserves the full trace as soon as the last state is
+-- terminal, even for an early exceptional halt.
+pub stable : (limit fuel extra : ℕ) (d : Destination) (ms : List Move) (out : Destination)
+    → Runs limit fuel d ms out
+    → Finished out
+    → fuel ≤ extra
+    → drive extra limit d ≡ ms
+unfolding drive
+stable _ _ zero _ _ _ (stop _) _ _ = refl
+stable _ _ (suc _) (resume _) _ _ (stop _) bad _ = absurd bad
+stable _ _ (suc _) (succeeded _ _ _) _ _ (stop _) _ _ = refl
+stable _ _ (suc _) (failed _ _ _) _ _ (stop _) _ _ = refl
+stable _ _ (suc _) (depleted _ _) _ _ (stop _) _ _ = refl
+stable _ _ (suc _) (unsupported _) _ _ (stop _) bad _ = absurd bad
+stable _ _ zero _ _ _ (more _ _) _ low = absurd omega
+stable limit _ (suc extra) _ _ out (more {fuel} {s} {m} {ms} step rest) done enough =
+    rw (S.complete limit s m step, stable limit fuel extra m.1 ms out rest done omega) refl
+
+-- Each instruction consumes at least one byte. RET enters a one-step
+-- continuation. An exceptional transfer already includes its instruction.
+abbrev pub rank : Destination → ℕ
+rank (resume (running _ _ code _)) = length code + 2
+rank (resume (returning _ _ _)) = 1
+rank (resume (handling _ _ _)) = 1
+rank _ = 0
+
+pub decreases : (limit : ℕ) (s : State) (m : Move) → S.Step limit s m → rank m.1 < rank (resume s)
+decreases _ _ _ (S.perform {op} {rest} h _ _) =
+    let p = consumes op rest h in
+    elim p.1 [ inl a ↦ omega (p.0, p.3, a) | inr b ↦ omega (p.0, p.3, b) ]
+decreases _ _ _ (S.raise _ _ _ _) = omega
+decreases _ _ _ (S.short-transfer _ _ _ _) = omega
+decreases _ _ _ (S.short-instruction _ _) = omega
+decreases _ _ _ (S.return _) = omega
+decreases _ _ _ (S.short-return _) = omega
+decreases _ _ _ S.commit = omega
+decreases _ _ _ S.unhandled = omega
+
+pub sufficient : (limit fuel : ℕ) (d : Destination) (ms : List Move) (out : Destination)
+    → Runs limit fuel d ms out
+    → rank d ≤ fuel
+    → Finished out
+sufficient _ _ (resume (running _ _ _ _)) _ _ (stop h) bound = absurd omega
+sufficient _ _ (resume (returning _ _ _)) _ _ (stop h) bound = absurd omega
+sufficient _ _ (resume (handling _ _ _)) _ _ (stop h) bound = absurd omega
+sufficient _ _ (succeeded _ _ _) _ _ (stop _) _ = tt
+sufficient _ _ (failed _ _ _) _ _ (stop _) _ = tt
+sufficient _ _ (depleted _ _) _ _ (stop _) _ = tt
+sufficient _ _ (unsupported _) _ _ (stop h) _ = absurd h
+sufficient limit _ _ _ out (more {fuel} {s} {m} {ms} step rest) bound =
+    sufficient limit fuel m.1 ms out rest (omega (decreases limit s m step))
+
+pub bound : (limit : ℕ) (input : Bytes) (xs : Stack)
+    → ready limit input xs ≡ true
+    → length (payload input) + 2 ≤ 129
+bound limit input xs h =
+    let listed = complete (stream (payload input)) in
+    let a =
+      (and-eq-true_iff (valid input && listed && initial xs) (leb limit 9223372036854775807)).0 h in
+    let b = (and-eq-true_iff (valid input && listed) (initial xs)).0 a.0 in
+    let c = (and-eq-true_iff (valid input) listed).0 b.0 in omega (accepted input c.0).0
+
+pub terminates : (limit fuel : ℕ) (input : Bytes) (xs : Stack)
+    → ready limit input xs ≡ true
+    → 129 ≤ fuel
+    → Finished (result fuel limit (start input xs))
+terminates limit fuel input xs h enough =
+    let path =
+      produces (length (payload input) * 8) limit fuel (start input xs) (entry limit input xs h) in
+    sufficient limit fuel (start input xs) _ _ path (omega (bound limit input xs h))
+
+abbrev pub bill : List Move → ℕ
+bill [] = 0
+bill (m ∷ ms) = fee m.0 + bill ms
+
+pub ledger : (limit fuel : ℕ) (d : Destination) (ms : List Move) (out : Destination)
+    → Runs limit fuel d ms out
+    → spent out ≡ spent d + bill ms
+ledger _ _ _ _ _ (stop _) = omega
+ledger limit _ _ _ out (more {fuel} {s} {m} {ms} step rest) =
+    omega (debit-step limit s m step, ledger limit fuel m.1 ms out rest)
+
+-- Thread an arbitrary unused environment (including c7) through every
+-- call. The same projection and preservation hold at a fuel cutoff.
+unfoldable pub hosted {ℓ} : {H : Type ℓ} → ℕ → ℕ → Destination → H → List Move × H
+hosted zero _ _ env = ([], env)
+hosted (suc fuel) limit (resume s) env =
+    let m = advance limit s in let tail = hosted fuel limit m.1 env in (m ∷ tail.0, tail.1)
+hosted (suc _) _ _ env = ([], env)
+
+pub independent {ℓ} : {H : Type ℓ} (fuel limit : ℕ) (d : Destination) (env : H)
+    → hosted fuel limit d env ≡ (drive fuel limit d, env)
+unfolding hosted drive
+independent zero _ _ _ = refl
+independent (suc fuel) limit (resume s) env =
+    rw (independent fuel limit (advance limit s).1 env) refl
+independent (suc _) _ (succeeded _ _ _) _ = refl
+independent (suc _) _ (failed _ _ _) _ = refl
+independent (suc _) _ (depleted _ _) _ = refl
+independent (suc _) _ (unsupported _) _ = refl

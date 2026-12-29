@@ -1,0 +1,63 @@
+from Prim.Native.Nat use ℕ, ◌+◌
+use TvmConsumer.Moves as M
+from TvmConsumer.P06 use remaining
+from TvmConsumer.P07 use validated
+from native.Int use neg_succ, of_nat
+from std.Bool use false, true
+from std.List use List, [], ◌∷◌
+from std.Option use none, some
+from std.Path use ◌∙◌, ◌≡◌
+from tvm.Cells use Cell, ordinary
+use tvm.Observation as O
+from tvm.Observation use Observation, cutoff, halted, observe
+from tvm.Program use
+    Bytes, Destination, Event, Move, depleted, failed, quit, resume, succeeded, unsupported
+use tvm.Run as R
+from tvm.Values use
+    Fault, Stack, exception, integer, integer-overflow, out-of-gas, type-error, underflow
+
+abbrev pub cell : Cell
+cell = ordinary 0 0 []
+
+abbrev pub code : Fault → ℕ
+code underflow = 2
+code integer-overflow = 4
+code type-error = 7
+code out-of-gas = 13
+
+abbrev pub commit : Event → ℕ
+commit quit = 1
+commit _ = 0
+
+abbrev pub count : List Move → ℕ
+count [] = 0
+count (m ∷ ms) = commit m.0 + count ms
+
+-- State every observed field independently. A cutoff retains the last
+-- continuation. Even an empty snapshot differs from no snapshot.
+abbrev pub Expected : ℕ → Destination → Observation → ℕ → Type 0
+Expected _ (resume s) obs n = (obs ≡ cutoff s) × (n ≡ 0)
+Expected limit (succeeded _ g xs) obs n =
+    (obs ≡ halted (neg_succ 0) (of_nat 0) g (remaining limit g) xs cell cell true
+        (some (cell, cell)))
+    × (n ≡ 1)
+Expected limit (failed _ g why) obs n =
+    (obs ≡ halted (neg_succ (code why)) (of_nat (code why)) g (remaining limit g)
+        [ integer (of_nat 0) ] cell cell false none)
+    × (n ≡ 0)
+Expected limit (depleted _ g) obs n =
+    (obs ≡ halted (of_nat 13) (neg_succ 13) g (remaining limit g) [ integer (of_nat g) ] cell cell
+        false none)
+    × (n ≡ 0)
+Expected _ (unsupported _) _ _ = ⊥
+
+pub observation : (fuel limit : ℕ) (input : Bytes) (xs : Stack) (ms : List Move) (obs : Observation)
+    → M.Claim fuel limit input xs ms
+    → observe limit (R.last (M.start input xs) ms) ≡ obs
+    → (observe limit (R.result fuel limit (M.start input xs)) ≡ obs)
+      × Expected limit (R.last (M.start input xs) ms) obs (count ms)
+unfolding exception
+observation fuel limit input xs ms obs trace actual =
+    let path = validated fuel limit input xs ms trace in
+    let proof = O.correspondence limit fuel _ ms _ path.0 in
+    (proof.0 ∙ actual, rw (← actual) proof.1)

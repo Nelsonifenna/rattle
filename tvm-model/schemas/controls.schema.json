@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    }
+  },
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "controls"],
+  "properties": {
+    "schema": {
+      "const": "tvm.controls.v1"
+    },
+    "controls": {
+      "type": "array",
+      "minItems": 22,
+      "maxItems": 22,
+      "uniqueItems": true,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "stage", "inputSha256", "status", "reason"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{0,63}$"
+          },
+          "stage": {
+            "enum": ["request", "consumer", "replay", "run"]
+          },
+          "inputSha256": {
+            "$ref": "#/$defs/sha256"
+          },
+          "status": {
+            "enum": [2, 3, 4, 5]
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    }
+  }
+}

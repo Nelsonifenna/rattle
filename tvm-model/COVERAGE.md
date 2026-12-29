@@ -17,7 +17,7 @@ Aliases in the Fift assembler do not add rows
 | Compared in Lean and Fift | 12 | 12 |
 | Reached in at least one successful program | 12 | 12 |
 | Reached in at least one exceptional program | 12 | 12 |
-| Checked end to end for all inputs | 0 | 0 |
+| Linked to P06–P09 and the checked corpus | 12 | 12 |
 | Without a local reference vector | 907 | 0 |
 
 [P01](CLAIM.md#single-root-boc) checks the input cell and [P02](CLAIM.md#instruction-decoding) covers all 282 legal encodings of the 12 IDs
@@ -30,7 +30,7 @@ For example, V10 pushes NaN and fails at `ADD`. Program `m006` pushes NaN and co
 
 Program `m013` decodes `DUP` after a failing `MULDIVC`. It supplies no execution evidence for `DUP`
 
-The [inventory command](README.md#check-the-saved-results) validates the links and runner results offline. A fresh [batch check](README.md#check-the-regression-corpus) is required for a proof verdict
+The [inventory command](README.md#check-the-saved-results) validates the links and runner results offline. Its `checked` count records IDs linked to proof roots. A fresh [batch check](README.md#check-the-regression-corpus) is required for a proof verdict. Only [qualification](README.md#qualify-the-arithmetic-profile) on a merged commit can issue a receipt
 
 The [inventory test](../tools/tvm/tests/inventory.test.ts) adds an instruction without a vector to an in-memory copy, then checks that the missing count rises to 908 and the profile totals stay the same
 
@@ -45,7 +45,7 @@ The [inventory test](../tools/tvm/tests/inventory.test.ts) adds an instruction w
 - `decoder` lists the exact encodings, operation constructor, P02 roots and joint root for the [concrete programs](CLAIM.md#concrete-programs)
 - `step` records the [local rule](CLAIM.md#local-instruction-rules), [transition relation](CLAIM.md#reachable-steps), executable step, operation constructor and 19 quantified consumer roots. `stepRules` counts IDs with these links
 - `references` lists the runners, `antt` names the handler and `assumptions` gives the profile, environment and native extension
-- `proofRoots` remains empty until end-to-end proofs are available for the ID. `limitation` records `through-P05` for the arithmetic profile
+- `proofRoots` lists the gas, run, observation and byte-indexed roots plus the joint root for each arithmetic ID. `limitation` records `cp0-arith-v1-only`. The other 907 rows have no end-to-end roots
 
 The older [ton-org catalogue](https://github.com/ton-org/tvm-spec/tree/a9d4fb91bca3a9e53a572912c5d6648ad756f28a) is retained as a historical reference
 

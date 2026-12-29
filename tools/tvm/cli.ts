@@ -3,14 +3,21 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { build, replay, saveBundle, saveRun } from './lib/bundle.ts'
+import { CheckFailure } from './lib/consumer.ts'
+import { prove, verify } from './lib/proof.ts'
 import { counterProbe } from './lib/counter.ts'
 import { Failure } from './lib/data.ts'
 import { checkInventory } from './lib/inventory.ts'
+import { Divergence } from './lib/mixed.ts'
 import { request } from './lib/profile.ts'
 import { referenceTools, runReferences } from './lib/sources.ts'
 
 const operations = {
     run: ['request'],
+    prove: ['request', 'sources', 'fift-sha256', 'antt', 'core'],
+    accept: ['profile', 'sources', 'fift-sha256', 'antt', 'core', 'check-only'],
+    'verify-receipt': ['receipt', 'receipt-sha256', 'fift-sha256', 'antt', 'core'],
+    verify: ['bundle', 'index-sha256', 'fift-sha256', 'antt', 'core'],
     inventory: ['check', 'sources', 'counter'],
     steps: ['antt', 'case', 'sources'],
     fragment: ['antt', 'boc', 'sources'],
@@ -21,7 +28,7 @@ function usage(): never {
     throw new Failure(
         2,
         'USAGE',
-        'Expected run --request FILE, inventory --check, compare --request FILE --references lean,fift, replay --bundle DIR --index-sha256 HEX, steps --antt FILE [--case ID] [--sources DIR] or fragment --antt FILE [--boc HEX] [--sources DIR]'
+        'Expected accept --profile cp0-arith-v1, verify-receipt --receipt FILE --receipt-sha256 HEX, run or prove --request FILE, verify --bundle DIR --index-sha256 HEX, inventory --check, compare --request FILE --references lean,fift, replay --bundle DIR --index-sha256 HEX, steps --antt FILE [--case ID] [--sources DIR] or fragment --antt FILE [--boc HEX] [--sources DIR]'
     )
 }
 function argumentsForCommand() {
@@ -36,6 +43,11 @@ function argumentsForCommand() {
                 sources: { type: 'string' },
                 request: { type: 'string' },
                 antt: { type: 'string' },
+                core: { type: 'string' },
+                receipt: { type: 'string' },
+                profile: { type: 'string' },
+                'receipt-sha256': { type: 'string' },
+                'check-only': { type: 'boolean' },
                 boc: { type: 'string' },
                 case: { type: 'string' },
                 references: { type: 'string' },
@@ -82,9 +94,51 @@ async function main() {
         if (!values.request) return usage()
         return saveRun(resolve('.rattle-tvm/runs'), readFileSync(values.request))
     }
-    if (command === 'replay') {
+    const checkers = {
+        checker: values.antt ?? process.env.ANTT_BIN ?? 'antt/target/debug/antt',
+        core: values.core ?? process.env.ANTT_CORE_BIN ?? 'antt/target/debug/antt-core'
+    }
+    if (values.antt === '' || values.core === '') return usage()
+    if (command === 'accept' || command === 'verify-receipt') {
+        const { accept, verifyReceipt } = await import('./lib/acceptance.ts')
+        try {
+            if (command === 'accept') {
+                if (!values.profile || values.sources === '') return usage()
+                if (values.profile !== 'cp0-arith-v1')
+                    throw new Failure(2, 'UNSUPPORTED_PROFILE', 'Only cp0-arith-v1 has a qualification suite')
+                return accept(
+                    checkers,
+                    values.sources ?? process.env.TVM_SOURCES,
+                    fiftPin,
+                    values['check-only']
+                )
+            }
+            const pin = values['receipt-sha256']
+            if (!values.receipt || !pin || !/^[a-f0-9]{64}$/.test(pin)) return usage()
+            return verifyReceipt(resolve(values.receipt), pin, checkers, fiftPin)
+        } catch (e) {
+            if (e instanceof Failure && e.status === 2) throw e
+            const status = e instanceof CheckFailure || e instanceof Failure ? e.status : 5
+            return {
+                status,
+                acceptance: status === 3 || status === 4 ? 'rejected' : 'incomplete',
+                code: e instanceof Failure ? e.code : status === 3 ? 'PROOF_REJECTED' : 'INCOMPLETE_EVIDENCE',
+                message: String(e),
+                ...(e instanceof Divergence
+                    ? { input: e.input, prefix: e.prefix, firstDifference: e.firstDifference }
+                    : {})
+            }
+        }
+    }
+    if (command === 'prove') {
+        const sources = values.sources ?? process.env.TVM_SOURCES
+        if (!values.request || sources === '' || (fiftPin && !sources)) return usage()
+        return prove(resolve('.rattle-tvm/runs'), readFileSync(values.request), checkers, sources, fiftPin)
+    }
+    if (command === 'replay' || command === 'verify') {
         const pin = values['index-sha256']
         if (!values.bundle || !pin || !/^[a-f0-9]{64}$/.test(pin)) return usage()
+        if (command === 'verify') return verify(resolve(values.bundle), pin, checkers, fiftPin)
         return replay(resolve(values.bundle), pin, fiftPin)
     }
     if (!values.request || values.references !== 'lean,fift') return usage()
@@ -101,14 +155,33 @@ try {
     process.exitCode = result.status
     console.log(JSON.stringify(result))
 } catch (e) {
-    const error = e instanceof Failure ? e : new Failure(5, 'INCOMPLETE_EVIDENCE', String(e))
+    const error =
+        e instanceof Failure || e instanceof CheckFailure
+            ? e
+            : new Failure(5, 'INCOMPLETE_EVIDENCE', String(e))
     process.exitCode = error.status
     console.log(
         JSON.stringify({
             status: error.status,
-            code: error.code,
+            code:
+                error instanceof CheckFailure
+                    ? error.status === 3
+                        ? 'PROOF_REJECTED'
+                        : 'INCOMPLETE_EVIDENCE'
+                    : error.code,
             message: error.message,
-            proof: 'not-run',
+            proof:
+                error instanceof CheckFailure
+                    ? error.status === 3
+                        ? 'rejected'
+                        : 'inconclusive'
+                    : 'not-run',
+            coreRecheck:
+                error instanceof CheckFailure && error.phase === 'core'
+                    ? error.status === 3
+                        ? 'rejected'
+                        : 'inconclusive'
+                    : 'not-run',
             comparison: 'incomplete'
         })
     )

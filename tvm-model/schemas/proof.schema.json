@@ -1,0 +1,95 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "binary": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/sha256"
+        },
+        {
+          "const": null
+        }
+      ]
+    },
+    "verdict": {
+      "enum": ["not-run", "checked", "rejected", "inconclusive"]
+    }
+  },
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "profile",
+    "requestSha256",
+    "traceSha256",
+    "outcomeSha256",
+    "modelSha256",
+    "consumerSha256",
+    "mountsSha256",
+    "adapterSha256",
+    "generatedSha256",
+    "roots",
+    "checkerSha256",
+    "coreCheckerSha256",
+    "proof",
+    "coreRecheck"
+  ],
+  "properties": {
+    "schema": {
+      "const": "tvm.proof.v1"
+    },
+    "profile": {
+      "const": "cp0-arith-v1"
+    },
+    "requestSha256": {
+      "$ref": "#/$defs/sha256"
+    },
+    "traceSha256": {
+      "$ref": "#/$defs/sha256"
+    },
+    "outcomeSha256": {
+      "$ref": "#/$defs/sha256"
+    },
+    "modelSha256": {
+      "$ref": "#/$defs/sha256"
+    },
+    "consumerSha256": {
+      "$ref": "#/$defs/sha256"
+    },
+    "mountsSha256": {
+      "$ref": "#/$defs/sha256"
+    },
+    "adapterSha256": {
+      "$ref": "#/$defs/sha256"
+    },
+    "generatedSha256": {
+      "$ref": "#/$defs/sha256"
+    },
+    "roots": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 200,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^TvmConsumer\\.[A-Za-z0-9]+\\.[A-Za-z0-9-]+$"
+      }
+    },
+    "checkerSha256": {
+      "$ref": "#/$defs/binary"
+    },
+    "coreCheckerSha256": {
+      "$ref": "#/$defs/binary"
+    },
+    "proof": {
+      "$ref": "#/$defs/verdict"
+    },
+    "coreRecheck": {
+      "$ref": "#/$defs/verdict"
+    }
+  }
+}

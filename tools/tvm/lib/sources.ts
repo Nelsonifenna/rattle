@@ -73,13 +73,14 @@ export function referenceTools(dir: string, localBuildSha256?: string) {
     }
 }
 
+export const referenceTimeoutMs = 60000
 export function runReferences(tools: ReturnType<typeof referenceTools>, input: Request): Capture {
     const stack = input.stack.map((v) => ('int' in v ? v.int : 'N'))
     const execute = (command: string, args: string[]): ProcessRecord => {
         const p = spawnSync(command, args, {
             cwd: tools.checkout,
             encoding: 'utf8',
-            timeout: 60000,
+            timeout: referenceTimeoutMs,
             maxBuffer: 2 ** 20,
             env: { PATH: tools.bin + ':/usr/bin:/bin', LANG: 'C.UTF-8', HOME: process.env.HOME }
         })

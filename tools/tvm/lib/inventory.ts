@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { canonical, digest, hash, model, read, requireEvidence } from './data.ts'
 import { sites } from './counter.ts'
 import { mixedFile, replayMixed } from './mixed.ts'
-import { instructionRoots } from './obligations.ts'
+import { instructionRoots, runRoots } from './obligations.ts'
 import { decoderRoots, instance, operation } from './p02.ts'
 import { profile } from './profile.ts'
 import { checkEvidence, checkSources, lock } from './sources.ts'
@@ -189,6 +189,12 @@ export function instructionEvidence() {
     return result
 }
 
+// The ledger lists the required roots. Only an independently checked
+// receipt can qualify these rows for a particular revision.
+const requiredRoots = [
+    ...runRoots.filter((name) => !name.startsWith('TvmConsumer.Published.')),
+    'TvmConsumer.Batch.checked'
+]
 const assumptions = ['cp0-arith-v1', 'oracle60-v1', 'native.nat']
 
 export function buildCoverage(dir: string): Coverage[] {
@@ -291,7 +297,7 @@ export function buildCoverage(dir: string): Coverage[] {
             proofRoots: origin?.proofRoots ?? [],
             assumptions: vectors ? assumptions : [],
             limitation: vectors
-                ? 'through-P05'
+                ? 'cp0-arith-v1-only'
                 : sites.some((s) => s.id === id)
                   ? 'disassembly-only'
                   : 'outside-profile'
@@ -340,7 +346,7 @@ export function checkRow(r: Coverage, covered: ReturnType<typeof instructionEvid
             r.variant === (origins[r.id]?.variant ?? null) &&
             r.limitation ===
                 (evidence
-                    ? 'through-P05'
+                    ? 'cp0-arith-v1-only'
                     : sites.some((s) => s.id === r.id)
                       ? 'disassembly-only'
                       : 'outside-profile') &&
@@ -354,7 +360,7 @@ export function checkRow(r: Coverage, covered: ReturnType<typeof instructionEvid
             canonical(r.assumptions) === canonical(evidence ? assumptions : []) &&
             r.antt === (evidence ? 'tvm.Program.apply-op' : null) &&
             r.antt === (origins[r.id]?.target ?? null) &&
-            r.proofRoots.length === 0,
+            canonical(r.proofRoots) === canonical(evidence ? requiredRoots : []),
         'Unsupported evidence for ' + r.id
     )
 }
